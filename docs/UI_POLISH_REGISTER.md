@@ -110,10 +110,31 @@ Light-theme review (Today, Train, active workout, Plan, Progress, Library, Coach
 
 Reported to Dot (not changed; workout execution belongs to that lane): tapping **Finish** with unlogged sets goes straight to "Workout complete" with no confirmation. In the test, a workout with 1 of 5 sets logged finished in one tap. If accidental taps are a concern, a confirmation like the Discard sheet would match.
 
+## Batch 5 · 2026-12-19 · branch `claude/ui-phase2-b5`
+
+| ID | Area | Finding | Change | Evidence |
+| --- | --- | --- | --- | --- |
+| UI-26 | Settings | 6,000–12,000 px long; section shortcuts only at the top | Shortcuts are a sticky, swipeable strip under the header; jumps land below it (scroll margin fixed for the section headings) | ui_polish_accept |
+| UI-27 | Offline | Coach kept a green status dot and gave no hint that voice and AI need a connection | Grey dot; Today card says "Offline · logging still works"; Coach page explains what still works | ui_polish_accept, outage_accept, ai_disclosure_accept |
+| UI-28 | iPhone SE landscape (568 × 320) | Labelled tab bar plus dock covered all but about 60 px | 44 px icon-only tabs (names kept as accessible text) and a single-line dock tool row, with the timer and tools columns rebalanced | 155 px of workout above the dock, no clipped controls (ui_polish_accept) |
+
+## Performance proposal for the Coach, Guided and catalog owners (not implemented in this lane)
+
+Startup parses about 1.1 MB of compressed JavaScript (`tools/perf_probe.py`, 4× CPU, cold load: first paint about 0.4 s, ready about 0.7 s on loopback). Real networks add transfer time on first launch; the service worker caches afterwards. The biggest scripts:
+
+| Script | Compressed | Used at startup? |
+| --- | --- | --- |
+| `app.js` | 503 KB | yes |
+| `exercise-reference.js` | 112 KB | merged into the catalog on load; needed by Library search and Coach exercise lookups |
+| `coach-actions.js` | 109 KB | only when Coach is opened or a voice turn runs |
+| `guided-session.js` | 79 KB | only when a Guided workout starts |
+| `premium.js` | 71 KB | Nutrition and builder screens |
+
+Proposal: load `coach-actions.js` and `guided-session.js` on first use behind a small loader with an offline-safe fallback, and the reference catalog after first paint. Expected saving is about 30% of startup parse. This changes shared script order and runtime assumptions in those owners' code, so it needs their agreement. This lane will measure before and after with `tools/perf_probe.py`.
+
 ## Queue (next batches, in order)
 
-1. Exercise art backlog: 52 catalog exercises have no picture (coverage register). Look for CC-licensed sources or original line art; ask the owner first if it costs money.
-2. Settings and More at largest text: sticky section navigation like the Fitness profile.
-3. Error presentation: offline and AI-unavailable messages on Coach, Build and Nutrition entry points. Nutrition screens are owned by another session; coordinate shared styles only.
-4. iPhone SE landscape side rail (coordinate with the foldable layout owners).
-5. Performance proposal for the Coach and Guided owners (load on first use).
+1. Physical iPhone run of Gate U (owner). Fix whatever it finds.
+2. Exercise art: 49 catalog exercises without a picture need original line art (owner decision if it costs money). Until then they're clearly marked unavailable.
+3. Performance proposal above (needs the Coach, Guided and catalog owners).
+4. Keep `ui_polish_accept` and the WebKit job green as other lanes ship. Re-run `tools/ui_audit.py --shots` after large feature merges and fix regressions.

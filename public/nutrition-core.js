@@ -1,0 +1,346 @@
+/* BeyondRep nutrition core: on-device food understanding and dashboard math. No network, no AI, no cost.
+   parseMeal("two scrambled eggs, three pieces of bacon, two slices of toast and a cup of coffee") finds each food,
+   reads the amount, and estimates nutrition from a table of typical values. Everything it returns is an estimate
+   to review: values are typical published amounts, not package data, and anything it can't read with confidence is
+   returned as unresolved instead of being guessed. Mixed dishes ("chicken sandwich") are left to the AI estimate.
+   Values per base unit: [calories, protein g, carbs g, fat g, fiber g]. */
+(function (root) {
+  "use strict";
+  // base: "each" | "cup" | "oz" | "tbsp" | "floz". g: grams in one base unit. alt: other units in base units.
+  // def: base units when no amount is given. v: "varies" marks foods whose real values swing widely.
+  const T = [
+    // eggs, breakfast meats, breakfast foods
+    {n:"Egg", a:["egg","whole egg","large egg"], base:"each", g:50, per:[72,6.3,.4,4.8,0], def:1, size:true, unitWord:"large"},
+    {n:"Egg white", a:["egg white"], base:"each", g:33, per:[17,3.6,.2,.1,0], def:1},
+    {n:"Liquid egg whites", a:["liquid egg white","carton egg white"], base:"cup", g:243, per:[126,26,2,0,0], def:.5},
+    {n:"Bacon", a:["bacon","bacon strip","strip of bacon","slice of bacon"], base:"each", g:8, per:[43,3,.1,3.3,0], def:2, unitWord:"slice"},
+    {n:"Turkey bacon", a:["turkey bacon"], base:"each", g:15, per:[30,2.4,.3,2.1,0], def:2, unitWord:"slice"},
+    {n:"Breakfast sausage link", a:["sausage link","breakfast sausage","sausage"], base:"each", g:25, per:[85,4.6,.5,7,0], def:2, unitWord:"link"},
+    {n:"Sausage patty", a:["sausage patty"], base:"each", g:35, per:[100,5.5,.5,8.5,0], def:1, unitWord:"patty"},
+    {n:"Ham", a:["ham","deli ham"], base:"oz", g:28.35, per:[30,5,1,1,0], def:2},
+    {n:"Pancake (6 in)", a:["pancake","hotcake","flapjack"], base:"each", g:77, per:[175,5,22,7.5,1], def:2, v:true},
+    {n:"Waffle", a:["waffle","frozen waffle","eggo"], base:"each", g:35, per:[95,2,15,3,.8], def:2, v:true},
+    {n:"Oatmeal, cooked", a:["oatmeal","porridge","cooked oats"], base:"cup", g:234, per:[166,5.9,28,3.6,4], def:1},
+    {n:"Oats, dry", a:["oats","rolled oats","dry oats","quick oats"], base:"cup", g:81, per:[307,10.7,55,5.3,8.2], def:.5},
+    {n:"Cereal", a:["cereal","cheerios","corn flakes","bran flakes"], base:"cup", g:30, per:[110,2.5,23,1.2,2.5], def:1, v:true},
+    {n:"Granola", a:["granola"], base:"cup", g:122, per:[560,14,64,28,7], def:.5, v:true},
+    // breads and grains
+    {n:"Toast, white", a:["toast","white bread","white toast","bread","slice of bread"], base:"each", g:28, per:[75,2.6,14,1,.8], def:1, unitWord:"slice"},
+    {n:"Whole wheat toast", a:["whole wheat toast","wheat toast","whole wheat bread","wheat bread","whole grain bread"], base:"each", g:32, per:[80,4,14,1.1,2], def:1, unitWord:"slice"},
+    {n:"Sourdough", a:["sourdough","sourdough toast","sourdough bread"], base:"each", g:32, per:[93,3.8,18,.6,.8], def:1, unitWord:"slice"},
+    {n:"Bagel", a:["bagel","plain bagel"], base:"each", g:100, per:[270,10,53,1.7,2.3], def:1},
+    {n:"English muffin", a:["english muffin"], base:"each", g:57, per:[132,5,26,1,2], def:1},
+    {n:"Flour tortilla (8 in)", a:["tortilla","flour tortilla","wrap"], base:"each", g:45, per:[146,3.9,24.6,3.6,1.7], def:1},
+    {n:"Corn tortilla", a:["corn tortilla"], base:"each", g:26, per:[52,1.4,10.7,.7,1.5], def:2},
+    {n:"White rice, cooked", a:["rice","white rice","jasmine rice","basmati rice"], base:"cup", g:158, per:[205,4.3,45,.4,.6], def:1},
+    {n:"Brown rice, cooked", a:["brown rice"], base:"cup", g:195, per:[218,4.5,46,1.6,3.5], def:1},
+    {n:"Pasta, cooked", a:["pasta","spaghetti","penne","noodles","macaroni"], base:"cup", g:140, per:[221,8.1,43,1.3,2.5], def:1},
+    {n:"Quinoa, cooked", a:["quinoa"], base:"cup", g:185, per:[222,8.1,39,3.6,5.2], def:1},
+    // proteins (per ounce, cooked)
+    {n:"Chicken breast, cooked", a:["chicken breast","grilled chicken","chicken","baked chicken","chicken breasts"], base:"oz", g:28.35, per:[47,8.8,0,1,0], def:6, alt:{each:6}},
+    {n:"Chicken thigh, cooked", a:["chicken thigh"], base:"oz", g:28.35, per:[59,7.4,0,3,0], def:3, alt:{each:3}},
+    {n:"Ground beef 90/10, cooked", a:["lean ground beef","ground beef 90/10","90/10 ground beef"], base:"oz", g:28.35, per:[58,6.5,0,3.3,0], def:4},
+    {n:"Ground beef 80/20, cooked", a:["ground beef","hamburger meat","ground beef 80/20"], base:"oz", g:28.35, per:[72,6.8,0,4.8,0], def:4},
+    {n:"Ground turkey, cooked", a:["ground turkey"], base:"oz", g:28.35, per:[57,7.3,0,3,0], def:4},
+    {n:"Steak (sirloin), cooked", a:["steak","sirloin","sirloin steak","ribeye","beef steak"], base:"oz", g:28.35, per:[55,8,0,2.3,0], def:6, v:false},
+    {n:"Salmon, cooked", a:["salmon"], base:"oz", g:28.35, per:[58,6.3,0,3.5,0], def:6},
+    {n:"Tilapia, cooked", a:["tilapia","white fish","cod"], base:"oz", g:28.35, per:[36,7.4,0,.8,0], def:6},
+    {n:"Shrimp, cooked", a:["shrimp","prawns"], base:"oz", g:28.35, per:[28,6.8,.2,.3,0], def:4},
+    {n:"Tuna, canned in water", a:["tuna","canned tuna","tuna fish"], base:"each", g:142, per:[120,26,0,1,0], def:1, unitWord:"can", unitsAsEach:["can"]},
+    {n:"Pork chop, cooked", a:["pork chop","pork"], base:"oz", g:28.35, per:[57,7.5,0,2.8,0], def:5},
+    {n:"Turkey breast, deli", a:["turkey","deli turkey","turkey breast","sliced turkey"], base:"oz", g:28.35, per:[30,6,.6,.3,0], def:3},
+    {n:"Tofu, firm", a:["tofu"], base:"oz", g:28.35, per:[22,2.5,.6,1.3,.3], def:4},
+    {n:"Black beans, cooked", a:["black beans","beans","pinto beans","kidney beans"], base:"cup", g:172, per:[227,15,41,.9,15], def:.5},
+    // dairy
+    {n:"Milk, 2%", a:["milk","2% milk","2 percent milk","reduced fat milk"], base:"cup", g:244, per:[122,8.1,11.7,4.8,0], def:1},
+    {n:"Whole milk", a:["whole milk"], base:"cup", g:244, per:[149,7.7,11.7,7.9,0], def:1},
+    {n:"Skim milk", a:["skim milk","nonfat milk","fat free milk"], base:"cup", g:245, per:[83,8.3,12.2,.2,0], def:1},
+    {n:"Almond milk, unsweetened", a:["almond milk"], base:"cup", g:240, per:[37,1.4,1.4,2.7,.5], def:1},
+    {n:"Oat milk", a:["oat milk"], base:"cup", g:240, per:[120,3,16,5,2], def:1, v:true},
+    {n:"Greek yogurt, nonfat", a:["greek yogurt","nonfat greek yogurt","plain greek yogurt"], base:"cup", g:227, per:[133,23,8,.9,0], def:.75, alt:{each:.75, container:.75}},
+    {n:"Yogurt, flavored", a:["yogurt","flavored yogurt","fruit yogurt"], base:"each", g:170, per:[150,6,25,2,0], def:1, unitWord:"container", unitsAsEach:["container","cup"], v:true},
+    {n:"Cottage cheese, 2%", a:["cottage cheese"], base:"cup", g:226, per:[183,24,9.5,5,0], def:.5},
+    {n:"Cheddar cheese", a:["cheese","cheddar","cheddar cheese","cheese slice","slice of cheese","american cheese"], base:"oz", g:28.35, per:[113,7,.4,9.3,0], def:1, alt:{each:.75}},
+    {n:"String cheese", a:["string cheese","cheese stick","mozzarella stick"], base:"each", g:28, per:[80,7,1,6,0], def:1},
+    {n:"Cream cheese", a:["cream cheese"], base:"tbsp", g:14.5, per:[50,.9,.8,5,0], def:2},
+    {n:"Butter", a:["butter"], base:"tbsp", g:14.2, per:[102,.1,0,11.5,0], def:1, alt:{each:.33, pat:.33}},
+    // fats, spreads, add-ins
+    {n:"Olive oil", a:["olive oil","oil","cooking oil","vegetable oil"], base:"tbsp", g:13.5, per:[119,0,0,13.5,0], def:1},
+    {n:"Peanut butter", a:["peanut butter","pb"], base:"tbsp", g:16, per:[95,3.5,3.5,8,1], def:2},
+    {n:"Jam or jelly", a:["jelly","jam","preserves"], base:"tbsp", g:20, per:[56,.1,14,0,.2], def:1},
+    {n:"Honey", a:["honey"], base:"tbsp", g:21, per:[64,.1,17,0,0], def:1},
+    {n:"Sugar", a:["sugar"], base:"tsp", g:4.2, per:[16,0,4.2,0,0], def:1},
+    {n:"Half-and-half", a:["cream","half and half","half-and-half"], base:"tbsp", g:15, per:[20,.4,.6,1.7,0], def:1},
+    {n:"Coffee creamer", a:["creamer","coffee creamer"], base:"tbsp", g:15, per:[35,0,5,1.5,0], def:1, v:true},
+    {n:"Avocado", a:["avocado"], base:"each", g:136, per:[227,2.7,12,21,9.2], def:.5, size:true},
+    {n:"Guacamole", a:["guacamole","guac"], base:"tbsp", g:15, per:[25,.3,1.3,2.2,1], def:2},
+    {n:"Salsa", a:["salsa"], base:"tbsp", g:16, per:[5,.2,1,0,.3], def:2},
+    {n:"Ketchup", a:["ketchup"], base:"tbsp", g:17, per:[17,.2,4.5,0,0], def:1},
+    {n:"Mayonnaise", a:["mayo","mayonnaise"], base:"tbsp", g:13.8, per:[94,.1,.1,10.3,0], def:1},
+    {n:"Ranch dressing", a:["ranch","ranch dressing"], base:"tbsp", g:15, per:[65,.2,.9,6.7,0], def:2},
+    // fruit and vegetables
+    {n:"Banana", a:["banana"], base:"each", g:118, per:[105,1.3,27,.4,3.1], def:1, size:true},
+    {n:"Apple", a:["apple"], base:"each", g:182, per:[95,.5,25,.3,4.4], def:1, size:true},
+    {n:"Orange", a:["orange"], base:"each", g:131, per:[62,1.2,15.4,.2,3.1], def:1, size:true},
+    {n:"Strawberries", a:["strawberries","strawberry"], base:"cup", g:152, per:[49,1,11.7,.5,3], def:1},
+    {n:"Blueberries", a:["blueberries","blueberry"], base:"cup", g:148, per:[84,1.1,21,.5,3.6], def:1},
+    {n:"Grapes", a:["grapes","grape"], base:"cup", g:151, per:[104,1.1,27,.2,1.4], def:1},
+    {n:"Broccoli, cooked", a:["broccoli"], base:"cup", g:156, per:[55,3.7,11,.6,5.1], def:1},
+    {n:"Spinach, raw", a:["spinach"], base:"cup", g:30, per:[7,.9,1.1,.1,.7], def:2},
+    {n:"Green beans", a:["green beans"], base:"cup", g:125, per:[44,2.4,10,.4,4], def:1},
+    {n:"Carrot", a:["carrot","baby carrots"], base:"each", g:61, per:[25,.6,6,.1,1.7], def:1},
+    {n:"Baked potato", a:["potato","baked potato"], base:"each", g:173, per:[161,4.3,37,.2,3.8], def:1, size:true},
+    {n:"Sweet potato", a:["sweet potato","yam"], base:"each", g:130, per:[112,2,26,.1,3.9], def:1, size:true},
+    // nuts and snacks
+    {n:"Almonds", a:["almonds","almond"], base:"oz", g:28.35, per:[164,6,6,14,3.5], def:1, alt:{handful:1}},
+    {n:"Peanuts", a:["peanuts"], base:"oz", g:28.35, per:[161,7.3,4.6,14,2.4], def:1, alt:{handful:1}},
+    {n:"Walnuts", a:["walnuts"], base:"oz", g:28.35, per:[185,4.3,3.9,18.5,1.9], def:1, alt:{handful:1}},
+    {n:"Potato chips", a:["chips","potato chips"], base:"oz", g:28.35, per:[152,2,15,10,1], def:1, alt:{bag:1}, v:true},
+    {n:"Dark chocolate", a:["dark chocolate","chocolate"], base:"oz", g:28.35, per:[170,2.2,13,12,3.1], def:1, v:true},
+    {n:"Whey protein", a:["whey","protein powder","scoop of protein","whey protein","protein scoop"], base:"each", g:31, per:[120,24,3,1.5,0], def:1, unitWord:"scoop", unitsAsEach:["scoop"]},
+    {n:"Protein shake (ready to drink)", a:["protein shake","protein drink","premier protein","fairlife shake"], base:"each", per:[160,30,6,3,1], def:1, unitWord:"bottle", unitsAsEach:["bottle"], v:true},
+    {n:"Protein bar", a:["protein bar","quest bar"], base:"each", per:[210,20,22,7,3], def:1, v:true},
+    {n:"Granola bar", a:["granola bar"], base:"each", per:[100,2,18,3,1], def:1, v:true},
+    // drinks (per fluid ounce, or per cup where natural)
+    {n:"Coffee, black", a:["coffee","black coffee","cup of coffee","iced coffee","americano"], base:"cup", per:[2,.3,0,0,0], def:1, note:"black; add cream or sugar as their own items", alt:{each:1.5}},
+    {n:"Espresso", a:["espresso","shot of espresso"], base:"each", per:[1,.1,0,0,0], def:1, unitWord:"shot", unitsAsEach:["shot"]},
+    {n:"Tea, unsweetened", a:["tea","green tea","black tea","unsweetened tea"], base:"cup", per:[2,0,.5,0,0], def:1},
+    {n:"Orange juice", a:["orange juice","oj","juice"], base:"cup", per:[112,1.7,26,.5,.5], def:1},
+    {n:"Soda", a:["soda","coke","pepsi","sprite","pop"], base:"floz", per:[11.7,0,3.25,0,0], def:12, note:"regular, not diet"},
+    {n:"Diet soda", a:["diet soda","diet coke","coke zero","diet pepsi"], base:"floz", per:[0,0,0,0,0], def:12},
+    {n:"Beer", a:["beer"], base:"floz", per:[12.8,.13,1.05,0,0], def:12},
+    {n:"Light beer", a:["light beer"], base:"floz", per:[8.6,.08,.48,0,0], def:12},
+    {n:"Wine", a:["wine","red wine","white wine","glass of wine"], base:"floz", per:[24.6,.02,.76,0,0], def:5, alt:{glass:5}},
+    {n:"Sports drink", a:["gatorade","powerade","sports drink"], base:"floz", per:[7,0,1.8,0,0], def:20},
+    {n:"Water", a:["water","sparkling water","seltzer"], base:"floz", per:[0,0,0,0,0], def:16},
+  ];
+
+  // Mixed or restaurant dishes are deliberately absent: a sandwich, burrito or bowl goes to the reviewed AI estimate.
+  const NUM_WORDS = {a:1, an:1, one:1, two:2, three:3, four:4, five:5, six:6, seven:7, eight:8, nine:9, ten:10, eleven:11, twelve:12,
+    half:.5, quarter:.25, couple:2, dozen:12, single:1, double:2, few:3};
+  const UNIT_WORDS = {
+    cup:"cup", cups:"cup", c:"cup", tablespoon:"tbsp", tablespoons:"tbsp", tbsp:"tbsp", tbs:"tbsp", tbl:"tbsp",
+    teaspoon:"tsp", teaspoons:"tsp", tsp:"tsp", ounce:"oz", ounces:"oz", oz:"oz", gram:"g", grams:"g", g:"g",
+    pound:"lb", pounds:"lb", lb:"lb", lbs:"lb", ml:"ml", milliliter:"ml", milliliters:"ml",
+    slice:"each", slices:"each", piece:"each", pieces:"each", pc:"each", pcs:"each", strip:"each", strips:"each",
+    link:"each", links:"each", patty:"each", patties:"each", whole:"each", item:"each", items:"each", egg:"each",
+    scoop:"scoop", scoops:"scoop", can:"can", cans:"can", bottle:"bottle", bottles:"bottle", glass:"glass", glasses:"glass",
+    container:"container", containers:"container", serving:"serving", servings:"serving", bowl:"bowl", bowls:"bowl",
+    handful:"handful", handfuls:"handful", bag:"bag", bags:"bag", pat:"pat", pats:"pat", shot:"shot", shots:"shot",
+    mug:"cup", mugs:"cup", breast:"each", breasts:"each", fillet:"each", fillets:"each", stick:"each", sticks:"each",
+  };
+  const SIZE = {small:.75, medium:1, large:1.25, big:1.25, "extra large":1.5, jumbo:1.5};
+  const PREP = ["scrambled","fried","boiled","hard boiled","hard-boiled","poached","grilled","baked","roasted","toasted",
+    "steamed","sauteed","sautéed","raw","cooked","plain","fresh","sliced","chopped","crispy","over easy","sunny side up"];
+  const FILLER = new Set(["of","some","the","my","i","had","ate","have","drank","with","just","about","around","approximately",
+    "roughly","like","also","then","for","breakfast","lunch","dinner","snack","and","plus","x","maybe","probably","mostly","and a"]);
+  const FAT_PREP = new Set(["scrambled","fried","sauteed","sautéed","over easy","sunny side up"]);
+
+  const norm = s => String(s || "").normalize("NFKC").toLowerCase().replace(/[’']/g, "").replace(/½/g, " 1/2").replace(/¼/g, " 1/4").replace(/¾/g, " 3/4")
+    .replace(/(\d)(oz|g|ml|lb|lbs|cups?|tbsp|tsp)\b/g, "$1 $2").replace(/[^a-z0-9/.%\s-]/g, " ").replace(/(?<!\d)\.|\.(?!\d)/g, " ").replace(/\s+/g, " ").trim();
+  const sing = w => w.length > 3 && /ies$/.test(w) ? w.slice(0, -3) + "y" : w.length > 3 && /(ches|shes|xes|oes)$/.test(w) ? w.slice(0, -2) : w.length > 2 && /[^s]s$/.test(w) ? w.slice(0, -1) : w;
+  const key = s => norm(s).split(" ").map(sing).join(" ");
+
+  // Alias index, longest alias first, so "whole wheat toast" wins over "toast" and "turkey bacon" over "bacon".
+  const ALIASES = [];
+  for (const food of T) for (const alias of [food.n, ...food.a]) ALIASES.push({k:key(alias), food});
+  ALIASES.sort((x, y) => y.k.split(" ").length - x.k.split(" ").length || y.k.length - x.k.length);
+
+  // Splitting. "mac and cheese" style names would split badly, but none are in the table, so a split piece that
+  // doesn't resolve simply goes to review. "with" splits too: "coffee with cream" is coffee plus cream.
+  // Dish names that contain "and" stay whole (and so go to review); "half and half" is a cream.
+  const COMPOUND = /\b(?:mac and cheese|macaroni and cheese|half and half|peanut butter and jelly|pb and j|salt and pepper|fish and chips|rice and beans|surf and turf|bread and butter|biscuits and gravy|chicken and waffles|chicken and rice)\b/g;
+  const WORD_AND_HALF = /\b(one|two|three|four|five|six|seven|eight|nine|ten)\s+and\s+(?:a\s+)?half\b/g;
+  function segments(text) {
+    const parts = String(text || "").split(/\s*(?:[,;\n]|&|\+)\s*/);
+    const out = [];
+    for (const part of parts) {
+      const n = norm(part).replace(COMPOUND, m => m.replace(/ /g, "-")).replace(WORD_AND_HALF, (m, w) => String(NUM_WORDS[w] + .5)).replace(/\b(\d+)\s+and\s+(?:a\s+)?(?:half|1\/2)\b/g, "$1.5").replace(/\b(?:a|one)\s+and\s+(?:a\s+)?half\b/g, "1.5");
+      for (const piece of n.split(/\s+(?:and|with|plus|then)\s+|^(?:and|with|plus|then)\s+/)) if (piece.trim()) out.push(piece.trim());
+    }
+    return out;
+  }
+  function readNumber(tokens, i) {
+    const t = tokens[i];
+    if (t == null) return null;
+    let m = /^(\d+)\/(\d+)$/.exec(t);
+    if (m && +m[2]) return {value:+m[1] / +m[2], used:1};
+    if (/^\d+(?:\.\d+)?$/.test(t)) {
+      const next = /^(\d+)\/(\d+)$/.exec(tokens[i + 1] || "");      // "1 1/2"
+      if (next && +next[2]) return {value:+t + +next[1] / +next[2], used:2};
+      return {value:+t, used:1};
+    }
+    if (Object.hasOwn(NUM_WORDS, t)) {
+      if ((t === "a" || t === "an") && (tokens[i + 1] === "half" || tokens[i + 1] === "quarter")) return {value:NUM_WORDS[tokens[i + 1]], used:2, vague:false};
+      if (t === "a" && tokens[i + 1] === "couple") return {value:2, used:2, vague:true};
+      if (t === "a" && tokens[i + 1] === "few") return {value:3, used:2, vague:true};
+      return {value:NUM_WORDS[t], used:1, vague:t === "few" || t === "couple", article:t === "a" || t === "an"};
+    }
+    return null;
+  }
+
+  // Longest alias found as consecutive words. Returns the food and the token positions it used.
+  function findFood(tokens) {
+    const words = tokens.map(sing);
+    for (const {k, food} of ALIASES) {
+      const want = k.split(" ");
+      for (let i = 0; i + want.length <= words.length; i++) {
+        if (want.every((w, j) => words[i + j] === w)) return {food, alias:k, from:i, to:i + want.length};
+      }
+    }
+    return null;
+  }
+
+  // How many base units the stated amount is, or null when the unit doesn't fit the food.
+  function toBase(food, qty, unit) {
+    const b = food.base, alt = food.alt || {};
+    if (!unit) return b === "each" ? qty : qty * food.def;
+    if (unit === "serving") return qty * food.def;
+    if (Object.hasOwn(alt, unit)) return qty * alt[unit];
+    if (b === "each" && (unit === "each" || food.unitsAsEach?.includes(unit))) return qty;
+    if (unit === "each") return null;
+    const volume = {cup:1, tbsp:1 / 16, tsp:1 / 48, floz:1 / 8, ml:1 / 236.6, glass:1, can:1.5, bottle:2, bowl:1.5};
+    const weight = {oz:1, lb:16, g:1 / 28.35};
+    if (b === "cup" && Object.hasOwn(volume, unit)) return qty * volume[unit];
+    if (b === "tbsp" && Object.hasOwn(volume, unit)) return qty * volume[unit] * 16;
+    if (b === "tsp" && Object.hasOwn(volume, unit)) return qty * volume[unit] * 48;
+    if (b === "floz" && Object.hasOwn(volume, unit)) return qty * volume[unit] * 8;
+    if (b === "floz" && unit === "oz") return qty;                      // "16 oz water" means fluid ounces
+    if (b === "oz" && Object.hasOwn(weight, unit)) return qty * weight[unit];
+    if (Object.hasOwn(weight, unit) && food.g) return qty * weight[unit] * 28.35 / food.g;   // weight of a per-item or per-cup food
+    return null;
+  }
+
+  const FRACTION = {25:"1/4", 33:"1/3", 50:"1/2", 67:"2/3", 75:"3/4"};
+  const fmt = n => {
+    const whole = Math.floor(n + 1e-9), part = Math.round((n - whole) * 100);
+    if (part === 0 || part === 100) return String(Math.round(n));
+    if (FRACTION[part]) return whole ? `${whole} ${FRACTION[part]}` : FRACTION[part];
+    return String(Math.round(n * 10) / 10);
+  };
+  const PLURAL = {patty:"patties", glass:"glasses", oz:"oz", "fl oz":"fl oz", tbsp:"tbsp", tsp:"tsp", g:"g", lb:"lb", ml:"ml"};
+  const plural = (word, n) => !word ? "" : n <= 1 ? word : PLURAL[word] || word + "s";
+  const UNIT_LABEL = {floz:"fl oz", each:null, can:"can", bottle:"bottle", glass:"glass", container:"container", serving:"serving",
+    bowl:"bowl", handful:"handful", bag:"bag", pat:"pat", shot:"shot", scoop:"scoop"};
+  function amountText(food, qty, unit, sized, sizeWord) {
+    if (unit) {
+      const word = Object.hasOwn(UNIT_LABEL, unit) ? (UNIT_LABEL[unit] ?? (food.unitWord && food.unitWord !== "large" ? food.unitWord : "")) : unit;
+      return `${fmt(qty)}${word ? " " + plural(word, qty) : ""}`;
+    }
+    if (food.base === "each") {
+      const word = food.unitWord && food.unitWord !== "large" ? food.unitWord : "";
+      return `${fmt(qty)}${food.size && sizeWord ? " " + sizeWord : ""}${word ? " " + plural(word, qty) : ""}`;
+    }
+    const word = food.base === "floz" ? "fl oz" : food.base;
+    return `${fmt(sized)} ${plural(word, sized)}`;
+  }
+
+  // Two-word phrases become one token before reading, so "whole milk", "fl oz" and "over easy" stay together.
+  const PHRASES = [[/\bfl(?:uid)?\.? ?(?:oz|ounces?)\b/g, "floz"], [/\bextra large\b/g, "extralarge"], [/\bhard[ -]boiled\b/g, "hardboiled"],
+    [/\bover easy\b/g, "overeasy"], [/\bsunny side up\b/g, "sunnysideup"]];
+  const SIZE_TOKEN = {...SIZE, extralarge:1.5};
+  const PREP_TOKEN = new Set([...PREP.filter(p => !p.includes(" ")), "hardboiled", "overeasy", "sunnysideup"]);
+  const FAT_TOKEN = new Set(["scrambled","fried","sauteed","sautéed","overeasy","sunnysideup"]);
+  const UNIT_TOKEN = {...UNIT_WORDS, floz:"floz"};
+  const PREP_LABEL = {hardboiled:"hard-boiled", overeasy:"over-easy", sunnysideup:"sunny-side-up"};
+
+  function parseSegment(segment) {
+    let text = segment;
+    for (const [re, to] of PHRASES) text = text.replace(re, to);
+    const tokens = text.split(" ").filter(Boolean);
+    let qty = null, vague = false, i = 0;
+    const lead = readNumber(tokens, 0);
+    if (lead) { qty = lead.value; vague = !!lead.vague; i = lead.used; }
+    const rest = tokens.slice(i);
+    const hit = findFood(rest);
+    if (!hit) return {unresolved:segment};
+    let unit = null, size = 1, sizeWord = "";
+    const prep = [];
+    for (let j = 0; j < rest.length; j++) {
+      if (j >= hit.from && j < hit.to) continue;
+      const t = rest[j];
+      if (PREP_TOKEN.has(t)) { prep.push(t); continue; }
+      if (Object.hasOwn(SIZE_TOKEN, t)) { size = SIZE_TOKEN[t]; sizeWord = t === "extralarge" ? "extra large" : t; continue; }
+      if (Object.hasOwn(UNIT_TOKEN, t) && !unit) { unit = UNIT_TOKEN[t]; continue; }
+      if (qty === null) { const n = readNumber(rest, j); if (n) { qty = n.value; vague = !!n.vague; j += n.used - 1; continue; } }
+      if (FILLER.has(t) || t === "a" || t === "an") continue;
+      // A word that isn't part of the food name means a different or mixed food ("chicken sandwich",
+      // "steak burrito"): leave it for review rather than guess.
+      return {unresolved:segment};
+    }
+    const food = hit.food;
+    const stated = qty !== null;
+    if (!stated) qty = 1;
+    const base = toBase(food, qty, unit);
+    if (base === null || !Number.isFinite(base) || base <= 0) return {unresolved:segment, reason:"unit"};
+    if (base > food.def * 40) return {unresolved:segment, reason:"amount"};   // "200 eggs" is a typo, not a meal
+    const sized = food.size ? base * size : base;
+    const v = food.per.map(x => x * sized);
+    const assumptions = [];
+    const portionAssumed = !unit && food.base !== "each";
+    if (portionAssumed) assumptions.push(`assumed ${amountText(food, qty, null, sized, sizeWord)}`);
+    else if (!stated && food.base === "each" && food.def !== 1) assumptions.push(`assumed 1${food.unitWord && food.unitWord !== "large" ? " " + food.unitWord : ""}`);
+    if (vague) assumptions.push("amount was approximate");
+    if (prep.some(p => FAT_TOKEN.has(p))) assumptions.push("cooking butter or oil not included");
+    if (food.note) assumptions.push(food.note);
+    if (food.v) assumptions.push("brands and recipes vary widely");
+    const prepToken = prep.find(p => p !== "cooked" && p !== "plain" && p !== "fresh") || "";
+    const prepWord = PREP_LABEL[prepToken] || prepToken;
+    const label = prepWord ? prepWord[0].toUpperCase() + prepWord.slice(1) + " " + food.n.charAt(0).toLowerCase() + food.n.slice(1) : food.n;
+    const name = `${label} (${amountText(food, qty, unit, sized, sizeWord)})`.slice(0, 120);
+    const confidence = food.v || vague || portionAssumed ? "medium" : "high";
+    return {item:{name, food:food.n, cal:Math.round(v[0]), protein:Math.round(v[1] * 10) / 10, carbs:Math.round(v[2] * 10) / 10,
+      fat:Math.round(v[3] * 10) / 10, fiber:Math.round(v[4] * 10) / 10, confidence, assumptions}};
+  }
+
+  // Returns {items, unresolved, complete}. complete means every part of the text was understood.
+  function parseMeal(text) {
+    const raw = String(text || "").slice(0, 1200);
+    const items = [], unresolved = [];
+    for (const segment of segments(raw)) {
+      const words = segment.split(" ").filter(w => !FILLER.has(w));
+      if (!words.length) continue;
+      const r = parseSegment(segment);
+      if (r.item) items.push(r.item); else unresolved.push(r.unresolved);
+    }
+    return {items:items.slice(0, 20), unresolved, complete:items.length > 0 && !unresolved.length};
+  }
+
+  // Dashboard math. A ring never claims progress for an unrecorded nutrient, and remaining never goes negative:
+  // over target is reported as "over".
+  function ring(consumed, target) {
+    const c = Number.isFinite(consumed) && consumed > 0 ? consumed : 0;
+    if (!Number.isFinite(target) || target <= 0) return {pct:0, remaining:null, over:0, hasTarget:false};
+    return {pct:Math.min(1, c / target), remaining:Math.max(0, Math.round(target - c)), over:Math.max(0, Math.round(c - target)), hasTarget:true};
+  }
+  // Share of recorded calories from each macro (only entries that record that macro count).
+  function macroSplit(totals) {
+    const p = (totals.protein || 0) * 4, c = (totals.carbs || 0) * 4, f = (totals.fat || 0) * 9, sum = p + c + f;
+    if (!sum) return null;
+    return {protein:Math.round(p / sum * 100), carbs:Math.round(c / sum * 100), fat:Math.round(f / sum * 100)};
+  }
+  // Foods logged recently, newest first, one per name, for one-tap re-logging. Reads stored diary days only.
+  function recentFoods(food, today, days = 14, limit = 8) {
+    const out = [], seen = new Set();
+    if (!food || typeof food !== "object") return out;
+    const keys = Object.keys(food).filter(d => /^\d{4}-\d{2}-\d{2}$/.test(d) && d <= today).sort().reverse();
+    const oldest = new Date(Date.parse(today) - days * 86400e3).toISOString().slice(0, 10);
+    for (const d of keys) {
+      if (d < oldest) break;
+      const rows = Array.isArray(food[d]) ? food[d] : [];
+      for (let i = rows.length - 1; i >= 0; i--) {
+        const r = rows[i];
+        if (!r || typeof r.name !== "string" || !r.name.trim()) continue;
+        if (!(typeof r.cal === "number" && Number.isFinite(r.cal) && r.cal >= 0)) continue;
+        const k = r.name.trim().toLowerCase();
+        if (seen.has(k)) continue;
+        seen.add(k); out.push({day:d, entry:r});
+        if (out.length >= limit) return out;
+      }
+    }
+    return out;
+  }
+
+  const api = {parseMeal, segments, ring, macroSplit, recentFoods, table:T, key};
+  if (typeof module === "object" && module.exports) module.exports = api; else root.RWNutrition = api;
+})(typeof window === "undefined" ? globalThis : window);

@@ -11,6 +11,7 @@ const requestGate = createRequestGate(process.env);
 if (requestGate.invalid.length) console.warn("AI paused: invalid limit settings:", requestGate.invalid.join(", "));
 
 const { lookup, barcodeValid } = require("./barcode");
+const { webBuildFingerprint, minNativeVersion } = require("./web-build");
 const { coachAudio, guidedSpeech, speechModel, previewCue, recurringCueSpec } = require("./coach-voice");
 const { startCoachCall } = require("./live-coach");
 const MODEL_CHECK = require("./model-compare");
@@ -61,6 +62,8 @@ function testBudgetLeft(now = new Date()) {
   return true;
 }
 const PUB = path.join(__dirname, "public");
+// Automatic updates: computed once per process (a deploy starts a new process with the new files).
+const WEB_BUILD = webBuildFingerprint(PUB), MIN_NATIVE = minNativeVersion();
 const {createDeviceAccess, equalSecret, cookie, PENDING_COOKIE} = require("./ai-device-access");
 const DEVICE_ACCESS = createDeviceAccess(process.env.RW_AI_ACCESS_FILE,process.env.RW_AI_ACCESS_ADMIN_KEY,{publicDir:PUB,warn:console.warn});
 function sameDeviceOrigin(req){
@@ -276,7 +279,9 @@ const server = http.createServer(async (req, res) => {
         limits:{perMinute:PER_MINUTE, daily:requestGate.dailyLimit > 0 ? requestGate.dailyLimit : null},
         disabled:SWITCHES.disabled,
         // BR3-20: which deployed commit is answering, so incidents name the exact build. Public anyway (open repository).
-        commit:/^[0-9a-f]{7,40}$/i.test(process.env.RAILWAY_GIT_COMMIT_SHA || "") ? process.env.RAILWAY_GIT_COMMIT_SHA.slice(0, 7) : null
+        commit:/^[0-9a-f]{7,40}$/i.test(process.env.RAILWAY_GIT_COMMIT_SHA || "") ? process.env.RAILWAY_GIT_COMMIT_SHA.slice(0, 7) : null,
+        // Automatic updates: the deployed web app's content fingerprint, and the oldest compatible iPhone app version.
+        web:WEB_BUILD, minNative:MIN_NATIVE
       }, undefined, {"Cache-Control":"no-store",...(device?.renewCookie?{"Set-Cookie":device.renewCookie}:{})});
     }
     if (p.startsWith("/api/ai-access/")) {

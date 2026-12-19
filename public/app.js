@@ -323,6 +323,56 @@ async function deviceAccessPost(action,pass=""){
   if(!response.ok&&result.status!=="expired")throw Object.assign(new Error(result.error||"Device access could not be updated. Try again."),{status:response.status});
   return result;
 }
+/* ---- Automatic app updates (see app-update.js) ----
+   Checks when BeyondRep opens, when it returns to the screen (at most once a minute) and every 30 minutes while open.
+   A new web build reloads itself only at a safe moment; Settings → Reload app update stays as a manual recovery. */
+let appUpdate=null;
+const appUpdateUnsavedInput=()=>[...document.querySelectorAll("#view input,#view textarea,#view select,#sheet input,#sheet textarea")].some(el=>
+  el===document.activeElement||(!["checkbox","radio","file","range","button","submit","hidden"].includes(el.type)&&"defaultValue" in el&&el.value!==el.defaultValue));
+function appUpdateProbes(){
+  return {
+    activeWorkout:!!ACTIVE,
+    sheetOpen:!!document.getElementById("sheet")||!!document.querySelector("dialog[open]"),
+    coachBusy:!!(coachBusy||coachChangeBusy||coachChangeQuestion||coachAiTodayPending||coachToolRun),
+    voiceCapture:!!(coachCapture||privateWorkoutDictation||nativeGuidedCaptureId!=null),
+    speaking:!!(window.speechSynthesis?.speaking||completedRecapSpeech),
+    mediaPlaying:[...document.querySelectorAll("audio,video")].some(m=>!m.paused&&!m.ended&&m.currentTime>0&&!m.muted),
+    foodDraft:!!foodDraft,
+    unsavedInput:appUpdateUnsavedInput(),
+    cameraOpen:route()==="camera"||!!document.querySelector("video[data-live],.camera-live"),
+  };
+}
+function startAutomaticUpdates(){
+  const U=window.RWAppUpdate;
+  if(!U||appUpdate)return;
+  appUpdate=U.create({
+    localStorage, sessionStorage, fetch:(url,init)=>fetch(url,init),
+    fetchHealth:()=>readServerHealth(),
+    registration:()=>navigator.serviceWorker?.getRegistration?.()??Promise.resolve(null),
+    online:()=>navigator.onLine!==false,
+    visible:()=>!document.hidden,
+    probes:appUpdateProbes,
+    hash:()=>location.hash, scrollY:()=>window.scrollY,
+    reload:()=>location.reload(),
+    nativeVersion:()=>window.RW_NATIVE?.version||null,
+    onNativeUpdate:minimum=>{
+      // Only the web content updates itself. A native shell this old needs TestFlight or the App Store.
+      const key="br-native-update-notice-v1";
+      try{if(localStorage.getItem(key)===minimum)return;localStorage.setItem(key,minimum);}catch{}
+      setTimeout(()=>toast("A newer BeyondRep iPhone app is needed for some features. Update it from TestFlight or the App Store."),2500);
+    },
+    log:(name,extra)=>{try{window.__brLaunch?.mark(name,extra);}catch{}},
+  });
+  for(const type of ["pointerdown","keydown","touchstart","input"])
+    document.addEventListener(type,()=>appUpdate.noteInput(),{capture:true,passive:true});
+  document.addEventListener("visibilitychange",()=>{if(document.hidden)appUpdate.hidden();else appUpdate.foreground();});
+  setInterval(()=>{if(!document.hidden)void appUpdate.check("periodic");},5*60e3);
+  void appUpdate.check("open");
+  // Put the person back where they were after an automatic update reload.
+  const {scroll}=U.consumeReload(sessionStorage);
+  if(scroll&&scroll.hash===location.hash&&Number.isFinite(scroll.y)&&scroll.y>0)
+    requestAnimationFrame(()=>requestAnimationFrame(()=>window.scrollTo(0,scroll.y)));
+}
 async function checkServer() {
   try {
     let j = await readServerHealth();
@@ -344,6 +394,7 @@ async function checkServer() {
       }catch{/* The pending request can be resumed from Settings. */}
     }
     SERVER=serverHealthState(j);
+    appUpdate?.noteHealth(j);
     const {provider}=SERVER;
     if (SERVER.diagnostics) setTimeout(() => void diagFlush({force:true}), 3000);
     lastCueHealth={provider,passcode:SERVER.passcode,disabled:SERVER.disabled.slice()};
@@ -1232,6 +1283,8 @@ function resyncDeviceIntegrations() {
   void retryHealthSaves();
 }
 window.addEventListener("rw-health-resume", resyncDeviceIntegrations);
+// The iPhone app says it went to the background: a safe moment for the automatic updater (app-update.js).
+window.addEventListener("rw-app-background", () => { try { appUpdate?.hidden?.(); } catch {} });
 document.addEventListener("visibilitychange", () => { if (!document.hidden) resyncDeviceIntegrations(); });
 let deviceIntegrationsStarted = false;
 function render() {
@@ -1666,7 +1719,7 @@ VIEWS.today = () => {
       <button class="btn sm ghost" data-premium="music">${ic("music",16)} Workout music</button>
     </div></div>`;
   const coach = `<section class="fp-card fp-coach today-coach today-photo-surface"${photo(cat === "recovery" ? "upper" : "recovery")} aria-label="${esc(cname)}">
-    <div class="fp-coach-hd"><span class="fp-coach-av" aria-hidden="true">${ic("coach",22)}<i class="${S.settings.coachMicMuted ? "off" : "on"}"></i></span><div><h3>${esc(cname)}</h3><span class="fp-sub">${micTxt}</span></div><a class="fp-icon" href="#settings/coach" aria-label="${esc(cname)} settings">${ic("more",20)}</a></div>
+    <div class="fp-coach-hd"><span class="fp-coach-av" aria-hidden="true">${ic("coach",22)}<i class="${S.settings.coachMicMuted || !noticeHidden() ? "off" : "on"}"></i></span><div><h3>${esc(cname)}</h3><span class="fp-sub">${noticeHidden() ? micTxt : "Offline · logging still works"}</span></div><a class="fp-icon" href="#settings/coach" aria-label="${esc(cname)} settings">${ic("more",20)}</a></div>
     <div class="today-coach-actions"><button class="fp-btn pri" data-act="liveCoach">${ic("mic",18)} Talk to ${esc(cname)}</button><a class="fp-btn ghost" href="#coach">Chat with ${esc(cname)}</a></div>
     ${!ACTIVE&&!S.pause&&window.RWProgramStudio?.hasReviewEvidence(p,SESS,+now)?'<a class="fp-btn ghost" href="#planstudio/adapt">Review recent training</a>':""}
   </section>`;
@@ -11698,7 +11751,7 @@ VIEWS.help = () => {
   <div class="card stack"><h3>If something isn’t working</h3><ul style="margin:0;padding-left:20px">
     <li><b>AI or voice says unavailable:</b> check the connection above, then ${SERVER.deviceAccessEnabled?"connect this device":"enter your passcode"} in Settings → AI features. You can keep logging sets by hand.</li>
     <li><b>Coach can’t hear you:</b> unmute the Coach microphone in Settings → Coach settings, allow microphone access for BeyondRep in iPhone Settings, and use headphones with a mic in a loud gym.</li>
-    <li><b>App looks out of date:</b> updates apply on their own when you leave the app (never during a workout). To get one right now: Settings → Reload app update.</li>
+    <li><b>App looks out of date:</b> BeyondRep updates itself when you’re not training. If it still looks old, use Settings → Reload app update.</li>
     <li><b>Data looks wrong or missing:</b> don’t delete anything. Save a backup from Settings → Your data, then report it below.</li>
     <li><b>Cancellation or restore:</b> BeyondRep has no paid subscription yet. To move to a new phone, save a backup and restore it there.</li></ul></div>
   <div class="card row between"><span><b>Detected problems</b><span class="small mute"> Errors, failed saves and voice cut-offs this phone noticed on its own. Stays on this device.</span></span><a class="btn" href="#diagnostics">Open</a></div>
@@ -12291,7 +12344,7 @@ VIEWS.settings = () => { const st = S.settings; const tg = (k, l) => `<label cla
     ["settingsAI","AI & privacy","you"],["settingsData","Backups","more"]];
   return `<div class="stack settings-page"><header class="card settings-overview">
     <div class="row between"><h1>Settings</h1><a class="btn sm" href="#profile">Fitness profile</a></div>
-    <div class="row between settings-version"><span class="small mute">Web build ${WEB_BUILD}${window.RW_NATIVE?.version ? " · iPhone app " + esc(window.RW_NATIVE.version) : ""}</span><button class="btn sm ghost" data-act="reloadBuild">Reload app update</button></div>
+    <div class="row between settings-version"><span class="small mute">Web build ${WEB_BUILD}${window.RW_NATIVE?.version ? " · iPhone app " + esc(window.RW_NATIVE.version) : ""} · updates install automatically</span><button class="btn sm ghost" data-act="reloadBuild">Reload app update</button></div>
   </header>
   <nav class="settings-shortcuts" aria-label="Settings sections">${sections.map(([id,label,icon])=>`<button type="button" class="btn" data-settings-jump="${id}">${ic(icon,18)} ${label}</button>`).join("")}</nav>
   <div class="card stack"><h3 id="settingsTraining" tabindex="-1">Workout day</h3><label class="f">Start of workout day<input type="time" id="workoutDayStartSetting" value="${RWDB.workoutDayStart(S)}"></label><p class="small mute">Defaults to midnight. For night shifts, set 03:00 to keep the previous workout day until 3 AM local time. You can also ask Coach to change this setting. This does not change nutrition dates, logged timestamps or reminder times.</p></div>
@@ -13707,6 +13760,31 @@ VIEWS.fuel = () => { if (!S.settings.nutritionOn) return `<div class="card empty
       ${target && known ? `<progress value="${pct}" max="100" aria-label="${label} goal progress"></progress>` : ""}
     </div>`;
   };
+  // Premium dashboard: a calorie ring with what's left, protein against its goal, and where the calories came from.
+  // Rings only show progress for recorded amounts and a target the person chose; nothing is invented.
+  const NC=window.RWNutrition;
+  const calKnown=!items.length||tot.cal.missing<items.length, proteinKnown=!items.length||tot.protein.missing<items.length;
+  const calRing=NC&&calKnown?NC.ring(tot.cal.sum,t.cal):null, proteinRing=NC&&proteinKnown?NC.ring(tot.protein.sum,t.protein):null;
+  const ringSvg=(r,size,stroke,cls)=>{
+    const rad=(size-stroke)/2, c=2*Math.PI*rad, off=c*(1-(r?.pct||0));
+    return `<svg class="fuel-ring ${cls}" viewBox="0 0 ${size} ${size}" width="${size}" height="${size}" aria-hidden="true" focusable="false">
+      <circle class="fuel-ring-track" cx="${size/2}" cy="${size/2}" r="${rad}" stroke-width="${stroke}"/>
+      <circle class="fuel-ring-fill${r?.over?" over":""}" cx="${size/2}" cy="${size/2}" r="${rad}" stroke-width="${stroke}" stroke-dasharray="${c.toFixed(2)}" stroke-dashoffset="${off.toFixed(2)}" style="--ring-c:${c.toFixed(2)}" transform="rotate(-90 ${size/2} ${size/2})"/></svg>`;
+  };
+  const split=NC?NC.macroSplit({protein:tot.protein.sum,carbs:tot.carbs.sum,fat:tot.fat.sum}):null;
+  const ringCenter=!calKnown?`<b>—</b><span>not recorded</span>`:calRing?.hasTarget
+    ?(calRing.over?`<b>${calRing.over.toLocaleString()}</b><span>over goal</span>`:`<b>${calRing.remaining.toLocaleString()}</b><span>kcal left</span>`)
+    :`<b>${Math.round(tot.cal.sum).toLocaleString()}</b><span>kcal eaten</span>`;
+  const recent=NC&&fuelDate===ymd()?NC.recentFoods(FOOD,fuelDate,21,12).filter(({entry})=>!items.some(row=>String(row?.name||"").trim().toLowerCase()===entry.name.trim().toLowerCase())).slice(0,8):[];
+  const dashboard=NC?`<div class="fuel-hero">
+      <div class="fuel-ring-wrap">${ringSvg(calRing,148,13,"cal")}<div class="fuel-ring-center">${ringCenter}</div></div>
+      <div class="fuel-hero-side">${proteinRing?.hasTarget?`<div class="fuel-mini"><div class="fuel-ring-wrap sm">${ringSvg(proteinRing,64,7,"protein")}<div class="fuel-ring-center sm"><b>${Math.round(proteinRing.pct*100)}%</b></div></div>
+        <div><span>Protein</span><strong>${proteinRing.over?"Goal met":proteinRing.remaining+" g left"}</strong></div></div>`:""}
+        ${split?`<div class="fuel-split" role="img" aria-label="Calories from protein ${split.protein}%, carbs ${split.carbs}%, fat ${split.fat}% (recorded amounts)">
+          <div class="fuel-split-bar"><i class="p" style="width:${split.protein}%"></i><i class="c" style="width:${split.carbs}%"></i><i class="f" style="width:${split.fat}%"></i></div>
+          <div class="fuel-split-key"><span><i class="p"></i>Protein ${split.protein}%</span><span><i class="c"></i>Carbs ${split.carbs}%</span><span><i class="f"></i>Fat ${split.fat}%</span></div></div>`:""}
+        ${!t.cal&&!t.protein?'<a class="small fuel-goal-link" href="#profile">Set calorie and protein goals</a>':""}</div>
+    </div>`:"";
   return `<div class="stack fuel-view">
   <header class="fuel-heading"><h1>Nutrition</h1><div class="fuel-date" aria-label="Journal date">
     <button class="btn sm" data-act="fuelDay" data-d="-1" aria-label="Previous day">‹</button>
@@ -13717,6 +13795,7 @@ VIEWS.fuel = () => { if (!S.settings.nutritionOn) return `<div class="card empty
   <section class="stack fuel-panel" data-fuel-panel="daily" aria-label="Daily log">
   <div><button class="btn sm ghost" id="chooseFuelDate" data-act="chooseFuelDate" type="button">Choose journal date</button></div>
   <section class="card fuel-dashboard" aria-label="Nutrition totals">
+    ${dashboard}
     ${metric("cal","Calories",t.cal," kcal")}
     <div class="fuel-macro-grid">
       ${metric("protein","Protein",t.protein," g")}${metric("carbs","Carbs",null," g")}${metric("fat","Fat",null," g")}
@@ -13725,6 +13804,8 @@ VIEWS.fuel = () => { if (!S.settings.nutritionOn) return `<div class="card empty
   </section>
   <section class="card stack fuel-entry"><h2>Add food</h2><div class="row fuel-estimate"><input type="text" id="mealText" aria-label="Describe a meal" placeholder="Describe it: 2 eggs, toast, black coffee"><button class="btn" data-act="mealText">Estimate</button></div>
   <div class="fp-tools fuel-tools"><button type="button" class="fp-tool" id="takeMealPhoto">${ic("camera",20)}<b>Take meal photo</b></button><button type="button" class="fp-tool" id="chooseMealPhoto">${ic("image",20)}<b>Choose meal photo</b></button><input type="file" accept="image/*" id="mealPhoto" hidden><input type="file" accept="image/*" id="mealPhotoReplacement" hidden><input type="file" accept="image/*" id="mealPhotoMorePicker" hidden><button class="fp-tool" data-premium="barcode">${ic("sets",20)}<b>Scan barcode</b></button><button class="fp-tool" data-act="manualFood">${ic("plus",20)}<b>Manual entry</b></button></div>
+  ${recent.length?`<div class="fuel-recent" aria-label="Log a recent food again"><span class="small mute">Recent</span><div class="fuel-recent-list">${recent.map(({day,entry})=>
+    `<button type="button" class="fuel-chip" data-act="relogFood" data-day="${esc(day)}" data-id="${esc(entry.id||"")}" aria-label="Log ${esc(entry.name)} again, ${Math.round(entry.cal)} calories"><b>${esc(entry.name.length>34?entry.name.slice(0,33)+"…":entry.name)}<small> · ${Math.round(entry.cal)} kcal</small></b></button>`).join("")}</div></div>`:""}
   <div class="row fuel-utilities"><button class="btn sm ghost" data-premium="savedMeals">${ic("star",16)} Saved meals</button>
   ${RWNutritionReview.mealClipFrame?'<button type="button" class="btn sm ghost" data-act="mealClipFrame">Choose meal clip</button>':""}</div>
   <p class="small mute" style="margin:0">Preview a meal photo on this device before deciding whether to estimate it. Estimates use AI with your consent. If you continue, the photo goes to ${providerLabel()} for this estimate and BeyondRep does not keep it on its server. Review and edit the estimate before saving. Manual entry works offline.</p></section>
@@ -14213,8 +14294,28 @@ async function prepareFoodPhoto(file,retake=null,append=null){
   }
   renderFoodDraft();
 }
+// A typed meal made only of foods in BeyondRep's table is estimated on this device: instant, offline and free.
+// Anything else (a mixed dish, an unknown food) goes to the AI estimate; if that fails, the foods that were
+// recognized are still offered for review with the rest named, never guessed.
+function applyLocalFoodEstimate(draft,local,fallback){
+  draft.rows=local.items.map(x=>({id:uid(),name:x.name,cal:String(x.cal),protein:String(x.protein),carbs:String(x.carbs),fat:String(x.fat),
+    src:"food table estimate (reviewed)"}));
+  draft.removedRow=null;draft.stage="review";draft.local=true;draft.error="";
+  const notes=local.items.filter(x=>x.assumptions.length).map(x=>`${x.food}: ${x.assumptions.join(", ")}.`);
+  draft.notes=("Estimated on this device from typical values, not package labels. "+notes.join(" ")).slice(0,500);
+  draft.ambiguous=local.unresolved.length?(`Not recognized: ${local.unresolved.join("; ")}. `+(fallback?`${fallback} `:"")+
+    "Add it with Manual entry, or describe it separately.").slice(0,500):"";
+  setFoodPhotoViews(draft,[],draft.photoFingerprints);
+  draft.text=null;draft.details=null;
+}
 async function estimateFoodDraft(draft){
   if(!currentFoodDraft(draft)||draft.saving||["loading","preparing"].includes(draft.stage)||(!draft.photo&&!draft.text))return;
+  let localPartial=null;
+  if(!draft.photo&&window.RWNutrition){
+    const local=RWNutrition.parseMeal(draft.text);
+    if(local.complete){applyLocalFoodEstimate(draft,local);renderFoodDraft();return;}
+    if(local.items.length)localPartial=local;
+  }
   draft.stage="loading";draft.error="";
   const controller=new AbortController();
   draft.controller=controller;
@@ -14249,7 +14350,8 @@ async function estimateFoodDraft(draft){
     draft.text=null;draft.details=null;
   }catch(error){
     if(!currentFoodDraft(draft)||controller.signal.aborted)return;
-    draft.stage="error";draft.error=error?.message||"Couldn’t estimate this meal.";
+    if(localPartial)applyLocalFoodEstimate(draft,localPartial,"The AI estimate wasn’t available.");
+    else {draft.stage="error";draft.error=error?.message||"Couldn’t estimate this meal.";}
   }finally{
     if(draft.controller===controller)draft.controller=null;
     if(currentFoodDraft(draft))renderFoodDraft();
@@ -15231,7 +15333,7 @@ VIEWS.coach = () => {
   const quick = [["timer","Short on time","I only have 25 minutes today — what should I keep?"],["swap","Equipment taken","The cable tower is taken. What do I swap?"],["cal","Missed a session","I missed Tuesday. What now?"],["heart","Something feels tight","My lower back feels tight — what should I change today?"]];
   return `<div class="stack fp-coachpage">
   <header class="fp-card fp-coach-hero">
-    <div class="fp-coach-top"><span class="fp-coach-av lg" aria-hidden="true">${ic("coach",30)}<i class="${muted ? "off" : "on"}"></i></span>
+    <div class="fp-coach-top"><span class="fp-coach-av lg" aria-hidden="true">${ic("coach",30)}<i class="${muted || !noticeHidden() ? "off" : "on"}"></i></span>
       <div class="grow"><h1>${cname}</h1><span class="fp-sub">AI coach · ${style}${inten ? ` · ${inten} intensity` : ""}</span></div>
       <a class="btn sm ghost coach-settings" href="#settings/coach" aria-label="Coach settings and voice previews">${ic("more",20)} Settings</a>
     </div>
@@ -15239,6 +15341,7 @@ VIEWS.coach = () => {
       <button class="fp-btn pri" data-act="liveCoach">${ic("mic",20)} Talk to ${cname}</button>
       <a class="fp-btn ghost" href="#build">Build a program with Coach</a>
     </div>
+    ${noticeHidden() ? "" : `<p class="coach-offline-note" role="status">You're offline. Live voice and AI replies need a connection; logging, timers and on-device answers keep working.</p>`}
     <div class="coach-status">
       <p class="small mute coach-mic-status">${muted ? "Microphone muted" : "Live voice uses your mic while connected"}</p>
       <p class="small mute">${cname} is an AI coach. Replies aren’t medical advice and can use up to ${COACH_RECENT_SESSION_LIMIT} recent workouts.</p>
@@ -20595,13 +20698,18 @@ async function coachSavedPortionIntake(question, request) {
   const noWrite=content=>coachPost(question,content,{foodIntakeNoWriteAt:Date.now()});
   // A new intake statement supersedes any earlier portion waiting for
   // approval, even if the new statement is unsupported or ambiguous.
+  let superseded=false;
   for(const message of CHAT){
     const change=message.change;
     if(change?.foodIntake&&change.status==="pending"){
       change.status="cancelled";
       coachChangeHandlers.delete(change.id);
+      superseded=true;
     }
   }
+  // Save the cancellation before anything else reads the stored chat: otherwise the AI path sees the in-memory
+  // chat differ from the saved one and refuses with "Your Coach chat changed in another tab".
+  if(superseded)await persistCoachChat();
   const {review,message}=await prepareReviewedFoodPortion(request);
   // Food the device can't match goes to the AI trainer, which can estimate it and log it with a review (food_log tool):
   // a report of a meal in other words ("I had a big mac and fries for lunch"). The saved-portion wording itself, a plan,
@@ -27056,6 +27164,24 @@ document.addEventListener("click", async e => {
       }break;
     }
     case "editManualFood": openManualFoodCorrection(b.dataset.day,+b.dataset.i,b.dataset.id);break;
+    case "relogFood": {
+      // One tap logs a recent food again to today, as a new entry with the same recorded values.
+      if(b.disabled||route()!=="fuel"||!S.settings.nutritionOn||fuelDate!==ymd()||foodDraft?.saving)break;
+      const day=fuelDate, source=(FOOD[b.dataset.day]||[]).find(e=>e&&e.id===b.dataset.id);
+      if(!source){toast("That food changed. Check your journal.");render();break;}
+      const copy={id:uid(),name:String(source.name).slice(0,120),src:"logged again"};
+      for(const k of foodEstimateFields)if(foodValueRecorded(source,k))copy[k]=Number(source[k]);
+      if(source.calFromMacros===true)copy.calFromMacros=true;
+      b.disabled=true;
+      try{
+        FOOD[day]=await RWDB.appendFoodEntries(day,[copy]);
+        const saved=(await RWDB.get("meals",day).catch(()=>null))?.find?.(e=>e?.id===copy.id);
+        if(!saved){toast("Couldn’t verify that entry. Check your journal.");}
+        else toast(`Logged ${copy.name}`);
+        if(route()==="fuel")render();
+      }catch{toast("Couldn’t log that food. Try again.");b.disabled=false;}
+      break;
+    }
     case "manualFood": sheet(`<h3>Manual entry</h3><div class="grid2">${[["name","Food & amount","text"],["cal","Calories","decimal"],["protein","Protein g","decimal"],["carbs","Carbs g","decimal"],["fat","Fat g","decimal"]].map(([k, l, m]) => `<label class="f">${l}<input type="text" inputmode="${m}" id="mf_${k}"></label>`).join("")}</div><p class="small mute">Common foods:</p><div class="seg" style="flex-wrap:wrap">${RW.FOODS.slice(0, 16).map((f, i) => `<button data-act="pickFood" data-i="${i}">${esc(f[0])}</button>`).join("")}</div><button class="btn pri" style="margin-top:10px" data-act="saveManual">Save</button>`); break;
     case "pickFood": { const f = RW.FOODS[+b.dataset.i]; [["name", f[0]], ["cal", f[1]], ["protein", f[2]], ["carbs", f[3]], ["fat", f[4]]].forEach(([k, v]) => $("#mf_" + k).value = v); break; }
     case "saveManual": {
@@ -28023,60 +28149,19 @@ const premiumBridge=RWPremium.install({
   void syncHeartRate();
   if (ACTIVE) native({type:"keepAwake", on:true});
   checkServer();
-  announceAppliedUpdate();
+  startAutomaticUpdates();
   if ("serviceWorker" in navigator) {
     const sw = navigator.serviceWorker;
     let controller = sw.controller;
+    // A new version took control: it is installed and cached. It activates by itself at the next safe moment.
     sw.addEventListener("controllerchange", () => {
-      if (controller && sw.controller !== controller) {
-        updateWaiting = true;
-        if (!applyUpdateIfSafe("installed")) toast(ACTIVE ? "A BeyondRep update is ready. It will apply after your workout, without interrupting it."
-          : "A BeyondRep update is ready. It will apply the next time you leave the app.");
-      }
+      if (controller && sw.controller !== controller) appUpdate?.noteWorkerUpdate();
       controller = sw.controller;
     });
-    // Apply a waiting update while the app is out of sight (switching apps, locking the phone), so the reload is
-    // invisible; never during a workout, an open sheet or a Coach call, or with unsaved typing on screen.
-    document.addEventListener("visibilitychange", () => { if (document.hidden) applyUpdateIfSafe("hidden"); });
-    window.addEventListener("rw-app-background", () => applyUpdateIfSafe("background"));
-    sw.register("./sw.js", {updateViaCache:"none"}).then(registration => {
-      if(typeof registration?.update!=="function")return;
-      document.addEventListener("visibilitychange", () => {
-        if (!document.hidden && navigator.onLine) void registration.update().catch(() => {});
-      });
-    }).catch(err => console.warn("sw", err));
+    sw.register("./sw.js", {updateViaCache:"none"}).catch(err => console.warn("sw", err));
   }
   if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
 })();
-// ---- Automatic web updates (no "Reload app update" needed) ----
-let updateWaiting = false;
-function updateBlocker() {
-  if (ACTIVE) return "workout";
-  if (document.querySelector("#sheet")) return "sheet";
-  const el = document.activeElement;
-  if (el && (el.isContentEditable || (/^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName) && !el.disabled && el.type !== "button"))) return "typing";
-  for (const f of document.querySelectorAll("main input, main textarea, main select")) {
-    if (f.type === "file" || f.type === "button" || f.type === "submit" || f.disabled) continue;
-    const dirty = f.tagName === "SELECT" ? [...f.options].some(o => o.selected !== o.defaultSelected)
-      : f.type === "checkbox" || f.type === "radio" ? f.checked !== f.defaultChecked : f.value !== f.defaultValue;
-    if (dirty) return "unsaved";
-  }
-  return "";
-}
-function applyUpdateIfSafe(reason) {
-  if (!updateWaiting || updateBlocker()) return false;
-  if (reason === "installed" && !document.hidden) return false;
-  updateWaiting = false;
-  try { sessionStorage.setItem("rw-updated-from", String(WEB_BUILD)); } catch {}
-  location.reload();
-  return true;
-}
-function announceAppliedUpdate() {
-  let from = null;
-  try { from = sessionStorage.getItem("rw-updated-from"); sessionStorage.removeItem("rw-updated-from"); } catch {}
-  // The web build number only changes now and then, so any applied update is announced.
-  if (from) setTimeout(() => toast("BeyondRep was updated to the latest version."), 800);
-}
 window.__rw = {get state() { return {S, PROGS, SESS, ACTIVE}; }, aiCall, requestAi, dispatch:dispatchGuidedAction, guidedKeys:() => ({workout:guidedWorkoutKey(ACTIVE), set:ACTIVE ? guidedSetKey(ACTIVE, nextOpenSet()) : null}), restEnd:() => restEnd, stepFor, coachVoiceChange, noteIncident, noteVoiceEnd, incidentsIdle:() => incidentWrite, nextOpen:() => { const n = nextOpenSet(); return n ? {exId:n.e.exId, name:n.e.name} : null; }};
 window.__rw.todayWorkout = options => premiumBridge.todayWorkout(options);
 }
