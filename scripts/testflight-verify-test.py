@@ -117,6 +117,17 @@ class TestIPA(unittest.TestCase):
             with self.subTest(key=key), self.assertRaises(ValueError):
                 v.inspect_ipa(self.make(info={**INFO, key: value}), CONFIG)
 
+    def test_watch_app_needs_health_purpose_strings(self):
+        # ITMS-90683 (build 1000.61.1): the embedded watch app linked HealthKit without its purpose strings.
+        watch = ROOT + "Watch/BeyondRepWatch.app/Info.plist"
+        good = {"CFBundleIdentifier": v.BUNDLE + ".watchkitapp", "NSHealthShareUsageDescription": "Reads heart rate.",
+                "NSHealthUpdateUsageDescription": "Saves workouts."}
+        v.inspect_ipa(self.make(extra={watch: plistlib.dumps(good)}), CONFIG)
+        for key in ("NSHealthShareUsageDescription", "NSHealthUpdateUsageDescription"):
+            for bad in ({k: x for k, x in good.items() if k != key}, {**good, key: "  "}):
+                with self.subTest(key=key), self.assertRaises(ValueError):
+                    v.inspect_ipa(self.make(extra={watch: plistlib.dumps(bad)}), CONFIG)
+
     def test_valid_directory_entries(self):
         self.assertEqual(v.inspect_ipa(self.make(extra={"Extras/": b"", "Extras/file": b"x"}), CONFIG)["CFBundleVersion"], "1001")
 

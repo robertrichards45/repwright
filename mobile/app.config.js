@@ -6,30 +6,36 @@
 // Leave each unset until its App ID and provisioning profile exist in the Apple Developer account,
 // otherwise signing fails.
 const APP_GROUP = 'group.com.robert.repwright';
-// The watch target's Info.plist. @bacons/apple-targets only creates an empty one, so write it here: with
-// BEYONDREP_WATCH_HEALTH=1 it carries the Health usage text and the workout background mode that the watch's
-// workout sessions need; otherwise it stays empty. Generated at prebuild, not kept in git.
-function writeWatchInfoPlist(health) {
-  const fs = require('fs'), path = require('path');
-  const dir = path.join(__dirname, 'targets', 'watch');
-  if (!fs.existsSync(dir)) return;
+// The watch target's Info.plist. @bacons/apple-targets only creates an empty one, so write it here.
+// The Health purpose strings are always present: the watch code links HealthKit, and App Store Connect rejects
+// any build whose watch app references HealthKit without them (ITMS-90683), even when the feature is off.
+// They grant nothing by themselves. Only BEYONDREP_WATCH_HEALTH=1 (watch profile includes HealthKit) turns on the
+// watch workout sessions (BeyondRepWorkoutSessions) and their background mode. Generated at prebuild, not in git.
+function watchInfoPlist(health) {
   const esc = s => s.replace(/&/g, '&amp;').replace(/</g, '&lt;');
-  const body = health ? `
+  const session = health ? `
   <key>BeyondRepWorkoutSessions</key>
   <true/>
   <key>WKBackgroundModes</key>
-  <array><string>workout-processing</string></array>
+  <array><string>workout-processing</string></array>` : '';
+  const body = `${session}
   <key>NSHealthShareUsageDescription</key>
   <string>${esc('BeyondRep reads your heart rate during workouts to show it live and record it with your sets.')}</string>
   <key>NSHealthUpdateUsageDescription</key>
-  <string>${esc('BeyondRep saves your workouts, with heart rate and calories, to Apple Health.')}</string>` : '';
-  fs.writeFileSync(path.join(dir, 'Info.plist'), `<?xml version="1.0" encoding="UTF-8"?>
+  <string>${esc('BeyondRep saves your workouts, with heart rate and calories, to Apple Health.')}</string>`;
+  return `<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>${body}
 </dict>
 </plist>
-`);
+`;
+}
+function writeWatchInfoPlist(health) {
+  const fs = require('fs'), path = require('path');
+  const dir = path.join(__dirname, 'targets', 'watch');
+  if (!fs.existsSync(dir)) return;
+  fs.writeFileSync(path.join(dir, 'Info.plist'), watchInfoPlist(health));
 }
 
 module.exports = ({ config }) => {
@@ -56,3 +62,4 @@ module.exports = ({ config }) => {
       watchHealth: watch && process.env.BEYONDREP_WATCH_HEALTH === '1' },
   };
 };
+module.exports.watchInfoPlist = watchInfoPlist;
