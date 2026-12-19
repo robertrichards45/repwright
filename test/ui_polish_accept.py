@@ -82,7 +82,7 @@ async def main():
         await page.goto(BASE + "/#plan"); await page.wait_for_timeout(300)
         xs = await page.evaluate("""()=>[...document.querySelectorAll('.plan-exercises .li:not(.plan-phase-item) .grow')].slice(0,3).map(e=>Math.round(e.getBoundingClientRect().left))""")
         assert len(xs) == 3 and max(xs) - min(xs) <= 1, f"plan names misaligned {xs}"
-        await expect(page.locator(".plan-exercises").first).to_contain_text("rest 45 s")
+        await expect(page.locator(".plan-exercises", has_text="Dumbbell lateral raise")).to_contain_text("rest 45 s")
         print("  ok Plan: names aligned with and without art", xs, "· rest 45 s")
         await page.goto(BASE + "/#progress"); await page.wait_for_timeout(300)
         best = page.locator(".card", has_text="Best estimated lifts")
