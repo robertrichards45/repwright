@@ -10783,13 +10783,27 @@ function exerciseHistorySection(x) {
   if (x.timed) return "";
   const rows = exerciseHistory(x.id);
   if (!rows.length) return `<section class="card exercise-guide-section ex-history"><h3>Your history</h3><p class="mute">You haven't logged this exercise yet. Your sets and best lifts will show here.</p></section>`;
-  const unit = S.settings.units, conv = v => Math.round(unit === "kg" ? v * KG : v);
-  const recent = rows.slice(0, 6).reverse(), max = Math.max(...recent.map(r => r.e1), 1), min = Math.min(...recent.map(r => r.e1 || max));
-  const barH = v => !v ? 8 : max === min ? 80 : Math.round(24 + 76 * (v - min) / (max - min));
-  const best = rows.reduce((a, b) => (b.e1 > a.e1 ? b : a), rows[0]);
+  const unit = S.settings.units === "kg" ? "kg" : "lb", factor = unit === "kg" ? KG : 1;
+  // Use the same completed-set checks and load conventions as Progress.
+  // The history list still shows actual logged sets, including bodyweight.
+  const estimates = RWRecords.strengthEstimateSeries(SESS, x.id, {basis:recordedLoadBasis,
+    day:progressWorkoutDay, dateOnlyDay:progressWorkoutDay});
+  const charts = estimates.map(({basis,points})=>{
+    const label = {each:"Per dumbbell",total:"Total weight","":"Logged weight"}[basis];
+    const recent = points.slice(-6), values = recent.map(p=>p.estimate);
+    const max = Math.max(...values), min = Math.min(...values);
+    const height = v => max === min ? 80 : Math.round(24 + 76 * (v - min) / (max - min));
+    const best = points.reduce((a,p)=>p.estimate >= a.estimate ? p : a);
+    const amount = Math.round(best.loadLb * factor * 10) / 10;
+    return `<div class="ex-history-estimate">
+      <p class="small mute"><b>${label}</b> · Estimated 1RM (not a tested max)</p>
+      <div class="ex-history-chart" role="img" aria-label="${label}: estimated one-rep max for ${recent.length} logged session${recent.length === 1 ? "" : "s"}">${recent.map(p=>`<span class="ex-bar${p === best ? " best" : ""}" style="--h:${height(p.estimate)}%"><i>${Math.round(p.estimate * factor)}</i></span>`).join("")}</div>
+      <p class="small mute">Best: ~${Math.round(best.estimate * factor)} ${unit} from ${amount} ${unit} × ${best.reps} on ${esc(fmtDate(best.date))}.</p>
+    </div>`;
+  }).join("");
   return `<section class="card exercise-guide-section ex-history"><h3>Your history</h3>
     <div class="ex-history-stats"><div><b>${rows.length}</b><span>Sessions</span></div><div><b>${rows.reduce((t, r) => t + r.sets, 0)}</b><span>Working sets</span></div><div><b>${esc(fmtDate(rows[0].day).replace(/^\w+, /, ""))}</b><span>Last logged</span></div></div>
-    ${best.e1 ? `<div class="ex-history-chart" role="img" aria-label="Estimated one-rep max over your last ${recent.length} sessions">${recent.map(r => `<span class="ex-bar${r === best ? " best" : ""}" style="--h:${barH(r.e1)}%"><i>${r.e1 ? conv(r.e1) : ""}</i></span>`).join("")}</div><p class="small mute">Estimated 1RM per session, ${esc(unit)}. Best: ~${conv(best.e1)} ${esc(unit)} from ${esc(fmtW(best.top.w, best.top.u))} × ${esc(best.top.r)} on ${esc(fmtDate(best.day))}.</p>` : ""}
+    ${charts}
     <ol class="ex-history-list">${rows.slice(0, 5).map(r => `<li><span>${esc(fmtDate(r.day))}</span><b>${r.top.w ? `${esc(fmtW(r.top.w, r.top.u))} × ${esc(r.top.r)}` : `${esc(r.top.r || "—")} reps`}</b><span class="small mute">${r.sets} set${r.sets === 1 ? "" : "s"}</span></li>`).join("")}</ol></section>`;
 }
 const guideWorkoutContext=new WeakMap();
