@@ -397,6 +397,7 @@ Dot owns the exact start-and-skip phrasing in `public/coach-actions.js`, the Coa
 ## Claude (Builder) · Coach sees the saved event (read-only context line) · 2026-12-18
 - `coachEventLine()` in app.js adds one line to `coachAppSnapshot()` when `S.eventGoal` is set. It covers the event, days left, week and phase, focus, this week's distance against the target, the key session, the lift goal, the predicted time, notes and the standards note. After the event date it says the event has passed and suggests asking how it went. Capped at 900 characters and wrapped in try/catch.
 - It's context only: no new tools, intents or routing. Coach session: change the wording if it reads awkwardly in your prompts.
+
 ## Claude (UI lane) · Forged Performance release polish · 2026-12-18
 - Owner assignment: premium visual/usability pass, responsiveness (small phones, foldables, tablets), accessibility, exercise-demonstration accuracy, onboarding/discovery, visual regression testing, TestFlight UI readiness. Register and resumable queue: [UI polish register](UI_POLISH_REGISTER.md).
 - Not touching: Coach intelligence/voice, Guided execution, timers, audio, music, Watch, Workout Builder logic. No native changes, no paid services.
