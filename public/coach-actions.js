@@ -4881,7 +4881,7 @@
     return {entry:hits[0]};
   }
   // The same entry eating a fraction (or a multiple) of what was logged. Unknown values stay unknown.
-  function scaleFoodEntry(entry, factor, fields = ["cal", "protein", "carbs", "fat"]) {
+  function scaleFoodEntry(entry, factor, fields = ["cal", "protein", "carbs", "fat", "fiber"]) {   // fiber: recorded by on-device estimates
     const next = {...entry};
     let scaled = 0;
     for (const key of fields) {

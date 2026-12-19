@@ -88,21 +88,52 @@ How it works:
 - No restaurant data, barcode cache, hydration or fasting work in this batch.
 - WKWebView usually runs without a service worker; there the fingerprint path is the update mechanism.
 
+## Batch 2 · 2026-12-18 · branch `claude/nutrition-batch2` (stacked on batch 1)
+
+- Hydration (`public/hydration.js`, kv `hydration`, `RWDB.updateHydration` in one transaction): quick-add bottles
+  (8 fl oz, 500 ml and 24 fl oz by default, up to four of your own), another amount, undo, daily target (a labelled
+  default of 2 L until set), 7-day history, units follow the app's lb/kg setting. Included in Settings backups;
+  restored onto a device that has no water log (same rule as reminders). Data-migration gate updated.
+- Fiber: on-device estimates save the table's fiber while the reviewed values are unchanged; an edited row drops
+  it. The dashboard shows fiber and how many foods record it. Coach's "I only ate half" scaling now scales fiber
+  too (one default field added to `scaleFoodEntry` in `coach-actions.js`).
+- Copy yesterday: an empty today offers yesterday's foods in one tap, with undo. Re-logging a recent food and
+  quick water adds get undo too.
+- Barcode: products looked up before open instantly and offline from a 30-day, 200-product device cache.
+- Coach (read-only, on the device, no AI): "How much protein do I have left?", "how many calories have I eaten
+  today?", "how much water have I had?" answer from today's diary, targets and water log, and say when some foods
+  don't record that nutrient. Questions about what to eat, other days or weeks still go to the usual Coach.
+
+- Last 7 days card: calorie bars against the goal line, average calories over logged days, days at the protein
+  goal, days within 10% of the calorie goal and days at the water target. Days with nothing logged are shown as
+  not logged, never zero; today is excluded from averages while it is still counting (`RWNutrition.weekTrend`).
+
+Also on #927: main's #926 now owns which food messages go to the AI trainer. This branch adds only the fix that
+saves a superseded pending portion before that path (it refused with "Your Coach chat changed in another tab").
+
+Evidence: `npm test` 1,106 pass (new `hydration`, more `nutrition-core`). Browser: `nutrition_premium_accept.py`
+extended (copy and undo, fiber kept or dropped, water add/undo/settings/reload, Coach answers without writes);
+`premium.py`, `accept.py`, `accessibility_accept.py`, `coach_food_log`, `coach_manual_food_sync`,
+`reviewed_food_entry_db`, `coach_local_math/read/reference/schedule/set`, `coach_progress` pass.
+`nutrition_accept.py` still stops at the same pre-existing line 853. No real-AI, deployed or device runs.
+
+Device checks added: water buttons and history bars at large text sizes; a water log moving to a new phone
+through Settings backup.
+
 ## Outstanding backlog (priority order)
 
-1. Fiber, sugar and sodium stored per entry and shown on the dashboard where recorded; dashboard customization.
-2. Hydration: quick water logging, bottle sizes, daily target, history.
-3. Saved meals, favorites and copying a previous day from the Nutrition screen (Coach already copies yesterday).
-4. Weekly and monthly trends with adherence and protein consistency (extend `nutrition-review.js`).
-5. Barcode result caching and duplicate-request prevention; label photo scanning.
-6. Fasting timer with night-shift rollover and safety safeguards.
+1. Sugar and sodium from barcode labels and AI estimates; dashboard customization (choose which cards show).
+2. Monthly view and macro-split trends (the 7-day card is done).
+3. Favorites and a food search over the local table plus the diary history.
+4. Nutrition label photo scanning.
+5. Fasting timer with night-shift rollover and safety safeguards; optional hydration reminders.
 7. Restaurant search with official nutrition data (needs a data source; no paid service without owner approval).
 8. Meal planning upgrades: grocery list, substitutions, pantry recipes.
-9. Coach integration review with the Coach owners: "how much protein do I have left" and "what should I eat
-   after this workout" answered from the shared diary and targets.
+9. Coach: "what should I eat after this workout" and "log the same breakfast as yesterday" grounded in the diary,
+   targets and today's workout, with the Coach owners.
 
 ## Exact next action
 
-Merge batch 1 after hosted CI, deploy to Railway and confirm `/api/health` reports `web`. Then start backlog
-item 1 (store fiber, sugar and sodium from the local table and from reviewed estimates, show them on the
-dashboard), followed by hydration.
+Merge #927 (batch 1) after hosted CI, then batch 2. Deploy to Railway and confirm `/api/health` reports `web`.
+Next development: backlog item 1 (sugar and sodium from barcode labels and AI estimates, dashboard card
+choice), then favorites and food search.

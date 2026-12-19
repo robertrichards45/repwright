@@ -1,4 +1,18 @@
 window.RWPremium = (() => {
+  // Barcode results remembered on this device: no repeat network request for a product scanned again.
+  const BARCODE_CACHE="br-barcode-cache-v1", BARCODE_CACHE_DAYS=30, BARCODE_CACHE_MAX=200;
+  function barcodeCacheRead(){try{const c=JSON.parse(localStorage.getItem(BARCODE_CACHE)||"{}");return c&&typeof c==="object"&&!Array.isArray(c)?c:{};}catch{return {};}}
+  function barcodeCacheGet(code){
+    const hit=barcodeCacheRead()[code];
+    return hit&&Number.isFinite(hit.at)&&Date.now()-hit.at<BARCODE_CACHE_DAYS*864e5&&hit.product&&typeof hit.product.name==="string"?hit.product:null;
+  }
+  function barcodeCachePut(code,product){
+    try{
+      const c=barcodeCacheRead();c[code]={at:Date.now(),product};
+      const keys=Object.keys(c).sort((a,b)=>c[b].at-c[a].at).slice(0,BARCODE_CACHE_MAX);
+      localStorage.setItem(BARCODE_CACHE,JSON.stringify(Object.fromEntries(keys.map(k=>[k,c[k]]))));
+    }catch{}
+  }
   function install(api) {
     const {
       VIEWS, $, $$, esc, uid, ymd, parseYmd, mondayOf, fmtDate, route, routeArg, go, render,
@@ -2252,17 +2266,24 @@ window.RWPremium = (() => {
         const code = barcodeNumber();
         const stamp=invalidate();
         if (!accepted.test(code)) { status.textContent = "Enter an 8-, 12-, 13-, or 14-digit product barcode."; return; }
-        if(!navigator.onLine){status.textContent="Product lookup needs a connection. You can enter the label manually while offline.";return;}
+        const remembered=barcodeCacheGet(code);
+        if(!navigator.onLine&&!remembered){status.textContent="Product lookup needs a connection. You can enter the label manually while offline.";return;}
         status.textContent = "Looking up this barcode…";lookup.disabled=true;
         const controller=new AbortController();
         request=controller;
         const timeout=setTimeout(()=>controller.abort(),12000);
         const isCurrent=()=>stamp===version&&barcodeNumber()===code&&currentDay();
         try {
-          const response = await fetch("/api/barcode/" + code, {signal:controller.signal});
-          const product = await response.json();
+          // A product looked up on this device before opens instantly, even offline (30-day device cache).
+          let product=remembered;
+          if(!product){
+            const response = await fetch("/api/barcode/" + code, {signal:controller.signal});
+            product = await response.json();
+            if(!isCurrent())return;
+            if (!response.ok) throw new Error(product.error || "Lookup failed.");
+            if(typeof product?.name==="string"&&product.name.trim())barcodeCachePut(code,product);
+          }
           if(!isCurrent())return;
-          if (!response.ok) throw new Error(product.error || "Lookup failed.");
           if(typeof product.name!=="string"||!product.name.trim())throw new Error("Product details are missing.");
           const nutrients={...(product.nutrition || {})};
           const corrected=new Map();
