@@ -2,7 +2,8 @@
 // The watch only displays this; logging and saving stay on the phone.
 import { requireOptionalNativeModule } from 'expo';
 
-type WatchModule = { update(json: string): boolean; status(): { supported: boolean; paired: boolean; installed: boolean };
+export type WatchStatus = { supported: boolean; activated?: boolean; paired: boolean; installed: boolean; reachable?: boolean };
+type WatchModule = { update(json: string): boolean; status(): WatchStatus;
   addListener(name: 'onWatchAction', listener: (event: { action?: unknown; key?: unknown }) => void): { remove(): void } };
 const watch = requireOptionalNativeModule<WatchModule>('BeyondRepWatch');
 export const nativeWatchAvailable = !!watch;
@@ -46,4 +47,18 @@ export function onWatchAction(listener: (action: { action: 'logSet'; key: string
       listener({ action: 'logSet', key: event.key });
   });
   return () => sub.remove();
+}
+
+export function watchStatus(): WatchStatus | null {
+  if (!watch) return null;
+  try { return watch.status(); } catch { return null; }
+}
+// Why a send didn't reach the watch, in plain terms the diagnostics and the testing center can show.
+export function watchSendCause(status: WatchStatus | null): string {
+  if (!status) return 'module-missing';
+  if (!status.supported) return 'unsupported';
+  if (status.activated === false) return 'session-inactive';
+  if (!status.paired) return 'not-paired';
+  if (!status.installed) return 'watch-app-not-installed';
+  return 'send-failed';
 }
