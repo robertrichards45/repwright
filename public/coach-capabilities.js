@@ -34,6 +34,7 @@
     C("program.new", "Program", "Build a new plan (Builder, reviewed before saving)", {write:true, verify:true, via:"change", risk:"confirm"}),
     C("program.add_day", "Program", "Add a training day (repeats a planned workout there)", {read:true, write:true, verify:true, undo:true, via:"command", risk:"confirm", example:"add another training day on Saturday"}),
     C("program.bulk_load", "Program", "Change every planned weight at once (by an amount or a percentage)", {read:true, write:true, verify:true, undo:true, via:"command", risk:"confirm", example:"increase all my weights by 5 lb every week"}),
+    C("program.rename_day", "Program", "Rename a planned workout in every week", {read:true, write:true, verify:true, undo:true, via:"command", risk:"confirm", example:"rename my Monday workout to Push Day"}),
     C("program.missed", "Program", "Handle a missed workout (do it today or skip)", {read:true, write:true, via:"command", risk:"confirm", status:"partial", example:"I missed yesterday's workout", note:"the skip choice is saved but not read back"}),
     // History and progress
     C("history.view", "History", "Past workouts by date or exercise", {read:true, via:"read:history"}),
