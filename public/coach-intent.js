@@ -197,6 +197,14 @@
     // light" right after changing curls): the AI trainer resolves those from the conversation.
     const namedHere = exerciseIn(t, ctx), elsewhere = !!namedHere && namedHere !== ctx.current
       || /\b\d{2,4}\b/.test(t) || (!namedHere && !!ctx.focus && ctx.focus !== ctx.current && /\b(?:still|again|those|them|these)\b/.test(t));
+    // A feeling about another named lift ("these curls are too light"), or "still too light" right after changing one,
+    // steps that lift's unfinished sets — unless a number is given (the AI resolves those).
+    const heavyWords = /\b(?:too heavy|way too heavy|really heavy|super heavy|crushing me|too hard|too much weight)\b/, lightWords = /\b(?:too easy|way too easy|really easy|super easy|too light|felt light|feel light|feels light|could do more)\b/;
+    const stepTarget = /\b\d{2,4}\b/.test(t) || question ? null : namedHere && namedHere !== ctx.current ? namedHere
+      : !namedHere && ctx.focus && ctx.focus !== ctx.current && /\b(?:still|again|those|them|these)\b/.test(t) ? ctx.focus : null;
+    // Only a short, single statement is handled here; anything longer is a conversation for the AI trainer.
+    if (stepTarget && ctx.active && t.split(" ").length <= 7 && !/\b(?:and|but|so|because)\b/.test(t) && (heavyWords.test(t) || lightWords.test(t)))
+      return out("weight_step", null, {action:"weight_step", exercise:stepTarget, heavier:!heavyWords.test(t)});
     if (/\b(?:too heavy|way too heavy|really heavy|super heavy|crushing me|too hard|could not finish|struggled|barely got|grind(?:ing)?|that was brutal|too much weight)\b/.test(t) && !question && !elsewhere)
       return out("weight_feel", "that was too heavy", {heavier:false});
     if (/\b(?:too easy|way too easy|really easy|super easy|too light|felt light|easy peasy|could do more|had more in the tank|piece of cake|that was nothing)\b/.test(t) && !question && !elsewhere)

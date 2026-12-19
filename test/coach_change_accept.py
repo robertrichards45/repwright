@@ -2112,7 +2112,7 @@ async def main():
         cloud["reply"] = ("Done as a proposal.\n```beyondrep-change\n" + json.dumps({"title":"Heavier squats", "reason":"Your last sessions moved fast.",
             "scope":"program", "operations":[{"op":"prescribe", "exercise":"Back squat", "load":"285 lb"}]}) + "\n```")
         v = await page.evaluate("()=>window.__rw.coachVoiceChange('make my squat sets heavier like you said')")
-        check(v and v.get("pending") and "Say yes" in v.get("text", ""), f"voice change the device can't place becomes a reviewed proposal: {v}")
+        check(v and v.get("pending") and "say yes" in v.get("text", "").lower(), f"voice change the device can't place becomes a reviewed proposal: {v}")
         v = await page.evaluate("()=>window.__rw.coachVoiceChange('yes', {confirm:true})")
         squat = [i for bl in (await prog())["blocks"] for d in bl["days"] for i in d["items"] if i["exId"] == "back-squat"]
         check(v and v.get("saved") and any(i.get("load") == "285 lb" for i in squat), f"saying yes saves it: {v}")

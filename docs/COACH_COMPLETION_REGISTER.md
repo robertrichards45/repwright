@@ -296,6 +296,9 @@ no false completion claims).
   **Status: 98% not reached (85% of turns in the last real-AI run). More real-AI budget is needed to measure B23.**
 - 2026-12-19 01:27 UTC: one more dispatch spent the last ~$0.16 (48 requests, d001–d009, before B23 was deployed);
   the ledger now reads ~$5.00 of $5 and the harness refuses further paid runs until the owner raises the budget.
+- B24: "these curls are too light" / "rows feel too heavy" step that lift's unfinished sets on-device (one weight
+  step, with Undo), and "still too light" right after changing a lift steps that lift, not the one you're on
+  (`coach_matrix_accept` 99/99). Real-AI runs 3–4 had sent these to the AI, which often refused without logged sets.
 
 ## Coordination
 - 2026-12-18 whole-app tools (B20–B21). Requests to other agents, so Coach doesn't duplicate their work:

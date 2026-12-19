@@ -18338,6 +18338,16 @@ async function coachIntentTyped(q){
       "Only today’s workout changes. Each round is a timed work block followed by easy recovery.",`Add ${hit.rounds} × ${fmt(hit.work)} hard / ${fmt(hit.recovery)} easy at the end`);
     return true;
   }
+  if(hit.action==="weight_step"&&ACTIVE){
+    const e=ACTIVE.exercises.find(x=>!x.skipped&&x.name===hit.exercise), open=e?.sets.filter(z=>!z.done&&z.t!=="w")||[], u=S.settings.units;
+    const w=Number(open.find(z=>Number(z.w)>0)?.w);
+    if(!e||!open.length){await coachPost(q,e?`${e.name} has no unfinished sets. Nothing changed.`:"That lift isn’t in this workout. Nothing changed.",{movementNoWriteAt:Date.now()});return true;}
+    if(!(w>0)){await coachPost(q,`What weight are you using for ${e.name}? Tell me and I’ll set it.`,{movementNoWriteAt:Date.now()});return true;}
+    const step=stepFor(e.exId,u)||(u==="kg"?2.5:5), after=Math.max(step,Math.round((w+(hit.heavier?step:-step))*100)/100);
+    await coachTodayChange(q,[{op:"weight",exercise:e.name,weight:after,unit:u,why:hit.heavier?"you said it’s too light":"you said it’s too heavy"}],
+      "Only today’s unfinished sets change.",`${e.name}: ${w} → ${after} ${u}`);
+    return true;
+  }
   if(hit.action==="correct_last"&&ACTIVE)return coachCorrectLastSet(q,hit);
   if(hit.action==="rest_target"&&ACTIVE)return coachRestTarget(q,hit);
   if(hit.action==="add_exercise"&&ACTIVE)return coachAddExercise(q,hit);
@@ -24336,7 +24346,7 @@ async function ask(q,options={}) {
 }
 // Intents that older, narrower handlers would misread during a workout ("that set was 6 reps not 8" is today's set,
 // not a History correction; "what's my target weight" is the next set, not a profile goal) run first.
-const COACH_EARLY_INTENTS=new Set(["correct_last","rest_target","finish_workout","volume_today","phase","redesign","add_focus","harder"]);
+const COACH_EARLY_INTENTS=new Set(["correct_last","weight_step","rest_target","finish_workout","volume_today","phase","redesign","add_focus","harder"]);
 async function askUnwatched(q,{typedHere=false}={}) {
   if (coachBusy) return;
   // A new request (not a yes/no) drops any of the AI's actions still waiting their turn.
