@@ -52,15 +52,52 @@ Progress best lifts / strength trend / suggestions, event lift picker).
 Verification: Node suite (`npm test`) passed; browser suites listed in the PR passed locally against Chromium with
 a loopback server and no AI. Not verified: physical iPhone, WebKit, deployed Railway build.
 
+## Batch 3 · 2026-12-18 · branch `claude/ui-phase2` (Phase 2 directive)
+
+| ID | Area | Finding | Change | Evidence |
+| --- | --- | --- | --- | --- |
+| UI-16 | Exercise details | Exercises without a picture showed an unexplained gap | Detail view says no verified demonstration exists and points to the written steps | exercise_art_accept |
+| UI-17 | Active workout | Current exercise, next set, finished exercises and completion % weren't distinguished; a logged set gave no confirmation | `exc-current` with "Now · set N of M · K more after this", `exc-done` "All N sets logged", outlined next-set row, check pulse on the set just logged (reduced motion respected), percentage beside the set count. Markup markers only; logging, timers and Guided unchanged | ui_polish_accept |
+| UI-18 | Landscape phones | Sticky header plus stacked dock left about 30 px (667 × 375) to 110 px (844 × 390) for the workout | Header scrolls away; rest timer beside next set and tools | 163 px and 242 px of workout visible; all dock controls ≥ 44 px and unobstructed (ui_polish_accept) |
+| UI-19 | First run | Brand-new installs saw historical release notes | Owner-approved: current notes count as seen on a fresh install (no saved state); existing installs still get each announcement | release_notes_accept (new and existing install paths), onboarding_accept |
+| UI-20 | Exercise demos | Full visual review of all 244 pairings (frames 1–2 against name, equipment, position, pattern, sidedness, start/finish, variation) | Six more honest labels: outdoor run, outdoor walk and outdoor cycling showed gym machines; swimming showed a dry-land swim bench; weighted decline sit-up showed no weight; reverse wrist curl (bench) showed standing | `docs/EXERCISE_DEMO_COVERAGE.md` (183 exact, 61 labelled, 52 without a picture, 5 removed); review lock in `test/exercise-art.test.cjs` |
+
+Testing infrastructure added:
+- `.github/workflows/webkit-ui.yml` runs `ui_polish_accept` in Playwright WebKit (iOS engine) on every UI PR. This workspace can't download WebKit, so WebKit evidence comes from that hosted run.
+- `ui_polish_accept` now also covers the active-workout markers, landscape phones, and a sweep of 24 screens in dark and light (no overflow, no script errors, axe AA).
+- `tools/perf_probe.py` measures startup and tab switches (390 × 844, 4× CPU throttle).
+- `tools/ui_audit.py` adds landscape (844 × 390) and desktop (1440 × 900).
+- Device checklist: Gate U in `docs/testflight-device-acceptance.md`.
+
+Performance (median of 5, 4× CPU throttle, loopback, cold cache):
+
+| | Main before | After |
+| --- | --- | --- |
+| First paint | 404 ms | 388 ms |
+| App ready | 729 ms | 712 ms |
+| Layout shift | 0 | 0 |
+| Data transferred | 1964 KB | 1965 KB |
+| To Library | 193 ms | 195 ms |
+| To Progress | 81 ms | 73 ms |
+
+This batch adds no measurable cost. The largest remaining startup cost belongs to other lanes:
+- `app.js` is 503 KB compressed.
+- `exercise-reference.js` (112 KB) is parsed at startup because `app.js` merges it into the catalog.
+- `coach-actions.js` is 109 KB and `guided-session.js` 79 KB.
+
+Proposal for those owners: load the reference catalog and the Coach/Guided modules on first use. That changes script order, so this lane won't change it without their agreement.
+
+Known limits:
+- On an iPhone SE in landscape (568 × 320), the dock still covers most of the screen. Bottom tabs and dock together exceed the height; a side rail there needs the shared layout grid (coordinate with the foldable layout owners).
+- Not verified on a physical iPhone.
+- Deployment: batches 1–2 (#928, aa4901d) deployed to Railway production successfully on 2026-12-19 03:29 UTC. The live `https://repwright-production.up.railway.app/design-forged.css` serves UI-01…UI-15 (checked 2026-12-18 22:55 ET).
+
 ## Queue (next batches, in order)
 
-1. Exercise demonstrations, part 2: review the remaining close matches for equipment honesty (e.g. machine art for
-   dumbbell movements) and add the picture-less high-use exercises to an art backlog.
-2. First-run and feature discovery: audit the welcome/intro → first plan path on 320 and 390 px; reduce the Today
-   page length for brand-new users (empty states, one clear next step).
-3. Owner decision: a brand-new install shows the "What's new" release card under the welcome (release_notes_accept requires it today). Recommend marking the current notes seen on first launch so new users see only the welcome.
-4. Light theme pass on every screen (screenshots captured; no defects logged yet).
-5. Settings and More: long forms at largest text; sticky section navigation like the Fitness profile.
-6. WebKit run of `ui_polish_accept` and `accessibility_accept` (iOS rendering parity) before external TestFlight.
-7. Loading performance: measure first render and app.js parse on a throttled profile; propose deferral of
-   non-critical scripts with the feature owners (no change without their agreement — script order is shared).
+1. Light-theme pass on every screen, with screenshots reviewed; fix contrast and depth issues.
+2. Empty, loading and error states: Progress, History, Library and Coach with no data or offline. Make confirmation dialogs consistent (sheet layout, button order, destructive styling).
+3. Progress and analytics: chart styling consistency (axes, gridlines, labels, colours) across Training load, Consistency, Weekly volume and Strength trend.
+4. Exercise art backlog: 52 catalog exercises have no picture (listed in the coverage register). Look for CC-licensed sources (Everkinetic and Workout Guide have no more matching folders) or commission original line art. Needs owner approval if it costs money.
+5. Settings and More at largest text: sticky section navigation.
+6. iPhone SE landscape side rail (coordinate with the foldable layout owners).
+7. Performance proposal above (needs agreement from the Coach and Guided owners).

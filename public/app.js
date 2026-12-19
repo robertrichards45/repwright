@@ -212,6 +212,9 @@ async function load() {
   workoutReminderPresets=(await RWDB.get("kv","workoutReminderPresets"))??null;
   workoutTargets=(await RWDB.get("kv","workoutTargets"))??null;
   releaseNoticeSeen=await RWDB.get("kv",RELEASE_SEEN_KEY)===true;
+  // A brand-new install starts with the welcome, not historical release notes: the current notes count as seen.
+  // Existing installs (saved state present) keep getting each new announcement (owner decision 2026-12-18).
+  if(!st&&!releaseNoticeSeen){releaseNoticeSeen=true;RWDB.put("kv",RELEASE_SEEN_KEY,true).catch(()=>{});}
   // One-time recalculation of stored volume so past and new dumbbell work both count two hands.
   // Logged weights, reps and records are not changed.
   // A fresh install has nothing to recalculate; mark it without writing so no other save is overwritten.
@@ -3825,7 +3828,7 @@ VIEWS.train = () => {
   <section class="card train-overview" aria-label="Workout progress">
     <div class="row between train-heading"><div><span class="tag">In progress</span><h1>${esc(A.name)}</h1></div>
       <button class="btn pri" data-act="finishW">Finish</button></div>
-    ${totalSets ? `<div class="train-progress"><label for="trainSets">${loggedSets} of ${totalSets} sets logged</label><progress id="trainSets" value="${loggedSets}" max="${totalSets}"></progress></div>` : '<p class="small mute">Add an exercise to start logging sets.</p>'}
+    ${totalSets ? `<div class="train-progress"><label for="trainSets">${loggedSets} of ${totalSets} sets logged<span class="train-pct" aria-hidden="true"> · ${Math.round(loggedSets / totalSets * 100)}%</span></label><progress id="trainSets" value="${loggedSets}" max="${totalSets}"></progress></div>` : '<p class="small mute">Add an exercise to start logging sets.</p>'}
     ${!busy.length ? `<div class="card blank-build stack" style="gap:8px"><b>${ic("spark",18)} Let Coach build today’s workout</b><p class="small mute" style="margin:0">Pick what you want to work on, your time and how you feel. You’ll see the exercises before they’re added. Works without AI.</p><button class="btn pri" data-act="blankBuild">Build today’s workout</button></div>` : ""}
     <div class="row train-tools">
       <button class="btn sm" data-act="addEx">${ic("plus",18)} Add exercise</button>
@@ -4427,7 +4430,9 @@ function exCard(e, ei) {
   const adjustment = feedbackProposal(ACTIVE,e);
   const previousPartial=previousPartialStrengthLabel(e);
   const limit=RWGuided.equipmentLoadLimit(e), overLimit=limit&&workoutHasOverLimitSet(e);
-  return `<div class="card exc" id="ex-${e.uid}">
+  const openAt = nextOpenSet(), current = openAt?.e === e, doneSets = e.sets.filter(z => z.done).length, allDone = e.sets.length > 0 && doneSets === e.sets.length;
+  return `<div class="card exc${current ? " exc-current" : ""}${allDone ? " exc-done" : ""}" id="ex-${e.uid}">
+    ${current || allDone ? `<p class="exc-status" data-exc-status>${allDone ? `${ic("check",14)} All ${e.sets.length} set${e.sets.length === 1 ? "" : "s"} logged` : `Now · set ${openAt.si + 1} of ${e.sets.length}${e.sets.length - doneSets > 1 ? ` · ${e.sets.length - doneSets - 1} more after this` : " · last set"}`}</p>` : ""}
     ${e.group ? `<span class="tag">Superset ${esc(e.group)}</span>` : ""}
     <div class="hd"><div class="grow"><button class="nm${exerciseArt(exOf(e.exId)) ? " nm-has-art" : ""}" data-act="exDetail" data-ex="${esc(e.exId)}" data-guide-from="${esc(e.uid)}" title="Open written form guide">${exerciseArt(exOf(e.exId)) ? `<img class="nm-art" src="exercise-art/${exerciseArt(exOf(e.exId))}/1.webp" alt="" width="44" height="44" loading="lazy" decoding="async">` : ""}<span>${esc(e.name)}</span></button>
     <div class="tgt">${e.target ? `Target ${[`${esc(e.target.sets)} × ${esc(e.target.reps)}`, esc(e.target.load || ""), e.target.rest ? `rest ${restLabel(e.target.rest)}` : ""].filter(Boolean).join(" · ")}` : "No target — log what you do"}${e.target?.tempo ? ` · tempo ${esc(e.target.tempo)}` : ""}${e.target && e.target.note ? `<br>${esc(e.target.note)}` : ""}${swapped ? `<br><span class="tag warn">Swapped today only</span>` : ""}</div></div>
@@ -4456,7 +4461,7 @@ function exCard(e, ei) {
       const pvTxt = holdsSeconds?(measuredTimedHold(e,p0)?`${p0.sec}s`:"—"):p0 ? (e.kind === "cardio" ? `${p0.min || ""}m ${p0.dist || ""}` : `${fmtW(p0.w, p0.u) ? (pv.e.assisted ? "−" : "") + fmtW(p0.w, p0.u) + previousLoadLabel(pv.e) + "×" : ""}${e.timed ? (p0.sec ? p0.sec + "s" : "—") : p0.r}`) : "—";
       const fill = planned && !z.done && si < Number(e.target?.sets);
       const ph = holdsSeconds?["",""]:e.kind === "cardio" ? ["min", e.distanceUnit || "distance"] : [copyAllowed ? fmtW(p0.w, p0.u) : "", e.timed ? (p0?.sec || "30") : p0 ? p0.r : (tgtReps ? tgtReps[0] : "")];
-      return `<tr class="${z.done ? "done" : ""} ${z.t === "w" ? "warm" : ""}"><td><button class="typ ${z.t}${z.side ? " side" : ""}" data-act="setType" data-ei="${ei}" data-si="${si}" aria-label="Set ${lab}${z.t === "a" ? " (AMRAP)" : ""}${z.side ? `, ${z.side === "L" ? "left" : "right"} side` : ""}, tap to change type">${lab}</button></td>
+      return `<tr class="${z.done ? "done" : ""} ${z.t === "w" ? "warm" : ""}${current && si === openAt.si ? " set-next" : ""}${z.done && z.at && Date.now() - z.at < 1600 ? " set-just" : ""}"><td><button class="typ ${z.t}${z.side ? " side" : ""}" data-act="setType" data-ei="${ei}" data-si="${si}" aria-label="Set ${lab}${z.t === "a" ? " (AMRAP)" : ""}${z.side ? `, ${z.side === "L" ? "left" : "right"} side` : ""}, tap to change type">${lab}</button></td>
       <td><button class="pv" data-act="copyPrev" data-ei="${ei}" data-si="${si}" ${copyAllowed ? "" : "disabled"} aria-label="${holdsSeconds?"Previous recorded hold":copyAllowed?"Copy previous":"Previous recorded set"} ${esc(pvTxt)}">${esc(pvTxt)}</button></td>
       <td><input inputmode="decimal" type="text" value="${esc(planned ? (z.min || (fill ? planned.min : "")) : fmtW(z.w, z.u))}" placeholder="${esc(ph[0])}" data-in="${e.kind === "cardio" ? "min" : "w"}" data-ei="${ei}" data-si="${si}" aria-label="${cols[0]} set ${lab}"></td>
       <td>${legacyHold?`<span class="small mute">${esc(timedHoldLogLabel(e,z))}</span>`:
@@ -10276,7 +10281,7 @@ function libTile(x, size = "") {
 }
 const exerciseArtSimilar = x => (x && window.RW_EXERCISE_ART?.similar?.[x.n]) || "";
 function exerciseArtFigure(x) {
-  const art = exerciseArtAny(x); if (!art) return "";
+  const art = exerciseArtAny(x); if (!art) return `<p class="small mute ex-art-none" role="note">No verified demonstration for this exercise yet. Follow the written steps below; a picture of a different variation would mislead.</p>`;
   const similar = exerciseArtSimilar(x);
   return `<figure class="ex-art${similar ? " ex-art-similar" : ""}" data-art="${esc(art)}">
     ${similar ? `<p class="small ex-art-note"><b>Similar movement shown:</b> ${esc(similar)}. Follow the steps for ${esc(x.n)}.</p>` : ""}
