@@ -22056,6 +22056,16 @@ async function coachChangeTurnInner(q, stage = "all") {
   const dayRename=C.parseDayRename(q);
   if(dayRename&&await coachDayRename(q,dayRename))return true;
   const dayRemove=C.parseDayRemove(q);
+  // "Skip leg day this week": the planned day named by what it trains, found on its weekday in the plan.
+  if(dayRemove?.fromName){
+    const p=prog();
+    if(!p){await coachPost(q,"You don’t have a saved program to change yet. Start one in Plan, or ask me to build one.");return true;}
+    const hit=C.namedPlanDay(p,dayRemove.fromName,curWeek()),kind=dayRemove.fromName.replace(/s$/,"");
+    if(!hit){await coachPost(q,`I couldn’t find ${/^[aeiou]/.test(kind)?"an":"a"} ${kind} day in this part of your plan. Say which weekday it’s on, for example “skip my Tuesday workout this week.” Nothing changed.`);return true;}
+    if(hit.ambiguous){await coachPost(q,`You have more than one ${kind} day: ${hit.ambiguous.map(d=>`${d.name} on ${DOWL[d.dow]}`).join(", ")}. Say which weekday, for example “skip my ${DOWL[hit.ambiguous[0].dow]} workout this week.” Nothing changed.`);return true;}
+    const {fromName,...rest}=dayRemove;
+    await coachDayRemove(q,{...rest,dow:hit.dow});return true;
+  }
   if(dayRemove){await coachDayRemove(q,dayRemove);return true;}
   // Adding or removing a set or exercise in a past workout, or fixing its time, date or exercise, changes the record, not the program.
   const pastRead=C.scopeOf(q)==="history"&&C.parseHistoryCorrection(q);
