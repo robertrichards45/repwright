@@ -188,3 +188,23 @@ test('unreadable imported water dates fail before restore, while exact valid dat
   const valid={...record(),hydration:{v:1,days:{'2028-02-29':[fixture]}}};
   assert.equal(await verify(valid,digest),'legacy');
 });
+
+test('restore rejects unreadable or ambiguous custom exercises without changing a backup',async()=>{
+  const valid={id:'custom-step',n:'Fixture step-up',custom:true};
+  for(const customEx of [{row:valid},[null],[{id:'custom-missing-name'}],[{n:'Missing ID'}],
+    [{id:'custom-blank',n:'  '}],[valid,{...valid,n:'Different name'}]]){
+    const input=record();
+    input.state.customEx=customEx;
+    const before=JSON.stringify(input);
+    for(const backup of [input,await add(input,digest)])
+      await assert.rejects(verify(backup,digest),/invalid custom exercises.+No records changed/);
+    assert.equal(JSON.stringify(input),before);
+  }
+  for(const customEx of [null,[],[valid,{id:'old-exercise',n:'Échauffement',unknown:{legacy:true}}]]){
+    const input=record();
+    input.state.customEx=customEx;
+    const snapshot=JSON.stringify(input);
+    assert.equal(await verify(input,digest),'legacy');
+    assert.equal(JSON.stringify(input),snapshot);
+  }
+});
