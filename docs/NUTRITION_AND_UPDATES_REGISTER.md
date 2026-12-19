@@ -251,6 +251,20 @@ don't add up to its calories), add a meat/meatless flag from the menu descriptio
 | Wendy's, Burger King, Popeyes, Subway, Panera, Panda Express, Starbucks, Dunkin', Chipotle | each brand's own nutrition page or PDF | to locate; current official PDFs did not surface in search |
 | Texas Roadhouse, Olive Garden, Buffalo Wild Wings | each brand's own nutrition PDF | to locate |
 
+### Nutrition tab and premium camera views (branch claude/nutrition-tab-cameras)
+
+- Nutrition has its own bottom tab (third, after Train) while nutrition is on; with it off the bar keeps five tabs.
+  The tab bar's column count follows the number of tabs (--tab-count).
+- Meal camera and barcode scanner open as full-screen, always-dark camera views: top bar with ✕, large viewfinder
+  with framing corners and a hint, round shutter with the photo library beside it; barcode adds an animated scan
+  line (still when reduced motion is on), an idle panel before the camera starts, and grouped controls. Every
+  existing control, label, privacy note and safety check is unchanged.
+- Meal photo review: hero photo with view count, four action tiles (retake, replace, add a view by camera or
+  library), the note, one primary Estimate button, then the provider disclosure; the review scrolls into view when
+  it appears.
+- Tests: navigation (six tabs with Nutrition), new_user_calm (first-launch budget 10 with the Nutrition tab), and
+  all Nutrition, camera, barcode and navigation browser suites. Not physically verified.
+
 ## Outstanding backlog (priority order)
 
 2. Macro-split trend over time (7- and 30-day calorie, protein and water views are done).

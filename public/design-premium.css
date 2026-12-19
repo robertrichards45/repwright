@@ -686,3 +686,101 @@ details.plan-locks[open]>summary{color:inherit}
 .fuel-suggest-item b{font-weight:600;font-size:calc(14.5px * var(--ts,1));overflow-wrap:anywhere}
 .fuel-suggest-item span{grid-column:1;font-size:calc(12px * var(--ts,1));color:var(--pv-mute2)}
 .fuel-suggest-item i{grid-column:2;grid-row:1/span 2;display:grid;place-items:center;width:32px;height:32px;border-radius:50%;font-style:normal;font-weight:700;color:var(--pv-acc-text);background:color-mix(in srgb,var(--acc) 14%,transparent)}
+
+/* ---------- Camera views (meal photo, barcode): full screen, always dark, like a native camera ---------- */
+.sheet.cam-sheet,.sheet.barcode-sheet{position:fixed;inset:0;width:100%;max-width:none;height:100dvh;max-height:none;margin:0;border-radius:0;
+  background:#050506;color:#f4f4f6;border:0;box-shadow:none;padding:0 0 env(safe-area-inset-bottom);display:flex;flex-direction:column;overflow-y:auto;overscroll-behavior:contain;color-scheme:dark}
+.sheet.cam-sheet>.grab,.sheet.barcode-sheet>.grab{display:none}
+.cam-top{position:sticky;top:0;z-index:3;display:grid;grid-template-columns:56px minmax(0,1fr) 56px;align-items:center;gap:4px;
+  padding:calc(8px + env(safe-area-inset-top)) 8px 8px;background:linear-gradient(180deg,rgba(5,5,6,.96),rgba(5,5,6,.75));-webkit-backdrop-filter:blur(14px);backdrop-filter:blur(14px)}
+.cam-title{text-align:center;min-width:0}
+.cam-title h3{margin:0;font:800 calc(17px * var(--ts,1))/1.2 var(--ft);letter-spacing:.01em;color:#fff}
+.cam-title span{display:block;font-size:calc(12px * var(--ts,1));color:#a6a7ad;margin-top:2px}
+.cam-x{all:unset;box-sizing:border-box;cursor:pointer;width:44px;height:44px;border-radius:50%;display:grid;place-items:center;font-size:18px;color:#fff;background:rgba(255,255,255,.12)}
+.cam-x:hover{background:rgba(255,255,255,.2)}
+.cam-x:focus-visible,.cam-shutter:focus-visible,.cam-side:focus-visible{outline:2px solid #fff;outline-offset:3px}
+.cam-x-label,.cam-shutter-label{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
+/* Meal camera */
+.cam-ui{display:flex;flex-direction:column;flex:1;min-height:0}
+.cam-stage{position:relative;flex:1;min-height:52dvh;margin:0 10px;border-radius:24px;overflow:hidden;background:#111114;isolation:isolate}
+.cam-stage .fuel-camera{position:absolute;inset:0;width:100%;height:100%;max-height:none;object-fit:cover;border-radius:0;background:#111114}
+.cam-frame{position:absolute;inset:12% 9% 16%;pointer-events:none}
+.cam-frame i{position:absolute;width:34px;height:34px;border:3px solid rgba(255,255,255,.9);filter:drop-shadow(0 1px 3px rgba(0,0,0,.5))}
+.cam-frame i:nth-child(1){left:0;top:0;border-right:0;border-bottom:0;border-top-left-radius:14px}
+.cam-frame i:nth-child(2){right:0;top:0;border-left:0;border-bottom:0;border-top-right-radius:14px}
+.cam-frame i:nth-child(3){left:0;bottom:0;border-right:0;border-top:0;border-bottom-left-radius:14px}
+.cam-frame i:nth-child(4){right:0;bottom:0;border-left:0;border-top:0;border-bottom-right-radius:14px}
+.cam-hint{position:absolute;left:50%;bottom:14px;transform:translateX(-50%);margin:0;padding:6px 12px;border-radius:999px;white-space:nowrap;
+  font-size:calc(12px * var(--ts,1));font-weight:600;color:#fff;background:rgba(0,0,0,.55);-webkit-backdrop-filter:blur(8px);backdrop-filter:blur(8px)}
+.cam-status{margin:10px 16px 0;min-height:1.4em;text-align:center;font-size:calc(13px * var(--ts,1));color:#b9bac0}
+.cam-controls{display:grid;grid-template-columns:1fr auto 1fr;align-items:center;gap:12px;padding:14px 20px 18px}
+.cam-side{all:unset;box-sizing:border-box;cursor:pointer;justify-self:start;display:grid;justify-items:center;gap:4px;min-width:64px;min-height:56px;padding:6px;border-radius:14px;color:#fff;text-align:center}
+.cam-side svg{width:26px;height:26px;padding:12px;box-sizing:content-box;border-radius:14px;background:rgba(255,255,255,.12)}
+.cam-side span{font-size:calc(11px * var(--ts,1));line-height:1.2;color:#c9cad0;max-width:84px}
+.cam-side-empty{pointer-events:none}
+.cam-shutter{all:unset;box-sizing:border-box;cursor:pointer;position:relative;width:80px;height:80px;border-radius:50%;border:4px solid #fff;display:grid;place-items:center;transition:transform .12s}
+.cam-shutter-ring{width:62px;height:62px;border-radius:50%;background:#fff;transition:transform .12s,background .12s}
+.cam-shutter:active .cam-shutter-ring{transform:scale(.9)}
+.cam-shutter:disabled{cursor:default;opacity:.45}
+.cam-shutter:not(:disabled):hover .cam-shutter-ring{background:#ececf0}
+/* Barcode scanner */
+.barcode-sheet .barcode-flow{gap:12px;padding:0 12px 16px;flex:1}
+.barcode-sheet .barcode-head{margin:0 -12px;border:0;border-radius:0}
+.barcode-sheet .barcode-capture{background:transparent;border:0;box-shadow:none;padding:0;gap:14px;color:#f4f4f6}
+.barcode-sheet .barcode-stage{height:min(52dvh,430px);min-height:260px;border-radius:24px;background:#111114}
+.barcode-sheet .barcode-aim{inset:28% 8% 30%;border:0;border-radius:16px;box-shadow:0 0 0 999px rgba(0,0,0,.5);overflow:hidden;
+  background:linear-gradient(#fff,#fff) top left/30px 3px,linear-gradient(#fff,#fff) top left/3px 30px,linear-gradient(#fff,#fff) top right/30px 3px,linear-gradient(#fff,#fff) top right/3px 30px,
+  linear-gradient(#fff,#fff) bottom left/30px 3px,linear-gradient(#fff,#fff) bottom left/3px 30px,linear-gradient(#fff,#fff) bottom right/30px 3px,linear-gradient(#fff,#fff) bottom right/3px 30px;background-repeat:no-repeat}
+.barcode-sheet .barcode-aim span{display:none}
+.barcode-laser{position:absolute;left:6%;right:6%;top:50%;height:2px;border-radius:2px;background:#ff3b53;box-shadow:0 0 12px 2px rgba(255,59,83,.75);animation:barcode-sweep 2.2s ease-in-out infinite alternate}
+@keyframes barcode-sweep{from{top:14%}to{top:86%}}
+@media (prefers-reduced-motion:reduce){.barcode-laser{animation:none;top:50%}}
+.barcode-sheet .barcode-stage p{inset:auto 50% 14px auto;transform:translateX(50%);width:max-content;max-width:calc(100% - 24px);border-radius:999px;padding:6px 12px;background:rgba(0,0,0,.6);font-weight:600}
+.barcode-idle{display:grid;justify-items:center;gap:12px;padding:34px 20px 28px;border-radius:24px;background:radial-gradient(120% 90% at 50% 0%,#1d1d22,#0d0d10);color:#fff;text-align:center}
+.barcode-idle svg{opacity:.9}
+.barcode-idle p{margin:0;max-width:30ch;color:#c9cad0;font-size:calc(14px * var(--ts,1))}
+.barcode-stage:not([hidden])+.barcode-idle{display:none}
+.barcode-sheet .barcode-actions{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.barcode-sheet .barcode-actions .btn{min-height:50px;border-radius:14px;background:rgba(255,255,255,.1);border-color:rgba(255,255,255,.08);color:#fff;font-weight:700}
+.barcode-sheet .barcode-actions .btn.pri{grid-column:1/-1;min-height:56px;background:linear-gradient(180deg,#ef3a52,#c81f37);border-color:transparent;font-size:calc(16px * var(--ts,1))}
+.barcode-sheet .barcode-actions .btn[hidden]{display:none}
+.barcode-sheet .barcode-actions .btn[aria-pressed="true"]{background:#fff;color:#111}
+.barcode-sheet .barcode-entry{padding:12px;border-radius:16px;background:rgba(255,255,255,.06)}
+.barcode-sheet .barcode-entry input{background:#0d0d10;color:#fff;border-color:rgba(255,255,255,.16);min-height:48px}
+.barcode-sheet .barcode-entry .btn{min-height:48px;background:rgba(255,255,255,.12);color:#fff;border-color:transparent}
+.barcode-sheet .small.mute,.barcode-sheet .barcode-status{color:#a6a7ad}
+.barcode-sheet .barcode-manual{color:#fff;justify-self:start}
+.barcode-sheet #rwBarcodeResult .card{background:#141418;color:#f4f4f6;border-color:rgba(255,255,255,.1)}
+.cam-stage{width:auto;margin-inline:12px;max-width:calc(100% - 24px);box-sizing:border-box;align-self:stretch}
+.sheet.cam-sheet,.sheet.barcode-sheet{overflow-x:hidden}
+/* While live scanning runs, its start button steps aside so Stop and Flashlight lead. */
+.barcode-sheet .barcode-stage:not([hidden])~.barcode-actions #rwBarcodeLive{display:none}
+/* Meal photo review: hero photo, action tiles, one clear Estimate */
+#foodAI{scroll-margin-top:96px}
+.fp-estimate-card{gap:12px}
+.fp-photo-hero{position:relative;display:grid;gap:8px}
+.fp-photo-hero.multi{grid-template-columns:repeat(auto-fit,minmax(110px,1fr))}
+.fp-photo{position:relative;margin:0;border-radius:18px;overflow:hidden;background:#0d0d10;aspect-ratio:4/3}
+.fp-photo-hero.multi .fp-photo{aspect-ratio:1}
+.fp-photo img{display:block;width:100%;height:100%;object-fit:cover}
+.fp-photo-x{all:unset;box-sizing:border-box;cursor:pointer;position:absolute;top:6px;right:6px;width:44px;height:44px;display:grid;place-items:center;border-radius:50%;
+  color:#fff;background:rgba(0,0,0,.6);-webkit-backdrop-filter:blur(6px);backdrop-filter:blur(6px);font-size:15px}
+.fp-photo-x:focus-visible{outline:2px solid #fff;outline-offset:2px}
+.fp-photo-count{position:absolute;left:10px;top:10px;padding:4px 10px;border-radius:999px;font:700 calc(12px * var(--ts,1))/1.2 var(--ft);color:#fff;background:rgba(0,0,0,.6);pointer-events:none}
+.fp-photo-hero.multi .fp-photo-count{display:none}
+.fp-photo-views{margin:-4px 0 0}
+.fp-photo-error{padding:10px 12px;border-radius:12px;background:color-mix(in srgb,var(--warn,#e5a000) 14%,transparent);color:var(--ink)}
+.fp-photo-tiles{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px}
+.fp-photo-tiles.two{grid-template-columns:repeat(2,minmax(0,1fr))}
+.fp-tile{all:unset;box-sizing:border-box;cursor:pointer;display:grid;justify-items:center;align-content:start;gap:6px;min-height:84px;padding:12px 4px 10px;border-radius:14px;text-align:center;
+  background:light-dark(rgba(20,21,24,.04),rgba(255,255,255,.05));border:1px solid var(--pv-hair)}
+.fp-tile:hover{background:light-dark(rgba(20,21,24,.07),rgba(255,255,255,.08))}
+.fp-tile:focus-visible{outline:2px solid var(--acc);outline-offset:2px}
+.fp-tile svg{color:var(--pv-acc-text)}
+.fp-tile span{font-size:calc(11.5px * var(--ts,1));font-weight:600;line-height:1.25}
+.fp-photo-note input{min-height:48px}
+.fp-estimate{min-height:54px;font-size:calc(16px * var(--ts,1));width:100%}
+.fp-photo-disclosure{margin:0}
+.fp-discard{display:flex;justify-content:center}
+.fp-discard .btn{color:var(--pv-mute2)}
+@media(max-width:360px){.fp-photo-tiles{grid-template-columns:repeat(2,minmax(0,1fr))}}

@@ -2072,13 +2072,16 @@ window.RWPremium = (() => {
       const accepted=/^(?:\d{8}|\d{12,14})$/;
       const canScanLive=typeof navigator.mediaDevices?.getUserMedia==="function";
       const dialog = sheet(`<div class="barcode-flow">
-        <header class="barcode-head"><div><h3>Scan a food barcode</h3><p class="small mute">Food log · ${esc(day)}</p></div><button type="button" class="btn sm ghost" data-act="close">Cancel</button></header>
+        <header class="cam-top barcode-head"><button type="button" class="cam-x" data-act="close"><span aria-hidden="true">✕</span><span class="cam-x-label">Cancel</span></button>
+          <div class="cam-title"><h3>Scan a food barcode</h3><span>Food log · ${openedToday?"Today · ":""}${esc(day)}</span></div><span class="cam-top-end" aria-hidden="true"></span></header>
         <section class="card stack barcode-capture" aria-label="Barcode capture">
           ${canScanLive?`<div class="barcode-stage" id="rwBarcodeStage" hidden>
             <video id="rwBarcodeView" aria-label="Live barcode camera" playsinline muted hidden></video>
-            <div class="barcode-aim" aria-hidden="true"><span></span></div>
+            <div class="barcode-aim" aria-hidden="true"><span></span><b class="barcode-laser"></b></div>
             <p>Fit the entire barcode inside the frame</p>
           </div>`:""}
+          <div class="barcode-idle" aria-hidden="true"><svg viewBox="0 0 64 40" width="96" height="60"><g fill="currentColor"><rect x="2" y="2" width="3" height="36"/><rect x="8" y="2" width="1.5" height="36"/><rect x="12" y="2" width="4" height="36"/><rect x="19" y="2" width="1.5" height="36"/><rect x="23" y="2" width="2.5" height="36"/><rect x="29" y="2" width="1.5" height="36"/><rect x="33" y="2" width="4" height="36"/><rect x="40" y="2" width="1.5" height="36"/><rect x="44" y="2" width="3" height="36"/><rect x="50" y="2" width="1.5" height="36"/><rect x="54" y="2" width="2.5" height="36"/><rect x="59" y="2" width="3" height="36"/></g></svg>
+            <p>Scan the barcode on the package for its label values</p></div>
           <div class="barcode-actions">
             ${canScanLive?`<button type="button" class="btn pri" id="rwBarcodeLive">Use live camera</button>
             <button type="button" class="btn" id="rwBarcodeStop" hidden>Stop camera</button>
