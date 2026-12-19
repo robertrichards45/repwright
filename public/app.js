@@ -85,7 +85,7 @@ const RELEASE_NOTES=Object.freeze({
 const RELEASE_SEEN_KEY="whatsNewSeen:"+RELEASE_NOTES.id;
 let releaseNoticeSeen=false, releaseNoticeSaving=false;
 let S = {settings:{...SETTINGS0}, profile:JSON.parse(JSON.stringify(RW.DEFAULT_PROFILE || {})), activeProgramId:null, startDate:ymd(mondayOf(new Date())), body:[], customEx:[], favorites:[], avoidExercises:[], recent:[], imported:false, coachNotes:[]};
-let PROGS = {}, SESS = [], ACTIVE = null, FOOD = {}, WATER = null, FAST = null, CHAT = [], bodyReminder = null, workoutReminders = null, workoutReminderPresets = null, workoutTargets=null;
+let PROGS = {}, SESS = [], ACTIVE = null, FOOD = {}, WATER = null, FAST = null, FAVS = null, CHAT = [], bodyReminder = null, workoutReminders = null, workoutReminderPresets = null, workoutTargets=null;
 let SERVER = {ai:false, checked:false, online:navigator.onLine};
 // Header buttons (no inline handlers, so the strict Content-Security-Policy can block inline script).
 document.addEventListener("click", e => { const nav = e.target.closest?.("header [data-nav]"); if (nav) location.hash = nav.dataset.nav; });
@@ -208,6 +208,7 @@ async function load() {
   for (const [k, v] of await RWDB.all("meals")) FOOD[k] = v;
   WATER = (await RWDB.get("kv", "hydration").catch(() => null)) ?? null;
   FAST = (await RWDB.get("kv", "fasting").catch(() => null)) ?? null;
+  FAVS = (await RWDB.get("kv", "foodFavorites").catch(() => null)) ?? null;
   CHAT = (await RWDB.get("kv", "chat")) || [];
   bodyReminder = (await RWDB.get("kv", "bodyReminder")) ?? null;
   workoutReminders=(await RWDB.get("kv","workoutReminders"))??null;
@@ -12581,7 +12582,7 @@ VIEWS.settings.after = () => {
 };
 // Saved lists restored only onto a device that has none yet (a new install or another device), so a restore never
 // mixes two Coach conversations or two reminder schedules.
-const BACKUP_DEVICE_LISTS=["chat","workoutReminders","bodyReminder","hydration","fasting"];
+const BACKUP_DEVICE_LISTS=["chat","workoutReminders","bodyReminder","hydration","fasting","foodFavorites"];
 const emptyDeviceValue=value=>value==null||(Array.isArray(value)&&!value.length);
 async function backupDeviceLists(backup){
   const out=[];
@@ -12649,7 +12650,7 @@ async function backupRestorePreview(backup){
     rows.push(["Gym presets",merged]);
   }
   for(const result of await backupLocalLists(backup))rows.push([result.label,result]);
-  const deviceLabels={chat:"Coach conversation",workoutReminders:"Workout reminders",bodyReminder:"Body check-in reminder",hydration:"Water log",fasting:"Fasting history"};
+  const deviceLabels={chat:"Coach conversation",workoutReminders:"Workout reminders",bodyReminder:"Body check-in reminder",hydration:"Water log",fasting:"Fasting history",foodFavorites:"Favorite foods"};
   for(const item of await backupDeviceLists(backup))rows.push([deviceLabels[item.key],{summary:item.add?"Will be restored":"This device’s own stays in place"}]);
   const notes=(backup.sessions||[]).filter(x=>x?.overallFeedback?.note).length;
   if(notes)rows.push(["Private workout notes",{summary:`${notes} saved with their workouts`}]);
@@ -12711,7 +12712,7 @@ async function restoreBackup(d, preferences, mealMerges=[]) {
     if(item.key==="workoutReminderPresets")workoutReminderPresets=item.next;
   }
   next.body = bodyResult.records;
-  for(const item of deviceLists){if(item.key==="chat")CHAT=item.value;if(item.key==="workoutReminders")workoutReminders=item.value;if(item.key==="bodyReminder")bodyReminder=item.value;if(item.key==="hydration")WATER=item.value;if(item.key==="fasting")FAST=item.value;}
+  for(const item of deviceLists){if(item.key==="chat")CHAT=item.value;if(item.key==="workoutReminders")workoutReminders=item.value;if(item.key==="bodyReminder")bodyReminder=item.value;if(item.key==="hydration")WATER=item.value;if(item.key==="fasting")FAST=item.value;if(item.key==="foodFavorites")FAVS=item.value;}
   Object.assign(S,next);
   for (const [id,program] of programs) PROGS[id] = program;
   for (const exercise of S.customEx) registerEx(exercise);
@@ -13832,7 +13833,7 @@ function startFastClock(){
   },20e3);
 }
 /* ---- Nutrition screen cards the person can hide (Settings-free: Customize on the Nutrition screen). ---- */
-const FUEL_CARDS=[["rings","Calorie and protein rings"],["extras","Fiber, sugar and sodium"],["water","Water"],["week","Last 7 days"],["recent","Recent foods"]];
+const FUEL_CARDS=[["rings","Calorie and protein rings"],["extras","Fiber, sugar and sodium"],["water","Water"],["week","Last 7 days"],["recent","Favorites and recent foods"]];
 const fuelCardHidden=key=>Array.isArray(S.settings.fuelHidden)&&S.settings.fuelHidden.includes(key);
 function customizeFuelSheet(){
   const ui=sheet(`<h3>Customize Nutrition</h3><p class="small mute">Choose what shows on the Nutrition screen. Totals and your food journal always show.</p>
@@ -13961,7 +13962,8 @@ VIEWS.fuel = () => { if (!S.settings.nutritionOn) return `<div class="card empty
   const ringCenter=!calKnown?`<b>—</b><span>not recorded</span>`:calRing?.hasTarget
     ?(calRing.over?`<b>${calRing.over.toLocaleString()}</b><span>over goal</span>`:`<b>${calRing.remaining.toLocaleString()}</b><span>kcal left</span>`)
     :`<b>${Math.round(tot.cal.sum).toLocaleString()}</b><span>kcal eaten</span>`;
-  const recent=NC&&fuelDate===ymd()?NC.recentFoods(FOOD,fuelDate,21,12).filter(({entry})=>!items.some(row=>String(row?.name||"").trim().toLowerCase()===entry.name.trim().toLowerCase())).slice(0,8):[];
+  const favs=NC?.cleanFavorites&&fuelDate===ymd()?NC.cleanFavorites(FAVS):[];
+  const recent=NC&&fuelDate===ymd()?NC.recentFoods(FOOD,fuelDate,21,12).filter(({entry})=>!items.some(row=>String(row?.name||"").trim().toLowerCase()===entry.name.trim().toLowerCase())&&!(NC.isFavorite?.(FAVS,entry.name))).slice(0,8):[];
   const dashboard=NC?`<div class="fuel-hero">
       <div class="fuel-ring-wrap">${ringSvg(calRing,148,13,"cal")}<div class="fuel-ring-center">${ringCenter}</div></div>
       <div class="fuel-hero-side">${proteinRing?.hasTarget?`<div class="fuel-mini"><div class="fuel-ring-wrap sm">${ringSvg(proteinRing,64,7,"protein")}<div class="fuel-ring-center sm"><b>${Math.round(proteinRing.pct*100)}%</b></div></div>
@@ -13994,13 +13996,15 @@ VIEWS.fuel = () => { if (!S.settings.nutritionOn) return `<div class="card empty
   ${fastingCard()}
   <section class="card stack fuel-entry"><h2>Add food</h2><div class="row fuel-estimate"><input type="text" id="mealText" aria-label="Describe a meal" placeholder="Describe it: 2 eggs, toast, black coffee"><button class="btn" data-act="mealText">Estimate</button></div>
   <div class="fp-tools fuel-tools"><button type="button" class="fp-tool" id="takeMealPhoto">${ic("camera",20)}<b>Take meal photo</b></button><button type="button" class="fp-tool" id="chooseMealPhoto">${ic("image",20)}<b>Choose meal photo</b></button><input type="file" accept="image/*" id="mealPhoto" hidden><input type="file" accept="image/*" id="mealPhotoReplacement" hidden><input type="file" accept="image/*" id="mealPhotoMorePicker" hidden><button class="fp-tool" data-premium="barcode">${ic("sets",20)}<b>Scan barcode</b></button><button class="fp-tool" data-act="manualFood">${ic("plus",20)}<b>Manual entry</b></button><button type="button" class="fp-tool" data-act="readLabel">${ic("image",20)}<b>Read nutrition label</b></button><input type="file" accept="image/*" capture="environment" id="labelPhoto" hidden></div>
+  ${favs.length&&!fuelCardHidden("recent")?`<div class="fuel-recent" aria-label="Log a favorite"><span class="small mute">Favorites</span><div class="fuel-recent-list">${favs.map(f=>
+    `<button type="button" class="fuel-chip" data-act="logFavorite" data-name="${esc(f.name)}" aria-label="Log favorite ${esc(f.name)}, ${Math.round(f.cal)} calories"><b>★ ${esc(f.name.length>34?f.name.slice(0,33)+"…":f.name)}<small> · ${Math.round(f.cal)} kcal</small></b></button>`).join("")}</div></div>`:""}
   ${recent.length&&!fuelCardHidden("recent")?`<div class="fuel-recent" aria-label="Log a recent food again"><span class="small mute">Recent</span><div class="fuel-recent-list">${recent.map(({day,entry})=>
     `<button type="button" class="fuel-chip" data-act="relogFood" data-day="${esc(day)}" data-id="${esc(entry.id||"")}" aria-label="Log ${esc(entry.name)} again, ${Math.round(entry.cal)} calories"><b>${esc(entry.name.length>34?entry.name.slice(0,33)+"…":entry.name)}<small> · ${Math.round(entry.cal)} kcal</small></b></button>`).join("")}</div></div>`:""}
   <div class="row fuel-utilities"><button class="btn sm ghost" data-premium="savedMeals">${ic("star",16)} Saved meals</button>
   ${RWNutritionReview.mealClipFrame?'<button type="button" class="btn sm ghost" data-act="mealClipFrame">Choose meal clip</button>':""}</div>
   <p class="small mute" style="margin:0">Preview a meal photo on this device before deciding whether to estimate it. Estimates use AI with your consent. If you continue, the photo goes to ${providerLabel()} for this estimate and BeyondRep does not keep it on its server. Review and edit the estimate before saving. Manual entry works offline.</p></section>
   <div id="foodAI"></div>
-  <section class="card list fuel-journal"><div class="row between"><h2>Food journal</h2><span class="small mute">${items.length} ${items.length === 1 ? "item" : "items"}</span></div>${items.length ? items.map((f, i) => `<div class="li"><span class="grow"><b>${esc(f.name)}</b><span class="small mute">${coachIntakeLabel(f)?esc(coachIntakeLabel(f))+" · ":""}${foodLogFields.slice(1).map(([key,label,short])=>foodValueRecorded(f,key) ? Math.round(foodNum(f[key])) + short : label + " not recorded").join(" · ")}${f.src ? " · " + esc(f.src) : ""}</span></span><span class="num" style="font-size:calc(20px * var(--ts,1))">${foodValueRecorded(f,"cal") ? Math.round(foodNum(f.cal)) : "Calories not recorded"}</span>${RWDB.canCorrectManualFoodEntry?.(f)?`<button class="btn sm ghost" type="button" data-act="editManualFood" data-day="${esc(fuelDate)}" data-id="${esc(f.id)}" data-i="${i}" aria-label="Edit ${esc(f.name)}">Edit</button>`:""}${foodValueRecorded(f,"cal")&&f.id?`<button class="btn sm ghost" type="button" data-act="ateFoodPart" data-day="${esc(fuelDate)}" data-id="${esc(f.id)}" aria-label="Ate only part of ${esc(f.name)}">Ate part</button>`:""}<button class="btn sm ghost" data-act="delFood" data-i="${i}" aria-label="Remove">✕</button></div>`).join("") : `<div class="empty">Nothing logged.${fuelDate===ymd()&&(FOOD[ymd(addDays(parseYmd(fuelDate),-1))]||[]).length?` <button type="button" class="btn sm" data-act="copyYesterdayFood">Copy yesterday’s ${((n)=>n===1?"food":n+" foods")((FOOD[ymd(addDays(parseYmd(fuelDate),-1))]||[]).length)}</button>`:""}</div>`}</section>
+  <section class="card list fuel-journal"><div class="row between"><h2>Food journal</h2><span class="small mute">${items.length} ${items.length === 1 ? "item" : "items"}</span></div>${items.length ? items.map((f, i) => `<div class="li"><span class="grow"><b>${esc(f.name)}</b><span class="small mute">${coachIntakeLabel(f)?esc(coachIntakeLabel(f))+" · ":""}${foodLogFields.slice(1).map(([key,label,short])=>foodValueRecorded(f,key) ? Math.round(foodNum(f[key])) + short : label + " not recorded").join(" · ")}${f.src ? " · " + esc(f.src) : ""}</span></span><span class="num" style="font-size:calc(20px * var(--ts,1))">${foodValueRecorded(f,"cal") ? Math.round(foodNum(f.cal)) : "Calories not recorded"}</span>${RWDB.canCorrectManualFoodEntry?.(f)?`<button class="btn sm ghost" type="button" data-act="editManualFood" data-day="${esc(fuelDate)}" data-id="${esc(f.id)}" data-i="${i}" aria-label="Edit ${esc(f.name)}">Edit</button>`:""}${foodValueRecorded(f,"cal")&&f.id&&window.RWNutrition?.isFavorite?`<button class="btn sm ghost fuel-star" type="button" data-act="favFood" data-day="${esc(fuelDate)}" data-id="${esc(f.id)}" aria-pressed="${RWNutrition.isFavorite(FAVS,f.name)}" aria-label="${RWNutrition.isFavorite(FAVS,f.name)?"Remove":"Add"} ${esc(f.name)} ${RWNutrition.isFavorite(FAVS,f.name)?"from":"to"} favorites">${RWNutrition.isFavorite(FAVS,f.name)?"★":"☆"}</button>`:""}${foodValueRecorded(f,"cal")&&f.id?`<button class="btn sm ghost" type="button" data-act="ateFoodPart" data-day="${esc(fuelDate)}" data-id="${esc(f.id)}" aria-label="Ate only part of ${esc(f.name)}">Ate part</button>`:""}<button class="btn sm ghost" data-act="delFood" data-i="${i}" aria-label="Remove">✕</button></div>`).join("") : `<div class="empty">Nothing logged.${fuelDate===ymd()&&(FOOD[ymd(addDays(parseYmd(fuelDate),-1))]||[]).length?` <button type="button" class="btn sm" data-act="copyYesterdayFood">Copy yesterday’s ${((n)=>n===1?"food":n+" foods")((FOOD[ymd(addDays(parseYmd(fuelDate),-1))]||[]).length)}</button>`:""}</div>`}</section>
     <details class="card stack fuel-files"><summary>Food log files</summary><p class="small mute">Import a CSV with Date and Calories columns or download a copy of your food log.</p>
       <div class="row"><label class="btn">Import food CSV<input type="file" accept=".csv,text/csv" id="foodCsv" hidden></label><button class="btn" data-act="exportFood">Export food CSV</button></div>
     </details>
@@ -27474,6 +27478,30 @@ document.addEventListener("click", async e => {
       };
       for(const button of $$("[data-part]",ui))button.onclick=()=>void apply(Number(button.dataset.part));
       $("form",ui).onsubmit=e=>{e.preventDefault();void apply(Number($("form",ui).elements.pct.value.trim())/100);};
+      break;
+    }
+    case "favFood": {
+      if(route()!=="fuel"||!window.RWNutrition?.toggleFavorite)break;
+      const entry=(FOOD[b.dataset.day]||[]).find(e=>e?.id===b.dataset.id);
+      if(!entry)break;
+      const was=RWNutrition.isFavorite(FAVS,entry.name);
+      try{FAVS=await RWDB.updateFoodFavorites(current=>RWNutrition.toggleFavorite(current,entry,uid()));render();toast(was?"Removed from favorites":"Added to favorites");}
+      catch{toast("Couldn’t save favorites. Try again.");}
+      break;
+    }
+    case "logFavorite": {
+      if(b.disabled||route()!=="fuel"||!S.settings.nutritionOn||fuelDate!==ymd()||foodDraft?.saving)break;
+      const fav=RWNutrition.cleanFavorites(FAVS).find(f=>f.name===b.dataset.name);
+      if(!fav){render();break;}
+      const day=fuelDate, copy={id:uid(),name:fav.name,src:"favorite"};
+      for(const k of ["cal","protein","carbs","fat","fiber","sugar","sodium"])if(typeof fav[k]==="number")copy[k]=fav[k];
+      b.disabled=true;
+      try{
+        FOOD[day]=await RWDB.appendFoodEntries(day,[copy]);
+        const saved=(await RWDB.get("meals",day))?.find?.(e=>e?.id===copy.id);
+        render();
+        if(saved)toast(`Logged ${copy.name}`,()=>undoFoodAdds(day,[saved]));else toast("Couldn’t verify that entry. Check your journal.");
+      }catch{toast("Couldn’t log that food. Try again.");if(b.isConnected)b.disabled=false;}
       break;
     }
     case "customizeFuel": if(route()==="fuel")customizeFuelSheet();break;

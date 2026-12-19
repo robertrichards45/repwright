@@ -511,6 +511,25 @@
     return null;
   }
 
-  const api = {parseMeal, segments, ring, macroSplit, recentFoods, parseNutritionQuestion, weekTrend, searchFoods, labelFromAi, scaleLabel, groceryList, groceryText, mealIdeas, parseMealTimingQuestion, table:T, key};
+  // Favorite foods: a copy of the recorded values, one per name (newest wins), at most 30.
+  const FAV_FIELDS = ["cal","protein","carbs","fat","fiber","sugar","sodium"];
+  function cleanFavorites(list) {
+    if (!Array.isArray(list)) return [];
+    const seen = new Set();
+    return list.filter(f => f && typeof f.name === "string" && f.name.trim() && typeof f.cal === "number" && Number.isFinite(f.cal) && f.cal >= 0)
+      .filter(f => { const k = f.name.trim().toLowerCase(); if (seen.has(k)) return false; seen.add(k); return true; }).slice(0, 30);
+  }
+  function toggleFavorite(list, entry, id) {
+    const current = cleanFavorites(list), k = String(entry?.name || "").trim().toLowerCase();
+    if (!k) return current;
+    if (current.some(f => f.name.trim().toLowerCase() === k)) return current.filter(f => f.name.trim().toLowerCase() !== k);
+    const fav = {id:String(id), name:entry.name.trim().slice(0, 120)};
+    for (const f of FAV_FIELDS) if (typeof entry[f] === "number" && Number.isFinite(entry[f]) && entry[f] >= 0) fav[f] = entry[f];
+    if (fav.cal == null) return current;
+    return cleanFavorites([fav, ...current]);
+  }
+  const isFavorite = (list, name) => cleanFavorites(list).some(f => f.name.trim().toLowerCase() === String(name || "").trim().toLowerCase());
+
+  const api = {cleanFavorites, toggleFavorite, isFavorite, parseMeal, segments, ring, macroSplit, recentFoods, parseNutritionQuestion, weekTrend, searchFoods, labelFromAi, scaleLabel, groceryList, groceryText, mealIdeas, parseMealTimingQuestion, table:T, key};
   if (typeof module === "object" && module.exports) module.exports = api; else root.RWNutrition = api;
 })(typeof window === "undefined" ? globalThis : window);

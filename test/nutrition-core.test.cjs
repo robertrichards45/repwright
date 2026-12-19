@@ -102,3 +102,13 @@ test("meal ideas: computed totals, fit the calories left, and respect diet, excl
   assert.deepEqual(N.parseMealTimingQuestion("what should i eat before my run"),{when:"pre"});
   assert.equal(N.parseMealTimingQuestion("what should I eat"),null);
 });
+
+test("favorites: toggle by name, copy recorded values only, newest first, capped",()=>{
+  let f=N.toggleFavorite(null,{name:"Oatmeal",cal:166,protein:5.9,src:"manual",coachIntake:{}},"a");
+  assert.deepEqual(f,[{id:"a",name:"Oatmeal",cal:166,protein:5.9}]);
+  assert.equal(N.isFavorite(f,"oatmeal"),true);
+  f=N.toggleFavorite(f,{name:"oatmeal ",cal:1},"b");assert.deepEqual(f,[]);
+  assert.deepEqual(N.toggleFavorite([],{name:"No cal"},"c"),[]);
+  let many=[];for(let i=0;i<35;i++)many=N.toggleFavorite(many,{name:"F"+i,cal:i},"x"+i);
+  assert.equal(many.length,30);assert.equal(many[0].name,"F34");
+});

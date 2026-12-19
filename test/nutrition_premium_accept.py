@@ -185,6 +185,19 @@ async def nutrition(browser):
     await expect(page.get_by_text("Greek yogurt, nonfat (3/4 cup) (60% eaten)", exact=True)).to_be_visible()
     ok("ate part scales one entry, keeps the name honest, and undoes")
 
+    # Favorites: star a journal food, log it from Favorites in one tap, unstar it.
+    bacon = page.locator(".fuel-journal .li").filter(has_text="Bacon (3 slices)").first
+    await bacon.get_by_role("button", name="Add Bacon (3 slices) to favorites").click()
+    fav = page.get_by_role("button", name=re.compile(r"Log favorite Bacon \(3 slices\)"))
+    count = len(await page.evaluate("() => RWDB.get('meals','2026-12-18')"))
+    await fav.click()
+    await expect(page.locator(".toast")).to_contain_text("Logged Bacon (3 slices)")
+    rows = await page.evaluate("() => RWDB.get('meals','2026-12-18')")
+    assert len(rows) == count + 1 and rows[-1]["cal"] == 129 and rows[-1]["src"] == "favorite", rows[-1]
+    await page.locator(".fuel-journal .li").filter(has_text="Bacon (3 slices)").first.get_by_role("button", name="Remove Bacon (3 slices) from favorites").click()
+    await expect(page.get_by_role("button", name=re.compile(r"Log favorite"))).to_have_count(0)
+    ok("favorites star, one-tap log and unstar")
+
     # Customize: hiding water and the week card removes them; turning them back on restores them.
     await page.get_by_role("button", name="Customize", exact=True).click()
     await page.locator("#sheet input[name=water]").uncheck()
