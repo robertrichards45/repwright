@@ -2,6 +2,15 @@
 import asyncio, os, re
 from datetime import datetime, timezone
 from playwright.async_api import async_playwright, expect
+
+async def _finish_tap(pg, button):
+    """Tap Finish; if the early-finish confirmation (#942) opens, confirm it. Otherwise behaves as before."""
+    await button.click()
+    confirm = pg.locator('#sheet [data-act="finishW"][data-confirmed="1"]')
+    try: await confirm.wait_for(state="visible", timeout=1200)
+    except Exception: return
+    await confirm.click()
+
 BASE = os.environ.get("REPWRIGHT_TEST_URL", "http://127.0.0.1:3187").rstrip("/")
 CHROMIUM = os.environ.get("REPWRIGHT_CHROMIUM")
 async def date_only_travel(browser):
@@ -276,7 +285,7 @@ async def main():
             if await sk.count(): await sk.first.click()
         await log(0, "140", "5")     # heavier bench
         await log(1, "60", "12")     # more curl reps at the same weight
-        await page.locator("[data-act=finishW]").first.click(); await page.wait_for_timeout(900)
+        await _finish_tap(page, page.locator("[data-act=finishW]").first); await page.wait_for_timeout(900)
         sess = await page.evaluate("async () => (await RWDB.all('sessions')).map(x => x[1]).find(s => s.id !== 'old')")
         assert "New record on Barbell bench press and 1 more." in await page.evaluate("() => window.__said"), await page.evaluate("() => window.__said")
         texts = {r["exId"]: r["text"] for r in sess["prs"]}
@@ -312,7 +321,7 @@ async def main():
         await page.reload()
         await expect(page.locator("[data-act=finishW]").first).to_be_visible()
         already_said=await page.evaluate("()=>[...__said]")
-        await page.locator("[data-act=finishW]").first.click()
+        await _finish_tap(page, page.locator("[data-act=finishW]").first)
         await page.wait_for_function("async()=> (await RWDB.get('sessions','quiet-record'))?.prs?.length>0")
         await expect(page.locator("#sheet")).to_contain_text("Heaviest yet")
         assert await page.evaluate("()=>[...__said]")==already_said
@@ -338,7 +347,7 @@ async def main():
                 {name:'Installed voice',lang:'en-US',localService:true}];
             }""")
             await expect(page.locator("[data-act=finishW]").first).to_be_visible()
-            await page.locator("[data-act=finishW]").first.click()
+            await _finish_tap(page, page.locator("[data-act=finishW]").first)
             await expect(page.locator("#sheet")).to_contain_text("Heaviest yet")
             record=await page.evaluate("id=>RWDB.get('sessions',id)",f"selected-record-{weight}")
             assert any(f"{weight} lb" in p["text"] for p in record["prs"])

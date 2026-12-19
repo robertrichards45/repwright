@@ -239,7 +239,7 @@ test('finishing automatically analyzes the saved log once and shows the review i
   app.note('Kept an even rhythm.');
   await app.click('startIntervals');
   await app.advance(180);
-  await Promise.all([app.click('finishW'), app.click('finishW')]);
+  await Promise.all([app.click('finishW', {confirmed:'1'}), app.click('finishW', {confirmed:'1'})]);
   await new Promise(resolve => setImmediate(resolve));
   assert.equal(requests.length, 1);
   assert.match(requests[0].prompt, /"durationSeconds":180/);
@@ -265,7 +265,7 @@ test('an offline finish saves a pending review and sends it when the approved pr
   app.ai({online:false});
   await app.click('startIntervals');
   await app.advance(180);
-  await app.click('finishW');
+  await app.click('finishW', {confirmed:'1'});
   assert.equal(app.session().coachReview.status, 'pending');
   assert.equal(requests, 0);
   assert.match(app.sheet(), /1:00 work \+ 2:00 recovery across 2 timed rounds/);
@@ -287,7 +287,7 @@ test('manual-only opt-out preserves the local workout recap and does not request
   app.ai({automaticReviews:false});
   await app.click('startIntervals');
   await app.advance(180);
-  await app.click('finishW');
+  await app.click('finishW', {confirmed:'1'});
   assert.match(app.sheet(),/1:00 work \+ 2:00 recovery across 2 timed rounds/);
   assert.equal(app.session().coachReview,undefined);
   app.resumeWorkoutReviews();
@@ -310,7 +310,7 @@ test('review retry uses the revised notes instead of writing the delayed answer'
   app.ai();
   await app.click('startIntervals');
   await app.advance(180);
-  await app.click('finishW');
+  await app.click('finishW', {confirmed:'1'});
   await new Promise(resolve => setImmediate(resolve));
   app.otherTabSession({...app.session(),workoutNote:"Edited in another tab."});
   release(response("Review of the old notes."));
@@ -332,7 +332,7 @@ test('a late review failure cannot recreate a workout deleted during review', as
   app.ai();
   await app.click('startIntervals');
   await app.advance(180);
-  await app.click('finishW');
+  await app.click('finishW', {confirmed:'1'});
   await new Promise(resolve => setImmediate(resolve));
   app.otherTabSession(null);
   rejectReview(new Error("provider unavailable"));
@@ -349,7 +349,7 @@ test('stopping in recovery shares timed work and heart rate without guessing eff
   app.heartRate('148');
   await app.persist();
   await app.click('stopIntervals');
-  await app.click('finishW');
+  await app.click('finishW', {confirmed:'1'});
   const session = app.session();
   assert.deepEqual(session.exercises[0].sets[0].interval, {work:30, recovery:12});
   assert.match(app.sessionText(session), /Round 1: Work 0:30 · Recovery 0:12 · Round time 0:42 · Avg\. heart rate 148 bpm/);
@@ -362,7 +362,7 @@ test('finishing retains entered cardio data without inventing measurements for e
   app.setup();
   app.heartRate('152');
   await app.persist();
-  await app.click('finishW');
+  await app.click('finishW', {confirmed:'1'});
   const session = app.session();
   assert.equal(session.exercises[0].sets.length, 1);
   assert.match(app.sessionText(session), /Set 1: Avg\. heart rate 152 bpm/);
@@ -406,7 +406,7 @@ test('explicitly unmarking a cardio set keeps it out of the finished workout', a
   await app.click('doneSet', {si:'0'});
   app.heartRate('153', 1);
   await app.persist();
-  await app.click('finishW');
+  await app.click('finishW', {confirmed:'1'});
   const text = app.sessionText(app.session());
   assert.match(text, /Avg\. heart rate 153 bpm/);
   assert.doesNotMatch(text, /Avg\. heart rate 146 bpm/);
@@ -423,7 +423,7 @@ test('steady cardio records actual time and offers a shorter target for review',
   assert.equal(app.completed[0].exercise.name, 'Elliptical');
   assert.equal(app.completed[0].set.min, '16.00');
   assert.ok((await app.feedback('I stopped four minutes early because it felt too hard.')).ok);
-  await app.click('finishW');
+  await app.click('finishW', {confirmed:'1'});
   assert.equal(app.session().exercises[0].feedback.effort, 'hard');
   assert.equal(app.session().exercises[0].sets[0].min, '16');
   assert.match(app.sheet(), /Elliptical: 16:00 logged against a 20:00 target \(4:00 short\)/);
@@ -1155,11 +1155,11 @@ test("manual Finish is atomic and a failed history write leaves the workout acti
   app.note("Preserve this work");
   await app.persist();
   app.failSave();
-  await app.click("finishW");
+  await app.click("finishW", {confirmed:'1'});
   assert.equal(app.session(),undefined);
   assert.equal(app.active().workoutNote,"Preserve this work");
   assert.equal(app.sets()[0].hr,"152");
-  await app.click("finishW");
+  await app.click("finishW", {confirmed:'1'});
   assert.equal(app.session().workoutNote,"Preserve this work");
   assert.equal(app.session().exercises[0].sets[0].hr,"152");
   assert.equal(app.active(),null);
@@ -1175,7 +1175,7 @@ test('Finish preserves sparse cardio round labels without inferring an interveni
       {id:'unlogged-middle',t:'n',done:false,dist:''},
       {id:'third-kept',t:'n',done:true,at:965000,dist:'1',hr:'160',interval:{work:30,recovery:60}}]});
   await app.persist();
-  await app.click('finishW');
+  await app.click('finishW', {confirmed:'1'});
   const session=app.session();
   assert.equal(session.setCount,2);
   assert.deepEqual(Array.from(session.exercises[0].sets,row=>row.id),['first-kept','third-kept']);

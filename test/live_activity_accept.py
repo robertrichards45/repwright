@@ -6,6 +6,15 @@ no Settings switch. Simulated only: whether iOS draws it is checked on the iPhon
 import asyncio, os, socket, subprocess, time, urllib.request
 from playwright.async_api import async_playwright, expect
 
+async def _finish_tap(pg, button):
+    """Tap Finish; if the early-finish confirmation (#942) opens, confirm it. Otherwise behaves as before."""
+    await button.click()
+    confirm = pg.locator('#sheet [data-act="finishW"][data-confirmed="1"]')
+    try: await confirm.wait_for(state="visible", timeout=1200)
+    except Exception: return
+    await confirm.click()
+
+
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 class Fail(Exception): pass
 def check(cond, label):
@@ -78,7 +87,7 @@ async def main():
             check((await msgs())[-1]["active"] is True, "turning it back on shows it again")
             # Finishing ends it.
             await pg.goto(base + "/#train"); await pg.wait_for_timeout(400)
-            await pg.locator("[data-act=finishW]").first.click()
+            await _finish_tap(pg, pg.locator("[data-act=finishW]").first)
             for _ in range(10):
                 if not await pg.evaluate("()=>!!window.__rw.state.ACTIVE"): break
                 btn = pg.locator("#sheet [data-act]").filter(has_text="Finish")
