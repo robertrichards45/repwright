@@ -212,6 +212,9 @@ async function load() {
   workoutReminderPresets=(await RWDB.get("kv","workoutReminderPresets"))??null;
   workoutTargets=(await RWDB.get("kv","workoutTargets"))??null;
   releaseNoticeSeen=await RWDB.get("kv",RELEASE_SEEN_KEY)===true;
+  // A brand-new install starts with the welcome, not historical release notes: the current notes count as seen.
+  // Existing installs (saved state present) keep getting each new announcement (owner decision 2026-12-18).
+  if(!st&&!releaseNoticeSeen){releaseNoticeSeen=true;RWDB.put("kv",RELEASE_SEEN_KEY,true).catch(()=>{});}
   // One-time recalculation of stored volume so past and new dumbbell work both count two hands.
   // Logged weights, reps and records are not changed.
   // A fresh install has nothing to recalculate; mark it without writing so no other save is overwritten.
@@ -3848,7 +3851,7 @@ VIEWS.train = () => {
   <section class="card train-overview" aria-label="Workout progress">
     <div class="row between train-heading"><div><span class="tag">In progress</span><h1>${esc(A.name)}</h1></div>
       <button class="btn pri" data-act="finishW">Finish</button></div>
-    ${totalSets ? `<div class="train-progress"><label for="trainSets">${loggedSets} of ${totalSets} sets logged</label><progress id="trainSets" value="${loggedSets}" max="${totalSets}"></progress></div>` : '<p class="small mute">Add an exercise to start logging sets.</p>'}
+    ${totalSets ? `<div class="train-progress"><label for="trainSets">${loggedSets} of ${totalSets} sets logged<span class="train-pct" aria-hidden="true"> · ${Math.round(loggedSets / totalSets * 100)}%</span></label><progress id="trainSets" value="${loggedSets}" max="${totalSets}"></progress></div>` : '<p class="small mute">Add an exercise to start logging sets.</p>'}
     ${!busy.length ? `<div class="card blank-build stack" style="gap:8px"><b>${ic("spark",18)} Let Coach build today’s workout</b><p class="small mute" style="margin:0">Pick what you want to work on, your time and how you feel. You’ll see the exercises before they’re added. Works without AI.</p><button class="btn pri" data-act="blankBuild">Build today’s workout</button></div>` : ""}
     <div class="row train-tools">
       <button class="btn sm" data-act="addEx">${ic("plus",18)} Add exercise</button>
@@ -4450,7 +4453,9 @@ function exCard(e, ei) {
   const adjustment = feedbackProposal(ACTIVE,e);
   const previousPartial=previousPartialStrengthLabel(e);
   const limit=RWGuided.equipmentLoadLimit(e), overLimit=limit&&workoutHasOverLimitSet(e);
-  return `<div class="card exc" id="ex-${e.uid}">
+  const openAt = nextOpenSet(), current = openAt?.e === e, doneSets = e.sets.filter(z => z.done).length, allDone = e.sets.length > 0 && doneSets === e.sets.length;
+  return `<div class="card exc${current ? " exc-current" : ""}${allDone ? " exc-done" : ""}" id="ex-${e.uid}">
+    ${current || allDone ? `<p class="exc-status" data-exc-status>${allDone ? `${ic("check",14)} All ${e.sets.length} set${e.sets.length === 1 ? "" : "s"} logged` : `Now · set ${openAt.si + 1} of ${e.sets.length}${e.sets.length - doneSets > 1 ? ` · ${e.sets.length - doneSets - 1} more after this` : " · last set"}`}</p>` : ""}
     ${e.group ? `<span class="tag">Superset ${esc(e.group)}</span>` : ""}
     <div class="hd"><div class="grow"><button class="nm${exerciseArt(exOf(e.exId)) ? " nm-has-art" : ""}" data-act="exDetail" data-ex="${esc(e.exId)}" data-guide-from="${esc(e.uid)}" title="Open written form guide">${exerciseArt(exOf(e.exId)) ? `<img class="nm-art" src="exercise-art/${exerciseArt(exOf(e.exId))}/1.webp" alt="" width="44" height="44" loading="lazy" decoding="async">` : ""}<span>${esc(e.name)}</span></button>
     <div class="tgt">${e.target ? `Target ${[`${esc(e.target.sets)} × ${esc(e.target.reps)}`, esc(e.target.load || ""), e.target.rest ? `rest ${restLabel(e.target.rest)}` : ""].filter(Boolean).join(" · ")}` : "No target — log what you do"}${e.target?.tempo ? ` · tempo ${esc(e.target.tempo)}` : ""}${e.target && e.target.note ? `<br>${esc(e.target.note)}` : ""}${swapped ? `<br><span class="tag warn">Swapped today only</span>` : ""}</div></div>
@@ -4479,7 +4484,7 @@ function exCard(e, ei) {
       const pvTxt = holdsSeconds?(measuredTimedHold(e,p0)?`${p0.sec}s`:"—"):p0 ? (e.kind === "cardio" ? `${p0.min || ""}m ${p0.dist || ""}` : `${fmtW(p0.w, p0.u) ? (pv.e.assisted ? "−" : "") + fmtW(p0.w, p0.u) + previousLoadLabel(pv.e) + "×" : ""}${e.timed ? (p0.sec ? p0.sec + "s" : "—") : p0.r}`) : "—";
       const fill = planned && !z.done && si < Number(e.target?.sets);
       const ph = holdsSeconds?["",""]:e.kind === "cardio" ? ["min", e.distanceUnit || "distance"] : [copyAllowed ? fmtW(p0.w, p0.u) : "", e.timed ? (p0?.sec || "30") : p0 ? p0.r : (tgtReps ? tgtReps[0] : "")];
-      return `<tr class="${z.done ? "done" : ""} ${z.t === "w" ? "warm" : ""}"><td><button class="typ ${z.t}${z.side ? " side" : ""}" data-act="setType" data-ei="${ei}" data-si="${si}" aria-label="Set ${lab}${z.t === "a" ? " (AMRAP)" : ""}${z.side ? `, ${z.side === "L" ? "left" : "right"} side` : ""}, tap to change type">${lab}</button></td>
+      return `<tr class="${z.done ? "done" : ""} ${z.t === "w" ? "warm" : ""}${current && si === openAt.si ? " set-next" : ""}${z.done && z.at && Date.now() - z.at < 1600 ? " set-just" : ""}"><td><button class="typ ${z.t}${z.side ? " side" : ""}" data-act="setType" data-ei="${ei}" data-si="${si}" aria-label="Set ${lab}${z.t === "a" ? " (AMRAP)" : ""}${z.side ? `, ${z.side === "L" ? "left" : "right"} side` : ""}, tap to change type">${lab}</button></td>
       <td><button class="pv" data-act="copyPrev" data-ei="${ei}" data-si="${si}" ${copyAllowed ? "" : "disabled"} aria-label="${holdsSeconds?"Previous recorded hold":copyAllowed?"Copy previous":"Previous recorded set"} ${esc(pvTxt)}">${esc(pvTxt)}</button></td>
       <td><input inputmode="decimal" type="text" value="${esc(planned ? (z.min || (fill ? planned.min : "")) : fmtW(z.w, z.u))}" placeholder="${esc(ph[0])}" data-in="${e.kind === "cardio" ? "min" : "w"}" data-ei="${ei}" data-si="${si}" aria-label="${cols[0]} set ${lab}"></td>
       <td>${legacyHold?`<span class="small mute">${esc(timedHoldLogLabel(e,z))}</span>`:
@@ -10313,7 +10318,7 @@ function libTile(x, size = "") {
 }
 const exerciseArtSimilar = x => (x && window.RW_EXERCISE_ART?.similar?.[x.n]) || "";
 function exerciseArtFigure(x) {
-  const art = exerciseArtAny(x); if (!art) return "";
+  const art = exerciseArtAny(x); if (!art) return `<p class="small mute ex-art-none" role="note">No verified demonstration for this exercise yet. Follow the written steps below; a picture of a different variation would mislead.</p>`;
   const similar = exerciseArtSimilar(x);
   return `<figure class="ex-art${similar ? " ex-art-similar" : ""}" data-art="${esc(art)}">
     ${similar ? `<p class="small ex-art-note"><b>Similar movement shown:</b> ${esc(similar)}. Follow the steps for ${esc(x.n)}.</p>` : ""}
@@ -11633,6 +11638,39 @@ function eventWeekSchedule(tw, efforts) {
   });
 }
 const EVENT_SESSION_LABEL = {long:"Long", key:"Key session", easy:"Easy"};
+// Start today's planned run or ride from the event plan as an ordinary workout, so its logged distance
+// and time count toward the week. Uses the normal manual-start path (nothing else is written).
+function eventTodaySession(now = Date.now()) {
+  const E = window.RWEventPrep, g = S.eventGoal;
+  if (!E || !g?.event || !g.date) return null;
+  const plan = E.planEvent({event:g.event, eventDate:new Date(g.date + "T12:00").getTime(), level:S.profile?.experience});
+  if (!plan.ok) return null;
+  const i = Math.max(0, Math.min(plan.plan.length - 1, Math.floor((now - plan.plan[0].start) / (7 * 864e5))));
+  const kind = E.EVENTS[plan.event].kind === "ride" ? "ride" : "run", efforts = cardioEfforts(now);
+  const tw = E.weekTargets(plan, E.weeklyHistory(efforts, kind, now, 8), i, {level:S.profile?.experience});
+  const day = tw ? eventWeekSchedule(tw, efforts)?.find(x => x.date === ymd(trainingDate())) : null;
+  return day?.kind ? {plan, kind, day, tw, efforts} : null;
+}
+async function startEventSession() {
+  if (ACTIVE) { location.hash = "#train"; return toast("Finish or discard your current workout first."); }
+  const s = eventTodaySession(), E = window.RWEventPrep;
+  if (!s) return toast("No run is planned for today.");
+  const {plan, kind, day, tw, efforts} = s;
+  const miles = S.settings.units !== "kg", d = km => `${Math.round((miles ? km / 1.609344 : km) * 10) / 10} ${miles ? "mi" : "km"}`;
+  const effort = kind === "run" ? E.bestRecentEffort(efforts, "run") : null, pg = effort ? E.paceGuide(effort) : null;
+  const pace = ([a, b]) => `${E.formatTime(miles ? a * 1.609344 : a)}–${E.formatTime(miles ? b * 1.609344 : b)} per ${miles ? "mi" : "km"}`;
+  const secPerKm = day.kind === "long" ? (pg ? pg.long[1] : 450) : (pg ? pg.easy[1] : 420);
+  const minutes = day.minutes || Math.max(10, Math.round((day.km || 3) * (kind === "ride" ? 150 : secPerKm) / 60));
+  const key = day.kind === "key" ? tw.keySession : null;
+  const label = day.kind === "key" ? `Key session (${({sprint:"sprints", pyramid:"pyramid intervals", threshold:"threshold intervals", aerobic:"long easy aerobic", tabata:"Tabata", variable:"variable intervals"})[key?.format] || "intervals"})`
+    : day.kind === "long" ? `Long ${kind}` : `Easy ${kind}`;
+  const note = key ? `${key.rounds} work ${key.rounds === 1 ? "block" : "rounds"} after a 5-minute easy warm-up, then 5 minutes easy. Hard parts hard, recoveries truly easy.${pg ? ` Intervals around ${pace(pg.interval)}; threshold around ${pace(pg.threshold)}.` : ""}`
+    : `${day.km ? d(day.km) + " " : ""}at an easy, conversational pace${pg ? ` (about ${pace(day.kind === "long" ? pg.long : pg.easy)})` : ""}. Log the distance when you finish.`;
+  const exId = kind === "ride" ? "outdoor-cycling" : "outdoor-run";
+  const draft = {id:uid(), name:`${plan.label}: ${label}`, start:Date.now(), swaps:[],
+    exercises:[makeExercise({exId, kind:"cardio", sets:1, reps:`${minutes} min`, rest:0, note})]};
+  return persistManualWorkoutStart(draft);
+}
 // Compact event countdown for Today: shown only when an event is saved and still ahead.
 function eventTodayCard() {
   const E = window.RWEventPrep, g = S.eventGoal;
@@ -11653,6 +11691,7 @@ function eventTodayCard() {
   return `<section class="fp-card" aria-label="Event countdown on Today"><div class="fp-card-hd"><h3>${ic("cal",18)} ${esc(plan.label)}</h3><a class="fp-link" href="#event">Plan ${ic("chev",14)}</a></div>
     <p class="fp-sub"><b>${days} day${days === 1 ? "" : "s"} to go</b> · Week ${i + 1} of ${plan.weeks}, ${esc(w.phase)}${w.recovery ? " (recovery)" : ""}${w.checkpoint ? " · test week" : ""}</p>
     ${todayLine ? `<p class="fp-sub" style="margin:4px 0"><b>${esc(todayLine)}</b></p>` : ""}
+    ${plannedToday?.kind && !(plannedToday.doneKm > 0) && !ACTIVE ? `<div class="fp-row"><button class="fp-btn sm" data-act="startEventSession">Start this ${kind === "ride" ? "ride" : "run"}</button></div>` : ""}
     ${tw ? `<div class="fp-prog-txt"><span>${d(hist[0].km)} of ${d(tw.km)} this week</span><div class="fp-bar"><i style="width:${pctDone}%"></i></div></div>` : ""}
     ${next && (next.recovery || next.phase === "taper") && prog() ? `<p class="fp-sub" style="margin-top:8px">Next week is a ${next.recovery ? "recovery" : "taper"} week for your event. Lighter lifting helps you arrive fresh.</p><div class="fp-row"><button class="fp-btn sm" data-act="lighterWeek">Make next week lighter</button></div>` : ""}</section>`;
 }
@@ -14186,7 +14225,7 @@ function coachChangeHistory(){
 }
 let coachForceChangeProtocol=false;
 // "I've updated your plan", "changes have been made", "I swapped …": a claim that something was saved.
-const COACH_CLAIMED_CHANGE=/\b(?:i(?:'|’)ll|i will)\s+(?:ensure|make sure)\b|\b(?:i(?:'|’)ve|i have|i)\s+(?:now\s+)?(?:updated|changed|made|swapped|replaced|added|removed|adjusted|modified|saved|applied|logged|recorded|noted|scheduled|set|turned|deleted|switched|moved|increased|decreased|lowered|raised)\b|\b(?:i(?:'|’)ll|i will|i am going to|let me)\s+(?:now\s+|also\s+|just\s+|go ahead and\s+)?(?:add|set|make|propose|bump|knock|swap|switch|move|remove|drop|reduce|lower|raise|increase|decrease|change|update|adjust|replace|lighten|cut|shorten|extend|flip|reorder|put)\b|(?:^|[.!\n]\s*)(?:adding|updating|setting|changing|adjusting|bumping|swapping|switching|removing|moving|replacing|reducing|lowering|raising|increasing|flipping|reordering|dropping|cutting)\s+(?:\d+\s+|the\s+|your\s+|an?\s+|one\s+|two\s+|three\s+)|\b(?:changes?|updates?|adjustments?)\s+(?:have been|has been|were|was|are)\s+(?:made|saved|applied|done|updated)\b|\b(?:your|the)\s+(?:plan|program|workout|routine)\s+(?:has been|is now|was)\s+(?:updated|changed|adjusted)\b|\bdoing (?:it|that) now\b|\b(?:i(?:'|’)ll|i will|i(?:'|’)m going to)\s+(?:now\s+)?(?:remember|note|keep that in mind|log|track|record|save|forget|disregard|stop)\b|\bnoted (?:your|that|it)\b|\bi(?:'|’)ve noted\b|\bi won(?:'|’)t (?:consider|use|change|adjust)\b|\bi will no longer\b|(?:^|[.!,]\s*)logging\s+\w+|\b(?:is|are|has been|have been|was|were)\s+(?:now\s+)?(?:recorded|logged|saved|stored|turned (?:on|off)|enabled|disabled|switched|updated|set to)\b|\b(?:now\s+)?(?:logged|recorded|saved) (?:for|as|to) (?:today|you|your)\b|(?:^|[.!,]\s*)(?:starting|extending|enabling|disabling|logging|recording|saving|turning)\s+(?:a\s+|the\s+|your\s+|it\b|rpe\b|off\b|on\b)|\bi(?:'|’)?m\s+(?:now\s+|also\s+)?(?:changing|removing|adding|increasing|reducing|lowering|raising|switching|swapping|moving|setting|updating|adjusting|restoring|putting|dropping|cutting|bumping)\b|\b(?:i\s+)?propos(?:e|ing)\s+(?:to\s+|that\s+|we\s+|changing|moving|adding|removing|restoring|putting|setting|increasing|reducing|swapping|replacing|the\s+)|\bi\s+am\s+(?:now\s+)?(?:changing|removing|adding|increasing|reducing|lowering|raising|switching|swapping|moving|setting|updating|adjusting|restoring|putting|dropping|cutting|bumping)\b|\bi\s+(?:put|moved|made|set)\s+(?:the\s+|your\s+)?[A-Z]?[a-z]|(?:^|[.!\n]\s*)(?:adding|updating|setting|changing|adjusting|swapping|switching|removing|moving|replacing|reducing|restoring|putting)\s+[A-Za-z]+|\bconfirm to apply\b|\bapplying (?:this|that|the) change\b|(?:^|[.!,]\s*)(?:switching|increasing|reducing|restoring|lowering|raising)\s+(?:to\s+|the\s+|your\s+|rest\b|it\b)/i;
+const COACH_CLAIMED_CHANGE=/\b(?:i(?:'|’)ll|i will)\s+(?:ensure|make sure)\b|\b(?:i(?:'|’)ve|i have|i)\s+(?:now\s+)?(?:updated|changed|made|swapped|replaced|added|removed|adjusted|modified|saved|applied|logged|recorded|noted|scheduled|set|turned|deleted|switched|moved|increased|decreased|lowered|raised)\b|\b(?:i(?:'|’)ll|i will|i am going to|let me)\s+(?:now\s+|also\s+|just\s+|go ahead and\s+)?(?:add|set|make|propose|bump|knock|swap|switch|move|remove|drop|reduce|lower|raise|increase|decrease|change|update|adjust|replace|lighten|cut|shorten|extend|flip|reorder|put)\b|(?:^|[.!\n]\s*)(?:adding|updating|setting|changing|adjusting|bumping|swapping|switching|removing|moving|replacing|reducing|lowering|raising|increasing|flipping|reordering|dropping|cutting)\s+(?:\d+\s+|the\s+|your\s+|an?\s+|one\s+|two\s+|three\s+)|\b(?:changes?|updates?|adjustments?)\s+(?:have been|has been|were|was|are)\s+(?:made|saved|applied|done|updated)\b|\b(?:your|the)\s+(?:plan|program|workout|routine)\s+(?:has been|is now|was)\s+(?:updated|changed|adjusted)\b|\bdoing (?:it|that) now\b|\b(?:i(?:'|’)ll|i will|i(?:'|’)m going to)\s+(?:now\s+)?(?:remember|note|keep that in mind|log|track|record|save|forget|disregard|stop)\b|\bnoted (?:your|that|it)\b|\bi(?:'|’)ve noted\b|\bi won(?:'|’)t (?:consider|use|change|adjust)\b|\bi will no longer\b|(?:^|[.!,]\s*)logging\s+\w+|\b(?:is|are|has been|have been|was|were)\s+(?:now\s+)?(?:recorded|logged|saved|stored|turned (?:on|off)|enabled|disabled|switched|updated|set to)\b|\b(?:now\s+)?(?:logged|recorded|saved) (?:for|as|to) (?:today|you|your)\b|(?:^|[.!,]\s*)(?:starting|extending|enabling|disabling|logging|recording|saving|turning)\s+(?:a\s+|the\s+|your\s+|it\b|rpe\b|off\b|on\b)|\bi(?:'|’)?m\s+(?:now\s+|also\s+)?(?:changing|removing|adding|increasing|reducing|lowering|raising|switching|swapping|moving|setting|updating|adjusting|restoring|putting|dropping|cutting|bumping)\b|\b(?:i\s+)?propos(?:e|ing)\s+(?:to\s+|that\s+|we\s+|changing|moving|adding|removing|restoring|putting|setting|increasing|reducing|swapping|replacing|the\s+)|\bi\s+am\s+(?:now\s+)?(?:changing|removing|adding|increasing|reducing|lowering|raising|switching|swapping|moving|setting|updating|adjusting|restoring|putting|dropping|cutting|bumping)\b|\bi\s+(?:put|moved|made|set)\s+(?:the\s+|your\s+)?[A-Z]?[a-z]|(?:^|[.!\n]\s*)(?:adding|updating|setting|changing|adjusting|swapping|switching|removing|moving|replacing|reducing|restoring|putting)\s+[A-Za-z]+|\b(?:i(?:'|’)ll|i will)\s+(?:now\s+)?(?:enable|disable|turn (?:on|off)|switch (?:to|on|off)|wait for (?:your|you)|ask (?:you )?(?:before|first)|disregard|stop (?:changing|adjusting))\b|\bconfirm to apply\b|\bapplying (?:this|that|the) change\b|(?:^|[.!,]\s*)(?:switching|increasing|reducing|restoring|lowering|raising)\s+(?:to\s+|the\s+|your\s+|rest\b|it\b)/i;
 const COACH_CLAIMED_CHANGE_SENTENCES=/[^.!?\n]*(?:\b(?:i(?:'|’)ve|i have)\s+(?:now\s+)?(?:updated|changed|made|swapped|replaced|added|removed|adjusted|modified|saved|applied|logged|recorded|noted|scheduled|set|turned|deleted)\b|\b(?:i(?:'|’)ll|i will|i am going to|let me)\s+(?:now\s+|also\s+|just\s+|go ahead and\s+)?(?:add|set|make|propose|bump|knock|swap|switch|move|remove|drop|reduce|lower|raise|increase|decrease|change|update|adjust|replace|lighten|cut|shorten|extend|flip|reorder|put)\b|\b(?:i(?:'|’)ll|i will)\s+(?:now\s+)?(?:remember|note|log|record|save)\b|\bnoted (?:your|that|it)\b|\b(?:is|are|has been|have been|was|were)\s+(?:now\s+)?(?:recorded|logged|saved|stored|turned (?:on|off)|enabled|disabled|updated)\b|^\s*(?:starting|extending|enabling|disabling|logging|recording|saving|turning|adding|updating|setting|changing|adjusting|bumping|swapping|switching|removing|moving|replacing|reducing|lowering|raising|increasing|flipping|reordering|dropping|cutting)\s|\b(?:changes?|updates?)\s+(?:have been|were)\s+(?:made|saved|applied)\b)[^.!?\n]*[.!?]?/gi;
 function coachChangeProtocol(question) {
   const followUp = coachForceChangeProtocol || COACH_APPLY_FOLLOWUP.test(question) && coachRecentPlanTalk();
@@ -17736,6 +17775,12 @@ function coachExtractTools(text){
   const take=raw=>{let list=one(raw);
     if(!list){const lines=String(raw).split(/\n+/).map(l=>l.trim()).filter(Boolean);const parts=lines.map(one);if(lines.length&&parts.every(Boolean))list=parts.flat();}
     if(list?.length){calls.push(...list);return true;}return false;};
+  // Invented fence names ("beyondrep-setting", "beyondrep-food_log") name the tool themselves.
+  rest=rest.replace(/```beyondrep-(setting|food_log|food|command|nutrition_target|read)\s*([\s\S]*?)```/gi,(all,name,body)=>{
+    let j;try{j=JSON.parse(body.trim());}catch{return all;}
+    const tool=name.toLowerCase()==="food"?"food_log":name.toLowerCase();
+    const list=(Array.isArray(j)?j:[j]).filter(c=>c&&typeof c==="object").map(c=>({tool,...c}));
+    if(!list.length)return all;calls.push(...list);return "";});
   rest=rest.replace(/```(?:beyondrep-tools|json|javascript)?\s*([\s\S]*?)```/gi,(all,body)=>/beyondrep-change/i.test(all)?all:take(body)?"":all);
   rest=rest.replace(/^[ \t]*(\{[^\n]*"tool"\s*:[^\n]*\}|\[[^\n]*"tool"\s*:[^\n]*\])[ \t]*$/gm,(all,body)=>take(body)?"":all);
   rest=rest.replace(/```(?:json|javascript|beyondrep-tools)?\s*```/gi,"");
@@ -17866,7 +17911,8 @@ async function coachToolSetting(call){
   const key=String(call.key||""), check=COACH_SETTING_KEYS[key];
   let value=call.value;
   if(key==="restDefault")value=Math.round(Number(value));
-  if(key==="workoutDayStart"&&typeof value==="string"){const m=/^(\d{1,2})(?::(\d{2}))?\s*(am|pm|a\.m\.|p\.m\.)?$/i.exec(value.trim());
+  if(key==="workoutDayStart"&&typeof value==="number"&&Number.isInteger(value)&&value>=0&&value<24)value=String(value).padStart(2,"0")+":00";
+  if(key==="workoutDayStart"&&typeof value==="string"){const m=/\b(\d{1,2})(?::(\d{2}))?(?::\d{2})?\s*(a\.?m\.?|p\.?m\.?)?(?![\d:])/i.exec(value.trim());
     if(m){let h=Number(m[1]);const mi=Number(m[2]||0);if(m[3])h=h%12+(/^p/i.test(m[3])?12:0);if(h<24&&mi<60)value=String(h).padStart(2,"0")+":"+String(mi).padStart(2,"0");}}
   if(key==="units"&&typeof value==="string")value=/^k/i.test(value)?"kg":/^(?:lb|pound)/i.test(value)?"lb":value;
   if(typeof value==="string"&&/^(?:true|false|on|off)$/i.test(value)&&key!=="units"&&key!=="workoutDayStart")value=/^(?:true|on)$/i.test(value);
@@ -21373,6 +21419,8 @@ async function coachChangeTurnInner(q, stage = "all") {
     await coachDayMove(q,{...rest,from:hit.dow});return true;
   }
   if(dayMove){await coachDayMove(q,dayMove);return true;}
+  const dayRename=C.parseDayRename(q);
+  if(dayRename&&await coachDayRename(q,dayRename))return true;
   const dayRemove=C.parseDayRemove(q);
   if(dayRemove){await coachDayRemove(q,dayRemove);return true;}
   // Adding or removing a set or exercise in a past workout, or fixing its time, date or exercise, changes the record, not the program.
@@ -21586,7 +21634,7 @@ async function coachChangeTurnInner(q, stage = "all") {
   if (asked && asked.kind !== "scopedDuration") {
     // A complete new request ("change my entire program to four days a week") is not an answer to the waiting
     // question just because it contains a word like "entire" or "program"; only an exact choice counts then.
-    const freshRequest=["parseDays","parseTime","parseReplace","parseEquipmentCap","parseIntensity","parseDeload","parseDayMove","parseDayRemove","parseCardioSplit","parseExerciseListChange"]
+    const freshRequest=["parseDays","parseTime","parseReplace","parseEquipmentCap","parseIntensity","parseDeload","parseDayMove","parseDayRemove","parseDayRename","parseCardioSplit","parseExerciseListChange"]
       .some(f=>{try{const r=C[f]?.(q);return !!r&&!(f==="parseReplace"&&/^(?:it|that|this|them)$/.test(String(r.from||"").trim()));}catch{return false;}});
     const choice = asked.choices?.find(([value, label]) => text === C.normalize(label) || text === value) ||
       !freshRequest&&asked.choices?.find(([value]) => value === C.scopeOf(q) || (value === "current" && /\b(?:today|just this|this workout|this time)\b/.test(text)) ||
@@ -22650,6 +22698,26 @@ async function coachDayRemove(q,request){
     confirm:`Make ${name} a rest day in ${plan.count||0} ${plan.count===1?"week":"weeks"} (${scopeInSentence(label)}). Should I save it? Earlier versions stay in Edit history.`,
     revalidate:()=>RWDB.scheduleStamp(S)===stamp&&SESS.length===done&&!!ACTIVE===running,
     revalidateFailure:"Your schedule changed since I made this. Ask me again. Nothing changed."});
+}
+// "Rename my Monday workout to Push Day", "rename Upper A to Push Day": a planned day's name, every week it appears.
+// A name that isn't a planned workout ("rename my oatmeal to porridge") is left for the food diary.
+const planNameKey=v=>String(v||"").toLowerCase().replace(/\s+/g," ").trim();
+function planRenameTarget(r){
+  const p=prog();
+  if(!p||!r)return false;
+  if(Number.isInteger(r.dow))return true;
+  return (p.blocks||[]).some(b=>(b.days||[]).some(d=>planNameKey(d.name)===planNameKey(r.fromName)));
+}
+async function coachDayRename(q,request){
+  const p=prog();
+  if(!Number.isInteger(request.dow)&&!planRenameTarget(request))return false;
+  if(!p){await coachPost(q,"You don’t have a saved program to change yet. Start one in Plan, or ask me to build one.");return true;}
+  const plan=RWCoachActions.planDayRename(p,request);
+  const which=Number.isInteger(request.dow)?`your ${DOWL[request.dow]} workout`:(plan.rows?.[0]?.before||request.fromName);
+  await offerProgramPlan(q,plan,{title:`Rename ${which} to ${request.name}`,label:"Every week in this program",major:false,showAllRows:true,
+    reason:"Only the name changes. The exercises, sets and days stay the same, and completed workouts keep the name they were logged with.",
+    confirm:`Rename ${which} to “${request.name}” in every week of your plan. Should I save it? Earlier versions stay in Edit history.`});
+  return true;
 }
 // "Add another training day on Saturday": the new day repeats one of the plan's workouts, so ask which one,
 // then copy it there through the usual day-copy review.
@@ -24658,7 +24726,7 @@ async function askUnwatched(q,{typedHere=false}={}) {
     // A diary edit ("I only ate half of the protein bar") changes an entry already logged, before it reads as a new intake.
     // A supported saved-portion intake ("two saved portions of Oatmeal for lunch") always wins over an edit.
     const intakeFirst=readCoachIntake(q);
-    const foodEdit=!pendingCoachChange()&&(!intakeFirst||intakeFirst.unsupported)&&!RWCoachActions.parseNutrition(q,RW.FOOD_EXCLUSIONS||[])&&!RWCoachActions.parseAddTrainingDay(q)&&RWCoachActions.parseFoodLogEdit(q);
+    const foodEdit=!pendingCoachChange()&&(!intakeFirst||intakeFirst.unsupported)&&!RWCoachActions.parseNutrition(q,RW.FOOD_EXCLUSIONS||[])&&!RWCoachActions.parseAddTrainingDay(q)&&!planRenameTarget(RWCoachActions.parseDayRename(q))&&RWCoachActions.parseFoodLogEdit(q);
     if(foodEdit){
       coachBusy=true;let done=false;
       try {done=await coachFoodLogEdit(q,foodEdit);}
@@ -26513,6 +26581,7 @@ document.addEventListener("click", async e => {
     }
     case "stopIntervals": await tickIntervals(Date.now(), true); break;
     case "doneSet": await completeManualSet(ei,si,{suppressZeroRestCue:quietManualFinalSet(ei,si)}); break;
+    case "startEventSession": await startEventSession(); break;
     case "addSet": {
       const e2=A?.exercises[ei];
       if(!e2||A.interval?.exercise===e2.uid||A.outdoorRun?.exercise===e2.uid)return toast("Finish the active timer before adding sets.");

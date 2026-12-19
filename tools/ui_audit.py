@@ -24,6 +24,7 @@ DEVICES = [  # name, w, h, mobile
     ("fold-closed-344", 344, 882, True),   # Galaxy Z Fold cover screen
     ("fold-open-673", 673, 841, True),     # Galaxy Z Fold inner screen, portrait-ish
     ("duo-open-890", 890, 626, True), ("tablet-820", 820, 1180, True),
+    ("landscape-844", 844, 390, True), ("desktop-1440", 1440, 900, False),
 ]
 
 SEED = """async () => {

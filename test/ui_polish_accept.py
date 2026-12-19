@@ -13,6 +13,10 @@ import asyncio, os
 from playwright.async_api import async_playwright, expect
 
 BASE = os.environ.get("REPWRIGHT_TEST_URL", "http://127.0.0.1:3187").rstrip("/")
+ENGINE = os.environ.get("REPWRIGHT_BROWSER", "chromium")   # chromium | webkit (iOS rendering parity, run in CI)
+AXE_PATH = os.environ.get("REPWRIGHT_AXE")
+SCREENS = ("today train plan progress history coach more settings library tools body checkin coachmemory connect help "
+           "about profile fitnesstests planimport build planstudio event programscience revisions").split()
 SEED = """async () => {
   const dow = new Date().getDay(), day = n => (dow + n) % 7;
   const I = (exId, ex, kind, sets, reps, load, rest) => ({exId, ex, kind, sets, reps, load, rest});
@@ -36,7 +40,8 @@ ACTIVE = """async () => { const now = Date.now();
 READY = "()=>window.__brLaunch?.isReady()&&!!window.__rw?.state.S"
 
 async def boot(browser, w, h, ts="standard"):
-    ctx = await browser.new_context(viewport={"width": w, "height": h}, is_mobile=True, has_touch=True, service_workers="block")
+    kw = {"is_mobile": True, "has_touch": True} if ENGINE != "firefox" else {}
+    ctx = await browser.new_context(viewport={"width": w, "height": h}, service_workers="block", **kw)
     async def lb(r):
         u = r.request.url
         if not u.startswith(BASE + "/"): return await r.abort()
@@ -57,7 +62,7 @@ async def start_active(page):
 
 async def main():
     async with async_playwright() as p:
-        browser = await p.chromium.launch(executable_path=os.environ.get("REPWRIGHT_CHROMIUM"))
+        browser = await (p.webkit.launch() if ENGINE == "webkit" else p.chromium.launch(executable_path=os.environ.get("REPWRIGHT_CHROMIUM")))
         for (w, h) in ((320, 568), (344, 882), (430, 932), (673, 841), (820, 1180)):
             ctx, page, errors = await boot(browser, w, h)
             for route in ("today", "train", "plan", "progress", "library", "more", "settings", "coach", "fuel"):
@@ -93,8 +98,54 @@ async def main():
         lines = await page.evaluate("""()=>[...document.querySelectorAll('.today-shortcuts a')].map(a=>{const r=document.createRange();r.selectNodeContents(a);return r.getClientRects().length? Math.round(a.getBoundingClientRect().height):0})""")
         assert lines and max(lines) - min(lines) <= 1, f"today shortcuts uneven {lines}"
         print("  ok Today shortcuts even", lines)
+        # Active workout: the current exercise, its next set and the completion percentage are marked.
+        await page.evaluate("""async () => { const now = Date.now();
+          await RWDB.put('kv','active',{id:'pol2', name:'Upper Strength', start: now - 600e3, swaps: [], exercises: [
+            {uid:'d1', exId:'barbell-bench-press', name:'Barbell bench press', kind:'strength', target:{sets:2, reps:'5', rest:120},
+             sets:[{id:'x1',t:'n',w:'205',u:'lb',r:'5',done:true,at:now-60e3},{id:'x2',t:'n',w:'205',u:'lb',r:'5',done:true,at:now-30e3}]},
+            {uid:'d2', exId:'dumbbell-lateral-raise', name:'Dumbbell lateral raise', kind:'strength', target:{sets:3, reps:'12', rest:60},
+             sets:[{id:'y1',t:'n',w:'20',u:'lb',r:'12',done:true,at:now-5e3},{id:'y2',t:'n',w:'20',u:'lb',r:'',done:false},{id:'y3',t:'n',w:'20',u:'lb',r:'',done:false}]}]}); }""")
+        await page.reload(); await page.wait_for_function(READY); await page.goto(BASE + "/#train")
+        cur = page.locator(".exc.exc-current")
+        await expect(cur).to_have_count(1); await expect(cur).to_contain_text("Dumbbell lateral raise")
+        await expect(cur.locator("[data-exc-status]")).to_have_text("Now · set 2 of 3 · 1 more after this")
+        await expect(cur.locator("tr.set-next")).to_have_count(1)
+        await expect(page.locator(".exc.exc-done [data-exc-status]")).to_contain_text("All 2 sets logged")
+        await expect(page.locator(".train-pct")).to_have_text(" · 60%")
+        await expect(page.get_by_role("progressbar", name="3 of 5 sets logged", exact=True)).to_have_count(1)
+        print("  ok active workout: current exercise, next set, finished exercise and 60% marked")
         assert not errors, errors
         await ctx.close()
+
+        # Landscape phones: the workout dock leaves room for the set table and keeps every control reachable.
+        for (w, h) in ((844, 390), (667, 375)):
+            ctx, page, errors = await boot(browser, w, h)
+            await start_active(page)
+            r = await page.evaluate("""()=>{const d=document.querySelector('.train-dock').getBoundingClientRect();
+              const blocked=[...document.querySelectorAll('.train-dock button')].filter(x=>x.getBoundingClientRect().height>0).flatMap(x=>{const q=x.getBoundingClientRect();
+                return q.height<43.5||!x.contains(document.elementFromPoint(q.left+q.width/2,q.top+q.height/2))?[x.textContent.trim()]:[]});
+              return {top:d.top, h:innerHeight, blocked}}""")
+            assert r["top"] >= r["h"] * 0.4 and not r["blocked"], f"landscape {w}x{h}: dock covers the workout {r}"
+            print(f"  ok landscape {w}x{h}: {round(r['top'])} px of workout above the dock, all dock controls reachable")
+            await ctx.close()
+
+        # Every screen opens without a script error in both themes (and passes axe when available).
+        axe = open(AXE_PATH).read() if AXE_PATH and os.path.exists(AXE_PATH) else None
+        for theme in ("dark", "light"):
+            ctx, page, errors = await boot(browser, 390, 844)
+            await page.evaluate("async t => { const st = await RWDB.get('kv','state'); st.settings.appearance = t; await RWDB.put('kv','state', st); }", theme)
+            await page.reload(); await page.wait_for_function(READY)
+            bad = []
+            for v in SCREENS:
+                await page.goto(BASE + "/#" + v); await page.wait_for_timeout(250)
+                if await page.evaluate("()=>document.documentElement.scrollWidth > innerWidth + 1"): bad.append(f"{v}: overflow")
+                if axe:
+                    await page.evaluate(axe)
+                    res = await page.evaluate("async () => (await axe.run(document, {runOnly:{type:'tag', values:['wcag2a','wcag2aa']}})).violations.map(x => x.id)")
+                    bad += [f"{v}: axe {r}" for r in res]
+            assert not bad and not errors, (theme, bad, errors)
+            print(f"  ok {len(SCREENS)} screens open cleanly in {theme}{' (axe AA)' if axe else ''}")
+            await ctx.close()
 
         ctx, page, errors = await boot(browser, 390, 844, "largest")
         await start_active(page)
@@ -103,6 +154,6 @@ async def main():
         print("  ok largest text wraps the action row", rows, "rows")
         await ctx.close()
         await browser.close()
-    print("PASS UI polish: device widths, Train action row, rest labels, Plan alignment, Progress names, Today shortcuts")
+    print(f"PASS UI polish ({ENGINE}): device widths, Train action row, rest labels, Plan alignment, Progress names, Today shortcuts")
 
 asyncio.run(main())
