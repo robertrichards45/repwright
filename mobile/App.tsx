@@ -112,7 +112,7 @@ async function cancelRest() {
 // react-native-webview's class typings don't line up with React 19.3's; runtime is unaffected.
 const WV: any = WebView;
 
-const BRIDGE = `window.RW_NATIVE = { platform: 'ios', alice: true, guidedCoach: true, coachWake: true, heartRateImport: true, healthWorkoutSave: true, widget: ${JSON.stringify(WIDGET)}, watch: ${JSON.stringify(WATCH)}, heartRateAuto: true, workoutReminders: true, deviceChecks: true, watchKeyV2: true, healthWorkoutDelete: true, liveActivity: ${JSON.stringify(LIVE_ACTIVITY)}, textShare: true, outdoorRun: true, appleMusic: ${JSON.stringify(nativeMusicAvailable)}, version: ${JSON.stringify(VERSION)} }; if (location.origin === ${JSON.stringify(APP_ORIGIN)} && ${JSON.stringify(APP_PASS)}) window.RW_NATIVE.appPass = ${JSON.stringify(APP_PASS)}; window.dispatchEvent(new Event('rw-native')); true;`;
+const BRIDGE = `window.RW_NATIVE = { platform: 'ios', alice: true, guidedCoach: true, coachWake: true, heartRateImport: true, healthWorkoutSave: true, widget: ${JSON.stringify(WIDGET)}, watch: ${JSON.stringify(WATCH)}, heartRateAuto: true, workoutReminders: true, deviceChecks: true, watchKeyV2: true, healthWorkoutDelete: true, liveActivity: ${JSON.stringify(LIVE_ACTIVITY)}, textShare: true, outdoorRun: true, appleMusic: ${JSON.stringify(nativeMusicAvailable)}, openSettings: true, version: ${JSON.stringify(VERSION)} }; if (location.origin === ${JSON.stringify(APP_ORIGIN)} && ${JSON.stringify(APP_PASS)}) window.RW_NATIVE.appPass = ${JSON.stringify(APP_PASS)}; window.dispatchEvent(new Event('rw-native')); true;`;
 
 export default function App() {
   const ref = useRef<any>(null);
@@ -128,9 +128,14 @@ export default function App() {
     ref.current?.injectJavaScript(`window.dispatchEvent(new CustomEvent(${JSON.stringify(name)}, {detail:${JSON.stringify(value ?? null)}})); true;`);
   }, []);
   // Queued watch taps, oldest first, marked so the web app can say what happened to a late one.
+  // Every watch tap waits in the module (saved to disk) until the web app can act on it: only while BeyondRep is
+  // in front, because a web view behind a locked screen is suspended and would lose it. "queued" tells the web app
+  // the tap is late (delivered after the phone was away, or held while it was locked).
   const deliverWatchQueue = useCallback(() => {
-    if (!WATCH || !ready.current) return;
-    for (const a of takePendingWatchActions()) emitGuided('rw-watch-action', { ...a, queued: true });
+    if (!WATCH || !ready.current || AppState.currentState !== 'active') return;
+    for (const a of takePendingWatchActions()) {
+      emitGuided('rw-watch-action', { action: a.action, key: a.key, at: a.at, queued: a.via === 'transfer' || Date.now() - a.at > 15000 });
+    }
   }, [emitGuided]);
   const checkIn = useCallback(() => {
     if (!ready.current || AppState.currentState !== 'active') return;
@@ -156,7 +161,8 @@ export default function App() {
     };
     const urls = Linking.addEventListener('url', event => link(event.url));
     // "Log set" from the Apple Watch goes to the web app, which logs it only if it is still the set the watch showed.
-    const stopWatch = WATCH ? onWatchAction(action => { if (ready.current) emitGuided('rw-watch-action', action); }) : () => {};
+    // Older phone modules sent taps straight as events; this build saves them first and drains the queue below.
+    const stopWatch = WATCH ? onWatchAction(() => deliverWatchQueue()) : () => {};
     // Taps the watch queued while the phone was out of reach wait in the module until the web app is ready.
     const stopWatchQueue = WATCH ? onWatchActionsPending(() => deliverWatchQueue()) : () => {};
     // Tapping a workout reminder opens Today.
@@ -179,6 +185,12 @@ export default function App() {
   const onMessage = useCallback(async (e: WebViewMessageEvent) => {
     let m: any; try { m = JSON.parse(e.nativeEvent.data); } catch { return; }
     try {
+      // "Open iPhone Settings" from Workout music, after iPhone stopped asking for Apple Music access.
+      if (m.type === 'openSettings') {
+        if (e.nativeEvent.url?.split('#')[0] !== APP_URL || AppState.currentState !== 'active') return;
+        void Linking.openSettings().catch(() => {});
+        return;
+      }
       if (m.type === 'appleMusic') {
         if (e.nativeEvent.url?.split('#')[0] !== APP_URL || !ready.current ||
             AppState.currentState !== 'active' || typeof m.id !== 'string' || !/^[a-z0-9:-]{1,80}$/i.test(m.id)) return;

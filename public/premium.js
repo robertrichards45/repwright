@@ -3073,7 +3073,10 @@ window.RWPremium = (() => {
     }
     function appleMusicMessage(result,action){
       if(!result?.ok)return ({
-        permission:"Allow Apple Music access in Workout music first.",
+        // iPhone asks only once. After a "Don't Allow" (or with Screen Time limits) it never asks again, so the switch
+        // has to be turned on in iPhone Settings.
+        permission:action==="authorize"?"iPhone didn’t allow BeyondRep to use Apple Music, and it won’t ask again from here. Open iPhone Settings → Apps → BeyondRep and turn on Media & Apple Music, then come back and tap Play music.":
+          "BeyondRep doesn’t have Apple Music access yet. Tap Allow Apple Music access; if nothing pops up, turn on Media & Apple Music in iPhone Settings → Apps → BeyondRep.",
         "not-in-library":"That music is not in your Apple Music library. Search or add it in Apple Music if you want.",
         "empty-library":"Your Apple Music library has no songs available.",
         "empty-queue":"Apple Music has no queue to resume. Start your playlist in Music once, then come back and tap Play.",
@@ -3235,6 +3238,7 @@ window.RWPremium = (() => {
           <div class="list" id="rwPlaylistList" hidden></div>
         </div>
         <button class="btn" id="rwAppleAuthorize">Allow Apple Music access</button>
+        ${window.RW_NATIVE?.openSettings===true?`<button class="btn" id="rwAppleSettings" hidden>Open iPhone Settings</button>`:""}
         <p class="small mute" id="rwAppleStatus" role="status" aria-live="polite"></p>
         <details><summary>Find different music</summary>
         <label class="f">Find music<input id="rwAppleTerm" type="search" maxlength="120" placeholder="Song, artist, album or playlist"></label>
@@ -3267,6 +3271,8 @@ window.RWPremium = (() => {
                 if(musicPlayer&&!musicPlayer.paused)pauseWorkoutFile();
               }
               appleStatus.textContent=appleMusicMessage(result,action);
+              const settingsButton=$("#rwAppleSettings",dialog);
+              if(settingsButton)settingsButton.hidden=!(result?.reason==="permission");
             }
           }finally{
             pending=false;
@@ -3274,14 +3280,19 @@ window.RWPremium = (() => {
           }
         };
         authorizer.onclick=()=>run("authorize");
+        const settingsButton=$("#rwAppleSettings",dialog);
+        if(settingsButton)settingsButton.onclick=()=>{try{window.ReactNativeWebView?.postMessage(JSON.stringify({type:"openSettings"}));}catch{}};
         // Now playing, like a music app: cover, song, position you can drag, play/pause, previous/next, shuffle,
         // repeat and your playlists. Refreshes every 2 seconds while this sheet is open.
         const player=$("#rwNowPlaying",dialog), seek=$("#rwNowSeek",dialog), clock=t=>{t=Math.max(0,Math.round(Number(t)||0));return `${Math.floor(t/60)}:${String(t%60).padStart(2,"0")}`;};
         let now=null,dragging=false,busy=false;
+        // Nothing playing yet still opens the controls (with Play and Playlists) instead of silently doing nothing.
         const show=r=>{
-          if(!r?.ok||!dialog.isConnected||r.title===undefined)return;
+          if(!r?.ok||!dialog.isConnected)return;
+          const idle=!r.title;
           now=r;player.hidden=false;$("#rwNowOpen",dialog).hidden=true;
-          $("#rwNowTitle",dialog).textContent=r.title||"";$("#rwNowArtist",dialog).textContent=[r.artist,r.album].filter(Boolean).join(" · ");
+          $("#rwNowTitle",dialog).textContent=idle?"Nothing playing":r.title;
+          $("#rwNowArtist",dialog).textContent=idle?"Tap Play to continue your Apple Music queue, or choose one of your playlists.":[r.artist,r.album].filter(Boolean).join(" · ");
           const art=$("#rwNowArt",dialog);if(typeof r.artwork==="string"&&r.artwork.startsWith("data:image/jpeg;base64,")){art.src=r.artwork;art.hidden=false;}else art.hidden=true;
           if(!dragging){seek.max=String(Math.max(1,Math.round(r.duration||0)));seek.value=String(Math.round(r.position||0));}
           $("#rwNowPos",dialog).textContent=clock(dragging?seek.value:r.position);$("#rwNowDur",dialog).textContent=clock(r.duration);
@@ -3308,13 +3319,21 @@ window.RWPremium = (() => {
             const r=await requestAppleMusic(action,{term},panelLife.signal);
             if(r?.ok&&["play","resume","next","previous","playlist"].includes(action)){appleMusicSelected=true;if(musicPlayer&&!musicPlayer.paused)pauseWorkoutFile();}
             if(!r?.ok&&action!=="status")appleStatus.textContent=appleMusicMessage(r,action);
-            if(r?.ok&&action!=="playlists")show(r.title===undefined?await requestAppleMusic("status",{},panelLife.signal):r);
+            if(r?.ok&&action!=="playlists"){const st=r.title===undefined?await requestAppleMusic("status",{},panelLife.signal):r;show(st?.ok?{...st,title:st.title||""}:st);}
             return r;
           }finally{busy=false;}
         };
         for(const button of dialog.querySelectorAll("[data-apple-player]"))button.onclick=async()=>{
           const a=button.dataset.applePlayer;
-          if(a==="open"){startPolling();return act("status");}
+          if(a==="open"){
+            appleStatus.textContent="Checking Apple Music…";
+            startPolling();
+            const r=await act("status");
+            // A failed first check says why (permission, no response, not available) instead of leaving the button dead.
+            appleStatus.textContent=r?.ok?"":appleMusicMessage(r||{ok:false,reason:"timeout"},"status");
+            if(r?.ok&&r.title===undefined)show({...r,title:""});
+            return r;
+          }
           if(a==="toggle")return act(()=>now?.state==="playing"?"pause":"resume");
           if(a==="shuffle")return act("shuffle",()=>now?.shuffle==="on"?"off":"on");
           if(a==="repeat")return act("repeat",()=>({off:"all",all:"one",one:"off"})[now?.repeat||"off"]);
