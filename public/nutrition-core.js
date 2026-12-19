@@ -39,7 +39,7 @@
     // proteins (per ounce, cooked)
     {n:"Chicken breast, cooked", a:["chicken breast","grilled chicken","chicken","baked chicken","chicken breasts"], base:"oz", g:28.35, per:[47,8.8,0,1,0], def:6, alt:{each:6}},
     {n:"Chicken thigh, cooked", a:["chicken thigh"], base:"oz", g:28.35, per:[59,7.4,0,3,0], def:3, alt:{each:3}},
-    {n:"Ground beef 90/10, cooked", a:["lean ground beef","ground beef 90/10","90/10 ground beef"], base:"oz", g:28.35, per:[58,6.5,0,3.3,0], def:4},
+    {n:"Ground beef 90/10, cooked", a:["lean ground beef","ground beef 90/10","90/10 ground beef","lean beef"], base:"oz", g:28.35, per:[58,6.5,0,3.3,0], def:4},
     {n:"Ground beef 80/20, cooked", a:["ground beef","hamburger meat","ground beef 80/20"], base:"oz", g:28.35, per:[72,6.8,0,4.8,0], def:4},
     {n:"Ground turkey, cooked", a:["ground turkey"], base:"oz", g:28.35, per:[57,7.3,0,3,0], def:4},
     {n:"Steak (sirloin), cooked", a:["steak","sirloin","sirloin steak","ribeye","beef steak"], base:"oz", g:28.35, per:[55,8,0,2.3,0], def:6, v:false},
@@ -51,6 +51,23 @@
     {n:"Turkey breast, deli", a:["turkey","deli turkey","turkey breast","sliced turkey"], base:"oz", g:28.35, per:[30,6,.6,.3,0], def:3},
     {n:"Tofu, firm", a:["tofu"], base:"oz", g:28.35, per:[22,2.5,.6,1.3,.3], def:4},
     {n:"Black beans, cooked", a:["black beans","beans","pinto beans","kidney beans"], base:"cup", g:172, per:[227,15,41,.9,15], def:.5},
+    // legumes, produce and seasonings used by the meal planner's recipes
+    {n:"Lentils, cooked", a:["lentils","lentil"], base:"cup", g:198, per:[230,18,40,.8,15.6], def:.75},
+    {n:"Chickpeas, cooked", a:["chickpeas","garbanzo beans"], base:"cup", g:164, per:[269,14.5,45,4.2,12.5], def:.75},
+    {n:"White beans, cooked", a:["white beans","cannellini beans","navy beans"], base:"cup", g:179, per:[249,17,45,.6,11], def:.75},
+    {n:"Tomato", a:["tomato","tomatoes"], base:"each", g:123, per:[22,1.1,4.8,.2,1.5], def:1, size:true},
+    {n:"Cucumber", a:["cucumber"], base:"cup", g:119, per:[16,.7,3.8,.1,.5], def:1},
+    {n:"Lemon", a:["lemon","lemon juice"], base:"each", g:58, per:[17,.6,5.4,.2,1.6], def:.5},
+    {n:"Lime", a:["lime","lime juice"], base:"each", g:67, per:[20,.5,7,.1,1.9], def:.5},
+    {n:"Corn", a:["corn","sweet corn"], base:"cup", g:145, per:[132,5,29,1.8,4], def:.5},
+    {n:"Bell pepper", a:["bell pepper","bell peppers","red pepper","green pepper"], base:"each", g:119, per:[31,1,7,.3,2.5], def:1, size:true},
+    {n:"Onion", a:["onion","onions"], base:"each", g:110, per:[44,1.2,10,.1,1.9], def:.5, size:true},
+    {n:"Scallions", a:["scallions","scallion","green onions","green onion"], base:"each", g:15, per:[5,.3,1.1,0,.4], def:2},
+    {n:"Ginger", a:["ginger","fresh ginger"], base:"tbsp", g:6, per:[5,.1,1.1,0,.1], def:1},
+    {n:"Cinnamon", a:["cinnamon"], base:"tsp", g:2.6, per:[6,.1,2,0,1.4], def:.5},
+    {n:"Pumpkin seeds", a:["pumpkin seeds","pepitas"], base:"oz", g:28.35, per:[158,8.6,3,13.9,1.7], def:1},
+    {n:"Tahini", a:["tahini"], base:"tbsp", g:15, per:[89,2.6,3.2,8,1.4], def:1},
+    {n:"Whole-wheat pasta, cooked", a:["whole-wheat pasta","whole wheat pasta","wholewheat pasta"], base:"cup", g:140, per:[174,7.5,37,.8,6.3], def:1},
     // dairy
     {n:"Milk, 2%", a:["milk","2% milk","2 percent milk","reduced fat milk"], base:"cup", g:244, per:[122,8.1,11.7,4.8,0], def:1},
     {n:"Whole milk", a:["whole milk"], base:"cup", g:244, per:[149,7.7,11.7,7.9,0], def:1},
@@ -270,7 +287,9 @@
     }
     const food = hit.food;
     const stated = qty !== null;
-    if (!stated) qty = 1;
+    // No amount with a plural name ("eggs", "tomatoes") means more than one: use the usual portion, at least 2.
+    const plural = !stated && food.base === "each" && !unit && rest[hit.to - 1] !== sing(rest[hit.to - 1]);
+    if (!stated) qty = plural ? Math.max(2, food.def) : 1;
     const base = toBase(food, qty, unit);
     if (base === null || !Number.isFinite(base) || base <= 0) return {unresolved:segment, reason:"unit"};
     if (base > food.def * 40) return {unresolved:segment, reason:"amount"};   // "200 eggs" is a typo, not a meal
@@ -279,6 +298,7 @@
     const assumptions = [];
     const portionAssumed = !unit && food.base !== "each";
     if (portionAssumed) assumptions.push(`assumed ${amountText(food, qty, null, sized, sizeWord)}`);
+    else if (plural) assumptions.push(`assumed ${amountText(food, qty, null, sized, sizeWord)}`);
     else if (!stated && food.base === "each" && food.def !== 1) assumptions.push(`assumed 1${food.unitWord && food.unitWord !== "large" ? " " + food.unitWord : ""}`);
     if (vague) assumptions.push("amount was approximate");
     if (prep.some(p => FAT_TOKEN.has(p))) assumptions.push("cooking butter or oil not included");
@@ -288,7 +308,7 @@
     const prepWord = PREP_LABEL[prepToken] || prepToken;
     const label = prepWord ? prepWord[0].toUpperCase() + prepWord.slice(1) + " " + food.n.charAt(0).toLowerCase() + food.n.slice(1) : food.n;
     const name = `${label} (${amountText(food, qty, unit, sized, sizeWord)})`.slice(0, 120);
-    const confidence = food.v || vague || portionAssumed ? "medium" : "high";
+    const confidence = food.v || vague || portionAssumed || plural ? "medium" : "high";
     return {item:{name, food:food.n, cal:Math.round(v[0]), protein:Math.round(v[1] * 10) / 10, carbs:Math.round(v[2] * 10) / 10,
       fat:Math.round(v[3] * 10) / 10, fiber:Math.round(v[4] * 10) / 10, confidence, assumptions}};
   }
@@ -530,6 +550,15 @@
   }
   const isFavorite = (list, name) => cleanFavorites(list).some(f => f.name.trim().toLowerCase() === String(name || "").trim().toLowerCase());
 
-  const api = {cleanFavorites, toggleFavorite, isFavorite, parseMeal, segments, ring, macroSplit, recentFoods, parseNutritionQuestion, weekTrend, searchFoods, labelFromAi, scaleLabel, groceryList, groceryText, mealIdeas, parseMealTimingQuestion, table:T, key};
+  // A recipe's typical total from its ingredient list at the table's usual portions. Only when every ingredient is
+  // known; otherwise null, so a partial number is never shown as the meal's total.
+  function mealEstimate(ingredients) {
+    const r = parseMeal(Array.isArray(ingredients) ? ingredients.join(", ") : String(ingredients || ""));
+    if (!r.complete) return null;
+    const t = r.items.reduce((a, i) => ({cal:a.cal + i.cal, protein:a.protein + i.protein, carbs:a.carbs + i.carbs, fat:a.fat + i.fat}), {cal:0, protein:0, carbs:0, fat:0});
+    return {cal:Math.round(t.cal), protein:Math.round(t.protein), carbs:Math.round(t.carbs), fat:Math.round(t.fat)};
+  }
+
+  const api = {mealEstimate, cleanFavorites, toggleFavorite, isFavorite, parseMeal, segments, ring, macroSplit, recentFoods, parseNutritionQuestion, weekTrend, searchFoods, labelFromAi, scaleLabel, groceryList, groceryText, mealIdeas, parseMealTimingQuestion, table:T, key};
   if (typeof module === "object" && module.exports) module.exports = api; else root.RWNutrition = api;
 })(typeof window === "undefined" ? globalThis : window);

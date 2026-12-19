@@ -118,3 +118,11 @@ test("trend spans 30 days when asked and only 7 or 30",()=>{
   assert.equal(N.weekTrend({},"2026-12-18",{},null,0,12).days.length,7);
   assert.equal(N.weekTrend({},"2026-12-18",{},null,0,30).days[0].day,"2026-11-19");
 });
+
+test("recipe estimates need every ingredient known; plural names without an amount mean the usual portion",()=>{
+  const e=N.mealEstimate("lentils, quinoa, spinach, tomato, olive oil");
+  assert.ok(e&&e.cal>400&&e.protein>15,JSON.stringify(e));
+  assert.equal(N.mealEstimate("lentils, dragonfruit"),null);
+  assert.deepEqual(N.parseMeal("eggs").items[0].assumptions,["assumed 2"]);
+  assert.equal(N.parseMeal("egg").items[0].cal,72);
+});

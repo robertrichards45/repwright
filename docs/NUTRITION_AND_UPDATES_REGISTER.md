@@ -161,7 +161,12 @@ through Settings backup.
 
 - Trends: the Last 7 days card switches to 30 days (same rules: recorded days only, today still counting).
 
-Evidence: `npm test` 1,119 pass (new `barcode-label`, `fasting`). `nutrition_premium_accept.py` extended (label extras,
+- Meal planner estimates: 16 recipe ingredients added to the typical-values table (lentils, chickpeas, white beans,
+  produce, seasonings, tahini, whole-wheat pasta). Each planned meal shows about kcal, protein, carbs and fat at
+  typical portions, and each day shows its total. A recipe with any unknown ingredient shows no number. Plural foods
+  with no amount ("eggs") now mean the usual portion, with the assumption shown.
+
+Evidence: `npm test` 1,120 pass (new `barcode-label`, `fasting`). `nutrition_premium_accept.py` extended (label extras,
 customize and reload, manual search, label photo with mocked AI, fasting across midnight and the under-18 rule). `nutrition_accept`, `premium`, `accessibility`, `coach_food_log`, `accept`
 pass. No real-AI, deployed or device runs.
 
@@ -171,12 +176,13 @@ pass. No real-AI, deployed or device runs.
 4. Optional hydration and fasting-goal reminders (native notifications are owned with the iPhone lane).
 5. Before-and-after meal photos (Ate part covers the amount eaten without AI; photos only if still wanted).
 7. Restaurant search with official nutrition data (needs a data source; no paid service without owner approval).
-8. Meal planning: portions and macros per meal, ingredient substitutions (grocery list and pantry ideas exist).
+8. Meal planning: scale portions to the person's targets, ingredient substitutions (estimates, grocery list and
+   pantry ideas exist).
 9. Coach: "log the same breakfast as yesterday" (meal-level copy) with the Coach owners; workout-specific fuel
    amounts by training duration and intensity.
 
 ## Exact next action
 
 Merge #927 (batch 1) after hosted CI, then batch 2. Deploy to Railway and confirm `/api/health` reports `web`.
-Next development: merge the stack (#927 → #929 → #930), deploy, run the device checks. Then per-meal portions and
-macros in the meal planner.
+Next development: merge the stack (#927 → #929 → #930), deploy, run the device checks. Then scaling planned meals
+to the person's calorie and protein targets, and restaurant data if the owner approves a source.
