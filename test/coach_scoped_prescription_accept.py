@@ -389,7 +389,7 @@ async def main():
         check(await page.evaluate(BLOCKS) == original, "a day that already has a workout saves nothing")
 
         # "Increase all my weights by 5 lb" asks which weeks, then moves every planned weight through one review
-        LOADS = "async () => (await RWDB.get('programs','pa')).blocks.filter(b => b.weeks.includes(4)).flatMap(b => b.days.flatMap(d => d.items.map(i => [i.exId, i.load])))"
+        WEEK4_LOADS = "async () => (await RWDB.get('programs','pa')).blocks.filter(b => b.weeks.includes(4)).flatMap(b => b.days.flatMap(d => d.items.map(i => [i.exId, i.load])))"
         r = await say("increase all my weights by 5 lb")
         await expect(r).to_contain_text("this week only, or every week")
         check(await page.evaluate(BLOCKS) == original, "the which-weeks question saves nothing")
@@ -399,7 +399,7 @@ async def main():
         check(await page.evaluate(BLOCKS) == original, "the all-weights review saves nothing")
         await card.locator('[data-act="coachChangeConfirm"]').click()
         await expect(answers.last).to_contain_text("Saved to your plan")
-        loads = dict(await page.evaluate(LOADS))
+        loads = dict(await page.evaluate(WEEK4_LOADS))
         check(loads.get("barbell-bench-press") == "190 lb" and loads.get("back-squat") == "230 lb", f"every planned weight is 5 lb heavier {loads}")
         r = await say("undo that")
         await expect(r).to_contain_text("Undone.")
