@@ -10171,13 +10171,13 @@ let progRangeDays = 28;
 function progressAchievementsAndRangeCard() {
   const A = window.RWAchievements;
   if (!A) return "";
-  const summary = A.progressSummary(SESS, progRangeDays);
-  const earned = A.evaluateAchievements(SESS).filter(x => x.earned);
+  const summary = A.progressSummary(SESS, { rangeDays: progRangeDays });
+  const earned = A.evaluateAchievements(SESS).filter(x => x.earned !== false);
   return `<section class="card stack" id="progressSummaryCard" aria-label="Range summary and achievements">
     <div class="row between wrap"><h3>${progRangeDays}-day summary</h3>
       <div class="seg" role="group" aria-label="Date range">${[7, 28, 90].map(d => `<button type="button" class="${progRangeDays === d ? "on" : ""}" data-prog-range="${d}">${d}d</button>`).join("")}</div>
     </div>
-    <div class="fp-tiles"><div class="fp-tile"><b>${summary.workouts}</b><span>Workouts</span></div><div class="fp-tile"><b>${summary.totalSets}</b><span>Sets</span></div><div class="fp-tile"><b>${summary.prs}</b><span>PRs</span></div></div>
+    <div class="fp-tiles"><div class="fp-tile"><b>${summary.workouts}</b><span>Workouts</span></div><div class="fp-tile"><b>${summary.sets}</b><span>Sets</span></div><div class="fp-tile"><b>${summary.prs}</b><span>PRs</span></div></div>
     ${earned.length ? `<div class="row wrap" style="gap:6px">${earned.map(b => `<span class="tag gold" title="${esc(b.detail || "")}">${esc(b.title)}</span>`).join("")}</div>` : `<p class="small mute" style="margin:0">Complete workouts to unlock safe consistency and strength milestones.</p>`}
   </section>`;
 }

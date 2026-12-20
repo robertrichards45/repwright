@@ -15,7 +15,7 @@
   function evaluateAchievements(sessions = [], { now = Date.now() } = {}) {
     const list = validSessions(sessions, now);
     const earned = [];
-    const add = (id, title, detail, category) => earned.push({ id, title, detail, category, safe: true });
+    const add = (id, title, detail, category) => earned.push({ id, title, detail, category, safe: true, earned: true });
 
     if (list.length >= 1) add("first_session", "First session logged", "You started tracking your training.", "milestone");
     if (list.length >= 10) add("sessions_10", "10 workouts completed", "Building a durable training habit.", "consistency");
@@ -72,7 +72,9 @@
     return earned;
   }
 
-  function progressSummary(sessions = [], { rangeDays = 28, now = Date.now() } = {}) {
+  function progressSummary(sessions = [], opts = {}) {
+    const o = typeof opts === "number" ? { rangeDays: opts } : (opts || {});
+    const { rangeDays = 28, now = Date.now() } = o;
     const days = [7, 28, 90].includes(Number(rangeDays)) ? Number(rangeDays) : 28;
     const all = validSessions(sessions, now);
     const inRange = all.filter(s => s.start >= now - days * DAY);
