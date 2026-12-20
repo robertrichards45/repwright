@@ -815,3 +815,8 @@ details.plan-locks[open]>summary{color:inherit}
 .barcode-sheet .barcode-stage video[hidden]{display:none}
 .barcode-sheet .barcode-aim,.barcode-sheet .barcode-stage p{z-index:1}
 .barcode-sheet .barcode-entry .btn.pri{background:linear-gradient(180deg,#ef3a52,#c81f37);color:#fff}
+.adaptive-nutrition .adaptive-energy{display:grid;gap:5px;padding:12px;border:1px solid var(--pv-hair);border-radius:12px;background:var(--pv-plate-2)}
+.adaptive-energy span{font-size:calc(12px * var(--ts,1));color:var(--pv-mute2)}
+.adaptive-energy b{font:700 calc(32px * var(--ts,1))/1 "Barlow Condensed",var(--ft);color:var(--pv-acc-text)}
+.adaptive-energy small{font-size:.55em}
+.adaptive-target-metrics{grid-template-columns:repeat(2,minmax(0,1fr))}
