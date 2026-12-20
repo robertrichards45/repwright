@@ -29,3 +29,39 @@ test('the next action waits for a pending review and resumes once on approval',a
   ctx.review=false;await ctx.coachRunToolNext();await ctx.coachRunToolNext();
   assert.deepEqual(calls,['first','next']);assert.equal(ctx.queued(),0);
 });
+
+function readHarness(input) {
+  const start=app.indexOf('async function coachReadTools(');
+  const source=app.slice(start, app.indexOf('async function coachToolFoodLog(',start));
+  return vm.createContext(input);
+}
+test('read tools start together, keep provider context ordered, and isolate a failed read',async()=>{
+  const started=[];
+  let finish;
+  const ctx=readHarness({COACH_READS:{one:()=>{started.push('one');return new Promise(resolve=>{finish=resolve;});},
+    two:()=>{started.push('two');throw Error('private store failure');}}});
+  vm.runInContext(app.slice(app.indexOf('async function coachReadTools('),app.indexOf('async function coachToolFoodLog(')),ctx);
+  const pending=ctx.coachReadTools([{tool:'read',name:'one'},{tool:'read',name:'two'}]);
+  assert.deepEqual(started,['one','two']);finish({count:1});
+  const result=await pending;
+  assert.match(result,/^one\(\{\}\): \{"count":1\}\ntwo\(\{\}\): \{"error":"couldn't read that"\}$/);
+});
+test('a completed on-device receipt takes no timer delay; unknown commands are not re-sent',async()=>{
+  const ctx=readHarness({CHAT:[],coachReplay:false,coachBusy:false,coachToolRun:null,setTimeout:()=>{throw Error('unexpected delay');},
+    document:{querySelector:()=>null}});
+  ctx.askUnwatched=async words=>{
+    if(words==='local')ctx.CHAT.push({role:'assistant',content:'Saved.'});
+    else ctx.coachToolRun.cloud=true;
+  };
+  vm.runInContext(app.slice(app.indexOf('async function coachReadTools('),app.indexOf('async function coachToolFoodLog(')),ctx);
+  assert.equal((await ctx.coachRunCommand('local')).ok,true);
+  assert.equal((await ctx.coachRunCommand('unknown')).ok,false);
+  assert.equal(ctx.coachToolRun,null);
+});
+test('a cleared conversation cannot receive the old command reply',async()=>{
+  const ctx=readHarness({CHAT:[],coachReplay:false,coachBusy:false,coachToolRun:null,setTimeout:()=>{throw Error('unexpected delay');},
+    document:{querySelector:()=>null}});
+  ctx.askUnwatched=async()=>{ctx.CHAT=[];};
+  vm.runInContext(app.slice(app.indexOf('async function coachReadTools('),app.indexOf('async function coachToolFoodLog(')),ctx);
+  assert.equal((await ctx.coachRunCommand('old')).abandoned,true);
+});
