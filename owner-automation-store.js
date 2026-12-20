@@ -80,6 +80,14 @@ function createOwnerAutomationStore(dir, { now = () => Date.now(), warn = () => 
         in_app: { configured: !!file, lastSyncAt: null, status: file ? "active" : "disabled" },
       },
       regressionRegistry: {},
+      dashboardPrefs: {
+        layout: "expanded",
+        period: "30d",
+        hiddenSections: [],
+        pinnedMetrics: ["overallHealth", "mrrUsd", "aiOperatingCostUsd", "criticalIncidents"],
+        sectionOrder: ["overview", "repairs", "financials", "ai", "subscribers", "releases", "advisor", "marketing", "support", "security"],
+        alertThresholds: { aiWarnPct: 80, aiCritPct: 95, errorRatePct: 15 },
+      },
       auditLog: [],
     };
   }
@@ -390,6 +398,30 @@ function createOwnerAutomationStore(dir, { now = () => Date.now(), warn = () => 
     };
   }
 
+  function getDashboardPrefs() {
+    return { ...(load().dashboardPrefs || defaultState().dashboardPrefs) };
+  }
+
+  function saveDashboardPrefs(patch = {}) {
+    load();
+    const cur = state.dashboardPrefs || defaultState().dashboardPrefs;
+    const next = {
+      ...cur,
+      layout: patch.layout === "compact" ? "compact" : (patch.layout === "expanded" ? "expanded" : cur.layout),
+      period: ["today", "7d", "30d", "90d", "ytd", "custom"].includes(patch.period) ? patch.period : cur.period,
+      hiddenSections: Array.isArray(patch.hiddenSections) ? patch.hiddenSections.slice(0, 20).map(String) : cur.hiddenSections,
+      pinnedMetrics: Array.isArray(patch.pinnedMetrics) ? patch.pinnedMetrics.slice(0, 12).map(String) : cur.pinnedMetrics,
+      sectionOrder: Array.isArray(patch.sectionOrder) ? patch.sectionOrder.slice(0, 12).map(String) : cur.sectionOrder,
+      alertThresholds: patch.alertThresholds && typeof patch.alertThresholds === "object"
+        ? { ...cur.alertThresholds, ...patch.alertThresholds }
+        : cur.alertThresholds,
+    };
+    state.dashboardPrefs = next;
+    appendAudit({ type: "dashboard_prefs_updated", layout: next.layout, period: next.period });
+    const wr = save();
+    return wr.ok ? { ok: true, dashboardPrefs: next } : wr;
+  }
+
   return {
     createApproval,
     decideApproval,
@@ -398,6 +430,8 @@ function createOwnerAutomationStore(dir, { now = () => Date.now(), warn = () => 
     ingestFeedbackBatch,
     recordRegressionProtection,
     buildPrioritySummary,
+    getDashboardPrefs,
+    saveDashboardPrefs,
     getRegressionRegistry: () => ({ ...load().regressionRegistry }),
   };
 }

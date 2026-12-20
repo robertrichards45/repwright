@@ -1,0 +1,380 @@
+/* BeyondRep Executive Owner Command Center — Forged Performance */
+(function (root) {
+  "use strict";
+
+  const SECTIONS = [
+    { id: "overview", label: "Executive", badgeKey: "critical" },
+    { id: "repairs", label: "Auto Repair", badgeKey: "repairs" },
+    { id: "financials", label: "Financials" },
+    { id: "ai", label: "AI Ops" },
+    { id: "subscribers", label: "Subscribers" },
+    { id: "releases", label: "Releases" },
+    { id: "advisor", label: "AI Advisor" },
+    { id: "marketing", label: "Growth" },
+    { id: "support", label: "Support", badgeKey: "support" },
+    { id: "security", label: "Security & Approvals", badgeKey: "approvals" },
+  ];
+
+  const LIFECYCLE_STAGES = [
+    { key: "detected", label: "Detected", match: ["detected", "ready-for-triage", "reopened"] },
+    { key: "investigating", label: "Investigating", match: ["investigating", "issue_created"] },
+    { key: "repairing", label: "Repairing", match: ["repair_dispatched", "pr_opened"] },
+    { key: "testing", label: "Testing", match: ["ci_passed", "ci_failed"] },
+    { key: "approval", label: "Awaiting Approval", match: ["awaiting_owner_approval", "escalation_required"] },
+    { key: "deploying", label: "Deploying", match: ["deploying"] },
+    { key: "monitoring", label: "Monitoring", match: ["monitoring"] },
+    { key: "resolved", label: "Resolved", match: ["resolved", "deployed"] },
+  ];
+
+  function esc(s) {
+    return String(s ?? "")
+      .replace(/&/g, "&amp;")
+      .replace(/</g, "&lt;")
+      .replace(/>/g, "&gt;")
+      .replace(/"/g, "&quot;");
+  }
+
+  function money(n) {
+    const v = Number(n);
+    if (!Number.isFinite(v)) return "—";
+    return (v < 0 ? "-$" : "$") + Math.abs(v).toFixed(2);
+  }
+
+  function pct(n) {
+    return Number.isFinite(Number(n)) ? `${Math.round(Number(n))}%` : "Not measured";
+  }
+
+  function barChartSvg(items, { height = 110 } = {}) {
+    if (!items || !items.length) return '<p class="small mute">No data recorded yet.</p>';
+    const max = Math.max(1, ...items.map(i => Math.abs(Number(i.value) || 0)));
+    const w = 360;
+    const barW = Math.max(18, Math.floor((w - 24) / items.length) - 10);
+    const bars = items.map((it, idx) => {
+      const val = Math.max(0, Number(it.value) || 0);
+      const h = Math.max(4, Math.round((val / max) * (height - 34)));
+      const x = 12 + idx * (barW + 10);
+      const y = height - 22 - h;
+      const color = it.color || "#9aa3b2";
+      return `<g>
+        <rect x="${x}" y="${y}" width="${barW}" height="${h}" rx="4" fill="${color}"></rect>
+        <text x="${x + barW / 2}" y="${height - 6}" text-anchor="middle" fill="currentColor" font-size="10" opacity="0.72">${esc(it.label)}</text>
+        <text x="${x + barW / 2}" y="${Math.max(11, y - 4)}" text-anchor="middle" fill="currentColor" font-size="10" font-weight="700">${esc(it.display ?? val)}</text>
+      </g>`;
+    }).join("");
+    return `<svg viewBox="0 0 ${w} ${height}" class="oc-svg-chart" role="img" aria-label="Metrics chart">${bars}</svg>`;
+  }
+
+  function meterBar(used, total, tone = "silver") {
+    const cap = Math.max(0.01, Number(total) || 1);
+    const ratio = Math.min(100, Math.round((Math.max(0, Number(used) || 0) / cap) * 100));
+    const cls = ratio >= 95 ? "crit" : ratio >= 80 ? "warn" : tone;
+    return `<div class="oc-meter"><div class="oc-meter-fill ${cls}" style="width:${ratio}%"></div></div>`;
+  }
+
+  function stageIndexForJob(job) {
+    const st = String(job?.state || "detected");
+    for (let i = LIFECYCLE_STAGES.length - 1; i >= 0; i--) {
+      if (LIFECYCLE_STAGES[i].match.includes(st)) return i;
+    }
+    return 0;
+  }
+
+  function renderLifecycleBar(job) {
+    const activeIdx = stageIndexForJob(job);
+    return `<div class="oc-lifecycle">${LIFECYCLE_STAGES.map((st, idx) => {
+      const cls = idx < activeIdx ? "done" : idx === activeIdx ? "active" : "";
+      return `<span class="oc-stage ${cls}">${esc(st.label)}</span>`;
+    }).join("")}</div>`;
+  }
+
+  function render({
+    ownerData,
+    ownerOpsExtra = {},
+    state = {},
+    deviceChecksHtml = "",
+  }) {
+    const cc = ownerOpsExtra.commandCenter || null;
+    const auto = ownerOpsExtra.automation || cc?.automation || null;
+    const exec = cc?.executive || auto?.executiveHealth || {};
+    const fin = cc?.financials || { actuals: {}, estimates: {} };
+    const ai = cc?.aiOperations || {};
+    const subs = cc?.subscribers || { records: [], testers: {} };
+    const rel = cc?.releases || {};
+    const rep = cc?.repairs || { summary: ownerOpsExtra.repairs?.pipeline || {}, jobs: ownerOpsExtra.repairs?.pipeline?.jobs || [] };
+    const sup = cc?.support || { items: ownerOpsExtra.feedback?.items || [] };
+    const sec = cc?.securityAndInfra || {};
+    const prefs = cc?.dashboardPrefs || { layout: "expanded", hiddenSections: [], period: "30d" };
+
+    const activeTab = state.tab || "overview";
+    const period = state.period || prefs.period || "30d";
+    const subQuery = String(state.subQuery || "").toLowerCase();
+    const layoutCls = prefs.layout === "compact" ? "oc-compact" : "oc-expanded";
+    const hidden = new Set(prefs.hiddenSections || []);
+
+    const overall = cc?.overallHealth || exec.overallHealth || (auto?.launchStatus === "action_required" ? "critical" : "healthy");
+    const toneCls = overall === "critical" ? "sev-crit" : overall === "attention" ? "sev-warn" : "sev-ok";
+    const criticalCount = exec.criticalIncidents ?? exec.activeCriticalIncidents ?? 0;
+    const awaitingCount = auto?.pendingApprovalsCount ?? rep.summary?.counts?.awaitingApproval ?? 0;
+    const openTicketsCount = sup.openCount ?? (ownerOpsExtra.feedback?.items || []).filter(i => i.status !== "resolved").length;
+    const activeRepairsCount = rep.summary?.counts?.active ?? 0;
+
+    const badgeFor = key => {
+      if (key === "critical" && criticalCount > 0) return `<span class="oc-badge crit">${criticalCount}</span>`;
+      if (key === "repairs" && activeRepairsCount > 0) return `<span class="oc-badge">${activeRepairsCount}</span>`;
+      if (key === "support" && openTicketsCount > 0) return `<span class="oc-badge warn">${openTicketsCount}</span>`;
+      if (key === "approvals" && awaitingCount > 0) return `<span class="oc-badge crit">${awaitingCount}</span>`;
+      return "";
+    };
+
+    const kpi = (label, value, sub = "", badge = "") =>
+      `<div class="oc-kpi"><div class="oc-kpi-top"><span class="oc-kpi-label">${esc(label)}</span>${badge ? `<span class="oc-pill">${esc(badge)}</span>` : ""}</div><b class="oc-kpi-val">${value}</b>${sub ? `<span class="oc-kpi-sub">${esc(sub)}</span>` : ""}</div>`;
+
+    const attentionBanner = `<section class="oc-attention ${toneCls}" id="ownerCriticalBanner" role="alert">
+      <div class="oc-att-head">
+        <div>
+          <span class="oc-kicker">Critical Attention Center</span>
+          <h2>${overall === "critical" ? "Immediate Owner Attention Required" : overall === "attention" ? "Operational Items Need Review" : "All Verified Systems Healthy"}</h2>
+        </div>
+        <div class="oc-att-pills">
+          <span class="oc-status-dot ${toneCls}">${esc(overall.toUpperCase())}</span>
+          <button type="button" class="btn sm" data-act="ownerRefresh">Refresh</button>
+        </div>
+      </div>
+      <p class="oc-att-copy">${overall === "healthy"
+        ? "Verified monitoring shows zero active critical incidents, zero recurring defects, and AI spend within authorized limits."
+        : esc(auto?.highestPriority?.title || `${criticalCount} critical incident(s) and ${awaitingCount} pending approval(s) require attention.`) + (auto?.highestPriority?.action ? " — " + esc(auto.highestPriority.action) : "")}</p>
+      <div class="oc-att-actions">
+        ${awaitingCount > 0 ? `<button type="button" class="btn sm pri" data-oc-tab="security">Review Approvals (${awaitingCount})</button>` : ""}
+        ${criticalCount > 0 ? `<button type="button" class="btn sm" data-oc-tab="repairs">Inspect Repairs</button>` : ""}
+        <button type="button" class="btn sm ghost" data-act="ownerRunRepairs">Run Triage &amp; Dispatch</button>
+        <button type="button" class="btn sm ghost" data-oc-tab="advisor">Ask AI Advisor</button>
+      </div>
+    </section>`;
+
+    let bodyHtml = "";
+
+    if (activeTab === "overview") {
+      const ov = ownerData?.overview || {};
+      const counts = rep.summary?.counts || {};
+      bodyHtml = `
+        ${attentionBanner}
+        <section class="oc-card" id="ownerExecutiveHealth">
+          <div class="oc-card-head"><div><span class="oc-kicker">Executive Snapshot</span><h3>Business &amp; Operations</h3></div><span class="oc-pill">Period: ${esc(period.toUpperCase())}</span></div>
+          <div class="oc-kpi-grid">
+            ${kpi("Overall Health", esc(overall.toUpperCase()), "Verified runtime & ops", "LIVE")}
+            ${kpi("Est. MRR", money(fin.estimates?.mrrUsd ?? 0), `${exec.activeSubscribers ?? 0} paid subscribers`, "ESTIMATE")}
+            ${kpi("Est. Net Profit", money(fin.estimates?.estimatedNetProfitUsd ?? 0), `Reserves: ${money(fin.estimates?.operatingReservesUsd ?? 0)}`, "ESTIMATE")}
+            ${kpi("AI Operating Cost", money(ai.monthlySpendUsd ?? 0), `Cap: ${money(ai.globalCapUsd ?? 100)}`, "ACTUAL")}
+            ${kpi("Active Paid / Lifetime", `${exec.activeSubscribers ?? 0} / ${exec.lifetimeEliteAccounts ?? 0}`, `${exec.proSubscribers ?? 0} Pro · ${exec.eliteSubscribers ?? 0} Elite`, "ACTUAL")}
+            ${kpi("Critical / Active Repairs", `${criticalCount} / ${activeRepairsCount}`, `${counts.completed ?? 0} completed · ${counts.reopened ?? 0} recurring`, "LIVE")}
+            ${kpi("Coach Reliability", pct(ov.coachSuccess), ov.aiResponseP95Ms != null ? `p95: ${(ov.aiResponseP95Ms / 1000).toFixed(1)}s` : "p95: Not measured", "LIVE")}
+            ${kpi("Current Release", esc(rel.currentProductionVersion || "local-dev"), `TestFlight: ${rel.latestTestFlightBuild || "1.5.1"}`, "VERIFIED")}
+          </div>
+        </section>
+        <div class="oc-two-col">
+          <section class="oc-card">
+            <div class="oc-card-head"><h3>Financial Breakdown (${esc(period.toUpperCase())})</h3><span class="oc-pill">Actuals vs Estimates</span></div>
+            ${barChartSvg([
+              { label: "Gross", value: fin.estimates?.grossRevenueUsd || 0, display: money(fin.estimates?.grossRevenueUsd || 0), color: "#9aa3b2" },
+              { label: "Apple 15%", value: fin.estimates?.appleCommissionsUsd || 0, display: money(fin.estimates?.appleCommissionsUsd || 0), color: "#64748b" },
+              { label: "AI", value: fin.estimates?.aiExpensesUsd || 0, display: money(fin.estimates?.aiExpensesUsd || 0), color: "#d92b4b" },
+              { label: "Hosting", value: fin.estimates?.hostingExpensesUsd || 0, display: money(fin.estimates?.hostingExpensesUsd || 0), color: "#f59e0b" },
+              { label: "Net", value: Math.max(0, fin.estimates?.estimatedNetProfitUsd || 0), display: money(fin.estimates?.estimatedNetProfitUsd || 0), color: "#22c55e" },
+            ])}
+          </section>
+          <section class="oc-card">
+            <div class="oc-card-head"><h3>AI Budget &amp; Repair Utilization</h3><span class="oc-pill">Hard-Capped</span></div>
+            <div class="oc-stack">
+              <div><div class="oc-row-between"><span class="small">Monthly AI Budget</span><b>${money(ai.monthlySpendUsd ?? 0)} / ${money(ai.globalCapUsd ?? 100)}</b></div>${meterBar(ai.monthlySpendUsd, ai.globalCapUsd)}</div>
+              <div><div class="oc-row-between"><span class="small">Daily Repair Dispatch Budget</span><b>${money(rep.dailyCostUsd ?? 0)} / ${money(rep.dailyCapUsd ?? 5)}</b></div>${meterBar(rep.dailyCostUsd, rep.dailyCapUsd)}</div>
+              <p class="small mute" style="margin:4px 0 0">Backup: <b>${sec.scheduledRailwayBackup ? "Scheduled" : "Export Ready"}</b> · Monitoring: <b>Auto-triage active</b></p>
+            </div>
+          </section>
+        </div>
+        ${deviceChecksHtml}
+      `;
+    } else if (activeTab === "repairs") {
+      const jobs = rep.jobs || [];
+      const counts = rep.summary?.counts || {};
+      bodyHtml = `
+        <section class="oc-card" id="ownerRepairManagerSection">
+          <div class="oc-card-head">
+            <div><span class="oc-kicker">Autonomous Repair Command Center</span><h3>Self-Healing &amp; Code Repair Pipeline</h3></div>
+            <div class="oc-row"><button type="button" class="btn sm" data-act="ownerRunRepairs">Run Triage &amp; Dispatch</button><button type="button" class="btn sm ghost" data-oc-act="importAudit">Sync Audit</button></div>
+          </div>
+          <div class="oc-kpi-grid">
+            ${kpi("Investigating", String(counts.investigating ?? 0), "Active diagnosis")}
+            ${kpi("Repairing / PR", String(counts.active ?? 0), "Isolated branches")}
+            ${kpi("Awaiting Approval", String(counts.awaitingApproval ?? 0), "Level-3 gated")}
+            ${kpi("Completed / Monitoring", String(counts.completed ?? 0), "Regression protected")}
+            ${kpi("Recurring Defects", String(counts.reopened ?? 0), "Auto-reopened")}
+            ${kpi("Failed / Escalated", String(counts.failed ?? 0), "Bounded retries")}
+          </div>
+          <div class="oc-stack" style="margin-top:14px">
+            ${jobs.length ? jobs.slice(0, 20).map(j => `
+              <details class="oc-incident ${j.priority === "critical" ? "sev-crit" : ""}">
+                <summary class="oc-incident-sum">
+                  <span class="oc-status-dot ${j.priority === "critical" ? "sev-crit" : "sev-warn"}">${esc(j.state)}</span>
+                  <b>${esc(j.label || j.id)}</b>
+                  <span class="small mute">${esc(j.feature)} · ${j.occurrences || 1}× · ${j.affectedUsersCount || 0} user(s) · Version: ${esc(j.versionStatus || "current")}</span>
+                </summary>
+                <div class="oc-incident-body">
+                  ${renderLifecycleBar(j)}
+                  <p class="small" style="margin:8px 0"><b>Plain-language summary:</b> ${esc(j.rootCause || j.instruction || "Under automated investigation.")}</p>
+                  <p class="small mute" style="margin:0">Owner: ${esc(j.owner || "Antigravity")} · Cost: ${money(j.costUsd || 0)} · Regression test: <code>${esc(j.regressionTest || "pending")}</code>${j.prNumber ? ` · PR #${j.prNumber}` : ""}${j.issueNumber ? ` · Issue #${j.issueNumber}` : ""}</p>
+                  ${j.recurrenceHistory?.length ? `<p class="small" style="color:#fca5a5;margin:6px 0 0">Recurred ${j.reopenCount}×: ${esc(j.recurrenceHistory[j.recurrenceHistory.length - 1].reason)}</p>` : ""}
+                </div>
+              </details>
+            `).join("") : '<p class="small mute">No active or queued repair incidents.</p>'}
+          </div>
+        </section>`;
+    } else if (activeTab === "financials") {
+      const est = fin.estimates || {};
+      const act = fin.actuals || {};
+      bodyHtml = `
+        <section class="oc-card">
+          <div class="oc-card-head">
+            <div><span class="oc-kicker">Financial Command Center</span><h3>Revenue, Expenses &amp; Cash Flow</h3></div>
+            <select class="oc-select" data-oc-period>
+              ${[["today","Today"],["7d","7 Days"],["30d","30 Days"],["90d","90 Days"],["ytd","Year to Date"],["custom","Custom"]].map(([v,l]) => `<option value="${v}" ${period === v ? "selected" : ""}>${l}</option>`).join("")}
+            </select>
+          </div>
+          <div class="oc-kpi-grid">
+            ${kpi("Gross Revenue", money(est.grossRevenueUsd), `${act.activePaidSubscribers || 0} active paid`, "ESTIMATE")}
+            ${kpi("Apple Commissions (15%)", money(est.appleCommissionsUsd), "Small Business rate", "ESTIMATE")}
+            ${kpi("Recorded AI Expense", money(act.recordedAiSpendUsd), "Durable ledger", "ACTUAL")}
+            ${kpi("Hosting Expense", money(est.hostingExpensesUsd), "Railway infrastructure", "ESTIMATE")}
+            ${kpi("Est. Net Operating Profit", money(est.estimatedNetProfitUsd), `30d Forecast: ${money(est.cashFlowForecast30dUsd)}`, "ESTIMATE")}
+            ${kpi("Operating Reserves (25%)", money(est.operatingReservesUsd), `Safe distribution: ${money(est.safeDistributionUsd)}`, "FORECAST")}
+            ${kpi("Break-Even Subscribers", String(est.breakEvenProSubscribers ?? "—"), "Pro ($9.99/mo) after Apple fee", "MODEL")}
+            ${kpi("Cost / Active Customer", est.costPerActiveCustomerUsd != null ? money(est.costPerActiveCustomerUsd) : "—", "AI + Hosting", "ESTIMATE")}
+          </div>
+          <p class="small mute" style="margin:12px 0 0">Banking integration: <b>${fin.bankingConnected ? "Connected" : "Not connected"}</b>. Actual subscriber counts and recorded AI spend are separated from estimated Apple commissions and projections.</p>
+        </section>`;
+    } else if (activeTab === "ai") {
+      bodyHtml = `
+        <section class="oc-card">
+          <div class="oc-card-head"><div><span class="oc-kicker">AI Operations Center</span><h3>Provider, Models &amp; Latency</h3></div><span class="oc-pill">${esc(ai.provider || "Unknown")}</span></div>
+          <div class="oc-kpi-grid">
+            ${kpi("Coach Reliability", pct(ai.coachSuccessPct), "Observed text Coach", "LIVE")}
+            ${kpi("Avg / Median Latency", ai.avgResponseMs != null ? `${(ai.avgResponseMs / 1000).toFixed(1)}s` : "—", ai.medianResponseMs != null ? `Median ${(ai.medianResponseMs / 1000).toFixed(1)}s` : "Not measured", "LIVE")}
+            ${kpi("p95 Latency", ai.p95ResponseMs != null ? `${(ai.p95ResponseMs / 1000).toFixed(1)}s` : "—", "Tail latency", "LIVE")}
+            ${kpi("Voice Interruptions", ai.voiceInterruptions != null ? String(ai.voiceInterruptions) : "—", `Fallbacks: ${ai.voiceFallbacks ?? 0}`, "LIVE")}
+            ${kpi("False Confirmations", String(ai.falseConfirmations ?? 0), "coach.action_unverified", "LIVE")}
+            ${kpi("Monthly AI Spend", money(ai.monthlySpendUsd), `Remaining: ${money(ai.remainingBudgetUsd)}`, "ACTUAL")}
+          </div>
+          <div class="oc-stack" style="margin-top:12px">
+            <p class="small"><b>Active Models:</b> ${(ai.activeModels || []).map(m => `<code>${esc(m)}</code>`).join(" · ")}</p>
+            ${(ai.recommendations || []).map(r => `<div class="oc-note">${esc(r)}</div>`).join("")}
+          </div>
+        </section>`;
+    } else if (activeTab === "subscribers") {
+      const records = (subs.records || []).filter(r => !subQuery || `${r.subject} ${r.tier} ${r.status} ${r.reason}`.toLowerCase().includes(subQuery));
+      bodyHtml = `
+        <section class="oc-card" id="ownerEntitlementsSection">
+          <div class="oc-card-head"><div><span class="oc-kicker">Subscriber Management Center</span><h3>Subscriptions, Testers &amp; Lifetime Elite</h3></div><input type="search" class="oc-search" data-oc-sub-search value="${esc(state.subQuery || "")}" placeholder="Search subject, tier, or status"></div>
+          <div class="oc-kpi-grid">
+            ${kpi("Active Paid", String(subs.activePaid ?? 0), `${subs.pro ?? 0} Pro · ${subs.elite ?? 0} Elite`)}
+            ${kpi("Lifetime Elite", String(subs.lifetimeElite ?? 0), "Authorized founding grants")}
+            ${kpi("Family / Trial", `${subs.family ?? 0} / ${subs.trial ?? 0}`, `Expired: ${subs.expired ?? 0} · Cancelled: ${subs.cancelled ?? 0}`)}
+            ${kpi("Diagnostics Installs", String(subs.testers?.activeDiagnosticsInstalls ?? 0), `Active today: ${subs.testers?.activeToday ?? 0}`)}
+          </div>
+          <form id="ownerGrantForm" class="oc-grant-row">
+            <input type="text" id="ownerGrantSubject" placeholder="Account subject ID" required>
+            <input type="text" id="ownerGrantReason" placeholder="Reason (e.g. Founding tester)">
+            <button type="submit" class="btn sm pri">Grant Lifetime Elite</button>
+          </form>
+          <div class="oc-list" style="margin-top:12px">
+            ${records.length ? records.slice(0, 25).map(r => `<div class="oc-list-row"><div><b>${esc(r.subject)}</b><span class="small mute"> · ${esc(r.tier)} · ${esc(r.kind)} · ${esc(r.status)}${r.reason ? ` · ${esc(r.reason)}` : ""}</span></div>${r.kind === "lifetime" && r.status === "active" ? `<button type="button" class="btn sm ghost" data-owner-grant-revoke="${esc(r.id)}">Revoke</button>` : `<span class="oc-pill">${esc(r.status)}</span>`}</div>`).join("") : '<p class="small mute">No matching subscriber or grant records.</p>'}
+          </div>
+        </section>`;
+    } else if (activeTab === "releases") {
+      bodyHtml = `
+        <section class="oc-card">
+          <div class="oc-card-head"><div><span class="oc-kicker">Product &amp; Release Management</span><h3>Main vs. Shipped Customer Builds</h3></div><span class="oc-pill">${esc(rel.deploymentEnv || "local")}</span></div>
+          <div class="oc-kpi-grid">
+            ${kpi("Production Server/Web", esc(rel.currentProductionVersion || "local-dev"), "Deployed commit")}
+            ${kpi("Latest ASC TestFlight", esc(rel.latestTestFlightBuild || "1.5.1 (1001.24.1)"), "App Store Connect")}
+            ${kpi("Merged vs. Shipped", rel.shippedMatchesMain ? "Synced" : "Pending Upload", "Code on main != customer build")}
+            ${kpi("Rollback", rel.rollbackAvailable ? "Available" : "Unavailable", "Previous revision retained")}
+          </div>
+          <h4 style="margin:14px 0 8px">Physical-Device Verification Required Before Public Release</h4>
+          <div class="oc-stack">${(rel.physicalDeviceChecklist || []).map(c => `<div class="oc-note">${esc(c)}</div>`).join("")}</div>
+        </section>`;
+    } else if (activeTab === "advisor") {
+      const msgs = state.advisorMessages || [];
+      bodyHtml = `
+        <section class="oc-card">
+          <div class="oc-card-head"><div><span class="oc-kicker">AI Business Advisor</span><h3>Executive Q&amp;A on Verified Data</h3></div></div>
+          <div class="oc-chips">
+            ${["How is my business doing today?", "Why did AI spending increase?", "What problems are affecting customers?", "How much money could I safely distribute?", "Are we ready for the next release?"].map(q => `<button type="button" class="btn sm ghost" data-oc-ask="${esc(q)}">${esc(q)}</button>`).join("")}
+          </div>
+          <div class="oc-advisor-log">
+            ${msgs.length ? msgs.map(m => `<div class="oc-msg ${m.role}"><b>${m.role === "user" ? "Owner" : "Advisor"}:</b> <div class="small">${esc(m.text)}</div></div>`).join("") : '<p class="small mute">Ask any business, financial, or operational question above.</p>'}
+          </div>
+          <form class="oc-grant-row" data-oc-advisor-form>
+            <input type="text" id="ocAdvisorInput" placeholder="Ask about revenue, AI spend, incidents, or release readiness…" required>
+            <button type="submit" class="btn sm pri">Ask</button>
+          </form>
+        </section>`;
+    } else if (activeTab === "marketing") {
+      const m = cc?.marketing || {};
+      bodyHtml = `
+        <section class="oc-card">
+          <div class="oc-card-head"><div><span class="oc-kicker">Marketing &amp; Growth Center</span><h3>Acquisition, Referrals &amp; Promotions</h3></div></div>
+          <div class="oc-kpi-grid">
+            ${kpi("Founding Member Grants", String(m.foundingMemberGrants ?? 0), "Active Lifetime Elite")}
+            ${kpi("Referral Tracking", m.referralTrackingActive ? "Active" : "Unconfigured", "Attribution required")}
+            ${kpi("QR Campaigns", m.qrCampaignsActive ? "Active" : "Unconfigured", "Campaign links")}
+          </div>
+          <p class="small mute" style="margin:12px 0 0">${esc(m.note || "")}</p>
+        </section>`;
+    } else if (activeTab === "support") {
+      const items = sup.items || [];
+      bodyHtml = `
+        <section class="oc-card" id="ownerSupportSection">
+          <div class="oc-card-head"><div><span class="oc-kicker">Customer Support Center</span><h3>Tickets &amp; App Store / TestFlight Feedback</h3></div><span class="oc-pill">${openTicketsCount} Open</span></div>
+          <div class="oc-list">
+            ${items.length ? items.slice(0, 25).map(it => `<div class="oc-list-row"><div><b>${esc(it.category || "report")}</b> · <span class="small mute">${esc(it.status || "open")}</span><p class="small" style="margin:4px 0 0">${esc(it.description || "")}</p></div>${it.status !== "resolved" ? `<button type="button" class="btn sm" data-owner-fb-resolve="${esc(it.id)}">Resolve</button>` : '<span class="oc-pill">resolved</span>'}</div>`).join("") : '<p class="small mute">No customer support tickets recorded.</p>'}
+          </div>
+        </section>`;
+    } else if (activeTab === "security") {
+      bodyHtml = `
+        <section class="oc-card" id="ownerAutomationSection">
+          <div class="oc-card-head"><div><span class="oc-kicker">Owner Approval Center</span><h3>Decisions Requiring Authorization</h3></div><span class="oc-pill">${awaitingCount} Pending</span></div>
+          ${auto?.approvals?.length ? `<div class="oc-stack">${auto.approvals.slice(0, 15).map(ap => `
+            <div class="oc-note">
+              <div class="oc-row-between"><b>${esc(ap.title)}</b><span class="oc-pill">${esc(ap.status)} · ${esc(ap.executionState)}</span></div>
+              <p class="small mute" style="margin:4px 0">${esc(ap.whatHappened || "")} · Est. ${money(ap.estimatedCostUsd || 0)} · Rollback: ${esc(ap.rollbackPlan || "Revert commit")}</p>
+              ${ap.status === "pending" ? `<div class="oc-row"><button type="button" class="btn sm pri" data-owner-apr="${esc(ap.id)}" data-dec="approve">Approve</button><button type="button" class="btn sm" data-owner-apr="${esc(ap.id)}" data-dec="defer">Defer</button><button type="button" class="btn sm ghost" data-owner-apr="${esc(ap.id)}" data-dec="request_details">Details</button><button type="button" class="btn sm ghost" data-owner-apr="${esc(ap.id)}" data-dec="reject">Reject</button></div>` : ""}
+            </div>`).join("")}</div>` : '<p class="small mute">No approvals awaiting decision.</p>'}
+        </section>
+        <section class="oc-card" style="margin-top:14px">
+          <div class="oc-card-head"><div><span class="oc-kicker">Security, Infrastructure &amp; Customization</span><h3>Platform Safeguards &amp; Preferences</h3></div><button type="button" class="btn sm" data-oc-act="downloadBackup">Export Backup Snapshot</button></div>
+          <div class="oc-kpi-grid">
+            ${kpi("Server &amp; API", sec.serverHealthy ? "Healthy" : "Degraded", "Live /api/health")}
+            ${kpi("Backup Status", sec.scheduledRailwayBackup ? "Scheduled" : "Export Ready", "Owner snapshot available")}
+            ${kpi("Layout Mode", esc(prefs.layout || "expanded"), "Saved per owner")}
+          </div>
+          <div class="oc-row" style="margin-top:12px">
+            <button type="button" class="btn sm ghost" data-oc-layout="${prefs.layout === "compact" ? "expanded" : "compact"}">Switch to ${prefs.layout === "compact" ? "Expanded" : "Compact"} Layout</button>
+            <button type="button" class="btn sm ghost" data-act="ownerForget">Forget Owner Key</button>
+          </div>
+        </section>`;
+    }
+
+    return `<div class="oc-shell ${layoutCls}" id="ownerCommandCenter">
+      <aside class="oc-sidebar" aria-label="Owner Command Center navigation">
+        <div class="oc-brand"><span class="oc-kicker">Forged Performance</span><strong>Command Center</strong></div>
+        <nav class="oc-nav">
+          ${SECTIONS.filter(s => !hidden.has(s.id) || s.id === activeTab).map(s => `<button type="button" class="oc-nav-btn ${activeTab === s.id ? "active" : ""}" data-oc-tab="${s.id}"><span>${esc(s.label)}</span>${badgeFor(s.badgeKey)}</button>`).join("")}
+        </nav>
+      </aside>
+      <div class="oc-main">${bodyHtml}</div>
+    </div>`;
+  }
+
+  const api = { render, SECTIONS, LIFECYCLE_STAGES };
+  root.RWOwnerCommandCenter = api;
+  if (typeof module === "object" && module.exports) module.exports = api;
+})(typeof window !== "undefined" ? window : globalThis);

@@ -47,9 +47,15 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
-      - name: Run automated regression suite
+      - name: Run automated repair investigation & regression suite
         id: tests
+        env:
+          REPAIR_JOB_ID: ${{ inputs.job_id }}
+          REPAIR_ISSUE_CODE: ${{ inputs.issue_code }}
+          REPAIR_FEATURE: ${{ inputs.feature }}
+          REPAIR_ISSUE_NUMBER: ${{ inputs.issue_number }}
         run: |
+          node scripts/run-repair-agent.cjs
           npm test
           node scripts/check-ios-bridge.cjs
 

@@ -7,14 +7,19 @@ const fs = require("node:fs");
 const path = require("node:path");
 const D = require("./public/diagnostics");
 
-const MAX_JOBS = 25;
+const MAX_JOBS = 40;
 const ELIGIBLE_CODES = new Set([
   "app.error", "app.rejection", "app.freeze", "native.crash", "startup.failed", "startup.crash_loop",
-  "save.failed", "save.unverified", "data.invariant", "coach.no_response", "coach.unprocessed",
-  "coach.change_failed", "coach.action_unverified", "voice.cutoff", "voice.no_transcript",
-  "wake.failed", "mic.failed", "ai.no_reply", "workout.save_failed", "timer.silent", "timer.stalled",
-  "music.interrupted", "builder.invalid", "builder.intent_violation", "builder.timeout",
-  "builder.save_failed", "nutrition.failed", "sync.failed", "health.import_failed", "recovery.failed",
+  "save.failed", "save.unverified", "data.invariant",
+  "coach.no_response", "coach.unprocessed", "coach.change_failed", "coach.action_unverified", "coach.false_refusal",
+  "voice.cutoff", "voice.playback", "voice.fallback", "voice.no_transcript", "wake.failed", "mic.failed",
+  "ai.no_reply", "ai.provider", "ai.stalled", "ai.budget_exceeded",
+  "workout.save_failed", "timer.silent", "timer.stalled", "music.interrupted",
+  "builder.invalid", "builder.intent_violation", "builder.timeout", "builder.ai_failed", "builder.save_failed",
+  "progression.failed", "exercise_art.mismatch", "nutrition.failed", "sync.failed",
+  "health.import_failed", "health.save_failed", "watch.update_failed", "notifications.schedule_failed",
+  "widget.update_failed", "subscription.verify_failed", "server.unavailable", "backup.failed",
+  "deploy.failed", "perf.slow", "security.violation", "ci.test_failed", "ui.sync_failed", "recovery.failed",
 ]);
 
 const ACTIVE_STATUSES = new Set(["assigned", "investigating", "fix-in-progress", "wont-fix"]);
@@ -23,7 +28,16 @@ const ACTIVE_STATUSES = new Set(["assigned", "investigating", "fix-in-progress",
 // - level1: bounded internal runtime recovery (safe, reversible, automatic)
 // - level2: eligible low-risk software repair assignment (issue -> PR -> CI -> low-risk deploy -> monitor)
 // - level3: consequential security, privacy, billing, destructive data, or infra changes (requires owner approval)
-const LEVEL3_FEATURES = new Set(["auth", "subscriptions", "subscription", "privacy", "security", "account_deletion", "billing", "infra"]);
+const LEVEL3_FEATURES = new Set(["auth", "subscriptions", "subscription", "privacy", "security", "account_deletion", "billing", "infra", "backup", "deploy"]);
+
+function classifyVersionStatus(builds = [], currentVersion = "") {
+  const list = Array.isArray(builds) ? builds.filter(Boolean) : [];
+  if (!list.length) return "unknown";
+  if (!currentVersion) return "current";
+  const cur = String(currentVersion).trim();
+  if (list.some(b => b === cur || b.endsWith(`+${cur}`) || b.startsWith(`${cur}+`))) return "current";
+  return "historical";
+}
 
 function authorizationLevelFor(feature, severity) {
   if (LEVEL3_FEATURES.has(feature)) return "level3_owner_approval";
@@ -31,7 +45,7 @@ function authorizationLevelFor(feature, severity) {
   return "level2_eligible";
 }
 
-function planRepairs(events, { statuses = {}, now = Date.now(), regressionRegistry = {}, dispatchConfigured = false } = {}) {
+function planRepairs(events, { statuses = {}, now = Date.now(), regressionRegistry = {}, dispatchConfigured = false, currentVersion = "" } = {}) {
   const cutoff = now - 7 * 864e5;
   const safe = [];
   const seen = new Set();
@@ -41,8 +55,23 @@ function planRepairs(events, { statuses = {}, now = Date.now(), regressionRegist
         !["confirmed", "suspected", "recovered"].includes(e.class)) continue;
     seen.add(e.id);
     const [feature, severity] = D.CODES[e.code];
-    // Ignore arbitrary stage/operation/detail from clients for repair grouping.
-    safe.push({ code: e.code, feature, severity, at: e.at, class: e.class, recovered: e.recovered === true });
+    // Preserve sanitized diagnostic metadata (no free-form user content).
+    safe.push({
+      id: e.id,
+      code: e.code,
+      feature,
+      severity,
+      at: e.at,
+      class: e.class,
+      recovered: e.recovered === true,
+      tester: e.tester || null,
+      build: e.build || null,
+      stage: e.stage || e.lastStage || null,
+      op: e.op || null,
+      outcome: e.outcome || null,
+      detail: e.detail ? D.redact(e.detail, 120) : null,
+      env: e.env,
+    });
   }
 
   const jobs = [];
@@ -54,6 +83,8 @@ function planRepairs(events, { statuses = {}, now = Date.now(), regressionRegist
     if (issue.count < 2 && (issue.severity !== "critical" || unresolved === 0)) continue;
     const authLevel = authorizationLevelFor(issue.feature, issue.severity);
     const regEntry = regressionRegistry[issue.id] || regressionRegistry[issue.code] || null;
+    const versionStatus = classifyVersionStatus(issue.builds, currentVersion);
+    const lastSample = issue.samples?.[issue.samples.length - 1] || {};
     jobs.push({
       id: issue.id,
       code: issue.code,
@@ -64,6 +95,16 @@ function planRepairs(events, { statuses = {}, now = Date.now(), regressionRegist
       occurrences: issue.count,
       unresolved,
       recovered: issue.recovered,
+      affectedUsersCount: issue.testers || 0,
+      affectedVersions: issue.builds || [],
+      versionStatus,
+      diagnosticEvidence: {
+        stage: issue.stage || lastSample.stage || null,
+        op: issue.op || lastSample.op || null,
+        outcome: lastSample.outcome || null,
+        detail: lastSample.detail || null,
+        builds: issue.builds || [],
+      },
       first: issue.first,
       last: issue.last,
       returned: !!issue.returned,
@@ -72,7 +113,7 @@ function planRepairs(events, { statuses = {}, now = Date.now(), regressionRegist
       requiresOwnerApproval: authLevel === "level3_owner_approval",
       regressionTest: regEntry ? regEntry.testFile : null,
       state: issue.returned ? "reopened" : "ready-for-triage",
-      automaticDeployment: !!(dispatchConfigured && authLevel === "level2_eligible"),
+      automaticDeployment: !!(dispatchConfigured && authLevel === "level2_eligible" && versionStatus !== "historical"),
       instruction: "Reproduce the named failure with synthetic data, implement an isolated fix, add permanent regression tests, and submit for verified integration.",
     });
   }
@@ -125,6 +166,46 @@ function createGitHubRepairAdapter({
       if (!res.ok) return res;
       return { ok: true, workflow, ref, runId: `dispatch-${Date.now()}` };
     },
+    async listOpenPullRequests() {
+      const res = await gh("GET", "/pulls?state=open&per_page=50");
+      if (!res.ok) return [];
+      return (Array.isArray(res.data) ? res.data : []).map(pr => ({
+        number: pr.number,
+        title: pr.title || "",
+        branch: pr.head?.ref || "",
+        url: pr.html_url || "",
+        author: pr.user?.login || "",
+      }));
+    },
+    async listBranches() {
+      const res = await gh("GET", "/branches?per_page=50");
+      if (!res.ok) return [];
+      return (Array.isArray(res.data) ? res.data : []).map(b => b.name).filter(Boolean);
+    },
+    async createBranch({ branch, fromRef = "main" }) {
+      const refRes = await gh("GET", `/git/ref/heads/${encodeURIComponent(fromRef)}`);
+      if (!refRes.ok || !refRes.data?.object?.sha) return { ok: false, error: refRes.error || "Base ref not found" };
+      const res = await gh("POST", "/git/refs", { ref: `refs/heads/${branch}`, sha: refRes.data.object.sha });
+      if (!res.ok) return res;
+      return { ok: true, branch, sha: refRes.data.object.sha };
+    },
+    async upsertFile({ branch, filePath, content, message }) {
+      const existing = await gh("GET", `/contents/${filePath}?ref=${encodeURIComponent(branch)}`);
+      const body = {
+        message: message || `Autonomous repair update: ${filePath}`,
+        content: Buffer.from(String(content), "utf8").toString("base64"),
+        branch,
+        ...(existing.ok && existing.data?.sha ? { sha: existing.data.sha } : {}),
+      };
+      const res = await gh("PUT", `/contents/${filePath}`, body);
+      if (!res.ok) return res;
+      return { ok: true, commitSha: res.data?.commit?.sha || null };
+    },
+    async createPullRequest({ branch, title, body, base = "main" }) {
+      const res = await gh("POST", "/pulls", { title, body, head: branch, base });
+      if (!res.ok) return res;
+      return { ok: true, prNumber: res.data.number, prUrl: res.data.html_url };
+    },
   };
 }
 
@@ -132,10 +213,13 @@ function createRepairPipeline(dir, {
   now = () => Date.now(),
   github = null,
   ownerAutomation = null,
+  currentVersion = "",
   maxConcurrentJobs = 3,
   maxDailyDispatches = 10,
   maxAttemptsPerIssue = 3,
+  perIncidentBudgetUsd = 1.5,
   dailyCostCeilingUsd = 5.0,
+  monthlyCostCeilingUsd = 25.0,
   warn = () => {},
 } = {}) {
   const file = dir && path.isAbsolute(dir) ? path.join(dir, "repair-pipeline.json") : null;
@@ -143,22 +227,31 @@ function createRepairPipeline(dir, {
   let state = null;
 
   function defaultState() {
+    const iso = new Date(now()).toISOString();
     return {
-      version: 1,
-      dayKey: new Date(now()).toISOString().slice(0, 10),
+      version: 2,
+      dayKey: iso.slice(0, 10),
+      monthKey: iso.slice(0, 7),
       dailyDispatches: 0,
       dailyCostUsd: 0,
+      monthlyCostUsd: 0,
       totalCostUsd: 0,
       jobs: {},
     };
   }
 
   function rollDayIfNeeded(s) {
-    const today = new Date(now()).toISOString().slice(0, 10);
+    const iso = new Date(now()).toISOString();
+    const today = iso.slice(0, 10);
+    const month = iso.slice(0, 7);
     if (s.dayKey !== today) {
       s.dayKey = today;
       s.dailyDispatches = 0;
       s.dailyCostUsd = 0;
+    }
+    if (s.monthKey !== month) {
+      s.monthKey = month;
+      s.monthlyCostUsd = 0;
     }
   }
 
@@ -207,7 +300,16 @@ function createRepairPipeline(dir, {
       if (!ev || !ELIGIBLE_CODES.has(ev.code) || !["testflight", "web"].includes(ev.env)) continue;
       if (ev.class === "recovered" && ev.recovered === true) continue;
       const [feature, severity] = D.CODES[ev.code] || ["app", "warn"];
-      const fp = D.fingerprint({ code: ev.code, feature, severity });
+      const fp = D.fingerprint({
+        code: ev.code,
+        feature,
+        severity,
+        stage: ev.stage || ev.lastStage || null,
+        op: ev.op || null,
+        outcome: ev.outcome || null,
+        kind: ev.kind || null,
+        detail: ev.detail ? D.redact(ev.detail, 120) : null,
+      });
       const prev = byId.get(fp) || 0;
       if (ev.at > prev) byId.set(fp, ev.at);
     }
@@ -223,6 +325,25 @@ function createRepairPipeline(dir, {
         job.reopenedAt = ts;
         job.ciStatus = "pending";
         job.deploymentStatus = "pending";
+        job.recurrenceHistory = Array.isArray(job.recurrenceHistory) ? job.recurrenceHistory : [];
+        job.recurrenceHistory.push({
+          at: ts,
+          occurredAt: latestAt,
+          previousCommit: job.commitSha || null,
+          regressionTest: job.regressionTest || null,
+          reason: `Defect recurred after resolution; existing regression protection (${job.regressionTest || "none"}) did not prevent recurrence.`,
+        });
+        if (job.recurrenceHistory.length > 20) job.recurrenceHistory = job.recurrenceHistory.slice(-20);
+        if (ownerAutomation) {
+          ownerAutomation.recordRegressionProtection({
+            id: job.id,
+            code: job.code,
+            testFile: job.regressionTest || "",
+            scenario: job.label,
+            correctedCommit: job.commitSha || "",
+            status: "reopened",
+          });
+        }
         pushHistory(job, "reopened", `Recurred at ${new Date(latestAt).toISOString()} after resolution`);
         reopened.push(job);
       }
@@ -231,16 +352,23 @@ function createRepairPipeline(dir, {
     return reopened;
   }
 
-  async function reconcileAndDispatch(events, { statuses = {}, regressionRegistry = {}, autoDispatch = true } = {}) {
+  async function reconcileAndDispatch(events, { statuses = {}, regressionRegistry = {}, autoDispatch = true, activeVersion = currentVersion } = {}) {
     const s = load();
     const ts = now();
     const reg = ownerAutomation ? ownerAutomation.getRegressionRegistry() : regressionRegistry;
     const reopened = checkRecurrence(events);
-    const planned = planRepairs(events, { statuses, now: ts, regressionRegistry: reg, dispatchConfigured: gh.configured });
+    const planned = planRepairs(events, { statuses, now: ts, regressionRegistry: reg, dispatchConfigured: gh.configured, currentVersion: activeVersion });
     const dispatched = [];
     const blocked = [];
 
-    const activeCount = Object.values(s.jobs).filter(j => ["issue_created", "repair_dispatched", "pr_opened"].includes(j.state)).length;
+    let openPrs = [];
+    let openBranches = [];
+    if (autoDispatch && gh.configured) {
+      if (typeof gh.listOpenPullRequests === "function") openPrs = await gh.listOpenPullRequests().catch(() => []);
+      if (typeof gh.listBranches === "function") openBranches = await gh.listBranches().catch(() => []);
+    }
+
+    const activeCount = Object.values(s.jobs).filter(j => ["issue_created", "repair_dispatched", "pr_opened", "investigating"].includes(j.state)).length;
     let runningCount = activeCount;
 
     for (const pj of planned.jobs) {
@@ -252,6 +380,8 @@ function createRepairPipeline(dir, {
           attempts: 0,
           reopenCount: 0,
           costUsd: 0,
+          perIncidentBudgetUsd,
+          rootCause: null,
           issueNumber: null,
           issueUrl: null,
           workflowRunId: null,
@@ -260,6 +390,7 @@ function createRepairPipeline(dir, {
           branch: null,
           ciStatus: "pending",
           deploymentStatus: "pending",
+          recurrenceHistory: [],
           createdAt: ts,
           updatedAt: ts,
           history: [],
@@ -270,12 +401,23 @@ function createRepairPipeline(dir, {
         job.occurrences = pj.occurrences;
         job.unresolved = pj.unresolved;
         job.recovered = pj.recovered;
+        job.affectedUsersCount = pj.affectedUsersCount;
+        job.affectedVersions = pj.affectedVersions;
+        job.versionStatus = pj.versionStatus;
+        job.diagnosticEvidence = pj.diagnosticEvidence;
         job.last = pj.last;
         job.updatedAt = ts;
         if (pj.regressionTest) job.regressionTest = pj.regressionTest;
       }
 
-      // Level-3 safety gate: security, privacy, billing, auth, account_deletion, infra MUST wait for explicit owner approval.
+      // Skip code-repair dispatch for purely historical build defects unless they recur on current version.
+      if (job.versionStatus === "historical" && !job.returned) {
+        job.state = "historical_only";
+        blocked.push({ id: job.id, reason: "historical_version_only", versions: job.affectedVersions });
+        continue;
+      }
+
+      // Level-3 safety gate: security, privacy, billing, auth, account_deletion, infra, backup, deploy MUST wait for explicit owner approval.
       if (job.requiresOwnerApproval) {
         const aprId = `apr_repair_${job.id.replace(/[^a-zA-Z0-9_-]/g, "_")}`;
         let approved = false;
@@ -291,7 +433,7 @@ function createRepairPipeline(dir, {
               proposedCorrection: job.instruction,
               affected: job.feature,
               estimatedCostUsd: 0.25,
-              boundRef: { commit: String(job.last || ""), artifact: job.feature, scope: job.authorizationLevel, costCeilingUsd: 1.0 },
+              boundRef: { commit: String(job.last || ""), artifact: job.feature, scope: job.authorizationLevel, costCeilingUsd: perIncidentBudgetUsd },
             });
             existing = cr.approval;
           }
@@ -307,13 +449,48 @@ function createRepairPipeline(dir, {
       }
 
       if (!autoDispatch) continue;
-      if (["repair_dispatched", "pr_opened", "monitoring", "resolved", "deployed"].includes(job.state)) continue;
-      if (job.attempts >= maxAttemptsPerIssue) {
-        job.state = "escalation_required";
-        blocked.push({ id: job.id, reason: "max_attempts_reached" });
+      if (["repair_dispatched", "pr_opened", "monitoring", "resolved", "deployed", "investigating", "escalation_required"].includes(job.state)) continue;
+
+      // Active developer / PR / branch conflict prevention
+      const safeSlug = String(job.id || "").replace(/[^a-zA-Z0-9_-]/g, "-").toLowerCase();
+      const matchingPr = openPrs.find(pr =>
+        pr.branch.toLowerCase().includes(safeSlug) ||
+        pr.title.toLowerCase().includes(job.code.toLowerCase()) ||
+        (job.issueNumber && pr.title.includes(`#${job.issueNumber}`))
+      );
+      const matchingBranch = openBranches.find(b => b.toLowerCase().includes(safeSlug));
+      if (matchingPr || matchingBranch) {
+        job.state = "skipped_active_dev";
+        if (matchingPr) {
+          job.prNumber = matchingPr.number;
+          job.prUrl = matchingPr.url;
+          job.branch = matchingPr.branch;
+        } else {
+          job.branch = matchingBranch;
+        }
+        pushHistory(job, "skipped_active_dev", matchingPr ? `Active PR #${matchingPr.number}` : `Active branch ${matchingBranch}`);
+        blocked.push({ id: job.id, reason: "active_developer_conflict", prNumber: matchingPr?.number || null, branch: job.branch });
         continue;
       }
-      if (runningCount >= maxConcurrentJobs || s.dailyDispatches >= maxDailyDispatches || s.dailyCostUsd >= dailyCostCeilingUsd) {
+
+      if (job.attempts >= maxAttemptsPerIssue || (job.costUsd || 0) >= (job.perIncidentBudgetUsd || perIncidentBudgetUsd)) {
+        job.state = "escalation_required";
+        pushHistory(job, "escalation_required", `Attempts ${job.attempts}/${maxAttemptsPerIssue}, Cost $${Number(job.costUsd || 0).toFixed(2)}`);
+        if (ownerAutomation) {
+          ownerAutomation.createApproval({
+            id: `apr_escalate_${job.id.replace(/[^a-zA-Z0-9_-]/g, "_")}`,
+            title: `Escalated Repair: ${job.label}`,
+            severity: "critical",
+            whatHappened: `Automated repair exhausted ${job.attempts} attempts or $${Number(job.costUsd || 0).toFixed(2)} budget without verified resolution.`,
+            proposedCorrection: "Owner review required before further automated spend.",
+            affected: job.feature,
+            estimatedCostUsd: 0.5,
+          });
+        }
+        blocked.push({ id: job.id, reason: job.attempts >= maxAttemptsPerIssue ? "max_attempts_reached" : "per_incident_budget_reached" });
+        continue;
+      }
+      if (runningCount >= maxConcurrentJobs || s.dailyDispatches >= maxDailyDispatches || s.dailyCostUsd >= dailyCostCeilingUsd || (s.monthlyCostUsd || 0) >= monthlyCostCeilingUsd) {
         blocked.push({ id: job.id, reason: "budget_or_concurrency_limit" });
         continue;
       }
@@ -398,16 +575,31 @@ function createRepairPipeline(dir, {
     costUsd = 0,
     commitSha = null,
     rollbackReason = null,
+    rootCause = null,
+    verificationResults = null,
   } = {}) {
     const s = load();
     const job = s.jobs[jobId];
     if (!job) return { ok: false, status: 404, error: "Repair job not found." };
     const ts = now();
 
+    if (rootCause != null) {
+      job.rootCause = D.redact(String(rootCause), 240);
+    }
+    if (verificationResults != null && typeof verificationResults === "object") {
+      job.verificationResults = {
+        passed: Boolean(verificationResults.passed),
+        summary: D.redact(String(verificationResults.summary || ""), 200),
+        verifiedAt: ts,
+      };
+    }
+
     if (prNumber != null) {
       const n = Number(prNumber);
       if (!Number.isSafeInteger(n) || n <= 0) return { ok: false, status: 400, error: "Invalid PR number." };
       job.prNumber = n;
+      job.relatedPrs = Array.isArray(job.relatedPrs) ? job.relatedPrs : [];
+      if (!job.relatedPrs.includes(n)) job.relatedPrs.push(n);
       if (prUrl != null) {
         if (typeof prUrl !== "string" || !/^https:\/\/github\.com\/[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+\/pull\/\d+$/.test(prUrl)) {
           return { ok: false, status: 400, error: "Invalid GitHub PR URL." };
@@ -439,6 +631,7 @@ function createRepairPipeline(dir, {
       const c = Number(costUsd);
       job.costUsd = Math.round(((job.costUsd || 0) + c) * 10000) / 10000;
       s.dailyCostUsd = Math.round((s.dailyCostUsd + c) * 10000) / 10000;
+      s.monthlyCostUsd = Math.round(((s.monthlyCostUsd || 0) + c) * 10000) / 10000;
       s.totalCostUsd = Math.round((s.totalCostUsd + c) * 10000) / 10000;
     }
     if (ciStatus != null) {
@@ -478,36 +671,130 @@ function createRepairPipeline(dir, {
     return { ok: true, job };
   }
 
+  function importAuditFindings(findings = []) {
+    const s = load();
+    const ts = now();
+    let imported = 0;
+    for (const f of findings || []) {
+      if (!f || !f.id) continue;
+      const id = String(f.id);
+      const existing = s.jobs[id];
+      const verified = Boolean(f.verified);
+      // Do not mark an incident resolved solely from a report without verification evidence.
+      const nextState = verified ? "monitoring" : (f.requiresOwnerApproval ? "awaiting_owner_approval" : (f.state || "detected"));
+      if (!existing) {
+        s.jobs[id] = {
+          id,
+          code: f.code || "app.error",
+          feature: f.feature || "app",
+          label: D.redact(f.title || id, 120),
+          priority: f.severity === "critical" ? "critical" : "normal",
+          owner: f.owner || D.OWNERS[f.feature] || "Antigravity",
+          occurrences: Number(f.occurrences) || 1,
+          unresolved: verified ? 0 : 1,
+          recovered: 0,
+          affectedUsersCount: Number(f.affectedUsersCount) || 0,
+          affectedVersions: Array.isArray(f.affectedVersions) ? f.affectedVersions : [],
+          versionStatus: f.versionStatus || "current",
+          diagnosticEvidence: { stage: null, op: "audit", outcome: f.evidence || "", detail: D.redact(f.impact || "", 120), builds: f.affectedVersions || [] },
+          rootCause: D.redact(f.rootCause || "", 240) || null,
+          source: "independent_audit",
+          authorizationLevel: authorizationLevelFor(f.feature || "app", f.severity || "normal"),
+          requiresOwnerApproval: Boolean(f.requiresOwnerApproval),
+          regressionTest: f.regressionTest || null,
+          verificationResults: verified ? { passed: true, summary: D.redact(f.verificationSummary || "Verified by automated suite", 200), verifiedAt: ts } : null,
+          state: nextState,
+          attempts: 0,
+          reopenCount: 0,
+          costUsd: 0,
+          perIncidentBudgetUsd,
+          ciStatus: verified ? "passed" : "pending",
+          deploymentStatus: verified && f.deployed ? "verified" : "pending",
+          commitSha: f.commitSha || null,
+          recurrenceHistory: [],
+          createdAt: ts,
+          updatedAt: ts,
+          history: [{ at: ts, step: "audit_imported", detail: D.redact(f.verificationSummary || nextState, 120) }],
+        };
+        imported++;
+      } else if (verified && existing.state !== "monitoring" && f.verificationSummary) {
+        existing.state = "monitoring";
+        existing.unresolved = 0;
+        existing.ciStatus = "passed";
+        existing.commitSha = f.commitSha || existing.commitSha;
+        existing.regressionTest = f.regressionTest || existing.regressionTest;
+        existing.verificationResults = { passed: true, summary: D.redact(f.verificationSummary, 200), verifiedAt: ts };
+        existing.updatedAt = ts;
+        pushHistory(existing, "audit_verified", D.redact(f.verificationSummary, 120));
+      }
+      if (ownerAutomation && verified && f.regressionTest) {
+        ownerAutomation.recordRegressionProtection({
+          id,
+          code: f.code || null,
+          testFile: f.regressionTest,
+          scenario: f.title || id,
+          correctedCommit: f.commitSha || "",
+        });
+      }
+    }
+    save();
+    return { ok: true, imported, total: Object.keys(s.jobs).length };
+  }
+
   function summary() {
     const s = load();
     const list = Object.values(s.jobs).sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0));
-    const counts = { total: list.length, active: 0, awaitingApproval: 0, monitoring: 0, reopened: 0, rolledBack: 0 };
+    const counts = {
+      total: list.length,
+      active: 0,
+      investigating: 0,
+      awaitingApproval: 0,
+      monitoring: 0,
+      completed: 0,
+      failed: 0,
+      reopened: 0,
+      rolledBack: 0,
+      criticalActive: 0,
+    };
     for (const j of list) {
+      if (j.state === "investigating" || j.state === "detected") counts.investigating++;
       if (["issue_created", "repair_dispatched", "pr_opened"].includes(j.state)) counts.active++;
       else if (j.state === "awaiting_owner_approval") counts.awaitingApproval++;
-      else if (["monitoring", "resolved", "deployed"].includes(j.state)) counts.monitoring++;
+      else if (["monitoring", "resolved", "deployed"].includes(j.state)) { counts.monitoring++; counts.completed++; }
       else if (j.state === "reopened") counts.reopened++;
-      else if (j.state === "rolled_back") counts.rolledBack++;
+      else if (j.state === "rolled_back") { counts.rolledBack++; counts.failed++; }
+      else if (["ci_failed", "escalation_required"].includes(j.state)) counts.failed++;
+      if (j.priority === "critical" && !["monitoring", "resolved", "deployed", "historical_only"].includes(j.state)) {
+        counts.criticalActive++;
+      }
     }
     return {
       mode: gh.configured ? "active" : "triage-only",
       dispatchConfigured: gh.configured,
-      limits: { maxConcurrentJobs, maxDailyDispatches, maxAttemptsPerIssue, dailyCostCeilingUsd },
+      capabilities: {
+        workflowPermissions: ["contents:read", "issues:write"],
+        workflowRole: "verify_and_comment_only",
+        adapterPrCreation: gh.configured,
+      },
+      limits: { maxConcurrentJobs, maxDailyDispatches, maxAttemptsPerIssue, perIncidentBudgetUsd, dailyCostCeilingUsd, monthlyCostCeilingUsd },
       dayKey: s.dayKey,
+      monthKey: s.monthKey,
       dailyDispatches: s.dailyDispatches,
       dailyCostUsd: s.dailyCostUsd,
+      monthlyCostUsd: s.monthlyCostUsd || 0,
       totalCostUsd: s.totalCostUsd,
       counts,
       jobs: list.slice(0, MAX_JOBS),
     };
   }
 
-  return { reconcileAndDispatch, checkRecurrence, recordVerification, summary };
+  return { reconcileAndDispatch, checkRecurrence, recordVerification, importAuditFindings, summary };
 }
 
 module.exports = {
   planRepairs,
   authorizationLevelFor,
+  classifyVersionStatus,
   createGitHubRepairAdapter,
   createRepairPipeline,
   MAX_JOBS,

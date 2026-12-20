@@ -13,10 +13,11 @@ const { createGenericSpeechCache } = require("./generic-speech-cache");
 const { createUsageLedger } = require("./ai-usage");
 const { createRequestGate, createRouteWindow } = require("./ai-request-limits");
 const { createLiveBudgetGuard } = require("./ai-budget-store");
-const { buildBusinessSummary } = require("./owner-business-advisor");
+const { buildBusinessSummary, buildCommandCenterData, answerOwnerAdvisorQuestion } = require("./owner-business-advisor");
 const { evaluateOperations } = require("./owner-ops-monitor");
 const { createOwnerAutomationStore } = require("./owner-automation-store");
 const { createRepairPipeline } = require("./repair-manager");
+const { CODEX_AUDIT_FINDINGS } = require("./repair-agent");
 const requestGate = createRequestGate(process.env);
 if (requestGate.invalid.length) console.warn("AI paused: invalid limit settings:", requestGate.invalid.join(", "));
 
@@ -110,8 +111,22 @@ const { createAccountPurgeService } = require("./account-purge");
 const DIAG_DIR = process.env.RW_DIAGNOSTICS_DIR?.trim() || (process.env.RW_FEEDBACK_FILE ? path.dirname(process.env.RW_FEEDBACK_FILE) : "");
 const budgetGuard = createLiveBudgetGuard(process.env, { filePath: DIAG_DIR && path.isAbsolute(DIAG_DIR) ? path.join(DIAG_DIR, "ai-budget-ledger.json") : "" });
 const DIAG = createDiagnosticsStore(DIAG_DIR, {publicDir:PUB, ownerKey:process.env.RW_OWNER_KEY || "", warn:console.warn});
+const CURRENT_REVISION = /^[0-9a-f]{7,40}$/i.test(process.env.RAILWAY_GIT_COMMIT_SHA || "") ? process.env.RAILWAY_GIT_COMMIT_SHA.slice(0, 8) : "";
 const OWNER_AUTOMATION = createOwnerAutomationStore(DIAG_DIR, {warn:console.warn});
-const REPAIR_PIPELINE = createRepairPipeline(DIAG_DIR, { ownerAutomation: OWNER_AUTOMATION, warn: console.warn });
+const REPAIR_PIPELINE = createRepairPipeline(DIAG_DIR, { ownerAutomation: OWNER_AUTOMATION, currentVersion: CURRENT_REVISION, warn: console.warn });
+if (DIAG_DIR) { try { REPAIR_PIPELINE.importAuditFindings(CODEX_AUDIT_FINDINGS); } catch {} }
+let autoRepairTimer = null;
+function scheduleAutoRepairReconcile() {
+  if (!DIAG.enabled || autoRepairTimer) return;
+  autoRepairTimer = setTimeout(() => {
+    autoRepairTimer = null;
+    REPAIR_PIPELINE.reconcileAndDispatch(DIAG.rawEvents ? DIAG.rawEvents() : [], {
+      statuses: DIAG.rawStatuses ? DIAG.rawStatuses() : {},
+      autoDispatch: true,
+    }).catch(() => {});
+  }, 1500);
+  if (typeof autoRepairTimer.unref === "function") autoRepairTimer.unref();
+}
 const { createCoachMemoryStore } = require("./coach-memory-store");
 const { createCoachMemoryRoutes } = require("./coach-memory-routes");
 // Account data must never fall back to the app image or a diagnostics location.
@@ -362,6 +377,8 @@ const server = http.createServer(async (req, res) => {
         limits:{perMinute:PER_MINUTE, daily:requestGate.dailyLimit > 0 ? requestGate.dailyLimit : null},
         disabled:SWITCHES.disabled,
         bundleId:process.env.RW_APPLE_BUNDLE_ID || "com.robert.repwright",
+        serverVersion:require("./package.json").version,
+        appVersion:(() => { try { return require("./mobile/app.json").expo.version; } catch { return null; } })(),
         // BR3-20: which deployed commit is answering, so incidents name the exact build. Public anyway (open repository).
         commit:/^[0-9a-f]{7,40}$/i.test(process.env.RAILWAY_GIT_COMMIT_SHA || "") ? process.env.RAILWAY_GIT_COMMIT_SHA.slice(0, 7) : null,
         // Automatic updates: the deployed web app's content fingerprint, and the oldest compatible iPhone app version.
@@ -412,6 +429,7 @@ const server = http.createServer(async (req, res) => {
       let body;
       try { body = await readBody(req, 64000); } catch { return send(res, 400, {error:"Invalid batch."}); }
       const result = await DIAG.submit(body);
+      if (result.ok) scheduleAutoRepairReconcile();
       return result.ok ? send(res, 200, {ok:true, acked:result.acked}, undefined, {"Cache-Control":"no-store"}) : send(res, result.status, {error:"The batch couldn't be stored."});
     }
     if (p.startsWith("/api/owner/")) {
@@ -492,6 +510,10 @@ const server = http.createServer(async (req, res) => {
         const r = REPAIR_PIPELINE.recordVerification(body?.jobId, body || {});
         return r.ok ? send(res, 200, r, undefined, noStore) : send(res, r.status || 400, r, undefined, noStore);
       }
+      if (p === "/api/owner/repairs/import-audit" && req.method === "POST") {
+        const r = REPAIR_PIPELINE.importAuditFindings(CODEX_AUDIT_FINDINGS);
+        return send(res, 200, r, undefined, noStore);
+      }
       if (p === "/api/owner/automation" && req.method === "GET") {
         const requests = requestGate.status();
         const openSupportTickets = FEEDBACK.enabled ? FEEDBACK.list({ status: "open", limit: 500 }).length : 0;
@@ -506,7 +528,30 @@ const server = http.createServer(async (req, res) => {
         const pipe = REPAIR_PIPELINE.summary();
         const repairQueue = DIAG.repairQueue({ regressionRegistry: OWNER_AUTOMATION.getRegressionRegistry(), dispatchConfigured: pipe.dispatchConfigured });
         const summary = OWNER_AUTOMATION.buildPrioritySummary({ opsStatus, repairQueue, openSupportTickets });
-        return send(res, 200, { ...summary, repairQueue, repairPipeline: pipe, opsStatus }, undefined, noStore);
+        const budget = budgetGuard.status();
+        const c = pipe.counts || {};
+        const executiveHealth = {
+          overallHealth: (summary.launchStatus === "action_required" || (c.criticalActive || 0) > 0 || (c.reopened || 0) > 0 || (c.failed || 0) > 0)
+            ? "critical"
+            : (opsStatus.status === "attention" || (c.awaitingApproval || 0) > 0 || (c.active || 0) > 0)
+              ? "attention"
+              : "healthy",
+          activeCriticalIncidents: c.criticalActive || 0,
+          investigatingCount: c.investigating || 0,
+          repairsInProgressCount: c.active || 0,
+          repairsAwaitingApprovalCount: Math.max(c.awaitingApproval || 0, summary.pendingApprovalsCount || 0),
+          completedRepairsCount: c.completed || 0,
+          failedRepairsCount: c.failed || 0,
+          recurringDefectsCount: c.reopened || 0,
+          currentProductionVersion: CURRENT_REVISION ? `main+${CURRENT_REVISION}` : "local-dev",
+          latestTestFlightBuild: process.env.RW_LATEST_TESTFLIGHT_BUILD || "1.5.1 (1001.24.1) — ASC",
+          deploymentStatus: process.env.RAILWAY_ENVIRONMENT_NAME ? `railway:${process.env.RAILWAY_ENVIRONMENT_NAME}` : "local",
+          aiSpend: { monthlyUsd: budget.totalUsd || 0, globalCapUsd: budget.globalCapUsd || 0, paused: !!budget.paused },
+          repairSpend: { dailyUsd: pipe.dailyCostUsd || 0, monthlyUsd: pipe.monthlyCostUsd || 0, dailyCapUsd: pipe.limits?.dailyCostCeilingUsd || 5 },
+          backupStatus: { exportEndpointReady: true, scheduledRailwayBackup: Boolean(process.env.RW_BACKUP_SCHEDULED === "1") },
+          monitoringStatus: { blackBoxActive: true, diagnosticsActive: !!DIAG.enabled, autoTriageActive: !!DIAG.enabled },
+        };
+        return send(res, 200, { ...summary, repairQueue, repairPipeline: pipe, opsStatus, executiveHealth }, undefined, noStore);
       }
       if (p === "/api/owner/approvals/create" && req.method === "POST") {
         let body; try { body = await readBody(req, 16000); } catch { return send(res, 400, {error:"Invalid request."}); }
@@ -532,6 +577,79 @@ const server = http.createServer(async (req, res) => {
         let body; try { body = await readBody(req, 8000); } catch { return send(res, 400, {error:"Invalid request."}); }
         const r = OWNER_AUTOMATION.recordRegressionProtection(body);
         return r.ok ? send(res, 200, r, undefined, noStore) : send(res, r.status || 400, r, undefined, noStore);
+      }
+      if (p === "/api/owner/command-center" && req.method === "GET") {
+        const requests = requestGate.status();
+        const feedbackItems = FEEDBACK.enabled ? FEEDBACK.list({ limit: 200 }) : [];
+        const openSupportTickets = feedbackItems.filter(f => f.status !== "resolved").length;
+        const opsStatus = evaluateOperations({
+          dailyRequests: requests.dailyRequests,
+          dailyLimit: requests.dailyLimit,
+          providerConfigured: !!PROVIDER,
+          aiPaused: requests.paused,
+          openSupportTickets,
+          coverageLimited: true,
+        });
+        const pipe = REPAIR_PIPELINE.summary();
+        const repairQueue = DIAG.repairQueue({ regressionRegistry: OWNER_AUTOMATION.getRegressionRegistry(), dispatchConfigured: pipe.dispatchConfigured });
+        const automationSummary = OWNER_AUTOMATION.buildPrioritySummary({ opsStatus, repairQueue, openSupportTickets });
+        const diagnosticsReport = DIAG.report({});
+        const entitlementsSummary = ENTITLEMENTS.listSummary();
+        const cc = buildCommandCenterData({
+          period: q.period || OWNER_AUTOMATION.getDashboardPrefs().period || "30d",
+          customStart: q.start || null,
+          customEnd: q.end || null,
+          entitlementsSummary,
+          budgetStatus: budgetGuard.status(),
+          requestStatus: requests,
+          opsStatus,
+          repairPipeline: pipe,
+          automationSummary,
+          diagnosticsReport,
+          feedbackItems,
+          currentRevision: CURRENT_REVISION,
+          latestTestFlightBuild: process.env.RW_LATEST_TESTFLIGHT_BUILD || "1.5.1 (1001.24.1) — ASC",
+          deploymentEnv: process.env.RAILWAY_ENVIRONMENT_NAME || "local",
+          providerConfigured: !!PROVIDER,
+          hostingMonthlyUsd: Number(process.env.RW_HOSTING_MONTHLY_USD || 20),
+        });
+        return send(res, 200, { ...cc, dashboardPrefs: OWNER_AUTOMATION.getDashboardPrefs(), automation: automationSummary, opsStatus }, undefined, noStore);
+      }
+      if (p === "/api/owner/advisor" && req.method === "POST") {
+        let body; try { body = await readBody(req, 8000); } catch { return send(res, 400, {error:"Invalid request."}); }
+        const requests = requestGate.status();
+        const feedbackItems = FEEDBACK.enabled ? FEEDBACK.list({ limit: 200 }) : [];
+        const openSupportTickets = feedbackItems.filter(f => f.status !== "resolved").length;
+        const opsStatus = evaluateOperations({ dailyRequests: requests.dailyRequests, dailyLimit: requests.dailyLimit, providerConfigured: !!PROVIDER, aiPaused: requests.paused, openSupportTickets, coverageLimited: true });
+        const pipe = REPAIR_PIPELINE.summary();
+        const repairQueue = DIAG.repairQueue({ regressionRegistry: OWNER_AUTOMATION.getRegressionRegistry(), dispatchConfigured: pipe.dispatchConfigured });
+        const automationSummary = OWNER_AUTOMATION.buildPrioritySummary({ opsStatus, repairQueue, openSupportTickets });
+        const cc = buildCommandCenterData({
+          period: body?.period || "30d",
+          entitlementsSummary: ENTITLEMENTS.listSummary(),
+          budgetStatus: budgetGuard.status(),
+          requestStatus: requests,
+          opsStatus,
+          repairPipeline: pipe,
+          automationSummary,
+          diagnosticsReport: DIAG.report({}),
+          feedbackItems,
+          currentRevision: CURRENT_REVISION,
+          latestTestFlightBuild: process.env.RW_LATEST_TESTFLIGHT_BUILD || "1.5.1 (1001.24.1) — ASC",
+          deploymentEnv: process.env.RAILWAY_ENVIRONMENT_NAME || "local",
+          providerConfigured: !!PROVIDER,
+        });
+        const ans = await answerOwnerAdvisorQuestion({
+          question: body?.question || "",
+          commandCenterData: cc,
+          apiKey: process.env.OPENAI_API_KEY || "",
+        });
+        return ans.ok ? send(res, 200, ans, undefined, noStore) : send(res, 400, ans, undefined, noStore);
+      }
+      if (p === "/api/owner/preferences" && req.method === "POST") {
+        let body; try { body = await readBody(req, 8000); } catch { return send(res, 400, {error:"Invalid request."}); }
+        const r = OWNER_AUTOMATION.saveDashboardPrefs(body || {});
+        return r.ok ? send(res, 200, r, undefined, noStore) : send(res, 500, r, undefined, noStore);
       }
       if (p === "/api/owner/backup/export" && req.method === "GET") {
         const snap = {

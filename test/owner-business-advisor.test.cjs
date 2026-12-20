@@ -2,7 +2,7 @@ const test = require("node:test");
 const assert = require("node:assert");
 const fs = require("node:fs");
 const path = require("node:path");
-const { buildBusinessSummary } = require("../owner-business-advisor");
+const { buildBusinessSummary, buildCommandCenterData, answerOwnerAdvisorQuestion } = require("../owner-business-advisor");
 
 test("buildBusinessSummary separates actuals from estimates and flags AI margin/support exceptions", () => {
   const healthy = buildBusinessSummary({ activeSubscribers: 100, lifetimeGrants: 5, aiSpendUsd: 50, openTickets: 1 });
@@ -37,4 +37,43 @@ test("StoreKit purchase/restore bridge and Owner businessSummary are wired end-t
   assert.match(app, /data-storekit-buy="com\.beyondrep\.pro\.monthly"/);
   assert.match(app, /id="storekitRestoreBtn"/);
   assert.match(srv, /buildBusinessSummary\(/);
+});
+
+test("buildCommandCenterData, answerOwnerAdvisorQuestion, and RWOwnerCommandCenter render all 10 domains", async () => {
+  const cc = buildCommandCenterData({
+    period: "30d",
+    entitlementsSummary: {
+      subscriptions: [
+        { subject: "u1", tier: "pro", status: "active", productId: "com.beyondrep.pro.monthly" },
+        { subject: "u2", tier: "elite", status: "active", productId: "com.beyondrep.elite.monthly", familyShared: true },
+      ],
+      grants: [{ id: "g1", subject: "f1", tier: "elite", kind: "lifetime", status: "active", reason: "Founding tester" }],
+    },
+    budgetStatus: { totalUsd: 12.5, globalCapUsd: 100, paused: false },
+    repairPipeline: { counts: { active: 1, completed: 2, criticalActive: 0, reopened: 0, awaitingApproval: 1 }, dailyCostUsd: 0.4, monthlyCostUsd: 1.2, limits: { dailyCostCeilingUsd: 5 }, jobs: [] },
+    automationSummary: { launchStatus: "clear", pendingApprovalsCount: 1, approvals: [], regressionRegistry: [] },
+  });
+
+  assert.strictEqual(cc.executive.activeSubscribers, 2);
+  assert.strictEqual(cc.executive.proSubscribers, 1);
+  assert.strictEqual(cc.executive.eliteSubscribers, 1);
+  assert.strictEqual(cc.executive.lifetimeEliteAccounts, 1);
+  assert.strictEqual(cc.financials.estimates.mrrUsd, 29.98);
+  assert.strictEqual(cc.subscribers.family, 1);
+
+  const ans = await answerOwnerAdvisorQuestion({ question: "How is my business doing today?", commandCenterData: cc });
+  assert.strictEqual(ans.ok, true);
+  assert.match(ans.answer, /29\.98/);
+
+  // Load client RWOwnerCommandCenter and render every tab
+  const mod = require("../public/owner-command-center.js");
+  assert.strictEqual(mod.SECTIONS.length, 10);
+  for (const sec of mod.SECTIONS) {
+    const html = mod.render({
+      ownerData: { overview: { coachSuccess: 96, aiResponseMs: 1100, aiResponseP95Ms: 2200, testers: 4, activeTesters: 2 } },
+      ownerOpsExtra: { commandCenter: cc, automation: cc.automation },
+      state: { tab: sec.id, period: "30d", advisorMessages: [{ role: "user", text: "Status?" }, { role: "assistant", text: "Healthy" }] },
+    });
+    assert.match(html, /id="ownerCommandCenter"/);
+  }
 });
