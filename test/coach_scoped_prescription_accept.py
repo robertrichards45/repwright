@@ -619,6 +619,17 @@ async def main():
         await expect(r).to_contain_text("Undone.")
         await restored(); check(True, "undo restored the squat rest again")
 
+        # "Replace all my barbell lifts with dumbbells" swaps every barbell lift through one review with undo
+        card = await say("replace all my barbell lifts with dumbbells")
+        await expect(card).to_contain_text("Swap barbell lifts for dumbbell versions")
+        check(await page.evaluate(BLOCKS) == original, "the equipment swap review saves nothing")
+        await card.locator('[data-act="coachChangeConfirm"]').click()
+        await expect(answers.last).to_contain_text("Saved Swap barbell lifts")
+        check(not await page.evaluate(ITEMS, "barbell-bench-press"), "no barbell bench press is left in the plan")
+        r = await say("undo that")
+        await expect(r).to_contain_text("Undone.")
+        await restored(); check(True, "undo restored the barbell lifts")
+
         r = await say("Increase bench by 5 kg")
         await expect(r).to_contain_text("Your weights are in lb")
         r = await say("go 5 lb heavier on lateral raises")
