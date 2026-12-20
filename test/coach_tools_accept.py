@@ -97,6 +97,11 @@ async def main():
                                           {"tool":"nutrition_target","protein":180}]))
         assert "Log this snack" in r and (await state())["rest"] == 90, r
         assert calls[-1]["tier"] == "strong", "several instructions at once go to the stronger model"
+        n0 = len(calls)
+        r = await say("okay, thanks")
+        assert "Nothing changed" in r and len(calls) == n0
+        assert "Coffee with milk" not in await meals() and (await state())["rest"] == 90
+        assert await page.locator("[data-act=coachChangeConfirm]").count() == 1
         r = await say("yes")
         assert "Coffee with milk" in await meals() and "Change Default rest to 120 s?" in r, r
         r = await say("yes")

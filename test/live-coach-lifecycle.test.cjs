@@ -352,3 +352,19 @@ test("the model cannot approve a review from the same spoken turn that proposed 
   utterance("fresh-answer");tool("beyondrep_confirm","c",{heard:"yes"});await new Promise(setImmediate);
   assert.deepEqual(commands,[["change my plan",false],["yes",true]]);
 });
+
+test("barge-in resumes only the next reply and restores ducked music while the athlete speaks",async()=>{
+  const h=harness();await h.start();
+  const channel=h.peers[0].channel,audio=h.nodes.get("#liveCoachAudio");
+  channel.readyState="open";audio.srcObject={};
+  let pauses=0,plays=0;audio.pause=()=>pauses++;audio.play=async()=>{plays++;};
+  const emit=(type,fields)=>channel.onmessage({data:JSON.stringify({type,...fields})});
+  emit("output_audio_buffer.started",{response_id:"old"});
+  emit("input_audio_buffer.speech_started",{item_id:"new"});
+  assert.equal(pauses,1);assert.ok(channel.sent.some(m=>m.type==="response.cancel"));
+  emit("input_audio_buffer.speech_stopped",{item_id:"new"});
+  emit("output_audio_buffer.started",{response_id:"old"});
+  assert.equal(plays,0);
+  emit("output_audio_buffer.started",{response_id:"new-reply"});
+  assert.equal(plays,1);
+});
