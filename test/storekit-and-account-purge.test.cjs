@@ -96,7 +96,9 @@ test("subscription verification, Apple webhook, and permanent account deletion t
     assert.strictEqual(afterDel.status, 410);
     await afterDel.arrayBuffer();
   } finally {
+    const exited = new Promise(r => child.once("exit", r));
     child.kill();
-    fs.rmSync(tmpDir, { recursive: true, force: true });
+    await exited;
+    try { fs.rmSync(tmpDir, { recursive: true, force: true }); } catch {}
   }
 });

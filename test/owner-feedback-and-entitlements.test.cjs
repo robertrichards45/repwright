@@ -114,7 +114,9 @@ test("Owner feedback triage and Lifetime Elite grant/revoke lifecycle", async ()
     assert.ok(sumBody.audit.some(a => a.action === "grant_lifetime_elite"));
     assert.ok(sumBody.audit.some(a => a.action === "revoke_grant"));
   } finally {
+    const exited = new Promise(r => child.once("exit", r));
     child.kill();
-    fs.rmSync(tmpDir, { recursive: true, force: true });
+    await exited;
+    try { fs.rmSync(tmpDir, { recursive: true, force: true }); } catch {}
   }
 });
