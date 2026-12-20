@@ -2096,7 +2096,9 @@
         item.exId = to.id; item.ex = to.n;
         if (fromCardio === toCardio) item.load = "";
         item.note = toCardio
-          ? `Replaced ${from.n}: use a comfortable effort for ${conversion.minutes} minutes.`
+          ? fromCardio
+            ? `Replaced ${from.n}: keep the planned duration and use a comfortable effort on the new equipment.`
+            : `Replaced ${from.n}: use a comfortable effort for ${conversion.minutes} minutes.`
           : `Replaced ${from.n}: find a starting weight that leaves 2–3 reps in reserve.`;
         if (rows.length < 6) rows.push({label:`${day.name} · week${block.weeks.length > 1 ? "s" : ""} ${block.weeks[0]}${block.weeks.length > 1 ? "–" + block.weeks.at(-1) : ""}`,
           before, after:`${to.n} ${item.sets}×${item.reps} · start by feel`});
