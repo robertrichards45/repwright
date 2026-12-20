@@ -2298,6 +2298,7 @@ async def main():
                               {"op":"delete_everything"}, {"op":"prescribe", "exercise":"Bench press", "load":"9000 lb"}]}) + "\n```")
         n = len(ai)
         r = await say("I want to start training for strength instead of size")
+        print("  debug invalid cloud proposal:", r)
         check(len(ai) == n + 1 and "beyondrep-change" in ai[-1]["body"]["system"], "goal change goes to the cloud with the proposal protocol")
         check("```" not in r and "shift toward strength" in r.lower() and "unknown change" in r and "not realistic" in r, "20 invalid operations rejected and listed; valid ones shown")
         await tap("coachChangeConfirm")

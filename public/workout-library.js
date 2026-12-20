@@ -206,21 +206,153 @@
     return CATALOG.find(p => p.id === id) || null;
   }
 
-  function filterCatalog({ q = "", category = "all", goal = "all", level = "all", days = "all", maxMin = "all", equipment = "all" } = {}) {
+  function filterCatalog({ q = "", category = "all", goal = "all", level = "all", days = "all", maxMin = "all", maxWeeks = "all", split = "all", equipment = "all", equipmentCodes = null, respectRestrictions = false, limits = [] } = {}) {
     const query = String(q || "").trim().toLowerCase();
+    const limitSet = Array.isArray(limits) ? new Set(limits.map(x => String(x).toLowerCase())) : new Set();
     return CATALOG.filter(p => {
       if (category !== "all" && p.category !== category) return false;
       if (goal !== "all" && p.goal !== goal) return false;
       if (level !== "all" && p.level !== level) return false;
       if (days !== "all" && String(p.daysPerWeek) !== String(days)) return false;
       if (maxMin !== "all" && p.estMinutes > Number(maxMin)) return false;
+      if (maxWeeks !== "all" && p.weeksTotal > Number(maxWeeks)) return false;
+      if (split !== "all" && p.split !== split) return false;
       if (equipment !== "all" && !p.equipment.includes(equipment)) return false;
+      if (Array.isArray(equipmentCodes) && equipmentCodes.length && !p.equipment.every(eq => eq === "bw" || equipmentCodes.includes(eq))) return false;
+      if (respectRestrictions && limitSet.size) {
+        const hay = `${p.name} ${p.desc} ${p.split}`.toLowerCase();
+        if (limitSet.has("knee") && /\bsquat|lunge|run|treadmill|sprint\b/.test(hay) && p.category !== "recovery") return false;
+        if (limitSet.has("back") && /\bdeadlift|heavy|powerlifting\b/.test(hay) && p.category !== "recovery") return false;
+        if (limitSet.has("shoulder") && /\boverhead|press\b/.test(hay) && p.category !== "recovery") return false;
+      }
       if (query) {
         const hay = `${p.name} ${p.desc} ${p.category} ${p.goal} ${p.split} ${p.level}`.toLowerCase();
         if (!hay.includes(query)) return false;
       }
       return true;
     });
+  }
+
+  const WORKOUT_CATEGORIES = Object.freeze([
+    { id: "upper", label: "Upper Body" },
+    { id: "lower", label: "Lower Body" },
+    { id: "full", label: "Full Body" },
+    { id: "home", label: "Home & Travel" },
+    { id: "cardio", label: "Cardio & Conditioning" },
+    { id: "core", label: "Core & Mobility" },
+  ]);
+
+  const WORKOUT_CATALOG = [
+    {
+      id: "wk_chest_day", name: "Chest Day", category: "upper", level: "intermediate", estMinutes: 45,
+      equipment: ["bb", "db", "cb"], desc: "Focused pressing & fly session targeting upper, mid, and lower chest.",
+      items: [warm(6), item("Barbell bench press", 4, "8", "2 reps in reserve", 150, "main"), item("Incline dumbbell press", 3, "10", "2 reps in reserve", 90, "main"), item("Cable fly (mid)", 3, "12", "Squeeze center", 60), item("Push-up", 2, "12", "Controlled tempo", 60)],
+    },
+    {
+      id: "wk_back_biceps", name: "Back and Biceps", category: "upper", level: "intermediate", estMinutes: 45,
+      equipment: ["bb", "db", "cb"], desc: "Vertical & horizontal pulling paired with targeted biceps work.",
+      items: [warm(6), item("Lat pulldown (wide grip)", 4, "10", "Full stretch", 90, "main"), item("Seated cable row", 4, "10", "Squeeze shoulder blades", 90, "main"), item("Single-arm dumbbell row (bench supported)", 3, "10 / arm", "Controlled", 75), item("Hammer curl", 3, "12", "No swing", 60)],
+    },
+    {
+      id: "wk_leg_day", name: "Leg Day", category: "lower", level: "intermediate", estMinutes: 50,
+      equipment: ["bb", "db", "mc", "lp"], desc: "Balanced quad, hamstring, glute, and calf development.",
+      items: [warm(8), item("Back squat", 4, "8", "2 reps in reserve", 180, "main"), item("Romanian deadlift (dumbbell)", 3, "10", "2 reps in reserve", 120, "main"), item("Leg press — standard stance", 3, "10", "Full depth", 120), item("Lying leg curl (machine)", 3, "12", "Slow eccentric", 75), item("Standing calf raise (machine)", 3, "15", "Full stretch", 60)],
+    },
+    {
+      id: "wk_full_db", name: "Full Body Dumbbells", category: "full", level: "beginner", estMinutes: 40,
+      equipment: ["db"], desc: "Complete head-to-toe strength and muscle session using only dumbbells.",
+      items: [warm(6), item("Goblet squat", 3, "12", "2 reps in reserve", 90, "main"), item("Dumbbell bench press", 3, "10", "2 reps in reserve", 90, "main"), item("Chest-supported dumbbell row", 3, "12", "Squeeze", 90), item("Romanian deadlift (dumbbell)", 3, "10", "2 reps in reserve", 90), item("Standing dumbbell shoulder press", 3, "10", "Controlled", 75)],
+    },
+    {
+      id: "wk_hotel_gym", name: "Hotel Gym Workout", category: "home", level: "beginner", estMinutes: 30,
+      equipment: ["db", "bw"], desc: "Efficient travel workout built for limited hotel dumbbells and floor space.",
+      items: [warm(5), item("Goblet squat", 3, "12", "Controlled", 75, "main"), item("Dumbbell bench press", 3, "10", "2 reps in reserve", 75, "main"), item("Single-arm dumbbell row (bench supported)", 3, "10 / arm", "Controlled", 75), item("Dumbbell reverse lunge", 2, "10 / leg", "Steady balance", 60), hold("Front plank", 3, "45 s", "Brace core", 45)],
+    },
+    {
+      id: "wk_home_bw", name: "Home Bodyweight Strength", category: "home", level: "beginner", estMinutes: 30,
+      equipment: ["bw"], desc: "Zero-equipment home workout hitting push, pull, legs, and core.",
+      items: [warm(5), item("Push-up", 4, "12", "2 reps in reserve", 75, "main"), item("Bodyweight squat", 4, "15", "Full depth", 60, "main"), item("Doorway row", 3, "12", "Squeeze back", 75), item("Single-leg glute bridge", 3, "12 / leg", "Pause top", 60), hold("Side plank", 2, "35 s / side", "Hips stacked", 45)],
+    },
+    {
+      id: "wk_cardio_30", name: "30-Minute Cardio", category: "cardio", level: "beginner", estMinutes: 30,
+      equipment: ["tm", "bk"], desc: "Steady Zone 2 aerobic conditioning with a controlled warm-up and cool-down.",
+      items: [cardio("Spin bike — steady", "5 min", "Easy warm-up"), cardio("Treadmill run", "20 min", "Conversational Zone 2"), hold("Hip flexor stretch (half-kneeling)", 2, "45 s / side", "Gentle stretch", 30)],
+    },
+    {
+      id: "wk_low_impact", name: "Low-Impact Conditioning", category: "cardio", level: "beginner", estMinutes: 30,
+      equipment: ["bk", "el", "rw"], desc: "Joint-friendly aerobic conditioning without jumping or impact stress.",
+      items: [cardio("Elliptical — steady", "15 min", "Moderate"), cardio("Rowing machine — steady", "10 min", "Steady rhythm"), hold("Front plank", 2, "40 s", "Steady breath", 45)],
+    },
+    {
+      id: "wk_core_train", name: "Core Training", category: "core", level: "beginner", estMinutes: 25,
+      equipment: ["bw", "db"], desc: "Anti-extension, anti-rotation, and trunk stability work.",
+      items: [hold("Front plank", 3, "45 s", "Brace core", 45), hold("Side plank", 3, "35 s / side", "Hips stacked", 45), hold("Dead bug", 3, "30 s", "Slow control", 45), hold("Hollow body hold", 3, "30 s", "Low back pressed", 45)],
+    },
+    {
+      id: "wk_mobility_rec", name: "Mobility and Recovery", category: "core", level: "beginner", estMinutes: 25,
+      equipment: ["bw"], desc: "Restorative hip, thoracic, and shoulder mobility flow.",
+      items: [hold("World's greatest stretch", 2, "45 s / side", "Slow nasal breath", 30), hold("90/90 hip switch", 2, "45 s", "Control hips", 30), hold("Thoracic open book", 2, "45 s / side", "Keep knees down", 30), hold("Cat-cow", 2, "45 s", "Segmental motion", 30), hold("Child's pose", 2, "60 s", "Relax shoulders", 30)],
+    },
+    {
+      id: "wk_shoulder_arm", name: "Shoulders & Arms", category: "upper", level: "intermediate", estMinutes: 40,
+      equipment: ["db", "cb"], desc: "Targeted deltoid, biceps, and triceps hypertrophy session.",
+      items: [warm(5), item("Seated dumbbell shoulder press", 4, "10", "2 reps in reserve", 90, "main"), item("Dumbbell lateral raise", 4, "15", "Controlled", 60), item("Face pull (cable)", 3, "15", "External rotation", 60), item("Hammer curl", 3, "12", "No swing", 60), item("Cable triceps pressdown (rope)", 3, "12", "Full lockout", 60)],
+    },
+    {
+      id: "wk_express_20", name: "Express 20-Min Upper", category: "home", level: "beginner", estMinutes: 20,
+      equipment: ["db", "cb"], desc: "Fast superset upper-body workout for busy schedules.",
+      items: [warm(3), item("Dumbbell bench press", 3, "10", "Superset A", 45, "main"), item("Seated cable row", 3, "10", "Superset A", 60, "main"), hold("Front plank", 2, "40 s", "Finisher", 45)],
+    },
+  ];
+
+  function listWorkouts(customWorkouts = []) {
+    const custom = Array.isArray(customWorkouts) ? customWorkouts.map(w => ({ ...w, custom: true })) : [];
+    return [...custom, ...WORKOUT_CATALOG];
+  }
+
+  function getWorkoutTemplate(id, customWorkouts = []) {
+    return listWorkouts(customWorkouts).find(w => w.id === id) || null;
+  }
+
+  function filterWorkouts({ q = "", category = "all", level = "all", maxMin = "all", equipment = "all", equipmentCodes = null, favIds = null, customWorkouts = [] } = {}) {
+    const query = String(q || "").trim().toLowerCase();
+    const favSet = Array.isArray(favIds) ? new Set(favIds) : null;
+    return listWorkouts(customWorkouts).filter(w => {
+      if (category !== "all" && w.category !== category) return false;
+      if (level !== "all" && w.level && w.level !== level) return false;
+      if (maxMin !== "all" && Number(w.estMinutes || 45) > Number(maxMin)) return false;
+      if (equipment !== "all" && !(w.equipment || []).includes(equipment)) return false;
+      if (Array.isArray(equipmentCodes) && equipmentCodes.length && !(w.equipment || ["bw"]).every(eq => eq === "bw" || equipmentCodes.includes(eq))) return false;
+      if (favSet && !favSet.has(w.id)) return false;
+      if (query) {
+        const hay = `${w.name} ${w.desc || ""} ${w.category || ""} ${(w.items || []).map(i => i.ex).join(" ")}`.toLowerCase();
+        if (!hay.includes(query)) return false;
+      }
+      return true;
+    });
+  }
+
+  function materializeWorkoutDay(tplOrCustom, dow = 1) {
+    if (!tplOrCustom) return null;
+    return {
+      dow,
+      name: tplOrCustom.name,
+      est: Number(tplOrCustom.estMinutes || 40),
+      sourceWorkoutId: tplOrCustom.id,
+      items: (tplOrCustom.items || []).map(it => ({ ...it })),
+    };
+  }
+
+  function addWorkoutToProgram(program, workoutTpl, { dow = null } = {}) {
+    if (!program || !workoutTpl || !Array.isArray(program.blocks) || !program.blocks.length) return null;
+    const next = JSON.parse(JSON.stringify(program));
+    const block = next.blocks[0];
+    const usedDows = new Set((block.days || []).map(d => Number(d.dow)));
+    let targetDow = dow != null ? Number(dow) : [1, 2, 3, 4, 5, 6, 7].find(d => !usedDows.has(d));
+    if (!targetDow) targetDow = ((block.days?.length || 0) % 7) + 1;
+    const dayObj = materializeWorkoutDay(workoutTpl, targetDow);
+    block.days = [...(block.days || []), dayObj];
+    return { program: next, dow: targetDow, day: dayObj };
   }
 
   function materializeProgram(templateId, { newId, customName, profile = null } = {}) {
@@ -265,11 +397,17 @@
 
   const api = Object.freeze({
     CATEGORIES,
+    WORKOUT_CATEGORIES,
     listCatalog,
     getTemplate,
     filterCatalog,
     materializeProgram,
     programStatus,
+    listWorkouts,
+    getWorkoutTemplate,
+    filterWorkouts,
+    materializeWorkoutDay,
+    addWorkoutToProgram,
   });
 
   if (typeof module !== "undefined" && module.exports) module.exports = api;

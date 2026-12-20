@@ -52,6 +52,10 @@ test("incomplete responses and provider outages report explicit errors", async (
   await assert.rejects(requestCompletion(provider, options, async () => Response.json({status:"incomplete"})), ProviderError);
   await assert.rejects(requestCompletion(provider, options, async () => new Response(null, {status:429})),
                        error => error instanceof ProviderError && error.status === 429);
+  await assert.rejects(requestCompletion(provider, options, async () => { const e = new Error("timed out"); e.name = "TimeoutError"; throw e; }),
+                       error => error instanceof ProviderError && error.status === 504 && /timed out/i.test(error.message));
+  await assert.rejects(requestCompletion(provider, options, async () => { throw new Error("ECONNRESET"); }),
+                       error => error instanceof ProviderError && error.status === 502);
 });
 
 test("Anthropic remains compatible when configured by itself", async () => {
