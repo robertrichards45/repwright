@@ -7,7 +7,7 @@
 
 ---
 
-## 1. Verified Summary Counts
+## 1. Historical PR #1007 Coverage (Not a Release Certification)
 
 | Track | Implemented & Wired | Total Tracked | Automated Verified | Physical Device Pending | External / Owner Pending |
 |---|---:|---:|---:|---:|---:|
@@ -15,6 +15,8 @@
 | **Premium Functionality** | 11 / 11 | 11 | 11 / 11 | 5 (Wake, Ducking, Watch sensors, Widgets, HealthKit) | 0 |
 | **Commercial Infrastructure** | 8 / 8 | 8 | 8 / 8 | 2 (StoreKit Sandbox, Family Sharing) | 3 (App Store Connect, Apple Webhook Secret, Railway Env) |
 | **Total Tracked** | **32 / 32** | **32** | **32 / 32** | **10** | **3** |
+
+> The totals below are the original candidate's coverage categories, not a count of every owner acceptance requirement or proof of a production release. Later rows and the release gates below are tracked separately.
 
 > **Verification Baseline (`antigravity/release-candidate`):**
 > - `node --check server.js`, `public/workout-library.js`, & `public/app.js`: **Passed**
@@ -113,7 +115,28 @@
 
 ## 3. Remaining External & Hardware Actions (Owner / Dot / Codex)
 
-1. **Integrate `antigravity/release-candidate` (PR #1007)** after Dot/Codex independent audit and merge into `main`.
-2. **Generate a new signed iOS/watchOS TestFlight build** (triggers: `#982`, `#991`, `#995`, `#1005`, and `BeyondRepStoreKitModule.swift`).
-3. **Execute Physical-Device Acceptance** (`docs/PHYSICAL_DEVICE_VERIFICATION.md`): Wake phrase, music ducking, AirPods/Bluetooth, Watch controls & CoreMotion rep counting, HealthKit, Lock Screen widgets, and StoreKit Sandbox purchases/restoration/Family Sharing.
-4. **Configure Railway & App Store Connect**: Set `RW_OWNER_KEY`, `RW_DIAGNOSTICS_DIR`, `RW_FEEDBACK_FILE`, `RW_APPLE_ROOT_CA_PEM`, `RW_APPLE_BUNDLE_ID`, `RW_APPLE_WEBHOOK_SECRET`, `RW_AI_GLOBAL_BUDGET_USD`, `RW_AI_ACCOUNT_BUDGET_USD`, IAP product IDs, privacy labels, and screenshots (`docs/APP_STORE_SUBMISSION_CHECKLIST.md`).
+1. **Consolidation:** PR #1007 is already integrated into main. Verify each follow-up against the current main tree instead of rebuilding the superseded branch.
+2. **Signed native artifacts:** Record the exact source revision, app version/build, widget and Watch payloads, Apple processing and group assignment. A successful upload alone is not tester availability.
+3. **Physical acceptance:** On that installed build, run a full workout with music and Bluetooth, wake and interrupt Coach, lock/unlock, verify the active exercise and set after a fold/resume, log one Watch set, verify one HealthKit write, and exercise the widget, timer alerts, and resume. See [Physical Device Verification](PHYSICAL_DEVICE_VERIFICATION.md). Source checks and simulated browsers do not close this gate. Watch set logging also does not prove Watch voice input.
+4. **Coach continuity and account isolation:** On two separate test accounts and devices, verify new chats and voice/typed switching preserve only that account's memory, confirm state after a restart, and confirm that revocation and deletion leave the other account untouched. Local IndexedDB or fixture persistence does not prove cloud workout sync. Verify unsupported paths do not silently claim success.
+5. **Commercial entitlements:** The purchase and entitlement HTTP paths are still scoped to access credentials rather than a stable app account. Keep public billing disabled until signed purchase ownership and restore are bound to the correct authenticated account and deletion is coherent with that account. Verify purchase, renew, restore, revoke/refund, Family Sharing data separation, and retained owner-granted Elite through tier changes. Static UI/bridge checks, family flags and local grant fixtures do not close those gates.
+6. **App Store Connect:** Verify approved products/pricing, privacy disclosures and links, screenshots, age rating and review materials with the exact reviewed candidate. See the [App Store Submission Checklist](APP_STORE_SUBMISSION_CHECKLIST.md). Public submission requires all mandatory gates and explicit owner authorization.
+
+### Coach P0 acceptance (#976)
+
+| Scenario | Repository evidence to reuse | Release evidence still required |
+| --- | --- | --- |
+| Permanently exclude an exercise and start a fresh chat | Coach memory note and preference fixtures | Real AI, new chat on production storage |
+| Substitute an exercise absent from the plan | Exercise matching and mounted workout-editing fixtures | Installed voice journey with the actual catalogue |
+| Replace several exercises in one request | Atomic/bulk edit and durable Undo fixtures | Natural voice request and verified saved result |
+| Restructure around limited equipment | Equipment and workout validation fixtures | Full realistic profile, exact eligible replacement exercises |
+| Shorten a 60-minute workout to 30 without losing its goal | Duration/volume and bulk trim fixtures | Compare final plan duration and preserved goals |
+| Execute an edit discussed in a prior conversation | Bounded memory recall and edit fixtures are separate | End-to-end recall and execution without falsely confirming |
+| Change a future weight | Scoped prescription and workout history fixtures | Confirm the next prescription and unchanged active workout |
+| Today-only vs permanent change | Scoped edit and plan persistence fixtures | Confirm intended scope after a new conversation and restart |
+| Switch voice and typed without losing context | Action parity and memory fixtures | Installed voice-to-typed-to-voice continuity |
+| Restart and verify exact saves | Local persistence and restore fixtures | Signed app restart with account-backed data where promised |
+| Isolate two accounts | Local/store isolation and authorization fixtures | Separate authenticated test accounts and devices in a production-equivalent environment |
+| Undo and recover from a failed edit | Transaction, stale-write and Undo fixtures | Prove no misleading success on failed save, and exact revert after a successful save |
+
+Use real AI only inside an individually authorized cost cap without private customer data. A passed conversational smoke is not enough to close every row.

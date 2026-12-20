@@ -10,7 +10,13 @@ This checklist separates **implemented/verified** items from **external App Stor
 
 ## External Owner Actions Required (App Store Connect)
 1. Publish hosted **Privacy Policy** and **Terms of Use** URLs and link them in App Store Connect & in-app Settings.
-2. Configure **StoreKit 2** In-App Purchase products (**Essential**, **Pro**, **Elite**) + Family Sharing eligibility + App Store Server Notifications v2.
+2. Keep **Essential free**; do not create a paid Essential product. Configure only owner-approved **Pro** and **Elite** products, offers, Family Sharing eligibility and App Store Server Notifications v2 after authenticated account ownership and restore are verified. An identifier in source is not approval to configure or activate a product.
 3. Complete **App Privacy** nutrition-label questionnaire in App Store Connect matching HealthKit, Fitness, Identifiers, and Diagnostics usage.
 4. Provide **App Review** demonstration account credentials + review notes (including Apple Watch / HealthKit / Coach voice notes and iOS foreground wake-phrase note).
 5. Upload final **iPhone / iPad / Apple Watch screenshots**, age rating, and signed release build from `.github/workflows/ios-testflight.yml`.
+
+## Release evidence to record
+- Exact GitHub release revision and regression runs, Railway revision and storage/isolation verification, and the signed Apple build available to the intended TestFlight group.
+- StoreKit Sandbox/TestFlight evidence for two isolated app accounts: purchase and restore, renewal and refund/revocation, Family Sharing, and preservation of lifetime Elite during tier changes.
+- Physical-device results for wake phrase, music and Bluetooth, lock/fold/resume, Watch and HealthKit, and the Home Screen widget. TestFlight availability is not public approval.
+- **Public submission: NO-GO** until the mandatory checks are verified and the owner explicitly authorizes submission.
