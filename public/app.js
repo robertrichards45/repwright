@@ -22866,7 +22866,10 @@ function coachPlanMovementIssue(exercise, program, state=S) {
   const profile=trainingProfile(program,{...(RW.DEFAULT_PROFILE||{}),...(state.profile||{})});
   if((state.avoidExercises||[]).includes(exercise.id))
     return `${exercise.n} is kept out of your plans`;
-  if(!allowed(exercise,profile))
+  const checkProf = Array.isArray(profile.equipment) && profile.equipment.length
+    ? profile
+    : {...profile, equipment: Object.keys(RW.EQUIP || {})};
+  if(!allowed(exercise,checkProf))
     return `${exercise.n} doesn’t fit the saved equipment or movement rules`;
   return null;
 }
