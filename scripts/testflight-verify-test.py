@@ -25,7 +25,7 @@ ENT = {"application-identifier": "TESTTEAM01." + v.BUNDLE, "com.apple.developer.
        "get-task-allow": False, "com.apple.developer.healthkit": True}
 NOW = dt.datetime(2026, 12, 9, tzinfo=dt.timezone.utc)
 PROFILE = {"ExpirationDate": NOW + dt.timedelta(days=2), "TeamIdentifier": ["TESTTEAM01"], "Entitlements": ENT}
-EXPORT = {"testFlightInternalTestingOnly": True, "manageAppVersionAndBuildNumber": False, "method": "app-store-connect"}
+EXPORT = {"testFlightInternalTestingOnly": False, "manageAppVersionAndBuildNumber": False, "method": "app-store-connect"}
 
 
 class TestIPA(unittest.TestCase):
@@ -117,6 +117,17 @@ class TestIPA(unittest.TestCase):
             with self.subTest(key=key), self.assertRaises(ValueError):
                 v.inspect_ipa(self.make(info={**INFO, key: value}), CONFIG)
 
+    def test_watch_app_needs_health_purpose_strings(self):
+        # ITMS-90683 (build 1000.61.1): the embedded watch app linked HealthKit without its purpose strings.
+        watch = ROOT + "Watch/BeyondRepWatch.app/Info.plist"
+        good = {"CFBundleIdentifier": v.BUNDLE + ".watchkitapp", "NSHealthShareUsageDescription": "Reads heart rate.",
+                "NSHealthUpdateUsageDescription": "Saves workouts."}
+        v.inspect_ipa(self.make(extra={watch: plistlib.dumps(good)}), CONFIG)
+        for key in ("NSHealthShareUsageDescription", "NSHealthUpdateUsageDescription"):
+            for bad in ({k: x for k, x in good.items() if k != key}, {**good, key: "  "}):
+                with self.subTest(key=key), self.assertRaises(ValueError):
+                    v.inspect_ipa(self.make(extra={watch: plistlib.dumps(bad)}), CONFIG)
+
     def test_valid_directory_entries(self):
         self.assertEqual(v.inspect_ipa(self.make(extra={"Extras/": b"", "Extras/file": b"x"}), CONFIG)["CFBundleVersion"], "1001")
 
@@ -146,7 +157,7 @@ class TestIPA(unittest.TestCase):
         manifest = json.loads(out.read_text())
         self.assertEqual(manifest["ipaSha256"], hashlib.sha256(ipa.read_bytes()).hexdigest())
         self.assertEqual(manifest["sourceCommit"], "a" * 40)
-        self.assertEqual(manifest["distribution"], "internal-testflight-only")
+        self.assertEqual(manifest["distribution"], "testflight-external-eligible")
         with self.assertRaises(ValueError):
             v.write_manifest(ipa, v.inspect_ipa(ipa, CONFIG), "invalid", out)
 
@@ -168,7 +179,7 @@ class TestSigning(unittest.TestCase):
                 v.verify_signing(PROFILE, {**ENT, key: value}, EXPORT, NOW)
 
     def test_wrong_export(self):
-        for key, value in (("testFlightInternalTestingOnly", False),
+        for key, value in (("testFlightInternalTestingOnly", True),
                            ("manageAppVersionAndBuildNumber", True), ("method", "development")):
             with self.subTest(key=key), self.assertRaises(ValueError):
                 v.verify_signing(PROFILE, ENT, {**EXPORT, key: value}, NOW)

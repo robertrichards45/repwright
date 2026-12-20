@@ -16,7 +16,7 @@ import { nativeMusicAvailable, nativeMusicCommand } from './music-native';
 import { nativeLiveActivityAvailable, syncLiveActivity, liveActivityEnabled } from './live-activity-native';
 import { nativeWatchAvailable, sendToWatch, onWatchAction, watchStatus, watchSendCause, takePendingWatchActions, onWatchActionsPending, onWatchHeartRate, startWatchWorkout } from './watch-native';
 import { isHealthDataAvailable, requestAuthorization, queryQuantitySamples, saveWorkoutSample, WorkoutActivityType, authorizationStatusFor, deleteObjects, queryWorkoutSamples } from '@kingstinct/react-native-healthkit';
-import { listenOnce, playGuidedCue, stopGuidedNative, stopGuidedPlayback, listenForCoachWake, stopCoachWake, requestCoachWakePermission } from './guided-native';
+import { listenOnce, playGuidedCue, stopGuidedNative, stopGuidedPlayback, listenForCoachWake, stopCoachWake, requestCoachWakePermission, resetWakeBackoff } from './guided-native';
 
 const APP_URL: string = (Constants.expoConfig?.extra as any)?.appUrl;
 const VERSION = Constants.expoConfig?.version ?? '';
@@ -136,8 +136,10 @@ export default function App() {
   const deliverWatchQueue = useCallback(() => {
     if (!WATCH || !ready.current || AppState.currentState !== 'active') return;
     for (const a of takePendingWatchActions()) {
-      emitGuided('rw-watch-action', { action: a.action, key: a.key, at: a.at, queued: a.via === 'transfer' || Date.now() - a.at > 15000,
-        ...(a.action === 'workoutEnded' ? { saved: a.saved === true } : {}) });
+        emitGuided('rw-watch-action', { action: a.action, key: a.key, at: a.at, queued: a.via === 'transfer' || Date.now() - a.at > 15000,
+        ...(a.action === 'workoutEnded' ? { saved: a.saved === true } : {}),
+        ...(a.action === 'logSet' ? { repDelta: a.repDelta, weightDelta: a.weightDelta } : {}),
+        ...(a.actionId ? { actionId:a.actionId } : {}) });
     }
   }, [emitGuided]);
   const checkIn = useCallback(() => {
@@ -177,6 +179,7 @@ export default function App() {
     });
     const appState = AppState.addEventListener('change', state => {
       if (state === 'active') {
+        resetWakeBackoff();
         checkIn();
         if (ready.current) { emitGuided('rw-health-resume'); deliverWatchQueue(); }
       } else stopGuidedNative();
@@ -219,8 +222,10 @@ export default function App() {
           return;
         }
         if (typeof m.name !== 'string' || m.name.length > 24) return;
-        await listenForCoachWake(m.name, () => {
-          if (ready.current && AppState.currentState === 'active') emitGuided('rw-coach-wake', { name: m.name, epoch: m.epoch });
+        await listenForCoachWake(m.name, detail => {
+          if (ready.current && AppState.currentState === 'active') {
+            emitGuided('rw-coach-wake', { name: m.name, epoch: m.epoch, ...(detail?.trailingCommand ? { command: detail.trailingCommand } : {}) });
+          }
         });
         return;
       }

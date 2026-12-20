@@ -64,17 +64,20 @@ export function sendToWatch(message: unknown): boolean {
 }
 
 // "Log set" taps from the watch, passed to the web app, which checks the key against the workout first.
-export function onWatchAction(listener: (action: { action: 'logSet'; key: string }) => void): () => void {
+export function onWatchAction(listener: (action: { action: 'logSet'; key: string; repDelta?: number; weightDelta?: number }) => void): () => void {
   if (!watch?.addListener) return () => {};
   const sub = watch.addListener('onWatchAction', event => {
-    if (event?.action === 'logSet' && typeof event.key === 'string' && WATCH_KEY.test(event.key))
-      listener({ action: 'logSet', key: event.key });
+    if (event?.action === 'logSet' && typeof event.key === 'string' && WATCH_KEY.test(event.key)) {
+      const repDelta = Number.isInteger(event.repDelta) ? Math.max(-20, Math.min(20, event.repDelta)) : undefined;
+      const weightDelta = Number.isFinite(event.weightDelta) ? Math.max(-100, Math.min(100, event.weightDelta)) : undefined;
+      listener({ action: 'logSet', key: event.key, ...(repDelta ? { repDelta } : {}), ...(weightDelta ? { weightDelta } : {}) });
+    }
   });
   return () => sub.remove();
 }
 
 const KEY = WATCH_KEY;
-export type QueuedWatchAction = { action: 'logSet' | 'startWorkout' | 'workoutEnded'; key: string; at: number; via: 'message' | 'transfer'; saved?: boolean };
+export type QueuedWatchAction = { action: 'logSet' | 'startWorkout' | 'workoutEnded' | 'skipRest' | 'finishWorkout'; key: string; at: number; via: 'message' | 'transfer'; saved?: boolean; actionId?: string; repDelta?: number; weightDelta?: number };
 // Taps the watch queued while the phone was out of reach (oldest first). Taking them clears the phone's copy.
 export function takePendingWatchActions(): QueuedWatchAction[] {
   if (!watch?.takePending) return [];
@@ -84,10 +87,14 @@ export function takePendingWatchActions(): QueuedWatchAction[] {
   return raw.flatMap((x: any): QueuedWatchAction[] => {
     if (typeof x?.key !== 'string') return [];
     const ok = x.action === 'logSet' ? KEY.test(x.key) : x.action === 'startWorkout' ? x.key === 'today'
-      : x.action === 'workoutEnded' ? WORKOUT_ID.test(x.key) : false;
+      : ['workoutEnded', 'skipRest', 'finishWorkout'].includes(x.action) ? WORKOUT_ID.test(x.key) : false;
     if (!ok) return [];
+    const repDelta = x.action === 'logSet' && Number.isInteger(x.repDelta) ? Math.max(-20, Math.min(20, x.repDelta)) : undefined;
+    const weightDelta = x.action === 'logSet' && Number.isFinite(x.weightDelta) ? Math.max(-100, Math.min(100, x.weightDelta)) : undefined;
     return [{ action: x.action, key: x.key, at: Number.isFinite(x.at) ? Math.round(x.at) : Date.now(),
-      via: x.via === 'message' ? 'message' : 'transfer', ...(x.action === 'workoutEnded' ? { saved: x.saved === true } : {}) }];
+      via: x.via === 'message' ? 'message' : 'transfer', ...(x.action === 'workoutEnded' ? { saved: x.saved === true } : {}),
+      ...(repDelta ? { repDelta } : {}), ...(weightDelta ? { weightDelta } : {}),
+      ...(typeof x.actionId === 'string' && WORKOUT_ID.test(x.actionId) ? { actionId:x.actionId } : {}) }];
   }).sort((a, b) => a.at - b.at);
 }
 export const watchQueueAvailable = !!watch?.takePending;

@@ -58,6 +58,13 @@ Railway deployment `9fb5c6b8-d19f-458a-b9aa-7631f260ab80` succeeded at `d1902e1`
 
 ## Coordination and priority
 
+### December 18 · split personalization and complete session review
+
+- Automatic split selection previously used full-body training on almost every one- to four-day schedule. It now chooses among full-body, upper/lower, push/pull/legs and other supported layouts with the customer's goal, frequency, experience, recovery, equipment and stated split preferences. Quick Build has a visible split menu including **Let Coach choose · no full-body days**. Coach's typed and modeled plan requests carry the split into the common Builder.
+- The menu has 20 choices across automatic selection, resistance, bodybuilding specialization, and conditioning hybrids. Additional layouts include anterior/posterior, powerbuilding with separate strength and hypertrophy prescriptions, classic four-day bodybuilding, PPL with arms, upper/lower with arms, glute/hamstring and quad/calf emphasis, upper/lower/PPL, and three dedicated conditioning hybrids. The minimum days are displayed in the menu. The same catalog is passed to conversational Coach. Arms, lower-body and hybrid goals can also inform automatic selection.
+- The plan review shows the selected split, the reason, a weekday navigation strip, and the estimated preparation, workout and cool-down durations. Changes to phase minutes update the estimates and over-limit indicators immediately. The saved working prescriptions preserve the same estimates. Generated defaults reserve time for both phases, even in compact sessions; out-of-budget AI prescriptions receive retry and local-build choices.
+- Research supports personalizing the split and tailoring weekly workload and effort. A 2024 meta-analysis found similar strength and hypertrophy outcomes across split and full-body resistance programs when weekly volume was matched. The automated selection rules are product heuristics; they do not establish a superior split for any individual. [Ramos-Campo et al. (2024)](https://pubmed.ncbi.nlm.nih.gov/38595233/), [ACSM resistance training guidance (2026)](https://pubmed.ncbi.nlm.nih.gov/41843416/).
+
 The current master directive assigns the Builder experience to Claude, live voice and Guided workouts to Dot, and backend behavior, integrations and verification to Codex. The progression changes exercise the existing Studio review and Builder handoff. Plan edits still use the confirmed IndexedDB revision path. Completed, current, rescheduled, recovery and locked workouts retain their established protections.
 
 ### Progression targets and regeneration · [#737](https://github.com/robertrichards45/repwright/pull/737)
@@ -303,3 +310,4 @@ Directive: Continuous Development, priorities 1, 2 and 7 (first batch).
 - Build: the watch HealthKit entitlement and Info.plist keys only with `BEYONDREP_WATCH_HEALTH=1`. The upload sets it when the watch profile contains HealthKit; the profile check requires it then; the unsigned compile always builds it. Bridge checks: 95.
 - Owner step needed before it reaches the watch: enable HealthKit on App ID `com.robert.repwright.watchkitapp`, regenerate "BeyondRep Watch TestFlight", update `IOS_WATCH_PROVISIONING_PROFILE_BASE64`.
 - Tests: `test/watch_health_accept.py` (17). Simulated only.
+- 2026-12-19 17:10 ET: owner step done. HealthKit enabled on the watch App ID, "BeyondRep Watch TestFlight" regenerated (contains com.apple.developer.healthkit), and the secret updated by Robert. Next upload builds with watch workout sessions on.

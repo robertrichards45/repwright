@@ -169,8 +169,37 @@ async def main():
         await fresh.route("**/*",lambda r:r.continue_() if r.request.url.startswith(BASE+"/") else r.abort())
         q=await fresh.new_page();q.on("pageerror",lambda e:errors.append(str(e)));await q.goto(BASE+"/#fitnesstests")
         h=q.get_by_role("region",name="Fitness test preparation");await expect(h.get_by_role("button",name="Create custom test")).to_be_visible()
-        await h.locator("#ftImport").set_input_files(path);await expect(h).to_contain_text("Fitness tests imported")
+        before=await q.evaluate("async()=>await RWDB.get('kv','fitnessTests')")
+        await h.locator("#ftImport").set_input_files(path)
+        review=h.get_by_role("region",name="Review fitness test import")
+        await expect(review).to_contain_text("New test versions: 2 · Recorded results: 1")
+        assert await q.evaluate("async()=>await RWDB.get('kv','fitnessTests')")==before
+        await review.get_by_role("button",name="Cancel import",exact=True).click()
+        assert await q.evaluate("async()=>await RWDB.get('kv','fitnessTests')")==before
+        await h.locator("#ftImport").set_input_files(path)
+        await expect(review).to_be_visible()
+        peer=await fresh.new_page()
+        await peer.goto(BASE+"/#fitnesstests")
+        await expect(peer.get_by_role("button",name="Create custom test")).to_be_visible()
+        peer_state=await peer.evaluate("""async fixture=>{
+          const peerState={version:1,tests:[fixture.tests[0]],results:[]};
+          await RWDB.put('kv','fitnessTests',peerState);
+          return peerState;
+        }""",state)
+        await review.get_by_role("button",name="Import reviewed records",exact=True).click()
+        await expect(h).to_contain_text("Fitness tests changed in another tab")
+        assert await q.evaluate("async()=>await RWDB.get('kv','fitnessTests')")==peer_state
+        await peer.close()
+        await q.reload()
+        await expect(h.get_by_role("button",name="Open",exact=True)).to_have_count(1)
+        await h.locator("#ftImport").set_input_files(path)
+        await expect(review).to_contain_text("New test versions: 1 · Recorded results: 1")
+        await review.get_by_role("button",name="Import reviewed records",exact=True).click()
+        await expect(h).to_contain_text("Fitness tests imported")
         imported=await q.evaluate("async()=>await RWDB.get('kv','fitnessTests')");assert imported==state
+        await h.locator("#ftImport").set_input_files(path)
+        await expect(h).to_contain_text("No new fitness test records to import")
+        assert await q.evaluate("async()=>await RWDB.get('kv','fitnessTests')")==state
         # Same-version actual readings can show a trend without guessing missing events.
         await h.get_by_role("button",name="Open",exact=True).last.click()
         await h.locator("#ftDate").fill("2026-12-01")

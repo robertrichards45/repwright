@@ -245,6 +245,31 @@ details.builder-customize[open]>summary{margin-bottom:var(--sp-4)}
 .builder-customize-title{font:700 calc(17px * var(--ts,1))/1.25 var(--fd,inherit)}
 .builder-phase .li>span>span.small{display:block;margin-top:2px}
 .builder-session-title{display:flex;justify-content:space-between;align-items:baseline;gap:8px;padding:6px 0}
+.builder-preview .builder-session-card{background:var(--pv-plate);border:1px solid var(--pv-hair);border-radius:12px;padding:12px!important;margin-block:7px}
+.builder-week-strip{display:grid;grid-template-columns:repeat(auto-fit,minmax(64px,1fr));gap:6px;margin-block:3px}
+.builder-week-day{display:grid;gap:3px;min-height:48px;padding:8px 4px;border:1px solid var(--pv-hair);border-radius:9px;background:var(--pv-plate);color:var(--ink);text-align:center}
+.builder-week-day span{font-size:calc(11px * var(--ts,1));color:var(--pv-mute2)}
+.builder-week-day b{font:700 calc(19px * var(--ts,1))/1 "Barlow Condensed",var(--ft);color:var(--pv-acc-text)}
+.builder-session-title{scroll-margin-top:92px}
+.builder-session-title b{min-width:0;overflow-wrap:anywhere}
+.builder-session-estimate{flex-shrink:0;font:700 calc(15px * var(--ts,1))/1.2 "Barlow Condensed",var(--ft);color:var(--pv-acc-text);text-align:right;max-width:34%}
+.builder-time-track{display:flex;height:6px;gap:3px;overflow:hidden;border-radius:4px;margin:8px 0 10px}
+.builder-time-track span{flex-basis:0;border-radius:3px}
+.builder-time-track .builder-time-prep{background:#e0a04f}
+.builder-time-track .builder-time-work{background:var(--acc)}
+.builder-time-track .builder-time-recovery{background:#58a99c}
+.builder-time-steps{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:4px;margin:0 0 8px;padding:0 0 8px;border-bottom:1px solid var(--pv-hair)}
+.builder-time-steps div{display:grid;gap:3px;min-width:0}
+.builder-time-steps dt{font-size:calc(11px * var(--ts,1));color:var(--pv-mute2)}
+.builder-time-steps dd{font-weight:700;font-size:calc(14px * var(--ts,1));margin:0}
+.builder-time-over{color:var(--pv-acc-text);font-weight:600;margin:0 0 8px}
+.builder-timing-controls #rwBuilderTimeBudget{margin:8px 0 0}
+.builder-split-summary{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:4px 8px;padding:12px;border:1px solid var(--pv-hair);border-radius:12px;background:var(--pv-plate-2)}
+.builder-split-summary span,.builder-split-summary b,.builder-split-summary p{grid-column:1}
+.builder-split-summary b{font-size:calc(17px * var(--ts,1));overflow-wrap:anywhere}
+.builder-split-summary p{margin:0}
+.builder-split-summary button{grid-column:2;grid-row:1/4;align-self:center}
+.builder-split-field select{min-height:44px;scroll-margin-top:92px}
 .builder-why>summary{font-weight:600;color:var(--pv-acc-text);padding-block:8px}
 .builder-why ul.small{margin:4px 0 0}
 .builder-checks h4{margin:0}
@@ -784,3 +809,9 @@ details.plan-locks[open]>summary{color:inherit}
 .fp-discard{display:flex;justify-content:center}
 .fp-discard .btn{color:var(--pv-mute2)}
 @media(max-width:360px){.fp-photo-tiles{grid-template-columns:repeat(2,minmax(0,1fr))}}
+/* Barcode live view: the video always fills the viewfinder (on iPhone it otherwise sized itself to a thin strip). */
+.barcode-sheet .barcode-stage{position:relative;isolation:isolate}
+.barcode-sheet .barcode-stage video{position:absolute;inset:0;width:100%;height:100%;max-width:none;max-height:none;object-fit:cover;z-index:0}
+.barcode-sheet .barcode-stage video[hidden]{display:none}
+.barcode-sheet .barcode-aim,.barcode-sheet .barcode-stage p{z-index:1}
+.barcode-sheet .barcode-entry .btn.pri{background:linear-gradient(180deg,#ef3a52,#c81f37);color:#fff}

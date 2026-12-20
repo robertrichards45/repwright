@@ -3,10 +3,14 @@ on:
   workflow_dispatch:
     inputs:
       mode:
-        description: Compile without signing, or compile and upload an internal beta
+        description: Compile without signing, or compile and upload a TestFlight beta
         type: choice
         options: [verify, upload]
         default: verify
+      expected_sha:
+        description: Required for a held release; expected main commit SHA for upload
+        type: string
+        required: false
       runner:
         description: >-
           Build machine. xcode-27 builds with the iOS 27 SDK, which iPhone Duo needs to fill its opened screen;
@@ -20,7 +24,7 @@ on:
     paths: ['.github/workflows/ios-testflight.yml', 'scripts/testflight-github-*', 'mobile/**']
   push:
     branches: [main]
-    paths: ['mobile/**', '!mobile/fastlane/**']
+    paths: ['mobile/**', '.github/workflows/ios-testflight.yml', 'scripts/testflight-*']
 permissions:
   contents: read
 env:
@@ -36,7 +40,7 @@ jobs:
       ((github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository) ||
       (github.event_name == 'workflow_dispatch' && inputs.mode == 'verify') ||
       (github.ref == 'refs/heads/main' && vars.BEYONDREP_TESTFLIGHT_ENABLED == '1' &&
-      (github.event_name == 'workflow_dispatch' || vars.BEYONDREP_TESTFLIGHT_AUTO == '1'))) }}
+      (github.event_name == 'workflow_dispatch' || (vars.BEYONDREP_TESTFLIGHT_AUTO == '1' && !contains(github.event.head_commit.message, '[testflight-hold]'))))) }}
     runs-on: ubuntu-latest
     timeout-minutes: 20
     concurrency:
@@ -93,8 +97,8 @@ jobs:
   upload:
     if: >-
       ${{ github.ref == 'refs/heads/main' && vars.BEYONDREP_TESTFLIGHT_ENABLED == '1' &&
-      ((github.event_name == 'workflow_dispatch' && inputs.mode == 'upload') ||
-      (github.event_name == 'push' && vars.BEYONDREP_TESTFLIGHT_AUTO == '1')) }}
+      ((github.event_name == 'workflow_dispatch' && inputs.mode == 'upload' && (inputs.expected_sha == '' || inputs.expected_sha == github.sha)) ||
+      (github.event_name == 'push' && vars.BEYONDREP_TESTFLIGHT_AUTO == '1' && !contains(github.event.head_commit.message, '[testflight-hold]'))) }}
     needs: preflight
     runs-on: ${{ github.event_name == 'workflow_dispatch' && inputs.runner || 'xcode-27' }}
     timeout-minutes: 50
@@ -141,7 +145,7 @@ jobs:
           key=$(curl -fsS -X POST -H "Authorization: Bearer $token" https://repwright-production.up.railway.app/api/app-build-key | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>process.stdout.write(JSON.parse(s).key||""))') || key=""
           if [ -n "$key" ]; then echo "::add-mask::$key"; echo "BEYONDREP_APP_PASSCODE=$key" >> "$GITHUB_ENV"; echo "Built-in AI key fetched."
           else echo "::warning::No built-in AI key; the app will ask for the passcode."; fi
-      - name: Sign, verify and upload for internal TestFlight
+      - name: Sign, verify and upload for TestFlight
         env:
           APPLE_TEAM_ID: ${{ vars.APPLE_TEAM_ID }}
           ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}

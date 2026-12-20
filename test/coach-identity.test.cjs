@@ -108,10 +108,10 @@ function nativeWakeHarness() {
   class FakeFile {constructor(){this.exists=false;this.uri='file:///fixture';}create(){this.exists=true;}async write(){}delete(){this.exists=false;}}
   const schedule = (callback,delay)=>{timers.set(++sequence,{callback,delay});return sequence;};
   const sandbox = {AppState:state,recognition,Date:{now:()=>now},setTimeout:schedule,clearTimeout:id=>timers.delete(id),
-    coachWakePhrase:W.coachWakePhrase,matchesCoachWake:W.matchesCoachWake,File:FakeFile,Paths:{cache:'fixture'},
+    coachWakePhrase:W.coachWakePhrase,matchesCoachWake:W.matchesCoachWake,parseCoachWake:W.parseCoachWake,WAKE_COOLDOWN_MS:W.WAKE_COOLDOWN_MS,File:FakeFile,Paths:{cache:'fixture'},
     setAudioModeAsync:()=>new Promise(resolve=>{audioMode=resolve;}),
     createAudioPlayer:()=>({addListener:()=>({remove(){}}),remove(){},play(){}})};
-  const api = require('node:vm').runInNewContext(source+';({listenForCoachWake,stopCoachWake,requestCoachWakePermission,listenOnce,playGuidedCue,stopGuidedNative})',sandbox);
+  const api = require('node:vm').runInNewContext(source+';({listenForCoachWake,stopCoachWake,requestCoachWakePermission,listenOnce,playGuidedCue,stopGuidedNative,resetWakeBackoff})',sandbox);
   return {api,events,timers,starts,state,get aborts(){return aborts;},advance:ms=>{now+=ms;},
     deny:()=>{granted=false;},unsupported:()=>{supported=false;},audioReady:()=>audioMode?.(),
     result:(transcript,confidence=0.98,isFinal=true)=>events.get('result')?.({results:[{transcript,confidence}],isFinal})};
@@ -144,9 +144,34 @@ test('native wake listener is local-only, bounded, rename-aware and ignores stal
   await listen();assert.equal(h.starts.length,2);
   h.state.currentState='active';h.advance(2000);await listen();h.events.get('error')();
   assert.equal(h.timers.size,0);assert.equal(h.events.size,0);
-  h.advance(2000);await listen();assert.equal(h.starts.length,3);
-  h.advance(15000);h.deny();await listen();assert.equal(h.starts.length,3);
+  h.advance(999);await listen();assert.equal(h.starts.length,3);
+  h.advance(1);h.deny();await listen();assert.equal(h.starts.length,3);
 });
+test('native wake retries transient failures within a cap and keeps final trailing commands',async()=>{
+  const h=nativeWakeHarness(), hits=[];
+  const listen=()=>h.api.listenForCoachWake('Coach',d=>hits.push(d.trailingCommand));
+  for(const delay of [1000,2000,4000,8000,15000,15000]){
+    await listen();
+    const starts=h.starts.length;
+    h.events.get('error')();
+    h.advance(delay-1);await listen();assert.equal(h.starts.length,starts);
+    h.advance(1);
+  }
+  await listen();assert.equal(h.starts.at(-1).interimResults,true);
+  h.result('Hey Coach',0.96,false);
+  assert.ok([...h.timers.values()].some(t=>t.delay===550));
+  h.result('Hey Coach log 8 reps',0.96,false);
+  assert.ok(![...h.timers.values()].some(t=>t.delay===550));
+  h.result('Hey Coach log 8 reps at 185',0.91,true);
+  assert.deepEqual(hits,['log 8 reps at 185']);assert.equal(h.timers.size,0);
+  h.advance(1700);await listen();
+  h.result('Hey Coach',-1,false);
+  assert.ok(![...h.timers.values()].some(t=>t.delay===550));
+  h.result('Hey Coach',0.96,false);
+  [...h.timers.values()].find(t=>t.delay===550).callback();
+  assert.deepEqual(hits,['log 8 reps at 185',null]);assert.equal(h.timers.size,0);
+});
+
 test('native audio preparation reserves the microphone even before the player exists',async()=>{
   const h=nativeWakeHarness();
   const preparing=h.api.playGuidedCue('YQ==');
@@ -199,10 +224,12 @@ test('browser wake bounds failures, restores audio routing and serializes handof
 test('native rapid terminal events back off without aborting a completed audio session',async()=>{
   const h=nativeWakeHarness();
   const listen=()=>h.api.listenForCoachWake('Coach',()=>assert.fail('no wake'));
-  for(let i=0;i<3;i++){await listen();h.events.get('end')();h.advance(1300);}
+  for(const delay of [1000,2000,4000]){
+    await listen();const started=h.starts.length;h.events.get('end')();
+    h.advance(delay-1);await listen();assert.equal(h.starts.length,started);h.advance(1);
+  }
   assert.equal(h.starts.length,3);assert.equal(h.aborts,0);
-  await listen();assert.equal(h.starts.length,3);
-  h.advance(60000);await listen();assert.equal(h.starts.length,4);
+  await listen();assert.equal(h.starts.length,4);
   h.api.stopCoachWake();assert.equal(h.aborts,1);
 });
 test('browser restores after one unexpected shutdown with delay and stops after repeated failure',async()=>{

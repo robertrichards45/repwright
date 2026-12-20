@@ -766,13 +766,17 @@ window.RWGuidedSession = (() => {
             // The installed bridge sends no end callback for this cue.
             // Leave room for its bounded native player to finish.
             nativeRoutineCueUntil=Date.now()+45000;
+            try{window.RWCoachAudioSession?.shared?.acquire?.("guided_cue","speaking_cue",{duck:true});}catch{}
             native({type:"guidedCue", audio:data, format:blob.type === "audio/wav" ? "wav" : "mp3"});
           }
         } else {
+          try{window.RWCoachAudioSession?.shared?.acquire?.("guided_cue","speaking_cue",{duck:true});}catch{}
           audio = new Audio(URL.createObjectURL(blob));
+          audio.addEventListener?.("ended",()=>{try{window.RWCoachAudioSession?.shared?.release?.("guided_cue");}catch{}},{once:true});
           await audio.play();
         }
       } catch {
+        try{window.RWCoachAudioSession?.shared?.release?.("guided_cue");}catch{}
         if (owned()) status(text + " (Audio unavailable.)");
       } finally { if(request===controller)finishedRoutineSay=controller; }
     }

@@ -3,7 +3,8 @@
 const fs = require("node:fs");
 const path = require("node:path");
 const root = path.resolve(process.argv[2] || path.join(__dirname, ".."));
-const read = file => fs.readFileSync(path.join(root, file), "utf8");
+// Keep source invariants identical on Windows checkouts (Git may materialize CRLF).
+const read = file => fs.readFileSync(path.join(root, file), "utf8").replace(/\r\n/g, "\n");
 const cfg = JSON.parse(read("mobile/app.json")).expo;
 const app = read("mobile/App.tsx"), native = read("mobile/guided-native.ts");
 const guide = read("public/guided-session.js"), web = read("public/app.js");
@@ -66,7 +67,14 @@ has(app, "to - from > 400 * 864e5", "Health import window is bounded");
     wf = read(".github/workflows/ios-testflight.yml"), tr = read("mobile/targets/watch/WorkoutTracker.swift"),
     wm = read("mobile/modules/beyondrep-watch/ios/BeyondRepWatchModule.swift");
   has(wt, "process.env.BEYONDREP_WATCH_HEALTH === '1' ? { 'com.apple.developer.healthkit': true", "watch HealthKit entitlement only with BEYONDREP_WATCH_HEALTH");
-  has(cfg, "if (watch) writeWatchInfoPlist(process.env.BEYONDREP_WATCH_HEALTH === '1');", "watch Info.plist Health keys follow the same flag");
+  has(cfg, "if (watch) writeWatchInfoPlist(process.env.BEYONDREP_WATCH_HEALTH === '1');", "watch workout-session keys follow the same flag");
+  { const plist = require(path.join(__dirname, "..", "mobile", "app.config.js")).watchInfoPlist;
+    for (const health of [false, true]) {
+      const text = plist(health);
+      for (const key of ["NSHealthShareUsageDescription", "NSHealthUpdateUsageDescription"])
+        if (!new RegExp(`<key>${key}</key>\\s*<string>[^<]+</string>`).test(text)) throw Error(`watch Info.plist missing ${key} (health ${health}): App Store rejects it (ITMS-90683)`);
+      if (text.includes("BeyondRepWorkoutSessions") !== health) throw Error("watch workout sessions must follow BEYONDREP_WATCH_HEALTH");
+    } }
   has(wf, "grep -aq 'com.apple.developer.healthkit'", "upload turns watch sessions on only when the watch profile has HealthKit");
   has(tr, "HKMetadataKeySyncIdentifier: \"beyondrep:\" + id, HKMetadataKeySyncVersion: 100", "watch saves under BeyondRep's sync identifier, above any phone retry version");
   has(tr, "if save, let id {", "watch saves to Health only when the person saves workouts and the phone workout is known");

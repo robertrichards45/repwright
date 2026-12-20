@@ -1,4 +1,4 @@
-"""Check the signing profile and write a fixed internal-only export policy."""
+"""Check the signing profile and write a external-eligible TestFlight export policy."""
 import datetime as dt
 import os
 import plistlib
@@ -111,7 +111,7 @@ def export_policy(profile, team, now, widget=None, watch=None, complication=None
         "teamID": team,
         "signingCertificate": "Apple Distribution",
         "provisioningProfiles": profiles,
-        "testFlightInternalTestingOnly": True,
+        "testFlightInternalTestingOnly": False,
         "manageAppVersionAndBuildNumber": False,
     }
 
