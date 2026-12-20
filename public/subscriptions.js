@@ -87,8 +87,38 @@
     };
   }
 
+  // The native bridge delivers {op, result} or {op, results}. A native success
+  // carries a receipt for the server, never authority to change local tier.
+  function decodeStoreKitResult(detail) {
+    if (!detail || typeof detail !== "object") return null;
+    const message = value => typeof value === "string" ? value.trim().slice(0, 240) : "";
+    const receipt = value => value?.status === "purchased" &&
+      typeof value.signedTransactionInfo === "string" && value.signedTransactionInfo.length > 0 &&
+      value.signedTransactionInfo.length <= 12000 ? value.signedTransactionInfo : null;
+    if (detail.op === "purchase") {
+      const result = detail.result;
+      if (result?.status === "cancelled") return { state:"cancelled", receipts:[] };
+      if (result?.status === "pending") return { state:"pending", receipts:[] };
+      if (result?.status === "failed") return { state:"failed", receipts:[], message:message(result.error) };
+      const signed = receipt(result);
+      return signed ? { state:"verify", receipts:[signed] } : null;
+    }
+    if (detail.op === "restore") {
+      if (detail.restoreStatus === "unavailable") return { state:"failed", receipts:[], message:"Restoring purchases is unavailable in this build." };
+      if (detail.restoreStatus === "failed") return { state:"failed", receipts:[], message:"Could not restore purchases from the App Store. Please try again." };
+      if (detail.restoreStatus !== undefined && detail.restoreStatus !== "completed") return null;
+      if (!Array.isArray(detail.results) || detail.results.length > 100) return null;
+      const receipts = [...new Set(detail.results.map(receipt).filter(Boolean))];
+      if (receipts.length) return { state:"verify", receipts };
+      if (!detail.results.length) return { state:"empty", receipts:[] };
+      return { state:"failed", receipts:[], message:"The App Store did not return a verifiable purchase. Please try again." };
+    }
+    return null;
+  }
+
   const api = Object.freeze({
     TIERS,
+    decodeStoreKitResult,
     FAMILY_SHARING_PRIVACY,
     formatEntitlementStatus,
     buildAccountDeletionSummary,

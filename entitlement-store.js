@@ -184,6 +184,69 @@ function createEntitlementStore(filePath = "", { now = () => new Date() } = {}) 
     return { ok: true, entitlements: resolveForAccount(id) };
   }
 
+  // Only call after matching an independently verified StoreKit receipt to
+  // this app account. Keep one grant per chain; never replay an older grant
+  // over a newer transaction or report success on memory-only storage.
+  function recordOwnedStoreKitPurchase({subject, tier, transactionId:tx, originalTransactionId:original, purchaseDateMs, expiresAtMs} = {}) {
+    const ts = now().getTime();
+    const idPattern = /^[A-Za-z0-9][A-Za-z0-9_-]{3,127}$/;
+    if (!/^acct_[A-Za-z0-9_-]{1,90}$/.test(subject || "") || !["pro","elite"].includes(tier) ||
+        typeof tx !== "string" || typeof original !== "string" || !idPattern.test(tx) || !idPattern.test(original) ||
+        !Number.isSafeInteger(purchaseDateMs) || purchaseDateMs <= 0 || purchaseDateMs > ts ||
+        !Number.isSafeInteger(expiresAtMs) || expiresAtMs <= ts) {
+      return {ok:false, error:"A current signed subscription is required."};
+    }
+    if (!filePath || !path.isAbsolute(filePath)) return {ok:false, error:"Durable purchase storage is unavailable."};
+    const keys=[...new Set([tx,original])];
+    for (const key of keys) {
+      if (Object.hasOwn(state.revokedTransactions,key)) return {ok:false, revoked:true, error:"Purchase was revoked."};
+      if (Object.hasOwn(state.transactions,key) && state.transactions[key] !== subject) {
+        return {ok:false, conflict:true, error:"Purchase belongs to a different account."};
+      }
+    }
+    const index=state.grants.findIndex(g=>g.kind==="store" && g.subject===subject &&
+      (g.originalTransactionId===original || g.transactionId===original || g.transactionId===tx));
+    const prior=index<0 ? null : state.grants[index];
+    if (prior && (prior.originalTransactionId!==original || !Number.isSafeInteger(prior.purchaseDateMs))) {
+      return {ok:false, conflict:true, error:"Existing purchase requires account migration."};
+    }
+    if (prior && prior.status!=="active") return {ok:false, revoked:true, error:"Purchase was revoked."};
+    if (prior && (prior.purchaseDateMs > purchaseDateMs ||
+        (prior.purchaseDateMs === purchaseDateMs && prior.transactionId!==tx))) {
+      return {ok:true, superseded:true, entitlements:resolveForAccount(subject)};
+    }
+    if (prior?.transactionId===tx) {
+      if (prior.tier!==tier || prior.purchaseDateMs!==purchaseDateMs || prior.expiresAt!==expiresAtMs) {
+        return {ok:false, conflict:true, error:"Purchase data changed unexpectedly."};
+      }
+      return {ok:true, duplicate:true, entitlements:resolveForAccount(subject)};
+    }
+    const priorAccounts = Object.hasOwn(state.accounts,subject);
+    const priorAudit = state.audit.slice();
+    const priorKeys = keys.map(key=>[key,Object.hasOwn(state.transactions,key),state.transactions[key]]);
+    ensureAccount(subject);
+    for (const key of keys) state.transactions[key]=subject;
+    const grant = {id:prior?.id || randomUUID(),subject,kind:"store",tier,verifiedTransaction:true,
+      transactionId:tx,originalTransactionId:original,purchaseDateMs,familyShared:false,status:"active",
+      startsAt:purchaseDateMs,expiresAt:expiresAtMs};
+    if (prior) state.grants[index]=grant; else state.grants.push(grant);
+    auditEntry("record_owned_storekit_purchase",subject,`${tier}:${tx}`);
+    if (!saveToDisk()) {
+      if (prior) state.grants[index]=prior; else state.grants.pop();
+      if (!priorAccounts) delete state.accounts[subject];
+      for (const [key,had,value] of priorKeys) {if(had) state.transactions[key]=value; else delete state.transactions[key];}
+      state.audit=priorAudit;
+      return {ok:false,error:"Durable purchase write failed."};
+    }
+    return {ok:true,entitlements:resolveForAccount(subject)};
+  }
+
+  function hasCurrentOwnedStoreKitTransaction(subject,transactionId) {
+    return state.grants.some(g=>g.kind==="store" && g.subject===subject && g.transactionId===transactionId &&
+      g.status==="active" && g.expiresAt>now().getTime() && Number.isSafeInteger(g.purchaseDateMs) &&
+      !Object.hasOwn(state.revokedTransactions,transactionId));
+  }
+
   function resolveForAccount(subject) {
     const id = String(subject || "").trim();
     if (!/^[A-Za-z0-9_-]{1,96}$/.test(id)) {
@@ -356,6 +419,8 @@ function createEntitlementStore(filePath = "", { now = () => new Date() } = {}) 
     grantLifetimeElite,
     revokeGrant,
     recordPurchase,
+    recordOwnedStoreKitPurchase,
+    hasCurrentOwnedStoreKitTransaction,
     claimTransaction,
     revokeByTransaction,
     applyRenewal,

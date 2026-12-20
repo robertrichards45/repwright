@@ -23,6 +23,8 @@ export type StoreKitPurchaseResult = {
 type StoreKitModule = {
   loadProducts(ids: string[]): Promise<StoreKitProduct[]>;
   purchase(productId: string): Promise<StoreKitPurchaseResult>;
+  purchaseForAccount?(productId: string, appAccountToken: string): Promise<StoreKitPurchaseResult>;
+  finishForAccount?(transactionId: string, ticket: string, baseURL: string): Promise<boolean>;
   restorePurchases(): Promise<StoreKitPurchaseResult[]>;
   currentEntitlements(): Promise<StoreKitPurchaseResult[]>;
 };
@@ -56,11 +58,33 @@ export async function purchaseSubscription(productId: string): Promise<StoreKitP
   }
 }
 
-export async function restoreSubscriptions(): Promise<StoreKitPurchaseResult[]> {
-  if (!storeKit?.restorePurchases) return [];
+export async function purchaseSubscriptionForAccount(productId: string, appAccountToken: string): Promise<StoreKitPurchaseResult> {
+  if (!storeKit?.purchaseForAccount) return { status: 'failed', error: 'This build does not support account purchase rehearsal.' };
+  if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(appAccountToken)) {
+    return { status: 'failed', error: 'Sign in again before purchasing.' };
+  }
   try {
-    return await storeKit.restorePurchases();
+    return await storeKit.purchaseForAccount(productId, appAccountToken);
   } catch {
-    return [];
+    return { status: 'failed', error: 'Account purchase did not complete.' };
+  }
+}
+
+export async function finishSubscriptionForAccount(transactionId: string, ticket: string, baseURL: string): Promise<boolean> {
+  if (!storeKit?.finishForAccount) return false;
+  try { return await storeKit.finishForAccount(transactionId, ticket, baseURL); }
+  catch { return false; }
+}
+
+export type StoreKitRestoreResult =
+  | { restoreStatus: 'completed'; results: StoreKitPurchaseResult[] }
+  | { restoreStatus: 'failed' | 'unavailable' };
+
+export async function restoreSubscriptions(): Promise<StoreKitRestoreResult> {
+  if (!storeKit?.restorePurchases) return { restoreStatus: 'unavailable' };
+  try {
+    return { restoreStatus: 'completed', results: await storeKit.restorePurchases() };
+  } catch {
+    return { restoreStatus: 'failed' };
   }
 }

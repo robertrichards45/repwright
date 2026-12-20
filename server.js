@@ -106,7 +106,7 @@ const FEEDBACK = createFeedbackStore(process.env.RW_FEEDBACK_FILE, {publicDir:PU
 // Owner Center; without it the dashboard endpoints answer 503 and nothing can be read back.
 const { createDiagnosticsStore } = require("./diagnostics-store");
 const { createEntitlementStore } = require("./entitlement-store");
-const { verifyTransactionPayload, parseAppleServerNotification } = require("./subscription-verifier");
+const { verifyTransactionPayload, parseAppleServerNotification, isProductionRuntime } = require("./subscription-verifier");
 const { createAccountPurgeService } = require("./account-purge");
 const DIAG_DIR = process.env.RW_DIAGNOSTICS_DIR?.trim() || (process.env.RW_FEEDBACK_FILE ? path.dirname(process.env.RW_FEEDBACK_FILE) : "");
 const DIAG = createDiagnosticsStore(DIAG_DIR, {publicDir:PUB, ownerKey:process.env.RW_OWNER_KEY || "", warn:console.warn});
@@ -126,7 +126,22 @@ const allowMemory = createRouteWindow({requests:60});
 const MEMORY_ROUTES = createCoachMemoryRoutes(MEMORY_STORE, {
   send, readBody, sameOrigin:sameDeviceOrigin, allowRate:allowMemory,
 });
-const ENTITLEMENTS = createEntitlementStore(process.env.RW_ENTITLEMENTS_FILE?.trim() || (DIAG_DIR ? path.join(DIAG_DIR, "entitlements.json") : ""));
+const entitlementFile = process.env.RW_ENTITLEMENTS_FILE?.trim() || (DIAG_DIR ? path.join(DIAG_DIR, "entitlements.json") : "");
+const ENTITLEMENTS = createEntitlementStore(entitlementFile);
+// Dark, non-production rehearsal only. Never activate Apple products or move
+// legacy grants while the purchase/restore and lifecycle gates are open.
+const STOREKIT_ACCOUNT_SANDBOX = process.env.RW_STOREKIT_ACCOUNT_SANDBOX === "1" &&
+  !isProductionRuntime() && !process.env.RAILWAY_ENVIRONMENT && !process.env.RAILWAY_ENVIRONMENT_NAME;
+const STOREKIT_ACCOUNT_SANDBOX_READY = STOREKIT_ACCOUNT_SANDBOX && MEMORY_STORE.enabled && path.isAbsolute(entitlementFile);
+const STOREKIT_FINISH_TICKETS = new Map();
+function storeKitFinishTicket(transactionId, subject, accountToken) {
+  const now=Date.now();
+  for (const [key,row] of STOREKIT_FINISH_TICKETS) if (row.expiresAt<=now) STOREKIT_FINISH_TICKETS.delete(key);
+  if (STOREKIT_FINISH_TICKETS.size>=256) return null;
+  const id=randomUUID();
+  STOREKIT_FINISH_TICKETS.set(id,{transactionId,subject,accountToken,expiresAt:now+120000});
+  return id;
+}
 const VERIFIED_SUBS = new Map();
 const ACCOUNT_PURGE = createAccountPurgeService({
   tombstoneFile: DIAG_DIR ? path.join(DIAG_DIR, "account-tombstones.json") : "",
@@ -534,13 +549,46 @@ const server = http.createServer(async (req, res) => {
       }
       return send(res, 404, {error:"Not found."});
     }
+    if (p === "/api/subscriptions/finish-ticket" && req.method === "POST") {
+      const noStore = {"Cache-Control":"no-store"};
+      if (!STOREKIT_ACCOUNT_SANDBOX_READY) return send(res, 404, {error:"Not found."}, undefined, noStore);
+      if (!sameDeviceOrigin(req)) return send(res, 400, {error:"Invalid subscription request."}, undefined, noStore);
+      let body; try { body = await readBody(req, 2048); } catch { return send(res, 400, {error:"Invalid payload."}, undefined, noStore); }
+      const {ticket,transactionId,appAccountToken} = body || {};
+      if (typeof ticket!=="string" || ticket.length!==36 || typeof appAccountToken!=="string") {
+        return send(res, 403, {error:"Purchase acknowledgment is unavailable."}, undefined, noStore);
+      }
+      const row=STOREKIT_FINISH_TICKETS.get(ticket);
+      if (!row || row.expiresAt<=Date.now() || row.transactionId!==transactionId ||
+          row.accountToken!==appAccountToken.toLowerCase() || ACCOUNT_PURGE.isDeleted(row.subject) ||
+          !ENTITLEMENTS.hasCurrentOwnedStoreKitTransaction(row.subject,transactionId)) {
+        return send(res, 403, {error:"Purchase acknowledgment is unavailable."}, undefined, noStore);
+      }
+      STOREKIT_FINISH_TICKETS.delete(ticket);
+      return send(res, 200, {ok:true}, undefined, noStore);
+    }
+    if (p === "/api/subscriptions/account-token" && req.method === "POST") {
+      const noStore = {"Cache-Control":"no-store"};
+      if (!STOREKIT_ACCOUNT_SANDBOX) return send(res, 404, {error:"Not found."}, undefined, noStore);
+      if (!STOREKIT_ACCOUNT_SANDBOX_READY) return send(res, 503, {error:"Subscription testing is temporarily unavailable."}, undefined, noStore);
+      if (!sameDeviceOrigin(req)) return send(res, 400, {error:"Invalid subscription request."}, undefined, noStore);
+      const account = MEMORY_STORE.getSessionAccount(req.headers);
+      if (!account) return send(res, 401, {error:"Sign in before purchasing."}, undefined, noStore);
+      if (ACCOUNT_PURGE.isDeleted(`acct_${account.id}`)) return send(res, 410, {error:"Account has been permanently deleted."}, undefined, noStore);
+      const token = MEMORY_STORE.getOrCreateStoreKitAccountToken(req.headers);
+      if (!token) return send(res, 401, {error:"Sign in before purchasing."}, undefined, noStore);
+      return send(res, 200, {ok:true, appAccountToken:token}, undefined, noStore);
+    }
     if (p === "/api/entitlements" && req.method === "GET") {
       const noStore = {"Cache-Control":"no-store"};
       const passHeader = typeof req.headers["x-rw-pass"] === "string" ? req.headers["x-rw-pass"] : "";
       const deviceAuthorized = DEVICE_ACCESS.enabled && DEVICE_ACCESS.authorized(req.headers);
       const appPass = !!PASS && equalSecret(passHeader, PASS);
-      if (!deviceAuthorized && !appPass) return send(res, 401, {error:"Authentication required."}, undefined, noStore);
-      const subject = createHash("sha256").update(passHeader || String(req.headers.cookie || "device")).digest("hex").slice(0, 32);
+      if (STOREKIT_ACCOUNT_SANDBOX && !STOREKIT_ACCOUNT_SANDBOX_READY) return send(res, 503, {error:"Subscription testing is temporarily unavailable."}, undefined, noStore);
+      const signedIn = STOREKIT_ACCOUNT_SANDBOX ? MEMORY_STORE.getSessionAccount(req.headers) : null;
+      if (STOREKIT_ACCOUNT_SANDBOX ? !signedIn : (!deviceAuthorized && !appPass)) return send(res, 401, {error:"Authentication required."}, undefined, noStore);
+      const subject = signedIn ? `acct_${signedIn.id}` :
+        createHash("sha256").update(passHeader || String(req.headers.cookie || "device")).digest("hex").slice(0, 32);
       if (ACCOUNT_PURGE.isDeleted(subject)) return send(res, 410, {error:"Account has been permanently deleted."}, undefined, noStore);
       return send(res, 200, {ok:true, subject, ...ENTITLEMENTS.resolveForAccount(subject)}, undefined, noStore);
     }
@@ -550,12 +598,28 @@ const server = http.createServer(async (req, res) => {
       const passHeader = typeof req.headers["x-rw-pass"] === "string" ? req.headers["x-rw-pass"] : "";
       const deviceAuthorized = DEVICE_ACCESS.enabled && DEVICE_ACCESS.authorized(req.headers);
       const appPass = !!PASS && equalSecret(passHeader, PASS);
-      if (!deviceAuthorized && !appPass) return send(res, 401, {error:"Authentication required."}, undefined, noStore);
-      const subject = createHash("sha256").update(passHeader || String(req.headers.cookie || "device")).digest("hex").slice(0, 32);
+      if (STOREKIT_ACCOUNT_SANDBOX && !STOREKIT_ACCOUNT_SANDBOX_READY) return send(res, 503, {error:"Subscription testing is temporarily unavailable."}, undefined, noStore);
+      const signedIn = STOREKIT_ACCOUNT_SANDBOX ? MEMORY_STORE.getSessionAccount(req.headers) : null;
+      if (STOREKIT_ACCOUNT_SANDBOX ? !signedIn : (!deviceAuthorized && !appPass)) return send(res, 401, {error:"Authentication required."}, undefined, noStore);
+      const subject = signedIn ? `acct_${signedIn.id}` :
+        createHash("sha256").update(passHeader || String(req.headers.cookie || "device")).digest("hex").slice(0, 32);
       if (ACCOUNT_PURGE.isDeleted(subject)) return send(res, 410, {error:"Account has been permanently deleted."}, undefined, noStore);
       let body; try { body = await readBody(req, 16384); } catch { return send(res, 400, {error:"Invalid payload."}, undefined, noStore); }
-      const v = verifyTransactionPayload(body);
+      const signedAccountToken = signedIn ? MEMORY_STORE.getStoreKitAccountToken(req.headers) : null;
+      if (signedIn && !signedAccountToken) return send(res, 403, {error:"This purchase could not be verified for the signed-in account."}, undefined, noStore);
+      const v = verifyTransactionPayload(body, signedIn ? {
+        expectedAppAccountToken:signedAccountToken, allowedEnvironments:new Set(["Sandbox"]),
+      } : undefined);
       if (!v.ok) return send(res, v.statusCode || 403, {error:v.error}, undefined, noStore);
+      if (signedIn) {
+        if (!v.active || v.status !== "active") return send(res, 409, {ok:false,error:"A current App Store subscription is required for this test."}, undefined, noStore);
+        const rec = ENTITLEMENTS.recordOwnedStoreKitPurchase({subject,...v});
+        if (!rec.ok) return send(res, rec.revoked ? 403 : rec.conflict ? 409 : /Durable/.test(rec.error) ? 500 : 400,
+          {ok:false,error:rec.error}, undefined, noStore);
+        const finishTicket=rec.superseded ? null : storeKitFinishTicket(v.transactionId,subject,signedAccountToken);
+        return send(res, 200, {ok:true,subject,...v,entitlements:rec.entitlements,
+          ...(rec.superseded ? {superseded:true} : {}), ...(finishTicket ? {finishTicket} : {})}, undefined, noStore);
+      }
       const claim = ENTITLEMENTS.claimTransaction(v.transactionId, subject);
       if (!claim.ok) {
         const code = claim.conflict ? 409 : claim.revoked ? 403 : /Durable/i.test(claim.error || "") ? 500 : 400;
@@ -579,6 +643,7 @@ const server = http.createServer(async (req, res) => {
     }
     if (p === "/api/subscriptions/apple-webhook" && req.method === "POST") {
       const noStore = {"Cache-Control":"no-store"};
+      if (STOREKIT_ACCOUNT_SANDBOX) return send(res, 503, {error:"Subscription lifecycle testing is not enabled."}, undefined, noStore);
       const hookSecret = process.env.RW_APPLE_WEBHOOK_SECRET || "";
       if (hookSecret && !equalSecret(String(req.headers["x-apple-webhook-secret"] || ""), hookSecret)) {
         return send(res, 401, {error:"Unauthorized webhook."}, undefined, noStore);

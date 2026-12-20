@@ -11,7 +11,7 @@
 
 const fs = require("node:fs");
 const path = require("node:path");
-const { randomBytes, createHash, scryptSync, timingSafeEqual } = require("node:crypto");
+const { randomBytes, randomUUID, createHash, scryptSync, timingSafeEqual } = require("node:crypto");
 const Engine = require("./public/coach-memory-engine");
 
 let DatabaseSync;
@@ -110,6 +110,12 @@ function createCoachMemoryStore(dbFile, { publicDir, now = Date.now, warn = () =
       password_salt TEXT NOT NULL,
       created_at INTEGER NOT NULL,
       updated_at INTEGER NOT NULL
+    ) STRICT;
+
+    CREATE TABLE IF NOT EXISTS storekit_account_tokens (
+      account_id TEXT PRIMARY KEY,
+      account_token TEXT NOT NULL UNIQUE,
+      FOREIGN KEY (account_id) REFERENCES accounts(id) ON DELETE CASCADE
     ) STRICT;
 
     CREATE TABLE IF NOT EXISTS sessions (
@@ -434,6 +440,31 @@ function createCoachMemoryStore(dbFile, { publicDir, now = Date.now, warn = () =
       return null;
     }
     return { id: row.id, owner: `acct:${row.id}`, email: row.email_norm, displayName: row.display_name };
+  }
+
+  // StoreKit accepts a UUID and signs it back into the transaction. Keep it
+  // stable across device sessions, independent of email and app access secrets.
+  // Call only from the signed-in purchase path; request bodies supply no ID.
+  function getOrCreateStoreKitAccountToken(headers) {
+    return withTx(() => {
+      const account = getSessionAccount(headers);
+      if (!account) return null;
+      const find = db.prepare("SELECT account_token FROM storekit_account_tokens WHERE account_id = ?");
+      const existing = find.get(account.id);
+      if (existing) return existing.account_token;
+      const token = randomUUID();
+      db.prepare("INSERT INTO storekit_account_tokens (account_id, account_token) VALUES (?, ?)")
+        .run(account.id, token);
+      return token;
+    });
+  }
+
+  // Verification must not mint a token or accept an identifier from the client.
+  function getStoreKitAccountToken(headers) {
+    const account = getSessionAccount(headers);
+    if (!account) return null;
+    return db.prepare("SELECT account_token FROM storekit_account_tokens WHERE account_id = ?")
+      .get(account.id)?.account_token ?? null;
   }
 
   function destroySession(headers) {
@@ -831,7 +862,8 @@ function createCoachMemoryStore(dbFile, { publicDir, now = Date.now, warn = () =
         db.prepare("DELETE FROM accounts WHERE id = ?").run(acctId);
         acctRem =
           db.prepare("SELECT COUNT(*) AS n FROM sessions WHERE account_id = ?").get(acctId).n +
-          db.prepare("SELECT COUNT(*) AS n FROM accounts WHERE id = ?").get(acctId).n;
+          db.prepare("SELECT COUNT(*) AS n FROM accounts WHERE id = ?").get(acctId).n +
+          db.prepare("SELECT COUNT(*) AS n FROM storekit_account_tokens WHERE account_id = ?").get(acctId).n;
       }
       const rem =
         acctRem +
@@ -852,6 +884,8 @@ function createCoachMemoryStore(dbFile, { publicDir, now = Date.now, warn = () =
     authenticateAccount,
     createSession,
     getSessionAccount,
+    getOrCreateStoreKitAccountToken,
+    getStoreKitAccountToken,
     destroySession,
     sessionCookieHeader,
     clearSessionCookieHeader,

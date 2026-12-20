@@ -125,6 +125,7 @@ function verifyTransactionPayload(
         .split(",").map(s => s.trim()).filter(Boolean)
     ),
     allowPublicKeyOverride = !isProductionRuntime(),
+    expectedAppAccountToken,
   } = {}
 ) {
   if (!body || typeof body !== "object" || Array.isArray(body)) {
@@ -145,6 +146,16 @@ function verifyTransactionPayload(
   }
 
   const payload = verifiedJws.payload;
+  if (expectedAppAccountToken !== undefined) {
+    const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+    const signedToken = payload.appAccountToken;
+    if (typeof expectedAppAccountToken !== "string" || !uuid.test(expectedAppAccountToken) ||
+        typeof signedToken !== "string" || !uuid.test(signedToken) ||
+        signedToken.toLowerCase() !== expectedAppAccountToken.toLowerCase() ||
+        payload.inAppOwnershipType !== "PURCHASED") {
+      return { ok:false, statusCode:403, error:"This purchase could not be verified for the signed-in account." };
+    }
+  }
   const bundleId = String(payload.bundleId || "").trim();
   if (expectedBundleId && bundleId !== expectedBundleId) {
     return { ok: false, statusCode: 403, error: "Transaction bundleId does not match BeyondRep." };
@@ -166,6 +177,12 @@ function verifyTransactionPayload(
     return { ok: false, statusCode: 400, error: "Valid signed transactionId is required." };
   }
 
+  const original = payload.originalTransactionId ? String(payload.originalTransactionId) : transactionId;
+  if (expectedAppAccountToken !== undefined &&
+      (!/^[A-Za-z0-9_-]{4,128}$/.test(original) || !Number.isSafeInteger(payload.purchaseDate) ||
+        payload.purchaseDate <= 0 || payload.purchaseDate > nowMs)) {
+    return { ok:false, statusCode:400, error:"Signed purchase date and transaction chain are required." };
+  }
   const revoked = payload.revocationDate != null;
   const expiresAtMs = Number.isFinite(payload.expiresDate)
     ? Number(payload.expiresDate)
@@ -188,7 +205,8 @@ function verifyTransactionPayload(
     tier: active ? product.tier : "free",
     status: revoked ? "revoked" : expired ? "expired" : inGrace ? "grace_period" : "active",
     transactionId,
-    originalTransactionId: payload.originalTransactionId ? String(payload.originalTransactionId) : transactionId,
+    originalTransactionId: original,
+    ...(expectedAppAccountToken !== undefined ? {purchaseDateMs:payload.purchaseDate} : {}),
     expiresAtMs,
     familyShared: payload.inAppOwnershipType === "FAMILY_SHARED",
     active,

@@ -13676,36 +13676,82 @@ VIEWS.subscriptions = () => {
 };
 VIEWS.subscriptions.after = () => {
   for (const b of document.querySelectorAll("[data-storekit-buy]")) {
-    b.onclick = () => native({ type: "storekitPurchase", productId: b.dataset.storekitBuy });
+    b.onclick = async () => {
+      const productId = b.dataset.storekitBuy;
+      if (!["localhost","127.0.0.1"].includes(location.hostname)) {
+        native({ type:"storekitPurchase", productId });
+        return;
+      }
+      // Loopback rehearsal must never fall back to an unbound purchase.
+      if (b.disabled) return;
+      const settingsAtStart = S?.settings;
+      b.disabled = true;
+      try {
+        const r = await fetch("/api/subscriptions/account-token", {method:"POST", cache:"no-store"});
+        const body = await r.json().catch(() => null);
+        if (!b.isConnected || route() !== "subscriptions" || S?.settings !== settingsAtStart) return;
+        if (r.status === 401) return toast("Sign in before testing a subscription purchase.");
+        if (!r.ok || !body?.ok || !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(body.appAccountToken || "")) {
+          return toast("Subscription rehearsal is unavailable. No purchase was started.");
+        }
+        if (!native({type:"storekitPurchaseForAccount", productId, appAccountToken:body.appAccountToken})) {
+          toast("Open the rehearsal build to use StoreKit.");
+        }
+      } catch {
+        if (b.isConnected) toast("Could not verify your account. No purchase was started.");
+      } finally {
+        b.disabled = false;
+      }
+    };
   }
   const restoreBtn = $("#storekitRestoreBtn");
   if (restoreBtn) restoreBtn.onclick = () => native({ type: "storekitRestore" });
   if (!window._rwStorekitListenerBound) {
     window._rwStorekitListenerBound = true;
     window.addEventListener("rw-storekit-result", async ev => {
-      const detail = ev?.detail || {};
-      if (!detail.ok) {
-        if (detail.error && !/cancel/i.test(String(detail.error))) toast(String(detail.error));
-        return;
-      }
-      if (!detail.signedTransactionInfo) return;
+      const event = window.RWSubscriptions?.decodeStoreKitResult?.(ev?.detail);
+      if (!event || event.state === "cancelled") return;
+      if (event.state === "failed") return toast(event.message || "App Store purchase did not complete.");
+      if (event.state === "pending") return toast("Apple approval is pending. No subscription has been activated here.");
+      if (event.state === "empty") return toast("No restorable App Store purchases were returned.");
+      const settingsAtStart = S?.settings;
+      if (!settingsAtStart) return;
+      const pass = settingsAtStart.aiPass || "";
       try {
-        const vr = await fetch("/api/subscriptions/verify", {
-          method: "POST",
-          headers: { "content-type": "application/json", "x-rw-pass": S.settings.aiPass || "" },
-          body: JSON.stringify({ signedTransactionInfo: detail.signedTransactionInfo }),
-        });
-        const vb = await vr.json().catch(() => null);
-        if (!vr.ok || !vb?.ok) {
-          toast(vb?.error || "Could not verify App Store purchase with server.");
-          return;
+        let verified = 0;
+        const finish = [];
+        for (const signedTransactionInfo of event.receipts) {
+          if (S?.settings !== settingsAtStart || (S.settings.aiPass || "") !== pass) return;
+          const vr = await fetch("/api/subscriptions/verify", {
+            method:"POST", headers:{ "content-type":"application/json", "x-rw-pass":pass },
+            body:JSON.stringify({ signedTransactionInfo }),
+          });
+          const vb = await vr.json().catch(() => null);
+          if (vr.ok && vb?.ok) {
+            verified++;
+            if (["localhost","127.0.0.1"].includes(location.hostname) &&
+                typeof vb.subject==="string" && typeof vb.transactionId==="string" &&
+                typeof vb.finishTicket==="string" && vb.finishTicket.length===36) {
+              finish.push({transactionId:vb.transactionId,ticket:vb.finishTicket,subject:vb.subject});
+            }
+          }
         }
-        const er = await fetch("/api/entitlements", { headers: { "x-rw-pass": S.settings.aiPass || "" } });
+        if (!verified) return toast("Could not verify App Store purchase with server.");
+        if (S?.settings !== settingsAtStart || (S.settings.aiPass || "") !== pass) return;
+        const er = await fetch("/api/entitlements", { headers:{ "x-rw-pass":pass } });
         const eb = await er.json().catch(() => null);
-        if (er.ok && eb?.ok && S?.settings) {
-          S.settings.serverTier = eb.tier || vb.tier || "free";
+        if (S?.settings !== settingsAtStart || (S.settings.aiPass || "") !== pass) return;
+        if (!er.ok || !eb?.ok || !["free","pro","elite"].includes(eb.tier)) {
+          return toast("Purchase received, but current access could not be confirmed. Try Restore Purchases.");
         }
-        toast(vb.active ? `Subscription active (${vb.tier || "verified"}).` : "Subscription status updated.");
+        S.settings.serverTier = eb.tier;
+        if (eb.tier !== "free") {
+          for (const ack of finish) if (ack.subject===eb.subject) {
+            native({type:"storekitFinishForAccount",transactionId:ack.transactionId,ticket:ack.ticket});
+          }
+        }
+        toast(verified < event.receipts.length ? "Some purchases could not be verified. Current access was refreshed." :
+          eb.tier === "free" ? "Purchase checked. No active paid access was found." : `Subscription access confirmed (${eb.tier}).`);
         render();
       } catch {
         toast("Network error verifying purchase. Tap Restore Purchases once back online.");

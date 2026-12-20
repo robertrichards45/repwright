@@ -45,3 +45,24 @@ test("Family Sharing strictly isolates personal fitness data and account deletio
   assert.ok(del.deletes.some(d => /12 sessions/.test(d)));
   assert.match(del.appleBillingNote, /Apple Account Subscriptions/i);
 });
+
+test("the native purchase and restore envelopes emit only receipts for server verification", () => {
+  const p = signedTransactionInfo => ({ status:"purchased", signedTransactionInfo });
+  assert.deepEqual(S.decodeStoreKitResult({ op:"purchase", result:p("fixtureA") }), {state:"verify", receipts:["fixtureA"]});
+  assert.deepEqual(S.decodeStoreKitResult({ op:"restore", results:[p("fixtureA"), p("fixtureB"), p("fixtureA"), {status:"pending"}] }),
+    {state:"verify", receipts:["fixtureA","fixtureB"]});
+  assert.equal(S.decodeStoreKitResult({ok:true, signedTransactionInfo:"legacy_untrusted"}), null);
+  assert.equal(S.decodeStoreKitResult({op:"purchase", result:p("x".repeat(12001))}), null);
+  for (const status of ["cancelled","pending","failed"]) {
+    const result = S.decodeStoreKitResult({op:"purchase", result:{status, signedTransactionInfo:"no"}});
+    assert.equal(result.state,status);
+    assert.deepEqual(result.receipts,[]);
+  }
+  assert.equal(S.decodeStoreKitResult({op:"restore", results:[]}).state,"empty");
+  assert.equal(S.decodeStoreKitResult({op:"restore", restoreStatus:"completed", results:[]}).state,"empty");
+  assert.equal(S.decodeStoreKitResult({op:"restore", restoreStatus:"unavailable"}).state,"failed");
+  assert.equal(S.decodeStoreKitResult({op:"restore", restoreStatus:"failed", results:[p("stale")]}).state,"failed");
+  assert.equal(S.decodeStoreKitResult({op:"restore", restoreStatus:"completed", results:[{status:"purchased"}]}).state,"failed");
+  assert.equal(S.decodeStoreKitResult({op:"restore", restoreStatus:"unknown", results:[p("stale")]}),null);
+
+});
