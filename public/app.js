@@ -156,6 +156,7 @@ const saveActive = async () => {
       }
     }
     await RWDB.put("kv", "active", ACTIVE && JSON.parse(JSON.stringify(ACTIVE)));
+    try { window.RWWearable?.checkpointWorkoutSnapshot?.(localStorage, ACTIVE); } catch {}
   } catch (error) { warnSave(error); }
   finally {
     localActiveWrites--;
@@ -205,6 +206,15 @@ async function load() {
   for (const [k, v] of await RWDB.all("programs")) PROGS[k] = v;
   SESS = (await RWDB.all("sessions")).map(x => x[1]).sort((a, b) => b.start - a.start);
   ACTIVE = (await RWDB.get("kv", "active")) || null;
+  if (!ACTIVE) {
+    try {
+      const recovered = window.RWWearable?.restoreWorkoutSnapshot?.(localStorage);
+      if (recovered && typeof recovered === "object" && recovered.id) {
+        ACTIVE = recovered;
+        RWDB.put("kv", "active", ACTIVE).catch(() => {});
+      }
+    } catch {}
+  }
   for (const [k, v] of await RWDB.all("meals")) FOOD[k] = v;
   WATER = (await RWDB.get("kv", "hydration").catch(() => null)) ?? null;
   FAST = (await RWDB.get("kv", "fasting").catch(() => null)) ?? null;
@@ -10121,6 +10131,20 @@ function progressLoggedSessions(now=Date.now()){
     return Number.isFinite(day)&&day<=today&&(session.dateOnly===true||session.start<=now);
   });
 }
+let progRangeDays = 28;
+function progressAchievementsAndRangeCard() {
+  const A = window.RWAchievements;
+  if (!A) return "";
+  const summary = A.progressSummary(SESS, progRangeDays);
+  const earned = A.evaluateAchievements(SESS).filter(x => x.earned);
+  return `<section class="card stack" id="progressSummaryCard" aria-label="Range summary and achievements">
+    <div class="row between wrap"><h3>${progRangeDays}-day summary</h3>
+      <div class="seg" role="group" aria-label="Date range">${[7, 28, 90].map(d => `<button type="button" class="${progRangeDays === d ? "on" : ""}" data-prog-range="${d}">${d}d</button>`).join("")}</div>
+    </div>
+    <div class="fp-tiles"><div class="fp-tile"><b>${summary.workouts}</b><span>Workouts</span></div><div class="fp-tile"><b>${summary.totalSets}</b><span>Sets</span></div><div class="fp-tile"><b>${summary.prs}</b><span>PRs</span></div></div>
+    ${earned.length ? `<div class="row wrap" style="gap:6px">${earned.map(b => `<span class="tag gold" title="${esc(b.detail || "")}">${esc(b.title)}</span>`).join("")}</div>` : `<p class="small mute" style="margin:0">Complete workouts to unlock safe consistency and strength milestones.</p>`}
+  </section>`;
+}
 VIEWS.progress = () => {
   const now = trainingDate(); const m = calMonth || new Date(now.getFullYear(), now.getMonth(), 1);
   const first = new Date(m); const startPad = (first.getDay() + 6) % 7; const daysIn = new Date(m.getFullYear(), m.getMonth() + 1, 0).getDate();
@@ -10133,6 +10157,7 @@ VIEWS.progress = () => {
   return `<div class="stack"><section class="card progress-overview" aria-label="Training totals"><header class="row between"><h1>Progress</h1><a class="btn sm" href="#history">History</a></header>
   <div class="fp-tiles"><div class="fp-tile">${ic("train",20)}<b>${loggedSessions.length}</b><span>All workouts</span></div><div class="fp-tile">${ic("cal",20)}<b>${monthN}</b><span>This month</span></div><div class="fp-tile">${ic("star",20)}<b>${prN}</b><span>Records set</span></div></div></section>
   ${milestonesCard()}
+  ${progressAchievementsAndRangeCard()}
   ${trainingLoadCard()}
   ${workoutTargetsCard(new Date())}
   <div class="row"><a class="btn sm" href="#photos">Progress photos</a><a class="btn sm" href="#review">Program review</a>${S.settings.bodyOn ? '<a class="btn sm" href="#body">Body measurements</a>' : ""}</div>
@@ -10148,6 +10173,9 @@ VIEWS.progress = () => {
   <div class="card stack"><h3>Export your data</h3><div class="row"><button class="btn sm" data-act="exportCsv">Sets (CSV)</button><button class="btn sm" data-act="exportFeedbackCsv">Private notes (CSV)</button><button class="btn sm" data-act="backup">Full backup (JSON)</button></div></div></div>`;
 };
 VIEWS.progress.after = () => {
+  for (const btn of document.querySelectorAll("[data-prog-range]")) {
+    btn.onclick = () => { progRangeDays = Number(btn.dataset.progRange) || 28; render(); };
+  }
   const targetForm=$("#workoutTargetForm");
   if(targetForm)targetForm.onsubmit=event=>{
     event.preventDefault();
@@ -12413,6 +12441,71 @@ async function diagnosticsExport(kind) {
 }
 VIEWS.help.after = () => { if (!SERVER.healthAt || Date.now() - SERVER.healthAt > 30000) refreshHealth().then(() => { if (routeName() === "help") render(); }); };
 
+let guideSearchQuery = "";
+VIEWS.guide = () => {
+  const G = window.RWInteractiveGuide;
+  const topics = G ? G.searchTopics(guideSearchQuery) : [];
+  const dismissed = S.settings.guideDismissed === true;
+  return `<div class="stack"><h1>Interactive Guide</h1>
+    <div class="card stack">
+      <label class="f">Search topics<input type="search" id="guideSearchInput" placeholder="e.g. Hey Coach, music, Apple Watch, night shift" value="${esc(guideSearchQuery)}"></label>
+      <div class="row between"><span class="small mute">${topics.length} topic${topics.length === 1 ? "" : "s"}</span>
+        <button type="button" class="btn sm ghost" id="guideDismissBtn">${dismissed ? "Show onboarding hints again" : "Already got it — hide hints"}</button>
+      </div>
+    </div>
+    ${topics.length ? topics.map(t => `<article class="card stack" data-guide-topic="${esc(t.id)}">
+      <div class="row between"><h3>${esc(t.title)}</h3><span class="tag">${esc(t.category || "Guide")}</span></div>
+      <p style="margin:0">${esc(t.summary)}</p>
+      ${t.limitation ? `<p class="small mute" style="margin:0"><b>Platform note:</b> ${esc(t.limitation)}</p>` : ""}
+    </article>`).join("") : `<div class="card empty"><p>${G ? "No matching topics. Try another search." : "Interactive guide module is loading."}</p></div>`}
+  </div>`;
+};
+VIEWS.guide.after = () => {
+  const input = $("#guideSearchInput");
+  if (input) input.oninput = () => { guideSearchQuery = input.value; render(); };
+  const btn = $("#guideDismissBtn");
+  if (btn) btn.onclick = async () => { S.settings.guideDismissed = !S.settings.guideDismissed; await saveState(); render(); };
+};
+
+VIEWS.subscriptions = () => {
+  const Sub = window.RWSubscriptions;
+  const plans = Sub?.PLANS ? Object.values(Sub.PLANS) : [];
+  const familyNote = Sub?.familySharingPolicy ? Sub.familySharingPolicy().summary : "Family Sharing shares subscription access only — never your workouts, nutrition, health data, or Coach memory.";
+  return `<div class="stack"><h1>Subscription & Account</h1>
+    <div class="card stack"><h3>Plans</h3>
+      ${plans.length ? `<div class="list">${plans.map(p => `<div class="li"><span class="grow"><b>${esc(p.name)}</b><span class="small mute">${esc(p.summary || "")}</span></span></div>`).join("")}</div>`
+        : `<p class="small mute" style="margin:0">Essential, Pro, and Elite tiers are managed via Apple App Store in-app purchases on iOS. Founding tester Lifetime Elite grants remain account-bound and free.</p>`}
+      <p class="small mute" style="margin:0">${esc(familyNote)}</p>
+    </div>
+    <div class="card stack"><h3>Delete account & all data</h3>
+      <p class="small mute" style="margin:0">Permanently deletes your BeyondRep workouts, programs, nutrition logs, Coach memory, and disconnects this device session. Type <b>DELETE</b> to confirm.</p>
+      <label class="f">Confirmation<input type="text" id="deleteAccountConfirmInput" autocomplete="off" placeholder="Type DELETE"></label>
+      <div class="row"><button type="button" class="btn pri" id="deleteAccountBtn" style="background:var(--acc)">Delete account & local data</button></div>
+    </div>
+  </div>`;
+};
+VIEWS.subscriptions.after = () => {
+  const btn = $("#deleteAccountBtn");
+  if (!btn) return;
+  btn.onclick = async () => {
+    const val = String($("#deleteAccountConfirmInput")?.value || "").trim();
+    if (val !== "DELETE") { toast("Type DELETE to confirm account deletion."); return; }
+    btn.disabled = true;
+    try {
+      await fetch("/api/account/delete", {
+        method: "POST",
+        headers: { "content-type": "application/json", "x-rw-pass": S.settings.aiPass || "" },
+        body: JSON.stringify({ confirm: "DELETE" }),
+      }).catch(() => {});
+      try { window.RWWearable?.checkpointWorkoutSnapshot?.(localStorage, null); } catch {}
+      await RWDB.wipe();
+      coachDraftStore("");
+      location.hash = "#today";
+      location.reload();
+    } finally { btn.disabled = false; }
+  };
+};
+
 // RW-P50.03: one page listing what Coach uses, where each item came from, and how to change or remove it.
 VIEWS.coachmemory = () => {
   const P = S.profile || {}, mem = RWMemory.normalize(S.coachMemory);
@@ -12482,8 +12575,8 @@ const moreGroups = () => [
   ["Coach", [["coach","Coach chat"],["coachmemory","What Coach knows about me"]]],
   ["Body & nutrition", [["fuel","Nutrition"],["body","Body measurements"],["photos","Private progress photos"]]],
   ["Gym tools", [["tools","Plates, warm-ups & 1RM"],["camera","Camera coach (squat, side view)"]]],
-  ["You & your data", [["profile","Fitness profile"],["settings","Settings"],["connect","Connections: calendar, Alice, Apple Health"],["share","Share with a trainer"]]],
-  ["Help", [["help","Help, status & report a problem"],["about","What's in this release"],...(SERVER.owner ? [["owner","Owner Center: testing & reliability"]] : [])]],
+  ["You & your data", [["profile","Fitness profile"],["settings","Settings"],["subscriptions","Subscription & account deletion"],["connect","Connections: calendar, Alice, Apple Health"],["share","Share with a trainer"]]],
+  ["Help", [["guide","Interactive guide & tutorials"],["help","Help, status & report a problem"],["about","What's in this release"],...(SERVER.owner ? [["owner","Owner Center: testing & reliability"]] : [])]],
 ];
 /* ---- Owner Center: live sandbox testing & reliability ----
    Reads the central diagnostics with the owner key (kept only on this device). Every number comes from recorded
@@ -12743,6 +12836,8 @@ VIEWS.settings = () => { const st = S.settings; const tg = (k, l) => `<label cla
     : SERVER.passcode ? (nativeAppPass() ? '<p class="mut">App passcode: built into the iPhone app.</p>'
       : `<label class="f">App passcode<input type="password" data-setv="aiPass" value="${esc(st.aiPass)}" autocomplete="off"></label>`) : ""}
   ${SERVER.ai && SERVER.provider === "openai" ? `<div class="row between"><span><b>Model check</b><span class="small mute"> Compare the current voice and Coach models with their replacements</span></span><a class="btn" href="#modelcheck">Open</a></div>` : ""}</div>
+  <div class="card row between"><span><b>Interactive guide</b><span class="small mute"> Searchable walkthroughs for hands-free Coach, music, Watch & shifts</span></span><a class="btn" href="#guide">Open</a></div>
+  <div class="card row between"><span><b>Subscription & account</b><span class="small mute"> Tier details, Family Sharing privacy & permanent deletion</span></span><a class="btn" href="#subscriptions">Open</a></div>
   <div class="card row between"><span><b>Help & status</b><span class="small mute"> Connection checks, recovery steps and problem reports</span></span><a class="btn" href="#help">Open</a></div>
   <div class="card stack"><h3 id="settingsData" tabindex="-1">Your data</h3><p class="small mute" style="margin:0">Save your backup to Files, iCloud Drive or another device. Restoring merges new plans, workouts and custom fitness tests. Protect the backup file because it contains personal records. Progress photos have a separate encrypted backup. Private whole-workout feedback stays on this device and isn’t in the backup.</p><p class="small" role="status" style="margin:0${backupStatus().due ? ";color:var(--warn)" : ""}">${esc(backupStatus().text)}</p><div class="row"><button class="btn" data-act="backup">Save backup to Files</button><label class="btn" style="cursor:pointer">Restore from Files<input type="file" accept=".json,application/json" id="restore" hidden></label><button class="btn ghost" data-act="wipe" style="color:var(--acc-text)">Delete all data</button></div></div></div>`; };
 // Owner model check: hear and read the current OpenAI models next to their replacements before the shutdowns.
