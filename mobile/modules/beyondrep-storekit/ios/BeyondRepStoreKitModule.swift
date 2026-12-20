@@ -47,7 +47,7 @@ public class BeyondRepStoreKitModule: Module {
     AsyncFunction("restorePurchases") { () async throws -> [[String: Any]] in
       try await AppStore.sync()
       var list: [[String: Any]] = []
-      for await verification in Transaction.currentEntitlements {
+      for await verification in StoreKit.Transaction.currentEntitlements {
         if case .verified(let transaction) = verification {
           var out = Self.serialize(transaction, status: "purchased")
           out["signedTransactionInfo"] = verification.jwsRepresentation
@@ -59,7 +59,7 @@ public class BeyondRepStoreKitModule: Module {
 
     AsyncFunction("currentEntitlements") { () async throws -> [[String: Any]] in
       var list: [[String: Any]] = []
-      for await verification in Transaction.currentEntitlements {
+      for await verification in StoreKit.Transaction.currentEntitlements {
         if case .verified(let transaction) = verification {
           var out = Self.serialize(transaction, status: "purchased")
           out["signedTransactionInfo"] = verification.jwsRepresentation
@@ -70,13 +70,13 @@ public class BeyondRepStoreKitModule: Module {
     }
   }
 
-  private static func serialize(_ tx: Transaction, status: String) -> [String: Any] {
+  private static func serialize(_ tx: StoreKit.Transaction, status: String) -> [String: Any] {
     var out: [String: Any] = [
       "status": status,
       "productId": tx.productID,
       "transactionId": String(tx.id),
       "originalTransactionId": String(tx.originalID),
-      "inAppOwnershipType": tx.ownershipType == .familyShared ? "FAMILY_SHARED" : "PURCHASED",
+      "inAppOwnershipType": tx.ownershipType == .familyShare ? "FAMILY_SHARED" : "PURCHASED",
     ]
     if let exp = tx.expirationDate {
       out["expiresDateMs"] = Int(exp.timeIntervalSince1970 * 1000)
