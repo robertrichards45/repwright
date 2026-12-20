@@ -160,6 +160,9 @@ async def main():
         await page.reload(); await page.goto(BASE + "/#more"); await page.wait_for_timeout(600)
         await expect(page.locator("#learnNew")).to_contain_text("New: the Learning Center")
         await page.get_by_role("button", name="Dismiss new guides notice").click()
+        # The notice disappears immediately; wait for the write, not the DOM,
+        # before simulating a restart and asserting that dismissal persisted.
+        await page.wait_for_function("async()=>{const p=await RWDB.get('kv','learnProgress');return p?.newDismissed === RWLearnKB.KB_VERSION && p?.kbSeen === RWLearnKB.KB_VERSION;}")
         await page.reload(); await page.goto(BASE + "/#more"); await page.wait_for_timeout(600)
         await expect(page.locator("#learnNew")).to_have_count(0)
 

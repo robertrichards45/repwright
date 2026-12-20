@@ -291,7 +291,11 @@ async def photo_review_extra_views(browser):
       s.profile.age=30;
       await RWDB.put('kv','state',s);
     }""")
+    # Wait for the final boot render and use the real chooser lease so an
+    # earlier transient input cannot receive this file during a redraw.
+    await page.add_init_script("addEventListener('br-app-ready', () => { window.mealViewsReady = true; }, {once:true})")
     await page.reload()
+    await page.wait_for_function("()=>window.mealViewsReady === true")
 
     async def view(name,color):
         uri=await page.evaluate("""color=>{
@@ -318,7 +322,9 @@ async def photo_review_extra_views(browser):
             await add_view.click()
         await (await chooser.value).set_files(photo)
 
-    await page.locator("#mealPhoto").set_input_files(red)
+    async with page.expect_file_chooser() as primary:
+        await page.get_by_role("button",name="Choose meal photo",exact=True).click()
+    await (await primary.value).set_files(red)
     await expect(previews).to_have_count(1)
     await details.fill("One meal, half the rice")
     await add({**red,"name":"same-bytes-rename.png"})
