@@ -2472,6 +2472,9 @@
   // "Make the second set of bench 10 reps tomorrow", "set 3 of squats to 225 for 5", "add a warm-up set to rows",
   // "remove the last set of curls from now on". Returns null for anything else. Scope is null when unsaid.
   function parseSetTargetChange(text) {
+    // "Add a set to squats on my leg day": that plan day in every week; the app finds its weekday.
+    const named = namedDayTail(text);
+    if (named) { const r = setTargetChange(named.rest); if (r && !r.scope) return {...r, scope:"program", dayName:named.dayName}; }
     const request = setTargetChange(text);
     if (!request) return request;
     // "Add a set to bench every Friday", "on Fridays", "on Friday every week": that weekday in every week of the program.
@@ -3301,7 +3304,11 @@
     const d = / (?:on|for|in) ((?:my |the |every |each |next |this )?(?:today|tomorrow|(?:sun|mon|tues|wednes|thurs|fri|satur)day)(?:s|'s)?(?: workouts?| sessions?)?)$/.exec(body)
       || / ((?:today|tomorrow))$/.exec(body);
     if (d) { day = listDayRef(d[1]); if (!day || day.plan) return null; body = body.slice(0, d.index); }
-    if (occurrence && (tail || day) || !occurrence && !tail && !day) return null;
+    // "Make lunges 3x8 on my leg day": that plan day in every week unless "this week" is said; the app finds its weekday.
+    let dayName = null;
+    const named = !d && /^(.*) (?:on|for|in) ((?:my |the )?[a-z][a-z0-9 '-]{0,30}? (?:day|workout|session))$/.exec(body);
+    if (named && planDayWords(named[2])) { dayName = planDayWords(named[2]); body = named[1]; }
+    if (occurrence && (tail || day || dayName) || !occurrence && !tail && !day && !dayName) return null;
     const words = Object.keys(NUM).join("|"), n = String.raw`(\d{1,3}|${words})`;
     const range = String.raw`(\d{1,3}(?: ?[-–] ?\d{1,3})?|${words})`;
     const load = String.raw`(\d{1,4}(?:\.\d{1,2})? ?(?:lb|kg)|rpe ?\d(?:\.5)?|\d{1,3} ?%)`;
@@ -3333,8 +3340,8 @@
       || (changes.reps != null && !(/^\d{1,3}(?:-\d{1,3})?$/.test(changes.reps)
         && changes.reps.split("-").every(r => Number(r) >= 1 && Number(r) <= 100)
         && Number(changes.reps.split("-")[0]) <= Number(changes.reps.split("-").at(-1))));
-    const scope = occurrence ? "occurrence" : tail ? "week" : day.scope;
-    return {exercise, changes, dow:day ? day.dow : null, scope, ...(basis?{loadBasis:basis[1]==="total"?"total":"each"}:{}), ...(day?.next ? {next:true} : {}), ...(tail === "next week" ? {nextWeek:true} : {}), ...(invalid ? {invalid:true} : {})};
+    const scope = occurrence ? "occurrence" : tail ? "week" : day ? day.scope : "program";
+    return {exercise, changes, dow:day ? day.dow : null, scope, ...(dayName ? {dayName} : {}), ...(basis?{loadBasis:basis[1]==="total"?"total":"each"}:{}), ...(day?.next ? {next:true} : {}), ...(tail === "next week" ? {nextWeek:true} : {}), ...(invalid ? {invalid:true} : {})};
   }
   function parseExerciseListChange(text) {
     if (typeof text !== "string" || text.length > 200 || /[\r\n]/.test(text)) return null;
@@ -3387,10 +3394,18 @@
     return null;
   }
   // "Upper A", "my leg day workout": a plan day said by its name rather than a weekday.
+  // "…on my leg day", "…in my upper body workout" said last: the words before it and the plan day's name, for a change
+  // that isn't about a logged workout.
+  function namedDayTail(text) {
+    if (typeof text !== "string") return null;
+    const m = /^(.*) (?:on|for|in) ((?:my |the )?[a-z][a-z0-9 '-]{0,30}? (?:day|workout|session))$/.exec(normalize(text).replace(/ please$/, ""));
+    const dayName = m && planDayWords(m[2]);
+    return dayName && !/\b(?:was|were|did|had|yesterday|last(?! (?:sets?|reps?|warm ?ups?|exercises?|lifts?)\b)|ago|logged)\b/.test(m[1]) ? {rest:m[1], dayName} : null;
+  }
   // A plan day's name ("Upper A", "leg day", "my push workout") that isn't a weekday, today or a word like "next".
   function planDayWords(raw) {
     const d = listPlanDayName(raw);
-    return d && !/^(?:(?:sun|mon|tues|wednes|thurs|fri|satur)day|next|last|first|rest|other|same|gym|home|morning|evening|line|order|front|back|middle)$/.test(d) ? d : null;
+    return d && !/^(?:(?:sun|mon|tues|wednes|thurs|fri|satur)day|today|tomorrow|yesterday)(?:'s|s)?$|^(?:next|last|first|rest|other|same|gym|home|morning|evening|line|order|front|middle)$/.test(d) ? d : null;
   }
   function listPlanDayName(raw) {
     const d = String(raw || "").trim().replace(/^(?:all of |all )?(?:my |the |our |every |each )/, "").replace(/\s(?:workouts?|sessions?|days?)$/, "").trim();
@@ -3920,6 +3935,9 @@
     if (typeof text !== "string") return null;
     // "Add 2 sets to bench every Friday", "on Fridays", "on Friday every week": that weekday in every week of the program.
     const day = / (?:(?:on )?(?:every|each) (sun|mon|tues|wednes|thurs|fri|satur)day|on (sun|mon|tues|wednes|thurs|fri|satur)days|on (sun|mon|tues|wednes|thurs|fri|satur)day (?:every|each) week)$/.exec(normalize(text).replace(/ please$/, ""));
+    // "Add 2 reps to bench on my push day": that plan day in every week; the app finds its weekday.
+    const named = !day && namedDayTail(text);
+    if (named) { const r = relativeLoad(named.rest); if (r && !r.scope) return {...r, scope:"program", dayName:named.dayName}; }
     if (!day) {
       // "Add a set of curls on Monday", "add 2 reps to bench in my Monday workout": that weekday, asking next one or every one,
       // as "make lunges 3x8 on Friday" does.
