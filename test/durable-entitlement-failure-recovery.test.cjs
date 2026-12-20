@@ -268,6 +268,18 @@ test("server enforces durable persistence on /api/subscriptions/verify, /apple-w
     if (proc1) proc1.kill();
     if (proc2) proc2.kill();
     if (proc3) proc3.kill();
-    fs.rmSync(tmp, { recursive: true, force: true });
+    await Promise.all([1,2,3].map(async i => {
+      const proc = i === 1 ? proc1 : i === 2 ? proc2 : proc3;
+      if (!proc) return;
+      await new Promise(resolve => {
+        if (proc.exitCode !== null) return resolve();
+        proc.once("exit", resolve);
+        setTimeout(resolve, 500);
+      });
+    }));
+    for (let attempt = 0; attempt < 5; attempt++) {
+      try { fs.rmSync(tmp, { recursive: true, force: true }); break; }
+      catch (error) { if (error.code !== "EPERM" && error.code !== "EBUSY") throw error; await new Promise(resolve => setTimeout(resolve, 100)); }
+    }
   }
 });

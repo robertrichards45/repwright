@@ -115,6 +115,14 @@ test("owner diagnostics includes opsStatus and account delete enforces auth", as
     } finally { check.close(); }
   } finally {
     child.kill();
-    fs.rmSync(tmpDir, { recursive: true, force: true });
+    await new Promise(resolve => {
+      if (child.exitCode !== null) return resolve();
+      child.once("exit", resolve);
+      setTimeout(resolve, 500);
+    });
+    for (let attempt = 0; attempt < 5; attempt++) {
+      try { fs.rmSync(tmpDir, { recursive: true, force: true }); break; }
+      catch (error) { if (error.code !== "EPERM" && error.code !== "EBUSY") throw error; await new Promise(resolve => setTimeout(resolve, 100)); }
+    }
   }
 });
