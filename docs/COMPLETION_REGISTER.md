@@ -11,29 +11,29 @@
 
 | Track | Implemented & Wired | Total Tracked | Automated Verified | Physical Device Pending | External / Owner Pending |
 |---|---:|---:|---:|---:|---:|
-| **Core Functionality** | 12 / 12 | 12 | 12 / 12 | 3 (Watch, iPhone audio/background, HealthKit) | 0 |
+| **Core Functionality** | 13 / 13 | 13 | 13 / 13 | 3 (Watch, iPhone audio/background, HealthKit) | 0 |
 | **Premium Functionality** | 11 / 11 | 11 | 11 / 11 | 5 (Wake, Ducking, Watch sensors, Widgets, HealthKit) | 0 |
 | **Commercial Infrastructure** | 8 / 8 | 8 | 8 / 8 | 2 (StoreKit Sandbox, Family Sharing) | 3 (App Store Connect, Apple Webhook Secret, Railway Env) |
-| **Total Tracked** | **31 / 31** | **31** | **31 / 31** | **10** | **3** |
+| **Total Tracked** | **32 / 32** | **32** | **32 / 32** | **10** | **3** |
 
 > **Verification Baseline (`antigravity/release-candidate`):**
-> - `node --check server.js` & `node --check public/app.js`: **Passed**
+> - `node --check server.js`, `public/workout-library.js`, & `public/app.js`: **Passed**
 > - `node scripts/check-ios-bridge.cjs`: **95 / 95** iOS bridge source checks passed (not physical-device proof)
-> - `npm test` (123 `.test.cjs` suites + `test/squat.test.mjs`): **1,245 tests — 1,242 passed, 0 failed, 3 Windows-sandbox-skipped** (POSIX `SIGTERM`, symlink, hardlink)
-> - Real-AI (`ai-provider.js` live `OPENAI_API_KEY`): Verified multi-change + memory recall (`155 lb` + `dumbbell goblet squats`) and isolated zero-memory refusal.
+> - `npm test` (136 `.test.cjs` suites + `test/squat.test.mjs`): **1,293 tests — 1,289 passed, 0 failed, 4 skipped** (POSIX `chmod`, `SIGTERM`, retired model, retired legacy voice)
+> - Real-AI (`ai-provider.js` live `OPENAI_API_KEY`): Verified multi-turn Coach adaptation, temporary vs. permanent memory, and isolated zero-memory refusal (`test/real-ai-coach-acceptance.test.cjs` + earlier multi-change smoke).
 
 ---
 
 ## 2. Authoritative Per-Requirement Register
 
-### Core Requirements (12 / 12 Implemented & Wired)
+### Core Requirements (13 / 13 Implemented & Wired)
 
 | ID | Requirement | Prio | Impl & Wiring | Automated Test | Integrated | Physical / External | Source / PR |
 |---|---|---|---|---|---|---|---|
 | `REQ-CORE-01` | Account auth, device access & session isolation | P0 | Complete | `ai-device-access.test.cjs` | PR #1007 | No | `ai-device-access.js`, `server.js` |
 | `REQ-CORE-02` | Permanent account & memory deletion + tombstones | P0 | Complete | `storekit-and-account-purge.test.cjs` | PR #1007 | No | `account-purge.js`, `server.js` (#993, #1000) |
 | `REQ-CORE-03` | Workout Builder (Quick, Smart, Manual, Multi-goal, Cardio) | P0 | Complete | `builder-quality.test.cjs`, `adaptive-schedule.test.cjs` | PR #1007 | No | `public/program.js`, `public/adaptive-schedule.js` (#988) |
-| `REQ-CORE-04` | Exercise Library, metadata, substitutions & demo register | P0 | Complete | `exercise-art.test.cjs`, `library-audit.test.cjs` | PR #1007 | No (49 text-only entries documented) | `public/data.js`, `docs/EXERCISE_DEMO_COVERAGE.md` (#999) |
+| `REQ-CORE-04` | Exercise Library, 296/296 3-frame exact demos, measurement classification & substitutions | P0 | Complete | `exercise-art.test.cjs`, `library-audit.test.cjs`, `workout-library-and-measurements.test.cjs` | PR #1007 | No (296 exact, 0 missing) | `public/data.js`, `public/exercise-art.js`, `public/app.js` (#999, #1007) |
 | `REQ-CORE-05` | End-to-end Workout Execution & Undo | P0 | Complete | `coach-actions.test.cjs`, `session-adjust.test.cjs` | PR #1007 | No | `public/app.js` |
 | `REQ-CORE-06` | Durable Workout Recovery (`RWDB` + `localStorage` checkpoint) | P0 | Complete | `wearable-and-recovery.test.cjs`, `production-ui-wiring.test.cjs` | PR #1007 | iPhone lock/call physical check | `public/wearable-health-adapter.js`, `public/app.js` (#985, #994) |
 | `REQ-CORE-07` | Offline logging, timers & duplicate-safe sync | P0 | Complete | `account-sync-contract.test.cjs`, `account-sync-durable.test.cjs` | PR #1007 | Offline iPhone flight-mode check | `account-sync-*.js`, `public/db.js` |
@@ -42,6 +42,7 @@
 | `REQ-CORE-10` | Customer Onboarding & Setup Checklist | P0 | Complete | `adaptive-schedule-and-onboarding-wiring.test.cjs`, `customer-journey.test.cjs` | PR #1007 | No | `public/app.js` (#990, #998) |
 | `REQ-CORE-11` | Interactive Searchable Guide (`#guide`) | P1 | Complete | `coach-guide.test.cjs`, `production-ui-wiring.test.cjs` | PR #1007 | No | `public/coach-guide.js`, `public/app.js` (#992, #994) |
 | `REQ-CORE-12` | Security headers, rate limits & input validation | P0 | Complete | `security-headers.test.cjs`, `ai-request-limits.test.cjs` | PR #1007 | No | `server.js` |
+| `REQ-CORE-13` | Dedicated Workout Program Library (74 programs, 8 categories, multi-plan management) | P0 | Complete | `workout-library-and-measurements.test.cjs` | PR #1007 | No | `public/workout-library.js`, `public/app.js` (#1007) |
 
 ### Premium Requirements (11 / 11 Implemented & Wired)
 
