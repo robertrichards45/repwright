@@ -4042,3 +4042,8 @@ test("a training-days change said as the plan, the training or a split reads as 
   assert.equal(C.parseDays("make it 3 days a week"), null);
   assert.equal(C.parseDays("change my leg day to Saturday"), null);
 });
+
+test("a time cap said as cutting, shortening or each workout reads as the whole plan", () => {
+  for (const [q, minutes] of [["cut every workout to 45 minutes", 45], ["shorten my workouts to 40 minutes", 40], ["make each session 50 minutes long", 50], ["bring my workouts down to 50 minutes", 50]])
+    assert.deepEqual(C.parseTime(q), { minutes, remaining: false, scope: "program" }, q);
+});

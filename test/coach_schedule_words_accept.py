@@ -65,6 +65,8 @@ async def main():
         r = await say("change my split to push pull legs"); assert "Workout Builder" in r and "Open the Builder" in r, r
         r = await say("make all my workouts 45 minutes"); assert "PROPOSED CHANGE" in r and "45 minutes" in r, r
         print("  ok a new split offers the Builder; 'make all my workouts 45 minutes' offers the plan-wide change")
+        r = await say("cut every workout to 40 minutes"); assert "PROPOSED CHANGE" in r and "40 minutes" in r, r
+        print("  ok 'cut every workout to 40 minutes' offers the same plan-wide change")
         assert not errors, errors
         assert not ai, ai
     print("PASS plan and schedule requests in plain words work on-device without a workout running")
