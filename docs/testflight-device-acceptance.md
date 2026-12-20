@@ -119,7 +119,9 @@ The report is advisory: it validates record shape and manifest identity, not rea
 
 ## Gate U — interface and presentation (UI lane, 2026-12-18)
 
-Automated Chromium and Playwright WebKit checks cover layout geometry, contrast and touch targets (`test/ui_polish_accept.py`, `test/accessibility_accept.py`). They do not prove real iPhone rendering, Dynamic Type, safe areas or touch feel. Record the iPhone model, iOS version and build for each row.
+Automated Chromium and Playwright WebKit checks cover layout geometry, contrast and touch targets (`test/ui_polish_accept.py`, `test/accessibility_accept.py`). `test/gate_u_emulated_accept.py` runs U01, U03, U04, U06, U08, U09 and U13–U16 at iPhone Duo sizes in both engines, including five fold/unfold cycles mid-workout. U02 is `release_notes_accept`; U10 is `exercise_art_accept`.
+
+**Only the physical phone can confirm:** U07 (Dynamic Island and home-indicator safe areas), U08 with iOS system Larger Text (the emulation uses the app's own text size), real fold/unfold events and orientation in the native shell (U06, U14, U15), haptics and touch feel, and U12 (iPad install). They do not prove real iPhone rendering, Dynamic Type, safe areas or touch feel. Record the iPhone model, iOS version and build for each row.
 
 | ID | Scenario | Pass criterion |
 | --- | --- | --- |

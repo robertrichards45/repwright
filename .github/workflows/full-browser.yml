@@ -170,6 +170,7 @@ jobs:
             test/builder_history_accept.py \
             test/foldable_layout_accept.py \
             test/ui_polish_accept.py \
+            test/gate_u_emulated_accept.py \
             test/builder_leg_recovery_accept.py \
             test/plan_day_swap_accept.py \
             test/plan_finished_accept.py \
