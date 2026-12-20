@@ -29,7 +29,9 @@ public class BeyondRepStoreKitModule: Module {
         switch verification {
         case .verified(let transaction):
           await transaction.finish()
-          return Self.serialize(transaction, status: "purchased")
+          var out = Self.serialize(transaction, status: "purchased")
+          out["signedTransactionInfo"] = verification.jwsRepresentation
+          return out
         case .unverified(_, let error):
           return ["status": "failed", "error": error.localizedDescription]
         }
@@ -47,7 +49,9 @@ public class BeyondRepStoreKitModule: Module {
       var list: [[String: Any]] = []
       for await verification in Transaction.currentEntitlements {
         if case .verified(let transaction) = verification {
-          list.append(Self.serialize(transaction, status: "purchased"))
+          var out = Self.serialize(transaction, status: "purchased")
+          out["signedTransactionInfo"] = verification.jwsRepresentation
+          list.append(out)
         }
       }
       return list
@@ -57,7 +61,9 @@ public class BeyondRepStoreKitModule: Module {
       var list: [[String: Any]] = []
       for await verification in Transaction.currentEntitlements {
         if case .verified(let transaction) = verification {
-          list.append(Self.serialize(transaction, status: "purchased"))
+          var out = Self.serialize(transaction, status: "purchased")
+          out["signedTransactionInfo"] = verification.jwsRepresentation
+          list.append(out)
         }
       }
       return list

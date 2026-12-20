@@ -14,6 +14,7 @@ export type StoreKitPurchaseResult = {
   productId?: string;
   transactionId?: string;
   originalTransactionId?: string;
+  signedTransactionInfo?: string;
   expiresDateMs?: number;
   inAppOwnershipType?: 'PURCHASED' | 'FAMILY_SHARED';
   error?: string;

@@ -17,6 +17,7 @@ import { nativeLiveActivityAvailable, syncLiveActivity, liveActivityEnabled } fr
 import { nativeWatchAvailable, sendToWatch, onWatchAction, watchStatus, watchSendCause, takePendingWatchActions, onWatchActionsPending, onWatchHeartRate, startWatchWorkout } from './watch-native';
 import { isHealthDataAvailable, requestAuthorization, queryQuantitySamples, saveWorkoutSample, WorkoutActivityType, authorizationStatusFor, deleteObjects, queryWorkoutSamples } from '@kingstinct/react-native-healthkit';
 import { listenOnce, playGuidedCue, stopGuidedNative, stopGuidedPlayback, listenForCoachWake, stopCoachWake, requestCoachWakePermission, resetWakeBackoff } from './guided-native';
+import { purchaseSubscription, restoreSubscriptions } from './storekit-native';
 
 const APP_URL: string = (Constants.expoConfig?.extra as any)?.appUrl;
 const VERSION = Constants.expoConfig?.version ?? '';
@@ -437,6 +438,18 @@ export default function App() {
           break;
         case 'nativeStatus':
           if (e.nativeEvent.url?.split('#')[0] === APP_URL) emitGuided('rw-native-status', await nativeStatus());
+          break;
+        case 'storekitPurchase':
+          if (e.nativeEvent.url?.split('#')[0] === APP_URL && typeof m.productId === 'string') {
+            const result = await purchaseSubscription(m.productId);
+            emitGuided('rw-storekit-result', { op: 'purchase', result });
+          }
+          break;
+        case 'storekitRestore':
+          if (e.nativeEvent.url?.split('#')[0] === APP_URL) {
+            const results = await restoreSubscriptions();
+            emitGuided('rw-storekit-result', { op: 'restore', results });
+          }
           break;
         case 'testNotification':
           if (e.nativeEvent.url?.split('#')[0] === APP_URL) {

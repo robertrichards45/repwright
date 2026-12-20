@@ -12552,6 +12552,13 @@ VIEWS.subscriptions = () => {
       ${plans.length ? `<div class="list">${plans.map(p => `<div class="li"><span class="grow"><b>${esc(p.name)}</b><span class="small mute">${esc(p.summary || "")}</span></span></div>`).join("")}</div>`
         : `<p class="small mute" style="margin:0">Essential, Pro, and Elite tiers are managed via Apple App Store in-app purchases on iOS. Founding tester Lifetime Elite grants remain account-bound and free.</p>`}
       <p class="small mute" style="margin:0">${esc(familyNote)}</p>
+      <div class="row wrap" style="gap:6px">
+        ${window.RW_NATIVE?.platform === "ios"
+          ? `<button type="button" class="btn sm pri" data-storekit-buy="com.beyondrep.pro.monthly">Subscribe Pro</button>
+             <button type="button" class="btn sm pri" data-storekit-buy="com.beyondrep.elite.monthly">Subscribe Elite</button>
+             <button type="button" class="btn sm" id="storekitRestoreBtn">Restore Purchases</button>`
+          : `<span class="small mute">In-app purchases & restoration unlock on the installed iOS app.</span>`}
+      </div>
     </div>
     <div class="card stack"><h3>Delete account & all data</h3>
       <p class="small mute" style="margin:0">Permanently deletes your BeyondRep workouts, programs, nutrition logs, Coach memory, and disconnects this device session. Type <b>DELETE</b> to confirm.</p>
@@ -12561,6 +12568,11 @@ VIEWS.subscriptions = () => {
   </div>`;
 };
 VIEWS.subscriptions.after = () => {
+  for (const b of document.querySelectorAll("[data-storekit-buy]")) {
+    b.onclick = () => native({ type: "storekitPurchase", productId: b.dataset.storekitBuy });
+  }
+  const restoreBtn = $("#storekitRestoreBtn");
+  if (restoreBtn) restoreBtn.onclick = () => native({ type: "storekitRestore" });
   const btn = $("#deleteAccountBtn");
   if (!btn) return;
   btn.onclick = async () => {
@@ -12931,6 +12943,7 @@ VIEWS.owner = () => {
     </section>
     <section class="card stack" id="ownerEntitlementsSection"><h2>Subscribers & Lifetime Elite</h2>
       ${ownerOpsExtra.entitlements ? `<p class="small" style="margin:0">Active Lifetime Elite: <b>${ownerOpsExtra.entitlements.activeLifetimeCount || 0}</b> · Active paid subscriptions: <b>${ownerOpsExtra.entitlements.activeSubscriptionCount || 0}</b></p>` : ""}
+      ${ownerOpsExtra.entitlements?.businessSummary ? `<p class="small mute" style="margin:0">Est. monthly gross: <b>$${ownerOpsExtra.entitlements.businessSummary.estimates.grossMonthlyRevenueUsd}</b> · Est. net profit: <b>$${ownerOpsExtra.entitlements.businessSummary.estimates.estimatedMonthlyProfitUsd}</b> · Advisory: ${esc(ownerOpsExtra.entitlements.businessSummary.advisories?.[0]?.title || "OK")}</p>` : ""}
       <form id="ownerGrantForm" class="row wrap" style="gap:6px"><input type="text" id="ownerGrantSubject" placeholder="Account subject ID" required style="flex:1;min-width:160px"><input type="text" id="ownerGrantReason" placeholder="Reason (e.g. Founding tester)" style="flex:1;min-width:160px"><button type="submit" class="btn sm pri">Grant Lifetime Elite</button></form>
       ${ownerOpsExtra.entitlements?.grants?.filter(g => g.status === "active").length ? `<div class="list">${ownerOpsExtra.entitlements.grants.filter(g => g.status === "active").slice(0, 15).map(g => `<div class="li"><span class="grow"><b>${esc(g.subject)}</b><span class="small mute">${esc(g.tier)} · ${esc(g.kind)}${g.reason ? " · " + esc(g.reason) : ""}</span></span><button type="button" class="btn sm ghost" data-owner-grant-revoke="${esc(g.id)}">Revoke</button></div>`).join("")}</div>` : ""}
     </section>

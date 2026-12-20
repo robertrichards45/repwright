@@ -13,6 +13,7 @@ const { createGenericSpeechCache } = require("./generic-speech-cache");
 const { createUsageLedger } = require("./ai-usage");
 const { createRequestGate, createRouteWindow } = require("./ai-request-limits");
 const { createLiveBudgetGuard } = require("./ai-budget-store");
+const { buildBusinessSummary } = require("./owner-business-advisor");
 const requestGate = createRequestGate(process.env);
 const budgetGuard = createLiveBudgetGuard(process.env);
 if (requestGate.invalid.length) console.warn("AI paused: invalid limit settings:", requestGate.invalid.join(", "));
@@ -406,7 +407,16 @@ const server = http.createServer(async (req, res) => {
         return r.ok ? send(res, 200, {ok:true}, undefined, noStore) : send(res, r.status, {error:"Couldn't update the support ticket."});
       }
       if (p === "/api/owner/entitlements" && req.method === "GET") {
-        return send(res, 200, ENTITLEMENTS.listSummary(), undefined, noStore);
+        const sum = ENTITLEMENTS.listSummary();
+        const b = budgetGuard.status();
+        const openTickets = FEEDBACK.enabled ? FEEDBACK.list({ status: "open" }).length : 0;
+        const businessSummary = buildBusinessSummary({
+          activeSubscribers: sum.activeSubscriptionCount,
+          lifetimeGrants: sum.activeLifetimeCount,
+          aiSpendUsd: b?.totalUsd || 0,
+          openTickets,
+        });
+        return send(res, 200, { ...sum, businessSummary }, undefined, noStore);
       }
       if (p === "/api/owner/entitlements/grant" && req.method === "POST") {
         let body; try { body = await readBody(req, 4000); } catch { return send(res, 400, {error:"Invalid request."}); }

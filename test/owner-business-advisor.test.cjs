@@ -24,3 +24,17 @@ test("app.js wires Owner Center ops alerts, customer support inbox, and Lifetime
   assert.match(app, /api\/owner\/entitlements\/grant/);
   assert.match(app, /api\/owner\/entitlements\/revoke/);
 });
+
+test("StoreKit purchase/restore bridge and Owner businessSummary are wired end-to-end", () => {
+  const swift = fs.readFileSync(path.join(__dirname, "..", "mobile", "modules", "beyondrep-storekit", "ios", "BeyondRepStoreKitModule.swift"), "utf8");
+  const mobileApp = fs.readFileSync(path.join(__dirname, "..", "mobile", "App.tsx"), "utf8");
+  const srv = fs.readFileSync(path.join(__dirname, "..", "server.js"), "utf8");
+  const app = fs.readFileSync(path.join(__dirname, "..", "public", "app.js"), "utf8");
+
+  assert.match(swift, /signedTransactionInfo.*jwsRepresentation/);
+  assert.match(mobileApp, /case 'storekitPurchase':/);
+  assert.match(mobileApp, /case 'storekitRestore':/);
+  assert.match(app, /data-storekit-buy="com\.beyondrep\.pro\.monthly"/);
+  assert.match(app, /id="storekitRestoreBtn"/);
+  assert.match(srv, /buildBusinessSummary\(/);
+});
