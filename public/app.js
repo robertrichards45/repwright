@@ -455,6 +455,7 @@ async function checkServer() {
       }catch{/* The pending request can be resumed from Settings. */}
     }
     SERVER=serverHealthState(j);
+    void checkOwnerLaunchPriority();
     syncCoachMemoryCapability(j);
     appUpdate?.noteHealth(j);
     const {provider}=SERVER;
@@ -2115,7 +2116,7 @@ VIEWS.today = () => {
   </section>`;
   const micTxt = S.settings.coachMicMuted ? "Microphone muted" : S.settings.guideQuiet ? "Quiet workout" : guide.enabled() ? "Listens briefly after a question or check-in" : "Mic only on when you talk";
   if (imp && !SESS.length && !ACTIVE && !S.pause) return `<div class="today-dashboard">
-    ${dash}
+    ${renderOwnerLaunchBanner()}${dash}
     <div class="today-primary">${imp}${setupChecklistHtml}<section class="fp-coach today-first-coach today-photo-surface"${photo("recovery")}>
       <button class="fp-btn pri" data-act="liveCoach">${ic("mic",18)} Talk to ${esc(cname)}</button>
       <span class="small mute">${micTxt}</span>
@@ -30638,7 +30639,9 @@ const premiumBridge=RWPremium.install({
   startCoachWakePolling();
   void syncHeartRate();
   if (ACTIVE) native({type:"keepAwake", on:true});
-  checkServer();
+  checkServer().then?.(() => checkOwnerLaunchPriority()).catch?.(() => {});
+  setTimeout(() => void checkOwnerLaunchPriority(), 1200);
+  document.addEventListener("visibilitychange", () => { if (!document.hidden) void checkOwnerLaunchPriority(true); });
   startAutomaticUpdates();
   if ("serviceWorker" in navigator) {
     const sw = navigator.serviceWorker;
