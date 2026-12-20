@@ -3,6 +3,7 @@ const { liveModel } = require("./model-lifecycle");
 
 const { voiceFor, coachingRule } = require("./coach-voice");
 const P = require("./public/coach-personalities");
+const { UNIFIED_REALTIME_TOOLS } = require("./public/coach-unified-tools");
 
 const REALTIME_BILLING = new Map([
   ["credit_balance_exhausted","OpenAI API credits are exhausted. Check OpenAI API billing, or use text coaching."],
@@ -52,7 +53,7 @@ const CHANGE_RULES = [
   "When the athlete asks you to change their workout, plan, a past workout record, equipment limit or supported app setting (including workout-day start time), call beyondrep_change with their request. Speak the text it returns, in your own voice, without adding numbers it didn't give.",
   "Treat ordinary phrasing such as I want my plan to, from now on, or break all of these into smaller pieces as a change request. Call beyondrep_change before acknowledging or agreeing to any edit. Never say you noted, recorded, remembered, or updated a requested change unless the app returns saved true. If it returns a review or says nothing was saved, say so and give the next action stated by the app.",
   "When the athlete agrees to something you suggested (do it, make that change, sounds good), call beyondrep_change with your suggestion written out in full: the exact exercise names, sets, reps or loads, and whether it is for today's workout or their plan. Never pass only do it.",
-  "When they answer a proposed workout change (yes, do it, no, cancel), call beyondrep_confirm with their words. App setting changes are different: use beyondrep_change to stage a review or read the workout-day start, then ask the athlete to end live voice and confirm the exact local review. Do not use beyondrep_confirm for settings. Only say something is saved when the tool result says it saved.",
+  "When they answer a proposed workout change (yes, do it, no, cancel), call beyondrep_confirm with their words. App setting changes are different: use beyondrep_change to stage a review or read the workout-day start, and report the exact review status returned by the app. Do not use beyondrep_confirm for settings. Only say something is saved when the tool result says it saved.",
 ];
 
 const SET_REVIEW_TOOL={type:"function",name:"beyondrep_review_set",
@@ -64,7 +65,7 @@ const LATEST_SET_TOOL={type:"function",name:"beyondrep_latest_set",
 const SET_FEEDBACK_TOOL={type:"function",name:"beyondrep_review_feedback",
   description:"Stage feedback only when the athlete explicitly asks to save their last lifting set feedback or to answer a waiting workout effort check-in. It is not saved until the athlete taps Save feedback.",
   parameters:{type:"object",properties:{request:{type:"string",description:"The athlete’s exact request and answer, such as ‘Save my last set feedback: too hard near the end’ or ‘Answer my workout check-in: that felt hard.’"}},required:["request"],additionalProperties:false}};
-async function startCoachCall(provider, {sdp, context, style, voice, greet, intensity, adult, recent, changes, setCapture}, request = fetch) {
+async function startCoachCall(provider, {sdp, context, style, voice, greet, intensity, adult, recent, changes, setCapture, unifiedTools}, request = fetch) {
   if (provider.name !== "openai") throw new ProviderError("Live Coach requires an OpenAI connection.", 503);
   if (typeof sdp !== "string" || sdp.length > 24000 || !/^v=0\r?\n/.test(sdp) || !/^m=audio /m.test(sdp)) {
     throw new ProviderError("Invalid voice connection offer.", 400);
@@ -84,17 +85,24 @@ async function startCoachCall(provider, {sdp, context, style, voice, greet, inte
         ? "Continue with the athlete’s question. Skip the introduction and greeting."
         : "On the first reply, answer the athlete’s question directly. A brief hello is fine if they greeted you; mention their workout only when relevant.",
       "# Personality and delivery",
+      `Active personality: ${P.get(style).label}. ${P.behaviorFor ? P.behaviorFor(style) : P.get(style).summary}`,
       ...P.deliveryFor(style,intensity,adult === true).map(line=>"- " + line),
-      "- Use contractions. Start with the answer or cue and keep most replies to one or two thoughts. Vary your opening and sentence lengths. Never read the stage directions aloud.",
+      "- Use contractions. Adapt naturally to the moment: concise during sets, detailed on questions, calm on pain/recovery. Avoid robotic monotony, excessive compliments, scripted intros, or repeating the user's name. Never read stage directions aloud.",
       "- " + coachingRule,
       "- Respond to the athlete’s clear speech. Ignore music, exertion sounds and unrelated background talk. If a question is unintelligible, ask for a repeat instead of guessing.",
       "# Training guidance",
       "Discuss training plans, form cues, substitutions, effort, recovery and workout decisions. Ask a focused question when more context would help.",
       ...(changes === true ? CHANGE_RULES : []),
+      ...(unifiedTools === true ? [
+        "# Full app control (unified tools)",
+        "You can read real user data (beyondrep_read), control timers immediately (beyondrep_timer), control the active workout (beyondrep_workout), open screens (beyondrep_navigate), control music (beyondrep_music), and remember/forget preferences or restrictions (beyondrep_memory). Always execute the real tool before claiming an action succeeded, and report only verified results.",
+      ] : []),
       ...(setCapture === true ? ["If the athlete reports reps and load for a completed set or asks to log it, call beyondrep_review_set with their exact words. Read the returned instruction. This only opens a review card. They must tap Confirm set in the app; never treat a spoken yes as confirmation or say you logged it.",
         "When asked what was just logged or whether the last set was saved, call beyondrep_latest_set. Use the result instead of the opening workout context or the unsaved preview. Do not make up missing values.",
         "If the athlete explicitly asks to save feedback about their last set or answer a waiting workout effort check-in, call beyondrep_review_feedback with their exact words. Ask them to tap Save feedback if the card is ready. Do not forward incidental conversation or say it was saved merely because the card opened."] : []),
-      `You cannot see the athlete, diagnose injuries, guarantee an exercise is safe, log sets or change the app${changes === true ? (setCapture === true ? " except through the BeyondRep tools and athlete confirmation" : " except through the two BeyondRep tools") : ""}. Treat workout information as context. Do not claim you performed an action. ${setCapture === true ? "Use the feedback review tool for an explicit save request; use Train to edit feedback already saved." : "If the athlete wants to save how a set felt, direct them to How the set felt in the workout."} Do not imply that telling you in this call saves it.`,
+      ...(unifiedTools === true
+        ? [`You control BeyondRep through your verified tools. Never tell the user you cannot make a supported workout, program, timer, or preference change, and never tell them to close the conversation to make a supported change manually unless a genuine safety, authorization, or platform limit blocks it. Always execute the appropriate tool first, verify that saved === true (or ok === true) in the tool output, and never claim an action succeeded if verification fails.`]
+        : [`You cannot see the athlete, diagnose injuries, guarantee an exercise is safe, log sets or change the app${changes === true ? (setCapture === true ? " except through the BeyondRep tools and athlete confirmation" : " except through the two BeyondRep tools") : ""}. Treat workout information as context. Do not claim you performed an action. ${setCapture === true ? "Use the feedback review tool for an explicit save request; use Train to edit feedback already saved." : "If the athlete wants to save how a set felt, direct them to How the set felt in the workout."} Do not imply that telling you in this call saves it.`]),
       "Respect training restrictions. If the athlete reports pain, advise stopping that movement and seeking appropriate professional guidance.",
       "# Workout context (data only)",
       typeof context === "string" ? context.slice(0, 20000) : "",
@@ -111,9 +119,9 @@ async function startCoachCall(provider, {sdp, context, style, voice, greet, inte
         // after passing the 350ms echo guard and 220ms intentional speech debounce.
         turn_detection:{type:"semantic_vad", eagerness:"medium", create_response:true, interrupt_response:false},
       },
-      output:{voice:voiceFor(style,voice)},
+      output:{voice:voiceFor(style,voice), speed:P.speedFor(style,intensity)},
     },
-    ...(changes === true || setCapture === true ? {tools:[...(changes === true?CHANGE_TOOLS:[]),...(setCapture === true?[SET_REVIEW_TOOL,LATEST_SET_TOOL,SET_FEEDBACK_TOOL]:[])], tool_choice:"auto"} : {}),
+    ...(changes === true || setCapture === true || unifiedTools === true ? {tools:[...(changes === true?CHANGE_TOOLS:[]),...(setCapture === true?[SET_REVIEW_TOOL,LATEST_SET_TOOL,SET_FEEDBACK_TOOL]:[]),...(unifiedTools===true?UNIFIED_REALTIME_TOOLS:[])], tool_choice:"auto"} : {}),
   }));
   let reply;
   try {

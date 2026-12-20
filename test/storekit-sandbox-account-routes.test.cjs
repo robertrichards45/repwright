@@ -54,17 +54,21 @@ test("sandbox purchase and restore are scoped to the same signed account", {skip
     };
     const aToken=await getToken(a), bToken=await getToken(b);
     assert.ok(aToken&&bToken&&aToken!==bToken);
-    const receipt=(claims)=>{
+    const signed=(fields)=>{
       const enc=v=>Buffer.from(JSON.stringify(v)).toString("base64url");
-      const fields={bundleId:"com.beyondrep.app",environment:"Sandbox",productId:"com.beyondrep.pro.monthly",transactionId:"synthetic_tx_alpha",purchaseDate:Date.now()-5000,expiresDate:Date.now()+86400_000,inAppOwnershipType:"PURCHASED",...claims};
       const body=enc({alg:"ES256"})+"."+enc(fields);
       return body+"."+sign("SHA256",Buffer.from(body),{key:privateKey,dsaEncoding:"ieee-p1363"}).toString("base64url");
     };
+    const receipt = claims => signed({bundleId:"com.robert.repwright",environment:"Sandbox",
+      productId:"com.beyondrep.pro.monthly",transactionId:"synthetic_tx_alpha",
+      originalTransactionId:"synthetic_tx_alpha",purchaseDate:Date.now()-5000,
+      expiresDate:Date.now()+86400_000,inAppOwnershipType:"PURCHASED",...claims});
     const valid=receipt({appAccountToken:aToken.toUpperCase()});
     const verify=(cookie,jws,body={})=>post(verifyPath,{signedTransactionInfo:jws,...body},{cookie});
     assert.equal((await verify(a,receipt({}),{appAccountToken:aToken})).status,403);
     assert.equal((await verify(a,receipt({appAccountToken:aToken,inAppOwnershipType:"FAMILY_SHARED"}))).status,403);
     assert.equal((await verify(a,receipt({appAccountToken:aToken,environment:"Production"}))).status,403);
+    assert.equal((await verify(a,receipt({appAccountToken:aToken,bundleId:"com.beyondrep.app"}))).status,403);
     assert.equal((await verify(b,valid)).status,403);
     const owned=await verify(a,valid);
     assert.equal(owned.status,200);
@@ -84,7 +88,9 @@ test("sandbox purchase and restore are scoped to the same signed account", {skip
     assert.equal((await get(a)).tier,"pro");
     const renewed=receipt({appAccountToken:aToken,transactionId:"synthetic_tx_renew",originalTransactionId:"synthetic_tx_alpha",
       productId:"com.beyondrep.elite.monthly",purchaseDate:Date.now()-1000});
-    assert.equal((await verify(a,renewed)).status,200);
+    const renewalResponse=await verify(a,renewed);
+    assert.equal(renewalResponse.status,200);
+    const renewalTicket=(await renewalResponse.json()).finishTicket;
     const replay=await verify(a,valid);
     assert.equal(replay.status,200);
     const old=await replay.json();
@@ -93,7 +99,42 @@ test("sandbox purchase and restore are scoped to the same signed account", {skip
     assert.equal((await get(a)).tier,"elite");
 
     assert.equal((await get(b)).tier,"free");
-    assert.equal((await post("/api/subscriptions/apple-webhook",{})).status,503);
+    const webhook="/api/subscriptions/apple-webhook";
+    const notify=(claims, data={}, note={})=>post(webhook,{signedPayload:signed({
+      notificationType:"REFUND",data:{bundleId:"com.robert.repwright",environment:"Sandbox",
+        signedTransactionInfo:receipt({appAccountToken:aToken,revocationDate:Date.now(),...claims}),...data},...note,
+    })});
+    assert.equal((await post(webhook,{})).status,403);
+    assert.equal((await notify({}, {}, {notificationType:"REVOKE"})).status,422);
+    assert.equal((await notify({}, {environment:"Production"})).status,422);
+    assert.equal((await notify({}, {bundleId:"com.beyondrep.app"})).status,422);
+    assert.equal((await notify({bundleId:"com.beyondrep.app"})).status,403);
+    assert.equal((await notify({environment:"Production"})).status,403);
+    assert.equal((await notify({appAccountToken:bToken})).status,403);
+    assert.equal((await notify({inAppOwnershipType:"FAMILY_SHARED"})).status,403);
+    assert.equal((await notify({originalTransactionId:"different_chain"})).status,403);
+    assert.equal((await notify({revocationDate:undefined})).status,422);
+    assert.equal((await notify({revocationDate:"not-a-date"})).status,400);
+    const oldRefund=await notify({});
+    assert.equal(oldRefund.status,200);
+    assert.deepEqual(await oldRefund.json(),{ok:true,changed:false,duplicate:false});
+    assert.equal((await get(a)).tier,"elite");
+    assert.equal((await verify(a,valid)).status,403);
+    const current={transactionId:"synthetic_tx_renew",productId:"com.beyondrep.elite.monthly"};
+    const entitlementFile=path.join(dir,"entitlements.json");
+    fs.renameSync(entitlementFile,entitlementFile+".backup");
+    fs.mkdirSync(entitlementFile);
+    assert.equal((await notify(current)).status,500);
+    assert.equal((await get(a)).tier,"elite");
+    fs.rmdirSync(entitlementFile);
+    fs.renameSync(entitlementFile+".backup",entitlementFile);
+    const currentRefund=await notify(current);
+    assert.equal(currentRefund.status,200);
+    assert.deepEqual(await currentRefund.json(),{ok:true,changed:true,duplicate:false});
+    assert.deepEqual(await (await notify(current)).json(),{ok:true,changed:false,duplicate:true});
+    assert.equal((await verify(a,renewed)).status,403);
+    assert.equal((await post(ackPath,{ticket:renewalTicket,transactionId:"synthetic_tx_renew",appAccountToken:aToken})).status,403);
+    assert.equal((await get(a)).tier,"free");
     assert.equal((await post("/api/account/delete",{confirm:"DELETE"},{cookie:a})).status,200);
     assert.equal((await verify(a,valid)).status,401);
     assert.equal((await get(b)).tier,"free");

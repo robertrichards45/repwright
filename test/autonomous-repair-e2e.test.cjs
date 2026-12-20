@@ -1,0 +1,281 @@
+"use strict";
+
+const test = require("node:test");
+const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const os = require("node:os");
+const path = require("node:path");
+const { spawn } = require("node:child_process");
+
+const D = require("../public/diagnostics.js");
+const { createOwnerAutomationStore } = require("../owner-automation-store");
+const { createRepairPipeline, ELIGIBLE_CODES, classifyVersionStatus } = require("../repair-manager");
+const { CODEX_AUDIT_FINDINGS, runAutomatedRepairAgent, runNodeTest } = require("../repair-agent");
+
+function makeTmpDir(prefix = "rw-repair-e2e-") {
+  return fs.mkdtempSync(path.join(os.tmpdir(), prefix));
+}
+
+test("Level 1 runtime recovery & full platform diagnostic coverage", () => {
+  for (const s of ["ai.reconnect-session", "audio.restore-session", "timer.recover-stalled", "sync.retry-state"]) {
+    assert.ok(D.STRATEGIES[s], `Missing Level-1 strategy: ${s}`);
+  }
+  for (const code of [
+    "coach.false_refusal", "voice.fallback", "progression.failed", "exercise_art.mismatch",
+    "subscription.verify_failed", "ai.budget_exceeded", "server.unavailable", "backup.failed",
+    "deploy.failed", "perf.slow", "security.violation", "ci.test_failed", "ui.sync_failed",
+  ]) {
+    assert.ok(D.CODES[code], `Missing diagnostic code: ${code}`);
+    assert.ok(ELIGIBLE_CODES.has(code), `Code not eligible for repair pipeline: ${code}`);
+  }
+
+  const now = 1_760_000_000_000;
+  assert.equal(D.mayRecover("ai.reconnect-session", [], { now }).ok, true);
+  assert.equal(D.mayRecover("ai.reconnect-session", [{ at: now - 1000, ok: true }], { now }).why, "cooldown");
+  assert.equal(
+    D.mayRecover("ai.reconnect-session", [
+      { at: now - 30000, ok: false },
+      { at: now - 20000, ok: false },
+      { at: now - 10000, ok: false },
+    ], { now }).why,
+    "limit"
+  );
+});
+
+test("Level 2 controlled E2E repair lifecycle: deliberate failure -> incident -> fix -> regression test -> PR -> recurrence", async () => {
+  const diagDir = makeTmpDir("rw-diag-");
+  const repoSandbox = makeTmpDir("rw-repo-");
+  try {
+    // 1. Deliberately introduce a buggy module and failing test in isolated sandbox
+    fs.writeFileSync(
+      path.join(repoSandbox, "calc-demo.js"),
+      `"use strict";\nmodule.exports.doubleLoad = (x) => x + 1; // deliberate bug\n`,
+      "utf8"
+    );
+    fs.writeFileSync(
+      path.join(repoSandbox, "calc-demo.test.cjs"),
+      `"use strict";\nconst test = require("node:test");\nconst assert = require("node:assert/strict");\nconst { doubleLoad } = require("./calc-demo");\ntest("doubleLoad doubles input", () => { assert.equal(doubleLoad(100), 200); });\n`,
+      "utf8"
+    );
+    const preFix = runNodeTest(repoSandbox, "calc-demo.test.cjs");
+    assert.equal(preFix.ok, false, "Deliberately introduced test must fail before repair");
+
+    // 2. Detect via Black Box / diagnostics & reconcile incident
+    let clock = 1_760_000_000_000;
+    const ownerAutomation = createOwnerAutomationStore(diagDir, { now: () => clock });
+    const createdIssues = [];
+    const dispatchedWorkflows = [];
+    const createdPrs = [];
+    const githubMock = {
+      configured: true,
+      async listOpenPullRequests() { return []; },
+      async listBranches() { return ["main"]; },
+      async createIssue({ title, body, labels }) {
+        const num = 500 + createdIssues.length + 1;
+        createdIssues.push({ num, title, body, labels });
+        return { ok: true, issueNumber: num, issueUrl: `https://github.com/robertrichards45/repwright/issues/${num}` };
+      },
+      async dispatchWorkflow({ workflow, ref, inputs }) {
+        dispatchedWorkflows.push({ workflow, ref, inputs });
+        return { ok: true, workflow, ref, runId: `run-${dispatchedWorkflows.length}` };
+      },
+      async createPullRequest(payload) {
+        const prNumber = 900 + createdPrs.length + 1;
+        createdPrs.push({ prNumber, ...payload });
+        return { ok: true, prNumber, prUrl: `https://github.com/robertrichards45/repwright/pull/${prNumber}` };
+      },
+    };
+
+    const pipeline = createRepairPipeline(diagDir, {
+      now: () => clock,
+      github: githubMock,
+      ownerAutomation,
+      currentVersion: "abc12345",
+      maxAttemptsPerIssue: 2,
+      perIncidentBudgetUsd: 1.5,
+    });
+
+    const events = [
+      { id: "e1", code: "progression.failed", feature: "progression", severity: "error", class: "confirmed", env: "testflight", build: "1.5.1+abc12345", tester: "t1", stage: "action-started", op: "doubleLoad", at: clock - 2000 },
+      { id: "e2", code: "progression.failed", feature: "progression", severity: "error", class: "confirmed", env: "testflight", build: "1.5.1+abc12345", tester: "t2", stage: "action-started", op: "doubleLoad", at: clock - 1000 },
+    ];
+    const rec = await pipeline.reconcileAndDispatch(events);
+    assert.equal(rec.ok, true);
+    assert.equal(rec.dispatchedCount, 1);
+    assert.equal(createdIssues.length, 1);
+    assert.equal(dispatchedWorkflows.length, 1);
+
+    const job = rec.summary.jobs.find(j => j.code === "progression.failed");
+    assert.ok(job);
+    assert.equal(job.versionStatus, "current");
+    assert.equal(job.affectedUsersCount, 2);
+    assert.deepEqual(job.affectedVersions, ["1.5.1+abc12345"]);
+
+    // 3. Run automated repair agent to identify cause, patch, generate regression test, verify, and open PR
+    const agentRes = await runAutomatedRepairAgent({
+      repoRoot: repoSandbox,
+      job,
+      candidateFile: "calc-demo.js",
+      regressionTestFile: "calc-demo.test.cjs",
+      github: githubMock,
+      dryRun: false,
+      patchStrategy: async ({ repoRoot, safeRepoPath }) => {
+        const target = safeRepoPath(repoRoot, "calc-demo.js");
+        fs.writeFileSync(target.abs, `"use strict";\nmodule.exports.doubleLoad = (x) => x * 2;\n`, "utf8");
+        return { ok: true, files: ["calc-demo.js"], rootCause: "doubleLoad added 1 instead of multiplying by 2" };
+      },
+    });
+    assert.equal(agentRes.ok, true);
+    assert.equal(agentRes.verification.ok, true);
+    assert.equal(createdPrs.length, 1);
+    assert.ok(agentRes.branch.startsWith("autonomous-repair/"));
+
+    // 4. Record CI + verified deployment -> populates Permanent Regression Registry
+    const ver = pipeline.recordVerification(job.id, {
+      prNumber: createdPrs[0].prNumber,
+      prUrl: createdPrs[0].prUrl,
+      branch: agentRes.branch,
+      regressionTest: "calc-demo.test.cjs",
+      rootCause: agentRes.rootCause,
+      verificationResults: { passed: true, summary: "calc-demo.test.cjs passed" },
+      ciStatus: "passed",
+      deploymentStatus: "verified",
+      commitSha: "def67890",
+      costUsd: 0.15,
+    });
+    assert.equal(ver.ok, true);
+    assert.equal(ver.job.state, "monitoring");
+    assert.equal(ownerAutomation.getRegressionRegistry()[job.id].status, "protected");
+
+    // 5. Simulate recurrence after deployment -> automatically reopens incident & marks regression reopened
+    clock += 60_000;
+    const rec2 = await pipeline.reconcileAndDispatch([
+      ...events,
+      { id: "e3", code: "progression.failed", feature: "progression", severity: "error", class: "confirmed", env: "testflight", build: "1.5.1+abc12345", tester: "t3", stage: "action-started", op: "doubleLoad", at: clock - 500 },
+    ], { autoDispatch: false });
+    assert.equal(rec2.reopenedCount, 1);
+    const reopenedJob = rec2.summary.jobs.find(j => j.id === job.id);
+    assert.equal(reopenedJob.state, "reopened");
+    assert.equal(reopenedJob.reopenCount, 1);
+    assert.equal(reopenedJob.recurrenceHistory.length, 1);
+    assert.equal(ownerAutomation.getRegressionRegistry()[job.id].status, "reopened");
+  } finally {
+    fs.rmSync(diagDir, { recursive: true, force: true });
+    fs.rmSync(repoSandbox, { recursive: true, force: true });
+  }
+});
+
+test("Conflict prevention, historical version skip, Level-3 gate, escalation cap & audit import", async () => {
+  const diagDir = makeTmpDir("rw-guards-");
+  try {
+    const clock = 1_760_000_000_000;
+    const ownerAutomation = createOwnerAutomationStore(diagDir, { now: () => clock });
+    const githubMock = {
+      configured: true,
+      async listOpenPullRequests() {
+        return [{ number: 1031, title: "Watch: Talk to Coach (watch.update_failed)", branch: "fix/watch-talk-to-coach", url: "https://github.com/robertrichards45/repwright/pull/1031" }];
+      },
+      async listBranches() { return ["main", "fix/watch-talk-to-coach"]; },
+      async createIssue() { return { ok: true, issueNumber: 801 }; },
+      async dispatchWorkflow() { return { ok: true, runId: "r-801" }; },
+    };
+
+    const pipeline = createRepairPipeline(diagDir, {
+      now: () => clock,
+      github: githubMock,
+      ownerAutomation,
+      currentVersion: "cur99999",
+      maxAttemptsPerIssue: 1,
+    });
+
+    // Historical version event should be skipped; active PR conflict should be skipped; Level-3 security should await owner approval
+    const res = await pipeline.reconcileAndDispatch([
+      { id: "h1", code: "timer.stalled", feature: "timers", severity: "error", class: "confirmed", env: "testflight", build: "1.4.0+old11111", tester: "t1", at: clock - 1000 },
+      { id: "h2", code: "timer.stalled", feature: "timers", severity: "error", class: "confirmed", env: "testflight", build: "1.4.0+old11111", tester: "t2", at: clock - 500 },
+      { id: "w1", code: "watch.update_failed", feature: "watch", severity: "warn", class: "confirmed", env: "testflight", build: "1.5.1+cur99999", tester: "t1", at: clock - 1000 },
+      { id: "w2", code: "watch.update_failed", feature: "watch", severity: "warn", class: "confirmed", env: "testflight", build: "1.5.1+cur99999", tester: "t2", at: clock - 500 },
+      { id: "s1", code: "security.violation", feature: "security", severity: "critical", class: "confirmed", env: "web", build: "1.5.1+cur99999", tester: "t1", at: clock - 1000 },
+      { id: "c1", code: "coach.false_refusal", feature: "coach", severity: "error", class: "confirmed", env: "web", build: "1.5.1+cur99999", tester: "t1", at: clock - 1000 },
+      { id: "c2", code: "coach.false_refusal", feature: "coach", severity: "error", class: "confirmed", env: "web", build: "1.5.1+cur99999", tester: "t2", at: clock - 500 },
+    ]);
+
+    assert.ok(res.blocked.some(b => b.reason === "historical_version_only"));
+    assert.ok(res.blocked.some(b => b.reason === "active_developer_conflict" && b.prNumber === 1031));
+    assert.ok(res.blocked.some(b => b.reason === "level3_owner_approval_required"));
+    assert.equal(res.dispatchedCount, 1);
+
+    // Failed CI on coach.false_refusal with maxAttemptsPerIssue=1 must escalate instead of infinite retry
+    const coachJob = res.summary.jobs.find(j => j.code === "coach.false_refusal");
+    pipeline.recordVerification(coachJob.id, { ciStatus: "failed", costUsd: 0.25 });
+    const resRetry = await pipeline.reconcileAndDispatch([
+      { id: "c1", code: "coach.false_refusal", feature: "coach", severity: "error", class: "confirmed", env: "web", build: "1.5.1+cur99999", tester: "t1", at: clock - 1000 },
+      { id: "c2", code: "coach.false_refusal", feature: "coach", severity: "error", class: "confirmed", env: "web", build: "1.5.1+cur99999", tester: "t2", at: clock - 500 },
+    ]);
+    assert.ok(resRetry.blocked.some(b => b.id === coachJob.id && b.reason === "max_attempts_reached"));
+    assert.equal(resRetry.summary.jobs.find(j => j.id === coachJob.id).state, "escalation_required");
+
+    // Import Codex Independent Audit findings without falsely resolving unverified items
+    const auditImport = pipeline.importAuditFindings(CODEX_AUDIT_FINDINGS);
+    assert.equal(auditImport.ok, true);
+    assert.equal(auditImport.imported, 10);
+    const ac003 = pipeline.summary().jobs.find(j => j.id === "AC-003");
+    assert.notEqual(ac003.state, "monitoring");
+    const ac001 = pipeline.summary().jobs.find(j => j.id === "AC-001");
+    assert.equal(ac001.state, "monitoring");
+    assert.equal(classifyVersionStatus(["1.4.0+old"], "cur99999"), "historical");
+  } finally {
+    fs.rmSync(diagDir, { recursive: true, force: true });
+  }
+});
+
+test("Owner Center executiveHealth endpoint and first-screen UI rendering", async () => {
+  const diagDir = makeTmpDir("rw-srv-");
+  const port = 34567 + Math.floor(Math.random() * 1000);
+  const child = spawn(process.execPath, ["server.js"], {
+    cwd: path.resolve(__dirname, ".."),
+    env: {
+      ...process.env,
+      PORT: String(port),
+      RW_DIAGNOSTICS_DIR: diagDir,
+      RW_OWNER_KEY: "test-owner-key-1234",
+      NODE_ENV: "test",
+    },
+    stdio: ["ignore", "pipe", "pipe"],
+  });
+
+  try {
+    // Wait for server health
+    let ready = false;
+    for (let i = 0; i < 30; i++) {
+      try {
+        const r = await fetch(`http://127.0.0.1:${port}/api/health`);
+        if (r.ok) { ready = true; break; }
+      } catch {}
+      await new Promise(r => setTimeout(r, 150));
+    }
+    assert.equal(ready, true, "Server failed to start for E2E test");
+
+    const autoRes = await fetch(`http://127.0.0.1:${port}/api/owner/automation`, {
+      headers: { "x-owner-key": "test-owner-key-1234" },
+    });
+    assert.equal(autoRes.status, 200);
+    const data = await autoRes.json();
+    const eh = data.executiveHealth;
+    assert.ok(eh, "executiveHealth missing from /api/owner/automation");
+    for (const k of [
+      "overallHealth", "activeCriticalIncidents", "investigatingCount", "repairsInProgressCount",
+      "repairsAwaitingApprovalCount", "completedRepairsCount", "failedRepairsCount",
+      "recurringDefectsCount", "currentProductionVersion", "latestTestFlightBuild",
+      "deploymentStatus", "aiSpend", "backupStatus", "monitoringStatus",
+    ]) {
+      assert.ok(Object.hasOwn(eh, k), `Missing executiveHealth field: ${k}`);
+    }
+
+    const appJs = fs.readFileSync(path.resolve(__dirname, "..", "public", "app.js"), "utf8");
+    assert.match(appJs, /id="ownerCriticalBanner"/);
+    assert.match(appJs, /id="ownerExecutiveHealth"/);
+  } finally {
+    child.kill("SIGTERM");
+    fs.rmSync(diagDir, { recursive: true, force: true });
+  }
+});

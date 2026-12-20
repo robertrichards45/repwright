@@ -13,12 +13,12 @@ const { createGenericSpeechCache } = require("./generic-speech-cache");
 const { createUsageLedger } = require("./ai-usage");
 const { createRequestGate, createRouteWindow } = require("./ai-request-limits");
 const { createLiveBudgetGuard } = require("./ai-budget-store");
-const { buildBusinessSummary } = require("./owner-business-advisor");
+const { buildBusinessSummary, buildCommandCenterData, answerOwnerAdvisorQuestion } = require("./owner-business-advisor");
 const { evaluateOperations } = require("./owner-ops-monitor");
 const { createOwnerAutomationStore } = require("./owner-automation-store");
 const { createRepairPipeline } = require("./repair-manager");
+const { CODEX_AUDIT_FINDINGS } = require("./repair-agent");
 const requestGate = createRequestGate(process.env);
-const budgetGuard = createLiveBudgetGuard(process.env);
 if (requestGate.invalid.length) console.warn("AI paused: invalid limit settings:", requestGate.invalid.join(", "));
 
 const { lookup, barcodeValid } = require("./barcode");
@@ -106,12 +106,27 @@ const FEEDBACK = createFeedbackStore(process.env.RW_FEEDBACK_FILE, {publicDir:PU
 // Owner Center; without it the dashboard endpoints answer 503 and nothing can be read back.
 const { createDiagnosticsStore } = require("./diagnostics-store");
 const { createEntitlementStore } = require("./entitlement-store");
-const { verifyTransactionPayload, parseAppleServerNotification, isProductionRuntime } = require("./subscription-verifier");
+const { SHIPPED_BUNDLE_ID, verifyTransactionPayload, parseAppleServerNotification, isProductionRuntime } = require("./subscription-verifier");
 const { createAccountPurgeService } = require("./account-purge");
 const DIAG_DIR = process.env.RW_DIAGNOSTICS_DIR?.trim() || (process.env.RW_FEEDBACK_FILE ? path.dirname(process.env.RW_FEEDBACK_FILE) : "");
+const budgetGuard = createLiveBudgetGuard(process.env, { filePath: DIAG_DIR && path.isAbsolute(DIAG_DIR) ? path.join(DIAG_DIR, "ai-budget-ledger.json") : "" });
 const DIAG = createDiagnosticsStore(DIAG_DIR, {publicDir:PUB, ownerKey:process.env.RW_OWNER_KEY || "", warn:console.warn});
+const CURRENT_REVISION = /^[0-9a-f]{7,40}$/i.test(process.env.RAILWAY_GIT_COMMIT_SHA || "") ? process.env.RAILWAY_GIT_COMMIT_SHA.slice(0, 8) : "";
 const OWNER_AUTOMATION = createOwnerAutomationStore(DIAG_DIR, {warn:console.warn});
-const REPAIR_PIPELINE = createRepairPipeline(DIAG_DIR, { ownerAutomation: OWNER_AUTOMATION, warn: console.warn });
+const REPAIR_PIPELINE = createRepairPipeline(DIAG_DIR, { ownerAutomation: OWNER_AUTOMATION, currentVersion: CURRENT_REVISION, warn: console.warn });
+if (DIAG_DIR) { try { REPAIR_PIPELINE.importAuditFindings(CODEX_AUDIT_FINDINGS); } catch {} }
+let autoRepairTimer = null;
+function scheduleAutoRepairReconcile() {
+  if (!DIAG.enabled || autoRepairTimer) return;
+  autoRepairTimer = setTimeout(() => {
+    autoRepairTimer = null;
+    REPAIR_PIPELINE.reconcileAndDispatch(DIAG.rawEvents ? DIAG.rawEvents() : [], {
+      statuses: DIAG.rawStatuses ? DIAG.rawStatuses() : {},
+      autoDispatch: true,
+    }).catch(() => {});
+  }, 1500);
+  if (typeof autoRepairTimer.unref === "function") autoRepairTimer.unref();
+}
 const { createCoachMemoryStore } = require("./coach-memory-store");
 const { createCoachMemoryRoutes } = require("./coach-memory-routes");
 // Account data must never fall back to the app image or a diagnostics location.
@@ -376,6 +391,7 @@ const server = http.createServer(async (req, res) => {
         reports:FEEDBACK.enabled, diagnostics:DIAG.enabled, owner:!!DIAG.ownerReady, coachMemory:MEMORY_STORE.enabled, audioCache:audioCacheReady, guidedCueLookup:audioCacheReady,
         limits:{perMinute:PER_MINUTE, daily:requestGate.dailyLimit > 0 ? requestGate.dailyLimit : null},
         disabled:SWITCHES.disabled,
+        bundleId:process.env.RW_APPLE_BUNDLE_ID || "com.robert.repwright",
         // BR3-20: which deployed commit is answering, so incidents name the exact build. Public anyway (open repository).
         commit:/^[0-9a-f]{7,40}$/i.test(process.env.RAILWAY_GIT_COMMIT_SHA || "") ? process.env.RAILWAY_GIT_COMMIT_SHA.slice(0, 7) : null,
         // Automatic updates: the deployed web app's content fingerprint, and the oldest compatible iPhone app version.
@@ -426,6 +442,7 @@ const server = http.createServer(async (req, res) => {
       let body;
       try { body = await readBody(req, 64000); } catch { return send(res, 400, {error:"Invalid batch."}); }
       const result = await DIAG.submit(body);
+      if (result.ok) scheduleAutoRepairReconcile();
       return result.ok ? send(res, 200, {ok:true, acked:result.acked}, undefined, {"Cache-Control":"no-store"}) : send(res, result.status, {error:"The batch couldn't be stored."});
     }
     if (p.startsWith("/api/owner/")) {
@@ -506,6 +523,10 @@ const server = http.createServer(async (req, res) => {
         const r = REPAIR_PIPELINE.recordVerification(body?.jobId, body || {});
         return r.ok ? send(res, 200, r, undefined, noStore) : send(res, r.status || 400, r, undefined, noStore);
       }
+      if (p === "/api/owner/repairs/import-audit" && req.method === "POST") {
+        const r = REPAIR_PIPELINE.importAuditFindings(CODEX_AUDIT_FINDINGS);
+        return send(res, 200, r, undefined, noStore);
+      }
       if (p === "/api/owner/automation" && req.method === "GET") {
         const requests = requestGate.status();
         const openSupportTickets = FEEDBACK.enabled ? FEEDBACK.list({ status: "open", limit: 500 }).length : 0;
@@ -520,7 +541,30 @@ const server = http.createServer(async (req, res) => {
         const pipe = REPAIR_PIPELINE.summary();
         const repairQueue = DIAG.repairQueue({ regressionRegistry: OWNER_AUTOMATION.getRegressionRegistry(), dispatchConfigured: pipe.dispatchConfigured });
         const summary = OWNER_AUTOMATION.buildPrioritySummary({ opsStatus, repairQueue, openSupportTickets });
-        return send(res, 200, { ...summary, repairQueue, repairPipeline: pipe, opsStatus }, undefined, noStore);
+        const budget = budgetGuard.status();
+        const c = pipe.counts || {};
+        const executiveHealth = {
+          overallHealth: (summary.launchStatus === "action_required" || (c.criticalActive || 0) > 0 || (c.reopened || 0) > 0 || (c.failed || 0) > 0)
+            ? "critical"
+            : (opsStatus.status === "attention" || (c.awaitingApproval || 0) > 0 || (c.active || 0) > 0)
+              ? "attention"
+              : "healthy",
+          activeCriticalIncidents: c.criticalActive || 0,
+          investigatingCount: c.investigating || 0,
+          repairsInProgressCount: c.active || 0,
+          repairsAwaitingApprovalCount: Math.max(c.awaitingApproval || 0, summary.pendingApprovalsCount || 0),
+          completedRepairsCount: c.completed || 0,
+          failedRepairsCount: c.failed || 0,
+          recurringDefectsCount: c.reopened || 0,
+          currentProductionVersion: CURRENT_REVISION ? `main+${CURRENT_REVISION}` : "local-dev",
+          latestTestFlightBuild: process.env.RW_LATEST_TESTFLIGHT_BUILD || "1.5.1 (1001.24.1) — ASC",
+          deploymentStatus: process.env.RAILWAY_ENVIRONMENT_NAME ? `railway:${process.env.RAILWAY_ENVIRONMENT_NAME}` : "local",
+          aiSpend: { monthlyUsd: budget.totalUsd || 0, globalCapUsd: budget.globalCapUsd || 0, paused: !!budget.paused },
+          repairSpend: { dailyUsd: pipe.dailyCostUsd || 0, monthlyUsd: pipe.monthlyCostUsd || 0, dailyCapUsd: pipe.limits?.dailyCostCeilingUsd || 5 },
+          backupStatus: { exportEndpointReady: true, scheduledRailwayBackup: Boolean(process.env.RW_BACKUP_SCHEDULED === "1") },
+          monitoringStatus: { blackBoxActive: true, diagnosticsActive: !!DIAG.enabled, autoTriageActive: !!DIAG.enabled },
+        };
+        return send(res, 200, { ...summary, repairQueue, repairPipeline: pipe, opsStatus, executiveHealth }, undefined, noStore);
       }
       if (p === "/api/owner/approvals/create" && req.method === "POST") {
         let body; try { body = await readBody(req, 16000); } catch { return send(res, 400, {error:"Invalid request."}); }
@@ -546,6 +590,91 @@ const server = http.createServer(async (req, res) => {
         let body; try { body = await readBody(req, 8000); } catch { return send(res, 400, {error:"Invalid request."}); }
         const r = OWNER_AUTOMATION.recordRegressionProtection(body);
         return r.ok ? send(res, 200, r, undefined, noStore) : send(res, r.status || 400, r, undefined, noStore);
+      }
+      if (p === "/api/owner/command-center" && req.method === "GET") {
+        const requests = requestGate.status();
+        const feedbackItems = FEEDBACK.enabled ? FEEDBACK.list({ limit: 200 }) : [];
+        const openSupportTickets = feedbackItems.filter(f => f.status !== "resolved").length;
+        const opsStatus = evaluateOperations({
+          dailyRequests: requests.dailyRequests,
+          dailyLimit: requests.dailyLimit,
+          providerConfigured: !!PROVIDER,
+          aiPaused: requests.paused,
+          openSupportTickets,
+          coverageLimited: true,
+        });
+        const pipe = REPAIR_PIPELINE.summary();
+        const repairQueue = DIAG.repairQueue({ regressionRegistry: OWNER_AUTOMATION.getRegressionRegistry(), dispatchConfigured: pipe.dispatchConfigured });
+        const automationSummary = OWNER_AUTOMATION.buildPrioritySummary({ opsStatus, repairQueue, openSupportTickets });
+        const diagnosticsReport = DIAG.report({});
+        const entitlementsSummary = ENTITLEMENTS.listSummary();
+        const cc = buildCommandCenterData({
+          period: q.period || OWNER_AUTOMATION.getDashboardPrefs().period || "30d",
+          customStart: q.start || null,
+          customEnd: q.end || null,
+          entitlementsSummary,
+          budgetStatus: budgetGuard.status(),
+          requestStatus: requests,
+          opsStatus,
+          repairPipeline: pipe,
+          automationSummary,
+          diagnosticsReport,
+          feedbackItems,
+          currentRevision: CURRENT_REVISION,
+          latestTestFlightBuild: process.env.RW_LATEST_TESTFLIGHT_BUILD || "1.5.1 (1001.24.1) — ASC",
+          deploymentEnv: process.env.RAILWAY_ENVIRONMENT_NAME || "local",
+          providerConfigured: !!PROVIDER,
+          hostingMonthlyUsd: Number(process.env.RW_HOSTING_MONTHLY_USD || 20),
+        });
+        return send(res, 200, { ...cc, dashboardPrefs: OWNER_AUTOMATION.getDashboardPrefs(), automation: automationSummary, opsStatus }, undefined, noStore);
+      }
+      if (p === "/api/owner/advisor" && req.method === "POST") {
+        let body; try { body = await readBody(req, 8000); } catch { return send(res, 400, {error:"Invalid request."}); }
+        const requests = requestGate.status();
+        const feedbackItems = FEEDBACK.enabled ? FEEDBACK.list({ limit: 200 }) : [];
+        const openSupportTickets = feedbackItems.filter(f => f.status !== "resolved").length;
+        const opsStatus = evaluateOperations({ dailyRequests: requests.dailyRequests, dailyLimit: requests.dailyLimit, providerConfigured: !!PROVIDER, aiPaused: requests.paused, openSupportTickets, coverageLimited: true });
+        const pipe = REPAIR_PIPELINE.summary();
+        const repairQueue = DIAG.repairQueue({ regressionRegistry: OWNER_AUTOMATION.getRegressionRegistry(), dispatchConfigured: pipe.dispatchConfigured });
+        const automationSummary = OWNER_AUTOMATION.buildPrioritySummary({ opsStatus, repairQueue, openSupportTickets });
+        const cc = buildCommandCenterData({
+          period: body?.period || "30d",
+          entitlementsSummary: ENTITLEMENTS.listSummary(),
+          budgetStatus: budgetGuard.status(),
+          requestStatus: requests,
+          opsStatus,
+          repairPipeline: pipe,
+          automationSummary,
+          diagnosticsReport: DIAG.report({}),
+          feedbackItems,
+          currentRevision: CURRENT_REVISION,
+          latestTestFlightBuild: process.env.RW_LATEST_TESTFLIGHT_BUILD || "1.5.1 (1001.24.1) — ASC",
+          deploymentEnv: process.env.RAILWAY_ENVIRONMENT_NAME || "local",
+          providerConfigured: !!PROVIDER,
+        });
+        const ans = await answerOwnerAdvisorQuestion({
+          question: body?.question || "",
+          commandCenterData: cc,
+          apiKey: process.env.OPENAI_API_KEY || "",
+        });
+        return ans.ok ? send(res, 200, ans, undefined, noStore) : send(res, 400, ans, undefined, noStore);
+      }
+      if (p === "/api/owner/preferences" && req.method === "POST") {
+        let body; try { body = await readBody(req, 8000); } catch { return send(res, 400, {error:"Invalid request."}); }
+        const r = OWNER_AUTOMATION.saveDashboardPrefs(body || {});
+        return r.ok ? send(res, 200, r, undefined, noStore) : send(res, 500, r, undefined, noStore);
+      }
+      if (p === "/api/owner/backup/export" && req.method === "GET") {
+        const snap = {
+          exportedAt: new Date().toISOString(),
+          commit: /^[0-9a-f]{7,40}$/i.test(process.env.RAILWAY_GIT_COMMIT_SHA || "") ? process.env.RAILWAY_GIT_COMMIT_SHA.slice(0, 7) : null,
+          bundleId: process.env.RW_APPLE_BUNDLE_ID || "com.robert.repwright",
+          budget: budgetGuard.status(),
+          entitlements: ENTITLEMENTS.listSummary(),
+          repairPipeline: REPAIR_PIPELINE.summary(),
+          automation: OWNER_AUTOMATION.buildPrioritySummary({ opsStatus: { alerts: [] }, repairQueue: { jobs: [] }, openSupportTickets: 0 }),
+        };
+        return send(res, 200, snap, undefined, noStore);
       }
       return send(res, 404, {error:"Not found."});
     }
@@ -608,7 +737,7 @@ const server = http.createServer(async (req, res) => {
       const signedAccountToken = signedIn ? MEMORY_STORE.getStoreKitAccountToken(req.headers) : null;
       if (signedIn && !signedAccountToken) return send(res, 403, {error:"This purchase could not be verified for the signed-in account."}, undefined, noStore);
       const v = verifyTransactionPayload(body, signedIn ? {
-        expectedAppAccountToken:signedAccountToken, allowedEnvironments:new Set(["Sandbox"]),
+        expectedBundleId:SHIPPED_BUNDLE_ID, expectedAppAccountToken:signedAccountToken, allowedEnvironments:new Set(["Sandbox"]),
       } : undefined);
       if (!v.ok) return send(res, v.statusCode || 403, {error:v.error}, undefined, noStore);
       if (signedIn) {
@@ -643,14 +772,27 @@ const server = http.createServer(async (req, res) => {
     }
     if (p === "/api/subscriptions/apple-webhook" && req.method === "POST") {
       const noStore = {"Cache-Control":"no-store"};
-      if (STOREKIT_ACCOUNT_SANDBOX) return send(res, 503, {error:"Subscription lifecycle testing is not enabled."}, undefined, noStore);
+      if (STOREKIT_ACCOUNT_SANDBOX && !STOREKIT_ACCOUNT_SANDBOX_READY) return send(res, 503, {error:"Subscription testing is temporarily unavailable."}, undefined, noStore);
       const hookSecret = process.env.RW_APPLE_WEBHOOK_SECRET || "";
       if (hookSecret && !equalSecret(String(req.headers["x-apple-webhook-secret"] || ""), hookSecret)) {
         return send(res, 401, {error:"Unauthorized webhook."}, undefined, noStore);
       }
       let body; try { body = await readBody(req, 32768); } catch { return send(res, 400, {error:"Invalid notification."}, undefined, noStore); }
-      const parsed = parseAppleServerNotification(body);
+      const parsed = parseAppleServerNotification(body, STOREKIT_ACCOUNT_SANDBOX ? {
+        expectedBundleId:SHIPPED_BUNDLE_ID, resolveSandboxRefundAccount: MEMORY_STORE.getAccountIdForStoreKitToken,
+      } : undefined);
       if (!parsed.ok) return send(res, parsed.statusCode || 403, {error:parsed.error}, undefined, noStore);
+      if (STOREKIT_ACCOUNT_SANDBOX) {
+        const subject = `acct_${parsed.account}`;
+        if (ACCOUNT_PURGE.isDeleted(subject)) return send(res, 403, {error:"No matching account purchase."}, undefined, noStore);
+        const result = ENTITLEMENTS.revokeOwnedStoreKitPurchase({
+          subject, transactionId:parsed.transactionId, originalTransactionId:parsed.originalTransactionId,
+          reason:parsed.notificationType,
+        });
+        if (!result.ok) return send(res, /Durable/.test(result.error) ? 500 : 403,
+          {ok:false,error:result.error}, undefined, noStore);
+        return send(res, 200, {ok:true,changed:result.changed,duplicate:!!result.duplicate}, undefined, noStore);
+      }
       if (!parsed.active) {
         const rev = ENTITLEMENTS.revokeByTransaction(parsed.transactionId, parsed.notificationType);
         if (!rev.ok) return send(res, 500, {ok:false, error:rev.error || "Durable revocation write failed."}, undefined, noStore);
@@ -947,7 +1089,7 @@ const server = http.createServer(async (req, res) => {
     console.error("BeyondRep request failed.");
     return send(res, 500, {error:"BeyondRep couldn’t complete that request."});
   }
-}).listen(PORT, () => console.log("BeyondRep on :" + PORT, PROVIDER && (PASS||DEVICE_ACCESS.enabled) ? `(AI: ${PROVIDER.name})` : "(AI off)"));
+}).listen(PORT, STOREKIT_ACCOUNT_SANDBOX ? "127.0.0.1" : undefined, () => console.log("BeyondRep on :" + PORT, PROVIDER && (PASS||DEVICE_ACCESS.enabled) ? `(AI: ${PROVIDER.name})` : "(AI off)"));
 // Graceful stop: Railway sends SIGTERM to the old copy on every deploy. Stop taking new connections, let
 // in-flight requests (AI replies, ledger and feedback appends) finish, then exit cleanly instead of being killed.
 let stopping = false;

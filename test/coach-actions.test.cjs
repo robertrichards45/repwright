@@ -4043,7 +4043,22 @@ test("a training-days change said as the plan, the training or a split reads as 
   assert.equal(C.parseDays("change my leg day to Saturday"), null);
 });
 
+test("a time limit said per workout or from now on reads as the whole plan, even mid-workout", () => {
+  for (const q of ["I only have 45 minutes per workout", "I can only train 45 minutes each session", "I only have 45 minutes for my workouts", "I only have 45 minutes from now on"])
+    assert.deepEqual(C.parseTime(q), { minutes: 45, remaining: false, scope: "program" }, q);
+  assert.equal(C.parseTime("I only have 45 minutes").scope, null);
+  assert.equal(C.parseTime("I only have 20 more minutes per workout").remaining, true);
+});
+
 test("a time cap said as cutting, shortening or each workout reads as the whole plan", () => {
   for (const [q, minutes] of [["cut every workout to 45 minutes", 45], ["shorten my workouts to 40 minutes", 40], ["make each session 50 minutes long", 50], ["bring my workouts down to 50 minutes", 50]])
     assert.deepEqual(C.parseTime(q), { minutes, remaining: false, scope: "program" }, q);
+});
+
+test("a calorie or protein target shifted by adding or taking off an amount", () => {
+  assert.deepEqual(C.parseNutrition("add 200 calories to my daily target"), { calories: { delta: 200 } });
+  assert.deepEqual(C.parseNutrition("cut 250 calories from my target"), { calories: { delta: -250 } });
+  assert.deepEqual(C.parseNutrition("take 20 grams off my protein goal"), { protein: { delta: -20 } });
+  assert.deepEqual(C.parseNutrition("add 15g of protein to my goal"), { protein: { delta: 15 } });
+  assert.equal(C.parseNutrition("add 200 calories"), null);
 });

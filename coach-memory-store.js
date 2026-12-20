@@ -467,6 +467,13 @@ function createCoachMemoryStore(dbFile, { publicDir, now = Date.now, warn = () =
       .get(account.id)?.account_token ?? null;
   }
 
+  // Only used after validating the Apple-signed purchaser transaction.
+  function getAccountIdForStoreKitToken(token) {
+    if (typeof token !== "string" || !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(token)) return null;
+    return db.prepare("SELECT account_id FROM storekit_account_tokens WHERE account_token = ?")
+      .get(token)?.account_id ?? null;
+  }
+
   function destroySession(headers) {
     const raw = readCookie(headers, SESSION_COOKIE) || readCookie(headers, SESSION_COOKIE_LOCAL);
     if (validToken(raw)) {
@@ -886,6 +893,7 @@ function createCoachMemoryStore(dbFile, { publicDir, now = Date.now, warn = () =
     getSessionAccount,
     getOrCreateStoreKitAccountToken,
     getStoreKitAccountToken,
+    getAccountIdForStoreKitToken,
     destroySession,
     sessionCookieHeader,
     clearSessionCookieHeader,

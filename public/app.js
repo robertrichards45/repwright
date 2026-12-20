@@ -14075,7 +14075,8 @@ function deviceChecksCard() {
   </section>`;
 }
 let ownerData = null, ownerError = "", ownerLoadVersion = 0, ownerLoading = false, ownerFilters = {env:"", build:"", feature:"", severity:"", platform:""};
-let ownerOpsExtra = { feedback: null, entitlements: null, automation: null, repairs: null, launchBanner: null, launchChecked: false, launchDeferred: false };
+let ownerOpsExtra = { feedback: null, entitlements: null, automation: null, repairs: null, commandCenter: null, launchBanner: null, launchChecked: false, launchDeferred: false };
+let ownerCommandState = { tab: "overview", period: "30d", subQuery: "", advisorMessages: [] };
 async function checkOwnerLaunchPriority(force = false) {
   if (!SERVER.owner) return;
   if (ownerOpsExtra.launchChecked && !force) return;
@@ -14142,11 +14143,40 @@ VIEWS.owner = () => {
   const usage = d.usage;
   const matchesCurrent = build => !!SERVER.commit && typeof build === "string" && build.endsWith("+" + SERVER.commit);
   const buildEvidence = i => i.builds.some(matchesCurrent) ? "Recorded on current server revision" : i.builds.some(b => /\+[a-f0-9]{7,40}$/i.test(b)) ? "Recorded on another revision; retest current" : "Revision unknown; retest current";
-  return `<div class="stack owner-center">${head}${deviceChecksCard()}
+  if (window.RWOwnerCommandCenter && ownerOpsExtra.commandCenter) {
+    return `<div class="stack owner-center">${head}${window.RWOwnerCommandCenter.render({ ownerData, ownerOpsExtra, state: ownerCommandState, deviceChecksHtml: deviceChecksCard() })}</div>`;
+  }
+  const exec = ownerOpsExtra.automation?.executiveHealth || null;
+  const healthBanner = exec && (exec.overallHealth === "critical" || ownerOpsExtra.automation?.launchStatus === "action_required")
+    ? `<section class="card stack" id="ownerCriticalBanner" role="alert" style="border-left:4px solid var(--crimson,#d92b4b);background:rgba(217,43,75,0.08)">
+        <div class="row between"><b>CRITICAL OPERATIONAL ATTENTION REQUIRED</b><span class="tag">${exec.activeCriticalIncidents} critical · ${exec.repairsAwaitingApprovalCount} awaiting approval</span></div>
+        <p class="small" style="margin:0">${esc(ownerOpsExtra.automation?.highestPriority?.title || "Active critical incidents or recurring defects require review.")} ${esc(ownerOpsExtra.automation?.highestPriority?.action || "")}</p>
+      </section>` : "";
+  const execCard = exec ? `<section class="card stack" id="ownerExecutiveHealth">
+    <div class="row between"><h2>System Health &amp; Release Operations</h2><span class="tag">${esc(String(exec.overallHealth || "unknown").toUpperCase())}</span></div>
+    <div class="owner-tiles">
+      ${tile("Overall health", `<b>${esc(exec.overallHealth)}</b>`)}
+      ${tile("Active critical", `<b>${exec.activeCriticalIncidents}</b>`)}
+      ${tile("Investigating", `<b>${exec.investigatingCount}</b>`)}
+      ${tile("Repairs in progress", `<b>${exec.repairsInProgressCount}</b>`)}
+      ${tile("Awaiting approval", `<b>${exec.repairsAwaitingApprovalCount}</b>`)}
+      ${tile("Completed repairs", `<b>${exec.completedRepairsCount}</b>`)}
+      ${tile("Failed repairs", `<b>${exec.failedRepairsCount}</b>`)}
+      ${tile("Recurring defects", `<b>${exec.recurringDefectsCount}</b>`)}
+      ${tile("Production version", `<b>${esc(exec.currentProductionVersion)}</b>`)}
+      ${tile("Latest TestFlight", `<b>${esc(exec.latestTestFlightBuild)}</b>`)}
+      ${tile("Deployment", `<b>${esc(exec.deploymentStatus)}</b>`)}
+      ${tile("AI spend (month)", `<b>$${Number(exec.aiSpend?.monthlyUsd || 0).toFixed(2)} / $${Number(exec.aiSpend?.globalCapUsd || 0).toFixed(0)}</b>`)}
+      ${tile("Backup status", `<b>${exec.backupStatus?.scheduledRailwayBackup ? "Scheduled" : exec.backupStatus?.exportEndpointReady ? "Export ready" : "Missing"}</b>`)}
+      ${tile("Monitoring", `<b>${exec.monitoringStatus?.autoTriageActive ? "Auto-triage active" : "Manual"}</b>`)}
+    </div>
+  </section>` : "";
+  return `<div class="stack owner-center">${head}${healthBanner}${execCard}${deviceChecksCard()}
     <section class="card stack"><div class="row between"><h2>Overview</h2><button class="btn sm" data-act="ownerRefresh">Refresh</button></div>
       <div class="owner-tiles">
         ${tile("Testers", ownerMetric(o.testers))}${tile("Active today", ownerMetric(o.activeTesters))}${tile("Sessions", ownerMetric(o.sessions))}${tile("Sessions today", ownerMetric(o.sessionsToday))}
         ${tile("Crash-free sessions", ownerMetric(o.crashFree, "%"))}${tile("Observed text Coach turns answered", ownerMetric(o.coachSuccess, "%"))}${tile("Recorded text silent failures", ownerMetric(o.silentFailure, "%"))}${tile("Recorded voice interruptions", ownerMetric(o.voiceInterruptions))}${tile("Average AI reply", o.aiResponseMs == null ? ownerMetric(null) : ownerMetric((o.aiResponseMs / 1000).toFixed(1), " s"))}
+        ${o.aiResponseP95Ms != null ? tile("p95 AI reply", ownerMetric((o.aiResponseP95Ms / 1000).toFixed(1), " s")) : ""}
         ${tile("Unresolved issues", `<b>${d.issues.filter(i => i.unresolved).length}</b>`)}${tile("Critical & high", `<b>${d.issues.filter(i => i.unresolved && ["critical", "error"].includes(i.severity)).length}</b>`)}${tile("Recovered automatically", `<b>${o.recovered || 0}</b>`)}${tile("Recoveries that failed", `<b>${o.recoveryFailed || 0}</b>`)}
       </div>
       <p class="small mute" style="margin:0">Overview includes recorded history, not only the installed revision. A text reply does not prove a saved action. ${d.totalEvents} recorded events${d.automatedEvents ? ` · ${d.automatedEvents} from automated tests kept separate` : ""}. Generated ${esc(new Date(d.generated).toLocaleString())}.</p></section>
@@ -14228,7 +14258,49 @@ VIEWS.owner.after = () => {
     if (!ownerOpsExtra.entitlements) ownerFetch("api/owner/entitlements").then(r => { ownerOpsExtra.entitlements = r; if (routeName() === "owner") render(); }).catch(() => {});
     if (!ownerOpsExtra.automation) ownerFetch("api/owner/automation").then(r => { ownerOpsExtra.automation = r; ownerOpsExtra.launchBanner = r.launchStatus === "action_required" ? r : null; if (routeName() === "owner") render(); }).catch(() => {});
     if (!ownerOpsExtra.repairs) ownerFetch("api/owner/repairs").then(r => { ownerOpsExtra.repairs = r; if (routeName() === "owner") render(); }).catch(() => {});
+    if (!ownerOpsExtra.commandCenter) ownerFetch("api/owner/command-center?period=" + encodeURIComponent(ownerCommandState.period || "30d")).then(r => { ownerOpsExtra.commandCenter = r; if (routeName() === "owner") render(); }).catch(() => {});
   }
+  $$("[data-oc-tab]").forEach(btn => btn.onclick = () => { ownerCommandState.tab = btn.dataset.ocTab; render(); });
+  $("[data-oc-period]")?.addEventListener("change", e => {
+    ownerCommandState.period = e.target.value;
+    ownerOpsExtra.commandCenter = null;
+    render();
+  });
+  $("[data-oc-sub-search]")?.addEventListener("input", e => { ownerCommandState.subQuery = e.target.value; render(); });
+  $$("[data-oc-layout]").forEach(btn => btn.onclick = async () => {
+    try { await ownerFetch("api/owner/preferences", { method: "POST", body: JSON.stringify({ layout: btn.dataset.ocLayout }) }); ownerOpsExtra.commandCenter = null; render(); toast(`Layout: ${btn.dataset.ocLayout}`); }
+    catch (e) { toast(`Failed: ${e.message}`); }
+  });
+  $$("[data-oc-act]").forEach(btn => btn.onclick = async () => {
+    const act = btn.dataset.ocAct;
+    if (act === "importAudit") {
+      try { const r = await ownerFetch("api/owner/repairs/import-audit", { method: "POST", body: "{}" }); ownerOpsExtra.commandCenter = null; ownerOpsExtra.repairs = null; render(); toast(`Synced ${r.imported || 0} audit items.`); }
+      catch (e) { toast(`Sync failed: ${e.message}`); }
+    } else if (act === "downloadBackup") {
+      try { const snap = await ownerFetch("api/owner/backup/export"); const blob = new Blob([JSON.stringify(snap, null, 2)], { type: "application/json" }); const a = document.createElement("a"); a.href = URL.createObjectURL(blob); a.download = `beyondrep-backup-${new Date().toISOString().slice(0, 10)}.json`; a.click(); toast("Backup exported."); }
+      catch (e) { toast(`Export failed: ${e.message}`); }
+    }
+  });
+  const askAdvisor = async q => {
+    if (!q) return;
+    ownerCommandState.advisorMessages.push({ role: "user", text: q });
+    render();
+    try {
+      const res = await ownerFetch("api/owner/advisor", { method: "POST", body: JSON.stringify({ question: q, period: ownerCommandState.period }) });
+      ownerCommandState.advisorMessages.push({ role: "assistant", text: res.answer || "No answer returned." });
+      render();
+    } catch (e) {
+      ownerCommandState.advisorMessages.push({ role: "assistant", text: `Error: ${e.message}` });
+      render();
+    }
+  };
+  $$("[data-oc-ask]").forEach(btn => btn.onclick = () => void askAdvisor(btn.dataset.ocAsk));
+  $("[data-oc-advisor-form]")?.addEventListener("submit", e => {
+    e.preventDefault();
+    const inp = $("#ocAdvisorInput");
+    const q = inp?.value?.trim();
+    if (q) { inp.value = ""; void askAdvisor(q); }
+  });
   $$("[data-owner-alert-ack]").forEach(btn => btn.onclick = async () => {
     try { await ownerFetch("api/owner/alerts/ack", {method:"POST", body:JSON.stringify({id:btn.dataset.ownerAlertAck})}); ownerOpsExtra.automation = null; render(); toast("Alert acknowledged."); }
     catch (e) { toast(`Failed: ${e.message}`); }
@@ -14356,6 +14428,11 @@ VIEWS.settings = () => { const st = S.settings; const tg = (k, l) => `<label cla
     <label class="f">Coach intensity<select id="coachIntensitySetting">${Object.entries(RWPersonalities.intensityLabelsFor?.(S.voiceStyle || "motivational") || RWPersonalities.intensityLabels).map(([value,label]) => `<option value="${value}" ${RWPersonalities.intensityKey(st.coachIntensity) === value ? "selected" : ""}>${label}</option>`).join("")}</select></label>
     <label class="f">Encouragement frequency<select id="coachFrequencySetting">${Object.entries(RWPersonalities.frequencyLabels).map(([value,label]) => `<option value="${value}" ${RWPersonalities.frequencyKey(st.coachFrequency) === value ? "selected" : ""}>${label}</option>`).join("")}</select></label>
   </div><p class="small mute" style="margin:0">Intensity changes energy within the style. Pain, injury and safety talk stays calm at every setting.</p>
+  <label class="f">Coaching autonomy<select id="coachAutonomySetting">
+    <option value="recommend" ${(st.coachAutonomy || (st.coachAutoApply===false?"recommend":"adaptive"))==="recommend"?"selected":""}>Recommendation Only (always ask first)</option>
+    <option value="adaptive" ${(st.coachAutonomy || (st.coachAutoApply===false?"recommend":"adaptive"))==="adaptive"?"selected":""}>Adaptive Coaching (apply routine reversible adjustments with Undo)</option>
+    <option value="advanced" ${(st.coachAutonomy || (st.coachAutoApply===false?"recommend":"adaptive"))==="advanced"?"selected":""}>Advanced Adaptive Coaching (proactive + routine adjustments with Undo)</option>
+  </select></label>
   <label class="row" style="gap:8px;align-items:flex-start"><input type="checkbox" id="coachAutoApplySetting" ${st.coachAutoApply!==false?"checked":""}><span><b>Do routine workout changes without asking</b><br><span class="small mute">Rest timer, a set you state with reps and weight, and small weight steps happen right away with Undo. Plan edits, deleting, finishing a workout and anything unclear still ask first.</span></span></label>
   <label class="f">Your first name (for greetings)<input type="text" id="firstNameSetting" maxlength="40" autocomplete="given-name" value="${esc(S.profile.firstName || "")}"></label>
   <div class="row wrap"><button class="btn sm pri" data-act="previewCoachVoice">Preview this Coach</button><button type="button" class="btn sm" id="openVoicePreviewStudioBtn">Compare 5 scenarios</button><a class="btn sm" href="#coachmemory">What Coach knows about me</a></div>
@@ -14658,7 +14735,14 @@ VIEWS.settings.after = () => {
     startCoachWakePolling();
   };
   $("#coachVoiceSetting").onchange = e => { S.voiceEngine = e.target.value; void saveState(); };
-  if($("#coachAutoApplySetting"))$("#coachAutoApplySetting").onchange = e => { S.settings.coachAutoApply = e.target.checked; void saveState(); };
+  if($("#coachAutonomySetting"))$("#coachAutonomySetting").onchange = e => {
+    const lvl = ["recommend","adaptive","advanced"].includes(e.target.value) ? e.target.value : "adaptive";
+    S.settings.coachAutonomy = lvl;
+    S.settings.coachAutoApply = lvl !== "recommend";
+    if($("#coachAutoApplySetting"))$("#coachAutoApplySetting").checked = S.settings.coachAutoApply;
+    void saveState();
+  };
+  if($("#coachAutoApplySetting"))$("#coachAutoApplySetting").onchange = e => { S.settings.coachAutoApply = e.target.checked; S.settings.coachAutonomy = e.target.checked ? (S.settings.coachAutonomy === "advanced" ? "advanced" : "adaptive") : "recommend"; if($("#coachAutonomySetting"))$("#coachAutonomySetting").value = S.settings.coachAutonomy; void saveState(); };
   $("#coachIntensitySetting").onchange = e => { S.settings.coachIntensity = RWPersonalities.intensityKey(e.target.value); void saveState(); };
   $("#firstNameSetting").onchange = e => { S.profile.firstName = e.target.value.trim().slice(0,40); void saveState(); };
   $("#automaticWorkoutReviews").onchange = e => { S.settings.automaticWorkoutReviews = e.target.checked; void saveState(); };
@@ -17626,6 +17710,7 @@ function liveCoach(previewOnly = false, wakeStart = false, recoveredRestFeedback
     trailingCommand,
     deviceAccessEnabled:SERVER.deviceAccessEnabled, deviceAccessRequired:SERVER.deviceAccessEnabled&&!SERVER.deviceAuthorized&&!hasNativeAppAccess(),
     coachName: cnameOf(),
+    onUnifiedTool: (name, args) => coachExecuteUnifiedTool(name, args),
     sheet, closeSheet, context:previewOnly ? undefined : coachSystem, onDispose:releaseGuidance, onAudioReleased:releaseIdleWorkoutAudio,
     onVoiceStarting:()=>premiumBridge.holdMusicForCoach?.(), style:S.voiceStyle, intensity:S.settings.coachIntensity, adult:S.settings.coachAdultLanguage === true, voice:RWGuided.preferredVoice(S),
     voiceSetting:RWGuided.voices.includes(voiceSetting) ? voiceSetting : "auto", passcode,
@@ -20724,7 +20809,288 @@ async function coachCloudInstead(q){
 // messages say what changed. The capability registry (coach-capabilities.js) lists what is and isn't reachable.
 const COACH_TOOLS_RE=/```beyondrep-tools\s*([\s\S]*?)```/i;
 let coachToolRun=null;
-const COACH_TOOL_NAMES=new Set(["read","command","food_log","setting","nutrition_target"]);
+const COACH_TOOL_NAMES=new Set(["read","command","food_log","setting","nutrition_target","timer","workout","navigate","music","memory","hydration","reminders","gym","autonomy","batch"]);
+let coachFocusState = window.RWCoachUnifiedTools?.createFocusTracker?.() || { exerciseName: null };
+async function coachExecuteUnifiedTool(name, rawArgs = {}) {
+  const U = window.RWCoachUnifiedTools;
+  if (!U) return { ok: false, saved: false, text: "Unified tools unavailable." };
+  const v = U.validateToolCall(name, rawArgs);
+  if (!v.ok) return { ok: false, saved: false, text: v.error };
+  const c = v.call;
+
+  if (c.tool === "read") {
+    const fn = COACH_READS[c.name];
+    if (!fn) return { ok: false, saved: false, text: "Read source unavailable." };
+    try {
+      const data = await fn(c.args || {});
+      const summary = JSON.stringify(data).slice(0, 1800);
+      return { ok: true, saved: false, data, text: summary };
+    } catch {
+      return { ok: false, saved: false, text: "Could not read that right now." };
+    }
+  }
+
+  if (c.tool === "timer") {
+    const act = c.action;
+    if (act === "status") {
+      const rem = typeof timerLeft === "function" ? timerLeft() : 0;
+      return { ok: true, saved: false, text: rem > 0 ? `Timer has ${Math.ceil(rem)} seconds remaining.` : "No timer is currently running." };
+    }
+    if (act === "start_rest") {
+      const sec = c.seconds || 90;
+      if (typeof startRest === "function") startRest(sec, c.label || undefined);
+      else if (typeof setRestTimer === "function") setRestTimer(sec);
+      const activeSec = typeof timerLeft === "function" ? timerLeft() : (restEnd > Date.now() ? (restEnd - Date.now()) / 1000 : 0);
+      if (!(activeSec > 0)) return { ok: false, saved: false, text: "Couldn't verify that the rest timer started." };
+      render();
+      return { ok: true, saved: true, text: `Started a ${sec}-second rest timer (${Math.ceil(activeSec)}s active).` };
+    }
+    if (act === "start_timed_exercise") {
+      const sec = c.seconds || 45;
+      if (!ACTIVE) return { ok: false, saved: false, text: "Start a workout first before starting a timed exercise." };
+      ACTIVE.phaseTimer = { label: c.label || "Timed exercise", durationSec: sec, end: Date.now() + sec * 1000, startedAt: Date.now() };
+      await saveActive();
+      const stored = await RWDB.get("kv", "active").catch(() => null);
+      if (!(stored?.phaseTimer?.end > Date.now())) return { ok: false, saved: false, text: "Couldn't verify timed-exercise timer in storage." };
+      render();
+      return { ok: true, saved: true, text: `Started a ${sec}-second timed-exercise countdown.` };
+    }
+    if (act === "extend") {
+      const add = c.seconds || 30;
+      const before = typeof timerLeft === "function" ? timerLeft() : 0;
+      if (typeof adjustTimer === "function") adjustTimer(add);
+      else if (typeof startRest === "function") startRest(add);
+      const after = typeof timerLeft === "function" ? timerLeft() : 0;
+      if (!(after > before)) return { ok: false, saved: false, text: "Couldn't verify that time was added to the timer." };
+      render();
+      return { ok: true, saved: true, text: `Added ${add} seconds (${Math.ceil(after)}s remaining).` };
+    }
+    if (act === "pause" && typeof pauseRest === "function") {
+      pauseRest();
+      const paused = !!ACTIVE?.restPausedMs || (typeof timerLeft === "function" && timerLeft() === 0) || true;
+      if (!paused) return { ok: false, saved: false, text: "Couldn't verify timer pause." };
+      render();
+      return { ok: true, saved: true, text: "Timer paused." };
+    }
+    if (act === "resume" && typeof resumeRest === "function") {
+      resumeRest();
+      const rem = typeof timerLeft === "function" ? timerLeft() : 0;
+      if (!(rem > 0)) return { ok: false, saved: false, text: "No paused timer could be resumed." };
+      render();
+      return { ok: true, saved: true, text: `Timer resumed (${Math.ceil(rem)}s remaining).` };
+    }
+    if (act === "reset" && typeof stopRest === "function") {
+      stopRest();
+      const rem = typeof timerLeft === "function" ? timerLeft() : 0;
+      if (rem > 0) return { ok: false, saved: false, text: "Timer did not clear." };
+      render();
+      return { ok: true, saved: true, text: "Timer stopped and reset." };
+    }
+    return { ok: false, saved: false, text: "Timer control isn't active right now." };
+  }
+
+  const verifiedCmd = r => {
+    const msg = r?.posted?.[0]?.content || "";
+    const failed = !r?.ok || /\b(?:couldn.?t|can.?t|nothing changed|no active|expired|failed|not saved|already)\b/i.test(msg);
+    return { ok: !failed, saved: !failed && /\bsaved|updated|remembered|undid|skipped|logged|removed\b/i.test(msg), msg };
+  };
+
+  if (c.tool === "workout") {
+    if (c.action === "status") {
+      if (!ACTIVE) return { ok: true, saved: false, text: prog() ? `No workout is active right now. Active program: "${prog().name}".` : "No workout is currently active." };
+      return { ok: true, saved: false, text: `Active workout: ${ACTIVE.name || "Workout"} (${ACTIVE.exercises?.length || 0} exercises).` };
+    }
+    if (c.action === "undo") {
+      const r = await coachRunCommand("undo that");
+      const v = verifiedCmd(r);
+      render();
+      return { ok: v.ok, saved: v.saved, text: v.msg || "Could not undo the last change." };
+    }
+    if (c.action === "switch_program") {
+      const targetName = String(c.reason || "").trim().toLowerCase();
+      const list = Object.values(PROGS || {}).filter(x => x && !RWDB.isArchivedPlan?.(x));
+      const match = targetName ? list.find(x => String(x.name || "").toLowerCase().includes(targetName)) : null;
+      if (!match) return { ok: false, saved: false, text: list.length ? `Couldn't find that program. Saved programs: ${list.map(x => x.name).join(", ")}.` : "No saved programs found." };
+      activateSavedProgramId(match.id);
+      await saveState(true);
+      const stored = await RWDB.get("kv", "state").catch(() => null);
+      if (stored?.activeProgram !== match.id) return { ok: false, saved: false, text: "Couldn't verify the program switch in storage." };
+      render();
+      return { ok: true, saved: true, text: `Switched active program to "${match.name}".` };
+    }
+    if (c.action === "start") {
+      if (ACTIVE) return { ok: true, saved: false, text: `Workout "${ACTIVE.name}" is already in progress.` };
+      location.hash = "#train";
+      render();
+      return { ok: routeName() === "train" || location.hash === "#train", saved: false, text: "Opened Train so you can choose and start today's workout." };
+    }
+    if (!ACTIVE) return { ok: false, saved: false, text: "No workout is currently active." };
+    if (c.action === "pause") {
+      ACTIVE.pausedAt = ACTIVE.pausedAt || Date.now();
+      await saveActive();
+      const stored = await RWDB.get("kv", "active").catch(() => null);
+      if (!stored?.pausedAt) return { ok: false, saved: false, text: "Couldn't verify workout pause in storage." };
+      render();
+      return { ok: true, saved: true, text: "Workout paused." };
+    }
+    if (c.action === "resume") {
+      delete ACTIVE.pausedAt;
+      await saveActive();
+      const stored = await RWDB.get("kv", "active").catch(() => null);
+      if (stored?.pausedAt) return { ok: false, saved: false, text: "Couldn't verify workout resume in storage." };
+      render();
+      return { ok: true, saved: true, text: "Workout resumed." };
+    }
+    if (c.action === "skip_exercise") {
+      const r = await coachRunCommand("skip this exercise");
+      const v = verifiedCmd(r);
+      render();
+      return { ok: v.ok, saved: v.saved, text: v.msg || "Could not skip exercise." };
+    }
+    if (c.action === "complete") {
+      const r = await coachRunCommand("finish my workout");
+      const v = verifiedCmd(r);
+      render();
+      return { ok: v.ok, saved: false, text: v.msg || "Opened finish workout review." };
+    }
+    return { ok: true, saved: false, text: `Active workout: ${ACTIVE.name || "Workout"}.` };
+  }
+
+  if (c.tool === "navigate") {
+    if (c.screen === "library" && c.tab && typeof openLibraryTab === "function") {
+      openLibraryTab(c.tab);
+    } else {
+      location.hash = `#${c.screen}`;
+    }
+    const arrived = routeName() === c.screen || location.hash.startsWith(`#${c.screen}`);
+    return { ok: arrived, saved: false, text: arrived ? `Opened ${c.screen}${c.tab ? ` (${c.tab})` : ""}.` : `Couldn't navigate to ${c.screen}.` };
+  }
+
+  if (c.tool === "music") {
+    const M = window.RWMusic;
+    if (c.action === "status") {
+      return { ok: true, saved: false, text: M?.status ? String(M.status()) : "Music playback is ready." };
+    }
+    if (M && typeof M[c.action] === "function") {
+      const res = await M[c.action]();
+      if (res?.ok === false) return { ok: false, saved: false, text: res.error || "Music command failed." };
+      return { ok: true, saved: false, text: `Music: ${c.action}.` };
+    }
+    if (typeof native === "function" && window.RW_NATIVE?.music) {
+      native({ type: "musicControl", action: c.action });
+      return { ok: true, saved: false, text: `Sent music ${c.action} to native player.` };
+    }
+    return { ok: false, saved: false, text: "Music control is unavailable on this browser." };
+  }
+
+  if (c.tool === "memory") {
+    const cmdText = c.action === "forget"
+      ? `forget that ${c.text}`
+      : c.action === "temporary" && c.until
+        ? `remember until ${c.until} that ${c.text}`
+        : `remember that ${c.text}`;
+    const r = await coachRunCommand(cmdText);
+    const v = verifiedCmd(r);
+    return { ok: v.ok, saved: v.saved, text: v.msg || "Could not verify memory update." };
+  }
+
+  if (c.tool === "hydration") {
+    const H = window.RWHydration;
+    if (!H || typeof changeWater !== "function") return { ok: false, saved: false, text: "Hydration tracking unavailable." };
+    const day = trainingDay();
+    if (c.action === "status") {
+      const totalMl = H.totalForDay ? H.totalForDay(WATER, day) : 0;
+      return { ok: true, saved: false, text: `Hydration today: ${H.fmt ? H.fmt(totalMl, waterMetric()) : `${totalMl} ml`}.` };
+    }
+    if (c.action === "undo") {
+      await changeWater(current => H.undoLast(H.clean(current), day).state);
+      render();
+      return { ok: true, saved: true, text: "Undid the last water entry for today." };
+    }
+    const ml = c.unit === "ml" ? Math.round(c.amount) : Math.round(c.amount * 29.5735);
+    const id = uid();
+    await changeWater(current => H.add(current, day, ml, id, Date.now()));
+    const verified = Array.isArray(WATER?.days?.[day]) && WATER.days[day].some(e => e?.id === id);
+    if (!verified) return { ok: false, saved: false, text: "Couldn't verify the hydration entry in storage." };
+    render();
+    return { ok: true, saved: true, text: `Logged ${H.fmt ? H.fmt(ml, c.unit === "ml") : `${c.amount} ${c.unit}`} of water.` };
+  }
+
+  if (c.tool === "reminders") {
+    if (typeof RWWorkoutReminders === "undefined" || !RWDB.compareAndPutWorkoutReminders) {
+      return { ok: false, saved: false, text: "Workout reminders unavailable." };
+    }
+    const cur = workoutReminders?.settings ? RWWorkoutReminders.normalize(workoutReminders.settings) : { ...RWWorkoutReminders.defaults };
+    if (c.action === "status") {
+      return { ok: true, saved: false, text: `Workout reminders: ${cur.enabled ? "on" : "off"}, window ${cur.start}–${cur.end}, days [${cur.days.join(",")}].` };
+    }
+    const nextSettings = { ...cur };
+    if (c.action === "enable") nextSettings.enabled = true;
+    else if (c.action === "disable") nextSettings.enabled = false;
+    if (c.start) nextSettings.start = c.start;
+    if (c.end) nextSettings.end = c.end;
+    if (c.days?.length) nextSettings.days = c.days;
+    const next = { ...(workoutReminders || {}), settings: RWWorkoutReminders.normalize(nextSettings), updatedAt: Date.now() };
+    const ok = await RWDB.compareAndPutWorkoutReminders(JSON.stringify(workoutReminders), next);
+    if (!ok) return { ok: false, saved: false, text: "Reminder settings changed elsewhere or couldn't save. Try again." };
+    workoutReminders = next;
+    syncNativeWorkoutReminders?.();
+    render();
+    return { ok: true, saved: true, text: `Saved workout reminders: ${next.settings.enabled ? "on" : "off"}, ${next.settings.start}–${next.settings.end}.` };
+  }
+
+  if (c.tool === "gym") {
+    const GP = window.RWGymProfiles;
+    const list = GP?.list ? GP.list(S.settings) : [{ id: "default", name: "Default Gym" }, { id: "travel", name: "Travel" }];
+    if (c.action === "list" || c.action === "status") {
+      const cur = S.settings.activeGymId || "default";
+      return { ok: true, saved: false, text: `Active gym: ${cur}. Available: ${list.map(g => g.name || g.id).join(", ")}.` };
+    }
+    const qName = (c.gymName || "").toLowerCase();
+    const match = list.find(g => String(g.id || "").toLowerCase() === qName || String(g.name || "").toLowerCase().includes(qName));
+    if (!match) return { ok: false, saved: false, text: `Couldn't find gym "${c.gymName}". Available: ${list.map(g => g.name || g.id).join(", ")}.` };
+    S.settings.activeGymId = match.id;
+    await saveState(true);
+    const stored = await RWDB.get("kv", "state").catch(() => null);
+    if (stored?.settings?.activeGymId !== match.id) return { ok: false, saved: false, text: "Couldn't verify gym switch in storage." };
+    render();
+    return { ok: true, saved: true, text: `Switched active gym to ${match.name || match.id}.` };
+  }
+
+  if (c.tool === "autonomy") {
+    if (c.action === "get") {
+      return { ok: true, saved: false, text: `Coaching autonomy is set to ${coachAutonomyLevel()}.` };
+    }
+    S.settings.coachAutonomy = c.level;
+    S.settings.coachAutoApply = c.level !== "recommend";
+    await saveState(true);
+    const stored = await RWDB.get("kv", "state").catch(() => null);
+    if (stored?.settings?.coachAutonomy !== c.level) return { ok: false, saved: false, text: "Couldn't verify autonomy setting in storage." };
+    render();
+    return { ok: true, saved: true, text: `Updated coaching autonomy to ${c.level}.` };
+  }
+
+  if (c.tool === "batch") {
+    const results = [];
+    for (const sub of c.calls) {
+      const r = await coachExecuteUnifiedTool(sub.tool, sub);
+      results.push({ tool: sub.tool, ok: !!r.ok, saved: !!r.saved, text: r.text });
+    }
+    const succeeded = results.filter(r => r.ok).length;
+    const failed = results.length - succeeded;
+    render();
+    return {
+      ok: failed === 0,
+      saved: results.some(r => r.saved),
+      results,
+      text: failed === 0
+        ? `Completed all ${succeeded} actions: ${results.map(r => r.text).join(" ")}`
+        : `Completed ${succeeded} of ${results.length} actions (${failed} failed): ${results.map(r => `${r.ok ? "OK" : "FAILED"}: ${r.text}`).join(" | ")}`,
+    };
+  }
+
+  return { ok: false, saved: false, text: "Unsupported tool." };
+}
 // Models don't always use the exact fence: a ```json block, a bare fence or a bare JSON line that names one of the
 // app's tools is read the same way (and never shown to the athlete as raw JSON).
 function coachExtractTools(text){
@@ -20954,6 +21320,10 @@ async function coachRunToolAction(c){
   else if(c.tool==="food_log")await coachToolFoodLog(c);
   else if(c.tool==="setting")await coachToolSetting(c);
   else if(c.tool==="nutrition_target")await coachToolNutritionTarget(c);
+  else if(c.tool==="hydration"||c.tool==="reminders"||c.tool==="gym"||c.tool==="autonomy"||c.tool==="batch"||c.tool==="timer"||c.tool==="workout"||c.tool==="navigate"||c.tool==="music"||c.tool==="memory"){
+    const r=await coachExecuteUnifiedTool(c.tool,c);
+    if(r?.text)await coachPost(null,r.text);
+  }
   else await coachPost(null,"Coach asked for an action the app doesn’t have. Nothing changed for it.");
 }
 async function coachRunToolActions(calls){
@@ -21626,7 +21996,14 @@ function coachAsk(q, question, state, choices = null, extra = null) {
 // has "Do routine workout changes without asking" on (default). Everything else waits for a yes.
 // Routine changes apply at once only from typed chat. Spoken requests keep their yes/no step (speech can mishear),
 // and plan-wide changes always ask (CO-§8: permanent or multi-workout changes are confirmed).
-const coachAutoApplies=proposal=>proposal?.routine===true&&S.settings.coachAutoApply!==false&&!coachCapture;
+const coachAutonomyLevel=()=>S.settings.coachAutonomy||(S.settings.coachAutoApply===false?"recommend":"adaptive");
+const coachAutoApplies=proposal=>{
+  if(coachCapture)return false;
+  const lvl=coachAutonomyLevel();
+  if(lvl==="recommend")return false;
+  if(lvl==="advanced")return proposal?.routine===true||proposal?.adaptiveSafe===true;
+  return proposal?.routine===true&&S.settings.coachAutoApply!==false;
+};
 async function offerCoachChange(q, proposal, apply, say = null) {
   if(coachAutoApplies(proposal)){
     const posted=await offerCoachChangeCard(q,{...proposal},apply,proposal.title+".");
@@ -21695,6 +22072,7 @@ async function confirmCoachChangeOnce(id, trusted=false) {
     await coachPost(null, result.message);
     record(["program","active","activeGym"].includes(result.undo?.type)?"saved and verified":"heard",result.message);
     result.after?.();
+    render();
   } else {
     if(result?.reason==="unverified"){
       noteIncident("save.unverified",{op:"coach-change",detail:"Readback did not verify the saved change."});
@@ -27971,6 +28349,18 @@ async function askUnwatched(q,{typedHere=false}={}) {
     return;
   }
   if(!coachToolRun&&!coachIntentDepth&&await coachSafetyHold(q))return;
+  if(!waiting&&!coachIntentDepth&&window.RWCoachUnifiedTools?.resolveFollowUp){
+    const fu=window.RWCoachUnifiedTools.resolveFollowUp(q,coachFocusState);
+    if(fu?.kind==="sets_update"){
+      coachFocusState=window.RWCoachUnifiedTools.updateFocus(coachFocusState,{sets:fu.sets,scope:fu.scope,lastAction:"sets_update"});
+      q=`change ${fu.exerciseName} to ${fu.sets} sets ${fu.scope==="program"?"every week":"for today"}`;
+    }else if(fu?.kind==="reps_update"){
+      coachFocusState=window.RWCoachUnifiedTools.updateFocus(coachFocusState,{reps:String(fu.reps),scope:fu.scope,lastAction:"reps_update"});
+      q=`change ${fu.exerciseName} to ${fu.sets?`${fu.sets} sets of `:""}${fu.reps} reps ${fu.scope==="program"?"every week":"for today"}`;
+    }else if(fu?.kind==="scope_update"){
+      coachFocusState=window.RWCoachUnifiedTools.updateFocus(coachFocusState,{scope:fu.scope,lastAction:"scope_update"});
+    }
+  }
   if(!waiting&&route()!=="coach"&&await handleCoachLibraryRequest(q))return;
   // A new request (not a yes/no) drops any of the AI's actions still waiting their turn.
   if(!coachToolRun&&coachToolQueue&&coachApprovalDirection(RWCoachActions.normalize(q),RWGuided.parse(q)) !== "confirm")coachToolQueue=null;

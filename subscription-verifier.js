@@ -2,6 +2,8 @@
 
 const { createVerify, X509Certificate } = require("node:crypto");
 
+const SHIPPED_BUNDLE_ID = "com.robert.repwright";
+
 const PRODUCT_CATALOG = Object.freeze({
   "com.beyondrep.essential.monthly": { tier: "free", name: "Essential" },
   "com.beyondrep.pro.monthly": { tier: "pro", name: "Pro" },
@@ -126,6 +128,7 @@ function verifyTransactionPayload(
     ),
     allowPublicKeyOverride = !isProductionRuntime(),
     expectedAppAccountToken,
+    resolveVerifiedAccountToken,
   } = {}
 ) {
   if (!body || typeof body !== "object" || Array.isArray(body)) {
@@ -146,13 +149,14 @@ function verifyTransactionPayload(
   }
 
   const payload = verifiedJws.payload;
-  if (expectedAppAccountToken !== undefined) {
+  const accountScoped = expectedAppAccountToken !== undefined || typeof resolveVerifiedAccountToken === "function";
+  if (accountScoped) {
     const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
     const signedToken = payload.appAccountToken;
-    if (typeof expectedAppAccountToken !== "string" || !uuid.test(expectedAppAccountToken) ||
-        typeof signedToken !== "string" || !uuid.test(signedToken) ||
-        signedToken.toLowerCase() !== expectedAppAccountToken.toLowerCase() ||
-        payload.inAppOwnershipType !== "PURCHASED") {
+    if (typeof signedToken !== "string" || !uuid.test(signedToken) ||
+        payload.inAppOwnershipType !== "PURCHASED" ||
+        (expectedAppAccountToken !== undefined && (typeof expectedAppAccountToken !== "string" ||
+          !uuid.test(expectedAppAccountToken) || signedToken.toLowerCase() !== expectedAppAccountToken.toLowerCase()))) {
       return { ok:false, statusCode:403, error:"This purchase could not be verified for the signed-in account." };
     }
   }
@@ -178,12 +182,17 @@ function verifyTransactionPayload(
   }
 
   const original = payload.originalTransactionId ? String(payload.originalTransactionId) : transactionId;
-  if (expectedAppAccountToken !== undefined &&
-      (!/^[A-Za-z0-9_-]{4,128}$/.test(original) || !Number.isSafeInteger(payload.purchaseDate) ||
+  if (accountScoped &&
+      ((typeof resolveVerifiedAccountToken === "function" && typeof payload.originalTransactionId !== "string") ||
+        !/^[A-Za-z0-9_-]{4,128}$/.test(original) || !Number.isSafeInteger(payload.purchaseDate) ||
         payload.purchaseDate <= 0 || payload.purchaseDate > nowMs)) {
     return { ok:false, statusCode:400, error:"Signed purchase date and transaction chain are required." };
   }
   const revoked = payload.revocationDate != null;
+  if (accountScoped && revoked && (!Number.isSafeInteger(payload.revocationDate) ||
+      payload.revocationDate < payload.purchaseDate || payload.revocationDate > nowMs)) {
+    return {ok:false,statusCode:400,error:"Invalid signed revocation date."};
+  }
   const expiresAtMs = Number.isFinite(payload.expiresDate)
     ? Number(payload.expiresDate)
     : Number.isFinite(payload.expiresDateMs)
@@ -191,6 +200,11 @@ function verifyTransactionPayload(
       : null;
   if (expiresAtMs === null) {
     return { ok: false, statusCode: 400, error: "Signed expiration date is required." };
+  }
+  const account = typeof resolveVerifiedAccountToken === "function"
+    ? resolveVerifiedAccountToken(payload.appAccountToken.toLowerCase()) : null;
+  if (typeof resolveVerifiedAccountToken === "function" && !account) {
+    return {ok:false,statusCode:403,error:"No matching account purchase."};
   }
   const inGrace = payload.inBillingGracePeriod === true && expiresAtMs + 16 * 86400_000 > nowMs;
   const expired = !inGrace && expiresAtMs <= nowMs;
@@ -206,7 +220,8 @@ function verifyTransactionPayload(
     status: revoked ? "revoked" : expired ? "expired" : inGrace ? "grace_period" : "active",
     transactionId,
     originalTransactionId: original,
-    ...(expectedAppAccountToken !== undefined ? {purchaseDateMs:payload.purchaseDate} : {}),
+    ...(accountScoped ? {purchaseDateMs:payload.purchaseDate} : {}),
+    ...(account ? {account} : {}),
     expiresAtMs,
     familyShared: payload.inAppOwnershipType === "FAMILY_SHARED",
     active,
@@ -221,6 +236,7 @@ function parseAppleServerNotification(
     trustedRootCaPem = process.env.RW_APPLE_ROOT_CA_PEM || null,
     expectedBundleId = process.env.RW_APPLE_BUNDLE_ID || "com.beyondrep.app",
     allowPublicKeyOverride = !isProductionRuntime(),
+    resolveSandboxRefundAccount,
   } = {}
 ) {
   if (!body || typeof body !== "object" || Array.isArray(body)) {
@@ -249,12 +265,21 @@ function parseAppleServerNotification(
     return { ok: false, statusCode: 400, error: "Unsupported Apple notificationType." };
   }
 
+  const rehearsal = typeof resolveSandboxRefundAccount === "function";
+  if (rehearsal && (notificationType !== "REFUND" || note.data?.environment !== "Sandbox" ||
+      note.data?.bundleId !== expectedBundleId)) {
+    return {ok:false,statusCode:422,error:"Only purchaser refunds for this app in Sandbox are supported here."};
+  }
   const signedTx = note.data?.signedTransactionInfo;
   const txResult = verifyTransactionPayload(
     { signedTransactionInfo: signedTx },
-    { nowMs, trustedPublicKeyPem, trustedRootCaPem, expectedBundleId, allowPublicKeyOverride }
+    { nowMs, trustedPublicKeyPem, trustedRootCaPem, expectedBundleId, allowPublicKeyOverride,
+      ...(rehearsal ? {allowedEnvironments:new Set(["Sandbox"]), resolveVerifiedAccountToken:resolveSandboxRefundAccount} : {}) }
   );
   if (!txResult.ok) return txResult;
+  if (rehearsal && txResult.status !== "revoked") {
+    return {ok:false,statusCode:422,error:"A signed revocation date is required for a refund."};
+  }
 
   const isRevoked = notificationType === "REVOKE" || notificationType === "REFUND" || txResult.status === "revoked";
   const inGrace = notificationType === "DID_FAIL_TO_RENEW" && subtype === "GRACE_PERIOD";
@@ -271,6 +296,7 @@ function parseAppleServerNotification(
 }
 
 module.exports = {
+  SHIPPED_BUNDLE_ID,
   PRODUCT_CATALOG,
   isProductionRuntime,
   verifyAppleJws,

@@ -83,3 +83,39 @@ test("owned StoreKit renewal is durable, ordered and preserves lifetime Elite", 
     assert.equal(restored.resolveForAccount(account.subject).tier,"elite");
   } finally { fs.rmSync(folder,{recursive:true,force:true}); }
 });
+
+test("owned StoreKit refunds survive restart without canceling newer purchases or lifetime Elite", () => {
+  const {createEntitlementStore}=require("../entitlement-store");
+  const folder=fs.mkdtempSync(path.join(os.tmpdir(),"br-storekit-refund-"));
+  const ledger=path.join(folder,"live","entitlements.json");
+  const fixed=Date.UTC(2026,11,20), clock={now:()=>new Date(fixed)};
+  const paid={subject:"acct_test_alpha",tier:"pro",transactionId:"chain_alpha",originalTransactionId:"chain_alpha",
+    purchaseDateMs:fixed-1000,expiresAtMs:fixed+86400_000};
+  const updated={...paid,tier:"elite",transactionId:"renewal_alpha",purchaseDateMs:fixed-500};
+  const later={...paid,transactionId:"following_alpha",purchaseDateMs:fixed-50};
+  try {
+    const store=createEntitlementStore(ledger,clock);
+    assert.ok(store.grantLifetimeElite({subject:paid.subject}).ok);
+    assert.ok(store.recordOwnedStoreKitPurchase(paid).ok);
+    assert.ok(store.recordOwnedStoreKitPurchase(updated).ok);
+    assert.equal(store.revokeOwnedStoreKitPurchase({...updated,subject:"acct_test_bravo",reason:"REFUND"}).ok,false);
+    assert.deepEqual(store.revokeOwnedStoreKitPurchase({...paid,reason:"REFUND"}),{ok:true,changed:false});
+    assert.equal(store.hasCurrentOwnedStoreKitTransaction(paid.subject,updated.transactionId),true);
+    fs.renameSync(path.dirname(ledger),path.join(folder,"moved"));
+    fs.writeFileSync(path.dirname(ledger),"failure fixture");
+    assert.equal(store.revokeOwnedStoreKitPurchase({...updated,reason:"REFUND"}).ok,false);
+    assert.equal(store.hasCurrentOwnedStoreKitTransaction(paid.subject,updated.transactionId),true);
+    fs.rmSync(path.dirname(ledger));
+    fs.renameSync(path.join(folder,"moved"),path.dirname(ledger));
+    assert.deepEqual(store.revokeOwnedStoreKitPurchase({...updated,reason:"REFUND"}),{ok:true,changed:true});
+    const reopened=createEntitlementStore(ledger,clock);
+    assert.equal(reopened.hasCurrentOwnedStoreKitTransaction(paid.subject,updated.transactionId),false);
+    assert.equal(reopened.resolveForAccount(paid.subject).tier,"elite");
+    assert.equal(reopened.listSummary().activeSubscriptionCount,0);
+    assert.equal(reopened.revokeOwnedStoreKitPurchase({...updated,reason:"REFUND"}).duplicate,true);
+    assert.equal(reopened.recordOwnedStoreKitPurchase(updated).revoked,true);
+    assert.ok(reopened.recordOwnedStoreKitPurchase(later).ok);
+    assert.equal(reopened.hasCurrentOwnedStoreKitTransaction(paid.subject,later.transactionId),true);
+    assert.equal(reopened.listSummary().activeLifetimeCount,1);
+  } finally {fs.rmSync(folder,{recursive:true,force:true});}
+});

@@ -12,7 +12,8 @@
   const SEVERITIES = ["info", "warn", "error", "critical"];
   const ENVIRONMENTS = ["testflight", "web", "development", "automated"];
   const FEATURES = ["coach", "voice", "wake", "ai", "workout", "timers", "builder", "nutrition", "music", "health",
-    "watch", "auth", "subscription", "notifications", "sync", "data", "app", "diagnostics"];
+    "watch", "auth", "subscription", "notifications", "sync", "data", "app", "diagnostics",
+    "progression", "exercise_art", "security", "backup", "deploy", "performance", "ci", "ui_sync"];
   // Coach interaction stages (directive §4). A stall is reported at the last stage that was reached.
   const STAGES = ["requested", "mic-ready", "speech", "transcribing", "transcribed", "interpreted", "ai-sent",
     "ai-received", "action-identified", "action-started", "action-done", "persisted", "speaking", "spoken", "idle"];
@@ -37,15 +38,28 @@
     "coach.unprocessed":["coach", "error", "A request reached Coach but was never handled"],
     "coach.change_failed":["coach", "critical", "A confirmed Coach change wasn't saved"],
     "coach.action_unverified":["coach", "critical", "Coach said a change was saved but it isn't there"],
+    "coach.false_refusal":["coach", "error", "Coach refused a supported action"],
     "command.duplicate":["coach", "warn", "A command arrived twice and was ignored"],
     "voice.cutoff":["voice", "error", "Coach stopped mid-conversation"],
     "voice.playback":["voice", "warn", "Spoken reply stopped early"],
+    "voice.fallback":["voice", "warn", "Voice unexpectedly fell back to default or text"],
     "voice.no_transcript":["voice", "error", "Speech was heard but not transcribed"],
     "wake.failed":["wake", "error", "The wake phrase didn't open Coach"],
     "mic.failed":["voice", "error", "The microphone didn't start"],
     "ai.stalled":["ai", "warn", "An AI request took too long"],
     "ai.provider":["ai", "warn", "The AI provider refused or failed"],
     "ai.no_reply":["ai", "error", "An AI request got no reply"],
+    "ai.budget_exceeded":["ai", "critical", "AI spending limit was reached"],
+    "progression.failed":["progression", "error", "Progressive overload calculation failed"],
+    "exercise_art.mismatch":["exercise_art", "warn", "Exercise demonstration mapping failed or mismatched"],
+    "subscription.verify_failed":["subscription", "critical", "Subscription verification failed"],
+    "server.unavailable":["deploy", "critical", "Server availability or health check failed"],
+    "backup.failed":["backup", "critical", "Database backup failed or is missing"],
+    "deploy.failed":["deploy", "critical", "Deployment or build failed"],
+    "perf.slow":["performance", "warn", "Application performance degraded"],
+    "security.violation":["security", "critical", "Security or authorization check triggered"],
+    "ci.test_failed":["ci", "error", "Automated test suite failed"],
+    "ui.sync_failed":["ui_sync", "error", "Interface state fell out of sync with stored data"],
     "workout.save_failed":["workout", "critical", "A finished workout wasn't saved"],
     "workout.restored":["workout", "warn", "An interrupted workout was restored"],
     "workout.warmup_skipped":["workout", "info", "A planned warm-up was skipped"],
@@ -229,6 +243,9 @@
     }
     const results = [...turns.values()], coachTotal = results.length;
     const ai = ev.filter(e => e.code === "coach.done" && e.stage === "ai-received" && Number.isFinite(e.ms));
+    const aiTimes = ai.map(e => e.ms).sort((a, b) => a - b);
+    const aiMedian = aiTimes.length ? aiTimes[Math.floor(aiTimes.length / 2)] : null;
+    const aiP95 = aiTimes.length ? aiTimes[Math.min(aiTimes.length - 1, Math.floor(aiTimes.length * 0.95))] : null;
     const voice = ev.filter(e => e.feature === "voice");
     const voiceInterruptions = voice.length ? voice.filter(e => e.code === "voice.cutoff" && isFailure(e)).length : null;
     return {
@@ -239,6 +256,8 @@
       voiceInterruptions, textCoachTurns:coachTotal,
       silentFailure:coachTotal ? Math.round(100 * results.filter(t => t.silent).length / coachTotal) : null,
       aiResponseMs:ai.length ? Math.round(ai.reduce((n, e) => n + e.ms, 0) / ai.length) : null,
+      aiResponseMedianMs:aiMedian,
+      aiResponseP95Ms:aiP95,
       recovered:ev.filter(e => e.class === "recovered" || e.code === "recovery.succeeded").length,
       recoveryFailed:ev.filter(e => e.code === "recovery.failed").length,
     };
@@ -255,6 +274,10 @@
     "coach.offer-retry":{for:["coach"], maxAttempts:1, cooldownMs:60e3, timeoutMs:0, verify:"the person chooses to resend; nothing is resent automatically", sideEffects:"none; no AI request without the person"},
     "save.retry-once":{for:["data", "workout", "builder"], maxAttempts:1, cooldownMs:2e3, timeoutMs:5e3, verify:"the stored record reads back equal", sideEffects:"none; same record id, so no duplicate"},
     "startup.safe-mode":{for:["app"], maxAttempts:1, cooldownMs:0, timeoutMs:0, verify:"the app reached its first screen", sideEffects:"optional features (voice auto-start, wake phrase) stay off for that launch"},
+    "ai.reconnect-session":{for:["ai", "coach", "voice"], maxAttempts:3, cooldownMs:5e3, timeoutMs:10e3, verify:"the AI or Realtime session reconnected cleanly", sideEffects:"none; preserves conversation context"},
+    "audio.restore-session":{for:["music", "voice"], maxAttempts:3, cooldownMs:3e3, timeoutMs:5e3, verify:"audio playback or voice ducking resumed cleanly", sideEffects:"none; never alters external playlists"},
+    "timer.recover-stalled":{for:["timers"], maxAttempts:2, cooldownMs:2e3, timeoutMs:3e3, verify:"active timer resumed from persisted deadline", sideEffects:"none; preserves original end timestamp"},
+    "sync.retry-state":{for:["sync", "ui_sync", "watch"], maxAttempts:3, cooldownMs:5e3, timeoutMs:8e3, verify:"stored state and interface or Watch payload match", sideEffects:"none; idempotent state refresh"},
   };
   // Whether a strategy may run now: enabled, under its attempt limit, past its cooldown. history: [{at, ok}].
   function mayRecover(name, history = [], {disabled = [], now = Date.now()} = {}) {
