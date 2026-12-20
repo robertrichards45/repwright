@@ -996,6 +996,7 @@ window.RWLiveCoach = (() => {
         try{previous.events?.close();}catch{}
         try{previous.peer?.close();}catch{}
         try{previous.releaseLocalMusic?.(musicReleaseReason);}catch{}
+        try{window.RWCoachAudioSession?.shared?.release?.("live_voice");}catch{}
       }
       if(usedAudio)onAudioReleased?.();
       if (limitNotice) { limitNotice.hidden = true; limitNotice.textContent = ""; }
@@ -1138,8 +1139,9 @@ window.RWLiveCoach = (() => {
       stopPlayback();
       audio.muted = false;
       const selected = selection();
-      const current = {abort:new AbortController(), greet:!greeted, startedAt:Date.now(),toolCalls:new Set(),seenResponses:new Set(),
+      const current = {abort:new AbortController(), greet:!greeted, startedAt:Date.now(),toolCalls:new Set(),seenResponses:new Set(),seenTranscripts:new Set(),
         interruption:0,requiresRememberedLive:!explicitConsent};
+      try{window.RWCoachAudioSession?.shared?.acquire?.("live_voice","live_voice",{duck:false,force:true});}catch{}
       const online = () => restoreConnection(current);
       const offline = () => {
         if(call !== current) return;
@@ -1308,17 +1310,32 @@ window.RWLiveCoach = (() => {
               current.lastInputItem = data.item_id;
               current.inputSpeech = true;
               current.speechHandoffUntil = 0;
+              // Natural barge-in: if Coach is speaking, stop playback immediately and cancel the active response.
+              if (current.outputSpeech) {
+                current.outputSpeech = false;
+                try { audio.pause(); } catch {}
+                try { window.RWCoachAudioSession?.shared?.endSpeaking?.("live_voice", { keepDucked: true }); } catch {}
+                if (current.events?.readyState === "open") {
+                  try { current.events.send(JSON.stringify({ type: "response.cancel" })); } catch {}
+                }
+              }
               status.textContent = "Listening…";
               break;
             case "input_audio_buffer.speech_stopped":
               if (!current.inputSpeech) break;
               current.inputSpeech = false;
-              current.speechHandoffUntil = Date.now() + RECENT_SPEECH_MS;
+              current.speechStoppedAt = Date.now();
+              current.speechHandoffUntil = current.speechStoppedAt + RECENT_SPEECH_MS;
               status.textContent = "Coach is thinking…";
               break;
             case "output_audio_buffer.started":
               if (current.outputSpeech && (!recovery || current.outputResponseId === data.response_id)) break;
               current.outputResponseId = data.response_id;
+              if (current.speechStoppedAt) {
+                try { window.RWCoachAudioSession?.shared?.recordLatency?.("speechToReply", Date.now() - current.speechStoppedAt); } catch {}
+                current.speechStoppedAt = 0;
+              }
+              try { window.RWCoachAudioSession?.shared?.beginSpeaking?.("live_voice"); } catch {}
               if(recovery && !recovery.speakerOpen) {
                 recovery.speakerOpen = true;
                 audio.muted = false;
@@ -1333,11 +1350,15 @@ window.RWLiveCoach = (() => {
             case "output_audio_buffer.stopped":
               if (!current.outputSpeech || (recovery && current.outputResponseId !== data.response_id)) break;
               current.outputSpeech = false;
+              try { window.RWCoachAudioSession?.shared?.endSpeaking?.("live_voice"); } catch {}
               startIdleCountdown(current);
               status.textContent = "Connected. Ask a follow-up anytime.";
               break;
             case "output_audio_buffer.cleared":
-              if(!recovery || current.outputResponseId === data.response_id) current.outputSpeech = false;
+              if(!recovery || current.outputResponseId === data.response_id) {
+                current.outputSpeech = false;
+                try { window.RWCoachAudioSession?.shared?.endSpeaking?.("live_voice"); } catch {}
+              }
               break;
             // RW-09.02: keep what the coach said (the transcript comes with the audio at no extra cost) so a
             // reconnect can pick up the conversation.
@@ -1345,6 +1366,8 @@ window.RWLiveCoach = (() => {
               remember("assistant", data.transcript); break;
             // What the athlete said, so a restarted call knows both sides, not only Coach's replies.
             case "conversation.item.input_audio_transcription.completed": {
+              if (typeof data.item_id === "string" && current.seenTranscripts?.has(data.item_id)) break;
+              if (typeof data.item_id === "string") current.seenTranscripts?.add(data.item_id);
               const slot = history.find(t => t.itemId && t.itemId === data.item_id);
               const text = typeof data.transcript === "string" ? data.transcript.trim().slice(0,600) : "";
               if (slot) { slot.content = text; delete slot.itemId; carried.at = Date.now(); }
