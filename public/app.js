@@ -27710,7 +27710,7 @@ async function askUnwatched(q,{typedHere=false}={}) {
     return;
   }
   if(!coachToolRun&&!coachIntentDepth&&await coachSafetyHold(q))return;
-  if(!coachToolRun&&!waiting&&await handleCoachLibraryRequest(q))return;
+  if(!waiting&&await handleCoachLibraryRequest(q))return;
   // A new request (not a yes/no) drops any of the AI's actions still waiting their turn.
   if(!coachToolRun&&coachToolQueue&&coachApprovalDirection(RWCoachActions.normalize(q),RWGuided.parse(q)) !== "confirm")coachToolQueue=null;
   if(route()==="coach"&&!coachIntentDepth&&!pendingCoachChange()){

@@ -115,4 +115,9 @@ test("Complex multi-instruction restructuring executes atomically with temporary
   const allNames = kept.next.blocks.flatMap(b => b.days.flatMap(d => d.items.map(i => i.ex)));
   assert.ok(allNames.includes("Barbell bench press"), "Explicitly excluded Barbell bench press must be kept");
   assert.ok(!allNames.includes("Back squat"), "Other barbell lifts should be replaced");
+
+  const fs = require("node:fs");
+  const path = require("node:path");
+  const appSrc = fs.readFileSync(path.join(__dirname, "..", "public", "app.js"), "utf8");
+  assert.ok(appSrc.includes("if(!waiting&&await handleCoachLibraryRequest(q))return;"), "handleCoachLibraryRequest must run for voice/tool coachRunCommand parity");
 });
