@@ -377,6 +377,8 @@ const server = http.createServer(async (req, res) => {
         limits:{perMinute:PER_MINUTE, daily:requestGate.dailyLimit > 0 ? requestGate.dailyLimit : null},
         disabled:SWITCHES.disabled,
         bundleId:process.env.RW_APPLE_BUNDLE_ID || "com.robert.repwright",
+        serverVersion:require("./package.json").version,
+        appVersion:(() => { try { return require("./mobile/app.json").expo.version; } catch { return null; } })(),
         // BR3-20: which deployed commit is answering, so incidents name the exact build. Public anyway (open repository).
         commit:/^[0-9a-f]{7,40}$/i.test(process.env.RAILWAY_GIT_COMMIT_SHA || "") ? process.env.RAILWAY_GIT_COMMIT_SHA.slice(0, 7) : null,
         // Automatic updates: the deployed web app's content fingerprint, and the oldest compatible iPhone app version.

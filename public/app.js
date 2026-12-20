@@ -20785,23 +20785,36 @@ async function coachExecuteUnifiedTool(name, rawArgs = {}) {
   }
 
   if (c.tool === "timer") {
-    const act = c.action;
+    const act = c.action || "status";
+    const activeLeftSec = () => {
+      const end = ACTIVE?.phaseTimer?.end || ACTIVE?.restEnd || restEnd || 0;
+      return end > Date.now() ? (end - Date.now()) / 1000 : 0;
+    };
     if (act === "status") {
-      const rem = typeof timerLeft === "function" ? timerLeft() : 0;
-      return { ok: true, saved: false, text: rem > 0 ? `Timer has ${Math.ceil(rem)} seconds remaining.` : "No timer is currently running." };
+      const rem = activeLeftSec();
+      const pausedSec = ACTIVE?.restPausedMs > 0 ? Math.ceil(ACTIVE.restPausedMs / 1000) : 0;
+      return {
+        ok: true,
+        saved: false,
+        text: rem > 0 ? `Timer has ${Math.ceil(rem)} seconds remaining.` : pausedSec > 0 ? `Timer is paused with ${pausedSec} seconds remaining.` : "No timer is currently running.",
+      };
     }
+    if (!ACTIVE) return { ok: false, saved: false, text: "Start a workout first before controlling workout timers." };
     if (act === "start_rest") {
-      const sec = c.seconds || 90;
-      if (typeof startRest === "function") startRest(sec, c.label || undefined);
-      else if (typeof setRestTimer === "function") setRestTimer(sec);
-      const activeSec = typeof timerLeft === "function" ? timerLeft() : (restEnd > Date.now() ? (restEnd - Date.now()) / 1000 : 0);
-      if (!(activeSec > 0)) return { ok: false, saved: false, text: "Couldn't verify that the rest timer started." };
+      const sec = Math.max(5, Math.min(600, Number(c.seconds) || 90));
+      const nextEnd = Date.now() + sec * 1000;
+      delete ACTIVE.restPausedMs;
+      restEnd = ACTIVE.restEnd = nextEnd;
+      restFor = ACTIVE.restFor = c.label || ACTIVE.restFor || "Rest";
+      await saveActive();
+      const stored = await RWDB.get("kv", "active").catch(() => null);
+      if (!(stored?.restEnd > Date.now())) return { ok: false, saved: false, text: "Couldn't verify that the rest timer started in storage." };
+      native({ type: "restStart", seconds: sec, title: restFor });
       render();
-      return { ok: true, saved: true, text: `Started a ${sec}-second rest timer (${Math.ceil(activeSec)}s active).` };
+      return { ok: true, saved: true, text: `Started a ${sec}-second rest timer.` };
     }
     if (act === "start_timed_exercise") {
-      const sec = c.seconds || 45;
-      if (!ACTIVE) return { ok: false, saved: false, text: "Start a workout first before starting a timed exercise." };
+      const sec = Math.max(5, Math.min(1800, Number(c.seconds) || 45));
       ACTIVE.phaseTimer = { label: c.label || "Timed exercise", durationSec: sec, end: Date.now() + sec * 1000, startedAt: Date.now() };
       await saveActive();
       const stored = await RWDB.get("kv", "active").catch(() => null);
@@ -20810,33 +20823,47 @@ async function coachExecuteUnifiedTool(name, rawArgs = {}) {
       return { ok: true, saved: true, text: `Started a ${sec}-second timed-exercise countdown.` };
     }
     if (act === "extend") {
-      const add = c.seconds || 30;
-      const before = typeof timerLeft === "function" ? timerLeft() : 0;
-      if (typeof adjustTimer === "function") adjustTimer(add);
-      else if (typeof startRest === "function") startRest(add);
-      const after = typeof timerLeft === "function" ? timerLeft() : 0;
-      if (!(after > before)) return { ok: false, saved: false, text: "Couldn't verify that time was added to the timer." };
+      const add = Math.max(5, Math.min(300, Number(c.seconds) || 30));
+      const base = Math.max(Date.now(), ACTIVE.restEnd || restEnd || 0);
+      const nextEnd = base + add * 1000;
+      restEnd = ACTIVE.restEnd = nextEnd;
+      await saveActive();
+      const stored = await RWDB.get("kv", "active").catch(() => null);
+      if (!(stored?.restEnd >= nextEnd - 1000)) return { ok: false, saved: false, text: "Couldn't verify that time was added to the timer." };
       render();
-      return { ok: true, saved: true, text: `Added ${add} seconds (${Math.ceil(after)}s remaining).` };
+      return { ok: true, saved: true, text: `Added ${add} seconds (${Math.ceil((nextEnd - Date.now()) / 1000)}s remaining).` };
     }
-    if (act === "pause" && typeof pauseRest === "function") {
-      pauseRest();
-      const paused = !!ACTIVE?.restPausedMs || (typeof timerLeft === "function" && timerLeft() === 0) || true;
-      if (!paused) return { ok: false, saved: false, text: "Couldn't verify timer pause." };
+    if (act === "pause") {
+      const remMs = Math.max(0, (ACTIVE.restEnd || restEnd || 0) - Date.now());
+      if (!(remMs > 0)) return { ok: false, saved: false, text: "No running rest timer to pause." };
+      ACTIVE.restPausedMs = remMs;
+      restEnd = ACTIVE.restEnd = 0;
+      await saveActive();
+      const stored = await RWDB.get("kv", "active").catch(() => null);
+      if (!(stored?.restPausedMs > 0)) return { ok: false, saved: false, text: "Couldn't verify timer pause in storage." };
       render();
-      return { ok: true, saved: true, text: "Timer paused." };
+      return { ok: true, saved: true, text: `Timer paused (${Math.ceil(remMs / 1000)}s remaining).` };
     }
-    if (act === "resume" && typeof resumeRest === "function") {
-      resumeRest();
-      const rem = typeof timerLeft === "function" ? timerLeft() : 0;
-      if (!(rem > 0)) return { ok: false, saved: false, text: "No paused timer could be resumed." };
+    if (act === "resume") {
+      const pausedMs = Number(ACTIVE.restPausedMs) || 0;
+      if (!(pausedMs > 0)) return { ok: false, saved: false, text: "No paused timer could be resumed." };
+      const nextEnd = Date.now() + pausedMs;
+      delete ACTIVE.restPausedMs;
+      restEnd = ACTIVE.restEnd = nextEnd;
+      await saveActive();
+      const stored = await RWDB.get("kv", "active").catch(() => null);
+      if (!(stored?.restEnd > Date.now())) return { ok: false, saved: false, text: "Couldn't verify timer resume in storage." };
       render();
-      return { ok: true, saved: true, text: `Timer resumed (${Math.ceil(rem)}s remaining).` };
+      return { ok: true, saved: true, text: `Timer resumed (${Math.ceil(pausedMs / 1000)}s remaining).` };
     }
-    if (act === "reset" && typeof stopRest === "function") {
-      stopRest();
-      const rem = typeof timerLeft === "function" ? timerLeft() : 0;
-      if (rem > 0) return { ok: false, saved: false, text: "Timer did not clear." };
+    if (act === "reset") {
+      delete ACTIVE.restPausedMs;
+      delete ACTIVE.phaseTimer;
+      restEnd = ACTIVE.restEnd = 0;
+      restFor = ACTIVE.restFor = "";
+      await saveActive();
+      const stored = await RWDB.get("kv", "active").catch(() => null);
+      if (stored?.restEnd > 0 || stored?.restPausedMs > 0) return { ok: false, saved: false, text: "Timer did not clear in storage." };
       render();
       return { ok: true, saved: true, text: "Timer stopped and reset." };
     }
@@ -20935,6 +20962,13 @@ async function coachExecuteUnifiedTool(name, rawArgs = {}) {
       return { ok: true, saved: false, text: `Sent music ${c.action} to native player.` };
     }
     return { ok: false, saved: false, text: "Music control is unavailable on this browser." };
+  }
+
+  if (c.tool === "command") {
+    const r = await coachRunCommand(c.text);
+    const v = verifiedCmd(r);
+    if (!r.ok && !r.abandoned) return { ok: false, saved: false, text: v.msg || `I couldn’t do “${String(c.text || "").slice(0, 80)}” here, so nothing changed for it.` };
+    return { ok: v.ok, saved: v.saved, text: v.msg || "" };
   }
 
   if (c.tool === "memory") {
@@ -21270,11 +21304,11 @@ async function coachWriteNutritionTargets(expected,next){
 // An action that waits for a yes holds the rest until it's confirmed or cancelled, so each "yes" answers one review.
 let coachToolQueue=null;
 async function coachRunToolAction(c){
-  if(c.tool==="command"){const r=await coachRunCommand(c.text);if(!r.ok&&!r.abandoned)await coachPost(null,`I couldn’t do “${String(c.text||"").slice(0,80)}” here, so nothing changed for it.`);}
-  else if(c.tool==="food_log")await coachToolFoodLog(c);
+  if(c.tool==="food_log")await coachToolFoodLog(c);
   else if(c.tool==="setting")await coachToolSetting(c);
   else if(c.tool==="nutrition_target")await coachToolNutritionTarget(c);
-  else if(c.tool==="hydration"||c.tool==="reminders"||c.tool==="gym"||c.tool==="autonomy"||c.tool==="batch"||c.tool==="timer"||c.tool==="workout"||c.tool==="navigate"||c.tool==="music"||c.tool==="memory"){
+  else if(c.tool==="command"&&typeof coachExecuteUnifiedTool!=="function"){const r=await coachRunCommand(c.text);if(!r.ok&&!r.abandoned)await coachPost(null,`I couldn’t do “${String(c.text||"").slice(0,80)}” here, so nothing changed for it.`);}
+  else if(c.tool==="command"||c.tool==="hydration"||c.tool==="reminders"||c.tool==="gym"||c.tool==="autonomy"||c.tool==="batch"||c.tool==="timer"||c.tool==="workout"||c.tool==="navigate"||c.tool==="music"||c.tool==="memory"){
     const r=await coachExecuteUnifiedTool(c.tool,c);
     if(r?.text)await coachPost(null,r.text);
   }
