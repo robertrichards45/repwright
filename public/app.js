@@ -2811,6 +2811,9 @@ async function persistDayEdit(copy=false) {
   if(planEditSaving||!edit)return;
   if(!p||p.id!==edit.programId||JSON.stringify(p)!==edit.expectedProgram)
     return toast("Your plan changed. Reopen the editor before saving.");
+  const latest=await RWDB.get("programs",p.id).catch(()=>null);
+  if(!latest||JSON.stringify(latest)!==edit.expectedProgram)
+    return toast("Your plan changed in another tab. Reopen the editor before saving.");
   const [wk,dow]=edit.key.split(":").map(Number);
   if(!Number.isInteger(wk)||wk<1||wk>p.weeksTotal||!Number.isInteger(dow)||dow<0||dow>6)
     return toast("That workout day is no longer available.");
@@ -4399,6 +4402,21 @@ function refreshSetFeedbackDrafts() {
   region.innerHTML = setFeedbackDraftNotice(ACTIVE);
   region.hidden = !region.firstElementChild;
 }
+function renderTrainFocusBar(A, next) {
+  if (!A || !Array.isArray(A.exercises) || !A.exercises.length) return "";
+  const curIdx = next ? next.ei : Math.max(0, A.exercises.length - 1);
+  const cur = A.exercises[curIdx];
+  const prevIdx = Math.max(0, curIdx - 1), nextIdx = Math.min(A.exercises.length - 1, curIdx + 1);
+  return `<div class="card train-focus-bar" id="trainFocusBar" aria-label="Compact workout navigation">
+    <div class="grow" style="min-width:0"><span class="small mute">Exercise ${curIdx + 1} of ${A.exercises.length}</span><b style="display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(cur?.name || "")}</b></div>
+    <div class="row" style="gap:4px">
+      <button type="button" class="btn sm ghost" data-act="trainJump" data-idx="${prevIdx}" ${curIdx === 0 ? "disabled" : ""} aria-label="Previous exercise">Prev</button>
+      <button type="button" class="btn sm ghost" data-act="trainJump" data-idx="${nextIdx}" ${curIdx >= A.exercises.length - 1 ? "disabled" : ""} aria-label="Next exercise">Next</button>
+      <button type="button" class="btn sm" data-act="trainExercisePicker">List</button>
+      ${cur?.exId ? `<button type="button" class="btn sm ghost" data-act="exDetail" data-ex="${esc(cur.exId)}">Demo</button>` : ""}
+    </div>
+  </div>`;
+}
 VIEWS.train = () => {
   const A = ACTIVE;
   if (!A) {
@@ -4418,6 +4436,7 @@ VIEWS.train = () => {
   const totalSets = busy.reduce((total, exercise) => total + exercise.sets.length, 0);
   const loggedSets = busy.reduce((total, exercise) => total + exercise.sets.filter(set => set.done).length, 0);
   return `${narrowTrainNext(A,next)}<div class="stack logger">
+  ${renderTrainFocusBar(A, next)}
   <section class="card train-overview" aria-label="Workout progress">
     <div class="row between train-heading"><div><span class="tag">In progress</span><h1>${esc(A.name)}</h1></div>
       <button class="btn pri" data-act="finishW">Finish</button></div>
@@ -13506,19 +13525,24 @@ VIEWS.guide.after = () => {
 
 VIEWS.subscriptions = () => {
   const Sub = window.RWSubscriptions;
-  const plans = Sub?.PLANS ? Object.values(Sub.PLANS) : [];
-  const familyNote = Sub?.familySharingPolicy ? Sub.familySharingPolicy().summary : "Family Sharing shares subscription access only — never your workouts, nutrition, health data, or Coach memory.";
+  const plans = Sub?.TIERS || (Sub?.PLANS ? Object.values(Sub.PLANS) : []);
+  const statusInfo = Sub?.formatEntitlementStatus ? Sub.formatEntitlementStatus(S.entitlement || S.settings?.entitlement || {}) : null;
+  const familyNote = Sub?.FAMILY_SHARING_PRIVACY?.note || Sub?.familySharingPolicy?.()?.summary || "Family Sharing shares subscription access only — never your workouts, nutrition, health data, or Coach memory.";
   return `<div class="stack"><h1>Subscription & Account</h1>
+    <div class="card stack"><h3>Current Access</h3>
+      <p style="margin:0"><b>${esc(statusInfo?.badge || "Essential (Free)")}</b></p>
+      <p class="small mute" style="margin:0">${esc(statusInfo?.renewalDisclosure || "Essential tier is free. Upgrade to Pro ($9.99/month) or Elite ($19.99/month) via Apple App Store in-app purchases.")}</p>
+    </div>
     <div class="card stack"><h3>Plans</h3>
-      ${plans.length ? `<div class="list">${plans.map(p => `<div class="li"><span class="grow"><b>${esc(p.name)}</b><span class="small mute">${esc(p.summary || "")}</span></span></div>`).join("")}</div>`
-        : `<p class="small mute" style="margin:0">Essential, Pro, and Elite tiers are managed via Apple App Store in-app purchases on iOS. Founding tester Lifetime Elite grants remain account-bound and free.</p>`}
+      ${plans.length ? `<div class="list">${plans.map(p => `<div class="li"><span class="grow"><b>${esc(p.name)} · <span class="tag">${esc(p.priceLabel || "Included")}</span></b><span class="small mute">${esc(p.summary || "")}</span></span></div>`).join("")}</div>`
+        : `<p class="small mute" style="margin:0">Essential (Free), Pro ($9.99/month), and Elite ($19.99/month) tiers are managed via Apple App Store in-app purchases on iOS. Founding tester Lifetime Elite grants remain account-bound and free.</p>`}
       <p class="small mute" style="margin:0">${esc(familyNote)}</p>
       <div class="row wrap" style="gap:6px">
         ${window.RW_NATIVE?.platform === "ios"
-          ? `<button type="button" class="btn sm pri" data-storekit-buy="com.beyondrep.pro.monthly">Subscribe Pro</button>
-             <button type="button" class="btn sm pri" data-storekit-buy="com.beyondrep.elite.monthly">Subscribe Elite</button>
+          ? `<button type="button" class="btn sm pri" data-storekit-buy="com.beyondrep.pro.monthly">Subscribe Pro ($9.99/mo)</button>
+             <button type="button" class="btn sm pri" data-storekit-buy="com.beyondrep.elite.monthly">Subscribe Elite ($19.99/mo)</button>
              <button type="button" class="btn sm" id="storekitRestoreBtn">Restore Purchases</button>`
-          : `<span class="small mute">In-app purchases & restoration unlock on the installed iOS app.</span>`}
+          : `<span class="small mute">In-app purchases &amp; restoration unlock on the installed iOS app.</span>`}
       </div>
     </div>
     <div class="card stack"><h3>Delete account & all data</h3>
@@ -14141,12 +14165,12 @@ VIEWS.settings = () => { const st = S.settings; const tg = (k, l) => `<label cla
     <label class="f">Coaching style<select id="coachStyleSetting">${Object.entries(RWGuided.styleLabels).map(([value,label]) => `<option value="${value}" ${(S.voiceStyle || "motivational") === value ? "selected" : ""}>${label}</option>`).join("")}</select></label>
     <label class="f">Workout voice<select id="coachVoiceSetting"><option value="auto" ${!legacyCoachVoice() || legacyCoachVoice() === "auto" ? "selected" : ""}>Match the delivery style</option>${RWGuided.voices.map(value => `<option value="${value}" ${legacyCoachVoice() === value ? "selected" : ""}>${value[0].toUpperCase() + value.slice(1)}</option>`).join("")}<option value="device" ${S.voiceEngine === "device" ? "selected" : ""}>Device voice (set logging only)</option></select></label>
   </div><div class="grid2">
-    <label class="f">Coach intensity<select id="coachIntensitySetting">${Object.entries(RWPersonalities.intensityLabels).map(([value,label]) => `<option value="${value}" ${RWPersonalities.intensityKey(st.coachIntensity) === value ? "selected" : ""}>${label}</option>`).join("")}</select></label>
+    <label class="f">Coach intensity<select id="coachIntensitySetting">${Object.entries(RWPersonalities.intensityLabelsFor?.(S.voiceStyle || "motivational") || RWPersonalities.intensityLabels).map(([value,label]) => `<option value="${value}" ${RWPersonalities.intensityKey(st.coachIntensity) === value ? "selected" : ""}>${label}</option>`).join("")}</select></label>
     <label class="f">Encouragement frequency<select id="coachFrequencySetting">${Object.entries(RWPersonalities.frequencyLabels).map(([value,label]) => `<option value="${value}" ${RWPersonalities.frequencyKey(st.coachFrequency) === value ? "selected" : ""}>${label}</option>`).join("")}</select></label>
   </div><p class="small mute" style="margin:0">Intensity changes energy within the style. Pain, injury and safety talk stays calm at every setting.</p>
   <label class="row" style="gap:8px;align-items:flex-start"><input type="checkbox" id="coachAutoApplySetting" ${st.coachAutoApply!==false?"checked":""}><span><b>Do routine workout changes without asking</b><br><span class="small mute">Rest timer, a set you state with reps and weight, and small weight steps happen right away with Undo. Plan edits, deleting, finishing a workout and anything unclear still ask first.</span></span></label>
   <label class="f">Your first name (for greetings)<input type="text" id="firstNameSetting" maxlength="40" autocomplete="given-name" value="${esc(S.profile.firstName || "")}"></label>
-  <div class="row"><button class="btn sm pri" data-act="previewCoachVoice">Preview this Coach</button><a class="btn sm" href="#coachmemory">What Coach knows about me</a></div>
+  <div class="row wrap"><button class="btn sm pri" data-act="previewCoachVoice">Preview this Coach</button><button type="button" class="btn sm" id="openVoicePreviewStudioBtn">Compare 5 scenarios</button><a class="btn sm" href="#coachmemory">What Coach knows about me</a></div>
   <label class="switch"><input id="coachWakeSetting" type="checkbox" ${st.coachWakeEnabled === true ? "checked" : ""} ${coachWakeCanSet() ? "" : "disabled"}> <span id="coachWakeLabel">Hands-free wake phrase: “Hey ${esc(coachWakeName())}”</span></label><p id="coachWakeSettingsStatus" class="small mute" role="status" style="margin:0" ${nativeWakeSettingsMessage()?"":"hidden"}>${esc(nativeWakeSettingsMessage())}</p>
   <button class="btn sm" type="button" id="nativeWakeReconnect" ${showNativeWakeRepair()?"":"hidden"} ${nativeWakeRepairPending()||st.coachMicMuted||peerWakeMuted?"disabled":""}>Check iPhone wake connection</button>
   <p class="small mute" style="margin:0">${coachWakeSupported() ? "Optional wake listening while BeyondRep is open. Browser speech recognition may process microphone audio remotely with your consent. Say the full phrase clearly, then wait for Coach to listen for your command. Mute Coach to stop listening. Pauses during other microphone or audio activity; no AI request while waiting. Browser wake listening may interrupt external music on iPhone; native audio mixing requires the installed iPhone build. If the browser closes unexpectedly, re-enable the listener in Settings." : "Requires native or browser speech recognition. Use Talk to Coach in this version."}</p>
@@ -14304,7 +14328,68 @@ VIEWS.settings.after = () => {
     });
   }
   $("#coachMicMuted").onchange = e => guide.setMicMuted(e.target.checked);
-  $("#coachStyleSetting").onchange = e => { S.voiceStyle = e.target.value; void saveState(); };
+  $("#coachStyleSetting").onchange = e => {
+    S.voiceStyle = e.target.value;
+    const intenSel = $("#coachIntensitySetting");
+    if (intenSel && RWPersonalities.intensityLabelsFor) {
+      const cur = RWPersonalities.intensityKey(S.settings.coachIntensity);
+      intenSel.innerHTML = Object.entries(RWPersonalities.intensityLabelsFor(S.voiceStyle)).map(([v, l]) => `<option value="${v}" ${cur === v ? "selected" : ""}>${esc(l)}</option>`).join("");
+    }
+    void saveState();
+  };
+  if ($("#openVoicePreviewStudioBtn")) $("#openVoicePreviewStudioBtn").onclick = () => {
+    const P = window.RWPersonalities;
+    if (!P) return;
+    const scenarios = P.PREVIEW_SCENARIOS || {};
+    const curStyle = S.voiceStyle || "motivational";
+    const curInten = P.intensityKey(S.settings.coachIntensity);
+    const dlg = sheet(`<div class="stack"><h3>Coach Voice Preview Studio</h3>
+      <p class="small mute">Preview normal conversation, workout motivation, countdowns, rest announcements, and post-workout feedback across any personality and intensity.</p>
+      <div class="grid2">
+        <label class="f">Personality<select id="vpsStyle">${Object.entries(P.labels).map(([k, l]) => `<option value="${k}" ${k === curStyle ? "selected" : ""}>${esc(l)}</option>`).join("")}</select></label>
+        <label class="f">Intensity<select id="vpsInten">${Object.entries(P.intensityLabelsFor?.(curStyle) || P.intensityLabels).map(([k, l]) => `<option value="${k}" ${k === curInten ? "selected" : ""}>${esc(l)}</option>`).join("")}</select></label>
+      </div>
+      <label class="f">Scenario<select id="vpsScenario">${Object.entries(scenarios).map(([k, sc]) => `<option value="${k}">${esc(sc.label)}</option>`).join("")}</select></label>
+      <p class="card small" id="vpsSampleText" style="margin:0">${esc(scenarios.conversation?.text || "")}</p>
+      <p class="small mute" id="vpsStatus" role="status" style="margin:0"></p>
+      <div class="row wrap"><button type="button" class="btn pri" id="vpsPlay">Play Voice Sample</button><button type="button" class="btn" id="vpsApply">Use This Personality</button><button type="button" class="btn ghost" data-act="close">Close</button></div>
+    </div>`);
+    const styleSel = $("#vpsStyle", dlg), intenSel = $("#vpsInten", dlg), scenSel = $("#vpsScenario", dlg), sampleBox = $("#vpsSampleText", dlg), statusBox = $("#vpsStatus", dlg);
+    styleSel.onchange = () => {
+      const k = intenSel.value;
+      intenSel.innerHTML = Object.entries(P.intensityLabelsFor?.(styleSel.value) || P.intensityLabels).map(([v, l]) => `<option value="${v}" ${k === v ? "selected" : ""}>${esc(l)}</option>`).join("");
+    };
+    scenSel.onchange = () => { sampleBox.textContent = scenarios[scenSel.value]?.text || ""; };
+    $("#vpsPlay", dlg).onclick = async () => {
+      const st = styleSel.value, itn = intenSel.value, txt = scenarios[scenSel.value]?.text || "";
+      statusBox.textContent = `Playing ${P.labels[st] || st} (${(P.intensityLabelsFor?.(st) || P.intensityLabels)[itn] || itn})…`;
+      try {
+        const res = await fetch("/api/guided-voice", {
+          method: "POST",
+          headers: { "Content-Type": "application/json", ...passHeaders() },
+          body: JSON.stringify({ text: txt, style: st, voice: "auto", intensity: itn, adult: S.settings.coachAdultLanguage === true }),
+        });
+        if (res.ok) {
+          const blob = await res.blob(), url = URL.createObjectURL(blob), audio = new Audio(url);
+          audio.onended = () => URL.revokeObjectURL(url);
+          await audio.play();
+          statusBox.textContent = "Played AI voice sample.";
+          return;
+        }
+      } catch {}
+      const cue = window.speechSynthesis && P.deviceCue(txt, st, itn, window);
+      if (cue) { window.speechSynthesis.cancel(); window.speechSynthesis.speak(cue); statusBox.textContent = "Played device voice sample."; }
+      else statusBox.textContent = "Audio playback unavailable in this environment.";
+    };
+    $("#vpsApply", dlg).onclick = async () => {
+      S.voiceStyle = styleSel.value;
+      S.settings.coachIntensity = P.intensityKey(intenSel.value);
+      await saveState();
+      closeSheet();
+      toast(`Coach set to ${P.labels[S.voiceStyle] || S.voiceStyle}.`);
+      render();
+    };
+  };
   $("#appearanceSetting").onchange = e => { S.settings.appearance = e.target.value; applyAppearance(); void saveState(); render(); };
   if ($("#accentColorSetting")) $("#accentColorSetting").onchange = e => { S.settings.accentColor = e.target.value; applyAppearance(); void saveState(); render(); };
   if ($("#layoutDensitySetting")) $("#layoutDensitySetting").onchange = e => { S.settings.layoutDensity = e.target.value; applyAppearance(); void saveState(); render(); };
@@ -24218,7 +24303,9 @@ async function coachChangeTurnInner(q, stage = "all") {
   const foodNotLift=pastRead?.replaceWith&&!pastRead.equipment&&!C.matchExercise(pastRead.replaceFrom,EX)&&!C.matchExercise(pastRead.replaceWith,EX)&&C.parseFoodLogEdit(q);
   const pastRemoval=foodNotLift?null:pastRead;
   if(pastRemoval&&(pastRemoval.renameTo||pastRemoval.startAt||Number.isInteger(pastRemoval.keepSets)||pastRemoval.unitTo||pastRemoval.deleteWorkout||pastRemoval.add||pastRemoval.remove||pastRemoval.removeExercise||pastRemoval.moveTo||pastRemoval.replaceWith||Number.isFinite(pastRemoval.durationMin))){await coachHistory(q,pastRemoval);return true;}
-  const setTarget=C.parseSetTargetChange(q);
+  let setTarget=C.parseSetTargetChange(q);
+  // "Add a set to squats on my leg day": that plan day in every week.
+  if(setTarget?.dayName&&!(setTarget=await coachNamedPlanDay(q,setTarget)))return true;
   // "Change set 2 of bench yesterday to 6 reps" names a logged workout, so it corrects the record when Coach can read it.
   const pastSet=setTarget?.scope==="history"&&C.parseHistoryCorrection(q);
   if(pastSet){await coachHistory(q,pastSet);return true;}
@@ -24226,7 +24313,9 @@ async function coachChangeTurnInner(q, stage = "all") {
   let listChange=C.parseExerciseListChange(q);
   // "Add 2 sets of lunges on Sunday" when Sunday's workout already has lunges: more sets, not a second lunge.
   if(listChange?.action==="add"&&!ACTIVE){
-    const relative=C.parseRelativeLoad(q);
+    let relative=C.parseRelativeLoad(q);
+    // "Add 2 sets of lunges on my leg day": the day's own weekday, when exactly one plan day has that name.
+    if(relative?.dayName){const hit=coachPlanDayByName(relative.dayName),{dayName,...rest}=relative;relative=hit&&!hit.ambiguous?{...rest,dow:hit.dow}:null;}
     if(relative?.setDelta&&coachLiftPlannedOn(relative.exercise,relative.dow)&&await coachRelativeLoad(q,relative)!==false)return true;
   }
   // "Remove lateral raises from Upper A": the plan day is named, so it's that day in every week unless said otherwise.
@@ -24243,6 +24332,8 @@ async function coachChangeTurnInner(q, stage = "all") {
   if(order?.dayName&&!(order=await coachNamedPlanDay(q,order)))return true;
   if(order&&(!ACTIVE||["tomorrow","date","week","phase","program"].includes(order.scope))){await coachExerciseOrder(q,order);return true;}
   let scopedRx=C.parseScopedPrescription(q,{units:S.settings.units});
+  // "Make lunges 3x8 on my leg day": that plan day in every week.
+  if(scopedRx?.dayName&&!(scopedRx=await coachNamedPlanDay(q,scopedRx)))return true;
   // During a workout, "make back squat 4 sets" with no day means today's workout when that lift is in it.
   // The card says "This workout only"; the plan changes only when the athlete names the plan or a day.
   if(!scopedRx&&ACTIVE&&stage!=="answers"&&!/\b(?:plan|program|routine|every|always|from now on|going forward|week)\b/i.test(q)){
@@ -24505,7 +24596,9 @@ async function coachChangeTurnInner(q, stage = "all") {
   const openLift=!ACTIVE&&coachFutureLiftRequest(q,{unscoped:true});
   // Each answers with its own message once it has read the lift; only false means the words were left for other readers.
   if(openLift?.unscoped&&await coachOpenLiftTargets(q,openLift)!==false)return true;
-  const relativeLoad=!ACTIVE&&C.parseRelativeLoad(q);
+  let relativeLoad=!ACTIVE&&C.parseRelativeLoad(q);
+  // "Add 2 reps to bench on my push day": that plan day in every week.
+  if(relativeLoad?.dayName&&!(relativeLoad=await coachNamedPlanDay(q,relativeLoad)))return true;
   if(relativeLoad&&await coachRelativeLoad(q,relativeLoad)!==false)return true;
   const bulkCardio=coachBulkCardioRequest(q);
   if(bulkCardio){await coachBulkCardioSplit(q,bulkCardio);return true;}
@@ -27547,6 +27640,19 @@ async function handleCoachLibraryRequest(q) {
     return true;
   }
 
+  // 9. Conversational gym equipment capacity follow-up ("Dumbbells go up to 50 lb")
+  const capMatch = norm.match(/\b(dumbbell|dumbbells|kettlebell|kettlebells|barbell|barbells|leg press)\b.*?\b(?:up to|max(?:imum)?|heaviest(?: is)?|only go to|limit(?:ed)? to)\s+(\d+(?:\.\d+)?)\s*(lb|lbs|kg|kgs)?\b/);
+  if (capMatch) {
+    const rawEquip = capMatch[1], val = Math.round(Number(capMatch[2])), unit = (capMatch[3] || "").startsWith("k") ? "kg" : (S.settings.units || "lb");
+    const capKey = /dumbbell/.test(rawEquip) ? "dbMax" : /kettlebell/.test(rawEquip) ? "kbMax" : /barbell/.test(rawEquip) ? "bbMax" : "lpMax";
+    const scope = S.settings.activeGymId || "default";
+    S.settings.gymCaps = S.settings.gymCaps || {};
+    S.settings.gymCaps[scope] = { ...(S.settings.gymCaps[scope] || {}), [capKey]: val, unit };
+    await saveState();
+    await coachPost(q, `Saved ${rawEquip} max limit of ${val} ${unit} for your active gym.`);
+    return true;
+  }
+
   return false;
 }
 // Intents that older, narrower handlers would misread during a workout ("that set was 6 reps not 8" is today's set,
@@ -27949,7 +28055,9 @@ function validateSwap(toId, eq, exs, fromUid, profile = trainingProfile(), repla
   if (replacement?.exId === toId) return "is already selected";
   if (replacement && kindOf(x) !== replacement.kind && !allowDifferentKind) return "doesn't match the kind of exercise being replaced";
   if (!hasEquip(x.e, eq)) return "needs equipment you don't have here";
-  if (!allowed(x, {...profile, equipment:eq})) return "conflicts with your activity choices or avoidance rules";
+  const explicitEquipment=Array.isArray(profile.equipment)&&profile.equipment.length>0;
+  if(explicitEquipment&&!allowed(x, {...profile, equipment:eq})) return "conflicts with your activity choices or avoidance rules";
+  if(!explicitEquipment&&riskFor(x,profile)==="bad") return "conflicts with your activity choices or avoidance rules";
   if (exs.some(e => e.exId === toId && e.uid !== fromUid && !e.skipped)) return "is already in today's session";
   return null;
 }
@@ -28867,12 +28975,12 @@ function equipmentTodaySheet(){
   const current=workout.equipmentToday?.available||[],provider=SERVER.provider;
   const canSuggest=aiReady()&&hasAiConsent(provider)&&window.RWGymEquipmentIdeas;
   const photo=canSuggest?`<details class="card stack"><summary>Suggest equipment from a photo</summary>
-    <p class="small mute">Optional. Choose up to three gym photos or one still frame from a clip, without people or personal information. Multiple photos are combined into one preview. Only the image you send goes to ${esc(providerLabel(provider))}; the video and audio stay on this device. No media is added to your workout history.</p>
-    <label class="f">Gym equipment photos (up to three)<input id="gymEquipPhoto" type="file" multiple accept="image/jpeg,image/png,image/webp"></label>
+    <p class="small mute">Optional. Choose up to six gym photos across angles or one still frame from a clip, without people or personal information. Multiple photos are combined into one preview. Only the image you send goes to ${esc(providerLabel(provider))}; the video and audio stay on this device. No media is added to your workout history.</p>
+    <label class="f">Gym equipment photos (up to six)<input id="gymEquipPhoto" type="file" multiple accept="image/jpeg,image/png,image/webp"></label>
     <img id="gymPhotoPreview" hidden alt="Combined photo preview to review before sending" style="max-width:100%;height:auto">
     <label class="f">Or choose a gym clip<input id="gymEquipClip" type="file" accept="video/mp4,video/webm,video/quicktime"></label>
     <div id="gymClipPreview" hidden><video id="gymClipVideo" controls muted playsinline preload="auto" aria-label="Private local gym clip preview" style="max-width:100%"></video><button class="btn sm" id="gymClipFrame" disabled>Use this frame</button></div>
-    <button class="btn sm" id="gymEquipSend" disabled>Send photo for suggestions</button><p id="gymEquipResult" role="status" class="small mute"></p></details>`:"";
+    <button class="btn sm" id="gymEquipSend" disabled>Send photo for suggestions</button><p id="gymEquipResult" role="status" class="small mute"></p><div id="gymScanFollowUps" class="stack" hidden></div></details>`:"";
   const dialog=sheet(`<h3>Different gym today</h3><p class="small mute">Select only the equipment you’ve confirmed is available. Leave all unchecked for bodyweight only. Nothing changes until you accept the preview.</p>
     <div class="row wrap"><button class="btn sm" type="button" data-gym-preset="home">Start from usual equipment</button><button class="btn sm" type="button" data-gym-preset="travel">Start from travel equipment</button><button class="btn sm" type="button" data-gym-preset="clear">Clear selection</button></div><p id="gymPresetStatus" class="small mute" role="status"></p>
     ${window.RWNamedGyms?`<details id="namedGymPanel" class="card stack"><summary>Saved gym presets</summary>
@@ -28925,8 +29033,8 @@ function equipmentTodaySheet(){
     file=null;send.disabled=true;
     const selected=Array.from(fileInput.files||[]);
     if(!selected.length){out.textContent="";return;}
-    if(selected.length>3||selected.reduce((bytes,f)=>bytes+f.size,0)>24*1024*1024||selected.some(f=>!["image/jpeg","image/png","image/webp"].includes(f.type)||f.size<=0||f.size>12*1024*1024)){
-      out.textContent="Choose up to three JPEG, PNG, or WebP photos, up to 12 MB each and 24 MB total.";return;
+    if(selected.length>6||selected.reduce((bytes,f)=>bytes+f.size,0)>36*1024*1024||selected.some(f=>!["image/jpeg","image/png","image/webp"].includes(f.type)||f.size<=0||f.size>12*1024*1024)){
+      out.textContent="Choose up to six JPEG, PNG, or WebP photos, up to 12 MB each and 36 MB total.";return;
     }
     if(selected.length===1){file=selected[0];send.disabled=false;out.textContent="Photo selected. Nothing has been sent.";return;}
     out.textContent="Preparing one combined image on this device…";
@@ -29011,9 +29119,26 @@ function equipmentTodaySheet(){
         prompt:"Use only these equipment IDs and labels: "+JSON.stringify(Object.fromEntries(known.map(key=>[key,RW.EQUIP[key]])))+". Return {visible: [equipment ID strings]}. If nothing is clear, return an empty list."},
         "selected gym photo",{interactive:false,signal:controller.signal});
       if(!active())return;
-      const ideas=RWGymEquipmentIdeas.parse(result.json,known);
+      const details=RWGymEquipmentIdeas.parseWithDetails(result.json,known);
+      const ideas=details.visible;
       for(const el of $$("[data-photo-equip]",dialog))if(ideas.includes(el.dataset.photoEquip))el.textContent="Photo suggestion";
-      out.textContent=ideas.length?"Check only suggestions you can confirm in person. No equipment has been selected for you.":"No clear matches. You can still choose equipment manually.";
+      const envNote=details.environment?` Detected environment: ${details.environment}.`:"";
+      out.textContent=(ideas.length?"Check only suggestions you can confirm in person. No equipment has been selected for you.":"No clear matches. You can still choose equipment manually.")+envNote;
+      const followBox=$("#gymScanFollowUps",dialog);
+      if(followBox&&details.followUps?.length){
+        followBox.hidden=false;
+        followBox.innerHTML=details.followUps.map(f=>`<label class="f small">${esc(f.question)}<div class="row" style="gap:6px"><input type="number" min="5" max="1500" data-cap-key="${esc(f.key)}" placeholder="Max ${esc(S.settings.units||"lb")}"><button type="button" class="btn sm" data-cap-save="${esc(f.key)}">Save</button></div></label>`).join("");
+        followBox.querySelectorAll("[data-cap-save]").forEach(btn=>btn.onclick=async()=>{
+          const k=btn.dataset.capSave, inp=followBox.querySelector(`[data-cap-key="${k}"]`), val=Number(inp?.value);
+          if(!Number.isFinite(val)||val<=0)return toast("Enter a valid weight limit.");
+          const scope=S.settings.activeGymId||"default";
+          S.settings.gymCaps=S.settings.gymCaps||{};
+          S.settings.gymCaps[scope]={...(S.settings.gymCaps[scope]||{}),[k]:Math.round(val),unit:S.settings.units||"lb"};
+          await saveState();
+          toast(`Saved ${k} = ${Math.round(val)} ${S.settings.units||"lb"} for this gym.`);
+          btn.textContent="Saved";
+        });
+      }else if(followBox){followBox.hidden=true;followBox.innerHTML="";}
     }catch(error){if(active())out.textContent=error.message||"Couldn’t check the photo. Choose equipment manually.";}
     finally{
       watch.disconnect();
@@ -29709,6 +29834,28 @@ document.addEventListener("click", async e => {
       if (profile.activityRules.some(rule=>rule.onlyActivities || rule.excludedActivities.length) &&
           !RW.activityAllowed(exOf(b.dataset.ex),profile.equipment || [],profile.activityRules)) return toast("That exercise conflicts with your activity choices.");
       closeSheet(); const e=newManualExercise(b.dataset.ex); ACTIVE.exercises.push(e); await saveActive(); go("train"); break; }
+    case "trainJump": {
+      const idx = Number(b.dataset.idx);
+      const ex = A?.exercises?.[idx];
+      if (!ex) break;
+      document.getElementById("ex-" + ex.uid)?.scrollIntoView({ behavior: "smooth", block: "start" });
+      break;
+    }
+    case "trainExercisePicker": {
+      if (!A?.exercises?.length) break;
+      const dlg = sheet(`<div class="stack"><h3>Workout Exercises</h3>
+        <div class="list">${A.exercises.map((ex, i) => {
+          const doneSets = ex.sets.filter(s => s.done).length;
+          return `<button type="button" class="li" data-pick-uid="${esc(ex.uid)}"><span class="grow"><b>${i + 1}. ${esc(ex.name)}</b><span class="small mute">${doneSets}/${ex.sets.length} sets${ex.skipped ? " · Skipped" : ""}</span></span><span class="btn sm">Go</span></button>`;
+        }).join("")}</div>
+        <button type="button" class="btn ghost" data-act="close">Close</button></div>`);
+      dlg.querySelectorAll("[data-pick-uid]").forEach(btn => btn.onclick = () => {
+        const uidVal = btn.dataset.pickUid;
+        closeSheet();
+        document.getElementById("ex-" + uidVal)?.scrollIntoView({ behavior: "smooth", block: "start" });
+      });
+      break;
+    }
     case "finishW": {
       if (!A || finishingWorkout) break;
       const mayPresent=captureWorkoutScreenVisit();

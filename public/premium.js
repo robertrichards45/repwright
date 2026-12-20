@@ -3772,9 +3772,11 @@ window.RWPremium = (() => {
             status.textContent = "Coach is designing your plan. This can take up to a minute; your choices are kept."; section.append(status); }
           try { await generatePlan(ai); buildFailure = null; $("[data-build-failure]")?.remove?.(); }
           catch (error) {
-            // Failed AI requests and invalid AI prescriptions keep their recovery options on screen.
-            if (!ai || (error?.status === undefined&&!error?.builderDraft)) { if (old) old.hidden = false; throw error; }
-            buildFailure = {message:String(error?.message || "Something went wrong.").slice(0,300), retryable:error.retryable === true};
+            // Failed AI requests, timeouts, network drops and invalid AI prescriptions keep their recovery options on screen.
+            const networkErr = error && (error.name === "TypeError" || error.name === "AbortError" || error.name === "TimeoutError" || /fetch|network|offline|timed out|aborted/i.test(String(error.message || "")));
+            if (!ai || (error?.status === undefined && !error?.builderDraft && !networkErr)) { if (old) old.hidden = false; throw error; }
+            const retryable = error.retryable === true || networkErr || Number(error?.status) >= 500 || Number(error?.status) === 429;
+            buildFailure = {message:String(error?.message || "Connection interrupted. Check your network and try again.").slice(0,300), retryable};
             try { window.RWDiagRecord?.("builder.ai_failed", {op:"generate", outcome:error?.status ? `http-${error.status}` : "error", class:error?.retryable ? "recoverable" : "confirmed"}); } catch {}
             render();
             $("[data-build-failure]")?.scrollIntoView?.({block:"nearest"});

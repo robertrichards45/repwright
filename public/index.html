@@ -850,10 +850,21 @@ label:has(>input[type=checkbox]),label:has(>input[type=radio]){min-height:44px}
 .train-dock-tools>.small{font-size:0;flex:none}.train-dock-tools>.small b{font-size:calc(13px * var(--ts,1))}.train-dock-tools>.small b::before{content:"Total ";font-weight:500}
 .train-dock-tools>.row{flex-wrap:nowrap;min-width:0}
 .train-dock-tools .btn.sm{min-height:40px;padding-inline:10px}
-.train-dock #timer{grid-template-columns:minmax(0,1fr) repeat(4,auto);align-items:center}
-.train-dock #timer .t-wrap{grid-column:auto;display:grid;gap:0}
-.train-dock #timer .t-wrap .t{margin-inline-start:0;font-size:calc(20px * var(--ts,1))}
-.train-dock #timer button{padding-inline:8px}
+.train-dock #timer,.train-dock #intervalTimer{grid-template-columns:minmax(0,1fr) repeat(4,auto);align-items:center}
+.train-dock #timer .t-wrap,.train-dock #intervalTimer .t-wrap{grid-column:auto;display:grid;gap:0}
+.train-dock #timer .t-wrap .t,.train-dock #intervalTimer .t-wrap .t{margin-inline-start:0;font-size:calc(20px * var(--ts,1))}
+.train-dock #timer button,.train-dock #intervalTimer button{padding-inline:8px}
+}
+.train-focus-bar{display:none}
+@media(max-width:540px) and (max-height:740px){
+header.top{min-height:48px;padding-block:4px}
+.card{padding:12px}
+.stack{gap:10px}
+.fp-hero,.studio-hero{min-height:auto;padding:12px}
+.sheet{max-height:min(92dvh,calc(100dvh - 12px));padding:14px 12px calc(18px + env(safe-area-inset-bottom))}
+.logger .exc .ex-art,.logger .exc .guide-fig{display:none}
+.train-focus-bar{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:6px;padding:8px 10px;border-color:color-mix(in srgb,var(--acc) 35%,var(--line));background:var(--surf)}
+.train-focus-bar .btn.sm{min-height:40px;padding-inline:10px}
 }
 :root[data-ts-large] .train-dock-tools{flex-wrap:wrap}
 @media(max-width:520px){
