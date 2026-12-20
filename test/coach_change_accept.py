@@ -2,6 +2,7 @@
 Synthetic records, mocked AI, simulated voice (the same entry point live and guided voice use), paid providers blocked.
 Numbers in comments refer to the private directive's acceptance list."""
 import asyncio, copy, json, os, re, sys
+from datetime import datetime, timezone
 from playwright.async_api import async_playwright, expect
 
 BASE = os.environ.get("RW_BASE", "http://127.0.0.1:3187")
@@ -47,6 +48,80 @@ class Fail(Exception): pass
 def check(cond, label):
     if not cond: raise Fail(label)
     print("  ok", label)
+
+async def never_planned_library_swap(browser):
+    """Typed Coach accepts an exact unplanned library movement, checks gear, then durably scopes and undoes."""
+    ctx=await browser.new_context(viewport={"width":390,"height":844},service_workers="block",timezone_id="UTC")
+    provider=[]
+    async def offline(r):
+        if not r.request.url.startswith(BASE+"/") or r.request.method!="GET":
+            provider.append(r.request.url);return await r.abort()
+        if "/api/health" in r.request.url:
+            return await r.fulfill(json={"ok":True,"ai":False,"passcode":False})
+        if "/api/" in r.request.url:
+            provider.append(r.request.url);return await r.abort()
+        await r.continue_()
+    await ctx.route("**/*",offline)
+    page=await ctx.new_page()
+    await page.clock.install(time=datetime(2026,12,20,17,0,tzinfo=timezone.utc))
+    errors=[];page.on("pageerror",lambda error:errors.append(str(error)))
+    await page.goto(BASE+"/#coach")
+    field=page.locator("#coachIn")
+    await expect(field).to_be_visible()
+    await page.evaluate(SEED)
+    await page.evaluate("""async()=>{
+      const s=await RWDB.get('kv','state');
+      Object.assign(s.settings,{aiConsent:false,guideAutoStart:false});
+      s.profile.equipment=['bb','rk','bn','db'];s.profile.limits=[];
+      await RWDB.put('kv','state',s);
+    }""")
+    await page.reload();await expect(field).to_be_visible()
+    read=lambda:page.evaluate("()=>Promise.all([RWDB.get('programs','cp'),RWDB.all('sessions'),RWDB.get('kv','active')])")
+    replies=page.locator("#chat .msg.a")
+    async def say(request):
+        prior=await replies.count()
+        await field.fill(request)
+        await page.locator("#coachForm button.pri").click()
+        answer=replies.nth(prior);await expect(answer).to_be_visible()
+        return answer
+    request="Replace Back squat with Hack squat (machine) today only"
+    before=await read()
+    assert not any(x["exId"]=="hack-squat-machine" for b in before[0]["blocks"] for d in b["days"] for x in d["items"])
+    denied=await say(request)
+    await expect(denied).to_contain_text("doesn’t fit the saved equipment")
+    await expect(page.locator("[data-act=coachChangeConfirm]")).to_have_count(0)
+    assert await read()==before
+    await page.evaluate("""async()=>{
+      const s=await RWDB.get('kv','state');s.profile.equipment=['bb','rk','bn','db','lp','mc','tm'];
+      await RWDB.put('kv','state',s);
+    }""")
+    await page.reload();await expect(field).to_be_visible()
+    review=await say(request)
+    await expect(review).to_contain_text("Hack squat (machine)")
+    await expect(review).to_contain_text("Today’s planned workout only",ignore_case=True)
+    assert await read()==before
+    await page.locator("[data-act=coachChangeConfirm]").click()
+    undo=page.locator("[data-act=coachChangeUndo]")
+    await expect(undo).to_be_visible()
+    await page.reload();await expect(undo).to_be_visible()
+    after=await read()
+    def by_week_day(plan):
+        return {(week,day["dow"]):day for block in plan["blocks"] for week in block["weeks"] for day in block["days"]}
+    original_days=by_week_day(before[0]);saved_days=by_week_day(after[0])
+    assert saved_days.keys()==original_days.keys()
+    changed=[key for key in saved_days if saved_days[key]!=original_days[key]]
+    assert len(changed)==1 and saved_days[changed[0]]["name"]=="Lower A",changed
+    old=original_days[changed[0]];new=saved_days[changed[0]]
+    assert new["items"][1:]==old["items"][1:] and new["items"][0]["exId"]=="hack-squat-machine"
+    assert new["items"][0]["load"]=="" and new["items"][0]["sets"]==old["items"][0]["sets"]
+    assert after[1:]==before[1:],"completed History and active workout stayed exact"
+    await undo.click();await expect(undo).to_have_count(0)
+    restored=await read()
+    assert restored[0]["blocks"]==before[0]["blocks"] and restored[1:]==before[1:]
+    await page.reload();await expect(field).to_be_visible()
+    assert (await read())[0]["blocks"]==before[0]["blocks"]
+    check(not provider and not errors,f"typed new-library swap saved across reload, Undo is exact, no AI ({provider}, {errors})")
+    await ctx.close()
 
 async def exact_feedback_reserve_hold(browser):
     """Mounted local Coach loads verified History but never applies the proposal."""
@@ -2960,6 +3035,7 @@ async def main():
             await tap("coachChangeUndo")
             check(await read_correction()==initial and len(ai)==correction_calls,"Undo restores exact active workout without a provider call")
         check(not errors, f"no page errors {errors}")
+        await never_planned_library_swap(browser)
         await exact_feedback_reserve_hold(browser)
         await stale_gym_switch(browser)
         await exact_same_gym_refresh(browser)
