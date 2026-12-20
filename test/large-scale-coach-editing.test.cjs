@@ -157,3 +157,18 @@ test("a rest said for the whole plan sets or shifts every lift's rest, a kind of
     assert.equal(C.parseBulkProgramRequest(q, p, { currentWeek: 1 }, LIB), null, q);
   assert.equal(JSON.stringify(p), snap, "the source plan is never changed");
 });
+
+test("an equipment swap said as lifts, versions or without “all” changes every lift of that kind", () => {
+  const p = big12WeekProgram();
+  const barbell = (next) => next.blocks.flatMap(b => b.days.flatMap(d => d.items.filter(i => /^barbell/i.test(i.ex)).map(i => i.ex)));
+  assert.ok(barbell(p).length > 0);
+  for (const q of ["replace all my barbell lifts with dumbbells", "swap every barbell exercise for dumbbell versions", "replace barbell exercises with dumbbells", "change all my barbell lifts to dumbbell"]) {
+    const res = C.parseBulkProgramRequest(q, p, { currentWeek: 1 }, LIB);
+    assert.equal(res?.title, "Swap barbell lifts for dumbbell versions", q);
+    assert.ok(res.affectedCount >= 6, q);
+  }
+  const week = C.parseBulkProgramRequest("replace all my barbell lifts with dumbbells next week", p, { currentWeek: 2 }, LIB);
+  assert.equal(week.scope, "week");
+  assert.equal(week.week, 3);
+  assert.equal(C.parseBulkProgramRequest("replace my barbell bench with dumbbells", p, { currentWeek: 1 }, LIB), null);
+});

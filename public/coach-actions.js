@@ -3910,10 +3910,12 @@
         continue;
       }
       // 1. Replace all <equip> exercises with <equip>
-      const mRepEq = /\b(?:replace|swap|switch|convert)\s+(?:all|every)\s+(barbell|dumbbell|machine|cable|kettlebell)s?\s+exercises?\s+(?:to|with)\s+(barbell|dumbbell|machine|cable|kettlebell|bodyweight)s?(?:\s+alternatives?)?\b/i.exec(n);
+      // "Replace all my barbell lifts with dumbbells", "swap every barbell exercise for dumbbell versions",
+      // "switch my machine exercises to cables": a kind of equipment, then the kind to use instead.
+      const mRepEq = /\b(?:replace|swap(?: out)?|switch(?: out)?|convert|change|turn)\s+(?:(?:all|every|each)\s+(?:of\s+)?)?(?:my\s+|the\s+)?(barbell|dumbbell|machine|cable|kettlebell)s?\s+(?:exercises?|lifts?|movements?|moves|work|stuff)\s+(?:to|with|for|into)\s+(?:an?\s+)?(barbell|dumbbell|machine|cable|kettlebell|bodyweight)s?(?:\s+(?:alternatives?|versions?|ones|options|variations?|equivalents?|exercises?|lifts?|movements?))?\b/i.exec(n);
       if (mRepEq) {
         const fromEquip = equipCodeForWord(mRepEq[1]), toEquip = equipCodeForWord(mRepEq[2]);
-        if (fromEquip && toEquip && fromEquip !== toEquip) { ops.push({ op: "bulk_replace", fromEquip, toEquip }); continue; }
+        if (fromEquip && toEquip && fromEquip !== toEquip) { ops.push({ op: "bulk_replace", fromEquip, toEquip, label: `Swap ${mRepEq[1].toLowerCase()} lifts for ${mRepEq[2].toLowerCase()} versions` }); continue; }
       }
       // 2. Remove every outdoor / high-impact / joint-aggravating exercise
       if (/\bremove\b.*\b(?:outdoor|outside)\b/i.test(n)) { ops.push({ op: "bulk_remove", match: "outdoor" }); continue; }
