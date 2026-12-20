@@ -7,7 +7,7 @@
 :root{
   /* spacing and shape */
   --sp-1:4px;--sp-2:8px;--sp-3:12px;--sp-4:16px;--sp-5:20px;--sp-6:24px;--sp-8:32px;
-  --r:18px;--r-sm:12px;--r-xs:9px;
+  --r:14px;--r-sm:10px;--r-xs:7px;
   /* surfaces: graphite plates with a lit top edge */
   --pv-plate:light-dark(linear-gradient(180deg,#ffffff 0%,#f1f3f5 100%),linear-gradient(180deg,#1a1c20 0%,#131417 100%));
   --pv-plate-2:light-dark(linear-gradient(180deg,#f3f4f6,#e7e9ec),linear-gradient(180deg,#22252a,#1a1c20));

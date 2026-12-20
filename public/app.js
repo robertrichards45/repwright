@@ -11369,9 +11369,39 @@ function exerciseWeightEquipment(exercise) {
   });
   return choices.every(mode=>mode===choices[0])?choices[0]:"unknown";
 }
+function activeGymCalcScope(workout) {
+  const onTravel = (() => {
+    try {
+      const t = travelRange(S.travel), today = ymd(trainingDate());
+      return Boolean(t && t.from <= today && t.to >= today);
+    } catch { return false; }
+  })();
+  const raw = workout?.gymId || workout?.gymName || S.settings?.activeGymId || (onTravel ? "travel" : "default");
+  return String(raw || "default").trim().toLowerCase() || "default";
+}
+function getGymMachineSpec(gymScope, specKey) {
+  const specs = S.settings?.machineSpecs;
+  if (!specs || !specKey) return {};
+  const scoped = specs[gymScope];
+  if (scoped && typeof scoped === "object" && scoped[specKey]) return scoped[specKey];
+  if (specs[specKey] && typeof specs[specKey] === "object" && !specs[specKey].setup && !specs[specKey].base) return {};
+  return specs[specKey] && typeof specs[specKey] === "object" ? specs[specKey] : {};
+}
+function setGymMachineSpec(gymScope, specKey, data) {
+  if (!specKey) return;
+  S.settings.machineSpecs ||= {};
+  if (!S.settings.machineSpecs[gymScope] || typeof S.settings.machineSpecs[gymScope] !== "object") {
+    S.settings.machineSpecs[gymScope] = {};
+  }
+  S.settings.machineSpecs[gymScope][specKey] = data;
+  void saveState();
+}
 function exerciseWeightCalculator(workout,exercise){
   if(!workout||ACTIVE!==workout||route()!=="train"||!exercise||exercise.skipped||!workout.exercises.includes(exercise))return;
   const mode=exerciseWeightEquipment(exercise);
+  const gymScope=activeGymCalcScope(workout);
+  const specKey = String(exercise.exId || exercise.name || "").toLowerCase();
+  const savedSpec = getGymMachineSpec(gymScope, specKey);
   const measured=set=>set&&["lb","kg"].includes(set.u)&&["number","string"].includes(typeof set.w)&&String(set.w).trim()&&
     Number.isFinite(Number(set.w))&&Number(set.w)>0;
   const row=exercise.sets.find(z=>!z.done&&measured(z))||[...exercise.sets].reverse().find(measured);
@@ -11379,26 +11409,108 @@ function exerciseWeightCalculator(workout,exercise){
   const initial=entered!==null?String(Number(entered.toFixed(2))):"";
   const exactLoad=entered!==null?" · "+initial+" lb":"";
   const close='<button class="btn" data-act="close">Close</button>';
-  const title=`<h3>${esc(exercise.name+exactLoad)}</h3>`;
-  const readout={
-    cardio:"This exercise tracks time or distance, not plate weight.",
-    assisted:"Use the assistance setting on your equipment. Assistance is not weight to add to a bar.",
-    pin:"Use the marked weight on the machine or cable stack. No bar or plates to load.",
-    handheld:"Use the marked weight on the hand-held equipment. No bar or plates to load.",
-    unloaded:"This exercise does not use a plate-load calculation.",
-    unknown:"This exercise’s loading setup isn’t known. Check the actual equipment; no bar weight or plate load will be assumed."
-  };
-  if(readout[mode]){
-    const basis=mode==="handheld"&&exercise.loadBasis==="each"?" The workout weight is per dumbbell.":mode==="handheld"&&exercise.loadBasis==="total"?" The workout weight is the total you entered.":"";
-    sheet(title+`<p>${readout[mode]+basis}</p>`+close);
+  const gymTag = `<p class="small mute" style="margin:0">Gym profile: <b>${esc(gymScope)}</b> (machine specs remembered per gym)</p>`;
+  const title=`<h3>${esc(exercise.name+exactLoad)}</h3>${gymTag}`;
+  if(mode==="cardio"){
+    sheet(title+`<p>This exercise tracks time or distance, not plate weight.</p>`+close);
+    return;
+  }
+  if(mode==="pin"){
+    const inc0 = Number(savedSpec.stackInc) || 10;
+    const ratio0 = String(savedSpec.ratio || "1");
+    const dlg = sheet(title+`<div class="grid2">
+      <label class="f">Stack increment (lb)<select id="pinStackInc">${[2.5,5,10,12.5,15,20].map(v=>`<option value="${v}" ${inc0===v?"selected":""}>${v} lb steps</option>`).join("")}</select></label>
+      <label class="f">Pulley ratio<select id="pinPulleyRatio"><option value="1" ${ratio0==="1"?"selected":""}>1:1 (direct)</option><option value="2" ${ratio0==="2"?"selected":""}>2:1 (half effective)</option><option value="4" ${ratio0==="4"?"selected":""}>4:1 (quarter effective)</option></select></label>
+    </div>
+    <label class="f">Target stack / pin weight (lb)<input id="pinTargetWeight" inputmode="decimal" maxlength="9" value="${esc(initial)}"></label>
+    <div id="pinCalcResult" class="stack" aria-live="polite"></div>`+close,{focusFirst:false});
+    const updatePin = () => {
+      const inc = Number(dlg.querySelector("#pinStackInc").value) || 10;
+      const ratio = Math.max(1, Number(dlg.querySelector("#pinPulleyRatio").value) || 1);
+      const t = Number(dlg.querySelector("#pinTargetWeight").value.trim());
+      setGymMachineSpec(gymScope, specKey, { ...savedSpec, stackInc: inc, ratio: String(ratio) });
+      const resEl = dlg.querySelector("#pinCalcResult");
+      if (!Number.isFinite(t) || t <= 0) { resEl.innerHTML = `<p class="small mute">Enter a target stack weight.</p>`; return; }
+      const closest = Math.max(inc, Math.round(t / inc) * inc);
+      const eff = +(closest / ratio).toFixed(2);
+      resEl.innerHTML = `<div class="kpi"><span class="v">${closest} lb pin</span><span class="l">Closest ${inc} lb stack setting${ratio > 1 ? ` · Effective (${ratio}:1): ${eff} lb` : ""}</span></div>`;
+    };
+    dlg.addEventListener("input", updatePin);
+    dlg.addEventListener("change", updatePin);
+    updatePin();
+    return;
+  }
+  if(mode==="assisted"){
+    const bw0 = Number(savedSpec.bw) || Number(S.profile?.weightLb) || 170;
+    const dlg = sheet(title+`<div class="grid2">
+      <label class="f">Your bodyweight (lb)<input id="assistBodyWeight" inputmode="decimal" maxlength="6" value="${esc(String(bw0))}"></label>
+      <label class="f">Assistance weight (lb)<input id="assistSetting" inputmode="decimal" maxlength="6" value="${esc(initial || "40")}"></label>
+    </div>
+    <div id="assistResult" class="stack" aria-live="polite"></div>`+close,{focusFirst:false});
+    const updateAssist = () => {
+      const bw = Number(dlg.querySelector("#assistBodyWeight").value.trim());
+      const a = Number(dlg.querySelector("#assistSetting").value.trim());
+      if (Number.isFinite(bw) && bw > 0) setGymMachineSpec(gymScope, specKey, { ...savedSpec, bw });
+      const resEl = dlg.querySelector("#assistResult");
+      if (!Number.isFinite(bw) || bw <= 0 || !Number.isFinite(a) || a < 0) {
+        resEl.innerHTML = `<p class="small mute">Enter valid bodyweight and assistance values.</p>`;
+        return;
+      }
+      const eff = Math.max(0, +(bw - a).toFixed(1));
+      resEl.innerHTML = `<div class="kpi"><span class="v">${eff} lb effective</span><span class="l">${bw} lb bodyweight minus ${a} lb assistance</span></div>`;
+    };
+    dlg.addEventListener("input", updateAssist);
+    updateAssist();
+    return;
+  }
+  if(mode==="handheld"){
+    const basis0 = savedSpec.basis || exercise.loadBasis || "each";
+    const step0 = Number(savedSpec.hhStep) || 5;
+    const dlg = sheet(title+`<div class="grid2">
+      <label class="f">Load basis<select id="hhLoadBasis"><option value="each" ${basis0==="each"?"selected":""}>Per dumbbell / kettlebell</option><option value="total" ${basis0==="total"?"selected":""}>Combined total (pair)</option></select></label>
+      <label class="f">Available step (lb)<select id="hhStep">${[2.5,5,10].map(v=>`<option value="${v}" ${step0===v?"selected":""}>${v} lb steps</option>`).join("")}</select></label>
+    </div>
+    <label class="f">Target weight (lb)<input id="hhTargetWeight" inputmode="decimal" maxlength="9" value="${esc(initial)}"></label>
+    <div id="hhResult" class="stack" aria-live="polite"></div>`+close,{focusFirst:false});
+    const updateHH = () => {
+      const basis = dlg.querySelector("#hhLoadBasis").value === "total" ? "total" : "each";
+      const step = Number(dlg.querySelector("#hhStep").value) || 5;
+      const t = Number(dlg.querySelector("#hhTargetWeight").value.trim());
+      setGymMachineSpec(gymScope, specKey, { ...savedSpec, basis, hhStep: step });
+      const resEl = dlg.querySelector("#hhResult");
+      if (!Number.isFinite(t) || t <= 0) { resEl.innerHTML = `<p class="small mute">Enter a target weight.</p>`; return; }
+      const perHandRaw = basis === "total" ? t / 2 : t;
+      const perHand = Math.max(step, Math.round(perHandRaw / step) * step);
+      const total = +(perHand * 2).toFixed(2);
+      resEl.innerHTML = `<div class="kpi"><span class="v">${perHand} lb each</span><span class="l">Pair total: ${total} lb (${step} lb increments)</span></div>`;
+    };
+    dlg.addEventListener("input", updateHH);
+    dlg.addEventListener("change", updateHH);
+    updateHH();
+    return;
+  }
+  if(mode==="unloaded" || mode==="unknown"){
+    const bands = [["Light band",15],["Medium band",30],["Heavy band",50],["X-Heavy band",75]];
+    const dlg = sheet(title+`<p class="small mute">${mode==="unloaded"?"Select resistance bands or added vest/belt load:":"Custom equipment — select bands or added weight:"}</p>
+    <div class="checks" id="bandChecks">${bands.map(([lbl,lb])=>`<label><input type="checkbox" data-band-lb="${lb}"> ${lbl} (~${lb} lb)</label>`).join("")}</div>
+    <label class="f">Added vest / belt weight (lb)<input id="addedBodyLoad" inputmode="decimal" maxlength="6" value="${esc(initial || "0")}"></label>
+    <div id="bandResult" class="stack" aria-live="polite"></div>`+close,{focusFirst:false});
+    const updateBand = () => {
+      let bandSum = 0;
+      dlg.querySelectorAll("[data-band-lb]:checked").forEach(cb => { bandSum += Number(cb.dataset.bandLb) || 0; });
+      const extra = Number(dlg.querySelector("#addedBodyLoad").value.trim()) || 0;
+      const total = +(bandSum + extra).toFixed(1);
+      dlg.querySelector("#bandResult").innerHTML = `<div class="kpi"><span class="v">+${total} lb resistance</span><span class="l">Bands ~${bandSum} lb + added load ${extra} lb</span></div>`;
+    };
+    dlg.addEventListener("input", updateBand);
+    dlg.addEventListener("change", updateBand);
+    updateBand();
     return;
   }
   const machine=["legPress","smith","variableMachine"].includes(mode);
   const otherBar=mode==="otherBar";
   const variable=mode==="variableMachine";
   const machineName=mode==="legPress"?"Leg press / hack squat":mode==="smith"?"Smith machine":"Plate-loaded equipment";
-  const specKey = String(exercise.exId || exercise.name || "").toLowerCase();
-  const savedSpec = (S.settings.machineSpecs && S.settings.machineSpecs[specKey]) || {};
   const calcUnit = S.settings.units === "kg" ? "kg" : "lb";
   const kgPlates = [25, 20, 15, 10, 5, 2.5, 1.25];
   const dialog=sheet(title+
@@ -11461,8 +11573,7 @@ function exerciseWeightCalculator(workout,exercise){
     const setup=setupInput?.value, stack=setup==="stack", selected=!machine||!!setup;
     const baseRaw=baseInput?.value.trim()||"";
     if (specKey && (machine || otherBar)) {
-      S.settings.machineSpecs ||= {};
-      S.settings.machineSpecs[specKey] = { setup: setup || "", base: baseRaw, ratio: String(ratio) };
+      setGymMachineSpec(gymScope, specKey, { ...savedSpec, setup: setup || "", base: baseRaw, ratio: String(ratio) });
     }
     const validBase=/^(?:\d{1,5}(?:\.\d{0,2})?|\.\d{1,2})$/.test(baseRaw);
     const base=machine||otherBar?(validBase?Number(baseRaw):null):plateBarValue(S.settings.bar);
