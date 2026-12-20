@@ -3,6 +3,7 @@ const { liveModel } = require("./model-lifecycle");
 
 const { voiceFor, coachingRule } = require("./coach-voice");
 const P = require("./public/coach-personalities");
+const { UNIFIED_REALTIME_TOOLS } = require("./public/coach-unified-tools");
 
 const REALTIME_BILLING = new Map([
   ["credit_balance_exhausted","OpenAI API credits are exhausted. Check OpenAI API billing, or use text coaching."],
@@ -64,7 +65,7 @@ const LATEST_SET_TOOL={type:"function",name:"beyondrep_latest_set",
 const SET_FEEDBACK_TOOL={type:"function",name:"beyondrep_review_feedback",
   description:"Stage feedback only when the athlete explicitly asks to save their last lifting set feedback or to answer a waiting workout effort check-in. It is not saved until the athlete taps Save feedback.",
   parameters:{type:"object",properties:{request:{type:"string",description:"The athlete’s exact request and answer, such as ‘Save my last set feedback: too hard near the end’ or ‘Answer my workout check-in: that felt hard.’"}},required:["request"],additionalProperties:false}};
-async function startCoachCall(provider, {sdp, context, style, voice, greet, intensity, adult, recent, changes, setCapture}, request = fetch) {
+async function startCoachCall(provider, {sdp, context, style, voice, greet, intensity, adult, recent, changes, setCapture, unifiedTools}, request = fetch) {
   if (provider.name !== "openai") throw new ProviderError("Live Coach requires an OpenAI connection.", 503);
   if (typeof sdp !== "string" || sdp.length > 24000 || !/^v=0\r?\n/.test(sdp) || !/^m=audio /m.test(sdp)) {
     throw new ProviderError("Invalid voice connection offer.", 400);
@@ -91,6 +92,10 @@ async function startCoachCall(provider, {sdp, context, style, voice, greet, inte
       "# Training guidance",
       "Discuss training plans, form cues, substitutions, effort, recovery and workout decisions. Ask a focused question when more context would help.",
       ...(changes === true ? CHANGE_RULES : []),
+      ...(unifiedTools === true ? [
+        "# Full app control (unified tools)",
+        "You can read real user data (beyondrep_read), control timers immediately (beyondrep_timer), control the active workout (beyondrep_workout), open screens (beyondrep_navigate), control music (beyondrep_music), and remember/forget preferences or restrictions (beyondrep_memory). Always execute the real tool before claiming an action succeeded, and report only verified results.",
+      ] : []),
       ...(setCapture === true ? ["If the athlete reports reps and load for a completed set or asks to log it, call beyondrep_review_set with their exact words. Read the returned instruction. This only opens a review card. They must tap Confirm set in the app; never treat a spoken yes as confirmation or say you logged it.",
         "When asked what was just logged or whether the last set was saved, call beyondrep_latest_set. Use the result instead of the opening workout context or the unsaved preview. Do not make up missing values.",
         "If the athlete explicitly asks to save feedback about their last set or answer a waiting workout effort check-in, call beyondrep_review_feedback with their exact words. Ask them to tap Save feedback if the card is ready. Do not forward incidental conversation or say it was saved merely because the card opened."] : []),
@@ -113,7 +118,7 @@ async function startCoachCall(provider, {sdp, context, style, voice, greet, inte
       },
       output:{voice:voiceFor(style,voice)},
     },
-    ...(changes === true || setCapture === true ? {tools:[...(changes === true?CHANGE_TOOLS:[]),...(setCapture === true?[SET_REVIEW_TOOL,LATEST_SET_TOOL,SET_FEEDBACK_TOOL]:[])], tool_choice:"auto"} : {}),
+    ...(changes === true || setCapture === true || unifiedTools === true ? {tools:[...(changes === true?CHANGE_TOOLS:[]),...(setCapture === true?[SET_REVIEW_TOOL,LATEST_SET_TOOL,SET_FEEDBACK_TOOL]:[]),...(unifiedTools===true?UNIFIED_REALTIME_TOOLS:[])], tool_choice:"auto"} : {}),
   }));
   let reply;
   try {

@@ -229,6 +229,9 @@
     }
     const results = [...turns.values()], coachTotal = results.length;
     const ai = ev.filter(e => e.code === "coach.done" && e.stage === "ai-received" && Number.isFinite(e.ms));
+    const aiTimes = ai.map(e => e.ms).sort((a, b) => a - b);
+    const aiMedian = aiTimes.length ? aiTimes[Math.floor(aiTimes.length / 2)] : null;
+    const aiP95 = aiTimes.length ? aiTimes[Math.min(aiTimes.length - 1, Math.floor(aiTimes.length * 0.95))] : null;
     const voice = ev.filter(e => e.feature === "voice");
     const voiceInterruptions = voice.length ? voice.filter(e => e.code === "voice.cutoff" && isFailure(e)).length : null;
     return {
@@ -239,6 +242,8 @@
       voiceInterruptions, textCoachTurns:coachTotal,
       silentFailure:coachTotal ? Math.round(100 * results.filter(t => t.silent).length / coachTotal) : null,
       aiResponseMs:ai.length ? Math.round(ai.reduce((n, e) => n + e.ms, 0) / ai.length) : null,
+      aiResponseMedianMs:aiMedian,
+      aiResponseP95Ms:aiP95,
       recovered:ev.filter(e => e.class === "recovered" || e.code === "recovery.succeeded").length,
       recoveryFailed:ev.filter(e => e.code === "recovery.failed").length,
     };
