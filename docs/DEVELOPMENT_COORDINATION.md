@@ -512,3 +512,8 @@ Dot is working on device-saved memory retrieval and workout substitutions on the
 ## Codex · adaptive Nutrition review · 2026-12-19
 
 - Owner provided Claude's handoff for #973 (open scanner and fill the camera frame), then the unfinished adaptive nutrition estimator. Verify and merge #973 on its own after its required checks. Adaptive work uses a separate branch and the existing review and target controls. It adds deterministic, evidence-confirmed estimation, explicit target confirmation, exact local transaction/readback and Undo. The scope is limited to Nutrition review and Coach's adaptive question response. Native Watch, workouts, other Coach edits, restaurant sources and other active branches remain under their owners.
+
+
+## Codex · Voice Studio real AI preview · 2026-12-20
+- Branch `fix/coach-preview-real-ai-voice` from `b707539`. Scope: Voice Studio settings handlers in `public/app.js`, Drill Instructor delivery/cache profile in `public/coach-personalities.js`, and `test/voice-studio-ai.test.cjs`; no Guided, native Watch, or workouts writes. Preserve other active PRs.
+- Remove undefined request helper and automatic phone-voice sample fallback; authenticated, consented AI preview uses the selected personality, voice and intensity, and Use This Personality saves that same selection. Stop and dismiss release sample playback. Full Drill Instructor has distinctive non-abusive performance instructions. 15 targeted local tests passed; actual audio and physical hardware not verified. No paid calls.

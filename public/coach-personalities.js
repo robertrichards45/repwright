@@ -44,11 +44,11 @@
       ],
       prompts:["Alright, we’re back. Smooth first rep.", "Let’s go. Set up like you mean it.", "Good work. Bring it back around.", "Keep that rhythm. You’ve got this.", "Dial in the setup. One clean rep.", "You’re doing the work. Stay with me."],
       exercise:"You’ve got this on {name}. Just {cue}."},
-    {id:"drill", label:"Drill Instructor", summary:"Commanding, disciplined and exact.", autoVoice:"ash", version:2, speed:1.05, deviceRate:1.05,
+    {id:"drill", label:"Drill Instructor", summary:"Commanding, disciplined and exact.", autoVoice:"ash", version:3, speed:1.05, deviceRate:1.05,
       delivery:[
         "Speak like a disciplined military drill instructor: clipped, commanding and authoritative, with crisp consonants, commanding vocal projection and a firm downward finish on every command.",
         "Deliver short orders in a military cadence with a hard stop between them. Raise projection and controlled intensity on rally commands, using tough-love accountability and playful sarcasm about effort, hydration, nutrition and recovery without demeaning personal worth or encouraging unsafe lifting.",
-        "Example cadence: 'Feet set. Brace. Move.' Acknowledge a good set briefly and formally, then give the next order.",
+        "Example cadence: 'Feet set. Brace. MOVE.' Sound like a living instructor: vary breath, rhythm, pitch and emphasis. Deliver short, task-focused orders with a decisive attack rather than reading them in a flat or singsong voice. Acknowledge a good set briefly, and give the next order.",
       ],
       prompts:["Set up. Eyes forward. Begin.", "Feet planted. Brace. Execute.", "Reset. Same standard as the last rep.", "Controlled descent. Drive up. Again.", "Square your position. Next set on my count.", "Good set. Hold that standard."],
       exercise:"{name}. On my count, {cue}."},
@@ -123,7 +123,10 @@
   const speedFor = (id, intensity) => Math.round(clamp(get(id).speed * INTENSITY[pick(INTENSITY,intensity)].speedFactor, .85, 1.12) * 100) / 100;
   const deviceRateFor = (id, intensity) => Math.round(clamp(get(id).deviceRate * INTENSITY[pick(INTENSITY,intensity)].rateFactor, .8, 1.15) * 100) / 100;
   const deliveryFor = (id, intensity, adult = false) => {
-    const note = INTENSITY[pick(INTENSITY,intensity)].note;
+    const level = pick(INTENSITY,intensity);
+    const note = get(id).id === "drill" && level === "high"
+      ? "Full Drill Instructor: a forceful command presence, sharp cadence, strong chest projection, deliberate pauses and unmistakable changes of energy from focused instruction to intense rally. Challenge the standard of effort with task-focused tough love, not the person. Stay clear, never continuously shout, and immediately switch to calm safety guidance for pain, dizziness or injury."
+      : INTENSITY[level].note;
     return [...get(id).delivery, ...(note ? [note] : []), ...(adult === true ? [ADULT_NOTE] : [])];
   };
   // Lines for local encouragement; adult lines join only when opted in.
