@@ -144,6 +144,11 @@ test("a rest said for the whole plan sets or shifts every lift's rest, a kind of
   const next = C.parseBulkProgramRequest("make my rest periods 2 minutes next week", p, { currentWeek: 3 }, LIB);
   assert.equal(next.scope, "week");
   assert.equal(next.week, 4);
+  const long = C.parseBulkProgramRequest("make all my rest periods 8 minutes", p, { currentWeek: 1 }, LIB);
+  const longer = C.parseBulkProgramRequest("add 30 seconds of rest to every exercise", long.next, { currentWeek: 1 }, LIB);
+  assert.ok(rests(longer.next, i => i.kind !== "cardio").every(r => r === 510), "more rest never shortens a long rest");
+  const top = C.parseBulkProgramRequest("make all my rest periods 10 minutes", p, { currentWeek: 1 }, LIB);
+  assert.equal(C.parseBulkProgramRequest("add 30 seconds of rest to every exercise", top.next, { currentWeek: 1 }, LIB).next, null, "a rest at the ceiling stays");
   const superset = JSON.parse(snap);
   Object.assign(superset.blocks[0].days[0].items[1], { group: "A", rest: 0 });
   const grouped = C.parseBulkProgramRequest("make all my rest periods 90 seconds", superset, { currentWeek: 1 }, LIB);

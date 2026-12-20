@@ -3740,8 +3740,10 @@
             if (item.kind === "cardio" || libEx?.p === "cardio" || (item.group && !(Number(item.rest) > 0))) continue;
             const saved = item.rest != null && item.rest !== "" && Number.isFinite(Number(item.rest)) ? Number(item.rest) : null;
             const cur = saved || 90;
-            const nxt = op.rest != null ? Math.max(0, Math.min(600, Math.round(Number(op.rest)))) : Math.max(15, Math.min(360, cur + Math.round(Number(op.deltaSeconds) || 30)));
-            if (op.rest != null ? saved === nxt : nxt === cur) continue;
+            const delta = Math.round(Number(op.deltaSeconds) || 30);
+            // An exact rest and a shift share the 10-minute ceiling, and a shift never moves the other way.
+            const nxt = op.rest != null ? Math.max(0, Math.min(600, Math.round(Number(op.rest)))) : Math.max(15, Math.min(600, cur + delta));
+            if (op.rest != null ? saved === nxt : Math.sign(nxt - cur) !== Math.sign(delta)) continue;
             item.rest = nxt; count++;
             if (rows.length < 8) rows.push({ label: `${itemName(item, library)} · weeks ${block.weeks[0]}–${block.weeks.at(-1)}`, before: op.rest != null && saved == null ? "default rest" : `${cur} s rest`, after: `${nxt} s rest` });
           } else if (op.op === "bulk_volume") {
