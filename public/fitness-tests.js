@@ -257,6 +257,7 @@
   }
   function mount(host,{load,commit,today,makeId,download,digest=browserDigest,openBuilder,availableGear=[],initialFingerprint=""}){
     let state=blank(),raw=null,draft=null,active=null,readings=Object.create(null),resultDate=today(),confirmed=false,confirmRules=false,notice='',error='',busy=false,ready=false,preview=null;
+    let importReview=null;
     let comparison=null,compareId='',goalKind='pass',goalPoints='',goalTier='',targetDate='',showOnToday=false;
     let intakeOpen=false,intakeForm={},intakeResult=null;
     const referenceChecks=readReferenceChecks(),checkingReferences=new Set();
@@ -382,7 +383,13 @@
       const status=`<p role="status" class="small">${escape(notice)}</p>${error?`<p role="alert" class="small">${escape(error)}</p>`:''}`;
       let html='';
       if(!ready)html='<p>Opening private local records…</p>';
-      else if(draft){
+      else if(importReview){
+        const {tests,results,goals,conflicts}=importReview;
+        html=`<section class="card stack" aria-label="Review fitness test import"><h2>Review fitness test import</h2>
+          <p>New test versions: ${tests} · Recorded results: ${results} · Saved goals: ${goals}</p>
+          <p>Conflicts kept local: ${conflicts}. Existing records won’t be replaced.</p>
+          <div class="row wrap">${button('confirmImport','Import reviewed records',true)}${button('cancelImport','Cancel import')}</div></section>`;
+      }else if(draft){
         html=`<h2>${draft.id?'New version':'Create a custom test'}</h2><label class="f">Test name<input id="ftName" maxlength="160" value="${escape(draft.label)}"></label><label class="f">Scoring mode<select id="ftMode">${option('pass-fail','Event minimums only',draft.mode)}${option('points','Points and event minimums',draft.mode)}</select></label>${draft.mode==='points'?`<p class="small mute">Enter the overall passing score and optional classifications. Each scoring row is one threshold,points pair, easiest to hardest.</p><label class="f">Passing points<input id="ftPassPoints" inputmode="decimal" value="${escape(draft.passPoints)}"></label><label class="f">Classifications (optional: name,points per line)<textarea id="ftTiers" rows="3" maxlength="100000">${escape(draft.tierText)}</textarea></label>`:''}${draft.events.map((e,i)=>`<fieldset class="fs"><legend>Event ${i+1}</legend><div class="stack"><label class="f">Event name<input data-ft-row="${i}" data-ft-key="label" maxlength="160" value="${escape(e.label)}"></label><label class="f">Protocol and conditions<textarea data-ft-row="${i}" data-ft-key="protocol" maxlength="500" rows="2">${escape(e.protocol)}</textarea></label><div class="grid2"><label class="f">Unit<select data-ft-row="${i}" data-ft-key="unit">${Object.entries(units).map(([v,l])=>option(v,l,e.unit)).join('')}</select></label><label class="f">Required result<select data-ft-row="${i}" data-ft-key="direction">${option('at-least','At least',e.direction)}${option('at-most','At most',e.direction)}</select></label></div><label class="f">Threshold (0 or 1 for pass/fail)<input data-ft-row="${i}" data-ft-key="minimum" inputmode="decimal" value="${escape(e.minimum)}"></label>${draft.mode==='points'?`<label class="f">Points below first scoring threshold<input data-ft-row="${i}" data-ft-key="defaultPoints" inputmode="decimal" value="${escape(e.defaultPoints)}"></label><label class="f">Scoring rows (threshold,points)<textarea data-ft-row="${i}" data-ft-key="bandText" rows="4" maxlength="100000" placeholder="30,40&#10;40,60">${escape(e.bandText)}</textarea></label>`:''}${draft.events.length>1?button('remove_'+i,'Remove event '+(i+1)):''}</div></fieldset>`).join('')}<div class="row wrap">${draft.events.length<20?button('add','Add event'):''}</div><label class="row"><input type="checkbox" id="ftConfirmRules" ${confirmRules?'checked':''}> I checked these custom rules and their units against my authorized source. This is not an official BeyondRep score table.</label><div class="row wrap">${button('saveRules','Save confirmed rules',true)}${button('cancel','Cancel')}</div>`;
       }else if(active){
         html=`<h2>${escape(active.spec.label)}</h2><p class="small mute">Version ${escape(active.spec.version)} · custom, unverified by any agency. Record prior results, not a requirement to perform a maximal test now.</p><label class="f">Result date<input type="date" id="ftDate" max="${escape(today())}" value="${escape(resultDate)}"></label>${active.spec.events.map((e,i)=>`<div class="card stack"><b>${escape(e.label)}</b><p class="small mute">${escape(e.protocol)} · ${e.direction==='at-least'?'At least':'At most'} ${escape(e.minimum)} ${escape(e.unit)}</p><label class="f">Actual result (leave blank if unknown)${e.unit==='bool'?`<select data-ft-reading="${i}">${option('','Unknown',readings[e.id]??'')}${option('1','Completed',readings[e.id]??'')}${option('0','Not completed',readings[e.id]??'')}</select>`:`<input data-ft-reading="${i}" inputmode="decimal" value="${escape(readings[e.id]??'')}">`}</label></div>`).join('')}<label class="row"><input type="checkbox" id="ftProtocol" ${confirmed?'checked':''}> These results used this version's stated protocol, not an unrelated practice effort.</label><div class="row wrap">${button('preview','Review results',true)}${button('revise','New rules version')}${button('back','Back to tests')}</div>${preview?`<div class="card stack"><h3>${escape(scoreText(preview.score)+scoreDetail(preview.score))}</h3>${preview.score.events.map((r,i)=>`<div class="li"><span class="grow">${escape(active.spec.events[i].label)}</span><span>${escape(resultValue(r))} · ${escape(r.status)}${r.points===null?'':' · '+escape(r.points)+' points'}</span></div>`).join('')}${button('saveResult','Save reviewed result',true)}</div>`:''}<h3>Recorded results for this version</h3>${state.results.filter(r=>r.fingerprint===active.fingerprint).slice().reverse().map(r=>`<div class="li"><span class="grow">${escape(r.date)} · ${escape(scoreText(S.scoreCustomTest(active.spec,r.readings))+scoreDetail(S.scoreCustomTest(active.spec,r.readings)))}</span>${button('deleteResult_'+r.id,'Delete result')}</div>`).join('')||'<p class="small mute">No saved results.</p>'}${renderAttemptChanges()}${renderComparison()}${renderIntake()}`;
@@ -457,10 +464,18 @@
     async function click(event){
       const reference=event.target.closest('[data-ft-reference]');
       if(reference){void checkReference(reference);return;}
-      const action=event.target.closest('[data-ft]')?.dataset.ft;if(!action||busy||!ready)return;
+      const target=event.target.closest('[data-ft]'),action=target?.dataset.ft;
+      if(!action||!target.isConnected||busy||!ready)return;
+      if(importReview&&!['confirmImport','cancelImport'].includes(action))return;
       busy=true;error='';notice='';
       try{
-        if(action==='new'){draft={label:'',mode:'pass-fail',passPoints:'',tierText:'',events:[newEvent()]};confirmRules=false;}
+        if(action==='cancelImport'){importReview=null;}
+        else if(action==='confirmImport'){
+          if(!importReview)throw Error('Choose and review an import first');
+          const pending=importReview;importReview=null;
+          await write(pending.next);notice='Fitness tests imported. '+pending.conflicts+' conflicts kept local.';
+        }
+        else if(action==='new'){draft={label:'',mode:'pass-fail',passPoints:'',tierText:'',events:[newEvent()]};confirmRules=false;}
         else if(action==="usmc_pull"||action==="usmc_push"){
           const template=root.RWFitnessSources.marineGeneralPracticeDraft(action.slice("usmc_".length),today());
           draft={...template,events:template.events.map(e=>({...newEvent(),...e}))};
@@ -504,9 +519,16 @@
       finally{busy=false;draw();}
     }
     async function importFile(event){
-      const t=event.target;if(t.id!=='ftImport'||busy||!ready||!t.files?.[0])return;
+      const t=event.target;if(t.id!=='ftImport'||!t.isConnected||busy||!ready||importReview||draft||active||!t.files?.[0])return;
       busy=true;error='';notice='';
-      try{const file=t.files[0];if(file.size>2000000)throw Error('Fitness test file too large');const incoming=await validateState(JSON.parse(await file.text()),digest);const result=mergeHistories(state,incoming);await write(result.state);notice='Fitness tests imported. '+result.conflicts+' conflicts kept local.';}
+      try{
+        const file=t.files[0];if(file.size>2000000)throw Error('Fitness test file too large');
+        const incoming=await validateState(JSON.parse(await file.text()),digest),result=mergeHistories(state,incoming);
+        const tests=result.state.tests.length-state.tests.length,results=result.state.results.length-state.results.length;
+        const goals=(result.state.goals?.length||0)-(state.goals?.length||0);
+        if(tests+results+goals===0)notice='No new fitness test records to import. '+result.conflicts+' conflicts kept local.';
+        else importReview={next:result.state,tests,results,goals,conflicts:result.conflicts};
+      }
       catch(e){error=e.message||'Could not import fitness tests';}
       finally{busy=false;draw();}
     }
