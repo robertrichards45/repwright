@@ -100,6 +100,7 @@ const FEEDBACK = createFeedbackStore(process.env.RW_FEEDBACK_FILE, {publicDir:PU
 // Live sandbox diagnostics live next to the problem-report file (same private volume). RW_OWNER_KEY unlocks the
 // Owner Center; without it the dashboard endpoints answer 503 and nothing can be read back.
 const { createDiagnosticsStore } = require("./diagnostics-store");
+const { createEntitlementStore } = require("./entitlement-store");
 const DIAG_DIR = process.env.RW_DIAGNOSTICS_DIR?.trim() || (process.env.RW_FEEDBACK_FILE ? path.dirname(process.env.RW_FEEDBACK_FILE) : "");
 const DIAG = createDiagnosticsStore(DIAG_DIR, {publicDir:PUB, ownerKey:process.env.RW_OWNER_KEY || "", warn:console.warn});
 const { createCoachMemoryStore } = require("./coach-memory-store");
@@ -110,6 +111,7 @@ const allowMemory = createRouteWindow({requests:60});
 const MEMORY_ROUTES = createCoachMemoryRoutes(MEMORY_STORE, {
   send, readBody, sameOrigin:sameDeviceOrigin, allowRate:allowMemory,
 });
+const ENTITLEMENTS = createEntitlementStore(process.env.RW_ENTITLEMENTS_FILE?.trim() || (DIAG_DIR ? path.join(DIAG_DIR, "entitlements.json") : ""));
 function usageSummary() {
   // Counts by feature from the private AI usage ledger (no content, no cost estimate).
   const file = process.env.RW_USAGE_LEDGER_FILE;
@@ -372,7 +374,37 @@ const server = http.createServer(async (req, res) => {
         const r = await DIAG.setStatus(body?.id, body?.status, body?.note || "");
         return r.ok ? send(res, 200, {ok:true}, undefined, noStore) : send(res, r.status, {error:"Couldn't update the issue."});
       }
+      if (p === "/api/owner/feedback" && req.method === "GET") {
+        return send(res, 200, {enabled:FEEDBACK.enabled, items:FEEDBACK.list(q)}, undefined, noStore);
+      }
+      if (p === "/api/owner/feedback/status" && req.method === "POST") {
+        let body; try { body = await readBody(req, 4000); } catch { return send(res, 400, {error:"Invalid request."}); }
+        const r = await FEEDBACK.setStatus(body?.id, body?.status, body?.note || "");
+        return r.ok ? send(res, 200, {ok:true}, undefined, noStore) : send(res, r.status, {error:"Couldn't update the support ticket."});
+      }
+      if (p === "/api/owner/entitlements" && req.method === "GET") {
+        return send(res, 200, ENTITLEMENTS.listSummary(), undefined, noStore);
+      }
+      if (p === "/api/owner/entitlements/grant" && req.method === "POST") {
+        let body; try { body = await readBody(req, 4000); } catch { return send(res, 400, {error:"Invalid request."}); }
+        const r = ENTITLEMENTS.grantLifetimeElite({subject:body?.subject, reason:body?.reason});
+        return r.ok ? send(res, 200, r, undefined, noStore) : send(res, 400, r, undefined, noStore);
+      }
+      if (p === "/api/owner/entitlements/revoke" && req.method === "POST") {
+        let body; try { body = await readBody(req, 4000); } catch { return send(res, 400, {error:"Invalid request."}); }
+        const r = ENTITLEMENTS.revokeGrant({subject:body?.subject, grantId:body?.grantId, reason:body?.reason});
+        return r.ok ? send(res, 200, r, undefined, noStore) : send(res, 404, r, undefined, noStore);
+      }
       return send(res, 404, {error:"Not found."});
+    }
+    if (p === "/api/entitlements" && req.method === "GET") {
+      const noStore = {"Cache-Control":"no-store"};
+      const passHeader = typeof req.headers["x-rw-pass"] === "string" ? req.headers["x-rw-pass"] : "";
+      const deviceAuthorized = DEVICE_ACCESS.enabled && DEVICE_ACCESS.authorized(req.headers);
+      const appPass = !!PASS && equalSecret(passHeader, PASS);
+      if (!deviceAuthorized && !appPass) return send(res, 401, {error:"Authentication required."}, undefined, noStore);
+      const subject = createHash("sha256").update(passHeader || String(req.headers.cookie || "device")).digest("hex").slice(0, 32);
+      return send(res, 200, {ok:true, subject, ...ENTITLEMENTS.resolveForAccount(subject)}, undefined, noStore);
     }
     if (p === "/api/feedback" && req.method === "POST") {
       const ip = String(req.headers["x-forwarded-for"] || req.socket.remoteAddress).split(",")[0];
