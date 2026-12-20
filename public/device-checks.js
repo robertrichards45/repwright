@@ -46,7 +46,8 @@
   const fixText = cause => FIX_TEXT[cause] || "";
   const causeText = cause => CAUSE_TEXT[cause] || (cause ? "Other integration failure" : "Failed");
   const row = (id, label, state, detail, how, cause) => ({id, label, state, detail, how, ...(state === "fail" && fixText(cause) ? {fix:fixText(cause)} : {})});
-  const lastFor = (log, op) => { for (let i = log.length - 1; i >= 0; i--) if (log[i] && log[i].op === op) return log[i]; return null; };
+  const validTime = (e, now) => e && Number.isFinite(e.at) && e.at > 0 && e.at <= now;
+  const lastFor = (log, op, now) => log.reduce((last, e) => e?.op === op && validTime(e, now) && (!last || e.at >= last.at) ? e : last, null);
   const OPERATIONS = {"watch.update":"Watch update", "watch.command":"Watch set logging", "health.save":"Apple Health save", "widget.update":"Widget update", "liveActivity":"Lock Screen card", "reminders.schedule":"Reminders", "notification.test":"Test notification"};
   function history(log) {
     return log.filter(e => e && Number.isFinite(e.at) && e.at > 0).slice(-40).map(e => ({
@@ -68,8 +69,8 @@
     const rows = [];
     const inApp = !!native;
     const latest = op => {
-      const s = state[op], l = lastFor(log, op);
-      return s && (!l || s.at >= l.at) ? s : l;
+      const s = state[op], l = lastFor(log, op, now);
+      return validTime(s, now) && (!l || s.at >= l.at) ? s : l;
     };
 
     rows.push(input.backend == null ? row("backend", "Server connection", "unverified", "Not checked yet", "automated")
@@ -148,11 +149,17 @@
     else if (lr && lr.ok) rows.push(row("liveActivity", "Lock Screen workout card", "pass", "Last update accepted" + (lr.at ? " " + ago(lr.at, now) : "") + ". Check the Lock Screen to confirm it shows", "physical"));
     else if (st) rows.push(row("liveActivity", "Lock Screen workout card", "unverified", "Start a workout, then lock the phone to see it", "physical"));
 
-    const recent = log.filter(e => e && !e.ok && e.at <= now && now - (e.at || 0) < 7 * DAY);
+    const recent = log.filter(e => validTime(e, now) && e.ok === false && now - e.at < 7 * DAY);
     // A later successful result for the SAME operation proves recovery of that earlier failure.
     // Do not infer recovery merely from a different operation succeeding or a setting changing.
-    const recovered = recent.filter(e => { const last = latest(e.op); return last?.ok === true && last.at > e.at; });
-    const pending = recent.filter(e => !recovered.includes(e));
+    const successfulAt = new Map();
+    const rememberSuccess = (op, e) => {
+      if (e?.ok === true && validTime(e, now) && e.at > (successfulAt.get(op) ?? -Infinity)) successfulAt.set(op, e.at);
+    };
+    for (const e of log) if (e) rememberSuccess(e.op, e);
+    for (const [op, e] of Object.entries(state)) rememberSuccess(op, e);
+    const recovered = recent.filter(e => (successfulAt.get(e.op) ?? -Infinity) > e.at);
+    const pending = recent.filter(e => (successfulAt.get(e.op) ?? -Infinity) <= e.at).sort((a,b) => a.at - b.at);
     const open = new Set(pending.map(e => e.op)).size;
     const detail = `${recent.length} recorded failures in 7 days · ${recovered.length} followed by success · ${open} operation${open === 1 ? "" : "s"} without a later success`;
     rows.push(pending.length ? row("errors", "Recent integration history", "fail", detail + " (latest not recovered: " + causeText(pending[pending.length - 1].cause) + ")", "automated")

@@ -123,3 +123,21 @@ test("copy report includes all bounded entries using known technical labels, nev
   assert.equal((text.match(/Watch update: Other integration failure/g)||[]).length,12);
   assert.doesNotMatch(text,/private example/);
 });
+
+
+test("recurring failures preserve prior recoveries and keep only later failures unresolved", () => {
+  const log = [
+    {at:now-1000,op:"watch.update",ok:false,cause:"session-inactive"},
+    {at:now-3000,op:"watch.update",ok:false,cause:"watch-app-not-installed"},
+    {at:now-2000,op:"watch.update",ok:true,recovered:true},
+    {at:now+1000,op:"watch.update",ok:true},
+  ];
+  const r = C.evaluate({native:{deviceChecks:true},status:goodStatus,log,now});
+  assert.deepEqual(r.integrationHistory,{failures:2,recovered:1,operationsWithoutLaterSuccess:1});
+  assert.equal(byId(r).watchSend.state,"fail","future and out-of-order results cannot hide the actual newest failure");
+  assert.equal(byId(r).errors.state,"fail");
+  assert.match(byId(r).errors.detail,/2 recorded failures.*1 followed by success.*1 operation without a later success/);
+  const resolved=C.evaluate({native:{deviceChecks:true},status:goodStatus,log,now,state:{"watch.update":{at:now,ok:true}}});
+  assert.deepEqual(resolved.integrationHistory,{failures:2,recovered:2,operationsWithoutLaterSuccess:0});
+  assert.equal(byId(resolved).errors.state,"pass");
+});
