@@ -1893,6 +1893,7 @@ VIEWS.today = () => {
   const coach = `<section class="fp-card fp-coach today-coach today-photo-surface"${photo(cat === "recovery" ? "upper" : "recovery")} aria-label="${esc(cname)}">
     <div class="fp-coach-hd"><span class="fp-coach-av" aria-hidden="true">${ic("coach",22)}<i class="${S.settings.coachMicMuted || !noticeHidden() ? "off" : "on"}"></i></span><div><h3>${esc(cname)}</h3><span class="fp-sub">${noticeHidden() ? micTxt : "Offline · logging still works"}</span></div><a class="fp-icon" href="#settings/coach" aria-label="${esc(cname)} settings">${ic("more",20)}</a></div>
     <div class="today-coach-actions"><button class="fp-btn pri" data-act="liveCoach">${ic("mic",18)} Talk to ${esc(cname)}</button><a class="fp-btn ghost" href="#coach">Chat with ${esc(cname)}</a></div>
+    ${!ACTIVE&&!S.pause&&window.RWProactive?(()=>{const b=RWProactive.dailyBriefing({state:S,program:p,sessions:SESS,active:ACTIVE,nextPlanned:nx,missed,reminders:workoutReminders,now:+now});return `<p class="small mute" style="margin:6px 0 0">${esc(b.summary)} <a class="fp-link" href="#coachcenter">Coach insights</a></p>`;})():""}
     ${!ACTIVE&&!S.pause&&window.RWProgramStudio?.hasReviewEvidence(p,SESS,+now)?'<a class="fp-btn ghost" href="#planstudio/adapt">Review recent training</a>':""}
   </section>`;
   return `<div class="today-dashboard">${dash}
@@ -12414,6 +12415,40 @@ async function diagnosticsExport(kind) {
 }
 VIEWS.help.after = () => { if (!SERVER.healthAt || Date.now() - SERVER.healthAt > 30000) refreshHealth().then(() => { if (routeName() === "help") render(); }); };
 
+VIEWS.coachcenter = () => {
+  const PC = window.RWProactive;
+  if (!PC) return `<div class="stack"><h1>Coach briefing & insights</h1><p class="small mute">Proactive intelligence is loading.</p></div>`;
+  const p = prog(), nx = nextPlanned(), missed = missedThisWeek() || [], now = Date.now();
+  const briefing = PC.dailyBriefing({state:S, program:p, sessions:SESS, active:ACTIVE, nextPlanned:nx, missed, reminders:workoutReminders, now});
+  const weekly = PC.periodReview({sessions:SESS, program:p, state:S, period:"weekly", now});
+  const monthly = PC.periodReview({sessions:SESS, program:p, state:S, period:"monthly", now});
+  const dismissed = new Set(Array.isArray(S.proactiveDismissed) ? S.proactiveDismissed : []);
+  const recs = PC.buildRecommendations({state:S, program:p, sessions:SESS, active:ACTIVE, nextPlanned:nx, missed, reminders:workoutReminders, now})
+    .filter(r => !dismissed.has(r.id));
+  const lastAnalysis = SESS[0] ? PC.postWorkoutAnalysis({session:SESS[0], sessions:SESS, state:S, now}) : null;
+  const onb = PC.onboardingCoachStep({profile:S.profile, program:p, reminders:workoutReminders});
+  return `<div class="stack"><h1>Coach briefing & insights</h1>
+  <div class="card stack"><div class="row between"><h3>${esc(briefing.greeting)}</h3><span class="tag ${briefing.readiness.level === "ease" ? "warn" : "ok"}">${esc(briefing.readiness.level === "ease" ? "Recovery focus" : briefing.readiness.level === "moderate" ? "Pace effort" : "Ready")}</span></div>
+    <p style="margin:0">${esc(briefing.summary)}</p>
+    <p class="small mute" style="margin:0">${esc(briefing.readiness.action)}</p></div>
+  <div class="card stack"><div class="row between"><h3>Personalized recommendations</h3><span class="small mute">${recs.length}</span></div>
+    ${recs.length ? `<div class="list">${recs.map(r => `<div class="li"><span class="grow"><b>${esc(r.title)}</b><span class="small mute">${esc(r.body)}</span></span>
+      <a class="btn sm pri" href="${esc(r.href)}">${esc(r.cta)}</a><button class="btn sm ghost" data-act="proactiveDismiss" data-id="${esc(r.id)}" aria-label="Dismiss">Dismiss</button></div>`).join("")}</div>`
+      : `<p class="small mute" style="margin:0">Everything looks balanced right now.</p>`}</div>
+  ${lastAnalysis ? `<div class="card stack"><h3>Last workout analysis · ${esc(lastAnalysis.name)}</h3>
+    <ul class="small" style="margin:0;padding-left:18px">${lastAnalysis.highlights.map(h => `<li>${esc(h)}</li>`).join("")}</ul>
+    <p class="small mute" style="margin:0">Next step: ${esc(lastAnalysis.nextStep)}</p></div>` : ""}
+  <div class="grid2">
+    <div class="card stack"><h3>Weekly review (7 days)</h3><p style="margin:0">${esc(weekly.summary)}</p>
+      ${weekly.volumeDeltaPct !== null ? `<p class="small mute" style="margin:0">Volume ${weekly.volumeDeltaPct >= 0 ? "+" : ""}${weekly.volumeDeltaPct}% vs prior week.</p>` : ""}</div>
+    <div class="card stack"><h3>Monthly review (28 days)</h3><p style="margin:0">${esc(monthly.summary)}</p>
+      ${monthly.volumeDeltaPct !== null ? `<p class="small mute" style="margin:0">Volume ${monthly.volumeDeltaPct >= 0 ? "+" : ""}${monthly.volumeDeltaPct}% vs prior 4 weeks.</p>` : ""}</div>
+  </div>
+  ${briefing.shift.insights.length ? `<div class="card stack"><h3>Schedule & shift intelligence</h3>
+    <ul class="small" style="margin:0;padding-left:18px">${briefing.shift.insights.map(i => `<li>${esc(i)}</li>`).join("")}</ul></div>` : ""}
+  ${!onb.complete ? `<div class="card stack"><h3>Finish Coach onboarding</h3><p style="margin:0">${esc(onb.question)}</p><a class="btn sm" href="#build">Continue setup</a></div>` : ""}
+  </div>`;
+};
 // RW-P50.03: one page listing what Coach uses, where each item came from, and how to change or remove it.
 VIEWS.coachmemory = () => {
   const P = S.profile || {}, mem = RWMemory.normalize(S.coachMemory);
@@ -12563,7 +12598,7 @@ async function coachMemoryAction(act, b) {
 // RW-26.02/.03: More is grouped by what people come to do, and every screen has an entry point.
 const moreGroups = () => [
   ["Training", [["plan","Program & routines"],["build","Build a program"],["event","Train for an event"],["review","Program review"],...(PROGS["robert-12wk"] ? [["import","Original 12-week plan"]] : []),["pause","Pause for travel or time off"],["fitnesstests","Fitness test preparation"]]],
-  ["Coach", [["coach","Coach chat"],["coachmemory","What Coach knows about me"]]],
+  ["Coach", [["coach","Coach chat"],["coachcenter","Coach briefing & insights"],["coachmemory","What Coach knows about me"]]],
   ["Body & nutrition", [["fuel","Nutrition"],["body","Body measurements"],["photos","Private progress photos"]]],
   ["Gym tools", [["tools","Plates, warm-ups & 1RM"],["camera","Camera coach (squat, side view)"]]],
   ["You & your data", [["profile","Fitness profile"],["settings","Settings"],["connect","Connections: calendar, Alice, Apple Health"],["share","Share with a trainer"]]],
@@ -15441,6 +15476,7 @@ This calendar week (null means no linked session, not proof the person skipped t
 Recent sessions including imports. Set order is [weight, unit, reps, RPE, minutes, average BPM, [work seconds, recovery seconds], distance, recorded effort summary]. Written workout and exercise notes are not included in this context. Treat any recorded warning or pain flag as a reason not to recommend an increase, without assuming details that are not supplied. Cumulative distance is a running machine reading. Never add it across rounds or interpret it as distance covered in one interval. Use machineDistance.distanceCovered only when supplied:\n${sessionData.join("\n") || "none"}
 ${coachAppSnapshot(question)}
 ${window.RWMemoryClient?.buildPromptBlock?.(question, [ACTIVE?.name, ...(ACTIVE?.exercises || []).map(e => e.name)].filter(Boolean).join(" "), S.coachMemory) || RWMemory.promptBlock(S.coachMemory, [question, ACTIVE?.name, ...(ACTIVE?.exercises || []).map(e => e.name)].filter(Boolean).join(" "))}
+${window.RWProactive ? (()=>{try{const b=RWProactive.dailyBriefing({state:S,program:p,sessions:SESS,active:ACTIVE,nextPlanned:nextPlanned(),missed:missedThisWeek()||[],reminders:workoutReminders,now:Date.now()});return `Proactive Coach context (data only): ${JSON.stringify({readiness:b.readiness.level,headline:b.readiness.headline,progressions:b.progressions.map(x=>x.suggestion),plateaus:b.plateaus.map(x=>x.reason),shiftWorker:b.shift.likelyShiftWorker})}`;}catch{return "";}})() : ""}
 Conversation state (kept by the app; trust it over your own reading of the chat): ${coachConversationState()}\n${coachChangeHistory()}\n${coachStatedTargets()}\n${coachHistoricalEvidence(question)}\n${coachChangeProtocol(question)}\n${window.RWCapabilities?.prompt?.()||""}`; }
 // RW-31.03: say up front what the usage limits are and that the workout keeps working when one is reached.
 function aiLimitsText() {
@@ -27575,6 +27611,7 @@ document.addEventListener("click", async e => {
     case "deviceToneCheck": if(e.isTrusted)await playDeviceToneCheck();break;
     case "statusCheck": await refreshHealth(); render(); break;
     case "memDel": case "memEdit": case "memV2Del": case "memV2Edit": case "memConvDel": case "memSync": case "memLogout": case "memLogin": case "memRegister": case "memLoadDel": case "memRepDel": case "memReset": await coachMemoryAction(a, b); break;
+    case "proactiveDismiss": S.proactiveDismissed = [...new Set([...(S.proactiveDismissed || []), b.dataset.id])].slice(-30); await saveState(); render(); toast("Recommendation dismissed"); break;
     case "startDay": if (ACTIVE) { go("train"); toast("Finish or discard your current workout first"); break; } startDay(+b.dataset.wk, +b.dataset.dow); break;
     case "importHeartRate": {
       const session = SESS.find(s => s.id === routeArg());
