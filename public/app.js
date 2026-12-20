@@ -11418,17 +11418,17 @@ function exerciseWeightCalculator(workout,exercise){
   if(mode==="pin"){
     const inc0 = Number(savedSpec.stackInc) || 10;
     const ratio0 = String(savedSpec.ratio || "1");
-    const dlg = sheet(title+`<div class="grid2">
+    const dlg = sheet(title+`<p class="small mute">Use the marked weight on the machine. Pulley ratios estimate effective resistance, not the marked pin weight.</p><div class="grid2">
       <label class="f">Stack increment (lb)<select id="pinStackInc">${[2.5,5,10,12.5,15,20].map(v=>`<option value="${v}" ${inc0===v?"selected":""}>${v} lb steps</option>`).join("")}</select></label>
       <label class="f">Pulley ratio<select id="pinPulleyRatio"><option value="1" ${ratio0==="1"?"selected":""}>1:1 (direct)</option><option value="2" ${ratio0==="2"?"selected":""}>2:1 (half effective)</option><option value="4" ${ratio0==="4"?"selected":""}>4:1 (quarter effective)</option></select></label>
     </div>
     <label class="f">Target stack / pin weight (lb)<input id="pinTargetWeight" inputmode="decimal" maxlength="9" value="${esc(initial)}"></label>
     <div id="pinCalcResult" class="stack" aria-live="polite"></div>`+close,{focusFirst:false});
-    const updatePin = () => {
+    const updatePin = (event) => {
       const inc = Number(dlg.querySelector("#pinStackInc").value) || 10;
       const ratio = Math.max(1, Number(dlg.querySelector("#pinPulleyRatio").value) || 1);
       const t = Number(dlg.querySelector("#pinTargetWeight").value.trim());
-      setGymMachineSpec(gymScope, specKey, { ...savedSpec, stackInc: inc, ratio: String(ratio) });
+      if (event?.type === "change" && ["pinStackInc","pinPulleyRatio"].includes(event.target?.id)) setGymMachineSpec(gymScope, specKey, { ...savedSpec, stackInc: inc, ratio: String(ratio) });
       const resEl = dlg.querySelector("#pinCalcResult");
       if (!Number.isFinite(t) || t <= 0) { resEl.innerHTML = `<p class="small mute">Enter a target stack weight.</p>`; return; }
       const closest = Math.max(inc, Math.round(t / inc) * inc);
@@ -11447,10 +11447,10 @@ function exerciseWeightCalculator(workout,exercise){
       <label class="f">Assistance weight (lb)<input id="assistSetting" inputmode="decimal" maxlength="6" value="${esc(initial || "40")}"></label>
     </div>
     <div id="assistResult" class="stack" aria-live="polite"></div>`+close,{focusFirst:false});
-    const updateAssist = () => {
+    const updateAssist = (event) => {
       const bw = Number(dlg.querySelector("#assistBodyWeight").value.trim());
       const a = Number(dlg.querySelector("#assistSetting").value.trim());
-      if (Number.isFinite(bw) && bw > 0) setGymMachineSpec(gymScope, specKey, { ...savedSpec, bw });
+      if (event?.target?.id === "assistBodyWeight" && Number.isFinite(bw) && bw > 0) setGymMachineSpec(gymScope, specKey, { ...savedSpec, bw });
       const resEl = dlg.querySelector("#assistResult");
       if (!Number.isFinite(bw) || bw <= 0 || !Number.isFinite(a) || a < 0) {
         resEl.innerHTML = `<p class="small mute">Enter valid bodyweight and assistance values.</p>`;
@@ -11472,11 +11472,11 @@ function exerciseWeightCalculator(workout,exercise){
     </div>
     <label class="f">Target weight (lb)<input id="hhTargetWeight" inputmode="decimal" maxlength="9" value="${esc(initial)}"></label>
     <div id="hhResult" class="stack" aria-live="polite"></div>`+close,{focusFirst:false});
-    const updateHH = () => {
+    const updateHH = (event) => {
       const basis = dlg.querySelector("#hhLoadBasis").value === "total" ? "total" : "each";
       const step = Number(dlg.querySelector("#hhStep").value) || 5;
       const t = Number(dlg.querySelector("#hhTargetWeight").value.trim());
-      setGymMachineSpec(gymScope, specKey, { ...savedSpec, basis, hhStep: step });
+      if (event?.type === "change" && ["hhLoadBasis","hhStep"].includes(event.target?.id)) setGymMachineSpec(gymScope, specKey, { ...savedSpec, basis, hhStep: step });
       const resEl = dlg.querySelector("#hhResult");
       if (!Number.isFinite(t) || t <= 0) { resEl.innerHTML = `<p class="small mute">Enter a target weight.</p>`; return; }
       const perHandRaw = basis === "total" ? t / 2 : t;
@@ -11491,7 +11491,7 @@ function exerciseWeightCalculator(workout,exercise){
   }
   if(mode==="unloaded" || mode==="unknown"){
     const bands = [["Light band",15],["Medium band",30],["Heavy band",50],["X-Heavy band",75]];
-    const dlg = sheet(title+`<p class="small mute">${mode==="unloaded"?"Select resistance bands or added vest/belt load:":"Custom equipment — select bands or added weight:"}</p>
+    const dlg = sheet(title+`<p class="small mute">${mode==="unloaded"?"Select resistance bands or added vest/belt load:":"Custom equipment — no bar weight or plate load will be assumed. Select bands or added weight:"}</p>
     <div class="checks" id="bandChecks">${bands.map(([lbl,lb])=>`<label><input type="checkbox" data-band-lb="${lb}"> ${lbl} (~${lb} lb)</label>`).join("")}</div>
     <label class="f">Added vest / belt weight (lb)<input id="addedBodyLoad" inputmode="decimal" maxlength="6" value="${esc(initial || "0")}"></label>
     <div id="bandResult" class="stack" aria-live="polite"></div>`+close,{focusFirst:false});
@@ -11566,13 +11566,13 @@ function exerciseWeightCalculator(workout,exercise){
       update();
     }
   });
-  function update(){
+  function update(event){
     if(!dialog.isConnected||ACTIVE!==workout||route()!=="train"||!workout.exercises.includes(exercise))return;
     const unit = unitInput?.value === "kg" ? "kg" : "lb";
     const ratio = Math.max(1, Number(ratioInput?.value || 1) || 1);
     const setup=setupInput?.value, stack=setup==="stack", selected=!machine||!!setup;
     const baseRaw=baseInput?.value.trim()||"";
-    if (specKey && (machine || otherBar)) {
+    if (specKey && (machine || otherBar) && ["exerciseLoadPoints","exerciseBaseWeight","exercisePulleyRatio"].includes(event?.target?.id)) {
       setGymMachineSpec(gymScope, specKey, { ...savedSpec, setup: setup || "", base: baseRaw, ratio: String(ratio) });
     }
     const validBase=/^(?:\d{1,5}(?:\.\d{0,2})?|\.\d{1,2})$/.test(baseRaw);
