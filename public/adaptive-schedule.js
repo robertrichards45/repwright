@@ -132,7 +132,7 @@
     const segments = [];
     let left = total;
     let idx = 0;
-    while (left > 0 && segments.length < 4) {
+    while (left > 0 && segments.length < 8) {
       const chunk = Math.min(left, maxPerMachine);
       segments.push({ modality: mods[idx % mods.length], minutes: chunk, structure: "time_or_distance" });
       left -= chunk;
