@@ -9,8 +9,8 @@ const MP3 = Buffer.concat([Buffer.from("ID3"), Buffer.alloc(600, 1)]);
 const provider = {name:"openai", key:"k"};
 const ok = (body = MP3) => async () => ({ok:true, arrayBuffer:async () => body.buffer.slice(body.byteOffset, body.byteOffset + body.length)});
 
-test("all 10 personalities x 10 voices produce a valid request with that voice, speed and the safety rule", async () => {
-  assert.strictEqual(P.ids.length, 10); assert.strictEqual(voices.length, 10);
+test("all 11 personalities x 10 voices produce a valid request with that voice, speed and the safety rule", async () => {
+  assert.strictEqual(P.ids.length, 11); assert.strictEqual(voices.length, 10);
   let n = 0;
   for (const style of P.ids) for (const voice of [...voices, "auto"]) for (const intensity of ["low", "normal", "high"]) {
     let sent;
@@ -23,7 +23,7 @@ test("all 10 personalities x 10 voices produce a valid request with that voice, 
     assert.ok(V.previewCue(style, voice, "gpt-4o-mini-tts", intensity));
     n++;
   }
-  assert.strictEqual(n, 330);
+  assert.strictEqual(n, 363);
 });
 
 test("voice and personality are independent; auto follows the personality; saved choices migrate", () => {

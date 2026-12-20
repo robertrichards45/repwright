@@ -44,10 +44,10 @@
       ],
       prompts:["Alright, we’re back. Smooth first rep.", "Let’s go. Set up like you mean it.", "Good work. Bring it back around.", "Keep that rhythm. You’ve got this.", "Dial in the setup. One clean rep.", "You’re doing the work. Stay with me."],
       exercise:"You’ve got this on {name}. Just {cue}."},
-    {id:"drill", label:"Drill Instructor", summary:"Commanding, disciplined and exact.", autoVoice:"ash", version:1, speed:1.05, deviceRate:1.05,
+    {id:"drill", label:"Drill Instructor", summary:"Commanding, disciplined and exact.", autoVoice:"ash", version:2, speed:1.05, deviceRate:1.05,
       delivery:[
-        "Speak like a disciplined military drill instructor: clipped, commanding and authoritative, with crisp consonants and a firm downward finish on every command.",
-        "Deliver short orders in a steady cadence with a hard stop between them. Raise projection on the command word, never the whole sentence. Keep respect in the voice; no insults, mockery or threats.",
+        "Speak like a disciplined military drill instructor: clipped, commanding and authoritative, with crisp consonants, commanding vocal projection and a firm downward finish on every command.",
+        "Deliver short orders in a military cadence with a hard stop between them. Raise projection and controlled intensity on rally commands, using tough-love accountability and playful sarcasm about effort, hydration, nutrition and recovery without demeaning personal worth or encouraging unsafe lifting.",
         "Example cadence: 'Feet set. Brace. Move.' Acknowledge a good set briefly and formally, then give the next order.",
       ],
       prompts:["Set up. Eyes forward. Begin.", "Feet planted. Brace. Execute.", "Reset. Same standard as the last rep.", "Controlled descent. Drive up. Again.", "Square your position. Next set on my count.", "Good set. Hold that standard."],
@@ -87,6 +87,13 @@
       ],
       prompts:["No rush. First, get comfortable in your starting position.", "Light and easy. Focus on how the movement feels.", "Great job. Take a breath before the next one.", "Slow and steady is perfect.", "If something feels off, stop and reset. That’s okay.", "You’re learning this well. One more good rep."],
       exercise:"Let’s do {name} step by step. Just {cue}."},
+    {id:"analytical", label:"Analytical Coach", summary:"Data-driven, objective and pattern-focused.", autoVoice:"alloy", version:1, speed:.99, deviceRate:.98,
+      delivery:[
+        "Speak with crisp, analytical clarity like a sports-science coach reviewing telemetry: measured cadence, clean articulation, and slight vocal emphasis on numbers, rep targets, RIR and progressive trends.",
+        "Avoid hype or filler. Connect each cue to measurable performance, bar speed, recovery readiness or volume balance, with brief structured pauses between points.",
+      ],
+      prompts:["Targets are set. Match the tempo and log exact reps.", "Compare this set's bar speed to your baseline.", "Keep 2 reps in reserve to preserve weekly volume quality.", "Data looks consistent. Repeat the same clean range.", "Check rest timing so output stays steady across sets.", "Solid execution. Record the exact weight and reps."],
+      exercise:"For {name}, track form and {cue}."},
   ];
 
   // Intensity scales energy within a personality (RW-VOICE.10/11, RW-13.02). It never raises loudness
@@ -154,10 +161,23 @@
     return cue;
   };
 
+  const DRILL_INTENSITY_LABELS = Object.freeze({
+    low: "Controlled Drill Instructor",
+    normal: "Hard Charging",
+    high: "Full Drill Instructor",
+  });
+  const PREVIEW_SCENARIOS = Object.freeze({
+    conversation: { label: "Normal conversation", text: "You’ve got two working sets left today. Keep your breathing steady and stay sharp on the setup." },
+    motivation: { label: "Workout motivation", text: "Hands on the bar, brace hard, and own this set from the first rep!" },
+    countdown: { label: "Countdown", text: "Ten seconds left. Hold position. Five, four, three, two, one — time!" },
+    rest: { label: "Rest announcement", text: "Ninety seconds rest starts now. Catch your breath, grab water, and get ready for the next set." },
+    postworkout: { label: "Post-workout feedback", text: "Workout complete. Strong consistency today — log hydration and recovery protein when you’re ready." },
+  });
   const intensityLabels = Object.fromEntries(Object.entries(INTENSITY).map(([k,v]) => [k,v.label]));
+  const intensityLabelsFor = id => get(id).id === "drill" ? DRILL_INTENSITY_LABELS : intensityLabels;
   const frequencyLabels = Object.fromEntries(Object.entries(FREQUENCY).map(([k,v]) => [k,v.label]));
   const api = Object.freeze({SAFETY_RULE, DEFAULT_ID, ids, labels, autoVoices, has, get, exerciseLine,
-    intensityLabels, frequencyLabels, intensityKey:k => pick(INTENSITY,k), frequencyKey:k => pick(FREQUENCY,k),
+    intensityLabels, intensityLabelsFor, DRILL_INTENSITY_LABELS, PREVIEW_SCENARIOS, frequencyLabels, intensityKey:k => pick(INTENSITY,k), frequencyKey:k => pick(FREQUENCY,k),
     speedFor, deviceRateFor, pickDeviceVoice, deviceCue, deliveryFor, promptsFor, cadence, encourageAtRest});
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   else root.RWPersonalities = api;

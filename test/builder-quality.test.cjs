@@ -132,3 +132,12 @@ test("score rewards goal-aligned work and sessions with a little slack, and neve
   assert.equal(tight.parts.sustainability, 3);
   assert.equal(Q.score([{name: "P", weeks: [1], days: [{dow: 1, name: "A", items: []}]}], {goal: "strength", minutes: "45"}, ctxs).total, 0);
 });
+
+test("Workout Builder preserves customer inputs and offers retry/offline fallback on HTTP 504 timeouts and network failures", () => {
+  const fs = require("node:fs");
+  const path = require("node:path");
+  const premSrc = fs.readFileSync(path.join(__dirname, "..", "public", "premium.js"), "utf8");
+  assert.ok(premSrc.includes("const networkErr = error &&"), "Expected explicit networkErr handling in buildAI catch");
+  assert.ok(premSrc.includes("Number(error?.status) >= 500"), "Expected 5xx timeouts/outages to mark buildFailure retryable");
+  assert.ok(premSrc.includes("Your choices are kept"), "Expected buildFailure banner to preserve customer choices");
+});

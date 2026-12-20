@@ -1923,6 +1923,18 @@ test("a typed body measurement parses only one named reading with its own unit",
     assert.equal(C.parseRelativeLoad("add 2 sets to bench on Monday next time"), null);
     assert.deepEqual(C.parseSetTargetChange("add a set to curls in my Monday workout"), {action:"add", warmup:false, exercise:"curls", changes:{}, scope:"date"});
   });
+  test("a prescription, set or relative change on a plan day named by what it trains keeps the day's name for the app", () => {
+    assert.deepEqual(C.parseScopedPrescription("make lunges 3x8 on my leg day"), {exercise:"lunges", changes:{sets:3, reps:"8"}, dow:null, scope:"program", dayName:"leg"});
+    assert.equal(C.parseScopedPrescription("make lunges 3x8 on my leg day this week").scope, "week");
+    assert.equal(C.parseScopedPrescription("change the rest on lunges to 60 seconds on my upper body workout").dayName, "upper body");
+    assert.deepEqual(C.parseSetTargetChange("add a set to squats on my leg day"), {action:"add", warmup:false, exercise:"squats", changes:{}, scope:"program", dayName:"leg"});
+    assert.equal(C.parseSetTargetChange("remove the last set of squats on my leg day").dayName, "leg");
+    assert.deepEqual(C.parseRelativeLoad("add 2 reps to bench on my push day"), {exercise:"bench", repDelta:2, scope:"program", dayName:"push"});
+    assert.deepEqual(C.parseRelativeLoad("add 10 lb to squats on my leg day"), {exercise:"squats", delta:10, unit:"lb", scope:"program", dayName:"leg"});
+    assert.equal(C.parseRelativeLoad("add a set to squats in my next workout").scope, "occurrence");
+    assert.equal(C.parseScopedPrescription("make lunges 3x8 on sunday").dow, 0);
+    assert.equal(C.parseSetTargetChange("add a set to curls in my Monday workout").scope, "date");
+  });
   test("renaming a planned day renames it every week; a logged workout or a food is left to its own editor", () => {
     assert.deepEqual(C.parseDayRename("rename my Monday workout to Push Day"), {dow:1, name:"Push Day"});
     assert.deepEqual(C.parseDayRename("call my friday workout leg day"), {dow:5, name:"Leg Day"});
