@@ -1836,7 +1836,20 @@ VIEWS.today = () => {
   const missedHtml = missed.length ? `<section class="fp-card fp-missed" aria-label="Missed workouts"><div class="fp-card-hd"><h3>${ic("cal",18)} ${missed.length} missed this week</h3></div>
     <ul class="fp-missed-list">${missed.map(r => `<li><b>${esc(r.d.name)}</b><span>${DOW[r.d.dow]}</span></li>`).join("")}</ul>
     <p class="fp-sub">No need to make it all up. ${esc(cnameOf())} suggests doing one, then keeping the plan.</p>
-    ${missed.slice(0, 1).map(r => `<div class="fp-row"><button class="fp-btn sm" data-act="startDay" data-wk="${r.wk}" data-dow="${r.d.dow}">Do ${esc(r.d.name)} today</button><button class="fp-btn sm ghost" data-act="missedSkip" data-key="${r.key}" data-dow="${missed.map(m => m.d.dow).join(",")}">Skip, keep the plan</button></div>`).join("")}</section>` : "";
+    ${missed.slice(0, 1).map(r => `<div class="fp-row"><button class="fp-btn sm" data-act="startDay" data-wk="${r.wk}" data-dow="${r.d.dow}">Do ${esc(r.d.name)} today</button><button class="fp-btn sm ghost" data-act="adaptiveReschedule">Re-balance week</button><button class="fp-btn sm ghost" data-act="missedSkip" data-key="${r.key}" data-dow="${missed.map(m => m.d.dow).join(",")}">Skip, keep the plan</button></div>`).join("")}</section>` : "";
+  const setupChecklistHtml = (!SESS.length && !S.settings.onboardingChecklistDismissed) ? (() => {
+    const steps = [
+      { done: Boolean(S.profile?.goals?.length), label: "Set fitness goals", href: "#profile" },
+      { done: Boolean(S.profile?.equipment?.length), label: "Configure equipment", href: "#profile" },
+      { done: Boolean(Object.keys(PROGS).length), label: "Create a training program", href: "#build" },
+      { done: Boolean(ACTIVE || SESS.length), label: "Start your first workout", act: "todayWorkout" },
+    ];
+    const doneCount = steps.filter(x => x.done).length;
+    return `<section class="fp-card stack" id="onboardingChecklistCard" aria-label="Setup checklist">
+      <div class="fp-card-hd"><h3>${ic("spark",18)} Setup checklist (${doneCount}/${steps.length})</h3><button class="fp-link" data-act="dismissOnboardingChecklist">Hide</button></div>
+      <div class="list">${steps.map(s => `<div class="li"><span class="grow">${s.done ? "✓ " : "○ "}<b>${esc(s.label)}</b></span>${s.done ? '<span class="small mute">Done</span>' : (s.act ? `<button class="btn sm pri" data-act="${s.act}">Start</button>` : `<a class="btn sm" href="${s.href}">Set up</a>`)}</div>`).join("")}</div>
+    </section>`;
+  })() : "";
   // BeyondRep Today dashboard: brand header, greeting, workout card, live weekly progress (no fabricated stats).
   const hr = new Date().getHours(), part = hr < 12 ? "morning" : hr < 18 ? "afternoon" : "evening";
   const firstName = (S.profile.firstName || "").trim();
@@ -1878,7 +1891,7 @@ VIEWS.today = () => {
   const micTxt = S.settings.coachMicMuted ? "Microphone muted" : S.settings.guideQuiet ? "Quiet workout" : guide.enabled() ? "Listens briefly after a question or check-in" : "Mic only on when you talk";
   if (imp && !SESS.length && !ACTIVE && !S.pause) return `<div class="today-dashboard">
     ${dash}
-    <div class="today-primary">${imp}<section class="fp-coach today-first-coach today-photo-surface"${photo("recovery")}>
+    <div class="today-primary">${imp}${setupChecklistHtml}<section class="fp-coach today-first-coach today-photo-surface"${photo("recovery")}>
       <button class="fp-btn pri" data-act="liveCoach">${ic("mic",18)} Talk to ${esc(cname)}</button>
       <span class="small mute">${micTxt}</span>
     </section>${eventTodayCard()}${nativeUpdateCard()}</div>
@@ -1897,6 +1910,7 @@ VIEWS.today = () => {
   return `<div class="today-dashboard">${dash}
   <div class="today-primary">
     ${imp && !ACTIVE && !S.pause ? imp : work}
+    ${setupChecklistHtml}
     ${coach}
     ${eventTodayCard()}${nativeUpdateCard()}
     <div class="today-feature-grid">
@@ -27385,6 +27399,37 @@ document.addEventListener("click", async e => {
     case "notePin": { const n = notesFor(b.dataset.ex).find(x => x.id === b.dataset.id); n.pinned = !n.pinned; await saveState(); notesSheet(b.dataset.ex); render(); break; }
     case "noteDel": { S.notes[b.dataset.ex] = notesFor(b.dataset.ex).filter(x => x.id !== b.dataset.id); await saveState(); notesSheet(b.dataset.ex); render(); break; }
     case "missedSkip": { S.missedDismissed = S.missedDismissed || {}; S.missedDismissed[b.dataset.key] = b.dataset.dow.split(",").map(Number); await saveState(); render(); toast("Kept the plan as is"); break; }
+    case "dismissOnboardingChecklist": { S.settings.onboardingChecklistDismissed = true; await saveState(); render(); break; }
+    case "adaptiveReschedule": {
+      const p = activeProg();
+      if (!p) { toast("Choose or build a program first."); break; }
+      const missed = missedThisWeek() || [];
+      if (!missed.length) { toast("No missed workouts to re-balance this week."); break; }
+      const priorProg = JSON.parse(JSON.stringify(p));
+      const wk = curWeek();
+      const blk = blockFor(p, wk);
+      const days = blk?.days || [];
+      const todayDow = (trainingDate().getDay() + 6) % 7;
+      const openDows = [0,1,2,3,4,5,6].filter(d => d >= todayDow && !days.some(x => x.dow === d && isLift(x)));
+      const adapt = window.RWAdaptiveSchedule?.restructureWeek?.({
+        missedSessions: missed.map(m => ({ id: String(m.d.dow), name: m.d.name })),
+        remainingDays: openDows.map(d => DOW[d]),
+      });
+      let moved = 0;
+      const missedDows = new Set(missed.map(m => m.d.dow));
+      for (const m of missed) {
+        const targetDow = openDows[moved];
+        if (targetDow === undefined) break;
+        const entry = days.find(x => x.dow === m.d.dow && x.name === m.d.name);
+        if (entry) { entry.dow = targetDow; moved++; }
+      }
+      if (!moved) { toast("No open days left this week — try one missed session today."); break; }
+      await RWDB.put("programs", p.id, p);
+      render();
+      const msg = adapt?.summary || `Re-balanced ${moved} missed workout${moved === 1 ? "" : "s"} onto remaining open days.`;
+      toast(msg, async () => { PROGS[priorProg.id] = priorProg; await RWDB.put("programs", priorProg.id, priorProg); render(); });
+      break;
+    }
     case "pauseStart": S.pause = {from:Date.now(), why:$("#pauseWhy").value.trim()}; await saveState(); toast("Program paused"); go("today"); break;
     case "pauseEnd": { const wk = +$("#retWk").value; const mon = mondayOf(new Date()); mon.setDate(mon.getDate() - (wk - 1) * 7); S.startDate = ymd(mon); S.pause = null; await saveState(); toast(`Resumed at week ${wk}`); go("today"); break; }
     case "shareMake": { const o = {prog:$("#shProg").checked, logs:$("#shLogs").checked, from:$("#shFrom").value, to:$("#shTo").value, notes:$("#shNotes").checked, limits:$("#shLimits").checked}; download(`training-share-${ymd()}.html`, shareHtml(o), "text/html"); break; }
