@@ -27547,6 +27547,19 @@ async function handleCoachLibraryRequest(q) {
     return true;
   }
 
+  // 9. Conversational gym equipment capacity follow-up ("Dumbbells go up to 50 lb")
+  const capMatch = norm.match(/\b(dumbbell|dumbbells|kettlebell|kettlebells|barbell|barbells|leg press)\b.*?\b(?:up to|max(?:imum)?|heaviest(?: is)?|only go to|limit(?:ed)? to)\s+(\d+(?:\.\d+)?)\s*(lb|lbs|kg|kgs)?\b/);
+  if (capMatch) {
+    const rawEquip = capMatch[1], val = Math.round(Number(capMatch[2])), unit = (capMatch[3] || "").startsWith("k") ? "kg" : (S.settings.units || "lb");
+    const capKey = /dumbbell/.test(rawEquip) ? "dbMax" : /kettlebell/.test(rawEquip) ? "kbMax" : /barbell/.test(rawEquip) ? "bbMax" : "lpMax";
+    const scope = S.settings.activeGymId || "default";
+    S.settings.gymCaps = S.settings.gymCaps || {};
+    S.settings.gymCaps[scope] = { ...(S.settings.gymCaps[scope] || {}), [capKey]: val, unit };
+    await saveState();
+    await coachPost(q, `Saved ${rawEquip} max limit of ${val} ${unit} for your active gym.`);
+    return true;
+  }
+
   return false;
 }
 // Intents that older, narrower handlers would misread during a workout ("that set was 6 reps not 8" is today's set,
@@ -28867,12 +28880,12 @@ function equipmentTodaySheet(){
   const current=workout.equipmentToday?.available||[],provider=SERVER.provider;
   const canSuggest=aiReady()&&hasAiConsent(provider)&&window.RWGymEquipmentIdeas;
   const photo=canSuggest?`<details class="card stack"><summary>Suggest equipment from a photo</summary>
-    <p class="small mute">Optional. Choose up to three gym photos or one still frame from a clip, without people or personal information. Multiple photos are combined into one preview. Only the image you send goes to ${esc(providerLabel(provider))}; the video and audio stay on this device. No media is added to your workout history.</p>
-    <label class="f">Gym equipment photos (up to three)<input id="gymEquipPhoto" type="file" multiple accept="image/jpeg,image/png,image/webp"></label>
+    <p class="small mute">Optional. Choose up to six gym photos across angles or one still frame from a clip, without people or personal information. Multiple photos are combined into one preview. Only the image you send goes to ${esc(providerLabel(provider))}; the video and audio stay on this device. No media is added to your workout history.</p>
+    <label class="f">Gym equipment photos (up to six)<input id="gymEquipPhoto" type="file" multiple accept="image/jpeg,image/png,image/webp"></label>
     <img id="gymPhotoPreview" hidden alt="Combined photo preview to review before sending" style="max-width:100%;height:auto">
     <label class="f">Or choose a gym clip<input id="gymEquipClip" type="file" accept="video/mp4,video/webm,video/quicktime"></label>
     <div id="gymClipPreview" hidden><video id="gymClipVideo" controls muted playsinline preload="auto" aria-label="Private local gym clip preview" style="max-width:100%"></video><button class="btn sm" id="gymClipFrame" disabled>Use this frame</button></div>
-    <button class="btn sm" id="gymEquipSend" disabled>Send photo for suggestions</button><p id="gymEquipResult" role="status" class="small mute"></p></details>`:"";
+    <button class="btn sm" id="gymEquipSend" disabled>Send photo for suggestions</button><p id="gymEquipResult" role="status" class="small mute"></p><div id="gymScanFollowUps" class="stack" hidden></div></details>`:"";
   const dialog=sheet(`<h3>Different gym today</h3><p class="small mute">Select only the equipment you’ve confirmed is available. Leave all unchecked for bodyweight only. Nothing changes until you accept the preview.</p>
     <div class="row wrap"><button class="btn sm" type="button" data-gym-preset="home">Start from usual equipment</button><button class="btn sm" type="button" data-gym-preset="travel">Start from travel equipment</button><button class="btn sm" type="button" data-gym-preset="clear">Clear selection</button></div><p id="gymPresetStatus" class="small mute" role="status"></p>
     ${window.RWNamedGyms?`<details id="namedGymPanel" class="card stack"><summary>Saved gym presets</summary>
@@ -28925,8 +28938,8 @@ function equipmentTodaySheet(){
     file=null;send.disabled=true;
     const selected=Array.from(fileInput.files||[]);
     if(!selected.length){out.textContent="";return;}
-    if(selected.length>3||selected.reduce((bytes,f)=>bytes+f.size,0)>24*1024*1024||selected.some(f=>!["image/jpeg","image/png","image/webp"].includes(f.type)||f.size<=0||f.size>12*1024*1024)){
-      out.textContent="Choose up to three JPEG, PNG, or WebP photos, up to 12 MB each and 24 MB total.";return;
+    if(selected.length>6||selected.reduce((bytes,f)=>bytes+f.size,0)>36*1024*1024||selected.some(f=>!["image/jpeg","image/png","image/webp"].includes(f.type)||f.size<=0||f.size>12*1024*1024)){
+      out.textContent="Choose up to six JPEG, PNG, or WebP photos, up to 12 MB each and 36 MB total.";return;
     }
     if(selected.length===1){file=selected[0];send.disabled=false;out.textContent="Photo selected. Nothing has been sent.";return;}
     out.textContent="Preparing one combined image on this device…";
@@ -29011,9 +29024,26 @@ function equipmentTodaySheet(){
         prompt:"Use only these equipment IDs and labels: "+JSON.stringify(Object.fromEntries(known.map(key=>[key,RW.EQUIP[key]])))+". Return {visible: [equipment ID strings]}. If nothing is clear, return an empty list."},
         "selected gym photo",{interactive:false,signal:controller.signal});
       if(!active())return;
-      const ideas=RWGymEquipmentIdeas.parse(result.json,known);
+      const details=RWGymEquipmentIdeas.parseWithDetails(result.json,known);
+      const ideas=details.visible;
       for(const el of $$("[data-photo-equip]",dialog))if(ideas.includes(el.dataset.photoEquip))el.textContent="Photo suggestion";
-      out.textContent=ideas.length?"Check only suggestions you can confirm in person. No equipment has been selected for you.":"No clear matches. You can still choose equipment manually.";
+      const envNote=details.environment?` Detected environment: ${details.environment}.`:"";
+      out.textContent=(ideas.length?"Check only suggestions you can confirm in person. No equipment has been selected for you.":"No clear matches. You can still choose equipment manually.")+envNote;
+      const followBox=$("#gymScanFollowUps",dialog);
+      if(followBox&&details.followUps?.length){
+        followBox.hidden=false;
+        followBox.innerHTML=details.followUps.map(f=>`<label class="f small">${esc(f.question)}<div class="row" style="gap:6px"><input type="number" min="5" max="1500" data-cap-key="${esc(f.key)}" placeholder="Max ${esc(S.settings.units||"lb")}"><button type="button" class="btn sm" data-cap-save="${esc(f.key)}">Save</button></div></label>`).join("");
+        followBox.querySelectorAll("[data-cap-save]").forEach(btn=>btn.onclick=async()=>{
+          const k=btn.dataset.capSave, inp=followBox.querySelector(`[data-cap-key="${k}"]`), val=Number(inp?.value);
+          if(!Number.isFinite(val)||val<=0)return toast("Enter a valid weight limit.");
+          const scope=S.settings.activeGymId||"default";
+          S.settings.gymCaps=S.settings.gymCaps||{};
+          S.settings.gymCaps[scope]={...(S.settings.gymCaps[scope]||{}),[k]:Math.round(val),unit:S.settings.units||"lb"};
+          await saveState();
+          toast(`Saved ${k} = ${Math.round(val)} ${S.settings.units||"lb"} for this gym.`);
+          btn.textContent="Saved";
+        });
+      }else if(followBox){followBox.hidden=true;followBox.innerHTML="";}
     }catch(error){if(active())out.textContent=error.message||"Couldn’t check the photo. Choose equipment manually.";}
     finally{
       watch.disconnect();
