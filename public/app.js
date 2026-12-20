@@ -2133,7 +2133,7 @@ VIEWS.today = () => {
     ${!ACTIVE&&!S.pause&&window.RWProactive?(()=>{const b=RWProactive.dailyBriefing({state:S,program:p,sessions:SESS,active:ACTIVE,nextPlanned:nx,missed,reminders:workoutReminders,now:+now});return `<p class="small mute" style="margin:6px 0 0">${esc(b.summary)} <a class="fp-link" href="#coachcenter">Coach insights</a></p>`;})():""}
     ${!ACTIVE&&!S.pause&&window.RWProgramStudio?.hasReviewEvidence(p,SESS,+now)?'<a class="fp-btn ghost" href="#planstudio/adapt">Review recent training</a>':""}
   </section>`;
-  return `<div class="today-dashboard">${dash}
+  return `<div class="today-dashboard">${renderOwnerLaunchBanner()}${dash}
   <div class="today-primary">
     ${imp && !ACTIVE && !S.pause ? imp : work}
     ${setupChecklistHtml}
@@ -13517,7 +13517,31 @@ function deviceChecksCard() {
   </section>`;
 }
 let ownerData = null, ownerError = "", ownerLoadVersion = 0, ownerLoading = false, ownerFilters = {env:"", build:"", feature:"", severity:"", platform:""};
-let ownerOpsExtra = { feedback: null, entitlements: null };
+let ownerOpsExtra = { feedback: null, entitlements: null, automation: null, repairs: null, launchBanner: null, launchChecked: false, launchDeferred: false };
+async function checkOwnerLaunchPriority(force = false) {
+  if (!SERVER.owner) return;
+  if (ownerOpsExtra.launchChecked && !force) return;
+  const key = await ownerKey();
+  if (!key) return;
+  ownerOpsExtra.launchChecked = true;
+  try {
+    const data = await ownerFetch("api/owner/automation");
+    ownerOpsExtra.automation = data;
+    ownerOpsExtra.launchBanner = data.launchStatus === "action_required" ? data : null;
+    if (routeName() === "today" || routeName() === "owner") render();
+  } catch {}
+}
+function renderOwnerLaunchBanner() {
+  const b = ownerOpsExtra.launchBanner;
+  if (!b || ownerOpsExtra.launchDeferred || ACTIVE) return "";
+  const hp = b.highestPriority;
+  if (!hp) return "";
+  return `<section class="card stack owner-launch-banner" id="ownerLaunchBanner" role="alert" style="border-left:4px solid var(--crimson,#d92b4b)">
+    <div class="row between"><b>Owner Priority Alert · ${esc(hp.severity || "critical").toUpperCase()}</b><span class="tag">${b.pendingApprovalsCount || 0} approvals · ${b.unacknowledgedCriticalCount || 0} critical</span></div>
+    <p class="small" style="margin:0"><b>${esc(hp.title)}</b>${hp.action ? " — " + esc(hp.action) : ""}</p>
+    <div class="row wrap" style="gap:8px"><a class="btn sm pri" href="#owner">Open Owner Center</a><button type="button" class="btn sm ghost" data-act="deferOwnerLaunch">Defer to workout</button></div>
+  </section>`;
+}
 const ownerKey = async () => (await RWDB.get("kv", "ownerKey").catch(() => null)) || "";
 async function ownerFetch(path, init = {}) {
   const key = await ownerKey();
@@ -13583,6 +13607,31 @@ VIEWS.owner = () => {
       ${d.budget ? `<p class="small" style="margin:0">Monthly AI spend: <b>$${Number(d.budget.totalUsd || 0).toFixed(4)}</b> / $${Number(d.budget.globalCapUsd || 0).toFixed(2)} cap${d.budget.paused ? " · <b>PAUSED</b>" : ""}</p>` : ""}
       ${d.opsStatus?.alerts?.length ? `<div class="list">${d.opsStatus.alerts.map(a => `<div class="li"><span class="grow"><b>${esc(a.title)}</b><span class="small mute">${esc(a.action || "")}</span></span><span class="tag">${esc(a.severity)}</span></div>`).join("")}</div>` : '<p class="small mute" style="margin:0">All automated operational checks are healthy.</p>'}
     </section>` : ""}
+    <section class="card stack" id="ownerAutomationSection"><h2>Priority Alerts & Approvals</h2>
+      ${ownerOpsExtra.automation ? `<p class="small" style="margin:0">Launch status: <b>${esc(ownerOpsExtra.automation.launchStatus)}</b> · Critical unacked: <b>${ownerOpsExtra.automation.unacknowledgedCriticalCount || 0}</b> · Pending approvals: <b>${ownerOpsExtra.automation.pendingApprovalsCount || 0}</b>${ownerOpsExtra.automation.overdueApprovalsCount ? ` · Overdue reminders: <b>${ownerOpsExtra.automation.overdueApprovalsCount}</b>` : ""}</p>
+        ${ownerOpsExtra.automation.alerts?.length ? `<div class="list">${ownerOpsExtra.automation.alerts.slice(0, 10).map(a => `<div class="li"><span class="grow"><b>${esc(a.title)}</b><span class="small mute">${esc(a.action || "")}</span></span>${a.acknowledged ? '<span class="tag">acked</span>' : `<button type="button" class="btn sm" data-owner-alert-ack="${esc(a.id)}">Acknowledge</button>`}</div>`).join("")}</div>` : ""}
+        ${ownerOpsExtra.automation.approvals?.length ? `<div class="list">${ownerOpsExtra.automation.approvals.slice(0, 10).map(ap => `<div class="li stack" style="gap:6px">
+          <div class="row between"><b>${esc(ap.title)}</b><span class="tag">${esc(ap.status)} · ${esc(ap.executionState)}</span></div>
+          <p class="small mute" style="margin:0">${esc(ap.whatHappened || ap.proposedCorrection || "")}${ap.estimatedCostUsd ? ` · Est. $${Number(ap.estimatedCostUsd).toFixed(2)}` : ""}</p>
+          ${ap.status === "pending" ? `<div class="row wrap" style="gap:6px">
+            <button type="button" class="btn sm pri" data-owner-apr="${esc(ap.id)}" data-dec="approve">Approve</button>
+            <button type="button" class="btn sm" data-owner-apr="${esc(ap.id)}" data-dec="defer">Defer</button>
+            <button type="button" class="btn sm ghost" data-owner-apr="${esc(ap.id)}" data-dec="request_details">Details</button>
+            <button type="button" class="btn sm ghost" data-owner-apr="${esc(ap.id)}" data-dec="reject">Reject</button>
+          </div>` : ""}</div>`).join("")}</div>` : '<p class="small mute" style="margin:0">No pending owner approvals.</p>'}`
+      : '<p class="small mute" style="margin:0">Loading automation & approval queue…</p>'}
+    </section>
+    <section class="card stack" id="ownerRepairManagerSection"><h2>Autonomous Repair Manager</h2>
+      ${ownerOpsExtra.repairs ? `<p class="small" style="margin:0">Mode: <b>${esc(ownerOpsExtra.repairs.mode)}</b> · Queued triage jobs: <b>${ownerOpsExtra.repairs.total || 0}</b></p>
+        ${ownerOpsExtra.repairs.jobs?.length ? `<div class="list">${ownerOpsExtra.repairs.jobs.slice(0, 12).map(j => `<div class="li"><span class="grow"><b>${esc(j.label)}</b><span class="small mute">${esc(j.priority)} · Owner: ${esc(j.owner)} · ${j.occurrences}× (${j.unresolved} unresolved)${j.requiresOwnerApproval ? " · Level-3 approval required" : ""}</span></span><span class="tag">${esc(j.state)}</span></div>`).join("")}</div>` : '<p class="small mute" style="margin:0">No recurring defects awaiting triage.</p>'}`
+      : '<p class="small mute" style="margin:0">Loading autonomous repair queue…</p>'}
+    </section>
+    <section class="card stack" id="ownerFeedbackMonitorSection"><h2>App Store, TestFlight & Support Monitor</h2>
+      ${ownerOpsExtra.automation?.feedbackMonitor ? `<p class="small" style="margin:0">Tracked items: <b>${ownerOpsExtra.automation.feedbackMonitor.totalItems}</b> · Critical escalations: <b>${ownerOpsExtra.automation.feedbackMonitor.criticalCount}</b>${ownerOpsExtra.automation.feedbackMonitor.averageRating != null ? ` · Avg rating: <b>${ownerOpsExtra.automation.feedbackMonitor.averageRating}★</b>` : ""}</p>
+        <p class="small mute" style="margin:0">Sources: App Store (${esc(ownerOpsExtra.automation.feedbackMonitor.sources?.app_store?.status || "unconfigured")}), TestFlight (${esc(ownerOpsExtra.automation.feedbackMonitor.sources?.testflight?.status || "unconfigured")}), Support Email (${esc(ownerOpsExtra.automation.feedbackMonitor.sources?.support_email?.status || "unconfigured")}), In-App (${esc(ownerOpsExtra.automation.feedbackMonitor.sources?.in_app?.status || "active")})</p>
+        ${ownerOpsExtra.automation.feedbackMonitor.recentItems?.length ? `<div class="list">${ownerOpsExtra.automation.feedbackMonitor.recentItems.slice(0, 10).map(f => `<div class="li"><span class="grow"><b>[${esc(f.source)}] ${esc(f.title || f.kind)}</b> <span class="tag">${esc(f.severity)}</span><br><span class="small mute">${esc(f.body || "")}</span></span></div>`).join("")}</div>` : ""}`
+      : '<p class="small mute" style="margin:0">Loading feedback monitor…</p>'}
+    </section>
     <section class="card stack" id="ownerSupportSection"><h2>Customer Support Inbox</h2>
       ${ownerOpsExtra.feedback?.items?.length ? `<div class="list">${ownerOpsExtra.feedback.items.slice(0, 20).map(item => `<div class="li"><span class="grow"><b>${esc(item.category || "report")}</b> · <span class="small mute">${esc(item.status || "open")}</span><br><span class="small">${esc(item.description || "")}</span></span>${item.status !== "resolved" ? `<button type="button" class="btn sm" data-owner-fb-resolve="${esc(item.id)}">Resolve</button>` : '<span class="tag">resolved</span>'}</div>`).join("")}</div>` : '<p class="small mute" style="margin:0">No customer support reports loaded.</p>'}
     </section>
@@ -13609,7 +13658,17 @@ VIEWS.owner.after = () => {
   if (ownerData && SERVER.owner) {
     if (!ownerOpsExtra.feedback) ownerFetch("api/owner/feedback").then(r => { ownerOpsExtra.feedback = r; if (routeName() === "owner") render(); }).catch(() => {});
     if (!ownerOpsExtra.entitlements) ownerFetch("api/owner/entitlements").then(r => { ownerOpsExtra.entitlements = r; if (routeName() === "owner") render(); }).catch(() => {});
+    if (!ownerOpsExtra.automation) ownerFetch("api/owner/automation").then(r => { ownerOpsExtra.automation = r; ownerOpsExtra.launchBanner = r.launchStatus === "action_required" ? r : null; if (routeName() === "owner") render(); }).catch(() => {});
+    if (!ownerOpsExtra.repairs) ownerFetch("api/owner/repairs").then(r => { ownerOpsExtra.repairs = r; if (routeName() === "owner") render(); }).catch(() => {});
   }
+  $$("[data-owner-alert-ack]").forEach(btn => btn.onclick = async () => {
+    try { await ownerFetch("api/owner/alerts/ack", {method:"POST", body:JSON.stringify({id:btn.dataset.ownerAlertAck})}); ownerOpsExtra.automation = null; render(); toast("Alert acknowledged."); }
+    catch (e) { toast(`Failed: ${e.message}`); }
+  });
+  $$("[data-owner-apr]").forEach(btn => btn.onclick = async () => {
+    try { await ownerFetch("api/owner/approvals/decide", {method:"POST", body:JSON.stringify({id:btn.dataset.ownerApr, decision:btn.dataset.dec})}); ownerOpsExtra.automation = null; render(); toast(`Recorded: ${btn.dataset.dec}.`); }
+    catch (e) { toast(`Failed: ${e.message}`); }
+  });
   $$("[data-owner-fb-resolve]").forEach(btn => btn.onclick = async () => {
     try { await ownerFetch("api/owner/feedback/status", {method:"POST", body:JSON.stringify({id:btn.dataset.ownerFbResolve, status:"resolved"})}); ownerOpsExtra.feedback = null; render(); toast("Ticket resolved."); }
     catch (e) { toast(`Not saved: ${e.message}`); }
@@ -28719,7 +28778,8 @@ document.addEventListener("click", async e => {
     case "cancelDeviceTimerCheck": stopDeviceTimerCheck("Timer check cancelled."); break;
     case "reportProblem": openReport(b.dataset.screen || routeName(), b.dataset.cat); break;
     case "quickIssue": quickIssueSheet(); break;
-    case "ownerRefresh": await ownerLoad(); toast("Refreshed."); break;
+    case "ownerRefresh": ownerOpsExtra.automation = null; ownerOpsExtra.repairs = null; await ownerLoad(); void checkOwnerLaunchPriority(true); toast("Refreshed."); break;
+    case "deferOwnerLaunch": ownerOpsExtra.launchDeferred = true; render(); toast("Deferred to workout."); break;
     case "deviceChecksRun": await runDeviceChecks(); break;
     case "healthImportNow": await importHealthWorkouts(true); break;
     case "deviceChecksCopy": {
