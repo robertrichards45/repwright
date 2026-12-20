@@ -152,10 +152,41 @@ Startup parses about 1.1 MB of compressed JavaScript (`tools/perf_probe.py`, 4×
 
 Proposal: load `coach-actions.js` and `guided-session.js` on first use behind a small loader with an offline-safe fallback, and the reference catalog after first paint. Expected saving is about 30% of startup parse. This changes shared script order and runtime assumptions in those owners' code, so it needs their agreement. This lane will measure before and after with `tools/perf_probe.py`.
 
+## Batch 7 · 2026-12-19 · iPhone Duo (owner's device)
+
+The owner uses an iPhone Duo. At 3× its displays are about 466 × 678 points closed (5.4-inch, 1398 × 2034 px), 890 × 626 open (7.6-inch, 2670 × 1878 px, wider than tall), and 626 × 890 when held upright open. All three were added to `tools/ui_audit.py` and `ui_polish_accept`.
+
+| ID | Area | Finding | Change | Evidence |
+| --- | --- | --- | --- | --- |
+| UI-31 | Active workout, Duo open | The stacked bottom dock took a third of the 626 px height | On wide, short rail screens (≥ 860 px wide, ≤ 700 px tall) the dock is a full-height right column, and the rest timer is laid out as label, time and four buttons | ui_polish_accept: column ≥ 80% height, exercise fully left of it, all controls reachable |
+| UI-32 | Workout dock, all phones | Coach, Music and How the set felt were 40 px tall (small button style) when no rest timer was running | 44 px minimum | ui_polish_accept (Duo closed found it) |
+
+Device checklist rows U13–U16 cover folding and unfolding mid-workout (state preserved, timers not duplicated).
+
+## Batch 8 · 2026-12-19 · Gate U emulated
+
+The owner asked for the Gate U checklist to be run. The physical iPhone Duo can't be operated from the agent workspace, so `test/gate_u_emulated_accept.py` runs every check a browser can show, at Duo sizes in Chromium and WebKit (CI).
+
+| ID | Finding | Change |
+| --- | --- | --- |
+| UI-33 | On the open Duo, the "set N logged · Undo" toast was centred on the whole screen and covered Coach and Music at the top of the workout column for a few seconds after every set (found by the U15 fold/unfold run) | While the column dock is shown, toasts centre over the workout area |
+
+Emulated passes:
+- U01 fresh install
+- U03/U04 workout markers and logged-set confirmation
+- U06 rotate mid-rest (typed weight kept, timer counting)
+- U08 largest app text
+- U09 light-theme contrast (4.5:1 on workout labels)
+- U13 closed Duo
+- U14/U15 five fold/unfold cycles (no lost set or typing, one timer, scroll kept, rail only when open)
+- U16 open-upright
+
+Still for the physical phone: U07 safe areas, iOS system Larger Text, native fold and orientation events, haptics, touch feel, and U12 iPad.
+
 ## Owner decisions · 2026-12-19
 
 - Exercise pictures: the 49 catalog exercises without an accurate free picture **stay marked "no verified demonstration"**. No paid artwork. Add a picture only when an accurate, properly licensed source turns up, and record it in the review lock.
-- Finish with unlogged sets: **ask for confirmation first**. Requested from Dot in [#942](https://github.com/robertrichards45/repwright/issues/942) (workout execution lane).
+- Finish with unlogged sets: **ask for confirmation first**. [#942](https://github.com/robertrichards45/repwright/issues/942): the owner then asked the UI lane to build it. Done in `case "finishW"`; covered by `ui_polish_accept` and the 26 updated Finish suites.
 - Startup speed: **coordinate first-use loading** of the Coach and Guided modules. Proposal and measurements in [#943](https://github.com/robertrichards45/repwright/issues/943), waiting on the module owners.
 - Physical iPhone check (Gate U): the owner will run it and report findings.
 

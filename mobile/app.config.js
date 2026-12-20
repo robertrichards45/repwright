@@ -6,11 +6,45 @@
 // Leave each unset until its App ID and provisioning profile exist in the Apple Developer account,
 // otherwise signing fails.
 const APP_GROUP = 'group.com.robert.repwright';
+// The watch target's Info.plist. @bacons/apple-targets only creates an empty one, so write it here.
+// The Health purpose strings are always present: the watch code links HealthKit, and App Store Connect rejects
+// any build whose watch app references HealthKit without them (ITMS-90683), even when the feature is off.
+// They grant nothing by themselves. Only BEYONDREP_WATCH_HEALTH=1 (watch profile includes HealthKit) turns on the
+// watch workout sessions (BeyondRepWorkoutSessions) and their background mode. Generated at prebuild, not in git.
+// Since 2026-12-19 the watch profile includes HealthKit, so TestFlight uploads build with watch workout sessions on.
+function watchInfoPlist(health) {
+  const esc = s => s.replace(/&/g, '&amp;').replace(/</g, '&lt;');
+  const session = health ? `
+  <key>BeyondRepWorkoutSessions</key>
+  <true/>
+  <key>WKBackgroundModes</key>
+  <array><string>workout-processing</string></array>` : '';
+  const body = `${session}
+  <key>NSHealthShareUsageDescription</key>
+  <string>${esc('BeyondRep reads your heart rate during workouts to show it live and record it with your sets.')}</string>
+  <key>NSHealthUpdateUsageDescription</key>
+  <string>${esc('BeyondRep saves your workouts, with heart rate and calories, to Apple Health.')}</string>`;
+  return `<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>${body}
+</dict>
+</plist>
+`;
+}
+function writeWatchInfoPlist(health) {
+  const fs = require('fs'), path = require('path');
+  const dir = path.join(__dirname, 'targets', 'watch');
+  if (!fs.existsSync(dir)) return;
+  fs.writeFileSync(path.join(dir, 'Info.plist'), watchInfoPlist(health));
+}
+
 module.exports = ({ config }) => {
   const widget = process.env.BEYONDREP_WIDGET === '1';
   const watch = process.env.BEYONDREP_WATCH === '1';
   // The watch face complication lives inside the watch app, so it needs the watch app too.
   const complication = watch && process.env.BEYONDREP_COMPLICATION === '1';
+  if (watch) writeWatchInfoPlist(process.env.BEYONDREP_WATCH_HEALTH === '1');
   // Order matters: Expo runs these target steps in reverse, and the complication must be embedded after the
   // watch app target exists (otherwise it falls back to the iPhone app). So the complication is listed first.
   const targets = [...(complication ? ['watch-widget'] : []), ...(widget ? ['widget'] : []), ...(watch ? ['watch'] : [])];
@@ -25,6 +59,8 @@ module.exports = ({ config }) => {
       entitlements: { ...(config.ios?.entitlements || {}), 'com.apple.security.application-groups': [APP_GROUP] },
       infoPlist: { ...(config.ios?.infoPlist || {}), NSSupportsLiveActivities: true },
     } : config.ios,
-    extra: { ...(config.extra || {}), appPass: process.env.BEYONDREP_APP_PASSCODE || '', widget, watch, liveActivity: widget },
+    extra: { ...(config.extra || {}), appPass: process.env.BEYONDREP_APP_PASSCODE || '', widget, watch, liveActivity: widget,
+      watchHealth: watch && process.env.BEYONDREP_WATCH_HEALTH === '1' },
   };
 };
+module.exports.watchInfoPlist = watchInfoPlist;

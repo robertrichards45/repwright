@@ -579,6 +579,12 @@ window.RWDB = (() => {
       await req(store.put(next,"foodFavorites"));
       return next;
     }),
+    // Breakfast/lunch/dinner/snack slots for food entries, kept apart from the entries; one transaction per change.
+    updateFoodMeals: change => tx("kv","readwrite",async store=>{
+      const next=change((await req(store.get("foodMeals")))??null);
+      await req(store.put(next,"foodMeals"));
+      return next;
+    }),
     updateFasting: change => tx("kv","readwrite",async store=>{
       const next=change((await req(store.get("fasting")))??null);
       await req(store.put(next,"fasting"));
@@ -678,13 +684,13 @@ window.RWDB = (() => {
         };
       });
     },
-    compareAndPutCoachChat: (expected, next) => tx("kv","readwrite",store=>new Promise((resolve,reject)=>{
-      const read=store.get("chat");
+    compareAndPutCoachChat: (expected, next, key="chat") => tx("kv","readwrite",store=>new Promise((resolve,reject)=>{
+      const read=store.get(key);
       read.onerror=()=>reject(read.error);
       read.onsuccess=()=>{
         const current=Array.isArray(read.result)?read.result:[];
         if(JSON.stringify(current)!==expected)return resolve({saved:false,current});
-        const write=store.put(next,"chat");
+        const write=store.put(next,key);
         write.onerror=()=>reject(write.error);write.onsuccess=()=>resolve({saved:true});
       };
     })),

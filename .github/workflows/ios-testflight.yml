@@ -3,10 +3,14 @@ on:
   workflow_dispatch:
     inputs:
       mode:
-        description: Compile without signing, or compile and upload an internal beta
+        description: Compile without signing, or compile and upload a TestFlight beta
         type: choice
         options: [verify, upload]
         default: verify
+      expected_sha:
+        description: Required for a held release; expected main commit SHA for upload
+        type: string
+        required: false
       runner:
         description: >-
           Build machine. xcode-27 builds with the iOS 27 SDK, which iPhone Duo needs to fill its opened screen;
@@ -20,7 +24,7 @@ on:
     paths: ['.github/workflows/ios-testflight.yml', 'scripts/testflight-github-*', 'mobile/**']
   push:
     branches: [main]
-    paths: ['mobile/**', '!mobile/fastlane/**']
+    paths: ['mobile/**', '.github/workflows/ios-testflight.yml', 'scripts/testflight-*']
 permissions:
   contents: read
 env:
@@ -36,7 +40,7 @@ jobs:
       ((github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository) ||
       (github.event_name == 'workflow_dispatch' && inputs.mode == 'verify') ||
       (github.ref == 'refs/heads/main' && vars.BEYONDREP_TESTFLIGHT_ENABLED == '1' &&
-      (github.event_name == 'workflow_dispatch' || vars.BEYONDREP_TESTFLIGHT_AUTO == '1'))) }}
+      (github.event_name == 'workflow_dispatch' || (vars.BEYONDREP_TESTFLIGHT_AUTO == '1' && !contains(github.event.head_commit.message, '[testflight-hold]'))))) }}
     runs-on: ubuntu-latest
     timeout-minutes: 20
     concurrency:
@@ -87,13 +91,14 @@ jobs:
           BEYONDREP_WIDGET: '1'
           BEYONDREP_WATCH: '1'
           BEYONDREP_COMPLICATION: '1'
+          BEYONDREP_WATCH_HEALTH: '1'
         run: bash scripts/testflight-github-build.sh verify
 
   upload:
     if: >-
       ${{ github.ref == 'refs/heads/main' && vars.BEYONDREP_TESTFLIGHT_ENABLED == '1' &&
-      ((github.event_name == 'workflow_dispatch' && inputs.mode == 'upload') ||
-      (github.event_name == 'push' && vars.BEYONDREP_TESTFLIGHT_AUTO == '1')) }}
+      ((github.event_name == 'workflow_dispatch' && inputs.mode == 'upload' && (inputs.expected_sha == '' || inputs.expected_sha == github.sha)) ||
+      (github.event_name == 'push' && vars.BEYONDREP_TESTFLIGHT_AUTO == '1' && !contains(github.event.head_commit.message, '[testflight-hold]'))) }}
     needs: preflight
     runs-on: ${{ github.event_name == 'workflow_dispatch' && inputs.runner || 'xcode-27' }}
     timeout-minutes: 50
@@ -111,6 +116,17 @@ jobs:
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: '24'
+      - name: Detect Apple Health in the watch signing profile
+        # The watch's workout sessions (live heart rate, start from the watch) need the HealthKit entitlement,
+        # which the watch profile must include. Turn them on only when it does, so uploads keep working until the
+        # owner adds HealthKit to the watch App ID. Prints nothing from the profile.
+        env:
+          IOS_WATCH_PROVISIONING_PROFILE_BASE64: ${{ secrets.IOS_WATCH_PROVISIONING_PROFILE_BASE64 }}
+        run: |
+          set -euo pipefail
+          if [ -n "${IOS_WATCH_PROVISIONING_PROFILE_BASE64:-}" ] && printf '%s' "$IOS_WATCH_PROVISIONING_PROFILE_BASE64" | base64 --decode 2>/dev/null | grep -aq 'com.apple.developer.healthkit'; then
+            echo "BEYONDREP_WATCH_HEALTH=1" >> "$GITHUB_ENV"; echo "Watch profile includes HealthKit: workout sessions on."
+          else echo "Watch profile has no HealthKit: workout sessions stay off in this build."; fi
       - name: Prepare native dependencies without credentials
         env:
           BUILD_BASE: ${{ vars.BEYONDREP_TESTFLIGHT_BUILD_BASE }}
@@ -129,7 +145,7 @@ jobs:
           key=$(curl -fsS -X POST -H "Authorization: Bearer $token" https://repwright-production.up.railway.app/api/app-build-key | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>process.stdout.write(JSON.parse(s).key||""))') || key=""
           if [ -n "$key" ]; then echo "::add-mask::$key"; echo "BEYONDREP_APP_PASSCODE=$key" >> "$GITHUB_ENV"; echo "Built-in AI key fetched."
           else echo "::warning::No built-in AI key; the app will ask for the passcode."; fi
-      - name: Sign, verify and upload for internal TestFlight
+      - name: Sign, verify and upload for TestFlight
         env:
           APPLE_TEAM_ID: ${{ vars.APPLE_TEAM_ID }}
           ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}

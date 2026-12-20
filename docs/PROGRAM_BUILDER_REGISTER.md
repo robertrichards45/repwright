@@ -58,6 +58,13 @@ Railway deployment `9fb5c6b8-d19f-458a-b9aa-7631f260ab80` succeeded at `d1902e1`
 
 ## Coordination and priority
 
+### December 18 · split personalization and complete session review
+
+- Automatic split selection previously used full-body training on almost every one- to four-day schedule. It now chooses among full-body, upper/lower, push/pull/legs and other supported layouts with the customer's goal, frequency, experience, recovery, equipment and stated split preferences. Quick Build has a visible split menu including **Let Coach choose · no full-body days**. Coach's typed and modeled plan requests carry the split into the common Builder.
+- The menu has 20 choices across automatic selection, resistance, bodybuilding specialization, and conditioning hybrids. Additional layouts include anterior/posterior, powerbuilding with separate strength and hypertrophy prescriptions, classic four-day bodybuilding, PPL with arms, upper/lower with arms, glute/hamstring and quad/calf emphasis, upper/lower/PPL, and three dedicated conditioning hybrids. The minimum days are displayed in the menu. The same catalog is passed to conversational Coach. Arms, lower-body and hybrid goals can also inform automatic selection.
+- The plan review shows the selected split, the reason, a weekday navigation strip, and the estimated preparation, workout and cool-down durations. Changes to phase minutes update the estimates and over-limit indicators immediately. The saved working prescriptions preserve the same estimates. Generated defaults reserve time for both phases, even in compact sessions; out-of-budget AI prescriptions receive retry and local-build choices.
+- Research supports personalizing the split and tailoring weekly workload and effort. A 2024 meta-analysis found similar strength and hypertrophy outcomes across split and full-body resistance programs when weekly volume was matched. The automated selection rules are product heuristics; they do not establish a superior split for any individual. [Ramos-Campo et al. (2024)](https://pubmed.ncbi.nlm.nih.gov/38595233/), [ACSM resistance training guidance (2026)](https://pubmed.ncbi.nlm.nih.gov/41843416/).
+
 The current master directive assigns the Builder experience to Claude, live voice and Guided workouts to Dot, and backend behavior, integrations and verification to Codex. The progression changes exercise the existing Studio review and Builder handoff. Plan edits still use the confirmed IndexedDB revision path. Completed, current, rescheduled, recovery and locked workouts retain their established protections.
 
 ### Progression targets and regeneration · [#737](https://github.com/robertrichards45/repwright/pull/737)
@@ -283,3 +290,24 @@ Directive: Continuous Development, priorities 1, 2 and 7 (first batch).
 - Web: `liveActivityState()` reuses the watch's live state; `pushLiveActivity()` sends only on change, ends on finish or when switched off; the first message after a launch ends any card left by a crash. Settings switch `liveActivity` (default on). Bridge flag `liveActivity`; device-check row; `NATIVE_FEATURES` entry; `nativeUpdateMissing` now treats only a missing flag as an older build.
 - Limit: no push server, so the card updates while BeyondRep runs; the rest countdown runs on its own.
 - Tests: `test/live_activity_accept.py` (12 checks), device-check unit test, and a bridge source check that the two attributes declarations match (82 checks). Simulated and compiled only.
+
+## Batch 20: watch taps while the iPhone is locked (2026-12-19)
+- Gap found by re-checking: a live watch tap reaching a locked phone was injected into the suspended web view and could be lost, and the watch only said "No answer". Queued taps drained in the background had the same risk.
+- Now every tap (live or queued) is saved to disk by the phone module first (`keepTap`, with `via`). Newer watch builds get a receipt and show "Saved on your iPhone. It logs when you open BeyondRep."; without a receipt the watch falls back to `transferUserInfo`. App.tsx hands taps to the web app only while BeyondRep is in front (`AppState.currentState === 'active'`). Taps held for more than 15 s, or delivered by transfer, are marked late. Duplicates are refused by the existing set-key check.
+- Bridge source checks: 85. Simulated and source-checked only.
+
+## Batch 21: workouts from other apps via Apple Health (owner choice, 2026-12-19)
+- Native `importWorkouts {request, from, to}` → `rw-health-workouts`: read-only (workouts and heart rate), skips BeyondRep's own (sync ID or bundle), maps duration, distance, energy, average heart rate, indoor flag and source app; window capped at 400 days; up to 5 pages of 200. Flag `healthWorkoutImport`.
+- `public/health-import.js` (pure): type → library exercise (outdoor or treadmill run, outdoor or spin-bike ride, walk, swim, row, elliptical, stair climber and more); one cardio-style session (`id hk-<uuid>`, `source:"health"`, `imported{app, uuid, type, kcal, note}`); skips already imported, deleted on this phone (kv `healthImportSeen`), overlapping a BeyondRep workout, or invalid; window of 90 days first, then 3 days before the last read.
+- App: Settings switch (off by default) and Import now; runs on launch, on return and on enable (throttled to every 10 minutes); not during a workout. Imported sessions don't count as doing the plan for reminders, and deleting one never touches Apple Health.
+- Coach, event prep, progress and the widget see imported workouts through the normal history. The Coach session could additionally use `imported.app` and `imported.note` (strength from other apps has no sets).
+- Tests: `test/health-import.test.cjs` (8), `test/health_import_accept.py` (11); bridge source checks 88. Simulated only.
+
+## Batch 22: watch heart rate and start from the watch (owner choice, 2026-12-19)
+- Watch: `targets/watch/WorkoutTracker.swift` (HKWorkoutSession + live builder; strength, indoor). Heart rate on the Today and Live pages, sent to the phone every 5 s. Ends when the phone workout ends: it saves to Health under `beyondrep:<id>` (version 100) when the person saves workouts, otherwise it discards. A start from the watch not picked up within 30 minutes ends unsaved. `WatchAppDelegate` handles `startWatchApp`. Start button on Today when `canStart`.
+- Phone module: `hr` → `onWatchHeartRate` (not stored); `startWorkout` and `workoutEnded` are queued like taps; `startWatchWorkout` (HKHealthStore.startWatchApp).
+- Web: payload `live.workoutId`, `healthSave`, `canStart`; `startWorkoutFromWatch` (today's plan, ignored when older than 30 minutes); heart-rate samples (kv `watchHr`) become per-set `z.hr` and `session.heartRate` at the finish (Coach already reads `z.hr`); the phone's Health save waits for the watch (`waitWatch`, 10 minutes) and is dropped or sent on `workoutEnded`.
+- Build: the watch HealthKit entitlement and Info.plist keys only with `BEYONDREP_WATCH_HEALTH=1`. The upload sets it when the watch profile contains HealthKit; the profile check requires it then; the unsigned compile always builds it. Bridge checks: 95.
+- Owner step needed before it reaches the watch: enable HealthKit on App ID `com.robert.repwright.watchkitapp`, regenerate "BeyondRep Watch TestFlight", update `IOS_WATCH_PROVISIONING_PROFILE_BASE64`.
+- Tests: `test/watch_health_accept.py` (17). Simulated only.
+- 2026-12-19 17:10 ET: owner step done. HealthKit enabled on the watch App ID, "BeyondRep Watch TestFlight" regenerated (contains com.apple.developer.healthkit), and the secret updated by Robert. Next upload builds with watch workout sessions on.

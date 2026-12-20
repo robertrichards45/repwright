@@ -79,9 +79,11 @@
     const cap = Number.isFinite(limit) ? Math.min(PROMPT_ENTRIES, Math.max(0, Math.floor(limit))) : PROMPT_ENTRIES;
     if (!cap) return [];
     const entries = activeEntries(list), q = words(query);
+    const recall = /\b(?:remember what we|what did we|discussed earlier|talked about|last time|agreed on|already told you|previous conversation)\b/i.test(String(query || ""));
     const scored = entries.map((e, i) => {
       const overlap = q.size ? [...words(e.text)].filter(w => q.has(w)).length : 0;
-      return {e, i, avoid:e.kind === "dislike", score:q.size ? overlap * 2 + (e.kind === "dislike" ? 1 : 0) : 1};
+      const avoid = e.kind === "dislike";
+      return {e, i, avoid, score:q.size ? overlap * 2 + (avoid ? 1 : 0) + (recall ? 1 : 0) : 1};
     }).filter(x => x.score > 0);
     // Keep explicit avoid preferences ahead of ordinary notes within the existing
     // outbound cap, including when there is no meaningful search query.

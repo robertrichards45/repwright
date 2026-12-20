@@ -95,3 +95,18 @@ test('additional trend cards show valid recorded measurements without pairing si
   assert.match(view,/id="bodyChart_leftArm"/);
   assert.doesNotMatch(view,/id="bodyChart_rightArm"|aria-label="Left thigh"/);
 });
+
+test('Body dashboard keeps future and ambiguous dates out of matching-method trends without changing history',()=>{
+  const reading=(date,weight)=>({date,weight,measurementMeta:{weight:{method:'scale'}}});
+  const rows=[reading('2026-12-01',205),reading('2026-12-03',300),reading('2026-12-03',350),
+    reading('2026-12-06',200),reading('2026-12-22',900),{date:'2026-12-06',neck:15}];
+  const before=JSON.stringify(rows);
+  const t=B.dashboardTrend(rows,'weight','lb','2026-12-10');
+  assert.deepEqual(t.points.map(p=>[p.date,p.value]),[['2026-12-01',205],['2026-12-06',200]]);
+  assert.equal(t.change,-5);assert.equal(t.excluded,3);
+  assert.equal(B.trend(rows,'weight','lb').latest.value,900);
+  const html=B.render(rows,'2026-12-10');
+  assert.match(html,/Future or duplicate readings aren’t used for this trend/);
+  assert.match(html,/Weight: 900 lb/);
+  assert.equal(JSON.stringify(rows),before);
+});

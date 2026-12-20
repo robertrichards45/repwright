@@ -106,7 +106,7 @@ async def main():
         r = await say("remove the turkey sandwich from my food log")
         await expect(r).to_contain_text("remove it")
         await show_fuel()
-        await fuel.locator("[data-act=delFood]").first.click()
+        await fuel.locator(".fuel-journal .li").filter(has_text="Turkey sandwich").locator("[data-act=delFood]").click()
         await expect(fuel.get_by_role("button", name="Edit Turkey sandwich", exact=True)).to_have_count(0)
         check(await fuel.evaluate(TODAY) == [["Apple", 95, None]], "the food was deleted on the Nutrition screen")
         r = await say("yes")

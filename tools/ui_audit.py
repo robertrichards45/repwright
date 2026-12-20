@@ -23,7 +23,7 @@ DEVICES = [  # name, w, h, mobile
     ("se-320", 320, 568, True), ("phone-390", 390, 844, True), ("max-430", 430, 932, True),
     ("fold-closed-344", 344, 882, True),   # Galaxy Z Fold cover screen
     ("fold-open-673", 673, 841, True),     # Galaxy Z Fold inner screen, portrait-ish
-    ("duo-open-890", 890, 626, True), ("tablet-820", 820, 1180, True),
+    ("duo-open-890", 890, 626, True), ("duo-closed-466", 466, 678, True), ("duo-open-portrait-626", 626, 890, True), ("tablet-820", 820, 1180, True),
     ("landscape-844", 844, 390, True), ("desktop-1440", 1440, 900, False),
 ]
 
