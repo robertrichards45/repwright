@@ -47,7 +47,7 @@
 
 /* UI-06 · Small type floor: chart week labels were 9 px and the narrow-screen set table and tab labels 9 px.
    Raise to 10 px (still fits five tabs at 320 px wide). */
-@media(max-width:420px){.bars .bl{font-size:calc(10px * var(--ts,1))}}
+.bars .bl{font-size:calc(11px * var(--ts,1));letter-spacing:-.01em}@media(max-width:420px){.bars .bl{font-size:calc(11px * var(--ts,1))}}
 @media(max-width:320px){nav.tabs a{font-size:calc(10px * var(--ts,1));letter-spacing:-.01em}.sets th{font-size:calc(10px * var(--ts,1))}}
 
 /* UI-09 · 320 px phones (iPhone SE 1st gen, 200% zoom): the set-number column was 30 px but its button is 36 px, so

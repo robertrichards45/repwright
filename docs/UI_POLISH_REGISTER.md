@@ -18,7 +18,7 @@ Resume here after a usage reset: read the queue, check open PRs from `claude/ui-
   320, 344 (Fold cover), 390, 430, 673 (Fold inner), 890 × 626 (Duo open, side rail) and 820 (tablet) widths, dark
   and light, standard and largest text. It reports horizontal overflow, clipped text, overlapping controls, type
   under 10.5 px, broken or stretched images and empty buttons; `--shots` saves full-page screenshots to
-  `/tmp/ui-audit`. Known benign reports: overlaps with the sticky workout dock while the page is scrolled.
+  `/tmp/ui-audit`. Since batch 7 the audit ignores visually hidden text, the 44 px `::after` hit areas on small buttons, and overlaps between a sticky/fixed bar (the workout dock) and the content under it, so every report it prints is worth a look.
 - `test/ui_polish_accept.py` is the regression gate for this lane (geometry, not pixels, so content changes in
   other lanes don't break it). `test/accessibility_accept.py` and `test/foldable_layout_accept.py` remain the
   axe / touch-target / 200% zoom and foldable rail gates.
@@ -126,6 +126,17 @@ Remaining screens reviewed: exercise details (library sheet), plan preview, read
 | --- | --- | --- | --- | --- |
 | UI-29 | Readiness check-in | The four question groups ran together; labels sat flush against the chips above | 14 px between groups; labels use the app's small-caps style | ui_polish_accept |
 | UI-30 | Workout recap | Sets and volume each took a full-width tile, pushing records and feedback down | Number tiles side by side when they fit; stacked at large text | ui_polish_accept |
+
+## Batch 7 · 2026-12-19 · post-merge audit (Live Activity, Nutrition batch 3, Watch)
+
+Full `tools/ui_audit.py --shots` run on main `affaf21`, all 9 device widths. No regressions from the day's merges. The 195 reports were three false-positive classes plus one real item.
+
+| ID | Area | Finding | Change | Evidence |
+| --- | --- | --- | --- | --- |
+| UI-31 | Audit tool | 36 "clip" reports on the set-type buttons were their intentional 44 px touch-target `::after`; 38 overlaps were all the sticky dock over scrolled content; "Done" at 10 px was screen-reader-only text | Clip now measures the text itself, overlaps compare controls in the same layer only, 1 × 1 px hidden text is skipped. Self-test with a really clipped button, a real overlap and a dock overlap confirms real defects are still caught | audit re-run: 0 clip, 0 overlap |
+| UI-32 | Progress charts | Week labels under the weekly bars were 10 px (below the 10.5 px floor) | 11 px at every width; no label collisions at 320, 430 or 673 px | ui_polish_accept, accessibility_accept |
+
+Noted for the Nutrition session (not changed, their lane): the empty Food journal shows the dumbbell icon used for workouts.
 
 ## Performance proposal for the Coach, Guided and catalog owners (not implemented in this lane)
 
