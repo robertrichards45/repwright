@@ -1012,12 +1012,31 @@ window.RWLiveCoach = (() => {
       return true;
     }
 
-    async function runChangeTool(current, data) {
-      if (call !== current || (!changeTurn&&!setCapture) || !current.events || !firstToolDelivery(current,data.call_id)) return;
-      // Do not replay an action from an interrupted utterance, even if it
-      // reaches the data channel twice. Wait for a new, complete utterance.
-      if(current.reconnectTimer != null || current.awaitingSpeech || !recoveryReply(current,data.response_id)) return;
-      const interruption=current.interruption;
+    function queueChangeTool(current,data) {
+      if(call!==current||(!changeTurn&&!setCapture)||!current.events||!firstToolDelivery(current,data.call_id))return;
+      const interruption=current.interruption,input=current.lastInputItem;
+      const valid=()=>call===current&&current.interruption===interruption&&current.lastInputItem===input&&
+        !current.inputSpeech&&current.reconnectTimer==null&&!current.awaitingSpeech&&recoveryReply(current,data.response_id);
+      if(!valid())return;
+      const queue=current.actionQueue??=[];
+      if(queue.length>=6)return;
+      const source=input?["input",input]:(data.response_id?["response",data.response_id]:null);
+      queue.push({data,valid,source});
+      if(!current.actionsDraining)void drainChangeTools(current);
+    }
+    async function drainChangeTools(current){
+      current.actionsDraining=true;
+      let response=null;
+      try {
+        while(call===current&&current.actionQueue?.length){
+          const job=current.actionQueue.shift();
+          if(job.valid()&&await runChangeTool(current,job.data,job.valid,job.source))response=job;
+        }
+        // Ack each tool separately, but let the model give one compact reply.
+        if(response?.valid())current.events.send(JSON.stringify({type:"response.create"}));
+      }catch{}finally{current.actionsDraining=false;}
+    }
+    async function runChangeTool(current, data, valid, source) {
       let args = null;
       try { args = JSON.parse(data.arguments); } catch {}
       let result;
@@ -1026,17 +1045,23 @@ window.RWLiveCoach = (() => {
         if(data.name==="beyondrep_review_set"&&setCapture&&words.trim())result=reviewSet(words);
         else if(data.name==="beyondrep_review_feedback"&&setCapture?.feedback&&words.trim())result=reviewSet(words,"feedback");
         else if(data.name==="beyondrep_latest_set"&&setCapture?.latest&&args&&typeof args==="object"&&!Array.isArray(args)&&Object.keys(args).length===0)result=await setCapture.latest();
-        else if(changeTurn&&["beyondrep_change","beyondrep_confirm"].includes(data.name)&&words.trim())
-          result=await changeTurn(words,{confirm:data.name==="beyondrep_confirm"});
+        else if(changeTurn&&["beyondrep_change","beyondrep_confirm"].includes(data.name)&&words.trim()){
+          const confirming=data.name==="beyondrep_confirm";
+          const sameProposal=source&&current.proposalSource?.[0]===source[0]&&current.proposalSource?.[1]===source[1];
+          if(confirming&&sameProposal)
+            result={text:"Nothing was saved. Wait for a new answer to the review.",pending:true};
+          else result=await changeTurn(words,{confirm:confirming});
+          if(!confirming&&valid()&&result?.pending)current.proposalSource=source;
+        }
       } catch { result = null; }
-      if (call !== current || current.interruption!==interruption) return;
+      if (!valid()) return false;
       const output = result ? {say:result.text, saved:result.saved === true, awaitingAnswer:result.pending === true}
         : {say:"I couldn’t check that against your records. Ask me again or type it in Coach.", saved:false};
       try {
         current.events.send(JSON.stringify({type:"conversation.item.create", item:{type:"function_call_output", call_id:data.call_id, output:JSON.stringify(output)}}));
-        current.events.send(JSON.stringify({type:"response.create"}));
         if (result) { startIdleCountdown(current); controls(); }
-      } catch {}
+        return true;
+      } catch {return false;}
     }
 
     function clearPendingInput(current) {
@@ -1275,7 +1300,7 @@ window.RWLiveCoach = (() => {
             return;
           }
           if (data.type === "response.function_call_arguments.done") {
-            void runChangeTool(current, data);
+            queueChangeTool(current, data);
             return;
           }
           if (data.type !== "error") {

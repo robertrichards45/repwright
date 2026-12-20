@@ -19036,17 +19036,22 @@ async function coachRunToolAction(c){
   else await coachPost(null,"Coach asked for an action the app doesn’t have. Nothing changed for it.");
 }
 async function coachRunToolActions(calls){
-  coachToolQueue={rest:calls.filter(c=>c.tool!=="read").slice(0,5),at:Date.now()};
+  coachToolQueue={rest:calls.filter(c=>c.tool!=="read").slice(0,5),at:Date.now(),draining:false};
   await coachRunToolNext();
 }
 async function coachRunToolNext(){
   const q=coachToolQueue;
-  if(!q)return;
-  while(q.rest.length&&Date.now()-q.at<10*60e3){
-    if(pendingCoachChange()||coachChangeQuestion)return;
-    await coachRunToolAction(q.rest.shift());
-  }
-  if(coachToolQueue===q)coachToolQueue=null;
+  // An auto-saved action can call this again from its receipt. The outer
+  // execution owns the queue until that receipt and any readback finish.
+  if(!q||q.draining)return;
+  q.draining=true;
+  try{
+    while(coachToolQueue===q&&q.rest.length&&Date.now()-q.at<10*60e3){
+      if(pendingCoachChange()||coachChangeQuestion)return;
+      await coachRunToolAction(q.rest.shift());
+    }
+    if(coachToolQueue===q)coachToolQueue=null;
+  }finally{q.draining=false;}
 }
 // Hybrid model routing (2026-12-19): simple, unambiguous actions never reach the AI (on-device); everyday chat uses
 // the economical model; turns that lean on context or reasoning — corrections, references, several instructions,
@@ -19798,6 +19803,9 @@ async function confirmCoachChangeOnce(id, trusted=false) {
   return result || {ok:false};
 }
 async function cancelCoachChange(id) {
+  // A user cancellation must not silently run other model-suggested actions.
+  // One approved action may already be saved, but queued actions do not run.
+  if(pendingCoachChange()?.id===id)coachToolQueue=null;
   await cancelCoachChangeOnce(id);
   await coachRunCompoundNext();
 }
@@ -21653,6 +21661,7 @@ async function coachVoiceTurn(words, {confirm = false, temporaryGym, localOnly =
   if(stationHint)return {text:stationHint,saved:false};
   if(coachOverallFeedbackRequested(words))return {text:coachPrivateFeedbackHint,saved:false};
   const t = RWCoachActions.normalize(words), parsed = RWGuided.parse(words);
+  if(coachToolQueue&&coachApprovalDirection(t,parsed)!=="confirm")coachToolQueue=null;
   const yes = parsed.type === "confirm" || /^(?:yes|yeah|yep|sure|ok|okay|do it|go ahead|apply it|save it|sounds good)\b/.test(t);
   const no = parsed.type === "cancel" || /^(?:no|nope|cancel|never ?mind|don't|leave it|stop)\b/.test(t);
   const pending = pendingCoachChange();
@@ -25726,7 +25735,7 @@ async function askUnwatched(q,{typedHere=false}={}) {
   }
   if(!coachToolRun&&!coachIntentDepth&&await coachSafetyHold(q))return;
   // A new request (not a yes/no) drops any of the AI's actions still waiting their turn.
-  if(!coachToolRun&&coachToolQueue&&!coachApprovalDirection(RWCoachActions.normalize(q),RWGuided.parse(q)))coachToolQueue=null;
+  if(!coachToolRun&&coachToolQueue&&coachApprovalDirection(RWCoachActions.normalize(q),RWGuided.parse(q)) !== "confirm")coachToolQueue=null;
   if(route()==="coach"&&!coachIntentDepth&&!pendingCoachChange()){
     const early=coachIntentClassify(q);
     if(early&&(COACH_EARLY_INTENTS.has(early.intent)||early.action==="correct_last"||COACH_PLAN_INTENTS.has(early.intent)||early.intent==="next_info"&&early.read)&&await coachIntentTyped(q))return;
@@ -28412,7 +28421,8 @@ document.addEventListener("click", async e => {
     case "coachChangeConfirm": await confirmCoachChange(b.dataset.id,e.isTrusted); break;
     case "coachChangeCancel": await cancelCoachChange(b.dataset.id); break;
     case "coachChangeUndo": await undoCoachChange(b.dataset.id); break;
-    case "clearChat": if($("#coachIn"))$("#coachIn").value=""; coachDraftStore(""); CHAT = []; chatUnsaved = []; window.RWLiveCoach?.forgetRecent?.(); RWDB.put("kv", "chat", CHAT); render(); break;
+    case "clearChat": if($("#coachIn"))$("#coachIn").value=""; coachDraftStore(""); coachToolQueue=null; coachCompound=null;
+      coachChangeQuestion=null;coachChangeHandlers.clear();CHAT = []; chatUnsaved = []; window.RWLiveCoach?.forgetRecent?.(); RWDB.put("kv", "chat", CHAT); render(); break;
     case "reviewQuickBody": if(!quickBodyListen)reviewQuickBody($("#quickBodyText")?.value);break;
     case "listenQuickBody": listenQuickBody();break;
     case "saveQuickBody": await saveQuickBody();break;
