@@ -287,8 +287,9 @@ test("Pro $9.99 / Elite $19.99 tiers and interactive equipment calculator modes 
   let lastSheet = null;
   ctx.sheet = (...args) => { lastSheet = origSheet(...args); return lastSheet; };
   ctx.exerciseWeightCalculator(wkt, pinEx);
+  assert.equal(ctx.getGymMachineSpec("home", "cable-lateral-raise").ratio, undefined, "opening must not save default specs");
   lastSheet.querySelector("#pinPulleyRatio").value = "2";
-  lastSheet.dispatchEvent({ type: "change" });
+  lastSheet.dispatchEvent({ type: "change", target: lastSheet.querySelector("#pinPulleyRatio") });
   assert.match(lastSheet.querySelector("#pinCalcResult").innerHTML, /80 lb stack pin/);
   assert.match(lastSheet.querySelector("#pinCalcResult").innerHTML, /Estimated effective \(2:1\): 40 lb/);
   assert.equal(ctx.getGymMachineSpec("home", "cable-lateral-raise").ratio, "2");
@@ -300,7 +301,7 @@ test("Pro $9.99 / Elite $19.99 tiers and interactive equipment calculator modes 
   ctx.exerciseWeightCalculator(wkt, assistEx);
   assert.match(lastSheet.querySelector("#assistResult").innerHTML, /not assumed when unknown/i);
   lastSheet.querySelector("#assistBodyWeight").value = "180";
-  lastSheet.dispatchEvent({ type: "input" });
+  lastSheet.dispatchEvent({ type: "input", target: lastSheet.querySelector("#assistBodyWeight") });
   assert.match(lastSheet.querySelector("#assistResult").innerHTML, /140 lb estimated effective/);
 
   // 3. Handheld dumbbell: total basis 72 lb -> 35 lb each (5 lb steps), 70 lb pair total
@@ -308,7 +309,8 @@ test("Pro $9.99 / Elite $19.99 tiers and interactive equipment calculator modes 
   wkt.exercises = [dbEx];
   ctx.exerciseWeightCalculator(wkt, dbEx);
   lastSheet.querySelector("#hhLoadBasis").value = "total";
-  lastSheet.dispatchEvent({ type: "change" });
+  lastSheet.dispatchEvent({ type: "change", target: lastSheet.querySelector("#hhLoadBasis") });
+  assert.equal(ctx.getGymMachineSpec("home", "dumbbell-curl").basis, "total");
   assert.match(lastSheet.querySelector("#hhResult").innerHTML, /35 lb each/);
   assert.match(lastSheet.querySelector("#hhResult").innerHTML, /Pair total: 70 lb/);
 
