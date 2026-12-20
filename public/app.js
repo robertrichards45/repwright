@@ -12543,6 +12543,7 @@ function deviceChecksCard() {
   </section>`;
 }
 let ownerData = null, ownerError = "", ownerLoadVersion = 0, ownerLoading = false, ownerFilters = {env:"", build:"", feature:"", severity:"", platform:""};
+let ownerOpsExtra = { feedback: null, entitlements: null };
 const ownerKey = async () => (await RWDB.get("kv", "ownerKey").catch(() => null)) || "";
 async function ownerFetch(path, init = {}) {
   const key = await ownerKey();
@@ -12604,6 +12605,18 @@ VIEWS.owner = () => {
     <section class="card stack"><h2>Build comparison</h2>${cmp ? `<p>${esc(cmp.older.build)}: ${cmp.older.issues} issues, ${cmp.older.events} events, ${cmp.older.sessions} sessions<br>${esc(cmp.newer.build)}: ${cmp.newer.issues} issues, ${cmp.newer.events} events, ${cmp.newer.sessions} sessions</p>
       ${cmp.introduced.length ? `<p><b>New in ${esc(cmp.newer.build)}:</b> ${cmp.introduced.map(x => esc(x.label)).join("; ")}</p>` : "<p>No new issues in the latest build.</p>"}${cmp.returned.length ? `<p><b>Came back:</b> ${cmp.returned.map(x => esc(x.label)).join("; ")}</p>` : ""}` : '<p class="mute">Needs events from at least two builds.</p>'}</section>
     <section class="card stack"><h2>AI usage</h2>${usage ? `<div class="list">${Object.entries(usage.week).sort((a, b) => b[1] - a[1]).map(([k, v]) => `<div class="li row between"><span>${esc(k)}</span><span class="small">${usage.day[k] || 0} today · ${v} this week</span></div>`).join("") || '<p class="mute">No AI requests this week.</p>'}</div><p class="small mute" style="margin:0">Request counts from the server’s usage ledger. Limits: Settings on the server (daily request limit and pause switch).</p>` : '<p class="mute">The server isn’t keeping a usage ledger.</p>'}</section>
+    ${d.opsStatus || d.budget ? `<section class="card stack" id="ownerOpsAlerts"><h2>Operations & Budget Protection</h2>
+      ${d.budget ? `<p class="small" style="margin:0">Monthly AI spend: <b>$${Number(d.budget.totalUsd || 0).toFixed(4)}</b> / $${Number(d.budget.globalCapUsd || 0).toFixed(2)} cap${d.budget.paused ? " · <b>PAUSED</b>" : ""}</p>` : ""}
+      ${d.opsStatus?.alerts?.length ? `<div class="list">${d.opsStatus.alerts.map(a => `<div class="li"><span class="grow"><b>${esc(a.title)}</b><span class="small mute">${esc(a.action || "")}</span></span><span class="tag">${esc(a.severity)}</span></div>`).join("")}</div>` : '<p class="small mute" style="margin:0">All automated operational checks are healthy.</p>'}
+    </section>` : ""}
+    <section class="card stack" id="ownerSupportSection"><h2>Customer Support Inbox</h2>
+      ${ownerOpsExtra.feedback?.items?.length ? `<div class="list">${ownerOpsExtra.feedback.items.slice(0, 20).map(item => `<div class="li"><span class="grow"><b>${esc(item.category || "report")}</b> · <span class="small mute">${esc(item.status || "open")}</span><br><span class="small">${esc(item.description || "")}</span></span>${item.status !== "resolved" ? `<button type="button" class="btn sm" data-owner-fb-resolve="${esc(item.id)}">Resolve</button>` : '<span class="tag">resolved</span>'}</div>`).join("")}</div>` : '<p class="small mute" style="margin:0">No customer support reports loaded.</p>'}
+    </section>
+    <section class="card stack" id="ownerEntitlementsSection"><h2>Subscribers & Lifetime Elite</h2>
+      ${ownerOpsExtra.entitlements ? `<p class="small" style="margin:0">Active Lifetime Elite: <b>${ownerOpsExtra.entitlements.activeLifetimeCount || 0}</b> · Active paid subscriptions: <b>${ownerOpsExtra.entitlements.activeSubscriptionCount || 0}</b></p>` : ""}
+      <form id="ownerGrantForm" class="row wrap" style="gap:6px"><input type="text" id="ownerGrantSubject" placeholder="Account subject ID" required style="flex:1;min-width:160px"><input type="text" id="ownerGrantReason" placeholder="Reason (e.g. Founding tester)" style="flex:1;min-width:160px"><button type="submit" class="btn sm pri">Grant Lifetime Elite</button></form>
+      ${ownerOpsExtra.entitlements?.grants?.filter(g => g.status === "active").length ? `<div class="list">${ownerOpsExtra.entitlements.grants.filter(g => g.status === "active").slice(0, 15).map(g => `<div class="li"><span class="grow"><b>${esc(g.subject)}</b><span class="small mute">${esc(g.tier)} · ${esc(g.kind)}${g.reason ? " · " + esc(g.reason) : ""}</span></span><button type="button" class="btn sm ghost" data-owner-grant-revoke="${esc(g.id)}">Revoke</button></div>`).join("")}</div>` : ""}
+    </section>
     <section class="card stack"><h2>Automatic recovery</h2><p class="small mute" style="margin:0">Approved strategies; each is bounded and never deletes data, bypasses sign-in, raises spending or runs downloaded code.</p>
       <div class="list">${Object.entries(window.RWDiagnostics?.STRATEGIES || {}).map(([k, v]) => `<div class="li"><b>${esc(k)}</b><span class="small mute"> up to ${v.maxAttempts}× · verified when ${esc(v.verify)}</span></div>`).join("")}</div></section>
     <button class="btn ghost" data-act="ownerForget">Forget the owner key on this device</button>
@@ -12618,6 +12631,26 @@ VIEWS.owner.after = () => {
     catch (e) { toast(`Not saved: ${e.message}`); }
   });
   if (!ownerData && !ownerError && !ownerLoading && SERVER.owner) void ownerLoad();
+  if (ownerData && SERVER.owner) {
+    if (!ownerOpsExtra.feedback) ownerFetch("api/owner/feedback").then(r => { ownerOpsExtra.feedback = r; if (routeName() === "owner") render(); }).catch(() => {});
+    if (!ownerOpsExtra.entitlements) ownerFetch("api/owner/entitlements").then(r => { ownerOpsExtra.entitlements = r; if (routeName() === "owner") render(); }).catch(() => {});
+  }
+  $$("[data-owner-fb-resolve]").forEach(btn => btn.onclick = async () => {
+    try { await ownerFetch("api/owner/feedback/status", {method:"POST", body:JSON.stringify({id:btn.dataset.ownerFbResolve, status:"resolved"})}); ownerOpsExtra.feedback = null; render(); toast("Ticket resolved."); }
+    catch (e) { toast(`Not saved: ${e.message}`); }
+  });
+  $("#ownerGrantForm")?.addEventListener("submit", async e => {
+    e.preventDefault();
+    const subject = $("#ownerGrantSubject")?.value?.trim();
+    const reason = $("#ownerGrantReason")?.value?.trim() || "Founding tester";
+    if (!subject) return;
+    try { await ownerFetch("api/owner/entitlements/grant", {method:"POST", body:JSON.stringify({subject, reason})}); ownerOpsExtra.entitlements = null; render(); toast("Lifetime Elite granted."); }
+    catch (err) { toast(`Failed: ${err.message}`); }
+  });
+  $$("[data-owner-grant-revoke]").forEach(btn => btn.onclick = async () => {
+    try { await ownerFetch("api/owner/entitlements/revoke", {method:"POST", body:JSON.stringify({grantId:btn.dataset.ownerGrantRevoke})}); ownerOpsExtra.entitlements = null; render(); toast("Grant revoked."); }
+    catch (err) { toast(`Failed: ${err.message}`); }
+  });
 };
 VIEWS.more = () => {
   const shortcuts = [["plan","Plans","train"],["fuel","Nutrition","fuel"],["profile","Profile","you"],["settings","Settings","more"]];
