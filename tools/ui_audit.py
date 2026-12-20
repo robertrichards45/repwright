@@ -68,11 +68,20 @@ ACTIVE = """async () => { const now = Date.now();
 PROBE = r"""() => {
   const out = {clip:[], overlap:[], under:[], tiny:[], wrap:[], img:[], empty:[], hscroll:false};
   const vis = el => { const r = el.getBoundingClientRect(), cs = getComputedStyle(el);
+    if (r.width <= 1 && r.height <= 1) return false;  // visually hidden (.sr, .sr-only)
     if (!(r.width > 0 && r.height > 0 && cs.visibility !== 'hidden' && cs.display !== 'none' && !el.closest('[hidden],[aria-hidden=true],dialog:not([open])'))) return false;
     const shut = el.closest('details:not([open])'); return !shut || shut.querySelector(':scope>summary')?.contains(el); };
   const label = el => (el.getAttribute('aria-label') || el.textContent || '').trim().replace(/\s+/g,' ').slice(0,40) || el.tagName;
   const scrollerUp = el => { for (let p = el.parentElement; p && p !== document.body; p = p.parentElement) {
       const o = getComputedStyle(p).overflowX; if (o === 'auto' || o === 'scroll') return true; } return false; };
+  // Text that is wider than its control. scrollWidth alone also counts the 44 px ::after hit areas on small
+  // buttons (.typ, .pv), which are intentional touch targets, so measure the text itself.
+  const textOverflows = el => { const rg = document.createRange(); rg.selectNodeContents(el);
+    const tr = rg.getBoundingClientRect(), er = el.getBoundingClientRect(); return tr.width > er.width + 2; };
+  // The workout dock and other sticky/fixed bars float over scrolled content by design; only overlaps between
+  // controls in the same layer are defects.
+  const layer = el => { for (let p = el; p && p !== document.body; p = p.parentElement) {
+      const pos = getComputedStyle(p).position; if (pos === 'sticky' || pos === 'fixed') return p; } return null; };
   out.hscroll = document.documentElement.scrollWidth > innerWidth + 1;
   const view = document.querySelector('#view') || document.body;
   const tabs = document.querySelector('nav.tabs')?.getBoundingClientRect();
@@ -80,13 +89,13 @@ PROBE = r"""() => {
   for (const el of ctrls) {
     const cs = getComputedStyle(el);
     if (el.tagName === 'BUTTON' && !label(el).replace(el.tagName,'') && !el.querySelector('img[alt],svg[aria-label],[aria-label]')) out.empty.push(el.outerHTML.slice(0,80));
-    if (el.tagName !== 'INPUT' && el.tagName !== 'SELECT' && el.scrollWidth > el.clientWidth + 2 && cs.overflowX !== 'auto' && !scrollerUp(el)) out.clip.push('ctrl ' + label(el));
+    if (el.tagName !== 'INPUT' && el.tagName !== 'SELECT' && el.scrollWidth > el.clientWidth + 2 && textOverflows(el) && cs.overflowX !== 'auto' && !scrollerUp(el)) out.clip.push('ctrl ' + label(el));
     if (cs.textOverflow === 'ellipsis' && el.scrollWidth > el.clientWidth + 1) out.clip.push('ellipsis ' + label(el));
   }
   // overlap between distinct controls (ignores nested)
   const R = ctrls.map(e => [e, e.getBoundingClientRect()]);
   for (let i = 0; i < R.length; i++) for (let j = i + 1; j < R.length; j++) {
-    const [a, ra] = R[i], [b, rb] = R[j]; if (a.contains(b) || b.contains(a)) continue;
+    const [a, ra] = R[i], [b, rb] = R[j]; if (a.contains(b) || b.contains(a) || layer(a) !== layer(b)) continue;
     const ix = Math.min(ra.right, rb.right) - Math.max(ra.left, rb.left), iy = Math.min(ra.bottom, rb.bottom) - Math.max(ra.top, rb.top);
     if (ix > 4 && iy > 4 && getComputedStyle(a).position !== 'fixed' && getComputedStyle(b).position !== 'fixed') out.overlap.push(label(a) + ' x ' + label(b));
   }

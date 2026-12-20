@@ -28,6 +28,11 @@ From this change on:
 
 Before editing, fetch current `main`, check open PRs and this log, and record your scope and files. If scopes overlap, use one implementation owner or agree boundaries before editing. Do not reset or overwrite someone else's work. Link tests and handoffs to the exact candidate. Distinguish mocked/browser verification, deployed verification, and physical-device verification. Do not run paid AI tests without approval.
 
+## Copilot · Coach workout editing · 2026-12-20
+
+- Branch `copilot/coach-workout-editing`; leave Dot's PR #977 and `main` untouched. Extend the existing `beyondrep-change` operation schema rather than adding a second write path. Replacement destinations resolve against the full eligible exercise library; replacement operations may include `minutes` for strength-to-cardio or `sets` and `reps` for cardio-to-strength, for planned and in-progress workouts. Cross-type changes without explicit targets are rejected. Multi-operation plan and AI workout proposals are atomic: any rejected operation prevents all requested edits from being saved. Over-limit batches reject instead of silently truncating.
+- Keep saved-plan equipment, avoidance and movement restrictions in the app validation callback. Confirm through existing review, compare-and-put, persistence readback and Undo behavior. Automated provider testing must remain mocked unless separately approved.
+
 ## Claude · OpenAI model shutdown switch · 2026-12-19
 
 - Release blocker: production runs gpt-4.1-mini (shuts down Jan 14, 2027) and the Coach voice uses gpt-4o-mini-tts (Jan 6). Owner approved preparing the switch. Branch `claude/model-shutdown-switch`. Details and owner actions: [MODEL_SHUTDOWN_SWITCH.md](MODEL_SHUTDOWN_SWITCH.md).
@@ -492,6 +497,9 @@ Dot owns the exact start-and-skip phrasing in `public/coach-actions.js`, the Coa
 - Claude (device lane), 2026-12-19: workouts from other apps are imported from Apple Health as normal sessions (`source:"health"`, name like "Run · Strava", `imported:{app, uuid, type, kcal, note}`). Coach sees them through `coachSystem`'s recent sessions already. Coach session, optional: mention `imported.app`, and treat `imported.note` (strength from another app: time and heart rate only, no sets) so the Coach doesn't read missing sets as a skipped workout. They don't count toward planned-day completion (reminders exclude `source:"health"`; `matchesPlanDay` doesn't match them).
 - Claude (device lane), 2026-12-19: `test/workout_music_accept.py` failed after PR #956; fixed on main by 0ded4449 (resolved).
 - Claude (device lane), 2026-12-19: watch heart rate. At the finish, strength sets can now carry `z.hr` (average heart rate during that set, from the watch) and sessions `heartRate:{avg,max,samples,source:"Apple Watch"}`. Coach already gets `z.hr` through `coachSystem`. Coach session, optional: use set heart rate for effort and rest advice. Dot: the finish flow is untouched; heart rate is added afterwards by `attachWatchHeartRate()` and only fills empty `hr` fields.
+### Dot · Coach P0 #976 · first integration
+Dot is working on device-saved memory retrieval and workout substitutions on the existing Coach execution paths. Scope: `public/coach-memory.js`, `public/coach-actions.js`, matching/validation and readback boundaries in `public/app.js`, and matching fixtures. This batch does not alter authentication, cloud account storage, raw-conversation retention, voice transport, Learn Center, or TestFlight. Do not interpret device-only memory tests as cross-device proof. Keep profile/equipment and safe load rules in both local and provider-suggested changes.
+
 ## Codex · adaptive Nutrition review · 2026-12-19
 
 - Owner provided Claude's handoff for #973 (open scanner and fill the camera frame), then the unfinished adaptive nutrition estimator. Verify and merge #973 on its own after its required checks. Adaptive work uses a separate branch and the existing review and target controls. It adds deterministic, evidence-confirmed estimation, explicit target confirmation, exact local transaction/readback and Undo. The scope is limited to Nutrition review and Coach's adaptive question response. Native Watch, workouts, other Coach edits, restaurant sources and other active branches remain under their owners.
