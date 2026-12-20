@@ -15,8 +15,8 @@ Reviewed: 2026-12-18 by Claude (UI lane), frame-by-frame contact sheets.
 
 | Status | Catalog exercises |
 | --- | --- |
-| Verified exact picture | 291 |
-| Close match, labelled with what is shown | 5 |
+| Verified exact picture | 296 |
+| Close match, labelled with what is shown | 0 |
 | No picture (marked unavailable) | 0 |
 | Removed as incorrect | 4 |
 | Catalog total | 296 |
@@ -36,11 +36,6 @@ A further 875 reference entries (`public/exercise-reference.js`) carry written i
 
 | Exercise | Picture | Label shown to the user |
 | --- | --- | --- |
-| Half-kneeling landmine press | landmine-press | standing landmine press |
-| Outdoor cycling | cycling | stationary bike |
-| Outdoor run | running | running on a treadmill |
-| Brisk walk (outdoors) | walking | walking on a treadmill |
-| Swimming | swimming | dry-land swim bench |
 
 ## Verified exact
 
@@ -167,6 +162,7 @@ A further 875 reference entries (`public/exercise-reference.js`) carry written i
 | Arnold press | arnold-press |
 | Machine shoulder press | machine-shoulder-press |
 | Smith machine shoulder press | smith-machine-shoulder-press |
+| Half-kneeling landmine press | half-kneeling-landmine-press |
 | Landmine press (standing, two hands) | landmine-press-two-hands |
 | Push press | push-press |
 | Pike push-up | pike-push-up |
@@ -301,6 +297,7 @@ A further 875 reference entries (`public/exercise-reference.js`) carry written i
 | Machine crunch | machine-crunch |
 | Medicine ball slam | medicine-ball-slam |
 | Spin bike — steady | spin-bike-steady |
+| Outdoor cycling | outdoor-cycling |
 | Low-impact bodyweight interval circuit | low-impact-interval-circuit |
 | Spin bike — intervals | spin-bike-intervals |
 | Air bike — intervals | assault-bike |
@@ -313,9 +310,12 @@ A further 875 reference entries (`public/exercise-reference.js`) carry written i
 | Rowing machine — intervals | rowing |
 | Ski erg | skierg |
 | Stair climber | stair-climber |
+| Outdoor run | outdoor-run |
+| Brisk walk (outdoors) | brisk-walk-outdoors |
 | Jump rope | jump-rope |
 | Burpee | burpee |
 | Battle ropes | battle-ropes |
+| Swimming | swimming |
 | Box jump | box-jump |
 | Broad jump | broad-jump |
 | Jump squat | jump-squat |

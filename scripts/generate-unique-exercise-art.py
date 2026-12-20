@@ -135,6 +135,11 @@ SPECS = {
     "wide-grip-seated-cable-row": ("sit_floor", "cable_mid", "2arm", -88, 4, 4, 0, 4, -92, 46, 122, 0, 4, 102),
     "dumbbell-wrist-curl": ("chair", "db1", "2arm", -82, 42, 0, 0, 90, -82, 42, -22, 0, 90, 103),
     "incline-y-raise": ("incline_prone", "db2", "2arm", -138, 88, 88, 42, 85, -138, -42, -42, 42, 85, 104),
+    "outdoor-run": ("stand_walk", "none", "2leg", -76, 35, -55, 65, 115, -74, -25, -75, 125, 55, 105),
+    "brisk-walk-outdoors": ("stand_walk", "none", "2leg", -86, 65, 45, 78, 95, -86, 105, 85, 102, 82, 106),
+    "outdoor-cycling": ("bike", "bike", "2leg", -62, 22, 22, 28, 92, -62, 22, 22, 78, 42, 107),
+    "swimming": ("prone", "none", "2arm", 178, -160, -160, 178, 178, 178, 35, 35, 172, 172, 108),
+    "half-kneeling-landmine-press": ("half_kneel", "landmine", "1arm", -86, 38, -62, 0, 90, -86, -48, -48, 0, 90, 109),
 }
 
 

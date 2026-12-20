@@ -48,7 +48,7 @@
     "Bodyweight lunge": "forward-lunge",
     "Bodyweight squat": "bodyweight-squat",
     "Box squat": "box-squat",
-    "Brisk walk (outdoors)": "walking",
+    "Brisk walk (outdoors)": "brisk-walk-outdoors",
     "Burpee": "burpee",
     "Cable anti-rotation hold": "cable-anti-rotation-hold",
     "Cable chest press": "cable-chest-press",
@@ -123,7 +123,7 @@
     "Good morning": "good-morning",
     "Hack squat (machine)": "hack-squat",
     "Half-kneeling Pallof press (cable)": "half-kneeling-pallof-press",
-    "Half-kneeling landmine press": "landmine-press",
+    "Half-kneeling landmine press": "half-kneeling-landmine-press",
     "Half-kneeling single-arm cable row": "single-half-kneeling-cable-row",
     "Hammer curl": "hammer-curl",
     "Handstand push-up": "handstand-push-up",
@@ -178,8 +178,8 @@
     "Neutral-grip dumbbell press": "neutral-grip-dumbbell-press",
     "Neutral-grip pull-up": "neutral-grip-pull-up",
     "Nordic hamstring curl": "nordic-hamstring-curl",
-    "Outdoor cycling": "cycling",
-    "Outdoor run": "running",
+    "Outdoor cycling": "outdoor-cycling",
+    "Outdoor run": "outdoor-run",
     "Overhead cable triceps extension": "overhead-tricep-extension",
     "Pallof press (band)": "banded-pallof-press",
     "Pallof press (cable)": "pallof-press",
@@ -317,13 +317,7 @@
     "Supported balance — side steps": "supported-balance-side-steps",
     "Supported balance — heel-to-toe walk": "supported-balance-heel-to-toe"
   },
-  "closeMatchLabels": {
-    "Outdoor run": "running on a treadmill",
-    "Brisk walk (outdoors)": "walking on a treadmill",
-    "Outdoor cycling": "stationary bike",
-    "Swimming": "dry-land swim bench",
-    "Half-kneeling landmine press": "standing landmine press"
-  },
+  "closeMatchLabels": {},
   "added": {
     "Box squat": "Everkinetic squat-to-bench-with-barbell, reviewed 2026-12-18",
     "Dumbbell squat (dumbbells at sides)": "Everkinetic squats-using-dumbbells, reviewed 2026-12-18",
