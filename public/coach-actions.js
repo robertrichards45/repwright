@@ -3350,6 +3350,74 @@
     }
     return {next:{...clone(program), blocks:finish(blocks)}, rows, count, weeks:[a, b]};
   }
+  // "Superset curls with pushdowns", "pair curls and pushdowns as a superset every week", "make curls and pushdowns a
+  // superset on Friday", and back: "stop supersetting curls and pushdowns", "unpair curls and pushdowns".
+  // scope and dow are read as the order reader reads them; null scope is asked.
+  function parseSuperset(text) {
+    const t = listWords(text);
+    if (!t || String(text).includes("?") || (ADVICE.test(t) && !/^(?:superset|pair)\b/.test(t))) return null;
+    let body = t, tail = null, day = null, m, action;
+    const s = / (from now on|going forward|permanently|for good|every week|each week|this week only|this week|next week)$/.exec(body);
+    if (s) { tail = s[1]; body = body.slice(0, s.index); }
+    const d = / (?:on|for|in) ((?:my |the |every |each |next |this )?(?:today|tomorrow|(?:sun|mon|tues|wednes|thurs|fri|satur)day)(?:s|'s)?(?: workouts?| sessions?)?)$/.exec(body);
+    if (d) { day = listDayRef(d[1]); if (!day) return null; body = body.slice(0, d.index); }
+    if ((m = /^(?:superset|pair(?: up)?) (.+?) (?:with|and) (.+?)(?: (?:as a |in a |into a )?superset| together)?$/.exec(body))
+      || (m = /^(?:make|put|turn) (.+?) and (.+?) (?:a |into a |in a )superset$/.exec(body))
+      || (m = /^do (.+?) and (.+?) (?:as a |in a )superset$/.exec(body))) action = "pair";
+    else if ((m = /^(?:stop supersetting|unpair|split up|separate|unsuperset|un-superset|break up) (.+?) (?:and|from) (.+?)(?: superset)?$/.exec(body))
+      || (m = /^(?:take|remove) (.+?) and (.+?) out of (?:the |their |a )?superset$/.exec(body))) action = "unpair";
+    else return null;
+    const exercise = listName(m[1]), other = listName(m[2]);
+    if (!exercise || !other || exercise === other) return null;
+    const scope = tail ? (/week/.test(tail) && !/every|each/.test(tail) ? "week" : "program") : day?.scope || null;
+    return {action, exercise, other, dow:day ? day.dow : null, scope, ...(day?.next ? {next:true} : {}), ...(tail === "next week" ? {nextWeek:true} : {})};
+  }
+  // Pairs two exercises as a superset (the second moves right after the first, the first rests 0 seconds into it and the
+  // pair rests the longer of their two rests), or takes them back apart. Only days with exactly one of each change, and a
+  // lift already in another superset is left alone.
+  function planSuperset(program, {action, exId, otherId, dow = null, scope = "program", currentWeek, week = currentWeek}, library) {
+    const ex = library.find(x => x.id === exId), other = library.find(x => x.id === otherId);
+    if (!ex || !other || exId === otherId) return {invalid:"I couldn’t find those exercises in the library."};
+    const [a, b] = weekRange(program, scope, currentWeek, week);
+    const blocks = isolateWeeks(program, a, b), rows = [];
+    let count = 0, seen = 0, already = 0, busy = 0;
+    for (const block of blocks.filter(x => x._target)) for (const day of block.days) {
+      if (dow != null && day.dow !== dow) continue;
+      if (day.items.filter(x => x.exId === exId).length !== 1 || day.items.filter(x => x.exId === otherId).length !== 1) continue;
+      seen++;
+      const first = day.items.find(x => x.exId === exId), second = day.items.find(x => x.exId === otherId);
+      const label = `${day.name} · week${block.weeks.length > 1 ? "s" : ""} ${block.weeks[0]}${block.weeks.length > 1 ? "–" + block.weeks.at(-1) : ""}`;
+      if (action === "pair") {
+        const together = first.group && first.group === second.group;
+        if (together && day.items.indexOf(second) === day.items.indexOf(first) + 1) { already++; continue; }
+        if ((first.group || second.group) && !together) { busy++; continue; }
+        const letter = together ? first.group : ["A", "B", "C"].find(g => !day.items.some(x => x.group === g));
+        if (!letter) { busy++; continue; }
+        const items = day.items.filter(x => x !== second);
+        items.splice(items.indexOf(first) + 1, 0, second);
+        const pairRest = Math.max(Number(first.rest) || 0, Number(second.rest) || 0) || 90;
+        first.group = second.group = letter; first.rest = 0; second.rest = pairRest;
+        day.items = items;
+        count++;
+        if (rows.length < 6) rows.push({label, before:`${itemName(first, library)}, ${itemName(second, library)}`, after:`Superset ${letter}: ${itemName(first, library)} + ${itemName(second, library)}, ${pairRest} s rest after`});
+      } else {
+        if (!first.group || first.group !== second.group) { already++; continue; }
+        const letter = first.group, restAfter = Number(second.rest) || 90;
+        delete first.group; delete second.group;
+        if (!(Number(first.rest) > 0)) first.rest = restAfter;
+        const left = day.items.filter(x => x.group === letter);
+        if (left.length === 1) delete left[0].group;
+        count++;
+        if (rows.length < 6) rows.push({label, before:`Superset ${letter}: ${itemName(first, library)} + ${itemName(second, library)}`, after:`${itemName(first, library)} and ${itemName(second, library)} on their own, ${restAfter} s rest each`});
+      }
+    }
+    if (!count) {
+      if (!seen) return {invalid:`${ex.n} and ${other.n} aren’t in the same workout in that part of your plan. Nothing changed.`, reason:"missing"};
+      if (busy && action === "pair") return {invalid:`${ex.n} or ${other.n} is already in another superset there. Take that one apart first. Nothing changed.`, reason:"busy"};
+      return {invalid:action === "pair" ? `${ex.n} and ${other.n} are already a superset there. Nothing changed.` : `${ex.n} and ${other.n} aren’t a superset there. Nothing changed.`, reason:"already"};
+    }
+    return {next:{...clone(program), blocks:finish(blocks)}, rows, count, skipped:busy, weeks:[a, b]};
+  }
   // "Make rows 3x8 this week", "change curls to 4 sets of 12 on Thursday", "set bench to 185 lb tomorrow",
   // "change the rest on squats to 3 minutes next week". Needs a day or week; "from now on" stays with the
   // future-lift editor. changes holds sets, reps, load and/or rest (seconds).
@@ -5753,7 +5821,7 @@
   }
 
   const api = {normalize, scopeOf, intent, parseRelativeLoad, parseStartTodayWorkout, parseResumeActiveWorkout, isUnsupportedWorkoutStart, matchExercise, parseHistoryCorrection, planHistoryCorrection, parseExactSidedHistoryCorrection, isExactSidedHistoryLead, planReplace,parseFuturePhaseTarget,parseFuturePhaseActivity,parseFuturePhaseRoutine,parseFuturePhaseRoutineBundle,planFuturePhaseTarget,planFuturePhaseRoutineBundle,
-    planEquipmentCap, planShorten, cardioSeconds, cardioInterval, planDays, parseAddTrainingDay, planPrescription, planSetTarget, parseSetTargetChange, parseExerciseListChange, planExerciseListChange, parseExerciseMove, planExerciseMove, parseExerciseOrder, planExerciseOrder, parseDayMove, parseDayCopy, planDayMove, namedPlanDay, parseDayRemove, planDayRemove, parseDayRename, planDayRename, parseBulkLoad, planBulkLoad, parseDeload, planDeload, parseBuildToday, parseNoOutdoor, parseGearToday, parseRebuild, parseEmphasis, planEmphasis, parseNeverExercise, parseTravel, travelWindow, parseEasierToday, parseIntensity, planIntensity, parseScopedPrescription, activeSetTargets, materializeSetTargets, storeSetTargets, setTargetsSummary, normalizeSetRows, startingSetRows, planComparableFeedbackIncrease, parseRemaining, singleSetTargetEdit, parseSkipWorkingSet, extractProposal, applyOperations, estimateDayMinutes, feedbackSignals, feedbackProposal, hasWorkoutFeedbackWarning, explicitEffortOwner, automaticEffortReply, automaticCardioEarlyReply, parseReplace, matchReplacement,
+    planEquipmentCap, planShorten, cardioSeconds, cardioInterval, planDays, parseAddTrainingDay, planPrescription, planSetTarget, parseSetTargetChange, parseExerciseListChange, planExerciseListChange, parseExerciseMove, planExerciseMove, parseExerciseOrder, planExerciseOrder, parseSuperset, planSuperset, parseDayMove, parseDayCopy, planDayMove, namedPlanDay, parseDayRemove, planDayRemove, parseDayRename, planDayRename, parseBulkLoad, planBulkLoad, parseDeload, planDeload, parseBuildToday, parseNoOutdoor, parseGearToday, parseRebuild, parseEmphasis, planEmphasis, parseNeverExercise, parseTravel, travelWindow, parseEasierToday, parseIntensity, planIntensity, parseScopedPrescription, activeSetTargets, materializeSetTargets, storeSetTargets, setTargetsSummary, normalizeSetRows, startingSetRows, planComparableFeedbackIncrease, parseRemaining, singleSetTargetEdit, parseSkipWorkingSet, extractProposal, applyOperations, estimateDayMinutes, feedbackSignals, feedbackProposal, hasWorkoutFeedbackWarning, explicitEffortOwner, automaticEffortReply, automaticCardioEarlyReply, parseReplace, matchReplacement,
     parseEquipmentCap, parseDays, parseTime, parseCardioSection, parseCardioSplit, parseActivePhaseActivity, parseActivePhaseRoutine, parseActivePhaseRoutineBundle, parseUnscopedPhaseRoutineBundle, allocateCardioSplit, cardioSectionTiming, cardioMachine, parseGym, parseNamedSetCorrection, parseCurrentNamedSetStatus, parseNextSetTargets, parseNamedSavedSetNote, isNamedSetNoteReadRequest, parseCurrentNamedRoundStatus, parseSavedPortionIntake, parseBodyMeasurementReport, coachWorkoutRemainingRequested, parseGuidedPortionSnapshot, parseNutrition, planNutrition, scopeQuestion, weekRange, isolateWeeks};
   api.cardioExercise = cardioExercise;
   api.shiftSessionTime = shiftSessionTime;

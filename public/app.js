@@ -24502,6 +24502,9 @@ async function coachChangeTurnInner(q, stage = "all") {
   // "Put squats first on my leg day": that plan day in every week.
   if(order?.dayName&&!(order=await coachNamedPlanDay(q,order)))return true;
   if(order&&(!ACTIVE||["tomorrow","date","week","phase","program"].includes(order.scope))){await coachExerciseOrder(q,order);return true;}
+  // "Superset curls with pushdowns every week", "stop supersetting curls and pushdowns".
+  const superset=C.parseSuperset(q);
+  if(superset&&(!ACTIVE||["tomorrow","date","week","phase","program"].includes(superset.scope))){await coachSuperset(q,superset);return true;}
   let scopedRx=C.parseScopedPrescription(q,{units:S.settings.units});
   // "Make lunges 3x8 on my leg day": that plan day in every week.
   if(scopedRx?.dayName&&!(scopedRx=await coachNamedPlanDay(q,scopedRx)))return true;
@@ -25013,6 +25016,7 @@ async function coachResume(q, asked, scope) {
   if (asked.kind === "dayRemove") return coachDayRemove(q, {...asked.request, scope});
   if (asked.kind === "intensity") return coachIntensity(q, {...asked.request, scope:scope === "phase" ? "phase" : "program"});
   if (asked.kind === "exerciseOrder") return coachExerciseOrder(q, {...asked.request, scope});
+  if (asked.kind === "superset") return coachSuperset(q, {...asked.request, scope});
   if (asked.kind === "scopedPrescription") return coachScopedPrescription(q, {...asked.request, scope});
   if (asked.kind === "openLiftTargets") return scope === "occurrence"
     ? coachScopedPrescription(q, {exercise:asked.request.name, exId:asked.request.exId, changes:asked.request.changes, dow:null, scope:"occurrence"})
@@ -25689,6 +25693,41 @@ async function coachExerciseOrder(q,request){
   const title=request.where==="first"?`Do ${ex.n} first`:request.where==="last"?`Do ${ex.n} last`:`Do ${ex.n} ${request.where} ${other.n}`;
   return offerProgramPlan(q,plan,{title,label,major:!["week","tomorrow","date","current"].includes(target.scope),
     reason:"Only the order changes. Sets, reps, weights and your completed workouts stay as they are.",
+    confirm:`${title} in ${plan.count||0} planned ${plan.count===1?"workout":"workouts"} (${scopeInSentence(label)}). Should I save it? Earlier versions stay in Edit history.`});
+}
+// "Superset curls with pushdowns every week": the two lifts become one superset in each planned day that has both,
+// through the same review, read-back and undo as an order change; "stop supersetting curls and pushdowns" takes them apart.
+async function coachSuperset(q,request){
+  const p=prog(),lib=coachKnownExercises();
+  if(!p)return coachPost(q,"You don’t have a saved program to change yet. Start one in Plan, or ask me to build one.");
+  const context=p.blocks.flatMap(b=>b.days.flatMap(d=>d.items.map(i=>i.exId)));
+  const find=name=>{const ex=RWCoachActions.matchExercise(name,lib,context);return ex&&context.includes(ex.id)?ex:null;};
+  const ex=find(request.exercise),other=find(request.other);
+  if(!ex)return coachPost(q,`I couldn’t find “${request.exercise}” in your plan. What’s it called there? Nothing changed.`);
+  if(!other)return coachPost(q,`I couldn’t find “${request.other}” in your plan. What’s it called there? Nothing changed.`);
+  if(ex.id===other.id)return coachPost(q,`${ex.n} can’t be a superset with itself. Nothing changed.`);
+  const pair=request.action==="pair",named=typeof request.dow==="number"?DOWL[request.dow]:null;
+  if(request.scope==="date"&&!request.next&&named&&request.dow===trainingDate().getDay())request={...request,scope:"current"};
+  if(!request.scope){
+    const what=pair?`superset ${ex.n} with ${other.n}`:`take ${ex.n} and ${other.n} out of their superset`;
+    if(named)return coachAsk(q,`Should I ${what} for next ${named}’s workout only, or every ${named} in this program?`,
+      {kind:"superset",request:{...request,next:true}},[["date",`Next ${named} only`],["program",`Every ${named}`]]);
+    return coachAsk(q,`Should I ${what} for this week only, or every week in this program?`,
+      {kind:"superset",request},[["week","This week"],["program","Every week"]]);
+  }
+  if(request.scope==="history")return coachPost(q,"To change a workout you already logged, open it in History. Nothing changed.");
+  if(ACTIVE&&request.scope==="current")return coachPost(q,"Today’s workout is already running. Change it in Train, or name a future workout to change. Nothing changed.");
+  const target=coachPlanTarget(request.scope,named&&request.scope==="date"?`next ${named}`:request.nextWeek?"next week":q);
+  let dow=target.dow,label=target.label;
+  if(["week","phase","program"].includes(request.scope)){
+    dow=named?request.dow:null;
+    if(named)label=target.scope==="program"?`Every ${named} in this program`:target.scope==="phase"?`Every ${named} for the rest of this phase`:`${named} in week ${target.week}`;
+  }
+  const plan=RWCoachActions.planSuperset(p,{action:request.action,exId:ex.id,otherId:other.id,dow,scope:target.scope,currentWeek:curWeek(),week:target.week},lib);
+  const title=pair?`Superset ${ex.n} with ${other.n}`:`Take ${ex.n} and ${other.n} out of their superset`;
+  return offerProgramPlan(q,plan,{title,label,major:!["week","tomorrow","date","current"].includes(target.scope),
+    reason:pair?`${other.n} moves right after ${ex.n}, with no rest between them and the longer of their rests after the pair.${plan.skipped?` ${plan.skipped===1?"One workout":`${plan.skipped} workouts`} where one of them is already in another superset stay as they are.`:""} Sets, reps, weights and completed workouts stay as they are.`
+      :`Each lift gets its own rest again. Sets, reps, weights and completed workouts stay as they are.`,
     confirm:`${title} in ${plan.count||0} planned ${plan.count===1?"workout":"workouts"} (${scopeInSentence(label)}). Should I save it? Earlier versions stay in Edit history.`});
 }
 // "Make rows 3x8 this week", "change curls to 4 sets of 12 on Thursday", "set bench to 185 lb

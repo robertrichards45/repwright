@@ -215,3 +215,26 @@ test("an exercise added to or taken out of every workout changes each planned da
   const remove = C.parseExerciseListChange("take the front plank out of every workout");
   assert.deepEqual([remove.action, remove.exercise, remove.scope], ["remove", "front plank", "program"]);
 });
+
+test("two lifts become a superset in each day that has both, and come back apart", () => {
+  const p = big12WeekProgram();
+  const day = p.blocks[0].days.find(d => d.items.some(i => i.ex === "Front plank") && d.items.filter(i => i.kind === "acc").length >= 2);
+  const [x, y] = day.items.filter(i => i.kind === "acc" && i.exId !== "front-plank" && !i.group);
+  assert.deepEqual(C.parseSuperset("superset curls with triceps pushdowns every week"), { action: "pair", exercise: "curls", other: "triceps pushdowns", dow: null, scope: "program" });
+  assert.equal(C.parseSuperset("stop supersetting curls and pushdowns this week").action, "unpair");
+  assert.equal(C.parseSuperset("make curls and pushdowns a superset on friday").dow, 5);
+  assert.equal(C.parseSuperset("should I superset curls and pushdowns?"), null);
+  const paired = C.planSuperset(p, { action: "pair", exId: y.exId, otherId: x.exId, scope: "program", currentWeek: 1 }, LIB);
+  const after = paired.next.blocks[0].days.find(d => d.name === day.name && d.dow === day.dow).items;
+  const i = after.findIndex(it => it.exId === y.exId);
+  assert.equal(after[i + 1].exId, x.exId, "the second lift moves right after the first");
+  assert.ok(after[i].group && after[i].group === after[i + 1].group);
+  assert.equal(after[i].rest, 0);
+  assert.equal(after[i + 1].rest, Math.max(Number(x.rest) || 0, Number(y.rest) || 0));
+  assert.match(C.planSuperset(paired.next, { action: "pair", exId: y.exId, otherId: x.exId, scope: "program", currentWeek: 1 }, LIB).invalid, /already a superset/);
+  const apart = C.planSuperset(paired.next, { action: "unpair", exId: y.exId, otherId: x.exId, scope: "program", currentWeek: 1 }, LIB);
+  const back = apart.next.blocks[0].days.find(d => d.name === day.name && d.dow === day.dow).items;
+  assert.ok(back.every(it => !it.group));
+  assert.ok(back.find(it => it.exId === y.exId).rest > 0, "the first lift gets its own rest again");
+  assert.match(C.planSuperset(p, { action: "unpair", exId: y.exId, otherId: x.exId, scope: "program", currentWeek: 1 }, LIB).invalid, /aren’t a superset/);
+});
