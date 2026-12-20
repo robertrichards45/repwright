@@ -146,9 +146,9 @@
     return [...map.values()].sort((a, b) => (Number(b[timeField]) || 0) - (Number(a[timeField]) || 0));
   }
 
-  async function hydrate({ forceServer = false } = {}) {
+  async function hydrate({ forceServer = false, localOnly = false } = {}) {
     const version = ++generation;
-    const sess = hasFetch() ? await api("/api/coach-memory/session") : null;
+    const sess = !localOnly && hasFetch() ? await api("/api/coach-memory/session") : null;
     if (version !== generation) return state;
     const scope = sess?.ok && sess.data?.enabled ? verifiedScope(sess.data) : "local";
     setOwner(scope, sess?.data?.account || null, sess?.data?.authKind || "none");

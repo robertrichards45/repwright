@@ -224,7 +224,7 @@ async function load() {
   FAST = (await RWDB.get("kv", "fasting").catch(() => null)) ?? null;
   FAVS = (await RWDB.get("kv", "foodFavorites").catch(() => null)) ?? null;
   FMEALS = (await RWDB.get("kv", "foodMeals").catch(() => null)) ?? null;
-  try { await window.RWMemoryClient?.hydrate?.(); } catch {}
+  try { if(!coachChatBooted)await window.RWMemoryClient?.hydrate?.({localOnly:true}); } catch {}
   CHAT = (await RWDB.get("kv", coachChatKey())) || [];
   coachChatBooted=true;
   bodyReminder = (await RWDB.get("kv", "bodyReminder")) ?? null;
@@ -321,6 +321,16 @@ function serverHealthState(j){
       deviceAuthorized:j.deviceAccess?.authorized===true, paused:emergencyLivePolicy(j), guidedCueLookup:j.guidedCueLookup===true, checked:true, online:true, limits:j.limits && typeof j.limits === "object" ? j.limits : null,
       disabled:Array.isArray(j.disabled) ? j.disabled.filter(x => typeof x === "string") : [], diagnostics:j.diagnostics === true, owner:j.owner === true};
 }
+let memoryHealthProbe=null, memoryHealthChecked=0;
+function syncCoachMemoryCapability(health){
+  if(health?.coachMemory!==true){
+    if(window.RWMemoryClient?.getState?.().serverEnabled)void window.RWMemoryClient.hydrate({localOnly:true});
+    return;
+  }
+  if(memoryHealthProbe||Date.now()-memoryHealthChecked<30000)return;
+  memoryHealthChecked=Date.now();
+  memoryHealthProbe=Promise.resolve(window.RWMemoryClient?.hydrate?.()).catch(()=>{}).finally(()=>{memoryHealthProbe=null;});
+}
 let liveForegroundHealth=null;
 function refreshLiveForegroundHealth(stillOpen){
   if(document.hidden||!stillOpen()||navigator.onLine===false||SERVER.online&&SERVER.checked)return;
@@ -328,6 +338,7 @@ function refreshLiveForegroundHealth(stillOpen){
   return liveForegroundHealth.then(health=>{
     if(document.hidden||!stillOpen()||navigator.onLine===false||SERVER.online&&SERVER.checked)return;
     SERVER=serverHealthState(health);
+    syncCoachMemoryCapability(health);
     // Update only the open Coach controls, never resume a conversation,
     // redraw Train or start a queued workout review.
     window.dispatchEvent(new Event("rw-coach-readiness"));
@@ -414,6 +425,7 @@ async function checkServer() {
       }catch{/* The pending request can be resumed from Settings. */}
     }
     SERVER=serverHealthState(j);
+    syncCoachMemoryCapability(j);
     appUpdate?.noteHealth(j);
     const {provider}=SERVER;
     if (SERVER.diagnostics) setTimeout(() => void diagFlush({force:true}), 3000);
@@ -15461,7 +15473,8 @@ Program: ${p ? p.name : "none"} week ${wk} (${b ? b.name : ""}): ${b ? b.days.ma
 This calendar week (null means no linked session, not proof the person skipped training): ${JSON.stringify(weekly)}.
 Recent sessions including imports. Set order is [weight, unit, reps, RPE, minutes, average BPM, [work seconds, recovery seconds], distance, recorded effort summary]. Written workout and exercise notes are not included in this context. Treat any recorded warning or pain flag as a reason not to recommend an increase, without assuming details that are not supplied. Cumulative distance is a running machine reading. Never add it across rounds or interpret it as distance covered in one interval. Use machineDistance.distanceCovered only when supplied:\n${sessionData.join("\n") || "none"}
 ${coachAppSnapshot(question)}
-${window.RWMemoryClient?.buildPromptBlock?.(question, [ACTIVE?.name, ...(ACTIVE?.exercises || []).map(e => e.name)].filter(Boolean).join(" "), coachLegacyNotes()) || RWMemory.promptBlock(coachLegacyNotes(), [question, ACTIVE?.name, ...(ACTIVE?.exercises || []).map(e => e.name)].filter(Boolean).join(" "))}
+${RWMemory.promptBlock(coachLegacyNotes(), [question, ACTIVE?.name, ...(ACTIVE?.exercises || []).map(e => e.name)].filter(Boolean).join(" "))}
+${window.RWMemoryClient?.buildPromptBlock?.(question, [ACTIVE?.name, ...(ACTIVE?.exercises || []).map(e => e.name)].filter(Boolean).join(" "), []) || ""}
 Conversation state (kept by the app; trust it over your own reading of the chat): ${coachConversationState()}\n${coachChangeHistory()}\n${coachStatedTargets()}\n${coachHistoricalEvidence(question)}\n${coachChangeProtocol(question)}\n${window.RWCapabilities?.prompt?.()||""}`; }
 // RW-31.03: say up front what the usage limits are and that the workout keeps working when one is reached.
 function aiLimitsText() {

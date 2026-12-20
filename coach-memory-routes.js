@@ -81,6 +81,10 @@ function createCoachMemoryRoutes(store, { send, readBody, sameOrigin, allowRate 
   async function handle(req, res, p, url, deviceAccess) {
     if (!p.startsWith("/api/coach-memory")) return false;
     if (!store?.enabled) {
+      if(p === "/api/coach-memory/session" && req.method === "GET"){
+        send(res,200,{enabled:false,signedIn:false,authKind:"none",ownerScope:"local"},"application/json",NO_STORE);
+        return true;
+      }
       send(res, 503, { error: "Persistent Coach memory is unavailable on this server." }, "application/json", NO_STORE);
       return true;
     }
