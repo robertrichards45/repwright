@@ -19,3 +19,6 @@ Automated Node, SQLite, and Playwright suites **do not** prove hardware, OS audi
 | 13 | Scheduled & shift notifications | Configure overnight window + quiet hours; lock phone | Alerts arrive in window and stay silent in quiet hours | Pending |
 | 14 | Apple Health permissions | Grant/deny Health read/write; import & save workout | Measured HR/workouts import; no duplicate saves | Pending |
 | 15 | StoreKit IAP & Family Sharing | Sandbox purchase, restore, Family Sharing, Lifetime Elite check | Tiers sync; personal workouts/memory remain isolated per user | Pending |
+| 16 | Timed exercise & rest transitions | Start a 30s plank/wall sit; let countdown finish | Elapsed time logs automatically; rest timer starts & announces | Pending |
+| 17 | Workout Program Library | Browse 74 programs in Library tab, preview, start, switch & resume | Multiple saved plans persist; progress & history stay isolated | Pending |
+| 18 | Owner Launch Alerts & Approvals | Open app with Owner Key when critical alert/approval exists | Critical banner appears before workout; defer/approve works | Pending |
