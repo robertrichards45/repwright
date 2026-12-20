@@ -2295,6 +2295,8 @@ async def main():
         check(food.get("calories") in (None, 0) and food.get("protein") in (None, 0), "nutrition: undo restores the previous targets")
         r = await say("set my calories to 900")
         check("under 1,200" in r and await page.locator("[data-act=coachChangeConfirm]").count() == 0, "nutrition: an unsafe target is refused")
+        r = await say("add 200 calories to my daily target")
+        check("don’t have a calorie target yet" in r, "nutrition: “add 200 calories to my daily target” reaches the calorie target")
         check(len(ai) == calls_before, "26 none of the on-device changes made an AI request")
 
         print("Cloud proposals (validated), cost, unsafe input (20, 25)")

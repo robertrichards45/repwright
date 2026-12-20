@@ -5563,7 +5563,14 @@
       const down = /\b(?:lower|decrease|drop|reduce|cut|down by)\b/.test(m[0]);
       return {delta:down ? -delta : delta};
     };
-    const cal = target("(?:calories|calorie|cals|kcal)"), protein = target("protein");
+    // "Add 200 calories to my daily target", "take 20 grams off my protein goal", "add 15g of protein to my goal".
+    const shift = (unit, key) => {
+      const m = new RegExp(String.raw`^(?:please )?(add|put|take|knock|cut|shave|remove|subtract) (\d{1,4}) ?${unit}(?: (?:more|extra|less))?(?: of protein)? (?:to|onto|on|from|off|off of) (?:my |the )?(?:daily )?${key}(?: (?:target|goal|intake))?$`).exec(t);
+      if (!m) return null;
+      return {delta:/^(?:add|put)$/.test(m[1]) ? Number(m[2]) : -Number(m[2])};
+    };
+    const cal = target("(?:calories|calorie|cals|kcal)") || shift("(?:calories|cals|kcal)", "(?:calories?|calorie target|calorie goal|target|goal|intake)");
+    const protein = target("protein") || shift("(?:g|grams?)", "protein") || shift("(?:g|grams?) of protein", "(?:target|goal|intake)");
     if (cal) out.calories = cal;
     if (protein) out.protein = protein;
     const avoid = /\bi (?:don't|do not|can't|cannot|no longer) eat (.+?)(?: anymore| any more)?$/.exec(t) || /\b(?:add|put) (.+?) (?:to|on) my (?:food )?(?:avoid|exclusion)s?(?: list)?\b/.exec(t)
