@@ -812,3 +812,4 @@ details.plan-locks[open]>summary{color:inherit}
 .ex-art-zoom-wrap{overflow:hidden;touch-action:none;display:grid;place-items:center}
 .ex-art-zoom-wrap img{transform-origin:center center;transition:transform .12s ease-out}
 [data-workout-mode="simple"] .ex-prev-detail,[data-workout-mode="simple"] .coach-inline-tip{display:none}
+.fuel-dashboard a:not(.btn):not(.fp-btn):not(.qa),.fuel-card a:not(.btn):not(.fp-btn):not(.qa){min-height:44px;display:inline-flex;align-items:center}
