@@ -2546,6 +2546,8 @@
     // Past words ("I did", "was") keep a logged workout.
     const t = normalize(text);
     const m = /\b(?:(?:every|each) (sun|mon|tues|wednes|thurs|fri|satur)day|on (sun|mon|tues|wednes|thurs|fri|satur)days|on (sun|mon|tues|wednes|thurs|fri|satur)day (?:every|each) week)\b/.exec(t);
+    // "Add a set to curls in my Monday workout": the next Monday's planned workout, as "on Monday" is.
+    if (!m && !request.scope && / (?:to|in|for|on|during) (?:my |the )?(?:next )?(?:sun|mon|tues|wednes|thurs|fri|satur)day(?:'s)? (?:workout|session)$/.test(t)) return {...request, scope:"date"};
     if (m && (request.scope !== "history" || !/\b(?:yesterday|ago|i did|i logged|i recorded|was|were|had|did)\b/.test(t))) return {...request, scope:"program", dow:["sun","mon","tues","wednes","thurs","fri","satur"].indexOf(m[1] || m[2] || m[3])};
     return request;
   }
@@ -2555,7 +2557,7 @@
     if (ADVICE.test(t) || /\b(?:and then|also| or )\b/.test(t)) return null;
     // "Every week" or "each week" with no day is every workout, as "from now on" is.
     const scope = scopeOf(t) || (/ (?:every|each) week$/.test(t) ? "program" : null);
-    const tail = String.raw`(?: (?:for |in |on )?(?:today(?:'s workout)?|tomorrow(?:'s workout)?|this week|next week|(?:next |on )?(?:sun|mon|tues|wednes|thurs|fri|satur)day|(?:every |each )(?:sun|mon|tues|wednes|thurs|fri|satur)day|on (?:sun|mon|tues|wednes|thurs|fri|satur)days|from now on|going forward|permanently|for good|(?:every|each) (?:time|week|workout)|(?:in|for) (?:my|the) (?:program|plan)|(?:in|for) all (?:my |future )?workouts|only))*$`;
+    const tail = String.raw`(?: (?:for |in |on |to |during )?(?:today(?:'s workout)?|(?:my |the )?(?:next )?(?:sun|mon|tues|wednes|thurs|fri|satur)day(?:'s)? (?:workout|session)|tomorrow(?:'s workout)?|this week|next week|(?:next |on )?(?:sun|mon|tues|wednes|thurs|fri|satur)day|(?:every |each )(?:sun|mon|tues|wednes|thurs|fri|satur)day|on (?:sun|mon|tues|wednes|thurs|fri|satur)days|from now on|going forward|permanently|for good|(?:every|each) (?:time|week|workout)|(?:in|for) (?:my|the) (?:program|plan)|(?:in|for) all (?:my |future )?workouts|only))*$`;
     const ord = String.raw`(first|second|third|fourth|fifth|sixth|seventh|eighth|ninth|tenth|1st|2nd|3rd|4th|5th|6th|7th|8th|9th|10th|last|final)`;
     const ordNum = w => ORD[w] ?? ({seventh:7, eighth:8, ninth:9, tenth:10, "7th":7, "8th":8, "9th":9, "10th":10})[w];
     const words = Object.keys(NUM).join("|");
@@ -3973,7 +3975,16 @@
     if (typeof text !== "string") return null;
     // "Add 2 sets to bench every Friday", "on Fridays", "on Friday every week": that weekday in every week of the program.
     const day = / (?:(?:on )?(?:every|each) (sun|mon|tues|wednes|thurs|fri|satur)day|on (sun|mon|tues|wednes|thurs|fri|satur)days|on (sun|mon|tues|wednes|thurs|fri|satur)day (?:every|each) week)$/.exec(normalize(text).replace(/ please$/, ""));
-    if (!day) return relativeLoad(text);
+    if (!day) {
+      // "Add a set of curls on Monday", "add 2 reps to bench in my Monday workout": that weekday, asking next one or every one,
+      // as "make lunges 3x8 on Friday" does.
+      const t = normalize(text).replace(/ please$/, "");
+      const one = / (?:on (?:next )?|(?:to|for|in|on|during) (?:my |the )?(?:next )?)(sun|mon|tues|wednes|thurs|fri|satur)day(?:'s)?(?: workout| session| training)?$/.exec(t);
+      if (!one) return relativeLoad(text);
+      const request = relativeLoad(t.slice(0, one.index));
+      if (!request || request.scope) return null;
+      return {...request, scope:null, dow:["sun","mon","tues","wednes","thurs","fri","satur"].indexOf(one[1])};
+    }
     const request = relativeLoad(normalize(text).replace(/ please$/, "").slice(0, day.index));
     if (!request || request.scope) return null;
     return {...request, scope:"program", dow:["sun","mon","tues","wednes","thurs","fri","satur"].indexOf(day[1] || day[2] || day[3])};
