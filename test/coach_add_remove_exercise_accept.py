@@ -120,6 +120,7 @@ async def main():
         await expect(card.locator('[data-act="coachChangeConfirm"]')).to_be_visible()
         check(await page.evaluate(BLOCKS) == original, "the every-workout review saves nothing")
         await card.locator('[data-act="coachChangeConfirm"]').click()
+        await expect(answers.last).to_contain_text("Saved to your plan")
         await page.wait_for_function("async () => (await RWDB.get('programs','pa')).blocks.every(b => b.days.every(d => d.items.some(i => i.exId === 'face-pull-cable')))")
         check(True, "every planned day has face pulls")
         r = await say("undo that")
