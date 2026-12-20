@@ -3402,9 +3402,10 @@
         if (rows.length < 6) rows.push({label, before:`${itemName(first, library)}, ${itemName(second, library)}`, after:`Superset ${letter}: ${itemName(first, library)} + ${itemName(second, library)}, ${pairRest} s rest after`});
       } else {
         if (!first.group || first.group !== second.group) { already++; continue; }
-        const letter = first.group, restAfter = Number(second.rest) || 90;
+        // The pair's rest is whichever of the two has one, in whatever order the lifts were named.
+        const letter = first.group, restAfter = Math.max(Number(first.rest) || 0, Number(second.rest) || 0) || 90;
         delete first.group; delete second.group;
-        if (!(Number(first.rest) > 0)) first.rest = restAfter;
+        for (const item of [first, second]) if (!(Number(item.rest) > 0)) item.rest = restAfter;
         const left = day.items.filter(x => x.group === letter);
         if (left.length === 1) delete left[0].group;
         count++;

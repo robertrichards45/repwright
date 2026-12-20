@@ -237,4 +237,9 @@ test("two lifts become a superset in each day that has both, and come back apart
   assert.ok(back.every(it => !it.group));
   assert.ok(back.find(it => it.exId === y.exId).rest > 0, "the first lift gets its own rest again");
   assert.match(C.planSuperset(p, { action: "unpair", exId: y.exId, otherId: x.exId, scope: "program", currentWeek: 1 }, LIB).invalid, /aren’t a superset/);
+  const reversed = C.planSuperset(paired.next, { action: "unpair", exId: x.exId, otherId: y.exId, scope: "program", currentWeek: 1 }, LIB);
+  const again = reversed.next.blocks[0].days.find(d => d.name === day.name && d.dow === day.dow).items;
+  const pairRest = Math.max(Number(x.rest) || 0, Number(y.rest) || 0);
+  assert.equal(again.find(it => it.exId === y.exId).rest, pairRest, "named in the other order, the first lift still gets the pair's rest");
+  assert.equal(again.find(it => it.exId === x.exId).rest, pairRest);
 });
