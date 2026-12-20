@@ -123,8 +123,9 @@ const ACCOUNT_PURGE = createAccountPurgeService({
     return hadSub || rev.ok || true;
   },
   onPurgeCoachMemory: id => {
-    if (typeof MEMORY_STORE?.wipeAccount === "function") return Boolean(MEMORY_STORE.wipeAccount(id));
-    if (typeof MEMORY_STORE?.deleteAccount === "function") return Boolean(MEMORY_STORE.deleteAccount(id));
+    if (typeof MEMORY_STORE?.wipeOwnerData === "function") {
+      try { return Boolean(MEMORY_STORE.wipeOwnerData(id)?.ok); } catch { return false; }
+    }
     return false;
   },
 });

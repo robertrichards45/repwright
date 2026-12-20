@@ -106,7 +106,10 @@ async function startCoachCall(provider, {sdp, context, style, voice, greet, inte
         noise_reduction:{type:"near_field"},
         // Transcribe the athlete's words so the app can carry both sides of the conversation across a restart.
         transcription:{model:process.env.OPENAI_TRANSCRIBE_MODEL?.trim() || "gpt-4o-mini-transcribe"},
-        turn_detection:{type:"semantic_vad", eagerness:"medium", create_response:true, interrupt_response:true},
+        // Keep server-side interrupt_response false so server VAD cannot cut Coach off mid-sentence
+        // on brief gym noise or speaker echo; public/live-coach.js explicitly sends response.cancel
+        // after passing the 350ms echo guard and 220ms intentional speech debounce.
+        turn_detection:{type:"semantic_vad", eagerness:"medium", create_response:true, interrupt_response:false},
       },
       output:{voice:voiceFor(style,voice)},
     },

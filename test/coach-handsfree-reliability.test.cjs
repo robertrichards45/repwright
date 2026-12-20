@@ -145,7 +145,7 @@ test("wake phrase module supports custom names, trailing commands, noise rejecti
 test("live-coach server and client wire barge-in, medium VAD eagerness, and transcription deduplication", () => {
   const srv = fs.readFileSync(path.join(__dirname, "../live-coach.js"), "utf8");
   assert.match(srv, /eagerness:"medium"/);
-  assert.match(srv, /interrupt_response:true/);
+  assert.match(srv, /interrupt_response:false/);
 
   const cli = fs.readFileSync(path.join(__dirname, "../public/live-coach.js"), "utf8");
   assert.match(cli, /response\.cancel/);
