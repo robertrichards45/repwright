@@ -4055,6 +4055,16 @@ test("a time cap said as cutting, shortening or each workout reads as the whole 
     assert.deepEqual(C.parseTime(q), { minutes, remaining: false, scope: "program" }, q);
 });
 
+test("a target said as a wish, a day said off and \"instead of … every week\" are read", () => {
+  assert.deepEqual(C.parseNutrition("my protein should be 180"), { protein: { value: 180 } });
+  assert.deepEqual(C.parseNutrition("I want to eat 2200 calories a day"), { calories: { value: 2200 } });
+  assert.deepEqual(C.parseNutrition("I need 160g protein daily"), { protein: { value: 160 } });
+  assert.equal(C.parseNutrition("I want 30g of protein"), null);
+  assert.deepEqual(C.parseDayRemove("make Tuesday an off day"), { dow: 2, remove: true, scope: null });
+  assert.deepEqual(C.parseDayRemove("make Tuesdays off"), { dow: 2, remove: true, scope: "program" });
+  assert.deepEqual(C.parseReplace("use dumbbell bench instead of bench every week"), { from: "bench", to: "dumbbell bench", scope: "program" });
+});
+
 test("an exercise moved to the end of a named day's workout keeps the day and the lift's name", () => {
   assert.deepEqual(C.parseExerciseOrder("move squats to the end of the workout on Monday"), {exercise:"squats", where:"last", dow:1, scope:null});
   assert.deepEqual(C.parseExerciseOrder("put squats at the end of Monday's workout"), {exercise:"squats", where:"last", dow:1, scope:null});
