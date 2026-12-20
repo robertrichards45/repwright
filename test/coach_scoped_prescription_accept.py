@@ -462,6 +462,9 @@ async def main():
         await expect(r).to_contain_text("Undone.")
         await restored(); check(True, "undo put the leg-day lunges back")
 
+        # The saved chat keeps the latest 200 messages, so start a new chat here to keep every answer countable.
+        await page.locator("[data-act=clearChat]").click()
+        await expect(answers).to_have_count(0)
         # "Make lunges 3x8 on my leg day" and "add a set to squats on my leg day" change the Lower day in every week
         sq_dow = DOWL.index(squat_day)
         card = await say("make lunges 3x8 on my leg day")
