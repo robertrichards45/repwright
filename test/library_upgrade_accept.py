@@ -22,6 +22,7 @@ async def main():
               ...(i===3?[{exId:'pull-up',name:'Pull-up',kind:'strength',sets:[{id:'p',t:'n',w:'',u:'lb',r:'8',done:true}]}]:[])],prs:[]});}}""")
         await page.reload(); await page.wait_for_timeout(600)
         await page.goto(BASE + "/#library"); await page.wait_for_timeout(400)
+        await page.get_by_role("tab", name="Exercises", exact=True).click()
         if await page.locator("#libSafe").is_checked(): await page.locator("#libSafe").uncheck()
 
         # Shelves: recent lifts appear while browsing; favorites shelf appears once one is starred.

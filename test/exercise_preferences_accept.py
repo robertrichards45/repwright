@@ -68,6 +68,7 @@ async def main():
         # Library marks kept-out exercises.
         await page.evaluate("async()=>{const {S}=window.__rw.state;S.avoidExercises=['back-squat'];await RWDB.put('kv','state',S);}")
         await page.goto(BASE + "/#library"); await page.wait_for_timeout(300)
+        await page.get_by_role("tab", name="Exercises", exact=True).click()
         if await page.locator("#libSafe").is_checked(): await page.locator("#libSafe").uncheck()
         await page.locator("#libQ").fill("back squat")
         await expect(page.locator('#libList .lib-item[data-ex="back-squat"]')).to_contain_text("Kept out of plans")

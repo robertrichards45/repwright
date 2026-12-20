@@ -57,6 +57,7 @@ async def main():
         await page.reload(); await page.wait_for_timeout(400)
         assert "barbell-curl" in await page.evaluate("async () => (await RWDB.get('kv','state')).favorites")
         await page.goto(BASE + "/#library"); await page.wait_for_timeout(300)
+        await page.get_by_role("tab", name="Exercises", exact=True).click()
         if await page.locator("#libSafe").is_checked(): await page.locator("#libSafe").uncheck()
         await page.locator("#libFav").check(); await page.wait_for_timeout(200)
         names = await page.locator("#libList [data-act=exDetail] b").all_inner_texts()
