@@ -24706,8 +24706,8 @@ async function coachChangeTurnWithFallback(q, stage){
   const before=CHAT.length;
   const handled=await coachChangeTurnInner(q,stage);
   if(!handled||!cloudCoachUsable()||coachCapture)return handled;
-  // Only requests to change training go to Coach with AI; set logs and corrections stay on the device.
-  if(!/\b(?:change|swap|replace|switch|add|remove|drop|take out|put in|heavier|lighter|plan|program|routine|split|instead|new)\b/i.test(q))return handled;
+  // Never let a deterministic parser's wording refusal block conversational AI; only explicit set-log corrections stay local.
+  if(coachIntentClassify(q)?.action==="correct_last")return handled;
   const added=CHAT.slice(before), reply=added.reverse().find(m=>m.role==="assistant");
   if(!reply||reply.change||pendingCoachChange()||coachChangeQuestion||!COACH_WORDING_REFUSAL.test(String(reply.content||"")))return handled;
   CHAT=CHAT.slice(0,before);
@@ -24742,8 +24742,11 @@ async function coachRunCompoundClause(clause){
   coachReplay=true;
   let handled;
   // Each part gets the same understanding as a message on its own: the intent layer first ("make bench 4 sets",
-  // "add 10 minutes on the bike", "keep it under 45 minutes"), then the change handlers.
-  try{handled=ACTIVE&&coachIntentClassify(clause)&&await coachIntentTyped(clause)||await coachChangeTurnWithFallback(clause,"requests");}
+  // "add 10 minutes on the bike", "keep it under 45 minutes"), then the change handlers, then conversational AI if unrecognized.
+  try{
+    handled=ACTIVE&&coachIntentClassify(clause)&&await coachIntentTyped(clause)||await coachChangeTurnWithFallback(clause,"requests");
+    if(!handled&&cloudCoachUsable()&&!coachCapture)handled=await coachCloudInstead(clause);
+  }
   finally{coachReplay=false;}
   if(!handled)await coachPost(null,`I couldn’t do “${clause}” here. Nothing changed for that part. Ask for it on its own, or change it in Train.`);
   if(!pendingCoachChange()&&!coachChangeQuestion)await coachRunCompoundNext();
