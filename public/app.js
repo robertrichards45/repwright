@@ -20736,31 +20736,53 @@ async function coachExecuteUnifiedTool(name, rawArgs = {}) {
 
   if (c.tool === "workout") {
     if (c.action === "status") {
-      if (!ACTIVE) return { ok: true, saved: false, text: "No workout is currently active." };
+      if (!ACTIVE) return { ok: true, saved: false, text: prog() ? `No workout is active right now. Active program: "${prog().name}".` : "No workout is currently active." };
       return { ok: true, saved: false, text: `Active workout: ${ACTIVE.name || "Workout"} (${ACTIVE.exercises?.length || 0} exercises).` };
+    }
+    if (c.action === "undo") {
+      const r = await coachRunCommand("undo that");
+      render();
+      return { ok: !!r.ok, saved: !!r.ok, text: r.posted?.[0]?.content || "Could not undo the last change." };
+    }
+    if (c.action === "switch_program") {
+      const targetName = String(c.reason || "").trim().toLowerCase();
+      const list = Object.values(PROGS || {}).filter(x => x && !RWDB.isArchivedPlan?.(x));
+      const match = targetName ? list.find(x => String(x.name || "").toLowerCase().includes(targetName)) : null;
+      if (!match) return { ok: false, saved: false, text: list.length ? `Couldn't find that program. Saved programs: ${list.map(x => x.name).join(", ")}.` : "No saved programs found." };
+      activateSavedProgramId(match.id);
+      await saveState(true);
+      const stored = await RWDB.get("kv", "state").catch(() => null);
+      if (stored?.activeProgram !== match.id) return { ok: false, saved: false, text: "Couldn't verify the program switch in storage." };
+      render();
+      return { ok: true, saved: true, text: `Switched active program to "${match.name}".` };
     }
     if (c.action === "start") {
       if (ACTIVE) return { ok: true, saved: false, text: `Workout "${ACTIVE.name}" is already in progress.` };
       location.hash = "#train";
+      render();
       return { ok: true, saved: true, text: "Opened Train so you can start today's workout." };
     }
     if (!ACTIVE) return { ok: false, saved: false, text: "No workout is currently active." };
     if (c.action === "pause") {
       ACTIVE.pausedAt = ACTIVE.pausedAt || Date.now();
       await saveState();
+      render();
       return { ok: true, saved: true, text: "Workout paused." };
     }
     if (c.action === "resume") {
       delete ACTIVE.pausedAt;
       await saveState();
+      render();
       return { ok: true, saved: true, text: "Workout resumed." };
     }
     if (c.action === "skip_exercise") {
       const r = await coachRunCommand("skip this exercise");
+      render();
       return { ok: !!r.ok, saved: !!r.ok, text: r.posted?.[0]?.content || "Skipped current exercise." };
     }
     if (c.action === "complete") {
       const r = await coachRunCommand("finish my workout");
+      render();
       return { ok: !!r.ok, saved: !!r.ok, text: r.posted?.[0]?.content || "Opened finish workout review." };
     }
     return { ok: true, saved: false, text: `Active workout: ${ACTIVE.name || "Workout"}.` };
@@ -21777,6 +21799,7 @@ async function confirmCoachChangeOnce(id, trusted=false) {
     await coachPost(null, result.message);
     record(["program","active","activeGym"].includes(result.undo?.type)?"saved and verified":"heard",result.message);
     result.after?.();
+    render();
   } else {
     if(result?.reason==="unverified"){
       noteIncident("save.unverified",{op:"coach-change",detail:"Readback did not verify the saved change."});

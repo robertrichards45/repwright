@@ -18,7 +18,7 @@
     "start_rest", "pause", "resume", "reset", "extend", "start_timed_exercise", "status",
   ];
   const WORKOUT_ACTIONS = [
-    "start", "pause", "resume", "complete", "skip_exercise", "next_exercise", "previous_exercise", "status",
+    "start", "pause", "resume", "complete", "skip_exercise", "next_exercise", "previous_exercise", "undo", "switch_program", "status",
   ];
   const NAV_SCREENS = [
     "today", "train", "fuel", "progress", "library", "more", "learn", "settings", "coach",
@@ -63,8 +63,8 @@
       parameters: {
         type: "object",
         properties: {
-          action: { type: "string", enum: WORKOUT_ACTIONS, description: "Workout session control action." },
-          reason: { type: "string", description: "Optional short reason (under 120 chars)." },
+          action: { type: "string", enum: WORKOUT_ACTIONS, description: "Workout session or program control action." },
+          reason: { type: "string", description: "Optional short reason or program name (under 120 chars)." },
         },
         required: ["action"],
         additionalProperties: false,

@@ -99,3 +99,31 @@ test("Client unified tool executor is wired in app.js, live-coach.js, and index.
   assert.match(appJs, /onUnifiedTool:\s*\(name,\s*args\)\s*=>\s*coachExecuteUnifiedTool\(name,\s*args\)/);
   assert.match(liveJs, /onUnifiedTool\s*&&\s*\/\^beyondrep_/);
 });
+
+test("False-refusal elimination, verified-only confirmation, undo/switch_program, and UI sync", async () => {
+  const appJs = fs.readFileSync(path.resolve(__dirname, "..", "public", "app.js"), "utf8");
+  const liveCoachServer = fs.readFileSync(path.resolve(__dirname, "..", "live-coach.js"), "utf8");
+
+  // 1. Live Coach unified instructions must never tell the athlete to end live voice or make changes manually
+  let unifiedInst = "";
+  await startCoachCall(
+    { name: "openai", key: "fixture" },
+    { sdp: OFFER, context: "New user with 1 saved program", style: "motivational", voice: "cedar", changes: true, unifiedTools: true },
+    async (url, req) => {
+      unifiedInst = JSON.parse(req.body.get("session")).instructions;
+      return new Response(ANSWER);
+    }
+  );
+  assert.doesNotMatch(unifiedInst, /end live voice and confirm/i);
+  assert.match(unifiedInst, /Never tell the user you cannot make a supported workout, program, timer, or preference change/);
+  assert.match(unifiedInst, /never claim an action succeeded if verification fails/i);
+  assert.doesNotMatch(liveCoachServer, /ask the athlete to end live voice/);
+
+  // 2. Unified workout tool supports undo and switch_program with storage verification
+  assert.equal(U.validateToolCall("beyondrep_workout", { action: "undo" }).ok, true);
+  assert.equal(U.validateToolCall("beyondrep_workout", { action: "switch_program", reason: "Push Pull Legs" }).ok, true);
+
+  // 3. confirmCoachChangeOnce enforces readback verification and unconditional render() on save
+  assert.match(appJs, /coach\.action_unverified/);
+  assert.match(appJs, /result\.after\?\.\(\);\s*\n\s*render\(\);/);
+});
