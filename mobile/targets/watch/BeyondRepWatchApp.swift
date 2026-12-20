@@ -178,7 +178,7 @@ final class PhoneLink: NSObject, ObservableObject, WCSessionDelegate {
   /// Sends a verified workout control to the phone. The phone remains the
   /// source of truth and applies the action only if the workout is still active.
   func sendWorkoutControl(_ action: String, workoutId: String) {
-    guard ["skipRest", "finishWorkout"].contains(action), !workoutId.isEmpty,
+    guard ["skipRest", "skipExercise", "finishWorkout"].contains(action), !workoutId.isEmpty,
           WCSession.isSupported(), WCSession.default.activationState == .activated else { return }
     let message: [String: Any] = ["action": action, "key": workoutId, "at": Date().timeIntervalSince1970 * 1000]
     if WCSession.default.isReachable {
@@ -188,8 +188,8 @@ final class PhoneLink: NSObject, ObservableObject, WCSessionDelegate {
     } else {
       WCSession.default.transferUserInfo(message)
     }
-    notice = action == "skipRest" ? "Skipping rest on your iPhone…" : "Finishing on your iPhone…"
-    WKInterfaceDevice.current().play(action == "skipRest" ? .click : .start)
+    notice = action == "skipRest" ? "Skipping rest on your iPhone…" : action == "skipExercise" ? "Skipping exercise…" : "Finishing on your iPhone…"
+    WKInterfaceDevice.current().play(action == "skipRest" || action == "skipExercise" ? .click : .start)
   }
 
   // Phone out of reach: hand the tap to WatchConnectivity, which delivers it once the phone is back, even after
@@ -580,9 +580,15 @@ struct LiveNowView: View {
           }
         }
         if let id = live.workoutId, !id.isEmpty {
-          Button("Finish workout", role: .destructive) { confirmingFinish = true }
-            .font(.system(size: 12, weight: .semibold, design: .rounded))
-            .frame(maxWidth: .infinity)
+          HStack(spacing: 6) {
+            if !finished {
+              Button("Skip exercise") { link.sendWorkoutControl("skipExercise", workoutId: id) }
+                .font(.system(size: 11, weight: .semibold, design: .rounded))
+            }
+            Button("Finish workout", role: .destructive) { confirmingFinish = true }
+              .font(.system(size: 11, weight: .semibold, design: .rounded))
+          }
+          .frame(maxWidth: .infinity)
         }
         if let notice = link.notice {
           Text(notice).font(.system(size: 12, design: .rounded)).foregroundStyle(Color.brEmber).fixedSize(horizontal: false, vertical: true)
