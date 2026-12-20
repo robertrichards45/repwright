@@ -115,3 +115,17 @@ test("every picture pairing and close-match label has been visually reviewed; re
   const gen = require("child_process").spawnSync(process.execPath, [path.join(__dirname, "../tools/exercise_demo_register.js"), "--check"], {encoding: "utf8"});
   assert.equal(gen.status, 0, gen.stderr || gen.stdout);
 });
+
+test("no two demonstration folders share identical frame sequences, and every folder animates between start and end frames", () => {
+  const { createHash } = require("node:crypto");
+  const seen = new Map();
+  for (const d of fs.readdirSync(dir, { withFileTypes: true })) {
+    if (!d.isDirectory()) continue;
+    const f1 = fs.readFileSync(path.join(dir, d.name, "1.webp"));
+    const f2 = fs.readFileSync(path.join(dir, d.name, "2.webp"));
+    assert.notEqual(Buffer.compare(f1, f2), 0, `${d.name}: 1.webp and 2.webp must differ`);
+    const sig = createHash("sha256").update(f1).update(f2).digest("hex");
+    assert.ok(!seen.has(sig), `${d.name} duplicates frame sequence of ${seen.get(sig)}`);
+    seen.set(sig, d.name);
+  }
+});

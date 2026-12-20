@@ -289,15 +289,19 @@ test("Pro $9.99 / Elite $19.99 tiers and interactive equipment calculator modes 
   ctx.exerciseWeightCalculator(wkt, pinEx);
   lastSheet.querySelector("#pinPulleyRatio").value = "2";
   lastSheet.dispatchEvent({ type: "change" });
-  assert.match(lastSheet.querySelector("#pinCalcResult").innerHTML, /80 lb pin/);
-  assert.match(lastSheet.querySelector("#pinCalcResult").innerHTML, /Effective \(2:1\): 40 lb/);
+  assert.match(lastSheet.querySelector("#pinCalcResult").innerHTML, /80 lb stack pin/);
+  assert.match(lastSheet.querySelector("#pinCalcResult").innerHTML, /Estimated effective \(2:1\): 40 lb/);
   assert.equal(ctx.getGymMachineSpec("home", "cable-lateral-raise").ratio, "2");
 
-  // 2. Assisted machine: 180 lb BW - 40 lb assistance -> 140 lb effective
+  // 2. Assisted machine: unknown bodyweight must NOT assume 170 lb; known 180 lb BW - 40 lb assistance -> 140 lb estimated effective
   const assistEx = makeEx("assisted-pull-up-machine", "Assisted pull-up (machine)", "40", { assisted: true });
   wkt.exercises = [assistEx];
+  ctx.S.profile.weightLb = null;
   ctx.exerciseWeightCalculator(wkt, assistEx);
-  assert.match(lastSheet.querySelector("#assistResult").innerHTML, /140 lb effective/);
+  assert.match(lastSheet.querySelector("#assistResult").innerHTML, /not assumed when unknown/i);
+  lastSheet.querySelector("#assistBodyWeight").value = "180";
+  lastSheet.dispatchEvent({ type: "input" });
+  assert.match(lastSheet.querySelector("#assistResult").innerHTML, /140 lb estimated effective/);
 
   // 3. Handheld dumbbell: total basis 72 lb -> 35 lb each (5 lb steps), 70 lb pair total
   const dbEx = makeEx("dumbbell-curl", "Dumbbell curl", "72");

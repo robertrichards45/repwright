@@ -11433,7 +11433,9 @@ function exerciseWeightCalculator(workout,exercise){
       if (!Number.isFinite(t) || t <= 0) { resEl.innerHTML = `<p class="small mute">Enter a target stack weight.</p>`; return; }
       const closest = Math.max(inc, Math.round(t / inc) * inc);
       const eff = +(closest / ratio).toFixed(2);
-      resEl.innerHTML = `<div class="kpi"><span class="v">${closest} lb pin</span><span class="l">Closest ${inc} lb stack setting${ratio > 1 ? ` · Effective (${ratio}:1): ${eff} lb` : ""}</span></div>`;
+      const capWarn = (exercise.equipmentMaximumToday && closest > exercise.equipmentMaximumToday)
+        ? `<p class="small" style="color:var(--warn)">Exceeds configured equipment limit (${exercise.equipmentMaximumToday} lb max).</p>` : "";
+      resEl.innerHTML = `${capWarn}<div class="kpi"><span class="v">${closest} lb stack pin</span><span class="l">Marked stack setting (${inc} lb steps)${ratio > 1 ? ` · Estimated effective (${ratio}:1): ${eff} lb` : ""}</span></div>`;
     };
     dlg.addEventListener("input", updatePin);
     dlg.addEventListener("change", updatePin);
@@ -11441,23 +11443,28 @@ function exerciseWeightCalculator(workout,exercise){
     return;
   }
   if(mode==="assisted"){
-    const bw0 = Number(savedSpec.bw) || Number(S.profile?.weightLb) || 170;
+    const bw0 = Number(savedSpec.bw) || Number(S.profile?.weightLb) || "";
     const dlg = sheet(title+`<div class="grid2">
-      <label class="f">Your bodyweight (lb)<input id="assistBodyWeight" inputmode="decimal" maxlength="6" value="${esc(String(bw0))}"></label>
+      <label class="f">Your bodyweight (lb)<input id="assistBodyWeight" inputmode="decimal" maxlength="6" placeholder="Enter bodyweight" value="${esc(bw0 ? String(bw0) : "")}"></label>
       <label class="f">Assistance weight (lb)<input id="assistSetting" inputmode="decimal" maxlength="6" value="${esc(initial || "40")}"></label>
     </div>
     <div id="assistResult" class="stack" aria-live="polite"></div>`+close,{focusFirst:false});
     const updateAssist = () => {
-      const bw = Number(dlg.querySelector("#assistBodyWeight").value.trim());
+      const bwRaw = dlg.querySelector("#assistBodyWeight").value.trim();
+      const bw = bwRaw ? Number(bwRaw) : NaN;
       const a = Number(dlg.querySelector("#assistSetting").value.trim());
       if (Number.isFinite(bw) && bw > 0) setGymMachineSpec(gymScope, specKey, { ...savedSpec, bw });
       const resEl = dlg.querySelector("#assistResult");
-      if (!Number.isFinite(bw) || bw <= 0 || !Number.isFinite(a) || a < 0) {
-        resEl.innerHTML = `<p class="small mute">Enter valid bodyweight and assistance values.</p>`;
+      if (!bwRaw || !Number.isFinite(bw) || bw <= 0) {
+        resEl.innerHTML = `<p class="small mute">Bodyweight is not assumed when unknown. Enter your bodyweight to calculate effective resistance${Number.isFinite(a) && a >= 0 ? ` (assistance setting: ${a} lb)` : ""}.</p>`;
+        return;
+      }
+      if (!Number.isFinite(a) || a < 0) {
+        resEl.innerHTML = `<p class="small mute">Enter a valid assistance setting.</p>`;
         return;
       }
       const eff = Math.max(0, +(bw - a).toFixed(1));
-      resEl.innerHTML = `<div class="kpi"><span class="v">${eff} lb effective</span><span class="l">${bw} lb bodyweight minus ${a} lb assistance</span></div>`;
+      resEl.innerHTML = `<div class="kpi"><span class="v">${eff} lb estimated effective</span><span class="l">${bw} lb entered bodyweight minus ${a} lb assistance setting</span></div>`;
     };
     dlg.addEventListener("input", updateAssist);
     updateAssist();
@@ -11500,7 +11507,7 @@ function exerciseWeightCalculator(workout,exercise){
       dlg.querySelectorAll("[data-band-lb]:checked").forEach(cb => { bandSum += Number(cb.dataset.bandLb) || 0; });
       const extra = Number(dlg.querySelector("#addedBodyLoad").value.trim()) || 0;
       const total = +(bandSum + extra).toFixed(1);
-      dlg.querySelector("#bandResult").innerHTML = `<div class="kpi"><span class="v">+${total} lb resistance</span><span class="l">Bands ~${bandSum} lb + added load ${extra} lb</span></div>`;
+      dlg.querySelector("#bandResult").innerHTML = `<div class="kpi"><span class="v">${extra > 0 ? `+${extra} lb measured` : ""}${extra > 0 && bandSum > 0 ? " · " : ""}${bandSum > 0 ? `~${bandSum} lb est. bands` : (extra <= 0 ? "+0 lb" : "")}</span><span class="l">Estimated band tension (~${bandSum} lb) + measured added load (${extra} lb) = ~${total} lb</span></div>`;
     };
     dlg.addEventListener("input", updateBand);
     dlg.addEventListener("change", updateBand);
