@@ -4402,6 +4402,21 @@ function refreshSetFeedbackDrafts() {
   region.innerHTML = setFeedbackDraftNotice(ACTIVE);
   region.hidden = !region.firstElementChild;
 }
+function renderTrainFocusBar(A, next) {
+  if (!A || !Array.isArray(A.exercises) || !A.exercises.length) return "";
+  const curIdx = next ? next.ei : Math.max(0, A.exercises.length - 1);
+  const cur = A.exercises[curIdx];
+  const prevIdx = Math.max(0, curIdx - 1), nextIdx = Math.min(A.exercises.length - 1, curIdx + 1);
+  return `<div class="card train-focus-bar" id="trainFocusBar" aria-label="Compact workout navigation">
+    <div class="grow" style="min-width:0"><span class="small mute">Exercise ${curIdx + 1} of ${A.exercises.length}</span><b style="display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(cur?.name || "")}</b></div>
+    <div class="row" style="gap:4px">
+      <button type="button" class="btn sm ghost" data-act="trainJump" data-idx="${prevIdx}" ${curIdx === 0 ? "disabled" : ""} aria-label="Previous exercise">Prev</button>
+      <button type="button" class="btn sm ghost" data-act="trainJump" data-idx="${nextIdx}" ${curIdx >= A.exercises.length - 1 ? "disabled" : ""} aria-label="Next exercise">Next</button>
+      <button type="button" class="btn sm" data-act="trainExercisePicker">List</button>
+      ${cur?.exId ? `<button type="button" class="btn sm ghost" data-act="exDetail" data-ex="${esc(cur.exId)}">Demo</button>` : ""}
+    </div>
+  </div>`;
+}
 VIEWS.train = () => {
   const A = ACTIVE;
   if (!A) {
@@ -4421,6 +4436,7 @@ VIEWS.train = () => {
   const totalSets = busy.reduce((total, exercise) => total + exercise.sets.length, 0);
   const loggedSets = busy.reduce((total, exercise) => total + exercise.sets.filter(set => set.done).length, 0);
   return `${narrowTrainNext(A,next)}<div class="stack logger">
+  ${renderTrainFocusBar(A, next)}
   <section class="card train-overview" aria-label="Workout progress">
     <div class="row between train-heading"><div><span class="tag">In progress</span><h1>${esc(A.name)}</h1></div>
       <button class="btn pri" data-act="finishW">Finish</button></div>
@@ -29752,6 +29768,28 @@ document.addEventListener("click", async e => {
       if (profile.activityRules.some(rule=>rule.onlyActivities || rule.excludedActivities.length) &&
           !RW.activityAllowed(exOf(b.dataset.ex),profile.equipment || [],profile.activityRules)) return toast("That exercise conflicts with your activity choices.");
       closeSheet(); const e=newManualExercise(b.dataset.ex); ACTIVE.exercises.push(e); await saveActive(); go("train"); break; }
+    case "trainJump": {
+      const idx = Number(b.dataset.idx);
+      const ex = A?.exercises?.[idx];
+      if (!ex) break;
+      document.getElementById("ex-" + ex.uid)?.scrollIntoView({ behavior: "smooth", block: "start" });
+      break;
+    }
+    case "trainExercisePicker": {
+      if (!A?.exercises?.length) break;
+      const dlg = sheet(`<div class="stack"><h3>Workout Exercises</h3>
+        <div class="list">${A.exercises.map((ex, i) => {
+          const doneSets = ex.sets.filter(s => s.done).length;
+          return `<button type="button" class="li" data-pick-uid="${esc(ex.uid)}"><span class="grow"><b>${i + 1}. ${esc(ex.name)}</b><span class="small mute">${doneSets}/${ex.sets.length} sets${ex.skipped ? " · Skipped" : ""}</span></span><span class="btn sm">Go</span></button>`;
+        }).join("")}</div>
+        <button type="button" class="btn ghost" data-act="close">Close</button></div>`);
+      dlg.querySelectorAll("[data-pick-uid]").forEach(btn => btn.onclick = () => {
+        const uidVal = btn.dataset.pickUid;
+        closeSheet();
+        document.getElementById("ex-" + uidVal)?.scrollIntoView({ behavior: "smooth", block: "start" });
+      });
+      break;
+    }
     case "finishW": {
       if (!A || finishingWorkout) break;
       const mayPresent=captureWorkoutScreenVisit();

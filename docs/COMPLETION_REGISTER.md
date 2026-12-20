@@ -84,6 +84,10 @@
 | `REQ-LIB-03` | `Discover` filters & `Workouts` standalone session library (start without replacing program, add to program) | P0 | Complete (Antigravity) | `library-organization.test.cjs`, Playwright UI | `main` | No | `public/workout-library.js`, `public/app.js` |
 | `REQ-LIB-04` | Dedicated `Exercises` library, consistent terminology (`Program`/`Workout`/`Exercise`), scroll & state preservation | P0 | Complete (Antigravity) | `library-organization.test.cjs`, Playwright UI | `main` | No | `public/app.js` |
 | `REQ-LIB-05` | Natural-language Coach navigation & execution across all 4 Library tabs | P0 | Complete (Antigravity) | `library-organization.test.cjs`, Playwright UI | `main` | No | `public/app.js` |
+| `REQ-FOLD-01` | Adaptive closed-screen iPhone Duo layout (`440-540 x <=740`) across all screens | P0 | Complete (Antigravity) | `foldable-closed-screen.test.cjs`, Playwright 50x fold | `main` | Physical iPhone Duo hardware | `public/index.html`, `public/app.js` |
+| `REQ-FOLD-02` | Compact Workout Focus Bar (`Prev`/`Next`/`All`/`Coach`/`Music`) & reduced inline imagery on `#train` | P0 | Complete (Antigravity) | `foldable-closed-screen.test.cjs`, Playwright 50x fold | `main` | Physical iPhone Duo hardware | `public/app.js`, `public/index.html` |
+| `REQ-FOLD-03` | Timed exercise (`#intervalTimer`) & rest timer (`#timer`) compact closed-screen controls | P0 | Complete (Antigravity) | `foldable-closed-screen.test.cjs`, Playwright 50x fold | `main` | Physical iPhone Duo hardware | `public/index.html` |
+| `REQ-FOLD-04` | 50+ fold/unfold transition stability (inputs, sets, timers, Coach, music, scroll anchor) | P0 | Complete (Antigravity) | `foldable-closed-screen.test.cjs`, Playwright 50x fold | `main` | Physical iPhone Duo hardware | `public/app.js` |
 
 ### Active Cross-Agent Assignments (Do Not Duplicate)
 
