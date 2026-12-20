@@ -34,7 +34,42 @@ function derFromJoseRs(sigBuf) {
   ]);
 }
 
-function verifyAppleJws(jws, { trustedPublicKeyPem = null, trustedRootCaPem = null } = {}) {
+function isProductionRuntime(env = process.env) {
+  return env.NODE_ENV === "production" || Boolean(env.RAILWAY_ENVIRONMENT);
+}
+
+function verifyX5cChain(x5c, trustedRootCaPem, nowMs = Date.now()) {
+  if (!Array.isArray(x5c) || x5c.length < 1 || x5c.length > 5) {
+    return { ok: false, error: "Invalid Apple x5c certificate chain." };
+  }
+  if (!trustedRootCaPem) {
+    return { ok: false, error: "Apple Root CA trust anchor (RW_APPLE_ROOT_CA_PEM) is required." };
+  }
+  try {
+    const rootCert = new X509Certificate(trustedRootCaPem);
+    const certs = x5c.map(b64 => new X509Certificate(Buffer.from(String(b64), "base64")));
+    for (const c of certs) {
+      const from = Date.parse(c.validFrom), to = Date.parse(c.validTo);
+      if (Number.isFinite(from) && nowMs < from) return { ok: false, error: "Apple certificate is not yet valid." };
+      if (Number.isFinite(to) && nowMs > to) return { ok: false, error: "Apple certificate has expired." };
+    }
+    for (let i = 0; i < certs.length - 1; i++) {
+      if (!certs[i].verify(certs[i + 1].publicKey)) {
+        return { ok: false, error: "Apple x5c intermediate signature verification failed." };
+      }
+    }
+    const top = certs[certs.length - 1];
+    const anchored = top.fingerprint256 === rootCert.fingerprint256 || top.verify(rootCert.publicKey);
+    if (!anchored) {
+      return { ok: false, error: "Apple x5c chain is not anchored to trusted Apple Root CA." };
+    }
+    return { ok: true, publicKey: certs[0].publicKey };
+  } catch {
+    return { ok: false, error: "Invalid x5c certificate chain in JWS header." };
+  }
+}
+
+function verifyAppleJws(jws, { trustedPublicKeyPem = null, trustedRootCaPem = null, nowMs = Date.now(), allowPublicKeyOverride = !isProductionRuntime() } = {}) {
   if (typeof jws !== "string" || jws.split(".").length !== 3) {
     return { ok: false, error: "Malformed JWS token." };
   }
@@ -50,28 +85,15 @@ function verifyAppleJws(jws, { trustedPublicKeyPem = null, trustedRootCaPem = nu
     return { ok: false, error: "Unsupported JWS signing algorithm (ES256 required)." };
   }
 
-  let verifyKey = trustedPublicKeyPem || null;
-  if (!verifyKey && Array.isArray(header.x5c) && header.x5c.length >= 1) {
-    try {
-      const leafDer = Buffer.from(String(header.x5c[0]), "base64");
-      const leafCert = new X509Certificate(leafDer);
-      if (trustedRootCaPem) {
-        const rootCert = new X509Certificate(trustedRootCaPem);
-        if (!leafCert.verify(rootCert.publicKey) && leafCert.fingerprint256 !== rootCert.fingerprint256) {
-          return { ok: false, error: "Apple x5c certificate chain failed trust verification." };
-        }
-      } else {
-        // Without a pinned Apple Root CA (external production config), do not blindly trust self-signed x5c.
-        return { ok: false, error: "Apple Root CA trust anchor not configured." };
-      }
-      verifyKey = leafCert.publicKey;
-    } catch {
-      return { ok: false, error: "Invalid x5c certificate in JWS header." };
-    }
-  }
-
-  if (!verifyKey) {
-    return { ok: false, error: "No trusted cryptographic verification key available." };
+  let verifyKey = null;
+  if (Array.isArray(header.x5c) && header.x5c.length >= 1) {
+    const chain = verifyX5cChain(header.x5c, trustedRootCaPem, nowMs);
+    if (!chain.ok) return chain;
+    verifyKey = chain.publicKey;
+  } else if (allowPublicKeyOverride && trustedPublicKeyPem) {
+    verifyKey = trustedPublicKeyPem;
+  } else {
+    return { ok: false, error: "Apple x5c certificate chain anchored to RW_APPLE_ROOT_CA_PEM is required." };
   }
 
   try {
@@ -95,12 +117,14 @@ function verifyTransactionPayload(
   body,
   {
     nowMs = Date.now(),
-    trustedPublicKeyPem = process.env.RW_APPLE_JWS_PUBLIC_KEY || null,
+    trustedPublicKeyPem = isProductionRuntime() ? null : (process.env.RW_APPLE_JWS_PUBLIC_KEY || null),
     trustedRootCaPem = process.env.RW_APPLE_ROOT_CA_PEM || null,
     expectedBundleId = process.env.RW_APPLE_BUNDLE_ID || "com.beyondrep.app",
     allowedEnvironments = new Set(
-      (process.env.RW_APPLE_ALLOWED_ENVS || "Production,Sandbox").split(",").map(s => s.trim()).filter(Boolean)
+      (process.env.RW_APPLE_ALLOWED_ENVS || (isProductionRuntime() ? "Production" : "Production,Sandbox"))
+        .split(",").map(s => s.trim()).filter(Boolean)
     ),
+    allowPublicKeyOverride = !isProductionRuntime(),
   } = {}
 ) {
   if (!body || typeof body !== "object" || Array.isArray(body)) {
@@ -115,7 +139,7 @@ function verifyTransactionPayload(
     };
   }
 
-  const verifiedJws = verifyAppleJws(jws, { trustedPublicKeyPem, trustedRootCaPem });
+  const verifiedJws = verifyAppleJws(jws, { trustedPublicKeyPem, trustedRootCaPem, nowMs, allowPublicKeyOverride });
   if (!verifiedJws.ok) {
     return { ok: false, statusCode: 403, error: verifiedJws.error };
   }
@@ -175,9 +199,10 @@ function parseAppleServerNotification(
   body,
   {
     nowMs = Date.now(),
-    trustedPublicKeyPem = process.env.RW_APPLE_JWS_PUBLIC_KEY || null,
+    trustedPublicKeyPem = isProductionRuntime() ? null : (process.env.RW_APPLE_JWS_PUBLIC_KEY || null),
     trustedRootCaPem = process.env.RW_APPLE_ROOT_CA_PEM || null,
     expectedBundleId = process.env.RW_APPLE_BUNDLE_ID || "com.beyondrep.app",
+    allowPublicKeyOverride = !isProductionRuntime(),
   } = {}
 ) {
   if (!body || typeof body !== "object" || Array.isArray(body)) {
@@ -186,7 +211,7 @@ function parseAppleServerNotification(
   if (typeof body.signedPayload !== "string" || !body.signedPayload.trim()) {
     return { ok: false, statusCode: 403, error: "Apple-signed signedPayload JWS is required." };
   }
-  const outer = verifyAppleJws(body.signedPayload, { trustedPublicKeyPem, trustedRootCaPem });
+  const outer = verifyAppleJws(body.signedPayload, { trustedPublicKeyPem, trustedRootCaPem, nowMs, allowPublicKeyOverride });
   if (!outer.ok) return { ok: false, statusCode: 403, error: outer.error };
 
   const note = outer.payload || {};
@@ -209,7 +234,7 @@ function parseAppleServerNotification(
   const signedTx = note.data?.signedTransactionInfo;
   const txResult = verifyTransactionPayload(
     { signedTransactionInfo: signedTx },
-    { nowMs, trustedPublicKeyPem, trustedRootCaPem, expectedBundleId }
+    { nowMs, trustedPublicKeyPem, trustedRootCaPem, expectedBundleId, allowPublicKeyOverride }
   );
   if (!txResult.ok) return txResult;
 
@@ -229,6 +254,7 @@ function parseAppleServerNotification(
 
 module.exports = {
   PRODUCT_CATALOG,
+  isProductionRuntime,
   verifyAppleJws,
   verifyTransactionPayload,
   parseAppleServerNotification,

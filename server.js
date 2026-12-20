@@ -119,11 +119,11 @@ const ACCOUNT_PURGE = createAccountPurgeService({
   tombstoneFile: DIAG_DIR ? path.join(DIAG_DIR, "account-tombstones.json") : "",
   onPurgeEntitlements: id => {
     VERIFIED_SUBS.delete(id);
-    if (process.env.RW_SIMULATE_PURGE_FAILURE === "entitlements") return false;
+    if (process.env.NODE_ENV !== "production" && !process.env.RAILWAY_ENVIRONMENT && process.env.RW_SIMULATE_PURGE_FAILURE === "entitlements") return false;
     return ENTITLEMENTS.purgeSubject(id);
   },
   onPurgeCoachMemory: owner => {
-    if (process.env.RW_SIMULATE_PURGE_FAILURE === "coachMemory") return false;
+    if (process.env.NODE_ENV !== "production" && !process.env.RAILWAY_ENVIRONMENT && process.env.RW_SIMULATE_PURGE_FAILURE === "coachMemory") return false;
     const res = MEMORY_STORE.deleteAccountCompletely(owner);
     return res?.ok === true && res?.verifiedZeroRemaining === true;
   },
@@ -524,6 +524,10 @@ const server = http.createServer(async (req, res) => {
         (!!testOidc&&passHeader.startsWith("eyJ")&&!!(await testOidc(passHeader))));
       if (!deviceAuthorized&&!appPass&&!testPass) {
         return send(res,401,{error:DEVICE_ACCESS.enabled?"Connect this device in Settings → AI features.":"Wrong or missing app passcode. Enter it in Settings → AI."});
+      }
+      const aiSubject = createHash("sha256").update(passHeader || String(req.headers.cookie || "device")).digest("hex").slice(0, 32);
+      if (ACCOUNT_PURGE.isDeleted(aiSubject)) {
+        return send(res, 410, {error:"This account has been deleted."});
       }
       if (testPass && !testBudgetLeft()) return send(res, 429, {error:"The test credential's daily AI limit is used up."});
       if (req.headers["x-rw-provider"] !== PROVIDER.name) {

@@ -51,6 +51,14 @@ test("P0 #1 regression: unsigned, tampered, wrong-bundleId, and wrong-key JWS fa
   const parts = valid.split(".");
   const tamperedPayload = b64u(JSON.stringify({ bundleId: "com.beyondrep.app", environment: "Production", productId: "com.beyondrep.elite.monthly", transactionId: "tx_valid", expiresDate: futureMs }));
   assert.strictEqual(verifyTransactionPayload({ signedTransactionInfo: `${parts[0]}.${tamperedPayload}.${parts[2]}` }, { trustedPublicKeyPem: pub1 }).ok, false);
+
+  // Production runtime must reject test public-key override and require Apple Root CA x5c chain
+  const prodBlocked = verifyTransactionPayload(
+    { signedTransactionInfo: valid },
+    { trustedPublicKeyPem: pub1, allowPublicKeyOverride: false }
+  );
+  assert.strictEqual(prodBlocked.ok, false);
+  assert.strictEqual(prodBlocked.statusCode, 403);
 });
 
 test("P0 #1 & #2 HTTP regression: replay protection returns 409 and incomplete purge returns 500", async () => {
