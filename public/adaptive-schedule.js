@@ -141,11 +141,41 @@
     return segments;
   }
 
+  // Preserve the user's established split unless goals, schedule, equipment, restrictions, or recovery materially change.
+  function preserveSplitDecision({
+    currentSplit = "upper_lower",
+    requestedSplit = null,
+    goalsChanged = false,
+    scheduleDaysChanged = false,
+    equipmentChanged = false,
+    restrictionsChanged = false,
+    recoveryRequiresChange = false,
+  } = {}) {
+    if (requestedSplit && requestedSplit !== currentSplit) {
+      return { preserve: false, split: requestedSplit, reason: "Customer explicitly requested a different split." };
+    }
+    const reasons = [];
+    if (goalsChanged) reasons.push("goals materially changed");
+    if (scheduleDaysChanged) reasons.push("weekly training days changed");
+    if (equipmentChanged) reasons.push("equipment availability changed");
+    if (restrictionsChanged) reasons.push("physical restrictions changed");
+    if (recoveryRequiresChange) reasons.push("recovery status requires restructuring");
+    if (reasons.length) {
+      return { preserve: false, split: requestedSplit || currentSplit, reason: `Split update recommended because ${reasons.join(", ")}.` };
+    }
+    return {
+      preserve: true,
+      split: currentSplit,
+      reason: `Preserving established ${currentSplit} split to maintain progression continuity.`,
+    };
+  }
+
   const api = Object.freeze({
     logicalWorkoutDay,
     restructureWeek,
     validateProgrammingConstraints,
     buildCardioSegments,
+    preserveSplitDecision,
   });
 
   if (typeof module !== "undefined" && module.exports) module.exports = api;
