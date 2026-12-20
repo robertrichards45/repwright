@@ -121,9 +121,9 @@ async def main():
         assert "gym.webm" not in json.dumps(requests[1])
         await expect(dialog.locator("[data-confirmed-equip]:checked")).to_have_count(0)
 
-        photos=[{"name":f"private-angle-{i}.png","mimeType":"image/png","buffer":PIXEL} for i in range(4)]
+        photos=[{"name":f"private-angle-{i}.png","mimeType":"image/png","buffer":PIXEL} for i in range(7)]
         await picker.set_input_files(photos)
-        await expect(dialog.locator("#gymEquipResult")).to_contain_text("Choose up to three")
+        await expect(dialog.locator("#gymEquipResult")).to_contain_text("Choose up to six")
         await expect(dialog.locator("#gymEquipSend")).to_be_disabled()
         assert len(requests)==2
         await picker.set_input_files(photos[:2])

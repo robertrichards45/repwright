@@ -27647,10 +27647,10 @@ async function handleCoachLibraryRequest(q) {
   }
 
   // 9. Conversational gym equipment capacity follow-up ("Dumbbells go up to 50 lb")
-  const capMatch = norm.match(/\b(dumbbell|dumbbells|kettlebell|kettlebells|barbell|barbells|leg press)\b.*?\b(?:up to|max(?:imum)?|heaviest(?: is)?|only go to|limit(?:ed)? to)\s+(\d+(?:\.\d+)?)\s*(lb|lbs|kg|kgs)?\b/);
-  if (capMatch) {
+  const capMatch = norm.match(/\b(dumbbell|dumbbells|kettlebell|kettlebells|barbell|barbells)\b.*?\b(?:go up to|up to|max(?:imum)?|heaviest(?: is)?)\s+(\d+(?:\.\d+)?)\s*(lb|lbs|kg|kgs)?\b/);
+  if (capMatch && !/\bonly\b/.test(norm)) {
     const rawEquip = capMatch[1], val = Math.round(Number(capMatch[2])), unit = (capMatch[3] || "").startsWith("k") ? "kg" : (S.settings.units || "lb");
-    const capKey = /dumbbell/.test(rawEquip) ? "dbMax" : /kettlebell/.test(rawEquip) ? "kbMax" : /barbell/.test(rawEquip) ? "bbMax" : "lpMax";
+    const capKey = /dumbbell/.test(rawEquip) ? "dbMax" : /kettlebell/.test(rawEquip) ? "kbMax" : "bbMax";
     const scope = S.settings.activeGymId || "default";
     S.settings.gymCaps = S.settings.gymCaps || {};
     S.settings.gymCaps[scope] = { ...(S.settings.gymCaps[scope] || {}), [capKey]: val, unit };
