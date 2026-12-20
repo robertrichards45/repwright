@@ -1535,11 +1535,13 @@ const INTEGRATION_CODE = {"watch.update":"watch.update_failed", "widget.update":
   "reminders.schedule":"notifications.schedule_failed"};
 const ENVIRONMENT_CAUSES = new Set(["not-paired", "watch-app-not-installed", "unsupported", "notifications-denied", "denied", "unavailable", "phone-unreachable"]);
 let integrationLogWrite = Promise.resolve();
-function integrationLogAdd(row) {
+function integrationLogAdd(row, onlyIfPriorFailure = false) {
   integrationLogWrite = integrationLogWrite.then(async () => {
     let log = []; try { log = (await RWDB.get("kv", "integrationLog")) || []; } catch {}
-    try { await RWDB.put("kv", "integrationLog", [...log, row].slice(-40)); } catch {}
-  }).catch(() => {});
+    if (!Array.isArray(log)) log = [];
+    if (onlyIfPriorFailure && log.findLast(e => e?.op === row.op)?.ok !== false) return false;
+    try { await RWDB.put("kv", "integrationLog", [...log, row].slice(-40)); return true; } catch { return false; }
+  }).catch(() => false);
   return integrationLogWrite;
 }
 function integrationResult(d, extra = {}) {
@@ -1549,7 +1551,13 @@ function integrationResult(d, extra = {}) {
   integrationState[op] = {ok, cause, at:Date.now(), ...(Number.isFinite(d.count) ? {count:d.count} : {})};
   const recovered = extra.recovered === true || (!!prev && !prev.ok && ok);
   if (prev && prev.ok === ok && prev.cause === cause && !recovered) return;
-  if (!prev && ok && !recovered) return;
+  if (!prev && ok && !recovered) {
+    // A success after restarting can be the first proof that a persisted local failure recovered.
+    void integrationLogAdd({at:Date.now(), op, ok:true, expected:INTEGRATION_EXPECT[op] || op,
+      actual:"done after retry", recovered:true, app:window.RW_NATIVE?.version || "web", web:String(WEB_BUILD)}, true)
+      .then(written => { if (written) diagRecord("recovery.succeeded", {op, outcome:"recovered", strategy:"retry", recovered:true}); });
+    return;
+  }
   void integrationLogAdd({at:Date.now(), op, ok, ...(cause ? {cause} : {}), expected:INTEGRATION_EXPECT[op] || op,
     actual:ok ? (recovered ? "done after retry" : "done") : cause || "failed", ...(recovered ? {recovered:true} : {}),
     app:window.RW_NATIVE?.version || "web", web:String(WEB_BUILD)});
@@ -13912,7 +13920,7 @@ function deviceChecksCard() {
   const label = {pass:"Pass", fail:"Fail", unverified:"Not checked"}, color = {pass:"var(--ok, #3fb67c)", fail:"var(--warn)", unverified:"var(--mute, #888)"};
   const how = {automated:"checked by the app", physical:"needs your iPhone or watch"};
   const rows = r.rows.map(x => `<li class="device-check" data-check="${esc(x.id)}" data-state="${x.state}"><span class="device-check-state" style="color:${color[x.state]};font-weight:700;min-width:6.5em;display:inline-block">${label[x.state]}</span><span><b>${esc(x.label)}</b><br><span class="small mute">${esc(x.detail)} · ${how[x.how] || ""}</span>${x.fix ? `<br><span class="small" data-fix>What to do: ${esc(x.fix)}</span>` : ""}</span></li>`).join("");
-  const n = r.summary, recent = deviceChecks.log.slice(-5).reverse();
+  const n = r.summary, recent = (r.history || []).slice().reverse();
   return `<section class="card stack" id="deviceChecks" aria-label="iPhone and Apple Watch checks">
     <div class="row between"><h2>iPhone & Watch checks</h2><span class="small mute">${n.pass} pass · ${n.fail} fail · ${n.unverified} not checked</span></div>
     <p class="small mute" style="margin:0">Results from this phone only. “Not checked” means nothing has proven it either way yet; a pass here is what the app saw, not a guarantee you saw it on the device.</p>
@@ -13924,11 +13932,21 @@ function deviceChecksCard() {
       ${deviceChecks.queue.length ? `<button class="btn sm" data-act="deviceHealthRetry">Retry Apple Health now</button>` : ""}
       ${deviceChecks.at ? `<button class="btn sm ghost" data-act="deviceChecksCopy">Copy report</button>` : ""}
     </div>
-    ${recent.length ? `<details><summary class="small">Recent integration events</summary><ul class="small" style="margin:.4rem 0 0;padding-left:1.1rem">${recent.map(e => `<li>${esc(new Date(e.at).toLocaleString([], {month:"short", day:"numeric", hour:"numeric", minute:"2-digit"}))}: ${esc(e.expected || e.op)}: ${e.ok ? (e.recovered ? "recovered" : "working") : esc(C.causeText(e.cause))}</li>`).join("")}</ul></details>` : ""}
+    ${recent.length ? `<details><summary class="small">Recent integration events (${recent.length} retained)</summary><ul class="small" style="margin:.4rem 0 0;padding-left:1.1rem">${recent.map(e => `<li>${esc(new Date(e.at).toLocaleString([], {month:"short", day:"numeric", hour:"numeric", minute:"2-digit"}))}: ${esc(e.op)}: ${e.ok ? (e.recovered ? "recovered" : "working") : esc(e.cause)}</li>`).join("")}</ul></details>` : ""}
   </section>`;
 }
 let ownerData = null, ownerError = "", ownerLoadVersion = 0, ownerLoading = false, ownerFilters = {env:"", build:"", feature:"", severity:"", platform:""};
-let ownerOpsExtra = { feedback: null, entitlements: null, automation: null, repairs: null, launchBanner: null, launchChecked: false, launchDeferred: false };
+let ownerOpsExtra = { feedback: null, entitlements: null, automation: null, repairs: null, testFlight: null, launchBanner: null, launchChecked: false, launchDeferred: false };
+let ownerRosterVersion = 0, ownerRosterLoading = false;
+function resetOwnerRoster() { ownerRosterVersion++; ownerRosterLoading = false; ownerOpsExtra.testFlight = null; }
+async function loadOwnerRoster() {
+  if (ownerRosterLoading || ownerOpsExtra.testFlight || !ownerData) return;
+  ownerRosterLoading = true;
+  const version = ++ownerRosterVersion;
+  try { const result = await ownerFetch("api/owner/testflight-reporting"); if (version === ownerRosterVersion && ownerData) ownerOpsExtra.testFlight = result; }
+  catch { if (version === ownerRosterVersion && ownerData) ownerOpsExtra.testFlight = {status:"unavailable"}; }
+  finally { if (version === ownerRosterVersion) { ownerRosterLoading = false; if (routeName() === "owner" && ownerData) render(); } }
+}
 async function checkOwnerLaunchPriority(force = false) {
   if (!SERVER.owner) return;
   if (ownerOpsExtra.launchChecked && !force) return;
@@ -13973,6 +13991,7 @@ async function ownerLoad() {
   } catch (e) {
     if (version !== ownerLoadVersion) return;
     ownerData = null;
+    resetOwnerRoster();
     ownerError = e.status === 401 ? "key" : e.status === 503 ? "setup" : e.message || "error";
   } finally {
     if (version === ownerLoadVersion) ownerLoading = false;
@@ -13992,24 +14011,31 @@ VIEWS.owner = () => {
   const statusOpts = ["new", "investigating", "assigned", "fix-in-progress", "resolved", "wont-fix"];
   const feats = Object.entries(d.features || {});
   const cmp = d.comparison;
-  const usage = d.usage;
+  const usage = d.usage, roster = ownerOpsExtra.testFlight;
+  const sourceLabels = {non_automated:"All non-automated", testflight:"Native app (reported as beta)", web:"Web", development:"Development", automated:"Automated tests", all:"All environments (including automated)"};
+  const openIssues = d.issues.filter(i => i.unresolved && i.status !== "wont-fix");
   const matchesCurrent = build => !!SERVER.commit && typeof build === "string" && build.endsWith("+" + SERVER.commit);
   const buildEvidence = i => i.builds.some(matchesCurrent) ? "Recorded on current server revision" : i.builds.some(b => /\+[a-f0-9]{7,40}$/i.test(b)) ? "Recorded on another revision; retest current" : "Revision unknown; retest current";
   return `<div class="stack owner-center">${head}${deviceChecksCard()}
     <section class="card stack"><div class="row between"><h2>Overview</h2><button class="btn sm" data-act="ownerRefresh">Refresh</button></div>
       <div class="owner-tiles">
-        ${tile("Testers", ownerMetric(o.testers))}${tile("Active today", ownerMetric(o.activeTesters))}${tile("Sessions", ownerMetric(o.sessions))}${tile("Sessions today", ownerMetric(o.sessionsToday))}
-        ${tile("Crash-free sessions", ownerMetric(o.crashFree, "%"))}${tile("Observed text Coach turns answered", ownerMetric(o.coachSuccess, "%"))}${tile("Recorded text silent failures", ownerMetric(o.silentFailure, "%"))}${tile("Recorded voice interruptions", ownerMetric(o.voiceInterruptions))}${tile("Average AI reply", o.aiResponseMs == null ? ownerMetric(null) : ownerMetric((o.aiResponseMs / 1000).toFixed(1), " s"))}
-        ${tile("Unresolved issues", `<b>${d.issues.filter(i => i.unresolved).length}</b>`)}${tile("Critical & high", `<b>${d.issues.filter(i => i.unresolved && ["critical", "error"].includes(i.severity)).length}</b>`)}${tile("Recovered automatically", `<b>${o.recovered || 0}</b>`)}${tile("Recoveries that failed", `<b>${o.recoveryFailed || 0}</b>`)}
+        ${tile("Reporting installations", ownerMetric(o.reportingInstallations ?? o.testers))}${tile("Reporting last 24h", ownerMetric(o.activeInstallations24h ?? o.activeTesters))}${tile("Recorded sessions", ownerMetric(o.sessions))}${tile("Sessions last 24h", ownerMetric(o.sessionsLast24h ?? o.sessionsToday))}
+        ${tile("Recorded crash-free sessions", ownerMetric(o.crashFree, "%"))}${tile("Observed text Coach turns answered", ownerMetric(o.coachSuccess, "%"))}${tile("Recorded text silent failures", ownerMetric(o.silentFailure, "%"))}${tile("Recorded voice interruptions", ownerMetric(o.voiceInterruptions))}${tile("Average AI reply", o.aiResponseMs == null ? ownerMetric(null) : ownerMetric((o.aiResponseMs / 1000).toFixed(1), " s"))}
+        ${tile("Open incident groups", `<b>${openIssues.length}</b>`)}${tile("Critical & high groups", `<b>${openIssues.filter(i => ["critical", "error"].includes(i.severity)).length}</b>`)}${tile("Recorded recoveries", ownerMetric(o.recovered))}${tile("Recorded failed recoveries", ownerMetric(o.recoveryFailed))}
       </div>
-      <p class="small mute" style="margin:0">Overview includes recorded history, not only the installed revision. A text reply does not prove a saved action. ${d.totalEvents} recorded events${d.automatedEvents ? ` · ${d.automatedEvents} from automated tests kept separate` : ""}. Generated ${esc(new Date(d.generated).toLocaleString())}.</p></section>
+      <p class="small mute" style="margin:0">Diagnostic source: ${esc(sourceLabels[d.environment || f.env || "non_automated"] || "Unknown")}. Anonymous installation/browser IDs are not people, Apple testers, downloads or subscribers. One person may have several IDs. Overview includes recorded history, not only the installed revision; a text reply does not prove a saved action. Open incident groups are recorded reports requiring review, not proof of active defects.</p>
+      ${d.environmentOverview ? `<div class="list" id="ownerDiagnosticSources">${Object.entries(d.environmentOverview).map(([name, v]) => `<div class="li row between"><span>${esc(sourceLabels[name] || name)}</span><span class="small">${ownerMetric(v.reportingInstallations)} installations · ${ownerMetric(v.activeInstallations24h)} last 24h · ${esc(String(v.events))} events</span></div>`).join("")}</div>` : ""}
+      <p class="small mute" style="margin:0">${d.totalEvents} recorded events · ${d.automatedEvents || 0} automated events across all retained data. Generated ${esc(new Date(d.generated).toLocaleString())}.</p></section>
+    <section class="card stack" id="ownerTestFlightRoster"><h2>Actual TestFlight roster</h2>
+      ${!roster ? '<p class="small mute">Checking App Store Connect…</p>' : roster.status === "connected" ? `<div class="owner-tiles">${tile("Apple roster records", ownerMetric(roster.rosterRecords))}${tile("Invited, awaiting acceptance", ownerMetric(roster.invited))}${tile("Accepted, not installed", ownerMetric(roster.accepted))}${tile("Apple-reported installed", ownerMetric(roster.installed))}${tile("Not invited", ownerMetric(roster.notInvited))}${tile("Revoked", ownerMetric(roster.revoked))}${tile("Unknown state", ownerMetric(roster.unknownState))}${tile("Active testers last 24h", ownerMetric(roster.active24h))}</div><p class="small mute" style="margin:0">Source: App Store Connect tester records for this app, checked ${esc(new Date(roster.observedAt).toLocaleString())}. States are mutually exclusive; installed is not the same as currently active. Daily tester activity is not measured by this roster endpoint.</p>` : `<p class="small mute">${roster.status === "not_connected" ? "Not connected — the server needs dedicated App Store Connect reporting credentials." : "Unavailable — Apple roster data could not be verified."} Actual tester counts are unknown, not zero.</p>`}
+    </section>
     <section class="card stack"><h2>Filters</h2><div class="owner-filters">
-      ${sel("env", "Environment", [["testflight", "iPhone beta"], ["web", "Web"], ["development", "Development"], ["automated", "Automated tests"], ["all", "Everything"]])}
+      ${sel("env", "Diagnostic environment", [["testflight", "Native app (reported beta)"], ["web", "Web"], ["development", "Development"], ["automated", "Automated tests"], ["all", "All including automated"]])}
       ${sel("build", "Build", (d.builds || []).map(b => [b, b]))}${sel("feature", "Feature", (window.RWDiagnostics?.FEATURES || []).map(x => [x, x]))}
       ${sel("severity", "At least", [["critical", "Critical"], ["error", "High"], ["warn", "Medium"]])}${sel("platform", "Device", (d.platforms || []).map(p => [p, p]))}</div></section>
     <section class="card stack"><h2>Feature reliability</h2><div class="list">${feats.map(([k, v]) => `<div class="li row between"><span>${esc(k)}</span><span class="small">${v ? `${v.events} events · ${v.failures} failures${v.environmental ? ` · ${v.environmental} environmental warnings` : ""}${v.recovered ? ` · ${v.recovered} recovered` : ""}` : '<span class="mute">Not measured yet</span>'}</span></div>`).join("")}</div></section>
     <section class="card stack"><div class="row between"><h2>Issues</h2><button class="btn sm" data-act="ownerExport">Export report</button></div>
-      ${d.issues.length ? d.issues.map(i => `<details class="owner-issue sev-${esc(i.severity)}"><summary><span class="owner-sev">${sev[i.severity] || i.severity}</span><b>${esc(i.label)}</b><span class="small mute">${i.count}× · ${i.testers || "?"} tester${i.testers === 1 ? "" : "s"} · ${esc(i.status)}${i.returned ? " · came back" : ""}</span></summary>
+      ${d.issues.length ? d.issues.map(i => `<details class="owner-issue sev-${esc(i.severity)}"><summary><span class="owner-sev">${sev[i.severity] || i.severity}</span><b>${esc(i.label)}</b><span class="small mute">${i.count}× · ${i.testers || "?"} reporting installation${i.testers === 1 ? "" : "s"} · ${esc(i.status)}${i.returned ? " · came back" : ""}</span></summary>
         <p class="small">Feature: ${esc(i.feature)}${i.stage ? ` · stopped at: ${esc(i.stage)}` : ""}${i.op ? ` · operation: ${esc(i.op)}` : ""}<br>First ${esc(new Date(i.first).toLocaleString())} · last ${esc(new Date(i.last).toLocaleString())}<br>Builds: ${esc(i.builds.join(", ") || "unknown")} · ${esc(buildEvidence(i))} · Devices: ${esc(i.devices.join(", "))}${i.recovered ? `<br>Recovered automatically ${i.recovered} of ${i.count} times${i.stillFailing ? "; the underlying defect is still there" : ""}` : ""}</p>
         <div class="row"><label class="f" style="margin:0">Status<select data-owner-status="${esc(i.id)}">${statusOpts.map(x => `<option ${x === i.status || (i.status === "reopened" && x === "new") ? "selected" : ""}>${x}</option>`).join("")}</select></label>
         <button class="btn sm" data-act="ownerDirective" data-id="${esc(i.id)}">Repair directive</button></div></details>`).join("") : '<p class="mute">No issues recorded for these filters.</p>'}</section>
@@ -14077,6 +14103,7 @@ VIEWS.owner.after = () => {
   });
   if (!ownerData && !ownerError && !ownerLoading && SERVER.owner) void ownerLoad();
   if (ownerData && SERVER.owner) {
+    void loadOwnerRoster();
     if (!ownerOpsExtra.feedback) ownerFetch("api/owner/feedback").then(r => { ownerOpsExtra.feedback = r; if (routeName() === "owner") render(); }).catch(() => {});
     if (!ownerOpsExtra.entitlements) ownerFetch("api/owner/entitlements").then(r => { ownerOpsExtra.entitlements = r; if (routeName() === "owner") render(); }).catch(() => {});
     if (!ownerOpsExtra.automation) ownerFetch("api/owner/automation").then(r => { ownerOpsExtra.automation = r; ownerOpsExtra.launchBanner = r.launchStatus === "action_required" ? r : null; if (routeName() === "owner") render(); }).catch(() => {});
@@ -29480,7 +29507,7 @@ document.addEventListener("click", async e => {
     case "cancelDeviceTimerCheck": stopDeviceTimerCheck("Timer check cancelled."); break;
     case "reportProblem": openReport(b.dataset.screen || routeName(), b.dataset.cat); break;
     case "quickIssue": quickIssueSheet(); break;
-    case "ownerRefresh": ownerOpsExtra.automation = null; ownerOpsExtra.repairs = null; await ownerLoad(); void checkOwnerLaunchPriority(true); toast("Refreshed."); break;
+    case "ownerRefresh": ownerOpsExtra.automation = null; ownerOpsExtra.repairs = null; resetOwnerRoster(); await ownerLoad(); void checkOwnerLaunchPriority(true); toast("Refreshed."); break;
     case "deferOwnerLaunch": ownerOpsExtra.launchDeferred = true; render(); toast("Deferred to workout."); break;
     case "deviceChecksRun": await runDeviceChecks(); break;
     case "healthImportNow": await importHealthWorkouts(true); break;
@@ -29510,8 +29537,8 @@ document.addEventListener("click", async e => {
     }
     case "deviceWatchResend": lastWatchSummary = ""; pushWatchSummary(); toast("Sent the latest workout to the watch."); setTimeout(() => void runDeviceChecks(), 800); break;
     case "deviceHealthRetry": await retryHealthSaves(); toast("Retrying Apple Health saves."); setTimeout(() => void runDeviceChecks(), 3000); break;
-    case "ownerForget": await RWDB.del("kv", "ownerKey").catch(() => {}); ownerData = null; ownerError = ""; render(); break;
-    case "ownerExport": if (ownerData) download(`beyondrep-diagnostics-${ymd()}.json`, JSON.stringify({generated:ownerData.generated, overview:ownerData.overview, features:ownerData.features, comparison:ownerData.comparison, issues:ownerData.issues}, null, 2), "application/json"); break;
+    case "ownerForget": await RWDB.del("kv", "ownerKey").catch(() => {}); resetOwnerRoster(); ownerData = null; ownerError = ""; render(); break;
+    case "ownerExport": if (ownerData) download(`beyondrep-diagnostics-${ymd()}.json`, JSON.stringify({generated:ownerData.generated, environment:ownerData.environment, environmentOverview:ownerData.environmentOverview, testFlight:ownerOpsExtra.testFlight, overview:ownerData.overview, features:ownerData.features, comparison:ownerData.comparison, issues:ownerData.issues}, null, 2), "application/json"); break;
     case "ownerDirective": try { const {text} = await ownerFetch("api/owner/diagnostics/directive?id=" + encodeURIComponent(b.dataset.id)); sheet(`<h3>Repair directive</h3><p class="small mute" style="margin:0">Sanitized. Paste it into a GitHub issue or give it to the agent that owns this area.</p><textarea readonly rows="14" style="width:100%">${esc(text)}</textarea><div class="row"><button class="btn pri" data-act="ownerCopy">Copy</button><button class="btn ghost" data-act="close">Close</button></div>`); } catch (e) { toast(e.message); } break;
     case "ownerCopy": { const t = $("#sheet textarea"); if (t) { try { await navigator.clipboard.writeText(t.value); toast("Copied."); } catch { t.select(); toast("Select and copy the text."); } } break; }
     case "quickIssueSend": await quickIssueSend(b.dataset.kind); break;

@@ -14,6 +14,8 @@ const { createUsageLedger } = require("./ai-usage");
 const { createRequestGate, createRouteWindow } = require("./ai-request-limits");
 const { createLiveBudgetGuard } = require("./ai-budget-store");
 const { buildBusinessSummary } = require("./owner-business-advisor");
+const { createTestFlightReporting } = require("./owner-testflight-reporting");
+const testFlightReporting = createTestFlightReporting();
 const { evaluateOperations } = require("./owner-ops-monitor");
 const { createOwnerAutomationStore } = require("./owner-automation-store");
 const { createRepairPipeline } = require("./repair-manager");
@@ -433,6 +435,9 @@ const server = http.createServer(async (req, res) => {
           coverageLimited: true,
         });
         return send(res, 200, {...report, usage, budget, opsStatus, requestCounter:requests}, undefined, noStore);
+      }
+      if (p === "/api/owner/testflight-reporting" && req.method === "GET") {
+        return send(res, 200, await testFlightReporting.getRoster(), undefined, noStore);
       }
       if (p === "/api/owner/diagnostics/directive" && req.method === "GET") {
         const text = DIAG.directive(q.id || "");

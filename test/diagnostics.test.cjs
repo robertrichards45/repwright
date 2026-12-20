@@ -167,3 +167,40 @@ test("routine events and environmental warnings do not become defects; voice and
     assert.ok(!r.issues.some(i=>["session.start","coach.done","watch.update_failed","recovery.succeeded"].includes(i.code)));
   } finally {fs.rmSync(dir,{recursive:true,force:true});}
 });
+
+
+test("diagnostic counts are anonymous reporting installations with separate environments and rolling 24h", async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "br-reporting-"));
+  try {
+    const store = createDiagnosticsStore(dir, {ownerKey:"fixture", now:() => NOW});
+    // One person may own multiple devices or reset storage. Neither event ID is a person/account.
+    await store.submit({events:[
+      ev({id:"phone", tester:"install1", code:"session.start", session:"s1"}),
+      ev({id:"same-phone", tester:"install1", code:"coach.done", session:"s2"}),
+      ev({id:"new-install", tester:"install2", code:"session.start", session:"s3", at:NOW-2*864e5}),
+      ev({id:"browser", tester:"browser1", env:"web", code:"session.start", session:"s4"}),
+      ev({id:"dev", tester:"dev1", env:"development", code:"session.start", session:"s5"}),
+      ev({id:"robot", tester:"robot1", env:"automated", code:"session.start", session:"s6"}),
+      ev({id:"failure", tester:"install1", code:"coach.no_response", session:"s1"}),
+      ev({id:"cancelled", tester:"install1", code:"voice.cutoff", class:"cancelled", session:"s1"}),
+      ev({id:"success", tester:"install1", code:"recovery.succeeded", session:"s1"})
+    ]});
+    const real = store.report({});
+    assert.equal(real.environment,"non_automated");
+    assert.equal(real.overview.reportingInstallations,4);
+    assert.equal(real.overview.activeInstallations24h,3);
+    assert.equal(real.overview.sessionsLast24h,4);
+    assert.equal(real.overview.testers,real.overview.reportingInstallations,"legacy numeric field stays compatible");
+    assert.equal(real.environmentOverview.testflight.reportingInstallations,2);
+    assert.equal(real.environmentOverview.web.reportingInstallations,1);
+    assert.equal(real.environmentOverview.development.reportingInstallations,1);
+    assert.equal(real.environmentOverview.automated.reportingInstallations,1);
+    assert.equal(real.issues.length,1,"success, session start and cancellation are not open incidents");
+    assert.equal(real.issues[0].code,"coach.no_response");
+    assert.equal(real.overview.recovered,1);
+    assert.equal(store.report({env:"testflight"}).overview.reportingInstallations,2);
+    assert.equal(store.report({env:"automated"}).overview.reportingInstallations,1);
+    assert.equal(store.report({env:"all"}).overview.reportingInstallations,5);
+    assert.equal(store.rawEvents().length,9,"all historical evidence is retained");
+  } finally { fs.rmSync(dir,{recursive:true,force:true}); }
+});
