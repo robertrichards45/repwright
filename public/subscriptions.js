@@ -8,6 +8,8 @@
     {
       id: "essential",
       name: "Essential",
+      priceLabel: "Free",
+      productId: null,
       summary: "Complete workout logging, plans, timers, Apple Watch companion, and offline backups.",
       features: [
         "Unlimited workout logging & rest timers",
@@ -19,6 +21,8 @@
     {
       id: "pro",
       name: "Pro",
+      priceLabel: "$9.99/month",
+      productId: "com.beyondrep.pro.monthly",
       summary: "Adds AI Coach chat, proactive briefings, adaptive scheduling, and nutrition insights.",
       features: [
         "Everything in Essential",
@@ -30,6 +34,8 @@
     {
       id: "elite",
       name: "Elite",
+      priceLabel: "$19.99/month",
+      productId: "com.beyondrep.elite.monthly",
       summary: "Full hands-free Realtime Live Coach, persistent cross-device memory, and priority AI access.",
       features: [
         "Everything in Pro",

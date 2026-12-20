@@ -13525,19 +13525,24 @@ VIEWS.guide.after = () => {
 
 VIEWS.subscriptions = () => {
   const Sub = window.RWSubscriptions;
-  const plans = Sub?.PLANS ? Object.values(Sub.PLANS) : [];
-  const familyNote = Sub?.familySharingPolicy ? Sub.familySharingPolicy().summary : "Family Sharing shares subscription access only — never your workouts, nutrition, health data, or Coach memory.";
+  const plans = Sub?.TIERS || (Sub?.PLANS ? Object.values(Sub.PLANS) : []);
+  const statusInfo = Sub?.formatEntitlementStatus ? Sub.formatEntitlementStatus(S.entitlement || S.settings?.entitlement || {}) : null;
+  const familyNote = Sub?.FAMILY_SHARING_PRIVACY?.note || Sub?.familySharingPolicy?.()?.summary || "Family Sharing shares subscription access only — never your workouts, nutrition, health data, or Coach memory.";
   return `<div class="stack"><h1>Subscription & Account</h1>
+    <div class="card stack"><h3>Current Access</h3>
+      <p style="margin:0"><b>${esc(statusInfo?.badge || "Essential (Free)")}</b></p>
+      <p class="small mute" style="margin:0">${esc(statusInfo?.renewalDisclosure || "Essential tier is free. Upgrade to Pro ($9.99/month) or Elite ($19.99/month) via Apple App Store in-app purchases.")}</p>
+    </div>
     <div class="card stack"><h3>Plans</h3>
-      ${plans.length ? `<div class="list">${plans.map(p => `<div class="li"><span class="grow"><b>${esc(p.name)}</b><span class="small mute">${esc(p.summary || "")}</span></span></div>`).join("")}</div>`
-        : `<p class="small mute" style="margin:0">Essential, Pro, and Elite tiers are managed via Apple App Store in-app purchases on iOS. Founding tester Lifetime Elite grants remain account-bound and free.</p>`}
+      ${plans.length ? `<div class="list">${plans.map(p => `<div class="li"><span class="grow"><b>${esc(p.name)} · <span class="tag">${esc(p.priceLabel || "Included")}</span></b><span class="small mute">${esc(p.summary || "")}</span></span></div>`).join("")}</div>`
+        : `<p class="small mute" style="margin:0">Essential (Free), Pro ($9.99/month), and Elite ($19.99/month) tiers are managed via Apple App Store in-app purchases on iOS. Founding tester Lifetime Elite grants remain account-bound and free.</p>`}
       <p class="small mute" style="margin:0">${esc(familyNote)}</p>
       <div class="row wrap" style="gap:6px">
         ${window.RW_NATIVE?.platform === "ios"
-          ? `<button type="button" class="btn sm pri" data-storekit-buy="com.beyondrep.pro.monthly">Subscribe Pro</button>
-             <button type="button" class="btn sm pri" data-storekit-buy="com.beyondrep.elite.monthly">Subscribe Elite</button>
+          ? `<button type="button" class="btn sm pri" data-storekit-buy="com.beyondrep.pro.monthly">Subscribe Pro ($9.99/mo)</button>
+             <button type="button" class="btn sm pri" data-storekit-buy="com.beyondrep.elite.monthly">Subscribe Elite ($19.99/mo)</button>
              <button type="button" class="btn sm" id="storekitRestoreBtn">Restore Purchases</button>`
-          : `<span class="small mute">In-app purchases & restoration unlock on the installed iOS app.</span>`}
+          : `<span class="small mute">In-app purchases &amp; restoration unlock on the installed iOS app.</span>`}
       </div>
     </div>
     <div class="card stack"><h3>Delete account & all data</h3>

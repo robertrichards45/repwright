@@ -7,6 +7,9 @@ const { resolveEntitlements } = require("../account-entitlements");
 
 test("subscription tiers cover Essential, Pro, and Elite with transparent disclosures", () => {
   assert.deepEqual(S.TIERS.map(t => t.id), ["essential", "pro", "elite"]);
+  assert.deepEqual(S.TIERS.map(t => t.priceLabel), ["Free", "$9.99/month", "$19.99/month"]);
+  assert.equal(S.TIERS[1].productId, "com.beyondrep.pro.monthly");
+  assert.equal(S.TIERS[2].productId, "com.beyondrep.elite.monthly");
   const free = S.formatEntitlementStatus({ tier: "free" });
   assert.match(free.renewalDisclosure, /auto-renew through Apple/i);
   assert.match(free.renewalDisclosure, /24 hours/);
