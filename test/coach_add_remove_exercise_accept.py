@@ -126,6 +126,20 @@ async def main():
         r = await say("undo that")
         await expect(r).to_contain_text("Undone.")
         await restored(); check(True, "undo took face pulls out of every day")
+        # "Superset bench with lateral raises every week" pairs them in the Upper day, then "stop supersetting" takes them apart
+        card = await say("superset bench with lateral raises every week")
+        await expect(card).to_contain_text("Superset Barbell bench press with Dumbbell lateral raise")
+        check(await page.evaluate(BLOCKS) == original, "the superset review saves nothing")
+        await card.locator('[data-act="coachChangeConfirm"]').click()
+        await expect(answers.last).to_contain_text("Saved to your plan")
+        upper = await page.evaluate("async () => (await RWDB.get('programs','pa')).blocks.flatMap(b => b.days.filter(d => d.name === 'Upper A').map(d => d.items.map(i => [i.exId, i.group || '', i.rest])))")
+        check(all(d == [["barbell-bench-press", "A", 0], ["dumbbell-lateral-raise", "A", 120]] for d in upper), f"bench and lateral raises are superset A with 2 minutes after the pair {upper}")
+        r = await say("undo that")
+        await expect(r).to_contain_text("Undone.")
+        await restored(); check(True, "undo took the superset apart")
+        r = await say("stop supersetting bench and lateral raises every week")
+        await expect(r).to_contain_text("aren’t a superset")
+        check(await page.evaluate(BLOCKS) == original, "taking apart lifts that aren't a superset changes nothing")
 
         # Removal asks which workouts, then removes it from all future workouts
         r = await say("Remove lunges")
