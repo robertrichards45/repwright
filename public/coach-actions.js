@@ -3224,6 +3224,10 @@
       body = `${m[1]} to the ${m[2]} on ${m[3].replace(/'s$/, "")}`;
     const d = / (?:on|for|in) ((?:my |the |every |each |next |this )?(?:today|tomorrow|(?:sun|mon|tues|wednes|thurs|fri|satur)day)(?:s|'s)?(?: workouts?| sessions?)?)$/.exec(body);
     if (d) { day = listDayRef(d[1]); if (!day) return null; body = body.slice(0, d.index); }
+    // "Put squats first on my leg day", "do bench first on Upper A": a plan day named by its name or what it trains.
+    let dayName = null;
+    const named = !d && /^(.*) (?:on|for|in) ((?:my |the |every |each )?[a-z][a-z0-9 '-]{0,30}?(?: day| workout| session)?)$/.exec(body);
+    if (named && planDayWords(named[2])) { dayName = planDayWords(named[2]); body = named[1]; }
     // "Make bench the first exercise", "make deadlifts my last lift": the same as "do bench first".
     if ((m = /^make (.+?) (?:the|my) (first|last|final) (?:exercise|lift|movement|thing)(?: (?:of|in) the (?:day|workout|session))?$/.exec(body)))
       body = `do ${m[1]} ${m[2] === "first" ? "first" : "last"}`;
@@ -3239,7 +3243,7 @@
     } else return null;
     if (!exercise || exercise === other) return null;
     const scope = tail ? (/week/.test(tail) && !/every|each/.test(tail) ? "week" : "program") : day?.scope || null;
-    return {exercise, where, ...(other ? {other} : {}), dow:day ? day.dow : null, scope, ...(day?.next ? {next:true} : {}), ...(tail === "next week" ? {nextWeek:true} : {})};
+    return {exercise, where, ...(other ? {other} : {}), dow:day ? day.dow : null, scope, ...(dayName ? {dayName} : {}), ...(day?.next ? {next:true} : {}), ...(tail === "next week" ? {nextWeek:true} : {})};
   }
   // Moves one exercise within each planned day that has it (and the anchor exercise, for before/after).
   // Sets, reps and weights stay; completed workouts are never touched.
@@ -3383,6 +3387,11 @@
     return null;
   }
   // "Upper A", "my leg day workout": a plan day said by its name rather than a weekday.
+  // A plan day's name ("Upper A", "leg day", "my push workout") that isn't a weekday, today or a word like "next".
+  function planDayWords(raw) {
+    const d = listPlanDayName(raw);
+    return d && !/^(?:(?:sun|mon|tues|wednes|thurs|fri|satur)day|next|last|first|rest|other|same|gym|home|morning|evening|line|order|front|back|middle)$/.test(d) ? d : null;
+  }
   function listPlanDayName(raw) {
     const d = String(raw || "").trim().replace(/^(?:all of |all )?(?:my |the |our |every |each )/, "").replace(/\s(?:workouts?|sessions?|days?)$/, "").trim();
     // Explicit diary destinations belong to Nutrition, not named plan days.
@@ -3823,6 +3832,17 @@
       return {from:preference[2].trim(), to:preference[1].trim(), scope:scopeOf(t)};
     }
     const [from, to] = /instead of/.test(m[0]) ? [m[2], m[1]] : [m[1], m[2]];
+    // "Swap lunges for goblet squats on my leg day": a plan day named by its name or what it trains, in every week.
+    const named = /^.* ((?:on|in|for|from) ((?:my |the )?[a-z][a-z0-9 '-]{0,30}? (?:day|workout|session))( (?:every|each) week)?)$/.exec(t);
+    const scope = scopeOf(t);
+    if (named && planDayWords(named[2]) && (scope == null || scope === "program")) {
+      let newName = to.trim();
+      const said = named[1].trim();
+      if (newName.endsWith(" " + said)) newName = newName.slice(0, -said.length - 1).trim();
+      const plain = said.replace(/^(?:on|in|for|from) /, "");
+      if (newName.endsWith(" on " + plain)) newName = newName.slice(0, -plain.length - 4).trim();
+      return {from:from.trim(), to:newName, scope:"program", dayName:planDayWords(named[2])};
+    }
     // "…with incline bench every week", "…with leg press on Fridays", "…every Friday": the plan in every week,
     // on that weekday when one is named; the tail isn't part of the exercise name.
     const tail = / (?:(every|each) week|(?:on |every |each )?(sun|mon|tues|wednes|thurs|fri|satur)days|(?:every|each) (sun|mon|tues|wednes|thurs|fri|satur)day)$/.exec(to.trim());
