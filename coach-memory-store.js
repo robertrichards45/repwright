@@ -815,6 +815,36 @@ function createCoachMemoryStore(dbFile, { publicDir, now = Date.now, warn = () =
     });
   }
 
+  function deleteAccountCompletely(owner) {
+    if (!validOwner(owner)) throw new TypeError("Invalid authenticated owner.");
+    return withTx(() => {
+      db.prepare("DELETE FROM memories WHERE owner = ?").run(owner);
+      db.prepare("DELETE FROM conversations WHERE owner = ?").run(owner);
+      db.prepare("DELETE FROM messages WHERE owner = ?").run(owner);
+      db.prepare("DELETE FROM active_chat WHERE owner = ?").run(owner);
+      db.prepare("DELETE FROM receipts WHERE owner = ?").run(owner);
+      db.prepare("DELETE FROM sync_meta WHERE owner = ?").run(owner);
+      let acctRem = 0;
+      if (owner.startsWith("acct:")) {
+        const acctId = owner.slice("acct:".length);
+        db.prepare("DELETE FROM sessions WHERE account_id = ?").run(acctId);
+        db.prepare("DELETE FROM accounts WHERE id = ?").run(acctId);
+        acctRem =
+          db.prepare("SELECT COUNT(*) AS n FROM sessions WHERE account_id = ?").get(acctId).n +
+          db.prepare("SELECT COUNT(*) AS n FROM accounts WHERE id = ?").get(acctId).n;
+      }
+      const rem =
+        acctRem +
+        db.prepare("SELECT COUNT(*) AS n FROM memories WHERE owner = ?").get(owner).n +
+        db.prepare("SELECT COUNT(*) AS n FROM conversations WHERE owner = ?").get(owner).n +
+        db.prepare("SELECT COUNT(*) AS n FROM messages WHERE owner = ?").get(owner).n +
+        db.prepare("SELECT COUNT(*) AS n FROM active_chat WHERE owner = ?").get(owner).n +
+        db.prepare("SELECT COUNT(*) AS n FROM receipts WHERE owner = ?").get(owner).n +
+        db.prepare("SELECT COUNT(*) AS n FROM sync_meta WHERE owner = ?").get(owner).n;
+      return { ok: rem === 0, status: rem === 0 ? "deleted" : "incomplete", verifiedZeroRemaining: rem === 0 };
+    });
+  }
+
   return {
     enabled: true,
     close: () => db.close(),
@@ -840,6 +870,7 @@ function createCoachMemoryStore(dbFile, { publicDir, now = Date.now, warn = () =
     startNewChat,
     retrieveForPrompt,
     wipeOwnerData,
+    deleteAccountCompletely,
     SESSION_COOKIE,
     SESSION_COOKIE_LOCAL,
   };

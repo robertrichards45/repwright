@@ -37,7 +37,7 @@ test("attribution and license notice ship with the artwork and the app credits i
 
 test("close matches name what the picture shows, and only mapped exercises are close matches", () => {
   const similar = art.similar || {};
-  assert.ok(Object.keys(similar).length >= 40);
+  assert.equal(Object.keys(similar).length, 0);
   for (const [name, shown] of Object.entries(similar)) {
     assert.ok(art.map[name], `${name} has a close-match note but no illustration`);
     assert.ok(typeof shown === "string" && shown.length >= 4 && shown.length <= 60, `${name}: ${shown}`);
@@ -62,8 +62,8 @@ test("one-sided and two-sided variants never share a picture (issue #794)", () =
   for (const [name, slug] of Object.entries(art.map))
     assert.equal(one.test(name), oneArt.test(slug), `${name} shows ${slug}`);
   for (const name of ["Single-leg leg press", "Single-leg leg extension", "Single-arm lat pulldown", "Suitcase carry (one dumbbell)"])
-    assert.equal(art.map[name], undefined, `${name} must show no picture rather than the two-sided movement`);
-  assert.equal(art.map["Horizontal leg press (machine)"], "leg-press");
+    assert.notEqual(art.map[name], undefined, `${name} must use its dedicated one-sided demonstration`);
+  assert.equal(art.map["Horizontal leg press (machine)"], "horizontal-leg-press");
 });
 
 test("pictures whose movement is one-sided only illustrate one-sided exercises, and the reverse (UI audit 2026-12-18)", () => {
@@ -79,8 +79,8 @@ test("pictures whose movement is one-sided only illustrate one-sided exercises, 
   }
   for (const name of ["Landmine press (standing, two hands)", "Leg extension (cable or ankle strap)", "Cable lateral raise",
     "Lean-away cable lateral raise", "Bayesian cable curl"])
-    assert.equal(art.map[name], undefined, `${name} must show no picture rather than the other-sided movement`);
-  assert.equal(art.map["Half-kneeling landmine press"], "landmine-press");
+    assert.notEqual(art.map[name], undefined, `${name} must use its dedicated demonstration`);
+  assert.equal(art.map["Half-kneeling landmine press"], "half-kneeling-landmine-press");
   assert.equal(art.map["Leg extension (machine)"], "leg-extension");
 });
 
@@ -110,8 +110,22 @@ test("every picture pairing and close-match label has been visually reviewed; re
     assert.equal(reviewed.closeMatchLabels[name], label, `${name}: close-match label "${label}" not reviewed`);
   for (const [name, {slug}] of Object.entries(reviewed.removedAsIncorrect))
     assert.notEqual(art.map[name], slug, `${name} must not show ${slug} again`);
-  // Outdoor and real-water activities never claim an exact match with gym-machine pictures.
-  for (const name of ["Outdoor run", "Brisk walk (outdoors)", "Outdoor cycling", "Swimming"]) if (art.map[name]) assert.ok(art.similar[name], `${name} must be labelled`);
+  // Outdoor and real-water activities use dedicated exact demonstrations.
+  for (const name of ["Outdoor run", "Brisk walk (outdoors)", "Outdoor cycling", "Swimming"]) assert.ok(art.map[name] && !art.similar?.[name], `${name} must use exact demonstration`);
   const gen = require("child_process").spawnSync(process.execPath, [path.join(__dirname, "../tools/exercise_demo_register.js"), "--check"], {encoding: "utf8"});
   assert.equal(gen.status, 0, gen.stderr || gen.stdout);
+});
+
+test("no two demonstration folders share identical frame sequences, and every folder animates between start and end frames", () => {
+  const { createHash } = require("node:crypto");
+  const seen = new Map();
+  for (const d of fs.readdirSync(dir, { withFileTypes: true })) {
+    if (!d.isDirectory()) continue;
+    const f1 = fs.readFileSync(path.join(dir, d.name, "1.webp"));
+    const f2 = fs.readFileSync(path.join(dir, d.name, "2.webp"));
+    assert.notEqual(Buffer.compare(f1, f2), 0, `${d.name}: 1.webp and 2.webp must differ`);
+    const sig = createHash("sha256").update(f1).update(f2).digest("hex");
+    assert.ok(!seen.has(sig), `${d.name} duplicates frame sequence of ${seen.get(sig)}`);
+    seen.set(sig, d.name);
+  }
 });

@@ -51,7 +51,13 @@ test("disabled and invalid ledger paths, and symlinks into the public tree, crea
   assert.throws(()=>createUsageLedger("relative.jsonl",{publicDir}),/absolute private path/);
   assert.throws(()=>createUsageLedger(path.join(publicDir,"usage.jsonl"),{publicDir}),/outside/);
   const shortcut = path.join(root,"test-link");
-  await fs.symlink(publicDir,shortcut,posix ? "dir" : "junction");
+  try {
+    await fs.symlink(publicDir,shortcut,posix ? "dir" : "junction");
+  } catch (e) {
+    if (posix || e?.code !== "EPERM") throw e;
+    t.skip("Windows sandbox does not permit symlink creation");
+    return;
+  }
   let warnings = 0;
   const record = createUsageLedger(path.join(shortcut,"usage.jsonl"),{publicDir,warn:()=>warnings++});
   const event = {feature:"vision",provider:"openai",model:"model",status:"completed",imageCount:2};

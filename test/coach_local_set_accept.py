@@ -765,7 +765,15 @@ async def plate_calculator_both_modes(browser,*,train_below_only=False):
     await legs.get_by_role("button",name="Close",exact=True).click()
     pin=await open_calculator("pinpress")
     await expect(pin).to_contain_text("Use the marked weight on the machine")
+    await expect(pin).to_contain_text("180 lb pin")
+    await pin.get_by_label("Stack increment (lb)").select_option("5")
+    await pin.get_by_label("Pulley ratio").select_option("2")
+    await expect(pin).to_contain_text("Effective (2:1): 90 lb")
     await expect(pin.get_by_role("img")).to_have_count(0)
+    await pin.get_by_role("button",name="Close",exact=True).click()
+    pin=await open_calculator("pinpress")
+    await expect(pin.get_by_label("Stack increment (lb)")).to_have_value("5")
+    await expect(pin.get_by_label("Pulley ratio")).to_have_value("2")
     await pin.get_by_role("button",name="Close",exact=True).click()
     unknown=await open_calculator("custom")
     await expect(unknown).to_contain_text("no bar weight or plate load will be assumed")
@@ -773,7 +781,14 @@ async def plate_calculator_both_modes(browser,*,train_below_only=False):
     await unknown.get_by_role("button",name="Close",exact=True).click()
     cardio=await open_calculator("cardio")
     await expect(cardio).to_contain_text("tracks time or distance")
-    assert await read()==before and not unexpected and not errors,(unexpected,errors)
+    after=await read()
+    # Only explicit machine specification edits may persist; workout rows, history,
+    # programs and all other settings/state are still required to be identical.
+    specs=after[1]["settings"].pop("machineSpecs",{})
+    before[1]["settings"].pop("machineSpecs",None)
+    pin_spec=specs.get("default",{}).get("horizontal-leg-press-machine",{})
+    assert pin_spec.get("stackInc")==5 and pin_spec.get("ratio")=="2",specs
+    assert after==before and not unexpected and not errors,(unexpected,errors)
     await ctx.close()
     print("PASS exact target and reverse plate loading across Tools, Warm-ups, and Train")
 

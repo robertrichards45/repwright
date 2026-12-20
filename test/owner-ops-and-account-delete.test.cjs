@@ -17,7 +17,7 @@ test("evaluateOperations flags critical AI pause and cap warnings", () => {
   assert.ok(paused.alerts.some(a => a.id === "daily_req_crit"));
 });
 
-test("owner diagnostics includes opsStatus and an unavailable deletion never claims success", async () => {
+test("owner diagnostics includes opsStatus and account delete enforces auth", async () => {
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "br-ops-"));
   const port = 19600 + Math.floor(Math.random() * 300);
   const child = spawn(process.execPath, [path.join(__dirname, "..", "server.js")], {
@@ -25,6 +25,7 @@ test("owner diagnostics includes opsStatus and an unavailable deletion never cla
       ...process.env,
       PORT: String(port),
       RW_DIAGNOSTICS_DIR: tmpDir,
+      RW_COACH_MEMORY_FILE: path.join(tmpDir, "fixture-memory.sqlite"),
       RW_OWNER_KEY: "test-owner-secret-key-1234567890",
       APP_PASSCODE: "test-app-passcode-123456",
     },
@@ -62,27 +63,56 @@ test("owner diagnostics includes opsStatus and an unavailable deletion never cla
     assert.strictEqual(unauthDel.status, 401);
     await unauthDel.arrayBuffer();
 
-    // Missing confirm -> 400
-    const badConfirm = await fetch(base + "/api/account/delete", {
+    const remove = (cookie, confirm = "DELETE", pass) => fetch(base + "/api/account/delete", {
       method: "POST",
-      headers: { "content-type": "application/json", "x-rw-pass": "test-app-passcode-123456" },
-      body: JSON.stringify({ confirm: "NOPE" }),
+      headers: { "content-type": "application/json", ...(cookie ? { cookie } : {}), ...(pass ? {"x-rw-pass":pass} : {}) },
+      body: JSON.stringify({ confirm }),
     });
-    assert.strictEqual(badConfirm.status, 400);
-    await badConfirm.arrayBuffer();
-
-    // A valid confirmation cannot turn an unavailable purge into a success.
-    const okDel = await fetch(base + "/api/account/delete", {
-      method: "POST",
-      headers: { "content-type": "application/json", "x-rw-pass": "test-app-passcode-123456" },
-      body: JSON.stringify({ confirm: "DELETE" }),
-    });
-    assert.strictEqual(okDel.status, 503);
-    assert.strictEqual(okDel.headers.get("set-cookie"), null);
-    assert.strictEqual(okDel.headers.get("cache-control"), "no-store");
-    const delBody = await okDel.json();
-    assert.strictEqual(delBody.ok, false);
-    assert.strictEqual(delBody.deleted, false);
+    const shared = await remove("", "DELETE", "test-app-passcode-123456");
+    assert.equal(shared.status, 401);
+    assert.equal(shared.headers.get("set-cookie"), null);
+    const register = async suffix => {
+      const r = await fetch(base + "/api/coach-memory/auth/register", {
+        method:"POST", headers:{"content-type":"application/json"},
+        body:JSON.stringify({email:`fixture-${suffix}@example.com`,password:"fixture-password-614"}),
+      });
+      assert.equal(r.status, 201);
+      const cookie = r.headers.get("set-cookie").split(";")[0];
+      const body = await r.json();
+      return {cookie, id: body.account.id};
+    };
+    const a = await register("a"), b = await register("b");
+    const accountA = a.cookie, accountB = b.cookie;
+    for (const account of [a,b]) {
+      const saved = await fetch(base + "/api/coach-memory/memories", {method:"POST",
+        headers:{"content-type":"application/json",cookie:account.cookie},
+        body:JSON.stringify({text:"Fixture preference",category:"preference",operationId:`fixture-${account.id}`})});
+      assert.equal(saved.status, 200);
+      await saved.arrayBuffer();
+    }
+    const sessionStatus = async cookie => {
+      const r = await fetch(base + "/api/coach-memory/snapshot", {headers:{cookie}});
+      await r.arrayBuffer();
+      return r.status;
+    };
+    assert.equal((await remove(accountA, "NOPE")).status, 400);
+    assert.equal(await sessionStatus(accountA), 200);
+    const result = await remove(accountA);
+    assert.equal(result.status, 200);
+    const deleted = await result.json();
+    assert.equal(deleted.deleted, true);
+    assert.equal(deleted.purge.coachMemoryPurged, true);
+    assert.equal(deleted.purge.tombstoneRecorded, true);
+    assert.equal(await sessionStatus(accountA), 401);
+    assert.equal(await sessionStatus(accountB), 200);
+    const {DatabaseSync} = require("node:sqlite");
+    const check = new DatabaseSync(path.join(tmpDir, "fixture-memory.sqlite"), {readOnly:true});
+    try {
+      for (const table of ["memories","conversations","messages","active_chat","receipts","sync_meta"]) {
+        assert.equal(check.prepare(`SELECT count(*) AS n FROM ${table} WHERE owner=?`).get(`acct:${a.id}`).n, 0, table);
+      }
+      assert.equal(check.prepare("SELECT count(*) AS n FROM memories WHERE owner=?").get(`acct:${b.id}`).n, 1);
+    } finally { check.close(); }
   } finally {
     child.kill();
     fs.rmSync(tmpDir, { recursive: true, force: true });
