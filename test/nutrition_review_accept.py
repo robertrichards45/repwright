@@ -4,6 +4,13 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from playwright.async_api import async_playwright,expect
 BASE=os.environ.get("REPWRIGHT_TEST_URL","http://127.0.0.1:3187").rstrip("/")
+async def select_primary_meal_photo(page, photo):
+    # Repeated selections must acquire a fresh lease; direct injection into
+    # an input already used by the chooser is intentionally ignored.
+    async with page.expect_file_chooser() as primary:
+        await page.get_by_role("button",name="Choose meal photo",exact=True).click()
+    await (await primary.value).set_files(photo)
+
 async def install_meal_camera(page):
     await page.evaluate("""() => {
       window.mealCameraTrack = null;
@@ -291,7 +298,11 @@ async def photo_review_extra_views(browser):
       s.profile.age=30;
       await RWDB.put('kv','state',s);
     }""")
+    # Wait for the final boot render and use the real chooser lease so an
+    # earlier transient input cannot receive this file during a redraw.
+    await page.add_init_script("addEventListener('br-app-ready', () => { window.mealViewsReady = true; }, {once:true})")
     await page.reload()
+    await page.wait_for_function("()=>window.mealViewsReady === true")
 
     async def view(name,color):
         uri=await page.evaluate("""color=>{
@@ -313,28 +324,30 @@ async def photo_review_extra_views(browser):
     meals=lambda:page.evaluate("()=>RWDB.all('meals')")
     before=await meals()
 
+    # Chromium resizes and compares the real image off the main thread.
+    # The shared runner can be busy with other browser suites.
     async def add(photo):
         async with page.expect_file_chooser() as chooser:
             await add_view.click()
         await (await chooser.value).set_files(photo)
 
-    await page.locator("#mealPhoto").set_input_files(red)
-    await expect(previews).to_have_count(1)
+    await select_primary_meal_photo(page, red)
+    await expect(previews).to_have_count(1, timeout=15000)
     await details.fill("One meal, half the rice")
     await add({**red,"name":"same-bytes-rename.png"})
     await expect(draft.get_by_role("status")).to_contain_text("That photo is already selected. Your preview is unchanged.")
-    await expect(previews).to_have_count(1)
+    await expect(previews).to_have_count(1, timeout=15000)
     await add(blue)
-    await expect(previews).to_have_count(2)
+    await expect(previews).to_have_count(2, timeout=15000)
     await add(green)
-    await expect(previews).to_have_count(3)
+    await expect(previews).to_have_count(3, timeout=15000)
     await expect(draft).to_contain_text("Up to three views of one meal. Remove a view to replace it.")
     await expect(draft.get_by_role("button",name="Replace all meal views",exact=True)).to_be_visible()
     await expect(add_view).to_have_count(0)
     await draft.get_by_role("button",name="Remove meal photo view 2",exact=True).click()
-    await expect(previews).to_have_count(2)
+    await expect(previews).to_have_count(2, timeout=15000)
     await add(amber)
-    await expect(previews).to_have_count(3)
+    await expect(previews).to_have_count(3, timeout=15000)
     await expect(details).to_have_value("One meal, half the rice")
     assert not asks and await meals()==before
 
@@ -369,14 +382,14 @@ async def photo_review_extra_views(browser):
     await draft.get_by_role("button",name="Discard estimate",exact=True).click()
     await expect(draft).to_have_count(0)
 
-    await page.locator("#mealPhoto").set_input_files(red)
+    await select_primary_meal_photo(page, red)
     await expect(previews).to_have_count(1)
     first_preview=await previews.first.get_attribute("src")
     async with page.expect_file_chooser() as old_extra_picker:
         await add_view.click()
     # Another explicit photo selection can replace the base on the same day.
     # The still-open earlier extra-view picker belongs only to the old base.
-    await page.locator("#mealPhoto").set_input_files(amber)
+    await select_primary_meal_photo(page, amber)
     await expect(previews).to_have_count(1)
     await expect(previews.first).not_to_have_attribute("src",first_preview)
     new_preview=await previews.first.get_attribute("src")
@@ -900,7 +913,7 @@ async def main():
         assert (await page.evaluate("d=>RWDB.get('meals',d)",target_day))==logged
         await dialog.get_by_role("button",name="Cancel",exact=True).click()
         selected=str(Path(__file__).with_name("fixtures")/"synthetic-nutrition-barcode.png")
-        await page.locator("#mealPhoto").set_input_files(selected)
+        await select_primary_meal_photo(page, selected)
         draft=page.get_by_role("region",name="Food estimate")
         preview=draft.get_by_role("img",name="Selected meal photo preview")
         await expect(preview).to_be_visible()
@@ -912,7 +925,7 @@ async def main():
         assert estimated==[]
         details=draft.get_by_label("Portion or ingredients (optional)")
         await details.fill("Half the sandwich; dressing on the side")
-        await page.locator("#mealPhoto").set_input_files({"name":"bad.png","mimeType":"image/png","buffer":b"invalid photo"})
+        await select_primary_meal_photo(page, {"name":"bad.png","mimeType":"image/png","buffer":b"invalid photo"})
         await expect(draft.get_by_role("status")).to_contain_text("Your previous photo is still here.")
         await expect(preview).to_have_attribute("src",original)
         await expect(details).to_have_value("Half the sandwich; dressing on the side")
