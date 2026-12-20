@@ -26249,7 +26249,10 @@ function coachFutureLiftRequest(words,{unscoped=false}={}){
   const lead=/^(?:change|set|make|adjust|update)\s+/.exec(text);
   if(!lead||/\b(?:today|tomorrow|this week|except|excluding|instead of|without|last week)\b/.test(text))return null;
   const suffix=/\s+(?:going forward|from now on|in (?:all )?future workouts|for (?:all )?future workouts|every week|each week|every workout|each workout|in every workout|for every workout|every time|permanently|for good)$/.exec(text);
-  const target=(suffix?text.slice(0,suffix.index):text).slice(lead[0].length);
+  let target=(suffix?text.slice(0,suffix.index):text).slice(lead[0].length);
+  // "Change the rest on squats to 3 minutes" names the field before the lift: the same as "change squat rest to 3 minutes".
+  const fieldFirst=/^(?:the |my )?(rest|reps|weight|load)(?: time| period)? (?:on|for) (.+?) to (.+)$/.exec(target);
+  if(fieldFirst)target=fieldFirst[2]+" "+fieldFirst[1]+" to "+fieldFirst[3];
   let m=/^(?:(all|every)\s+)?(?:my |the )?(.+?)\s+to\s+(.+)$/.exec(target);
   if(!m){
     // "Make squats 5x5 from now on" says the target straight after the lift, with no "to".
@@ -26268,6 +26271,7 @@ function coachFutureLiftRequest(words,{unscoped=false}={}){
   return request&&open?{...request,unscoped:true}:request;
 }
 function coachFutureLiftParts(m,future){
+  const field=/\s+(?:working\s+)?(reps|weight|load|rest)$/.exec(m[2])?.[1];
   const name=m[2].replace(/\s+(?:working\s+)?(?:reps|weight|load|rest)$/,"");
   // A single dictated weight can contain “and” inside its spelled quantity.
   // Keep this addition limited to an explicitly future-scoped weight-only request.
@@ -26275,7 +26279,9 @@ function coachFutureLiftParts(m,future){
   if(spokenLoad)return {name,changes:{load:spokenLoad},invalid:false};
   const clauses=m[3].split(/\s+and\s+/);
   if(clauses.length===1){
-    const target=coachReadLiftTargetClause(clauses[0]);
+    // "Set squat rest to 2 minutes" and "make bench reps 10": the field said after the lift names what the number is.
+    const target=coachReadLiftTargetClause(clauses[0])||(field==="rest"||field==="reps"?coachReadLiftTargetClause(clauses[0]+" "+field):null);
+    if(target&&field&&!Object.hasOwn(target.changes,field==="weight"?"load":field))return {name,changes:{},invalid:true};
     return target?{name,...target}:null;
   }
   if(clauses.length>4)return null;
