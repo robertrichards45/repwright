@@ -1,0 +1,161 @@
+"use strict";
+
+const fs = require("node:fs");
+const path = require("node:path");
+const { randomUUID } = require("node:crypto");
+const { resolveEntitlements } = require("./account-entitlements");
+
+const VALID_TIERS = new Set(["free", "pro", "elite"]);
+
+function createEntitlementStore(filePath = "", { now = () => new Date() } = {}) {
+  const state = {
+    accounts: {},
+    grants: [],
+    audit: [],
+  };
+
+  function loadFromDisk() {
+    if (!filePath || !path.isAbsolute(filePath)) return;
+    try {
+      const raw = JSON.parse(fs.readFileSync(filePath, "utf8"));
+      if (raw && typeof raw === "object") {
+        if (raw.accounts && typeof raw.accounts === "object") state.accounts = raw.accounts;
+        if (Array.isArray(raw.grants)) state.grants = raw.grants;
+        if (Array.isArray(raw.audit)) state.audit = raw.audit;
+      }
+    } catch {}
+  }
+
+  function saveToDisk() {
+    if (!filePath || !path.isAbsolute(filePath)) return;
+    try {
+      fs.mkdirSync(path.dirname(filePath), { recursive: true, mode: 0o700 });
+      const tmp = `${filePath}.${process.pid}.tmp`;
+      fs.writeFileSync(tmp, JSON.stringify(state, null, 2), { mode: 0o600 });
+      fs.renameSync(tmp, filePath);
+    } catch {}
+  }
+
+  loadFromDisk();
+
+  function auditEntry(action, subject, detail) {
+    state.audit.push({
+      id: randomUUID(),
+      at: now().toISOString(),
+      action,
+      subject,
+      detail: String(detail || "").slice(0, 120),
+    });
+    if (state.audit.length > 500) state.audit = state.audit.slice(-500);
+  }
+
+  function ensureAccount(subject) {
+    if (!state.accounts[subject]) {
+      state.accounts[subject] = { subject, status: "active" };
+    }
+    return state.accounts[subject];
+  }
+
+  function grantLifetimeElite({ subject, actor = "owner", reason = "Founding tester" } = {}) {
+    const id = String(subject || "").trim();
+    if (!/^[A-Za-z0-9_-]{1,96}$/.test(id)) return { ok: false, error: "Valid subject is required." };
+    ensureAccount(id);
+    const existing = state.grants.find(
+      g => g.subject === id && g.kind === "complimentary" && g.lifetime === true && g.tier === "elite" && g.status === "active"
+    );
+    if (existing) return { ok: true, grant: existing, duplicate: true };
+    const ts = now().getTime();
+    const grant = {
+      id: randomUUID(),
+      subject: id,
+      kind: "complimentary",
+      tier: "elite",
+      lifetime: true,
+      approved: true,
+      status: "active",
+      startsAt: ts,
+      expiresAt: null,
+      grantedBy: actor,
+      reason: String(reason || "Founding tester").slice(0, 120),
+      createdAt: new Date(ts).toISOString(),
+    };
+    state.grants.push(grant);
+    auditEntry("grant_lifetime_elite", id, grant.reason);
+    saveToDisk();
+    return { ok: true, grant };
+  }
+
+  function revokeGrant({ subject, grantId, actor = "owner", reason = "Owner revoked" } = {}) {
+    const id = String(subject || "").trim();
+    const g = state.grants.find(x => (grantId ? x.id === grantId : x.subject === id && x.status === "active"));
+    if (!g) return { ok: false, error: "Active grant not found." };
+    g.status = "revoked";
+    g.revokedBy = actor;
+    g.revokedAt = now().toISOString();
+    auditEntry("revoke_grant", g.subject, reason);
+    saveToDisk();
+    return { ok: true, grant: g };
+  }
+
+  function recordPurchase({ subject, tier, transactionId, expiresAtMs, familyShared = false } = {}) {
+    const id = String(subject || "").trim();
+    if (!/^[A-Za-z0-9_-]{1,96}$/.test(id) || !VALID_TIERS.has(tier) || !transactionId) {
+      return { ok: false, error: "Valid subject, tier (free|pro|elite), and transactionId are required." };
+    }
+    ensureAccount(id);
+    const ts = now().getTime();
+    const exp = Number.isSafeInteger(expiresAtMs) && expiresAtMs > ts ? expiresAtMs : ts + 30 * 86400_000;
+    const grant = {
+      id: randomUUID(),
+      subject: id,
+      kind: "store",
+      tier,
+      verifiedTransaction: true,
+      transactionId: String(transactionId),
+      familyShared: familyShared === true,
+      status: "active",
+      startsAt: ts,
+      expiresAt: exp,
+    };
+    state.grants.push(grant);
+    auditEntry("record_purchase", id, `${tier}:${transactionId}`);
+    saveToDisk();
+    return { ok: true, entitlements: resolveForAccount(id) };
+  }
+
+  function resolveForAccount(subject) {
+    const id = String(subject || "").trim();
+    if (!/^[A-Za-z0-9_-]{1,96}$/.test(id)) {
+      return resolveEntitlements({ identity: null, account: null, grants: [], now: now().getTime() });
+    }
+    const account = state.accounts[id] || { subject: id, status: "active" };
+    const grants = state.grants.filter(g => g.subject === id);
+    return resolveEntitlements({
+      identity: { verified: true, subject: id },
+      account,
+      grants,
+      now: now().getTime(),
+    });
+  }
+
+  function listSummary() {
+    const activeLifetime = state.grants.filter(g => g.kind === "complimentary" && g.lifetime === true && g.status === "active");
+    const activeStore = state.grants.filter(g => g.kind === "store" && g.status === "active");
+    return {
+      activeLifetimeCount: activeLifetime.length,
+      activeSubscriptionCount: activeStore.length,
+      grants: state.grants.slice(-50).reverse(),
+      audit: state.audit.slice(-50).reverse(),
+    };
+  }
+
+  return {
+    grantLifetimeElite,
+    revokeGrant,
+    recordPurchase,
+    resolveForAccount,
+    listSummary,
+  };
+}
+
+module.exports = { createEntitlementStore };
