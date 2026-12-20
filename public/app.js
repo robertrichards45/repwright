@@ -1531,14 +1531,9 @@ async function handleWatchCoachRequest(detail) {
     const local = await coachGuidedLocalAnswer(words) || await coachLocalSchedule(words);
     if (!current()) return reply("Your workout or Coach changed. Check your iPhone and ask again.");
     if (typeof local === "string" && local.trim()) return reply(local, true);
-    // Use the same serialized, locally validated voice edit path; guard again when its turn actually starts.
-    const result = await coachVoiceChange(words, {localOnly:true, watchGuard:current});
-    if (result?.text) {
-      const review = result.pending || pendingCoachChange() || coachChangeQuestion || window.__rwProposal;
-      return reply(result.text + (review ? " Review and confirm on your iPhone." : ""), !review, true);
-    }
-    if (!current()) return reply("Your workout or Coach changed. Check your iPhone and ask again.");
-    if (!coachIsQuestion(words)) return reply("I couldn't perform that command from your watch. Ask on your iPhone.");
+    // The shared voice router can write before opening a review. Watch questions
+    // own no write authority; keep edits and corrections on the iPhone.
+    if (!coachIsQuestion(words)) return reply("Talk to Coach on your iPhone to review and make changes.");
     // Unrecognized questions may use consented AI, but this channel cannot execute provider-proposed tools.
     if (!aiReady() || !hasAiConsent(SERVER.provider)) return reply("AI Coach is unavailable. Enable AI on your iPhone or ask a workout question.");
     const controller = new AbortController();
