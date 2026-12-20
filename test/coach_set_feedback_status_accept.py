@@ -1,5 +1,4 @@
 """Typed Coach checks exactly the latest set, without exposing notes or using AI."""
-import json
 import asyncio
 import os
 from playwright.async_api import async_playwright, expect
@@ -256,16 +255,20 @@ async def main():
           await RWDB.put('kv','active',active);
         }""")
         await page.reload()
-        # Preserve real offline reloads through the service worker. Poll the
-        # mounted Coach page so an update navigation cannot interrupt the read.
-        checkpoint=await page.wait_for_function("""async()=>{
-          if (!document.querySelector('#coachIn') || !window.RWDB) return false;
-          const active=await RWDB.get('kv','active');
-          if (active?.exercises?.[0]?.feedback?.effort!=='right') return false;
-          return JSON.stringify([active,await RWDB.all('sessions')]);
-        }""")
-        exact_with_overall=json.loads(await checkpoint.json_value())
-        await checkpoint.dispose()
+        # Wait for the real offline shell and retrieve the durable row. The
+        # app's service-worker takeover may replace the page once during boot.
+        for read_attempt in range(3):
+            await expect(field).to_be_visible()
+            try:
+                exact_with_overall=await page.evaluate("""async()=>{
+                    const active=await RWDB.get('kv','active');
+                    return [active,await RWDB.all('sessions')];
+                }""")
+                break
+            except Exception as error:
+                if "Execution context was destroyed" not in str(error) or read_attempt==2:
+                    raise
+        assert exact_with_overall[0]["exercises"][0]["feedback"]["effort"]=="right"
         await ask("Was my exercise feedback saved?", "Exercise feedback was saved for Barbell bench press")
         await expect(page.locator("#chat .msg.a").last).not_to_contain_text("Private overall exercise note")
         await page.goto(BASE+"/#train")
