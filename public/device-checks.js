@@ -44,9 +44,17 @@
     "live-disabled": "iPhone Settings → BeyondRep → turn on Live Activities.",
   };
   const fixText = cause => FIX_TEXT[cause] || "";
-  const causeText = cause => CAUSE_TEXT[cause] || (cause ? String(cause) : "Failed");
+  const causeText = cause => CAUSE_TEXT[cause] || (cause ? "Other integration failure" : "Failed");
   const row = (id, label, state, detail, how, cause) => ({id, label, state, detail, how, ...(state === "fail" && fixText(cause) ? {fix:fixText(cause)} : {})});
-  const lastFor = (log, op) => { for (let i = log.length - 1; i >= 0; i--) if (log[i] && log[i].op === op) return log[i]; return null; };
+  const validTime = (e, now) => e && Number.isFinite(e.at) && e.at > 0 && e.at <= now;
+  const lastFor = (log, op, now) => log.reduce((last, e) => e?.op === op && validTime(e, now) && (!last || e.at >= last.at) ? e : last, null);
+  const OPERATIONS = {"watch.update":"Watch update", "watch.command":"Watch set logging", "health.save":"Apple Health save", "widget.update":"Widget update", "liveActivity":"Lock Screen card", "reminders.schedule":"Reminders", "notification.test":"Test notification"};
+  function history(log) {
+    return log.filter(e => e && Number.isFinite(e.at) && e.at > 0).slice(-40).map(e => ({
+      at:e.at, op:OPERATIONS[e.op] || "Other integration", ok:e.ok === true, recovered:e.recovered === true,
+      cause:e.ok === true ? "" : (CAUSE_TEXT[e.cause] || "Other integration failure")
+    }));
+  }
   const ago = (at, now) => {
     const m = Math.round((now - at) / 6e4);
     return m < 1 ? "just now" : m < 60 ? m + " min ago" : m < 1440 ? Math.round(m / 60) + " h ago" : Math.round(m / 1440) + " d ago";
@@ -61,8 +69,8 @@
     const rows = [];
     const inApp = !!native;
     const latest = op => {
-      const s = state[op], l = lastFor(log, op);
-      return s && (!l || s.at >= l.at) ? s : l;
+      const s = state[op], l = lastFor(log, op, now);
+      return validTime(s, now) && (!l || s.at >= l.at) ? s : l;
     };
 
     rows.push(input.backend == null ? row("backend", "Server connection", "unverified", "Not checked yet", "automated")
@@ -141,10 +149,22 @@
     else if (lr && lr.ok) rows.push(row("liveActivity", "Lock Screen workout card", "pass", "Last update accepted" + (lr.at ? " " + ago(lr.at, now) : "") + ". Check the Lock Screen to confirm it shows", "physical"));
     else if (st) rows.push(row("liveActivity", "Lock Screen workout card", "unverified", "Start a workout, then lock the phone to see it", "physical"));
 
-    const recent = log.filter(e => e && !e.ok && now - (e.at || 0) < 7 * DAY);
-    rows.push(recent.length ? row("errors", "Integration problems this week", "fail", recent.length + " (latest: " + causeText(recent[recent.length - 1].cause) + ")", "automated")
-      : row("errors", "Integration problems this week", "pass", "None recorded", "automated"));
-    return {rows, inApp, summary:summarize(rows)};
+    const recent = log.filter(e => validTime(e, now) && e.ok === false && now - e.at < 7 * DAY);
+    // A later successful result for the SAME operation proves recovery of that earlier failure.
+    // Do not infer recovery merely from a different operation succeeding or a setting changing.
+    const successfulAt = new Map();
+    const rememberSuccess = (op, e) => {
+      if (e?.ok === true && validTime(e, now) && e.at > (successfulAt.get(op) ?? -Infinity)) successfulAt.set(op, e.at);
+    };
+    for (const e of log) if (e) rememberSuccess(e.op, e);
+    for (const [op, e] of Object.entries(state)) rememberSuccess(op, e);
+    const recovered = recent.filter(e => (successfulAt.get(e.op) ?? -Infinity) > e.at);
+    const pending = recent.filter(e => (successfulAt.get(e.op) ?? -Infinity) <= e.at).sort((a,b) => a.at - b.at);
+    const open = new Set(pending.map(e => e.op)).size;
+    const detail = `${recent.length} recorded failures in 7 days · ${recovered.length} followed by success · ${open} operation${open === 1 ? "" : "s"} without a later success`;
+    rows.push(pending.length ? row("errors", "Recent integration history", "fail", detail + " (latest not recovered: " + causeText(pending[pending.length - 1].cause) + ")", "automated")
+      : row("errors", "Recent integration history", "pass", recent.length ? detail : "No failures recorded in the last 7 days", "automated"));
+    return {rows, inApp, summary:summarize(rows), history:history(log), integrationHistory:{failures:recent.length,recovered:recovered.length,operationsWithoutLaterSuccess:open}};
   }
   function summarize(rows) {
     const c = {pass:0, fail:0, unverified:0};
@@ -155,7 +175,8 @@
   function report(result, meta) {
     const label = {pass:"PASS", fail:"FAIL", unverified:"NOT CHECKED"};
     const head = ["BeyondRep iPhone & Watch checks", meta && meta.when ? "When: " + meta.when : "", meta && meta.versions ? "Versions: " + meta.versions : ""].filter(Boolean);
-    return head.concat(result.rows.map(r => `${label[r.state]}: ${r.label}: ${r.detail}${r.fix ? " Fix: " + r.fix : ""} [${r.how}]`)).join("\n");
+    const events = (result.history || []).map(e => `${new Date(e.at).toISOString()} · ${e.op}: ${e.ok ? (e.recovered ? "recovered" : "working") : e.cause}`);
+    return head.concat(result.rows.map(r => `${label[r.state]}: ${r.label}: ${r.detail}${r.fix ? " Fix: " + r.fix : ""} [${r.how}]`), events.length ? ["", "Retained integration events (device-local, sanitized):", ...events] : []).join("\n");
   }
   return {evaluate, causeText, fixText, summarize, report};
 });

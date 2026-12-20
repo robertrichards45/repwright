@@ -71,9 +71,13 @@ function createDiagnosticsStore(dir, {publicDir, ownerKey = "", warn = () => {},
   }
   function report(query = {}) {
     const all = load().filter(e => e.at >= now() - D.RETENTION_DAYS * 864e5), st = statuses();
-    const env = query.env === "all" ? "" : D.ENVIRONMENTS.includes(query.env) ? query.env : "";
-    // Automated test traffic is kept apart from real tester activity unless asked for.
-    const real = all.filter(e => env ? e.env === env : e.env !== "automated");
+    const env = query.env === "all" ? "all" : D.ENVIRONMENTS.includes(query.env) ? query.env : "non_automated";
+    // Client-reported environments are QA context, never proof of a real person or store install.
+    const real = all.filter(e => env === "all" || (env === "non_automated" ? e.env !== "automated" : e.env === env));
+    const environmentOverview = Object.fromEntries(D.ENVIRONMENTS.map(name => {
+      const events = all.filter(e => e.env === name);
+      return [name, {...D.overview(events, {now:now()}), events:events.length}];
+    }));
     const filters = {statuses:st, build:query.build || "", feature:query.feature || "", severity:query.severity || "", platform:query.platform || "", now:now()};
     const issues = D.aggregate(real, filters).map(({samples, ...i}) => ({...i, samples:samples.slice(-3)}));
     const firstSeen = new Map();
@@ -87,7 +91,7 @@ function createDiagnosticsStore(dir, {publicDir, ownerKey = "", warn = () => {},
       features[f] = evs.length ? {events:evs.length, failures:failures.length, environmental:evs.filter(e => e.class === "environment").length, recovered:evs.filter(e => e.class === "recovered" || e.recovered === true).length} : null;
     }
     return {generated:now(), totalEvents:real.length, automatedEvents:all.filter(e => e.env === "automated").length,
-      overview:D.overview(real, {now:now()}), features, issues, builds, comparison,
+      environment:env, environmentOverview, overview:D.overview(real, {now:now()}), features, issues, builds, comparison,
       platforms:[...new Set(real.map(e => e.platform).filter(Boolean))].sort()};
   }
   async function setStatus(id, status, note = "") {

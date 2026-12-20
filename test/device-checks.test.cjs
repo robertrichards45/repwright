@@ -60,7 +60,7 @@ test("an old iPhone build that can't report is not checked; a new one that doesn
 test("failures in the last week are counted; older ones are not", () => {
   const log = [{at:now - 8 * 864e5, op:"widget.update", ok:false}, {at:now - 3600e3, op:"health.save", ok:false, cause:"denied"}];
   const m = byId(C.evaluate({native:{deviceChecks:true}, status:goodStatus, log, now}));
-  assert.equal(m.errors.state, "fail"); assert.match(m.errors.detail, /^1 \(latest: Apple Health permission/);
+  assert.equal(m.errors.state, "fail"); assert.match(m.errors.detail, /^1 recorded failures in 7 days/); assert.match(m.errors.detail, /Apple Health permission/);
 });
 
 test("the report never carries health values or credentials", () => {
@@ -91,4 +91,53 @@ test("Lock Screen card: off in iPhone Settings fails with the fix; a build witho
   assert.equal(none.liveActivity.state, "unverified");
   const ok = byId(C.evaluate({native:{deviceChecks:true}, status:{...goodStatus, liveActivity:{enabled:true}}, state:{liveActivity:{ok:true, at:now}}, now}));
   assert.equal(ok.liveActivity.state, "pass"); assert.match(ok.liveActivity.detail, /Check the Lock Screen/);
+});
+
+
+test("past Watch failures remain history after a verified update and do not show as current failure", () => {
+  const log = [
+    {at:now-6000,op:"watch.update",ok:false,cause:"watch-app-not-installed"},
+    {at:now-4000,op:"watch.update",ok:false,cause:"watch-app-not-installed"},
+    {at:now-2000,op:"watch.update",ok:true,recovered:true},
+  ];
+  const r = C.evaluate({native:{deviceChecks:true},status:goodStatus,log,now});
+  assert.equal(byId(r).watch.state,"pass");
+  assert.equal(byId(r).watchSend.state,"pass");
+  assert.equal(byId(r).errors.state,"pass");
+  assert.deepEqual(r.integrationHistory,{failures:2,recovered:2,operationsWithoutLaterSuccess:0});
+  const text = C.report(r);
+  assert.match(text,/Retained integration events/);
+  assert.equal((text.match(/isn't installed on the watch/g)||[]).length,2,"both historical failures retained");
+  assert.match(text,/Watch update: recovered/);
+  log.push({at:now-1000,op:"widget.update",ok:false,cause:"app-group-write-failed"});
+  const mixed = C.evaluate({native:{deviceChecks:true},status:goodStatus,log,now});
+  assert.equal(byId(mixed).errors.state,"fail","a different operation remains unresolved");
+  assert.deepEqual(mixed.integrationHistory,{failures:3,recovered:2,operationsWithoutLaterSuccess:1});
+});
+
+test("copy report includes all bounded entries using known technical labels, never raw private details", () => {
+  const log = Array.from({length:12},(_,i)=>({at:now-i-1,op:"watch.update",ok:false,cause:"unknown private text",expected:"private example",actual:"private example"}));
+  const r = C.evaluate({native:{deviceChecks:true},status:goodStatus,log,now});
+  const text = C.report(r);
+  assert.equal(r.history.length,12);
+  assert.equal((text.match(/Watch update: Other integration failure/g)||[]).length,12);
+  assert.doesNotMatch(text,/private example/);
+});
+
+
+test("recurring failures preserve prior recoveries and keep only later failures unresolved", () => {
+  const log = [
+    {at:now-1000,op:"watch.update",ok:false,cause:"session-inactive"},
+    {at:now-3000,op:"watch.update",ok:false,cause:"watch-app-not-installed"},
+    {at:now-2000,op:"watch.update",ok:true,recovered:true},
+    {at:now+1000,op:"watch.update",ok:true},
+  ];
+  const r = C.evaluate({native:{deviceChecks:true},status:goodStatus,log,now});
+  assert.deepEqual(r.integrationHistory,{failures:2,recovered:1,operationsWithoutLaterSuccess:1});
+  assert.equal(byId(r).watchSend.state,"fail","future and out-of-order results cannot hide the actual newest failure");
+  assert.equal(byId(r).errors.state,"fail");
+  assert.match(byId(r).errors.detail,/2 recorded failures.*1 followed by success.*1 operation without a later success/);
+  const resolved=C.evaluate({native:{deviceChecks:true},status:goodStatus,log,now,state:{"watch.update":{at:now,ok:true}}});
+  assert.deepEqual(resolved.integrationHistory,{failures:2,recovered:2,operationsWithoutLaterSuccess:0});
+  assert.equal(byId(resolved).errors.state,"pass");
 });

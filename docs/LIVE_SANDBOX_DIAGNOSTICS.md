@@ -26,7 +26,7 @@ The directives themselves are private; this is the implementation record.
 ## Environments
 
 `env` on every event: `testflight` (installed iPhone app), `web`, `development` (localhost/LAN), `automated`
-(browser automation). The Owner Center shows real testers by default and automated traffic only when selected.
+(browser automation). The Owner Center defaults to all non-automated diagnostic installations; native, web, development and automated traffic have separate source counts. These are anonymous installation IDs, not people or Apple tester roster entries.
 TestFlight and web both talk to the production Railway service today; there is no separate staging backend yet.
 
 ## Release gate (§18 / §28) — state on Dec 14
@@ -71,3 +71,26 @@ Legend: **D** deployed to Railway and covered by automated tests · **S** simula
   `voice.no_transcript`, `voice.cutoff` (existing), `timer.silent` (sound not started or not finished when a timer ends),
   `timer.stalled`, `music.interrupted`; pass `stage` from `RWDiagnostics.STAGES` and a `corr` per interaction.
 - **Codex:** `nutrition.failed` (barcode/photo/log), `sync.failed`, and per-tester AI accounting if wanted.
+
+
+## Owner reporting accuracy
+
+Reporting installations are distinct anonymous IDs in retained diagnostic events, and reporting last 24h uses a rolling 24-hour window. The environment breakdown is client-reported QA context, not proof of App Store distribution. A person may use several installations and IDs can change after reinstall/storage reset. Session, response and crash rates describe recorded telemetry only. Informational successes and cancelled requests are not open incident groups; historical reports are preserved and issue closure still requires evidence.
+
+The iPhone integration report shows the number of recorded failures in the last seven days, how many have a subsequent successful result for the same operation and how many operations have no later success. The bounded retained log is exported with known operation/technical cause labels, never arbitrary native text. A recovery of an earlier failure does not certify other operations or erase historical evidence.
+
+### Separate Apple roster reporting (opt-in)
+
+The read-only, owner-key-protected route GET /api/owner/testflight-reporting fetches Apple beta tester records filtered to the app's App Store Connect resource ID. Use a dedicated least-privilege App Store Connect team API key permitted to read beta testers (do not reuse the release/signing credential). Provide the following secrets/settings in the production service, never in the bundled client or a GitHub issue:
+
+- RW_ASC_REPORTING_APP_ID (the numeric App Store Connect app ID)
+- RW_ASC_REPORTING_ISSUER_ID
+- RW_ASC_REPORTING_KEY_ID
+- RW_ASC_REPORTING_PRIVATE_KEY (the P-256 .p8 PEM)
+
+The request only reads beta tester state, deduplicates opaque resource IDs across pages, returns aggregate state counts, caches for five minutes and fails closed to unknown if any page fails. No names, email addresses, IDs, or private keys are returned. API access is optional; unconfigured or unavailable means unknown, not zero. The states are mutually exclusive Apple-reported states; installed is not active today, and unique daily tester activity is not measured by this endpoint. No connection to download, subscription or sales reporting is claimed here. An Android distribution provider can later implement a separate read-only roster adapter; shared anonymous diagnostics are platform-neutral.
+
+References:
+- https://developer.apple.com/documentation/appstoreconnectapi/get-v1-betatesters
+- https://developer.apple.com/documentation/appstoreconnectapi/betatesterstate
+- https://developer.apple.com/documentation/appstoreconnectapi/generating-tokens-for-api-requests

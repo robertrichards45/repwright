@@ -225,7 +225,7 @@
   // Overview numbers come only from recorded events. A metric with no data is null ("not measured"), never 0.
   function overview(events, {now = Date.now(), env = ""} = {}) {
     const ev = events.filter(e => !env || e.env === env);
-    const day = now - 864e5, testers = new Set(ev.map(e => e.tester).filter(Boolean));
+    const day = now - 864e5, testers = new Set(ev.map(e => e.tester).filter(Boolean)); // Installation IDs, not account or Apple tester identities.
     const active = new Set(ev.filter(e => e.at >= day).map(e => e.tester).filter(Boolean));
     const sessions = new Set(ev.map(e => e.session).filter(Boolean));
     const starts = new Set(ev.filter(e => e.code === "session.start" && e.session).map(e => e.session)), crashed = new Set(ev.filter(e => (e.code === "native.crash" || e.code === "startup.crash_loop") && starts.has(e.session)).map(e => e.session));
@@ -249,7 +249,10 @@
     const voice = ev.filter(e => e.feature === "voice");
     const voiceInterruptions = voice.length ? voice.filter(e => e.code === "voice.cutoff" && isFailure(e)).length : null;
     return {
+      // Retain old field names for older clients; the explicit names describe the actual units.
+      reportingInstallations:testers.size || null, activeInstallations24h:active.size || null,
       testers:testers.size || null, activeTesters:active.size || null, sessions:sessions.size || null,
+      sessionsLast24h:new Set(ev.filter(e => e.at >= day).map(e => e.session).filter(Boolean)).size || null,
       sessionsToday:new Set(ev.filter(e => e.at >= day).map(e => e.session).filter(Boolean)).size || null,
       crashFree:starts.size ? Math.round(100 * (1 - crashed.size / starts.size)) : null,
       coachSuccess:coachTotal ? Math.round(100 * results.filter(t => !t.failed).length / coachTotal) : null,
@@ -298,7 +301,7 @@
     return [`# Repair: ${issue.label}`, "",
       `- Issue: \`${issue.id}\` (${issue.severity}, ${issue.status})`,
       `- Feature: ${issue.feature}${issue.stage ? ` · failed at stage \`${issue.stage}\`` : ""}${issue.op ? ` · operation \`${issue.op}\`` : ""}`,
-      `- Seen ${issue.count} time${issue.count === 1 ? "" : "s"} by ${issue.testers || "an unknown number of"} tester${issue.testers === 1 ? "" : "s"}, ${new Date(issue.first).toISOString().slice(0, 10)} to ${new Date(issue.last).toISOString().slice(0, 10)}`,
+      `- Seen ${issue.count} time${issue.count === 1 ? "" : "s"} by ${issue.testers || "an unknown number of"} reporting installation${issue.testers === 1 ? "" : "s"}, ${new Date(issue.first).toISOString().slice(0, 10)} to ${new Date(issue.last).toISOString().slice(0, 10)}`,
       `- Builds: ${issue.builds.join(", ") || "unknown"} · Devices: ${issue.devices.join(", ")}`,
       `- Automatic recoveries: ${issue.recovered} of ${issue.count}${issue.stillFailing ? " (the underlying defect is still there)" : ""}`,
       `- Suggested owner: ${OWNERS[issue.feature] || "Codex"}`, "",
