@@ -1,6 +1,6 @@
 """Universal editing: asking Coach to change one exercise's sets, reps, weight or rest for one day or week ("make
 lateral raises 4x10 on tomorrow's workout", "change the rest on lateral raises to 90 seconds this week") changes only
-those workouts, asks which weeks for a bare weekday (and next workout or every one when no day is said, also for "increase bench by 5 lb" (or "lower squats by 10% every week"), "add 2 reps to bench", "add 2 sets to bench" and "my squat should be 3x5 at 235"; "add another training day on Saturday" asks which workout to repeat; "increase all my weights by 5 lb" asks which weeks; "make lateral raises the first exercise every week" reorders; "put lunges first on my leg day" and "swap lunges for goblet squats on my leg day" find the Lower day; so do "make lunges 3x8 on my leg day" and "add a set to squats on my leg day"; "add 2 sets of lunges on Friday" asks next one or every one; "drop my leg day every week" finds the Lower day; "replace lunges with goblet squats on Fridays" swaps that weekday in every week; "rename Upper A to Push Day" renames the planned day; "do 4 sets of 8 on bench every week" goes straight to review), saves only through the review card, and can be undone. Synthetic
+those workouts, asks which weeks for a bare weekday (and next workout or every one when no day is said, also for "increase bench by 5 lb" (or "lower squats by 10% every week"), "add 2 reps to bench", "add 2 sets to bench" and "my squat should be 3x5 at 235"; "add another training day on Saturday" asks which workout to repeat; "increase all my weights by 5 lb" asks which weeks; "make lateral raises the first exercise every week" reorders; "put lunges first on my leg day" and "swap lunges for goblet squats on my leg day" find the Lower day; so do "make lunges 3x8 on my leg day" and "add a set to squats on my leg day"; "add 2 sets of lunges on Friday" asks next one or every one; "drop my leg day every week" finds the Lower day; "replace lunges with goblet squats on Fridays" swaps that weekday in every week; "rename Upper A to Push Day" renames the planned day and "rename lunges to reverse lunges in my plan" swaps the lift; "do 4 sets of 8 on bench every week" goes straight to review), saves only through the review card, and can be undone. Synthetic
 plan, no AI consent, all non-loopback traffic blocked."""
 import asyncio, json, os, re, sys
 from playwright.async_api import async_playwright, expect
@@ -533,6 +533,17 @@ async def main():
         r = await say(f"rename my {DOWL[(today + 3) % 7]} workout to Push Day")
         await expect(r).to_contain_text("has no workout in your plan to rename")
         check(await page.evaluate(BLOCKS) == original, "renaming a rest day saves nothing")
+        # "Rename lunges to reverse lunges in my plan": a planned lift, not a day, so the lift is swapped in every week
+        card = await say("rename lunges to reverse lunges in my plan")
+        await expect(card).to_contain_text("Replace Dumbbell walking lunge with Dumbbell reverse lunge")
+        check(await page.evaluate(BLOCKS) == original, "the lift rename review saves nothing")
+        await card.locator('[data-act="coachChangeConfirm"]').click()
+        await expect(answers.last).to_contain_text("Saved to your plan")
+        lifts = await page.evaluate("async () => (await RWDB.get('programs','pa')).blocks.flatMap(b => b.days.flatMap(d => d.items.map(i => i.exId)))")
+        check("dumbbell-reverse-lunge" in lifts and "dumbbell-walking-lunge" not in lifts, f"reverse lunges replaced walking lunges every week {sorted(set(lifts))}")
+        r = await say("undo that")
+        await expect(r).to_contain_text("Undone.")
+        await restored(); check(True, "undo put walking lunges back")
 
         # "Do 4 sets of 8 on bench every week" reads like "make bench 4x8 from now on"
         card = await say("do 4 sets of 8 on bench every week")
