@@ -374,7 +374,6 @@
       split: tpl.split,
       weeksTotal: tpl.weeksTotal,
       createdAt: Date.now(),
-      preferences: profile ? { equipment: profile.equipment || [], limits: profile.limits || [] } : undefined,
       blocks: [
         {
           name: `Weeks 1–${tpl.weeksTotal} · ${tpl.name}`,

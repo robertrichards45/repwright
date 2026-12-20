@@ -3676,7 +3676,7 @@
 
         for (let i = day.items.length - 1; i >= 0; i--) {
           const item = day.items[i];
-          const libEx = byId.get(item.exId);
+          const libEx = byId.get(item.exId) || (item.ex ? matchExercise(item.ex, library) : null);
           if (!itemMatchesBulkFilter(item, libEx, op)) continue;
 
           if (op.op === "bulk_remove") {
@@ -3704,11 +3704,13 @@
             count++;
             if (rows.length < 8) rows.push({ label: `${day.name} · weeks ${block.weeks[0]}–${block.weeks.at(-1)}`, before, after: candidate.n });
           } else if (op.op === "bulk_prescribe") {
+            const nextSets = op.sets != null ? Math.max(1, Math.min(10, Math.round(Number(op.sets)))) : item.sets;
+            const nextReps = op.reps != null ? String(op.reps) : item.reps;
+            const nextRest = op.rest != null ? Math.max(0, Math.min(600, Math.round(Number(op.rest)))) : item.rest;
+            const nextLoad = op.load != null ? String(op.load) : item.load;
+            if (nextSets === item.sets && nextReps === item.reps && nextRest === item.rest && nextLoad === item.load) continue;
             const before = `${itemName(item, library)} ${item.sets}×${item.reps}`;
-            if (op.sets != null) item.sets = Math.max(1, Math.min(10, Math.round(Number(op.sets))));
-            if (op.reps != null) item.reps = String(op.reps);
-            if (op.rest != null) item.rest = Math.max(0, Math.min(600, Math.round(Number(op.rest))));
-            if (op.load != null) item.load = String(op.load);
+            item.sets = nextSets; item.reps = nextReps; item.rest = nextRest; item.load = nextLoad;
             count++;
             if (rows.length < 8) rows.push({ label: `${day.name} · weeks ${block.weeks[0]}–${block.weeks.at(-1)}`, before, after: `${itemName(item, library)} ${item.sets}×${item.reps}` });
           } else if (op.op === "bulk_rest") {

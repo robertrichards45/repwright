@@ -32,32 +32,43 @@ function big12WeekProgram() {
   return prog;
 }
 
-test("applyLargeScaleOperations handles 50+ operations atomically without truncating or mutating source", () => {
+test("applyLargeScaleOperations scales cleanly across 5, 10, 25, 50, and 100+ operations without truncation or source mutation", () => {
   const p = big12WeekProgram();
   const snap = JSON.stringify(p);
-  const ops = [];
-  for (let i = 0; i < 55; i++) {
-    ops.push({ op: "prescribe", exercise: "Barbell bench press", sets: 3 + (i % 2), reps: "8" });
+  for (const count of [5, 10, 25, 50, 110]) {
+    const ops = Array.from({ length: count }, (_, i) => ({
+      op: "prescribe",
+      exercise: "Barbell bench press",
+      sets: 3 + (i % 2),
+      reps: "8",
+    }));
+    const res = C.applyLargeScaleOperations(p, { scope: "program", title: `${count}-op batch`, operations: ops }, { currentWeek: 1 }, LIB);
+    assert.ok(res.next, `Expected ${count}-op batch to succeed`);
+    assert.equal(res.rejected.length, 0);
+    assert.equal(JSON.stringify(p), snap, "Source program must never be mutated");
   }
-  const res = C.applyLargeScaleOperations(p, { scope: "program", title: "55-op batch", operations: ops }, { currentWeek: 1 }, LIB);
-  assert.ok(res.next, "Expected 55-op batch to succeed");
-  assert.equal(res.rejected.length, 0);
-  assert.equal(JSON.stringify(p), snap, "Source program must never be mutated");
 });
 
-test("Bulk natural-language commands transform 50+ prescriptions across 12-week program", () => {
+test("Bulk natural-language commands transform 100+ prescriptions and handle restriction-wide edits", () => {
   const p = big12WeekProgram();
+  // Add a 3rd block so total prescriptions across blocks exceed 100
+  p.blocks.push({ ...JSON.parse(JSON.stringify(p.blocks[0])), name: "Weeks 13–18", weeks: [13, 14, 15, 16, 17, 18] });
+  p.weeksTotal = 18;
+
   const resEq = C.parseBulkProgramRequest("Replace all barbell exercises with dumbbell alternatives", p, { currentWeek: 1 }, LIB);
   assert.ok(resEq?.next);
-  assert.ok(resEq.affectedCount >= 4, `Expected multiple barbell replacements, got ${resEq.affectedCount}`);
+  assert.ok(resEq.affectedCount >= 6, `Expected multiple barbell replacements, got ${resEq.affectedCount}`);
   for (const b of resEq.next.blocks) {
     for (const d of b.days) {
       assert.ok(!d.items.some(it => /barbell bench|back squat|bent-over row|overhead press/i.test(it.ex)), "Barbell lifts should be replaced");
     }
   }
 
-  const resSets = C.parseBulkProgramRequest("Change every exercise to three sets", p, { currentWeek: 1 }, LIB);
-  assert.ok(resSets?.next && resSets.affectedCount >= 40, `Expected 40+ set updates across blocks, got ${resSets?.affectedCount}`);
+  const resSets = C.parseBulkProgramRequest("Change every exercise to two sets", p, { currentWeek: 1 }, LIB);
+  assert.ok(resSets?.next && resSets.affectedCount >= 50, `Expected 50+ set updates across 3 blocks, got ${resSets?.affectedCount}`);
+
+  const resShoulder = C.parseBulkProgramRequest("Remove exercises that aggravate my shoulders", p, { currentWeek: 1 }, LIB);
+  assert.ok(resShoulder?.next && resShoulder.affectedCount >= 3);
 
   const resPlank = C.parseBulkProgramRequest("Change every timed plank to 45 seconds", p, { currentWeek: 1 }, LIB);
   assert.ok(resPlank?.next);
