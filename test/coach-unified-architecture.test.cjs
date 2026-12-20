@@ -15,22 +15,39 @@ const ANSWER = "v=0\r\nm=audio 10000 UDP/TLS/RTP/SAVPF 111\r\n";
 test("Unified Coach Tool Registry validates all user-facing domains and blocks unsafe/out-of-bounds calls", () => {
   assert.deepEqual(
     U.UNIFIED_REALTIME_TOOLS.map(t => t.name),
-    ["beyondrep_read", "beyondrep_timer", "beyondrep_workout", "beyondrep_navigate", "beyondrep_music", "beyondrep_memory"]
+    [
+      "beyondrep_read", "beyondrep_timer", "beyondrep_workout", "beyondrep_navigate",
+      "beyondrep_music", "beyondrep_memory", "beyondrep_hydration", "beyondrep_reminders",
+      "beyondrep_gym", "beyondrep_autonomy", "beyondrep_batch",
+    ]
   );
 
-  // Valid calls across all 6 unified domains
+  // Valid calls across all 11 unified domains
   assert.equal(U.validateToolCall("beyondrep_read", { kind: "history", args: { days: 14 } }).ok, true);
   assert.equal(U.validateToolCall("beyondrep_timer", { action: "start_rest", seconds: 45 }).call.seconds, 45);
   assert.equal(U.validateToolCall("beyondrep_workout", { action: "skip_exercise" }).ok, true);
   assert.equal(U.validateToolCall("beyondrep_navigate", { screen: "library", tab: "workouts" }).ok, true);
   assert.equal(U.validateToolCall("beyondrep_music", { action: "pause" }).ok, true);
   assert.equal(U.validateToolCall("beyondrep_memory", { action: "temporary", text: "shoulder sore", until: "2027-01-10" }).ok, true);
+  assert.equal(U.validateToolCall("beyondrep_hydration", { action: "log", amount: 16, unit: "oz" }).ok, true);
+  assert.equal(U.validateToolCall("beyondrep_reminders", { action: "set_window", start: "06:30", end: "20:00", days: [1, 3, 5] }).ok, true);
+  assert.equal(U.validateToolCall("beyondrep_gym", { action: "switch", gymName: "Home Gym" }).ok, true);
+  assert.equal(U.validateToolCall("beyondrep_autonomy", { action: "set", level: "advanced" }).ok, true);
+  assert.equal(U.validateToolCall("beyondrep_batch", { calls: [
+    { tool: "gym", action: "switch", gymName: "Home Gym" },
+    { tool: "hydration", action: "log", amount: 16, unit: "oz" },
+    { tool: "timer", action: "start_rest", seconds: 60 },
+  ] }).ok, true);
 
-  // Malicious / out-of-bounds / admin calls fail closed
+  // Malicious / out-of-bounds / nested batch / admin calls fail closed
   assert.equal(U.validateToolCall("beyondrep_timer", { action: "start_rest", seconds: 99999 }).ok, false);
   assert.equal(U.validateToolCall("beyondrep_navigate", { screen: "owner" }).ok, false);
   assert.equal(U.validateToolCall("beyondrep_read", { kind: "raw_sqlite" }).ok, false);
   assert.equal(U.validateToolCall("beyondrep_memory", { action: "remember", text: "" }).ok, false);
+  assert.equal(U.validateToolCall("beyondrep_hydration", { action: "log", amount: -5, unit: "oz" }).ok, false);
+  assert.equal(U.validateToolCall("beyondrep_reminders", { action: "set_window", start: "25:99" }).ok, false);
+  assert.equal(U.validateToolCall("beyondrep_autonomy", { action: "set", level: "unrestricted" }).ok, false);
+  assert.equal(U.validateToolCall("beyondrep_batch", { calls: [{ tool: "batch", calls: [] }] }).ok, false);
   assert.equal(U.validateToolCall("owner_grant_elite", {}).ok, false);
 });
 

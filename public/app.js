@@ -14311,6 +14311,11 @@ VIEWS.settings = () => { const st = S.settings; const tg = (k, l) => `<label cla
     <label class="f">Coach intensity<select id="coachIntensitySetting">${Object.entries(RWPersonalities.intensityLabelsFor?.(S.voiceStyle || "motivational") || RWPersonalities.intensityLabels).map(([value,label]) => `<option value="${value}" ${RWPersonalities.intensityKey(st.coachIntensity) === value ? "selected" : ""}>${label}</option>`).join("")}</select></label>
     <label class="f">Encouragement frequency<select id="coachFrequencySetting">${Object.entries(RWPersonalities.frequencyLabels).map(([value,label]) => `<option value="${value}" ${RWPersonalities.frequencyKey(st.coachFrequency) === value ? "selected" : ""}>${label}</option>`).join("")}</select></label>
   </div><p class="small mute" style="margin:0">Intensity changes energy within the style. Pain, injury and safety talk stays calm at every setting.</p>
+  <label class="f">Coaching autonomy<select id="coachAutonomySetting">
+    <option value="recommend" ${(st.coachAutonomy || (st.coachAutoApply===false?"recommend":"adaptive"))==="recommend"?"selected":""}>Recommendation Only (always ask first)</option>
+    <option value="adaptive" ${(st.coachAutonomy || (st.coachAutoApply===false?"recommend":"adaptive"))==="adaptive"?"selected":""}>Adaptive Coaching (apply routine reversible adjustments with Undo)</option>
+    <option value="advanced" ${(st.coachAutonomy || (st.coachAutoApply===false?"recommend":"adaptive"))==="advanced"?"selected":""}>Advanced Adaptive Coaching (proactive + routine adjustments with Undo)</option>
+  </select></label>
   <label class="row" style="gap:8px;align-items:flex-start"><input type="checkbox" id="coachAutoApplySetting" ${st.coachAutoApply!==false?"checked":""}><span><b>Do routine workout changes without asking</b><br><span class="small mute">Rest timer, a set you state with reps and weight, and small weight steps happen right away with Undo. Plan edits, deleting, finishing a workout and anything unclear still ask first.</span></span></label>
   <label class="f">Your first name (for greetings)<input type="text" id="firstNameSetting" maxlength="40" autocomplete="given-name" value="${esc(S.profile.firstName || "")}"></label>
   <div class="row wrap"><button class="btn sm pri" data-act="previewCoachVoice">Preview this Coach</button><button type="button" class="btn sm" id="openVoicePreviewStudioBtn">Compare 5 scenarios</button><a class="btn sm" href="#coachmemory">What Coach knows about me</a></div>
@@ -14613,7 +14618,14 @@ VIEWS.settings.after = () => {
     startCoachWakePolling();
   };
   $("#coachVoiceSetting").onchange = e => { S.voiceEngine = e.target.value; void saveState(); };
-  if($("#coachAutoApplySetting"))$("#coachAutoApplySetting").onchange = e => { S.settings.coachAutoApply = e.target.checked; void saveState(); };
+  if($("#coachAutonomySetting"))$("#coachAutonomySetting").onchange = e => {
+    const lvl = ["recommend","adaptive","advanced"].includes(e.target.value) ? e.target.value : "adaptive";
+    S.settings.coachAutonomy = lvl;
+    S.settings.coachAutoApply = lvl !== "recommend";
+    if($("#coachAutoApplySetting"))$("#coachAutoApplySetting").checked = S.settings.coachAutoApply;
+    void saveState();
+  };
+  if($("#coachAutoApplySetting"))$("#coachAutoApplySetting").onchange = e => { S.settings.coachAutoApply = e.target.checked; S.settings.coachAutonomy = e.target.checked ? (S.settings.coachAutonomy === "advanced" ? "advanced" : "adaptive") : "recommend"; if($("#coachAutonomySetting"))$("#coachAutonomySetting").value = S.settings.coachAutonomy; void saveState(); };
   $("#coachIntensitySetting").onchange = e => { S.settings.coachIntensity = RWPersonalities.intensityKey(e.target.value); void saveState(); };
   $("#firstNameSetting").onchange = e => { S.profile.firstName = e.target.value.trim().slice(0,40); void saveState(); };
   $("#automaticWorkoutReviews").onchange = e => { S.settings.automaticWorkoutReviews = e.target.checked; void saveState(); };
@@ -20680,7 +20692,7 @@ async function coachCloudInstead(q){
 // messages say what changed. The capability registry (coach-capabilities.js) lists what is and isn't reachable.
 const COACH_TOOLS_RE=/```beyondrep-tools\s*([\s\S]*?)```/i;
 let coachToolRun=null;
-const COACH_TOOL_NAMES=new Set(["read","command","food_log","setting","nutrition_target","timer","workout","navigate","music","memory"]);
+const COACH_TOOL_NAMES=new Set(["read","command","food_log","setting","nutrition_target","timer","workout","navigate","music","memory","hydration","reminders","gym","autonomy","batch"]);
 let coachFocusState = window.RWCoachUnifiedTools?.createFocusTracker?.() || { exerciseName: null };
 async function coachExecuteUnifiedTool(name, rawArgs = {}) {
   const U = window.RWCoachUnifiedTools;
@@ -20821,6 +20833,101 @@ async function coachExecuteUnifiedTool(name, rawArgs = {}) {
         : `remember that ${c.text}`;
     const r = await coachRunCommand(cmdText);
     return { ok: !!r.ok, saved: !!r.ok, text: r.posted?.[0]?.content || `Saved memory note: ${c.text}` };
+  }
+
+  if (c.tool === "hydration") {
+    const H = window.RWHydration;
+    if (!H || typeof changeWater !== "function") return { ok: false, saved: false, text: "Hydration tracking unavailable." };
+    const day = trainingDay();
+    if (c.action === "status") {
+      const totalMl = H.totalForDay ? H.totalForDay(WATER, day) : 0;
+      return { ok: true, saved: false, text: `Hydration today: ${H.fmt ? H.fmt(totalMl, waterMetric()) : `${totalMl} ml`}.` };
+    }
+    if (c.action === "undo") {
+      await changeWater(current => H.undoLast(H.clean(current), day).state);
+      render();
+      return { ok: true, saved: true, text: "Undid the last water entry for today." };
+    }
+    const ml = c.unit === "ml" ? Math.round(c.amount) : Math.round(c.amount * 29.5735);
+    const id = uid();
+    await changeWater(current => H.add(current, day, ml, id, Date.now()));
+    const verified = Array.isArray(WATER?.days?.[day]) && WATER.days[day].some(e => e?.id === id);
+    if (!verified) return { ok: false, saved: false, text: "Couldn't verify the hydration entry in storage." };
+    render();
+    return { ok: true, saved: true, text: `Logged ${H.fmt ? H.fmt(ml, c.unit === "ml") : `${c.amount} ${c.unit}`} of water.` };
+  }
+
+  if (c.tool === "reminders") {
+    if (typeof RWWorkoutReminders === "undefined" || !RWDB.compareAndPutWorkoutReminders) {
+      return { ok: false, saved: false, text: "Workout reminders unavailable." };
+    }
+    const cur = workoutReminders?.settings ? RWWorkoutReminders.normalize(workoutReminders.settings) : { ...RWWorkoutReminders.defaults };
+    if (c.action === "status") {
+      return { ok: true, saved: false, text: `Workout reminders: ${cur.enabled ? "on" : "off"}, window ${cur.start}–${cur.end}, days [${cur.days.join(",")}].` };
+    }
+    const nextSettings = { ...cur };
+    if (c.action === "enable") nextSettings.enabled = true;
+    else if (c.action === "disable") nextSettings.enabled = false;
+    if (c.start) nextSettings.start = c.start;
+    if (c.end) nextSettings.end = c.end;
+    if (c.days?.length) nextSettings.days = c.days;
+    const next = { ...(workoutReminders || {}), settings: RWWorkoutReminders.normalize(nextSettings), updatedAt: Date.now() };
+    const ok = await RWDB.compareAndPutWorkoutReminders(JSON.stringify(workoutReminders), next);
+    if (!ok) return { ok: false, saved: false, text: "Reminder settings changed elsewhere or couldn't save. Try again." };
+    workoutReminders = next;
+    syncNativeWorkoutReminders?.();
+    render();
+    return { ok: true, saved: true, text: `Saved workout reminders: ${next.settings.enabled ? "on" : "off"}, ${next.settings.start}–${next.settings.end}.` };
+  }
+
+  if (c.tool === "gym") {
+    const GP = window.RWGymProfiles;
+    const list = GP?.list ? GP.list(S.settings) : [{ id: "default", name: "Default Gym" }, { id: "travel", name: "Travel" }];
+    if (c.action === "list" || c.action === "status") {
+      const cur = S.settings.activeGymId || "default";
+      return { ok: true, saved: false, text: `Active gym: ${cur}. Available: ${list.map(g => g.name || g.id).join(", ")}.` };
+    }
+    const qName = (c.gymName || "").toLowerCase();
+    const match = list.find(g => String(g.id || "").toLowerCase() === qName || String(g.name || "").toLowerCase().includes(qName));
+    if (!match) return { ok: false, saved: false, text: `Couldn't find gym "${c.gymName}". Available: ${list.map(g => g.name || g.id).join(", ")}.` };
+    S.settings.activeGymId = match.id;
+    await saveState(true);
+    const stored = await RWDB.get("kv", "state").catch(() => null);
+    if (stored?.settings?.activeGymId !== match.id) return { ok: false, saved: false, text: "Couldn't verify gym switch in storage." };
+    render();
+    return { ok: true, saved: true, text: `Switched active gym to ${match.name || match.id}.` };
+  }
+
+  if (c.tool === "autonomy") {
+    if (c.action === "get") {
+      return { ok: true, saved: false, text: `Coaching autonomy is set to ${coachAutonomyLevel()}.` };
+    }
+    S.settings.coachAutonomy = c.level;
+    S.settings.coachAutoApply = c.level !== "recommend";
+    await saveState(true);
+    const stored = await RWDB.get("kv", "state").catch(() => null);
+    if (stored?.settings?.coachAutonomy !== c.level) return { ok: false, saved: false, text: "Couldn't verify autonomy setting in storage." };
+    render();
+    return { ok: true, saved: true, text: `Updated coaching autonomy to ${c.level}.` };
+  }
+
+  if (c.tool === "batch") {
+    const results = [];
+    for (const sub of c.calls) {
+      const r = await coachExecuteUnifiedTool(sub.tool, sub);
+      results.push({ tool: sub.tool, ok: !!r.ok, saved: !!r.saved, text: r.text });
+    }
+    const succeeded = results.filter(r => r.ok).length;
+    const failed = results.length - succeeded;
+    render();
+    return {
+      ok: failed === 0,
+      saved: results.some(r => r.saved),
+      results,
+      text: failed === 0
+        ? `Completed all ${succeeded} actions: ${results.map(r => r.text).join(" ")}`
+        : `Completed ${succeeded} of ${results.length} actions (${failed} failed): ${results.map(r => `${r.ok ? "OK" : "FAILED"}: ${r.text}`).join(" | ")}`,
+    };
   }
 
   return { ok: false, saved: false, text: "Unsupported tool." };
@@ -21054,7 +21161,7 @@ async function coachRunToolAction(c){
   else if(c.tool==="food_log")await coachToolFoodLog(c);
   else if(c.tool==="setting")await coachToolSetting(c);
   else if(c.tool==="nutrition_target")await coachToolNutritionTarget(c);
-  else if(["timer","workout","navigate","music","memory"].includes(c.tool)){
+  else if(c.tool==="hydration"||c.tool==="reminders"||c.tool==="gym"||c.tool==="autonomy"||c.tool==="batch"||c.tool==="timer"||c.tool==="workout"||c.tool==="navigate"||c.tool==="music"||c.tool==="memory"){
     const r=await coachExecuteUnifiedTool(c.tool,c);
     if(r?.text)await coachPost(null,r.text);
   }
@@ -21730,7 +21837,14 @@ function coachAsk(q, question, state, choices = null, extra = null) {
 // has "Do routine workout changes without asking" on (default). Everything else waits for a yes.
 // Routine changes apply at once only from typed chat. Spoken requests keep their yes/no step (speech can mishear),
 // and plan-wide changes always ask (CO-§8: permanent or multi-workout changes are confirmed).
-const coachAutoApplies=proposal=>proposal?.routine===true&&S.settings.coachAutoApply!==false&&!coachCapture;
+const coachAutonomyLevel=()=>S.settings.coachAutonomy||(S.settings.coachAutoApply===false?"recommend":"adaptive");
+const coachAutoApplies=proposal=>{
+  if(coachCapture)return false;
+  const lvl=coachAutonomyLevel();
+  if(lvl==="recommend")return false;
+  if(lvl==="advanced")return proposal?.routine===true||proposal?.adaptiveSafe===true;
+  return proposal?.routine===true&&S.settings.coachAutoApply!==false;
+};
 async function offerCoachChange(q, proposal, apply, say = null) {
   if(coachAutoApplies(proposal)){
     const posted=await offerCoachChangeCard(q,{...proposal},apply,proposal.title+".");

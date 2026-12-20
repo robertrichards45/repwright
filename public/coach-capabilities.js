@@ -66,7 +66,11 @@
     C("settings.privacy", "Settings", "AI consent, sync, sign-in and backups", {via:"ui", risk:"excluded", status:"excluded", note:"consent stays with the person"}),
     // Reminders and devices
     C("reminders.view", "Reminders", "Workout reminder window and days", {read:true, via:"read:reminders"}),
-    C("reminders.edit", "Reminders", "Change workout reminders", {via:"none", status:"missing", note:"Dot owns reminders; needs a shared write API"}),
+    C("reminders.edit", "Reminders", "Change workout reminders", {read:true, write:true, verify:true, via:"tool:reminders", example:"turn on workout reminders from 6:00 to 20:00"}),
+    C("hydration.log", "Hydration", "Log and check daily water intake", {read:true, write:true, verify:true, undo:true, via:"tool:hydration", example:"log 16 oz of water"}),
+    C("gym.switch", "Equipment", "List and switch saved gym environments", {read:true, write:true, verify:true, via:"tool:gym", example:"switch to my home gym"}),
+    C("coach.autonomy", "Settings", "Set Coaching autonomy (recommend, adaptive, advanced)", {read:true, write:true, verify:true, via:"tool:autonomy"}),
+    C("coach.batch", "Coach", "Execute multiple coordinated actions with per-step verification", {read:true, write:true, verify:true, via:"tool:batch"}),
     C("gym.today", "Equipment", "Equipment available today / at a named gym", {read:true, write:true, verify:true, undo:true, via:"command", risk:"confirm", example:"I only have dumbbells today"}),
     C("tests.view", "Fitness tests", "Fitness test attempts and readings", {read:true, via:"read:tests"}),
     C("tests.log", "Fitness tests", "Record a fitness test attempt", {via:"ui", status:"partial", note:"protocol confirmation stays on the Fitness test screen"}),
@@ -104,6 +108,11 @@ Action tools (the app executes them, verifies the saved result and tells the ath
 {"tool":"navigate","screen":"today|train|fuel|progress|library|more|learn|settings|coach","tab":"programs|discover|workouts|exercises"} opens a screen.
 {"tool":"music","action":"play|pause|next|previous|status"} controls music playback.
 {"tool":"memory","action":"remember|forget|temporary","text":"...","until":"YYYY-MM-DD"} saves or removes durable/temporary preferences and restrictions.
+{"tool":"hydration","action":"log|undo|status","amount":16,"unit":"oz|ml"} logs or checks daily water intake.
+{"tool":"reminders","action":"enable|disable|set_window|set_days|status","start":"06:00","end":"20:00","days":[1,3,5]} updates workout reminders.
+{"tool":"gym","action":"list|switch|status","gymName":"Home Gym"} lists or switches active gym environments.
+{"tool":"autonomy","action":"get|set","level":"recommend|adaptive|advanced"} reads or updates Coaching autonomy.
+{"tool":"batch","calls":[...]} runs up to 8 coordinated actions sequentially with per-step verification.
 Rules for tools: a question gets an answer, never a block. Food: estimate a typical serving yourself and log it with calories and macros (the athlete reviews the numbers and you say what you assumed); never ask for brand, weight or portion first. "Kilograms/pounds" means the units setting, "stop changing my workout without asking" means coachAutoApply false, and "remember …" means the memory command — send those tools right away. Never say you saved, logged, recorded, started or turned on anything yourself — only the app does that, after your block. Settings, food, memory, body weight, timers and schedule moves (move/skip/swap a day) go through these tools, not the beyondrep-change block. When the conversation is about the plan or the week, a short follow-up ("make it 5", "add two") is about the plan, not today's workout.
 When the athlete tells you their weight or a measurement, log each measurement as its own command ("I weighed 200 pounds today", then "my waist is 34 inches"). When they tell you what they ate, log it with food_log right away using typical portions (they review it); don't ask for portions or brands first. "Stop changing my workout without asking" means the setting coachAutoApply false. When the athlete mentions something lasting — an injury, a dislike, a schedule constraint, a goal, a dietary rule — and it isn't in Coach memory yet, offer to remember it; once they agree, send {"tool":"command","text":"remember that ..."} in their words. Several actions can go in one block, in order. Workout and plan changes still use the beyondrep-change block. Not available through Coach (point to the screen instead): ${manual.join("; ")}.`;
   }
