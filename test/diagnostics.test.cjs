@@ -141,3 +141,29 @@ test("private Coach trace is off by default, bounded, and revocable across windo
   assert.equal((await result("read")).enabled,false);
   assert.ok(!/coachTroubleshooting/.test(db.slice(db.indexOf("readBackup:"),db.indexOf("markBackupCreated:"))));
 });
+
+test("routine events and environmental warnings do not become defects; voice and text remain separate",async()=>{
+  const dir=fs.mkdtempSync(path.join(os.tmpdir(),"br-reliability-"));
+  try {
+    const store=createDiagnosticsStore(dir,{ownerKey:"fixture",now:()=>NOW});
+    await store.submit({events:[
+      ev({code:"session.start",stage:undefined}),ev({code:"session.start",stage:undefined}),
+      ev({code:"coach.done",corr:"text1",stage:"ai-received"}),
+      ev({code:"coach.no_response",corr:"text1"}),ev({code:"coach.unprocessed",corr:"text1"}),
+      ev({code:"coach.done",corr:"text2"}),
+      ev({code:"voice.cutoff",op:"live",class:"confirmed"}),
+      ev({code:"watch.update_failed",op:"watch.update",class:"environment"}),
+      ev({code:"ai.provider",op:"json",class:"confirmed"}),
+      ev({code:"recovery.succeeded",class:"recovered"})
+    ]});
+    const r=store.report();
+    assert.equal(r.overview.coachSuccess,50);
+    assert.equal(r.overview.textCoachTurns,2);
+    assert.equal(r.overview.silentFailure,50);
+    assert.equal(r.overview.voiceInterruptions,1);
+    assert.equal(r.features.ai.failures,1);
+    assert.equal(r.features.watch.environmental,1);
+    assert.equal(r.features.watch.failures,0);
+    assert.ok(!r.issues.some(i=>["session.start","coach.done","watch.update_failed","recovery.succeeded"].includes(i.code)));
+  } finally {fs.rmSync(dir,{recursive:true,force:true});}
+});

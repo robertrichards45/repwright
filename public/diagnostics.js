@@ -159,11 +159,16 @@
   const backoffMs = failures => Math.min(30 * 60e3, 30e3 * 2 ** Math.max(0, Math.min(10, failures | 0)));
 
   const SEV_RANK = Object.fromEntries(SEVERITIES.map((s, i) => [s, i]));
+  // Routine telemetry and environmental limitations are not actionable software defects.
+  // Keep genuine info-level incidents (e.g. skipped warm-up) available to the owner.
+  const isIssue = e => !["session.start", "coach.done", "recovery.succeeded"].includes(e.code) &&
+    e.class !== "cancelled" && e.class !== "environment";
+  const isFailure = e => isIssue(e) && e.severity !== "info" && e.class !== "recovered" && e.recovered !== true;
   // Issues across testers. statuses: {fingerprint: {status, note, at}} kept by the owner.
   function aggregate(events, {statuses = {}, env = "", build = "", feature = "", severity = "", platform = "", now = Date.now()} = {}) {
     const cutoff = now - RETENTION_DAYS * 864e5, issues = new Map();
     for (const ev of events) {
-      if (!ev || ev.at < cutoff) continue;
+      if (!ev || ev.at < cutoff || !isIssue(ev)) continue;
       if (env && ev.env !== env) continue;
       if (build && ev.build !== build) continue;
       if (feature && ev.feature !== feature) continue;
@@ -187,7 +192,7 @@
       const status = returned ? "reopened" : st.status || "new";
       return {...it, testers:it.testers.size, builds:[...it.builds].sort(), devices:[...it.devices].sort(), envs:[...it.envs].sort(),
         status, note:st.note || "", returned, unresolved:!["resolved"].includes(status),
-        stillFailing:it.count > it.recovered};
+        stillFailing:status !== "resolved" && it.count > it.recovered};
     }).filter(it => !severity || SEV_RANK[it.severity] >= SEV_RANK[severity]);
     return out.sort((a, b) => SEV_RANK[b.severity] - SEV_RANK[a.severity] || b.testers - a.testers || b.count - a.count || b.last - a.last);
   }
@@ -197,10 +202,10 @@
     const by = b => aggregate(events.filter(e => e.build === b), {statuses});
     const a = by(older), b = by(newer), aIds = new Set(a.map(i => i.id));
     const sessions = b2 => new Set(events.filter(e => e.build === b2 && e.session).map(e => e.session)).size;
-    return {older:{build:older, issues:a.length, events:a.reduce((n, i) => n + i.count, 0), sessions:sessions(older)},
-      newer:{build:newer, issues:b.length, events:b.reduce((n, i) => n + i.count, 0), sessions:sessions(newer)},
+    return {older:{build:older, issues:a.length, events:events.filter(e => e.build === older).length, sessions:sessions(older)},
+      newer:{build:newer, issues:b.length, events:events.filter(e => e.build === newer).length, sessions:sessions(newer)},
       introduced:b.filter(i => !aIds.has(i.id)).map(i => ({id:i.id, label:i.label, severity:i.severity, count:i.count})),
-      returned:b.filter(i => statuses[i.id]?.status === "resolved").map(i => ({id:i.id, label:i.label}))};
+      returned:b.filter(i => i.returned).map(i => ({id:i.id, label:i.label}))};
   }
 
   // Overview numbers come only from recorded events. A metric with no data is null ("not measured"), never 0.
@@ -209,15 +214,30 @@
     const day = now - 864e5, testers = new Set(ev.map(e => e.tester).filter(Boolean));
     const active = new Set(ev.filter(e => e.at >= day).map(e => e.tester).filter(Boolean));
     const sessions = new Set(ev.map(e => e.session).filter(Boolean));
-    const starts = ev.filter(e => e.code === "session.start"), crashed = new Set(ev.filter(e => e.code === "native.crash" || e.code === "startup.crash_loop").map(e => e.session));
-    const coachDone = ev.filter(e => e.code === "coach.done"), coachFail = ev.filter(e => ["coach.no_response", "coach.unprocessed", "coach.action_unverified", "coach.change_failed"].includes(e.code));
-    const coachTotal = coachDone.length + coachFail.length, ai = ev.filter(e => e.code === "coach.done" && e.stage === "ai-received" && Number.isFinite(e.ms));
+    const starts = new Set(ev.filter(e => e.code === "session.start" && e.session).map(e => e.session)), crashed = new Set(ev.filter(e => (e.code === "native.crash" || e.code === "startup.crash_loop") && starts.has(e.session)).map(e => e.session));
+    const turns = new Map();
+    const failureCodes = ["coach.no_response", "coach.unprocessed", "coach.action_unverified", "coach.change_failed"];
+    for (const [index, e] of ev.entries()) {
+      if (e.class === "cancelled" || e.class === "environment" || (e.op && e.op !== "text")) continue;
+      if (e.code !== "coach.done" && !failureCodes.includes(e.code)) continue;
+      const key = e.corr ? [e.tester, e.session, e.corr].join("|") : e.id || index;
+      const previous = turns.get(key);
+      const failed = failureCodes.includes(e.code);
+      // A response does not erase a recorded failed action in the same turn.
+      if (!previous || failed && (!previous.failed || e.code === "coach.no_response" || e.code === "coach.unprocessed"))
+        turns.set(key, {failed, silent:["coach.no_response", "coach.unprocessed"].includes(e.code)});
+    }
+    const results = [...turns.values()], coachTotal = results.length;
+    const ai = ev.filter(e => e.code === "coach.done" && e.stage === "ai-received" && Number.isFinite(e.ms));
+    const voice = ev.filter(e => e.feature === "voice");
+    const voiceInterruptions = voice.length ? voice.filter(e => e.code === "voice.cutoff" && isFailure(e)).length : null;
     return {
       testers:testers.size || null, activeTesters:active.size || null, sessions:sessions.size || null,
       sessionsToday:new Set(ev.filter(e => e.at >= day).map(e => e.session).filter(Boolean)).size || null,
-      crashFree:starts.length ? Math.round(100 * (1 - Math.min(crashed.size, starts.length) / starts.length)) : null,
-      coachSuccess:coachTotal ? Math.round(100 * coachDone.length / coachTotal) : null,
-      silentFailure:coachTotal ? Math.round(100 * ev.filter(e => e.code === "coach.no_response" || e.code === "coach.unprocessed").length / coachTotal) : null,
+      crashFree:starts.size ? Math.round(100 * (1 - crashed.size / starts.size)) : null,
+      coachSuccess:coachTotal ? Math.round(100 * results.filter(t => !t.failed).length / coachTotal) : null,
+      voiceInterruptions, textCoachTurns:coachTotal,
+      silentFailure:coachTotal ? Math.round(100 * results.filter(t => t.silent).length / coachTotal) : null,
       aiResponseMs:ai.length ? Math.round(ai.reduce((n, e) => n + e.ms, 0) / ai.length) : null,
       recovered:ev.filter(e => e.class === "recovered" || e.code === "recovery.succeeded").length,
       recoveryFailed:ev.filter(e => e.code === "recovery.failed").length,
@@ -292,6 +312,6 @@
   }
 
   return {VERSION, MAX_QUEUE, MAX_BATCH, RETENTION_DAYS, BLACKBOX_WINDOW_MS, BLACKBOX_MAX_EVENTS, SEVERITIES, ENVIRONMENTS, FEATURES, STAGES, CLASSES, CODES, FEEDBACK_KINDS,
-    STRATEGIES, OWNERS, redact, sanitize, scrubStoredError, fingerprint, enqueue, takeBatch, acknowledge, backoffMs, aggregate, compareBuilds, overview,
+    STRATEGIES, OWNERS, redact, sanitize, scrubStoredError, fingerprint, enqueue, takeBatch, acknowledge, backoffMs, isIssue, isFailure, aggregate, compareBuilds, overview,
     mayRecover, repairDirective, recordBlackBoxEvent, snapshotBlackBox, randomId};
 });

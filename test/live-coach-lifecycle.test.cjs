@@ -359,6 +359,7 @@ test("barge-in resumes only the next reply and restores ducked music while the a
   channel.readyState="open";audio.srcObject={};
   let pauses=0,plays=0;audio.pause=()=>pauses++;audio.play=async()=>{plays++;};
   const emit=(type,fields)=>channel.onmessage({data:JSON.stringify({type,...fields})});
+  emit("response.created",{response:{id:"old"}});
   emit("output_audio_buffer.started",{response_id:"old"});
   emit("input_audio_buffer.speech_started",{item_id:"new"});
   assert.equal(pauses,1);assert.ok(channel.sent.some(m=>m.type==="response.cancel"));
@@ -367,4 +368,29 @@ test("barge-in resumes only the next reply and restores ducked music while the a
   assert.equal(plays,0);
   emit("output_audio_buffer.started",{response_id:"new-reply"});
   assert.equal(plays,1);
+});
+
+test("completed responses with queued audio do not cancel; cancellation races preserve the live call", async()=>{
+  const h=harness(); await h.start();
+  const channel=h.peers[0].channel;
+  channel.readyState="open";
+  const emit=(type, fields={})=>channel.onmessage({data:JSON.stringify({type,...fields})});
+  emit("response.created",{response:{id:"old"}});
+  emit("output_audio_buffer.started",{response_id:"old"});
+  emit("response.done",{response:{id:"old"}});
+  emit("input_audio_buffer.speech_started",{item_id:"next"});
+  assert.equal(channel.sent.filter(m=>m.type==="response.cancel").length,0);
+  emit("error",{error:{code:"response_cancel_not_active"}});
+  assert.equal(h.peers[0].closed,undefined);
+  assert.equal(h.tracks[0].stopped,undefined);
+  emit("input_audio_buffer.speech_stopped",{item_id:"next"});
+  emit("response.created",{response:{id:"new"}});
+  emit("output_audio_buffer.started",{response_id:"new"});
+  emit("input_audio_buffer.speech_started",{item_id:"third"});
+  assert.equal(channel.sent.filter(m=>m.type==="response.cancel").length,1);
+  assert.equal(channel.sent.find(m=>m.type==="response.cancel").response_id,"new");
+  emit("error",{error:{code:"response_cancel_not_active"}});
+  assert.equal(h.peers[0].closed,undefined);
+  emit("error",{error:{code:"server_error"}});
+  assert.ok(released(h));
 });

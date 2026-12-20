@@ -1300,8 +1300,13 @@ window.RWLiveCoach = (() => {
             // Observe response IDs even during the outage. Receiving the same
             // response.created again never makes it eligible for recovery.
             const isNew = rememberResponseId(current.seenResponses,id);
+            if (isNew) current.activeResponseId = id;
             if(isNew && recovery?.committed && current.reconnectTimer == null && !current.awaitingSpeech)
               rememberResponseId(recovery.replies,id);
+            return;
+          }
+          if (data.type === "response.done") {
+            if (current.activeResponseId === data.response?.id) current.activeResponseId = null;
             return;
           }
           if (data.type === "response.function_call_arguments.done") {
@@ -1346,8 +1351,10 @@ window.RWLiveCoach = (() => {
                 current.bargedResponse = current.outputResponseId;
                 try { audio.pause(); } catch {}
                 try { window.RWCoachAudioSession?.shared?.endSpeaking?.("live_voice"); } catch {}
-                if (current.events?.readyState === "open") {
-                  try { current.events.send(JSON.stringify({ type: "response.cancel" })); } catch {}
+                if (current.events?.readyState === "open" && current.activeResponseId && current.activeResponseId === current.outputResponseId) {
+                  const response_id = current.activeResponseId;
+                  current.activeResponseId = null; // one cancel per response; queued audio can outlive generation
+                  try { current.events.send(JSON.stringify({type:"response.cancel", response_id})); } catch {}
                 }
               }
               status.textContent = "Listening…";
@@ -1413,7 +1420,11 @@ window.RWLiveCoach = (() => {
               break;
             }
             // Coach-modification directive: the model passes words back; the app validates, proposes and saves.
-            case "error": stop("The voice service ended the conversation. Try again.", "provider-error", {providerCode:typeof data.error?.code === "string" ? data.error.code.slice(0, 40) : ""}); break;
+            case "error":
+              // Generation can finish between the local cancel and the server receiving it.
+              // This is a harmless acknowledgement race, not a lost session.
+              if (data.error?.code === "response_cancel_not_active") break;
+              stop("The voice service ended the conversation. Try again.", "provider-error", {providerCode:typeof data.error?.code === "string" ? data.error.code.slice(0, 40) : ""}); break;
           }
         };
         inputTracks.forEach(track => peer.addTrack(track, stream));
