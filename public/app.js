@@ -57,7 +57,15 @@ const loggedLiftName = id => { const known = EXI.get(id) || byName(id); if (know
 const hasEquip = (expr, eq) => !expr || expr.split("|").some(alt => alt.split("+").every(k => k === "bw" || eq.includes(k)));
 const difficulty = x => x.reference ? (x.level === "expert" ? "advanced" : x.level || "beginner") : /olympic|plyo/.test(x.p) ? "advanced" : (/bb|tb/.test(x.e) && x.r >= 2) ? "intermediate" : "beginner";
 const guideOf = x => RW.GUIDES[x.n] || null;
-const kindOf = x => x.p === "cardio" ? "cardio" : x.p === "carry" ? "carry" : (x.p === "core" && /plank|hold|carry/i.test(x.n)) ? "time" : "strength";
+const TIMED_HOLD_RE = /\b(?:plank|wall sit|dead hang|hollow body|anti-rotation hold|pallof hold|bird dog|stretch|open book|hip switch|floss|child's pose|cat-cow|balance)\b/i;
+const kindOf = x => !x ? "strength" : x.p === "cardio" ? "cardio" : x.p === "carry" ? "carry" : (x.timed === true || x.p === "mobility" || TIMED_HOLD_RE.test(String(x.n || ""))) ? "time" : "strength";
+function defaultPrescriptionFor(x) {
+  const k = kindOf(x);
+  if (k === "cardio") return { sets: 1, reps: "20 min", load: "Moderate pace", rest: 0, kind: "cardio" };
+  if (k === "carry") return { sets: 3, reps: "40 yd", load: "Moderate — tall posture", rest: 60, kind: "carry" };
+  if (k === "time") return { sets: 3, reps: "45 s", load: "Bodyweight — steady breathing", rest: 60, kind: "time" };
+  return { sets: 3, reps: "10", load: "2–3 reps in reserve", rest: 90, kind: "acc" };
+}
 
 /* ================= state ================= */
 const SETTINGS0 = {coachAutoApply:true, workoutDayStart:"00:00",announceRecords:false, intervalCountdown:true, units:"lb", cardioDistanceDefault:"", profileHeightUnit:"", profileWeightUnit:"", bar:45, plates:[45,35,25,15,10,5,2.5], restDefault:90, showRpe:false, sound:true, vibrate:true, notify:false, aiConsent:false, aiConsentProvider:null, liveVoiceConsent:false, coachWakeEnabled:false, aiPass:"", bodyOn:true, nutritionOn:true, voiceCues:true};
@@ -2719,13 +2727,20 @@ VIEWS.edit = () => {
   ${window.RWWorkoutPhases?.activityFields(editBuf.phaseActivityValues||RWWorkoutPhases.scheduledActivities(D)||{},id=>plannedPhaseActivityFits(id,p))||""}
   ${window.RWWorkoutPhases?.phaseSequenceFields(D,editBuf.phaseSequenceValue)||""}
   ${window.RWWorkoutPhases?["warmup","cooldown"].map(phase=>`<details class="card stack" data-plan-phase-routine="${phase}" ${editBuf.phaseRoutineValues?.[phase]?"open":""}><summary>Optional ${phase==="warmup"?"warm-up":"cool-down"} activity sequence</summary><p class="small mute">Choose 2 or 3 different easy activities, up to 15 minutes total. This replaces the suggested opening on the selected day without changing the phase timer or logging activity.</p>${RWWorkoutPhases.routineFields(editBuf.phaseRoutineValues?.[phase]||RWWorkoutPhases.phaseRoutine(D,phase)||[],id=>plannedPhaseActivityFits(id,p))}</details>`).join(""):""}
-  ${D.items.map((it, i) => `<div class="card stack" style="gap:8px"><div class="row between"><b>${i + 1}. ${esc(it.ex)}</b><div class="row"><button class="btn sm" data-act="edMove" data-i="${i}" data-d="-1" aria-label="Move up">↑</button><button class="btn sm" data-act="edMove" data-i="${i}" data-d="1" aria-label="Move down">↓</button><button class="btn sm" data-act="edSwap" data-i="${i}">Swap</button><button class="btn sm" data-act="edDupEx" data-i="${i}" aria-label="Copy ${esc(it.ex)}">Copy</button><button class="btn sm ghost" data-act="edDel" data-i="${i}" aria-label="Remove">✕</button></div></div>
-    <div class="grid4"><label class="f">Sets<input type="text" data-ed="${i}" data-k="sets" value="${esc(plannedSetRows(it)?.length??it.sets)}" ${plannedSetRows(it)?'disabled title="Follows the individual sets below"':""}></label><label class="f">Reps<input type="text" data-ed="${i}" data-k="reps" value="${esc(it.reps)}"></label><label class="f">Rest (s)<input type="text" inputmode="numeric" data-ed="${i}" data-k="rest" value="${esc(it.rest)}"></label><label class="f">Superset<select data-ed="${i}" data-k="group"><option value="">—</option>${["A","B","C"].map(g => `<option ${it.group === g ? "selected" : ""}>${g}</option>`).join("")}</select></label></div>
-    <label class="f">Effort / load<input type="text" data-ed="${i}" data-k="load" value="${esc(it.load)}"></label><label class="f">Note<input type="text" data-ed="${i}" data-k="note" value="${esc(it.note)}"></label>
-    ${it.kind!=="cardio"&&exOf(it.exId)?.p!=="cardio"?`<label class="f">Tempo <span class="small mute">(optional, e.g. 3-1-1-0: down, pause, up, pause in seconds)</span><input type="text" data-ed="${i}" data-k="tempo" maxlength="24" autocomplete="off" value="${esc(it.tempo||"")}"></label>`:""}
+  ${D.items.map((it, i) => {
+    const exObj = exOf(it.exId || it.ex);
+    const k = it.kind === "cardio" ? "cardio" : kindOf(exObj);
+    const repsLabel = k === "time" ? "Hold / duration (e.g. 45 s)" : k === "carry" ? "Distance / time (e.g. 40 yd)" : k === "cardio" ? "Duration / distance" : "Reps";
+    const loadLabel = k === "time" ? "Difficulty / support" : k === "cardio" ? "Intensity / pace" : "Effort / load";
+    const showTempo = k === "strength";
+    return `<div class="card stack" style="gap:8px"><div class="row between"><b>${i + 1}. ${esc(it.ex)}</b><div class="row"><button class="btn sm" data-act="edMove" data-i="${i}" data-d="-1" aria-label="Move up">↑</button><button class="btn sm" data-act="edMove" data-i="${i}" data-d="1" aria-label="Move down">↓</button><button class="btn sm" data-act="edSwap" data-i="${i}">Swap</button><button class="btn sm" data-act="edDupEx" data-i="${i}" aria-label="Copy ${esc(it.ex)}">Copy</button><button class="btn sm ghost" data-act="edDel" data-i="${i}" aria-label="Remove">✕</button></div></div>
+    <div class="grid4"><label class="f">Sets<input type="text" data-ed="${i}" data-k="sets" value="${esc(plannedSetRows(it)?.length??it.sets)}" ${plannedSetRows(it)?'disabled title="Follows the individual sets below"':""}></label><label class="f">${repsLabel}<input type="text" data-ed="${i}" data-k="reps" value="${esc(it.reps)}"></label><label class="f">Rest (s)<input type="text" inputmode="numeric" data-ed="${i}" data-k="rest" value="${esc(it.rest)}"></label><label class="f">Superset<select data-ed="${i}" data-k="group"><option value="">—</option>${["A","B","C"].map(g => `<option ${it.group === g ? "selected" : ""}>${g}</option>`).join("")}</select></label></div>
+    <label class="f">${loadLabel}<input type="text" data-ed="${i}" data-k="load" value="${esc(it.load)}"></label><label class="f">Note<input type="text" data-ed="${i}" data-k="note" value="${esc(it.note)}"></label>
+    ${showTempo?`<label class="f">Tempo <span class="small mute">(optional, e.g. 3-1-1-0: down, pause, up, pause in seconds)</span><input type="text" data-ed="${i}" data-k="tempo" maxlength="24" autocomplete="off" value="${esc(it.tempo||"")}"></label>`:""}
     ${plannedSetEditor(it,i)}
     ${window.RWWorkoutPhases?.exercisePhaseRoutineFields&&plannedLiftPhaseAllowed(it)?`<details><summary>Optional lift steps</summary><div class="row wrap">
-      ${["warmup","cooldown"].map(phase=>{const rows=RWWorkoutPhases.exercisePhaseRoutine(it,phase);return `<button class="btn sm" data-act="edLiftPhase" data-i="${i}" data-phase="${phase}">${rows?"Edit":"Add"} lift ${liftPhaseLabel(phase)} steps</button>`;}).join("")}</div></details>`:""}</div>`).join("")}
+      ${["warmup","cooldown"].map(phase=>{const rows=RWWorkoutPhases.exercisePhaseRoutine(it,phase);return `<button class="btn sm" data-act="edLiftPhase" data-i="${i}" data-phase="${phase}">${rows?"Edit":"Add"} lift ${liftPhaseLabel(phase)} steps</button>`;}).join("")}</div></details>`:""}</div>`;
+  }).join("")}
   <div class="row"><button class="btn" data-act="edAdd">${ic("plus",18)} Add exercise</button><button class="btn" data-premium="saveBlock">Save a workout block</button><button class="btn" data-premium="insertBlock">Insert a workout block</button><button class="btn" data-premium="editBalance">Preview balance</button></div>
   <div class="row sticky-actions"><button class="btn pri" data-act="edSave">Save changes</button><a class="btn ghost" href="${editBuf.today ? "#today" : "#plan"}" data-act="edCancel">Cancel</a></div>
   <div class="row"><button class="btn" data-act="edDup">Duplicate this day</button></div></div>`;
@@ -3047,7 +3062,12 @@ const loadCounts = (e, z) => e.kind === "strength" && !e.skipped && z.t !== "w" 
 const countsAsSet = z => z.t !== "w" && z.side !== "R";
 function setModeDefaults(x) {
   const n = String(x?.n || "");
-  return {sides:/\b(single|one)[- ](arm|leg)\b|\bunilateral\b|\bbulgarian\b|\bsuitcase (carry|deadlift)\b/i.test(n), timed:false, assisted:/\bassisted\b/i.test(n)};
+  const k = x ? kindOf(x) : "strength";
+  return {
+    sides: /\b(single|one)[- ](arm|leg)\b|\bunilateral\b|\bbulgarian\b|\bsuitcase (carry|deadlift)\b|\bside plank\b|\bcopenhagen\b|\bsplit squat\b|\blunge\b|\bstep-up\b|\bopen book\b|\bheel-to-toe\b|\bbalance\b/i.test(n),
+    timed: k === "time" || k === "carry",
+    assisted: /\bassisted\b/i.test(n),
+  };
 }
 function setModesFor(x) { return {...setModeDefaults(x), ...(S.setModes?.[x?.id] || {})}; }
 const blankSet = (u, extra = {}) => ({id:uid(), t:"n", w:"", u, r:"", rpe:"", min:"", dist:"", done:false, ...extra});
@@ -11049,9 +11069,119 @@ function libShelf(title, items) {
   if (!items.length) return "";
   return `<section class="lib-shelf" aria-label="${esc(title)}"><h2 class="lib-shelf-title">${esc(title)}</h2><div class="lib-shelf-row">${items.map(x => `<button class="lib-card" data-act="exDetail" data-ex="${esc(x.id)}">${libTile(x, " lg")}<b>${esc(x.n)}</b><span class="small mute">${esc(x.m || "")}</span></button>`).join("")}</div></section>`;
 }
+let wlibView = "discover", wlibQ = "", wlibCat = "all", wlibLevel = "all", wlibDays = "all", wlibMaxMin = "all";
+function renderWorkoutLibraryHub() {
+  const WL = window.RWWorkoutLibrary;
+  if (!WL) return "";
+  const allSaved = Object.values(PROGS || {});
+  const favIds = Array.isArray(S.settings.favoritePrograms) ? S.settings.favoritePrograms : [];
+  const p = prog();
+  const activeCount = allSaved.filter(x => !RWDB.isArchivedPlan(x) || x.id === p?.id).length;
+  const archivedCount = allSaved.filter(x => RWDB.isArchivedPlan(x) && x.id !== p?.id).length;
+  const completedCount = allSaved.filter(x => x.completedAt).length;
+  const filtered = WL.filterCatalog({ q: wlibQ, category: wlibCat, level: wlibLevel, days: wlibDays, maxMin: wlibMaxMin });
+
+  const renderSavedCard = saved => {
+    const isArch = RWDB.isArchivedPlan(saved) && saved.id !== p?.id;
+    const st = WL.programStatus(saved, { activeProgramId: p?.id, paused: !!S.pause, isArchived: isArch });
+    const isFav = favIds.includes(saved.id);
+    return `<div class="li">
+      <span class="grow"><b>${esc(saved.name)} <span class="tag ${st === "Active" ? "ok" : ""}">${esc(st)}</span></b>
+      <span class="small mute">${esc(saved.weeksTotal || 1)} weeks${saved.goal ? ` · ${esc(saved.goal)}` : ""}</span></span>
+      <div class="row wrap" style="gap:6px">
+        <button type="button" class="btn sm ghost" data-wlib-fav="${esc(saved.id)}" aria-label="Favorite ${esc(saved.name)}">${isFav ? "★" : "☆"}</button>
+        ${saved.id !== p?.id && !isArch ? `<button type="button" class="btn sm pri" data-wlib-switch="${esc(saved.id)}">Activate</button>` : ""}
+        <button type="button" class="btn sm" data-wlib-dup="${esc(saved.id)}">Duplicate</button>
+        ${isArch ? `<button type="button" class="btn sm" data-act="restoreSavedPlan" data-id="${esc(saved.id)}">Restore</button>` : (saved.id !== p?.id ? `<button type="button" class="btn sm ghost" data-act="archiveSavedPlan" data-id="${esc(saved.id)}">Archive</button>` : "")}
+        ${saved.id !== p?.id && ACTIVE?.programId !== saved.id ? `<button type="button" class="btn sm ghost" data-wlib-del="${esc(saved.id)}" aria-label="Delete ${esc(saved.name)}">✕</button>` : ""}
+      </div></div>`;
+  };
+
+  let body = "";
+  if (wlibView === "discover") {
+    body = `<div class="grid2">
+      <input type="search" id="wlibQ" aria-label="Search workout programs" placeholder="Search 74 programs (e.g. 5x5, home, night shift, 20-min)" value="${esc(wlibQ)}">
+      <select id="wlibCat" aria-label="Program category"><option value="all">All categories (${WL.listCatalog().length})</option>${WL.CATEGORIES.map(c => `<option value="${c.id}" ${wlibCat === c.id ? "selected" : ""}>${esc(c.label)}</option>`).join("")}</select>
+    </div>
+    <div class="grid3">
+      <select id="wlibLevel" aria-label="Experience level"><option value="all">Any level</option>${["beginner","intermediate","advanced"].map(l => `<option value="${l}" ${wlibLevel === l ? "selected" : ""}>${l[0].toUpperCase() + l.slice(1)}</option>`).join("")}</select>
+      <select id="wlibDays" aria-label="Days per week"><option value="all">Any days/wk</option>${[2,3,4,5,6].map(d => `<option value="${d}" ${String(wlibDays) === String(d) ? "selected" : ""}>${d} days/wk</option>`).join("")}</select>
+      <select id="wlibMin" aria-label="Max workout duration"><option value="all">Any duration</option>${[20,30,45,60].map(m => `<option value="${m}" ${String(wlibMaxMin) === String(m) ? "selected" : ""}>≤ ${m} min</option>`).join("")}</select>
+    </div>
+    <p class="small mute" style="margin:0">${filtered.length} ready-to-use program${filtered.length === 1 ? "" : "s"} shown</p>
+    <div class="list">${filtered.slice(0, 24).map(tpl => `<div class="li">
+      <span class="grow"><b>${esc(tpl.name)}</b><span class="small mute">${esc(tpl.methodology)} · ${esc(tpl.desc)}</span></span>
+      <div class="row" style="gap:6px">
+        <button type="button" class="btn sm" data-wlib-preview="${esc(tpl.id)}">Preview</button>
+        <button type="button" class="btn sm pri" data-wlib-start="${esc(tpl.id)}">Start</button>
+      </div></div>`).join("") || '<p class="small mute">No programs match these filters.</p>'}</div>`;
+  } else {
+    const list = wlibView === "favorites"
+      ? allSaved.filter(x => favIds.includes(x.id))
+      : wlibView === "completed"
+        ? allSaved.filter(x => x.completedAt)
+        : wlibView === "archived"
+          ? allSaved.filter(x => RWDB.isArchivedPlan(x) && x.id !== p?.id)
+          : allSaved.filter(x => !RWDB.isArchivedPlan(x) || x.id === p?.id);
+    body = list.length ? `<div class="list">${list.map(renderSavedCard).join("")}</div>`
+      : `<p class="small mute">No programs in ${esc(wlibView)}. Browse Discover or tap Create with Coach to add one.</p>`;
+  }
+
+  return `<section class="card stack workout-library-hub" id="workoutLibraryHub" aria-label="Workout Library">
+    <div class="row between"><div><span class="lib-kicker">Workout Program Library</span><h2 style="margin:2px 0 0">Programs &amp; Plans</h2></div>
+      <a class="btn sm pri" href="#build">Create with Coach</a></div>
+    <div class="seg" role="tablist" aria-label="Program Library sections">
+      ${[["discover", `Discover (${WL.listCatalog().length})`], ["my", `My Plans (${activeCount})`], ["favorites", `Favorites (${favIds.length})`], ["completed", `Completed (${completedCount})`], ["archived", `Archived (${archivedCount})`]].map(([k, l]) =>
+        `<button type="button" role="tab" aria-selected="${wlibView === k}" class="${wlibView === k ? "on" : ""}" data-wlib-tab="${k}">${l}</button>`).join("")}
+    </div>
+    ${body}
+  </section>`;
+}
+function openLibraryProgramPreview(tplId) {
+  const WL = window.RWWorkoutLibrary;
+  const tpl = WL?.getTemplate(tplId);
+  if (!tpl) return;
+  const days = tpl.buildDays();
+  const favIds = Array.isArray(S.settings.favoritePrograms) ? S.settings.favoritePrograms : [];
+  const dlg = sheet(`<div class="stack">
+    <span class="tag">${esc(tpl.methodology)}</span>
+    <h3>${esc(tpl.name)}</h3>
+    <p class="small mute">${esc(tpl.desc)}</p>
+    <div class="stack">${days.map(d => `<div class="card stack" style="gap:6px">
+      <b>${esc(DOWL[d.dow] || "Day")} · ${esc(d.name)} (~${d.est} min)</b>
+      <div class="list">${d.items.map(it => `<div class="li"><span class="grow">${esc(it.ex)}</span><span class="num small">${esc(it.sets)} × ${esc(it.reps)}</span></div>`).join("")}</div>
+    </div>`).join("")}</div>
+    <div class="row wrap">
+      <button type="button" class="btn pri" id="wlibPrevStart">Start Program</button>
+      <button type="button" class="btn" id="wlibPrevSave">Save to My Plans</button>
+      <a class="btn ghost" href="#build" data-act="close">Customize with Coach</a>
+      <button type="button" class="btn ghost" data-act="close">Close</button>
+    </div></div>`);
+  dlg.querySelector("#wlibPrevStart").onclick = async () => {
+    const progObj = WL.materializeProgram(tpl.id, { profile: S.profile });
+    if (!progObj) return;
+    PROGS[progObj.id] = progObj;
+    S.activeProgramId = progObj.id;
+    S.startDate = ymd(mondayOf(new Date()));
+    await saveProgram(progObj);
+    await saveState();
+    closeSheet();
+    toast(`Started "${progObj.name}".`);
+    go("plan");
+  };
+  dlg.querySelector("#wlibPrevSave").onclick = async () => {
+    const progObj = WL.materializeProgram(tpl.id, { profile: S.profile });
+    if (!progObj) return;
+    PROGS[progObj.id] = progObj;
+    await saveProgram(progObj);
+    closeSheet();
+    toast(`Saved "${progObj.name}" to My Plans.`);
+    render();
+  };
+}
 VIEWS.library = () => {
   const full = EX.filter(x => guideOf(x)).length, refs = EX.filter(x => x.reference).length;
-  return `<div class="stack library-page"><section class="card library-overview" aria-label="Exercise search">
+  return `<div class="stack library-page">${renderWorkoutLibraryHub()}<section class="card library-overview" aria-label="Exercise search">
     <header class="lib-hero"><span class="lib-kicker">Exercise library</span><h1>Library</h1>
       <div class="lib-stats"><div><b>${EX.length}</b><span>Exercises</span></div><div><b>${full}</b><span>Full guides</span></div><div><b id="libFavCount">${S.favorites.length}</b><span>Favorites</span></div></div>
       <p class="small mute lib-intro">Search by name, alias (RDL, OHP) or muscle. ${refs} reference entries add written instructions and can be logged manually.</p></header>
@@ -11113,6 +11243,64 @@ VIEWS.library.after = () => {
   $("#libSafe").addEventListener("change", e => { libSafe = e.target.checked; redraw(); }); $("#libFav").addEventListener("change", e => { libFav = e.target.checked; redraw(); });
   $("#libGuide").addEventListener("change", e => { libGuide = e.target.checked; redraw(); });
   document.querySelectorAll("[data-lib-muscle]").forEach(b => b.addEventListener("click", () => { libM = b.dataset.libMuscle; redraw(); }));
+  const hub = $("#workoutLibraryHub");
+  if (hub) {
+    hub.querySelectorAll("[data-wlib-tab]").forEach(b => b.onclick = () => { wlibView = b.dataset.wlibTab; render(); });
+    if ($("#wlibQ")) $("#wlibQ").oninput = e => { wlibQ = e.target.value; render(); $("#wlibQ")?.focus(); };
+    if ($("#wlibCat")) $("#wlibCat").onchange = e => { wlibCat = e.target.value; render(); };
+    if ($("#wlibLevel")) $("#wlibLevel").onchange = e => { wlibLevel = e.target.value; render(); };
+    if ($("#wlibDays")) $("#wlibDays").onchange = e => { wlibDays = e.target.value; render(); };
+    if ($("#wlibMin")) $("#wlibMin").onchange = e => { wlibMaxMin = e.target.value; render(); };
+    hub.querySelectorAll("[data-wlib-preview]").forEach(b => b.onclick = () => openLibraryProgramPreview(b.dataset.wlibPreview));
+    hub.querySelectorAll("[data-wlib-start]").forEach(b => b.onclick = async () => {
+      const progObj = window.RWWorkoutLibrary?.materializeProgram(b.dataset.wlibStart, { profile: S.profile });
+      if (!progObj) return;
+      PROGS[progObj.id] = progObj;
+      S.activeProgramId = progObj.id;
+      S.startDate = ymd(mondayOf(new Date()));
+      await saveProgram(progObj);
+      await saveState();
+      toast(`Started "${progObj.name}".`);
+      go("plan");
+    });
+    hub.querySelectorAll("[data-wlib-fav]").forEach(b => b.onclick = () => {
+      const pid = b.dataset.wlibFav;
+      const favs = new Set(S.settings.favoritePrograms || []);
+      if (favs.has(pid)) favs.delete(pid); else favs.add(pid);
+      S.settings.favoritePrograms = [...favs];
+      void saveState();
+      render();
+    });
+    hub.querySelectorAll("[data-wlib-switch]").forEach(b => b.onclick = async () => {
+      const pid = b.dataset.wlibSwitch;
+      if (!PROGS[pid]) return;
+      S.activeProgramId = pid;
+      await saveState();
+      toast(`Switched to "${PROGS[pid].name}".`);
+      render();
+    });
+    hub.querySelectorAll("[data-wlib-dup]").forEach(b => b.onclick = async () => {
+      const src = PROGS[b.dataset.wlibDup];
+      if (!src) return;
+      const copy = JSON.parse(JSON.stringify(src));
+      copy.id = `prog_${Date.now().toString(36)}`;
+      copy.name = `${src.name} (Copy)`;
+      delete copy.archivedAt;
+      PROGS[copy.id] = copy;
+      await saveProgram(copy);
+      toast(`Duplicated "${src.name}".`);
+      render();
+    });
+    hub.querySelectorAll("[data-wlib-del]").forEach(b => b.onclick = async () => {
+      const pid = b.dataset.wlibDel;
+      if (!PROGS[pid] || pid === prog()?.id) return;
+      if (b.dataset.armed !== "1") { b.dataset.armed = "1"; b.textContent = "Confirm"; return; }
+      delete PROGS[pid];
+      await RWDB.del("programs", pid).catch(() => {});
+      toast("Program deleted.");
+      render();
+    });
+  }
   document.querySelectorAll("[data-lib-equip]").forEach(b => b.addEventListener("click", () => { libE = b.dataset.libEquip; redraw(); }));
   libDraw();
 };
@@ -16147,7 +16335,8 @@ function coachAppSnapshot(question=""){
   try{const ev=coachEventLine();if(ev)lines.push(ev);}catch{}
   const gymScope = activeGymCalcScope(ACTIVE);
   const gymSpecs = S.settings?.machineSpecs?.[gymScope];
-  lines.push(`Settings: units ${S.settings.units}, bar ${S.settings.bar} lb, plates [${(S.settings.plates || []).join(",")}], active gym "${gymScope}"${gymSpecs && Object.keys(gymSpecs).length ? `, saved machineSpecs ${JSON.stringify(gymSpecs)}` : ""}, default rest ${S.settings.restDefault} s, routine workout changes without asking ${S.settings.coachAutoApply===false?"off":"on"}.`);
+  const savedPlans = Object.values(PROGS || {}).filter(x => !RWDB.isArchivedPlan(x) || x.id === prog()?.id).map(x => `${x.name}${x.id === prog()?.id ? " (active)" : ""}`);
+  lines.push(`Settings: units ${S.settings.units}, bar ${S.settings.bar} lb, plates [${(S.settings.plates || []).join(",")}], active gym "${gymScope}"${gymSpecs && Object.keys(gymSpecs).length ? `, saved machineSpecs ${JSON.stringify(gymSpecs)}` : ""}, saved workout plans (${savedPlans.length}): [${savedPlans.slice(0, 12).join(", ")}], built-in library templates: ${window.RWWorkoutLibrary?.listCatalog?.().length || 0}, default rest ${S.settings.restDefault} s, routine workout changes without asking ${S.settings.coachAutoApply===false?"off":"on"}.`);
   return lines.join("\n");
 }
 // Warning signs reported in this conversation. Kept by the app, not left to the model: a later "it's probably nothing"
@@ -28560,8 +28749,8 @@ document.addEventListener("click", async e => {
       rows.splice(si,1); render(); break; }
     case "edSetReset": { const it=editBuf.day.items[+b.dataset.i]; if(!it)break; editBuf.setDrafts?.delete(it); delete it.setTargets; render(); break; }
     case "edLiftPhase": editPlannedLiftPhase(Number(b.dataset.i),b.dataset.phase);break;
-    case "edSwap": { const i = +b.dataset.i; const it = editBuf.day.items[i]; pickExercise("Swap exercise", {pattern:exOf(it.exId || it.ex).p || null, profile:trainingProfile(prog())}, id => { if((it.exId||it.ex)!==id){delete it.exercisePhaseRoutines;editBuf.setDrafts?.delete(it);}it.ex = exOf(id).n; it.exId = id; render(); }); break; }
-    case "edAdd": pickExercise("Add exercise", {profile:trainingProfile(prog())}, id => { editBuf.day.items.push({ex:exOf(id).n, exId:id, sets:3, reps:"10", load:"Could do 2 more reps", rest:90, note:"", uid:uid()}); render(); }); break;
+    case "edSwap": { const i = +b.dataset.i; const it = editBuf.day.items[i]; pickExercise("Swap exercise", {pattern:exOf(it.exId || it.ex).p || null, profile:trainingProfile(prog())}, id => { const prevEx = exOf(it.exId || it.ex), nextEx = exOf(id); if((it.exId||it.ex)!==id){delete it.exercisePhaseRoutines;editBuf.setDrafts?.delete(it);} if(kindOf(prevEx)!==kindOf(nextEx)){ const def = defaultPrescriptionFor(nextEx); it.sets = def.sets; it.reps = def.reps; it.load = def.load; it.rest = def.rest; it.kind = def.kind; if (kindOf(nextEx)!=="strength") delete it.tempo; } it.ex = nextEx.n; it.exId = id; render(); }); break; }
+    case "edAdd": pickExercise("Add exercise", {profile:trainingProfile(prog())}, id => { const nextEx = exOf(id), def = defaultPrescriptionFor(nextEx); editBuf.day.items.push({ex:nextEx.n, exId:id, ...def, note:"", uid:uid()}); render(); }); break;
     case "edSave": await persistDayEdit(false); break;
     case "edDup": await persistDayEdit(true); break;
     case "profileJump": document.getElementById(b.dataset.to)?.scrollIntoView({block:"start",behavior:matchMedia("(prefers-reduced-motion: reduce)").matches?"auto":"smooth"}); break;
