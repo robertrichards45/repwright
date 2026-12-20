@@ -16,9 +16,19 @@ test('reject public, outside-root, symlink, hardlink and readable-by-group input
  const f=await fixture(t),safe=path.join(f.privateDir,'safe'),outside=path.join(f.dir,'outside'),pub=path.join(f.publicDir,'pub'),symlink=path.join(f.privateDir,'symlink'),hard=path.join(f.privateDir,'hard');
  for(const p of [safe,outside,pub])await fs.writeFile(p,'abc',{mode:0o600});
  for(const p of [outside,pub])await assert.rejects(readPrivateSnapshot(p,{...f,maxBytes:100}));
- await fs.symlink(outside,symlink,posix?'dir':'junction');
- await assert.rejects(readPrivateSnapshot(symlink,{...f,maxBytes:100}));
- await fs.link(safe,hard);await assert.rejects(readPrivateSnapshot(safe,{...f,maxBytes:100}));await fs.unlink(hard);
+  try {
+    await fs.symlink(outside, symlink, posix ? 'dir' : 'file');
+    await assert.rejects(readPrivateSnapshot(symlink, { ...f, maxBytes: 100 }));
+  } catch (e) {
+    if (posix || !['EPERM', 'ENOENT'].includes(e?.code)) throw e;
+  }
+  try {
+    await fs.link(safe, hard);
+    await assert.rejects(readPrivateSnapshot(safe, { ...f, maxBytes: 100 }));
+    await fs.unlink(hard);
+  } catch (e) {
+    if (posix || !['EPERM', 'ENOENT'].includes(e?.code)) throw e;
+  }
  if(posix){await fs.chmod(safe,0o640);await assert.rejects(readPrivateSnapshot(safe,{...f,maxBytes:100}));}
 });
 test('bounded snapshot rejects directories, oversized inputs and invalid encoding',async t=>{

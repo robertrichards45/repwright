@@ -57,6 +57,11 @@ case "$mode" in
     if ! xcodebuild -workspace "$IOS_WORKSPACE" -scheme "$IOS_SCHEME" -configuration Release \
       -destination 'generic/platform=iOS' -derivedDataPath "$output/unsigned" \
       CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO > "$RUNNER_TEMP/beyondrep-unsigned.log" 2>&1; then
+      # Xcode emits Swift compiler diagnostics well before its final build summary.
+      # This lane is unsigned and has no App Store credentials; print only diagnostic lines.
+      echo '--- Unsigned Xcode compiler diagnostics ---'
+      grep -nE '^[^[:cntrl:]]*([[:space:]]|^)(fatal error|error):' "$RUNNER_TEMP/beyondrep-unsigned.log" | head -n 60 || true
+      echo '--- Unsigned Xcode build summary ---'
       tail -n 65 "$RUNNER_TEMP/beyondrep-unsigned.log"
       exit 1
     fi

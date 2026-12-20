@@ -1839,8 +1839,10 @@ test("a typed body measurement parses only one named reading with its own unit",
 
   test("cloud Coach proposals can change one planned set through the same validated engine", () => {
     const r = C.applyOperations(base(), {scope:"program", title:"Heavier top set", operations:[{op:"set", exercise:"bench press", set:3, weight:195, unit:"lb"}, {op:"set", exercise:"treadmill", set:1, reps:5}]}, {currentWeek:1}, lib);
-    assert.deepEqual(C.activeSetTargets(bench(r.next)).map(x => x.w), ["185", "185", "195"]);
+    assert.equal(r.next,null,"a rejected operation prevents the otherwise-valid change from being saved");
     assert.equal(r.rejected.length, 1);
+    const valid=C.applyOperations(base(), {scope:"program", title:"Heavier top set", operations:[{op:"set", exercise:"bench press", set:3, weight:195, unit:"lb"}]}, {currentWeek:1}, lib);
+    assert.deepEqual(C.activeSetTargets(bench(valid.next)).map(x => x.w), ["185", "185", "195"]);
   });
 
   test("adding a training day on a weekday is a plan request, not a food diary repeat", () => {
@@ -1900,6 +1902,17 @@ test("a typed body measurement parses only one named reading with its own unit",
     assert.deepEqual(C.parseExerciseOrder("move bench to the start of my Monday workout"), {exercise:"bench", where:"first", dow:1, scope:null});
     assert.deepEqual(C.parseExerciseOrder("move curls to the end of Friday's workout"), {exercise:"curls", where:"last", dow:5, scope:null});
     assert.deepEqual(C.parseExerciseOrder("make curls the last exercise every week"), {exercise:"curls", where:"last", dow:null, scope:"program"});
+  });
+  test("an order change or swap on a plan day named by what it trains keeps the day's name for the app to find", () => {
+    assert.deepEqual(C.parseExerciseOrder("put squats first on my leg day"), {exercise:"squats", where:"first", dow:null, scope:null, dayName:"leg"});
+    assert.deepEqual(C.parseExerciseOrder("move curls after rows on my pull day"), {exercise:"curls", where:"after", other:"rows", dow:null, scope:null, dayName:"pull"});
+    assert.deepEqual(C.parseExerciseOrder("do bench first on Upper A"), {exercise:"bench", where:"first", dow:null, scope:null, dayName:"upper a"});
+    assert.equal(C.parseExerciseOrder("put squats first on monday").dow, 1);
+    assert.deepEqual(C.parseReplace("swap lunges for goblet squats on my leg day"), {from:"lunges", to:"goblet squats", scope:"program", dayName:"leg"});
+    assert.deepEqual(C.parseReplace("replace bench with incline bench on push day every week"), {from:"bench", to:"incline bench", scope:"program", dayName:"push"});
+    assert.equal(C.parseReplace("swap bench for incline bench on my monday workout").dayName, undefined);
+    assert.equal(C.parseReplace("swap bench for incline bench in my next workout").dayName, undefined);
+    assert.equal(C.parseReplace("swap bench for incline bench on my leg day this week").scope, "week");
   });
   test("a set, rep or weight change on one named weekday keeps the weekday, so the app can ask next one or every one", () => {
     assert.deepEqual(C.parseRelativeLoad("add a set of curls on Monday"), {exercise:"curls", setDelta:1, scope:null, dow:1});
@@ -3845,4 +3858,106 @@ test("best-lift questions read the heaviest logged set",()=>{
     assert.deepEqual(C.parseProgressQuestion(q),{kind:"best",exercise},q);
   assert.equal(C.parseProgressQuestion("my best week"),null);
   assert.equal(C.parseProgressQuestion("set my bench PR to 225"),null);
+});
+
+test("a named replacement uses a new exact library exercise, never a planned longer variant", () => {
+  const catalog = [
+    {id:"old-squat",n:"Old squat",p:"squat"},
+    {id:"target",n:"Supported squat",p:"squat"},
+    {id:"variant",n:"Supported squat with band",p:"squat"}
+  ];
+  assert.equal(C.matchReplacement("supported squat",catalog,["old-squat","variant"]).id,"target");
+  assert.equal(C.matchReplacement("target",catalog,["variant"]).id,"target");
+  assert.equal(C.matchReplacement("supported squat",[...catalog,{...catalog[1],id:"second"}],["variant"]),null);
+});
+
+test("multi-swap scopes new library movements, drops old loads, and supports per-day safety gates", () => {
+  const p = program();
+  const squat = p.blocks[0].days[0].items[0];
+  p.blocks[0].days[0].items[2].exId = "lying-leg-curl-machine";
+  assert.equal(C.storeSetTargets(squat, [{t:"w",r:"5",w:"135",u:"lb"},{t:"n",r:"5",w:"275",u:"lb"},{t:"n",r:"5",w:"285",u:"lb"}]), true);
+  const snapshot = JSON.stringify(p);
+  const proposal = {scope:"tomorrow",operations:[
+    {op:"replace",from:"back squat",to:"hack-squat-machine"},
+    {op:"replace",from:"lying leg curl",to:"seated leg curl"}
+  ]};
+  const opts = {currentWeek:1,week:1,dow:1};
+  const result = C.applyOperations(p,proposal,opts,LIB);
+  assert.deepEqual(result.rejected,[]);
+  const items = result.next.blocks.find(b=>b.weeks.includes(1)).days.find(d=>d.dow===1).items;
+  const moved = items[0];
+  assert.deepEqual([moved.exId,moved.sets,moved.load,moved.setTargets],["hack-squat-machine",2,"",undefined]);
+  assert.ok(items.some(x=>x.exId==="seated-leg-curl-machine"));
+  const guarded = C.applyOperations(p,{...proposal,operations:[proposal.operations[0]]},{
+    ...opts, validateMovement({exercise,day}) { return exercise.id === "hack-squat-machine" && day.dow===1 ? "No suitable equipment" : null; }
+  },LIB);
+  assert.equal(guarded.next,null);
+  assert.deepEqual(guarded.rejected,["No suitable equipment"]);
+  assert.equal(JSON.stringify(p),snapshot);
+});
+
+test("plan change batches are atomic when any requested operation is invalid", () => {
+  const p = program(), snapshot = JSON.stringify(p);
+  const result = C.applyOperations(p,{scope:"program",operations:[
+    {op:"replace",from:"back squat",to:"hack-squat-machine"},
+    {op:"replace",from:"bench press",to:"not an exercise"}
+  ]},{currentWeek:1},LIB);
+  assert.equal(result.next,null);
+  assert.match(result.rejected.join(" "),/couldn’t match/);
+  assert.equal(JSON.stringify(p),snapshot);
+  const tooMany=C.applyOperations(p,{scope:"program",operations:Array.from({length:25},()=>({op:"days",days:5}))},{currentWeek:1},LIB);
+  assert.equal(tooMany.next,null);
+  assert.match(tooMany.rejected.join(" "),/up to 24 operations/);
+});
+
+test("strength and cardio replacements require explicit prescriptions and reset incompatible targets", () => {
+  const strength = program();
+  const cardioOut = C.applyOperations(strength,{scope:"week",operations:[
+    {op:"replace",from:"back squat",to:"treadmill run"}
+  ]},{currentWeek:1},LIB);
+  assert.equal(cardioOut.next,null);
+  assert.match(cardioOut.rejected.join(" "),/explicit cardio duration/);
+  const cardioIn = C.applyOperations(strength,{scope:"week",operations:[
+    {op:"replace",from:"treadmill run",to:"back squat"}
+  ]},{currentWeek:1},LIB);
+  assert.equal(cardioIn.next,null);
+  assert.match(cardioIn.rejected.join(" "),/explicit sets/);
+
+  const toCardio = C.applyOperations(strength,{scope:"week",operations:[
+    {op:"replace",from:"back squat",to:"treadmill run",minutes:20}
+  ]},{currentWeek:1},LIB);
+  assert.deepEqual(toCardio.rejected,[]);
+  const lower = toCardio.next.blocks[0].days.find(day=>day.dow===1).items[0];
+  assert.deepEqual([lower.kind,lower.sets,lower.reps,lower.rest,lower.load],["cardio",1,"20 min",0,""]);
+
+  const toStrength = C.applyOperations(strength,{scope:"week",operations:[
+    {op:"replace",from:"treadmill run",to:"back squat",sets:3,reps:"8",rest:120}
+  ]},{currentWeek:1},LIB);
+  assert.deepEqual(toStrength.rejected,[]);
+  const condition = toStrength.next.blocks[0].days.find(day=>day.dow===3).items[0];
+  assert.deepEqual([condition.kind,condition.sets,condition.reps,condition.rest,condition.load],["acc",3,"8",120,""]);
+});
+
+
+test("cardio-to-cardio substitutions preserve time without requiring conversion fields", () => {
+  const saved = program();
+  const original = structuredClone(saved);
+  const condition = saved.blocks[0].days.find(day=>day.dow===3).items[0];
+  const target = LIB.find(x=>x.p==="cardio" && x.id!=="treadmill-run" && /bike/i.test(x.n));
+  assert.ok(target, "the actual library has a compatible bike");
+  const direct = C.planReplace(saved,{fromId:"treadmill-run",toId:target.id,scope:"week",currentWeek:1},LIB);
+  assert.ok(direct.next, JSON.stringify(direct));
+  const updated=direct.next.blocks[0].days.find(day=>day.dow===3).items[0];
+  assert.equal(updated.exId,target.id);
+  assert.equal(updated.reps,condition.reps);
+  assert.equal(updated.sets,condition.sets);
+  assert.equal(updated.rest,condition.rest);
+  assert.match(updated.note,/keep the planned duration/);
+  assert.doesNotMatch(updated.note,/NaN|undefined|null/);
+  const proposal=C.applyOperations(saved,{scope:"week",operations:[{op:"replace",from:"treadmill run",to:target.n}]},{currentWeek:1},LIB);
+  assert.deepEqual(proposal.rejected,[]);
+  const proposed=proposal.next.blocks[0].days.find(day=>day.dow===3).items[0];
+  assert.equal(proposed.reps,condition.reps);
+  assert.match(proposed.note,/keep the planned duration/);
+  assert.deepEqual(saved,original);
 });
