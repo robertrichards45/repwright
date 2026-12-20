@@ -14,6 +14,7 @@ const { createUsageLedger } = require("./ai-usage");
 const { createRequestGate, createRouteWindow } = require("./ai-request-limits");
 const { createLiveBudgetGuard } = require("./ai-budget-store");
 const { buildBusinessSummary } = require("./owner-business-advisor");
+const { evaluateOperations } = require("./owner-ops-monitor");
 const requestGate = createRequestGate(process.env);
 const budgetGuard = createLiveBudgetGuard(process.env);
 if (requestGate.invalid.length) console.warn("AI paused: invalid limit settings:", requestGate.invalid.join(", "));
@@ -424,7 +425,20 @@ const server = http.createServer(async (req, res) => {
       if (!DIAG.ownerOk(String(req.headers["x-owner-key"] || ""))) return send(res, 401, {error:"Owner key required."});
       const q = Object.fromEntries(new URL(req.url, "http://x").searchParams);
       const noStore = {"Cache-Control":"no-store"};
-      if (p === "/api/owner/diagnostics" && req.method === "GET") return send(res, 200, {...DIAG.report(q), usage:usageSummary(), budget:budgetGuard.status()}, undefined, noStore);
+      if (p === "/api/owner/diagnostics" && req.method === "GET") {
+        const report = DIAG.report(q), usage = usageSummary(), budget = budgetGuard.status();
+        const requests = requestGate.status();
+        const openSupportTickets = FEEDBACK.enabled ? FEEDBACK.list({status:"open", limit:500}).length : 0;
+        const opsStatus = evaluateOperations({
+          dailyRequests: requests.dailyRequests,
+          dailyLimit: requests.dailyLimit,
+          providerConfigured: !!PROVIDER,
+          aiPaused: requests.paused,
+          openSupportTickets,
+          coverageLimited: true,
+        });
+        return send(res, 200, {...report, usage, budget, opsStatus, requestCounter:requests}, undefined, noStore);
+      }
       if (p === "/api/owner/diagnostics/directive" && req.method === "GET") {
         const text = DIAG.directive(q.id || "");
         return text ? send(res, 200, {text}, undefined, noStore) : send(res, 404, {error:"No such issue."});
