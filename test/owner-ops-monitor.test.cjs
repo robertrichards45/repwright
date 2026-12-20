@@ -27,3 +27,15 @@ test("owner monitor stays quiet when healthy and surfaces actionable exceptions"
   assert.ok(crit.alerts.some(a => a.id === "error_spike"));
   assert.ok(crit.alerts.some(a => a.id === "support_backlog"));
 });
+
+
+test("unavailable counters and configuration are not reported as verified healthy", () => {
+  const missing = M.evaluateOperations({dailyRequests:null,dailyLimit:100,providerConfigured:false,coverageLimited:true});
+  assert.equal(missing.status,"action_required");
+  assert.ok(missing.alerts.some(a=>a.id==="provider_unconfigured"));
+  assert.ok(missing.alerts.some(a=>a.id==="monitor_coverage"));
+  assert.ok(!missing.alerts.some(a=>a.id.startsWith("daily_req")));
+  const bounded=M.evaluateOperations({openSupportTickets:500,coverageLimited:true});
+  assert.equal(bounded.status,"attention");
+  assert.match(bounded.alerts.find(a=>a.id==="support_backlog").title,/500\+/);
+});
