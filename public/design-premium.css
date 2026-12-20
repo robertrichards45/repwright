@@ -815,7 +815,6 @@ details.plan-locks[open]>summary{color:inherit}
 .barcode-sheet .barcode-stage video[hidden]{display:none}
 .barcode-sheet .barcode-aim,.barcode-sheet .barcode-stage p{z-index:1}
 .barcode-sheet .barcode-entry .btn.pri{background:linear-gradient(180deg,#ef3a52,#c81f37);color:#fff}
-
 /* ================= PREMIUM THEMES, ACCENTS, DENSITY & REDUCED MOTION ================= */
 [data-theme="amoled"]{
   --pv-bg:#000000;--pv-card:#08080a;--pv-elev:#101014;--pv-hair:rgba(255,255,255,.11);--bg:#000000;--card:#08080a;
@@ -841,3 +840,8 @@ details.plan-locks[open]>summary{color:inherit}
 
 /* Recovery is a standalone control in the Fuel alignment card, not an inline prose link. */
 #unifiedHealthFuelCard a[href="#recovery"]{display:inline-flex;align-items:center;min-inline-size:44px;min-block-size:44px}
+.adaptive-nutrition .adaptive-energy{display:grid;gap:5px;padding:12px;border:1px solid var(--pv-hair);border-radius:12px;background:var(--pv-plate-2)}
+.adaptive-energy span{font-size:calc(12px * var(--ts,1));color:var(--pv-mute2)}
+.adaptive-energy b{font:700 calc(32px * var(--ts,1))/1 "Barlow Condensed",var(--ft);color:var(--pv-acc-text)}
+.adaptive-energy small{font-size:.55em}
+.adaptive-target-metrics{grid-template-columns:repeat(2,minmax(0,1fr))}

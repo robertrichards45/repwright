@@ -14965,6 +14965,94 @@ function targets() {
   const values = S.profile.foodPreferences || {};
   return {cal:Number(values.calories) || 0, protein:Number(values.protein) || 0};
 }
+async function adaptiveNutritionContext(request){
+  const A=window.RWAdaptive;
+  if(!A||!RWDB.adaptiveNutritionSnapshot||!crypto.subtle)throw Error("Adaptive review is unavailable in this version. Update BeyondRep.");
+  const state=await RWDB.get("kv","state");
+  if(!state||state.settings?.nutritionOn===false||state.settings?.bodyOn===false)throw Error("Enable Nutrition and body measurements to review these records.");
+  const dates=[...new Set(request.completeDates||[])].sort(),food={};
+  for(const day of dates)food[day]=await RWDB.get("meals",day)||[];
+  const profile=state.profile||{}, inputs={...request,completeDates:dates,food,body:state.body||[],age:profile.age,heightIn:profile.heightIn,goals:profile.goals};
+  const signature=A.evidenceSignature(inputs);
+  if(request.expectedSignature&&signature!==request.expectedSignature)throw Error("Your food or weight records changed. Review them again.");
+  const fingerprint=[...new Uint8Array(await crypto.subtle.digest("SHA-256",new TextEncoder().encode(signature)))].map(n=>n.toString(16).padStart(2,"0")).join("");
+  if(request.fingerprint&&fingerprint!==request.fingerprint)throw Error("Your reviewed records changed. Open the Nutrition check-in to review them again.");
+  const age=Number(profile.age);
+  if(!Number.isInteger(age)||age<18||age>120||request.eligible!==true)throw Error("An eligible adult profile and confirmed review are required.");
+  const estimate=A.estimate(food,inputs.body,request.today,request.windowDays,dates);
+  const current=Number(profile.foodPreferences?.calories)||0,changedOn=ymd();
+  const proposal=A.suggest(estimate,{goals:[request.goal],current,age,eligible:true,heightIn:profile.heightIn,today:changedOn,
+    lastChangeDate:state.adaptiveNutritionLastChange?.date});
+  const receipt={today:request.today,windowDays:request.windowDays,goal:request.goal,eligible:true,dates,fingerprint};
+  return {estimate,proposal,current,receipt,changedOn,weightUnit:state.settings?.bodyWeightUnit,expected:RWDB.adaptiveNutritionSnapshot(state,food,dates)};
+}
+async function refreshAdaptiveNutrition(){
+  const stored=await RWDB.get("kv","state");
+  if(!stored)return null;
+  S.profile=stored.profile;
+  S.nutritionTargets=stored.nutritionTargets;
+  S.adaptiveNutritionReview=stored.adaptiveNutritionReview;
+  S.adaptiveNutritionLastChange=stored.adaptiveNutritionLastChange;
+  return stored;
+}
+async function commitAdaptiveNutrition(context,target,stillCurrent){
+  const result=await RWDB.saveAdaptiveNutritionReview({expected:context.expected,receipt:context.receipt,target,changedOn:context.changedOn,
+    stillCurrent:()=>ymd()===context.changedOn&&stillCurrent()});
+  if(!result.saved)return {ok:false,message:"Your records, target or review changed. Review the latest records before saving."};
+  const stored=await refreshAdaptiveNutrition();
+  if(stored?.adaptiveNutritionReview?.fingerprint!==context.receipt.fingerprint||
+    (target!==null&&(stored?.profile?.foodPreferences?.calories!==target||stored?.nutritionTargets?.cal!==target)))
+    return {ok:false,reason:"unverified",message:"The review could not be verified. Check Nutrition before relying on it."};
+  return {ok:true,message:target===null?"Saved this reviewed evidence for Coach.":`Saved your daily calorie target of ${target.toLocaleString()} kcal.`,
+    ...(result.undo?{undo:{type:"adaptiveNutrition",...result.undo}}:{})};
+}
+async function undoAdaptiveNutrition(change){
+  const result=await RWDB.undoAdaptiveNutritionTarget({before:change.before,after:change.after});
+  if(!result.saved)return {ok:false,message:"Your calorie target changed after that review. Undo could not be applied."};
+  const stored=await refreshAdaptiveNutrition();
+  if((stored?.profile?.foodPreferences?.calories??null)!==change.before.calories||
+    (stored?.nutritionTargets?.cal??null)!==change.before.coachCalories)return {ok:false,reason:"unverified",message:"Check your nutrition targets to verify Undo."};
+  if(route()==="fuel")render();
+  return {ok:true,message:"Restored your previous calorie target."};
+}
+async function reviewAdaptiveNutrition(request,action){
+  if(route()!=="fuel"||!S.settings.nutritionOn)return {ok:false,message:"Open Nutrition to review your records."};
+  const ctx=await adaptiveNutritionContext(request), A=window.RWAdaptive;
+  if(!ctx.estimate.ok)return {ok:false,message:A.describe(ctx.estimate)};
+  if(action==="remember")return commitAdaptiveNutrition(ctx,null,()=>route()==="fuel"&&S.settings.nutritionOn);
+  if(action!=="target"||ctx.proposal.none||ctx.proposal.target!==request.expectedTarget)return {ok:false,message:"Your target or review changed. Review the latest records."};
+  const target=ctx.proposal.target;
+  const dialog=sheet(`<h3>Review calorie target</h3><p>${esc(A.describe(ctx.estimate,{weightUnit:ctx.weightUnit}))}</p><dl class="builder-metrics adaptive-target-metrics"><div><dt>Current</dt><dd>${ctx.current?esc(ctx.current.toLocaleString())+" kcal":"Not set"}</dd></div><div><dt>Proposed</dt><dd>${esc(target.toLocaleString())} kcal</dd></div></dl><p>${esc(A.proposalMessage(ctx.proposal))}</p><p class="small mute">Confirm to update your daily calorie target. Protein and the food diary retain their saved values.</p><p role="status" id="adaptiveSaveStatus"></p><div class="row"><button class="btn pri" id="adaptiveSaveTarget">Save calorie target</button><button class="btn" data-act="close">Cancel</button></div>`);
+  const save=$("#adaptiveSaveTarget",dialog);
+  save.onclick=async()=>{
+    if(!dialog.isConnected||route()!=="fuel"||save.disabled)return;
+    save.disabled=true;
+    try{
+      const r=await commitAdaptiveNutrition(ctx,target,()=>dialog.isConnected&&route()==="fuel"&&S.settings.nutritionOn);
+      if(!r.ok){$("#adaptiveSaveStatus",dialog).textContent=r.message;return;}
+      closeSheet(); render();
+      toast(r.message,async()=>{const undone=await undoAdaptiveNutrition(r.undo);toast(undone.message);},10000);
+    }catch(error){if(dialog.isConnected)$("#adaptiveSaveStatus",dialog).textContent=error.message||"The target couldn’t be saved.";}
+    finally{if(save.isConnected)save.disabled=false;}
+  };
+  return {ok:true};
+}
+async function coachAdaptiveNutrition(q,hit){
+  const A=window.RWAdaptive;
+  try{
+    const state=await RWDB.get("kv","state"), review=state?.adaptiveNutritionReview;
+    const ageOfReview=review?.today?Math.round((Date.parse(ymd())-Date.parse(review.today))/86400000):NaN;
+    if(!review||!Number.isFinite(ageOfReview)||ageOfReview<0||ageOfReview>7)
+      return coachPost(q,"Open Nutrition → Training & nutrition check-in. Choose 21 or 28 days, confirm the days you fully logged and save a review for Coach.");
+    const ctx=await adaptiveNutritionContext({...review,completeDates:review.dates});
+    const message=`Review dated ${review.today}, using completed days before that date. ${A.describe(ctx.estimate,{weightUnit:ctx.weightUnit})}`;
+    if(hit.kind==="burn"||ctx.proposal.none)return coachPost(q,message+(hit.kind==="adjust"?" "+A.proposalMessage(ctx.proposal):""));
+    const target=ctx.proposal.target;
+    return offerCoachChange(q,{title:"Review a calorie target",scopeLabel:"Nutrition targets",rows:[{label:"Daily calories",before:ctx.current?`${ctx.current} kcal`:"not set",after:`${target} kcal`}],
+      reason:message+" "+A.proposalMessage(ctx.proposal),major:false,routine:false},
+      ()=>commitAdaptiveNutrition(ctx,target,()=>S.settings.nutritionOn),`I suggest ${target} kcal per day. Save this calorie target?`);
+  }catch(error){return coachPost(q,error.message||"Open Nutrition to review current records before adjusting your target.");}
+}
 // Reviewed meals can omit nutrients. Distinguish omissions from a stored zero.
 const foodLogFields = [["cal","Calories",""], ["protein","Protein","P"], ["carbs","Carbs","C"], ["fat","Fat","F"]];
 const foodValueRecorded = (entry,key) => entry[key] != null &&
@@ -15637,7 +15725,9 @@ VIEWS.fuel.after = () => {
   renderFoodDraft();
   const view = $("[data-fuel-panel=daily]"); if (!view) return;
   const host = document.createElement("div"); view.appendChild(host);
-  RWNutritionReview.mount(host,{today:ymd(),age:S.profile.age,food:FOOD,body:S.settings.bodyOn?S.body:[],settings:S.settings,targets:targets(),workoutDates:SESS.filter(s=>!s.completionOnly&&Number.isFinite(s.start)).map(s=>ymd(new Date(s.start)))});
+  RWNutritionReview.mount(host,{today:ymd(),age:S.profile.age,heightIn:S.profile.heightIn,goals:S.profile.goals,food:FOOD,body:S.settings.bodyOn?S.body:[],settings:S.settings,
+    targets:targets(),lastChangeDate:S.adaptiveNutritionLastChange?.date,onAdaptiveReview:reviewAdaptiveNutrition,
+    workoutDates:SESS.filter(s=>!s.completionOnly&&Number.isFinite(s.start)).map(s=>ymd(new Date(s.start)))});
 };
 async function shrink(file, max = 1024) { const url = URL.createObjectURL(file); try { const img = await new Promise((res, rej) => { const i = new Image(); i.onload = () => res(i); i.onerror = rej; i.src = url; }); const k = Math.min(1, max / Math.max(img.width, img.height)); const c = document.createElement("canvas"); c.width = Math.round(img.width * k); c.height = Math.round(img.height * k); c.getContext("2d").drawImage(img, 0, 0, c.width, c.height); return await new Promise(r => c.toBlob(r, "image/jpeg", .82)); } finally { URL.revokeObjectURL(url); } }
 const foodEstimateFields=["cal","protein","carbs","fat"];
@@ -21485,6 +21575,7 @@ const COACH_UNDO = {
     S.profile = profile;
     return {ok:true, message:"Your previous nutrition targets are back."};
   },
+  async adaptiveNutrition(u){return undoAdaptiveNutrition(u);},
   async equipment(u) {
     if (JSON.stringify(Array.isArray(S.profile.equipment) ? S.profile.equipment : []) !== u.after) return {ok:false, message:"Your saved equipment changed after that. Edit it in your fitness profile."};
     const profile = {...S.profile, equipment:JSON.parse(u.before), profileUpdatedAt:Date.now()};
@@ -23620,6 +23711,8 @@ async function coachChangeTurnInner(q, stage = "all") {
   // "Clear today's food diary" asked again after the diary changed under its review gets a fresh review here too.
   const wholeDiary = stage !== "answers" ? C.parseBulkRemoval(q) : null;
   if (wholeDiary?.whole && wholeDiary.scope === "food") { await coachBulkRemovalAnswer(q, wholeDiary); return true; }
+  const adaptiveQuestion=stage!=="answers"&&S.settings.nutritionOn?window.RWAdaptive?.parseEnergyQuestion(q):null;
+  if(adaptiveQuestion){await coachAdaptiveNutrition(q,adaptiveQuestion);return true;}
   const nutritionQuestion = stage !== "answers" ? window.RWNutrition?.parseNutritionQuestion(q) : null;
   if (nutritionQuestion) { await coachPost(q, nutritionStatusAnswer(nutritionQuestion)); return true; }
   const timingQuestion = stage !== "answers" && S.settings.nutritionOn ? window.RWNutrition?.parseMealTimingQuestion?.(q) : null;
@@ -23705,6 +23798,11 @@ async function coachChangeTurnInner(q, stage = "all") {
   if(pastSet){await coachHistory(q,pastSet);return true;}
   if(setTarget&&(!ACTIVE||["tomorrow","date","week","phase","program"].includes(setTarget.scope))){await coachSetTarget(q,setTarget);return true;}
   let listChange=C.parseExerciseListChange(q);
+  // "Add 2 sets of lunges on Sunday" when Sunday's workout already has lunges: more sets, not a second lunge.
+  if(listChange?.action==="add"&&!ACTIVE){
+    const relative=C.parseRelativeLoad(q);
+    if(relative?.setDelta&&coachLiftPlannedOn(relative.exercise,relative.dow)&&await coachRelativeLoad(q,relative)!==false)return true;
+  }
   if(listChange?.dayName){
     // "Remove lateral raises from Upper A": the plan day is named, so it's that day in every week unless said otherwise.
     const hit=coachPlanDayByName(listChange.dayName);
@@ -25686,6 +25784,14 @@ async function coachOpenLiftTargets(q,request){
     {kind:"openLiftTargets",request:{name:request.name,exId,changes:{...c},invalid:false}},[["occurrence","Next workout only"],["program","Every workout from now on"]]);
   return true;
 }
+// Whether the plan's current or later weeks have this one lift, on that weekday when one is given.
+function coachLiftPlannedOn(name,dow){
+  const p=prog(); if(!p)return false;
+  const matches=coachPlanLiftMatches(p,{name});
+  if(matches.size!==1)return false;
+  const [[exId]]=matches;
+  return p.blocks.some(b=>b.weeks.some(w=>w>=curWeek())&&b.days.some(d=>(!Number.isInteger(dow)||d.dow===dow)&&d.items.some(i=>i.exId===exId)));
+}
 // The plan's lifts that a spoken name fits. "Bench" is a short name for the plan's barbell bench press, so a name
 // no plan label ends with is matched against the exercise library among the planned lifts only.
 function coachPlanLiftMatches(program,request){
@@ -25736,6 +25842,8 @@ async function coachRelativeLoad(q,request){
   if(!(weight>0&&weight<=2000))return coachPost(q,`That would take ${name} to ${weight} ${units}, which I can’t plan. Nothing changed.`);
   const load=`${weight} ${units}`, changes={load};
   if(request.scope==="occurrence")return coachScopedPrescription(q,{exercise:name,exId,changes,dow:null,scope:"occurrence"});
+  // "Add a set of curls on Monday": next Monday only or every Monday, asked as a bare weekday is.
+  if(!request.scope&&Number.isInteger(request.dow))return coachScopedPrescription(q,{exercise:name,exId,changes,dow:request.dow,scope:null});
   if(request.scope==="program"&&Number.isInteger(request.dow))return coachScopedPrescription(q,{exercise:name,exId,changes,dow:request.dow,scope:"program"});
   if(request.scope==="program")return coachFutureLiftTargets(q,{name,changes,reviewContext:{exerciseId:exId}});
   await coachAsk(q,`${source}. Should I change it to ${load} for your next workout only, or in every workout from now on?`,
@@ -25763,6 +25871,8 @@ async function coachRelativeReps(q,request,program,exId,name){
   if(low<1||(high??low)>100)return coachPost(q,`That would take ${name} to ${high==null?low:`${low}-${high}`} reps, which I can’t plan. Nothing changed.`);
   const before=from.high==null?`${from.low}`:`${from.low}-${from.high}`, reps=high==null?`${low}`:`${low}-${high}`, changes={reps};
   if(request.scope==="occurrence")return coachScopedPrescription(q,{exercise:name,exId,changes,dow:null,scope:"occurrence"});
+  // "Add a set of curls on Monday": next Monday only or every Monday, asked as a bare weekday is.
+  if(!request.scope&&Number.isInteger(request.dow))return coachScopedPrescription(q,{exercise:name,exId,changes,dow:request.dow,scope:null});
   if(request.scope==="program"&&Number.isInteger(request.dow))return coachScopedPrescription(q,{exercise:name,exId,changes,dow:request.dow,scope:"program"});
   if(request.scope==="program")return coachFutureLiftTargets(q,{name,changes,reviewContext:{exerciseId:exId}});
   await coachAsk(q,`Your next ${name} is planned for ${before} reps. Should I change it to ${reps} reps for your next workout only, or in every workout from now on?`,
@@ -25789,6 +25899,8 @@ async function coachRelativeSets(q,request,program,exId,name){
   if(sets<1||sets>10)return coachPost(q,`That would take ${name} to ${sets} ${sets===1?"set":"sets"}, which I can’t plan. Nothing changed.`);
   const changes={sets};
   if(request.scope==="occurrence")return coachScopedPrescription(q,{exercise:name,exId,changes,dow:null,scope:"occurrence"});
+  // "Add a set of curls on Monday": next Monday only or every Monday, asked as a bare weekday is.
+  if(!request.scope&&Number.isInteger(request.dow))return coachScopedPrescription(q,{exercise:name,exId,changes,dow:request.dow,scope:null});
   if(request.scope==="program"&&Number.isInteger(request.dow))return coachScopedPrescription(q,{exercise:name,exId,changes,dow:request.dow,scope:"program"});
   if(request.scope==="program")return coachFutureLiftTargets(q,{name,changes,reviewContext:{exerciseId:exId}});
   await coachAsk(q,`Your next ${name} is planned for ${from} ${from===1?"set":"sets"}. Should I change it to ${sets} ${sets===1?"set":"sets"} for your next workout only, or in every workout from now on?`,
