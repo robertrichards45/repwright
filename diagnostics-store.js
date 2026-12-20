@@ -6,6 +6,7 @@ const path = require("node:path");
 const { timingSafeEqual } = require("node:crypto");
 const { createSecureAppend } = require("./ai-usage");
 const D = require("./public/diagnostics");
+const { planRepairs } = require("./repair-manager");
 
 const MAX_FILE = 24 * 1024 * 1024, MAX_EVENTS = 200000;
 
@@ -99,7 +100,10 @@ function createDiagnosticsStore(dir, {publicDir, ownerKey = "", warn = () => {},
     const issue = D.aggregate(load(), {statuses:statuses(), now:now()}).find(i => i.id === id);
     return issue ? D.repairDirective(issue) : null;
   }
-  return {enabled:true, ownerReady:!!ownerKey, submit, ownerOk, report, setStatus, directive};
+  function repairQueue({ regressionRegistry = {} } = {}) {
+    return planRepairs(load(), { statuses: statuses(), now: now(), regressionRegistry });
+  }
+  return {enabled:true, ownerReady:!!ownerKey, submit, ownerOk, report, setStatus, directive, repairQueue};
 }
 
 module.exports = {createDiagnosticsStore};

@@ -15,6 +15,7 @@ const { createRequestGate, createRouteWindow } = require("./ai-request-limits");
 const { createLiveBudgetGuard } = require("./ai-budget-store");
 const { buildBusinessSummary } = require("./owner-business-advisor");
 const { evaluateOperations } = require("./owner-ops-monitor");
+const { createOwnerAutomationStore } = require("./owner-automation-store");
 const requestGate = createRequestGate(process.env);
 const budgetGuard = createLiveBudgetGuard(process.env);
 if (requestGate.invalid.length) console.warn("AI paused: invalid limit settings:", requestGate.invalid.join(", "));
@@ -108,6 +109,7 @@ const { verifyTransactionPayload, parseAppleServerNotification } = require("./su
 const { createAccountPurgeService } = require("./account-purge");
 const DIAG_DIR = process.env.RW_DIAGNOSTICS_DIR?.trim() || (process.env.RW_FEEDBACK_FILE ? path.dirname(process.env.RW_FEEDBACK_FILE) : "");
 const DIAG = createDiagnosticsStore(DIAG_DIR, {publicDir:PUB, ownerKey:process.env.RW_OWNER_KEY || "", warn:console.warn});
+const OWNER_AUTOMATION = createOwnerAutomationStore(DIAG_DIR, {warn:console.warn});
 const { createCoachMemoryStore } = require("./coach-memory-store");
 const { createCoachMemoryRoutes } = require("./coach-memory-routes");
 // Account data must never fall back to the app image or a diagnostics location.
@@ -477,6 +479,49 @@ const server = http.createServer(async (req, res) => {
         let body; try { body = await readBody(req, 4000); } catch { return send(res, 400, {error:"Invalid request."}); }
         const r = ENTITLEMENTS.revokeGrant({subject:body?.subject, grantId:body?.grantId, reason:body?.reason});
         return r.ok ? send(res, 200, r, undefined, noStore) : send(res, 404, r, undefined, noStore);
+      }
+      if (p === "/api/owner/repairs" && req.method === "GET") {
+        return send(res, 200, DIAG.repairQueue({ regressionRegistry: OWNER_AUTOMATION.getRegressionRegistry() }), undefined, noStore);
+      }
+      if (p === "/api/owner/automation" && req.method === "GET") {
+        const requests = requestGate.status();
+        const openSupportTickets = FEEDBACK.enabled ? FEEDBACK.list({ status: "open", limit: 500 }).length : 0;
+        const opsStatus = evaluateOperations({
+          dailyRequests: requests.dailyRequests,
+          dailyLimit: requests.dailyLimit,
+          providerConfigured: !!PROVIDER,
+          aiPaused: requests.paused,
+          openSupportTickets,
+          coverageLimited: true,
+        });
+        const repairQueue = DIAG.repairQueue({ regressionRegistry: OWNER_AUTOMATION.getRegressionRegistry() });
+        const summary = OWNER_AUTOMATION.buildPrioritySummary({ opsStatus, repairQueue, openSupportTickets });
+        return send(res, 200, { ...summary, repairQueue, opsStatus }, undefined, noStore);
+      }
+      if (p === "/api/owner/approvals/create" && req.method === "POST") {
+        let body; try { body = await readBody(req, 16000); } catch { return send(res, 400, {error:"Invalid request."}); }
+        const r = OWNER_AUTOMATION.createApproval(body);
+        return r.ok ? send(res, 200, r, undefined, noStore) : send(res, r.status || 500, r, undefined, noStore);
+      }
+      if (p === "/api/owner/approvals/decide" && req.method === "POST") {
+        let body; try { body = await readBody(req, 4000); } catch { return send(res, 400, {error:"Invalid request."}); }
+        const r = OWNER_AUTOMATION.decideApproval(body?.id, { decision: body?.decision, reason: body?.reason || "" });
+        return r.ok ? send(res, 200, r, undefined, noStore) : send(res, r.status || 500, r, undefined, noStore);
+      }
+      if (p === "/api/owner/alerts/ack" && req.method === "POST") {
+        let body; try { body = await readBody(req, 4000); } catch { return send(res, 400, {error:"Invalid request."}); }
+        const r = OWNER_AUTOMATION.acknowledgeAlert(body?.id);
+        return r.ok ? send(res, 200, r, undefined, noStore) : send(res, r.status || 400, r, undefined, noStore);
+      }
+      if (p === "/api/owner/monitoring/ingest" && req.method === "POST") {
+        let body; try { body = await readBody(req, 64000); } catch { return send(res, 400, {error:"Invalid request."}); }
+        const r = OWNER_AUTOMATION.ingestFeedbackBatch(body?.items, { source: body?.source || "app_store", build: body?.build || "" });
+        return r.ok ? send(res, 200, r, undefined, noStore) : send(res, r.status || 400, r, undefined, noStore);
+      }
+      if (p === "/api/owner/regressions/record" && req.method === "POST") {
+        let body; try { body = await readBody(req, 8000); } catch { return send(res, 400, {error:"Invalid request."}); }
+        const r = OWNER_AUTOMATION.recordRegressionProtection(body);
+        return r.ok ? send(res, 200, r, undefined, noStore) : send(res, r.status || 400, r, undefined, noStore);
       }
       return send(res, 404, {error:"Not found."});
     }
