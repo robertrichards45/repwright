@@ -1487,6 +1487,104 @@ async function handleWatchAction(detail) {
   } finally { watchLogBusy = false; lastWatchSummary = ""; render(); }
 }
 window.addEventListener("rw-watch-action", event => { void handleWatchAction(event.detail); });
+// Watch Coach is a live request/reply, not a queued workout control. The phone is the authority.
+let watchCoachBusy = false;
+const watchCoachSeen = new Set();
+let watchCoachVoiceReply = null, watchCoachVoiceAbort = null;
+function clearWatchCoachSpokenReply() {
+  watchCoachVoiceAbort?.abort(); watchCoachVoiceAbort = null; watchCoachVoiceReply = null;
+  if (window.RW_NATIVE?.watchCoachVoice) native({type:"watchCoachVoiceClear"});
+}
+async function handleWatchCoachRequest(detail) {
+  if (!window.RW_NATIVE?.watchCoach || !/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(detail?.id || "")) return;
+  const reply = (text, ok = false, speakable = ok) => {
+    let line = String(text).trim();
+    // The existing voice endpoint accepts at most 500 characters. The exact same text is displayed and spoken.
+    if (line.length > 500) line = line.slice(0,497).replace(/\s+\S*$/, "") + "…";
+    const canSpeak = speakable && !!window.RW_NATIVE?.watchCoachVoice && chatScope === coachChatKey() && chatScope !== "chat:locked";
+    if (canSpeak) {
+      const entry = watchCoachVoiceReply = {id:detail.id,text:line,scope:chatScope,expires:Date.now()+60000,used:false};
+      setTimeout(() => { if (watchCoachVoiceReply === entry) clearWatchCoachSpokenReply(); },60000);
+    }
+    native({type:"watchCoachReply", id:detail.id, text:line, ok, speakable:canSpeak});
+  };
+  if (watchCoachSeen.has(detail.id)) return;
+  watchCoachSeen.add(detail.id);
+  if (watchCoachSeen.size > 100) watchCoachSeen.delete(watchCoachSeen.values().next().value);
+  const words = typeof detail.text === "string" ? detail.text.trim() : "";
+  const chatScope = coachChatKey();
+  const current = () => {
+    if (chatScope === "chat:locked" || coachChatKey() !== chatScope || !appLoaded || document.hidden || !Number.isFinite(detail.at) || Math.abs(Date.now() - detail.at) > 15000 ||
+        S.settings.coachMicMuted || coachBusy || coachChangeBusy || pendingCoachChange() || coachChangeQuestion ||
+        coachToolQueue || $("#sheet") || nativeGuidedCaptureId) return false;
+    const live = watchSummary().live;
+    return String(ACTIVE?.id || "") === detail.workoutId && String(live?.key || "") === detail.key;
+  };
+  if (!words || words.length > 400) return reply("Invalid request. Ask again.");
+  if (watchCoachBusy || !current()) return reply("Coach is unavailable, a review is open, or your workout changed. Check BeyondRep on your iPhone and try again.");
+  watchCoachBusy = true;
+  clearWatchCoachSpokenReply();
+  try {
+    const parsed = RWGuided.parse(words);
+    if (["confirm","cancel"].includes(parsed.type) || coachApprovalDirection(RWCoachActions.normalize(words), parsed))
+      return reply("Review and confirm changes on your iPhone.");
+    const local = await coachGuidedLocalAnswer(words) || await coachLocalSchedule(words);
+    if (!current()) return reply("Your workout or Coach changed. Check your iPhone and ask again.");
+    if (typeof local === "string" && local.trim()) return reply(local, true);
+    // The initial wrist release owns no workout write authority.
+    if (!coachIsQuestion(words)) return reply("Talk to Coach on your iPhone to review and make changes.");
+    // Unrecognized questions may use consented AI, but this channel cannot execute provider-proposed tools.
+    if (!aiReady() || !hasAiConsent(SERVER.provider)) return reply("AI Coach is unavailable. Enable AI on your iPhone or ask a workout question.");
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 10000);
+    try {
+      const response = await aiCall({task:"coach",system:coachSystem(words)+"\nWatch read-only answer: respond in at most 450 characters, plain text. Do not propose or execute tools, write changes or say anything was saved. If asked to change anything, direct them to their phone.",messages:[{role:"user",content:words}]}, "Watch Coach", {interactive:false,signal:controller.signal});
+      if (!current() || controller.signal.aborted) return reply("Coach did not confirm a current answer. Ask again.");
+      const answer = typeof response?.text === "string" ? response.text.trim() : "";
+      if (!answer || /`{3}|\b(?:beyondrep-tools|beyondrep-change)\b/i.test(answer)) return reply("Coach did not return a usable answer. Ask on your iPhone.");
+      return reply(answer, true);
+    } finally { clearTimeout(timer); }
+  } catch {
+    reply("Coach could not confirm a reply. Check your iPhone before retrying.");
+  } finally { watchCoachBusy = false; }
+}
+window.addEventListener("rw-watch-coach-request", event => { void handleWatchCoachRequest(event.detail); });
+async function handleWatchCoachVoice(detail) {
+  if (!window.RW_NATIVE?.watchCoachVoice || !/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(detail?.id || "")) return;
+  const reply = (audio,error="") => native({type:"watchCoachVoiceReply", id:detail.id, audio,error});
+  const entry = watchCoachVoiceReply;
+  const current = () => entry && entry === watchCoachVoiceReply && entry.id === detail.id &&
+    entry.scope === coachChatKey() && entry.scope !== "chat:locked" && Date.now() < entry.expires &&
+    appLoaded && !document.hidden && aiReady() && SERVER.provider === "openai" && hasAiConsent("openai");
+  if (!current() || entry.used || watchCoachVoiceAbort) return reply("","AI voice unavailable or expired. Your text reply is still available.");
+  // One paid generation at most for the acknowledged reply; replay uses only the transient device cache.
+  entry.used = true;
+  const controller = watchCoachVoiceAbort = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), 14000);
+  try {
+    const selected = legacyCoachVoice();
+    const voice = RWGuided.voices.includes(selected) ? selected : "auto";
+    const blob = await requestVoiceStudioSample({text:entry.text,style:S.voiceStyle || "motivational",voice,
+      intensity:window.RWPersonalities?.intensityKey?.(S.settings.coachIntensity) || S.settings.coachIntensity || "normal",
+      adult:S.settings.coachAdultLanguage === true}, controller.signal);
+    if (!current() || controller.signal.aborted || !blob.size || blob.size > 2097152) throw new Error("Voice unavailable");
+    const bytes = new Uint8Array(await blob.arrayBuffer());
+    let binary = "";
+    for (let i=0;i<bytes.length;i+=8192) binary += String.fromCharCode(...bytes.subarray(i,i+8192));
+    if (!current() || controller.signal.aborted) throw new Error("Voice expired");
+    reply(btoa(binary));
+  } catch {
+    reply("","Selected AI voice could not play. Your text reply is still available.");
+  } finally {
+    clearTimeout(timeout);
+    if (watchCoachVoiceAbort === controller) watchCoachVoiceAbort = null;
+  }
+}
+window.addEventListener("rw-watch-coach-voice", event => { void handleWatchCoachVoice(event.detail); });
+window.addEventListener("rw-coach-memory-scope", clearWatchCoachSpokenReply);
+window.addEventListener("rw-app-background", clearWatchCoachSpokenReply);
+document.addEventListener?.("visibilitychange", () => { if (document.hidden) clearWatchCoachSpokenReply(); });
+
 // Lock Screen and Dynamic Island card (Live Activity) for the active workout, built from the same live state as the
 // watch. Sent only when it changes; ends when the workout ends or the person turns it off in Settings.
 let lastLiveActivity = "";
@@ -25447,6 +25545,11 @@ async function coachExerciseList(q,request){
   if(!add&&!context.includes(ex.id))return coachPost(q,`I couldn’t find ${ex.n} in your plan. Nothing changed.`);
   if(request.invalidSets)return coachPost(q,"I can add 1 to 10 sets of 1 to 100 reps. Nothing changed.");
   if(add&&request.dow==null)return coachPost(q,`Which day should I add ${ex.n} to? For example, “add ${ex.n.toLowerCase()} to Thursday.” Nothing changed.`);
+  // "Add face pulls after bench on Monday": the exercise it goes next to has to be in the plan.
+  const anchorName=add?request.after||request.before:null;
+  const anchor=anchorName?RWCoachActions.matchExercise(anchorName,lib,context):null;
+  if(anchorName&&(!anchor||!context.includes(anchor.id)))return coachPost(q,`I couldn’t find “${anchorName}” in your plan to put ${ex.n} next to. Nothing changed.`);
+  if(anchor&&anchor.id===ex.id)return coachPost(q,`${ex.n} can’t go next to itself. Nothing changed.`);
   const named=typeof request.dow==="number"?DOWL[request.dow]:null;
   // "This Thursday" on a Thursday is today's workout, not next week's.
   if(request.scope==="date"&&!request.next&&named&&request.dow===trainingDate().getDay())request={...request,scope:"current"};
@@ -25467,16 +25570,16 @@ async function coachExerciseList(q,request){
   const cardio=ex.p==="cardio";
   const sets=request.sets??(cardio?1:3),reps=request.reps!=null?String(request.reps):cardio?"10 min":"10";
   const plan=RWCoachActions.planExerciseListChange(p,{action:request.action,exId:ex.id,dow,scope:target.scope,currentWeek:curWeek(),week:target.week,
-    sets,reps,rest:cardio?0:90,load:cardio?"":"Could do 2 more reps"},lib);
+    sets,reps,rest:cardio?0:90,load:cardio?"":"Could do 2 more reps",...(anchor?{[request.after?"afterId":"beforeId"]:anchor.id}:{})},lib);
   if(plan.invalid&&dow!=null&&target.scope!=="program"&&target.scope!=="phase"&&["noday","missing"].includes(plan.reason)){
     const day=blockFor(p,target.week)?.days.find(d=>d.dow===dow);
     const when=target.scope==="current"?"today":target.scope==="tomorrow"?"tomorrow":target.scope==="date"?`next ${DOWL[dow]}`:`${DOWL[dow]} in week ${target.week}`;
     if(!day)return coachPost(q,`There’s no workout planned for ${when}. Nothing changed.`);
     if(!add)return coachPost(q,`${when[0].toUpperCase()+when.slice(1)}’s workout is ${day.name}, which doesn’t include ${ex.n}. Nothing changed.`);
   }
-  const title=add?(plan.created?`Add ${ex.n} (${reps}) on ${named}`:`Add ${ex.n} (${sets}×${reps})`):`Remove ${ex.n}`;
+  const title=add?(plan.created?`Add ${ex.n} (${reps}) on ${named}`:`Add ${ex.n} (${sets}×${reps})${anchor?` ${request.after?"after":"before"} ${anchor.n}`:""}`):`Remove ${ex.n}`;
   return offerProgramPlan(q,plan,{title,label,major:!["week","tomorrow","date"].includes(target.scope),
-    reason:add&&plan.created?`${named} had no workout, so it becomes a short cardio day with just ${ex.n}. Your other days and completed workouts stay as they are.`:add?"Only that exercise is added. Your other exercises and completed workouts stay as they are. You can change its sets and weight in Plan.":
+    reason:add&&plan.unanchored?`Only workouts with ${anchor.n} get ${ex.n} next to it. The ${plan.unanchored===1?"workout":`${plan.unanchored} workouts`} without exactly one ${anchor.n} stay as they are, and so do completed workouts.`:add&&plan.created?`${named} had no workout, so it becomes a short cardio day with just ${ex.n}. Your other days and completed workouts stay as they are.`:add?"Only that exercise is added. Your other exercises and completed workouts stay as they are. You can change its sets and weight in Plan.":
       "Only that exercise comes out. Your other exercises and completed workouts stay as they are.",
     confirm:`${title} in ${plan.count||0} planned ${plan.count===1?"workout":"workouts"} (${scopeInSentence(label)}). Should I save it? Earlier versions stay in Edit history.`});
 }
@@ -26244,7 +26347,10 @@ function coachFutureLiftRequest(words,{unscoped=false}={}){
   const lead=/^(?:change|set|make|adjust|update)\s+/.exec(text);
   if(!lead||/\b(?:today|tomorrow|this week|except|excluding|instead of|without|last week)\b/.test(text))return null;
   const suffix=/\s+(?:going forward|from now on|in (?:all )?future workouts|for (?:all )?future workouts|every week|each week|every workout|each workout|in every workout|for every workout|every time|permanently|for good)$/.exec(text);
-  const target=(suffix?text.slice(0,suffix.index):text).slice(lead[0].length);
+  let target=(suffix?text.slice(0,suffix.index):text).slice(lead[0].length);
+  // "Change the rest on squats to 3 minutes" names the field before the lift: the same as "change squat rest to 3 minutes".
+  const fieldFirst=/^(?:the |my )?(rest|reps|weight|load)(?: time| period)? (?:on|for) (.+?) to (.+)$/.exec(target);
+  if(fieldFirst)target=fieldFirst[2]+" "+fieldFirst[1]+" to "+fieldFirst[3];
   let m=/^(?:(all|every)\s+)?(?:my |the )?(.+?)\s+to\s+(.+)$/.exec(target);
   if(!m){
     // "Make squats 5x5 from now on" says the target straight after the lift, with no "to".
@@ -26263,6 +26369,7 @@ function coachFutureLiftRequest(words,{unscoped=false}={}){
   return request&&open?{...request,unscoped:true}:request;
 }
 function coachFutureLiftParts(m,future){
+  const field=/\s+(?:working\s+)?(reps|weight|load|rest)$/.exec(m[2])?.[1];
   const name=m[2].replace(/\s+(?:working\s+)?(?:reps|weight|load|rest)$/,"");
   // A single dictated weight can contain “and” inside its spelled quantity.
   // Keep this addition limited to an explicitly future-scoped weight-only request.
@@ -26270,7 +26377,9 @@ function coachFutureLiftParts(m,future){
   if(spokenLoad)return {name,changes:{load:spokenLoad},invalid:false};
   const clauses=m[3].split(/\s+and\s+/);
   if(clauses.length===1){
-    const target=coachReadLiftTargetClause(clauses[0]);
+    // "Set squat rest to 2 minutes" and "make bench reps 10": the field said after the lift names what the number is.
+    const target=coachReadLiftTargetClause(clauses[0])||(field==="rest"||field==="reps"?coachReadLiftTargetClause(clauses[0]+" "+field):null);
+    if(target&&field&&!Object.hasOwn(target.changes,field==="weight"?"load":field))return {name,changes:{},invalid:true};
     return target?{name,...target}:null;
   }
   if(clauses.length>4)return null;
@@ -26414,6 +26523,7 @@ async function coachRelativeLoad(q,request){
   if(Number.isInteger(request.dow)&&!program.blocks.some(b=>b.weeks.some(w=>w>=curWeek())&&b.days.some(d=>d.dow===request.dow&&d.items.some(i=>i.exId===exId))))
     return coachPost(q,`None of your ${DOWL[request.dow]} workouts include ${name}. Nothing changed.`);
   if(request.reps||request.repDelta||request.sets||request.setDelta)return coachRelativeReps(q,request,program,exId,name);
+  if(request.invalid&&request.percentLimit)return coachPost(q,"I can change a lift’s weight by up to 50% at a time. Nothing changed.");
   if(request.invalid)return coachPost(q,`I can change a lift’s weight by up to ${units==="kg"?"45 kg":"100 lb"} at a time. Nothing changed.`);
   if(request.unit&&request.unit!==units)return coachPost(q,`Your weights are in ${units}. Say the change in ${units}, for example “increase ${name.toLowerCase()} by ${units==="kg"?"2.5 kg":"5 lb"}.” Nothing changed.`);
   // The weight it changes from: the next planned workout's own weight when it has one.
@@ -26437,13 +26547,19 @@ async function coachRelativeLoad(q,request){
     if(weights.length){from=Math.max(...weights);source=`You last did ${name} at ${from} ${units} on ${fmtDate(last.start)}`;}
   }
   if(!from)return coachPost(q,`I don’t have a weight for ${name} yet to change from. Say the weight you want, for example “make ${name.toLowerCase()} ${units==="kg"?"60 kg":"135 lb"} next workout.” Nothing changed.`);
-  const weight=Number((from+request.delta).toFixed(2));
+  // "Lower squats by 10%": that share of the starting weight, rounded to the nearest 5 lb or 2.5 kg.
+  const step=units==="kg"?2.5:5;
+  const weight=Number.isFinite(request.percent)?Math.round(from*(1+request.percent/100)/step)*step:Number((from+request.delta).toFixed(2));
+  // Rounding can't undo or reverse the change asked for: 5% more on 8 kg would round down to 7.5 kg.
+  if(Number.isFinite(request.percent)&&Math.sign(weight-from)!==Math.sign(request.percent))
+    return coachPost(q,`${source}. ${Math.abs(request.percent)}% ${request.percent>0?"more":"less"} doesn’t round to a ${step} ${units} step ${request.percent>0?"above":"below"} it, so I left it as it is. Say the weight you want instead. Nothing changed.`);
   if(!(weight>0&&weight<=2000))return coachPost(q,`That would take ${name} to ${weight} ${units}, which I can’t plan. Nothing changed.`);
   const load=`${weight} ${units}`, changes={load};
   if(request.scope==="occurrence")return coachScopedPrescription(q,{exercise:name,exId,changes,dow:null,scope:"occurrence"});
   // "Add a set of curls on Monday": next Monday only or every Monday, asked as a bare weekday is.
   if(!request.scope&&Number.isInteger(request.dow))return coachScopedPrescription(q,{exercise:name,exId,changes,dow:request.dow,scope:null});
   if(request.scope==="program"&&Number.isInteger(request.dow))return coachScopedPrescription(q,{exercise:name,exId,changes,dow:request.dow,scope:"program"});
+  if(request.scope==="week")return coachScopedPrescription(q,{exercise:name,exId,changes,dow:null,scope:"week",...(request.nextWeek?{nextWeek:true}:{})});
   if(request.scope==="program")return coachFutureLiftTargets(q,{name,changes,reviewContext:{exerciseId:exId}});
   await coachAsk(q,`${source}. Should I change it to ${load} for your next workout only, or in every workout from now on?`,
     {kind:"openLiftTargets",request:{name,exId,changes,invalid:false}},[["occurrence","Next workout only"],["program","Every workout from now on"]]);
@@ -26473,6 +26589,7 @@ async function coachRelativeReps(q,request,program,exId,name){
   // "Add a set of curls on Monday": next Monday only or every Monday, asked as a bare weekday is.
   if(!request.scope&&Number.isInteger(request.dow))return coachScopedPrescription(q,{exercise:name,exId,changes,dow:request.dow,scope:null});
   if(request.scope==="program"&&Number.isInteger(request.dow))return coachScopedPrescription(q,{exercise:name,exId,changes,dow:request.dow,scope:"program"});
+  if(request.scope==="week")return coachScopedPrescription(q,{exercise:name,exId,changes,dow:null,scope:"week",...(request.nextWeek?{nextWeek:true}:{})});
   if(request.scope==="program")return coachFutureLiftTargets(q,{name,changes,reviewContext:{exerciseId:exId}});
   await coachAsk(q,`Your next ${name} is planned for ${before} reps. Should I change it to ${reps} reps for your next workout only, or in every workout from now on?`,
     {kind:"openLiftTargets",request:{name,exId,changes,invalid:false}},[["occurrence","Next workout only"],["program","Every workout from now on"]]);
@@ -26501,6 +26618,7 @@ async function coachRelativeSets(q,request,program,exId,name){
   // "Add a set of curls on Monday": next Monday only or every Monday, asked as a bare weekday is.
   if(!request.scope&&Number.isInteger(request.dow))return coachScopedPrescription(q,{exercise:name,exId,changes,dow:request.dow,scope:null});
   if(request.scope==="program"&&Number.isInteger(request.dow))return coachScopedPrescription(q,{exercise:name,exId,changes,dow:request.dow,scope:"program"});
+  if(request.scope==="week")return coachScopedPrescription(q,{exercise:name,exId,changes,dow:null,scope:"week",...(request.nextWeek?{nextWeek:true}:{})});
   if(request.scope==="program")return coachFutureLiftTargets(q,{name,changes,reviewContext:{exerciseId:exId}});
   await coachAsk(q,`Your next ${name} is planned for ${from} ${from===1?"set":"sets"}. Should I change it to ${sets} ${sets===1?"set":"sets"} for your next workout only, or in every workout from now on?`,
     {kind:"openLiftTargets",request:{name,exId,changes,invalid:false}},[["occurrence","Next workout only"],["program","Every workout from now on"]]);

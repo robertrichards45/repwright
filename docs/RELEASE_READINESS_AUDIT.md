@@ -1,11 +1,11 @@
 # BeyondRep release-readiness audit
 
-Written 2026-12-19 (Claude) for the owner's follow-up directive, items 8 and 9.
+Baseline written 2026-12-19. Release evidence and privacy inventory refreshed 2026-12-20.
 
 **Verdict: not ready for commercial release.** The web app and the iPhone, watch, widget and Health integrations are
 implemented and pass automated and simulated tests. Release still depends on things no test here can stand in for:
 
-- the physical-device checklist (`docs/PHYSICAL_DEVICE_ACCEPTANCE.md`), none of which is recorded yet
+- the outstanding physical-device checks (`docs/PHYSICAL_DEVICE_ACCEPTANCE.md`); limited Watch pairing evidence exists
 - the owner-blocked items below: payments, accounts and sync, live-model quality, cost measurement and legal review
 - App Store Connect privacy answers, which only the owner can submit
 
@@ -22,7 +22,7 @@ implemented and pass automated and simulated tests. Release still depends on thi
 | Permissions | Camera, microphone, Health read and write, notifications: each asked only when the feature is used, and each denial handled | `device_integration_sim_accept` (denied Health and notifications), camera and mic denial suites | Partial: the watch and widget are installed | Health-denied and notification-denied paths are simulated only. |
 | Offline | Service worker shell inside WKWebView (`WKAppBoundDomains`); offline workout; queued diagnostics; Health retry queue; watch taps queued on the watch | RW-38 evidence [45]; `device_recovery_sim_accept` | — | Opening the iPhone app offline after a first launch is unverified on a device. |
 | Automatic updates | Web updates apply themselves at a safe moment: never during a workout, a Coach conversation, an open sheet, unsaved typing, speech or media, and never in a loop (`public/app-update.js`, built by the other Claude session; the iPhone app's background signal also reaches it). An iPhone build that lacks something the web app relies on shows a TestFlight update card naming what the update adds. | `app-update.test.cjs`, `native_update_notice_accept` | — | Needs one real update on the iPhone (checklist §1). |
-| Privacy | No accounts. Diagnostics hold no health values, workout IDs, weights or credentials. Privacy manifests for all four bundles (verified in PR #934's compile). Usage strings for every permission. | `diagnostics_pipeline_accept`, `device_integration_sim_accept` leak check, CI manifest check | — | App Store Connect privacy label (owner). Legal review of health data handling (RW-37.03, owner). |
+| Privacy | Coach accounts and access credentials exist; workout records remain local unless a feature explicitly sends or exports data. Diagnostics hold no health values, workout IDs, weights or credentials. Privacy manifests for all four bundles (verified in PR #934's compile). Usage strings for every permission. | `diagnostics_pipeline_accept`, `device_integration_sim_accept` leak check, CI manifest check | — | App Store Connect privacy label (owner). Legal review of health data handling (RW-37.03, owner). |
 | Accessibility | WCAG 2.1 A/AA checks, 200% text, 44 px targets, reduced motion, visible focus, in both themes | `accessibility_accept` (axe-core when `REPWRIGHT_AXE` is set) | — | VoiceOver on a real iPhone and on the watch is untested. |
 | Performance | Startup and history-scale fixtures (150,000 sets in the records replay) | QA register; records replay | — | Battery and thermal behaviour over a full workout with the watch is unmeasured (RW-34.01, device). |
 | Recovery | Active workout survives termination; Health retry with rising sync version; watch re-sync on foreground; stale or duplicate watch taps refused; integration failures logged | `device_integration_sim_accept`, `device_recovery_sim_accept`, `watch_command_fuzz_accept` (seeded random interleavings) | — | Device restart mid-workout and a real watch disconnect are simulated only. |
@@ -63,24 +63,26 @@ Nothing in this review was rebuilt.
 3. Decide on Live Activities and App Intents (build or defer), and on accounts, sync and payments.
 4. Gate C in `docs/testflight-device-acceptance.md`: update over an installed build and confirm all data stays.
 
-## Appendix: draft App Store Connect privacy answers (owner to confirm)
+## 4. Exact internal release evidence
 
-This is a starting point, worked out from the code on 2026-12-19. It is not legal advice, and the owner submits it.
-Apple counts data as "collected" when it leaves the device to the developer or its service providers, including
-the AI providers that the BeyondRep server forwards to.
+- The Watch Coach beta (#1034) passed Full Browser, Phase 2, WebKit, offline release and unsigned native checks on the exact merge tree, then reached Railway at `8b8f45f3`. Apple accepted the signed iPhone and Watch build **1.5.1 (1001.53.1)** and confirmed internal tester availability on December 20. That does not establish external-group access or installation.
+- The Watch can send dictated questions to a foreground iPhone. In the mounted Watch bridge test, a spoken request to undo a completed set is refused and the set remains saved. Physical dictation, selected-voice playback, Bluetooth/music coexistence and exactly-once Watch Log set still need device evidence.
+- StoreKit remains a release blocker. `/api/entitlements` and `/api/subscriptions/verify` currently derive the subject from access credentials; `/api/account/delete` uses the signed Coach account namespace. Signed Apple receipt verification is not proof of BeyondRep account ownership. A restored renewal can also have a transaction ID different from the original; the signed transaction parser returns both IDs but the verify route records only the current ID. Verify stable account binding and the renewal chain together before activating products. Confirm sandbox purchase, restore, renewal, refund, Family Sharing and preservation of lifetime Elite on two isolated accounts.
+- **NO-GO for public submission.** A signed internal build is not commercial certification.
 
-| Apple category | Collected? | Why / where | Linked to the person? | Tracking? |
-|---|---|---|---|---|
-| Health & Fitness: Fitness | Yes, when AI features are on | Workout context sent to the Coach via the server to OpenAI or Anthropic (`/api/ai`, `/api/live-coach`) | Not linked: there are no accounts. A device access token exists for AI access, so confirm. | No |
-| Health & Fitness: Health | Yes, when AI features are on and the person turned on the import from Health, or uses watch heart rate: workouts from other apps and per-set heart rate from the watch are in history and so in the Coach's context | HealthKit data must not be used for advertising, and isn't. | Not linked | No |
-| Audio Data | Yes, during Live Coach and voice check-ins | Microphone audio streamed to the voice provider | Not linked | No |
-| User Content: Other user content | Yes | Coach chat messages and in-app feedback text (`feedback.js` stores reports) | Not linked | No |
-| Diagnostics: Crash Data, Performance Data, Other Diagnostic Data | Yes, when diagnostics are on | `/api/diagnostics` (technical events only; no health values, workout IDs or credentials) | Not linked (random tester pseudonym) | No |
-| Identifiers: Device ID | Check | The AI device-access token (`ai-device-access.js`) and the usage ledger (`ai-usage.js`). If the ledger records the token, declare Device ID for App Functionality. | — | No |
-| Photos or Videos | No | Camera Coach runs on the device; progress photos stay on the device (encrypted backup is the person's own file) | — | — |
-| Product Interaction, Contact Info, Location, Financial Info, Purchases | No | Not collected today. Outdoor run GPS stays on the device; confirm before release. | — | — |
+## Appendix: privacy data-flow inventory to verify
 
-Other items for review:
-- Barcode lookups send only the barcode number to Open Food Facts.
-- Live Activities and App Intents don't exist, so there's nothing to declare for them.
-- Privacy manifests (`PrivacyInfo.xcprivacy`) are present in all four bundles (PR #934's compile).
+Use the exact release configuration and provider retention rules to complete App Store Connect; this inventory
+is not a submitted label or a legal conclusion. Do not carry forward the earlier assumption that there are no
+accounts or that all transmitted data is unlinked. Classify only after checking whether data leaves the device,
+is retained, and is linked by this app or its providers.
+
+| Area | Observed data flow or owner check |
+|---|---|
+| Contact info and identifiers | Sign-in stores normalized email, display name and an account ID; Coach account sessions and separate device access exist. Review account-linked Coach memory, provider payloads and any identifiers stored in usage records. |
+| Fitness, Health and User Content | Workout logging normally stores data on-device. Opted-in Coach requests can send selected workout and profile context, chat and optional Health-derived context. Check selected fields and retention per path, including saved Coach memory and user-submitted feedback. |
+| Audio Data | Live Coach uses the configured voice provider after consent. Review streaming inputs and provider retention. Watch dictation and Coach synthesized playback are distinct paths; neither implies that the app stores raw Watch microphone audio. |
+| Photos or Videos | Progress photos and local form analysis are separate from meal and equipment estimates. Opted-in AI estimates can send images. Meal clips can supply a locally selected still; do not assume the full clip or audio is sent. |
+| Diagnostics and usage | Review technical incident and opted-in diagnostic payloads separately from feedback, Coach memory and usage ledger. Do not infer Apple classification from the absence of raw health or transcript values in an incident export. |
+| Purchases | Subscription verification can send signed StoreKit transaction information to the server; server purchase records are separate from card/payment information. Verify account linkage and the live product configuration. |
+| Location, barcode and tracking | Review outdoor workout and route-sharing flows separately from barcode lookup. Confirm actual location transmission, provider destinations and any tracking against the exact release, not from a blanket local-only statement. |

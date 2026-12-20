@@ -1,6 +1,6 @@
 """Universal editing: asking Coach to change one exercise's sets, reps, weight or rest for one day or week ("make
 lateral raises 4x10 on tomorrow's workout", "change the rest on lateral raises to 90 seconds this week") changes only
-those workouts, asks which weeks for a bare weekday (and next workout or every one when no day is said, also for "increase bench by 5 lb", "add 2 reps to bench", "add 2 sets to bench" and "my squat should be 3x5 at 235"; "add another training day on Saturday" asks which workout to repeat; "increase all my weights by 5 lb" asks which weeks; "make lateral raises the first exercise every week" reorders; "put lunges first on my leg day" and "swap lunges for goblet squats on my leg day" find the Lower day; so do "make lunges 3x8 on my leg day" and "add a set to squats on my leg day"; "add 2 sets of lunges on Friday" asks next one or every one; "drop my leg day every week" finds the Lower day; "replace lunges with goblet squats on Fridays" swaps that weekday in every week; "rename Upper A to Push Day" renames the planned day; "do 4 sets of 8 on bench every week" goes straight to review), saves only through the review card, and can be undone. Synthetic
+those workouts, asks which weeks for a bare weekday (and next workout or every one when no day is said, also for "increase bench by 5 lb" (or "lower squats by 10% every week"), "add 2 reps to bench", "add 2 sets to bench" and "my squat should be 3x5 at 235"; "add another training day on Saturday" asks which workout to repeat; "increase all my weights by 5 lb" asks which weeks; "make lateral raises the first exercise every week" reorders; "put lunges first on my leg day" and "swap lunges for goblet squats on my leg day" find the Lower day; so do "make lunges 3x8 on my leg day" and "add a set to squats on my leg day"; "add 2 sets of lunges on Friday" asks next one or every one; "drop my leg day every week" finds the Lower day; "replace lunges with goblet squats on Fridays" swaps that weekday in every week; "rename Upper A to Push Day" renames the planned day; "do 4 sets of 8 on bench every week" goes straight to review), saves only through the review card, and can be undone. Synthetic
 plan, no AI consent, all non-loopback traffic blocked."""
 import asyncio, json, os, re, sys
 from playwright.async_api import async_playwright, expect
@@ -560,6 +560,86 @@ async def main():
         r = await say("undo that")
         await expect(r).to_contain_text("Undone.")
         await restored(); check(True, "undo restored the next squat")
+
+        # "Lower squats by 10% every week": 10% of the planned 225 lb, rounded to 205 lb, in every later workout
+        card = await say("lower squats by 10% every week")
+        await expect(card.locator('[data-act="coachChangeConfirm"]')).to_be_visible()
+        check(await page.evaluate(BLOCKS) == original, "the percent review saves nothing")
+        await card.locator('[data-act="coachChangeConfirm"]').click()
+        await expect(answers.last).to_contain_text("Saved to your plan")
+        squats = await page.evaluate(LOADS, "back-squat")
+        check(all(x[2] == "205 lb" for x in squats if 4 in x[0]), f"later back squats are 205 lb {squats}")
+        r = await say("undo that")
+        await expect(r).to_contain_text("Undone.")
+        await restored(); check(True, "undo restored the squat weight")
+        # "Next week" keeps a change by an amount to that one week
+        card = await say("lower squats by 10% next week")
+        await expect(card.locator('[data-act="coachChangeConfirm"]')).to_be_visible()
+        check(await page.evaluate(BLOCKS) == original, "the next-week percent review saves nothing")
+        await card.locator('[data-act="coachChangeConfirm"]').click()
+        await page.wait_for_function("async () => (await RWDB.get('programs','pa')).blocks.some(b => b.weeks.includes(2) && b.days.some(d => d.items.some(i => i.exId === 'back-squat' && i.load === '205 lb')))")
+        squats = await page.evaluate(LOADS, "back-squat")
+        check(all(x[2] == "205 lb" for x in squats if 2 in x[0]) and all(x[2] == "225 lb" for x in squats if 4 in x[0]), f"only next week's back squats are 205 lb {squats}")
+        r = await say("undo that")
+        await expect(r).to_contain_text("Undone.")
+        await restored(); check(True, "undo restored next week's squat weight")
+
+        # A rest for the whole plan: every lift, or only the main lifts, through one review with undo
+        card = await say("make all my rest periods 90 seconds")
+        await expect(card).to_contain_text("Rest 1.5 min on every exercise")
+        check(await page.evaluate(BLOCKS) == original, "the plan-wide rest review saves nothing")
+        await card.locator('[data-act="coachChangeConfirm"]').click()
+        await expect(answers.last).to_contain_text("Saved Rest 1.5 min")
+        rests = [x[4] for i in ("barbell-bench-press", "back-squat", "dumbbell-lateral-raise") for x in await page.evaluate(ITEMS, i)]
+        check(rests and all(x == 90 for x in rests), f"every planned lift rests 90 seconds {rests}")
+        r = await say("undo that")
+        await expect(r).to_contain_text("Undone.")
+        await restored(); check(True, "undo restored every rest")
+        card = await say("set the rest on my compound lifts to 3 minutes")
+        await expect(card).to_contain_text("Rest 3 min on your main lifts")
+        await card.locator('[data-act="coachChangeConfirm"]').click()
+        await expect(answers.last).to_contain_text("Saved Rest 3 min")
+        check(all(x[4] == 180 for x in await page.evaluate(ITEMS, "barbell-bench-press")), "bench rests 3 minutes")
+        check(all(x[4] == 60 for x in await page.evaluate(ITEMS, "dumbbell-lateral-raise")), "lateral raises keep 60 seconds")
+        r = await say("undo that")
+        await expect(r).to_contain_text("Undone.")
+        await restored(); check(True, "undo restored the main lifts' rest")
+
+        # One lift's rest with the field named first or after the lift: "change the rest on squats to 2 minutes every week"
+        card = await say("change the rest on squats to 2 minutes every week")
+        await expect(card.locator('[data-act="coachChangeConfirm"]')).to_be_visible()
+        check(await page.evaluate(BLOCKS) == original, "the lift rest review saves nothing")
+        await card.locator('[data-act="coachChangeConfirm"]').click()
+        await page.wait_for_function("async () => (await RWDB.get('programs','pa')).blocks.some(b => b.weeks.includes(4) && b.days.some(d => d.items.some(i => i.exId === 'back-squat' && i.rest === 120)))")
+        squats = await page.evaluate(ITEMS, "back-squat")
+        check(all(x[4] == 120 for x in squats if 4 in x[0]), f"later back squats rest 2 minutes {squats}")
+        check(all(x[4] == 120 for x in await page.evaluate(ITEMS, "barbell-bench-press")), "bench keeps its rest")
+        r = await say("undo that")
+        await expect(r).to_contain_text("Undone.")
+        await restored(); check(True, "undo restored the squat rest")
+        r = await say("set squat rest to 90 seconds")
+        await expect(r).to_contain_text("Back squat")
+        await expect(r.locator('[data-act="coachChoice"]', has_text="Next workout only")).to_be_visible()
+        check(await page.evaluate(BLOCKS) == original, "the next-or-every question saves nothing")
+        await r.locator('[data-act="coachChoice"]', has_text="Every workout from now on").click()
+        card = answers.last
+        await expect(card.locator('[data-act="coachChangeConfirm"]')).to_be_visible()
+        await card.locator('[data-act="coachChangeConfirm"]').click()
+        await page.wait_for_function("async () => (await RWDB.get('programs','pa')).blocks.some(b => b.weeks.includes(4) && b.days.some(d => d.items.some(i => i.exId === 'back-squat' && i.rest === 90)))")
+        r = await say("undo that")
+        await expect(r).to_contain_text("Undone.")
+        await restored(); check(True, "undo restored the squat rest again")
+
+        # "Replace all my barbell lifts with dumbbells" swaps every barbell lift through one review with undo
+        card = await say("replace all my barbell lifts with dumbbells")
+        await expect(card).to_contain_text("Swap barbell lifts for dumbbell versions")
+        check(await page.evaluate(BLOCKS) == original, "the equipment swap review saves nothing")
+        await card.locator('[data-act="coachChangeConfirm"]').click()
+        await expect(answers.last).to_contain_text("Saved Swap barbell lifts")
+        check(not await page.evaluate(ITEMS, "barbell-bench-press"), "no barbell bench press is left in the plan")
+        r = await say("undo that")
+        await expect(r).to_contain_text("Undone.")
+        await restored(); check(True, "undo restored the barbell lifts")
 
         r = await say("Increase bench by 5 kg")
         await expect(r).to_contain_text("Your weights are in lb")

@@ -3397,6 +3397,8 @@
     } else if ((m = new RegExp(lead + String.raw`(.+?) (?:to |at )?${load}$`).exec(body))) {
       name = m[1]; changes.load = m[2];
     } else return null;
+    // "Lower squats by 10 lb next week" is a change by an amount, which the relative reader takes.
+    if (/ by$/.test(name)) return null;
     const exercise = listName(String(name).replace(/ (?:working )?(?:weight|load)$/, ""));
     if (!exercise) return null;
     if (changes.load) changes.load = changes.load.replace(/^rpe ?/, "RPE ").replace(/ ?%$/, "%").replace(/(\d) ?(lb|kg)$/, "$1 $2");
@@ -3417,7 +3419,12 @@
     const cleanName = listName;
     let m;
     if ((m = /^(?:add|include|throw in|put in|put) (.+?) (?:to|into|in|on|for) (.+)$/.exec(t))) {
-      let body = m[1], sets = null, reps = null, x;
+      let body = m[1], where = m[2], sets = null, reps = null, x, place = null;
+      // "Add face pulls after bench on Monday", "add curls to my pull day before rows": where in that day it goes.
+      if ((x = /^(.+?) (?:right |just )?(after|before) (?:the |my )?(.+)$/.exec(body))) { body = x[1]; place = {[x[2]]:x[3]}; }
+      else if ((x = /^(.+?) (?:right |just )?(after|before) (?:the |my )?(.+)$/.exec(where)) && (listDayRef(x[1]) || listPlanDayName(x[1]))) { where = x[1]; place = {[x[2]]:x[3]}; }
+      // "Put curls after rows" more often moves a planned exercise, so it's left to the order reader.
+      if (place && (!listName(Object.values(place)[0]) || /^put /.test(t))) return null;
       const words = Object.keys(NUM).join("|"), n = String.raw`(\d{1,3}|${words})`;
       if ((x = new RegExp(String.raw`^${n} sets? of (?:${n} (?:reps? )?(?:of )?)?(.+)$`).exec(body))) { sets = num(x[1]); reps = x[2] != null ? num(x[2]) : null; body = x[3]; }
       else if ((x = new RegExp(String.raw`^(.+?) (?:for )?${n} ?(?:x|by|sets? of) ?${n}(?: reps?)?$`).exec(body))) { body = x[1]; sets = num(x[2]); reps = num(x[3]); }
@@ -3428,12 +3435,13 @@
         if (!(Number.isInteger(mins) && mins >= 1 && mins <= 180)) return null;
         sets = 1; reps = `${mins} min`; body = x[2].replace(/ (?:session|workout)$/, "");
       }
-      const exercise = cleanName(body), dayName = !listDayRef(m[2]) && listPlanDayName(m[2]);
-      const day = listDayRef(m[2]) || (dayName ? {dow:null, scope:null, dayName} : null);
+      const exercise = cleanName(body), dayName = !listDayRef(where) && listPlanDayName(where);
+      const day = listDayRef(where) || (dayName ? {dow:null, scope:null, dayName} : null);
       if (!exercise || !day) return null;
+      if (place) place = {[Object.keys(place)[0]]:listName(Object.values(place)[0])};
       if (sets != null && !(Number.isInteger(sets) && sets >= 1 && sets <= 10)) return {action:"add", exercise, invalidSets:true, ...day};
       if (reps != null && !/ min$/.test(String(reps)) && !(Number.isInteger(reps) && reps >= 1 && reps <= 100)) return {action:"add", exercise, invalidSets:true, ...day};
-      return {action:"add", exercise, sets, reps, ...day};
+      return {action:"add", exercise, sets, reps, ...day, ...(place || {})};
     }
     if ((m = /^(?:take|get) (.+?) (?:out|off)(?: of)?(?: (.+))?$/.exec(t))
       || (m = /^(?:remove|delete|drop|cut|take out|get rid of|leave out|leave off) (.+?)(?: (?:from|out of|off of|off) (.+))?$/.exec(t))) {
@@ -3496,7 +3504,7 @@
     return id ? library.find(x => x.id === id) || null : null;
   }
 
-  function planExerciseListChange(program, {action, exId, dow = null, scope = "program", currentWeek, week = currentWeek, sets = 3, reps = "10", rest = 90, load = ""}, library) {
+  function planExerciseListChange(program, {action, exId, dow = null, scope = "program", currentWeek, week = currentWeek, sets = 3, reps = "10", rest = 90, load = "", afterId = null, beforeId = null}, library) {
     if (action !== "add" && action !== "remove") return {invalid:"I can add or remove one exercise."};
     const ex = library.find(x => x.id === exId);
     if (!ex) return {invalid:"I couldn’t find that exercise in the library."};
@@ -3505,9 +3513,11 @@
     if (action === "add" && (!(Number.isInteger(s) && s >= 1 && s <= 10) || !/^\d{1,3}(?:\s*[-–]\s*\d{1,3})?(?: min)?$/.test(r))) return {invalid:"Sets must be 1–10 with a rep target."};
     const [a, b] = weekRange(program, scope, currentWeek, week);
     const blocks = isolateWeeks(program, a, b), rows = [];
-    let count = 0, days = 0, present = 0, mainOnly = 0, full = 0, created = 0;
-    // A cardio session added to a weekday with no workout becomes its own short cardio day.
-    if (action === "add" && dow != null && ex.p === "cardio") {
+    let count = 0, days = 0, present = 0, mainOnly = 0, full = 0, created = 0, unanchored = 0;
+    const anchorId = action === "add" ? afterId || beforeId : null;
+    // A cardio session added to a weekday with no workout becomes its own short cardio day, unless it was asked to go
+    // next to another exercise, which a new day can't have.
+    if (action === "add" && dow != null && ex.p === "cardio" && !anchorId) {
       for (const block of blocks.filter(x => x._target)) {
         if (block.days.some(d => d.dow === dow)) continue;
         const order = block.days.map(d => d.dow), mondayFirst = order.every((d, i) => !i || (order[i - 1] + 6) % 7 <= (d + 6) % 7);
@@ -3538,19 +3548,27 @@
         const cardio = ex.p === "cardio";
         const item = {exId, ex:ex.n, kind:cardio ? "cardio" : "acc", sets:s, reps:r, rest:Number(rest) >= 0 && Number(rest) <= 600 ? Number(rest) : 90, load:typeof load === "string" ? load.slice(0, 60) : "", note:""};
         const cool = day.items.findIndex(x => x.kind === "cardio" && /cool|finish/i.test(itemName(x, library)));
-        day.items.splice(cool >= 0 && !cardio ? cool : day.items.length, 0, item);
+        // "After bench" or "before rows" puts it next to that exercise. A day without exactly one of it stays as it is.
+        const anchor = anchorId ? day.items.findIndex(x => x.exId === anchorId) : -1;
+        if (anchorId && (anchor < 0 || day.items.filter(x => x.exId === anchorId).length !== 1)) { unanchored++; continue; }
+        day.items.splice(anchor >= 0 ? anchor + (afterId ? 1 : 0) : cool >= 0 && !cardio ? cool : day.items.length, 0, item);
         count++;
-        if (rows.length < 6) rows.push({label, before:"", after:`add ${ex.n} ${s}×${r}`});
+        const near = anchor >= 0 ? ` ${afterId ? "after" : "before"} ${itemName(day.items[afterId ? anchor : anchor + 1], library)}` : "";
+        if (rows.length < 6) rows.push({label, before:"", after:`add ${ex.n} ${s}×${r}${near}`});
       }
     }
     if (!count) {
       if (!days) return {invalid:dow != null ? `There’s no ${DAYS[dow].replace(/^./, c => c.toUpperCase())} workout in that part of your plan.` : "There are no planned workouts in that part of your plan.", reason:"noday"};
       if (action === "add" && present) return {invalid:`${ex.n} is already in that workout. Nothing changed.`, reason:"present"};
       if (action === "add" && full) return {invalid:"That workout already has 14 exercises. Remove one first. Nothing changed.", reason:"full"};
+      if (action === "add" && unanchored) {
+        const anchorEx = library.find(x => x.id === anchorId);
+        return {invalid:`${dow != null ? `Your ${DAYS[dow].replace(/^./, c => c.toUpperCase())} workout` : "That workout"} doesn’t have exactly one ${anchorEx?.n || "of that exercise"} to put ${ex.n} next to. Nothing changed.`, reason:"anchor"};
+      }
       if (action === "remove" && mainOnly) return {invalid:`${ex.n} is the main lift of that workout, so I kept it. Replace it with another lift instead. Nothing changed.`, reason:"main"};
       return {invalid:`${ex.n} isn’t in that part of your plan. Nothing changed.`, reason:"missing"};
     }
-    return {next:{...clone(program), blocks:finish(blocks)}, rows, count, created, weeks:[a, b]};
+    return {next:{...clone(program), blocks:finish(blocks)}, rows, count, created, weeks:[a, b], ...(unanchored ? {unanchored} : {})};
   }
 
   // Feedback can recommend one comparable, untouched planned workout, never a
@@ -3720,11 +3738,16 @@
             if (rows.length < 8) rows.push({ label: `${day.name} · weeks ${block.weeks[0]}–${block.weeks.at(-1)}`, before, after: `${itemName(item, library)} ${item.sets}×${item.reps}` });
           } else if (op.op === "bulk_rest") {
             if (op.kind && item.kind !== op.kind) continue;
-            const cur = Number(item.rest) || 90;
-            const nxt = op.rest != null ? Math.round(Number(op.rest)) : Math.max(15, Math.min(360, cur + Math.round(Number(op.deltaSeconds) || 30)));
-            if (nxt === cur) continue;
+            // Cardio keeps its own recovery, and a superset's zero rest into its partner stays zero.
+            if (item.kind === "cardio" || libEx?.p === "cardio" || (item.group && !(Number(item.rest) > 0))) continue;
+            const saved = item.rest != null && item.rest !== "" && Number.isFinite(Number(item.rest)) ? Number(item.rest) : null;
+            const cur = saved || 90;
+            const delta = Math.round(Number(op.deltaSeconds) || 30);
+            // An exact rest and a shift share the 10-minute ceiling, and a shift never moves the other way.
+            const nxt = op.rest != null ? Math.max(0, Math.min(600, Math.round(Number(op.rest)))) : Math.max(15, Math.min(600, cur + delta));
+            if (op.rest != null ? saved === nxt : Math.sign(nxt - cur) !== Math.sign(delta)) continue;
             item.rest = nxt; count++;
-            if (rows.length < 8) rows.push({ label: `${itemName(item, library)} · weeks ${block.weeks[0]}–${block.weeks.at(-1)}`, before: `${cur} s rest`, after: `${nxt} s rest` });
+            if (rows.length < 8) rows.push({ label: `${itemName(item, library)} · weeks ${block.weeks[0]}–${block.weeks.at(-1)}`, before: op.rest != null && saved == null ? "default rest" : `${cur} s rest`, after: `${nxt} s rest` });
           } else if (op.op === "bulk_volume") {
             if (item.kind === "cardio") continue;
             const pct = Number(op.percent) || -20;
@@ -3828,6 +3851,47 @@
     return applyOperations(program, proposal, { ...opts, allowLargeScale: true }, library);
   }
 
+  // A rest for the whole plan: "make all my rest periods 90 seconds", "set the rest on my compound lifts to 3 minutes",
+  // "give every accessory 60 seconds of rest", "increase rest by 30 seconds on all my lifts", "take 15 seconds off my rests".
+  // A bare "set my rest to 2 minutes" doesn't say the whole plan, so it needs all, every, a kind of lift, plural rests or
+  // "from now on". Cardio and the zero rest inside a superset are left as they are.
+  function bulkRestRequest(n) {
+    const t = String(n || "").replace(/^(?:(?:can|could|would) you |please |i want to |i'd like to |i would like to |let's |lets )+/, "").replace(/ please$/, "");
+    if (!/\brests?\b/.test(t) || /\b(?:default|timer|today|tonight|tomorrow|yesterday|this workout|right now|last|warm ?ups?|cardio|intervals? training)\b/.test(t)) return null;
+    const each = String.raw`(?:(?:all|every|each)(?: of)? )?(?:my |the |your )?`;
+    const kinds = String.raw`(?:sets|exercises?|lifts?|movements?|workouts?|sessions?|everything|(?:compound|main|big|heavy) (?:lifts?|exercises?|movements?)|compounds|accessor(?:y|ies)(?: (?:lifts?|exercises?|movements?|work))?|isolation(?: (?:lifts?|exercises?|movements?|work))?)`;
+    const among = String.raw`(?: (?:between|for|on|in|across|of|after) ${each}${kinds})?`;
+    const amount = String.raw`(?:\d{1,3}(?:\.5)?|a|an|one|two|three|four|five)(?: |-)?(?:seconds?|secs?|s|minutes?|mins?|m)`;
+    const rests = String.raw`(?:my |the |your )?rests?(?: (?:periods?|times?|intervals?|breaks?))?`;
+    const wide = String.raw`(?: (?:everywhere|across the board|in (?:my|the) (?:plan|program)|in (?:all|every|each) (?:of )?(?:my )?workouts?|from now on|going forward|every week|in every workout|next week|this week|this phase|this block|for the rest of (?:this|the) (?:phase|block)))?`;
+    const shapes = [
+      [0, String.raw`^(?:change|make|set|put|switch|keep) ${each}${rests}${among} (?:to |at )?${amount}${among}${wide}$`],
+      [0, String.raw`^(?:give|use) ${each}${kinds} (?:a |an )?${amount}(?: of)? rests?(?: (?:period|time|interval|break))?(?: between sets)?${wide}$`],
+      [0, String.raw`^rest ${amount} between (?:all )?(?:my |the )?sets (?:on|for|in) ${each}${kinds}${wide}$`],
+      [1, String.raw`^(?:increase|raise|lengthen|extend|bump up|bump) ${each}${rests}${among} by ${amount}${among}${wide}$`],
+      [-1, String.raw`^(?:decrease|reduce|cut|shorten|lower|drop|trim) ${each}${rests}${among} by ${amount}${among}${wide}$`],
+      [1, String.raw`^add ${amount}(?: (?:of|more|extra) rest| (?:of )?extra rest| rest)? (?:to|onto|on) ${each}(?:${rests}${among}|${kinds})${wide}$`],
+      [-1, String.raw`^(?:take|knock|shave|cut|remove|subtract)(?: off)? ${amount}(?: (?:of|less) rest| rest)?(?: off)? (?:from|off|of|on) ${each}(?:${rests}${among}|${kinds})${wide}$`],
+    ];
+    const shape = shapes.find(([, re]) => new RegExp(re).test(t));
+    if (!shape) return null;
+    const sign = shape[0];
+    const kind = /\b(?:(?:compound|main|big|heavy) (?:lifts?|exercises?|movements?)|compounds)\b/.test(t) ? "main" : /\b(?:accessor(?:y|ies)|isolation)\b/.test(t) ? "acc" : null;
+    // The whole plan: all, every, each, everything, a kind of lift, plural rests, or a standing word.
+    const wideSaid = /\b(?:all|every|each|everything|everywhere|across the board|in (?:my|the) (?:plan|program)|from now on|going forward)\b/.test(t)
+      || /\brests\b|\brest (?:periods|times|intervals|breaks)\b/.test(t) || kind || /\b(?:exercises?|lifts?|movements?|workouts?|sessions?)\b/.test(t);
+    if (!wideSaid) return null;
+    const a = /(\d{1,3}(?:\.5)?|an?|one|two|three|four|five)(?: |-)?(seconds?|secs?|s|minutes?|mins?|m)\b/.exec(t);
+    if (!a) return null;
+    const value = /^an?$/.test(a[1]) ? 1 : num(a[1]);
+    const seconds = Math.round(/^m/.test(a[2]) ? value * 60 : value);
+    if (!Number.isFinite(seconds) || (sign ? seconds < 5 || seconds > 300 : seconds < 10 || seconds > 600)) return null;
+    const kindLabel = kind === "main" ? "your main lifts" : kind === "acc" ? "your accessories" : "every exercise";
+    const amountLabel = seconds % 60 === 0 || (seconds > 60 && seconds % 30 === 0) ? `${seconds / 60} min` : `${seconds} s`;
+    const label = sign ? `${amountLabel} ${sign > 0 ? "more" : "less"} rest on ${kindLabel}` : `Rest ${amountLabel} on ${kindLabel}`;
+    return sign ? { op: "bulk_rest", kind, deltaSeconds: sign * seconds, label } : { op: "bulk_rest", kind, rest: seconds, label };
+  }
+
   function parseBulkProgramRequest(text, program, opts = {}, library = []) {
     if (!program || typeof text !== "string" || !text.trim()) return null;
     const raw = text.normalize("NFKC").trim();
@@ -3848,10 +3912,12 @@
         continue;
       }
       // 1. Replace all <equip> exercises with <equip>
-      const mRepEq = /\b(?:replace|swap|switch|convert)\s+(?:all|every)\s+(barbell|dumbbell|machine|cable|kettlebell)s?\s+exercises?\s+(?:to|with)\s+(barbell|dumbbell|machine|cable|kettlebell|bodyweight)s?(?:\s+alternatives?)?\b/i.exec(n);
+      // "Replace all my barbell lifts with dumbbells", "swap every barbell exercise for dumbbell versions",
+      // "switch my machine exercises to cables": a kind of equipment, then the kind to use instead.
+      const mRepEq = /\b(?:replace|swap(?: out)?|switch(?: out)?|convert|change|turn)\s+(?:(?:all|every|each)\s+(?:of\s+)?)?(?:my\s+|the\s+)?(barbell|dumbbell|machine|cable|kettlebell)s?\s+(?:exercises?|lifts?|movements?|moves|work|stuff)\s+(?:to|with|for|into)\s+(?:an?\s+)?(barbell|dumbbell|machine|cable|kettlebell|bodyweight)s?(?:\s+(?:alternatives?|versions?|ones|options|variations?|equivalents?|exercises?|lifts?|movements?))?\b/i.exec(n);
       if (mRepEq) {
         const fromEquip = equipCodeForWord(mRepEq[1]), toEquip = equipCodeForWord(mRepEq[2]);
-        if (fromEquip && toEquip && fromEquip !== toEquip) { ops.push({ op: "bulk_replace", fromEquip, toEquip }); continue; }
+        if (fromEquip && toEquip && fromEquip !== toEquip) { ops.push({ op: "bulk_replace", fromEquip, toEquip, label: `Swap ${mRepEq[1].toLowerCase()} lifts for ${mRepEq[2].toLowerCase()} versions` }); continue; }
       }
       // 2. Remove every outdoor / high-impact / joint-aggravating exercise
       if (/\bremove\b.*\b(?:outdoor|outside)\b/i.test(n)) { ops.push({ op: "bulk_remove", match: "outdoor" }); continue; }
@@ -3867,7 +3933,10 @@
       // 4. Change every timed plank to N seconds
       const mPlank = /\b(?:change|make|set)\s+(?:every|all)\s+(?:timed\s+)?planks?\s+(?:to|at)\s+(\d+)\s*(?:s|sec|seconds?)\b/i.exec(n);
       if (mPlank) { ops.push({ op: "bulk_prescribe", match: "plank", reps: `${Number(mPlank[1])} s` }); continue; }
-      // 5. Increase/decrease rest periods for all compound lifts
+      // 5. "Make all my rest periods 90 seconds", "add 30 seconds of rest to every exercise", "set rest on my compound lifts to 3 minutes".
+      const restOp = bulkRestRequest(n);
+      if (restOp) { ops.push(restOp); continue; }
+      // Increase/decrease rest periods for all compound lifts
       if (/\b(?:increase|more|longer)\b.*\brest\b.*\b(?:compound|main)\b/i.test(n)) { ops.push({ op: "bulk_rest", kind: "main", deltaSeconds: 30 }); continue; }
       if (/\b(?:decrease|shorter|less)\b.*\brest\b.*\b(?:compound|main)\b/i.test(n)) { ops.push({ op: "bulk_rest", kind: "main", deltaSeconds: -30 }); continue; }
       // 6. Reduce/increase overall training volume by X%
@@ -3879,8 +3948,9 @@
       // 7. Add N minutes of cardio (twice a week / every workout)
       const mCardio = /\badd\s+(\d+)\s+min(?:ute)?s?\s+(?:of\s+)?cardio(?:\s+(?:to\s+)?(every\s+workout|all\s+workouts|once|twice|2\s*x|two\s+times|three\s+times|3\s*x))?/i.exec(n);
       if (mCardio) {
-        const freq = /every|all/i.test(mCardio[2] || "") ? "all" : /three|3/i.test(mCardio[2] || "") ? 3 : /once/i.test(mCardio[2] || "") ? 1 : 2;
-        ops.push({ op: "bulk_add_cardio", minutes: Number(mCardio[1]), frequency: freq }); continue;
+        // "After every workout" and "to the end of each session" mean all of them, as "to every workout" does.
+        const freq = /every|all/i.test(mCardio[2] || "") || /\b(?:every|each|all)\s+(?:of\s+)?(?:my\s+|the\s+)?(?:workouts?|sessions?|training days?)\b/i.test(n) ? "all" : /three|3/i.test(mCardio[2] || "") ? 3 : /once/i.test(mCardio[2] || "") ? 1 : 2;
+        ops.push({ op: "bulk_add_cardio", minutes: Number(mCardio[1]), frequency: freq, label: `Add ${Number(mCardio[1])} min of cardio to ${freq === "all" ? "every workout" : freq === 1 ? "one workout a week" : `${freq} workouts a week`}` }); continue;
       }
       // 8. Reduce the number of exercises in every workout
       const mTrim = /\b(?:reduce|limit|cap)\b.*\b(?:exercises?|movements?)\b.*?(?:to\s+(\d+)|every workout)/i.exec(n);
@@ -3897,7 +3967,14 @@
       if (excludeDays.length) o.excludeDays = excludeDays;
     }
     const scope = scopeOf(normalize(raw)) === "week" ? "week" : scopeOf(normalize(raw)) === "phase" ? "phase" : "program";
-    return applyLargeScaleOperations(program, { scope, title: "Large-scale program update", reason: raw.slice(0, 260), operations: ops }, opts, library);
+    const title = ops.length === 1 && ops[0].label ? ops[0].label : "Large-scale program update";
+    // "Next week" is the week after this one, never this week again; past the plan's last week nothing changes here.
+    let week;
+    if (scope === "week" && /\bnext week\b/.test(normalize(raw)) && Number.isInteger(opts.currentWeek)) {
+      week = opts.currentWeek + 1;
+      if (week > (program.weeksTotal || 52)) return null;
+    }
+    return applyLargeScaleOperations(program, { scope, title, reason: raw.slice(0, 260), operations: ops, ...(week ? { week } : {}) }, opts, library);
   }
 
   function parseSkipWorkingSet(words){
@@ -4216,6 +4293,12 @@
   // it changes from. A day, a set or a second lift is left to the other readers.
   function parseRelativeLoad(text) {
     if (typeof text !== "string") return null;
+    // "Lower squats by 10% next week", "add 2 reps to bench this week": that week only, as "make squats 3x5 next week" is.
+    const weekly = / (?:for |in |during )?(next|this) week(?: only)?$/.exec(normalize(text).replace(/ please$/, ""));
+    if (weekly) {
+      const r = relativeLoad(normalize(text).replace(/ please$/, "").slice(0, weekly.index));
+      return r && !r.scope ? {...r, scope:"week", ...(weekly[1] === "next" ? {nextWeek:true} : {})} : null;
+    }
     // "Add 2 sets to bench every Friday", "on Fridays", "on Friday every week": that weekday in every week of the program.
     const day = / (?:(?:on )?(?:every|each) (sun|mon|tues|wednes|thurs|fri|satur)day|on (sun|mon|tues|wednes|thurs|fri|satur)days|on (sun|mon|tues|wednes|thurs|fri|satur)day (?:every|each) week)$/.exec(normalize(text).replace(/ please$/, ""));
     // "Add 2 reps to bench on my push day": that plan day in every week; the app finds its weekday.
@@ -4244,7 +4327,7 @@
     const next = / (?:next time|(?:for |in )?(?:my )?next (?:workout|session)(?: only)?|next time only|just next time|just for next time)$/.exec(body);
     if (later) { scope = "program"; body = body.slice(0, later.index); }
     else if (next) { scope = "occurrence"; body = body.slice(0, next.index); }
-    const n = String.raw`(\d{1,3}(?:\.\d{1,2})?|${Object.keys(NUM).join("|")})`, u = String.raw`(?: ?(lb|kg))?`;
+    const n = String.raw`(\d{1,3}(?:\.\d{1,2})?|${Object.keys(NUM).join("|")})`, u = String.raw`(?: ?(lb|kg|%| percent))?`;
     const lift = String.raw`(?:my |the )?([a-z][a-z' -]{1,40}?)(?: weight| load| working weight)?`;
     const forms = [
       [new RegExp(String.raw`^(increase|raise|bump(?: up)?|up) ${lift}(?: up)? by ${n}${u}$`), 2, 3, 4],
@@ -4254,6 +4337,8 @@
       [new RegExp(String.raw`^(take|knock|drop) ${n}${u} off(?: of)? ${lift}$`), 4, 2, 3],
       [new RegExp(String.raw`^go (up|down) ${n}${u} on ${lift}$`), 4, 2, 3, 1],
       [new RegExp(String.raw`^go ${n}${u} (heavier|lighter) on ${lift}$`), 4, 1, 2, 3],
+      // "Make squats 10% lighter", "make bench 5 lb heavier".
+      [new RegExp(String.raw`^(make|go) ${lift} ${n}${u} (heavier|lighter)$`), 2, 3, 4, 5],
     ];
     // Reps or sets: "add 2 reps to bench", "do two more reps on curls", "take a rep off squats", "increase bench by 2 reps",
     // "add 2 sets to bench", "remove 2 sets from curls".
@@ -4289,7 +4374,12 @@
       const word = (dirAt ? m[dirAt] : m[1]).split(" ")[0];
       const down = /^(?:decrease|lower|reduce|drop|cut|take|knock|down|lighter)$/.test(word);
       const amount = num(m[amountAt]);
-      const unit = m[unitAt] || null;
+      const unit = m[unitAt] ? m[unitAt].trim() : null;
+      // "Lower squats by 10%": a share of the planned weight, rounded to a loadable step by the app.
+      if (unit === "%" || unit === "percent") {
+        if (!Number.isFinite(amount) || amount <= 0 || amount > 50) return {exercise, scope, invalid:true, percentLimit:true};
+        return {exercise, percent:down ? -amount : amount, scope};
+      }
       if (!Number.isFinite(amount) || amount <= 0 || amount > (unit === "kg" ? 45 : 100)) return {exercise, scope, invalid:true};
       return {exercise, delta:down ? -amount : amount, unit, scope};
     }

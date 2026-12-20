@@ -60,6 +60,7 @@ jobs:
             test/accept.py \
             test/accessibility_accept.py \
             test/ai_disclosure_accept.py \
+            test/watch_coach_readonly_accept.py \
             test/backup_active_accept.py \
             test/browser_gps_commit_accept.py \
             test/cardio_countdown_accept.py \
