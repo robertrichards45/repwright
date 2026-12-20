@@ -24763,6 +24763,9 @@ async function coachChangeTurnInner(q, stage = "all") {
   if(bulkLoad){await coachBulkLoad(q,bulkLoad);return true;}
   const dayRename=C.parseDayRename(q);
   if(dayRename&&await coachDayRename(q,dayRename))return true;
+  // "Rename squats to front squats in my plan": a planned lift, not a day's name, is swapped in every week.
+  const liftRename=dayRename?.fromName&&coachLiftRename(dayRename);
+  if(liftRename){await coachReplace(q,liftRename,"program");return true;}
   const dayRemove=C.parseDayRemove(q);
   // "Skip leg day this week": the planned day named by what it trains, found on its weekday in the plan.
   if(dayRemove?.fromName){
@@ -26154,6 +26157,15 @@ function planRenameTarget(r){
   if(!p||!r)return false;
   if(Number.isInteger(r.dow))return true;
   return (p.blocks||[]).some(b=>(b.days||[]).some(d=>planNameKey(d.name)===planNameKey(r.fromName)));
+}
+// A rename whose old name is a lift in the saved plan and whose new name is another exercise is a swap, not a day rename.
+function coachLiftRename(request){
+  const p=prog();
+  if(!p||!request?.fromName||!request?.name)return null;
+  const lib=coachKnownExercises(),planned=new Set(p.blocks.flatMap(b=>b.days.flatMap(d=>d.items.map(i=>i.exId)))),context=[...planned];
+  const from=RWCoachActions.matchExercise(request.fromName,lib,context),to=RWCoachActions.matchReplacement(request.name.toLowerCase(),lib,context);
+  if(!from||!to||!planned.has(from.id)||from.id===to.id)return null;
+  return {from:request.fromName,to:request.name.toLowerCase(),scope:"program"};
 }
 async function coachDayRename(q,request){
   const p=prog();
