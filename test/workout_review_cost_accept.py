@@ -4,6 +4,15 @@ import os
 import re
 from playwright.async_api import async_playwright, expect
 
+async def _finish_tap(pg, button):
+    """Tap Finish; if the early-finish confirmation (#942) opens, confirm it. Otherwise behaves as before."""
+    await button.click()
+    confirm = pg.locator('#sheet [data-act="finishW"][data-confirmed="1"]')
+    try: await confirm.wait_for(state="visible", timeout=1200)
+    except Exception: return
+    await confirm.click()
+
+
 BASE=os.environ.get("REPWRIGHT_TEST_URL","http://127.0.0.1:3187").rstrip("/")
 
 async def automatic_backlog_foreground_only(browser):
@@ -322,7 +331,7 @@ async def main():
         }""",workout_id)
         await page.goto(BASE+"/#train")
         await page.reload()
-        await page.locator('[data-act="finishW"]').first.click()
+        await _finish_tap(page, page.locator('[data-act="finishW"]').first)
         await expect(page.get_by_role("dialog")).to_contain_text("Workout complete")
         await asyncio.wait_for(requested.wait(),timeout=8)
         assert len(events)==2,events

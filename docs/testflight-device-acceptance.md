@@ -119,7 +119,9 @@ The report is advisory: it validates record shape and manifest identity, not rea
 
 ## Gate U — interface and presentation (UI lane, 2026-12-18)
 
-Automated Chromium and Playwright WebKit checks cover layout geometry, contrast and touch targets (`test/ui_polish_accept.py`, `test/accessibility_accept.py`). They do not prove real iPhone rendering, Dynamic Type, safe areas or touch feel. Record the iPhone model, iOS version and build for each row.
+Automated Chromium and Playwright WebKit checks cover layout geometry, contrast and touch targets (`test/ui_polish_accept.py`, `test/accessibility_accept.py`). `test/gate_u_emulated_accept.py` runs U01, U03, U04, U06, U08, U09 and U13–U16 at iPhone Duo sizes in both engines, including five fold/unfold cycles mid-workout. U02 is `release_notes_accept`; U10 is `exercise_art_accept`.
+
+**Only the physical phone can confirm:** U07 (Dynamic Island and home-indicator safe areas), U08 with iOS system Larger Text (the emulation uses the app's own text size), real fold/unfold events and orientation in the native shell (U06, U14, U15), haptics and touch feel, and U12 (iPad install). They do not prove real iPhone rendering, Dynamic Type, safe areas or touch feel. Record the iPhone model, iOS version and build for each row.
 
 | ID | Scenario | Pass criterion |
 | --- | --- | --- |
@@ -135,3 +137,7 @@ Automated Chromium and Playwright WebKit checks cover layout geometry, contrast 
 | U10 | Exercise details with and without a picture | Pictures animate and pause; a close match says "Similar movement shown"; exercises without a picture say so |
 | U11 | Smallest supported iPhone (SE) | Five tab labels readable; set number, weight and reps fields don't overlap |
 | U12 | iPad, if TestFlight allows install (`supportsTablet` is false, so it runs in compatibility mode) | Centred column, nothing stretched edge to edge |
+| U13 | iPhone Duo closed (outer display), active workout | Current exercise, set table and Log set all visible; dock buttons easy to hit |
+| U14 | iPhone Duo opened mid-rest | Workout panel moves to a right-hand column, the exercise uses the full height, and the rest timer keeps counting; typed weight and reps stay |
+| U15 | iPhone Duo folded and unfolded several times mid-workout | No lost set, no reset scroll position, no duplicate timers; the side rail appears open and the bottom tab bar closed |
+| U16 | iPhone Duo open, held upright (taller than wide) | Bottom dock and bottom tab bar; nothing clipped |

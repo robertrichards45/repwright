@@ -26,7 +26,9 @@ function speechModels(env = process.env) {
   return {current:"gpt-4o-mini-tts", replacement:env.RW_REPLACEMENT_SPEECH_MODEL?.trim() || REALTIME_SPEECH_MODEL};
 }
 function textModels(provider, env = process.env) {
-  return {current:provider?.model || "gpt-4.1-mini", replacement:env.RW_REPLACEMENT_TEXT_MODEL?.trim() || "gpt-6-luna"};
+  // The comparison is outgoing vs replacement: the model named in OPENAI_MODEL, or gpt-4.1-mini (the earlier default).
+  const replacement = env.RW_REPLACEMENT_TEXT_MODEL?.trim() || "gpt-6-luna", named = env.OPENAI_MODEL?.trim();
+  return {current:named && named !== replacement ? named : "gpt-4.1-mini", replacement};
 }
 
 // Returns a validated request or an error string.

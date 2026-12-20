@@ -1,3 +1,5 @@
+const { liveModel } = require("./model-lifecycle");
+
 const PROVIDER_URL = {
   openai: "https://api.openai.com/v1/responses",
   anthropic: "https://api.anthropic.com/v1/messages"
@@ -8,7 +10,8 @@ function selectProvider(env) {
     return {
       name: "openai",
       key: env.OPENAI_API_KEY.trim(),
-      model: env.OPENAI_MODEL?.trim() || "gpt-4.1-mini"
+      // gpt-4.1-mini shuts down Jan 14, 2027 (model-lifecycle.js).
+      model: liveModel(env.OPENAI_MODEL?.trim() || "gpt-6-luna")
     };
   }
   if (env.ANTHROPIC_API_KEY?.trim()) {
@@ -47,7 +50,7 @@ async function requestCompletion(provider, {system, messages, maxTokens, json = 
   if (provider.name === "openai") {
     headers.Authorization = `Bearer ${provider.key}`;
     body = {
-      model:provider.model,
+      model:liveModel(provider.model),
       instructions:system || undefined,
       input:openAIInput(messages),
       max_output_tokens:maxTokens,
@@ -57,7 +60,7 @@ async function requestCompletion(provider, {system, messages, maxTokens, json = 
   } else {
     headers["x-api-key"] = provider.key;
     headers["anthropic-version"] = "2023-06-01";
-    body = {model:provider.model, max_tokens:maxTokens, system, messages};
+    body = {model:liveModel(provider.model), max_tokens:maxTokens, system, messages};
   }
   const started = Date.now();
   let status = "failed", result;
@@ -84,7 +87,7 @@ async function requestCompletion(provider, {system, messages, maxTokens, json = 
     if (status === "incomplete") throw new ProviderError("The AI provider didn’t return a complete answer. Try a shorter request.");
     return text;
   } finally {
-    if (onUsage) await onUsage({status, model:result?.model || provider.model, usage:result?.usage, latencyMs:Date.now() - started});
+    if (onUsage) await onUsage({status, model:result?.model || liveModel(provider.model), usage:result?.usage, latencyMs:Date.now() - started});
   }
 }
 
@@ -101,7 +104,7 @@ function modelFor(provider, feature, env = process.env) {
   if (!provider || !role) return provider?.model;
   const override = String(env[`${provider.name.toUpperCase()}_MODEL_${role}`] || "").trim();
   if (!MODEL_NAME.test(override) && feature === "dialogue-strong") return modelFor(provider, "dialogue", env);
-  return MODEL_NAME.test(override) ? override : provider.model;
+  return MODEL_NAME.test(override) ? liveModel(override) : provider.model;
 }
 function modelRegistry(provider, env = process.env) {
   if (!provider) return {};

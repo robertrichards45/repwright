@@ -6,6 +6,15 @@ the workout as done. Simulated only."""
 import asyncio, json, os, socket, subprocess, time, urllib.request
 from playwright.async_api import async_playwright
 
+async def _finish_tap(pg, button):
+    """Tap Finish; if the early-finish confirmation (#942) opens, confirm it. Otherwise behaves as before."""
+    await button.click()
+    confirm = pg.locator('#sheet [data-act="finishW"][data-confirmed="1"]')
+    try: await confirm.wait_for(state="visible", timeout=1200)
+    except Exception: return
+    await confirm.click()
+
+
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 class Fail(Exception): pass
 def check(cond, label):
@@ -83,7 +92,7 @@ async def main():
             w = (await last("watchSummary"))["live"]
             check(w["completed"] == 3 and w["exercise"] == "All sets done", "after the last set the watch says all sets are done")
             weekBefore = (await last("widgetSummary"))["summary"]["done"]
-            await pg.locator("[data-act=finishW]").first.click()
+            await _finish_tap(pg, pg.locator("[data-act=finishW]").first)
             for _ in range(10):
                 if not await pg.evaluate("()=>!!window.__rw.state.ACTIVE"): break
                 btn = pg.locator("#sheet [data-act]").filter(has_text="Finish")

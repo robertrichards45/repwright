@@ -85,6 +85,52 @@ async def main():
         await expect(guide.get_by_role("heading", name="Breathing and tempo")).to_have_count(1)
         await expect(guide.get_by_role("heading", name="Safety")).to_have_count(1)
         await guide.get_by_role("button", name="Close", exact=True).click()
+        # A date-only import counts on its entered day, not its placeholder
+        # timestamp. An invalid supplied day and a calendar marker do not count.
+        expected = await page.evaluate("""async()=>{
+          const day=new Date(), stamp=+day-60*864e5;
+          const entered=[day.getFullYear(),day.getMonth()+1,day.getDate()].map((v,i)=>String(v).padStart(i ? 2 : 4,'0')).join('-');
+          const rows=[['lib-date-only',entered,210,false],['lib-bad-date','2026-02-30',990,false],['lib-marker',entered,880,true]];
+          for(const [id,recordedDate,weight,completionOnly] of rows)
+            await RWDB.put('sessions',id,{id,name:id,start:stamp,end:stamp+1800000,dateOnly:true,recordedDate,completionOnly,
+              exercises:[{exId:'barbell-bench-press',name:'Barbell bench press',kind:'strength',
+                sets:[{id:'a',t:'n',w:String(weight),u:'lb',r:'5',done:true}]}],prs:[]});
+          const lifts=[['lib-db-each','each',35,'lb'],['lib-db-total','total',60,'lb'],
+            ['lib-db-bad','each',900,'invalid'],['lib-db-unknown',null,200,'lb']];
+          for(const [id,loadBasis,weight,u] of lifts)
+            await RWDB.put('sessions',id,{id,name:id,start:stamp,end:stamp+1800000,
+              exercises:[{exId:'dumbbell-bench-press',name:'Dumbbell bench press',kind:'strength',loadBasis,
+                sets:[{id:'a',t:'n',w:String(weight),u,r:'5',done:true}]}],prs:[]});
+          return day.toLocaleDateString(undefined,{weekday:'short',month:'short',day:'numeric'});
+        }""")
+        await page.reload()
+        await page.wait_for_function("()=>window.__brLaunch?.isReady?.()===true&&typeof exDetail==='function'")
+        await page.evaluate("()=>exDetail('barbell-bench-press')")
+        newest=guide.locator(".ex-history-list li").first
+        await expect(newest).to_contain_text(expected)
+        await expect(newest).to_contain_text("210 × 5")
+        await expect(guide.locator(".ex-history-stats > div").first.locator("b")).to_have_text("5")
+        await expect(guide.locator(".ex-history")).not_to_contain_text("990")
+        await expect(guide.locator(".ex-history")).not_to_contain_text("880")
+        await guide.get_by_role("button", name="Close", exact=True).click()
+        await page.evaluate("()=>exDetail('dumbbell-bench-press')")
+        db_guide = page.get_by_role("dialog", name="Dumbbell bench press")
+        estimates = db_guide.locator(".ex-history-estimate")
+        await expect(estimates).to_have_count(2)
+        await expect(estimates.filter(has_text="Per dumbbell")).to_contain_text("Best: ~41 lb from 35 lb × 5")
+        await expect(estimates.filter(has_text="Total weight")).to_contain_text("Best: ~70 lb from 60 lb × 5")
+        await expect(db_guide.locator(".ex-history-stats > div").first.locator("b")).to_have_text("4")
+        readback = db_guide.locator(".ex-history-list")
+        for recorded in ("35 × 5 · lb per dumbbell", "60 × 5 · lb total",
+                         "200 × 5 · lb (entry mode unknown)", "5 reps · load unavailable"):
+            await expect(readback).to_contain_text(recorded)
+        await expect(readback).not_to_contain_text("900")
+        await db_guide.get_by_role("button", name="Close", exact=True).click()
+        await page.evaluate("()=>exDetail('pull-up')")
+        pullup = page.get_by_role("dialog", name="Pull-up")
+        await expect(pullup.locator(".ex-history-list")).to_contain_text("8 reps")
+        await expect(pullup.locator(".ex-history-estimate")).to_have_count(0)
+        await pullup.get_by_role("button", name="Close", exact=True).click()
         await page.evaluate("()=>exDetail('dumbbell-lateral-raise')")
         await expect(page.locator("#sheet")).to_contain_text("You haven't logged this exercise yet")
         await browser.close()

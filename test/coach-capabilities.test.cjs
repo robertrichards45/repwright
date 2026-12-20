@@ -34,4 +34,4 @@ test("read and action tools named by the registry exist in the app", () => {
   for (const c of R.LIST) for (const m of c.via.matchAll(/tool:(\w+)/g)) assert.match(app, new RegExp(`c\\.tool==="${m[1]}"`), `${c.id}: action tool ${m[1]} handled`);
   assert.match(R.prompt(), /beyondrep-tools/);
 });
-test("docs/COACH_CAPABILITIES.md is up to date", () => assert.equal(fs.readFileSync(DOC, "utf8"), render()));
+test("docs/COACH_CAPABILITIES.md is up to date", () => assert.equal(fs.readFileSync(DOC, "utf8").replace(/\r\n/g, "\n"), render().replace(/\r\n/g, "\n")));

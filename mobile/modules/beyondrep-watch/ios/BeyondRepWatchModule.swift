@@ -1,4 +1,5 @@
 import ExpoModulesCore
+import HealthKit
 import WatchConnectivity
 
 // Keeps the latest status for the watch. Application context replaces the previous value, so the watch
@@ -77,17 +78,45 @@ final class BeyondRepWatchLink: NSObject, WCSessionDelegate {
     replyHandler(["received": keepTap(message, via: "message")])
   }
   private func keepTap(_ message: [String: Any], via: String) -> Bool {
-    guard let action = message["action"] as? String, action == "logSet",
+    guard let action = message["action"] as? String else { return false }
+    // Live heart rate from the watch's workout session: passed straight on, never stored here.
+    if action == "hr" {
+      guard let bpm = message["bpm"] as? Int, bpm > 30, bpm < 230 else { return false }
+      let id = (message["workoutId"] as? String).map { String($0.prefix(100)) } ?? ""
+      DispatchQueue.main.async { self.module?.sendEvent("onWatchHeartRate", ["bpm": bpm, "workoutId": id, "at": Date().timeIntervalSince1970 * 1000]) }
+      return true
+    }
+    guard ["logSet", "startWorkout", "workoutEnded", "skipRest", "finishWorkout"].contains(action),
           let key = message["key"] as? String, key.count <= 130 else { return false }
-    enqueue(["action": action, "key": key, "at": Date().timeIntervalSince1970 * 1000, "via": via])
+    var item: [String: Any] = ["action": action, "key": key, "at": (message["at"] as? Double) ?? Date().timeIntervalSince1970 * 1000, "via": via]
+    if action == "workoutEnded" { item["saved"] = (message["saved"] as? Bool) == true }
+    if action == "logSet" {
+      if let raw = message["repDelta"] {
+        guard let reps = raw as? Int, (-20...20).contains(reps) else { return false }
+        item["repDelta"] = reps
+      }
+      if let raw = message["weightDelta"] {
+        guard let weight = raw as? Double, weight.isFinite, (-100.0...100.0).contains(weight) else { return false }
+        item["weightDelta"] = weight
+      }
+    }
+    if let id = message["actionId"] as? String, !id.isEmpty, id.count <= 100 { item["actionId"] = id }
+
+    enqueue(item)
     return true
   }
-  // A tap the watch queued while the phone was out of reach.
+  // Taps queued while the phone was out of reach, starts from the watch, and the watch's "workout ended" result.
   func session(_ session: WCSession, didReceiveUserInfo userInfo: [String: Any]) {
-    guard let action = userInfo["action"] as? String, action == "logSet",
-          let key = userInfo["key"] as? String, key.count <= 130 else { return }
-    let at = userInfo["at"] as? Double ?? Date().timeIntervalSince1970 * 1000
-    enqueue(["action": action, "key": key, "at": at, "via": "transfer"])
+    _ = keepTap(userInfo, via: "transfer")
+  }
+
+  // Launch the watch app straight into a workout session when a BeyondRep workout starts on the phone.
+  func startWatchWorkout(_ done: @escaping (Bool) -> Void) {
+    guard HKHealthStore.isHealthDataAvailable(), WCSession.isSupported(), WCSession.default.isPaired, WCSession.default.isWatchAppInstalled else { done(false); return }
+    let config = HKWorkoutConfiguration()
+    config.activityType = .traditionalStrengthTraining
+    config.locationType = .indoor
+    HKHealthStore().startWatchApp(with: config) { ok, _ in done(ok) }
   }
   func sessionDidBecomeInactive(_ session: WCSession) {}
   func sessionDidDeactivate(_ session: WCSession) { session.activate() }
@@ -96,7 +125,7 @@ final class BeyondRepWatchLink: NSObject, WCSessionDelegate {
 public class BeyondRepWatchModule: Module {
   public func definition() -> ModuleDefinition {
     Name("BeyondRepWatch")
-    Events("onWatchAction", "onWatchActionsPending")
+    Events("onWatchAction", "onWatchActionsPending", "onWatchHeartRate")
     OnCreate {
       BeyondRepWatchLink.shared.module = self
       BeyondRepWatchLink.shared.start()
@@ -107,6 +136,9 @@ public class BeyondRepWatchModule: Module {
     }
     Function("status") { () -> [String: Bool] in BeyondRepWatchLink.shared.status() }
     Function("takePending") { () -> [[String: Any]] in BeyondRepWatchLink.shared.takePending() }
+    AsyncFunction("startWatchWorkout") { (promise: Promise) in
+      BeyondRepWatchLink.shared.startWatchWorkout { ok in promise.resolve(ok) }
+    }
     Function("updateComplication") { (json: String) -> Bool in
       guard json.count <= 4000 else { return false }
       return BeyondRepWatchLink.shared.updateComplication(json)

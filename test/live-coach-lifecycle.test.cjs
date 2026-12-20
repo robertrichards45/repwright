@@ -299,3 +299,72 @@ test("a restarted or reopened live call carries both sides of the recent convers
   await h.start();
   assert.strictEqual(h.lastBody().recent, undefined, "New chat clears the carried voice conversation");
 });
+
+test("Live Coach serializes multiple tool calls and requests one combined reply", async () => {
+  const started=[];
+  let finish;
+  const h=harness({changeTurn:words=>{
+    started.push(words);
+    return words==="first"?new Promise(r=>{finish=r;}):Promise.resolve({text:"Second"});
+  }});
+  await h.start();
+  const channel=h.peers[0].channel;
+  const tool=(id,request)=>channel.onmessage({data:JSON.stringify({type:"response.function_call_arguments.done",
+    response_id:"same",call_id:id,name:"beyondrep_change",arguments:JSON.stringify({request})})});
+  tool("a","first");tool("b","second");tool("b","duplicate");
+  assert.deepEqual(started,["first"]);assert.equal(channel.sent.length,0);
+  finish({text:"First",saved:true});
+  await new Promise(setImmediate);
+  assert.deepEqual(started,["first","second"]);
+  assert.deepEqual(channel.sent.map(message=>message.type),["conversation.item.create","conversation.item.create","response.create"]);
+});
+
+test("a new utterance discards Live Coach actions queued by the previous utterance", async () => {
+  const started=[];
+  let finish;
+  const h=harness({changeTurn:words=>{started.push(words);return new Promise(r=>{finish=r;});}});
+  await h.start();
+  const channel=h.peers[0].channel;
+  const event=(type,payload)=>channel.onmessage({data:JSON.stringify({type,...payload})});
+  event("input_audio_buffer.speech_started",{item_id:"old"});event("input_audio_buffer.speech_stopped",{item_id:"old"});
+  for(const request of ["first","must not run"])event("response.function_call_arguments.done",{response_id:"old-reply",
+    call_id:request,name:"beyondrep_change",arguments:JSON.stringify({request})});
+  event("input_audio_buffer.speech_started",{item_id:"new"});
+  finish({text:"Stale reply"});
+  await new Promise(setImmediate);
+  assert.deepEqual(started,["first"]);assert.deepEqual(channel.sent,[]);
+});
+
+test("the model cannot approve a review from the same spoken turn that proposed it",async()=>{
+  const commands=[];
+  const h=harness({changeTurn:async(words,{confirm})=>{
+    commands.push([words,confirm]);return {text:"Review",pending:!confirm,saved:confirm};
+  }});
+  await h.start();
+  const channel=h.peers[0].channel;
+  const event=(type,data)=>channel.onmessage({data:JSON.stringify({type,...data})});
+  const utterance=item_id=>{event("input_audio_buffer.speech_started",{item_id});event("input_audio_buffer.speech_stopped",{item_id});};
+  const tool=(name,call_id,args)=>event("response.function_call_arguments.done",{name,call_id,arguments:JSON.stringify(args)});
+  utterance("review");tool("beyondrep_change","a",{request:"change my plan"});
+  tool("beyondrep_confirm","b",{heard:"yes"});await new Promise(setImmediate);
+  assert.deepEqual(commands,[["change my plan",false]]);
+  assert.equal(JSON.parse(channel.sent[1].item.output).saved,false);
+  utterance("fresh-answer");tool("beyondrep_confirm","c",{heard:"yes"});await new Promise(setImmediate);
+  assert.deepEqual(commands,[["change my plan",false],["yes",true]]);
+});
+
+test("barge-in resumes only the next reply and restores ducked music while the athlete speaks",async()=>{
+  const h=harness();await h.start();
+  const channel=h.peers[0].channel,audio=h.nodes.get("#liveCoachAudio");
+  channel.readyState="open";audio.srcObject={};
+  let pauses=0,plays=0;audio.pause=()=>pauses++;audio.play=async()=>{plays++;};
+  const emit=(type,fields)=>channel.onmessage({data:JSON.stringify({type,...fields})});
+  emit("output_audio_buffer.started",{response_id:"old"});
+  emit("input_audio_buffer.speech_started",{item_id:"new"});
+  assert.equal(pauses,1);assert.ok(channel.sent.some(m=>m.type==="response.cancel"));
+  emit("input_audio_buffer.speech_stopped",{item_id:"new"});
+  emit("output_audio_buffer.started",{response_id:"old"});
+  assert.equal(plays,0);
+  emit("output_audio_buffer.started",{response_id:"new-reply"});
+  assert.equal(plays,1);
+});

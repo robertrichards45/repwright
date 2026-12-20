@@ -77,6 +77,8 @@ struct TodayWidgetView: View {
     switch family {
     case .accessoryCircular:
       ProgressRing(done: entry.summary?.done ?? 0, planned: entry.summary?.planned ?? 0, lineWidth: 4)
+    case .accessoryInline:
+      Text(entry.summary?.active == true ? "BeyondRep · Active workout" : "BeyondRep · \(title)")
     case .accessoryRectangular:
       VStack(alignment: .leading, spacing: 2) {
         Text(entry.summary?.active == true ? "IN PROGRESS" : (entry.summary?.when ?? "BEYONDREP").uppercased()).font(.caption2).bold()

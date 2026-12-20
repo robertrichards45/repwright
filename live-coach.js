@@ -1,4 +1,5 @@
 const { ProviderError } = require("./ai-provider");
+const { liveModel } = require("./model-lifecycle");
 
 const { voiceFor, coachingRule } = require("./coach-voice");
 const P = require("./public/coach-personalities");
@@ -73,7 +74,7 @@ async function startCoachCall(provider, {sdp, context, style, voice, greet, inte
   form.set("sdp", sdp);
   form.set("session", JSON.stringify({
     type:"realtime",
-    model:process.env.OPENAI_REALTIME_MODEL?.trim() || "gpt-realtime-1.5",
+    model:liveModel(process.env.OPENAI_REALTIME_MODEL?.trim() || "gpt-realtime-1.5"),
     output_modalities:["audio"],
     max_output_tokens:500,
     instructions:[
@@ -105,7 +106,7 @@ async function startCoachCall(provider, {sdp, context, style, voice, greet, inte
         noise_reduction:{type:"near_field"},
         // Transcribe the athlete's words so the app can carry both sides of the conversation across a restart.
         transcription:{model:process.env.OPENAI_TRANSCRIBE_MODEL?.trim() || "gpt-4o-mini-transcribe"},
-        turn_detection:{type:"semantic_vad", eagerness:"low", create_response:true, interrupt_response:true},
+        turn_detection:{type:"semantic_vad", eagerness:"medium", create_response:true, interrupt_response:true},
       },
       output:{voice:voiceFor(style,voice)},
     },

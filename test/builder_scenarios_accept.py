@@ -12,7 +12,7 @@ WEEKDAY = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Sa
 READ = """()=>{const ex=id=>{const r=RW.EX_RAW.find(r=>r[0].toLowerCase().normalize('NFKD').replace(/[^a-z0-9]+/g,'-').replace(/^-|-$/g,'')===id)||RW.EX_RAW.find(r=>r[0]===id);return r};
   const phase=document.querySelector('.builder-phase');
   return [...phase.querySelectorAll('.builder-session-title')].map(t=>{const list=t.closest('.list');
-    return {title:t.querySelector('b').textContent, minutes:+(/\\d+/.exec(t.querySelector('.small')?.textContent||'')||[0])[0],
+    return {title:t.querySelector('b').textContent, minutes:+(/\\d+/.exec(t.querySelector('[data-builder-session-estimate]')?.textContent||'')||[0])[0],
       items:[...list.querySelectorAll('.li[data-ex]')].map(li=>({id:li.dataset.ex, kind:li.dataset.kind, name:li.querySelector('.builder-ex>span').firstChild.textContent.trim(), dose:li.querySelector(':scope>b').textContent}))};});}"""
 
 async def build(page, profile, weekdays=None):
