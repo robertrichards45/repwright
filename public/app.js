@@ -11070,38 +11070,197 @@ function libShelf(title, items) {
   if (!items.length) return "";
   return `<section class="lib-shelf" aria-label="${esc(title)}"><h2 class="lib-shelf-title">${esc(title)}</h2><div class="lib-shelf-row">${items.map(x => `<button class="lib-card" data-act="exDetail" data-ex="${esc(x.id)}">${libTile(x, " lg")}<b>${esc(x.n)}</b><span class="small mute">${esc(x.m || "")}</span></button>`).join("")}</div></section>`;
 }
-let wlibView = "discover", wlibQ = "", wlibCat = "all", wlibLevel = "all", wlibDays = "all", wlibMaxMin = "all";
-function renderWorkoutLibraryHub() {
+const LIB_MAIN_TABS = ["programs", "discover", "workouts", "exercises"];
+let libMainTab = "programs", wlibView = "my", wlibQ = "", wlibCat = "all", wlibLevel = "all", wlibDays = "all", wlibMaxMin = "all", wlibWeeks = "all", wlibSplit = "all", wlibEquip = "all", wlibMyGym = false, wlibSafe = false;
+let wworkQ = "", wworkCat = "all", wworkMaxMin = "all", wworkEquip = "all", wworkFav = false, wworkMyGym = false;
+let lastPreviewedWorkoutId = null;
+const libScrollY = { programs: 0, discover: 0, workouts: 0, exercises: 0 };
+
+function syncLibTabFromHash() {
+  const parts = (location.hash || "").slice(1).split("/");
+  if (parts[0] === "library" && LIB_MAIN_TABS.includes(parts[1])) libMainTab = parts[1];
+  else if (S.settings?.libMainTab && LIB_MAIN_TABS.includes(S.settings.libMainTab) && parts[0] !== "library") libMainTab = S.settings.libMainTab;
+}
+function openLibraryTab(tab = "programs", opts = {}) {
+  if (!LIB_MAIN_TABS.includes(tab)) tab = "programs";
+  libMainTab = tab;
+  if (S.settings) S.settings.libMainTab = tab;
+  if (opts.wlibView) wlibView = opts.wlibView;
+  if (opts.wlibQ !== undefined) wlibQ = opts.wlibQ;
+  if (opts.wlibCat !== undefined) wlibCat = opts.wlibCat;
+  if (opts.wlibLevel !== undefined) wlibLevel = opts.wlibLevel;
+  if (opts.wlibDays !== undefined) wlibDays = opts.wlibDays;
+  if (opts.wlibMaxMin !== undefined) wlibMaxMin = opts.wlibMaxMin;
+  if (opts.wlibEquip !== undefined) wlibEquip = opts.wlibEquip;
+  if (opts.wlibMyGym !== undefined) wlibMyGym = opts.wlibMyGym;
+  if (opts.wworkQ !== undefined) wworkQ = opts.wworkQ;
+  if (opts.wworkCat !== undefined) wworkCat = opts.wworkCat;
+  if (opts.wworkEquip !== undefined) wworkEquip = opts.wworkEquip;
+  if (opts.wworkMyGym !== undefined) wworkMyGym = opts.wworkMyGym;
+  if (opts.libQ !== undefined) libQ = opts.libQ;
+  if (opts.libM !== undefined) libM = opts.libM;
+  if (opts.libE !== undefined) libE = opts.libE;
+  if (opts.libD !== undefined) libD = opts.libD;
+  if (opts.libSafe !== undefined) libSafe = opts.libSafe;
+  go(`library/${tab}`);
+}
+function activeGymEquipmentCodes() {
+  const eq = Array.isArray(S.profile?.equipment) ? S.profile.equipment : [];
+  return eq.length ? eq : null;
+}
+function libraryWorkoutItemResolve(it) {
+  const byName = EX.find(x => x.n.toLowerCase() === String(it.ex || "").toLowerCase());
+  return {
+    exId: it.exId || byName?.id || null,
+    ex: it.ex || byName?.n || "Exercise",
+    sets: Number(it.sets || 3),
+    reps: String(it.reps || "10"),
+    load: it.load || "",
+    rest: Number(it.rest ?? S.settings.restDefault ?? 90),
+    kind: it.kind || "acc",
+    note: it.note || "",
+  };
+}
+async function startStandaloneWorkout(tplOrCustom) {
+  if (!tplOrCustom) return false;
+  if (ACTIVE) {
+    toast("Finish or pause your current workout in Train first.");
+    go("train");
+    return false;
+  }
+  const rawItems = (tplOrCustom.items || []).filter(i => i.kind !== "warmup");
+  const warmupItem = (tplOrCustom.items || []).find(i => i.kind === "warmup");
+  const draft = {
+    id: uid(),
+    name: tplOrCustom.name,
+    start: Date.now(),
+    programId: null,
+    standalone: true,
+    sourceWorkoutId: tplOrCustom.id,
+    exercises: rawItems.map(libraryWorkoutItemResolve).map(makeExercise),
+    warmupNote: warmupItem?.note || "",
+    swaps: [],
+  };
+  const recent = Array.isArray(S.settings.recentLibraryWorkouts) ? S.settings.recentLibraryWorkouts : [];
+  S.settings.recentLibraryWorkouts = [tplOrCustom.id, ...recent.filter(id => id !== tplOrCustom.id)].slice(0, 8);
+  await saveState().catch(() => {});
+  const commit = view => persistManualWorkoutStart(draft, view, null);
+  if (S.settings.readinessCheckIn !== false) return readinessCheckIn(draft, { commit });
+  return commit(null);
+}
+async function addLibraryWorkoutToActiveProgram(tplOrCustom) {
   const WL = window.RWWorkoutLibrary;
-  if (!WL) return "";
+  const p = prog();
+  if (!WL || !tplOrCustom) return { ok: false, error: "Workout not found." };
+  if (!p) return { ok: false, error: "No active program to add this workout to. Start or create a program first." };
+  const added = WL.addWorkoutToProgram(p, tplOrCustom);
+  if (!added?.program) return { ok: false, error: "Could not add workout to your active program." };
+  PROGS[p.id] = added.program;
+  await saveProgram(added.program);
+  return { ok: true, program: added.program, dow: added.dow, day: added.day };
+}
+function activateSavedProgramId(pid) {
+  if (!PROGS[pid]) return false;
+  if (S.activeProgramId && S.activeProgramId !== pid && PROGS[S.activeProgramId]) {
+    S.settings.previousProgramId = S.activeProgramId;
+  }
+  S.activeProgramId = pid;
+  return true;
+}
+function renderLibraryMyPrograms() {
+  const WL = window.RWWorkoutLibrary;
   const allSaved = Object.values(PROGS || {});
   const favIds = Array.isArray(S.settings.favoritePrograms) ? S.settings.favoritePrograms : [];
   const p = prog();
   const activeCount = allSaved.filter(x => !RWDB.isArchivedPlan(x) || x.id === p?.id).length;
   const archivedCount = allSaved.filter(x => RWDB.isArchivedPlan(x) && x.id !== p?.id).length;
   const completedCount = allSaved.filter(x => x.completedAt).length;
-  const filtered = WL.filterCatalog({ q: wlibQ, category: wlibCat, level: wlibLevel, days: wlibDays, maxMin: wlibMaxMin });
+
+  let activeCard = "";
+  if (p) {
+    const wk = curWeek(p), totalW = Number(p.weeksTotal || p.blocks?.reduce((s, b) => s + (b.weeks?.length || 0), 0) || 1);
+    const blk = blockFor(p, wk);
+    const days = blk?.days || [];
+    const pct = Math.min(100, Math.max(8, Math.round((wk / Math.max(1, totalW)) * 100)));
+    const st = WL ? WL.programStatus(p, { activeProgramId: p.id, paused: !!S.pause, isArchived: false }) : (S.pause ? "Paused" : "Active");
+    activeCard = `<section class="card stack library-active-program" aria-label="Active training program">
+      <div class="row between wrap">
+        <div><span class="lib-kicker">Current Training Program</span><h2 style="margin:2px 0 0">${esc(p.name)} <span class="tag ok">${esc(st)}</span></h2></div>
+        <div class="row wrap" style="gap:6px">
+          <a class="btn sm pri" href="#plan">Continue Program</a>
+          <a class="btn sm" href="#build">Create Program</a>
+          <a class="btn sm ghost" href="#coach">Build with Coach</a>
+        </div>
+      </div>
+      <p class="small mute" style="margin:0">Week ${wk} of ${totalW}${blk?.name ? ` · ${esc(blk.name)}` : ""} · ${days.length} day${days.length === 1 ? "" : "s"}/wk</p>
+      <div class="bar" aria-hidden="true"><div style="width:${pct}%"></div></div>
+      ${days.length ? `<div class="row wrap" style="gap:6px">${days.slice(0, 5).map(d => `<span class="tag">${esc(DOWL[d.dow] || "Day")}: ${esc(d.name)}${d.est ? ` (~${d.est}m)` : ""}</span>`).join("")}</div>` : ""}
+    </section>`;
+  } else {
+    activeCard = `<section class="card stack" aria-label="No active program">
+      <div class="row between wrap">
+        <div><span class="lib-kicker">My Programs</span><h2 style="margin:2px 0 0">No active program selected</h2></div>
+        <div class="row wrap" style="gap:6px">
+          <button type="button" class="btn sm pri" data-lib-main="discover">Browse Discover</button>
+          <a class="btn sm" href="#build">Create Program</a>
+          <a class="btn sm ghost" href="#coach">Build with Coach</a>
+        </div>
+      </div>
+      <p class="small mute" style="margin:0">Choose a starter program from Discover, build a custom schedule, or ask Coach to create one.</p>
+    </section>`;
+  }
+
+  const list = wlibView === "favorites"
+    ? allSaved.filter(x => favIds.includes(x.id))
+    : wlibView === "completed"
+      ? allSaved.filter(x => x.completedAt)
+      : wlibView === "archived"
+        ? allSaved.filter(x => RWDB.isArchivedPlan(x) && x.id !== p?.id)
+        : allSaved.filter(x => !RWDB.isArchivedPlan(x) || x.id === p?.id);
 
   const renderSavedCard = saved => {
     const isArch = RWDB.isArchivedPlan(saved) && saved.id !== p?.id;
-    const st = WL.programStatus(saved, { activeProgramId: p?.id, paused: !!S.pause, isArchived: isArch });
+    const st = WL ? WL.programStatus(saved, { activeProgramId: p?.id, paused: !!S.pause, isArchived: isArch }) : (saved.id === p?.id ? "Active" : "Saved");
     const isFav = favIds.includes(saved.id);
+    const daysN = saved.blocks?.[0]?.days?.length || 0;
     return `<div class="li">
       <span class="grow"><b>${esc(saved.name)} <span class="tag ${st === "Active" ? "ok" : ""}">${esc(st)}</span></b>
-      <span class="small mute">${esc(saved.weeksTotal || 1)} weeks${saved.goal ? ` · ${esc(saved.goal)}` : ""}</span></span>
+      <span class="small mute">${esc(saved.weeksTotal || 1)} weeks${daysN ? ` · ${daysN} days/wk` : ""}${saved.goal ? ` · ${esc(saved.goal)}` : ""}${saved.source ? ` · ${esc(saved.source)}` : ""}</span></span>
       <div class="row wrap" style="gap:6px">
         <button type="button" class="btn sm ghost" data-wlib-fav="${esc(saved.id)}" aria-label="Favorite ${esc(saved.name)}">${isFav ? "★" : "☆"}</button>
-        ${saved.id !== p?.id && !isArch ? `<button type="button" class="btn sm pri" data-wlib-switch="${esc(saved.id)}">Activate</button>` : ""}
+        ${saved.id === p?.id ? `<a class="btn sm pri" href="#plan">Continue</a>` : (!isArch ? `<button type="button" class="btn sm pri" data-wlib-switch="${esc(saved.id)}">Activate</button>` : "")}
+        <button type="button" class="btn sm" data-wlib-rename="${esc(saved.id)}">Rename</button>
         <button type="button" class="btn sm" data-wlib-dup="${esc(saved.id)}">Duplicate</button>
         ${isArch ? `<button type="button" class="btn sm" data-act="restoreSavedPlan" data-id="${esc(saved.id)}">Restore</button>` : (saved.id !== p?.id ? `<button type="button" class="btn sm ghost" data-act="archiveSavedPlan" data-id="${esc(saved.id)}">Archive</button>` : "")}
         ${saved.id !== p?.id && ACTIVE?.programId !== saved.id ? `<button type="button" class="btn sm ghost" data-wlib-del="${esc(saved.id)}" aria-label="Delete ${esc(saved.name)}">✕</button>` : ""}
       </div></div>`;
   };
 
-  let body = "";
-  if (wlibView === "discover") {
-    body = `<div class="grid2">
-      <input type="search" id="wlibQ" aria-label="Search workout programs" placeholder="Search 74 programs (e.g. 5x5, home, night shift, 20-min)" value="${esc(wlibQ)}">
+  return `${activeCard}
+  <section class="card stack" id="libMyProgramsSection" aria-label="Saved training programs">
+    <div class="seg" role="tablist" aria-label="Saved program status filters">
+      ${[["my", `Active & Saved (${activeCount})`], ["favorites", `Favorites (${favIds.length})`], ["completed", `Completed (${completedCount})`], ["archived", `Archived (${archivedCount})`]].map(([k, l]) =>
+        `<button type="button" role="tab" aria-selected="${wlibView === k}" class="${wlibView === k ? "on" : ""}" data-wlib-tab="${k}">${l}</button>`).join("")}
+    </div>
+    ${list.length ? `<div class="list">${list.map(renderSavedCard).join("")}</div>` : `<p class="small mute">No programs in this section. Browse Discover or tap Build with Coach to add one.</p>`}
+  </section>`;
+}
+function renderLibraryDiscover() {
+  const WL = window.RWWorkoutLibrary;
+  if (!WL) return "";
+  const eqCodes = wlibMyGym ? activeGymEquipmentCodes() : null;
+  const filtered = WL.filterCatalog({
+    q: wlibQ, category: wlibCat, level: wlibLevel, days: wlibDays, maxMin: wlibMaxMin,
+    maxWeeks: wlibWeeks, split: wlibSplit, equipment: wlibEquip, equipmentCodes: eqCodes,
+    respectRestrictions: wlibSafe, limits: S.profile?.limits || [],
+  });
+  return `<section class="card stack" id="libDiscoverSection" aria-label="Discover training programs">
+    <div class="row between wrap">
+      <div><span class="lib-kicker">Program Discovery</span><h2 style="margin:2px 0 0">Discover Starter Programs</h2></div>
+      <a class="btn sm ghost" href="#coach">Personalize with Coach</a>
+    </div>
+    <div class="grid2">
+      <input type="search" id="wlibQ" aria-label="Search programs" placeholder="Search ${WL.listCatalog().length} programs (e.g. 5x5, home, night shift, 20-min)" value="${esc(wlibQ)}">
       <select id="wlibCat" aria-label="Program category"><option value="all">All categories (${WL.listCatalog().length})</option>${WL.CATEGORIES.map(c => `<option value="${c.id}" ${wlibCat === c.id ? "selected" : ""}>${esc(c.label)}</option>`).join("")}</select>
     </div>
     <div class="grid3">
@@ -11109,41 +11268,168 @@ function renderWorkoutLibraryHub() {
       <select id="wlibDays" aria-label="Days per week"><option value="all">Any days/wk</option>${[2,3,4,5,6].map(d => `<option value="${d}" ${String(wlibDays) === String(d) ? "selected" : ""}>${d} days/wk</option>`).join("")}</select>
       <select id="wlibMin" aria-label="Max workout duration"><option value="all">Any duration</option>${[20,30,45,60].map(m => `<option value="${m}" ${String(wlibMaxMin) === String(m) ? "selected" : ""}>≤ ${m} min</option>`).join("")}</select>
     </div>
-    <p class="small mute" style="margin:0">${filtered.length} ready-to-use program${filtered.length === 1 ? "" : "s"} shown</p>
-    <div class="list">${filtered.slice(0, 24).map(tpl => `<div class="li">
+    <details class="lib-more"${wlibWeeks !== "all" || wlibSplit !== "all" || wlibEquip !== "all" ? " open" : ""}><summary>More program filters</summary>
+      <div class="grid3">
+        <select id="wlibWeeks" aria-label="Program length"><option value="all">Any length</option>${[4,6,8,10,12].map(w => `<option value="${w}" ${String(wlibWeeks) === String(w) ? "selected" : ""}>≤ ${w} weeks</option>`).join("")}</select>
+        <select id="wlibSplit" aria-label="Training split"><option value="all">Any split</option>${[["full_body","Full body"],["upper_lower","Upper / Lower"],["ppl","Push / Pull / Legs"],["body_part","Body-part"],["tactical","Tactical"],["conditioning","Conditioning"],["express","Express"],["recovery","Mobility / Recovery"],["bodyweight","Bodyweight"]].map(([k,l]) => `<option value="${k}" ${wlibSplit === k ? "selected" : ""}>${l}</option>`).join("")}</select>
+        <select id="wlibEquip" aria-label="Required equipment"><option value="all">Any equipment</option>${[["bw","Bodyweight"],["db","Dumbbells"],["bb","Barbell"],["cb","Cables"],["mc","Machines"],["kb","Kettlebells"],["bd","Bands"]].map(([k,l]) => `<option value="${k}" ${wlibEquip === k ? "selected" : ""}>${l}</option>`).join("")}</select>
+      </div>
+    </details>
+    <div class="checks lib-toggles">
+      <label><input type="checkbox" id="wlibMyGym" ${wlibMyGym ? "checked" : ""}> Match my active gym equipment</label>
+      <label><input type="checkbox" id="wlibSafe" ${wlibSafe ? "checked" : ""}> Respect my physical restrictions</label>
+    </div>
+    <p class="small mute" style="margin:0">${filtered.length} program${filtered.length === 1 ? "" : "s"} shown</p>
+    <div class="list">${filtered.slice(0, 30).map(tpl => `<div class="li">
       <span class="grow"><b>${esc(tpl.name)}</b><span class="small mute">${esc(tpl.methodology)} · ${esc(tpl.desc)}</span></span>
-      <div class="row" style="gap:6px">
+      <div class="row wrap" style="gap:6px">
         <button type="button" class="btn sm" data-wlib-preview="${esc(tpl.id)}">Preview</button>
         <button type="button" class="btn sm pri" data-wlib-start="${esc(tpl.id)}">Start</button>
-      </div></div>`).join("") || '<p class="small mute">No programs match these filters.</p>'}</div>`;
-  } else {
-    const list = wlibView === "favorites"
-      ? allSaved.filter(x => favIds.includes(x.id))
-      : wlibView === "completed"
-        ? allSaved.filter(x => x.completedAt)
-        : wlibView === "archived"
-          ? allSaved.filter(x => RWDB.isArchivedPlan(x) && x.id !== p?.id)
-          : allSaved.filter(x => !RWDB.isArchivedPlan(x) || x.id === p?.id);
-    body = list.length ? `<div class="list">${list.map(renderSavedCard).join("")}</div>`
-      : `<p class="small mute">No programs in ${esc(wlibView)}. Browse Discover or tap Create with Coach to add one.</p>`;
-  }
-
-  return `<section class="card stack workout-library-hub" id="workoutLibraryHub" aria-label="Workout Library">
-    <div class="row between"><div><span class="lib-kicker">Workout Program Library</span><h2 style="margin:2px 0 0">Programs &amp; Plans</h2></div>
-      <a class="btn sm pri" href="#build">Create with Coach</a></div>
-    <div class="seg" role="tablist" aria-label="Program Library sections">
-      ${[["discover", `Discover (${WL.listCatalog().length})`], ["my", `My Plans (${activeCount})`], ["favorites", `Favorites (${favIds.length})`], ["completed", `Completed (${completedCount})`], ["archived", `Archived (${archivedCount})`]].map(([k, l]) =>
-        `<button type="button" role="tab" aria-selected="${wlibView === k}" class="${wlibView === k ? "on" : ""}" data-wlib-tab="${k}">${l}</button>`).join("")}
-    </div>
-    ${body}
+      </div></div>`).join("") || '<div class="empty"><b>No programs match these filters.</b><button type="button" class="btn sm" id="wlibResetFilters">Reset filters</button></div>'}</div>
   </section>`;
+}
+function openWorkoutTemplatePreview(workoutId) {
+  const WL = window.RWWorkoutLibrary;
+  const w = WL?.getWorkoutTemplate(workoutId, S.settings.customWorkouts || []);
+  if (!w) return;
+  lastPreviewedWorkoutId = w.id;
+  const recent = Array.isArray(S.settings.recentLibraryWorkouts) ? S.settings.recentLibraryWorkouts : [];
+  S.settings.recentLibraryWorkouts = [w.id, ...recent.filter(id => id !== w.id)].slice(0, 8);
+  void saveState();
+  const dlg = sheet(`<div class="stack">
+    <span class="tag">${esc(w.category || "Workout")} · ~${esc(w.estMinutes || 40)} min</span>
+    <h3>${esc(w.name)}</h3>
+    <p class="small mute">${esc(w.desc || "Individual workout session. Starting it keeps your active training program intact.")}</p>
+    <div class="list">${(w.items || []).map(it => `<div class="li"><span class="grow">${esc(it.ex)}</span><span class="num small">${esc(it.sets)} × ${esc(it.reps)}</span></div>`).join("")}</div>
+    <div class="row wrap">
+      <button type="button" class="btn pri" id="wworkPrevStart">Start Workout</button>
+      <button type="button" class="btn" id="wworkPrevAddProg">Add to Current Program</button>
+      <a class="btn ghost" href="#coach" data-act="close">Personalize with Coach</a>
+      <button type="button" class="btn ghost" data-act="close">Close</button>
+    </div></div>`);
+  dlg.querySelector("#wworkPrevStart").onclick = async () => {
+    closeSheet();
+    await startStandaloneWorkout(w);
+  };
+  dlg.querySelector("#wworkPrevAddProg").onclick = async () => {
+    const res = await addLibraryWorkoutToActiveProgram(w);
+    if (!res.ok) return toast(res.error);
+    closeSheet();
+    toast(`Added "${w.name}" to ${res.program.name} (${DOWL[res.dow] || "Day"}).`);
+  };
+}
+function openCustomWorkoutModal(existing = null) {
+  const dlg = sheet(`<div class="stack">
+    <h3>${existing ? "Edit Custom Workout" : "Create Custom Workout"}</h3>
+    <label class="f">Workout name<input type="text" id="cwkName" value="${esc(existing?.name || "")}" placeholder="e.g. Upper Push & Arms"></label>
+    <div class="grid2">
+      <label class="f">Category<select id="cwkCat">${(window.RWWorkoutLibrary?.WORKOUT_CATEGORIES || []).map(c => `<option value="${c.id}" ${existing?.category === c.id ? "selected" : ""}>${esc(c.label)}</option>`).join("")}</select></label>
+      <label class="f">Estimated minutes<input type="number" id="cwkMin" min="10" max="120" value="${esc(existing?.estMinutes || 40)}"></label>
+    </div>
+    <label class="f">Exercises (one per line: Name | sets | reps)<textarea id="cwkItems" rows="5" placeholder="Goblet squat | 3 | 12&#10;Dumbbell bench press | 3 | 10">${esc((existing?.items || []).map(i => `${i.ex} | ${i.sets} | ${i.reps}`).join("\n"))}</textarea></label>
+    <div class="row"><button type="button" class="btn pri" id="cwkSave">Save Workout</button><button type="button" class="btn ghost" data-act="close">Cancel</button></div>
+  </div>`);
+  dlg.querySelector("#cwkSave").onclick = async () => {
+    const name = dlg.querySelector("#cwkName").value.trim();
+    if (!name) return toast("Enter a workout name.");
+    const lines = dlg.querySelector("#cwkItems").value.split(/\r?\n/).map(l => l.trim()).filter(Boolean);
+    const items = lines.map(l => {
+      const [ex, sets, reps] = l.split("|").map(s => s.trim());
+      return { ex: ex || "Bodyweight squat", sets: Math.max(1, Number(sets) || 3), reps: reps || "10", load: "", rest: 90, kind: "main", note: "" };
+    });
+    if (!items.length) return toast("Add at least one exercise.");
+    const list = Array.isArray(S.settings.customWorkouts) ? [...S.settings.customWorkouts] : [];
+    const obj = {
+      id: existing?.id || `cwk_${Date.now().toString(36)}`,
+      name,
+      category: dlg.querySelector("#cwkCat").value || "full",
+      level: "intermediate",
+      estMinutes: Math.max(10, Math.min(120, Number(dlg.querySelector("#cwkMin").value) || 40)),
+      equipment: ["bw"],
+      desc: "Custom saved workout.",
+      items,
+    };
+    const idx = list.findIndex(x => x.id === obj.id);
+    if (idx >= 0) list[idx] = obj; else list.unshift(obj);
+    S.settings.customWorkouts = list;
+    await saveState();
+    closeSheet();
+    toast(`Saved "${obj.name}" to Workouts.`);
+    render();
+  };
+}
+function renderLibraryWorkouts() {
+  const WL = window.RWWorkoutLibrary;
+  if (!WL) return "";
+  const custom = Array.isArray(S.settings.customWorkouts) ? S.settings.customWorkouts : [];
+  const favIds = Array.isArray(S.settings.favoriteWorkouts) ? S.settings.favoriteWorkouts : [];
+  const eqCodes = wworkMyGym ? activeGymEquipmentCodes() : null;
+  const list = WL.filterWorkouts({
+    q: wworkQ, category: wworkCat, maxMin: wworkMaxMin, equipment: wworkEquip,
+    equipmentCodes: eqCodes, favIds: wworkFav ? favIds : null, customWorkouts: custom,
+  });
+  return `<section class="card stack" id="libWorkoutsSection" aria-label="Individual workouts library">
+    <div class="row between wrap">
+      <div><span class="lib-kicker">Standalone Sessions</span><h2 style="margin:2px 0 0">Workouts</h2></div>
+      <div class="row wrap" style="gap:6px">
+        <button type="button" class="btn sm pri" id="wworkCreateBtn">${ic("plus", 16)} Create Workout</button>
+        <a class="btn sm ghost" href="#coach">Ask Coach</a>
+      </div>
+    </div>
+    <p class="small mute" style="margin:0">Individual sessions you can start anytime without changing your active training program, or add to your program.</p>
+    <div class="grid2">
+      <input type="search" id="wworkQ" aria-label="Search workouts" placeholder="Search workouts (e.g. chest, hotel, cardio, core)" value="${esc(wworkQ)}">
+      <select id="wworkCat" aria-label="Workout category"><option value="all">All workout types</option>${WL.WORKOUT_CATEGORIES.map(c => `<option value="${c.id}" ${wworkCat === c.id ? "selected" : ""}>${esc(c.label)}</option>`).join("")}</select>
+    </div>
+    <div class="grid2">
+      <select id="wworkMin" aria-label="Max duration"><option value="all">Any duration</option>${[20,30,45,60].map(m => `<option value="${m}" ${String(wworkMaxMin) === String(m) ? "selected" : ""}>≤ ${m} min</option>`).join("")}</select>
+      <select id="wworkEquip" aria-label="Equipment"><option value="all">Any equipment</option>${[["bw","Bodyweight / Home"],["db","Dumbbells"],["bb","Barbell"],["cb","Cables"],["tm","Treadmill"],["bk","Bike"]].map(([k,l]) => `<option value="${k}" ${wworkEquip === k ? "selected" : ""}>${l}</option>`).join("")}</select>
+    </div>
+    <div class="checks lib-toggles">
+      <label><input type="checkbox" id="wworkFav" ${wworkFav ? "checked" : ""}> Favorites (${favIds.length})</label>
+      <label><input type="checkbox" id="wworkMyGym" ${wworkMyGym ? "checked" : ""}> Match my active gym equipment</label>
+    </div>
+    <div class="list">${list.map(w => {
+      const isFav = favIds.includes(w.id);
+      return `<div class="li">
+        <span class="grow"><b>${esc(w.name)}${w.custom ? ` <span class="tag">Custom</span>` : ""}</b>
+        <span class="small mute">~${esc(w.estMinutes || 40)} min · ${(w.items || []).length} movements · ${esc(w.desc || "")}</span></span>
+        <div class="row wrap" style="gap:6px">
+          <button type="button" class="btn sm ghost" data-wwork-fav="${esc(w.id)}" aria-label="Favorite ${esc(w.name)}">${isFav ? "★" : "☆"}</button>
+          <button type="button" class="btn sm" data-wwork-preview="${esc(w.id)}">Preview</button>
+          <button type="button" class="btn sm pri" data-wwork-start="${esc(w.id)}">Start</button>
+          <button type="button" class="btn sm" data-wwork-add="${esc(w.id)}">Add to Program</button>
+          <button type="button" class="btn sm ghost" data-wwork-dup="${esc(w.id)}">Duplicate</button>
+          ${w.custom ? `<button type="button" class="btn sm ghost" data-wwork-edit="${esc(w.id)}">Edit</button>` : ""}
+        </div></div>`;
+    }).join("") || '<p class="small mute">No workouts match these filters.</p>'}</div>
+  </section>`;
+}
+function renderLibraryExercisesTab() {
+  const full = EX.filter(x => guideOf(x)).length, refs = EX.filter(x => x.reference).length;
+  return `<section class="card library-overview" id="libExercisesSection" aria-label="Exercise library search">
+    <header class="lib-hero"><span class="lib-kicker">Exercise Library</span><h2>Exercises</h2>
+      <div class="lib-stats"><div><b>${EX.length}</b><span>Exercises</span></div><div><b>${full}</b><span>Full guides</span></div><div><b id="libFavCount">${S.favorites.length}</b><span>Favorites</span></div></div>
+      <p class="small mute lib-intro">Search by name, alias (RDL, OHP) or muscle. ${refs} reference entries add written instructions and can be logged manually. Opening any exercise preserves your workout, music, timers, and scroll position.</p></header>
+    <div class="lib-search">${ic("search", 18)}<input type="search" id="libQ" aria-label="Search exercises" placeholder="Search exercises, aliases, muscles" value="${esc(libQ)}" autocomplete="off" enterkeyhint="search"><button type="button" class="lib-clear" id="libClear" aria-label="Clear search" ${libQ ? "" : "hidden"}>×</button></div>
+    <div class="lib-chips" role="group" aria-label="Muscle group">${LIB_MUSCLE_CHIPS.map(([k, l]) => `<button type="button" class="lib-chip" data-lib-muscle="${k}" aria-pressed="${libM === k}">${l}</button>`).join("")}</div>
+    <div class="lib-chips" role="group" aria-label="Equipment">${LIB_EQUIP.map(([k, l]) => `<button type="button" class="lib-chip" data-lib-equip="${k}" aria-pressed="${libE === k}">${l}</button>`).join("")}</div>
+    <details class="lib-more"${libP !== "all" || libD !== "all" || (libM !== "all" && !LIB_MUSCLE_CHIPS.some(([k]) => k === libM)) ? " open" : ""}><summary>More filters</summary>
+      <div class="grid3"><select id="libM" aria-label="Muscle"><option value="all">All muscles</option>${RW.MUSCLES.map(m => `<option ${m === libM ? "selected" : ""}>${m}</option>`).join("")}</select>
+      <select id="libP" aria-label="Movement pattern"><option value="all">All patterns</option>${Object.entries(PATTERNS).map(([k, l]) => `<option value="${k}" ${k === libP ? "selected" : ""}>${l}</option>`).join("")}</select>
+      <select id="libD" aria-label="Difficulty"><option value="all">Any difficulty</option>${["beginner","intermediate","advanced"].map(d => `<option ${d === libD ? "selected" : ""}>${d}</option>`).join("")}</select></div></details>
+    <div class="checks lib-toggles"><label><input type="checkbox" id="libSafe" ${libSafe ? "checked" : ""}> My equipment &amp; avoidance rules</label><label><input type="checkbox" id="libFav" ${libFav ? "checked" : ""}> Favorites</label><label><input type="checkbox" id="libGuide" ${libGuide ? "checked" : ""}> Full guides only</label></div></section>
+  <div id="libShelves"></div>
+  <div class="lib-results-head"><p class="lib-count" id="libCount" role="status" aria-live="polite"></p>
+    <label class="lib-sort"><span class="sr-only">Sort</span><select id="libSort" aria-label="Sort exercises">${[["az","A–Z by pattern"],["name","A–Z"],["used","Most logged"],["recent","Recently logged"]].map(([k, l]) => `<option value="${k}" ${k === libSort ? "selected" : ""}>${l}</option>`).join("")}</select></label></div>
+  <div class="card list lib-list" id="libList"></div>
+  <button class="btn" data-act="customEx">${ic("plus",18)} Add a custom exercise</button>`;
 }
 function openLibraryProgramPreview(tplId) {
   const WL = window.RWWorkoutLibrary;
   const tpl = WL?.getTemplate(tplId);
   if (!tpl) return;
   const days = tpl.buildDays();
-  const favIds = Array.isArray(S.settings.favoritePrograms) ? S.settings.favoritePrograms : [];
   const dlg = sheet(`<div class="stack">
     <span class="tag">${esc(tpl.methodology)}</span>
     <h3>${esc(tpl.name)}</h3>
@@ -11154,7 +11440,7 @@ function openLibraryProgramPreview(tplId) {
     </div>`).join("")}</div>
     <div class="row wrap">
       <button type="button" class="btn pri" id="wlibPrevStart">Start Program</button>
-      <button type="button" class="btn" id="wlibPrevSave">Save to My Plans</button>
+      <button type="button" class="btn" id="wlibPrevSave">Save to My Programs</button>
       <a class="btn ghost" href="#build" data-act="close">Customize with Coach</a>
       <button type="button" class="btn ghost" data-act="close">Close</button>
     </div></div>`);
@@ -11162,7 +11448,7 @@ function openLibraryProgramPreview(tplId) {
     const progObj = WL.materializeProgram(tpl.id, { profile: S.profile });
     if (!progObj) return;
     PROGS[progObj.id] = progObj;
-    S.activeProgramId = progObj.id;
+    activateSavedProgramId(progObj.id);
     S.startDate = ymd(mondayOf(new Date()));
     await saveProgram(progObj);
     await saveState();
@@ -11176,29 +11462,32 @@ function openLibraryProgramPreview(tplId) {
     PROGS[progObj.id] = progObj;
     await saveProgram(progObj);
     closeSheet();
-    toast(`Saved "${progObj.name}" to My Plans.`);
+    toast(`Saved "${progObj.name}" to My Programs.`);
     render();
   };
 }
 VIEWS.library = () => {
-  const full = EX.filter(x => guideOf(x)).length, refs = EX.filter(x => x.reference).length;
-  return `<div class="stack library-page">${renderWorkoutLibraryHub()}<section class="card library-overview" aria-label="Exercise search">
-    <header class="lib-hero"><span class="lib-kicker">Exercise library</span><h1>Library</h1>
-      <div class="lib-stats"><div><b>${EX.length}</b><span>Exercises</span></div><div><b>${full}</b><span>Full guides</span></div><div><b id="libFavCount">${S.favorites.length}</b><span>Favorites</span></div></div>
-      <p class="small mute lib-intro">Search by name, alias (RDL, OHP) or muscle. ${refs} reference entries add written instructions and can be logged manually.</p></header>
-    <div class="lib-search">${ic("search", 18)}<input type="search" id="libQ" aria-label="Search exercises" placeholder="Search exercises, aliases, muscles" value="${esc(libQ)}" autocomplete="off" enterkeyhint="search"><button type="button" class="lib-clear" id="libClear" aria-label="Clear search" ${libQ ? "" : "hidden"}>×</button></div>
-    <div class="lib-chips" role="group" aria-label="Muscle group">${LIB_MUSCLE_CHIPS.map(([k, l]) => `<button type="button" class="lib-chip" data-lib-muscle="${k}" aria-pressed="${libM === k}">${l}</button>`).join("")}</div>
-    <div class="lib-chips" role="group" aria-label="Equipment">${LIB_EQUIP.map(([k, l]) => `<button type="button" class="lib-chip" data-lib-equip="${k}" aria-pressed="${libE === k}">${l}</button>`).join("")}</div>
-    <details class="lib-more"${libP !== "all" || libD !== "all" || (libM !== "all" && !LIB_MUSCLE_CHIPS.some(([k]) => k === libM)) ? " open" : ""}><summary>More filters</summary>
-      <div class="grid3"><select id="libM" aria-label="Muscle"><option value="all">All muscles</option>${RW.MUSCLES.map(m => `<option ${m === libM ? "selected" : ""}>${m}</option>`).join("")}</select>
-      <select id="libP" aria-label="Movement pattern"><option value="all">All patterns</option>${Object.entries(PATTERNS).map(([k, l]) => `<option value="${k}" ${k === libP ? "selected" : ""}>${l}</option>`).join("")}</select>
-      <select id="libD" aria-label="Difficulty"><option value="all">Any difficulty</option>${["beginner","intermediate","advanced"].map(d => `<option ${d === libD ? "selected" : ""}>${d}</option>`).join("")}</select></div></details>
-    <div class="checks lib-toggles"><label><input type="checkbox" id="libSafe" ${libSafe ? "checked" : ""}> My equipment & avoidance rules</label><label><input type="checkbox" id="libFav" ${libFav ? "checked" : ""}> Favorites</label><label><input type="checkbox" id="libGuide" ${libGuide ? "checked" : ""}> Full guides only</label></div></section>
-  <div id="libShelves"></div>
-  <div class="lib-results-head"><p class="lib-count" id="libCount" role="status" aria-live="polite"></p>
-    <label class="lib-sort"><span class="sr-only">Sort</span><select id="libSort" aria-label="Sort exercises">${[["az","A–Z by pattern"],["name","A–Z"],["used","Most logged"],["recent","Recently logged"]].map(([k, l]) => `<option value="${k}" ${k === libSort ? "selected" : ""}>${l}</option>`).join("")}</select></label></div>
-  <div class="card list lib-list" id="libList"></div>
-  <button class="btn" data-act="customEx">${ic("plus",18)} Add a custom exercise</button></div>`;
+  syncLibTabFromHash();
+  const tabHtml = libMainTab === "programs"
+    ? renderLibraryMyPrograms()
+    : libMainTab === "discover"
+      ? renderLibraryDiscover()
+      : libMainTab === "workouts"
+        ? renderLibraryWorkouts()
+        : renderLibraryExercisesTab();
+  return `<div class="stack library-page" id="libraryRoot">
+    <header class="card stack" style="gap:10px">
+      <div class="row between wrap">
+        <div><span class="lib-kicker">Forged Performance</span><h1 style="margin:2px 0 0">Library</h1></div>
+        <span class="small mute">Programs · Workouts · Exercises</span>
+      </div>
+      <nav class="seg seg-grid" role="tablist" aria-label="Library sections">
+        ${[["programs", "My Programs"], ["discover", "Discover"], ["workouts", "Workouts"], ["exercises", "Exercises"]].map(([k, label]) =>
+          `<button type="button" role="tab" aria-selected="${libMainTab === k}" class="${libMainTab === k ? "on" : ""}" data-lib-main="${k}">${label}</button>`).join("")}
+      </nav>
+    </header>
+    ${tabHtml}
+  </div>`;
 };
 function libFiltered() {
   const q = libQ.toLowerCase().trim(); const ali = RW.ALIASES[q];
@@ -11224,7 +11513,6 @@ function libDraw() {
   listEl.innerHTML = list.length ? html + (list.length > libLimit ? `<button class="btn lib-more-btn" data-act="libMore">Show more (${list.length - libLimit} left)</button>` : "")
     : `<div class="empty lib-empty"><b>Nothing matches.</b><span>Try another word, clear a filter${libSafe ? ", or turn off “My equipment & avoidance rules”" : ""}.</span><button class="btn sm" data-act="libReset">Clear filters</button></div>`;
   $("#libCount").textContent = `${list.length} exercise${list.length === 1 ? "" : "s"}`;
-  // Shelves only when browsing without a search or filters.
   const browsing = !q && libM === "all" && libP === "all" && libD === "all" && libE === "all" && !libFav && !libGuide;
   const favs = S.favorites.map(id => EXI.get(id)).filter(Boolean).slice(0, 12);
   const recent = [...usage.entries()].sort((a, b) => b[1].last - a[1].last).map(([id]) => EXI.get(id)).filter(Boolean).slice(0, 12);
@@ -11232,39 +11520,16 @@ function libDraw() {
   $("#libFavCount").textContent = S.favorites.length;
 }
 VIEWS.library.after = () => {
-  const sync = () => {
-    document.querySelectorAll("[data-lib-muscle]").forEach(b => b.setAttribute("aria-pressed", String(b.dataset.libMuscle === libM)));
-    document.querySelectorAll("[data-lib-equip]").forEach(b => b.setAttribute("aria-pressed", String(b.dataset.libEquip === libE)));
-    $("#libM").value = libM; $("#libClear").hidden = !libQ;
-  };
-  const redraw = () => { libLimit = 120; sync(); libDraw(); };
-  $("#libQ").addEventListener("input", e => { libQ = e.target.value; redraw(); });
-  $("#libClear").addEventListener("click", () => { libQ = ""; $("#libQ").value = ""; redraw(); $("#libQ").focus(); });
-  [["libM", v => libM = v], ["libP", v => libP = v], ["libD", v => libD = v], ["libSort", v => libSort = v]].forEach(([id, f]) => $("#" + id).addEventListener("change", e => { f(e.target.value); redraw(); }));
-  $("#libSafe").addEventListener("change", e => { libSafe = e.target.checked; redraw(); }); $("#libFav").addEventListener("change", e => { libFav = e.target.checked; redraw(); });
-  $("#libGuide").addEventListener("change", e => { libGuide = e.target.checked; redraw(); });
-  document.querySelectorAll("[data-lib-muscle]").forEach(b => b.addEventListener("click", () => { libM = b.dataset.libMuscle; redraw(); }));
-  const hub = $("#workoutLibraryHub");
-  if (hub) {
-    hub.querySelectorAll("[data-wlib-tab]").forEach(b => b.onclick = () => { wlibView = b.dataset.wlibTab; render(); });
-    if ($("#wlibQ")) $("#wlibQ").oninput = e => { wlibQ = e.target.value; render(); $("#wlibQ")?.focus(); };
-    if ($("#wlibCat")) $("#wlibCat").onchange = e => { wlibCat = e.target.value; render(); };
-    if ($("#wlibLevel")) $("#wlibLevel").onchange = e => { wlibLevel = e.target.value; render(); };
-    if ($("#wlibDays")) $("#wlibDays").onchange = e => { wlibDays = e.target.value; render(); };
-    if ($("#wlibMin")) $("#wlibMin").onchange = e => { wlibMaxMin = e.target.value; render(); };
-    hub.querySelectorAll("[data-wlib-preview]").forEach(b => b.onclick = () => openLibraryProgramPreview(b.dataset.wlibPreview));
-    hub.querySelectorAll("[data-wlib-start]").forEach(b => b.onclick = async () => {
-      const progObj = window.RWWorkoutLibrary?.materializeProgram(b.dataset.wlibStart, { profile: S.profile });
-      if (!progObj) return;
-      PROGS[progObj.id] = progObj;
-      S.activeProgramId = progObj.id;
-      S.startDate = ymd(mondayOf(new Date()));
-      await saveProgram(progObj);
-      await saveState();
-      toast(`Started "${progObj.name}".`);
-      go("plan");
-    });
-    hub.querySelectorAll("[data-wlib-fav]").forEach(b => b.onclick = () => {
+  const root = $("#libraryRoot");
+  if (!root) return;
+  root.querySelectorAll("[data-lib-main]").forEach(b => b.onclick = () => {
+    libScrollY[libMainTab] = window.scrollY;
+    openLibraryTab(b.dataset.libMain);
+  });
+
+  if (libMainTab === "programs") {
+    root.querySelectorAll("[data-wlib-tab]").forEach(b => b.onclick = () => { wlibView = b.dataset.wlibTab; render(); });
+    root.querySelectorAll("[data-wlib-fav]").forEach(b => b.onclick = () => {
       const pid = b.dataset.wlibFav;
       const favs = new Set(S.settings.favoritePrograms || []);
       if (favs.has(pid)) favs.delete(pid); else favs.add(pid);
@@ -11272,15 +11537,30 @@ VIEWS.library.after = () => {
       void saveState();
       render();
     });
-    hub.querySelectorAll("[data-wlib-switch]").forEach(b => b.onclick = async () => {
+    root.querySelectorAll("[data-wlib-switch]").forEach(b => b.onclick = async () => {
       const pid = b.dataset.wlibSwitch;
-      if (!PROGS[pid]) return;
-      S.activeProgramId = pid;
+      if (!activateSavedProgramId(pid)) return;
       await saveState();
       toast(`Switched to "${PROGS[pid].name}".`);
       render();
     });
-    hub.querySelectorAll("[data-wlib-dup]").forEach(b => b.onclick = async () => {
+    root.querySelectorAll("[data-wlib-rename]").forEach(b => b.onclick = () => {
+      const src = PROGS[b.dataset.wlibRename];
+      if (!src) return;
+      const dlg = sheet(`<div class="stack"><h3>Rename Program</h3>
+        <label class="f">Program name<input type="text" id="renameProgInput" value="${esc(src.name)}"></label>
+        <div class="row"><button type="button" class="btn pri" id="renameProgSave">Save</button><button type="button" class="btn ghost" data-act="close">Cancel</button></div></div>`);
+      dlg.querySelector("#renameProgSave").onclick = async () => {
+        const nextName = dlg.querySelector("#renameProgInput").value.trim();
+        if (!nextName) return toast("Enter a program name.");
+        src.name = nextName;
+        await saveProgram(src);
+        closeSheet();
+        toast(`Renamed to "${nextName}".`);
+        render();
+      };
+    });
+    root.querySelectorAll("[data-wlib-dup]").forEach(b => b.onclick = async () => {
       const src = PROGS[b.dataset.wlibDup];
       if (!src) return;
       const copy = JSON.parse(JSON.stringify(src));
@@ -11292,7 +11572,7 @@ VIEWS.library.after = () => {
       toast(`Duplicated "${src.name}".`);
       render();
     });
-    hub.querySelectorAll("[data-wlib-del]").forEach(b => b.onclick = async () => {
+    root.querySelectorAll("[data-wlib-del]").forEach(b => b.onclick = async () => {
       const pid = b.dataset.wlibDel;
       if (!PROGS[pid] || pid === prog()?.id) return;
       if (b.dataset.armed !== "1") { b.dataset.armed = "1"; b.textContent = "Confirm"; return; }
@@ -11301,9 +11581,95 @@ VIEWS.library.after = () => {
       toast("Program deleted.");
       render();
     });
+  } else if (libMainTab === "discover") {
+    if ($("#wlibQ")) $("#wlibQ").oninput = e => { wlibQ = e.target.value; render(); $("#wlibQ")?.focus(); };
+    if ($("#wlibCat")) $("#wlibCat").onchange = e => { wlibCat = e.target.value; render(); };
+    if ($("#wlibLevel")) $("#wlibLevel").onchange = e => { wlibLevel = e.target.value; render(); };
+    if ($("#wlibDays")) $("#wlibDays").onchange = e => { wlibDays = e.target.value; render(); };
+    if ($("#wlibMin")) $("#wlibMin").onchange = e => { wlibMaxMin = e.target.value; render(); };
+    if ($("#wlibWeeks")) $("#wlibWeeks").onchange = e => { wlibWeeks = e.target.value; render(); };
+    if ($("#wlibSplit")) $("#wlibSplit").onchange = e => { wlibSplit = e.target.value; render(); };
+    if ($("#wlibEquip")) $("#wlibEquip").onchange = e => { wlibEquip = e.target.value; render(); };
+    if ($("#wlibMyGym")) $("#wlibMyGym").onchange = e => { wlibMyGym = e.target.checked; render(); };
+    if ($("#wlibSafe")) $("#wlibSafe").onchange = e => { wlibSafe = e.target.checked; render(); };
+    if ($("#wlibResetFilters")) $("#wlibResetFilters").onclick = () => {
+      wlibQ = ""; wlibCat = "all"; wlibLevel = "all"; wlibDays = "all"; wlibMaxMin = "all"; wlibWeeks = "all"; wlibSplit = "all"; wlibEquip = "all"; wlibMyGym = false; wlibSafe = false;
+      render();
+    };
+    root.querySelectorAll("[data-wlib-preview]").forEach(b => b.onclick = () => openLibraryProgramPreview(b.dataset.wlibPreview));
+    root.querySelectorAll("[data-wlib-start]").forEach(b => b.onclick = async () => {
+      const progObj = window.RWWorkoutLibrary?.materializeProgram(b.dataset.wlibStart, { profile: S.profile });
+      if (!progObj) return;
+      PROGS[progObj.id] = progObj;
+      activateSavedProgramId(progObj.id);
+      S.startDate = ymd(mondayOf(new Date()));
+      await saveProgram(progObj);
+      await saveState();
+      toast(`Started "${progObj.name}".`);
+      go("plan");
+    });
+  } else if (libMainTab === "workouts") {
+    const WL = window.RWWorkoutLibrary;
+    const custom = Array.isArray(S.settings.customWorkouts) ? S.settings.customWorkouts : [];
+    if ($("#wworkCreateBtn")) $("#wworkCreateBtn").onclick = () => openCustomWorkoutModal();
+    if ($("#wworkQ")) $("#wworkQ").oninput = e => { wworkQ = e.target.value; render(); $("#wworkQ")?.focus(); };
+    if ($("#wworkCat")) $("#wworkCat").onchange = e => { wworkCat = e.target.value; render(); };
+    if ($("#wworkMin")) $("#wworkMin").onchange = e => { wworkMaxMin = e.target.value; render(); };
+    if ($("#wworkEquip")) $("#wworkEquip").onchange = e => { wworkEquip = e.target.value; render(); };
+    if ($("#wworkFav")) $("#wworkFav").onchange = e => { wworkFav = e.target.checked; render(); };
+    if ($("#wworkMyGym")) $("#wworkMyGym").onchange = e => { wworkMyGym = e.target.checked; render(); };
+    root.querySelectorAll("[data-wwork-fav]").forEach(b => b.onclick = () => {
+      const wid = b.dataset.wworkFav;
+      const favs = new Set(S.settings.favoriteWorkouts || []);
+      if (favs.has(wid)) favs.delete(wid); else favs.add(wid);
+      S.settings.favoriteWorkouts = [...favs];
+      void saveState();
+      render();
+    });
+    root.querySelectorAll("[data-wwork-preview]").forEach(b => b.onclick = () => openWorkoutTemplatePreview(b.dataset.wworkPreview));
+    root.querySelectorAll("[data-wwork-start]").forEach(b => b.onclick = async () => {
+      const w = WL?.getWorkoutTemplate(b.dataset.wworkStart, custom);
+      await startStandaloneWorkout(w);
+    });
+    root.querySelectorAll("[data-wwork-add]").forEach(b => b.onclick = async () => {
+      const w = WL?.getWorkoutTemplate(b.dataset.wworkAdd, custom);
+      const res = await addLibraryWorkoutToActiveProgram(w);
+      if (!res.ok) return toast(res.error);
+      toast(`Added "${w.name}" to ${res.program.name} (${DOWL[res.dow] || "Day"}).`);
+    });
+    root.querySelectorAll("[data-wwork-dup]").forEach(b => b.onclick = async () => {
+      const src = WL?.getWorkoutTemplate(b.dataset.wworkDup, custom);
+      if (!src) return;
+      const copy = { ...JSON.parse(JSON.stringify(src)), id: `cwk_${Date.now().toString(36)}`, name: `${src.name} (Copy)` };
+      S.settings.customWorkouts = [copy, ...custom];
+      await saveState();
+      toast(`Saved "${copy.name}" to Workouts.`);
+      render();
+    });
+    root.querySelectorAll("[data-wwork-edit]").forEach(b => b.onclick = () => {
+      const w = custom.find(x => x.id === b.dataset.wworkEdit);
+      if (w) openCustomWorkoutModal(w);
+    });
+  } else if (libMainTab === "exercises") {
+    const sync = () => {
+      document.querySelectorAll("[data-lib-muscle]").forEach(b => b.setAttribute("aria-pressed", String(b.dataset.libMuscle === libM)));
+      document.querySelectorAll("[data-lib-equip]").forEach(b => b.setAttribute("aria-pressed", String(b.dataset.libEquip === libE)));
+      $("#libM").value = libM; $("#libClear").hidden = !libQ;
+    };
+    const redraw = () => { libLimit = 120; sync(); libDraw(); };
+    $("#libQ").addEventListener("input", e => { libQ = e.target.value; redraw(); });
+    $("#libClear").addEventListener("click", () => { libQ = ""; $("#libQ").value = ""; redraw(); $("#libQ").focus(); });
+    [["libM", v => libM = v], ["libP", v => libP = v], ["libD", v => libD = v], ["libSort", v => libSort = v]].forEach(([id, f]) => $("#" + id).addEventListener("change", e => { f(e.target.value); redraw(); }));
+    $("#libSafe").addEventListener("change", e => { libSafe = e.target.checked; redraw(); }); $("#libFav").addEventListener("change", e => { libFav = e.target.checked; redraw(); });
+    $("#libGuide").addEventListener("change", e => { libGuide = e.target.checked; redraw(); });
+    document.querySelectorAll("[data-lib-muscle]").forEach(b => b.addEventListener("click", () => { libM = b.dataset.libMuscle; redraw(); }));
+    document.querySelectorAll("[data-lib-equip]").forEach(b => b.addEventListener("click", () => { libE = b.dataset.libEquip; redraw(); }));
+    libDraw();
   }
-  document.querySelectorAll("[data-lib-equip]").forEach(b => b.addEventListener("click", () => { libE = b.dataset.libEquip; redraw(); }));
-  libDraw();
+
+  const savedY = libScrollY[libMainTab] || 0;
+  if (savedY > 0) requestAnimationFrame(() => { if (route() === "library") window.scrollTo(0, savedY); });
+  window.onscroll = () => { if (route() === "library") libScrollY[libMainTab] = window.scrollY; };
 };
 /* Written coaching notes shared by every exercise in a movement pattern. Breathing and tempo follow
    common strength-coaching practice; they are defaults, not prescriptions. */
@@ -27056,6 +27422,133 @@ async function ask(q,options={}) {
     if(!coachBusy&&coachTypedQueue.length){const next=coachTypedQueue.shift();setTimeout(()=>{void ask(next.q,next.options);},0);}
   }
 }
+async function handleCoachLibraryRequest(q) {
+  const WL = window.RWWorkoutLibrary;
+  const text = String(q || "").trim();
+  const norm = text.toLowerCase();
+  if (!norm) return false;
+
+  // 1. Switch back to previous program
+  if (/\bswitch back to (?:my )?previous program\b|\bprevious program\b/.test(norm) && /\bswitch|return|go back|restore\b/.test(norm)) {
+    const prevId = S.settings?.previousProgramId;
+    if (!prevId || !PROGS[prevId]) {
+      await coachPost(q, "I couldn’t find a previous program to switch back to. Opening My Programs so you can choose one.");
+      openLibraryTab("programs");
+      return true;
+    }
+    activateSavedProgramId(prevId);
+    await saveState();
+    await coachPost(q, `Switched back to "${PROGS[prevId].name}". Your workout history and progression data are preserved.`);
+    return true;
+  }
+
+  // 2. Show saved programs
+  if (/\b(?:show|open|view|see)\b.*\b(?:saved|my)\s+programs?\b/.test(norm)) {
+    const count = Object.values(PROGS || {}).filter(x => !RWDB.isArchivedPlan(x) || x.id === prog()?.id).length;
+    openLibraryTab("programs", { wlibView: "my" });
+    await coachPost(q, `Opened My Programs (${count} saved).${prog() ? ` Current active program: "${prog().name}".` : ""}`);
+    return true;
+  }
+
+  // 3. Find a program (e.g. "Find me a four-day strength program")
+  if (/\b(?:find|show|browse|recommend|get)\b.*\bprogram\b/.test(norm) && WL) {
+    const dayWordMap = { two: "2", three: "3", four: "4", five: "5", six: "6" };
+    const dayMatch = norm.match(/\b(2|3|4|5|6|two|three|four|five|six)[- ]day\b/);
+    const days = dayMatch ? (dayWordMap[dayMatch[1]] || dayMatch[1]) : "all";
+    const cat = /\bstrength\b/.test(norm) ? "strength"
+      : /\b(?:hypertrophy|muscle)\b/.test(norm) ? "hypertrophy"
+      : /\b(?:beginner|starter)\b/.test(norm) ? "beginner"
+      : /\b(?:conditioning|fat loss|weight loss|cardio)\b/.test(norm) ? "conditioning"
+      : /\b(?:tactical|military|law enforcement)\b/.test(norm) ? "tactical"
+      : /\b(?:mobility|recovery)\b/.test(norm) ? "recovery"
+      : "all";
+    const level = /\bbeginner\b/.test(norm) ? "beginner" : /\badvanced\b/.test(norm) ? "advanced" : /\bintermediate\b/.test(norm) ? "intermediate" : "all";
+    const equip = /\bdumbbell\b/.test(norm) ? "db" : /\bbarbell\b/.test(norm) ? "bb" : /\bbodyweight|home\b/.test(norm) ? "bw" : "all";
+    const matches = WL.filterCatalog({ category: cat, days, level, equipment: equip });
+    openLibraryTab("discover", { wlibCat: cat, wlibDays: days, wlibLevel: level, wlibEquip: equip, wlibQ: "" });
+    const top = matches.slice(0, 3).map(m => m.name).join(", ");
+    await coachPost(q, matches.length ? `Opened Discover with ${matches.length} matching program${matches.length === 1 ? "" : "s"} (including ${top}).` : "Opened Discover. No programs matched all filters—try widening days or equipment.");
+    return true;
+  }
+
+  // 4. Add a workout to current program
+  if (/\badd\b.*\bworkout\b.*\b(?:current|active|my)\s+program\b/.test(norm) && WL) {
+    const custom = Array.isArray(S.settings.customWorkouts) ? S.settings.customWorkouts : [];
+    const allWorkouts = WL.listWorkouts(custom);
+    const named = allWorkouts.find(w => norm.includes(w.name.toLowerCase()));
+    const target = named || (lastPreviewedWorkoutId ? WL.getWorkoutTemplate(lastPreviewedWorkoutId, custom) : null);
+    if (!target) {
+      openLibraryTab("workouts");
+      await coachPost(q, "Opened Workouts—preview or pick the workout you want to add, or name it (like Chest Day).");
+      return true;
+    }
+    const res = await addLibraryWorkoutToActiveProgram(target);
+    if (!res.ok) {
+      await coachPost(q, res.error);
+      return true;
+    }
+    await coachPost(q, `Added "${target.name}" to "${res.program.name}" (${DOWL[res.dow] || "Day"}).`);
+    return true;
+  }
+
+  // 5. Start a saved/library workout without replacing active program
+  if (/\bstart\b.*\bworkout\b/.test(norm) && !/\btoday'?s\b/.test(norm) && WL) {
+    const custom = Array.isArray(S.settings.customWorkouts) ? S.settings.customWorkouts : [];
+    const allWorkouts = WL.listWorkouts(custom);
+    const match = allWorkouts.find(w => norm.includes(w.name.toLowerCase()))
+      || (/\bchest\b/.test(norm) ? allWorkouts.find(w => /chest/i.test(w.name)) : null)
+      || (/\bleg\b/.test(norm) ? allWorkouts.find(w => /leg/i.test(w.name)) : null)
+      || (/\bback\b/.test(norm) ? allWorkouts.find(w => /back/i.test(w.name)) : null)
+      || (/\bhotel\b/.test(norm) ? allWorkouts.find(w => /hotel/i.test(w.name)) : null)
+      || (/\bcardio\b/.test(norm) ? allWorkouts.find(w => /cardio/i.test(w.name)) : null);
+    if (match) {
+      const started = await startStandaloneWorkout(match);
+      await coachPost(q, started ? `Started "${match.name}" as a standalone workout. Your active training program remains unchanged.` : `Opened "${match.name}" check-in.`);
+      return true;
+    }
+  }
+
+  // 6. Show a workout (e.g. "Show me a workout I can do at home")
+  if (/\b(?:show|find)\b.*\bworkout\b/.test(norm) && WL) {
+    const cat = /\bhome|hotel|travel\b/.test(norm) ? "home"
+      : /\bcardio|conditioning\b/.test(norm) ? "cardio"
+      : /\bcore|mobility|recovery\b/.test(norm) ? "core"
+      : /\bupper|chest|back|shoulder|arm\b/.test(norm) ? "upper"
+      : /\blower|leg\b/.test(norm) ? "lower"
+      : /\bfull\b/.test(norm) ? "full"
+      : "all";
+    const equip = /\bdumbbell\b/.test(norm) ? "db" : /\bbodyweight|no equipment\b/.test(norm) ? "bw" : "all";
+    const matches = WL.filterWorkouts({ category: cat, equipment: equip, customWorkouts: S.settings.customWorkouts || [] });
+    openLibraryTab("workouts", { wworkCat: cat, wworkEquip: equip, wworkQ: "" });
+    await coachPost(q, matches.length ? `Opened Workouts (${matches.length} match${matches.length === 1 ? "" : "es"}, including ${matches.slice(0, 3).map(m => m.name).join(", ")}).` : "Opened Workouts.");
+    return true;
+  }
+
+  // 7. Find an exercise alternative (e.g. "Find an alternative to the leg press")
+  if (/\b(?:alternative|substitute|swap)\b.*\b(?:to|for)\b/.test(norm) && !ACTIVE) {
+    const m = norm.match(/\b(?:alternative|substitute|swap)\s+(?:to|for)\s+(?:the\s+)?(.+?)(?:\?|$)/);
+    const targetName = m?.[1]?.trim();
+    const targetEx = targetName ? RWCoachActions?.matchExercise?.(targetName, EX) || EX.find(x => x.n.toLowerCase().includes(targetName)) : null;
+    if (targetEx) {
+      const alts = EX.filter(x => x.id !== targetEx.id && !x.reference && (x.p === targetEx.p || x.m === targetEx.m) && allowed(x)).slice(0, 5);
+      openLibraryTab("exercises", { libM: targetEx.m || "all", libQ: "" });
+      await coachPost(q, alts.length ? `Compatible alternatives to ${targetEx.n}: ${alts.map(a => a.n).join(", ")}. Opened Exercises.` : `Opened Exercises filtered for ${targetEx.m || "matching"} movements.`);
+      return true;
+    }
+  }
+
+  // 8. Show exercises (e.g. "Show me beginner dumbbell exercises")
+  if (/\b(?:show|find)\b.*\bexercises?\b/.test(norm)) {
+    const diff = /\bbeginner\b/.test(norm) ? "beginner" : /\bintermediate\b/.test(norm) ? "intermediate" : /\badvanced\b/.test(norm) ? "advanced" : "all";
+    const equip = /\bdumbbell\b/.test(norm) ? "dumbbell" : /\bbarbell\b/.test(norm) ? "barbell" : /\bbodyweight\b/.test(norm) ? "bodyweight" : /\bcable\b/.test(norm) ? "cable" : /\bmachine\b/.test(norm) ? "machine" : /\bkettlebell\b/.test(norm) ? "kettlebell" : /\bband\b/.test(norm) ? "band" : "all";
+    openLibraryTab("exercises", { libD: diff, libE: equip, libQ: "" });
+    const count = libFiltered().length;
+    await coachPost(q, `Opened Exercises (${count} matching exercise${count === 1 ? "" : "s"}).`);
+    return true;
+  }
+
+  return false;
+}
 // Intents that older, narrower handlers would misread during a workout ("that set was 6 reps not 8" is today's set,
 // not a History correction; "what's my target weight" is the next set, not a profile goal) run first.
 const COACH_EARLY_INTENTS=new Set(["correct_last","weight_step","rest_target","finish_workout","volume_today","phase","redesign","add_focus","harder"]);
@@ -27075,6 +27568,7 @@ async function askUnwatched(q,{typedHere=false}={}) {
     return;
   }
   if(!coachToolRun&&!coachIntentDepth&&await coachSafetyHold(q))return;
+  if(!coachToolRun&&!waiting&&await handleCoachLibraryRequest(q))return;
   // A new request (not a yes/no) drops any of the AI's actions still waiting their turn.
   if(!coachToolRun&&coachToolQueue&&coachApprovalDirection(RWCoachActions.normalize(q),RWGuided.parse(q)) !== "confirm")coachToolQueue=null;
   if(route()==="coach"&&!coachIntentDepth&&!pendingCoachChange()){
