@@ -173,12 +173,13 @@
   function matchReplacement(name, library, context = []) {
     if (typeof name !== "string" || name.length > 100 || !name.trim()) return null;
     const key = normalize(name);
-    const id = library.filter(x => x.id === key);
+    const pool = library.some(x => !x.reference) ? library.filter(x => !x.reference) : library;
+    const id = pool.filter(x => x.id === key);
     if (id.length) return id.length === 1 ? id[0] : null;
     const canonical = value => normalize(value).replace(/[^a-z0-9]+/g, " ").trim();
-    const exact = library.filter(x => canonical(x.n) === canonical(key));
+    const exact = pool.filter(x => canonical(x.n) === canonical(key));
     if (exact.length) return exact.length === 1 ? exact[0] : null;
-    return matchExercise(name, library, context);
+    return matchExercise(name, pool, context) || matchExercise(name, library, context);
   }
 
   function isExactSidedHistoryLead(text) {
@@ -3584,7 +3585,7 @@
     const scope = SCOPES.has(proposal?.scope) ? proposal.scope : "program";
     const targetWeek = Number.isInteger(proposal?.week) && proposal.week >= 1 && proposal.week <= (program.weeksTotal || 52) ? proposal.week : week;
     const context = program.blocks.flatMap(b => b.days.flatMap(d => d.items.map(i => i.exId)));
-    let next = clone(program), rows = [], rejected = [];
+    let next = clone(program), rows = [], rejected = [], atomicAbort = false;
     if (requested.length > 24) return {next:null,rows:[],rejected:["A single review can contain up to 24 operations."],scope,week:targetWeek,
       title:String(proposal?.title || "Coach’s plan change").replace(/[\p{Cc}<>]/gu, "").slice(0, 90),
       reason:String(proposal?.reason || "").replace(/[\p{Cc}<>]/gu, "").slice(0, 300)};
@@ -3606,7 +3607,7 @@
         r = ex ? planSetTarget(next, {exId:ex.id, action:op.action || "edit", set:op.set, warmup:op.warmup === true, changes, scope, currentWeek, week:targetWeek, dow, units}, library) : {invalid:`couldn’t match ${op.exercise}`};
       } else if (op.op === "remove" || op.op === "add") {
         const ex = op.op === "add" ? matchReplacement(op.exercise, library, context) : find(op.exercise);
-        if (!ex) { rejected.push(`couldn’t match ${String(op.exercise).slice(0, 40)}`); continue; }
+        if (!ex) { rejected.push(`couldn’t match ${String(op.exercise).slice(0, 40)}`); atomicAbort = true; continue; }
         const [a, b] = weekRange(next, scope, currentWeek, targetWeek), blocks = isolateWeeks(next, a, b);
         const wantDay = typeof op.day === "string" ? normalize(op.day) : null;
         let count = 0;
@@ -3625,7 +3626,7 @@
             if (!(Number.isInteger(sets) && sets >= 1 && sets <= 10) || !/^\d{1,3}(?:\s*[-–]\s*\d{1,3})?(?: min)?$/.test(reps)) { count = -1; break; }
             if (day.items.length >= 14) continue;
             const concern = validateMovement?.({exercise:ex, day, operation:"add", from:null});
-            if (concern) { rejected.push(String(concern)); continue; }
+            if (concern) { rejected.push(String(concern)); atomicAbort = true; continue; }
             day.items.push({exId:ex.id, ex:ex.n, kind:op.kind === "cardio" || ex.p === "cardio" ? "cardio" : "acc", sets, reps,
               rest:Number(op.rest) >= 0 && Number(op.rest) <= 600 ? Number(op.rest) : 90, load:""});
             count++;
@@ -3638,11 +3639,11 @@
       } else {
         r = planShorten(next, {minutes:Number(op.minutes), scope, currentWeek, week:targetWeek, dow}, library);
       }
-      if (r.invalid) { rejected.push(r.invalid.replace(/\.$/, "")); continue; }
+      if (r.invalid) { rejected.push(r.invalid.replace(/\.$/, "")); if (op.op === "replace" || op.op === "add" || op.op === "remove" || op.op === "set") atomicAbort = true; continue; }
       next = r.next; rows.push(...(r.rows || []));
     }
     const changed = JSON.stringify(next.blocks) !== JSON.stringify(program.blocks);
-    return {next:changed && !rejected.length ? next : null, rows:rows.slice(0, 8), rejected, scope, week:targetWeek,
+    return {next:changed && !atomicAbort ? next : null, rows:rows.slice(0, 8), rejected, scope, week:targetWeek,
       title:String(proposal?.title || "Coach’s plan change").replace(/[\p{Cc}<>]/gu, "").slice(0, 90),
       reason:String(proposal?.reason || "").replace(/[\p{Cc}<>]/gu, "").slice(0, 300)};
   }

@@ -3064,7 +3064,7 @@ function setModeDefaults(x) {
   const n = String(x?.n || "");
   const k = x ? kindOf(x) : "strength";
   return {
-    sides: /\b(single|one)[- ](arm|leg)\b|\bunilateral\b|\bbulgarian\b|\bsuitcase (carry|deadlift)\b|\bside plank\b|\bcopenhagen\b|\bsplit squat\b|\blunge\b|\bstep-up\b|\bopen book\b|\bheel-to-toe\b|\bbalance\b/i.test(n),
+    sides: /\b(single|one)[- ](arm|leg)\b|\bunilateral\b|\bbulgarian\b|\bsuitcase (carry|deadlift)\b|\bside plank\b|\bcopenhagen\b|\bopen book\b|\bheel-to-toe\b|\bbalance\b/i.test(n),
     timed: k === "time" || k === "carry",
     assisted: /\bassisted\b/i.test(n),
   };
