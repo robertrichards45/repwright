@@ -4048,6 +4048,13 @@ test("a time cap said as cutting, shortening or each workout reads as the whole 
     assert.deepEqual(C.parseTime(q), { minutes, remaining: false, scope: "program" }, q);
 });
 
+test("an exercise moved to the end of a named day's workout keeps the day and the lift's name", () => {
+  assert.deepEqual(C.parseExerciseOrder("move squats to the end of the workout on Monday"), {exercise:"squats", where:"last", dow:1, scope:null});
+  assert.deepEqual(C.parseExerciseOrder("put squats at the end of Monday's workout"), {exercise:"squats", where:"last", dow:1, scope:null});
+  assert.deepEqual(C.parseExerciseOrder("put curls at the start of the session on Friday"), {exercise:"curls", where:"first", dow:5, scope:null});
+  assert.deepEqual(C.parseExerciseOrder("move squats to the end of the workout"), {exercise:"squats", where:"last", dow:null, scope:null});
+});
+
 test("a calorie or protein target shifted by adding or taking off an amount", () => {
   assert.deepEqual(C.parseNutrition("add 200 calories to my daily target"), { calories: { delta: 200 } });
   assert.deepEqual(C.parseNutrition("cut 250 calories from my target"), { calories: { delta: -250 } });
