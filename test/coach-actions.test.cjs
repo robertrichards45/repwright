@@ -1839,8 +1839,10 @@ test("a typed body measurement parses only one named reading with its own unit",
 
   test("cloud Coach proposals can change one planned set through the same validated engine", () => {
     const r = C.applyOperations(base(), {scope:"program", title:"Heavier top set", operations:[{op:"set", exercise:"bench press", set:3, weight:195, unit:"lb"}, {op:"set", exercise:"treadmill", set:1, reps:5}]}, {currentWeek:1}, lib);
-    assert.deepEqual(C.activeSetTargets(bench(r.next)).map(x => x.w), ["185", "185", "195"]);
+    assert.equal(r.next,null,"a rejected operation prevents the otherwise-valid change from being saved");
     assert.equal(r.rejected.length, 1);
+    const valid=C.applyOperations(base(), {scope:"program", title:"Heavier top set", operations:[{op:"set", exercise:"bench press", set:3, weight:195, unit:"lb"}]}, {currentWeek:1}, lib);
+    assert.deepEqual(C.activeSetTargets(bench(valid.next)).map(x => x.w), ["185", "185", "195"]);
   });
 
   test("adding a training day on a weekday is a plan request, not a food diary repeat", () => {
@@ -3872,4 +3874,46 @@ test("multi-swap scopes new library movements, drops old loads, and supports per
   assert.equal(guarded.next,null);
   assert.deepEqual(guarded.rejected,["No suitable equipment"]);
   assert.equal(JSON.stringify(p),snapshot);
+});
+
+test("plan change batches are atomic when any requested operation is invalid", () => {
+  const p = program(), snapshot = JSON.stringify(p);
+  const result = C.applyOperations(p,{scope:"program",operations:[
+    {op:"replace",from:"back squat",to:"hack-squat-machine"},
+    {op:"replace",from:"bench press",to:"not an exercise"}
+  ]},{currentWeek:1},LIB);
+  assert.equal(result.next,null);
+  assert.match(result.rejected.join(" "),/couldn’t match/);
+  assert.equal(JSON.stringify(p),snapshot);
+  const tooMany=C.applyOperations(p,{scope:"program",operations:Array.from({length:25},()=>({op:"days",days:5}))},{currentWeek:1},LIB);
+  assert.equal(tooMany.next,null);
+  assert.match(tooMany.rejected.join(" "),/up to 24 operations/);
+});
+
+test("strength and cardio replacements require explicit prescriptions and reset incompatible targets", () => {
+  const strength = program();
+  const cardioOut = C.applyOperations(strength,{scope:"week",operations:[
+    {op:"replace",from:"back squat",to:"treadmill run"}
+  ]},{currentWeek:1},LIB);
+  assert.equal(cardioOut.next,null);
+  assert.match(cardioOut.rejected.join(" "),/explicit cardio duration/);
+  const cardioIn = C.applyOperations(strength,{scope:"week",operations:[
+    {op:"replace",from:"treadmill run",to:"back squat"}
+  ]},{currentWeek:1},LIB);
+  assert.equal(cardioIn.next,null);
+  assert.match(cardioIn.rejected.join(" "),/explicit sets/);
+
+  const toCardio = C.applyOperations(strength,{scope:"week",operations:[
+    {op:"replace",from:"back squat",to:"treadmill run",minutes:20}
+  ]},{currentWeek:1},LIB);
+  assert.deepEqual(toCardio.rejected,[]);
+  const lower = toCardio.next.blocks[0].days.find(day=>day.dow===1).items[0];
+  assert.deepEqual([lower.kind,lower.sets,lower.reps,lower.rest,lower.load],["cardio",1,"20 min",0,""]);
+
+  const toStrength = C.applyOperations(strength,{scope:"week",operations:[
+    {op:"replace",from:"treadmill run",to:"back squat",sets:3,reps:"8",rest:120}
+  ]},{currentWeek:1},LIB);
+  assert.deepEqual(toStrength.rejected,[]);
+  const condition = toStrength.next.blocks[0].days.find(day=>day.dow===3).items[0];
+  assert.deepEqual([condition.kind,condition.sets,condition.reps,condition.rest,condition.load],["acc",3,"8",120,""]);
 });

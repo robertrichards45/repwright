@@ -28,6 +28,11 @@ From this change on:
 
 Before editing, fetch current `main`, check open PRs and this log, and record your scope and files. If scopes overlap, use one implementation owner or agree boundaries before editing. Do not reset or overwrite someone else's work. Link tests and handoffs to the exact candidate. Distinguish mocked/browser verification, deployed verification, and physical-device verification. Do not run paid AI tests without approval.
 
+## Copilot · Coach workout editing · 2026-12-20
+
+- Branch `copilot/coach-workout-editing`; leave Dot's PR #977 and `main` untouched. Extend the existing `beyondrep-change` operation schema rather than adding a second write path. Replacement destinations resolve against the full eligible exercise library; replacement operations may include `minutes` for strength-to-cardio or `sets` and `reps` for cardio-to-strength, for planned and in-progress workouts. Cross-type changes without explicit targets are rejected. Multi-operation plan and AI workout proposals are atomic: any rejected operation prevents all requested edits from being saved. Over-limit batches reject instead of silently truncating.
+- Keep saved-plan equipment, avoidance and movement restrictions in the app validation callback. Confirm through existing review, compare-and-put, persistence readback and Undo behavior. Automated provider testing must remain mocked unless separately approved.
+
 ## Claude · OpenAI model shutdown switch · 2026-12-19
 
 - Release blocker: production runs gpt-4.1-mini (shuts down Jan 14, 2027) and the Coach voice uses gpt-4o-mini-tts (Jan 6). Owner approved preparing the switch. Branch `claude/model-shutdown-switch`. Details and owner actions: [MODEL_SHUTDOWN_SWITCH.md](MODEL_SHUTDOWN_SWITCH.md).

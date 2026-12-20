@@ -2042,12 +2042,20 @@
   const itemName = (item, library) => item.ex || library.find(x => x.id === item.exId)?.n || item.exId;
 
   // Replace one exercise. Sets and reps carry over; the old load does not (different movement, different strength).
-  function planReplace(program, {fromId, toId, scope, currentWeek, week = currentWeek, dow = null, validateMovement}, library) {
+  function planReplace(program, {fromId, toId, scope, currentWeek, week = currentWeek, dow = null, validateMovement,
+    conversion = null}, library) {
     const to = library.find(x => x.id === toId), from = library.find(x => x.id === fromId);
     if (!to || !from) return {invalid:"I couldn’t find that exercise in the library."};
     if (fromId === toId) return {invalid:`Your plan already uses ${to.n}.`};
-    if ((from.p === "cardio") !== (to.p === "cardio"))
-      return {invalid:"A cardio and a lifting prescription cannot be swapped unchanged. Specify the new duration or sets and reps."};
+    const fromCardio = from.p === "cardio", toCardio = to.p === "cardio";
+    if (fromCardio !== toCardio) {
+      if (toCardio && !(Number.isInteger(conversion?.minutes) && conversion.minutes >= 1 && conversion.minutes <= 180))
+        return {invalid:"A strength-to-cardio replacement needs an explicit cardio duration from 1 to 180 minutes."};
+      if (!toCardio && !(Number.isInteger(conversion?.sets) && conversion.sets >= 1 && conversion.sets <= 10 &&
+          /^\d{1,2}(?:\s*[-–]\s*\d{1,2})?$/.test(String(conversion?.reps || "")) &&
+          String(conversion.reps).split(/[-–]/).every(value => Number(value) >= 1 && Number(value) <= 50)))
+        return {invalid:"A cardio-to-strength replacement needs explicit sets (1–10) and reps (1–50)."};
+    }
     const [a, b] = weekRange(program, scope, currentWeek, week);
     const blocks = isolateWeeks(program, a, b), rows = [];
     let count = 0;
@@ -2066,14 +2074,29 @@
           continue;
         }
         const before = `${itemName(item, library)} ${item.sets}×${item.reps}${item.load ? " · " + item.load : ""}`;
-        const oldRows = from.p === "cardio" ? null : activeSetTargets(item);
+        const oldRows = fromCardio ? null : activeSetTargets(item);
         const workingSets = oldRows?.filter(row => row.t !== "w").length;
-        if (workingSets) item.sets = workingSets;
+        if (fromCardio !== toCardio) {
+          item.kind = toCardio ? "cardio" : "acc";
+          item.setTargets = undefined;
+          item.tempo = undefined;
+          item.load = "";
+          if (toCardio) {
+            item.sets = 1;
+            item.reps = `${conversion.minutes} min`;
+            item.rest = 0;
+            item.load = "";
+          } else {
+            item.sets = conversion.sets;
+            item.reps = String(conversion.reps);
+            item.rest = Number.isInteger(conversion.rest) && conversion.rest >= 15 && conversion.rest <= 600 ? conversion.rest : 90;
+          }
+        } else if (workingSets) item.sets = workingSets;
         delete item.setTargets;
         item.exId = to.id; item.ex = to.n;
-        item.load = "";
-        item.note = from.p === "cardio"
-          ? `Replaced ${from.n}: keep the planned duration and use a comfortable effort on the new equipment.`
+        if (fromCardio === toCardio) item.load = "";
+        item.note = toCardio
+          ? `Replaced ${from.n}: use a comfortable effort for ${conversion.minutes} minutes.`
           : `Replaced ${from.n}: find a starting weight that leaves 2–3 reps in reserve.`;
         if (rows.length < 6) rows.push({label:`${day.name} · week${block.weeks.length > 1 ? "s" : ""} ${block.weeks[0]}${block.weeks.length > 1 ? "–" + block.weeks.at(-1) : ""}`,
           before, after:`${to.n} ${item.sets}×${item.reps} · start by feel`});
@@ -3554,18 +3577,23 @@
     } catch { return {text:clean, proposal:null, error:"unreadable"}; }
   }
   function applyOperations(program, proposal, {currentWeek, week = currentWeek, dow = null, units = "lb", validateMovement}, library) {
-    const ops = Array.isArray(proposal?.operations) ? proposal.operations.slice(0, 24) : [];
+    const requested = Array.isArray(proposal?.operations) ? proposal.operations : [];
+    const ops = requested.slice(0, 24);
     const scope = SCOPES.has(proposal?.scope) ? proposal.scope : "program";
     const targetWeek = Number.isInteger(proposal?.week) && proposal.week >= 1 && proposal.week <= (program.weeksTotal || 52) ? proposal.week : week;
     const context = program.blocks.flatMap(b => b.days.flatMap(d => d.items.map(i => i.exId)));
     let next = clone(program), rows = [], rejected = [];
+    if (requested.length > 24) return {next:null,rows:[],rejected:["A single review can contain up to 24 operations."],scope,week:targetWeek,
+      title:String(proposal?.title || "Coach’s plan change").replace(/[\p{Cc}<>]/gu, "").slice(0, 90),
+      reason:String(proposal?.reason || "").replace(/[\p{Cc}<>]/gu, "").slice(0, 300)};
     const find = name => typeof name === "string" && name.length <= 80 ? matchExercise(name, library, context) : null;
     for (const op of ops) {
       if (!op || !OPS.has(op.op)) { rejected.push(`unknown change “${String(op?.op || "?").slice(0, 20)}”`); continue; }
       let r;
       if (op.op === "replace") {
         const from = find(op.from), to = matchReplacement(op.to, library, context);
-        r = from && to ? planReplace(next, {fromId:from.id, toId:to.id, scope, currentWeek, week:targetWeek, dow, validateMovement}, library) : {invalid:`couldn’t match ${!from ? op.from : op.to}`};
+        const conversion = {minutes:Number(op.minutes), sets:Number(op.sets), reps:op.reps, rest:Number(op.rest)};
+        r = from && to ? planReplace(next, {fromId:from.id, toId:to.id, scope, currentWeek, week:targetWeek, dow, validateMovement, conversion}, library) : {invalid:`couldn’t match ${!from ? op.from : op.to}`};
       } else if (op.op === "prescribe") {
         const ex = find(op.exercise);
         r = ex ? planPrescription(next, {exId:ex.id, changes:{sets:op.sets, reps:op.reps, load:op.load, rest:op.rest, note:op.note}, scope, currentWeek, week:targetWeek, dow}, library) : {invalid:`couldn’t match ${op.exercise}`};
@@ -3612,7 +3640,7 @@
       next = r.next; rows.push(...(r.rows || []));
     }
     const changed = JSON.stringify(next.blocks) !== JSON.stringify(program.blocks);
-    return {next:changed ? next : null, rows:rows.slice(0, 8), rejected, scope, week:targetWeek,
+    return {next:changed && !rejected.length ? next : null, rows:rows.slice(0, 8), rejected, scope, week:targetWeek,
       title:String(proposal?.title || "Coach’s plan change").replace(/[\p{Cc}<>]/gu, "").slice(0, 90),
       reason:String(proposal?.reason || "").replace(/[\p{Cc}<>]/gu, "").slice(0, 300)};
   }

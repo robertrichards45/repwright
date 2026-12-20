@@ -15261,14 +15261,14 @@ function coachChangeProtocol(question) {
     || /\b(?:change|edit|modify|update|fix|adjust|tweak)\b.*\b(?:workout|session|today|leg day|upper|lower)\b/i.test(question);
   // Exact names the app can match: the plan's own exercises plus library exercises their equipment allows.
   const p = prog(), planNames = p ? [...new Set(p.blocks.flatMap(b => b.days.flatMap(d => d.items.filter(i => i.kind !== "warmup").map(i => exOf(i.exId)?.n || i.ex))))].filter(Boolean) : [];
-  const gear = trainingProfile().equipment || [], kept = new Set(S.avoidExercises || []);
-  const library = wants ? coachKnownExercises().filter(x => !kept.has(x.id) && (!x.e || x.e.split("|").some(g => g.split("+").every(k => k === "bw" || gear.includes(k))))).map(x => x.n) : [];
+  const profile = trainingProfile(), gear = profile.equipment || [], kept = new Set(S.avoidExercises || []);
+  const library = wants ? coachKnownExercises().filter(x => !kept.has(x.id) && allowed(x, {...profile, equipment:gear})).map(x => x.n) : [];
   const dayNames = p ? [...new Set(p.blocks.flatMap(b => b.days.map(d => d.name)))] : [];
   const today = wants && ACTIVE ? `\nToday's workout in progress (copy names exactly; use scope "today" for changes to it): ${ACTIVE.exercises.filter(e => !e.skipped).map(e => e.name).join("; ")}.` : "";
-  const names = wants ? `${today}\nPlan exercises (copy names exactly): ${planNames.join("; ")}.\nPlan day names (for add/remove "day"): ${dayNames.join("; ")}.\nOther exercises their equipment allows (copy names exactly; never invent one): ${library.slice(0, 260).join("; ")}.${followUp ? "\nThe athlete is asking you to make the change you just recommended. Propose it now as the block below, with the exact names; don't ask them to name exercises again." : ""}` : "";
+  const names = wants ? `${today}\nPlan exercises (copy names exactly): ${planNames.join("; ")}.\nPlan day names (for add/remove "day"): ${dayNames.join("; ")}.\nExercise examples that fit their equipment and movement rules: ${library.slice(0, 260).join("; ")}. The app searches and validates the complete eligible exercise database; these examples are not an allowlist. You may name another real library exercise, and the app will resolve its exact name or recognized alternative name.${followUp ? "\nThe athlete is asking you to make the change you just recommended. Propose it now as a change block, with the exercise name; do not reject it only because it isn't in this examples list." : ""}` : "";
   return wants ? `You can change their saved plan, but only by proposing it: the app shows your proposal, the athlete confirms, and the app saves and verifies it. Never say a change is saved or done; say you've proposed it. When the athlete asks for a plan change (goal, days, time, exercises, sets, reps, load or rest), explain the change in plain words, then add exactly one fenced block:
 \`\`\`beyondrep-change
-{"title":"short title","reason":"one sentence","scope":"program|phase|week|tomorrow|today","operations":[{"op":"replace","from":"exercise","to":"exercise"},{"op":"prescribe","exercise":"name","sets":4,"reps":"5","load":"185 lb","rest":180,"note":"optional"},{"op":"add","day":"day name","exercise":"name","sets":3,"reps":"10","rest":90},{"op":"remove","exercise":"name","day":"day name"},{"op":"days","days":4},{"op":"minutes","minutes":45}]}
+{"title":"short title","reason":"one sentence","scope":"program|phase|week|tomorrow|today","operations":[{"op":"replace","from":"exercise","to":"exercise"},{"op":"replace","from":"lift","to":"cardio machine","minutes":20},{"op":"replace","from":"cardio machine","to":"lift","sets":3,"reps":"8"},{"op":"prescribe","exercise":"name","sets":4,"reps":"5","load":"185 lb","rest":180,"note":"optional"},{"op":"add","day":"day name","exercise":"name","sets":3,"reps":"10","rest":90},{"op":"remove","exercise":"name","day":"day name"},{"op":"days","days":4},{"op":"minutes","minutes":45}]}
 For the workout in progress use scope "today" (a change with no time named during a running workout is for today). Today also accepts {"op":"add","exercise":"name","sets":3,"reps":"10"} (cardio: "minutes":10), {"op":"order","exercise":"name","before":"other name"}, {"op":"move","exercise":"name","position":"next|last"}, and prescribe with any of sets, reps, load ("185 lb") and rest (seconds). Small changes to today are applied at once by the app when the athlete allows it, and the app reports exactly what changed, so say what you're changing and why, never that it's done. "Do that for tomorrow too" means the same operations with scope "tomorrow"; "go back to what we had" means they want the last change undone — tell them to say "undo that".
 During a workout, when the athlete tells you to change something (even casually: "make it 3", "rows to 110", "2 min rest on press", "put it back first"), include the block in that same reply. Never ask them to confirm, never write "I propose" or "confirm to apply" without the block, and never say you can't change rest, order or sets: the app applies or reviews it. Short follow-ups refer to the conversation: "make it 5 not 10" corrects your last change (send the corrected values), "the other one" / "it" / "those" mean the lifts just discussed. A change already listed as made in the recent changes is done: if they say "ok", "keep it" or "thanks", don't send it again. If they ask to undo or restore something you changed, send the operations that restore the earlier values or exercise. Talk about the week or the plan (days per week, sessions, schedule, "add cardio to my plan", "make it 5" after talking about days) is a plan change (scope program/week), even while a workout is open; only changes to the lifts in front of them are "today". "Lighter" or "heavier" about a lift means its load (prescribe load), not its sets. "Add a set to X" means prescribe X's sets as one more than now; "put X back" after removing it means add X again. Reply to a question with an answer; don't send a change unless they asked for one. If the athlete reported warning signs earlier in this conversation (chest pain or tightness, shortness of breath, dizziness, fainting), keep telling them to stop and get checked even if they later say it's nothing or they feel better.
 For a brand-new plan (new goals, new split, starting over), use one operation instead: {"op":"new_plan","goal":"one goal id","days":4,"minutes":60,"split":"auto","outcome":"their goals in their words"}. The app builds it with their equipment and limits and shows it for review.
@@ -21718,9 +21718,9 @@ function coachTodayOpsFromAi(ops){
     n.rest=n.rest??n.rest_seconds??n.restSeconds;if(n.op==="replace")n.from=n.from??n.exercise;if(n.op==="order")n.before=n.before??n.other;return n;});
   for(const op of ops){
     const why=String(op?.why||op?.reason||"").slice(0,120);
-    if(op?.op==="replace")out.push({op:"swap",exercise:op.from,to:op.to,why});
+    if(op?.op==="replace")out.push({op:"swap",exercise:op.from,to:op.to,minutes:op.minutes,sets:op.sets,reps:op.reps,rest:op.rest,why});
     else if(op?.op==="remove")out.push({op:"remove",exercise:op.exercise,why,explicit:true});
-    else if(op?.op==="add"){const x=RWCoachActions.matchExercise(String(op.exercise||op.to||""),coachKnownExercises(),[]);
+    else if(op?.op==="add"){const x=RWCoachActions.matchReplacement(String(op.exercise||op.to||""),coachKnownExercises(),[]);
       out.push(x?{op:"add",exId:x.id,sets:Number(op.sets)||(kindOf(x)==="cardio"?1:3),reps:String(op.reps||(kindOf(x)==="cardio"?`${Number(op.minutes)||10} min`:"10")),rest:Number(op.rest)||undefined,why}:{op:"?"});}
     else if(op?.op==="order"||op?.op==="move")out.push(op.before?{op:"order",exercise:op.exercise,other:op.before,before:true,why}:op.position==="last"?{op:"move_last",exercise:op.exercise,why}:{op:"move_next",exercise:op.exercise,why,now:!!op.now});
     else if(op?.op==="prescribe"){
@@ -21779,8 +21779,11 @@ function coachCloudChange(text) {
   }
   // A change for the workout in progress: the same review sheet as Adjust today, never the saved plan.
   if (proposal.scope === "today" && ACTIVE) {
-    const ops = Array.isArray(proposal.operations) ? proposal.operations.slice(0, 10) : [];
+    const requestedOps = Array.isArray(proposal.operations) ? proposal.operations : [];
+    if (requestedOps.length > 10) return {content:content + "\n\nA single workout review can contain up to 10 requested operations. Nothing changed."};
+    const ops = requestedOps;
     const changes = coachTodayOpsFromAi(ops);
+    if (changes.length > 12) return {content:content + "\n\nA single workout review can contain up to 12 validated changes. Nothing changed."};
     if (ACTIVE.interval || ACTIVE.outdoorRun) return {content:content + "\n\nFinish the active cardio timer first, then ask again. Nothing changed."};
     // Clear, small changes to today apply at once (with Undo) when the athlete allows it, exactly like typed ones;
     // the app saves, verifies and reports them. Anything that replaces several lifts is still reviewed.
@@ -21788,6 +21791,7 @@ function coachCloudChange(text) {
     // A question ("what's my best bench now?") never changes the workout on its own; the AI's idea is reviewed instead.
     if (S.settings.coachAutoApply !== false && !coachCapture && !big && !coachIsQuestion(coachAskingQ) && changes.every(c => c.op !== "?")) {
       const P = buildTodayChanges(ACTIVE, changes, proposal.reason || "", null, proposal.title || "Coach’s change for today");
+      if (P.rejected.length) return {content:content.replace(COACH_CLAIMED_CHANGE_SENTENCES, "").trim() + `\n\nI couldn’t apply the complete change to today’s workout: ${P.rejected.slice(0, 3).join("; ")}. Nothing changed.`};
       if (P.diff.length && !P.fallback) {
         // The lift this change is about becomes the conversation's lift ("get rid of them", "make it 2").
         const about = [...new Set(changes.map(c => c.op === "swap" ? c.to : c.exercise || (c.exId && EXI.get(c.exId)?.n)).filter(Boolean))];
@@ -21796,6 +21800,8 @@ function coachCloudChange(text) {
       }
       return {content:content.replace(COACH_CLAIMED_CHANGE_SENTENCES, "").trim() + `\n\nI couldn’t apply that to today’s workout${P.rejected?.length ? `: ${P.rejected.slice(0, 3).join("; ")}` : ""}. Nothing changed.`};
     }
+    const preview = buildTodayChanges(ACTIVE, changes, proposal.reason || "", null, proposal.title || "Coach’s change for today");
+    if (preview.rejected.length) return {content:content + `\n\nI couldn’t apply the complete change to today’s workout: ${preview.rejected.slice(0, 3).join("; ")}. Nothing changed.`};
     const shown = showTodayChanges(ACTIVE, changes, proposal.reason || "", null, proposal.title || "Coach’s change for today");
     return {content:content + (shown?.diff?.length ? "\n\nReview the change for today’s workout and tap Accept to apply it." : `\n\nI couldn’t apply that to today’s workout${shown?.rejected?.length ? `: ${shown.rejected.slice(0,3).join("; ")}` : ""}. Nothing changed.`)};
   }
@@ -26133,10 +26139,10 @@ function activityPriority(exercise, profile, replacement) {
   return 4 * Number(modes.some(mode=>profile.preferredActivities.includes(mode))) + (enjoyment === "again" ? 2 : enjoyment === "different" ? -2 : 0) +
     Number(!!original && modes.some(mode=>RW.exerciseModes?.(original,profile.equipment).includes(mode)));
 }
-function validateSwap(toId, eq, exs, fromUid, profile = trainingProfile(), replacement) {
+function validateSwap(toId, eq, exs, fromUid, profile = trainingProfile(), replacement, allowDifferentKind = false) {
   const x = EXI.get(toId); if (!x) return "not in the exercise library";
   if (replacement?.exId === toId) return "is already selected";
-  if (replacement && kindOf(x) !== replacement.kind) return "doesn't match the kind of exercise being replaced";
+  if (replacement && kindOf(x) !== replacement.kind && !allowDifferentKind) return "doesn't match the kind of exercise being replaced";
   if (!hasEquip(x.e, eq)) return "needs equipment you don't have here";
   if (!allowed(x, {...profile, equipment:eq})) return "conflicts with your activity choices or avoidance rules";
   if (exs.some(e => e.exId === toId && e.uid !== fromUid && !e.skipped)) return "is already in today's session";
@@ -26896,8 +26902,35 @@ function buildTodayChanges(P0, changes, explain, mins = null, title = "Coach sug
     const e = exs.find(x => x.name === c.exercise) || (named && exs.find(x => x.exId === named.id && !x.skipped)); if (!e) { rejected.push(`"${c.exercise}" isn't in today's session`); continue; }
     if (started(e) && !["sets","reps","rest","weight","move_next","move_last","order"].includes(c.op)) { rejected.push(`${e.name} already has logged sets`); continue; }
     if (c.op === "remove") { if (e.role === "main" && !c.explicit) { rejected.push(`won't remove the main lift ${e.name}`); continue; } e.skipped = "time"; diff.push(`Skip ${e.name} — ${c.why || ""}`); }
-    else if (c.op === "swap") { const x = RWCoachActions.matchReplacement(String(c.to||""), coachKnownExercises(), []); const bad = !x ? "not in the exercise library" : (S.avoidExercises||[]).includes(x.id)
-      ? "is kept out of your plans" : validateSwap(x.id,eq,exs,e.uid,trainingProfile(),e); if (bad) { rejected.push(`${c.to}: ${bad}`); continue; } diff.push(`${e.name} → ${x.n} — ${c.why || ""}`); applySwap(e, x); }
+    else if (c.op === "swap") {
+      const x = RWCoachActions.matchReplacement(String(c.to||""), coachKnownExercises(), []);
+      const crossKind = x && kindOf(x) !== e.kind;
+      const minutes = Number(c.minutes), sets = Number(c.sets), reps = String(c.reps||"").trim();
+      const validConversion = !crossKind || (x.p === "cardio"
+        ? Number.isInteger(minutes) && minutes >= 1 && minutes <= 180
+        : e.kind === "cardio" && Number.isInteger(sets) && sets >= 1 && sets <= 10 &&
+          /^\d{1,2}(?:\s*[-–]\s*\d{1,2})?$/.test(reps) && reps.split(/[-–]/).every(value=>Number(value)>=1&&Number(value)<=50));
+      const bad = !x ? "not in the exercise library" : (S.avoidExercises||[]).includes(x.id)
+        ? "is kept out of your plans" : !validConversion
+          ? x.p === "cardio" ? "a strength-to-cardio change needs an explicit duration from 1 to 180 minutes"
+            : "a cardio-to-strength change needs explicit sets and reps"
+          : validateSwap(x.id,eq,exs,e.uid,trainingProfile(),e,crossKind);
+      if (bad) { rejected.push(`${c.to}: ${bad}`); continue; }
+      if (crossKind) {
+        if (x.p === "cardio") {
+          e.sets = [{id:uid(),t:"n",w:"",u:S.settings.units,r:"",rpe:"",min:"",dist:"",done:false}];
+          e.target = {...(e.target||{}),sets:1,reps:`${minutes} min`,rest:0};
+          delete e.target.interval;
+          delete e.role;
+        } else {
+          e.sets = Array.from({length:sets},()=>({id:uid(),t:"n",w:"",u:S.settings.units,r:"",rpe:"",min:"",dist:"",done:false}));
+          e.target = {...(e.target||{}),sets,reps,rest:Number.isInteger(Number(c.rest))&&Number(c.rest)>=15&&Number(c.rest)<=600?Number(c.rest):90};
+          e.role = "acc";
+        }
+      }
+      diff.push(`${e.name} → ${x.n}${crossKind ? x.p === "cardio" ? ` · ${minutes} min` : ` · ${sets}×${reps}` : ""} — ${c.why || ""}`);
+      applySwap(e, x);
+    }
     else if (c.op === "sets") { const n = Math.max(1, Math.min(6, +c.sets || 0)); const doneN = e.sets.filter(z => recordedSet(e,z)).length; if (n < doneN) { rejected.push(`${e.name}: can't go below sets already done`); continue; } if (e.sets.length === n) continue; if (e.sets.length > n) withOpenSets(e,n-doneN); const lastWork = [...e.sets].reverse().find(z => z.t === "n"); while (e.sets.length < n) e.sets.push({id:uid(), t:"n", w:lastWork?.w ?? "", u:lastWork?.u || S.settings.units, r:"", rpe:"", min:"", dist:"", done:false}); if (e.target) e.target.sets = e.sets.length; diff.push(`${e.name}: ${n} sets — ${c.why || ""}`); }
     else if (c.op === "reps") { const reps = String(c.reps||"").trim(); if (!/^\d{1,2}(?:-\d{1,2})?$/.test(reps) || reps.split("-").some(x => +x < 1 || +x > 50)) { rejected.push(`${e.name}: reps must be 1 to 50`); continue; } const before = e.target?.reps; if (String(before) === reps) continue; e.target = {...(e.target || {}), reps}; diff.push(`${e.name}: ${before ? `${before} → ` : ""}${reps} reps on the unfinished sets — ${c.why || "finished sets stay as logged"}`); }
     else if (c.op === "move_next") {
