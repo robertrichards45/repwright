@@ -12,6 +12,7 @@ function retiringModels(env = process.env) {
 const { createGenericSpeechCache } = require("./generic-speech-cache");
 const { createUsageLedger } = require("./ai-usage");
 const { createRequestGate, createRouteWindow } = require("./ai-request-limits");
+const { evaluateOperations } = require("./owner-ops-monitor");
 const requestGate = createRequestGate(process.env);
 if (requestGate.invalid.length) console.warn("AI paused: invalid limit settings:", requestGate.invalid.join(", "));
 
@@ -349,7 +350,20 @@ const server = http.createServer(async (req, res) => {
       if (!DIAG.ownerOk(String(req.headers["x-owner-key"] || ""))) return send(res, 401, {error:"Owner key required."});
       const q = Object.fromEntries(new URL(req.url, "http://x").searchParams);
       const noStore = {"Cache-Control":"no-store"};
-      if (p === "/api/owner/diagnostics" && req.method === "GET") return send(res, 200, {...DIAG.report(q), usage:usageSummary()}, undefined, noStore);
+      if (p === "/api/owner/diagnostics" && req.method === "GET") {
+        const report = DIAG.report(q);
+        const usage = usageSummary();
+        const dailyRequests = usage?.day ? Object.values(usage.day).reduce((s, n) => s + (Number(n) || 0), 0) : 0;
+        const openSupportTickets = Array.isArray(report?.issues) ? report.issues.filter(i => i?.status === "open").length : 0;
+        const opsStatus = evaluateOperations({
+          dailyRequests,
+          dailyLimit: requestGate.dailyLimit > 0 ? requestGate.dailyLimit : 0,
+          providerHealthy: !!PROVIDER,
+          aiPaused: !!requestGate.paused,
+          openSupportTickets,
+        });
+        return send(res, 200, {...report, usage, opsStatus}, undefined, noStore);
+      }
       if (p === "/api/owner/diagnostics/directive" && req.method === "GET") {
         const text = DIAG.directive(q.id || "");
         return text ? send(res, 200, {text}, undefined, noStore) : send(res, 404, {error:"No such issue."});
@@ -360,6 +374,24 @@ const server = http.createServer(async (req, res) => {
         return r.ok ? send(res, 200, {ok:true}, undefined, noStore) : send(res, r.status, {error:"Couldn't update the issue."});
       }
       return send(res, 404, {error:"Not found."});
+    }
+    if (p === "/api/account/delete" && req.method === "POST") {
+      const noStore = {"Cache-Control":"no-store"};
+      if (!sameDeviceOrigin(req)) return send(res, 400, {error:"Invalid account deletion request."}, undefined, noStore);
+      const passHeader = typeof req.headers["x-rw-pass"] === "string" ? req.headers["x-rw-pass"] : "";
+      const deviceAuthorized = DEVICE_ACCESS.enabled && DEVICE_ACCESS.authorized(req.headers);
+      const appPass = !!PASS && equalSecret(passHeader, PASS);
+      if (!deviceAuthorized && !appPass) {
+        return send(res, 401, {error:"Authentication required to delete account data."}, undefined, noStore);
+      }
+      let body = null;
+      try { body = await readBody(req, 4096); } catch { return send(res, 400, {error:"Invalid request body."}, undefined, noStore); }
+      if (body?.confirm !== "DELETE") {
+        return send(res, 400, {error:"Confirmation required (confirm: DELETE)."}, undefined, noStore);
+      }
+      const clearedCookie = DEVICE_ACCESS.enabled ? DEVICE_ACCESS.disconnect(req.headers) : null;
+      return send(res, 200, {ok:true, deleted:true, disconnected:!!clearedCookie}, undefined,
+        {...noStore, ...(clearedCookie ? {"Set-Cookie":clearedCookie} : {})});
     }
     if (p === "/api/feedback" && req.method === "POST") {
       const ip = String(req.headers["x-forwarded-for"] || req.socket.remoteAddress).split(",")[0];
