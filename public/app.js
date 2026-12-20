@@ -4532,7 +4532,7 @@ function rememberTrainViewport(){
     return {uid:e.uid,rect:card?.getBoundingClientRect?.()};
   }).filter(({rect})=>rect&&rect.bottom>line&&rect.top<window.innerHeight);
   const visible=visibleCards.find(({rect})=>rect.top>=top&&rect.top<window.innerHeight*.65)||visibleCards[0];
-  trainViewportAnchor=visible?{workout:ACTIVE.id,start:ACTIVE.start,uid:visible.uid,top:visible.rect.top,y:window.scrollY,interaction:trainViewportInteraction}:null;
+  trainViewportAnchor=visible?{workout:ACTIVE.id,start:ACTIVE.start,uid:visible.uid,top:visible.rect.top,y:window.scrollY,hidden:document.hidden,interaction:trainViewportInteraction}:null;
 }
 window.addEventListener("scroll",rememberTrainViewport,{passive:true});
 document.addEventListener("visibilitychange",()=>{if(document.hidden)rememberTrainViewport();});
@@ -4546,7 +4546,10 @@ window.addEventListener("resize",()=>{
   if(trainViewportFrame)cancelAnimationFrame(trainViewportFrame);
   trainViewportFrame=requestAnimationFrame(()=>{
     trainViewportFrame=0;
-    if(anchor&&anchor.interaction===interaction&&interaction===trainViewportInteraction&&Math.abs(window.scrollY-anchor.y)<=2&&
+    // The browser may already have shifted scrollY to anchor the reflow on a
+    // locked screen. Keep the captured exercise, not the browser's guessed anchor.
+    const sameScroll=anchor&&(Math.abs(window.scrollY-anchor.y)<=2||anchor.hidden&&document.hidden);
+    if(anchor&&anchor.interaction===interaction&&interaction===trainViewportInteraction&&sameScroll&&
        route()==="train"&&ACTIVE?.id===anchor.workout&&ACTIVE.start===anchor.start&&!$("#sheet")&&
        !document.activeElement?.matches("input,select,textarea,[contenteditable]")){
       const card=document.getElementById("ex-"+anchor.uid);
