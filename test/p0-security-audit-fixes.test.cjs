@@ -108,6 +108,7 @@ test("P0 #1 & #2 HTTP regression: replay protection returns 409 and incomplete p
       ...process.env,
       PORT: String(port),
       RW_DIAGNOSTICS_DIR: tmpDir,
+      RW_COACH_MEMORY_FILE: path.join(tmpDir, "p0-account.sqlite"),
       APP_PASSCODE: "pass-user-a-123456789",
       RW_APPLE_JWS_PUBLIC_KEY: pubPem,
       RW_APPLE_BUNDLE_ID: "com.beyondrep.app",
@@ -122,9 +123,16 @@ test("P0 #1 & #2 HTTP regression: replay protection returns 409 and incomplete p
       await new Promise(r => setTimeout(r, 100));
     }
     const base = `http://127.0.0.1:${port}`;
+    const registered = await fetch(base + "/api/coach-memory/auth/register", {
+      method:"POST", headers:{"content-type":"application/json"},
+      body: JSON.stringify({email:"purge-failure-fixture@example.com",password:"fixture-password-614"}),
+    });
+    assert.equal(registered.status, 201);
+    const cookie = registered.headers.get("set-cookie").split(";")[0];
+    await registered.arrayBuffer();
     const delFail = await fetch(base + "/api/account/delete", {
       method: "POST",
-      headers: { "content-type": "application/json", "x-rw-pass": "pass-user-a-123456789" },
+      headers: { "content-type": "application/json", cookie },
       body: JSON.stringify({ confirm: "DELETE" }),
     });
     assert.strictEqual(delFail.status, 500);
@@ -132,6 +140,8 @@ test("P0 #1 & #2 HTTP regression: replay protection returns 409 and incomplete p
     assert.strictEqual(delBody.ok, false);
     assert.strictEqual(delBody.deleted, false);
     assert.strictEqual(delBody.status, "incomplete");
+    assert.deepStrictEqual(delBody.purge.failedStores, ["coachMemory"]);
+    assert.equal(delFail.headers.get("set-cookie"), null);
   } finally {
     const exited = new Promise(r => child.once("exit", r));
     child.kill();
