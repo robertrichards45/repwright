@@ -3397,6 +3397,8 @@
     } else if ((m = new RegExp(lead + String.raw`(.+?) (?:to |at )?${load}$`).exec(body))) {
       name = m[1]; changes.load = m[2];
     } else return null;
+    // "Lower squats by 10 lb next week" is a change by an amount, which the relative reader takes.
+    if (/ by$/.test(name)) return null;
     const exercise = listName(String(name).replace(/ (?:working )?(?:weight|load)$/, ""));
     if (!exercise) return null;
     if (changes.load) changes.load = changes.load.replace(/^rpe ?/, "RPE ").replace(/ ?%$/, "%").replace(/(\d) ?(lb|kg)$/, "$1 $2");
@@ -3946,8 +3948,9 @@
       // 7. Add N minutes of cardio (twice a week / every workout)
       const mCardio = /\badd\s+(\d+)\s+min(?:ute)?s?\s+(?:of\s+)?cardio(?:\s+(?:to\s+)?(every\s+workout|all\s+workouts|once|twice|2\s*x|two\s+times|three\s+times|3\s*x))?/i.exec(n);
       if (mCardio) {
-        const freq = /every|all/i.test(mCardio[2] || "") ? "all" : /three|3/i.test(mCardio[2] || "") ? 3 : /once/i.test(mCardio[2] || "") ? 1 : 2;
-        ops.push({ op: "bulk_add_cardio", minutes: Number(mCardio[1]), frequency: freq }); continue;
+        // "After every workout" and "to the end of each session" mean all of them, as "to every workout" does.
+        const freq = /every|all/i.test(mCardio[2] || "") || /\b(?:every|each|all)\s+(?:of\s+)?(?:my\s+|the\s+)?(?:workouts?|sessions?|training days?)\b/i.test(n) ? "all" : /three|3/i.test(mCardio[2] || "") ? 3 : /once/i.test(mCardio[2] || "") ? 1 : 2;
+        ops.push({ op: "bulk_add_cardio", minutes: Number(mCardio[1]), frequency: freq, label: `Add ${Number(mCardio[1])} min of cardio to ${freq === "all" ? "every workout" : freq === 1 ? "one workout a week" : `${freq} workouts a week`}` }); continue;
       }
       // 8. Reduce the number of exercises in every workout
       const mTrim = /\b(?:reduce|limit|cap)\b.*\b(?:exercises?|movements?)\b.*?(?:to\s+(\d+)|every workout)/i.exec(n);
@@ -4290,6 +4293,12 @@
   // it changes from. A day, a set or a second lift is left to the other readers.
   function parseRelativeLoad(text) {
     if (typeof text !== "string") return null;
+    // "Lower squats by 10% next week", "add 2 reps to bench this week": that week only, as "make squats 3x5 next week" is.
+    const weekly = / (?:for |in |during )?(next|this) week(?: only)?$/.exec(normalize(text).replace(/ please$/, ""));
+    if (weekly) {
+      const r = relativeLoad(normalize(text).replace(/ please$/, "").slice(0, weekly.index));
+      return r && !r.scope ? {...r, scope:"week", ...(weekly[1] === "next" ? {nextWeek:true} : {})} : null;
+    }
     // "Add 2 sets to bench every Friday", "on Fridays", "on Friday every week": that weekday in every week of the program.
     const day = / (?:(?:on )?(?:every|each) (sun|mon|tues|wednes|thurs|fri|satur)day|on (sun|mon|tues|wednes|thurs|fri|satur)days|on (sun|mon|tues|wednes|thurs|fri|satur)day (?:every|each) week)$/.exec(normalize(text).replace(/ please$/, ""));
     // "Add 2 reps to bench on my push day": that plan day in every week; the app finds its weekday.
