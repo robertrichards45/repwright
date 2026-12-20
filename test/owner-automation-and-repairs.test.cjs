@@ -97,6 +97,8 @@ test("owner-automation-store: feedback ingestion, correlation, and explicit unco
   const sum = store.buildPrioritySummary();
   assert.equal(sum.launchStatus, "action_required");
   assert.equal(sum.feedbackMonitor.averageRating, 3);
+  assert.equal(sum.feedbackMonitor.dailyDigest.total, 2);
+  assert.equal(sum.feedbackMonitor.weeklyDigest.defects, 1);
   assert.equal(sum.feedbackMonitor.sources.app_store.status, "active");
   assert.equal(sum.feedbackMonitor.sources.testflight.status, "unconfigured");
 

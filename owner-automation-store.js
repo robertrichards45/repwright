@@ -352,6 +352,19 @@ function createOwnerAutomationStore(dir, { now = () => Date.now(), warn = () => 
 
     const rated = state.feedbackItems.filter(f => Number.isFinite(f.rating));
     const avgRating = rated.length ? Math.round((rated.reduce((s, f) => s + f.rating, 0) / rated.length) * 100) / 100 : null;
+    const digest = days => {
+      const since = ts - days * 864e5;
+      const items = state.feedbackItems.filter(f => f.at >= since);
+      const rItems = items.filter(f => Number.isFinite(f.rating));
+      return {
+        windowDays: days,
+        total: items.length,
+        defects: items.filter(f => f.kind === "defect" || f.kind === "security_privacy" || f.kind === "billing").length,
+        featureRequests: items.filter(f => f.kind === "feature_request").length,
+        criticalCount: items.filter(f => f.severity === "critical").length,
+        averageRating: rItems.length ? Math.round((rItems.reduce((s, f) => s + f.rating, 0) / rItems.length) * 100) / 100 : null,
+      };
+    };
 
     return {
       generated: ts,
@@ -368,6 +381,8 @@ function createOwnerAutomationStore(dir, { now = () => Date.now(), warn = () => 
         criticalCount: escalatedFeedback.length,
         openSupportTickets,
         averageRating: avgRating,
+        dailyDigest: digest(1),
+        weeklyDigest: digest(7),
         sources: state.feedbackSources,
         recentItems: state.feedbackItems.slice(0, 25),
       },
