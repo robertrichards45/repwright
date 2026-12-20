@@ -119,6 +119,7 @@ INSTALL = r"""() => {
           problems.push(['weekdays',block.name]);
         for(const day of block.days){
           if(!day.items.length)problems.push(['empty-day',day.dow]);
+          if(!(day.phaseTargets?.warmup>0)||!(day.phaseTargets?.cooldown>0))problems.push(['missing-phase-target',day.dow]);
           if(estMinutes(day)>fixture.minutes)problems.push(['over-time',estMinutes(day),fixture.minutes]);
           const work=day.items.filter(item=>item.kind!=='warmup');
           if(new Set(work.map(item=>item.exId)).size!==work.length)problems.push(['duplicate-movement',day.dow]);

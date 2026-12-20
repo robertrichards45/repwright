@@ -15408,7 +15408,7 @@ For the workout in progress use scope "today" (a change with no time named durin
 During a workout, when the athlete tells you to change something (even casually: "make it 3", "rows to 110", "2 min rest on press", "put it back first"), include the block in that same reply. Never ask them to confirm, never write "I propose" or "confirm to apply" without the block, and never say you can't change rest, order or sets: the app applies or reviews it. Short follow-ups refer to the conversation: "make it 5 not 10" corrects your last change (send the corrected values), "the other one" / "it" / "those" mean the lifts just discussed. A change already listed as made in the recent changes is done: if they say "ok", "keep it" or "thanks", don't send it again. If they ask to undo or restore something you changed, send the operations that restore the earlier values or exercise. Talk about the week or the plan (days per week, sessions, schedule, "add cardio to my plan", "make it 5" after talking about days) is a plan change (scope program/week), even while a workout is open; only changes to the lifts in front of them are "today". "Lighter" or "heavier" about a lift means its load (prescribe load), not its sets. "Add a set to X" means prescribe X's sets as one more than now; "put X back" after removing it means add X again. Reply to a question with an answer; don't send a change unless they asked for one. If the athlete reported warning signs earlier in this conversation (chest pain or tightness, shortness of breath, dizziness, fainting), keep telling them to stop and get checked even if they later say it's nothing or they feel better.
 For a brand-new plan (new goals, new split, starting over), use one operation instead: {"op":"new_plan","goal":"one goal id","days":4,"minutes":60,"split":"auto","outcome":"their goals in their words"}. The app builds it with their equipment and limits and shows it for review.
 \`\`\`
-Act like a real coach: if something important is unclear, ask one short question; once you know what they want, propose it with the block. Never tell them to rephrase, use exact names or make the change themselves; you have the names below and the app does the saving after they confirm. Goal ids: ${Object.keys(RW.FITNESS_GOALS).join(", ")}. Splits: auto, full, upperLower, ppl, upperLowerFull, pplul, arnold, bodypart, torsoLimbs. Use only those operations. Exercise names must be copied exactly from the lists below (the app matches them by name and rejects anything else); use at most 12 operations. Don't copy a load to a different exercise. For a change to today's workout (open or not), use "scope":"today"; with no workout open it changes only today's planned workout. Changes to the plan never need a workout open. For the workout in progress, use "scope":"today" with replace, remove, add, order, move or prescribe (sets, reps, load, rest) operations, naming exercises exactly as in today's workout. For corrections to past workouts or equipment limits, tell them to say it to Coach in one sentence (for example "yesterday my second bench set was 225 for 8, not 205"), which the app handles on the device. If pain or warning symptoms are mentioned, give safety guidance and don't add load.${names}` : "You can propose plan changes when the athlete asks for them; the app asks them to confirm before anything is saved.";
+Act like a real coach: if something important is unclear, ask one short question; once you know what they want, propose it with the block. Never tell them to rephrase, use exact names or make the change themselves; you have the names below and the app does the saving after they confirm. Goal ids: ${Object.keys(RW.FITNESS_GOALS).join(", ")}. Splits: ${premiumBridge?.programSplitOptions?.().map(([id,label])=>`${id} (${label})`).join(", ")||"auto, full, upperLower, ppl"}. Honor a requested or rejected split in new_plan. Use only those operations. Exercise names must be copied exactly from the lists below (the app matches them by name and rejects anything else); use at most 12 operations. Don't copy a load to a different exercise. For a change to today's workout (open or not), use "scope":"today"; with no workout open it changes only today's planned workout. Changes to the plan never need a workout open. For the workout in progress, use "scope":"today" with replace, remove, add, order, move or prescribe (sets, reps, load, rest) operations, naming exercises exactly as in today's workout. For corrections to past workouts or equipment limits, tell them to say it to Coach in one sentence (for example "yesterday my second bench set was 225 for 8, not 205"), which the app handles on the device. If pain or warning symptoms are mentioned, give safety guidance and don't add load.${names}` : "You can propose plan changes when the athlete asks for them; the app asks them to confirm before anything is saved.";
 }
 // A small, always-present picture of the rest of the app, so everyday questions don't need a read tool.
 // Food names go out only when the question is about eating; otherwise only the day's totals do.
@@ -16330,7 +16330,7 @@ VIEWS.coach.after = () => {
   }
   if(v){field.value="";coachDraftStore("");ask(v,{typedHere:e.isTrusted});}
 }; };
-function reviewCoachBuilder(intent){
+function reviewCoachBuilder(intent,request){
   const profile=S.profile, allowedMinutes=Array.from({length:23},(_,i)=>10+i*5), allowedDays=[1,2,3,4,5,6,7];
   const initialDays=intent.days??Number(profile.daysPerWeek),initialMinutes=intent.minutes??Number(profile.sessionMin);
   const activeGoal=Object.hasOwn(RW.FITNESS_GOALS,intent.goal)?intent.goal:profile.goals?.[0];
@@ -16347,7 +16347,7 @@ function reviewCoachBuilder(intent){
     const goal=$("#coachDraftGoal",dialog).value,days=Number($("#coachDraftDays",dialog).value),minutes=Number($("#coachDraftMinutes",dialog).value);
     if(!Object.hasOwn(RW.FITNESS_GOALS,goal)||!allowedDays.includes(days)||!allowedMinutes.includes(minutes))
       return toast("Choose a goal, number of sessions and session length.");
-    closeSheet();premiumBridge.openCoachBuilder({goal,days,minutes});
+    closeSheet();premiumBridge.openCoachBuilder({goal,days,minutes,request});
   };
 }
 function reviewCoachPlanMove(move){
@@ -26138,7 +26138,7 @@ async function askUnwatched(q,{typedHere=false}={}) {
     const move=RWGuided.parseSavedPlanMove?.(q);
     if(move){reviewCoachPlanMove(move);return;}
     const draft=RWGuided.parseNewPlanIntent?.(q);
-    if(draft){reviewCoachBuilder(draft);return;}
+    if(draft){reviewCoachBuilder(draft,q);return;}
     const loadStep=coachLoadStep(q);
     if(ACTIVE&&loadStep){if(S.settings.coachAutoApply!==false)await offerCoachLoadStep(q,loadStep);else await reviewCoachLoadStep(q,loadStep);return;}
     const command=RWGuided.parse(q);
