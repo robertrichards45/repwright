@@ -44,7 +44,7 @@ function openAIInput(messages) {
   }));
 }
 
-async function requestCompletion(provider, {system, messages, maxTokens, json = false, onUsage}, request = fetch) {
+async function requestCompletion(provider, {system, messages, maxTokens, json = false, tools = null, onUsage}, request = fetch) {
   const headers = {"Content-Type":"application/json"};
   let body;
   if (provider.name === "openai") {
@@ -57,6 +57,7 @@ async function requestCompletion(provider, {system, messages, maxTokens, json = 
       store:false
     };
     if (json) body.text = {format:{type:"json_object"}};
+    if (Array.isArray(tools) && tools.length) body.tools = tools;
   } else {
     headers["x-api-key"] = provider.key;
     headers["anthropic-version"] = "2023-06-01";
@@ -85,6 +86,16 @@ async function requestCompletion(provider, {system, messages, maxTokens, json = 
     if (provider.name === "openai" && result?.status === "completed" && Array.isArray(result.output)) {
       text = result.output.flatMap(item => item.type === "message" && Array.isArray(item.content) ? item.content : [])
         .filter(part => part.type === "output_text" && typeof part.text === "string").map(part => part.text).join("\n");
+      const nativeCalls = result.output
+        .filter(item => item && item.type === "function_call" && typeof item.name === "string")
+        .map(item => {
+          let parsedArgs = {};
+          try { parsedArgs = JSON.parse(item.arguments || "{}"); } catch {}
+          return { tool: item.name.replace(/^beyondrep_/, ""), ...parsedArgs };
+        });
+      if (nativeCalls.length && !/```beyondrep-tools/i.test(text)) {
+        text = `${text ? text + "\n" : ""}\`\`\`beyondrep-tools\n${JSON.stringify(nativeCalls)}\n\`\`\``;
+      }
     } else if (provider.name === "anthropic" && Array.isArray(result?.content)) {
       text = result.content.filter(part => part.type === "text" && typeof part.text === "string").map(part => part.text).join("\n");
     }

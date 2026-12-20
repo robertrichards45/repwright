@@ -2254,7 +2254,7 @@ VIEWS.today = () => {
     ${coach}
     ${eventTodayCard()}${nativeUpdateCard()}
     <div class="today-feature-grid">
-      <a class="today-feature today-photo-surface" href="#camera"${photo(cat === "lower" ? "upper" : "lower")}>${ic("camera",22)}<span><b>Camera coach</b><small>Check your form</small></span>${ic("chev",16)}</a>
+      ${formCheckEnabled() ? `<a class="today-feature today-photo-surface" href="#camera"${photo(cat === "lower" ? "upper" : "lower")}>${ic("camera",22)}<span><b>Camera coach</b><small>Check your form</small></span>${ic("chev",16)}</a>` : ""}
       <a class="today-feature today-photo-surface" href="#photos"${photo(cat === "full" ? "cardio" : "full")}>${ic("image",22)}<span><b>Progress photos</b><small>Compare your progress</small></span>${ic("chev",16)}</a>
     </div>
     <nav class="today-shortcuts" aria-label="Workout shortcuts">
@@ -13981,7 +13981,7 @@ const moreGroups = () => [
   ["Training", [["plan","Program & routines"],["build","Build a program"],["event","Train for an event"],["review","Program review"],...(PROGS["robert-12wk"] ? [["import","Original 12-week plan"]] : []),["pause","Pause for travel or time off"],["fitnesstests","Fitness test preparation"]]],
   ["Coach", [["coach","Coach chat"],["coachcenter","Coach briefing & insights"],["coachmemory","What Coach knows about me"]]],
   ["Body & nutrition", [["fuel","Nutrition"],["recovery","Recovery & readiness"],["body","Body measurements"],["photos","Private progress photos"]]],
-  ["Gym tools", [["tools","Plates, warm-ups & 1RM"],["camera","Camera coach (squat, side view)"]]],
+  ["Gym tools", [["tools","Plates, warm-ups & 1RM"], ...(formCheckEnabled() ? [["camera","Camera coach (squat, side view)"]] : [])]],
   ["You & your data", [["profile","Fitness profile"],["settings","Settings"],["subscriptions","Subscription & account deletion"],["connect","Connections: calendar, Alice, Apple Health"],["share","Share with a trainer"]]],
   ["Help", [["learn","Learning Center: guides, tutorials & practice"],["guide","Interactive guide & tutorials"],["help","Help, status & report a problem"],["about","What's in this release"],...(SERVER.owner ? [["owner","Owner Center: testing & reliability"]] : [])]],
 ];
@@ -28673,11 +28673,14 @@ function coachOfflinePainReport(q){
 }
 
 /* ================= CAMERA COACH (on-device; module loaded on demand) ================= */
-VIEWS.camera = () => featureOff("camera")
+const formCheckEnabled = () => Boolean(SERVER.formCheck || S.settings?.ownerFormCheckPreview);
+VIEWS.camera = () => !formCheckEnabled()
+  ? `<div class="stack"><h1>Check My Form</h1><div class="card stack"><p>Check My Form is temporarily hidden while we verify movement accuracy and safety. Your training, exercise demonstrations, equipment camera scanning, and Apple Watch rep counting continue working normally.</p><div class="row wrap"><a class="btn pri" href="#train">Back to Train</a><a class="btn" href="#scan">Equipment scanner</a></div></div></div>`
+  : featureOff("camera")
   ? `<div class="stack"><h1>Camera coach</h1><p>Camera rep counting is turned off right now. Log your sets by hand or by voice as usual.</p></div>`
   : `<div id="camRoot" class="stack"><h1>Camera coach</h1><p class="mute">Loading…</p></div>`;
 VIEWS.camera.after = async () => {
-  if (featureOff("camera")) return;
+  if (!formCheckEnabled() || featureOff("camera")) return;
   try {
     const m = await import("./pose.js");
     const root = $("#camRoot");
