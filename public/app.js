@@ -14096,7 +14096,32 @@ VIEWS.owner = () => {
   const usage = d.usage;
   const matchesCurrent = build => !!SERVER.commit && typeof build === "string" && build.endsWith("+" + SERVER.commit);
   const buildEvidence = i => i.builds.some(matchesCurrent) ? "Recorded on current server revision" : i.builds.some(b => /\+[a-f0-9]{7,40}$/i.test(b)) ? "Recorded on another revision; retest current" : "Revision unknown; retest current";
-  return `<div class="stack owner-center">${head}${deviceChecksCard()}
+  const exec = ownerOpsExtra.automation?.executiveHealth || null;
+  const healthBanner = exec && (exec.overallHealth === "critical" || ownerOpsExtra.automation?.launchStatus === "action_required")
+    ? `<section class="card stack" id="ownerCriticalBanner" role="alert" style="border-left:4px solid var(--crimson,#d92b4b);background:rgba(217,43,75,0.08)">
+        <div class="row between"><b>CRITICAL OPERATIONAL ATTENTION REQUIRED</b><span class="tag">${exec.activeCriticalIncidents} critical · ${exec.repairsAwaitingApprovalCount} awaiting approval</span></div>
+        <p class="small" style="margin:0">${esc(ownerOpsExtra.automation?.highestPriority?.title || "Active critical incidents or recurring defects require review.")} ${esc(ownerOpsExtra.automation?.highestPriority?.action || "")}</p>
+      </section>` : "";
+  const execCard = exec ? `<section class="card stack" id="ownerExecutiveHealth">
+    <div class="row between"><h2>System Health &amp; Release Operations</h2><span class="tag">${esc(String(exec.overallHealth || "unknown").toUpperCase())}</span></div>
+    <div class="owner-tiles">
+      ${tile("Overall health", `<b>${esc(exec.overallHealth)}</b>`)}
+      ${tile("Active critical", `<b>${exec.activeCriticalIncidents}</b>`)}
+      ${tile("Investigating", `<b>${exec.investigatingCount}</b>`)}
+      ${tile("Repairs in progress", `<b>${exec.repairsInProgressCount}</b>`)}
+      ${tile("Awaiting approval", `<b>${exec.repairsAwaitingApprovalCount}</b>`)}
+      ${tile("Completed repairs", `<b>${exec.completedRepairsCount}</b>`)}
+      ${tile("Failed repairs", `<b>${exec.failedRepairsCount}</b>`)}
+      ${tile("Recurring defects", `<b>${exec.recurringDefectsCount}</b>`)}
+      ${tile("Production version", `<b>${esc(exec.currentProductionVersion)}</b>`)}
+      ${tile("Latest TestFlight", `<b>${esc(exec.latestTestFlightBuild)}</b>`)}
+      ${tile("Deployment", `<b>${esc(exec.deploymentStatus)}</b>`)}
+      ${tile("AI spend (month)", `<b>$${Number(exec.aiSpend?.monthlyUsd || 0).toFixed(2)} / $${Number(exec.aiSpend?.globalCapUsd || 0).toFixed(0)}</b>`)}
+      ${tile("Backup status", `<b>${exec.backupStatus?.scheduledRailwayBackup ? "Scheduled" : exec.backupStatus?.exportEndpointReady ? "Export ready" : "Missing"}</b>`)}
+      ${tile("Monitoring", `<b>${exec.monitoringStatus?.autoTriageActive ? "Auto-triage active" : "Manual"}</b>`)}
+    </div>
+  </section>` : "";
+  return `<div class="stack owner-center">${head}${healthBanner}${execCard}${deviceChecksCard()}
     <section class="card stack"><div class="row between"><h2>Overview</h2><button class="btn sm" data-act="ownerRefresh">Refresh</button></div>
       <div class="owner-tiles">
         ${tile("Testers", ownerMetric(o.testers))}${tile("Active today", ownerMetric(o.activeTesters))}${tile("Sessions", ownerMetric(o.sessions))}${tile("Sessions today", ownerMetric(o.sessionsToday))}
