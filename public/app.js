@@ -22170,11 +22170,18 @@ function recentMovementNoWriteReply(words,parsed=RWGuided.parse(words)){
   return movementReadPending?now:latest?.local===true&&Number.isFinite(at)&&now>=at&&now-at<15*60000?at:null;
 }
 const restUnrelatedReply="No rest timer change is waiting for confirmation. Use the button on the other review to apply it.";
+// A polite acknowledgement is not consent to change the workout. Keep the
+// current review available instead of treating courtesy as a new instruction.
+function coachReviewCourtesy(text){
+  return /^(?:(?:ok(?:ay)?|great|perfect|cool|got it)[ ,.!]+)?(?:thanks|thank you)(?:[ ,.!]+coach)?[.!]*$/.test(text)
+    || /^(?:great|perfect|cool|got it|please)[.!]*$/.test(text);
+}
 function coachApprovalDirection(text,parsed){
   // The whole message must be an approval ("ok, do it", "yes please"); "ok which is better?" or "no, just skip it" are
   // new requests and must never confirm or cancel a waiting change.
   const yes="yes|yeah|yep|yup|sure|ok|okay|alright|all right|do it|go ahead|apply it|save it|sounds good|perfect|great|please|thanks|thank you|that works|let'?s do it|go for it|confirm|yes please|make (?:that|the|this|it) change|apply (?:that|this)|save (?:that|this)|change it|do that|go with (?:it|that)|that works";
   const no="no|nope|nah|cancel|never ?mind|nvm|don't|do not|leave it|stop|no thanks|forget it|not now";
+  if(coachReviewCourtesy(text))return null;
   if(parsed.type==="confirm"||new RegExp(`^(?:${yes})(?:[ ,.!]+(?:${yes}))*[.!]*$`).test(text))return "confirm";
   if(parsed.type==="cancel"||new RegExp(`^(?:${no})(?:[ ,.!]+(?:${no}|thanks|thank you))*[.!]*$`).test(text))return "cancel";
   return null;
@@ -25743,6 +25750,10 @@ async function askUnwatched(q,{typedHere=false}={}) {
   // "Hm no, I'll stick with upper" / "nah, leave it as it is": a no with more words still declines the waiting review
   // (it would otherwise be applied by the next "ok").
   const waiting=!coachToolRun&&pendingCoachChange();
+  if(waiting&&coachReviewCourtesy(RWCoachActions.normalize(q))){
+    await coachPost(q,"Nothing changed. You can still apply or cancel the review.");
+    return;
+  }
   if(waiting&&/^(?:no|nope|nah|hm+,? no|actually,? no|wait,? no)\b[ ,.!]+\S/i.test(String(q).trim())&&
      /\b(?:stick with|keep (?:it|the|my)|leave it|forget it|never ?mind|don'?t|do not|as (?:it )?is|the way it was|original|not that)\b/i.test(q)){
     waiting.status="cancelled";coachChangeHandlers.delete(waiting.id);coachCompound=null;coachToolQueue=null;

@@ -65,3 +65,15 @@ test('a cleared conversation cannot receive the old command reply',async()=>{
   vm.runInContext(app.slice(app.indexOf('async function coachReadTools('),app.indexOf('async function coachToolFoodLog(')),ctx);
   assert.equal((await ctx.coachRunCommand('old')).abandoned,true);
 });
+
+test('courtesy never authorizes a Coach write but explicit conversational approvals still work',()=>{
+  const guided=require('../public/guided-coach.js');
+  const ctx=vm.createContext();
+  vm.runInContext(app.slice(app.indexOf('function coachReviewCourtesy('),app.indexOf('function recentRestNoWriteReply(')),ctx);
+  for(const text of ['thanks','thank you','ok thanks','great','perfect','cool thanks coach','got it','please'])
+    assert.equal(ctx.coachApprovalDirection(text,guided.parse(text)),null,text);
+  for(const text of ['yes','yes please','yes thanks','sounds good','ok do it','go ahead'])
+    assert.equal(ctx.coachApprovalDirection(text,guided.parse(text)),'confirm',text);
+  for(const text of ['no thanks','cancel','not now'])
+    assert.equal(ctx.coachApprovalDirection(text,guided.parse(text)),'cancel',text);
+});
