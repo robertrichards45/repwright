@@ -146,9 +146,12 @@ async def main():
 
         await seed(["lp"])
         untouched=await active()
+        gym_caps = lambda: page.evaluate("async()=> (await RWDB.get('kv','state'))?.settings?.gymCaps ?? null")
+        prior_caps = await gym_caps()
         await say("My leg press only goes up to 225 pounds")
         await expect(reply).to_contain_text("220.46 lb, which fits under 225 lb")
         assert await active()==untouched
+        assert await gym_caps()==prior_caps
 
         await say("My leg press only goes up to 200 pounds")
         await expect(reply).to_contain_text("220.46 lb")

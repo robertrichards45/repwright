@@ -225,11 +225,12 @@ test("server enforces durable persistence on /api/subscriptions/verify, /apple-w
 
     // Phase 3: Restart server => entitlement persists as elite, and real onPurgeSync deletes sync file + data
     const port3 = 36212;
-    const syncArtifact = path.join(diagGood, `sync-${subject}.json`);
-    fs.writeFileSync(syncArtifact, JSON.stringify({ subject, syncedAt: Date.now() }));
+    const legacySyncArtifact = path.join(diagGood, `sync-${subject}.json`);
+    fs.writeFileSync(legacySyncArtifact, JSON.stringify({ subject, syncedAt: Date.now() }));
     proc3 = await startServer(port3, {
       APP_PASSCODE: pass,
       RW_DIAGNOSTICS_DIR: diagGood,
+      RW_COACH_MEMORY_FILE: path.join(tmp, "purge-account.sqlite"),
       RW_ENTITLEMENTS_FILE: goodEntPath,
       RW_APPLE_JWS_PUBLIC_KEY: pubPem,
       RW_APPLE_WEBHOOK_SECRET: "hook-secret",
@@ -237,9 +238,19 @@ test("server enforces durable persistence on /api/subscriptions/verify, /apple-w
     const entPersisted = await (await fetch(`http://127.0.0.1:${port3}/api/entitlements`, { headers: { "x-rw-pass": pass } })).json();
     assert.strictEqual(entPersisted.tier, "elite");
 
+    const registered = await fetch(`http://127.0.0.1:${port3}/api/coach-memory/auth/register`, {
+      method:"POST", headers:{"content-type":"application/json"},
+      body: JSON.stringify({ email:"durable-fixture@example.com", password:"fixture-password-614" }),
+    });
+    assert.equal(registered.status, 201);
+    const cookie = registered.headers.get("set-cookie").split(";")[0];
+    const signedSubject = `acct_${(await registered.json()).account.id}`;
+    const syncArtifact = path.join(diagGood, `sync-${signedSubject}.json`);
+    fs.writeFileSync(syncArtifact, JSON.stringify({ subject:signedSubject, syncedAt:Date.now() }));
+
     const delRes = await fetch(`http://127.0.0.1:${port3}/api/account/delete`, {
       method: "POST",
-      headers: { "content-type": "application/json", "x-rw-pass": pass, origin: `http://127.0.0.1:${port3}` },
+      headers: { "content-type": "application/json", cookie, origin: `http://127.0.0.1:${port3}` },
       body: JSON.stringify({ confirm: "DELETE" }),
     });
     assert.strictEqual(delRes.status, 200);
@@ -253,9 +264,18 @@ test("server enforces durable persistence on /api/subscriptions/verify, /apple-w
     assert.match(appJs, /addEventListener\(["']rw-storekit-result["']/);
     assert.match(appJs, /\/api\/subscriptions\/verify/);
   } finally {
-    if (proc1) proc1.kill();
-    if (proc2) proc2.kill();
-    if (proc3) proc3.kill();
-    fs.rmSync(tmp, { recursive: true, force: true });
+    for (const p of [proc1, proc2, proc3]) {
+      if (!p) continue;
+      p.kill();
+      await new Promise(resolve => {
+        if (p.exitCode !== null) return resolve();
+        p.once("exit", resolve);
+        setTimeout(resolve, 500);
+      });
+    }
+    for (let attempt = 0; attempt < 5; attempt++) {
+      try { fs.rmSync(tmp, { recursive: true, force: true }); break; }
+      catch (error) { if (error.code !== "EPERM" && error.code !== "EBUSY") throw error; await new Promise(resolve => setTimeout(resolve, 100)); }
+    }
   }
 });

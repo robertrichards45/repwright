@@ -93,25 +93,18 @@ test("cryptographic JWS subscription verification, Apple webhook, and permanent 
     assert.strictEqual(hookBody.status, "revoked");
     assert.strictEqual(hookBody.tier, "free");
 
-    // 4. Permanent account deletion purges backend state & records tombstone
+    // Shared app access is not authority to delete an account or tombstone purchases.
     const delRes = await fetch(base + "/api/account/delete", {
       method: "POST",
       headers: { "content-type": "application/json", "x-rw-pass": pass },
       body: JSON.stringify({ confirm: "DELETE" }),
     });
-    assert.strictEqual(delRes.status, 200);
-    const delBody = await delRes.json();
-    assert.strictEqual(delBody.purge.entitlementsPurged, true);
-    assert.strictEqual(delBody.purge.coachMemoryPurged, true);
-    assert.strictEqual(delBody.purge.tombstoneRecorded, true);
+    assert.equal(delRes.status, 401);
+    assert.equal(delRes.headers.get("set-cookie"), null);
+    await delRes.arrayBuffer();
 
-    // Deleted account cannot re-verify
-    const afterDel = await fetch(base + "/api/subscriptions/verify", {
-      method: "POST",
-      headers: { "content-type": "application/json", "x-rw-pass": pass },
-      body: JSON.stringify({ signedTransactionInfo: validJws }),
-    });
-    assert.strictEqual(afterDel.status, 410);
+    const afterDel = await fetch(base + "/api/entitlements", {headers: {"x-rw-pass": pass}});
+    assert.equal(afterDel.status, 200);
     await afterDel.arrayBuffer();
   } finally {
     const exited = new Promise(r => child.once("exit", r));

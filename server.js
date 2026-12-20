@@ -152,15 +152,6 @@ const ACCOUNT_PURGE = createAccountPurgeService({
         }
       }
     }
-    if (MEMORY_STORE && MEMORY_STORE.enabled && typeof MEMORY_STORE.deleteAccountCompletely === "function") {
-      const syncOwner = id.startsWith("acct_") ? `account:${id.slice(5)}` : `device:${id}`;
-      const res = MEMORY_STORE.deleteAccountCompletely(syncOwner);
-      if (!res?.ok || res?.verifiedZeroRemaining !== true) return false;
-      if (syncOwner !== `device:${id}`) {
-        const devRes = MEMORY_STORE.deleteAccountCompletely(`device:${id}`);
-        if (!devRes?.ok || devRes?.verifiedZeroRemaining !== true) return false;
-      }
-    }
     return !VERIFIED_SUBS.has(id);
   },
   onPurgeCoachMemory: owner => {
@@ -616,24 +607,20 @@ const server = http.createServer(async (req, res) => {
     if (p === "/api/account/delete" && req.method === "POST") {
       const noStore = {"Cache-Control":"no-store"};
       if (!sameDeviceOrigin(req)) return send(res, 400, {error:"Invalid account deletion request."}, undefined, noStore);
-      const passHeader = typeof req.headers["x-rw-pass"] === "string" ? req.headers["x-rw-pass"] : "";
-      const deviceAuthorized = DEVICE_ACCESS.enabled && DEVICE_ACCESS.authorized(req.headers);
-      const appPass = !!PASS && equalSecret(passHeader, PASS);
       const sessionAcct = typeof MEMORY_STORE.getSessionAccount === "function"
-        ? MEMORY_STORE.getSessionAccount(String(req.headers.cookie || ""))
+        ? MEMORY_STORE.getSessionAccount(req.headers)
         : null;
-      if (!deviceAuthorized && !appPass && !sessionAcct) {
-        return send(res, 401, {error:"Authentication required to delete account data."}, undefined, noStore);
+      if (!sessionAcct) {
+        return send(res, 401, {error:"Sign in to the account you want to delete."}, undefined, noStore);
       }
       let body = null;
       try { body = await readBody(req, 4096); } catch { return send(res, 400, {error:"Invalid request body."}, undefined, noStore); }
       if (body?.confirm !== "DELETE") {
         return send(res, 400, {error:"Confirmation required (confirm: DELETE)."}, undefined, noStore);
       }
-      const subject = sessionAcct
-        ? `acct_${sessionAcct.id}`
-        : createHash("sha256").update(passHeader || String(req.headers.cookie || "device")).digest("hex").slice(0, 32);
-      const coachOwner = sessionAcct ? `account:${sessionAcct.id}` : `device:${subject}`;
+      // App and device access permit using the service, not deleting an account.
+      const subject = `acct_${sessionAcct.id}`;
+      const coachOwner = sessionAcct.owner;
       const purge = await ACCOUNT_PURGE.purgeAccount({ subject, coachOwner });
       if (!purge.ok) {
         return send(res, 500, {ok:false, deleted:false, status:purge.status || "incomplete", purge}, undefined, noStore);

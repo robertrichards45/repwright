@@ -27681,18 +27681,9 @@ async function handleCoachLibraryRequest(q) {
     return true;
   }
 
-  // 9. Conversational gym equipment capacity follow-up ("Dumbbells go up to 50 lb")
-  const capMatch = norm.match(/\b(dumbbell|dumbbells|kettlebell|kettlebells|barbell|barbells)\b.*?\b(?:go up to|up to|max(?:imum)?|heaviest(?: is)?)\s+(\d+(?:\.\d+)?)\s*(lb|lbs|kg|kgs)?\b/);
-  if (capMatch && !/\bonly\b/.test(norm)) {
-    const rawEquip = capMatch[1], val = Math.round(Number(capMatch[2])), unit = (capMatch[3] || "").startsWith("k") ? "kg" : (S.settings.units || "lb");
-    const capKey = /dumbbell/.test(rawEquip) ? "dbMax" : /kettlebell/.test(rawEquip) ? "kbMax" : "bbMax";
-    const scope = S.settings.activeGymId || "default";
-    S.settings.gymCaps = S.settings.gymCaps || {};
-    S.settings.gymCaps[scope] = { ...(S.settings.gymCaps[scope] || {}), [capKey]: val, unit };
-    await saveState();
-    await coachPost(q, `Saved ${rawEquip} max limit of ${val} ${unit} for your active gym.`);
-    return true;
-  }
+  // Equipment capacity belongs to the scoped Coach handler. Do not save a
+  // Gym limit from this Library shortcut; it cannot distinguish a workout
+  // review from an explicit request to remember a limit in a saved gym.
 
   // 10. Large-scale bulk program edits & multi-instruction restructuring
   if (prog() && window.RWCoachActions?.parseBulkProgramRequest) {

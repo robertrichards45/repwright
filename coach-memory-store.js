@@ -823,9 +823,10 @@ function createCoachMemoryStore(dbFile, { publicDir, now = Date.now, warn = () =
       db.prepare("DELETE FROM messages WHERE owner = ?").run(owner);
       db.prepare("DELETE FROM active_chat WHERE owner = ?").run(owner);
       db.prepare("DELETE FROM receipts WHERE owner = ?").run(owner);
+      db.prepare("DELETE FROM sync_meta WHERE owner = ?").run(owner);
       let acctRem = 0;
-      if (owner.startsWith("account:")) {
-        const acctId = owner.slice("account:".length);
+      if (owner.startsWith("acct:")) {
+        const acctId = owner.slice("acct:".length);
         db.prepare("DELETE FROM sessions WHERE account_id = ?").run(acctId);
         db.prepare("DELETE FROM accounts WHERE id = ?").run(acctId);
         acctRem =
@@ -838,7 +839,8 @@ function createCoachMemoryStore(dbFile, { publicDir, now = Date.now, warn = () =
         db.prepare("SELECT COUNT(*) AS n FROM conversations WHERE owner = ?").get(owner).n +
         db.prepare("SELECT COUNT(*) AS n FROM messages WHERE owner = ?").get(owner).n +
         db.prepare("SELECT COUNT(*) AS n FROM active_chat WHERE owner = ?").get(owner).n +
-        db.prepare("SELECT COUNT(*) AS n FROM receipts WHERE owner = ?").get(owner).n;
+        db.prepare("SELECT COUNT(*) AS n FROM receipts WHERE owner = ?").get(owner).n +
+        db.prepare("SELECT COUNT(*) AS n FROM sync_meta WHERE owner = ?").get(owner).n;
       return { ok: rem === 0, status: rem === 0 ? "deleted" : "incomplete", verifiedZeroRemaining: rem === 0 };
     });
   }

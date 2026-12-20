@@ -2296,6 +2296,15 @@ test("reads requests to copy a whole planned day to another weekday", () => {
   assert.equal(C.parseExerciseListChange("copy my Monday workout to Saturday"), null);
 });
 
+test("a planned day changed, put or done on another weekday is a move, not a rename", () => {
+  assert.deepEqual(C.parseDayMove("change my leg day to Saturday"), {fromName:"leg", to:6, swap:false, scope:null});
+  assert.deepEqual(C.parseDayMove("put leg day on saturday every week"), {fromName:"leg", to:6, swap:false, scope:"program"});
+  assert.deepEqual(C.parseDayMove("switch my monday workout to friday"), {from:1, to:5, swap:false, scope:null});
+  assert.deepEqual(C.parseDayMove("have my push workout on thursday this week"), {fromName:"push", to:4, swap:false, scope:"week"});
+  assert.equal(C.parseDayMove("swap my monday and friday workouts").swap, true);
+  for (const q of ["change my leg day to push day", "do bench on friday", "change monday's workout to push day"]) assert.equal(C.parseDayMove(q), null, q);
+});
+
 test("copies a whole planned day onto a free weekday and keeps the original", () => {
   const p = program(), snapshot = JSON.stringify(p);
   const r = C.planDayMove(p, {from:1, to:6, copy:true, scope:"program", currentWeek:2});
