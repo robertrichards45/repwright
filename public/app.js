@@ -164,12 +164,24 @@ const saveActive = async () => {
   }
 };
 const saveFood = d => RWDB.put("meals", d, FOOD[d] || []).catch(warnSave);
+function isReducedMotion() {
+  return Boolean(S?.settings?.reducedMotion) || Boolean(window.matchMedia?.("(prefers-reduced-motion: reduce)").matches);
+}
 function applyAppearance() {
   const a = S.settings.appearance, root = document.documentElement;
   if (!root || !root.setAttribute) return;
-  if (a === "dark" || a === "light") root.setAttribute("data-theme", a); else root.removeAttribute?.("data-theme");
-  const light = a === "light" || (a !== "dark" && window.matchMedia?.("(prefers-color-scheme: light)").matches);
-  document.querySelector?.('meta[name="theme-color"]')?.setAttribute("content", light ? "#e8eaed" : "#0b0b0c");
+  if (a === "dark" || a === "light" || a === "amoled") root.setAttribute("data-theme", a);
+  else root.removeAttribute?.("data-theme");
+  const accent = S.settings.accentColor || "crimson";
+  if (accent && accent !== "crimson") root.setAttribute("data-accent", accent);
+  else root.removeAttribute?.("data-accent");
+  if (S.settings.layoutDensity === "compact") root.setAttribute("data-density", "compact");
+  else root.removeAttribute?.("data-density");
+  if (S.settings.reducedMotion) root.setAttribute("data-reduced-motion", "1");
+  else root.removeAttribute?.("data-reduced-motion");
+  root.setAttribute("data-workout-mode", S.settings.workoutDisplayMode === "simple" ? "simple" : "detailed");
+  const light = a === "light" || (a !== "dark" && a !== "amoled" && window.matchMedia?.("(prefers-color-scheme: light)").matches);
+  document.querySelector?.('meta[name="theme-color"]')?.setAttribute("content", a === "amoled" ? "#000000" : light ? "#e8eaed" : "#0b0b0c");
 }
 // Text size: every font size in the app is "its size x --ts". Standard keeps today's look exactly; Larger and
 // Largest work everywhere; "Follow iPhone text size" reads the iOS Dynamic Type setting (Apple devices only).
@@ -897,7 +909,66 @@ function toast(t, undoFn, durationMs=undoFn?5000:2600) {
 let phaseGuideController=null;
 let browserGpsController=null;
 const sheetDismissals = new WeakMap();
-function sheet(html, {onDismiss, focusFirst=true} = {}) { closeSheet(); if(appLoaded)stopCoachWakeBridge(); const bg = document.createElement("div"); bg.className = "sheet-bg"; bg.id = "sheet"; bg.innerHTML = `<div class="sheet" role="dialog" aria-modal="true"><div class="grab"></div>${html}</div>`; if (onDismiss) sheetDismissals.set(bg, onDismiss); bg.addEventListener("click", e => { if (e.target === bg) dismissSheet(e, bg); }); document.body.appendChild(bg); const title = bg.querySelector(".sheet h1,.sheet h2,.sheet h3"); if (title) { title.id ||= "sheetTitle"; bg.firstElementChild.setAttribute("aria-labelledby", title.id); } const f = bg.querySelector("button,input,select,textarea"); if (focusFirst && f && f.tagName !== "BUTTON") f.focus(); return bg; }
+function sheet(html, {onDismiss, focusFirst=true} = {}) {
+  closeSheet();
+  if(appLoaded)stopCoachWakeBridge();
+  const bg = document.createElement("div");
+  bg.className = "sheet-bg";
+  bg.id = "sheet";
+  bg.innerHTML = `<div class="sheet" role="dialog" aria-modal="true"><div class="grab"></div>${html}</div>`;
+  if (onDismiss) sheetDismissals.set(bg, onDismiss);
+  bg.addEventListener("click", e => { if (e.target === bg) dismissSheet(e, bg); });
+  const panel = bg.firstElementChild;
+  if (panel?.addEventListener) {
+    let startY = 0, startTop = 0, dragging = false, dy = 0, blocked = false;
+    panel.addEventListener("touchstart", e => {
+      if (e.touches.length !== 1) { blocked = true; return; }
+      blocked = Boolean(e.target?.closest?.("input,textarea,select,canvas,[data-no-swipe]"));
+      startY = e.touches[0].clientY;
+      startTop = panel.scrollTop;
+      dy = 0;
+      dragging = false;
+    }, { passive: true });
+    panel.addEventListener("touchmove", e => {
+      if (blocked || e.touches.length !== 1) return;
+      const delta = e.touches[0].clientY - startY;
+      if (startTop <= 0 && panel.scrollTop <= 0 && delta > 12) {
+        dragging = true;
+        dy = Math.min(260, delta - 12);
+        panel.classList.add("is-dragging");
+        panel.style.transform = `translateY(${dy}px)`;
+      } else if (dragging && delta <= 12) {
+        dragging = false;
+        dy = 0;
+        panel.classList.remove("is-dragging");
+        panel.style.transform = "";
+      }
+    }, { passive: true });
+    const finishSwipe = e => {
+      if (!dragging) return;
+      panel.classList.remove("is-dragging");
+      const shouldClose = dy > 84;
+      dragging = false;
+      dy = 0;
+      panel.style.transform = "";
+      if (shouldClose) dismissSheet(e, bg);
+    };
+    panel.addEventListener("touchend", finishSwipe, { passive: true });
+    panel.addEventListener("touchcancel", finishSwipe, { passive: true });
+  }
+  document.body.appendChild(bg);
+  const title = bg.querySelector(".sheet h1,.sheet h2,.sheet h3");
+  if (title) { title.id ||= "sheetTitle"; bg.firstElementChild.setAttribute("aria-labelledby", title.id); }
+  const f = bg.querySelector("button,input,select,textarea");
+  if (focusFirst && f && f.tagName !== "BUTTON") f.focus();
+  return bg;
+}
+if (!window._rwEscSheetBound) {
+  window._rwEscSheetBound = true;
+  document.addEventListener("keydown", e => {
+    if (e.key === "Escape" && $("#sheet")) dismissSheet(e, $("#sheet"));
+  });
+}
 function dismissSheet(event, expected = $("#sheet")) {
   if (!expected || expected !== $("#sheet")) return;
   if (event.isTrusted && !document.hidden) sheetDismissals.get(expected)?.();
@@ -1884,6 +1955,77 @@ function todayNutritionShortcut() {
     <p class="fp-sub">Log food, scan a package barcode, or review your food journal.</p>
   </section>`;
 }
+const TODAY_DEFAULT_CARDS = Object.freeze([
+  ["recovery", "Recovery & readiness"],
+  ["travel", "Active gym / travel mode"],
+  ["reminders", "Workout reminders"],
+  ["body", "Body measurements"],
+  ["nutrition", "Nutrition summary"],
+  ["goals", "Fitness goals"],
+  ["phases", "Planned workout phases"],
+  ["progress", "Training this week"],
+]);
+function todayLayout() {
+  const defaults = TODAY_DEFAULT_CARDS.map(([id]) => id);
+  const saved = S.settings?.dashboardLayout;
+  const order = Array.isArray(saved?.order)
+    ? saved.order.filter(id => defaults.includes(id)).concat(defaults.filter(id => !saved.order.includes(id)))
+    : defaults.slice();
+  const hidden = Array.isArray(saved?.hidden) ? saved.hidden.filter(id => defaults.includes(id)) : [];
+  return { order, hidden };
+}
+function openDashboardCustomizer() {
+  const labels = Object.fromEntries(TODAY_DEFAULT_CARDS);
+  const dlg = sheet(`<div class="stack"><h3>Customize Today dashboard</h3>
+    <p class="small mute">Reorder cards or hide sections you don't want on Today. Changes save to your account.</p>
+    <div id="todayCustomList" class="list"></div>
+    <div class="row"><button type="button" class="btn sm ghost" id="todayCustomReset">Reset to default</button><button type="button" class="btn sm pri" data-act="close">Done</button></div></div>`);
+  const list = dlg.querySelector("#todayCustomList");
+  function draw() {
+    const { order, hidden } = todayLayout();
+    list.innerHTML = order.map((id, idx) => `<div class="li">
+      <label class="row grow" style="gap:8px"><input type="checkbox" data-dash-vis="${esc(id)}" ${hidden.includes(id) ? "" : "checked"}><span>${esc(labels[id] || id)}</span></label>
+      <div class="row" style="gap:4px">
+        <button type="button" class="btn sm ghost" data-dash-move="${idx}:-1" ${idx === 0 ? "disabled" : ""} aria-label="Move ${esc(labels[id])} up">↑</button>
+        <button type="button" class="btn sm ghost" data-dash-move="${idx}:1" ${idx === order.length - 1 ? "disabled" : ""} aria-label="Move ${esc(labels[id])} down">↓</button>
+      </div></div>`).join("");
+  }
+  draw();
+  dlg.addEventListener("change", e => {
+    const id = e.target?.dataset?.dashVis;
+    if (!id) return;
+    const cur = todayLayout();
+    const hidden = e.target.checked ? cur.hidden.filter(x => x !== id) : [...new Set([...cur.hidden, id])];
+    S.settings.dashboardLayout = { order: cur.order, hidden };
+    void saveState();
+    render();
+  });
+  dlg.addEventListener("click", e => {
+    const mv = e.target?.closest?.("[data-dash-move]")?.dataset?.dashMove;
+    if (mv) {
+      const [iStr, dStr] = mv.split(":");
+      const i = Number(iStr), d = Number(dStr);
+      const cur = todayLayout();
+      const j = i + d;
+      if (j >= 0 && j < cur.order.length) {
+        const next = cur.order.slice();
+        [next[i], next[j]] = [next[j], next[i]];
+        S.settings.dashboardLayout = { order: next, hidden: cur.hidden };
+        void saveState();
+        draw();
+        render();
+      }
+      return;
+    }
+    if (e.target?.id === "todayCustomReset") {
+      S.settings.dashboardLayout = { order: TODAY_DEFAULT_CARDS.map(([id]) => id), hidden: [] };
+      void saveState();
+      draw();
+      render();
+      toast("Dashboard layout reset to default.");
+    }
+  });
+}
 VIEWS.today = () => {
   const p = prog(); const nx = nextPlanned(p);
   const photo = c => c && FP_PHOTOS[c] && !fpLowData() ? ` style="--photo:${FP_PHOTOS[c]}"` : "";
@@ -2000,19 +2142,25 @@ VIEWS.today = () => {
     </nav>
   </div>
   <div class="today-secondary">
-    ${!ACTIVE ? recoveryCheckCard() : ""}
-    ${!ACTIVE ? travelCard() : ""}
-    <div id="workoutReminderHost">${workoutReminderCard(workoutReminderDue())}</div>
-    ${S.settings.bodyOn&&!ACTIVE ? RWBody.renderReminderCard(bodyReminder,ymd(),S.body) : ""}
-    ${todayNutritionShortcut()}
-    ${ACTIVE?"":'<div id="fitnessGoalToday"></div>'}
-    ${!ACTIVE&&!S.pause&&ns&&window.RWWorkoutPhases ? RWWorkoutPhases.renderPlannedDay(ns,trainingProfile().limits||[],workoutCategory(ns)||'general',id=>plannedPhaseActivityFits(id),plannedPhasePreview(ns,nx)) : ""}
-    ${progress}
+    ${(() => {
+      const cards = {
+        recovery: !ACTIVE ? recoveryCheckCard() : "",
+        travel: !ACTIVE ? travelCard() : "",
+        reminders: `<div id="workoutReminderHost">${workoutReminderCard(workoutReminderDue())}</div>`,
+        body: S.settings.bodyOn && !ACTIVE ? RWBody.renderReminderCard(bodyReminder, ymd(), S.body) : "",
+        nutrition: todayNutritionShortcut(),
+        goals: ACTIVE ? "" : '<div id="fitnessGoalToday"></div>',
+        phases: !ACTIVE && !S.pause && ns && window.RWWorkoutPhases ? RWWorkoutPhases.renderPlannedDay(ns, trainingProfile().limits || [], workoutCategory(ns) || 'general', id => plannedPhaseActivityFits(id), plannedPhasePreview(ns, nx)) : "",
+        progress,
+      };
+      const { order, hidden } = todayLayout();
+      return order.filter(id => !hidden.includes(id)).map(id => cards[id] || "").join("");
+    })()}
   </div>
   ${releaseNoticeCard()}
   ${missedHtml}
 
-  <div class="fp-section-hd"><h3>Tools</h3>${ACTIVE||ns?"":`<button class="fp-link" data-premium="music">${ic("music",14)} Workout music</button>`}</div>
+  <div class="fp-section-hd"><h3>Tools</h3><div class="row" style="gap:8px">${ACTIVE||ns?"":`<button class="fp-link" data-premium="music">${ic("music",14)} Workout music</button>`}<button class="fp-link" data-act="customizeToday">Customize Today</button></div></div>
   <div class="quick">
     <a href="#checkin" class="qa">${ic("progress",24)}<b>Weekly check-in</b><span>${done} of ${planned} sessions this week</span></a>
     <a href="#tools" class="qa">${ic("calc",24)}<b>Plates & warm-ups</b><span>What to load</span></a>
@@ -11132,7 +11280,39 @@ function exDetail(id,workoutContext=null) {
   dialog.firstElementChild.classList.add("exercise-guide-sheet");
   if(workoutContext)guideWorkoutContext.set(dialog,workoutContext);
   const fig = dialog.querySelector(".ex-art");
-  if (fig && matchMedia("(prefers-reduced-motion: reduce)").matches) artShow(fig, 1);
+  if (fig) {
+    if (isReducedMotion()) artShow(fig, 1);
+    const frameWrap = fig.querySelector(".ex-art-stage") || fig;
+    frameWrap.classList.add("ex-art-zoom-wrap");
+    let zoom = 1, pinchStartDist = 0, pinchStartZoom = 1, lastTap = 0;
+    const applyZoom = z => {
+      zoom = Math.max(1, Math.min(2.6, z));
+      fig.querySelectorAll("img").forEach(img => { img.style.transform = zoom === 1 ? "" : `scale(${zoom.toFixed(2)})`; });
+    };
+    frameWrap.addEventListener("touchend", ev => {
+      if (ev.touches.length === 0 && ev.changedTouches.length === 1) {
+        const now = Date.now();
+        if (now - lastTap < 280) { applyZoom(zoom > 1.05 ? 1 : 1.8); }
+        lastTap = now;
+      }
+      pinchStartDist = 0;
+    }, { passive: true });
+    frameWrap.addEventListener("touchstart", ev => {
+      if (ev.touches.length === 2) {
+        const dx = ev.touches[0].clientX - ev.touches[1].clientX;
+        const dy = ev.touches[0].clientY - ev.touches[1].clientY;
+        pinchStartDist = Math.hypot(dx, dy);
+        pinchStartZoom = zoom;
+      }
+    }, { passive: true });
+    frameWrap.addEventListener("touchmove", ev => {
+      if (ev.touches.length === 2 && pinchStartDist > 0) {
+        const dx = ev.touches[0].clientX - ev.touches[1].clientX;
+        const dy = ev.touches[0].clientY - ev.touches[1].clientY;
+        applyZoom(pinchStartZoom * (Math.hypot(dx, dy) / pinchStartDist));
+      }
+    }, { passive: true });
+  }
 }
 // One place to review exercise preferences the builder uses: favorites (preferred when choices tie)
 // and exercises kept out of new plans. Removing one takes effect for the next plan built.
@@ -11217,53 +11397,111 @@ function exerciseWeightCalculator(workout,exercise){
   const otherBar=mode==="otherBar";
   const variable=mode==="variableMachine";
   const machineName=mode==="legPress"?"Leg press / hack squat":mode==="smith"?"Smith machine":"Plate-loaded equipment";
+  const specKey = String(exercise.exId || exercise.name || "").toLowerCase();
+  const savedSpec = (S.settings.machineSpecs && S.settings.machineSpecs[specKey]) || {};
+  const calcUnit = S.settings.units === "kg" ? "kg" : "lb";
+  const kgPlates = [25, 20, 15, 10, 5, 2.5, 1.25];
   const dialog=sheet(title+
+    `<div class="grid2">
+      <label class="f">Units<select id="exerciseCalcUnit"><option value="lb" ${calcUnit==="lb"?"selected":""}>Pounds (lb)</option><option value="kg" ${calcUnit==="kg"?"selected":""}>Kilograms (kg)</option></select></label>
+      ${machine?`<label class="f">Pulley / leverage ratio<select id="exercisePulleyRatio"><option value="1" ${savedSpec.ratio==="1"||!savedSpec.ratio?"selected":""}>1:1 (direct load)</option><option value="2" ${savedSpec.ratio==="2"?"selected":""}>2:1 (half effective)</option><option value="4" ${savedSpec.ratio==="4"?"selected":""}>4:1 (quarter effective)</option></select></label>`:""}
+    </div>`+
     (machine?`<label class="f">Loading setup<select id="exerciseLoadPoints">
       ${variable?'<option value="">Choose the loading setup</option>':""}
-      <option value="2">${machineName}: two sides</option>
-      <option value="1">Machine: one loading horn</option>
-      <option value="stack">Machine: weight stack / selector</option>
+      <option value="2" ${savedSpec.setup==="2"?"selected":""}>${machineName}: two sides</option>
+      <option value="1" ${savedSpec.setup==="1"?"selected":""}>Machine: one loading horn</option>
+      <option value="stack" ${savedSpec.setup==="stack"?"selected":""}>Machine: weight stack / selector</option>
     </select></label>`:"")+
-    (machine||otherBar?`<label class="f" id="exerciseBaseField">${machine?"Starting resistance (lb, optional)":"Empty bar weight (lb)"}<input id="exerciseBaseWeight" inputmode="decimal" maxlength="9"></label>
-      <p class="small mute" id="exerciseBaseHelp">${machine?"Enter starting resistance only when the machine lists a value that can be added to plate weight.":"Enter the weight marked on the actual bar; the standard bar setting is not used for this bar."}</p>`:"")+
+    (machine||otherBar?`<label class="f" id="exerciseBaseField">${machine?"Starting resistance (lb, optional)":"Empty bar weight (lb)"}<input id="exerciseBaseWeight" inputmode="decimal" maxlength="9" value="${esc(savedSpec.base || "")}"></label>
+      <p class="small mute" id="exerciseBaseHelp">${machine?"Enter starting resistance only when the machine lists a value that can be added to plate weight (saved for this exercise).":"Enter the weight marked on the actual bar; the standard bar setting is not used for this bar."}</p>`:"")+
     `<label class="f" id="exerciseTargetField"><span id="exerciseTargetLabel">Target weight (lb)</span><input id="exerciseTargetWeight" inputmode="decimal" maxlength="9" value="${esc(initial)}"></label>
+    <div id="exerciseReverseBar" class="stack" data-no-swipe="1">
+      <span class="small mute">Reverse calculator — tap plates per side to compute total:</span>
+      <div id="exerciseReverseChips" class="row" style="flex-wrap:wrap;gap:6px"></div>
+    </div>
     <div id="exerciseLoadResult" class="stack" aria-live="polite"></div><p class="small mute">Calculator only. Changes here do not edit or log your sets.</p>`+close,{focusFirst:false});
   const targetInput=dialog.querySelector("#exerciseTargetWeight"),setupInput=dialog.querySelector("#exerciseLoadPoints");
   const baseInput=dialog.querySelector("#exerciseBaseWeight"),result=dialog.querySelector("#exerciseLoadResult");
+  const unitInput=dialog.querySelector("#exerciseCalcUnit"),ratioInput=dialog.querySelector("#exercisePulleyRatio");
+  const reverseChips=dialog.querySelector("#exerciseReverseChips");
+  let reverseSelected = [];
+  function drawReverseChips() {
+    const unit = unitInput?.value === "kg" ? "kg" : "lb";
+    const list = unit === "kg" ? kgPlates : (Array.isArray(S.settings.plates) && S.settings.plates.length ? S.settings.plates : [45,35,25,10,5,2.5]);
+    reverseChips.innerHTML = list.map(p => `<button type="button" class="btn sm ghost" data-rev-add="${p}">+${p}</button>`).join("") +
+      (reverseSelected.length ? `<button type="button" class="btn sm" data-rev-clear="1">Clear (${reverseSelected.length})</button>` : "");
+  }
+  drawReverseChips();
+  dialog.addEventListener("click", ev => {
+    const add = ev.target?.closest?.("[data-rev-add]")?.dataset?.revAdd;
+    if (add) {
+      reverseSelected.push(Number(add));
+      const unit = unitInput?.value === "kg" ? "kg" : "lb";
+      const pts = setupInput?.value === "1" ? 1 : 2;
+      const baseRaw = baseInput?.value.trim() || "";
+      const baseLb = machine || otherBar ? (/^(?:\d{1,5}(?:\.\d{0,2})?|\.\d{1,2})$/.test(baseRaw) ? Number(baseRaw) : 0) : plateBarValue(S.settings.bar) || 0;
+      const platesSum = pts * reverseSelected.reduce((a, b) => a + b, 0);
+      const platesLb = unit === "kg" ? platesSum / KG : platesSum;
+      const totalLb = baseLb + platesLb;
+      targetInput.value = String(Number((unit === "kg" ? totalLb * KG : totalLb).toFixed(2)));
+      drawReverseChips();
+      update();
+      return;
+    }
+    if (ev.target?.closest?.("[data-rev-clear]")) {
+      reverseSelected = [];
+      drawReverseChips();
+      update();
+    }
+  });
   function update(){
     if(!dialog.isConnected||ACTIVE!==workout||route()!=="train"||!workout.exercises.includes(exercise))return;
+    const unit = unitInput?.value === "kg" ? "kg" : "lb";
+    const ratio = Math.max(1, Number(ratioInput?.value || 1) || 1);
     const setup=setupInput?.value, stack=setup==="stack", selected=!machine||!!setup;
     const baseRaw=baseInput?.value.trim()||"";
+    if (specKey && (machine || otherBar)) {
+      S.settings.machineSpecs ||= {};
+      S.settings.machineSpecs[specKey] = { setup: setup || "", base: baseRaw, ratio: String(ratio) };
+    }
     const validBase=/^(?:\d{1,5}(?:\.\d{0,2})?|\.\d{1,2})$/.test(baseRaw);
     const base=machine||otherBar?(validBase?Number(baseRaw):null):plateBarValue(S.settings.bar);
     const platesOnly=machine&&base===null&&!baseRaw;
-    for(const id of ["exerciseBaseField","exerciseBaseHelp","exerciseTargetField"]){
+    for(const id of ["exerciseBaseField","exerciseBaseHelp","exerciseTargetField","exerciseReverseBar"]){
       const el=dialog.querySelector("#"+id);
       if(el)el.hidden=stack||!selected;
     }
-    dialog.querySelector("#exerciseTargetLabel").textContent=platesOnly?"Target plate weight (lb)":machine?"Target total weight (lb)":"Target weight (lb)";
+    dialog.querySelector("#exerciseTargetLabel").textContent=platesOnly?`Target plate weight (${unit})`:machine?`Target total weight (${unit})`:`Target weight (${unit})`;
     const typed=targetInput.value.trim();
-    const target=typed&&typed===initial?entered:plateTargetValue(typed);
+    const rawTarget=typed&&typed===initial?entered:plateTargetValue(typed);
+    const target = rawTarget === null ? null : (unit === "kg" && !(typed && typed === initial) ? +(rawTarget / KG).toFixed(4) : rawTarget);
     const warning=message=>`<p class="small" style="color:var(--warn)">${message}</p>`;
     if(stack){result.textContent="Use the marked weight on the machine’s stack. No bar or plates to load.";return;}
     if(!selected){result.textContent="Check the equipment and choose how it is loaded.";return;}
     if(base===null&&!platesOnly){result.innerHTML=warning(machine?"Enter a valid starting resistance in pounds.":otherBar?"Enter the marked empty-bar weight in pounds.":"Check the bar weight in Settings.");return;}
     const unknown=platesOnly?'<p class="small mute">Starting resistance is unknown. The target and result apply to plates only, not total machine resistance.</p>':"";
-    if(target===null){result.innerHTML=unknown+warning(typed?"Enter a valid target weight in pounds.":"Enter a target weight.");return;}
+    if(target===null){result.innerHTML=unknown+warning(typed?`Enter a valid target weight in ${unit}.`:"Enter a target weight.");return;}
     if(target<(base??0)){result.innerHTML=warning(machine?"That target is lighter than the machine’s starting resistance.":`That weight is lighter than your ${base} lb bar. No plate load can reach it.`);return;}
     const points=setup==="1"?1:2;
-    const {out,left}=platesFor(target,base??0,S.settings.plates,points);
+    const platePool = unit === "kg" ? kgPlates : S.settings.plates;
+    const calcTarget = unit === "kg" ? +(target * KG).toFixed(4) : target;
+    const calcBase = unit === "kg" ? +((base ?? 0) * KG).toFixed(4) : (base ?? 0);
+    const {out,left}=platesFor(calcTarget,calcBase,platePool,points);
     const plates=+(points*out.reduce((sum,size)=>sum+size,0)).toFixed(6);
-    const total=+((base??0)+plates).toFixed(6);
+    const total=+(calcBase+plates).toFixed(6);
+    const effective = ratio > 1 ? +(total / ratio).toFixed(2) : null;
     const display=out.join(" + ")||(machine?"No plates":"Just the bar");
+    const capWarn = (exercise.equipmentMaximumToday && total > (unit === "kg" ? exercise.equipmentMaximumToday * KG : exercise.equipmentMaximumToday))
+      ? warning(`Exceeds configured equipment limit (${exercise.equipmentMaximumToday} lb max).`) : "";
     if(machine){
-      result.innerHTML=unknown+`<div class="kpi"><span class="v">${display}</span><span class="l">${points===2?"On each machine side":"On the machine’s loading horn"}</span></div>
-        <p class="small mute">Plates ${plates} lb${platesOnly?"":` · Starting resistance ${base} lb · Total ${total} lb`}</p>`;
+      result.innerHTML=unknown+capWarn+`<div class="kpi"><span class="v">${display} ${out.length ? unit : ""}</span><span class="l">${points===2?"On each machine side":"On the machine’s loading horn"}</span></div>
+        <p class="small mute">Plates ${plates} ${unit}${platesOnly?"":` · Starting resistance ${calcBase} ${unit} · Total ${total} ${unit}`}${effective!==null?` · Effective (${ratio}:1): ${effective} ${unit}`:""}</p>`;
     }else{
-      result.innerHTML=`<div class="kpi"><span class="v">${display}</span><span class="l">Each side on a ${base} lb bar · total loaded ${total} lb</span></div>${platesSvg(out)}`;
+      result.innerHTML=capWarn+`<div class="kpi"><span class="v">${display} ${out.length ? unit : ""}</span><span class="l">Each side on a ${calcBase} ${unit} bar · total loaded ${total} ${unit}</span></div>${platesSvg(out)}`;
     }
-    if(left>1e-7)result.insertAdjacentHTML("beforeend",warning(`Not exact with your plates — ${plateShortfall(left)} lb short ${points===2?"per side":"on the loading horn"}.`));
+    if(left>1e-7)result.insertAdjacentHTML("beforeend",warning(`Not exact with your plates — ${plateShortfall(left)} ${unit} short ${points===2?"per side":"on the loading horn"}.`));
   }
+  unitInput?.addEventListener("change", () => { reverseSelected = []; drawReverseChips(); update(); });
   dialog.addEventListener("input",update);
   dialog.addEventListener("change",update);
   update();
@@ -13139,10 +13377,16 @@ VIEWS.settings = () => { const st = S.settings; const tg = (k, l) => `<label cla
   <div class="card stack"><h3>Logger</h3>${tg("showRpe", "Show RPE column")}${tg("sound", "Timer chimes")}${tg("intervalCountdown", "Count down the last 3 seconds of cardio intervals out loud")}<p class="small mute">Quiet, On demand, or a selected Coach voice without phone readback use countdown ticks instead of spoken numbers. Timer chimes must be on for ticks.</p>${tg("announceRecords", "Say new records out loud when I finish")}<p class="small mute">Record announcements follow your phone voice settings. New records still appear in the workout recap.</p>${tg("vibrate", "Vibrate when workout timers end")}${(NATIVE() ? `<p class="small mute" style="margin:0">The iPhone app can send rest alerts while locked if notifications are allowed. Check BeyondRep in iPhone Settings if an alert is silent.</p>` : tg("notify", "Rest notification when the app is in the background (where supported)"))}${tg("voiceCues", "Voice cues in camera coach")}</div>
   ${workoutReminderSettings()}
   ${premiumBridge.musicSourceSettingsMarkup()}
-  <div class="card stack"><h3 id="settingsAppearance" tabindex="-1">Appearance</h3><label class="f">Theme<select id="appearanceSetting">${[["system","Match my phone"],["dark","Dark (Forged)"],["light","Light (Platinum)"]].map(([v, l]) => `<option value="${v}" ${(S.settings.appearance || "system") === v ? "selected" : ""}>${l}</option>`).join("")}</select></label>
-    <label class="f">Text size<select id="textSizeSetting">${TEXT_SIZES.map(([v, l]) => `<option value="${v}" ${(S.settings.textSize || "standard") === v ? "selected" : ""}>${l}</option>`).join("")}</select></label>
-    <p class="small mute" style="margin:0">Plays when your device permits it without interrupting other audio. Separate from workout timer chimes.</p>
-    <a class="btn" href="forged-intro.html">Preview launch intro</a></div>
+  <div class="card stack"><h3 id="settingsAppearance" tabindex="-1">Appearance &amp; Layout</h3>
+    <div class="grid2">
+      <label class="f">Theme<select id="appearanceSetting">${[["system","Match my phone"],["dark","Dark (Forged)"],["amoled","AMOLED Black (Pure)"],["light","Light (Platinum)"]].map(([v, l]) => `<option value="${v}" ${(S.settings.appearance || "system") === v ? "selected" : ""}>${l}</option>`).join("")}</select></label>
+      <label class="f">Accent color<select id="accentColorSetting">${[["crimson","Forged Crimson"],["silver","Titanium Silver"],["cobalt","Cobalt Blue"],["emerald","Emerald"],["amber","Amber Gold"]].map(([v, l]) => `<option value="${v}" ${(S.settings.accentColor || "crimson") === v ? "selected" : ""}>${l}</option>`).join("")}</select></label>
+      <label class="f">Text size<select id="textSizeSetting">${TEXT_SIZES.map(([v, l]) => `<option value="${v}" ${(S.settings.textSize || "standard") === v ? "selected" : ""}>${l}</option>`).join("")}</select></label>
+      <label class="f">Layout density<select id="layoutDensitySetting">${[["comfortable","Comfortable"],["compact","Compact"]].map(([v, l]) => `<option value="${v}" ${(S.settings.layoutDensity || "comfortable") === v ? "selected" : ""}>${l}</option>`).join("")}</select></label>
+    </div>
+    <label class="f">Workout screen detail<select id="workoutDisplayModeSetting">${[["detailed","Detailed (metrics, demos & Coach tips)"],["simple","Simplified (sets, weights & rest timer)"]].map(([v, l]) => `<option value="${v}" ${(S.settings.workoutDisplayMode || "detailed") === v ? "selected" : ""}>${l}</option>`).join("")}</select></label>
+    <label class="switch"><input type="checkbox" id="reducedMotionSetting" ${S.settings.reducedMotion ? "checked" : ""}> Reduced motion (minimize transitions &amp; animations)</label>
+    <div class="row"><button type="button" class="btn sm" data-act="customizeToday">Customize Today dashboard</button><button type="button" class="btn sm ghost" id="resetAppearanceBtn">Reset appearance defaults</button><a class="btn sm ghost" href="forged-intro.html">Preview launch intro</a></div></div>
   <div class="card stack"><h3>Features</h3>${tg("nutritionOn", "Show nutrition")}${tg("bodyOn", "Track body measurements")}</div>
   <div class="card stack"><h3 id="coachSettingsHeading" tabindex="-1">Coach settings</h3>
   <label class="switch"><input type="checkbox" id="guidedWarmupOffer" ${S.settings.guidedWarmupOffer !== false ? "checked" : ""}> Guided Coach offers a warm-up when the plan has none</label>
@@ -13319,6 +13563,19 @@ VIEWS.settings.after = () => {
   $("#coachMicMuted").onchange = e => guide.setMicMuted(e.target.checked);
   $("#coachStyleSetting").onchange = e => { S.voiceStyle = e.target.value; void saveState(); };
   $("#appearanceSetting").onchange = e => { S.settings.appearance = e.target.value; applyAppearance(); void saveState(); render(); };
+  if ($("#accentColorSetting")) $("#accentColorSetting").onchange = e => { S.settings.accentColor = e.target.value; applyAppearance(); void saveState(); render(); };
+  if ($("#layoutDensitySetting")) $("#layoutDensitySetting").onchange = e => { S.settings.layoutDensity = e.target.value; applyAppearance(); void saveState(); render(); };
+  if ($("#reducedMotionSetting")) $("#reducedMotionSetting").onchange = e => { S.settings.reducedMotion = e.target.checked; applyAppearance(); void saveState(); render(); };
+  if ($("#workoutDisplayModeSetting")) $("#workoutDisplayModeSetting").onchange = e => { S.settings.workoutDisplayMode = e.target.value; void saveState(); render(); };
+  if ($("#resetAppearanceBtn")) $("#resetAppearanceBtn").onclick = () => {
+    S.settings.appearance = "system";
+    S.settings.accentColor = "crimson";
+    S.settings.layoutDensity = "comfortable";
+    S.settings.reducedMotion = false;
+    S.settings.textSize = "standard";
+    S.settings.workoutDisplayMode = "detailed";
+    applyAppearance(); applyTextSize(); void saveState(); toast("Appearance reset to defaults."); render();
+  };
   $("#textSizeSetting").onchange = e => { S.settings.textSize = e.target.value; applyTextSize(); void saveState(); render(); };
   $("#coachNameSetting").onchange = e => { S.settings.coachName = e.target.value.trim().slice(0, 24); void saveState(); if($("#coachWakeLabel"))$("#coachWakeLabel").textContent=`Hands-free wake phrase: “Hey ${coachWakeName()}”`; syncCoachWake(); };
   if($("#browserMusicPrioritySetting"))$("#browserMusicPrioritySetting").onchange=e=>{
@@ -28957,6 +29214,7 @@ document.addEventListener("click", async e => {
     case "guideCancel": await (guide.cancelFromButton ? guide.cancelFromButton(e.isTrusted) : guide.submit("cancel")); break;
     case "guideStationMove": await guide.stationDecision(true); break;
     case "guideStationKeep": await guide.stationDecision(false); break;
+    case "customizeToday": openDashboardCustomizer(); break;
     case "guideStop":
     case "guideToggle": {
       if(!e.isTrusted||!A||ACTIVE!==A||document.hidden||location.hash!=="#train"||$("#sheet"))break;
