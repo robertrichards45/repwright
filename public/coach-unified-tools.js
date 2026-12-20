@@ -18,13 +18,17 @@
     "start_rest", "pause", "resume", "reset", "extend", "start_timed_exercise", "status",
   ];
   const WORKOUT_ACTIONS = [
-    "start", "pause", "resume", "complete", "skip_exercise", "next_exercise", "previous_exercise", "status",
+    "start", "pause", "resume", "complete", "skip_exercise", "next_exercise", "previous_exercise", "undo", "switch_program", "status",
   ];
   const NAV_SCREENS = [
     "today", "train", "fuel", "progress", "library", "more", "learn", "settings", "coach",
   ];
   const MUSIC_ACTIONS = ["play", "pause", "next", "previous", "status"];
   const MEMORY_ACTIONS = ["remember", "forget", "temporary"];
+  const HYDRATION_ACTIONS = ["log", "undo", "status"];
+  const REMINDER_ACTIONS = ["enable", "disable", "set_window", "set_days", "status"];
+  const GYM_ACTIONS = ["list", "switch", "status"];
+  const AUTONOMY_LEVELS = ["recommend", "adaptive", "advanced"];
 
   const UNIFIED_REALTIME_TOOLS = [
     {
@@ -63,8 +67,8 @@
       parameters: {
         type: "object",
         properties: {
-          action: { type: "string", enum: WORKOUT_ACTIONS, description: "Workout session control action." },
-          reason: { type: "string", description: "Optional short reason (under 120 chars)." },
+          action: { type: "string", enum: WORKOUT_ACTIONS, description: "Workout session or program control action." },
+          reason: { type: "string", description: "Optional short reason or program name (under 120 chars)." },
         },
         required: ["action"],
         additionalProperties: false,
@@ -110,6 +114,82 @@
           category: { type: "string", description: "Optional category (preference, restriction, equipment, goal, schedule)." },
         },
         required: ["action", "text"],
+        additionalProperties: false,
+      },
+    },
+    {
+      type: "function",
+      name: "beyondrep_hydration",
+      description: "Log or check daily water/hydration intake and verify storage.",
+      parameters: {
+        type: "object",
+        properties: {
+          action: { type: "string", enum: HYDRATION_ACTIONS, description: "Hydration action." },
+          amount: { type: "number", description: "Amount of water (1 to 5000)." },
+          unit: { type: "string", enum: ["oz", "ml"], description: "Unit (oz or ml)." },
+        },
+        required: ["action"],
+        additionalProperties: false,
+      },
+    },
+    {
+      type: "function",
+      name: "beyondrep_reminders",
+      description: "Enable, disable, or update workout reminder schedule, days, and time window.",
+      parameters: {
+        type: "object",
+        properties: {
+          action: { type: "string", enum: REMINDER_ACTIONS, description: "Reminder action." },
+          start: { type: "string", description: "Window start HH:MM (24-hour)." },
+          end: { type: "string", description: "Window end HH:MM (24-hour)." },
+          days: { type: "array", items: { type: "number" }, description: "Weekdays 0 (Sun) through 6 (Sat)." },
+        },
+        required: ["action"],
+        additionalProperties: false,
+      },
+    },
+    {
+      type: "function",
+      name: "beyondrep_gym",
+      description: "List saved gym environments or switch the active gym profile.",
+      parameters: {
+        type: "object",
+        properties: {
+          action: { type: "string", enum: GYM_ACTIONS, description: "Gym environment action." },
+          gymName: { type: "string", description: "Name or id of the saved gym (e.g. Home Gym, Commercial Gym, Travel)." },
+        },
+        required: ["action"],
+        additionalProperties: false,
+      },
+    },
+    {
+      type: "function",
+      name: "beyondrep_autonomy",
+      description: "Read or update Coach autonomy level (recommend, adaptive, or advanced).",
+      parameters: {
+        type: "object",
+        properties: {
+          action: { type: "string", enum: ["get", "set"], description: "Read or set autonomy level." },
+          level: { type: "string", enum: AUTONOMY_LEVELS, description: "Autonomy tier." },
+        },
+        required: ["action"],
+        additionalProperties: false,
+      },
+    },
+    {
+      type: "function",
+      name: "beyondrep_batch",
+      description: "Execute multiple validated BeyondRep actions sequentially with per-step verification (max 8 calls).",
+      parameters: {
+        type: "object",
+        properties: {
+          calls: {
+            type: "array",
+            description: "Ordered list of tool calls ({tool, ...args}).",
+            items: { type: "object" },
+          },
+        },
+        required: ["calls"],
         additionalProperties: false,
       },
     },
@@ -168,6 +248,58 @@
       const until = typeof args.until === "string" && /^\d{4}-\d{2}-\d{2}$/.test(args.until.trim()) ? args.until.trim() : null;
       const category = cleanStr(args.category, 32).toLowerCase() || "preference";
       return { ok: true, tool: "memory", call: { tool: "memory", action, text, until, category } };
+    }
+
+    if (shortName === "hydration") {
+      const action = String(args.action || "").trim().toLowerCase();
+      if (!HYDRATION_ACTIONS.includes(action)) return { ok: false, error: "Unsupported hydration action." };
+      const unit = args.unit === "ml" ? "ml" : "oz";
+      let amount = args.amount != null ? Number(args.amount) : null;
+      if (action === "log") {
+        if (!Number.isFinite(amount) || amount <= 0 || amount > 5000) return { ok: false, error: "Hydration amount must be 1..5000." };
+        amount = Math.round(amount * 10) / 10;
+      }
+      return { ok: true, tool: "hydration", call: { tool: "hydration", action, amount, unit } };
+    }
+
+    if (shortName === "reminders") {
+      const action = String(args.action || "").trim().toLowerCase();
+      if (!REMINDER_ACTIONS.includes(action)) return { ok: false, error: "Unsupported reminder action." };
+      const hhmm = v => typeof v === "string" && /^(?:[01]\d|2[0-3]):[0-5]\d$/.test(v.trim()) ? v.trim() : null;
+      const start = args.start != null ? hhmm(args.start) : null;
+      const end = args.end != null ? hhmm(args.end) : null;
+      if ((args.start != null && !start) || (args.end != null && !end)) return { ok: false, error: "Reminder times must be HH:MM." };
+      const days = Array.isArray(args.days) ? [...new Set(args.days.map(Number).filter(d => Number.isInteger(d) && d >= 0 && d <= 6))].sort() : null;
+      return { ok: true, tool: "reminders", call: { tool: "reminders", action, start, end, days } };
+    }
+
+    if (shortName === "gym") {
+      const action = String(args.action || "").trim().toLowerCase();
+      if (!GYM_ACTIONS.includes(action)) return { ok: false, error: "Unsupported gym action." };
+      return { ok: true, tool: "gym", call: { tool: "gym", action, gymName: cleanStr(args.gymName, 60) } };
+    }
+
+    if (shortName === "autonomy") {
+      const action = String(args.action || "").trim().toLowerCase();
+      if (!["get", "set"].includes(action)) return { ok: false, error: "Unsupported autonomy action." };
+      const level = args.level != null ? String(args.level).trim().toLowerCase() : null;
+      if (action === "set" && !AUTONOMY_LEVELS.includes(level)) return { ok: false, error: "Invalid autonomy level." };
+      return { ok: true, tool: "autonomy", call: { tool: "autonomy", action, level } };
+    }
+
+    if (shortName === "batch") {
+      const rawCalls = Array.isArray(args.calls) ? args.calls.slice(0, 8) : null;
+      if (!rawCalls || !rawCalls.length) return { ok: false, error: "Batch requires 1..8 calls." };
+      const validated = [];
+      for (const item of rawCalls) {
+        if (!item || typeof item !== "object" || String(item.tool || "").replace(/^beyondrep_/, "") === "batch") {
+          return { ok: false, error: "Invalid nested or malformed batch call." };
+        }
+        const sub = validateToolCall(item.tool, item);
+        if (!sub.ok) return { ok: false, error: `Batch item invalid (${item.tool}): ${sub.error}` };
+        validated.push(sub.call);
+      }
+      return { ok: true, tool: "batch", call: { tool: "batch", calls: validated } };
     }
 
     return { ok: false, error: "Unknown tool." };
@@ -251,6 +383,10 @@
     NAV_SCREENS,
     MUSIC_ACTIONS,
     MEMORY_ACTIONS,
+    HYDRATION_ACTIONS,
+    REMINDER_ACTIONS,
+    GYM_ACTIONS,
+    AUTONOMY_LEVELS,
     UNIFIED_REALTIME_TOOLS,
     validateToolCall,
     createFocusTracker,

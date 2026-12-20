@@ -15,22 +15,39 @@ const ANSWER = "v=0\r\nm=audio 10000 UDP/TLS/RTP/SAVPF 111\r\n";
 test("Unified Coach Tool Registry validates all user-facing domains and blocks unsafe/out-of-bounds calls", () => {
   assert.deepEqual(
     U.UNIFIED_REALTIME_TOOLS.map(t => t.name),
-    ["beyondrep_read", "beyondrep_timer", "beyondrep_workout", "beyondrep_navigate", "beyondrep_music", "beyondrep_memory"]
+    [
+      "beyondrep_read", "beyondrep_timer", "beyondrep_workout", "beyondrep_navigate",
+      "beyondrep_music", "beyondrep_memory", "beyondrep_hydration", "beyondrep_reminders",
+      "beyondrep_gym", "beyondrep_autonomy", "beyondrep_batch",
+    ]
   );
 
-  // Valid calls across all 6 unified domains
+  // Valid calls across all 11 unified domains
   assert.equal(U.validateToolCall("beyondrep_read", { kind: "history", args: { days: 14 } }).ok, true);
   assert.equal(U.validateToolCall("beyondrep_timer", { action: "start_rest", seconds: 45 }).call.seconds, 45);
   assert.equal(U.validateToolCall("beyondrep_workout", { action: "skip_exercise" }).ok, true);
   assert.equal(U.validateToolCall("beyondrep_navigate", { screen: "library", tab: "workouts" }).ok, true);
   assert.equal(U.validateToolCall("beyondrep_music", { action: "pause" }).ok, true);
   assert.equal(U.validateToolCall("beyondrep_memory", { action: "temporary", text: "shoulder sore", until: "2027-01-10" }).ok, true);
+  assert.equal(U.validateToolCall("beyondrep_hydration", { action: "log", amount: 16, unit: "oz" }).ok, true);
+  assert.equal(U.validateToolCall("beyondrep_reminders", { action: "set_window", start: "06:30", end: "20:00", days: [1, 3, 5] }).ok, true);
+  assert.equal(U.validateToolCall("beyondrep_gym", { action: "switch", gymName: "Home Gym" }).ok, true);
+  assert.equal(U.validateToolCall("beyondrep_autonomy", { action: "set", level: "advanced" }).ok, true);
+  assert.equal(U.validateToolCall("beyondrep_batch", { calls: [
+    { tool: "gym", action: "switch", gymName: "Home Gym" },
+    { tool: "hydration", action: "log", amount: 16, unit: "oz" },
+    { tool: "timer", action: "start_rest", seconds: 60 },
+  ] }).ok, true);
 
-  // Malicious / out-of-bounds / admin calls fail closed
+  // Malicious / out-of-bounds / nested batch / admin calls fail closed
   assert.equal(U.validateToolCall("beyondrep_timer", { action: "start_rest", seconds: 99999 }).ok, false);
   assert.equal(U.validateToolCall("beyondrep_navigate", { screen: "owner" }).ok, false);
   assert.equal(U.validateToolCall("beyondrep_read", { kind: "raw_sqlite" }).ok, false);
   assert.equal(U.validateToolCall("beyondrep_memory", { action: "remember", text: "" }).ok, false);
+  assert.equal(U.validateToolCall("beyondrep_hydration", { action: "log", amount: -5, unit: "oz" }).ok, false);
+  assert.equal(U.validateToolCall("beyondrep_reminders", { action: "set_window", start: "25:99" }).ok, false);
+  assert.equal(U.validateToolCall("beyondrep_autonomy", { action: "set", level: "unrestricted" }).ok, false);
+  assert.equal(U.validateToolCall("beyondrep_batch", { calls: [{ tool: "batch", calls: [] }] }).ok, false);
   assert.equal(U.validateToolCall("owner_grant_elite", {}).ok, false);
 });
 
@@ -98,4 +115,70 @@ test("Client unified tool executor is wired in app.js, live-coach.js, and index.
   assert.match(appJs, /function coachExecuteUnifiedTool/);
   assert.match(appJs, /onUnifiedTool:\s*\(name,\s*args\)\s*=>\s*coachExecuteUnifiedTool\(name,\s*args\)/);
   assert.match(liveJs, /onUnifiedTool\s*&&\s*\/\^beyondrep_/);
+});
+
+test("False-refusal elimination, verified-only confirmation, undo/switch_program, and UI sync", async () => {
+  const appJs = fs.readFileSync(path.resolve(__dirname, "..", "public", "app.js"), "utf8");
+  const liveCoachServer = fs.readFileSync(path.resolve(__dirname, "..", "live-coach.js"), "utf8");
+
+  // 1. Live Coach unified instructions must never tell the athlete to end live voice or make changes manually
+  let unifiedInst = "";
+  await startCoachCall(
+    { name: "openai", key: "fixture" },
+    { sdp: OFFER, context: "New user with 1 saved program", style: "motivational", voice: "cedar", changes: true, unifiedTools: true },
+    async (url, req) => {
+      unifiedInst = JSON.parse(req.body.get("session")).instructions;
+      return new Response(ANSWER);
+    }
+  );
+  assert.doesNotMatch(unifiedInst, /end live voice and confirm/i);
+  assert.match(unifiedInst, /Never tell the user you cannot make a supported workout, program, timer, or preference change/);
+  assert.match(unifiedInst, /never claim an action succeeded if verification fails/i);
+  assert.doesNotMatch(liveCoachServer, /ask the athlete to end live voice/);
+
+  // 2. Unified workout tool supports undo and switch_program with storage verification
+  assert.equal(U.validateToolCall("beyondrep_workout", { action: "undo" }).ok, true);
+  assert.equal(U.validateToolCall("beyondrep_workout", { action: "switch_program", reason: "Push Pull Legs" }).ok, true);
+
+  // 3. confirmCoachChangeOnce enforces readback verification and unconditional render() on save
+  assert.match(appJs, /coach\.action_unverified/);
+  assert.match(appJs, /result\.after\?\.\(\);\s*\n\s*render\(\);/);
+});
+
+test("Voice & Personality decoupling: distinct voices, speeds, behaviors, and independent voice override", async () => {
+  const P = require("../public/coach-personalities");
+  const styles = ["motivational", "supportive", "trainer", "intense", "drill", "analytical"];
+  const sessions = {};
+  for (const style of styles) {
+    await startCoachCall(
+      { name: "openai", key: "fixture" },
+      { sdp: OFFER, context: "Workout", style, intensity: style === "drill" ? "high" : "normal" },
+      async (url, req) => {
+        sessions[style] = JSON.parse(req.body.get("session"));
+        return new Response(ANSWER);
+      }
+    );
+  }
+  assert.equal(sessions.motivational.audio.output.voice, "marin");
+  assert.equal(sessions.supportive.audio.output.voice, "shimmer");
+  assert.equal(sessions.trainer.audio.output.voice, "coral");
+  assert.equal(sessions.intense.audio.output.voice, "cedar");
+  assert.equal(sessions.drill.audio.output.voice, "ash");
+  assert.ok(sessions.intense.audio.output.speed > sessions.supportive.audio.output.speed);
+  assert.match(sessions.drill.instructions, /Full Drill Instructor/);
+  assert.match(sessions.motivational.instructions, /Natural ChatGPT-style personal trainer/);
+
+  // Explicit voice override changes audio voice while keeping Drill Instructor behavior
+  let overrideSession = null;
+  await startCoachCall(
+    { name: "openai", key: "fixture" },
+    { sdp: OFFER, context: "Workout", style: "drill", voice: "verse", intensity: "high" },
+    async (url, req) => {
+      overrideSession = JSON.parse(req.body.get("session"));
+      return new Response(ANSWER);
+    }
+  );
+  assert.equal(overrideSession.audio.output.voice, "verse");
+  assert.match(overrideSession.instructions, /Active personality: Drill Instructor/);
+  assert.equal(typeof P.behaviorFor("supportive"), "string");
 });

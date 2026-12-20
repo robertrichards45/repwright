@@ -4814,7 +4814,9 @@
     let minutes = m ? (num(m[1]) || num(m[1].split(" ")[0]) + (num(m[1].split(" ")[1]) || 0)) : /\ban hour\b/.test(t) ? 60 : /\bhalf (?:an )?hour\b/.test(t) ? 30 : NaN;
     if (!Number.isFinite(minutes) && /\bshorter|too long\b/.test(t)) minutes = null;
     const remaining = /\b(?:another|left|remaining|more)\b/.test(t) || scopeOf(t) === "current";
-    return {minutes, remaining, scope:scopeOf(t)};
+    // "I only have 45 minutes per workout", "...for my workouts", "...from now on": every workout in the plan, even mid-workout.
+    const perWorkout = !remaining && /\b(?:per|each|every|a) (?:workout|session|training day|lifting day)\b|\b(?:for|in) (?:all )?(?:of )?(?:my )?(?:workouts|sessions|training days)\b|\b(?:from now on|going forward|moving forward)\b/.test(t);
+    return {minutes, remaining, scope:scopeOf(t) || (perWorkout ? "program" : null)};
   }
 
   function exactSetMeasurementNumber(text) {

@@ -2,7 +2,7 @@
 
 Generated from `public/coach-capabilities.js` by `node test/coach-capabilities.test.cjs --write`. Do not edit by hand.
 
-47 application functions: 38 supported, 5 partial, 1 missing, 3 excluded on purpose.
+51 application functions: 43 supported, 5 partial, 0 missing, 3 excluded on purpose.
 
 | Domain | Function | Read | Write | Verify | Undo | How Coach reaches it | Risk | Status |
 |---|---|---|---|---|---|---|---|---|
@@ -48,7 +48,11 @@ Generated from `public/coach-capabilities.js` by `node test/coach-capabilities.t
 | Settings | Coach voice and personality | — | — | — | — | ui | routine | partial (chosen with previews in Settings) |
 | Settings | AI consent, sync, sign-in and backups | — | — | — | — | ui | excluded | excluded (consent stays with the person) |
 | Reminders | Workout reminder window and days | yes | — | — | — | read:reminders | routine | supported |
-| Reminders | Change workout reminders | — | — | — | — | none | routine | missing (Dot owns reminders; needs a shared write API) |
+| Reminders | Change workout reminders | yes | yes | yes | — | tool:reminders | routine | supported |
+| Hydration | Log and check daily water intake | yes | yes | yes | yes | tool:hydration | routine | supported |
+| Equipment | List and switch saved gym environments | yes | yes | yes | — | tool:gym | routine | supported |
+| Settings | Set Coaching autonomy (recommend, adaptive, advanced) | yes | yes | yes | — | tool:autonomy | routine | supported |
+| Coach | Execute multiple coordinated actions with per-step verification | yes | yes | yes | — | tool:batch | routine | supported |
 | Equipment | Equipment available today / at a named gym | yes | yes | yes | yes | command | confirm | supported |
 | Fitness tests | Fitness test attempts and readings | yes | — | — | — | read:tests | routine | supported |
 | Fitness tests | Record a fitness test attempt | — | — | — | — | ui | routine | partial (protocol confirmation stays on the Fitness test screen) |
@@ -60,5 +64,4 @@ Generated from `public/coach-capabilities.js` by `node test/coach-capabilities.t
 - **Daily calorie and macro targets** (partial): Coach sets and uses them; not yet shown on the Nutrition screen (Dot's area)
 - **Sleep, soreness and readiness adjustments for today** (partial): adjusts today; no stored readiness log
 - **Coach voice and personality** (partial): chosen with previews in Settings
-- **Change workout reminders** (missing): Dot owns reminders; needs a shared write API
 - **Record a fitness test attempt** (partial): protocol confirmation stays on the Fitness test screen
