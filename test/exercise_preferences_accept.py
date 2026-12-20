@@ -80,8 +80,8 @@ async def main():
             await build(page)
             plan = await page.evaluate("""()=>[...document.querySelectorAll('.builder-phase')][0].querySelectorAll('.builder-session-title').length""")
             assert plan == days, (days, plan)
-            times = await page.evaluate("""()=>[...[...document.querySelectorAll('.builder-phase')][0].querySelectorAll('.builder-session-title .small')].map(s=>+(/\\d+/.exec(s.textContent)||[0])[0])""")
-            assert times and all(0 < t <= minutes for t in times), (days, minutes, times)
+            times = await page.evaluate("""()=>[...[...document.querySelectorAll('.builder-phase')][0].querySelectorAll('[data-builder-session-estimate]')].map(s=>+(/\\d+/.exec(s.textContent)||[0])[0])""")
+            assert len(times) == days and all(0 < t <= minutes for t in times), (days, minutes, times)
             await expect(page.locator(".builder-checks")).not_to_contain_text("Fix before saving")
             if minutes == 10:
                 first = await page.evaluate("""()=>[...document.querySelectorAll('.builder-phase')][0].querySelector('.list').innerText""")
