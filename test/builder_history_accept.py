@@ -17,6 +17,9 @@ SEED = """async (withLog) => { const s = window.__rw.state.S;
 async def build(page, with_log, history=""):
     await page.goto(BASE + "/#build"); await page.wait_for_function("()=>window.__brLaunch?.isReady()&&!!window.__rw?.state.S")
     await page.evaluate(SEED, with_log); await page.reload(); await page.wait_for_selector("#rwBuildCustomize")
+    # Hold the split constant so this fixture isolates the exercise-history preference.
+    # Auto split choice legitimately differs between a returning lifter and a current one.
+    await page.locator("#rwBuildSplit").select_option("full")
     if history:
         await page.evaluate("()=>{const d=document.querySelector('#rwBuildCustomize');if(!d.open)d.querySelector('summary').click()}")
         await page.locator("#rwBuildHistory").fill(history)

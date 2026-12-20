@@ -62,12 +62,30 @@ async def main():
         # An unrelated settings save from a stale tab must not erase the newer reading.
         await page.evaluate("""async () => {const s=await RWDB.get("kv","state");s.body=s.body.map(r=>{const copy={...r};delete copy.neck;return copy;});s.settings={...s.settings,restDefault:90};await RWDB.putStatePreservingBody(s)}""")
         assert (await state(page))["body"][0]["neck"]==16
+        await page.reload(); await expect(page.locator("#bodyDate")).to_be_visible()
+        delete_day=page.get_by_role("button",name="Delete measurements for "+today)
+        before=(await state(page))
+        await delete_day.click()
+        review=page.get_by_role("dialog",name="Delete measurements for "+today+"?")
+        await expect(review).to_be_visible()
+        assert (await state(page))["body"]==before["body"]
+        await review.get_by_role("button",name="Cancel",exact=True).click()
+        assert (await state(page))["body"]==before["body"]
+        await delete_day.click()
+        await other.locator("#b_neck").fill("17"); await save(other)
+        await review.get_by_role("button",name="Delete this entry",exact=True).click()
+        await expect(page.locator(".toast")).to_contain_text("another tab")
+        after_peer=(await state(page))
+        assert after_peer["body"][0]["neck"]==17 and after_peer["body"][1]==before["body"][1]
         await other.close(); await page.reload(); await expect(page.locator("#bodyDate")).to_be_visible()
-        await page.get_by_role("button",name="Delete measurements for "+today).click()
+        await delete_day.click()
+        await review.get_by_role("button",name="Delete this entry",exact=True).click()
         await expect(page.locator(".toast")).to_contain_text("deleted")
+        removed=(await state(page))
+        assert removed["body"]==after_peer["body"][1:] and removed["profile"]==after_peer["profile"]
         await page.locator(".toast button").click()
         await expect(page.locator(".toast")).to_contain_text("restored")
-        assert (await state(page))["body"][0]["neck"]==16
+        assert (await state(page))["body"]==after_peer["body"]
         # Local service worker preserves manual measurement entry offline.
         await page.evaluate("() => navigator.serviceWorker.ready")
         await page.reload(); await expect(page.locator("#bodyDate")).to_be_visible()

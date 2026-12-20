@@ -90,6 +90,18 @@ final class BeyondRepWatchLink: NSObject, WCSessionDelegate {
           let key = message["key"] as? String, key.count <= 130 else { return false }
     var item: [String: Any] = ["action": action, "key": key, "at": (message["at"] as? Double) ?? Date().timeIntervalSince1970 * 1000, "via": via]
     if action == "workoutEnded" { item["saved"] = (message["saved"] as? Bool) == true }
+    if action == "logSet" {
+      if let raw = message["repDelta"] {
+        guard let reps = raw as? Int, (-20...20).contains(reps) else { return false }
+        item["repDelta"] = reps
+      }
+      if let raw = message["weightDelta"] {
+        guard let weight = raw as? Double, weight.isFinite, (-100.0...100.0).contains(weight) else { return false }
+        item["weightDelta"] = weight
+      }
+    }
+    if let id = message["actionId"] as? String, !id.isEmpty, id.count <= 100 { item["actionId"] = id }
+
     enqueue(item)
     return true
   }

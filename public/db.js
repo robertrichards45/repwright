@@ -695,13 +695,13 @@ window.RWDB = (() => {
         };
       });
     },
-    compareAndPutCoachChat: (expected, next) => tx("kv","readwrite",store=>new Promise((resolve,reject)=>{
-      const read=store.get("chat");
+    compareAndPutCoachChat: (expected, next, key="chat") => tx("kv","readwrite",store=>new Promise((resolve,reject)=>{
+      const read=store.get(key);
       read.onerror=()=>reject(read.error);
       read.onsuccess=()=>{
         const current=Array.isArray(read.result)?read.result:[];
         if(JSON.stringify(current)!==expected)return resolve({saved:false,current});
-        const write=store.put(next,"chat");
+        const write=store.put(next,key);
         write.onerror=()=>reject(write.error);write.onsuccess=()=>resolve({saved:true});
       };
     })),

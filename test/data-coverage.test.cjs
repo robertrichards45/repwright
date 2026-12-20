@@ -39,7 +39,12 @@ test("every saved key-value record is in the backup or documented as device-only
   const keys = new Set();
   for (const m of src.matchAll(/RWDB\.(?:get|put|del|delete)\(\s*["']kv["']\s*,\s*["']([A-Za-z_.:-]+)["']/g)) keys.add(m[1]);
   for (const m of db.matchAll(/store\.(?:get|put)\((?:[^()]*,)?\s*["']([A-Za-z_.:-]+)["']\)/g)) keys.add(m[1]);
-  assert.ok(keys.has("state") && keys.has("chat"), "the scan found the main records");
+  // Scoped account chats and memory caches deliberately stay out of unscoped exports.
+  assert.match(db, /compareAndPutCoachChat: \(expected, next, key="chat"\)/);
+  assert.match(app, /const coachChatKey=.*"chat"/);
+  assert.match(src, /coachMemoryV3:/);
+  keys.add("chat");
+  assert.ok(keys.has("state"), "the scan found the main record");
   const unknown = [...keys].filter(k => !IN_BACKUP.has(k) && !Object.hasOwn(DEVICE_ONLY, k));
   assert.deepEqual(unknown, [], `New saved records need a migration decision: ${unknown.join(", ")}`);
 });
