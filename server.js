@@ -98,8 +98,15 @@ const FEEDBACK = createFeedbackStore(process.env.RW_FEEDBACK_FILE, {publicDir:PU
 // Live sandbox diagnostics live next to the problem-report file (same private volume). RW_OWNER_KEY unlocks the
 // Owner Center; without it the dashboard endpoints answer 503 and nothing can be read back.
 const { createDiagnosticsStore } = require("./diagnostics-store");
+const { verifyTransactionPayload, parseAppleServerNotification } = require("./subscription-verifier");
+const { createAccountPurgeService } = require("./account-purge");
 const DIAG_DIR = process.env.RW_DIAGNOSTICS_DIR?.trim() || (process.env.RW_FEEDBACK_FILE ? path.dirname(process.env.RW_FEEDBACK_FILE) : "");
 const DIAG = createDiagnosticsStore(DIAG_DIR, {publicDir:PUB, ownerKey:process.env.RW_OWNER_KEY || "", warn:console.warn});
+const VERIFIED_SUBS = new Map();
+const ACCOUNT_PURGE = createAccountPurgeService({
+  tombstoneFile: DIAG_DIR ? path.join(DIAG_DIR, "account-tombstones.json") : "",
+  onPurgeEntitlements: id => VERIFIED_SUBS.delete(id),
+});
 function usageSummary() {
   // Counts by feature from the private AI usage ledger (no content, no cost estimate).
   const file = process.env.RW_USAGE_LEDGER_FILE;
@@ -360,6 +367,53 @@ const server = http.createServer(async (req, res) => {
         return r.ok ? send(res, 200, {ok:true}, undefined, noStore) : send(res, r.status, {error:"Couldn't update the issue."});
       }
       return send(res, 404, {error:"Not found."});
+    }
+    if (p === "/api/subscriptions/verify" && req.method === "POST") {
+      const noStore = {"Cache-Control":"no-store"};
+      if (!sameDeviceOrigin(req)) return send(res, 400, {error:"Invalid subscription verification request."}, undefined, noStore);
+      const passHeader = typeof req.headers["x-rw-pass"] === "string" ? req.headers["x-rw-pass"] : "";
+      const deviceAuthorized = DEVICE_ACCESS.enabled && DEVICE_ACCESS.authorized(req.headers);
+      const appPass = !!PASS && equalSecret(passHeader, PASS);
+      if (!deviceAuthorized && !appPass) return send(res, 401, {error:"Authentication required."}, undefined, noStore);
+      const subject = createHash("sha256").update(passHeader || String(req.headers.cookie || "device")).digest("hex").slice(0, 32);
+      if (ACCOUNT_PURGE.isDeleted(subject)) return send(res, 410, {error:"Account has been permanently deleted."}, undefined, noStore);
+      let body; try { body = await readBody(req, 8192); } catch { return send(res, 400, {error:"Invalid payload."}, undefined, noStore); }
+      const v = verifyTransactionPayload(body);
+      if (!v.ok) return send(res, 400, {error:v.error}, undefined, noStore);
+      VERIFIED_SUBS.set(subject, v);
+      return send(res, 200, {ok:true, subject, ...v}, undefined, noStore);
+    }
+    if (p === "/api/subscriptions/apple-webhook" && req.method === "POST") {
+      const noStore = {"Cache-Control":"no-store"};
+      const hookSecret = process.env.RW_APPLE_WEBHOOK_SECRET || "";
+      if (!hookSecret) return send(res, 503, {error:"Apple webhook secret not configured."}, undefined, noStore);
+      if (!equalSecret(String(req.headers["x-apple-webhook-secret"] || ""), hookSecret)) {
+        return send(res, 401, {error:"Unauthorized webhook."}, undefined, noStore);
+      }
+      let body; try { body = await readBody(req, 16384); } catch { return send(res, 400, {error:"Invalid notification."}, undefined, noStore); }
+      const parsed = parseAppleServerNotification(body);
+      if (!parsed.ok) return send(res, 400, {error:parsed.error}, undefined, noStore);
+      return send(res, 200, {ok:true, ...parsed}, undefined, noStore);
+    }
+    if (p === "/api/account/delete" && req.method === "POST") {
+      const noStore = {"Cache-Control":"no-store"};
+      if (!sameDeviceOrigin(req)) return send(res, 400, {error:"Invalid account deletion request."}, undefined, noStore);
+      const passHeader = typeof req.headers["x-rw-pass"] === "string" ? req.headers["x-rw-pass"] : "";
+      const deviceAuthorized = DEVICE_ACCESS.enabled && DEVICE_ACCESS.authorized(req.headers);
+      const appPass = !!PASS && equalSecret(passHeader, PASS);
+      if (!deviceAuthorized && !appPass) {
+        return send(res, 401, {error:"Authentication required to delete account data."}, undefined, noStore);
+      }
+      let body = null;
+      try { body = await readBody(req, 4096); } catch { return send(res, 400, {error:"Invalid request body."}, undefined, noStore); }
+      if (body?.confirm !== "DELETE") {
+        return send(res, 400, {error:"Confirmation required (confirm: DELETE)."}, undefined, noStore);
+      }
+      const subject = createHash("sha256").update(passHeader || String(req.headers.cookie || "device")).digest("hex").slice(0, 32);
+      const purge = await ACCOUNT_PURGE.purgeAccount(subject);
+      const clearedCookie = DEVICE_ACCESS.enabled ? DEVICE_ACCESS.disconnect(req.headers) : null;
+      return send(res, 200, {ok:true, deleted:true, disconnected:!!clearedCookie, purge}, undefined,
+        {...noStore, ...(clearedCookie ? {"Set-Cookie":clearedCookie} : {})});
     }
     if (p === "/api/feedback" && req.method === "POST") {
       const ip = String(req.headers["x-forwarded-for"] || req.socket.remoteAddress).split(",")[0];
