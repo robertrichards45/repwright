@@ -1531,8 +1531,14 @@ async function handleWatchCoachRequest(detail) {
     const local = await coachGuidedLocalAnswer(words) || await coachLocalSchedule(words);
     if (!current()) return reply("Your workout or Coach changed. Check your iPhone and ask again.");
     if (typeof local === "string" && local.trim()) return reply(local, true);
-    // The initial wrist release owns no workout write authority.
-    if (!coachIsQuestion(words)) return reply("Talk to Coach on your iPhone to review and make changes.");
+    // Use the same serialized, locally validated voice edit path; guard again when its turn actually starts.
+    const result = await coachVoiceChange(words, {localOnly:true, watchGuard:current});
+    if (result?.text) {
+      const review = result.pending || pendingCoachChange() || coachChangeQuestion || window.__rwProposal;
+      return reply(result.text + (review ? " Review and confirm on your iPhone." : ""), !review, true);
+    }
+    if (!current()) return reply("Your workout or Coach changed. Check your iPhone and ask again.");
+    if (!coachIsQuestion(words)) return reply("I couldn't perform that command from your watch. Ask on your iPhone.");
     // Unrecognized questions may use consented AI, but this channel cannot execute provider-proposed tools.
     if (!aiReady() || !hasAiConsent(SERVER.provider)) return reply("AI Coach is unavailable. Enable AI on your iPhone or ask a workout question.");
     const controller = new AbortController();
@@ -23977,7 +23983,8 @@ function trainPanelSavedPortionForm(text,workout,blocked){
   void guidedSavedPortionTurn(text,{request,workout,view,valid,take,release});
   return {opened:true};
 }
-async function coachVoiceTurn(words, {confirm = false, temporaryGym, localOnly = false} = {}) {
+async function coachVoiceTurn(words, {confirm = false, temporaryGym, localOnly = false, watchGuard} = {}) {
+  if (watchGuard && !watchGuard()) return {text:"Your workout or Coach changed. Check your iPhone and ask again.",saved:false};
   if (typeof words !== "string" || !words.trim() || words.length > 400) return null;
   const stationHint=parseCoachSettingRequest(words)||pendingCoachChange()?.coachSetting?null:guide.stationConfirmationHint?.(words);
   if(stationHint)return {text:stationHint,saved:false};
