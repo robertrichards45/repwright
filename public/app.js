@@ -27093,7 +27093,11 @@ async function askUnwatched(q,{typedHere=false}={}) {
     if(settingRequest){coachBusy=true;try{await coachSettingTurn(q,settingRequest);}finally{coachBusy=false;if(route()==="coach")render();}return;}
     if(pendingCoachChange()?.coachSetting){coachBusy=true;let handled;try{handled=await coachChangeTurn(q,"answers");}finally{coachBusy=false;if(route()==="coach")render();}if(handled)return;}
     const scheduledAnswer=await Promise.resolve(coachLocalSchedule(q,{includePlanNote:false}));
-    if(scheduledAnswer){await coachPost(q,scheduledAnswer,{movementNoWriteAt:Date.now()});return;}
+    if(scheduledAnswer){
+      if(coachCurrentLiftCountRequested(q)&&retirePendingCoachRestReviews({includeIntervals:true}))await persistCoachChat();
+      await coachPost(q,scheduledAnswer,{movementNoWriteAt:Date.now()});
+      return;
+    }
     if(RWCoachActions.isExactSidedHistoryLead(q)){
       await reviewExactSidedHistoryCommand(q,typedHere);
       return;
