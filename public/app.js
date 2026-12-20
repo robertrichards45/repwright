@@ -1354,9 +1354,27 @@ async function handleWatchAction(detail) {
   }
   watchLogBusy = true;
   try {
-    const e = ACTIVE.exercises[ei], z = e.sets[si], r = watchPlanReps(e, z);
-    if (!r) return;
-    const ok = await completeManualSet(ei, si, {usePlaceholders:false, values:{r}, suppressZeroRestCue:quietManualFinalSet(ei, si)});
+    const e = ACTIVE.exercises[ei], z = e.sets[si], baseReps = watchPlanReps(e, z);
+    if (!baseReps) return;
+    const repDelta = Number.isInteger(detail.repDelta) ? Math.max(-20, Math.min(20, detail.repDelta)) : 0;
+    const weightDelta = Number.isFinite(detail.weightDelta) ? Math.max(-100, Math.min(100, detail.weightDelta)) : 0;
+    if ((repDelta || weightDelta) && !window.RW_NATIVE?.watchKeyV2) return;
+    const r = Math.max(1, Math.min(200, baseReps + repDelta));
+    const values = { r };
+    const unit = S.settings.units === "kg" ? "kg" : "lb";
+    // The watch edits the number actually displayed in its current unit.
+    const displayed = fmtW(z.w,z.u);
+    if (weightDelta && !displayed) {toast("Enter a starting weight on your iPhone before adjusting it from your watch.");return;}
+    if (displayed) {
+      const nextWeight=String(Math.max(0,Number(displayed)+weightDelta));
+      if(!guidedNumber(nextWeight,0,2000)||weightDelta&&RWGuided.exceedsEquipmentLoadLimit(e,nextWeight,unit)){
+        toast("That watch adjustment doesn’t fit the current equipment limit. Nothing was logged."); return;
+      }
+      values.w=nextWeight;values.u=unit;
+    }
+    const workout=ACTIVE;
+    const stillExact=()=>ACTIVE===workout&&S.settings.units===unit&&(!z.done?watchSummary().live?.key===detail.key:true);
+    const ok = await completeManualSet(ei, si, {usePlaceholders:false, values, writeLease:stillExact, suppressZeroRestCue:quietManualFinalSet(ei, si)});
     if (ok) toast(queued ? "Logged the set you tapped on your watch while your phone was away or locked." : "Set logged from your watch.");
     integrationResult({op:"watch.command", ok:!!ok, ...(ok ? {} : {cause:"set-not-saved"})});
   } finally { watchLogBusy = false; lastWatchSummary = ""; render(); }

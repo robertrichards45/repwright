@@ -9,3 +9,7 @@ Use a disposable test account and workout. Note the TestFlight build, iPhone/iOS
 5. **Return to music:** End Coach and finish the workout. Listening and audio ducking should release. If audio or state is wrong, note the step and export the redacted incident report from BeyondRep.
 
 Pass only on the installed native build. Browser, simulator, and receipt checks do not establish physical-device success.
+
+On a paired Apple Watch, adjust one lift by one rep and one weight step before logging. Check that both changes arrive once and in the unit shown. Repeat with the phone out of range, then reconnect. Change the active set on the phone before a third queued tap arrives: the stale tap should not log a different set. Test the Lock Screen widget without exposing workout metrics.
+
+Release operations: a main merge containing `[testflight-hold]` skips the automatic signed upload while production smoke tests run. Then dispatch the existing workflow with `mode=upload` and that exact `expected_sha`. Keep the signed upload on the approved main build.
