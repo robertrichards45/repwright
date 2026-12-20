@@ -1,13 +1,13 @@
 # BeyondRep Issue Resolution Register
 
-Updated: 2026-12-20 (`main` @ `be3c5cdd`)
+Updated: 2026-12-20 (`main` @ `f8c40c67`)
 
 | Issue | Classification | Evidence / Next Action |
 |---|---|---|
 | #976 | Awaiting physical-device testing | Persistent SQLite memory (`PR #979`), atomic workout editing (`PR #980`, `PR #1013`), and 4-tab Library + Coach routing (`340a5c35`) are on `main`. `npm test` (`1,321` passed) and browser acceptance pass; physical iPhone multi-day & voice E2E acceptance required. |
 | #972 | Awaiting physical-device testing | Learning Center, spotlight tutorials, typed Coach app help, and hands-free practice workout (`PR #971`, `b1eeedd0`) are integrated on `main` (`learn-kb.test.cjs`, `learn-practice.test.cjs`, `learning_center_accept.py` `PASS`). Physical live voice `help` parity, native practice mic, and Dynamic Island/Lock Screen acceptance remain open. |
 | #943 | Deferred / physical timing check | All scripts in `public/index.html` load with `defer` (~0.4s first paint, ~0.7s ready). Splitting `app.js`/`exercise-reference.js` offline bundle deferred under feature freeze; physical iPhone startup timing verification remains open. |
-| #938 | Implemented (typed) / awaiting voice parity verification | Typed Coach tools, safety hold, and routing are verified on `main`; Live/Guided voice tool parity & shared executor alignment are in Dot's lane and require physical iPhone voice verification. |
+| #938 | Awaiting physical-device testing | Typed + Live/Guided voice tool parity, safety hold, and shared executor routing are integrated on `main` (`large-scale-coach-editing.test.cjs`, `coach-tool-execution.test.cjs`, `live-coach-change-tools.test.cjs`). Physical iPhone voice verification remains open. |
 | #924 | **Resolved and verified (Closed)** | Verified on `main` (`be3c5cdd`): `test/nutrition_accept.py` passed end-to-end (saved-portion intake, expired review rejection, atomic diary rollback, and no-save answers). |
 | #881 | Awaiting physical-device testing | Home Screen widget extension (`mobile/targets/widget`) ships in TestFlight builds (`50607744533`, `50610882872`). Signed iPhone gallery, tap routing, active-workout, and timer-preservation checks required on hardware. |
 | #843 | Awaiting physical-device testing | Lock Screen Live Activity & Dynamic Island Swift targets ship in signed TestFlight builds (`check-ios-bridge.cjs` `95/95` passed). Physical iPhone Lock Screen verification required. |
@@ -22,3 +22,4 @@ Updated: 2026-12-20 (`main` @ `be3c5cdd`)
 | #398 | Implemented / awaiting physical-device reload check | Universal workout-day rollover, durable restrictions, equipment-loss adaptation, and `be3c5cdd` leg-press `planEquipmentCap` preservation pass unit & Playwright tests (`verify_stabilization_e2e.py`). |
 | #393 | Awaiting physical-device testing | Custom Coach wake-phrase parsing, noise rejection, and Expressive Voice / Drill Instructor (`de622a08`, `REQ-VOICE-01..05`) pass automated & live WAV generation tests. Physical iPhone wake & false-activation testing required. |
 | #380 | Awaiting physical-device testing | Natural-language exercise/day/scope edits & Undo (`PR #980`, `PR #1013`, `coach-actions.test.cjs`) verified in automated/browser suites. Voice end-to-end physical iPhone verification required. |
+| #1016 | Implemented / awaiting production env & physical TestFlight check | Black Box 5m rolling buffer, Level 1/2/3 Autonomous Repair Pipeline (`repair-manager.js`), GitHub Actions dispatch (`.github/workflows/autonomous-repair.yml`), Owner Center UI (`#owner`), and E2E tests (`blackbox-autonomous-repair-e2e.test.cjs`) are on `main` (`f8c40c67`). Production requires `RW_REPAIR_DISPATCH_TOKEN` + `RW_OWNER_KEY` in Railway and physical TestFlight one-touch report check. |
