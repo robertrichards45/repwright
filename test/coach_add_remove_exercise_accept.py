@@ -1,5 +1,5 @@
 """Universal editing: asking Coach to add or remove one exercise ("add 3 sets of 15 face pulls to tomorrow's workout",
-"add face pulls to Wednesday", "remove lunges") saves only through the review card, asks which workouts when the
+"add face pulls to Wednesday", "add face pulls after back squat on Wednesday", "remove lunges") saves only through the review card, asks which workouts when the
 request doesn't say, keeps a day's only main lift, and can be undone. Synthetic plan, no AI consent, all non-loopback
 traffic blocked."""
 import asyncio, json, os, sys
@@ -98,6 +98,23 @@ async def main():
         r = await say("take that back")
         await expect(r).to_contain_text("Undone.")
         await restored(); check(True, "“take that back” removed it again")
+
+        # "Add face pulls after back squat on <day> every week" puts it right after the squat in every one of that weekday
+        card = await say(f"Add face pulls after back squat on {DOWL[nxt]} every week")
+        await expect(card).to_contain_text("after Back squat")
+        await expect(card.locator('[data-act="coachChangeConfirm"]')).to_be_visible()
+        check(await page.evaluate(BLOCKS) == original, "the placed add saves nothing before Save")
+        await card.locator('[data-act="coachChangeConfirm"]').click()
+        await expect(answers.last).to_contain_text("Saved to your plan")
+        days = await page.evaluate(DAYS)
+        later = [d for d in days if d[1] == nxt and 4 in d[0]]
+        check(later and later[0][2][:3] == ["back-squat", "face-pull-cable", "dumbbell-walking-lunge"], f"face pulls come right after the back squat {later}")
+        r = await say("undo that")
+        await expect(r).to_contain_text("Undone.")
+        await restored(); check(True, "undo removed the placed face pulls")
+        r = await say(f"Add face pulls after deadlifts on {DOWL[nxt]}")
+        await expect(r).to_contain_text("in your plan to put")
+        check(await page.evaluate(BLOCKS) == original, "an anchor that isn't planned changes nothing")
 
         # Removal asks which workouts, then removes it from all future workouts
         r = await say("Remove lunges")

@@ -25447,6 +25447,11 @@ async function coachExerciseList(q,request){
   if(!add&&!context.includes(ex.id))return coachPost(q,`I couldn’t find ${ex.n} in your plan. Nothing changed.`);
   if(request.invalidSets)return coachPost(q,"I can add 1 to 10 sets of 1 to 100 reps. Nothing changed.");
   if(add&&request.dow==null)return coachPost(q,`Which day should I add ${ex.n} to? For example, “add ${ex.n.toLowerCase()} to Thursday.” Nothing changed.`);
+  // "Add face pulls after bench on Monday": the exercise it goes next to has to be in the plan.
+  const anchorName=add?request.after||request.before:null;
+  const anchor=anchorName?RWCoachActions.matchExercise(anchorName,lib,context):null;
+  if(anchorName&&(!anchor||!context.includes(anchor.id)))return coachPost(q,`I couldn’t find “${anchorName}” in your plan to put ${ex.n} next to. Nothing changed.`);
+  if(anchor&&anchor.id===ex.id)return coachPost(q,`${ex.n} can’t go next to itself. Nothing changed.`);
   const named=typeof request.dow==="number"?DOWL[request.dow]:null;
   // "This Thursday" on a Thursday is today's workout, not next week's.
   if(request.scope==="date"&&!request.next&&named&&request.dow===trainingDate().getDay())request={...request,scope:"current"};
@@ -25467,16 +25472,16 @@ async function coachExerciseList(q,request){
   const cardio=ex.p==="cardio";
   const sets=request.sets??(cardio?1:3),reps=request.reps!=null?String(request.reps):cardio?"10 min":"10";
   const plan=RWCoachActions.planExerciseListChange(p,{action:request.action,exId:ex.id,dow,scope:target.scope,currentWeek:curWeek(),week:target.week,
-    sets,reps,rest:cardio?0:90,load:cardio?"":"Could do 2 more reps"},lib);
+    sets,reps,rest:cardio?0:90,load:cardio?"":"Could do 2 more reps",...(anchor?{[request.after?"afterId":"beforeId"]:anchor.id}:{})},lib);
   if(plan.invalid&&dow!=null&&target.scope!=="program"&&target.scope!=="phase"&&["noday","missing"].includes(plan.reason)){
     const day=blockFor(p,target.week)?.days.find(d=>d.dow===dow);
     const when=target.scope==="current"?"today":target.scope==="tomorrow"?"tomorrow":target.scope==="date"?`next ${DOWL[dow]}`:`${DOWL[dow]} in week ${target.week}`;
     if(!day)return coachPost(q,`There’s no workout planned for ${when}. Nothing changed.`);
     if(!add)return coachPost(q,`${when[0].toUpperCase()+when.slice(1)}’s workout is ${day.name}, which doesn’t include ${ex.n}. Nothing changed.`);
   }
-  const title=add?(plan.created?`Add ${ex.n} (${reps}) on ${named}`:`Add ${ex.n} (${sets}×${reps})`):`Remove ${ex.n}`;
+  const title=add?(plan.created?`Add ${ex.n} (${reps}) on ${named}`:`Add ${ex.n} (${sets}×${reps})${anchor?` ${request.after?"after":"before"} ${anchor.n}`:""}`):`Remove ${ex.n}`;
   return offerProgramPlan(q,plan,{title,label,major:!["week","tomorrow","date"].includes(target.scope),
-    reason:add&&plan.created?`${named} had no workout, so it becomes a short cardio day with just ${ex.n}. Your other days and completed workouts stay as they are.`:add?"Only that exercise is added. Your other exercises and completed workouts stay as they are. You can change its sets and weight in Plan.":
+    reason:add&&plan.unanchored?`Only workouts with ${anchor.n} get ${ex.n} next to it. The ${plan.unanchored===1?"workout":`${plan.unanchored} workouts`} without exactly one ${anchor.n} stay as they are, and so do completed workouts.`:add&&plan.created?`${named} had no workout, so it becomes a short cardio day with just ${ex.n}. Your other days and completed workouts stay as they are.`:add?"Only that exercise is added. Your other exercises and completed workouts stay as they are. You can change its sets and weight in Plan.":
       "Only that exercise comes out. Your other exercises and completed workouts stay as they are.",
     confirm:`${title} in ${plan.count||0} planned ${plan.count===1?"workout":"workouts"} (${scopeInSentence(label)}). Should I save it? Earlier versions stay in Edit history.`});
 }
