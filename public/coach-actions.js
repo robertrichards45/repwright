@@ -4300,8 +4300,6 @@
       return {from:preference[2].trim(), to:preference[1].trim(), scope:scopeOf(t)};
     }
     const [from, to] = /instead of/.test(m[0]) ? [m[2], m[1]] : [m[1], m[2]];
-    // "Use dumbbell bench instead of bench every week": the plan in every week, like "…with dumbbell bench every week".
-    if (/instead of/.test(m[0]) && / (?:every|each) week$/.test(t) && !/\b(?:today|tomorrow|this|next)\b/.test(t)) return {from:from.trim(), to:to.trim(), scope:"program"};
     // "Swap lunges for goblet squats on my leg day": a plan day named by its name or what it trains, in every week.
     const named = /^.* ((?:on|in|for|from) ((?:my |the )?[a-z][a-z0-9 '-]{0,30}? (?:day|workout|session))( (?:every|each) week)?)$/.exec(t);
     const scope = scopeOf(t);
@@ -4313,6 +4311,8 @@
       if (newName.endsWith(" on " + plain)) newName = newName.slice(0, -plain.length - 4).trim();
       return {from:from.trim(), to:newName, scope:"program", dayName:planDayWords(named[2])};
     }
+    // "Use dumbbell bench instead of bench every week": the plan in every week, like "…with dumbbell bench every week".
+    if (/instead of/.test(m[0]) && / (?:every|each) week$/.test(t) && !/\b(?:today|tomorrow|this|next)\b/.test(t)) return {from:from.trim(), to:to.trim(), scope:"program"};
     // "…with incline bench every week", "…with leg press on Fridays", "…every Friday": the plan in every week,
     // on that weekday when one is named; the tail isn't part of the exercise name.
     const tail = / (?:(every|each) week|(?:on |every |each )?(sun|mon|tues|wednes|thurs|fri|satur)days|(?:every|each) (sun|mon|tues|wednes|thurs|fri|satur)day)$/.exec(to.trim());

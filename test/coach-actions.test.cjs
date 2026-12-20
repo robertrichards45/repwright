@@ -4063,6 +4063,7 @@ test("a target said as a wish, a day said off and \"instead of … every week\" 
   assert.deepEqual(C.parseDayRemove("make Tuesday an off day"), { dow: 2, remove: true, scope: null });
   assert.deepEqual(C.parseDayRemove("make Tuesdays off"), { dow: 2, remove: true, scope: "program" });
   assert.deepEqual(C.parseReplace("use dumbbell bench instead of bench every week"), { from: "bench", to: "dumbbell bench", scope: "program" });
+  assert.deepEqual(C.parseReplace("use dumbbell bench instead of bench on my push day every week"), { from: "bench", to: "dumbbell bench", scope: "program", dayName: "push" });
 });
 
 test("an exercise moved to the end of a named day's workout keeps the day and the lift's name", () => {
