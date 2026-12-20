@@ -21,7 +21,7 @@ function tempDb(t) {
   return { file: join(dir, "coach-memory.sqlite"), onCleanup: fn => cleanups.push(fn) };
 }
 
-function makeHttpServer(store) {
+function makeHttpServer(store, deviceAccess={enabled:false}) {
   const send = (res, code, body, type = "application/json", extra = {}) => {
     res.writeHead(code, { "Content-Type": type, ...extra });
     res.end(typeof body === "string" || Buffer.isBuffer(body) ? body : JSON.stringify(body));
@@ -44,7 +44,7 @@ function makeHttpServer(store) {
   });
   const server = http.createServer(async (req, res) => {
     const url = new URL(req.url, "http://127.0.0.1");
-    if (await routes.handle(req, res, url.pathname, url, { enabled: false })) return;
+    if (await routes.handle(req, res, url.pathname, url, deviceAccess)) return;
     if (url.pathname === "/__test/enrich") {
       const body = await readBody(req);
       const enriched = routes.enrichCoachBody(req, body, { enabled: false });
@@ -350,4 +350,31 @@ test("account cache cannot become guest data or accept an old account response",
   assert.doesNotMatch(JSON.stringify(client.getState()),/Athlete A/);
   assert.match(JSON.stringify(client.getState().memories),/Athlete B/);
   assert.ok(rows.has("coachMemoryV3:acct:acct-a"),"old identity's cached notes were not deleted or relabelled");
+});
+
+test("trusted AI device access alone does not activate persistent Coach memory", async t => {
+  const {file,onCleanup}=tempDb(t);
+  const store=createCoachMemoryStore(file);
+  const {server,url}=await makeHttpServer(store,{enabled:true,authorized:()=>true});
+  onCleanup(()=>{server.closeAllConnections?.();server.close();store.close();});
+  const {SESSION_COOKIE}=require("../ai-device-access");
+  const cookie=SESSION_COOKIE+"=synthetic-trusted-device";
+  const session=await reqJson(url,"/api/coach-memory/session",{cookie});
+  assert.equal(session.json.ownerScope,"local");
+  const denied=await reqJson(url,"/api/coach-memory/memories",{cookie,method:"POST",body:{text:"A device-only note"}});
+  assert.equal(denied.status,401);
+});
+
+test("SQLite opens only private files and refuses a broadly readable location", {skip:process.platform==="win32"}, t=>{
+  const {file}=tempDb(t);
+  const fs=require("node:fs"), path=require("node:path");
+  const store=createCoachMemoryStore(file);
+  assert.equal(store.enabled,true);
+  assert.equal(fs.statSync(file).mode&0o077,0);
+  store.close();
+  fs.chmodSync(file,0o644);
+  assert.equal(createCoachMemoryStore(file).enabled,false);
+  fs.chmodSync(file,0o600);
+  fs.chmodSync(path.dirname(file),0o755);
+  assert.equal(createCoachMemoryStore(file).enabled,false);
 });

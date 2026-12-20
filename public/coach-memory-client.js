@@ -10,7 +10,6 @@
   let observedOwner;
   const verifiedScope = data => {
     if (data?.authKind === "account" && data.account?.id) return accountScope(data.account.id);
-    if (data?.authKind === "device" && /^device:[a-f0-9]{32}$/.test(data.ownerScope || "")) return data.ownerScope;
     return "local";
   };
 
@@ -20,7 +19,7 @@
 
   let state = {
     initialized: false,
-    ownerScope: "local", // "local" or "acct:<id>" or "device"
+    ownerScope: "local", // "local", "locked", or an explicitly signed-in "acct:<id>"
     account: null,
     authKind: "none",
     serverEnabled: false,

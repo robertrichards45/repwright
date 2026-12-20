@@ -71,12 +71,26 @@ function createCoachMemoryStore(dbFile, { publicDir, now = Date.now, warn = () =
   try {
     const dir = path.dirname(dbFile);
     fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
+    const directory = fs.lstatSync(dir);
+    if (!directory.isDirectory() || directory.isSymbolicLink() ||
+        (process.platform !== "win32" && (directory.mode & 0o077))) {
+      throw new Error("Coach memory requires a private dedicated directory");
+    }
     if (publicDir && fs.existsSync(publicDir)) {
       const realDir = fs.realpathSync(dir);
       const realPub = fs.realpathSync(publicDir);
       if (realDir === realPub || realDir.startsWith(realPub + path.sep)) {
         throw new Error("Coach memory database must live outside public/");
       }
+    }
+    // Make the SQLite file private before it is opened. The private parent also
+    // protects WAL and SHM sidecars; never follow database file aliases.
+    try { fs.closeSync(fs.openSync(dbFile, "wx", 0o600)); }
+    catch (err) { if (err.code !== "EEXIST") throw err; }
+    const file = fs.lstatSync(dbFile);
+    if (!file.isFile() || file.isSymbolicLink() || file.nlink !== 1 ||
+        (process.platform !== "win32" && (file.mode & 0o077))) {
+      throw new Error("Coach memory database must be a private regular file");
     }
   } catch (err) {
     warn("Coach memory store disabled:", err.message);

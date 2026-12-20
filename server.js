@@ -107,7 +107,9 @@ const memoryMount = process.env.RAILWAY_VOLUME_MOUNT_PATH?.trim();
 const MEMORY_DB_FILE = process.env.RW_COACH_MEMORY_FILE?.trim() ||
   (process.env.RAILWAY_ENVIRONMENT_NAME === "production" && memoryMount === "/data" && fs.existsSync(memoryMount)
     ? path.join(memoryMount, "coach-memory", "coach.sqlite") : "");
-const MEMORY_STORE = createCoachMemoryStore(MEMORY_DB_FILE, {publicDir:PUB, warn:console.warn});
+let MEMORY_STORE = {enabled:false};
+try { MEMORY_STORE = createCoachMemoryStore(MEMORY_DB_FILE, {publicDir:PUB, warn:console.warn}); }
+catch { console.warn("Persistent Coach memory unavailable; local Coach and workouts remain available."); }
 const allowMemory = createRouteWindow({requests:60});
 const MEMORY_ROUTES = createCoachMemoryRoutes(MEMORY_STORE, {
   send, readBody, sameOrigin:sameDeviceOrigin, allowRate:allowMemory,
