@@ -12,7 +12,7 @@ window.RWLiveCoach = (() => {
   const carried = {turns:[], at:0};
 
   function open({sheet, closeSheet, context, style, voice, intensity, adult, voiceSetting, passcode, unavailable, deviceAccessEnabled=false, deviceAccessRequired=false, getLiveStartBlock = null, refreshForegroundHealth = null, emergencyPaused = null, refreshEmergencyPause = null, explicitStartOnly = false, previewOnly = false,
-    previewAvailable = true, replyAudioAvailable = previewAvailable, changeTurn = null, onEnd = null, deviceRoutineReadback = false, allowDeviceFallback = false, speechTurn, commandTurn, pairedReadback, savedPortionForm, typedAssistanceForm, typedRestFollowing, typedTimedSet, typedNumberedSide, typedSetRest, typedNamedSwap, pendingCommand, feedback, lastSetFeedback, setCapture, onDeviceCheckIn = !!speechTurn, native, onSelection, onDispose, onAudioReleased, onVoiceStarting, autoStart = false, wakeStart = false, wakeOrdinarySet, wakeShortcutAllowed, scopedFeedbackPeerMute, mayStart = () => true, onVoiceConsent, useText, planReview, coachName = "Coach"}) {
+    previewAvailable = true, replyAudioAvailable = previewAvailable, changeTurn = null, onEnd = null, deviceRoutineReadback = false, allowDeviceFallback = false, speechTurn, commandTurn, pairedReadback, savedPortionForm, typedAssistanceForm, typedRestFollowing, typedTimedSet, typedNumberedSide, typedSetRest, typedNamedSwap, pendingCommand, feedback, lastSetFeedback, setCapture, onDeviceCheckIn = !!speechTurn, native, onSelection, onDispose, onAudioReleased, onVoiceStarting, autoStart = false, wakeStart = false, trailingCommand = null, wakeOrdinarySet, wakeShortcutAllowed, scopedFeedbackPeerMute, mayStart = () => true, onVoiceConsent, useText, planReview, coachName = "Coach"}) {
     const catalog = window.RWGuided;
     const styles = catalog?.styleLabels || window.RWPersonalities?.labels || {motivational:"Motivational"};
     const voices = catalog?.voices || ["marin","cedar","coral","verse","sage"];
@@ -92,6 +92,7 @@ window.RWLiveCoach = (() => {
     const turn = dialog.querySelector("#liveCoachTurn");
     const form = commandTurn ? dialog.querySelector("#liveCoachCommand") : null;
     const textInput = form && dialog.querySelector("#liveCoachText");
+    const wakeDraft = wakeStart && typeof trailingCommand === "string" ? trailingCommand.trim().slice(0,120) : "";
     const sendButton = form && dialog.querySelector("#liveCoachSend");
     const planReviewPanel = planReview && dialog.querySelector("#liveCoachPlanReview");
     const planReviewTitle = planReviewPanel && dialog.querySelector("#liveCoachPlanReviewTitle");
@@ -1346,6 +1347,8 @@ window.RWLiveCoach = (() => {
                     current.bargeInTimer = null;
                     if (!current.inputSpeech || !current.outputSpeech) return;
                     current.outputSpeech = false;
+                    current.bargePaused = true;
+                    current.bargedResponse = current.outputResponseId;
                     try { audio.pause(); } catch {}
                     try { window.RWCoachAudioSession?.shared?.endSpeaking?.("live_voice", { keepDucked: true }); } catch {}
                     if (current.events?.readyState === "open") {
@@ -1365,6 +1368,7 @@ window.RWLiveCoach = (() => {
               status.textContent = "Coach is thinking…";
               break;
             case "output_audio_buffer.started":
+              if(current.bargePaused && (current.inputSpeech || !data.response_id || data.response_id===current.bargedResponse))break;
               if (current.outputSpeech && (!recovery || current.outputResponseId === data.response_id)) break;
               current.outputStartedAt = Date.now();
               current.outputResponseId = data.response_id;
@@ -1373,8 +1377,10 @@ window.RWLiveCoach = (() => {
                 current.speechStoppedAt = 0;
               }
               try { window.RWCoachAudioSession?.shared?.beginSpeaking?.("live_voice"); } catch {}
-              if(recovery && !recovery.speakerOpen) {
-                recovery.speakerOpen = true;
+              const resumeAfterBarge=current.bargePaused;
+              current.bargePaused=false;current.bargedResponse=null;
+              if ((recovery && !recovery.speakerOpen) || resumeAfterBarge) {
+                if(recovery)recovery.speakerOpen = true;
                 audio.muted = false;
                 if(audio.srcObject) void play(current);
               }
@@ -1426,9 +1432,11 @@ window.RWLiveCoach = (() => {
           const policy=await savedLivePolicy();
           if(!currentStart()||!applySavedPolicy(policy,true))return;
         }
+        const memoryScope=window.RWMemoryClient?.getState?.().ownerScope;
+        if(memoryScope==="locked"){stop("Coach memory is locked. Sign in again.","paused");return;}
         const response = await fetch("/api/live-coach", {
           method:"POST",
-          headers:{"content-type":"application/json", "x-rw-pass":passcode, "x-rw-provider":"openai"},
+          headers:{"content-type":"application/json", "x-rw-pass":passcode, "x-rw-provider":"openai",...(memoryScope ? {"x-rw-memory-scope":memoryScope} : {})},
           signal:current.abort.signal,
           body:JSON.stringify({sdp:peer.localDescription.sdp, context:typeof context === "function" ? context() : context, greet:current.greet && !history.length,
             ...(history.some(t => t.content) ? {recent:history.filter(t => t.content).map(({role, content}) => ({role, content})).slice(-10)} : {}), ...(changeTurn ? {changes:true} : {}), ...(setCapture ? {setCapture:true} : {}), ...selected}),
@@ -1654,6 +1662,7 @@ window.RWLiveCoach = (() => {
       orbObserver?.disconnect();
       window.removeEventListener("hashchange", leave);
       window.removeEventListener("pagehide", leave);
+      window.removeEventListener("rw-coach-memory-scope", leave);
       window.removeEventListener("rw-guided-result", receiveSpeech);
       window.removeEventListener("rw-guided-ready", receiveWakeReady);
       window.removeEventListener("rw-private-physical-readback-revoke",clearPrivateProfileStatus);
@@ -1673,6 +1682,7 @@ window.RWLiveCoach = (() => {
     observer.observe(document.body, {childList:true});
     window.addEventListener("hashchange", leave);
     window.addEventListener("pagehide", leave);
+    window.addEventListener("rw-coach-memory-scope", leave);
     window.addEventListener("rw-guided-result", receiveSpeech);
     if(wakeStart)window.addEventListener("rw-guided-ready", receiveWakeReady);
     window.addEventListener("rw-private-physical-readback-revoke",clearPrivateProfileStatus);
@@ -1688,7 +1698,8 @@ window.RWLiveCoach = (() => {
     // A recognized wake phrase opens a single local command capture, not a
     // paid streaming session. It never grants a private write lease.
     if(wakeStart&&!previewOnly&&!document.hidden&&dialog.isConnected&&onDeviceCheckIn&&!locallyMuted){
-      if(!speech&&!feedback?.get())listenOnce(undefined,false,false,true);
+      if(wakeDraft && textInput && !feedback?.get()){textInput.value=wakeDraft;status.textContent="I heard that. Review and send it below.";}
+      else if(!speech&&!feedback?.get())listenOnce(undefined,false,false,true);
     }else if(autoStart&&!explicitStartOnly)void connect();
   }
   return {open,exactWakeSameLoad:true,forgetRecent:()=>{carried.turns=[];carried.at=0;}};

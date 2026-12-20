@@ -23,3 +23,16 @@ test("Watch Swift UI, TypeScript bridge, and app.js support bounded repDelta and
   assert.match(app, /const repDelta = Number\.isInteger\(detail\.repDelta\)/);
   assert.match(app, /const weightDelta = Number\.isFinite\(detail\.weightDelta\)/);
 });
+
+test("phone delivery preserves explicit watch changes and writes the shown unit", () => {
+  const read = f => fs.readFileSync(path.join(__dirname, "..", f), "utf8");
+  const native = read("mobile/modules/beyondrep-watch/ios/BeyondRepWatchModule.swift");
+  const shell = read("mobile/App.tsx"), app=read("public/app.js");
+  for(const field of ["repDelta","weightDelta"]){
+    assert.ok(native.includes(`item["${field}"]`));
+    assert.ok(shell.includes(`${field}: a.${field}`));
+  }
+  assert.match(app,/const displayed = fmtW\(z.w,z.u\)/);
+  assert.match(app,/values.w=nextWeight;values.u=unit/);
+  assert.match(app,/writeLease:stillExact/);
+});

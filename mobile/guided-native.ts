@@ -11,6 +11,7 @@ type NativeAudioState = 'idle' | 'wake' | 'listen' | 'cue' | 'interrupted';
 const HANDOFF_SETTLE_MS = 180;
 const MIN_WAKE_BACKOFF_MS = 1000;
 const MAX_WAKE_BACKOFF_MS = 15000;
+const INTERIM_WAKE_SETTLE_MS = 550;
 
 let audioState: NativeAudioState = 'idle';
 let stopListening: (() => void) | undefined;
@@ -71,11 +72,13 @@ export async function listenForCoachWake(
   let startedAt = 0;
   const subscriptions: { remove: () => void }[] = [];
   let timeout: ReturnType<typeof setTimeout> | undefined;
+  let interimWake: ReturnType<typeof setTimeout> | undefined;
 
   function finish(hit: { trailingCommand?: string | null } | null = null, terminal = false) {
     if (finished) return;
     finished = true;
     clearTimeout(timeout);
+    clearTimeout(interimWake);
     subscriptions.forEach(sub => {
       try {
         sub.remove();
@@ -107,11 +110,9 @@ export async function listenForCoachWake(
     if (!started || Date.now() - startedAt < 5000) wakeFailures++;
     else wakeFailures = 0;
     finish(null, true);
-    if (wakeFailures >= 3) {
-      wakeNextAt = Date.now() + 60000;
-      wakeFailures = 0;
-    } else if (error) {
-      wakeNextAt = Date.now() + 15000;
+    if (wakeFailures || error) {
+      const exponent = Math.min(4, Math.max(0, wakeFailures - 1));
+      wakeNextAt = Date.now() + Math.min(MAX_WAKE_BACKOFF_MS, MIN_WAKE_BACKOFF_MS * 2 ** exponent);
     }
   }
 
@@ -133,17 +134,26 @@ export async function listenForCoachWake(
     subscriptions.push(
       recognition.addListener('result', event => {
         const result = event?.results?.[0];
-        if (!result) return;
+        if (!result || finished) return;
+        clearTimeout(interimWake);
         const isFinal = event.isFinal === true;
         if (typeof parseCoachWake === 'function') {
           const match = parseCoachWake(name, result.transcript, result.confidence, isFinal, {
-            allowInterim: false,
+            allowInterim: true,
             lastTriggeredAt: wakeLastTriggeredAt,
             cooldownMs: typeof WAKE_COOLDOWN_MS === 'number' ? WAKE_COOLDOWN_MS : 1500,
           });
-          if (match.matched) {
+          if (match.matched && isFinal) {
             wakeFailures = 0;
             finish({ trailingCommand: match.trailingCommand });
+          } else if (match.matched && match.isExact && result.confidence >= 0.85) {
+            // Allow a short pause to settle, but cancel on any continuation.
+            // Only a final transcript can supply command words.
+            interimWake = setTimeout(() => {
+              if (finished || AppState.currentState !== 'active') return;
+              wakeFailures = 0;
+              finish({ trailingCommand: null });
+            }, INTERIM_WAKE_SETTLE_MS);
           }
         } else if (matchesCoachWake(name, result.transcript, result.confidence, isFinal)) {
           wakeFailures = 0;
@@ -165,7 +175,7 @@ export async function listenForCoachWake(
       lang: 'en-US',
       requiresOnDeviceRecognition: true,
       continuous: true,
-      interimResults: false,
+      interimResults: true,
       contextualStrings: [phrase],
       addsPunctuation: false,
       iosVoiceProcessingEnabled: false,

@@ -21,7 +21,7 @@ function tempDb(t) {
   return { file: join(dir, "coach-memory.sqlite"), onCleanup: fn => cleanups.push(fn) };
 }
 
-function makeHttpServer(store) {
+function makeHttpServer(store, deviceAccess={enabled:false}) {
   const send = (res, code, body, type = "application/json", extra = {}) => {
     res.writeHead(code, { "Content-Type": type, ...extra });
     res.end(typeof body === "string" || Buffer.isBuffer(body) ? body : JSON.stringify(body));
@@ -44,7 +44,7 @@ function makeHttpServer(store) {
   });
   const server = http.createServer(async (req, res) => {
     const url = new URL(req.url, "http://127.0.0.1");
-    if (await routes.handle(req, res, url.pathname, url, { enabled: false })) return;
+    if (await routes.handle(req, res, url.pathname, url, deviceAccess)) return;
     if (url.pathname === "/__test/enrich") {
       const body = await readBody(req);
       const enriched = routes.enrichCoachBody(req, body, { enabled: false });
@@ -315,4 +315,66 @@ test("HTTP routes enforce session isolation, ignore spoofed ownerId, sync across
   await reqJson(url, "/api/coach-memory/auth/logout", { method: "POST", cookie: a1.cookie });
   assert.equal((await reqJson(url, "/api/coach-memory/snapshot", { cookie: a1.cookie })).status, 401);
   assert.equal((await reqJson(url, "/api/coach-memory/snapshot", { cookie: a2.cookie })).status, 200);
+});
+
+test("account cache cannot become guest data or accept an old account response", async () => {
+  const file=require("node:fs").readFileSync(require.resolve("../public/coach-memory-client.js"),"utf8");
+  const {runInNewContext}=require("node:vm");
+  const rows=new Map();
+  const principal={A:{id:"acct-a"},B:{id:"acct-b"}};
+  let owner="A", hold, delay=false;
+  const response=(data,status=200)=>({status,ok:status===200,json:async()=>data});
+  const stateFor=key=>key?{enabled:true,authKind:"account",account:principal[key],meta:{memoryRevision:3}}:{enabled:true,authKind:"none"};
+  const win={RWMemoryEngine:require("../public/coach-memory-engine.js"),
+    RWDB:{get:async(_,k)=>rows.get(k),put:async(_,k,v)=>{rows.set(k,structuredClone(v));}},
+    fetch:async(path,options)=>{
+      if(path.endsWith("/session"))return response(stateFor(owner));
+      assert.equal(options.headers["X-RW-Memory-Scope"],"acct:"+principal[owner].id);
+      const key=owner;
+      const result=response({...stateFor(key),memories:[{id:"note-"+key,text:"Athlete "+key+" prefers rowing",category:"preference",status:"active",updated:1}],conversations:[]});
+      if(delay) return await new Promise(resolve=>{hold=()=>resolve(result);});
+      return result;
+    }};
+  runInNewContext(file,{window:win});
+  const client=win.RWMemoryClient;
+  await client.hydrate();
+  assert.equal(client.chatKey(),"chat:acct:acct-a");
+  assert.match(JSON.stringify(client.getState().memories),/Athlete A/);
+  delay=true;
+  const late=client.syncNow();
+  owner=null;await client.hydrate();assert.equal(client.chatKey(),"chat");
+  assert.doesNotMatch(client.buildPromptBlock("rowing"),/Athlete A/);
+  delay=false;owner="B";await client.hydrate();
+  hold();assert.equal((await late).ok,false);
+  assert.equal(client.chatKey(),"chat:acct:acct-b");
+  assert.doesNotMatch(JSON.stringify(client.getState()),/Athlete A/);
+  assert.match(JSON.stringify(client.getState().memories),/Athlete B/);
+  assert.ok(rows.has("coachMemoryV3:acct:acct-a"),"old identity's cached notes were not deleted or relabelled");
+});
+
+test("trusted AI device access alone does not activate persistent Coach memory", async t => {
+  const {file,onCleanup}=tempDb(t);
+  const store=createCoachMemoryStore(file);
+  const {server,url}=await makeHttpServer(store,{enabled:true,authorized:()=>true});
+  onCleanup(()=>{server.closeAllConnections?.();server.close();store.close();});
+  const {SESSION_COOKIE}=require("../ai-device-access");
+  const cookie=SESSION_COOKIE+"=synthetic-trusted-device";
+  const session=await reqJson(url,"/api/coach-memory/session",{cookie});
+  assert.equal(session.json.ownerScope,"local");
+  const denied=await reqJson(url,"/api/coach-memory/memories",{cookie,method:"POST",body:{text:"A device-only note"}});
+  assert.equal(denied.status,401);
+});
+
+test("SQLite opens only private files and refuses a broadly readable location", {skip:process.platform==="win32"}, t=>{
+  const {file}=tempDb(t);
+  const fs=require("node:fs"), path=require("node:path");
+  const store=createCoachMemoryStore(file);
+  assert.equal(store.enabled,true);
+  assert.equal(fs.statSync(file).mode&0o077,0);
+  store.close();
+  fs.chmodSync(file,0o644);
+  assert.equal(createCoachMemoryStore(file).enabled,false);
+  fs.chmodSync(file,0o600);
+  fs.chmodSync(path.dirname(file),0o755);
+  assert.equal(createCoachMemoryStore(file).enabled,false);
 });

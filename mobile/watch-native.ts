@@ -93,7 +93,8 @@ export function takePendingWatchActions(): QueuedWatchAction[] {
     const weightDelta = x.action === 'logSet' && Number.isFinite(x.weightDelta) ? Math.max(-100, Math.min(100, x.weightDelta)) : undefined;
     return [{ action: x.action, key: x.key, at: Number.isFinite(x.at) ? Math.round(x.at) : Date.now(),
       via: x.via === 'message' ? 'message' : 'transfer', ...(x.action === 'workoutEnded' ? { saved: x.saved === true } : {}),
-      ...(repDelta ? { repDelta } : {}), ...(weightDelta ? { weightDelta } : {}) }];
+      ...(repDelta ? { repDelta } : {}), ...(weightDelta ? { weightDelta } : {}),
+      ...(typeof x.actionId === 'string' && WORKOUT_ID.test(x.actionId) ? { actionId:x.actionId } : {}) }];
   }).sort((a, b) => a.at - b.at);
 }
 export const watchQueueAvailable = !!watch?.takePending;

@@ -4,12 +4,9 @@
 // Security invariant: ownerId is ALWAYS derived from verified server session identity,
 // NEVER from request body, query parameters, or untrusted headers.
 
-const { createHash } = require("node:crypto");
-const { SESSION_COOKIE: DEVICE_SESSION_COOKIE, readCookie: readDeviceCookie } = require("./ai-device-access");
 const Engine = require("./public/coach-memory-engine");
 
 const NO_STORE = { "Cache-Control": "no-store" };
-const sha256 = v => createHash("sha256").update(String(v)).digest("hex");
 
 function createCoachMemoryRoutes(store, { send, readBody, sameOrigin, allowRate } = {}) {
   function isSecureReq(req) {
@@ -18,20 +15,17 @@ function createCoachMemoryRoutes(store, { send, readBody, sameOrigin, allowRate 
       req.socket?.encrypted === true;
   }
 
-  function resolveOwner(req, deviceAccess) {
+  function resolveOwner(req) {
     if (!store?.enabled) return null;
     const acct = store.getSessionAccount(req.headers);
     if (acct) {
       return { owner: acct.owner, account: { id: acct.id, email: acct.email, displayName: acct.displayName }, authKind: "account" };
     }
-    if (deviceAccess?.enabled && sameOrigin(req) && deviceAccess.authorized(req.headers)) {
-      const tok = readDeviceCookie(req.headers, DEVICE_SESSION_COOKIE);
-      if (tok) {
-        return { owner: `device:${sha256(tok).slice(0, 32)}`, account: null, authKind: "device" };
-      }
-    }
+    // Trusted AI-device access does not consent to storing conversations.
     return null;
   }
+
+  const ownerScope = identity => identity ? `acct:${identity.account.id}` : "local";
 
   function latestUserMessage(messages) {
     if (!Array.isArray(messages)) return "";
@@ -45,7 +39,7 @@ function createCoachMemoryRoutes(store, { send, readBody, sameOrigin, allowRate 
 
   function enrichCoachBody(req, body, deviceAccess) {
     if (!store?.enabled || !body || body.task !== "coach") return body;
-    const identity = resolveOwner(req, deviceAccess);
+    const identity = resolveOwner(req);
     if (!identity) return body;
     try {
       const query = latestUserMessage(body.messages);
@@ -63,7 +57,7 @@ function createCoachMemoryRoutes(store, { send, readBody, sameOrigin, allowRate 
 
   function enrichLiveContext(req, context, deviceAccess) {
     if (!store?.enabled) return context;
-    const identity = resolveOwner(req, deviceAccess);
+    const identity = resolveOwner(req);
     if (!identity) return context;
     try {
       const base = typeof context === "string" ? context : "";
@@ -79,6 +73,10 @@ function createCoachMemoryRoutes(store, { send, readBody, sameOrigin, allowRate 
   async function handle(req, res, p, url, deviceAccess) {
     if (!p.startsWith("/api/coach-memory")) return false;
     if (!store?.enabled) {
+      if(p === "/api/coach-memory/session" && req.method === "GET"){
+        send(res,200,{enabled:false,signedIn:false,authKind:"none",ownerScope:"local"},"application/json",NO_STORE);
+        return true;
+      }
       send(res, 503, { error: "Persistent Coach memory is unavailable on this server." }, "application/json", NO_STORE);
       return true;
     }
@@ -96,12 +94,13 @@ function createCoachMemoryRoutes(store, { send, readBody, sameOrigin, allowRate 
 
     // Public session status & auth endpoints
     if (p === "/api/coach-memory/session" && req.method === "GET") {
-      const identity = resolveOwner(req, deviceAccess);
+      const identity = resolveOwner(req);
       const meta = identity ? store.getMeta(identity.owner) : null;
       send(res, 200, {
         enabled: true,
         signedIn: identity?.authKind === "account",
         authKind: identity?.authKind || "none",
+        ownerScope: ownerScope(identity),
         account: identity?.account || null,
         meta,
       }, "application/json", NO_STORE);
@@ -152,9 +151,13 @@ function createCoachMemoryRoutes(store, { send, readBody, sameOrigin, allowRate 
     }
 
     // All remaining routes require a verified server-side identity.
-    const identity = resolveOwner(req, deviceAccess);
+    const identity = resolveOwner(req);
     if (!identity) {
       send(res, 401, { error: "Sign in to access your persistent Coach memory." }, "application/json", NO_STORE);
+      return true;
+    }
+    if (req.headers["x-rw-memory-scope"] && req.headers["x-rw-memory-scope"] !== ownerScope(identity)) {
+      send(res, 409, { error: "Coach memory account changed. Refresh before continuing." }, "application/json", NO_STORE);
       return true;
     }
     const owner = identity.owner;
@@ -162,7 +165,7 @@ function createCoachMemoryRoutes(store, { send, readBody, sameOrigin, allowRate 
     if (p === "/api/coach-memory/snapshot" && req.method === "GET") {
       const includeSuperseded = url.searchParams.get("includeSuperseded") !== "0";
       const snap = store.getSnapshot(owner, { includeSuperseded });
-      send(res, 200, { ok: true, authKind: identity.authKind, account: identity.account, ...snap }, "application/json", NO_STORE);
+      send(res, 200, { ok: true, authKind: identity.authKind, ownerScope: ownerScope(identity), account: identity.account, ...snap }, "application/json", NO_STORE);
       return true;
     }
 
@@ -292,7 +295,11 @@ function createCoachMemoryRoutes(store, { send, readBody, sameOrigin, allowRate 
     return true;
   }
 
-  return { handle, resolveOwner, enrichCoachBody, enrichLiveContext };
+  function matchesScope(req, deviceAccess) {
+    const claimed = req.headers["x-rw-memory-scope"];
+    return !claimed || claimed === ownerScope(resolveOwner(req));
+  }
+  return { handle, resolveOwner, matchesScope, enrichCoachBody, enrichLiveContext };
 }
 
 module.exports = { createCoachMemoryRoutes };

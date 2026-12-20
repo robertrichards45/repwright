@@ -108,8 +108,14 @@ const DIAG_DIR = process.env.RW_DIAGNOSTICS_DIR?.trim() || (process.env.RW_FEEDB
 const DIAG = createDiagnosticsStore(DIAG_DIR, {publicDir:PUB, ownerKey:process.env.RW_OWNER_KEY || "", warn:console.warn});
 const { createCoachMemoryStore } = require("./coach-memory-store");
 const { createCoachMemoryRoutes } = require("./coach-memory-routes");
-const MEMORY_DB_FILE = process.env.RW_COACH_MEMORY_FILE?.trim() || (DIAG_DIR ? path.join(DIAG_DIR, "coach-memory.sqlite") : path.join(__dirname, ".cache", "coach-memory.sqlite"));
-const MEMORY_STORE = createCoachMemoryStore(MEMORY_DB_FILE, {publicDir:PUB, warn:console.warn});
+// Account data must never fall back to the app image or a diagnostics location.
+const memoryMount = process.env.RAILWAY_VOLUME_MOUNT_PATH?.trim();
+const MEMORY_DB_FILE = process.env.RW_COACH_MEMORY_FILE?.trim() ||
+  (process.env.RAILWAY_ENVIRONMENT_NAME === "production" && memoryMount === "/data" && fs.existsSync(memoryMount)
+    ? path.join(memoryMount, "coach-memory", "coach.sqlite") : "");
+let MEMORY_STORE = {enabled:false};
+try { MEMORY_STORE = createCoachMemoryStore(MEMORY_DB_FILE, {publicDir:PUB, warn:console.warn}); }
+catch { console.warn("Persistent Coach memory unavailable; local Coach and workouts remain available."); }
 const allowMemory = createRouteWindow({requests:60});
 const MEMORY_ROUTES = createCoachMemoryRoutes(MEMORY_STORE, {
   send, readBody, sameOrigin:sameDeviceOrigin, allowRate:allowMemory,
@@ -634,6 +640,8 @@ const server = http.createServer(async (req, res) => {
               : "The model didn't answer. Try again in a moment."});
           }
         }
+        if ((p === "/api/live-coach" || p === "/api/ai" && body.task === "coach") && !MEMORY_ROUTES.matchesScope(req, DEVICE_ACCESS))
+          return send(res, 409, {error:"Coach memory account changed. Reopen Coach before continuing."});
         if (p === "/api/live-coach") {
           const enrichedLive = {...body, context:MEMORY_ROUTES.enrichLiveContext(req, body.context, DEVICE_ACCESS)};
           const sdp = await voiceAttempt("realtime-connect", liveModel(process.env.OPENAI_REALTIME_MODEL?.trim() || "gpt-realtime-1.5"),

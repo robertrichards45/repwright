@@ -195,6 +195,20 @@ function applyTextSize() {
 }
 document.addEventListener?.("visibilitychange", () => { if (!document.hidden && S.settings.textSize === "iphone") applyTextSize(); });
 function warnSave(e) { console.error(e); noteIncident("save.failed", {detail:`${e?.name || "Error"}: ${e?.message || ""}`}); toast("Couldn't save to this device's storage. Free up space or check private browsing."); }
+let coachChatBooted=false;
+const coachChatKey=()=>window.RWMemoryClient?.chatKey?.() || "chat";
+const coachLegacyNotes=()=>coachChatKey()==="chat" ? S.coachMemory : [];
+window.addEventListener("rw-coach-memory-scope",()=>{
+  if(!coachChatBooted)return;
+  const key=coachChatKey();
+  CHAT=[];chatUnsaved=[];coachToolQueue=null;coachCompound=null;coachChangeQuestion=null;coachChangeHandlers.clear();
+  window.RWLiveCoach?.forgetRecent?.();
+  const empty=CHAT;
+  if(key!=="chat:locked")void RWDB.get("kv",key).then(rows=>{
+    if(CHAT===empty&&coachChatKey()===key){CHAT=Array.isArray(rows)?rows:[];if(appLoaded)render();}
+  }).catch(()=>{});
+  if(appLoaded&&route()==="coach")render();
+});
 async function load() {
   const st = await RWDB.get("kv", "state");
   if (st) S = Object.assign(S, st, {settings:{...SETTINGS0, ...(st.settings || {})}, profile:{...S.profile, ...st.profile}});
@@ -220,8 +234,9 @@ async function load() {
   FAST = (await RWDB.get("kv", "fasting").catch(() => null)) ?? null;
   FAVS = (await RWDB.get("kv", "foodFavorites").catch(() => null)) ?? null;
   FMEALS = (await RWDB.get("kv", "foodMeals").catch(() => null)) ?? null;
-  CHAT = (await RWDB.get("kv", "chat")) || [];
-  try { await window.RWMemoryClient?.hydrate?.(); } catch {}
+  try { if(!coachChatBooted)await window.RWMemoryClient?.hydrate?.({localOnly:true}); } catch {}
+  CHAT = (await RWDB.get("kv", coachChatKey())) || [];
+  coachChatBooted=true;
   bodyReminder = (await RWDB.get("kv", "bodyReminder")) ?? null;
   workoutReminders=(await RWDB.get("kv","workoutReminders"))??null;
   workoutReminderPresets=(await RWDB.get("kv","workoutReminderPresets"))??null;
@@ -316,6 +331,16 @@ function serverHealthState(j){
       deviceAuthorized:j.deviceAccess?.authorized===true, paused:emergencyLivePolicy(j), guidedCueLookup:j.guidedCueLookup===true, checked:true, online:true, limits:j.limits && typeof j.limits === "object" ? j.limits : null,
       disabled:Array.isArray(j.disabled) ? j.disabled.filter(x => typeof x === "string") : [], diagnostics:j.diagnostics === true, owner:j.owner === true};
 }
+let memoryHealthProbe=null, memoryHealthChecked=0;
+function syncCoachMemoryCapability(health){
+  if(health?.coachMemory!==true){
+    if(window.RWMemoryClient?.getState?.().serverEnabled)void window.RWMemoryClient.hydrate({localOnly:true});
+    return;
+  }
+  if(memoryHealthProbe||Date.now()-memoryHealthChecked<30000)return;
+  memoryHealthChecked=Date.now();
+  memoryHealthProbe=Promise.resolve(window.RWMemoryClient?.hydrate?.()).catch(()=>{}).finally(()=>{memoryHealthProbe=null;});
+}
 let liveForegroundHealth=null;
 function refreshLiveForegroundHealth(stillOpen){
   if(document.hidden||!stillOpen()||navigator.onLine===false||SERVER.online&&SERVER.checked)return;
@@ -323,6 +348,7 @@ function refreshLiveForegroundHealth(stillOpen){
   return liveForegroundHealth.then(health=>{
     if(document.hidden||!stillOpen()||navigator.onLine===false||SERVER.online&&SERVER.checked)return;
     SERVER=serverHealthState(health);
+    syncCoachMemoryCapability(health);
     // Update only the open Coach controls, never resume a conversation,
     // redraw Train or start a queued workout review.
     window.dispatchEvent(new Event("rw-coach-readiness"));
@@ -409,6 +435,7 @@ async function checkServer() {
       }catch{/* The pending request can be resumed from Settings. */}
     }
     SERVER=serverHealthState(j);
+    syncCoachMemoryCapability(j);
     appUpdate?.noteHealth(j);
     const {provider}=SERVER;
     if (SERVER.diagnostics) setTimeout(() => void diagFlush({force:true}), 3000);
@@ -537,11 +564,13 @@ async function requestAi(body,provider,signal) {
   const both = signal && limit && AbortSignal.any ? AbortSignal.any([signal, limit]) : signal || limit || undefined;
   let r;
   const startedAt = Date.now(), task = String(body?.task || "ai").replace(/[^\w-]/g, "").slice(0, 30);
+  const memoryScope=body?.task==="coach" ? window.RWMemoryClient?.getState?.().ownerScope : null;
+  if(memoryScope==="locked")throw new Error("Coach memory is locked. Sign in again.");
   diagAiStage("ai-sent");
   try {
     r = await fetch("/api/ai", {
       method:"POST", signal:both,
-      headers:{"content-type":"application/json", "x-rw-pass":S.settings.aiPass || "", "x-rw-provider":provider},
+      headers:{"content-type":"application/json", "x-rw-pass":S.settings.aiPass || "", "x-rw-provider":provider,...(memoryScope ? {"x-rw-memory-scope":memoryScope} : {})},
       body:JSON.stringify(body)
     });
   } catch (error) {
@@ -1356,13 +1385,23 @@ async function handleWatchAction(detail) {
     if (!baseReps) return;
     const repDelta = Number.isInteger(detail.repDelta) ? Math.max(-20, Math.min(20, detail.repDelta)) : 0;
     const weightDelta = Number.isFinite(detail.weightDelta) ? Math.max(-100, Math.min(100, detail.weightDelta)) : 0;
-    const r = Math.max(1, baseReps + repDelta);
+    if ((repDelta || weightDelta) && !window.RW_NATIVE?.watchKeyV2) return;
+    const r = Math.max(1, Math.min(200, baseReps + repDelta));
     const values = { r };
-    if (weightDelta) {
-      const baseW = Number(z.w);
-      if (Number.isFinite(baseW) && baseW >= 0) values.w = String(Math.max(0, baseW + weightDelta));
+    const unit = S.settings.units === "kg" ? "kg" : "lb";
+    // The watch edits the number actually displayed in its current unit.
+    const displayed = fmtW(z.w,z.u);
+    if (weightDelta && !displayed) {toast("Enter a starting weight on your iPhone before adjusting it from your watch.");return;}
+    if (displayed) {
+      const nextWeight=String(Math.max(0,Number(displayed)+weightDelta));
+      if(!guidedNumber(nextWeight,0,2000)||weightDelta&&RWGuided.exceedsEquipmentLoadLimit(e,nextWeight,unit)){
+        toast("That watch adjustment doesn’t fit the current equipment limit. Nothing was logged."); return;
+      }
+      values.w=nextWeight;values.u=unit;
     }
-    const ok = await completeManualSet(ei, si, {usePlaceholders:false, values, suppressZeroRestCue:quietManualFinalSet(ei, si)});
+    const workout=ACTIVE;
+    const stillExact=()=>ACTIVE===workout&&S.settings.units===unit&&(!z.done?watchSummary().live?.key===detail.key:true);
+    const ok = await completeManualSet(ei, si, {usePlaceholders:false, values, writeLease:stillExact, suppressZeroRestCue:quietManualFinalSet(ei, si)});
     if (ok) toast(queued ? "Logged the set you tapped on your watch while your phone was away or locked." : "Set logged from your watch.");
     integrationResult({op:"watch.command", ok:!!ok, ...(ok ? {} : {cause:"set-not-saved"})});
   } finally { watchLogBusy = false; lastWatchSummary = ""; render(); }
@@ -12676,7 +12715,7 @@ VIEWS.recovery.after = () => {
 };
 // RW-P50.03: one page listing what Coach uses, where each item came from, and how to change or remove it.
 VIEWS.coachmemory = () => {
-  const P = S.profile || {}, mem = RWMemory.normalize(S.coachMemory);
+  const P = S.profile || {}, mem = RWMemory.normalize(coachLegacyNotes());
   const mc = window.RWMemoryClient?.getState?.() || { memories: [], conversations: [], account: null, serverEnabled: false, ownerScope: "local" };
   const richMems = (mc.memories || []).filter(e => e && e.status === "active" && !mem.some(x => x.id === e.id || x.text.toLowerCase() === String(e.text || "").toLowerCase()));
   const convs = (mc.conversations || []).filter(c => c && !c.deleted).slice(0, 12);
@@ -12727,6 +12766,10 @@ VIEWS.coachmemory.after = () => {
     e.preventDefault();
     const untilVal = $("#memUntil")?.value || "";
     const until = /^\d{4}-\d{2}-\d{2}$/.test(untilVal) ? untilVal : undefined;
+    if(coachChatKey()!=="chat"){
+      const r=await window.RWMemoryClient?.addMemory?.({text:$("#memText").value,kind:$("#memKind").value,source:"you",channel:"ui",...(until?{until,scope:"temporary"}:{})});
+      render();return toast(r?.ok?"Saved for Coach":"Coach memory couldn’t save that note.");
+    }
     const r = RWMemory.add(S.coachMemory, {text:$("#memText").value, kind:$("#memKind").value, source:"you", ...(until ? {until} : {})});
     if (!r.ok) return toast(r.reason === "duplicate" ? "That note is already saved." : r.reason === "full" ? "Remove a note before adding another." : "Type a note first.");
     S.coachMemory = r.list; await saveState();
@@ -12742,7 +12785,7 @@ async function coachMemoryAction(act, b) {
     return toast("Note deleted", async () => { S.coachMemory = before; await saveState(); render(); });
   }
   if (act === "memEdit") {
-    const entry = RWMemory.normalize(S.coachMemory).find(e => e.id === b.dataset.id); if (!entry) return;
+    const entry = RWMemory.normalize(coachLegacyNotes()).find(e => e.id === b.dataset.id); if (!entry) return;
     const view = sheet(`<h3>Edit note</h3><label class="f">Note<input type="text" id="memEditText" maxlength="${RWMemory.MAX_TEXT}" value="${esc(entry.text)}"></label>
       <select id="memEditKind" aria-label="Note type">${Object.entries(RWMemory.KINDS).map(([k,l]) => `<option value="${k}" ${k === entry.kind ? "selected" : ""}>${l}</option>`).join("")}</select>
       <label class="f">End date (leave blank for permanent)<input type="date" id="memEditUntil" value="${esc(entry.until || "")}"></label>
@@ -12787,9 +12830,8 @@ async function coachMemoryAction(act, b) {
     render(); return toast(r?.ok ? "Coach memory synced" : (r?.error || "Sync unavailable"));
   }
   if (act === "memLogout") {
-    await window.RWMemoryClient?.logout?.();
-    CHAT = []; await RWDB.put("kv", "chat", CHAT);
-    render(); return toast("Signed out. Local account memory cleared.");
+    const result=await window.RWMemoryClient?.logout?.();
+    render(); return toast(result?.ok ? "Signed out of Coach memory." : result?.error || "Unable to sign out.");
   }
   if (act === "memLogin" || act === "memRegister") {
     const isReg = act === "memRegister";
@@ -12804,9 +12846,10 @@ async function coachMemoryAction(act, b) {
       const displayName = view.querySelector("#memAcctName")?.value || "";
       const r = isReg ? await window.RWMemoryClient.register({email, password, displayName}) : await window.RWMemoryClient.login({email, password});
       if (!r?.ok) return toast(r?.error || "Could not sign in.");
-      if (r.activeChat?.messages?.length && !CHAT.length) {
+      const key=coachChatKey();
+      if (r.activeChat?.messages?.length && !CHAT.length && key!=="chat:locked" && key!=="chat") {
         CHAT = r.activeChat.messages;
-        await RWDB.put("kv", "chat", CHAT);
+        await RWDB.put("kv", key, CHAT);
       }
       closeSheet(); render(); toast(isReg ? "Account created & memory synced" : "Signed in. Memory restored.");
     };
@@ -12817,7 +12860,7 @@ async function coachMemoryAction(act, b) {
   if (act === "memReset") {
     const view = sheet(`<h3>Forget what Coach learned?</h3><p>This removes your notes for Coach, remembered conversation summaries, saved starting weights and rep targets. It can’t be undone. Workout history, your profile and settings stay.</p>
       <div class="row"><button class="btn pri" id="memResetGo">Forget</button><button class="btn" data-act="close">Cancel</button></div>`);
-    view.querySelector("#memResetGo").onclick = async () => { S.coachMemory = []; S.guidedLoads = {}; S.voiceRepPreferences = {}; await saveState(); try { await window.RWMemoryClient?.wipeAll?.(); } catch {} closeSheet(); render(); toast("Coach memory cleared"); };
+    view.querySelector("#memResetGo").onclick = async () => { if(coachChatKey()==="chat"){S.coachMemory = []; S.guidedLoads = {}; S.voiceRepPreferences = {}; await saveState();} try { await window.RWMemoryClient?.wipeAll?.(); } catch {} closeSheet(); render(); toast("Coach memory cleared"); };
   }
 }
 // RW-26.02/.03: More is grouped by what people come to do, and every screen has an entry point.
@@ -13476,7 +13519,7 @@ async function restoreBackup(d, preferences, mealMerges=[]) {
     if(item.key==="workoutReminderPresets")workoutReminderPresets=item.next;
   }
   next.body = bodyResult.records;
-  for(const item of deviceLists){if(item.key==="chat")CHAT=item.value;if(item.key==="workoutReminders")workoutReminders=item.value;if(item.key==="bodyReminder")bodyReminder=item.value;if(item.key==="hydration")WATER=item.value;if(item.key==="fasting")FAST=item.value;if(item.key==="foodFavorites")FAVS=item.value;if(item.key==="foodMeals")FMEALS=item.value;}
+  for(const item of deviceLists){if(item.key==="chat"&&coachChatKey()==="chat")CHAT=item.value;if(item.key==="workoutReminders")workoutReminders=item.value;if(item.key==="bodyReminder")bodyReminder=item.value;if(item.key==="hydration")WATER=item.value;if(item.key==="fasting")FAST=item.value;if(item.key==="foodFavorites")FAVS=item.value;if(item.key==="foodMeals")FMEALS=item.value;}
   Object.assign(S,next);
   for (const [id,program] of programs) PROGS[id] = program;
   for (const exercise of S.customEx) registerEx(exercise);
@@ -15746,7 +15789,7 @@ Program: ${p ? p.name : "none"} week ${wk} (${b ? b.name : ""}): ${b ? b.days.ma
 This calendar week (null means no linked session, not proof the person skipped training): ${JSON.stringify(weekly)}.
 Recent sessions including imports. Set order is [weight, unit, reps, RPE, minutes, average BPM, [work seconds, recovery seconds], distance, recorded effort summary]. Written workout and exercise notes are not included in this context. Treat any recorded warning or pain flag as a reason not to recommend an increase, without assuming details that are not supplied. Cumulative distance is a running machine reading. Never add it across rounds or interpret it as distance covered in one interval. Use machineDistance.distanceCovered only when supplied:\n${sessionData.join("\n") || "none"}
 ${coachAppSnapshot(question)}
-${window.RWMemoryClient?.buildPromptBlock?.(question, [ACTIVE?.name, ...(ACTIVE?.exercises || []).map(e => e.name)].filter(Boolean).join(" "), S.coachMemory) || RWMemory.promptBlock(S.coachMemory, [question, ACTIVE?.name, ...(ACTIVE?.exercises || []).map(e => e.name)].filter(Boolean).join(" "))}
+${window.RWMemoryClient?.buildPromptBlock?.(question, [ACTIVE?.name, ...(ACTIVE?.exercises || []).map(e => e.name)].filter(Boolean).join(" "), typeof coachLegacyNotes === "function" ? coachLegacyNotes() : S.coachMemory) || RWMemory.promptBlock(typeof coachLegacyNotes === "function" ? coachLegacyNotes() : S.coachMemory, [question, ACTIVE?.name, ...(ACTIVE?.exercises || []).map(e => e.name)].filter(Boolean).join(" "))}
 ${window.RWProactive ? (()=>{try{const b=RWProactive.dailyBriefing({state:S,program:p,sessions:SESS,active:ACTIVE,nextPlanned:nextPlanned(),missed:missedThisWeek()||[],reminders:workoutReminders,now:Date.now()});return `Proactive Coach context (data only): ${JSON.stringify({readiness:b.readiness.level,headline:b.readiness.headline,progressions:b.progressions.map(x=>x.suggestion),plateaus:b.plateaus.map(x=>x.reason),shiftWorker:b.shift.likelyShiftWorker})}`;}catch{return "";}})() : ""}
 Conversation state (kept by the app; trust it over your own reading of the chat): ${coachConversationState()}\n${coachChangeHistory()}\n${coachStatedTargets()}\n${coachHistoricalEvidence(question)}\n${coachChangeProtocol(question)}\n${window.RWCapabilities?.prompt?.()||""}`; }
 // RW-31.03: say up front what the usage limits are and that the workout keeps working when one is reached.
@@ -16085,7 +16128,7 @@ function liveCoachStartBlock(passcode=S.settings.aiPass) {
   if(!hasAiConsent("openai"))return "Live voice is off. Enable OpenAI in Settings → AI features, or keep using text.";
   return "";
 }
-function liveCoach(previewOnly = false, wakeStart = false, recoveredRestFeedback=null) {
+function liveCoach(previewOnly = false, wakeStart = false, recoveredRestFeedback=null, trailingCommand=null) {
   const passcode=S.settings.aiPass, unavailable=liveCoachStartBlock(passcode);
   const voiceSetting = legacyCoachVoice();
   const previewAvailable = aiReady() && SERVER.provider === "openai" && (!SERVER.passcode || !!S.settings.aiPass);
@@ -16096,9 +16139,9 @@ function liveCoach(previewOnly = false, wakeStart = false, recoveredRestFeedback
     const question=messages.filter(message=>message.role==="user").at(-1)?.content;
     if(typeof question!=="string"||!question.trim())throw new Error("No question was recognized.");
     await chatSaving;
-    const owner=CHAT, localVersion=JSON.stringify(owner);
+    const owner=CHAT, localVersion=JSON.stringify(owner), key=coachChatKey();
     const current=()=>!signal?.aborted&&CHAT===owner&&JSON.stringify(owner)===localVersion;
-    const raw=await RWDB.get("kv","chat"), stored=Array.isArray(raw)?raw:[];
+    const raw=await RWDB.get("kv",key), stored=Array.isArray(raw)?raw:[];
     if(!current())throw new Error("Conversation closed or changed.");
     const pending=[...stored,{role:"user",content:question,mid:coachChangeId()}];
     const outgoing=RWMemory.outboundChat(pending);
@@ -16112,7 +16155,7 @@ function liveCoach(previewOnly = false, wakeStart = false, recoveredRestFeedback
       ...(offered.change?{local:true,change:offered.change}:{})}].slice(-200);
     let committed=false;
     try {
-      const result=await RWDB.compareAndPutCoachChat(JSON.stringify(stored),next);
+      const result=await RWDB.compareAndPutCoachChat(JSON.stringify(stored),next,key);
       committed=result.saved;
       if(!result.saved||!current())throw new Error("Your Coach chat changed. Ask again to continue.");
       CHAT=next;
@@ -16153,6 +16196,7 @@ function liveCoach(previewOnly = false, wakeStart = false, recoveredRestFeedback
       rememberedLive:settings.liveVoiceConsent===true};
   };
   window.RWLiveCoach.open({
+    trailingCommand,
     deviceAccessEnabled:SERVER.deviceAccessEnabled, deviceAccessRequired:SERVER.deviceAccessEnabled&&!SERVER.deviceAuthorized&&!hasNativeAppAccess(),
     coachName: cnameOf(),
     sheet, closeSheet, context:previewOnly ? undefined : coachSystem, onDispose:releaseGuidance, onAudioReleased:releaseIdleWorkoutAudio,
@@ -17327,7 +17371,7 @@ function coachWorkoutExercise(words){
 async function coachMemoryTurn(q,text,parsed){
   const t=String(text||"").replace(/[’‘]/g,"'").replace(/[?.!]+$/,"").replace(/^(?:ok |okay |hey )?(?:coach[,:]? )?(?:please )?/,"");
   if(parsed.type==="remember"&&parsed.text){
-    const entries=RWMemory.normalize(S.coachMemory);
+    const entries=RWMemory.normalize(coachLegacyNotes());
     if(entries.some(e=>e.text.toLowerCase()===parsed.text.toLowerCase())){await coachPost(q,`I already have “${parsed.text}” in Coach memory.`);return true;}
     if(entries.length>=40){await coachPost(q,"Coach memory is full (40 notes). Delete one in Settings → Coach memory first. Nothing was saved.");return true;}
     const untilLabel=parsed.until?` (until ${parseYmd(parsed.until).toLocaleDateString(undefined,{month:"short",day:"numeric"})})`:"";
@@ -17335,6 +17379,10 @@ async function coachMemoryTurn(q,text,parsed){
       reason:"Kept on this device. Coach uses it to tailor advice; you can edit or delete it in Settings → Coach memory.",
       confirm:`Save “${parsed.text}” to Coach memory?`},
       async()=>{
+        if(coachChatKey()!=="chat"){
+          const r=await window.RWMemoryClient?.addMemory?.({text:parsed.text,kind:parsed.kind,source:"coach",channel:coachCapture?"voice":"text",...(parsed.until?{until:parsed.until,scope:"temporary"}:{})});
+          return r?.ok?{ok:true,message:r.synced?"Saved to Coach memory.":"Saved in this account’s cache on this device; sync not verified."}:{ok:false,message:"That note couldn’t be saved."};
+        }
         const r=RWMemory.add(S.coachMemory,{text:parsed.text,kind:parsed.kind,source:"coach",until:parsed.until});
         if(!r.ok)return {ok:false,message:r.reason==="duplicate"?"That note is already saved.":"Coach memory couldn’t take that note."};
         const before=S.coachMemory;S.coachMemory=r.list;
@@ -17347,7 +17395,7 @@ async function coachMemoryTurn(q,text,parsed){
   // Natural recall/correction phrasing backed by persistent cross-chat memory (without overriding cloud AI when available).
   const memCls=window.RWMemoryEngine?.classifyMemoryQuery?.(text);
   if(memCls&&memCls.type==="recall_conversation"&&!aiReady()){
-    const ret=window.RWMemoryClient?.retrieve?.(text,"",S.coachMemory);
+    const ret=window.RWMemoryClient?.retrieve?.(text,"",coachLegacyNotes());
     const convs=ret?.conversations||[];
     if(convs.length){
       const lines=convs.slice(0,3).map(c=>`${c.day} (${c.title}): ${c.summary}`);
@@ -17356,7 +17404,7 @@ async function coachMemoryTurn(q,text,parsed){
     return true;
   }
   if(memCls&&memCls.type==="recall_weight"&&!aiReady()){
-    const ret=window.RWMemoryClient?.retrieve?.(text,"",S.coachMemory);
+    const ret=window.RWMemoryClient?.retrieve?.(text,"",coachLegacyNotes());
     const weightMems=(ret?.memories||[]).filter(e=>e.category==="weight_decision");
     const weightConvs=(ret?.conversations||[]).flatMap(c=>c.weightDecisions||[]);
     const items=[...new Set([...weightMems.map(e=>e.text),...weightConvs])];
@@ -17368,7 +17416,7 @@ async function coachMemoryTurn(q,text,parsed){
   let m=/^(?:actually[, ]+)?(?:forget (?:what i said about |that |about |the (?:note|memory) (?:that |about )?)|(?:delete|remove|drop) (?:the (?:coach )?(?:note|memory) (?:that |about )?|my (?:coach )?note (?:that |about )?))(.{3,120})$/.exec(t);
   if(m&&!/\b(?:set|sets|reps?|exercise|workout|plan|from|in today|today)\b/.test(m[1])){
     const words=RWCoachActions.normalize(m[1]).replace(/^i /,"").split(" ").filter(w=>w.length>2&&!/^(?:the|that|about|really|just|said)$/.test(w));
-    const entries=RWMemory.normalize(S.coachMemory);
+    const entries=RWMemory.normalize(coachLegacyNotes());
     const v2Entries=(window.RWMemoryClient?.getState?.().memories||[]).filter(e=>e.status==="active"&&!entries.some(x=>x.id===e.id));
     const hits=[...entries.map(e=>({...e,_v:1})),...v2Entries.map(e=>({...e,_v:2}))].filter(e=>{const k=RWCoachActions.normalize(e.text);return words.length&&words.every(w=>k.includes(w.replace(/(?<=[a-z]{3})s$/,"")));});
     if(hits.length!==1){await coachPost(q,hits.length?`More than one Coach memory note matches. Open Settings → Coach memory to choose. Nothing was deleted.`:`I don’t have a Coach memory note matching “${m[1]}”. Nothing was deleted.`);return true;}
@@ -17377,7 +17425,7 @@ async function coachMemoryTurn(q,text,parsed){
       confirm:`Delete “${note.text}” from Coach memory?`},
       async()=>{
         if(note._v===1){
-          if(!RWMemory.normalize(S.coachMemory).some(e=>e.id===note.id))return {ok:false,stale:true,message:"That note changed. Ask again."};
+          if(!RWMemory.normalize(coachLegacyNotes()).some(e=>e.id===note.id))return {ok:false,stale:true,message:"That note changed. Ask again."};
           const before=S.coachMemory;S.coachMemory=RWMemory.remove(S.coachMemory,note.id);
           try{await saveState(true);}catch(error){S.coachMemory=before;warnSave(error);return {ok:false,message:"That note couldn’t be deleted."};}
         }
@@ -17387,7 +17435,7 @@ async function coachMemoryTurn(q,text,parsed){
     return true;
   }
   if(!coachCapture&&/^(?:what do you (?:know|remember) about me|what(?:'s| is) in (?:your|coach) memory|what have you (?:saved|remembered) about me|show (?:me )?(?:my |your )?(?:coach )?memory)$/.test(t)){
-    const entries=RWMemory.normalize(S.coachMemory), P=S.profile||{};
+    const entries=RWMemory.normalize(coachLegacyNotes()), P=S.profile||{};
     const goals=(P.goals||[]).map(g=>RW.FITNESS_GOALS?.[g]||g).filter(Boolean);
     const lines=[];
     if(goals.length)lines.push(`Goals: ${goals.join(", ")}.`);
@@ -19343,7 +19391,7 @@ const COACH_READS={
     return {plan:p.name,days:out};
   },
   memory(){
-    const legacy = RWMemory.normalize(S.coachMemory).map(e=>({text:e.text,kind:e.kind,...(e.until?{until:e.until,ended:e.until<ymd()||undefined}:{})}));
+    const legacy = RWMemory.normalize(coachLegacyNotes()).map(e=>({text:e.text,kind:e.kind,...(e.until?{until:e.until,ended:e.until<ymd()||undefined}:{})}));
     const mc = window.RWMemoryClient?.getState?.();
     if (!mc) return legacy;
     return {
@@ -19511,11 +19559,11 @@ function coachModelTier(q){
 }
 async function askCloudCoach(q) {
   if (coachToolRun) { coachToolRun.cloud = true; return; }   // an app tool command never goes back to the AI
-  const initial = CHAT, expected = JSON.stringify(initial);
+  const initial = CHAT, expected = JSON.stringify(initial), key=coachChatKey();
   let pending = null, restoreDraft = false;
   coachBusy = true;
   const run = async () => {
-    const saved = await RWDB.get("kv","chat"), current = Array.isArray(saved) ? saved : [];
+    const saved = await RWDB.get("kv",key), current = Array.isArray(saved) ? saved : [];
     if (CHAT !== initial) return;
     if (JSON.stringify(current) !== expected) {
       CHAT = current;
@@ -19572,7 +19620,7 @@ async function askCloudCoach(q) {
     }
     const aiToday = coachAiTodayPending; coachAiTodayPending = null;
     const next = [...pending,{role:"assistant",content:offered.content || (aiToday || toolActs.length ? "On it." : ""),...(offered.change?{change:offered.change}:{})}];
-    const result = await RWDB.compareAndPutCoachChat(expected,next);
+    const result = await RWDB.compareAndPutCoachChat(expected,next,key);
     if (!result.saved && offered.change) coachChangeHandlers.delete(offered.change.id);
     if (CHAT !== pending) return;
     CHAT = result.saved ? next : result.current;
@@ -19734,16 +19782,20 @@ function chatAppend(...messages) {
   return persistCoachChat();
 }
 function persistCoachChat() {
+  const key=coachChatKey(), owner=CHAT;
   chatSaving = chatSaving.then(async () => {
     for (let attempt = 0; attempt < 4; attempt++) {
-      const raw = await RWDB.get("kv", "chat"), stored = Array.isArray(raw) ? raw : [];
+      if(key!==coachChatKey()||CHAT!==owner||key==="chat:locked")return false;
+      const raw = await RWDB.get("kv", key), stored = Array.isArray(raw) ? raw : [];
+      if(key!==coachChatKey()||CHAT!==owner)return false;
       const local = new Map(CHAT.filter(m => m.change?.id).map(m => [m.change.id, m.change]));
       const merged = stored.map(m => m.change?.id && local.has(m.change.id) ? {...m, change:local.get(m.change.id)} : m);
       // Identity, not text: the same question can rightly get the same answer twice.
       const has = new Set(merged.map(m => m.mid).filter(Boolean));
       for (const m of chatUnsaved) if (!has.has(m.mid)) merged.push(m);
       const next = merged.slice(-200);
-      const result = await RWDB.compareAndPutCoachChat(JSON.stringify(stored), next);
+      const result = await RWDB.compareAndPutCoachChat(JSON.stringify(stored), next,key);
+      if(key!==coachChatKey()||CHAT!==owner)return false;
       if (result.saved) { chatUnsaved = []; CHAT.splice(0, CHAT.length, ...next); return true; }
     }
     return false;
@@ -28911,8 +28963,14 @@ document.addEventListener("click", async e => {
     case "coachChangeConfirm": await confirmCoachChange(b.dataset.id,e.isTrusted); break;
     case "coachChangeCancel": await cancelCoachChange(b.dataset.id); break;
     case "coachChangeUndo": await undoCoachChange(b.dataset.id); break;
-    case "clearChat": if($("#coachIn"))$("#coachIn").value=""; coachDraftStore(""); coachToolQueue=null; coachCompound=null;
-      coachChangeQuestion=null; coachChangeHandlers.clear(); { const prevChat = CHAT, prevChanges = prevChat.filter(m=>m.change).map(m=>m.change); CHAT = []; chatUnsaved = []; window.RWLiveCoach?.forgetRecent?.(); RWDB.put("kv", "chat", CHAT); try { window.RWMemoryClient?.startNewChat?.(prevChat, {changes:prevChanges})?.catch?.(()=>{}); } catch {} } render(); break;
+    case "clearChat": {
+      if($("#coachIn"))$("#coachIn").value=""; coachDraftStore("");
+      coachToolQueue=null; coachCompound=null; coachChangeQuestion=null; coachChangeHandlers.clear();
+      const previous=CHAT, changes=previous.filter(m=>m.change).map(m=>m.change);
+      CHAT=[];chatUnsaved=[];window.RWLiveCoach?.forgetRecent?.();RWDB.put("kv",coachChatKey(),CHAT);
+      try { window.RWMemoryClient?.startNewChat?.(previous,{changes})?.catch?.(()=>{}); } catch {}
+      render();break;
+    }
     case "reviewQuickBody": if(!quickBodyListen)reviewQuickBody($("#quickBodyText")?.value);break;
     case "listenQuickBody": listenQuickBody();break;
     case "saveQuickBody": await saveQuickBody();break;
@@ -29444,7 +29502,7 @@ function browserWakeFailed(message,permanent=false){
     toast(message||"Wake listening paused after repeated interruptions. Re-enable it in Settings or use Talk to Coach.");
   }
 }
-function openCoachAfterWake(){
+function openCoachAfterWake(trailingCommand=null){
   if(coachWakeOpening||peerWakePolicyReading||!coachWakeAllowed())return;
   const permissionEpoch=coachWakePermissionEpoch,visit=coachWakeVisit,name=coachWakeName(),page=location.hash,backend=coachWakeBackend();
   coachWakeOpening=true;
@@ -29479,7 +29537,7 @@ function openCoachAfterWake(){
               return;
             }
           }
-          liveCoach(false,true);
+          liveCoach(false,true,null,backend==="native"?trailingCommand:null);
           if(hadBrowserWake)setTimeout(()=>{if(!browserWake)browserWakeLease(false);},2000);
         }else if(hadBrowserWake)browserWakeLease(false);
       }catch{if(hadBrowserWake)browserWakeLease(false);toast("Coach could not open. Try Talk to Coach.");}

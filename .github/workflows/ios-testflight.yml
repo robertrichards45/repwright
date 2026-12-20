@@ -7,6 +7,10 @@ on:
         type: choice
         options: [verify, upload]
         default: verify
+      expected_sha:
+        description: Required for a held release; expected main commit SHA for upload
+        type: string
+        required: false
       runner:
         description: >-
           Build machine. xcode-27 builds with the iOS 27 SDK, which iPhone Duo needs to fill its opened screen;
@@ -36,7 +40,7 @@ jobs:
       ((github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository) ||
       (github.event_name == 'workflow_dispatch' && inputs.mode == 'verify') ||
       (github.ref == 'refs/heads/main' && vars.BEYONDREP_TESTFLIGHT_ENABLED == '1' &&
-      (github.event_name == 'workflow_dispatch' || vars.BEYONDREP_TESTFLIGHT_AUTO == '1'))) }}
+      (github.event_name == 'workflow_dispatch' || (vars.BEYONDREP_TESTFLIGHT_AUTO == '1' && !contains(github.event.head_commit.message, '[testflight-hold]'))))) }}
     runs-on: ubuntu-latest
     timeout-minutes: 20
     concurrency:
@@ -93,8 +97,8 @@ jobs:
   upload:
     if: >-
       ${{ github.ref == 'refs/heads/main' && vars.BEYONDREP_TESTFLIGHT_ENABLED == '1' &&
-      ((github.event_name == 'workflow_dispatch' && inputs.mode == 'upload') ||
-      (github.event_name == 'push' && vars.BEYONDREP_TESTFLIGHT_AUTO == '1')) }}
+      ((github.event_name == 'workflow_dispatch' && inputs.mode == 'upload' && (inputs.expected_sha == '' || inputs.expected_sha == github.sha)) ||
+      (github.event_name == 'push' && vars.BEYONDREP_TESTFLIGHT_AUTO == '1' && !contains(github.event.head_commit.message, '[testflight-hold]'))) }}
     needs: preflight
     runs-on: ${{ github.event_name == 'workflow_dispatch' && inputs.runner || 'xcode-27' }}
     timeout-minutes: 50
