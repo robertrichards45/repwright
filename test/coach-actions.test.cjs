@@ -3837,3 +3837,39 @@ test("best-lift questions read the heaviest logged set",()=>{
   assert.equal(C.parseProgressQuestion("my best week"),null);
   assert.equal(C.parseProgressQuestion("set my bench PR to 225"),null);
 });
+
+test("a named replacement uses a new exact library exercise, never a planned longer variant", () => {
+  const catalog = [
+    {id:"old-squat",n:"Old squat",p:"squat"},
+    {id:"target",n:"Supported squat",p:"squat"},
+    {id:"variant",n:"Supported squat with band",p:"squat"}
+  ];
+  assert.equal(C.matchReplacement("supported squat",catalog,["old-squat","variant"]).id,"target");
+  assert.equal(C.matchReplacement("target",catalog,["variant"]).id,"target");
+  assert.equal(C.matchReplacement("supported squat",[...catalog,{...catalog[1],id:"second"}],["variant"]),null);
+});
+
+test("multi-swap scopes new library movements, drops old loads, and supports per-day safety gates", () => {
+  const p = program();
+  const squat = p.blocks[0].days[0].items[0];
+  p.blocks[0].days[0].items[2].exId = "lying-leg-curl-machine";
+  assert.equal(C.storeSetTargets(squat, [{t:"w",r:"5",w:"135",u:"lb"},{t:"n",r:"5",w:"275",u:"lb"},{t:"n",r:"5",w:"285",u:"lb"}]), true);
+  const snapshot = JSON.stringify(p);
+  const proposal = {scope:"tomorrow",operations:[
+    {op:"replace",from:"back squat",to:"hack-squat-machine"},
+    {op:"replace",from:"lying leg curl",to:"seated leg curl"}
+  ]};
+  const opts = {currentWeek:1,week:1,dow:1};
+  const result = C.applyOperations(p,proposal,opts,LIB);
+  assert.deepEqual(result.rejected,[]);
+  const items = result.next.blocks.find(b=>b.weeks.includes(1)).days.find(d=>d.dow===1).items;
+  const moved = items[0];
+  assert.deepEqual([moved.exId,moved.sets,moved.load,moved.setTargets],["hack-squat-machine",2,"",undefined]);
+  assert.ok(items.some(x=>x.exId==="seated-leg-curl-machine"));
+  const guarded = C.applyOperations(p,{...proposal,operations:[proposal.operations[0]]},{
+    ...opts, validateMovement({exercise,day}) { return exercise.id === "hack-squat-machine" && day.dow===1 ? "No suitable equipment" : null; }
+  },LIB);
+  assert.equal(guarded.next,null);
+  assert.deepEqual(guarded.rejected,["No suitable equipment"]);
+  assert.equal(JSON.stringify(p),snapshot);
+});
