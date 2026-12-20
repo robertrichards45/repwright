@@ -118,15 +118,14 @@ const VERIFIED_SUBS = new Map();
 const ACCOUNT_PURGE = createAccountPurgeService({
   tombstoneFile: DIAG_DIR ? path.join(DIAG_DIR, "account-tombstones.json") : "",
   onPurgeEntitlements: id => {
-    const hadSub = VERIFIED_SUBS.delete(id);
-    const rev = ENTITLEMENTS.revokeGrant({ subject: id, actor: "user_deletion", reason: "Account deleted" });
-    return hadSub || rev.ok || true;
+    VERIFIED_SUBS.delete(id);
+    if (process.env.RW_SIMULATE_PURGE_FAILURE === "entitlements") return false;
+    return ENTITLEMENTS.purgeSubject(id);
   },
-  onPurgeCoachMemory: id => {
-    if (typeof MEMORY_STORE?.wipeOwnerData === "function") {
-      try { return Boolean(MEMORY_STORE.wipeOwnerData(id)?.ok); } catch { return false; }
-    }
-    return false;
+  onPurgeCoachMemory: owner => {
+    if (process.env.RW_SIMULATE_PURGE_FAILURE === "coachMemory") return false;
+    const res = MEMORY_STORE.deleteAccountCompletely(owner);
+    return res?.ok === true && res?.verifiedZeroRemaining === true;
   },
 });
 function usageSummary() {
@@ -433,23 +432,26 @@ const server = http.createServer(async (req, res) => {
       if (!deviceAuthorized && !appPass) return send(res, 401, {error:"Authentication required."}, undefined, noStore);
       const subject = createHash("sha256").update(passHeader || String(req.headers.cookie || "device")).digest("hex").slice(0, 32);
       if (ACCOUNT_PURGE.isDeleted(subject)) return send(res, 410, {error:"Account has been permanently deleted."}, undefined, noStore);
-      let body; try { body = await readBody(req, 8192); } catch { return send(res, 400, {error:"Invalid payload."}, undefined, noStore); }
+      let body; try { body = await readBody(req, 16384); } catch { return send(res, 400, {error:"Invalid payload."}, undefined, noStore); }
       const v = verifyTransactionPayload(body);
-      if (!v.ok) return send(res, 400, {error:v.error}, undefined, noStore);
+      if (!v.ok) return send(res, v.statusCode || 403, {error:v.error}, undefined, noStore);
+      const claim = ENTITLEMENTS.claimTransaction(v.transactionId, subject);
+      if (!claim.ok) return send(res, claim.conflict ? 409 : 400, {error:claim.error}, undefined, noStore);
       VERIFIED_SUBS.set(subject, v);
       if (v.active) ENTITLEMENTS.recordPurchase({ subject, tier: v.tier, transactionId: v.transactionId, expiresAtMs: v.expiresAtMs, familyShared: v.familyShared });
+      else ENTITLEMENTS.revokeByTransaction(v.transactionId, v.status);
       return send(res, 200, {ok:true, subject, ...v}, undefined, noStore);
     }
     if (p === "/api/subscriptions/apple-webhook" && req.method === "POST") {
       const noStore = {"Cache-Control":"no-store"};
       const hookSecret = process.env.RW_APPLE_WEBHOOK_SECRET || "";
-      if (!hookSecret) return send(res, 503, {error:"Apple webhook secret not configured."}, undefined, noStore);
-      if (!equalSecret(String(req.headers["x-apple-webhook-secret"] || ""), hookSecret)) {
+      if (hookSecret && !equalSecret(String(req.headers["x-apple-webhook-secret"] || ""), hookSecret)) {
         return send(res, 401, {error:"Unauthorized webhook."}, undefined, noStore);
       }
-      let body; try { body = await readBody(req, 16384); } catch { return send(res, 400, {error:"Invalid notification."}, undefined, noStore); }
+      let body; try { body = await readBody(req, 32768); } catch { return send(res, 400, {error:"Invalid notification."}, undefined, noStore); }
       const parsed = parseAppleServerNotification(body);
-      if (!parsed.ok) return send(res, 400, {error:parsed.error}, undefined, noStore);
+      if (!parsed.ok) return send(res, parsed.statusCode || 403, {error:parsed.error}, undefined, noStore);
+      if (!parsed.active) ENTITLEMENTS.revokeByTransaction(parsed.transactionId, parsed.notificationType);
       return send(res, 200, {ok:true, ...parsed}, undefined, noStore);
     }
     if (p === "/api/account/delete" && req.method === "POST") {
@@ -458,7 +460,10 @@ const server = http.createServer(async (req, res) => {
       const passHeader = typeof req.headers["x-rw-pass"] === "string" ? req.headers["x-rw-pass"] : "";
       const deviceAuthorized = DEVICE_ACCESS.enabled && DEVICE_ACCESS.authorized(req.headers);
       const appPass = !!PASS && equalSecret(passHeader, PASS);
-      if (!deviceAuthorized && !appPass) {
+      const sessionAcct = typeof MEMORY_STORE.getSessionAccount === "function"
+        ? MEMORY_STORE.getSessionAccount(String(req.headers.cookie || ""))
+        : null;
+      if (!deviceAuthorized && !appPass && !sessionAcct) {
         return send(res, 401, {error:"Authentication required to delete account data."}, undefined, noStore);
       }
       let body = null;
@@ -466,11 +471,19 @@ const server = http.createServer(async (req, res) => {
       if (body?.confirm !== "DELETE") {
         return send(res, 400, {error:"Confirmation required (confirm: DELETE)."}, undefined, noStore);
       }
-      const subject = createHash("sha256").update(passHeader || String(req.headers.cookie || "device")).digest("hex").slice(0, 32);
-      const purge = await ACCOUNT_PURGE.purgeAccount(subject);
+      const subject = sessionAcct
+        ? `acct_${sessionAcct.id}`
+        : createHash("sha256").update(passHeader || String(req.headers.cookie || "device")).digest("hex").slice(0, 32);
+      const coachOwner = sessionAcct ? `account:${sessionAcct.id}` : `device:${subject}`;
+      const purge = await ACCOUNT_PURGE.purgeAccount({ subject, coachOwner });
+      if (!purge.ok) {
+        return send(res, 500, {ok:false, deleted:false, status:purge.status || "incomplete", purge}, undefined, noStore);
+      }
       const clearedCookie = DEVICE_ACCESS.enabled ? DEVICE_ACCESS.disconnect(req.headers) : null;
+      const clearMemCookie = typeof MEMORY_STORE.clearSessionCookieHeader === "function" ? MEMORY_STORE.clearSessionCookieHeader() : null;
+      const cookies = [clearedCookie, clearMemCookie].filter(Boolean);
       return send(res, 200, {ok:true, deleted:true, disconnected:!!clearedCookie, purge}, undefined,
-        {...noStore, ...(clearedCookie ? {"Set-Cookie":clearedCookie} : {})});
+        {...noStore, ...(cookies.length ? {"Set-Cookie":cookies} : {})});
     }
     if (p === "/api/feedback" && req.method === "POST") {
       const ip = String(req.headers["x-forwarded-for"] || req.socket.remoteAddress).split(",")[0];

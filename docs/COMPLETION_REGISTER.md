@@ -64,7 +64,7 @@
 | ID | Requirement | Prio | Impl & Wiring | Automated Test | Integrated | Physical / External | Source / PR |
 |---|---|---|---|---|---|---|---|
 | `REQ-COMM-01` | StoreKit 2 native module + TS bridge + `#subscriptions` UI | P0 | Complete | `subscriptions-release-readiness.test.cjs` | PR #1007 | Signed TestFlight + App Store Connect IAPs | `BeyondRepStoreKitModule.swift`, `mobile/storekit-native.ts` (#986, #994, #1000) |
-| `REQ-COMM-02` | Server-side transaction verification & Apple Webhook v2 | P0 | Complete | `storekit-and-account-purge.test.cjs` | PR #1007 | `RW_APPLE_WEBHOOK_SECRET` in Railway | `subscription-verifier.js`, `server.js` (#1000) |
+| `REQ-COMM-02` | Server-side ES256 JWS verification, replay guard & Apple Webhook v2 | P0 | Complete | `storekit-and-account-purge.test.cjs`, `p0-security-audit-fixes.test.cjs` | PR #1007 | `RW_APPLE_ROOT_CA_PEM` & `RW_APPLE_WEBHOOK_SECRET` in Railway | `subscription-verifier.js`, `entitlement-store.js`, `server.js` (#1000, #1007) |
 | `REQ-COMM-03` | Lifetime Elite owner-authorized grant/revoke & preservation | P0 | Complete | `owner-feedback-and-entitlements.test.cjs`, `account-entitlements.test.cjs` | PR #1007 | No | `entitlement-store.js`, `account-entitlements.js` (#997) |
 | `REQ-COMM-04` | Family Sharing isolation (shared access, private data separate) | P0 | Complete | `subscriptions-release-readiness.test.cjs`, `storekit-and-account-purge.test.cjs` | PR #1007 | StoreKit Sandbox Family test | `public/subscriptions.js`, `subscription-verifier.js` (#986, #1000) |
 | `REQ-COMM-05` | Live concurrency-safe AI budget guard on all AI routes | P0 | Complete | `live-ai-budget-guard.test.cjs`, `ai-budget-reservations.test.cjs` | PR #1007 | `RW_AI_*_BUDGET_USD` in Railway | `ai-budget-store.js`, `server.js` (#996) |
@@ -79,4 +79,4 @@
 1. **Integrate `antigravity/release-candidate` (PR #1007)** after Dot/Codex independent audit and merge into `main`.
 2. **Generate a new signed iOS/watchOS TestFlight build** (triggers: `#982`, `#991`, `#995`, `#1005`, and `BeyondRepStoreKitModule.swift`).
 3. **Execute Physical-Device Acceptance** (`docs/PHYSICAL_DEVICE_VERIFICATION.md`): Wake phrase, music ducking, AirPods/Bluetooth, Watch controls & CoreMotion rep counting, HealthKit, Lock Screen widgets, and StoreKit Sandbox purchases/restoration/Family Sharing.
-4. **Configure Railway & App Store Connect**: Set `RW_OWNER_KEY`, `RW_DIAGNOSTICS_DIR`, `RW_FEEDBACK_FILE`, `RW_APPLE_WEBHOOK_SECRET`, `RW_AI_GLOBAL_BUDGET_USD`, `RW_AI_ACCOUNT_BUDGET_USD`, IAP product IDs, privacy labels, and screenshots (`docs/APP_STORE_SUBMISSION_CHECKLIST.md`).
+4. **Configure Railway & App Store Connect**: Set `RW_OWNER_KEY`, `RW_DIAGNOSTICS_DIR`, `RW_FEEDBACK_FILE`, `RW_APPLE_ROOT_CA_PEM`, `RW_APPLE_BUNDLE_ID`, `RW_APPLE_WEBHOOK_SECRET`, `RW_AI_GLOBAL_BUDGET_USD`, `RW_AI_ACCOUNT_BUDGET_USD`, IAP product IDs, privacy labels, and screenshots (`docs/APP_STORE_SUBMISSION_CHECKLIST.md`).

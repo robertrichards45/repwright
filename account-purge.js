@@ -24,21 +24,22 @@ function createAccountPurgeService({
 
   function save() {
     if (!tombstoneFile || !path.isAbsolute(tombstoneFile)) return;
-    try {
-      fs.mkdirSync(path.dirname(tombstoneFile), { recursive: true, mode: 0o700 });
-      const obj = Object.fromEntries(tombstones);
-      const tmp = `${tombstoneFile}.${process.pid}.tmp`;
-      fs.writeFileSync(tmp, JSON.stringify(obj, null, 2), { mode: 0o600 });
-      fs.renameSync(tmp, tombstoneFile);
-    } catch {}
+    fs.mkdirSync(path.dirname(tombstoneFile), { recursive: true, mode: 0o700 });
+    const obj = Object.fromEntries(tombstones);
+    const tmp = `${tombstoneFile}.${process.pid}.tmp`;
+    fs.writeFileSync(tmp, JSON.stringify(obj, null, 2), { mode: 0o600 });
+    fs.renameSync(tmp, tombstoneFile);
   }
 
   load();
 
-  async function purgeAccount(subject) {
-    const id = String(subject || "").trim();
-    if (!id) return { ok: false, error: "Authenticated subject required." };
+  async function purgeAccount({ subject, coachOwner = null } = {}) {
+    const id = typeof arguments[0] === "string" ? arguments[0].trim() : String(subject || "").trim();
+    const owner = typeof arguments[0] === "string" ? null : coachOwner;
+    if (!id) return { ok: false, status: "failed", error: "Authenticated subject required." };
+
     const deletedAt = now().toISOString();
+    const failedStores = [];
     const results = {
       entitlementsPurged: false,
       syncPurged: false,
@@ -48,24 +49,57 @@ function createAccountPurgeService({
 
     if (typeof onPurgeEntitlements === "function") {
       try {
-        results.entitlementsPurged = Boolean(await onPurgeEntitlements(id));
-      } catch {}
-    }
-    if (typeof onPurgeSync === "function") {
-      try {
-        results.syncPurged = Boolean(await onPurgeSync(id));
-      } catch {}
-    }
-    if (typeof onPurgeCoachMemory === "function") {
-      try {
-        results.coachMemoryPurged = Boolean(await onPurgeCoachMemory(id));
-      } catch {}
+        results.entitlementsPurged = (await onPurgeEntitlements(id)) === true;
+      } catch {
+        results.entitlementsPurged = false;
+      }
+      if (!results.entitlementsPurged) failedStores.push("entitlements");
     }
 
-    tombstones.set(id, { deletedAt, reason: "user_requested_deletion" });
-    save();
-    results.tombstoneRecorded = true;
-    return { ok: true, subject: id, deletedAt, ...results };
+    if (typeof onPurgeSync === "function") {
+      try {
+        results.syncPurged = (await onPurgeSync(id)) === true;
+      } catch {
+        results.syncPurged = false;
+      }
+      if (!results.syncPurged) failedStores.push("sync");
+    }
+
+    if (typeof onPurgeCoachMemory === "function") {
+      try {
+        results.coachMemoryPurged = (await onPurgeCoachMemory(owner || `device:${id}`)) === true;
+      } catch {
+        results.coachMemoryPurged = false;
+      }
+      if (!results.coachMemoryPurged) failedStores.push("coachMemory");
+    }
+
+    if (failedStores.length > 0) {
+      return {
+        ok: false,
+        status: "incomplete",
+        subject: id,
+        failedStores,
+        ...results,
+      };
+    }
+
+    try {
+      tombstones.set(id, { deletedAt, reason: "user_requested_deletion" });
+      if (owner) tombstones.set(owner, { deletedAt, reason: "user_requested_deletion" });
+      save();
+      results.tombstoneRecorded = true;
+    } catch {
+      return {
+        ok: false,
+        status: "incomplete",
+        subject: id,
+        failedStores: ["tombstone"],
+        ...results,
+      };
+    }
+
+    return { ok: true, status: "deleted", subject: id, deletedAt, ...results };
   }
 
   function isDeleted(subject) {

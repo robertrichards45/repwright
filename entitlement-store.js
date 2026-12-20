@@ -12,6 +12,7 @@ function createEntitlementStore(filePath = "", { now = () => new Date() } = {}) 
     accounts: {},
     grants: [],
     audit: [],
+    transactions: {},
   };
 
   function loadFromDisk() {
@@ -22,6 +23,7 @@ function createEntitlementStore(filePath = "", { now = () => new Date() } = {}) 
         if (raw.accounts && typeof raw.accounts === "object") state.accounts = raw.accounts;
         if (Array.isArray(raw.grants)) state.grants = raw.grants;
         if (Array.isArray(raw.audit)) state.audit = raw.audit;
+        if (raw.transactions && typeof raw.transactions === "object") state.transactions = raw.transactions;
       }
     } catch {}
   }
@@ -138,6 +140,52 @@ function createEntitlementStore(filePath = "", { now = () => new Date() } = {}) 
     });
   }
 
+  function claimTransaction(transactionId, subject) {
+    const tx = String(transactionId || "").trim();
+    const id = String(subject || "").trim();
+    if (!tx || !id) return { ok: false, error: "Invalid transaction claim." };
+    const existingOwner = state.transactions[tx];
+    if (existingOwner && existingOwner !== id) {
+      return { ok: false, conflict: true, error: "Transaction already bound to another account." };
+    }
+    state.transactions[tx] = id;
+    saveToDisk();
+    return { ok: true };
+  }
+
+  function revokeByTransaction(transactionId, reason = "Apple REVOKE/REFUND") {
+    const tx = String(transactionId || "").trim();
+    if (!tx) return false;
+    let changed = false;
+    for (const g of state.grants) {
+      if (g.kind === "store" && g.transactionId === tx && g.status === "active") {
+        g.status = "revoked";
+        g.revokedBy = "apple_webhook";
+        g.revokedAt = now().toISOString();
+        changed = true;
+      }
+    }
+    if (changed) {
+      auditEntry("apple_revoke", state.transactions[tx] || "unknown", `${tx}:${reason}`);
+      saveToDisk();
+    }
+    return changed;
+  }
+
+  function purgeSubject(subject) {
+    const id = String(subject || "").trim();
+    if (!id) return false;
+    delete state.accounts[id];
+    state.grants = state.grants.filter(g => g.subject !== id);
+    for (const [tx, owner] of Object.entries(state.transactions)) {
+      if (owner === id) delete state.transactions[tx];
+    }
+    auditEntry("purge_subject", "redacted", "Account deleted");
+    saveToDisk();
+    const remaining = state.grants.filter(g => g.subject === id).length + (state.accounts[id] ? 1 : 0);
+    return remaining === 0;
+  }
+
   function listSummary() {
     const activeLifetime = state.grants.filter(g => g.kind === "complimentary" && g.lifetime === true && g.status === "active");
     const activeStore = state.grants.filter(g => g.kind === "store" && g.status === "active");
@@ -153,6 +201,9 @@ function createEntitlementStore(filePath = "", { now = () => new Date() } = {}) 
     grantLifetimeElite,
     revokeGrant,
     recordPurchase,
+    claimTransaction,
+    revokeByTransaction,
+    purgeSubject,
     resolveForAccount,
     listSummary,
   };
