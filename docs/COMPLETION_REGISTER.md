@@ -75,6 +75,10 @@
 | `REQ-COMM-09` | Owner Priority Alerts, Critical Launch Banner & In-App Approvals | P0 | Complete (Antigravity) | `owner-automation-and-repairs.test.cjs` | `antigravity/owner-ops-automation` | `RW_OWNER_KEY` in Railway | `owner-automation-store.js`, `server.js`, `public/app.js` |
 | `REQ-COMM-10` | Autonomous Repair Manager, Level-3 Gating & Regression Registry | P0 | Complete (Antigravity) | `owner-automation-and-repairs.test.cjs` | `antigravity/owner-ops-automation` | No | `repair-manager.js`, `diagnostics-store.js`, `owner-automation-store.js` |
 | `REQ-COMM-11` | Automatic App Store, TestFlight & Support Feedback Monitor | P0 | Complete (Antigravity) | `owner-automation-and-repairs.test.cjs` | `antigravity/owner-ops-automation` | App Store Connect / Email ingestion tokens | `owner-automation-store.js`, `server.js`, `public/app.js` |
+| `REQ-ENV-01` | Camera/photo equipment scanning & review-only ID parsing | P1 | Verified existing | `gym-equipment-ideas.test.cjs`, `gym_equipment_photo_accept.py` | PR #1007 | Physical iPhone camera capture | `public/gym-equipment-ideas.js`, `public/app.js`, `server.js` |
+| `REQ-ENV-02` | Multi-gym saved presets, equipment caps & load conventions | P0 | Verified existing | `named-gym-profiles.test.cjs`, `named_gym_presets_accept.py` | PR #1007 | No | `public/gym-profiles.js`, `public/app.js` |
+| `REQ-ENV-03` | Conversational gym switching, Travel/Holiday & active swaps | P0 | Verified existing | `coach_change_accept.py`, `named_gym_presets_accept.py` | PR #1007 | Hands-free Watch gym switch | `public/coach-actions.js`, `public/app.js` |
+| `REQ-ENV-04` | Multi-image equipment batch scan + conversational capacity follow-ups | P1 | Partial (single JPEG preview + manual cap entry) | `gym_equipment_photo_accept.py` | Next after PR #1007/#1012 | Physical multi-angle camera scan | `public/app.js`, `public/gym-equipment-ideas.js` |
 
 ### Active Cross-Agent Assignments (Do Not Duplicate)
 
