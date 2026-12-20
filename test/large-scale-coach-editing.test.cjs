@@ -172,3 +172,19 @@ test("an equipment swap said as lifts, versions or without “all” changes eve
   assert.equal(week.week, 3);
   assert.equal(C.parseBulkProgramRequest("replace my barbell bench with dumbbells", p, { currentWeek: 1 }, LIB), null);
 });
+
+test("cardio said after or at the end of every workout goes in every workout, and a change by an amount next week stays relative", () => {
+  const p = big12WeekProgram();
+  for (const d of p.blocks.flatMap(b => b.days)) d.items = d.items.filter(i => i.kind !== "cardio");
+  const days = p.blocks[0].days.length;
+  for (const q of ["add 5 minutes of cardio after every workout", "add 10 minutes of cardio to the end of every workout", "add 10 minutes of cardio to every workout"]) {
+    const res = C.parseBulkProgramRequest(q, p, { currentWeek: 1 }, LIB);
+    assert.match(res.title, /to every workout$/, q);
+    assert.equal(res.next.blocks[0].days.filter(d => d.items.some(i => i.kind === "cardio")).length, days, q);
+  }
+  assert.equal(C.parseBulkProgramRequest("add 20 minutes of cardio twice a week", p, { currentWeek: 1 }, LIB).title, "Add 20 min of cardio to 2 workouts a week");
+  assert.deepEqual(C.parseRelativeLoad("lower squats by 10% next week"), { exercise: "squats", percent: -10, scope: "week", nextWeek: true });
+  assert.deepEqual(C.parseRelativeLoad("add 2 reps to bench this week"), { exercise: "bench", repDelta: 2, scope: "week" });
+  assert.equal(C.parseScopedPrescription("lower squats by 10 lb next week"), null);
+  assert.equal(C.parseScopedPrescription("drop squats to 200 lb next week").changes.load, "200 lb");
+});
