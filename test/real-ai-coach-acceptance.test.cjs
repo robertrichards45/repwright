@@ -17,7 +17,7 @@ test("Real-AI multi-turn acceptance: knee pain adaptation, temporary vs permanen
     messages: [
       { role: "user", content: "My knees are bothering me today and I only have dumbbells today. Adjust my workout—whatever you think is best." },
     ],
-    maxTokens: 600,
+    maxTokens: 1600,
   });
   assert.ok(turn1.length > 20);
   // Must not ask what equipment they have or prescribe lunges
@@ -30,7 +30,7 @@ test("Real-AI multi-turn acceptance: knee pain adaptation, temporary vs permanen
       { role: "assistant", content: turn1 },
       { role: "user", content: "Great, also use the lateral raise weight we agreed on and remember next week my normal gym equipment is back." },
     ],
-    maxTokens: 500,
+    maxTokens: 1600,
   });
   assert.match(turn2, /15\s*lb/i);
 });
