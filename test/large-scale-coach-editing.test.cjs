@@ -6,9 +6,9 @@ require("../public/data.js");
 const C = require("../public/coach-actions.js");
 const WL = require("../public/workout-library.js");
 
-const LIB = RW.EX_RAW.map(([n, m, p, e, d, r, eq]) => ({
+const LIB = RW.EX_RAW.map(([n, m, s, e, p, d, r]) => ({
   id: n.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, ""),
-  n, m, p, e, d, r,
+  n, m, s, p, e, d, r,
 }));
 
 function big12WeekProgram() {
@@ -109,4 +109,10 @@ test("Complex multi-instruction restructuring executes atomically with temporary
   const weekOnly = C.parseBulkProgramRequest("Change every exercise to 2 sets this week", p, { currentWeek: 1 }, LIB);
   assert.ok(weekOnly?.next);
   assert.equal(weekOnly.scope, "week");
+
+  const kept = C.parseBulkProgramRequest("Replace all barbell exercises with machines, and keep my Barbell bench press", p, { currentWeek: 1 }, LIB);
+  assert.ok(kept?.next);
+  const allNames = kept.next.blocks.flatMap(b => b.days.flatMap(d => d.items.map(i => i.ex)));
+  assert.ok(allNames.includes("Barbell bench press"), "Explicitly excluded Barbell bench press must be kept");
+  assert.ok(!allNames.includes("Back squat"), "Other barbell lifts should be replaced");
 });

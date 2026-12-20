@@ -3661,6 +3661,7 @@
       }
 
       for (const day of targetDays) {
+        if (Array.isArray(op.excludeDays) && op.excludeDays.some(ed => normalize(day.name).includes(ed) || DAYS[day.dow].startsWith(ed.slice(0, 3)))) continue;
         if (op.op === "bulk_trim") {
           const cap = Math.max(2, Math.min(12, Math.round(Number(op.maxExercises) || 4)));
           while (day.items.filter(x => x.kind !== "warmup").length > cap) {
@@ -3677,6 +3678,7 @@
         for (let i = day.items.length - 1; i >= 0; i--) {
           const item = day.items[i];
           const libEx = byId.get(item.exId) || (item.ex ? matchExercise(item.ex, library) : null);
+          if (Array.isArray(op.excludeNames) && op.excludeNames.some(exN => normalize(item.ex || libEx?.n || "").includes(exN))) continue;
           if (!itemMatchesBulkFilter(item, libEx, op)) continue;
 
           if (op.op === "bulk_remove") {
@@ -3695,8 +3697,9 @@
             if (rows.length < 8) rows.push({ label: `${day.name} · weeks ${block.weeks[0]}–${block.weeks.at(-1)}`, before, after: "removed" });
           } else if (op.op === "bulk_replace") {
             const toEquip = op.toEquip || "db";
-            const candidate = (libEx && equipmentVariant(libEx, toEquip, library))
-              || library.find(x => !x.reference && x.id !== item.exId && gearCodes(x).includes(toEquip) && (!libEx || x.p === libEx.p || x.m === libEx.m) && !validateMovement?.({ exercise: x, day, operation: "replace", from: libEx }));
+            const equipPool = toEquip === "mc" ? ["mc", "lp", "sm"] : [toEquip];
+            const candidate = equipPool.map(eq => libEx && equipmentVariant(libEx, eq, library)).find(Boolean)
+              || library.find(x => !x.reference && x.id !== item.exId && equipPool.some(eq => gearCodes(x).includes(eq)) && (!libEx || x.p === libEx.p || x.m === libEx.m) && !validateMovement?.({ exercise: x, day, operation: "replace", from: libEx }));
             if (!candidate || day.items.some(x => x.exId === candidate.id)) continue;
             const before = itemName(item, library);
             item.exId = candidate.id; item.ex = candidate.n;
@@ -3827,13 +3830,23 @@
     if (!program || typeof text !== "string" || !text.trim()) return null;
     const raw = text.normalize("NFKC").trim();
     const parts = raw.split(/(?:\s*[,;]\s*|\s+\band\b\s+)/i).map(s => s.trim()).filter(Boolean);
-    const ops = [];
+    const ops = [], excludeNames = [], excludeDays = [];
     const equipCodeForWord = w => /\bdumbbell/i.test(w) ? "db" : /\bbarbell/i.test(w) ? "bb" : /\bmachine/i.test(w) ? "mc" : /\bcable/i.test(w) ? "cb" : /\bkettlebell/i.test(w) ? "kb" : /\bbodyweight/i.test(w) ? "bw" : null;
 
     for (const seg of parts) {
       const n = normalize(seg);
+      const mKeep = /\b(?:keep|don't change|do not change|leave)\s+(?:my\s+|the\s+|original\s+)?(.+?)(?:\s+as\s+is|\s+alone|\s+unchanged)?$/i.exec(n);
+      if (mKeep) {
+        const target = mKeep[1].trim();
+        if (/\b(?:monday|tuesday|wednesday|thursday|friday|saturday|sunday|upper|lower|chest|leg|push|pull)\b/i.test(target) && /\bworkout|day|saturday|sunday|monday|tuesday|wednesday|thursday|friday\b/i.test(n)) {
+          excludeDays.push(target.replace(/\s+workout$|\s+day$/i, ""));
+        } else if (target.length >= 3) {
+          excludeNames.push(target);
+        }
+        continue;
+      }
       // 1. Replace all <equip> exercises with <equip>
-      const mRepEq = /\b(?:replace|swap|switch|convert)\s+(?:all|every)\s+(barbell|dumbbell|machine|cable|kettlebell)\s+exercises?\s+(?:to|with)\s+(barbell|dumbbell|machine|cable|kettlebell|bodyweight)(?:\s+alternatives?)?\b/i.exec(n);
+      const mRepEq = /\b(?:replace|swap|switch|convert)\s+(?:all|every)\s+(barbell|dumbbell|machine|cable|kettlebell)s?\s+exercises?\s+(?:to|with)\s+(barbell|dumbbell|machine|cable|kettlebell|bodyweight)s?(?:\s+alternatives?)?\b/i.exec(n);
       if (mRepEq) {
         const fromEquip = equipCodeForWord(mRepEq[1]), toEquip = equipCodeForWord(mRepEq[2]);
         if (fromEquip && toEquip && fromEquip !== toEquip) { ops.push({ op: "bulk_replace", fromEquip, toEquip }); continue; }
@@ -3877,6 +3890,10 @@
       if (mMin && parts.length > 1) { const mins = /an hour/i.test(mMin[0]) ? 60 : Number(mMin[1]); if (mins >= 15 && mins <= 120) { ops.push({ op: "minutes", minutes: mins }); continue; } }
     }
     if (!ops.length) return null;
+    for (const o of ops) {
+      if (excludeNames.length) o.excludeNames = excludeNames;
+      if (excludeDays.length) o.excludeDays = excludeDays;
+    }
     const scope = scopeOf(normalize(raw)) === "week" ? "week" : scopeOf(normalize(raw)) === "phase" ? "phase" : "program";
     return applyLargeScaleOperations(program, { scope, title: "Large-scale program update", reason: raw.slice(0, 260), operations: ops }, opts, library);
   }
