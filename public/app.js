@@ -24221,7 +24221,9 @@ async function coachChangeTurnInner(q, stage = "all") {
   const foodNotLift=pastRead?.replaceWith&&!pastRead.equipment&&!C.matchExercise(pastRead.replaceFrom,EX)&&!C.matchExercise(pastRead.replaceWith,EX)&&C.parseFoodLogEdit(q);
   const pastRemoval=foodNotLift?null:pastRead;
   if(pastRemoval&&(pastRemoval.renameTo||pastRemoval.startAt||Number.isInteger(pastRemoval.keepSets)||pastRemoval.unitTo||pastRemoval.deleteWorkout||pastRemoval.add||pastRemoval.remove||pastRemoval.removeExercise||pastRemoval.moveTo||pastRemoval.replaceWith||Number.isFinite(pastRemoval.durationMin))){await coachHistory(q,pastRemoval);return true;}
-  const setTarget=C.parseSetTargetChange(q);
+  let setTarget=C.parseSetTargetChange(q);
+  // "Add a set to squats on my leg day": that plan day in every week.
+  if(setTarget?.dayName&&!(setTarget=await coachNamedPlanDay(q,setTarget)))return true;
   // "Change set 2 of bench yesterday to 6 reps" names a logged workout, so it corrects the record when Coach can read it.
   const pastSet=setTarget?.scope==="history"&&C.parseHistoryCorrection(q);
   if(pastSet){await coachHistory(q,pastSet);return true;}
@@ -24229,7 +24231,9 @@ async function coachChangeTurnInner(q, stage = "all") {
   let listChange=C.parseExerciseListChange(q);
   // "Add 2 sets of lunges on Sunday" when Sunday's workout already has lunges: more sets, not a second lunge.
   if(listChange?.action==="add"&&!ACTIVE){
-    const relative=C.parseRelativeLoad(q);
+    let relative=C.parseRelativeLoad(q);
+    // "Add 2 sets of lunges on my leg day": the day's own weekday, when exactly one plan day has that name.
+    if(relative?.dayName){const hit=coachPlanDayByName(relative.dayName),{dayName,...rest}=relative;relative=hit&&!hit.ambiguous?{...rest,dow:hit.dow}:null;}
     if(relative?.setDelta&&coachLiftPlannedOn(relative.exercise,relative.dow)&&await coachRelativeLoad(q,relative)!==false)return true;
   }
   // "Remove lateral raises from Upper A": the plan day is named, so it's that day in every week unless said otherwise.
@@ -24246,6 +24250,8 @@ async function coachChangeTurnInner(q, stage = "all") {
   if(order?.dayName&&!(order=await coachNamedPlanDay(q,order)))return true;
   if(order&&(!ACTIVE||["tomorrow","date","week","phase","program"].includes(order.scope))){await coachExerciseOrder(q,order);return true;}
   let scopedRx=C.parseScopedPrescription(q,{units:S.settings.units});
+  // "Make lunges 3x8 on my leg day": that plan day in every week.
+  if(scopedRx?.dayName&&!(scopedRx=await coachNamedPlanDay(q,scopedRx)))return true;
   // During a workout, "make back squat 4 sets" with no day means today's workout when that lift is in it.
   // The card says "This workout only"; the plan changes only when the athlete names the plan or a day.
   if(!scopedRx&&ACTIVE&&stage!=="answers"&&!/\b(?:plan|program|routine|every|always|from now on|going forward|week)\b/i.test(q)){
@@ -24508,7 +24514,9 @@ async function coachChangeTurnInner(q, stage = "all") {
   const openLift=!ACTIVE&&coachFutureLiftRequest(q,{unscoped:true});
   // Each answers with its own message once it has read the lift; only false means the words were left for other readers.
   if(openLift?.unscoped&&await coachOpenLiftTargets(q,openLift)!==false)return true;
-  const relativeLoad=!ACTIVE&&C.parseRelativeLoad(q);
+  let relativeLoad=!ACTIVE&&C.parseRelativeLoad(q);
+  // "Add 2 reps to bench on my push day": that plan day in every week.
+  if(relativeLoad?.dayName&&!(relativeLoad=await coachNamedPlanDay(q,relativeLoad)))return true;
   if(relativeLoad&&await coachRelativeLoad(q,relativeLoad)!==false)return true;
   const bulkCardio=coachBulkCardioRequest(q);
   if(bulkCardio){await coachBulkCardioSplit(q,bulkCardio);return true;}
