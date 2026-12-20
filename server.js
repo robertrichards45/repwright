@@ -18,7 +18,6 @@ const { evaluateOperations } = require("./owner-ops-monitor");
 const { createOwnerAutomationStore } = require("./owner-automation-store");
 const { createRepairPipeline } = require("./repair-manager");
 const requestGate = createRequestGate(process.env);
-const budgetGuard = createLiveBudgetGuard(process.env);
 if (requestGate.invalid.length) console.warn("AI paused: invalid limit settings:", requestGate.invalid.join(", "));
 
 const { lookup, barcodeValid } = require("./barcode");
@@ -109,6 +108,7 @@ const { createEntitlementStore } = require("./entitlement-store");
 const { verifyTransactionPayload, parseAppleServerNotification } = require("./subscription-verifier");
 const { createAccountPurgeService } = require("./account-purge");
 const DIAG_DIR = process.env.RW_DIAGNOSTICS_DIR?.trim() || (process.env.RW_FEEDBACK_FILE ? path.dirname(process.env.RW_FEEDBACK_FILE) : "");
+const budgetGuard = createLiveBudgetGuard(process.env, { filePath: DIAG_DIR && path.isAbsolute(DIAG_DIR) ? path.join(DIAG_DIR, "ai-budget-ledger.json") : "" });
 const DIAG = createDiagnosticsStore(DIAG_DIR, {publicDir:PUB, ownerKey:process.env.RW_OWNER_KEY || "", warn:console.warn});
 const OWNER_AUTOMATION = createOwnerAutomationStore(DIAG_DIR, {warn:console.warn});
 const REPAIR_PIPELINE = createRepairPipeline(DIAG_DIR, { ownerAutomation: OWNER_AUTOMATION, warn: console.warn });
@@ -361,6 +361,7 @@ const server = http.createServer(async (req, res) => {
         reports:FEEDBACK.enabled, diagnostics:DIAG.enabled, owner:!!DIAG.ownerReady, coachMemory:MEMORY_STORE.enabled, audioCache:audioCacheReady, guidedCueLookup:audioCacheReady,
         limits:{perMinute:PER_MINUTE, daily:requestGate.dailyLimit > 0 ? requestGate.dailyLimit : null},
         disabled:SWITCHES.disabled,
+        bundleId:process.env.RW_APPLE_BUNDLE_ID || "com.robert.repwright",
         // BR3-20: which deployed commit is answering, so incidents name the exact build. Public anyway (open repository).
         commit:/^[0-9a-f]{7,40}$/i.test(process.env.RAILWAY_GIT_COMMIT_SHA || "") ? process.env.RAILWAY_GIT_COMMIT_SHA.slice(0, 7) : null,
         // Automatic updates: the deployed web app's content fingerprint, and the oldest compatible iPhone app version.
@@ -531,6 +532,18 @@ const server = http.createServer(async (req, res) => {
         let body; try { body = await readBody(req, 8000); } catch { return send(res, 400, {error:"Invalid request."}); }
         const r = OWNER_AUTOMATION.recordRegressionProtection(body);
         return r.ok ? send(res, 200, r, undefined, noStore) : send(res, r.status || 400, r, undefined, noStore);
+      }
+      if (p === "/api/owner/backup/export" && req.method === "GET") {
+        const snap = {
+          exportedAt: new Date().toISOString(),
+          commit: /^[0-9a-f]{7,40}$/i.test(process.env.RAILWAY_GIT_COMMIT_SHA || "") ? process.env.RAILWAY_GIT_COMMIT_SHA.slice(0, 7) : null,
+          bundleId: process.env.RW_APPLE_BUNDLE_ID || "com.robert.repwright",
+          budget: budgetGuard.status(),
+          entitlements: ENTITLEMENTS.listSummary(),
+          repairPipeline: REPAIR_PIPELINE.summary(),
+          automation: OWNER_AUTOMATION.buildPrioritySummary({ opsStatus: { alerts: [] }, repairQueue: { jobs: [] }, openSupportTickets: 0 }),
+        };
+        return send(res, 200, snap, undefined, noStore);
       }
       return send(res, 404, {error:"Not found."});
     }

@@ -145,6 +145,39 @@ test("False-refusal elimination, verified-only confirmation, undo/switch_program
   assert.match(appJs, /result\.after\?\.\(\);\s*\n\s*render\(\);/);
 });
 
+test("Audit blockers AC-001, AC-002, AC-003, AC-007, AC-008: readback verification, shipped bundleId, durable AI budget, and backup export", async () => {
+  const os = require("node:os");
+  const { SHIPPED_BUNDLE_ID } = require("../subscription-verifier");
+  const { createLiveBudgetGuard, MICROS_PER_USD } = require("../ai-budget-store");
+  const appJson = JSON.parse(fs.readFileSync(path.resolve(__dirname, "..", "mobile", "app.json"), "utf8"));
+  const appJs = fs.readFileSync(path.resolve(__dirname, "..", "public", "app.js"), "utf8");
+
+  // AC-002: shipped bundle ID matches mobile/app.json
+  assert.equal(SHIPPED_BUNDLE_ID, appJson.expo.ios.bundleIdentifier);
+  assert.equal(SHIPPED_BUNDLE_ID, "com.robert.repwright");
+
+  // AC-001: workout.start & navigate never report saved:true; pause/resume verify kv active
+  assert.match(appJs, /Opened Train so you can choose and start today's workout\."\s*\}/);
+  assert.match(appJs, /Couldn't verify workout pause in storage\./);
+  assert.match(appJs, /Couldn't verify timed-exercise timer in storage\./);
+
+  // AC-003: durable file-backed AI budget persists across restarts and uses tighter prod defaults
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "rw-budget-dur-"));
+  const ledger = path.join(dir, "ai-budget-ledger.json");
+  const g1 = createLiveBudgetGuard({ NODE_ENV: "production" }, { filePath: ledger });
+  assert.equal(g1.status().globalCapUsd, 100);
+  assert.equal(g1.status().accountCapUsd, 15);
+  const res = await g1.begin({ actor: "acct_1", operation: "op_1", estimate: 500_000 });
+  assert.equal(res.status, "admitted");
+  await g1.finish({ period: res.period, actor: "acct_1", operation: "op_1", outcome: "billed", charge: 250_000 });
+
+  // Simulate process restart with same file
+  const g2 = createLiveBudgetGuard({ NODE_ENV: "production" }, { filePath: ledger });
+  assert.equal(g2.status().settledMicros, 250_000);
+  assert.equal(g2.status().totalUsd, 0.25);
+  fs.rmSync(dir, { recursive: true, force: true });
+});
+
 test("Voice & Personality decoupling: distinct voices, speeds, behaviors, and independent voice override", async () => {
   const P = require("../public/coach-personalities");
   const styles = ["motivational", "supportive", "trainer", "intense", "drill", "analytical"];

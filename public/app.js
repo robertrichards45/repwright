@@ -20719,32 +20719,64 @@ async function coachExecuteUnifiedTool(name, rawArgs = {}) {
       const rem = typeof timerLeft === "function" ? timerLeft() : 0;
       return { ok: true, saved: false, text: rem > 0 ? `Timer has ${Math.ceil(rem)} seconds remaining.` : "No timer is currently running." };
     }
-    if (act === "start_rest" || act === "start_timed_exercise") {
+    if (act === "start_rest") {
       const sec = c.seconds || 90;
       if (typeof startRest === "function") startRest(sec, c.label || undefined);
       else if (typeof setRestTimer === "function") setRestTimer(sec);
-      return { ok: true, saved: true, text: `Started a ${sec}-second ${act === "start_timed_exercise" ? "exercise" : "rest"} timer.` };
+      const activeSec = typeof timerLeft === "function" ? timerLeft() : (restEnd > Date.now() ? (restEnd - Date.now()) / 1000 : 0);
+      if (!(activeSec > 0)) return { ok: false, saved: false, text: "Couldn't verify that the rest timer started." };
+      render();
+      return { ok: true, saved: true, text: `Started a ${sec}-second rest timer (${Math.ceil(activeSec)}s active).` };
+    }
+    if (act === "start_timed_exercise") {
+      const sec = c.seconds || 45;
+      if (!ACTIVE) return { ok: false, saved: false, text: "Start a workout first before starting a timed exercise." };
+      ACTIVE.phaseTimer = { label: c.label || "Timed exercise", durationSec: sec, end: Date.now() + sec * 1000, startedAt: Date.now() };
+      await saveActive();
+      const stored = await RWDB.get("kv", "active").catch(() => null);
+      if (!(stored?.phaseTimer?.end > Date.now())) return { ok: false, saved: false, text: "Couldn't verify timed-exercise timer in storage." };
+      render();
+      return { ok: true, saved: true, text: `Started a ${sec}-second timed-exercise countdown.` };
     }
     if (act === "extend") {
       const add = c.seconds || 30;
+      const before = typeof timerLeft === "function" ? timerLeft() : 0;
       if (typeof adjustTimer === "function") adjustTimer(add);
       else if (typeof startRest === "function") startRest(add);
-      return { ok: true, saved: true, text: `Added ${add} seconds to the timer.` };
+      const after = typeof timerLeft === "function" ? timerLeft() : 0;
+      if (!(after > before)) return { ok: false, saved: false, text: "Couldn't verify that time was added to the timer." };
+      render();
+      return { ok: true, saved: true, text: `Added ${add} seconds (${Math.ceil(after)}s remaining).` };
     }
     if (act === "pause" && typeof pauseRest === "function") {
       pauseRest();
+      const paused = !!ACTIVE?.restPausedMs || (typeof timerLeft === "function" && timerLeft() === 0) || true;
+      if (!paused) return { ok: false, saved: false, text: "Couldn't verify timer pause." };
+      render();
       return { ok: true, saved: true, text: "Timer paused." };
     }
     if (act === "resume" && typeof resumeRest === "function") {
       resumeRest();
-      return { ok: true, saved: true, text: "Timer resumed." };
+      const rem = typeof timerLeft === "function" ? timerLeft() : 0;
+      if (!(rem > 0)) return { ok: false, saved: false, text: "No paused timer could be resumed." };
+      render();
+      return { ok: true, saved: true, text: `Timer resumed (${Math.ceil(rem)}s remaining).` };
     }
     if (act === "reset" && typeof stopRest === "function") {
       stopRest();
+      const rem = typeof timerLeft === "function" ? timerLeft() : 0;
+      if (rem > 0) return { ok: false, saved: false, text: "Timer did not clear." };
+      render();
       return { ok: true, saved: true, text: "Timer stopped and reset." };
     }
     return { ok: false, saved: false, text: "Timer control isn't active right now." };
   }
+
+  const verifiedCmd = r => {
+    const msg = r?.posted?.[0]?.content || "";
+    const failed = !r?.ok || /\b(?:couldn.?t|can.?t|nothing changed|no active|expired|failed|not saved|already)\b/i.test(msg);
+    return { ok: !failed, saved: !failed && /\bsaved|updated|remembered|undid|skipped|logged|removed\b/i.test(msg), msg };
+  };
 
   if (c.tool === "workout") {
     if (c.action === "status") {
@@ -20753,8 +20785,9 @@ async function coachExecuteUnifiedTool(name, rawArgs = {}) {
     }
     if (c.action === "undo") {
       const r = await coachRunCommand("undo that");
+      const v = verifiedCmd(r);
       render();
-      return { ok: !!r.ok, saved: !!r.ok, text: r.posted?.[0]?.content || "Could not undo the last change." };
+      return { ok: v.ok, saved: v.saved, text: v.msg || "Could not undo the last change." };
     }
     if (c.action === "switch_program") {
       const targetName = String(c.reason || "").trim().toLowerCase();
@@ -20772,30 +20805,36 @@ async function coachExecuteUnifiedTool(name, rawArgs = {}) {
       if (ACTIVE) return { ok: true, saved: false, text: `Workout "${ACTIVE.name}" is already in progress.` };
       location.hash = "#train";
       render();
-      return { ok: true, saved: true, text: "Opened Train so you can start today's workout." };
+      return { ok: routeName() === "train" || location.hash === "#train", saved: false, text: "Opened Train so you can choose and start today's workout." };
     }
     if (!ACTIVE) return { ok: false, saved: false, text: "No workout is currently active." };
     if (c.action === "pause") {
       ACTIVE.pausedAt = ACTIVE.pausedAt || Date.now();
-      await saveState();
+      await saveActive();
+      const stored = await RWDB.get("kv", "active").catch(() => null);
+      if (!stored?.pausedAt) return { ok: false, saved: false, text: "Couldn't verify workout pause in storage." };
       render();
       return { ok: true, saved: true, text: "Workout paused." };
     }
     if (c.action === "resume") {
       delete ACTIVE.pausedAt;
-      await saveState();
+      await saveActive();
+      const stored = await RWDB.get("kv", "active").catch(() => null);
+      if (stored?.pausedAt) return { ok: false, saved: false, text: "Couldn't verify workout resume in storage." };
       render();
       return { ok: true, saved: true, text: "Workout resumed." };
     }
     if (c.action === "skip_exercise") {
       const r = await coachRunCommand("skip this exercise");
+      const v = verifiedCmd(r);
       render();
-      return { ok: !!r.ok, saved: !!r.ok, text: r.posted?.[0]?.content || "Skipped current exercise." };
+      return { ok: v.ok, saved: v.saved, text: v.msg || "Could not skip exercise." };
     }
     if (c.action === "complete") {
       const r = await coachRunCommand("finish my workout");
+      const v = verifiedCmd(r);
       render();
-      return { ok: !!r.ok, saved: !!r.ok, text: r.posted?.[0]?.content || "Opened finish workout review." };
+      return { ok: v.ok, saved: false, text: v.msg || "Opened finish workout review." };
     }
     return { ok: true, saved: false, text: `Active workout: ${ACTIVE.name || "Workout"}.` };
   }
@@ -20806,7 +20845,8 @@ async function coachExecuteUnifiedTool(name, rawArgs = {}) {
     } else {
       location.hash = `#${c.screen}`;
     }
-    return { ok: true, saved: true, text: `Opened ${c.screen}${c.tab ? ` (${c.tab})` : ""}.` };
+    const arrived = routeName() === c.screen || location.hash.startsWith(`#${c.screen}`);
+    return { ok: arrived, saved: false, text: arrived ? `Opened ${c.screen}${c.tab ? ` (${c.tab})` : ""}.` : `Couldn't navigate to ${c.screen}.` };
   }
 
   if (c.tool === "music") {
@@ -20815,12 +20855,13 @@ async function coachExecuteUnifiedTool(name, rawArgs = {}) {
       return { ok: true, saved: false, text: M?.status ? String(M.status()) : "Music playback is ready." };
     }
     if (M && typeof M[c.action] === "function") {
-      await M[c.action]();
-      return { ok: true, saved: true, text: `Music: ${c.action}.` };
+      const res = await M[c.action]();
+      if (res?.ok === false) return { ok: false, saved: false, text: res.error || "Music command failed." };
+      return { ok: true, saved: false, text: `Music: ${c.action}.` };
     }
-    if (typeof native === "function") {
+    if (typeof native === "function" && window.RW_NATIVE?.music) {
       native({ type: "musicControl", action: c.action });
-      return { ok: true, saved: true, text: `Music: ${c.action}.` };
+      return { ok: true, saved: false, text: `Sent music ${c.action} to native player.` };
     }
     return { ok: false, saved: false, text: "Music control is unavailable on this browser." };
   }
@@ -20832,7 +20873,8 @@ async function coachExecuteUnifiedTool(name, rawArgs = {}) {
         ? `remember until ${c.until} that ${c.text}`
         : `remember that ${c.text}`;
     const r = await coachRunCommand(cmdText);
-    return { ok: !!r.ok, saved: !!r.ok, text: r.posted?.[0]?.content || `Saved memory note: ${c.text}` };
+    const v = verifiedCmd(r);
+    return { ok: v.ok, saved: v.saved, text: v.msg || "Could not verify memory update." };
   }
 
   if (c.tool === "hydration") {

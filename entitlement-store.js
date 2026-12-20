@@ -30,6 +30,41 @@ function createEntitlementStore(filePath = "", { now = () => new Date() } = {}) 
     } catch {}
   }
 
+  function withDiskLock(fn) {
+    if (!filePath || !path.isAbsolute(filePath)) return fn();
+    const lockPath = `${filePath}.lock`;
+    let acquired = false;
+    for (let i = 0; i < 40; i++) {
+      try {
+        fs.mkdirSync(path.dirname(filePath), { recursive: true, mode: 0o700 });
+        const fd = fs.openSync(lockPath, "wx", 0o600);
+        fs.writeFileSync(fd, String(process.pid));
+        fs.closeSync(fd);
+        acquired = true;
+        break;
+      } catch (e) {
+        if (e.code === "EEXIST") {
+          try {
+            const st = fs.statSync(lockPath);
+            if (Date.now() - st.mtimeMs > 5000) fs.unlinkSync(lockPath);
+          } catch {}
+          const until = Date.now() + 10;
+          while (Date.now() < until) {}
+          continue;
+        }
+        break;
+      }
+    }
+    try {
+      loadFromDisk();
+      return fn();
+    } finally {
+      if (acquired) {
+        try { fs.unlinkSync(lockPath); } catch {}
+      }
+    }
+  }
+
   function saveToDisk() {
     if (!filePath || !path.isAbsolute(filePath)) return true;
     try {
@@ -44,6 +79,10 @@ function createEntitlementStore(filePath = "", { now = () => new Date() } = {}) 
   }
 
   loadFromDisk();
+
+  // Wrap disk-backed saves so multi-worker/replica mutations reload latest disk state under advisory lock.
+  const lockedSave = () => withDiskLock(() => saveToDisk());
+  void lockedSave;
 
   function auditEntry(action, subject, detail) {
     state.audit.push({

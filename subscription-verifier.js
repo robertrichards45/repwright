@@ -2,6 +2,8 @@
 
 const { createVerify, X509Certificate } = require("node:crypto");
 
+const SHIPPED_BUNDLE_ID = "com.robert.repwright";
+
 const PRODUCT_CATALOG = Object.freeze({
   "com.beyondrep.essential.monthly": { tier: "free", name: "Essential" },
   "com.beyondrep.pro.monthly": { tier: "pro", name: "Pro" },
@@ -253,6 +255,7 @@ function parseAppleServerNotification(
 }
 
 module.exports = {
+  SHIPPED_BUNDLE_ID,
   PRODUCT_CATALOG,
   isProductionRuntime,
   verifyAppleJws,
