@@ -7,6 +7,7 @@ on:
     paths:
       - 'public/**'
       - 'test/ui_polish_accept.py'
+      - 'test/gate_u_emulated_accept.py'
       - '.github/workflows/webkit-ui.yml'
   push:
     branches: [main]
@@ -48,3 +49,4 @@ jobs:
           trap 'kill $(jobs -p) 2>/dev/null || true; tail -40 /tmp/s3187.log' EXIT
           for i in {1..40}; do curl -fsS http://127.0.0.1:3187/api/health >/dev/null && break; sleep 1; done
           python test/ui_polish_accept.py
+          python test/gate_u_emulated_accept.py
