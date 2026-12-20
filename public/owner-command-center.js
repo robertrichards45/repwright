@@ -92,6 +92,7 @@
     ownerOpsExtra = {},
     state = {},
     deviceChecksHtml = "",
+    diagnosticsHtml = "",
   }) {
     const cc = ownerOpsExtra.commandCenter || null;
     const auto = ownerOpsExtra.automation || cc?.automation || null;
@@ -173,6 +174,17 @@
         </section>
         <div class="oc-two-col">
           <section class="oc-card">
+            <div class="oc-card-head"><h2>Overview</h2><span class="oc-pill">Diagnostics &amp; Roster</span></div>
+            <div class="oc-kpi-grid">
+              ${kpi("Reporting installations", String(ov.reportingInstallations ?? ov.testers ?? 0), "Anonymous installs (not people)")}
+              ${kpi("Reporting last 24h", String(ov.activeInstallations24h ?? ov.activeTesters ?? 0), "Recorded 24h activity")}
+            </div>
+            ${ownerData?.environmentOverview ? `<div class="oc-list" id="ownerDiagnosticSources">${Object.entries(ownerData.environmentOverview).map(([name, v]) => `<div class="oc-list-row"><span class="small">${esc({ non_automated: "Beta + web (no automated tests)", testflight: "TestFlight", web: "Web", development: "Development", automated: "Automated tests" }[name] || name)}</span><span class="small"><b>${esc(String(v.reportingInstallations ?? 0))}</b> installations · ${esc(String(v.activeInstallations24h ?? 0))} last 24h · ${esc(String(v.events ?? 0))} events</span></div>`).join("")}</div>` : ""}
+            <div class="oc-note" id="ownerTestFlightRoster">
+              <b>Actual Apple TestFlight Roster:</b> ${!ownerOpsExtra.testFlight ? "Checking App Store Connect…" : ownerOpsExtra.testFlight.status === "connected" ? `Roster records: <b>${ownerOpsExtra.testFlight.rosterRecords}</b> · Invited: <b>${ownerOpsExtra.testFlight.invited}</b> · Accepted: <b>${ownerOpsExtra.testFlight.accepted}</b> · Installed: <b>${ownerOpsExtra.testFlight.installed}</b>` : `${ownerOpsExtra.testFlight.status === "not_connected" ? "Not connected" : "Unavailable"} — actual tester counts are unknown, not zero.`}
+            </div>
+          </section>
+          <section class="oc-card">
             <div class="oc-card-head"><h3>Financial Breakdown (${esc(period.toUpperCase())})</h3><span class="oc-pill">Actuals vs Estimates</span></div>
             ${barChartSvg([
               { label: "Gross", value: fin.estimates?.grossRevenueUsd || 0, display: money(fin.estimates?.grossRevenueUsd || 0), color: "#9aa3b2" },
@@ -192,6 +204,7 @@
           </section>
         </div>
         ${deviceChecksHtml}
+        ${diagnosticsHtml}
       `;
     } else if (activeTab === "repairs") {
       const jobs = rep.jobs || [];

@@ -14124,8 +14124,17 @@ VIEWS.owner = () => {
   const openIssues = d.issues.filter(i => i.unresolved && i.status !== "wont-fix");
   const matchesCurrent = build => !!SERVER.commit && typeof build === "string" && build.endsWith("+" + SERVER.commit);
   const buildEvidence = i => i.builds.some(matchesCurrent) ? "Recorded on current server revision" : i.builds.some(b => /\+[a-f0-9]{7,40}$/i.test(b)) ? "Recorded on another revision; retest current" : "Revision unknown; retest current";
+  const diagnosticsHtml = `<section class="card stack"><h2>Filters</h2><div class="owner-filters">
+      ${sel("env", "Diagnostic environment", [["testflight", "Native app (reported beta)"], ["web", "Web"], ["development", "Development"], ["automated", "Automated tests"], ["all", "All including automated"]])}
+      ${sel("build", "Build", (d.builds || []).map(b => [b, b]))}${sel("feature", "Feature", (window.RWDiagnostics?.FEATURES || []).map(x => [x, x]))}
+      ${sel("severity", "At least", [["critical", "Critical"], ["error", "High"], ["warn", "Medium"]])}${sel("platform", "Device", (d.platforms || []).map(p => [p, p]))}</div></section>
+    <section class="card stack"><div class="row between"><h2>Issues</h2><button class="btn sm" data-act="ownerExport">Export report</button></div>
+      ${d.issues.length ? d.issues.map(i => `<details class="owner-issue sev-${esc(i.severity)}"><summary><span class="owner-sev">${sev[i.severity] || i.severity}</span><b>${esc(i.label)}</b><span class="small mute">${i.count}× · ${i.testers || "?"} reporting installation${i.testers === 1 ? "" : "s"} · ${esc(i.status)}${i.returned ? " · came back" : ""}</span></summary>
+        <p class="small">Feature: ${esc(i.feature)}${i.stage ? ` · stopped at: ${esc(i.stage)}` : ""}${i.op ? ` · operation: ${esc(i.op)}` : ""}<br>First ${esc(new Date(i.first).toLocaleString())} · last ${esc(new Date(i.last).toLocaleString())}<br>Builds: ${esc(i.builds.join(", ") || "unknown")} · ${esc(buildEvidence(i))} · Devices: ${esc(i.devices.join(", "))}${i.recovered ? `<br>Recovered automatically ${i.recovered} of ${i.count} times${i.stillFailing ? "; the underlying defect is still there" : ""}` : ""}</p>
+        <div class="row"><label class="f" style="margin:0">Status<select data-owner-status="${esc(i.id)}">${statusOpts.map(x => `<option ${x === i.status || (i.status === "reopened" && x === "new") ? "selected" : ""}>${x}</option>`).join("")}</select></label>
+        <button class="btn sm" data-act="ownerDirective" data-id="${esc(i.id)}">Repair directive</button></div></details>`).join("") : '<p class="mute">No issues recorded for these filters.</p>'}</section>`;
   if (window.RWOwnerCommandCenter && ownerOpsExtra.commandCenter) {
-    return `<div class="stack owner-center">${head}${window.RWOwnerCommandCenter.render({ ownerData, ownerOpsExtra, state: ownerCommandState, deviceChecksHtml: deviceChecksCard() })}</div>`;
+    return `<div class="stack owner-center">${head}${window.RWOwnerCommandCenter.render({ ownerData, ownerOpsExtra, state: ownerCommandState, deviceChecksHtml: deviceChecksCard(), diagnosticsHtml })}</div>`;
   }
   const exec = ownerOpsExtra.automation?.executiveHealth || null;
   const healthBanner = exec && (exec.overallHealth === "critical" || ownerOpsExtra.automation?.launchStatus === "action_required")
@@ -16293,6 +16302,7 @@ function waterSettingsSheet(){
     void changeWater(current=>H.setBottles(H.setTarget(current,preview.targetMl),preview.bottles||[]),()=>{closeSheet();toast("Water settings saved");});
   };
 }
+let fuelActiveView = "daily";
 VIEWS.fuel = () => { if (!S.settings.nutritionOn) return `<div class="card empty">Nutrition is hidden. Turn it on in <a href="#settings">Settings</a>.</div>`;
   if (fuelFollowsToday) fuelDate = ymd(); // left open past midnight: keep logging to the real today
   const t = targets(), items = FOOD[fuelDate] || [], tot = foodLogSummary(items);
@@ -16357,8 +16367,8 @@ VIEWS.fuel = () => { if (!S.settings.nutritionOn) return `<div class="card empty
     <b>${fuelDate === ymd() ? "Today" : esc(fmtDate(parseYmd(fuelDate)))}</b>
     <button class="btn sm" data-act="fuelDay" data-d="1" aria-label="Next day" ${fuelDate === ymd() ? "disabled" : ""}>›</button>
   </div></header>
-  <div class="fuel-nav" role="group" aria-label="Nutrition views"><button type="button" data-fuel-view="daily" aria-pressed="true">Daily log</button><button type="button" data-fuel-view="planning" aria-pressed="false">Meal planning</button></div>
-  <section class="stack fuel-panel" data-fuel-panel="daily" aria-label="Daily log">
+  <div class="fuel-nav" role="group" aria-label="Nutrition views"><button type="button" data-fuel-view="daily" aria-pressed="${fuelActiveView === "daily"}">Daily log</button><button type="button" data-fuel-view="planning" aria-pressed="${fuelActiveView === "planning"}">Meal planning</button></div>
+  <section class="stack fuel-panel" data-fuel-panel="daily" aria-label="Daily log" ${fuelActiveView === "daily" ? "" : "hidden"}>
   ${unified ? `<section class="card stack" id="unifiedHealthFuelCard" aria-label="Training and recovery alignment"><div class="row between"><b>Training & recovery alignment</b><a class="small" href="#recovery">Recovery</a></div><p class="small mute" style="margin:0">${esc(unified.guidance[0])}</p></section>` : ""}
   <section class="card fuel-dashboard" aria-label="Nutrition totals">
     ${fuelCardHidden("rings")?"":dashboard}
@@ -16392,7 +16402,7 @@ VIEWS.fuel = () => { if (!S.settings.nutritionOn) return `<div class="card empty
       <div class="row"><label class="btn">Import food CSV<input type="file" accept=".csv,text/csv" id="foodCsv" hidden></label><button class="btn" data-act="exportFood">Export food CSV</button></div>
     </details>
   </section>
-  <section class="stack fuel-panel" data-fuel-panel="planning" aria-label="Meal planning" hidden>
+  <section class="stack fuel-panel" data-fuel-panel="planning" aria-label="Meal planning" ${fuelActiveView === "planning" ? "" : "hidden"}>
     <section class="card fuel-planning stack"><div>${ic("cal",24)}<h2>Meal planner</h2></div><p class="mute">Build a plan around your schedule, food preferences, and nutrition targets.</p><button type="button" class="btn pri" data-premium="mealPlanner">Open meal planner</button></section>
     <section class="card fuel-planning stack"><div>${ic("you",24)}<h2>Nutrition targets</h2></div><p class="mute">Update your fitness profile to choose calorie and protein targets.</p><a class="btn" href="#profile">Open fitness profile</a></section>
   </section></div>`; };
@@ -16490,8 +16500,9 @@ VIEWS.fuel.after = () => {
   };
   const views = $$("[data-fuel-view]");
   for (const button of views) button.onclick = () => {
+    fuelActiveView = button.dataset.fuelView || "daily";
     for (const option of views) option.setAttribute("aria-pressed", String(option === button));
-    for (const panel of $$("[data-fuel-panel]")) panel.hidden = panel.dataset.fuelPanel !== button.dataset.fuelView;
+    for (const panel of $$("[data-fuel-panel]")) panel.hidden = panel.dataset.fuelPanel !== fuelActiveView;
   };
   // The system picker can return to an old input after the journal moves
   // to another day. Never attach that image to the new journal day.
@@ -24741,10 +24752,12 @@ async function coachChangeTurnWithFallback(q, stage){
   const before=CHAT.length;
   const handled=await coachChangeTurnInner(q,stage);
   if(!handled||!cloudCoachUsable()||coachCapture)return handled;
-  // Never let a deterministic parser's wording refusal block conversational AI; only explicit set-log corrections stay local.
-  if(coachIntentClassify(q)?.action==="correct_last")return handled;
+  // Preserve local validation boundaries for set logs, cardio metrics, RIR/RPE/effort feedback, and explicit local rejections;
+  // forward only genuine unrecognized natural-language training/program wording refusals to AI.
+  if(coachIntentClassify(q)?.action==="correct_last"||coachSetPairRequested(q)||coachCardioMetricPairRequested(q)||
+     /\b(?:rir|rpe|bpm|heart rate|round distance|cumulative distance|reps in reserve|reps left|in the tank|felt (?:easy|moderate|hard|too hard|light|heavy))\b/i.test(q))return handled;
   const added=CHAT.slice(before), reply=added.reverse().find(m=>m.role==="assistant");
-  if(!reply||reply.change||pendingCoachChange()||coachChangeQuestion||!COACH_WORDING_REFUSAL.test(String(reply.content||"")))return handled;
+  if(!reply||reply.change||pendingCoachChange()||coachChangeQuestion||/Nothing (?:was )?(?:saved|logged)/i.test(String(reply.content||""))||!COACH_WORDING_REFUSAL.test(String(reply.content||"")))return handled;
   CHAT=CHAT.slice(0,before);
   try{await persistCoachChat();}catch{}
   await coachCloudInstead(q);
