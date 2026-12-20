@@ -2260,8 +2260,10 @@ async def main():
         # A time limit said per workout is about the plan, even with a workout in progress.
         before_plan = json.dumps(await prog()); before_active = json.dumps(await db("return await RWDB.get('kv','active')"))
         r = await say("I only have 45 minutes per workout")
-        check("Fit workouts into about 45 minutes" in r and "today’s session" not in r, "9 'per workout' offers the plan-wide time change, not today's")
-        await say("no")
+        # The plan's answer depends on its days: a review, already fits, or a day whose main work alone runs longer.
+        check(any(s in r for s in ("Fit workouts into about 45 minutes", "planned workouts already fit in about 45 minutes", "Choose more than 45 minutes"))
+              and "today’s session" not in r and "remaining" not in r, f"9 'per workout' answers for the plan, not today's workout: {r[:300]}")
+        if await page.locator("[data-act=coachChangeConfirm]").count(): await say("no")
         check(json.dumps(await prog()) == before_plan and json.dumps(await db("return await RWDB.get('kv','active')")) == before_active, "9 declining the plan-wide time change saves nothing")
         # 10/11: equipment limit, remembered for this gym only.
         r = await say("Coach, my home leg press only goes up to 250 pounds. Adjust my workout.")
