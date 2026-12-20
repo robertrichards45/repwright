@@ -1901,6 +1901,17 @@ test("a typed body measurement parses only one named reading with its own unit",
     assert.deepEqual(C.parseExerciseOrder("move curls to the end of Friday's workout"), {exercise:"curls", where:"last", dow:5, scope:null});
     assert.deepEqual(C.parseExerciseOrder("make curls the last exercise every week"), {exercise:"curls", where:"last", dow:null, scope:"program"});
   });
+  test("an order change or swap on a plan day named by what it trains keeps the day's name for the app to find", () => {
+    assert.deepEqual(C.parseExerciseOrder("put squats first on my leg day"), {exercise:"squats", where:"first", dow:null, scope:null, dayName:"leg"});
+    assert.deepEqual(C.parseExerciseOrder("move curls after rows on my pull day"), {exercise:"curls", where:"after", other:"rows", dow:null, scope:null, dayName:"pull"});
+    assert.deepEqual(C.parseExerciseOrder("do bench first on Upper A"), {exercise:"bench", where:"first", dow:null, scope:null, dayName:"upper a"});
+    assert.equal(C.parseExerciseOrder("put squats first on monday").dow, 1);
+    assert.deepEqual(C.parseReplace("swap lunges for goblet squats on my leg day"), {from:"lunges", to:"goblet squats", scope:"program", dayName:"leg"});
+    assert.deepEqual(C.parseReplace("replace bench with incline bench on push day every week"), {from:"bench", to:"incline bench", scope:"program", dayName:"push"});
+    assert.equal(C.parseReplace("swap bench for incline bench on my monday workout").dayName, undefined);
+    assert.equal(C.parseReplace("swap bench for incline bench in my next workout").dayName, undefined);
+    assert.equal(C.parseReplace("swap bench for incline bench on my leg day this week").scope, "week");
+  });
   test("a set, rep or weight change on one named weekday keeps the weekday, so the app can ask next one or every one", () => {
     assert.deepEqual(C.parseRelativeLoad("add a set of curls on Monday"), {exercise:"curls", setDelta:1, scope:null, dow:1});
     assert.deepEqual(C.parseRelativeLoad("add 2 sets to curls in my Monday workout"), {exercise:"curls", setDelta:2, scope:null, dow:1});
