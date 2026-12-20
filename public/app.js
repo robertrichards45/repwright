@@ -27585,7 +27585,7 @@ async function handleCoachLibraryRequest(q) {
   }
 
   // 3. Find a program (e.g. "Find me a four-day strength program")
-  if (/\b(?:find|show|browse|recommend|get)\b.*\bprogram\b/.test(norm) && WL) {
+  if (/\b(?:find|show|browse|recommend|get)\b.*\bprogram\b/.test(norm) && !/\b(?:note|notes|today|today'?s|tomorrow|yesterday|last|current|schedule|history|logged|completed|set|sets)\b/.test(norm) && WL) {
     const dayWordMap = { two: "2", three: "3", four: "4", five: "5", six: "6" };
     const dayMatch = norm.match(/\b(2|3|4|5|6|two|three|four|five|six)[- ]day\b/);
     const days = dayMatch ? (dayWordMap[dayMatch[1]] || dayMatch[1]) : "all";
@@ -27643,7 +27643,7 @@ async function handleCoachLibraryRequest(q) {
   }
 
   // 6. Show a workout (e.g. "Show me a workout I can do at home")
-  if (/\b(?:show|find)\b.*\bworkout\b/.test(norm) && WL) {
+  if (/\b(?:show|find|browse|recommend)\b.*\bworkouts?\b/.test(norm) && !/\b(?:note|notes|comment|said|wrote|today|today'?s|tomorrow|yesterday|tonight|this week|next|last|current|full|scheduled?|my workout|logged|completed|history|set|sets|rest|weight|reps|target)\b/.test(norm) && WL) {
     const cat = /\bhome|hotel|travel\b/.test(norm) ? "home"
       : /\bcardio|conditioning\b/.test(norm) ? "cardio"
       : /\bcore|mobility|recovery\b/.test(norm) ? "core"
@@ -27659,7 +27659,7 @@ async function handleCoachLibraryRequest(q) {
   }
 
   // 7. Find an exercise alternative (e.g. "Find an alternative to the leg press")
-  if (/\b(?:alternative|substitute|swap)\b.*\b(?:to|for)\b/.test(norm) && !ACTIVE) {
+  if (/\b(?:alternative|alternatives|(?:find|show|suggest|what(?:'s| is| are)|any|list)\b.*\b(?:substitute|swap))\b.*\b(?:to|for)\b/.test(norm) && !ACTIVE) {
     const m = norm.match(/\b(?:alternative|substitute|swap)\s+(?:to|for)\s+(?:the\s+)?(.+?)(?:\?|$)/);
     const targetName = m?.[1]?.trim();
     const targetEx = targetName ? RWCoachActions?.matchExercise?.(targetName, EX) || EX.find(x => x.n.toLowerCase().includes(targetName)) : null;
@@ -27672,7 +27672,7 @@ async function handleCoachLibraryRequest(q) {
   }
 
   // 8. Show exercises (e.g. "Show me beginner dumbbell exercises")
-  if (/\b(?:show|find)\b.*\bexercises?\b/.test(norm)) {
+  if (/\b(?:show|find|browse)\b.*\bexercises?\b/.test(norm) && !/\b(?:note|notes|today|today'?s|tomorrow|yesterday|last|current|my|logged|completed|history|schedule|set|sets)\b/.test(norm)) {
     const diff = /\bbeginner\b/.test(norm) ? "beginner" : /\bintermediate\b/.test(norm) ? "intermediate" : /\badvanced\b/.test(norm) ? "advanced" : "all";
     const equip = /\bdumbbell\b/.test(norm) ? "dumbbell" : /\bbarbell\b/.test(norm) ? "barbell" : /\bbodyweight\b/.test(norm) ? "bodyweight" : /\bcable\b/.test(norm) ? "cable" : /\bmachine\b/.test(norm) ? "machine" : /\bkettlebell\b/.test(norm) ? "kettlebell" : /\bband\b/.test(norm) ? "band" : "all";
     openLibraryTab("exercises", { libD: diff, libE: equip, libQ: "" });
@@ -27745,7 +27745,7 @@ async function askUnwatched(q,{typedHere=false}={}) {
     return;
   }
   if(!coachToolRun&&!coachIntentDepth&&await coachSafetyHold(q))return;
-  if(!waiting&&await handleCoachLibraryRequest(q))return;
+  if(!waiting&&route()!=="coach"&&await handleCoachLibraryRequest(q))return;
   // A new request (not a yes/no) drops any of the AI's actions still waiting their turn.
   if(!coachToolRun&&coachToolQueue&&coachApprovalDirection(RWCoachActions.normalize(q),RWGuided.parse(q)) !== "confirm")coachToolQueue=null;
   if(route()==="coach"&&!coachIntentDepth&&!pendingCoachChange()){
@@ -27763,6 +27763,7 @@ async function askUnwatched(q,{typedHere=false}={}) {
       await coachPost(q,scheduledAnswer,{movementNoWriteAt:Date.now()});
       return;
     }
+    if(!waiting&&await handleCoachLibraryRequest(q))return;
     if(RWCoachActions.isExactSidedHistoryLead(q)){
       await reviewExactSidedHistoryCommand(q,typedHere);
       return;
