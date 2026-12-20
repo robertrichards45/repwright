@@ -279,3 +279,43 @@ test("Owner Center executiveHealth endpoint and first-screen UI rendering", asyn
     fs.rmSync(diagDir, { recursive: true, force: true });
   }
 });
+
+test("Durable spending limits persist across server restarts and multiple processes", async () => {
+  const diagDir = makeTmpDir("rw-budget-persist-");
+  try {
+    const clock = 1_760_000_000_000;
+    const ghMock = {
+      configured: true,
+      async listOpenPullRequests() { return []; },
+      async listBranches() { return ["main"]; },
+      async createIssue() { return { ok: true, issueNumber: 901 }; },
+      async dispatchWorkflow() { return { ok: true, runId: "r-901" }; },
+    };
+
+    // Process 1: dispatch and record $4.90 against $5.00 daily ceiling
+    const p1 = createRepairPipeline(diagDir, { now: () => clock, github: ghMock, dailyCostCeilingUsd: 5.0 });
+    const events1 = [
+      { id: "b1", code: "coach.false_refusal", feature: "coach", severity: "error", class: "confirmed", env: "web", build: "1.5.1+cur", tester: "t1", at: clock - 2000 },
+      { id: "b2", code: "coach.false_refusal", feature: "coach", severity: "error", class: "confirmed", env: "web", build: "1.5.1+cur", tester: "t2", at: clock - 1000 },
+    ];
+    const r1 = await p1.reconcileAndDispatch(events1);
+    assert.equal(r1.dispatchedCount, 1);
+    const job1 = r1.summary.jobs[0];
+    p1.recordVerification(job1.id, { costUsd: 5.05 });
+
+    // Process 2 (fresh instance reading persisted repair-pipeline.json): must enforce $5.00 daily cap
+    const p2 = createRepairPipeline(diagDir, { now: () => clock, github: ghMock, dailyCostCeilingUsd: 5.0 });
+    assert.equal(p2.summary().dailyCostUsd, 5.05);
+    assert.equal(p2.summary().capabilities.workflowRole, "verify_and_comment_only");
+    const events2 = [
+      ...events1,
+      { id: "b3", code: "progression.failed", feature: "progression", severity: "error", class: "confirmed", env: "web", build: "1.5.1+cur", tester: "t1", at: clock - 900 },
+      { id: "b4", code: "progression.failed", feature: "progression", severity: "error", class: "confirmed", env: "web", build: "1.5.1+cur", tester: "t2", at: clock - 800 },
+    ];
+    const r2 = await p2.reconcileAndDispatch(events2);
+    assert.equal(r2.dispatchedCount, 0);
+    assert.ok(r2.blocked.some(b => b.reason === "budget_or_concurrency_limit"));
+  } finally {
+    fs.rmSync(diagDir, { recursive: true, force: true });
+  }
+});

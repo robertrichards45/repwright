@@ -182,6 +182,30 @@ function createGitHubRepairAdapter({
       if (!res.ok) return [];
       return (Array.isArray(res.data) ? res.data : []).map(b => b.name).filter(Boolean);
     },
+    async createBranch({ branch, fromRef = "main" }) {
+      const refRes = await gh("GET", `/git/ref/heads/${encodeURIComponent(fromRef)}`);
+      if (!refRes.ok || !refRes.data?.object?.sha) return { ok: false, error: refRes.error || "Base ref not found" };
+      const res = await gh("POST", "/git/refs", { ref: `refs/heads/${branch}`, sha: refRes.data.object.sha });
+      if (!res.ok) return res;
+      return { ok: true, branch, sha: refRes.data.object.sha };
+    },
+    async upsertFile({ branch, filePath, content, message }) {
+      const existing = await gh("GET", `/contents/${filePath}?ref=${encodeURIComponent(branch)}`);
+      const body = {
+        message: message || `Autonomous repair update: ${filePath}`,
+        content: Buffer.from(String(content), "utf8").toString("base64"),
+        branch,
+        ...(existing.ok && existing.data?.sha ? { sha: existing.data.sha } : {}),
+      };
+      const res = await gh("PUT", `/contents/${filePath}`, body);
+      if (!res.ok) return res;
+      return { ok: true, commitSha: res.data?.commit?.sha || null };
+    },
+    async createPullRequest({ branch, title, body, base = "main" }) {
+      const res = await gh("POST", "/pulls", { title, body, head: branch, base });
+      if (!res.ok) return res;
+      return { ok: true, prNumber: res.data.number, prUrl: res.data.html_url };
+    },
   };
 }
 
@@ -747,6 +771,11 @@ function createRepairPipeline(dir, {
     return {
       mode: gh.configured ? "active" : "triage-only",
       dispatchConfigured: gh.configured,
+      capabilities: {
+        workflowPermissions: ["contents:read", "issues:write"],
+        workflowRole: "verify_and_comment_only",
+        adapterPrCreation: gh.configured,
+      },
       limits: { maxConcurrentJobs, maxDailyDispatches, maxAttemptsPerIssue, perIncidentBudgetUsd, dailyCostCeilingUsd, monthlyCostCeilingUsd },
       dayKey: s.dayKey,
       monthKey: s.monthKey,
