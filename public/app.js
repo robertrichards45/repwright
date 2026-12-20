@@ -25690,7 +25690,7 @@ async function coachExerciseOrder(q,request){
     if(named)label=target.scope==="program"?`Every ${named} in this program`:target.scope==="phase"?`Every ${named} for the rest of this phase`:`${named} in week ${target.week}`;
   }
   const plan=RWCoachActions.planExerciseOrder(p,{exId:ex.id,where:request.where,otherId:other?.id||null,dow,scope:target.scope,currentWeek:curWeek(),week:target.week},lib);
-  const title=request.where==="first"?`Do ${ex.n} first`:request.where==="last"?`Do ${ex.n} last`:`Do ${ex.n} ${request.where} ${other.n}`;
+  const title=request.where==="first"?`Do ${ex.n} first`:request.where==="last"?`Do ${ex.n} last`:request.where==="swap"?`Swap the order of ${ex.n} and ${other.n}`:`Do ${ex.n} ${request.where} ${other.n}`;
   return offerProgramPlan(q,plan,{title,label,major:!["week","tomorrow","date","current"].includes(target.scope),
     reason:"Only the order changes. Sets, reps, weights and your completed workouts stay as they are.",
     confirm:`${title} in ${plan.count||0} planned ${plan.count===1?"workout":"workouts"} (${scopeInSentence(label)}). Should I save it? Earlier versions stay in Edit history.`});
