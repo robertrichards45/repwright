@@ -47,6 +47,16 @@ test("Owner feedback triage and Lifetime Elite grant/revoke lifecycle", async ()
     assert.strictEqual(unauthFb.status, 401);
     await unauthFb.arrayBuffer();
 
+    const deniedDiag=await fetch(base+"/api/owner/diagnostics");
+    assert.strictEqual(deniedDiag.status,401);
+    await deniedDiag.arrayBuffer();
+    const authorizedDiag=await fetch(base+"/api/owner/diagnostics",{headers:{"x-owner-key":ownerKey}});
+    assert.strictEqual(authorizedDiag.status,200);
+    const diag=await authorizedDiag.json();
+    assert.ok(diag.opsStatus.alerts.some(a=>a.id==="support_backlog"));
+    assert.ok(diag.opsStatus.alerts.some(a=>a.id==="monitor_coverage"));
+    assert.strictEqual(diag.requestCounter.scope,"process_utc_day");
+
     // 3. Owner lists feedback & marks resolved
     const listFb = await fetch(base + "/api/owner/feedback", { headers: { "x-owner-key": ownerKey } });
     assert.strictEqual(listFb.status, 200);
@@ -67,6 +77,11 @@ test("Owner feedback triage and Lifetime Elite grant/revoke lifecycle", async ()
     const listBody2 = await listFb2.json();
     assert.strictEqual(listBody2.items.length, 1);
     assert.strictEqual(listBody2.items[0].ownerNote, "Fixed in PR #982");
+
+    const afterResolution=await fetch(base+"/api/owner/diagnostics",{headers:{"x-owner-key":ownerKey}});
+    assert.strictEqual(afterResolution.status,200);
+    const updatedDiag=await afterResolution.json();
+    assert.ok(!updatedDiag.opsStatus.alerts.some(a=>a.id==="support_backlog"));
 
     // 4. Entitlements lifecycle: unauthenticated -> 401
     const unauthEnt = await fetch(base + "/api/entitlements");
