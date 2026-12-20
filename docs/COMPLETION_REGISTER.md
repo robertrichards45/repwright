@@ -93,6 +93,7 @@
 | `REQ-VOICE-03` | Authentic Drill Instructor (Controlled / Hard Charging / Full) + optional profanity opt-in | P0 | Complete (Antigravity) | `coach-personalities.test.cjs` | `main` | Human listening & physical iPhone | `public/coach-personalities.js`, `public/app.js` |
 | `REQ-VOICE-04` | Multi-scenario Voice Preview Studio (conversation, motivation, countdown, rest, post-workout) | P1 | Complete (Antigravity) | `coach-personalities.test.cjs`, Playwright UI | `main` | Physical iPhone audio check | `public/app.js`, `public/coach-personalities.js` |
 | `REQ-VOICE-05` | Personality, intensity & profanity persistence & cross-domain delivery consistency | P0 | Complete (Antigravity) | `coach-personalities.test.cjs`, `workout-reminders.test.cjs` | `main` | Physical Watch & iPhone | `public/app.js`, `public/coach-personalities.js` |
+| `REQ-LEARN-01` | Learning Center, spotlight tutorials, Coach app help & hands-free practice workout | P1 | Complete (Antigravity + Claude PR #971) | `learn-kb.test.cjs`, `learn-practice.test.cjs`, `learning_center_accept.py` | `main` | Physical live voice `help` & native mic | `public/learning-center.js`, `public/learn-kb.js`, `public/learn-practice.js`, `public/app.js` |
 
 ### Active Cross-Agent Assignments (Do Not Duplicate)
 

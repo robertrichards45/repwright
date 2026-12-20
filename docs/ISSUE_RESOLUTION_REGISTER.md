@@ -5,7 +5,7 @@ Updated: 2026-12-20
 | Issue | Classification | Evidence / next action |
 |---|---|---|
 | #976 | In progress | PR #980 and newer Coach edits cover persistent memory and atomic workout editing. Cross-chat, cross-restart, catalog-wide, multi-edit and no-false-save regressions remain broader than the current verified surface. Physical iPhone acceptance is required. |
-| #972 | Physical verification / partial | PR #971 adds the Learning Center and typed Coach help. Live voice `help` tool parity, native practice microphone, Dynamic Island/Lock Screen evidence and first-setup unaided physical verification remain open. |
+| #972 | Physical verification | Learning Center, spotlight tutorials, typed Coach app help, and hands-free practice workout (PR #971) are integrated into `main` (`learn-kb.test.cjs`, `learn-practice.test.cjs`, `learning_center_accept.py` pass). Live voice `help` tool parity, native practice microphone, Dynamic Island/Lock Screen evidence and first-setup unaided physical verification remain open. |
 | #943 | Requires development | Startup lazy-load boundaries need owner-approved module-owner coordination. No module split is active in main; physical startup timing remains an acceptance requirement. |
 | #938 | Assigned to active agent lane | Dot owns Live/Guided voice parity and tool execution. Typed Coach tools are present, but Live/Guided must consume the shared executor and routing/safety system. |
 | #924 | Requires verification / development | Saved-portion intake, expired reviews and no-save feedback are covered by partial Coach/Nutrition regressions, but issue-specific hosted reproduction is not yet verified as fully closed. |
