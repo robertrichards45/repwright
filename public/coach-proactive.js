@@ -1,0 +1,575 @@
+// BeyondRep Proactive AI Coach Intelligence Engine (UMD).
+// Synthesizes daily briefings, pre-workout readiness, post-workout analysis,
+// weekly/monthly reviews, missed-workout recovery, rotating/night-shift schedule
+// intelligence, plateau & progression detection, intelligent notifications,
+// personalized recommendations, and conversational onboarding.
+//
+// Reuses RWProgression, RWTrainingLoad, RWLongitudinal, and RWWorkoutReminders
+// where loaded, and exposes clean adapters for Gemini (scientific readiness)
+// and Claude (unified health & nutrition intelligence).
+(function (root) {
+  "use strict";
+
+  const DAY = 86400000;
+  const WEEK = 7 * DAY;
+
+  let customReadinessAdapter = null;
+  let customNutritionAdapter = null;
+
+  function registerReadinessAdapter(fn) {
+    customReadinessAdapter = typeof fn === "function" ? fn : null;
+  }
+
+  function registerNutritionAdapter(fn) {
+    customNutritionAdapter = typeof fn === "function" ? fn : null;
+  }
+
+  const progMod = () => root.RWProgression || (typeof require === "function" ? safeReq("./progression") : null);
+  const loadMod = () => root.RWTrainingLoad || (typeof require === "function" ? safeReq("./training-load") : null);
+  const remMod = () => root.RWWorkoutReminders || (typeof require === "function" ? safeReq("./workout-reminders") : null);
+
+  function safeReq(id) {
+    try { return require(id); } catch { return null; }
+  }
+
+  const ymd = (d = new Date()) =>
+    d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, "0") + "-" + String(d.getDate()).padStart(2, "0");
+
+  const validSessions = (sessions, now = Date.now()) =>
+    (Array.isArray(sessions) ? sessions : [])
+      .filter(s => s && !s.completionOnly && Number.isFinite(s.start) && s.start <= now)
+      .sort((a, b) => b.start - a.start);
+
+  function sessionVolumeLb(session) {
+    if (!session || !Array.isArray(session.exercises)) return 0;
+    let total = 0;
+    for (const e of session.exercises) {
+      if (!e || e.kind !== "strength" || e.skipped) continue;
+      for (const z of e.sets || []) {
+        if (!z || z.done !== true || z.t === "w") continue;
+        const w = Number(z.w), r = Number(z.r);
+        if (Number.isFinite(w) && w > 0 && Number.isFinite(r) && r > 0) {
+          const lb = z.u === "kg" ? w / 0.45359237 : w;
+          total += lb * r;
+        }
+      }
+    }
+    return Math.round(total);
+  }
+
+  function sessionHardSets(session) {
+    let n = 0, pain = 0, easy = 0, hard = 0;
+    for (const e of session?.exercises || []) {
+      if (!e || e.kind !== "strength" || e.skipped) continue;
+      for (const z of e.sets || []) {
+        if (!z || z.done !== true || z.t === "w") continue;
+        n++;
+        const eff = z.feedback?.effort;
+        if (eff === "pain") pain++;
+        else if (eff === "easy") easy++;
+        else if (eff === "hard") hard++;
+      }
+    }
+    return { sets: n, pain, easy, hard };
+  }
+
+  function parseHm(hm) {
+    if (typeof hm !== "string" || !/^(?:[01]\d|2[0-3]):[0-5]\d$/.test(hm)) return null;
+    const [h, m] = hm.split(":").map(Number);
+    return h * 60 + m;
+  }
+
+  // 1. Shift & Adaptive Weekly Schedule Intelligence
+  function shiftAndScheduleIntelligence({ reminders = null, state = {}, program = null, sessions = [], now = Date.now() } = {}) {
+    const settings = reminders?.settings || reminders || {};
+    const startM = parseHm(settings.start);
+    const endM = parseHm(settings.end);
+    const isOvernight = startM !== null && endM !== null && startM > endM;
+    const isRotation = settings.mode === "rotation";
+    const dayStart = state?.settings?.workoutDayStart || "00:00";
+    const dayStartM = parseHm(dayStart) ?? 0;
+
+    const recent = validSessions(sessions, now).slice(0, 28);
+    const nightHours = recent.filter(s => {
+      const h = new Date(s.start).getHours();
+      return h >= 21 || h < 5;
+    }).length;
+    const likelyShiftWorker = isOvernight || isRotation || (recent.length >= 4 && nightHours / recent.length >= 0.35);
+
+    const insights = [];
+    if (isRotation) {
+      insights.push("Rotating shift schedule active — workout windows follow your shift cycle rather than fixed weekdays.");
+    }
+    if (isOvernight) {
+      insights.push(`Overnight training window (${settings.start}–${settings.end}) crosses midnight cleanly without splitting your day.`);
+    }
+    if (likelyShiftWorker && dayStartM === 0) {
+      insights.push("You often train late or overnight — setting your workout day rollover to 04:00 AM keeps post-midnight sessions on the right training day.");
+    }
+    if (settings.quietFrom && settings.quietUntil) {
+      insights.push(`Sleep/quiet hours (${settings.quietFrom}–${settings.quietUntil}) are protected from Coach notifications.`);
+    }
+
+    // Adaptive weekday consistency check
+    const byDow = [0, 0, 0, 0, 0, 0, 0];
+    for (const s of recent) byDow[new Date(s.start).getDay()]++;
+    const bestDays = byDow.map((count, dow) => ({ dow, count })).filter(x => x.count > 0).sort((a, b) => b.count - a.count).slice(0, 4).map(x => x.dow);
+
+    return {
+      likelyShiftWorker,
+      isOvernight,
+      isRotation,
+      workoutDayStart: dayStart,
+      recommendedRollover: likelyShiftWorker && dayStartM === 0 ? "04:00" : dayStart,
+      activeWindow: startM !== null && endM !== null ? { start: settings.start, end: settings.end } : null,
+      bestTrainingDays: bestDays,
+      insights,
+    };
+  }
+
+  // 2. Plateau & Progression Opportunity Detection (reuses RWProgression)
+  function detectPlateausAndProgressions({ sessions = [], exercises = [], now = Date.now() } = {}) {
+    const P = progMod();
+    const recent = validSessions(sessions, now);
+    const seenIds = new Map();
+    for (const s of recent.slice(0, 30)) {
+      for (const e of s.exercises || []) {
+        if (e?.exId && e.kind === "strength" && !seenIds.has(e.exId)) {
+          seenIds.set(e.exId, e.name || e.exId);
+        }
+      }
+    }
+    for (const ex of exercises || []) {
+      if (ex?.id && !seenIds.has(ex.id)) seenIds.set(ex.id, ex.n || ex.name || ex.id);
+    }
+
+    const plateaus = [];
+    const progressions = [];
+
+    for (const [exId, name] of seenIds) {
+      if (P?.strengthStallReview) {
+        const stall = P.strengthStallReview(recent, exId, now);
+        if (stall?.status === "review") {
+          plateaus.push({
+            exId,
+            name,
+            weeks: stall.weeks || 5,
+            reason: `${name} has held the same weight, reps, and effort across ${stall.weeks || 5}+ weeks.`,
+            suggestion: "Consider a targeted rep-range shift, micro-load step, or exercise variation.",
+          });
+        }
+      }
+
+      // Check newest completed session for clean progression opportunity
+      const lastSess = recent.find(s => (s.exercises || []).some(e => e.exId === exId && !e.skipped));
+      if (!lastSess) continue;
+      const ex = lastSess.exercises.find(e => e.exId === exId);
+      const sets = (ex?.sets || []).filter(z => z && z.done === true && z.t !== "w");
+      if (!sets.length) continue;
+
+      const hasPain = (lastSess.readiness?.level && ["pain", "urgent"].includes(lastSess.readiness.level)) ||
+        ex.feedback?.effort === "pain" ||
+        sets.some(z => z.feedback?.effort === "pain");
+      if (hasPain) continue;
+
+      const allEasyOrRight = sets.every(z => !z.rpe || Number(z.rpe) <= 7.5) &&
+        (ex.feedback?.effort === "easy" || sets.every(z => z.feedback?.effort === "easy") ||
+         (sets.every(z => Number.isFinite(+z.rpe) && +z.rpe <= 7) && sets.length >= 2));
+
+      const hasNumericLoad = sets.every(z => Number.isFinite(+z.w) && +z.w > 0 && Number.isInteger(+z.r) && +z.r > 0);
+      if (allEasyOrRight && hasNumericLoad && !plateaus.some(p => p.exId === exId)) {
+        const unit = sets[0].u === "kg" ? "kg" : "lb";
+        const topW = Math.max(...sets.map(z => +z.w));
+        const step = unit === "kg" ? 2.5 : 5;
+        progressions.push({
+          exId,
+          name,
+          currentWeight: topW,
+          suggestedWeight: topW + step,
+          unit,
+          reason: `${name} felt comfortable (${topW} ${unit}) with room in reserve.`,
+          suggestion: `Try ${topW + step} ${unit} next session if warm-ups feel crisp.`,
+        });
+      }
+    }
+
+    return {
+      plateaus: plateaus.slice(0, 5),
+      progressions: progressions.slice(0, 5),
+    };
+  }
+
+  // 3. Pre-Workout Readiness Summary (with Gemini adapter hook + RWTrainingLoad fallback)
+  function preWorkoutReadiness({ state = {}, sessions = [], nextPlanned = null, active = null, now = Date.now() } = {}) {
+    if (customReadinessAdapter) {
+      try {
+        const adapted = customReadinessAdapter({ state, sessions, nextPlanned, active, now });
+        if (adapted && typeof adapted.level === "string") return adapted;
+      } catch {}
+    }
+
+    const L = loadMod()?.trainingLoad?.(sessions, { now }) || { status: "ok", reasons: [], advice: "" };
+    const recent = validSessions(sessions, now);
+    const last = recent[0] || null;
+    const hoursSinceLast = last ? Math.round((now - last.start) / 3600000) : null;
+    const lastStats = last ? sessionHardSets(last) : { sets: 0, pain: 0, easy: 0, hard: 0 };
+
+    let level = "ready"; // "ready" | "moderate" | "ease"
+    const signals = [...(L.reasons || [])];
+
+    if (L.status === "recover" || lastStats.pain >= 1) {
+      level = "ease";
+      if (lastStats.pain >= 1) signals.push("Pain was flagged in your previous session.");
+    } else if (L.status === "watch" || (hoursSinceLast !== null && hoursSinceLast < 16)) {
+      level = "moderate";
+      if (hoursSinceLast !== null && hoursSinceLast < 16) signals.push(`Your last session was ${hoursSinceLast}h ago.`);
+    }
+
+    const headline =
+      level === "ease"
+        ? "Recovery-first readiness today"
+        : level === "moderate"
+          ? "Moderate readiness — pace your top sets"
+          : "Green light for today’s training";
+
+    const action =
+      level === "ease"
+        ? "Trim working sets or keep 2–3 reps in reserve, and skip anything that triggers pain."
+        : level === "moderate"
+          ? "Take an extra warm-up set and let bar speed guide your working weight."
+          : nextPlanned?.day?.name
+            ? `You’re set for ${nextPlanned.day.name}. Focus on clean reps and progressive effort.`
+            : "You’re recovered and ready for a solid session.";
+
+    return {
+      level,
+      loadStatus: L.status,
+      headline,
+      action,
+      signals: signals.slice(0, 4),
+      hoursSinceLast,
+      source: "beyondrep-load-adapter",
+    };
+  }
+
+  // 4. Post-Workout Performance Analysis
+  function postWorkoutAnalysis({ session, sessions = [], state = {}, now = Date.now() } = {}) {
+    if (!session) return null;
+    const stats = sessionHardSets(session);
+    const volume = sessionVolumeLb(session);
+    const unit = state?.settings?.units === "kg" ? "kg" : "lb";
+    const prs = Array.isArray(session.prs) ? session.prs : [];
+    const minutes = session.end > session.start ? Math.round((session.end - session.start) / 60000) : null;
+    const skippedCount = (session.exercises || []).filter(e => e?.skipped).length;
+
+    const highlights = [];
+    if (prs.length) highlights.push(`${prs.length} new personal record${prs.length === 1 ? "" : "s"} logged.`);
+    if (stats.sets > 0) highlights.push(`Completed ${stats.sets} working set${stats.sets === 1 ? "" : "s"}${volume > 0 ? ` (${Math.round(unit === "kg" ? volume * 0.45359237 : volume).toLocaleString()} ${unit} volume)` : ""}.`);
+    if (skippedCount > 0) highlights.push(`${skippedCount} movement${skippedCount === 1 ? " was" : "s were"} skipped.`);
+    if (stats.pain > 0) highlights.push(`Pain flagged on ${stats.pain} set${stats.pain === 1 ? "" : "s"} — hold load increases and recover.`);
+
+    const progCheck = detectPlateausAndProgressions({ sessions: [session, ...sessions.filter(s => s?.id !== session.id)], now });
+
+    return {
+      sessionId: session.id || null,
+      name: session.name || "Workout",
+      minutes,
+      sets: stats.sets,
+      volumeLb: volume,
+      prs: prs.length,
+      painSets: stats.pain,
+      skippedCount,
+      highlights,
+      nextStep: stats.pain > 0
+        ? "Prioritize recovery and substitute any movement that caused discomfort."
+        : progCheck.progressions.length
+          ? progCheck.progressions[0].suggestion
+          : "Keep your current progression steady into the next session.",
+    };
+  }
+
+  // 5. Weekly & Monthly Progress Reviews
+  function periodReview({ sessions = [], program = null, state = {}, period = "weekly", now = Date.now() } = {}) {
+    const days = period === "monthly" ? 28 : 7;
+    const spanMs = days * DAY;
+    const all = validSessions(sessions, now);
+    const current = all.filter(s => s.start >= now - spanMs);
+    const previous = all.filter(s => s.start >= now - 2 * spanMs && s.start < now - spanMs);
+
+    const curVol = current.reduce((a, s) => a + sessionVolumeLb(s), 0);
+    const prevVol = previous.reduce((a, s) => a + sessionVolumeLb(s), 0);
+    const curSets = current.reduce((a, s) => a + sessionHardSets(s).sets, 0);
+    const prevSets = previous.reduce((a, s) => a + sessionHardSets(s).sets, 0);
+    const prs = current.reduce((a, s) => a + (Array.isArray(s.prs) ? s.prs.length : 0), 0);
+
+    const plannedPerWeek = program?.blocks?.[0]?.days?.filter(d => Array.isArray(d.items) && d.items.length > 0).length ||
+      Number(state?.profile?.daysPerWeek) || 0;
+    const expectedWorkouts = plannedPerWeek ? Math.round((plannedPerWeek * days) / 7) : null;
+    const adherencePct = expectedWorkouts ? Math.min(100, Math.round((current.length / expectedWorkouts) * 100)) : null;
+
+    const volumeDeltaPct = prevVol > 0 ? Math.round(((curVol - prevVol) / prevVol) * 100) : null;
+    const { plateaus, progressions } = detectPlateausAndProgressions({ sessions: all, now });
+
+    const summary = current.length
+      ? `${current.length} workout${current.length === 1 ? "" : "s"} (${curSets} working sets${prs ? `, ${prs} PR${prs === 1 ? "" : "s"}` : ""}) over the last ${days} days${adherencePct !== null ? ` · ${adherencePct}% of target` : ""}.`
+      : `No completed workouts logged in the last ${days} days.`;
+
+    return {
+      period,
+      days,
+      workouts: current.length,
+      expectedWorkouts,
+      adherencePct,
+      sets: curSets,
+      previousSets: prevSets,
+      volumeLb: curVol,
+      previousVolumeLb: prevVol,
+      volumeDeltaPct,
+      prs,
+      plateaus,
+      progressions,
+      summary,
+    };
+  }
+
+  // 6. Intelligent Missed-Workout Recovery
+  function missedWorkoutRecovery({ missed = [], program = null, state = {}, now = Date.now() } = {}) {
+    const items = Array.isArray(missed) ? missed.filter(m => m?.d?.name) : [];
+    if (!items.length) return { hasMissed: false, strategy: "on_track", message: "You’re on schedule this week." };
+
+    const first = items[0];
+    if (items.length === 1) {
+      return {
+        hasMissed: true,
+        count: 1,
+        strategy: "pick_up_one",
+        recommendedWorkout: { wk: first.wk, dow: first.d.dow, name: first.d.name },
+        message: `You missed ${first.d.name}. Run it today or skip cleanly — never double up two workouts in one day.`,
+      };
+    }
+    return {
+      hasMissed: true,
+      count: items.length,
+      strategy: "resume_without_stacking",
+      recommendedWorkout: { wk: first.wk, dow: first.d.dow, name: first.d.name },
+      message: `${items.length} sessions slipped this week. Do ${first.d.name} next and leave the rest behind — stacking missed volume increases fatigue.`,
+    };
+  }
+
+  // 7. Daily Briefing + Nutrition Adapter
+  function dailyBriefing({ state = {}, program = null, sessions = [], active = null, nextPlanned = null, missed = [], reminders = null, nutrition = null, now = Date.now() } = {}) {
+    const hr = new Date(now).getHours();
+    const greeting = hr < 12 ? "Morning briefing" : hr < 17 ? "Afternoon briefing" : "Evening briefing";
+    const readiness = preWorkoutReadiness({ state, sessions, nextPlanned, active, now });
+    const missedPlan = missedWorkoutRecovery({ missed, program, state, now });
+    const shift = shiftAndScheduleIntelligence({ reminders, state, program, sessions, now });
+    const { plateaus, progressions } = detectPlateausAndProgressions({ sessions, now });
+
+    let nutritionLine = null;
+    if (customNutritionAdapter) {
+      try {
+        nutritionLine = customNutritionAdapter({ state, nutrition, now })?.summary || null;
+      } catch {}
+    } else if (nutrition && Number.isFinite(nutrition.protein) && Number.isFinite(nutrition.targetProtein)) {
+      const rem = Math.max(0, Math.round(nutrition.targetProtein - nutrition.protein));
+      nutritionLine = rem > 0 ? `${rem}g protein remaining toward today’s target.` : "Today’s protein target is met.";
+    }
+
+    const lines = [readiness.headline + "."];
+    if (active) lines.push(`Active session in progress: ${active.name || "Workout"}.`);
+    else if (nextPlanned?.day) lines.push(`Next up: ${nextPlanned.day.name}.`);
+    if (missedPlan.hasMissed) lines.push(missedPlan.message);
+    else if (progressions.length) lines.push(progressions[0].suggestion);
+    else if (plateaus.length) lines.push(plateaus[0].reason);
+    if (nutritionLine) lines.push(nutritionLine);
+
+    return {
+      greeting,
+      summary: lines.join(" "),
+      readiness,
+      missedPlan,
+      shift,
+      plateaus,
+      progressions,
+      nutritionLine,
+    };
+  }
+
+  // 8. Intelligent Notification Planner
+  function intelligentNotifications({ state = {}, program = null, sessions = [], reminders = null, missed = [], now = Date.now() } = {}) {
+    const R = remMod();
+    const candidates = [];
+    const shift = shiftAndScheduleIntelligence({ reminders, state, program, sessions, now });
+    const readiness = preWorkoutReadiness({ state, sessions, now });
+    const missedPlan = missedWorkoutRecovery({ missed, program, state, now });
+
+    if (R?.upcoming && reminders?.settings?.enabled) {
+      const merged = { ...reminders, settings: { ...(R.defaults || {}), ...reminders.settings } };
+      const next = R.upcoming(merged, new Date(now), { days: 3 }) || [];
+      if (next.length) {
+        candidates.push({
+          id: "notif-window-" + next[0].date,
+          kind: "workout_window",
+          at: next[0].at,
+          priority: "high",
+          title: "Training window open",
+          body: readiness.level === "ease" ? "Lighter recovery session recommended today." : "Your scheduled workout window starts now.",
+        });
+      }
+    }
+
+    if (missedPlan.hasMissed) {
+      candidates.push({
+        id: "notif-missed-" + ymd(new Date(now)),
+        kind: "missed_recovery",
+        priority: "medium",
+        title: "Keep your week moving",
+        body: missedPlan.message,
+      });
+    }
+
+    if (shift.likelyShiftWorker && shift.recommendedRollover !== shift.workoutDayStart) {
+      candidates.push({
+        id: "notif-rollover",
+        kind: "shift_rollover",
+        priority: "medium",
+        title: "Shift-friendly day rollover",
+        body: "Set workout day start to 04:00 AM so overnight lifts stay on the right day.",
+      });
+    }
+
+    return candidates;
+  }
+
+  // 9. Personalized Recommendation Center
+  function buildRecommendations(ctx = {}) {
+    const briefing = dailyBriefing(ctx);
+    const weekly = periodReview({ ...ctx, period: "weekly" });
+    const recs = [];
+
+    if (briefing.readiness.level === "ease") {
+      recs.push({
+        id: "rec-readiness-ease",
+        category: "readiness",
+        priority: "high",
+        title: briefing.readiness.headline,
+        body: briefing.readiness.action,
+        cta: "Open Coach",
+        href: "#coach",
+      });
+    }
+    if (briefing.missedPlan.hasMissed) {
+      recs.push({
+        id: "rec-missed-recovery",
+        category: "recovery",
+        priority: "high",
+        title: "Recover missed training without stacking",
+        body: briefing.missedPlan.message,
+        cta: "View Today",
+        href: "#today",
+      });
+    }
+    for (const p of briefing.progressions.slice(0, 2)) {
+      recs.push({
+        id: "rec-prog-" + p.exId,
+        category: "progression",
+        priority: "medium",
+        title: `Progression opportunity: ${p.name}`,
+        body: `${p.reason} ${p.suggestion}`,
+        cta: "Ask Coach to adjust",
+        href: "#coach",
+      });
+    }
+    for (const pl of briefing.plateaus.slice(0, 2)) {
+      recs.push({
+        id: "rec-plateau-" + pl.exId,
+        category: "plateau",
+        priority: "medium",
+        title: `Plateau detected: ${pl.name}`,
+        body: `${pl.reason} ${pl.suggestion}`,
+        cta: "Review in Plan Studio",
+        href: "#planstudio/adapt",
+      });
+    }
+    if (briefing.shift.likelyShiftWorker && briefing.shift.recommendedRollover !== briefing.shift.workoutDayStart) {
+      recs.push({
+        id: "rec-shift-rollover",
+        category: "schedule",
+        priority: "medium",
+        title: "Optimize for night / rotating shifts",
+        body: "Use a 4:00 AM workout day rollover and quiet hours so post-midnight lifts never split across two days.",
+        cta: "Reminder settings",
+        href: "#settings/reminders",
+      });
+    }
+    if (weekly.workouts > 0) {
+      recs.push({
+        id: "rec-weekly-review",
+        category: "review",
+        priority: "low",
+        title: "Weekly progress snapshot",
+        body: weekly.summary,
+        cta: "Weekly review",
+        href: "#review",
+      });
+    }
+    if (!ctx.program && !ctx.sessions?.length) {
+      recs.push({
+        id: "rec-onboarding",
+        category: "onboarding",
+        priority: "high",
+        title: "Build your personalized training plan",
+        body: "Answer 4 quick questions with Coach to set your goals, equipment, and weekly schedule.",
+        cta: "Start with Coach",
+        href: "#build",
+      });
+    }
+
+    const order = { high: 0, medium: 1, low: 2 };
+    return recs.sort((a, b) => (order[a.priority] ?? 2) - (order[b.priority] ?? 2));
+  }
+
+  // 10. Conversational Onboarding Flow
+  function onboardingCoachStep({ profile = {}, program = null, reminders = null } = {}) {
+    const missing = [];
+    if (!Array.isArray(profile.goals) || !profile.goals.length) missing.push("goal");
+    if (!profile.experience) missing.push("experience");
+    if (!Array.isArray(profile.equipment) || !profile.equipment.length) missing.push("equipment");
+    if (!Number(profile.daysPerWeek)) missing.push("schedule");
+    if (!program) missing.push("program");
+
+    const prompts = {
+      goal: "What is your main focus right now — strength, muscle, fat loss, or general fitness?",
+      experience: "How long have you been training consistently (beginner, intermediate, or advanced)?",
+      equipment: "What equipment do you have access to (full gym, dumbbells only, or bodyweight)?",
+      schedule: "How many days a week do you want to train, and do you work rotating or night shifts?",
+      program: "Ready for me to draft a personalized program you can review before saving?",
+    };
+
+    const nextKey = missing[0] || null;
+    return {
+      complete: missing.length === 0,
+      missing,
+      nextStep: nextKey,
+      question: nextKey ? prompts[nextKey] : "Your profile and plan are all set. Ask me anytime to adjust weights, schedules, or exercises.",
+    };
+  }
+
+  const api = Object.freeze({
+    registerReadinessAdapter,
+    registerNutritionAdapter,
+    dailyBriefing,
+    preWorkoutReadiness,
+    postWorkoutAnalysis,
+    periodReview,
+    missedWorkoutRecovery,
+    shiftAndScheduleIntelligence,
+    detectPlateausAndProgressions,
+    intelligentNotifications,
+    buildRecommendations,
+    onboardingCoachStep,
+  });
+
+  if (typeof module !== "undefined" && module.exports) module.exports = api;
+  else root.RWProactive = api;
+})(typeof window !== "undefined" ? window : globalThis);
