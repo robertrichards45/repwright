@@ -2697,7 +2697,7 @@
   // Whole planned days only, by weekday name; scope is null when unsaid.
   function parseDayMove(text) {
     const t = listWords(text);
-    if (!t || String(text).includes("?") || (ADVICE.test(t) && !/^(?:move|shift|swap|switch)\b/.test(t))) return null;
+    if (!t || String(text).includes("?") || (ADVICE.test(t) && !/^(?:move|shift|swap|switch|change|put|do (?:my|the) )\b/.test(t))) return null;
     let tail = null, m;
     const s = / (from now on|going forward|permanently|for good|every week|each week|this week only|this week|next week only|next week)$/.exec(t);
     const body = s ? t.slice(0, s.index) : t;
@@ -2705,16 +2705,18 @@
     const WD = "(?:every |each |this |next )?(?:sun|mon|tues|wednes|thurs|fri|satur)day(?:s|'s)?";
     const thing = "(?: (?:workouts?|sessions?|training|lifts?|days?))";
     const own = "(?:my |the |our )?";
+    // "Change my Monday workout to Friday", "put leg day on Saturday": a weekday as the new place is a move, not a rename.
+    const MV = "(?:move|shift|reschedule|push|change|switch|put|do|have)", TO = "(?:to (?:a |on )?|on )";
     let from, to, swap = false;
-    if ((m = new RegExp(`^(?:move|shift|reschedule|push) ${own}(${WD})${thing}? to (?:a |on )?(${WD})${thing}?$`).exec(body)) ||
-        (m = new RegExp(`^(?:move|shift|reschedule|push) ${own}(?:workout|session|training)s? (?:on |from )(${WD}) to (?:a |on )?(${WD})$`).exec(body))) {
+    if ((m = new RegExp(`^${MV} ${own}(${WD})${thing}? ${TO}(${WD})${thing}?$`).exec(body)) ||
+        (m = new RegExp(`^${MV} ${own}(?:workout|session|training)s? (?:on |from )(${WD}) ${TO}(${WD})$`).exec(body))) {
       [from, to] = [m[1], m[2]];
     } else if ((m = new RegExp(`^(?:swap|switch|trade|flip) ${own}(${WD})${thing}? (?:and|with|for) ${own}(${WD})${thing}?$`).exec(body)) ||
                (m = new RegExp(`^(?:swap|switch|trade|flip) ${own}(?:workouts|sessions|training days|days) (?:on |for )?(${WD}) and (${WD})$`).exec(body))) {
       [from, to] = [m[1], m[2]]; swap = true;
     } else {
       // "Move leg day to Thursday", "push my upper body workout to Friday": a planned day named by what it trains.
-      const named = new RegExp(`^(?:move|shift|reschedule|push) ${own}(${DAY_KIND_WORDS})(?: day| workout| session| training)s? to (?:a |on )?(${WD})${thing}?$`).exec(body);
+      const named = new RegExp(`^${MV} ${own}(${DAY_KIND_WORDS})(?: day| workout| session| training)s? ${TO}(${WD})${thing}?$`).exec(body);
       if (!named) return null;
       const b = listDayRef(named[2]);
       if (!b || typeof b.dow !== "number") return null;

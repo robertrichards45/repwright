@@ -1,5 +1,5 @@
-"""Coach on the device, Workout Builder directive §15: "Move leg day to Thursday" finds the planned day by what it
-trains and offers the move for review; "Give me something easier because I barely slept" offers an easier version
+"""Coach on the device, Workout Builder directive §15: "Move leg day to Thursday" (or "put leg day on Thursday",
+"change my leg day to Thursday") finds the planned day by what it trains and offers the move for review; "Give me something easier because I barely slept" offers an easier version
 of today's planned workout through the check-in (the easier loads are shown before anything starts, and the
 program stays as planned), a short easy workout, or rest. Program-wide "make my workouts easier" still asks phase
 or program. Synthetic plan, no AI consent, all non-loopback traffic blocked."""
@@ -99,6 +99,32 @@ async def main():
         await expect(r).to_contain_text("couldn’t find a push day")
         check(True, "unknown and occupied named days change nothing and say why")
         await page.evaluate("async (o) => { const p = await RWDB.get('programs','pa'); p.blocks = JSON.parse(o); await RWDB.put('programs','pa', p); }", original)
+        await page.reload(); await page.wait_for_function("()=>window.__brLaunch?.isReady()&&!!window.__rw?.state.S")
+        await page.goto(BASE + "/#coach")
+        # "Put leg day on Friday every week" and "change my leg day to Friday" are the same move, not a rename
+        RESET = "async (o) => { const p = await RWDB.get('programs','pa'); p.blocks = JSON.parse(o); await RWDB.put('programs','pa', p); }"
+        r = await say(f"Put leg day on {DOWL[target]} every week.")
+        await expect(r).to_contain_text("Lower A")
+        check(await page.evaluate(BLOCKS) == original, "the put-on move saves nothing before Save")
+        await r.locator('[data-act="coachChangeConfirm"]').click()
+        await expect(answers.last).to_contain_text("Saved")
+        moved = await page.evaluate(WEEK, 2)
+        check(moved.get(str(target)) == "Lower A" and str(b) not in moved, "put-on moved Lower A to %s in week 2: %s" % (DOWL[target], moved))
+        await page.evaluate(RESET, original)
+        await page.reload(); await page.wait_for_function("()=>window.__brLaunch?.isReady()&&!!window.__rw?.state.S")
+        await page.goto(BASE + "/#coach")
+        r = await say(f"Change my leg day to {DOWL[target]}.")
+        await expect(r).to_contain_text(f"move your {DOWL[b]} workout to {DOWL[target]}")
+        check(await page.evaluate(BLOCKS) == original, "the change-to question saves nothing")
+        i = await answers.count()
+        await r.locator('[data-act="coachChoice"]', has_text="Every week").click()
+        card = answers.nth(i)
+        await expect(card).to_contain_text("Lower A")
+        await card.locator('[data-act="coachChangeConfirm"]').click()
+        await expect(answers.last).to_contain_text("Saved")
+        moved = await page.evaluate(WEEK, 2)
+        check(moved.get(str(target)) == "Lower A" and str(b) not in moved, "change-to moved Lower A to %s in week 2: %s" % (DOWL[target], moved))
+        await page.evaluate(RESET, original)
         await page.reload(); await page.wait_for_function("()=>window.__brLaunch?.isReady()&&!!window.__rw?.state.S")
         await page.goto(BASE + "/#coach")
 

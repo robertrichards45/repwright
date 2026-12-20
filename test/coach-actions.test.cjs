@@ -1935,6 +1935,14 @@ test("a typed body measurement parses only one named reading with its own unit",
     assert.equal(C.parseScopedPrescription("make lunges 3x8 on sunday").dow, 0);
     assert.equal(C.parseSetTargetChange("add a set to curls in my Monday workout").scope, "date");
   });
+  test("a planned day changed, put or done on another weekday is a move, not a rename", () => {
+    assert.deepEqual(C.parseDayMove("change my leg day to Saturday"), {fromName:"leg", to:6, swap:false, scope:null});
+    assert.deepEqual(C.parseDayMove("put leg day on saturday every week"), {fromName:"leg", to:6, swap:false, scope:"program"});
+    assert.deepEqual(C.parseDayMove("switch my monday workout to friday"), {from:1, to:5, swap:false, scope:null});
+    assert.deepEqual(C.parseDayMove("have my push workout on thursday this week"), {fromName:"push", to:4, swap:false, scope:"week"});
+    assert.equal(C.parseDayMove("swap my monday and friday workouts").swap, true);
+    for (const q of ["change my leg day to push day", "do bench on friday", "change monday's workout to push day"]) assert.equal(C.parseDayMove(q), null, q);
+  });
   test("renaming a planned day renames it every week; a logged workout or a food is left to its own editor", () => {
     assert.deepEqual(C.parseDayRename("rename my Monday workout to Push Day"), {dow:1, name:"Push Day"});
     assert.deepEqual(C.parseDayRename("call my friday workout leg day"), {dow:5, name:"Leg Day"});
