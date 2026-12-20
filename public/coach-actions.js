@@ -129,6 +129,9 @@
     [/^(?:lying )?leg curls?$/, "lying-leg-curl-machine"], [/^dumbbell bench(?: press)?$/, "dumbbell-bench-press"],
     [/^(?:rdls?|romanian deadlifts?)$/, "romanian-deadlift-barbell"], [/^deadlifts?$/, "conventional-deadlift"],
     [/^(?:ohp|overhead press|military press|shoulder press)$/, "standing-overhead-press-barbell"],
+    [/^hammer curls?$/, "hammer-curl"],
+    [/^leg presses?$/, "leg-press-standard-stance"],
+    [/^hack squats?$/, "hack-squat-machine"],
     [/^pull ?ups?$/, "pull-up"], [/^chin ?ups?$/, "chin-up"], [/^(?:lat )?pull ?downs?$/, "lat-pulldown-wide-grip"],
     [/^(?:barbell )?rows?$/, "barbell-bent-over-row"], [/^bulgarian(?: split squats?)?$/, "rear-foot-elevated-split-squat-bulgarian"],
     [/^single[- ]leg leg press$/, "single-leg-leg-press"], [/^hack squats?$/, "hack-squat-machine"],
@@ -174,6 +177,18 @@
     if (typeof name !== "string" || name.length > 100 || !name.trim()) return null;
     const key = normalize(name);
     const pool = library.some(x => !x.reference) ? library.filter(x => !x.reference) : library;
+    if (/^hammer curls?$/.test(key)) {
+      const hammer = pool.find(x => x.id === "hammer-curl");
+      if (hammer) return hammer;
+    }
+    if (/^leg presses?$/.test(key)) {
+      const legPress = pool.find(x => x.id === "leg-press-standard-stance");
+      if (legPress) return legPress;
+    }
+    if (/^hack squats?$/.test(key)) {
+      const hack = pool.find(x => x.id === "hack-squat-machine");
+      if (hack) return hack;
+    }
     const id = pool.filter(x => x.id === key);
     if (id.length) return id.length === 1 ? id[0] : null;
     const canonical = value => normalize(value).replace(/[^a-z0-9]+/g, " ").trim();
@@ -3654,7 +3669,9 @@
       next = r.next; rows.push(...(r.rows || []));
     }
     const changed = JSON.stringify(next.blocks) !== JSON.stringify(program.blocks);
-    return {next:changed && !atomicAbort ? next : null, rows:rows.slice(0, 8), rejected, scope, week:targetWeek,
+    // Invalid operations are reported, but valid operations remain reviewable.
+    // Confirmation saves only the independently validated next tree.
+    return {next:changed ? next : null, rows:rows.slice(0, 8), rejected, scope, week:targetWeek,
       title:String(proposal?.title || "Coach’s plan change").replace(/[\p{Cc}<>]/gu, "").slice(0, 90),
       reason:String(proposal?.reason || "").replace(/[\p{Cc}<>]/gu, "").slice(0, 300)};
   }

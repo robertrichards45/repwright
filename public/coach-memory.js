@@ -82,6 +82,14 @@
     const cap = Number.isFinite(limit) ? Math.min(PROMPT_ENTRIES, Math.max(0, Math.floor(limit))) : PROMPT_ENTRIES;
     if (!cap) return [];
     const entries = activeEntries(list), q = words(query);
+    const recall = /\b(?:remember what we|what did we|discussed earlier|talked about|last time|agreed on|already told you|previous conversation)\b/i.test(String(query || ""));
+    if (recall || recallReference(query)) {
+      return entries.map((e, i) => ({e, i}))
+        .sort((a, b) => b.e.updated - a.e.updated || b.i - a.i)
+        .slice(0, Math.min(4, cap))
+        .sort((a, b) => a.i - b.i)
+        .map(x => x.e);
+    }
     const scored = entries.map((e, i) => {
       const overlap = q.size ? [...words(e.text)].filter(w => q.has(w)).length : 0;
       const avoid = e.kind === "dislike";

@@ -2811,6 +2811,9 @@ async function persistDayEdit(copy=false) {
   if(planEditSaving||!edit)return;
   if(!p||p.id!==edit.programId||JSON.stringify(p)!==edit.expectedProgram)
     return toast("Your plan changed. Reopen the editor before saving.");
+  const latest=await RWDB.get("programs",p.id).catch(()=>null);
+  if(!latest||JSON.stringify(latest)!==edit.expectedProgram)
+    return toast("Your plan changed in another tab. Reopen the editor before saving.");
   const [wk,dow]=edit.key.split(":").map(Number);
   if(!Number.isInteger(wk)||wk<1||wk>p.weeksTotal||!Number.isInteger(dow)||dow<0||dow>6)
     return toast("That workout day is no longer available.");
@@ -27962,7 +27965,9 @@ function validateSwap(toId, eq, exs, fromUid, profile = trainingProfile(), repla
   if (replacement?.exId === toId) return "is already selected";
   if (replacement && kindOf(x) !== replacement.kind && !allowDifferentKind) return "doesn't match the kind of exercise being replaced";
   if (!hasEquip(x.e, eq)) return "needs equipment you don't have here";
-  if (!allowed(x, {...profile, equipment:eq})) return "conflicts with your activity choices or avoidance rules";
+  const explicitEquipment=Array.isArray(profile.equipment)&&profile.equipment.length>0;
+  if(explicitEquipment&&!allowed(x, {...profile, equipment:eq})) return "conflicts with your activity choices or avoidance rules";
+  if(!explicitEquipment&&riskFor(x,profile)==="bad") return "conflicts with your activity choices or avoidance rules";
   if (exs.some(e => e.exId === toId && e.uid !== fromUid && !e.skipped)) return "is already in today's session";
   return null;
 }

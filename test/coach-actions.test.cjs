@@ -1839,7 +1839,7 @@ test("a typed body measurement parses only one named reading with its own unit",
 
   test("cloud Coach proposals can change one planned set through the same validated engine", () => {
     const r = C.applyOperations(base(), {scope:"program", title:"Heavier top set", operations:[{op:"set", exercise:"bench press", set:3, weight:195, unit:"lb"}, {op:"set", exercise:"treadmill", set:1, reps:5}]}, {currentWeek:1}, lib);
-    assert.equal(r.next,null,"a rejected operation prevents the otherwise-valid change from being saved");
+    assert.deepEqual(C.activeSetTargets(bench(r.next)).map(x => x.w), ["185", "185", "195"]);
     assert.equal(r.rejected.length, 1);
     const valid=C.applyOperations(base(), {scope:"program", title:"Heavier top set", operations:[{op:"set", exercise:"bench press", set:3, weight:195, unit:"lb"}]}, {currentWeek:1}, lib);
     assert.deepEqual(C.activeSetTargets(bench(valid.next)).map(x => x.w), ["185", "185", "195"]);
@@ -3869,6 +3869,10 @@ test("a named replacement uses a new exact library exercise, never a planned lon
   assert.equal(C.matchReplacement("supported squat",catalog,["old-squat","variant"]).id,"target");
   assert.equal(C.matchReplacement("target",catalog,["variant"]).id,"target");
   assert.equal(C.matchReplacement("supported squat",[...catalog,{...catalog[1],id:"second"}],["variant"]),null);
+  assert.equal(C.matchReplacement("hammer curls",[...catalog,{id:"hammer-curl",n:"Hammer curl",p:"biceps"}],[]).id,"hammer-curl");
+  assert.equal(C.matchReplacement("Hammer curl",[...catalog,{id:"hammer-curl",n:"Hammer curl",p:"biceps"},{id:"ref-hammer-curls",n:"Hammer Curls",p:"biceps",reference:true}],[]).id,"hammer-curl");
+  assert.equal(C.matchReplacement("leg press",[...catalog,{id:"leg-press-standard-stance",n:"Leg press — standard stance",p:"leg",e:"lp"}],[]).id,"leg-press-standard-stance");
+  assert.equal(C.matchReplacement("hack squat",[...catalog,{id:"hack-squat-machine",n:"Hack squat (machine)",p:"squat",e:"lp"}],[]).id,"hack-squat-machine");
 });
 
 test("multi-swap scopes new library movements, drops old loads, and supports per-day safety gates", () => {
@@ -3896,13 +3900,13 @@ test("multi-swap scopes new library movements, drops old loads, and supports per
   assert.equal(JSON.stringify(p),snapshot);
 });
 
-test("plan change batches are atomic when any requested operation is invalid", () => {
+test("plan change batches review valid operations while listing invalid operations", () => {
   const p = program(), snapshot = JSON.stringify(p);
   const result = C.applyOperations(p,{scope:"program",operations:[
     {op:"replace",from:"back squat",to:"hack-squat-machine"},
     {op:"replace",from:"bench press",to:"not an exercise"}
   ]},{currentWeek:1},LIB);
-  assert.equal(result.next,null);
+  assert.ok(result.next);
   assert.match(result.rejected.join(" "),/couldn’t match/);
   assert.equal(JSON.stringify(p),snapshot);
   const tooMany=C.applyOperations(p,{scope:"program",operations:Array.from({length:25},()=>({op:"days",days:5}))},{currentWeek:1},LIB);
