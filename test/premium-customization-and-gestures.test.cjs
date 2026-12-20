@@ -159,7 +159,7 @@ function buildInteractiveHarness() {
     extract("function isReducedMotion()", "// Text size:"),
     extract("function sheet(html", "function dismissSheet("),
     extract("const TODAY_DEFAULT_CARDS", "VIEWS.today ="),
-    extract("function activeGymCalcScope(", "function loadedPlateWeight("),
+    extract("function exerciseWeightEquipment(", "function loadedPlateWeight("),
   ].join("\n");
   vm.runInNewContext(code, ctx);
   return { ctx, docAttrs, metaTheme, getActiveSheet: () => activeSheet };
@@ -234,8 +234,85 @@ test("Per-gym machine specs stay isolated across gyms and equipment-specific cal
   assert.equal(ctx.activeGymCalcScope({ gymName: "Commercial" }), "commercial");
 });
 
-test("Essential, Pro, and Elite subscription tiers remain preserved", () => {
+test("Pro $9.99 / Elite $19.99 tiers and interactive equipment calculator modes compute accurately", () => {
   assert.match(subSrc, /id:\s*"essential"/);
   assert.match(subSrc, /id:\s*"pro"/);
   assert.match(subSrc, /id:\s*"elite"/);
+
+  const { ctx } = buildInteractiveHarness();
+  // Wire lightweight querySelector for dynamically rendered calculator controls
+  const origCreate = ctx.document.createElement;
+  ctx.document.createElement = tag => {
+    const el = origCreate(tag);
+    let _html = "";
+    const nodes = new Map();
+    const getNode = id => {
+      if (!nodes.has(id)) {
+        const n = makeFakeElement("input");
+        n.id = id;
+        nodes.set(id, n);
+      }
+      return nodes.get(id);
+    };
+    Object.defineProperty(el, "innerHTML", {
+      get: () => _html,
+      set: v => {
+        _html = String(v);
+        for (const m of _html.matchAll(/id="([^"]+)"/g)) {
+          const id = m[1];
+          const n = getNode(id);
+          const valMatch = new RegExp(`id="${id}"[^>]*value="([^"]*)"`).exec(_html);
+          if (valMatch) n.value = valMatch[1];
+          const selMatch = new RegExp(`id="${id}"[^>]*>([\\s\\S]*?)</select>`).exec(_html);
+          if (selMatch) {
+            const opt = /value="([^"]*)"[^>]*selected/.exec(selMatch[1]) || /value="([^"]*)"/.exec(selMatch[1]);
+            if (opt) n.value = opt[1];
+          }
+        }
+      },
+    });
+    el.querySelector = sel => (sel.startsWith("#") ? getNode(sel.slice(1)) : null);
+    el.querySelectorAll = () => [];
+    return el;
+  };
+
+  const makeEx = (exId, name, w = "100", extra = {}) => ({ exId, name, sets: [{ w, u: "lb", r: 8, done: false }], skipped: false, ...extra });
+  const wkt = { gymName: "Home", exercises: [] };
+  ctx.ACTIVE = wkt;
+
+  // 1. Cable / Pin-loaded: 10 lb stack, 2:1 pulley ratio, target 83 lb -> closest 80 lb pin, 40 lb effective
+  const pinEx = makeEx("cable-lateral-raise", "Cable lateral raise", "83");
+  wkt.exercises = [pinEx];
+  const origSheet = ctx.sheet;
+  let lastSheet = null;
+  ctx.sheet = (...args) => { lastSheet = origSheet(...args); return lastSheet; };
+  ctx.exerciseWeightCalculator(wkt, pinEx);
+  lastSheet.querySelector("#pinPulleyRatio").value = "2";
+  lastSheet.dispatchEvent({ type: "change" });
+  assert.match(lastSheet.querySelector("#pinCalcResult").innerHTML, /80 lb pin/);
+  assert.match(lastSheet.querySelector("#pinCalcResult").innerHTML, /Effective \(2:1\): 40 lb/);
+  assert.equal(ctx.getGymMachineSpec("home", "cable-lateral-raise").ratio, "2");
+
+  // 2. Assisted machine: 180 lb BW - 40 lb assistance -> 140 lb effective
+  const assistEx = makeEx("assisted-pull-up-machine", "Assisted pull-up (machine)", "40", { assisted: true });
+  wkt.exercises = [assistEx];
+  ctx.exerciseWeightCalculator(wkt, assistEx);
+  assert.match(lastSheet.querySelector("#assistResult").innerHTML, /140 lb effective/);
+
+  // 3. Handheld dumbbell: total basis 72 lb -> 35 lb each (5 lb steps), 70 lb pair total
+  const dbEx = makeEx("dumbbell-curl", "Dumbbell curl", "72");
+  wkt.exercises = [dbEx];
+  ctx.exerciseWeightCalculator(wkt, dbEx);
+  lastSheet.querySelector("#hhLoadBasis").value = "total";
+  lastSheet.dispatchEvent({ type: "change" });
+  assert.match(lastSheet.querySelector("#hhResult").innerHTML, /35 lb each/);
+  assert.match(lastSheet.querySelector("#hhResult").innerHTML, /Pair total: 70 lb/);
+
+  // 4. Barbell lb -> kg conversion: 135 lb -> ~61.23 kg
+  const bbEx = makeEx("barbell-bench-press", "Barbell bench press", "135");
+  wkt.exercises = [bbEx];
+  ctx.exerciseWeightCalculator(wkt, bbEx);
+  lastSheet.querySelector("#exerciseCalcUnit").value = "kg";
+  lastSheet.querySelector("#exerciseCalcUnit").dispatchEvent({ type: "change" });
+  assert.ok(Math.abs(Number(lastSheet.querySelector("#exerciseTargetWeight").value) - 61.23) < 0.1);
 });

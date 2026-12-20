@@ -11612,7 +11612,18 @@ function exerciseWeightCalculator(workout,exercise){
     }
     if(left>1e-7)result.insertAdjacentHTML("beforeend",warning(`Not exact with your plates — ${plateShortfall(left)} ${unit} short ${points===2?"per side":"on the loading horn"}.`));
   }
-  unitInput?.addEventListener("change", () => { reverseSelected = []; drawReverseChips(); update(); });
+  let prevCalcUnit = calcUnit;
+  unitInput?.addEventListener("change", () => {
+    const nextU = unitInput.value === "kg" ? "kg" : "lb";
+    const cur = Number(targetInput.value.trim());
+    if (nextU !== prevCalcUnit && Number.isFinite(cur) && cur > 0) {
+      targetInput.value = String(Number((nextU === "kg" ? cur * KG : cur / KG).toFixed(2)));
+    }
+    prevCalcUnit = nextU;
+    reverseSelected = [];
+    drawReverseChips();
+    update();
+  });
   dialog.addEventListener("input",update);
   dialog.addEventListener("change",update);
   update();
@@ -16127,7 +16138,9 @@ function coachAppSnapshot(question=""){
   if(S.settings.bodyOn)lines.push(`Body: ${S.profile?.weightLb?`profile weight ${S.profile.weightLb} lb`:"no profile weight"}; ${rows.length?`${rows.length} measurement days, latest ${last.date}`:"no measurements logged"} (read tool "body" for details).`);
   // The athlete's saved event (Train for an event), read-only, so Coach can talk about their preparation.
   try{const ev=coachEventLine();if(ev)lines.push(ev);}catch{}
-  lines.push(`Settings: units ${S.settings.units}, default rest ${S.settings.restDefault} s, routine workout changes without asking ${S.settings.coachAutoApply===false?"off":"on"}.`);
+  const gymScope = activeGymCalcScope(ACTIVE);
+  const gymSpecs = S.settings?.machineSpecs?.[gymScope];
+  lines.push(`Settings: units ${S.settings.units}, bar ${S.settings.bar} lb, plates [${(S.settings.plates || []).join(",")}], active gym "${gymScope}"${gymSpecs && Object.keys(gymSpecs).length ? `, saved machineSpecs ${JSON.stringify(gymSpecs)}` : ""}, default rest ${S.settings.restDefault} s, routine workout changes without asking ${S.settings.coachAutoApply===false?"off":"on"}.`);
   return lines.join("\n");
 }
 // Warning signs reported in this conversation. Kept by the app, not left to the model: a later "it's probably nothing"
