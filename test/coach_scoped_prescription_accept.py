@@ -572,6 +572,17 @@ async def main():
         r = await say("undo that")
         await expect(r).to_contain_text("Undone.")
         await restored(); check(True, "undo restored the squat weight")
+        # "Next week" keeps a change by an amount to that one week
+        card = await say("lower squats by 10% next week")
+        await expect(card.locator('[data-act="coachChangeConfirm"]')).to_be_visible()
+        check(await page.evaluate(BLOCKS) == original, "the next-week percent review saves nothing")
+        await card.locator('[data-act="coachChangeConfirm"]').click()
+        await page.wait_for_function("async () => (await RWDB.get('programs','pa')).blocks.some(b => b.weeks.includes(2) && b.days.some(d => d.items.some(i => i.exId === 'back-squat' && i.load === '205 lb')))")
+        squats = await page.evaluate(LOADS, "back-squat")
+        check(all(x[2] == "205 lb" for x in squats if 2 in x[0]) and all(x[2] == "225 lb" for x in squats if 4 in x[0]), f"only next week's back squats are 205 lb {squats}")
+        r = await say("undo that")
+        await expect(r).to_contain_text("Undone.")
+        await restored(); check(True, "undo restored next week's squat weight")
 
         # A rest for the whole plan: every lift, or only the main lifts, through one review with undo
         card = await say("make all my rest periods 90 seconds")

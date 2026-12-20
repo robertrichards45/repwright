@@ -26559,6 +26559,7 @@ async function coachRelativeLoad(q,request){
   // "Add a set of curls on Monday": next Monday only or every Monday, asked as a bare weekday is.
   if(!request.scope&&Number.isInteger(request.dow))return coachScopedPrescription(q,{exercise:name,exId,changes,dow:request.dow,scope:null});
   if(request.scope==="program"&&Number.isInteger(request.dow))return coachScopedPrescription(q,{exercise:name,exId,changes,dow:request.dow,scope:"program"});
+  if(request.scope==="week")return coachScopedPrescription(q,{exercise:name,exId,changes,dow:null,scope:"week",...(request.nextWeek?{nextWeek:true}:{})});
   if(request.scope==="program")return coachFutureLiftTargets(q,{name,changes,reviewContext:{exerciseId:exId}});
   await coachAsk(q,`${source}. Should I change it to ${load} for your next workout only, or in every workout from now on?`,
     {kind:"openLiftTargets",request:{name,exId,changes,invalid:false}},[["occurrence","Next workout only"],["program","Every workout from now on"]]);
@@ -26588,6 +26589,7 @@ async function coachRelativeReps(q,request,program,exId,name){
   // "Add a set of curls on Monday": next Monday only or every Monday, asked as a bare weekday is.
   if(!request.scope&&Number.isInteger(request.dow))return coachScopedPrescription(q,{exercise:name,exId,changes,dow:request.dow,scope:null});
   if(request.scope==="program"&&Number.isInteger(request.dow))return coachScopedPrescription(q,{exercise:name,exId,changes,dow:request.dow,scope:"program"});
+  if(request.scope==="week")return coachScopedPrescription(q,{exercise:name,exId,changes,dow:null,scope:"week",...(request.nextWeek?{nextWeek:true}:{})});
   if(request.scope==="program")return coachFutureLiftTargets(q,{name,changes,reviewContext:{exerciseId:exId}});
   await coachAsk(q,`Your next ${name} is planned for ${before} reps. Should I change it to ${reps} reps for your next workout only, or in every workout from now on?`,
     {kind:"openLiftTargets",request:{name,exId,changes,invalid:false}},[["occurrence","Next workout only"],["program","Every workout from now on"]]);
@@ -26616,6 +26618,7 @@ async function coachRelativeSets(q,request,program,exId,name){
   // "Add a set of curls on Monday": next Monday only or every Monday, asked as a bare weekday is.
   if(!request.scope&&Number.isInteger(request.dow))return coachScopedPrescription(q,{exercise:name,exId,changes,dow:request.dow,scope:null});
   if(request.scope==="program"&&Number.isInteger(request.dow))return coachScopedPrescription(q,{exercise:name,exId,changes,dow:request.dow,scope:"program"});
+  if(request.scope==="week")return coachScopedPrescription(q,{exercise:name,exId,changes,dow:null,scope:"week",...(request.nextWeek?{nextWeek:true}:{})});
   if(request.scope==="program")return coachFutureLiftTargets(q,{name,changes,reviewContext:{exerciseId:exId}});
   await coachAsk(q,`Your next ${name} is planned for ${from} ${from===1?"set":"sets"}. Should I change it to ${sets} ${sets===1?"set":"sets"} for your next workout only, or in every workout from now on?`,
     {kind:"openLiftTargets",request:{name,exId,changes,invalid:false}},[["occurrence","Next workout only"],["program","Every workout from now on"]]);

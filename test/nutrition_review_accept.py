@@ -324,28 +324,30 @@ async def photo_review_extra_views(browser):
     meals=lambda:page.evaluate("()=>RWDB.all('meals')")
     before=await meals()
 
+    # Chromium resizes and compares the real image off the main thread.
+    # The shared runner can be busy with other browser suites.
     async def add(photo):
         async with page.expect_file_chooser() as chooser:
             await add_view.click()
         await (await chooser.value).set_files(photo)
 
     await select_primary_meal_photo(page, red)
-    await expect(previews).to_have_count(1)
+    await expect(previews).to_have_count(1, timeout=15000)
     await details.fill("One meal, half the rice")
     await add({**red,"name":"same-bytes-rename.png"})
     await expect(draft.get_by_role("status")).to_contain_text("That photo is already selected. Your preview is unchanged.")
-    await expect(previews).to_have_count(1)
+    await expect(previews).to_have_count(1, timeout=15000)
     await add(blue)
-    await expect(previews).to_have_count(2)
+    await expect(previews).to_have_count(2, timeout=15000)
     await add(green)
-    await expect(previews).to_have_count(3)
+    await expect(previews).to_have_count(3, timeout=15000)
     await expect(draft).to_contain_text("Up to three views of one meal. Remove a view to replace it.")
     await expect(draft.get_by_role("button",name="Replace all meal views",exact=True)).to_be_visible()
     await expect(add_view).to_have_count(0)
     await draft.get_by_role("button",name="Remove meal photo view 2",exact=True).click()
-    await expect(previews).to_have_count(2)
+    await expect(previews).to_have_count(2, timeout=15000)
     await add(amber)
-    await expect(previews).to_have_count(3)
+    await expect(previews).to_have_count(3, timeout=15000)
     await expect(details).to_have_value("One meal, half the rice")
     assert not asks and await meals()==before
 
