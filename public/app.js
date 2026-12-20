@@ -14029,7 +14029,8 @@ function deviceChecksCard() {
   </section>`;
 }
 let ownerData = null, ownerError = "", ownerLoadVersion = 0, ownerLoading = false, ownerFilters = {env:"", build:"", feature:"", severity:"", platform:""};
-let ownerOpsExtra = { feedback: null, entitlements: null, automation: null, repairs: null, launchBanner: null, launchChecked: false, launchDeferred: false };
+let ownerOpsExtra = { feedback: null, entitlements: null, automation: null, repairs: null, commandCenter: null, launchBanner: null, launchChecked: false, launchDeferred: false };
+let ownerCommandState = { tab: "overview", period: "30d", subQuery: "", advisorMessages: [] };
 async function checkOwnerLaunchPriority(force = false) {
   if (!SERVER.owner) return;
   if (ownerOpsExtra.launchChecked && !force) return;
@@ -14096,6 +14097,9 @@ VIEWS.owner = () => {
   const usage = d.usage;
   const matchesCurrent = build => !!SERVER.commit && typeof build === "string" && build.endsWith("+" + SERVER.commit);
   const buildEvidence = i => i.builds.some(matchesCurrent) ? "Recorded on current server revision" : i.builds.some(b => /\+[a-f0-9]{7,40}$/i.test(b)) ? "Recorded on another revision; retest current" : "Revision unknown; retest current";
+  if (window.RWOwnerCommandCenter && ownerOpsExtra.commandCenter) {
+    return `<div class="stack owner-center">${head}${window.RWOwnerCommandCenter.render({ ownerData, ownerOpsExtra, state: ownerCommandState, deviceChecksHtml: deviceChecksCard() })}</div>`;
+  }
   const exec = ownerOpsExtra.automation?.executiveHealth || null;
   const healthBanner = exec && (exec.overallHealth === "critical" || ownerOpsExtra.automation?.launchStatus === "action_required")
     ? `<section class="card stack" id="ownerCriticalBanner" role="alert" style="border-left:4px solid var(--crimson,#d92b4b);background:rgba(217,43,75,0.08)">
@@ -14208,7 +14212,49 @@ VIEWS.owner.after = () => {
     if (!ownerOpsExtra.entitlements) ownerFetch("api/owner/entitlements").then(r => { ownerOpsExtra.entitlements = r; if (routeName() === "owner") render(); }).catch(() => {});
     if (!ownerOpsExtra.automation) ownerFetch("api/owner/automation").then(r => { ownerOpsExtra.automation = r; ownerOpsExtra.launchBanner = r.launchStatus === "action_required" ? r : null; if (routeName() === "owner") render(); }).catch(() => {});
     if (!ownerOpsExtra.repairs) ownerFetch("api/owner/repairs").then(r => { ownerOpsExtra.repairs = r; if (routeName() === "owner") render(); }).catch(() => {});
+    if (!ownerOpsExtra.commandCenter) ownerFetch("api/owner/command-center?period=" + encodeURIComponent(ownerCommandState.period || "30d")).then(r => { ownerOpsExtra.commandCenter = r; if (routeName() === "owner") render(); }).catch(() => {});
   }
+  $$("[data-oc-tab]").forEach(btn => btn.onclick = () => { ownerCommandState.tab = btn.dataset.ocTab; render(); });
+  $("[data-oc-period]")?.addEventListener("change", e => {
+    ownerCommandState.period = e.target.value;
+    ownerOpsExtra.commandCenter = null;
+    render();
+  });
+  $("[data-oc-sub-search]")?.addEventListener("input", e => { ownerCommandState.subQuery = e.target.value; render(); });
+  $$("[data-oc-layout]").forEach(btn => btn.onclick = async () => {
+    try { await ownerFetch("api/owner/preferences", { method: "POST", body: JSON.stringify({ layout: btn.dataset.ocLayout }) }); ownerOpsExtra.commandCenter = null; render(); toast(`Layout: ${btn.dataset.ocLayout}`); }
+    catch (e) { toast(`Failed: ${e.message}`); }
+  });
+  $$("[data-oc-act]").forEach(btn => btn.onclick = async () => {
+    const act = btn.dataset.ocAct;
+    if (act === "importAudit") {
+      try { const r = await ownerFetch("api/owner/repairs/import-audit", { method: "POST", body: "{}" }); ownerOpsExtra.commandCenter = null; ownerOpsExtra.repairs = null; render(); toast(`Synced ${r.imported || 0} audit items.`); }
+      catch (e) { toast(`Sync failed: ${e.message}`); }
+    } else if (act === "downloadBackup") {
+      try { const snap = await ownerFetch("api/owner/backup/export"); const blob = new Blob([JSON.stringify(snap, null, 2)], { type: "application/json" }); const a = document.createElement("a"); a.href = URL.createObjectURL(blob); a.download = `beyondrep-backup-${new Date().toISOString().slice(0, 10)}.json`; a.click(); toast("Backup exported."); }
+      catch (e) { toast(`Export failed: ${e.message}`); }
+    }
+  });
+  const askAdvisor = async q => {
+    if (!q) return;
+    ownerCommandState.advisorMessages.push({ role: "user", text: q });
+    render();
+    try {
+      const res = await ownerFetch("api/owner/advisor", { method: "POST", body: JSON.stringify({ question: q, period: ownerCommandState.period }) });
+      ownerCommandState.advisorMessages.push({ role: "assistant", text: res.answer || "No answer returned." });
+      render();
+    } catch (e) {
+      ownerCommandState.advisorMessages.push({ role: "assistant", text: `Error: ${e.message}` });
+      render();
+    }
+  };
+  $$("[data-oc-ask]").forEach(btn => btn.onclick = () => void askAdvisor(btn.dataset.ocAsk));
+  $("[data-oc-advisor-form]")?.addEventListener("submit", e => {
+    e.preventDefault();
+    const inp = $("#ocAdvisorInput");
+    const q = inp?.value?.trim();
+    if (q) { inp.value = ""; void askAdvisor(q); }
+  });
   $$("[data-owner-alert-ack]").forEach(btn => btn.onclick = async () => {
     try { await ownerFetch("api/owner/alerts/ack", {method:"POST", body:JSON.stringify({id:btn.dataset.ownerAlertAck})}); ownerOpsExtra.automation = null; render(); toast("Alert acknowledged."); }
     catch (e) { toast(`Failed: ${e.message}`); }

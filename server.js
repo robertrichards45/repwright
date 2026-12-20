@@ -13,7 +13,7 @@ const { createGenericSpeechCache } = require("./generic-speech-cache");
 const { createUsageLedger } = require("./ai-usage");
 const { createRequestGate, createRouteWindow } = require("./ai-request-limits");
 const { createLiveBudgetGuard } = require("./ai-budget-store");
-const { buildBusinessSummary } = require("./owner-business-advisor");
+const { buildBusinessSummary, buildCommandCenterData, answerOwnerAdvisorQuestion } = require("./owner-business-advisor");
 const { evaluateOperations } = require("./owner-ops-monitor");
 const { createOwnerAutomationStore } = require("./owner-automation-store");
 const { createRepairPipeline } = require("./repair-manager");
@@ -575,6 +575,79 @@ const server = http.createServer(async (req, res) => {
         let body; try { body = await readBody(req, 8000); } catch { return send(res, 400, {error:"Invalid request."}); }
         const r = OWNER_AUTOMATION.recordRegressionProtection(body);
         return r.ok ? send(res, 200, r, undefined, noStore) : send(res, r.status || 400, r, undefined, noStore);
+      }
+      if (p === "/api/owner/command-center" && req.method === "GET") {
+        const requests = requestGate.status();
+        const feedbackItems = FEEDBACK.enabled ? FEEDBACK.list({ limit: 200 }) : [];
+        const openSupportTickets = feedbackItems.filter(f => f.status !== "resolved").length;
+        const opsStatus = evaluateOperations({
+          dailyRequests: requests.dailyRequests,
+          dailyLimit: requests.dailyLimit,
+          providerConfigured: !!PROVIDER,
+          aiPaused: requests.paused,
+          openSupportTickets,
+          coverageLimited: true,
+        });
+        const pipe = REPAIR_PIPELINE.summary();
+        const repairQueue = DIAG.repairQueue({ regressionRegistry: OWNER_AUTOMATION.getRegressionRegistry(), dispatchConfigured: pipe.dispatchConfigured });
+        const automationSummary = OWNER_AUTOMATION.buildPrioritySummary({ opsStatus, repairQueue, openSupportTickets });
+        const diagnosticsReport = DIAG.report({});
+        const entitlementsSummary = ENTITLEMENTS.listSummary();
+        const cc = buildCommandCenterData({
+          period: q.period || OWNER_AUTOMATION.getDashboardPrefs().period || "30d",
+          customStart: q.start || null,
+          customEnd: q.end || null,
+          entitlementsSummary,
+          budgetStatus: budgetGuard.status(),
+          requestStatus: requests,
+          opsStatus,
+          repairPipeline: pipe,
+          automationSummary,
+          diagnosticsReport,
+          feedbackItems,
+          currentRevision: CURRENT_REVISION,
+          latestTestFlightBuild: process.env.RW_LATEST_TESTFLIGHT_BUILD || "1.5.1 (1001.24.1) — ASC",
+          deploymentEnv: process.env.RAILWAY_ENVIRONMENT_NAME || "local",
+          providerConfigured: !!PROVIDER,
+          hostingMonthlyUsd: Number(process.env.RW_HOSTING_MONTHLY_USD || 20),
+        });
+        return send(res, 200, { ...cc, dashboardPrefs: OWNER_AUTOMATION.getDashboardPrefs(), automation: automationSummary, opsStatus }, undefined, noStore);
+      }
+      if (p === "/api/owner/advisor" && req.method === "POST") {
+        let body; try { body = await readBody(req, 8000); } catch { return send(res, 400, {error:"Invalid request."}); }
+        const requests = requestGate.status();
+        const feedbackItems = FEEDBACK.enabled ? FEEDBACK.list({ limit: 200 }) : [];
+        const openSupportTickets = feedbackItems.filter(f => f.status !== "resolved").length;
+        const opsStatus = evaluateOperations({ dailyRequests: requests.dailyRequests, dailyLimit: requests.dailyLimit, providerConfigured: !!PROVIDER, aiPaused: requests.paused, openSupportTickets, coverageLimited: true });
+        const pipe = REPAIR_PIPELINE.summary();
+        const repairQueue = DIAG.repairQueue({ regressionRegistry: OWNER_AUTOMATION.getRegressionRegistry(), dispatchConfigured: pipe.dispatchConfigured });
+        const automationSummary = OWNER_AUTOMATION.buildPrioritySummary({ opsStatus, repairQueue, openSupportTickets });
+        const cc = buildCommandCenterData({
+          period: body?.period || "30d",
+          entitlementsSummary: ENTITLEMENTS.listSummary(),
+          budgetStatus: budgetGuard.status(),
+          requestStatus: requests,
+          opsStatus,
+          repairPipeline: pipe,
+          automationSummary,
+          diagnosticsReport: DIAG.report({}),
+          feedbackItems,
+          currentRevision: CURRENT_REVISION,
+          latestTestFlightBuild: process.env.RW_LATEST_TESTFLIGHT_BUILD || "1.5.1 (1001.24.1) — ASC",
+          deploymentEnv: process.env.RAILWAY_ENVIRONMENT_NAME || "local",
+          providerConfigured: !!PROVIDER,
+        });
+        const ans = await answerOwnerAdvisorQuestion({
+          question: body?.question || "",
+          commandCenterData: cc,
+          apiKey: process.env.OPENAI_API_KEY || "",
+        });
+        return ans.ok ? send(res, 200, ans, undefined, noStore) : send(res, 400, ans, undefined, noStore);
+      }
+      if (p === "/api/owner/preferences" && req.method === "POST") {
+        let body; try { body = await readBody(req, 8000); } catch { return send(res, 400, {error:"Invalid request."}); }
+        const r = OWNER_AUTOMATION.saveDashboardPrefs(body || {});
+        return r.ok ? send(res, 200, r, undefined, noStore) : send(res, 500, r, undefined, noStore);
       }
       if (p === "/api/owner/backup/export" && req.method === "GET") {
         const snap = {
