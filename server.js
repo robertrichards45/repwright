@@ -100,6 +100,20 @@ const FEEDBACK = createFeedbackStore(process.env.RW_FEEDBACK_FILE, {publicDir:PU
 const { createDiagnosticsStore } = require("./diagnostics-store");
 const DIAG_DIR = process.env.RW_DIAGNOSTICS_DIR?.trim() || (process.env.RW_FEEDBACK_FILE ? path.dirname(process.env.RW_FEEDBACK_FILE) : "");
 const DIAG = createDiagnosticsStore(DIAG_DIR, {publicDir:PUB, ownerKey:process.env.RW_OWNER_KEY || "", warn:console.warn});
+const { createCoachMemoryStore } = require("./coach-memory-store");
+const { createCoachMemoryRoutes } = require("./coach-memory-routes");
+// Account data must never fall back to the app image or a diagnostics location.
+const memoryMount = process.env.RAILWAY_VOLUME_MOUNT_PATH?.trim();
+const MEMORY_DB_FILE = process.env.RW_COACH_MEMORY_FILE?.trim() ||
+  (process.env.RAILWAY_ENVIRONMENT_NAME === "production" && memoryMount === "/data" && fs.existsSync(memoryMount)
+    ? path.join(memoryMount, "coach-memory", "coach.sqlite") : "");
+let MEMORY_STORE = {enabled:false};
+try { MEMORY_STORE = createCoachMemoryStore(MEMORY_DB_FILE, {publicDir:PUB, warn:console.warn}); }
+catch { console.warn("Persistent Coach memory unavailable; local Coach and workouts remain available."); }
+const allowMemory = createRouteWindow({requests:60});
+const MEMORY_ROUTES = createCoachMemoryRoutes(MEMORY_STORE, {
+  send, readBody, sameOrigin:sameDeviceOrigin, allowRate:allowMemory,
+});
 function usageSummary() {
   // Counts by feature from the private AI usage ledger (no content, no cost estimate).
   const file = process.env.RW_USAGE_LEDGER_FILE;
@@ -290,7 +304,7 @@ const server = http.createServer(async (req, res) => {
         ...(protectedAI && retiringModels().length ? {modelRetirements:retiringModels()} : {}),
         provider:protectedAI ? PROVIDER?.name || null : null,
         ...(device?{deviceAccess:{enabled:true,authorized:device.authorized,pending:device.pending}}:{}),
-        reports:FEEDBACK.enabled, diagnostics:DIAG.enabled, owner:!!DIAG.ownerReady, audioCache:audioCacheReady, guidedCueLookup:audioCacheReady,
+        reports:FEEDBACK.enabled, diagnostics:DIAG.enabled, owner:!!DIAG.ownerReady, coachMemory:MEMORY_STORE.enabled, audioCache:audioCacheReady, guidedCueLookup:audioCacheReady,
         limits:{perMinute:PER_MINUTE, daily:requestGate.dailyLimit > 0 ? requestGate.dailyLimit : null},
         disabled:SWITCHES.disabled,
         // BR3-20: which deployed commit is answering, so incidents name the exact build. Public anyway (open repository).
@@ -298,6 +312,9 @@ const server = http.createServer(async (req, res) => {
         // Automatic updates: the deployed web app's content fingerprint, and the oldest compatible iPhone app version.
         web:WEB_BUILD, minNative:MIN_NATIVE
       }, undefined, {"Cache-Control":"no-store",...(device?.renewCookie?{"Set-Cookie":device.renewCookie}:{})});
+    }
+    if (p.startsWith("/api/coach-memory")) {
+      return await MEMORY_ROUTES.handle(req, res, p, url, DEVICE_ACCESS);
     }
     if (p.startsWith("/api/ai-access/")) {
       const noStore={"Cache-Control":"no-store"};
@@ -456,9 +473,12 @@ const server = http.createServer(async (req, res) => {
               : "The model didn't answer. Try again in a moment."});
           }
         }
+        if ((p === "/api/live-coach" || p === "/api/ai" && body.task === "coach") && !MEMORY_ROUTES.matchesScope(req, DEVICE_ACCESS))
+          return send(res, 409, {error:"Coach memory account changed. Reopen Coach before continuing."});
         if (p === "/api/live-coach") {
+          const enrichedLive = {...body, context:MEMORY_ROUTES.enrichLiveContext(req, body.context, DEVICE_ACCESS)};
           const sdp = await voiceAttempt("realtime-connect", liveModel(process.env.OPENAI_REALTIME_MODEL?.trim() || "gpt-realtime-1.5"),
-            () => startCoachCall(PROVIDER,body));
+            () => startCoachCall(PROVIDER, enrichedLive));
           return send(res, 200, sdp, "application/sdp", {"Cache-Control":"no-store"});
         }
         if (p === "/api/voice" || p === "/api/guided-voice") {
@@ -496,7 +516,7 @@ const server = http.createServer(async (req, res) => {
             return audio ? send(res, 200, audio, mime, {"Cache-Control":"no-store"}) : send(res, 400, {error:"Invalid voice selection."});
           } catch { return send(res, 502, {error:"AI voice unavailable."}); }
         }
-        return send(res, 200, await aiTask(body));
+        return send(res, 200, await aiTask(MEMORY_ROUTES.enrichCoachBody(req, body, DEVICE_ACCESS)));
       } finally { lease.release(); }
     }
     // Unknown API paths answer as API errors instead of falling back to the app shell.
@@ -554,7 +574,7 @@ function shutdown(signal) {
   if (stopping) return;
   stopping = true;
   console.log(`BeyondRep stopping (${signal}); finishing open requests.`);
-  server.close(() => process.exit(0));
+  server.close(() => { try { if (MEMORY_STORE.enabled) MEMORY_STORE.close(); } catch {} process.exit(0); });
   server.closeIdleConnections?.();
   setTimeout(() => { server.closeAllConnections?.(); process.exit(0); }, 10000).unref();
 }

@@ -2807,6 +2807,14 @@ window.RWPremium = (() => {
       }
     }
     function holdMusicForCoach(){
+      try{
+        window.RWCoachAudioSession?.shared?.setMusicAdapter?.({
+          getVolume:()=>musicPlayer&&typeof musicPlayer.volume==="number"?musicPlayer.volume:1,
+          setVolume:v=>{try{if(musicPlayer&&Number.isFinite(v))musicPlayer.volume=Math.max(0,Math.min(1,v));}catch{}},
+          duck:gain=>{try{if(musicPlayer&&!musicPlayer.paused)musicPlayer.volume=Math.max(0,Math.min(1,gain));}catch{}},
+          restore:vol=>{try{if(musicPlayer&&typeof vol==="number")musicPlayer.volume=Math.max(0,Math.min(1,vol));}catch{}},
+        });
+      }catch{}
       // This lease covers only an audio file the athlete chose inside
       // BeyondRep. It never touches system music or another app.
       if(!musicSource||!musicPlayer||musicPlayer.ended||document.hidden||

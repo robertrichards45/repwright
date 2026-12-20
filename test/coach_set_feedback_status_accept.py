@@ -1,4 +1,5 @@
 """Typed Coach checks exactly the latest set, without exposing notes or using AI."""
+import json
 import asyncio
 import os
 from playwright.async_api import async_playwright, expect
@@ -87,7 +88,7 @@ async def unfinished_manual_row_revokes_its_live_feedback(browser):
 async def main():
     async with async_playwright() as p:
         browser = await p.chromium.launch(executable_path=CHROMIUM)
-        ctx = await browser.new_context(viewport={"width":390,"height":844}, is_mobile=True, service_workers="block")
+        ctx = await browser.new_context(viewport={"width":390,"height":844}, is_mobile=True)
         requests = []
         async def route(r):
             if not r.request.url.startswith(BASE + "/"):
@@ -255,8 +256,16 @@ async def main():
           await RWDB.put('kv','active',active);
         }""")
         await page.reload()
-        await expect(field).to_be_visible()
-        exact_with_overall=await page.evaluate("async()=>[await RWDB.get('kv','active'),await RWDB.all('sessions')]")
+        # Preserve real offline reloads through the service worker. Poll the
+        # mounted Coach page so an update navigation cannot interrupt the read.
+        checkpoint=await page.wait_for_function("""async()=>{
+          if (!document.querySelector('#coachIn') || !window.RWDB) return false;
+          const active=await RWDB.get('kv','active');
+          if (active?.exercises?.[0]?.feedback?.effort!=='right') return false;
+          return JSON.stringify([active,await RWDB.all('sessions')]);
+        }""")
+        exact_with_overall=json.loads(await checkpoint.json_value())
+        await checkpoint.dispose()
         await ask("Was my exercise feedback saved?", "Exercise feedback was saved for Barbell bench press")
         await expect(page.locator("#chat .msg.a").last).not_to_contain_text("Private overall exercise note")
         await page.goto(BASE+"/#train")
