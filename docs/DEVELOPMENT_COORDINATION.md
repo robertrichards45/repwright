@@ -19,6 +19,12 @@ From this change on:
   needs a newer shell; the app then shows a single TestFlight/App Store notice.
 - Tests that need the cache name should match `rw-` excluding `rw-vendor` and `rw-exercise-art`, not `rw-v`.
 
+## Codex · diagnostic attribution and cancellation race repair · 2026-12-20
+
+- Branch `fix/diagnostic-report-coach-cancel`, based on `25b772d`. Open #1020 (exercise placement) and #1021 (browser station locator) are separate work; retain their changes.
+- Narrow scope: `public/live-coach.js` response ID cancellation and nonfatal cancellation acknowledgement; diagnostic aggregation, Owner Center evidence labels, and corresponding tests. No changes to Guided, microphone consent, native background behavior, pricing, or workout writes. Routine telemetry no longer counts as defects; text reply rates are labeled separately from voice interruptions, and environmental warnings are classified separately. Historical revisions remain unverified until current-build reproduction; do not bulk-resolve prior incidents.
+- Local targeted Node tests: 29 passed; app syntax passed. Hosted checks and physical-device acceptance still required. No paid provider calls or private report contents are included.
+
 ## Claude · Learning Center, tutorials and user assistance · 2026-12-19
 
 - Owner directive (onboarding, Learning Center, user assistance). Branch `claude/learning-center`. Details, rules and outstanding items: [Learning Center](LEARNING_CENTER.md).
@@ -512,3 +518,8 @@ Dot is working on device-saved memory retrieval and workout substitutions on the
 ## Codex · adaptive Nutrition review · 2026-12-19
 
 - Owner provided Claude's handoff for #973 (open scanner and fill the camera frame), then the unfinished adaptive nutrition estimator. Verify and merge #973 on its own after its required checks. Adaptive work uses a separate branch and the existing review and target controls. It adds deterministic, evidence-confirmed estimation, explicit target confirmation, exact local transaction/readback and Undo. The scope is limited to Nutrition review and Coach's adaptive question response. Native Watch, workouts, other Coach edits, restaurant sources and other active branches remain under their owners.
+
+
+## Codex · Voice Studio real AI preview · 2026-12-20
+- Branch `fix/coach-preview-real-ai-voice` from `b707539`. Scope: Voice Studio settings handlers in `public/app.js`, Drill Instructor delivery/cache profile in `public/coach-personalities.js`, and `test/voice-studio-ai.test.cjs`; no Guided, native Watch, or workouts writes. Preserve other active PRs.
+- Remove undefined request helper and automatic phone-voice sample fallback; authenticated, consented AI preview uses the selected personality, voice and intensity, and Use This Personality saves that same selection. Stop and dismiss release sample playback. Full Drill Instructor has distinctive non-abusive performance instructions. 15 targeted local tests passed; actual audio and physical hardware not verified. No paid calls.

@@ -13996,26 +13996,28 @@ VIEWS.owner = () => {
   const feats = Object.entries(d.features || {});
   const cmp = d.comparison;
   const usage = d.usage;
+  const matchesCurrent = build => !!SERVER.commit && typeof build === "string" && build.endsWith("+" + SERVER.commit);
+  const buildEvidence = i => i.builds.some(matchesCurrent) ? "Recorded on current server revision" : i.builds.some(b => /\+[a-f0-9]{7,40}$/i.test(b)) ? "Recorded on another revision; retest current" : "Revision unknown; retest current";
   return `<div class="stack owner-center">${head}${deviceChecksCard()}
     <section class="card stack"><div class="row between"><h2>Overview</h2><button class="btn sm" data-act="ownerRefresh">Refresh</button></div>
       <div class="owner-tiles">
         ${tile("Testers", ownerMetric(o.testers))}${tile("Active today", ownerMetric(o.activeTesters))}${tile("Sessions", ownerMetric(o.sessions))}${tile("Sessions today", ownerMetric(o.sessionsToday))}
-        ${tile("Crash-free sessions", ownerMetric(o.crashFree, "%"))}${tile("Coach requests answered", ownerMetric(o.coachSuccess, "%"))}${tile("Silent failures", ownerMetric(o.silentFailure, "%"))}${tile("Average AI reply", o.aiResponseMs == null ? ownerMetric(null) : ownerMetric((o.aiResponseMs / 1000).toFixed(1), " s"))}
+        ${tile("Crash-free sessions", ownerMetric(o.crashFree, "%"))}${tile("Observed text Coach turns answered", ownerMetric(o.coachSuccess, "%"))}${tile("Recorded text silent failures", ownerMetric(o.silentFailure, "%"))}${tile("Recorded voice interruptions", ownerMetric(o.voiceInterruptions))}${tile("Average AI reply", o.aiResponseMs == null ? ownerMetric(null) : ownerMetric((o.aiResponseMs / 1000).toFixed(1), " s"))}
         ${tile("Unresolved issues", `<b>${d.issues.filter(i => i.unresolved).length}</b>`)}${tile("Critical & high", `<b>${d.issues.filter(i => i.unresolved && ["critical", "error"].includes(i.severity)).length}</b>`)}${tile("Recovered automatically", `<b>${o.recovered || 0}</b>`)}${tile("Recoveries that failed", `<b>${o.recoveryFailed || 0}</b>`)}
       </div>
-      <p class="small mute" style="margin:0">${d.totalEvents} recorded events${d.automatedEvents ? ` · ${d.automatedEvents} from automated tests kept separate` : ""}. Generated ${esc(new Date(d.generated).toLocaleString())}.</p></section>
+      <p class="small mute" style="margin:0">Overview includes recorded history, not only the installed revision. A text reply does not prove a saved action. ${d.totalEvents} recorded events${d.automatedEvents ? ` · ${d.automatedEvents} from automated tests kept separate` : ""}. Generated ${esc(new Date(d.generated).toLocaleString())}.</p></section>
     <section class="card stack"><h2>Filters</h2><div class="owner-filters">
       ${sel("env", "Environment", [["testflight", "iPhone beta"], ["web", "Web"], ["development", "Development"], ["automated", "Automated tests"], ["all", "Everything"]])}
       ${sel("build", "Build", (d.builds || []).map(b => [b, b]))}${sel("feature", "Feature", (window.RWDiagnostics?.FEATURES || []).map(x => [x, x]))}
       ${sel("severity", "At least", [["critical", "Critical"], ["error", "High"], ["warn", "Medium"]])}${sel("platform", "Device", (d.platforms || []).map(p => [p, p]))}</div></section>
-    <section class="card stack"><h2>Feature reliability</h2><div class="list">${feats.map(([k, v]) => `<div class="li row between"><span>${esc(k)}</span><span class="small">${v ? `${v.events} events · ${v.failures} failures${v.recovered ? ` · ${v.recovered} recovered` : ""}` : '<span class="mute">Not measured yet</span>'}</span></div>`).join("")}</div></section>
+    <section class="card stack"><h2>Feature reliability</h2><div class="list">${feats.map(([k, v]) => `<div class="li row between"><span>${esc(k)}</span><span class="small">${v ? `${v.events} events · ${v.failures} failures${v.environmental ? ` · ${v.environmental} environmental warnings` : ""}${v.recovered ? ` · ${v.recovered} recovered` : ""}` : '<span class="mute">Not measured yet</span>'}</span></div>`).join("")}</div></section>
     <section class="card stack"><div class="row between"><h2>Issues</h2><button class="btn sm" data-act="ownerExport">Export report</button></div>
       ${d.issues.length ? d.issues.map(i => `<details class="owner-issue sev-${esc(i.severity)}"><summary><span class="owner-sev">${sev[i.severity] || i.severity}</span><b>${esc(i.label)}</b><span class="small mute">${i.count}× · ${i.testers || "?"} tester${i.testers === 1 ? "" : "s"} · ${esc(i.status)}${i.returned ? " · came back" : ""}</span></summary>
-        <p class="small">Feature: ${esc(i.feature)}${i.stage ? ` · stopped at: ${esc(i.stage)}` : ""}${i.op ? ` · operation: ${esc(i.op)}` : ""}<br>First ${esc(new Date(i.first).toLocaleString())} · last ${esc(new Date(i.last).toLocaleString())}<br>Builds: ${esc(i.builds.join(", ") || "unknown")} · Devices: ${esc(i.devices.join(", "))}${i.recovered ? `<br>Recovered automatically ${i.recovered} of ${i.count} times${i.stillFailing ? "; the underlying defect is still there" : ""}` : ""}</p>
+        <p class="small">Feature: ${esc(i.feature)}${i.stage ? ` · stopped at: ${esc(i.stage)}` : ""}${i.op ? ` · operation: ${esc(i.op)}` : ""}<br>First ${esc(new Date(i.first).toLocaleString())} · last ${esc(new Date(i.last).toLocaleString())}<br>Builds: ${esc(i.builds.join(", ") || "unknown")} · ${esc(buildEvidence(i))} · Devices: ${esc(i.devices.join(", "))}${i.recovered ? `<br>Recovered automatically ${i.recovered} of ${i.count} times${i.stillFailing ? "; the underlying defect is still there" : ""}` : ""}</p>
         <div class="row"><label class="f" style="margin:0">Status<select data-owner-status="${esc(i.id)}">${statusOpts.map(x => `<option ${x === i.status || (i.status === "reopened" && x === "new") ? "selected" : ""}>${x}</option>`).join("")}</select></label>
         <button class="btn sm" data-act="ownerDirective" data-id="${esc(i.id)}">Repair directive</button></div></details>`).join("") : '<p class="mute">No issues recorded for these filters.</p>'}</section>
-    <section class="card stack"><h2>Build comparison</h2>${cmp ? `<p>${esc(cmp.older.build)}: ${cmp.older.issues} issues, ${cmp.older.events} events, ${cmp.older.sessions} sessions<br>${esc(cmp.newer.build)}: ${cmp.newer.issues} issues, ${cmp.newer.events} events, ${cmp.newer.sessions} sessions</p>
-      ${cmp.introduced.length ? `<p><b>New in ${esc(cmp.newer.build)}:</b> ${cmp.introduced.map(x => esc(x.label)).join("; ")}</p>` : "<p>No new issues in the latest build.</p>"}${cmp.returned.length ? `<p><b>Came back:</b> ${cmp.returned.map(x => esc(x.label)).join("; ")}</p>` : ""}` : '<p class="mute">Needs events from at least two builds.</p>'}</section>
+    <section class="card stack"><h2>Observed build comparison</h2><p class="small mute">Sorted by first recorded activity, not release order. Older or unattributed incidents are not proof of a current regression.</p>${cmp ? `<p>${esc(cmp.older.build)}: ${cmp.older.issues} issues, ${cmp.older.events} events, ${cmp.older.sessions} sessions<br>${esc(cmp.newer.build)}: ${cmp.newer.issues} issues, ${cmp.newer.events} events, ${cmp.newer.sessions} sessions</p>
+      ${cmp.introduced.length ? `<p><b>Only observed in ${esc(cmp.newer.build)}:</b> ${cmp.introduced.map(x => esc(x.label)).join("; ")}</p>` : "<p>No distinct issues in the later-observed build.</p>"}${cmp.returned.length ? `<p><b>Came back:</b> ${cmp.returned.map(x => esc(x.label)).join("; ")}</p>` : ""}` : '<p class="mute">Needs events from at least two builds.</p>'}</section>
     <section class="card stack"><h2>AI usage</h2>${usage ? `<div class="list">${Object.entries(usage.week).sort((a, b) => b[1] - a[1]).map(([k, v]) => `<div class="li row between"><span>${esc(k)}</span><span class="small">${usage.day[k] || 0} today · ${v} this week</span></div>`).join("") || '<p class="mute">No AI requests this week.</p>'}</div><p class="small mute" style="margin:0">Request counts from the server’s usage ledger. Limits: Settings on the server (daily request limit and pause switch).</p>` : '<p class="mute">The server isn’t keeping a usage ledger.</p>'}</section>
     ${d.opsStatus || d.budget ? `<section class="card stack" id="ownerOpsAlerts"><h2>Operations & Budget Protection</h2>
       ${d.budget ? `<p class="small" style="margin:0">Monthly AI spend: <b>$${Number(d.budget.totalUsd || 0).toFixed(4)}</b> / $${Number(d.budget.globalCapUsd || 0).toFixed(2)} cap${d.budget.paused ? " · <b>PAUSED</b>" : ""}</p>` : ""}
@@ -14254,6 +14256,19 @@ VIEWS.settings = () => { const st = S.settings; const tg = (k, l) => `<label cla
   <div class="card row between"><span><b>Subscription & account</b><span class="small mute"> Tier details, Family Sharing privacy & permanent deletion</span></span><a class="btn" href="#subscriptions">Open</a></div>
   <div class="card row between"><span><b>Help & status</b><span class="small mute"> Connection checks, recovery steps and problem reports</span></span><a class="btn" href="#help">Open</a></div>
   <div class="card stack"><h3 id="settingsData" tabindex="-1">Your data</h3><p class="small mute" style="margin:0">Save your backup to Files, iCloud Drive or another device. Restoring merges new plans, workouts and custom fitness tests. Protect the backup file because it contains personal records. Progress photos have a separate encrypted backup. Private whole-workout feedback stays on this device and isn’t in the backup.</p><p class="small" role="status" style="margin:0${backupStatus().due ? ";color:var(--warn)" : ""}">${esc(backupStatus().text)}</p><div class="row"><button class="btn" data-act="backup">Save backup to Files</button><label class="btn" style="cursor:pointer">Restore from Files<input type="file" accept=".json,application/json" id="restore" hidden></label><button class="btn ghost" data-act="wipe" style="color:var(--acc-text)">Delete all data</button></div></div></div>`; };
+// Voice Studio samples must use exactly the selected AI voice, never silently imitate it with phone TTS.
+async function requestVoiceStudioSample({text,style,voice,intensity,adult}, signal) {
+  if (!aiReady() || SERVER.provider !== "openai") throw new Error("AI voice not available. Check your connection and AI settings.");
+  if (!hasAiConsent("openai")) throw new Error("Enable OpenAI in Settings → AI features to hear an AI voice sample.");
+  const response = await fetch("/api/guided-voice", {
+    method:"POST", signal,
+    headers:{"content-type":"application/json", "x-rw-pass":S.settings.aiPass || "", "x-rw-provider":"openai"},
+    body:JSON.stringify({text,style,voice,intensity,adult}),
+  });
+  if (!response.ok) throw new Error("AI voice could not play (HTTP " + response.status + "). Check AI access or try again.");
+  if (!/^audio\//i.test(response.headers.get("content-type") || "")) throw new Error("The AI voice service returned no playable audio.");
+  return response.blob();
+}
 // Owner model check: hear and read the current OpenAI models next to their replacements before the shutdowns.
 let MODEL_CHECK = null;
 const modelCheckPicks = () => (S.modelCheck && typeof S.modelCheck === "object" ? S.modelCheck : (S.modelCheck = {voice:{}, text:{}}));
@@ -14386,47 +14401,61 @@ VIEWS.settings.after = () => {
     const scenarios = P.PREVIEW_SCENARIOS || {};
     const curStyle = S.voiceStyle || "motivational";
     const curInten = P.intensityKey(S.settings.coachIntensity);
+    const curVoice = RWGuided.voices.includes(legacyCoachVoice()) ? legacyCoachVoice() : "auto";
+    let studioAudio = null, studioURL = null, studioRequest = null;
+    function stopStudioPreview() {
+      studioRequest?.abort(); studioRequest = null;
+      if (studioAudio) { studioAudio.pause(); studioAudio = null; }
+      if (studioURL) { URL.revokeObjectURL(studioURL); studioURL = null; }
+    }
     const dlg = sheet(`<div class="stack"><h3>Coach Voice Preview Studio</h3>
       <p class="small mute">Preview normal conversation, workout motivation, countdowns, rest announcements, and post-workout feedback across any personality and intensity.</p>
       <div class="grid2">
         <label class="f">Personality<select id="vpsStyle">${Object.entries(P.labels).map(([k, l]) => `<option value="${k}" ${k === curStyle ? "selected" : ""}>${esc(l)}</option>`).join("")}</select></label>
         <label class="f">Intensity<select id="vpsInten">${Object.entries(P.intensityLabelsFor?.(curStyle) || P.intensityLabels).map(([k, l]) => `<option value="${k}" ${k === curInten ? "selected" : ""}>${esc(l)}</option>`).join("")}</select></label>
       </div>
+      <label class="f">Voice<select id="vpsVoice"><option value="auto" ${curVoice === "auto" ? "selected" : ""}>Match the delivery style</option>${RWGuided.voices.map(v => `<option value="${v}" ${v === curVoice ? "selected" : ""}>${esc(v[0].toUpperCase() + v.slice(1))}</option>`).join("")}</select></label>
       <label class="f">Scenario<select id="vpsScenario">${Object.entries(scenarios).map(([k, sc]) => `<option value="${k}">${esc(sc.label)}</option>`).join("")}</select></label>
       <p class="card small" id="vpsSampleText" style="margin:0">${esc(scenarios.conversation?.text || "")}</p>
       <p class="small mute" id="vpsStatus" role="status" style="margin:0"></p>
-      <div class="row wrap"><button type="button" class="btn pri" id="vpsPlay">Play Voice Sample</button><button type="button" class="btn" id="vpsApply">Use This Personality</button><button type="button" class="btn ghost" data-act="close">Close</button></div>
-    </div>`);
-    const styleSel = $("#vpsStyle", dlg), intenSel = $("#vpsInten", dlg), scenSel = $("#vpsScenario", dlg), sampleBox = $("#vpsSampleText", dlg), statusBox = $("#vpsStatus", dlg);
+      <div class="row wrap"><button type="button" class="btn pri" id="vpsPlay">Play Voice Sample</button><button type="button" class="btn" id="vpsStop">Stop sample</button><button type="button" class="btn" id="vpsApply">Use This Personality</button><button type="button" class="btn ghost" data-act="close">Close</button></div>
+    </div>`, {onDismiss:stopStudioPreview});
+    const styleSel = $("#vpsStyle", dlg), intenSel = $("#vpsInten", dlg), scenSel = $("#vpsScenario", dlg), voiceSel = $("#vpsVoice", dlg), sampleBox = $("#vpsSampleText", dlg), statusBox = $("#vpsStatus", dlg);
     styleSel.onchange = () => {
       const k = intenSel.value;
       intenSel.innerHTML = Object.entries(P.intensityLabelsFor?.(styleSel.value) || P.intensityLabels).map(([v, l]) => `<option value="${v}" ${k === v ? "selected" : ""}>${esc(l)}</option>`).join("");
     };
     scenSel.onchange = () => { sampleBox.textContent = scenarios[scenSel.value]?.text || ""; };
+    $("#vpsStop", dlg).onclick = () => { stopStudioPreview(); statusBox.textContent = "Sample stopped."; };
     $("#vpsPlay", dlg).onclick = async () => {
+      stopStudioPreview();
+      const controller = studioRequest = new AbortController();
       const st = styleSel.value, itn = intenSel.value, txt = scenarios[scenSel.value]?.text || "";
+      const voice = voiceSel.value;
       statusBox.textContent = `Playing ${P.labels[st] || st} (${(P.intensityLabelsFor?.(st) || P.intensityLabels)[itn] || itn})…`;
       try {
-        const res = await fetch("/api/guided-voice", {
-          method: "POST",
-          headers: { "Content-Type": "application/json", ...passHeaders() },
-          body: JSON.stringify({ text: txt, style: st, voice: "auto", intensity: itn, adult: S.settings.coachAdultLanguage === true }),
-        });
-        if (res.ok) {
-          const blob = await res.blob(), url = URL.createObjectURL(blob), audio = new Audio(url);
-          audio.onended = () => URL.revokeObjectURL(url);
-          await audio.play();
-          statusBox.textContent = "Played AI voice sample.";
-          return;
-        }
-      } catch {}
-      const cue = window.speechSynthesis && P.deviceCue(txt, st, itn, window);
-      if (cue) { window.speechSynthesis.cancel(); window.speechSynthesis.speak(cue); statusBox.textContent = "Played device voice sample."; }
-      else statusBox.textContent = "Audio playback unavailable in this environment.";
+        const blob = await requestVoiceStudioSample({text:txt,style:st,voice,intensity:itn,adult:S.settings.coachAdultLanguage === true}, controller.signal);
+        if (studioRequest !== controller || controller.signal.aborted || !dlg.isConnected) return;
+        const url = studioURL = URL.createObjectURL(blob), audio = studioAudio = new Audio(url);
+        const release = () => {
+          if (studioAudio !== audio) return;
+          URL.revokeObjectURL(url); studioAudio = null; studioURL = null; studioRequest = null;
+        };
+        audio.onended = release;
+        audio.onerror = () => { if (studioAudio === audio) statusBox.textContent = "AI voice playback failed. Try again."; release(); };
+        await audio.play();
+        if (studioRequest === controller) statusBox.textContent = "Playing the selected AI voice.";
+      } catch (error) {
+        if (studioRequest !== controller || controller.signal.aborted || !dlg.isConnected) return;
+        stopStudioPreview();
+        statusBox.textContent = error?.message || "AI voice playback unavailable. Try again.";
+      }
     };
     $("#vpsApply", dlg).onclick = async () => {
       S.voiceStyle = styleSel.value;
       S.settings.coachIntensity = P.intensityKey(intenSel.value);
+      S.voiceEngine = voiceSel.value === "auto" || RWGuided.voices.includes(voiceSel.value) ? voiceSel.value : "auto";
+      stopStudioPreview();
       await saveState();
       closeSheet();
       toast(`Coach set to ${P.labels[S.voiceStyle] || S.voiceStyle}.`);

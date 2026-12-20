@@ -70,19 +70,21 @@ function createDiagnosticsStore(dir, {publicDir, ownerKey = "", warn = () => {},
     return a.length === b.length && timingSafeEqual(a, b);
   }
   function report(query = {}) {
-    const all = load(), st = statuses();
+    const all = load().filter(e => e.at >= now() - D.RETENTION_DAYS * 864e5), st = statuses();
     const env = query.env === "all" ? "" : D.ENVIRONMENTS.includes(query.env) ? query.env : "";
     // Automated test traffic is kept apart from real tester activity unless asked for.
     const real = all.filter(e => env ? e.env === env : e.env !== "automated");
     const filters = {statuses:st, build:query.build || "", feature:query.feature || "", severity:query.severity || "", platform:query.platform || "", now:now()};
     const issues = D.aggregate(real, filters).map(({samples, ...i}) => ({...i, samples:samples.slice(-3)}));
-    const builds = [...new Set(real.map(e => e.build).filter(Boolean))].sort();
+    const firstSeen = new Map();
+    for (const e of real) if (e.build) firstSeen.set(e.build, Math.min(firstSeen.get(e.build) ?? Infinity, e.at));
+    const builds = [...firstSeen.keys()].sort((a,b) => firstSeen.get(a) - firstSeen.get(b));
     const comparison = builds.length >= 2 ? D.compareBuilds(real, builds[builds.length - 2], builds[builds.length - 1], {statuses:st}) : null;
     const features = {};
     for (const f of D.FEATURES) {
       const evs = real.filter(e => e.feature === f);
-      const failures = evs.filter(e => D.SEVERITIES.indexOf(e.severity) >= 2 && e.class !== "cancelled" && e.class !== "environment");
-      features[f] = evs.length ? {events:evs.length, failures:failures.length, recovered:evs.filter(e => e.class === "recovered").length} : null;
+      const failures = evs.filter(D.isFailure);
+      features[f] = evs.length ? {events:evs.length, failures:failures.length, environmental:evs.filter(e => e.class === "environment").length, recovered:evs.filter(e => e.class === "recovered" || e.recovered === true).length} : null;
     }
     return {generated:now(), totalEvents:real.length, automatedEvents:all.filter(e => e.env === "automated").length,
       overview:D.overview(real, {now:now()}), features, issues, builds, comparison,
