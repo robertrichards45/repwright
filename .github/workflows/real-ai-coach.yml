@@ -16,8 +16,11 @@ on:
         description: "Cost estimate multiplier for the server's Coach model (1 = gpt-4.1-mini, 5 = gpt-4.1)"
         default: "5"
       suite:
-        description: "conversation (short rounds) or dialogues (multi-turn conversations)"
+        description: "conversation, dialogues, or capped-memory (exact SHA, two synthetic text calls)"
         default: "conversation"
+      expected_release_sha:
+        description: "Required exact deployed main SHA for capped-memory only"
+        required: false
       dialogues:
         description: "For the dialogues suite: ids or ranges, e.g. d001-d050 or a001-a040 (empty = all)"
         default: ""
@@ -50,15 +53,27 @@ jobs:
       REPWRIGHT_LIVE_REPORT: ${{ github.workspace }}/report/real-ai-report.json
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.suite == 'capped-memory' }}
+        with:
+          node-version: '24'
+      - name: Exact capped Coach memory smoke
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.suite == 'capped-memory' }}
+        env:
+          EXPECTED_RELEASE_SHA: ${{ inputs.expected_release_sha }}
+        run: node scripts/coach-release-live-smoke.cjs
       - uses: actions/setup-python@v5
+        if: ${{ inputs.suite != 'capped-memory' }}
         with:
           python-version: '3.12'
       - name: Install Chromium
+        if: ${{ inputs.suite != 'capped-memory' }}
         run: |
           python -m pip install playwright
           sudo rm -f /etc/apt/sources.list.d/microsoft-prod.list /etc/apt/sources.list.d/microsoft-prod.sources
           python -m playwright install --with-deps chromium
       - name: Carry forward the cumulative cost ledger
+        if: ${{ inputs.suite != 'capped-memory' }}
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
