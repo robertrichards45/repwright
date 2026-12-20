@@ -106,7 +106,7 @@ async function startCoachCall(provider, {sdp, context, style, voice, greet, inte
         noise_reduction:{type:"near_field"},
         // Transcribe the athlete's words so the app can carry both sides of the conversation across a restart.
         transcription:{model:process.env.OPENAI_TRANSCRIBE_MODEL?.trim() || "gpt-4o-mini-transcribe"},
-        turn_detection:{type:"semantic_vad", eagerness:"low", create_response:true, interrupt_response:true},
+        turn_detection:{type:"semantic_vad", eagerness:"medium", create_response:true, interrupt_response:true},
       },
       output:{voice:voiceFor(style,voice)},
     },

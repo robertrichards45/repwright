@@ -152,6 +152,26 @@ The owner uses an iPhone Duo. At 3× its displays are about 466 × 678 points cl
 
 Device checklist rows U13–U16 cover folding and unfolding mid-workout (state preserved, timers not duplicated).
 
+## Batch 8 · 2026-12-19 · Gate U emulated
+
+The owner asked for the Gate U checklist to be run. The physical iPhone Duo can't be operated from the agent workspace, so `test/gate_u_emulated_accept.py` runs every check a browser can show, at Duo sizes in Chromium and WebKit (CI).
+
+| ID | Finding | Change |
+| --- | --- | --- |
+| UI-33 | On the open Duo, the "set N logged · Undo" toast was centred on the whole screen and covered Coach and Music at the top of the workout column for a few seconds after every set (found by the U15 fold/unfold run) | While the column dock is shown, toasts centre over the workout area |
+
+Emulated passes:
+- U01 fresh install
+- U03/U04 workout markers and logged-set confirmation
+- U06 rotate mid-rest (typed weight kept, timer counting)
+- U08 largest app text
+- U09 light-theme contrast (4.5:1 on workout labels)
+- U13 closed Duo
+- U14/U15 five fold/unfold cycles (no lost set or typing, one timer, scroll kept, rail only when open)
+- U16 open-upright
+
+Still for the physical phone: U07 safe areas, iOS system Larger Text, native fold and orientation events, haptics, touch feel, and U12 iPad.
+
 ## Owner decisions · 2026-12-19
 
 - Exercise pictures: the 49 catalog exercises without an accurate free picture **stay marked "no verified demonstration"**. No paid artwork. Add a picture only when an accurate, properly licensed source turns up, and record it in the review lock.

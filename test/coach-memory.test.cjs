@@ -78,7 +78,7 @@ test("spoken text replies save both turns, reuse durable context and exclude pri
   const outbound=[];
   const context={
     canAsk:true,canDictate:true,commandEnabled:false,
-    CHAT:structuredClone(prior),chatSaving:Promise.resolve(),RWMemory:M,
+    CHAT:structuredClone(prior),chatSaving:Promise.resolve(),RWMemory:M,coachChatKey:()=>"chat",
     coachChangeId:()=>String(++serial),coachSystem:()=>"",coachChangeHandlers:new Map(),
     coachCloudChange:text=>({content:text}),
     RWDB:{

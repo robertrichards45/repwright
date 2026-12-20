@@ -195,6 +195,9 @@ main .studio-hero h1:not(:has(*)),main .studio-hero h2{background:linear-gradien
   .thumbbar.train-dock #timer{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px}
   .thumbbar.train-dock #timer .t-wrap{grid-column:1/-1}
   .thumbbar.train-dock #timer button{min-width:0;padding-inline:4px}
+  /* Confirmation toasts ("set 2 logged · Undo") were centred on the whole screen and covered Coach and Music at the
+     top of the column for a few seconds after every set. Centre them over the workout area instead. */
+  :root:has(.thumbbar.train-dock) .toast{left:calc((96px + 100vw - 322px) / 2);max-width:calc(100vw - 96px - 322px - 24px)}
 }
 
 /* UI-32 · Workout dock tool buttons (Coach, Music, How the set felt) used the small 40 px button style, under the
