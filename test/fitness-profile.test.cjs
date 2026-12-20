@@ -21,7 +21,7 @@ function app({aiCall,mode=''} = {}) {
   vm.runInContext(readFileSync(require.resolve('../public/premium.js'),'utf8'), context);
   const {EX,exOf,allowed,trainingProfile,estMinutes,fitnessProfileContext} = window.test;
   window.RWPremium.install({VIEWS, EX, exOf, allowed, trainingProfile, estMinutes, fitnessProfileContext, aiCall, uid:()=>'draft', fmtDate:()=>'Dec 6',
-    render() { markup = VIEWS.build(); }, $$:selector => selected.get(selector) || [], state:() => ({S:window.test.state()}), route:() => 'build', routeArg:() => mode,
+    render() { markup = VIEWS.build(); }, $$:selector => selected.get(selector) || [], state:() => ({S:window.test.state()}), route:() => 'build', routeArg:() => mode, prog:()=>null,
     esc:String, parseYmd:value=>new Date(value+'T00:00:00Z'), ymd:date=>date ? date.toISOString().slice(0,10) : '2026-12-06', aiReady:() => Boolean(aiCall), $:selector => {
       if (!elements.has(selector)) elements.set(selector, {});
       return elements.get(selector);
@@ -112,7 +112,7 @@ test('advanced AI builder includes intake answers and shows distinct validated p
   assert.match(page,/PubMed last checked Dec 6/);
   assert.match(page,/pubmed.ncbi.nlm.nih.gov\/41843416/);
   harness.form({...values,rwBuildExperience:'new'},checks);
-  await assert.rejects(harness.action('buildAI'),/outside the program limits/);
+  assert.match(await harness.action('buildAI'),/outside the program limits/);
 });
 
 test('AI drafts display verified programming facts without model citations or claims', async () => {
@@ -152,7 +152,7 @@ test('saved restrictions constrain manual and automatic builder candidates', asy
   harness.state().profile={...harness.state().profile,...restrictions};
   harness.VIEWS.build();
   harness.form(form,gear);
-  await assert.rejects(harness.action('buildAI'),/outside the selected equipment or exclusions/);
+  assert.match(await harness.action('buildAI'),/outside the selected equipment or exclusions/);
   assert.doesNotMatch(prompt,/barbell-bent-over-row|barbell-bench-press/);
   assert.doesNotMatch(await harness.action('buildRules'),/Barbell bent-over row|Barbell bench press/);
   const manual=app({mode:'manual'});
