@@ -341,15 +341,22 @@ function createRepairPipeline(dir, {
         pushHistory(job, "issue_created", `Issue #${job.issueNumber}`);
       }
 
+      const safeJobId = /^[a-z0-9._#-]{1,64}$/.test(String(job.id || "")) ? String(job.id) : "";
+      const safeIssueNum = Number.isSafeInteger(Number(job.issueNumber)) && Number(job.issueNumber) > 0 ? String(job.issueNumber) : "";
+      if (!safeJobId || !ELIGIBLE_CODES.has(job.code) || !D.FEATURES.includes(job.feature) || !safeIssueNum) {
+        pushHistory(job, "dispatch_rejected", "Invalid sanitized workflow dispatch inputs");
+        blocked.push({ id: job.id, reason: "invalid_dispatch_inputs" });
+        continue;
+      }
       const disp = await gh.dispatchWorkflow({
         workflow: "autonomous-repair.yml",
         ref: "main",
         inputs: {
-          job_id: job.id,
+          job_id: safeJobId,
           issue_code: job.code,
           feature: job.feature,
-          issue_number: String(job.issueNumber),
-          priority: job.priority,
+          issue_number: safeIssueNum,
+          priority: job.priority === "critical" ? "critical" : "normal",
         },
       });
       if (!disp.ok) {
@@ -398,30 +405,58 @@ function createRepairPipeline(dir, {
     const ts = now();
 
     if (prNumber != null) {
-      job.prNumber = prNumber;
-      job.prUrl = prUrl || job.prUrl;
-      job.branch = branch || job.branch;
+      const n = Number(prNumber);
+      if (!Number.isSafeInteger(n) || n <= 0) return { ok: false, status: 400, error: "Invalid PR number." };
+      job.prNumber = n;
+      if (prUrl != null) {
+        if (typeof prUrl !== "string" || !/^https:\/\/github\.com\/[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+\/pull\/\d+$/.test(prUrl)) {
+          return { ok: false, status: 400, error: "Invalid GitHub PR URL." };
+        }
+        job.prUrl = prUrl;
+      }
+      if (branch != null) {
+        if (typeof branch !== "string" || !/^[A-Za-z0-9._/-]{1,80}$/.test(branch)) {
+          return { ok: false, status: 400, error: "Invalid branch name." };
+        }
+        job.branch = branch;
+      }
       if (job.state === "repair_dispatched" || job.state === "issue_created") job.state = "pr_opened";
-      pushHistory(job, "pr_opened", `PR #${prNumber}`);
+      pushHistory(job, "pr_opened", `PR #${n}`);
     }
-    if (regressionTest) job.regressionTest = regressionTest;
-    if (commitSha) job.commitSha = commitSha;
+    if (regressionTest != null) {
+      if (typeof regressionTest !== "string" || !/^[A-Za-z0-9._/-]{1,120}$/.test(regressionTest)) {
+        return { ok: false, status: 400, error: "Invalid regression test path." };
+      }
+      job.regressionTest = regressionTest;
+    }
+    if (commitSha != null) {
+      if (typeof commitSha !== "string" || !/^[a-fA-F0-9]{7,40}$/.test(commitSha)) {
+        return { ok: false, status: 400, error: "Invalid commit SHA." };
+      }
+      job.commitSha = commitSha;
+    }
     if (Number.isFinite(Number(costUsd)) && Number(costUsd) > 0) {
       const c = Number(costUsd);
       job.costUsd = Math.round(((job.costUsd || 0) + c) * 10000) / 10000;
       s.dailyCostUsd = Math.round((s.dailyCostUsd + c) * 10000) / 10000;
       s.totalCostUsd = Math.round((s.totalCostUsd + c) * 10000) / 10000;
     }
-    if (ciStatus) {
+    if (ciStatus != null) {
+      if (!["pending", "passed", "failed"].includes(ciStatus)) {
+        return { ok: false, status: 400, error: "Invalid CI status." };
+      }
       job.ciStatus = ciStatus;
-      pushHistory(job, `ci_${ciStatus}`, regressionTest ? `Test: ${regressionTest}` : "");
+      pushHistory(job, `ci_${ciStatus}`, job.regressionTest ? `Test: ${job.regressionTest}` : "");
       if (ciStatus === "failed") job.state = "ci_failed";
     }
-    if (deploymentStatus) {
+    if (deploymentStatus != null) {
+      if (!["pending", "verified", "rolled_back"].includes(deploymentStatus)) {
+        return { ok: false, status: 400, error: "Invalid deployment status." };
+      }
       job.deploymentStatus = deploymentStatus;
       if (deploymentStatus === "rolled_back") {
         job.state = "rolled_back";
-        pushHistory(job, "rolled_back", rollbackReason || "Automatic rollback triggered");
+        pushHistory(job, "rolled_back", D.redact(rollbackReason || "Automatic rollback triggered", 160));
       } else if (deploymentStatus === "verified" && job.ciStatus === "passed") {
         job.state = "monitoring";
         job.deployedAt = ts;
