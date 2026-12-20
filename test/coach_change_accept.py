@@ -2075,6 +2075,13 @@ async def main():
         mains = [i["exId"] for d in build["days"] for i in d["items"] if i["kind"] in ("main", "cardio")]
         check(len(build["days"]) == 4 and all(x in mains for x in ["back-squat", "barbell-bench-press", "standing-overhead-press-barbell", "treadmill-run"]), "15 five days become four and no main lift is lost")
         await tap("coachChangeUndo")
+        # The same change said as "make my plan 4 days a week"
+        r = await say("make my plan 4 days a week")
+        await tap("coachChangeConfirm")
+        p5 = await prog()
+        build = [b for b in p5["blocks"] if 2 in b["weeks"] or 3 in b["weeks"]][0]
+        check(len(build["days"]) == 4, "15b “make my plan 4 days a week” makes four days")
+        await tap("coachChangeUndo")
         # Failed save: the write is refused; Coach must not claim success.
         await page.evaluate("()=>{window.__realPut=RWDB.compareAndPutProgram;RWDB.compareAndPutProgram=async()=>false;}")
         before = json.dumps(await prog())
