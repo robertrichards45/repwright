@@ -87,7 +87,7 @@ async def unfinished_manual_row_revokes_its_live_feedback(browser):
 async def main():
     async with async_playwright() as p:
         browser = await p.chromium.launch(executable_path=CHROMIUM)
-        ctx = await browser.new_context(viewport={"width":390,"height":844}, is_mobile=True)
+        ctx = await browser.new_context(viewport={"width":390,"height":844}, is_mobile=True, service_workers="block")
         requests = []
         async def route(r):
             if not r.request.url.startswith(BASE + "/"):
@@ -255,6 +255,7 @@ async def main():
           await RWDB.put('kv','active',active);
         }""")
         await page.reload()
+        await expect(field).to_be_visible()
         exact_with_overall=await page.evaluate("async()=>[await RWDB.get('kv','active'),await RWDB.all('sessions')]")
         await ask("Was my exercise feedback saved?", "Exercise feedback was saved for Barbell bench press")
         await expect(page.locator("#chat .msg.a").last).not_to_contain_text("Private overall exercise note")
