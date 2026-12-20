@@ -121,3 +121,39 @@ test("Complex multi-instruction restructuring executes atomically with temporary
   const appSrc = fs.readFileSync(path.join(__dirname, "..", "public", "app.js"), "utf8");
   assert.ok(appSrc.includes("if(!waiting&&await handleCoachLibraryRequest(q))return;"), "handleCoachLibraryRequest must run for voice/tool coachRunCommand parity");
 });
+
+test("a rest said for the whole plan sets or shifts every lift's rest, a kind of lift, or next week only", () => {
+  const p = big12WeekProgram();
+  const snap = JSON.stringify(p);
+  const rests = (next, pick = () => true) => next.blocks.flatMap(b => b.days.flatMap(d => d.items.filter(i => i.kind !== "warmup" && pick(i)).map(i => i.rest)));
+  const all = C.parseBulkProgramRequest("Make all my rest periods 90 seconds", p, { currentWeek: 1 }, LIB);
+  assert.equal(all.title, "Rest 1.5 min on every exercise");
+  assert.ok(rests(all.next, i => i.kind !== "cardio").every(r => r === 90));
+  assert.ok(rests(all.next, i => i.kind === "cardio").every(r => r === 0), "cardio keeps its own recovery");
+  const main = C.parseBulkProgramRequest("set the rest on my compound lifts to 3 minutes", p, { currentWeek: 1 }, LIB);
+  assert.equal(main.title, "Rest 3 min on your main lifts");
+  assert.ok(rests(main.next, i => i.kind === "main").every(r => r === 180));
+  assert.deepEqual(rests(main.next, i => i.kind !== "main"), rests(p, i => i.kind !== "main"));
+  const acc = C.parseBulkProgramRequest("give every accessory 45 seconds of rest", p, { currentWeek: 1 }, LIB);
+  assert.ok(rests(acc.next, i => i.kind === "acc").every(r => r === 45));
+  const more = C.parseBulkProgramRequest("add 30 seconds of rest to every exercise", p, { currentWeek: 1 }, LIB);
+  assert.equal(more.title, "30 s more rest on every exercise");
+  assert.equal(more.next.blocks[0].days[0].items.find(i => i.ex === "Front plank").rest, 75);
+  const less = C.parseBulkProgramRequest("cut all my rests by 15 seconds", p, { currentWeek: 1 }, LIB);
+  assert.equal(less.next.blocks[0].days[0].items.find(i => i.ex === "Front plank").rest, 30);
+  const next = C.parseBulkProgramRequest("make my rest periods 2 minutes next week", p, { currentWeek: 3 }, LIB);
+  assert.equal(next.scope, "week");
+  assert.equal(next.week, 4);
+  const long = C.parseBulkProgramRequest("make all my rest periods 8 minutes", p, { currentWeek: 1 }, LIB);
+  const longer = C.parseBulkProgramRequest("add 30 seconds of rest to every exercise", long.next, { currentWeek: 1 }, LIB);
+  assert.ok(rests(longer.next, i => i.kind !== "cardio").every(r => r === 510), "more rest never shortens a long rest");
+  const top = C.parseBulkProgramRequest("make all my rest periods 10 minutes", p, { currentWeek: 1 }, LIB);
+  assert.equal(C.parseBulkProgramRequest("add 30 seconds of rest to every exercise", top.next, { currentWeek: 1 }, LIB).next, null, "a rest at the ceiling stays");
+  const superset = JSON.parse(snap);
+  Object.assign(superset.blocks[0].days[0].items[1], { group: "A", rest: 0 });
+  const grouped = C.parseBulkProgramRequest("make all my rest periods 90 seconds", superset, { currentWeek: 1 }, LIB);
+  assert.equal(grouped.next.blocks[0].days[0].items[1].rest, 0, "a superset's zero rest into its partner stays zero");
+  for (const q of ["set my rest to 2 minutes", "set my default rest to 90 seconds", "make all my rest periods 20 minutes", "set rest between sets to 90 seconds", "give my squats 2 minutes of rest", "make my rest timer 90 seconds for all exercises"])
+    assert.equal(C.parseBulkProgramRequest(q, p, { currentWeek: 1 }, LIB), null, q);
+  assert.equal(JSON.stringify(p), snap, "the source plan is never changed");
+});

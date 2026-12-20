@@ -573,6 +573,27 @@ async def main():
         await expect(r).to_contain_text("Undone.")
         await restored(); check(True, "undo restored the squat weight")
 
+        # A rest for the whole plan: every lift, or only the main lifts, through one review with undo
+        card = await say("make all my rest periods 90 seconds")
+        await expect(card).to_contain_text("Rest 1.5 min on every exercise")
+        check(await page.evaluate(BLOCKS) == original, "the plan-wide rest review saves nothing")
+        await card.locator('[data-act="coachChangeConfirm"]').click()
+        await expect(answers.last).to_contain_text("Saved Rest 1.5 min")
+        rests = [x[4] for i in ("barbell-bench-press", "back-squat", "dumbbell-lateral-raise") for x in await page.evaluate(ITEMS, i)]
+        check(rests and all(x == 90 for x in rests), f"every planned lift rests 90 seconds {rests}")
+        r = await say("undo that")
+        await expect(r).to_contain_text("Undone.")
+        await restored(); check(True, "undo restored every rest")
+        card = await say("set the rest on my compound lifts to 3 minutes")
+        await expect(card).to_contain_text("Rest 3 min on your main lifts")
+        await card.locator('[data-act="coachChangeConfirm"]').click()
+        await expect(answers.last).to_contain_text("Saved Rest 3 min")
+        check(all(x[4] == 180 for x in await page.evaluate(ITEMS, "barbell-bench-press")), "bench rests 3 minutes")
+        check(all(x[4] == 60 for x in await page.evaluate(ITEMS, "dumbbell-lateral-raise")), "lateral raises keep 60 seconds")
+        r = await say("undo that")
+        await expect(r).to_contain_text("Undone.")
+        await restored(); check(True, "undo restored the main lifts' rest")
+
         r = await say("Increase bench by 5 kg")
         await expect(r).to_contain_text("Your weights are in lb")
         r = await say("go 5 lb heavier on lateral raises")
