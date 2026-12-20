@@ -2967,6 +2967,9 @@ async def main():
         await tap("coachChangeUndo")
         check(await read_skip()==before_guided,"the exact guided-request skip can be undone")
         print("Correct one exact older completed set")
+        # The saved chat keeps the latest 200 messages, so start a new chat here: an Undo trimmed off the top would change the count below.
+        await page.locator("[data-act=clearChat]").click()
+        await expect(page.locator("#chat .msg.a")).to_have_count(0)
         named_correction="Correct set 1 of Barbell bench press to 8 reps at 135 pounds"
         correction_calls=len(ai)
         read_correction=lambda:page.evaluate("()=>Promise.all([RWDB.get('kv','active'),RWDB.all('sessions'),RWDB.all('programs')])")
