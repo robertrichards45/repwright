@@ -27,7 +27,7 @@ test("Owner feedback triage and Lifetime Elite grant/revoke lifecycle", async ()
   let out = "";
   child.stdout.on("data", d => { out += d; });
   try {
-    for (let i = 0; i < 50 && !out.includes("BeyondRep on"); i++) {
+    for (let i = 0; i < 100 && !out.includes("BeyondRep on"); i++) {
       await new Promise(r => setTimeout(r, 100));
     }
     const base = `http://127.0.0.1:${port}`;

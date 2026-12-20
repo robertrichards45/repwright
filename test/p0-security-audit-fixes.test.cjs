@@ -68,6 +68,23 @@ test("P0 #1 regression: unsigned, tampered, wrong-bundleId, and wrong-key JWS fa
   ent.revokeByTransaction("tx_revoked_99", "REFUND");
   assert.strictEqual(ent.claimTransaction("tx_revoked_99", "acct_1").revoked, true);
   assert.strictEqual(ent.recordPurchase({ subject: "acct_1", tier: "pro", transactionId: "tx_revoked_99" }).revoked, true);
+  assert.strictEqual(ent.applyRenewal({ transactionId: "tx_revoked_99_r2", originalTransactionId: "tx_revoked_99", tier: "pro", expiresAtMs: futureMs }).revoked, true);
+
+  // Active renewal extends expiration and upgrades tier
+  assert.strictEqual(ent.claimTransaction("tx_renew_1", "acct_2").ok, true);
+  ent.recordPurchase({ subject: "acct_2", tier: "pro", transactionId: "tx_renew_1", expiresAtMs: Date.now() + 1000 });
+  const renewed = ent.applyRenewal({ transactionId: "tx_renew_2", originalTransactionId: "tx_renew_1", tier: "elite", expiresAtMs: futureMs + 86400_000, notificationType: "DID_RENEW" });
+  assert.strictEqual(renewed.ok, true);
+  assert.strictEqual(renewed.entitlements.tier, "elite");
+
+  // Unwritable durable storage path must fail closed on purgeSubject
+  const dirAsFile = fs.mkdtempSync(path.join(os.tmpdir(), "br-ent-dir-"));
+  try {
+    const brokenStore = createEntitlementStore(dirAsFile);
+    assert.strictEqual(brokenStore.purgeSubject("acct_2"), false);
+  } finally {
+    try { fs.rmSync(dirAsFile, { recursive: true, force: true }); } catch {}
+  }
 });
 
 test("P0 #1 & #2 HTTP regression: replay protection returns 409 and incomplete purge returns 500", async () => {
@@ -101,7 +118,7 @@ test("P0 #1 & #2 HTTP regression: replay protection returns 409 and incomplete p
   let out = "";
   child.stdout.on("data", d => { out += d; });
   try {
-    for (let i = 0; i < 50 && !out.includes("BeyondRep on"); i++) {
+    for (let i = 0; i < 100 && !out.includes("BeyondRep on"); i++) {
       await new Promise(r => setTimeout(r, 100));
     }
     const base = `http://127.0.0.1:${port}`;

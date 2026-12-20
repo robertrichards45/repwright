@@ -123,6 +123,10 @@ const ACCOUNT_PURGE = createAccountPurgeService({
     if (process.env.NODE_ENV !== "production" && !process.env.RAILWAY_ENVIRONMENT && process.env.RW_SIMULATE_PURGE_FAILURE === "entitlements") return false;
     return ENTITLEMENTS.purgeSubject(id);
   },
+  onPurgeSync: id => {
+    if (process.env.NODE_ENV !== "production" && !process.env.RAILWAY_ENVIRONMENT && process.env.RW_SIMULATE_PURGE_FAILURE === "sync") return false;
+    return true;
+  },
   onPurgeCoachMemory: owner => {
     if (process.env.NODE_ENV !== "production" && !process.env.RAILWAY_ENVIRONMENT && process.env.RW_SIMULATE_PURGE_FAILURE === "coachMemory") return false;
     const res = MEMORY_STORE.deleteAccountCompletely(owner);
@@ -468,7 +472,17 @@ const server = http.createServer(async (req, res) => {
       let body; try { body = await readBody(req, 32768); } catch { return send(res, 400, {error:"Invalid notification."}, undefined, noStore); }
       const parsed = parseAppleServerNotification(body);
       if (!parsed.ok) return send(res, parsed.statusCode || 403, {error:parsed.error}, undefined, noStore);
-      if (!parsed.active) ENTITLEMENTS.revokeByTransaction(parsed.transactionId, parsed.notificationType);
+      if (!parsed.active) {
+        ENTITLEMENTS.revokeByTransaction(parsed.transactionId, parsed.notificationType);
+      } else {
+        ENTITLEMENTS.applyRenewal({
+          transactionId: parsed.transactionId,
+          originalTransactionId: parsed.originalTransactionId,
+          tier: parsed.tier,
+          expiresAtMs: parsed.expiresAtMs,
+          notificationType: parsed.notificationType,
+        });
+      }
       return send(res, 200, {ok:true, ...parsed}, undefined, noStore);
     }
     if (p === "/api/account/delete" && req.method === "POST") {

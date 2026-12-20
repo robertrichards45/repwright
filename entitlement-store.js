@@ -31,13 +31,16 @@ function createEntitlementStore(filePath = "", { now = () => new Date() } = {}) 
   }
 
   function saveToDisk() {
-    if (!filePath || !path.isAbsolute(filePath)) return;
+    if (!filePath || !path.isAbsolute(filePath)) return true;
     try {
       fs.mkdirSync(path.dirname(filePath), { recursive: true, mode: 0o700 });
       const tmp = `${filePath}.${process.pid}.tmp`;
       fs.writeFileSync(tmp, JSON.stringify(state, null, 2), { mode: 0o600 });
       fs.renameSync(tmp, filePath);
-    } catch {}
+      return true;
+    } catch {
+      return false;
+    }
   }
 
   loadFromDisk();
@@ -85,7 +88,8 @@ function createEntitlementStore(filePath = "", { now = () => new Date() } = {}) 
     };
     state.grants.push(grant);
     auditEntry("grant_lifetime_elite", id, grant.reason);
-    saveToDisk();
+    const persisted = saveToDisk();
+    if (!persisted) return { ok: false, error: "Durable entitlement write failed." };
     return { ok: true, grant };
   }
 
@@ -97,7 +101,8 @@ function createEntitlementStore(filePath = "", { now = () => new Date() } = {}) 
     g.revokedBy = actor;
     g.revokedAt = now().toISOString();
     auditEntry("revoke_grant", g.subject, reason);
-    saveToDisk();
+    const persisted = saveToDisk();
+    if (!persisted) return { ok: false, error: "Durable entitlement revocation write failed." };
     return { ok: true, grant: g };
   }
 
@@ -180,6 +185,52 @@ function createEntitlementStore(filePath = "", { now = () => new Date() } = {}) 
     return changed;
   }
 
+  function applyRenewal({ transactionId, originalTransactionId, tier, expiresAtMs, notificationType = "DID_RENEW" } = {}) {
+    const tx = String(transactionId || "").trim();
+    const orig = String(originalTransactionId || tx).trim();
+    if (!tx || !VALID_TIERS.has(tier) || !Number.isSafeInteger(expiresAtMs)) {
+      return { ok: false, error: "Valid renewal payload required." };
+    }
+    if (state.revokedTransactions[tx] || state.revokedTransactions[orig]) {
+      return { ok: false, revoked: true, error: "Revoked transaction cannot be renewed." };
+    }
+    const existing = state.grants.find(
+      g => g.kind === "store" && (g.transactionId === tx || g.transactionId === orig || g.originalTransactionId === orig)
+    );
+    const subject = existing?.subject || state.transactions[orig] || state.transactions[tx];
+    if (!subject) {
+      return { ok: false, error: "No account bound to originalTransactionId." };
+    }
+    ensureAccount(subject);
+    state.transactions[tx] = subject;
+    if (existing) {
+      existing.tier = tier;
+      existing.transactionId = tx;
+      existing.originalTransactionId = orig;
+      existing.expiresAt = expiresAtMs;
+      existing.status = "active";
+      existing.lastNotification = notificationType;
+    } else {
+      state.grants.push({
+        id: randomUUID(),
+        subject,
+        kind: "store",
+        tier,
+        verifiedTransaction: true,
+        transactionId: tx,
+        originalTransactionId: orig,
+        status: "active",
+        startsAt: now().getTime(),
+        expiresAt: expiresAtMs,
+        lastNotification: notificationType,
+      });
+    }
+    auditEntry("apple_renewal", subject, `${notificationType}:${tier}:${tx}`);
+    const persisted = saveToDisk();
+    if (!persisted) return { ok: false, error: "Durable renewal write failed." };
+    return { ok: true, subject, entitlements: resolveForAccount(subject) };
+  }
+
   function purgeSubject(subject) {
     const id = String(subject || "").trim();
     if (!id) return false;
@@ -189,7 +240,8 @@ function createEntitlementStore(filePath = "", { now = () => new Date() } = {}) 
       if (owner === id) delete state.transactions[tx];
     }
     auditEntry("purge_subject", "redacted", "Account deleted");
-    saveToDisk();
+    const persisted = saveToDisk();
+    if (!persisted) return false;
     const remaining = state.grants.filter(g => g.subject === id).length + (state.accounts[id] ? 1 : 0);
     return remaining === 0;
   }
@@ -211,6 +263,7 @@ function createEntitlementStore(filePath = "", { now = () => new Date() } = {}) 
     recordPurchase,
     claimTransaction,
     revokeByTransaction,
+    applyRenewal,
     purgeSubject,
     resolveForAccount,
     listSummary,
