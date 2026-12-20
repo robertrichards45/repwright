@@ -1324,9 +1324,17 @@ async function handleWatchAction(detail) {
   }
   watchLogBusy = true;
   try {
-    const e = ACTIVE.exercises[ei], z = e.sets[si], r = watchPlanReps(e, z);
-    if (!r) return;
-    const ok = await completeManualSet(ei, si, {usePlaceholders:false, values:{r}, suppressZeroRestCue:quietManualFinalSet(ei, si)});
+    const e = ACTIVE.exercises[ei], z = e.sets[si], baseReps = watchPlanReps(e, z);
+    if (!baseReps) return;
+    const repDelta = Number.isInteger(detail.repDelta) ? Math.max(-20, Math.min(20, detail.repDelta)) : 0;
+    const weightDelta = Number.isFinite(detail.weightDelta) ? Math.max(-100, Math.min(100, detail.weightDelta)) : 0;
+    const r = Math.max(1, baseReps + repDelta);
+    const values = { r };
+    if (weightDelta) {
+      const baseW = Number(z.w);
+      if (Number.isFinite(baseW) && baseW >= 0) values.w = String(Math.max(0, baseW + weightDelta));
+    }
+    const ok = await completeManualSet(ei, si, {usePlaceholders:false, values, suppressZeroRestCue:quietManualFinalSet(ei, si)});
     if (ok) toast(queued ? "Logged the set you tapped on your watch while your phone was away or locked." : "Set logged from your watch.");
     integrationResult({op:"watch.command", ok:!!ok, ...(ok ? {} : {cause:"set-not-saved"})});
   } finally { watchLogBusy = false; lastWatchSummary = ""; render(); }
