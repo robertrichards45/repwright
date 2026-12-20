@@ -69,6 +69,8 @@
     C("gym.today", "Equipment", "Equipment available today / at a named gym", {read:true, write:true, verify:true, undo:true, via:"command", risk:"confirm", example:"I only have dumbbells today"}),
     C("tests.view", "Fitness tests", "Fitness test attempts and readings", {read:true, via:"read:tests"}),
     C("tests.log", "Fitness tests", "Record a fitness test attempt", {via:"ui", status:"partial", note:"protocol confirmation stays on the Fitness test screen"}),
+    // Using the app itself
+    C("help.app", "App help", "Explain how to use a BeyondRep feature and link to its screen (verified Learning Center guides)", {read:true, via:"read:help", example:"how do I scan my meal?", note:"typed \"how do I…\" questions are answered on the device; Live voice doesn't read the guides yet"}),
   ];
   const READ_TOOLS = {
     history:"past workouts: {\"days\":30, \"exercise\":\"optional name\"}",
@@ -81,6 +83,7 @@
     settings:"current app settings: {}",
     reminders:"workout reminder settings: {}",
     tests:"fitness test attempts and readings: {}",
+    help:"BeyondRep's own guide for using a feature (steps, where it is, what isn't available yet); use it for any question about how the app works and describe only what it returns: {\"query\":\"how do I turn on the wake phrase\"}",
   };
   function prompt() {
     const commands = LIST.filter(c => c.via === "command" && c.status !== "excluded" && c.example).map(c => `${c.label} → "${c.example}"`);

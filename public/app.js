@@ -1632,6 +1632,7 @@ function render() {
     if (log) log.scrollTop = chatScroll ?? log.scrollHeight;
   }
   if (v.after) v.after();
+  try { window.RWLearn?.decorate?.(r); } catch {}
   if (r === "review" && p) void renderWeeklyCoachReview(p);
   if (bodyDraft) RWBody.restoreDraft(document,bodyDraft);
   if(odometerDrafts?.size)restoreTrainOdometerDrafts(odometerDrafts);
@@ -2047,7 +2048,7 @@ VIEWS.today = () => {
       <a class="fp-qa" href="#connect">${ic("progress",20)}<b>Bring my history</b><span>Add a past workout or restore a BeyondRep backup.</span></a>
       <button class="fp-qa" data-act="todayWorkout">${ic("train",20)}<b>Workout for today</b><span>One session from your time, equipment and how you feel.</span></button>
       <button class="fp-qa" data-act="startEmpty">${ic("plus",20)}<b>Start blank workout</b></button></div>
-    <div class="fp-row"><button class="fp-btn sm" data-act="tour">Take the 30-second tour</button><a class="fp-btn sm ghost" href="#settings">Restore a backup</a></div>
+    <div class="fp-row"><button class="fp-btn sm" data-act="tour">Take the 30-second tour</button><a class="fp-btn sm ghost" href="#learn">Learning Center</a></div>
   </section>` : "";
   const ns = nx ? nx.day : null;
   const when = nx ? (nx.inDays === 0 ? "Today" : nx.inDays === 1 ? "Tomorrow" : DOWL[nx.date.getDay()]) : "";
@@ -3104,6 +3105,8 @@ const TOUR = [
   ["mic","Microphone, camera and headphones","BeyondRep asks for the microphone or camera only when you use a voice or camera feature, and you can mute Coach’s microphone in Settings at any time. Headphones keep Coach’s voice to yourself; nothing you log needs either."]
 ];
 function showTour(i) {
+  // The Learning Center's spotlight engine points at the real controls and remembers progress; the sheet is the fallback.
+  if (window.RWLearn?.startTour) { void window.RWLearn.startTour("first-run", {from:i}); return; }
   const [icon, title, text] = TOUR[i];
   const box = sheet(`<div class="fp-tour"><span class="fp-coach-av lg" aria-hidden="true">${ic(icon,28)}</span><span class="fp-kicker">STEP ${i + 1} OF ${TOUR.length}</span><h3>${esc(title)}</h3><p>${esc(text)}</p>
     <div class="fp-row">${i ? '<button class="fp-btn sm" id="tourBack">Back</button>' : ""}<button class="fp-btn pri sm" id="tourNext">${i < TOUR.length - 1 ? "Next" : "Done"}</button><button class="fp-btn sm ghost" id="tourSkip">Skip tour</button></div></div>`);
@@ -13114,6 +13117,7 @@ VIEWS.help = () => {
   const outbox = (S.reportOutbox || []).slice().reverse();
   const label = {draft:"Draft", sent:"Sent", failed:"Waiting to send", not_collected:"Not collected by this server", invalid:"Needs editing"};
   return `<div class="stack"><h1>Help & status</h1>
+  <div class="card row between"><span><b>Learning Center</b><span class="small mute"> Step-by-step guides, tutorials and a hands-free practice workout</span></span><a class="btn" href="#learn">Open</a></div>
   <div class="card stack"><div class="row between"><h3>Service status</h3><button class="btn sm" data-act="statusCheck">Check again</button></div>${SERVER.healthAt ? `<p class="small mute" style="margin:0">Checked at ${esc(new Date(SERVER.healthAt).toLocaleTimeString())}</p>` : ""}<div class="list">
     ${row(online, "Internet connection", online ? "This device reports a connection." : "Offline. Logging, timers, plans and history keep working; AI replies and premium speech need a connection.")}
     ${row(h ? true : SERVER.healthAt ? false : null, "BeyondRep server", h ? "Reachable." : SERVER.healthAt ? "Couldn’t reach the server. Your workouts are saved on this device." : "Not checked yet.")}
@@ -13848,7 +13852,7 @@ const moreGroups = () => [
   ["Body & nutrition", [["fuel","Nutrition"],["recovery","Recovery & readiness"],["body","Body measurements"],["photos","Private progress photos"]]],
   ["Gym tools", [["tools","Plates, warm-ups & 1RM"],["camera","Camera coach (squat, side view)"]]],
   ["You & your data", [["profile","Fitness profile"],["settings","Settings"],["subscriptions","Subscription & account deletion"],["connect","Connections: calendar, Alice, Apple Health"],["share","Share with a trainer"]]],
-  ["Help", [["guide","Interactive guide & tutorials"],["help","Help, status & report a problem"],["about","What's in this release"],...(SERVER.owner ? [["owner","Owner Center: testing & reliability"]] : [])]],
+  ["Help", [["learn","Learning Center: guides, tutorials & practice"],["guide","Interactive guide & tutorials"],["help","Help, status & report a problem"],["about","What's in this release"],...(SERVER.owner ? [["owner","Owner Center: testing & reliability"]] : [])]],
 ];
 /* ---- Owner Center: live sandbox testing & reliability ----
    Reads the central diagnostics with the owner key (kept only on this device). Every number comes from recorded
@@ -14207,6 +14211,7 @@ VIEWS.settings = () => { const st = S.settings; const tg = (k, l) => `<label cla
     : SERVER.passcode ? (nativeAppPass() ? '<p class="mut">App passcode: built into the iPhone app.</p>'
       : `<label class="f">App passcode<input type="password" data-setv="aiPass" value="${esc(st.aiPass)}" autocomplete="off"></label>`) : ""}
   ${SERVER.ai && SERVER.provider === "openai" ? `<div class="row between"><span><b>Model check</b><span class="small mute"> Compare the current voice and Coach models with their replacements</span></span><a class="btn" href="#modelcheck">Open</a></div>` : ""}</div>
+  <div class="card row between"><span><b>Learning Center</b><span class="small mute"> Guides, tutorials and a hands-free practice workout</span></span><a class="btn" href="#learn">Open</a></div>
   <div class="card row between"><span><b>Interactive guide</b><span class="small mute"> Searchable walkthroughs for hands-free Coach, music, Watch & shifts</span></span><a class="btn" href="#guide">Open</a></div>
   <div class="card row between"><span><b>Subscription & account</b><span class="small mute"> Tier details, Family Sharing privacy & permanent deletion</span></span><a class="btn" href="#subscriptions">Open</a></div>
   <div class="card row between"><span><b>Help & status</b><span class="small mute"> Connection checks, recovery steps and problem reports</span></span><a class="btn" href="#help">Open</a></div>
@@ -17779,7 +17784,7 @@ VIEWS.coach = () => {
   <section class="card coach-conversation" aria-labelledby="coachConversationTitle">
     <div class="row between"><h2 id="coachConversationTitle">Conversation</h2>
       ${CHAT.length ? '<button class="btn sm ghost" data-act="clearChat">New chat</button>' : ""}</div>
-  <div class="chatlog" id="chat" aria-label="Coach conversation" ${CHAT.length ? 'tabindex="0"' : ""}>${CHAT.length ? "" : '<p class="small mute coach-empty">Ask about your training, plan, or recent workouts.</p>'}${CHAT.map((m, i) => `<div class="msg ${m.role === "user" ? "u" : "a"}">${m.local === true && m.role === "assistant" ? '<span class="small mute">On-device answer</span><br>' : ""}${esc(m.content)}${m.local&&m.programScience?.id&&Number.isInteger(m.programScience.week) ? `<div><a class="fp-link" href="#programscience/${m.programScience.week}/${encodeURIComponent(m.programScience.id)}">Scientific program review</a></div>` : ""}${m.change ? coachChangeCard(m.change) : ""}${m.choices && i === CHAT.length - 1 && coachChangeQuestion ? `<div class="cc-choices">${m.choices.map(c => `<button type="button" class="btn sm" data-act="coachChoice" data-q="${esc(c.label)}">${esc(c.label)}</button>`).join("")}</div>` : ""}</div>`).join("")}</div>
+  <div class="chatlog" id="chat" aria-label="Coach conversation" ${CHAT.length ? 'tabindex="0"' : ""}>${CHAT.length ? "" : '<p class="small mute coach-empty">Ask about your training, plan, or recent workouts.</p>'}${CHAT.map((m, i) => `<div class="msg ${m.role === "user" ? "u" : "a"}">${m.local === true && m.role === "assistant" ? '<span class="small mute">On-device answer</span><br>' : ""}${esc(m.content)}${m.local&&m.programScience?.id&&Number.isInteger(m.programScience.week) ? `<div><a class="fp-link" href="#programscience/${m.programScience.week}/${encodeURIComponent(m.programScience.id)}">Scientific program review</a></div>` : ""}${m.local&&m.learn?.id ? (window.RWLearn?.chatLinks?.(m.learn) || "") : ""}${m.change ? coachChangeCard(m.change) : ""}${m.choices && i === CHAT.length - 1 && coachChangeQuestion ? `<div class="cc-choices">${m.choices.map(c => `<button type="button" class="btn sm" data-act="coachChoice" data-q="${esc(c.label)}">${esc(c.label)}</button>`).join("")}</div>` : ""}</div>`).join("")}</div>
   <form id="coachForm" class="row composer"><input type="text" id="coachIn" placeholder="Ask ${cname}" autocomplete="off" aria-label="Message"><button class="btn pri" ${coachBusy ? "aria-busy=\"true\"" : ""}>Send</button><button class="btn" type="button" data-act="liveCoach" aria-label="Talk to Coach">${ic("mic",18)}</button></form>
   </section>
   ${CHAT.length ? "" : `<section class="coach-quick"><h2>Quick coaching</h2><div class="fp-quick">${quick.map(([i,t,q]) => `<button class="fp-qa" data-act="ask" data-q="${esc(q)}">${ic(i,20)}<b>${t}</b></button>`).join("")}</div></section>`}
@@ -19331,7 +19336,7 @@ async function showCoachSavedSetNote(question){
       const found=await findCommittedNamedSet(named,true);
       return found.message?write(found.message):show(found.entry);
     }
-    if(namedSetNoteReadRequested(question))return write("Coach can show a private written note for one exact numbered set in the current workout. For a past workout, select the saved set in History. Notes aren’t read aloud or shared here.");
+    if(namedSetNoteReadRequested(question))return write("Notes aren’t read aloud or shared here. You can open a private written set note on screen in Coach chat.");
     const {workout}=await RWDB.readWorkoutForCoach(requestedHistory,Date.now());
     if(!workout)return write("I couldn’t find a saved workout on this device.");
     const rows=workout.exercises.flatMap(exercise=>exercise.sets.flatMap((set,si)=>set.done?[{exercise,set,si}]:[]));
@@ -20298,7 +20303,7 @@ function coachWorkoutBrief(workout,active,{includePlanNote=true,scheduledDay="to
   if(disabled)lines.push("Stop the painful activity or seek appropriate help for concerning symptoms. Don’t use this plan as clearance to keep training.");
   const timings=engine?.scheduledTargets(workout), activities=engine?.scheduledActivities(workout), actual=active?engine?.records(workout):null;
   const authoredPrep=active?engine?.authoredWarmup?.(workout):engine?.scheduledWarmup?.(workout);
-  const privatePrep=authoredPrep&&!includePlanNote;
+  const privatePrep=active&&authoredPrep&&!includePlanNote;
   const prep=privatePrep?"":active?workout.warmupNote:engine?.listedWarmup(workout);
   function phase(which){
     const label=which==="warmup"?"Warm-up":"Cool-down", words=[];
@@ -20611,6 +20616,7 @@ const COACH_READS={
       recentConversations: (mc.conversations || []).filter(c => c && !c.deleted).slice(0, 8).map(c => ({date:c.day,title:c.title,summary:c.summary,decisions:c.decisions,pending:c.pending,weightDecisions:c.weightDecisions,channels:c.channels})),
     };
   },
+  help(a){return window.RWLearnKB?window.RWLearnKB.forCoach(String(a?.query||"").slice(0,200)):{error:"guides unavailable"};},
   settings(){return Object.fromEntries(Object.keys(COACH_SETTING_KEYS).map(k=>[k,k==="workoutDayStart"?RWDB.workoutDayStart(S):S.settings[k]]));},
   async tests(){
     const st=await RWDB.get("kv","fitnessTests").catch(()=>null);
@@ -27686,6 +27692,12 @@ async function askUnwatched(q,{typedHere=false}={}) {
     const settingRequest=parseCoachSettingRequest(q);
     if(settingRequest){coachBusy=true;try{await coachSettingTurn(q,settingRequest);}finally{coachBusy=false;if(route()==="coach")render();}return;}
     if(pendingCoachChange()?.coachSetting){coachBusy=true;let handled;try{handled=await coachChangeTurn(q,"answers");}finally{coachBusy=false;if(route()==="coach")render();}if(handled)return;}
+    const scheduledAnswer=await Promise.resolve(coachLocalSchedule(q,{includePlanNote:false}));
+    if(scheduledAnswer){
+      if(coachCurrentLiftCountRequested(q)&&retirePendingCoachRestReviews({includeIntervals:true}))await persistCoachChat();
+      await coachPost(q,scheduledAnswer,{movementNoWriteAt:Date.now()});
+      return;
+    }
     if(RWCoachActions.isExactSidedHistoryLead(q)){
       await reviewExactSidedHistoryCommand(q,typedHere);
       return;
@@ -27770,6 +27782,10 @@ async function askUnwatched(q,{typedHere=false}={}) {
       }
       return;
     }
+    // App-guide help is lower priority than verified scientific plan questions,
+    // schedule reads, and other on-device data answers.
+    const appHelp=!pendingCoachChange()&&!coachChangeQuestion&&window.RWLearn?.coachAnswer?.(q);
+    if(appHelp){await coachPost(q,appHelp.text,{learn:appHelp.learn});return;}
     const resume=coachResumeActiveWorkout(q,()=>route()==="coach");
     if(resume){
       const result=await resume;
@@ -31249,6 +31265,8 @@ const premiumBridge=RWPremium.install({
   studioSeed, stageStudioChange,
   completeSet, saveActive, cardioDistance, countdownChime:playCountdownChime, state:() => ({S, PROGS, SESS, FOOD, SERVER, editBuf, fuelDate, ACTIVE})
 });
+// Learning Center: guides, spotlight tutorials, contextual help, Coach's "how do I…" answers and the hands-free practice.
+window.RWLearnCenter?.install({VIEWS, $, $$, esc, ic, sheet, closeSheet, toast, route, routeArg, render, state:() => ({S, PROGS, SESS, SERVER, ACTIVE, loaded:appLoaded})});
 
 /* ================= boot ================= */
 (async () => {

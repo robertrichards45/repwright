@@ -19,6 +19,15 @@ From this change on:
   needs a newer shell; the app then shows a single TestFlight/App Store notice.
 - Tests that need the cache name should match `rw-` excluding `rw-vendor` and `rw-exercise-art`, not `rw-v`.
 
+## Claude · Learning Center, tutorials and user assistance · 2026-12-19
+
+- Owner directive (onboarding, Learning Center, user assistance). Branch `claude/learning-center`. Details, rules and outstanding items: [Learning Center](LEARNING_CENTER.md).
+- New files: `public/learn-kb.js`, `public/learn-practice.js`, `public/learning-center.js`, `public/learning-center.css`, `test/learn-kb.test.cjs`, `test/learn-practice.test.cjs`, `test/learning_center_accept.py`.
+- `public/app.js` hooks only: `RWLearnCenter.install` beside `RWPremium.install`; one guarded line in `render()`; `showTour` delegates to the spotlight; entry links (welcome, More → Help, Settings, Help & status); `m.learn` links in Coach chat; one early return in `askUnwatched` for clear "how do I…" app questions (after the setting and pending-change handlers, never while a review is waiting); `COACH_READS.help`. Registry: `help.app` + `help` read tool in `coach-capabilities.js`.
+- **All agents:** renaming or removing a button, setting or screen that a guide names now fails `test/learn-kb.test.cjs`. Update the guide in `learn-kb.js` in the same change (and bump `KB_VERSION`/tour `version` for new behaviour).
+- For Dot: the practice workout is pure and only calls `RWGuided.parse` and `RWCoachIntent.classify`; it never touches Guided state, audio or the native bridge. Help & status → Device voice check is reused, not copied. If you change Guided phrasing support, the practice follows automatically.
+- For the Coach/voice owner: Live voice tools don't include the guides yet; `RWLearnKB.forCoach(query)` returns the same verified text if you want to add it server-side.
+
 ## Responsibilities
 
 - **Dot** leads feature development, integration, checklist evidence, and release readiness.

@@ -141,3 +141,20 @@ Automated Chromium and Playwright WebKit checks cover layout geometry, contrast 
 | U14 | iPhone Duo opened mid-rest | Workout panel moves to a right-hand column, the exercise uses the full height, and the rest timer keeps counting; typed weight and reps stay |
 | U15 | iPhone Duo folded and unfolded several times mid-workout | No lost set, no reset scroll position, no duplicate timers; the side rail appears open and the bottom tab bar closed |
 | U16 | iPhone Duo open, held upright (taller than wide) | Bottom dock and bottom tab bar; nothing clipped |
+
+## Gate L — Learning Center, tutorials and hands-free training (2026-12-19)
+
+Automated: `test/learn-kb.test.cjs`, `test/learn-practice.test.cjs`, `test/learning_center_accept.py`, `test/accessibility_accept.py`. These run in Chromium with no real microphone, speaker, Watch or iPhone permissions. Record each result in [Learning Center](LEARNING_CENTER.md).
+
+| ID | Scenario | Pass criterion |
+| --- | --- | --- |
+| L01 | Fresh install → Take the 30-second tour | Each step outlines the real Today, Train, Coach and Progress controls above the tab bar and Dynamic Island; Done closes it; reopening the app doesn't show it again |
+| L02 | Start a tutorial, press Skip at step 2, force-quit, reopen → More → Learning Center | Tutorial says "Skipped at step 2"; Resume opens step 2; Reset makes it New |
+| L03 | Existing install updated to this build | More shows "New: the Learning Center" once; Dismiss keeps it away after relaunch |
+| L04 | Hands-free practice workout with the iPhone microphone (Help & status → Device voice check → Practice a spoken set, then the practice screen) | Readiness shows the real microphone permission; Coach understands everyday phrasing; History, Progress, Plan and Nutrition are unchanged afterwards |
+| L05 | Practice with AirPods connected and Spotify playing, "Read Coach's replies aloud" on | Replies play through the AirPods in the Coach phone voice; music resumes after each reply |
+| L06 | Deny microphone permission in iPhone Settings, open the practice screen | Microphone permission shows Blocked with the fix; typing still works |
+| L07 | Ask Coach "How do I scan my meal?" and "Why isn't Coach listening?" offline | On-device answer with the steps; "Open Nutrition" / "Open Help & status" goes to the right screen |
+| L08 | ? button on Plans, Nutrition, Settings, Coach and Progress | Opens that screen's guide; Show me highlights real controls; no ? appears during a running workout |
+| L09 | Largest iOS text plus app text size Largest, iPhone Duo folded and opened | Tutorial card and Learning Center stay on screen; nothing clipped |
+| L10 | New tester with no help: install, build a plan, complete a full hands-free guided workout | Completed without asking the owner; note every place they hesitated |

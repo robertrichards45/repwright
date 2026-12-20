@@ -100,6 +100,7 @@ Run at commit 0007078 on 2026-12-07; 369 unit tests pass and 76 of 78 browser su
 
 - `new_user_calm_accept` — PASS
 - `onboarding_accept` — PASS
+- `learning_center_accept` — PASS (Learning Center search and guides, spotlight tutorials complete/skip/resume/reset across reloads, every tour step finds its control, contextual help, Coach on-device app help, practice workout writes no real data, new-guides notice for existing installs, 320 px with large text)
 - `navigation_accept` — PASS
 - `accessibility_accept` — PASS
 - `journey_accept` — PASS
