@@ -255,7 +255,20 @@ async def main():
           await RWDB.put('kv','active',active);
         }""")
         await page.reload()
-        exact_with_overall=await page.evaluate("async()=>[await RWDB.get('kv','active'),await RWDB.all('sessions')]")
+        # Wait for the real offline shell and retrieve the durable row. The
+        # app's service-worker takeover may replace the page once during boot.
+        for read_attempt in range(3):
+            await expect(field).to_be_visible()
+            try:
+                exact_with_overall=await page.evaluate("""async()=>{
+                    const active=await RWDB.get('kv','active');
+                    return [active,await RWDB.all('sessions')];
+                }""")
+                break
+            except Exception as error:
+                if "Execution context was destroyed" not in str(error) or read_attempt==2:
+                    raise
+        assert exact_with_overall[0]["exercises"][0]["feedback"]["effort"]=="right"
         await ask("Was my exercise feedback saved?", "Exercise feedback was saved for Barbell bench press")
         await expect(page.locator("#chat .msg.a").last).not_to_contain_text("Private overall exercise note")
         await page.goto(BASE+"/#train")

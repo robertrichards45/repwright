@@ -42,6 +42,7 @@ const testUse = {day:"", count:0};
 // The real-AI test workflow can also sign in with a GitHub OIDC token (no stored secret; see test-oidc.js).
 // Off unless TEST_OIDC_REPOSITORY is set; it shares the test credential's daily cap.
 const { createGithubOidcVerifier } = require("./test-oidc.js");
+const { runSmoke:runCoachReleaseSmoke } = require("./coach-live-smoke-scenarios");
 const testOidc = createGithubOidcVerifier({repository:process.env.TEST_OIDC_REPOSITORY || "", workflowPath:".github/workflows/real-ai-coach.yml"});
 // Owner-approved (2026-12-17): the iPhone app carries its own AI key so nobody who installs it types a passcode.
 // The key never leaves the server except to that build. The TestFlight upload workflow fetches it at build time with a GitHub OIDC
@@ -601,8 +602,8 @@ const server = http.createServer(async (req, res) => {
       const passHeader=typeof req.headers["x-rw-pass"]==="string"?req.headers["x-rw-pass"]:"";
       const deviceAuthorized=DEVICE_ACCESS.enabled&&sameDeviceOrigin(req)&&DEVICE_ACCESS.authorized(req.headers);
       const appPass=equalSecret(passHeader,PASS)||buildKeyMatches(passHeader);
-      const testPass=!deviceAuthorized&&!appPass&&(testCredential(passHeader)||
-        (!!testOidc&&passHeader.startsWith("eyJ")&&!!(await testOidc(passHeader))));
+      const oidcClaims=!deviceAuthorized&&!appPass&&testOidc&&passHeader.startsWith("eyJ") ? await testOidc(passHeader) : null;
+      const testPass=!deviceAuthorized&&!appPass&&(testCredential(passHeader)||!!oidcClaims);
       if (!deviceAuthorized&&!appPass&&!testPass) {
         return send(res,401,{error:DEVICE_ACCESS.enabled?"Connect this device in Settings → AI features.":"Wrong or missing app passcode. Enter it in Settings → AI."});
       }
@@ -631,6 +632,16 @@ const server = http.createServer(async (req, res) => {
         const mime=audio.subarray(0,4).toString()==="RIFF"?"audio/wav":"audio/mpeg";
         return send(res,200,audio,mime,{"Cache-Control":"no-store"});
       }
+      const paidSmoke=p==="/api/ai" && body.task==="cappedCoachReleaseSmoke";
+      if(paidSmoke){
+        const sha=process.env.RAILWAY_GIT_COMMIT_SHA, expected=body.expectedCommit;
+        if (!oidcClaims || oidcClaims.ref!=="refs/heads/main" || PROVIDER.name!=="openai" ||
+            process.env.RAILWAY_ENVIRONMENT_NAME!=="production" || process.env.RAILWAY_VOLUME_MOUNT_PATH!=="/data" ||
+            !/^[0-9a-f]{40}$/.test(sha||"") || sha!==expected || sha!==process.env.RW_COACH_SMOKE_COMMIT ||
+            Object.keys(body).some(k=>!(["task","expectedCommit"].includes(k)))) {
+          return send(res,403,{error:"This release smoke is not authorized for the deployed commit."});
+        }
+      }
       const lease = requestGate.acquire();
       if (!lease.ok) {
         if (lease.code === "paused") return send(res, 503, {error:"AI is paused. Manual workouts and logging still work."});
@@ -652,6 +663,16 @@ const server = http.createServer(async (req, res) => {
       let budgetOutcome = "unknown";
       let budgetCharge;
       try {
+        if(paidSmoke){
+          const directory="/data/coach-release-smoke";
+          try { fs.mkdirSync(directory,{recursive:true,mode:0o700}); }
+          catch { return send(res,503,{error:"Private smoke reservation storage unavailable."}); }
+          const result=await runCoachReleaseSmoke({approved:true,verifiedRef:oidcClaims.ref,runId:oidcClaims.runId,
+            actualCommit:process.env.RAILWAY_GIT_COMMIT_SHA,expectedCommit:body.expectedCommit,directory,
+            complete:(model,payload)=>requestCompletion({...PROVIDER,model},{...payload,
+              onUsage:event=>recordUsage({...event,feature:"release-smoke",provider:"openai",imageCount:0})})});
+          return send(res,result.ok?200:409,{...result,commit:process.env.RAILWAY_GIT_COMMIT_SHA},undefined,{"Cache-Control":"no-store"});
+        }
         if (p === "/api/model-check") {
           if (PROVIDER.name !== "openai") return send(res, 503, {error:"The model check needs OpenAI."});
           const check = MODEL_CHECK.parseRequest(body);
