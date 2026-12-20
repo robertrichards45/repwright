@@ -2295,6 +2295,8 @@ async def main():
         check(food.get("calories") in (None, 0) and food.get("protein") in (None, 0), "nutrition: undo restores the previous targets")
         r = await say("set my calories to 900")
         check("under 1,200" in r and await page.locator("[data-act=coachChangeConfirm]").count() == 0, "nutrition: an unsafe target is refused")
+        r = await say("add 200 calories to my daily target")
+        check("don’t have a calorie target yet" in r, "nutrition: “add 200 calories to my daily target” reaches the calorie target")
         check(len(ai) == calls_before, "26 none of the on-device changes made an AI request")
 
         print("Cloud proposals (validated), cost, unsafe input (20, 25)")
@@ -2965,6 +2967,9 @@ async def main():
         await tap("coachChangeUndo")
         check(await read_skip()==before_guided,"the exact guided-request skip can be undone")
         print("Correct one exact older completed set")
+        # The saved chat keeps the latest 200 messages, so start a new chat here: an Undo trimmed off the top would change the count below.
+        await page.locator("[data-act=clearChat]").click()
+        await expect(page.locator("#chat .msg.a")).to_have_count(0)
         named_correction="Correct set 1 of Barbell bench press to 8 reps at 135 pounds"
         correction_calls=len(ai)
         read_correction=lambda:page.evaluate("()=>Promise.all([RWDB.get('kv','active'),RWDB.all('sessions'),RWDB.all('programs')])")

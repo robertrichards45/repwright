@@ -4047,3 +4047,11 @@ test("a time cap said as cutting, shortening or each workout reads as the whole 
   for (const [q, minutes] of [["cut every workout to 45 minutes", 45], ["shorten my workouts to 40 minutes", 40], ["make each session 50 minutes long", 50], ["bring my workouts down to 50 minutes", 50]])
     assert.deepEqual(C.parseTime(q), { minutes, remaining: false, scope: "program" }, q);
 });
+
+test("a calorie or protein target shifted by adding or taking off an amount", () => {
+  assert.deepEqual(C.parseNutrition("add 200 calories to my daily target"), { calories: { delta: 200 } });
+  assert.deepEqual(C.parseNutrition("cut 250 calories from my target"), { calories: { delta: -250 } });
+  assert.deepEqual(C.parseNutrition("take 20 grams off my protein goal"), { protein: { delta: -20 } });
+  assert.deepEqual(C.parseNutrition("add 15g of protein to my goal"), { protein: { delta: 15 } });
+  assert.equal(C.parseNutrition("add 200 calories"), null);
+});
