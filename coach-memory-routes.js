@@ -1,0 +1,298 @@
+"use strict";
+
+// HTTP route handler & AI-context enrichment for persistent, account-isolated Coach memory.
+// Security invariant: ownerId is ALWAYS derived from verified server session identity,
+// NEVER from request body, query parameters, or untrusted headers.
+
+const { createHash } = require("node:crypto");
+const { SESSION_COOKIE: DEVICE_SESSION_COOKIE, readCookie: readDeviceCookie } = require("./ai-device-access");
+const Engine = require("./public/coach-memory-engine");
+
+const NO_STORE = { "Cache-Control": "no-store" };
+const sha256 = v => createHash("sha256").update(String(v)).digest("hex");
+
+function createCoachMemoryRoutes(store, { send, readBody, sameOrigin, allowRate } = {}) {
+  function isSecureReq(req) {
+    return req.headers["x-forwarded-proto"] === "https" ||
+      !!process.env.RAILWAY_PUBLIC_DOMAIN ||
+      req.socket?.encrypted === true;
+  }
+
+  function resolveOwner(req, deviceAccess) {
+    if (!store?.enabled) return null;
+    const acct = store.getSessionAccount(req.headers);
+    if (acct) {
+      return { owner: acct.owner, account: { id: acct.id, email: acct.email, displayName: acct.displayName }, authKind: "account" };
+    }
+    if (deviceAccess?.enabled && sameOrigin(req) && deviceAccess.authorized(req.headers)) {
+      const tok = readDeviceCookie(req.headers, DEVICE_SESSION_COOKIE);
+      if (tok) {
+        return { owner: `device:${sha256(tok).slice(0, 32)}`, account: null, authKind: "device" };
+      }
+    }
+    return null;
+  }
+
+  function latestUserMessage(messages) {
+    if (!Array.isArray(messages)) return "";
+    for (let i = messages.length - 1; i >= 0; i--) {
+      if (messages[i]?.role === "user" && typeof messages[i].content === "string") {
+        return messages[i].content;
+      }
+    }
+    return "";
+  }
+
+  function enrichCoachBody(req, body, deviceAccess) {
+    if (!store?.enabled || !body || body.task !== "coach") return body;
+    const identity = resolveOwner(req, deviceAccess);
+    if (!identity) return body;
+    try {
+      const query = latestUserMessage(body.messages);
+      const { promptBlock } = store.retrieveForPrompt(identity.owner, { query, maxChars: 2400 });
+      if (!promptBlock) return body;
+      const base = String(body.system || "");
+      // Avoid duplicating identical block if client already appended it, while ensuring fresh server authority.
+      if (base.includes("Persistent Coach memory (account-scoped")) return body;
+      const merged = (base + "\n" + promptBlock).slice(0, 20000);
+      return { ...body, system: merged };
+    } catch {
+      return body;
+    }
+  }
+
+  function enrichLiveContext(req, context, deviceAccess) {
+    if (!store?.enabled) return context;
+    const identity = resolveOwner(req, deviceAccess);
+    if (!identity) return context;
+    try {
+      const base = typeof context === "string" ? context : "";
+      if (base.includes("Persistent Coach memory (account-scoped")) return base;
+      const { promptBlock } = store.retrieveForPrompt(identity.owner, { query: "current workout and recent decisions", maxChars: 2200 });
+      if (!promptBlock) return base;
+      return (base + "\n" + promptBlock).slice(0, 20000);
+    } catch {
+      return context;
+    }
+  }
+
+  async function handle(req, res, p, url, deviceAccess) {
+    if (!p.startsWith("/api/coach-memory")) return false;
+    if (!store?.enabled) {
+      send(res, 503, { error: "Persistent Coach memory is unavailable on this server." }, "application/json", NO_STORE);
+      return true;
+    }
+    const ip = String(req.headers["x-forwarded-for"] || req.socket.remoteAddress || "").split(",")[0];
+    if (allowRate && !allowRate(ip)) {
+      send(res, 429, { error: "Too many Coach memory requests. Wait a moment." }, "application/json", NO_STORE);
+      return true;
+    }
+    if (req.method !== "GET" && !sameOrigin(req)) {
+      send(res, 403, { error: "Cross-site requests are not allowed." }, "application/json", NO_STORE);
+      return true;
+    }
+
+    const secure = isSecureReq(req);
+
+    // Public session status & auth endpoints
+    if (p === "/api/coach-memory/session" && req.method === "GET") {
+      const identity = resolveOwner(req, deviceAccess);
+      const meta = identity ? store.getMeta(identity.owner) : null;
+      send(res, 200, {
+        enabled: true,
+        signedIn: identity?.authKind === "account",
+        authKind: identity?.authKind || "none",
+        account: identity?.account || null,
+        meta,
+      }, "application/json", NO_STORE);
+      return true;
+    }
+
+    if (p === "/api/coach-memory/auth/register" && req.method === "POST") {
+      const body = await readBody(req, 16000);
+      const out = store.registerAccount({
+        email: body?.email,
+        password: body?.password,
+        displayName: body?.displayName,
+      });
+      if (!out.ok) {
+        send(res, 400, { error: out.error }, "application/json", NO_STORE);
+        return true;
+      }
+      const sess = store.createSession(out.account.id, body?.deviceLabel || req.headers["user-agent"] || "Browser");
+      send(res, 201, { ok: true, account: out.account }, "application/json", {
+        ...NO_STORE,
+        "Set-Cookie": store.sessionCookieHeader(sess.token, { secure }),
+      });
+      return true;
+    }
+
+    if (p === "/api/coach-memory/auth/login" && req.method === "POST") {
+      const body = await readBody(req, 16000);
+      const out = store.authenticateAccount({ email: body?.email, password: body?.password });
+      if (!out.ok) {
+        send(res, 401, { error: out.error }, "application/json", NO_STORE);
+        return true;
+      }
+      const sess = store.createSession(out.account.id, body?.deviceLabel || req.headers["user-agent"] || "Browser");
+      send(res, 200, { ok: true, account: out.account }, "application/json", {
+        ...NO_STORE,
+        "Set-Cookie": store.sessionCookieHeader(sess.token, { secure }),
+      });
+      return true;
+    }
+
+    if (p === "/api/coach-memory/auth/logout" && req.method === "POST") {
+      store.destroySession(req.headers);
+      send(res, 200, { ok: true }, "application/json", {
+        ...NO_STORE,
+        "Set-Cookie": store.clearSessionCookieHeader({ secure }),
+      });
+      return true;
+    }
+
+    // All remaining routes require a verified server-side identity.
+    const identity = resolveOwner(req, deviceAccess);
+    if (!identity) {
+      send(res, 401, { error: "Sign in to access your persistent Coach memory." }, "application/json", NO_STORE);
+      return true;
+    }
+    const owner = identity.owner;
+
+    if (p === "/api/coach-memory/snapshot" && req.method === "GET") {
+      const includeSuperseded = url.searchParams.get("includeSuperseded") !== "0";
+      const snap = store.getSnapshot(owner, { includeSuperseded });
+      send(res, 200, { ok: true, authKind: identity.authKind, account: identity.account, ...snap }, "application/json", NO_STORE);
+      return true;
+    }
+
+    if (p === "/api/coach-memory/retrieve" && req.method === "POST") {
+      const body = await readBody(req, 32000);
+      const result = store.retrieveForPrompt(owner, {
+        query: String(body?.query || "").slice(0, 1000),
+        activeWorkoutText: String(body?.activeWorkoutText || "").slice(0, 1000),
+        maxChars: Math.max(400, Math.min(4000, Number(body?.maxChars) || Engine.MAX_PROMPT_CHARS)),
+      });
+      send(res, 200, { ok: true, ...result }, "application/json", NO_STORE);
+      return true;
+    }
+
+    if (p === "/api/coach-memory/memories" && req.method === "GET") {
+      const includeSuperseded = url.searchParams.get("includeSuperseded") === "1";
+      const includeDeleted = url.searchParams.get("includeDeleted") === "1";
+      const sinceRevision = Number(url.searchParams.get("sinceRevision") || 0);
+      const memories = store.listMemories(owner, { includeSuperseded, includeDeleted, sinceRevision });
+      send(res, 200, { ok: true, memories, meta: store.getMeta(owner) }, "application/json", NO_STORE);
+      return true;
+    }
+
+    if (p === "/api/coach-memory/memories" && req.method === "POST") {
+      const body = await readBody(req, 32000);
+      // Explicitly strip any client-supplied owner/user/account fields — server identity always wins.
+      const { owner: _o, ownerId: _oi, userId: _ui, accountId: _ai, operationId, ...input } = body || {};
+      const out = store.upsertMemory(owner, input, { operationId });
+      send(res, out.ok ? 200 : out.status === "duplicate" ? 200 : 400, out, "application/json", NO_STORE);
+      return true;
+    }
+
+    const memMatch = /^\/api\/coach-memory\/memories\/([A-Za-z0-9_-]{1,96})$/.exec(p);
+    if (memMatch) {
+      const memId = memMatch[1];
+      if (req.method === "PATCH") {
+        const body = await readBody(req, 16000);
+        const { owner: _o, ownerId: _oi, userId: _ui, accountId: _ai, operationId, ...changes } = body || {};
+        const out = store.updateMemory(owner, memId, changes, { operationId });
+        send(res, out.ok ? 200 : out.status === "not_found" ? 404 : 400, out, "application/json", NO_STORE);
+        return true;
+      }
+      if (req.method === "DELETE") {
+        const out = store.deleteMemory(owner, memId, { operationId: url.searchParams.get("operationId") || undefined });
+        send(res, out.ok ? 200 : 404, out, "application/json", NO_STORE);
+        return true;
+      }
+    }
+
+    if (p === "/api/coach-memory/conversations" && req.method === "GET") {
+      const limit = Number(url.searchParams.get("limit") || 30);
+      const conversations = store.listConversations(owner, { limit });
+      send(res, 200, { ok: true, conversations, meta: store.getMeta(owner) }, "application/json", NO_STORE);
+      return true;
+    }
+
+    if (p === "/api/coach-memory/conversations/messages" && req.method === "POST") {
+      const body = await readBody(req, 128000);
+      const convId = typeof body?.conversationId === "string" && /^[A-Za-z0-9_-]{1,96}$/.test(body.conversationId)
+        ? body.conversationId
+        : "active";
+      const channel = body?.channel === "voice" ? "voice" : "text";
+      const messages = Array.isArray(body?.messages) ? body.messages : [];
+      const out = store.appendMessages(owner, convId, messages, { channel });
+
+      // Optionally extract durable facts/preferences/corrections from non-local user messages.
+      const extracted = [];
+      if (body?.autoExtract === true) {
+        for (const m of messages) {
+          if (m?.role === "user" && m.local !== true && typeof m.content === "string") {
+            const cands = Engine.extractMemoryCandidates(m.content, { channel: m.channel || channel });
+            for (const c of cands) {
+              const resMem = store.upsertMemory(owner, c);
+              if (resMem.ok) extracted.push(resMem.entry);
+            }
+          }
+        }
+      }
+
+      // Refresh rolling summary when messages were appended
+      let summary = null;
+      if (out.inserted > 0 && body?.summarize !== false) {
+        const s = store.saveConversationSummary(owner, {
+          id: convId,
+          channels: [channel],
+          changes: Array.isArray(body?.changes) ? body.changes : undefined,
+        });
+        if (s.ok) summary = s.conversation;
+      }
+      send(res, 200, { ...out, extracted, summary, meta: store.getMeta(owner) }, "application/json", NO_STORE);
+      return true;
+    }
+
+    if (p === "/api/coach-memory/conversations/summarize" && req.method === "POST") {
+      const body = await readBody(req, 128000);
+      const out = store.saveConversationSummary(owner, body || {}, { operationId: body?.operationId });
+      send(res, out.ok ? 200 : 400, out, "application/json", NO_STORE);
+      return true;
+    }
+
+    if (p === "/api/coach-memory/conversations/new" && req.method === "POST") {
+      const body = await readBody(req, 128000);
+      const out = store.startNewChat(owner, {
+        previousConversationId: body?.previousConversationId,
+        messages: body?.messages,
+        changes: body?.changes,
+        channels: body?.channels,
+      });
+      send(res, 200, out, "application/json", NO_STORE);
+      return true;
+    }
+
+    const convMatch = /^\/api\/coach-memory\/conversations\/([A-Za-z0-9_-]{1,96})$/.exec(p);
+    if (convMatch && req.method === "DELETE") {
+      const out = store.deleteConversation(owner, convMatch[1]);
+      send(res, out.ok ? 200 : 404, out, "application/json", NO_STORE);
+      return true;
+    }
+
+    if (p === "/api/coach-memory/wipe" && req.method === "POST") {
+      const out = store.wipeOwnerData(owner);
+      send(res, 200, out, "application/json", NO_STORE);
+      return true;
+    }
+
+    send(res, 404, { error: "Not found." }, "application/json", NO_STORE);
+    return true;
+  }
+
+  return { handle, resolveOwner, enrichCoachBody, enrichLiveContext };
+}
+
+module.exports = { createCoachMemoryRoutes };

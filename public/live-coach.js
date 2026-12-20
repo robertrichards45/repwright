@@ -160,9 +160,11 @@ window.RWLiveCoach = (() => {
     const history = carried.turns;
     function remember(role, content) {
       if (typeof content !== "string" || !content.trim()) return;
-      history.push({role, content:content.trim().slice(0,600)});
+      const trimmed = content.trim().slice(0,600);
+      history.push({role, content:trimmed});
       history.splice(0, Math.max(0, history.length - 10));
       carried.at = Date.now();
+      try { window.RWMemoryClient?.recordTurns?.([{role, content:trimmed, channel:"voice"}], {channel:"voice", autoExtract:role === "user"})?.catch?.(()=>{}); } catch {}
     }
     function controls() {
       const target = feedback?.get();
@@ -1347,7 +1349,9 @@ window.RWLiveCoach = (() => {
             case "conversation.item.input_audio_transcription.completed": {
               const slot = history.find(t => t.itemId && t.itemId === data.item_id);
               const text = typeof data.transcript === "string" ? data.transcript.trim().slice(0,600) : "";
-              if (slot) { slot.content = text; delete slot.itemId; carried.at = Date.now(); }
+              if (slot) { slot.content = text; delete slot.itemId; carried.at = Date.now();
+                try { if (text) window.RWMemoryClient?.recordTurns?.([{role:"user", content:text, channel:"voice"}], {channel:"voice", autoExtract:true})?.catch?.(()=>{}); } catch {}
+              }
               else remember("user", text);
               break;
             }

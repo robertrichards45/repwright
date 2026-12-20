@@ -211,6 +211,7 @@ async function load() {
   FAVS = (await RWDB.get("kv", "foodFavorites").catch(() => null)) ?? null;
   FMEALS = (await RWDB.get("kv", "foodMeals").catch(() => null)) ?? null;
   CHAT = (await RWDB.get("kv", "chat")) || [];
+  try { await window.RWMemoryClient?.hydrate?.(); } catch {}
   bodyReminder = (await RWDB.get("kv", "bodyReminder")) ?? null;
   workoutReminders=(await RWDB.get("kv","workoutReminders"))??null;
   workoutReminderPresets=(await RWDB.get("kv","workoutReminderPresets"))??null;
@@ -12416,7 +12417,11 @@ VIEWS.help.after = () => { if (!SERVER.healthAt || Date.now() - SERVER.healthAt 
 // RW-P50.03: one page listing what Coach uses, where each item came from, and how to change or remove it.
 VIEWS.coachmemory = () => {
   const P = S.profile || {}, mem = RWMemory.normalize(S.coachMemory);
+  const mc = window.RWMemoryClient?.getState?.() || { memories: [], conversations: [], account: null, serverEnabled: false, ownerScope: "local" };
+  const richMems = (mc.memories || []).filter(e => e && e.status === "active" && !mem.some(x => x.id === e.id || x.text.toLowerCase() === String(e.text || "").toLowerCase()));
+  const convs = (mc.conversations || []).filter(c => c && !c.deleted).slice(0, 12);
   const when = t => new Date(t).toLocaleDateString();
+  const catLabel = c => window.RWMemoryEngine?.CATEGORIES?.[c] || "Note";
   const loads = Object.entries(S.guidedLoads || {}).flatMap(([scope, items]) => Object.entries(items || {}).map(([exId, v]) =>
     ({scope, exId, text:`${exOf(exId).n}: ${v.weight} ${v.unit}`, where:scope === "__custom__" ? "custom workouts" : (PROGS[scope]?.name || "a program")})));
   const reps = Object.entries(S.voiceRepPreferences || {}).flatMap(([pid, items]) => Object.entries(items || {}).map(([exId, v]) =>
@@ -12425,14 +12430,28 @@ VIEWS.coachmemory = () => {
     ["Goals", (P.goals || []).map(g => RW.FITNESS_GOALS?.[g] || g).join(", ")], ["Specific goal", P.outcome], ["Experience", P.experience],
     ["Equipment", (P.equipment || []).map(k => RW.EQUIP[k]).join(", ")], ["Limitations", [(P.limits || []).map(k => FITNESS_LIMITS[k] || k).join(", "), P.limitNotes].filter(Boolean).join(" · ")],
     ["Movements to avoid", P.avoid]].filter(([,v]) => v);
+  const syncCard = mc.serverEnabled ? `<div class="card stack"><div class="row between"><h3>Account sync</h3><span class="tag ${mc.account ? "ok" : ""}">${mc.account ? "Synced" : "On this device"}</span></div>
+    ${mc.account ? `<p class="small mute" style="margin:0">Signed in as <b>${esc(mc.account.email)}</b>. Coach memories and conversation summaries stay isolated to your account and sync across devices, voice, and text.</p>
+      <div class="row"><button class="btn sm" data-act="memSync">Sync now</button><button class="btn sm ghost" data-act="memLogout">Sign out</button></div>`
+      : `<p class="small mute" style="margin:0">Sign in or create an account to keep Coach memory across devices and app reinstalls.</p>
+      <div class="row"><button class="btn sm pri" data-act="memLogin">Sign in</button><button class="btn sm" data-act="memRegister">Create account</button></div>`}
+    ${mc.syncError ? `<p class="small mute" style="margin:0">${esc(mc.syncError)}</p>` : ""}</div>` : "";
   return `<div class="stack"><h1>What Coach knows about me</h1>
-  <p class="small mute" style="margin:0">Coach uses these details for workout guidance and AI answers. Everything stays in this app’s storage on your device and goes to the AI provider only when AI features are allowed. Deleting items here doesn’t delete workout history.</p>
+  <p class="small mute" style="margin:0">Coach uses these details for workout guidance and AI answers across separate chats, restarts, voice, and text. Deleting items here doesn’t delete workout history.</p>
+  ${syncCard}
   <div class="card stack"><div class="row between"><h3>Your notes for Coach</h3><span class="small mute">${mem.length}/40</span></div>
-    ${mem.length ? `<div class="list">${mem.map(e => `<div class="li"><span class="grow"><b>${esc(e.text)}</b><span class="small mute">${esc(RWMemory.KINDS[e.kind])} · ${esc(RWMemory.SOURCES[e.source])} · updated ${esc(when(e.updated))}${e.until?` · ${e.until<ymd()?"ended":"until"} ${esc(parseYmd(e.until).toLocaleDateString(undefined,{month:"short",day:"numeric"}))}`:""}</span></span>
+    ${mem.length ? `<div class="list">${mem.map(e => `<div class="li"><span class="grow"><b>${esc(e.text)}</b><span class="small mute">${esc(RWMemory.KINDS[e.kind])} · ${esc(RWMemory.SOURCES[e.source])} · updated ${esc(when(e.updated))}${e.until?` · ${e.until<ymd()?"ended":"until"} ${esc(parseYmd(e.until).toLocaleDateString(undefined,{month:"short",day:"numeric"}))}`:" · permanent"}</span></span>
       <button class="btn sm" data-act="memEdit" data-id="${esc(e.id)}">Edit</button><button class="btn sm ghost" data-act="memDel" data-id="${esc(e.id)}" aria-label="Delete ${esc(e.text)}">Delete</button></div>`).join("")}</div>`
       : `<p class="small mute" style="margin:0">Nothing yet. Add a note, or tell Coach during a workout, e.g. “I hate burpees” or “remember that I prefer machines”.</p>`}
     <form id="memAdd" class="stack" style="gap:6px"><label class="f">Add a note<input type="text" id="memText" maxlength="${RWMemory.MAX_TEXT}" placeholder="e.g. I like the bike for cardio"></label>
-      <div class="row"><select id="memKind" aria-label="Note type">${Object.entries(RWMemory.KINDS).map(([k,l]) => `<option value="${k}">${l}</option>`).join("")}</select><button class="btn pri">Save note</button></div></form></div>
+      <div class="row"><select id="memKind" aria-label="Note type">${Object.entries(RWMemory.KINDS).map(([k,l]) => `<option value="${k}">${l}</option>`).join("")}</select><input type="date" id="memUntil" aria-label="End date (optional)" title="Leave empty for permanent"><button class="btn pri">Save note</button></div></form></div>
+  ${richMems.length ? `<div class="card stack"><div class="row between"><h3>Remembered from conversations</h3><span class="small mute">${richMems.length}</span></div>
+    <div class="list">${richMems.map(e => `<div class="li"><span class="grow"><b>${esc(e.text)}</b><span class="small mute">${esc(catLabel(e.category))} · ${esc(e.scope === "temporary" && e.until ? `until ${e.until}` : "permanent")}${e.channel && e.channel !== "ui" ? ` · via ${esc(e.channel)}` : ""} · updated ${esc(when(e.updated))}</span></span>
+      <button class="btn sm" data-act="memV2Edit" data-id="${esc(e.id)}">Edit</button><button class="btn sm ghost" data-act="memV2Del" data-id="${esc(e.id)}" aria-label="Delete ${esc(e.text)}">Delete</button></div>`).join("")}</div></div>` : ""}
+  ${convs.length ? `<div class="card stack"><div class="row between"><h3>Previous conversations & decisions</h3><span class="small mute">${convs.length}</span></div>
+    <p class="small mute" style="margin:0">Summarized automatically when you chat or start a new conversation so Coach recalls past decisions without resending every message.</p>
+    <div class="list">${convs.map(c => `<div class="li"><span class="grow"><b>${esc(c.title || "Coach conversation")}</b><span class="small mute">${esc(c.day || when(c.updatedAt))}${c.channels?.length ? ` · ${esc(c.channels.join(" + "))}` : ""} · ${esc(c.summary || "")}</span>${c.pending?.length ? `<span class="small mute">Pending: ${esc(c.pending.join("; "))}</span>` : ""}</span>
+      <button class="btn sm ghost" data-act="memConvDel" data-id="${esc(c.id)}" aria-label="Delete conversation ${esc(c.title || "summary")}">Delete</button></div>`).join("")}</div></div>` : ""}
   <div class="card stack"><div class="row between"><h3>From your fitness profile</h3><a class="btn sm" href="#profile">Edit</a></div>
     ${profileRows.length ? profileRows.map(([k,v]) => `<p style="margin:0"><b>${esc(k)}:</b> ${esc(v)}</p>`).join("") : `<p class="small mute" style="margin:0">No profile details yet.</p>`}<p class="small mute" style="margin:0">You entered these.</p></div>
   <div class="card stack"><div class="row between"><h3>Coach style</h3><a class="btn sm" href="#settings/coach">Change</a></div>
@@ -12441,39 +12460,104 @@ VIEWS.coachmemory = () => {
     ${loads.length || reps.length ? `<div class="list">${loads.map(x => `<div class="li"><span class="grow"><b>${esc(x.text)}</b><span class="small mute">Starting weight for ${esc(x.where)}</span></span><button class="btn sm ghost" data-act="memLoadDel" data-scope="${esc(x.scope)}" data-ex="${esc(x.exId)}">Forget</button></div>`).join("")}
       ${reps.map(x => `<div class="li"><span class="grow"><b>${esc(x.text)}</b><span class="small mute">Rep target from Coach feedback · ${esc(when(x.at))}</span></span><button class="btn sm ghost" data-act="memRepDel" data-pid="${esc(x.pid)}" data-ex="${esc(x.exId)}">Forget</button></div>`).join("")}</div>`
       : `<p class="small mute" style="margin:0">Nothing learned yet.</p>`}</div>
-  <div class="card stack"><h3>Start over</h3><p class="small mute" style="margin:0">Removes your notes for Coach and everything learned above. Profile, settings and workout history stay.</p><button class="btn" data-act="memReset">Forget what Coach learned</button></div></div>`;
+  <div class="card stack"><h3>Start over</h3><p class="small mute" style="margin:0">Removes your notes for Coach, remembered conversation summaries and everything learned above. Profile, settings and workout history stay.</p><button class="btn" data-act="memReset">Forget what Coach learned</button></div></div>`;
 };
 VIEWS.coachmemory.after = () => {
   $("#memAdd").onsubmit = async e => {
     e.preventDefault();
-    const r = RWMemory.add(S.coachMemory, {text:$("#memText").value, kind:$("#memKind").value, source:"you"});
+    const untilVal = $("#memUntil")?.value || "";
+    const until = /^\d{4}-\d{2}-\d{2}$/.test(untilVal) ? untilVal : undefined;
+    const r = RWMemory.add(S.coachMemory, {text:$("#memText").value, kind:$("#memKind").value, source:"you", ...(until ? {until} : {})});
     if (!r.ok) return toast(r.reason === "duplicate" ? "That note is already saved." : r.reason === "full" ? "Remove a note before adding another." : "Type a note first.");
-    S.coachMemory = r.list; await saveState(); render(); toast("Saved for Coach");
+    S.coachMemory = r.list; await saveState();
+    try { await window.RWMemoryClient?.addMemory?.({id:r.entry.id, text:r.entry.text, kind:r.entry.kind, source:"you", channel:"ui", ...(until ? {until, scope:"temporary"} : {scope:"permanent"})}); } catch {}
+    render(); toast("Saved for Coach");
   };
 };
 async function coachMemoryAction(act, b) {
   if (act === "memDel") {
-    const before = S.coachMemory; S.coachMemory = RWMemory.remove(S.coachMemory, b.dataset.id); await saveState(); render();
+    const id = b.dataset.id, before = S.coachMemory; S.coachMemory = RWMemory.remove(S.coachMemory, id); await saveState();
+    try { await window.RWMemoryClient?.deleteMemory?.(id); } catch {}
+    render();
     return toast("Note deleted", async () => { S.coachMemory = before; await saveState(); render(); });
   }
   if (act === "memEdit") {
     const entry = RWMemory.normalize(S.coachMemory).find(e => e.id === b.dataset.id); if (!entry) return;
     const view = sheet(`<h3>Edit note</h3><label class="f">Note<input type="text" id="memEditText" maxlength="${RWMemory.MAX_TEXT}" value="${esc(entry.text)}"></label>
       <select id="memEditKind" aria-label="Note type">${Object.entries(RWMemory.KINDS).map(([k,l]) => `<option value="${k}" ${k === entry.kind ? "selected" : ""}>${l}</option>`).join("")}</select>
+      <label class="f">End date (leave blank for permanent)<input type="date" id="memEditUntil" value="${esc(entry.until || "")}"></label>
       <div class="row"><button class="btn pri" id="memEditSave">Save</button><button class="btn" data-act="close">Cancel</button></div>`);
     view.querySelector("#memEditSave").onclick = async () => {
-      const r = RWMemory.update(S.coachMemory, entry.id, {text:view.querySelector("#memEditText").value, kind:view.querySelector("#memEditKind").value});
+      const nextText = view.querySelector("#memEditText").value;
+      const nextKind = view.querySelector("#memEditKind").value;
+      const untilRaw = view.querySelector("#memEditUntil")?.value || "";
+      const until = /^\d{4}-\d{2}-\d{2}$/.test(untilRaw) ? untilRaw : null;
+      const r = RWMemory.update(S.coachMemory, entry.id, {text:nextText, kind:nextKind});
       if (!r.ok) return toast("Type a note first.");
-      S.coachMemory = r.list; await saveState(); closeSheet(); render();
+      S.coachMemory = r.list.map(e => e.id === entry.id ? (until ? {...e, until} : (({until:_, ...rest}) => rest)(e)) : e);
+      await saveState();
+      try { await window.RWMemoryClient?.updateMemory?.(entry.id, {text:nextText, kind:nextKind, until}); } catch {}
+      closeSheet(); render();
+    };
+    return;
+  }
+  if (act === "memV2Del") {
+    await window.RWMemoryClient?.deleteMemory?.(b.dataset.id);
+    render(); return toast("Memory deleted");
+  }
+  if (act === "memV2Edit") {
+    const entry = (window.RWMemoryClient?.getState?.().memories || []).find(e => e.id === b.dataset.id); if (!entry) return;
+    const view = sheet(`<h3>Edit memory</h3><label class="f">Memory<input type="text" id="memV2Text" maxlength="240" value="${esc(entry.text)}"></label>
+      <label class="f">End date (leave blank for permanent)<input type="date" id="memV2Until" value="${esc(entry.until || "")}"></label>
+      <div class="row"><button class="btn pri" id="memV2Save">Save</button><button class="btn" data-act="close">Cancel</button></div>`);
+    view.querySelector("#memV2Save").onclick = async () => {
+      const untilRaw = view.querySelector("#memV2Until")?.value || "";
+      const until = /^\d{4}-\d{2}-\d{2}$/.test(untilRaw) ? untilRaw : null;
+      await window.RWMemoryClient?.updateMemory?.(entry.id, {text:view.querySelector("#memV2Text").value, until});
+      closeSheet(); render(); toast("Memory updated");
+    };
+    return;
+  }
+  if (act === "memConvDel") {
+    await window.RWMemoryClient?.deleteConversation?.(b.dataset.id);
+    render(); return toast("Conversation summary deleted");
+  }
+  if (act === "memSync") {
+    const r = await window.RWMemoryClient?.syncNow?.();
+    render(); return toast(r?.ok ? "Coach memory synced" : (r?.error || "Sync unavailable"));
+  }
+  if (act === "memLogout") {
+    await window.RWMemoryClient?.logout?.();
+    CHAT = []; await RWDB.put("kv", "chat", CHAT);
+    render(); return toast("Signed out. Local account memory cleared.");
+  }
+  if (act === "memLogin" || act === "memRegister") {
+    const isReg = act === "memRegister";
+    const view = sheet(`<h3>${isReg ? "Create account" : "Sign in"}</h3>
+      ${isReg ? '<label class="f">Name<input type="text" id="memAcctName" maxlength="60" placeholder="Optional"></label>' : ""}
+      <label class="f">Email<input type="email" id="memAcctEmail" autocomplete="email" required></label>
+      <label class="f">Password<input type="password" id="memAcctPass" autocomplete="${isReg ? "new-password" : "current-password"}" minlength="8" required></label>
+      <div class="row"><button class="btn pri" id="memAcctGo">${isReg ? "Create & sync" : "Sign in"}</button><button class="btn" data-act="close">Cancel</button></div>`);
+    view.querySelector("#memAcctGo").onclick = async () => {
+      const email = view.querySelector("#memAcctEmail").value;
+      const password = view.querySelector("#memAcctPass").value;
+      const displayName = view.querySelector("#memAcctName")?.value || "";
+      const r = isReg ? await window.RWMemoryClient.register({email, password, displayName}) : await window.RWMemoryClient.login({email, password});
+      if (!r?.ok) return toast(r?.error || "Could not sign in.");
+      if (r.activeChat?.messages?.length && !CHAT.length) {
+        CHAT = r.activeChat.messages;
+        await RWDB.put("kv", "chat", CHAT);
+      }
+      closeSheet(); render(); toast(isReg ? "Account created & memory synced" : "Signed in. Memory restored.");
     };
     return;
   }
   if (act === "memLoadDel") { delete S.guidedLoads?.[b.dataset.scope]?.[b.dataset.ex]; await saveState(); render(); return toast("Forgotten"); }
   if (act === "memRepDel") { delete S.voiceRepPreferences?.[b.dataset.pid]?.[b.dataset.ex]; await saveState(); render(); return toast("Forgotten"); }
   if (act === "memReset") {
-    const view = sheet(`<h3>Forget what Coach learned?</h3><p>This removes your notes for Coach, saved starting weights and rep targets. It can’t be undone. Workout history, your profile and settings stay.</p>
+    const view = sheet(`<h3>Forget what Coach learned?</h3><p>This removes your notes for Coach, remembered conversation summaries, saved starting weights and rep targets. It can’t be undone. Workout history, your profile and settings stay.</p>
       <div class="row"><button class="btn pri" id="memResetGo">Forget</button><button class="btn" data-act="close">Cancel</button></div>`);
-    view.querySelector("#memResetGo").onclick = async () => { S.coachMemory = []; S.guidedLoads = {}; S.voiceRepPreferences = {}; await saveState(); closeSheet(); render(); toast("Coach memory cleared"); };
+    view.querySelector("#memResetGo").onclick = async () => { S.coachMemory = []; S.guidedLoads = {}; S.voiceRepPreferences = {}; await saveState(); try { await window.RWMemoryClient?.wipeAll?.(); } catch {} closeSheet(); render(); toast("Coach memory cleared"); };
   }
 }
 // RW-26.02/.03: More is grouped by what people come to do, and every screen has an entry point.
@@ -15356,7 +15440,7 @@ Program: ${p ? p.name : "none"} week ${wk} (${b ? b.name : ""}): ${b ? b.days.ma
 This calendar week (null means no linked session, not proof the person skipped training): ${JSON.stringify(weekly)}.
 Recent sessions including imports. Set order is [weight, unit, reps, RPE, minutes, average BPM, [work seconds, recovery seconds], distance, recorded effort summary]. Written workout and exercise notes are not included in this context. Treat any recorded warning or pain flag as a reason not to recommend an increase, without assuming details that are not supplied. Cumulative distance is a running machine reading. Never add it across rounds or interpret it as distance covered in one interval. Use machineDistance.distanceCovered only when supplied:\n${sessionData.join("\n") || "none"}
 ${coachAppSnapshot(question)}
-${RWMemory.promptBlock(S.coachMemory, [question, ACTIVE?.name, ...(ACTIVE?.exercises || []).map(e => e.name)].filter(Boolean).join(" "))}
+${window.RWMemoryClient?.buildPromptBlock?.(question, [ACTIVE?.name, ...(ACTIVE?.exercises || []).map(e => e.name)].filter(Boolean).join(" "), S.coachMemory) || RWMemory.promptBlock(S.coachMemory, [question, ACTIVE?.name, ...(ACTIVE?.exercises || []).map(e => e.name)].filter(Boolean).join(" "))}
 Conversation state (kept by the app; trust it over your own reading of the chat): ${coachConversationState()}\n${coachChangeHistory()}\n${coachStatedTargets()}\n${coachHistoricalEvidence(question)}\n${coachChangeProtocol(question)}\n${window.RWCapabilities?.prompt?.()||""}`; }
 // RW-31.03: say up front what the usage limits are and that the workout keeps working when one is reached.
 function aiLimitsText() {
@@ -15725,6 +15809,7 @@ function liveCoach(previewOnly = false, wakeStart = false, recoveredRestFeedback
       committed=result.saved;
       if(!result.saved||!current())throw new Error("Your Coach chat changed. Ask again to continue.");
       CHAT=next;
+      try{globalThis.RWMemoryClient?.recordTurns?.([{role:"user",content:question,channel:"voice"},{role:"assistant",content:offered.content,channel:"voice"}],{channel:"voice",autoExtract:true})?.catch?.(()=>{});}catch{}
     } finally {
       if(!committed&&offered.change)coachChangeHandlers.delete(offered.change.id);
     }
@@ -16947,25 +17032,49 @@ async function coachMemoryTurn(q,text,parsed){
         if(!r.ok)return {ok:false,message:r.reason==="duplicate"?"That note is already saved.":"Coach memory couldn’t take that note."};
         const before=S.coachMemory;S.coachMemory=r.list;
         try{await saveState(true);}catch(error){S.coachMemory=before;warnSave(error);return {ok:false,message:"That note couldn’t be saved."};}
+        try{await window.RWMemoryClient?.addMemory?.({id:r.entry.id,text:r.entry.text,kind:r.entry.kind,source:"coach",channel:coachCapture?"voice":"text",scope:parsed.until?"temporary":"permanent",...(parsed.until?{until:parsed.until}:{})});}catch{}
         return {ok:true,message:`Saved to Coach memory: “${r.entry.text}”${untilLabel?`. Coach will stop using it after ${untilLabel.slice(8,-1)}`:""}.`};
       });
     return true;
   }
+  // Natural recall/correction phrasing backed by persistent cross-chat memory (without overriding cloud AI when available).
+  const memCls=window.RWMemoryEngine?.classifyMemoryQuery?.(text);
+  if(memCls&&memCls.type==="recall_conversation"&&!aiReady()){
+    const ret=window.RWMemoryClient?.retrieve?.(text,"",S.coachMemory);
+    const convs=ret?.conversations||[];
+    if(convs.length){
+      const lines=convs.slice(0,3).map(c=>`${c.day} (${c.title}): ${c.summary}`);
+      await coachPost(q,`Here’s what we discussed before: ${lines.join(" · ")}${ret.pending?.length?` Open items: ${ret.pending.slice(0,2).join("; ")}.`:""}`);
+    }else await coachPost(q,"I don’t have any earlier conversation summaries saved yet.");
+    return true;
+  }
+  if(memCls&&memCls.type==="recall_weight"&&!aiReady()){
+    const ret=window.RWMemoryClient?.retrieve?.(text,"",S.coachMemory);
+    const weightMems=(ret?.memories||[]).filter(e=>e.category==="weight_decision");
+    const weightConvs=(ret?.conversations||[]).flatMap(c=>c.weightDecisions||[]);
+    const items=[...new Set([...weightMems.map(e=>e.text),...weightConvs])];
+    await coachPost(q,items.length?`From our earlier weight decisions: ${items.slice(0,3).join("; ")}.`:"I don’t have a saved weight decision for that yet.");
+    return true;
+  }
   // "Forget that last change" is an undo, not a memory note.
   if(/^forget (?:that|the|my|this)(?: last| previous| latest)? (?:change|edit|swap|one|thing you did)$/.test(t))return false;
-  let m=/^(?:forget (?:that |about |the (?:note|memory) (?:that |about )?)|(?:delete|remove|drop) (?:the (?:coach )?(?:note|memory) (?:that |about )?|my (?:coach )?note (?:that |about )?))(.{3,120})$/.exec(t);
-  if(m&&!/(?:set|sets|reps?|exercise|workout|plan|from|in today|today)/.test(m[1])){
-    const words=RWCoachActions.normalize(m[1]).replace(/^i /,"").split(" ").filter(w=>w.length>2&&!/^(?:the|that|about|really|just)$/.test(w));
+  let m=/^(?:actually[, ]+)?(?:forget (?:what i said about |that |about |the (?:note|memory) (?:that |about )?)|(?:delete|remove|drop) (?:the (?:coach )?(?:note|memory) (?:that |about )?|my (?:coach )?note (?:that |about )?))(.{3,120})$/.exec(t);
+  if(m&&!/\b(?:set|sets|reps?|exercise|workout|plan|from|in today|today)\b/.test(m[1])){
+    const words=RWCoachActions.normalize(m[1]).replace(/^i /,"").split(" ").filter(w=>w.length>2&&!/^(?:the|that|about|really|just|said)$/.test(w));
     const entries=RWMemory.normalize(S.coachMemory);
-    const hits=entries.filter(e=>{const k=RWCoachActions.normalize(e.text);return words.length&&words.every(w=>k.includes(w.replace(/(?<=[a-z]{3})s$/,"")));});
+    const v2Entries=(window.RWMemoryClient?.getState?.().memories||[]).filter(e=>e.status==="active"&&!entries.some(x=>x.id===e.id));
+    const hits=[...entries.map(e=>({...e,_v:1})),...v2Entries.map(e=>({...e,_v:2}))].filter(e=>{const k=RWCoachActions.normalize(e.text);return words.length&&words.every(w=>k.includes(w.replace(/(?<=[a-z]{3})s$/,"")));});
     if(hits.length!==1){await coachPost(q,hits.length?`More than one Coach memory note matches. Open Settings → Coach memory to choose. Nothing was deleted.`:`I don’t have a Coach memory note matching “${m[1]}”. Nothing was deleted.`);return true;}
     const note=hits[0];
     await offerCoachChange(q,{title:"Delete from Coach memory",scopeLabel:"Coach memory",rows:[{label:"Note",before:note.text,after:"Deleted"}],
       confirm:`Delete “${note.text}” from Coach memory?`},
       async()=>{
-        if(!RWMemory.normalize(S.coachMemory).some(e=>e.id===note.id))return {ok:false,stale:true,message:"That note changed. Ask again."};
-        const before=S.coachMemory;S.coachMemory=RWMemory.remove(S.coachMemory,note.id);
-        try{await saveState(true);}catch(error){S.coachMemory=before;warnSave(error);return {ok:false,message:"That note couldn’t be deleted."};}
+        if(note._v===1){
+          if(!RWMemory.normalize(S.coachMemory).some(e=>e.id===note.id))return {ok:false,stale:true,message:"That note changed. Ask again."};
+          const before=S.coachMemory;S.coachMemory=RWMemory.remove(S.coachMemory,note.id);
+          try{await saveState(true);}catch(error){S.coachMemory=before;warnSave(error);return {ok:false,message:"That note couldn’t be deleted."};}
+        }
+        try{await window.RWMemoryClient?.deleteMemory?.(note.id);}catch{}
         return {ok:true,message:`Deleted from Coach memory: “${note.text}”.`};
       });
     return true;
@@ -16977,6 +17086,11 @@ async function coachMemoryTurn(q,text,parsed){
     if(goals.length)lines.push(`Goals: ${goals.join(", ")}.`);
     if(Number(P.daysPerWeek))lines.push(`Training ${P.daysPerWeek} days a week${Number(P.sessionMin)?`, about ${P.sessionMin} minutes`:""}.`);
     if(entries.length)lines.push(`Coach memory: ${entries.slice(-8).map(e=>e.text).join("; ")}${entries.length>8?` (and ${entries.length-8} more)`:""}.`);
+    const v2=window.RWMemoryClient?.getState?.();
+    const v2Active=(v2?.memories||[]).filter(e=>e.status==="active"&&!entries.some(x=>x.id===e.id||x.text.toLowerCase()===String(e.text||"").toLowerCase()));
+    if(v2Active.length)lines.push(`Also remembered: ${v2Active.slice(0,8).map(e=>e.text).join("; ")}.`);
+    const convs=(v2?.conversations||[]).filter(c=>!c.deleted).slice(0,3);
+    if(convs.length)lines.push(`Recent conversations: ${convs.map(c=>`${c.day} ${c.title}`).join("; ")}.`);
     await coachPost(q,lines.length?`${lines.join(" ")} You can edit all of it in Settings → Coach memory and your profile.`:
       "I don’t have any Coach memory notes yet. Say “remember that…” to add one, or add notes in Settings → Coach memory.");
     return true;
@@ -18921,7 +19035,16 @@ const COACH_READS={
         exercises:o?.day?o.day.items.filter(it=>it.kind!=="warmup").map(it=>exOf(it.exId)?.n||it.ex).slice(0,12):undefined});}
     return {plan:p.name,days:out};
   },
-  memory(){return RWMemory.normalize(S.coachMemory).map(e=>({text:e.text,kind:e.kind,...(e.until?{until:e.until,ended:e.until<ymd()||undefined}:{})}));},
+  memory(){
+    const legacy = RWMemory.normalize(S.coachMemory).map(e=>({text:e.text,kind:e.kind,...(e.until?{until:e.until,ended:e.until<ymd()||undefined}:{})}));
+    const mc = window.RWMemoryClient?.getState?.();
+    if (!mc) return legacy;
+    return {
+      notes: legacy,
+      remembered: (mc.memories || []).filter(e => e && e.status === "active").slice(0, 25).map(e => ({category:e.category,text:e.text,scope:e.scope,...(e.until?{until:e.until}:{}),...(e.channel?{via:e.channel}:{})})),
+      recentConversations: (mc.conversations || []).filter(c => c && !c.deleted).slice(0, 8).map(c => ({date:c.day,title:c.title,summary:c.summary,decisions:c.decisions,pending:c.pending,weightDecisions:c.weightDecisions,channels:c.channels})),
+    };
+  },
   settings(){return Object.fromEntries(Object.keys(COACH_SETTING_KEYS).map(k=>[k,k==="workoutDayStart"?RWDB.workoutDayStart(S):S.settings[k]]));},
   async tests(){
     const st=await RWDB.get("kv","fitnessTests").catch(()=>null);
@@ -19126,6 +19249,7 @@ async function askCloudCoach(q) {
     if (CHAT !== pending) return;
     CHAT = result.saved ? next : result.current;
     if (!result.saved) toast("Your newer Coach chat was kept. The earlier reply wasn’t saved.");
+    else { try { window.RWMemoryClient?.recordTurns?.([{role:"user",content:q,channel:"text"},{role:"assistant",content:offered.content||"",channel:"text"}], {channel:"text", autoExtract:true, changes:CHAT.filter(m=>m.change).slice(-6).map(m=>m.change)})?.catch?.(()=>{}); } catch {} }
     // The AI's routine change to today: applied and verified by the app, which then says exactly what changed.
     if (aiToday && result.saved) { coachBusy = false; await offerActiveP(null, aiToday, `${aiToday.title}.`); if (aiToday.focus) setCoachFocus(aiToday.focus, null); }
     // The AI's app actions (commands, food, settings): run and verified by the app, which reports each result.
@@ -27425,7 +27549,7 @@ document.addEventListener("click", async e => {
     case "deviceWakeCancel": if(e.isTrusted)stopDeviceWakeCheck("Wake phrase check cancelled.");break;
     case "deviceToneCheck": if(e.isTrusted)await playDeviceToneCheck();break;
     case "statusCheck": await refreshHealth(); render(); break;
-    case "memDel": case "memEdit": case "memLoadDel": case "memRepDel": case "memReset": await coachMemoryAction(a, b); break;
+    case "memDel": case "memEdit": case "memV2Del": case "memV2Edit": case "memConvDel": case "memSync": case "memLogout": case "memLogin": case "memRegister": case "memLoadDel": case "memRepDel": case "memReset": await coachMemoryAction(a, b); break;
     case "startDay": if (ACTIVE) { go("train"); toast("Finish or discard your current workout first"); break; } startDay(+b.dataset.wk, +b.dataset.dow); break;
     case "importHeartRate": {
       const session = SESS.find(s => s.id === routeArg());
@@ -28412,7 +28536,7 @@ document.addEventListener("click", async e => {
     case "coachChangeConfirm": await confirmCoachChange(b.dataset.id,e.isTrusted); break;
     case "coachChangeCancel": await cancelCoachChange(b.dataset.id); break;
     case "coachChangeUndo": await undoCoachChange(b.dataset.id); break;
-    case "clearChat": if($("#coachIn"))$("#coachIn").value=""; coachDraftStore(""); CHAT = []; chatUnsaved = []; window.RWLiveCoach?.forgetRecent?.(); RWDB.put("kv", "chat", CHAT); render(); break;
+    case "clearChat": if($("#coachIn"))$("#coachIn").value=""; coachDraftStore(""); { const prevChat = CHAT, prevChanges = prevChat.filter(m=>m.change).map(m=>m.change); CHAT = []; chatUnsaved = []; window.RWLiveCoach?.forgetRecent?.(); RWDB.put("kv", "chat", CHAT); try { window.RWMemoryClient?.startNewChat?.(prevChat, {changes:prevChanges})?.catch?.(()=>{}); } catch {} } render(); break;
     case "reviewQuickBody": if(!quickBodyListen)reviewQuickBody($("#quickBodyText")?.value);break;
     case "listenQuickBody": listenQuickBody();break;
     case "saveQuickBody": await saveQuickBody();break;
