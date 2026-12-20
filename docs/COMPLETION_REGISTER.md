@@ -72,6 +72,18 @@
 | `REQ-COMM-06` | Owner Center Ops UI (alerts, support triage, Lifetime Elite) | P2 | Complete | `owner-ops-monitor.test.cjs`, `owner-business-advisor.test.cjs` | PR #1007 | `RW_OWNER_KEY` in Railway | `owner-ops-monitor.js`, `owner-business-advisor.js`, `public/app.js` (#989, #1004) |
 | `REQ-COMM-07` | Customer Support submission, redaction & Owner resolution | P1 | Complete | `feedback.test.cjs`, `owner-feedback-and-entitlements.test.cjs` | PR #1007 | `RW_FEEDBACK_FILE` in Railway | `feedback.js`, `server.js`, `public/app.js` (#997, #1004) |
 | `REQ-COMM-08` | App Store Submission & Physical-Device Checklists | P0 | Complete | Static verification | PR #1007 | Owner App Store Connect submission | `docs/APP_STORE_SUBMISSION_CHECKLIST.md`, `docs/PHYSICAL_DEVICE_VERIFICATION.md` (#986, #989) |
+| `REQ-COMM-09` | Owner Priority Alerts, Critical Launch Banner & In-App Approvals | P0 | Complete (Antigravity) | `owner-automation-and-repairs.test.cjs` | `antigravity/owner-ops-automation` | `RW_OWNER_KEY` in Railway | `owner-automation-store.js`, `server.js`, `public/app.js` |
+| `REQ-COMM-10` | Autonomous Repair Manager, Level-3 Gating & Regression Registry | P0 | Complete (Antigravity) | `owner-automation-and-repairs.test.cjs` | `antigravity/owner-ops-automation` | No | `repair-manager.js`, `diagnostics-store.js`, `owner-automation-store.js` |
+| `REQ-COMM-11` | Automatic App Store, TestFlight & Support Feedback Monitor | P0 | Complete (Antigravity) | `owner-automation-and-repairs.test.cjs` | `antigravity/owner-ops-automation` | App Store Connect / Email ingestion tokens | `owner-automation-store.js`, `server.js`, `public/app.js` |
+
+### Active Cross-Agent Assignments (Do Not Duplicate)
+
+| Agent | Active PR / Branch | Scope | Status |
+|---|---|---|---|
+| **Copilot** | PR #980 (`copilot/coach-workout-editing`) | Atomic conversational Coach workout editing | Assigned to Copilot |
+| **Dot** | PR #1011 (`dot/account-deletion-receipt-1220`), PR #920 | Account deletion receipt & Home Screen widget routing | Assigned to Dot |
+| **Claude** | PR #971 (`claude/learning-center`), PR #953 | Learning Center, spotlight tutorials & UI audit | Assigned to Claude |
+| **Antigravity** | PR #1007 (`antigravity/release-candidate`), `antigravity/owner-ops-automation` | Release consolidation, Workout Library, measurement fixes, Owner Ops Automation | Verified & active |
 
 ---
 
