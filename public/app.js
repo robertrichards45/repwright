@@ -26446,7 +26446,9 @@ async function coachRelativeLoad(q,request){
   // "Lower squats by 10%": that share of the starting weight, rounded to the nearest 5 lb or 2.5 kg.
   const step=units==="kg"?2.5:5;
   const weight=Number.isFinite(request.percent)?Math.round(from*(1+request.percent/100)/step)*step:Number((from+request.delta).toFixed(2));
-  if(Number.isFinite(request.percent)&&weight===from)return coachPost(q,`${source}, and ${Math.abs(request.percent)}% of it rounds to less than ${step} ${units}, so the weight would stay the same. Nothing changed.`);
+  // Rounding can't undo or reverse the change asked for: 5% more on 8 kg would round down to 7.5 kg.
+  if(Number.isFinite(request.percent)&&Math.sign(weight-from)!==Math.sign(request.percent))
+    return coachPost(q,`${source}. ${Math.abs(request.percent)}% ${request.percent>0?"more":"less"} doesn’t round to a ${step} ${units} step ${request.percent>0?"above":"below"} it, so I left it as it is. Say the weight you want instead. Nothing changed.`);
   if(!(weight>0&&weight<=2000))return coachPost(q,`That would take ${name} to ${weight} ${units}, which I can’t plan. Nothing changed.`);
   const load=`${weight} ${units}`, changes={load};
   if(request.scope==="occurrence")return coachScopedPrescription(q,{exercise:name,exId,changes,dow:null,scope:"occurrence"});
