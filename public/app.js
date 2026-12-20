@@ -1288,9 +1288,14 @@ function startWatchSessionFor(id) {
   native({type:"watchStartWorkout"});
 }
 // Taps the watch queued while the phone was away can arrive before the saved workout has loaded; hold them.
-const watchHeld = [];
+const watchHeld = [], seenWatchActionIds = new Set();
 async function handleWatchAction(detail) {
   if (!window.RW_NATIVE?.watch || typeof detail?.key !== "string") return;
+  if (typeof detail.actionId === "string" && detail.actionId) {
+    if (seenWatchActionIds.has(detail.actionId)) return;
+    seenWatchActionIds.add(detail.actionId);
+    if (seenWatchActionIds.size > 200) seenWatchActionIds.delete(seenWatchActionIds.values().next().value);
+  }
   if (detail.action === "startWorkout" || detail.action === "workoutEnded") {
     if (!appLoaded) { if (watchHeld.length < 10) watchHeld.push(detail); return; }
     return detail.action === "startWorkout" ? startWorkoutFromWatch(detail) : watchWorkoutEnded(detail);

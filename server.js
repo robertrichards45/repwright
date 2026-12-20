@@ -128,13 +128,18 @@ const ACCOUNT_PURGE = createAccountPurgeService({
     return res?.ok === true && res?.verifiedZeroRemaining === true;
   },
 });
+const usageSummaryCache = { file:"", mtimeMs:0, size:0, value:null };
 function usageSummary() {
   // Counts by feature from the private AI usage ledger (no content, no cost estimate).
   const file = process.env.RW_USAGE_LEDGER_FILE;
   if (!file) return null;
   try {
+    const st = fs.statSync(file);
+    if (usageSummaryCache.file === file && usageSummaryCache.mtimeMs === st.mtimeMs && usageSummaryCache.size === st.size && usageSummaryCache.value) {
+      return usageSummaryCache.value;
+    }
     const now = Date.now(), byFeature = {}, day = {}, week = {};
-    for (const line of require("fs").readFileSync(file, "utf8").split("\n")) {
+    for (const line of fs.readFileSync(file, "utf8").split("\n")) {
       if (!line) continue;
       let e; try { e = JSON.parse(line); } catch { continue; }
       const t = Date.parse(e.date || ""), f = String(e.feature || "other").slice(0, 40);
@@ -142,7 +147,9 @@ function usageSummary() {
       if (now - t < 864e5) day[f] = (day[f] || 0) + 1;
       if (now - t < 7 * 864e5) week[f] = (week[f] || 0) + 1;
     }
-    return {byFeature, day, week};
+    const value = {byFeature, day, week};
+    usageSummaryCache.file = file; usageSummaryCache.mtimeMs = st.mtimeMs; usageSummaryCache.size = st.size; usageSummaryCache.value = value;
+    return value;
   } catch { return null; }
 }
 const recordUsage = createUsageLedger(process.env.RW_USAGE_LEDGER_FILE, {publicDir:PUB, warn:console.warn});
