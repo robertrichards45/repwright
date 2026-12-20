@@ -25,6 +25,17 @@ window.RWDB = (() => {
     outline:JSON.stringify([state?.mealOutline??null,state?.mealOutlineTimes??null]),
     preferences:JSON.stringify(state?.profile?.foodPreferences??{})
   });
+  const adaptiveNutritionSnapshot=(state,food,dates)=>JSON.stringify({
+    age:state?.profile?.age??null,heightIn:state?.profile?.heightIn??null,goals:state?.profile?.goals??[],
+    preferences:state?.profile?.foodPreferences??{},body:state?.body??[],
+    bodyOn:state?.settings?.bodyOn!==false,nutritionOn:state?.settings?.nutritionOn!==false,
+    coachTargets:state?.nutritionTargets??null,review:state?.adaptiveNutritionReview??null,lastChange:state?.adaptiveNutritionLastChange??null,
+    food:dates.map(date=>[date,food[date]??[]])
+  });
+  const adaptiveTargetState=state=>({
+    calories:state?.profile?.foodPreferences?.calories??null,coachCalories:state?.nutritionTargets?.cal??null,
+    coachTargetsPresent:!!state?.nutritionTargets,lastChange:state?.adaptiveNutritionLastChange??null
+  });
   const foodExportAmount=value=>{
     if(typeof value==="number")return Number.isFinite(value)&&value>=0?value:null;
     if(typeof value!=="string"||!/^(?:\d+(?:\.\d+)?|\.\d+)(?:e[+-]?\d+)?$/i.test(value.trim()))return null;
@@ -885,6 +896,59 @@ window.RWDB = (() => {
       return result;
     },
     reviewedMealOutlineSnapshot,
+    adaptiveNutritionSnapshot,
+    async saveAdaptiveNutritionReview({expected,receipt,target=null,changedOn,stillCurrent}={}){
+      const fail=reason=>({saved:false,reason});
+      const A=window.RWAdaptive, dates=receipt?.dates;
+      const validDate=date=>typeof date==="string"&&/^\d{4}-\d{2}-\d{2}$/.test(date)&&Number.isFinite(Date.parse(date))&&new Date(date).toISOString().slice(0,10)===date;
+      if(!A||typeof expected!=="string"||typeof stillCurrent!=="function"||!validDate(receipt?.today)||!validDate(changedOn)||
+        receipt.today>changedOn||receipt.eligible!==true||![21,28].includes(receipt.windowDays)||!["bulk","cut","maintenance","recomp","performance","general"].includes(receipt.goal)||
+        !/^[a-f0-9]{64}$/.test(receipt.fingerprint||"")||!Array.isArray(dates)||!dates.length||dates.length>receipt.windowDays||new Set(dates).size!==dates.length||
+        dates.some(date=>!validDate(date)||date>=receipt.today||Date.parse(receipt.today)-Date.parse(date)>receipt.windowDays*86400000)||
+        Date.parse(changedOn)-Date.parse(receipt.today)>7*86400000)return fail("invalid");
+      const result=await tx("kv","readwrite",async(store,meals)=>{
+        const state=await req(store.get("state"));
+        if(!state||!stillCurrent()||state.settings?.nutritionOn===false||state.settings?.bodyOn===false)return fail("scope");
+        const food={};
+        for(const day of dates)food[day]=await req(meals.get(day))??[];
+        if(adaptiveNutritionSnapshot(state,food,dates)!==expected)return fail("stale");
+        const age=Number(state.profile?.age), est=A.estimate(food,state.body,receipt.today,receipt.windowDays,dates);
+        if(!est.ok||!Number.isInteger(age)||age<18||age>120)return fail("evidence");
+        const next={...state,adaptiveNutritionReview:receipt};
+        let undo=null;
+        if(target!==null){
+          const proposal=A.suggest(est,{goals:[receipt.goal],current:state.profile?.foodPreferences?.calories,age,eligible:true,
+            heightIn:state.profile?.heightIn,today:changedOn,lastChangeDate:state.adaptiveNutritionLastChange?.date});
+          if(proposal.none||proposal.target!==target)return fail("target");
+          next.profile={...state.profile,foodPreferences:{...state.profile.foodPreferences,calories:target},profileUpdatedAt:Date.now()};
+          next.nutritionTargets={...(state.nutritionTargets||{}),cal:target};
+          next.adaptiveNutritionLastChange={date:changedOn,target};
+          undo={before:adaptiveTargetState(state),after:adaptiveTargetState(next)};
+        }
+        if(!stillCurrent())return fail("scope");
+        await req(store.put(next,"state"));
+        return {saved:true,review:receipt,undo};
+      },"meals",false);
+      if(result.saved)announce("kv");
+      return result;
+    },
+    async undoAdaptiveNutritionTarget({before,after}={}){
+      if(!before||!after)return {saved:false};
+      const result=await tx("kv","readwrite",async store=>{
+        const state=await req(store.get("state"));
+        if(!state||JSON.stringify(adaptiveTargetState(state))!==JSON.stringify(after))return {saved:false};
+        const preferences={...state.profile.foodPreferences}, coachTargets={...state.nutritionTargets};
+        if(before.calories===null)delete preferences.calories;else preferences.calories=before.calories;
+        if(before.coachCalories===null)delete coachTargets.cal;else coachTargets.cal=before.coachCalories;
+        const next={...state,profile:{...state.profile,foodPreferences:preferences,profileUpdatedAt:Date.now()},
+          adaptiveNutritionLastChange:before.lastChange??undefined};
+        if(!before.coachTargetsPresent&&!Object.keys(coachTargets).length)delete next.nutritionTargets;else next.nutritionTargets=coachTargets;
+        await req(store.put(next,"state"));
+        return {saved:true};
+      },undefined,false);
+      if(result.saved)announce("kv");
+      return result;
+    },
     async saveReviewedMealOutline({expected,schedule,times,stillCurrent}={}){
       const fail=reason=>({saved:false,reason});
       const count=schedule?.[0]?.length;
