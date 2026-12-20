@@ -357,6 +357,8 @@ window.RWLearnCenter = {install(api) {
   function decorate(r) {
     // No help buttons on a running workout: nothing should compete with logging.
     if (r === "train" && app().ACTIVE) return;
+    // The first-run Today card is deliberately calm and capped at ten choices.
+    if (r === "today" && !app().S.welcomeDismissed && !Object.keys(app().PROGS).length) return;
     const id = K.SCREEN_HELP[r], h = $("#view h1");
     if (id && h && !$("#view .learn-help")) {
       const a = K.get(id), b = document.createElement("button");

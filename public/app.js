@@ -1870,7 +1870,7 @@ VIEWS.today = () => {
       <a class="fp-qa" href="#connect">${ic("progress",20)}<b>Bring my history</b><span>Add a past workout or restore a BeyondRep backup.</span></a>
       <button class="fp-qa" data-act="todayWorkout">${ic("train",20)}<b>Workout for today</b><span>One session from your time, equipment and how you feel.</span></button>
       <button class="fp-qa" data-act="startEmpty">${ic("plus",20)}<b>Start blank workout</b></button></div>
-    <div class="fp-row"><button class="fp-btn sm" data-act="tour">Take the 30-second tour</button><a class="fp-btn sm ghost" href="#learn">Learning Center</a><a class="fp-btn sm ghost" href="#settings">Restore a backup</a></div>
+    <div class="fp-row"><button class="fp-btn sm" data-act="tour">Take the 30-second tour</button><a class="fp-btn sm ghost" href="#learn">Learning Center</a></div>
   </section>` : "";
   const ns = nx ? nx.day : null;
   const when = nx ? (nx.inDays === 0 ? "Today" : nx.inDays === 1 ? "Tomorrow" : DOWL[nx.date.getDay()]) : "";
@@ -18884,7 +18884,7 @@ function coachWorkoutBrief(workout,active,{includePlanNote=true,scheduledDay="to
   if(disabled)lines.push("Stop the painful activity or seek appropriate help for concerning symptoms. Don’t use this plan as clearance to keep training.");
   const timings=engine?.scheduledTargets(workout), activities=engine?.scheduledActivities(workout), actual=active?engine?.records(workout):null;
   const authoredPrep=active?engine?.authoredWarmup?.(workout):engine?.scheduledWarmup?.(workout);
-  const privatePrep=authoredPrep&&!includePlanNote;
+  const privatePrep=active&&authoredPrep&&!includePlanNote;
   const prep=privatePrep?"":active?workout.warmupNote:engine?.listedWarmup(workout);
   function phase(which){
     const label=which==="warmup"?"Warm-up":"Cool-down", words=[];
@@ -26075,6 +26075,8 @@ async function askUnwatched(q,{typedHere=false}={}) {
     const settingRequest=parseCoachSettingRequest(q);
     if(settingRequest){coachBusy=true;try{await coachSettingTurn(q,settingRequest);}finally{coachBusy=false;if(route()==="coach")render();}return;}
     if(pendingCoachChange()?.coachSetting){coachBusy=true;let handled;try{handled=await coachChangeTurn(q,"answers");}finally{coachBusy=false;if(route()==="coach")render();}if(handled)return;}
+    const scheduledAnswer=await Promise.resolve(coachLocalSchedule(q,{includePlanNote:false}));
+    if(scheduledAnswer){await coachPost(q,scheduledAnswer,{movementNoWriteAt:Date.now()});return;}
     if(RWCoachActions.isExactSidedHistoryLead(q)){
       await reviewExactSidedHistoryCommand(q,typedHere);
       return;
