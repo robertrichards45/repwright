@@ -7,6 +7,7 @@ const os = require("node:os");
 const path = require("node:path");
 const { verifyTransactionPayload } = require("../subscription-verifier");
 const { createAccountPurgeService } = require("../account-purge");
+const { createEntitlementStore } = require("../entitlement-store");
 
 function b64u(buf) {
   return Buffer.from(buf).toString("base64").replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/g, "");
@@ -59,6 +60,14 @@ test("P0 #1 regression: unsigned, tampered, wrong-bundleId, and wrong-key JWS fa
   );
   assert.strictEqual(prodBlocked.ok, false);
   assert.strictEqual(prodBlocked.statusCode, 403);
+
+  // Revoked transaction cannot be reactivated via claimTransaction or recordPurchase
+  const ent = createEntitlementStore("");
+  assert.strictEqual(ent.claimTransaction("tx_revoked_99", "acct_1").ok, true);
+  ent.recordPurchase({ subject: "acct_1", tier: "pro", transactionId: "tx_revoked_99" });
+  ent.revokeByTransaction("tx_revoked_99", "REFUND");
+  assert.strictEqual(ent.claimTransaction("tx_revoked_99", "acct_1").revoked, true);
+  assert.strictEqual(ent.recordPurchase({ subject: "acct_1", tier: "pro", transactionId: "tx_revoked_99" }).revoked, true);
 });
 
 test("P0 #1 & #2 HTTP regression: replay protection returns 409 and incomplete purge returns 500", async () => {

@@ -12563,6 +12563,7 @@ VIEWS.subscriptions = () => {
     <div class="card stack"><h3>Delete account & all data</h3>
       <p class="small mute" style="margin:0">Permanently deletes your BeyondRep workouts, programs, nutrition logs, Coach memory, and disconnects this device session. Type <b>DELETE</b> to confirm.</p>
       <label class="f">Confirmation<input type="text" id="deleteAccountConfirmInput" autocomplete="off" placeholder="Type DELETE"></label>
+      <p id="deleteAccountStatus" class="small" role="status" style="margin:0;color:var(--warn)" hidden></p>
       <div class="row"><button type="button" class="btn pri" id="deleteAccountBtn" style="background:var(--acc)">Delete account & local data</button></div>
     </div>
   </div>`;
@@ -12573,23 +12574,37 @@ VIEWS.subscriptions.after = () => {
   }
   const restoreBtn = $("#storekitRestoreBtn");
   if (restoreBtn) restoreBtn.onclick = () => native({ type: "storekitRestore" });
-  const btn = $("#deleteAccountBtn");
+  const btn = $("#deleteAccountBtn"), statusEl = $("#deleteAccountStatus");
   if (!btn) return;
   btn.onclick = async () => {
     const val = String($("#deleteAccountConfirmInput")?.value || "").trim();
     if (val !== "DELETE") { toast("Type DELETE to confirm account deletion."); return; }
     btn.disabled = true;
+    if (statusEl) { statusEl.hidden = true; statusEl.textContent = ""; }
     try {
-      await fetch("/api/account/delete", {
+      const r = await fetch("/api/account/delete", {
         method: "POST",
         headers: { "content-type": "application/json", "x-rw-pass": S.settings.aiPass || "" },
         body: JSON.stringify({ confirm: "DELETE" }),
-      }).catch(() => {});
+      });
+      const body = await r.json().catch(() => null);
+      if (!r.ok || body?.deleted !== true) {
+        const msg = body?.status === "incomplete"
+          ? `Account deletion incomplete (${(body?.purge?.failedStores || []).join(", ") || "server"}). Please retry.`
+          : (body?.error || `Server deletion failed (HTTP ${r.status}). Local data kept.`);
+        if (statusEl) { statusEl.textContent = msg; statusEl.hidden = false; }
+        toast(msg);
+        return;
+      }
       try { window.RWWearable?.checkpointWorkoutSnapshot?.(localStorage, null); } catch {}
       await RWDB.wipe();
       coachDraftStore("");
       location.hash = "#today";
       location.reload();
+    } catch {
+      const msg = "Could not reach server to verify permanent account deletion. Connect to the internet and retry.";
+      if (statusEl) { statusEl.textContent = msg; statusEl.hidden = false; }
+      toast(msg);
     } finally { btn.disabled = false; }
   };
 };

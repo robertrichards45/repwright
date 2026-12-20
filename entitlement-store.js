@@ -13,6 +13,7 @@ function createEntitlementStore(filePath = "", { now = () => new Date() } = {}) 
     grants: [],
     audit: [],
     transactions: {},
+    revokedTransactions: {},
   };
 
   function loadFromDisk() {
@@ -24,6 +25,7 @@ function createEntitlementStore(filePath = "", { now = () => new Date() } = {}) 
         if (Array.isArray(raw.grants)) state.grants = raw.grants;
         if (Array.isArray(raw.audit)) state.audit = raw.audit;
         if (raw.transactions && typeof raw.transactions === "object") state.transactions = raw.transactions;
+        if (raw.revokedTransactions && typeof raw.revokedTransactions === "object") state.revokedTransactions = raw.revokedTransactions;
       }
     } catch {}
   }
@@ -101,8 +103,12 @@ function createEntitlementStore(filePath = "", { now = () => new Date() } = {}) 
 
   function recordPurchase({ subject, tier, transactionId, expiresAtMs, familyShared = false } = {}) {
     const id = String(subject || "").trim();
-    if (!/^[A-Za-z0-9_-]{1,96}$/.test(id) || !VALID_TIERS.has(tier) || !transactionId) {
+    const tx = String(transactionId || "").trim();
+    if (!/^[A-Za-z0-9_-]{1,96}$/.test(id) || !VALID_TIERS.has(tier) || !tx) {
       return { ok: false, error: "Valid subject, tier (free|pro|elite), and transactionId are required." };
+    }
+    if (state.revokedTransactions[tx]) {
+      return { ok: false, revoked: true, error: "Transaction was previously revoked or refunded and cannot be reactivated." };
     }
     ensureAccount(id);
     const ts = now().getTime();
@@ -144,6 +150,9 @@ function createEntitlementStore(filePath = "", { now = () => new Date() } = {}) 
     const tx = String(transactionId || "").trim();
     const id = String(subject || "").trim();
     if (!tx || !id) return { ok: false, error: "Invalid transaction claim." };
+    if (state.revokedTransactions[tx]) {
+      return { ok: false, revoked: true, error: "Transaction was revoked or refunded and cannot be reactivated." };
+    }
     const existingOwner = state.transactions[tx];
     if (existingOwner && existingOwner !== id) {
       return { ok: false, conflict: true, error: "Transaction already bound to another account." };
@@ -156,6 +165,7 @@ function createEntitlementStore(filePath = "", { now = () => new Date() } = {}) 
   function revokeByTransaction(transactionId, reason = "Apple REVOKE/REFUND") {
     const tx = String(transactionId || "").trim();
     if (!tx) return false;
+    state.revokedTransactions[tx] = { revokedAt: now().toISOString(), reason: String(reason || "revoked").slice(0, 80) };
     let changed = false;
     for (const g of state.grants) {
       if (g.kind === "store" && g.transactionId === tx && g.status === "active") {
@@ -165,10 +175,8 @@ function createEntitlementStore(filePath = "", { now = () => new Date() } = {}) 
         changed = true;
       }
     }
-    if (changed) {
-      auditEntry("apple_revoke", state.transactions[tx] || "unknown", `${tx}:${reason}`);
-      saveToDisk();
-    }
+    auditEntry("apple_revoke", state.transactions[tx] || "unknown", `${tx}:${reason}`);
+    saveToDisk();
     return changed;
   }
 

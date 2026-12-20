@@ -453,7 +453,7 @@ const server = http.createServer(async (req, res) => {
       const v = verifyTransactionPayload(body);
       if (!v.ok) return send(res, v.statusCode || 403, {error:v.error}, undefined, noStore);
       const claim = ENTITLEMENTS.claimTransaction(v.transactionId, subject);
-      if (!claim.ok) return send(res, claim.conflict ? 409 : 400, {error:claim.error}, undefined, noStore);
+      if (!claim.ok) return send(res, claim.conflict ? 409 : claim.revoked ? 403 : 400, {error:claim.error}, undefined, noStore);
       VERIFIED_SUBS.set(subject, v);
       if (v.active) ENTITLEMENTS.recordPurchase({ subject, tier: v.tier, transactionId: v.transactionId, expiresAtMs: v.expiresAtMs, familyShared: v.familyShared });
       else ENTITLEMENTS.revokeByTransaction(v.transactionId, v.status);
