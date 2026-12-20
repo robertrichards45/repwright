@@ -93,7 +93,7 @@
     const scored = entries.map((e, i) => {
       const overlap = q.size ? [...words(e.text)].filter(w => q.has(w)).length : 0;
       const avoid = e.kind === "dislike";
-      return {e, i, avoid, score:q.size ? overlap * 2 + (avoid ? 1 : 0) + (recall ? 1 : 0) : 1};
+      return {e, i, avoid, score:q.size ? overlap * 2 + (avoid ? 1 : 0) : 1};
     }).filter(x => x.score > 0);
     // Keep explicit avoid preferences ahead of ordinary notes within the existing
     // outbound cap, including when there is no meaningful search query.

@@ -17,7 +17,8 @@ test("Live Coach uses the existing server key and enables conversational audio a
       const session = JSON.parse(req.body.get("session"));
       assert.deepEqual(session.output_modalities, ["audio"]);
       assert.equal(session.audio.output.voice, "cedar");
-      assert.equal(session.audio.input.turn_detection.interrupt_response, true);
+      // Server-side auto-interrupt is disabled so local 350ms echo guard + 220ms debounce controls response.cancel.
+      assert.equal(session.audio.input.turn_detection.interrupt_response, false);
       assert.equal(session.audio.input.turn_detection.create_response, true);
       assert.match(session.instructions, /two sets left/);
       assert.equal(session.tools, undefined);

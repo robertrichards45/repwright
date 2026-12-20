@@ -40,7 +40,15 @@ function createRequestGate(env = {}, {clock = Date.now} = {}) {
     let released = false;
     return {ok:true, release(){ if (!released) { released = true; inflight--; } }};
   };
-  return Object.freeze({acquire, paused, dailyLimit, invalid:Object.freeze([...invalid])});
+  // Owner diagnostics uses the admission counter, not the rolling usage ledger.
+  // Reading the counter never admits a request or moves the UTC bucket backwards.
+  function status() {
+    const now = clock();
+    if (!Number.isFinite(now) || now < 0) return {dailyRequests:null, dailyLimit, paused:true, scope:"process_utc_day"};
+    const currentDay = Math.floor(now / DAY_MS);
+    return {dailyRequests:dailyLimit ? (currentDay > day ? 0 : accepted) : null, dailyLimit, paused, scope:"process_utc_day"};
+  }
+  return Object.freeze({acquire, status, paused, dailyLimit, invalid:Object.freeze([...invalid])});
 }
 function createRouteWindow({requests = 20, windowMs = 60000, maxClients = 8192, clock = () => performance.now()} = {}) {
   if (![requests,windowMs,maxClients].every(value => Number.isSafeInteger(value) && value > 0))

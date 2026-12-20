@@ -145,10 +145,30 @@ test("wake phrase module supports custom names, trailing commands, noise rejecti
 test("live-coach server and client wire barge-in, medium VAD eagerness, and transcription deduplication", () => {
   const srv = fs.readFileSync(path.join(__dirname, "../live-coach.js"), "utf8");
   assert.match(srv, /eagerness:"medium"/);
-  assert.match(srv, /interrupt_response:true/);
+  assert.match(srv, /interrupt_response:false/);
 
   const cli = fs.readFileSync(path.join(__dirname, "../public/live-coach.js"), "utf8");
   assert.match(cli, /response\.cancel/);
   assert.match(cli, /seenTranscripts/);
   assert.match(cli, /RWCoachAudioSession/);
+});
+
+test("audio-session watchdogs recover stuck dictating and speaking states and restore ducked music", async () => {
+  let vol = 0.8;
+  const session = AudioSession.createAudioSessionCoordinator({
+    dictatingTimeoutMs: 30,
+    speakingTimeoutMs: 30,
+    musicAdapter: {
+      getVolume: () => vol,
+      setVolume: v => { vol = v; },
+    },
+  });
+  session.acquire("stuck_mic", AudioSession.STATES.DICTATING);
+  session.beginSpeaking("stuck_mic");
+  assert.strictEqual(session.snapshot().musicDucked, true);
+  await new Promise(r => setTimeout(r, 70));
+  const snap = session.snapshot();
+  assert.strictEqual(snap.state, AudioSession.STATES.IDLE);
+  assert.strictEqual(snap.musicDucked, false);
+  assert.strictEqual(vol, 0.8);
 });

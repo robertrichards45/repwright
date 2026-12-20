@@ -176,28 +176,25 @@
   function matchReplacement(name, library, context = []) {
     if (typeof name !== "string" || name.length > 100 || !name.trim()) return null;
     const key = normalize(name);
+    const pool = library.some(x => !x.reference) ? library.filter(x => !x.reference) : library;
     if (/^hammer curls?$/.test(key)) {
-      const hammer = library.find(x => x.id === "hammer-curl" && !x.reference);
+      const hammer = pool.find(x => x.id === "hammer-curl");
       if (hammer) return hammer;
     }
     if (/^leg presses?$/.test(key)) {
-      const legPress = library.find(x => x.id === "leg-press-standard-stance" && !x.reference);
+      const legPress = pool.find(x => x.id === "leg-press-standard-stance");
       if (legPress) return legPress;
     }
     if (/^hack squats?$/.test(key)) {
-      const hack = library.find(x => x.id === "hack-squat-machine" && !x.reference);
+      const hack = pool.find(x => x.id === "hack-squat-machine");
       if (hack) return hack;
     }
-    const id = library.filter(x => x.id === key);
+    const id = pool.filter(x => x.id === key);
     if (id.length) return id.length === 1 ? id[0] : null;
     const canonical = value => normalize(value).replace(/[^a-z0-9]+/g, " ").trim();
-    const exact = library.filter(x => canonical(x.n) === canonical(key));
-    if (exact.length) {
-      const curated = exact.filter(x => !x.reference);
-      const pool = curated.length ? curated : exact;
-      return pool.length === 1 ? pool[0] : null;
-    }
-    return matchExercise(name, library, context);
+    const exact = pool.filter(x => canonical(x.n) === canonical(key));
+    if (exact.length) return exact.length === 1 ? exact[0] : null;
+    return matchExercise(name, pool, context) || matchExercise(name, library, context);
   }
 
   function isExactSidedHistoryLead(text) {
@@ -3292,6 +3289,10 @@
       body = `${m[1]} to the ${m[2]} on ${m[3].replace(/'s$/, "")}`;
     const d = / (?:on|for|in) ((?:my |the |every |each |next |this )?(?:today|tomorrow|(?:sun|mon|tues|wednes|thurs|fri|satur)day)(?:s|'s)?(?: workouts?| sessions?)?)$/.exec(body);
     if (d) { day = listDayRef(d[1]); if (!day) return null; body = body.slice(0, d.index); }
+    // "Put squats first on my leg day", "do bench first on Upper A": a plan day named by its name or what it trains.
+    let dayName = null;
+    const named = !d && /^(.*) (?:on|for|in) ((?:my |the |every |each )?[a-z][a-z0-9 '-]{0,30}?(?: day| workout| session)?)$/.exec(body);
+    if (named && planDayWords(named[2])) { dayName = planDayWords(named[2]); body = named[1]; }
     // "Make bench the first exercise", "make deadlifts my last lift": the same as "do bench first".
     if ((m = /^make (.+?) (?:the|my) (first|last|final) (?:exercise|lift|movement|thing)(?: (?:of|in) the (?:day|workout|session))?$/.exec(body)))
       body = `do ${m[1]} ${m[2] === "first" ? "first" : "last"}`;
@@ -3307,7 +3308,7 @@
     } else return null;
     if (!exercise || exercise === other) return null;
     const scope = tail ? (/week/.test(tail) && !/every|each/.test(tail) ? "week" : "program") : day?.scope || null;
-    return {exercise, where, ...(other ? {other} : {}), dow:day ? day.dow : null, scope, ...(day?.next ? {next:true} : {}), ...(tail === "next week" ? {nextWeek:true} : {})};
+    return {exercise, where, ...(other ? {other} : {}), dow:day ? day.dow : null, scope, ...(dayName ? {dayName} : {}), ...(day?.next ? {next:true} : {}), ...(tail === "next week" ? {nextWeek:true} : {})};
   }
   // Moves one exercise within each planned day that has it (and the anchor exercise, for before/after).
   // Sets, reps and weights stay; completed workouts are never touched.
@@ -3451,6 +3452,11 @@
     return null;
   }
   // "Upper A", "my leg day workout": a plan day said by its name rather than a weekday.
+  // A plan day's name ("Upper A", "leg day", "my push workout") that isn't a weekday, today or a word like "next".
+  function planDayWords(raw) {
+    const d = listPlanDayName(raw);
+    return d && !/^(?:(?:sun|mon|tues|wednes|thurs|fri|satur)day|next|last|first|rest|other|same|gym|home|morning|evening|line|order|front|back|middle)$/.test(d) ? d : null;
+  }
   function listPlanDayName(raw) {
     const d = String(raw || "").trim().replace(/^(?:all of |all )?(?:my |the |our |every |each )/, "").replace(/\s(?:workouts?|sessions?|days?)$/, "").trim();
     // Explicit diary destinations belong to Nutrition, not named plan days.
@@ -3605,7 +3611,7 @@
     const scope = SCOPES.has(proposal?.scope) ? proposal.scope : "program";
     const targetWeek = Number.isInteger(proposal?.week) && proposal.week >= 1 && proposal.week <= (program.weeksTotal || 52) ? proposal.week : week;
     const context = program.blocks.flatMap(b => b.days.flatMap(d => d.items.map(i => i.exId)));
-    let next = clone(program), rows = [], rejected = [];
+    let next = clone(program), rows = [], rejected = [], atomicAbort = false;
     if (requested.length > 24) return {next:null,rows:[],rejected:["A single review can contain up to 24 operations."],scope,week:targetWeek,
       title:String(proposal?.title || "Coach’s plan change").replace(/[\p{Cc}<>]/gu, "").slice(0, 90),
       reason:String(proposal?.reason || "").replace(/[\p{Cc}<>]/gu, "").slice(0, 300)};
@@ -3627,7 +3633,7 @@
         r = ex ? planSetTarget(next, {exId:ex.id, action:op.action || "edit", set:op.set, warmup:op.warmup === true, changes, scope, currentWeek, week:targetWeek, dow, units}, library) : {invalid:`couldn’t match ${op.exercise}`};
       } else if (op.op === "remove" || op.op === "add") {
         const ex = op.op === "add" ? matchReplacement(op.exercise, library, context) : find(op.exercise);
-        if (!ex) { rejected.push(`couldn’t match ${String(op.exercise).slice(0, 40)}`); continue; }
+        if (!ex) { rejected.push(`couldn’t match ${String(op.exercise).slice(0, 40)}`); atomicAbort = true; continue; }
         const [a, b] = weekRange(next, scope, currentWeek, targetWeek), blocks = isolateWeeks(next, a, b);
         const wantDay = typeof op.day === "string" ? normalize(op.day) : null;
         let count = 0;
@@ -3646,7 +3652,7 @@
             if (!(Number.isInteger(sets) && sets >= 1 && sets <= 10) || !/^\d{1,3}(?:\s*[-–]\s*\d{1,3})?(?: min)?$/.test(reps)) { count = -1; break; }
             if (day.items.length >= 14) continue;
             const concern = validateMovement?.({exercise:ex, day, operation:"add", from:null});
-            if (concern) { rejected.push(String(concern)); continue; }
+            if (concern) { rejected.push(String(concern)); atomicAbort = true; continue; }
             day.items.push({exId:ex.id, ex:ex.n, kind:op.kind === "cardio" || ex.p === "cardio" ? "cardio" : "acc", sets, reps,
               rest:Number(op.rest) >= 0 && Number(op.rest) <= 600 ? Number(op.rest) : 90, load:""});
             count++;
@@ -3659,7 +3665,7 @@
       } else {
         r = planShorten(next, {minutes:Number(op.minutes), scope, currentWeek, week:targetWeek, dow}, library);
       }
-      if (r.invalid) { rejected.push(r.invalid.replace(/\.$/, "")); continue; }
+      if (r.invalid) { rejected.push(r.invalid.replace(/\.$/, "")); if (op.op === "replace" || op.op === "add" || op.op === "remove" || op.op === "set") atomicAbort = true; continue; }
       next = r.next; rows.push(...(r.rows || []));
     }
     const changed = JSON.stringify(next.blocks) !== JSON.stringify(program.blocks);
@@ -3900,6 +3906,17 @@
       return {from:preference[2].trim(), to:preference[1].trim(), scope:scopeOf(t)};
     }
     const [from, to] = /instead of/.test(m[0]) ? [m[2], m[1]] : [m[1], m[2]];
+    // "Swap lunges for goblet squats on my leg day": a plan day named by its name or what it trains, in every week.
+    const named = /^.* ((?:on|in|for|from) ((?:my |the )?[a-z][a-z0-9 '-]{0,30}? (?:day|workout|session))( (?:every|each) week)?)$/.exec(t);
+    const scope = scopeOf(t);
+    if (named && planDayWords(named[2]) && (scope == null || scope === "program")) {
+      let newName = to.trim();
+      const said = named[1].trim();
+      if (newName.endsWith(" " + said)) newName = newName.slice(0, -said.length - 1).trim();
+      const plain = said.replace(/^(?:on|in|for|from) /, "");
+      if (newName.endsWith(" on " + plain)) newName = newName.slice(0, -plain.length - 4).trim();
+      return {from:from.trim(), to:newName, scope:"program", dayName:planDayWords(named[2])};
+    }
     // "…with incline bench every week", "…with leg press on Fridays", "…every Friday": the plan in every week,
     // on that weekday when one is named; the tail isn't part of the exercise name.
     const tail = / (?:(every|each) week|(?:on |every |each )?(sun|mon|tues|wednes|thurs|fri|satur)days|(?:every|each) (sun|mon|tues|wednes|thurs|fri|satur)day)$/.exec(to.trim());
