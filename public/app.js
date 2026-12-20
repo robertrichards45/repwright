@@ -14246,6 +14246,7 @@ VIEWS.owner.after = () => {
     if (!ownerOpsExtra.automation) ownerFetch("api/owner/automation").then(r => { ownerOpsExtra.automation = r; ownerOpsExtra.launchBanner = r.launchStatus === "action_required" ? r : null; if (routeName() === "owner") render(); }).catch(() => {});
     if (!ownerOpsExtra.repairs) ownerFetch("api/owner/repairs").then(r => { ownerOpsExtra.repairs = r; if (routeName() === "owner") render(); }).catch(() => {});
     if (!ownerOpsExtra.commandCenter) ownerFetch("api/owner/command-center?period=" + encodeURIComponent(ownerCommandState.period || "30d")).then(r => { ownerOpsExtra.commandCenter = r; if (routeName() === "owner") render(); }).catch(() => {});
+    if (!ownerOpsExtra.testFlight && typeof loadOwnerRoster === "function") void loadOwnerRoster();
   }
   $$("[data-oc-tab]").forEach(btn => btn.onclick = () => { ownerCommandState.tab = btn.dataset.ocTab; render(); });
   $("[data-oc-period]")?.addEventListener("change", e => {

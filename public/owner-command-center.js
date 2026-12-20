@@ -270,6 +270,10 @@
         </section>`;
     } else if (activeTab === "subscribers") {
       const records = (subs.records || []).filter(r => !subQuery || `${r.subject} ${r.tier} ${r.status} ${r.reason}`.toLowerCase().includes(subQuery));
+      const roster = ownerOpsExtra.testFlight || null;
+      const ov = ownerData?.overview || {};
+      const installCount = ov.reportingInstallations ?? subs.testers?.activeDiagnosticsInstalls ?? 0;
+      const install24h = ov.activeInstallations24h ?? subs.testers?.activeToday ?? 0;
       bodyHtml = `
         <section class="oc-card" id="ownerEntitlementsSection">
           <div class="oc-card-head"><div><span class="oc-kicker">Subscriber Management Center</span><h3>Subscriptions, Testers &amp; Lifetime Elite</h3></div><input type="search" class="oc-search" data-oc-sub-search value="${esc(state.subQuery || "")}" placeholder="Search subject, tier, or status"></div>
@@ -277,7 +281,10 @@
             ${kpi("Active Paid", String(subs.activePaid ?? 0), `${subs.pro ?? 0} Pro · ${subs.elite ?? 0} Elite`)}
             ${kpi("Lifetime Elite", String(subs.lifetimeElite ?? 0), "Authorized founding grants")}
             ${kpi("Family / Trial", `${subs.family ?? 0} / ${subs.trial ?? 0}`, `Expired: ${subs.expired ?? 0} · Cancelled: ${subs.cancelled ?? 0}`)}
-            ${kpi("Diagnostics Installs", String(subs.testers?.activeDiagnosticsInstalls ?? 0), `Active today: ${subs.testers?.activeToday ?? 0}`)}
+            ${kpi("Anonymous Installs", String(installCount), `Last 24h: ${install24h} (not unique people)`)}
+          </div>
+          <div class="oc-note" id="ownerTestFlightRoster" style="margin-top:8px">
+            <b>Actual Apple TestFlight Roster:</b> ${!roster ? "Checking App Store Connect…" : roster.status === "connected" ? `Roster records: <b>${roster.rosterRecords}</b> · Invited: <b>${roster.invited}</b> · Accepted: <b>${roster.accepted}</b> · Installed: <b>${roster.installed}</b> · Active 24h: <b>${roster.active24h ?? "Unknown"}</b>` : `${roster.status === "not_connected" ? "Not connected (App Store Connect reporting credentials not configured)" : "Unavailable"} — actual tester counts are unknown, never fabricated.`}
           </div>
           <form id="ownerGrantForm" class="oc-grant-row">
             <input type="text" id="ownerGrantSubject" placeholder="Account subject ID" required>
