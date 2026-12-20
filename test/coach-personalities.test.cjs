@@ -4,7 +4,7 @@ const P = require('../public/coach-personalities');
 const RWGuided = require('../public/guided-coach');
 const { previewCue, styleFor, voiceFor, coachingRule } = require('../coach-voice');
 
-const expected = ['calm','motivational','intense','gymBro','drill','trainer','supportive','competitive','discipline','beginner'];
+const expected = ['calm','motivational','intense','gymBro','drill','trainer','supportive','competitive','discipline','beginner','analytical'];
 
 test('registry holds the four original and six expanded personalities with stable ids', () => {
   assert.deepEqual(P.ids, expected);
@@ -79,6 +79,12 @@ test('intensity scales energy within a personality and stays clamped', () => {
     assert.match(P.deliveryFor(id,'high').at(-1), /clear/);
   }
   assert.equal(P.intensityKey('extreme'), 'normal');
+  assert.deepEqual(P.intensityLabelsFor('drill'), {
+    low: 'Controlled Drill Instructor',
+    normal: 'Hard Charging',
+    high: 'Full Drill Instructor',
+  });
+  assert.deepEqual(Object.keys(P.PREVIEW_SCENARIOS), ['conversation', 'motivation', 'countdown', 'rest', 'postworkout']);
 });
 
 test('intensity reaches speech requests, previews and live calls with the safety rule intact', async () => {

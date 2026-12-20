@@ -88,6 +88,11 @@
 | `REQ-FOLD-02` | Compact Workout Focus Bar (`Prev`/`Next`/`All`/`Coach`/`Music`) & reduced inline imagery on `#train` | P0 | Complete (Antigravity) | `foldable-closed-screen.test.cjs`, Playwright 50x fold | `main` | Physical iPhone Duo hardware | `public/app.js`, `public/index.html` |
 | `REQ-FOLD-03` | Timed exercise (`#intervalTimer`) & rest timer (`#timer`) compact closed-screen controls | P0 | Complete (Antigravity) | `foldable-closed-screen.test.cjs`, Playwright 50x fold | `main` | Physical iPhone Duo hardware | `public/index.html` |
 | `REQ-FOLD-04` | 50+ fold/unfold transition stability (inputs, sets, timers, Coach, music, scroll anchor) | P0 | Complete (Antigravity) | `foldable-closed-screen.test.cjs`, Playwright 50x fold | `main` | Physical iPhone Duo hardware | `public/app.js` |
+| `REQ-VOICE-01` | Natural expressive OpenAI Realtime speech quality (cadence, pauses, emphasis, interruptions) | P0 | Complete (Antigravity) | `coach-personalities.test.cjs`, `realtime-speech.test.cjs` | `main` | Human listening & physical iPhone | `coach-voice.js`, `realtime-speech.js` |
+| `REQ-VOICE-02` | Distinct coaching personalities (Trainer, Supportive, Intense, Drill, Analytical, 11 styles) | P0 | Complete (Antigravity) | `coach-personalities.test.cjs` | `main` | Human listening check | `public/coach-personalities.js`, `public/app.js` |
+| `REQ-VOICE-03` | Authentic Drill Instructor (Controlled / Hard Charging / Full) + optional profanity opt-in | P0 | Complete (Antigravity) | `coach-personalities.test.cjs` | `main` | Human listening & physical iPhone | `public/coach-personalities.js`, `public/app.js` |
+| `REQ-VOICE-04` | Multi-scenario Voice Preview Studio (conversation, motivation, countdown, rest, post-workout) | P1 | Complete (Antigravity) | `coach-personalities.test.cjs`, Playwright UI | `main` | Physical iPhone audio check | `public/app.js`, `public/coach-personalities.js` |
+| `REQ-VOICE-05` | Personality, intensity & profanity persistence & cross-domain delivery consistency | P0 | Complete (Antigravity) | `coach-personalities.test.cjs`, `workout-reminders.test.cjs` | `main` | Physical Watch & iPhone | `public/app.js`, `public/coach-personalities.js` |
 
 ### Active Cross-Agent Assignments (Do Not Duplicate)
 

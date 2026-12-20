@@ -14165,12 +14165,12 @@ VIEWS.settings = () => { const st = S.settings; const tg = (k, l) => `<label cla
     <label class="f">Coaching style<select id="coachStyleSetting">${Object.entries(RWGuided.styleLabels).map(([value,label]) => `<option value="${value}" ${(S.voiceStyle || "motivational") === value ? "selected" : ""}>${label}</option>`).join("")}</select></label>
     <label class="f">Workout voice<select id="coachVoiceSetting"><option value="auto" ${!legacyCoachVoice() || legacyCoachVoice() === "auto" ? "selected" : ""}>Match the delivery style</option>${RWGuided.voices.map(value => `<option value="${value}" ${legacyCoachVoice() === value ? "selected" : ""}>${value[0].toUpperCase() + value.slice(1)}</option>`).join("")}<option value="device" ${S.voiceEngine === "device" ? "selected" : ""}>Device voice (set logging only)</option></select></label>
   </div><div class="grid2">
-    <label class="f">Coach intensity<select id="coachIntensitySetting">${Object.entries(RWPersonalities.intensityLabels).map(([value,label]) => `<option value="${value}" ${RWPersonalities.intensityKey(st.coachIntensity) === value ? "selected" : ""}>${label}</option>`).join("")}</select></label>
+    <label class="f">Coach intensity<select id="coachIntensitySetting">${Object.entries(RWPersonalities.intensityLabelsFor?.(S.voiceStyle || "motivational") || RWPersonalities.intensityLabels).map(([value,label]) => `<option value="${value}" ${RWPersonalities.intensityKey(st.coachIntensity) === value ? "selected" : ""}>${label}</option>`).join("")}</select></label>
     <label class="f">Encouragement frequency<select id="coachFrequencySetting">${Object.entries(RWPersonalities.frequencyLabels).map(([value,label]) => `<option value="${value}" ${RWPersonalities.frequencyKey(st.coachFrequency) === value ? "selected" : ""}>${label}</option>`).join("")}</select></label>
   </div><p class="small mute" style="margin:0">Intensity changes energy within the style. Pain, injury and safety talk stays calm at every setting.</p>
   <label class="row" style="gap:8px;align-items:flex-start"><input type="checkbox" id="coachAutoApplySetting" ${st.coachAutoApply!==false?"checked":""}><span><b>Do routine workout changes without asking</b><br><span class="small mute">Rest timer, a set you state with reps and weight, and small weight steps happen right away with Undo. Plan edits, deleting, finishing a workout and anything unclear still ask first.</span></span></label>
   <label class="f">Your first name (for greetings)<input type="text" id="firstNameSetting" maxlength="40" autocomplete="given-name" value="${esc(S.profile.firstName || "")}"></label>
-  <div class="row"><button class="btn sm pri" data-act="previewCoachVoice">Preview this Coach</button><a class="btn sm" href="#coachmemory">What Coach knows about me</a></div>
+  <div class="row wrap"><button class="btn sm pri" data-act="previewCoachVoice">Preview this Coach</button><button type="button" class="btn sm" id="openVoicePreviewStudioBtn">Compare 5 scenarios</button><a class="btn sm" href="#coachmemory">What Coach knows about me</a></div>
   <label class="switch"><input id="coachWakeSetting" type="checkbox" ${st.coachWakeEnabled === true ? "checked" : ""} ${coachWakeCanSet() ? "" : "disabled"}> <span id="coachWakeLabel">Hands-free wake phrase: “Hey ${esc(coachWakeName())}”</span></label><p id="coachWakeSettingsStatus" class="small mute" role="status" style="margin:0" ${nativeWakeSettingsMessage()?"":"hidden"}>${esc(nativeWakeSettingsMessage())}</p>
   <button class="btn sm" type="button" id="nativeWakeReconnect" ${showNativeWakeRepair()?"":"hidden"} ${nativeWakeRepairPending()||st.coachMicMuted||peerWakeMuted?"disabled":""}>Check iPhone wake connection</button>
   <p class="small mute" style="margin:0">${coachWakeSupported() ? "Optional wake listening while BeyondRep is open. Browser speech recognition may process microphone audio remotely with your consent. Say the full phrase clearly, then wait for Coach to listen for your command. Mute Coach to stop listening. Pauses during other microphone or audio activity; no AI request while waiting. Browser wake listening may interrupt external music on iPhone; native audio mixing requires the installed iPhone build. If the browser closes unexpectedly, re-enable the listener in Settings." : "Requires native or browser speech recognition. Use Talk to Coach in this version."}</p>
@@ -14328,7 +14328,68 @@ VIEWS.settings.after = () => {
     });
   }
   $("#coachMicMuted").onchange = e => guide.setMicMuted(e.target.checked);
-  $("#coachStyleSetting").onchange = e => { S.voiceStyle = e.target.value; void saveState(); };
+  $("#coachStyleSetting").onchange = e => {
+    S.voiceStyle = e.target.value;
+    const intenSel = $("#coachIntensitySetting");
+    if (intenSel && RWPersonalities.intensityLabelsFor) {
+      const cur = RWPersonalities.intensityKey(S.settings.coachIntensity);
+      intenSel.innerHTML = Object.entries(RWPersonalities.intensityLabelsFor(S.voiceStyle)).map(([v, l]) => `<option value="${v}" ${cur === v ? "selected" : ""}>${esc(l)}</option>`).join("");
+    }
+    void saveState();
+  };
+  if ($("#openVoicePreviewStudioBtn")) $("#openVoicePreviewStudioBtn").onclick = () => {
+    const P = window.RWPersonalities;
+    if (!P) return;
+    const scenarios = P.PREVIEW_SCENARIOS || {};
+    const curStyle = S.voiceStyle || "motivational";
+    const curInten = P.intensityKey(S.settings.coachIntensity);
+    const dlg = sheet(`<div class="stack"><h3>Coach Voice Preview Studio</h3>
+      <p class="small mute">Preview normal conversation, workout motivation, countdowns, rest announcements, and post-workout feedback across any personality and intensity.</p>
+      <div class="grid2">
+        <label class="f">Personality<select id="vpsStyle">${Object.entries(P.labels).map(([k, l]) => `<option value="${k}" ${k === curStyle ? "selected" : ""}>${esc(l)}</option>`).join("")}</select></label>
+        <label class="f">Intensity<select id="vpsInten">${Object.entries(P.intensityLabelsFor?.(curStyle) || P.intensityLabels).map(([k, l]) => `<option value="${k}" ${k === curInten ? "selected" : ""}>${esc(l)}</option>`).join("")}</select></label>
+      </div>
+      <label class="f">Scenario<select id="vpsScenario">${Object.entries(scenarios).map(([k, sc]) => `<option value="${k}">${esc(sc.label)}</option>`).join("")}</select></label>
+      <p class="card small" id="vpsSampleText" style="margin:0">${esc(scenarios.conversation?.text || "")}</p>
+      <p class="small mute" id="vpsStatus" role="status" style="margin:0"></p>
+      <div class="row wrap"><button type="button" class="btn pri" id="vpsPlay">Play Voice Sample</button><button type="button" class="btn" id="vpsApply">Use This Personality</button><button type="button" class="btn ghost" data-act="close">Close</button></div>
+    </div>`);
+    const styleSel = $("#vpsStyle", dlg), intenSel = $("#vpsInten", dlg), scenSel = $("#vpsScenario", dlg), sampleBox = $("#vpsSampleText", dlg), statusBox = $("#vpsStatus", dlg);
+    styleSel.onchange = () => {
+      const k = intenSel.value;
+      intenSel.innerHTML = Object.entries(P.intensityLabelsFor?.(styleSel.value) || P.intensityLabels).map(([v, l]) => `<option value="${v}" ${k === v ? "selected" : ""}>${esc(l)}</option>`).join("");
+    };
+    scenSel.onchange = () => { sampleBox.textContent = scenarios[scenSel.value]?.text || ""; };
+    $("#vpsPlay", dlg).onclick = async () => {
+      const st = styleSel.value, itn = intenSel.value, txt = scenarios[scenSel.value]?.text || "";
+      statusBox.textContent = `Playing ${P.labels[st] || st} (${(P.intensityLabelsFor?.(st) || P.intensityLabels)[itn] || itn})…`;
+      try {
+        const res = await fetch("/api/guided-voice", {
+          method: "POST",
+          headers: { "Content-Type": "application/json", ...passHeaders() },
+          body: JSON.stringify({ text: txt, style: st, voice: "auto", intensity: itn, adult: S.settings.coachAdultLanguage === true }),
+        });
+        if (res.ok) {
+          const blob = await res.blob(), url = URL.createObjectURL(blob), audio = new Audio(url);
+          audio.onended = () => URL.revokeObjectURL(url);
+          await audio.play();
+          statusBox.textContent = "Played AI voice sample.";
+          return;
+        }
+      } catch {}
+      const cue = window.speechSynthesis && P.deviceCue(txt, st, itn, window);
+      if (cue) { window.speechSynthesis.cancel(); window.speechSynthesis.speak(cue); statusBox.textContent = "Played device voice sample."; }
+      else statusBox.textContent = "Audio playback unavailable in this environment.";
+    };
+    $("#vpsApply", dlg).onclick = async () => {
+      S.voiceStyle = styleSel.value;
+      S.settings.coachIntensity = P.intensityKey(intenSel.value);
+      await saveState();
+      closeSheet();
+      toast(`Coach set to ${P.labels[S.voiceStyle] || S.voiceStyle}.`);
+      render();
+    };
+  };
   $("#appearanceSetting").onchange = e => { S.settings.appearance = e.target.value; applyAppearance(); void saveState(); render(); };
   if ($("#accentColorSetting")) $("#accentColorSetting").onchange = e => { S.settings.accentColor = e.target.value; applyAppearance(); void saveState(); render(); };
   if ($("#layoutDensitySetting")) $("#layoutDensitySetting").onchange = e => { S.settings.layoutDensity = e.target.value; applyAppearance(); void saveState(); render(); };

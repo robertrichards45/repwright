@@ -16,6 +16,7 @@ Voices (any voice can be paired with any personality; "Auto" uses the personalit
 | Competitive | `competitive` | echo | 1 / 1.04 / 1.08 | 1.04 | yes | yes | yes | not yet | not yet |
 | Discipline | `discipline` | alloy | 0.94 / 0.98 / 1.02 | 0.96 | yes | yes | yes | not yet | not yet |
 | Beginner-friendly | `beginner` | ballad | 0.88 / 0.92 / 0.96 | 0.88 | yes | yes | yes | not yet | not yet |
+| Analytical Coach | `analytical` | alloy | 0.95 / 0.99 / 1.03 | 0.98 | yes | yes | yes | not yet | not yet |
 
 ## Paths and failure behaviour
 
