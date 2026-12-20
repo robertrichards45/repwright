@@ -26419,6 +26419,7 @@ async function coachRelativeLoad(q,request){
   if(Number.isInteger(request.dow)&&!program.blocks.some(b=>b.weeks.some(w=>w>=curWeek())&&b.days.some(d=>d.dow===request.dow&&d.items.some(i=>i.exId===exId))))
     return coachPost(q,`None of your ${DOWL[request.dow]} workouts include ${name}. Nothing changed.`);
   if(request.reps||request.repDelta||request.sets||request.setDelta)return coachRelativeReps(q,request,program,exId,name);
+  if(request.invalid&&request.percentLimit)return coachPost(q,"I can change a lift’s weight by up to 50% at a time. Nothing changed.");
   if(request.invalid)return coachPost(q,`I can change a lift’s weight by up to ${units==="kg"?"45 kg":"100 lb"} at a time. Nothing changed.`);
   if(request.unit&&request.unit!==units)return coachPost(q,`Your weights are in ${units}. Say the change in ${units}, for example “increase ${name.toLowerCase()} by ${units==="kg"?"2.5 kg":"5 lb"}.” Nothing changed.`);
   // The weight it changes from: the next planned workout's own weight when it has one.
@@ -26442,7 +26443,12 @@ async function coachRelativeLoad(q,request){
     if(weights.length){from=Math.max(...weights);source=`You last did ${name} at ${from} ${units} on ${fmtDate(last.start)}`;}
   }
   if(!from)return coachPost(q,`I don’t have a weight for ${name} yet to change from. Say the weight you want, for example “make ${name.toLowerCase()} ${units==="kg"?"60 kg":"135 lb"} next workout.” Nothing changed.`);
-  const weight=Number((from+request.delta).toFixed(2));
+  // "Lower squats by 10%": that share of the starting weight, rounded to the nearest 5 lb or 2.5 kg.
+  const step=units==="kg"?2.5:5;
+  const weight=Number.isFinite(request.percent)?Math.round(from*(1+request.percent/100)/step)*step:Number((from+request.delta).toFixed(2));
+  // Rounding can't undo or reverse the change asked for: 5% more on 8 kg would round down to 7.5 kg.
+  if(Number.isFinite(request.percent)&&Math.sign(weight-from)!==Math.sign(request.percent))
+    return coachPost(q,`${source}. ${Math.abs(request.percent)}% ${request.percent>0?"more":"less"} doesn’t round to a ${step} ${units} step ${request.percent>0?"above":"below"} it, so I left it as it is. Say the weight you want instead. Nothing changed.`);
   if(!(weight>0&&weight<=2000))return coachPost(q,`That would take ${name} to ${weight} ${units}, which I can’t plan. Nothing changed.`);
   const load=`${weight} ${units}`, changes={load};
   if(request.scope==="occurrence")return coachScopedPrescription(q,{exercise:name,exId,changes,dow:null,scope:"occurrence"});

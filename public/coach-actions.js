@@ -4260,7 +4260,7 @@
     const next = / (?:next time|(?:for |in )?(?:my )?next (?:workout|session)(?: only)?|next time only|just next time|just for next time)$/.exec(body);
     if (later) { scope = "program"; body = body.slice(0, later.index); }
     else if (next) { scope = "occurrence"; body = body.slice(0, next.index); }
-    const n = String.raw`(\d{1,3}(?:\.\d{1,2})?|${Object.keys(NUM).join("|")})`, u = String.raw`(?: ?(lb|kg))?`;
+    const n = String.raw`(\d{1,3}(?:\.\d{1,2})?|${Object.keys(NUM).join("|")})`, u = String.raw`(?: ?(lb|kg|%| percent))?`;
     const lift = String.raw`(?:my |the )?([a-z][a-z' -]{1,40}?)(?: weight| load| working weight)?`;
     const forms = [
       [new RegExp(String.raw`^(increase|raise|bump(?: up)?|up) ${lift}(?: up)? by ${n}${u}$`), 2, 3, 4],
@@ -4270,6 +4270,8 @@
       [new RegExp(String.raw`^(take|knock|drop) ${n}${u} off(?: of)? ${lift}$`), 4, 2, 3],
       [new RegExp(String.raw`^go (up|down) ${n}${u} on ${lift}$`), 4, 2, 3, 1],
       [new RegExp(String.raw`^go ${n}${u} (heavier|lighter) on ${lift}$`), 4, 1, 2, 3],
+      // "Make squats 10% lighter", "make bench 5 lb heavier".
+      [new RegExp(String.raw`^(make|go) ${lift} ${n}${u} (heavier|lighter)$`), 2, 3, 4, 5],
     ];
     // Reps or sets: "add 2 reps to bench", "do two more reps on curls", "take a rep off squats", "increase bench by 2 reps",
     // "add 2 sets to bench", "remove 2 sets from curls".
@@ -4305,7 +4307,12 @@
       const word = (dirAt ? m[dirAt] : m[1]).split(" ")[0];
       const down = /^(?:decrease|lower|reduce|drop|cut|take|knock|down|lighter)$/.test(word);
       const amount = num(m[amountAt]);
-      const unit = m[unitAt] || null;
+      const unit = m[unitAt] ? m[unitAt].trim() : null;
+      // "Lower squats by 10%": a share of the planned weight, rounded to a loadable step by the app.
+      if (unit === "%" || unit === "percent") {
+        if (!Number.isFinite(amount) || amount <= 0 || amount > 50) return {exercise, scope, invalid:true, percentLimit:true};
+        return {exercise, percent:down ? -amount : amount, scope};
+      }
       if (!Number.isFinite(amount) || amount <= 0 || amount > (unit === "kg" ? 45 : 100)) return {exercise, scope, invalid:true};
       return {exercise, delta:down ? -amount : amount, unit, scope};
     }
