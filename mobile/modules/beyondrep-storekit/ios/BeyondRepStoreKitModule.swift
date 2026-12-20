@@ -76,7 +76,7 @@ public class BeyondRepStoreKitModule: Module {
       "productId": tx.productID,
       "transactionId": String(tx.id),
       "originalTransactionId": String(tx.originalID),
-      "inAppOwnershipType": tx.ownershipType == .familyShare ? "FAMILY_SHARED" : "PURCHASED",
+      "inAppOwnershipType": tx.ownershipType == .familyShared ? "FAMILY_SHARED" : "PURCHASED",
     ]
     if let exp = tx.expirationDate {
       out["expiresDateMs"] = Int(exp.timeIntervalSince1970 * 1000)

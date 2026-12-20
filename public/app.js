@@ -11435,7 +11435,7 @@ function exerciseWeightCalculator(workout,exercise){
       const eff = +(closest / ratio).toFixed(2);
       const capWarn = (exercise.equipmentMaximumToday && closest > exercise.equipmentMaximumToday)
         ? `<p class="small" style="color:var(--warn)">Exceeds configured equipment limit (${exercise.equipmentMaximumToday} lb max).</p>` : "";
-      resEl.innerHTML = `${capWarn}<div class="kpi"><span class="v">${closest} lb stack pin</span><span class="l">Marked stack setting (${inc} lb steps)${ratio > 1 ? ` · Estimated effective (${ratio}:1): ${eff} lb` : ""}</span></div>`;
+      resEl.innerHTML = `${capWarn}<div class="kpi"><span class="v">${closest} lb pin</span><span class="l">Marked stack setting (${inc} lb steps)${ratio > 1 ? ` · Estimated effective (${ratio}:1): ${eff} lb` : ""}</span></div>`;
     };
     dlg.addEventListener("input", updatePin);
     dlg.addEventListener("change", updatePin);

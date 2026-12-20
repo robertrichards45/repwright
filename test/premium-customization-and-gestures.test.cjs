@@ -290,7 +290,7 @@ test("Pro $9.99 / Elite $19.99 tiers and interactive equipment calculator modes 
   assert.equal(ctx.getGymMachineSpec("home", "cable-lateral-raise").ratio, undefined, "opening must not save default specs");
   lastSheet.querySelector("#pinPulleyRatio").value = "2";
   lastSheet.dispatchEvent({ type: "change", target: lastSheet.querySelector("#pinPulleyRatio") });
-  assert.match(lastSheet.querySelector("#pinCalcResult").innerHTML, /80 lb stack pin/);
+  assert.match(lastSheet.querySelector("#pinCalcResult").innerHTML, /80 lb pin/);
   assert.match(lastSheet.querySelector("#pinCalcResult").innerHTML, /Estimated effective \(2:1\): 40 lb/);
   assert.equal(ctx.getGymMachineSpec("home", "cable-lateral-raise").ratio, "2");
 
