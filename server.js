@@ -407,9 +407,9 @@ const server = http.createServer(async (req, res) => {
       if (body?.confirm !== "DELETE") {
         return send(res, 400, {error:"Confirmation required (confirm: DELETE)."}, undefined, noStore);
       }
-      const clearedCookie = DEVICE_ACCESS.enabled ? DEVICE_ACCESS.disconnect(req.headers) : null;
-      return send(res, 200, {ok:true, deleted:true, disconnected:!!clearedCookie}, undefined,
-        {...noStore, ...(clearedCookie ? {"Set-Cookie":clearedCookie} : {})});
+      // Releasing device access is not erasing an account. Do not disconnect a
+      // device or acknowledge deletion before an account-scoped purge exists.
+      return send(res, 503, {ok:false, deleted:false, error:"Account deletion is not available on this server. No data was deleted."}, undefined, noStore);
     }
     if (p === "/api/feedback" && req.method === "POST") {
       const ip = String(req.headers["x-forwarded-for"] || req.socket.remoteAddress).split(",")[0];

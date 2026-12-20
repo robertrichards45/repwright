@@ -17,7 +17,7 @@ test("evaluateOperations flags critical AI pause and cap warnings", () => {
   assert.ok(paused.alerts.some(a => a.id === "daily_req_crit"));
 });
 
-test("owner diagnostics includes opsStatus and account delete enforces auth", async () => {
+test("owner diagnostics includes opsStatus and an unavailable deletion never claims success", async () => {
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "br-ops-"));
   const port = 19600 + Math.floor(Math.random() * 300);
   const child = spawn(process.execPath, [path.join(__dirname, "..", "server.js")], {
@@ -71,16 +71,18 @@ test("owner diagnostics includes opsStatus and account delete enforces auth", as
     assert.strictEqual(badConfirm.status, 400);
     await badConfirm.arrayBuffer();
 
-    // Valid authenticated account delete -> 200
+    // A valid confirmation cannot turn an unavailable purge into a success.
     const okDel = await fetch(base + "/api/account/delete", {
       method: "POST",
       headers: { "content-type": "application/json", "x-rw-pass": "test-app-passcode-123456" },
       body: JSON.stringify({ confirm: "DELETE" }),
     });
-    assert.strictEqual(okDel.status, 200);
+    assert.strictEqual(okDel.status, 503);
+    assert.strictEqual(okDel.headers.get("set-cookie"), null);
+    assert.strictEqual(okDel.headers.get("cache-control"), "no-store");
     const delBody = await okDel.json();
-    assert.strictEqual(delBody.ok, true);
-    assert.strictEqual(delBody.deleted, true);
+    assert.strictEqual(delBody.ok, false);
+    assert.strictEqual(delBody.deleted, false);
   } finally {
     child.kill();
     fs.rmSync(tmpDir, { recursive: true, force: true });
