@@ -129,6 +129,9 @@
     [/^(?:lying )?leg curls?$/, "lying-leg-curl-machine"], [/^dumbbell bench(?: press)?$/, "dumbbell-bench-press"],
     [/^(?:rdls?|romanian deadlifts?)$/, "romanian-deadlift-barbell"], [/^deadlifts?$/, "conventional-deadlift"],
     [/^(?:ohp|overhead press|military press|shoulder press)$/, "standing-overhead-press-barbell"],
+    [/^hammer curls?$/, "hammer-curl"],
+    [/^leg presses?$/, "leg-press-standard-stance"],
+    [/^hack squats?$/, "hack-squat-machine"],
     [/^pull ?ups?$/, "pull-up"], [/^chin ?ups?$/, "chin-up"], [/^(?:lat )?pull ?downs?$/, "lat-pulldown-wide-grip"],
     [/^(?:barbell )?rows?$/, "barbell-bent-over-row"], [/^bulgarian(?: split squats?)?$/, "rear-foot-elevated-split-squat-bulgarian"],
     [/^single[- ]leg leg press$/, "single-leg-leg-press"], [/^hack squats?$/, "hack-squat-machine"],
@@ -173,11 +176,27 @@
   function matchReplacement(name, library, context = []) {
     if (typeof name !== "string" || name.length > 100 || !name.trim()) return null;
     const key = normalize(name);
+    if (/^hammer curls?$/.test(key)) {
+      const hammer = library.find(x => x.id === "hammer-curl" && !x.reference);
+      if (hammer) return hammer;
+    }
+    if (/^leg presses?$/.test(key)) {
+      const legPress = library.find(x => x.id === "leg-press-standard-stance" && !x.reference);
+      if (legPress) return legPress;
+    }
+    if (/^hack squats?$/.test(key)) {
+      const hack = library.find(x => x.id === "hack-squat-machine" && !x.reference);
+      if (hack) return hack;
+    }
     const id = library.filter(x => x.id === key);
     if (id.length) return id.length === 1 ? id[0] : null;
     const canonical = value => normalize(value).replace(/[^a-z0-9]+/g, " ").trim();
     const exact = library.filter(x => canonical(x.n) === canonical(key));
-    if (exact.length) return exact.length === 1 ? exact[0] : null;
+    if (exact.length) {
+      const curated = exact.filter(x => !x.reference);
+      const pool = curated.length ? curated : exact;
+      return pool.length === 1 ? pool[0] : null;
+    }
     return matchExercise(name, library, context);
   }
 

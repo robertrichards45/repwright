@@ -3849,6 +3849,10 @@ test("a named replacement uses a new exact library exercise, never a planned lon
   assert.equal(C.matchReplacement("supported squat",catalog,["old-squat","variant"]).id,"target");
   assert.equal(C.matchReplacement("target",catalog,["variant"]).id,"target");
   assert.equal(C.matchReplacement("supported squat",[...catalog,{...catalog[1],id:"second"}],["variant"]),null);
+  assert.equal(C.matchReplacement("hammer curls",[...catalog,{id:"hammer-curl",n:"Hammer curl",p:"biceps"}],[]).id,"hammer-curl");
+  assert.equal(C.matchReplacement("Hammer curl",[...catalog,{id:"hammer-curl",n:"Hammer curl",p:"biceps"},{id:"ref-hammer-curls",n:"Hammer Curls",p:"biceps",reference:true}],[]).id,"hammer-curl");
+  assert.equal(C.matchReplacement("leg press",[...catalog,{id:"leg-press-standard-stance",n:"Leg press — standard stance",p:"leg",e:"lp"}],[]).id,"leg-press-standard-stance");
+  assert.equal(C.matchReplacement("hack squat",[...catalog,{id:"hack-squat-machine",n:"Hack squat (machine)",p:"squat",e:"lp"}],[]).id,"hack-squat-machine");
 });
 
 test("multi-swap scopes new library movements, drops old loads, and supports per-day safety gates", () => {
