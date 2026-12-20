@@ -1,4 +1,4 @@
-"""Check the signing profile and write a fixed internal-only export policy."""
+"""Check the signing profile and write a external-eligible TestFlight export policy."""
 import datetime as dt
 import os
 import plistlib
@@ -48,6 +48,8 @@ def check_watch(watch, team, now):
         raise ValueError("Use an App Store Connect distribution profile for the watch app")
     if team not in watch.get("TeamIdentifier", []) or entitlement.get("application-identifier") != team + "." + WATCH:
         raise ValueError("The watch provisioning profile must match the watch app and team")
+    if os.environ.get("BEYONDREP_WATCH_HEALTH") == "1" and entitlement.get("com.apple.developer.healthkit") is not True:
+        raise ValueError("Watch workout sessions need HealthKit in the watch provisioning profile")
     return uuid
 
 
@@ -109,7 +111,7 @@ def export_policy(profile, team, now, widget=None, watch=None, complication=None
         "teamID": team,
         "signingCertificate": "Apple Distribution",
         "provisioningProfiles": profiles,
-        "testFlightInternalTestingOnly": True,
+        "testFlightInternalTestingOnly": False,
         "manageAppVersionAndBuildNumber": False,
     }
 

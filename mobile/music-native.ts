@@ -4,6 +4,7 @@ type MusicResult = { ok: boolean; state?: string; reason?: string; title?: strin
   duration?: number; position?: number; shuffle?: string; repeat?: string; index?: number; artwork?: string; playlists?: string[] };
 type MusicModule = {
   authorize(): Promise<boolean>;
+  authorizationStatus?(): string;
   command(action: string, kind: string, term: string): Promise<MusicResult>;
 };
 
@@ -16,7 +17,14 @@ export async function nativeMusicCommand(message: unknown, current: () => boolea
   if (typeof action !== 'string' || !['authorize','search','play','resume','pause','stop','next','previous','status','shuffle','repeat','seek','playlists','playlist'].includes(action))
     return {ok:false,reason:'unsupported'};
   if (!music || !current()) return {ok:false,reason:'unavailable'};
-  if (action === 'authorize') return {ok:await music.authorize(),reason:'permission'};
+  if (action === 'authorize') {
+    const ok = await music.authorize();
+    if (ok) return {ok:true,reason:'permission'};
+    // Builds with authorizationStatus say why: the Settings switch (denied) or Screen Time/device limits (restricted).
+    let status = 'unknown';
+    try { status = music.authorizationStatus?.() ?? 'unknown'; } catch {}
+    return {ok:false,reason:status === 'restricted' ? 'restricted' : status === 'notDetermined' ? 'not-asked' : 'permission'};
+  }
   const kind = m?.kind ?? 'any', term = m?.term ?? '';
   if (typeof kind !== 'string' || !['any','song','artist','album','playlist'].includes(kind) ||
       typeof term !== 'string' || term.length > 120 || ((action === 'search' || action === 'playlist') && !term.trim()) ||

@@ -2,7 +2,7 @@
 full-gym plans have no redundant movements in a session, lifting comes before cardio for strength and muscle goals,
 every day name says what it trains, and "I only train indoors" keeps outdoor exercises out. Each plan is checked with
 RWBuilderQuality.programIssues on what the preview shows. Deterministic: no AI, no network."""
-import asyncio, os, re
+import asyncio, json, os, re
 from playwright.async_api import async_playwright, expect
 BASE = os.environ.get("REPWRIGHT_TEST_URL", "http://127.0.0.1:3187").rstrip("/")
 GYM = ["bb", "rk", "bn", "db", "cb", "mc", "pb", "lp", "sm", "kb", "bd", "bk", "tm", "rw", "el", "ez"]
@@ -70,16 +70,46 @@ async def main():
         # AI drafts: a mocked Coach draft with cardio first and three chest presses gets the same corrections.
         ai = await browser.new_context(viewport={"width": 390, "height": 844}, service_workers="block")
         balance_request = False
+        over_budget = False
+        split_response = ""
         async def route(r):
             url = r.request.url
             if not url.startswith(BASE + "/"): return await r.abort()
             if url == BASE + "/api/health": return await r.fulfill(json={"ok": True, "ai": True, "provider": "openai", "passcode": False})
             if url == BASE + "/api/ai":
-                allowed = re.findall(r"([a-z0-9-]+): ([a-z]+)/", r.request.post_data_json["prompt"])
+                prompt = r.request.post_data_json["prompt"]
+                intake, _ = json.JSONDecoder().raw_decode(prompt.split("Profile and planning answers: ", 1)[1])
+                assert int(intake["minutes"]) + intake["warmupMinutes"] + intake["cooldownMinutes"] == int(intake["sessionMinutes"])
+                assert intake["warmupMinutes"] > 0 and intake["cooldownMinutes"] > 0
+                allowed = re.findall(r"([a-z0-9-]+): ([a-z]+)/", prompt)
                 pick = lambda pats, n: [i for i, p in allowed if p in pats][:n]
                 cardio = [i for i, p in allowed if p == "cardio" and "interval" not in i and "circuit" not in i][:1]
                 lift = lambda i: {"id": i, "sets": 3, "repsMin": 6, "repsMax": 10, "restSeconds": 90, "rir": 2}
-                if balance_request:
+                if split_response.startswith("power"):
+                    assert [d["focus"] for d in intake["sessionFocus"]] == ["Upper body","Lower body","Upper body","Lower body"]
+                    assert intake["sessionFocus"][0]["trainingGoal"] != intake["sessionFocus"][2]["trainingGoal"]
+                    upper=lift(pick({"hpush"},1)[0]); lower=lift(pick({"squat"},1)[0])
+                    heavy=lambda item:{**item,"repsMin":10 if split_response=="powerWrong" else 5,"repsMax":12 if split_response=="powerWrong" else 8}
+                    light=lambda item:{**item,"repsMin":8,"repsMax":12}
+                    return await r.fulfill(json={"json":{"blocks":[{"days":[
+                        {"items":[heavy(upper)]},{"items":[heavy(lower)]},{"items":[light(upper)]},{"items":[light(lower)]}
+                    ]}]},"research":{"status":"baseline","sources":[]}})
+                if split_response.startswith("hybrid"):
+                    assert [d["focus"] for d in intake["sessionFocus"]] == ["Upper body","Lower body","Conditioning & core"]
+                    finish=lift(pick({"core"},1)[0]) if split_response=="hybridWrong" else {"id":cardio[0],"minutes":15}
+                    return await r.fulfill(json={"json":{"blocks":[{"days":[
+                        {"items":[lift(pick({"hpush"},1)[0])]},{"items":[lift(pick({"squat"},1)[0])]},{"items":[finish]}
+                    ]}]},"research":{"status":"baseline","sources":[]}})
+                if split_response:
+                    assert [d["focus"] for d in intake["sessionFocus"]] == ["Upper body","Lower body"]
+                    upper=lift(pick({"hpush"},1)[0])
+                    lower=lift(pick({"squat"},1)[0])
+                    return await r.fulfill(json={"json":{"blocks":[{"days":[
+                        {"items":[upper]},{"items":[upper if split_response=="wrong" else lower]}
+                    ]}]},"research":{"status":"baseline","sources":[]}})
+                elif over_budget:
+                    items = [{"id":cardio[0],"minutes":min(45,int(intake["minutes"])-2)},lift(pick({"hpush"},1)[0])]
+                elif balance_request:
                     assert not any(i.startswith("supported-balance") for i, _ in allowed)
                     items = [{"id": i, "sets": 2, "repsMin": 8, "repsMax": 10, "restSeconds": 90, "rir": 4}
                              for i in pick({"squat"}, 1) + pick({"hpush"}, 1) + pick({"hpull"}, 1)]
@@ -105,11 +135,55 @@ async def main():
         check(kinds[-1] == "cardio", f"AI draft: lifting moved ahead of cardio ({kinds})")
         hard = await apage.evaluate(ISSUES, [adays, "muscle"])
         check(not any("chest presses" in h for h in hard), f"AI draft: repeated chest presses removed ({[i['name'] for i in adays[0]['items']]})")
+        check(await apage.locator(".builder-time-steps .builder-time-prep dd").first.inner_text() == "7 min" and
+              await apage.locator(".builder-time-steps .builder-time-recovery dd").first.inner_text() == "4 min",
+              "AI draft preserves the reserved preparation and cool-down")
+        over_budget = True
+        await apage.get_by_role("button", name="Design with Coach", exact=True).click()
+        failure = apage.locator("[data-build-failure]")
+        await expect(failure).to_contain_text("warm-up and cool-down included")
+        await expect(failure.get_by_role("button",name="Build on this device instead")).to_be_visible()
+        check(await apage.evaluate("async()=> (await RWDB.all('programs')).length===0"), "an over-budget AI draft offers recovery without saving")
+        over_budget = False
+        split_response = "wrong"
+        await apage.evaluate("""async()=>{const s=window.__rw.state.S;await RWDB.put('kv','state',{...s,profile:{...s.profile,daysPerWeek:2}});}""")
+        await apage.reload(); await apage.wait_for_selector("#rwBuildSplit")
+        await apage.locator("#rwBuildSplit").select_option("upperLower")
+        await apage.evaluate("()=>{const d=document.querySelector('#rwBuildCustomize');if(!d.open)d.querySelector('summary').click()}")
+        await apage.locator("#rwBuildWeeks").select_option("4")
+        await apage.get_by_role("button",name="Design with Coach",exact=True).click()
+        await expect(apage.locator("[data-build-failure]")).to_contain_text("did not match the lower body day")
+        split_response = "right"
+        await apage.get_by_role("button",name="Try again with Coach",exact=True).click()
+        await expect(apage.get_by_role("heading",name="Review your plan")).to_be_visible()
+        focused = await apage.evaluate(READ)
+        check("Upper body" in focused[0]["title"] and "Lower body" in focused[1]["title"], "AI follows the selected split on every scheduled day")
+        split_response = "powerWrong"
+        await apage.locator("#rwBuildDays").select_option("4")
+        await apage.locator("#rwBuildSplit").select_option("powerbuilding")
+        await apage.get_by_role("button",name="Design with Coach",exact=True).click()
+        await expect(apage.locator("[data-build-failure]")).to_contain_text("distinct strength prescription")
+        split_response = "powerRight"
+        await apage.get_by_role("button",name="Try again with Coach",exact=True).click()
+        await expect(apage.get_by_role("heading",name="Review your plan")).to_be_visible()
+        focused = await apage.evaluate(READ)
+        check(all("strength" in d["title"] for d in focused[:2]) and all("hypertrophy" in d["title"] for d in focused[2:]), "AI powerbuilding differentiates the phase emphasis")
+        split_response = "hybridWrong"
+        await apage.locator("#rwBuildDays").select_option("3")
+        await apage.locator("#rwBuildSplit").select_option("upperLowerCardio")
+        await apage.get_by_role("button",name="Design with Coach",exact=True).click()
+        await expect(apage.locator("[data-build-failure]")).to_contain_text("conditioning & core day")
+        split_response = "hybridRight"
+        await apage.get_by_role("button",name="Try again with Coach",exact=True).click()
+        await expect(apage.get_by_role("heading",name="Review your plan")).to_be_visible()
+        focused = await apage.evaluate(READ)
+        check(any(item["kind"]=="cardio" for item in focused[-1]["items"]), "AI hybrid plan includes actual cardio on the conditioning day")
+        split_response = ""
         # The same deterministic balance allocation applies to a valid mocked AI draft.
         balance_request = True
         await apage.evaluate("""async()=>{const s=window.__rw.state.S;await RWDB.put('kv','state',{...s,
           settings:{...s.settings,readinessCheckIn:false,guideAutoStart:false},
-          profile:{...s.profile,age:72,goals:['general'],experience:'returning',limits:['impact'],
+          profile:{...s.profile,age:72,goals:['general'],experience:'returning',limits:['impact'],daysPerWeek:1,
             outcome:'Improve balance and walking confidence',sessionMin:45}});}""")
         await apage.reload(); await apage.wait_for_selector("#rwBuildCustomize")
         await apage.evaluate("()=>{const d=document.querySelector('#rwBuildCustomize');if(!d.open)d.querySelector('summary').click()}")

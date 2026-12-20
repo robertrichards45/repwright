@@ -87,7 +87,7 @@ test("pictures whose movement is one-sided only illustrate one-sided exercises, 
 test("small previews use exact matches only; the detail view labels a close match", () => {
   const app = fs.readFileSync(path.join(__dirname, "../public/app.js"), "utf8");
   assert.match(app, /const exerciseArt = x => exerciseArtAny\(x\) && !window\.RW_EXERCISE_ART\?\.similar\?\.\[x\.n\]/);
-  assert.match(app, /function exerciseArtFigure\(x\) \{\n  const art = exerciseArtAny\(x\)/);
+  assert.match(app, /function exerciseArtFigure\(x\) \{\r?\n  const art = exerciseArtAny\(x\)/);
   const premium = fs.readFileSync(path.join(__dirname, "../public/premium.js"), "utf8");
   assert.match(premium, /!window\.RW_EXERCISE_ART\?\.similar\?\.\[item\.ex\]&&window\.RW_EXERCISE_ART\?\.map/);
 });

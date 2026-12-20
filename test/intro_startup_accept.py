@@ -71,7 +71,7 @@ async def main():
         check(not any(k.startswith("audio-") for k in ev), "no intro audio events")
         check(not errors, "no page errors")
         check(await page.locator(".br-launch").count() == 0, "intro hands over to the app")
-        cached = await page.evaluate("""async()=>{const ks=await caches.keys();const c=await caches.open(ks.find(k=>k.startsWith('rw-v')));
+        cached = await page.evaluate("""async()=>{const ks=await caches.keys();const c=await caches.open(ks.find(k=>k.startsWith('rw-')&&!['rw-vendor','rw-exercise-art'].includes(k)));
           return [!!await c.match('brand/fp/impact-concrete.webp'),!await c.match('brand/fp/thunder-impact.m4a'),!!await c.match('boot-guard.js')]}""")
         check(all(cached), "texture and boot guard cached, former sound omitted")
         await page.close()

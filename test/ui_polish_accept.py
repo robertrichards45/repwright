@@ -12,6 +12,15 @@ content changes don't break it:
 import asyncio, os
 from playwright.async_api import async_playwright, expect
 
+async def _finish_tap(pg, button):
+    """Tap Finish; if the early-finish confirmation (#942) opens, confirm it. Otherwise behaves as before."""
+    await button.click()
+    confirm = pg.locator('#sheet [data-act="finishW"][data-confirmed="1"]')
+    try: await confirm.wait_for(state="visible", timeout=1200)
+    except Exception: return
+    await confirm.click()
+
+
 BASE = os.environ.get("REPWRIGHT_TEST_URL", "http://127.0.0.1:3187").rstrip("/")
 ENGINE = os.environ.get("REPWRIGHT_BROWSER", "chromium")   # chromium | webkit (iOS rendering parity, run in CI)
 AXE_PATH = os.environ.get("REPWRIGHT_AXE")
@@ -140,11 +149,28 @@ async def main():
         await page.get_by_role("button", name="Skip", exact=True).click(); await page.wait_for_timeout(300)
         await expect(page).to_have_url(BASE + "/#train")
         await page.locator('[data-act="doneSet"]').first.click(); await page.wait_for_timeout(200)
-        await page.get_by_role("button", name="Finish", exact=True).first.click()
+        await _finish_tap(page, page.get_by_role("button", name="Finish", exact=True).first)
         await expect(page.locator("#sheet .grid2 > .kpi").nth(1)).to_be_visible()
         tops = await page.evaluate("()=>[...document.querySelectorAll('#sheet .grid2 > .kpi')].map(k=>Math.round(k.getBoundingClientRect().top))")
         assert len(tops) >= 2 and len(set(tops)) == 1, f"recap tiles should sit side by side {tops}"
         print(f"  ok check-in groups spaced ({round(gap)} px); recap tiles side by side")
+        await ctx.close()
+
+        # Finish with unlogged sets asks first (#942); Keep going keeps the workout; all logged finishes in one tap.
+        ctx, page, errors = await boot(browser, 390, 844)
+        await start_active(page)
+        await page.locator('.exc [data-act="doneSet"][aria-pressed="false"]').first.click(); await page.wait_for_timeout(250)
+        await page.locator('[data-act="finishW"]').first.click()
+        dlg = page.locator("#sheet")
+        await expect(dlg).to_contain_text("Finish with 1 set not logged?")
+        await dlg.get_by_role("button", name="Keep going", exact=True).click()
+        await expect(page.locator(".exc").first).to_be_visible()
+        assert await page.evaluate("async()=>!!(await RWDB.get('kv','active'))"), "Keep going must keep the workout"
+        await page.locator('.exc [data-act="doneSet"][aria-pressed="false"]').first.click(); await page.wait_for_timeout(250)
+        await page.locator('[data-act="finishW"]').first.click()
+        await expect(page.locator("#sheet")).to_contain_text("Workout complete")
+        assert not await page.locator('#sheet [data-confirmed="1"]').count()
+        print("  ok early finish asks first; Keep going keeps the workout; fully logged finishes in one tap")
         await ctx.close()
 
         # Offline: Coach says what still works; Settings keeps its section strip in reach while scrolling.
@@ -163,6 +189,21 @@ async def main():
         assert gap >= -1, f"jumped section heading hidden under the strip ({gap})"
         print("  ok offline Coach messaging; Settings section strip sticky and jumps land below it")
         await ctx.close()
+
+        # iPhone Duo: closed (466 × 678) and upright-open (626 × 890) keep the bottom dock; open (890 × 626) puts the dock
+        # in a full-height right column so the exercise keeps the screen height. Every dock control stays reachable.
+        for (w, h, column) in ((466, 678, False), (626, 890, False), (890, 626, True)):
+            ctx, page, errors = await boot(browser, w, h)
+            await start_active(page)
+            r = await page.evaluate("""()=>{const d=document.querySelector('.train-dock').getBoundingClientRect(),c=document.querySelector('.exc-current').getBoundingClientRect();
+              const blocked=[...document.querySelectorAll('.train-dock button')].filter(x=>x.getBoundingClientRect().height>0).flatMap(x=>{const q=x.getBoundingClientRect();x.scrollIntoView({block:'nearest'});const q2=x.getBoundingClientRect();
+                return q2.height<43.5||q2.right>innerWidth+1||!x.contains(document.elementFromPoint(q2.left+q2.width/2,q2.top+q2.height/2))?[x.textContent.trim()]:[]});
+              return {dl:d.left,dt:d.top,dh:d.height,cr:c.right,doc:document.documentElement.scrollWidth,vw:innerWidth,vh:innerHeight,blocked}}""")
+            assert r["doc"] <= r["vw"] + 1 and not r["blocked"], f"Duo {w}x{h}: {r}"
+            if column: assert r["dl"] > w / 2 and r["dh"] >= r["vh"] * .8 and r["cr"] <= r["dl"] + 1, f"Duo open: dock should be a right column {r}"
+            else: assert r["dt"] > h / 2, f"Duo {w}x{h}: dock should stay at the bottom {r}"
+            print(f"  ok iPhone Duo {w}x{h}: {'right-hand dock column' if column else 'bottom dock'}, all controls reachable")
+            await ctx.close()
 
         # Landscape phones: the workout dock leaves room for the set table and keeps every control reachable.
         for (w, h, share) in ((844, 390, .4), (667, 375, .4), (568, 320, .38)):

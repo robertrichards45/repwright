@@ -7,7 +7,9 @@ const result = {status:"completed", output:[{type:"message", content:[text]}]};
 
 test("OpenAI is selected independently of the Anthropic model", () => {
   const provider = selectProvider({OPENAI_API_KEY:" fixture ", ANTHROPIC_API_KEY:"other", ANTHROPIC_MODEL:"other-model"});
-  assert.deepEqual(provider, {name:"openai", key:"fixture", model:"gpt-4.1-mini"});
+  assert.deepEqual(provider, {name:"openai", key:"fixture", model:"gpt-6-luna"});
+  // A retiring model named in a variable is kept until its shutdown day, then replaced (model-lifecycle.js).
+  assert.equal(selectProvider({OPENAI_API_KEY:"k", OPENAI_MODEL:"gpt-4.1-mini"}).model, Date.now() < Date.parse("2027-01-14T00:00:00Z") ? "gpt-4.1-mini" : "gpt-6-luna");
   assert.equal(selectProvider({ANTHROPIC_API_KEY:"fixture", ANTHROPIC_MODEL:"override"}).model, "override");
   assert.equal(selectProvider({}), null);
 });

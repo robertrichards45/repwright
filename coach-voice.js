@@ -1,5 +1,6 @@
 const { voices, isRecurringCue } = require('./public/guided-coach');
 const { realtimeSpeech, REALTIME_SPEECH_MODEL } = require('./realtime-speech');
+const { liveModel } = require('./model-lifecycle');
 const sample = "That's a good set. Take a breath. When you're ready, give me one clean rep.";
 const P = require('./public/coach-personalities');
 // Delivery profiles come from the shared personality registry (RW-VOICE.09).
@@ -48,8 +49,11 @@ function isAudio(buffer) {
   if (buffer[0] === 0xff && (buffer[1] & 0xe0) === 0xe0) return true;
   return buffer.subarray(0,4).toString("latin1") === "RIFF" && buffer.subarray(8,12).toString("latin1") === "WAVE";
 }
-function speechModel() {
-  return process.env.RW_STAGING_REALTIME_SPEECH === "1" ? REALTIME_SPEECH_MODEL : "gpt-4o-mini-tts";
+// gpt-4o-mini-tts shuts down Jan 6, 2027, so the Realtime voice is the default. RW_LEGACY_TTS=1 keeps the
+// old voice until its shutdown day (rollback while comparing); after that the replacement is used regardless.
+const LEGACY_TTS = "gpt-4o-mini-tts";
+function speechModel(env = process.env) {
+  return env.RW_LEGACY_TTS === "1" ? liveModel(LEGACY_TTS) : REALTIME_SPEECH_MODEL;
 }
 async function renderSpeech(provider, style, voice, input, request, options = {}) {
   const {speed,instructions,voice:selected} = speechPerformance(style,voice,options.intensity,options.adult);
@@ -60,7 +64,7 @@ async function renderSpeech(provider, style, voice, input, request, options = {}
   const response = await request("https://api.openai.com/v1/audio/speech", {
     method:"POST",
     headers:{Authorization:`Bearer ${provider.key}`, "Content-Type":"application/json"},
-    body:JSON.stringify({model:"gpt-4o-mini-tts", voice:selected, input, speed, instructions, response_format:"mp3"}),
+    body:JSON.stringify({model:LEGACY_TTS, voice:selected, input, speed, instructions, response_format:"mp3"}),
     signal:AbortSignal.timeout(12000),
   });
   if (!response.ok) throw new Error("Voice provider unavailable");

@@ -4,14 +4,20 @@ const fs = require("fs");
 const path = require("path");
 const { timingSafeEqual, createHash, createHmac } = require("node:crypto");
 const { selectProvider, requestCompletion, completeForFeature, ProviderError } = require("./ai-provider");
+const { liveModel, retirement } = require("./model-lifecycle");
+function retiringModels(env = process.env) {
+  const names = ["OPENAI_MODEL", "OPENAI_REALTIME_MODEL", ...Object.keys(env).filter(k => /^OPENAI_MODEL_[A-Z_]+$/.test(k))];
+  return [...new Set(names)].map(k => ({k, r:retirement(String(env[k] || "").trim())})).filter(x => x.r).map(({k, r}) => ({variable:k, ...r}));
+}
 const { createGenericSpeechCache } = require("./generic-speech-cache");
 const { createUsageLedger } = require("./ai-usage");
 const { createRequestGate, createRouteWindow } = require("./ai-request-limits");
+const { evaluateOperations } = require("./owner-ops-monitor");
 const requestGate = createRequestGate(process.env);
 if (requestGate.invalid.length) console.warn("AI paused: invalid limit settings:", requestGate.invalid.join(", "));
 
 const { lookup, barcodeValid } = require("./barcode");
-const { webBuildFingerprint, minNativeVersion } = require("./web-build");
+const { webBuildFingerprint, minNativeVersion, appFiles, stampServiceWorker } = require("./web-build");
 const { coachAudio, guidedSpeech, speechModel, previewCue, recurringCueSpec } = require("./coach-voice");
 const { startCoachCall } = require("./live-coach");
 const MODEL_CHECK = require("./model-compare");
@@ -34,6 +40,7 @@ const testUse = {day:"", count:0};
 // The real-AI test workflow can also sign in with a GitHub OIDC token (no stored secret; see test-oidc.js).
 // Off unless TEST_OIDC_REPOSITORY is set; it shares the test credential's daily cap.
 const { createGithubOidcVerifier } = require("./test-oidc.js");
+const { runSmoke:runCoachReleaseSmoke } = require("./coach-live-smoke-scenarios");
 const testOidc = createGithubOidcVerifier({repository:process.env.TEST_OIDC_REPOSITORY || "", workflowPath:".github/workflows/real-ai-coach.yml"});
 // Owner-approved (2026-12-17): the iPhone app carries its own AI key so nobody who installs it types a passcode.
 // The key never leaves the server except to that build. The TestFlight upload workflow fetches it at build time with a GitHub OIDC
@@ -64,6 +71,12 @@ function testBudgetLeft(now = new Date()) {
 const PUB = path.join(__dirname, "public");
 // Automatic updates: computed once per process (a deploy starts a new process with the new files).
 const WEB_BUILD = webBuildFingerprint(PUB), MIN_NATIVE = minNativeVersion();
+const SW_STAMPED = (() => {
+  try {
+    const body = Buffer.from(stampServiceWorker(fs.readFileSync(path.join(PUB, "sw.js"), "utf8"), WEB_BUILD, appFiles(PUB)), "utf8");
+    return {body, etag:`"sw-${createHash("sha1").update(body).digest("base64url").slice(0, 22)}"`};
+  } catch { return null; }
+})();
 const {createDeviceAccess, equalSecret, cookie, PENDING_COOKIE} = require("./ai-device-access");
 const DEVICE_ACCESS = createDeviceAccess(process.env.RW_AI_ACCESS_FILE,process.env.RW_AI_ACCESS_ADMIN_KEY,{publicDir:PUB,warn:console.warn});
 function sameDeviceOrigin(req){
@@ -89,6 +102,20 @@ const FEEDBACK = createFeedbackStore(process.env.RW_FEEDBACK_FILE, {publicDir:PU
 const { createDiagnosticsStore } = require("./diagnostics-store");
 const DIAG_DIR = process.env.RW_DIAGNOSTICS_DIR?.trim() || (process.env.RW_FEEDBACK_FILE ? path.dirname(process.env.RW_FEEDBACK_FILE) : "");
 const DIAG = createDiagnosticsStore(DIAG_DIR, {publicDir:PUB, ownerKey:process.env.RW_OWNER_KEY || "", warn:console.warn});
+const { createCoachMemoryStore } = require("./coach-memory-store");
+const { createCoachMemoryRoutes } = require("./coach-memory-routes");
+// Account data must never fall back to the app image or a diagnostics location.
+const memoryMount = process.env.RAILWAY_VOLUME_MOUNT_PATH?.trim();
+const MEMORY_DB_FILE = process.env.RW_COACH_MEMORY_FILE?.trim() ||
+  (process.env.RAILWAY_ENVIRONMENT_NAME === "production" && memoryMount === "/data" && fs.existsSync(memoryMount)
+    ? path.join(memoryMount, "coach-memory", "coach.sqlite") : "");
+let MEMORY_STORE = {enabled:false};
+try { MEMORY_STORE = createCoachMemoryStore(MEMORY_DB_FILE, {publicDir:PUB, warn:console.warn}); }
+catch { console.warn("Persistent Coach memory unavailable; local Coach and workouts remain available."); }
+const allowMemory = createRouteWindow({requests:60});
+const MEMORY_ROUTES = createCoachMemoryRoutes(MEMORY_STORE, {
+  send, readBody, sameOrigin:sameDeviceOrigin, allowRate:allowMemory,
+});
 function usageSummary() {
   // Counts by feature from the private AI usage ledger (no content, no cost estimate).
   const file = process.env.RW_USAGE_LEDGER_FILE;
@@ -274,10 +301,12 @@ const server = http.createServer(async (req, res) => {
       const protectedAI=!!(PASS||DEVICE_ACCESS.enabled);
       return send(res, 200, {
         ok:true, ai:!!(PROVIDER && protectedAI && !requestGate.paused), aiPaused:requestGate.paused,
-        passcode:protectedAI&&!device?.authorized, model:protectedAI ? PROVIDER?.model || null : null,
+        passcode:protectedAI&&!device?.authorized, model:protectedAI ? (PROVIDER ? liveModel(PROVIDER.model) : null) : null,
+        // Models named in Railway variables that OpenAI is retiring (swapped automatically on the shutdown day).
+        ...(protectedAI && retiringModels().length ? {modelRetirements:retiringModels()} : {}),
         provider:protectedAI ? PROVIDER?.name || null : null,
         ...(device?{deviceAccess:{enabled:true,authorized:device.authorized,pending:device.pending}}:{}),
-        reports:FEEDBACK.enabled, diagnostics:DIAG.enabled, owner:!!DIAG.ownerReady, audioCache:audioCacheReady, guidedCueLookup:audioCacheReady,
+        reports:FEEDBACK.enabled, diagnostics:DIAG.enabled, owner:!!DIAG.ownerReady, coachMemory:MEMORY_STORE.enabled, audioCache:audioCacheReady, guidedCueLookup:audioCacheReady,
         limits:{perMinute:PER_MINUTE, daily:requestGate.dailyLimit > 0 ? requestGate.dailyLimit : null},
         disabled:SWITCHES.disabled,
         // BR3-20: which deployed commit is answering, so incidents name the exact build. Public anyway (open repository).
@@ -285,6 +314,9 @@ const server = http.createServer(async (req, res) => {
         // Automatic updates: the deployed web app's content fingerprint, and the oldest compatible iPhone app version.
         web:WEB_BUILD, minNative:MIN_NATIVE
       }, undefined, {"Cache-Control":"no-store",...(device?.renewCookie?{"Set-Cookie":device.renewCookie}:{})});
+    }
+    if (p.startsWith("/api/coach-memory")) {
+      return await MEMORY_ROUTES.handle(req, res, p, url, DEVICE_ACCESS);
     }
     if (p.startsWith("/api/ai-access/")) {
       const noStore={"Cache-Control":"no-store"};
@@ -336,7 +368,20 @@ const server = http.createServer(async (req, res) => {
       if (!DIAG.ownerOk(String(req.headers["x-owner-key"] || ""))) return send(res, 401, {error:"Owner key required."});
       const q = Object.fromEntries(new URL(req.url, "http://x").searchParams);
       const noStore = {"Cache-Control":"no-store"};
-      if (p === "/api/owner/diagnostics" && req.method === "GET") return send(res, 200, {...DIAG.report(q), usage:usageSummary()}, undefined, noStore);
+      if (p === "/api/owner/diagnostics" && req.method === "GET") {
+        const report = DIAG.report(q);
+        const usage = usageSummary();
+        const dailyRequests = usage?.day ? Object.values(usage.day).reduce((s, n) => s + (Number(n) || 0), 0) : 0;
+        const openSupportTickets = Array.isArray(report?.issues) ? report.issues.filter(i => i?.status === "open").length : 0;
+        const opsStatus = evaluateOperations({
+          dailyRequests,
+          dailyLimit: requestGate.dailyLimit > 0 ? requestGate.dailyLimit : 0,
+          providerHealthy: !!PROVIDER,
+          aiPaused: !!requestGate.paused,
+          openSupportTickets,
+        });
+        return send(res, 200, {...report, usage, opsStatus}, undefined, noStore);
+      }
       if (p === "/api/owner/diagnostics/directive" && req.method === "GET") {
         const text = DIAG.directive(q.id || "");
         return text ? send(res, 200, {text}, undefined, noStore) : send(res, 404, {error:"No such issue."});
@@ -347,6 +392,24 @@ const server = http.createServer(async (req, res) => {
         return r.ok ? send(res, 200, {ok:true}, undefined, noStore) : send(res, r.status, {error:"Couldn't update the issue."});
       }
       return send(res, 404, {error:"Not found."});
+    }
+    if (p === "/api/account/delete" && req.method === "POST") {
+      const noStore = {"Cache-Control":"no-store"};
+      if (!sameDeviceOrigin(req)) return send(res, 400, {error:"Invalid account deletion request."}, undefined, noStore);
+      const passHeader = typeof req.headers["x-rw-pass"] === "string" ? req.headers["x-rw-pass"] : "";
+      const deviceAuthorized = DEVICE_ACCESS.enabled && DEVICE_ACCESS.authorized(req.headers);
+      const appPass = !!PASS && equalSecret(passHeader, PASS);
+      if (!deviceAuthorized && !appPass) {
+        return send(res, 401, {error:"Authentication required to delete account data."}, undefined, noStore);
+      }
+      let body = null;
+      try { body = await readBody(req, 4096); } catch { return send(res, 400, {error:"Invalid request body."}, undefined, noStore); }
+      if (body?.confirm !== "DELETE") {
+        return send(res, 400, {error:"Confirmation required (confirm: DELETE)."}, undefined, noStore);
+      }
+      const clearedCookie = DEVICE_ACCESS.enabled ? DEVICE_ACCESS.disconnect(req.headers) : null;
+      return send(res, 200, {ok:true, deleted:true, disconnected:!!clearedCookie}, undefined,
+        {...noStore, ...(clearedCookie ? {"Set-Cookie":clearedCookie} : {})});
     }
     if (p === "/api/feedback" && req.method === "POST") {
       const ip = String(req.headers["x-forwarded-for"] || req.socket.remoteAddress).split(",")[0];
@@ -383,8 +446,8 @@ const server = http.createServer(async (req, res) => {
       const passHeader=typeof req.headers["x-rw-pass"]==="string"?req.headers["x-rw-pass"]:"";
       const deviceAuthorized=DEVICE_ACCESS.enabled&&sameDeviceOrigin(req)&&DEVICE_ACCESS.authorized(req.headers);
       const appPass=equalSecret(passHeader,PASS)||buildKeyMatches(passHeader);
-      const testPass=!deviceAuthorized&&!appPass&&(testCredential(passHeader)||
-        (!!testOidc&&passHeader.startsWith("eyJ")&&!!(await testOidc(passHeader))));
+      const oidcClaims=!deviceAuthorized&&!appPass&&testOidc&&passHeader.startsWith("eyJ") ? await testOidc(passHeader) : null;
+      const testPass=!deviceAuthorized&&!appPass&&(testCredential(passHeader)||!!oidcClaims);
       if (!deviceAuthorized&&!appPass&&!testPass) {
         return send(res,401,{error:DEVICE_ACCESS.enabled?"Connect this device in Settings → AI features.":"Wrong or missing app passcode. Enter it in Settings → AI."});
       }
@@ -409,12 +472,32 @@ const server = http.createServer(async (req, res) => {
         const mime=audio.subarray(0,4).toString()==="RIFF"?"audio/wav":"audio/mpeg";
         return send(res,200,audio,mime,{"Cache-Control":"no-store"});
       }
+      const paidSmoke=p==="/api/ai" && body.task==="cappedCoachReleaseSmoke";
+      if(paidSmoke){
+        const sha=process.env.RAILWAY_GIT_COMMIT_SHA, expected=body.expectedCommit;
+        if (!oidcClaims || oidcClaims.ref!=="refs/heads/main" || PROVIDER.name!=="openai" ||
+            process.env.RAILWAY_ENVIRONMENT_NAME!=="production" || process.env.RAILWAY_VOLUME_MOUNT_PATH!=="/data" ||
+            !/^[0-9a-f]{40}$/.test(sha||"") || sha!==expected || sha!==process.env.RW_COACH_SMOKE_COMMIT ||
+            Object.keys(body).some(k=>!(["task","expectedCommit"].includes(k)))) {
+          return send(res,403,{error:"This release smoke is not authorized for the deployed commit."});
+        }
+      }
       const lease = requestGate.acquire();
       if (!lease.ok) {
         if (lease.code === "paused") return send(res, 503, {error:"AI is paused. Manual workouts and logging still work."});
         return send(res, 429, {error:lease.code === "daily" ? "This server has reached today's AI request limit. Manual workouts and logging still work." : "AI is busy on this server. Try again in a moment.",reason:lease.code === "daily" ? "server_daily_limit" : "server_concurrency"}, undefined, {"Retry-After":String(lease.retryAfter)});
       }
       try {
+        if(paidSmoke){
+          const directory="/data/coach-release-smoke";
+          try { fs.mkdirSync(directory,{recursive:true,mode:0o700}); }
+          catch { return send(res,503,{error:"Private smoke reservation storage unavailable."}); }
+          const result=await runCoachReleaseSmoke({approved:true,verifiedRef:oidcClaims.ref,runId:oidcClaims.runId,
+            actualCommit:process.env.RAILWAY_GIT_COMMIT_SHA,expectedCommit:body.expectedCommit,directory,
+            complete:(model,payload)=>requestCompletion({...PROVIDER,model},{...payload,
+              onUsage:event=>recordUsage({...event,feature:"release-smoke",provider:"openai",imageCount:0})})});
+          return send(res,result.ok?200:409,{...result,commit:process.env.RAILWAY_GIT_COMMIT_SHA},undefined,{"Cache-Control":"no-store"});
+        }
         if (p === "/api/model-check") {
           if (PROVIDER.name !== "openai") return send(res, 503, {error:"The model check needs OpenAI."});
           const check = MODEL_CHECK.parseRequest(body);
@@ -443,9 +526,12 @@ const server = http.createServer(async (req, res) => {
               : "The model didn't answer. Try again in a moment."});
           }
         }
+        if ((p === "/api/live-coach" || p === "/api/ai" && body.task === "coach") && !MEMORY_ROUTES.matchesScope(req, DEVICE_ACCESS))
+          return send(res, 409, {error:"Coach memory account changed. Reopen Coach before continuing."});
         if (p === "/api/live-coach") {
-          const sdp = await voiceAttempt("realtime-connect", process.env.OPENAI_REALTIME_MODEL?.trim() || "gpt-realtime-1.5",
-            () => startCoachCall(PROVIDER,body));
+          const enrichedLive = {...body, context:MEMORY_ROUTES.enrichLiveContext(req, body.context, DEVICE_ACCESS)};
+          const sdp = await voiceAttempt("realtime-connect", liveModel(process.env.OPENAI_REALTIME_MODEL?.trim() || "gpt-realtime-1.5"),
+            () => startCoachCall(PROVIDER, enrichedLive));
           return send(res, 200, sdp, "application/sdp", {"Cache-Control":"no-store"});
         }
         if (p === "/api/voice" || p === "/api/guided-voice") {
@@ -483,7 +569,7 @@ const server = http.createServer(async (req, res) => {
             return audio ? send(res, 200, audio, mime, {"Cache-Control":"no-store"}) : send(res, 400, {error:"Invalid voice selection."});
           } catch { return send(res, 502, {error:"AI voice unavailable."}); }
         }
-        return send(res, 200, await aiTask(body));
+        return send(res, 200, await aiTask(MEMORY_ROUTES.enrichCoachBody(req, body, DEVICE_ACCESS)));
       } finally { lease.release(); }
     }
     // Unknown API paths answer as API errors instead of falling back to the app shell.
@@ -508,6 +594,14 @@ const server = http.createServer(async (req, res) => {
       return serveFile(res, f, "public, max-age=2592000");
     }
     if (req.method !== "GET" && req.method !== "HEAD") return send(res, 405, {error:"Method not allowed."}, "application/json", {Allow:"GET, HEAD"});
+    // The service worker is stamped with the web build: cache name and precache list follow the deployed files.
+    if (p === "/sw.js" && SW_STAMPED) {
+      const match = String(req.headers["if-none-match"] || "");
+      const headers = {"Content-Type":"text/javascript; charset=utf-8", "Cache-Control":"no-cache", ETag:SW_STAMPED.etag};
+      if (match.split(/\s*,\s*/).some(tag => tag === SW_STAMPED.etag || tag === `W/${SW_STAMPED.etag}`)) { res.writeHead(304, headersWith(headers)); return res.end(); }
+      res.writeHead(200, headersWith({...headers, "Content-Length":SW_STAMPED.body.length}));
+      return res.end(req.method === "HEAD" ? undefined : SW_STAMPED.body);
+    }
     let f = path.normalize(path.join(PUB, p === "/" ? "index.html" : p));
     if (!f.startsWith(PUB + path.sep)) return send(res, 403, "Forbidden", "text/plain");
     if (!fs.existsSync(f)) f = path.join(PUB, "index.html");
@@ -533,7 +627,7 @@ function shutdown(signal) {
   if (stopping) return;
   stopping = true;
   console.log(`BeyondRep stopping (${signal}); finishing open requests.`);
-  server.close(() => process.exit(0));
+  server.close(() => { try { if (MEMORY_STORE.enabled) MEMORY_STORE.close(); } catch {} process.exit(0); });
   server.closeIdleConnections?.();
   setTimeout(() => { server.closeAllConnections?.(); process.exit(0); }, 10000).unref();
 }

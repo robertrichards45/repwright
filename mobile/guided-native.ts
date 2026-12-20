@@ -3,88 +3,192 @@ import { createAudioPlayer, setAudioModeAsync } from 'expo-audio';
 import { File, Paths } from 'expo-file-system';
 import { ExpoSpeechRecognitionModule as recognition } from 'expo-speech-recognition';
 
-import { coachWakePhrase, matchesCoachWake } from './coach-wake';
+import { coachWakePhrase, matchesCoachWake, parseCoachWake, WAKE_COOLDOWN_MS } from './coach-wake';
 
 type ListenResult = { text: string } | { notice: string };
+type NativeAudioState = 'idle' | 'wake' | 'listen' | 'cue' | 'interrupted';
 
+const HANDOFF_SETTLE_MS = 180;
+const MIN_WAKE_BACKOFF_MS = 1000;
+const MAX_WAKE_BACKOFF_MS = 15000;
+const INTERIM_WAKE_SETTLE_MS = 550;
+
+let audioState: NativeAudioState = 'idle';
 let stopListening: (() => void) | undefined;
 let stopPlayer: (() => void) | undefined;
 let playbackId = 0;
 let wakeStop: (() => void) | undefined;
 let wakeNextAt = 0;
 let wakeMicReleasedAt = 0;
-let wakeQuickFailures = 0;
+let wakeLastTriggeredAt = 0;
+let wakeFailures = 0;
+
+export function getNativeAudioState(): NativeAudioState {
+  return audioState;
+}
+
+export function resetWakeBackoff() {
+  wakeFailures = 0;
+  wakeNextAt = 0;
+}
 
 // No transcript is retained or delivered to the web app. Only a matched
-// wake phrase can emit the event. Dictation and playback own the mic first.
+// wake phrase (and optional trailing command) emits the event.
 export function stopCoachWake() {
   const wasListening = !!wakeStop;
   wakeStop?.();
   return wasListening;
 }
+
 export async function requestCoachWakePermission() {
   try {
     if (AppState.currentState !== 'active' || !recognition.supportsOnDeviceRecognition()) return false;
     return (await recognition.requestPermissionsAsync()).granted;
-  } catch { return false; }
+  } catch {
+    return false;
+  }
 }
-export async function listenForCoachWake(name: string, matched: () => void) {
+
+export async function listenForCoachWake(
+  name: string,
+  matched: (detail?: { trailingCommand?: string | null }) => void
+) {
   const phrase = coachWakePhrase(name);
-  if (!phrase || wakeStop || stopListening || stopPlayer ||
-      Date.now() < wakeNextAt || AppState.currentState !== 'active') return;
-  let started = false, finished = false, startedAt = 0;
+  if (
+    !phrase ||
+    wakeStop ||
+    stopListening ||
+    stopPlayer ||
+    audioState === 'cue' ||
+    audioState === 'listen' ||
+    Date.now() < wakeNextAt ||
+    AppState.currentState !== 'active'
+  ) {
+    return;
+  }
+
+  let started = false;
+  let finished = false;
+  let startedAt = 0;
   const subscriptions: { remove: () => void }[] = [];
   let timeout: ReturnType<typeof setTimeout> | undefined;
-  function finish(hit = false, terminal = false) {
+  let interimWake: ReturnType<typeof setTimeout> | undefined;
+
+  function finish(hit: { trailingCommand?: string | null } | null = null, terminal = false) {
     if (finished) return;
     finished = true;
     clearTimeout(timeout);
-    subscriptions.forEach(sub => { try { sub.remove(); } catch {} });
+    clearTimeout(interimWake);
+    subscriptions.forEach(sub => {
+      try {
+        sub.remove();
+      } catch {}
+    });
     wakeStop = undefined;
+    if (audioState === 'wake') audioState = 'idle';
     wakeNextAt = Date.now() + 1200;
-    if (started) { wakeMicReleasedAt = Date.now(); if (!terminal) { try { recognition.abort(); } catch {} } }
-    if (hit && AppState.currentState === 'active') { try { matched(); } catch {} }
+    if (started) {
+      wakeMicReleasedAt = Date.now();
+      if (!terminal) {
+        try {
+          recognition.abort();
+        } catch {}
+      }
+    }
+    if (hit && AppState.currentState === 'active') {
+      wakeLastTriggeredAt = Date.now();
+      try {
+        matched(hit);
+      } catch {}
+    }
   }
+
   wakeStop = () => finish();
+
   function ended(error = false) {
     if (finished) return;
-    if (!started || Date.now() - startedAt < 5000) wakeQuickFailures++; else wakeQuickFailures = 0;
-    finish(false, true);
-    if (wakeQuickFailures >= 3) { wakeNextAt = Date.now() + 60000; wakeQuickFailures = 0; }
-    else if (error) wakeNextAt = Date.now() + 15000;
+    if (!started || Date.now() - startedAt < 5000) wakeFailures++;
+    else wakeFailures = 0;
+    finish(null, true);
+    if (wakeFailures || error) {
+      const exponent = Math.min(4, Math.max(0, wakeFailures - 1));
+      wakeNextAt = Date.now() + Math.min(MAX_WAKE_BACKOFF_MS, MIN_WAKE_BACKOFF_MS * 2 ** exponent);
+    }
   }
+
   try {
-    if (!recognition.supportsOnDeviceRecognition()) { finish(); wakeNextAt = Date.now() + 15000; return; }
+    if (!recognition.supportsOnDeviceRecognition()) {
+      finish();
+      wakeNextAt = Date.now() + 10000;
+      return;
+    }
     const permission = await recognition.getPermissionsAsync();
     if (finished) return;
     if (!permission.granted || stopListening || stopPlayer || AppState.currentState !== 'active') {
-      finish(); wakeNextAt = Date.now() + 15000; return;
+      finish();
+      wakeNextAt = Date.now() + 8000;
+      return;
     }
+
+    audioState = 'wake';
     subscriptions.push(
       recognition.addListener('result', event => {
         const result = event?.results?.[0];
-        if (result && matchesCoachWake(name, result.transcript, result.confidence, event.isFinal)) { wakeQuickFailures = 0; finish(true); }
+        if (!result || finished) return;
+        clearTimeout(interimWake);
+        const isFinal = event.isFinal === true;
+        if (typeof parseCoachWake === 'function') {
+          const match = parseCoachWake(name, result.transcript, result.confidence, isFinal, {
+            allowInterim: true,
+            lastTriggeredAt: wakeLastTriggeredAt,
+            cooldownMs: typeof WAKE_COOLDOWN_MS === 'number' ? WAKE_COOLDOWN_MS : 1500,
+          });
+          if (match.matched && isFinal) {
+            wakeFailures = 0;
+            finish({ trailingCommand: match.trailingCommand });
+          } else if (match.matched && match.isExact && result.confidence >= 0.85) {
+            // Allow a short pause to settle, but cancel on any continuation.
+            // Only a final transcript can supply command words.
+            interimWake = setTimeout(() => {
+              if (finished || AppState.currentState !== 'active') return;
+              wakeFailures = 0;
+              finish({ trailingCommand: null });
+            }, INTERIM_WAKE_SETTLE_MS);
+          }
+        } else if (matchesCoachWake(name, result.transcript, result.confidence, isFinal)) {
+          wakeFailures = 0;
+          finish({ trailingCommand: null });
+        }
       }),
-      recognition.addListener('end', () => ended()),
-      recognition.addListener('error', () => ended(true)),
+      recognition.addListener('end', () => ended(false)),
+      recognition.addListener('error', () => ended(true))
     );
-    // Fewer forced audio-session turnovers; iOS may still end a session earlier.
+
+    // Renew passive session periodically without forcing rapid audio-session churn.
     timeout = setTimeout(() => finish(), 65000);
-    // Passive wake does not play speech. Avoid enabling a voice-processing
-    // output path (which can change Bluetooth routing or music volume).
-    // Intentional command dictation below retains its echo-processing setup.
+
+    // Passive wake does not play speech. Keep voice-processing off and use A2DP + mixWithOthers
+    // so external music (Apple Music / Spotify) continues playing cleanly at full stereo quality.
     started = true;
     startedAt = Date.now();
     recognition.start({
-      lang: 'en-US', requiresOnDeviceRecognition: true, continuous: true, interimResults: false,
+      lang: 'en-US',
+      requiresOnDeviceRecognition: true,
+      continuous: true,
+      interimResults: true,
       contextualStrings: [phrase],
-      addsPunctuation: false, iosVoiceProcessingEnabled: false,
-      // Match Alice's passive capture options: no HFP profile request while listening.
-      iosCategory: { category: 'playAndRecord', mode: 'default', categoryOptions: ['defaultToSpeaker', 'allowBluetoothA2DP', 'mixWithOthers'] },
+      addsPunctuation: false,
+      iosVoiceProcessingEnabled: false,
+      iosCategory: {
+        category: 'playAndRecord',
+        mode: 'default',
+        categoryOptions: ['defaultToSpeaker', 'allowBluetoothA2DP', 'mixWithOthers'],
+      },
     });
-  } catch { ended(true); }
+  } catch {
+    ended(true);
+  }
 }
-
 
 export function stopGuidedPlayback() {
   playbackId++;
@@ -95,29 +199,55 @@ export function stopGuidedNative() {
   stopCoachWake();
   stopGuidedPlayback();
   stopListening?.();
+  if (audioState !== 'idle') audioState = 'idle';
 }
 
 export async function listenOnce(dispatch: (result: ListenResult) => void, preserveMusic = false) {
-  if (stopListening || AppState.currentState !== 'active') { dispatch({notice:'The microphone is busy. Try again when ready.'}); return; }
+  if (stopListening || AppState.currentState !== 'active') {
+    dispatch({ notice: 'The microphone is busy. Try again when ready.' });
+    return;
+  }
   const interruptedWake = stopCoachWake();
   stopGuidedPlayback();
-  let finished = false, started = false;
+
+  let finished = false;
+  let started = false;
   let timeout: ReturnType<typeof setTimeout> | undefined;
   const subscriptions: { remove: () => void }[] = [];
+
   function finish(result?: ListenResult, terminal = false) {
     if (finished) return;
     finished = true;
     clearTimeout(timeout);
-    subscriptions.forEach(sub => { try { sub.remove(); } catch {} });
+    subscriptions.forEach(sub => {
+      try {
+        sub.remove();
+      } catch {}
+    });
     stopListening = undefined;
-    if (started && !terminal) { try { recognition.abort(); } catch {} }
-    if (result) { try { dispatch(result); } catch {} }
+    if (audioState === 'listen') audioState = 'idle';
+    if (started && !terminal) {
+      try {
+        recognition.abort();
+      } catch {}
+    }
+    if (result) {
+      try {
+        dispatch(result);
+      } catch {}
+    }
   }
-  stopListening = finish;
+
+  stopListening = () => finish();
+
   try {
-    const handoffDelay = Math.max(interruptedWake ? 800 : 0, 800 - (Date.now() - wakeMicReleasedAt));
+    const elapsedSinceWake = Date.now() - wakeMicReleasedAt;
+    const handoffDelay = interruptedWake
+      ? HANDOFF_SETTLE_MS
+      : Math.max(0, HANDOFF_SETTLE_MS - elapsedSinceWake);
     if (handoffDelay > 0) await new Promise(resolve => setTimeout(resolve, handoffDelay));
     if (finished) return;
+
     if (!recognition.supportsOnDeviceRecognition()) {
       finish({ notice: 'On-device dictation is unavailable. Type your check-in.' });
       return;
@@ -128,27 +258,31 @@ export async function listenOnce(dispatch: (result: ListenResult) => void, prese
       finish({ notice: 'Allow microphone and speech recognition access, or type your check-in.' });
       return;
     }
+
+    audioState = 'listen';
     subscriptions.push(
       recognition.addListener('result', event => {
         const result = event?.results?.[0];
         if (!event.isFinal || !result?.transcript?.trim()) return;
-        if (result.confidence >= 0 && result.confidence < 0.65) {
+        if (typeof result.confidence === 'number' && result.confidence >= 0 && result.confidence < 0.62) {
           finish({ notice: 'I couldn’t separate that command from the background. Try again or type it.' });
           return;
         }
         finish({ text: result.transcript.trim().slice(0, 160) });
       }),
       recognition.addListener('end', () => finish({ notice: 'I didn’t hear a clear command. Check in again or type it.' }, true)),
-      recognition.addListener('error', () => finish({ notice: 'Voice check-in was interrupted. Try again or type it.' }, true)),
+      recognition.addListener('error', () => finish({ notice: 'Voice check-in was interrupted. Try again or type it.' }, true))
     );
-    timeout = setTimeout(() => finish({ notice: 'Mic off. Check in again when you’re ready.' }), 7000);
-    // Wake-triggered commands keep the same audio category as passive wake.
-    // The built-in mic with A2DP output avoids a forced HFP route transition.
-    // Deliberate tap-to-speak retains its existing Bluetooth mic processing.
+
+    timeout = setTimeout(() => finish({ notice: 'Mic off. Check in again when you’re ready.' }), 8000);
     started = true;
     recognition.start({
-      lang: 'en-US', requiresOnDeviceRecognition: true, continuous: false, interimResults: false,
-      addsPunctuation: false, iosVoiceProcessingEnabled: !preserveMusic,
+      lang: 'en-US',
+      requiresOnDeviceRecognition: true,
+      continuous: false,
+      interimResults: false,
+      addsPunctuation: false,
+      iosVoiceProcessingEnabled: !preserveMusic,
       iosCategory: preserveMusic
         ? { category: 'playAndRecord', mode: 'default', categoryOptions: ['defaultToSpeaker', 'allowBluetoothA2DP', 'mixWithOthers'] }
         : { category: 'playAndRecord', categoryOptions: ['mixWithOthers', 'allowBluetooth', 'allowBluetoothA2DP', 'defaultToSpeaker'] },
@@ -159,33 +293,62 @@ export async function listenOnce(dispatch: (result: ListenResult) => void, prese
 }
 
 export async function playGuidedCue(base64: string, format: 'mp3' | 'wav' = 'mp3') {
-  if (AppState.currentState !== 'active' || stopListening || !/^[A-Za-z0-9+/]+={0,2}$/.test(base64) || base64.length > (format === 'wav' ? 3000000 : 1400000)) return;
+  if (
+    AppState.currentState !== 'active' ||
+    stopListening ||
+    !/^[A-Za-z0-9+/]+={0,2}$/.test(base64) ||
+    base64.length > (format === 'wav' ? 3000000 : 1400000)
+  ) {
+    return;
+  }
   stopCoachWake();
-  wakeNextAt = Date.now() + 2500;
+  wakeNextAt = Date.now() + 1800;
   stopGuidedPlayback();
   const id = playbackId;
   const file = new File(Paths.cache, `coach-cue-${Date.now()}-${id}.${format}`);
   let player: ReturnType<typeof createAudioPlayer> | undefined;
   let timer: ReturnType<typeof setTimeout> | undefined;
   let subscription: { remove: () => void } | undefined;
+
   const cleanup = () => {
     clearTimeout(timer);
     subscription?.remove();
     player?.remove();
     player = undefined;
     if (stopPlayer === cleanup) stopPlayer = undefined;
-    try { if (file.exists) file.delete(); } catch {}
+    if (audioState === 'cue') audioState = 'idle';
+    // Restore mixWithOthers mode so iOS promptly unducks external music (Apple Music / Spotify).
+    void setAudioModeAsync({
+      playsInSilentMode: true,
+      interruptionMode: 'mixWithOthers',
+      allowsRecording: false,
+      shouldPlayInBackground: true,
+    }).catch(() => {});
+    try {
+      if (file.exists) file.delete();
+    } catch {}
   };
-  // Reserve audio ownership before asynchronous file/audio-mode work.
-  // Otherwise a wake poll can start recording before the player exists.
+
   stopPlayer = cleanup;
+  audioState = 'cue';
   try {
     file.create();
     await file.write(base64, { encoding: 'base64' });
-    await setAudioModeAsync({ playsInSilentMode: true, interruptionMode: 'mixWithOthers', allowsRecording: false, shouldPlayInBackground: false });
-    if (id !== playbackId || stopListening || AppState.currentState !== 'active') { cleanup(); return; }
+    // Duck external music while Coach speaks, then restore on cleanup.
+    await setAudioModeAsync({
+      playsInSilentMode: true,
+      interruptionMode: 'duckOthers',
+      allowsRecording: false,
+      shouldPlayInBackground: true,
+    });
+    if (id !== playbackId || stopListening || AppState.currentState !== 'active') {
+      cleanup();
+      return;
+    }
     player = createAudioPlayer(file.uri);
-    subscription = player.addListener('playbackStatusUpdate', status => { if (status.didJustFinish) cleanup(); });
+    subscription = player.addListener('playbackStatusUpdate', status => {
+      if (status.didJustFinish) cleanup();
+    });
     timer = setTimeout(cleanup, 40000);
     player.play();
   } catch {

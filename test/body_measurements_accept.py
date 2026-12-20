@@ -62,12 +62,30 @@ async def main():
         # An unrelated settings save from a stale tab must not erase the newer reading.
         await page.evaluate("""async () => {const s=await RWDB.get("kv","state");s.body=s.body.map(r=>{const copy={...r};delete copy.neck;return copy;});s.settings={...s.settings,restDefault:90};await RWDB.putStatePreservingBody(s)}""")
         assert (await state(page))["body"][0]["neck"]==16
+        await page.reload(); await expect(page.locator("#bodyDate")).to_be_visible()
+        delete_day=page.get_by_role("button",name="Delete measurements for "+today)
+        before=(await state(page))
+        await delete_day.click()
+        review=page.get_by_role("dialog",name="Delete measurements for "+today+"?")
+        await expect(review).to_be_visible()
+        assert (await state(page))["body"]==before["body"]
+        await review.get_by_role("button",name="Cancel",exact=True).click()
+        assert (await state(page))["body"]==before["body"]
+        await delete_day.click()
+        await other.locator("#b_neck").fill("17"); await save(other)
+        await review.get_by_role("button",name="Delete this entry",exact=True).click()
+        await expect(page.locator(".toast")).to_contain_text("another tab")
+        after_peer=(await state(page))
+        assert after_peer["body"][0]["neck"]==17 and after_peer["body"][1]==before["body"][1]
         await other.close(); await page.reload(); await expect(page.locator("#bodyDate")).to_be_visible()
-        await page.get_by_role("button",name="Delete measurements for "+today).click()
+        await delete_day.click()
+        await review.get_by_role("button",name="Delete this entry",exact=True).click()
         await expect(page.locator(".toast")).to_contain_text("deleted")
+        removed=(await state(page))
+        assert removed["body"]==after_peer["body"][1:] and removed["profile"]==after_peer["profile"]
         await page.locator(".toast button").click()
         await expect(page.locator(".toast")).to_contain_text("restored")
-        assert (await state(page))["body"][0]["neck"]==16
+        assert (await state(page))["body"]==after_peer["body"]
         # Local service worker preserves manual measurement entry offline.
         await page.evaluate("() => navigator.serviceWorker.ready")
         await page.reload(); await expect(page.locator("#bodyDate")).to_be_visible()
@@ -130,6 +148,26 @@ async def main():
         await expect(right).to_contain_text("No comparable previous reading")
         await expect(left.get_by_role("img",name="Left upper arm (in) trend")).to_be_visible()
         assert (await state(restored))["body"][0]["measurementMeta"]["rightArm"]["method"]=="clinical"
+        # Legacy data can contain duplicate readings or dates entered in the future.
+        before=await restored.evaluate("""async()=>{
+          const cfg=await RWDB.get('kv','state');
+          const day=n=>{const d=new Date();d.setDate(d.getDate()+n);
+            return [d.getFullYear(),String(d.getMonth()+1).padStart(2,'0'),String(d.getDate()).padStart(2,'0')].join('-');};
+          const rows=[[-6,205],[-4,300],[-4,350],[-1,200],[2,900]].map(([n,weight])=>({
+            date:day(n),weight,measurementMeta:{weight:{original:weight,unit:'lb',method:'scale',source:'manual'}}}));
+          await RWDB.put('kv','state',{...cfg,settings:{...cfg.settings,bodyWeightUnit:'lb'},body:rows});
+          return rows;
+        }""")
+        await restored.reload()
+        trend=restored.get_by_role("region",name="Weight",exact=True)
+        await expect(trend).to_contain_text("Latest: 200 lb")
+        await expect(trend).to_contain_text("-5 lb since previous matching-method reading")
+        await expect(trend).to_contain_text("Future or duplicate readings")
+        for excluded in ("300 lb","350 lb","900 lb"):
+            await expect(trend).not_to_contain_text(excluded)
+        await expect(trend.locator("#bodyChart_weight circle")).to_have_count(2)
+        await expect(restored.get_by_text("Weight: 900 lb",exact=True)).to_be_visible()
+        assert (await state(restored))["body"]==before
         assert not errors,errors
         await browser.close()
     print("PASS real app: Body UI, partial saves, units, trend math, failed write, cross-tab conflict, undo, offline, backup roundtrip")

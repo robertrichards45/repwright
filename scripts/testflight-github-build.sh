@@ -18,7 +18,7 @@ check_runner() {
   [[ "${xcode%%.*}" -ge 26 && "${sdk%%.*}" -ge 26 ]] || { echo "::error::The default Xcode must provide an iOS 26 or newer SDK."; exit 1; }
   xcodebuild -help > "$RUNNER_TEMP/beyondrep-xcode-help.txt" 2>&1
   if ! grep -Fq testFlightInternalTestingOnly "$RUNNER_TEMP/beyondrep-xcode-help.txt"; then
-    echo "::error::Xcode cannot export a TestFlight Internal Only build."
+    echo "::error::Xcode does not support the required TestFlight export option."
     exit 1
   fi
 }
@@ -178,7 +178,7 @@ PY
       IOS_COMPLICATION_PROFILE_NAME=$(/usr/libexec/PlistBuddy -c 'Print Name' "$complication_plist")
       cp "$signing/complication.mobileprovision" "$profiles/$IOS_COMPLICATION_PROFILE_UUID.mobileprovision"
     fi
-    fastlane ios internal_testflight
+    fastlane ios testflight_upload
     ;;
   *)
     echo 'Usage: scripts/testflight-github-build.sh verify|prepare|upload'

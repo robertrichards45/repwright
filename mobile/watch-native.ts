@@ -4,12 +4,14 @@ import { requireOptionalNativeModule } from 'expo';
 
 export type WatchStatus = { supported: boolean; activated?: boolean; paired: boolean; installed: boolean; reachable?: boolean };
 type WatchModule = { update(json: string): boolean; status(): WatchStatus; takePending?(): unknown; updateComplication?(json: string): boolean;
-  addListener(name: 'onWatchAction' | 'onWatchActionsPending', listener: (event: { action?: unknown; key?: unknown }) => void): { remove(): void } };
+  startWatchWorkout?(): Promise<boolean>;
+  addListener(name: 'onWatchAction' | 'onWatchActionsPending' | 'onWatchHeartRate', listener: (event: any) => void): { remove(): void } };
 const watch = requireOptionalNativeModule<WatchModule>('BeyondRepWatch');
 export const nativeWatchAvailable = !!watch;
 
 // Exercise uid : set id, plus an optional fingerprint of what the watch shows (see watchSetKey in app.js).
 const WATCH_KEY = /^[A-Za-z0-9_-]{1,64}:[A-Za-z0-9_-]{1,64}(:[a-z0-9]{1,13})?$/;
+const WORKOUT_ID = /^[A-Za-z0-9:_-]{1,100}$/;
 const text = (v: unknown, n: number) => typeof v === 'string' && v.trim() ? v.trim().slice(0, n) : undefined;
 const num = (v: unknown, max = 10000) => Number.isFinite(v) && (v as number) >= 0 && (v as number) < max ? Math.round(v as number) : undefined;
 
@@ -27,8 +29,11 @@ export function watchPayload(message: unknown): string | null {
     live: l && text(l.exercise, 60) ? { workout: text(l.workout, 60), exercise: text(l.exercise, 60), set: num(l.set, 100), sets: num(l.sets, 100),
       target: text(l.target, 60), restEnd, restStart,
       key: typeof l.key === 'string' && WATCH_KEY.test(l.key) ? l.key : undefined, canLog: l.canLog === true && typeof l.key === 'string',
-      next: text(l.next, 60), completed: num(l.completed, 1000), total: num(l.total, 1000) } : undefined,
+      next: text(l.next, 60), completed: num(l.completed, 1000), total: num(l.total, 1000),
+      workoutId: typeof l.workoutId === 'string' && WORKOUT_ID.test(l.workoutId) ? l.workoutId : undefined } : undefined,
     updated: now,
+    healthSave: (m as any).healthSave === true ? true : undefined,
+    canStart: (m as any).canStart === true ? true : undefined,
   };
   const json = JSON.stringify(payload);
   return json.length <= 4000 ? json : null;
@@ -59,26 +64,38 @@ export function sendToWatch(message: unknown): boolean {
 }
 
 // "Log set" taps from the watch, passed to the web app, which checks the key against the workout first.
-export function onWatchAction(listener: (action: { action: 'logSet'; key: string }) => void): () => void {
+export function onWatchAction(listener: (action: { action: 'logSet'; key: string; repDelta?: number; weightDelta?: number }) => void): () => void {
   if (!watch?.addListener) return () => {};
   const sub = watch.addListener('onWatchAction', event => {
-    if (event?.action === 'logSet' && typeof event.key === 'string' && WATCH_KEY.test(event.key))
-      listener({ action: 'logSet', key: event.key });
+    if (event?.action === 'logSet' && typeof event.key === 'string' && WATCH_KEY.test(event.key)) {
+      const repDelta = Number.isInteger(event.repDelta) ? Math.max(-20, Math.min(20, event.repDelta)) : undefined;
+      const weightDelta = Number.isFinite(event.weightDelta) ? Math.max(-100, Math.min(100, event.weightDelta)) : undefined;
+      listener({ action: 'logSet', key: event.key, ...(repDelta ? { repDelta } : {}), ...(weightDelta ? { weightDelta } : {}) });
+    }
   });
   return () => sub.remove();
 }
 
 const KEY = WATCH_KEY;
-export type QueuedWatchAction = { action: 'logSet'; key: string; at: number; via: 'message' | 'transfer' };
+export type QueuedWatchAction = { action: 'logSet' | 'startWorkout' | 'workoutEnded' | 'skipRest' | 'finishWorkout'; key: string; at: number; via: 'message' | 'transfer'; saved?: boolean; actionId?: string; repDelta?: number; weightDelta?: number };
 // Taps the watch queued while the phone was out of reach (oldest first). Taking them clears the phone's copy.
 export function takePendingWatchActions(): QueuedWatchAction[] {
   if (!watch?.takePending) return [];
   let raw: unknown;
   try { raw = watch.takePending(); } catch { return []; }
   if (!Array.isArray(raw)) return [];
-  return raw.flatMap((x: any) => x?.action === 'logSet' && typeof x.key === 'string' && KEY.test(x.key)
-    ? [{ action: 'logSet' as const, key: x.key, at: Number.isFinite(x.at) ? Math.round(x.at) : Date.now(), via: x.via === 'message' ? 'message' as const : 'transfer' as const }] : [])
-    .sort((a, b) => a.at - b.at);
+  return raw.flatMap((x: any): QueuedWatchAction[] => {
+    if (typeof x?.key !== 'string') return [];
+    const ok = x.action === 'logSet' ? KEY.test(x.key) : x.action === 'startWorkout' ? x.key === 'today'
+      : ['workoutEnded', 'skipRest', 'finishWorkout'].includes(x.action) ? WORKOUT_ID.test(x.key) : false;
+    if (!ok) return [];
+    const repDelta = x.action === 'logSet' && Number.isInteger(x.repDelta) ? Math.max(-20, Math.min(20, x.repDelta)) : undefined;
+    const weightDelta = x.action === 'logSet' && Number.isFinite(x.weightDelta) ? Math.max(-100, Math.min(100, x.weightDelta)) : undefined;
+    return [{ action: x.action, key: x.key, at: Number.isFinite(x.at) ? Math.round(x.at) : Date.now(),
+      via: x.via === 'message' ? 'message' : 'transfer', ...(x.action === 'workoutEnded' ? { saved: x.saved === true } : {}),
+      ...(repDelta ? { repDelta } : {}), ...(weightDelta ? { weightDelta } : {}),
+      ...(typeof x.actionId === 'string' && WORKOUT_ID.test(x.actionId) ? { actionId:x.actionId } : {}) }];
+  }).sort((a, b) => a.at - b.at);
 }
 export const watchQueueAvailable = !!watch?.takePending;
 export function onWatchActionsPending(listener: () => void): () => void {
@@ -99,4 +116,18 @@ export function watchSendCause(status: WatchStatus | null): string {
   if (!status.paired) return 'not-paired';
   if (!status.installed) return 'watch-app-not-installed';
   return 'send-failed';
+}
+
+// Live heart rate from the watch's workout session.
+export function onWatchHeartRate(listener: (e: { bpm: number; workoutId: string; at: number }) => void): () => void {
+  if (!watch?.addListener) return () => {};
+  const sub = watch.addListener('onWatchHeartRate', (e: any) => {
+    if (Number.isInteger(e?.bpm) && e.bpm > 30 && e.bpm < 230) listener({ bpm: e.bpm, workoutId: typeof e.workoutId === 'string' ? e.workoutId.slice(0, 100) : '', at: Number(e.at) || Date.now() });
+  });
+  return () => sub.remove();
+}
+// Opens the watch app into a workout session (HKHealthStore.startWatchApp). False when no watch or not allowed.
+export async function startWatchWorkout(): Promise<boolean> {
+  if (!watch?.startWatchWorkout) return false;
+  try { return await watch.startWatchWorkout(); } catch { return false; }
 }

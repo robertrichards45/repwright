@@ -29,4 +29,18 @@ function minNativeVersion(value = process.env.RW_MIN_NATIVE_VERSION) {
   return /^\d{1,4}(?:\.\d{1,4}){0,3}$/.test(text) ? text : null;
 }
 
-module.exports = {webBuildFingerprint, minNativeVersion, APP_FILE};
+// The service worker as served: its cache name is the web build fingerprint and every app file in public/ is
+// precached, so no developer bumps "const V" or edits the SHELL list by hand (and parallel branches stop
+// conflicting on those lines). A change to any app file changes the fingerprint, so the worker's bytes change
+// and browsers install the new version.
+function appFiles(publicDir) {
+  try { return fs.readdirSync(publicDir, {withFileTypes:true}).filter(d => d.isFile() && APP_FILE.test(d.name) && d.name !== "sw.js").map(d => d.name).sort(); }
+  catch { return []; }
+}
+function stampServiceWorker(source, fingerprint, files) {
+  if (typeof source !== "string" || !/^[0-9a-f]{8,64}$/.test(fingerprint || "")) return source;
+  const named = source.replace(/const V = "[^"\n]*";/, `const V = "rw-${fingerprint}";`);
+  return `self.RW_AUTO_SHELL = ${JSON.stringify(files || [])};\n` + named;
+}
+
+module.exports = {webBuildFingerprint, minNativeVersion, appFiles, stampServiceWorker, APP_FILE};
