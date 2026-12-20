@@ -3917,3 +3917,27 @@ test("strength and cardio replacements require explicit prescriptions and reset 
   const condition = toStrength.next.blocks[0].days.find(day=>day.dow===3).items[0];
   assert.deepEqual([condition.kind,condition.sets,condition.reps,condition.rest,condition.load],["acc",3,"8",120,""]);
 });
+
+
+test("cardio-to-cardio substitutions preserve time without requiring conversion fields", () => {
+  const saved = program();
+  const original = structuredClone(saved);
+  const condition = saved.blocks[0].days.find(day=>day.dow===3).items[0];
+  const target = LIB.find(x=>x.p==="cardio" && x.id!=="treadmill-run" && /bike/i.test(x.n));
+  assert.ok(target, "the actual library has a compatible bike");
+  const direct = C.planReplace(saved,{fromId:"treadmill-run",toId:target.id,scope:"week",currentWeek:1},LIB);
+  assert.ok(direct.next, JSON.stringify(direct));
+  const updated=direct.next.blocks[0].days.find(day=>day.dow===3).items[0];
+  assert.equal(updated.exId,target.id);
+  assert.equal(updated.reps,condition.reps);
+  assert.equal(updated.sets,condition.sets);
+  assert.equal(updated.rest,condition.rest);
+  assert.match(updated.note,/keep the planned duration/);
+  assert.doesNotMatch(updated.note,/NaN|undefined|null/);
+  const proposal=C.applyOperations(saved,{scope:"week",operations:[{op:"replace",from:"treadmill run",to:target.n}]},{currentWeek:1},LIB);
+  assert.deepEqual(proposal.rejected,[]);
+  const proposed=proposal.next.blocks[0].days.find(day=>day.dow===3).items[0];
+  assert.equal(proposed.reps,condition.reps);
+  assert.match(proposed.note,/keep the planned duration/);
+  assert.deepEqual(saved,original);
+});
