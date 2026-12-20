@@ -1,0 +1,78 @@
+name: Autonomous Repair Dispatcher
+
+on:
+  workflow_dispatch:
+    inputs:
+      job_id:
+        description: "Deterministic Black Box fingerprint / repair job ID"
+        required: true
+        type: string
+      issue_code:
+        description: "Sanitized diagnostic code (e.g. timer.stalled)"
+        required: true
+        type: string
+      feature:
+        description: "Affected BeyondRep subsystem"
+        required: true
+        type: string
+      issue_number:
+        description: "Linked GitHub issue number"
+        required: false
+        type: string
+      priority:
+        description: "Job priority (normal or critical)"
+        required: false
+        default: "normal"
+        type: string
+
+permissions:
+  contents: read
+  issues: write
+  pull-requests: write
+
+jobs:
+  verify-and-triage:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: "npm"
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Run automated regression suite
+        id: tests
+        run: |
+          npm test
+          node scripts/check-ios-bridge.cjs
+
+      - name: Post sanitized verification status to linked issue
+        if: always() && inputs.issue_number != ''
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const issueNumber = Number('${{ inputs.issue_number }}');
+            if (!Number.isFinite(issueNumber) || issueNumber <= 0) return;
+            const outcome = '${{ steps.tests.outcome }}';
+            const body = [
+              `### Autonomous Repair Verification`,
+              `- **Job ID:** \`${{ inputs.job_id }}\``,
+              `- **Code:** \`${{ inputs.issue_code }}\` (${{ inputs.feature }})`,
+              `- **Priority:** \`${{ inputs.priority }}\``,
+              `- **Regression Suite:** \`${outcome}\``,
+              `- **Workflow Run:** #${context.runId}`,
+              ``,
+              `_Sanitized diagnostic dispatch — no user content, health records, or credentials processed._`,
+            ].join('\n');
+            await github.rest.issues.createComment({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              issue_number: issueNumber,
+              body,
+            });

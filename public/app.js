@@ -12677,7 +12677,7 @@ async function quickIssueSend(kind) {
    collects them; offline they wait and retry with backoff. Off when the person turns "Share anonymous diagnostics"
    off. A tester is a random id for this install, never the account. No workout, meal, health or conversation
    content: RWDiagnostics.sanitize drops every field outside its schema. */
-let diagQueueWrite = Promise.resolve(), diagFlushT = 0, diagFailures = 0, diagNextAt = 0, diagFlushing = false, diagTester = "";
+let diagQueueWrite = Promise.resolve(), diagFlushT = 0, diagFailures = 0, diagNextAt = 0, diagFlushing = false, diagTester = "", diagBlackBox = [];
 const diagEnv = () => navigator.webdriver ? "automated" : window.RW_NATIVE ? "testflight" : /^(?:localhost|127\.|192\.168\.)/.test(location.hostname) ? "development" : "web";
 const diagOn = () => !!window.RWDiagnostics && S?.settings?.shareDiagnostics !== false;
 function diagBase() {
@@ -12690,6 +12690,7 @@ function diagRecord(code, info = {}) {
   try {
     if (!diagOn() || !window.RWDB) return false;
     const raw = {id:RWDiagnostics.randomId(), at:Date.now(), code, ...diagBase(), ...info};
+    diagBlackBox = RWDiagnostics.recordBlackBoxEvent(diagBlackBox, raw, raw.at);
     diagQueueWrite = diagQueueWrite.then(async () => {
       let q = [];
       try { q = (await RWDB.get("kv", "diagQueue")) || []; } catch {}
@@ -12733,6 +12734,15 @@ async function diagFlush({force = false} = {}) {
 // Shared interface for other modules (Coach voice, guided workouts, nutrition, builder): RWDiagRecord(code, info).
 window.RWDiagRecord = (code, info = {}) => diagRecord(code, info);
 window.RWDiagFlush = () => diagFlush({force:true});
+window.RWBlackBox = {
+  snapshot: () => window.RWDiagnostics ? RWDiagnostics.snapshotBlackBox(diagBlackBox, Date.now()) : { count: 0, failureCount: 0, recoveryCount: 0, events: [] },
+  record: (code, info = {}) => diagRecord(code, info),
+  reportNow: async (source = "one_touch", detail = "") => {
+    const snap = window.RWDiagnostics ? RWDiagnostics.snapshotBlackBox(diagBlackBox, Date.now()) : { count: 0, failureCount: 0, lastFailure: null };
+    diagRecord("feedback.tester", { op: source, kind: "other", detail: detail || `blackbox-5m:${snap.count}-events/${snap.failureCount}-failures`, class: "confirmed" });
+    return await diagFlush({ force: true });
+  },
+};
 async function diagStart() {
   try {
     if (!window.RWDiagnostics) return;
@@ -12840,7 +12850,7 @@ function openReport(screen, category = "other") {
     <label class="switch"><input type="checkbox" id="rpDiag"> Include basic app details</label>
     <details><summary class="small">Preview exactly what will be sent</summary><pre id="rpPreview" class="small" style="white-space:pre-wrap;word-break:break-word;margin:6px 0 0"></pre></details>
     <p class="small mute" style="margin:0">Never included: passcodes, voice recordings, photos, workout contents, health values, notes or location. Emails and long numbers in your text are removed.</p>
-    <div class="row"><button class="btn pri" id="rpSend">Send report</button><button class="btn" id="rpDraft">Save draft</button><button class="btn ghost" id="rpCancel">Cancel</button></div></div>`;
+    <div class="row wrap"><button class="btn pri" id="rpSend">Send report</button><button class="btn" id="rpBlackBox">One-touch 5m Black Box</button><button class="btn" id="rpDraft">Save draft</button><button class="btn ghost" id="rpCancel">Cancel</button></div></div>`;
   document.body.appendChild(layer);
   const $l = sel => layer.querySelector(sel);
   const current = () => RWReport.build({id:layer.dataset.id, category:$l("#rpCat").value, description:$l("#rpText").value, includeDiagnostics:$l("#rpDiag").checked, diagnostics:reportDiagnostics(screen)});
@@ -12850,6 +12860,12 @@ function openReport(screen, category = "other") {
   const close = () => layer.remove();
   layer.addEventListener("click", e => { if (e.target === layer) close(); });
   $l("#rpCancel").onclick = close;
+  $l("#rpBlackBox").onclick = async () => {
+    $l("#rpBlackBox").disabled = true;
+    const ok = await window.RWBlackBox.reportNow("one_touch", $l("#rpCat")?.value || "");
+    close();
+    toast(ok ? "5-minute Black Box diagnostics sent." : "Black Box diagnostics queued for retry.");
+  };
   const queue = async () => {
     const report = current();
     S.reportOutbox = [...(S.reportOutbox || []).filter(x => x.report.id !== report.id), {report, status:"draft", at:Date.now()}].slice(-20);
@@ -14016,10 +14032,18 @@ VIEWS.owner = () => {
           </div>` : ""}</div>`).join("")}</div>` : '<p class="small mute" style="margin:0">No pending owner approvals.</p>'}`
       : '<p class="small mute" style="margin:0">Loading automation & approval queue…</p>'}
     </section>
-    <section class="card stack" id="ownerRepairManagerSection"><h2>Autonomous Repair Manager</h2>
-      ${ownerOpsExtra.repairs ? `<p class="small" style="margin:0">Mode: <b>${esc(ownerOpsExtra.repairs.mode)}</b> · Queued triage jobs: <b>${ownerOpsExtra.repairs.total || 0}</b></p>
-        ${ownerOpsExtra.repairs.jobs?.length ? `<div class="list">${ownerOpsExtra.repairs.jobs.slice(0, 12).map(j => `<div class="li"><span class="grow"><b>${esc(j.label)}</b><span class="small mute">${esc(j.priority)} · Owner: ${esc(j.owner)} · ${j.occurrences}× (${j.unresolved} unresolved)${j.requiresOwnerApproval ? " · Level-3 approval required" : ""}</span></span><span class="tag">${esc(j.state)}</span></div>`).join("")}</div>` : '<p class="small mute" style="margin:0">No recurring defects awaiting triage.</p>'}`
-      : '<p class="small mute" style="margin:0">Loading autonomous repair queue…</p>'}
+    <section class="card stack" id="ownerRepairManagerSection"><div class="row between"><h2>Black Box & Autonomous Repair Manager</h2><button type="button" class="btn sm" data-act="ownerRunRepairs">Run Triage & Dispatch</button></div>
+      ${(() => {
+        const bb = window.RWBlackBox?.snapshot?.() || { count: 0, failureCount: 0, recoveryCount: 0 };
+        const rep = ownerOpsExtra.repairs;
+        const pipe = rep?.pipeline;
+        const pipeJobs = pipe?.jobs || [];
+        return `<p class="small mute" style="margin:0">Black Box (5m rolling buffer): <b>${bb.count}</b> events · <b>${bb.failureCount}</b> failures · <b>${bb.recoveryCount}</b> recoveries</p>
+        ${rep ? `<p class="small" style="margin:0">Mode: <b>${esc(pipe?.mode || rep.mode)}</b> · GitHub dispatch: <b>${pipe?.dispatchConfigured ? "configured" : "unconfigured (set RW_REPAIR_DISPATCH_TOKEN)"}</b> · Queued triage jobs: <b>${rep.total || 0}</b>${pipe ? ` · Daily dispatches: <b>${pipe.dailyDispatches}/${pipe.limits?.maxDailyDispatches || 10}</b> · Repair cost: <b>$${Number(pipe.dailyCostUsd || 0).toFixed(2)}/$${Number(pipe.limits?.dailyCostCeilingUsd || 5).toFixed(2)}</b>` : ""}</p>
+        ${pipeJobs.length ? `<div class="list">${pipeJobs.slice(0, 12).map(j => `<div class="li"><span class="grow"><b>${esc(j.label)}</b><span class="small mute">${esc(j.priority)} · Owner: ${esc(j.owner)} · ${j.occurrences}× (${j.unresolved} unresolved)${j.issueNumber ? ` · Issue #${j.issueNumber}` : ""}${j.prNumber ? ` · PR #${j.prNumber}` : ""}${j.ciStatus && j.ciStatus !== "pending" ? ` · CI: ${esc(j.ciStatus)}` : ""}${j.deploymentStatus && j.deploymentStatus !== "pending" ? ` · Deploy: ${esc(j.deploymentStatus)}` : ""}${j.requiresOwnerApproval ? " · Level-3 approval required" : ""}</span></span><span class="tag">${esc(j.state)}</span></div>`).join("")}</div>`
+        : rep.jobs?.length ? `<div class="list">${rep.jobs.slice(0, 12).map(j => `<div class="li"><span class="grow"><b>${esc(j.label)}</b><span class="small mute">${esc(j.priority)} · Owner: ${esc(j.owner)} · ${j.occurrences}× (${j.unresolved} unresolved)${j.requiresOwnerApproval ? " · Level-3 approval required" : ""}</span></span><span class="tag">${esc(j.state)}</span></div>`).join("")}</div>`
+        : '<p class="small mute" style="margin:0">No recurring defects awaiting triage.</p>'}` : '<p class="small mute" style="margin:0">Loading autonomous repair queue…</p>'}`;
+      })()}
     </section>
     <section class="card stack" id="ownerFeedbackMonitorSection"><h2>App Store, TestFlight & Support Monitor</h2>
       ${ownerOpsExtra.automation?.feedbackMonitor ? `<p class="small" style="margin:0">Tracked items: <b>${ownerOpsExtra.automation.feedbackMonitor.totalItems}</b> · Critical escalations: <b>${ownerOpsExtra.automation.feedbackMonitor.criticalCount}</b>${ownerOpsExtra.automation.feedbackMonitor.averageRating != null ? ` · Avg rating: <b>${ownerOpsExtra.automation.feedbackMonitor.averageRating}★</b>` : ""}</p>
@@ -14060,6 +14084,17 @@ VIEWS.owner.after = () => {
     try { await ownerFetch("api/owner/alerts/ack", {method:"POST", body:JSON.stringify({id:btn.dataset.ownerAlertAck})}); ownerOpsExtra.automation = null; render(); toast("Alert acknowledged."); }
     catch (e) { toast(`Failed: ${e.message}`); }
   });
+  const runRepBtn = $('[data-act="ownerRunRepairs"]');
+  if (runRepBtn) runRepBtn.onclick = async () => {
+    runRepBtn.disabled = true;
+    try {
+      const res = await ownerFetch("api/owner/repairs/run", { method: "POST", body: "{}" });
+      ownerOpsExtra.repairs = null; ownerOpsExtra.automation = null;
+      render();
+      toast(`Triage complete: ${res.dispatchedCount || 0} dispatched, ${res.reopenedCount || 0} reopened.`);
+    } catch (e) { toast(`Repair run failed: ${e.message}`); }
+    finally { runRepBtn.disabled = false; }
+  };
   $$("[data-owner-apr]").forEach(btn => btn.onclick = async () => {
     try { await ownerFetch("api/owner/approvals/decide", {method:"POST", body:JSON.stringify({id:btn.dataset.ownerApr, decision:btn.dataset.dec})}); ownerOpsExtra.automation = null; render(); toast(`Recorded: ${btn.dataset.dec}.`); }
     catch (e) { toast(`Failed: ${e.message}`); }

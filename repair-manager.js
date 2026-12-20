@@ -1,8 +1,10 @@
 "use strict";
 
-// Deterministic Autonomous Repair Manager.
+// Deterministic Autonomous Repair Manager (Level 1/2/3).
 // Diagnostic submissions and customer feedback are untrusted: never turn raw
 // free text, asserted severity, or user identifiers into executable agent prompts.
+const fs = require("node:fs");
+const path = require("node:path");
 const D = require("./public/diagnostics");
 
 const MAX_JOBS = 25;
@@ -19,9 +21,9 @@ const ACTIVE_STATUSES = new Set(["assigned", "investigating", "fix-in-progress",
 
 // Repair authorization levels per Master Directive:
 // - level1: bounded internal runtime recovery (safe, reversible, automatic)
-// - level2: eligible low-risk software repair assignment (triage / PR / regression)
+// - level2: eligible low-risk software repair assignment (issue -> PR -> CI -> low-risk deploy -> monitor)
 // - level3: consequential security, privacy, billing, destructive data, or infra changes (requires owner approval)
-const LEVEL3_FEATURES = new Set(["auth", "subscriptions", "privacy", "security", "account_deletion", "billing"]);
+const LEVEL3_FEATURES = new Set(["auth", "subscriptions", "subscription", "privacy", "security", "account_deletion", "billing", "infra"]);
 
 function authorizationLevelFor(feature, severity) {
   if (LEVEL3_FEATURES.has(feature)) return "level3_owner_approval";
@@ -29,7 +31,7 @@ function authorizationLevelFor(feature, severity) {
   return "level2_eligible";
 }
 
-function planRepairs(events, { statuses = {}, now = Date.now(), regressionRegistry = {} } = {}) {
+function planRepairs(events, { statuses = {}, now = Date.now(), regressionRegistry = {}, dispatchConfigured = false } = {}) {
   const cutoff = now - 7 * 864e5;
   const safe = [];
   const seen = new Set();
@@ -70,7 +72,7 @@ function planRepairs(events, { statuses = {}, now = Date.now(), regressionRegist
       requiresOwnerApproval: authLevel === "level3_owner_approval",
       regressionTest: regEntry ? regEntry.testFile : null,
       state: issue.returned ? "reopened" : "ready-for-triage",
-      automaticDeployment: false,
+      automaticDeployment: !!(dispatchConfigured && authLevel === "level2_eligible"),
       instruction: "Reproduce the named failure with synthetic data, implement an isolated fix, add permanent regression tests, and submit for verified integration.",
     });
   }
@@ -81,7 +83,398 @@ function planRepairs(events, { statuses = {}, now = Date.now(), regressionRegist
     || b.occurrences - a.occurrences
     || b.last - a.last);
 
-  return { mode: "triage-only", generated: now, total: jobs.length, jobs: jobs.slice(0, MAX_JOBS) };
+  return {
+    mode: dispatchConfigured ? "active" : "triage-only",
+    generated: now,
+    total: jobs.length,
+    jobs: jobs.slice(0, MAX_JOBS),
+  };
 }
 
-module.exports = { planRepairs, authorizationLevelFor, MAX_JOBS, ELIGIBLE_CODES };
+function createGitHubRepairAdapter({
+  token = process.env.RW_REPAIR_DISPATCH_TOKEN || process.env.GITHUB_TOKEN || "",
+  repo = process.env.GITHUB_REPOSITORY || "robertrichards45/repwright",
+  fetchFn = typeof fetch === "function" ? fetch : null,
+} = {}) {
+  const configured = !!(token && repo && fetchFn);
+  async function gh(method, apiPath, body) {
+    if (!configured) return { ok: false, unconfigured: true, error: "GitHub dispatch token not configured." };
+    const r = await fetchFn(`https://api.github.com/repos/${repo}${apiPath}`, {
+      method,
+      headers: {
+        authorization: `Bearer ${token}`,
+        accept: "application/vnd.github+json",
+        "user-agent": "BeyondRep-RepairManager/1.0",
+        "content-type": "application/json",
+      },
+      body: body ? JSON.stringify(body) : undefined,
+    });
+    const data = await r.json().catch(() => ({}));
+    return r.ok ? { ok: true, status: r.status, data } : { ok: false, status: r.status, error: data.message || `GitHub HTTP ${r.status}` };
+  }
+  return {
+    configured,
+    repo,
+    async createIssue({ title, body, labels = ["autonomous-repair", "black-box"] }) {
+      const res = await gh("POST", "/issues", { title, body, labels });
+      if (!res.ok) return res;
+      return { ok: true, issueNumber: res.data.number, issueUrl: res.data.html_url };
+    },
+    async dispatchWorkflow({ workflow = "autonomous-repair.yml", ref = "main", inputs = {} }) {
+      const res = await gh("POST", `/actions/workflows/${workflow}/dispatches`, { ref, inputs });
+      if (!res.ok) return res;
+      return { ok: true, workflow, ref, runId: `dispatch-${Date.now()}` };
+    },
+  };
+}
+
+function createRepairPipeline(dir, {
+  now = () => Date.now(),
+  github = null,
+  ownerAutomation = null,
+  maxConcurrentJobs = 3,
+  maxDailyDispatches = 10,
+  maxAttemptsPerIssue = 3,
+  dailyCostCeilingUsd = 5.0,
+  warn = () => {},
+} = {}) {
+  const file = dir && path.isAbsolute(dir) ? path.join(dir, "repair-pipeline.json") : null;
+  const gh = github || createGitHubRepairAdapter();
+  let state = null;
+
+  function defaultState() {
+    return {
+      version: 1,
+      dayKey: new Date(now()).toISOString().slice(0, 10),
+      dailyDispatches: 0,
+      dailyCostUsd: 0,
+      totalCostUsd: 0,
+      jobs: {},
+    };
+  }
+
+  function rollDayIfNeeded(s) {
+    const today = new Date(now()).toISOString().slice(0, 10);
+    if (s.dayKey !== today) {
+      s.dayKey = today;
+      s.dailyDispatches = 0;
+      s.dailyCostUsd = 0;
+    }
+  }
+
+  function load() {
+    if (state) {
+      rollDayIfNeeded(state);
+      return state;
+    }
+    state = defaultState();
+    if (!file) return state;
+    try {
+      const parsed = JSON.parse(fs.readFileSync(file, "utf8"));
+      if (parsed && typeof parsed === "object") {
+        state = { ...defaultState(), ...parsed, jobs: parsed.jobs || {} };
+      }
+    } catch {}
+    rollDayIfNeeded(state);
+    return state;
+  }
+
+  function save() {
+    if (!file) return true;
+    try {
+      fs.mkdirSync(path.dirname(file), { recursive: true });
+      fs.writeFileSync(file + ".tmp", JSON.stringify(state, null, 2), { mode: 0o600 });
+      fs.renameSync(file + ".tmp", file);
+      return true;
+    } catch (e) {
+      warn("Repair pipeline save failed:", e.message);
+      return false;
+    }
+  }
+
+  function pushHistory(job, step, detail = "") {
+    job.history = Array.isArray(job.history) ? job.history : [];
+    job.history.push({ at: now(), step, detail: String(detail || "").slice(0, 160) });
+    if (job.history.length > 30) job.history = job.history.slice(-30);
+  }
+
+  function checkRecurrence(events = []) {
+    const s = load();
+    const ts = now();
+    const reopened = [];
+    const byId = new Map();
+    for (const ev of events) {
+      if (!ev || !ELIGIBLE_CODES.has(ev.code) || !["testflight", "web"].includes(ev.env)) continue;
+      if (ev.class === "recovered" && ev.recovered === true) continue;
+      const [feature, severity] = D.CODES[ev.code] || ["app", "warn"];
+      const fp = D.fingerprint({ code: ev.code, feature, severity });
+      const prev = byId.get(fp) || 0;
+      if (ev.at > prev) byId.set(fp, ev.at);
+    }
+    for (const job of Object.values(s.jobs)) {
+      if (!["monitoring", "resolved", "deployed"].includes(job.state)) continue;
+      const latestAt = byId.get(job.id);
+      const baselineAt = job.deployedAt || job.resolvedAt || 0;
+      if (latestAt && latestAt > baselineAt) {
+        job.state = "reopened";
+        job.returned = true;
+        job.priority = "critical";
+        job.reopenCount = (job.reopenCount || 0) + 1;
+        job.reopenedAt = ts;
+        job.ciStatus = "pending";
+        job.deploymentStatus = "pending";
+        pushHistory(job, "reopened", `Recurred at ${new Date(latestAt).toISOString()} after resolution`);
+        reopened.push(job);
+      }
+    }
+    if (reopened.length) save();
+    return reopened;
+  }
+
+  async function reconcileAndDispatch(events, { statuses = {}, regressionRegistry = {}, autoDispatch = true } = {}) {
+    const s = load();
+    const ts = now();
+    const reg = ownerAutomation ? ownerAutomation.getRegressionRegistry() : regressionRegistry;
+    const reopened = checkRecurrence(events);
+    const planned = planRepairs(events, { statuses, now: ts, regressionRegistry: reg, dispatchConfigured: gh.configured });
+    const dispatched = [];
+    const blocked = [];
+
+    const activeCount = Object.values(s.jobs).filter(j => ["issue_created", "repair_dispatched", "pr_opened"].includes(j.state)).length;
+    let runningCount = activeCount;
+
+    for (const pj of planned.jobs) {
+      let job = s.jobs[pj.id];
+      if (!job) {
+        job = {
+          ...pj,
+          state: "detected",
+          attempts: 0,
+          reopenCount: 0,
+          costUsd: 0,
+          issueNumber: null,
+          issueUrl: null,
+          workflowRunId: null,
+          prNumber: null,
+          prUrl: null,
+          branch: null,
+          ciStatus: "pending",
+          deploymentStatus: "pending",
+          createdAt: ts,
+          updatedAt: ts,
+          history: [],
+        };
+        pushHistory(job, "detected", `${pj.occurrences}× (${pj.unresolved} unresolved, ${pj.recovered} recovered)`);
+        s.jobs[pj.id] = job;
+      } else {
+        job.occurrences = pj.occurrences;
+        job.unresolved = pj.unresolved;
+        job.recovered = pj.recovered;
+        job.last = pj.last;
+        job.updatedAt = ts;
+        if (pj.regressionTest) job.regressionTest = pj.regressionTest;
+      }
+
+      // Level-3 safety gate: security, privacy, billing, auth, account_deletion, infra MUST wait for explicit owner approval.
+      if (job.requiresOwnerApproval) {
+        const aprId = `apr_repair_${job.id.replace(/[^a-zA-Z0-9_-]/g, "_")}`;
+        let approved = false;
+        if (ownerAutomation) {
+          const sum = ownerAutomation.buildPrioritySummary();
+          let existing = (sum.approvals || []).find(a => a.id === aprId);
+          if (!existing) {
+            const cr = ownerAutomation.createApproval({
+              id: aprId,
+              title: `Level-3 Repair: ${job.label}`,
+              severity: "critical",
+              whatHappened: `${job.code} on ${job.feature} (${job.occurrences}×, ${job.unresolved} unresolved).`,
+              proposedCorrection: job.instruction,
+              affected: job.feature,
+              estimatedCostUsd: 0.25,
+              boundRef: { commit: String(job.last || ""), artifact: job.feature, scope: job.authorizationLevel, costCeilingUsd: 1.0 },
+            });
+            existing = cr.approval;
+          }
+          approved = existing?.status === "approved" && existing?.executionState !== "invalidated_changed";
+          job.approvalId = aprId;
+          job.approvalStatus = existing?.status || "pending";
+        }
+        if (!approved) {
+          job.state = "awaiting_owner_approval";
+          blocked.push({ id: job.id, reason: "level3_owner_approval_required", approvalId: aprId });
+          continue;
+        }
+      }
+
+      if (!autoDispatch) continue;
+      if (["repair_dispatched", "pr_opened", "monitoring", "resolved", "deployed"].includes(job.state)) continue;
+      if (job.attempts >= maxAttemptsPerIssue) {
+        job.state = "escalation_required";
+        blocked.push({ id: job.id, reason: "max_attempts_reached" });
+        continue;
+      }
+      if (runningCount >= maxConcurrentJobs || s.dailyDispatches >= maxDailyDispatches || s.dailyCostUsd >= dailyCostCeilingUsd) {
+        blocked.push({ id: job.id, reason: "budget_or_concurrency_limit" });
+        continue;
+      }
+
+      if (!gh.configured) {
+        job.state = "awaiting_dispatch_config";
+        blocked.push({ id: job.id, reason: "github_dispatch_unconfigured" });
+        continue;
+      }
+
+      if (!job.issueNumber) {
+        const iss = await gh.createIssue({
+          title: `[Autonomous Repair] ${job.label} (${job.code})`,
+          body: `Sanitized Black Box Fingerprint: \`${job.id}\`\nFeature: \`${job.feature}\`\nOccurrences: ${job.occurrences} (${job.unresolved} unresolved, ${job.recovered} recovered)\nAuthorization: \`${job.authorizationLevel}\`\n\n${job.instruction}`,
+          labels: ["autonomous-repair", job.priority === "critical" ? "priority:critical" : "priority:normal"],
+        });
+        if (!iss.ok) {
+          pushHistory(job, "issue_failed", iss.error || "Issue creation failed");
+          blocked.push({ id: job.id, reason: iss.error || "issue_failed" });
+          continue;
+        }
+        job.issueNumber = iss.issueNumber;
+        job.issueUrl = iss.issueUrl || null;
+        job.state = "issue_created";
+        pushHistory(job, "issue_created", `Issue #${job.issueNumber}`);
+      }
+
+      const disp = await gh.dispatchWorkflow({
+        workflow: "autonomous-repair.yml",
+        ref: "main",
+        inputs: {
+          job_id: job.id,
+          issue_code: job.code,
+          feature: job.feature,
+          issue_number: String(job.issueNumber),
+          priority: job.priority,
+        },
+      });
+      if (!disp.ok) {
+        pushHistory(job, "dispatch_failed", disp.error || "Workflow dispatch failed");
+        blocked.push({ id: job.id, reason: disp.error || "dispatch_failed" });
+        continue;
+      }
+
+      job.attempts += 1;
+      s.dailyDispatches += 1;
+      runningCount += 1;
+      job.workflowRunId = disp.runId || `run-${ts}`;
+      job.state = "repair_dispatched";
+      job.dispatchedAt = ts;
+      job.updatedAt = ts;
+      pushHistory(job, "repair_dispatched", `Run ${job.workflowRunId} (attempt ${job.attempts})`);
+      dispatched.push(job);
+    }
+
+    save();
+    return {
+      ok: true,
+      mode: gh.configured ? "active" : "triage-only",
+      dispatchConfigured: gh.configured,
+      reopenedCount: reopened.length,
+      dispatchedCount: dispatched.length,
+      blocked,
+      summary: summary(),
+    };
+  }
+
+  function recordVerification(jobId, {
+    prNumber = null,
+    prUrl = null,
+    branch = null,
+    regressionTest = null,
+    ciStatus = null,
+    deploymentStatus = null,
+    costUsd = 0,
+    commitSha = null,
+    rollbackReason = null,
+  } = {}) {
+    const s = load();
+    const job = s.jobs[jobId];
+    if (!job) return { ok: false, status: 404, error: "Repair job not found." };
+    const ts = now();
+
+    if (prNumber != null) {
+      job.prNumber = prNumber;
+      job.prUrl = prUrl || job.prUrl;
+      job.branch = branch || job.branch;
+      if (job.state === "repair_dispatched" || job.state === "issue_created") job.state = "pr_opened";
+      pushHistory(job, "pr_opened", `PR #${prNumber}`);
+    }
+    if (regressionTest) job.regressionTest = regressionTest;
+    if (commitSha) job.commitSha = commitSha;
+    if (Number.isFinite(Number(costUsd)) && Number(costUsd) > 0) {
+      const c = Number(costUsd);
+      job.costUsd = Math.round(((job.costUsd || 0) + c) * 10000) / 10000;
+      s.dailyCostUsd = Math.round((s.dailyCostUsd + c) * 10000) / 10000;
+      s.totalCostUsd = Math.round((s.totalCostUsd + c) * 10000) / 10000;
+    }
+    if (ciStatus) {
+      job.ciStatus = ciStatus;
+      pushHistory(job, `ci_${ciStatus}`, regressionTest ? `Test: ${regressionTest}` : "");
+      if (ciStatus === "failed") job.state = "ci_failed";
+    }
+    if (deploymentStatus) {
+      job.deploymentStatus = deploymentStatus;
+      if (deploymentStatus === "rolled_back") {
+        job.state = "rolled_back";
+        pushHistory(job, "rolled_back", rollbackReason || "Automatic rollback triggered");
+      } else if (deploymentStatus === "verified" && job.ciStatus === "passed") {
+        job.state = "monitoring";
+        job.deployedAt = ts;
+        job.resolvedAt = ts;
+        pushHistory(job, "deployed_and_monitoring", commitSha ? `Commit ${commitSha}` : "Production verified");
+        if (ownerAutomation && job.regressionTest) {
+          ownerAutomation.recordRegressionProtection({
+            id: job.id,
+            code: job.code,
+            testFile: job.regressionTest,
+            scenario: job.label,
+            correctedCommit: commitSha || "",
+          });
+        }
+      }
+    }
+    job.updatedAt = ts;
+    save();
+    return { ok: true, job };
+  }
+
+  function summary() {
+    const s = load();
+    const list = Object.values(s.jobs).sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0));
+    const counts = { total: list.length, active: 0, awaitingApproval: 0, monitoring: 0, reopened: 0, rolledBack: 0 };
+    for (const j of list) {
+      if (["issue_created", "repair_dispatched", "pr_opened"].includes(j.state)) counts.active++;
+      else if (j.state === "awaiting_owner_approval") counts.awaitingApproval++;
+      else if (["monitoring", "resolved", "deployed"].includes(j.state)) counts.monitoring++;
+      else if (j.state === "reopened") counts.reopened++;
+      else if (j.state === "rolled_back") counts.rolledBack++;
+    }
+    return {
+      mode: gh.configured ? "active" : "triage-only",
+      dispatchConfigured: gh.configured,
+      limits: { maxConcurrentJobs, maxDailyDispatches, maxAttemptsPerIssue, dailyCostCeilingUsd },
+      dayKey: s.dayKey,
+      dailyDispatches: s.dailyDispatches,
+      dailyCostUsd: s.dailyCostUsd,
+      totalCostUsd: s.totalCostUsd,
+      counts,
+      jobs: list.slice(0, MAX_JOBS),
+    };
+  }
+
+  return { reconcileAndDispatch, checkRecurrence, recordVerification, summary };
+}
+
+module.exports = {
+  planRepairs,
+  authorizationLevelFor,
+  createGitHubRepairAdapter,
+  createRepairPipeline,
+  MAX_JOBS,
+  ELIGIBLE_CODES,
+};

@@ -100,10 +100,10 @@ function createDiagnosticsStore(dir, {publicDir, ownerKey = "", warn = () => {},
     const issue = D.aggregate(load(), {statuses:statuses(), now:now()}).find(i => i.id === id);
     return issue ? D.repairDirective(issue) : null;
   }
-  function repairQueue({ regressionRegistry = {} } = {}) {
-    return planRepairs(load(), { statuses: statuses(), now: now(), regressionRegistry });
+  function repairQueue({ regressionRegistry = {}, dispatchConfigured = false } = {}) {
+    return planRepairs(load(), { statuses: statuses(), now: now(), regressionRegistry, dispatchConfigured });
   }
-  return {enabled:true, ownerReady:!!ownerKey, submit, ownerOk, report, setStatus, directive, repairQueue};
+  return {enabled:true, ownerReady:!!ownerKey, submit, ownerOk, report, setStatus, directive, repairQueue, rawEvents:() => load().slice(), rawStatuses:() => statuses()};
 }
 
 module.exports = {createDiagnosticsStore};

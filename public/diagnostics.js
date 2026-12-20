@@ -266,7 +266,32 @@
       "", "_Sanitized: no workout, meal, health, conversation, audio or account data._"].join("\n");
   }
 
-  return {VERSION, MAX_QUEUE, MAX_BATCH, RETENTION_DAYS, SEVERITIES, ENVIRONMENTS, FEATURES, STAGES, CLASSES, CODES, FEEDBACK_KINDS,
+  const BLACKBOX_WINDOW_MS = 5 * 60 * 1000, BLACKBOX_MAX_EVENTS = 150;
+  function recordBlackBoxEvent(buffer, raw, now = Date.now()) {
+    const ev = sanitize(raw, now);
+    if (!ev) return Array.isArray(buffer) ? buffer : [];
+    const cutoff = now - BLACKBOX_WINDOW_MS;
+    const list = (Array.isArray(buffer) ? buffer : []).filter(e => e && e.at >= cutoff && e.id !== ev.id);
+    list.push(ev);
+    return list.slice(-BLACKBOX_MAX_EVENTS);
+  }
+  function snapshotBlackBox(buffer, now = Date.now()) {
+    const cutoff = now - BLACKBOX_WINDOW_MS;
+    const events = (Array.isArray(buffer) ? buffer : []).filter(e => e && e.at >= cutoff && e.at <= now + 60e3);
+    const failures = events.filter(e => ["error", "critical"].includes(e.severity) && e.class !== "cancelled" && e.class !== "environment");
+    const recoveries = events.filter(e => e.class === "recovered" || e.code === "recovery.succeeded");
+    return {
+      windowMs: BLACKBOX_WINDOW_MS,
+      generatedAt: now,
+      count: events.length,
+      failureCount: failures.length,
+      recoveryCount: recoveries.length,
+      lastFailure: failures.length ? failures[failures.length - 1] : null,
+      events,
+    };
+  }
+
+  return {VERSION, MAX_QUEUE, MAX_BATCH, RETENTION_DAYS, BLACKBOX_WINDOW_MS, BLACKBOX_MAX_EVENTS, SEVERITIES, ENVIRONMENTS, FEATURES, STAGES, CLASSES, CODES, FEEDBACK_KINDS,
     STRATEGIES, OWNERS, redact, sanitize, scrubStoredError, fingerprint, enqueue, takeBatch, acknowledge, backoffMs, aggregate, compareBuilds, overview,
-    mayRecover, repairDirective, randomId};
+    mayRecover, repairDirective, recordBlackBoxEvent, snapshotBlackBox, randomId};
 });

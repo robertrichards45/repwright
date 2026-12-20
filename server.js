@@ -16,6 +16,7 @@ const { createLiveBudgetGuard } = require("./ai-budget-store");
 const { buildBusinessSummary } = require("./owner-business-advisor");
 const { evaluateOperations } = require("./owner-ops-monitor");
 const { createOwnerAutomationStore } = require("./owner-automation-store");
+const { createRepairPipeline } = require("./repair-manager");
 const requestGate = createRequestGate(process.env);
 const budgetGuard = createLiveBudgetGuard(process.env);
 if (requestGate.invalid.length) console.warn("AI paused: invalid limit settings:", requestGate.invalid.join(", "));
@@ -110,6 +111,7 @@ const { createAccountPurgeService } = require("./account-purge");
 const DIAG_DIR = process.env.RW_DIAGNOSTICS_DIR?.trim() || (process.env.RW_FEEDBACK_FILE ? path.dirname(process.env.RW_FEEDBACK_FILE) : "");
 const DIAG = createDiagnosticsStore(DIAG_DIR, {publicDir:PUB, ownerKey:process.env.RW_OWNER_KEY || "", warn:console.warn});
 const OWNER_AUTOMATION = createOwnerAutomationStore(DIAG_DIR, {warn:console.warn});
+const REPAIR_PIPELINE = createRepairPipeline(DIAG_DIR, { ownerAutomation: OWNER_AUTOMATION, warn: console.warn });
 const { createCoachMemoryStore } = require("./coach-memory-store");
 const { createCoachMemoryRoutes } = require("./coach-memory-routes");
 // Account data must never fall back to the app image or a diagnostics location.
@@ -481,7 +483,22 @@ const server = http.createServer(async (req, res) => {
         return r.ok ? send(res, 200, r, undefined, noStore) : send(res, 404, r, undefined, noStore);
       }
       if (p === "/api/owner/repairs" && req.method === "GET") {
-        return send(res, 200, DIAG.repairQueue({ regressionRegistry: OWNER_AUTOMATION.getRegressionRegistry() }), undefined, noStore);
+        const pipe = REPAIR_PIPELINE.summary();
+        const queue = DIAG.repairQueue({ regressionRegistry: OWNER_AUTOMATION.getRegressionRegistry(), dispatchConfigured: pipe.dispatchConfigured });
+        return send(res, 200, { ...queue, pipeline: pipe }, undefined, noStore);
+      }
+      if (p === "/api/owner/repairs/run" && req.method === "POST") {
+        let body = {}; try { body = await readBody(req, 4000); } catch {}
+        const r = await REPAIR_PIPELINE.reconcileAndDispatch(DIAG.rawEvents ? DIAG.rawEvents() : [], {
+          statuses: DIAG.rawStatuses ? DIAG.rawStatuses() : {},
+          autoDispatch: body?.autoDispatch !== false,
+        });
+        return send(res, 200, r, undefined, noStore);
+      }
+      if (p === "/api/owner/repairs/update" && req.method === "POST") {
+        let body; try { body = await readBody(req, 8000); } catch { return send(res, 400, {error:"Invalid request."}); }
+        const r = REPAIR_PIPELINE.recordVerification(body?.jobId, body || {});
+        return r.ok ? send(res, 200, r, undefined, noStore) : send(res, r.status || 400, r, undefined, noStore);
       }
       if (p === "/api/owner/automation" && req.method === "GET") {
         const requests = requestGate.status();
@@ -494,9 +511,10 @@ const server = http.createServer(async (req, res) => {
           openSupportTickets,
           coverageLimited: true,
         });
-        const repairQueue = DIAG.repairQueue({ regressionRegistry: OWNER_AUTOMATION.getRegressionRegistry() });
+        const pipe = REPAIR_PIPELINE.summary();
+        const repairQueue = DIAG.repairQueue({ regressionRegistry: OWNER_AUTOMATION.getRegressionRegistry(), dispatchConfigured: pipe.dispatchConfigured });
         const summary = OWNER_AUTOMATION.buildPrioritySummary({ opsStatus, repairQueue, openSupportTickets });
-        return send(res, 200, { ...summary, repairQueue, opsStatus }, undefined, noStore);
+        return send(res, 200, { ...summary, repairQueue, repairPipeline: pipe, opsStatus }, undefined, noStore);
       }
       if (p === "/api/owner/approvals/create" && req.method === "POST") {
         let body; try { body = await readBody(req, 16000); } catch { return send(res, 400, {error:"Invalid request."}); }
