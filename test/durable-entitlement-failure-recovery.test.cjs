@@ -225,11 +225,12 @@ test("server enforces durable persistence on /api/subscriptions/verify, /apple-w
 
     // Phase 3: Restart server => entitlement persists as elite, and real onPurgeSync deletes sync file + data
     const port3 = 36212;
-    const syncArtifact = path.join(diagGood, `sync-${subject}.json`);
-    fs.writeFileSync(syncArtifact, JSON.stringify({ subject, syncedAt: Date.now() }));
+    const legacySyncArtifact = path.join(diagGood, `sync-${subject}.json`);
+    fs.writeFileSync(legacySyncArtifact, JSON.stringify({ subject, syncedAt: Date.now() }));
     proc3 = await startServer(port3, {
       APP_PASSCODE: pass,
       RW_DIAGNOSTICS_DIR: diagGood,
+      RW_COACH_MEMORY_FILE: path.join(tmp, "purge-account.sqlite"),
       RW_ENTITLEMENTS_FILE: goodEntPath,
       RW_APPLE_JWS_PUBLIC_KEY: pubPem,
       RW_APPLE_WEBHOOK_SECRET: "hook-secret",
@@ -237,9 +238,19 @@ test("server enforces durable persistence on /api/subscriptions/verify, /apple-w
     const entPersisted = await (await fetch(`http://127.0.0.1:${port3}/api/entitlements`, { headers: { "x-rw-pass": pass } })).json();
     assert.strictEqual(entPersisted.tier, "elite");
 
+    const registered = await fetch(`http://127.0.0.1:${port3}/api/coach-memory/auth/register`, {
+      method:"POST", headers:{"content-type":"application/json"},
+      body: JSON.stringify({ email:"durable-fixture@example.com", password:"fixture-password-614" }),
+    });
+    assert.equal(registered.status, 201);
+    const cookie = registered.headers.get("set-cookie").split(";")[0];
+    const signedSubject = `acct_${(await registered.json()).account.id}`;
+    const syncArtifact = path.join(diagGood, `sync-${signedSubject}.json`);
+    fs.writeFileSync(syncArtifact, JSON.stringify({ subject:signedSubject, syncedAt:Date.now() }));
+
     const delRes = await fetch(`http://127.0.0.1:${port3}/api/account/delete`, {
       method: "POST",
-      headers: { "content-type": "application/json", "x-rw-pass": pass, origin: `http://127.0.0.1:${port3}` },
+      headers: { "content-type": "application/json", cookie, origin: `http://127.0.0.1:${port3}` },
       body: JSON.stringify({ confirm: "DELETE" }),
     });
     assert.strictEqual(delRes.status, 200);
@@ -247,6 +258,7 @@ test("server enforces durable persistence on /api/subscriptions/verify, /apple-w
     assert.strictEqual(delBody.deleted, true);
     assert.strictEqual(delBody.purge?.syncPurged, true);
     assert.strictEqual(fs.existsSync(syncArtifact), false);
+    assert.strictEqual(fs.existsSync(legacySyncArtifact), true);
 
     // StoreKit WebView listener wiring check in public/app.js
     const appJs = fs.readFileSync(path.join(__dirname, "..", "public", "app.js"), "utf8");
