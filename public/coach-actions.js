@@ -3294,10 +3294,11 @@
     const s = / (from now on|going forward|permanently|for good|every week|each week|this week only|this week|next week)$/.exec(body);
     if (s) { tail = s[1]; body = body.slice(0, s.index); }
     // "Move curls to the end of Friday's workout": the day said inside the position is the same day said after it.
-    if ((m = /^(.+?) (?:to )?(?:the )?(start|beginning|end|top|bottom) of (?:my |the )?((?:today|tomorrow|(?:sun|mon|tues|wednes|thurs|fri|satur)day)(?:'s)?) (?:workouts?|sessions?)$/.exec(body)))
+    if ((m = /^(.+?) (?:to |at )?(?:the )?(start|beginning|end|top|bottom) of (?:my |the )?((?:today|tomorrow|(?:sun|mon|tues|wednes|thurs|fri|satur)day)(?:'s)?) (?:workouts?|sessions?)$/.exec(body)))
       body = `${m[1]} to the ${m[2]} on ${m[3].replace(/'s$/, "")}`;
-    // "Move squats to the end of the workout", "put curls at the end of my workouts": the end of each one.
-    body = body.replace(/ (to|at) (?:the )?(start|beginning|end|top|bottom) of (?:the |my |each |every |all (?:of )?my )?(?:workouts?|sessions?|day|routine)$/, " $1 the $2");
+    // "Move squats to the end of the workout", "put curls at the end of my workouts": the end of each one;
+    // "…of the workout on Monday" keeps the day said after it.
+    body = body.replace(/ (to|at) (?:the )?(start|beginning|end|top|bottom) of (?:the |my |each |every |all (?:of )?my )?(?:workouts?|sessions?|day|routine)(?=$| (?:on|for|in) )/, " $1 the $2");
     const d = / (?:on|for|in) ((?:my |the |every |each |next |this )?(?:today|tomorrow|(?:sun|mon|tues|wednes|thurs|fri|satur)day)(?:s|'s)?(?: workouts?| sessions?)?)$/.exec(body);
     if (d) { day = listDayRef(d[1]); if (!day) return null; body = body.slice(0, d.index); }
     // "Put squats first on my leg day", "do bench first on Upper A": a plan day named by its name or what it trains.
