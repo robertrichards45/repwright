@@ -94,6 +94,8 @@
 | `REQ-VOICE-04` | Multi-scenario Voice Preview Studio (conversation, motivation, countdown, rest, post-workout) | P1 | Complete (Antigravity) | `coach-personalities.test.cjs`, Playwright UI | `main` | Physical iPhone audio check | `public/app.js`, `public/coach-personalities.js` |
 | `REQ-VOICE-05` | Personality, intensity & profanity persistence & cross-domain delivery consistency | P0 | Complete (Antigravity) | `coach-personalities.test.cjs`, `workout-reminders.test.cjs` | `main` | Physical Watch & iPhone | `public/app.js`, `public/coach-personalities.js` |
 | `REQ-LEARN-01` | Learning Center, spotlight tutorials, Coach app help & hands-free practice workout | P1 | Complete (Antigravity + Claude PR #971) | `learn-kb.test.cjs`, `learn-practice.test.cjs`, `learning_center_accept.py` | `main` | Physical live voice `help` & native mic | `public/learning-center.js`, `public/learn-kb.js`, `public/learn-practice.js`, `public/app.js` |
+| `REQ-COACH-BULK-01` | Large-scale atomic Coach editing (50–200 ops, `bulk_replace`, `bulk_remove`, `bulk_prescribe`, `bulk_rest`, `bulk_volume`, `bulk_add_cardio`, `bulk_trim`) | P0 | Complete (Antigravity) | `large-scale-coach-editing.test.cjs` | `main` | Physical iPhone voice E2E | `public/coach-actions.js`, `public/app.js` |
+| `REQ-COACH-BULK-02` | Multi-instruction natural-language program restructuring & temporary vs permanent scope | P0 | Complete (Antigravity) | `large-scale-coach-editing.test.cjs`, `coach-actions.test.cjs` | `main` | Physical iPhone voice E2E | `public/coach-actions.js`, `public/app.js` |
 
 ### Active Cross-Agent Assignments (Do Not Duplicate)
 

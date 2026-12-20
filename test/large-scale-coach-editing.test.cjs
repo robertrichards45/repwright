@@ -1,0 +1,101 @@
+const test = require("node:test");
+const assert = require("node:assert/strict");
+
+global.window = global;
+require("../public/data.js");
+const C = require("../public/coach-actions.js");
+const WL = require("../public/workout-library.js");
+
+const LIB = RW.EX_RAW.map(([n, m, p, e, d, r, eq]) => ({
+  id: n.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, ""),
+  n, m, p, e, d, r,
+}));
+
+function big12WeekProgram() {
+  const prog = WL.materializeProgram("lib_hyp-ul-4", { customName: "12-Week Upper/Lower" });
+  prog.weeksTotal = 12;
+  prog.blocks = [
+    { ...prog.blocks[0], name: "Weeks 1–6", weeks: [1, 2, 3, 4, 5, 6], days: JSON.parse(JSON.stringify(prog.blocks[0].days)) },
+    { ...prog.blocks[0], name: "Weeks 7–12", weeks: [7, 8, 9, 10, 11, 12], days: JSON.parse(JSON.stringify(prog.blocks[0].days)) },
+  ];
+  for (const b of prog.blocks) {
+    for (const d of b.days) {
+      for (const it of d.items) {
+        if (it.kind === "warmup") continue;
+        const found = LIB.find(x => x.n.toLowerCase() === it.ex.toLowerCase());
+        if (found) it.exId = found.id;
+      }
+      d.items.push({ exId: "outdoor-run", ex: "Outdoor run", kind: "cardio", sets: 1, reps: "15 min", rest: 0, load: "" });
+      d.items.push({ exId: "front-plank", ex: "Front plank", kind: "acc", sets: 3, reps: "30 s", rest: 45, load: "" });
+    }
+  }
+  return prog;
+}
+
+test("applyLargeScaleOperations handles 50+ operations atomically without truncating or mutating source", () => {
+  const p = big12WeekProgram();
+  const snap = JSON.stringify(p);
+  const ops = [];
+  for (let i = 0; i < 55; i++) {
+    ops.push({ op: "prescribe", exercise: "Barbell bench press", sets: 3 + (i % 2), reps: "8" });
+  }
+  const res = C.applyLargeScaleOperations(p, { scope: "program", title: "55-op batch", operations: ops }, { currentWeek: 1 }, LIB);
+  assert.ok(res.next, "Expected 55-op batch to succeed");
+  assert.equal(res.rejected.length, 0);
+  assert.equal(JSON.stringify(p), snap, "Source program must never be mutated");
+});
+
+test("Bulk natural-language commands transform 50+ prescriptions across 12-week program", () => {
+  const p = big12WeekProgram();
+  const resEq = C.parseBulkProgramRequest("Replace all barbell exercises with dumbbell alternatives", p, { currentWeek: 1 }, LIB);
+  assert.ok(resEq?.next);
+  assert.ok(resEq.affectedCount >= 4, `Expected multiple barbell replacements, got ${resEq.affectedCount}`);
+  for (const b of resEq.next.blocks) {
+    for (const d of b.days) {
+      assert.ok(!d.items.some(it => /barbell bench|back squat|bent-over row|overhead press/i.test(it.ex)), "Barbell lifts should be replaced");
+    }
+  }
+
+  const resSets = C.parseBulkProgramRequest("Change every exercise to three sets", p, { currentWeek: 1 }, LIB);
+  assert.ok(resSets?.next && resSets.affectedCount >= 40, `Expected 40+ set updates across blocks, got ${resSets?.affectedCount}`);
+
+  const resPlank = C.parseBulkProgramRequest("Change every timed plank to 45 seconds", p, { currentWeek: 1 }, LIB);
+  assert.ok(resPlank?.next);
+  for (const b of resPlank.next.blocks) {
+    for (const d of b.days) {
+      for (const it of d.items) {
+        if (/plank/i.test(it.ex)) assert.equal(it.reps, "45 s");
+      }
+    }
+  }
+
+  const resVol = C.parseBulkProgramRequest("Reduce my overall training volume by 20%", p, { currentWeek: 1 }, LIB);
+  assert.ok(resVol?.next && resVol.affectedCount >= 10);
+
+  const resRest = C.parseBulkProgramRequest("Increase rest periods for all compound lifts", p, { currentWeek: 1 }, LIB);
+  assert.ok(resRest?.next && resRest.affectedCount >= 4);
+
+  const resOutdoor = C.parseBulkProgramRequest("Remove every outdoor exercise from my program", p, { currentWeek: 1 }, LIB);
+  assert.ok(resOutdoor?.next);
+  for (const b of resOutdoor.next.blocks) {
+    for (const d of b.days) {
+      assert.ok(!d.items.some(it => /outdoor/i.test(it.ex)));
+    }
+  }
+});
+
+test("Complex multi-instruction restructuring executes atomically with temporary vs permanent scope", () => {
+  const p = big12WeekProgram();
+  const res = C.parseBulkProgramRequest(
+    "Replace all barbell exercises with machines, add 20 minutes of cardio twice a week, remove outdoor exercises, and keep every workout under 60 minutes",
+    p,
+    { currentWeek: 1 },
+    LIB
+  );
+  assert.ok(res?.next, "Expected multi-instruction restructuring to succeed");
+  assert.equal(res.scope, "program");
+
+  const weekOnly = C.parseBulkProgramRequest("Change every exercise to 2 sets this week", p, { currentWeek: 1 }, LIB);
+  assert.ok(weekOnly?.next);
+  assert.equal(weekOnly.scope, "week");
+});

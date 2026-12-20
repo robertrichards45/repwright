@@ -27659,6 +27659,36 @@ async function handleCoachLibraryRequest(q) {
     return true;
   }
 
+  // 10. Large-scale bulk program edits & multi-instruction restructuring
+  if (prog() && window.RWCoachActions?.parseBulkProgramRequest) {
+    const p = prog();
+    const plan = window.RWCoachActions.parseBulkProgramRequest(q, p, {
+      currentWeek: curWeek(),
+      validateMovement: ({ exercise }) => coachPlanMovementIssue(exercise, p),
+    }, coachKnownExercises());
+    if (plan?.next) {
+      const expected = JSON.stringify(p);
+      const label = { program: "All future workouts", phase: "Rest of this phase", week: `Week ${plan.week} only` }[plan.scope] || "All future workouts";
+      await offerCoachChange(q, {
+        title: plan.title,
+        rows: plan.rows,
+        scopeLabel: label,
+        reason: plan.affectedCount ? `Affects ${plan.affectedCount} exercise prescriptions across your program.` : plan.reason,
+        major: true,
+      }, async () => {
+        const r = await coachProgramWrite(p.id, expected, plan.next.blocks, `Coach: ${plan.title}`);
+        if (!r.ok) return r;
+        if (["plan", "today", "train"].includes(route())) render();
+        return {
+          ok: true,
+          message: `Saved ${plan.title} (${plan.affectedCount || plan.rows.length} updates). You can undo it here or in Edit history.`,
+          undo: { type: "program", programId: p.id, after: JSON.stringify(r.stored), at: r.stored.revisions[0].at },
+        };
+      }, `I prepared ${plan.title} (${plan.affectedCount || plan.rows.length} updates, ${scopeInSentence(label)}). Apply it now?`);
+      return true;
+    }
+  }
+
   return false;
 }
 // Intents that older, narrower handlers would misread during a workout ("that set was 6 reps not 8" is today's set,

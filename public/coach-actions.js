@@ -3608,8 +3608,130 @@
 
   // A cloud Coach proposal: a short list of allowed operations, each validated against the saved plan and library.
   // The model never writes anything; unknown, unsafe or unmatched operations are rejected and listed.
-  const OPS = new Set(["replace", "prescribe", "remove", "add", "days", "minutes", "set"]);
+  const OPS = new Set(["replace", "prescribe", "remove", "add", "days", "minutes", "set", "bulk_replace", "bulk_remove", "bulk_prescribe", "bulk_rest", "bulk_volume", "bulk_add_cardio", "bulk_trim"]);
   const SCOPES = new Set(["program", "phase", "week", "tomorrow"]);
+  const OUTDOOR_RE = /\b(?:outdoor|outside|hill|trail|park|track|sled)\b/i;
+  const HIGH_IMPACT_RE = /\b(?:jump|box jump|burpee|plyo|sprint|run|treadmill run|outdoor run|skipping)\b/i;
+  const JOINT_MATCH_RE = {
+    shoulder: /\b(?:overhead|press|fly|dip|upright row|lateral raise|pull-up)\b/i,
+    knee: /\b(?:squat|lunge|leg extension|leg press|jump|box jump|sprint|run)\b/i,
+    back: /\b(?:deadlift|good morning|bent-over row|back extension)\b/i,
+  };
+  function itemMatchesBulkFilter(item, libEx, filter = {}) {
+    if (!item || item.kind === "warmup") return false;
+    const name = String(item.ex || libEx?.n || "");
+    const m = String(filter.match || "all").toLowerCase();
+    if (m === "outdoor" && !OUTDOOR_RE.test(name)) return false;
+    if (m === "high_impact" && !HIGH_IMPACT_RE.test(name)) return false;
+    if (m === "plank" && !/\bplank\b/i.test(name)) return false;
+    if (m === "cardio" && item.kind !== "cardio" && libEx?.p !== "cardio") return false;
+    if (m === "main" && item.kind !== "main") return false;
+    if (JOINT_MATCH_RE[m] && !JOINT_MATCH_RE[m].test(name)) return false;
+    if (filter.fromEquip) {
+      const codes = libEx ? gearCodes(libEx) : [];
+      if (!codes.includes(filter.fromEquip)) return false;
+    }
+    return true;
+  }
+  function applyBulkOp(next, op, { currentWeek, week, dow, validateMovement }, library) {
+    const [a, b] = weekRange(next, op.scope || "program", currentWeek, week);
+    const blocks = isolateWeeks(next, a, b);
+    const byId = new Map(library.map(x => [x.id, x]));
+    const rows = [];
+    let count = 0;
+
+    for (const block of blocks.filter(x => x._target)) {
+      const targetDays = block.days.filter(d => dow == null || d.dow === dow);
+      if (op.op === "bulk_add_cardio") {
+        const freq = op.frequency === "all" ? targetDays.length : Math.min(targetDays.length, Math.max(1, Number(op.frequency) || 2));
+        const mins = Math.max(5, Math.min(90, Math.round(Number(op.minutes) || 20)));
+        const cardioEx = cardioExercise(op.exercise || "treadmill", library) || library.find(x => x.p === "cardio" && !x.reference);
+        if (!cardioEx) return { invalid: "No cardio exercise available in library." };
+        let addedDays = 0;
+        for (const day of targetDays) {
+          if (addedDays >= freq) break;
+          if (day.items.some(x => x.exId === cardioEx.id || (x.kind === "cardio" && Number.parseInt(x.reps, 10) >= mins))) continue;
+          const concern = validateMovement?.({ exercise: cardioEx, day, operation: "add", from: null });
+          if (concern) continue;
+          day.items.push({ exId: cardioEx.id, ex: cardioEx.n, kind: "cardio", sets: 1, reps: `${mins} min`, rest: 0, load: "" });
+          addedDays++; count++;
+          if (rows.length < 8) rows.push({ label: `${day.name} · weeks ${block.weeks[0]}–${block.weeks.at(-1)}`, before: "No cardio", after: `${cardioEx.n} ${mins} min` });
+        }
+        continue;
+      }
+
+      for (const day of targetDays) {
+        if (op.op === "bulk_trim") {
+          const cap = Math.max(2, Math.min(12, Math.round(Number(op.maxExercises) || 4)));
+          while (day.items.filter(x => x.kind !== "warmup").length > cap) {
+            const idx = [...day.items].reverse().findIndex(x => x.kind !== "warmup" && x.kind !== "main");
+            const rmIdx = idx >= 0 ? day.items.length - 1 - idx : day.items.length - 1;
+            if (rmIdx < 0 || day.items[rmIdx]?.kind === "warmup") break;
+            const [rm] = day.items.splice(rmIdx, 1);
+            count++;
+            if (rows.length < 8) rows.push({ label: `${day.name} · weeks ${block.weeks[0]}–${block.weeks.at(-1)}`, before: rm.ex || "Exercise", after: `trimmed (max ${cap})` });
+          }
+          continue;
+        }
+
+        for (let i = day.items.length - 1; i >= 0; i--) {
+          const item = day.items[i];
+          const libEx = byId.get(item.exId);
+          if (!itemMatchesBulkFilter(item, libEx, op)) continue;
+
+          if (op.op === "bulk_remove") {
+            const mainLeft = day.items.filter(x => x.kind === "main").length;
+            if (item.kind === "main" && mainLeft <= 1 && !op.allowEmpty) {
+              const fallback = library.find(x => !x.reference && x.id !== item.exId && !itemMatchesBulkFilter({ exId: x.id, ex: x.n, kind: "main" }, x, op) && (!libEx || x.m === libEx.m) && !validateMovement?.({ exercise: x, day, operation: "replace", from: libEx }));
+              if (fallback) {
+                const before = itemName(item, library);
+                item.exId = fallback.id; item.ex = fallback.n; count++;
+                if (rows.length < 8) rows.push({ label: `${day.name} · weeks ${block.weeks[0]}–${block.weeks.at(-1)}`, before, after: fallback.n });
+              }
+              continue;
+            }
+            const before = itemName(item, library);
+            day.items.splice(i, 1); count++;
+            if (rows.length < 8) rows.push({ label: `${day.name} · weeks ${block.weeks[0]}–${block.weeks.at(-1)}`, before, after: "removed" });
+          } else if (op.op === "bulk_replace") {
+            const toEquip = op.toEquip || "db";
+            const candidate = (libEx && equipmentVariant(libEx, toEquip, library))
+              || library.find(x => !x.reference && x.id !== item.exId && gearCodes(x).includes(toEquip) && (!libEx || x.p === libEx.p || x.m === libEx.m) && !validateMovement?.({ exercise: x, day, operation: "replace", from: libEx }));
+            if (!candidate || day.items.some(x => x.exId === candidate.id)) continue;
+            const before = itemName(item, library);
+            item.exId = candidate.id; item.ex = candidate.n;
+            if (item.load && /\b(?:bar|plates)\b/i.test(item.load)) item.load = "";
+            count++;
+            if (rows.length < 8) rows.push({ label: `${day.name} · weeks ${block.weeks[0]}–${block.weeks.at(-1)}`, before, after: candidate.n });
+          } else if (op.op === "bulk_prescribe") {
+            const before = `${itemName(item, library)} ${item.sets}×${item.reps}`;
+            if (op.sets != null) item.sets = Math.max(1, Math.min(10, Math.round(Number(op.sets))));
+            if (op.reps != null) item.reps = String(op.reps);
+            if (op.rest != null) item.rest = Math.max(0, Math.min(600, Math.round(Number(op.rest))));
+            if (op.load != null) item.load = String(op.load);
+            count++;
+            if (rows.length < 8) rows.push({ label: `${day.name} · weeks ${block.weeks[0]}–${block.weeks.at(-1)}`, before, after: `${itemName(item, library)} ${item.sets}×${item.reps}` });
+          } else if (op.op === "bulk_rest") {
+            if (op.kind && item.kind !== op.kind) continue;
+            const cur = Number(item.rest) || 90;
+            const nxt = op.rest != null ? Math.round(Number(op.rest)) : Math.max(15, Math.min(360, cur + Math.round(Number(op.deltaSeconds) || 30)));
+            if (nxt === cur) continue;
+            item.rest = nxt; count++;
+            if (rows.length < 8) rows.push({ label: `${itemName(item, library)} · weeks ${block.weeks[0]}–${block.weeks.at(-1)}`, before: `${cur} s rest`, after: `${nxt} s rest` });
+          } else if (op.op === "bulk_volume") {
+            if (item.kind === "cardio") continue;
+            const pct = Number(op.percent) || -20;
+            const cur = Math.max(1, Number(item.sets) || 3);
+            const nxt = Math.max(1, Math.min(10, Math.round(cur * (1 + pct / 100))));
+            if (nxt === cur) continue;
+            item.sets = nxt; count++;
+            if (rows.length < 8) rows.push({ label: `${itemName(item, library)} · weeks ${block.weeks[0]}–${block.weeks.at(-1)}`, before: `${cur} sets`, after: `${nxt} sets` });
+          }
+        }
+      }
+    }
+    return count > 0 ? { next: { ...clone(next), blocks: finish(blocks) }, rows, affectedCount: count } : { invalid: `No matching exercises found for ${op.op}` };
+  }
   function extractProposal(text) {
     const m = /```beyondrep-change\s*([\s\S]*?)```/.exec(String(text || ""));
     if (!m) return {text:String(text || ""), proposal:null};
@@ -3620,14 +3742,15 @@
       return {text:clean, proposal:raw};
     } catch { return {text:clean, proposal:null, error:"unreadable"}; }
   }
-  function applyOperations(program, proposal, {currentWeek, week = currentWeek, dow = null, units = "lb", validateMovement}, library) {
+  function applyOperations(program, proposal, {currentWeek, week = currentWeek, dow = null, units = "lb", validateMovement, allowLargeScale = false}, library) {
     const requested = Array.isArray(proposal?.operations) ? proposal.operations : [];
-    const ops = requested.slice(0, 24);
+    const maxOps = allowLargeScale ? 200 : 24;
+    const ops = requested.slice(0, maxOps);
     const scope = SCOPES.has(proposal?.scope) ? proposal.scope : "program";
     const targetWeek = Number.isInteger(proposal?.week) && proposal.week >= 1 && proposal.week <= (program.weeksTotal || 52) ? proposal.week : week;
     const context = program.blocks.flatMap(b => b.days.flatMap(d => d.items.map(i => i.exId)));
-    let next = clone(program), rows = [], rejected = [], atomicAbort = false;
-    if (requested.length > 24) return {next:null,rows:[],rejected:["A single review can contain up to 24 operations."],scope,week:targetWeek,
+    let next = clone(program), rows = [], rejected = [], atomicAbort = false, affectedCount = 0;
+    if (requested.length > maxOps) return {next:null,rows:[],rejected:[`A single review can contain up to ${maxOps} operations.`],scope,week:targetWeek,
       title:String(proposal?.title || "Coach’s plan change").replace(/[\p{Cc}<>]/gu, "").slice(0, 90),
       reason:String(proposal?.reason || "").replace(/[\p{Cc}<>]/gu, "").slice(0, 300)};
     const find = name => typeof name === "string" && name.length <= 80 ? matchExercise(name, library, context) : null;
@@ -3675,6 +3798,9 @@
           }
         }
         r = count > 0 ? {next:{...clone(next), blocks:finish(blocks)}, rows:[]} : {invalid:count < 0 ? `invalid sets or reps for ${ex.n}` : `nothing to ${op.op} for ${ex.n}${wantDay ? " on " + op.day : ""}`};
+      } else if (op.op.startsWith("bulk_")) {
+        r = applyBulkOp(next, { ...op, scope: op.scope || scope }, { currentWeek, week: targetWeek, dow, validateMovement }, library);
+        if (r.affectedCount) affectedCount += r.affectedCount;
       } else if (op.op === "days") {
         r = planDays(next, {days:Number(op.days), currentWeek}, library);
       } else {
@@ -3686,9 +3812,71 @@
     const changed = JSON.stringify(next.blocks) !== JSON.stringify(program.blocks);
     // Invalid operations are reported, but valid operations remain reviewable.
     // Confirmation saves only the independently validated next tree.
-    return {next:changed ? next : null, rows:rows.slice(0, 8), rejected, scope, week:targetWeek,
+    return {next:changed ? next : null, rows:rows.slice(0, 12), rejected, scope, week:targetWeek, affectedCount,
       title:String(proposal?.title || "Coach’s plan change").replace(/[\p{Cc}<>]/gu, "").slice(0, 90),
       reason:String(proposal?.reason || "").replace(/[\p{Cc}<>]/gu, "").slice(0, 300)};
+  }
+
+  function applyLargeScaleOperations(program, proposal, opts, library) {
+    return applyOperations(program, proposal, { ...opts, allowLargeScale: true }, library);
+  }
+
+  function parseBulkProgramRequest(text, program, opts = {}, library = []) {
+    if (!program || typeof text !== "string" || !text.trim()) return null;
+    const raw = text.normalize("NFKC").trim();
+    const parts = raw.split(/(?:\s*[,;]\s*|\s+\band\b\s+)/i).map(s => s.trim()).filter(Boolean);
+    const ops = [];
+    const equipCodeForWord = w => /\bdumbbell/i.test(w) ? "db" : /\bbarbell/i.test(w) ? "bb" : /\bmachine/i.test(w) ? "mc" : /\bcable/i.test(w) ? "cb" : /\bkettlebell/i.test(w) ? "kb" : /\bbodyweight/i.test(w) ? "bw" : null;
+
+    for (const seg of parts) {
+      const n = normalize(seg);
+      // 1. Replace all <equip> exercises with <equip>
+      const mRepEq = /\b(?:replace|swap|switch|convert)\s+(?:all|every)\s+(barbell|dumbbell|machine|cable|kettlebell)\s+exercises?\s+(?:to|with)\s+(barbell|dumbbell|machine|cable|kettlebell|bodyweight)(?:\s+alternatives?)?\b/i.exec(n);
+      if (mRepEq) {
+        const fromEquip = equipCodeForWord(mRepEq[1]), toEquip = equipCodeForWord(mRepEq[2]);
+        if (fromEquip && toEquip && fromEquip !== toEquip) { ops.push({ op: "bulk_replace", fromEquip, toEquip }); continue; }
+      }
+      // 2. Remove every outdoor / high-impact / joint-aggravating exercise
+      if (/\bremove\b.*\b(?:outdoor|outside)\b/i.test(n)) { ops.push({ op: "bulk_remove", match: "outdoor" }); continue; }
+      if (/\bremove\b.*\bhigh[- ]impact\b/i.test(n)) { ops.push({ op: "bulk_remove", match: "high_impact" }); continue; }
+      const mJoint = /\bremove\b.*\b(?:aggravat|hurt|bother|bad)\w*\s+(?:my\s+)?(shoulder|knee|back)s?\b/i.exec(n);
+      if (mJoint) { ops.push({ op: "bulk_remove", match: mJoint[1].toLowerCase() }); continue; }
+      // 3. Change every exercise to N sets
+      const mSets = /\b(?:change|make|set)\s+(?:every|all)\s+(?:strength\s+)?exercises?\s+(?:to|at)\s+(\d+|one|two|three|four|five|six)\s+sets?\b/i.exec(n);
+      if (mSets) {
+        const sets = num(mSets[1]);
+        if (sets >= 1 && sets <= 10) { ops.push({ op: "bulk_prescribe", match: "all", sets }); continue; }
+      }
+      // 4. Change every timed plank to N seconds
+      const mPlank = /\b(?:change|make|set)\s+(?:every|all)\s+(?:timed\s+)?planks?\s+(?:to|at)\s+(\d+)\s*(?:s|sec|seconds?)\b/i.exec(n);
+      if (mPlank) { ops.push({ op: "bulk_prescribe", match: "plank", reps: `${Number(mPlank[1])} s` }); continue; }
+      // 5. Increase/decrease rest periods for all compound lifts
+      if (/\b(?:increase|more|longer)\b.*\brest\b.*\b(?:compound|main)\b/i.test(n)) { ops.push({ op: "bulk_rest", kind: "main", deltaSeconds: 30 }); continue; }
+      if (/\b(?:decrease|shorter|less)\b.*\brest\b.*\b(?:compound|main)\b/i.test(n)) { ops.push({ op: "bulk_rest", kind: "main", deltaSeconds: -30 }); continue; }
+      // 6. Reduce/increase overall training volume by X%
+      const mVol = /\b(reduce|decrease|cut|increase|raise)\b.*\bvolume\b.*\bby\s+(\d+)\s*%/i.exec(n);
+      if (mVol) {
+        const pct = /increase|raise/i.test(mVol[1]) ? Number(mVol[2]) : -Number(mVol[2]);
+        ops.push({ op: "bulk_volume", percent: pct }); continue;
+      }
+      // 7. Add N minutes of cardio (twice a week / every workout)
+      const mCardio = /\badd\s+(\d+)\s+min(?:ute)?s?\s+(?:of\s+)?cardio(?:\s+(?:to\s+)?(every\s+workout|all\s+workouts|once|twice|2\s*x|two\s+times|three\s+times|3\s*x))?/i.exec(n);
+      if (mCardio) {
+        const freq = /every|all/i.test(mCardio[2] || "") ? "all" : /three|3/i.test(mCardio[2] || "") ? 3 : /once/i.test(mCardio[2] || "") ? 1 : 2;
+        ops.push({ op: "bulk_add_cardio", minutes: Number(mCardio[1]), frequency: freq }); continue;
+      }
+      // 8. Reduce the number of exercises in every workout
+      const mTrim = /\b(?:reduce|limit|cap)\b.*\b(?:exercises?|movements?)\b.*?(?:to\s+(\d+)|every workout)/i.exec(n);
+      if (mTrim) { ops.push({ op: "bulk_trim", maxExercises: Number(mTrim[1]) || 4 }); continue; }
+      // 9. Program days / workout duration inside multi-instruction requests
+      const mDays = /\b(?:change|convert|make)\b.*?\b(\d+|two|three|four|five|six)\s+days?(?:\s+(?:a|per)\s+week)?\b/i.exec(n);
+      if (mDays && parts.length > 1) { const d = num(mDays[1]); if (d >= 1 && d <= 7) { ops.push({ op: "days", days: d }); continue; } }
+      const mMin = /\b(?:under|to|max)\s+(?:an\s+hour|(\d+)\s+min(?:ute)?s?)\b/i.exec(n);
+      if (mMin && parts.length > 1) { const mins = /an hour/i.test(mMin[0]) ? 60 : Number(mMin[1]); if (mins >= 15 && mins <= 120) { ops.push({ op: "minutes", minutes: mins }); continue; } }
+    }
+    if (!ops.length) return null;
+    const scope = scopeOf(normalize(raw)) === "week" ? "week" : scopeOf(normalize(raw)) === "phase" ? "phase" : "program";
+    return applyLargeScaleOperations(program, { scope, title: "Large-scale program update", reason: raw.slice(0, 260), operations: ops }, opts, library);
   }
 
   function parseSkipWorkingSet(words){
@@ -5461,5 +5649,7 @@
   api.planEquipmentChange = planEquipmentChange;
   api.parseProfileChange = parseProfileChange;
   api.planProfileChange = planProfileChange;
+  api.applyLargeScaleOperations = applyLargeScaleOperations;
+  api.parseBulkProgramRequest = parseBulkProgramRequest;
   if (typeof module === "object" && module.exports) module.exports = api; else root.RWCoachActions = api;
 })(typeof window === "undefined" ? globalThis : window);
