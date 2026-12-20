@@ -4033,3 +4033,12 @@ test("cardio-to-cardio substitutions preserve time without requiring conversion 
   assert.match(proposed.note,/keep the planned duration/);
   assert.deepEqual(saved,original);
 });
+
+test("a training-days change said as the plan, the training or a split reads as days a week", () => {
+  assert.deepEqual(C.parseDays("change my training to 3 days a week"), {days:3, from:null});
+  assert.deepEqual(C.parseDays("make my plan 4 days a week"), {days:4, from:null});
+  assert.deepEqual(C.parseDays("switch to a 3-day split"), {days:3, from:null});
+  assert.deepEqual(C.parseDays("go to four days a week from now on"), {days:4, from:null});
+  assert.equal(C.parseDays("make it 3 days a week"), null);
+  assert.equal(C.parseDays("change my leg day to Saturday"), null);
+});

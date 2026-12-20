@@ -4401,9 +4401,11 @@
   function parseDays(text) {
     const t = normalize(text);
     if (ADVICE.test(t)) return null;
-    const m = /\b(?:(\d|[a-z]+)[ -]day (?:program|plan|split|routine|schedule|workout program) (?:to|into) (?:a )?(\d|[a-z]+)[ -]days?|(?:train|work ?out|lift|go to the gym) (?:only )?(\d|[a-z]+) days? (?:a|per) week|(?:only|just) (?:have time for |can do )?(\d|[a-z]+) days?|(?:program|plan|split|routine|schedule) (?:to|into|down to) (?:only )?(\d|[a-z]+) (?:training )?days?)\b/.exec(t);
+    const m = /\b(?:(\d|[a-z]+)[ -]day (?:program|plan|split|routine|schedule|workout program) (?:to|into) (?:a )?(\d|[a-z]+)[ -]days?|(?:train|work ?out|lift|go to the gym) (?:only )?(\d|[a-z]+) days? (?:a|per) week|(?:only|just) (?:have time for |can do )?(\d|[a-z]+) days?|(?:program|plan|split|routine|schedule) (?:to|into|down to) (?:only )?(\d|[a-z]+) (?:training )?days?)\b/.exec(t)
+      // "Change my training to 3 days a week", "make my plan 4 days a week", "switch to a 3-day split".
+      || /^(?:(?:can|could|would) you |please |i want to |i'd like to |let's |lets )*(?:change|make|switch|set|cut|drop|turn|convert|move|bump|go)(?: (?:my|the) (?:training|plan|program|schedule|split|routine|workouts?|week))?(?: (?:to|into|down to|up to))? (?:an? |only )?(?:(\d|one|two|three|four|five|six|seven)[ -]days? (?:a|per) week|(\d|one|two|three|four|five|six|seven)[ -]day (?:split|plan|program|schedule|routine|week))(?: instead| from now on| going forward)?$/.exec(t);
     if (!m) return null;
-    const to = num(m[2] || m[3] || m[4] || m[5]), from = m[1] ? num(m[1]) : null;
+    const to = num(m[2] || m[3] || m[4] || m[5] || (m.length === 3 ? m[1] : null)), from = m.length > 3 && m[1] ? num(m[1]) : null;
     return Number.isInteger(to) && to >= 1 && to <= 7 ? {days:to, from} : null;
   }
   // "Add another training day on Saturday", "add a workout on Saturdays": a new planned day, filled from an existing one.
