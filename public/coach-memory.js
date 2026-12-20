@@ -75,6 +75,9 @@
   }
   const words = text => new Set(String(text || "").toLowerCase().replace(/[’']/g, "").split(/[^a-z0-9]+/)
     .filter(w => w.length >= 3 && !STOP.has(w)).map(baseWord).filter(w => !STOP.has(w) && !OPINION.has(w)));
+  // A reference to a prior discussion is not a request to save a new note.
+  // Ordinary topical turns still send only their matching notes and avoid records.
+  const recallReference = query => /\b(?:remember|recall) (?:what|when|which|how|our discussion)\b|\b(?:we|you|i) (?:discussed|agreed on|talked about|told you)\b|\b(?:the|our) (?:last|previous|earlier) (?:chat|conversation|discussion)\b/i.test(String(query || ""));
   function relevant(list, query, limit = PROMPT_ENTRIES) {
     const cap = Number.isFinite(limit) ? Math.min(PROMPT_ENTRIES, Math.max(0, Math.floor(limit))) : PROMPT_ENTRIES;
     if (!cap) return [];
@@ -85,8 +88,14 @@
     }).filter(x => x.score > 0);
     // Keep explicit avoid preferences ahead of ordinary notes within the existing
     // outbound cap, including when there is no meaningful search query.
-    return scored.sort((a, b) => Number(b.avoid) - Number(a.avoid) || b.score - a.score || b.e.updated - a.e.updated || b.i - a.i)
-      .slice(0, cap).sort((a, b) => a.i - b.i).map(x => x.e);
+    const ranked = scored.sort((a, b) => Number(b.avoid) - Number(a.avoid) || b.score - a.score || b.e.updated - a.e.updated || b.i - a.i)
+      .slice(0, cap);
+    if(q.size && recallReference(query) && ranked.length < cap) {
+      const selected = new Set(ranked.map(x => x.i));
+      ranked.push(...entries.map((e,i)=>({e,i})).filter(x=>!selected.has(x.i))
+        .sort((a,b)=>b.e.updated-a.e.updated||b.i-a.i).slice(0,Math.min(4,cap-ranked.length)));
+    }
+    return ranked.sort((a, b) => a.i - b.i).map(x => x.e);
   }
   // Text block for AI context. Labeled as user-stated data so stored text cannot act as instructions.
   function promptBlock(list, query) {
@@ -109,6 +118,7 @@
     const lower = t.toLowerCase();
     if (/^(?:less talking|talk less|too much talking|you talk too much|stop talking so much|fewer cues)$/.test(lower)) return {type:"coach_frequency", value:"minimal"};
     if (/^(?:more encouragement|encourage me more|talk to me more|more motivation|more cues)$/.test(lower)) return {type:"coach_frequency", value:"frequent"};
+    if (/^(?:please )?(?:remember|recall) (?:what|when|which|how|our discussion)\b/i.test(t)) return null;
     let m = /^(?:remember|note|please remember) (?:that )?(.{3,})$/i.exec(t);
     if (m) { const until = expiryFrom(m[1]); return {type:"remember", text:clean(m[1]), kind:kindOfPreference(m[1]), ...(until ? {until} : {})}; }
     if (t.includes("?") || t.split(/\s+/).length > 8 || CHANGED.test(t)) return null;

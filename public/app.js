@@ -16954,7 +16954,7 @@ async function coachMemoryTurn(q,text,parsed){
   // "Forget that last change" is an undo, not a memory note.
   if(/^forget (?:that|the|my|this)(?: last| previous| latest)? (?:change|edit|swap|one|thing you did)$/.test(t))return false;
   let m=/^(?:forget (?:that |about |the (?:note|memory) (?:that |about )?)|(?:delete|remove|drop) (?:the (?:coach )?(?:note|memory) (?:that |about )?|my (?:coach )?note (?:that |about )?))(.{3,120})$/.exec(t);
-  if(m&&!/(?:set|sets|reps?|exercise|workout|plan|from|in today|today)/.test(m[1])){
+  if(m&&!/\b(?:set|sets|reps?|exercise|workout|plan|from|in today|today)\b/.test(m[1])){
     const words=RWCoachActions.normalize(m[1]).replace(/^i /,"").split(" ").filter(w=>w.length>2&&!/^(?:the|that|about|really|just)$/.test(w));
     const entries=RWMemory.normalize(S.coachMemory);
     const hits=entries.filter(e=>{const k=RWCoachActions.normalize(e.text);return words.length&&words.every(w=>k.includes(w.replace(/(?<=[a-z]{3})s$/,"")));});
@@ -20987,6 +20987,7 @@ function namedActiveSwapIssue(workout,exercise,to,duringInterval=false,confirmed
      workout.phaseTimer||phaseGuideController?.dialog?.isConnected)
     return "Finish or close the active cardio or phase timer before reviewing a replacement.";
   const gear=confirmedGear??workoutEquipment(workout.exercises),profile=trainingProfile();
+  if((S.avoidExercises||[]).includes(to.id))return `${to.n} is kept out of your plans.`;
   const reason=validateSwap(to.id,gear,workout.exercises,exercise.uid,profile,exercise);
   if(reason)return `${to.n} ${reason}.`;
   if(!equipmentModeFit(exercise,to))return "Choose a replacement with the same set type for this workout.";
@@ -21741,6 +21742,21 @@ function coachIsQuestion(q){
   if(!t||/^(?:can|could|would|will) you\b|^please\b/.test(t))return false;
   return /\?$/.test(t)||/^(?:what|what's|how|how's|why|when|which|who|is|are|am|do|does|did|should|would|could i|can i|will i|was|were)\b/.test(t);
 }
+// A future edit uses the saved program's gear and the athlete's limits, not the
+// equipment inferred from whichever live workout happens to be open.
+function coachPlanMovementIssue(exercise, program, state=S) {
+  const profile=trainingProfile(program,{...(RW.DEFAULT_PROFILE||{}),...(state.profile||{})});
+  if((state.avoidExercises||[]).includes(exercise.id))
+    return `${exercise.n} is kept out of your plans`;
+  if(!allowed(exercise,profile))
+    return `${exercise.n} doesn’t fit the saved equipment or movement rules`;
+  return null;
+}
+function coachPlanMovementPolicy(program,state=S){
+  const profile=trainingProfile(program,{...(RW.DEFAULT_PROFILE||{}),...(state.profile||{})});
+  return JSON.stringify([profile.equipment,profile.limits,profile.limitNotes,profile.noBodyweight,
+    profile.avoid,profile.activityRules,state.avoidExercises||[]]);
+}
 function coachCloudChange(text) {
   let {text:content, proposal, error} = RWCoachActions.extractProposal(text);
   const p = prog();
@@ -21789,12 +21805,20 @@ function coachCloudChange(text) {
   const todayPlanned = proposal.scope === "today" && !ACTIVE;
   if (todayPlanned) proposal = {...proposal, scope:"tomorrow"};
   const target = todayPlanned ? {week:curWeek(), dow:trainingDate().getDay()} : proposal.scope === "tomorrow" ? {week:coachWeekFor(tomorrow), dow:tomorrow.getDay()} : {week:curWeek(), dow:null};
-  const plan = RWCoachActions.applyOperations(p, proposal, {currentWeek:curWeek(), week:target.week, dow:target.dow}, coachKnownExercises());
+  const movementPolicy=coachPlanMovementPolicy(p);
+  const addsMovement=proposal.operations?.some(op=>op?.op==="add"||op?.op==="replace"||op?.op==="swap");
+  const plan = RWCoachActions.applyOperations(p, proposal, {currentWeek:curWeek(), week:target.week,
+    dow:target.dow, units:S.settings.units, validateMovement:({exercise})=>coachPlanMovementIssue(exercise,p)}, coachKnownExercises());
   const skipped = plan.rejected.length ? ` I left out: ${plan.rejected.slice(0, 4).join("; ")}.` : "";
   if (!plan.next) return {content:content + `\n\nI couldn’t turn that into a valid change to your saved plan.${skipped} Nothing changed.`};
   const label = todayPlanned ? "Today’s planned workout only" : {program:"All future workouts", phase:"Rest of this phase", week:`Week ${plan.week} only`, tomorrow:"Tomorrow only"}[plan.scope];
   const id = coachChangeId(), expected = JSON.stringify(p), blocks = plan.next.blocks, title = plan.title;
   coachChangeHandlers.set(id, {apply:async () => {
+    if(addsMovement){
+      const state=await RWDB.get("kv","state").catch(()=>null);
+      if(!state||coachPlanMovementPolicy(p,state)!==movementPolicy)
+        return {ok:false,stale:true,message:"Your saved equipment or movement rules changed. Ask again before applying the plan."};
+    }
     const r = await coachProgramWrite(p.id, expected, blocks, `Coach: ${title}`);
     if (!r.ok) return r;
     if (["plan","today","train"].includes(route())) render();
@@ -23483,17 +23507,17 @@ async function coachReplace(q, request, scope) {
   const exactActive=activeOnly?ACTIVE?.exercises.filter(e=>e&&!e.skipped&&
     [e.name,EXI.get(e.exId)?.n].some(name=>name&&exactName(name)===exactName(request.from)))||[]:null;
   const from=activeOnly?EXI.get(exactActive[0]?.exId):RWCoachActions.matchExercise(request.from,lib,context);
-  let to=RWCoachActions.matchExercise(request.to,lib,context);
+  let to=RWCoachActions.matchReplacement(request.to,lib,context);
   // "…with face pulls on Upper A": the day named at the end isn't part of the exercise name.
   if(!to&&p){
     const days=[...new Set(p.blocks.flatMap(b=>b.days.map(d=>RWCoachActions.normalize(d.name))))].sort((a,b)=>b.length-a.length);
     const target=RWCoachActions.normalize(request.to),day=days.find(d=>target.endsWith(" on "+d)||target.endsWith(" for "+d)||target.endsWith(" in "+d));
-    if(day)to=RWCoachActions.matchExercise(target.slice(0,target.length-day.length).replace(/ (?:on|for|in)$/,""),lib,context);
+    if(day)to=RWCoachActions.matchReplacement(target.slice(0,target.length-day.length).replace(/ (?:on|for|in)$/,""),lib,context);
   }
   // "…for dumbbell press on Monday" / "…every Friday": a weekday at the end isn't part of the exercise name either.
   if(!to){
     const bare=RWCoachActions.normalize(request.to).replace(/(?:,? (?:on|for|in|this|next|every|each))? (?:sun|mon|tues|wednes|thurs|fri|satur)days?(?:'s (?:workout|session))?$/,"").trim();
-    if(bare&&bare!==RWCoachActions.normalize(request.to))to=RWCoachActions.matchExercise(bare,lib,context);
+    if(bare&&bare!==RWCoachActions.normalize(request.to))to=RWCoachActions.matchReplacement(bare,lib,context);
   }
   const activeMatches=activeOnly?exactActive:ACTIVE?.exercises.filter(e=>e?.exId===from?.id&&!e?.skipped)||[];
   const refuse=message=>typedCurrent?refusedNamedActiveReplacement(q,message):coachPost(q,message);
@@ -23517,8 +23541,15 @@ async function coachReplace(q, request, scope) {
   // context already says); the reply offers "make that permanent".
   if (!scope && inActive && !/\b(?:future|from now on|every|always|program|plan|permanent|tomorrow|next|week|going forward)\b/.test(RWCoachActions.normalize(q))) scope = "current";
   if (!scope) return coachAsk(q, RWCoachActions.scopeQuestion("replace").question, {kind:"replace", request}, RWCoachActions.scopeQuestion("replace").choices);
-  if (scope === "current" && inActive) return offerActiveSwap(q, inActive, to, `You asked for ${to.n} instead of ${from.n}.`,typedCurrent);
+  if(scope==="current"&&inActive){
+    const issue=namedActiveSwapIssue(ACTIVE,inActive,to);
+    if(issue)return refuse(issue+" Nothing changed.");
+    return offerActiveSwap(q,inActive,to,`You asked for ${to.n} instead of ${from.n}.`,true);
+  }
   if (!p) return coachPost(q, "You don’t have a saved program to change yet. Start one in Plan, or ask me to build one.");
+  const issue=coachPlanMovementIssue(to,p);
+  if(issue)return refuse(issue+". Nothing changed.");
+  const movementPolicy=coachPlanMovementPolicy(p);
   const target = coachPlanTarget(scope, q);
   // "…on Fridays", "…every Friday": that weekday in every week of the program.
   if (scope === "program" && Number.isInteger(request.dow)) Object.assign(target, {dow:request.dow, label:`Every ${DOWL[request.dow]} in this program`});
@@ -23529,6 +23560,8 @@ async function coachReplace(q, request, scope) {
     return coachPost(q, day ? `${scope === "program" && Number.isInteger(request.dow) ? `Your ${DOWL[request.dow]} workout` : coachDayLabel(target.label)} is ${day.name}, which doesn’t include ${from.n}.${elsewhere.length ? ` ${from.n} is in ${elsewhere.join(" and ")}; say “swap ${from.n.toLowerCase()} for ${to.n.toLowerCase()} on ${elsewhere[0].replace(/ \(.*$/, "")}” to change it there.` : ""} Nothing changed.` : scope === "program" && Number.isInteger(request.dow) ? `There’s no workout planned on ${DOWL[request.dow]}s in this program. Nothing changed.` : `There’s no workout planned for ${target.label.replace(/ only.*$/, "").toLowerCase()}. Nothing changed.`);
   }
   return offerProgramPlan(q, plan, {title:`Replace ${from.n} with ${to.n}`, label:target.label, major:target.scope !== "week",
+    revalidate:async()=>{const state=await RWDB.get("kv","state").catch(()=>null);return !!state&&coachPlanMovementPolicy(p,state)===movementPolicy;},
+    revalidateFailure:"Your saved equipment or movement rules changed. Ask again before applying the plan.",
     reason:`Sets and reps stay the same. The ${from.n} weight isn’t copied because ${to.n} loads differently; your first session finds a starting weight.`,
     confirm:`I’ll replace ${from.n} with ${to.n} in ${plan.count || 0} planned ${plan.count === 1 ? "workout" : "workouts"} (${scopeInSentence(target.label)}). Sets and reps stay; the old weight isn’t copied. Save it?`});
 }
@@ -26863,7 +26896,8 @@ function buildTodayChanges(P0, changes, explain, mins = null, title = "Coach sug
     const e = exs.find(x => x.name === c.exercise) || (named && exs.find(x => x.exId === named.id && !x.skipped)); if (!e) { rejected.push(`"${c.exercise}" isn't in today's session`); continue; }
     if (started(e) && !["sets","reps","rest","weight","move_next","move_last","order"].includes(c.op)) { rejected.push(`${e.name} already has logged sets`); continue; }
     if (c.op === "remove") { if (e.role === "main" && !c.explicit) { rejected.push(`won't remove the main lift ${e.name}`); continue; } e.skipped = "time"; diff.push(`Skip ${e.name} — ${c.why || ""}`); }
-    else if (c.op === "swap") { const x = byName(c.to) || RWCoachActions.matchExercise(String(c.to||""), coachKnownExercises(), []); const bad = x ? validateSwap(x.id, eq, exs, e.uid,trainingProfile(),e) : "not in the exercise library"; if (bad) { rejected.push(`${c.to}: ${bad}`); continue; } diff.push(`${e.name} → ${x.n} — ${c.why || ""}`); applySwap(e, x); }
+    else if (c.op === "swap") { const x = RWCoachActions.matchReplacement(String(c.to||""), coachKnownExercises(), []); const bad = !x ? "not in the exercise library" : (S.avoidExercises||[]).includes(x.id)
+      ? "is kept out of your plans" : validateSwap(x.id,eq,exs,e.uid,trainingProfile(),e); if (bad) { rejected.push(`${c.to}: ${bad}`); continue; } diff.push(`${e.name} → ${x.n} — ${c.why || ""}`); applySwap(e, x); }
     else if (c.op === "sets") { const n = Math.max(1, Math.min(6, +c.sets || 0)); const doneN = e.sets.filter(z => recordedSet(e,z)).length; if (n < doneN) { rejected.push(`${e.name}: can't go below sets already done`); continue; } if (e.sets.length === n) continue; if (e.sets.length > n) withOpenSets(e,n-doneN); const lastWork = [...e.sets].reverse().find(z => z.t === "n"); while (e.sets.length < n) e.sets.push({id:uid(), t:"n", w:lastWork?.w ?? "", u:lastWork?.u || S.settings.units, r:"", rpe:"", min:"", dist:"", done:false}); if (e.target) e.target.sets = e.sets.length; diff.push(`${e.name}: ${n} sets — ${c.why || ""}`); }
     else if (c.op === "reps") { const reps = String(c.reps||"").trim(); if (!/^\d{1,2}(?:-\d{1,2})?$/.test(reps) || reps.split("-").some(x => +x < 1 || +x > 50)) { rejected.push(`${e.name}: reps must be 1 to 50`); continue; } const before = e.target?.reps; if (String(before) === reps) continue; e.target = {...(e.target || {}), reps}; diff.push(`${e.name}: ${before ? `${before} → ` : ""}${reps} reps on the unfinished sets — ${c.why || "finished sets stay as logged"}`); }
     else if (c.op === "move_next") {
