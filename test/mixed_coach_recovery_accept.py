@@ -545,7 +545,10 @@ async def scenario(pw,width):
         assert after["exercises"]==[before["exercises"][0],before["exercises"][2],{**before["exercises"][1],"deferCount":1}],after
         assert after["restEnd"]==before["restEnd"]==await page.evaluate("()=>window.__rw.restEnd()")
         await page.reload()
-        await expect(page.get_by_text("Dumbbell shoulder press",exact=True).first).to_be_visible()
+        # The compact navigation can render a hidden duplicate label. Verify both
+        # the actual exercise control and the rest dock's next-movement cue.
+        await expect(page.get_by_role("button",name="Dumbbell shoulder press",exact=True)).to_be_visible()
+        await expect(page.locator("#thumbbar .tb-info").get_by_text("Dumbbell shoulder press",exact=True)).to_be_visible()
         assert await page.evaluate("()=>RWDB.get('kv','active')")==after
 
         station,before=await stage_station_move("station-stale")
