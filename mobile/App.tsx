@@ -191,7 +191,8 @@ export default function App() {
         resetWakeBackoff();
         checkIn();
         if (ready.current) { emitGuided('rw-health-resume'); deliverWatchQueue(); }
-      } else { stopGuidedNative(); clearWatchCoachVoice(); }
+      } else stopGuidedNative();
+      if (state !== 'active') clearWatchCoachVoice();
       // Lets the web app apply a waiting update while it's out of sight (never during a workout).
       if (state === 'background' && ready.current) emitGuided('rw-app-background');
     });
