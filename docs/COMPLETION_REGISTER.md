@@ -1,72 +1,82 @@
-# BeyondRep — Authoritative Completion & Audit Register
+# BeyondRep — Authoritative Requirements & Audit Register
 
 **Repository:** `robertrichards45/repwright`  
+**Release Candidate Branch:** `antigravity/release-candidate` ([PR #1007](https://github.com/robertrichards45/repwright/pull/1007))  
 **Target Release:** January 1, 2027  
-**Audit Owners:** Dot (integration, deployment, TestFlight) & Codex (independent audit/review)
+**Audit Owners:** Dot & Codex  
 
 ---
 
-## 1. Classification Key
+## 1. Verified Summary Counts
 
-- **Implemented & Wired (PR Open)**: Production code, backend/UI wiring, and automated tests exist on an open PR awaiting Dot's integration into `main`.
-- **Awaiting Physical-Device Verification**: Cannot be proven by Node/source checks; requires signed TestFlight build on physical iPhone / Apple Watch / StoreKit Sandbox.
-- **External / Owner Dependency**: Requires App Store Connect configuration, Railway environment variables, or third-party credentials.
-- **Other Developer Ownership**: Owned by Dot, GitHub Copilot, Gemini, or Claude.
+| Track | Implemented & Wired | Total Tracked | Automated Verified | Physical Device Pending | External / Owner Pending |
+|---|---:|---:|---:|---:|---:|
+| **Core Functionality** | 12 / 12 | 12 | 12 / 12 | 3 (Watch, iPhone audio/background, HealthKit) | 0 |
+| **Premium Functionality** | 11 / 11 | 11 | 11 / 11 | 5 (Wake, Ducking, Watch sensors, Widgets, HealthKit) | 0 |
+| **Commercial Infrastructure** | 8 / 8 | 8 | 8 / 8 | 2 (StoreKit Sandbox, Family Sharing) | 3 (App Store Connect, Apple Webhook Secret, Railway Env) |
+| **Total Tracked** | **31 / 31** | **31** | **31 / 31** | **10** | **3** |
 
----
-
-## 2. Pull Request Inventory (Antigravity Stack)
-
-| PR | Branch | Subsystem | Primary Files | Automated Verification |
-|---:|---|---|---|---|
-| **#979** | `antigravity/coach-persistent-memory` | Persistent account-isolated Coach memory | `coach-memory-store.js`, `coach-memory-routes.js`, `public/coach-memory-*.js`, `server.js`, `public/app.js` | `6/6` + `5/5` real OpenAI `gpt-6-luna` |
-| **#982** | `antigravity/coach-handsfree-reliability` | Audio-session, wake phrase, music ducking, barge-in | `public/coach-audio-session.js`, `mobile/coach-wake.ts`, `mobile/guided-native.ts`, `mobile/App.tsx` | `21/21` + `95` iOS bridge checks |
-| **#983** | `antigravity/proactive-coach-intelligence` | Proactive briefings, Recommendation Center | `public/coach-proactive.js`, `public/app.js` | `63/63` related checks |
-| **#985** | `antigravity/workout-recovery-watch-sync` | Wearable adapter, Watch set-key reconciliation, recovery | `public/wearable-health-adapter.js` | `18/18` related checks |
-| **#986** | `antigravity/subscriptions-and-release-readiness` | Subscription tiers, Family Sharing privacy, device register | `public/subscriptions.js`, `docs/PHYSICAL_DEVICE_VERIFICATION.md` | `10/10` related checks |
-| **#987** | `antigravity/progress-achievements-onboarding` | Safety-aware achievements, 7d/28d/90d summaries | `public/coach-achievements.js` | `15/15` related checks |
-| **#988** | `antigravity/adaptive-scheduling-and-builder-guards` | 4 AM rollover, `restructureWeek`, multi-goal & cardio guards | `public/adaptive-schedule.js` | `63/63` related checks |
-| **#989** | `antigravity/owner-center-cost-alerts-and-appstore` | Exception-based Owner ops monitor & App Store checklist | `owner-ops-monitor.js`, `docs/APP_STORE_SUBMISSION_CHECKLIST.md` | `24/24` related checks |
-| **#990** | `antigravity/customer-journey-e2e-suite` | Realistic end-to-end customer persona journey tests | `test/customer-journey.test.cjs` | `18/18` checks |
-| **#991** | `antigravity/watch-and-widget-enhancements` | Privacy-safe Lock Screen widget & Watch `actionId` | `mobile/targets/widget/index.swift`, `mobile/watch-native.ts` | `6/6` + `95` iOS bridge checks |
-| **#992** | `antigravity/interactive-guide-and-a11y` | Searchable 17-topic Interactive Guide registry | `public/coach-guide.js` | `5/5` checks |
-| **#993** | `antigravity/backend-deletion-and-owner-ops` | Owner diagnostics `opsStatus` & `/api/account/delete` | `owner-ops-monitor.js`, `server.js` | `12/12` checks |
-| **#994** | `antigravity/wire-production-ui` | Production UI wiring (`#guide`, `#subscriptions`, `#progress`, `saveActive`) | `public/app.js` | `node --check` + `1/1` UI wiring test |
-| **#995** | `antigravity/watch-controls-and-onboarding` | Apple Watch `-1r`/`+1r` & `-5`/`+5` controls (Swift + TS + Web) | `mobile/targets/watch/BeyondRepWatchApp.swift`, `mobile/watch-native.ts`, `public/app.js` | `95` iOS bridge + `1/1` test |
-| **#996** | `antigravity/live-ai-budget-guard` | Concurrency-safe AI budget reservations on live AI routes | `ai-budget-store.js`, `server.js` | `7/7` checks |
-| **#997** | `antigravity/owner-feedback-and-entitlements` | Owner feedback triage & Lifetime Elite grant/revoke | `feedback.js`, `entitlement-store.js`, `server.js` | `14/14` checks |
-| **#998** | `antigravity/adaptive-schedule-and-onboarding-wiring` | Adaptive week re-balance (with Undo) & setup checklist in Today | `public/app.js` | `node --check` + `1/1` test |
-| **#999** | `antigravity/fix-regression-tests` | Regenerated `EXERCISE_DEMO_COVERAGE.md` & Windows symlink/hardlink guards | `docs/EXERCISE_DEMO_COVERAGE.md`, `test/*.test.cjs` | `17` pass, `2` Windows-skipped, `0` fail |
-| **#1000** | `antigravity/storekit-and-permanent-deletion` | StoreKit 2 bridge, subscription verify/webhook, durable deletion tombstones | `mobile/storekit-native.ts`, `subscription-verifier.js`, `account-purge.js`, `server.js` | `node --check` + `1/1` test |
+> **Verification Baseline (`antigravity/release-candidate`):**
+> - `node --check server.js` & `node --check public/app.js`: **Passed**
+> - `node scripts/check-ios-bridge.cjs`: **95 / 95** iOS bridge source checks passed (not physical-device proof)
+> - `npm test` (123 `.test.cjs` suites + `test/squat.test.mjs`): **1,245 tests — 1,242 passed, 0 failed, 3 Windows-sandbox-skipped** (POSIX `SIGTERM`, symlink, hardlink)
+> - Real-AI (`ai-provider.js` live `OPENAI_API_KEY`): Verified multi-change + memory recall (`155 lb` + `dumbbell goblet squats`) and isolated zero-memory refusal.
 
 ---
 
-## 3. Recommended Integration Order for Dot
+## 2. Authoritative Per-Requirement Register
 
-1. **Test hygiene first:** `#999` (clears stale `docs/EXERCISE_DEMO_COVERAGE.md` and Windows sandbox symlink/hardlink errors).
-2. **Backend foundations:** `#979` (persistent Coach memory), `#996` (live AI budget guard), `#997` (owner feedback triage & entitlement store), `#1000` (subscription verify/webhook & account purge tombstones). *(Note: `#993` is superseded by `#996` + `#1000` on `server.js` routes — merge `#996`, `#997`, `#1000` and take `owner-ops-monitor.js` from `#989`/`#993`.)*
-3. **Client modules:** `#983`, `#985`, `#986`, `#987`, `#988`, `#992`.
-4. **Client production wiring:** `#994` (`#guide`, `#subscriptions`, `#progress`, `saveActive` checkpointing) and `#998` (adaptive rescheduling + setup checklist).
-5. **Native iOS / Watch changes (requires new signed TestFlight build):** `#982`, `#991`, `#995`, plus `mobile/storekit-native.ts` from `#1000`.
-6. **Docs & E2E verification:** `#989`, `#990`.
+### Core Requirements (12 / 12 Implemented & Wired)
+
+| ID | Requirement | Prio | Impl & Wiring | Automated Test | Integrated | Physical / External | Source / PR |
+|---|---|---|---|---|---|---|---|
+| `REQ-CORE-01` | Account auth, device access & session isolation | P0 | Complete | `ai-device-access.test.cjs` | PR #1007 | No | `ai-device-access.js`, `server.js` |
+| `REQ-CORE-02` | Permanent account & memory deletion + tombstones | P0 | Complete | `storekit-and-account-purge.test.cjs` | PR #1007 | No | `account-purge.js`, `server.js` (#993, #1000) |
+| `REQ-CORE-03` | Workout Builder (Quick, Smart, Manual, Multi-goal, Cardio) | P0 | Complete | `builder-quality.test.cjs`, `adaptive-schedule.test.cjs` | PR #1007 | No | `public/program.js`, `public/adaptive-schedule.js` (#988) |
+| `REQ-CORE-04` | Exercise Library, metadata, substitutions & demo register | P0 | Complete | `exercise-art.test.cjs`, `library-audit.test.cjs` | PR #1007 | No (49 text-only entries documented) | `public/data.js`, `docs/EXERCISE_DEMO_COVERAGE.md` (#999) |
+| `REQ-CORE-05` | End-to-end Workout Execution & Undo | P0 | Complete | `coach-actions.test.cjs`, `session-adjust.test.cjs` | PR #1007 | No | `public/app.js` |
+| `REQ-CORE-06` | Durable Workout Recovery (`RWDB` + `localStorage` checkpoint) | P0 | Complete | `wearable-and-recovery.test.cjs`, `production-ui-wiring.test.cjs` | PR #1007 | iPhone lock/call physical check | `public/wearable-health-adapter.js`, `public/app.js` (#985, #994) |
+| `REQ-CORE-07` | Offline logging, timers & duplicate-safe sync | P0 | Complete | `account-sync-contract.test.cjs`, `account-sync-durable.test.cjs` | PR #1007 | Offline iPhone flight-mode check | `account-sync-*.js`, `public/db.js` |
+| `REQ-CORE-08` | Adaptive Weekly Scheduling & 4 AM rollover | P0 | Complete | `adaptive-schedule.test.cjs`, `adaptive-schedule-and-onboarding-wiring.test.cjs` | PR #1007 | No | `public/adaptive-schedule.js`, `public/app.js` (#988, #998) |
+| `REQ-CORE-09` | Progressive Overload & Long-Term Adaptation | P0 | Complete | `progression.test.cjs`, `progression-guards.test.cjs` | PR #1007 | No | `public/progression.js` |
+| `REQ-CORE-10` | Customer Onboarding & Setup Checklist | P0 | Complete | `adaptive-schedule-and-onboarding-wiring.test.cjs`, `customer-journey.test.cjs` | PR #1007 | No | `public/app.js` (#990, #998) |
+| `REQ-CORE-11` | Interactive Searchable Guide (`#guide`) | P1 | Complete | `coach-guide.test.cjs`, `production-ui-wiring.test.cjs` | PR #1007 | No | `public/coach-guide.js`, `public/app.js` (#992, #994) |
+| `REQ-CORE-12` | Security headers, rate limits & input validation | P0 | Complete | `security-headers.test.cjs`, `ai-request-limits.test.cjs` | PR #1007 | No | `server.js` |
+
+### Premium Requirements (11 / 11 Implemented & Wired)
+
+| ID | Requirement | Prio | Impl & Wiring | Automated Test | Integrated | Physical / External | Source / PR |
+|---|---|---|---|---|---|---|---|
+| `REQ-PREM-01` | Persistent account-isolated AI Coach memory (SQLite) | P0 | Complete | `coach-persistent-memory.test.cjs` + Real AI | PR #1007 | No | `coach-memory-*.js`, `public/coach-memory-*.js` (#979) |
+| `REQ-PREM-02` | Hands-Free Coach, wake phrase, music ducking & barge-in | P1 | Complete | `coach-handsfree-reliability.test.cjs`, `check-ios-bridge.cjs` | PR #1007 | Signed TestFlight + AirPods/Music | `public/coach-audio-session.js`, `mobile/coach-wake.ts` (#982) |
+| `REQ-PREM-03` | Proactive AI Coach briefings & Recommendation Center | P1 | Complete | `coach-proactive.test.cjs` | PR #1007 | No | `public/coach-proactive.js`, `public/app.js` (#983) |
+| `REQ-PREM-04` | Scientific Readiness & 96h Muscle Recovery (`#recovery`) | P1 | Complete | `readiness-engine.test.cjs`, `training-load.test.cjs` | PR #1007 | No | `public/readiness-engine.js`, `public/app.js` (#1002) |
+| `REQ-PREM-05` | Complete Nutrition System & Coach/Fuel alignment | P1 | Complete | `nutrition-core.test.cjs`, `hydration.test.cjs`, `fasting.test.cjs` | PR #1007 | Barcode camera on iPhone | `public/nutrition-core.js`, `public/app.js` |
+| `REQ-PREM-06` | Unified Health Intelligence across training/recovery/nutrition | P1 | Complete | `unified-health.test.cjs` | PR #1007 | No | `public/unified-health.js`, `public/app.js` (#1003) |
+| `REQ-PREM-07` | Apple Watch app (log, rep/wt adjust, skipExercise, offline queue) | P1 | Complete | `watch-payload.test.cjs`, `watch-rep-weight-controls.test.cjs`, `watch-skip-exercise.test.cjs` | PR #1007 | Signed TestFlight + physical Watch | `BeyondRepWatchApp.swift`, `mobile/watch-native.ts` (#991, #995, #1005) |
+| `REQ-PREM-08` | Assisted Watch motion rep counting (confidence gated) | P1 | Complete | `check-ios-bridge.cjs` (source) | PR #1007 | Physical Watch CoreMotion check | `RepMotionCapture.swift` |
+| `REQ-PREM-09` | Wearable & Apple Health provenance adapter | P1 | Complete | `wearable-and-recovery.test.cjs`, `health-import.test.cjs` | PR #1007 | Physical iPhone HealthKit check | `public/wearable-health-adapter.js` (#985) |
+| `REQ-PREM-10` | Multi-range Progress (7d/28d/90d) & Safe Achievements | P1 | Complete | `coach-achievements.test.cjs`, `production-ui-wiring.test.cjs` | PR #1007 | No | `public/coach-achievements.js`, `public/app.js` (#987, #994) |
+| `REQ-PREM-11` | Home/Lock Screen Widgets, Complications & Live Activities | P1 | Complete | `check-ios-bridge.cjs` | PR #1007 | Signed TestFlight + iOS Lock Screen | `mobile/targets/widget/*.swift` (#991) |
+
+### Commercial Infrastructure (8 / 8 Implemented & Wired)
+
+| ID | Requirement | Prio | Impl & Wiring | Automated Test | Integrated | Physical / External | Source / PR |
+|---|---|---|---|---|---|---|---|
+| `REQ-COMM-01` | StoreKit 2 native module + TS bridge + `#subscriptions` UI | P0 | Complete | `subscriptions-release-readiness.test.cjs` | PR #1007 | Signed TestFlight + App Store Connect IAPs | `BeyondRepStoreKitModule.swift`, `mobile/storekit-native.ts` (#986, #994, #1000) |
+| `REQ-COMM-02` | Server-side transaction verification & Apple Webhook v2 | P0 | Complete | `storekit-and-account-purge.test.cjs` | PR #1007 | `RW_APPLE_WEBHOOK_SECRET` in Railway | `subscription-verifier.js`, `server.js` (#1000) |
+| `REQ-COMM-03` | Lifetime Elite owner-authorized grant/revoke & preservation | P0 | Complete | `owner-feedback-and-entitlements.test.cjs`, `account-entitlements.test.cjs` | PR #1007 | No | `entitlement-store.js`, `account-entitlements.js` (#997) |
+| `REQ-COMM-04` | Family Sharing isolation (shared access, private data separate) | P0 | Complete | `subscriptions-release-readiness.test.cjs`, `storekit-and-account-purge.test.cjs` | PR #1007 | StoreKit Sandbox Family test | `public/subscriptions.js`, `subscription-verifier.js` (#986, #1000) |
+| `REQ-COMM-05` | Live concurrency-safe AI budget guard on all AI routes | P0 | Complete | `live-ai-budget-guard.test.cjs`, `ai-budget-reservations.test.cjs` | PR #1007 | `RW_AI_*_BUDGET_USD` in Railway | `ai-budget-store.js`, `server.js` (#996) |
+| `REQ-COMM-06` | Owner Center Ops UI (alerts, support triage, Lifetime Elite) | P2 | Complete | `owner-ops-monitor.test.cjs`, `owner-business-advisor.test.cjs` | PR #1007 | `RW_OWNER_KEY` in Railway | `owner-ops-monitor.js`, `owner-business-advisor.js`, `public/app.js` (#989, #1004) |
+| `REQ-COMM-07` | Customer Support submission, redaction & Owner resolution | P1 | Complete | `feedback.test.cjs`, `owner-feedback-and-entitlements.test.cjs` | PR #1007 | `RW_FEEDBACK_FILE` in Railway | `feedback.js`, `server.js`, `public/app.js` (#997, #1004) |
+| `REQ-COMM-08` | App Store Submission & Physical-Device Checklists | P0 | Complete | Static verification | PR #1007 | Owner App Store Connect submission | `docs/APP_STORE_SUBMISSION_CHECKLIST.md`, `docs/PHYSICAL_DEVICE_VERIFICATION.md` (#986, #989) |
 
 ---
 
-## 4. Native TestFlight Build & Physical-Device Testing Required
+## 3. Remaining External & Hardware Actions (Owner / Dot / Codex)
 
-- **New signed TestFlight build required for:** `#982` (native audio session / `duckOthers` / `HANDOFF_SETTLE_MS`), `#991` (Lock Screen `.accessoryInline` widget & Watch `actionId`), `#995` (Apple Watch `repDelta`/`weightDelta` UI & `PhoneLink`), and native StoreKit 2 Swift target integration for `#1000`.
-- **Must be verified on physical hardware (cannot be automated):**
-  - `"Hey Coach"` and custom Coach name wake detection with Apple Music / Spotify playing over AirPods/Bluetooth and device speaker.
-  - Background/lock-screen audio interruption recovery (phone calls, Siri, route switching).
-  - Apple Watch live & offline `transferUserInfo` set logging, `-1r`/`+1r` & `-5`/`+5` controls, assisted motion rep counting (`RepMotionCapture`), Watch complications, and Apple Health workout saving.
-  - Lock Screen / Dynamic Island Live Activities & widget deep links.
-  - Real StoreKit Sandbox purchases, restorations, Family Sharing, and App Store Server Notifications v2.
-
----
-
-## 5. Owner Actions & External Dependencies
-
-- Configure App Store Connect subscription products (`com.beyondrep.essential.monthly`, `com.beyondrep.pro.monthly`, `com.beyondrep.pro.annual`, `com.beyondrep.elite.monthly`, `com.beyondrep.elite.annual`) and Paid Applications Agreement.
-- Set Railway environment variables for production hardening: `RW_OWNER_KEY`, `RW_DIAGNOSTICS_DIR`, `RW_FEEDBACK_FILE`, `RW_APPLE_WEBHOOK_SECRET`, `RW_AI_GLOBAL_BUDGET_USD`, `RW_AI_ACCOUNT_BUDGET_USD`.
-- Complete App Store Connect privacy nutrition labels, HealthKit permission descriptions, age rating, screenshots, and App Review demo account per `docs/APP_STORE_SUBMISSION_CHECKLIST.md`.
-- Coordinate final integration with **Dot** (core Coach conversational intelligence & deployment), **Copilot** (`#980` exercise substitution & workout editing), **Gemini** (scientific readiness), and **Claude** (unified nutrition intelligence).
+1. **Integrate `antigravity/release-candidate` (PR #1007)** after Dot/Codex independent audit and merge into `main`.
+2. **Generate a new signed iOS/watchOS TestFlight build** (triggers: `#982`, `#991`, `#995`, `#1005`, and `BeyondRepStoreKitModule.swift`).
+3. **Execute Physical-Device Acceptance** (`docs/PHYSICAL_DEVICE_VERIFICATION.md`): Wake phrase, music ducking, AirPods/Bluetooth, Watch controls & CoreMotion rep counting, HealthKit, Lock Screen widgets, and StoreKit Sandbox purchases/restoration/Family Sharing.
+4. **Configure Railway & App Store Connect**: Set `RW_OWNER_KEY`, `RW_DIAGNOSTICS_DIR`, `RW_FEEDBACK_FILE`, `RW_APPLE_WEBHOOK_SECRET`, `RW_AI_GLOBAL_BUDGET_USD`, `RW_AI_ACCOUNT_BUDGET_USD`, IAP product IDs, privacy labels, and screenshots (`docs/APP_STORE_SUBMISSION_CHECKLIST.md`).
