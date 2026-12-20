@@ -3663,7 +3663,9 @@
       next = r.next; rows.push(...(r.rows || []));
     }
     const changed = JSON.stringify(next.blocks) !== JSON.stringify(program.blocks);
-    return {next:changed && !rejected.length ? next : null, rows:rows.slice(0, 8), rejected, scope, week:targetWeek,
+    // Invalid operations are reported, but valid operations remain reviewable.
+    // Confirmation saves only the independently validated next tree.
+    return {next:changed ? next : null, rows:rows.slice(0, 8), rejected, scope, week:targetWeek,
       title:String(proposal?.title || "Coach’s plan change").replace(/[\p{Cc}<>]/gu, "").slice(0, 90),
       reason:String(proposal?.reason || "").replace(/[\p{Cc}<>]/gu, "").slice(0, 300)};
   }
