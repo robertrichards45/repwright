@@ -130,3 +130,16 @@ test("explicit avoid preferences survive a crowded relevance window without expa
   const onlyAvoid=Array.from({length:20},(_,i)=>({id:"avoid-"+i,text:"Avoid movement "+i,kind:"dislike",created:i+1,updated:i+1}));
   assert.strictEqual(M.relevant(onlyAvoid,"",99).length,15);
 });
+
+test("past-discussion references follow recall instead of saving the question", () => {
+  const memories=Array.from({length:8},(_,i)=>({id:String(i),text:"Saved option "+i,created:i+1,updated:i+1}));
+  memories.push({id:"expired",text:"Temporary equipment decision",created:20,updated:20,until:"2000-01-01"});
+  for(const phrase of ["Remember what we talked about yesterday?", "Make the changes we discussed earlier",
+    "Use the weight we agreed on last time"]) {
+    assert.equal(M.parse(phrase),null);
+    assert.deepEqual(M.relevant(memories,phrase).map(x=>x.id),["4","5","6","7"]);
+    assert.doesNotMatch(M.promptBlock(memories,phrase),/Temporary equipment decision/);
+  }
+  assert.deepEqual(M.relevant(memories,"What is a good exercise today?"),[]);
+  assert.equal(M.parse("Remember that I dislike overhead presses").kind,"dislike");
+});
