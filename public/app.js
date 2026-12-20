@@ -26165,7 +26165,8 @@ function coachLiftRename(request){
   const lib=coachKnownExercises(),planned=new Set(p.blocks.flatMap(b=>b.days.flatMap(d=>d.items.map(i=>i.exId)))),context=[...planned];
   const from=RWCoachActions.matchExercise(request.fromName,lib,context),to=RWCoachActions.matchReplacement(request.name.toLowerCase(),lib,context);
   if(!from||!to||!planned.has(from.id)||from.id===to.id)return null;
-  return {from:request.fromName,to:request.name.toLowerCase(),scope:"program"};
+  // The exact names carry the saved-plan match through, so a different variant in a running workout isn't picked instead.
+  return {from:from.n,to:to.n,scope:"program"};
 }
 async function coachDayRename(q,request){
   const p=prog();
