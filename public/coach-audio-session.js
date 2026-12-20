@@ -42,6 +42,15 @@
     let interruptionReason = null;
     let retryAttempt = 0;
     let retryTimer = null;
+    let stateWatchdog = null;
+    let speakingWatchdog = null;
+    const dictatingTimeoutMs = Number.isFinite(options.dictatingTimeoutMs) ? options.dictatingTimeoutMs : 30000;
+    const speakingTimeoutMs = Number.isFinite(options.speakingTimeoutMs) ? options.speakingTimeoutMs : 45000;
+
+    function clearWatchdogs() {
+      if (stateWatchdog) { clearTimeout(stateWatchdog); stateWatchdog = null; }
+      if (speakingWatchdog) { clearTimeout(speakingWatchdog); speakingWatchdog = null; }
+    }
 
     const metrics = {
       transitions: 0,
@@ -160,6 +169,18 @@
       }
 
       emit("acquired", { prevState, prevOwner, state, owner });
+      if (stateWatchdog) { clearTimeout(stateWatchdog); stateWatchdog = null; }
+      if ((state === STATES.DICTATING || state === STATES.SPEAKING_CUE) && dictatingTimeoutMs > 0) {
+        const expectedOwner = owner;
+        stateWatchdog = setTimeout(() => {
+          stateWatchdog = null;
+          if (owner === expectedOwner && (state === STATES.DICTATING || state === STATES.SPEAKING_CUE)) {
+            release(expectedOwner, { restore: true });
+            emit("state_watchdog_recovered", { owner: expectedOwner });
+          }
+        }, dictatingTimeoutMs);
+        stateWatchdog.unref?.();
+      }
       return { ok: true, state, owner, prevState, prevOwner };
     }
 
@@ -167,6 +188,7 @@
       if (owner && releasingOwner && owner !== releasingOwner) {
         return { ok: false, reason: "not_owner", currentOwner: owner };
       }
+      clearWatchdogs();
       const prevState = state;
       const prevOwner = owner;
       state = STATES.IDLE;
@@ -180,12 +202,25 @@
     function beginSpeaking(speakingOwner) {
       if (owner && speakingOwner && owner !== speakingOwner) return false;
       duckMusic("speaking");
+      if (speakingWatchdog) { clearTimeout(speakingWatchdog); speakingWatchdog = null; }
+      if (speakingTimeoutMs > 0) {
+        const expectedOwner = speakingOwner || owner;
+        speakingWatchdog = setTimeout(() => {
+          speakingWatchdog = null;
+          if (musicDucked) {
+            endSpeaking(expectedOwner);
+            emit("speaking_watchdog_recovered", { owner: expectedOwner });
+          }
+        }, speakingTimeoutMs);
+        speakingWatchdog.unref?.();
+      }
       emit("speaking_started", { owner: speakingOwner || owner });
       return true;
     }
 
     function endSpeaking(speakingOwner, { keepDucked = false } = {}) {
       if (owner && speakingOwner && owner !== speakingOwner) return false;
+      if (speakingWatchdog) { clearTimeout(speakingWatchdog); speakingWatchdog = null; }
       if (!keepDucked) restoreMusic("speaking_ended");
       emit("speaking_ended", { owner: speakingOwner || owner });
       return true;
@@ -194,6 +229,7 @@
     function handleInterruption(reason = "system") {
       clearTimeout(retryTimer);
       retryTimer = null;
+      clearWatchdogs();
       if (state !== STATES.INTERRUPTED && state !== STATES.SUSPENDED) {
         previousStateBeforeInterrupt = state;
       }

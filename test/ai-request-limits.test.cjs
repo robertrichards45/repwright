@@ -143,3 +143,17 @@ test('server forwards the safe upstream Realtime reason and never retries quota 
   assert.doesNotMatch(JSON.stringify(message),/not for display/);
   assert.equal(await count(),1);
 });
+
+
+test("read-only request status tracks the admission bucket without resetting it",()=>{
+  let now=Date.parse("2026-12-07T23:59:59Z");
+  const gate=createRequestGate({RW_AI_DAILY_REQUEST_LIMIT:"2"},{clock:()=>now});
+  assert.equal(gate.status().dailyRequests,0);
+  gate.acquire().release();
+  assert.equal(gate.status().dailyRequests,1);
+  now+=1000;
+  assert.equal(gate.status().dailyRequests,0);
+  now-=1000;
+  assert.equal(gate.status().dailyRequests,1,"reading a future bucket cannot reset the live gate");
+  assert.equal(createRequestGate({}).status().dailyRequests,null);
+});

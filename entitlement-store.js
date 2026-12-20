@@ -1,0 +1,368 @@
+"use strict";
+
+const fs = require("node:fs");
+const path = require("node:path");
+const { randomUUID } = require("node:crypto");
+const { resolveEntitlements } = require("./account-entitlements");
+
+const VALID_TIERS = new Set(["free", "pro", "elite"]);
+
+function createEntitlementStore(filePath = "", { now = () => new Date() } = {}) {
+  const state = {
+    accounts: {},
+    grants: [],
+    audit: [],
+    transactions: {},
+    revokedTransactions: {},
+  };
+
+  function loadFromDisk() {
+    if (!filePath || !path.isAbsolute(filePath)) return;
+    try {
+      const raw = JSON.parse(fs.readFileSync(filePath, "utf8"));
+      if (raw && typeof raw === "object") {
+        if (raw.accounts && typeof raw.accounts === "object") state.accounts = raw.accounts;
+        if (Array.isArray(raw.grants)) state.grants = raw.grants;
+        if (Array.isArray(raw.audit)) state.audit = raw.audit;
+        if (raw.transactions && typeof raw.transactions === "object") state.transactions = raw.transactions;
+        if (raw.revokedTransactions && typeof raw.revokedTransactions === "object") state.revokedTransactions = raw.revokedTransactions;
+      }
+    } catch {}
+  }
+
+  function saveToDisk() {
+    if (!filePath || !path.isAbsolute(filePath)) return true;
+    try {
+      fs.mkdirSync(path.dirname(filePath), { recursive: true, mode: 0o700 });
+      const tmp = `${filePath}.${process.pid}.tmp`;
+      fs.writeFileSync(tmp, JSON.stringify(state, null, 2), { mode: 0o600 });
+      fs.renameSync(tmp, filePath);
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  loadFromDisk();
+
+  function auditEntry(action, subject, detail) {
+    state.audit.push({
+      id: randomUUID(),
+      at: now().toISOString(),
+      action,
+      subject,
+      detail: String(detail || "").slice(0, 120),
+    });
+    if (state.audit.length > 500) state.audit = state.audit.slice(-500);
+  }
+
+  function ensureAccount(subject) {
+    if (!state.accounts[subject]) {
+      state.accounts[subject] = { subject, status: "active" };
+    }
+    return state.accounts[subject];
+  }
+
+  function grantLifetimeElite({ subject, actor = "owner", reason = "Founding tester" } = {}) {
+    const id = String(subject || "").trim();
+    if (!/^[A-Za-z0-9_-]{1,96}$/.test(id)) return { ok: false, error: "Valid subject is required." };
+    const existing = state.grants.find(
+      g => g.subject === id && g.kind === "complimentary" && g.lifetime === true && g.tier === "elite" && g.status === "active"
+    );
+    if (existing) return { ok: true, grant: existing, duplicate: true };
+    const hadAccount = Boolean(state.accounts[id]);
+    const prevGrantsLen = state.grants.length;
+    const prevAuditLen = state.audit.length;
+    ensureAccount(id);
+    const ts = now().getTime();
+    const grant = {
+      id: randomUUID(),
+      subject: id,
+      kind: "complimentary",
+      tier: "elite",
+      lifetime: true,
+      approved: true,
+      status: "active",
+      startsAt: ts,
+      expiresAt: null,
+      grantedBy: actor,
+      reason: String(reason || "Founding tester").slice(0, 120),
+      createdAt: new Date(ts).toISOString(),
+    };
+    state.grants.push(grant);
+    auditEntry("grant_lifetime_elite", id, grant.reason);
+    const persisted = saveToDisk();
+    if (!persisted) {
+      state.grants.length = prevGrantsLen;
+      state.audit.length = prevAuditLen;
+      if (!hadAccount) delete state.accounts[id];
+      return { ok: false, error: "Durable entitlement write failed." };
+    }
+    return { ok: true, grant };
+  }
+
+  function revokeGrant({ subject, grantId, actor = "owner", reason = "Owner revoked" } = {}) {
+    const id = String(subject || "").trim();
+    const g = state.grants.find(x => (grantId ? x.id === grantId : x.subject === id && x.status === "active"));
+    if (!g) return { ok: false, error: "Active grant not found." };
+    const prevStatus = g.status;
+    const prevRevokedBy = g.revokedBy;
+    const prevRevokedAt = g.revokedAt;
+    const prevAuditLen = state.audit.length;
+    g.status = "revoked";
+    g.revokedBy = actor;
+    g.revokedAt = now().toISOString();
+    auditEntry("revoke_grant", g.subject, reason);
+    const persisted = saveToDisk();
+    if (!persisted) {
+      g.status = prevStatus;
+      if (prevRevokedBy === undefined) delete g.revokedBy; else g.revokedBy = prevRevokedBy;
+      if (prevRevokedAt === undefined) delete g.revokedAt; else g.revokedAt = prevRevokedAt;
+      state.audit.length = prevAuditLen;
+      return { ok: false, error: "Durable entitlement revocation write failed." };
+    }
+    return { ok: true, grant: g };
+  }
+
+  function recordPurchase({ subject, tier, transactionId, expiresAtMs, familyShared = false } = {}) {
+    const id = String(subject || "").trim();
+    const tx = String(transactionId || "").trim();
+    if (!/^[A-Za-z0-9_-]{1,96}$/.test(id) || !VALID_TIERS.has(tier) || !tx) {
+      return { ok: false, error: "Valid subject, tier (free|pro|elite), and transactionId are required." };
+    }
+    if (state.revokedTransactions[tx]) {
+      return { ok: false, revoked: true, error: "Transaction was previously revoked or refunded and cannot be reactivated." };
+    }
+    const txOwner = state.transactions[tx];
+    if (txOwner && txOwner !== id) {
+      return { ok: false, conflict: true, error: "Transaction already bound to another account." };
+    }
+    const ts = now().getTime();
+    const exp = Number.isSafeInteger(expiresAtMs) && expiresAtMs > ts ? expiresAtMs : ts + 30 * 86400_000;
+    const existing = state.grants.find(
+      g => g.kind === "store" && g.subject === id && g.transactionId === tx && g.status === "active"
+    );
+    if (existing && existing.tier === tier && existing.expiresAt === exp && existing.familyShared === (familyShared === true)) {
+      return { ok: true, duplicate: true, entitlements: resolveForAccount(id) };
+    }
+    const hadAccount = Boolean(state.accounts[id]);
+    const hadTx = Object.prototype.hasOwnProperty.call(state.transactions, tx);
+    const prevTxOwner = state.transactions[tx];
+    const prevGrantsLen = state.grants.length;
+    const prevAuditLen = state.audit.length;
+    const prevExisting = existing ? { ...existing } : null;
+    ensureAccount(id);
+    state.transactions[tx] = id;
+    if (existing) {
+      existing.tier = tier;
+      existing.familyShared = familyShared === true;
+      existing.expiresAt = exp;
+    } else {
+      state.grants.push({
+        id: randomUUID(),
+        subject: id,
+        kind: "store",
+        tier,
+        verifiedTransaction: true,
+        transactionId: String(transactionId),
+        familyShared: familyShared === true,
+        status: "active",
+        startsAt: ts,
+        expiresAt: exp,
+      });
+    }
+    auditEntry("record_purchase", id, `${tier}:${transactionId}`);
+    const persisted = saveToDisk();
+    if (!persisted) {
+      if (existing && prevExisting) Object.assign(existing, prevExisting);
+      state.grants.length = prevGrantsLen;
+      state.audit.length = prevAuditLen;
+      if (hadTx) state.transactions[tx] = prevTxOwner; else delete state.transactions[tx];
+      if (!hadAccount) delete state.accounts[id];
+      return { ok: false, error: "Durable purchase write failed." };
+    }
+    return { ok: true, entitlements: resolveForAccount(id) };
+  }
+
+  function resolveForAccount(subject) {
+    const id = String(subject || "").trim();
+    if (!/^[A-Za-z0-9_-]{1,96}$/.test(id)) {
+      return resolveEntitlements({ identity: null, account: null, grants: [], now: now().getTime() });
+    }
+    const account = state.accounts[id] || { subject: id, status: "active" };
+    const grants = state.grants.filter(g => g.subject === id);
+    return resolveEntitlements({
+      identity: { verified: true, subject: id },
+      account,
+      grants,
+      now: now().getTime(),
+    });
+  }
+
+  function claimTransaction(transactionId, subject) {
+    const tx = String(transactionId || "").trim();
+    const id = String(subject || "").trim();
+    if (!tx || !id) return { ok: false, error: "Invalid transaction claim." };
+    if (state.revokedTransactions[tx]) {
+      return { ok: false, revoked: true, error: "Transaction was revoked or refunded and cannot be reactivated." };
+    }
+    const existingOwner = state.transactions[tx];
+    if (existingOwner && existingOwner !== id) {
+      return { ok: false, conflict: true, error: "Transaction already bound to another account." };
+    }
+    if (existingOwner === id) return { ok: true, duplicate: true };
+    const hadTx = Object.prototype.hasOwnProperty.call(state.transactions, tx);
+    state.transactions[tx] = id;
+    const persisted = saveToDisk();
+    if (!persisted) {
+      if (hadTx) state.transactions[tx] = existingOwner;
+      else delete state.transactions[tx];
+      return { ok: false, error: "Durable transaction claim write failed." };
+    }
+    return { ok: true };
+  }
+
+  function revokeByTransaction(transactionId, reason = "Apple REVOKE/REFUND") {
+    const tx = String(transactionId || "").trim();
+    if (!tx) return { ok: false, changed: false, error: "Transaction ID is required." };
+    const hadRevokedTx = Object.prototype.hasOwnProperty.call(state.revokedTransactions, tx);
+    const prevRevokedTx = state.revokedTransactions[tx];
+    const prevAuditLen = state.audit.length;
+    const modified = [];
+    state.revokedTransactions[tx] = { revokedAt: now().toISOString(), reason: String(reason || "revoked").slice(0, 80) };
+    let changed = false;
+    for (const g of state.grants) {
+      if (g.kind === "store" && g.transactionId === tx && g.status === "active") {
+        modified.push({ grant: g, status: g.status, revokedBy: g.revokedBy, revokedAt: g.revokedAt });
+        g.status = "revoked";
+        g.revokedBy = "apple_webhook";
+        g.revokedAt = now().toISOString();
+        changed = true;
+      }
+    }
+    auditEntry("apple_revoke", state.transactions[tx] || "unknown", `${tx}:${reason}`);
+    const persisted = saveToDisk();
+    if (!persisted) {
+      if (hadRevokedTx) state.revokedTransactions[tx] = prevRevokedTx;
+      else delete state.revokedTransactions[tx];
+      for (const m of modified) {
+        m.grant.status = m.status;
+        if (m.revokedBy === undefined) delete m.grant.revokedBy; else m.grant.revokedBy = m.revokedBy;
+        if (m.revokedAt === undefined) delete m.grant.revokedAt; else m.grant.revokedAt = m.revokedAt;
+      }
+      state.audit.length = prevAuditLen;
+      return { ok: false, changed: false, error: "Durable transaction revocation write failed." };
+    }
+    return { ok: true, changed };
+  }
+
+  function applyRenewal({ transactionId, originalTransactionId, tier, expiresAtMs, notificationType = "DID_RENEW" } = {}) {
+    const tx = String(transactionId || "").trim();
+    const orig = String(originalTransactionId || tx).trim();
+    if (!tx || !VALID_TIERS.has(tier) || !Number.isSafeInteger(expiresAtMs)) {
+      return { ok: false, error: "Valid renewal payload required." };
+    }
+    if (state.revokedTransactions[tx] || state.revokedTransactions[orig]) {
+      return { ok: false, revoked: true, error: "Revoked transaction cannot be renewed." };
+    }
+    const existing = state.grants.find(
+      g => g.kind === "store" && (g.transactionId === tx || g.transactionId === orig || g.originalTransactionId === orig)
+    );
+    const subject = existing?.subject || state.transactions[orig] || state.transactions[tx];
+    if (!subject) {
+      return { ok: false, error: "No account bound to originalTransactionId." };
+    }
+    const hadAccount = Boolean(state.accounts[subject]);
+    const hadTx = Object.prototype.hasOwnProperty.call(state.transactions, tx);
+    const prevTxOwner = state.transactions[tx];
+    const prevGrantsLen = state.grants.length;
+    const prevAuditLen = state.audit.length;
+    const prevExisting = existing ? { ...existing } : null;
+    ensureAccount(subject);
+    state.transactions[tx] = subject;
+    if (existing) {
+      existing.tier = tier;
+      existing.transactionId = tx;
+      existing.originalTransactionId = orig;
+      existing.expiresAt = expiresAtMs;
+      existing.status = "active";
+      existing.lastNotification = notificationType;
+    } else {
+      state.grants.push({
+        id: randomUUID(),
+        subject,
+        kind: "store",
+        tier,
+        verifiedTransaction: true,
+        transactionId: tx,
+        originalTransactionId: orig,
+        status: "active",
+        startsAt: now().getTime(),
+        expiresAt: expiresAtMs,
+        lastNotification: notificationType,
+      });
+    }
+    auditEntry("apple_renewal", subject, `${notificationType}:${tier}:${tx}`);
+    const persisted = saveToDisk();
+    if (!persisted) {
+      if (existing && prevExisting) Object.assign(existing, prevExisting);
+      state.grants.length = prevGrantsLen;
+      state.audit.length = prevAuditLen;
+      if (hadTx) state.transactions[tx] = prevTxOwner; else delete state.transactions[tx];
+      if (!hadAccount) delete state.accounts[subject];
+      return { ok: false, error: "Durable renewal write failed." };
+    }
+    return { ok: true, subject, entitlements: resolveForAccount(subject) };
+  }
+
+  function purgeSubject(subject) {
+    const id = String(subject || "").trim();
+    if (!id) return false;
+    const hadAccount = Object.prototype.hasOwnProperty.call(state.accounts, id);
+    const prevAccount = state.accounts[id];
+    const prevGrants = state.grants.slice();
+    const prevTransactions = { ...state.transactions };
+    const prevAuditLen = state.audit.length;
+    delete state.accounts[id];
+    state.grants = state.grants.filter(g => g.subject !== id);
+    for (const [tx, owner] of Object.entries(state.transactions)) {
+      if (owner === id) delete state.transactions[tx];
+    }
+    auditEntry("purge_subject", "redacted", "Account deleted");
+    const persisted = saveToDisk();
+    if (!persisted) {
+      if (hadAccount) state.accounts[id] = prevAccount;
+      state.grants = prevGrants;
+      state.transactions = prevTransactions;
+      state.audit.length = prevAuditLen;
+      return false;
+    }
+    const remaining = state.grants.filter(g => g.subject === id).length + (state.accounts[id] ? 1 : 0);
+    return remaining === 0;
+  }
+
+  function listSummary() {
+    const activeLifetime = state.grants.filter(g => g.kind === "complimentary" && g.lifetime === true && g.status === "active");
+    const activeStore = state.grants.filter(g => g.kind === "store" && g.status === "active");
+    return {
+      activeLifetimeCount: activeLifetime.length,
+      activeSubscriptionCount: activeStore.length,
+      grants: state.grants.slice(-50).reverse(),
+      audit: state.audit.slice(-50).reverse(),
+    };
+  }
+
+  return {
+    grantLifetimeElite,
+    revokeGrant,
+    recordPurchase,
+    claimTransaction,
+    revokeByTransaction,
+    applyRenewal,
+    purgeSubject,
+    resolveForAccount,
+    listSummary,
+  };
+}
+
+module.exports = { createEntitlementStore };

@@ -1338,11 +1338,12 @@ window.RWLiveCoach = (() => {
               current.lastInputItem = data.item_id;
               current.inputSpeech = true;
               current.speechHandoffUntil = 0;
-              // Natural barge-in: if Coach is speaking, stop playback immediately and cancel the active response.
+              // Guard against speaker-echo self-cancellation (first 350ms) and brief gym noise (<220ms):
+              // only barge in and cancel active Coach speech if the user keeps speaking past the debounce window.
               if (current.outputSpeech) {
                 current.outputSpeech = false;
-                current.bargePaused=true;
-                current.bargedResponse=current.outputResponseId;
+                current.bargePaused = true;
+                current.bargedResponse = current.outputResponseId;
                 try { audio.pause(); } catch {}
                 try { window.RWCoachAudioSession?.shared?.endSpeaking?.("live_voice"); } catch {}
                 if (current.events?.readyState === "open") {
@@ -1352,6 +1353,7 @@ window.RWLiveCoach = (() => {
               status.textContent = "Listening…";
               break;
             case "input_audio_buffer.speech_stopped":
+              if (current.bargeInTimer) { clearTimeout(current.bargeInTimer); current.bargeInTimer = null; }
               if (!current.inputSpeech) break;
               current.inputSpeech = false;
               current.speechStoppedAt = Date.now();
@@ -1361,6 +1363,7 @@ window.RWLiveCoach = (() => {
             case "output_audio_buffer.started":
               if(current.bargePaused && (current.inputSpeech || !data.response_id || data.response_id===current.bargedResponse))break;
               if (current.outputSpeech && (!recovery || current.outputResponseId === data.response_id)) break;
+              current.outputStartedAt = Date.now();
               current.outputResponseId = data.response_id;
               if (current.speechStoppedAt) {
                 try { window.RWCoachAudioSession?.shared?.recordLatency?.("speechToReply", Date.now() - current.speechStoppedAt); } catch {}

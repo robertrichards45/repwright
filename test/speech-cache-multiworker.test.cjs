@@ -38,11 +38,18 @@ test("four processes writing the same cue at once leave one complete, private fi
   fs.rmSync(dir, {recursive:true, force:true});
 });
 
-test("a planted hard link to the cache entry is never served", async () => {
+test("a planted hard link to the cache entry is never served", async t => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "rw-speech-"));
   await worker(dir, 1);
   const file = path.join(dir, fs.readdirSync(dir).find(f => f.endsWith(".audio")));
-  fs.linkSync(file, path.join(dir, "planted"));
+  try {
+    fs.linkSync(file, path.join(dir, "planted"));
+  } catch (e) {
+    fs.rmSync(dir, {recursive:true, force:true});
+    if (process.platform !== "win32" || e?.code !== "EPERM") throw e;
+    t.skip("Windows sandbox does not permit hardlink creation");
+    return;
+  }
   const r = await worker(dir, 7);
   assert.match(r.out, /^miss:4003$/, "a multiply-linked file must not be trusted");
   fs.rmSync(dir, {recursive:true, force:true});

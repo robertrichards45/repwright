@@ -2,7 +2,7 @@
 const http = require("http");
 const fs = require("fs");
 const path = require("path");
-const { timingSafeEqual, createHash, createHmac } = require("node:crypto");
+const { timingSafeEqual, createHash, createHmac, randomUUID } = require("node:crypto");
 const { selectProvider, requestCompletion, completeForFeature, ProviderError } = require("./ai-provider");
 const { liveModel, retirement } = require("./model-lifecycle");
 function retiringModels(env = process.env) {
@@ -12,8 +12,11 @@ function retiringModels(env = process.env) {
 const { createGenericSpeechCache } = require("./generic-speech-cache");
 const { createUsageLedger } = require("./ai-usage");
 const { createRequestGate, createRouteWindow } = require("./ai-request-limits");
+const { createLiveBudgetGuard } = require("./ai-budget-store");
+const { buildBusinessSummary } = require("./owner-business-advisor");
 const { evaluateOperations } = require("./owner-ops-monitor");
 const requestGate = createRequestGate(process.env);
+const budgetGuard = createLiveBudgetGuard(process.env);
 if (requestGate.invalid.length) console.warn("AI paused: invalid limit settings:", requestGate.invalid.join(", "));
 
 const { lookup, barcodeValid } = require("./barcode");
@@ -100,6 +103,9 @@ const FEEDBACK = createFeedbackStore(process.env.RW_FEEDBACK_FILE, {publicDir:PU
 // Live sandbox diagnostics live next to the problem-report file (same private volume). RW_OWNER_KEY unlocks the
 // Owner Center; without it the dashboard endpoints answer 503 and nothing can be read back.
 const { createDiagnosticsStore } = require("./diagnostics-store");
+const { createEntitlementStore } = require("./entitlement-store");
+const { verifyTransactionPayload, parseAppleServerNotification } = require("./subscription-verifier");
+const { createAccountPurgeService } = require("./account-purge");
 const DIAG_DIR = process.env.RW_DIAGNOSTICS_DIR?.trim() || (process.env.RW_FEEDBACK_FILE ? path.dirname(process.env.RW_FEEDBACK_FILE) : "");
 const DIAG = createDiagnosticsStore(DIAG_DIR, {publicDir:PUB, ownerKey:process.env.RW_OWNER_KEY || "", warn:console.warn});
 const { createCoachMemoryStore } = require("./coach-memory-store");
@@ -116,13 +122,62 @@ const allowMemory = createRouteWindow({requests:60});
 const MEMORY_ROUTES = createCoachMemoryRoutes(MEMORY_STORE, {
   send, readBody, sameOrigin:sameDeviceOrigin, allowRate:allowMemory,
 });
+const ENTITLEMENTS = createEntitlementStore(process.env.RW_ENTITLEMENTS_FILE?.trim() || (DIAG_DIR ? path.join(DIAG_DIR, "entitlements.json") : ""));
+const VERIFIED_SUBS = new Map();
+const ACCOUNT_PURGE = createAccountPurgeService({
+  tombstoneFile: DIAG_DIR ? path.join(DIAG_DIR, "account-tombstones.json") : "",
+  onPurgeEntitlements: id => {
+    VERIFIED_SUBS.delete(id);
+    if (process.env.NODE_ENV !== "production" && !process.env.RAILWAY_ENVIRONMENT && process.env.RW_SIMULATE_PURGE_FAILURE === "entitlements") return false;
+    return ENTITLEMENTS.purgeSubject(id);
+  },
+  onPurgeSync: id => {
+    if (process.env.NODE_ENV !== "production" && !process.env.RAILWAY_ENVIRONMENT && process.env.RW_SIMULATE_PURGE_FAILURE === "sync") return false;
+    VERIFIED_SUBS.delete(id);
+    if (DIAG_DIR && path.isAbsolute(DIAG_DIR)) {
+      const syncFiles = [
+        path.join(DIAG_DIR, `sync-${id}.json`),
+        path.join(DIAG_DIR, "sync", `${id}.json`),
+      ];
+      for (const sf of syncFiles) {
+        try {
+          if (fs.existsSync(sf)) fs.unlinkSync(sf);
+          if (fs.existsSync(sf)) return false;
+        } catch {
+          return false;
+        }
+      }
+    }
+    if (MEMORY_STORE && MEMORY_STORE.enabled && typeof MEMORY_STORE.deleteAccountCompletely === "function") {
+      const syncOwner = id.startsWith("acct_") ? `account:${id.slice(5)}` : `device:${id}`;
+      const res = MEMORY_STORE.deleteAccountCompletely(syncOwner);
+      if (!res?.ok || res?.verifiedZeroRemaining !== true) return false;
+      if (syncOwner !== `device:${id}`) {
+        const devRes = MEMORY_STORE.deleteAccountCompletely(`device:${id}`);
+        if (!devRes?.ok || devRes?.verifiedZeroRemaining !== true) return false;
+      }
+    }
+    return !VERIFIED_SUBS.has(id);
+  },
+  onPurgeCoachMemory: owner => {
+    if (process.env.NODE_ENV !== "production" && !process.env.RAILWAY_ENVIRONMENT && process.env.RW_SIMULATE_PURGE_FAILURE === "coachMemory") return false;
+    if (!MEMORY_STORE || !MEMORY_STORE.enabled || typeof MEMORY_STORE.deleteAccountCompletely !== "function") return true;
+    const res = MEMORY_STORE.deleteAccountCompletely(owner);
+    return res?.ok === true && res?.verifiedZeroRemaining === true;
+  },
+});
+const usageSummaryCache = { file:"", mtimeMs:0, size:0, value:null };
 function usageSummary() {
   // Counts by feature from the private AI usage ledger (no content, no cost estimate).
   const file = process.env.RW_USAGE_LEDGER_FILE;
   if (!file) return null;
   try {
+    const st = fs.statSync(file);
+    if (usageSummaryCache.file === file && usageSummaryCache.mtimeMs === st.mtimeMs && usageSummaryCache.size === st.size && usageSummaryCache.value) {
+      return usageSummaryCache.value;
+    }
     const now = Date.now(), byFeature = {}, day = {}, week = {};
-    for (const line of require("fs").readFileSync(file, "utf8").split("\n")) {
+    for (const line of fs.readFileSync(file, "utf8").split("\n")) {
       if (!line) continue;
       let e; try { e = JSON.parse(line); } catch { continue; }
       const t = Date.parse(e.date || ""), f = String(e.feature || "other").slice(0, 40);
@@ -130,7 +185,9 @@ function usageSummary() {
       if (now - t < 864e5) day[f] = (day[f] || 0) + 1;
       if (now - t < 7 * 864e5) week[f] = (week[f] || 0) + 1;
     }
-    return {byFeature, day, week};
+    const value = {byFeature, day, week};
+    usageSummaryCache.file = file; usageSummaryCache.mtimeMs = st.mtimeMs; usageSummaryCache.size = st.size; usageSummaryCache.value = value;
+    return value;
   } catch { return null; }
 }
 const recordUsage = createUsageLedger(process.env.RW_USAGE_LEDGER_FILE, {publicDir:PUB, warn:console.warn});
@@ -369,18 +426,18 @@ const server = http.createServer(async (req, res) => {
       const q = Object.fromEntries(new URL(req.url, "http://x").searchParams);
       const noStore = {"Cache-Control":"no-store"};
       if (p === "/api/owner/diagnostics" && req.method === "GET") {
-        const report = DIAG.report(q);
-        const usage = usageSummary();
-        const dailyRequests = usage?.day ? Object.values(usage.day).reduce((s, n) => s + (Number(n) || 0), 0) : 0;
-        const openSupportTickets = Array.isArray(report?.issues) ? report.issues.filter(i => i?.status === "open").length : 0;
+        const report = DIAG.report(q), usage = usageSummary(), budget = budgetGuard.status();
+        const requests = requestGate.status();
+        const openSupportTickets = FEEDBACK.enabled ? FEEDBACK.list({status:"open", limit:500}).length : 0;
         const opsStatus = evaluateOperations({
-          dailyRequests,
-          dailyLimit: requestGate.dailyLimit > 0 ? requestGate.dailyLimit : 0,
-          providerHealthy: !!PROVIDER,
-          aiPaused: !!requestGate.paused,
+          dailyRequests: requests.dailyRequests,
+          dailyLimit: requests.dailyLimit,
+          providerConfigured: !!PROVIDER,
+          aiPaused: requests.paused,
           openSupportTickets,
+          coverageLimited: true,
         });
-        return send(res, 200, {...report, usage, opsStatus}, undefined, noStore);
+        return send(res, 200, {...report, usage, budget, opsStatus, requestCounter:requests}, undefined, noStore);
       }
       if (p === "/api/owner/diagnostics/directive" && req.method === "GET") {
         const text = DIAG.directive(q.id || "");
@@ -391,7 +448,107 @@ const server = http.createServer(async (req, res) => {
         const r = await DIAG.setStatus(body?.id, body?.status, body?.note || "");
         return r.ok ? send(res, 200, {ok:true}, undefined, noStore) : send(res, r.status, {error:"Couldn't update the issue."});
       }
+      if (p === "/api/owner/feedback" && req.method === "GET") {
+        return send(res, 200, {enabled:FEEDBACK.enabled, items:FEEDBACK.list(q)}, undefined, noStore);
+      }
+      if (p === "/api/owner/feedback/status" && req.method === "POST") {
+        let body; try { body = await readBody(req, 4000); } catch { return send(res, 400, {error:"Invalid request."}); }
+        const r = await FEEDBACK.setStatus(body?.id, body?.status, body?.note || "");
+        return r.ok ? send(res, 200, {ok:true}, undefined, noStore) : send(res, r.status, {error:"Couldn't update the support ticket."});
+      }
+      if (p === "/api/owner/entitlements" && req.method === "GET") {
+        const sum = ENTITLEMENTS.listSummary();
+        const b = budgetGuard.status();
+        const openTickets = FEEDBACK.enabled ? FEEDBACK.list({ status: "open" }).length : 0;
+        const businessSummary = buildBusinessSummary({
+          activeSubscribers: sum.activeSubscriptionCount,
+          lifetimeGrants: sum.activeLifetimeCount,
+          aiSpendUsd: b?.totalUsd || 0,
+          openTickets,
+        });
+        return send(res, 200, { ...sum, businessSummary }, undefined, noStore);
+      }
+      if (p === "/api/owner/entitlements/grant" && req.method === "POST") {
+        let body; try { body = await readBody(req, 4000); } catch { return send(res, 400, {error:"Invalid request."}); }
+        const r = ENTITLEMENTS.grantLifetimeElite({subject:body?.subject, reason:body?.reason});
+        return r.ok ? send(res, 200, r, undefined, noStore) : send(res, 400, r, undefined, noStore);
+      }
+      if (p === "/api/owner/entitlements/revoke" && req.method === "POST") {
+        let body; try { body = await readBody(req, 4000); } catch { return send(res, 400, {error:"Invalid request."}); }
+        const r = ENTITLEMENTS.revokeGrant({subject:body?.subject, grantId:body?.grantId, reason:body?.reason});
+        return r.ok ? send(res, 200, r, undefined, noStore) : send(res, 404, r, undefined, noStore);
+      }
       return send(res, 404, {error:"Not found."});
+    }
+    if (p === "/api/entitlements" && req.method === "GET") {
+      const noStore = {"Cache-Control":"no-store"};
+      const passHeader = typeof req.headers["x-rw-pass"] === "string" ? req.headers["x-rw-pass"] : "";
+      const deviceAuthorized = DEVICE_ACCESS.enabled && DEVICE_ACCESS.authorized(req.headers);
+      const appPass = !!PASS && equalSecret(passHeader, PASS);
+      if (!deviceAuthorized && !appPass) return send(res, 401, {error:"Authentication required."}, undefined, noStore);
+      const subject = createHash("sha256").update(passHeader || String(req.headers.cookie || "device")).digest("hex").slice(0, 32);
+      if (ACCOUNT_PURGE.isDeleted(subject)) return send(res, 410, {error:"Account has been permanently deleted."}, undefined, noStore);
+      return send(res, 200, {ok:true, subject, ...ENTITLEMENTS.resolveForAccount(subject)}, undefined, noStore);
+    }
+    if (p === "/api/subscriptions/verify" && req.method === "POST") {
+      const noStore = {"Cache-Control":"no-store"};
+      if (!sameDeviceOrigin(req)) return send(res, 400, {error:"Invalid subscription verification request."}, undefined, noStore);
+      const passHeader = typeof req.headers["x-rw-pass"] === "string" ? req.headers["x-rw-pass"] : "";
+      const deviceAuthorized = DEVICE_ACCESS.enabled && DEVICE_ACCESS.authorized(req.headers);
+      const appPass = !!PASS && equalSecret(passHeader, PASS);
+      if (!deviceAuthorized && !appPass) return send(res, 401, {error:"Authentication required."}, undefined, noStore);
+      const subject = createHash("sha256").update(passHeader || String(req.headers.cookie || "device")).digest("hex").slice(0, 32);
+      if (ACCOUNT_PURGE.isDeleted(subject)) return send(res, 410, {error:"Account has been permanently deleted."}, undefined, noStore);
+      let body; try { body = await readBody(req, 16384); } catch { return send(res, 400, {error:"Invalid payload."}, undefined, noStore); }
+      const v = verifyTransactionPayload(body);
+      if (!v.ok) return send(res, v.statusCode || 403, {error:v.error}, undefined, noStore);
+      const claim = ENTITLEMENTS.claimTransaction(v.transactionId, subject);
+      if (!claim.ok) {
+        const code = claim.conflict ? 409 : claim.revoked ? 403 : /Durable/i.test(claim.error || "") ? 500 : 400;
+        return send(res, code, {ok:false, error:claim.error}, undefined, noStore);
+      }
+      if (v.active) {
+        const rec = ENTITLEMENTS.recordPurchase({ subject, tier: v.tier, transactionId: v.transactionId, expiresAtMs: v.expiresAtMs, familyShared: v.familyShared });
+        if (!rec.ok) {
+          return send(res, rec.revoked ? 403 : rec.conflict ? 409 : 500, {ok:false, error:rec.error || "Durable purchase write failed."}, undefined, noStore);
+        }
+        VERIFIED_SUBS.set(subject, v);
+        return send(res, 200, {ok:true, subject, ...v, entitlements:rec.entitlements}, undefined, noStore);
+      } else {
+        const rev = ENTITLEMENTS.revokeByTransaction(v.transactionId, v.status);
+        if (!rev.ok) {
+          return send(res, 500, {ok:false, error:rev.error || "Durable transaction revocation write failed."}, undefined, noStore);
+        }
+        VERIFIED_SUBS.delete(subject);
+        return send(res, 200, {ok:true, subject, ...v, entitlements:ENTITLEMENTS.resolveForAccount(subject)}, undefined, noStore);
+      }
+    }
+    if (p === "/api/subscriptions/apple-webhook" && req.method === "POST") {
+      const noStore = {"Cache-Control":"no-store"};
+      const hookSecret = process.env.RW_APPLE_WEBHOOK_SECRET || "";
+      if (hookSecret && !equalSecret(String(req.headers["x-apple-webhook-secret"] || ""), hookSecret)) {
+        return send(res, 401, {error:"Unauthorized webhook."}, undefined, noStore);
+      }
+      let body; try { body = await readBody(req, 32768); } catch { return send(res, 400, {error:"Invalid notification."}, undefined, noStore); }
+      const parsed = parseAppleServerNotification(body);
+      if (!parsed.ok) return send(res, parsed.statusCode || 403, {error:parsed.error}, undefined, noStore);
+      if (!parsed.active) {
+        const rev = ENTITLEMENTS.revokeByTransaction(parsed.transactionId, parsed.notificationType);
+        if (!rev.ok) return send(res, 500, {ok:false, error:rev.error || "Durable revocation write failed."}, undefined, noStore);
+      } else {
+        const ren = ENTITLEMENTS.applyRenewal({
+          transactionId: parsed.transactionId,
+          originalTransactionId: parsed.originalTransactionId,
+          tier: parsed.tier,
+          expiresAtMs: parsed.expiresAtMs,
+          notificationType: parsed.notificationType,
+        });
+        if (!ren.ok) {
+          const code = ren.revoked ? 403 : /Durable/i.test(ren.error || "") ? 500 : 422;
+          return send(res, code, {ok:false, error:ren.error || "Durable renewal write failed."}, undefined, noStore);
+        }
+      }
+      return send(res, 200, {ok:true, ...parsed}, undefined, noStore);
     }
     if (p === "/api/account/delete" && req.method === "POST") {
       const noStore = {"Cache-Control":"no-store"};
@@ -399,7 +556,10 @@ const server = http.createServer(async (req, res) => {
       const passHeader = typeof req.headers["x-rw-pass"] === "string" ? req.headers["x-rw-pass"] : "";
       const deviceAuthorized = DEVICE_ACCESS.enabled && DEVICE_ACCESS.authorized(req.headers);
       const appPass = !!PASS && equalSecret(passHeader, PASS);
-      if (!deviceAuthorized && !appPass) {
+      const sessionAcct = typeof MEMORY_STORE.getSessionAccount === "function"
+        ? MEMORY_STORE.getSessionAccount(String(req.headers.cookie || ""))
+        : null;
+      if (!deviceAuthorized && !appPass && !sessionAcct) {
         return send(res, 401, {error:"Authentication required to delete account data."}, undefined, noStore);
       }
       let body = null;
@@ -407,9 +567,19 @@ const server = http.createServer(async (req, res) => {
       if (body?.confirm !== "DELETE") {
         return send(res, 400, {error:"Confirmation required (confirm: DELETE)."}, undefined, noStore);
       }
+      const subject = sessionAcct
+        ? `acct_${sessionAcct.id}`
+        : createHash("sha256").update(passHeader || String(req.headers.cookie || "device")).digest("hex").slice(0, 32);
+      const coachOwner = sessionAcct ? `account:${sessionAcct.id}` : `device:${subject}`;
+      const purge = await ACCOUNT_PURGE.purgeAccount({ subject, coachOwner });
+      if (!purge.ok) {
+        return send(res, 500, {ok:false, deleted:false, status:purge.status || "incomplete", purge}, undefined, noStore);
+      }
       const clearedCookie = DEVICE_ACCESS.enabled ? DEVICE_ACCESS.disconnect(req.headers) : null;
-      return send(res, 200, {ok:true, deleted:true, disconnected:!!clearedCookie}, undefined,
-        {...noStore, ...(clearedCookie ? {"Set-Cookie":clearedCookie} : {})});
+      const clearMemCookie = typeof MEMORY_STORE.clearSessionCookieHeader === "function" ? MEMORY_STORE.clearSessionCookieHeader() : null;
+      const cookies = [clearedCookie, clearMemCookie].filter(Boolean);
+      return send(res, 200, {ok:true, deleted:true, disconnected:!!clearedCookie, purge}, undefined,
+        {...noStore, ...(cookies.length ? {"Set-Cookie":cookies} : {})});
     }
     if (p === "/api/feedback" && req.method === "POST") {
       const ip = String(req.headers["x-forwarded-for"] || req.socket.remoteAddress).split(",")[0];
@@ -451,6 +621,10 @@ const server = http.createServer(async (req, res) => {
       if (!deviceAuthorized&&!appPass&&!testPass) {
         return send(res,401,{error:DEVICE_ACCESS.enabled?"Connect this device in Settings → AI features.":"Wrong or missing app passcode. Enter it in Settings → AI."});
       }
+      const aiSubject = createHash("sha256").update(passHeader || String(req.headers.cookie || "device")).digest("hex").slice(0, 32);
+      if (ACCOUNT_PURGE.isDeleted(aiSubject)) {
+        return send(res, 410, {error:"This account has been deleted."});
+      }
       if (testPass && !testBudgetLeft()) return send(res, 429, {error:"The test credential's daily AI limit is used up."});
       if (req.headers["x-rw-provider"] !== PROVIDER.name) {
         return send(res, 409, {error:"The AI provider has changed. Close and reopen BeyondRep to review the updated AI settings."});
@@ -487,6 +661,21 @@ const server = http.createServer(async (req, res) => {
         if (lease.code === "paused") return send(res, 503, {error:"AI is paused. Manual workouts and logging still work."});
         return send(res, 429, {error:lease.code === "daily" ? "This server has reached today's AI request limit. Manual workouts and logging still work." : "AI is busy on this server. Try again in a moment.",reason:lease.code === "daily" ? "server_daily_limit" : "server_concurrency"}, undefined, {"Retry-After":String(lease.retryAfter)});
       }
+      const actor = budgetGuard.deriveActorId(passHeader, ip);
+      const operation = randomUUID();
+      const reservation = await budgetGuard.begin({ actor, operation });
+      if (reservation.status !== "admitted") {
+        lease.release();
+        const isPaused = reservation.status === "paused";
+        return send(res, isPaused ? 503 : 429, {
+          error: isPaused
+            ? "AI spending protection paused requests. Manual workouts and logging still work."
+            : "Monthly AI budget limit reached. Manual workouts and logging still work.",
+          reason: reservation.status,
+        }, undefined, isPaused ? undefined : {"Retry-After":"60"});
+      }
+      let budgetOutcome = "unknown";
+      let budgetCharge;
       try {
         if(paidSmoke){
           const directory="/data/coach-release-smoke";
@@ -509,6 +698,8 @@ const server = http.createServer(async (req, res) => {
               const audio = await voiceAttempt("model-check", model,
                 onUsage => guidedSpeech(PROVIDER, check.style, check.voice, check.text, fetch, {model, onUsage}));
               const mime = audio.subarray(0,4).toString() === "RIFF" ? "audio/wav" : "audio/mpeg";
+              budgetOutcome = "billed";
+              budgetCharge = reservation.estimate;
               return send(res, 200, audio, mime, {"Cache-Control":"no-store", "X-RW-Model":model, "X-RW-Ms":String(Date.now() - started)});
             }
             // Text: call the chosen model directly — no silent fallback to the main model.
@@ -516,6 +707,8 @@ const server = http.createServer(async (req, res) => {
             const text = await requestCompletion({...PROVIDER, model}, {system:MODEL_CHECK.TEXT_SYSTEM,
               messages:[{role:"user", content:check.question}], maxTokens:300,
               onUsage:process.env.RW_USAGE_LEDGER_FILE ? event => recordUsage({...event, feature:"model-check", provider:PROVIDER.name, imageCount:0}) : undefined});
+            budgetOutcome = "billed";
+            budgetCharge = reservation.estimate;
             return send(res, 200, {text, model, ms:Date.now() - started}, "application/json", {"Cache-Control":"no-store"});
           } catch (e) {
             const status = e && e.status;
@@ -532,6 +725,8 @@ const server = http.createServer(async (req, res) => {
           const enrichedLive = {...body, context:MEMORY_ROUTES.enrichLiveContext(req, body.context, DEVICE_ACCESS)};
           const sdp = await voiceAttempt("realtime-connect", liveModel(process.env.OPENAI_REALTIME_MODEL?.trim() || "gpt-realtime-1.5"),
             () => startCoachCall(PROVIDER, enrichedLive));
+          budgetOutcome = "billed";
+          budgetCharge = reservation.estimate;
           return send(res, 200, sdp, "application/sdp", {"Cache-Control":"no-store"});
         }
         if (p === "/api/voice" || p === "/api/guided-voice") {
@@ -566,11 +761,29 @@ const server = http.createServer(async (req, res) => {
               } else audio = await generate();
             }
             const mime = audio?.subarray(0,4).toString() === "RIFF" ? "audio/wav" : "audio/mpeg";
-            return audio ? send(res, 200, audio, mime, {"Cache-Control":"no-store"}) : send(res, 400, {error:"Invalid voice selection."});
+            if (audio) {
+              budgetOutcome = "billed";
+              budgetCharge = reservation.estimate;
+              return send(res, 200, audio, mime, {"Cache-Control":"no-store"});
+            }
+            budgetOutcome = "confirmed_no_charge";
+            return send(res, 400, {error:"Invalid voice selection."});
           } catch { return send(res, 502, {error:"AI voice unavailable."}); }
         }
-        return send(res, 200, await aiTask(MEMORY_ROUTES.enrichCoachBody(req, body, DEVICE_ACCESS)));
-      } finally { lease.release(); }
+        const aiResult = await aiTask(MEMORY_ROUTES.enrichCoachBody(req, body, DEVICE_ACCESS));
+        budgetOutcome = "billed";
+        budgetCharge = reservation.estimate;
+        return send(res, 200, aiResult);
+      } finally {
+        lease.release();
+        await budgetGuard.finish({
+          period: reservation.period,
+          actor,
+          operation,
+          outcome: budgetOutcome,
+          ...(budgetOutcome === "billed" ? { charge: budgetCharge ?? reservation.estimate } : {}),
+        }).catch(() => {});
+      }
     }
     // Unknown API paths answer as API errors instead of falling back to the app shell.
     if (p === "/api" || p.startsWith("/api/")) return send(res, 404, {error:"Not found."});
