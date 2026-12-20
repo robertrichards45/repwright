@@ -2,7 +2,7 @@
 const http = require("http");
 const fs = require("fs");
 const path = require("path");
-const { timingSafeEqual, createHash, createHmac } = require("node:crypto");
+const { timingSafeEqual, createHash, createHmac, randomUUID } = require("node:crypto");
 const { selectProvider, requestCompletion, completeForFeature, ProviderError } = require("./ai-provider");
 const { liveModel, retirement } = require("./model-lifecycle");
 function retiringModels(env = process.env) {
@@ -12,7 +12,9 @@ function retiringModels(env = process.env) {
 const { createGenericSpeechCache } = require("./generic-speech-cache");
 const { createUsageLedger } = require("./ai-usage");
 const { createRequestGate, createRouteWindow } = require("./ai-request-limits");
+const { createLiveBudgetGuard } = require("./ai-budget-store");
 const requestGate = createRequestGate(process.env);
+const budgetGuard = createLiveBudgetGuard(process.env);
 if (requestGate.invalid.length) console.warn("AI paused: invalid limit settings:", requestGate.invalid.join(", "));
 
 const { lookup, barcodeValid } = require("./barcode");
@@ -349,7 +351,7 @@ const server = http.createServer(async (req, res) => {
       if (!DIAG.ownerOk(String(req.headers["x-owner-key"] || ""))) return send(res, 401, {error:"Owner key required."});
       const q = Object.fromEntries(new URL(req.url, "http://x").searchParams);
       const noStore = {"Cache-Control":"no-store"};
-      if (p === "/api/owner/diagnostics" && req.method === "GET") return send(res, 200, {...DIAG.report(q), usage:usageSummary()}, undefined, noStore);
+      if (p === "/api/owner/diagnostics" && req.method === "GET") return send(res, 200, {...DIAG.report(q), usage:usageSummary(), budget:budgetGuard.status()}, undefined, noStore);
       if (p === "/api/owner/diagnostics/directive" && req.method === "GET") {
         const text = DIAG.directive(q.id || "");
         return text ? send(res, 200, {text}, undefined, noStore) : send(res, 404, {error:"No such issue."});
@@ -427,6 +429,21 @@ const server = http.createServer(async (req, res) => {
         if (lease.code === "paused") return send(res, 503, {error:"AI is paused. Manual workouts and logging still work."});
         return send(res, 429, {error:lease.code === "daily" ? "This server has reached today's AI request limit. Manual workouts and logging still work." : "AI is busy on this server. Try again in a moment.",reason:lease.code === "daily" ? "server_daily_limit" : "server_concurrency"}, undefined, {"Retry-After":String(lease.retryAfter)});
       }
+      const actor = budgetGuard.deriveActorId(passHeader, ip);
+      const operation = randomUUID();
+      const reservation = await budgetGuard.begin({ actor, operation });
+      if (reservation.status !== "admitted") {
+        lease.release();
+        const isPaused = reservation.status === "paused";
+        return send(res, isPaused ? 503 : 429, {
+          error: isPaused
+            ? "AI spending protection paused requests. Manual workouts and logging still work."
+            : "Monthly AI budget limit reached. Manual workouts and logging still work.",
+          reason: reservation.status,
+        }, undefined, isPaused ? undefined : {"Retry-After":"60"});
+      }
+      let budgetOutcome = "unknown";
+      let budgetCharge;
       try {
         if (p === "/api/model-check") {
           if (PROVIDER.name !== "openai") return send(res, 503, {error:"The model check needs OpenAI."});
@@ -439,6 +456,8 @@ const server = http.createServer(async (req, res) => {
               const audio = await voiceAttempt("model-check", model,
                 onUsage => guidedSpeech(PROVIDER, check.style, check.voice, check.text, fetch, {model, onUsage}));
               const mime = audio.subarray(0,4).toString() === "RIFF" ? "audio/wav" : "audio/mpeg";
+              budgetOutcome = "billed";
+              budgetCharge = reservation.estimate;
               return send(res, 200, audio, mime, {"Cache-Control":"no-store", "X-RW-Model":model, "X-RW-Ms":String(Date.now() - started)});
             }
             // Text: call the chosen model directly — no silent fallback to the main model.
@@ -446,6 +465,8 @@ const server = http.createServer(async (req, res) => {
             const text = await requestCompletion({...PROVIDER, model}, {system:MODEL_CHECK.TEXT_SYSTEM,
               messages:[{role:"user", content:check.question}], maxTokens:300,
               onUsage:process.env.RW_USAGE_LEDGER_FILE ? event => recordUsage({...event, feature:"model-check", provider:PROVIDER.name, imageCount:0}) : undefined});
+            budgetOutcome = "billed";
+            budgetCharge = reservation.estimate;
             return send(res, 200, {text, model, ms:Date.now() - started}, "application/json", {"Cache-Control":"no-store"});
           } catch (e) {
             const status = e && e.status;
@@ -459,6 +480,8 @@ const server = http.createServer(async (req, res) => {
         if (p === "/api/live-coach") {
           const sdp = await voiceAttempt("realtime-connect", liveModel(process.env.OPENAI_REALTIME_MODEL?.trim() || "gpt-realtime-1.5"),
             () => startCoachCall(PROVIDER,body));
+          budgetOutcome = "billed";
+          budgetCharge = reservation.estimate;
           return send(res, 200, sdp, "application/sdp", {"Cache-Control":"no-store"});
         }
         if (p === "/api/voice" || p === "/api/guided-voice") {
@@ -493,11 +516,29 @@ const server = http.createServer(async (req, res) => {
               } else audio = await generate();
             }
             const mime = audio?.subarray(0,4).toString() === "RIFF" ? "audio/wav" : "audio/mpeg";
-            return audio ? send(res, 200, audio, mime, {"Cache-Control":"no-store"}) : send(res, 400, {error:"Invalid voice selection."});
+            if (audio) {
+              budgetOutcome = "billed";
+              budgetCharge = reservation.estimate;
+              return send(res, 200, audio, mime, {"Cache-Control":"no-store"});
+            }
+            budgetOutcome = "confirmed_no_charge";
+            return send(res, 400, {error:"Invalid voice selection."});
           } catch { return send(res, 502, {error:"AI voice unavailable."}); }
         }
-        return send(res, 200, await aiTask(body));
-      } finally { lease.release(); }
+        const aiResult = await aiTask(body);
+        budgetOutcome = "billed";
+        budgetCharge = reservation.estimate;
+        return send(res, 200, aiResult);
+      } finally {
+        lease.release();
+        await budgetGuard.finish({
+          period: reservation.period,
+          actor,
+          operation,
+          outcome: budgetOutcome,
+          ...(budgetOutcome === "billed" ? { charge: budgetCharge ?? reservation.estimate } : {}),
+        }).catch(() => {});
+      }
     }
     // Unknown API paths answer as API errors instead of falling back to the app shell.
     if (p === "/api" || p.startsWith("/api/")) return send(res, 404, {error:"Not found."});
