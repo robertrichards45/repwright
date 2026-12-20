@@ -1935,6 +1935,21 @@ test("a typed body measurement parses only one named reading with its own unit",
     assert.equal(C.parseScopedPrescription("make lunges 3x8 on sunday").dow, 0);
     assert.equal(C.parseSetTargetChange("add a set to curls in my Monday workout").scope, "date");
   });
+  test("an exercise added before or after another one keeps where it goes", () => {
+    assert.deepEqual(C.parseExerciseListChange("add face pulls after bench on monday"), {action:"add", exercise:"face pulls", sets:null, reps:null, dow:1, scope:null, after:"bench"});
+    assert.deepEqual(C.parseExerciseListChange("add face pulls on monday after bench"), {action:"add", exercise:"face pulls", sets:null, reps:null, dow:1, scope:null, after:"bench"});
+    assert.deepEqual(C.parseExerciseListChange("add curls to my pull day before rows"), {action:"add", exercise:"curls", sets:null, reps:null, dow:null, scope:null, dayName:"pull", before:"rows"});
+    assert.equal(C.parseExerciseListChange("add 3 sets of curls after rows on friday").sets, 3);
+    assert.equal(C.parseExerciseListChange("put face pulls after bench on monday"), null);
+    const lib = [{id:"bench", n:"Bench press", p:"push"}, {id:"fp", n:"Face pull", p:"pull"}, {id:"row", n:"Row", p:"pull"}];
+    const program = {weeksTotal:2, blocks:[{weeks:[1, 2], days:[{dow:1, name:"Upper", items:[
+      {exId:"bench", ex:"Bench press", kind:"main", sets:3, reps:"8", rest:120, load:""}, {exId:"row", ex:"Row", kind:"acc", sets:3, reps:"10", rest:90, load:""}]}]}]};
+    const after = C.planExerciseListChange(program, {action:"add", exId:"fp", dow:1, scope:"program", currentWeek:1, afterId:"bench"}, lib);
+    assert.deepEqual(after.next.blocks[0].days[0].items.map(i => i.exId), ["bench", "fp", "row"]);
+    assert.match(after.rows[0].after, /after Bench press$/);
+    const before = C.planExerciseListChange(program, {action:"add", exId:"fp", dow:1, scope:"program", currentWeek:1, beforeId:"bench"}, lib);
+    assert.deepEqual(before.next.blocks[0].days[0].items.map(i => i.exId), ["fp", "bench", "row"]);
+  });
   test("renaming a planned day renames it every week; a logged workout or a food is left to its own editor", () => {
     assert.deepEqual(C.parseDayRename("rename my Monday workout to Push Day"), {dow:1, name:"Push Day"});
     assert.deepEqual(C.parseDayRename("call my friday workout leg day"), {dow:5, name:"Leg Day"});

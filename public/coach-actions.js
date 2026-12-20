@@ -3417,7 +3417,12 @@
     const cleanName = listName;
     let m;
     if ((m = /^(?:add|include|throw in|put in|put) (.+?) (?:to|into|in|on|for) (.+)$/.exec(t))) {
-      let body = m[1], sets = null, reps = null, x;
+      let body = m[1], where = m[2], sets = null, reps = null, x, place = null;
+      // "Add face pulls after bench on Monday", "add curls to my pull day before rows": where in that day it goes.
+      if ((x = /^(.+?) (?:right |just )?(after|before) (?:the |my )?(.+)$/.exec(body))) { body = x[1]; place = {[x[2]]:x[3]}; }
+      else if ((x = /^(.+?) (?:right |just )?(after|before) (?:the |my )?(.+)$/.exec(where)) && (listDayRef(x[1]) || listPlanDayName(x[1]))) { where = x[1]; place = {[x[2]]:x[3]}; }
+      // "Put curls after rows" more often moves a planned exercise, so it's left to the order reader.
+      if (place && (!listName(Object.values(place)[0]) || /^put /.test(t))) return null;
       const words = Object.keys(NUM).join("|"), n = String.raw`(\d{1,3}|${words})`;
       if ((x = new RegExp(String.raw`^${n} sets? of (?:${n} (?:reps? )?(?:of )?)?(.+)$`).exec(body))) { sets = num(x[1]); reps = x[2] != null ? num(x[2]) : null; body = x[3]; }
       else if ((x = new RegExp(String.raw`^(.+?) (?:for )?${n} ?(?:x|by|sets? of) ?${n}(?: reps?)?$`).exec(body))) { body = x[1]; sets = num(x[2]); reps = num(x[3]); }
@@ -3428,12 +3433,13 @@
         if (!(Number.isInteger(mins) && mins >= 1 && mins <= 180)) return null;
         sets = 1; reps = `${mins} min`; body = x[2].replace(/ (?:session|workout)$/, "");
       }
-      const exercise = cleanName(body), dayName = !listDayRef(m[2]) && listPlanDayName(m[2]);
-      const day = listDayRef(m[2]) || (dayName ? {dow:null, scope:null, dayName} : null);
+      const exercise = cleanName(body), dayName = !listDayRef(where) && listPlanDayName(where);
+      const day = listDayRef(where) || (dayName ? {dow:null, scope:null, dayName} : null);
       if (!exercise || !day) return null;
+      if (place) place = {[Object.keys(place)[0]]:listName(Object.values(place)[0])};
       if (sets != null && !(Number.isInteger(sets) && sets >= 1 && sets <= 10)) return {action:"add", exercise, invalidSets:true, ...day};
       if (reps != null && !/ min$/.test(String(reps)) && !(Number.isInteger(reps) && reps >= 1 && reps <= 100)) return {action:"add", exercise, invalidSets:true, ...day};
-      return {action:"add", exercise, sets, reps, ...day};
+      return {action:"add", exercise, sets, reps, ...day, ...(place || {})};
     }
     if ((m = /^(?:take|get) (.+?) (?:out|off)(?: of)?(?: (.+))?$/.exec(t))
       || (m = /^(?:remove|delete|drop|cut|take out|get rid of|leave out|leave off) (.+?)(?: (?:from|out of|off of|off) (.+))?$/.exec(t))) {
@@ -3496,7 +3502,7 @@
     return id ? library.find(x => x.id === id) || null : null;
   }
 
-  function planExerciseListChange(program, {action, exId, dow = null, scope = "program", currentWeek, week = currentWeek, sets = 3, reps = "10", rest = 90, load = ""}, library) {
+  function planExerciseListChange(program, {action, exId, dow = null, scope = "program", currentWeek, week = currentWeek, sets = 3, reps = "10", rest = 90, load = "", afterId = null, beforeId = null}, library) {
     if (action !== "add" && action !== "remove") return {invalid:"I can add or remove one exercise."};
     const ex = library.find(x => x.id === exId);
     if (!ex) return {invalid:"I couldn’t find that exercise in the library."};
@@ -3538,9 +3544,12 @@
         const cardio = ex.p === "cardio";
         const item = {exId, ex:ex.n, kind:cardio ? "cardio" : "acc", sets:s, reps:r, rest:Number(rest) >= 0 && Number(rest) <= 600 ? Number(rest) : 90, load:typeof load === "string" ? load.slice(0, 60) : "", note:""};
         const cool = day.items.findIndex(x => x.kind === "cardio" && /cool|finish/i.test(itemName(x, library)));
-        day.items.splice(cool >= 0 && !cardio ? cool : day.items.length, 0, item);
+        // "After bench" or "before rows" puts it next to that exercise in each day that has it.
+        const anchorId = afterId || beforeId, anchor = anchorId ? day.items.findIndex(x => x.exId === anchorId) : -1;
+        day.items.splice(anchor >= 0 ? anchor + (afterId ? 1 : 0) : cool >= 0 && !cardio ? cool : day.items.length, 0, item);
         count++;
-        if (rows.length < 6) rows.push({label, before:"", after:`add ${ex.n} ${s}×${r}`});
+        const near = anchor >= 0 ? ` ${afterId ? "after" : "before"} ${itemName(day.items[afterId ? anchor : anchor + 1], library)}` : "";
+        if (rows.length < 6) rows.push({label, before:"", after:`add ${ex.n} ${s}×${r}${near}`});
       }
     }
     if (!count) {
