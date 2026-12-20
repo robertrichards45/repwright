@@ -115,6 +115,16 @@ async def main():
         r = await say(f"Add face pulls after deadlifts on {DOWL[nxt]}")
         await expect(r).to_contain_text("in your plan to put")
         check(await page.evaluate(BLOCKS) == original, "an anchor that isn't planned changes nothing")
+        # "Add face pulls to every workout" adds it to each planned day through one review with undo
+        card = await say("Add face pulls to every workout")
+        await expect(card.locator('[data-act="coachChangeConfirm"]')).to_be_visible()
+        check(await page.evaluate(BLOCKS) == original, "the every-workout review saves nothing")
+        await card.locator('[data-act="coachChangeConfirm"]').click()
+        await page.wait_for_function("async () => (await RWDB.get('programs','pa')).blocks.every(b => b.days.every(d => d.items.some(i => i.exId === 'face-pull-cable')))")
+        check(True, "every planned day has face pulls")
+        r = await say("undo that")
+        await expect(r).to_contain_text("Undone.")
+        await restored(); check(True, "undo took face pulls out of every day")
 
         # Removal asks which workouts, then removes it from all future workouts
         r = await say("Remove lunges")

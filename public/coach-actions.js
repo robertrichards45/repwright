@@ -2603,6 +2603,8 @@
     let d = String(raw || "").trim(), scope = null;
     const tail = /\s(only|from now on|going forward|permanently|for good|every week|each week)$/;
     for (let m; (m = tail.exec(d)); d = d.slice(0, m.index)) scope = scope || (m[1] === "only" ? "only" : "program");
+    // "Out of every workout", "from each session", "from all of my training days": the whole plan.
+    if (/^(?:every|each|all(?: of)?(?: my| the| our)?) (?:single )?(?:workouts?|sessions?|training days?|days?)$/.test(d)) return {dow:null, scope:scope === "only" ? null : "program", plan:true, everyDay:true};
     const plural = /\s(?:workouts|sessions)$/.test(d) && !/^(?:all )?(?:my |the |our )?(?:future |upcoming )?workouts$/.test(d);
     d = d.replace(/^(?:all of |all )?(?:my |the |our )/, "").replace(/\s(?:workouts?|sessions?|training|lifts?|day)$/, "").trim();
     if (/^(?:workouts?|plan|program|routine|schedule|training|split|(?:future |upcoming )?workouts?)$/.test(d)) return {dow:null, scope:scope === "only" ? null : "program", plan:true};
@@ -3504,11 +3506,11 @@
     return id ? library.find(x => x.id === id) || null : null;
   }
 
-  function planExerciseListChange(program, {action, exId, dow = null, scope = "program", currentWeek, week = currentWeek, sets = 3, reps = "10", rest = 90, load = "", afterId = null, beforeId = null}, library) {
+  function planExerciseListChange(program, {action, exId, dow = null, scope = "program", currentWeek, week = currentWeek, sets = 3, reps = "10", rest = 90, load = "", afterId = null, beforeId = null, everyDay = false}, library) {
     if (action !== "add" && action !== "remove") return {invalid:"I can add or remove one exercise."};
     const ex = library.find(x => x.id === exId);
     if (!ex) return {invalid:"I couldn’t find that exercise in the library."};
-    if (action === "add" && dow == null) return {invalid:"Which day should I add it to?"};
+    if (action === "add" && dow == null && !everyDay) return {invalid:"Which day should I add it to?"};
     const s = Number(sets), r = String(reps ?? "").trim();
     if (action === "add" && (!(Number.isInteger(s) && s >= 1 && s <= 10) || !/^\d{1,3}(?:\s*[-–]\s*\d{1,3})?(?: min)?$/.test(r))) return {invalid:"Sets must be 1–10 with a rep target."};
     const [a, b] = weekRange(program, scope, currentWeek, week);
@@ -3546,6 +3548,8 @@
         if (i >= 0) { present++; continue; }
         if (day.items.length >= 14) { full++; continue; }
         const cardio = ex.p === "cardio";
+        // "Add face pulls to every workout" leaves a cardio-only day as it is.
+        if (everyDay && !cardio && day.items.every(x => x.kind === "cardio" || x.kind === "warmup")) continue;
         const item = {exId, ex:ex.n, kind:cardio ? "cardio" : "acc", sets:s, reps:r, rest:Number(rest) >= 0 && Number(rest) <= 600 ? Number(rest) : 90, load:typeof load === "string" ? load.slice(0, 60) : "", note:""};
         const cool = day.items.findIndex(x => x.kind === "cardio" && /cool|finish/i.test(itemName(x, library)));
         // "After bench" or "before rows" puts it next to that exercise. A day without exactly one of it stays as it is.
@@ -3712,6 +3716,8 @@
               }
               continue;
             }
+            // A day keeps at least one exercise: a cardio-only day stays when cardio comes out of the lifting days.
+            if (!day.items.some(x => x !== item && x.kind !== "warmup")) continue;
             const before = itemName(item, library);
             day.items.splice(i, 1); count++;
             if (rows.length < 8) rows.push({ label: `${day.name} · weeks ${block.weeks[0]}–${block.weeks.at(-1)}`, before, after: "removed" });
@@ -3918,6 +3924,13 @@
       if (mRepEq) {
         const fromEquip = equipCodeForWord(mRepEq[1]), toEquip = equipCodeForWord(mRepEq[2]);
         if (fromEquip && toEquip && fromEquip !== toEquip) { ops.push({ op: "bulk_replace", fromEquip, toEquip, label: `Swap ${mRepEq[1].toLowerCase()} lifts for ${mRepEq[2].toLowerCase()} versions` }); continue; }
+      }
+      // "Remove all cardio from my plan", "take every plank out of my workouts", "get rid of all the planks".
+      const mRmKind = /^(?:please\s+)?(?:remove|delete|drop|cut|take out|get rid of|take)\s+(?:(all|every|each)\s+(?:of\s+)?)?(?:the\s+|my\s+)?(cardio|planks?)(?:\s+(?:work|sessions?|exercises?|blocks?))?(?:\s+out)?(?:\s+(?:from|of|in|out of)\s+((?:my\s+|the\s+|all\s+(?:of\s+)?my\s+|every\s+|each\s+)?(?:plan|program|workouts?|sessions?|training(?:\s+days?)?)))?$/i.exec(n);
+      if (mRmKind && (mRmKind[1] || mRmKind[3])) {
+        const cardio = /^cardio/i.test(mRmKind[2]);
+        ops.push({ op: "bulk_remove", match: cardio ? "cardio" : "plank", label: cardio ? "Remove cardio from your workouts" : "Remove every plank from your workouts" });
+        continue;
       }
       // 2. Remove every outdoor / high-impact / joint-aggravating exercise
       if (/\bremove\b.*\b(?:outdoor|outside)\b/i.test(n)) { ops.push({ op: "bulk_remove", match: "outdoor" }); continue; }

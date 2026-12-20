@@ -188,3 +188,30 @@ test("cardio said after or at the end of every workout goes in every workout, an
   assert.equal(C.parseScopedPrescription("lower squats by 10 lb next week"), null);
   assert.equal(C.parseScopedPrescription("drop squats to 200 lb next week").changes.load, "200 lb");
 });
+
+test("all cardio or every plank comes out of the plan, but a day never loses its last exercise", () => {
+  const p = big12WeekProgram();
+  const res = C.parseBulkProgramRequest("remove all cardio from my plan", p, { currentWeek: 1 }, LIB);
+  assert.equal(res.title, "Remove cardio from your workouts");
+  assert.ok(res.next.blocks.every(b => b.days.every(d => !d.items.some(i => i.kind === "cardio"))));
+  const planks = C.parseBulkProgramRequest("take every plank out of my workouts", p, { currentWeek: 1 }, LIB);
+  assert.ok(planks.next.blocks.every(b => b.days.every(d => !d.items.some(i => /plank/i.test(i.ex)))));
+  const cardioDay = JSON.parse(JSON.stringify(p));
+  cardioDay.blocks.forEach(b => b.days.push({ dow: 0, name: "Easy cardio", items: [{ exId: "outdoor-run", ex: "Outdoor run", kind: "cardio", sets: 1, reps: "30 min", rest: 0, load: "" }] }));
+  const kept = C.parseBulkProgramRequest("remove all cardio from my plan", cardioDay, { currentWeek: 1 }, LIB);
+  assert.ok(kept.next.blocks.every(b => b.days.find(d => d.name === "Easy cardio").items.length === 1), "a cardio-only day keeps its cardio");
+  assert.equal(C.parseBulkProgramRequest("remove cardio", p, { currentWeek: 1 }, LIB), null);
+});
+
+test("an exercise added to or taken out of every workout changes each planned day, never a cardio-only day", () => {
+  const p = big12WeekProgram();
+  p.blocks.forEach(b => b.days.push({ dow: 0, name: "Easy cardio", items: [{ exId: "outdoor-run", ex: "Outdoor run", kind: "cardio", sets: 1, reps: "30 min", rest: 0, load: "" }] }));
+  const add = C.parseExerciseListChange("add face pulls to every workout");
+  assert.deepEqual([add.action, add.dow, add.scope, add.everyDay], ["add", null, "program", true]);
+  const face = LIB.find(x => x.id === "face-pull-cable") || C.matchExercise("face pulls", LIB);
+  const plan = C.planExerciseListChange(p, { action: "add", exId: face.id, dow: null, scope: "program", currentWeek: 1, everyDay: true }, LIB);
+  assert.ok(plan.next.blocks.every(b => b.days.every(d => d.name === "Easy cardio" ? !d.items.some(i => i.exId === face.id) : d.items.some(i => i.exId === face.id))));
+  assert.ok(C.planExerciseListChange(p, { action: "add", exId: face.id, dow: null, scope: "program", currentWeek: 1 }, LIB).invalid, "without every workout a day is still needed");
+  const remove = C.parseExerciseListChange("take the front plank out of every workout");
+  assert.deepEqual([remove.action, remove.exercise, remove.scope], ["remove", "front plank", "program"]);
+});
