@@ -813,3 +813,6 @@ details.plan-locks[open]>summary{color:inherit}
 .ex-art-zoom-wrap img{transform-origin:center center;transition:transform .12s ease-out}
 [data-workout-mode="simple"] .ex-prev-detail,[data-workout-mode="simple"] .coach-inline-tip{display:none}
 .fuel-dashboard a:not(.btn):not(.fp-btn):not(.qa),.fuel-card a:not(.btn):not(.fp-btn):not(.qa){min-height:44px;display:inline-flex;align-items:center}
+
+/* Recovery is a standalone control in the Fuel alignment card, not an inline prose link. */
+#unifiedHealthFuelCard a[href="#recovery"]{display:inline-flex;align-items:center;min-inline-size:44px;min-block-size:44px}
