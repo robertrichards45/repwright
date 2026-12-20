@@ -2,6 +2,7 @@ import SwiftUI
 import WatchConnectivity
 import WatchKit
 import WidgetKit
+import AVFoundation
 
 // MARK: - Data from the phone
 // Application context, key "payload", a JSON string. Read-only on the watch:
@@ -51,6 +52,15 @@ final class PhoneLink: NSObject, ObservableObject, WCSessionDelegate {
   @Published var coachReply = ""
   @Published var coachBusy = false
   private var coachRequestID: String?
+  @Published private(set) var coachVoiceID: String?
+  @Published private(set) var coachVoicePlaying = false
+  @Published private(set) var coachVoiceStatus = ""
+  private var voiceGeneration: UUID?
+  private var voiceBytes = Data()
+  private var cachedVoice: (id: String, bytes: Data, expires: Date)?
+  private var voicePlayer: AVAudioPlayer?
+  private var voiceSessionActive = false
+  private var coachAutoSpeak = false
   @Published private(set) var phoneReachable = false
   // A tap saved on the watch while the phone was out of reach; delivered by transferUserInfo when it's back.
   @Published var queuedKey: String?
@@ -111,7 +121,7 @@ final class PhoneLink: NSObject, ObservableObject, WCSessionDelegate {
   }
 
   // Coach requests are live only: never queue a spoken command for later execution.
-  func sendCoach(_ words: String) {
+  func sendCoach(_ words: String, speak: Bool) {
     let text = words.trimmingCharacters(in: .whitespacesAndNewlines)
     guard !coachBusy, !text.isEmpty, text.utf16.count <= 400 else { return }
     guard WCSession.isSupported(), WCSession.default.activationState == .activated,
@@ -119,6 +129,9 @@ final class PhoneLink: NSObject, ObservableObject, WCSessionDelegate {
       coachReply = "Open BeyondRep on your iPhone and try again."
       return
     }
+    stopCoachVoice(clear: true)
+    coachVoiceID = nil
+    coachAutoSpeak = speak
     let id = UUID().uuidString
     coachRequestID = id
     coachBusy = true
@@ -142,9 +155,112 @@ final class PhoneLink: NSObject, ObservableObject, WCSessionDelegate {
         self.coachReply = reply["id"] as? String == id
           ? (reply["text"] as? String ?? "No reply. Check your iPhone.")
           : "Update BeyondRep on your iPhone and try again."
+        if reply["id"] as? String == id, reply["speakable"] as? Bool == true {
+          self.coachVoiceID = id
+          if self.coachAutoSpeak { self.playCoachVoice() }
+        }
       }
     }, errorHandler: { _ in failed() })
     DispatchQueue.main.asyncAfter(deadline: .now() + 25) { failed() }
+  }
+
+  // Speak the exact confirmed reply using the chosen AI voice; no system speech fallback.
+  func playCoachVoice() {
+    guard let id = coachVoiceID else { return }
+    stopCoachVoice()
+    let generation = UUID()
+    voiceGeneration = generation
+    if let cached = cachedVoice, cached.id == id, cached.expires > Date() {
+      startCoachPlayer(cached.bytes, generation: generation)
+      return
+    }
+    cachedVoice = nil
+    guard WCSession.isSupported(), WCSession.default.activationState == .activated, WCSession.default.isReachable else {
+      coachVoiceStatus = "Voice needs your connected iPhone."; return
+    }
+    voiceBytes = Data()
+    coachVoiceStatus = "Preparing AI voice…"
+    fetchVoiceChunk(id: id, generation: generation, expectedTotal: nil)
+    DispatchQueue.main.asyncAfter(deadline: .now() + 35) {
+      guard self.voiceGeneration == generation, self.voicePlayer == nil else { return }
+      self.stopCoachVoice()
+      self.coachVoiceStatus = "Voice timed out. Your reply is above."
+    }
+  }
+  private func fetchVoiceChunk(id: String, generation: UUID, expectedTotal: Int?) {
+    let offset = voiceBytes.count
+    let failed = {
+      DispatchQueue.main.async {
+        guard self.voiceGeneration == generation else { return }
+        self.stopCoachVoice()
+        self.coachVoiceStatus = "AI voice could not play. Your reply is above."
+      }
+    }
+    WCSession.default.sendMessage(["action": "coachVoice", "id": id, "offset": offset], replyHandler: { reply in
+      DispatchQueue.main.async {
+        guard self.voiceGeneration == generation, self.coachVoiceID == id else { return }
+        if let error = reply["error"] as? String {
+          self.stopCoachVoice()
+          self.coachVoiceStatus = error
+          return
+        }
+        guard reply["id"] as? String == id, reply["offset"] as? Int == offset,
+              let total = reply["total"] as? Int, total > 0, total <= 2097152,
+              expectedTotal == nil || expectedTotal == total,
+              let chunk = reply["chunk"] as? Data, !chunk.isEmpty, chunk.count <= 49152,
+              offset + chunk.count <= total else { failed(); return }
+        self.voiceBytes.append(chunk)
+        if self.voiceBytes.count == total {
+          let audio = self.voiceBytes
+          self.cachedVoice = (id, audio, Date().addingTimeInterval(60))
+          DispatchQueue.main.asyncAfter(deadline: .now() + 60) {
+            if self.cachedVoice?.id == id { self.cachedVoice = nil }
+          }
+          self.voiceBytes = Data()
+          self.startCoachPlayer(audio, generation: generation)
+        } else { self.fetchVoiceChunk(id: id, generation: generation, expectedTotal: total) }
+      }
+    }, errorHandler: { _ in failed() })
+  }
+  private func startCoachPlayer(_ audio: Data, generation: UUID) {
+    guard voiceGeneration == generation else { return }
+    do {
+      let session = AVAudioSession.sharedInstance()
+      try session.setCategory(.playback, mode: .default, options: [.mixWithOthers])
+      try session.setActive(true)
+      voiceSessionActive = true
+      let player = try AVAudioPlayer(data: audio)
+      voicePlayer = player
+      guard player.prepareToPlay(), player.play() else {
+        stopCoachVoice()
+        coachVoiceStatus = "AI voice playback unavailable. Check your audio output."
+        return
+      }
+      coachVoicePlaying = true
+      coachVoiceStatus = "Playing AI voice"
+      DispatchQueue.main.asyncAfter(deadline: .now() + player.duration + 0.4) {
+        guard self.voiceGeneration == generation else { return }
+        self.stopCoachVoice()
+      }
+    } catch {
+      stopCoachVoice()
+      coachVoiceStatus = "AI voice playback unavailable. Check your audio output."
+    }
+  }
+  func stopCoachVoice(clear: Bool = false) {
+    voiceGeneration = nil
+    voiceBytes = Data()
+    if voicePlayer != nil {
+      voicePlayer?.stop()
+      voicePlayer = nil
+    }
+    if voiceSessionActive {
+      voiceSessionActive = false
+      try? AVAudioSession.sharedInstance().setActive(false, options: [.notifyOthersOnDeactivation])
+    }
+    coachVoicePlaying = false
+    coachVoiceStatus = ""
+    if clear { cachedVoice = nil; coachAutoSpeak = false }
   }
 
   // Live heart rate to the phone, best effort: a missed sample is fine.
@@ -446,6 +562,8 @@ struct WatchCoachButton: View {
 struct WatchCoachView: View {
   @EnvironmentObject var link: PhoneLink
   @State private var draft = ""
+  @AppStorage("watchCoachSpeakReplies") private var speakReplies = true
+  @Environment(\.scenePhase) private var scenePhase
   var body: some View {
     ScrollView {
       VStack(alignment: .leading, spacing: 8) {
@@ -455,8 +573,9 @@ struct WatchCoachView: View {
           .font(.caption).foregroundStyle(Color.brMuted)
         TextField("Ask Coach…", text: $draft)
           .disabled(link.coachBusy)
+        Toggle("Speak replies", isOn: $speakReplies).font(.caption)
         Button("Send") {
-          link.sendCoach(draft)
+          link.sendCoach(draft, speak: speakReplies)
           draft = ""
         }
         .tint(Color.brCrimson)
@@ -465,9 +584,25 @@ struct WatchCoachView: View {
         if !link.coachReply.isEmpty {
           Text(link.coachReply).font(.body).fixedSize(horizontal: false, vertical: true)
         }
+        if link.coachVoiceID != nil {
+          Button(link.coachVoicePlaying || link.coachVoiceStatus == "Preparing AI voice…" ? "Stop voice" : "Hear reply") {
+            if link.coachVoicePlaying || link.coachVoiceStatus == "Preparing AI voice…" { link.stopCoachVoice() } else { link.playCoachVoice() }
+          }
+          .tint(Color.brCrimson)
+        }
+        if !link.coachVoiceStatus.isEmpty {
+          Text(link.coachVoiceStatus).font(.caption).foregroundStyle(Color.brMuted)
+        }
         PhoneConnectionBadge()
       }
       .frame(maxWidth: .infinity, alignment: .leading)
+    }
+    .onDisappear { link.stopCoachVoice(clear: true) }
+    .onChange(of: scenePhase) { _, phase in
+      if phase != .active { link.stopCoachVoice(clear: true) }
+    }
+    .onChange(of: speakReplies) { _, enabled in
+      if !enabled { link.stopCoachVoice(clear: true) }
     }
   }
 }

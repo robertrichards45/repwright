@@ -15,7 +15,7 @@ function harness(overrides = {}) {
     coachGuidedLocalAnswer:async()=>null,coachLocalSchedule:async()=>null,
     coachVoiceChange:async (words,opts)=>{calls.push(words);assert.equal(opts.localOnly,true);assert.equal(opts.watchGuard(),true);return {text:"Review ready",pending:true}},
     coachIsQuestion:()=>true,aiReady:()=>false,hasAiConsent:()=>false, SERVER:{provider:"openai"},
-    AbortController,setTimeout,clearTimeout, ...overrides};
+    AbortController,setTimeout:(fn,ms)=>{const t=setTimeout(fn,ms);if(ms===60000)t.unref();return t;},clearTimeout, ...overrides};
   vm.createContext(ctx);vm.runInContext(relay,ctx);
   return {ctx,replies,calls,run:(patch={})=>ctx.handleWatchCoachRequest({id,text:"replace squats",workoutId:"workout",key:"exercise:set",at:Date.now(),...patch})};
 }
@@ -63,4 +63,44 @@ test("native relay is explicit, live only, and retains existing watch controls",
   assert.match(phone,/onWatchCoachRequest/);assert.match(phone,/completeCoachRequest/);
   assert.match(phone,/"workoutEnded", "skipRest", "skipExercise", "finishWorkout"/);
   assert.match(bridge,/case 'watchCoachReply'/);assert.match(bridge,/watchCoach: /);
+});
+test("spoken response uses selected AI voice and exact confirmed text, once only",async()=>{
+  const calls=[];
+  const h=harness({coachGuidedLocalAnswer:async()=>"Three sets remain.", aiReady:()=>true,hasAiConsent:()=>true,
+    S:{settings:{coachIntensity:"high",coachAdultLanguage:false},voiceStyle:"drill"}, legacyCoachVoice:()=>"ash",
+    RWGuided:{parse:()=>({type:"unknown"}),voices:["ash"]},
+    btoa:s=>Buffer.from(s,"binary").toString("base64"),
+    requestVoiceStudioSample:async(options,signal)=>{calls.push(options);assert.equal(signal.aborted,false);return {size:4,arrayBuffer:async()=>new Uint8Array([1,2,3,4]).buffer}}});
+  h.ctx.window.RW_NATIVE.watchCoachVoice=true;
+  await h.run({text:"how many sets remain?"});
+  const answer=h.replies.find(m=>m.type==="watchCoachReply");
+  assert.equal(answer.speakable,true);
+  await h.ctx.handleWatchCoachVoice({id});
+  assert.equal(calls.length,1);
+  assert.equal(calls[0].text,answer.text);
+  assert.equal(calls[0].style,"drill");assert.equal(calls[0].voice,"ash");assert.equal(calls[0].intensity,"high");
+  assert.equal(h.replies.at(-1).audio,"AQIDBA==");
+  await h.ctx.handleWatchCoachVoice({id});assert.equal(calls.length,1);assert.ok(h.replies.at(-1).error);
+});
+test("stale, unconsented and invalid audio never trigger system speech or repeat the workout write",async()=>{
+  for(const mode of ["scope","consent","oversize","invalid-id"]){
+    let calls=0,scope="chat:owner";
+    const h=harness({coachGuidedLocalAnswer:async()=>"A confirmed answer.",coachChatKey:()=>scope,aiReady:()=>true,
+      hasAiConsent:()=>mode!=="consent",legacyCoachVoice:()=>"ash",RWGuided:{parse:()=>({type:"unknown"}),voices:["ash"]},
+      requestVoiceStudioSample:async()=>{calls++;return {size:2097153}},btoa:()=>{throw Error("must not encode")}});
+    h.ctx.window.RW_NATIVE.watchCoachVoice=true;await h.run();
+    if(mode==="scope")scope="chat:other";
+    await h.ctx.handleWatchCoachVoice({id:mode==="invalid-id"?"bad":id});
+    assert.equal(calls,mode==="oversize"?1:0);assert.equal(h.calls.length,0);
+    const text=h.replies.find(m=>m.type==="watchCoachReply");assert.equal(text.text,"A confirmed answer.");
+    assert.ok(!h.replies.some(m=>m.audio));
+  }
+});
+test("native voice chunks stay bounded, playback uses AI bytes, and stop clears memory",()=>{
+  const read=p=>fs.readFileSync(require("node:path").join(__dirname,"..",p),"utf8");
+  const watch=read("mobile/targets/watch/BeyondRepWatchApp.swift"),phone=read("mobile/modules/beyondrep-watch/ios/BeyondRepWatchModule.swift");
+  assert.match(watch,/AVAudioPlayer\(data: audio\)/);assert.match(watch,/\.mixWithOthers/);
+  assert.match(watch,/chunk.count <= 49152/);assert.match(phone,/offset \+ 49152/);
+  assert.match(phone,/bytes.count <= 2097152/);assert.match(phone,/voiceClip = nil/);
+  assert.doesNotMatch(watch,/AVSpeechSynthesizer/);
 });

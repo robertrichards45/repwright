@@ -1490,9 +1490,24 @@ window.addEventListener("rw-watch-action", event => { void handleWatchAction(eve
 // Watch Coach is a live request/reply, not a queued workout control. The phone is the authority.
 let watchCoachBusy = false;
 const watchCoachSeen = new Set();
+let watchCoachVoiceReply = null, watchCoachVoiceAbort = null;
+function clearWatchCoachSpokenReply() {
+  watchCoachVoiceAbort?.abort(); watchCoachVoiceAbort = null; watchCoachVoiceReply = null;
+  if (window.RW_NATIVE?.watchCoachVoice) native({type:"watchCoachVoiceClear"});
+}
 async function handleWatchCoachRequest(detail) {
   if (!window.RW_NATIVE?.watchCoach || !/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(detail?.id || "")) return;
-  const reply = (text, ok = false) => native({type:"watchCoachReply", id:detail.id, text:String(text).slice(0,600), ok});
+  const reply = (text, ok = false, speakable = ok) => {
+    let line = String(text).trim();
+    // The existing voice endpoint accepts at most 500 characters. The exact same text is displayed and spoken.
+    if (line.length > 500) line = line.slice(0,497).replace(/\s+\S*$/, "") + "…";
+    const canSpeak = speakable && !!window.RW_NATIVE?.watchCoachVoice && chatScope === coachChatKey() && chatScope !== "chat:locked";
+    if (canSpeak) {
+      const entry = watchCoachVoiceReply = {id:detail.id,text:line,scope:chatScope,expires:Date.now()+60000,used:false};
+      setTimeout(() => { if (watchCoachVoiceReply === entry) clearWatchCoachSpokenReply(); },60000);
+    }
+    native({type:"watchCoachReply", id:detail.id, text:line, ok, speakable:canSpeak});
+  };
   if (watchCoachSeen.has(detail.id)) return;
   watchCoachSeen.add(detail.id);
   if (watchCoachSeen.size > 100) watchCoachSeen.delete(watchCoachSeen.values().next().value);
@@ -1508,6 +1523,7 @@ async function handleWatchCoachRequest(detail) {
   if (!words || words.length > 400) return reply("Invalid request. Ask again.");
   if (watchCoachBusy || !current()) return reply("Coach is unavailable, a review is open, or your workout changed. Check BeyondRep on your iPhone and try again.");
   watchCoachBusy = true;
+  clearWatchCoachSpokenReply();
   try {
     const parsed = RWGuided.parse(words);
     if (["confirm","cancel"].includes(parsed.type) || coachApprovalDirection(RWCoachActions.normalize(words), parsed))
@@ -1519,7 +1535,7 @@ async function handleWatchCoachRequest(detail) {
     const result = await coachVoiceChange(words, {localOnly:true, watchGuard:current});
     if (result?.text) {
       const review = result.pending || pendingCoachChange() || coachChangeQuestion || window.__rwProposal;
-      return reply(result.text + (review ? " Review and confirm on your iPhone." : ""), !review);
+      return reply(result.text + (review ? " Review and confirm on your iPhone." : ""), !review, true);
     }
     if (!current()) return reply("Your workout or Coach changed. Check your iPhone and ask again.");
     if (!coachIsQuestion(words)) return reply("I couldn't perform that command from your watch. Ask on your iPhone.");
@@ -1539,6 +1555,41 @@ async function handleWatchCoachRequest(detail) {
   } finally { watchCoachBusy = false; }
 }
 window.addEventListener("rw-watch-coach-request", event => { void handleWatchCoachRequest(event.detail); });
+async function handleWatchCoachVoice(detail) {
+  if (!window.RW_NATIVE?.watchCoachVoice || !/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(detail?.id || "")) return;
+  const reply = (audio,error="") => native({type:"watchCoachVoiceReply", id:detail.id, audio,error});
+  const entry = watchCoachVoiceReply;
+  const current = () => entry && entry === watchCoachVoiceReply && entry.id === detail.id &&
+    entry.scope === coachChatKey() && entry.scope !== "chat:locked" && Date.now() < entry.expires &&
+    appLoaded && !document.hidden && aiReady() && SERVER.provider === "openai" && hasAiConsent("openai");
+  if (!current() || entry.used || watchCoachVoiceAbort) return reply("","AI voice unavailable or expired. Your text reply is still available.");
+  // One paid generation at most for the acknowledged reply; replay uses only the transient device cache.
+  entry.used = true;
+  const controller = watchCoachVoiceAbort = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), 14000);
+  try {
+    const selected = legacyCoachVoice();
+    const voice = RWGuided.voices.includes(selected) ? selected : "auto";
+    const blob = await requestVoiceStudioSample({text:entry.text,style:S.voiceStyle || "motivational",voice,
+      intensity:window.RWPersonalities?.intensityKey?.(S.settings.coachIntensity) || S.settings.coachIntensity || "normal",
+      adult:S.settings.coachAdultLanguage === true}, controller.signal);
+    if (!current() || controller.signal.aborted || !blob.size || blob.size > 2097152) throw new Error("Voice unavailable");
+    const bytes = new Uint8Array(await blob.arrayBuffer());
+    let binary = "";
+    for (let i=0;i<bytes.length;i+=8192) binary += String.fromCharCode(...bytes.subarray(i,i+8192));
+    if (!current() || controller.signal.aborted) throw new Error("Voice expired");
+    reply(btoa(binary));
+  } catch {
+    reply("","Selected AI voice could not play. Your text reply is still available.");
+  } finally {
+    clearTimeout(timeout);
+    if (watchCoachVoiceAbort === controller) watchCoachVoiceAbort = null;
+  }
+}
+window.addEventListener("rw-watch-coach-voice", event => { void handleWatchCoachVoice(event.detail); });
+window.addEventListener("rw-coach-memory-scope", clearWatchCoachSpokenReply);
+window.addEventListener("rw-app-background", clearWatchCoachSpokenReply);
+document.addEventListener?.("visibilitychange", () => { if (document.hidden) clearWatchCoachSpokenReply(); });
 
 // Lock Screen and Dynamic Island card (Live Activity) for the active workout, built from the same live state as the
 // watch. Sent only when it changes; ends when the workout ends or the person turns it off in Settings.

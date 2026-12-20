@@ -5,8 +5,10 @@ import { requireOptionalNativeModule } from 'expo';
 export type WatchStatus = { supported: boolean; activated?: boolean; paired: boolean; installed: boolean; reachable?: boolean };
 type WatchModule = { update(json: string): boolean; status(): WatchStatus; takePending?(): unknown; updateComplication?(json: string): boolean;
   startWatchWorkout?(): Promise<boolean>;
-  completeCoachRequest?(id: string, text: string, ok: boolean): void;
-  addListener(name: 'onWatchAction' | 'onWatchActionsPending' | 'onWatchHeartRate' | 'onWatchCoachRequest', listener: (event: any) => void): { remove(): void } };
+  completeCoachRequest?(id: string, text: string, ok: boolean, speakable: boolean): void;
+  completeCoachVoice?(id: string, audio: string, error: string): void;
+  clearCoachVoice?(): void;
+  addListener(name: 'onWatchAction' | 'onWatchActionsPending' | 'onWatchHeartRate' | 'onWatchCoachRequest' | 'onWatchCoachVoice', listener: (event: any) => void): { remove(): void } };
 const watch = requireOptionalNativeModule<WatchModule>('BeyondRepWatch');
 export const nativeWatchAvailable = !!watch;
 export const watchCoachAvailable = typeof watch?.completeCoachRequest === 'function';
@@ -80,9 +82,9 @@ export function onWatchAction(listener: (action: { action: 'logSet'; key: string
 
 export type WatchCoachRequest = { id: string; text: string; workoutId: string; key: string; at: number };
 const COACH_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-export function completeWatchCoach(id: unknown, reply: unknown, ok: boolean): void {
+export function completeWatchCoach(id: unknown, reply: unknown, ok: boolean, speakable = false): void {
   if (typeof id !== 'string' || !COACH_ID.test(id) || typeof reply !== 'string' || !reply.trim()) return;
-  try { watch?.completeCoachRequest?.(id, reply.slice(0, 600), ok === true); } catch {}
+  try { watch?.completeCoachRequest?.(id, reply.slice(0, 600), ok === true, speakable === true); } catch {}
 }
 export function onWatchCoachRequest(listener: (request: WatchCoachRequest) => void): () => void {
   if (!watchCoachAvailable || !watch?.addListener) return () => {};
@@ -98,6 +100,21 @@ export function onWatchCoachRequest(listener: (request: WatchCoachRequest) => vo
   });
   return () => sub.remove();
 }
+
+export const watchCoachVoiceAvailable = typeof watch?.completeCoachVoice === 'function';
+export function completeWatchCoachVoice(id: unknown, audio: unknown, error: unknown): void {
+  if (typeof id !== 'string' || !COACH_ID.test(id)) return;
+  const bytes = typeof audio === 'string' && audio.length <= 2796204 && /^[A-Za-z0-9+/]*={0,2}$/.test(audio) ? audio : '';
+  try { watch?.completeCoachVoice?.(id, bytes, typeof error === 'string' ? error.slice(0,150) : ''); } catch {}
+}
+export function onWatchCoachVoice(listener: (request: {id:string}) => void): () => void {
+  if (!watchCoachVoiceAvailable || !watch?.addListener) return () => {};
+  const sub = watch.addListener('onWatchCoachVoice', e => {
+    if (typeof e?.id === 'string' && COACH_ID.test(e.id)) listener({id:e.id});
+  });
+  return () => sub.remove();
+}
+export function clearWatchCoachVoice(): void { try { watch?.clearCoachVoice?.(); } catch {} }
 
 const KEY = WATCH_KEY;
 export type QueuedWatchAction = { action: 'logSet' | 'startWorkout' | 'workoutEnded' | 'skipRest' | 'skipExercise' | 'finishWorkout'; key: string; at: number; via: 'message' | 'transfer'; saved?: boolean; actionId?: string; repDelta?: number; weightDelta?: number };
