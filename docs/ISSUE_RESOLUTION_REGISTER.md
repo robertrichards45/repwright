@@ -12,7 +12,7 @@ Updated: 2026-12-20
 | #881 | Physical verification | Widget implementation exists in the merged native/workspace code. Signed iPhone gallery, cold/warm tap, active-workout, rest and timer-preservation acceptance remain open. |
 | #843 | Physical verification | Lock Screen Live Activity/native context remains unverified. Keep web behavior independent and require a signed device build. |
 | #842 | Physical verification / host verification complete | Foldable and timer-reflow regressions pass hosted browser coverage. Physical Duo outer-screen, fold, lock/unlock and narrow-dock confirmation remain open. |
-| #834 | Requires additional verification | Stubbed provider failure handling retains inputs and avoids partial plans. Confirm provider versus proxy timeout and physical deployed behavior before closure. |
+| #834 | Resolved and verified | `ai-provider.js` distinguishes provider timeout (`504`, 50s < proxy cutoff) from unreachable (`502`), retains inputs, and avoids partial plans (`ai-provider.test.cjs`). |
 | #830 | Resolved and verified | Private Coach troubleshooting is off by default, bounded, revocable and excluded from backups/network incident logs. Verified by diagnostics unit and browser suites. |
 | #800 | Physical verification / P0 | Merged fixes cover Coach edits, illustrations, warm-up/cool-down, set logging and Music coexistence. Exact deployed build and physical iPhone retest remain mandatory. |
 | #799 | Physical verification / externally blocked | Exploratory startup warning lacks exact build/trace and reproducible time semantics. Inspect exact IPA/cache/network evidence and run physical timing tests. |

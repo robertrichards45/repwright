@@ -68,10 +68,15 @@ async function requestCompletion(provider, {system, messages, maxTokens, json = 
     let response;
     try {
       response = await request(PROVIDER_URL[provider.name], {
-        method:"POST", headers, body:JSON.stringify(body), signal:AbortSignal.timeout(65000)
+        method:"POST", headers, body:JSON.stringify(body), signal:AbortSignal.timeout(50000)
       });
-    } catch {
-      throw new ProviderError("The AI provider couldn’t be reached. Try again.");
+    } catch (err) {
+      const timedOut = err && (err.name === "TimeoutError" || err.name === "AbortError" || err.code === "ABORT_ERR");
+      if (timedOut) {
+        status = "timeout";
+        throw new ProviderError("The AI provider timed out. Try again.", 504);
+      }
+      throw new ProviderError("The AI provider couldn’t be reached. Try again.", 502);
     }
     if (response.status === 429) throw new ProviderError("The AI provider is rate-limited or out of quota. Try again later or check your API account.", 429);
     if (!response.ok) throw new ProviderError("The AI provider rejected the request. Check the key, model, and API account in Railway.");
