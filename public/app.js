@@ -4540,7 +4540,7 @@ function rememberTrainViewport(){
     return {uid:e.uid,rect:card?.getBoundingClientRect?.()};
   }).filter(({rect})=>rect&&rect.bottom>line&&rect.top<window.innerHeight);
   const visible=visibleCards.find(({rect})=>rect.top>=top&&rect.top<window.innerHeight*.65)||visibleCards[0];
-  trainViewportAnchor=visible?{workout:ACTIVE.id,start:ACTIVE.start,uid:visible.uid,top:visible.rect.top,y:window.scrollY,interaction:trainViewportInteraction}:null;
+  trainViewportAnchor=visible?{workout:ACTIVE.id,start:ACTIVE.start,uid:visible.uid,top:visible.rect.top,y:window.scrollY,hidden:document.hidden,interaction:trainViewportInteraction}:null;
 }
 window.addEventListener("scroll",rememberTrainViewport,{passive:true});
 document.addEventListener("visibilitychange",()=>{if(document.hidden)rememberTrainViewport();});
@@ -4554,7 +4554,10 @@ window.addEventListener("resize",()=>{
   if(trainViewportFrame)cancelAnimationFrame(trainViewportFrame);
   trainViewportFrame=requestAnimationFrame(()=>{
     trainViewportFrame=0;
-    if(anchor&&anchor.interaction===interaction&&interaction===trainViewportInteraction&&Math.abs(window.scrollY-anchor.y)<=2&&
+    // The browser may already have shifted scrollY to anchor the reflow on a
+    // locked screen. Keep the captured exercise, not the browser's guessed anchor.
+    const sameScroll=anchor&&(Math.abs(window.scrollY-anchor.y)<=2||anchor.hidden&&document.hidden);
+    if(anchor&&anchor.interaction===interaction&&interaction===trainViewportInteraction&&sameScroll&&
        route()==="train"&&ACTIVE?.id===anchor.workout&&ACTIVE.start===anchor.start&&!$("#sheet")&&
        !document.activeElement?.matches("input,select,textarea,[contenteditable]")){
       const card=document.getElementById("ex-"+anchor.uid);
@@ -14280,6 +14283,19 @@ VIEWS.settings = () => { const st = S.settings; const tg = (k, l) => `<label cla
   <div class="card row between"><span><b>Subscription & account</b><span class="small mute"> Tier details, Family Sharing privacy & permanent deletion</span></span><a class="btn" href="#subscriptions">Open</a></div>
   <div class="card row between"><span><b>Help & status</b><span class="small mute"> Connection checks, recovery steps and problem reports</span></span><a class="btn" href="#help">Open</a></div>
   <div class="card stack"><h3 id="settingsData" tabindex="-1">Your data</h3><p class="small mute" style="margin:0">Save your backup to Files, iCloud Drive or another device. Restoring merges new plans, workouts and custom fitness tests. Protect the backup file because it contains personal records. Progress photos have a separate encrypted backup. Private whole-workout feedback stays on this device and isn’t in the backup.</p><p class="small" role="status" style="margin:0${backupStatus().due ? ";color:var(--warn)" : ""}">${esc(backupStatus().text)}</p><div class="row"><button class="btn" data-act="backup">Save backup to Files</button><label class="btn" style="cursor:pointer">Restore from Files<input type="file" accept=".json,application/json" id="restore" hidden></label><button class="btn ghost" data-act="wipe" style="color:var(--acc-text)">Delete all data</button></div></div></div>`; };
+// Voice Studio samples must use exactly the selected AI voice, never silently imitate it with phone TTS.
+async function requestVoiceStudioSample({text,style,voice,intensity,adult}, signal) {
+  if (!aiReady() || SERVER.provider !== "openai") throw new Error("AI voice not available. Check your connection and AI settings.");
+  if (!hasAiConsent("openai")) throw new Error("Enable OpenAI in Settings → AI features to hear an AI voice sample.");
+  const response = await fetch("/api/guided-voice", {
+    method:"POST", signal,
+    headers:{"content-type":"application/json", "x-rw-pass":S.settings.aiPass || "", "x-rw-provider":"openai"},
+    body:JSON.stringify({text,style,voice,intensity,adult}),
+  });
+  if (!response.ok) throw new Error("AI voice could not play (HTTP " + response.status + "). Check AI access or try again.");
+  if (!/^audio\//i.test(response.headers.get("content-type") || "")) throw new Error("The AI voice service returned no playable audio.");
+  return response.blob();
+}
 // Owner model check: hear and read the current OpenAI models next to their replacements before the shutdowns.
 let MODEL_CHECK = null;
 const modelCheckPicks = () => (S.modelCheck && typeof S.modelCheck === "object" ? S.modelCheck : (S.modelCheck = {voice:{}, text:{}}));
@@ -14412,47 +14428,61 @@ VIEWS.settings.after = () => {
     const scenarios = P.PREVIEW_SCENARIOS || {};
     const curStyle = S.voiceStyle || "motivational";
     const curInten = P.intensityKey(S.settings.coachIntensity);
+    const curVoice = RWGuided.voices.includes(legacyCoachVoice()) ? legacyCoachVoice() : "auto";
+    let studioAudio = null, studioURL = null, studioRequest = null;
+    function stopStudioPreview() {
+      studioRequest?.abort(); studioRequest = null;
+      if (studioAudio) { studioAudio.pause(); studioAudio = null; }
+      if (studioURL) { URL.revokeObjectURL(studioURL); studioURL = null; }
+    }
     const dlg = sheet(`<div class="stack"><h3>Coach Voice Preview Studio</h3>
       <p class="small mute">Preview normal conversation, workout motivation, countdowns, rest announcements, and post-workout feedback across any personality and intensity.</p>
       <div class="grid2">
         <label class="f">Personality<select id="vpsStyle">${Object.entries(P.labels).map(([k, l]) => `<option value="${k}" ${k === curStyle ? "selected" : ""}>${esc(l)}</option>`).join("")}</select></label>
         <label class="f">Intensity<select id="vpsInten">${Object.entries(P.intensityLabelsFor?.(curStyle) || P.intensityLabels).map(([k, l]) => `<option value="${k}" ${k === curInten ? "selected" : ""}>${esc(l)}</option>`).join("")}</select></label>
       </div>
+      <label class="f">Voice<select id="vpsVoice"><option value="auto" ${curVoice === "auto" ? "selected" : ""}>Match the delivery style</option>${RWGuided.voices.map(v => `<option value="${v}" ${v === curVoice ? "selected" : ""}>${esc(v[0].toUpperCase() + v.slice(1))}</option>`).join("")}</select></label>
       <label class="f">Scenario<select id="vpsScenario">${Object.entries(scenarios).map(([k, sc]) => `<option value="${k}">${esc(sc.label)}</option>`).join("")}</select></label>
       <p class="card small" id="vpsSampleText" style="margin:0">${esc(scenarios.conversation?.text || "")}</p>
       <p class="small mute" id="vpsStatus" role="status" style="margin:0"></p>
-      <div class="row wrap"><button type="button" class="btn pri" id="vpsPlay">Play Voice Sample</button><button type="button" class="btn" id="vpsApply">Use This Personality</button><button type="button" class="btn ghost" data-act="close">Close</button></div>
-    </div>`);
-    const styleSel = $("#vpsStyle", dlg), intenSel = $("#vpsInten", dlg), scenSel = $("#vpsScenario", dlg), sampleBox = $("#vpsSampleText", dlg), statusBox = $("#vpsStatus", dlg);
+      <div class="row wrap"><button type="button" class="btn pri" id="vpsPlay">Play Voice Sample</button><button type="button" class="btn" id="vpsStop">Stop sample</button><button type="button" class="btn" id="vpsApply">Use This Personality</button><button type="button" class="btn ghost" data-act="close">Close</button></div>
+    </div>`, {onDismiss:stopStudioPreview});
+    const styleSel = $("#vpsStyle", dlg), intenSel = $("#vpsInten", dlg), scenSel = $("#vpsScenario", dlg), voiceSel = $("#vpsVoice", dlg), sampleBox = $("#vpsSampleText", dlg), statusBox = $("#vpsStatus", dlg);
     styleSel.onchange = () => {
       const k = intenSel.value;
       intenSel.innerHTML = Object.entries(P.intensityLabelsFor?.(styleSel.value) || P.intensityLabels).map(([v, l]) => `<option value="${v}" ${k === v ? "selected" : ""}>${esc(l)}</option>`).join("");
     };
     scenSel.onchange = () => { sampleBox.textContent = scenarios[scenSel.value]?.text || ""; };
+    $("#vpsStop", dlg).onclick = () => { stopStudioPreview(); statusBox.textContent = "Sample stopped."; };
     $("#vpsPlay", dlg).onclick = async () => {
+      stopStudioPreview();
+      const controller = studioRequest = new AbortController();
       const st = styleSel.value, itn = intenSel.value, txt = scenarios[scenSel.value]?.text || "";
+      const voice = voiceSel.value;
       statusBox.textContent = `Playing ${P.labels[st] || st} (${(P.intensityLabelsFor?.(st) || P.intensityLabels)[itn] || itn})…`;
       try {
-        const res = await fetch("/api/guided-voice", {
-          method: "POST",
-          headers: { "Content-Type": "application/json", ...passHeaders() },
-          body: JSON.stringify({ text: txt, style: st, voice: "auto", intensity: itn, adult: S.settings.coachAdultLanguage === true }),
-        });
-        if (res.ok) {
-          const blob = await res.blob(), url = URL.createObjectURL(blob), audio = new Audio(url);
-          audio.onended = () => URL.revokeObjectURL(url);
-          await audio.play();
-          statusBox.textContent = "Played AI voice sample.";
-          return;
-        }
-      } catch {}
-      const cue = window.speechSynthesis && P.deviceCue(txt, st, itn, window);
-      if (cue) { window.speechSynthesis.cancel(); window.speechSynthesis.speak(cue); statusBox.textContent = "Played device voice sample."; }
-      else statusBox.textContent = "Audio playback unavailable in this environment.";
+        const blob = await requestVoiceStudioSample({text:txt,style:st,voice,intensity:itn,adult:S.settings.coachAdultLanguage === true}, controller.signal);
+        if (studioRequest !== controller || controller.signal.aborted || !dlg.isConnected) return;
+        const url = studioURL = URL.createObjectURL(blob), audio = studioAudio = new Audio(url);
+        const release = () => {
+          if (studioAudio !== audio) return;
+          URL.revokeObjectURL(url); studioAudio = null; studioURL = null; studioRequest = null;
+        };
+        audio.onended = release;
+        audio.onerror = () => { if (studioAudio === audio) statusBox.textContent = "AI voice playback failed. Try again."; release(); };
+        await audio.play();
+        if (studioRequest === controller) statusBox.textContent = "Playing the selected AI voice.";
+      } catch (error) {
+        if (studioRequest !== controller || controller.signal.aborted || !dlg.isConnected) return;
+        stopStudioPreview();
+        statusBox.textContent = error?.message || "AI voice playback unavailable. Try again.";
+      }
     };
     $("#vpsApply", dlg).onclick = async () => {
       S.voiceStyle = styleSel.value;
       S.settings.coachIntensity = P.intensityKey(intenSel.value);
+      S.voiceEngine = voiceSel.value === "auto" || RWGuided.voices.includes(voiceSel.value) ? voiceSel.value : "auto";
+      stopStudioPreview();
       await saveState();
       closeSheet();
       toast(`Coach set to ${P.labels[S.voiceStyle] || S.voiceStyle}.`);
@@ -25444,6 +25474,11 @@ async function coachExerciseList(q,request){
   if(!add&&!context.includes(ex.id))return coachPost(q,`I couldn’t find ${ex.n} in your plan. Nothing changed.`);
   if(request.invalidSets)return coachPost(q,"I can add 1 to 10 sets of 1 to 100 reps. Nothing changed.");
   if(add&&request.dow==null)return coachPost(q,`Which day should I add ${ex.n} to? For example, “add ${ex.n.toLowerCase()} to Thursday.” Nothing changed.`);
+  // "Add face pulls after bench on Monday": the exercise it goes next to has to be in the plan.
+  const anchorName=add?request.after||request.before:null;
+  const anchor=anchorName?RWCoachActions.matchExercise(anchorName,lib,context):null;
+  if(anchorName&&(!anchor||!context.includes(anchor.id)))return coachPost(q,`I couldn’t find “${anchorName}” in your plan to put ${ex.n} next to. Nothing changed.`);
+  if(anchor&&anchor.id===ex.id)return coachPost(q,`${ex.n} can’t go next to itself. Nothing changed.`);
   const named=typeof request.dow==="number"?DOWL[request.dow]:null;
   // "This Thursday" on a Thursday is today's workout, not next week's.
   if(request.scope==="date"&&!request.next&&named&&request.dow===trainingDate().getDay())request={...request,scope:"current"};
@@ -25464,16 +25499,16 @@ async function coachExerciseList(q,request){
   const cardio=ex.p==="cardio";
   const sets=request.sets??(cardio?1:3),reps=request.reps!=null?String(request.reps):cardio?"10 min":"10";
   const plan=RWCoachActions.planExerciseListChange(p,{action:request.action,exId:ex.id,dow,scope:target.scope,currentWeek:curWeek(),week:target.week,
-    sets,reps,rest:cardio?0:90,load:cardio?"":"Could do 2 more reps"},lib);
+    sets,reps,rest:cardio?0:90,load:cardio?"":"Could do 2 more reps",...(anchor?{[request.after?"afterId":"beforeId"]:anchor.id}:{})},lib);
   if(plan.invalid&&dow!=null&&target.scope!=="program"&&target.scope!=="phase"&&["noday","missing"].includes(plan.reason)){
     const day=blockFor(p,target.week)?.days.find(d=>d.dow===dow);
     const when=target.scope==="current"?"today":target.scope==="tomorrow"?"tomorrow":target.scope==="date"?`next ${DOWL[dow]}`:`${DOWL[dow]} in week ${target.week}`;
     if(!day)return coachPost(q,`There’s no workout planned for ${when}. Nothing changed.`);
     if(!add)return coachPost(q,`${when[0].toUpperCase()+when.slice(1)}’s workout is ${day.name}, which doesn’t include ${ex.n}. Nothing changed.`);
   }
-  const title=add?(plan.created?`Add ${ex.n} (${reps}) on ${named}`:`Add ${ex.n} (${sets}×${reps})`):`Remove ${ex.n}`;
+  const title=add?(plan.created?`Add ${ex.n} (${reps}) on ${named}`:`Add ${ex.n} (${sets}×${reps})${anchor?` ${request.after?"after":"before"} ${anchor.n}`:""}`):`Remove ${ex.n}`;
   return offerProgramPlan(q,plan,{title,label,major:!["week","tomorrow","date"].includes(target.scope),
-    reason:add&&plan.created?`${named} had no workout, so it becomes a short cardio day with just ${ex.n}. Your other days and completed workouts stay as they are.`:add?"Only that exercise is added. Your other exercises and completed workouts stay as they are. You can change its sets and weight in Plan.":
+    reason:add&&plan.unanchored?`Only workouts with ${anchor.n} get ${ex.n} next to it. The ${plan.unanchored===1?"workout":`${plan.unanchored} workouts`} without exactly one ${anchor.n} stay as they are, and so do completed workouts.`:add&&plan.created?`${named} had no workout, so it becomes a short cardio day with just ${ex.n}. Your other days and completed workouts stay as they are.`:add?"Only that exercise is added. Your other exercises and completed workouts stay as they are. You can change its sets and weight in Plan.":
       "Only that exercise comes out. Your other exercises and completed workouts stay as they are.",
     confirm:`${title} in ${plan.count||0} planned ${plan.count===1?"workout":"workouts"} (${scopeInSentence(label)}). Should I save it? Earlier versions stay in Edit history.`});
 }
