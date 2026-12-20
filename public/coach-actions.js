@@ -3736,11 +3736,14 @@
             if (rows.length < 8) rows.push({ label: `${day.name} · weeks ${block.weeks[0]}–${block.weeks.at(-1)}`, before, after: `${itemName(item, library)} ${item.sets}×${item.reps}` });
           } else if (op.op === "bulk_rest") {
             if (op.kind && item.kind !== op.kind) continue;
-            const cur = Number(item.rest) || 90;
-            const nxt = op.rest != null ? Math.round(Number(op.rest)) : Math.max(15, Math.min(360, cur + Math.round(Number(op.deltaSeconds) || 30)));
-            if (nxt === cur) continue;
+            // Cardio keeps its own recovery, and a superset's zero rest into its partner stays zero.
+            if (item.kind === "cardio" || libEx?.p === "cardio" || (item.group && !(Number(item.rest) > 0))) continue;
+            const saved = item.rest != null && item.rest !== "" && Number.isFinite(Number(item.rest)) ? Number(item.rest) : null;
+            const cur = saved || 90;
+            const nxt = op.rest != null ? Math.max(0, Math.min(600, Math.round(Number(op.rest)))) : Math.max(15, Math.min(360, cur + Math.round(Number(op.deltaSeconds) || 30)));
+            if (op.rest != null ? saved === nxt : nxt === cur) continue;
             item.rest = nxt; count++;
-            if (rows.length < 8) rows.push({ label: `${itemName(item, library)} · weeks ${block.weeks[0]}–${block.weeks.at(-1)}`, before: `${cur} s rest`, after: `${nxt} s rest` });
+            if (rows.length < 8) rows.push({ label: `${itemName(item, library)} · weeks ${block.weeks[0]}–${block.weeks.at(-1)}`, before: op.rest != null && saved == null ? "default rest" : `${cur} s rest`, after: `${nxt} s rest` });
           } else if (op.op === "bulk_volume") {
             if (item.kind === "cardio") continue;
             const pct = Number(op.percent) || -20;
@@ -3844,6 +3847,47 @@
     return applyOperations(program, proposal, { ...opts, allowLargeScale: true }, library);
   }
 
+  // A rest for the whole plan: "make all my rest periods 90 seconds", "set the rest on my compound lifts to 3 minutes",
+  // "give every accessory 60 seconds of rest", "increase rest by 30 seconds on all my lifts", "take 15 seconds off my rests".
+  // A bare "set my rest to 2 minutes" doesn't say the whole plan, so it needs all, every, a kind of lift, plural rests or
+  // "from now on". Cardio and the zero rest inside a superset are left as they are.
+  function bulkRestRequest(n) {
+    const t = String(n || "").replace(/^(?:(?:can|could|would) you |please |i want to |i'd like to |i would like to |let's |lets )+/, "").replace(/ please$/, "");
+    if (!/\brests?\b/.test(t) || /\b(?:default|timer|today|tonight|tomorrow|yesterday|this workout|right now|last|warm ?ups?|cardio|intervals? training)\b/.test(t)) return null;
+    const each = String.raw`(?:(?:all|every|each)(?: of)? )?(?:my |the |your )?`;
+    const kinds = String.raw`(?:sets|exercises?|lifts?|movements?|workouts?|sessions?|everything|(?:compound|main|big|heavy) (?:lifts?|exercises?|movements?)|compounds|accessor(?:y|ies)(?: (?:lifts?|exercises?|movements?|work))?|isolation(?: (?:lifts?|exercises?|movements?|work))?)`;
+    const among = String.raw`(?: (?:between|for|on|in|across|of|after) ${each}${kinds})?`;
+    const amount = String.raw`(?:\d{1,3}(?:\.5)?|a|an|one|two|three|four|five)(?: |-)?(?:seconds?|secs?|s|minutes?|mins?|m)`;
+    const rests = String.raw`(?:my |the |your )?rests?(?: (?:periods?|times?|intervals?|breaks?))?`;
+    const wide = String.raw`(?: (?:everywhere|across the board|in (?:my|the) (?:plan|program)|in (?:all|every|each) (?:of )?(?:my )?workouts?|from now on|going forward|every week|in every workout|next week|this week|this phase|this block|for the rest of (?:this|the) (?:phase|block)))?`;
+    const shapes = [
+      [0, String.raw`^(?:change|make|set|put|switch|keep) ${each}${rests}${among} (?:to |at )?${amount}${among}${wide}$`],
+      [0, String.raw`^(?:give|use) ${each}${kinds} (?:a |an )?${amount}(?: of)? rests?(?: (?:period|time|interval|break))?(?: between sets)?${wide}$`],
+      [0, String.raw`^rest ${amount} between (?:all )?(?:my |the )?sets (?:on|for|in) ${each}${kinds}${wide}$`],
+      [1, String.raw`^(?:increase|raise|lengthen|extend|bump up|bump) ${each}${rests}${among} by ${amount}${among}${wide}$`],
+      [-1, String.raw`^(?:decrease|reduce|cut|shorten|lower|drop|trim) ${each}${rests}${among} by ${amount}${among}${wide}$`],
+      [1, String.raw`^add ${amount}(?: (?:of|more|extra) rest| (?:of )?extra rest| rest)? (?:to|onto|on) ${each}(?:${rests}${among}|${kinds})${wide}$`],
+      [-1, String.raw`^(?:take|knock|shave|cut|remove|subtract)(?: off)? ${amount}(?: (?:of|less) rest| rest)?(?: off)? (?:from|off|of|on) ${each}(?:${rests}${among}|${kinds})${wide}$`],
+    ];
+    const shape = shapes.find(([, re]) => new RegExp(re).test(t));
+    if (!shape) return null;
+    const sign = shape[0];
+    const kind = /\b(?:(?:compound|main|big|heavy) (?:lifts?|exercises?|movements?)|compounds)\b/.test(t) ? "main" : /\b(?:accessor(?:y|ies)|isolation)\b/.test(t) ? "acc" : null;
+    // The whole plan: all, every, each, everything, a kind of lift, plural rests, or a standing word.
+    const wideSaid = /\b(?:all|every|each|everything|everywhere|across the board|in (?:my|the) (?:plan|program)|from now on|going forward)\b/.test(t)
+      || /\brests\b|\brest (?:periods|times|intervals|breaks)\b/.test(t) || kind || /\b(?:exercises?|lifts?|movements?|workouts?|sessions?)\b/.test(t);
+    if (!wideSaid) return null;
+    const a = /(\d{1,3}(?:\.5)?|an?|one|two|three|four|five)(?: |-)?(seconds?|secs?|s|minutes?|mins?|m)\b/.exec(t);
+    if (!a) return null;
+    const value = /^an?$/.test(a[1]) ? 1 : num(a[1]);
+    const seconds = Math.round(/^m/.test(a[2]) ? value * 60 : value);
+    if (!Number.isFinite(seconds) || (sign ? seconds < 5 || seconds > 300 : seconds < 10 || seconds > 600)) return null;
+    const kindLabel = kind === "main" ? "your main lifts" : kind === "acc" ? "your accessories" : "every exercise";
+    const amountLabel = seconds % 60 === 0 || (seconds > 60 && seconds % 30 === 0) ? `${seconds / 60} min` : `${seconds} s`;
+    const label = sign ? `${amountLabel} ${sign > 0 ? "more" : "less"} rest on ${kindLabel}` : `Rest ${amountLabel} on ${kindLabel}`;
+    return sign ? { op: "bulk_rest", kind, deltaSeconds: sign * seconds, label } : { op: "bulk_rest", kind, rest: seconds, label };
+  }
+
   function parseBulkProgramRequest(text, program, opts = {}, library = []) {
     if (!program || typeof text !== "string" || !text.trim()) return null;
     const raw = text.normalize("NFKC").trim();
@@ -3883,7 +3927,10 @@
       // 4. Change every timed plank to N seconds
       const mPlank = /\b(?:change|make|set)\s+(?:every|all)\s+(?:timed\s+)?planks?\s+(?:to|at)\s+(\d+)\s*(?:s|sec|seconds?)\b/i.exec(n);
       if (mPlank) { ops.push({ op: "bulk_prescribe", match: "plank", reps: `${Number(mPlank[1])} s` }); continue; }
-      // 5. Increase/decrease rest periods for all compound lifts
+      // 5. "Make all my rest periods 90 seconds", "add 30 seconds of rest to every exercise", "set rest on my compound lifts to 3 minutes".
+      const restOp = bulkRestRequest(n);
+      if (restOp) { ops.push(restOp); continue; }
+      // Increase/decrease rest periods for all compound lifts
       if (/\b(?:increase|more|longer)\b.*\brest\b.*\b(?:compound|main)\b/i.test(n)) { ops.push({ op: "bulk_rest", kind: "main", deltaSeconds: 30 }); continue; }
       if (/\b(?:decrease|shorter|less)\b.*\brest\b.*\b(?:compound|main)\b/i.test(n)) { ops.push({ op: "bulk_rest", kind: "main", deltaSeconds: -30 }); continue; }
       // 6. Reduce/increase overall training volume by X%
@@ -3913,7 +3960,14 @@
       if (excludeDays.length) o.excludeDays = excludeDays;
     }
     const scope = scopeOf(normalize(raw)) === "week" ? "week" : scopeOf(normalize(raw)) === "phase" ? "phase" : "program";
-    return applyLargeScaleOperations(program, { scope, title: "Large-scale program update", reason: raw.slice(0, 260), operations: ops }, opts, library);
+    const title = ops.length === 1 && ops[0].label ? ops[0].label : "Large-scale program update";
+    // "Next week" is the week after this one, never this week again; past the plan's last week nothing changes here.
+    let week;
+    if (scope === "week" && /\bnext week\b/.test(normalize(raw)) && Number.isInteger(opts.currentWeek)) {
+      week = opts.currentWeek + 1;
+      if (week > (program.weeksTotal || 52)) return null;
+    }
+    return applyLargeScaleOperations(program, { scope, title, reason: raw.slice(0, 260), operations: ops, ...(week ? { week } : {}) }, opts, library);
   }
 
   function parseSkipWorkingSet(words){
