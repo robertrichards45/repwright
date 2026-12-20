@@ -12556,6 +12556,72 @@ VIEWS.subscriptions.after = () => {
     } finally { btn.disabled = false; }
   };
 };
+
+VIEWS.recovery = () => {
+  const R = window.RWReadiness;
+  const checkIn = S.recoveryCheckIn || { fatigue: 2, soreness: 2, stress: 2, sleepHours: 7, pain: false };
+  const assess = R ? R.assessReadiness({ sessions: SESS, checkIn, exLookup: exOf }) : null;
+  return `<div class="stack"><h1>Recovery & Readiness</h1>
+    ${assess ? `<section class="card stack" id="readinessScoreCard">
+      <div class="row between"><h3>Readiness: ${assess.score !== null ? `${assess.score}/100 (${assess.band})` : "Not measured yet"}</h3><span class="tag">${esc(assess.confidence)} confidence</span></div>
+      <p style="margin:0">${esc(assess.recommendation.summary)}</p>
+      ${assess.recommendation.reasons.length ? `<ul class="small mute" style="margin:0;padding-left:1.2rem">${assess.recommendation.reasons.map(x => `<li>${esc(x)}</li>`).join("")}</ul>` : ""}
+      <p class="small mute" style="margin:0">${esc(assess.disclaimer)}</p>
+      ${ACTIVE && assess.recommendation.volumeMultiplier < 1 ? `<div class="row"><button type="button" class="btn sm pri" id="applyRecoveryTrimBtn">Apply recovery adjustment to active workout</button></div>` : ""}
+    </section>` : ""}
+    <form id="recoveryCheckInForm" class="card stack"><h3>Daily check-in</h3>
+      <div class="grid2">
+        <label class="f">Fatigue (1–5)<input type="number" min="1" max="5" id="recFatigue" value="${Number(checkIn.fatigue || 2)}"></label>
+        <label class="f">Soreness (1–5)<input type="number" min="1" max="5" id="recSoreness" value="${Number(checkIn.soreness || 2)}"></label>
+        <label class="f">Stress (1–5)<input type="number" min="1" max="5" id="recStress" value="${Number(checkIn.stress || 2)}"></label>
+        <label class="f">Sleep (hours)<input type="number" min="0" max="16" step="0.5" id="recSleep" value="${Number(checkIn.sleepHours ?? 7)}"></label>
+      </div>
+      <label class="switch"><input type="checkbox" id="recPain" ${checkIn.pain ? "checked" : ""}> Experiencing joint or sharp pain</label>
+      <div class="row"><button type="submit" class="btn pri">Save check-in</button></div>
+    </form>
+    ${assess?.muscleRecovery?.length ? `<section class="card stack"><h3>Muscle group recovery (96h)</h3>
+      <div class="list">${assess.muscleRecovery.map(m => `<div class="li"><span class="grow"><b>${esc(m.muscle)}</b><span class="small mute">${m.recentSets96h} sets · ${m.hoursSinceLast}h ago</span></span><span class="tag">${esc(m.status)}</span></div>`).join("")}</div>
+    </section>` : ""}
+  </div>`;
+};
+VIEWS.recovery.after = () => {
+  const form = $("#recoveryCheckInForm");
+  if (form) form.onsubmit = async e => {
+    e.preventDefault();
+    S.recoveryCheckIn = {
+      fatigue: Number($("#recFatigue")?.value || 2),
+      soreness: Number($("#recSoreness")?.value || 2),
+      stress: Number($("#recStress")?.value || 2),
+      sleepHours: Number($("#recSleep")?.value || 7),
+      pain: Boolean($("#recPain")?.checked),
+      updatedAt: Date.now(),
+    };
+    await saveState();
+    render();
+    toast("Recovery check-in saved.");
+  };
+  const trimBtn = $("#applyRecoveryTrimBtn");
+  if (trimBtn) trimBtn.onclick = async () => {
+    if (!ACTIVE) return;
+    const prior = JSON.parse(JSON.stringify(ACTIVE));
+    let removed = 0;
+    for (const ex of ACTIVE.exercises || []) {
+      if (ex.kind !== "strength" || ex.skipped) continue;
+      const pending = (ex.sets || []).filter(s => !s.done && s.t !== "w");
+      if (pending.length > 1) {
+        const lastIdx = ex.sets.lastIndexOf(pending[pending.length - 1]);
+        if (lastIdx >= 0) { ex.sets.splice(lastIdx, 1); removed++; }
+      }
+    }
+    await saveActive();
+    render();
+    toast(removed ? `Trimmed ${removed} working set${removed === 1 ? "" : "s"} for recovery.` : "Active workout already at minimum volume.", async () => {
+      ACTIVE = prior;
+      await saveActive();
+      render();
+    });
+  };
+};
 // RW-P50.03: one page listing what Coach uses, where each item came from, and how to change or remove it.
 VIEWS.coachmemory = () => {
   const P = S.profile || {}, mem = RWMemory.normalize(S.coachMemory);
@@ -12706,7 +12772,7 @@ async function coachMemoryAction(act, b) {
 const moreGroups = () => [
   ["Training", [["plan","Program & routines"],["build","Build a program"],["event","Train for an event"],["review","Program review"],...(PROGS["robert-12wk"] ? [["import","Original 12-week plan"]] : []),["pause","Pause for travel or time off"],["fitnesstests","Fitness test preparation"]]],
   ["Coach", [["coach","Coach chat"],["coachcenter","Coach briefing & insights"],["coachmemory","What Coach knows about me"]]],
-  ["Body & nutrition", [["fuel","Nutrition"],["body","Body measurements"],["photos","Private progress photos"]]],
+  ["Body & nutrition", [["fuel","Nutrition"],["recovery","Recovery & readiness"],["body","Body measurements"],["photos","Private progress photos"]]],
   ["Gym tools", [["tools","Plates, warm-ups & 1RM"],["camera","Camera coach (squat, side view)"]]],
   ["You & your data", [["profile","Fitness profile"],["settings","Settings"],["subscriptions","Subscription & account deletion"],["connect","Connections: calendar, Alice, Apple Health"],["share","Share with a trainer"]]],
   ["Help", [["guide","Interactive guide & tutorials"],["help","Help, status & report a problem"],["about","What's in this release"],...(SERVER.owner ? [["owner","Owner Center: testing & reliability"]] : [])]],
