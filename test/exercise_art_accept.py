@@ -19,6 +19,7 @@ async def main():
         page = await ctx.new_page(); page.set_default_timeout(8000)
         page.on("pageerror", lambda e: errors.append(str(e)))
         await page.goto(BASE + "/#library"); await page.wait_for_timeout(800)
+        await page.get_by_role("tab", name="Exercises", exact=True).click()
         # Let the service worker take control first, so illustrations land in its cache (checked offline below).
         await page.wait_for_function("() => navigator.serviceWorker && navigator.serviceWorker.ready", timeout=30000)
         if not await page.evaluate("() => !!navigator.serviceWorker.controller"):

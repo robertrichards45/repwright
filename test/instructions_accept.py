@@ -46,6 +46,7 @@ async def main():
         await page.evaluate("() => navigator.serviceWorker.ready"); await page.reload(); await page.wait_for_timeout(600)
         await ctx.set_offline(True)
         await page.goto(BASE + "/#library"); await page.wait_for_timeout(600)
+        await page.get_by_role("tab", name="Exercises", exact=True).click()
         await page.locator("#libQ").fill("bench press"); await page.wait_for_timeout(200)
         await page.locator("#libList [data-act=exDetail]").first.click()
         await expect(page.locator("#sheet [role=dialog] h2").first).to_be_visible()
