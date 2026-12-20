@@ -29003,7 +29003,7 @@ function pollBrowserWake(name,epoch){
     for(let i=e.resultIndex;i<rows.length;i++){
       const row=rows[i],v=row?.[0];
       if(row?.isFinal===true&&typeof v?.transcript==="string"&&Number.isFinite(v.confidence)&&v.confidence>=0.85&&v.confidence<=1&&norm(v.transcript)===norm("hey "+name)){
-        openCoachAfterWake(event.detail?.command||null);return;
+        openCoachAfterWake();return;
       }
     }
   };

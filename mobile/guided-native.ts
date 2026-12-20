@@ -3,7 +3,7 @@ import { createAudioPlayer, setAudioModeAsync } from 'expo-audio';
 import { File, Paths } from 'expo-file-system';
 import { ExpoSpeechRecognitionModule as recognition } from 'expo-speech-recognition';
 
-import { coachWakePhrase, parseCoachWake, WAKE_COOLDOWN_MS } from './coach-wake';
+import { coachWakePhrase, matchesCoachWake, parseCoachWake, WAKE_COOLDOWN_MS } from './coach-wake';
 
 type ListenResult = { text: string } | { notice: string };
 type NativeAudioState = 'idle' | 'wake' | 'listen' | 'cue' | 'interrupted';
@@ -83,7 +83,7 @@ export async function listenForCoachWake(
     });
     wakeStop = undefined;
     if (audioState === 'wake') audioState = 'idle';
-    wakeNextAt = hit ? Date.now() + 800 : Date.now() + 400;
+    wakeNextAt = Date.now() + 1200;
     if (started) {
       wakeMicReleasedAt = Date.now();
       if (!terminal) {
@@ -104,15 +104,14 @@ export async function listenForCoachWake(
 
   function ended(error = false) {
     if (finished) return;
-    if (error || !started || Date.now() - startedAt < 3500) {
-      wakeFailures = Math.min(5, wakeFailures + 1);
-    } else {
-      wakeFailures = 0;
-    }
+    if (!started || Date.now() - startedAt < 5000) wakeFailures++;
+    else wakeFailures = 0;
     finish(null, true);
-    if (wakeFailures > 0) {
-      const backoff = Math.min(MAX_WAKE_BACKOFF_MS, MIN_WAKE_BACKOFF_MS * Math.pow(2, wakeFailures - 1));
-      wakeNextAt = Date.now() + backoff;
+    if (wakeFailures >= 3) {
+      wakeNextAt = Date.now() + 60000;
+      wakeFailures = 0;
+    } else if (error) {
+      wakeNextAt = Date.now() + 15000;
     }
   }
 
@@ -135,14 +134,20 @@ export async function listenForCoachWake(
       recognition.addListener('result', event => {
         const result = event?.results?.[0];
         if (!result) return;
-        const match = parseCoachWake(name, result.transcript, result.confidence, event.isFinal === true, {
-          allowInterim: true,
-          lastTriggeredAt: wakeLastTriggeredAt,
-          cooldownMs: WAKE_COOLDOWN_MS,
-        });
-        if (match.matched) {
+        const isFinal = event.isFinal === true;
+        if (typeof parseCoachWake === 'function') {
+          const match = parseCoachWake(name, result.transcript, result.confidence, isFinal, {
+            allowInterim: false,
+            lastTriggeredAt: wakeLastTriggeredAt,
+            cooldownMs: typeof WAKE_COOLDOWN_MS === 'number' ? WAKE_COOLDOWN_MS : 1500,
+          });
+          if (match.matched) {
+            wakeFailures = 0;
+            finish({ trailingCommand: match.trailingCommand });
+          }
+        } else if (matchesCoachWake(name, result.transcript, result.confidence, isFinal)) {
           wakeFailures = 0;
-          finish({ trailingCommand: match.trailingCommand });
+          finish({ trailingCommand: null });
         }
       }),
       recognition.addListener('end', () => ended(false)),
@@ -160,7 +165,7 @@ export async function listenForCoachWake(
       lang: 'en-US',
       requiresOnDeviceRecognition: true,
       continuous: true,
-      interimResults: true,
+      interimResults: false,
       contextualStrings: [phrase],
       addsPunctuation: false,
       iosVoiceProcessingEnabled: false,
