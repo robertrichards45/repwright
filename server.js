@@ -131,10 +131,35 @@ const ACCOUNT_PURGE = createAccountPurgeService({
   },
   onPurgeSync: id => {
     if (process.env.NODE_ENV !== "production" && !process.env.RAILWAY_ENVIRONMENT && process.env.RW_SIMULATE_PURGE_FAILURE === "sync") return false;
-    return true;
+    VERIFIED_SUBS.delete(id);
+    if (DIAG_DIR && path.isAbsolute(DIAG_DIR)) {
+      const syncFiles = [
+        path.join(DIAG_DIR, `sync-${id}.json`),
+        path.join(DIAG_DIR, "sync", `${id}.json`),
+      ];
+      for (const sf of syncFiles) {
+        try {
+          if (fs.existsSync(sf)) fs.unlinkSync(sf);
+          if (fs.existsSync(sf)) return false;
+        } catch {
+          return false;
+        }
+      }
+    }
+    if (MEMORY_STORE && MEMORY_STORE.enabled && typeof MEMORY_STORE.deleteAccountCompletely === "function") {
+      const syncOwner = id.startsWith("acct_") ? `account:${id.slice(5)}` : `device:${id}`;
+      const res = MEMORY_STORE.deleteAccountCompletely(syncOwner);
+      if (!res?.ok || res?.verifiedZeroRemaining !== true) return false;
+      if (syncOwner !== `device:${id}`) {
+        const devRes = MEMORY_STORE.deleteAccountCompletely(`device:${id}`);
+        if (!devRes?.ok || devRes?.verifiedZeroRemaining !== true) return false;
+      }
+    }
+    return !VERIFIED_SUBS.has(id);
   },
   onPurgeCoachMemory: owner => {
     if (process.env.NODE_ENV !== "production" && !process.env.RAILWAY_ENVIRONMENT && process.env.RW_SIMULATE_PURGE_FAILURE === "coachMemory") return false;
+    if (!MEMORY_STORE || !MEMORY_STORE.enabled || typeof MEMORY_STORE.deleteAccountCompletely !== "function") return true;
     const res = MEMORY_STORE.deleteAccountCompletely(owner);
     return res?.ok === true && res?.verifiedZeroRemaining === true;
   },
@@ -463,11 +488,25 @@ const server = http.createServer(async (req, res) => {
       const v = verifyTransactionPayload(body);
       if (!v.ok) return send(res, v.statusCode || 403, {error:v.error}, undefined, noStore);
       const claim = ENTITLEMENTS.claimTransaction(v.transactionId, subject);
-      if (!claim.ok) return send(res, claim.conflict ? 409 : claim.revoked ? 403 : 400, {error:claim.error}, undefined, noStore);
-      VERIFIED_SUBS.set(subject, v);
-      if (v.active) ENTITLEMENTS.recordPurchase({ subject, tier: v.tier, transactionId: v.transactionId, expiresAtMs: v.expiresAtMs, familyShared: v.familyShared });
-      else ENTITLEMENTS.revokeByTransaction(v.transactionId, v.status);
-      return send(res, 200, {ok:true, subject, ...v}, undefined, noStore);
+      if (!claim.ok) {
+        const code = claim.conflict ? 409 : claim.revoked ? 403 : /Durable/i.test(claim.error || "") ? 500 : 400;
+        return send(res, code, {ok:false, error:claim.error}, undefined, noStore);
+      }
+      if (v.active) {
+        const rec = ENTITLEMENTS.recordPurchase({ subject, tier: v.tier, transactionId: v.transactionId, expiresAtMs: v.expiresAtMs, familyShared: v.familyShared });
+        if (!rec.ok) {
+          return send(res, rec.revoked ? 403 : rec.conflict ? 409 : 500, {ok:false, error:rec.error || "Durable purchase write failed."}, undefined, noStore);
+        }
+        VERIFIED_SUBS.set(subject, v);
+        return send(res, 200, {ok:true, subject, ...v, entitlements:rec.entitlements}, undefined, noStore);
+      } else {
+        const rev = ENTITLEMENTS.revokeByTransaction(v.transactionId, v.status);
+        if (!rev.ok) {
+          return send(res, 500, {ok:false, error:rev.error || "Durable transaction revocation write failed."}, undefined, noStore);
+        }
+        VERIFIED_SUBS.delete(subject);
+        return send(res, 200, {ok:true, subject, ...v, entitlements:ENTITLEMENTS.resolveForAccount(subject)}, undefined, noStore);
+      }
     }
     if (p === "/api/subscriptions/apple-webhook" && req.method === "POST") {
       const noStore = {"Cache-Control":"no-store"};
@@ -479,15 +518,20 @@ const server = http.createServer(async (req, res) => {
       const parsed = parseAppleServerNotification(body);
       if (!parsed.ok) return send(res, parsed.statusCode || 403, {error:parsed.error}, undefined, noStore);
       if (!parsed.active) {
-        ENTITLEMENTS.revokeByTransaction(parsed.transactionId, parsed.notificationType);
+        const rev = ENTITLEMENTS.revokeByTransaction(parsed.transactionId, parsed.notificationType);
+        if (!rev.ok) return send(res, 500, {ok:false, error:rev.error || "Durable revocation write failed."}, undefined, noStore);
       } else {
-        ENTITLEMENTS.applyRenewal({
+        const ren = ENTITLEMENTS.applyRenewal({
           transactionId: parsed.transactionId,
           originalTransactionId: parsed.originalTransactionId,
           tier: parsed.tier,
           expiresAtMs: parsed.expiresAtMs,
           notificationType: parsed.notificationType,
         });
+        if (!ren.ok) {
+          const code = ren.revoked ? 403 : /Durable/i.test(ren.error || "") ? 500 : 422;
+          return send(res, code, {ok:false, error:ren.error || "Durable renewal write failed."}, undefined, noStore);
+        }
       }
       return send(res, 200, {ok:true, ...parsed}, undefined, noStore);
     }

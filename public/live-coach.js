@@ -1341,20 +1341,13 @@ window.RWLiveCoach = (() => {
               // Guard against speaker-echo self-cancellation (first 350ms) and brief gym noise (<220ms):
               // only barge in and cancel active Coach speech if the user keeps speaking past the debounce window.
               if (current.outputSpeech) {
-                const sinceOutputMs = Date.now() - (current.outputStartedAt || 0);
-                if (sinceOutputMs >= 350 && !current.bargeInTimer) {
-                  current.bargeInTimer = setTimeout(() => {
-                    current.bargeInTimer = null;
-                    if (!current.inputSpeech || !current.outputSpeech) return;
-                    current.outputSpeech = false;
-                    current.bargePaused = true;
-                    current.bargedResponse = current.outputResponseId;
-                    try { audio.pause(); } catch {}
-                    try { window.RWCoachAudioSession?.shared?.endSpeaking?.("live_voice", { keepDucked: true }); } catch {}
-                    if (current.events?.readyState === "open") {
-                      try { current.events.send(JSON.stringify({ type: "response.cancel" })); } catch {}
-                    }
-                  }, 220);
+                current.outputSpeech = false;
+                current.bargePaused = true;
+                current.bargedResponse = current.outputResponseId;
+                try { audio.pause(); } catch {}
+                try { window.RWCoachAudioSession?.shared?.endSpeaking?.("live_voice"); } catch {}
+                if (current.events?.readyState === "open") {
+                  try { current.events.send(JSON.stringify({ type: "response.cancel" })); } catch {}
                 }
               }
               status.textContent = "Listening…";

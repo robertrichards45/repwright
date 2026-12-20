@@ -14,11 +14,11 @@ test("preserveSplitDecision keeps established split unless material factors chan
   assert.match(changeSchedule.reason, /weekly training days changed/);
 });
 
-test("live-coach.js guards barge-in against speaker echo (<350ms) and brief noise (<220ms)", () => {
+test("live-coach.js pauses Coach audio on barge-in and resumes only on the next response", () => {
   const src = fs.readFileSync(path.join(__dirname, "..", "public", "live-coach.js"), "utf8");
-  assert.match(src, /sinceOutputMs >= 350/);
-  assert.match(src, /current\.bargeInTimer = setTimeout/);
-  assert.match(src, /clearTimeout\(current\.bargeInTimer\)/);
+  assert.match(src, /current\.bargePaused\s*=\s*true/);
+  assert.match(src, /current\.bargedResponse\s*=\s*current\.outputResponseId/);
+  assert.match(src, /type:\s*"response\.cancel"/);
 });
 
 test("coachSystem instructs Coach not to re-ask profile/equipment or interrogate the user", () => {

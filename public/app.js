@@ -12613,6 +12613,38 @@ VIEWS.subscriptions.after = () => {
   }
   const restoreBtn = $("#storekitRestoreBtn");
   if (restoreBtn) restoreBtn.onclick = () => native({ type: "storekitRestore" });
+  if (!window._rwStorekitListenerBound) {
+    window._rwStorekitListenerBound = true;
+    window.addEventListener("rw-storekit-result", async ev => {
+      const detail = ev?.detail || {};
+      if (!detail.ok) {
+        if (detail.error && !/cancel/i.test(String(detail.error))) toast(String(detail.error));
+        return;
+      }
+      if (!detail.signedTransactionInfo) return;
+      try {
+        const vr = await fetch("/api/subscriptions/verify", {
+          method: "POST",
+          headers: { "content-type": "application/json", "x-rw-pass": S.settings.aiPass || "" },
+          body: JSON.stringify({ signedTransactionInfo: detail.signedTransactionInfo }),
+        });
+        const vb = await vr.json().catch(() => null);
+        if (!vr.ok || !vb?.ok) {
+          toast(vb?.error || "Could not verify App Store purchase with server.");
+          return;
+        }
+        const er = await fetch("/api/entitlements", { headers: { "x-rw-pass": S.settings.aiPass || "" } });
+        const eb = await er.json().catch(() => null);
+        if (er.ok && eb?.ok && S?.settings) {
+          S.settings.serverTier = eb.tier || vb.tier || "free";
+        }
+        toast(vb.active ? `Subscription active (${vb.tier || "verified"}).` : "Subscription status updated.");
+        render();
+      } catch {
+        toast("Network error verifying purchase. Tap Restore Purchases once back online.");
+      }
+    });
+  }
   const btn = $("#deleteAccountBtn"), statusEl = $("#deleteAccountStatus");
   if (!btn) return;
   btn.onclick = async () => {
