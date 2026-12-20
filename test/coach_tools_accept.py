@@ -105,6 +105,17 @@ async def main():
         t = await page.evaluate("async()=>(await RWDB.get('kv','state')).nutritionTargets")
         assert t == {"protein":180}, t
         print("  ok three actions in one message are reviewed one at a time; each 'yes' answers one review")
+        r = await say("log afternoon tea with milk, set default rest to 150 seconds and aim me at 190 grams of protein a day",
+                      TOOLS([{"tool":"food_log","meal":"snack","items":[{"name":"Afternoon tea with milk","cal":30}]},
+                             {"tool":"setting","key":"restDefault","value":150},{"tool":"nutrition_target","protein":190}]))
+        assert "Log this snack" in r and (await state())["rest"]==120,r
+        n0=len(calls)
+        await page.locator("[data-act=coachChangeCancel]").last.click()
+        await page.wait_for_timeout(400)
+        assert "Afternoon tea with milk" not in await meals() and (await state())["rest"]==120
+        assert await page.locator("[data-act=coachChangeConfirm]").count()==0 and len(calls)==n0
+        assert await page.evaluate("async()=>(await RWDB.get('kv','state')).nutritionTargets")=={"protein":180}
+        print("  ok cancellation discards outstanding model actions without a second provider call")
         n0 = len(calls)
         r = await say("how am I doing against my protein goal?",
                       ["Checking.\n" + TOOLS([{"tool":"read","name":"nutrition","args":{"date":"today"}}]), "You're at 17 g of your 180 g target."])
