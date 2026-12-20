@@ -29264,12 +29264,13 @@ window.addEventListener("rw-coach-wake",event=>{
       stopDeviceWakeCheck("Wake phrase detected on this iPhone. Coach was not opened. Only you can tell whether music kept playing.");
     return;
   }
-  openCoachAfterWake();
+  openCoachAfterWake(event.detail?.command||null);
 });
 // Returning before the microphone handoff delay has elapsed is still a new
 // visit. A wake captured before navigation or backgrounding is no longer fresh.
 function leaveCoachWakeVisit(){++coachWakeVisit;stopDeviceWakeCheck();stopCoachWakeBridge();}
-document.addEventListener("visibilitychange",()=>{if(document.hidden)leaveCoachWakeVisit();else syncCoachWake();});
+document.addEventListener("visibilitychange",()=>{if(document.hidden){leaveCoachWakeVisit();try{window.RWCoachAudioSession?.shared?.handleInterruption?.("background");}catch{}}else{try{window.RWCoachAudioSession?.shared?.recover?.();}catch{}syncCoachWake();}});
+navigator.mediaDevices?.addEventListener?.("devicechange",()=>{try{window.RWCoachAudioSession?.shared?.setRoute?.({kind:"devicechange",bluetooth:true,label:"route_updated"});}catch{}});
 document.addEventListener("focusin",()=>{if(appLoaded&&!coachWakeAllowed())stopCoachWakeBridge();});
 window.addEventListener("hashchange",()=>{++coachWakeVisit;if(route()!=="help")stopDeviceWakeCheck();if(appLoaded)syncCoachWake();});
 window.addEventListener("pagehide",leaveCoachWakeVisit);
