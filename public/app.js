@@ -1487,6 +1487,59 @@ async function handleWatchAction(detail) {
   } finally { watchLogBusy = false; lastWatchSummary = ""; render(); }
 }
 window.addEventListener("rw-watch-action", event => { void handleWatchAction(event.detail); });
+// Watch Coach is a live request/reply, not a queued workout control. The phone is the authority.
+let watchCoachBusy = false;
+const watchCoachSeen = new Set();
+async function handleWatchCoachRequest(detail) {
+  if (!window.RW_NATIVE?.watchCoach || !/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(detail?.id || "")) return;
+  const reply = (text, ok = false) => native({type:"watchCoachReply", id:detail.id, text:String(text).slice(0,600), ok});
+  if (watchCoachSeen.has(detail.id)) return;
+  watchCoachSeen.add(detail.id);
+  if (watchCoachSeen.size > 100) watchCoachSeen.delete(watchCoachSeen.values().next().value);
+  const words = typeof detail.text === "string" ? detail.text.trim() : "";
+  const chatScope = coachChatKey();
+  const current = () => {
+    if (chatScope === "chat:locked" || coachChatKey() !== chatScope || !appLoaded || document.hidden || !Number.isFinite(detail.at) || Math.abs(Date.now() - detail.at) > 15000 ||
+        S.settings.coachMicMuted || coachBusy || coachChangeBusy || pendingCoachChange() || coachChangeQuestion ||
+        coachToolQueue || $("#sheet") || nativeGuidedCaptureId) return false;
+    const live = watchSummary().live;
+    return String(ACTIVE?.id || "") === detail.workoutId && String(live?.key || "") === detail.key;
+  };
+  if (!words || words.length > 400) return reply("Invalid request. Ask again.");
+  if (watchCoachBusy || !current()) return reply("Coach is unavailable, a review is open, or your workout changed. Check BeyondRep on your iPhone and try again.");
+  watchCoachBusy = true;
+  try {
+    const parsed = RWGuided.parse(words);
+    if (["confirm","cancel"].includes(parsed.type) || coachApprovalDirection(RWCoachActions.normalize(words), parsed))
+      return reply("Review and confirm changes on your iPhone.");
+    const local = await coachGuidedLocalAnswer(words) || await coachLocalSchedule(words);
+    if (!current()) return reply("Your workout or Coach changed. Check your iPhone and ask again.");
+    if (typeof local === "string" && local.trim()) return reply(local, true);
+    // Use the same serialized, locally validated voice edit path; guard again when its turn actually starts.
+    const result = await coachVoiceChange(words, {localOnly:true, watchGuard:current});
+    if (result?.text) {
+      const review = result.pending || pendingCoachChange() || coachChangeQuestion || window.__rwProposal;
+      return reply(result.text + (review ? " Review and confirm on your iPhone." : ""), !review);
+    }
+    if (!current()) return reply("Your workout or Coach changed. Check your iPhone and ask again.");
+    if (!coachIsQuestion(words)) return reply("I couldn't perform that command from your watch. Ask on your iPhone.");
+    // Unrecognized questions may use consented AI, but this channel cannot execute provider-proposed tools.
+    if (!aiReady() || !hasAiConsent(SERVER.provider)) return reply("AI Coach is unavailable. Enable AI on your iPhone or ask a workout question.");
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 10000);
+    try {
+      const response = await aiCall({task:"coach",system:coachSystem(words)+"\nWatch read-only answer: respond in at most 450 characters, plain text. Do not propose or execute tools, write changes or say anything was saved. If asked to change anything, direct them to their phone.",messages:[{role:"user",content:words}]}, "Watch Coach", {interactive:false,signal:controller.signal});
+      if (!current() || controller.signal.aborted) return reply("Coach did not confirm a current answer. Ask again.");
+      const answer = typeof response?.text === "string" ? response.text.trim() : "";
+      if (!answer || /`{3}|\b(?:beyondrep-tools|beyondrep-change)\b/i.test(answer)) return reply("Coach did not return a usable answer. Ask on your iPhone.");
+      return reply(answer, true);
+    } finally { clearTimeout(timer); }
+  } catch {
+    reply("Coach could not confirm a reply. Check your iPhone before retrying.");
+  } finally { watchCoachBusy = false; }
+}
+window.addEventListener("rw-watch-coach-request", event => { void handleWatchCoachRequest(event.detail); });
+
 // Lock Screen and Dynamic Island card (Live Activity) for the active workout, built from the same live state as the
 // watch. Sent only when it changes; ends when the workout ends or the person turns it off in Settings.
 let lastLiveActivity = "";
@@ -23440,7 +23493,8 @@ function trainPanelSavedPortionForm(text,workout,blocked){
   void guidedSavedPortionTurn(text,{request,workout,view,valid,take,release});
   return {opened:true};
 }
-async function coachVoiceTurn(words, {confirm = false, temporaryGym, localOnly = false} = {}) {
+async function coachVoiceTurn(words, {confirm = false, temporaryGym, localOnly = false, watchGuard} = {}) {
+  if (watchGuard && !watchGuard()) return {text:"Your workout or Coach changed. Check your iPhone and ask again.",saved:false};
   if (typeof words !== "string" || !words.trim() || words.length > 400) return null;
   const stationHint=parseCoachSettingRequest(words)||pendingCoachChange()?.coachSetting?null:guide.stationConfirmationHint?.(words);
   if(stationHint)return {text:stationHint,saved:false};

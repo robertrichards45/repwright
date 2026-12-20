@@ -14,7 +14,7 @@ import Constants from 'expo-constants';
 import { outdoorRunCommand } from './run-native';
 import { nativeMusicAvailable, nativeMusicCommand } from './music-native';
 import { nativeLiveActivityAvailable, syncLiveActivity, liveActivityEnabled } from './live-activity-native';
-import { nativeWatchAvailable, sendToWatch, onWatchAction, watchStatus, watchSendCause, takePendingWatchActions, onWatchActionsPending, onWatchHeartRate, startWatchWorkout } from './watch-native';
+import { nativeWatchAvailable, sendToWatch, onWatchAction, watchStatus, watchSendCause, takePendingWatchActions, onWatchActionsPending, onWatchHeartRate, startWatchWorkout, watchCoachAvailable, onWatchCoachRequest, completeWatchCoach } from './watch-native';
 import { isHealthDataAvailable, requestAuthorization, queryQuantitySamples, saveWorkoutSample, WorkoutActivityType, authorizationStatusFor, deleteObjects, queryWorkoutSamples } from '@kingstinct/react-native-healthkit';
 import { listenOnce, playGuidedCue, stopGuidedNative, stopGuidedPlayback, listenForCoachWake, stopCoachWake, requestCoachWakePermission, resetWakeBackoff } from './guided-native';
 import { purchaseSubscription, restoreSubscriptions } from './storekit-native';
@@ -115,7 +115,7 @@ async function cancelRest() {
 // react-native-webview's class typings don't line up with React 19.3's; runtime is unaffected.
 const WV: any = WebView;
 
-const BRIDGE = `window.RW_NATIVE = { platform: 'ios', alice: true, guidedCoach: true, coachWake: true, heartRateImport: true, healthWorkoutSave: true, widget: ${JSON.stringify(WIDGET)}, watch: ${JSON.stringify(WATCH)}, heartRateAuto: true, workoutReminders: true, deviceChecks: true, watchKeyV2: true, healthWorkoutDelete: true, healthWorkoutImport: true, watchHealth: ${JSON.stringify(WATCH_HEALTH)}, liveActivity: ${JSON.stringify(LIVE_ACTIVITY)}, textShare: true, outdoorRun: true, appleMusic: ${JSON.stringify(nativeMusicAvailable)}, openSettings: true, version: ${JSON.stringify(VERSION)} }; if (location.origin === ${JSON.stringify(APP_ORIGIN)} && ${JSON.stringify(APP_PASS)}) window.RW_NATIVE.appPass = ${JSON.stringify(APP_PASS)}; window.dispatchEvent(new Event('rw-native')); true;`;
+const BRIDGE = `window.RW_NATIVE = { platform: 'ios', alice: true, guidedCoach: true, coachWake: true, heartRateImport: true, healthWorkoutSave: true, widget: ${JSON.stringify(WIDGET)}, watch: ${JSON.stringify(WATCH)}, heartRateAuto: true, workoutReminders: true, deviceChecks: true, watchKeyV2: true, watchCoach: ${JSON.stringify(WATCH && watchCoachAvailable)}, healthWorkoutDelete: true, healthWorkoutImport: true, watchHealth: ${JSON.stringify(WATCH_HEALTH)}, liveActivity: ${JSON.stringify(LIVE_ACTIVITY)}, textShare: true, outdoorRun: true, appleMusic: ${JSON.stringify(nativeMusicAvailable)}, openSettings: true, version: ${JSON.stringify(VERSION)} }; if (location.origin === ${JSON.stringify(APP_ORIGIN)} && ${JSON.stringify(APP_PASS)}) window.RW_NATIVE.appPass = ${JSON.stringify(APP_PASS)}; window.dispatchEvent(new Event('rw-native')); true;`;
 
 export default function App() {
   const ref = useRef<any>(null);
@@ -172,6 +172,10 @@ export default function App() {
     // Taps the watch queued while the phone was out of reach wait in the module until the web app is ready.
     const stopWatchQueue = WATCH ? onWatchActionsPending(() => deliverWatchQueue()) : () => {};
     // Live heart rate only matters while BeyondRep is in front (it's recorded with the sets being logged).
+    const stopWatchCoach = WATCH && watchCoachAvailable ? onWatchCoachRequest(request => {
+      if (ready.current && ref.current && AppState.currentState === 'active') emitGuided('rw-watch-coach-request', request);
+      else completeWatchCoach(request.id, 'Open BeyondRep on your iPhone and ask again.', false);
+    }) : () => {};
     const stopWatchHr = WATCH_HEALTH ? onWatchHeartRate(e => { if (ready.current && AppState.currentState === 'active') emitGuided('rw-watch-hr', e); }) : () => {};
     // Tapping a workout reminder opens Today.
     const tapped = Notifications.addNotificationResponseReceivedListener(response => {
@@ -188,7 +192,7 @@ export default function App() {
       if (state === 'background' && ready.current) emitGuided('rw-app-background');
     });
     void Linking.getInitialURL().then(link).catch(() => {});
-    return () => { mounted = false; ready.current = false; urls.remove(); tapped.remove(); stopWatch(); stopWatchQueue(); stopWatchHr(); appState.remove(); stopGuidedNative(); };
+    return () => { mounted = false; ready.current = false; urls.remove(); tapped.remove(); stopWatch(); stopWatchQueue(); stopWatchCoach(); stopWatchHr(); appState.remove(); stopGuidedNative(); };
   }, [checkIn, emitGuided, deliverWatchQueue]);
 
   const onMessage = useCallback(async (e: WebViewMessageEvent) => {
@@ -424,6 +428,10 @@ export default function App() {
         case 'restCancel': await cancelRest(); break;
         case 'workoutReminders':
           if (e.nativeEvent.url?.split('#')[0] === APP_URL) emitGuided('rw-native-result', { op: 'reminders.schedule', ...(await scheduleWorkoutReminders(m.items)) });
+          break;
+        case 'watchCoachReply':
+          if (WATCH && watchCoachAvailable && e.nativeEvent.url?.split('#')[0] === APP_URL)
+            completeWatchCoach(m.id, m.text, m.ok === true);
           break;
         case 'watchStartWorkout':
           if (WATCH_HEALTH && e.nativeEvent.url?.split('#')[0] === APP_URL) {

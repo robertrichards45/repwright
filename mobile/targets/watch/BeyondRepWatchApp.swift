@@ -48,6 +48,9 @@ final class PhoneLink: NSObject, ObservableObject, WCSessionDelegate {
   // The set key a "Log set" tap was sent for; cleared when the phone's next update moves past it.
   @Published var sentKey: String?
   @Published var notice: String?
+  @Published var coachReply = ""
+  @Published var coachBusy = false
+  private var coachRequestID: String?
   @Published private(set) var phoneReachable = false
   // A tap saved on the watch while the phone was out of reach; delivered by transferUserInfo when it's back.
   @Published var queuedKey: String?
@@ -105,6 +108,43 @@ final class PhoneLink: NSObject, ObservableObject, WCSessionDelegate {
       else if tracker.running && tracker.workoutId != nil { await tracker.end(save: next.healthSave == true) }
       if tracker.waitingTooLong { await tracker.end(save: false) }
     }
+  }
+
+  // Coach requests are live only: never queue a spoken command for later execution.
+  func sendCoach(_ words: String) {
+    let text = words.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard !coachBusy, !text.isEmpty, text.utf16.count <= 400 else { return }
+    guard WCSession.isSupported(), WCSession.default.activationState == .activated,
+          WCSession.default.isReachable else {
+      coachReply = "Open BeyondRep on your iPhone and try again."
+      return
+    }
+    let id = UUID().uuidString
+    coachRequestID = id
+    coachBusy = true
+    coachReply = "Waiting for Coach…"
+    let message: [String: Any] = ["action": "coachRequest", "id": id, "text": text,
+      "workoutId": payload?.live?.workoutId ?? "", "key": payload?.live?.key ?? "",
+      "at": Date().timeIntervalSince1970 * 1000]
+    let failed = {
+      DispatchQueue.main.async {
+        guard self.coachRequestID == id else { return }
+        self.coachRequestID = nil
+        self.coachBusy = false
+        self.coachReply = "No confirmed reply. Check your iPhone before retrying."
+      }
+    }
+    WCSession.default.sendMessage(message, replyHandler: { reply in
+      DispatchQueue.main.async {
+        guard self.coachRequestID == id else { return }
+        self.coachRequestID = nil
+        self.coachBusy = false
+        self.coachReply = reply["id"] as? String == id
+          ? (reply["text"] as? String ?? "No reply. Check your iPhone.")
+          : "Update BeyondRep on your iPhone and try again."
+      }
+    }, errorHandler: { _ in failed() })
+    DispatchQueue.main.asyncAfter(deadline: .now() + 25) { failed() }
   }
 
   // Live heart rate to the phone, best effort: a missed sample is fine.
@@ -381,12 +421,56 @@ struct ContentView: View {
         EmptyStateView()
           .containerBackground(brandGradient, for: .tabView)
       }
+      WatchCoachView()
+        .containerBackground(brandGradient, for: .tabView)
     }
     .tabViewStyle(.verticalPage)
   }
 }
 
 // MARK: - Screens
+
+struct WatchCoachButton: View {
+  @EnvironmentObject var link: PhoneLink
+  @State private var showing = false
+  var body: some View {
+    Button { showing = true } label: {
+      Label("Talk to Coach", systemImage: "mic.fill")
+        .font(.system(.body, design: .rounded).weight(.bold))
+    }
+    .tint(Color.brCrimson)
+    .sheet(isPresented: $showing) { WatchCoachView().environmentObject(link) }
+  }
+}
+
+struct WatchCoachView: View {
+  @EnvironmentObject var link: PhoneLink
+  @State private var draft = ""
+  var body: some View {
+    ScrollView {
+      VStack(alignment: .leading, spacing: 8) {
+        Label("Talk to Coach", systemImage: "mic.fill")
+          .font(.headline)
+        Text("Dictate or type using the watch keyboard. Keep BeyondRep open on iPhone.")
+          .font(.caption).foregroundStyle(Color.brMuted)
+        TextField("Ask Coach…", text: $draft)
+          .disabled(link.coachBusy)
+        Button("Send") {
+          link.sendCoach(draft)
+          draft = ""
+        }
+        .tint(Color.brCrimson)
+        .disabled(link.coachBusy || draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || draft.utf16.count > 400)
+        if link.coachBusy { ProgressView() }
+        if !link.coachReply.isEmpty {
+          Text(link.coachReply).font(.body).fixedSize(horizontal: false, vertical: true)
+        }
+        PhoneConnectionBadge()
+      }
+      .frame(maxWidth: .infinity, alignment: .leading)
+    }
+  }
+}
 
 struct EmptyStateView: View {
   var body: some View {
@@ -416,6 +500,7 @@ struct TodayView: View {
     ScrollView {
       VStack(alignment: .leading, spacing: 8) {
         Kicker(text: today.when ?? "Today")
+        WatchCoachButton()
         Text(today.name ?? "No workout")
           .font(.system(.title3, design: .rounded).weight(.bold))
           .lineLimit(2)
@@ -531,6 +616,7 @@ struct LiveNowView: View {
     ScrollView {
       VStack(alignment: .leading, spacing: 7) {
         Kicker(text: live.workout ?? "Workout")
+        WatchCoachButton()
         Text(live.exercise ?? "")
           .font(.system(.headline, design: .rounded).weight(.bold))
           .lineLimit(2)

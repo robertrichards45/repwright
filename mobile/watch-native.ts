@@ -5,9 +5,11 @@ import { requireOptionalNativeModule } from 'expo';
 export type WatchStatus = { supported: boolean; activated?: boolean; paired: boolean; installed: boolean; reachable?: boolean };
 type WatchModule = { update(json: string): boolean; status(): WatchStatus; takePending?(): unknown; updateComplication?(json: string): boolean;
   startWatchWorkout?(): Promise<boolean>;
-  addListener(name: 'onWatchAction' | 'onWatchActionsPending' | 'onWatchHeartRate', listener: (event: any) => void): { remove(): void } };
+  completeCoachRequest?(id: string, text: string, ok: boolean): void;
+  addListener(name: 'onWatchAction' | 'onWatchActionsPending' | 'onWatchHeartRate' | 'onWatchCoachRequest', listener: (event: any) => void): { remove(): void } };
 const watch = requireOptionalNativeModule<WatchModule>('BeyondRepWatch');
 export const nativeWatchAvailable = !!watch;
+export const watchCoachAvailable = typeof watch?.completeCoachRequest === 'function';
 
 // Exercise uid : set id, plus an optional fingerprint of what the watch shows (see watchSetKey in app.js).
 const WATCH_KEY = /^[A-Za-z0-9_-]{1,64}:[A-Za-z0-9_-]{1,64}(:[a-z0-9]{1,13})?$/;
@@ -72,6 +74,27 @@ export function onWatchAction(listener: (action: { action: 'logSet'; key: string
       const weightDelta = Number.isFinite(event.weightDelta) ? Math.max(-100, Math.min(100, event.weightDelta)) : undefined;
       listener({ action: 'logSet', key: event.key, ...(repDelta ? { repDelta } : {}), ...(weightDelta ? { weightDelta } : {}) });
     }
+  });
+  return () => sub.remove();
+}
+
+export type WatchCoachRequest = { id: string; text: string; workoutId: string; key: string; at: number };
+const COACH_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+export function completeWatchCoach(id: unknown, reply: unknown, ok: boolean): void {
+  if (typeof id !== 'string' || !COACH_ID.test(id) || typeof reply !== 'string' || !reply.trim()) return;
+  try { watch?.completeCoachRequest?.(id, reply.slice(0, 600), ok === true); } catch {}
+}
+export function onWatchCoachRequest(listener: (request: WatchCoachRequest) => void): () => void {
+  if (!watchCoachAvailable || !watch?.addListener) return () => {};
+  const sub = watch.addListener('onWatchCoachRequest', e => {
+    if (typeof e?.id !== 'string' || !COACH_ID.test(e.id)) return;
+    if (typeof e.text !== 'string' || !e.text.trim() || e.text.length > 400 ||
+        typeof e.workoutId !== 'string' || (e.workoutId !== '' && !WORKOUT_ID.test(e.workoutId)) ||
+        typeof e.key !== 'string' || (e.key !== '' && !WATCH_KEY.test(e.key)) ||
+        !Number.isFinite(e.at) || Math.abs(Date.now() - e.at) > 15000) {
+      completeWatchCoach(e.id, 'Invalid or expired request. Ask again.', false); return;
+    }
+    listener({id:e.id, text:e.text, workoutId:e.workoutId, key:e.key, at:e.at});
   });
   return () => sub.remove();
 }

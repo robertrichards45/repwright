@@ -12,6 +12,8 @@ final class BeyondRepWatchLink: NSObject, WCSessionDelegate {
   // in the background), so they wait here, saved to disk, until the web app asks for them.
   private let queueKey = "beyondrep.watchActions"
   private let lock = NSLock()
+  private var coachReplies: [String: ([String: Any]) -> Void] = [:]
+  private var seenCoachIDs: [String] = []
 
   func takePending() -> [[String: Any]] {
     lock.lock(); defer { lock.unlock() }
@@ -75,7 +77,40 @@ final class BeyondRepWatchLink: NSObject, WCSessionDelegate {
   }
   // Newer watch builds ask for a receipt, so they can say the tap is safe on the phone.
   func session(_ session: WCSession, didReceiveMessage message: [String: Any], replyHandler: @escaping ([String: Any]) -> Void) {
+    if message["action"] as? String == "coachRequest" {
+      DispatchQueue.main.async { self.receiveCoach(message, reply: replyHandler) }
+      return
+    }
     replyHandler(["received": keepTap(message, via: "message")])
+  }
+  // Live only; never persist or replay a dictated command.
+  private func receiveCoach(_ message: [String: Any], reply: @escaping ([String: Any]) -> Void) {
+    let id = message["id"] as? String ?? ""
+    let fail: (String) -> Void = { text in reply(["id": id, "ok": false, "text": text]) }
+    guard UUID(uuidString: id) != nil,
+          let text = message["text"] as? String, !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+          text.utf16.count <= 400, let at = message["at"] as? Double,
+          abs(Date().timeIntervalSince1970 * 1000 - at) <= 15000,
+          let workoutId = message["workoutId"] as? String, workoutId.count <= 100,
+          let key = message["key"] as? String, key.count <= 145 else {
+      fail("Invalid or expired request. Ask again."); return
+    }
+    guard !seenCoachIDs.contains(id), coachReplies.isEmpty, let module = self.module else {
+      fail("Coach is busy or your request was already received. Check your iPhone."); return
+    }
+    seenCoachIDs.append(id)
+    if seenCoachIDs.count > 100 { seenCoachIDs.removeFirst() }
+    coachReplies[id] = reply
+    module.sendEvent("onWatchCoachRequest", ["id": id, "text": text, "workoutId": workoutId, "key": key, "at": at])
+    DispatchQueue.main.asyncAfter(deadline: .now() + 20) {
+      self.completeCoachRequest(id, text: "Coach did not confirm a reply. Check your iPhone before retrying.", ok: false)
+    }
+  }
+  func completeCoachRequest(_ id: String, text: String, ok: Bool) {
+    DispatchQueue.main.async {
+      guard let reply = self.coachReplies.removeValue(forKey: id) else { return }
+      reply(["id": id, "ok": ok, "text": String(text.prefix(600))])
+    }
   }
   private func keepTap(_ message: [String: Any], via: String) -> Bool {
     guard let action = message["action"] as? String else { return false }
@@ -86,7 +121,7 @@ final class BeyondRepWatchLink: NSObject, WCSessionDelegate {
       DispatchQueue.main.async { self.module?.sendEvent("onWatchHeartRate", ["bpm": bpm, "workoutId": id, "at": Date().timeIntervalSince1970 * 1000]) }
       return true
     }
-    guard ["logSet", "startWorkout", "workoutEnded", "skipRest", "finishWorkout"].contains(action),
+    guard ["logSet", "startWorkout", "workoutEnded", "skipRest", "skipExercise", "finishWorkout"].contains(action),
           let key = message["key"] as? String, key.count <= 130 else { return false }
     var item: [String: Any] = ["action": action, "key": key, "at": (message["at"] as? Double) ?? Date().timeIntervalSince1970 * 1000, "via": via]
     if action == "workoutEnded" { item["saved"] = (message["saved"] as? Bool) == true }
@@ -125,7 +160,7 @@ final class BeyondRepWatchLink: NSObject, WCSessionDelegate {
 public class BeyondRepWatchModule: Module {
   public func definition() -> ModuleDefinition {
     Name("BeyondRepWatch")
-    Events("onWatchAction", "onWatchActionsPending", "onWatchHeartRate")
+    Events("onWatchAction", "onWatchActionsPending", "onWatchHeartRate", "onWatchCoachRequest")
     OnCreate {
       BeyondRepWatchLink.shared.module = self
       BeyondRepWatchLink.shared.start()
@@ -133,6 +168,9 @@ public class BeyondRepWatchModule: Module {
     Function("update") { (json: String) -> Bool in
       guard json.count <= 4000 else { return false }
       return BeyondRepWatchLink.shared.send(json)
+    }
+    Function("completeCoachRequest") { (id: String, text: String, ok: Bool) in
+      BeyondRepWatchLink.shared.completeCoachRequest(id, text: text, ok: ok)
     }
     Function("status") { () -> [String: Bool] in BeyondRepWatchLink.shared.status() }
     Function("takePending") { () -> [[String: Any]] in BeyondRepWatchLink.shared.takePending() }
