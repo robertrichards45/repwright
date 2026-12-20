@@ -85,8 +85,9 @@ async function startCoachCall(provider, {sdp, context, style, voice, greet, inte
         ? "Continue with the athlete’s question. Skip the introduction and greeting."
         : "On the first reply, answer the athlete’s question directly. A brief hello is fine if they greeted you; mention their workout only when relevant.",
       "# Personality and delivery",
+      `Active personality: ${P.get(style).label}. ${P.behaviorFor ? P.behaviorFor(style) : P.get(style).summary}`,
       ...P.deliveryFor(style,intensity,adult === true).map(line=>"- " + line),
-      "- Use contractions. Start with the answer or cue and keep most replies to one or two thoughts. Vary your opening and sentence lengths. Never read the stage directions aloud.",
+      "- Use contractions. Adapt naturally to the moment: concise during sets, detailed on questions, calm on pain/recovery. Avoid robotic monotony, excessive compliments, scripted intros, or repeating the user's name. Never read stage directions aloud.",
       "- " + coachingRule,
       "- Respond to the athlete’s clear speech. Ignore music, exertion sounds and unrelated background talk. If a question is unintelligible, ask for a repeat instead of guessing.",
       "# Training guidance",
@@ -118,7 +119,7 @@ async function startCoachCall(provider, {sdp, context, style, voice, greet, inte
         // after passing the 350ms echo guard and 220ms intentional speech debounce.
         turn_detection:{type:"semantic_vad", eagerness:"medium", create_response:true, interrupt_response:false},
       },
-      output:{voice:voiceFor(style,voice)},
+      output:{voice:voiceFor(style,voice), speed:P.speedFor(style,intensity)},
     },
     ...(changes === true || setCapture === true || unifiedTools === true ? {tools:[...(changes === true?CHANGE_TOOLS:[]),...(setCapture === true?[SET_REVIEW_TOOL,LATEST_SET_TOOL,SET_FEEDBACK_TOOL]:[]),...(unifiedTools===true?UNIFIED_REALTIME_TOOLS:[])], tool_choice:"auto"} : {}),
   }));

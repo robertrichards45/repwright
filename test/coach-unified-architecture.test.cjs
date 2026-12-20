@@ -127,3 +127,41 @@ test("False-refusal elimination, verified-only confirmation, undo/switch_program
   assert.match(appJs, /coach\.action_unverified/);
   assert.match(appJs, /result\.after\?\.\(\);\s*\n\s*render\(\);/);
 });
+
+test("Voice & Personality decoupling: distinct voices, speeds, behaviors, and independent voice override", async () => {
+  const P = require("../public/coach-personalities");
+  const styles = ["motivational", "supportive", "trainer", "intense", "drill", "analytical"];
+  const sessions = {};
+  for (const style of styles) {
+    await startCoachCall(
+      { name: "openai", key: "fixture" },
+      { sdp: OFFER, context: "Workout", style, intensity: style === "drill" ? "high" : "normal" },
+      async (url, req) => {
+        sessions[style] = JSON.parse(req.body.get("session"));
+        return new Response(ANSWER);
+      }
+    );
+  }
+  assert.equal(sessions.motivational.audio.output.voice, "marin");
+  assert.equal(sessions.supportive.audio.output.voice, "shimmer");
+  assert.equal(sessions.trainer.audio.output.voice, "coral");
+  assert.equal(sessions.intense.audio.output.voice, "cedar");
+  assert.equal(sessions.drill.audio.output.voice, "ash");
+  assert.ok(sessions.intense.audio.output.speed > sessions.supportive.audio.output.speed);
+  assert.match(sessions.drill.instructions, /Full Drill Instructor/);
+  assert.match(sessions.motivational.instructions, /Natural ChatGPT-style personal trainer/);
+
+  // Explicit voice override changes audio voice while keeping Drill Instructor behavior
+  let overrideSession = null;
+  await startCoachCall(
+    { name: "openai", key: "fixture" },
+    { sdp: OFFER, context: "Workout", style: "drill", voice: "verse", intensity: "high" },
+    async (url, req) => {
+      overrideSession = JSON.parse(req.body.get("session"));
+      return new Response(ANSWER);
+    }
+  );
+  assert.equal(overrideSession.audio.output.voice, "verse");
+  assert.match(overrideSession.instructions, /Active personality: Drill Instructor/);
+  assert.equal(typeof P.behaviorFor("supportive"), "string");
+});
