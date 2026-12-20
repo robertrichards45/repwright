@@ -79,6 +79,11 @@
 | `REQ-ENV-02` | Multi-gym saved presets, equipment caps & load conventions | P0 | Verified existing | `named-gym-profiles.test.cjs`, `named_gym_presets_accept.py` | PR #1007 | No | `public/gym-profiles.js`, `public/app.js` |
 | `REQ-ENV-03` | Conversational gym switching, Travel/Holiday & active swaps | P0 | Verified existing | `coach_change_accept.py`, `named_gym_presets_accept.py` | PR #1007 | Hands-free Watch gym switch | `public/coach-actions.js`, `public/app.js` |
 | `REQ-ENV-04` | Multi-image equipment batch scan + conversational capacity follow-ups | P1 | Partial (single JPEG preview + manual cap entry) | `gym_equipment_photo_accept.py` | Next after PR #1007/#1012 | Physical multi-angle camera scan | `public/app.js`, `public/gym-equipment-ideas.js` |
+| `REQ-LIB-01` | Dedicated 4-tab Library navigation (`My Programs`, `Discover`, `Workouts`, `Exercises`) in single bottom tab | P0 | Complete (Antigravity) | `library-organization.test.cjs`, Playwright UI | `main` | No | `public/app.js`, `public/index.html` |
+| `REQ-LIB-02` | `My Programs` lifecycle, progress, phase, rename, duplicate, switch, archive/restore/delete | P0 | Complete (Antigravity) | `library-organization.test.cjs`, Playwright UI | `main` | No | `public/app.js`, `public/workout-library.js` |
+| `REQ-LIB-03` | `Discover` filters & `Workouts` standalone session library (start without replacing program, add to program) | P0 | Complete (Antigravity) | `library-organization.test.cjs`, Playwright UI | `main` | No | `public/workout-library.js`, `public/app.js` |
+| `REQ-LIB-04` | Dedicated `Exercises` library, consistent terminology (`Program`/`Workout`/`Exercise`), scroll & state preservation | P0 | Complete (Antigravity) | `library-organization.test.cjs`, Playwright UI | `main` | No | `public/app.js` |
+| `REQ-LIB-05` | Natural-language Coach navigation & execution across all 4 Library tabs | P0 | Complete (Antigravity) | `library-organization.test.cjs`, Playwright UI | `main` | No | `public/app.js` |
 
 ### Active Cross-Agent Assignments (Do Not Duplicate)
 
