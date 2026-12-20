@@ -3511,9 +3511,11 @@
     if (action === "add" && (!(Number.isInteger(s) && s >= 1 && s <= 10) || !/^\d{1,3}(?:\s*[-–]\s*\d{1,3})?(?: min)?$/.test(r))) return {invalid:"Sets must be 1–10 with a rep target."};
     const [a, b] = weekRange(program, scope, currentWeek, week);
     const blocks = isolateWeeks(program, a, b), rows = [];
-    let count = 0, days = 0, present = 0, mainOnly = 0, full = 0, created = 0;
-    // A cardio session added to a weekday with no workout becomes its own short cardio day.
-    if (action === "add" && dow != null && ex.p === "cardio") {
+    let count = 0, days = 0, present = 0, mainOnly = 0, full = 0, created = 0, unanchored = 0;
+    const anchorId = action === "add" ? afterId || beforeId : null;
+    // A cardio session added to a weekday with no workout becomes its own short cardio day, unless it was asked to go
+    // next to another exercise, which a new day can't have.
+    if (action === "add" && dow != null && ex.p === "cardio" && !anchorId) {
       for (const block of blocks.filter(x => x._target)) {
         if (block.days.some(d => d.dow === dow)) continue;
         const order = block.days.map(d => d.dow), mondayFirst = order.every((d, i) => !i || (order[i - 1] + 6) % 7 <= (d + 6) % 7);
@@ -3544,8 +3546,9 @@
         const cardio = ex.p === "cardio";
         const item = {exId, ex:ex.n, kind:cardio ? "cardio" : "acc", sets:s, reps:r, rest:Number(rest) >= 0 && Number(rest) <= 600 ? Number(rest) : 90, load:typeof load === "string" ? load.slice(0, 60) : "", note:""};
         const cool = day.items.findIndex(x => x.kind === "cardio" && /cool|finish/i.test(itemName(x, library)));
-        // "After bench" or "before rows" puts it next to that exercise in each day that has it.
-        const anchorId = afterId || beforeId, anchor = anchorId ? day.items.findIndex(x => x.exId === anchorId) : -1;
+        // "After bench" or "before rows" puts it next to that exercise. A day without exactly one of it stays as it is.
+        const anchor = anchorId ? day.items.findIndex(x => x.exId === anchorId) : -1;
+        if (anchorId && (anchor < 0 || day.items.filter(x => x.exId === anchorId).length !== 1)) { unanchored++; continue; }
         day.items.splice(anchor >= 0 ? anchor + (afterId ? 1 : 0) : cool >= 0 && !cardio ? cool : day.items.length, 0, item);
         count++;
         const near = anchor >= 0 ? ` ${afterId ? "after" : "before"} ${itemName(day.items[afterId ? anchor : anchor + 1], library)}` : "";
@@ -3556,10 +3559,14 @@
       if (!days) return {invalid:dow != null ? `There’s no ${DAYS[dow].replace(/^./, c => c.toUpperCase())} workout in that part of your plan.` : "There are no planned workouts in that part of your plan.", reason:"noday"};
       if (action === "add" && present) return {invalid:`${ex.n} is already in that workout. Nothing changed.`, reason:"present"};
       if (action === "add" && full) return {invalid:"That workout already has 14 exercises. Remove one first. Nothing changed.", reason:"full"};
+      if (action === "add" && unanchored) {
+        const anchorEx = library.find(x => x.id === anchorId);
+        return {invalid:`${dow != null ? `Your ${DAYS[dow].replace(/^./, c => c.toUpperCase())} workout` : "That workout"} doesn’t have exactly one ${anchorEx?.n || "of that exercise"} to put ${ex.n} next to. Nothing changed.`, reason:"anchor"};
+      }
       if (action === "remove" && mainOnly) return {invalid:`${ex.n} is the main lift of that workout, so I kept it. Replace it with another lift instead. Nothing changed.`, reason:"main"};
       return {invalid:`${ex.n} isn’t in that part of your plan. Nothing changed.`, reason:"missing"};
     }
-    return {next:{...clone(program), blocks:finish(blocks)}, rows, count, created, weeks:[a, b]};
+    return {next:{...clone(program), blocks:finish(blocks)}, rows, count, created, weeks:[a, b], ...(unanchored ? {unanchored} : {})};
   }
 
   // Feedback can recommend one comparable, untouched planned workout, never a

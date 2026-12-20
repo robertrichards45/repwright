@@ -25447,9 +25447,9 @@ async function coachExerciseList(q,request){
     if(!day)return coachPost(q,`There’s no workout planned for ${when}. Nothing changed.`);
     if(!add)return coachPost(q,`${when[0].toUpperCase()+when.slice(1)}’s workout is ${day.name}, which doesn’t include ${ex.n}. Nothing changed.`);
   }
-  const title=add?(plan.created?`Add ${ex.n} (${reps}) on ${named}`:`Add ${ex.n} (${sets}×${reps})`):`Remove ${ex.n}`;
+  const title=add?(plan.created?`Add ${ex.n} (${reps}) on ${named}`:`Add ${ex.n} (${sets}×${reps})${anchor?` ${request.after?"after":"before"} ${anchor.n}`:""}`):`Remove ${ex.n}`;
   return offerProgramPlan(q,plan,{title,label,major:!["week","tomorrow","date"].includes(target.scope),
-    reason:add&&plan.created?`${named} had no workout, so it becomes a short cardio day with just ${ex.n}. Your other days and completed workouts stay as they are.`:add?"Only that exercise is added. Your other exercises and completed workouts stay as they are. You can change its sets and weight in Plan.":
+    reason:add&&plan.unanchored?`Only workouts with ${anchor.n} get ${ex.n} next to it. The ${plan.unanchored===1?"workout":`${plan.unanchored} workouts`} without exactly one ${anchor.n} stay as they are, and so do completed workouts.`:add&&plan.created?`${named} had no workout, so it becomes a short cardio day with just ${ex.n}. Your other days and completed workouts stay as they are.`:add?"Only that exercise is added. Your other exercises and completed workouts stay as they are. You can change its sets and weight in Plan.":
       "Only that exercise comes out. Your other exercises and completed workouts stay as they are.",
     confirm:`${title} in ${plan.count||0} planned ${plan.count===1?"workout":"workouts"} (${scopeInSentence(label)}). Should I save it? Earlier versions stay in Edit history.`});
 }
