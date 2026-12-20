@@ -3287,13 +3287,17 @@
     const t = listWords(text);
     // "Do face pulls first" is a request; "do I need face pulls" is a question.
     const asks = ADVICE.test(t) && !/^do (?!i |you |we |they |it |this |that |these |those )/.test(t);
-    if (!t || asks || /\b(?:and then|also|instead|rather| or | and |if|maybe|swap|replace)\b/.test(t) || String(text).includes("?")) return null;
+    // "Swap the order of squats and lunges", "flip squats and lunges", "switch bench and rows around": the two trade places.
+    const swap = !!t && !asks && !String(text).includes("?") && /^(?:(?:swap|switch|reverse|change) the order of |flip |(?:swap|switch) (?=.+ around\b))/.test(t);
+    if (!t || asks || (!swap && /\b(?:and then|also|instead|rather| or | and |if|maybe|swap|replace)\b/.test(t)) || (swap && /\b(?:and then|also|instead|rather| or |if|maybe|replace|for|with)\b/.test(t)) || String(text).includes("?")) return null;
     let tail = null, day = null, body = t, m;
     const s = / (from now on|going forward|permanently|for good|every week|each week|this week only|this week|next week)$/.exec(body);
     if (s) { tail = s[1]; body = body.slice(0, s.index); }
     // "Move curls to the end of Friday's workout": the day said inside the position is the same day said after it.
     if ((m = /^(.+?) (?:to )?(?:the )?(start|beginning|end|top|bottom) of (?:my |the )?((?:today|tomorrow|(?:sun|mon|tues|wednes|thurs|fri|satur)day)(?:'s)?) (?:workouts?|sessions?)$/.exec(body)))
       body = `${m[1]} to the ${m[2]} on ${m[3].replace(/'s$/, "")}`;
+    // "Move squats to the end of the workout", "put curls at the end of my workouts": the end of each one.
+    body = body.replace(/ (to|at) (?:the )?(start|beginning|end|top|bottom) of (?:the |my |each |every |all (?:of )?my )?(?:workouts?|sessions?|day|routine)$/, " $1 the $2");
     const d = / (?:on|for|in) ((?:my |the |every |each |next |this )?(?:today|tomorrow|(?:sun|mon|tues|wednes|thurs|fri|satur)day)(?:s|'s)?(?: workouts?| sessions?)?)$/.exec(body);
     if (d) { day = listDayRef(d[1]); if (!day) return null; body = body.slice(0, d.index); }
     // "Put squats first on my leg day", "do bench first on Upper A": a plan day named by its name or what it trains.
@@ -3304,7 +3308,11 @@
     if ((m = /^make (.+?) (?:the|my) (first|last|final) (?:exercise|lift|movement|thing)(?: (?:of|in) the (?:day|workout|session))?$/.exec(body)))
       body = `do ${m[1]} ${m[2] === "first" ? "first" : "last"}`;
     let exercise, where, other = null;
-    if ((m = /^(?:move|put|do|have|place) (.+?) (before|after|ahead of|right before|right after) (.+)$/.exec(body))) {
+    if (swap) {
+      if (!(m = /^(?:(?:swap|switch|reverse|change) the order of |flip |swap |switch )(.+?) and (.+?)(?: around)?$/.exec(body))) return null;
+      exercise = listName(m[1]); other = listName(m[2]); where = "swap";
+      if (!other) return null;
+    } else if ((m = /^(?:move|put|do|have|place) (.+?) (before|after|ahead of|right before|right after) (.+)$/.exec(body))) {
       exercise = listName(m[1]); other = listName(m[3]); where = /after/.test(m[2]) ? "after" : "before";
       if (!other) return null;
     } else if ((m = /^(?:move|put|do|have|place|start with|finish with|end with) (.+?)(?: (first|last|at the (?:start|beginning|end)|to the (?:start|beginning|end|top|bottom)))?$/.exec(body))) {
@@ -3324,7 +3332,7 @@
   function planExerciseOrder(program, {exId, where, otherId = null, dow = null, scope = "program", currentWeek, week = currentWeek}, library) {
     const ex = library.find(x => x.id === exId), other = otherId ? library.find(x => x.id === otherId) : null;
     if (!ex || (otherId && !other)) return {invalid:"I couldn’t find that exercise in the library."};
-    if (!["first", "last", "before", "after"].includes(where) || ((where === "before" || where === "after") && !other)) return {invalid:"Where should it go?"};
+    if (!["first", "last", "before", "after", "swap"].includes(where) || (["before", "after", "swap"].includes(where) && !other)) return {invalid:"Where should it go?"};
     const [a, b] = weekRange(program, scope, currentWeek, week);
     const blocks = isolateWeeks(program, a, b), rows = [];
     let count = 0, seen = 0, already = 0;
@@ -3335,7 +3343,8 @@
       seen++;
       const names = day.items.map(x => itemName(x, library));
       const items = day.items.slice(), [item] = items.splice(i, 1);
-      if (where === "first") items.unshift(item);
+      if (where === "swap") { items.splice(i, 0, item); const j = items.findIndex(x => x.exId === otherId); [items[i], items[j]] = [items[j], items[i]]; }
+      else if (where === "first") items.unshift(item);
       else if (where === "last") items.push(item);
       else { const j = items.findIndex(x => x.exId === otherId); items.splice(where === "before" ? j : j + 1, 0, item); }
       if (items.every((x, k) => x === day.items[k])) { already++; continue; }
@@ -3346,6 +3355,7 @@
     }
     if (!count) {
       if (already) return {invalid:`${ex.n} is already ${where === "first" ? "first" : where === "last" ? "last" : where + " " + other.n} there. Nothing changed.`, reason:"already"};
+      if (where === "swap" && seen) return {invalid:`${ex.n} and ${other.n} couldn’t trade places there. Nothing changed.`, reason:"already"};
       return {invalid:other ? `${ex.n} and ${other.n} aren’t in the same workout in that part of your plan. Nothing changed.` : `${ex.n} isn’t in that part of your plan. Nothing changed.`, reason:"missing"};
     }
     return {next:{...clone(program), blocks:finish(blocks)}, rows, count, weeks:[a, b]};

@@ -243,3 +243,18 @@ test("two lifts become a superset in each day that has both, and come back apart
   assert.equal(again.find(it => it.exId === y.exId).rest, pairRest, "named in the other order, the first lift still gets the pair's rest");
   assert.equal(again.find(it => it.exId === x.exId).rest, pairRest);
 });
+
+test("two planned lifts trade places, and the end of the workout reads as last", () => {
+  const p = big12WeekProgram();
+  const day = p.blocks[0].days[0];
+  const [x, y] = day.items.filter(i => i.kind !== "warmup");
+  assert.deepEqual(C.parseExerciseOrder("swap the order of squats and lunges every week"), { exercise: "squats", where: "swap", other: "lunges", dow: null, scope: "program" });
+  assert.equal(C.parseExerciseOrder("flip bench and rows on monday").dow, 1);
+  assert.equal(C.parseExerciseOrder("move squats to the end of the workout every week").where, "last");
+  assert.equal(C.parseExerciseOrder("swap squats for lunges"), null);
+  const plan = C.planExerciseOrder(p, { exId: x.exId, where: "swap", otherId: y.exId, scope: "program", currentWeek: 1 }, LIB);
+  const after = plan.next.blocks[0].days[0].items, ix = day.items.indexOf(x), iy = day.items.indexOf(y);
+  assert.equal(after[ix].exId, y.exId);
+  assert.equal(after[iy].exId, x.exId);
+  assert.equal(after.length, day.items.length);
+});

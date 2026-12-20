@@ -140,6 +140,16 @@ async def main():
         r = await say("stop supersetting bench and lateral raises every week")
         await expect(r).to_contain_text("aren’t a superset")
         check(await page.evaluate(BLOCKS) == original, "taking apart lifts that aren't a superset changes nothing")
+        # "Swap the order of back squat and lunges every week": the two trade places in the Lower day
+        card = await say("swap the order of back squat and lunges every week")
+        await expect(card).to_contain_text("Swap the order of Back squat and Dumbbell walking lunge")
+        await card.locator('[data-act="coachChangeConfirm"]').click()
+        await expect(answers.last).to_contain_text("Saved to your plan")
+        lower = await page.evaluate("async () => (await RWDB.get('programs','pa')).blocks.flatMap(b => b.days.filter(d => d.name === 'Lower A').map(d => d.items.map(i => i.exId)))")
+        check(all(d[:2] == ["dumbbell-walking-lunge", "back-squat"] for d in lower), f"lunges now come before the back squat {lower}")
+        r = await say("undo that")
+        await expect(r).to_contain_text("Undone.")
+        await restored(); check(True, "undo put the back squat first again")
 
         # Removal asks which workouts, then removes it from all future workouts
         r = await say("Remove lunges")
