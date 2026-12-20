@@ -25963,10 +25963,6 @@ async function askUnwatched(q,{typedHere=false}={}) {
     const settingRequest=parseCoachSettingRequest(q);
     if(settingRequest){coachBusy=true;try{await coachSettingTurn(q,settingRequest);}finally{coachBusy=false;if(route()==="coach")render();}return;}
     if(pendingCoachChange()?.coachSetting){coachBusy=true;let handled;try{handled=await coachChangeTurn(q,"answers");}finally{coachBusy=false;if(route()==="coach")render();}if(handled)return;}
-    // "How do I scan my meal?" / "Why isn't Coach listening?": the verified app guide, on this device, with a link
-    // to the screen. Only clear questions about using the app (RWLearnKB.isHelpQuestion); nothing is changed.
-    const appHelp=!pendingCoachChange()&&!coachChangeQuestion&&window.RWLearn?.coachAnswer?.(q);
-    if(appHelp){await coachPost(q,appHelp.text,{learn:appHelp.learn});return;}
     if(RWCoachActions.isExactSidedHistoryLead(q)){
       await reviewExactSidedHistoryCommand(q,typedHere);
       return;
@@ -26051,6 +26047,10 @@ async function askUnwatched(q,{typedHere=false}={}) {
       }
       return;
     }
+    // App-guide help is lower priority than verified scientific plan questions,
+    // schedule reads, and other on-device data answers.
+    const appHelp=!pendingCoachChange()&&!coachChangeQuestion&&window.RWLearn?.coachAnswer?.(q);
+    if(appHelp){await coachPost(q,appHelp.text,{learn:appHelp.learn});return;}
     const resume=coachResumeActiveWorkout(q,()=>route()==="coach");
     if(resume){
       const result=await resume;

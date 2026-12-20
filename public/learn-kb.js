@@ -509,7 +509,7 @@
 
   // A question about using the app ("how do I…", "where do I…", "why isn't Coach…"), not about training data.
   const HELP_LEAD = /^(?:(?:hey|ok|okay) coach |coach )?(?:how (?:do|can|would|should) i|how to|how does (?:the |this )?(?:app|beyondrep|coach|learning center|guided|hands free|wake|watch|widget|backup|barcode)|where (?:do|can|is|are|should|would|in)|wheres|why (?:is|isnt|wont|cant|doesnt|does|did|didnt|arent|will|can|has|hasnt)|what does (?:the )?\w+(?: \w+)? (?:button|setting|switch|screen) do|is there a (?:way|setting|button|place)|can i (?:connect|scan|change|use|turn|set|export|back up|backup|restore|cancel|sync|pair|install|move|rename|edit|log food|add a widget)|help me (?:with|set|use|find|connect|turn)|i cant find|show me how|teach me|walk me through|explain how)\b/;
-  const DATA_Q = /\b(?:how (?:many|much|long|far|often|heavy|is my|are my|am i|was my|did i do)|my (?:bench|squat|deadlift|press|row|pr|record|max|1rm|volume|recovery|progress) (?:going|been)|should i (?:deload|rest)|left today|rest is left|weigh)\b/;
+  const DATA_Q = /\b(?:how (?:many|much|long|far|often|heavy|is my|are my|am i|was my|did i do)|my (?:bench|squat|deadlift|press|row|pr|record|max|1rm|volume|recovery|progress) (?:going|been)|should i (?:deload|rest)|left today|rest is left|weigh|(?:plan|program) schedule|scheduled (?:today|workout)|next scheduled workout|workout (?:is )?scheduled|in my plan on|training frequency)\b/;
   function isHelpQuestion(text) {
     const q = norm(text);
     return q.length >= 6 && q.length <= 160 && HELP_LEAD.test(q) && !DATA_Q.test(q);

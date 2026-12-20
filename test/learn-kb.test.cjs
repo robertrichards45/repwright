@@ -73,7 +73,8 @@ test("Coach answers the directive's example questions with the right guide", () 
 
 test("workout commands and training questions are left to Coach's other handlers", () => {
   for (const q of ["how many sets left", "how is my bench going?", "why does a longer warm-up help", "how much rest is left", "I did 8 at 135", "what's next",
-    "how heavy should I go", "should I deload", "move Friday's workout to Saturday", "remember that I hate lunges", "how long is my workout", "skip rest"])
+    "how heavy should I go", "should I deload", "move Friday's workout to Saturday", "remember that I hate lunges", "how long is my workout", "skip rest",
+    "Why does my plan schedule two workouts a week?", "Why is bench press in my plan on Monday?", "What workout is scheduled today?", "When is my next scheduled workout?"])
     assert.equal(K.answer(q), null, q);
 });
 
