@@ -88,7 +88,7 @@ def verify_signing(profile, signed, export_options, now=None):
         expiry = expiry.replace(tzinfo=dt.timezone.utc)
     require(isinstance(expiry, dt.datetime) and expiry > now, "Expired or missing profile")
     require(not profile.get("ProvisionedDevices") and not profile.get("ProvisionsAllDevices"), "Not an App Store distribution profile")
-    require(export_options.get("testFlightInternalTestingOnly") is True, "Internal-only export policy missing")
+    require(export_options.get("testFlightInternalTestingOnly") is False, "External-eligible export policy missing")
     require(export_options.get("manageAppVersionAndBuildNumber") is False, "Xcode build-number override enabled")
     require(export_options.get("method") in ("app-store", "app-store-connect"), "Unexpected export method")
     permitted = profile.get("Entitlements", {})
@@ -100,7 +100,7 @@ def verify_signing(profile, signed, export_options, now=None):
         require(entitlements.get("com.apple.developer.healthkit") is True, "Missing HealthKit entitlement")
 
 
-def write_manifest(ipa, info, commit, output, *, distribution="internal-testflight-only"):
+def write_manifest(ipa, info, commit, output, *, distribution="testflight-external-eligible"):
     require(len(commit) == 40 and all(c in "0123456789abcdef" for c in commit), "Invalid commit SHA")
     digest = hashlib.sha256()
     with open(ipa, "rb") as source:
@@ -133,7 +133,7 @@ def main():
         ipa, config, commit, output = args.paths
         signed = args.mode == "manifest"
         info = inspect_ipa(ipa, json.loads(pathlib.Path(config).read_text())["expo"], require_distribution_signature=signed)
-        distribution = "internal-testflight-only" if signed else "sideloadly-unsigned"
+        distribution = "testflight-external-eligible" if signed else "sideloadly-unsigned"
         write_manifest(ipa, info, commit, output, distribution=distribution)
     print("PASS: " + args.mode)
 
