@@ -575,6 +575,21 @@ window.RWPremium = (() => {
       pendingFitnessSetup=Object.freeze({...fields,gear:Object.freeze([...fields.gear])});
       go("build");
     }
+    // Details Coach agreed with the athlete for this build (often for someone else, so not the saved profile): only values
+    // the Builder offers are taken; the profile fills anything left out.
+    function coachBuilderDetails(fields){
+      // A plan for someone else starts from neutral person details instead of this athlete's.
+      const out=fields.forOther?{experience:"new",limits:[],avoid:"",prefer:"",trainingSex:"",sexNotes:"",history:"",recentSets:"",
+        activities:[],onlyActivities:false,noWeights:false,noBodyweight:false,activityNotes:"",eventDate:""}:{};
+      const weeks=Number(fields.weeks);
+      if(Number.isInteger(weeks)&&weeks>=1&&weeks<=52)out.weeks=String(blockWeeks.find(w=>w>=weeks)||blockWeeks.at(-1));
+      if(Object.hasOwn(RW.TRAINING_LEVELS,fields.experience))out.experience=fields.experience;
+      if(Array.isArray(fields.gear)){const gear=[...new Set(fields.gear.filter(k=>Object.hasOwn(RW.EQUIP,k)))];if(gear.length)out.gear=gear;}
+      if(Array.isArray(fields.limits))out.limits=[...new Set(fields.limits.filter(k=>Object.hasOwn(baseFilters,k)))];
+      for(const key of ["avoid","prefer"])if(typeof fields[key]==="string"&&fields[key].trim())out[key]=fields[key].trim().slice(0,220);
+      if(["10","15","20"].includes(String(fields.maxCardioBlock)))out.maxCardioBlock=String(fields.maxCardioBlock);
+      return out;
+    }
     function openCoachBuilder(fields){
       if(!fields||!Object.hasOwn(metricLabels,fields.goal)||!Number.isInteger(fields.days)||fields.days<1||fields.days>7||
         !Number.isInteger(fields.minutes)||fields.minutes<10||fields.minutes>120||fields.minutes%5!==0)return;
@@ -586,7 +601,8 @@ window.RWPremium = (() => {
         if(builderProfile!==profile||builderProfileSig!==signature||lastRebuild)builder=null;
         builderProfile=profile;builderProfileSig=signature;lastRebuild=false;
         builder={...(builder||builderDefaults()),goal:fields.goal,days:String(fields.days),minutes:String(fields.minutes),weekdays:[...plansByDay[fields.days]],
-          ...(Object.hasOwn(splitLabels,fields.split)?{split:fields.split}:{}),...(typeof fields.outcome==="string"&&fields.outcome.trim()?{outcome:fields.outcome.trim().slice(0,300)}:{})};
+          ...(Object.hasOwn(splitLabels,fields.split)?{split:fields.split}:{}),...(typeof fields.outcome==="string"&&fields.outcome.trim()?{outcome:fields.outcome.trim().slice(0,300)}:{}),
+          ...coachBuilderDetails(fields)};
         pendingCoachSetup=null;planDraft=manualDays=null;draftPhaseValues={};
         go("build");
         setTimeout(async()=>{try{await generatePlan(false);}catch(error){toast(error.message);}},60);

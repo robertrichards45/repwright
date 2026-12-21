@@ -54,106 +54,78 @@ test("beyondrep_program_build and op:new_plan validate and normalize 12-week mul
   assert.equal(r2.call.weeks, 8);
 });
 
-test("stateful 12-week AI program creation -> preview -> confirmation -> persistence -> Coach edit -> readback", async () => {
+// Owner-reported (2026-12-21): "when I got everything set, it said it wasn't able to create the plan". The earlier
+// program_build tool generated its own plan and saved it with RWDB.addImportedPlan, which only accepts pasted-plan-<sha>
+// ids, so every save threw at confirmation. Its test mocked addImportedPlan to accept any id and mocked the exercise
+// library with fields the real library doesn't have (kind, eq), so it passed while production always failed.
+// program_build now goes to the app's own Builder, the same path as a new_plan change.
+function newPlanHarness() {
   const appSrc = fs.readFileSync(path.join(root, "public/app.js"), "utf8");
-  const start = appSrc.indexOf("async function coachExecuteUnifiedTool(name, rawArgs = {})");
-  const end = appSrc.indexOf('  if (c.tool === "command") {', start);
-  assert.ok(start > 0 && end > start);
-
-  const kv = new Map();
-  const progsStore = new Map([["existing-prog", { id: "existing-prog", name: "Old Plan", weeksTotal: 4, blocks: [] }]]);
-  const PROGS = { "existing-prog": progsStore.get("existing-prog") };
-  let activeId = "existing-prog";
-  let lastApply = null;
-  let watchSynced = 0;
-
-  const EX = [
-    { id: "squat", n: "Back squat", kind: "strength", eq: ["barbell"] },
-    { id: "bench", n: "Barbell bench press", kind: "strength", eq: ["barbell"] },
-    { id: "ohp", n: "Overhead press", kind: "strength", eq: ["barbell"] },
-    { id: "row", n: "Barbell row", kind: "strength", eq: ["barbell"] },
-    { id: "rdl", n: "Romanian deadlift", kind: "strength", eq: ["barbell"] },
-    { id: "curl", n: "Dumbbell curl", kind: "strength", eq: ["dumbbell"] },
-    { id: "bike", n: "Stationary bike", kind: "cardio", eq: ["cardio"] },
-  ];
-
+  const slice = (from, to) => { const a = appSrc.indexOf(from), b = appSrc.indexOf(to, a); assert.ok(a > 0 && b > a, from); return appSrc.slice(a, b); };
+  const opened = [], offered = [];
   const ctx = {
-    window: { RWCoachUnifiedTools, RWBlackBox: { record: () => {} } },
-    RW: { FITNESS_GOALS: { strength: "Strength", hypertrophy: "Muscle", general: "General fitness" } },
-    RWCoachActions,
-    RWCoachUnifiedTools,
-    EX,
-    PROGS,
-    S: {
-      activeProgram: "existing-prog",
-      settings: { units: "lb" },
-      profile: { goals: ["strength"], equipment: ["barbell", "dumbbell"], limitations: [] },
-      avoidExercises: [],
-      dayOverrides: {},
-    },
-    ACTIVE: null,
-    lastWatchSummary: "",
-    RWDB: {
-      get: async (store, key) => store === "programs" ? (progsStore.has(key) ? JSON.parse(JSON.stringify(progsStore.get(key))) : null) : kv.get(key) || null,
-      put: async (store, key, val) => { if (store === "programs") progsStore.set(key, JSON.parse(JSON.stringify(val))); else kv.set(key, val); },
-      addImportedPlan: async p => { progsStore.set(p.id, JSON.parse(JSON.stringify(p))); return true; },
-      compareAndPutProgram: async (id, _exp, next) => { progsStore.set(id, JSON.parse(JSON.stringify(next))); return true; },
-    },
-    prog: () => PROGS[activeId] || null,
-    curWeek: () => 2,
-    trainingDate: () => new Date("2026-12-21T12:00:00Z"),
-    ymd: d => d.toISOString().slice(0, 10),
-    uid: () => `u_${Math.random().toString(36).slice(2, 8)}`,
-    render: () => {},
-    pushWatchSummary: () => { watchSynced++; },
-    offerCoachChange: async (_q, _meta, applyFn) => { lastApply = await applyFn(); },
+    window: {RWCoachUnifiedTools, RWBlackBox: {record: () => {}}}, RWCoachActions, RWCoachUnifiedTools,
+    RW: {FITNESS_GOALS: {general: "General health and fitness", strength: "Get stronger", muscle: "Build muscle", fatloss: "Fat loss"},
+      TRAINING_LEVELS: {new: "Beginner", intermediate: "Intermediate", advanced: "Advanced"},
+      EQUIP: {bb: "Barbell", db: "Dumbbells", bk: "Exercise / spin bike", bd: "Resistance bands", bw: "Bodyweight only"}},
+    FITNESS_LIMITS: {spine: "Spine loading", knee: "Knee stress", shoulder: "Shoulder stress", wrist: "Wrist stress", impact: "High-impact movements"},
+    S: {profile: {goals: ["strength"], daysPerWeek: 4, sessionMin: 60, equipment: ["bb", "db"], limits: ["spine"]}, settings: {units: "lb"}, dayOverrides: {}},
+    PROGS: {}, ACTIVE: null, EX: [],
+    prog: () => ({id: "mine", name: "Robert's plan"}),
+    premiumBridge: {openCoachBuilder: fields => opened.push(fields)},
+    offerCoachChange: async (_q, meta, apply) => { offered.push(meta); meta.result = await apply(); },
     Date, Math, Number, String, Set, Array, Object, JSON,
   };
   vm.createContext(ctx);
-  vm.runInContext(appSrc.slice(start, end) + '\n  return { ok: false, saved: false, text: "Unsupported" };\n}', ctx);
+  vm.runInContext(slice("// ---- one path for a new program", "function coachCloudChange(text) {") +
+    slice("async function coachExecuteUnifiedTool(name, rawArgs = {})", '  if (c.tool === "command") {') + '\n  return { ok: false, saved: false, text: "Unsupported" };\n}', ctx);
+  return {ctx, opened, offered, appSrc};
+}
 
-  // 1. Create 12-week shoulder-safe program with deloads & cardio
+test("program_build: the AI's plan goes to the app's Builder with validated details, never a broken direct save", async () => {
+  const {ctx, opened, offered, appSrc} = newPlanHarness();
   const built = await ctx.coachExecuteUnifiedTool("program_build", {
-    name: "12-Week Shoulder-Safe Strength",
-    goal: "strength",
-    weeks: 12,
-    daysPerWeek: 4,
-    sessionMinutes: 60,
-    equipment: ["barbell", "dumbbell"],
-    limitations: ["right shoulder"],
-    excludeExercises: ["Overhead press"],
-    includeExercises: ["Back squat"],
-    deloadFrequency: 4,
-    includeCardio: true,
-    includeWarmupCooldown: true,
+    name: "12-Week Strength", goal: "strength", weeks: 10, daysPerWeek: 4, sessionMinutes: 62, split: "upperLower", experience: "intermediate",
+    equipment: ["bb", "db", "kettlebell-ish"], limitations: ["shoulder", "right shoulder"], excludeExercises: ["Overhead press"],
+    includeExercises: ["Back squat"], deloadFrequency: 4, includeCardio: false, notes: "Progressive overload",
   });
-  assert.equal(built.ok, true, built?.text);
-  assert.equal(lastApply.ok, true, lastApply?.message);
-  assert.ok(watchSynced >= 1);
+  assert.equal(built.ok, true, built.text);
+  assert.equal(built.pending, true);
+  assert.equal(offered.length, 1);
+  assert.match(offered[0].title, /Build a new plan: Get stronger · 4 days · 60 min/);
+  assert.equal(offered[0].result.ok, true, offered[0].result.message);
+  const f = JSON.parse(JSON.stringify(opened[0])); // out of the vm realm for deep comparisons
+  assert.deepEqual({goal: f.goal, days: f.days, minutes: f.minutes, split: f.split, weeks: f.weeks, experience: f.experience},
+    {goal: "strength", days: 4, minutes: 60, split: "upperLower", weeks: 10, experience: "intermediate"});
+  assert.deepEqual(f.gear, ["bb", "db"]);
+  assert.deepEqual(f.limits, ["spine", "shoulder"], "the athlete's own saved limitation is never dropped");
+  assert.equal(f.avoid, "Overhead press");
+  assert.equal(f.prefer, "Back squat");
+  for (const kept of ["Progressive overload", "Equipment: kettlebell-ish.", "Limitation: right shoulder.", "No cardio.", "Deload every 4 weeks.", "Name: 12-Week Strength."])
+    assert.ok(f.outcome.includes(kept), `nothing asked for is silently lost: ${kept}`);
+  // The old direct save path is gone.
+  const branch = appSrc.slice(appSrc.indexOf('if (c.tool === "program_build")'), appSrc.indexOf('if (c.tool === "workout_edit")'));
+  assert.doesNotMatch(branch, /addImportedPlan|RWDB\.put|coach-prog-/);
+});
 
-  // Existing program is preserved!
-  assert.ok(progsStore.has("existing-prog"));
-  const createdId = [...progsStore.keys()].find(k => k !== "existing-prog");
-  assert.ok(createdId);
-  const saved = progsStore.get(createdId);
-  assert.equal(saved.weeksTotal, 12);
-  assert.equal(saved.source, "Coach AI");
-  assert.ok(saved.blocks.some(b => /Deload/i.test(b.name)));
-  // Shoulder-unsafe / excluded Overhead press must not appear anywhere
-  const allExIds = saved.blocks.flatMap(b => b.days.flatMap(d => d.items.map(i => i.exId)));
-  assert.equal(allExIds.includes("ohp"), false);
-  assert.equal(allExIds.includes("squat"), true);
-  assert.equal(allExIds.includes("bike"), true);
+test("program_build for someone else (forOther): their details apply, not the athlete's saved limitations", async () => {
+  const {ctx, opened, offered} = newPlanHarness();
+  await ctx.coachExecuteUnifiedTool("program_build", {goal: "fatloss", daysPerWeek: 3, sessionMinutes: 45, experience: "new", forOther: true, equipment: ["db", "bk"]});
+  const f = JSON.parse(JSON.stringify(opened[0]));
+  assert.equal(f.forOther, true);
+  assert.deepEqual(f.limits, [], "the athlete's spine limitation is not forced onto someone else's plan");
+  assert.deepEqual(f.gear, ["db", "bk"]);
+  const rows = Object.fromEntries(offered[0].rows.map(r => [r.label, r.after]));
+  assert.equal(rows.For, "Someone else (your own plan isn't changed)");
+  assert.equal(rows.Limitations, "None");
+  assert.match(offered[0].result.message, /Save for later or Save & start plan/);
+});
 
-  // 2. Post-creation Coach modification on Week 2 of the new 12-week program
-  activeId = createdId;
-  const edited = await ctx.coachExecuteUnifiedTool("workout_edit", {
-    scope: "week",
-    operations: [{ op: "prescribe", exercise: "Back squat", sets: 5, reps: "3" }],
-  });
-  assert.equal(edited.ok, true);
-  assert.equal(lastApply.ok, true, lastApply?.message);
-  const wk2Squat = progsStore.get(createdId).blocks.find(b => b.weeks.includes(2)).days[0].items.find(i => i.exId === "squat");
-  assert.equal(wk2Squat.sets, 5);
-  assert.equal(wk2Squat.reps, "3");
+test("the new_plan change and program_build share one path", () => {
+  const {appSrc} = newPlanHarness();
+  const fresh = appSrc.slice(appSrc.indexOf("  if (fresh) {"), appSrc.indexOf("// A change for the workout in progress"));
+  assert.match(fresh, /coachNewPlanFields\(fresh\)/);
+  assert.match(fresh, /coachNewPlanApply\(fields\)/);
+  const builder = fs.readFileSync(path.join(root, "public/premium.js"), "utf8");
+  assert.match(builder, /\.\.\.coachBuilderDetails\(fields\)\}/, "the Builder takes Coach's validated details");
 });
