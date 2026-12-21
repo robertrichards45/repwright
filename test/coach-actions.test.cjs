@@ -4055,6 +4055,24 @@ test("a time cap said as cutting, shortening or each workout reads as the whole 
     assert.deepEqual(C.parseTime(q), { minutes, remaining: false, scope: "program" }, q);
 });
 
+test("training days named as weekdays move every workout onto them, in order, from next week", () => {
+  assert.deepEqual(C.parseTrainingDays("I want to train Monday, Wednesday and Friday"), {dows:[1, 3, 5]});
+  assert.deepEqual(C.parseTrainingDays("change my training days to Tue, Thu and Sat"), {dows:[2, 4, 6]});
+  assert.deepEqual(C.parseTrainingDays("my workouts should be on Mondays and Thursdays"), {dows:[1, 4]});
+  assert.equal(C.parseTrainingDays("I want to train Monday"), null);
+  assert.equal(C.parseTrainingDays("I did not train Monday and Friday"), null);
+  const p = {weeksTotal:4, blocks:[{name:"B", weeks:[1, 2, 3, 4], days:[{dow:1, name:"Upper", items:[]}, {dow:3, name:"Lower", items:[]}, {dow:5, name:"Full", items:[]}]}]};
+  const r = C.planTrainingDays(p, {dows:[6, 2, 4], currentWeek:1});
+  assert.deepEqual(r.next.blocks.map(b => [b.weeks, b.days.map(d => [d.name, d.dow])]),
+    [[[1], [["Upper", 1], ["Lower", 3], ["Full", 5]]], [[2, 3, 4], [["Upper", 2], ["Lower", 4], ["Full", 6]]]]);
+  assert.equal(C.planTrainingDays(p, {dows:[2, 4], currentWeek:1}).reason, "count");
+  assert.equal(C.planTrainingDays(p, {dows:[1, 3, 5], currentWeek:1}).reason, "same");
+  assert.equal(C.planTrainingDays(p, {dows:[2, 4, 6], currentWeek:4}).reason, "noweeks");
+  const phased = {weeksTotal:4, blocks:[{name:"A", weeks:[1, 2], days:[{dow:1, name:"U", items:[]}, {dow:3, name:"L", items:[]}, {dow:5, name:"F", items:[]}]},
+    {name:"B", weeks:[3, 4], days:[{dow:1, name:"U", items:[]}, {dow:2, name:"L", items:[]}, {dow:4, name:"F", items:[]}, {dow:5, name:"X", items:[]}]}]};
+  assert.equal(C.planTrainingDays(phased, {dows:[2, 4, 6], currentWeek:1}).reason, "count");
+});
+
 test("a target said as a wish, a day said off and \"instead of … every week\" are read", () => {
   assert.deepEqual(C.parseNutrition("my protein should be 180"), { protein: { value: 180 } });
   assert.deepEqual(C.parseNutrition("I want to eat 2200 calories a day"), { calories: { value: 2200 } });
