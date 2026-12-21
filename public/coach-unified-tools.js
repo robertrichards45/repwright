@@ -213,6 +213,33 @@
     },
     {
       type: "function",
+      name: "beyondrep_program_build",
+      description: "Build, preview, and save a complete personalized multi-week training program (incorporating goals, experience, equipment, physical limitations, excluded/preferred exercises, frequency, session duration, deloads, progression, warm-ups/cool-downs, and cardio).",
+      parameters: {
+        type: "object",
+        properties: {
+          name: { type: "string", description: "Optional program title." },
+          goal: { type: "string", description: "Primary fitness goal (e.g. strength, hypertrophy, general, fatLoss, endurance, athletic)." },
+          weeks: { type: "number", description: "Program length in weeks (1 to 12)." },
+          daysPerWeek: { type: "number", description: "Training days per week (1 to 7)." },
+          sessionMinutes: { type: "number", description: "Session duration in minutes (15 to 120)." },
+          split: { type: "string", description: "Split preference: auto, full, upperLower, ppl, pushPull, bodyPart." },
+          experience: { type: "string", description: "Training experience: beginner, intermediate, advanced." },
+          equipment: { type: "array", items: { type: "string" }, description: "Available equipment override." },
+          limitations: { type: "array", items: { type: "string" }, description: "Joint/physical limitations to protect." },
+          excludeExercises: { type: "array", items: { type: "string" }, description: "Exercises to exclude." },
+          includeExercises: { type: "array", items: { type: "string" }, description: "Preferred exercises to include." },
+          deloadFrequency: { type: "number", description: "Insert a deload week every N weeks (e.g. 4)." },
+          includeCardio: { type: "boolean", description: "Include conditioning/cardio work." },
+          includeWarmupCooldown: { type: "boolean", description: "Include warm-up and cool-down targets." },
+          notes: { type: "string", description: "Additional program goals, progression, or scheduling notes." },
+        },
+        required: ["goal"],
+        additionalProperties: false,
+      },
+    },
+    {
+      type: "function",
       name: "beyondrep_schedule",
       description: "Move, skip, swap, add, rename, or reschedule planned workout days, shift every workout by a day or two, name the rest days, plan a deload week (one week or every Nth week), or handle a missed workout with persisted verification.",
       parameters: {
@@ -278,6 +305,27 @@
           avoidAdd: { type: "string", description: "Exercise or movement to avoid." },
           avoidRemove: { type: "string", description: "Exercise or movement to stop avoiding." },
         },
+        additionalProperties: false,
+      },
+    },
+    {
+      type: "function",
+      name: "beyondrep_owner_dev",
+      description: "Owner-only software defect reporting, feature improvement proposals, approval management, and repair/deployment status.",
+      parameters: {
+        type: "object",
+        properties: {
+          action: { type: "string", enum: ["report_defect", "propose_improvement", "approve", "reject", "pause", "resume", "cancel", "prioritize", "status"], description: "Owner development action." },
+          title: { type: "string", description: "Concise defect or improvement title." },
+          category: { type: "string", enum: ["coach", "schedule", "timer", "workout", "music", "sync", "ui", "feature", "other"], description: "Subsystem category." },
+          priority: { type: "string", enum: ["normal", "high", "critical"], description: "Priority level." },
+          description: { type: "string", description: "Detailed problem or improvement description." },
+          expected: { type: "string", description: "Expected behavior." },
+          actual: { type: "string", description: "Actual behavior." },
+          acceptanceCriteria: { type: "array", items: { type: "string" }, description: "Acceptance criteria for an improvement proposal." },
+          jobId: { type: "string", description: "Optional repair/development job ID for approve/reject/pause/resume/cancel/prioritize." },
+        },
+        required: ["action"],
         additionalProperties: false,
       },
     },
@@ -429,11 +477,57 @@
       return { ok: true, tool: "body", call: { tool: "body", action, metric, value: Math.round(value * 10) / 10, unit } };
     }
 
+    if (shortName === "program_build") {
+      const goal = cleanStr(args.goal || "general", 40) || "general";
+      const weeks = Math.max(1, Math.min(12, Math.round(Number(args.weeks) || 4)));
+      const daysPerWeek = Math.max(1, Math.min(7, Math.round(Number(args.daysPerWeek || args.days) || 4)));
+      const sessionMinutes = Math.max(15, Math.min(120, Math.round((Number(args.sessionMinutes || args.minutes) || 45) / 5) * 5));
+      const split = cleanStr(args.split || "auto", 24) || "auto";
+      const experience = cleanStr(args.experience || "", 24);
+      const name = args.name ? cleanStr(args.name, 80) : undefined;
+      const notes = args.notes || args.outcome ? cleanStr(args.notes || args.outcome, 400) : undefined;
+      const cleanList = (arr, max = 16) => Array.isArray(arr) ? arr.map(x => cleanStr(x, 60)).filter(Boolean).slice(0, max) : [];
+      const deloadFrequency = args.deloadFrequency != null ? Math.max(2, Math.min(8, Math.round(Number(args.deloadFrequency) || 4))) : (weeks >= 8 ? 4 : 0);
+      return {
+        ok: true,
+        tool: "program_build",
+        call: {
+          tool: "program_build",
+          ...(name ? { name } : {}),
+          goal,
+          weeks,
+          daysPerWeek,
+          sessionMinutes,
+          split,
+          ...(experience ? { experience } : {}),
+          equipment: cleanList(args.equipment),
+          limitations: cleanList(args.limitations),
+          excludeExercises: cleanList(args.excludeExercises),
+          includeExercises: cleanList(args.includeExercises),
+          deloadFrequency,
+          includeCardio: args.includeCardio !== false,
+          includeWarmupCooldown: args.includeWarmupCooldown !== false,
+          ...(notes ? { notes } : {}),
+        },
+      };
+    }
+
     if (shortName === "workout_edit") {
       const scope = String(args.scope || "").trim();
       if (!["today", "tomorrow", "week", "phase", "program"].includes(scope)) return { ok: false, error: "Unsupported workout_edit scope." };
       const ops = Array.isArray(args.operations) ? args.operations.slice(0, 25).filter(o => o && typeof o === "object") : [];
       if (!ops.length) return { ok: false, error: "workout_edit requires at least one structured operation." };
+      const fresh = ops.find(o => o.op === "new_plan");
+      if (fresh) {
+        return validateToolCall("beyondrep_program_build", {
+          goal: fresh.goal || "general",
+          weeks: fresh.weeks || 4,
+          daysPerWeek: fresh.days || 4,
+          sessionMinutes: fresh.minutes || 45,
+          split: fresh.split || "auto",
+          notes: fresh.outcome || "",
+        });
+      }
       return { ok: true, tool: "workout_edit", call: { tool: "workout_edit", scope, operations: ops } };
     }
 
@@ -507,6 +601,28 @@
       const avoidRemove = args.avoidRemove ? cleanStr(args.avoidRemove, 80) : undefined;
       if (!goal && !avoidAdd && !avoidRemove) return { ok: false, error: "Provide goal, avoidAdd, or avoidRemove." };
       return { ok: true, tool: "profile", call: { tool: "profile", goal, avoidAdd, avoidRemove } };
+    }
+
+    if (shortName === "owner_dev") {
+      const action = String(args.action || "").trim();
+      const valid = new Set(["report_defect", "propose_improvement", "approve", "reject", "pause", "resume", "cancel", "prioritize", "status"]);
+      if (!valid.has(action)) return { ok: false, error: "Unsupported owner_dev action." };
+      return {
+        ok: true,
+        tool: "owner_dev",
+        call: {
+          tool: "owner_dev",
+          action,
+          title: args.title ? cleanStr(args.title, 140) : undefined,
+          category: args.category ? cleanStr(args.category, 24) : "other",
+          priority: args.priority ? cleanStr(args.priority, 16) : "high",
+          description: args.description ? cleanStr(args.description, 1500) : undefined,
+          expected: args.expected ? cleanStr(args.expected, 500) : undefined,
+          actual: args.actual ? cleanStr(args.actual, 500) : undefined,
+          acceptanceCriteria: Array.isArray(args.acceptanceCriteria) ? args.acceptanceCriteria.slice(0, 8).map(x => cleanStr(x, 200)).filter(Boolean) : [],
+          jobId: args.jobId ? cleanStr(args.jobId, 100) : undefined,
+        },
+      };
     }
 
     return { ok: false, error: "Unknown tool." };

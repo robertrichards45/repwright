@@ -1456,6 +1456,7 @@ async function handleWatchAction(detail) {
       integrationResult({op:"watch.command", ok:false, cause:"workout-ended"});
       diagRecord("watch.command_rejected", {op:"watch.command", outcome:"ignored", cause:"workout-ended", class:"recovered"});
     }
+    lastWatchSummary = ""; pushWatchSummary();
     return;
   }
   if (watchLogBusy) return;
@@ -1476,20 +1477,22 @@ async function handleWatchAction(detail) {
   watchLogBusy = true;
   try {
     const e = ACTIVE.exercises[ei], z = e.sets[si], baseReps = watchPlanReps(e, z);
-    if (!baseReps) return;
+    if (!baseReps) { lastWatchSummary = ""; pushWatchSummary(); return; }
     const repDelta = Number.isInteger(detail.repDelta) ? Math.max(-20, Math.min(20, detail.repDelta)) : 0;
     const weightDelta = Number.isFinite(detail.weightDelta) ? Math.max(-100, Math.min(100, detail.weightDelta)) : 0;
-    if ((repDelta || weightDelta) && !window.RW_NATIVE?.watchKeyV2) return;
-    const r = Math.max(1, Math.min(200, baseReps + repDelta));
+    if ((repDelta || weightDelta) && !window.RW_NATIVE?.watchKeyV2) { lastWatchSummary = ""; pushWatchSummary(); return; }
+    const r = Math.max(1, Math.min(200, Number(baseReps) + repDelta));
     const values = { r };
     const unit = S.settings.units === "kg" ? "kg" : "lb";
     // The watch edits the number actually displayed in its current unit.
     const displayed = fmtW(z.w,z.u);
-    if (weightDelta && !displayed) {toast("Enter a starting weight on your iPhone before adjusting it from your watch.");return;}
+    if (weightDelta && !displayed) {toast("Enter a starting weight on your iPhone before adjusting it from your watch."); lastWatchSummary = ""; pushWatchSummary(); return;}
     if (displayed) {
       const nextWeight=String(Math.max(0,Number(displayed)+weightDelta));
       if(!guidedNumber(nextWeight,0,2000)||weightDelta&&RWGuided.exceedsEquipmentLoadLimit(e,nextWeight,unit)){
-        toast("That watch adjustment doesn’t fit the current equipment limit. Nothing was logged."); return;
+        toast("That watch adjustment doesn’t fit the current equipment limit. Nothing was logged.");
+        diagRecord("watch.command_rejected", {op:"watch.command", outcome:"ignored", cause:"equipment-limit", class:"recovered"});
+        lastWatchSummary = ""; pushWatchSummary(); return;
       }
       values.w=nextWeight;values.u=unit;
     }
@@ -1497,6 +1500,7 @@ async function handleWatchAction(detail) {
     const stillExact=()=>ACTIVE===workout&&S.settings.units===unit&&(!z.done?watchSummary().live?.key===detail.key:true);
     const ok = await completeManualSet(ei, si, {usePlaceholders:false, values, writeLease:stillExact, suppressZeroRestCue:quietManualFinalSet(ei, si)});
     if (ok) toast(queued ? "Logged the set you tapped on your watch while your phone was away or locked." : "Set logged from your watch.");
+    else diagRecord("watch.update_failed", {op:"watch.command", outcome:"failed", cause:"set-not-saved", class:"confirmed"});
     integrationResult({op:"watch.command", ok:!!ok, ...(ok ? {} : {cause:"set-not-saved"})});
   } finally { watchLogBusy = false; lastWatchSummary = ""; render(); }
 }
@@ -1534,8 +1538,15 @@ async function handleWatchCoachRequest(detail) {
     const live = watchSummary().live;
     return String(ACTIVE?.id || "") === detail.workoutId && String(live?.key || "") === detail.key;
   };
+  const canRead = () => {
+    if (chatScope === "chat:locked" || coachChatKey() !== chatScope || !appLoaded || !Number.isFinite(detail.at) || Math.abs(Date.now() - detail.at) > 15000 ||
+        coachBusy || coachChangeBusy || pendingCoachChange() || coachChangeQuestion || coachToolQueue || $("#sheet")) return false;
+    const live = watchSummary().live;
+    return String(ACTIVE?.id || "") === detail.workoutId && String(live?.key || "") === detail.key;
+  };
   if (!words || words.length > 400) return reply("Invalid request. Ask again.");
-  if (watchCoachBusy || !current()) return reply("Coach is unavailable, a review is open, or your workout changed. Check BeyondRep on your iPhone and try again.");
+  const readQuestion = typeof coachIsQuestion === "function" && coachIsQuestion(words);
+  if (watchCoachBusy || !(current() || (readQuestion && canRead()))) return reply("Coach is unavailable, a review is open, or your workout changed. Check BeyondRep on your iPhone and try again.");
   watchCoachBusy = true;
   clearWatchCoachSpokenReply();
   try {
@@ -1543,33 +1554,36 @@ async function handleWatchCoachRequest(detail) {
     if (["confirm","cancel"].includes(parsed.type) || coachApprovalDirection(RWCoachActions.normalize(words), parsed))
       return reply("Review and confirm changes on your iPhone.");
     const local = await coachGuidedLocalAnswer(words) || await coachLocalSchedule(words);
-    if (!current()) return reply("Your workout or Coach changed. Check your iPhone and ask again.");
+    if (!(current() || (readQuestion && canRead()))) return reply("Your workout or Coach changed. Check your iPhone and ask again.");
     if (typeof local === "string" && local.trim()) return reply(local, true);
     // Saved-set edits and immediate undo must be reviewed on iPhone rather than mutating from Watch.
     if (/\bundo\b/i.test(words) || coachUndoLastSetWords(words) || coachUndoWords(words) ||
         pastNamedSetCorrection(words)) {
       return reply("Review and confirm changes on your iPhone.");
     }
-    // Use the same serialized, locally validated voice edit path; guard again when its turn actually starts.
-    const result = await coachVoiceChange(words, {localOnly:true, watchGuard:current});
-    if (result?.text) {
-      const review = result.pending || pendingCoachChange() || coachChangeQuestion || window.__rwProposal;
-      return reply(result.text + (review ? " Review and confirm on your iPhone." : ""), !review, true);
+    if (current()) {
+      // Use the same serialized, locally validated voice edit path; guard again when its turn actually starts.
+      const result = await coachVoiceChange(words, {localOnly:true, watchGuard:current});
+      if (result?.text) {
+        const review = result.pending || pendingCoachChange() || coachChangeQuestion || window.__rwProposal;
+        return reply(result.text + (review ? " Review and confirm on your iPhone." : ""), !review, true);
+      }
     }
-    if (!current()) return reply("Your workout or Coach changed. Check your iPhone and ask again.");
-    if (!coachIsQuestion(words)) return reply("I couldn't perform that command from your watch. Ask on your iPhone.");
+    if (!(current() || (readQuestion && canRead()))) return reply("Your workout or Coach changed. Check your iPhone and ask again.");
+    if (!readQuestion) return reply("I couldn't perform that command from your watch. Ask on your iPhone.");
     // Unrecognized questions may use consented AI, but this channel cannot execute provider-proposed tools.
     if (!aiReady() || !hasAiConsent(SERVER.provider)) return reply("AI Coach is unavailable. Enable AI on your iPhone or ask a workout question.");
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), 10000);
     try {
       const response = await aiCall({task:"coach",system:coachSystem(words)+"\nWatch read-only answer: respond in at most 450 characters, plain text. Do not propose or execute tools, write changes or say anything was saved. If asked to change anything, direct them to their phone.",messages:[{role:"user",content:words}]}, "Watch Coach", {interactive:false,signal:controller.signal});
-      if (!current() || controller.signal.aborted) return reply("Coach did not confirm a current answer. Ask again.");
+      if (!(current() || canRead()) || controller.signal.aborted) return reply("Coach did not confirm a current answer. Ask again.");
       const answer = typeof response?.text === "string" ? response.text.trim() : "";
       if (!answer || /`{3}|\b(?:beyondrep-tools|beyondrep-change)\b/i.test(answer)) return reply("Coach did not return a usable answer. Ask on your iPhone.");
       return reply(answer, true);
     } finally { clearTimeout(timer); }
-  } catch {
+  } catch (err) {
+    diagRecord("watch.update_failed", {op:"watch.coach", outcome:"failed", cause:"coach-error", class:"confirmed"});
     reply("Coach could not confirm a reply. Check your iPhone before retrying.");
   } finally { watchCoachBusy = false; }
 }
@@ -1643,6 +1657,9 @@ function pushWatchSummary() {
     native({type:"watchSummary", ...summary});
   } catch {}
 }
+window.addEventListener("rw-watch-reachability", e => {
+  if (e?.detail?.reachable) { lastWatchSummary = ""; pushWatchSummary(); }
+});
 // ---- Device integrations: result reporting, a local log for the owner's testing center, and re-sync ----
 // Results come from the iPhone app ("rw-native-result") or from web-side checks. Only changes are logged
 // (a failure, or a recovery after a failure), so a working watch or widget doesn't fill the log.
@@ -2344,23 +2361,25 @@ VIEWS.fitnesstests = () => '<div id="fitnessTestHost"></div>';
 VIEWS.fitnesstests.after = () => {
   const host=$("#fitnessTestHost");if(host&&window.RWFitnessTests)RWFitnessTests.mount(host,{load:()=>RWDB.get("kv","fitnessTests"),commit:(expected,next)=>RWDB.compareAndPutFitnessTests(expected,next),today:ymd,makeId:uid,download,availableGear:Object.keys(RW.EQUIP),openBuilder:premiumBridge.openFitnessBuilder,initialFingerprint:routeArg()});
 };
-let pastedPlanInput={name:"",text:""},pastedPlanPdfRun=null;
+let pastedPlanInput={name:"",text:"",workbook:null},pastedPlanPdfRun=null;
 window.addEventListener("hashchange",()=>{if(route()!=="planimport")pastedPlanPdfRun?.abort();});
 VIEWS.planimport=()=>`<section class="card stack" aria-label="Import training plan"><h1>Import a training plan</h1>
-  <p class="small mute">Choose CSV, TSV, a single-sheet Excel workbook (.xlsx), or a selectable PDF table with the template headings. You can also paste spreadsheet rows or a written plan using the text example. This saves a future program, not workout history. Nothing is uploaded or activated.</p>
+  <p class="small mute">Choose a single- or multi-sheet Excel workbook (.xlsx), CSV, TSV, or selectable PDF table. You can also paste spreadsheet rows or a written plan. This saves a future program, not workout history. Your active program stays untouched until you activate the new one.</p>
   <label class="f">Plan name<input id="pastedPlanName" maxlength="80" value="${esc(pastedPlanInput.name)}" autocomplete="off"></label>
-  <label class="f">Plan text or spreadsheet rows<textarea id="pastedPlanText" rows="9" maxlength="64000" spellcheck="false">${esc(pastedPlanInput.text)}</textarea></label>
-  <div class="row wrap"><button type="button" class="btn" id="pastedPlanChoose">Choose a plan file</button><input type="file" id="pastedPlanFile" accept=".csv,.tsv,.xlsx,.pdf,.txt,text/plain,text/csv,text/tab-separated-values,application/pdf,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" hidden><button class="btn" id="pastedPlanExample">Load example</button><button class="btn pri" id="pastedPlanReview">Review pasted plan</button></div>
+  <label class="f">Plan text or spreadsheet rows<textarea id="pastedPlanText" rows="7" maxlength="64000" spellcheck="false">${esc(pastedPlanInput.text)}</textarea></label>
+  <div class="row wrap"><button type="button" class="btn" id="pastedPlanChoose">Choose a plan file</button><input type="file" id="pastedPlanFile" accept=".csv,.tsv,.xlsx,.pdf,.txt,text/plain,text/csv,text/tab-separated-values,application/pdf,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" style="position:absolute;width:1px;height:1px;opacity:0;pointer-events:none" tabindex="-1"><button type="button" class="btn" id="pastedPlanExample">Load example</button><button type="button" class="btn pri" id="pastedPlanReview">Review &amp; import plan</button></div>
+  <p class="small" id="pastedPlanStatusTop" role="status" aria-live="polite" style="margin:0;font-weight:600"></p>
+  <div class="stack" id="pastedPlanPreview"></div>
   <div class="row wrap"><button class="btn" id="pastedPlanTemplate">Download CSV template</button><span class="small mute">Includes only the column headings. Use Load example to see two sample rows.</span></div>
-  <p class="small mute">Use exact Exercise Library names for supported strength or timed cardio moves. Loads and units stay as written, for reference only. Load and Notes can be blank.</p>
+  <p class="small mute">Use Exercise Library names for supported strength or timed cardio moves. Multi-tab Excel workbooks (.xlsx up to 5 MB) infer weeks from worksheet names or columns and flag any ambiguous items before saving.</p>
   <details><summary>Paste or type a written plan</summary><p class="small mute">Use the text example when copying a plan from a message or typing one yourself. List the weeks, weekday and workout name, then each exercise with explicit sets, reps or time, and rest. Leave load and notes blank if you don’t have them. This does not guess missing information.</p><p class="small mute">You can also type or use your keyboard’s dictation if available. With the same headings, say or type a line like “Barbell bench press: 3 sets of 8 to 10 reps, rest 90 seconds.” Review the text before saving. BeyondRep doesn’t turn on the microphone here.</p><button type="button" class="btn sm" id="pastedPlanTextExample">Load text plan example</button></details>
-  <p class="small mute">In Excel, format Weeks and Reps or time as Text before entering ranges like 1-2 or 8-10, so Excel doesn’t turn them into dates. Use values, not formulas.</p>
+  <p class="small mute">In Excel, format Weeks and Reps or time as Text before entering ranges like 1-2 or 8-10, so Excel doesn’t turn them into dates.</p>
   <details><summary>PDF import requirements</summary><p class="small mute">PDFs must have selectable text in a table using the template headings on each page. Up to 2 MB and four pages. Scanned pages, wrapped rows and other layouts aren’t supported. On first use, connect once to download the reader; the PDF itself stays on your device.</p>
   <button type="button" class="btn sm" id="pastedPlanPreparePdf">Prepare PDF reader for offline use</button><span class="small mute" id="pastedPlanPdfStatus" role="status"></span></details>
   <details><summary>Read a training plan screenshot</summary><div class="stack" id="pastedPlanImageHost"></div></details>
   <details><summary>Import a Liftosaur text export</summary><div class="stack" id="pastedLiftosaurHost"></div></details>
   <details><summary>Optional warm-up and cool-down targets</summary><p class="small mute">Use the timer-target template to add planned warm-up and cool-down minutes for each workout day. Enter a whole number from 1 to 15, or leave it blank. You can fill a target on any row for the day; if you repeat it, use the same value. This won’t mark either phase complete.</p><button type="button" class="btn" id="pastedPlanTargetTemplate">Download CSV with timer targets</button></details>
-  <p class="small" id="pastedPlanStatus" role="status"></p><div class="stack" id="pastedPlanPreview"></div><a class="btn" href="#plan">Back to saved plans</a></section>`;
+  <p class="small" id="pastedPlanStatus" role="status"></p><a class="btn" href="#plan">Back to saved plans</a></section>`;
 function pastedPlanExercise(input){
   const x=EXI.get(input.toLowerCase())||byName(input);
   if(!x)return null;
@@ -2369,10 +2388,21 @@ function pastedPlanExercise(input){
   return {id:x.id,name:x.n,kind:k};
 }
 VIEWS.planimport.after=()=>{
-  const name=$("#pastedPlanName"),text=$("#pastedPlanText"),out=$("#pastedPlanPreview"),status=$("#pastedPlanStatus");
+  const name=$("#pastedPlanName"),text=$("#pastedPlanText"),out=$("#pastedPlanPreview"),status=$("#pastedPlanStatus"),statusTop=$("#pastedPlanStatusTop");
   if(!window.RWPlanImport)return;
-  function invalidate(){pastedPlanInput={name:name.value,text:text.value};out.replaceChildren();status.textContent="";}
-  const file=$("#pastedPlanFile");
+  function setStatus(msg, isError=false){
+    const s=String(msg||"");
+    if(statusTop){statusTop.textContent=s;statusTop.style.color=isError?"var(--acc-text)":"";}
+    if(status){status.textContent=s;status.style.color=isError?"var(--acc-text)":"";}
+  }
+  function recordImportBlackBox(code, reason){
+    try{window.RWBlackBox?.record?.(code,"builder",{detail:String(reason||"import_failed").slice(0,160)});}catch{}
+  }
+  function invalidate(keepWorkbook=false){
+    pastedPlanInput={name:name.value,text:text.value,workbook:keepWorkbook?pastedPlanInput.workbook:null};
+    out.replaceChildren();setStatus("");
+  }
+  const file=$("#pastedPlanFile"), chooseBtn=$("#pastedPlanChoose"), reviewBtn=$("#pastedPlanReview");
   let fileRead=0;
   window.RWLiftosaurPlan?.mount($("#pastedLiftosaurHost"),(raw,title)=>{
     if(text.value.trim())return "Clear the current plan text first, or keep editing it.";
@@ -2384,10 +2414,11 @@ VIEWS.planimport.after=()=>{
     fileRead++;pastedPlanPdfRun?.abort();text.value=raw;invalidate();text.focus();
     return "";
   });
-  $("#pastedPlanChoose").onclick=()=>file.click();
+  chooseBtn.onclick=()=>{try{file.click();}catch(e){recordImportBlackBox("builder.invalid",e?.message||"picker_open_failed");setStatus("Couldn’t open file picker. Try pasting your plan rows instead.",true);}};
   $("#pastedPlanTemplate").onclick=()=>download("beyondrep-training-plan-template.csv",RWPlanImport.template("csv"),"text/csv;charset=utf-8");
   $("#pastedPlanTargetTemplate").onclick=()=>download("beyondrep-training-plan-with-timer-targets.csv",RWPlanImport.template("csv",false,true),"text/csv;charset=utf-8");
-  name.oninput=text.oninput=()=>{fileRead++;pastedPlanPdfRun?.abort();invalidate();};
+  name.oninput=()=>{pastedPlanInput={...pastedPlanInput,name:name.value};};
+  text.oninput=()=>{fileRead++;pastedPlanPdfRun?.abort();invalidate(false);};
   const prepare=$("#pastedPlanPreparePdf"),pdfStatus=$("#pastedPlanPdfStatus");
   prepare.onclick=async()=>{
     if(prepare.disabled||!window.RWPlanPdf)return;
@@ -2396,36 +2427,95 @@ VIEWS.planimport.after=()=>{
     catch{if(pdfStatus.isConnected)pdfStatus.textContent="Couldn’t prepare offline PDF reading. Reopen BeyondRep online and try again.";}
     finally{if(prepare.isConnected)prepare.disabled=false;}
   };
+  function renderPlanPreview(plan, planName, workbookMeta=null){
+    const warnings=[...(workbookMeta?.warnings||[]),...(plan.warnings||[])];
+    const ambiguities=plan.ambiguities||[];
+    const unmapped=plan.unmappedExercises||[];
+    const sheetInfo=plan.sheetsProcessed?` · ${plan.sheetsProcessed} ${plan.sheetsProcessed===1?"worksheet":"worksheets"}`:"";
+    out.innerHTML=`<h2>Review the prescribed plan</h2><p>${esc(planName)} · ${plan.weeksTotal} ${plan.weeksTotal===1?"week":"weeks"}${sheetInfo} · ${plan.rowCount} exercise rows.</p>
+      ${warnings.length||ambiguities.length||unmapped.length?`<div class="card" style="border-color:var(--warn)"><strong class="small">Review notes &amp; ambiguities (${warnings.length+ambiguities.length})</strong><ul class="small" style="margin:6px 0 0">${[...ambiguities,...warnings].slice(0,12).map(w=>`<li>${esc(w)}</li>`).join("")}</ul></div>`:""}
+      ${plan.blocks.map((b,i)=>`<details ${i===0?"open":""}><summary>${esc(b.name)}</summary>${b.days.map(day=>`<h3>${esc(DOWL[day.dow])} · ${esc(day.name)}</h3>${(window.RWWorkoutPhases?.targetSummary(day)||[]).map(line=>`<p class="small">${esc(line)}</p>`).join("")}<ul>${day.items.map(item=>
+      `<li>${esc(item.ex)}: ${item.sets} × ${item.reps} · rest ${item.rest}s${item.load?" · "+esc(item.load):""}${item.note?" · "+esc(item.note):""}</li>`).join("")}</ul>`).join("")}</details>`).join("")}
+      <p class="small mute">Review schedule, sets, rest and units. Your active program and workout history stay untouched.</p>
+      <button type="button" class="btn pri" id="pastedPlanSave">Save as a new plan</button>`;
+    const save=$("#pastedPlanSave",out);
+    save.onclick=async()=>{
+      if(save.disabled||!out.isConnected||route()!=="planimport")return;
+      save.disabled=true;
+      const same=()=>route()==="planimport"&&save.isConnected&&planName===name.value.trim();
+      try{
+        const id=await RWPlanImport.identity(plan,async value=>Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256",new TextEncoder().encode(value))),b=>b.toString(16).padStart(2,"0")).join(""));
+        if(!same())return;
+        const blocks=plan.blocks.map(b=>({...b,days:b.days.map(d=>({...d,items:d.items.map(item=>({...item,uid:uid()}))}))}));
+        const next={id,name:planName,weeksTotal:plan.weeksTotal,source:workbookMeta?"Imported from Excel workbook":"Imported from pasted plan",blocks,original:JSON.parse(JSON.stringify(blocks)),revisions:[],createdAt:Date.now()};
+        if(!await RWDB.addImportedPlan(next)){setStatus("An identical plan is already saved. Nothing was changed.",true);return;}
+        const verified=await RWDB.get("programs",id).catch(()=>null);
+        if(!verified){recordImportBlackBox("builder.save_failed","import_readback_missing");setStatus("Could not verify saved plan in storage.",true);return;}
+        PROGS[id]=verified;pastedPlanInput={name:"",text:"",workbook:null};
+        if(route()==="planimport"){go("plan");toast("Imported as a saved plan. Activate it whenever you’re ready.");}
+      }catch(error){
+        recordImportBlackBox("builder.save_failed",error?.message||"save_failed");
+        if(statusTop?.isConnected||status?.isConnected)setStatus("Couldn’t save the plan. Try again.",true);
+      }finally{if(save.isConnected)save.disabled=false;}
+    };
+  }
   file.onchange=async()=>{
-    const f=file.files[0];file.value="";
+    const f=file.files?.[0];file.value="";
     if(!f)return;
     const current=++fileRead;
     pastedPlanPdfRun?.abort();
-    if(text.value.trim())return void(status.textContent="Clear the current rows before loading a file.");
-    const pdf=/\.pdf$/i.test(f.name), workbook=/\.xlsx$/i.test(f.name), tabular=/\.(csv|tsv|txt)$/i.test(f.name);
-    const limit=pdf?(window.RWPlanPdf?.maxFile||0):workbook?(window.RWPlanWorkbook?.maxFile||0):RWPlanImport.maxBytes;
-    if((!pdf&&!workbook&&!tabular)||!f.size||f.size>limit)
-      return void(status.textContent="Choose CSV, TSV or text up to 64 KB, Excel up to 1 MB, or PDF up to 2 MB.");
+    const pdf=/\.pdf$/i.test(f.name), workbook=/\.xlsx$/i.test(f.name), legacyXls=/\.xls$/i.test(f.name), tabular=/\.(csv|tsv|txt)$/i.test(f.name);
+    if(legacyXls){
+      recordImportBlackBox("builder.invalid","legacy_xls_unsupported");
+      return void setStatus("Legacy .xls files aren’t supported. Save the workbook as .xlsx (Excel Workbook) or CSV and try again.",true);
+    }
+    const limit=pdf?(window.RWPlanPdf?.maxFile||0):workbook?(window.RWPlanWorkbook?.maxFile||5242880):RWPlanImport.maxBytes;
+    if((!pdf&&!workbook&&!tabular)||!f.size||f.size>limit){
+      recordImportBlackBox("builder.invalid",`file_size_or_type:${f.size}`);
+      return void setStatus("Choose CSV, TSV or text up to 64 KB, Excel (.xlsx) up to 5 MB, or PDF up to 2 MB.",true);
+    }
     const controller=pdf?new AbortController():null;
-    if(controller){pastedPlanPdfRun=controller;status.textContent="Reading the PDF table on this device…";}
-    try {
+    if(controller)pastedPlanPdfRun=controller;
+    chooseBtn.disabled=true;
+    setStatus(pdf?"Reading the PDF table on this device…":workbook?"Reading Excel workbook worksheets on this device…":"Reading plan file on this device…");
+    try{
       const data=await f.arrayBuffer();
       if(current!==fileRead||!file.isConnected||route()!=="planimport")return;
-      const raw=pdf?await RWPlanPdf.toRows(data,controller.signal):workbook?await RWPlanWorkbook.toRows(data):new TextDecoder("utf-8",{fatal:true}).decode(data);
+      if(workbook){
+        if(!window.RWPlanWorkbook?.extractWorkbook)throw Error("Excel workbook reader is unavailable.");
+        const wb=await RWPlanWorkbook.extractWorkbook(data);
+        if(current!==fileRead||!file.isConnected||route()!=="planimport")return;
+        const baseName=f.name.replace(/\.xlsx$/i,"").replace(/[_-]+/g," ").trim()||"Imported Excel plan";
+        if(!name.value.trim())name.value=baseName;
+        const plan=RWPlanImport.parseWorkbook(wb.sheets,pastedPlanExercise);
+        pastedPlanInput={name:name.value,text:`[${wb.sheets.length} Excel worksheet(s) loaded from ${f.name}: ${wb.sheets.map(s=>s.name).join(", ")}]`,workbook:{plan,wb,fileName:f.name}};
+        text.value=pastedPlanInput.text;
+        setStatus(`Loaded ${wb.sheets.length} worksheet(s) (${plan.weeksTotal} weeks, ${plan.rowCount} rows). Review below before saving.`);
+        renderPlanPreview(plan,name.value.trim(),wb);
+        return;
+      }
+      const raw=pdf?await RWPlanPdf.toRows(data,controller.signal):new TextDecoder("utf-8",{fatal:true}).decode(data);
       if(current!==fileRead||!file.isConnected||route()!=="planimport")return;
-      if(new TextEncoder().encode(raw).length>RWPlanImport.maxBytes)
-        return void(status.textContent="The plan rows exceed 64 KB. Shorten the sheet and try again.");
-      text.value=raw;invalidate();status.textContent="File loaded on this device. Review it before saving.";
+      if(new TextEncoder().encode(raw).length>RWPlanImport.maxBytes){
+        recordImportBlackBox("builder.invalid","tabular_exceeds_64kb");
+        return void setStatus("The plan rows exceed 64 KB. Shorten the sheet and try again.",true);
+      }
+      if(!name.value.trim())name.value=f.name.replace(/\.(csv|tsv|txt|pdf)$/i,"").replace(/[_-]+/g," ").trim();
+      text.value=raw;invalidate(false);setStatus("File loaded on this device. Tap Review & import plan below.");
     }catch(error){
       if(current!==fileRead||!file.isConnected)return;
+      recordImportBlackBox("builder.invalid",error?.message||"file_read_error");
       if(error?.name==="NotReadableError"){
-        status.textContent="This browser couldn’t open the local file. Try pasting the rows, or reconnect and choose the file again. BeyondRep won’t upload it.";
+        setStatus("This browser couldn’t open the local file. Try choosing it from Files again or pasting its rows.",true);
       }else if(pdf){
-        status.textContent=error instanceof TypeError||!(error instanceof Error)?"Couldn’t read this PDF. Use the original CSV or Excel file if available.":error.message;
-      }else status.textContent=workbook?
-        (error instanceof TypeError||!(error instanceof Error)?"Couldn’t read the workbook. Save the training-plan sheet as CSV or TSV instead.":error.message):
-        "The file could not be read as UTF-8. Export it again as CSV or TSV, or paste its rows.";
-    }finally{if(pastedPlanPdfRun===controller)pastedPlanPdfRun=null;}
+        setStatus(error instanceof TypeError||!(error instanceof Error)?"Couldn’t read this PDF. Use the original CSV or Excel file if available.":error.message,true);
+      }else setStatus(workbook?
+        (error instanceof TypeError||!(error instanceof Error)?"Couldn’t read the workbook. Save it as .xlsx or CSV and try again.":error.message):
+        "The file could not be read as UTF-8. Export it again as CSV or TSV, or paste its rows.",true);
+    }finally{
+      if(chooseBtn.isConnected)chooseBtn.disabled=false;
+      if(pastedPlanPdfRun===controller)pastedPlanPdfRun=null;
+    }
   };
   $("#pastedPlanExample").onclick=()=>{
     fileRead++;pastedPlanPdfRun?.abort();
@@ -2437,33 +2527,22 @@ VIEWS.planimport.after=()=>{
     if(text.value.trim())return void(status.textContent="Clear the current rows first, or keep editing them.");
     name.value=name.value||"Example written plan";text.value=RWPlanImport.textExample;invalidate();
   };
-  $("#pastedPlanReview").onclick=()=>{
-    invalidate();
-    const input={name:name.value.trim(),text:text.value};let plan;
-    if(!input.name)return void(status.textContent="Enter a plan name.");
+  reviewBtn.onclick=()=>{
+    const wbSaved=pastedPlanInput.workbook;
+    const input={name:name.value.trim(),text:text.value};
+    if(!input.name)return void setStatus("Enter a plan name before reviewing.",true);
+    if(wbSaved?.plan){
+      setStatus(`Showing ${wbSaved.plan.sheetsProcessed} worksheet(s) (${wbSaved.plan.weeksTotal} weeks). Review and tap Save as a new plan.`);
+      return void renderPlanPreview(wbSaved.plan,input.name,wbSaved.wb);
+    }
+    invalidate(false);
+    let plan;
     try{plan=RWPlanImport.parse(input.text,pastedPlanExercise);}
-    catch(error){return void(status.textContent=error.message);}
-    out.innerHTML=`<h2>Review the prescribed plan</h2><p>${esc(input.name)} · ${plan.weeksTotal} ${plan.weeksTotal===1?"week":"weeks"} · ${plan.rowCount} exercise rows.</p>
-      ${plan.blocks.map((b,i)=>`<details ${i===0?"open":""}><summary>${esc(b.name)}</summary>${b.days.map(day=>`<h3>${esc(DOWL[day.dow])} · ${esc(day.name)}</h3>${(window.RWWorkoutPhases?.targetSummary(day)||[]).map(line=>`<p class="small">${esc(line)}</p>`).join("")}<ul>${day.items.map(item=>
-      `<li>${esc(item.ex)}: ${item.sets} × ${esc(item.reps)} · rest ${item.rest}s${item.load?" · "+esc(item.load):""}${item.note?" · "+esc(item.note):""}</li>`).join("")}</ul>`).join("")}</details>`).join("")}
-      <p class="small mute">Review schedule, sets, rest and units. Your current program and workout history stay untouched.</p>
-      <button class="btn pri" id="pastedPlanSave">Save as a new plan</button>`;
-    const save=$("#pastedPlanSave",out);
-    save.onclick=async()=>{
-      if(save.disabled||!out.isConnected||route()!=="planimport")return;
-      save.disabled=true;
-      const same=()=>route()==="planimport"&&save.isConnected&&input.text===text.value&&input.name===name.value.trim();
-      try{
-        const id=await RWPlanImport.identity(plan,async value=>Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256",new TextEncoder().encode(value))),b=>b.toString(16).padStart(2,"0")).join(""));
-        if(!same())return;
-        const blocks=plan.blocks.map(b=>({...b,days:b.days.map(d=>({...d,items:d.items.map(item=>({...item,uid:uid()}))}))}));
-        const next={id,name:input.name,weeksTotal:plan.weeksTotal,source:"Imported from pasted plan",blocks,original:JSON.parse(JSON.stringify(blocks)),revisions:[],createdAt:Date.now()};
-        if(!await RWDB.addImportedPlan(next))return void(status.textContent="An identical plan is already saved. Nothing was changed.");
-        PROGS[id]=next;pastedPlanInput={name:"",text:""};
-        if(route()==="planimport"){go("plan");toast("Imported as a saved plan. Your active program hasn’t changed.");}
-      }catch(error){if(status.isConnected)status.textContent="Couldn’t save the plan. Try again.";}
-      finally{if(save.isConnected)save.disabled=false;}
-    };
+    catch(error){
+      recordImportBlackBox("builder.invalid",error?.message||"parse_error");
+      return void setStatus(error?.message||"Could not parse this plan.",true);
+    }
+    renderPlanPreview(plan,input.name,null);
   };
 };
 function workoutPlanLocks(program,day,week){
@@ -14371,6 +14450,63 @@ VIEWS.owner.after = () => {
     try { await ownerFetch("api/owner/feedback/status", {method:"POST", body:JSON.stringify({id:btn.dataset.ownerFbResolve, status:"resolved"})}); ownerOpsExtra.feedback = null; render(); toast("Ticket resolved."); }
     catch (e) { toast(`Not saved: ${e.message}`); }
   });
+  $$("[data-owner-dev-act]").forEach(btn => btn.onclick = async () => {
+    try {
+      const res = await ownerFetch("api/owner/repairs/manage", { method: "POST", body: JSON.stringify({ jobId: btn.dataset.ownerDevId, action: btn.dataset.ownerDevAct }) });
+      ownerOpsExtra.repairs = null; ownerOpsExtra.automation = null; render();
+      toast(res.message || `Updated (${res.state}).`);
+    } catch (e) { toast(`Action failed: ${e.message}`); }
+  });
+  $("#ownerIssueDictate")?.addEventListener("click", () => {
+    const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+    const desc = $("#ownerIssueDesc"), st = $("#ownerIssueStatus");
+    if (!SR) { if (st) st.textContent = "Speech dictation is unavailable in this browser; type your report."; return; }
+    try {
+      const rec = new SR(); rec.lang = "en-US"; rec.interimResults = false;
+      if (st) st.textContent = "Listening for issue description…";
+      rec.onresult = ev => { const txt = ev.results?.[0]?.[0]?.transcript || ""; if (desc && txt) desc.value = (desc.value ? desc.value + " " : "") + txt; if (st) st.textContent = "Captured voice description."; };
+      rec.onerror = () => { if (st) st.textContent = "Dictation stopped."; };
+      rec.start();
+    } catch { if (st) st.textContent = "Could not start dictation."; }
+  });
+  $("#ownerReportIssueForm")?.addEventListener("submit", async e => {
+    e.preventDefault();
+    const btn = $("#ownerIssueSubmit"), st = $("#ownerIssueStatus");
+    const title = $("#ownerIssueTitle")?.value.trim(), description = $("#ownerIssueDesc")?.value.trim();
+    if (!title || !description) return;
+    if (btn) btn.disabled = true;
+    if (st) st.textContent = "Attaching sanitized 5m Black Box & submitting…";
+    try {
+      let screenshot = null;
+      const file = $("#ownerIssueScreenshot")?.files?.[0];
+      if (file && file.size <= 180000) {
+        screenshot = await new Promise(res => { const fr = new FileReader(); fr.onload = () => res(fr.result); fr.onerror = () => res(null); fr.readAsDataURL(file); });
+      }
+      const bb = window.RWBlackBox?.snapshot?.() || {};
+      const aw = typeof coachWorkoutAwareness === "function" ? coachWorkoutAwareness(3) : null;
+      const payload = {
+        title, description,
+        category: $("#ownerIssueCategory")?.value || "other",
+        priority: $("#ownerIssuePriority")?.value || "high",
+        expected: $("#ownerIssueExpected")?.value.trim() || "",
+        actual: $("#ownerIssueActual")?.value.trim() || "",
+        appVersion: window.RW_NATIVE?.version || SERVER.appVersion || "1.5.1",
+        nativeBuild: window.RW_NATIVE?.build || "",
+        webBuild: typeof currentWebBuild === "function" ? currentWebBuild() : String(WEB_BUILD),
+        screenshot,
+        blackBox: { events: Array.isArray(bb.events) ? bb.events.slice(-15) : [] },
+        coachEvidence: aw ? JSON.stringify(aw.summaryForCoach).slice(0, 500) : "",
+      };
+      const res = await ownerFetch("api/owner/repairs/report", { method: "POST", body: JSON.stringify(payload) });
+      ownerOpsExtra.repairs = null; ownerOpsExtra.automation = null;
+      toast(res.duplicate ? `Merged with existing repair job (${res.jobId}).` : `Submitted to repair pipeline (${res.jobId}).`);
+      render();
+      const statusAfter = $("#ownerIssueStatus");
+      if (statusAfter) statusAfter.textContent = res.message || `Tracked as ${res.jobId} (${res.state}).`;
+    } catch (err) {
+      if (st) st.textContent = `Submission failed: ${err.message}`;
+    } finally { if (btn) btn.disabled = false; }
+  });
   $("#ownerGrantForm")?.addEventListener("submit", async e => {
     e.preventDefault();
     const subject = $("#ownerGrantSubject")?.value?.trim();
@@ -17260,7 +17396,7 @@ For the workout in progress use scope "today" (a change with no time named durin
 During a workout, when the athlete tells you to change something (even casually: "make it 3", "rows to 110", "2 min rest on press", "put it back first"), include the block in that same reply. Never ask them to confirm, never write "I propose" or "confirm to apply" without the block, and never say you can't change rest, order or sets: the app applies or reviews it. Short follow-ups refer to the conversation: "make it 5 not 10" corrects your last change (send the corrected values), "the other one" / "it" / "those" mean the lifts just discussed. A change already listed as made in the recent changes is done: if they say "ok", "keep it" or "thanks", don't send it again. If they ask to undo or restore something you changed, send the operations that restore the earlier values or exercise. Talk about the week or the plan (days per week, sessions, schedule, "add cardio to my plan", "make it 5" after talking about days) is a plan change (scope program/week), even while a workout is open; only changes to the lifts in front of them are "today". "Lighter" or "heavier" about a lift means its load (prescribe load), not its sets. "Add a set to X" means prescribe X's sets as one more than now; "put X back" after removing it means add X again. Reply to a question with an answer; don't send a change unless they asked for one. If the athlete reported warning signs earlier in this conversation (chest pain or tightness, shortness of breath, dizziness, fainting), keep telling them to stop and get checked even if they later say it's nothing or they feel better.
 Plan add details: "day" can be left out when scope is "tomorrow" (or "today" with no workout open), because the scope names the day. Cardio is added in timed blocks: {"op":"add","exercise":"Spin bike — steady","minutes":10,"count":3} is three separate 10-minute rides, and {"op":"add","exercise":"Spin bike — intervals","minutes":15} is a 15-minute interval block. Use "after" or "before" (an exercise name) to place it. When an exercise appears more than once on a day, "occurrence" (1, 2, 3… or -1 for the last) picks one copy in prescribe and remove: {"op":"prescribe","exercise":"Spin bike — steady","occurrence":-1,"minutes":20} or {"op":"remove","exercise":"Spin bike — steady","occurrence":3}.
 To move, swap or copy a WHOLE planned workout to another day, never rebuild it with add operations (that duplicates it); use one schedule operation on its own: {"op":"move_day","from":"friday","to":"today","mode":"move","scope":"week"}. "from" and "to" are weekdays, "today", "tomorrow" or a plan day name; "mode" is move, swap (trade the two days), copy (keep the original) or replace (copy over the other day's workout); "scope" is "week" for a one-time change and "program" for every week (leave it out if they didn't say, and the app asks). The app checks done, running, past and occupied days, shows the review and saves it after they confirm.
-For a brand-new plan (new goals, new split, starting over), use one operation instead: {"op":"new_plan","goal":"one goal id","days":4,"minutes":60,"split":"auto","outcome":"their goals in their words"}. The app builds it with their equipment and limits and shows it for review.
+For a brand-new multi-week personalized program (new goals, frequency, duration, equipment, limitations, deloads, cardio, or starting over), call beyondrep_program_build (or use {"op":"new_plan","goal":"one goal id","weeks":4,"days":4,"minutes":60,"split":"auto","outcome":"their goals in their words"}). The app builds the full multi-week plan with their equipment and limits, shows a preview, and saves it after they confirm.
 \`\`\`
 Act like a real coach: if something important is unclear, ask one short question; once you know what they want, propose it with the block. Never tell them to rephrase, use exact names or make the change themselves; you have the names below and the app does the saving after they confirm. Goal ids: ${Object.keys(RW.FITNESS_GOALS).join(", ")}. Splits: ${premiumBridge?.programSplitOptions?.().map(([id,label])=>`${id} (${label})`).join(", ")||"auto, full, upperLower, ppl"}. Honor a requested or rejected split in new_plan. Use only those operations. Exercise names must be copied exactly from the lists below (the app matches them by name and rejects anything else); use at most 12 operations. Don't copy a load to a different exercise. For a change to today's workout (open or not), use "scope":"today"; with no workout open it changes only today's planned workout. Changes to the plan never need a workout open. For the workout in progress, use "scope":"today" with replace, remove, add, order, move or prescribe (sets, reps, load, rest) operations, naming exercises exactly as in today's workout. For corrections to past workouts or equipment limits, tell them to say it to Coach in one sentence (for example "yesterday my second bench set was 225 for 8, not 205"), which the app handles on the device. If pain or warning symptoms are mentioned, give safety guidance and don't add load.${names}` : "You can propose plan changes when the athlete asks for them; the app asks them to confirm before anything is saved.";
 }
@@ -21082,6 +21218,110 @@ async function coachExecuteUnifiedTool(name, rawArgs = {}) {
     return { ok: v.ok, saved: v.saved, text: v.msg || `Logged ${label}: ${c.value} ${c.unit}.` };
   }
 
+  if (c.tool === "program_build") {
+    const goalKey = Object.hasOwn(RW?.FITNESS_GOALS || {}, c.goal) ? c.goal : (S?.profile?.goals?.[0] || "general");
+    const goalLabel = RW?.FITNESS_GOALS?.[goalKey] || goalKey;
+    const weeks = Math.max(1, Math.min(12, Math.round(Number(c.weeks) || 4)));
+    const daysPerWeek = Math.max(1, Math.min(7, Math.round(Number(c.daysPerWeek) || Number(S?.profile?.daysPerWeek) || 4)));
+    const sessionMinutes = Math.max(15, Math.min(120, Math.round((Number(c.sessionMinutes) || Number(S?.profile?.sessionMin) || 45) / 5) * 5));
+    const deloadEvery = Number(c.deloadFrequency) || (weeks >= 8 ? 4 : 0);
+    const avoided = new Set([
+      ...(S?.avoidExercises || []).map(x => String(x || "").toLowerCase()),
+      ...(c.excludeExercises || []).map(x => String(x || "").toLowerCase()),
+    ]);
+    const limText = [...(S?.profile?.limitations || []), ...(c.limitations || [])].join(" ").toLowerCase();
+    const lib = typeof coachKnownExercises === "function" ? coachKnownExercises() : (typeof EX !== "undefined" ? EX : []);
+    const equipSet = new Set((c.equipment?.length ? c.equipment : (S?.profile?.equipment || [])).map(x => String(x || "").toLowerCase()));
+    const safePool = lib.filter(x => {
+      if (!x || !x.id || !x.n) return false;
+      const low = x.n.toLowerCase();
+      if (avoided.has(low) || avoided.has(x.id.toLowerCase())) return false;
+      if (limText.includes("shoulder") && /\b(?:overhead|military|upright row|dip)\b/i.test(low)) return false;
+      if (limText.includes("knee") && /\b(?:jump|lunge|deep squat|box jump)\b/i.test(low)) return false;
+      if (limText.includes("back") && /\b(?:deadlift|good morning)\b/i.test(low)) return false;
+      if (x.kind !== "cardio" && equipSet.size && Array.isArray(x.eq) && x.eq.length && !x.eq.some(eq => equipSet.has(String(eq).toLowerCase()) || eq === "bodyweight")) return false;
+      return true;
+    });
+    const strengthPool = safePool.filter(x => x.kind !== "cardio");
+    const cardioPool = safePool.filter(x => x.kind === "cardio");
+    const preferred = (c.includeExercises || []).map(name => strengthPool.find(x => x.n.toLowerCase() === String(name).toLowerCase())).filter(Boolean);
+    const baseLifts = [...preferred, ...strengthPool.filter(x => !preferred.some(p => p.id === x.id))];
+    if (!baseLifts.length) {
+      try { window.RWBlackBox?.record?.("builder.invalid", "builder", { detail: "no_eligible_exercises" }); } catch {}
+      return { ok: false, saved: false, text: "No eligible exercises matched those equipment and safety constraints." };
+    }
+    const daySlots = [1, 2, 3, 4, 5, 6, 0].slice(0, daysPerWeek);
+    const isStrengthGoal = /strength|power/i.test(goalKey);
+    const setsBase = sessionMinutes >= 55 ? 4 : 3;
+    const repsBase = isStrengthGoal ? "5" : /endurance|fat/i.test(goalKey) ? "12-15" : "8-10";
+    const restBase = isStrengthGoal ? 150 : 90;
+    const blocks = [];
+    for (let wk = 1; wk <= weeks; wk++) {
+      const isDeload = deloadEvery > 0 && wk % deloadEvery === 0;
+      const progSets = isDeload ? Math.max(2, setsBase - 1) : (wk > 4 && wk % 4 === 3 ? Math.min(5, setsBase + 1) : setsBase);
+      const blockDays = daySlots.map((dow, di) => {
+        const items = [];
+        for (let k = 0; k < Math.min(4, baseLifts.length); k++) {
+          const ex = baseLifts[(di * 2 + k) % baseLifts.length];
+          if (items.some(it => it.exId === ex.id)) continue;
+          items.push({ ex: ex.n, exId: ex.id, kind: "strength", sets: progSets, reps: repsBase, rest: restBase, load: "", note: isDeload ? "Deload week" : "" });
+        }
+        if (c.includeCardio !== false && cardioPool.length && (di === daySlots.length - 1 || /fat|endurance|general/i.test(goalKey))) {
+          const cx = cardioPool[di % cardioPool.length];
+          items.push({ ex: cx.n, exId: cx.id, kind: "cardio", sets: 1, reps: isDeload ? "15 min" : "20 min", rest: 0, load: "", note: isDeload ? "Easy recovery pace" : "" });
+        }
+        return {
+          dow,
+          name: isDeload ? `Deload ${di + 1}` : (daysPerWeek >= 4 ? (di % 2 === 0 ? "Upper" : "Lower") : `Full Body ${di + 1}`),
+          ...(c.includeWarmupCooldown !== false ? { phaseTargets: { version: 1, warmup: 5, cooldown: 5 } } : {}),
+          items,
+        };
+      });
+      const sig = JSON.stringify(blockDays);
+      const prev = blocks[blocks.length - 1];
+      if (prev && prev._sig === sig && !isDeload && prev.weeks[prev.weeks.length - 1] === wk - 1) {
+        prev.weeks.push(wk);
+        prev.name = `Weeks ${prev.weeks[0]}–${wk}`;
+      } else {
+        blocks.push({ name: isDeload ? `Week ${wk} · Deload` : `Week ${wk}`, weeks: [wk], days: blockDays, _sig: sig });
+      }
+    }
+    const cleanBlocks = blocks.map(({ _sig, ...rest }) => rest);
+    const progName = c.name || `${weeks}-Week ${goalLabel}`;
+    const rows = [
+      { label: "Program", before: (typeof prog === "function" && prog()?.name) || "None", after: `${progName} (${weeks}w · ${daysPerWeek}d/wk · ${sessionMinutes}m)` },
+      ...cleanBlocks.slice(0, 4).map(b => ({ label: b.name, before: "—", after: `${b.days.length} workouts` })),
+    ];
+    if (typeof offerCoachChange === "function") {
+      await offerCoachChange(null, { title: `Build ${progName}`, scopeLabel: `${weeks}-week program (new)`, rows, reason: c.notes || "", major: true }, async () => {
+        const id = `coach-prog-${Date.now()}`;
+        const nextProg = {
+          id,
+          name: progName,
+          weeksTotal: weeks,
+          source: "Coach AI",
+          blocks: cleanBlocks.map(b => ({ ...b, days: b.days.map(d => ({ ...d, items: d.items.map(it => ({ ...it, uid: typeof uid === "function" ? uid() : `${id}_${Math.random().toString(36).slice(2, 8)}` })) })) })),
+          revisions: [],
+          createdAt: Date.now(),
+        };
+        nextProg.original = JSON.parse(JSON.stringify(nextProg.blocks));
+        if (typeof RWDB?.addImportedPlan === "function") await RWDB.addImportedPlan(nextProg);
+        else await RWDB.put("programs", id, nextProg);
+        const verified = await RWDB.get("programs", id).catch(() => null);
+        if (!verified || JSON.stringify(verified) !== JSON.stringify(nextProg)) {
+          try { window.RWBlackBox?.record?.("builder.save_failed", "builder", { detail: "coach_program_readback_mismatch" }); } catch {}
+          return { ok: false, message: "Could not verify the new program in storage." };
+        }
+        if (typeof PROGS === "object" && PROGS) PROGS[id] = verified;
+        if (typeof render === "function") render();
+        if (typeof pushWatchSummary === "function") { lastWatchSummary = ""; pushWatchSummary(); }
+        return { ok: true, message: `Saved "${progName}" (${weeks} weeks). Your existing programs and workout history were preserved.` };
+      });
+      return { ok: true, saved: false, pending: true, text: `Prepared ${weeks}-week "${progName}" (${daysPerWeek} days/week, ${sessionMinutes} min) for review.` };
+    }
+    return { ok: true, saved: false, text: `Built ${weeks}-week "${progName}" draft.` };
+  }
+
   if (c.tool === "workout_edit") {
     if (c.scope === "today" && ACTIVE && typeof offerActiveP === "function" && typeof coachTodayOpsFromAi === "function") {
       const ops = coachTodayOpsFromAi(c.operations);
@@ -21092,22 +21332,45 @@ async function coachExecuteUnifiedTool(name, rawArgs = {}) {
     }
     if (typeof RWCoachActions?.applyOperations === "function" && typeof prog === "function" && prog()) {
       const p = prog();
-      const ctxInfo = { currentWeek: Number(S?.week) || 1, week: Number(S?.week) || 1, dow: new Date().getDay(), units: S?.settings?.units || "lb" };
+      const wk = typeof curWeek === "function" ? curWeek() : (Number(S?.week) || 1);
+      const td = typeof trainingDate === "function" ? trainingDate() : new Date();
+      const todayKey = typeof ymd === "function" ? ymd(td) : td.toISOString().slice(0, 10);
+      const scopeDow = c.scope === "today" ? td.getDay() : (c.scope === "tomorrow" ? (td.getDay() + 1) % 7 : null);
+      const ctxInfo = { currentWeek: wk, week: wk, dow: scopeDow, units: S?.settings?.units || "lb" };
       const normalizedOps = (c.operations || []).map(o => {
         if (!o || typeof o !== "object") return o;
         if (o.op === "swap") return { ...o, op: "replace", from: o.from || o.exercise || o.target, to: o.to || o.replacement };
         return o;
       });
-      const res = RWCoachActions.applyOperations(p, { scope: c.scope, operations: normalizedOps }, ctxInfo, typeof EX !== "undefined" ? EX : []);
+      const opScope = (c.scope === "today" || c.scope === "tomorrow") ? "week" : c.scope;
+      const res = RWCoachActions.applyOperations(p, { scope: opScope, week: wk, operations: normalizedOps }, ctxInfo, typeof EX !== "undefined" ? EX : []);
       if (res?.rejected?.length && !res?.rows?.length) {
-        return { ok: false, saved: false, text: res.rejected[0]?.reason || "Could not apply those structured operations." };
+        return { ok: false, saved: false, text: res.rejected[0]?.reason || (typeof res.rejected[0] === "string" ? res.rejected[0] : "") || "Could not apply those structured operations." };
       }
       if (typeof offerCoachChange === "function" && res?.next) {
+        // Prune days whose working items were completely removed so Today/nextPlanned never displays an empty card.
+        for (const blk of (res.next.blocks || [])) {
+          if (Array.isArray(blk.days)) blk.days = blk.days.filter(d => Array.isArray(d.items) && d.items.length > 0);
+        }
+        const expectedJson = JSON.stringify(p);
         await offerCoachChange(null, { title: `Structured ${c.scope} update`, scopeLabel: c.scope, rows: res.rows || [] }, async () => {
-          await RWDB.put("programs", p.id, res.next);
+          if (typeof RWDB.compareAndPutProgram === "function") {
+            const cmp = await RWDB.compareAndPutProgram(p.id, expectedJson, res.next, null);
+            if (!cmp?.saved) return { ok: false, stale: true, message: "Your plan changed before saving. Ask me again." };
+          } else {
+            await RWDB.put("programs", p.id, res.next);
+          }
           const back = await RWDB.get("programs", p.id).catch(() => null);
-          if (!back) return { ok: false, message: "Could not verify saved program update." };
+          if (!back || JSON.stringify(back) !== JSON.stringify(res.next)) {
+            return { ok: false, message: "Could not verify saved program update in storage." };
+          }
+          if (c.scope === "today" && S?.dayOverrides?.[todayKey]?.type === "moved" && typeof applyScheduleChange === "function") {
+            const nextSched = scheduleFields();
+            delete nextSched.dayOverrides[todayKey];
+            await applyScheduleChange(RWDB.scheduleStamp(S), nextSched);
+          }
           if (typeof PROGS === "object" && PROGS) PROGS[p.id] = back;
+          if (typeof render === "function") render();
           return { ok: true, message: `Saved ${c.scope} program update.` };
         });
         return { ok: true, saved: false, pending: true, text: `Prepared ${res.rows?.length || c.operations.length} ${c.scope} update(s) for review.` };
@@ -21228,6 +21491,59 @@ async function coachExecuteUnifiedTool(name, rawArgs = {}) {
     const v = verifiedCmd(r);
     render();
     return { ok: v.ok, saved: v.saved, text: v.msg || "Profile update reviewed." };
+  }
+
+  if (c.tool === "owner_dev") {
+    const key = typeof ownerKey === "function" ? await ownerKey().catch(() => "") : "";
+    if (!key) return { ok: false, saved: false, text: "Owner authorization is required for development and repair controls." };
+    try {
+      if (c.action === "status") {
+        const st = await ownerFetch("api/owner/repairs");
+        const pipe = st?.pipeline || st || {};
+        const counts = pipe.counts || {};
+        const recent = (pipe.jobs || []).slice(0, 5).map(j => `${j.label || j.id} (${j.state}${j.issueNumber ? `, #${j.issueNumber}` : ""}${j.prNumber ? `, PR #${j.prNumber}` : ""})`);
+        return {
+          ok: true, saved: false,
+          text: `Repair/dev pipeline: ${counts.investigating || 0} investigating, ${counts.active || 0} active, ${counts.awaitingApproval || 0} awaiting approval, ${counts.completed || 0} completed.${recent.length ? " Recent: " + recent.join("; ") : ""}`,
+        };
+      }
+      if (c.action === "report_defect" || c.action === "propose_improvement") {
+        const bb = window.RWBlackBox?.snapshot?.() || {};
+        const aw = typeof coachWorkoutAwareness === "function" ? coachWorkoutAwareness(3) : null;
+        const payload = {
+          kind: c.action === "propose_improvement" ? "improvement" : "defect",
+          title: c.title || String(c.description || "").slice(0, 80) || "Owner voice request",
+          category: c.category || "other",
+          priority: c.priority || "high",
+          description: c.description || c.title || "Owner voice request",
+          expected: c.expected || "",
+          actual: c.actual || "",
+          acceptanceCriteria: c.acceptanceCriteria || [],
+          appVersion: window.RW_NATIVE?.version || SERVER.appVersion || "1.5.1",
+          nativeBuild: window.RW_NATIVE?.build || "",
+          webBuild: typeof currentWebBuild === "function" ? currentWebBuild() : String(WEB_BUILD),
+          blackBox: { events: Array.isArray(bb.events) ? bb.events.slice(-15) : [] },
+          coachEvidence: aw ? JSON.stringify(aw.summaryForCoach).slice(0, 500) : "",
+        };
+        const res = await ownerFetch("api/owner/repairs/report", { method: "POST", body: JSON.stringify(payload) });
+        return {
+          ok: !!res?.ok,
+          saved: !!res?.ok,
+          text: `${res.message || "Recorded."} (Job: ${res.jobId}, state: ${res.state}${res.issueNumber ? `, Issue #${res.issueNumber}` : ""}).`,
+        };
+      }
+      const res = await ownerFetch("api/owner/repairs/manage", {
+        method: "POST",
+        body: JSON.stringify({ jobId: c.jobId, action: c.action, priority: c.priority }),
+      });
+      return {
+        ok: !!res?.ok,
+        saved: !!res?.ok,
+        text: res.message || `Updated ${res.jobId} (${res.state}).`,
+      };
+    } catch (err) {
+      return { ok: false, saved: false, text: `Owner development action rejected: ${err.message}` };
+    }
   }
 
   if (c.tool === "command") {
@@ -23058,7 +23374,7 @@ function coachPlanTarget(scope, q) {
   if (scope === "phase") return {scope:"phase", week:curWeek(), dow:null, label:"Rest of this phase"};
   return {scope:"program", week:curWeek(), dow:null, label:"All future workouts in this program"};
 }
-function offerProgramPlan(q, plan, {title, reason, label, confirm, major = true, phaseTarget = false, cardioSection = false, scheduledPlan = false, showAllRows = false, liftReview = null, revalidate = null, revalidateFailure = "", scheduleGuard = null, evidenceGuard = null}) {
+function offerProgramPlan(q, plan, {title, reason, label, confirm, major = true, phaseTarget = false, cardioSection = false, scheduledPlan = false, showAllRows = false, liftReview = null, revalidate = null, revalidateFailure = "", scheduleGuard = null, evidenceGuard = null, onSaved = null}) {
   const p = prog();
   if (plan.invalid) return coachPost(q, plan.invalid);
   const expected = JSON.stringify(p), blocks = plan.next.blocks, name = title;
@@ -23075,6 +23391,7 @@ function offerProgramPlan(q, plan, {title, reason, label, confirm, major = true,
       if(revalidate&&!await revalidate())return {ok:false,stale:!revalidateFailure,message:revalidateFailure||"The schedule changed. Check the new scope before confirming."};
       const r = await coachProgramWrite(p.id, expected, blocks, `Coach: ${name}`,scheduleGuard,evidenceGuard);
       if (!r.ok) return r;
+      if (typeof onSaved === "function") await onSaved(r);
       if (["plan","today","train"].includes(route())) render();
       return {ok:true, message:`Saved to your plan: ${name.charAt(0).toLowerCase() + name.slice(1)} (${scopeInSentence(label)}). You can undo it here or in Edit history.`,
         undo:{type:"program", programId:p.id, after:JSON.stringify(r.stored), at:r.stored.revisions[0].at}};
@@ -26634,7 +26951,13 @@ async function coachDayRemove(q,request){
     if(SESS.some(s=>matchesPlanDay(s,p,wk,dow)))return "done";
     if(ACTIVE&&ACTIVE.programId===p.id&&ACTIVE.wk===wk&&ACTIVE.dow===dow)return "running";
     const date=dateOf(wk);
-    if(Object.entries(S.dayOverrides||{}).some(([key,o])=>date&&key===ymd(date)||o&&o.wk===wk&&o.dow===dow))return "moved";
+    const todayKey=ymd(now);
+    const isTodayTarget=scope==="week"&&date&&ymd(date)===todayKey;
+    if(Object.entries(S.dayOverrides||{}).some(([key,o])=>{
+      if(isTodayTarget&&key===todayKey)return false;
+      if(isTodayTarget&&o&&o.wk===wk&&o.dow===dow&&S.dayOverrides?.[todayKey])return false;
+      return date&&key===ymd(date)||o&&o.wk===wk&&o.dow===dow;
+    }))return "moved";
     if(date&&ymd(date)<ymd(now))return "past";
     return null;
   };
@@ -26658,7 +26981,16 @@ async function coachDayRemove(q,request){
     reason:`The ${name} workout comes off your plan, and your other days stay as they are.${skipped?` This week stays as it is because ${why[skipped]}.`:""} Completed workouts don’t change, and Edit history keeps the earlier version.`,
     confirm:`Make ${name} a rest day in ${plan.count||0} ${plan.count===1?"week":"weeks"} (${scopeInSentence(label)}). Should I save it? Earlier versions stay in Edit history.`,
     revalidate:()=>RWDB.scheduleStamp(S)===stamp&&SESS.length===done&&!!ACTIVE===running,
-    revalidateFailure:"Your schedule changed since I made this. Ask me again. Nothing changed."});
+    revalidateFailure:"Your schedule changed since I made this. Ask me again. Nothing changed.",
+    onSaved: async () => {
+      const todayKey = ymd(now);
+      const ov = S.dayOverrides?.[todayKey];
+      if (scope === "week" && ov && (ov.wk === week && ov.dow === dow || dateOf(week) && ymd(dateOf(week)) === todayKey) && typeof applyScheduleChange === "function") {
+        const nextSched = scheduleFields();
+        delete nextSched.dayOverrides[todayKey];
+        await applyScheduleChange(RWDB.scheduleStamp(S), nextSched);
+      }
+    }});
 }
 // "Increase all my weights by 5 lb", "lower all my main lifts by 10%": every planned weight at once, this week or
 // every week, through the usual plan review with undo.
@@ -32295,6 +32627,19 @@ window.addEventListener("rw-coach-wake-permission",async event=>{
   if(event.detail.granted!==true)toast("Hey Coach is enabled. Listening is paused until microphone and on-device speech are available.");
   syncCoachWake();
 });
+window.addEventListener("rw-coach-wake-status",event=>{
+  const d=event?.detail;
+  if(!d||coachWakeBackend()!=="native"||d.epoch!==nativeCoachWakeEpoch())return;
+  if(d.status==="error"&&d.reason!=="permission_denied"){
+    try{diagRecord("wake.failed",{op:"wake.listen",outcome:"failed",cause:String(d.reason||"wake_error").slice(0,40),class:"confirmed"});}catch{}
+  }
+  if((d.status==="standby"||d.status==="error")&&coachWakeAllowed()){
+    const delay=Math.max(250,Math.min(16000,((Number(d.nextAt)||0)-Date.now())+150));
+    clearTimeout(window.__rwWakeRearmTimer);
+    window.__rwWakeRearmTimer=setTimeout(()=>{if(appLoaded&&coachWakeAllowed())syncCoachWake();},delay);
+  }
+});
+window.addEventListener("rw-coach-wake-resume",()=>{if(appLoaded&&coachWakeAllowed())syncCoachWake();});
 window.addEventListener("rw-coach-wake",event=>{
   if(coachWakeBackend()!=="native"||peerWakePolicyReading||!coachWakeAllowed()||event.detail?.epoch!==nativeCoachWakeEpoch()||event.detail?.name!==coachWakeName()||coachWakeArmed!==coachWakeName())return;
   if(deviceWakeCheck){

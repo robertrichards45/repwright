@@ -164,7 +164,7 @@ window.RWLiveCoach = (() => {
     const history = carried.turns;
     function remember(role, content) {
       if (typeof content !== "string" || !content.trim()) return;
-      const trimmed = content.trim().slice(0,600);
+      const trimmed = content.trim().slice(0,1200);
       history.push({role, content:trimmed});
       history.splice(0, Math.max(0, history.length - 10));
       carried.at = Date.now();
@@ -977,6 +977,9 @@ window.RWLiveCoach = (() => {
       if (checkIn) attemptedFeedback = checkIn.key;
       const usedAudio=!!(call||speech?.listening||playback||readingFeedback);
       call = null;
+      if (previous && typeof window !== "undefined" && typeof window.dispatchEvent === "function" && typeof Event === "function") {
+        setTimeout(() => { try { window.dispatchEvent(new Event("rw-coach-wake-resume")); } catch {} }, 150);
+      }
       // A provider disconnect stops audio, not an already reviewed local
       // set. Keep only a still-fresh preview; its commit rechecks the exact
       // workout and still requires a tap. Deliberate exits clear the draft.
@@ -1306,7 +1309,8 @@ window.RWLiveCoach = (() => {
               stop("Live voice reached its conversation limit. Start it again when you’re ready.", "limit");
               return;
             }
-            if (!deferred && (current.inputSpeech || current.outputSpeech)) {
+            if ((current.inputSpeech || current.outputSpeech) && (current.rolloverDeferCount || 0) < 7) {
+              current.rolloverDeferCount = (current.rolloverDeferCount || 0) + 1;
               current.limitTimer = setTimeout(() => tryRollover(true), 2000);
               return;
             }
@@ -1452,10 +1456,11 @@ window.RWLiveCoach = (() => {
               if (typeof data.item_id === "string" && current.seenTranscripts?.has(data.item_id)) break;
               if (typeof data.item_id === "string") current.seenTranscripts?.add(data.item_id);
               const slot = history.find(t => t.itemId && t.itemId === data.item_id);
-              const text = typeof data.transcript === "string" ? data.transcript.trim().slice(0,600) : "";
+              const text = typeof data.transcript === "string" ? data.transcript.trim().slice(0,1200) : "";
               const VG = window.RWCoachVoiceGuard;
               const lastAssistant = history.slice().reverse().find(t => t.role === "assistant")?.content || "";
               if (text && VG && (!VG.usableVoiceTranscript(text) || VG.isPlaybackEcho(text, lastAssistant))) break;
+              if (text) startIdleCountdown(current);
               if (slot) { slot.content = text; delete slot.itemId; carried.at = Date.now();
                 try { if (text) window.RWMemoryClient?.recordTurns?.([{role:"user", content:text, channel:"voice"}], {channel:"voice", autoExtract:true})?.catch?.(()=>{}); } catch {}
               }

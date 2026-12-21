@@ -139,6 +139,7 @@ export default function App() {
     if (!WATCH || !ready.current || AppState.currentState !== 'active') return;
     for (const a of takePendingWatchActions()) {
         emitGuided('rw-watch-action', { action: a.action, key: a.key, at: a.at, queued: a.via === 'transfer' || Date.now() - a.at > 15000,
+        ...(a.actionId ? { actionId: a.actionId } : {}),
         ...(a.action === 'workoutEnded' ? { saved: a.saved === true } : {}),
         ...(a.action === 'logSet' ? { repDelta: a.repDelta, weightDelta: a.weightDelta } : {}),
         ...(a.actionId ? { actionId:a.actionId } : {}) });
@@ -236,6 +237,10 @@ export default function App() {
         await listenForCoachWake(m.name, detail => {
           if (ready.current && AppState.currentState === 'active') {
             emitGuided('rw-coach-wake', { name: m.name, epoch: m.epoch, ...(detail?.trailingCommand ? { command: detail.trailingCommand } : {}) });
+          }
+        }, status => {
+          if (ready.current && AppState.currentState === 'active') {
+            emitGuided('rw-coach-wake-status', { ...status, epoch: m.epoch });
           }
         });
         return;

@@ -43,8 +43,9 @@ final class BeyondRepWatchLink: NSObject, WCSessionDelegate {
     guard WCSession.isSupported() else { return false }
     let session = WCSession.default
     guard session.activationState == .activated else { pending = json; start(); return false }
-    guard session.isPaired && session.isWatchAppInstalled else { return false }
-    do { try session.updateApplicationContext(["payload": json]); return true } catch { return false }
+    guard session.isPaired && session.isWatchAppInstalled else { pending = json; return false }
+    do { try session.updateApplicationContext(["payload": json]); pending = nil; return true }
+    catch { pending = json; return false }
   }
 
   // Wakes the watch app in the background so the watch face complication refreshes even when the watch app is
@@ -69,6 +70,11 @@ final class BeyondRepWatchLink: NSObject, WCSessionDelegate {
 
   func session(_ session: WCSession, activationDidCompleteWith activationState: WCSessionActivationState, error: Error?) {
     if activationState == .activated, let json = pending { pending = nil; _ = send(json) }
+    DispatchQueue.main.async { self.module?.sendEvent("onWatchReachabilityChanged", ["reachable": activationState == .activated && session.isReachable]) }
+  }
+  func sessionReachabilityDidChange(_ session: WCSession) {
+    if session.activationState == .activated, let json = pending { pending = nil; _ = send(json) }
+    DispatchQueue.main.async { self.module?.sendEvent("onWatchReachabilityChanged", ["reachable": session.isReachable]) }
   }
   // "Log set" from the watch. Only a known action and a short set key are passed on; the web app checks the
   // key against the workout before logging anything.
@@ -185,7 +191,7 @@ final class BeyondRepWatchLink: NSObject, WCSessionDelegate {
       return true
     }
     guard ["logSet", "startWorkout", "workoutEnded", "skipRest", "skipExercise", "finishWorkout"].contains(action),
-          let key = message["key"] as? String, key.count <= 130 else { return false }
+          let key = message["key"] as? String, key.count <= 150 else { return false }
     var item: [String: Any] = ["action": action, "key": key, "at": (message["at"] as? Double) ?? Date().timeIntervalSince1970 * 1000, "via": via]
     if action == "workoutEnded" { item["saved"] = (message["saved"] as? Bool) == true }
     if action == "logSet" {
@@ -223,7 +229,7 @@ final class BeyondRepWatchLink: NSObject, WCSessionDelegate {
 public class BeyondRepWatchModule: Module {
   public func definition() -> ModuleDefinition {
     Name("BeyondRepWatch")
-    Events("onWatchAction", "onWatchActionsPending", "onWatchHeartRate", "onWatchCoachRequest", "onWatchCoachVoice")
+    Events("onWatchAction", "onWatchActionsPending", "onWatchHeartRate", "onWatchCoachRequest", "onWatchCoachVoice", "onWatchReachabilityChanged")
     OnCreate {
       BeyondRepWatchLink.shared.module = self
       BeyondRepWatchLink.shared.start()
