@@ -529,3 +529,33 @@ test('set correct_history goes straight to the reviewed history planner with the
   const none=await ctx.coachExecuteUnifiedTool('set',{action:'correct_history',date:'friday',exercise:'rows',setIndex:1,reps:10});
   assert.equal(none.ok,false);assert.match(none.text,/Which date was it/);
 });
+
+test('schedule travel and easier_today ask through the same reviewed questions, and a running workout keeps today as planned',async()=>{
+  const RWCoachUnifiedTools=require('../public/coach-unified-tools.js');
+  const v=a=>RWCoachUnifiedTools.validateToolCall('beyondrep_schedule',a);
+  assert.equal(v({action:'travel',travelWhen:'next-week'}).ok,true);
+  assert.equal(v({action:'travel',travelWhen:'days',travelDays:3}).ok,true);
+  assert.equal(v({action:'travel'}).ok,false);
+  assert.equal(v({action:'travel',travelWhen:'days',travelDays:40}).ok,false);
+  assert.equal(v({action:'easier_today',feeling:['poor_sleep','sore']}).ok,true);
+  assert.equal(v({action:'easier_today',feeling:['hungover']}).ok,false);
+  const calls=[];const CHAT=[];
+  const ctx=vm.createContext({
+    Date,Math,Number,String,Array,Object,JSON,Promise,Set,Map,RegExp,Error,
+    window:{RWCoachUnifiedTools},RWCoachActions:require('../public/coach-actions.js'),S:{settings:{}},CHAT,ACTIVE:null,coachChangeQuestion:null,
+    pendingCoachChange:()=>null,render:()=>{},
+    coachTravel:async(_q,r)=>{calls.push(['travel',r]);ctx.coachChangeQuestion={kind:'travel'};CHAT.push({role:'assistant',content:'Got it, traveling next week.'});},
+    coachEasierToday:async(_q,f)=>{calls.push(['easier',f]);ctx.coachChangeQuestion={kind:'easierToday'};CHAT.push({role:'assistant',content:'Let’s keep it easier.'});},
+    coachPost:async(_q,t)=>{CHAT.push({role:'assistant',content:t});},
+    coachRunCommand:async()=>{throw new Error('coachRunCommand must never be called by structured tools');},
+  });
+  vm.runInContext(app.slice(app.indexOf('async function coachExecuteUnifiedTool('),app.indexOf('const COACH_READS')),ctx);
+  const trip=await ctx.coachExecuteUnifiedTool('schedule',{action:'travel',travelWhen:'days',travelDays:3});
+  assert.equal(trip.ok,true);assert.equal(trip.question,true);
+  const easy=await ctx.coachExecuteUnifiedTool('schedule',{action:'easier_today',feeling:['poor_sleep','low_energy','sore']});
+  assert.equal(easy.ok,true);assert.equal(easy.question,true);
+  assert.deepEqual(JSON.parse(JSON.stringify(calls)),[['travel',{when:'days',days:3}],['easier',{sleep:'poor',energy:'low',soreness:'some'}]]);
+  ctx.ACTIVE={id:'w1'};
+  const busy=await ctx.coachExecuteUnifiedTool('schedule',{action:'easier_today',feeling:['sore']});
+  assert.equal(busy.ok,false);assert.match(busy.text,/workout in progress/);assert.equal(calls.length,2);
+});

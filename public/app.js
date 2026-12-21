@@ -21628,6 +21628,22 @@ async function coachExecuteUnifiedTool(name, rawArgs = {}) {
     return { ok: false, saved: false, text: "No active workout or saved program is available for structured edits." };
   }
 
+  if (c.tool === "schedule" && (c.action === "travel" || c.action === "easier_today")) {
+    // Travel and an easier day go through the same reviewed questions as "I'm at a hotel for 3 days" and "I barely
+    // slept, go easy today": the app asks how to handle it and nothing changes until the person picks.
+    const asked = typeof coachChangeQuestion !== "undefined" ? coachChangeQuestion : null;
+    if (c.action === "travel") await coachTravel(null, { when: c.travelWhen, ...(c.travelWhen === "days" ? { days: c.travelDays } : {}) });
+    else if (ACTIVE) await coachPost(null, "You already have a workout in progress, so today’s plan stays as it is. Nothing changed.");
+    else {
+      const feel = {};
+      for (const f of c.feeling || []) { if (f === "poor_sleep") feel.sleep = "poor"; else if (f === "low_energy") feel.energy = "low"; else if (f === "sore") feel.soreness = "some"; }
+      await coachEasierToday(null, feel);
+    }
+    render();
+    const said = typeof CHAT !== "undefined" && Array.isArray(CHAT) ? String(CHAT.at(-1)?.content || "").slice(0, 300) : "";
+    if (typeof coachChangeQuestion !== "undefined" && coachChangeQuestion && coachChangeQuestion !== asked) return { ok: true, saved: false, question: true, text: said };
+    return { ok: false, saved: false, text: said || "Nothing changed." };
+  }
   if (c.tool === "schedule") {
     const p = typeof resolveCoachTargetProgram === "function" ? resolveCoachTargetProgram(c) : (typeof prog === "function" ? prog() : null);
     const exactSkip = c.action === "skip_day" && (!c.scope || c.scope === "week") && /^(today|tomorrow)$/i.test(c.fromDay || "");
