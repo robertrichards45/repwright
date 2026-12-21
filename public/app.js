@@ -25170,11 +25170,24 @@ async function coachChangeTurnInner(q, stage = "all") {
     // "Make Wednesday and Sunday my rest days" leaves the other weekdays to train on, so the count is said in rest days.
     if(rest&&plan.reason==="count"){
       const off=7-plan.planDays;
+      // Rest days that already have no workout in the weeks ahead need no change; one rest day that has a workout
+      // can be freed by moving that workout to a day the plan leaves open.
+      const ahead=p.blocks.filter(b=>b.weeks.some(w=>w>offeredWeek)).flatMap(b=>b.days);
+      const busy=trainingDays.rest.filter(d=>ahead.some(x=>x.dow===d));
+      if(!busy.length){
+        await coachPost(q,`${rest} ${trainingDays.rest.length===1?"is already a rest day":"are already rest days"} in your plan from next week. It has ${plan.planDays} training ${plan.planDays===1?"day":"days"} a week, so it has ${off} rest ${off===1?"day":"days"} in all. Nothing changed.`);
+        return true;
+      }
+      if(trainingDays.rest.length===1){
+        const d=busy[0],name=ahead.find(x=>x.dow===d)?.name,free=[1,2,3,4,5,6,0].find(x=>x!==d&&!ahead.some(y=>y.dow===x));
+        await coachPost(q,`Your plan has ${plan.planDays} training ${plan.planDays===1?"day":"days"} a week, so it already has ${off} rest days. ${DOWL[d]} has ${name?`your ${name} workout`:"a workout"}. To keep ${DOWL[d]} free, say “move my ${DOWL[d]} workout to ${free!=null?DOWL[free]:"another day"} every week”. Nothing changed.`);
+        return true;
+      }
       await coachPost(q,`Your plan has ${plan.planDays} training ${plan.planDays===1?"day":"days"} a week, so it has ${off} rest ${off===1?"day":"days"}, not ${trainingDays.rest.length}. Name ${off} rest ${off===1?"day":"days"}, or say “make my plan ${trainingDays.dows.length} days a week” first. Nothing changed.`);
       return true;
     }
     await offerProgramPlan(q,plan,
-      {title:rest?`Make ${rest} your rest days`:`Train on ${list}`,label:"From next week",reason:"Each workout keeps its exercises and its place in the week's order. This week stays as it is, so nothing already done or running moves.",
+      {title:rest?`Make ${rest} your rest ${trainingDays.rest.length===1?"day":"days"}`:`Train on ${list}`,label:"From next week",reason:"Each workout keeps its exercises and its place in the week's order. This week stays as it is, so nothing already done or running moves.",
         revalidate:async()=>curWeek()===offeredWeek,revalidateFailure:"A new training week has started since this review. Ask again so this week stays as it is. Nothing changed."});
     return true;
   }
