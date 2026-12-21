@@ -124,3 +124,14 @@ test("app schedule resolver: a warm-up-only remnant is a rest day on every scree
     /day:scheduledDayFor\(program,w,d\)/, /blk\.days = blk\.days\.filter\(d => RWCoachActions\.dayHasWork\(d\)\)/, /if \(route\.remove\) return coachDayRemove\(null, route\.request\);/])
     assert.match(src, caller);
 });
+
+test("beyondrep_schedule skip_day is a typed whole-day removal: needs a day, takes a scope, never a command sentence", () => {
+  const T = require("../public/coach-unified-tools.js");
+  assert.equal(T.validateToolCall("beyondrep_schedule", {action:"skip_day"}).ok, false, "never defaults to today");
+  const every = T.validateToolCall("beyondrep_schedule", {action:"skip_day", fromDay:"Friday", scope:"program"});
+  assert.equal(every.ok, true);
+  assert.equal(every.call.scope, "program");
+  const src = fs.readFileSync(path.join(__dirname, "../public/app.js"), "utf8");
+  assert.match(src, /c\.action === "skip_day" \? \{op:"remove_day", day:c\.fromDay, scope:c\.scope\}/);
+  assert.doesNotMatch(src, /skip_day: `skip \$\{c\.fromDay/);
+});

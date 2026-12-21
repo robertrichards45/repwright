@@ -21398,8 +21398,10 @@ async function coachExecuteUnifiedTool(name, rawArgs = {}) {
 
   if (c.tool === "schedule") {
     const p = typeof prog === "function" ? prog() : null;
-    if ((c.action === "move_day" || c.action === "swap_days") && p && typeof RWCoachActions?.resolveScheduleOp === "function" && typeof coachRunScheduleRoute === "function") {
-      const route = RWCoachActions.resolveScheduleOp(p, {
+    if ((c.action === "move_day" || c.action === "swap_days" || c.action === "skip_day") && p && typeof RWCoachActions?.resolveScheduleOp === "function" && typeof coachRunScheduleRoute === "function") {
+      // skip_day takes the whole workout off (warm-up included) through the validated rest-day handler, never by
+      // removing its exercises and never through a typed-out command sentence.
+      const route = RWCoachActions.resolveScheduleOp(p, c.action === "skip_day" ? {op:"remove_day", day:c.fromDay, scope:c.scope} : {
         op: c.action,
         from: c.fromDay,
         to: c.toDay,
@@ -21429,7 +21431,6 @@ async function coachExecuteUnifiedTool(name, rawArgs = {}) {
     }
     const cmdMap = {
       move_day: `move ${c.fromDay || "today"}'s workout to ${c.toDay || "tomorrow"}`,
-      skip_day: `skip ${c.fromDay || "today"}'s workout this week`,
       swap_days: `swap ${c.fromDay || "Friday"} and ${c.toDay || "Saturday"}'s workouts`,
       add_day: `add another training day on ${c.toDay || c.fromDay || "Saturday"}`,
       rename_day: `rename my ${c.fromDay || "Monday"} workout to ${c.name || "Workout"}`,
