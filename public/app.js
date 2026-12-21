@@ -28858,7 +28858,7 @@ async function askUnwatched(q,{typedHere=false}={}) {
     }
     const allowLegacyLocalEdit = !!pendingCoachChange() || !cloudCoachUsable();
     if(allowLegacyLocalEdit&&await coachGroundedTypedSwap(q))return;
-    if(allowLegacyLocalEdit&&await coachChangeTurn(q,"answers"))return;
+    if((!!coachChangeQuestion||allowLegacyLocalEdit)&&await coachChangeTurn(q,"answers"))return;
     if(allowLegacyLocalEdit&&(coachScopedDurationRequest(q)||coachSetPairRequested(q)||coachActivePhaseRequest(q)||coachFuturePhaseRequest(q)||coachUnscopedPhaseRequest(q)||coachBulkLiftRequest(q)||coachFutureLiftRequest(q)||coachBulkCardioRequest(q)||RWCoachActions.parseCardioSplit(q)||RWCoachActions.parseCardioSection(q))&&await coachChangeTurn(q,"requests"))return;
     const liftCountRead=coachCurrentLiftCountRequested(q);
     if(liftCountRead){
