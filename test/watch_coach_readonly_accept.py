@@ -47,6 +47,13 @@ async def main():
             result=await pg.evaluate("async()=>({reply:sentNative.find(m=>m.type==='watchCoachReply'),done:(await RWDB.get('kv','active')).exercises[0].sets[0].done})")
             print(result)
             assert result["done"] is True, "Watch Coach changed a saved set without phone review"
+            assert result["reply"]["ok"] is False and "iPhone" in result["reply"]["text"], result
+            await pg.evaluate("""([workoutId,key])=>dispatchEvent(new CustomEvent('rw-watch-coach-request',{detail:{
+                id:'11234567-89ab-4cde-8f01-23456789abcd',text:"How many sets are left?",at:Date.now(),workoutId,key}}))""",[live["workoutId"],live["key"]])
+            await pg.wait_for_function("()=>sentNative.some(m=>m.type==='watchCoachReply'&&m.id.startsWith('1123'))")
+            readback=await pg.evaluate("()=>sentNative.find(m=>m.type==='watchCoachReply'&&m.id.startsWith('1123'))")
+            assert readback["ok"] is True and "set" in readback["text"].lower(), readback
+            assert not errors, errors
             await ctx.close()
         await b.close()
 asyncio.run(main())

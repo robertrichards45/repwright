@@ -77,3 +77,10 @@ test('courtesy never authorizes a Coach write but explicit conversational approv
   for(const text of ['no thanks','cancel','not now'])
     assert.equal(ctx.coachApprovalDirection(text,guided.parse(text)),'cancel',text);
 });
+
+test('askCloudCoach passes unifiedTools on initial and follow-up turns',()=>{
+  const start=app.indexOf('async function askCloudCoach(q)');
+  const fnBody=app.slice(start, start+4500);
+  const matches=fnBody.match(/unifiedTools:\s*true/g)||[];
+  assert.ok(matches.length>=3, `expected unifiedTools:true on initial, read-followup, and retry turns, found ${matches.length}`);
+});
