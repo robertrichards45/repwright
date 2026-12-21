@@ -5,7 +5,7 @@ import asyncio, os, json
 from playwright.async_api import async_playwright, expect
 BASE = os.environ.get("REPWRIGHT_TEST_URL", "http://127.0.0.1:3187").rstrip("/")
 CHROMIUM = os.environ.get("REPWRIGHT_CHROMIUM")
-HEALTH = {"ok":True, "ai":True, "provider":"openai", "passcode":True, "disabled":["camera", "cloud-voice", "live-voice"]}
+HEALTH = {"ok":True, "ai":True, "provider":"openai", "passcode":True, "formCheck":True, "disabled":["camera", "cloud-voice", "live-voice"]}
 SEED = """async () => { const st = (await RWDB.get('kv','state')) || JSON.parse(JSON.stringify(window.__rw.state.S));
   Object.assign(st.settings, {aiConsent:true, aiConsentProvider:'openai', aiPass:'pw', liveVoiceConsent:true}); await RWDB.put('kv','state', st); }"""
 

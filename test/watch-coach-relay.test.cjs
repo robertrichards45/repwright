@@ -22,6 +22,14 @@ function harness(overrides = {}) {
 test("request is routed to shared Coach and review remains on phone",async()=>{
   const h=harness();await h.run();assert.equal(h.calls.length,1);assert.match(h.replies[0].text,/Review and confirm on your iPhone/);assert.equal(h.replies[0].ok,false);
 });
+test("unreviewed undo commands from Watch cannot reach the phone mutation dispatcher",async()=>{
+  for(const words of ["undo the last set","undo that"]){
+    const h=harness();await h.run({text:words});
+    assert.equal(h.calls.length,0);
+    assert.match(h.replies[0].text,/iPhone/);
+    assert.equal(h.replies[0].ok,false);
+  }
+});
 test("duplicate request cannot be executed twice",async()=>{
   const h=harness();await h.run();await h.run();assert.equal(h.calls.length,1);assert.equal(h.replies.length,1);
 });

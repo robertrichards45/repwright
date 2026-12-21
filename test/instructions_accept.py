@@ -72,6 +72,12 @@ async def main():
         await guide.get_by_role("button", name="Close", exact=True).click()
         await page.set_viewport_size({"width": 390, "height": 844})
 
+        # Keep the customer default hidden; explicitly opt into the private
+        # preview fixture for the two camera failure paths below.
+        await page.evaluate("""async () => {
+            const settings=window.__rw.state.S.settings;
+            settings.ownerFormCheckPreview=true;
+        }""")
         # Pose model unavailable (e.g. first use offline): a clear message, no crash.
         await ctx.route("**/vendor/**", lambda r: r.abort())
         await page.goto(BASE + "/#camera"); await page.wait_for_timeout(600)
@@ -79,8 +85,14 @@ async def main():
         assert "pose model couldn't load" in (await page.locator("#camRoot").inner_text()), await page.locator("#camRoot").inner_text()
 
         # Camera permission denied: plain explanation, current app name, a way back and a retry; logging still works.
-        deny = await browser.new_context(viewport={"width": 390, "height": 844}, is_mobile=True, has_touch=True)
-        await deny.route("**/*", lambda r: r.continue_() if r.request.url.startswith(BASE + "/") else r.abort())
+        deny = await browser.new_context(viewport={"width": 390, "height": 844}, is_mobile=True, has_touch=True, service_workers="block")
+        async def deny_routes(route):
+            if route.request.url.split("?")[0] == BASE+"/api/health":
+                actual = await route.fetch()
+                await route.fulfill(response=actual,json={**(await actual.json()),"formCheck":True})
+            elif route.request.url.startswith(BASE+"/"): await route.continue_()
+            else: await route.abort()
+        await deny.route("**/*", deny_routes)
         await deny.add_init_script(DENY)
         p2 = await deny.new_page(); p2.set_default_timeout(8000); p2.on("pageerror", lambda e: errors.append(str(e)))
         await p2.goto(BASE + "/#camera"); await p2.wait_for_timeout(600)
