@@ -97,12 +97,24 @@ async def main():
                 key = (await last("watchSummary"))["live"]["key"]
                 await pg.evaluate(f"()=>window.dispatchEvent(new CustomEvent('rw-watch-action',{{detail:{{action:'logSet',key:'{key}'}}}}))")
                 await pg.wait_for_function(f"()=>(sentNative.filter(m=>m.type==='watchSummary').at(-1).live||{{}}).completed==={n}", timeout=8000)
+            # Apple Watch sends an empty ID before it binds, and the old session
+            # can still be sending while a new BeyondRep workout is underway.
+            await pg.evaluate("""(id)=>{
+              const send=(workoutId,at)=>window.dispatchEvent(new CustomEvent('rw-watch-hr',
+                {detail:{bpm:220,workoutId,at}}));
+              send('previous-workout',Date.now());
+              send('',Date.now());
+              send(id,window.__rw.state.ACTIVE.start-1000);
+              send(id,Date.now()+6_000);
+            }""", aid)
             await hr(110); await log_from_watch(1)
             await hr(140); await log_from_watch(2)
             await finish(pg); await pg.wait_for_timeout(1500)
             sess = await pg.evaluate(f"async()=>await RWDB.get('sessions','{aid}')")
             hrs = [z.get("hr") for e in sess["exercises"] for z in e["sets"] if z.get("done")]
             check(sess.get("heartRate", {}).get("source") == "Apple Watch" and sess["heartRate"]["max"] >= 143, f"the workout gets a heart rate summary ({sess.get('heartRate')})")
+            check(sess.get("heartRate", {}).get("samples") == 8 and sess["heartRate"]["max"] == 143,
+                  f"only samples from this workout and its active time window are counted ({sess.get('heartRate')})")
             check(len(hrs) >= 2 and 105 <= int(hrs[0]) <= 120 and 135 <= int(hrs[1]) <= 150, f"each logged set gets its own average heart rate ({hrs})")
             check(await pg.evaluate("()=>sentNative.filter(m=>m.type==='saveWorkout').length") == 0, "the phone doesn't save to Health while the watch is saving it")
             q = await pg.evaluate("async()=>(await RWDB.get('kv','healthSaveQueue'))||[]")

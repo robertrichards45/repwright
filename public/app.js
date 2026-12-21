@@ -1387,10 +1387,16 @@ async function watchWorkoutEnded(detail) {
 }
 // Heart rate samples for the workout in progress, saved every 30 seconds so a restart keeps them.
 window.addEventListener("rw-watch-hr", e => {
-  const d = e.detail; if (!d || !ACTIVE || !(d.bpm > 30 && d.bpm < 230)) return;
-  const id = String(ACTIVE.id);
+  const d = e.detail, workout = ACTIVE;
+  if (window.RW_NATIVE?.watchHealth !== true || !d || !workout?.id ||
+      !Number.isInteger(d.bpm) || d.bpm <= 30 || d.bpm >= 230) return;
+  const id = String(workout.id), now = Date.now();
+  // A wrist session may outlive the phone's previous workout. Unbound
+  // samples sent before pairing are not attributable to a saved workout.
+  if (d.workoutId !== id || !Number.isFinite(workout.start) || !Number.isFinite(d.at) ||
+      d.at < workout.start || d.at > now + 5000) return;
   if (!watchHr || watchHr.id !== id) watchHr = {id, samples:[]};
-  watchHr.samples.push([Math.round(Number(d.at) || Date.now()), Math.round(d.bpm)]);
+  watchHr.samples.push([Math.round(d.at), d.bpm]);
   if (watchHr.samples.length > 2400) watchHr.samples = watchHr.samples.filter((_, i) => i % 2 === 0);
   if (!watchHrDirty) { watchHrDirty = true; setTimeout(() => { watchHrDirty = false; RWDB.put("kv", WATCH_HR_KEY, watchHr).catch(() => {}); }, 30000); }
   integrationResult({op:"watch.hr", ok:true});
