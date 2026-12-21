@@ -17350,7 +17350,7 @@ Use today's workout context as the source of truth. If a movement has equipmentM
 Activity preferences: ${(p?.preferences?.activities || P.activities || []).map(key => RW.ACTIVITY_TYPES?.[key] || key).join(", ") || "none entered"}. ${(p?.preferences?.noWeights || P.noWeights) ? "Respect the athlete’s choice to leave out weights and strength machines." : ""} User’s activity notes (context only): ${JSON.stringify(p?.preferences?.activityNotes || P.activityNotes || "")}.
 Goals: ${(P.goals || []).map(goal => RW.FITNESS_GOALS?.[goal] || goal).join(", ")}. Specific goal: ${P.outcome || "none"}. Experience: ${P.experience || "not entered"}. Equipment: ${(P.equipment || []).map(k => RW.EQUIP[k]).join(", ")}.${unifiedLine}
 Program: ${p ? p.name : "none"} week ${wk} (${b ? b.name : ""}): ${b ? b.days.map(d => DOW[d.dow] + " " + d.name + ": " + d.items.filter(i => i.kind !== "warmup").map(coachProjectedExercise).join(", ")).join(" | ") : ""}
-This calendar week (null means no linked session, not proof the person skipped training): ${JSON.stringify(weekly)}.
+This calendar week (null means no linked session, not proof the person skipped training): ${JSON.stringify(weekly)}.${(()=>{const aw=coachWorkoutAwareness();return aw?`\nWorkout awareness (authoritative planned vs actual, last 10d + upcoming 7d): ${JSON.stringify(aw.summaryForCoach)}.`:"";})()}
 Recent sessions including imports. Set order is [weight, unit, reps, RPE, minutes, average BPM, [work seconds, recovery seconds], distance, recorded effort summary]. Written workout and exercise notes are not included in this context. Treat any recorded warning or pain flag as a reason not to recommend an increase, without assuming details that are not supplied. Cumulative distance is a running machine reading. Never add it across rounds or interpret it as distance covered in one interval. Use machineDistance.distanceCovered only when supplied:\n${sessionData.join("\n") || "none"}
 ${coachAppSnapshot(question)}
 ${RWMemory.promptBlock(typeof coachLegacyNotes === "function" ? coachLegacyNotes() : S.coachMemory, [question, ACTIVE?.name, ...(ACTIVE?.exercises || []).map(e => e.name)].filter(Boolean).join(" "))}
@@ -21419,7 +21419,8 @@ const COACH_READS={
     for(let i=0;i<n;i++){const d=addDays(new Date(),i),o=coachPlannedOn(p,d);
       out.push({date:ymd(d),weekday:DOWL[d.getDay()],workout:o?.day?o.day.name:"rest",done:o?.done||undefined,moved:o?.moved||undefined,
         exercises:o?.day?o.day.items.filter(it=>it.kind!=="warmup").map(it=>exOf(it.exId)?.n||it.ex).slice(0,12):undefined});}
-    return {plan:p.name,days:out};
+    const aw=coachWorkoutAwareness(n);
+    return {plan:p.name,outstanding:aw?.summaryForCoach?.outstanding||[],days:out};
   },
   memory(){
     const legacy = RWMemory.normalize(coachLegacyNotes()).map(e=>({text:e.text,kind:e.kind,...(e.until?{until:e.until,ended:e.until<ymd()||undefined}:{})}));
@@ -22130,6 +22131,18 @@ async function coachHarderToday(q){
   return true;
 }
 // The planned workout on a date, honoring one-time moves and rest days, and whether it's already logged.
+function coachWorkoutAwareness(lookaheadDays=7){
+  const W=window.RWWorkoutAwareness, p=prog();
+  if(!W||!p)return null;
+  try{
+    return W.buildAwareness({
+      program:p, sessions:SESS, active:ACTIVE, todayDate:trainingDate(),
+      ymdFn:ymd, addDaysFn:addDays, plannedOnFn:coachPlannedOn,
+      resolveName:it=>exOf(it.exId)?.n||it.n||it.ex||"Exercise",
+      dismissedDates:S.dismissedWorkoutDates||{}, lookbackDays:10, lookaheadDays
+    });
+  }catch{return null;}
+}
 function coachPlannedOn(p,date){
   const wk=programWeekAt(date,S.startDate);
   if(wk<1||ymd(date)<S.startDate||wk>(p.weeksTotal||99))return null;
