@@ -580,7 +580,7 @@ window.RWPremium = (() => {
     function coachBuilderDetails(fields){
       // A plan for someone else starts from neutral person details instead of this athlete's.
       const out=fields.forOther?{forOther:true,forPerson:fields.forPerson||"",planName:fields.name||"",experience:"new",limits:[],avoid:"",prefer:"",outcome:fields.outcome||"",trainingSex:"",sexNotes:"",history:"",recentSets:"",
-        gear:["bb","db","mc","cb","bw"],activities:[],onlyActivities:false,noWeights:false,noBodyweight:false,activityNotes:"",eventDate:""}
+        gear:["db","bw"],activities:[],onlyActivities:false,noWeights:false,noBodyweight:false,activityNotes:"",eventDate:""}
         :{...(fields.name?{planName:fields.name}:{})};
       const weeks=Number(fields.weeks);
       if(Number.isInteger(weeks)&&weeks>=1&&weeks<=52)out.weeks=String(blockWeeks.find(w=>w>=weeks)||blockWeeks.at(-1));
@@ -3839,7 +3839,15 @@ window.RWPremium = (() => {
             const timed={...day,phaseTargets:{...targets}};
             return generated?window.RWWorkoutPhases?.nameGeneratedPhases?.(timed,eligiblePhaseIds)??timed:timed;
           })})):draft.blocks;
-          const next = {...draft, blocks, original:targets?copy(blocks):draft.original, name:$("#rwPlanName")?.value.trim() || draft.name};
+          const rawName = $("#rwPlanName")?.value.trim() || draft.name;
+          const existingNames = new Set(Object.values(PROGS || {}).filter(p => p && p.id !== draft.id).map(p => String(p.name || "").toLowerCase()));
+          let uniqueName = rawName;
+          if (existingNames.has(uniqueName.toLowerCase())) {
+            let n = 2;
+            while (existingNames.has(`${rawName} (${n})`.toLowerCase())) n++;
+            uniqueName = `${rawName} (${n})`;
+          }
+          const next = {...draft, blocks, original:targets?copy(blocks):draft.original, name:uniqueName};
           planDraft = null;
           try { await saveProgram(next, true); }
           catch (error) { planDraft = draft; throw error; }

@@ -24789,6 +24789,14 @@ function coachNewPlanFields(raw = {}) {
   const gear = askedGear ? askedGear.filter(k => Object.hasOwn(RW.EQUIP, k)) : null;
   const known = askedLimits ? askedLimits.filter(k => Object.hasOwn(FITNESS_LIMITS, k)) : null;
   const limits = other ? known || [] : known || P.limits ? [...new Set([...(P.limits || []), ...(known || [])])] : null;
+  const assumed = [];
+  if (other) {
+    if (!Object.hasOwn(RW.FITNESS_GOALS, raw.goal)) assumed.push(`goal: ${RW.FITNESS_GOALS[goal]}`);
+    if (!(Number(raw.days ?? raw.daysPerWeek) > 0)) assumed.push(`${days} days/wk`);
+    if (!(Number(raw.minutes ?? raw.sessionMinutes) > 0)) assumed.push(`${minutes} min`);
+    if (!gear?.length) assumed.push("equipment: dumbbells & bodyweight");
+    if (!Object.hasOwn(RW.TRAINING_LEVELS, raw.experience)) assumed.push("experience: Beginner");
+  }
   const extra = [
     ...(askedGear || []).filter(k => !Object.hasOwn(RW.EQUIP, k)).map(x => `Equipment: ${x}.`),
     ...(askedLimits || []).filter(k => !Object.hasOwn(FITNESS_LIMITS, k)).map(x => `Limitation: ${x}.`),
@@ -24799,6 +24807,7 @@ function coachNewPlanFields(raw = {}) {
   const outcome = [raw.outcome, raw.notes, ...extra].filter(x => typeof x === "string" && x.trim()).map(x => x.trim()).join(" ").slice(0, 300);
   const weeks = Number(raw.weeks);
   return {goal, days, minutes, split:typeof raw.split === "string" ? raw.split : "auto", outcome, forOther:other,
+    ...(assumed.length ? {assumed} : {}),
     ...(name ? {name} : {}), ...(forPerson ? {forPerson} : {}),
     ...(Number.isInteger(weeks) && weeks > 0 ? {weeks} : {}),
     ...(Object.hasOwn(RW.TRAINING_LEVELS, raw.experience) ? {experience:raw.experience} : {}),
@@ -24813,8 +24822,9 @@ function coachNewPlanReview(f) {
   if (f.weeks) rows.push({label:"Length", before:"", after:`${f.weeks} weeks (the Builder uses 4, 6, 8, 12, 16 or 24)`});
   if (f.forOther) rows.push({label:"For", before:"", after:f.forPerson ? `${f.forPerson} (your own plan isn't changed)` : "Someone else (your own plan isn't changed)"});
   if (f.experience) rows.push({label:"Experience", before:"", after:RW.TRAINING_LEVELS[f.experience]});
-  if (f.gear || f.forOther) rows.push({label:"Equipment", before:"", after:f.gear ? f.gear.map(k => RW.EQUIP[k]).join(", ") : (f.forOther ? "Standard gym / bodyweight" : "Your saved equipment")});
+  if (f.gear || f.forOther) rows.push({label:"Equipment", before:"", after:f.gear ? f.gear.map(k => RW.EQUIP[k]).join(", ") : (f.forOther ? "Dumbbells & bodyweight (assumed default)" : "Your saved equipment")});
   if (f.limits) rows.push({label:"Limitations", before:"", after:f.limits.length ? f.limits.map(k => FITNESS_LIMITS[k]).join(", ") : "None"});
+  if (f.assumed?.length) rows.push({label:"Assumed defaults", before:"", after:f.assumed.join(", ")});
   if (f.avoid) rows.push({label:"Avoid", before:"", after:f.avoid});
   if (f.prefer) rows.push({label:"Prefer", before:"", after:f.prefer});
   if (f.outcome) rows.push({label:"Notes", before:"", after:f.outcome});
