@@ -87,6 +87,11 @@ test('behavioral E2E: askCloudCoach executes read -> follow-up unifiedTools -> c
   kv.set('active',{id:'w1',name:'Upper A',restEnd:0,restFor:'',exercises:[{name:'Bench press',sets:[{done:false}]}]});
   let failActiveReadback=false;
   const RWDB={
+    guardsActiveWriteLease:true,
+    compareAndPutActive:async(expected,next,{lease})=>{
+      if(JSON.stringify(kv.get("active"))!==expected||!lease())return false;
+      kv.set("active",JSON.parse(JSON.stringify(next)));return true;
+    },
     get:async(store,k)=>{
       if(store==='kv'&&k==='active'&&failActiveReadback)return {id:'w1',name:'Upper A',restEnd:0,restPausedMs:0};
       const v=kv.get(k);
@@ -124,7 +129,10 @@ test('behavioral E2E: askCloudCoach executes read -> follow-up unifiedTools -> c
     ACTIVE:kv.get('active'),
     S:kv.get('state'),
     PROGS:{p1:{id:'p1',name:'Strength Base'},p2:{id:'p2',name:'Hypertrophy 4-Day'}},
-    restEnd:0,restFor:'',
+    restEnd:0,restFor:'',guidedWrite:false,restControlWrite:false,workoutPhaseWrite:false,
+    equipmentTodayWrite:false,finishingWorkout:false,intervalClockWrite:false,activeSyncBase:null,
+    guidedWorkoutKey:w=>w?JSON.stringify(w):null,waitForLocalActiveWrites:async()=>{},
+    queueOtherWindowRefresh:()=>{},invalidateRestCompletion:()=>{},
     coachBusy:false,coachToolRun:null,coachReplay:false,coachForceChangeProtocol:false,
     coachAiTodayPending:null,coachAskingQ:'',coachChangeQuestion:null,
     COACH_CLAIMED_CHANGE:/\b(changed|updated|saved)\b/i,
@@ -200,6 +208,23 @@ test('behavioral E2E: askCloudCoach executes read -> follow-up unifiedTools -> c
   assert.equal(failedTimer.saved,false);
   assert.match(failedTimer.text,/Couldn't verify/);
   failActiveReadback=false;
+  ctx.ACTIVE=JSON.parse(JSON.stringify(kv.get('active')));
+  const originalGet=RWDB.get;
+  const originalActive=JSON.stringify(ctx.ACTIVE);
+  const pendingNative=nativeMsgs.length;
+  RWDB.get=async (store,key)=>key==='active'?null:originalGet(store,key);
+  const missingReset=await ctx.coachExecuteUnifiedTool('timer',{action:'reset'});
+  assert.equal(missingReset.ok,false,'missing durable readback cannot confirm a reset');
+  assert.equal(missingReset.saved,false);
+  assert.equal(JSON.stringify(ctx.ACTIVE),originalActive,'an unverified reset cannot rewrite the visible workout');
+  assert.equal(nativeMsgs.length,pendingNative,'an unverified reset cannot cancel audio');
+  kv.set('active',JSON.parse(originalActive));
+  RWDB.get=async (store,key)=>key==='active'?{id:'other-workout',restEnd:Date.now()+90_000}:originalGet(store,key);
+  const other=await ctx.coachExecuteUnifiedTool('timer',{action:'start_rest',seconds:60});
+  assert.equal(other.saved,false,'a different workout timer cannot confirm our write');
+  assert.equal(JSON.stringify(ctx.ACTIVE),originalActive);
+  assert.equal(nativeMsgs.length,pendingNative);
+  RWDB.get=originalGet;
 
   // 4. Concurrent / duplicate tab update guard restores draft without calling AI
   const priorLen=aiRequests.length;

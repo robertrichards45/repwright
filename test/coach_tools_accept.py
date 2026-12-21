@@ -46,6 +46,22 @@ async def main():
         state = lambda: page.evaluate("async()=>{const s=await RWDB.get('kv','state');return {rest:s.settings.restDefault,memory:(s.coachMemory||[]).map(m=>m.text)}}")
         meals = lambda: page.evaluate("async(d)=>(await RWDB.get('meals',d)||[]).map(f=>f.name)", today)
 
+        # Enter typed Coach and exercise the shared dispatcher with actual IndexedDB storage.
+        active = lambda: page.evaluate("async()=>await RWDB.get('kv','active')")
+        original = await active()
+        result = await say("Could you manage the countdown for this recovery block?",
+                           TOOLS([{"tool":"timer","action":"start_rest","seconds":60}]))
+        assert "Started a 60-second rest timer" in result and (await active())["restEnd"] > 0, result
+        result = await say("Please run the remaining steps in the countdown check we discussed.",
+                           TOOLS([{"tool":"timer","action":"pause"},{"tool":"timer","action":"resume"},
+                                  {"tool":"timer","action":"start_timed_exercise","seconds":60},
+                                  {"tool":"timer","action":"reset"}]))
+        assert all(message in result for message in ("Timer paused", "Timer resumed", "timed-exercise countdown", "Timer stopped and reset")), result
+        after = await active()
+        assert after["id"] == original["id"] and after["exercises"] == original["exercises"], after
+        assert after["restEnd"] == 0 and not after.get("restPausedMs") and not after.get("phaseTimer"), after
+        print("  ok typed Coach timer lifecycle verifies the exact IndexedDB workout and preserves all logged sets")
+
         n0 = len(calls)
         r = await say("how much protein have I had today and is that enough?",
                       ["Let me check your diary.\n" + TOOLS([{"tool":"read","name":"nutrition","args":{"date":"today"}}]),
