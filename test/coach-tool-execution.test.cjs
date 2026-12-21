@@ -335,3 +335,33 @@ test('owner gym workflows: structured body, schedule, workout_edit, profile, tim
   const weProg=await ctx.coachExecuteUnifiedTool('workout_edit',{scope:'program',operations:[{op:'swap',exercise:'Bench press',to:'Dumbbell bench press'}]});
   assert.equal(weProg.ok,true,'Program-wide weekly lift swap executes via structured workout_edit without new phrase regexes');
 });
+
+test('schedule rest_days, shift_days and deload go to their reviewed handlers without English commands',async()=>{
+  const RWCoachUnifiedTools=require('../public/coach-unified-tools.js');
+  const calls=[], ranCommands=[];
+  let review=null;
+  const startExec=app.indexOf('async function coachExecuteUnifiedTool(');
+  const endExec=app.indexOf('const COACH_READS');
+  const ctx=vm.createContext({
+    Date,Math,Number,String,Array,Object,JSON,Promise,Set,Map,RegExp,Error,
+    window:{RWCoachUnifiedTools},RWDB:{get:async()=>null,put:async()=>null},ACTIVE:null,S:{},PROGS:{},CHAT:[],
+    prog:()=>({id:'p1',blocks:[]}),render:()=>{},pendingCoachChange:()=>review,
+    coachTrainingDays:async(q,r)=>{calls.push(['trainingDays',q,r]);review={id:'r1'};},
+    coachScheduleShift:async(q,r)=>{calls.push(['shift',q,r]);review={id:'r2'};},
+    coachDeload:async(q,r)=>{calls.push(['deload',q,r]);review={id:'r3'};},
+    coachDeloadEvery:async(q,r)=>{calls.push(['deloadEvery',q,r]);ctx.CHAT.push({content:'Every 20th week of your program has already passed. Nothing changed.'});},
+    coachRunCommand:async txt=>{ranCommands.push(txt);return {ok:true};},
+  });
+  vm.runInContext(app.slice(startExec,endExec),ctx);
+  const rest=await ctx.coachExecuteUnifiedTool('schedule',{action:'rest_days',days:['Wednesday','Sunday']});
+  assert.equal(rest.ok,true);assert.equal(rest.pending,true);
+  assert.deepEqual(JSON.parse(JSON.stringify(calls[0])),['trainingDays',null,{dows:[1,2,4,5,6],rest:[3,0]}]);
+  const shift=await ctx.coachExecuteUnifiedTool('schedule',{action:'shift_days',count:-1});
+  assert.equal(shift.ok,true);assert.deepEqual(JSON.parse(JSON.stringify(calls[1])),['shift',null,{shift:-1}]);
+  const week=await ctx.coachExecuteUnifiedTool('schedule',{action:'deload',week:'6'});
+  assert.equal(week.ok,true);assert.deepEqual(JSON.parse(JSON.stringify(calls[2])),['deload',null,{week:6}]);
+  const every=await ctx.coachExecuteUnifiedTool('schedule',{action:'deload',every:20});
+  assert.equal(every.ok,false,'a refusal is not reported as a prepared change');
+  assert.match(every.text,/already passed/);
+  assert.equal(ranCommands.length,0);
+});

@@ -214,15 +214,18 @@
     {
       type: "function",
       name: "beyondrep_schedule",
-      description: "Move, skip, swap, add, rename, or reschedule planned workout days, or handle a missed workout with persisted verification.",
+      description: "Move, skip, swap, add, rename, or reschedule planned workout days, shift every workout by a day or two, name the rest days, plan a deload week (one week or every Nth week), or handle a missed workout with persisted verification.",
       parameters: {
         type: "object",
         properties: {
-          action: { type: "string", enum: ["move_day", "skip_day", "swap_days", "add_day", "rename_day", "training_days", "missed"], description: "Schedule action." },
+          action: { type: "string", enum: ["move_day", "skip_day", "swap_days", "add_day", "rename_day", "training_days", "rest_days", "shift_days", "deload", "missed"], description: "Schedule action." },
           fromDay: { type: "string", description: "Source weekday or workout day name." },
           toDay: { type: "string", description: "Target weekday or workout day name." },
           name: { type: "string", description: "New workout day name for rename_day." },
-          days: { type: "array", items: { type: "string" }, description: "Ordered training weekdays for training_days." },
+          days: { type: "array", items: { type: "string" }, description: "Ordered training weekdays for training_days, or the rest weekdays for rest_days." },
+          count: { type: "integer", description: "For shift_days: days to move every workout, 1 or 2 later (positive) or earlier (negative)." },
+          week: { type: "string", description: "For a one-week deload: \"this\", \"next\" or a program week number." },
+          every: { type: "integer", description: "For a recurring deload: make every Nth program week a deload (2 to 52)." },
           choice: { type: "string", enum: ["today", "skip"], description: "Choice for a missed workout." },
         },
         required: ["action"],
@@ -436,7 +439,7 @@
 
     if (shortName === "schedule") {
       const action = String(args.action || "").trim();
-      if (!["move_day", "skip_day", "swap_days", "add_day", "rename_day", "training_days", "missed"].includes(action)) {
+      if (!["move_day", "skip_day", "swap_days", "add_day", "rename_day", "training_days", "rest_days", "shift_days", "deload", "missed"].includes(action)) {
         return { ok: false, error: "Unsupported schedule action." };
       }
       const fromDay = args.fromDay ? cleanStr(args.fromDay, 40) : undefined;
@@ -446,6 +449,27 @@
       const choice = args.choice && ["today", "skip"].includes(String(args.choice)) ? String(args.choice) : undefined;
       if (action === "training_days" && (!days || !days.length)) return { ok: false, error: "training_days requires at least one weekday." };
       if (action === "rename_day" && (!fromDay || !name)) return { ok: false, error: "rename_day requires fromDay and name." };
+      const weekdays = ["sunday", "monday", "tuesday", "wednesday", "thursday", "friday", "saturday"];
+      if (action === "rest_days") {
+        const named = (days || []).map(d => weekdays.find(w => w.startsWith(String(d).toLowerCase().replace(/s$/, "").slice(0, 3))));
+        if (!named.length || named.some(d => !d) || new Set(named).size !== named.length || named.length > 6) return { ok: false, error: "rest_days requires one to six different weekdays." };
+        return { ok: true, tool: "schedule", call: { tool: "schedule", action, days:named } };
+      }
+      if (action === "shift_days") {
+        const count = Number(args.count);
+        if (!Number.isInteger(count) || !count || Math.abs(count) > 2) return { ok: false, error: "shift_days requires count 1, 2, -1 or -2." };
+        return { ok: true, tool: "schedule", call: { tool: "schedule", action, count } };
+      }
+      if (action === "deload") {
+        const every = args.every == null ? null : Number(args.every);
+        const week = args.week == null ? null : String(args.week).trim().toLowerCase();
+        if (every != null) {
+          if (week != null || !Number.isInteger(every) || every < 2 || every > 52) return { ok: false, error: "deload every must be a whole number from 2 to 52, without week." };
+          return { ok: true, tool: "schedule", call: { tool: "schedule", action, every } };
+        }
+        if (!week || !(week === "this" || week === "next" || /^(?:[1-9]|[1-4]\d|5[0-2])$/.test(week))) return { ok: false, error: "deload requires week (this, next or 1 to 52) or every." };
+        return { ok: true, tool: "schedule", call: { tool: "schedule", action, week } };
+      }
       return { ok: true, tool: "schedule", call: { tool: "schedule", action, fromDay, toDay, name, days, choice } };
     }
 
