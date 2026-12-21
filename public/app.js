@@ -21051,9 +21051,14 @@ async function coachExecuteUnifiedTool(name, rawArgs = {}) {
       const b = await COACH_READS.body();
       return { ok: true, saved: false, text: `Body metrics: ${JSON.stringify(b)}` };
     }
+    const key = c.metric === "bodyfat" ? "bodyFat" : c.metric === "weight" ? "weight" : c.metric;
+    if (typeof coachBodyMeasurement === "function" && RWBody?.fields?.[key]) {
+      await coachBodyMeasurement(null, { key, value: c.value, unit: c.unit });
+      render();
+      return { ok: true, saved: false, pending: !!pendingCoachChange(), text: `Prepared ${RWBody.fields[key][0]} update (${c.value} ${c.unit}) for review.` };
+    }
     const label = c.metric === "bodyfat" ? "body fat" : c.metric;
-    const cmdText = `log my ${label} as ${c.value} ${c.unit}`;
-    const r = await coachRunCommand(cmdText);
+    const r = await coachRunCommand(`log my ${label} as ${c.value} ${c.unit}`);
     const v = verifiedCmd(r);
     render();
     return { ok: v.ok, saved: v.saved, text: v.msg || `Logged ${label}: ${c.value} ${c.unit}.` };
@@ -21090,6 +21095,21 @@ async function coachExecuteUnifiedTool(name, rawArgs = {}) {
   }
 
   if (c.tool === "schedule") {
+    const p = typeof prog === "function" ? prog() : null;
+    if ((c.action === "move_day" || c.action === "swap_days") && p && typeof RWCoachActions?.resolveScheduleOp === "function" && typeof coachRunScheduleRoute === "function") {
+      const route = RWCoachActions.resolveScheduleOp(p, {
+        op: "move_day",
+        from: c.fromDay || "today",
+        to: c.toDay || (c.action === "swap_days" ? "Saturday" : "tomorrow"),
+        swap: c.action === "swap_days",
+        scope: c.scope || "week",
+      }, { todayDow: trainingDate().getDay(), currentWeek: curWeek() });
+      await coachRunScheduleRoute(route);
+      render();
+      if (route?.invalid) return { ok: false, saved: false, text: route.invalid };
+      if (route?.ambiguous) return { ok: false, saved: false, text: "Multiple matching days found; clarify which day." };
+      return { ok: true, saved: false, pending: !!pendingCoachChange(), text: `Prepared ${c.action} schedule review.` };
+    }
     const cmdMap = {
       move_day: `move ${c.fromDay || "today"}'s workout to ${c.toDay || "tomorrow"}`,
       skip_day: `skip ${c.fromDay || "today"}'s workout this week`,
@@ -21138,6 +21158,29 @@ async function coachExecuteUnifiedTool(name, rawArgs = {}) {
   }
 
   if (c.tool === "profile") {
+    if (typeof coachProfileFields === "function" && typeof RWCoachActions?.planProfileChange === "function" && S?.profile) {
+      if (c.goal) {
+        const goalKey = Object.keys(RW?.FITNESS_GOALS || {}).find(k => k === c.goal || String(RW.FITNESS_GOALS[k] || "").toLowerCase().includes(String(c.goal).toLowerCase()));
+        if (goalKey) {
+          await coachProfileFields(null, { goal: goalKey });
+          render();
+          return { ok: true, saved: false, pending: !!pendingCoachChange(), text: `Prepared goal update to ${RW.FITNESS_GOALS[goalKey]} for review.` };
+        }
+      }
+      if (c.avoidAdd) {
+        const term = RWCoachActions.normalize(c.avoidAdd);
+        const count = typeof EX !== "undefined" ? EX.filter(x => !x.reference && RWCoachActions.normalize(x.n).includes(term)).length : 1;
+        await coachProfileFields(null, { avoidExercises: [{ name: term, count: Math.max(1, count) }] });
+        render();
+        return { ok: true, saved: false, pending: !!pendingCoachChange(), text: `Prepared avoid-list addition (${c.avoidAdd}) for review.` };
+      }
+      if (c.avoidRemove) {
+        const term = RWCoachActions.normalize(c.avoidRemove);
+        await coachProfileFields(null, { allowExercises: [{ name: term, count: 1 }] });
+        render();
+        return { ok: true, saved: false, pending: !!pendingCoachChange(), text: `Prepared avoid-list removal (${c.avoidRemove}) for review.` };
+      }
+    }
     const parts = [];
     if (c.goal) parts.push(`my main goal is ${c.goal} now`);
     if (c.avoidAdd) parts.push(`avoid ${c.avoidAdd}`);
