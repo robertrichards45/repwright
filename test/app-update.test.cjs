@@ -114,3 +114,14 @@ test("stale cached page currentBuild detects server update immediately on first 
   assert.equal(c.state().target,B);
   c.stop();
 });
+test("the current document fingerprint settles only a matching reload attempt",()=>{
+  for(const loaded of [A,B]){
+    const local=memory(), session=memory(), events=[];
+    const pending=JSON.stringify({target:B,attempts:1,at:1e12-1000});
+    local.setItem(U.keys.RECORD,pending);
+    const c=U.create({now:()=>1e12,localStorage:local,sessionStorage:session,currentBuild:()=>loaded,log:n=>events.push(n)});
+    assert.equal(local.getItem(U.keys.RECORD),loaded===B?null:pending);
+    assert.deepEqual(events,[loaded===B?"update.applied":"update.not-applied"]);
+    c.stop();
+  }
+});
