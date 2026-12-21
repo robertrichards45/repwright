@@ -354,7 +354,62 @@ test("runGitHubMaintenance detects duplicate open PRs and queues failed main wor
     assert.equal(res.failedRuns.length, 2);
     assert.equal(res.dispatchedCount, 1);
     assert.equal(res.summary.counts.active, 1);
+
+    // Second run with the same failed workflows must not create duplicate issues or dispatches
+    let dispatchCount = 1;
+    ghMock.dispatchWorkflow = async () => { dispatchCount++; return { ok: true, runId: "r-dup" }; };
+    const res2 = await p.runGitHubMaintenance({ branch: "main", autoDispatch: true });
+    assert.equal(res2.dispatchedCount, 0);
+    assert.equal(issuesCreated, 1);
+    assert.equal(dispatchCount, 1);
   } finally {
+    fs.rmSync(diagDir, { recursive: true, force: true });
+  }
+});
+
+test("HTTP security & validation: /api/owner/repairs/github-maintenance rejects unauthorized and malformed requests", async () => {
+  const { spawn } = require("node:child_process");
+  const diagDir = makeTmpDir("rw-gh-maint-http-");
+  const port = 36225;
+  const ownerKey = "owner-maint-secret-key-991";
+  const srv = spawn(process.execPath, ["server.js"], {
+    cwd: path.join(__dirname, ".."),
+    env: { ...process.env, PORT: String(port), RW_DIAGNOSTICS_DIR: diagDir, RW_OWNER_KEY: ownerKey },
+    stdio: ["ignore", "pipe", "pipe"],
+  });
+  try {
+    for (let i = 0; i < 40; i++) {
+      try {
+        const r = await fetch(`http://127.0.0.1:${port}/api/health`);
+        if (r.ok) break;
+      } catch {}
+      await new Promise(r => setTimeout(r, 100));
+    }
+    const url = `http://127.0.0.1:${port}/api/owner/repairs/github-maintenance`;
+    const authHdr = { "content-type": "application/json", "x-owner-key": ownerKey };
+
+    // Unauthorized requests must be rejected with 401
+    const unauth = await fetch(url, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ branch: "main" }) });
+    assert.equal(unauth.status, 401);
+    const badKey = await fetch(url, { method: "POST", headers: { "content-type": "application/json", "x-owner-key": "wrong-key" }, body: JSON.stringify({ branch: "main" }) });
+    assert.equal(badKey.status, 401);
+
+    // Malformed JSON, non-object bodies, invalid branches, and non-boolean autoDispatch must be rejected with 400
+    for (const raw of ["{not-json", "[]", JSON.stringify({ branch: "../evil" }), JSON.stringify({ branch: "-flag" }), JSON.stringify({ branch: 123 }), JSON.stringify({ autoDispatch: "true" })]) {
+      const bad = await fetch(url, { method: "POST", headers: authHdr, body: raw });
+      assert.equal(bad.status, 400, `expected 400 for payload ${raw}`);
+    }
+
+    // Valid authenticated request succeeds
+    const okRes = await fetch(url, { method: "POST", headers: authHdr, body: JSON.stringify({ branch: "main", autoDispatch: false }) });
+    assert.equal(okRes.status, 200);
+    const okJson = await okRes.json();
+    assert.equal(okJson.ok, true);
+    assert.equal(okJson.branch, "main");
+    assert.equal(okJson.dispatchedCount, 0);
+  } finally {
+    srv.kill();
+    await new Promise(resolve => { srv.once("exit", resolve); setTimeout(resolve, 500); });
     fs.rmSync(diagDir, { recursive: true, force: true });
   }
 });

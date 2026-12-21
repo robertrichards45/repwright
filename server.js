@@ -523,9 +523,25 @@ const server = http.createServer(async (req, res) => {
         return send(res, 200, r, undefined, noStore);
       }
       if (p === "/api/owner/repairs/github-maintenance" && req.method === "POST") {
-        let body = {}; try { body = await readBody(req, 4000); } catch {}
-        const branch = typeof body?.branch === "string" && /^[A-Za-z0-9_./-]{1,80}$/.test(body.branch) ? body.branch : "main";
-        const r = await REPAIR_PIPELINE.runGitHubMaintenance({ branch, autoDispatch: body?.autoDispatch === true });
+        let body; try { body = await readBody(req, 4000); } catch { return send(res, 400, {error:"Invalid request."}); }
+        if (!body || typeof body !== "object" || Array.isArray(body)) {
+          return send(res, 400, {error:"Invalid maintenance payload."});
+        }
+        if (body.branch !== undefined && (
+          typeof body.branch !== "string" ||
+          !/^[A-Za-z0-9_./-]{1,80}$/.test(body.branch) ||
+          body.branch.includes("..") ||
+          body.branch.startsWith("-") ||
+          body.branch.startsWith("/") ||
+          body.branch.endsWith("/")
+        )) {
+          return send(res, 400, {error:"Invalid branch name."});
+        }
+        if (body.autoDispatch !== undefined && typeof body.autoDispatch !== "boolean") {
+          return send(res, 400, {error:"autoDispatch must be a boolean."});
+        }
+        const branch = body.branch || "main";
+        const r = await REPAIR_PIPELINE.runGitHubMaintenance({ branch, autoDispatch: body.autoDispatch === true });
         return send(res, 200, r, undefined, noStore);
       }
       if (p === "/api/owner/automation" && req.method === "GET") {
