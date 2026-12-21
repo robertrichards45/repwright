@@ -403,18 +403,32 @@ function appUpdateProbes(){
     cameraOpen:route()==="camera"||!!document.querySelector("video[data-live],.camera-live"),
   };
 }
+const currentWebBuild=()=>document.querySelector('meta[name="rw-web-build"]')?.content||String(WEB_BUILD);
+async function hardReloadAppBundle(bustCache=true){
+  try{
+    if(typeof caches!=="undefined"&&caches.keys){
+      const ks=await caches.keys();
+      await Promise.all(ks.filter(k=>k.startsWith("rw-")&&k!=="rw-vendor"&&k!=="rw-exercise-art").map(k=>caches.delete(k)));
+    }
+  }catch{}
+  if(bustCache){
+    const next=`${location.pathname}?rw_u=${Date.now()}${location.hash}`;
+    location.replace(next);
+  }else location.reload();
+}
 function startAutomaticUpdates(){
   const U=window.RWAppUpdate;
   if(!U||appUpdate)return;
   appUpdate=U.create({
     localStorage, sessionStorage, fetch:(url,init)=>fetch(url,init),
     fetchHealth:()=>readServerHealth(),
+    currentBuild:()=>document.querySelector('meta[name="rw-web-build"]')?.content||null,
     registration:()=>navigator.serviceWorker?.getRegistration?.()??Promise.resolve(null),
     online:()=>navigator.onLine!==false,
     visible:()=>!document.hidden,
     probes:appUpdateProbes,
     hash:()=>location.hash, scrollY:()=>window.scrollY,
-    reload:()=>location.reload(),
+    reload:()=>{void hardReloadAppBundle(true);},
     nativeVersion:()=>window.RW_NATIVE?.version||null,
     onNativeUpdate:minimum=>{
       // Only the web content updates itself. A native shell this old needs TestFlight or the App Store.
@@ -1532,7 +1546,8 @@ async function handleWatchCoachRequest(detail) {
     if (!current()) return reply("Your workout or Coach changed. Check your iPhone and ask again.");
     if (typeof local === "string" && local.trim()) return reply(local, true);
     // Saved-set edits and immediate undo must be reviewed on iPhone rather than mutating from Watch.
-    if (/\bundo\b/i.test(words) || (typeof pastNamedSetCorrection === "function" && pastNamedSetCorrection(words))) {
+    if (/\bundo\b/i.test(words) || coachUndoLastSetWords(words) || coachUndoWords(words) ||
+        pastNamedSetCorrection(words)) {
       return reply("Review and confirm changes on your iPhone.");
     }
     // Use the same serialized, locally validated voice edit path; guard again when its turn actually starts.
@@ -14420,7 +14435,7 @@ VIEWS.settings = () => { const st = S.settings; const tg = (k, l) => `<label cla
     ["settingsAI","AI & privacy","you"],["settingsData","Backups","more"]];
   return `<div class="stack settings-page"><header class="card settings-overview">
     <div class="row between"><h1>Settings</h1><a class="btn sm" href="#profile">Fitness profile</a></div>
-    <div class="row between settings-version"><span class="small mute">Web build ${WEB_BUILD}${window.RW_NATIVE?.version ? " · iPhone app " + esc(window.RW_NATIVE.version) : ""} · updates install automatically</span><button class="btn sm ghost" data-act="reloadBuild">Reload app update</button></div>
+    <div class="row between settings-version"><span class="small mute">Web ${esc(currentWebBuild())}${SERVER.commit ? " (" + esc(SERVER.commit) + ")" : ""}${window.RW_NATIVE?.version ? " · iPhone app " + esc(window.RW_NATIVE.version) + (window.RW_NATIVE.build ? " (" + esc(window.RW_NATIVE.build) + ")" : "") : ""}${SERVER.web && currentWebBuild() !== SERVER.web ? " · update ready" : ""} · updates install automatically</span><button class="btn sm ghost" data-act="reloadBuild">Reload app update</button></div>
   </header>
   <nav class="settings-shortcuts" aria-label="Settings sections">${sections.map(([id,label,icon])=>`<button type="button" class="btn" data-settings-jump="${id}">${ic(icon,18)} ${label}</button>`).join("")}</nav>
   <div class="card stack"><h3 id="settingsTraining" tabindex="-1">Workout day</h3><label class="f">Start of workout day<input type="time" id="workoutDayStartSetting" value="${RWDB.workoutDayStart(S)}"></label><p class="small mute">Defaults to midnight. For night shifts, set 03:00 to keep the previous workout day until 3 AM local time. You can also ask Coach to change this setting. This does not change nutrition dates, logged timestamps or reminder times.</p></div>
@@ -17335,7 +17350,7 @@ Use today's workout context as the source of truth. If a movement has equipmentM
 Activity preferences: ${(p?.preferences?.activities || P.activities || []).map(key => RW.ACTIVITY_TYPES?.[key] || key).join(", ") || "none entered"}. ${(p?.preferences?.noWeights || P.noWeights) ? "Respect the athlete’s choice to leave out weights and strength machines." : ""} User’s activity notes (context only): ${JSON.stringify(p?.preferences?.activityNotes || P.activityNotes || "")}.
 Goals: ${(P.goals || []).map(goal => RW.FITNESS_GOALS?.[goal] || goal).join(", ")}. Specific goal: ${P.outcome || "none"}. Experience: ${P.experience || "not entered"}. Equipment: ${(P.equipment || []).map(k => RW.EQUIP[k]).join(", ")}.${unifiedLine}
 Program: ${p ? p.name : "none"} week ${wk} (${b ? b.name : ""}): ${b ? b.days.map(d => DOW[d.dow] + " " + d.name + ": " + d.items.filter(i => i.kind !== "warmup").map(coachProjectedExercise).join(", ")).join(" | ") : ""}
-This calendar week (null means no linked session, not proof the person skipped training): ${JSON.stringify(weekly)}.
+This calendar week (null means no linked session, not proof the person skipped training): ${JSON.stringify(weekly)}.${(()=>{const aw=coachWorkoutAwareness();return aw?`\nWorkout awareness (authoritative planned vs actual, last 10d + upcoming 7d): ${JSON.stringify(aw.summaryForCoach)}.`:"";})()}
 Recent sessions including imports. Set order is [weight, unit, reps, RPE, minutes, average BPM, [work seconds, recovery seconds], distance, recorded effort summary]. Written workout and exercise notes are not included in this context. Treat any recorded warning or pain flag as a reason not to recommend an increase, without assuming details that are not supplied. Cumulative distance is a running machine reading. Never add it across rounds or interpret it as distance covered in one interval. Use machineDistance.distanceCovered only when supplied:\n${sessionData.join("\n") || "none"}
 ${coachAppSnapshot(question)}
 ${RWMemory.promptBlock(typeof coachLegacyNotes === "function" ? coachLegacyNotes() : S.coachMemory, [question, ACTIVE?.name, ...(ACTIVE?.exercises || []).map(e => e.name)].filter(Boolean).join(" "))}
@@ -21420,7 +21435,8 @@ const COACH_READS={
     for(let i=0;i<n;i++){const d=addDays(new Date(),i),o=coachPlannedOn(p,d);
       out.push({date:ymd(d),weekday:DOWL[d.getDay()],workout:o?.day?o.day.name:"rest",done:o?.done||undefined,moved:o?.moved||undefined,
         exercises:o?.day?o.day.items.filter(it=>it.kind!=="warmup").map(it=>exOf(it.exId)?.n||it.ex).slice(0,12):undefined});}
-    return {plan:p.name,days:out};
+    const aw=coachWorkoutAwareness(n);
+    return {plan:p.name,outstanding:aw?.summaryForCoach?.outstanding||[],days:out};
   },
   memory(){
     const legacy = RWMemory.normalize(coachLegacyNotes()).map(e=>({text:e.text,kind:e.kind,...(e.until?{until:e.until,ended:e.until<ymd()||undefined}:{})}));
@@ -22131,6 +22147,18 @@ async function coachHarderToday(q){
   return true;
 }
 // The planned workout on a date, honoring one-time moves and rest days, and whether it's already logged.
+function coachWorkoutAwareness(lookaheadDays=7){
+  const W=window.RWWorkoutAwareness, p=prog();
+  if(!W||!p)return null;
+  try{
+    return W.buildAwareness({
+      program:p, sessions:SESS, active:ACTIVE, todayDate:trainingDate(),
+      ymdFn:ymd, addDaysFn:addDays, plannedOnFn:coachPlannedOn,
+      resolveName:it=>exOf(it.exId)?.n||it.n||it.ex||"Exercise",
+      dismissedDates:S.dismissedWorkoutDates||{}, lookbackDays:10, lookaheadDays
+    });
+  }catch{return null;}
+}
 function coachPlannedOn(p,date){
   const wk=programWeekAt(date,S.startDate);
   if(wk<1||ymd(date)<S.startDate||wk>(p.weeksTotal||99))return null;
@@ -31157,7 +31185,7 @@ document.addEventListener("click", async e => {
           }).catch(done);
         });
       }
-      if (!ACTIVE && location.href === settingsUrl && b.isConnected) location.reload();
+      if (!ACTIVE && location.href === settingsUrl && b.isConnected) await hardReloadAppBundle(true);
       else if (b.isConnected) { b.disabled = false; b.textContent = "Reload app update"; }
       break;
     }

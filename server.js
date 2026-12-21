@@ -85,6 +85,14 @@ const SW_STAMPED = (() => {
     return {body, etag:`"sw-${createHash("sha1").update(body).digest("base64url").slice(0, 22)}"`};
   } catch { return null; }
 })();
+const INDEX_STAMPED = (() => {
+  try {
+    const raw = fs.readFileSync(path.join(PUB, "index.html"), "utf8");
+    const stamped = raw.replace("<head>", `<head><meta name="rw-web-build" content="${WEB_BUILD}">`);
+    const body = Buffer.from(stamped, "utf8");
+    return {body, etag:`"idx-${createHash("sha1").update(body).digest("base64url").slice(0, 22)}"`};
+  } catch { return null; }
+})();
 const {createDeviceAccess, equalSecret, cookie, PENDING_COOKIE} = require("./ai-device-access");
 const DEVICE_ACCESS = createDeviceAccess(process.env.RW_AI_ACCESS_FILE,process.env.RW_AI_ACCESS_ADMIN_KEY,{publicDir:PUB,warn:console.warn});
 function sameDeviceOrigin(req){
@@ -1029,6 +1037,13 @@ const server = http.createServer(async (req, res) => {
     let f = path.normalize(path.join(PUB, p === "/" ? "index.html" : p));
     if (!f.startsWith(PUB + path.sep)) return send(res, 403, "Forbidden", "text/plain");
     if (!fs.existsSync(f)) f = path.join(PUB, "index.html");
+    if (f === path.join(PUB, "index.html") && INDEX_STAMPED) {
+      const match = String(req.headers["if-none-match"] || "");
+      const headers = {"Content-Type":"text/html; charset=utf-8", "Cache-Control":"no-cache", ETag:INDEX_STAMPED.etag};
+      if (match.split(/\s*,\s*/).some(tag => tag === INDEX_STAMPED.etag || tag === `W/${INDEX_STAMPED.etag}`)) { res.writeHead(304, headersWith(headers)); return res.end(); }
+      res.writeHead(200, headersWith({...headers, "Content-Length":INDEX_STAMPED.body.length}));
+      return res.end(req.method === "HEAD" ? undefined : INDEX_STAMPED.body);
+    }
     const nc = /\.(html|js|mjs|css|json|webmanifest)$/.test(f) ? "no-cache" : "public, max-age=86400";
     return serveFile(res, f, nc, {}, req);
   } catch (e) {
