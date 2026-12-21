@@ -59,10 +59,18 @@ async def run_case(structured):
         state["ops"]=OPS
         review=await send()
         await review.locator("[data-act=coachChangeConfirm]").click()
-        await expect(replies.last).to_contain_text("Saved tomorrow program update.")
+        await expect(replies.last).to_contain_text("Saved to your plan")
+        await expect(replies.last).to_contain_text("tomorrow only")
         after=await read()
         assert after!=before, "A save receipt must follow a durable plan write"
         assert any(i["exId"]=="spin-bike-steady" for b in after["blocks"] for d in b["days"] for i in d["items"])
-        print("PASS: Coach reports the actual result of the indexedDB write")
+        undo=page.locator("[data-act=coachChangeUndo]")
+        await expect(undo).to_be_visible()
+        await undo.click()
+        await expect(replies.last).to_contain_text("Undone")
+        restored=await read()
+        assert {k:v for k,v in restored.items() if k!="revisions"}==before, "Undo must restore the plan while retaining the audit history"
+        assert len(restored["revisions"])==2
+        print("PASS: structured Coach reports a verified IndexedDB save and restores the exact plan on Undo")
         await browser.close()
 asyncio.run(run_case(True))
