@@ -12900,7 +12900,8 @@ async function quickIssueSend(kind) {
    collects them; offline they wait and retry with backoff. Off when the person turns "Share anonymous diagnostics"
    off. A tester is a random id for this install, never the account. No workout, meal, health or conversation
    content: RWDiagnostics.sanitize drops every field outside its schema. */
-let diagQueueWrite = Promise.resolve(), diagFlushT = 0, diagFailures = 0, diagNextAt = 0, diagFlushing = false, diagTester = "", diagBlackBox = [];
+let diagQueueWrite = Promise.resolve(), diagFlushT = 0, diagFailures = 0, diagNextAt = 0, diagFlushing = false, diagTester = "", diagBlackBox = [], diagRecoveryHistory = {}, diagRecoveryTimer = 0, diagRecoveryRunning = false;
+const RECOVERABLE_DIAG_CODES = new Set(["voice.cutoff", "voice.wake_failed", "music.no_resume", "timer.silent", "workout.save_failed", "watch.update_failed", "sync.failed"]);
 const diagEnv = () => navigator.webdriver ? "automated" : window.RW_NATIVE ? "testflight" : /^(?:localhost|127\.|192\.168\.)/.test(location.hostname) ? "development" : "web";
 const diagOn = () => !!window.RWDiagnostics && S?.settings?.shareDiagnostics !== false;
 function diagBase() {
@@ -12921,6 +12922,7 @@ function diagRecord(code, info = {}) {
       try { await RWDB.put("kv", "diagQueue", q); } catch {}
     }).catch(() => {});
     clearTimeout(diagFlushT); diagFlushT = setTimeout(() => void diagFlush(), ["critical", "error"].includes(RWDiagnostics.CODES[code]?.[1]) ? 2000 : 15000);
+    if (RECOVERABLE_DIAG_CODES.has(code)) scheduleClosedLoopRecovery(code);
     return true;
   } catch { return false; }
 }
@@ -12957,9 +12959,105 @@ async function diagFlush({force = false} = {}) {
 // Shared interface for other modules (Coach voice, guided workouts, nutrition, builder): RWDiagRecord(code, info).
 window.RWDiagRecord = (code, info = {}) => diagRecord(code, info);
 window.RWDiagFlush = () => diagFlush({force:true});
+function buildDeviceReportInput() {
+  const audio = window.RWCoachAudioSession?.shared?.snapshot?.() || {};
+  const bb = window.RWBlackBox?.snapshot?.() || {};
+  const events = bb.events || [];
+  const hasRecentUnrecovered = code => {
+    const lastFail = [...events].reverse().find(e => e.code === code);
+    if (!lastFail) return false;
+    return !events.some(e => e.code === "recovery.succeeded" && e.at >= lastFail.at);
+  };
+  return {
+    appVersion: window.RW_NATIVE?.version || SERVER.appVersion || "1.5.1",
+    nativeBuild: window.RW_NATIVE?.build || "",
+    webBuild: typeof currentWebBuild === "function" ? currentWebBuild() : String(WEB_BUILD || ""),
+    platform: window.RW_NATIVE?.platform || "web",
+    audioState: audio.state || "idle",
+    routeKind: audio.route?.kind || "default",
+    bluetooth: Boolean(audio.route?.bluetooth),
+    duckingActive: Boolean(audio.ducking),
+    listeningState: nativeGuidedCaptureId ? "listening" : (coachWakeArmed ? "wake" : "idle"),
+    wakeArmed: Boolean(coachWakeArmed),
+    wakeEnabled: S.settings?.coachWakeEnabled === true,
+    visibilityState: document.visibilityState || "visible",
+    backgroundTransitions: window.__rwBgTransitions || 0,
+    restEnd: restEnd || null,
+    nativeNotificationArmed: Boolean(restEnd && restEnd > Date.now() && window.RW_NATIVE?.workoutReminders),
+    musicInterruptions: audio.metrics?.interruptions || 0,
+    musicRestored: audio.metrics?.recoveries || 0,
+    lastSaveVerified: hasRecentUnrecovered("workout.save_failed") ? false : true,
+    watch: { supported: !!window.RW_NATIVE?.watch, paired: !!window.RW_NATIVE?.watch, installed: !!window.RW_NATIVE?.watch },
+    watchSyncFailed: hasRecentUnrecovered("watch.update_failed"),
+    blackBoxEvents: events,
+  };
+}
+function scheduleClosedLoopRecovery(trigger = "auto") {
+  if (!window.RWDiagnostics?.runRecoveryPlan || !appLoaded) return;
+  clearTimeout(diagRecoveryTimer);
+  diagRecoveryTimer = setTimeout(() => { void runClosedLoopRecovery(trigger); }, 1500);
+}
+async function runClosedLoopRecovery(trigger = "auto") {
+  if (diagRecoveryRunning || !window.RWDiagnostics?.runRecoveryPlan || !window.RWDiagnostics?.buildDeviceReport) return null;
+  diagRecoveryRunning = true;
+  try {
+    const report = RWDiagnostics.buildDeviceReport(buildDeviceReportInput());
+    if (!report?.recommendedRecovery?.length) return { attempted: 0, recovered: 0, failed: 0, escalated: 0, skipped: 0, results: [], trigger };
+    const handlers = {
+      rearm_wake: () => {
+        if (S.settings?.coachWakeEnabled !== true || nativeGuidedCaptureId) return { ok: true, detail: "wake_not_required" };
+        if (typeof syncCoachWake === "function") syncCoachWake();
+        const ok = Boolean(coachWakeArmed) || S.settings?.coachWakeEnabled !== true || Boolean(nativeGuidedCaptureId);
+        return { ok, detail: ok ? "wake_rearmed" : "wake_not_armed" };
+      },
+      recover_audio_session: async () => {
+        const ctl = window.RWCoachAudioSession?.shared;
+        if (typeof ctl?.recover === "function") await ctl.recover({ reason: trigger });
+        const st = ctl?.snapshot?.()?.state || "idle";
+        return { ok: st !== "interrupted", detail: st !== "interrupted" ? "audio_session_restored" : "audio_still_interrupted" };
+      },
+      rearm_rest_timer: () => {
+        if (restEnd && restEnd <= Date.now()) {
+          restEnd = 0;
+          if (typeof render === "function") render();
+          return { ok: true, detail: "stale_rest_timer_cleared" };
+        }
+        if (restEnd && restEnd > Date.now() && window.RW_NATIVE?.workoutReminders && typeof native === "function") {
+          native({ type: "scheduleRestReminder", restEnd });
+        }
+        return { ok: true, detail: "rest_timer_synced" };
+      },
+      reconcile_program_state: async () => {
+        if (!window.RWDB || typeof PROGS !== "object") return { ok: false, detail: "db_unavailable" };
+        let reconciled = 0;
+        for (const pid of Object.keys(PROGS)) {
+          const disk = await RWDB.get("programs", pid).catch(() => null);
+          if (disk && disk.id === pid) { PROGS[pid] = disk; reconciled++; }
+        }
+        if (reconciled && typeof render === "function") render();
+        return { ok: true, detail: `reconciled_${reconciled}_programs` };
+      },
+      resync_watch: () => {
+        if (!window.RW_NATIVE?.watch) return { ok: true, detail: "watch_not_paired" };
+        lastWatchSummary = "";
+        if (typeof pushWatchSummary === "function") pushWatchSummary();
+        return { ok: Boolean(lastWatchSummary), detail: lastWatchSummary ? "watch_resynced" : "watch_summary_empty" };
+      },
+    };
+    const res = await RWDiagnostics.runRecoveryPlan(report, handlers, {
+      history: diagRecoveryHistory,
+      record: (code, info) => diagRecord(code, info),
+    });
+    return { ...res, trigger };
+  } finally {
+    diagRecoveryRunning = false;
+  }
+}
 window.RWBlackBox = {
   snapshot: () => window.RWDiagnostics ? RWDiagnostics.snapshotBlackBox(diagBlackBox, Date.now()) : { count: 0, failureCount: 0, recoveryCount: 0, events: [] },
   record: (code, info = {}) => diagRecord(code, info),
+  runAutoRecovery: (trigger = "manual") => runClosedLoopRecovery(trigger),
+  recoveryHistory: () => ({ ...diagRecoveryHistory }),
   reportNow: async (source = "one_touch", detail = "") => {
     const snap = window.RWDiagnostics ? RWDiagnostics.snapshotBlackBox(diagBlackBox, Date.now()) : { count: 0, failureCount: 0, lastFailure: null };
     diagRecord("feedback.tester", { op: source, kind: "other", detail: detail || `blackbox-5m:${snap.count}-events/${snap.failureCount}-failures`, class: "confirmed" });
@@ -14386,29 +14484,8 @@ VIEWS.owner.after = () => {
       catch (e) { toast(`Export failed: ${e.message}`); }
     } else if (act === "downloadDeviceReport") {
       try {
-        const audio = window.RWCoachAudioSession?.shared?.snapshot?.() || {};
         const bb = window.RWBlackBox?.snapshot?.() || {};
-        const rep = window.RWDiagnostics?.buildDeviceReport?.({
-          appVersion: window.RW_NATIVE?.version || SERVER.appVersion || "1.5.1",
-          nativeBuild: window.RW_NATIVE?.build || "",
-          webBuild: typeof currentWebBuild === "function" ? currentWebBuild() : String(WEB_BUILD || ""),
-          platform: window.RW_NATIVE?.platform || "web",
-          audioState: audio.state || "idle",
-          routeKind: audio.route?.kind || "default",
-          bluetooth: Boolean(audio.route?.bluetooth),
-          duckingActive: Boolean(audio.ducking),
-          listeningState: nativeGuidedCaptureId ? "listening" : (coachWakeArmed ? "wake" : "idle"),
-          wakeArmed: Boolean(coachWakeArmed),
-          wakeEnabled: S.settings?.coachWakeEnabled === true,
-          visibilityState: document.visibilityState || "visible",
-          backgroundTransitions: window.__rwBgTransitions || 0,
-          restEnd: restEnd || null,
-          nativeNotificationArmed: Boolean(restEnd && restEnd > Date.now() && window.RW_NATIVE?.workoutReminders),
-          musicInterruptions: audio.metrics?.interruptions || 0,
-          musicRestored: audio.metrics?.recoveries || 0,
-          watch: { supported: !!window.RW_NATIVE?.watch, paired: !!window.RW_NATIVE?.watch, installed: !!window.RW_NATIVE?.watch },
-          blackBoxEvents: bb.events || [],
-        }) || { ok: true, blackBox: bb };
+        const rep = window.RWDiagnostics?.buildDeviceReport?.(buildDeviceReportInput()) || { ok: true, blackBox: bb };
         download(`beyondrep-device-diagnostics-${new Date().toISOString().slice(0, 10)}.json`, JSON.stringify(rep, null, 2), "application/json");
         toast("Sanitized device diagnostics exported.");
       } catch (e) { toast(`Diagnostic export failed: ${e.message}`); }
@@ -32706,7 +32783,7 @@ window.addEventListener("rw-coach-wake",event=>{
 // Returning before the microphone handoff delay has elapsed is still a new
 // visit. A wake captured before navigation or backgrounding is no longer fresh.
 function leaveCoachWakeVisit(){++coachWakeVisit;stopDeviceWakeCheck();stopCoachWakeBridge();}
-document.addEventListener("visibilitychange",()=>{if(document.hidden){window.__rwBgTransitions=(window.__rwBgTransitions||0)+1;leaveCoachWakeVisit();try{window.RWCoachAudioSession?.shared?.handleInterruption?.("background");}catch{}}else{try{window.RWCoachAudioSession?.shared?.recover?.();}catch{}if(window.RW_NATIVE?.watch){lastWatchSummary="";pushWatchSummary();}syncCoachWake();}});
+document.addEventListener("visibilitychange",()=>{if(document.hidden){window.__rwBgTransitions=(window.__rwBgTransitions||0)+1;leaveCoachWakeVisit();try{window.RWCoachAudioSession?.shared?.handleInterruption?.("background");}catch{}}else{try{window.RWCoachAudioSession?.shared?.recover?.();}catch{}if(window.RW_NATIVE?.watch){lastWatchSummary="";pushWatchSummary();}syncCoachWake();scheduleClosedLoopRecovery("foreground");}});
 navigator.mediaDevices?.addEventListener?.("devicechange",()=>{try{window.RWCoachAudioSession?.shared?.setRoute?.({kind:"devicechange",bluetooth:true,label:"route_updated"});}catch{}});
 document.addEventListener("focusin",()=>{if(appLoaded&&!coachWakeAllowed())stopCoachWakeBridge();});
 window.addEventListener("hashchange",()=>{++coachWakeVisit;if(route()!=="help")stopDeviceWakeCheck();if(appLoaded)syncCoachWake();});
