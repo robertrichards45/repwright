@@ -36,6 +36,7 @@
     C("program.bulk_load", "Program", "Change every planned weight at once (by an amount or a percentage)", {read:true, write:true, verify:true, undo:true, via:"command", risk:"confirm", example:"increase all my weights by 5 lb every week"}),
     C("program.rename_day", "Program", "Rename a planned workout in every week", {read:true, write:true, verify:true, undo:true, via:"command", risk:"confirm", example:"rename my Monday workout to Push Day"}),
     C("program.superset", "Program", "Pair two planned lifts as a superset, or take them apart", {read:true, write:true, verify:true, undo:true, via:"command", risk:"confirm", example:"superset curls with pushdowns every week"}),
+    C("program.training_days", "Program", "Move every planned workout onto the weekdays named, in order, from next week", {read:true, write:true, verify:true, undo:true, via:"command", risk:"confirm", example:"I want to train Monday, Wednesday and Friday"}),
     C("program.missed", "Program", "Handle a missed workout (do it today or skip)", {read:true, write:true, via:"command", risk:"confirm", status:"partial", example:"I missed yesterday's workout", note:"the skip choice is saved but not read back"}),
     // History and progress
     C("history.view", "History", "Past workouts by date or exercise", {read:true, via:"read:history"}),

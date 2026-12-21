@@ -2,7 +2,7 @@
 
 Generated from `public/coach-capabilities.js` by `node test/coach-capabilities.test.cjs --write`. Do not edit by hand.
 
-51 application functions: 43 supported, 5 partial, 0 missing, 3 excluded on purpose.
+52 application functions: 44 supported, 5 partial, 0 missing, 3 excluded on purpose.
 
 | Domain | Function | Read | Write | Verify | Undo | How Coach reaches it | Risk | Status |
 |---|---|---|---|---|---|---|---|---|
@@ -24,6 +24,7 @@ Generated from `public/coach-capabilities.js` by `node test/coach-capabilities.t
 | Program | Change every planned weight at once (by an amount or a percentage) | yes | yes | yes | yes | command | confirm | supported |
 | Program | Rename a planned workout in every week | yes | yes | yes | yes | command | confirm | supported |
 | Program | Pair two planned lifts as a superset, or take them apart | yes | yes | yes | yes | command | confirm | supported |
+| Program | Move every planned workout onto the weekdays named, in order, from next week | yes | yes | yes | yes | command | confirm | supported |
 | Program | Handle a missed workout (do it today or skip) | yes | yes | — | — | command | confirm | partial (the skip choice is saved but not read back) |
 | History | Past workouts by date or exercise | yes | — | — | — | read:history | routine | supported |
 | History | Progress and bests for an exercise | yes | — | — | — | read:exercise | routine | supported |
