@@ -1282,7 +1282,18 @@ function pushWidgetSummary() {
 // Apple Watch: today's workout, and during a workout the current exercise, set, target and rest countdown.
 // Display only; the watch never logs anything. Sent only when something changed.
 let lastWatchSummary = "";
-let watchStateRev = 0, lastWatchAck = null, lastEndedWorkoutId = null;
+let watchStateRev = 0, lastWatchAck = null, lastEndedWorkoutId = null, watchMovementTicket = null;
+// Short opaque reference to the exact phone-owned workout snapshot, never a
+// guessed current exercise. Reloading the phone invalidates the old ticket.
+function watchExactMovement(workout, current) {
+  if (!window.RW_NATIVE?.watchControlV1 || !workout || !current?.uid || workout.interval || workout.phaseTimer || workout.pausedAt ||
+      restEnd > Date.now() || !["strength", "cardio"].includes(current.kind) || current.timed || current.assisted ||
+      current.sets?.some(z => z.done)) return null;
+  const snapshot = guidedWorkoutKey(workout);
+  if (watchMovementTicket?.snapshot !== snapshot || watchMovementTicket?.exerciseUid !== current.uid)
+    watchMovementTicket = {snapshot, exerciseUid:current.uid, key:"w-" + uid(), workoutId:String(workout.id)};
+  return watchMovementTicket;
+}
 const watchPlanReps = (e, z) => { const n = parseInt(String(z?.r || "").trim() || (String(e?.target?.reps || "").match(/\d+/) || [""])[0], 10);
   return Number.isInteger(n) && n > 0 && n <= 100 ? String(n) : ""; };
 function watchSummary() {
@@ -1311,12 +1322,14 @@ function watchSummary() {
       const reps = e.kind === "cardio" ? (z?.min ? `${z.min} min` : e.target?.reps || "") : (planReps || e.target?.reps || "");
       // A strength set can be logged from the watch as planned; the key names this exact set.
       const loggable = e.kind === "strength" && !e.timed && !e.assisted && !ACTIVE.interval && !!e.uid && !!z?.id && !!planReps;
+      const movement = watchExactMovement(ACTIVE, e);
       live = {workout:ACTIVE.name, exercise:e.name || exOf(e.exId)?.n, set:si + 1, sets:sets.length,
         key:loggable ? watchSetKey(e, z, planReps) : null, canLog:loggable,
         target:[weight, reps && (weight ? `× ${reps}` : String(reps))].filter(Boolean).join(" "),
         restEnd:restEnd > Date.now() ? restEnd : null, restStart:restEnd > Date.now() ? lastAt(list) : null,
         next:list[at + 1]?.name || "", completed, total, workoutId:String(ACTIVE.id),
-        paused:Boolean(ACTIVE.pausedAt), kind:e.kind || "strength"};
+        paused:Boolean(ACTIVE.pausedAt), kind:e.kind || "strength",
+        ...(movement ? {controlKey:movement.key, canDefer:list.slice(at + 1).some(next => work(next).some(z => !z.done)) && !e.deferCount} : {})};
     } else live = {workout:ACTIVE.name, exercise:"All sets done", completed, total, next:"Finish on your iPhone", workoutId:String(ACTIVE.id), paused:Boolean(ACTIVE.pausedAt)};
   }
   if (ACTIVE) lastEndedWorkoutId = null;
@@ -1421,9 +1434,13 @@ function startWatchSessionFor(id) {
   native({type:"watchStartWorkout"});
 }
 // Taps the watch queued while the phone was away can arrive before the saved workout has loaded; hold them.
-const watchHeld = [], seenWatchActionIds = new Set();
+const watchHeld = [], seenWatchActionIds = new Map();
 function ackWatchAction(actionId, status, message = "") {
-  if (actionId) lastWatchAck = { id: actionId, status, message };
+  if (actionId) {
+    lastWatchAck = { id: actionId, status, message };
+    const entry = seenWatchActionIds.get(actionId);
+    if (entry && !entry.receipt) entry.receipt = {status, message};
+  }
   lastWatchSummary = "";
   pushWatchSummary();
 }
@@ -1432,11 +1449,14 @@ async function handleWatchAction(detail) {
   const actionId = typeof detail.actionId === "string" && detail.actionId ? detail.actionId : null;
   // These Watch versions send only the workout id, not the exercise or the
   // snapshot it showed. Never substitute the iPhone's current exercise.
-  if (detail.action === "skipExercise" || detail.action === "nextExercise" || detail.action === "previousExercise") {
-    ackWatchAction(actionId, "rejected", "Change exercises on your iPhone.");
+  const movement = detail.action === "skipExercise" || detail.action === "nextExercise";
+  if (detail.action === "previousExercise" || movement && (!window.RW_NATIVE?.watchControlV1 || !actionId || !appLoaded || detail.queued ||
+      !/^w-[A-Za-z0-9_-]{1,64}$/.test(detail.controlKey || "") || !Number.isFinite(detail.at) ||
+      Math.abs(Date.now() - detail.at) > 12000)) {
+    ackWatchAction(actionId, "rejected", "Open your iPhone to change exercises.");
     return;
   }
-  if (!["startWorkout", "workoutEnded", "skipRest", "finishWorkout", "pauseWorkout", "resumeWorkout", "logSet"].includes(detail.action)) return;
+  if (!movement && !["startWorkout", "workoutEnded", "skipRest", "finishWorkout", "pauseWorkout", "resumeWorkout", "logSet"].includes(detail.action)) return;
   // Only mark ids seen when actually processing. The boot queue re-enters
   // this handler, so marking a held action seen would discard it on replay.
   if (!appLoaded) {
@@ -1446,10 +1466,67 @@ async function handleWatchAction(detail) {
     return;
   }
   if (actionId) {
-    if (seenWatchActionIds.has(detail.actionId)) { ackWatchAction(actionId, "duplicate"); return; }
-    seenWatchActionIds.add(detail.actionId);
-    if (seenWatchActionIds.size > 200) seenWatchActionIds.delete(seenWatchActionIds.values().next().value);
+    const identity = JSON.stringify([detail.action, detail.key, detail.repDelta ?? 0, detail.weightDelta ?? 0, detail.saved ?? null, detail.controlKey ?? null]);
+    if (seenWatchActionIds.has(detail.actionId)) {
+      const entry = seenWatchActionIds.get(detail.actionId);
+      if (entry.identity !== identity) {
+        // Never let a different tap overwrite the original action's receipt.
+        return;
+      }
+      if (entry.receipt) {
+        const {status, message} = entry.receipt;
+        ackWatchAction(actionId, status === "applied" ? "duplicate" : status, message);
+      }
+      // In flight is not a successful duplicate; the original will send its terminal receipt.
+      return;
+    }
+    seenWatchActionIds.set(actionId, {identity, receipt:null});
+    if (seenWatchActionIds.size > 200) {
+      const complete = [...seenWatchActionIds].find(([, entry]) => entry.receipt);
+      if (complete) seenWatchActionIds.delete(complete[0]);
+      else {
+        ackWatchAction(actionId, "rejected", "Open your iPhone and try again.");
+        seenWatchActionIds.delete(actionId);
+        return;
+      }
+    }
   }
+  try {
+    await applyWatchAction(detail, actionId);
+  } catch {
+    ackWatchAction(actionId, "rejected", "Could not verify the change. Check your iPhone.");
+  }
+}
+async function applyWatchAction(detail, actionId) {
+  if (detail.action === "skipExercise" || detail.action === "nextExercise") {
+    const workout = ACTIVE, shown = watchSummary().live, target = watchMovementTicket;
+    const reject = () => ackWatchAction(actionId, "rejected", "Workout changed. Check your iPhone before changing exercises.");
+    if (!workout || !target || target.workoutId !== detail.key || shown?.controlKey !== detail.controlKey ||
+        target.key !== detail.controlKey || (detail.action === "nextExercise" && shown.canDefer !== true) ||
+        RWDB.guardsActiveWriteLease !== true) return reject();
+    const lease = () => ACTIVE === workout && guidedWorkoutKey(workout) === target.snapshot &&
+      watchSummary().live?.controlKey === detail.controlKey && Math.abs(Date.now() - detail.at) <= 12000;
+    if (!lease()) return reject();
+    let draft;
+    if (detail.action === "nextExercise") {
+      const next = RWAdjust.deferExercise(workout, target.exerciseUid);
+      if (!next?.ok) return reject();
+      draft = next.workout;
+    } else {
+      draft = JSON.parse(target.snapshot);
+      const exercise = draft.exercises.find(e => e.uid === target.exerciseUid);
+      if (!exercise) return reject();
+      exercise.skipped = "time";
+    }
+    if (!await RWDB.compareAndPutActive(target.snapshot, draft, {lease})) return reject();
+    const stored = await RWDB.get("kv", "active");
+    if (guidedWorkoutKey(stored) !== guidedWorkoutKey(draft) || ACTIVE !== workout) return reject();
+    ACTIVE = stored;
+    render();
+    ackWatchAction(actionId, "applied");
+    return;
+  }
+
   if (detail.action === "startWorkout" || detail.action === "workoutEnded") {
     if (detail.action === "startWorkout") { await startWorkoutFromWatch(detail); ackWatchAction(actionId, ACTIVE ? "applied" : "rejected", ACTIVE ? "" : "No planned workout today."); }
     else { await watchWorkoutEnded(detail); ackWatchAction(actionId, "applied"); }
@@ -1458,9 +1535,9 @@ async function handleWatchAction(detail) {
   if (["skipRest", "finishWorkout", "pauseWorkout", "resumeWorkout"].includes(detail.action)) {
     if (!ACTIVE || String(ACTIVE.id) !== detail.key) { ackWatchAction(actionId, "rejected", "Workout changed on iPhone."); return; }
     if (detail.action === "skipRest") {
-      if (!restEnd || restEnd <= Date.now()) { ackWatchAction(actionId, "duplicate"); return; }
-      await changeRestTimer(ACTIVE, restEnd, "skip", guidedWorkoutKey(ACTIVE));
-      ackWatchAction(actionId, "applied");
+      if (!restEnd || restEnd <= Date.now()) { ackWatchAction(actionId, "rejected", "There is no active rest timer."); return; }
+      const result = await changeRestTimer(ACTIVE, restEnd, "skip", guidedWorkoutKey(ACTIVE));
+      ackWatchAction(actionId, result?.ok ? "applied" : "rejected", result?.ok ? "" : "The rest timer changed on your iPhone.");
       return;
     }
     if (detail.action === "pauseWorkout" || detail.action === "resumeWorkout") {
@@ -1468,9 +1545,13 @@ async function handleWatchAction(detail) {
       const draft = JSON.parse(JSON.stringify(ACTIVE));
       if (detail.action === "pauseWorkout") draft.pausedAt = draft.pausedAt || Date.now();
       else delete draft.pausedAt;
-      const ok = await RWDB.compareAndPutActive(expected, draft, guidedSwapGuard);
+      const ok = await RWDB.compareAndPutActive(expected, draft);
       if (!ok) { ackWatchAction(actionId, "rejected", "Workout changed on iPhone."); return; }
-      ACTIVE = await RWDB.get("kv", "active").catch(() => draft);
+      const stored = await RWDB.get("kv", "active");
+      if (guidedWorkoutKey(stored) !== guidedWorkoutKey(draft)) {
+        ackWatchAction(actionId, "rejected", "Check your workout on iPhone."); return;
+      }
+      ACTIVE = stored;
       render();
       ackWatchAction(actionId, "applied");
       return;
@@ -1490,43 +1571,43 @@ async function handleWatchAction(detail) {
       integrationResult({op:"watch.command", ok:false, cause:"workout-ended"});
       diagRecord("watch.command_rejected", {op:"watch.command", outcome:"ignored", cause:"workout-ended", class:"recovered"});
     }
-    lastWatchSummary = ""; pushWatchSummary();
+    ackWatchAction(actionId, "rejected", "Workout is no longer active.");
     return;
   }
-  if (watchLogBusy) return;
+  if (watchLogBusy) { ackWatchAction(actionId, "rejected", "Another set is saving. Try again."); return; }
   const shown = watchSummary().live;
   const [euid, sid] = detail.key.split(":");
   const ei = ACTIVE.exercises.findIndex(x => x.uid === euid), si = ei >= 0 ? ACTIVE.exercises[ei].sets.findIndex(z => z.id === sid) : -1;
   if (si >= 0 && ACTIVE.exercises[ei].sets[si].done) {
     // The same tap arrived twice (or after the set was logged on the phone): nothing more to do.
     diagRecord("watch.command_duplicate", {op:"watch.command", outcome:"ignored", cause:"already-logged", class:"recovered"});
-    lastWatchSummary = ""; pushWatchSummary(); return;
+    ackWatchAction(actionId, "rejected", "Set is already logged. Check your iPhone."); return;
   }
   if (!shown?.canLog || shown.key !== detail.key || si < 0) {
     integrationResult({op:"watch.command", ok:false, cause:"workout-changed"});
     diagRecord("watch.command_rejected", {op:"watch.command", outcome:"ignored", cause:"stale-set", class:"recovered"});
     if (queued) toast("A set you tapped on your watch while your phone was away or locked wasn't added: the workout had moved on.");
-    lastWatchSummary = ""; pushWatchSummary(); return;
+    ackWatchAction(actionId, "rejected", "The workout has moved on. Refresh on your Watch."); return;
   }
   watchLogBusy = true;
   try {
     const e = ACTIVE.exercises[ei], z = e.sets[si], baseReps = watchPlanReps(e, z);
-    if (!baseReps) { lastWatchSummary = ""; pushWatchSummary(); return; }
+    if (!baseReps) { ackWatchAction(actionId, "rejected", "No valid reps to log."); return; }
     const repDelta = Number.isInteger(detail.repDelta) ? Math.max(-20, Math.min(20, detail.repDelta)) : 0;
     const weightDelta = Number.isFinite(detail.weightDelta) ? Math.max(-100, Math.min(100, detail.weightDelta)) : 0;
-    if ((repDelta || weightDelta) && !window.RW_NATIVE?.watchKeyV2) { lastWatchSummary = ""; pushWatchSummary(); return; }
+    if ((repDelta || weightDelta) && !window.RW_NATIVE?.watchKeyV2) { ackWatchAction(actionId, "rejected", "Adjust the set on your iPhone."); return; }
     const r = Math.max(1, Math.min(200, Number(baseReps) + repDelta));
     const values = { r };
     const unit = S.settings.units === "kg" ? "kg" : "lb";
     // The watch edits the number actually displayed in its current unit.
     const displayed = fmtW(z.w,z.u);
-    if (weightDelta && !displayed) {toast("Enter a starting weight on your iPhone before adjusting it from your watch."); lastWatchSummary = ""; pushWatchSummary(); return;}
+    if (weightDelta && !displayed) {toast("Enter a starting weight on your iPhone before adjusting it from your watch."); ackWatchAction(actionId, "rejected", "Enter a starting weight on your iPhone."); return;}
     if (displayed) {
       const nextWeight=String(Math.max(0,Number(displayed)+weightDelta));
       if(!guidedNumber(nextWeight,0,2000)||weightDelta&&RWGuided.exceedsEquipmentLoadLimit(e,nextWeight,unit)){
         toast("That watch adjustment doesn’t fit the current equipment limit. Nothing was logged.");
         diagRecord("watch.command_rejected", {op:"watch.command", outcome:"ignored", cause:"equipment-limit", class:"recovered"});
-        lastWatchSummary = ""; pushWatchSummary(); return;
+        ackWatchAction(actionId, "rejected", "Weight is outside the equipment limit."); return;
       }
       values.w=nextWeight;values.u=unit;
     }

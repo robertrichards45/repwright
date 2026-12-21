@@ -15,25 +15,35 @@ export const watchCoachAvailable = typeof watch?.completeCoachRequest === 'funct
 
 // Exercise uid : set id, plus an optional fingerprint of what the watch shows (see watchSetKey in app.js).
 const WATCH_KEY = /^[A-Za-z0-9_-]{1,64}:[A-Za-z0-9_-]{1,64}(:[a-z0-9]{1,13})?$/;
+const CONTROL_KEY = /^w-[A-Za-z0-9_-]{1,64}$/;
 const WORKOUT_ID = /^[A-Za-z0-9:_-]{1,100}$/;
 const text = (v: unknown, n: number) => typeof v === 'string' && v.trim() ? v.trim().slice(0, n) : undefined;
 const num = (v: unknown, max = 10000) => Number.isFinite(v) && (v as number) >= 0 && (v as number) < max ? Math.round(v as number) : undefined;
 
 export function watchPayload(message: unknown): string | null {
-  const m = message as { today?: any; live?: any } | null;
+  const m = message as { today?: any; live?: any; endedWorkoutId?: unknown; ackActionId?: unknown; ackStatus?: unknown; ackMessage?: unknown } | null;
   if (!m || typeof m !== 'object') return null;
   const t = m.today && typeof m.today === 'object' ? m.today : null;
   const l = m.live && typeof m.live === 'object' ? m.live : null;
   const now = Date.now();
   const restEnd = Number.isFinite(l?.restEnd) && l.restEnd > now && l.restEnd < now + 3 * 3600e3 ? Math.round(l.restEnd) : undefined;
   const restStart = restEnd && Number.isFinite(l?.restStart) && l.restStart < restEnd && restEnd - l.restStart <= 2 * 3600e3 ? Math.round(l.restStart) : undefined;
+  const endedWorkoutId = typeof m.endedWorkoutId === 'string' && WORKOUT_ID.test(m.endedWorkoutId) ? m.endedWorkoutId : undefined;
+  const ackActionId = typeof m.ackActionId === 'string' && /^[A-Za-z0-9_-]{1,100}$/.test(m.ackActionId) ? m.ackActionId : undefined;
+  const ackStatus = m.ackStatus === 'applied' || m.ackStatus === 'duplicate' || m.ackStatus === 'rejected' ? m.ackStatus : undefined;
   const payload = {
+    endedWorkoutId,
+    ...(ackActionId && ackStatus ? { ackActionId, ackStatus, ackMessage: ackStatus === 'rejected' ? text(m.ackMessage, 100) : undefined } : {}),
     today: t ? { name: text(t.name, 60), when: text(t.when, 20), minutes: num(t.minutes), exercises: num(t.exercises),
       done: num(t.done), planned: num(t.planned), active: t.active === true } : undefined,
     live: l && text(l.exercise, 60) ? { workout: text(l.workout, 60), exercise: text(l.exercise, 60), set: num(l.set, 100), sets: num(l.sets, 100),
       target: text(l.target, 60), restEnd, restStart,
       key: typeof l.key === 'string' && WATCH_KEY.test(l.key) ? l.key : undefined, canLog: l.canLog === true && typeof l.key === 'string',
       next: text(l.next, 60), completed: num(l.completed, 1000), total: num(l.total, 1000),
+      controlKey: typeof l.controlKey === 'string' && CONTROL_KEY.test(l.controlKey) ? l.controlKey : undefined,
+      canDefer: l.canDefer === true,
+      paused: typeof l.paused === 'boolean' ? l.paused : undefined,
+      kind: l.kind === 'strength' || l.kind === 'cardio' ? l.kind : undefined,
       workoutId: typeof l.workoutId === 'string' && WORKOUT_ID.test(l.workoutId) ? l.workoutId : undefined } : undefined,
     updated: now,
     healthSave: (m as any).healthSave === true ? true : undefined,
@@ -117,7 +127,7 @@ export function onWatchCoachVoice(listener: (request: {id:string}) => void): () 
 export function clearWatchCoachVoice(): void { try { watch?.clearCoachVoice?.(); } catch {} }
 
 const KEY = WATCH_KEY;
-export type QueuedWatchAction = { action: 'logSet' | 'startWorkout' | 'workoutEnded' | 'skipRest' | 'skipExercise' | 'finishWorkout'; key: string; at: number; via: 'message' | 'transfer'; saved?: boolean; actionId?: string; repDelta?: number; weightDelta?: number };
+export type QueuedWatchAction = { action: 'logSet' | 'startWorkout' | 'workoutEnded' | 'skipRest' | 'skipExercise' | 'nextExercise' | 'pauseWorkout' | 'resumeWorkout' | 'finishWorkout'; key: string; controlKey?: string; at: number; via: 'message' | 'transfer'; saved?: boolean; actionId?: string; repDelta?: number; weightDelta?: number };
 // Taps the watch queued while the phone was out of reach (oldest first). Taking them clears the phone's copy.
 export function takePendingWatchActions(): QueuedWatchAction[] {
   if (!watch?.takePending) return [];
@@ -127,11 +137,12 @@ export function takePendingWatchActions(): QueuedWatchAction[] {
   return raw.flatMap((x: any): QueuedWatchAction[] => {
     if (typeof x?.key !== 'string') return [];
     const ok = x.action === 'logSet' ? KEY.test(x.key) : x.action === 'startWorkout' ? x.key === 'today'
-      : ['workoutEnded', 'skipRest', 'skipExercise', 'finishWorkout'].includes(x.action) ? WORKOUT_ID.test(x.key) : false;
+      : ['workoutEnded', 'skipRest', 'skipExercise', 'nextExercise', 'pauseWorkout', 'resumeWorkout', 'finishWorkout'].includes(x.action) ? WORKOUT_ID.test(x.key) : false;
     if (!ok) return [];
     const repDelta = x.action === 'logSet' && Number.isInteger(x.repDelta) ? Math.max(-20, Math.min(20, x.repDelta)) : undefined;
     const weightDelta = x.action === 'logSet' && Number.isFinite(x.weightDelta) ? Math.max(-100, Math.min(100, x.weightDelta)) : undefined;
     return [{ action: x.action, key: x.key, at: Number.isFinite(x.at) ? Math.round(x.at) : Date.now(),
+      ...(typeof x.controlKey === 'string' && CONTROL_KEY.test(x.controlKey) ? {controlKey:x.controlKey} : {}),
       via: x.via === 'message' ? 'message' : 'transfer', ...(x.action === 'workoutEnded' ? { saved: x.saved === true } : {}),
       ...(repDelta ? { repDelta } : {}), ...(weightDelta ? { weightDelta } : {}),
       ...(typeof x.actionId === 'string' && WORKOUT_ID.test(x.actionId) ? { actionId:x.actionId } : {}) }];
