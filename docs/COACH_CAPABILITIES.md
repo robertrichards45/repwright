@@ -2,7 +2,7 @@
 
 Generated from `public/coach-capabilities.js` by `node test/coach-capabilities.test.cjs --write`. Do not edit by hand.
 
-52 application functions: 45 supported, 4 partial, 0 missing, 3 excluded on purpose.
+53 application functions: 46 supported, 4 partial, 0 missing, 3 excluded on purpose.
 
 | Domain | Function | Read | Write | Verify | Undo | How Coach reaches it | Risk | Status |
 |---|---|---|---|---|---|---|---|---|
@@ -16,9 +16,10 @@ Generated from `public/coach-capabilities.js` by `node test/coach-capabilities.t
 | Workout | Discard the workout in progress | — | — | — | — | ui | excluded | excluded (irreversible; Train screen only) |
 | Program | See the plan, this week and upcoming days | yes | — | — | — | context+read:plan | routine | supported |
 | Program | Swap exercises, prescriptions, days per week, minutes, deload | yes | yes | yes | yes | change+tool:workout_edit | confirm | supported |
-| Program | Move a planned workout to another day | yes | yes | yes | yes | tool:schedule | confirm | supported |
+| Program | Move or copy a whole planned workout to another day (one week or every week) | yes | yes | yes | yes | tool:schedule | confirm | supported (typed tool resolved against the saved plan; validated by the scheduling handler (done, running, past and occupied days)) |
 | Program | Skip a planned day this week | yes | yes | yes | yes | tool:schedule | confirm | supported |
 | Program | Swap two planned days | yes | yes | yes | yes | tool:schedule | confirm | supported |
+| Program | Add, change or remove timed cardio blocks, repeated blocks and intervals on a planned day | yes | yes | yes | yes | change | confirm | supported (minutes/count blocks; occurrence targets one copy) |
 | Program | Build a new plan (Builder, reviewed before saving) | — | yes | yes | — | change | confirm | supported |
 | Program | Add a training day (repeats a planned workout there) | yes | yes | yes | yes | tool:schedule | confirm | supported |
 | Program | Change every planned weight at once (by an amount or a percentage) | yes | yes | yes | yes | tool:workout_edit | confirm | supported |
