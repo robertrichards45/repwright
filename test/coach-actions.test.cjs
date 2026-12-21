@@ -2477,6 +2477,44 @@ test("a deload lightens one week and leaves the rest of the plan alone", () => {
   assert.equal(C.planDeload(p, {week:2, currentWeek:2, skip:[1, 2, 4, 5]}, LIB).reason, "nothing");
 });
 
+test("reads requests for a deload every few weeks", () => {
+  assert.deepEqual(C.parseDeloadEvery("add a deload every 4th week"), {every:4});
+  assert.deepEqual(C.parseDeloadEvery("Deload every four weeks"), {every:4});
+  assert.deepEqual(C.parseDeloadEvery("make every fourth week a deload week"), {every:4});
+  assert.deepEqual(C.parseDeloadEvery("every 3rd week should be a deload"), {every:3});
+  assert.deepEqual(C.parseDeloadEvery("schedule a deload week every 6 weeks"), {every:6});
+  assert.deepEqual(C.parseDeloadEvery("deload every other week"), {every:2});
+  assert.deepEqual(C.parseDeloadEvery("I want a deload every 4 weeks from now on"), {every:4});
+  for (const q of ["deload every week", "should I deload every 4th week", "how often should I deload?", "make next week a deload", "add a deload"])
+    assert.equal(C.parseDeloadEvery(q), null, q);
+  assert.equal(C.parseDeload("add a deload every 4th week"), null, "one-week deload doesn't claim it");
+});
+
+test("a deload every few weeks lightens each matching week from now on", () => {
+  const p = program(), snapshot = JSON.stringify(p);
+  const r = C.planDeloadEvery(p, {every:2, currentWeek:3}, LIB);
+  assert.equal(JSON.stringify(p), snapshot);
+  const total = p.weeksTotal || Math.max(...p.blocks.flatMap(b => b.weeks));
+  const expected = [];
+  for (let w = 4; w <= total; w += 2) expected.push(w);
+  assert.deepEqual(r.deloadWeeks, expected, "week 2 has passed");
+  const wk = (plan, w) => plan.blocks.find(b => b.weeks.includes(w));
+  for (const w of expected) assert.equal(wk(r.next, w).name, "Deload", `week ${w}`);
+  assert.notEqual(wk(r.next, 3).name, "Deload");
+  assert.notEqual(wk(r.next, 5).name, "Deload");
+  assert.deepEqual(wk(r.next, 5).days, wk(p, 5).days, "an odd week stays as planned");
+  const again = C.planDeloadEvery(r.next, {every:2, currentWeek:3}, LIB);
+  assert.equal(again.reason, "already");
+  const one = C.planDeload(p, {week:4, currentWeek:3}, LIB).next;
+  const mixed = C.planDeloadEvery(one, {every:2, currentWeek:3}, LIB);
+  assert.deepEqual(mixed.deloadWeeks, expected.slice(1), "an existing deload week stays");
+  assert.equal(mixed.already, 1);
+  assert.equal(C.planDeloadEvery(p, {every:total + 1, currentWeek:1}, LIB).reason, "range");
+  const done = C.planDeloadEvery(p, {every:2, currentWeek:4, skip:{4:[1, 2]}}, LIB);
+  assert.deepEqual(wk(done.next, 4).days.find(d => d.dow === 1), wk(p, 4).days.find(d => d.dow === 1), "a done day stays");
+  assert.notDeepEqual(wk(done.next, 4).days.find(d => d.dow === 4), wk(p, 4).days.find(d => d.dow === 4), "a day still ahead is lighter");
+});
+
 test("a deload trims and lightens individual planned sets", () => {
   const p = program();
   const sq = p.blocks[0].days[0].items[0];

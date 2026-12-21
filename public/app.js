@@ -24899,6 +24899,8 @@ async function coachChangeTurnInner(q, stage = "all") {
     await coachPost(q,"Give one exact equipment limit in pounds or kilograms. Choose this workout only, or name one saved gym for future workouts only. Nothing changed.",{movementNoWriteAt:Date.now()});
     return true;
   }
+  const deloadEvery=C.parseDeloadEvery?.(q);
+  if(deloadEvery){await coachDeloadEvery(q,deloadEvery);return true;}
   const deload=C.parseDeload(q);
   if(deload){await coachDeload(q,deload);return true;}
   const intensity=C.parseIntensity(q);
@@ -25193,7 +25195,7 @@ async function coachChangeTurnInner(q, stage = "all") {
   if (asked && asked.kind !== "scopedDuration") {
     // A complete new request ("change my entire program to four days a week") is not an answer to the waiting
     // question just because it contains a word like "entire" or "program"; only an exact choice counts then.
-    const freshRequest=["parseDays","parseTime","parseReplace","parseEquipmentCap","parseIntensity","parseDeload","parseDayMove","parseDayRemove","parseDayRename","parseBulkLoad","parseCardioSplit","parseExerciseListChange"]
+    const freshRequest=["parseDays","parseTime","parseReplace","parseEquipmentCap","parseIntensity","parseDeload","parseDeloadEvery","parseDayMove","parseDayRemove","parseDayRename","parseBulkLoad","parseCardioSplit","parseExerciseListChange"]
       .some(f=>{try{const r=C[f]?.(q);return !!r&&!(f==="parseReplace"&&/^(?:it|that|this|them)$/.test(String(r.from||"").trim()));}catch{return false;}});
     const choice = asked.choices?.find(([value, label]) => text === C.normalize(label) || text === value) ||
       !freshRequest&&asked.choices?.find(([value]) => value === C.scopeOf(q) || (value === "current" && /\b(?:today|just this|this workout|this time)\b/.test(text)) ||
@@ -26263,6 +26265,26 @@ async function coachDeload(q,request){
     reason:`Working sets drop by about 40% and planned weights by about 10%. Warm-ups and cardio stay as planned, and the weeks around it don’t change.${skip.length?" Workouts you’ve already done or started that week stay as they are.":""}`,
     confirm:`Make week ${week} a deload week, with lighter work in ${plan.count||0} ${plan.count===1?"workout":"workouts"}. Should I save it? Earlier versions stay in Edit history.`,
     revalidate:()=>RWDB.scheduleStamp(S)===stamp&&SESS.length===done&&!!ACTIVE===running,
+    revalidateFailure:"Your workouts changed since I made this. Ask me again. Nothing changed."});
+}
+// "Add a deload every 4th week": every week of the program that is a multiple of the cadence, from this week on,
+// becomes a deload week through one review card and undo. Workouts already done or running stay as they are,
+// and weeks that are already deloads are left alone.
+async function coachDeloadEvery(q,request){
+  const p=prog();
+  if(!p)return coachPost(q,"You don’t have a saved program to change yet. Start one in Plan, or ask me to build one.");
+  const now=curWeek(),{every}=request,nth=`${every}${every%100>=11&&every%100<=13?"th":["th","st","nd","rd"][every%10]||"th"}`;
+  const skip={};
+  for(const s of SESS)if(s.programId===p.id&&s.wk>=now)(skip[s.wk]=skip[s.wk]||[]).push(s.dow);
+  if(ACTIVE&&ACTIVE.programId===p.id)(skip[ACTIVE.wk]=skip[ACTIVE.wk]||[]).push(ACTIVE.dow);
+  const plan=RWCoachActions.planDeloadEvery(p,{every,currentWeek:now,skip,units:S.settings.units},coachKnownExercises());
+  const weeks=plan.deloadWeeks||[],list=weeks.length<=1?String(weeks[0]||""):`${weeks.slice(0,-1).join(", ")} and ${weeks[weeks.length-1]}`;
+  const stamp=RWDB.scheduleStamp(S),done=SESS.length,running=!!ACTIVE;
+  const notes=[weeks.some(w=>skip[w]?.length)?"Workouts you’ve already done or started stay as they are.":"",plan.already?"Weeks that are already deloads stay as they are.":""].filter(Boolean).join(" ");
+  return offerProgramPlan(q,plan,{title:`Deload every ${nth} week`,label:weeks.length===1?`Week ${list}`:`Weeks ${list}`,major:false,
+    reason:`In each of those weeks, working sets drop by about 40% and planned weights by about 10%. Warm-ups and cardio stay as planned, and the other weeks don’t change.${notes?" "+notes:""}`,
+    confirm:`Make ${weeks.length===1?"week":"weeks"} ${list} deload ${weeks.length===1?"week":"weeks"}, with lighter work in ${plan.count||0} ${plan.count===1?"workout":"workouts"}. Should I save it? Earlier versions stay in Edit history.`,
+    revalidate:()=>RWDB.scheduleStamp(S)===stamp&&SESS.length===done&&!!ACTIVE===running&&curWeek()===now,
     revalidateFailure:"Your workouts changed since I made this. Ask me again. Nothing changed."});
 }
 async function coachIntensity(q,request){
