@@ -2,7 +2,7 @@
 
 Generated from `public/coach-capabilities.js` by `node test/coach-capabilities.test.cjs --write`. Do not edit by hand.
 
-59 application functions: 52 supported, 4 partial, 0 missing, 3 excluded on purpose.
+60 application functions: 53 supported, 4 partial, 0 missing, 3 excluded on purpose.
 
 | Domain | Function | Read | Write | Verify | Undo | How Coach reaches it | Risk | Status |
 |---|---|---|---|---|---|---|---|---|
@@ -24,6 +24,7 @@ Generated from `public/coach-capabilities.js` by `node test/coach-capabilities.t
 | Program | General plan editor: add a day with any exercises or cardio, replace or append to any day's contents, make days rest days, rename days or the plan (one week, one phase or every week from now on) | yes | yes | yes | yes | tool:plan_edit | confirm | supported (days not listed are never touched; past weeks never rewritten; whole edit or nothing; saved through the verified program write) |
 | Program | Add a training day (repeats a planned workout there) | yes | yes | yes | yes | tool:schedule | confirm | supported |
 | Program | Change every planned weight at once (by an amount or a percentage) | yes | yes | yes | yes | tool:workout_edit | confirm | supported |
+| Program | Make the planned weeks harder or easier, for the program or one week | yes | yes | yes | yes | tool:workout_edit | confirm | supported |
 | Program | Rename a planned workout in every week | yes | yes | yes | yes | tool:schedule | confirm | supported |
 | Program | Move a planned lift first, last, or before or after another, or trade two lifts' places | yes | yes | yes | yes | tool:workout_edit | confirm | supported |
 | Program | Pair two planned lifts as a superset, or take them apart | yes | yes | yes | yes | tool:workout_edit | confirm | supported |

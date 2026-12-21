@@ -292,3 +292,24 @@ test("Native WatchConnectivity & HealthKit files enforce revision monotonicity, 
   assert.match(hk, /func resume\(\)/);
   assert.match(hk, /activityType == "cardio" \? \.mixedCardio : \.traditionalStrengthTraining/);
 });
+
+test("Watch start only acknowledges the new persisted workout, never an already-active workout or a pending check-in", async () => {
+  const active = {id:"started-1", name:"Upper", exercises:[], start:Date.now()};
+  const existing = buildWatchHarness({activeWorkout:active});
+  await existing.ctx.handleWatchAction({action:"startWorkout", key:"today", actionId:"existing"});
+  assert.equal(existing.pushed.at(-1).ackStatus, "rejected");
+  assert.match(existing.pushed.at(-1).ackMessage, /already active/i);
+
+  const testStart = async (startDay, expected, message) => {
+    const h = buildWatchHarness();
+    h.ctx.startDay = () => startDay(h);
+    await h.ctx.handleWatchAction({action:"startWorkout", key:"today", actionId:"new-start"});
+    assert.equal(h.pushed.at(-1).ackActionId, "new-start");
+    assert.equal(h.pushed.at(-1).ackStatus, expected);
+    if (message) assert.match(h.pushed.at(-1).ackMessage, message);
+  };
+  await testStart(() => ({}), "rejected", /check-in/i);
+  await testStart(() => false, "rejected", /could not confirm/i);
+  await testStart(h => {h.ctx.ACTIVE = active; return true;}, "rejected", /could not confirm/i);
+  await testStart(h => {h.ctx.ACTIVE = active; h.persistPhoneState(); return true;}, "applied");
+});

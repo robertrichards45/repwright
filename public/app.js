@@ -1363,15 +1363,31 @@ let watchLogBusy = false;
 const WATCH_HR_KEY = "watchHr";
 let watchHr = null, watchHrDirty = false, watchStartSent = new Set();
 async function startWorkoutFromWatch(detail) {
-  if (ACTIVE) return;
+  if (ACTIVE) return {ok:false, message:"A workout is already active on your iPhone."};
   const age = Date.now() - (Number(detail.at) || Date.now());
-  if (age > 30 * 6e4) { toast("A workout start from your watch was more than 30 minutes ago, so it wasn't started."); return; }
+  if (age > 30 * 6e4) {
+    const message = "That workout start expired. Start again on your iPhone.";
+    toast(message);
+    return {ok:false, message};
+  }
   const p = prog(), nx = p && nextPlanned(p);
-  if (!nx || nx.inDays !== 0) { toast("There's no planned workout today to start from your watch."); return; }
-  integrationResult({op:"watch.start", ok:true});
-  toast(`Starting ${nx.day.name} from your watch.`);
+  if (!nx || nx.inDays !== 0) {
+    const message = "There’s no planned workout today to start from your watch.";
+    toast(message);
+    return {ok:false, message};
+  }
   watchStartSent.add("pending");
-  await startDay(nx.wk, nx.day.dow);
+  try {
+    const result = await startDay(nx.wk, nx.day.dow);
+    if (result && result !== true) return {ok:false, message:"Complete the check-in on your iPhone to start."};
+    const active = ACTIVE;
+    if (result !== true || !active || guidedWorkoutKey(await RWDB.get("kv", "active")) !== guidedWorkoutKey(active) || ACTIVE !== active)
+      return {ok:false, message:"Could not confirm the workout started. Check your iPhone."};
+    integrationResult({op:"watch.start", ok:true});
+    return {ok:true};
+  } finally {
+    watchStartSent.delete("pending");
+  }
 }
 async function watchWorkoutEnded(detail) {
   const id = detail.key;
@@ -1534,7 +1550,10 @@ async function applyWatchAction(detail, actionId) {
   }
 
   if (detail.action === "startWorkout" || detail.action === "workoutEnded") {
-    if (detail.action === "startWorkout") { await startWorkoutFromWatch(detail); ackWatchAction(actionId, ACTIVE ? "applied" : "rejected", ACTIVE ? "" : "No planned workout today."); }
+    if (detail.action === "startWorkout") {
+      const result = await startWorkoutFromWatch(detail);
+      ackWatchAction(actionId, result.ok ? "applied" : "rejected", result.message);
+    }
     else { await watchWorkoutEnded(detail); ackWatchAction(actionId, "applied"); }
     return;
   }
