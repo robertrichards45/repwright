@@ -224,6 +224,23 @@
             ${kpi("Recurring Defects", String(counts.reopened ?? 0), "Auto-reopened")}
             ${kpi("Failed / Escalated", String(counts.failed ?? 0), "Bounded retries")}
           </div>
+          <form id="ownerReportIssueForm" class="oc-card stack" style="margin-top:14px">
+            <div class="oc-card-head"><div><span class="oc-kicker">Developer Submission</span><h4>Report an Issue</h4></div><button type="button" class="btn sm ghost" id="ownerIssueDictate">Dictate</button></div>
+            <div class="grid2">
+              <label class="f">Title<input type="text" id="ownerIssueTitle" required maxlength="140" placeholder="e.g. Friday missed cardio not offered for today"></label>
+              <label class="f">Category<select id="ownerIssueCategory"><option value="schedule">Schedule / Awareness</option><option value="coach">AI Coach</option><option value="timer">Timers</option><option value="workout">Workout / Logging</option><option value="music">Music / Audio</option><option value="sync">Sync / Backup</option><option value="ui">UI / Layout</option><option value="other">Other</option></select></label>
+            </div>
+            <div class="grid2">
+              <label class="f">Priority<select id="ownerIssuePriority"><option value="high">High</option><option value="critical">Critical</option><option value="normal">Normal</option></select></label>
+              <label class="f">Screenshot (optional)<input type="file" id="ownerIssueScreenshot" accept="image/*"></label>
+            </div>
+            <label class="f">Description<textarea id="ownerIssueDesc" rows="2" required maxlength="1500" placeholder="Describe what happened..."></textarea></label>
+            <div class="grid2">
+              <label class="f">Expected behavior<input type="text" id="ownerIssueExpected" maxlength="500" placeholder="What should happen"></label>
+              <label class="f">Actual behavior<input type="text" id="ownerIssueActual" maxlength="500" placeholder="What actually happened"></label>
+            </div>
+            <div class="oc-row"><button type="submit" class="btn sm" id="ownerIssueSubmit">Submit to Repair Pipeline</button><span id="ownerIssueStatus" class="small mute" role="status" aria-live="polite">Attaches sanitized 5m Black Box &amp; Coach context automatically.</span></div>
+          </form>
           <div class="oc-stack" style="margin-top:14px">
             ${jobs.length ? jobs.slice(0, 20).map(j => `
               <details class="oc-incident ${j.priority === "critical" ? "sev-crit" : ""}">

@@ -863,7 +863,114 @@ function createRepairPipeline(dir, {
     };
   }
 
-  return { reconcileAndDispatch, checkRecurrence, recordVerification, importAuditFindings, runGitHubMaintenance, summary };
+  async function submitDeveloperIssue(report = {}, { autoDispatch = true } = {}) {
+    if (!report || typeof report !== "object" || Array.isArray(report)) {
+      return { ok: false, status: 400, error: "Invalid issue report payload." };
+    }
+    const title = D.redact(String(report.title || "").trim(), 140);
+    const description = D.redact(String(report.description || "").trim(), 1500);
+    if (!title || !description) {
+      return { ok: false, status: 400, error: "Issue title and description are required." };
+    }
+    const category = /^(coach|schedule|timer|workout|music|sync|ui|other)$/.test(String(report.category || ""))
+      ? String(report.category) : "other";
+    const priority = /^(normal|high|critical)$/.test(String(report.priority || ""))
+      ? String(report.priority) : "high";
+    const expected = D.redact(String(report.expected || "").trim(), 500);
+    const actual = D.redact(String(report.actual || "").trim(), 500);
+    const slug = title.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 48) || "issue";
+    const id = `owner.report.${category}.${slug}`;
+    const s = load();
+    const ts = now();
+    let job = s.jobs[id];
+    const duplicate = !!job;
+
+    const evidence = {
+      expected,
+      actual,
+      appVersion: D.redact(String(report.appVersion || ""), 24),
+      nativeBuild: D.redact(String(report.nativeBuild || ""), 24),
+      webBuild: D.redact(String(report.webBuild || ""), 40),
+      hasScreenshot: typeof report.screenshot === "string" && report.screenshot.startsWith("data:image/"),
+      blackBoxEvents: Array.isArray(report.blackBox?.events) ? report.blackBox.events.slice(-15) : [],
+      coachSummary: D.redact(String(report.coachEvidence || ""), 600),
+      reportedAt: ts,
+    };
+
+    if (!job) {
+      job = {
+        id,
+        code: `owner.${category}`,
+        label: title,
+        feature: category,
+        priority,
+        state: "investigating",
+        level: authorizationLevelFor({ feature: category }),
+        owner: "Antigravity",
+        occurrences: 1,
+        affectedUsersCount: 1,
+        rootCause: description,
+        instruction: [description, expected ? `Expected: ${expected}` : "", actual ? `Actual: ${actual}` : ""].filter(Boolean).join(" | "),
+        evidence,
+        issueNumber: null,
+        prNumber: null,
+        regressionTest: null,
+        costUsd: 0,
+        createdAt: ts,
+        updatedAt: ts,
+        history: [{ at: ts, state: "investigating", note: "Submitted via Owner Report an Issue" }],
+      };
+      s.jobs[id] = job;
+      const keys = Object.keys(s.jobs);
+      if (keys.length > MAX_JOBS) {
+        keys.sort((a, b) => (s.jobs[a]?.updatedAt || 0) - (s.jobs[b]?.updatedAt || 0))
+          .slice(0, keys.length - MAX_JOBS).forEach(k => delete s.jobs[k]);
+      }
+    } else {
+      job.occurrences = (job.occurrences || 1) + 1;
+      job.priority = priority === "critical" ? "critical" : job.priority;
+      job.evidence = evidence;
+      job.updatedAt = ts;
+      pushHistory(job, job.state, "Duplicate developer report merged");
+    }
+
+    let dispatched = false;
+    let dispatchNote = "Saved locally; set RW_REPAIR_DISPATCH_TOKEN in Railway for live GitHub dispatch.";
+    if (autoDispatch && github.configured) {
+      try {
+        if (!job.issueNumber) {
+          const created = await github.createIssue(job);
+          if (created?.number) {
+            job.issueNumber = created.number;
+            job.state = "issue_created";
+            pushHistory(job, "issue_created", `Created GitHub issue #${created.number}`);
+          }
+        }
+        const disp = await github.dispatchWorkflow(job);
+        if (disp?.ok) {
+          job.state = "repair_dispatched";
+          dispatched = true;
+          dispatchNote = `Dispatched autonomous-repair.yml${job.issueNumber ? ` (Issue #${job.issueNumber})` : ""}.`;
+          pushHistory(job, "repair_dispatched", dispatchNote);
+        }
+      } catch (err) {
+        pushHistory(job, job.state, `Dispatch note: ${D.redact(err.message, 120)}`);
+      }
+    }
+    save();
+    return {
+      ok: true,
+      duplicate,
+      dispatched,
+      issueNumber: job.issueNumber,
+      jobId: job.id,
+      state: job.state,
+      message: dispatchNote,
+      job,
+    };
+  }
+
+  return { reconcileAndDispatch, submitDeveloperIssue, checkRecurrence, recordVerification, importAuditFindings, runGitHubMaintenance, summary };
 }
 
 module.exports = {

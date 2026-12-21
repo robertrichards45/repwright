@@ -14371,6 +14371,56 @@ VIEWS.owner.after = () => {
     try { await ownerFetch("api/owner/feedback/status", {method:"POST", body:JSON.stringify({id:btn.dataset.ownerFbResolve, status:"resolved"})}); ownerOpsExtra.feedback = null; render(); toast("Ticket resolved."); }
     catch (e) { toast(`Not saved: ${e.message}`); }
   });
+  $("#ownerIssueDictate")?.addEventListener("click", () => {
+    const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+    const desc = $("#ownerIssueDesc"), st = $("#ownerIssueStatus");
+    if (!SR) { if (st) st.textContent = "Speech dictation is unavailable in this browser; type your report."; return; }
+    try {
+      const rec = new SR(); rec.lang = "en-US"; rec.interimResults = false;
+      if (st) st.textContent = "Listening for issue description…";
+      rec.onresult = ev => { const txt = ev.results?.[0]?.[0]?.transcript || ""; if (desc && txt) desc.value = (desc.value ? desc.value + " " : "") + txt; if (st) st.textContent = "Captured voice description."; };
+      rec.onerror = () => { if (st) st.textContent = "Dictation stopped."; };
+      rec.start();
+    } catch { if (st) st.textContent = "Could not start dictation."; }
+  });
+  $("#ownerReportIssueForm")?.addEventListener("submit", async e => {
+    e.preventDefault();
+    const btn = $("#ownerIssueSubmit"), st = $("#ownerIssueStatus");
+    const title = $("#ownerIssueTitle")?.value.trim(), description = $("#ownerIssueDesc")?.value.trim();
+    if (!title || !description) return;
+    if (btn) btn.disabled = true;
+    if (st) st.textContent = "Attaching sanitized 5m Black Box & submitting…";
+    try {
+      let screenshot = null;
+      const file = $("#ownerIssueScreenshot")?.files?.[0];
+      if (file && file.size <= 180000) {
+        screenshot = await new Promise(res => { const fr = new FileReader(); fr.onload = () => res(fr.result); fr.onerror = () => res(null); fr.readAsDataURL(file); });
+      }
+      const bb = window.RWBlackBox?.snapshot?.() || {};
+      const aw = typeof coachWorkoutAwareness === "function" ? coachWorkoutAwareness(3) : null;
+      const payload = {
+        title, description,
+        category: $("#ownerIssueCategory")?.value || "other",
+        priority: $("#ownerIssuePriority")?.value || "high",
+        expected: $("#ownerIssueExpected")?.value.trim() || "",
+        actual: $("#ownerIssueActual")?.value.trim() || "",
+        appVersion: window.RW_NATIVE?.version || SERVER.appVersion || "1.5.1",
+        nativeBuild: window.RW_NATIVE?.build || "",
+        webBuild: typeof currentWebBuild === "function" ? currentWebBuild() : String(WEB_BUILD),
+        screenshot,
+        blackBox: { events: Array.isArray(bb.events) ? bb.events.slice(-15) : [] },
+        coachEvidence: aw ? JSON.stringify(aw.summaryForCoach).slice(0, 500) : "",
+      };
+      const res = await ownerFetch("api/owner/repairs/report", { method: "POST", body: JSON.stringify(payload) });
+      ownerOpsExtra.repairs = null; ownerOpsExtra.automation = null;
+      toast(res.duplicate ? `Merged with existing repair job (${res.jobId}).` : `Submitted to repair pipeline (${res.jobId}).`);
+      render();
+      const statusAfter = $("#ownerIssueStatus");
+      if (statusAfter) statusAfter.textContent = res.message || `Tracked as ${res.jobId} (${res.state}).`;
+    } catch (err) {
+      if (st) st.textContent = `Submission failed: ${err.message}`;
+    } finally { if (btn) btn.disabled = false; }
+  });
   $("#ownerGrantForm")?.addEventListener("submit", async e => {
     e.preventDefault();
     const subject = $("#ownerGrantSubject")?.value?.trim();
