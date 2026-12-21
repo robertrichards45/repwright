@@ -21473,7 +21473,7 @@ async function coachExecuteUnifiedTool(name, rawArgs = {}) {
       if (!Number.isInteger(dow) || dow < 0 || dow > 6) return { ok: false, saved: false, text: `Specify which weekday to add (e.g. Saturday).` };
       const curBlk = typeof blockFor === "function" ? blockFor(p, curWeek()) : p.blocks?.[0];
       const taken = (curBlk?.days || []).find(d => d.dow === dow && (typeof RWCoachActions?.dayHasWork === "function" ? RWCoachActions.dayHasWork(d) : d.items?.length));
-      if (taken) return { ok: false, saved: false, text: `${dowNames[dow]} already has "${taken.name}". Use swap or replace instead.` };
+      if (taken) return { ok: false, saved: false, needsInput: true, text: `${dowNames[dow]} already has "${taken.name}". Ask whether to add these to it (beyondrep_plan_edit mode append), replace it (mode replace), or put them on a rest day instead.` };
       if (Array.isArray(c.exercises) && c.exercises.length) {
         // The new day's full contents go through the general plan editor: library identity, cardio blocks, this week or
         // every week from now on (past weeks untouched), review, verified save and undo.
