@@ -16,7 +16,7 @@ def workbook(variant="plain"):
         ref=f'{chr(65+i)}{row}'
         if row==2 and i==8:return f'<c r="{ref}" t="s"><v>0</v></c>'
         if row==2 and i==4:
-            formula='<f>2+1</f>' if variant=="formula" else ''
+            formula='<f>5+6</f>' if variant=="formula" else ''
             return f'<c r="{ref}">{formula}<v>{value}</v></c>'
         return f'<c r="{ref}" t="inlineStr"><is><t>{escape(str(value))}</t></is></c>'
     vals=["1-2","Tuesday","Upper","Barbell bench press",3,"8-10",90,"22 kg","","7","3"]
@@ -31,7 +31,7 @@ def workbook(variant="plain"):
       'xl/worksheets/sheet1.xml':f'<worksheet xmlns="{NS}"><sheetData><row r="1">{r1}</row><row r="2"'+(' hidden="1"' if variant=="hidden row" else '')+f'>{r2}</row></sheetData></worksheet>',
     }
     if variant=="external":files['xl/_rels/workbook.xml.rels']=files['xl/_rels/workbook.xml.rels'].replace('Target="worksheets/sheet1.xml"','Target="https://example.invalid/sheet1.xml" TargetMode="External"')
-    if variant=="oversized":files['xl/worksheets/sheet1.xml']+=' '*400000
+    if variant=="oversized":files['xl/worksheets/sheet1.xml']+=' '*(2*1024*1024+1)
     m=io.BytesIO()
     with zipfile.ZipFile(m,'w',compression=zipfile.ZIP_DEFLATED) as z:
         for path,data in files.items(): z.writestr(path,data)
@@ -100,7 +100,7 @@ async def main():
         assert template_bytes==b"weeks,day,workout,exercise,sets,reps or time,rest seconds,load,notes\n"
         await expect(raw).to_have_value(example)
         await raw.fill("Date,Workout Name,Exercise Name\n2026-12-01,Lifting,Bench")
-        await q.get_by_role("button",name="Review pasted plan").click()
+        await q.get_by_role("button",name="Review & import plan",exact=True).click()
         await expect(q.locator("#pastedPlanStatus")).to_contain_text("History exports do not belong here")
         await raw.fill("")
         await q.locator("#pastedPlanFile").set_input_files({"name":"bad.csv","mimeType":"text/csv","buffer":bytes([0xff,0xff])})
@@ -110,7 +110,7 @@ async def main():
             await q.get_by_role("button",name="Choose a plan file").press("Enter")
         await (await chosen.value).set_files({"name":"import.tsv","mimeType":"text/tab-separated-values","buffer":example.replace("Easy pace","<b>literal note</b>").encode()})
         await expect(q.locator("#pastedPlanStatus")).to_contain_text("File loaded on this device")
-        await q.get_by_role("button",name="Review pasted plan").click()
+        await q.get_by_role("button",name="Review & import plan",exact=True).click()
         await expect(q.get_by_role("heading",name="Review the prescribed plan")).to_be_visible()
         await expect(q.locator("#pastedPlanPreview")).to_contain_text("75 lb")
         await expect(q.locator("#pastedPlanPreview")).to_contain_text("<b>literal note</b>")
@@ -122,7 +122,7 @@ async def main():
         assert len(previous)==1 and previous[0][0]=="retained-existing-plan"
         await q.get_by_label("Plan name").fill("Imported prescription")
         await expect(q.get_by_role("button",name="Save as a new plan")).to_have_count(0)
-        await q.get_by_role("button",name="Review pasted plan").click()
+        await q.get_by_role("button",name="Review & import plan",exact=True).click()
         inactive=lambda: q.evaluate("async()=>[window.__rw.state.S.activeProgramId,await RWDB.all('sessions'),await RWDB.get('kv','active')]")
         before=await inactive()
         # Race this one-shot add against a stale second tab with the identical reviewed rows.
@@ -130,13 +130,13 @@ async def main():
         await tab.goto(BASE+"/#planimport")
         await tab.get_by_label("Plan name").fill("Imported prescription")
         await tab.get_by_label("Plan text or spreadsheet rows").fill(example.replace("Easy pace","<b>literal note</b>"))
-        await tab.get_by_role("button",name="Review pasted plan").click()
+        await tab.get_by_role("button",name="Review & import plan",exact=True).click()
         await asyncio.gather(q.get_by_role("button",name="Save as a new plan").click(),
                              tab.get_by_role("button",name="Save as a new plan").click())
         await expect(q.get_by_role("button",name="Activate Imported prescription").or_(
-            q.get_by_text("An identical plan is already saved. Nothing was changed.",exact=True))).to_be_visible()
+            q.locator("#pastedPlanStatusTop").filter(has_text="An identical plan is already saved. Nothing was changed."))).to_be_visible()
         await expect(tab.get_by_role("button",name="Activate Imported prescription").or_(
-            tab.get_by_text("An identical plan is already saved. Nothing was changed.",exact=True))).to_be_visible()
+            tab.locator("#pastedPlanStatusTop").filter(has_text="An identical plan is already saved. Nothing was changed."))).to_be_visible()
         winners=[page for page in [q,tab] if page.url.endswith("#plan")]
         assert len(winners)==1
         if winners[0] is not q:
@@ -154,7 +154,7 @@ async def main():
         await q.get_by_role("link",name="Import a training plan").click()
         await q.get_by_label("Plan name").fill("Another name")
         await raw.fill(example.replace("Easy pace","<b>literal note</b>"))
-        await q.get_by_role("button",name="Review pasted plan").click()
+        await q.get_by_role("button",name="Review & import plan",exact=True).click()
         await q.get_by_role("button",name="Save as a new plan").click()
         await expect(q.locator("#pastedPlanStatus")).to_contain_text("An identical plan is already saved")
         assert await q.evaluate("()=>RWDB.all('programs')")==saved
@@ -171,14 +171,14 @@ async def main():
             '1-2,Monday,Strength,Incline treadmill walk,1,20 min,0,,,,4',
         ]
         await raw.fill(column_text+rows[0]+"\n"+rows[1].replace(",,,,4",",,,8,4"))
-        await q.get_by_role("button",name="Review pasted plan").click()
+        await q.get_by_role("button",name="Review & import plan",exact=True).click()
         await expect(q.locator("#pastedPlanStatus")).to_contain_text("only one warm-up")
         await expect(q.get_by_role("button",name="Save as a new plan")).to_have_count(0)
         await raw.fill("")
         await q.locator("#pastedPlanFile").set_input_files({"name":"timer-targets.csv","mimeType":"text/csv","buffer":(column_text+"\n".join(rows)).encode()})
         await expect(q.locator("#pastedPlanStatus")).to_contain_text("File loaded on this device")
         await q.get_by_label("Plan name").fill("Targets prescription")
-        await q.get_by_role("button",name="Review pasted plan").click()
+        await q.get_by_role("button",name="Review & import plan",exact=True).click()
         await expect(q.locator("#pastedPlanPreview")).to_contain_text("Warm-up target: 6 min (optional)")
         await expect(q.locator("#pastedPlanPreview")).to_contain_text("Cool-down target: 4 min (optional)")
         assert await q.evaluate("()=>RWDB.all('programs')")==saved
@@ -194,24 +194,30 @@ async def main():
         content_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
         await q.evaluate("()=>{File.prototype.arrayBuffer=async()=>{throw new DOMException('Local file blocked','NotReadableError')};}")
         await q.locator("#pastedPlanFile").set_input_files({"name":"training.xlsx","mimeType":content_type,"buffer":workbook()})
-        await expect(q.locator("#pastedPlanStatus")).to_contain_text("Try pasting the rows")
+        await expect(q.locator("#pastedPlanStatus")).to_contain_text("pasting its rows")
         await expect(raw).to_have_value("")
         await q.evaluate("()=>{delete File.prototype.arrayBuffer;}")
-        for variant,error in [("formula","plain values, not formulas"),("hidden row","Unhide all"),("hidden sheet","one visible"),("external","Remove external workbook links"),("oversized","format is unsupported")]:
+        for variant,error in [("hidden row","Unhide all"),("hidden sheet","no visible worksheets"),("external","Remove external workbook links"),("oversized","format is unsupported")]:
             await q.locator("#pastedPlanFile").set_input_files({"name":"training.xlsx","mimeType":content_type,"buffer":workbook(variant)})
             await expect(q.locator("#pastedPlanStatus")).to_contain_text(error)
             await expect(raw).to_have_value("")
             await expect(q.get_by_role("button",name="Save as a new plan")).to_have_count(0)
-        await q.locator("#pastedPlanFile").set_input_files({"name":"training.xlsx","mimeType":content_type,"buffer":workbook()})
-        await expect(q.locator("#pastedPlanStatus")).to_contain_text("File loaded on this device")
-        await q.get_by_role("button",name="Review pasted plan").click()
+        await q.locator("#pastedPlanFile").set_input_files({"name":"training.xlsx","mimeType":content_type,"buffer":workbook("formula")})
+        await expect(q.locator("#pastedPlanStatus")).to_contain_text("Loaded 1 worksheet(s)")
+        await q.get_by_role("button",name="Review & import plan",exact=True).click()
+        await expect(q.locator("#pastedPlanPreview")).to_contain_text("3 × 8-10")
         await expect(q.locator("#pastedPlanPreview")).to_contain_text("Warm-up target: 7 min (optional)")
         await expect(q.locator("#pastedPlanPreview")).to_contain_text("22 kg")
         await expect(q.locator("#pastedPlanPreview")).to_contain_text("<b>literal workbook note</b>")
         await expect(q.locator("#pastedPlanPreview b")).to_have_count(0)
         assert await q.evaluate("()=>RWDB.all('programs')")==with_targets
+        await q.get_by_label("Plan name").fill("Renamed workbook prescription")
+        await expect(q.get_by_role("button",name="Save as a new plan")).to_have_count(0)
+        await q.get_by_role("button",name="Review & import plan",exact=True).click()
+        await expect(q.locator("#pastedPlanPreview")).to_contain_text("Renamed workbook prescription")
+        await expect(q.locator("#pastedPlanPreview")).to_contain_text("22 kg")
         await q.get_by_role("button",name="Save as a new plan").click()
-        await expect(q.get_by_role("button",name="Activate Workbook prescription")).to_be_visible()
+        await expect(q.get_by_role("button",name="Activate Renamed workbook prescription")).to_be_visible()
         assert await inactive()==before
         await q.get_by_role("link",name="Import a training plan").click()
         await q.locator("#pastedPlanFile").set_input_files({"name":"training.pdf","mimeType":"application/pdf","buffer":training_pdf()})
@@ -230,7 +236,7 @@ async def main():
             await expect(raw).to_have_value("")
         await q.locator("#pastedPlanFile").set_input_files({"name":"training.pdf","mimeType":"application/pdf","buffer":training_pdf()})
         await expect(q.locator("#pastedPlanStatus")).to_contain_text("File loaded on this device",timeout=17000)
-        await q.get_by_role("button",name="Review pasted plan").click()
+        await q.get_by_role("button",name="Review & import plan",exact=True).click()
         await expect(q.locator("#pastedPlanPreview")).to_contain_text("Thursday · PDF Strength")
         await expect(q.locator("#pastedPlanPreview")).to_contain_text("<b>literal PDF note</b>")
         await expect(q.locator("#pastedPlanPreview b")).to_have_count(0)
@@ -241,7 +247,7 @@ async def main():
         await q.get_by_label("Plan name").fill("Duplicate PDF")
         await q.locator("#pastedPlanFile").set_input_files({"name":"training.pdf","mimeType":"application/pdf","buffer":training_pdf()})
         await expect(q.locator("#pastedPlanStatus")).to_contain_text("File loaded on this device",timeout=17000)
-        await q.get_by_role("button",name="Review pasted plan").click()
+        await q.get_by_role("button",name="Review & import plan",exact=True).click()
         await q.get_by_role("button",name="Save as a new plan").click()
         await expect(q.locator("#pastedPlanStatus")).to_contain_text("An identical plan is already saved")
         assert await q.evaluate("()=>RWDB.all('programs')")==pdf_saved
@@ -253,13 +259,13 @@ async def main():
         assert written.startswith("BeyondRep training plan")
         await q.get_by_label("Plan name").fill("Written prescription")
         await raw.fill(written.replace("rest 90 s","unspecified rest"))
-        await q.get_by_role("button",name="Review pasted plan").click()
+        await q.get_by_role("button",name="Review & import plan",exact=True).click()
         await expect(q.locator("#pastedPlanStatus")).to_contain_text("Line 5")
         await expect(q.get_by_role("button",name="Save as a new plan")).to_have_count(0)
         await raw.fill("")
         await q.locator("#pastedPlanFile").set_input_files({"name":"my-plan.txt","mimeType":"text/plain","buffer":written.encode()})
         await expect(q.locator("#pastedPlanStatus")).to_contain_text("File loaded on this device")
-        await q.get_by_role("button",name="Review pasted plan").click()
+        await q.get_by_role("button",name="Review & import plan",exact=True).click()
         await expect(q.locator("#pastedPlanPreview")).to_contain_text("Monday · Upper")
         await expect(q.locator("#pastedPlanPreview")).to_contain_text("Warm-up target: 6 min")
         await q.get_by_role("button",name="Save as a new plan").click()
@@ -271,7 +277,7 @@ async def main():
             "- Barbell bench press | 3 sets | 8-10 reps | rest 90 s | 75 lb | Keep two reps in reserve",
             "Barbell bench press: 3 sets of 8 to 10 reps, rest 90 seconds, load 75 lb, note Keep two reps in reserve")
         await raw.fill(dictated)
-        await q.get_by_role("button",name="Review pasted plan").click()
+        await q.get_by_role("button",name="Review & import plan",exact=True).click()
         await expect(q.locator("#pastedPlanPreview")).to_contain_text("75 lb")
         await q.get_by_role("button",name="Save as a new plan").click()
         await expect(q.locator("#pastedPlanStatus")).to_contain_text("An identical plan is already saved")
@@ -324,7 +330,7 @@ async def main():
         await use.click()
         await expect(image.locator("#planImageStatus")).to_contain_text("Text copied to the unsaved plan")
         await q.get_by_label("Plan name").fill("Screenshot plan review")
-        await q.get_by_role("button",name="Review pasted plan").click()
+        await q.get_by_role("button",name="Review & import plan",exact=True).click()
         await expect(q.locator("#pastedPlanPreview")).to_contain_text("3 × 8-10 · rest 90s")
         await raw.fill("")
         lift=q.locator("#pastedLiftosaurHost")
@@ -349,7 +355,7 @@ async def main():
         await lift.get_by_label("Day Two weekday").select_option("Friday")
         await use_plan.click()
         await expect(lift.locator("#liftStatus")).to_contain_text("Copied to the unsaved plan")
-        await q.get_by_role("button",name="Review pasted plan").click()
+        await q.get_by_role("button",name="Review & import plan",exact=True).click()
         for label in ("Tuesday · Day One","Friday · Day Two","75 lb","45 kg"):
             await expect(q.locator("#pastedPlanPreview")).to_contain_text(label)
 

@@ -152,10 +152,62 @@ async def check_friday_move(recurring=False):
         await page.wait_for_function("async original=>JSON.stringify((await RWDB.get('programs','fixture')).blocks)===JSON.stringify(original)",arg=before["blocks"])
         await browser.close()
         print("PASS mocked Coach: recurring swap and exact Undo" if recurring else "PASS mocked Coach: moved the whole Friday workout once, preserved later weeks, and undid")
+
+async def check_final_exercise_removal():
+    async with async_playwright() as p:
+        browser=await p.chromium.launch(executable_path=os.environ.get("REPWRIGHT_CHROMIUM"))
+        ctx=await browser.new_context(viewport={"width":390,"height":844},service_workers="block",timezone_id="UTC")
+        async def route(r):
+            if not r.request.url.startswith(BASE+"/"): return await r.abort()
+            if r.request.url.endswith("/api/health"):
+                return await r.fulfill(json={"ok":True,"ai":True,"provider":"openai","passcode":False})
+            if r.request.url.endswith("/api/ai"):
+                if r.request.post_data_json.get("task")!="coach":
+                    return await r.fulfill(json={"text":"Fixture"})
+                tool=[{"tool":"workout_edit","scope":"today","operations":[{"op":"remove","exercise":"Treadmill run"}]}]
+                return await r.fulfill(json={"text":"```beyondrep-tools\n"+json.dumps(tool)+"\n```"})
+            if r.request.method!="GET": return await r.abort()
+            return await r.continue_()
+        await ctx.route("**/*",route)
+        page=await ctx.new_page()
+        await page.clock.install(time=datetime(2026,12,21,17,tzinfo=timezone.utc))
+        await page.goto(BASE+"/#coach")
+        field=page.locator("#coachIn")
+        await expect(field).to_be_visible()
+        await page.evaluate(SEED)
+        await page.reload()
+        await expect(field).to_be_visible()
+        read=lambda:page.evaluate("()=>RWDB.get('programs','fixture')")
+        before=await read()
+        await field.fill("Let’s leave that Monday treadmill session out this once")
+        await field.press("Enter")
+        confirm=page.locator("[data-act=coachChangeConfirm]")
+        await expect(confirm).to_be_visible()
+        assert await read()==before
+        await confirm.click()
+        await expect(page.locator("#chat .msg.a").last).to_contain_text("Saved to your plan")
+        undo=page.locator("[data-act=coachChangeUndo]")
+        await expect(undo).to_be_visible()
+        await page.goto(BASE+"/#today")
+        await expect(page.get_by_text("Tuesday cardio",exact=True).first).to_be_visible()
+        await page.reload()
+        await expect(page.get_by_text("Tuesday cardio",exact=True).first).to_be_visible()
+        await expect(page.get_by_text("0 min · 0 exercises",exact=True)).to_have_count(0)
+        after=await read()
+        assert next(b for b in after["blocks"] if 1 in b["weeks"])["days"]==before["blocks"][0]["days"][1:]
+        assert next(b for b in after["blocks"] if 2 in b["weeks"])["days"]==before["blocks"][0]["days"]
+        await page.goto(BASE+"/#coach")
+        await undo.click()
+        await expect(page.locator("#chat .msg.a").last).to_contain_text("Undone")
+        assert (await read())["blocks"]==before["blocks"]
+        await browser.close()
+        print("PASS: removing the final cardio exercise leaves no empty Today workout and Undo restores it")
+
 async def main():
     for structured in ([False, True] if MODE is None else [MODE == "1"]):
         await run_case(structured)
     if MODE is None:
         await check_friday_move()
         await check_friday_move(recurring=True)
+        await check_final_exercise_removal()
 asyncio.run(main())

@@ -219,6 +219,8 @@
       if(!/^xl\/worksheets\/[A-Za-z0-9_.-]+\.xml$/.test(sheetPath))fail();
       const sheet=await xml(parts,sheetPath,'worksheet',main);
       const grid=children(sheet,'sheetData'), lines=grid.flatMap(x=>children(x,'row'));
+      if(lines.some(line=>['1','true'].includes(line.getAttribute('hidden'))))
+        fail('Unhide all rows on visible worksheets before importing so the review reflects the entire plan.');
       if(!grid.length||lines.length>maxRowsPerSheet){
         warnings.push(`Worksheet "${sheetName}" exceeded ${maxRowsPerSheet} rows and was truncated.`);
       }
