@@ -466,3 +466,34 @@ test('nutrition copy_day and clear_day go straight to the reviewed whole-day dia
   assert.equal(empty.ok,false);assert.match(empty.text,/Yesterday’s food diary has nothing to clear/);
   assert.deepEqual(calls,['copy','clear:today:1']);
 });
+
+test('gym equipment_limit goes straight to the reviewed equipment-limit flow with the scope the user named',async()=>{
+  const RWCoachUnifiedTools=require('../public/coach-unified-tools.js');
+  const v=(a)=>RWCoachUnifiedTools.validateToolCall('beyondrep_gym',{action:'equipment_limit',...a});
+  assert.equal(v({exercise:'leg press',limit:300,unit:'lb'}).ok,true);
+  assert.equal(v({exercise:'leg press',limit:0}).ok,false);
+  assert.equal(v({limit:300}).ok,false);
+  assert.equal(v({exercise:'leg press',limit:300,unit:'stone'}).ok,false);
+  assert.equal(v({exercise:'leg press',limit:300,scope:'forever'}).ok,false);
+  const calls=[];let pending=null;const CHAT=[];
+  const ctx=vm.createContext({
+    Date,Math,Number,String,Array,Object,JSON,Promise,Set,Map,RegExp,Error,
+    window:{RWCoachUnifiedTools},RWCoachActions:require('../public/coach-actions.js'),S:{settings:{}},CHAT,
+    pendingCoachChange:()=>pending,render:()=>{},
+    coachEquipmentCap:async(_q,cap)=>{calls.push(cap);if(cap.cap>1000)CHAT.push({role:'assistant',content:'Give the exact equipment limit. Nothing changed.'});else pending={id:calls.length};},
+    coachRunCommand:async()=>{throw new Error('coachRunCommand must never be called by structured tools');},
+  });
+  vm.runInContext(app.slice(app.indexOf('async function coachExecuteUnifiedTool('),app.indexOf('const COACH_READS')),ctx);
+  const today=await ctx.coachExecuteUnifiedTool('gym',{action:'equipment_limit',exercise:'leg press',limit:300,unit:'lb',scope:'workout'});
+  assert.equal(today.ok,true);assert.equal(today.pending,true);
+  const gym=await ctx.coachExecuteUnifiedTool('gym',{action:'equipment_limit',exercise:'dumbbells',limit:50,unit:'lb',scope:'gym',gymName:'Home Gym'});
+  assert.equal(gym.ok,true);
+  const open=await ctx.coachExecuteUnifiedTool('gym',{action:'equipment_limit',exercise:'cable stack',limit:90,home:true});
+  assert.equal(open.ok,true);
+  assert.deepEqual(JSON.parse(JSON.stringify(calls)),[
+    {exercise:'leg press',cap:300,unit:'lb',home:false,capScope:'active'},
+    {exercise:'dumbbells',cap:50,unit:'lb',home:false,capScope:'gym',gymName:'Home Gym'},
+    {exercise:'cable stack',cap:90,unit:null,home:true}]);
+  const refused=await ctx.coachExecuteUnifiedTool('gym',{action:'equipment_limit',exercise:'leg press',limit:1500,unit:'lb'});
+  assert.equal(refused.ok,false);assert.match(refused.text,/Nothing changed/);
+});

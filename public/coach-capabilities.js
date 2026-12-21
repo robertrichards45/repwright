@@ -84,6 +84,7 @@
     C("coach.autonomy", "Settings", "Set Coaching autonomy (recommend, adaptive, advanced)", {read:true, write:true, verify:true, via:"tool:autonomy"}),
     C("coach.batch", "Coach", "Execute multiple coordinated actions with per-step verification", {read:true, write:true, verify:true, via:"tool:batch"}),
     C("gym.today", "Equipment", "Equipment available today / at a named gym", {read:true, write:true, verify:true, undo:true, via:"tool:gym", risk:"confirm", example:"I only have dumbbells today"}),
+    C("gym.equipment_limit", "Equipment", "Record an equipment weight limit for today's workout or one saved gym, with ways to keep training around it", {read:true, write:true, verify:true, undo:true, via:"tool:gym", risk:"confirm", example:"my leg press only goes up to 300 lb"}),
     C("tests.view", "Fitness tests", "Fitness test attempts and readings", {read:true, via:"read:tests"}),
     C("tests.log", "Fitness tests", "Record a fitness test attempt", {via:"ui", status:"partial", note:"protocol confirmation stays on the Fitness test screen"}),
     // Using the app itself

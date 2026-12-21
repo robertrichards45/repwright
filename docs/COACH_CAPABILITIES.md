@@ -2,7 +2,7 @@
 
 Generated from `public/coach-capabilities.js` by `node test/coach-capabilities.test.cjs --write`. Do not edit by hand.
 
-63 application functions: 56 supported, 4 partial, 0 missing, 3 excluded on purpose.
+64 application functions: 57 supported, 4 partial, 0 missing, 3 excluded on purpose.
 
 | Domain | Function | Read | Write | Verify | Undo | How Coach reaches it | Risk | Status |
 |---|---|---|---|---|---|---|---|---|
@@ -66,6 +66,7 @@ Generated from `public/coach-capabilities.js` by `node test/coach-capabilities.t
 | Settings | Set Coaching autonomy (recommend, adaptive, advanced) | yes | yes | yes | — | tool:autonomy | routine | supported |
 | Coach | Execute multiple coordinated actions with per-step verification | yes | yes | yes | — | tool:batch | routine | supported |
 | Equipment | Equipment available today / at a named gym | yes | yes | yes | yes | tool:gym | confirm | supported |
+| Equipment | Record an equipment weight limit for today's workout or one saved gym, with ways to keep training around it | yes | yes | yes | yes | tool:gym | confirm | supported |
 | Fitness tests | Fitness test attempts and readings | yes | — | — | — | read:tests | routine | supported |
 | Fitness tests | Record a fitness test attempt | — | — | — | — | ui | routine | partial (protocol confirmation stays on the Fitness test screen) |
 | App help | Explain how to use a BeyondRep feature and link to its screen (verified Learning Center guides) | yes | — | — | — | read:help | routine | supported (typed "how do I…" questions are answered on the device; Live voice doesn't read the guides yet) |
