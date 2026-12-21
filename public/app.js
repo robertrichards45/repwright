@@ -2344,23 +2344,25 @@ VIEWS.fitnesstests = () => '<div id="fitnessTestHost"></div>';
 VIEWS.fitnesstests.after = () => {
   const host=$("#fitnessTestHost");if(host&&window.RWFitnessTests)RWFitnessTests.mount(host,{load:()=>RWDB.get("kv","fitnessTests"),commit:(expected,next)=>RWDB.compareAndPutFitnessTests(expected,next),today:ymd,makeId:uid,download,availableGear:Object.keys(RW.EQUIP),openBuilder:premiumBridge.openFitnessBuilder,initialFingerprint:routeArg()});
 };
-let pastedPlanInput={name:"",text:""},pastedPlanPdfRun=null;
+let pastedPlanInput={name:"",text:"",workbook:null},pastedPlanPdfRun=null;
 window.addEventListener("hashchange",()=>{if(route()!=="planimport")pastedPlanPdfRun?.abort();});
 VIEWS.planimport=()=>`<section class="card stack" aria-label="Import training plan"><h1>Import a training plan</h1>
-  <p class="small mute">Choose CSV, TSV, a single-sheet Excel workbook (.xlsx), or a selectable PDF table with the template headings. You can also paste spreadsheet rows or a written plan using the text example. This saves a future program, not workout history. Nothing is uploaded or activated.</p>
+  <p class="small mute">Choose a single- or multi-sheet Excel workbook (.xlsx), CSV, TSV, or selectable PDF table. You can also paste spreadsheet rows or a written plan. This saves a future program, not workout history. Your active program stays untouched until you activate the new one.</p>
   <label class="f">Plan name<input id="pastedPlanName" maxlength="80" value="${esc(pastedPlanInput.name)}" autocomplete="off"></label>
-  <label class="f">Plan text or spreadsheet rows<textarea id="pastedPlanText" rows="9" maxlength="64000" spellcheck="false">${esc(pastedPlanInput.text)}</textarea></label>
-  <div class="row wrap"><button type="button" class="btn" id="pastedPlanChoose">Choose a plan file</button><input type="file" id="pastedPlanFile" accept=".csv,.tsv,.xlsx,.pdf,.txt,text/plain,text/csv,text/tab-separated-values,application/pdf,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" hidden><button class="btn" id="pastedPlanExample">Load example</button><button class="btn pri" id="pastedPlanReview">Review pasted plan</button></div>
+  <label class="f">Plan text or spreadsheet rows<textarea id="pastedPlanText" rows="7" maxlength="64000" spellcheck="false">${esc(pastedPlanInput.text)}</textarea></label>
+  <div class="row wrap"><button type="button" class="btn" id="pastedPlanChoose">Choose a plan file</button><input type="file" id="pastedPlanFile" accept=".csv,.tsv,.xlsx,.pdf,.txt,text/plain,text/csv,text/tab-separated-values,application/pdf,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" style="position:absolute;width:1px;height:1px;opacity:0;pointer-events:none" tabindex="-1"><button type="button" class="btn" id="pastedPlanExample">Load example</button><button type="button" class="btn pri" id="pastedPlanReview">Review &amp; import plan</button></div>
+  <p class="small" id="pastedPlanStatusTop" role="status" aria-live="polite" style="margin:0;font-weight:600"></p>
+  <div class="stack" id="pastedPlanPreview"></div>
   <div class="row wrap"><button class="btn" id="pastedPlanTemplate">Download CSV template</button><span class="small mute">Includes only the column headings. Use Load example to see two sample rows.</span></div>
-  <p class="small mute">Use exact Exercise Library names for supported strength or timed cardio moves. Loads and units stay as written, for reference only. Load and Notes can be blank.</p>
+  <p class="small mute">Use Exercise Library names for supported strength or timed cardio moves. Multi-tab Excel workbooks (.xlsx up to 5 MB) infer weeks from worksheet names or columns and flag any ambiguous items before saving.</p>
   <details><summary>Paste or type a written plan</summary><p class="small mute">Use the text example when copying a plan from a message or typing one yourself. List the weeks, weekday and workout name, then each exercise with explicit sets, reps or time, and rest. Leave load and notes blank if you don’t have them. This does not guess missing information.</p><p class="small mute">You can also type or use your keyboard’s dictation if available. With the same headings, say or type a line like “Barbell bench press: 3 sets of 8 to 10 reps, rest 90 seconds.” Review the text before saving. BeyondRep doesn’t turn on the microphone here.</p><button type="button" class="btn sm" id="pastedPlanTextExample">Load text plan example</button></details>
-  <p class="small mute">In Excel, format Weeks and Reps or time as Text before entering ranges like 1-2 or 8-10, so Excel doesn’t turn them into dates. Use values, not formulas.</p>
+  <p class="small mute">In Excel, format Weeks and Reps or time as Text before entering ranges like 1-2 or 8-10, so Excel doesn’t turn them into dates.</p>
   <details><summary>PDF import requirements</summary><p class="small mute">PDFs must have selectable text in a table using the template headings on each page. Up to 2 MB and four pages. Scanned pages, wrapped rows and other layouts aren’t supported. On first use, connect once to download the reader; the PDF itself stays on your device.</p>
   <button type="button" class="btn sm" id="pastedPlanPreparePdf">Prepare PDF reader for offline use</button><span class="small mute" id="pastedPlanPdfStatus" role="status"></span></details>
   <details><summary>Read a training plan screenshot</summary><div class="stack" id="pastedPlanImageHost"></div></details>
   <details><summary>Import a Liftosaur text export</summary><div class="stack" id="pastedLiftosaurHost"></div></details>
   <details><summary>Optional warm-up and cool-down targets</summary><p class="small mute">Use the timer-target template to add planned warm-up and cool-down minutes for each workout day. Enter a whole number from 1 to 15, or leave it blank. You can fill a target on any row for the day; if you repeat it, use the same value. This won’t mark either phase complete.</p><button type="button" class="btn" id="pastedPlanTargetTemplate">Download CSV with timer targets</button></details>
-  <p class="small" id="pastedPlanStatus" role="status"></p><div class="stack" id="pastedPlanPreview"></div><a class="btn" href="#plan">Back to saved plans</a></section>`;
+  <p class="small" id="pastedPlanStatus" role="status"></p><a class="btn" href="#plan">Back to saved plans</a></section>`;
 function pastedPlanExercise(input){
   const x=EXI.get(input.toLowerCase())||byName(input);
   if(!x)return null;
@@ -2369,10 +2371,21 @@ function pastedPlanExercise(input){
   return {id:x.id,name:x.n,kind:k};
 }
 VIEWS.planimport.after=()=>{
-  const name=$("#pastedPlanName"),text=$("#pastedPlanText"),out=$("#pastedPlanPreview"),status=$("#pastedPlanStatus");
+  const name=$("#pastedPlanName"),text=$("#pastedPlanText"),out=$("#pastedPlanPreview"),status=$("#pastedPlanStatus"),statusTop=$("#pastedPlanStatusTop");
   if(!window.RWPlanImport)return;
-  function invalidate(){pastedPlanInput={name:name.value,text:text.value};out.replaceChildren();status.textContent="";}
-  const file=$("#pastedPlanFile");
+  function setStatus(msg, isError=false){
+    const s=String(msg||"");
+    if(statusTop){statusTop.textContent=s;statusTop.style.color=isError?"var(--acc-text)":"";}
+    if(status){status.textContent=s;status.style.color=isError?"var(--acc-text)":"";}
+  }
+  function recordImportBlackBox(code, reason){
+    try{window.RWBlackBox?.record?.(code,"builder",{detail:String(reason||"import_failed").slice(0,160)});}catch{}
+  }
+  function invalidate(keepWorkbook=false){
+    pastedPlanInput={name:name.value,text:text.value,workbook:keepWorkbook?pastedPlanInput.workbook:null};
+    out.replaceChildren();setStatus("");
+  }
+  const file=$("#pastedPlanFile"), chooseBtn=$("#pastedPlanChoose"), reviewBtn=$("#pastedPlanReview");
   let fileRead=0;
   window.RWLiftosaurPlan?.mount($("#pastedLiftosaurHost"),(raw,title)=>{
     if(text.value.trim())return "Clear the current plan text first, or keep editing it.";
@@ -2384,10 +2397,11 @@ VIEWS.planimport.after=()=>{
     fileRead++;pastedPlanPdfRun?.abort();text.value=raw;invalidate();text.focus();
     return "";
   });
-  $("#pastedPlanChoose").onclick=()=>file.click();
+  chooseBtn.onclick=()=>{try{file.click();}catch(e){recordImportBlackBox("builder.invalid",e?.message||"picker_open_failed");setStatus("Couldn’t open file picker. Try pasting your plan rows instead.",true);}};
   $("#pastedPlanTemplate").onclick=()=>download("beyondrep-training-plan-template.csv",RWPlanImport.template("csv"),"text/csv;charset=utf-8");
   $("#pastedPlanTargetTemplate").onclick=()=>download("beyondrep-training-plan-with-timer-targets.csv",RWPlanImport.template("csv",false,true),"text/csv;charset=utf-8");
-  name.oninput=text.oninput=()=>{fileRead++;pastedPlanPdfRun?.abort();invalidate();};
+  name.oninput=()=>{pastedPlanInput={...pastedPlanInput,name:name.value};};
+  text.oninput=()=>{fileRead++;pastedPlanPdfRun?.abort();invalidate(false);};
   const prepare=$("#pastedPlanPreparePdf"),pdfStatus=$("#pastedPlanPdfStatus");
   prepare.onclick=async()=>{
     if(prepare.disabled||!window.RWPlanPdf)return;
@@ -2396,36 +2410,95 @@ VIEWS.planimport.after=()=>{
     catch{if(pdfStatus.isConnected)pdfStatus.textContent="Couldn’t prepare offline PDF reading. Reopen BeyondRep online and try again.";}
     finally{if(prepare.isConnected)prepare.disabled=false;}
   };
+  function renderPlanPreview(plan, planName, workbookMeta=null){
+    const warnings=[...(workbookMeta?.warnings||[]),...(plan.warnings||[])];
+    const ambiguities=plan.ambiguities||[];
+    const unmapped=plan.unmappedExercises||[];
+    const sheetInfo=plan.sheetsProcessed?` · ${plan.sheetsProcessed} ${plan.sheetsProcessed===1?"worksheet":"worksheets"}`:"";
+    out.innerHTML=`<h2>Review the prescribed plan</h2><p>${esc(planName)} · ${plan.weeksTotal} ${plan.weeksTotal===1?"week":"weeks"}${sheetInfo} · ${plan.rowCount} exercise rows.</p>
+      ${warnings.length||ambiguities.length||unmapped.length?`<div class="card" style="border-color:var(--warn)"><strong class="small">Review notes &amp; ambiguities (${warnings.length+ambiguities.length})</strong><ul class="small" style="margin:6px 0 0">${[...ambiguities,...warnings].slice(0,12).map(w=>`<li>${esc(w)}</li>`).join("")}</ul></div>`:""}
+      ${plan.blocks.map((b,i)=>`<details ${i===0?"open":""}><summary>${esc(b.name)}</summary>${b.days.map(day=>`<h3>${esc(DOWL[day.dow])} · ${esc(day.name)}</h3>${(window.RWWorkoutPhases?.targetSummary(day)||[]).map(line=>`<p class="small">${esc(line)}</p>`).join("")}<ul>${day.items.map(item=>
+      `<li>${esc(item.ex)}: ${item.sets} × ${item.reps} · rest ${item.rest}s${item.load?" · "+esc(item.load):""}${item.note?" · "+esc(item.note):""}</li>`).join("")}</ul>`).join("")}</details>`).join("")}
+      <p class="small mute">Review schedule, sets, rest and units. Your active program and workout history stay untouched.</p>
+      <button type="button" class="btn pri" id="pastedPlanSave">Save as a new plan</button>`;
+    const save=$("#pastedPlanSave",out);
+    save.onclick=async()=>{
+      if(save.disabled||!out.isConnected||route()!=="planimport")return;
+      save.disabled=true;
+      const same=()=>route()==="planimport"&&save.isConnected&&planName===name.value.trim();
+      try{
+        const id=await RWPlanImport.identity(plan,async value=>Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256",new TextEncoder().encode(value))),b=>b.toString(16).padStart(2,"0")).join(""));
+        if(!same())return;
+        const blocks=plan.blocks.map(b=>({...b,days:b.days.map(d=>({...d,items:d.items.map(item=>({...item,uid:uid()}))}))}));
+        const next={id,name:planName,weeksTotal:plan.weeksTotal,source:workbookMeta?"Imported from Excel workbook":"Imported from pasted plan",blocks,original:JSON.parse(JSON.stringify(blocks)),revisions:[],createdAt:Date.now()};
+        if(!await RWDB.addImportedPlan(next)){setStatus("An identical plan is already saved. Nothing was changed.",true);return;}
+        const verified=await RWDB.get("programs",id).catch(()=>null);
+        if(!verified){recordImportBlackBox("builder.save_failed","import_readback_missing");setStatus("Could not verify saved plan in storage.",true);return;}
+        PROGS[id]=verified;pastedPlanInput={name:"",text:"",workbook:null};
+        if(route()==="planimport"){go("plan");toast("Imported as a saved plan. Activate it whenever you’re ready.");}
+      }catch(error){
+        recordImportBlackBox("builder.save_failed",error?.message||"save_failed");
+        if(statusTop?.isConnected||status?.isConnected)setStatus("Couldn’t save the plan. Try again.",true);
+      }finally{if(save.isConnected)save.disabled=false;}
+    };
+  }
   file.onchange=async()=>{
-    const f=file.files[0];file.value="";
+    const f=file.files?.[0];file.value="";
     if(!f)return;
     const current=++fileRead;
     pastedPlanPdfRun?.abort();
-    if(text.value.trim())return void(status.textContent="Clear the current rows before loading a file.");
-    const pdf=/\.pdf$/i.test(f.name), workbook=/\.xlsx$/i.test(f.name), tabular=/\.(csv|tsv|txt)$/i.test(f.name);
-    const limit=pdf?(window.RWPlanPdf?.maxFile||0):workbook?(window.RWPlanWorkbook?.maxFile||0):RWPlanImport.maxBytes;
-    if((!pdf&&!workbook&&!tabular)||!f.size||f.size>limit)
-      return void(status.textContent="Choose CSV, TSV or text up to 64 KB, Excel up to 1 MB, or PDF up to 2 MB.");
+    const pdf=/\.pdf$/i.test(f.name), workbook=/\.xlsx$/i.test(f.name), legacyXls=/\.xls$/i.test(f.name), tabular=/\.(csv|tsv|txt)$/i.test(f.name);
+    if(legacyXls){
+      recordImportBlackBox("builder.invalid","legacy_xls_unsupported");
+      return void setStatus("Legacy .xls files aren’t supported. Save the workbook as .xlsx (Excel Workbook) or CSV and try again.",true);
+    }
+    const limit=pdf?(window.RWPlanPdf?.maxFile||0):workbook?(window.RWPlanWorkbook?.maxFile||5242880):RWPlanImport.maxBytes;
+    if((!pdf&&!workbook&&!tabular)||!f.size||f.size>limit){
+      recordImportBlackBox("builder.invalid",`file_size_or_type:${f.size}`);
+      return void setStatus("Choose CSV, TSV or text up to 64 KB, Excel (.xlsx) up to 5 MB, or PDF up to 2 MB.",true);
+    }
     const controller=pdf?new AbortController():null;
-    if(controller){pastedPlanPdfRun=controller;status.textContent="Reading the PDF table on this device…";}
-    try {
+    if(controller)pastedPlanPdfRun=controller;
+    chooseBtn.disabled=true;
+    setStatus(pdf?"Reading the PDF table on this device…":workbook?"Reading Excel workbook worksheets on this device…":"Reading plan file on this device…");
+    try{
       const data=await f.arrayBuffer();
       if(current!==fileRead||!file.isConnected||route()!=="planimport")return;
-      const raw=pdf?await RWPlanPdf.toRows(data,controller.signal):workbook?await RWPlanWorkbook.toRows(data):new TextDecoder("utf-8",{fatal:true}).decode(data);
+      if(workbook){
+        if(!window.RWPlanWorkbook?.extractWorkbook)throw Error("Excel workbook reader is unavailable.");
+        const wb=await RWPlanWorkbook.extractWorkbook(data);
+        if(current!==fileRead||!file.isConnected||route()!=="planimport")return;
+        const baseName=f.name.replace(/\.xlsx$/i,"").replace(/[_-]+/g," ").trim()||"Imported Excel plan";
+        if(!name.value.trim())name.value=baseName;
+        const plan=RWPlanImport.parseWorkbook(wb.sheets,pastedPlanExercise);
+        pastedPlanInput={name:name.value,text:`[${wb.sheets.length} Excel worksheet(s) loaded from ${f.name}: ${wb.sheets.map(s=>s.name).join(", ")}]`,workbook:{plan,wb,fileName:f.name}};
+        text.value=pastedPlanInput.text;
+        setStatus(`Loaded ${wb.sheets.length} worksheet(s) (${plan.weeksTotal} weeks, ${plan.rowCount} rows). Review below before saving.`);
+        renderPlanPreview(plan,name.value.trim(),wb);
+        return;
+      }
+      const raw=pdf?await RWPlanPdf.toRows(data,controller.signal):new TextDecoder("utf-8",{fatal:true}).decode(data);
       if(current!==fileRead||!file.isConnected||route()!=="planimport")return;
-      if(new TextEncoder().encode(raw).length>RWPlanImport.maxBytes)
-        return void(status.textContent="The plan rows exceed 64 KB. Shorten the sheet and try again.");
-      text.value=raw;invalidate();status.textContent="File loaded on this device. Review it before saving.";
+      if(new TextEncoder().encode(raw).length>RWPlanImport.maxBytes){
+        recordImportBlackBox("builder.invalid","tabular_exceeds_64kb");
+        return void setStatus("The plan rows exceed 64 KB. Shorten the sheet and try again.",true);
+      }
+      if(!name.value.trim())name.value=f.name.replace(/\.(csv|tsv|txt|pdf)$/i,"").replace(/[_-]+/g," ").trim();
+      text.value=raw;invalidate(false);setStatus("File loaded on this device. Tap Review & import plan below.");
     }catch(error){
       if(current!==fileRead||!file.isConnected)return;
+      recordImportBlackBox("builder.invalid",error?.message||"file_read_error");
       if(error?.name==="NotReadableError"){
-        status.textContent="This browser couldn’t open the local file. Try pasting the rows, or reconnect and choose the file again. BeyondRep won’t upload it.";
+        setStatus("This browser couldn’t open the local file. Try choosing it from Files again or pasting its rows.",true);
       }else if(pdf){
-        status.textContent=error instanceof TypeError||!(error instanceof Error)?"Couldn’t read this PDF. Use the original CSV or Excel file if available.":error.message;
-      }else status.textContent=workbook?
-        (error instanceof TypeError||!(error instanceof Error)?"Couldn’t read the workbook. Save the training-plan sheet as CSV or TSV instead.":error.message):
-        "The file could not be read as UTF-8. Export it again as CSV or TSV, or paste its rows.";
-    }finally{if(pastedPlanPdfRun===controller)pastedPlanPdfRun=null;}
+        setStatus(error instanceof TypeError||!(error instanceof Error)?"Couldn’t read this PDF. Use the original CSV or Excel file if available.":error.message,true);
+      }else setStatus(workbook?
+        (error instanceof TypeError||!(error instanceof Error)?"Couldn’t read the workbook. Save it as .xlsx or CSV and try again.":error.message):
+        "The file could not be read as UTF-8. Export it again as CSV or TSV, or paste its rows.",true);
+    }finally{
+      if(chooseBtn.isConnected)chooseBtn.disabled=false;
+      if(pastedPlanPdfRun===controller)pastedPlanPdfRun=null;
+    }
   };
   $("#pastedPlanExample").onclick=()=>{
     fileRead++;pastedPlanPdfRun?.abort();
@@ -2437,33 +2510,22 @@ VIEWS.planimport.after=()=>{
     if(text.value.trim())return void(status.textContent="Clear the current rows first, or keep editing them.");
     name.value=name.value||"Example written plan";text.value=RWPlanImport.textExample;invalidate();
   };
-  $("#pastedPlanReview").onclick=()=>{
-    invalidate();
-    const input={name:name.value.trim(),text:text.value};let plan;
-    if(!input.name)return void(status.textContent="Enter a plan name.");
+  reviewBtn.onclick=()=>{
+    const wbSaved=pastedPlanInput.workbook;
+    const input={name:name.value.trim(),text:text.value};
+    if(!input.name)return void setStatus("Enter a plan name before reviewing.",true);
+    if(wbSaved?.plan){
+      setStatus(`Showing ${wbSaved.plan.sheetsProcessed} worksheet(s) (${wbSaved.plan.weeksTotal} weeks). Review and tap Save as a new plan.`);
+      return void renderPlanPreview(wbSaved.plan,input.name,wbSaved.wb);
+    }
+    invalidate(false);
+    let plan;
     try{plan=RWPlanImport.parse(input.text,pastedPlanExercise);}
-    catch(error){return void(status.textContent=error.message);}
-    out.innerHTML=`<h2>Review the prescribed plan</h2><p>${esc(input.name)} · ${plan.weeksTotal} ${plan.weeksTotal===1?"week":"weeks"} · ${plan.rowCount} exercise rows.</p>
-      ${plan.blocks.map((b,i)=>`<details ${i===0?"open":""}><summary>${esc(b.name)}</summary>${b.days.map(day=>`<h3>${esc(DOWL[day.dow])} · ${esc(day.name)}</h3>${(window.RWWorkoutPhases?.targetSummary(day)||[]).map(line=>`<p class="small">${esc(line)}</p>`).join("")}<ul>${day.items.map(item=>
-      `<li>${esc(item.ex)}: ${item.sets} × ${esc(item.reps)} · rest ${item.rest}s${item.load?" · "+esc(item.load):""}${item.note?" · "+esc(item.note):""}</li>`).join("")}</ul>`).join("")}</details>`).join("")}
-      <p class="small mute">Review schedule, sets, rest and units. Your current program and workout history stay untouched.</p>
-      <button class="btn pri" id="pastedPlanSave">Save as a new plan</button>`;
-    const save=$("#pastedPlanSave",out);
-    save.onclick=async()=>{
-      if(save.disabled||!out.isConnected||route()!=="planimport")return;
-      save.disabled=true;
-      const same=()=>route()==="planimport"&&save.isConnected&&input.text===text.value&&input.name===name.value.trim();
-      try{
-        const id=await RWPlanImport.identity(plan,async value=>Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256",new TextEncoder().encode(value))),b=>b.toString(16).padStart(2,"0")).join(""));
-        if(!same())return;
-        const blocks=plan.blocks.map(b=>({...b,days:b.days.map(d=>({...d,items:d.items.map(item=>({...item,uid:uid()}))}))}));
-        const next={id,name:input.name,weeksTotal:plan.weeksTotal,source:"Imported from pasted plan",blocks,original:JSON.parse(JSON.stringify(blocks)),revisions:[],createdAt:Date.now()};
-        if(!await RWDB.addImportedPlan(next))return void(status.textContent="An identical plan is already saved. Nothing was changed.");
-        PROGS[id]=next;pastedPlanInput={name:"",text:""};
-        if(route()==="planimport"){go("plan");toast("Imported as a saved plan. Your active program hasn’t changed.");}
-      }catch(error){if(status.isConnected)status.textContent="Couldn’t save the plan. Try again.";}
-      finally{if(save.isConnected)save.disabled=false;}
-    };
+    catch(error){
+      recordImportBlackBox("builder.invalid",error?.message||"parse_error");
+      return void setStatus(error?.message||"Could not parse this plan.",true);
+    }
+    renderPlanPreview(plan,input.name,null);
   };
 };
 function workoutPlanLocks(program,day,week){
