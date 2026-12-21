@@ -1379,6 +1379,9 @@ let watchHr = null, watchHrDirty = false, watchStartSent = new Set(), watchStart
 async function startWorkoutFromWatch() {
   if (ACTIVE) return {ok:false, message:"A workout is already active on your iPhone."};
   if (watchStartBusy) return {ok:false, message:"A workout start is already in progress. Check your iPhone."};
+  const clearPhoneScreen = () => !$("#sheet");
+  const currentSheetMessage = "Finish what’s open on your iPhone before starting from Watch.";
+  if (!clearPhoneScreen()) return {ok:false, message:currentSheetMessage};
   const p = prog(), nx = p && nextPlanned(p);
   if (!nx || nx.inDays !== 0) {
     const message = "There’s no planned workout today to start from your watch.";
@@ -1388,8 +1391,9 @@ async function startWorkoutFromWatch() {
   watchStartBusy = true;
   watchStartSent.add("pending");
   try {
-    const result = await startDay(nx.wk, nx.day.dow);
+    const result = await startDay(nx.wk, nx.day.dow, clearPhoneScreen);
     if (result && result !== true) return {ok:false, message:"Complete the check-in on your iPhone to start."};
+    if (result === false && !clearPhoneScreen()) return {ok:false, message:currentSheetMessage};
     const active = ACTIVE;
     if (result !== true || !active || guidedWorkoutKey(await RWDB.get("kv", "active")) !== guidedWorkoutKey(active) || ACTIVE !== active)
       return {ok:false, message:"Could not confirm the workout started. Check your iPhone."};
@@ -3763,8 +3767,8 @@ function publishNewWorkout(draft,view,requestedGuide=false) {
   return true;
 }
 let manualWorkoutStarting=false;
-async function persistManualWorkoutStart(draft,view=null,planGuard=null) {
-  if(manualWorkoutStarting||ACTIVE||document.hidden||(view&&!view.isConnected))return false;
+async function persistManualWorkoutStart(draft,view=null,planGuard=null,canStart=()=>true) {
+  if(manualWorkoutStarting||ACTIVE||document.hidden||(view&&!view.isConnected)||!canStart())return false;
   const hash=location.hash;
   manualWorkoutStarting=true;
   if(view)for(const button of view.querySelectorAll("button"))button.disabled=true;
@@ -3779,7 +3783,7 @@ async function persistManualWorkoutStart(draft,view=null,planGuard=null) {
     }
     // Do not overwrite a start from another tab while this check-in is open.
     const existing=await RWDB.get("kv","active");
-    const current=()=>!ACTIVE&&!document.hidden&&location.hash===hash&&(!view||view.isConnected);
+    const current=()=>!ACTIVE&&!document.hidden&&location.hash===hash&&(!view||view.isConnected)&&canStart();
     if(existing!=null||!current()||
        !await RWDB.compareAndPutActive(JSON.stringify(existing),start.workout,{expectedGymProfiles:start.expectedGymProfiles,lease:current})){
       if(view?.isConnected)closeSheet();
@@ -3795,15 +3799,16 @@ async function persistManualWorkoutStart(draft,view=null,planGuard=null) {
     toast("I couldn’t save the workout on this device. Nothing was started.");return false;
   }finally{manualWorkoutStarting=false;}
 }
-async function startDay(wk, dow) {
+async function startDay(wk, dow, canPresent = () => true) {
   const p = prog(), d = p && dayFor(p, wk, dow); if (!d) return;
   const expected=JSON.stringify(p);
   const saved=await RWDB.get("programs",p.id).catch(()=>null);
   if(!saved||JSON.stringify(saved)!==expected||JSON.stringify(prog())!==expected){
     toast("Your saved plan changed. Refreshing it before you start.");queueOtherWindowRefresh();return false;
   }
+  if(!canPresent())return false;
   const draft=buildScheduledWorkout(p,d,wk,dow);
-  const commit=view=>persistManualWorkoutStart(draft,view,{id:p.id,expected});
+  const commit=view=>persistManualWorkoutStart(draft,view,{id:p.id,expected},view?undefined:canPresent);
   if(S.settings.readinessCheckIn!==false)return readinessCheckIn(draft,{commit});
   return commit(null);
 }

@@ -86,6 +86,17 @@ async def main():
             rejected = await last("watchSummary")
             check(rejected.get("ackStatus") == "rejected" and not await pg.evaluate("()=>!!window.__rw.state.ACTIVE"),
                   "a recent queued tap does not start a workout")
+            await pg.evaluate("""()=>{
+              window.__rw.state.S.settings.readinessCheckIn = true;
+              sheet('<label>Unsaved notes<input id="watchStartUnsaved" value="keep me"></label>');
+              window.dispatchEvent(new CustomEvent('rw-watch-action',{detail:{
+                action:'startWorkout',key:'today',at:Date.now(),actionId:'watch-start-over-sheet'}}));
+            }""")
+            await until(pg, "()=>sentNative.filter(m=>m.type==='watchSummary').at(-1)?.ackActionId==='watch-start-over-sheet'")
+            check(await pg.locator("#watchStartUnsaved").count() == 1 and
+                  await pg.locator("#watchStartUnsaved").input_value() == "keep me",
+                  "a Watch start does not replace an open phone draft")
+            await pg.evaluate("()=>closeSheet()")
             # Start from the watch.
             check(await start_from_watch(pg), "a start from the watch starts today's planned workout")
             await pg.wait_for_timeout(800)
