@@ -100,29 +100,33 @@ final class PhoneLink: NSObject, ObservableObject, WCSessionDelegate {
   private func apply(_ context: [String: Any]) {
     guard let text = context["payload"] as? String, text.count <= 16384, let data = text.data(using: .utf8),
           let next = try? JSONDecoder().decode(WatchPayload.self, from: data) else { return }
+    // Both application context and delayed complications enter here. Compare
+    // and commit on the same queue so two arrivals cannot both pass the fence.
+    DispatchQueue.main.async { self.applyOnMain(next, data: data) }
+  }
+
+  private func applyOnMain(_ next: WatchPayload, data: Data) {
     if let prevRev = payload?.rev, let nextRev = next.rev, nextRev < prevRev { return }
     UserDefaults.standard.set(data, forKey: key)
     // Share with the watch face complication (same App Group) and refresh it.
     UserDefaults(suiteName: "group.com.robert.repwright")?.set(data, forKey: "watchPayload")
     WidgetCenter.shared.reloadAllTimelines()
-    DispatchQueue.main.async {
-      withAnimation(.easeInOut(duration: 0.3)) { self.payload = next }
-      if self.sentKey != nil && (next.live?.key != self.sentKey || next.ackStatus == "applied" || next.ackStatus == "duplicate") {
-        self.sentKey = nil
-        self.notice = nil
-        WKInterfaceDevice.current().play(.success)
-      }
-      if let queued = self.queuedKey, next.live?.key != queued || next.ackStatus != nil {
-        // The phone has moved past the queued set: either it logged it or the workout changed.
-        self.queuedKey = nil
-        if self.notice?.hasPrefix("Saved on your") == true { self.notice = nil }
-      }
-      if next.ackStatus == "rejected", let msg = next.ackMessage, !msg.isEmpty {
-        self.notice = msg
-        WKInterfaceDevice.current().play(.failure)
-      }
-      if next.live != nil && self.notice?.hasPrefix("Starting") == true { self.notice = nil }
+    withAnimation(.easeInOut(duration: 0.3)) { self.payload = next }
+    if self.sentKey != nil && (next.live?.key != self.sentKey || next.ackStatus == "applied" || next.ackStatus == "duplicate") {
+      self.sentKey = nil
+      self.notice = nil
+      WKInterfaceDevice.current().play(.success)
     }
+    if let queued = self.queuedKey, next.live?.key != queued || next.ackStatus != nil {
+      // The phone has moved past the queued set: either it logged it or the workout changed.
+      self.queuedKey = nil
+      if self.notice?.hasPrefix("Saved on your") == true { self.notice = nil }
+    }
+    if next.ackStatus == "rejected", let msg = next.ackMessage, !msg.isEmpty {
+      self.notice = msg
+      WKInterfaceDevice.current().play(.failure)
+    }
+    if next.live != nil && self.notice?.hasPrefix("Starting") == true { self.notice = nil }
     // Keep the watch workout session in step with the phone's workout.
     Task { @MainActor in
       let tracker = WorkoutTracker.shared
