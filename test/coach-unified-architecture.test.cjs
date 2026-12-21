@@ -183,7 +183,10 @@ test("Audit blockers AC-001, AC-002, AC-003, AC-007, AC-008: readback verificati
   // AC-001: workout.start & navigate never report saved:true; pause/resume verify kv active
   assert.match(appJs, /Opened Train so you can choose and start today's workout\."\s*\}/);
   assert.match(appJs, /Couldn't verify workout pause in storage\./);
-  assert.match(appJs, /Couldn't verify timed-exercise timer in storage\./);
+  const timerBranch = appJs.slice(appJs.indexOf('if (c.tool === "timer")',appJs.indexOf("async function coachExecuteUnifiedTool")), appJs.indexOf("  const verifiedCmd"));
+  assert.match(timerBranch, /RWDB\.compareAndPutActive\(expected, draft, transaction\)/);
+  assert.match(timerBranch, /guidedWorkoutKey\(await RWDB\.get\("kv", "active"\)\) === guidedWorkoutKey\(draft\)/);
+  assert.match(timerBranch, /if \(!verified \|\| !exact\(\)\).*Couldn't verify the timer change/s);
 
   // AC-003: durable file-backed AI budget persists across restarts and uses tighter prod defaults
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "rw-budget-dur-"));

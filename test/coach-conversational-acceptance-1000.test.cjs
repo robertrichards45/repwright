@@ -34,6 +34,12 @@ function buildCoachHarness() {
   const memories = { acct_a: [], acct_b: ["Acct B secret injury"] };
 
   const RWDB = {
+    guardsActiveWriteLease: true,
+    compareAndPutActive: async (expected, next, {lease}) => {
+      if(failActiveSave || JSON.stringify(kv.get("active")) !== expected || !lease()) return false;
+      kv.set("active", JSON.parse(JSON.stringify(next)));
+      return true;
+    },
     get: async (store, k) => {
       if (store === "kv" && k === "active" && failActiveSave) return { id: "w1", name: "Upper A", restEnd: 0, restPausedMs: 0 };
       const v = kv.get(k);
@@ -78,6 +84,10 @@ function buildCoachHarness() {
     PROGS: { p1: { id: "p1", name: "Strength Base" }, p2: { id: "p2", name: "Hypertrophy 4-Day" }, p3: { id: "p3", name: "Athletic Conditioning" } },
     restEnd: 0,
     restFor: "",
+    guidedWrite:false, restControlWrite:false, workoutPhaseWrite:false, equipmentTodayWrite:false,
+    finishingWorkout:false, intervalClockWrite:false, activeSyncBase:null,
+    guidedWorkoutKey:w=>w?JSON.stringify(w):null, waitForLocalActiveWrites:async()=>{},
+    queueOtherWindowRefresh:()=>{}, invalidateRestCompletion:()=>{},
     coachBusy: false,
     coachToolRun: null,
     coachReplay: false,

@@ -21293,75 +21293,84 @@ async function coachExecuteUnifiedTool(name, rawArgs = {}) {
         text: rem > 0 ? `Timer has ${Math.ceil(rem)} seconds remaining.` : pausedSec > 0 ? `Timer is paused with ${pausedSec} seconds remaining.` : "No timer is currently running.",
       };
     }
-    if (!ACTIVE) return { ok: false, saved: false, text: "Start a workout first before controlling workout timers." };
+    const workout = ACTIVE, expected = guidedWorkoutKey(workout);
+    const unavailable = text => ({ ok: false, saved: false, text });
+    if (!workout) return unavailable("Start a workout first before controlling workout timers.");
+    if (RWDB.guardsActiveWriteLease !== true) return unavailable("Open Train to control the timer on this version.");
+    await waitForLocalActiveWrites();
+    const exact = () => ACTIVE === workout && guidedWorkoutKey(workout) === expected;
+    if (!exact() || guidedWrite || workoutPhaseWrite || equipmentTodayWrite || finishingWorkout || intervalClockWrite)
+      return unavailable("The workout or timer changed. Check Train before trying again.");
+    const draft = JSON.parse(expected), now = Date.now();
+    let text;
     if (act === "start_rest") {
       const sec = Math.max(5, Math.min(600, Number(c.seconds) || 90));
-      const nextEnd = Date.now() + sec * 1000;
-      delete ACTIVE.restPausedMs;
-      restEnd = ACTIVE.restEnd = nextEnd;
-      restFor = ACTIVE.restFor = c.label || ACTIVE.restFor || "Rest";
-      await saveActive();
-      const stored = await RWDB.get("kv", "active").catch(() => null);
-      if (!(stored?.restEnd > Date.now())) return { ok: false, saved: false, text: "Couldn't verify that the rest timer started in storage." };
-      native({ type: "restStart", seconds: sec, title: restFor });
-      render();
-      return { ok: true, saved: true, text: `Started a ${sec}-second rest timer.` };
-    }
-    if (act === "start_timed_exercise") {
+      delete draft.restPausedMs;
+      delete draft.restSource;
+      draft.restEnd = now + sec * 1000;
+      draft.restFor = c.label || draft.restFor || "Rest";
+      text = `Started a ${sec}-second rest timer.`;
+    } else if (act === "start_timed_exercise") {
       const sec = Math.max(5, Math.min(1800, Number(c.seconds) || 45));
-      ACTIVE.phaseTimer = { label: c.label || "Timed exercise", durationSec: sec, end: Date.now() + sec * 1000, startedAt: Date.now() };
-      await saveActive();
-      const stored = await RWDB.get("kv", "active").catch(() => null);
-      if (!(stored?.phaseTimer?.end > Date.now())) return { ok: false, saved: false, text: "Couldn't verify timed-exercise timer in storage." };
-      render();
-      return { ok: true, saved: true, text: `Started a ${sec}-second timed-exercise countdown.` };
-    }
-    if (act === "extend") {
+      draft.phaseTimer = { label: c.label || "Timed exercise", durationSec: sec, end: now + sec * 1000, startedAt: now };
+      text = `Started a ${sec}-second timed-exercise countdown.`;
+    } else if (act === "extend") {
       const add = Math.max(5, Math.min(300, Number(c.seconds) || 30));
-      const base = Math.max(Date.now(), ACTIVE.restEnd || restEnd || 0);
-      const nextEnd = base + add * 1000;
-      restEnd = ACTIVE.restEnd = nextEnd;
-      await saveActive();
-      const stored = await RWDB.get("kv", "active").catch(() => null);
-      if (!(stored?.restEnd >= nextEnd - 1000)) return { ok: false, saved: false, text: "Couldn't verify that time was added to the timer." };
-      render();
-      return { ok: true, saved: true, text: `Added ${add} seconds (${Math.ceil((nextEnd - Date.now()) / 1000)}s remaining).` };
+      draft.restEnd = Math.max(now, draft.restEnd || 0) + add * 1000;
+      delete draft.restPausedMs;
+      text = `Added ${add} seconds to the rest timer.`;
+    } else if (act === "pause") {
+      const remaining = Math.max(0, (draft.restEnd || 0) - now);
+      if (!remaining) return unavailable("No running rest timer to pause.");
+      draft.restPausedMs = remaining;
+      draft.restEnd = 0;
+      text = `Timer paused (${Math.ceil(remaining / 1000)}s remaining).`;
+    } else if (act === "resume") {
+      const remaining = Number(draft.restPausedMs) || 0;
+      if (!remaining) return unavailable("No paused timer could be resumed.");
+      delete draft.restPausedMs;
+      draft.restEnd = now + remaining;
+      text = `Timer resumed (${Math.ceil(remaining / 1000)}s remaining).`;
+    } else if (act === "reset") {
+      delete draft.restPausedMs;
+      delete draft.phaseTimer;
+      delete draft.restSource;
+      draft.restEnd = 0;
+      draft.restFor = "";
+      text = "Timer stopped and reset.";
+    } else return unavailable("Timer control isn't active right now.");
+
+    const transaction = {lease:exact};
+    if (act === "pause") Object.assign(transaction, {restDeadline:workout.restEnd,restTransition:"pause"});
+    if (act === "resume") transaction.restTransition = "resume";
+    guidedWrite = restControlWrite = true;
+    let verified = false;
+    try {
+      const saved = await RWDB.compareAndPutActive(expected, draft, transaction);
+      verified = saved && guidedWorkoutKey(await RWDB.get("kv", "active")) === guidedWorkoutKey(draft);
+    } catch {} finally { guidedWrite = restControlWrite = false; }
+    if (!verified || !exact()) {
+      if (ACTIVE === workout) activeSyncBase ??= expected;
+      queueOtherWindowRefresh();
+      return unavailable("Couldn't verify the timer change. Check Train before trying again.");
     }
-    if (act === "pause") {
-      const remMs = Math.max(0, (ACTIVE.restEnd || restEnd || 0) - Date.now());
-      if (!(remMs > 0)) return { ok: false, saved: false, text: "No running rest timer to pause." };
-      ACTIVE.restPausedMs = remMs;
-      restEnd = ACTIVE.restEnd = 0;
-      await saveActive();
-      const stored = await RWDB.get("kv", "active").catch(() => null);
-      if (!(stored?.restPausedMs > 0)) return { ok: false, saved: false, text: "Couldn't verify timer pause in storage." };
-      render();
-      return { ok: true, saved: true, text: `Timer paused (${Math.ceil(remMs / 1000)}s remaining).` };
+    for (const field of ["restEnd", "restFor", "restPausedMs", "restSource", "phaseTimer"]) {
+      if (Object.hasOwn(draft, field)) workout[field] = draft[field];
+      else delete workout[field];
     }
-    if (act === "resume") {
-      const pausedMs = Number(ACTIVE.restPausedMs) || 0;
-      if (!(pausedMs > 0)) return { ok: false, saved: false, text: "No paused timer could be resumed." };
-      const nextEnd = Date.now() + pausedMs;
-      delete ACTIVE.restPausedMs;
-      restEnd = ACTIVE.restEnd = nextEnd;
-      await saveActive();
-      const stored = await RWDB.get("kv", "active").catch(() => null);
-      if (!(stored?.restEnd > Date.now())) return { ok: false, saved: false, text: "Couldn't verify timer resume in storage." };
-      render();
-      return { ok: true, saved: true, text: `Timer resumed (${Math.ceil(pausedMs / 1000)}s remaining).` };
+    if (act !== "start_timed_exercise") {
+      invalidateRestCompletion();
+      restEnd = workout.restEnd || 0;
+      restFor = workout.restFor || "";
+      const seconds = Math.ceil((restEnd - Date.now()) / 1000);
+      if (seconds > 0) native({ type: "restStart", seconds, title: restFor });
+      else native({ type: "restCancel" });
     }
-    if (act === "reset") {
-      delete ACTIVE.restPausedMs;
-      delete ACTIVE.phaseTimer;
-      restEnd = ACTIVE.restEnd = 0;
-      restFor = ACTIVE.restFor = "";
-      await saveActive();
-      const stored = await RWDB.get("kv", "active").catch(() => null);
-      if (stored?.restEnd > 0 || stored?.restPausedMs > 0) return { ok: false, saved: false, text: "Timer did not clear in storage." };
-      render();
-      return { ok: true, saved: true, text: "Timer stopped and reset." };
-    }
-    return { ok: false, saved: false, text: "Timer control isn't active right now." };
+    if (act === "pause") text = `Timer paused (${Math.ceil(workout.restPausedMs / 1000)}s remaining).`;
+    if (act === "resume") text = `Timer resumed (${Math.max(0,Math.ceil((workout.restEnd - Date.now()) / 1000))}s remaining).`;
+    render();
+    return { ok: true, saved: true, text };
+
   }
 
   const verifiedCmd = r => {
