@@ -3340,6 +3340,17 @@
     const rest = !m && (new RegExp(`^(?:make|set) (${list}) (?:my |the )?(?:rest|off|recovery) days(?: (?:every week|from now on|going forward))?$`).exec(t)
       || new RegExp(`^my (?:rest|off|recovery) days (?:are|should be|will be) (${list})(?: (?:every week|from now on|going forward))?$`).exec(t)
       || new RegExp(`^i (?:want|would like|'d like|need) (?:to (?:rest|have) )?(?:on )?(${list}) off(?: (?:every week|from now on|going forward))?$`).exec(t));
+    // One rest day: "make Sunday my rest day", "my rest day is Sunday", "I want Sundays off". "Make Sunday a rest day"
+    // and "I want Sunday off" can mean this week only, so they're left to the one-day readers.
+    const TAIL = "(?: (?:every week|from now on|going forward))?";
+    const one = !m && !rest && (new RegExp(`^(?:make|set) (${WD}) (?:my |the )?(?:rest|off|recovery) day${TAIL}$`).exec(t)
+      || new RegExp(`^my (?:only )?(?:rest|off|recovery) day (?:is|should be|will be) (${WD})${TAIL}$`).exec(t)
+      || new RegExp(`^i (?:want|would like|'d like|need) (?:to (?:rest|have) )?(?:on )?((?:sun|mon|tues?|wed(?:nes)?|thu(?:rs?)?|fri|sat(?:ur)?)(?:day)?s) off${TAIL}$`).exec(t)
+      || new RegExp(`^i (?:want|would like|'d like|need) (?:to (?:rest|have) )?(?:on )?(${WD}) off (?:every week|from now on|going forward)$`).exec(t));
+    if (one) {
+      const off = days(one[1]);
+      return off.length === 1 ? {dows:[0, 1, 2, 3, 4, 5, 6].filter(d => d !== off[0]), rest:off} : null;
+    }
     if (rest) {
       const off = days(rest[1]);
       if (off.length < 2 || new Set(off).size !== off.length) return null;
