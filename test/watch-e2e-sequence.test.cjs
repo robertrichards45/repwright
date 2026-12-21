@@ -19,7 +19,7 @@ test("Apple Watch native Swift/TS contract: 150-char key limit, reachability flu
   assert.match(mod, /onWatchReachabilityChanged/);
   assert.match(tracker, /pendingWorkoutId/);
   assert.match(watchApp, /"actionId": actionId/);
-  assert.match(watchApp, /tracker\.start\(workoutId: id\)/);
+  assert.match(watchApp, /tracker\.start\(workoutId: id/);
   assert.match(appTsx, /a\.actionId \? \{ actionId: a\.actionId \}/);
 });
 

@@ -8,7 +8,7 @@ test("Apple Watch skipExercise is wired across Swift, TS bridge, and app.js", ()
   const ts = fs.readFileSync(path.join(__dirname, "..", "mobile", "watch-native.ts"), "utf8");
   const app = fs.readFileSync(path.join(__dirname, "..", "public", "app.js"), "utf8");
 
-  assert.match(swift, /\["skipRest", "skipExercise", "finishWorkout"\]/);
+  assert.match(swift, /\["skipRest", "skipExercise", "finishWorkout"/);
   assert.match(swift, /Button\("Skip exercise"\)/);
   assert.match(ts, /'skipRest' \| 'skipExercise' \| 'finishWorkout'/);
   assert.match(app, /detail\.action === "skipExercise"/);

@@ -1,0 +1,211 @@
+const test = require("node:test"), assert = require("node:assert/strict");
+const fs = require("node:fs"), path = require("node:path"), vm = require("node:vm");
+
+const root = path.join(__dirname, "..");
+
+function buildWatchHarness({ activeWorkout = null, comparePutOk = true } = {}) {
+  const appSrc = fs.readFileSync(path.join(root, "public/app.js"), "utf8");
+  const slice = (from, to) => {
+    const a = appSrc.indexOf(from), b = appSrc.indexOf(to, a);
+    assert.ok(a > 0 && b > a, `Missing slice ${from}`);
+    return appSrc.slice(a, b);
+  };
+
+  const pushed = [], toasts = [], diag = [], nativeMsgs = [];
+  let activeStore = activeWorkout ? JSON.parse(JSON.stringify(activeWorkout)) : null;
+
+  const ctx = {
+    window: {
+      RW_NATIVE: { watch: true, watchHealth: true, watchKeyV2: true, watchCoach: true, watchCoachVoice: true },
+      RWCoachUnifiedTools: require("../public/coach-unified-tools.js"),
+      addEventListener: () => {},
+    },
+    document: { hidden: true },
+    RWCoachUnifiedTools: require("../public/coach-unified-tools.js"),
+    RWCoachActions: require("../public/coach-actions.js"),
+    RWGuided: { parse: () => ({ type: "unknown" }), voices: ["auto"] },
+    RWAdjust: {
+      deferExercise: (w, uid) => {
+        const next = JSON.parse(JSON.stringify(w));
+        const idx = next.exercises.findIndex(e => e.uid === uid);
+        if (idx < 0 || idx === next.exercises.length - 1) return { ok: false };
+        const [item] = next.exercises.splice(idx, 1);
+        next.exercises.push(item);
+        return { ok: true, workout: next };
+      },
+    },
+    S: { settings: { units: "lb", saveWorkoutsToHealth: true, coachMicMuted: false }, profile: {} },
+    SESS: [],
+    PROGS: { p1: { id: "p1", name: "Strength", blocks: [{ weeks: [1], days: [{ dow: 1, name: "Upper", items: [{ kind: "strength", sets: 3, reps: "8" }] }] }] } },
+    ACTIVE: activeStore,
+    SERVER: { provider: "openai" },
+    appLoaded: true,
+    restEnd: 0,
+    finishingWorkout: false,
+    coachBusy: false,
+    coachChangeBusy: false,
+    coachToolQueue: null,
+    coachChangeQuestion: null,
+    nativeGuidedCaptureId: null,
+    DOWL: ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"],
+    $: () => null,
+    prog: () => ctx.PROGS.p1,
+    blockFor: p => p.blocks[0],
+    curWeek: () => 1,
+    nextPlanned: () => ({ wk: 1, inDays: 0, date: new Date(), day: ctx.PROGS.p1.blocks[0].days[0] }),
+    mondayOf: d => d,
+    estMinutes: () => 45,
+    isLift: () => true,
+    exOf: () => ({ n: "Bench press" }),
+    fmtW: w => (w ? String(w) : ""),
+    guidedWorkoutKey: a => a?.id || "active",
+    guidedSwapGuard: () => true,
+    hasFinishableWorkoutLog: a => Boolean(a?.exercises?.some(e => e.sets?.some(s => s.done))),
+    coachChatKey: () => "chat:owner",
+    pendingCoachChange: () => null,
+    coachIsQuestion: () => false,
+    coachGuidedLocalAnswer: async () => null,
+    coachLocalSchedule: async () => null,
+    coachVoiceChange: async () => null,
+    coachApprovalDirection: () => null,
+    coachUndoLastSetWords: () => false,
+    coachUndoWords: () => false,
+    pastNamedSetCorrection: () => false,
+    aiReady: () => true,
+    hasAiConsent: () => true,
+    coachSystem: () => "system",
+    aiCall: async () => ({ text: '```beyondrep-tools\n[{"type":"function_call","name":"beyondrep_timer","arguments":"{\\"action\\":\\"status\\"}"}]\n```' }),
+    coachExtractTools: text => {
+      const m = /```beyondrep-tools\s*([\s\S]*?)```/.exec(text);
+      if (!m) return { text, calls: [] };
+      const arr = JSON.parse(m[1]);
+      return { text: "", calls: arr.map(c => ({ tool: c.name.replace(/^beyondrep_/, ""), ...JSON.parse(c.arguments) })) };
+    },
+    coachReadTools: async () => "",
+    coachExecuteUnifiedTool: async (tool, call) => ({ ok: true, saved: false, text: `Timer ${call.action} ready.` }),
+    render: () => {},
+    toast: m => toasts.push(m),
+    diagRecord: (c, info) => diag.push({ c, ...info }),
+    integrationResult: () => {},
+    native: m => { nativeMsgs.push(m); if (m.type === "watchSummary") pushed.push(m); },
+    pushWatchSummary: () => {
+      const summary = ctx.watchSummary();
+      ctx.lastWatchSummary = JSON.stringify(summary);
+      pushed.push(summary);
+    },
+    RWDB: {
+      get: async (_s, k) => (k === "active" && ctx.ACTIVE ? JSON.parse(JSON.stringify(ctx.ACTIVE)) : null),
+      compareAndPutActive: async (_exp, draft) => {
+        if (!comparePutOk) return false;
+        ctx.ACTIVE = JSON.parse(JSON.stringify(draft));
+        return true;
+      },
+    },
+    Date, Math, Number, String, Set, Array, Object, JSON, AbortController, setTimeout, clearTimeout,
+  };
+
+  vm.createContext(ctx);
+  vm.runInContext(
+    slice("let lastWatchSummary = \"\";", "// ---- Device integrations:") +
+    slice("async function handleWatchCoachRequest(detail)", "async function handleWatchCoachVoice(detail)"),
+    ctx
+  );
+  return { ctx, pushed, toasts, diag, nativeMsgs };
+}
+
+test("Watch state emits monotonic revisions, pause/resume/next/skip atomic updates, actionId dedupe, and acks", async () => {
+  const active = {
+    id: "w100",
+    name: "Upper Power",
+    exercises: [
+      { uid: "e1", name: "Barbell bench press", exId: "barbell-bench-press", kind: "strength", sets: [{ id: "s1", w: "185", u: "lb", r: "8", done: false }] },
+      { uid: "e2", name: "Lat pulldown", exId: "lat-pulldown", kind: "strength", sets: [{ id: "s2", w: "130", u: "lb", r: "10", done: false }] },
+    ],
+  };
+  const { ctx, pushed } = buildWatchHarness({ activeWorkout: active });
+
+  const s1 = ctx.watchSummary();
+  const s2 = ctx.watchSummary();
+  assert.ok(s2.rev > s1.rev, "revisions must be strictly monotonic");
+  assert.equal(s2.live.paused, false);
+  assert.equal(s2.live.kind, "strength");
+
+  // Pause workout with actionId
+  await ctx.handleWatchAction({ action: "pauseWorkout", key: "w100", actionId: "act-pause-1" });
+  assert.ok(ctx.ACTIVE.pausedAt > 0);
+  assert.equal(pushed.at(-1).live.paused, true);
+  assert.equal(pushed.at(-1).ackActionId, "act-pause-1");
+  assert.equal(pushed.at(-1).ackStatus, "applied");
+
+  // Duplicate pauseWorkout with same actionId is acknowledged as duplicate without mutating
+  const pausedAt = ctx.ACTIVE.pausedAt;
+  await ctx.handleWatchAction({ action: "pauseWorkout", key: "w100", actionId: "act-pause-1" });
+  assert.equal(ctx.ACTIVE.pausedAt, pausedAt);
+  assert.equal(pushed.at(-1).ackStatus, "duplicate");
+
+  // Resume workout
+  await ctx.handleWatchAction({ action: "resumeWorkout", key: "w100", actionId: "act-resume-1" });
+  assert.equal(ctx.ACTIVE.pausedAt, undefined);
+  assert.equal(pushed.at(-1).live.paused, false);
+  assert.equal(pushed.at(-1).ackStatus, "applied");
+
+  // Next exercise reorders cleanly without losing sets
+  await ctx.handleWatchAction({ action: "nextExercise", key: "w100", actionId: "act-next-1" });
+  assert.equal(ctx.ACTIVE.exercises[0].uid, "e2");
+  assert.equal(ctx.ACTIVE.exercises[1].uid, "e1");
+  assert.equal(pushed.at(-1).live.exercise, "Lat pulldown");
+});
+
+test("Watch Coach routes unlocked action requests through unified tools and answers read questions when locked", async () => {
+  const active = {
+    id: "w100",
+    name: "Upper Power",
+    exercises: [{ uid: "e1", name: "Barbell bench press", exId: "barbell-bench-press", kind: "strength", sets: [{ id: "s1", w: "185", u: "lb", r: "8", done: false }] }],
+  };
+  const { ctx, nativeMsgs } = buildWatchHarness({ activeWorkout: active });
+  const live = ctx.watchSummary().live;
+
+  // Unlocked Watch Coach action routes through unified tools
+  ctx.document.hidden = false;
+  await ctx.handleWatchCoachRequest({
+    id: "11111111-1111-4111-8111-111111111111",
+    text: "Start a 90 second timer",
+    workoutId: "w100",
+    key: live.key,
+    at: Date.now(),
+  });
+  const reply = nativeMsgs.find(m => m.type === "watchCoachReply" && m.id === "11111111-1111-4111-8111-111111111111");
+  assert.ok(reply, "Watch Coach must reply");
+  assert.equal(reply.ok, true);
+  assert.match(reply.text, /Timer status ready/);
+
+  // Locked-screen read question still answers
+  ctx.document.hidden = true;
+  ctx.coachIsQuestion = () => true;
+  ctx.aiCall = async () => ({ text: "You have 1 set left on Bench Press." });
+  await ctx.handleWatchCoachRequest({
+    id: "22222222-2222-4222-8222-222222222222",
+    text: "How many sets left?",
+    workoutId: "w100",
+    key: live.key,
+    at: Date.now(),
+  });
+  const lockedReply = nativeMsgs.find(m => m.type === "watchCoachReply" && m.id === "22222222-2222-4222-8222-222222222222");
+  assert.ok(lockedReply);
+  assert.equal(lockedReply.ok, true);
+  assert.match(lockedReply.text, /1 set left/);
+});
+
+test("Native WatchConnectivity & HealthKit files enforce revision monotonicity, pause/resume, and actionId dedupe", () => {
+  const mod = fs.readFileSync(path.join(root, "mobile/modules/beyondrep-watch/ios/BeyondRepWatchModule.swift"), "utf8");
+  const app = fs.readFileSync(path.join(root, "mobile/targets/watch/BeyondRepWatchApp.swift"), "utf8");
+  const hk = fs.readFileSync(path.join(root, "mobile/targets/watch/WorkoutTracker.swift"), "utf8");
+
+  assert.match(mod, /list\.contains\(where: \{ \(\$0\["actionId"\] as\? String\) == id \}\)/);
+  assert.match(mod, /"pauseWorkout", "resumeWorkout", "nextExercise", "previousExercise"/);
+  assert.match(app, /if let prevRev = payload\?\.rev, let nextRev = next\.rev, nextRev < prevRev \{ return \}/);
+  assert.match(app, /next\.endedWorkoutId == tracker\.workoutId \|\| next\.today\?\.active != true/);
+  assert.match(hk, /func pause\(\)/);
+  assert.match(hk, /func resume\(\)/);
+  assert.match(hk, /activityType == "cardio" \? \.mixedCardio : \.traditionalStrengthTraining/);
+});

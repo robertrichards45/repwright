@@ -26,8 +26,13 @@ final class BeyondRepWatchLink: NSObject, WCSessionDelegate {
   private func enqueue(_ item: [String: Any]) {
     lock.lock()
     var list = UserDefaults.standard.array(forKey: queueKey) as? [[String: Any]] ?? []
+    if let id = item["actionId"] as? String, !id.isEmpty,
+       list.contains(where: { ($0["actionId"] as? String) == id }) {
+      lock.unlock()
+      return
+    }
     list.append(item)
-    UserDefaults.standard.set(Array(list.suffix(20)), forKey: queueKey)
+    UserDefaults.standard.set(Array(list.suffix(30)), forKey: queueKey)
     lock.unlock()
     DispatchQueue.main.async { self.module?.sendEvent("onWatchActionsPending", [:]) }
   }
@@ -190,7 +195,8 @@ final class BeyondRepWatchLink: NSObject, WCSessionDelegate {
       DispatchQueue.main.async { self.module?.sendEvent("onWatchHeartRate", ["bpm": bpm, "workoutId": id, "at": Date().timeIntervalSince1970 * 1000]) }
       return true
     }
-    guard ["logSet", "startWorkout", "workoutEnded", "skipRest", "skipExercise", "finishWorkout"].contains(action),
+    guard ["logSet", "startWorkout", "workoutEnded", "skipRest", "skipExercise", "finishWorkout",
+           "pauseWorkout", "resumeWorkout", "nextExercise", "previousExercise"].contains(action),
           let key = message["key"] as? String, key.count <= 150 else { return false }
     var item: [String: Any] = ["action": action, "key": key, "at": (message["at"] as? Double) ?? Date().timeIntervalSince1970 * 1000, "via": via]
     if action == "workoutEnded" { item["saved"] = (message["saved"] as? Bool) == true }
@@ -235,7 +241,7 @@ public class BeyondRepWatchModule: Module {
       BeyondRepWatchLink.shared.start()
     }
     Function("update") { (json: String) -> Bool in
-      guard json.count <= 4000 else { return false }
+      guard json.count <= 16384 else { return false }
       return BeyondRepWatchLink.shared.send(json)
     }
     Function("completeCoachRequest") { (id: String, text: String, ok: Bool, speakable: Bool) in
@@ -251,7 +257,7 @@ public class BeyondRepWatchModule: Module {
       BeyondRepWatchLink.shared.startWatchWorkout { ok in promise.resolve(ok) }
     }
     Function("updateComplication") { (json: String) -> Bool in
-      guard json.count <= 4000 else { return false }
+      guard json.count <= 16384 else { return false }
       return BeyondRepWatchLink.shared.updateComplication(json)
     }
   }

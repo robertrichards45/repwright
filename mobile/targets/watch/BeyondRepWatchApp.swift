@@ -31,9 +31,12 @@ struct WatchLive: Codable {
   var completed: Int?
   var total: Int?
   var workoutId: String?
+  var paused: Bool?
+  var kind: String?
 }
 
 struct WatchPayload: Codable {
+  var rev: Int?
   var today: WatchToday?
   var live: WatchLive?
   var updated: Double?
@@ -41,6 +44,10 @@ struct WatchPayload: Codable {
   var healthSave: Bool?
   // Today has a planned workout that can be started from the watch.
   var canStart: Bool?
+  var endedWorkoutId: String?
+  var ackActionId: String?
+  var ackStatus: String?
+  var ackMessage: String?
 }
 
 final class PhoneLink: NSObject, ObservableObject, WCSessionDelegate {
@@ -91,23 +98,28 @@ final class PhoneLink: NSObject, ObservableObject, WCSessionDelegate {
   }
 
   private func apply(_ context: [String: Any]) {
-    guard let text = context["payload"] as? String, text.count <= 4000, let data = text.data(using: .utf8),
+    guard let text = context["payload"] as? String, text.count <= 16384, let data = text.data(using: .utf8),
           let next = try? JSONDecoder().decode(WatchPayload.self, from: data) else { return }
+    if let prevRev = payload?.rev, let nextRev = next.rev, nextRev < prevRev { return }
     UserDefaults.standard.set(data, forKey: key)
     // Share with the watch face complication (same App Group) and refresh it.
     UserDefaults(suiteName: "group.com.robert.repwright")?.set(data, forKey: "watchPayload")
     WidgetCenter.shared.reloadAllTimelines()
     DispatchQueue.main.async {
       withAnimation(.easeInOut(duration: 0.3)) { self.payload = next }
-      if self.sentKey != nil && next.live?.key != self.sentKey {
+      if self.sentKey != nil && (next.live?.key != self.sentKey || next.ackStatus == "applied" || next.ackStatus == "duplicate") {
         self.sentKey = nil
         self.notice = nil
         WKInterfaceDevice.current().play(.success)
       }
-      if let queued = self.queuedKey, next.live?.key != queued {
+      if let queued = self.queuedKey, next.live?.key != queued || next.ackStatus != nil {
         // The phone has moved past the queued set: either it logged it or the workout changed.
         self.queuedKey = nil
         if self.notice?.hasPrefix("Saved on your") == true { self.notice = nil }
+      }
+      if next.ackStatus == "rejected", let msg = next.ackMessage, !msg.isEmpty {
+        self.notice = msg
+        WKInterfaceDevice.current().play(.failure)
       }
       if next.live != nil && self.notice?.hasPrefix("Starting") == true { self.notice = nil }
     }
@@ -116,8 +128,10 @@ final class PhoneLink: NSObject, ObservableObject, WCSessionDelegate {
       let tracker = WorkoutTracker.shared
       if let id = next.live?.workoutId {
         if tracker.running { tracker.adopt(id) }
-        else if WorkoutTracker.enabled { await tracker.start(workoutId: id) }
-      } else if tracker.running && tracker.workoutId != nil {
+        else if WorkoutTracker.enabled { await tracker.start(workoutId: id, activityType: next.live?.kind) }
+        if next.live?.paused == true { tracker.pause() }
+        else { tracker.resume() }
+      } else if tracker.running && tracker.workoutId != nil && (next.endedWorkoutId == tracker.workoutId || next.today?.active != true) {
         await tracker.end(save: next.healthSave == true)
       }
       if tracker.waitingTooLong { await tracker.end(save: false) }
@@ -342,9 +356,10 @@ final class PhoneLink: NSObject, ObservableObject, WCSessionDelegate {
   /// Sends a verified workout control to the phone. The phone remains the
   /// source of truth and applies the action only if the workout is still active.
   func sendWorkoutControl(_ action: String, workoutId: String) {
-    guard ["skipRest", "skipExercise", "finishWorkout"].contains(action), !workoutId.isEmpty,
-          WCSession.isSupported(), WCSession.default.activationState == .activated else { return }
-    let message: [String: Any] = ["action": action, "key": workoutId, "at": Date().timeIntervalSince1970 * 1000]
+    guard ["skipRest", "skipExercise", "finishWorkout", "pauseWorkout", "resumeWorkout", "nextExercise", "previousExercise"].contains(action),
+          !workoutId.isEmpty, WCSession.isSupported(), WCSession.default.activationState == .activated else { return }
+    let actionId = UUID().uuidString
+    let message: [String: Any] = ["action": action, "key": workoutId, "actionId": actionId, "at": Date().timeIntervalSince1970 * 1000]
     if WCSession.default.isReachable {
       WCSession.default.sendMessage(message, replyHandler: nil) { _ in
         WCSession.default.transferUserInfo(message)
@@ -352,8 +367,16 @@ final class PhoneLink: NSObject, ObservableObject, WCSessionDelegate {
     } else {
       WCSession.default.transferUserInfo(message)
     }
-    notice = action == "skipRest" ? "Skipping rest on your iPhone…" : action == "skipExercise" ? "Skipping exercise…" : "Finishing on your iPhone…"
-    WKInterfaceDevice.current().play(action == "skipRest" || action == "skipExercise" ? .click : .start)
+    switch action {
+    case "skipRest": notice = "Skipping rest…"
+    case "skipExercise": notice = "Skipping exercise…"
+    case "pauseWorkout": notice = "Pausing workout…"
+    case "resumeWorkout": notice = "Resuming workout…"
+    case "nextExercise": notice = "Next exercise…"
+    case "previousExercise": notice = "Previous exercise…"
+    default: notice = "Finishing on your iPhone…"
+    }
+    WKInterfaceDevice.current().play(action == "finishWorkout" ? .start : .click)
   }
 
   // Phone out of reach: hand the tap to WatchConnectivity, which delivers it once the phone is back, even after
@@ -862,6 +885,17 @@ struct LiveNowView: View {
           }
         }
         if let id = live.workoutId, !id.isEmpty {
+          HStack(spacing: 6) {
+            Button(live.paused == true ? "Resume" : "Pause") {
+              link.sendWorkoutControl(live.paused == true ? "resumeWorkout" : "pauseWorkout", workoutId: id)
+            }
+            .font(.system(size: 11, weight: .semibold, design: .rounded))
+            if !finished {
+              Button("Next ex") { link.sendWorkoutControl("nextExercise", workoutId: id) }
+                .font(.system(size: 11, weight: .semibold, design: .rounded))
+            }
+          }
+          .frame(maxWidth: .infinity)
           HStack(spacing: 6) {
             if !finished {
               Button("Skip exercise") { link.sendWorkoutControl("skipExercise", workoutId: id) }

@@ -1282,6 +1282,7 @@ function pushWidgetSummary() {
 // Apple Watch: today's workout, and during a workout the current exercise, set, target and rest countdown.
 // Display only; the watch never logs anything. Sent only when something changed.
 let lastWatchSummary = "";
+let watchStateRev = 0, lastWatchAck = null, lastEndedWorkoutId = null;
 const watchPlanReps = (e, z) => { const n = parseInt(String(z?.r || "").trim() || (String(e?.target?.reps || "").match(/\d+/) || [""])[0], 10);
   return Number.isInteger(n) && n > 0 && n <= 100 ? String(n) : ""; };
 function watchSummary() {
@@ -1314,14 +1315,18 @@ function watchSummary() {
         key:loggable ? watchSetKey(e, z, planReps) : null, canLog:loggable,
         target:[weight, reps && (weight ? `× ${reps}` : String(reps))].filter(Boolean).join(" "),
         restEnd:restEnd > Date.now() ? restEnd : null, restStart:restEnd > Date.now() ? lastAt(list) : null,
-        next:list[at + 1]?.name || "", completed, total, workoutId:String(ACTIVE.id)};
-    } else live = {workout:ACTIVE.name, exercise:"All sets done", completed, total, next:"Finish on your iPhone", workoutId:String(ACTIVE.id)};
+        next:list[at + 1]?.name || "", completed, total, workoutId:String(ACTIVE.id),
+        paused:Boolean(ACTIVE.pausedAt), kind:e.kind || "strength"};
+    } else live = {workout:ACTIVE.name, exercise:"All sets done", completed, total, next:"Finish on your iPhone", workoutId:String(ACTIVE.id), paused:Boolean(ACTIVE.pausedAt)};
   }
+  if (ACTIVE) lastEndedWorkoutId = null;
   // Watch workout sessions: whether the watch should save the workout to Apple Health itself, and whether
   // today's planned workout can be started from the watch.
   const extra = window.RW_NATIVE?.watchHealth ? {healthSave:S.settings.saveWorkoutsToHealth === true,
     canStart:!ACTIVE && !!day && nx?.inDays === 0} : {};
-  return {today, live, ...extra};
+  return {rev:++watchStateRev, today, live, ...extra,
+    ...(lastEndedWorkoutId && !ACTIVE ? {endedWorkoutId:lastEndedWorkoutId} : {}),
+    ...(lastWatchAck ? {ackActionId:lastWatchAck.id, ackStatus:lastWatchAck.status, ackMessage:lastWatchAck.message || ""} : {})};
 }
 // The key names one set and, on newer iPhone builds, fingerprints what the watch shows for it (exercise, weight,
 // unit, reps). A swap keeps the exercise and set ids, so without the fingerprint a tap queued before a swap or a
@@ -1417,39 +1422,88 @@ function startWatchSessionFor(id) {
 }
 // Taps the watch queued while the phone was away can arrive before the saved workout has loaded; hold them.
 const watchHeld = [], seenWatchActionIds = new Set();
+function ackWatchAction(actionId, status, message = "") {
+  if (actionId) lastWatchAck = { id: actionId, status, message };
+  lastWatchSummary = "";
+  pushWatchSummary();
+}
 async function handleWatchAction(detail) {
   if (!window.RW_NATIVE?.watch || typeof detail?.key !== "string") return;
-  if (typeof detail.actionId === "string" && detail.actionId) {
-    if (seenWatchActionIds.has(detail.actionId)) return;
-    seenWatchActionIds.add(detail.actionId);
+  const actionId = typeof detail.actionId === "string" && detail.actionId ? detail.actionId : null;
+  if (actionId) {
+    if (seenWatchActionIds.has(actionId)) { ackWatchAction(actionId, "duplicate"); return; }
+    seenWatchActionIds.add(actionId);
     if (seenWatchActionIds.size > 200) seenWatchActionIds.delete(seenWatchActionIds.values().next().value);
   }
   if (detail.action === "startWorkout" || detail.action === "workoutEnded") {
     if (!appLoaded) { if (watchHeld.length < 10) watchHeld.push(detail); return; }
-    return detail.action === "startWorkout" ? startWorkoutFromWatch(detail) : watchWorkoutEnded(detail);
+    if (detail.action === "startWorkout") { await startWorkoutFromWatch(detail); ackWatchAction(actionId, ACTIVE ? "applied" : "rejected", ACTIVE ? "" : "No planned workout today."); }
+    else { await watchWorkoutEnded(detail); ackWatchAction(actionId, "applied"); }
+    return;
   }
-  if (detail.action === "skipRest" || detail.action === "skipExercise" || detail.action === "finishWorkout") {
+  if (["skipRest", "skipExercise", "finishWorkout", "pauseWorkout", "resumeWorkout", "nextExercise", "previousExercise"].includes(detail.action)) {
     if (!appLoaded) { if (watchHeld.length < 10) watchHeld.push(detail); return; }
-    if (!ACTIVE || String(ACTIVE.id) !== detail.key) return;
+    if (!ACTIVE || String(ACTIVE.id) !== detail.key) { ackWatchAction(actionId, "rejected", "Workout changed on iPhone."); return; }
     if (detail.action === "skipRest") {
-      if (!restEnd || restEnd <= Date.now()) return;
+      if (!restEnd || restEnd <= Date.now()) { ackWatchAction(actionId, "duplicate"); return; }
       await changeRestTimer(ACTIVE, restEnd, "skip", guidedWorkoutKey(ACTIVE));
+      ackWatchAction(actionId, "applied");
+      return;
+    }
+    if (detail.action === "pauseWorkout" || detail.action === "resumeWorkout") {
+      const expected = guidedWorkoutKey(ACTIVE);
+      const draft = JSON.parse(JSON.stringify(ACTIVE));
+      if (detail.action === "pauseWorkout") draft.pausedAt = draft.pausedAt || Date.now();
+      else delete draft.pausedAt;
+      const ok = await RWDB.compareAndPutActive(expected, draft, guidedSwapGuard);
+      if (!ok) { ackWatchAction(actionId, "rejected", "Workout changed on iPhone."); return; }
+      ACTIVE = await RWDB.get("kv", "active").catch(() => draft);
+      render();
+      ackWatchAction(actionId, "applied");
+      return;
+    }
+    if (detail.action === "nextExercise") {
+      const shown = watchSummary().live;
+      const [euid] = String(shown?.key || "").split(":");
+      const ex = euid ? ACTIVE.exercises?.find(x => x.uid === euid) : ACTIVE.exercises?.find(x => !x.skipped && x.sets?.some(s => !s.done));
+      if (!ex || typeof RWAdjust?.deferExercise !== "function") { ackWatchAction(actionId, "rejected", "Cannot switch exercise right now."); return; }
+      const moved = RWAdjust.deferExercise(ACTIVE, ex.uid);
+      if (!moved?.ok) { ackWatchAction(actionId, "rejected", "Already at the last exercise."); return; }
+      const ok = await RWDB.compareAndPutActive(guidedWorkoutKey(ACTIVE), moved.workout, guidedSwapGuard);
+      if (!ok) { ackWatchAction(actionId, "rejected", "Workout changed on iPhone."); return; }
+      ACTIVE = await RWDB.get("kv", "active").catch(() => moved.workout);
+      render();
+      ackWatchAction(actionId, "applied");
       return;
     }
     if (detail.action === "skipExercise") {
       const shown = watchSummary().live;
       const [euid] = String(shown?.key || "").split(":");
       const ex = euid ? ACTIVE.exercises?.find(x => x.uid === euid) : ACTIVE.exercises?.find(x => !x.skipped && x.sets?.some(s => !s.done));
-      if (!ex || ex.skipped) return;
-      ex.skipped = true;
-      await saveActive();
-      lastWatchSummary = "";
+      if (!ex || ex.skipped) { ackWatchAction(actionId, "duplicate"); return; }
+      const expected = guidedWorkoutKey(ACTIVE);
+      const draft = JSON.parse(JSON.stringify(ACTIVE));
+      const dEx = draft.exercises.find(x => x.uid === ex.uid);
+      if (dEx) dEx.skipped = true;
+      const guardFn = typeof guidedSwapGuard === "function" ? guidedSwapGuard : undefined;
+      if (typeof RWDB?.compareAndPutActive === "function") {
+        const ok = await RWDB.compareAndPutActive(expected, draft, guardFn);
+        if (!ok) { ackWatchAction(actionId, "rejected", "Workout changed on iPhone."); return; }
+        ACTIVE = await RWDB.get("kv", "active").catch(() => draft);
+      } else {
+        ex.skipped = true;
+        await saveActive();
+      }
       render();
       toast(`Skipped ${ex.name || "exercise"} from your watch.`);
+      ackWatchAction(actionId, "applied");
       return;
     }
-    if (finishingWorkout || !hasFinishableWorkoutLog(ACTIVE)) return;
-    await finishWorkout(guidedWorkoutKey(ACTIVE));
+    if (finishingWorkout || !hasFinishableWorkoutLog(ACTIVE)) { ackWatchAction(actionId, "rejected", "Log at least one set before finishing."); return; }
+    const endedId = String(ACTIVE.id);
+    const done = await finishWorkout(guidedWorkoutKey(ACTIVE));
+    if (done) lastEndedWorkoutId = endedId;
+    ackWatchAction(actionId, done ? "applied" : "rejected", done ? "" : "Finish workout on your iPhone.");
     return;
   }
   if (detail.action !== "logSet") return;
@@ -1507,6 +1561,7 @@ async function handleWatchAction(detail) {
     if (ok) toast(queued ? "Logged the set you tapped on your watch while your phone was away or locked." : "Set logged from your watch.");
     else diagRecord("watch.update_failed", {op:"watch.command", outcome:"failed", cause:"set-not-saved", class:"confirmed"});
     integrationResult({op:"watch.command", ok:!!ok, ...(ok ? {} : {cause:"set-not-saved"})});
+    ackWatchAction(actionId, ok ? "applied" : "rejected", ok ? "" : "Could not save set.");
   } finally { watchLogBusy = false; lastWatchSummary = ""; render(); }
 }
 window.addEventListener("rw-watch-action", event => { void handleWatchAction(event.detail); });
@@ -1537,15 +1592,17 @@ async function handleWatchCoachRequest(detail) {
   const words = typeof detail.text === "string" ? detail.text.trim() : "";
   const chatScope = coachChatKey();
   const current = () => {
-    if (chatScope === "chat:locked" || coachChatKey() !== chatScope || !appLoaded || document.hidden || !Number.isFinite(detail.at) || Math.abs(Date.now() - detail.at) > 15000 ||
+    if (chatScope === "chat:locked" || coachChatKey() !== chatScope || !appLoaded || document.hidden || !Number.isFinite(detail.at) || Math.abs(Date.now() - detail.at) > 20000 ||
         S.settings.coachMicMuted || coachBusy || coachChangeBusy || pendingCoachChange() || coachChangeQuestion ||
         coachToolQueue || $("#sheet") || nativeGuidedCaptureId) return false;
+    if (!detail.workoutId) return true;
     const live = watchSummary().live;
     return String(ACTIVE?.id || "") === detail.workoutId && String(live?.key || "") === detail.key;
   };
   const canRead = () => {
-    if (chatScope === "chat:locked" || coachChatKey() !== chatScope || !appLoaded || !Number.isFinite(detail.at) || Math.abs(Date.now() - detail.at) > 15000 ||
+    if (chatScope === "chat:locked" || coachChatKey() !== chatScope || !appLoaded || !Number.isFinite(detail.at) || Math.abs(Date.now() - detail.at) > 20000 ||
         coachBusy || coachChangeBusy || pendingCoachChange() || coachChangeQuestion || coachToolQueue || $("#sheet")) return false;
+    if (!detail.workoutId) return true;
     const live = watchSummary().live;
     return String(ACTIVE?.id || "") === detail.workoutId && String(live?.key || "") === detail.key;
   };
@@ -1575,16 +1632,39 @@ async function handleWatchCoachRequest(detail) {
       }
     }
     if (!(current() || (readQuestion && canRead()))) return reply("Your workout or Coach changed. Check your iPhone and ask again.");
-    if (!readQuestion) return reply("I couldn't perform that command from your watch. Ask on your iPhone.");
-    // Unrecognized questions may use consented AI, but this channel cannot execute provider-proposed tools.
+    if (!readQuestion && !current()) return reply("Unlock your iPhone to make workout changes from Watch.");
+    // Unrecognized questions may use consented AI; read-only questions cannot emit tool payloads, while unlocked action turns route through unified tools.
     if (!aiReady() || !hasAiConsent(SERVER.provider)) return reply("AI Coach is unavailable. Enable AI on your iPhone or ask a workout question.");
     const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 10000);
+    const timer = setTimeout(() => controller.abort(), 14000);
     try {
-      const response = await aiCall({task:"coach",system:coachSystem(words)+"\nWatch read-only answer: respond in at most 450 characters, plain text. Do not propose or execute tools, write changes or say anything was saved. If asked to change anything, direct them to their phone.",messages:[{role:"user",content:words}]}, "Watch Coach", {interactive:false,signal:controller.signal});
+      const response = await aiCall({task:"coach",unifiedTools:!readQuestion,system:coachSystem(words)+(readQuestion ? "\nWatch read-only answer: respond in at most 450 characters, plain text. Do not propose or execute tools, write changes or say anything was saved." : "\nWatch Coach: keep spoken/display replies concise (under 450 characters) and invoke beyondrep_* tools directly for supported actions."),messages:[{role:"user",content:words}]}, "Watch Coach", {interactive:false,signal:controller.signal});
       if (!(current() || canRead()) || controller.signal.aborted) return reply("Coach did not confirm a current answer. Ask again.");
-      const answer = typeof response?.text === "string" ? response.text.trim() : "";
-      if (!answer || /`{3}|\b(?:beyondrep-tools|beyondrep-change)\b/i.test(answer)) return reply("Coach did not return a usable answer. Ask on your iPhone.");
+      if (readQuestion) {
+        const answer = typeof response?.text === "string" ? response.text.trim() : "";
+        if (!answer || /`{3}|\b(?:beyondrep-tools|beyondrep-change)\b/i.test(answer)) return reply("Coach did not return a usable answer. Ask on your iPhone.");
+        return reply(answer, true);
+      }
+      let extracted = typeof coachExtractTools === "function" ? coachExtractTools(response?.text || "") : {text:response?.text || "", calls:[]};
+      if (extracted.calls?.length && typeof coachReadTools === "function") {
+        const readData = await coachReadTools(extracted.calls);
+        if (readData) {
+          const r2 = await aiCall({task:"coach",unifiedTools:true,system:coachSystem(words),messages:[{role:"user",content:words},{role:"assistant",content:response.text},{role:"user",content:`APP DATA:\n${readData}\nReply concisely.`}]}, "Watch Coach", {interactive:false,signal:controller.signal});
+          extracted = coachExtractTools(r2?.text || "");
+        }
+      }
+      const actionCalls = (extracted.calls || []).filter(c => c.tool !== "read");
+      if (actionCalls.length && typeof coachExecuteUnifiedTool === "function") {
+        const results = [];
+        for (const call of actionCalls.slice(0, 3)) {
+          results.push(await coachExecuteUnifiedTool(call.tool, call));
+        }
+        const summary = results.map(r => r?.text).filter(Boolean).join(" ") || extracted.text;
+        const hasPending = results.some(r => r?.pending);
+        return reply(summary + (hasPending ? " Confirm on your iPhone." : ""), !hasPending, true);
+      }
+      const answer = String(extracted.text || "").trim();
+      if (!answer) return reply("Coach did not return a usable answer. Ask on your iPhone.");
       return reply(answer, true);
     } finally { clearTimeout(timer); }
   } catch (err) {
