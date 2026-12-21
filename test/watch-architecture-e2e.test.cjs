@@ -113,7 +113,7 @@ function buildWatchHarness({ activeWorkout = null, comparePutOk = true } = {}) {
   return { ctx, pushed, toasts, diag, nativeMsgs };
 }
 
-test("Watch state emits monotonic revisions, pause/resume/next/skip atomic updates, actionId dedupe, and acks", async () => {
+test("Watch state emits monotonic revisions, pause/resume atomic updates and unbound control rejection, actionId dedupe, and acks", async () => {
   const active = {
     id: "w100",
     name: "Upper Power",
@@ -149,11 +149,32 @@ test("Watch state emits monotonic revisions, pause/resume/next/skip atomic updat
   assert.equal(pushed.at(-1).live.paused, false);
   assert.equal(pushed.at(-1).ackStatus, "applied");
 
-  // Next exercise reorders cleanly without losing sets
-  await ctx.handleWatchAction({ action: "nextExercise", key: "w100", actionId: "act-next-1" });
-  assert.equal(ctx.ACTIVE.exercises[0].uid, "e2");
-  assert.equal(ctx.ACTIVE.exercises[1].uid, "e1");
-  assert.equal(pushed.at(-1).live.exercise, "Lat pulldown");
+  // Old Watch controls identify the workout only. If the phone finishes the
+  // exercise shown on the Watch, a delayed tap must not touch the new exercise.
+  ctx.ACTIVE.exercises[0].sets[0].done = true;
+  const before = JSON.stringify(ctx.ACTIVE);
+  for (const action of ["nextExercise", "skipExercise", "previousExercise"]) {
+    await ctx.handleWatchAction({ action, key: "w100", actionId: "old-" + action });
+    assert.equal(JSON.stringify(ctx.ACTIVE), before);
+    assert.equal(pushed.at(-1).ackActionId, "old-" + action);
+    assert.equal(pushed.at(-1).ackStatus, "rejected");
+  }
+
+  // Duplicate copies received while boot is in progress must not swallow the
+  // first action, and the terminal receipt must follow durable persistence.
+  ctx.appLoaded = false;
+  const bootTap = { action: "pauseWorkout", key: "w100", actionId: "boot-pause" };
+  const receiptsBefore = pushed.length;
+  await ctx.handleWatchAction(bootTap);
+  await ctx.handleWatchAction(bootTap);
+  assert.equal(pushed.length, receiptsBefore);
+  ctx.appLoaded = true;
+  const held = vm.runInContext("watchHeld.splice(0)", ctx);
+  assert.equal(held.length, 1);
+  await ctx.handleWatchAction(held[0]);
+  assert.ok(ctx.ACTIVE.pausedAt);
+  assert.equal(pushed.at(-1).ackActionId, "boot-pause");
+  assert.equal(pushed.at(-1).ackStatus, "applied");
 });
 
 test("Watch Coach routes unlocked action requests through unified tools and answers read questions when locked", async () => {
