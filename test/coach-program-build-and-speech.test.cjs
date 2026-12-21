@@ -97,7 +97,7 @@ test("stateful 12-week AI program creation -> preview -> confirmation -> persist
       get: async (store, key) => store === "programs" ? (progsStore.has(key) ? JSON.parse(JSON.stringify(progsStore.get(key))) : null) : kv.get(key) || null,
       put: async (store, key, val) => { if (store === "programs") progsStore.set(key, JSON.parse(JSON.stringify(val))); else kv.set(key, val); },
       addImportedPlan: async p => { progsStore.set(p.id, JSON.parse(JSON.stringify(p))); return true; },
-      compareAndPutProgram: async (id, _exp, next) => { progsStore.set(id, JSON.parse(JSON.stringify(next))); return { saved: true }; },
+      compareAndPutProgram: async (id, _exp, next) => { progsStore.set(id, JSON.parse(JSON.stringify(next))); return true; },
     },
     prog: () => PROGS[activeId] || null,
     curWeek: () => 2,
