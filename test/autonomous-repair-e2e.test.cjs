@@ -466,8 +466,8 @@ test("Developer Report an Issue: Friday missed-cardio submission, dedupe, dispat
       configured: true,
       async listOpenPullRequests() { return []; },
       async listBranches() { return ["main"]; },
-      async createIssue(job) { const num = 1100 + createdIssues.length; createdIssues.push({ num, job }); return { ok: true, number: num, issueNumber: num }; },
-      async dispatchWorkflow(job) { dispatched.push(job.id); return { ok: true, runId: "run-1100" }; },
+      async createIssue(payload) { const num = 1100 + createdIssues.length; createdIssues.push({ num, payload }); return { ok: true, issueNumber: num }; },
+      async dispatchWorkflow(payload) { dispatched.push(payload.inputs?.job_id || payload.id); return { ok: true, runId: "run-1100" }; },
     };
     const pipe = createRepairPipeline(diagDir, { github: ghMock });
 
@@ -551,6 +551,111 @@ test("Developer Report an Issue: Friday missed-cardio submission, dedupe, dispat
       srv.kill();
       await new Promise(r => { srv.once("exit", r); setTimeout(r, 500); });
     }
+  } finally {
+    fs.rmSync(diagDir, { recursive: true, force: true });
+  }
+});
+
+test("Owner voice-controlled dev: workout state inconsistency repair lifecycle, revision-bound approval, and budget caps", async () => {
+  const diagDir = makeTmpDir("rw-owner-dev-lifecycle-");
+  try {
+    const issues = [];
+    const dispatches = [];
+    const ghAdapterLike = {
+      configured: true,
+      async listOpenPullRequests() { return []; },
+      async listBranches() { return ["main"]; },
+      async createIssue({ title, body, labels }) {
+        assert.ok(typeof title === "string" && title.length > 0);
+        assert.ok(typeof body === "string" && body.includes("Sanitized Job ID:"));
+        assert.ok(Array.isArray(labels) && labels.includes("autonomous-repair"));
+        const issueNumber = 1200 + issues.length;
+        issues.push({ issueNumber, title, body, labels });
+        return { ok: true, issueNumber, issueUrl: `https://github.com/robertrichards45/repwright/issues/${issueNumber}` };
+      },
+      async dispatchWorkflow({ workflow, ref, inputs }) {
+        assert.equal(workflow, "autonomous-repair.yml");
+        assert.equal(ref, "main");
+        assert.ok(/^[a-z0-9._#-]{1,64}$/i.test(inputs.job_id));
+        assert.ok(/^[a-z0-9_.:|-]{1,64}$/i.test(inputs.issue_code));
+        assert.ok(inputs.feature);
+        dispatches.push(inputs);
+        return { ok: true, workflow, ref, runId: `run-${dispatches.length}` };
+      },
+    };
+
+    const pipe = createRepairPipeline(diagDir, { github: ghAdapterLike, dailyCostCeilingUsd: 1.0, maxDailyDispatches: 5 });
+
+    // 1. Representative repair case: workout state inconsistency & false cardio deletion confirmation
+    const rep = await pipe.submitDeveloperIssue({
+      kind: "defect",
+      title: "Workout state inconsistency and false cardio deletion confirmation",
+      category: "coach",
+      priority: "critical",
+      description: "Coach reported today's cardio removed, yet Today screen still showed the cardio workout.",
+      expected: "Today screen and RWDB reflect removal after verified compareAndPutProgram readback.",
+      actual: "Today screen still rendered cardio on Week 2+.",
+      appVersion: "1.5.1",
+    });
+    assert.equal(rep.ok, true);
+    assert.equal(rep.dispatched, true);
+    assert.equal(rep.issueNumber, 1200);
+    assert.equal(rep.state, "repair_dispatched");
+    assert.equal(dispatches.length, 1);
+
+    // 2. Progress through PR -> regression test -> CI -> controlled deployment -> owner notification readiness
+    const ver = pipe.recordVerification(rep.jobId, {
+      rootCause: "workout_edit targeted S.week/new Date() instead of curWeek()/trainingDate() and lacked readback check.",
+      prNumber: 1065,
+      prUrl: "https://github.com/robertrichards45/repwright/pull/1065",
+      branch: "fix/coach-workout-consistency",
+      regressionTest: "test/coach-workout-consistency.test.cjs",
+      verificationResults: { passed: true, summary: "30/30 tests passed; release-gate ok" },
+      ciStatus: "passed",
+      deploymentStatus: "verified",
+      commitSha: "8f251281",
+      costUsd: 0.45,
+    });
+    assert.equal(ver.ok, true);
+    assert.equal(ver.job.state, "monitoring");
+    assert.equal(pipe.summary().counts.completed, 1);
+
+    // 3. Improvement proposal -> awaiting_owner_approval -> revision-bound approval
+    const prop = await pipe.submitDeveloperIssue({
+      kind: "improvement",
+      title: "Add post-edit Today card sync badge",
+      category: "today",
+      priority: "normal",
+      description: "Show verified sync timestamp after Coach workout edits.",
+      acceptanceCriteria: ["Badge updates only after compareAndPutProgram readback passes"],
+      estimatedCostUsd: 0.4,
+    });
+    assert.equal(prop.ok, true);
+    assert.equal(prop.dispatched, false);
+    assert.equal(prop.state, "awaiting_owner_approval");
+
+    const staleApprove = await pipe.manageDevelopmentTask({ jobId: prop.jobId, action: "approve", expectedRevision: 99 });
+    assert.equal(staleApprove.ok, false);
+    assert.equal(staleApprove.status, 409);
+
+    const okApprove = await pipe.manageDevelopmentTask({ jobId: prop.jobId, action: "approve", expectedRevision: 1 });
+    assert.equal(okApprove.ok, true);
+    assert.equal(okApprove.dispatched, true);
+    assert.equal(okApprove.issueNumber, 1201);
+    assert.equal(dispatches.length, 2);
+
+    // 4. Budget ceiling blocks further automated dispatches
+    pipe.recordVerification(prop.jobId, { costUsd: 0.65 });
+    const blocked = await pipe.submitDeveloperIssue({
+      kind: "defect",
+      title: "Another minor UI spacing defect",
+      category: "today",
+      priority: "normal",
+      description: "Should be saved locally but blocked from dispatch by daily budget.",
+    });
+    assert.equal(blocked.ok, true);
+    assert.equal(blocked.dispatched, false);
+    assert.match(blocked.message, /budget or dispatch limit/i);
   } finally {
     fs.rmSync(diagDir, { recursive: true, force: true });
   }

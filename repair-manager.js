@@ -953,25 +953,54 @@ function createRepairPipeline(dir, {
     let dispatchNote = kind === "improvement"
       ? "Proposal saved and awaiting explicit owner approval before dispatch."
       : "Saved locally; set RW_REPAIR_DISPATCH_TOKEN in Railway for live GitHub dispatch.";
-    if (kind !== "improvement" && autoDispatch && github.configured) {
-      try {
-        if (!job.issueNumber) {
-          const created = await github.createIssue(job);
-          if (created?.number) {
-            job.issueNumber = created.number;
-            job.state = "issue_created";
-            pushHistory(job, "issue_created", `Created GitHub issue #${created.number}`);
+    const withinBudget = s.dailyDispatches < maxDailyDispatches && s.dailyCostUsd < dailyCostCeilingUsd && (s.monthlyCostUsd || 0) < monthlyCostCeilingUsd;
+    if (kind !== "improvement" && autoDispatch && gh.configured) {
+      if (!withinBudget) {
+        dispatchNote = "Saved locally; dispatch paused by daily/monthly repair budget or dispatch limit.";
+        pushHistory(job, job.state, dispatchNote);
+      } else {
+        try {
+          if (!job.issueNumber) {
+            const created = await gh.createIssue({
+              title: `[Owner Issue] ${D.redact(job.label, 120)}`,
+              body: `Sanitized Job ID: \`${job.id}\`\nCategory: \`${job.feature}\`\nPriority: \`${job.priority}\`\n\n${D.redact(job.instruction || job.rootCause || "", 1200)}`,
+              labels: ["autonomous-repair", "owner-reported", job.priority === "critical" ? "priority:critical" : "priority:normal"],
+            });
+            const issNum = created?.issueNumber || created?.number || null;
+            if (created?.ok && issNum) {
+              job.issueNumber = issNum;
+              job.issueUrl = created.issueUrl || job.issueUrl || null;
+              job.state = "issue_created";
+              pushHistory(job, "issue_created", `Created GitHub issue #${issNum}`);
+            }
           }
+          const safeJobId = /^[a-z0-9._#-]{1,64}$/i.test(String(job.id || "")) ? String(job.id) : `owner-${ts}`;
+          const safeCode = ELIGIBLE_CODES.has(job.code) || /^owner\.[a-z0-9_-]{1,32}$/.test(String(job.code || "")) ? String(job.code) : "app.error";
+          const safeFeature = D.FEATURES.includes(job.feature) ? job.feature : "app";
+          const disp = await gh.dispatchWorkflow({
+            workflow: "autonomous-repair.yml",
+            ref: "main",
+            inputs: {
+              job_id: safeJobId,
+              issue_code: safeCode,
+              feature: safeFeature,
+              ...(job.issueNumber ? { issue_number: String(job.issueNumber) } : {}),
+              priority: job.priority === "critical" ? "critical" : "normal",
+            },
+          });
+          if (disp?.ok) {
+            job.state = "repair_dispatched";
+            job.attempts = (job.attempts || 0) + 1;
+            job.workflowRunId = disp.runId || `run-${ts}`;
+            job.dispatchedAt = ts;
+            s.dailyDispatches += 1;
+            dispatched = true;
+            dispatchNote = `Dispatched autonomous-repair.yml${job.issueNumber ? ` (Issue #${job.issueNumber})` : ""}.`;
+            pushHistory(job, "repair_dispatched", dispatchNote);
+          }
+        } catch (err) {
+          pushHistory(job, job.state, `Dispatch note: ${D.redact(err.message, 120)}`);
         }
-        const disp = await github.dispatchWorkflow(job);
-        if (disp?.ok) {
-          job.state = "repair_dispatched";
-          dispatched = true;
-          dispatchNote = `Dispatched autonomous-repair.yml${job.issueNumber ? ` (Issue #${job.issueNumber})` : ""}.`;
-          pushHistory(job, "repair_dispatched", dispatchNote);
-        }
-      } catch (err) {
-        pushHistory(job, job.state, `Dispatch note: ${D.redact(err.message, 120)}`);
       }
     }
     save();
@@ -987,7 +1016,7 @@ function createRepairPipeline(dir, {
     };
   }
 
-  async function manageDevelopmentTask({ jobId, action, priority, ownerIdentity = "authenticated-owner" } = {}) {
+  async function manageDevelopmentTask({ jobId, action, priority, expectedRevision = null, ownerIdentity = "authenticated-owner" } = {}) {
     const validActions = new Set(["approve", "reject", "pause", "resume", "cancel", "prioritize"]);
     if (!validActions.has(action)) return { ok: false, status: 400, error: "Invalid development action." };
     const s = load();
@@ -1001,32 +1030,68 @@ function createRepairPipeline(dir, {
     let message = "";
 
     if (action === "approve") {
+      const currentRev = job.proposal?.revision || 1;
+      if (expectedRevision != null && Number(expectedRevision) !== currentRev) {
+        return { ok: false, status: 409, error: `Proposal revision mismatch (expected ${expectedRevision}, current ${currentRev}); review the latest proposal before approving.` };
+      }
       job.approval = {
         approvedBy: ownerIdentity,
         approvedAt: ts,
-        revision: job.proposal?.revision || 1,
+        revision: currentRev,
         scope: job.proposal?.scope || job.feature,
         acceptanceCriteria: job.proposal?.acceptanceCriteria || [],
         budgetCapUsd: job.proposal?.estimatedCostUsd || 5,
       };
       job.state = "investigating";
-      message = `Approved "${job.label}".`;
+      message = `Approved "${job.label}" (rev ${currentRev}).`;
       pushHistory(job, "approved", message);
-      if (github.configured) {
+      const withinBudget = s.dailyDispatches < maxDailyDispatches && s.dailyCostUsd < dailyCostCeilingUsd && (s.monthlyCostUsd || 0) < monthlyCostCeilingUsd;
+      if (gh.configured && withinBudget) {
         try {
           if (!job.issueNumber) {
-            const created = await github.createIssue(job);
-            if (created?.number) { job.issueNumber = created.number; job.state = "issue_created"; }
+            const created = await gh.createIssue({
+              title: `[Owner Approved] ${D.redact(job.label, 120)}`,
+              body: `Sanitized Job ID: \`${job.id}\`\nApproved Revision: ${currentRev}\nCategory: \`${job.feature}\`\n\n${D.redact(job.instruction || job.rootCause || "", 1200)}`,
+              labels: ["autonomous-repair", "owner-approved", job.priority === "critical" ? "priority:critical" : "priority:normal"],
+            });
+            const issNum = created?.issueNumber || created?.number || null;
+            if (created?.ok && issNum) {
+              job.issueNumber = issNum;
+              job.issueUrl = created.issueUrl || job.issueUrl || null;
+              job.state = "issue_created";
+              pushHistory(job, "issue_created", `Created GitHub issue #${issNum}`);
+            }
           }
-          const disp = await github.dispatchWorkflow(job);
+          const safeJobId = /^[a-z0-9._#-]{1,64}$/i.test(String(job.id || "")) ? String(job.id) : `owner-${ts}`;
+          const safeCode = ELIGIBLE_CODES.has(job.code) || /^owner\.[a-z0-9_-]{1,32}$/.test(String(job.code || "")) ? String(job.code) : "app.error";
+          const safeFeature = D.FEATURES.includes(job.feature) ? job.feature : "app";
+          const disp = await gh.dispatchWorkflow({
+            workflow: "autonomous-repair.yml",
+            ref: "main",
+            inputs: {
+              job_id: safeJobId,
+              issue_code: safeCode,
+              feature: safeFeature,
+              ...(job.issueNumber ? { issue_number: String(job.issueNumber) } : {}),
+              priority: job.priority === "critical" ? "critical" : "normal",
+            },
+          });
           if (disp?.ok) {
             job.state = "repair_dispatched";
+            job.attempts = (job.attempts || 0) + 1;
+            job.workflowRunId = disp.runId || `run-${ts}`;
+            job.dispatchedAt = ts;
+            s.dailyDispatches += 1;
             dispatched = true;
-            message = `Approved and dispatched "${job.label}"${job.issueNumber ? ` (Issue #${job.issueNumber})` : ""}.`;
+            message = `Approved (rev ${currentRev}) and dispatched "${job.label}"${job.issueNumber ? ` (Issue #${job.issueNumber})` : ""}.`;
+            pushHistory(job, "repair_dispatched", message);
           }
         } catch (err) {
           pushHistory(job, job.state, `Dispatch note: ${D.redact(err.message, 120)}`);
         }
+      } else if (gh.configured && !withinBudget) {
+        message = `Approved "${job.label}" (rev ${currentRev}); dispatch paused by repair budget/dispatch limit.`;
+        pushHistory(job, job.state, message);
       }
     } else if (action === "reject" || action === "cancel") {
       job.state = "cancelled";
