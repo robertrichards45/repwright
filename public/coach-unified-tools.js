@@ -248,7 +248,7 @@
           action: { type: "string", enum: ["move_day", "skip_day", "swap_days", "add_day", "rename_day", "training_days", "rest_days", "shift_days", "deload", "missed"], description: "For a request to remove, cancel, or skip a whole workout on today or tomorrow, use skip_day with fromDay today or tomorrow. Do not remove its exercises individually; the calendar workout and its warm-up and cooldown must go together." },
           fromDay: { type: "string", description: "Source weekday or workout day name, or today/tomorrow for one-time skip_day." },
           toDay: { type: "string", description: "Target weekday or workout day name." },
-          scope: { type: "string", enum: ["week", "phase", "program"], description: "Move or swap only: week for a one-time change; phase or program only when requested. Omit when unclear." },
+          scope: { type: "string", enum: ["week", "phase", "program"], description: "Move, swap or skip_day: week for a one-time change; phase or program only when requested. Omit when unclear (the app asks)." },
           name: { type: "string", description: "New workout day name for rename_day." },
           days: { type: "array", items: { type: "string" }, description: "Ordered training weekdays for training_days, or the rest weekdays for rest_days." },
           count: { type: "integer", description: "For shift_days: days to move every workout, 1 or 2 later (positive) or earlier (negative)." },
@@ -544,7 +544,9 @@
       const choice = args.choice && ["today", "skip"].includes(String(args.choice)) ? String(args.choice) : undefined;
       const changesSchedule = action === "move_day" || action === "swap_days";
       const scope = args.scope == null ? undefined : String(args.scope).trim();
-      if (scope !== undefined && (!changesSchedule || !["week", "phase", "program"].includes(scope))) return {ok:false, error:"Unsupported schedule scope."};
+      if (scope !== undefined && (!(changesSchedule || action === "skip_day") || !["week", "phase", "program"].includes(scope))) return {ok:false, error:"Unsupported schedule scope."};
+      // Taking a whole workout off the schedule needs to know which one; it never defaults to today.
+      if (action === "skip_day" && !fromDay) return {ok:false, error:"skip_day requires fromDay (the workout day to take off the schedule)."};
       if (changesSchedule && (!fromDay || !toDay)) return {ok:false, error:"Both schedule days are required."};
       if (action === "training_days" && (!days || !days.length)) return { ok: false, error: "training_days requires at least one weekday." };
       if (action === "rename_day" && (!fromDay || !name)) return { ok: false, error: "rename_day requires fromDay and name." };

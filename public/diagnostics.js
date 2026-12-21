@@ -293,6 +293,63 @@
     return {ok:true};
   }
 
+  const RECOVERY_STRATEGIES = {
+    rearm_wake: "ai.reconnect-session",
+    recover_audio_session: "audio.restore-session",
+    rearm_rest_timer: "timer.recover-stalled",
+    reconcile_program_state: "sync.retry-state",
+    resync_watch: "sync.retry-state",
+  };
+
+  async function runRecoveryPlan(report, handlers = {}, {history = {}, disabled = [], now = Date.now(), record = null} = {}) {
+    const actions = Array.isArray(report?.recommendedRecovery) ? report.recommendedRecovery : [];
+    const seen = new Set(), results = [];
+    let attempted = 0, recovered = 0, failed = 0, escalated = 0, skipped = 0;
+    for (const action of actions) {
+      if (!action || seen.has(action)) continue;
+      seen.add(action);
+      const strategy = RECOVERY_STRATEGIES[action];
+      if (!strategy) { skipped++; results.push({action, status:"skipped", reason:"unknown_action"}); continue; }
+      const actionHistory = Array.isArray(history[action]) ? history[action] : (history[action] = []);
+      const gate = mayRecover(strategy, actionHistory, {disabled, now});
+      if (!gate.ok) {
+        if (gate.why === "limit") {
+          escalated++;
+          try { record?.("recovery.failed", {op:action, outcome:"escalated", reason:"attempt_limit", strategy, class:"confirmed"}); } catch {}
+          results.push({action, status:"escalated", strategy, reason:gate.why});
+        } else {
+          skipped++;
+          results.push({action, status:"skipped", strategy, reason:gate.why});
+        }
+        continue;
+      }
+      const handler = handlers?.[action];
+      if (typeof handler !== "function") { skipped++; results.push({action, status:"skipped", strategy, reason:"no_handler"}); continue; }
+      attempted++;
+      let ok = false, detail = "";
+      try {
+        const res = await handler(report);
+        ok = Boolean(res === true || res?.ok === true);
+        detail = typeof res?.detail === "string" ? res.detail : "";
+      } catch (err) {
+        ok = false;
+        detail = String(err?.message || "handler_error").slice(0, 120);
+      }
+      actionHistory.push({at:now, ok});
+      if (actionHistory.length > 20) actionHistory.splice(0, actionHistory.length - 20);
+      if (ok) {
+        recovered++;
+        try { record?.("recovery.succeeded", {op:action, outcome:"recovered", strategy, recovered:true, class:"recovered", detail}); } catch {}
+        results.push({action, status:"recovered", strategy, detail});
+      } else {
+        failed++;
+        try { record?.("recovery.failed", {op:action, outcome:"failed", strategy, class:"confirmed", detail:detail || "verification_failed"}); } catch {}
+        results.push({action, status:"failed", strategy, detail:detail || "verification_failed"});
+      }
+    }
+    return {attempted, recovered, failed, escalated, skipped, results, history};
+  }
+
   // A development repair directive for one issue: sanitized, ready to paste into an agent or a GitHub issue.
   const OWNERS = {coach:"Dot", voice:"Dot", wake:"Dot", music:"Dot", timers:"Dot", workout:"Dot", builder:"Claude", app:"Claude",
     diagnostics:"Claude", nutrition:"Codex", sync:"Codex", data:"Codex", ai:"Codex", auth:"Codex", subscription:"Codex", health:"Codex", watch:"Codex", notifications:"Codex"};
@@ -431,5 +488,5 @@
 
   return {VERSION, MAX_QUEUE, MAX_BATCH, RETENTION_DAYS, BLACKBOX_WINDOW_MS, BLACKBOX_MAX_EVENTS, SEVERITIES, ENVIRONMENTS, FEATURES, STAGES, CLASSES, CODES, FEEDBACK_KINDS,
     STRATEGIES, OWNERS, redact, sanitize, scrubStoredError, fingerprint, enqueue, takeBatch, acknowledge, backoffMs, isIssue, isFailure, aggregate, compareBuilds, overview,
-    mayRecover, repairDirective, recordBlackBoxEvent, snapshotBlackBox, buildDeviceReport, randomId};
+    mayRecover, RECOVERY_STRATEGIES, runRecoveryPlan, repairDirective, recordBlackBoxEvent, snapshotBlackBox, buildDeviceReport, randomId};
 });
