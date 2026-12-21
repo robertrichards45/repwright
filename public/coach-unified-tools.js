@@ -200,7 +200,7 @@
       parameters: {
         type: "object",
         properties: {
-          scope: { type: "string", enum: ["today", "tomorrow", "week", "phase", "program"], description: "Target scope of the edit." },
+          scope: { type: "string", enum: ["today", "tomorrow", "week", "next_week", "phase", "program"], description: "Target scope: week means this week only; next_week means the following training week only. Use next_week for requests that specifically name next week." },
           operations: {
             type: "array",
             description: "Structured exercise/cardio operations ({op, exercise, to, sets, reps, weight, unit, rest, minutes, count, day, why}).",
@@ -515,7 +515,7 @@
 
     if (shortName === "workout_edit") {
       const scope = String(args.scope || "").trim();
-      if (!["today", "tomorrow", "week", "phase", "program"].includes(scope)) return { ok: false, error: "Unsupported workout_edit scope." };
+      if (!["today", "tomorrow", "week", "next_week", "phase", "program"].includes(scope)) return { ok: false, error: "Unsupported workout_edit scope." };
       const ops = Array.isArray(args.operations) ? args.operations.slice(0, 25).filter(o => o && typeof o === "object") : [];
       if (!ops.length) return { ok: false, error: "workout_edit requires at least one structured operation." };
       const fresh = ops.find(o => o.op === "new_plan");

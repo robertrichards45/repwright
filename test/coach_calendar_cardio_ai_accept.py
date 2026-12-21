@@ -203,6 +203,63 @@ async def check_final_exercise_removal():
         await browser.close()
         print("PASS: removing the final cardio exercise leaves no empty Today workout and Undo restores it")
 
+async def check_next_week_removal():
+    async with async_playwright() as p:
+        browser=await p.chromium.launch(executable_path=os.environ.get("REPWRIGHT_CHROMIUM"))
+        ctx=await browser.new_context(viewport={"width":390,"height":844},service_workers="block",timezone_id="UTC")
+        async def route(r):
+            if not r.request.url.startswith(BASE+"/"): return await r.abort()
+            if r.request.url.endswith("/api/health"):
+                return await r.fulfill(json={"ok":True,"ai":True,"provider":"openai","passcode":False})
+            if r.request.url.endswith("/api/ai"):
+                if r.request.post_data_json.get("task")!="coach":
+                    return await r.fulfill(json={"text":"Fixture"})
+                tool=[{"tool":"workout_edit","scope":"next_week","week":1,"operations":[{"op":"remove","exercise":"Treadmill run","day":"Tuesday"}]}]
+                return await r.fulfill(json={"text":"```beyondrep-tools\n"+json.dumps(tool)+"\n```"})
+            if r.request.method!="GET": return await r.abort()
+            return await r.continue_()
+        await ctx.route("**/*",route)
+        page=await ctx.new_page()
+        await page.clock.install(time=datetime(2026,12,21,17,tzinfo=timezone.utc))
+        await page.goto(BASE+"/#coach")
+        field=page.locator("#coachIn")
+        await expect(field).to_be_visible()
+        await page.evaluate(SEED.replace("startDate:'2026-12-21'", "startDate:'2026-12-14'"))
+        await page.reload()
+        await expect(field).to_be_visible()
+        read=lambda:page.evaluate("()=>RWDB.get('programs','fixture')")
+        before=await read()
+        async def review():
+            await field.fill("Let’s leave the treadmill out of next week’s Tuesday workout only")
+            await field.press("Enter")
+            confirm=page.locator("[data-act=coachChangeConfirm]")
+            await expect(confirm).to_be_visible()
+            await expect(page.locator("#chat .msg.a").filter(has=confirm)).to_contain_text("Week 3 only",ignore_case=True)
+            return confirm
+        confirm=await review()
+        assert await read()==before
+        await confirm.click()
+        await expect(page.locator("#chat .msg.a").last).to_contain_text("Saved to your plan")
+        undo=page.locator("[data-act=coachChangeUndo]")
+        await expect(undo).to_be_visible()
+        after=await read()
+        for week in [1,2,3,4]:
+            days=next(b for b in after["blocks"] if week in b["weeks"])["days"]
+            assert days==before["blocks"][0]["days"][:1 if week==3 else 2], (week,days)
+        await undo.click()
+        await expect(page.locator("#chat .msg.a").last).to_contain_text("Undone")
+        restored=await read()
+        assert restored["blocks"]==before["blocks"]
+        confirm=await review()
+        await page.evaluate("""async()=>{const s=await RWDB.get('kv','state');
+          s.dayOverrides={'2026-12-30':{type:'moved',wk:3,dow:2,from:'2026-12-29'}};
+          await RWDB.put('kv','state',s);}""")
+        await confirm.click()
+        await expect(page.locator("#chat .msg.a").last).to_contain_text("plan or schedule changed")
+        assert await read()==restored
+        await browser.close()
+        print("PASS: structured next week changes only the app-resolved week and rejects a stale schedule")
+
 async def main():
     for structured in ([False, True] if MODE is None else [MODE == "1"]):
         await run_case(structured)
@@ -210,4 +267,5 @@ async def main():
         await check_friday_move()
         await check_friday_move(recurring=True)
         await check_final_exercise_removal()
+        await check_next_week_removal()
 asyncio.run(main())

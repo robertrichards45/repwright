@@ -24793,9 +24793,21 @@ function coachCloudPlanChange(proposal, content, p) {
   const exactDate = todayPlanned ? today : proposal.scope === "tomorrow" ? addDays(today, 1) : null;
   const occurrence = exactDate && coachCardioDay(p, exactDate, S, SESS, ACTIVE);
   if (exactDate && !occurrence) return {content:content + `\n\nThere isn’t one unstarted workout I can identify for ${todayPlanned ? "today" : "tomorrow"}. Nothing changed.`};
+  const nextWeekOnly = proposal.scope === "next_week";
+  const nextWeek = nextWeekOnly && S.startDate && !S.pause && ymd(today) >= S.startDate ? programWeekAt(today, S.startDate)+1 : null;
+  const nextWeekClear = (program, settings, history, active) => {
+    if (!nextWeek || nextWeek > program.weeksTotal) return false;
+    if (Object.values(settings.dayOverrides || {}).some(o=>o?.type==="moved" && o.wk===nextWeek)) return false;
+    const sameWeek = row=>row?.programId===program.id && row.wk===nextWeek;
+    return !sameWeek(active) && !history.some(sameWeek);
+  };
+  if (nextWeekOnly && !nextWeekClear(p,S,SESS,ACTIVE))
+    return {content:content + "\n\nI couldn’t identify an available, unstarted training week after this one. Nothing changed."};
   if (todayPlanned) proposal = {...proposal, scope:"tomorrow"};
-  const target = occurrence || {week:curWeek(), dow:null};
-  const scheduleGuard = occurrence ? coachCardioScheduleGuard(now, exactDate, occurrence) : null;
+  if (nextWeekOnly) proposal = {...proposal, scope:"week", week:nextWeek};
+  const target = occurrence || {week:nextWeek || curWeek(), dow:null};
+  const scheduleGuard = occurrence ? coachCardioScheduleGuard(now, exactDate, occurrence) :
+    nextWeekOnly ? {...coachCardioScheduleGuard(now), matchesOccurrence:nextWeekClear} : null;
   const movementPolicy=coachPlanMovementPolicy(p);
   const addsMovement=proposal.operations?.some(op=>op?.op==="add"||op?.op==="replace"||op?.op==="swap");
   const plan = RWCoachActions.applyOperations(p, proposal, {currentWeek:curWeek(), week:target.week,
