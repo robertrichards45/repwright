@@ -335,11 +335,16 @@
     {
       type: "function",
       name: "beyondrep_set",
-      description: "Log or correct a strength/cardio set in the active workout with structured weight, reps, and effort validation.",
+      description: "Log or correct a strength/cardio set in the active workout with structured weight, reps, and effort validation, or correct a finished earlier workout (a set's weight or reps, a skipped exercise, or the workout's name).",
       parameters: {
         type: "object",
         properties: {
-          action: { type: "string", enum: ["log", "correct"], description: "Log a new set or correct the last set." },
+          action: { type: "string", enum: ["log", "correct", "correct_history"], description: "Log a new set, correct the last set, or correct a finished earlier workout (correct_history)." },
+          date: { type: "string", description: "For correct_history: today, yesterday, last (the most recent workout) or a weekday name (the most recent one)." },
+          setIndex: { type: "integer", description: "For correct_history: the set number to correct (1 = first)." },
+          lastSet: { type: "boolean", description: "For correct_history: true to correct the last set of that exercise." },
+          removeExercise: { type: "boolean", description: "For correct_history: true when the user skipped that exercise, to take it out of that workout's record." },
+          renameTo: { type: "string", description: "For correct_history: a new name for that whole workout." },
           exercise: { type: "string", description: "Optional exercise name." },
           reps: { type: "number", description: "Repetitions completed (1 to 500)." },
           weight: { type: "number", description: "Weight used (0 to 2500)." },
@@ -725,6 +730,18 @@
       const unit = args.unit && ["lb", "kg"].includes(String(args.unit)) ? String(args.unit) : "lb";
       const exercise = args.exercise ? cleanStr(args.exercise, 80) : undefined;
       const date = args.date ? cleanStr(args.date, 32) : undefined;
+      if (action === "correct_history") {
+        // An earlier finished workout: the day picks it, then exactly one kind of correction.
+        const day = String(date || "").toLowerCase();
+        if (!/^(?:today|yesterday|last|sunday|monday|tuesday|wednesday|thursday|friday|saturday)$/.test(day)) return { ok: false, error: "correct_history needs date: today, yesterday, last or a weekday name." };
+        const renameTo = args.renameTo ? cleanStr(args.renameTo, 60) : undefined;
+        const removeExercise = args.removeExercise === true, lastSet = args.lastSet === true;
+        if (!renameTo && !exercise) return { ok: false, error: "correct_history needs the exercise, or renameTo for the workout's name." };
+        if (!renameTo && !removeExercise && reps === undefined && weight === undefined) return { ok: false, error: "correct_history needs the corrected reps or weight." };
+        if (!renameTo && !removeExercise && setIndex === undefined && !lastSet) return { ok: false, error: "correct_history needs setIndex or lastSet." };
+        const histUnit = args.unit && ["lb", "kg"].includes(String(args.unit)) ? String(args.unit) : undefined;
+        return { ok: true, tool: "set", call: { tool: "set", action, date: day, ...(renameTo ? { renameTo } : { exercise, ...(removeExercise ? { removeExercise } : { setIndex, lastSet, reps, weight, unit: histUnit }) }) } };
+      }
       return { ok: true, tool: "set", call: { tool: "set", action, exercise, date, setIndex, reps, weight, unit, rir } };
     }
 
