@@ -2664,7 +2664,7 @@
       seen++;
       if (sources.length > 1) { ambiguous++; continue; }
       const source = sources[0], i = source.items.findIndex(x => x.exId === exId), item = source.items[i];
-      if (source.items.length === 1 || (item.kind === "main" && source.items.filter(x => x.kind === "main").length === 1)) { mainOnly++; continue; }
+      if (!source.items.some(x => x !== item && !NON_WORK_KINDS.has(x.kind)) || (item.kind === "main" && source.items.filter(x => x.kind === "main").length === 1)) { mainOnly++; continue; }
       if (target.items.length >= 14) { full++; continue; }
       source.items.splice(i, 1);
       const cool = target.items.findIndex(x => x.kind === "cardio" && /cool|finish/i.test(itemName(x, library)));
@@ -3746,6 +3746,7 @@
     const [a, b] = weekRange(program, scope, currentWeek, week);
     const blocks = isolateWeeks(program, a, b), rows = [];
     let count = 0, days = 0, present = 0, mainOnly = 0, full = 0, created = 0, unanchored = 0;
+    const emptiedDays = new Set();
     const anchorId = action === "add" ? afterId || beforeId : null;
     // A cardio session added to a weekday with no workout becomes its own short cardio day, unless it was asked to go
     // next to another exercise, which a new day can't have.
@@ -3770,10 +3771,13 @@
         if (i < 0) continue;
         present++;
         if (day.items[i].kind === "main" && day.items.filter(x => x.kind === "main").length === 1) { mainOnly++; continue; }
-        if (day.items.length === 1) { mainOnly++; continue; }
+        const hadWork = dayHasWork(day);
         const removed = day.items.splice(i, 1)[0];
         count++;
-        if (rows.length < 6) rows.push({label, before:`${ex.n} ${removed.sets}×${removed.reps}`, after:"removed"});
+        // The last working exercise takes the workout with it (warm-ups included): the day becomes a rest day.
+        const rest = hadWork && !dayHasWork(day);
+        if (rest) emptiedDays.add(day);
+        if (rows.length < 6) rows.push({label, before:`${ex.n} ${removed.sets}×${removed.reps}`, after:rest ? "removed · rest day" : "removed"});
       } else {
         if (i >= 0) { present++; continue; }
         if (day.items.length >= 14) { full++; continue; }
@@ -3802,7 +3806,8 @@
       if (action === "remove" && mainOnly) return {invalid:`${ex.n} is the main lift of that workout, so I kept it. Replace it with another lift instead. Nothing changed.`, reason:"main"};
       return {invalid:`${ex.n} isn’t in that part of your plan. Nothing changed.`, reason:"missing"};
     }
-    return {next:{...clone(program), blocks:finish(blocks)}, rows, count, created, weeks:[a, b], ...(unanchored ? {unanchored} : {})};
+    if (emptiedDays.size) for (const block of blocks) block.days = block.days.filter(d => !emptiedDays.has(d));
+    return {next:{...clone(program), blocks:finish(blocks)}, rows, count, created, weeks:[a, b], ...(unanchored ? {unanchored} : {}), ...(emptiedDays.size ? {restDays:emptiedDays.size} : {})};
   }
 
   // Feedback can recommend one comparable, untouched planned workout, never a
@@ -4008,6 +4013,16 @@
       return {text:clean, proposal:raw};
     } catch { return {text:clean, proposal:null, error:"unreadable"}; }
   }
+  // ---- one authoritative rule for whether a planned day is a workout ----
+  // Warm-ups, cool-downs and rest rows support a workout; on their own they are not one. Every engine that removes
+  // exercises and every screen that shows the schedule (through the app's scheduled-day resolver) uses this, so Coach,
+  // Today, Train, the calendar and the Watch agree on whether a day is a rest day.
+  const NON_WORK_KINDS = new Set(["warmup", "cooldown", "rest"]);
+  function dayHasWork(day) {
+    if (!day || typeof day !== "object") return false;
+    const items = Array.isArray(day.items) ? day.items : [];
+    return items.some(item => item && !NON_WORK_KINDS.has(item.kind)) || !!(day.phaseTargets || day.phases);
+  }
   // ---- shared helpers for structured (AI tool) plan operations ----
   // occurrence: which copy of a repeated exercise on a day (1 = first, -1 = last), for "remove the third ride".
   function occurrenceOf(op) {
@@ -4128,7 +4143,7 @@
   // A whole-day schedule change asked of the AI as a tool call: {"op":"move_day","from":"friday"|"today"|"tomorrow"|
   // a plan day's name,"to":...,"mode":"move|swap|copy|replace","scope":"week|program|phase"}. Resolved here to the
   // weekday request the app's scheduling handler (dates, done and running days, review, undo) already validates.
-  const SCHEDULE_OPS = new Set(["move_day", "swap_days", "copy_day"]);
+  const SCHEDULE_OPS = new Set(["move_day", "swap_days", "copy_day", "remove_day"]);
   function scheduleOperations(proposal) {
     const ops = Array.isArray(proposal?.operations) ? proposal.operations : [];
     return ops.filter(op => op && SCHEDULE_OPS.has(op.op));
@@ -4154,6 +4169,14 @@
     return {invalid:`I couldn’t find “${String(words).slice(0, 40)}” in your plan`};
   }
   function resolveScheduleOp(program, op, {todayDow, currentWeek}) {
+    if (op.op === "remove_day") {
+      const day = resolvePlanDay(program, op.day ?? op.from, {todayDow, currentWeek});
+      if (day.invalid) return {invalid:day.invalid};
+      if (day.ambiguous) return {ambiguous:day.ambiguous};
+      const scope = ["week", "phase", "program"].includes(op.scope) ? op.scope : op.scope === "today" || op.scope === "tomorrow" ? "week" : null;
+      // A one-time removal means the coming occurrence of that day; "every week" starts there too.
+      return {remove:true, request:{dow:day.dow, scope, upcoming:true}};
+    }
     const mode = op.op === "swap_days" ? "swap" : op.op === "copy_day" ? "copy" : ["move", "swap", "copy", "replace"].includes(op.mode) ? op.mode : "move";
     const from = resolvePlanDay(program, op.from, {todayDow, currentWeek}), to = resolvePlanDay(program, op.to, {todayDow, currentWeek});
     for (const side of [from, to]) {
@@ -4232,10 +4255,11 @@
             const i = nthItemIndex(day.items, ex.id, occurrence);
             if (i < 0) continue;
             if (day.items[i].kind === "main" && day.items.filter(x => x.kind === "main").length === 1 && !op.allowMain) { onlyMain = true; continue; }
+            const hadWork = dayHasWork(day);
             const removed = day.items.splice(i, 1)[0]; count++;
-            // Removing the final item should not leave a startable zero-exercise workout.
-            // Keep unrelated or explicitly phase-only days and untouched weeks intact.
-            if (!day.items.length && !day.phaseTargets && !day.phases) emptied.add(day);
+            // Removing the last working exercise removes the workout, warm-ups included: a day left with only a
+            // warm-up was still shown as a workout while Coach called it a rest day. Untouched days stay as they are.
+            if (hadWork && !dayHasWork(day)) emptied.add(day);
             if (rows.length < 8) rows.push({label:`${day.name} · weeks ${block.weeks[0]}–${block.weeks.at(-1)}`, before:`${ex.n} ${removed.sets}×${removed.reps}`, after:emptied.has(day) ? "removed · rest day" : "removed"});
           }
           if (emptied.size) block.days = block.days.filter(day => !emptied.has(day));
@@ -6185,7 +6209,7 @@
   }
 
 
-  const api = {scheduleOperations, resolveScheduleOp, resolvePlanDay, addPrescription, normalize, scopeOf, intent, parseRelativeLoad, parseStartTodayWorkout, parseResumeActiveWorkout, isUnsupportedWorkoutStart, matchExercise, parseHistoryCorrection, planHistoryCorrection, parseExactSidedHistoryCorrection, isExactSidedHistoryLead, planReplace,parseFuturePhaseTarget,parseFuturePhaseActivity,parseFuturePhaseRoutine,parseFuturePhaseRoutineBundle,planFuturePhaseTarget,planFuturePhaseRoutineBundle,
+  const api = {dayHasWork, scheduleOperations, resolveScheduleOp, resolvePlanDay, addPrescription, normalize, scopeOf, intent, parseRelativeLoad, parseStartTodayWorkout, parseResumeActiveWorkout, isUnsupportedWorkoutStart, matchExercise, parseHistoryCorrection, planHistoryCorrection, parseExactSidedHistoryCorrection, isExactSidedHistoryLead, planReplace,parseFuturePhaseTarget,parseFuturePhaseActivity,parseFuturePhaseRoutine,parseFuturePhaseRoutineBundle,planFuturePhaseTarget,planFuturePhaseRoutineBundle,
     planEquipmentCap, planShorten, cardioSeconds, cardioInterval, planDays, parseAddTrainingDay, planPrescription, planSetTarget, parseSetTargetChange, parseExerciseListChange, planExerciseListChange, parseExerciseMove, planExerciseMove, parseExerciseOrder, planExerciseOrder, parseSuperset, planSuperset, parseTrainingDays, planTrainingDays, parseScheduleShift, parseDayMove, parseDayCopy, planDayMove, namedPlanDay, parseDayRemove, planDayRemove, parseDayRename, planDayRename, parseBulkLoad, planBulkLoad, parseDeload, planDeload, parseDeloadEvery, planDeloadEvery, parseBuildToday, parseNoOutdoor, parseGearToday, parseRebuild, parseEmphasis, planEmphasis, parseNeverExercise, parseTravel, travelWindow, parseEasierToday, parseIntensity, planIntensity, parseScopedPrescription, activeSetTargets, materializeSetTargets, storeSetTargets, setTargetsSummary, normalizeSetRows, startingSetRows, planComparableFeedbackIncrease, parseRemaining, singleSetTargetEdit, parseSkipWorkingSet, extractProposal, applyOperations, estimateDayMinutes, feedbackSignals, feedbackProposal, hasWorkoutFeedbackWarning, explicitEffortOwner, automaticEffortReply, automaticCardioEarlyReply, parseReplace, matchReplacement,
     parseEquipmentCap, parseDays, parseTime, parseCardioSection, parseCardioSplit, parseActivePhaseActivity, parseActivePhaseRoutine, parseActivePhaseRoutineBundle, parseUnscopedPhaseRoutineBundle, allocateCardioSplit, cardioSectionTiming, cardioMachine, parseGym, parseNamedSetCorrection, parseCurrentNamedSetStatus, parseNextSetTargets, parseNamedSavedSetNote, isNamedSetNoteReadRequest, parseCurrentNamedRoundStatus, parseSavedPortionIntake, parseBodyMeasurementReport, coachWorkoutRemainingRequested, parseGuidedPortionSnapshot, parseNutrition, planNutrition, scopeQuestion, weekRange, isolateWeeks};
   api.cardioExercise = cardioExercise;

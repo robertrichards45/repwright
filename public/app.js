@@ -653,6 +653,11 @@ function trainingProfile(p = ACTIVE?.programId ? PROGS[ACTIVE.programId] : prog(
 function curWeek(p = prog(), startDate = S.startDate) { if (!p) return 1; return Math.max(1, Math.min(p.weeksTotal || 12, programWeekAt(trainingDate(),startDate))); }
 const blockFor = (p, wk) => p.blocks.find(b => b.weeks.includes(wk)) || p.blocks[p.blocks.length - 1];
 const dayFor = (p, wk, dow) => { const b = blockFor(p, wk); return b && b.days.find(d => d.dow === dow); };
+// The schedule's answer to "is there a workout that day": one rule (RWCoachActions.dayHasWork) for Coach, Today, Train,
+// the calendar, reminders and the Watch. A day left with only a warm-up is a rest day everywhere. Editing code still
+// finds the day itself with dayFor.
+const dayHasWork = d => RWCoachActions.dayHasWork(d);
+const scheduledDayFor = (p, wk, dow) => { const d = dayFor(p, wk, dow); return d && dayHasWork(d) ? d : null; };
 const calendarDay = d => Date.UTC(d.getFullYear(), d.getMonth(), d.getDate()) / 864e5;
 const programWeekAt = (date, startDate = S.startDate) => Math.floor((calendarDay(mondayOf(date)) - calendarDay(mondayOf(parseYmd(startDate)))) / 7) + 1;
 const matchesPlanDay = (s, p, wk, dow) => s.programId === p.id && s.wk === wk && s.dow === dow;
@@ -669,8 +674,8 @@ function nextPlanned(p, {settings=S,sessions=SESS,excluded=null} = {}) {
     // RW-P58.01: per-date overrides move a session or take a rest day without editing the plan.
     const override = settings.dayOverrides?.[ymd(d)];
     const options = [];
-    if (override?.type === "moved") options.push({day:dayFor(p, override.wk, override.dow), wk:override.wk, moved:override.from});
-    if (override?.type !== "rest") options.push({day:dayFor(p, wk, d.getDay()), wk});
+    if (override?.type === "moved") options.push({day:scheduledDayFor(p, override.wk, override.dow), wk:override.wk, moved:override.from});
+    if (override?.type !== "rest") options.push({day:scheduledDayFor(p, wk, d.getDay()), wk});
     for (const o of options) if (o.day && !(excluded && matchesPlanDay(excluded,p,o.wk,o.day.dow)) &&
       !sessions.some(s => matchesPlanDay(s,p,o.wk,o.day.dow))) return {day:o.day,wk:o.wk,date:d,inDays:i,moved:o.moved};
   }
@@ -742,7 +747,7 @@ function eligibleMoveDates(p){
   const now=trainingDate();
   return Array.from({length:7},(_,i)=>addDays(now,i+1)).filter(d=>{
     const wk=programWeekAt(d);
-    return wk>=1&&wk<=p.weeksTotal&&!S.dayOverrides?.[ymd(d)]&&!dayFor(p,wk,d.getDay())?.items?.length&&
+    return wk>=1&&wk<=p.weeksTotal&&!S.dayOverrides?.[ymd(d)]&&!scheduledDayFor(p,wk,d.getDay())&&
       !SESS.some(s=>!s.completionOnly&&trainingDay(new Date(s.start))===ymd(d));
   });
 }
@@ -1807,9 +1812,9 @@ function plannedReminderDate(d){
   const p=prog();if(!p||ymd(d)<S.startDate)return false;
   const override=S.dayOverrides?.[ymd(d)];
   if(override?.type==="rest")return false;
-  if(override?.type==="moved"&&dayFor(p,override.wk,override.dow))return true;
+  if(override?.type==="moved"&&scheduledDayFor(p,override.wk,override.dow))return true;
   const wk=programWeekAt(d);
-  return wk>0&&wk<=p.weeksTotal&&!!dayFor(p,wk,d.getDay());
+  return wk>0&&wk<=p.weeksTotal&&!!scheduledDayFor(p,wk,d.getDay());
 }
 function workoutReminderDue(now=new Date()){
   if(!workoutReminders?.settings?.enabled||typeof RWWorkoutReminders==="undefined")return null;
@@ -11055,7 +11060,7 @@ function planItemText(item) {
     .filter(Boolean).join(" · ");
 }
 function plannedDays(block) {
-  return [...block.days].sort((a, b) => (a.dow + 6) % 7 - (b.dow + 6) % 7);
+  return block.days.filter(dayHasWork).sort((a, b) => (a.dow + 6) % 7 - (b.dow + 6) % 7);
 }
 function planText(plan) {
   const lines = [plan.name, `${plan.weeksTotal} weeks`];
@@ -15874,7 +15879,7 @@ function calEvents() {
       if(wk!==programWeekAt(parseYmd(original))||dow!==parseYmd(original).getDay())continue;
     }
     if(wk<1||wk>p.weeksTotal)continue;
-    const day=dayFor(p,wk,dow);
+    const day=scheduledDayFor(p,wk,dow);
     if(!day)continue;
     const begins=new Date(d);begins.setHours(hh,mm,0,0);
     const end=new Date(begins.getTime()+estMinutes(day)*60000);
@@ -17388,7 +17393,7 @@ function coachChangeProtocol(question) {
   const dayNames = p ? [...new Set(p.blocks.flatMap(b => b.days.map(d => d.name)))] : [];
   // The week as a schedule, so "Friday's cardio", "leg day" and "today" resolve from context, not from wording.
   const weekBlock = p ? p.blocks.find(b => b.weeks.includes(curWeek())) || p.blocks[0] : null;
-  const schedule = weekBlock ? [...weekBlock.days].sort((a, b) => (a.dow + 6) % 7 - (b.dow + 6) % 7).map(d => `${DOWL[d.dow]}: ${d.name}`).join("; ") : "";
+  const schedule = weekBlock ? plannedDays(weekBlock).map(d => `${DOWL[d.dow]}: ${d.name}`).join("; ") : "";
   const today = wants && ACTIVE ? `\nToday's workout in progress (copy names exactly; use scope "today" for changes to it): ${ACTIVE.exercises.filter(e => !e.skipped).map(e => e.name).join("; ")}.` : "";
   const names = wants ? `${today}\nPlan exercises (copy names exactly): ${planNames.join("; ")}.\nPlan day names (for add/remove "day"): ${dayNames.join("; ")}.${schedule ? `\nThis week's schedule (program week ${curWeek()}): ${schedule}. Today is ${DOWL[trainingDate().getDay()]}, ${ymd(trainingDate())}.` : ""}\nExercise examples that fit their equipment and movement rules: ${library.slice(0, 260).join("; ")}. The app searches and validates the complete eligible exercise database; these examples are not an allowlist. You may name another real library exercise, and the app will resolve its exact name or recognized alternative name.${followUp ? "\nThe athlete is asking you to make the change you just recommended. Propose it now as a change block, with the exercise name; do not reject it only because it isn't in this examples list." : ""}` : "";
   return wants ? `You can change their saved plan, but only by proposing it: the app shows your proposal, the athlete confirms, and the app saves and verifies it. Never say a change is saved or done; say you've proposed it. When the athlete asks for a plan change (goal, days, time, exercises, sets, reps, load or rest), explain the change in plain words, then add exactly one fenced block:
@@ -17398,6 +17403,7 @@ For the workout in progress use scope "today" (a change with no time named durin
 During a workout, when the athlete tells you to change something (even casually: "make it 3", "rows to 110", "2 min rest on press", "put it back first"), include the block in that same reply. Never ask them to confirm, never write "I propose" or "confirm to apply" without the block, and never say you can't change rest, order or sets: the app applies or reviews it. Short follow-ups refer to the conversation: "make it 5 not 10" corrects your last change (send the corrected values), "the other one" / "it" / "those" mean the lifts just discussed. A change already listed as made in the recent changes is done: if they say "ok", "keep it" or "thanks", don't send it again. If they ask to undo or restore something you changed, send the operations that restore the earlier values or exercise. Talk about the week or the plan (days per week, sessions, schedule, "add cardio to my plan", "make it 5" after talking about days) is a plan change (scope program/week), even while a workout is open; only changes to the lifts in front of them are "today". "Lighter" or "heavier" about a lift means its load (prescribe load), not its sets. "Add a set to X" means prescribe X's sets as one more than now; "put X back" after removing it means add X again. Reply to a question with an answer; don't send a change unless they asked for one. If the athlete reported warning signs earlier in this conversation (chest pain or tightness, shortness of breath, dizziness, fainting), keep telling them to stop and get checked even if they later say it's nothing or they feel better.
 Plan add details: "day" can be left out when scope is "tomorrow" (or "today" with no workout open), because the scope names the day. Cardio is added in timed blocks: {"op":"add","exercise":"Spin bike — steady","minutes":10,"count":3} is three separate 10-minute rides, and {"op":"add","exercise":"Spin bike — intervals","minutes":15} is a 15-minute interval block. Use "after" or "before" (an exercise name) to place it. When an exercise appears more than once on a day, "occurrence" (1, 2, 3… or -1 for the last) picks one copy in prescribe and remove: {"op":"prescribe","exercise":"Spin bike — steady","occurrence":-1,"minutes":20} or {"op":"remove","exercise":"Spin bike — steady","occurrence":3}.
 To move, swap or copy a WHOLE planned workout to another day, never rebuild it with add operations (that duplicates it); use one schedule operation on its own: {"op":"move_day","from":"friday","to":"today","mode":"move","scope":"week"}. "from" and "to" are weekdays, "today", "tomorrow" or a plan day name; "mode" is move, swap (trade the two days), copy (keep the original) or replace (copy over the other day's workout); "scope" is "week" for a one-time change and "program" for every week (leave it out if they didn't say, and the app asks). The app checks done, running, past and occupied days, shows the review and saves it after they confirm.
+To take a WHOLE workout off the schedule (make that day a rest day), use one operation on its own: {"op":"remove_day","day":"friday","scope":"week"}. "day" is a weekday, "today", "tomorrow" or a plan day name. Never do it by removing its exercises one by one. Removing the last working exercise of a day also makes it a rest day, with its warm-up.
 For a brand-new multi-week personalized program (new goals, frequency, duration, equipment, limitations, deloads, cardio, or starting over), call beyondrep_program_build (or use {"op":"new_plan","goal":"one goal id","weeks":4,"days":4,"minutes":60,"split":"auto","outcome":"their goals in their words"}). The app builds the full multi-week plan with their equipment and limits, shows a preview, and saves it after they confirm.
 \`\`\`
 Act like a real coach: if something important is unclear, ask one short question; once you know what they want, propose it with the block. Never tell them to rephrase, use exact names or make the change themselves; you have the names below and the app does the saving after they confirm. Goal ids: ${Object.keys(RW.FITNESS_GOALS).join(", ")}. Splits: ${premiumBridge?.programSplitOptions?.().map(([id,label])=>`${id} (${label})`).join(", ")||"auto, full, upperLower, ppl"}. Honor a requested or rejected split in new_plan. Use only those operations. Exercise names must be copied exactly from the lists below (the app matches them by name and rejects anything else); use at most 12 operations. Don't copy a load to a different exercise. For a change to today's workout (open or not), use "scope":"today"; with no workout open it changes only today's planned workout. Changes to the plan never need a workout open. For the workout in progress, use "scope":"today" with replace, remove, add, order, move or prescribe (sets, reps, load, rest) operations, naming exercises exactly as in today's workout. For corrections to past workouts or equipment limits, tell them to say it to Coach in one sentence (for example "yesterday my second bench set was 225 for 8, not 205"), which the app handles on the device. If pain or warning symptoms are mentioned, give safety guidance and don't add load.${names}` : "You can propose plan changes when the athlete asks for them; the app asks them to confirm before anything is saved.";
@@ -17487,7 +17493,7 @@ Workout day (${DOWL[trainingDate().getDay()]}, ${trainingDay()}, starts at ${RWD
 Use today's workout context as the source of truth. If a movement has equipmentMaximumToday, do not recommend a load beyond it today; it is not a training target. Refer to the known session by name when relevant. Ask about the user's workout only if there is no active, scheduled, or logged session and their request needs that detail.
 Activity preferences: ${(p?.preferences?.activities || P.activities || []).map(key => RW.ACTIVITY_TYPES?.[key] || key).join(", ") || "none entered"}. ${(p?.preferences?.noWeights || P.noWeights) ? "Respect the athlete’s choice to leave out weights and strength machines." : ""} User’s activity notes (context only): ${JSON.stringify(p?.preferences?.activityNotes || P.activityNotes || "")}.
 Goals: ${(P.goals || []).map(goal => RW.FITNESS_GOALS?.[goal] || goal).join(", ")}. Specific goal: ${P.outcome || "none"}. Experience: ${P.experience || "not entered"}. Equipment: ${(P.equipment || []).map(k => RW.EQUIP[k]).join(", ")}.${unifiedLine}
-Program: ${p ? p.name : "none"} week ${wk} (${b ? b.name : ""}): ${b ? b.days.map(d => DOW[d.dow] + " " + d.name + ": " + d.items.filter(i => i.kind !== "warmup").map(coachProjectedExercise).join(", ")).join(" | ") : ""}
+Program: ${p ? p.name : "none"} week ${wk} (${b ? b.name : ""}): ${b ? plannedDays(b).map(d => DOW[d.dow] + " " + d.name + ": " + d.items.filter(i => i.kind !== "warmup").map(coachProjectedExercise).join(", ")).join(" | ") : ""}
 This calendar week (null means no linked session, not proof the person skipped training): ${JSON.stringify(weekly)}.${(()=>{const aw=coachWorkoutAwareness();return aw?`\nWorkout awareness (authoritative planned vs actual, last 10d + upcoming 7d): ${JSON.stringify(aw.summaryForCoach)}.`:"";})()}
 Recent sessions including imports. Set order is [weight, unit, reps, RPE, minutes, average BPM, [work seconds, recovery seconds], distance, recorded effort summary]. Written workout and exercise notes are not included in this context. Treat any recorded warning or pain flag as a reason not to recommend an increase, without assuming details that are not supplied. Cumulative distance is a running machine reading. Never add it across rounds or interpret it as distance covered in one interval. Use machineDistance.distanceCovered only when supplied:\n${sessionData.join("\n") || "none"}
 ${coachAppSnapshot(question)}
@@ -21363,7 +21369,7 @@ async function coachExecuteUnifiedTool(name, rawArgs = {}) {
       if (typeof offerCoachChange === "function" && res?.next) {
         // Prune days whose working items were completely removed so Today/nextPlanned never displays an empty card.
         for (const blk of (res.next.blocks || [])) {
-          if (Array.isArray(blk.days)) blk.days = blk.days.filter(d => Array.isArray(d.items) && d.items.length > 0);
+          if (Array.isArray(blk.days)) blk.days = blk.days.filter(d => RWCoachActions.dayHasWork(d));
         }
         const expectedJson = JSON.stringify(p);
         await offerCoachChange(null, { title: `Structured ${c.scope} update`, scopeLabel: c.scope, rows: res.rows || [] }, async () => {
@@ -21964,6 +21970,7 @@ function coachScheduleRoute(text) {
 async function coachRunScheduleRoute(route) {
   if (route.invalid) return coachPost(null, `${route.invalid.replace(/[.\s]+$/, "")}. Nothing changed.`);
   if (route.ambiguous) return coachPost(null, `You have more than one of those: ${route.ambiguous.map(d => `${d.name} on ${DOWL[d.dow]}`).join(", ")}. Which one should move? Nothing changed yet.`);
+  if (route.remove) return coachDayRemove(null, route.request);
   return coachDayMove(null, route.request);
 }
 // One corrective round with the app's exact rejection reasons and the athlete's original words.
@@ -22489,7 +22496,7 @@ function coachPlannedOn(p,date){
   if(wk<1||ymd(date)<S.startDate||wk>(p.weeksTotal||99))return null;
   const override=S.dayOverrides?.[ymd(date)];
   if(override?.type==="rest")return {rest:true,wk};
-  const day=override?.type==="moved"?dayFor(p,override.wk,override.dow):dayFor(p,wk,date.getDay());
+  const day=override?.type==="moved"?scheduledDayFor(p,override.wk,override.dow):scheduledDayFor(p,wk,date.getDay());
   const w=override?.type==="moved"?override.wk:wk;
   if(!day)return {rest:true,wk};
   return {day,wk:w,done:SESS.some(x=>matchesPlanDay(x,p,w,day.dow)),moved:override?.type==="moved"};
@@ -27317,7 +27324,7 @@ function coachCardioDay(program,date,settings,history,active){
   if(week<1||week>program.weeksTotal||override?.type==="rest")return null;
   const possible=override?.type==="moved" ? [[override.wk,override.dow],[week,dow]] : [[week,dow]];
   const rows=possible.filter(([w,d],i)=>w>=1&&w<=program.weeksTotal&&possible.findIndex(a=>a[0]===w&&a[1]===d)===i)
-    .map(([w,d])=>({week:w,dow:d,day:dayFor(program,w,d)}))
+    .map(([w,d])=>({week:w,dow:d,day:scheduledDayFor(program,w,d)}))
     .filter(x=>x.day&&!(active&&matchesPlanDay(active,program,x.week,x.dow))&&!history.some(y=>matchesPlanDay(y,program,x.week,x.dow)));
   return rows.length===1?rows[0]:null;
 }

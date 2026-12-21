@@ -578,7 +578,9 @@ test("pain recorded in another tab invalidates an open feedback target suggestio
 test('weekly check-in credits Saturday cardio and dates imported workouts independently', () => {
   const app = logger();
   const plan = {id:'cardio-plan', weeksTotal:2, blocks:[{weeks:[1,2],days:[
-    {dow:3,name:'Cardio',items:[]},{dow:6,name:'Cardio',items:[]},
+    // Each planned day has real work: a day with no working exercise is a rest day (RWCoachActions.dayHasWork).
+    {dow:3,name:'Cardio',items:[{exId:'elliptical-steady',ex:'Elliptical — steady',kind:'cardio',sets:1,reps:'20 min',rest:0}]},
+    {dow:6,name:'Cardio',items:[{exId:'elliptical-steady',ex:'Elliptical — steady',kind:'cardio',sets:1,reps:'20 min',rest:0}]},
   ]}]};
   const saturday = {id:'sat', start:+new Date(2026,11,6,11), name:'Cardio', programId:plan.id, wk:1, dow:6, exercises:[]};
   const otherPlan = {...saturday,id:'other',programId:'different-plan',dow:3};
