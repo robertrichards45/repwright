@@ -205,7 +205,7 @@
           programId: { type: "string", description: "Optional saved program id when targeting a specific saved program." },
           operations: {
             type: "array",
-            description: "Structured exercise/cardio operations ({op, exercise, to, sets, reps, weight, unit, rest, minutes, count, day, why}). Reorder: {op:\"reorder\", exercise, where:\"first\"|\"last\"|\"before\"|\"after\"|\"swap\", other} (a running workout takes last, before or swap). Superset: {op:\"superset\", exercise, other, action:\"pair\"|\"unpair\"}.",
+            description: "Structured exercise/cardio operations ({op, exercise, to, sets, reps, weight, unit, rest, minutes, count, day, why}). Reorder: {op:\"reorder\", exercise, where:\"first\"|\"last\"|\"before\"|\"after\"|\"swap\", other} (a running workout takes last, before or swap). Superset: {op:\"superset\", exercise, other, action:\"pair\"|\"unpair\"}. Every planned weight: {op:\"bulk_load\", delta (+ or -), unit, percent:true|false, kind:\"main\"|\"acc\"}. Harder or easier: {op:\"intensity\", direction:\"harder\"|\"easier\"} (one working set more or fewer per lift).",
             items: { type: "object" },
           },
         },

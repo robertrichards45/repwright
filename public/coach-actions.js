@@ -3867,7 +3867,7 @@
 
   // A cloud Coach proposal: a short list of allowed operations, each validated against the saved plan and library.
   // The model never writes anything; unknown, unsafe or unmatched operations are rejected and listed.
-  const OPS = new Set(["replace", "prescribe", "remove", "add", "days", "minutes", "set", "reorder", "superset", "bulk_replace", "bulk_remove", "bulk_prescribe", "bulk_rest", "bulk_volume", "bulk_add_cardio", "bulk_trim"]);
+  const OPS = new Set(["replace", "prescribe", "remove", "add", "days", "minutes", "set", "reorder", "superset", "bulk_load", "intensity", "bulk_replace", "bulk_remove", "bulk_prescribe", "bulk_rest", "bulk_volume", "bulk_add_cardio", "bulk_trim"]);
   const SCOPES = new Set(["program", "phase", "week", "tomorrow"]);
   const OUTDOOR_RE = /\b(?:outdoor|outside|hill|trail|park|track|sled)\b/i;
   const HIGH_IMPACT_RE = /\b(?:jump|box jump|burpee|plyo|sprint|run|treadmill run|outdoor run|skipping)\b/i;
@@ -4398,6 +4398,20 @@
         else if (op.op === "reorder") r = planExerciseOrder(next, {exId:ex.id, where:String(op.where || "").toLowerCase(), otherId:other?.id || null, dow:opDow, scope, currentWeek, week:targetWeek}, library);
         else r = other ? planSuperset(next, {action:op.action === "unpair" ? "unpair" : "pair", exId:ex.id, otherId:other.id, dow:opDow, scope, currentWeek, week:targetWeek}, library)
           : {invalid:"a superset needs two exercises"};
+      } else if (op.op === "bulk_load") {
+        // {op:"bulk_load", delta, unit, percent, kind}: every planned weight in the scope moves by the same amount, through
+        // the same planner as "increase all my weights by 5 lb". kind "main" or "acc" narrows it.
+        const delta = Number(op.delta), percent = op.percent === true;
+        const unit = percent ? null : /^kg$/i.test(String(op.unit || "")) ? "kg" : /^lbs?$/i.test(String(op.unit || "")) ? "lb" : units;
+        const kind = op.kind === "main" || op.kind === "acc" ? op.kind : null;
+        r = !Number.isFinite(delta) || !delta || Math.abs(delta) > (percent ? 25 : 100) ? {invalid:percent ? "a weight change by percent goes up to 25%" : "a weight change goes up to 100 at once"}
+          : scope === "today" || scope === "tomorrow" ? {invalid:"a change to every planned weight covers whole weeks, not one workout"}
+          : planBulkLoad(next, {delta, unit, percent, kind, scope, currentWeek, week:targetWeek}, library);
+      } else if (op.op === "intensity") {
+        // {op:"intensity", direction:"harder"|"easier"}: one working set more or fewer on every lift, as "make my workouts harder".
+        r = op.direction !== "harder" && op.direction !== "easier" ? {invalid:"say harder or easier"}
+          : scope === "today" || scope === "tomorrow" ? {invalid:"harder or easier training covers whole weeks, not one workout"}
+          : planIntensity(next, {direction:op.direction, scope, currentWeek, week:targetWeek, units}, library);
       } else if (op.op.startsWith("bulk_")) {
         r = applyBulkOp(next, { ...op, scope: op.scope || scope }, { currentWeek, week: targetWeek, dow, validateMovement }, library);
         if (r.affectedCount) affectedCount += r.affectedCount;

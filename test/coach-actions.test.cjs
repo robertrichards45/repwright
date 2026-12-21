@@ -4193,3 +4193,21 @@ test("a one-off structured reorder keeps the calendar day the app resolved", () 
   assert.deepEqual(same.rejected, []);
   assert.equal(same.next.blocks.find(b => b.weeks.includes(2)).days.find(d => d.dow === 2).items[0].exId, "dumbbell-lateral-raise");
 });
+
+test("structured edits shift every planned weight and make training harder or easier through the reviewed planners", () => {
+  const p = program(), snapshot = JSON.stringify(p);
+  const up = C.applyOperations(p, {scope:"program", operations:[{op:"bulk_load", delta:5, unit:"lb"}]}, {currentWeek:2}, LIB);
+  assert.equal(JSON.stringify(p), snapshot);
+  assert.deepEqual(up.rejected, []);
+  const squat = up.next.blocks.find(b => b.weeks.includes(3)).days.find(d => d.dow === 1).items[0];
+  assert.equal(squat.load, "280 lb");
+  const mainOnly = C.applyOperations(p, {scope:"program", operations:[{op:"bulk_load", delta:-10, percent:true, kind:"main"}]}, {currentWeek:2}, LIB);
+  const lower = mainOnly.next.blocks.find(b => b.weeks.includes(3)).days.find(d => d.dow === 1).items;
+  assert.equal(lower[0].load, "250 lb"); assert.equal(lower[1].load, "350 lb", "an accessory weight stays");
+  const harder = C.applyOperations(p, {scope:"program", operations:[{op:"intensity", direction:"harder"}]}, {currentWeek:2}, LIB);
+  assert.deepEqual(harder.rejected, []);
+  assert.equal(harder.next.blocks.find(b => b.weeks.includes(3)).days.find(d => d.dow === 2).items[0].sets, 5);
+  for (const op of [{op:"bulk_load", delta:0}, {op:"bulk_load", delta:30, percent:true}, {op:"intensity", direction:"sideways"}])
+    assert.equal(C.applyOperations(p, {scope:"program", operations:[op]}, {currentWeek:2}, LIB).next, null, JSON.stringify(op));
+  assert.equal(C.applyOperations(p, {scope:"tomorrow", operations:[{op:"intensity", direction:"easier"}]}, {currentWeek:2, dow:2}, LIB).next, null);
+});
