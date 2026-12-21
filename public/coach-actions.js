@@ -4241,10 +4241,12 @@
       } else if (op.op === "reorder" || op.op === "superset") {
         // Exercise order and supersets reuse the reviewed planners: {op:"reorder", exercise, where:first|last|before|after|swap,
         // other} and {op:"superset", exercise, other, action:pair|unpair}. A weekday in "day" narrows it to that day.
+        // An exact calendar day resolved by the app wins: a weekday in the operation can't redirect a one-off change.
         const named = typeof op.day === "string" ? DAYS.indexOf(normalize(op.day).replace(/s$/, "")) : -1;
-        const opDow = named >= 0 ? named : scope === "today" || scope === "tomorrow" ? dow : null;
+        const opDow = exactCalendarDay ? dow : named >= 0 ? named : scope === "today" || scope === "tomorrow" ? dow : null;
         const ex = find(op.exercise), otherName = op.other || op.with || op.anchor, other = otherName ? find(otherName) : null;
-        if (!ex || (otherName && !other)) r = {invalid:`couldn’t match ${String(!ex ? op.exercise : otherName).slice(0, 40)}`};
+        if (exactCalendarDay && named >= 0 && named !== dow) r = {invalid:`that change names ${DAYS[named]}, but this review is for ${DAYS[dow]}`};
+        else if (!ex || (otherName && !other)) r = {invalid:`couldn’t match ${String(!ex ? op.exercise : otherName).slice(0, 40)}`};
         else if (op.op === "reorder") r = planExerciseOrder(next, {exId:ex.id, where:String(op.where || "").toLowerCase(), otherId:other?.id || null, dow:opDow, scope, currentWeek, week:targetWeek}, library);
         else r = other ? planSuperset(next, {action:op.action === "unpair" ? "unpair" : "pair", exId:ex.id, otherId:other.id, dow:opDow, scope, currentWeek, week:targetWeek}, library)
           : {invalid:"a superset needs two exercises"};

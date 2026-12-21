@@ -203,7 +203,7 @@
           scope: { type: "string", enum: ["today", "tomorrow", "week", "phase", "program"], description: "Target scope of the edit." },
           operations: {
             type: "array",
-            description: "Structured exercise/cardio operations ({op, exercise, to, sets, reps, weight, unit, rest, minutes, count, day, why}). Reorder: {op:\"reorder\", exercise, where:\"first\"|\"last\"|\"before\"|\"after\"|\"swap\", other}. Superset: {op:\"superset\", exercise, other, action:\"pair\"|\"unpair\"}.",
+            description: "Structured exercise/cardio operations ({op, exercise, to, sets, reps, weight, unit, rest, minutes, count, day, why}). Reorder: {op:\"reorder\", exercise, where:\"first\"|\"last\"|\"before\"|\"after\"|\"swap\", other} (a running workout takes last, before or swap). Superset: {op:\"superset\", exercise, other, action:\"pair\"|\"unpair\"}.",
             items: { type: "object" },
           },
         },

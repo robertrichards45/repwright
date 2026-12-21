@@ -4184,3 +4184,12 @@ test("structured edits reorder an exercise and pair a superset through the revie
   assert.equal(bad.next, null); assert.equal(bad.rejected.length, 1);
   assert.equal(C.applyOperations(p, {scope:"program", operations:[{op:"superset", exercise:"bench press"}]}, {currentWeek:2}, LIB).rejected.length, 1);
 });
+
+test("a one-off structured reorder keeps the calendar day the app resolved", () => {
+  const p = program();
+  const clash = C.applyOperations(p, {scope:"tomorrow", operations:[{op:"reorder", exercise:"lateral raise", where:"first", day:"Monday"}]}, {currentWeek:2, dow:2}, LIB);
+  assert.equal(clash.next, null); assert.match(clash.rejected[0], /names monday/);
+  const same = C.applyOperations(p, {scope:"tomorrow", operations:[{op:"reorder", exercise:"lateral raise", where:"first"}]}, {currentWeek:2, dow:2}, LIB);
+  assert.deepEqual(same.rejected, []);
+  assert.equal(same.next.blocks.find(b => b.weeks.includes(2)).days.find(d => d.dow === 2).items[0].exId, "dumbbell-lateral-raise");
+});

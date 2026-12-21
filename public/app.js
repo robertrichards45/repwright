@@ -24686,7 +24686,7 @@ function coachTodayOpsFromAi(ops){
     // "replace"/"change" with no new exercise but new numbers is a prescription for the same lift.
     if(n.op==="replace"&&!n.to&&["sets","reps","load","weight","rest"].some(f=>n[f]!=null))n.op="prescribe";
     n.load=n.load??(n.weight!=null?String(n.weight)+(n.unit?" "+n.unit:""):undefined);
-    n.rest=n.rest??n.rest_seconds??n.restSeconds;if(n.op==="replace")n.from=n.from??n.exercise;if(n.op==="order")n.before=n.before??n.other;return n;});
+    n.rest=n.rest??n.rest_seconds??n.restSeconds;if(n.op==="replace")n.from=n.from??n.exercise;if(n.op==="order"&&!n.where)n.before=n.before??n.other;return n;});
   for(const op of ops){
     const why=String(op?.why||op?.reason||"").slice(0,120);
     if(op?.op==="replace")out.push({op:"swap",exercise:op.from,to:op.to,minutes:op.minutes,sets:op.sets,reps:op.reps,rest:op.rest,why});
@@ -24696,6 +24696,11 @@ function coachTodayOpsFromAi(ops){
       const made=x&&kindOf(x)==="cardio"&&(op.minutes!=null||/min/i.test(String(op.reps||""))||op.count!=null)?RWCoachActions.addPrescription({...op,kind:"cardio"},x,prog()||{blocks:[]}):null;
       if(made?.items)for(const it of made.items)out.push({op:"add",exId:x.id,sets:it.sets,reps:it.reps,rest:it.rest||undefined,load:it.load||"",why,repeat:true});
       else out.push(x?{op:"add",exId:x.id,sets:Number(op.sets)||(kindOf(x)==="cardio"?1:3),reps:String(op.reps||(kindOf(x)==="cardio"?`${Number(op.minutes)||10} min`:"10")),rest:Number(op.rest)||undefined,why}:{op:"?"});}
+    // The structured contract's positions: today's order can put a lift last, before another, or trade two places.
+    // "first" and "after" have no today-only form, so they're reported as unsupported instead of guessed.
+    else if((op?.op==="order"||op?.op==="move")&&op.where){const w=String(op.where).toLowerCase();
+      out.push(w==="last"?{op:"move_last",exercise:op.exercise,why}:w==="before"&&op.other?{op:"order",exercise:op.exercise,other:op.other,before:true,why}:
+        w==="swap"&&op.other?{op:"order",exercise:op.exercise,other:op.other,why}:{op:"?"});}
     else if(op?.op==="order"||op?.op==="move")out.push(op.before?{op:"order",exercise:op.exercise,other:op.before,before:true,why}:op.position==="last"?{op:"move_last",exercise:op.exercise,why}:{op:"move_next",exercise:op.exercise,why,now:!!op.now});
     else if(op?.op==="prescribe"){
       let any=false;
