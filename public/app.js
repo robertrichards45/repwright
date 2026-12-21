@@ -21695,6 +21695,30 @@ async function coachExecuteUnifiedTool(name, rawArgs = {}) {
 
   if (c.tool === "plan_edit") return coachPlanEdit(c);
 
+  if (c.tool === "set" && c.action === "correct_history") {
+    // A finished earlier workout, through the same reviewed history planner as "yesterday my bench was 185 for 8 on
+    // the last set": the correction is shown for review, and a question or refusal comes back as what Coach said.
+    const days = ["sunday", "monday", "tuesday", "wednesday", "thursday", "friday", "saturday"];
+    const request = c.date === "last" ? { last: true } : c.date === "today" ? { daysAgo: 0 } : c.date === "yesterday" ? { daysAgo: 1 } : { weekday: days.indexOf(c.date) };
+    if (c.renameTo) request.renameTo = c.renameTo;
+    else {
+      request.exercise = c.exercise;
+      if (c.removeExercise) request.removeExercise = true;
+      else {
+        request.set = c.lastSet ? -1 : c.setIndex;
+        if (c.weight != null) { request.weight = c.weight; request.unit = c.unit || null; }
+        if (c.reps != null) request.reps = c.reps;
+      }
+    }
+    const before = pendingCoachChange(), asked = typeof coachChangeQuestion !== "undefined" ? coachChangeQuestion : null;
+    await coachHistory(null, request);
+    render();
+    const pending = pendingCoachChange();
+    if (pending && pending !== before) return { ok: true, saved: false, pending: true, text: "Prepared history correction review." };
+    const said = typeof CHAT !== "undefined" && Array.isArray(CHAT) ? String(CHAT.at(-1)?.content || "").slice(0, 300) : "";
+    if (typeof coachChangeQuestion !== "undefined" && coachChangeQuestion && coachChangeQuestion !== asked) return { ok: true, saved: false, question: true, text: said };
+    return { ok: false, saved: false, text: said || "Nothing changed." };
+  }
   if (c.tool === "set") {
     if (!ACTIVE) return { ok: false, saved: false, text: "Start a workout first before logging or correcting sets." };
     const next = typeof nextOpenSet === "function" ? nextOpenSet() : null;
