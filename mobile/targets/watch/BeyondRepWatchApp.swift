@@ -31,6 +31,8 @@ struct WatchLive: Codable {
   var completed: Int?
   var total: Int?
   var workoutId: String?
+  var controlKey: String?
+  var canDefer: Bool?
   var paused: Bool?
   var kind: String?
 }
@@ -367,12 +369,32 @@ final class PhoneLink: NSObject, ObservableObject, WCSessionDelegate {
 
   /// Sends a verified workout control to the phone. The phone remains the
   /// source of truth and applies the action only if the workout is still active.
-  func sendWorkoutControl(_ action: String, workoutId: String) {
+  func sendWorkoutControl(_ action: String, workoutId: String, controlKey: String? = nil) {
     guard ["skipRest", "skipExercise", "finishWorkout", "pauseWorkout", "resumeWorkout", "nextExercise", "previousExercise"].contains(action),
           !workoutId.isEmpty, WCSession.isSupported(), WCSession.default.activationState == .activated else { return }
     let actionId = UUID().uuidString
     controlActionID = actionId
-    let message: [String: Any] = ["action": action, "key": workoutId, "actionId": actionId, "at": Date().timeIntervalSince1970 * 1000]
+    var message: [String: Any] = ["action": action, "key": workoutId, "actionId": actionId, "at": Date().timeIntervalSince1970 * 1000]
+    if action == "skipExercise" || action == "nextExercise" {
+      guard let key = controlKey, WCSession.default.isReachable else {
+        notice = "Open BeyondRep on your iPhone to change exercises."
+        return
+      }
+      message["controlKey"] = key
+      notice = "Waiting for iPhone to confirm…"
+      WCSession.default.sendMessage(message, replyHandler: { reply in
+        guard reply["received"] as? Bool != true else { return }
+        DispatchQueue.main.async { if self.controlActionID == actionId { self.notice = "Could not deliver this change. Check your iPhone." } }
+      }) { _ in DispatchQueue.main.async {
+        if self.controlActionID == actionId { self.notice = "Could not deliver this change. Check your iPhone." }
+      } }
+      DispatchQueue.main.asyncAfter(deadline: .now() + 15) {
+        guard self.controlActionID == actionId else { return }
+        self.controlActionID = nil
+        self.notice = "Change not confirmed. Check your iPhone before trying again."
+      }
+      return
+    }
     if WCSession.default.isReachable {
       WCSession.default.sendMessage(message, replyHandler: nil) { _ in
         WCSession.default.transferUserInfo(message)
@@ -914,15 +936,15 @@ struct LiveNowView: View {
               link.sendWorkoutControl(live.paused == true ? "resumeWorkout" : "pauseWorkout", workoutId: id)
             }
             .font(.system(size: 11, weight: .semibold, design: .rounded))
-            if !finished {
-              Button("Next ex") { link.sendWorkoutControl("nextExercise", workoutId: id) }
+            if !finished, live.canDefer == true, let key = live.controlKey {
+              Button("Next ex") { link.sendWorkoutControl("nextExercise", workoutId: id, controlKey: key) }
                 .font(.system(size: 11, weight: .semibold, design: .rounded))
             }
           }
           .frame(maxWidth: .infinity)
           HStack(spacing: 6) {
-            if !finished {
-              Button("Skip exercise") { link.sendWorkoutControl("skipExercise", workoutId: id) }
+            if !finished, let key = live.controlKey {
+              Button("Skip exercise") { link.sendWorkoutControl("skipExercise", workoutId: id, controlKey: key) }
                 .font(.system(size: 11, weight: .semibold, design: .rounded))
             }
             Button("Finish workout", role: .destructive) { confirmingFinish = true }

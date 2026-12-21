@@ -12,11 +12,12 @@ function buildWatchHarness({ activeWorkout = null, comparePutOk = true } = {}) {
   };
 
   const pushed = [], toasts = [], diag = [], nativeMsgs = [];
+  let sequence = 0;
   let activeStore = activeWorkout ? JSON.parse(JSON.stringify(activeWorkout)) : null;
 
   const ctx = {
     window: {
-      RW_NATIVE: { watch: true, watchHealth: true, watchKeyV2: true, watchCoach: true, watchCoachVoice: true },
+      RW_NATIVE: { watch: true, watchHealth: true, watchKeyV2: true, watchControlV1: true, watchCoach: true, watchCoachVoice: true },
       RWCoachUnifiedTools: require("../public/coach-unified-tools.js"),
       addEventListener: () => {},
     },
@@ -58,7 +59,8 @@ function buildWatchHarness({ activeWorkout = null, comparePutOk = true } = {}) {
     isLift: () => true,
     exOf: () => ({ n: "Bench press" }),
     fmtW: w => (w ? String(w) : ""),
-    guidedWorkoutKey: a => a?.id || "active",
+    uid: () => "ticket-" + ++sequence,
+    guidedWorkoutKey: a => a && JSON.stringify(a),
     guidedSwapGuard: () => true,
     hasFinishableWorkoutLog: a => Boolean(a?.exercises?.some(e => e.sets?.some(s => s.done))),
     coachChatKey: () => "chat:owner",
@@ -94,10 +96,11 @@ function buildWatchHarness({ activeWorkout = null, comparePutOk = true } = {}) {
       pushed.push(summary);
     },
     RWDB: {
-      get: async (_s, k) => (k === "active" && ctx.ACTIVE ? JSON.parse(JSON.stringify(ctx.ACTIVE)) : null),
-      compareAndPutActive: async (_exp, draft) => {
-        if (!comparePutOk) return false;
-        ctx.ACTIVE = JSON.parse(JSON.stringify(draft));
+      guardsActiveWriteLease: true,
+      get: async (_s, k) => (k === "active" && activeStore ? JSON.parse(JSON.stringify(activeStore)) : null),
+      compareAndPutActive: async (expected, draft, guard) => {
+        if (!comparePutOk || expected !== ctx.guidedWorkoutKey(activeStore) || guard?.lease?.() === false) return false;
+        activeStore = JSON.parse(JSON.stringify(draft));
         return true;
       },
     },
@@ -110,7 +113,7 @@ function buildWatchHarness({ activeWorkout = null, comparePutOk = true } = {}) {
     slice("async function handleWatchCoachRequest(detail)", "async function handleWatchCoachVoice(detail)"),
     ctx
   );
-  return { ctx, pushed, toasts, diag, nativeMsgs };
+  return { ctx, pushed, toasts, diag, nativeMsgs, persistPhoneState() { activeStore = JSON.parse(JSON.stringify(ctx.ACTIVE)); } };
 }
 
 test("Watch state emits monotonic revisions, pause/resume atomic updates and unbound control rejection, actionId dedupe, and acks", async () => {
@@ -122,7 +125,7 @@ test("Watch state emits monotonic revisions, pause/resume atomic updates and unb
       { uid: "e2", name: "Lat pulldown", exId: "lat-pulldown", kind: "strength", sets: [{ id: "s2", w: "130", u: "lb", r: "10", done: false }] },
     ],
   };
-  const { ctx, pushed } = buildWatchHarness({ activeWorkout: active });
+  const { ctx, pushed, persistPhoneState } = buildWatchHarness({ activeWorkout: active });
 
   const s1 = ctx.watchSummary();
   const s2 = ctx.watchSummary();
@@ -152,6 +155,7 @@ test("Watch state emits monotonic revisions, pause/resume atomic updates and unb
   // Old Watch controls identify the workout only. If the phone finishes the
   // exercise shown on the Watch, a delayed tap must not touch the new exercise.
   ctx.ACTIVE.exercises[0].sets[0].done = true;
+  persistPhoneState();
   const before = JSON.stringify(ctx.ACTIVE);
   for (const action of ["nextExercise", "skipExercise", "previousExercise"]) {
     await ctx.handleWatchAction({ action, key: "w100", actionId: "old-" + action });
@@ -174,6 +178,42 @@ test("Watch state emits monotonic revisions, pause/resume atomic updates and unb
   await ctx.handleWatchAction(held[0]);
   assert.ok(ctx.ACTIVE.pausedAt);
   assert.equal(pushed.at(-1).ackActionId, "boot-pause");
+  assert.equal(pushed.at(-1).ackStatus, "applied");
+});
+
+test("Only a live exact Watch exercise ticket can mutate the captured workout; reload, progress and queued taps reject", async () => {
+  const active = {id:"w1", name:"Upper", exercises:["e1","e2","e3"].map((uid) => ({
+    uid,name:uid,kind:"strength",sets:[{id:"s-"+uid,r:"8",w:"20",done:false}],
+  }))};
+  const {ctx,pushed} = buildWatchHarness({activeWorkout:active});
+  const fresh = ctx.watchSummary().live.controlKey;
+  assert.ok(fresh);
+  const base = {action:"skipExercise", key:"w1", controlKey:fresh, at:Date.now()};
+  const before = JSON.stringify(ctx.ACTIVE);
+  await ctx.handleWatchAction({...base, actionId:"queued", queued:true});
+  assert.equal(JSON.stringify(ctx.ACTIVE), before);
+  assert.equal(pushed.at(-1).ackStatus, "rejected");
+  await ctx.handleWatchAction({...base, actionId:"old", at:Date.now() - 13000});
+  assert.equal(JSON.stringify(ctx.ACTIVE), before);
+
+  await ctx.handleWatchAction({...base, actionId:"valid"});
+  assert.equal(ctx.ACTIVE.exercises[0].skipped, "time");
+  assert.equal(pushed.at(-1).ackStatus, "applied");
+  const progressed = JSON.stringify(ctx.ACTIVE);
+  await ctx.handleWatchAction({...base, actionId:"stale-after-skip"});
+  assert.equal(JSON.stringify(ctx.ACTIVE), progressed);
+  assert.equal(pushed.at(-1).ackStatus, "rejected");
+  await ctx.handleWatchAction({...base, actionId:"valid"});
+  assert.equal(pushed.at(-1).ackStatus, "duplicate");
+  assert.equal(JSON.stringify(ctx.ACTIVE), progressed);
+
+  const newKey = ctx.watchSummary().live.controlKey;
+  vm.runInContext("watchMovementTicket = null", ctx);
+  await ctx.handleWatchAction({...base, controlKey:newKey, actionId:"before-reload"});
+  assert.equal(JSON.stringify(ctx.ACTIVE), progressed);
+  assert.equal(pushed.at(-1).ackStatus, "rejected");
+  await ctx.handleWatchAction({...base, action:"nextExercise", controlKey:ctx.watchSummary().live.controlKey, actionId:"defer-live"});
+  assert.deepEqual(Array.from(ctx.ACTIVE.exercises, e=>e.uid), ["e1","e3","e2"]);
   assert.equal(pushed.at(-1).ackStatus, "applied");
 });
 

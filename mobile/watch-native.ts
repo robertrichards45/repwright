@@ -15,6 +15,7 @@ export const watchCoachAvailable = typeof watch?.completeCoachRequest === 'funct
 
 // Exercise uid : set id, plus an optional fingerprint of what the watch shows (see watchSetKey in app.js).
 const WATCH_KEY = /^[A-Za-z0-9_-]{1,64}:[A-Za-z0-9_-]{1,64}(:[a-z0-9]{1,13})?$/;
+const CONTROL_KEY = /^w-[A-Za-z0-9_-]{1,64}$/;
 const WORKOUT_ID = /^[A-Za-z0-9:_-]{1,100}$/;
 const text = (v: unknown, n: number) => typeof v === 'string' && v.trim() ? v.trim().slice(0, n) : undefined;
 const num = (v: unknown, max = 10000) => Number.isFinite(v) && (v as number) >= 0 && (v as number) < max ? Math.round(v as number) : undefined;
@@ -39,6 +40,8 @@ export function watchPayload(message: unknown): string | null {
       target: text(l.target, 60), restEnd, restStart,
       key: typeof l.key === 'string' && WATCH_KEY.test(l.key) ? l.key : undefined, canLog: l.canLog === true && typeof l.key === 'string',
       next: text(l.next, 60), completed: num(l.completed, 1000), total: num(l.total, 1000),
+      controlKey: typeof l.controlKey === 'string' && CONTROL_KEY.test(l.controlKey) ? l.controlKey : undefined,
+      canDefer: l.canDefer === true,
       paused: typeof l.paused === 'boolean' ? l.paused : undefined,
       kind: l.kind === 'strength' || l.kind === 'cardio' ? l.kind : undefined,
       workoutId: typeof l.workoutId === 'string' && WORKOUT_ID.test(l.workoutId) ? l.workoutId : undefined } : undefined,
@@ -124,7 +127,7 @@ export function onWatchCoachVoice(listener: (request: {id:string}) => void): () 
 export function clearWatchCoachVoice(): void { try { watch?.clearCoachVoice?.(); } catch {} }
 
 const KEY = WATCH_KEY;
-export type QueuedWatchAction = { action: 'logSet' | 'startWorkout' | 'workoutEnded' | 'skipRest' | 'skipExercise' | 'finishWorkout'; key: string; at: number; via: 'message' | 'transfer'; saved?: boolean; actionId?: string; repDelta?: number; weightDelta?: number };
+export type QueuedWatchAction = { action: 'logSet' | 'startWorkout' | 'workoutEnded' | 'skipRest' | 'skipExercise' | 'nextExercise' | 'pauseWorkout' | 'resumeWorkout' | 'finishWorkout'; key: string; controlKey?: string; at: number; via: 'message' | 'transfer'; saved?: boolean; actionId?: string; repDelta?: number; weightDelta?: number };
 // Taps the watch queued while the phone was out of reach (oldest first). Taking them clears the phone's copy.
 export function takePendingWatchActions(): QueuedWatchAction[] {
   if (!watch?.takePending) return [];
@@ -134,11 +137,12 @@ export function takePendingWatchActions(): QueuedWatchAction[] {
   return raw.flatMap((x: any): QueuedWatchAction[] => {
     if (typeof x?.key !== 'string') return [];
     const ok = x.action === 'logSet' ? KEY.test(x.key) : x.action === 'startWorkout' ? x.key === 'today'
-      : ['workoutEnded', 'skipRest', 'skipExercise', 'finishWorkout'].includes(x.action) ? WORKOUT_ID.test(x.key) : false;
+      : ['workoutEnded', 'skipRest', 'skipExercise', 'nextExercise', 'pauseWorkout', 'resumeWorkout', 'finishWorkout'].includes(x.action) ? WORKOUT_ID.test(x.key) : false;
     if (!ok) return [];
     const repDelta = x.action === 'logSet' && Number.isInteger(x.repDelta) ? Math.max(-20, Math.min(20, x.repDelta)) : undefined;
     const weightDelta = x.action === 'logSet' && Number.isFinite(x.weightDelta) ? Math.max(-100, Math.min(100, x.weightDelta)) : undefined;
     return [{ action: x.action, key: x.key, at: Number.isFinite(x.at) ? Math.round(x.at) : Date.now(),
+      ...(typeof x.controlKey === 'string' && CONTROL_KEY.test(x.controlKey) ? {controlKey:x.controlKey} : {}),
       via: x.via === 'message' ? 'message' : 'transfer', ...(x.action === 'workoutEnded' ? { saved: x.saved === true } : {}),
       ...(repDelta ? { repDelta } : {}), ...(weightDelta ? { weightDelta } : {}),
       ...(typeof x.actionId === 'string' && WORKOUT_ID.test(x.actionId) ? { actionId:x.actionId } : {}) }];

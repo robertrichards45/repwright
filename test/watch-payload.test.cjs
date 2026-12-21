@@ -67,3 +67,24 @@ test("Watch receipt matching does not treat unrelated state progress as a saved 
   assert.ok(!src.includes("next.live?.key != self.sentKey"));
   assert.ok(src.includes("Waiting for iPhone to confirm the set."));
 });
+
+test("native queue preserves live control tickets and pause/resume through its real sanitizer", () => {
+  const src = fs.readFileSync(path.join(__dirname, "../mobile/watch-native.ts"), "utf8");
+  const stripped = require("node:module").stripTypeScriptTypes(src)
+    .replace(/^import .*\n/gm, "").replace(/^export /gm, "");
+  const mod = {};
+  const raw = [
+    {action:"nextExercise", key:"w1", actionId:"a1", controlKey:"w-ticket", via:"message", at:100},
+    {action:"skipExercise", key:"w1", actionId:"a2", controlKey:"invalid key", via:"transfer", at:101},
+    {action:"pauseWorkout", key:"w1", actionId:"a3", via:"message", at:102},
+    {action:"resumeWorkout", key:"w1", actionId:"a4", via:"message", at:103},
+  ];
+  new Function("exports", "requireOptionalNativeModule", stripped + "\nexports.consume = takePendingWatchActions;")(mod, () => ({takePending:()=>raw}));
+  const pending = mod.consume();
+  assert.deepEqual(pending.map(x=>x.action), raw.map(x=>x.action));
+  assert.equal(pending[0].controlKey, "w-ticket");
+  assert.equal(pending[0].actionId, "a1");
+  assert.equal(pending[0].via, "message");
+  assert.equal(pending[1].controlKey, undefined);
+  assert.equal(pending[1].via, "transfer");
+});

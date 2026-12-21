@@ -1282,7 +1282,18 @@ function pushWidgetSummary() {
 // Apple Watch: today's workout, and during a workout the current exercise, set, target and rest countdown.
 // Display only; the watch never logs anything. Sent only when something changed.
 let lastWatchSummary = "";
-let watchStateRev = 0, lastWatchAck = null, lastEndedWorkoutId = null;
+let watchStateRev = 0, lastWatchAck = null, lastEndedWorkoutId = null, watchMovementTicket = null;
+// Short opaque reference to the exact phone-owned workout snapshot, never a
+// guessed current exercise. Reloading the phone invalidates the old ticket.
+function watchExactMovement(workout, current) {
+  if (!window.RW_NATIVE?.watchControlV1 || !workout || !current?.uid || workout.interval || workout.phaseTimer || workout.pausedAt ||
+      restEnd > Date.now() || !["strength", "cardio"].includes(current.kind) || current.timed || current.assisted ||
+      current.sets?.some(z => z.done)) return null;
+  const snapshot = guidedWorkoutKey(workout);
+  if (watchMovementTicket?.snapshot !== snapshot || watchMovementTicket?.exerciseUid !== current.uid)
+    watchMovementTicket = {snapshot, exerciseUid:current.uid, key:"w-" + uid(), workoutId:String(workout.id)};
+  return watchMovementTicket;
+}
 const watchPlanReps = (e, z) => { const n = parseInt(String(z?.r || "").trim() || (String(e?.target?.reps || "").match(/\d+/) || [""])[0], 10);
   return Number.isInteger(n) && n > 0 && n <= 100 ? String(n) : ""; };
 function watchSummary() {
@@ -1311,12 +1322,14 @@ function watchSummary() {
       const reps = e.kind === "cardio" ? (z?.min ? `${z.min} min` : e.target?.reps || "") : (planReps || e.target?.reps || "");
       // A strength set can be logged from the watch as planned; the key names this exact set.
       const loggable = e.kind === "strength" && !e.timed && !e.assisted && !ACTIVE.interval && !!e.uid && !!z?.id && !!planReps;
+      const movement = watchExactMovement(ACTIVE, e);
       live = {workout:ACTIVE.name, exercise:e.name || exOf(e.exId)?.n, set:si + 1, sets:sets.length,
         key:loggable ? watchSetKey(e, z, planReps) : null, canLog:loggable,
         target:[weight, reps && (weight ? `× ${reps}` : String(reps))].filter(Boolean).join(" "),
         restEnd:restEnd > Date.now() ? restEnd : null, restStart:restEnd > Date.now() ? lastAt(list) : null,
         next:list[at + 1]?.name || "", completed, total, workoutId:String(ACTIVE.id),
-        paused:Boolean(ACTIVE.pausedAt), kind:e.kind || "strength"};
+        paused:Boolean(ACTIVE.pausedAt), kind:e.kind || "strength",
+        ...(movement ? {controlKey:movement.key, canDefer:list.slice(at + 1).some(next => work(next).some(z => !z.done)) && !e.deferCount} : {})};
     } else live = {workout:ACTIVE.name, exercise:"All sets done", completed, total, next:"Finish on your iPhone", workoutId:String(ACTIVE.id), paused:Boolean(ACTIVE.pausedAt)};
   }
   if (ACTIVE) lastEndedWorkoutId = null;
@@ -1436,11 +1449,14 @@ async function handleWatchAction(detail) {
   const actionId = typeof detail.actionId === "string" && detail.actionId ? detail.actionId : null;
   // These Watch versions send only the workout id, not the exercise or the
   // snapshot it showed. Never substitute the iPhone's current exercise.
-  if (detail.action === "skipExercise" || detail.action === "nextExercise" || detail.action === "previousExercise") {
-    ackWatchAction(actionId, "rejected", "Change exercises on your iPhone.");
+  const movement = detail.action === "skipExercise" || detail.action === "nextExercise";
+  if (detail.action === "previousExercise" || movement && (!window.RW_NATIVE?.watchControlV1 || !actionId || !appLoaded || detail.queued ||
+      !/^w-[A-Za-z0-9_-]{1,64}$/.test(detail.controlKey || "") || !Number.isFinite(detail.at) ||
+      Math.abs(Date.now() - detail.at) > 12000)) {
+    ackWatchAction(actionId, "rejected", "Open your iPhone to change exercises.");
     return;
   }
-  if (!["startWorkout", "workoutEnded", "skipRest", "finishWorkout", "pauseWorkout", "resumeWorkout", "logSet"].includes(detail.action)) return;
+  if (!movement && !["startWorkout", "workoutEnded", "skipRest", "finishWorkout", "pauseWorkout", "resumeWorkout", "logSet"].includes(detail.action)) return;
   // Only mark ids seen when actually processing. The boot queue re-enters
   // this handler, so marking a held action seen would discard it on replay.
   if (!appLoaded) {
@@ -1450,7 +1466,7 @@ async function handleWatchAction(detail) {
     return;
   }
   if (actionId) {
-    const identity = JSON.stringify([detail.action, detail.key, detail.repDelta ?? 0, detail.weightDelta ?? 0, detail.saved ?? null]);
+    const identity = JSON.stringify([detail.action, detail.key, detail.repDelta ?? 0, detail.weightDelta ?? 0, detail.saved ?? null, detail.controlKey ?? null]);
     if (seenWatchActionIds.has(detail.actionId)) {
       const entry = seenWatchActionIds.get(detail.actionId);
       if (entry.identity !== identity) {
@@ -1482,6 +1498,35 @@ async function handleWatchAction(detail) {
   }
 }
 async function applyWatchAction(detail, actionId) {
+  if (detail.action === "skipExercise" || detail.action === "nextExercise") {
+    const workout = ACTIVE, shown = watchSummary().live, target = watchMovementTicket;
+    const reject = () => ackWatchAction(actionId, "rejected", "Workout changed. Check your iPhone before changing exercises.");
+    if (!workout || !target || target.workoutId !== detail.key || shown?.controlKey !== detail.controlKey ||
+        target.key !== detail.controlKey || (detail.action === "nextExercise" && shown.canDefer !== true) ||
+        RWDB.guardsActiveWriteLease !== true) return reject();
+    const lease = () => ACTIVE === workout && guidedWorkoutKey(workout) === target.snapshot &&
+      watchSummary().live?.controlKey === detail.controlKey && Math.abs(Date.now() - detail.at) <= 12000;
+    if (!lease()) return reject();
+    let draft;
+    if (detail.action === "nextExercise") {
+      const next = RWAdjust.deferExercise(workout, target.exerciseUid);
+      if (!next?.ok) return reject();
+      draft = next.workout;
+    } else {
+      draft = JSON.parse(target.snapshot);
+      const exercise = draft.exercises.find(e => e.uid === target.exerciseUid);
+      if (!exercise) return reject();
+      exercise.skipped = "time";
+    }
+    if (!await RWDB.compareAndPutActive(target.snapshot, draft, {lease})) return reject();
+    const stored = await RWDB.get("kv", "active");
+    if (guidedWorkoutKey(stored) !== guidedWorkoutKey(draft) || ACTIVE !== workout) return reject();
+    ACTIVE = stored;
+    render();
+    ackWatchAction(actionId, "applied");
+    return;
+  }
+
   if (detail.action === "startWorkout" || detail.action === "workoutEnded") {
     if (detail.action === "startWorkout") { await startWorkoutFromWatch(detail); ackWatchAction(actionId, ACTIVE ? "applied" : "rejected", ACTIVE ? "" : "No planned workout today."); }
     else { await watchWorkoutEnded(detail); ackWatchAction(actionId, "applied"); }
@@ -1500,9 +1545,13 @@ async function applyWatchAction(detail, actionId) {
       const draft = JSON.parse(JSON.stringify(ACTIVE));
       if (detail.action === "pauseWorkout") draft.pausedAt = draft.pausedAt || Date.now();
       else delete draft.pausedAt;
-      const ok = await RWDB.compareAndPutActive(expected, draft, guidedSwapGuard);
+      const ok = await RWDB.compareAndPutActive(expected, draft);
       if (!ok) { ackWatchAction(actionId, "rejected", "Workout changed on iPhone."); return; }
-      ACTIVE = await RWDB.get("kv", "active").catch(() => draft);
+      const stored = await RWDB.get("kv", "active");
+      if (guidedWorkoutKey(stored) !== guidedWorkoutKey(draft)) {
+        ackWatchAction(actionId, "rejected", "Check your workout on iPhone."); return;
+      }
+      ACTIVE = stored;
       render();
       ackWatchAction(actionId, "applied");
       return;
