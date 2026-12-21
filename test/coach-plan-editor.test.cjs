@@ -136,6 +136,8 @@ function executor({active = null} = {}) {
   const take = (from, to) => { const a = src.indexOf(from), b = src.indexOf(to, a); assert.ok(a >= 0 && b > a, from); return src.slice(a, b); };
   const store = {mine:fiveDay()}, offered = [], writes = [];
   const ctx = {
+    SESS:[], coachPlanMovementIssue:()=>null, coachPlanMovementPolicy:()=>"", coachCardioScheduleGuard:()=>({}),
+    S:{}, coachKnownExercises:()=>LIB,
     RWCoachActions:C, EX:LIB, ACTIVE:active, DOWL:["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"],
     prog:() => store.mine, curWeek:() => 3, trainingDate:() => new Date(2026, 11, 21), route:() => "coach", render:() => {}, pushWatchSummary:() => {}, lastWatchSummary:"",
     blockFor:(p, wk) => p.blocks.find(b => b.weeks.includes(wk)),

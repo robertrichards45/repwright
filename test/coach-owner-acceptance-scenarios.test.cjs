@@ -22,6 +22,8 @@ function buildCoachExecutorHarness({ initialProgs, activeId = "p5", activeWorkou
   const ctx = {
     window: { RWCoachUnifiedTools, RWBlackBox: { record: () => {} }, RWMemory: { remove: (list, text) => ({ removed: list.some(x => x.text === text), list: list.filter(x => x.text !== text) }) } },
     RWCoachUnifiedTools,
+    SESS:[], coachPlanMovementIssue:()=>null, coachPlanMovementPolicy:()=>"", coachCardioScheduleGuard:()=>({}),
+    coachKnownExercises:()=>ctx.EX,
     RWCoachActions,
     RW: { FITNESS_GOALS: { strength: "Get stronger", general: "General health", muscle: "Build muscle" }, TRAINING_LEVELS: { new: "Beginner", intermediate: "Intermediate" }, EQUIP: { db: "Dumbbells", bw: "Bodyweight", bk: "Spin bike", el: "Elliptical" } },
     FITNESS_LIMITS: { knee: "Knee stress", shoulder: "Shoulder stress", spine: "Spine loading" },
@@ -96,6 +98,10 @@ function buildCoachExecutorHarness({ initialProgs, activeId = "p5", activeWorkou
     Date, Math, Number, String, Set, Array, Object, JSON,
   };
   ctx.RWDB.programLockConflict = () => null;
+  ctx.RWDB.compareAndPutScheduledProgram = async (id, expected, next, guard) =>
+    guard.matchesOccurrence(progStore.get(id), kvStore.get("state"),ctx.SESS,ctx.ACTIVE)
+      && ctx.RWDB.compareAndPutProgram(id, expected, next);
+
   vm.createContext(ctx);
   vm.runInContext(
     slice("const dayFor = (p, wk, dow) =>", "\n") + "\n" + slice("const dayHasWork = d =>", "\n") + "\n" + slice("const scheduledDayFor = (p, wk, dow) =>", "\n") + "\n" +
