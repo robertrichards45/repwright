@@ -164,3 +164,25 @@ test("program_build for wife (forOther + forPerson + name): neutral defaults, no
   assert.match(builder, /plan\.forOther\|\|plan\.preferences\?\.forOther\?btn\("savePlanLater","Save program \(keep my plan active\)"\)/);
   assert.doesNotMatch(appSrc.slice(appSrc.indexOf("function resolveCoachTargetProgram"), appSrc.indexOf("function coachNewPlanFields")), /activateProgram/);
 });
+
+
+test("structured program edits do not guess an unknown or ambiguous target", async () => {
+  const {ctx, offered} = newPlanHarness();
+  const mine = {id:"mine",name:"My training"};
+  const plan = {id:"wife1",name:"Strength 1",forPerson:"wife",forOther:true};
+  ctx.PROGS = {mine, wife1:plan, wife2:{id:"wife2",name:"Strength 2",forPerson:"wife",forOther:true}};
+  ctx.prog = () => mine;
+  assert.equal(ctx.resolveCoachTargetProgram({}), mine);
+  assert.equal(ctx.resolveCoachTargetProgram({programName:" Strength 1 "}), plan);
+  assert.equal(ctx.resolveCoachTargetProgram({programId:"wife1",programName:"wife"}), plan);
+  for (const target of [{programName:"wife"},{programName:"Strength"},{programName:"missing"},
+    {programId:"missing"},{programId:"missing",programName:"Strength 1"},{programId:"mine",programName:"Strength 1"}]) {
+    assert.equal(ctx.resolveCoachTargetProgram(target), null);
+    const reply = await ctx.coachExecuteUnifiedTool("workout_edit",
+      {scope:"today",operations:[{op:"remove",exercise:"Bench press"}],...target});
+    assert.equal(reply.ok,false);
+    assert.equal(reply.saved,false);
+    assert.match(reply.text,/exact program title/);
+  }
+  assert.equal(offered.length,0);
+});
