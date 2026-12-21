@@ -4073,6 +4073,18 @@ test("training days named as weekdays move every workout onto them, in order, fr
   assert.equal(C.planTrainingDays(phased, {dows:[2, 4, 6], currentWeek:1}).reason, "count");
 });
 
+test("a schedule moved by a day or two shifts every workout from next week, never across the week's edge", () => {
+  assert.deepEqual(C.parseScheduleShift("move all my workouts one day later"), {shift:1});
+  assert.deepEqual(C.parseScheduleShift("push everything back a day"), {shift:1});
+  assert.deepEqual(C.parseScheduleShift("shift my schedule two days earlier"), {shift:-2});
+  assert.equal(C.parseScheduleShift("move my Monday workout one day later"), null);
+  assert.equal(C.parseScheduleShift("move my workouts forward by a day"), null);
+  const p = {weeksTotal:4, blocks:[{name:"B", weeks:[1, 2, 3, 4], days:[{dow:1, name:"U", items:[]}, {dow:3, name:"L", items:[]}, {dow:5, name:"F", items:[]}]}]};
+  assert.deepEqual(C.planTrainingDays(p, {shift:1, currentWeek:1}).next.blocks.map(b => [b.weeks, b.days.map(d => d.dow)]), [[[1], [1, 3, 5]], [[2, 3, 4], [2, 4, 6]]]);
+  const sunday = {weeksTotal:4, blocks:[{name:"B", weeks:[1, 2, 3, 4], days:[{dow:1, name:"U", items:[]}, {dow:0, name:"S", items:[]}]}]};
+  assert.equal(C.planTrainingDays(sunday, {shift:1, currentWeek:1}).reason, "wrap");
+});
+
 test("a target said as a wish, a day said off and \"instead of … every week\" are read", () => {
   assert.deepEqual(C.parseNutrition("my protein should be 180"), { protein: { value: 180 } });
   assert.deepEqual(C.parseNutrition("I want to eat 2200 calories a day"), { calories: { value: 2200 } });
