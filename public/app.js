@@ -349,7 +349,7 @@ function serverHealthState(j){
     const provider = ["openai", "anthropic"].includes(j.provider) ? j.provider : null;
   return {commit:/^[0-9a-f]{7}$/.test(j.commit || "") ? j.commit : null, ai:!!(j.ai && provider), provider, passcode:!!j.passcode, deviceAccessEnabled:j.deviceAccess?.enabled===true,
       deviceAuthorized:j.deviceAccess?.authorized===true, paused:emergencyLivePolicy(j), guidedCueLookup:j.guidedCueLookup===true, checked:true, online:true, limits:j.limits && typeof j.limits === "object" ? j.limits : null,
-      disabled:Array.isArray(j.disabled) ? j.disabled.filter(x => typeof x === "string") : [], diagnostics:j.diagnostics === true, owner:j.owner === true};
+      disabled:Array.isArray(j.disabled) ? j.disabled.filter(x => typeof x === "string") : [], diagnostics:j.diagnostics === true, owner:j.owner === true, formCheck:j.formCheck === true};
 }
 let memoryHealthProbe=null, memoryHealthChecked=0;
 function syncCoachMemoryCapability(health){

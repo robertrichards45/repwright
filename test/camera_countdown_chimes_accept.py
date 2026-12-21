@@ -44,8 +44,11 @@ async def main():
         allowed_cues=[]
         async def route(q):
             if not q.request.url.startswith(BASE+"/"):return await q.abort()
-            if camera_voice_fixture and q.request.url.split("?")[0]==BASE+"/api/health":
-                return await q.fulfill(json={"ok":True,"ai":True,"provider":"openai","passcode":True})
+            if q.request.url.split("?")[0]==BASE+"/api/health":
+                flags={"formCheck":True}
+                if camera_voice_fixture: flags.update(ai=True,provider="openai",passcode=True)
+                actual=await q.fetch()
+                return await q.fulfill(response=actual,json={**(await actual.json()),**flags})
             if consented_voice_fixture and q.request.method=="POST" and q.request.url==BASE+"/api/guided-voice":
                 allowed_cues.append(q.request.post_data_json)
                 return await q.fulfill(status=503,json={"error":"Loopback fixture: no audio"})
