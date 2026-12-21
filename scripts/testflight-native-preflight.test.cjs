@@ -13,7 +13,7 @@ function fixture(){
       NSHealthShareUsageDescription:"Heart rate",
       NSHealthUpdateUsageDescription:"BeyondRep does not write health data",
       NSLocationAlwaysAndWhenInUseUsageDescription:"Outdoor workouts",
-      UIBackgroundModes:["location"]},entitlements:{"com.apple.developer.healthkit":true}}}}};
+      UIBackgroundModes:[...new Set([...(p.UIBackgroundModes||[]),"location"])]},entitlements:{"com.apple.developer.healthkit":true}}}}};
 }
 test("evaluated native configuration is compatible without claiming device proof",()=>{
   const r=checkNativePreflight(source,fixture());
@@ -44,7 +44,7 @@ for(const [label,mutate] of [
 ]) test("reject "+label,x=>{const f=fixture();mutate(f);assert.throws(()=>checkNativePreflight(source,f),/iOS preflight/);});
 test("enabled background audio requires evaluated audio mode",()=>{
   const changed=structuredClone(source);changed.plugins.find(p=>p[0]==="expo-audio")[1].enableBackgroundPlayback=true;
-  const f=fixture();assert.throws(()=>checkNativePreflight(changed,f),/background audio/);
+  const f=fixture();f._internal.modResults.ios.infoPlist.UIBackgroundModes=["location"];assert.throws(()=>checkNativePreflight(changed,f),/background audio/);
   f._internal.modResults.ios.infoPlist.UIBackgroundModes.push("audio");
   assert.equal(checkNativePreflight(changed,f).status,"PASS");
 });

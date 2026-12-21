@@ -200,7 +200,9 @@
       parameters: {
         type: "object",
         properties: {
-          scope: { type: "string", enum: ["today", "tomorrow", "week", "phase", "program"], description: "Target scope of the edit." },
+          scope: { type: "string", enum: ["today", "tomorrow", "week", "next_week", "phase", "program"], description: "Target scope: week means this week only; next_week means the following training week only. Use next_week for requests that specifically name next week." },
+          programName: { type: "string", description: "Optional saved program title or participant name (e.g. \"Wife's 12-Week Strength\") when modifying a non-active saved program instead of the user's active plan." },
+          programId: { type: "string", description: "Optional saved program id when targeting a specific saved program." },
           operations: {
             type: "array",
             description: "Structured exercise/cardio operations ({op, exercise, to, sets, reps, weight, unit, rest, minutes, count, day, why}). Reorder: {op:\"reorder\", exercise, where:\"first\"|\"last\"|\"before\"|\"after\"|\"swap\", other} (a running workout takes last, before or swap). Superset: {op:\"superset\", exercise, other, action:\"pair\"|\"unpair\"}.",
@@ -218,15 +220,17 @@
       parameters: {
         type: "object",
         properties: {
-          name: { type: "string", description: "Optional program title." },
-          goal: { type: "string", description: "Primary fitness goal (e.g. strength, hypertrophy, general, fatLoss, endurance, athletic)." },
-          weeks: { type: "number", description: "Program length in weeks (1 to 12)." },
+          name: { type: "string", description: "Optional program title (e.g. \"Wife's 12-Week Strength\")." },
+          forOther: { type: "boolean", description: "True when the plan is for someone other than this app's user (e.g. a spouse or friend): their own goal, experience, equipment and limitations apply, not the saved profile's." },
+          forPerson: { type: "string", description: "Optional participant label when building a plan for someone else (e.g. \"wife\", \"spouse\", \"training partner\")." },
+          goal: { type: "string", enum: ["general", "fatloss", "muscle", "bodybuilding", "strength", "powerlifting", "conditioning", "consistency"], description: "Primary goal for the person the plan is for (muscle = build muscle/hypertrophy, conditioning = endurance)." },
+          weeks: { type: "number", description: "Program length in weeks; the Builder uses 4, 6, 8, 12, 16 or 24 (rounded up)." },
           daysPerWeek: { type: "number", description: "Training days per week (1 to 7)." },
           sessionMinutes: { type: "number", description: "Session duration in minutes (15 to 120)." },
-          split: { type: "string", description: "Split preference: auto, full, upperLower, ppl, pushPull, bodyPart." },
-          experience: { type: "string", description: "Training experience: beginner, intermediate, advanced." },
-          equipment: { type: "array", items: { type: "string" }, description: "Available equipment override." },
-          limitations: { type: "array", items: { type: "string" }, description: "Joint/physical limitations to protect." },
+          split: { type: "string", enum: ["auto", "focusedAuto", "full", "upperLower", "ppl", "upperLowerFull", "pplul", "arnold", "bodypart", "torsoLimbs", "anteriorPosterior", "powerbuilding"], description: "Split; auto lets the Builder choose, focusedAuto = no full-body days." },
+          experience: { type: "string", enum: ["new", "returning", "intermediate", "experienced", "advanced", "competitive", "professional"], description: "Training experience of the person the plan is for (new = beginner)." },
+          equipment: { type: "array", items: { type: "string", enum: ["bb", "rk", "bn", "db", "cb", "lp", "mc", "sm", "kb", "bd", "pb", "dp", "ez", "tb", "lm", "sl", "mb", "bs", "bk", "el", "rw", "tm", "cy", "ab", "sk", "st", "tr", "br", "bw"] }, description: "Equipment the person has, when it differs from the saved profile: bb barbell, rk rack, bn bench, db dumbbells, cb cable, lp leg press, mc gym machines, sm Smith, kb kettlebells, bd bands, pb pull-up bar, dp dip station, ez EZ bar, tb trap bar, lm landmine, sl sled, mb medicine ball, bs belt squat, bk spin bike, el elliptical, rw rower, tm treadmill, cy outdoor bike, ab air bike, sk ski erg, st stair climber, tr TRX, br battle ropes, bw bodyweight only." },
+          limitations: { type: "array", items: { type: "string", enum: ["spine", "knee", "shoulder", "wrist", "impact"] }, description: "Movement limitations to protect (spine loading, knee stress, shoulder stress, wrist stress, high impact). Put anything more specific in notes." },
           excludeExercises: { type: "array", items: { type: "string" }, description: "Exercises to exclude." },
           includeExercises: { type: "array", items: { type: "string" }, description: "Preferred exercises to include." },
           deloadFrequency: { type: "number", description: "Insert a deload week every N weeks (e.g. 4)." },
@@ -245,11 +249,20 @@
       parameters: {
         type: "object",
         properties: {
-          action: { type: "string", enum: ["move_day", "skip_day", "swap_days", "add_day", "rename_day", "training_days", "rest_days", "shift_days", "deload", "missed"], description: "Schedule action." },
-          fromDay: { type: "string", description: "Source weekday or workout day name." },
+          action: { type: "string", enum: ["move_day", "skip_day", "swap_days", "add_day", "rename_day", "training_days", "rest_days", "shift_days", "deload", "missed"], description: "For a request to remove, cancel, or skip a whole workout on today or tomorrow, use skip_day with fromDay today or tomorrow. Do not remove its exercises individually; the calendar workout and its warm-up and cooldown must go together." },
+          programName: { type: "string", description: "Optional saved program title or participant name (e.g. \"Wife's 12-Week Strength\")." },
+          programId: { type: "string", description: "Optional saved program id." },
+          fromDay: { type: "string", description: "Source weekday or workout day name, or today/tomorrow for one-time skip_day." },
           toDay: { type: "string", description: "Target weekday or workout day name." },
-          scope: { type: "string", enum: ["week", "phase", "program"], description: "Move or swap only: week for a one-time change; phase or program only when requested. Omit when unclear." },
-          name: { type: "string", description: "New workout day name for rename_day." },
+          scope: { type: "string", enum: ["week", "phase", "program"], description: "Move, swap, add_day or skip_day: week for a one-time change; phase or program only when requested. Omit when unclear (the app asks)." },
+          name: { type: "string", description: "New workout day name for add_day or rename_day." },
+          workoutType: { type: "string", enum: ["lifting", "cardio", "recovery", "mobility", "rest"], description: "Workout category for add_day." },
+          exercises: {
+            type: "array",
+            description: "Structured exercises/cardio blocks for add_day (e.g. [{exercise:'Elliptical — steady', minutes:20}, {exercise:'Spin bike — steady', minutes:15}]).",
+            items: { type: "object" },
+          },
+          notes: { type: "string", description: "Optional day notes." },
           days: { type: "array", items: { type: "string" }, description: "Ordered training weekdays for training_days, or the rest weekdays for rest_days." },
           count: { type: "integer", description: "For shift_days: days to move every workout, 1 or 2 later (positive) or earlier (negative)." },
           week: { type: "string", description: "For a one-week deload: \"this\", \"next\" or a program week number." },
@@ -285,10 +298,18 @@
       parameters: {
         type: "object",
         properties: {
-          action: { type: "string", enum: ["log_saved", "edit", "remove", "move"], description: "Nutrition diary action." },
+          action: { type: "string", enum: ["log_saved", "log_entry", "edit", "remove", "move", "set_targets"], description: "Nutrition diary action." },
           foodName: { type: "string", description: "Food item name." },
           meal: { type: "string", enum: ["breakfast", "lunch", "dinner", "snack"], description: "Meal slot." },
           quantity: { type: "number", description: "Portion multiplier (0.1 to 10)." },
+          calories: { type: "number", description: "Calories for log_entry." },
+          protein: { type: "number", description: "Protein grams for log_entry." },
+          carbs: { type: "number", description: "Carbohydrate grams for log_entry." },
+          fat: { type: "number", description: "Fat grams for log_entry." },
+          calGoal: { type: "number", description: "Daily calorie target for set_targets." },
+          proteinGoal: { type: "number", description: "Daily protein target (g) for set_targets." },
+          carbsGoal: { type: "number", description: "Daily carbohydrate target (g) for set_targets." },
+          fatGoal: { type: "number", description: "Daily fat target (g) for set_targets." },
           date: { type: "string", description: "Day (today, yesterday, or YYYY-MM-DD)." },
         },
         required: ["action"],
@@ -303,6 +324,12 @@
         type: "object",
         properties: {
           goal: { type: "string", description: "Primary training goal (e.g. strength, hypertrophy, fat loss, endurance)." },
+          daysPerWeek: { type: "number", description: "Preferred training days per week (1 to 7)." },
+          sessionMin: { type: "number", description: "Preferred session length in minutes (10 to 120)." },
+          units: { type: "string", enum: ["lb", "kg"], description: "Preferred weight unit." },
+          experience: { type: "string", description: "Updated training experience level." },
+          equipment: { type: "array", items: { type: "string" }, description: "Updated available equipment keys." },
+          limitations: { type: "array", items: { type: "string" }, description: "Updated movement limitations." },
           avoidAdd: { type: "string", description: "Exercise or movement to avoid." },
           avoidRemove: { type: "string", description: "Exercise or movement to stop avoiding." },
         },
@@ -443,9 +470,7 @@
     }
 
     if (shortName === "command") {
-      const text = cleanStr(args.text, 240);
-      if (!text) return { ok: false, error: "Command text is required." };
-      return { ok: true, tool: "command", call: { tool: "command", text } };
+      return { ok: false, error: "Generic command text is disabled; select a structured BeyondRep capability." };
     }
 
     if (shortName === "batch") {
@@ -479,35 +504,41 @@
     }
 
     if (shortName === "program_build") {
-      const goal = cleanStr(args.goal || "general", 40) || "general";
-      const weeks = Math.max(1, Math.min(12, Math.round(Number(args.weeks) || 4)));
-      const daysPerWeek = Math.max(1, Math.min(7, Math.round(Number(args.daysPerWeek || args.days) || 4)));
-      const sessionMinutes = Math.max(15, Math.min(120, Math.round((Number(args.sessionMinutes || args.minutes) || 45) / 5) * 5));
+      // Only what was actually said is passed on: an unsaid detail comes from the profile or the Builder, never a
+      // default injected here.
+      const num = v => v == null || v === "" ? null : Number(v);
+      const goal = cleanStr(args.goal || "", 40);
+      const weeksRaw = num(args.weeks), daysRaw = num(args.daysPerWeek ?? args.days), minutesRaw = num(args.sessionMinutes ?? args.minutes);
+      const weeks = Number.isFinite(weeksRaw) && weeksRaw > 0 ? Math.max(1, Math.min(52, Math.round(weeksRaw))) : null;
+      const daysPerWeek = Number.isFinite(daysRaw) && daysRaw > 0 ? Math.max(1, Math.min(7, Math.round(daysRaw))) : null;
+      const sessionMinutes = Number.isFinite(minutesRaw) && minutesRaw > 0 ? Math.max(10, Math.min(120, Math.round(minutesRaw / 5) * 5)) : null;
       const split = cleanStr(args.split || "auto", 24) || "auto";
       const experience = cleanStr(args.experience || "", 24);
       const name = args.name ? cleanStr(args.name, 80) : undefined;
+      const forPerson = args.forPerson ? cleanStr(args.forPerson, 40) : undefined;
+      const forOther = args.forOther === true || Boolean(forPerson);
       const notes = args.notes || args.outcome ? cleanStr(args.notes || args.outcome, 400) : undefined;
-      const cleanList = (arr, max = 16) => Array.isArray(arr) ? arr.map(x => cleanStr(x, 60)).filter(Boolean).slice(0, max) : [];
-      const deloadFrequency = args.deloadFrequency != null ? Math.max(2, Math.min(8, Math.round(Number(args.deloadFrequency) || 4))) : (weeks >= 8 ? 4 : 0);
+      const cleanList = (arr, max = 16) => Array.isArray(arr) ? arr.map(x => cleanStr(x, 60)).filter(Boolean).slice(0, max) : null;
+      const deloadFrequency = args.deloadFrequency != null ? Math.max(2, Math.min(8, Math.round(Number(args.deloadFrequency) || 4))) : null;
+      const lists = {equipment:cleanList(args.equipment), limitations:cleanList(args.limitations), excludeExercises:cleanList(args.excludeExercises), includeExercises:cleanList(args.includeExercises)};
       return {
         ok: true,
         tool: "program_build",
         call: {
           tool: "program_build",
           ...(name ? { name } : {}),
-          goal,
-          weeks,
-          daysPerWeek,
-          sessionMinutes,
+          ...(goal ? { goal } : {}),
+          ...(weeks ? { weeks } : {}),
+          ...(daysPerWeek ? { daysPerWeek } : {}),
+          ...(sessionMinutes ? { sessionMinutes } : {}),
           split,
           ...(experience ? { experience } : {}),
-          equipment: cleanList(args.equipment),
-          limitations: cleanList(args.limitations),
-          excludeExercises: cleanList(args.excludeExercises),
-          includeExercises: cleanList(args.includeExercises),
-          deloadFrequency,
+          ...Object.fromEntries(Object.entries(lists).filter(([, v]) => v)),
+          ...(deloadFrequency ? { deloadFrequency } : {}),
           includeCardio: args.includeCardio !== false,
           includeWarmupCooldown: args.includeWarmupCooldown !== false,
+          ...(forOther ? { forOther: true } : {}),
+          ...(forPerson ? { forPerson } : {}),
           ...(notes ? { notes } : {}),
         },
       };
@@ -515,21 +546,22 @@
 
     if (shortName === "workout_edit") {
       const scope = String(args.scope || "").trim();
-      if (!["today", "tomorrow", "week", "phase", "program"].includes(scope)) return { ok: false, error: "Unsupported workout_edit scope." };
+      if (!["today", "tomorrow", "week", "next_week", "phase", "program"].includes(scope)) return { ok: false, error: "Unsupported workout_edit scope." };
       const ops = Array.isArray(args.operations) ? args.operations.slice(0, 25).filter(o => o && typeof o === "object") : [];
       if (!ops.length) return { ok: false, error: "workout_edit requires at least one structured operation." };
       const fresh = ops.find(o => o.op === "new_plan");
       if (fresh) {
         return validateToolCall("beyondrep_program_build", {
-          goal: fresh.goal || "general",
-          weeks: fresh.weeks || 4,
-          daysPerWeek: fresh.days || 4,
-          sessionMinutes: fresh.minutes || 45,
-          split: fresh.split || "auto",
-          notes: fresh.outcome || "",
+          ...(fresh.name ? {name: fresh.name} : {}),
+          goal: fresh.goal, weeks: fresh.weeks, daysPerWeek: fresh.days, sessionMinutes: fresh.minutes,
+          split: fresh.split || "auto", notes: fresh.outcome || "",
+          ...(fresh.forOther === true ? {forOther: true} : {}),
+          ...(fresh.forPerson ? {forPerson: fresh.forPerson} : {}),
         });
       }
-      return { ok: true, tool: "workout_edit", call: { tool: "workout_edit", scope, operations: ops } };
+      const programName = args.programName ? cleanStr(args.programName, 80) : undefined;
+      const programId = args.programId ? cleanStr(args.programId, 60) : undefined;
+      return { ok: true, tool: "workout_edit", call: { tool: "workout_edit", scope, ...(programName ? { programName } : {}), ...(programId ? { programId } : {}), operations: ops } };
     }
 
     if (shortName === "schedule") {
@@ -544,7 +576,9 @@
       const choice = args.choice && ["today", "skip"].includes(String(args.choice)) ? String(args.choice) : undefined;
       const changesSchedule = action === "move_day" || action === "swap_days";
       const scope = args.scope == null ? undefined : String(args.scope).trim();
-      if (scope !== undefined && (!changesSchedule || !["week", "phase", "program"].includes(scope))) return {ok:false, error:"Unsupported schedule scope."};
+      if (scope !== undefined && (!(changesSchedule || action === "skip_day" || action === "add_day") || !["week", "phase", "program"].includes(scope))) return {ok:false, error:"Unsupported schedule scope."};
+      // Taking a whole workout off the schedule needs to know which one; it never defaults to today.
+      if (action === "skip_day" && !fromDay) return {ok:false, error:"skip_day requires fromDay (the workout day to take off the schedule)."};
       if (changesSchedule && (!fromDay || !toDay)) return {ok:false, error:"Both schedule days are required."};
       if (action === "training_days" && (!days || !days.length)) return { ok: false, error: "training_days requires at least one weekday." };
       if (action === "rename_day" && (!fromDay || !name)) return { ok: false, error: "rename_day requires fromDay and name." };
@@ -569,7 +603,12 @@
         if (!week || !(week === "this" || week === "next" || /^(?:[1-9]|[1-4]\d|5[0-2])$/.test(week))) return { ok: false, error: "deload requires week (this, next or 1 to 52) or every." };
         return { ok: true, tool: "schedule", call: { tool: "schedule", action, week } };
       }
-      return { ok: true, tool: "schedule", call: { tool: "schedule", action, fromDay, toDay, name, days, choice, scope } };
+      const programName = args.programName ? cleanStr(args.programName, 80) : undefined;
+      const programId = args.programId ? cleanStr(args.programId, 60) : undefined;
+      const workoutType = args.workoutType && ["lifting", "cardio", "recovery", "mobility", "rest"].includes(String(args.workoutType)) ? String(args.workoutType) : undefined;
+      const exercises = Array.isArray(args.exercises) ? args.exercises.slice(0, 20).filter(e => e && typeof e === "object") : undefined;
+      const notes = args.notes ? cleanStr(args.notes, 240) : undefined;
+      return { ok: true, tool: "schedule", call: { tool: "schedule", action, fromDay, toDay, name, days, choice, scope, ...(programName ? { programName } : {}), ...(programId ? { programId } : {}), ...(workoutType ? { workoutType } : {}), ...(exercises?.length ? { exercises } : {}), ...(notes ? { notes } : {}) } };
     }
 
     if (shortName === "set") {
@@ -591,21 +630,32 @@
 
     if (shortName === "nutrition") {
       const action = String(args.action || "").trim();
-      if (!["log_saved", "edit", "remove", "move"].includes(action)) return { ok: false, error: "Unsupported nutrition action." };
+      if (!["log_saved", "log_entry", "edit", "remove", "move", "set_targets"].includes(action)) return { ok: false, error: "Unsupported nutrition action." };
       const foodName = args.foodName ? cleanStr(args.foodName, 100) : undefined;
       const meal = args.meal && ["breakfast", "lunch", "dinner", "snack"].includes(String(args.meal)) ? String(args.meal) : undefined;
       const quantity = args.quantity != null ? Number(args.quantity) : undefined;
       if (quantity !== undefined && (!Number.isFinite(quantity) || quantity < 0.1 || quantity > 10)) return { ok: false, error: "Quantity must be between 0.1 and 10." };
+      const numOpt = (v, min, max) => v != null && Number.isFinite(Number(v)) && Number(v) >= min && Number(v) <= max ? Math.round(Number(v) * 10) / 10 : undefined;
+      const calories = numOpt(args.calories, 0, 10000), protein = numOpt(args.protein, 0, 1000), carbs = numOpt(args.carbs, 0, 1500), fat = numOpt(args.fat, 0, 1000);
+      const calGoal = numOpt(args.calGoal, 500, 10000), proteinGoal = numOpt(args.proteinGoal, 20, 600), carbsGoal = numOpt(args.carbsGoal, 0, 1200), fatGoal = numOpt(args.fatGoal, 10, 400);
       const date = args.date ? cleanStr(args.date, 24) : undefined;
-      return { ok: true, tool: "nutrition", call: { tool: "nutrition", action, foodName, meal, quantity, date } };
+      return { ok: true, tool: "nutrition", call: { tool: "nutrition", action, foodName, meal, quantity, date, ...(calories !== undefined ? { calories } : {}), ...(protein !== undefined ? { protein } : {}), ...(carbs !== undefined ? { carbs } : {}), ...(fat !== undefined ? { fat } : {}), ...(calGoal !== undefined ? { calGoal } : {}), ...(proteinGoal !== undefined ? { proteinGoal } : {}), ...(carbsGoal !== undefined ? { carbsGoal } : {}), ...(fatGoal !== undefined ? { fatGoal } : {}) } };
     }
 
     if (shortName === "profile") {
       const goal = args.goal ? cleanStr(args.goal, 60) : undefined;
       const avoidAdd = args.avoidAdd ? cleanStr(args.avoidAdd, 80) : undefined;
       const avoidRemove = args.avoidRemove ? cleanStr(args.avoidRemove, 80) : undefined;
-      if (!goal && !avoidAdd && !avoidRemove) return { ok: false, error: "Provide goal, avoidAdd, or avoidRemove." };
-      return { ok: true, tool: "profile", call: { tool: "profile", goal, avoidAdd, avoidRemove } };
+      const daysPerWeek = args.daysPerWeek != null && Number.isInteger(Number(args.daysPerWeek)) && Number(args.daysPerWeek) >= 1 && Number(args.daysPerWeek) <= 7 ? Number(args.daysPerWeek) : undefined;
+      const sessionMin = args.sessionMin != null && Number.isFinite(Number(args.sessionMin)) && Number(args.sessionMin) >= 10 && Number(args.sessionMin) <= 120 ? Math.round(Number(args.sessionMin) / 5) * 5 : undefined;
+      const units = args.units && ["lb", "kg"].includes(String(args.units)) ? String(args.units) : undefined;
+      const experience = args.experience ? cleanStr(args.experience, 32) : undefined;
+      const equipment = Array.isArray(args.equipment) ? args.equipment.map(x => cleanStr(x, 24)).filter(Boolean).slice(0, 30) : undefined;
+      const limitations = Array.isArray(args.limitations) ? args.limitations.map(x => cleanStr(x, 24)).filter(Boolean).slice(0, 10) : undefined;
+      if (!goal && !avoidAdd && !avoidRemove && daysPerWeek === undefined && sessionMin === undefined && !units && !experience && !equipment?.length && !limitations?.length) {
+        return { ok: false, error: "Provide at least one profile field to update." };
+      }
+      return { ok: true, tool: "profile", call: { tool: "profile", goal, avoidAdd, avoidRemove, ...(daysPerWeek !== undefined ? { daysPerWeek } : {}), ...(sessionMin !== undefined ? { sessionMin } : {}), ...(units ? { units } : {}), ...(experience ? { experience } : {}), ...(equipment?.length ? { equipment } : {}), ...(limitations?.length ? { limitations } : {}) } };
     }
 
     if (shortName === "owner_dev") {

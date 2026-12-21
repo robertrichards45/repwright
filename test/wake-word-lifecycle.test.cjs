@@ -79,3 +79,65 @@ test("wake.failed Black Box events flow through repair-manager.js (issue -> disp
     fs.rmSync(diagDir, { recursive: true, force: true });
   }
 });
+
+test("locked-screen spoken workout cues and music coexistence: enableBackgroundPlayback=true and playGuidedCue runs when locked", () => {
+  const appJson = JSON.parse(fs.readFileSync(path.join(root, "mobile/app.json"), "utf8"));
+  const audioPlugin = appJson.expo.plugins.find(p => Array.isArray(p) && p[0] === "expo-audio");
+  assert.equal(audioPlugin?.[1]?.enableBackgroundPlayback, true);
+  assert.equal(audioPlugin?.[1]?.enableBackgroundRecording, false);
+
+  const guidedNative = fs.readFileSync(path.join(root, "mobile/guided-native.ts"), "utf8");
+  const playCueFn = guidedNative.slice(guidedNative.indexOf("export async function playGuidedCue"));
+  assert.equal(/AppState\.currentState !== 'active'/.test(playCueFn), false);
+  assert.match(playCueFn, /shouldPlayInBackground:\s*true/);
+  assert.match(playCueFn, /interruptionMode:\s*'duckOthers'/);
+  assert.match(playCueFn, /interruptionMode:\s*'mixWithOthers'/);
+});
+
+test("buildDeviceReport produces sanitized physical-device diagnostics covering all required subsystems", () => {
+  const D = require("../public/diagnostics");
+  const rep = D.buildDeviceReport({
+    appVersion: "1.5.1",
+    nativeBuild: "11",
+    webBuild: "8881dcf",
+    platform: "ios",
+    audioState: "cue",
+    routeKind: "bluetooth",
+    bluetooth: true,
+    wakeArmed: true,
+    visibilityState: "hidden",
+    backgroundTransitions: 2,
+    nativeNotificationArmed: true,
+    externalPlaying: true,
+    musicInterruptions: 1,
+    musicRestored: 1,
+    watch: { supported: true, paired: true, installed: true, reachable: true },
+    lastSaveVerified: true,
+  });
+  assert.equal(rep.builds.appVersion, "1.5.1");
+  assert.equal(rep.audioSession.bluetooth, true);
+  assert.equal(rep.watch.reachable, true);
+  assert.equal(rep.timers.nativeNotificationArmed, true);
+  assert.equal(rep.music.restoredCount, 1);
+  assert.equal(rep.coachAndPersistence.lastSaveVerified, true);
+  assert.equal(rep.anomalies.length, 0);
+
+  const bad = D.buildDeviceReport({
+    wakeEnabled: true,
+    wakeArmed: false,
+    audioState: "interrupted",
+    musicInterruptions: 2,
+    musicRestored: 1,
+    lastSaveVerified: false,
+    watch: { paired: true, installed: true },
+    watchSyncFailed: true,
+  });
+  assert.ok(bad.anomalies.some(a => a.code === "wake.failed"));
+  assert.ok(bad.anomalies.some(a => a.code === "voice.cutoff"));
+  assert.ok(bad.anomalies.some(a => a.code === "music.interrupted"));
+  assert.ok(bad.anomalies.some(a => a.code === "ui_sync.failed"));
+  assert.ok(bad.anomalies.some(a => a.code === "watch.update_failed"));
+  assert.ok(bad.recommendedRecovery.includes("rearm_wake"));
+  assert.ok(bad.recommendedRecovery.includes("recover_audio_session"));
+  assert.ok(bad.recommendedRecovery.includes("resync_watch"));
+});

@@ -27,7 +27,8 @@
           "NSAllowsArbitraryLoadsForMedia": false,
           "NSAllowsLocalNetworking": true
         },
-        "ITSAppUsesNonExemptEncryption": false
+        "ITSAppUsesNonExemptEncryption": false,
+        "UIBackgroundModes": ["audio", "location"]
       }
     },
     "plugins": [
@@ -41,7 +42,7 @@
         "NSHealthUpdateUsageDescription": "When you turn it on, BeyondRep saves your finished workouts to Apple Health so they count in Fitness and Activity.",
         "background": false
       }],
-      ["expo-audio", {"enableBackgroundRecording": false, "enableBackgroundPlayback": false, "recordAudioAndroid": false}],
+      ["expo-audio", {"enableBackgroundRecording": false, "enableBackgroundPlayback": true, "recordAudioAndroid": false}],
       ["expo-speech-recognition", {
         "microphonePermission": "BeyondRep uses the microphone when you start Live Coach or a guided workout check-in.",
         "speechRecognitionPermission": "BeyondRep recognizes your guided workout commands on this iPhone."
