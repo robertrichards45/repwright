@@ -4073,6 +4073,16 @@ test("training days named as weekdays move every workout onto them, in order, fr
   assert.equal(C.planTrainingDays(phased, {dows:[2, 4, 6], currentWeek:1}).reason, "count");
 });
 
+test("rest days named as weekdays leave the other weekdays to train on", () => {
+  assert.deepEqual(C.parseTrainingDays("make Wednesday and Sunday my rest days"), {dows:[1, 2, 4, 5, 6], rest:[3, 0]});
+  assert.deepEqual(C.parseTrainingDays("my rest days are Wed and Sun"), {dows:[1, 2, 4, 5, 6], rest:[3, 0]});
+  assert.deepEqual(C.parseTrainingDays("I want Wednesdays and Sundays off"), {dows:[1, 2, 4, 5, 6], rest:[3, 0]});
+  assert.equal(C.parseTrainingDays("make Friday a rest day"), null);
+  const p = {weeksTotal:4, blocks:[{name:"B", weeks:[1, 2, 3, 4], days:[{dow:1, name:"U", items:[]}, {dow:3, name:"L", items:[]}]}]};
+  const r = C.planTrainingDays(p, {dows:[1, 2, 4, 5, 6], currentWeek:1});
+  assert.equal(r.reason, "count"); assert.equal(r.planDays, 2);
+});
+
 test("a schedule moved by a day or two shifts every workout from next week, never across the week's edge", () => {
   assert.deepEqual(C.parseScheduleShift("move all my workouts one day later"), {shift:1});
   assert.deepEqual(C.parseScheduleShift("push everything back a day"), {shift:1});
