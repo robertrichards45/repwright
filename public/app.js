@@ -403,18 +403,32 @@ function appUpdateProbes(){
     cameraOpen:route()==="camera"||!!document.querySelector("video[data-live],.camera-live"),
   };
 }
+const currentWebBuild=()=>document.querySelector('meta[name="rw-web-build"]')?.content||String(WEB_BUILD);
+async function hardReloadAppBundle(bustCache=true){
+  try{
+    if(typeof caches!=="undefined"&&caches.keys){
+      const ks=await caches.keys();
+      await Promise.all(ks.filter(k=>k.startsWith("rw-")&&k!=="rw-vendor"&&k!=="rw-exercise-art").map(k=>caches.delete(k)));
+    }
+  }catch{}
+  if(bustCache){
+    const next=`${location.pathname}?rw_u=${Date.now()}${location.hash}`;
+    location.replace(next);
+  }else location.reload();
+}
 function startAutomaticUpdates(){
   const U=window.RWAppUpdate;
   if(!U||appUpdate)return;
   appUpdate=U.create({
     localStorage, sessionStorage, fetch:(url,init)=>fetch(url,init),
     fetchHealth:()=>readServerHealth(),
+    currentBuild:()=>document.querySelector('meta[name="rw-web-build"]')?.content||null,
     registration:()=>navigator.serviceWorker?.getRegistration?.()??Promise.resolve(null),
     online:()=>navigator.onLine!==false,
     visible:()=>!document.hidden,
     probes:appUpdateProbes,
     hash:()=>location.hash, scrollY:()=>window.scrollY,
-    reload:()=>location.reload(),
+    reload:()=>{void hardReloadAppBundle(true);},
     nativeVersion:()=>window.RW_NATIVE?.version||null,
     onNativeUpdate:minimum=>{
       // Only the web content updates itself. A native shell this old needs TestFlight or the App Store.
@@ -14421,7 +14435,7 @@ VIEWS.settings = () => { const st = S.settings; const tg = (k, l) => `<label cla
     ["settingsAI","AI & privacy","you"],["settingsData","Backups","more"]];
   return `<div class="stack settings-page"><header class="card settings-overview">
     <div class="row between"><h1>Settings</h1><a class="btn sm" href="#profile">Fitness profile</a></div>
-    <div class="row between settings-version"><span class="small mute">Web build ${WEB_BUILD}${window.RW_NATIVE?.version ? " · iPhone app " + esc(window.RW_NATIVE.version) : ""} · updates install automatically</span><button class="btn sm ghost" data-act="reloadBuild">Reload app update</button></div>
+    <div class="row between settings-version"><span class="small mute">Web ${esc(currentWebBuild())}${SERVER.commit ? " (" + esc(SERVER.commit) + ")" : ""}${window.RW_NATIVE?.version ? " · iPhone app " + esc(window.RW_NATIVE.version) + (window.RW_NATIVE.build ? " (" + esc(window.RW_NATIVE.build) + ")" : "") : ""}${SERVER.web && currentWebBuild() !== SERVER.web ? " · update ready" : ""} · updates install automatically</span><button class="btn sm ghost" data-act="reloadBuild">Reload app update</button></div>
   </header>
   <nav class="settings-shortcuts" aria-label="Settings sections">${sections.map(([id,label,icon])=>`<button type="button" class="btn" data-settings-jump="${id}">${ic(icon,18)} ${label}</button>`).join("")}</nav>
   <div class="card stack"><h3 id="settingsTraining" tabindex="-1">Workout day</h3><label class="f">Start of workout day<input type="time" id="workoutDayStartSetting" value="${RWDB.workoutDayStart(S)}"></label><p class="small mute">Defaults to midnight. For night shifts, set 03:00 to keep the previous workout day until 3 AM local time. You can also ask Coach to change this setting. This does not change nutrition dates, logged timestamps or reminder times.</p></div>
@@ -31134,7 +31148,7 @@ document.addEventListener("click", async e => {
           }).catch(done);
         });
       }
-      if (!ACTIVE && location.href === settingsUrl && b.isConnected) location.reload();
+      if (!ACTIVE && location.href === settingsUrl && b.isConnected) await hardReloadAppBundle(true);
       else if (b.isConnected) { b.disabled = false; b.textContent = "Reload app update"; }
       break;
     }

@@ -102,3 +102,15 @@ test("consumeReload reports a recent automatic reload and the saved place once",
 test("invalid fingerprints are ignored",()=>{
   const h=harness();h.c.noteHealth({web:"<script>"});assert.equal(h.c.state().baseline,null);h.c.stop();
 });
+test("stale cached page currentBuild detects server update immediately on first health check",async()=>{
+  const local=memory(),session=memory();
+  const c=U.create({now:()=>1e12,localStorage:local,sessionStorage:session,
+    currentBuild:()=>A,
+    fetchHealth:async()=>({web:B}),fetch:async()=>({ok:true}),
+    registration:async()=>null,online:()=>true,visible:()=>true,probes:()=>safe,
+    hash:()=>"#today",scrollY:()=>0,reload:()=>{}});
+  await c.check("open");
+  assert.equal(c.state().baseline,A);
+  assert.equal(c.state().target,B);
+  c.stop();
+});
