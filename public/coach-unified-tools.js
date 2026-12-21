@@ -348,11 +348,11 @@
     {
       type: "function",
       name: "beyondrep_nutrition",
-      description: "Log a previously saved meal portion or edit/remove/move an existing food diary entry.",
+      description: "Log a previously saved meal portion, edit/remove/move an existing food diary entry, copy yesterday's diary into today, or clear a whole day's diary.",
       parameters: {
         type: "object",
         properties: {
-          action: { type: "string", enum: ["log_saved", "log_entry", "edit", "remove", "move", "set_targets"], description: "Nutrition diary action." },
+          action: { type: "string", enum: ["log_saved", "log_entry", "edit", "remove", "move", "set_targets", "copy_day", "clear_day"], description: "Nutrition diary action. copy_day copies all of yesterday's entries into today; clear_day removes every entry from today's or yesterday's diary (date today or yesterday)." },
           foodName: { type: "string", description: "Food item name." },
           meal: { type: "string", enum: ["breakfast", "lunch", "dinner", "snack"], description: "Meal slot." },
           quantity: { type: "number", description: "Portion multiplier (0.1 to 10)." },
@@ -715,7 +715,7 @@
 
     if (shortName === "nutrition") {
       const action = String(args.action || "").trim();
-      if (!["log_saved", "log_entry", "edit", "remove", "move", "set_targets"].includes(action)) return { ok: false, error: "Unsupported nutrition action." };
+      if (!["log_saved", "log_entry", "edit", "remove", "move", "set_targets", "copy_day", "clear_day"].includes(action)) return { ok: false, error: "Unsupported nutrition action." };
       const foodName = args.foodName ? cleanStr(args.foodName, 100) : undefined;
       const meal = args.meal && ["breakfast", "lunch", "dinner", "snack"].includes(String(args.meal)) ? String(args.meal) : undefined;
       const quantity = args.quantity != null ? Number(args.quantity) : undefined;
@@ -724,6 +724,8 @@
       const calories = numOpt(args.calories, 0, 10000), protein = numOpt(args.protein, 0, 1000), carbs = numOpt(args.carbs, 0, 1500), fat = numOpt(args.fat, 0, 1000);
       const calGoal = numOpt(args.calGoal, 500, 10000), proteinGoal = numOpt(args.proteinGoal, 20, 600), carbsGoal = numOpt(args.carbsGoal, 0, 1200), fatGoal = numOpt(args.fatGoal, 10, 400);
       const date = args.date ? cleanStr(args.date, 24) : undefined;
+      if (action === "copy_day" && date && date.toLowerCase() !== "today") return { ok: false, error: "copy_day copies yesterday's diary into today only." };
+      if (action === "clear_day" && date && !["today", "yesterday"].includes(date.toLowerCase())) return { ok: false, error: "clear_day clears today's or yesterday's diary only." };
       return { ok: true, tool: "nutrition", call: { tool: "nutrition", action, foodName, meal, quantity, date, ...(calories !== undefined ? { calories } : {}), ...(protein !== undefined ? { protein } : {}), ...(carbs !== undefined ? { carbs } : {}), ...(fat !== undefined ? { fat } : {}), ...(calGoal !== undefined ? { calGoal } : {}), ...(proteinGoal !== undefined ? { proteinGoal } : {}), ...(carbsGoal !== undefined ? { carbsGoal } : {}), ...(fatGoal !== undefined ? { fatGoal } : {}) } };
     }
 
