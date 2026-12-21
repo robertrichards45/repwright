@@ -164,6 +164,7 @@ function createEntitlementStore(filePath = "", { now = () => new Date() } = {}) 
   }
 
   function recordPurchase({ subject, tier, transactionId, expiresAtMs, familyShared = false } = {}) {
+    return withDiskLock(() => {
     const id = String(subject || "").trim();
     const tx = String(transactionId || "").trim();
     if (!/^[A-Za-z0-9_-]{1,96}$/.test(id) || !VALID_TIERS.has(tier) || !tx) {
@@ -221,6 +222,7 @@ function createEntitlementStore(filePath = "", { now = () => new Date() } = {}) 
       return { ok: false, error: "Durable purchase write failed." };
     }
     return { ok: true, entitlements: resolveForAccount(id) };
+    });
   }
 
   function resolveForAccount(subject) {
@@ -239,6 +241,7 @@ function createEntitlementStore(filePath = "", { now = () => new Date() } = {}) 
   }
 
   function claimTransaction(transactionId, subject) {
+    return withDiskLock(() => {
     const tx = String(transactionId || "").trim();
     const id = String(subject || "").trim();
     if (!tx || !id) return { ok: false, error: "Invalid transaction claim." };
@@ -259,6 +262,7 @@ function createEntitlementStore(filePath = "", { now = () => new Date() } = {}) 
       return { ok: false, error: "Durable transaction claim write failed." };
     }
     return { ok: true };
+    });
   }
 
   function revokeByTransaction(transactionId, reason = "Apple REVOKE/REFUND") {

@@ -20,6 +20,7 @@ const { evaluateOperations } = require("./owner-ops-monitor");
 const { createOwnerAutomationStore } = require("./owner-automation-store");
 const { createRepairPipeline } = require("./repair-manager");
 const { CODEX_AUDIT_FINDINGS } = require("./repair-agent");
+const { UNIFIED_REALTIME_TOOLS } = require("./public/coach-unified-tools");
 const requestGate = createRequestGate(process.env);
 if (requestGate.invalid.length) console.warn("AI paused: invalid limit settings:", requestGate.invalid.join(", "));
 
@@ -314,7 +315,8 @@ async function aiTask(b) {
       if (!messages.length) throw new ProviderError("Send at least one coach message.", 400);
       // Hybrid routing: the app marks complex or ambiguous turns "strong"; usage is still recorded as dialogue.
       const strong = b.tier === "strong";
-      return {text: await completeAi("dialogue", {system:sys, messages, maxTokens:1500}, 0, strong ? "dialogue-strong" : "dialogue"), tier:strong ? "strong" : "standard"};
+      const tools = b.unifiedTools === true ? UNIFIED_REALTIME_TOOLS : undefined;
+      return {text: await completeAi("dialogue", {system:sys, messages, maxTokens:1500, tools}, 0, strong ? "dialogue-strong" : "dialogue"), tier:strong ? "strong" : "standard", nativeTools:Boolean(tools)};
     }
     case "trainingPlan": {
       const grounding = "Treat evidence records as reference data. Apply findings only to comparable populations and follow the fixed prescription constraints. Use the supplied sources only. Return structured prescriptions without citations or prose.";
@@ -378,6 +380,7 @@ const server = http.createServer(async (req, res) => {
         reports:FEEDBACK.enabled, diagnostics:DIAG.enabled, owner:!!DIAG.ownerReady, coachMemory:MEMORY_STORE.enabled, audioCache:audioCacheReady, guidedCueLookup:audioCacheReady,
         limits:{perMinute:PER_MINUTE, daily:requestGate.dailyLimit > 0 ? requestGate.dailyLimit : null},
         disabled:SWITCHES.disabled,
+        formCheck:process.env.RW_ENABLE_FORM_CHECK === "1",
         bundleId:process.env.RW_APPLE_BUNDLE_ID || "com.robert.repwright",
         serverVersion:require("./package.json").version,
         appVersion:(() => { try { return require("./mobile/app.json").expo.version; } catch { return null; } })(),
