@@ -557,6 +557,10 @@ async def main():
         r = await say("undo that")
         await expect(r).to_contain_text("Undone.")
         await restored(); check(True, "undo put both workouts back on their days")
+        # "Make <two weekdays> my rest days" leaves five days to train on, but the plan has two, so it says how many rest days it has
+        r = await say(f"make {DOWL[(today + 3) % 7]} and {DOWL[(today + 5) % 7]} my rest days")
+        await expect(r).to_contain_text("so it has 5 rest days, not 2")
+        check(await page.evaluate(BLOCKS) == original, "rest days that don't fit the plan save nothing")
         # "Move all my workouts one day later/earlier": both workouts shift by a day from next week, never across the week's edge
         mon = lambda d: (d + 6) % 7
         planned = [today, (today + 1) % 7]

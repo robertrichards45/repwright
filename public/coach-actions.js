@@ -3334,8 +3334,19 @@
     const WD = "(?:sun|mon|tues?|wed(?:nes)?|thu(?:rs?)?|fri|sat(?:ur)?)(?:day)?s?";
     const list = `${WD}(?:(?:,? and |, | )${WD})+`;
     const m = new RegExp(`^(?:i (?:want|would like|'d like|need) to (?:train|work out|workout|lift|go to the gym)|(?:let's |lets )?(?:train|work out|lift)|(?:change|set|switch|move) (?:my |the )?(?:training|workout|gym|lifting) days to|(?:change|set|switch|move) (?:all )?(?:my |the )?(?:workouts|sessions|training) to|my (?:training|workout|gym|lifting) days (?:are|should be|will be)|my (?:workouts|sessions) (?:are|should be|will be)|i (?:can )?(?:only )?train) (?:on )?(${list})(?: (?:every week|each week|from now on|going forward|instead))?$`).exec(t);
+    const days = list => list.split(/,? and |, | /).map(w => w.replace(/s$/, "")).map(w => DAYS.findIndex(d => d.startsWith(w.slice(0, 3)))).filter(i => i >= 0);
+    // "Make Wednesday and Sunday my rest days", "my rest days are Wed and Sun", "I want Wednesdays and Sundays off": the other
+    // weekdays are the training days.
+    const rest = !m && (new RegExp(`^(?:make|set) (${list}) (?:my |the )?(?:rest|off|recovery) days(?: (?:every week|from now on|going forward))?$`).exec(t)
+      || new RegExp(`^my (?:rest|off|recovery) days (?:are|should be|will be) (${list})(?: (?:every week|from now on|going forward))?$`).exec(t)
+      || new RegExp(`^i (?:want|would like|'d like|need) (?:to (?:rest|have) )?(?:on )?(${list}) off(?: (?:every week|from now on|going forward))?$`).exec(t));
+    if (rest) {
+      const off = days(rest[1]);
+      if (off.length < 2 || new Set(off).size !== off.length) return null;
+      return {dows:[0, 1, 2, 3, 4, 5, 6].filter(d => !off.includes(d)), rest:off};
+    }
     if (!m) return null;
-    const dows = m[1].split(/,? and |, | /).map(w => w.replace(/s$/, "")).map(w => DAYS.findIndex(d => d.startsWith(w.slice(0, 3)))).filter(i => i >= 0);
+    const dows = days(m[1]);
     if (dows.length < 2 || new Set(dows).size !== dows.length) return null;
     return {dows};
   }
@@ -3396,7 +3407,7 @@
       count++;
     }
     // Every future phase has to fit: changing only some of them would leave the rest on the old days.
-    if (mismatch != null) return {invalid:`Your plan has ${mismatch} training ${mismatch === 1 ? "day" : "days"} a week${count ? " in a later phase" : ""}, so name ${mismatch} weekdays, or say “make my plan ${target.length} days a week” first. Nothing changed.`, reason:"count"};
+    if (mismatch != null) return {invalid:`Your plan has ${mismatch} training ${mismatch === 1 ? "day" : "days"} a week${count ? " in a later phase" : ""}, so name ${mismatch} weekdays, or say “make my plan ${target.length} days a week” first. Nothing changed.`, reason:"count", planDays:mismatch};
     if (!count) {
       if (mismatch != null) return {invalid:`Your plan has ${mismatch} training ${mismatch === 1 ? "day" : "days"} a week, so name ${mismatch} weekdays, or say “make my plan ${target.length} days a week” first. Nothing changed.`, reason:"count"};
       return {invalid:`Your plan already trains on ${target.map(day).join(", ")}. Nothing changed.`, reason:"same"};
