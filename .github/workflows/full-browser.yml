@@ -190,6 +190,7 @@ jobs:
             test/coach_redesign_accept.py \
             test/coach_schedule_words_accept.py \
             test/coach_ai_today_accept.py \
+            test/coach_boolean_save_accept.py \
             test/coach_tools_accept.py \
             test/coach_safety_hold_accept.py \
             test/coach_tool_commands_accept.py \

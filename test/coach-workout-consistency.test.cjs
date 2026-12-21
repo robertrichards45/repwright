@@ -71,7 +71,7 @@ test("continuous Week 2+ sequence: remove suitcase carry tomorrow & all future, 
     },
     compareAndPutProgram: async (id, _expected, next) => {
       PROGS[id] = JSON.parse(JSON.stringify(next));
-      return { saved: true };
+      return true;
     },
   };
 
@@ -166,13 +166,13 @@ test("continuous Week 2+ sequence: remove suitcase carry tomorrow & all future, 
     operations: [{ op: "prescribe", exercise: "Lat pulldown", sets: 4, reps: "8" }],
   });
   assert.equal(lastApplyResult.ok, false);
-  assert.match(lastApplyResult.message, /Could not verify saved program update/);
+  assert.match(lastApplyResult.message, /couldn’t confirm the plan saved/i);
 
   // Step 5: Undo restoration via compareAndPutProgram restores the prior snapshot cleanly
   forceStaleReadback = false;
   const currentJson = JSON.stringify(PROGS["p-seq"]);
   const restored = await ctx.RWDB.compareAndPutProgram("p-seq", currentJson, JSON.parse(JSON.stringify(initialProg)));
-  assert.equal(restored.saved, true);
+  assert.equal(restored, true);
   PROGS["p-seq"] = await ctx.RWDB.get("programs", "p-seq");
   assert.equal(PROGS["p-seq"].blocks.find(b => b.weeks.includes(2)).days.find(d => d.dow === 1).items.length, 4);
 });

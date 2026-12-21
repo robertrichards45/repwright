@@ -179,6 +179,7 @@
       timer?.unref?.();
     }
 
+    if (baseline) settle(baseline);
     return {
       check, noteHealth, noteWorkerUpdate, apply, schedule,
       noteInput() { lastInput = now(); },

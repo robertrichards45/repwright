@@ -21354,15 +21354,12 @@ async function coachExecuteUnifiedTool(name, rawArgs = {}) {
         }
         const expectedJson = JSON.stringify(p);
         await offerCoachChange(null, { title: `Structured ${c.scope} update`, scopeLabel: c.scope, rows: res.rows || [] }, async () => {
-          if (typeof RWDB.compareAndPutProgram === "function") {
-            const cmp = await RWDB.compareAndPutProgram(p.id, expectedJson, res.next, null);
-            if (!cmp?.saved) return { ok: false, stale: true, message: "Your plan changed before saving. Ask me again." };
-          } else {
-            await RWDB.put("programs", p.id, res.next);
-          }
+          if (typeof RWDB.compareAndPutProgram !== "function") return {ok:false,message:"Reopen BeyondRep before editing this plan."};
+          const written = await RWDB.compareAndPutProgram(p.id, expectedJson, res.next);
+          if (written !== true) return { ok: false, stale: true, message: "Your plan changed before saving. Ask me again." };
           const back = await RWDB.get("programs", p.id).catch(() => null);
           if (!back || JSON.stringify(back) !== JSON.stringify(res.next)) {
-            return { ok: false, message: "Could not verify saved program update in storage." };
+            return {ok:false,reason:"unverified",message:"I couldn’t confirm the plan saved. Reopen Plan to check before retrying."};
           }
           if (c.scope === "today" && S?.dayOverrides?.[todayKey]?.type === "moved" && typeof applyScheduleChange === "function") {
             const nextSched = scheduleFields();
