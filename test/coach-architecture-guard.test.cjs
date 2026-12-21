@@ -60,3 +60,21 @@ test("Architecture guard: legacy phrase-regex counts in coach-actions.js and coa
     `coach-intent.js .test( regex count grew from 105 baseline to ${intentRegexCount}; add structured AI tools instead of phrase regexes`
   );
 });
+
+test("Ordinary natural-language requests pass through CoachActions/CoachIntent to AI without false interception", () => {
+  const actions = require("../public/coach-actions");
+  const intent = require("../public/coach-intent");
+  const naturalRequests = [
+    "I'm exhausted from work today, can we adjust my week?",
+    "Move Friday's cardio to today and swap elliptical for bike",
+    "My knees feel beat up after yesterday, let's ease up on squats",
+    "Can you explain why my bench press stalled this month?",
+    "I only have dumbbells and a pull-up bar at this hotel",
+  ];
+  for (const q of naturalRequests) {
+    assert.equal(actions.parseStartTodayWorkout(q), null, `False start interception on: ${q}`);
+    assert.equal(actions.isUnsupportedWorkoutStart(q), false, `False unsupported-start rejection on: ${q}`);
+    const classified = intent.classify(q);
+    assert.ok(!classified || !classified.handled, `Premature intent block on: ${q}`);
+  }
+});
