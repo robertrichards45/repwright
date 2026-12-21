@@ -215,3 +215,62 @@ test("Voice & Personality decoupling: distinct voices, speeds, behaviors, and in
   assert.match(overrideSession.instructions, /Active personality: Drill Instructor/);
   assert.equal(typeof P.behaviorFor("supportive"), "string");
 });
+
+test("AC-004 native OpenAI tool calling, AC-007 multi-instance entitlement lock, Check My Form flag, and Watch voice-first", async () => {
+  const os = require("node:os");
+  const { UNIFIED_REALTIME_TOOLS } = require("../public/coach-unified-tools");
+  const { requestCompletion } = require("../ai-provider");
+  const { createEntitlementStore } = require("../entitlement-store");
+  const { FEATURES } = require("../feature-switches");
+
+  // AC-004: OpenAI Responses API native tools + function_call extraction
+  let capturedBody = null;
+  const text = await requestCompletion(
+    { name: "openai", key: "fixture", model: "gpt-6-luna" },
+    {
+      system: "Coach",
+      messages: [{ role: "user", content: "Start a 90 second rest timer" }],
+      maxTokens: 200,
+      tools: UNIFIED_REALTIME_TOOLS,
+    },
+    async (_url, init) => {
+      capturedBody = JSON.parse(init.body);
+      return new Response(JSON.stringify({
+        status: "completed",
+        output: [
+          { type: "message", content: [{ type: "output_text", text: "Starting your 90s rest." }] },
+          { type: "function_call", name: "beyondrep_timer", arguments: JSON.stringify({ action: "start_rest", seconds: 90 }) },
+        ],
+      }), { status: 200 });
+    }
+  );
+  assert.ok(Array.isArray(capturedBody.tools) && capturedBody.tools.length === UNIFIED_REALTIME_TOOLS.length);
+  assert.match(text, /```beyondrep-tools/);
+  assert.match(text, /"tool":"timer"/);
+
+  // AC-007: Multi-instance entitlement store reload under lock preserves concurrent writes
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "rw-ent-multi-"));
+  try {
+    const filePath = path.join(dir, "entitlements.json");
+    const storeA = createEntitlementStore(filePath);
+    const storeB = createEntitlementStore(filePath);
+    assert.equal(storeA.recordPurchase({ subject: "acct_a", tier: "pro", transactionId: "tx_a" }).ok, true);
+    assert.equal(storeB.recordPurchase({ subject: "acct_b", tier: "elite", transactionId: "tx_b" }).ok, true);
+    const storeC = createEntitlementStore(filePath);
+    assert.equal(storeC.resolveForAccount("acct_a").tier, "pro");
+    assert.equal(storeC.resolveForAccount("acct_b").tier, "elite");
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+
+  // Check My Form reversible feature flag
+  assert.equal(FEATURES["form-check"], "Check My Form");
+  const appJs = fs.readFileSync(path.join(__dirname, "..", "public", "app.js"), "utf8");
+  assert.match(appJs, /const formCheckEnabled = \(\) => Boolean\(SERVER\.formCheck \|\| S\.settings\?\.ownerFormCheckPreview\)/);
+
+  // Apple Watch voice-first Talk to Coach & Stay open default
+  const watchSwift = fs.readFileSync(path.join(__dirname, "..", "mobile", "targets", "watch", "BeyondRepWatchApp.swift"), "utf8");
+  assert.match(watchSwift, /@FocusState private var inputFocused: Bool/);
+  assert.match(watchSwift, /@AppStorage\("watchStayOpenWorkouts"\) private var stayOpenDuringWorkouts = true/);
+  assert.match(watchSwift, /Tap & Speak/);
+});

@@ -2254,7 +2254,7 @@ VIEWS.today = () => {
     ${coach}
     ${eventTodayCard()}${nativeUpdateCard()}
     <div class="today-feature-grid">
-      <a class="today-feature today-photo-surface" href="#camera"${photo(cat === "lower" ? "upper" : "lower")}>${ic("camera",22)}<span><b>Camera coach</b><small>Check your form</small></span>${ic("chev",16)}</a>
+      ${formCheckEnabled() ? `<a class="today-feature today-photo-surface" href="#camera"${photo(cat === "lower" ? "upper" : "lower")}>${ic("camera",22)}<span><b>Camera coach</b><small>Check your form</small></span>${ic("chev",16)}</a>` : ""}
       <a class="today-feature today-photo-surface" href="#photos"${photo(cat === "full" ? "cardio" : "full")}>${ic("image",22)}<span><b>Progress photos</b><small>Compare your progress</small></span>${ic("chev",16)}</a>
     </div>
     <nav class="today-shortcuts" aria-label="Workout shortcuts">
@@ -13981,7 +13981,7 @@ const moreGroups = () => [
   ["Training", [["plan","Program & routines"],["build","Build a program"],["event","Train for an event"],["review","Program review"],...(PROGS["robert-12wk"] ? [["import","Original 12-week plan"]] : []),["pause","Pause for travel or time off"],["fitnesstests","Fitness test preparation"]]],
   ["Coach", [["coach","Coach chat"],["coachcenter","Coach briefing & insights"],["coachmemory","What Coach knows about me"]]],
   ["Body & nutrition", [["fuel","Nutrition"],["recovery","Recovery & readiness"],["body","Body measurements"],["photos","Private progress photos"]]],
-  ["Gym tools", [["tools","Plates, warm-ups & 1RM"],["camera","Camera coach (squat, side view)"]]],
+  ["Gym tools", [["tools","Plates, warm-ups & 1RM"], ...(formCheckEnabled() ? [["camera","Camera coach (squat, side view)"]] : [])]],
   ["You & your data", [["profile","Fitness profile"],["settings","Settings"],["subscriptions","Subscription & account deletion"],["connect","Connections: calendar, Alice, Apple Health"],["share","Share with a trainer"]]],
   ["Help", [["learn","Learning Center: guides, tutorials & practice"],["guide","Interactive guide & tutorials"],["help","Help, status & report a problem"],["about","What's in this release"],...(SERVER.owner ? [["owner","Owner Center: testing & reliability"]] : [])]],
 ];
@@ -14124,8 +14124,17 @@ VIEWS.owner = () => {
   const openIssues = d.issues.filter(i => i.unresolved && i.status !== "wont-fix");
   const matchesCurrent = build => !!SERVER.commit && typeof build === "string" && build.endsWith("+" + SERVER.commit);
   const buildEvidence = i => i.builds.some(matchesCurrent) ? "Recorded on current server revision" : i.builds.some(b => /\+[a-f0-9]{7,40}$/i.test(b)) ? "Recorded on another revision; retest current" : "Revision unknown; retest current";
+  const diagnosticsHtml = `<section class="card stack"><h2>Filters</h2><div class="owner-filters">
+      ${sel("env", "Diagnostic environment", [["testflight", "Native app (reported beta)"], ["web", "Web"], ["development", "Development"], ["automated", "Automated tests"], ["all", "All including automated"]])}
+      ${sel("build", "Build", (d.builds || []).map(b => [b, b]))}${sel("feature", "Feature", (window.RWDiagnostics?.FEATURES || []).map(x => [x, x]))}
+      ${sel("severity", "At least", [["critical", "Critical"], ["error", "High"], ["warn", "Medium"]])}${sel("platform", "Device", (d.platforms || []).map(p => [p, p]))}</div></section>
+    <section class="card stack"><div class="row between"><h2>Issues</h2><button class="btn sm" data-act="ownerExport">Export report</button></div>
+      ${d.issues.length ? d.issues.map(i => `<details class="owner-issue sev-${esc(i.severity)}"><summary><span class="owner-sev">${sev[i.severity] || i.severity}</span><b>${esc(i.label)}</b><span class="small mute">${i.count}× · ${i.testers || "?"} reporting installation${i.testers === 1 ? "" : "s"} · ${esc(i.status)}${i.returned ? " · came back" : ""}</span></summary>
+        <p class="small">Feature: ${esc(i.feature)}${i.stage ? ` · stopped at: ${esc(i.stage)}` : ""}${i.op ? ` · operation: ${esc(i.op)}` : ""}<br>First ${esc(new Date(i.first).toLocaleString())} · last ${esc(new Date(i.last).toLocaleString())}<br>Builds: ${esc(i.builds.join(", ") || "unknown")} · ${esc(buildEvidence(i))} · Devices: ${esc(i.devices.join(", "))}${i.recovered ? `<br>Recovered automatically ${i.recovered} of ${i.count} times${i.stillFailing ? "; the underlying defect is still there" : ""}` : ""}</p>
+        <div class="row"><label class="f" style="margin:0">Status<select data-owner-status="${esc(i.id)}">${statusOpts.map(x => `<option ${x === i.status || (i.status === "reopened" && x === "new") ? "selected" : ""}>${x}</option>`).join("")}</select></label>
+        <button class="btn sm" data-act="ownerDirective" data-id="${esc(i.id)}">Repair directive</button></div></details>`).join("") : '<p class="mute">No issues recorded for these filters.</p>'}</section>`;
   if (window.RWOwnerCommandCenter && ownerOpsExtra.commandCenter) {
-    return `<div class="stack owner-center">${head}${window.RWOwnerCommandCenter.render({ ownerData, ownerOpsExtra, state: ownerCommandState, deviceChecksHtml: deviceChecksCard() })}</div>`;
+    return `<div class="stack owner-center">${head}${window.RWOwnerCommandCenter.render({ ownerData, ownerOpsExtra, state: ownerCommandState, deviceChecksHtml: deviceChecksCard(), diagnosticsHtml })}</div>`;
   }
   const exec = ownerOpsExtra.automation?.executiveHealth || null;
   const healthBanner = exec && (exec.overallHealth === "critical" || ownerOpsExtra.automation?.launchStatus === "action_required")
@@ -16293,6 +16302,7 @@ function waterSettingsSheet(){
     void changeWater(current=>H.setBottles(H.setTarget(current,preview.targetMl),preview.bottles||[]),()=>{closeSheet();toast("Water settings saved");});
   };
 }
+let fuelActiveView = "daily";
 VIEWS.fuel = () => { if (!S.settings.nutritionOn) return `<div class="card empty">Nutrition is hidden. Turn it on in <a href="#settings">Settings</a>.</div>`;
   if (fuelFollowsToday) fuelDate = ymd(); // left open past midnight: keep logging to the real today
   const t = targets(), items = FOOD[fuelDate] || [], tot = foodLogSummary(items);
@@ -16357,8 +16367,8 @@ VIEWS.fuel = () => { if (!S.settings.nutritionOn) return `<div class="card empty
     <b>${fuelDate === ymd() ? "Today" : esc(fmtDate(parseYmd(fuelDate)))}</b>
     <button class="btn sm" data-act="fuelDay" data-d="1" aria-label="Next day" ${fuelDate === ymd() ? "disabled" : ""}>›</button>
   </div></header>
-  <div class="fuel-nav" role="group" aria-label="Nutrition views"><button type="button" data-fuel-view="daily" aria-pressed="true">Daily log</button><button type="button" data-fuel-view="planning" aria-pressed="false">Meal planning</button></div>
-  <section class="stack fuel-panel" data-fuel-panel="daily" aria-label="Daily log">
+  <div class="fuel-nav" role="group" aria-label="Nutrition views"><button type="button" data-fuel-view="daily" aria-pressed="${fuelActiveView === "daily"}">Daily log</button><button type="button" data-fuel-view="planning" aria-pressed="${fuelActiveView === "planning"}">Meal planning</button></div>
+  <section class="stack fuel-panel" data-fuel-panel="daily" aria-label="Daily log" ${fuelActiveView === "daily" ? "" : "hidden"}>
   ${unified ? `<section class="card stack" id="unifiedHealthFuelCard" aria-label="Training and recovery alignment"><div class="row between"><b>Training & recovery alignment</b><a class="small" href="#recovery">Recovery</a></div><p class="small mute" style="margin:0">${esc(unified.guidance[0])}</p></section>` : ""}
   <section class="card fuel-dashboard" aria-label="Nutrition totals">
     ${fuelCardHidden("rings")?"":dashboard}
@@ -16392,7 +16402,7 @@ VIEWS.fuel = () => { if (!S.settings.nutritionOn) return `<div class="card empty
       <div class="row"><label class="btn">Import food CSV<input type="file" accept=".csv,text/csv" id="foodCsv" hidden></label><button class="btn" data-act="exportFood">Export food CSV</button></div>
     </details>
   </section>
-  <section class="stack fuel-panel" data-fuel-panel="planning" aria-label="Meal planning" hidden>
+  <section class="stack fuel-panel" data-fuel-panel="planning" aria-label="Meal planning" ${fuelActiveView === "planning" ? "" : "hidden"}>
     <section class="card fuel-planning stack"><div>${ic("cal",24)}<h2>Meal planner</h2></div><p class="mute">Build a plan around your schedule, food preferences, and nutrition targets.</p><button type="button" class="btn pri" data-premium="mealPlanner">Open meal planner</button></section>
     <section class="card fuel-planning stack"><div>${ic("you",24)}<h2>Nutrition targets</h2></div><p class="mute">Update your fitness profile to choose calorie and protein targets.</p><a class="btn" href="#profile">Open fitness profile</a></section>
   </section></div>`; };
@@ -16490,8 +16500,9 @@ VIEWS.fuel.after = () => {
   };
   const views = $$("[data-fuel-view]");
   for (const button of views) button.onclick = () => {
+    fuelActiveView = button.dataset.fuelView || "daily";
     for (const option of views) option.setAttribute("aria-pressed", String(option === button));
-    for (const panel of $$("[data-fuel-panel]")) panel.hidden = panel.dataset.fuelPanel !== button.dataset.fuelView;
+    for (const panel of $$("[data-fuel-panel]")) panel.hidden = panel.dataset.fuelPanel !== fuelActiveView;
   };
   // The system picker can return to an old input after the journal moves
   // to another day. Never attach that image to the new journal day.
@@ -24741,10 +24752,12 @@ async function coachChangeTurnWithFallback(q, stage){
   const before=CHAT.length;
   const handled=await coachChangeTurnInner(q,stage);
   if(!handled||!cloudCoachUsable()||coachCapture)return handled;
-  // Never let a deterministic parser's wording refusal block conversational AI; only explicit set-log corrections stay local.
-  if(coachIntentClassify(q)?.action==="correct_last")return handled;
+  // Preserve local validation boundaries for set logs, cardio metrics, RIR/RPE/effort feedback, and explicit local rejections;
+  // forward only genuine unrecognized natural-language training/program wording refusals to AI.
+  if(coachIntentClassify(q)?.action==="correct_last"||coachSetPairRequested(q)||coachCardioMetricPairRequested(q)||
+     /\b(?:rir|rpe|bpm|heart rate|round distance|cumulative distance|reps in reserve|reps left|in the tank|felt (?:easy|moderate|hard|too hard|light|heavy))\b/i.test(q))return handled;
   const added=CHAT.slice(before), reply=added.reverse().find(m=>m.role==="assistant");
-  if(!reply||reply.change||pendingCoachChange()||coachChangeQuestion||!COACH_WORDING_REFUSAL.test(String(reply.content||"")))return handled;
+  if(!reply||reply.change||pendingCoachChange()||coachChangeQuestion||/Nothing (?:was )?(?:saved|logged)/i.test(String(reply.content||""))||!COACH_WORDING_REFUSAL.test(String(reply.content||"")))return handled;
   CHAT=CHAT.slice(0,before);
   try{await persistCoachChat();}catch{}
   await coachCloudInstead(q);
@@ -24906,6 +24919,9 @@ async function coachChangeTurnInner(q, stage = "all") {
   if(bulkLoad){await coachBulkLoad(q,bulkLoad);return true;}
   const dayRename=C.parseDayRename(q);
   if(dayRename&&await coachDayRename(q,dayRename))return true;
+  // "Rename squats to front squats in my plan": a planned lift, not a day's name, is swapped in every week.
+  const liftRename=dayRename?.fromName&&coachLiftRename(dayRename);
+  if(liftRename){await coachReplace(q,liftRename,"program");return true;}
   const dayRemove=C.parseDayRemove(q);
   // "Skip leg day this week": the planned day named by what it trains, found on its weekday in the plan.
   if(dayRemove?.fromName){
@@ -26297,6 +26313,16 @@ function planRenameTarget(r){
   if(!p||!r)return false;
   if(Number.isInteger(r.dow))return true;
   return (p.blocks||[]).some(b=>(b.days||[]).some(d=>planNameKey(d.name)===planNameKey(r.fromName)));
+}
+// A rename whose old name is a lift in the saved plan and whose new name is another exercise is a swap, not a day rename.
+function coachLiftRename(request){
+  const p=prog();
+  if(!p||!request?.fromName||!request?.name)return null;
+  const lib=coachKnownExercises(),planned=new Set(p.blocks.flatMap(b=>b.days.flatMap(d=>d.items.map(i=>i.exId)))),context=[...planned];
+  const from=RWCoachActions.matchExercise(request.fromName,lib,context),to=RWCoachActions.matchReplacement(request.name.toLowerCase(),lib,context);
+  if(!from||!to||!planned.has(from.id)||from.id===to.id)return null;
+  // The exact names carry the saved-plan match through, so a different variant in a running workout isn't picked instead.
+  return {from:from.n,to:to.n,scope:"program"};
 }
 async function coachDayRename(q,request){
   const p=prog();
@@ -28647,11 +28673,14 @@ function coachOfflinePainReport(q){
 }
 
 /* ================= CAMERA COACH (on-device; module loaded on demand) ================= */
-VIEWS.camera = () => featureOff("camera")
+const formCheckEnabled = () => Boolean(SERVER.formCheck || S.settings?.ownerFormCheckPreview);
+VIEWS.camera = () => !formCheckEnabled()
+  ? `<div class="stack"><h1>Check My Form</h1><div class="card stack"><p>Check My Form is temporarily hidden while we verify movement accuracy and safety. Your training, exercise demonstrations, equipment camera scanning, and Apple Watch rep counting continue working normally.</p><div class="row wrap"><a class="btn pri" href="#train">Back to Train</a><a class="btn" href="#scan">Equipment scanner</a></div></div></div>`
+  : featureOff("camera")
   ? `<div class="stack"><h1>Camera coach</h1><p>Camera rep counting is turned off right now. Log your sets by hand or by voice as usual.</p></div>`
   : `<div id="camRoot" class="stack"><h1>Camera coach</h1><p class="mute">Loading…</p></div>`;
 VIEWS.camera.after = async () => {
-  if (featureOff("camera")) return;
+  if (!formCheckEnabled() || featureOff("camera")) return;
   try {
     const m = await import("./pose.js");
     const root = $("#camRoot");

@@ -6,6 +6,7 @@ const FEATURES = Object.freeze({
   "live-voice": "Live voice",
   "cloud-voice": "Cloud coach voice",
   "camera": "Camera rep counting",
+  "form-check": "Check My Form",
   "photo-import": "AI photo and screenshot reading",
 });
 function featureSwitches(env = process.env) {

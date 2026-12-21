@@ -562,25 +562,53 @@ struct WatchCoachButton: View {
 struct WatchCoachView: View {
   @EnvironmentObject var link: PhoneLink
   @State private var draft = ""
+  @FocusState private var inputFocused: Bool
   @AppStorage("watchCoachSpeakReplies") private var speakReplies = true
+  @AppStorage("watchStayOpenWorkouts") private var stayOpenDuringWorkouts = true
   @Environment(\.scenePhase) private var scenePhase
   var body: some View {
     ScrollView {
       VStack(alignment: .leading, spacing: 8) {
-        Label("Talk to Coach", systemImage: "mic.fill")
-          .font(.headline)
-        Text("Dictate or type using the watch keyboard. Keep BeyondRep open on iPhone.")
-          .font(.caption).foregroundStyle(Color.brMuted)
-        TextField("Ask Coach…", text: $draft)
-          .disabled(link.coachBusy)
-        Toggle("Speak replies", isOn: $speakReplies).font(.caption)
-        Button("Send") {
-          link.sendCoach(draft, speak: speakReplies)
-          draft = ""
+        HStack {
+          Label("Talk to Coach", systemImage: "mic.fill")
+            .font(.headline)
+          Spacer()
+          Circle()
+            .fill(link.phoneReachable ? Color.green : Color.brCrimson)
+            .frame(width: 8, height: 8)
+            .accessibilityLabel(link.connectionLabel)
+        }
+        Button {
+          WKInterfaceDevice.current().play(.start)
+          inputFocused = true
+        } label: {
+          Label(link.coachBusy ? "Thinking…" : link.coachVoicePlaying ? "Speaking…" : "Tap & Speak", systemImage: link.coachVoicePlaying ? "waveform" : "mic.circle.fill")
+            .font(.system(.body, design: .rounded).weight(.bold))
+            .frame(maxWidth: .infinity)
         }
         .tint(Color.brCrimson)
-        .disabled(link.coachBusy || draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || draft.utf16.count > 400)
-        if link.coachBusy { ProgressView() }
+        .disabled(link.coachBusy)
+        TextField("Ask Coach…", text: $draft)
+          .focused($inputFocused)
+          .submitLabel(.send)
+          .onSubmit {
+            let text = draft.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !text.isEmpty, text.utf16.count <= 400 else { return }
+            link.sendCoach(text, speak: speakReplies)
+            draft = ""
+          }
+          .disabled(link.coachBusy)
+        Toggle("Speak replies", isOn: $speakReplies).font(.caption)
+        Toggle("Stay open in workout", isOn: $stayOpenDuringWorkouts).font(.caption)
+        if !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+          Button("Send") {
+            link.sendCoach(draft, speak: speakReplies)
+            draft = ""
+          }
+          .tint(Color.brCrimson)
+          .disabled(link.coachBusy || draft.utf16.count > 400)
+        }
+        if link.coachBusy { ProgressView("Coach is thinking…") }
         if !link.coachReply.isEmpty {
           Text(link.coachReply).font(.body).fixedSize(horizontal: false, vertical: true)
         }
@@ -596,6 +624,12 @@ struct WatchCoachView: View {
         PhoneConnectionBadge()
       }
       .frame(maxWidth: .infinity, alignment: .leading)
+    }
+    .onAppear {
+      if !link.coachBusy {
+        WKInterfaceDevice.current().play(.start)
+        inputFocused = true
+      }
     }
     .onDisappear { link.stopCoachVoice(clear: true) }
     .onChange(of: scenePhase) { _, phase in

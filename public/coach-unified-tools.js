@@ -287,6 +287,12 @@
       return { ok: true, tool: "autonomy", call: { tool: "autonomy", action, level } };
     }
 
+    if (shortName === "command") {
+      const text = cleanStr(args.text, 240);
+      if (!text) return { ok: false, error: "Command text is required." };
+      return { ok: true, tool: "command", call: { tool: "command", text } };
+    }
+
     if (shortName === "batch") {
       const rawCalls = Array.isArray(args.calls) ? args.calls.slice(0, 8) : null;
       if (!rawCalls || !rawCalls.length) return { ok: false, error: "Batch requires 1..8 calls." };
