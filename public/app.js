@@ -17432,7 +17432,7 @@ During a workout, when the athlete tells you to change something (even casually:
 Plan add details: "day" can be left out when scope is "tomorrow" (or "today" with no workout open), because the scope names the day. Cardio is added in timed blocks: {"op":"add","exercise":"Spin bike — steady","minutes":10,"count":3} is three separate 10-minute rides, and {"op":"add","exercise":"Spin bike — intervals","minutes":15} is a 15-minute interval block. Use "after" or "before" (an exercise name) to place it. When an exercise appears more than once on a day, "occurrence" (1, 2, 3… or -1 for the last) picks one copy in prescribe and remove: {"op":"prescribe","exercise":"Spin bike — steady","occurrence":-1,"minutes":20} or {"op":"remove","exercise":"Spin bike — steady","occurrence":3}.
 To move, swap or copy a WHOLE planned workout to another day, never rebuild it with add operations (that duplicates it); use one schedule operation on its own: {"op":"move_day","from":"friday","to":"today","mode":"move","scope":"week"}. "from" and "to" are weekdays, "today", "tomorrow" or a plan day name; "mode" is move, swap (trade the two days), copy (keep the original) or replace (copy over the other day's workout); "scope" is "week" for a one-time change and "program" for every week (leave it out if they didn't say, and the app asks). The app checks done, running, past and occupied days, shows the review and saves it after they confirm.
 To take a WHOLE workout off the schedule (make that day a rest day), use one operation on its own: {"op":"remove_day","day":"friday","scope":"week"}. "day" is a weekday, "today", "tomorrow" or a plan day name. Never do it by removing its exercises one by one. Removing the last working exercise of a day also makes it a rest day, with its warm-up.
-For a brand-new multi-week personalized program (new goals, frequency, duration, equipment, limitations, deloads, cardio, or starting over), call beyondrep_program_build (or use {"op":"new_plan","goal":"one goal id","weeks":4,"days":4,"minutes":60,"split":"auto","outcome":"their goals in their words"}). The app builds the full multi-week plan with their equipment and limits, shows a preview, and saves it after they confirm.
+For a brand-new multi-week personalized program (new goals, frequency, duration, equipment, limitations, deloads, cardio, or starting over), call beyondrep_program_build (or use {"op":"new_plan","goal":"one goal id","weeks":4,"days":4,"minutes":60,"split":"auto","outcome":"their goals in their words"}). The app's Builder makes the full multi-week plan, shows a preview, and they save it for later or start it. Pass only what they actually told you; anything unsaid comes from their profile. For a plan for someone else (a spouse, a friend), set "forOther":true and ask that person's goal, experience, equipment and limitations in a natural conversation, one short question at a time, before calling it.
 \`\`\`
 Act like a real coach: if something important is unclear, ask one short question; once you know what they want, propose it with the block. Never tell them to rephrase, use exact names or make the change themselves; you have the names below and the app does the saving after they confirm. Goal ids: ${Object.keys(RW.FITNESS_GOALS).join(", ")}. Splits: ${premiumBridge?.programSplitOptions?.().map(([id,label])=>`${id} (${label})`).join(", ")||"auto, full, upperLower, ppl"}. Honor a requested or rejected split in new_plan. Use only those operations. Exercise names must be copied exactly from the lists below (the app matches them by name and rejects anything else); use at most 12 operations. Don't copy a load to a different exercise. For a change to today's workout (open or not), use "scope":"today"; with no workout open it changes only today's planned workout. Changes to the plan never need a workout open. For the workout in progress, use "scope":"today" with replace, remove, add, order, move or prescribe (sets, reps, load, rest) operations, naming exercises exactly as in today's workout. For corrections to past workouts or equipment limits, tell them to say it to Coach in one sentence (for example "yesterday my second bench set was 225 for 8, not 205"), which the app handles on the device. If pain or warning symptoms are mentioned, give safety guidance and don't add load.${names}` : "You can propose plan changes when the athlete asks for them; the app asks them to confirm before anything is saved.";
 }
@@ -21255,107 +21255,15 @@ async function coachExecuteUnifiedTool(name, rawArgs = {}) {
   }
 
   if (c.tool === "program_build") {
-    const goalKey = Object.hasOwn(RW?.FITNESS_GOALS || {}, c.goal) ? c.goal : (S?.profile?.goals?.[0] || "general");
-    const goalLabel = RW?.FITNESS_GOALS?.[goalKey] || goalKey;
-    const weeks = Math.max(1, Math.min(12, Math.round(Number(c.weeks) || 4)));
-    const daysPerWeek = Math.max(1, Math.min(7, Math.round(Number(c.daysPerWeek) || Number(S?.profile?.daysPerWeek) || 4)));
-    const sessionMinutes = Math.max(15, Math.min(120, Math.round((Number(c.sessionMinutes) || Number(S?.profile?.sessionMin) || 45) / 5) * 5));
-    const deloadEvery = Number(c.deloadFrequency) || (weeks >= 8 ? 4 : 0);
-    const avoided = new Set([
-      ...(S?.avoidExercises || []).map(x => String(x || "").toLowerCase()),
-      ...(c.excludeExercises || []).map(x => String(x || "").toLowerCase()),
-    ]);
-    const limText = [...(S?.profile?.limitations || []), ...(c.limitations || [])].join(" ").toLowerCase();
-    const lib = typeof coachKnownExercises === "function" ? coachKnownExercises() : (typeof EX !== "undefined" ? EX : []);
-    const equipSet = new Set((c.equipment?.length ? c.equipment : (S?.profile?.equipment || [])).map(x => String(x || "").toLowerCase()));
-    const safePool = lib.filter(x => {
-      if (!x || !x.id || !x.n) return false;
-      const low = x.n.toLowerCase();
-      if (avoided.has(low) || avoided.has(x.id.toLowerCase())) return false;
-      if (limText.includes("shoulder") && /\b(?:overhead|military|upright row|dip)\b/i.test(low)) return false;
-      if (limText.includes("knee") && /\b(?:jump|lunge|deep squat|box jump)\b/i.test(low)) return false;
-      if (limText.includes("back") && /\b(?:deadlift|good morning)\b/i.test(low)) return false;
-      if (x.kind !== "cardio" && equipSet.size && Array.isArray(x.eq) && x.eq.length && !x.eq.some(eq => equipSet.has(String(eq).toLowerCase()) || eq === "bodyweight")) return false;
-      return true;
-    });
-    const strengthPool = safePool.filter(x => x.kind !== "cardio");
-    const cardioPool = safePool.filter(x => x.kind === "cardio");
-    const preferred = (c.includeExercises || []).map(name => strengthPool.find(x => x.n.toLowerCase() === String(name).toLowerCase())).filter(Boolean);
-    const baseLifts = [...preferred, ...strengthPool.filter(x => !preferred.some(p => p.id === x.id))];
-    if (!baseLifts.length) {
-      try { window.RWBlackBox?.record?.("builder.invalid", "builder", { detail: "no_eligible_exercises" }); } catch {}
-      return { ok: false, saved: false, text: "No eligible exercises matched those equipment and safety constraints." };
-    }
-    const daySlots = [1, 2, 3, 4, 5, 6, 0].slice(0, daysPerWeek);
-    const isStrengthGoal = /strength|power/i.test(goalKey);
-    const setsBase = sessionMinutes >= 55 ? 4 : 3;
-    const repsBase = isStrengthGoal ? "5" : /endurance|fat/i.test(goalKey) ? "12-15" : "8-10";
-    const restBase = isStrengthGoal ? 150 : 90;
-    const blocks = [];
-    for (let wk = 1; wk <= weeks; wk++) {
-      const isDeload = deloadEvery > 0 && wk % deloadEvery === 0;
-      const progSets = isDeload ? Math.max(2, setsBase - 1) : (wk > 4 && wk % 4 === 3 ? Math.min(5, setsBase + 1) : setsBase);
-      const blockDays = daySlots.map((dow, di) => {
-        const items = [];
-        for (let k = 0; k < Math.min(4, baseLifts.length); k++) {
-          const ex = baseLifts[(di * 2 + k) % baseLifts.length];
-          if (items.some(it => it.exId === ex.id)) continue;
-          items.push({ ex: ex.n, exId: ex.id, kind: "strength", sets: progSets, reps: repsBase, rest: restBase, load: "", note: isDeload ? "Deload week" : "" });
-        }
-        if (c.includeCardio !== false && cardioPool.length && (di === daySlots.length - 1 || /fat|endurance|general/i.test(goalKey))) {
-          const cx = cardioPool[di % cardioPool.length];
-          items.push({ ex: cx.n, exId: cx.id, kind: "cardio", sets: 1, reps: isDeload ? "15 min" : "20 min", rest: 0, load: "", note: isDeload ? "Easy recovery pace" : "" });
-        }
-        return {
-          dow,
-          name: isDeload ? `Deload ${di + 1}` : (daysPerWeek >= 4 ? (di % 2 === 0 ? "Upper" : "Lower") : `Full Body ${di + 1}`),
-          ...(c.includeWarmupCooldown !== false ? { phaseTargets: { version: 1, warmup: 5, cooldown: 5 } } : {}),
-          items,
-        };
-      });
-      const sig = JSON.stringify(blockDays);
-      const prev = blocks[blocks.length - 1];
-      if (prev && prev._sig === sig && !isDeload && prev.weeks[prev.weeks.length - 1] === wk - 1) {
-        prev.weeks.push(wk);
-        prev.name = `Weeks ${prev.weeks[0]}–${wk}`;
-      } else {
-        blocks.push({ name: isDeload ? `Week ${wk} · Deload` : `Week ${wk}`, weeks: [wk], days: blockDays, _sig: sig });
-      }
-    }
-    const cleanBlocks = blocks.map(({ _sig, ...rest }) => rest);
-    const progName = c.name || `${weeks}-Week ${goalLabel}`;
-    const rows = [
-      { label: "Program", before: (typeof prog === "function" && prog()?.name) || "None", after: `${progName} (${weeks}w · ${daysPerWeek}d/wk · ${sessionMinutes}m)` },
-      ...cleanBlocks.slice(0, 4).map(b => ({ label: b.name, before: "—", after: `${b.days.length} workouts` })),
-    ];
+    // Same path as a new_plan change: the app's Builder (equipment, limits, balance, quality review) makes the program
+    // from what Coach agreed, and the athlete saves it from the preview (for later, or to start it).
+    const fields = coachNewPlanFields(c);
+    const review = coachNewPlanReview(fields);
     if (typeof offerCoachChange === "function") {
-      await offerCoachChange(null, { title: `Build ${progName}`, scopeLabel: `${weeks}-week program (new)`, rows, reason: c.notes || "", major: true }, async () => {
-        const id = `coach-prog-${Date.now()}`;
-        const nextProg = {
-          id,
-          name: progName,
-          weeksTotal: weeks,
-          source: "Coach AI",
-          blocks: cleanBlocks.map(b => ({ ...b, days: b.days.map(d => ({ ...d, items: d.items.map(it => ({ ...it, uid: typeof uid === "function" ? uid() : `${id}_${Math.random().toString(36).slice(2, 8)}` })) })) })),
-          revisions: [],
-          createdAt: Date.now(),
-        };
-        nextProg.original = JSON.parse(JSON.stringify(nextProg.blocks));
-        if (typeof RWDB?.addImportedPlan === "function") await RWDB.addImportedPlan(nextProg);
-        else await RWDB.put("programs", id, nextProg);
-        const verified = await RWDB.get("programs", id).catch(() => null);
-        if (!verified || JSON.stringify(verified) !== JSON.stringify(nextProg)) {
-          try { window.RWBlackBox?.record?.("builder.save_failed", "builder", { detail: "coach_program_readback_mismatch" }); } catch {}
-          return { ok: false, message: "Could not verify the new program in storage." };
-        }
-        if (typeof PROGS === "object" && PROGS) PROGS[id] = verified;
-        if (typeof render === "function") render();
-        if (typeof pushWatchSummary === "function") { lastWatchSummary = ""; pushWatchSummary(); }
-        return { ok: true, message: `Saved "${progName}" (${weeks} weeks). Your existing programs and workout history were preserved.` };
-      });
-      return { ok: true, saved: false, pending: true, text: `Prepared ${weeks}-week "${progName}" (${daysPerWeek} days/week, ${sessionMinutes} min) for review.` };
+      await offerCoachChange(null, {title:review.title, scopeLabel:"New program", rows:review.rows, reason:typeof c.notes === "string" ? c.notes.slice(0, 300) : "", major:true}, async () => coachNewPlanApply(fields));
+      return {ok:true, saved:false, pending:true, text:`Prepared a new ${review.summary} plan for review. Nothing is saved until it's built and you save it.`};
     }
-    return { ok: true, saved: false, text: `Built ${weeks}-week "${progName}" draft.` };
+    return {ok:false, saved:false, text:"The plan builder isn't available right now. Nothing changed."};
   }
 
   if (c.tool === "workout_edit") {
@@ -24770,6 +24678,54 @@ function coachPlanMovementPolicy(program,state=S){
   return JSON.stringify([profile.equipment,profile.limits,profile.limitNotes,profile.noBodyweight,
     profile.avoid,profile.activityRules,state.avoidExercises||[]]);
 }
+// ---- one path for a new program (AI program_build tool and new_plan change) ----
+// Details come from the AI's structured call. A plan for someone else (forOther) doesn't assume this athlete's saved
+// equipment or limitations; the athlete's own plan never drops a saved limitation. Values the Builder doesn't offer are
+// kept as notes, so nothing the athlete asked for is silently lost.
+function coachNewPlanFields(raw = {}) {
+  const P = S.profile || {}, other = raw.forOther === true;
+  const goal = Object.hasOwn(RW.FITNESS_GOALS, raw.goal) ? raw.goal : Object.hasOwn(RW.FITNESS_GOALS, P.goals?.[0]) ? P.goals[0] : "general";
+  const days = Math.max(1, Math.min(7, Math.round(Number(raw.days ?? raw.daysPerWeek) || Number(P.daysPerWeek) || 3)));
+  const minutes = Math.max(10, Math.min(120, Math.round((Number(raw.minutes ?? raw.sessionMinutes) || Number(P.sessionMin) || 45) / 5) * 5));
+  const list = v => Array.isArray(v) ? v.filter(x => typeof x === "string" && x.trim()).map(x => x.trim()) : null;
+  const askedGear = list(raw.equipment ?? raw.gear), askedLimits = list(raw.limitations ?? raw.limits);
+  const gear = askedGear ? askedGear.filter(k => Object.hasOwn(RW.EQUIP, k)) : null;
+  const known = askedLimits ? askedLimits.filter(k => Object.hasOwn(FITNESS_LIMITS, k)) : null;
+  const limits = other ? known || [] : known || P.limits ? [...new Set([...(P.limits || []), ...(known || [])])] : null;
+  const extra = [
+    ...(askedGear || []).filter(k => !Object.hasOwn(RW.EQUIP, k)).map(x => `Equipment: ${x}.`),
+    ...(askedLimits || []).filter(k => !Object.hasOwn(FITNESS_LIMITS, k)).map(x => `Limitation: ${x}.`),
+    raw.includeCardio === false ? "No cardio." : "",
+    Number(raw.deloadFrequency) > 0 ? `Deload every ${Math.round(Number(raw.deloadFrequency))} weeks.` : "",
+    typeof raw.name === "string" && raw.name.trim() ? `Name: ${raw.name.trim().slice(0, 60)}.` : "",
+  ];
+  const outcome = [raw.outcome, raw.notes, ...extra].filter(x => typeof x === "string" && x.trim()).map(x => x.trim()).join(" ").slice(0, 300);
+  const weeks = Number(raw.weeks);
+  return {goal, days, minutes, split:typeof raw.split === "string" ? raw.split : "auto", outcome, forOther:other,
+    ...(Number.isInteger(weeks) && weeks > 0 ? {weeks} : {}),
+    ...(Object.hasOwn(RW.TRAINING_LEVELS, raw.experience) ? {experience:raw.experience} : {}),
+    ...(gear?.length ? {gear} : {}), ...(limits ? {limits} : {}),
+    ...(list(raw.excludeExercises)?.length ? {avoid:list(raw.excludeExercises).join(", ").slice(0, 220)} : {}),
+    ...(list(raw.includeExercises)?.length ? {prefer:list(raw.includeExercises).join(", ").slice(0, 220)} : {})};
+}
+function coachNewPlanReview(f) {
+  const summary = `${RW.FITNESS_GOALS[f.goal]}, ${f.days} days a week, ${f.minutes} minutes`;
+  const rows = [{label:"New plan", before:prog()?.name || "No plan", after:summary}];
+  if (f.weeks) rows.push({label:"Length", before:"", after:`${f.weeks} weeks (the Builder uses 4, 6, 8, 12, 16 or 24)`});
+  if (f.forOther) rows.push({label:"For", before:"", after:"Someone else (your own plan isn't changed)"});
+  if (f.experience) rows.push({label:"Experience", before:"", after:RW.TRAINING_LEVELS[f.experience]});
+  if (f.gear || f.forOther) rows.push({label:"Equipment", before:"", after:f.gear ? f.gear.map(k => RW.EQUIP[k]).join(", ") : "Your saved equipment"});
+  if (f.limits) rows.push({label:"Limitations", before:"", after:f.limits.length ? f.limits.map(k => FITNESS_LIMITS[k]).join(", ") : "None"});
+  if (f.avoid) rows.push({label:"Avoid", before:"", after:f.avoid});
+  if (f.prefer) rows.push({label:"Prefer", before:"", after:f.prefer});
+  if (f.outcome) rows.push({label:"Notes", before:"", after:f.outcome});
+  return {title:`Build a new plan: ${RW.FITNESS_GOALS[f.goal]} · ${f.days} days · ${f.minutes} min`, rows, summary};
+}
+function coachNewPlanApply(f) {
+  if (typeof premiumBridge?.openCoachBuilder !== "function") return {ok:false, message:"The plan builder isn't available right now. Nothing changed."};
+  premiumBridge.openCoachBuilder({...f, auto:true});
+  return {ok:true, message:`Building it now${f.forOther ? "" : " with your equipment and limits"}. Review the new plan, then choose Save for later or Save & start plan. Your current plan stays until you start a new one.`};
+}
 function coachCloudChange(text) {
   let {text:content, proposal, error} = RWCoachActions.extractProposal(text);
   const p = prog();
@@ -24778,17 +24734,11 @@ function coachCloudChange(text) {
   // A brand-new plan: the builder makes it from their equipment and limits, and they review it before saving.
   const fresh = Array.isArray(proposal.operations) && proposal.operations.find(op => op?.op === "new_plan");
   if (fresh) {
-    const goal = Object.hasOwn(RW.FITNESS_GOALS, fresh.goal) ? fresh.goal : (S.profile.goals?.[0] || "general");
-    const days = Math.max(1, Math.min(7, Math.round(Number(fresh.days) || Number(S.profile.daysPerWeek) || 3)));
-    const minutes = Math.max(10, Math.min(120, Math.round((Number(fresh.minutes) || Number(S.profile.sessionMin) || 45) / 5) * 5));
-    const split = typeof fresh.split === "string" ? fresh.split : "auto", outcome = String(fresh.outcome || "").slice(0, 300);
-    const id = coachChangeId(), title = `Build a new plan: ${RW.FITNESS_GOALS[goal]} · ${days} days · ${minutes} min`;
-    coachChangeHandlers.set(id, {apply:async () => {
-      premiumBridge.openCoachBuilder({goal, days, minutes, split, outcome, auto:true});
-      return {ok:true, message:"Building it now with your equipment and limits. Review the new plan, then save it when it looks right. Your current plan stays until you do."};
-    }});
+    const fields = coachNewPlanFields(fresh), review = coachNewPlanReview(fields);
+    const id = coachChangeId();
+    coachChangeHandlers.set(id, {apply:async () => coachNewPlanApply(fields)});
     coachChangeQuestion = null;
-    return {content, change:{id, status:"pending", title, rows:[{label:"New plan", before:prog()?.name || "No plan", after:`${RW.FITNESS_GOALS[goal]}, ${days} days a week, ${minutes} minutes`}], reason:outcome || proposal.reason || "", scope:"New plan (reviewed before saving)", major:true}};
+    return {content, change:{id, status:"pending", title:review.title, rows:review.rows, reason:fields.outcome || proposal.reason || "", scope:"New plan (reviewed before saving)", major:true}};
   }
   // A change for the workout in progress: the same review sheet as Adjust today, never the saved plan.
   if (proposal.scope === "today" && ACTIVE) {
