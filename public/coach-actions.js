@@ -3294,9 +3294,46 @@
     if (dows.length < 2 || new Set(dows).size !== dows.length) return null;
     return {dows};
   }
+  // "Move all my workouts one day later", "push everything back a day", "shift my schedule two days earlier": every
+  // planned workout moves by that many days, from next week.
+  function parseScheduleShift(text) {
+    const t = normalize(text).replace(/^(?:(?:hey |ok |okay )?coach[:,]? )?(?:(?:can|could|would) you )?(?:please )?/, "").replace(/[.!]+$/, "");
+    if (!t || String(text).includes("?") || /\b(?:yesterday|today|tomorrow|this week|(?:sun|mon|tues|wednes|thurs|fri|satur)day)\b/.test(t)) return null;
+    const what = "(?:(?:all|every one) of )?(?:all )?(?:my |the )?(?:workouts|sessions|training days|training|schedule|plan|program|week|everything)";
+    const m = new RegExp(`^(?:move|push|shift|slide|bump) ${what} (?:by )?(a|one|two|1|2) days? (later|earlier|back|sooner)(?: (?:every week|from now on|going forward))?$`).exec(t)
+      || new RegExp(`^(?:move|push|shift|slide|bump) ${what} (back|up|later|earlier) (?:by )?(a|one|two|1|2) days?(?: (?:every week|from now on|going forward))?$`).exec(t);
+    if (!m) return null;
+    const [n, dir] = /^(?:a|one|two|1|2)$/.test(m[1]) ? [m[1], m[2]] : [m[2], m[1]];
+    const days = /^(?:two|2)$/.test(n) ? 2 : 1;
+    return {shift:/^(?:later|back)$/.test(dir) ? days : -days};
+  }
   // Workouts keep their order through the week (Monday first) and take the weekdays asked for in the same order.
-  function planTrainingDays(program, {dows, currentWeek, week = currentWeek + 1}) {
+  function planTrainingDays(program, {dows, shift, currentWeek, week = currentWeek + 1}) {
     const day = d => DAYS[d].replace(/^./, c => c.toUpperCase()), mon = d => (d + 6) % 7;
+    // "Move everything a day later": each workout moves by the same number of days, so no two can land together.
+    if (shift != null) {
+      if (!Number.isInteger(shift) || !shift || Math.abs(shift) > 3) return {invalid:"Say how many days to move your workouts, like “one day later”. Nothing changed."};
+      const [a, b] = weekRange(program, "program", week, week);
+      if (a > b) return {invalid:"There are no weeks left in this program to change. Nothing changed.", reason:"noweeks"};
+      const blocks = isolateWeeks(program, a, b), rows = [];
+      let count = 0;
+      for (const block of blocks.filter(x => x._target)) {
+        if (!block.days.length) continue;
+        // A workout that would cross into the next or previous week would change the week's order, so leave that to the person.
+        const edge = block.days.find(d => mon(d.dow) + shift < 0 || mon(d.dow) + shift > 6);
+        if (edge) return {invalid:`That would move your ${day(edge.dow)} workout (${edge.name}) into ${shift > 0 ? "the next" : "the previous"} week. Move it on its own first, or name the days to train on. Nothing changed.`, reason:"wrap"};
+        const weeks = `week${block.weeks.length > 1 ? "s" : ""} ${block.weeks[0]}${block.weeks.length > 1 ? "–" + block.weeks.at(-1) : ""}`;
+        for (const d of block.days) {
+          const to = (d.dow + shift + 7) % 7;
+          if (rows.length < 8) rows.push({label:`${d.name} · ${weeks}`, before:day(d.dow), after:day(to)});
+          d.dow = to;
+        }
+        block.days.sort((x, y) => mon(x.dow) - mon(y.dow));
+        count++;
+      }
+      if (!count) return {invalid:"Your plan has no workouts from next week to move. Nothing changed.", reason:"empty"};
+      return {next:{...clone(program), blocks:finish(blocks)}, rows, count, weeks:[a, b]};
+    }
     if (!Array.isArray(dows) || dows.length < 2 || new Set(dows).size !== dows.length || !dows.every(d => Number.isInteger(d) && d >= 0 && d <= 6))
       return {invalid:"Name the weekdays to train on, like “Monday, Wednesday and Friday”. Nothing changed."};
     const [a, b] = weekRange(program, "program", week, week);
@@ -5891,7 +5928,7 @@
   }
 
   const api = {normalize, scopeOf, intent, parseRelativeLoad, parseStartTodayWorkout, parseResumeActiveWorkout, isUnsupportedWorkoutStart, matchExercise, parseHistoryCorrection, planHistoryCorrection, parseExactSidedHistoryCorrection, isExactSidedHistoryLead, planReplace,parseFuturePhaseTarget,parseFuturePhaseActivity,parseFuturePhaseRoutine,parseFuturePhaseRoutineBundle,planFuturePhaseTarget,planFuturePhaseRoutineBundle,
-    planEquipmentCap, planShorten, cardioSeconds, cardioInterval, planDays, parseAddTrainingDay, planPrescription, planSetTarget, parseSetTargetChange, parseExerciseListChange, planExerciseListChange, parseExerciseMove, planExerciseMove, parseExerciseOrder, planExerciseOrder, parseSuperset, planSuperset, parseTrainingDays, planTrainingDays, parseDayMove, parseDayCopy, planDayMove, namedPlanDay, parseDayRemove, planDayRemove, parseDayRename, planDayRename, parseBulkLoad, planBulkLoad, parseDeload, planDeload, parseBuildToday, parseNoOutdoor, parseGearToday, parseRebuild, parseEmphasis, planEmphasis, parseNeverExercise, parseTravel, travelWindow, parseEasierToday, parseIntensity, planIntensity, parseScopedPrescription, activeSetTargets, materializeSetTargets, storeSetTargets, setTargetsSummary, normalizeSetRows, startingSetRows, planComparableFeedbackIncrease, parseRemaining, singleSetTargetEdit, parseSkipWorkingSet, extractProposal, applyOperations, estimateDayMinutes, feedbackSignals, feedbackProposal, hasWorkoutFeedbackWarning, explicitEffortOwner, automaticEffortReply, automaticCardioEarlyReply, parseReplace, matchReplacement,
+    planEquipmentCap, planShorten, cardioSeconds, cardioInterval, planDays, parseAddTrainingDay, planPrescription, planSetTarget, parseSetTargetChange, parseExerciseListChange, planExerciseListChange, parseExerciseMove, planExerciseMove, parseExerciseOrder, planExerciseOrder, parseSuperset, planSuperset, parseTrainingDays, planTrainingDays, parseScheduleShift, parseDayMove, parseDayCopy, planDayMove, namedPlanDay, parseDayRemove, planDayRemove, parseDayRename, planDayRename, parseBulkLoad, planBulkLoad, parseDeload, planDeload, parseBuildToday, parseNoOutdoor, parseGearToday, parseRebuild, parseEmphasis, planEmphasis, parseNeverExercise, parseTravel, travelWindow, parseEasierToday, parseIntensity, planIntensity, parseScopedPrescription, activeSetTargets, materializeSetTargets, storeSetTargets, setTargetsSummary, normalizeSetRows, startingSetRows, planComparableFeedbackIncrease, parseRemaining, singleSetTargetEdit, parseSkipWorkingSet, extractProposal, applyOperations, estimateDayMinutes, feedbackSignals, feedbackProposal, hasWorkoutFeedbackWarning, explicitEffortOwner, automaticEffortReply, automaticCardioEarlyReply, parseReplace, matchReplacement,
     parseEquipmentCap, parseDays, parseTime, parseCardioSection, parseCardioSplit, parseActivePhaseActivity, parseActivePhaseRoutine, parseActivePhaseRoutineBundle, parseUnscopedPhaseRoutineBundle, allocateCardioSplit, cardioSectionTiming, cardioMachine, parseGym, parseNamedSetCorrection, parseCurrentNamedSetStatus, parseNextSetTargets, parseNamedSavedSetNote, isNamedSetNoteReadRequest, parseCurrentNamedRoundStatus, parseSavedPortionIntake, parseBodyMeasurementReport, coachWorkoutRemainingRequested, parseGuidedPortionSnapshot, parseNutrition, planNutrition, scopeQuestion, weekRange, isolateWeeks};
   api.cardioExercise = cardioExercise;
   api.shiftSessionTime = shiftSessionTime;
