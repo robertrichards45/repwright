@@ -10,18 +10,26 @@ Updated: 2026-12-21 | Branch: `antigravity/coach-ai-first-overhaul` (PR #1057)
 - **Latest TestFlight Build**: Workflow `ios-testflight.yml` run `50697155157` (`success`, `2026-12-20T23:51:55Z`, commit `2b61a127`). `BEYONDREP_TESTFLIGHT_AUTO=1` and `BEYONDREP_TESTFLIGHT_ENABLED=1` are active.
 - **Delivery**: Because the iOS app loads the web bundle from `repwright-production.up.railway.app` with network-first `sw.js` (`RW_AUTO_SHELL`), merging PR #1057 into `main` triggers Railway auto-deploy and updates existing iPhone installations automatically on next launch/refresh **without requiring a TestFlight reinstall** (a new TestFlight build is only needed when Swift/Watch/Widget native files change).
 
-## 2. Real-AI Paid Evaluation Proposal (Hold Pending Owner Authorization)
+## 2. Real-AI Evaluation Results (`gpt-6-luna`, Total Est. Cost: `$0.06493` / `$0.15` Cap)
 
-Zero paid OpenAI calls were executed during offline/CI verification (`0` live paid calls). Before running a live evaluation against `gpt-6-luna` / `gpt-realtime`:
+Executed 12 unseen natural-language scenarios against OpenAI Responses API (`gpt-6-luna`) with `UNIFIED_REALTIME_TOOLS` and isolated `RWDB` state:
 
-- **Scope (12 unseen natural-language scenarios, max cap ~$0.10–$0.15 total)**:
-  1. Multi-clause schedule + swap: *"I'm wiped today, push Friday's cardio to Saturday and swap lunges for leg press this week."*
-  2. Timed cardio blocks + intervals: *"Give me three 10-minute steady rides and 15 minutes of intervals tomorrow."*
-  3. Set logging & correction: *"I hit 8 reps at 185 on bench, wait make that 9 reps."*
-  4. Rest timer adjustment: *"Give me an extra 45 seconds of rest."*
-  5. Body & profile update: *"Log my weight at 182.5 lb and take lunges off my avoid list."*
-  6. Context continuity & interruption recovery in Live Voice.
-- **Cost Guard**: Run via `test/coach-live-smoke-scenarios.test.cjs` with `RW_AI_DAILY_REQUEST_LIMIT` and `RW_AI_MAX_USD=0.15` enforced.
+1. **Move Friday's cardio to today** -> `beyondrep_schedule(move_day, Friday Cardio -> Monday)` (`2705ms`, `$0.00693`)
+2. **Rephrased scheduling request** -> `beyondrep_read(plan, date=today)` (`1727ms`, `$0.00589`)
+3. **Exercise substitution** -> `beyondrep_workout_edit(today, swap Incline DB press -> Machine chest press)` (`934ms`, `$0.00517`, `pending: true`)
+4. **Shorten only Friday bike to 20m** -> `beyondrep_workout_edit(program, prescribe Stationary bike, 20m, Friday)` (`2037ms`, `$0.00645`)
+5. **Split Friday cardio 15m bike + 15m rower** -> `beyondrep_workout_edit(program, remove + 2 adds)` (`1036ms`, `$0.00540`)
+6. **Log 8 reps @ 185 lb bench** -> `beyondrep_set(log, 8x185 lb)` (`1000ms`, `$0.00489`)
+7. **Correct first bench set to 9 reps** -> `beyondrep_set(correct, 9x185 lb)` (`740ms`, `$0.00489`)
+8. **Set rest timer to 90s** -> `beyondrep_timer(start_rest, 90s)` (`693ms`, `$0.00472`, `restEnd > 0`)
+9. **Multi-instruction (log 10x60 + 60s rest)** -> `beyondrep_set` + `beyondrep_timer` (`1333ms`, `$0.00532`, `restEnd > 0`)
+10. **Contextual follow-up ("30 seconds longer")** -> `beyondrep_timer(extend, 30s)` (`820ms`, `$0.00477`)
+11. **Today-only swap** -> `beyondrep_workout_edit(today, swap Bench -> DB Bench)` (`1093ms`, `$0.00526`, `pending: true`)
+12. **Workout completion** -> `beyondrep_workout(complete)` (`1034ms`, `$0.00524`)
+
+### Real-AI Defects Found & Fixed (`54f44087`)
+- **Fixed**: `gpt-6-luna` emitted `op: "swap"` with `exercise`+`to` instead of `op: "replace"` with `from`+`to`; normalized in `coachExecuteUnifiedTool("workout_edit")` (`public/app.js`).
+- **Fixed**: `gpt-6-luna` defaulted `rir: 0` when RIR was unstated in scenarios 6/7/9; tightened `beyondrep_set` `rir` schema description (`public/coach-unified-tools.js`) so RIR is never defaulted to `0`.
 
 ## 3. Owner Physical-Device Gym Checklist (iPhone + Bluetooth Headphones)
 
