@@ -93,3 +93,31 @@ test("locked-screen spoken workout cues and music coexistence: enableBackgroundP
   assert.match(playCueFn, /interruptionMode:\s*'duckOthers'/);
   assert.match(playCueFn, /interruptionMode:\s*'mixWithOthers'/);
 });
+
+test("buildDeviceReport produces sanitized physical-device diagnostics covering all required subsystems", () => {
+  const D = require("../public/diagnostics");
+  const rep = D.buildDeviceReport({
+    appVersion: "1.5.1",
+    nativeBuild: "11",
+    webBuild: "8881dcf",
+    platform: "ios",
+    audioState: "cue",
+    routeKind: "bluetooth",
+    bluetooth: true,
+    wakeArmed: true,
+    visibilityState: "hidden",
+    backgroundTransitions: 2,
+    nativeNotificationArmed: true,
+    externalPlaying: true,
+    musicInterruptions: 1,
+    musicRestored: 1,
+    watch: { supported: true, paired: true, installed: true, reachable: true },
+    lastSaveVerified: true,
+  });
+  assert.equal(rep.builds.appVersion, "1.5.1");
+  assert.equal(rep.audioSession.bluetooth, true);
+  assert.equal(rep.watch.reachable, true);
+  assert.equal(rep.timers.nativeNotificationArmed, true);
+  assert.equal(rep.music.restoredCount, 1);
+  assert.equal(rep.coachAndPersistence.lastSaveVerified, true);
+});

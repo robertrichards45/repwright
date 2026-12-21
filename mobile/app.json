@@ -27,7 +27,8 @@
           "NSAllowsArbitraryLoadsForMedia": false,
           "NSAllowsLocalNetworking": true
         },
-        "ITSAppUsesNonExemptEncryption": false
+        "ITSAppUsesNonExemptEncryption": false,
+        "UIBackgroundModes": ["audio", "location"]
       }
     },
     "plugins": [

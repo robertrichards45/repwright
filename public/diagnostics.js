@@ -337,7 +337,59 @@
     };
   }
 
+  function buildDeviceReport(input = {}, now = Date.now()) {
+    const clean = (v, max = 80) => v == null ? null : redact(String(v), max);
+    const bb = snapshotBlackBox(input.blackBoxEvents || [], now);
+    return {
+      schemaVersion: 1,
+      generatedAt: now,
+      builds: {
+        appVersion: clean(input.appVersion || "1.5.1", 24),
+        nativeBuild: clean(input.nativeBuild || "", 24),
+        webBuild: clean(input.webBuild || "", 40),
+        platform: clean(input.platform || "web", 24),
+      },
+      audioSession: {
+        state: clean(input.audioState || "idle", 32),
+        routeKind: clean(input.routeKind || "default", 32),
+        bluetooth: Boolean(input.bluetooth),
+        duckingActive: Boolean(input.duckingActive),
+      },
+      microphoneAndWake: {
+        listeningState: clean(input.listeningState || "idle", 32),
+        wakeArmed: Boolean(input.wakeArmed),
+        lastWakeError: clean(input.lastWakeError, 80),
+      },
+      lifecycle: {
+        visibilityState: clean(input.visibilityState || "visible", 24),
+        backgroundTransitions: Number.isFinite(Number(input.backgroundTransitions)) ? Number(input.backgroundTransitions) : 0,
+      },
+      timers: {
+        restEnd: Number.isFinite(Number(input.restEnd)) ? Number(input.restEnd) : null,
+        nativeNotificationArmed: Boolean(input.nativeNotificationArmed),
+      },
+      music: {
+        externalPlaying: Boolean(input.externalPlaying),
+        interruptionCount: Number.isFinite(Number(input.musicInterruptions)) ? Number(input.musicInterruptions) : 0,
+        restoredCount: Number.isFinite(Number(input.musicRestored)) ? Number(input.musicRestored) : 0,
+      },
+      watch: {
+        supported: Boolean(input.watch?.supported),
+        paired: Boolean(input.watch?.paired),
+        installed: Boolean(input.watch?.installed),
+        reachable: Boolean(input.watch?.reachable),
+      },
+      coachAndPersistence: {
+        lastSaveVerified: input.lastSaveVerified !== false,
+        blackBoxCount: bb.count,
+        blackBoxFailures: bb.failureCount,
+        blackBoxRecoveries: bb.recoveryCount,
+        lastFailureCode: bb.lastFailure?.code || null,
+      },
+    };
+  }
+
   return {VERSION, MAX_QUEUE, MAX_BATCH, RETENTION_DAYS, BLACKBOX_WINDOW_MS, BLACKBOX_MAX_EVENTS, SEVERITIES, ENVIRONMENTS, FEATURES, STAGES, CLASSES, CODES, FEEDBACK_KINDS,
     STRATEGIES, OWNERS, redact, sanitize, scrubStoredError, fingerprint, enqueue, takeBatch, acknowledge, backoffMs, isIssue, isFailure, aggregate, compareBuilds, overview,
-    mayRecover, repairDirective, recordBlackBoxEvent, snapshotBlackBox, randomId};
+    mayRecover, repairDirective, recordBlackBoxEvent, snapshotBlackBox, buildDeviceReport, randomId};
 });
