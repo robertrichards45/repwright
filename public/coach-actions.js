@@ -4186,7 +4186,10 @@
     const maxOps = allowLargeScale ? 200 : 24;
     const ops = requested.slice(0, maxOps);
     const scope = SCOPES.has(proposal?.scope) ? proposal.scope : "program";
-    const targetWeek = Number.isInteger(proposal?.week) && proposal.week >= 1 && proposal.week <= (program.weeksTotal || 52) ? proposal.week : week;
+    // A resolved calendar day comes from the app. Model metadata cannot
+    // redirect "tomorrow" to an identically named workout in another week.
+    const exactCalendarDay = scope === "tomorrow" && Number.isInteger(dow) && dow >= 0 && dow <= 6;
+    const targetWeek = !exactCalendarDay && Number.isInteger(proposal?.week) && proposal.week >= 1 && proposal.week <= (program.weeksTotal || 52) ? proposal.week : week;
     const context = program.blocks.flatMap(b => b.days.flatMap(d => d.items.map(i => i.exId)));
     let next = clone(program), rows = [], rejected = [], atomicAbort = false, affectedCount = 0;
     if (requested.length > maxOps) return {next:null,rows:[],rejected:[`A single review can contain up to ${maxOps} operations.`],scope,week:targetWeek,
@@ -4246,7 +4249,10 @@
       if (r.invalid) { rejected.push(r.invalid.replace(/\.$/, "")); if (op.op === "replace" || op.op === "add" || op.op === "remove" || op.op === "set") atomicAbort = true; continue; }
       next = r.next; rows.push(...(r.rows || []));
     }
-    const changed = JSON.stringify(next.blocks) !== JSON.stringify(program.blocks);
+    // A bundled addition to one exact workout is not reviewable in parts.
+    const incomplete = exactCalendarDay && ops.some(op=>op?.op==="add") && rejected.length>0;
+    const changed = !incomplete && JSON.stringify(next.blocks) !== JSON.stringify(program.blocks);
+    if(incomplete)rows=[];
     // Invalid operations are reported, but valid operations remain reviewable.
     // Confirmation saves only the independently validated next tree.
     return {next:changed ? next : null, rows:rows.slice(0, 12), rejected, scope, week:targetWeek, affectedCount,

@@ -1773,6 +1773,8 @@ function render() {
   const priorChat = composer ? $("#chat") : null;
   const chatScroll = priorChat && priorChat.scrollHeight - priorChat.scrollTop - priorChat.clientHeight > 24 ? priorChat.scrollTop : null;
   const odometerDrafts=r==="train"&&lastRoute==="train"?trainOdometerDrafts():null;
+  const libraryFilters = r === "library" && lastRoute === "library" ? $("#libMore") : null;
+  if (libraryFilters) libMoreOpen = libraryFilters.open;
   $("#view").innerHTML = v();
   if(r==="train")holdSetEntryDuringAddition();
   if (r === "coach") {
@@ -11894,7 +11896,7 @@ VIEWS.library.after = () => {
       $("#libM").value = libM; $("#libClear").hidden = !libQ;
     };
     const redraw = () => { libLimit = 120; sync(); libDraw(); };
-    $("#libMore")?.addEventListener("toggle", e => { libMoreOpen = e.target.open; });
+    $("#libMore")?.addEventListener("toggle", e => { if (e.target.isConnected) libMoreOpen = e.target.open; });
     $("#libQ").addEventListener("input", e => { libQ = e.target.value; redraw(); });
     $("#libClear").addEventListener("click", () => { libQ = ""; $("#libQ").value = ""; redraw(); $("#libQ").focus(); });
     [["libM", v => libM = v], ["libP", v => libP = v], ["libD", v => libD = v], ["libSort", v => libSort = v]].forEach(([id, f]) => $("#" + id).addEventListener("change", e => { f(e.target.value); redraw(); }));
@@ -21330,8 +21332,19 @@ async function coachExecuteUnifiedTool(name, rawArgs = {}) {
       render();
       return { ok: true, saved: false, pending: true, text: "Prepared your workout update for review." };
     }
-    if (typeof RWCoachActions?.applyOperations === "function" && typeof prog === "function" && prog()) {
-      const p = prog();
+    const p = typeof prog === "function" ? prog() : null;
+    if (p && typeof coachCloudPlanChange === "function" && typeof coachPost === "function") {
+      const operations = (c.operations || []).map(o => o && o.op === "swap"
+        ? {...o, op:"replace", from:o.from || o.exercise || o.target, to:o.to || o.replacement}
+        : o);
+      // Structured tool calls and conversational change blocks use the same
+      // calendar, movement rules, compare-and-write, and verified Undo.
+      const review = coachCloudPlanChange({scope:c.scope, operations}, "", p);
+      if (!review.change) return {ok:false, saved:false, text:review.content.trim() || "Nothing changed."};
+      await coachPost(null, review.content.trim() || `${review.change.title}. Review before saving.`, {change:review.change});
+      return {ok:true, saved:false, pending:true, text:"Prepared the workout changes for review."};
+    }
+    if (typeof RWCoachActions?.applyOperations === "function" && p) {
       const wk = typeof curWeek === "function" ? curWeek() : (Number(S?.week) || 1);
       const td = typeof trainingDate === "function" ? trainingDate() : new Date();
       const todayKey = typeof ymd === "function" ? ymd(td) : td.toISOString().slice(0, 10);
@@ -21381,11 +21394,10 @@ async function coachExecuteUnifiedTool(name, rawArgs = {}) {
     const p = typeof prog === "function" ? prog() : null;
     if ((c.action === "move_day" || c.action === "swap_days") && p && typeof RWCoachActions?.resolveScheduleOp === "function" && typeof coachRunScheduleRoute === "function") {
       const route = RWCoachActions.resolveScheduleOp(p, {
-        op: "move_day",
-        from: c.fromDay || "today",
-        to: c.toDay || (c.action === "swap_days" ? "Saturday" : "tomorrow"),
-        swap: c.action === "swap_days",
-        scope: c.scope || "week",
+        op: c.action,
+        from: c.fromDay,
+        to: c.toDay,
+        scope: c.scope || ([c.fromDay, c.toDay].some(day=>/^(?:today|tonight|now|tomorrow)$/i.test(day)) ? "week" : undefined),
       }, { todayDow: trainingDate().getDay(), currentWeek: curWeek() });
       await coachRunScheduleRoute(route);
       render();
@@ -24754,12 +24766,20 @@ function coachCloudChange(text) {
     const shown = showTodayChanges(ACTIVE, changes, proposal.reason || "", null, proposal.title || "Coach’s change for today");
     return {content:content + (shown?.diff?.length ? "\n\nReview the change for today’s workout and tap Accept to apply it." : `\n\nI couldn’t apply that to today’s workout${shown?.rejected?.length ? `: ${shown.rejected.slice(0,3).join("; ")}` : ""}. Nothing changed.`)};
   }
+  return coachCloudPlanChange(proposal, content, p);
+}
+function coachCloudPlanChange(proposal, content, p) {
   if (!p) return {content:content + "\n\nYou don’t have a saved program yet, so there’s nothing to change. Build one in Plan first."};
-  const tomorrow = addDays(trainingDate(), 1);
-  // "Today" with no workout open is today's planned workout: changed for this one day, the rest of the plan stays.
+  // One-off edits follow the actual calendar occurrence, including a moved day,
+  // and can't silently change a rest day, a completed workout, or a stale preview.
+  const now = new Date(), today = trainingDate(now);
   const todayPlanned = proposal.scope === "today" && !ACTIVE;
+  const exactDate = todayPlanned ? today : proposal.scope === "tomorrow" ? addDays(today, 1) : null;
+  const occurrence = exactDate && coachCardioDay(p, exactDate, S, SESS, ACTIVE);
+  if (exactDate && !occurrence) return {content:content + `\n\nThere isn’t one unstarted workout I can identify for ${todayPlanned ? "today" : "tomorrow"}. Nothing changed.`};
   if (todayPlanned) proposal = {...proposal, scope:"tomorrow"};
-  const target = todayPlanned ? {week:curWeek(), dow:trainingDate().getDay()} : proposal.scope === "tomorrow" ? {week:coachWeekFor(tomorrow), dow:tomorrow.getDay()} : {week:curWeek(), dow:null};
+  const target = occurrence || {week:curWeek(), dow:null};
+  const scheduleGuard = occurrence ? coachCardioScheduleGuard(now, exactDate, occurrence) : null;
   const movementPolicy=coachPlanMovementPolicy(p);
   const addsMovement=proposal.operations?.some(op=>op?.op==="add"||op?.op==="replace"||op?.op==="swap");
   const plan = RWCoachActions.applyOperations(p, proposal, {currentWeek:curWeek(), week:target.week,
@@ -24775,7 +24795,7 @@ function coachCloudChange(text) {
       if(!state||coachPlanMovementPolicy(p,state)!==movementPolicy)
         return {ok:false,stale:true,message:"Your saved equipment or movement rules changed. Ask again before applying the plan."};
     }
-    const r = await coachProgramWrite(p.id, expected, blocks, `Coach: ${title}`);
+    const r = await coachProgramWrite(p.id, expected, blocks, `Coach: ${title}`, scheduleGuard);
     if (!r.ok) return r;
     if (["plan","today","train"].includes(route())) render();
     return {ok:true, message:`Saved to your plan: ${title} (${scopeInSentence(label)}). You can undo it here or in Edit history.`,

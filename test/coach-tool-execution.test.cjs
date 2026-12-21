@@ -300,7 +300,8 @@ test('owner gym workflows: structured body, schedule, workout_edit, profile, tim
     RWBody:{fields:{weight:['Body weight']}},
     RWCoachActions,
     EX:[{id:'bench',n:'Bench press'},{id:'db_bench',n:'Dumbbell bench press'}],
-    offerCoachChange:async(_q,_m,apply)=>{const r=await apply();directCalls.push(['program_change',r]);},
+    coachCloudPlanChange:(proposal)=>{directCalls.push(['program_change',proposal]);return {change:{id:'review',title:'Review program change'},content:''};},
+    coachPost:async()=>{},
     RWDB,ACTIVE:active,S:kv.get('state'),PROGS:{p1:progObj},
     prog:()=>progObj,curWeek:()=>1,trainingDate:()=>new Date('2026-12-21T12:00:00Z'),
     pendingCoachChange:()=>({id:'rev-1'}),
@@ -320,6 +321,16 @@ test('owner gym workflows: structured body, schedule, workout_edit, profile, tim
   assert.equal(b.ok,true);assert.equal(b.pending,true);
   const sch=await ctx.coachExecuteUnifiedTool('schedule',{action:'move_day',fromDay:'Friday',toDay:'Saturday',scope:'week'});
   assert.equal(sch.ok,true);assert.equal(sch.pending,true);
+  assert.equal(directCalls.at(-1)[1].request.scope,'week');
+  const swap=await ctx.coachExecuteUnifiedTool('schedule',{action:'swap_days',fromDay:'Friday',toDay:'Saturday',scope:'program'});
+  assert.equal(swap.ok,true);
+  assert.equal(directCalls.at(-1)[1].request.scope,'program');
+  assert.equal(directCalls.at(-1)[1].request.swap,true);
+  const unclear=await ctx.coachExecuteUnifiedTool('schedule',{action:'move_day',fromDay:'Friday',toDay:'Saturday'});
+  assert.equal(unclear.ok,true);
+  assert.equal(directCalls.at(-1)[1].request.scope,null);
+  const noTarget=await ctx.coachExecuteUnifiedTool('schedule',{action:'move_day',fromDay:'Friday'});
+  assert.equal(noTarget.ok,false);
   const we=await ctx.coachExecuteUnifiedTool('workout_edit',{scope:'today',operations:[{op:'replace',target:'Bench press',replacement:'Dumbbell bench press'}]});
   assert.equal(we.ok,true);assert.equal(we.pending,true);
   const pr=await ctx.coachExecuteUnifiedTool('profile',{goal:'strength'});
@@ -330,8 +341,12 @@ test('owner gym workflows: structured body, schedule, workout_edit, profile, tim
   assert.equal(pResume.ok,true);assert.equal(pResume.saved,true);
 
   assert.equal(ranCommands.length,0,'Direct structured handlers must not synthesize English coachRunCommand strings');
-  assert.deepEqual(directCalls.map(x=>x[0]),['body','schedule','workout_edit','profile']);
-
+  assert.deepEqual(directCalls.map(x=>x[0]),['body','schedule','schedule','schedule','workout_edit','profile']);
   const weProg=await ctx.coachExecuteUnifiedTool('workout_edit',{scope:'program',operations:[{op:'swap',exercise:'Bench press',to:'Dumbbell bench press'}]});
-  assert.equal(weProg.ok,true,'Program-wide weekly lift swap executes via structured workout_edit without new phrase regexes');
+  assert.equal(weProg.ok,true,'Program-wide lift swap reaches the guarded plan review');
+  assert.equal(weProg.saved,false);
+  assert.equal(weProg.pending,true);
+  assert.equal(directCalls.at(-1)[1].operations[0].op,'replace');
+  assert.equal(directCalls.at(-1)[1].scope,'program');
+
 });

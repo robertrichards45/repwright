@@ -18,6 +18,11 @@ async def main():
         if await safe.count() and await safe.is_checked(): await safe.uncheck()
         more = page.locator("details.lib-more")
         if await more.count() and not await more.evaluate("d => d.open"): await more.locator("summary").click()
+        # A redraw can run in the same task as a toggle, before its queued
+        # event is delivered. The new panel must preserve the live DOM state.
+        await more.evaluate("d=>{d.open=false;d.dispatchEvent(new Event('toggle'));d.open=true;window.dispatchEvent(new HashChangeEvent('hashchange'));}")
+        await expect(more).to_have_attribute("open", "")
+
         async def shown(muscle, pattern, q):
             await page.select_option("#libM", muscle); await page.select_option("#libP", pattern)
             await page.locator("#libQ").fill(q); await page.wait_for_timeout(250)
