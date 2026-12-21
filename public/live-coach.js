@@ -1401,7 +1401,6 @@ window.RWLiveCoach = (() => {
                   try { current.events.send(JSON.stringify({type:"response.cancel", response_id})); } catch {}
                 }
               }
-              startIdleCountdown(current);
               status.textContent = "Listening…";
               break;
             case "input_audio_buffer.speech_stopped":
@@ -1457,10 +1456,11 @@ window.RWLiveCoach = (() => {
               if (typeof data.item_id === "string" && current.seenTranscripts?.has(data.item_id)) break;
               if (typeof data.item_id === "string") current.seenTranscripts?.add(data.item_id);
               const slot = history.find(t => t.itemId && t.itemId === data.item_id);
-              const text = typeof data.transcript === "string" ? data.transcript.trim().slice(0,600) : "";
+              const text = typeof data.transcript === "string" ? data.transcript.trim().slice(0,1200) : "";
               const VG = window.RWCoachVoiceGuard;
               const lastAssistant = history.slice().reverse().find(t => t.role === "assistant")?.content || "";
               if (text && VG && (!VG.usableVoiceTranscript(text) || VG.isPlaybackEcho(text, lastAssistant))) break;
+              if (text) startIdleCountdown(current);
               if (slot) { slot.content = text; delete slot.itemId; carried.at = Date.now();
                 try { if (text) window.RWMemoryClient?.recordTurns?.([{role:"user", content:text, channel:"voice"}], {channel:"voice", autoExtract:true})?.catch?.(()=>{}); } catch {}
               }

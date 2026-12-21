@@ -16,7 +16,7 @@ test("continuous speech reliability: patient semantic_vad (low), interrupt_respo
   const guidedNative = fs.readFileSync(path.join(root, "mobile/guided-native.ts"), "utf8");
 
   assert.match(serverLive, /type:"semantic_vad",\s*eagerness:"low",\s*create_response:true,\s*interrupt_response:false/);
-  assert.match(clientLive, /case "input_audio_buffer\.speech_started":[\s\S]{0,2500}startIdleCountdown\(current\);/);
+  assert.match(clientLive, /case "conversation\.item\.input_audio_transcription\.completed":[\s\S]{0,1200}startIdleCountdown\(current\);/);
   assert.match(clientLive, /content\.trim\(\)\.slice\(0,1200\)/);
   assert.match(clientLive, /rolloverDeferCount/);
   assert.match(guidedNative, /slice\(0, 1200\)/);

@@ -30,7 +30,7 @@ test("native wake-word lifecycle: Bluetooth + A2DP + mixWithOthers, status event
   const appJs = fs.readFileSync(path.join(root, "public/app.js"), "utf8");
   const liveCoach = fs.readFileSync(path.join(root, "public/live-coach.js"), "utf8");
 
-  assert.match(guidedNative, /allowBluetooth.*allowBluetoothA2DP.*mixWithOthers/);
+  assert.match(guidedNative, /allowBluetoothA2DP.*mixWithOthers/);
   assert.match(guidedNative, /iosVoiceProcessingEnabled:\s*false/);
   assert.match(guidedNative, /onStatus\?\.\(\{\s*status:\s*'listening'\s*\}\)/);
   assert.match(guidedNative, /onStatus\?\.\(\{\s*status:\s*'standby'/);
@@ -42,4 +42,40 @@ test("native wake-word lifecycle: Bluetooth + A2DP + mixWithOthers, status event
   assert.match(appJs, /__rwWakeRearmTimer/);
   assert.match(appJs, /window\.addEventListener\("rw-coach-wake-resume"/);
   assert.match(liveCoach, /new Event\("rw-coach-wake-resume"\)/);
+});
+
+test("wake.failed Black Box events flow through repair-manager.js (issue -> dispatch -> verification -> recurrence)", async () => {
+  const os = require("node:os");
+  const { createRepairPipeline } = require("../repair-manager");
+  const diagDir = fs.mkdtempSync(path.join(os.tmpdir(), "rw-wake-repair-"));
+  try {
+    const dispatches = [];
+    const pipe = createRepairPipeline(diagDir, {
+      github: {
+        configured: true,
+        async listOpenPullRequests() { return []; },
+        async listBranches() { return ["main"]; },
+        async createIssue({ title }) { return { ok: true, issueNumber: 1301, title }; },
+        async dispatchWorkflow(payload) { dispatches.push(payload.inputs); return { ok: true, runId: "run-wake-1" }; },
+      },
+    });
+    const wakeEv1 = {
+      id: "wk-fail-1",
+      code: "wake.failed",
+      feature: "wake",
+      severity: "error",
+      class: "confirmed",
+      env: "testflight",
+      build: "1.5.1+cur",
+      tester: "t1",
+      at: Date.now() - 1000,
+    };
+    const wakeEv2 = { ...wakeEv1, id: "wk-fail-2", tester: "t2", at: Date.now() };
+    const res = await pipe.reconcileAndDispatch([wakeEv1, wakeEv2], { currentBuild: "1.5.1+cur" });
+    assert.equal(res.dispatchedCount, 1);
+    assert.equal(dispatches[0].issue_code, "wake.failed");
+    assert.equal(dispatches[0].feature, "wake");
+  } finally {
+    fs.rmSync(diagDir, { recursive: true, force: true });
+  }
 });

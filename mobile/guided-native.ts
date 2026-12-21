@@ -197,7 +197,7 @@ export async function listenForCoachWake(
       iosCategory: {
         category: 'playAndRecord',
         mode: 'default',
-        categoryOptions: ['defaultToSpeaker', 'allowBluetooth', 'allowBluetoothA2DP', 'mixWithOthers'],
+        categoryOptions: ['defaultToSpeaker', 'allowBluetoothA2DP', 'mixWithOthers'],
       },
     });
     try { onStatus?.({ status: 'listening' }); } catch {}
