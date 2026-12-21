@@ -396,3 +396,17 @@ test('schedule rest_days, shift_days and deload go to their reviewed handlers wi
   assert.match(every.text,/already passed/);
   assert.equal(ranCommands.length,0);
 });
+
+test('the active-workout adapter reads the structured reorder positions', () => {
+  const start = app.indexOf('function coachTodayOpsFromAi(ops){');
+  const end = app.indexOf('\n}\n', start) + 3;
+  const ctx = vm.createContext({String, Number, Object, RWCoachActions:{}, S:{settings:{units:'lb'}}});
+  vm.runInContext(app.slice(start, end), ctx);
+  const read = op => JSON.parse(JSON.stringify(ctx.coachTodayOpsFromAi([op])));
+  assert.deepEqual(read({op:'reorder', exercise:'Curl', where:'last'}), [{op:'move_last', exercise:'Curl', why:''}]);
+  assert.deepEqual(read({op:'reorder', exercise:'Curl', where:'before', other:'Row'}), [{op:'order', exercise:'Curl', other:'Row', before:true, why:''}]);
+  assert.deepEqual(read({op:'reorder', exercise:'Curl', where:'swap', other:'Row'}), [{op:'order', exercise:'Curl', other:'Row', why:''}]);
+  assert.deepEqual(read({op:'reorder', exercise:'Curl', where:'after', other:'Row'}), [{op:'?'}]);
+  assert.deepEqual(read({op:'reorder', exercise:'Curl', where:'first'}), [{op:'?'}]);
+  assert.deepEqual(read({op:'order', exercise:'Curl', other:'Row'}), [{op:'order', exercise:'Curl', other:'Row', before:true, why:''}], 'the older shape still means before');
+});

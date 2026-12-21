@@ -3867,7 +3867,7 @@
 
   // A cloud Coach proposal: a short list of allowed operations, each validated against the saved plan and library.
   // The model never writes anything; unknown, unsafe or unmatched operations are rejected and listed.
-  const OPS = new Set(["replace", "prescribe", "remove", "add", "days", "minutes", "set", "bulk_replace", "bulk_remove", "bulk_prescribe", "bulk_rest", "bulk_volume", "bulk_add_cardio", "bulk_trim"]);
+  const OPS = new Set(["replace", "prescribe", "remove", "add", "days", "minutes", "set", "reorder", "superset", "bulk_replace", "bulk_remove", "bulk_prescribe", "bulk_rest", "bulk_volume", "bulk_add_cardio", "bulk_trim"]);
   const SCOPES = new Set(["program", "phase", "week", "tomorrow"]);
   const OUTDOOR_RE = /\b(?:outdoor|outside|hill|trail|park|track|sled)\b/i;
   const HIGH_IMPACT_RE = /\b(?:jump|box jump|burpee|plyo|sprint|run|treadmill run|outdoor run|skipping)\b/i;
@@ -4386,6 +4386,18 @@
       } else if (op.op === "add") {
         r = planAddOperation(next, op, {scope, currentWeek, week:targetWeek, dow, validateMovement, requested:ops, context}, library);
         if (r.concern) atomicAbort = true;
+      } else if (op.op === "reorder" || op.op === "superset") {
+        // Exercise order and supersets reuse the reviewed planners: {op:"reorder", exercise, where:first|last|before|after|swap,
+        // other} and {op:"superset", exercise, other, action:pair|unpair}. A weekday in "day" narrows it to that day.
+        // An exact calendar day resolved by the app wins: a weekday in the operation can't redirect a one-off change.
+        const named = typeof op.day === "string" ? DAYS.indexOf(normalize(op.day).replace(/s$/, "")) : -1;
+        const opDow = exactCalendarDay ? dow : named >= 0 ? named : scope === "today" || scope === "tomorrow" ? dow : null;
+        const ex = find(op.exercise), otherName = op.other || op.with || op.anchor, other = otherName ? find(otherName) : null;
+        if (exactCalendarDay && named >= 0 && named !== dow) r = {invalid:`that change names ${DAYS[named]}, but this review is for ${DAYS[dow]}`};
+        else if (!ex || (otherName && !other)) r = {invalid:`couldn’t match ${String(!ex ? op.exercise : otherName).slice(0, 40)}`};
+        else if (op.op === "reorder") r = planExerciseOrder(next, {exId:ex.id, where:String(op.where || "").toLowerCase(), otherId:other?.id || null, dow:opDow, scope, currentWeek, week:targetWeek}, library);
+        else r = other ? planSuperset(next, {action:op.action === "unpair" ? "unpair" : "pair", exId:ex.id, otherId:other.id, dow:opDow, scope, currentWeek, week:targetWeek}, library)
+          : {invalid:"a superset needs two exercises"};
       } else if (op.op.startsWith("bulk_")) {
         r = applyBulkOp(next, { ...op, scope: op.scope || scope }, { currentWeek, week: targetWeek, dow, validateMovement }, library);
         if (r.affectedCount) affectedCount += r.affectedCount;
