@@ -135,7 +135,7 @@
         overlay.classList.add("br-hold"); status.textContent = "Loading BeyondRep…"; trace("intro-hold");
       }, holdAt);
     };
-    Promise.all([ready(shield), ready(word)]).then(art => requestAnimationFrame(() => go(art)));
+    Promise.all([ready(shield), ready(word), cracks.node ? ready(cracks.node) : Promise.resolve(true)]).then(art => requestAnimationFrame(() => go(art)));
     startTimer = setTimeout(() => go([shield.complete && shield.naturalWidth > 0, word.complete && word.naturalWidth > 0]), ART_WAIT_MS);
   }
   document.addEventListener("pointerdown", e => { if (overlay && !overlay.contains(e.target)) close(); }, true);

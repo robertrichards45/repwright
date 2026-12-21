@@ -34,7 +34,7 @@ function createEntitlementStore(filePath = "", { now = () => new Date() } = {}) 
     if (!filePath || !path.isAbsolute(filePath)) return fn();
     const lockPath = `${filePath}.lock`;
     let acquired = false;
-    for (let i = 0; i < 40; i++) {
+    for (let i = 0; i < 60; i++) {
       try {
         fs.mkdirSync(path.dirname(filePath), { recursive: true, mode: 0o700 });
         const fd = fs.openSync(lockPath, "wx", 0o600);
@@ -48,7 +48,7 @@ function createEntitlementStore(filePath = "", { now = () => new Date() } = {}) 
             const st = fs.statSync(lockPath);
             if (Date.now() - st.mtimeMs > 5000) fs.unlinkSync(lockPath);
           } catch {}
-          const until = Date.now() + 10;
+          const until = Date.now() + 10 + Math.floor(Math.random() * 15);
           while (Date.now() < until) {}
           continue;
         }
@@ -83,7 +83,7 @@ function createEntitlementStore(filePath = "", { now = () => new Date() } = {}) 
     if (!filePath || !path.isAbsolute(filePath)) return true;
     try {
       fs.mkdirSync(path.dirname(filePath), { recursive: true, mode: 0o700 });
-      const tmp = `${filePath}.${process.pid}.tmp`;
+      const tmp = `${filePath}.${process.pid}.${randomUUID()}.tmp`;
       fs.writeFileSync(tmp, JSON.stringify(state, null, 2), { mode: 0o600 });
       fs.renameSync(tmp, filePath);
       return true;
@@ -244,6 +244,7 @@ function createEntitlementStore(filePath = "", { now = () => new Date() } = {}) 
   }
 
   function resolveForAccount(subject) {
+    loadFromDisk();
     const id = String(subject || "").trim();
     if (!/^[A-Za-z0-9_-]{1,96}$/.test(id)) {
       return resolveEntitlements({ identity: null, account: null, grants: [], now: now().getTime() });
@@ -414,6 +415,7 @@ function createEntitlementStore(filePath = "", { now = () => new Date() } = {}) 
   }
 
   function listSummary() {
+    loadFromDisk();
     const activeLifetime = state.grants.filter(g => g.kind === "complimentary" && g.lifetime === true && g.status === "active");
     const activeStore = state.grants.filter(g => g.kind === "store" && g.status === "active");
     return {
