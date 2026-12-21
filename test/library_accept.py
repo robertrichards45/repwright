@@ -11,7 +11,8 @@ async def main():
         await ctx.route("**/*", lambda r: r.continue_() if r.request.url.startswith(BASE + "/") else r.abort())
         page = await ctx.new_page(); page.set_default_timeout(8000)
         errors = []; page.on("pageerror", lambda e: errors.append(str(e)))
-        await page.goto(BASE + "/#library"); await page.wait_for_timeout(500)
+        # Wait for the app to finish launching: a render at the end of launch can close the filter panel opened below.
+        await page.goto(BASE + "/#library"); await page.wait_for_function("() => window.__brLaunch?.isReady()"); await page.wait_for_timeout(500)
         await page.get_by_role("tab", name="Exercises", exact=True).click()
         safe = page.locator("#libSafe")
         if await safe.count() and await safe.is_checked(): await safe.uncheck()
