@@ -8,6 +8,11 @@ final class BeyondRepWatchLink: NSObject, WCSessionDelegate {
   static let shared = BeyondRepWatchLink()
   weak var module: BeyondRepWatchModule?
   private var pending: String?
+  // Sequence the transport from the phone, not the reloaded web view.
+  // The same stamped packet is used for application context and complications.
+  private let summaryLock = NSRecursiveLock()
+  private let summaryRevisionKey = "beyondrep.watchSummaryRevision"
+  private var latestSummary: (input: String, stamped: String)?
   // Watch taps queued with transferUserInfo can arrive before the web app is ready (or while the phone app is
   // in the background), so they wait here, saved to disk, until the web app asks for them.
   private let queueKey = "beyondrep.watchActions"
@@ -45,23 +50,43 @@ final class BeyondRepWatchLink: NSObject, WCSessionDelegate {
   }
 
   func send(_ json: String) -> Bool {
-    guard WCSession.isSupported() else { return false }
-    let session = WCSession.default
-    guard session.activationState == .activated else { pending = json; start(); return false }
-    guard session.isPaired && session.isWatchAppInstalled else { pending = json; return false }
-    do { try session.updateApplicationContext(["payload": json]); pending = nil; return true }
-    catch { pending = json; return false }
+    guard WCSession.isSupported(), let data = json.data(using: .utf8),
+          var payload = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else { return false }
+    summaryLock.lock(); defer { summaryLock.unlock() }
+    let defaults = UserDefaults.standard
+    let previous = defaults.integer(forKey: summaryRevisionKey)
+    guard previous >= 0, previous < Int.max - 1 else { return false }
+    // A clock floor also makes the first upgraded payload newer than legacy
+    // JS sequence numbers. After that the persisted counter tolerates clock rollback.
+    let revision = max(previous + 1, Int(Date().timeIntervalSince1970 * 1000))
+    payload["rev"] = revision
+    guard let stampedData = try? JSONSerialization.data(withJSONObject: payload),
+          let stamped = String(data: stampedData, encoding: .utf8), stamped.count <= 16384 else { return false }
+    defaults.set(revision, forKey: summaryRevisionKey)
+    latestSummary = (json, stamped)
+    pending = stamped
+    return flushSummary(WCSession.default)
   }
 
-  // Wakes the watch app in the background so the watch face complication refreshes even when the watch app is
-  // closed. Apple allows about 50 a day, so the caller sends only when the face would show something different,
-  // and a small reserve is kept.
+  private func flushSummary(_ session: WCSession) -> Bool {
+    summaryLock.lock(); defer { summaryLock.unlock() }
+    guard let stamped = pending else { return false }
+    guard session.activationState == .activated else { start(); return false }
+    guard session.isPaired && session.isWatchAppInstalled else { return false }
+    do { try session.updateApplicationContext(["payload": stamped]); pending = nil; return true }
+    catch { return false }
+  }
+
+  // A complication may arrive late. Reuse the exact context revision, and
+  // never send out an older snapshot under a freshly issued revision.
   func updateComplication(_ json: String) -> Bool {
     guard WCSession.isSupported() else { return false }
+    summaryLock.lock(); defer { summaryLock.unlock() }
+    guard let latest = latestSummary, latest.input == json, pending == nil else { return false }
     let session = WCSession.default
     guard session.activationState == .activated, session.isPaired, session.isWatchAppInstalled, session.isComplicationEnabled,
           session.remainingComplicationUserInfoTransfers > 3 else { return false }
-    session.transferCurrentComplicationUserInfo(["payload": json])
+    session.transferCurrentComplicationUserInfo(["payload": latest.stamped])
     return true
   }
 
@@ -74,11 +99,11 @@ final class BeyondRepWatchLink: NSObject, WCSessionDelegate {
   }
 
   func session(_ session: WCSession, activationDidCompleteWith activationState: WCSessionActivationState, error: Error?) {
-    if activationState == .activated, let json = pending { pending = nil; _ = send(json) }
+    if activationState == .activated { _ = flushSummary(session) }
     DispatchQueue.main.async { self.module?.sendEvent("onWatchReachabilityChanged", ["reachable": activationState == .activated && session.isReachable]) }
   }
   func sessionReachabilityDidChange(_ session: WCSession) {
-    if session.activationState == .activated, let json = pending { pending = nil; _ = send(json) }
+    if session.activationState == .activated { _ = flushSummary(session) }
     DispatchQueue.main.async { self.module?.sendEvent("onWatchReachabilityChanged", ["reachable": session.isReachable]) }
   }
   // "Log set" from the watch. Only a known action and a short set key are passed on; the web app checks the
@@ -199,6 +224,12 @@ final class BeyondRepWatchLink: NSObject, WCSessionDelegate {
            "pauseWorkout", "resumeWorkout", "nextExercise", "previousExercise"].contains(action),
           let key = message["key"] as? String, key.count <= 150 else { return false }
     var item: [String: Any] = ["action": action, "key": key, "at": (message["at"] as? Double) ?? Date().timeIntervalSince1970 * 1000, "via": via]
+    if ["nextExercise", "skipExercise"].contains(action) {
+      guard via == "message", let controlKey = message["controlKey"] as? String, controlKey.count <= 66,
+            let sentAt = message["at"] as? Double, sentAt.isFinite,
+            abs(Date().timeIntervalSince1970 * 1000 - sentAt) <= 12000 else { return false }
+      item["controlKey"] = controlKey
+    }
     if action == "workoutEnded" { item["saved"] = (message["saved"] as? Bool) == true }
     if action == "logSet" {
       if let raw = message["repDelta"] {

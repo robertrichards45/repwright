@@ -31,6 +31,8 @@ struct WatchLive: Codable {
   var completed: Int?
   var total: Int?
   var workoutId: String?
+  var controlKey: String?
+  var canDefer: Bool?
   var paused: Bool?
   var kind: String?
 }
@@ -71,7 +73,10 @@ final class PhoneLink: NSObject, ObservableObject, WCSessionDelegate {
   @Published private(set) var phoneReachable = false
   // A tap saved on the watch while the phone was out of reach; delivered by transferUserInfo when it's back.
   @Published var queuedKey: String?
-  private var receivedKey: String?
+  private var sentActionID: String?
+  private var queuedActionID: String?
+  private var controlActionID: String?
+  private var phoneReceivedActionID: String?
   private let key = "beyondrep.payload"
 
   override init() {
@@ -100,29 +105,36 @@ final class PhoneLink: NSObject, ObservableObject, WCSessionDelegate {
   private func apply(_ context: [String: Any]) {
     guard let text = context["payload"] as? String, text.count <= 16384, let data = text.data(using: .utf8),
           let next = try? JSONDecoder().decode(WatchPayload.self, from: data) else { return }
+    // Both application context and delayed complications enter here. Compare
+    // and commit on the same queue so two arrivals cannot both pass the fence.
+    DispatchQueue.main.async { self.applyOnMain(next, data: data) }
+  }
+
+  private func applyOnMain(_ next: WatchPayload, data: Data) {
     if let prevRev = payload?.rev, let nextRev = next.rev, nextRev < prevRev { return }
     UserDefaults.standard.set(data, forKey: key)
     // Share with the watch face complication (same App Group) and refresh it.
     UserDefaults(suiteName: "group.com.robert.repwright")?.set(data, forKey: "watchPayload")
     WidgetCenter.shared.reloadAllTimelines()
-    DispatchQueue.main.async {
-      withAnimation(.easeInOut(duration: 0.3)) { self.payload = next }
-      if self.sentKey != nil && (next.live?.key != self.sentKey || next.ackStatus == "applied" || next.ackStatus == "duplicate") {
-        self.sentKey = nil
-        self.notice = nil
-        WKInterfaceDevice.current().play(.success)
+    withAnimation(.easeInOut(duration: 0.3)) { self.payload = next }
+    if let id = next.ackActionId, let status = next.ackStatus,
+       ["applied", "duplicate", "rejected"].contains(status) {
+      let matchedSet = id == sentActionID || id == queuedActionID
+      let matchedControl = id == controlActionID
+      if id == sentActionID { sentActionID = nil; sentKey = nil; phoneReceivedActionID = nil }
+      if id == queuedActionID { queuedActionID = nil; queuedKey = nil }
+      if matchedControl { controlActionID = nil }
+      if matchedSet || matchedControl {
+        if status == "rejected" {
+          notice = next.ackMessage ?? "Not applied. Check your iPhone."
+          WKInterfaceDevice.current().play(.failure)
+        } else {
+          notice = matchedSet ? "Set logged." : nil
+          WKInterfaceDevice.current().play(.success)
+        }
       }
-      if let queued = self.queuedKey, next.live?.key != queued || next.ackStatus != nil {
-        // The phone has moved past the queued set: either it logged it or the workout changed.
-        self.queuedKey = nil
-        if self.notice?.hasPrefix("Saved on your") == true { self.notice = nil }
-      }
-      if next.ackStatus == "rejected", let msg = next.ackMessage, !msg.isEmpty {
-        self.notice = msg
-        WKInterfaceDevice.current().play(.failure)
-      }
-      if next.live != nil && self.notice?.hasPrefix("Starting") == true { self.notice = nil }
     }
+    if next.live != nil && self.notice?.hasPrefix("Starting") == true { self.notice = nil }
     // Keep the watch workout session in step with the phone's workout.
     Task { @MainActor in
       let tracker = WorkoutTracker.shared
@@ -322,31 +334,33 @@ final class PhoneLink: NSObject, ObservableObject, WCSessionDelegate {
   // Ask the phone to log the set the watch is showing. The phone checks it is still that set.
   func logSet(_ setKey: String, repDelta: Int = 0, weightDelta: Double = 0) {
     guard WCSession.isSupported(), WCSession.default.activationState == .activated else { return }
-    guard queuedKey != setKey else { return }
+    guard queuedKey != setKey, sentKey != setKey else { return }
     guard WCSession.default.isReachable else { queue(setKey, repDelta: repDelta, weightDelta: weightDelta); return }
     sentKey = setKey
     notice = nil
-    receivedKey = nil
+    phoneReceivedActionID = nil
     WKInterfaceDevice.current().play(.click)
     let actionId = UUID().uuidString
+    sentActionID = actionId
     var msg: [String: Any] = ["action": "logSet", "key": setKey, "actionId": actionId]
     if repDelta != 0 { msg["repDelta"] = repDelta }
     if weightDelta != 0 { msg["weightDelta"] = weightDelta }
     WCSession.default.sendMessage(msg, replyHandler: { reply in
-      DispatchQueue.main.async { if reply["received"] as? Bool == true { self.receivedKey = setKey } }
+      DispatchQueue.main.async { if self.sentActionID == actionId && reply["received"] as? Bool == true { self.phoneReceivedActionID = actionId } }
     }) { _ in
       DispatchQueue.main.async {
-        if self.sentKey == setKey { self.sentKey = nil; self.queue(setKey, repDelta: repDelta, weightDelta: weightDelta, actionId: actionId) }
+        if self.sentActionID == actionId { self.sentActionID = nil; self.sentKey = nil; self.queue(setKey, repDelta: repDelta, weightDelta: weightDelta, actionId: actionId) }
       }
     }
     // No update within a few seconds usually means the iPhone is locked. If it confirmed it has the tap, the set
     // logs as soon as BeyondRep is opened; if not, hand the tap to the delivery queue (the phone ignores a repeat).
     DispatchQueue.main.asyncAfter(deadline: .now() + 8) {
-      guard self.sentKey == setKey else { return }
+      guard self.sentActionID == actionId else { return }
       self.sentKey = nil
-      if self.receivedKey == setKey {
-        self.queuedKey = setKey
-        self.notice = "Saved on your iPhone. It logs when you open BeyondRep."
+      self.sentActionID = nil
+      if self.phoneReceivedActionID == actionId {
+        self.trackQueuedSet(setKey, actionId: actionId)
+        self.notice = "Tap received. Waiting for iPhone to confirm the set."
       } else {
         self.queue(setKey, repDelta: repDelta, weightDelta: weightDelta, actionId: actionId)
       }
@@ -355,11 +369,32 @@ final class PhoneLink: NSObject, ObservableObject, WCSessionDelegate {
 
   /// Sends a verified workout control to the phone. The phone remains the
   /// source of truth and applies the action only if the workout is still active.
-  func sendWorkoutControl(_ action: String, workoutId: String) {
+  func sendWorkoutControl(_ action: String, workoutId: String, controlKey: String? = nil) {
     guard ["skipRest", "skipExercise", "finishWorkout", "pauseWorkout", "resumeWorkout", "nextExercise", "previousExercise"].contains(action),
           !workoutId.isEmpty, WCSession.isSupported(), WCSession.default.activationState == .activated else { return }
     let actionId = UUID().uuidString
-    let message: [String: Any] = ["action": action, "key": workoutId, "actionId": actionId, "at": Date().timeIntervalSince1970 * 1000]
+    controlActionID = actionId
+    var message: [String: Any] = ["action": action, "key": workoutId, "actionId": actionId, "at": Date().timeIntervalSince1970 * 1000]
+    if action == "skipExercise" || action == "nextExercise" {
+      guard let key = controlKey, WCSession.default.isReachable else {
+        notice = "Open BeyondRep on your iPhone to change exercises."
+        return
+      }
+      message["controlKey"] = key
+      notice = "Waiting for iPhone to confirm…"
+      WCSession.default.sendMessage(message, replyHandler: { reply in
+        guard reply["received"] as? Bool != true else { return }
+        DispatchQueue.main.async { if self.controlActionID == actionId { self.notice = "Could not deliver this change. Check your iPhone." } }
+      }) { _ in DispatchQueue.main.async {
+        if self.controlActionID == actionId { self.notice = "Could not deliver this change. Check your iPhone." }
+      } }
+      DispatchQueue.main.asyncAfter(deadline: .now() + 15) {
+        guard self.controlActionID == actionId else { return }
+        self.controlActionID = nil
+        self.notice = "Change not confirmed. Check your iPhone before trying again."
+      }
+      return
+    }
     if WCSession.default.isReachable {
       WCSession.default.sendMessage(message, replyHandler: nil) { _ in
         WCSession.default.transferUserInfo(message)
@@ -391,9 +426,20 @@ final class PhoneLink: NSObject, ObservableObject, WCSessionDelegate {
     if repDelta != 0 { msg["repDelta"] = repDelta }
     if weightDelta != 0 { msg["weightDelta"] = weightDelta }
     WCSession.default.transferUserInfo(msg)
-    queuedKey = setKey
-    notice = "Saved on your watch. It logs when your iPhone is back in range."
+    trackQueuedSet(setKey, actionId: actionId)
+    notice = "Tap queued. Waiting for iPhone to confirm the set."
     WKInterfaceDevice.current().play(.click)
+  }
+
+  private func trackQueuedSet(_ setKey: String, actionId: String) {
+    queuedKey = setKey
+    queuedActionID = actionId
+    DispatchQueue.main.asyncAfter(deadline: .now() + 45) {
+      guard self.queuedActionID == actionId else { return }
+      self.queuedActionID = nil
+      self.queuedKey = nil
+      self.notice = "Set not confirmed yet. Check your iPhone before logging again."
+    }
   }
 
   func session(_ session: WCSession, activationDidCompleteWith activationState: WCSessionActivationState, error: Error?) {
@@ -890,15 +936,15 @@ struct LiveNowView: View {
               link.sendWorkoutControl(live.paused == true ? "resumeWorkout" : "pauseWorkout", workoutId: id)
             }
             .font(.system(size: 11, weight: .semibold, design: .rounded))
-            if !finished {
-              Button("Next ex") { link.sendWorkoutControl("nextExercise", workoutId: id) }
+            if !finished, live.canDefer == true, let key = live.controlKey {
+              Button("Next ex") { link.sendWorkoutControl("nextExercise", workoutId: id, controlKey: key) }
                 .font(.system(size: 11, weight: .semibold, design: .rounded))
             }
           }
           .frame(maxWidth: .infinity)
           HStack(spacing: 6) {
-            if !finished {
-              Button("Skip exercise") { link.sendWorkoutControl("skipExercise", workoutId: id) }
+            if !finished, let key = live.controlKey {
+              Button("Skip exercise") { link.sendWorkoutControl("skipExercise", workoutId: id, controlKey: key) }
                 .font(.system(size: 11, weight: .semibold, design: .rounded))
             }
             Button("Finish workout", role: .destructive) { confirmingFinish = true }
