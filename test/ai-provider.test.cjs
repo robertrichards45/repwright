@@ -81,3 +81,28 @@ test("OpenAI screenshot crops request high-detail vision", async () => {
     return Response.json(result);
   });
 });
+
+test("OpenAI native function_call items are forwarded as beyondrep-tools blocks", async () => {
+  const { UNIFIED_REALTIME_TOOLS } = require("../public/coach-unified-tools");
+  const provider = selectProvider({OPENAI_API_KEY:"fixture"});
+  const reply = await requestCompletion(
+    provider,
+    {system:"Coach", messages:[{role:"user", content:"Start a 90s rest timer"}], maxTokens:500, tools:UNIFIED_REALTIME_TOOLS},
+    async (_, req) => {
+      const body = JSON.parse(req.body);
+      assert.equal(Array.isArray(body.tools), true);
+      assert.ok(body.tools.length > 0);
+      return Response.json({
+        status: "completed",
+        output: [
+          {type:"function_call", name:"beyondrep_timer", arguments:JSON.stringify({action:"start_rest", seconds:90})},
+          {type:"function_call", name:"beyondrep_workout", arguments:JSON.stringify({action:"status"})},
+        ],
+      });
+    }
+  );
+  assert.match(reply, /```beyondrep-tools/);
+  assert.match(reply, /"tool":"timer"/);
+  assert.match(reply, /"seconds":90/);
+  assert.match(reply, /"tool":"workout"/);
+});

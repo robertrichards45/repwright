@@ -1,6 +1,8 @@
 # BeyondRep — Persistent Master Task Queue
 
-Last updated: 2026-12-20 (HEAD baseline: `2b61a127` + pending `AC-004`/`AC-007`/`journey_accept` fix)
+Last updated: 2026-12-20 (HEAD baseline: `bd3df27c`)
+
+> **Permanent Development Rule**: Never block on `gh run watch`, builds, deployments, or external processes. Monitor CI via periodic nonblocking status checks and continue independent backlog tasks, audits, and local testing in parallel.
 
 ## Completed (Code & Automated Verification)
 - [x] **Independent Audit Blockers (`AC-001`, `AC-002`, `AC-006`)**: Readback verification & dedicated `phaseTimer` in `public/app.js`; `SHIPPED_BUNDLE_ID = "com.robert.repwright"` in `subscription-verifier.js`; full `npm test` green (`1,389` tests: `1,387` passed, `0` failed, `2` skipped).
@@ -15,9 +17,9 @@ Last updated: 2026-12-20 (HEAD baseline: `2b61a127` + pending `AC-004`/`AC-007`/
 - [x] **Release Quality Gate**: `node scripts/release-gate.cjs` passing (`ok: true`, `failures: []`, `appVersion: "1.5.1"`, `bundleId: "com.robert.repwright"`).
 
 ## Reopened / In Progress (Audit & CI Verification)
-- [ ] **`AC-004` Native AI Tool Calling End-to-End**: `askCloudCoach` (`public/app.js:21415`) updated to pass `unifiedTools: true` to `/api/ai` -> OpenAI Responses API `tools`; requires CI browser acceptance & live Coach verification.
-- [ ] **`AC-007` Multi-Instance Entitlement Concurrency**: Wrapping `grantLifetimeElite`, `revokeGrant`, `revokeByTransaction`, and `applyRenewal` in `withDiskLock(...)` (`entitlement-store.js`); multi-host Postgres/Redis migration remains open for horizontal scale.
-- [ ] **`test/journey_accept.py` (`BeyondRep full browser acceptance` `50697383032`)**: Updated `featured.nth(0)` expectation from `#camera` to `#scan` after hiding Check My Form; re-verifying locally and in CI.
+- [ ] **`AC-004` Native AI Tool Calling End-to-End**: `askCloudCoach` (`public/app.js:21415`) passes `unifiedTools: true` on initial, read-follow-up, and retry turns; behavioral E2E tests pass in `test/coach-tool-execution.test.cjs` and `BeyondRep full browser acceptance` (`50706121694`) passed; live OpenAI Responses API smoke check remains open.
+- [ ] **`AC-007` Multi-Instance Entitlement Concurrency**: Single-host cross-process advisory locking, fail-closed `ELOCK`, `purgeSubject` lock protection, and disk reload on reads are complete (`entitlement-store.js`, `test/durable-entitlement-failure-recovery.test.cjs`); multi-host Postgres/Redis migration remains open for horizontal scale.
+- [ ] **PR #1048 (`coach-edit-next107`)**: `regression` and `webkit` passed; `acceptance` (`50706965214`) in progress; audit & merge once green.
 - [ ] **PR #1043 (`dot/storekit-account-rehearsal-1220`, Draft)**: Keep isolated until StoreKit sandbox rehearsal & independent review pass; do not merge prematurely.
 
 ## Blocked (Requires Owner Authentication, Visual Approval, or Physical Hardware)
