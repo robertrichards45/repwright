@@ -1,5 +1,15 @@
 # BeyondRep shared agent instructions
 
+## Mandatory permanent architecture rule: natural language (owner decision 2026-12-20)
+
+Applies to every agent (Claude, Codex, Antigravity, Copilot, automated repair agents, future systems). Only the owner can change it.
+
+- Coach understands ordinary requests through the AI and acts through **registered, validated application tools** (see [docs/NATURAL_LANGUAGE_ARCHITECTURE.md](docs/NATURAL_LANGUAGE_ARCHITECTURE.md)). Do **not** add hardcoded phrase recognition as the way Coach understands a request: no new sentence regexes, utterance or synonym lists, exact-sentence comparisons, keyword intent switches, one-sentence special cases, or fallbacks asking users to reword. Moving such lists into config, prompts or renamed helpers is the same violation.
+- When Coach fails on a request, fix the tool, its validation or the AI's tool selection and recovery. Never add a pattern for that sentence.
+- Deterministic code stays allowed for wake phrase, emergency stop, number/date/unit extraction, schema validation, security, exercise identity and documented offline fallback. Each new exception goes in `tools/nl-architecture/exceptions.json` with the owner's approval.
+- The **Natural Language Architecture Compliance** check (`tools/nl-architecture/check.cjs`, `.github/workflows/nl-architecture.yml`) must pass. Never weaken the scanner, raise thresholds, grow the legacy baseline, add exceptions without approval, or disable the workflow. When you migrate legacy parsing to a tool, delete the old parser and run `node tools/nl-architecture/check.cjs --shrink-baseline` in the same change.
+- Behavioural tests must verify saved application state, not plausible replies, and must include wording that isn't in your examples.
+
 ## Mandatory supplemental directive: Android readiness (2026-12-15)
 
 Applies to every development agent working on this repository, regardless of model or vendor. Read this file at the start of each assignment and after refreshing the base branch. Preserve existing project directives, handoffs, agent ownership, and active assignments; this is supplemental, not a replacement. Do not interrupt current work, reassign another agent's work, or delay iOS TestFlight for Android development.
