@@ -268,7 +268,7 @@ export async function listenOnce(dispatch: (result: ListenResult) => void, prese
           finish({ notice: 'I couldn’t separate that command from the background. Try again or type it.' });
           return;
         }
-        finish({ text: result.transcript.trim().slice(0, 160) });
+        finish({ text: result.transcript.trim().slice(0, 1200) });
       }),
       recognition.addListener('end', () => finish({ notice: 'I didn’t hear a clear command. Check in again or type it.' }, true)),
       recognition.addListener('error', () => finish({ notice: 'Voice check-in was interrupted. Try again or type it.' }, true))

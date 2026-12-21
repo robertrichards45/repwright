@@ -164,7 +164,7 @@ window.RWLiveCoach = (() => {
     const history = carried.turns;
     function remember(role, content) {
       if (typeof content !== "string" || !content.trim()) return;
-      const trimmed = content.trim().slice(0,600);
+      const trimmed = content.trim().slice(0,1200);
       history.push({role, content:trimmed});
       history.splice(0, Math.max(0, history.length - 10));
       carried.at = Date.now();
@@ -1306,7 +1306,8 @@ window.RWLiveCoach = (() => {
               stop("Live voice reached its conversation limit. Start it again when you’re ready.", "limit");
               return;
             }
-            if (!deferred && (current.inputSpeech || current.outputSpeech)) {
+            if ((current.inputSpeech || current.outputSpeech) && (current.rolloverDeferCount || 0) < 7) {
+              current.rolloverDeferCount = (current.rolloverDeferCount || 0) + 1;
               current.limitTimer = setTimeout(() => tryRollover(true), 2000);
               return;
             }
@@ -1397,6 +1398,7 @@ window.RWLiveCoach = (() => {
                   try { current.events.send(JSON.stringify({type:"response.cancel", response_id})); } catch {}
                 }
               }
+              startIdleCountdown(current);
               status.textContent = "Listening…";
               break;
             case "input_audio_buffer.speech_stopped":
