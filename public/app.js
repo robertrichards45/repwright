@@ -862,6 +862,7 @@ const ICON = {
 };
 const ic = (k, sz = 22) => `<svg viewBox="0 0 24 24" width="${sz}" height="${sz}" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICON[k]}</svg>`;
 Object.assign(ICON, {
+  tools:'<path d="M14.7 6.3a4 4 0 0 0-5.4 5.4L3 18l3 3 6.3-6.3a4 4 0 0 0 5.4-5.4l-2.6 2.6-2.4-.6-.6-2.4z"/>',
   play:'<path d="M8 5.5v13l11-6.5z" fill="currentColor" stroke="none"/>',
   chev:'<path d="M6 9l6 6 6-6"/>',
   mic:'<rect x="9" y="3" width="6" height="12" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/>',
@@ -1692,15 +1693,20 @@ async function handleWatchCoachRequest(detail) {
       const entry = watchCoachVoiceReply = {id:detail.id,text:line,scope:chatScope,expires:Date.now()+60000,used:false};
       setTimeout(() => { if (watchCoachVoiceReply === entry) clearWatchCoachSpokenReply(); },60000);
     }
-    native({type:"watchCoachReply", id:detail.id, text:line, ok, speakable:canSpeak});
+    // A change waiting for a yes can be confirmed or cancelled on the Watch itself.
+    const waiting = pendingCoachChange();
+    native({type:"watchCoachReply", id:detail.id, text:line, ok, speakable:canSpeak,
+      ...(waiting ? {confirmId:waiting.id, confirmTitle:String(waiting.title || "this change").slice(0, 80)} : {})});
   };
+  // Tell the shell this page is running, so it doesn't answer from its read-only fallback.
+  native({type:"watchCoachAck", id:detail.id});
   if (watchCoachSeen.has(detail.id)) return;
   watchCoachSeen.add(detail.id);
   if (watchCoachSeen.size > 100) watchCoachSeen.delete(watchCoachSeen.values().next().value);
   const words = typeof detail.text === "string" ? detail.text.trim() : "";
   const chatScope = coachChatKey();
   const current = () => {
-    if (chatScope === "chat:locked" || coachChatKey() !== chatScope || !appLoaded || document.hidden || !Number.isFinite(detail.at) || Math.abs(Date.now() - detail.at) > 20000 ||
+    if (chatScope === "chat:locked" || coachChatKey() !== chatScope || !appLoaded || !Number.isFinite(detail.at) || Math.abs(Date.now() - detail.at) > 20000 ||
         S.settings.coachMicMuted || coachBusy || coachChangeBusy || pendingCoachChange() || coachChangeQuestion ||
         coachToolQueue || $("#sheet") || nativeGuidedCaptureId) return false;
     if (!detail.workoutId) return true;
@@ -1715,6 +1721,20 @@ async function handleWatchCoachRequest(detail) {
     return String(ACTIVE?.id || "") === detail.workoutId && String(live?.key || "") === detail.key;
   };
   if (!words || words.length > 400) return reply("Invalid request. Ask again.");
+  if (detail.changeId && (detail.answer === "confirm" || detail.answer === "cancel")) {
+    const waiting = pendingCoachChange();
+    if (!waiting || waiting.id !== detail.changeId) return reply("That change is no longer waiting. Ask Coach again.");
+    if (watchCoachBusy || coachChangeBusy) return reply("Coach is busy. Try again in a moment.");
+    watchCoachBusy = true;
+    try {
+      if (detail.answer === "cancel") { await cancelCoachChange(waiting.id); return reply("Cancelled. Nothing changed.", true); }
+      const result = await confirmCoachChange(waiting.id, true);
+      const saved = CHAT.find(m => m.change?.id === waiting.id)?.change;
+      if (result?.ok === false || saved?.status !== "saved") return reply(result?.message || "That change couldn't be saved. Check your iPhone.");
+      const said = [...CHAT].reverse().find(m => m.role === "assistant" && !m.change && m.content)?.content || "Saved.";
+      return reply(String(said).slice(0, 480), true);
+    } finally { watchCoachBusy = false; if (route() === "coach") render(); }
+  }
   const readQuestion = typeof coachIsQuestion === "function" && coachIsQuestion(words);
   if (watchCoachBusy || !(current() || (readQuestion && canRead()))) return reply("Coach is unavailable, a review is open, or your workout changed. Check BeyondRep on your iPhone and try again.");
   watchCoachBusy = true;
@@ -1736,11 +1756,11 @@ async function handleWatchCoachRequest(detail) {
       const result = await coachVoiceChange(words, {localOnly:true, watchGuard:current});
       if (result?.text) {
         const review = result.pending || pendingCoachChange() || coachChangeQuestion || window.__rwProposal;
-        return reply(result.text + (review ? " Review and confirm on your iPhone." : ""), !review, true);
+        return reply(result.text + (review ? " Confirm it here or on your iPhone." : ""), !review, true);
       }
     }
     if (!(current() || (readQuestion && canRead()))) return reply("Your workout or Coach changed. Check your iPhone and ask again.");
-    if (!readQuestion && !current()) return reply("Unlock your iPhone to make workout changes from Watch.");
+    if (!readQuestion && !current()) return reply("Coach is busy with another change. Finish it on your iPhone, then ask again.");
     // Unrecognized questions may use consented AI; read-only questions cannot emit tool payloads, while unlocked action turns route through unified tools.
     if (!aiReady() || !hasAiConsent(SERVER.provider)) return reply("AI Coach is unavailable. Enable AI on your iPhone or ask a workout question.");
     const controller = new AbortController();
@@ -1769,7 +1789,7 @@ async function handleWatchCoachRequest(detail) {
         }
         const summary = results.map(r => r?.text).filter(Boolean).join(" ") || extracted.text;
         const hasPending = results.some(r => r?.pending);
-        return reply(summary + (hasPending ? " Confirm on your iPhone." : ""), !hasPending, true);
+        return reply(summary + (hasPending ? " Confirm it here or on your iPhone." : ""), !hasPending, true);
       }
       const answer = String(extracted.text || "").trim();
       if (!answer) return reply("Coach did not return a usable answer. Ask on your iPhone.");
@@ -1781,6 +1801,7 @@ async function handleWatchCoachRequest(detail) {
   } finally { watchCoachBusy = false; }
 }
 window.addEventListener("rw-watch-coach-request", event => { void handleWatchCoachRequest(event.detail); });
+document.addEventListener?.("visibilitychange", () => { if (document.hidden) pushWatchCoachContext(); });
 async function handleWatchCoachVoice(detail) {
   if (!window.RW_NATIVE?.watchCoachVoice || !/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(detail?.id || "")) return;
   const reply = (audio,error="") => native({type:"watchCoachVoiceReply", id:detail.id, audio,error});
@@ -1843,11 +1864,29 @@ function pushLiveActivity() {
 }
 function pushWatchSummary() {
   if (!window.RW_NATIVE?.watch || !appLoaded) return;
+  pushWatchCoachContext();
   try {
     const summary = watchSummary(), text = JSON.stringify(summary);
     if (text === lastWatchSummary) return;
     lastWatchSummary = text;
     native({type:"watchSummary", ...summary});
+  } catch {}
+}
+// What the shell may use to answer a Watch question read-only while this page is suspended in the background:
+// the consent decision and a short, current picture of training. Shared only with the shell, kept in its memory.
+let lastWatchCoachContext = "";
+function pushWatchCoachContext() {
+  if (!window.RW_NATIVE?.watchCoach || !appLoaded) return;
+  try {
+    const consent = aiReady() && hasAiConsent(SERVER.provider) && coachChatKey() !== "chat:locked";
+    const recent = SESS.slice(0, 4).map(x => `${x.name} on ${ymd(new Date(x.start))}`).join("; ");
+    const goals = (S.profile?.goals || []).join(", ");
+    const system = consent ? [`You are ${S.settings.coachName || "Coach"}, the user's BeyondRep fitness coach.`, `Today is ${trainingDay()}. Units: ${S.settings.units}.`,
+      goals ? `Goals: ${goals}.` : "", coachWorkoutContext(prog()), recent ? `Recent workouts: ${recent}.` : ""].filter(Boolean).join("\n").slice(0, 5500) : "";
+    const text = JSON.stringify([consent, SERVER.provider, system]);
+    if (text === lastWatchCoachContext) return;
+    lastWatchCoachContext = text;
+    native({type:"watchCoachContext", consent, provider:SERVER.provider || "openai", system});
   } catch {}
 }
 window.addEventListener("rw-watch-reachability", e => {

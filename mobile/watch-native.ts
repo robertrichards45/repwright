@@ -5,7 +5,7 @@ import { requireOptionalNativeModule } from 'expo';
 export type WatchStatus = { supported: boolean; activated?: boolean; paired: boolean; installed: boolean; reachable?: boolean };
 type WatchModule = { update(json: string): boolean; status(): WatchStatus; takePending?(): unknown; updateComplication?(json: string): boolean;
   startWatchWorkout?(): Promise<boolean>;
-  completeCoachRequest?(id: string, text: string, ok: boolean, speakable: boolean): void;
+  completeCoachRequest?(id: string, text: string, ok: boolean, speakable: boolean, confirmId: string, confirmTitle: string): void;
   completeCoachVoice?(id: string, audio: string, error: string): void;
   clearCoachVoice?(): void;
   addListener(name: 'onWatchAction' | 'onWatchActionsPending' | 'onWatchHeartRate' | 'onWatchCoachRequest' | 'onWatchCoachVoice', listener: (event: any) => void): { remove(): void } };
@@ -90,11 +90,13 @@ export function onWatchAction(listener: (action: { action: 'logSet'; key: string
   return () => sub.remove();
 }
 
-export type WatchCoachRequest = { id: string; text: string; workoutId: string; key: string; at: number };
+export type WatchCoachRequest = { id: string; text: string; workoutId: string; key: string; at: number; changeId: string; answer: '' | 'confirm' | 'cancel' };
 const COACH_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-export function completeWatchCoach(id: unknown, reply: unknown, ok: boolean, speakable = false): void {
+export function completeWatchCoach(id: unknown, reply: unknown, ok: boolean, speakable = false, confirmId: unknown = '', confirmTitle: unknown = ''): void {
   if (typeof id !== 'string' || !COACH_ID.test(id) || typeof reply !== 'string' || !reply.trim()) return;
-  try { watch?.completeCoachRequest?.(id, reply.slice(0, 600), ok === true, speakable === true); } catch {}
+  const cid = typeof confirmId === 'string' && /^[A-Za-z0-9:_-]{1,80}$/.test(confirmId) ? confirmId : '';
+  const title = cid && typeof confirmTitle === 'string' ? confirmTitle.slice(0, 80) : '';
+  try { watch?.completeCoachRequest?.(id, reply.slice(0, 600), ok === true, speakable === true, cid, title); } catch {}
 }
 export function onWatchCoachRequest(listener: (request: WatchCoachRequest) => void): () => void {
   if (!watchCoachAvailable || !watch?.addListener) return () => {};
@@ -106,7 +108,9 @@ export function onWatchCoachRequest(listener: (request: WatchCoachRequest) => vo
         !Number.isFinite(e.at) || Math.abs(Date.now() - e.at) > 15000) {
       completeWatchCoach(e.id, 'Invalid or expired request. Ask again.', false); return;
     }
-    listener({id:e.id, text:e.text, workoutId:e.workoutId, key:e.key, at:e.at});
+    const changeId = typeof e.changeId === 'string' && /^[A-Za-z0-9:_-]{1,80}$/.test(e.changeId) ? e.changeId : '';
+    const answer = changeId && (e.answer === 'confirm' || e.answer === 'cancel') ? e.answer : '';
+    listener({id:e.id, text:e.text, workoutId:e.workoutId, key:e.key, at:e.at, changeId: answer ? changeId : '', answer});
   });
   return () => sub.remove();
 }
@@ -181,4 +185,19 @@ export function onWatchHeartRate(listener: (e: { bpm: number; workoutId: string;
 export async function startWatchWorkout(): Promise<boolean> {
   if (!watch?.startWatchWorkout) return false;
   try { return await watch.startWatchWorkout(); } catch { return false; }
+}
+
+// When the web app can't answer (BeyondRep is in the background and its page is suspended), the shell answers a Watch
+// question itself from the last context the app shared while it was open, using the same server and credential.
+// Read-only: it never changes anything, and it says so when a change was asked for.
+export type WatchCoachContext = { consent: boolean; provider: string; system: string; at: number };
+export async function answerWatchCoachDirect(origin: string, pass: string, ctx: WatchCoachContext | null, text: string, signal: AbortSignal): Promise<string> {
+  if (!ctx || !ctx.consent || !origin) return 'Open BeyondRep on your iPhone once so Coach can answer from your Watch.';
+  const system = ctx.system.slice(0, 6000) + '\nYou are answering on the Apple Watch while the iPhone app is in the background. Answer in at most 450 characters of plain text. You cannot change anything from here: if the person asks for a change, say you will need BeyondRep open on the iPhone to make it, and do not claim anything was saved.';
+  const r = await fetch(`${origin}/api/ai`, { method: 'POST', signal, headers: { 'content-type': 'application/json', 'x-rw-pass': pass, 'x-rw-provider': ctx.provider || 'openai' },
+    body: JSON.stringify({ task: 'coach', system, messages: [{ role: 'user', content: text.slice(0, 400) }] }) });
+  const j: any = await r.json().catch(() => ({}));
+  const answer = typeof j?.text === 'string' ? j.text.replace(/```[\s\S]*?```/g, '').trim() : '';
+  if (!r.ok || !answer) return 'Coach could not answer right now. Open BeyondRep on your iPhone and ask again.';
+  return answer.slice(0, 500);
 }

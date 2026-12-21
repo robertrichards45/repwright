@@ -14,7 +14,7 @@ import Constants from 'expo-constants';
 import { outdoorRunCommand } from './run-native';
 import { nativeMusicAvailable, nativeMusicCommand } from './music-native';
 import { nativeLiveActivityAvailable, syncLiveActivity, liveActivityEnabled } from './live-activity-native';
-import { nativeWatchAvailable, sendToWatch, onWatchAction, watchStatus, watchSendCause, takePendingWatchActions, watchQueueAvailable, onWatchActionsPending, onWatchHeartRate, startWatchWorkout, watchCoachAvailable, onWatchCoachRequest, completeWatchCoach, watchCoachVoiceAvailable, onWatchCoachVoice, completeWatchCoachVoice, clearWatchCoachVoice } from './watch-native';
+import { nativeWatchAvailable, sendToWatch, onWatchAction, watchStatus, watchSendCause, takePendingWatchActions, watchQueueAvailable, onWatchActionsPending, onWatchHeartRate, startWatchWorkout, watchCoachAvailable, onWatchCoachRequest, completeWatchCoach, answerWatchCoachDirect, type WatchCoachContext, watchCoachVoiceAvailable, onWatchCoachVoice, completeWatchCoachVoice, clearWatchCoachVoice } from './watch-native';
 import { isHealthDataAvailable, requestAuthorization, queryQuantitySamples, saveWorkoutSample, WorkoutActivityType, authorizationStatusFor, deleteObjects, queryWorkoutSamples } from '@kingstinct/react-native-healthkit';
 import { listenOnce, playGuidedCue, stopGuidedNative, stopGuidedPlayback, listenForCoachWake, stopCoachWake, requestCoachWakePermission, resetWakeBackoff } from './guided-native';
 import { purchaseSubscription, restoreSubscriptions } from './storekit-native';
@@ -123,6 +123,10 @@ export default function App() {
   const [failed, setFailed] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const ready = useRef(false);
+  // Watch Coach: the web app acknowledges a request at once; without that, its page is suspended (BeyondRep in the
+  // background) and the shell answers read-only from the context the app last shared. Memory only, never stored.
+  const watchCoachCtx = useRef<WatchCoachContext | null>(null);
+  const watchCoachAcks = useRef(new Map<string, ReturnType<typeof setTimeout>>());
   const musicGeneration = useRef(0);
   const musicBusy = useRef(false);
   const pendingCheckIn = useRef(false);
@@ -174,12 +178,22 @@ export default function App() {
     // Taps the watch queued while the phone was out of reach wait in the module until the web app is ready.
     const stopWatchQueue = WATCH ? onWatchActionsPending(() => deliverWatchQueue()) : () => {};
     // Live heart rate only matters while BeyondRep is in front (it's recorded with the sets being logged).
+    const answerDirect = (request: { id: string; text: string; answer: string }) => {
+      if (request.answer) { completeWatchCoach(request.id, 'Open BeyondRep on your iPhone to confirm that change.', false); return; }
+      const controller = new AbortController(), timer = setTimeout(() => controller.abort(), 14000);
+      void answerWatchCoachDirect(APP_ORIGIN, APP_PASS, watchCoachCtx.current, request.text, controller.signal)
+        .then(text => completeWatchCoach(request.id, text, true, false))
+        .catch(() => completeWatchCoach(request.id, 'Coach could not answer right now. Open BeyondRep on your iPhone and ask again.', false))
+        .finally(() => clearTimeout(timer));
+    };
     const stopWatchCoach = WATCH && watchCoachAvailable ? onWatchCoachRequest(request => {
-      if (ready.current && ref.current && AppState.currentState === 'active') emitGuided('rw-watch-coach-request', request);
-      else completeWatchCoach(request.id, 'Open BeyondRep on your iPhone and ask again.', false);
+      if (!ready.current || !ref.current) { answerDirect(request); return; }
+      emitGuided('rw-watch-coach-request', request);
+      // The page answers "watchCoachAck" right away when it is running; a suspended page never does.
+      watchCoachAcks.current.set(request.id, setTimeout(() => { watchCoachAcks.current.delete(request.id); answerDirect(request); }, 1500));
     }) : () => {};
     const stopWatchVoice = WATCH && watchCoachVoiceAvailable ? onWatchCoachVoice(request => {
-      if (ready.current && ref.current && AppState.currentState === 'active') emitGuided('rw-watch-coach-voice', request);
+      if (ready.current && ref.current) emitGuided('rw-watch-coach-voice', request);
       else completeWatchCoachVoice(request.id, '', 'Open BeyondRep on your iPhone.');
     }) : () => {};
     const stopWatchHr = WATCH_HEALTH ? onWatchHeartRate(e => { if (ready.current && AppState.currentState === 'active') emitGuided('rw-watch-hr', e); }) : () => {};
@@ -444,13 +458,25 @@ export default function App() {
           if (WATCH && e.nativeEvent.url?.split('#')[0] === APP_URL) clearWatchCoachVoice();
           break;
         case 'watchCoachVoiceReply':
-          if (WATCH && watchCoachVoiceAvailable && ready.current && AppState.currentState === 'active' && e.nativeEvent.url?.split('#')[0] === APP_URL)
+          if (WATCH && watchCoachVoiceAvailable && ready.current && e.nativeEvent.url?.split('#')[0] === APP_URL)
             completeWatchCoachVoice(m.id, m.audio, m.error);
           break;
-        case 'watchCoachReply':
-          if (WATCH && watchCoachAvailable && e.nativeEvent.url?.split('#')[0] === APP_URL)
-            completeWatchCoach(m.id, m.text, m.ok === true, m.speakable === true);
+        case 'watchCoachAck': {
+          const t = typeof m.id === 'string' ? watchCoachAcks.current.get(m.id) : undefined;
+          if (t && e.nativeEvent.url?.split('#')[0] === APP_URL) { clearTimeout(t); watchCoachAcks.current.delete(m.id); }
           break;
+        }
+        case 'watchCoachContext':
+          if (WATCH && e.nativeEvent.url?.split('#')[0] === APP_URL && typeof m.system === 'string')
+            watchCoachCtx.current = { consent: m.consent === true, provider: typeof m.provider === 'string' ? m.provider.slice(0, 20) : 'openai', system: m.system.slice(0, 6000), at: Date.now() };
+          break;
+        case 'watchCoachReply': {
+          if (!WATCH || !watchCoachAvailable || e.nativeEvent.url?.split('#')[0] !== APP_URL) break;
+          const t = typeof m.id === 'string' ? watchCoachAcks.current.get(m.id) : undefined;
+          if (t) { clearTimeout(t); watchCoachAcks.current.delete(m.id); }
+          completeWatchCoach(m.id, m.text, m.ok === true, m.speakable === true, m.confirmId, m.confirmTitle);
+          break;
+        }
         case 'watchStartWorkout':
           if (WATCH_HEALTH && e.nativeEvent.url?.split('#')[0] === APP_URL) {
             const ok = await startWatchWorkout();

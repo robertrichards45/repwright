@@ -137,6 +137,10 @@ final class BeyondRepWatchLink: NSObject, WCSessionDelegate {
           let key = message["key"] as? String, key.count <= 145 else {
       fail("Invalid or expired request. Ask again."); return
     }
+    // A Confirm or Cancel tapped on the Watch names the change it answers; the web app checks it is still that change.
+    let changeId = (message["changeId"] as? String).map { String($0.prefix(80)) } ?? ""
+    let answer = message["answer"] as? String ?? ""
+    guard changeId.isEmpty || ["confirm", "cancel"].contains(answer) else { fail("Invalid answer. Ask again."); return }
     guard !seenCoachIDs.contains(id), coachReplies.isEmpty, let module = self.module else {
       fail("Coach is busy or your request was already received. Check your iPhone."); return
     }
@@ -148,15 +152,17 @@ final class BeyondRepWatchLink: NSObject, WCSessionDelegate {
     seenCoachIDs.append(id)
     if seenCoachIDs.count > 100 { seenCoachIDs.removeFirst() }
     coachReplies[id] = reply
-    module.sendEvent("onWatchCoachRequest", ["id": id, "text": text, "workoutId": workoutId, "key": key, "at": at])
+    module.sendEvent("onWatchCoachRequest", ["id": id, "text": text, "workoutId": workoutId, "key": key, "at": at, "changeId": changeId, "answer": changeId.isEmpty ? "" : answer])
     DispatchQueue.main.asyncAfter(deadline: .now() + 20) {
       self.completeCoachRequest(id, text: "Coach did not confirm a reply. Check your iPhone before retrying.", ok: false)
     }
   }
-  func completeCoachRequest(_ id: String, text: String, ok: Bool, speakable: Bool = false) {
+  func completeCoachRequest(_ id: String, text: String, ok: Bool, speakable: Bool = false, confirmId: String = "", confirmTitle: String = "") {
     DispatchQueue.main.async {
       guard let reply = self.coachReplies.removeValue(forKey: id) else { return }
-      reply(["id": id, "ok": ok, "speakable": speakable, "text": String(text.prefix(600))])
+      var out: [String: Any] = ["id": id, "ok": ok, "speakable": speakable, "text": String(text.prefix(600))]
+      if !confirmId.isEmpty { out["confirmId"] = String(confirmId.prefix(80)); out["confirmTitle"] = String(confirmTitle.prefix(80)) }
+      reply(out)
     }
   }
   // Audio is fetched only for a confirmed response; chunks are transient and never queued.
@@ -281,8 +287,8 @@ public class BeyondRepWatchModule: Module {
       guard json.count <= 16384 else { return false }
       return BeyondRepWatchLink.shared.send(json)
     }
-    Function("completeCoachRequest") { (id: String, text: String, ok: Bool, speakable: Bool) in
-      BeyondRepWatchLink.shared.completeCoachRequest(id, text: text, ok: ok, speakable: speakable)
+    Function("completeCoachRequest") { (id: String, text: String, ok: Bool, speakable: Bool, confirmId: String, confirmTitle: String) in
+      BeyondRepWatchLink.shared.completeCoachRequest(id, text: text, ok: ok, speakable: speakable, confirmId: confirmId, confirmTitle: confirmTitle)
     }
     Function("completeCoachVoice") { (id: String, audio: String, error: String) in
       BeyondRepWatchLink.shared.completeCoachVoice(id, audio: audio, error: error)
