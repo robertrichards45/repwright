@@ -11144,6 +11144,8 @@ function download(name, text, type = "text/plain") {
 }
 
 /* ================= LIBRARY ================= */
+// libMoreOpen keeps "More filters" open across a full redraw (a connection check finishing, for example) once opened.
+let libMoreOpen = false;
 let libQ = "", libM = "all", libP = "all", libD = "all", libSafe = true, libFav = false, libE = "all", libGuide = false, libSort = "az", libLimit = 120;
 const PATTERNS = {squat:"Squat",legpress:"Leg press",lunge:"Lunge / single-leg",hinge:"Hinge",glute:"Glutes / hips",hamcurl:"Hamstring curl",legext:"Leg extension",calf:"Calves",hpush:"Horizontal press",ipush:"Incline press",vpush:"Overhead press",fly:"Chest fly",latraise:"Raises",reardelt:"Rear delt / cuff",shrug:"Shrug",hpull:"Row",vpull:"Vertical pull",biceps:"Biceps",triceps:"Triceps",forearm:"Grip / forearm",carry:"Carry / sled",core:"Core (bracing)",flexion:"Core (flexion)",cardio:"Conditioning",plyo:"Jumps / power",olympic:"Olympic lifts",mobility:"Mobility"};
 // Short forged monograms for each movement pattern, shown on library tiles.
@@ -11555,7 +11557,7 @@ function renderLibraryExercisesTab() {
     <div class="lib-search">${ic("search", 18)}<input type="search" id="libQ" aria-label="Search exercises" placeholder="Search exercises, aliases, muscles" value="${esc(libQ)}" autocomplete="off" enterkeyhint="search"><button type="button" class="lib-clear" id="libClear" aria-label="Clear search" ${libQ ? "" : "hidden"}>×</button></div>
     <div class="lib-chips" role="group" aria-label="Muscle group">${LIB_MUSCLE_CHIPS.map(([k, l]) => `<button type="button" class="lib-chip" data-lib-muscle="${k}" aria-pressed="${libM === k}">${l}</button>`).join("")}</div>
     <div class="lib-chips" role="group" aria-label="Equipment">${LIB_EQUIP.map(([k, l]) => `<button type="button" class="lib-chip" data-lib-equip="${k}" aria-pressed="${libE === k}">${l}</button>`).join("")}</div>
-    <details class="lib-more"${libP !== "all" || libD !== "all" || (libM !== "all" && !LIB_MUSCLE_CHIPS.some(([k]) => k === libM)) ? " open" : ""}><summary>More filters</summary>
+    <details class="lib-more" id="libMore"${libMoreOpen || libP !== "all" || libD !== "all" || (libM !== "all" && !LIB_MUSCLE_CHIPS.some(([k]) => k === libM)) ? " open" : ""}><summary>More filters</summary>
       <div class="grid3"><select id="libM" aria-label="Muscle"><option value="all">All muscles</option>${RW.MUSCLES.map(m => `<option ${m === libM ? "selected" : ""}>${m}</option>`).join("")}</select>
       <select id="libP" aria-label="Movement pattern"><option value="all">All patterns</option>${Object.entries(PATTERNS).map(([k, l]) => `<option value="${k}" ${k === libP ? "selected" : ""}>${l}</option>`).join("")}</select>
       <select id="libD" aria-label="Difficulty"><option value="all">Any difficulty</option>${["beginner","intermediate","advanced"].map(d => `<option ${d === libD ? "selected" : ""}>${d}</option>`).join("")}</select></div></details>
@@ -11798,6 +11800,7 @@ VIEWS.library.after = () => {
       $("#libM").value = libM; $("#libClear").hidden = !libQ;
     };
     const redraw = () => { libLimit = 120; sync(); libDraw(); };
+    $("#libMore")?.addEventListener("toggle", e => { libMoreOpen = e.target.open; });
     $("#libQ").addEventListener("input", e => { libQ = e.target.value; redraw(); });
     $("#libClear").addEventListener("click", () => { libQ = ""; $("#libQ").value = ""; redraw(); $("#libQ").focus(); });
     [["libM", v => libM = v], ["libP", v => libP = v], ["libD", v => libD = v], ["libSort", v => libSort = v]].forEach(([id, f]) => $("#" + id).addEventListener("change", e => { f(e.target.value); redraw(); }));

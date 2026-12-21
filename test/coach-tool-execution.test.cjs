@@ -283,7 +283,7 @@ test('owner gym workflows: structured body, schedule, workout_edit, profile, tim
   const RWCoachActions=require('../public/coach-actions.js');
   const kv=new Map();
   const active={id:'w1',name:'Upper A',restEnd:0,exercises:[{name:'Bench press',sets:[{done:false,w:'185',r:'8'}]}]};
-  const progObj={id:'p1',name:'Base',weeks:[{days:[{dow:1,name:'Push',items:[{n:'Bench press',sets:3,reps:'8'}]},{dow:5,name:'Cardio',items:[{n:'Stationary bike',sets:1,reps:'20 min'}]}]}]};
+  const progObj={id:'p1',name:'Base',blocks:[{weeks:[1],days:[{dow:1,name:'Push',items:[{exId:'bench',n:'Bench press',sets:3,reps:'8'}]},{dow:5,name:'Cardio',items:[{exId:'bike',n:'Stationary bike',sets:1,reps:'20 min'}]}]}]};
   kv.set('state',{activeProgram:'p1',profile:{goals:['hypertrophy'],avoid:''}});
   kv.set('active',active);
   const directCalls=[], ranCommands=[];
@@ -299,6 +299,8 @@ test('owner gym workflows: structured body, schedule, workout_edit, profile, tim
     RW:{FITNESS_GOALS:{strength:'Strength',hypertrophy:'Hypertrophy'}},
     RWBody:{fields:{weight:['Body weight']}},
     RWCoachActions,
+    EX:[{id:'bench',n:'Bench press'},{id:'db_bench',n:'Dumbbell bench press'}],
+    offerCoachChange:async(_q,_m,apply)=>{const r=await apply();directCalls.push(['program_change',r]);},
     RWDB,ACTIVE:active,S:kv.get('state'),PROGS:{p1:progObj},
     prog:()=>progObj,curWeek:()=>1,trainingDate:()=>new Date('2026-12-21T12:00:00Z'),
     pendingCoachChange:()=>({id:'rev-1'}),
@@ -329,4 +331,7 @@ test('owner gym workflows: structured body, schedule, workout_edit, profile, tim
 
   assert.equal(ranCommands.length,0,'Direct structured handlers must not synthesize English coachRunCommand strings');
   assert.deepEqual(directCalls.map(x=>x[0]),['body','schedule','workout_edit','profile']);
+
+  const weProg=await ctx.coachExecuteUnifiedTool('workout_edit',{scope:'program',operations:[{op:'swap',exercise:'Bench press',to:'Dumbbell bench press'}]});
+  assert.equal(weProg.ok,true,'Program-wide weekly lift swap executes via structured workout_edit without new phrase regexes');
 });
