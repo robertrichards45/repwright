@@ -14379,6 +14379,34 @@ VIEWS.owner.after = () => {
     } else if (act === "downloadBackup") {
       try { const snap = await ownerFetch("api/owner/backup/export"); const blob = new Blob([JSON.stringify(snap, null, 2)], { type: "application/json" }); const a = document.createElement("a"); a.href = URL.createObjectURL(blob); a.download = `beyondrep-backup-${new Date().toISOString().slice(0, 10)}.json`; a.click(); toast("Backup exported."); }
       catch (e) { toast(`Export failed: ${e.message}`); }
+    } else if (act === "downloadDeviceReport") {
+      try {
+        const audio = window.RWCoachAudioSession?.shared?.snapshot?.() || {};
+        const bb = window.RWBlackBox?.snapshot?.() || {};
+        const rep = window.RWDiagnostics?.buildDeviceReport?.({
+          appVersion: window.RW_NATIVE?.version || SERVER.appVersion || "1.5.1",
+          nativeBuild: window.RW_NATIVE?.build || "",
+          webBuild: typeof currentWebBuild === "function" ? currentWebBuild() : String(WEB_BUILD || ""),
+          platform: window.RW_NATIVE?.platform || "web",
+          audioState: audio.state || "idle",
+          routeKind: audio.route?.kind || "default",
+          bluetooth: Boolean(audio.route?.bluetooth),
+          duckingActive: Boolean(audio.ducking),
+          listeningState: nativeGuidedCaptureId ? "listening" : (coachWakeArmed ? "wake" : "idle"),
+          wakeArmed: Boolean(coachWakeArmed),
+          wakeEnabled: S.settings?.coachWakeEnabled === true,
+          visibilityState: document.visibilityState || "visible",
+          backgroundTransitions: window.__rwBgTransitions || 0,
+          restEnd: restEnd || null,
+          nativeNotificationArmed: Boolean(restEnd && restEnd > Date.now() && window.RW_NATIVE?.workoutReminders),
+          musicInterruptions: audio.metrics?.interruptions || 0,
+          musicRestored: audio.metrics?.recoveries || 0,
+          watch: { supported: !!window.RW_NATIVE?.watch, paired: !!window.RW_NATIVE?.watch, installed: !!window.RW_NATIVE?.watch },
+          blackBoxEvents: bb.events || [],
+        }) || { ok: true, blackBox: bb };
+        download(`beyondrep-device-diagnostics-${new Date().toISOString().slice(0, 10)}.json`, JSON.stringify(rep, null, 2), "application/json");
+        toast("Sanitized device diagnostics exported.");
+      } catch (e) { toast(`Diagnostic export failed: ${e.message}`); }
     }
   });
   const askAdvisor = async q => {
@@ -32670,7 +32698,7 @@ window.addEventListener("rw-coach-wake",event=>{
 // Returning before the microphone handoff delay has elapsed is still a new
 // visit. A wake captured before navigation or backgrounding is no longer fresh.
 function leaveCoachWakeVisit(){++coachWakeVisit;stopDeviceWakeCheck();stopCoachWakeBridge();}
-document.addEventListener("visibilitychange",()=>{if(document.hidden){leaveCoachWakeVisit();try{window.RWCoachAudioSession?.shared?.handleInterruption?.("background");}catch{}}else{try{window.RWCoachAudioSession?.shared?.recover?.();}catch{}syncCoachWake();}});
+document.addEventListener("visibilitychange",()=>{if(document.hidden){window.__rwBgTransitions=(window.__rwBgTransitions||0)+1;leaveCoachWakeVisit();try{window.RWCoachAudioSession?.shared?.handleInterruption?.("background");}catch{}}else{try{window.RWCoachAudioSession?.shared?.recover?.();}catch{}if(window.RW_NATIVE?.watch){lastWatchSummary="";pushWatchSummary();}syncCoachWake();}});
 navigator.mediaDevices?.addEventListener?.("devicechange",()=>{try{window.RWCoachAudioSession?.shared?.setRoute?.({kind:"devicechange",bluetooth:true,label:"route_updated"});}catch{}});
 document.addEventListener("focusin",()=>{if(appLoaded&&!coachWakeAllowed())stopCoachWakeBridge();});
 window.addEventListener("hashchange",()=>{++coachWakeVisit;if(route()!=="help")stopDeviceWakeCheck();if(appLoaded)syncCoachWake();});

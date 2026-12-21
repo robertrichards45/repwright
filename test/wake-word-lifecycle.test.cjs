@@ -120,4 +120,24 @@ test("buildDeviceReport produces sanitized physical-device diagnostics covering 
   assert.equal(rep.timers.nativeNotificationArmed, true);
   assert.equal(rep.music.restoredCount, 1);
   assert.equal(rep.coachAndPersistence.lastSaveVerified, true);
+  assert.equal(rep.anomalies.length, 0);
+
+  const bad = D.buildDeviceReport({
+    wakeEnabled: true,
+    wakeArmed: false,
+    audioState: "interrupted",
+    musicInterruptions: 2,
+    musicRestored: 1,
+    lastSaveVerified: false,
+    watch: { paired: true, installed: true },
+    watchSyncFailed: true,
+  });
+  assert.ok(bad.anomalies.some(a => a.code === "wake.failed"));
+  assert.ok(bad.anomalies.some(a => a.code === "voice.cutoff"));
+  assert.ok(bad.anomalies.some(a => a.code === "music.interrupted"));
+  assert.ok(bad.anomalies.some(a => a.code === "ui_sync.failed"));
+  assert.ok(bad.anomalies.some(a => a.code === "watch.update_failed"));
+  assert.ok(bad.recommendedRecovery.includes("rearm_wake"));
+  assert.ok(bad.recommendedRecovery.includes("recover_audio_session"));
+  assert.ok(bad.recommendedRecovery.includes("resync_watch"));
 });

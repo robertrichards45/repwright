@@ -394,7 +394,7 @@
             </div>`).join("")}</div>` : '<p class="small mute">No approvals awaiting decision.</p>'}
         </section>
         <section class="oc-card" style="margin-top:14px">
-          <div class="oc-card-head"><div><span class="oc-kicker">Security, Infrastructure &amp; Customization</span><h3>Platform Safeguards &amp; Preferences</h3></div><button type="button" class="btn sm" data-oc-act="downloadBackup">Export Backup Snapshot</button></div>
+          <div class="oc-card-head"><div><span class="oc-kicker">Security, Infrastructure &amp; Customization</span><h3>Platform Safeguards &amp; Preferences</h3></div><div class="oc-row"><button type="button" class="btn sm ghost" data-oc-act="downloadDeviceReport">Export Device Diagnostics</button><button type="button" class="btn sm" data-oc-act="downloadBackup">Export Backup Snapshot</button></div></div>
           <div class="oc-kpi-grid">
             ${kpi("Server &amp; API", sec.serverHealthy ? "Healthy" : "Degraded", "Live /api/health")}
             ${kpi("Backup Status", sec.scheduledRailwayBackup ? "Scheduled" : "Export Ready", "Owner snapshot available")}

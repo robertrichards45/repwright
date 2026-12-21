@@ -340,6 +340,44 @@
   function buildDeviceReport(input = {}, now = Date.now()) {
     const clean = (v, max = 80) => v == null ? null : redact(String(v), max);
     const bb = snapshotBlackBox(input.blackBoxEvents || [], now);
+    const anomalies = [];
+    const recommendedRecovery = [];
+    if (input.wakeEnabled && !input.wakeArmed && !input.micBusy) {
+      anomalies.push({ code: "wake.failed", feature: "wake", severity: "error", summary: "Wake phrase enabled but not armed.", recoverable: true });
+      recommendedRecovery.push("rearm_wake");
+    }
+    if (input.lastWakeError) {
+      anomalies.push({ code: "wake.failed", feature: "wake", severity: "error", summary: clean(input.lastWakeError, 80), recoverable: true });
+      recommendedRecovery.push("rearm_wake");
+    }
+    if (input.audioState === "interrupted" || input.listeningState === "interrupted") {
+      anomalies.push({ code: "voice.cutoff", feature: "voice", severity: "error", summary: "Audio or listening session interrupted.", recoverable: true });
+      recommendedRecovery.push("recover_audio_session");
+    }
+    if (input.micUnavailable) {
+      anomalies.push({ code: "mic.failed", feature: "voice", severity: "error", summary: "Microphone unavailable or permission denied.", recoverable: false });
+    }
+    const musicInt = Number.isFinite(Number(input.musicInterruptions)) ? Number(input.musicInterruptions) : 0;
+    const musicRes = Number.isFinite(Number(input.musicRestored)) ? Number(input.musicRestored) : 0;
+    if (musicInt > musicRes) {
+      anomalies.push({ code: "music.interrupted", feature: "music", severity: "warn", summary: "External music ducked/interrupted without resume.", recoverable: true });
+      recommendedRecovery.push("recover_audio_session");
+    }
+    if (Number.isFinite(Number(input.restEnd)) && Number(input.restEnd) < now - 5000 && !input.nativeNotificationArmed) {
+      anomalies.push({ code: "timer.stalled", feature: "timers", severity: "error", summary: "Rest timer expired without active notification.", recoverable: true });
+      recommendedRecovery.push("rearm_rest_timer");
+    }
+    if (input.lastSaveVerified === false || input.nativeWebMismatch) {
+      anomalies.push({ code: "ui_sync.failed", feature: "ui_sync", severity: "critical", summary: input.nativeWebMismatch ? "Native/web build mismatch detected." : "Program/workout save readback verification failed.", recoverable: true });
+      recommendedRecovery.push("reconcile_program_state");
+    }
+    if (input.watch?.paired && input.watch?.installed && input.watchSyncFailed) {
+      anomalies.push({ code: "watch.update_failed", feature: "watch", severity: "warn", summary: "Apple Watch paired/installed but sync failed.", recoverable: true });
+      recommendedRecovery.push("resync_watch");
+    }
+    if (input.memoryLoadFailed) {
+      anomalies.push({ code: "coach.no_response", feature: "coach", severity: "error", summary: "Conversation context or persistent memory failed to load.", recoverable: true });
+    }
     return {
       schemaVersion: 1,
       generatedAt: now,
@@ -370,8 +408,8 @@
       },
       music: {
         externalPlaying: Boolean(input.externalPlaying),
-        interruptionCount: Number.isFinite(Number(input.musicInterruptions)) ? Number(input.musicInterruptions) : 0,
-        restoredCount: Number.isFinite(Number(input.musicRestored)) ? Number(input.musicRestored) : 0,
+        interruptionCount: musicInt,
+        restoredCount: musicRes,
       },
       watch: {
         supported: Boolean(input.watch?.supported),
@@ -386,6 +424,8 @@
         blackBoxRecoveries: bb.recoveryCount,
         lastFailureCode: bb.lastFailure?.code || null,
       },
+      anomalies,
+      recommendedRecovery: [...new Set(recommendedRecovery)],
     };
   }
 
