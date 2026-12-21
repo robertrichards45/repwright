@@ -28,9 +28,10 @@
     // Program and schedule
     C("program.view", "Program", "See the plan, this week and upcoming days", {read:true, via:"context+read:plan"}),
     C("program.edit", "Program", "Swap exercises, prescriptions, days per week, minutes, deload", {read:true, write:true, verify:true, undo:true, via:"change", risk:"confirm"}),
-    C("program.move_day", "Program", "Move a planned workout to another day", {read:true, write:true, verify:true, undo:true, via:"command", risk:"confirm", example:"move Friday's workout to Saturday"}),
+    C("program.move_day", "Program", "Move or copy a whole planned workout to another day (one week or every week)", {read:true, write:true, verify:true, undo:true, via:"change:move_day", risk:"confirm", example:"move Friday's cardio to today", note:"typed tool resolved against the saved plan; validated by the scheduling handler (done, running, past and occupied days)"}),
     C("program.skip_day", "Program", "Skip a planned day this week", {read:true, write:true, verify:true, undo:true, via:"command", risk:"confirm", example:"skip Thursday's workout this week"}),
-    C("program.swap_days", "Program", "Swap two planned days", {read:true, write:true, verify:true, undo:true, via:"command", risk:"confirm", example:"swap Friday and Saturday's workouts"}),
+    C("program.swap_days", "Program", "Swap two planned days", {read:true, write:true, verify:true, undo:true, via:"change:move_day", risk:"confirm", example:"swap today and Friday"}),
+    C("program.cardio_blocks", "Program", "Add, change or remove timed cardio blocks, repeated blocks and intervals on a planned day", {read:true, write:true, verify:true, undo:true, via:"change", risk:"confirm", example:"add three 10-minute rides and 15 minutes of intervals tomorrow", note:"minutes/count blocks; occurrence targets one copy"}),
     C("program.new", "Program", "Build a new plan (Builder, reviewed before saving)", {write:true, verify:true, via:"change", risk:"confirm"}),
     C("program.add_day", "Program", "Add a training day (repeats a planned workout there)", {read:true, write:true, verify:true, undo:true, via:"command", risk:"confirm", example:"add another training day on Saturday"}),
     C("program.bulk_load", "Program", "Change every planned weight at once (by an amount or a percentage)", {read:true, write:true, verify:true, undo:true, via:"command", risk:"confirm", example:"increase all my weights by 5 lb every week"}),
