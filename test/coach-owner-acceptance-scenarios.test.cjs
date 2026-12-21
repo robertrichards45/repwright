@@ -1,0 +1,218 @@
+const test = require("node:test"), assert = require("node:assert/strict");
+const fs = require("node:fs"), path = require("node:path"), vm = require("node:vm");
+
+const root = path.join(__dirname, "..");
+const RWCoachUnifiedTools = require("../public/coach-unified-tools.js");
+const RWCoachActions = require("../public/coach-actions.js");
+
+function buildCoachExecutorHarness({ initialProgs, activeId = "p5", activeWorkout = null, failComparePut = false, corruptReadback = false } = {}) {
+  const appSrc = fs.readFileSync(path.join(root, "public/app.js"), "utf8");
+  const slice = (from, to) => {
+    const a = appSrc.indexOf(from), b = appSrc.indexOf(to, a);
+    assert.ok(a > 0 && b > a, `Missing slice ${from}`);
+    return appSrc.slice(a, b);
+  };
+
+  const progStore = new Map(Object.entries(initialProgs || {}).map(([k, v]) => [k, JSON.parse(JSON.stringify(v))]));
+  const kvStore = new Map([["state", { activeProgram: activeId, coachMemory: [{ id: "m1", text: "Prefer 90s rest" }], profile: { goals: ["strength"], daysPerWeek: 5, sessionMin: 60 }, settings: { units: "lb", nutritionOn: true } }]]);
+  let activeStore = activeWorkout ? JSON.parse(JSON.stringify(activeWorkout)) : null;
+  const offers = [], renders = [], watchSyncs = [], nutritionCalls = [], foodLogs = [], foodEdits = [], profileCalls = [], memoryCalls = [];
+
+  const PROGS = Object.fromEntries([...progStore.entries()].map(([k, v]) => [k, JSON.parse(JSON.stringify(v))]));
+  const ctx = {
+    window: { RWCoachUnifiedTools, RWBlackBox: { record: () => {} }, RWMemory: { remove: (list, text) => ({ removed: list.some(x => x.text === text), list: list.filter(x => x.text !== text) }) } },
+    RWCoachUnifiedTools,
+    RWCoachActions,
+    RW: { FITNESS_GOALS: { strength: "Get stronger", general: "General health", muscle: "Build muscle" }, TRAINING_LEVELS: { new: "Beginner", intermediate: "Intermediate" }, EQUIP: { db: "Dumbbells", bw: "Bodyweight", bk: "Spin bike", el: "Elliptical" } },
+    FITNESS_LIMITS: { knee: "Knee stress", shoulder: "Shoulder stress", spine: "Spine loading" },
+    EX: [
+      { id: "elliptical-steady", n: "Elliptical — steady", kind: "cardio", p: "cardio" },
+      { id: "spin-bike-steady", n: "Spin bike — steady", kind: "cardio", p: "cardio" },
+      { id: "barbell-bench-press", n: "Barbell bench press", kind: "strength", p: "push" },
+    ],
+    PROGS,
+    S: kvStore.get("state"),
+    ACTIVE: activeStore,
+    CHAT: [],
+    lastWatchSummary: "",
+    prog: () => PROGS[activeId] || null,
+    blockFor: (p, wk) => p?.blocks?.find(b => b.weeks?.includes(wk)) || p?.blocks?.[0],
+    curWeek: () => 1,
+    trainingDate: () => new Date("2026-12-21T12:00:00Z"),
+    ymd: d => d.toISOString().slice(0, 10),
+    uid: () => `u_${Math.random().toString(36).slice(2, 8)}`,
+    guidedWorkoutKey: a => a?.id || "active",
+    guidedSwapGuard: () => true,
+    nextOpenSet: () => {
+      if (!ctx.ACTIVE?.exercises?.length) return null;
+      const ei = ctx.ACTIVE.exercises.findIndex(e => !e.skipped && e.sets?.some(s => !s.done));
+      return ei >= 0 ? { ei, e: ctx.ACTIVE.exercises[ei] } : null;
+    },
+    render: () => { renders.push(Date.now()); },
+    pushWatchSummary: () => { watchSyncs.push(Date.now()); },
+    saveState: async () => { kvStore.set("state", JSON.parse(JSON.stringify(ctx.S))); },
+    pendingCoachChange: () => offers.at(-1) || null,
+    offerCoachChange: async (_q, meta, applyFn) => {
+      const rec = { ...meta, result: await applyFn() };
+      offers.push(rec);
+      return rec;
+    },
+    RWDB: {
+      get: async (store, key) => {
+        if (store === "programs") {
+          if (corruptReadback) return { id: key, corrupted: true };
+          return progStore.has(key) ? JSON.parse(JSON.stringify(progStore.get(key))) : null;
+        }
+        if (store === "kv" && key === "active") return ctx.ACTIVE ? JSON.parse(JSON.stringify(ctx.ACTIVE)) : null;
+        return kvStore.has(key) ? JSON.parse(JSON.stringify(kvStore.get(key))) : null;
+      },
+      put: async (store, key, val) => {
+        if (store === "programs") progStore.set(key, JSON.parse(JSON.stringify(val)));
+        else kvStore.set(key, JSON.parse(JSON.stringify(val)));
+      },
+      compareAndPutProgram: async (id, _exp, next) => {
+        if (failComparePut) return false;
+        progStore.set(id, JSON.parse(JSON.stringify(next)));
+        return true;
+      },
+      compareAndPutActive: async (_exp, draft) => {
+        ctx.ACTIVE = JSON.parse(JSON.stringify(draft));
+        return true;
+      },
+      putStatePreservingBody: async next => { kvStore.set("state", JSON.parse(JSON.stringify(next))); },
+    },
+    coachNutrition: async (_q, req) => { nutritionCalls.push(req); },
+    coachToolFoodLog: async req => { foodLogs.push(req); },
+    coachFoodLogEdit: async (_q, req) => { foodEdits.push(req); },
+    coachProfileFields: async (_q, req) => { profileCalls.push(req); },
+    coachMemoryTurn: async (_q, text, parsed) => { memoryCalls.push({ text, parsed }); },
+    Date, Math, Number, String, Set, Array, Object, JSON,
+  };
+  vm.createContext(ctx);
+  vm.runInContext(
+    slice("function resolveCoachTargetProgram(c = {})", "function coachCloudChange(text) {") +
+    slice("async function coachExecuteUnifiedTool(name, rawArgs = {})", "function coachExtractTools(text){") +
+    "\n;globalThis.__runTool = coachExecuteUnifiedTool;",
+    ctx
+  );
+  return { ctx, progStore, offers, renders, watchSyncs, nutritionCalls, foodLogs, foodEdits, profileCalls, memoryCalls };
+}
+
+function fiveDayProgram() {
+  return {
+    id: "p5",
+    name: "5-Day Lifting",
+    weeksTotal: 8,
+    blocks: [{
+      name: "Block 1",
+      weeks: [1, 2, 3, 4],
+      days: [
+        { dow: 1, name: "Upper A", items: [{ uid: "x1", ex: "Barbell bench press", exId: "barbell-bench-press", kind: "strength", sets: 4, reps: "6-8" }] },
+        { dow: 2, name: "Lower A", items: [{ uid: "x2", ex: "Back squat", exId: "back-squat", kind: "strength", sets: 4, reps: "5" }] },
+        { dow: 3, name: "Push", items: [{ uid: "x3", ex: "Overhead press", exId: "overhead-press", kind: "strength", sets: 3, reps: "8" }] },
+        { dow: 4, name: "Pull", items: [{ uid: "x4", ex: "Barbell row", exId: "barbell-row", kind: "strength", sets: 4, reps: "8" }] },
+        { dow: 5, name: "Lower B", items: [{ uid: "x5", ex: "Romanian deadlift", exId: "romanian-deadlift", kind: "strength", sets: 3, reps: "8-10" }] },
+      ],
+    }],
+  };
+}
+
+test("Scenario A: add 6th Saturday cardio day (20m elliptical + 15m bike) to 5-day program without rebuilding or touching Sunday", async () => {
+  const { ctx, progStore, offers, watchSyncs } = buildCoachExecutorHarness({ initialProgs: { p5: fiveDayProgram() } });
+  const call = RWCoachUnifiedTools.validateToolCall("beyondrep_schedule", {
+    action: "add_day",
+    toDay: "saturday",
+    name: "Cardio",
+    workoutType: "cardio",
+    scope: "program",
+    exercises: [
+      { exercise: "Elliptical — steady", minutes: 20 },
+      { exercise: "Spin bike — steady", minutes: 15 },
+    ],
+  });
+  assert.equal(call.ok, true, call.error);
+  const res = await ctx.__runTool("schedule", call.call);
+  assert.equal(res.ok, true, res.text);
+  assert.equal(offers[0].result.ok, true, offers[0].result.message);
+  assert.ok(watchSyncs.length >= 1);
+
+  const saved = progStore.get("p5");
+  const days = saved.blocks[0].days;
+  assert.equal(days.length, 6, "6 training days exist");
+  assert.equal(days.some(d => d.dow === 0), false, "Sunday remains rest day");
+  assert.deepEqual(days.slice(0, 5).map(d => d.name), ["Upper A", "Lower A", "Push", "Pull", "Lower B"], "original 5 days preserved");
+  const sat = days.find(d => d.dow === 6);
+  assert.equal(sat.name, "Cardio");
+  assert.equal(sat.items.length, 2);
+  assert.equal(sat.items[0].ex, "Elliptical — steady");
+  assert.equal(sat.items[0].reps, "20 min");
+  assert.equal(sat.items[1].ex, "Spin bike — steady");
+  assert.equal(sat.items[1].reps, "15 min");
+});
+
+test("Scenario L: persistence failure or readback mismatch fails closed and never reports saved success", async () => {
+  const h1 = buildCoachExecutorHarness({ initialProgs: { p5: fiveDayProgram() }, failComparePut: true });
+  await h1.ctx.__runTool("schedule", {
+    action: "add_day",
+    toDay: "saturday",
+    scope: "program",
+    exercises: [{ exercise: "Elliptical — steady", minutes: 20 }],
+  });
+  assert.equal(h1.offers[0].result.ok, false);
+  assert.equal(h1.offers[0].result.stale, true);
+
+  const h2 = buildCoachExecutorHarness({ initialProgs: { p5: fiveDayProgram() }, corruptReadback: true });
+  await h2.ctx.__runTool("schedule", {
+    action: "add_day",
+    toDay: "saturday",
+    scope: "program",
+    exercises: [{ exercise: "Elliptical — steady", minutes: 20 }],
+  });
+  assert.equal(h2.offers[0].result.ok, false);
+  assert.equal(h2.offers[0].result.reason, "unverified");
+});
+
+test("Scenarios F, G, H: structured nutrition, profile, set logging/correction, and skip_exercise execute without coachRunCommand", async () => {
+  const active = {
+    id: "act1",
+    name: "Upper A",
+    exercises: [
+      { uid: "e1", name: "Barbell bench press", sets: [{ id: "s1", w: "185", u: "lb", r: "8", done: false }, { id: "s2", w: "185", u: "lb", r: "8", done: false }] },
+      { uid: "e2", name: "Lat pulldown", sets: [{ id: "s3", w: "130", u: "lb", r: "10", done: false }] },
+    ],
+  };
+  const h = buildCoachExecutorHarness({ initialProgs: { p5: fiveDayProgram() }, activeWorkout: active });
+
+  // Log set directly
+  const logRes = await h.ctx.__runTool("set", { action: "log", exercise: "Barbell bench press", weight: 190, reps: 8, unit: "lb" });
+  assert.equal(logRes.ok, true);
+  assert.equal(logRes.saved, true);
+  assert.equal(h.ctx.ACTIVE.exercises[0].sets[0].w, "190");
+  assert.equal(h.ctx.ACTIVE.exercises[0].sets[0].done, true);
+
+  // Correct last set directly
+  const corrRes = await h.ctx.__runTool("set", { action: "correct", exercise: "Barbell bench press", weight: 195, reps: 6, unit: "lb" });
+  assert.equal(corrRes.ok, true);
+  assert.equal(h.ctx.ACTIVE.exercises[0].sets[0].w, "195");
+  assert.equal(h.ctx.ACTIVE.exercises[0].sets[0].r, "6");
+
+  // Skip active exercise directly
+  const skipRes = await h.ctx.__runTool("workout", { action: "skip_exercise" });
+  assert.equal(skipRes.ok, true);
+  assert.equal(skipRes.saved, true);
+  assert.equal(h.ctx.ACTIVE.exercises[0].skipped, "busy");
+
+  // Nutrition log_entry, edit, set_targets
+  await h.ctx.__runTool("nutrition", { action: "log_entry", foodName: "Chicken bowl", meal: "lunch", calories: 600, protein: 50 });
+  assert.equal(h.foodLogs[0].name, "Chicken bowl");
+  await h.ctx.__runTool("nutrition", { action: "edit", foodName: "Chicken bowl", quantity: 0.5 });
+  assert.equal(h.foodEdits[0].servings, 0.5);
+  await h.ctx.__runTool("nutrition", { action: "set_targets", calGoal: 2400, proteinGoal: 180 });
+  assert.equal(h.nutritionCalls[0].proteinGoal, 180);
+
+  // Profile daysPerWeek & units
+  await h.ctx.__runTool("profile", { daysPerWeek: 6, units: "kg" });
+  assert.equal(h.offers.at(-1).result.ok, true);
+  assert.equal(h.ctx.S.profile.daysPerWeek, 6);
+  assert.equal(h.ctx.S.settings.units, "kg");
+});

@@ -21231,10 +21231,12 @@ async function coachExecuteUnifiedTool(name, rawArgs = {}) {
       return { ok: true, saved: false, text: `Active workout: ${ACTIVE.name || "Workout"} (${ACTIVE.exercises?.length || 0} exercises).` };
     }
     if (c.action === "undo") {
-      const r = await coachRunCommand("undo that");
-      const v = verifiedCmd(r);
-      render();
-      return { ok: v.ok, saved: v.saved, text: v.msg || "Could not undo the last change." };
+      if (typeof coachUndoTurn === "function") {
+        await coachUndoTurn("undo");
+        render();
+        return { ok: true, saved: true, text: "Processed undo request." };
+      }
+      return { ok: false, saved: false, text: "Undo handler is unavailable." };
     }
     if (c.action === "switch_program") {
       const targetName = String(c.reason || "").trim().toLowerCase();
@@ -21272,16 +21274,25 @@ async function coachExecuteUnifiedTool(name, rawArgs = {}) {
       return { ok: true, saved: true, text: "Workout resumed." };
     }
     if (c.action === "skip_exercise") {
-      const r = await coachRunCommand("skip this exercise");
-      const v = verifiedCmd(r);
+      const next = typeof nextOpenSet === "function" ? nextOpenSet() : null;
+      if (!next?.e) return { ok: false, saved: false, text: "No active exercise is remaining to skip." };
+      const expected = guidedWorkoutKey(ACTIVE);
+      const draft = JSON.parse(JSON.stringify(ACTIVE));
+      draft.exercises[next.ei].skipped = "busy";
+      const ok = await RWDB.compareAndPutActive(expected, draft, guidedSwapGuard);
+      if (!ok) return { ok: false, saved: false, text: "Workout changed before saving. Try skipping again." };
+      ACTIVE = await RWDB.get("kv", "active").catch(() => draft);
       render();
-      return { ok: v.ok, saved: v.saved, text: v.msg || "Could not skip exercise." };
+      if (typeof pushWatchSummary === "function") { lastWatchSummary = ""; pushWatchSummary(); }
+      return { ok: true, saved: true, text: `Skipped ${next.e.name}.` };
     }
     if (c.action === "complete") {
-      const r = await coachRunCommand("finish my workout");
-      const v = verifiedCmd(r);
-      render();
-      return { ok: v.ok, saved: false, text: v.msg || "Opened finish workout review." };
+      if (typeof finishWorkout === "function") {
+        const done = await finishWorkout(guidedWorkoutKey(ACTIVE));
+        render();
+        return { ok: !!done, saved: !!done, text: done ? "Workout completed and saved." : "Opened finish workout review." };
+      }
+      return { ok: false, saved: false, text: "Finish workout handler is unavailable." };
     }
     return { ok: true, saved: false, text: `Active workout: ${ACTIVE.name || "Workout"}.` };
   }
@@ -21324,11 +21335,7 @@ async function coachExecuteUnifiedTool(name, rawArgs = {}) {
       render();
       return { ok: true, saved: false, pending: !!pendingCoachChange(), text: `Prepared ${RWBody.fields[key][0]} update (${c.value} ${c.unit}) for review.` };
     }
-    const label = c.metric === "bodyfat" ? "body fat" : c.metric;
-    const r = await coachRunCommand(`log my ${label} as ${c.value} ${c.unit}`);
-    const v = verifiedCmd(r);
-    render();
-    return { ok: v.ok, saved: v.saved, text: v.msg || `Logged ${label}: ${c.value} ${c.unit}.` };
+    return { ok: false, saved: false, text: "Body measurement handler is unavailable on this screen." };
   }
 
   if (c.tool === "program_build") {
@@ -21420,7 +21427,7 @@ async function coachExecuteUnifiedTool(name, rawArgs = {}) {
   }
 
   if (c.tool === "schedule") {
-    const p = typeof prog === "function" ? prog() : null;
+    const p = typeof resolveCoachTargetProgram === "function" ? resolveCoachTargetProgram(c) : (typeof prog === "function" ? prog() : null);
     const exactSkip = c.action === "skip_day" && (!c.scope || c.scope === "week") && /^(today|tomorrow)$/i.test(c.fromDay || "");
     if (exactSkip) {
       if (!p) return {ok:false, saved:false, text:"There’s no saved program to change."};
@@ -21455,13 +21462,84 @@ async function coachExecuteUnifiedTool(name, rawArgs = {}) {
       if (route?.ambiguous) return { ok: false, saved: false, text: "Multiple matching days found; clarify which day." };
       return { ok: true, saved: false, pending: !!pendingCoachChange(), text: `Prepared ${c.action} schedule review.` };
     }
-    // Rest days, a shift of every workout and deload weeks go straight to their reviewed handlers.
-    if (c.action === "rest_days" || c.action === "shift_days" || c.action === "deload") {
+    if (c.action === "add_day") {
+      if (!p) return { ok: false, saved: false, text: "There's no saved program to add a day to yet." };
+      const dowNames = ["sunday", "monday", "tuesday", "wednesday", "thursday", "friday", "saturday"];
+      const dayToken = String(c.toDay || c.fromDay || "saturday").trim().toLowerCase();
+      const dow = typeof RWCoachActions?.dayOfWeek === "function" ? RWCoachActions.dayOfWeek(dayToken) : dowNames.findIndex(d => dayToken.startsWith(d.slice(0, 3)));
+      if (!Number.isInteger(dow) || dow < 0 || dow > 6) return { ok: false, saved: false, text: `Specify which weekday to add (e.g. Saturday).` };
+      const curBlk = typeof blockFor === "function" ? blockFor(p, curWeek()) : p.blocks?.[0];
+      const taken = (curBlk?.days || []).find(d => d.dow === dow && (typeof RWCoachActions?.dayHasWork === "function" ? RWCoachActions.dayHasWork(d) : d.items?.length));
+      if (taken) return { ok: false, saved: false, text: `${dowNames[dow]} already has "${taken.name}". Use swap or replace instead.` };
+      if (Array.isArray(c.exercises) && c.exercises.length) {
+        const lib = typeof EX !== "undefined" ? EX : [];
+        const items = c.exercises.map((spec, idx) => {
+          const rawName = String(spec.exercise || spec.name || "Cardio").trim();
+          const low = rawName.toLowerCase();
+          const match = (typeof RWCoachActions?.cardioExercise === "function" && (spec.minutes || c.workoutType === "cardio") ? RWCoachActions.cardioExercise(low, lib) : null)
+            || lib.find(x => x && (x.n.toLowerCase() === low || x.n.toLowerCase().includes(low) || low.includes(x.n.toLowerCase())));
+          const isCardio = c.workoutType === "cardio" || spec.minutes != null || match?.kind === "cardio" || match?.p === "cardio";
+          const mins = spec.minutes != null ? Math.max(1, Math.min(180, Math.round(Number(spec.minutes) || 15))) : null;
+          return {
+            uid: typeof uid === "function" ? uid() : `add_${Date.now()}_${idx}`,
+            ex: match?.n || rawName,
+            exId: match?.id || low.replace(/[^a-z0-9]+/g, "-"),
+            kind: isCardio ? "cardio" : "strength",
+            sets: isCardio ? 1 : Math.max(1, Math.min(12, Math.round(Number(spec.sets) || 3))),
+            reps: isCardio && mins ? `${mins} min` : String(spec.reps || "8-10"),
+            rest: isCardio ? 0 : Math.max(0, Math.min(600, Math.round(Number(spec.rest) || 90))),
+            load: String(spec.intensity || spec.load || (spec.weight != null ? `${spec.weight} ${spec.unit || "lb"}` : "")),
+            ...(spec.note ? { note: String(spec.note).slice(0, 140) } : {}),
+          };
+        });
+        const dayName = c.name || (items.every(i => i.kind === "cardio") ? "Cardio" : "Training");
+        const scope = ["week", "phase", "program"].includes(c.scope) ? c.scope : "program";
+        const expectedJson = JSON.stringify(p);
+        const next = JSON.parse(expectedJson);
+        const wk = typeof curWeek === "function" ? curWeek() : 1;
+        const targetBlocks = scope === "program" ? (next.blocks || []) : (next.blocks || []).filter(b => b.weeks?.includes(wk));
+        for (const blk of targetBlocks) {
+          blk.days = [...(blk.days || []).filter(d => d.dow !== dow), { dow, name: dayName, items }].sort((a, b) => (a.dow + 6) % 7 - (b.dow + 6) % 7);
+        }
+        const summary = items.map(i => `${i.ex} (${i.kind === "cardio" ? i.reps : `${i.sets}×${i.reps}`})`).join(", ");
+        if (typeof offerCoachChange === "function") {
+          await offerCoachChange(null, { title: `Add ${dayName} on ${dowNames[dow]}`, scopeLabel: scope === "program" ? "Every week in program" : `Week ${wk}`, rows: [{ label: dowNames[dow], before: "Rest day", after: `${dayName}: ${summary}` }], reason: c.notes || "Existing training days and rest days stay unchanged.", major: false }, async () => {
+            if (typeof RWDB?.compareAndPutProgram !== "function") return { ok: false, message: "Storage unavailable." };
+            const written = await RWDB.compareAndPutProgram(p.id, expectedJson, next);
+            if (written !== true) return { ok: false, stale: true, message: "Your plan changed before saving. Ask me again." };
+            const back = await RWDB.get("programs", p.id).catch(() => null);
+            if (!back || JSON.stringify(back) !== JSON.stringify(next)) return { ok: false, reason: "unverified", message: "Could not verify the added workout day in storage." };
+            if (typeof PROGS === "object" && PROGS) PROGS[p.id] = back;
+            if (typeof render === "function") render();
+            if (typeof pushWatchSummary === "function") { lastWatchSummary = ""; pushWatchSummary(); }
+            return { ok: true, message: `Added ${dayName} on ${dowNames[dow]} (${summary}).` };
+          });
+          return { ok: true, saved: false, pending: true, text: `Prepared ${dayName} on ${dowNames[dow]} (${summary}) for review.` };
+        }
+      }
+      if (typeof coachAddTrainingDay === "function") {
+        await coachAddTrainingDay(null, { dow, scope: c.scope || null });
+        render();
+        return { ok: true, saved: false, pending: !!pendingCoachChange(), text: `Prepared adding ${dowNames[dow]} training day.` };
+      }
+      return { ok: false, saved: false, text: "Add-day handler is unavailable." };
+    }
+    if (c.action === "rename_day") {
+      if (!p || typeof coachDayRename !== "function") return { ok: false, saved: false, text: "No saved program is available to rename." };
+      const dow = typeof RWCoachActions?.dayOfWeek === "function" ? RWCoachActions.dayOfWeek(c.fromDay || "") : -1;
+      await coachDayRename(null, { ...(dow >= 0 ? { dow } : {}), fromName: c.fromDay, name: c.name || "Workout" });
+      render();
+      return { ok: true, saved: false, pending: !!pendingCoachChange(), text: `Prepared renaming ${c.fromDay || "workout"} to ${c.name || "Workout"}.` };
+    }
+    if (c.action === "training_days" || c.action === "rest_days" || c.action === "shift_days" || c.action === "deload") {
       if (!p) return { ok: false, saved: false, text: "There's no saved program to change yet." };
       const before = pendingCoachChange();
       if (c.action === "rest_days") {
-        const rest = (c.days || []).map(d => ["sunday","monday","tuesday","wednesday","thursday","friday","saturday"].indexOf(d)).filter(d => d >= 0);
+        const rest = (c.days || []).map(d => ["sunday","monday","tuesday","wednesday","thursday","friday","saturday"].indexOf(String(d).toLowerCase())).filter(d => d >= 0);
         await coachTrainingDays(null, { dows: [0, 1, 2, 3, 4, 5, 6].filter(d => !rest.includes(d)), rest });
+      } else if (c.action === "training_days") {
+        const dows = (c.days || []).map(d => ["sunday","monday","tuesday","wednesday","thursday","friday","saturday"].indexOf(String(d).toLowerCase())).filter(d => d >= 0);
+        await coachTrainingDays(null, { dows, rest: [0, 1, 2, 3, 4, 5, 6].filter(d => !dows.includes(d)) });
       } else if (c.action === "shift_days") await coachScheduleShift(null, { shift: c.count });
       else if (c.every) await coachDeloadEvery(null, { every: c.every });
       else await coachDeload(null, { week: c.week === "this" || c.week === "next" ? c.week : Number(c.week) });
@@ -21471,50 +21549,64 @@ async function coachExecuteUnifiedTool(name, rawArgs = {}) {
       const said = typeof CHAT !== "undefined" && Array.isArray(CHAT) ? String(CHAT.at(-1)?.content || "").slice(0, 300) : "";
       return { ok: false, saved: false, text: said || "Nothing changed." };
     }
-    const cmdMap = {
-      move_day: `move ${c.fromDay || "today"}'s workout to ${c.toDay || "tomorrow"}`,
-      swap_days: `swap ${c.fromDay || "Friday"} and ${c.toDay || "Saturday"}'s workouts`,
-      add_day: `add another training day on ${c.toDay || c.fromDay || "Saturday"}`,
-      rename_day: `rename my ${c.fromDay || "Monday"} workout to ${c.name || "Workout"}`,
-      training_days: `I want to train ${(c.days || []).join(", ")}`,
-      missed: c.choice === "skip" ? "skip yesterday's missed workout" : "I missed yesterday's workout",
-    };
-    const r = await coachRunCommand(cmdMap[c.action] || "plan");
-    if (c.action === "missed" && c.choice === "skip") {
-      const stored = await RWDB.get("kv", "state").catch(() => null);
-      if (!stored) return { ok: false, saved: false, text: "Couldn't verify the missed-workout skip in storage." };
+    if (c.action === "missed" && typeof coachMissedWorkout === "function") {
+      await coachMissedWorkout(null);
+      render();
+      return { ok: true, saved: false, pending: !!pendingCoachChange(), text: "Reviewed missed workout options." };
     }
-    const v = verifiedCmd(r);
-    render();
-    return { ok: v.ok, saved: v.saved, text: v.msg || `Prepared ${c.action} schedule review.` };
+    return { ok: false, saved: false, text: `Schedule action "${c.action}" could not be resolved.` };
   }
 
   if (c.tool === "set") {
     if (!ACTIVE) return { ok: false, saved: false, text: "Start a workout first before logging or correcting sets." };
-    const parts = [];
-    if (c.action === "correct") parts.push("that last set was actually");
-    else parts.push("I did");
-    if (c.reps != null) parts.push(`${c.reps} reps`);
-    if (c.weight != null) parts.push(`at ${c.weight} ${c.unit || "lb"}`);
-    if (c.exercise) parts.push(`on ${c.exercise}`);
-    if (c.rir != null) parts.push(`with ${c.rir} RIR`);
-    const r = await coachRunCommand(parts.join(" "));
-    const v = verifiedCmd(r);
+    const next = typeof nextOpenSet === "function" ? nextOpenSet() : null;
+    const ex = c.exercise
+      ? (ACTIVE.exercises || []).find(e => e.name.toLowerCase().includes(String(c.exercise).toLowerCase()))
+      : (c.action === "correct" ? (ACTIVE.exercises || []).find(e => e.sets?.some(s => s.done)) : next?.e);
+    if (!ex) return { ok: false, saved: false, text: `Couldn't find ${c.exercise || "an active exercise"} in today's workout.` };
+    const expected = guidedWorkoutKey(ACTIVE);
+    const draft = JSON.parse(JSON.stringify(ACTIVE));
+    const dEx = draft.exercises.find(e => e.uid === ex.uid);
+    const targetSet = c.action === "correct"
+      ? [...(dEx.sets || [])].reverse().find(s => s.done)
+      : (dEx.sets || []).find(s => !s.done);
+    if (!targetSet) return { ok: false, saved: false, text: `No matching set found on ${ex.name}.` };
+    if (c.reps != null) targetSet.r = String(c.reps);
+    if (c.weight != null) targetSet.w = String(c.weight);
+    if (c.unit) targetSet.u = c.unit;
+    if (c.rir != null) targetSet.rpe = String(Math.max(5, Math.min(10, 10 - Number(c.rir))));
+    targetSet.done = true;
+    targetSet.at = Date.now();
+    const ok = await RWDB.compareAndPutActive(expected, draft, guidedSwapGuard);
+    if (!ok) return { ok: false, saved: false, text: "Workout changed before saving set. Try again." };
+    ACTIVE = await RWDB.get("kv", "active").catch(() => draft);
     render();
-    return { ok: v.ok, saved: v.saved, text: v.msg || "Set update reviewed." };
+    if (typeof pushWatchSummary === "function") { lastWatchSummary = ""; pushWatchSummary(); }
+    return { ok: true, saved: true, text: `${c.action === "correct" ? "Corrected" : "Logged"} ${ex.name}: ${targetSet.w || "BW"} ${targetSet.u || "lb"} × ${targetSet.r || "—"}.` };
   }
 
   if (c.tool === "nutrition") {
-    const cmdMap = {
-      log_saved: `I had the same ${c.foodName || "meal"} for ${c.meal || "lunch"}`,
-      edit: `update ${c.foodName || "my meal"} in my food diary`,
-      remove: `remove ${c.foodName || "the entry"} from my food diary`,
-      move: `move ${c.foodName || "the entry"} to ${c.meal || "dinner"}`,
-    };
-    const r = await coachRunCommand(cmdMap[c.action] || "nutrition");
-    const v = verifiedCmd(r);
-    render();
-    return { ok: v.ok, saved: v.saved, text: v.msg || `Prepared nutrition ${c.action} review.` };
+    if (c.action === "set_targets" && typeof coachNutrition === "function") {
+      await coachNutrition(null, { calGoal: c.calGoal, proteinGoal: c.proteinGoal, carbsGoal: c.carbsGoal, fatGoal: c.fatGoal });
+      render();
+      return { ok: true, saved: false, pending: !!pendingCoachChange(), text: "Prepared nutrition target update for review." };
+    }
+    if (c.action === "log_entry" && typeof coachToolFoodLog === "function") {
+      await coachToolFoodLog({ name: c.foodName || "Meal", meal: c.meal || "lunch", cal: c.calories, protein: c.protein, carbs: c.carbs, fat: c.fat, date: c.date || "today", quantity: c.quantity || 1 });
+      render();
+      return { ok: true, saved: false, pending: !!pendingCoachChange(), text: `Prepared food entry "${c.foodName || "Meal"}" for review.` };
+    }
+    if (c.action === "log_saved" && typeof coachSavedPortionIntake === "function") {
+      await coachSavedPortionIntake(null, { name: c.foodName || "", meal: c.meal || "lunch", servings: c.quantity || 1, date: c.date || "today" });
+      render();
+      return { ok: true, saved: false, pending: !!pendingCoachChange(), text: `Prepared saved meal "${c.foodName || "meal"}" for review.` };
+    }
+    if (["edit", "remove", "move"].includes(c.action) && typeof coachFoodLogEdit === "function") {
+      await coachFoodLogEdit(null, { action: c.action === "remove" ? "delete" : c.action === "move" ? "move" : "scale", target: { name: c.foodName || "", day: c.date || "today", last: !c.foodName }, servings: c.quantity, meal: c.meal });
+      render();
+      return { ok: true, saved: false, pending: !!pendingCoachChange(), text: `Prepared nutrition ${c.action} review.` };
+    }
+    return { ok: false, saved: false, text: `Nutrition action "${c.action}" is unavailable.` };
   }
 
   if (c.tool === "profile") {
@@ -21540,15 +21632,27 @@ async function coachExecuteUnifiedTool(name, rawArgs = {}) {
         render();
         return { ok: true, saved: false, pending: !!pendingCoachChange(), text: `Prepared avoid-list removal (${c.avoidRemove}) for review.` };
       }
+      const directProfile = {};
+      if (c.daysPerWeek != null) directProfile.daysPerWeek = c.daysPerWeek;
+      if (c.sessionMin != null) directProfile.sessionMin = c.sessionMin;
+      if (c.experience) directProfile.experience = c.experience;
+      if (c.equipment) directProfile.equipment = c.equipment;
+      if (c.limitations) directProfile.limits = c.limitations;
+      if (Object.keys(directProfile).length || c.units) {
+        await offerCoachChange(null, { title: "Update profile preferences", scopeLabel: "Fitness profile", rows: Object.entries({ ...directProfile, ...(c.units ? { units: c.units } : {}) }).map(([k, v]) => ({ label: k, before: String(S.profile[k] ?? S.settings[k] ?? ""), after: Array.isArray(v) ? v.join(", ") : String(v) })) }, async () => {
+          const nextProfile = { ...S.profile, ...directProfile, profileUpdatedAt: Date.now() };
+          if (c.units) S.settings.units = c.units;
+          await RWDB.putStatePreservingBody({ ...S, profile: nextProfile }, { profileWeightEdited: false });
+          const stored = await RWDB.get("kv", "state").catch(() => null);
+          if (!stored) return { ok: false, message: "Could not verify profile save." };
+          S.profile = nextProfile;
+          render();
+          return { ok: true, message: "Saved profile preferences." };
+        });
+        return { ok: true, saved: false, pending: true, text: "Prepared profile preference updates for review." };
+      }
     }
-    const parts = [];
-    if (c.goal) parts.push(`my main goal is ${c.goal} now`);
-    if (c.avoidAdd) parts.push(`avoid ${c.avoidAdd}`);
-    if (c.avoidRemove) parts.push(`stop avoiding ${c.avoidRemove}`);
-    const r = await coachRunCommand(parts.join(" and ") || "update profile");
-    const v = verifiedCmd(r);
-    render();
-    return { ok: v.ok, saved: v.saved, text: v.msg || "Profile update reviewed." };
+    return { ok: false, saved: false, text: "No supported profile field was matched for update." };
   }
 
   if (c.tool === "owner_dev") {
@@ -21605,21 +21709,26 @@ async function coachExecuteUnifiedTool(name, rawArgs = {}) {
   }
 
   if (c.tool === "command") {
-    const r = await coachRunCommand(c.text);
-    const v = verifiedCmd(r);
-    if (!r.ok && !r.abandoned) return { ok: false, saved: false, text: v.msg || `I couldn’t do “${String(c.text || "").slice(0, 80)}” here, so nothing changed for it.` };
-    return { ok: v.ok, saved: v.saved, text: v.msg || "" };
+    return { ok: false, saved: false, text: "Generic command text is disabled; use a structured BeyondRep capability." };
   }
 
   if (c.tool === "memory") {
-    const cmdText = c.action === "forget"
-      ? `forget that ${c.text}`
-      : c.action === "temporary" && c.until
-        ? `remember until ${c.until} that ${c.text}`
-        : `remember that ${c.text}`;
-    const r = await coachRunCommand(cmdText);
-    const v = verifiedCmd(r);
-    return { ok: v.ok, saved: v.saved, text: v.msg || "Could not verify memory update." };
+    if (c.action === "forget" && window.RWMemory?.remove) {
+      const before = S.coachMemory || [];
+      const res = window.RWMemory.remove(before, c.text);
+      if (!res?.removed) return { ok: false, saved: false, text: `I couldn't find "${c.text}" in Coach memory.` };
+      S.coachMemory = res.list;
+      await saveState(true);
+      const stored = await RWDB.get("kv", "state").catch(() => null);
+      if (!stored) return { ok: false, saved: false, text: "Couldn't verify memory removal in storage." };
+      return { ok: true, saved: true, text: `Removed "${c.text}" from Coach memory.` };
+    }
+    if (typeof coachMemoryTurn === "function") {
+      await coachMemoryTurn(null, c.text, { type: "remember", text: c.text, until: c.until || null, kind: c.category || "preference" });
+      render();
+      return { ok: true, saved: false, pending: !!pendingCoachChange(), text: `Prepared Coach memory update ("${c.text}") for review.` };
+    }
+    return { ok: false, saved: false, text: "Coach memory handler is unavailable." };
   }
 
   if (c.tool === "hydration") {
@@ -21948,8 +22057,7 @@ async function coachRunToolAction(c){
   if(c.tool==="food_log")await coachToolFoodLog(c);
   else if(c.tool==="setting")await coachToolSetting(c);
   else if(c.tool==="nutrition_target")await coachToolNutritionTarget(c);
-  else if(c.tool==="command"&&typeof coachExecuteUnifiedTool!=="function"){const r=await coachRunCommand(c.text);if(!r.ok&&!r.abandoned)await coachPost(null,`I couldn’t do “${String(c.text||"").slice(0,80)}” here, so nothing changed for it.`);}
-  else if(c.tool==="command"||c.tool==="hydration"||c.tool==="reminders"||c.tool==="gym"||c.tool==="autonomy"||c.tool==="body"||c.tool==="workout_edit"||c.tool==="schedule"||c.tool==="set"||c.tool==="nutrition"||c.tool==="profile"||c.tool==="batch"||c.tool==="timer"||c.tool==="workout"||c.tool==="navigate"||c.tool==="music"||c.tool==="memory"){
+  else if(c.tool==="hydration"||c.tool==="reminders"||c.tool==="gym"||c.tool==="autonomy"||c.tool==="body"||c.tool==="workout_edit"||c.tool==="schedule"||c.tool==="set"||c.tool==="nutrition"||c.tool==="profile"||c.tool==="batch"||c.tool==="timer"||c.tool==="workout"||c.tool==="navigate"||c.tool==="music"||c.tool==="memory"){
     const r=await coachExecuteUnifiedTool(c.tool,c);
     if(r?.text)await coachPost(null,r.text);
     else if(r&&!r.ok)await coachPost(null,"That action couldn’t be verified, so nothing changed.");
