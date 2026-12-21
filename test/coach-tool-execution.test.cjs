@@ -2,12 +2,13 @@ const test=require('node:test'), assert=require('node:assert/strict'), fs=requir
 const app=fs.readFileSync(require('node:path').join(__dirname,'../public/app.js'),'utf8');
 function harness(perform){
   const source=app.slice(app.indexOf('let coachToolQueue=null;'), app.indexOf('// Hybrid model routing'));
-  const ctx=vm.createContext({Date,pendingCoachChange:()=>ctx.review,coachChangeQuestion:null,
-    coachRunCommand:async text=>{await perform(text,ctx);return {ok:true};}});
+  const ctx=vm.createContext({Date,Set,COACH_TOOL_NAMES:new Set(['timer']),pendingCoachChange:()=>ctx.review,coachChangeQuestion:null,
+    coachPost:async()=>{},
+    coachExecuteUnifiedTool:async(_tool,c)=>{await perform(c.action||c.text,ctx);return {ok:true};}});
   vm.runInContext(source+'\nfunction stopQueued(){coachToolQueue=null;}\nfunction queued(){return coachToolQueue?.rest.length??0;}',ctx);
   return ctx;
 }
-const command=text=>({tool:'command',text});
+const command=text=>({tool:'timer',action:text});
 test('model actions wait for an auto-saved change receipt before running the next action',async()=>{
   const calls=[], ctx=harness(async(text,runner)=>{
     calls.push('start '+text);
@@ -213,6 +214,7 @@ test('behavioral E2E: askCloudCoach executes read -> follow-up unifiedTools -> c
   assert.equal(pausedW.ok,true);assert.equal(pausedW.saved,true);assert.ok(kv.get('active').pausedAt>0);
   const resumedW=await ctx.coachExecuteUnifiedTool('workout',{action:'resume'});
   assert.equal(resumedW.ok,true);assert.equal(resumedW.saved,true);assert.equal(kv.get('active').pausedAt,undefined);
+  ctx.coachUndoTurn=async()=>{ctx.ACTIVE.exercises[0].sets[0].done=false;kv.set('active',ctx.ACTIVE);};
   ctx.ACTIVE.exercises[0].sets[0].done=true;
   const undoneW=await ctx.coachExecuteUnifiedTool('workout',{action:'undo'});
   assert.equal(undoneW.ok,true);assert.equal(undoneW.saved,true);assert.equal(kv.get('active').exercises[0].sets[0].done,false);
@@ -225,57 +227,71 @@ test('behavioral E2E: askCloudCoach executes read -> follow-up unifiedTools -> c
 test('coachRunToolNext clears queue and posts safe error if an action throws',async()=>{
   const posted=[];
   const ctx=vm.createContext({
-    Date,
+    Date,Set,
+    COACH_TOOL_NAMES:new Set(['timer']),
     pendingCoachChange:()=>null,
     coachChangeQuestion:null,
     coachPost:async(_w,m)=>posted.push(m),
-    coachRunCommand:async text=>{
-      if(text==='boom')throw new Error('storage exploded');
-      posted.push('ran '+text);
+    coachExecuteUnifiedTool:async(_tool,c)=>{
+      if(c.action==='boom')throw new Error('storage exploded');
+      posted.push('ran '+c.action);
       return {ok:true};
     },
   });
   const source=app.slice(app.indexOf('let coachToolQueue=null;'), app.indexOf('// Hybrid model routing'));
   vm.runInContext(source+'\nfunction getQueue(){return coachToolQueue;}',ctx);
-  await ctx.coachRunToolActions([{tool:'command',text:'boom'},{tool:'command',text:'never'}]);
+  await ctx.coachRunToolActions([{tool:'timer',action:'boom'},{tool:'timer',action:'status'}]);
   assert.equal(ctx.getQueue(),null);
   assert.equal(posted.length,1);
   assert.match(posted[0],/error running that step/i);
 });
 
-test('behavioral E2E: body, schedule, set, nutrition, and profile structured tools validate, execute, and verify',async()=>{
+test('behavioral E2E: body, schedule, set, nutrition, and profile structured tools validate, execute, and verify directly without coachRunCommand',async()=>{
   const RWCoachUnifiedTools=require('../public/coach-unified-tools.js');
+  const RWCoachActions=require('../public/coach-actions.js');
   const kv=new Map();
-  kv.set('state',{activeProgram:'p1'});
-  kv.set('active',{id:'w1',name:'Upper A',exercises:[{name:'Bench press',sets:[{done:true,w:'185',r:'8'}]}]});
-  const ranCommands=[];
+  kv.set('state',{activeProgram:'p1',profile:{goals:['general'],daysPerWeek:4,sessionMin:45},settings:{units:'lb'}});
+  kv.set('active',{id:'w1',name:'Upper A',exercises:[{uid:'e1',name:'Bench press',sets:[{id:'s1',done:false,w:'185',r:'8'}]}]});
+  const directCalls=[];
   const RWDB={
     get:async(_s,k)=>kv.has(k)?JSON.parse(JSON.stringify(kv.get(k))):null,
     put:async(_s,k,v)=>{kv.set(k,JSON.parse(JSON.stringify(v)));return v;},
+    compareAndPutActive:async(_exp,draft)=>{kv.set('active',JSON.parse(JSON.stringify(draft)));return true;},
   };
   const startExec=app.indexOf('async function coachExecuteUnifiedTool(');
   const endExec=app.indexOf('const COACH_READS');
   const ctx=vm.createContext({
     Date,Math,Number,String,Array,Object,JSON,Promise,Set,Map,RegExp,Error,
     window:{RWCoachUnifiedTools},
+    RW:{FITNESS_GOALS:{strength:'Get stronger',general:'General health'}},
+    RWCoachActions,
+    RWBody:{fields:{weight:['Weight','lb']}},
     RWDB,ACTIVE:kv.get('active'),S:kv.get('state'),PROGS:{p1:{id:'p1',name:'Base'}},
     COACH_READS:{body:async()=>({weightLb:182})},
-    render:()=>{},saveActive:async()=>{},saveState:async()=>{},
-    coachRunCommand:async txt=>{ranCommands.push(txt);return {ok:true,posted:[{content:`Saved: ${txt}`}]};},
+    guidedWorkoutKey:a=>a?.id||'active',
+    guidedSwapGuard:()=>true,
+    nextOpenSet:()=>({ei:0,e:kv.get('active').exercises[0]}),
+    pendingCoachChange:()=>({status:'pending'}),
+    render:()=>{},saveActive:async()=>{},saveState:async()=>{},pushWatchSummary:()=>{},
+    coachBodyMeasurement:async(_q,r)=>{directCalls.push('body:'+r.key);},
+    coachMissedWorkout:async()=>{directCalls.push('schedule:missed');},
+    coachSavedPortionIntake:async(_q,r)=>{directCalls.push('nutrition:'+r.name);},
+    coachProfileFields:async(_q,r)=>{directCalls.push('profile:'+r.goal);},
+    coachRunCommand:async()=>{throw new Error('coachRunCommand must never be called by structured tools');},
   });
   vm.runInContext(app.slice(startExec,endExec),ctx);
 
   const b=await ctx.coachExecuteUnifiedTool('body',{action:'log',metric:'weight',value:182.5,unit:'lb'});
-  assert.equal(b.ok,true);assert.equal(b.saved,true);
+  assert.equal(b.ok,true);assert.equal(b.pending,true);
   const sch=await ctx.coachExecuteUnifiedTool('schedule',{action:'missed',choice:'skip'});
-  assert.equal(sch.ok,true);assert.equal(sch.saved,true);
+  assert.equal(sch.ok,true);
   const st=await ctx.coachExecuteUnifiedTool('set',{action:'log',reps:8,weight:185,unit:'lb',exercise:'Bench press'});
   assert.equal(st.ok,true);assert.equal(st.saved,true);
   const nut=await ctx.coachExecuteUnifiedTool('nutrition',{action:'log_saved',foodName:'Oatmeal',meal:'breakfast'});
-  assert.equal(nut.ok,true);assert.equal(nut.saved,true);
+  assert.equal(nut.ok,true);assert.equal(nut.pending,true);
   const prof=await ctx.coachExecuteUnifiedTool('profile',{goal:'strength',avoidAdd:'lunges'});
-  assert.equal(prof.ok,true);assert.equal(prof.saved,true);
-  assert.equal(ranCommands.length,5);
+  assert.equal(prof.ok,true);assert.equal(prof.pending,true);
+  assert.equal(directCalls.length,4);
 });
 
 test('owner gym workflows: structured body, schedule, workout_edit, profile, timer, and pause/resume bypass coachRunCommand',async()=>{

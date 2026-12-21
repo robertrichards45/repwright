@@ -80,3 +80,28 @@ test("Ordinary natural-language requests pass through CoachActions/CoachIntent t
     assert.ok(!classified || !classified.handled, `Premature intent block on: ${q}`);
   }
 });
+
+test("Architectural contract: unified tools never convert back to coachRunCommand or allow beyondrep_command", () => {
+  const appSrc = read("public/app.js");
+  const tools = require("../public/coach-unified-tools.js");
+
+  const execStart = appSrc.indexOf("async function coachExecuteUnifiedTool(name, rawArgs = {})");
+  const execEnd = appSrc.indexOf("function coachExtractTools(text){", execStart);
+  assert.ok(execStart > 0 && execEnd > execStart, "coachExecuteUnifiedTool block not found");
+  const execBody = appSrc.slice(execStart, execEnd);
+  assert.doesNotMatch(execBody, /coachRunCommand\s*\(/, "coachExecuteUnifiedTool must never call coachRunCommand");
+
+  const actionStart = appSrc.indexOf("async function coachRunToolAction(c)");
+  const actionEnd = appSrc.indexOf("async function coachRunToolActions(calls)", actionStart);
+  assert.ok(actionStart > 0 && actionEnd > actionStart, "coachRunToolAction block not found");
+  const actionBody = appSrc.slice(actionStart, actionEnd);
+  assert.doesNotMatch(actionBody, /coachRunCommand\s*\(/, "coachRunToolAction must never call coachRunCommand");
+
+  const cmdCheck = tools.validateToolCall("beyondrep_command", { text: "add a day" });
+  assert.equal(cmdCheck.ok, false, "beyondrep_command must fail closed");
+
+  for (const def of tools.UNIFIED_REALTIME_TOOLS) {
+    const short = def.name.replace(/^beyondrep_/, "");
+    assert.ok(execBody.includes(`if (c.tool === "${short}")`), `Missing executor for ${def.name}`);
+  }
+});
