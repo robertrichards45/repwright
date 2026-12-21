@@ -201,6 +201,8 @@
         type: "object",
         properties: {
           scope: { type: "string", enum: ["today", "tomorrow", "week", "phase", "program"], description: "Target scope of the edit." },
+          programName: { type: "string", description: "Optional saved program title or participant name (e.g. \"Wife's 12-Week Strength\") when modifying a non-active saved program instead of the user's active plan." },
+          programId: { type: "string", description: "Optional saved program id when targeting a specific saved program." },
           operations: {
             type: "array",
             description: "Structured exercise/cardio operations ({op, exercise, to, sets, reps, weight, unit, rest, minutes, count, day, why}).",
@@ -218,8 +220,9 @@
       parameters: {
         type: "object",
         properties: {
-          name: { type: "string", description: "Optional program title." },
+          name: { type: "string", description: "Optional program title (e.g. \"Wife's 12-Week Strength\")." },
           forOther: { type: "boolean", description: "True when the plan is for someone other than this app's user (e.g. a spouse or friend): their own goal, experience, equipment and limitations apply, not the saved profile's." },
+          forPerson: { type: "string", description: "Optional participant label when building a plan for someone else (e.g. \"wife\", \"spouse\", \"training partner\")." },
           goal: { type: "string", enum: ["general", "fatloss", "muscle", "bodybuilding", "strength", "powerlifting", "conditioning", "consistency"], description: "Primary goal for the person the plan is for (muscle = build muscle/hypertrophy, conditioning = endurance)." },
           weeks: { type: "number", description: "Program length in weeks; the Builder uses 4, 6, 8, 12, 16 or 24 (rounded up)." },
           daysPerWeek: { type: "number", description: "Training days per week (1 to 7)." },
@@ -491,6 +494,8 @@
       const split = cleanStr(args.split || "auto", 24) || "auto";
       const experience = cleanStr(args.experience || "", 24);
       const name = args.name ? cleanStr(args.name, 80) : undefined;
+      const forPerson = args.forPerson ? cleanStr(args.forPerson, 40) : undefined;
+      const forOther = args.forOther === true || Boolean(forPerson);
       const notes = args.notes || args.outcome ? cleanStr(args.notes || args.outcome, 400) : undefined;
       const cleanList = (arr, max = 16) => Array.isArray(arr) ? arr.map(x => cleanStr(x, 60)).filter(Boolean).slice(0, max) : null;
       const deloadFrequency = args.deloadFrequency != null ? Math.max(2, Math.min(8, Math.round(Number(args.deloadFrequency) || 4))) : null;
@@ -511,7 +516,8 @@
           ...(deloadFrequency ? { deloadFrequency } : {}),
           includeCardio: args.includeCardio !== false,
           includeWarmupCooldown: args.includeWarmupCooldown !== false,
-          ...(args.forOther === true ? { forOther: true } : {}),
+          ...(forOther ? { forOther: true } : {}),
+          ...(forPerson ? { forPerson } : {}),
           ...(notes ? { notes } : {}),
         },
       };
@@ -525,11 +531,16 @@
       const fresh = ops.find(o => o.op === "new_plan");
       if (fresh) {
         return validateToolCall("beyondrep_program_build", {
+          ...(fresh.name ? {name: fresh.name} : {}),
           goal: fresh.goal, weeks: fresh.weeks, daysPerWeek: fresh.days, sessionMinutes: fresh.minutes,
-          split: fresh.split || "auto", notes: fresh.outcome || "", ...(fresh.forOther === true ? {forOther: true} : {}),
+          split: fresh.split || "auto", notes: fresh.outcome || "",
+          ...(fresh.forOther === true ? {forOther: true} : {}),
+          ...(fresh.forPerson ? {forPerson: fresh.forPerson} : {}),
         });
       }
-      return { ok: true, tool: "workout_edit", call: { tool: "workout_edit", scope, operations: ops } };
+      const programName = args.programName ? cleanStr(args.programName, 80) : undefined;
+      const programId = args.programId ? cleanStr(args.programId, 60) : undefined;
+      return { ok: true, tool: "workout_edit", call: { tool: "workout_edit", scope, ...(programName ? { programName } : {}), ...(programId ? { programId } : {}), operations: ops } };
     }
 
     if (shortName === "schedule") {

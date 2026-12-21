@@ -21344,14 +21344,17 @@ async function coachExecuteUnifiedTool(name, rawArgs = {}) {
   }
 
   if (c.tool === "workout_edit") {
-    if (c.scope === "today" && ACTIVE && typeof offerActiveP === "function" && typeof coachTodayOpsFromAi === "function") {
+    const activeProg = typeof prog === "function" ? prog() : null;
+    const targetProg = typeof resolveCoachTargetProgram === "function" ? resolveCoachTargetProgram(c) : activeProg;
+    const isTargetActive = !targetProg || !activeProg || targetProg.id === activeProg.id;
+    if (c.scope === "today" && isTargetActive && ACTIVE && typeof offerActiveP === "function" && typeof coachTodayOpsFromAi === "function") {
       const ops = coachTodayOpsFromAi(c.operations);
       if (!ops.length) return { ok: false, saved: false, text: "No valid active-workout operations were provided." };
       await offerActiveP(null, { title: "Structured Coach edit", operations: ops }, "Review this workout update.");
       render();
       return { ok: true, saved: false, pending: true, text: "Prepared your workout update for review." };
     }
-    const p = typeof prog === "function" ? prog() : null;
+    const p = targetProg;
     if (p && typeof coachCloudPlanChange === "function" && typeof coachPost === "function") {
       const operations = (c.operations || []).map(o => o && o.op === "swap"
         ? {...o, op:"replace", from:o.from || o.exercise || o.target, to:o.to || o.replacement}
@@ -24759,11 +24762,28 @@ function coachPlanMovementPolicy(program,state=S){
 // Details come from the AI's structured call. A plan for someone else (forOther) doesn't assume this athlete's saved
 // equipment or limitations; the athlete's own plan never drops a saved limitation. Values the Builder doesn't offer are
 // kept as notes, so nothing the athlete asked for is silently lost.
+function resolveCoachTargetProgram(c = {}) {
+  const list = typeof PROGS === "object" && PROGS ? Object.values(PROGS).filter(Boolean) : [];
+  if (c.programId && typeof PROGS === "object" && PROGS?.[c.programId]) return PROGS[c.programId];
+  const q = typeof c.programName === "string" ? c.programName.trim().toLowerCase() : "";
+  if (q) {
+    const exact = list.find(x => String(x.name || "").toLowerCase() === q || String(x.forPerson || "").toLowerCase() === q);
+    if (exact) return exact;
+    const partial = list.find(x => String(x.name || "").toLowerCase().includes(q) || (x.forPerson && q.includes(String(x.forPerson).toLowerCase())));
+    if (partial) return partial;
+    const other = list.find(x => x.forOther);
+    if (other) return other;
+  }
+  return typeof prog === "function" ? prog() : null;
+}
 function coachNewPlanFields(raw = {}) {
-  const P = S.profile || {}, other = raw.forOther === true;
-  const goal = Object.hasOwn(RW.FITNESS_GOALS, raw.goal) ? raw.goal : Object.hasOwn(RW.FITNESS_GOALS, P.goals?.[0]) ? P.goals[0] : "general";
-  const days = Math.max(1, Math.min(7, Math.round(Number(raw.days ?? raw.daysPerWeek) || Number(P.daysPerWeek) || 3)));
-  const minutes = Math.max(10, Math.min(120, Math.round((Number(raw.minutes ?? raw.sessionMinutes) || Number(P.sessionMin) || 45) / 5) * 5));
+  const P = S.profile || {};
+  const forPerson = typeof raw.forPerson === "string" && raw.forPerson.trim() ? raw.forPerson.trim().slice(0, 40) : "";
+  const other = raw.forOther === true || Boolean(forPerson);
+  const name = typeof raw.name === "string" && raw.name.trim() ? raw.name.trim().slice(0, 80) : "";
+  const goal = Object.hasOwn(RW.FITNESS_GOALS, raw.goal) ? raw.goal : (!other && Object.hasOwn(RW.FITNESS_GOALS, P.goals?.[0]) ? P.goals[0] : "general");
+  const days = Math.max(1, Math.min(7, Math.round(Number(raw.days ?? raw.daysPerWeek) || (!other ? Number(P.daysPerWeek) : 0) || 3)));
+  const minutes = Math.max(10, Math.min(120, Math.round((Number(raw.minutes ?? raw.sessionMinutes) || (!other ? Number(P.sessionMin) : 0) || 45) / 5) * 5));
   const list = v => Array.isArray(v) ? v.filter(x => typeof x === "string" && x.trim()).map(x => x.trim()) : null;
   const askedGear = list(raw.equipment ?? raw.gear), askedLimits = list(raw.limitations ?? raw.limits);
   const gear = askedGear ? askedGear.filter(k => Object.hasOwn(RW.EQUIP, k)) : null;
@@ -24774,11 +24794,12 @@ function coachNewPlanFields(raw = {}) {
     ...(askedLimits || []).filter(k => !Object.hasOwn(FITNESS_LIMITS, k)).map(x => `Limitation: ${x}.`),
     raw.includeCardio === false ? "No cardio." : "",
     Number(raw.deloadFrequency) > 0 ? `Deload every ${Math.round(Number(raw.deloadFrequency))} weeks.` : "",
-    typeof raw.name === "string" && raw.name.trim() ? `Name: ${raw.name.trim().slice(0, 60)}.` : "",
+    name ? `Name: ${name}.` : "",
   ];
   const outcome = [raw.outcome, raw.notes, ...extra].filter(x => typeof x === "string" && x.trim()).map(x => x.trim()).join(" ").slice(0, 300);
   const weeks = Number(raw.weeks);
   return {goal, days, minutes, split:typeof raw.split === "string" ? raw.split : "auto", outcome, forOther:other,
+    ...(name ? {name} : {}), ...(forPerson ? {forPerson} : {}),
     ...(Number.isInteger(weeks) && weeks > 0 ? {weeks} : {}),
     ...(Object.hasOwn(RW.TRAINING_LEVELS, raw.experience) ? {experience:raw.experience} : {}),
     ...(gear?.length ? {gear} : {}), ...(limits ? {limits} : {}),
@@ -24788,10 +24809,11 @@ function coachNewPlanFields(raw = {}) {
 function coachNewPlanReview(f) {
   const summary = `${RW.FITNESS_GOALS[f.goal]}, ${f.days} days a week, ${f.minutes} minutes`;
   const rows = [{label:"New plan", before:prog()?.name || "No plan", after:summary}];
+  if (f.name) rows.push({label:"Title", before:"", after:f.name});
   if (f.weeks) rows.push({label:"Length", before:"", after:`${f.weeks} weeks (the Builder uses 4, 6, 8, 12, 16 or 24)`});
-  if (f.forOther) rows.push({label:"For", before:"", after:"Someone else (your own plan isn't changed)"});
+  if (f.forOther) rows.push({label:"For", before:"", after:f.forPerson ? `${f.forPerson} (your own plan isn't changed)` : "Someone else (your own plan isn't changed)"});
   if (f.experience) rows.push({label:"Experience", before:"", after:RW.TRAINING_LEVELS[f.experience]});
-  if (f.gear || f.forOther) rows.push({label:"Equipment", before:"", after:f.gear ? f.gear.map(k => RW.EQUIP[k]).join(", ") : "Your saved equipment"});
+  if (f.gear || f.forOther) rows.push({label:"Equipment", before:"", after:f.gear ? f.gear.map(k => RW.EQUIP[k]).join(", ") : (f.forOther ? "Standard gym / bodyweight" : "Your saved equipment")});
   if (f.limits) rows.push({label:"Limitations", before:"", after:f.limits.length ? f.limits.map(k => FITNESS_LIMITS[k]).join(", ") : "None"});
   if (f.avoid) rows.push({label:"Avoid", before:"", after:f.avoid});
   if (f.prefer) rows.push({label:"Prefer", before:"", after:f.prefer});

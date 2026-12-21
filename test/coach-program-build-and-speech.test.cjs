@@ -129,3 +129,38 @@ test("the new_plan change and program_build share one path", () => {
   const builder = fs.readFileSync(path.join(root, "public/premium.js"), "utf8");
   assert.match(builder, /\.\.\.coachBuilderDetails\(fields\)\}/, "the Builder takes Coach's validated details");
 });
+
+test("program_build for wife (forOther + forPerson + name): neutral defaults, no owner leak, and targeted workout_edit isolation", async () => {
+  const {ctx, opened, offered, appSrc} = newPlanHarness();
+  ctx.PROGS = {
+    mine: {id: "mine", name: "Robert's plan", weeksTotal: 4, blocks: [{name: "W1", weeks: [1], days: [{dow: 1, name: "Push", items: [{ex: "Barbell bench press", exId: "bench", kind: "strength", sets: 3, reps: "8"}]}]}]},
+    wife1: {id: "wife1", name: "Wife's 12-Week Strength", forOther: true, forPerson: "wife", weeksTotal: 12, blocks: [{name: "W1", weeks: [1], days: [{dow: 1, name: "Full Body", items: [{ex: "Barbell bench press", exId: "bench", kind: "strength", sets: 3, reps: "10"}]}]}]},
+  };
+  await ctx.coachExecuteUnifiedTool("program_build", {
+    name: "Wife's 12-Week Strength",
+    forOther: true,
+    forPerson: "wife",
+    weeks: 12,
+  });
+  const f = JSON.parse(JSON.stringify(opened[0]));
+  assert.equal(f.forOther, true);
+  assert.equal(f.forPerson, "wife");
+  assert.equal(f.name, "Wife's 12-Week Strength");
+  assert.equal(f.goal, "general", "forOther must not inherit owner's strength goal");
+  assert.equal(f.days, 3, "forOther must not inherit owner's 4 days/week");
+  assert.equal(f.minutes, 45, "forOther must not inherit owner's 60-min session");
+  assert.deepEqual(f.limits, [], "forOther must not inherit owner's spine limitation");
+
+  const rows = Object.fromEntries(offered[0].rows.map(r => [r.label, r.after]));
+  assert.equal(rows.Title, "Wife's 12-Week Strength");
+  assert.equal(rows.For, "wife (your own plan isn't changed)");
+
+  // Subsequent workout_edit targeting the wife's saved program must resolve to wife1, not owner's active plan
+  const target = ctx.resolveCoachTargetProgram({programName: "wife"});
+  assert.equal(target.id, "wife1");
+
+  const builder = fs.readFileSync(path.join(root, "public/premium.js"), "utf8");
+  assert.match(builder, /const logged = cfg\.forOther \? null :/);
+  assert.match(builder, /plan\.forOther\|\|plan\.preferences\?\.forOther\?btn\("savePlanLater","Save program \(keep my plan active\)"\)/);
+  assert.doesNotMatch(appSrc.slice(appSrc.indexOf("function resolveCoachTargetProgram"), appSrc.indexOf("function coachNewPlanFields")), /activateProgram/);
+});
