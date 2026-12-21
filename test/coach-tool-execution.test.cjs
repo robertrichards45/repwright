@@ -318,6 +318,16 @@ test('owner gym workflows: structured body, schedule, workout_edit, profile, tim
   assert.equal(b.ok,true);assert.equal(b.pending,true);
   const sch=await ctx.coachExecuteUnifiedTool('schedule',{action:'move_day',fromDay:'Friday',toDay:'Saturday',scope:'week'});
   assert.equal(sch.ok,true);assert.equal(sch.pending,true);
+  assert.equal(directCalls.at(-1)[1].request.scope,'week');
+  const swap=await ctx.coachExecuteUnifiedTool('schedule',{action:'swap_days',fromDay:'Friday',toDay:'Saturday',scope:'program'});
+  assert.equal(swap.ok,true);
+  assert.equal(directCalls.at(-1)[1].request.scope,'program');
+  assert.equal(directCalls.at(-1)[1].request.swap,true);
+  const unclear=await ctx.coachExecuteUnifiedTool('schedule',{action:'move_day',fromDay:'Friday',toDay:'Saturday'});
+  assert.equal(unclear.ok,true);
+  assert.equal(directCalls.at(-1)[1].request.scope,null);
+  const noTarget=await ctx.coachExecuteUnifiedTool('schedule',{action:'move_day',fromDay:'Friday'});
+  assert.equal(noTarget.ok,false);
   const we=await ctx.coachExecuteUnifiedTool('workout_edit',{scope:'today',operations:[{op:'replace',target:'Bench press',replacement:'Dumbbell bench press'}]});
   assert.equal(we.ok,true);assert.equal(we.pending,true);
   const pr=await ctx.coachExecuteUnifiedTool('profile',{goal:'strength'});
@@ -328,5 +338,5 @@ test('owner gym workflows: structured body, schedule, workout_edit, profile, tim
   assert.equal(pResume.ok,true);assert.equal(pResume.saved,true);
 
   assert.equal(ranCommands.length,0,'Direct structured handlers must not synthesize English coachRunCommand strings');
-  assert.deepEqual(directCalls.map(x=>x[0]),['body','schedule','workout_edit','profile']);
+  assert.deepEqual(directCalls.map(x=>x[0]),['body','schedule','schedule','schedule','workout_edit','profile']);
 });

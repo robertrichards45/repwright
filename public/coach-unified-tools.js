@@ -221,6 +221,7 @@
           action: { type: "string", enum: ["move_day", "skip_day", "swap_days", "add_day", "rename_day", "training_days", "missed"], description: "Schedule action." },
           fromDay: { type: "string", description: "Source weekday or workout day name." },
           toDay: { type: "string", description: "Target weekday or workout day name." },
+          scope: { type: "string", enum: ["week", "phase", "program"], description: "Move or swap only: week for a one-time change; phase or program only when requested. Omit when unclear." },
           name: { type: "string", description: "New workout day name for rename_day." },
           days: { type: "array", items: { type: "string" }, description: "Ordered training weekdays for training_days." },
           choice: { type: "string", enum: ["today", "skip"], description: "Choice for a missed workout." },
@@ -444,9 +445,13 @@
       const name = args.name ? cleanStr(args.name, 60) : undefined;
       const days = Array.isArray(args.days) ? args.days.slice(0, 7).map(d => cleanStr(d, 20)).filter(Boolean) : undefined;
       const choice = args.choice && ["today", "skip"].includes(String(args.choice)) ? String(args.choice) : undefined;
+      const changesSchedule = action === "move_day" || action === "swap_days";
+      const scope = args.scope == null ? undefined : String(args.scope).trim();
+      if (scope !== undefined && (!changesSchedule || !["week", "phase", "program"].includes(scope))) return {ok:false, error:"Unsupported schedule scope."};
+      if (changesSchedule && (!fromDay || !toDay)) return {ok:false, error:"Both schedule days are required."};
       if (action === "training_days" && (!days || !days.length)) return { ok: false, error: "training_days requires at least one weekday." };
       if (action === "rename_day" && (!fromDay || !name)) return { ok: false, error: "rename_day requires fromDay and name." };
-      return { ok: true, tool: "schedule", call: { tool: "schedule", action, fromDay, toDay, name, days, choice } };
+      return { ok: true, tool: "schedule", call: { tool: "schedule", action, fromDay, toDay, name, days, choice, scope } };
     }
 
     if (shortName === "set") {

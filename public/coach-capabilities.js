@@ -38,6 +38,7 @@
     C("program.rename_day", "Program", "Rename a planned workout in every week", {read:true, write:true, verify:true, undo:true, via:"tool:schedule", risk:"confirm", example:"rename my Monday workout to Push Day"}),
     C("program.superset", "Program", "Pair two planned lifts as a superset, or take them apart", {read:true, write:true, verify:true, undo:true, via:"tool:workout_edit", risk:"confirm", example:"superset curls with pushdowns every week"}),
     C("program.training_days", "Program", "Move every planned workout onto the weekdays named, in order, from next week", {read:true, write:true, verify:true, undo:true, via:"tool:schedule", risk:"confirm", example:"I want to train Monday, Wednesday and Friday"}),
+    C("program.deload_every", "Program", "Make every Nth week of the program a lighter deload week, from this week on", {read:true, write:true, verify:true, undo:true, via:"tool:workout_edit", risk:"confirm", example:"add a deload every 4th week"}),
     C("program.missed", "Program", "Handle a missed workout (do it today or skip)", {read:true, write:true, verify:true, via:"tool:schedule", risk:"confirm", status:"supported", example:"I missed yesterday's workout"}),
     // History and progress
     C("history.view", "History", "Past workouts by date or exercise", {read:true, via:"read:history"}),

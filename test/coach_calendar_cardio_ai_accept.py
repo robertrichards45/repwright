@@ -94,7 +94,7 @@ async def run_case(structured):
             await expect(page.locator("[data-act=coachChangeUndo]")).to_have_count(0)
         await browser.close()
         print("PASS mocked Coach: incomplete bundle refused; exact one-day cardio saved and undone")
-async def check_friday_move():
+async def check_friday_move(recurring=False):
     async with async_playwright() as p:
         browser=await p.chromium.launch(executable_path=os.environ.get("REPWRIGHT_CHROMIUM"))
         ctx=await browser.new_context(viewport={"width":390,"height":844},service_workers="block",timezone_id="UTC")
@@ -105,7 +105,7 @@ async def check_friday_move():
             if r.request.url.endswith("/api/ai"):
                 payload=r.request.post_data_json
                 if payload.get("task")!="coach": return await r.fulfill(json={"text":"Fixture"})
-                tool=[{"tool":"schedule","action":"move_day","fromDay":"Friday","toDay":"today","scope":"week"}]
+                tool=[{"tool":"schedule","action":"swap_days" if recurring else "move_day","fromDay":"Friday","toDay":"Tuesday" if recurring else "today","scope":"program" if recurring else "week"}]
                 return await r.fulfill(json={"text":"```beyondrep-tools\n"+json.dumps(tool)+"\n```"})
             if r.request.method!="GET": return await r.abort()
             return await r.continue_()
@@ -117,7 +117,7 @@ async def check_friday_move():
         read=lambda:page.evaluate("()=>RWDB.get('programs','fixture')")
         before=await read()
         workout=next(d for d in before["blocks"][0]["days"] if d["dow"]==5)
-        await field.fill("Move Friday’s Cardio session to today"); await field.press("Enter")
+        await field.fill("Swap Friday and Tuesday workouts every week" if recurring else "Move Friday’s Cardio session to today"); await field.press("Enter")
         confirm=page.locator("[data-act=coachChangeConfirm]")
         await expect(confirm).to_be_visible()
         assert await read()==before
@@ -127,15 +127,22 @@ async def check_friday_move():
         after=await read()
         w1=next(b for b in after["blocks"] if 1 in b["weeks"])
         w2=next(b for b in after["blocks"] if 2 in b["weeks"])
-        assert [d for d in w1["days"] if d["dow"]==1]==[{**workout,"dow":1}]
-        assert not any(d["dow"]==5 for d in w1["days"])
-        assert w2["days"]==before["blocks"][0]["days"]
+        if recurring:
+            other=next(d for d in before["blocks"][0]["days"] if d["dow"]==2)
+            for block in (w1,w2):
+                assert {d["dow"]:d for d in block["days"]}=={2:{**workout,"dow":2},5:{**other,"dow":5}}
+        else:
+            assert [d for d in w1["days"] if d["dow"]==1]==[{**workout,"dow":1}]
+            assert not any(d["dow"]==5 for d in w1["days"])
+            assert w2["days"]==before["blocks"][0]["days"]
         await undo.click()
         await page.wait_for_function("async original=>JSON.stringify((await RWDB.get('programs','fixture')).blocks)===JSON.stringify(original)",arg=before["blocks"])
         await browser.close()
-        print("PASS mocked Coach: moved the whole Friday workout once, preserved later weeks, and undid")
+        print("PASS mocked Coach: recurring swap and exact Undo" if recurring else "PASS mocked Coach: moved the whole Friday workout once, preserved later weeks, and undid")
 async def main():
     for structured in ([False, True] if MODE is None else [MODE == "1"]):
         await run_case(structured)
-    if MODE is None: await check_friday_move()
+    if MODE is None:
+        await check_friday_move()
+        await check_friday_move(recurring=True)
 asyncio.run(main())
