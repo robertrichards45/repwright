@@ -30,6 +30,27 @@ test("unreviewed undo commands from Watch cannot reach the phone mutation dispat
     assert.equal(h.replies[0].ok,false);
   }
 });
+test("past-set corrections from Watch are blocked before reaching mutation dispatcher",async()=>{
+  const h=harness({pastNamedSetCorrection:w=>/change set \d+/i.test(w)});
+  await h.run({text:"change set 1 to 200"});
+  assert.equal(h.calls.length,0);
+  assert.equal(h.replies[0].ok,false);
+  assert.match(h.replies[0].text,/iPhone/);
+});
+test("read-only AI questions on Watch answer cleanly without mutating workout state",async()=>{
+  const h=harness({
+    coachVoiceChange:async()=>null,
+    coachIsQuestion:()=>true,
+    aiReady:()=>true,
+    hasAiConsent:()=>true,
+    coachSystem:()=>"",
+    aiCall:async()=>({text:"Keep your chest up and drive through mid-foot."}),
+  });
+  await h.run({text:"why do my knees cave on squats?"});
+  assert.equal(h.calls.length,0);
+  assert.equal(h.replies[0].ok,true);
+  assert.match(h.replies[0].text,/chest up/);
+});
 test("duplicate request cannot be executed twice",async()=>{
   const h=harness();await h.run();await h.run();assert.equal(h.calls.length,1);assert.equal(h.replies.length,1);
 });

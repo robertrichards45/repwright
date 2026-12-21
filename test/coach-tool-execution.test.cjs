@@ -78,9 +78,133 @@ test('courtesy never authorizes a Coach write but explicit conversational approv
     assert.equal(ctx.coachApprovalDirection(text,guided.parse(text)),'cancel',text);
 });
 
-test('askCloudCoach passes unifiedTools on initial and follow-up turns',()=>{
-  const start=app.indexOf('async function askCloudCoach(q)');
-  const fnBody=app.slice(start, start+4500);
-  const matches=fnBody.match(/unifiedTools:\s*true/g)||[];
-  assert.ok(matches.length>=3, `expected unifiedTools:true on initial, read-followup, and retry turns, found ${matches.length}`);
+test('behavioral E2E: askCloudCoach executes read -> follow-up unifiedTools -> compound timer/workout tools with persisted readback',async()=>{
+  const RWCoachUnifiedTools=require('../public/coach-unified-tools.js');
+  const kv=new Map();
+  kv.set('chat:owner',[]);
+  kv.set('state',{activeProgram:'p1'});
+  kv.set('active',{id:'w1',name:'Upper A',restEnd:0,restFor:'',exercises:[{name:'Bench press',sets:[{done:false}]}]});
+  let failActiveReadback=false;
+  const RWDB={
+    get:async(store,k)=>{
+      if(store==='kv'&&k==='active'&&failActiveReadback)return {id:'w1',name:'Upper A',restEnd:0,restPausedMs:0};
+      const v=kv.get(k);
+      return v===undefined?null:JSON.parse(JSON.stringify(v));
+    },
+    put:async(store,k,val)=>{kv.set(k,JSON.parse(JSON.stringify(val)));return val;},
+    compareAndPutCoachChat:async(expectedJson,next,key)=>{
+      const cur=kv.get(key)||[];
+      if(JSON.stringify(cur)!==expectedJson)return {saved:false,current:cur};
+      kv.set(key,JSON.parse(JSON.stringify(next)));
+      return {saved:true,current:next};
+    },
+  };
+
+  const aiRequests=[];
+  const nativeMsgs=[];
+  const toasts=[];
+  const drafts=[];
+  const startAsk=app.indexOf('async function coachReadTools(');
+  const endAsk=app.indexOf('function openWorkoutEditor(');
+  const startExec=app.indexOf('async function coachExecuteUnifiedTool(');
+  const endExec=app.indexOf('const COACH_READS');
+  assert.ok(startExec>=0&&endExec>startExec&&startAsk>=0&&endAsk>startAsk);
+  const execSlice=app.slice(startExec,endExec);
+  const askSlice=app.slice(startAsk,endAsk);
+
+  const ctx=vm.createContext({
+    Date,Math,Number,String,Array,Object,JSON,Promise,Set,Map,RegExp,Error,setTimeout,clearTimeout,
+    window:{RWCoachUnifiedTools,__rwProposal:null,RW_NATIVE:{},RWMemory:null,RWMemoryClient:null},
+    document:{createElement:()=>({className:'',innerHTML:''}),querySelector:()=>null},
+    navigator:{},
+    location:{hash:'#today'},
+    RWDB,
+    CHAT:kv.get('chat:owner'),
+    ACTIVE:kv.get('active'),
+    S:kv.get('state'),
+    PROGS:{p1:{id:'p1',name:'Strength Base'},p2:{id:'p2',name:'Hypertrophy 4-Day'}},
+    restEnd:0,restFor:'',
+    coachBusy:false,coachToolRun:null,coachReplay:false,coachForceChangeProtocol:false,
+    coachAiTodayPending:null,coachAskingQ:'',coachChangeQuestion:null,
+    COACH_CLAIMED_CHANGE:/\b(changed|updated|saved)\b/i,
+    COACH_CLAIMED_CHANGE_SENTENCES:/\b(?:saved|updated)\b[^.?!]*[.?!]?/gi,
+    COACH_READS:{
+      today:async()=>({workout:ctx.ACTIVE.name,exercises:ctx.ACTIVE.exercises.length}),
+      program:async()=>({active:ctx.PROGS[ctx.S.activeProgram]?.name}),
+    },
+    COACH_SETTING_KEYS:{},
+    COACH_TOOL_NAMES:new Set(['read','command','food_log','setting','nutrition_target','hydration','reminders','gym','autonomy','batch','timer','workout','navigate','music','memory']),
+    coachChatKey:()=>'chat:owner',
+    coachRecentRedFlag:()=>false,
+    coachSystem:()=>'system',
+    coachCloudChange:text=>({content:text||'',change:null}),
+    pendingCoachChange:()=>null,
+    coachPost:async(_who,msg)=>{ctx.CHAT.push({role:'assistant',content:msg});kv.set('chat:owner',JSON.parse(JSON.stringify(ctx.CHAT)));},
+    saveActive:async()=>{kv.set('active',JSON.parse(JSON.stringify(ctx.ACTIVE)));},
+    saveState:async()=>{kv.set('state',JSON.parse(JSON.stringify(ctx.S)));},
+    activateSavedProgramId:id=>{ctx.S.activeProgram=id;},
+    prog:()=>ctx.PROGS[ctx.S.activeProgram],
+    routeName:()=>ctx.location.hash.slice(1),
+    route:()=>ctx.location.hash.slice(1),
+    coachChangeHandlers:new Map(),
+    render:()=>{},
+    native:m=>nativeMsgs.push(m),
+    toast:m=>toasts.push(m),
+    coachDraftStore:q=>drafts.push(q),
+    $:()=>null,
+    askUnwatched:async text=>{
+      if(text==='undo that'){
+        ctx.ACTIVE.exercises[0].sets[0].done=false;
+        kv.set('active',JSON.parse(JSON.stringify(ctx.ACTIVE)));
+        ctx.CHAT.push({role:'assistant',content:'Undid the last set and saved.'});
+      }
+    },
+    aiCall:async payload=>{
+      aiRequests.push(payload);
+      if(aiRequests.length===1){
+        return {text:'```beyondrep-tools\n[{"tool":"read","name":"today"}]\n```'};
+      }
+      return {text:'Starting your 90s rest timer and switching next program.\n```beyondrep-tools\n[{"tool":"timer","action":"start_rest","seconds":90},{"tool":"workout","action":"switch_program","reason":"Hypertrophy"}]\n```'};
+    },
+  });
+  vm.runInContext(execSlice+'\n'+askSlice,ctx);
+
+  // 1. Full multi-turn read -> follow-up unifiedTools:true -> compound timer + workout execution + readback
+  await ctx.askCloudCoach('Check today, start a 90s rest timer, and switch to Hypertrophy');
+  assert.deepEqual(toasts,[]);
+  assert.equal(aiRequests.length,2);
+  assert.equal(aiRequests[0].unifiedTools,true);
+  assert.equal(aiRequests[1].unifiedTools,true);
+  assert.match(aiRequests[1].messages.at(-1).content,/APP DATA.*"workout":"Upper A"/s);
+  assert.ok(kv.get('active').restEnd>Date.now());
+  assert.equal(kv.get('state').activeProgram,'p2');
+  assert.equal(nativeMsgs.some(m=>m.type==='restStart'&&m.seconds===90),true);
+  assert.ok(ctx.CHAT.some(m=>/Started a 90-second rest timer/.test(m.content)));
+  assert.ok(ctx.CHAT.some(m=>/Switched active program to "Hypertrophy 4-Day"/.test(m.content)));
+
+  // 2. Timer lifecycle: extend, pause, resume, reset
+  const ext=await ctx.coachExecuteUnifiedTool('timer',{action:'extend',seconds:30});
+  assert.equal(ext.ok,true);assert.equal(ext.saved,true);
+  const paused=await ctx.coachExecuteUnifiedTool('timer',{action:'pause'});
+  assert.equal(paused.ok,true);assert.ok(kv.get('active').restPausedMs>0);
+  const resumed=await ctx.coachExecuteUnifiedTool('timer',{action:'resume'});
+  assert.equal(resumed.ok,true);assert.ok(kv.get('active').restEnd>Date.now());
+  const reset=await ctx.coachExecuteUnifiedTool('timer',{action:'reset'});
+  assert.equal(reset.ok,true);assert.equal(kv.get('active').restEnd,0);
+
+  // 3. Unverified storage readback fails closed
+  failActiveReadback=true;
+  const failedTimer=await ctx.coachExecuteUnifiedTool('timer',{action:'start_rest',seconds:60});
+  assert.equal(failedTimer.ok,false);
+  assert.equal(failedTimer.saved,false);
+  assert.match(failedTimer.text,/Couldn't verify/);
+  failActiveReadback=false;
+
+  // 4. Concurrent / duplicate tab update guard restores draft without calling AI
+  const priorLen=aiRequests.length;
+  kv.set('chat:owner',[...ctx.CHAT,{role:'assistant',content:'Answered in another tab'}]);
+  await ctx.askCloudCoach('Duplicate tab test');
+  assert.equal(aiRequests.length,priorLen);
+  assert.equal(drafts.at(-1),'Duplicate tab test');
+  assert.match(toasts.at(-1),/another tab/i);
 });
