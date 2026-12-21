@@ -16,3 +16,11 @@ Applies to every development agent working on this repository, regardless of mod
 Current priority remains iOS TestFlight readiness. Full Android implementation requires a separately authorized milestone.
 
 Agents that do not automatically load this file must explicitly read it as part of their repository startup workflow. Existing running sessions may need to refresh their checkout or context.
+
+## Mandatory architectural rule: AI-first natural language understanding (2026-12-20)
+
+Natural-language interpretation must be handled by AI intelligence and structured tool calling (`public/coach-unified-tools.js`, `ai-provider.js`, `public/app.js`), not an expanding collection of hardcoded user phrases.
+
+- **Prohibited** as primary NLU mechanisms: exact sentence matching, hardcoded command phrases, keyword-only intent detection, lists of acceptable user expressions, regular expressions intended to recognize arbitrary conversational requests, and separate NLU systems for voice vs. typed Coach.
+- **Permitted deterministic mechanisms**: wake words, emergency stop controls, explicit UI button/command actions, structured date/number/unit parsing, safety and authorization validation, data integrity checks, structured tool argument validation, and local timer execution.
+- **Enforcement**: `test/coach-architecture-guard.test.cjs` caps legacy phrase-regex counts in `public/coach-actions.js` (672) and `public/coach-intent.js` (105) and verifies `UNIFIED_REALTIME_TOOLS` / `READ_KINDS` / `askCloudCoach` wiring. Any new Coach capability must be exposed as a validated structured tool rather than a new phrase parser.
