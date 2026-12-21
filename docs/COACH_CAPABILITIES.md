@@ -2,49 +2,50 @@
 
 Generated from `public/coach-capabilities.js` by `node test/coach-capabilities.test.cjs --write`. Do not edit by hand.
 
-53 application functions: 45 supported, 5 partial, 0 missing, 3 excluded on purpose.
+54 application functions: 47 supported, 4 partial, 0 missing, 3 excluded on purpose.
 
 | Domain | Function | Read | Write | Verify | Undo | How Coach reaches it | Risk | Status |
 |---|---|---|---|---|---|---|---|---|
 | Workout | See the workout in progress (sets, weights, targets, rest) | yes | — | — | — | context | routine | supported |
-| Workout | Log a set (reps, weight, effort) | yes | yes | yes | yes | command | routine | supported |
-| Workout | Correct the set just logged | yes | yes | yes | yes | command | routine | supported |
-| Workout | Swap, add, remove, reorder lifts; sets, reps, weight and rest for today | yes | yes | yes | yes | change | routine | supported |
-| Workout | Start, skip, pause or extend the rest timer | yes | yes | yes | yes | command | routine | supported |
-| Workout | Warm-up and cool-down: start, skip, done | yes | yes | yes | yes | command | routine | supported |
-| Workout | Finish the workout | yes | yes | yes | — | command | confirm | supported |
+| Workout | Log a set (reps, weight, effort) | yes | yes | yes | yes | tool:set | routine | supported |
+| Workout | Correct the set just logged | yes | yes | yes | yes | tool:set | routine | supported |
+| Workout | Swap, add, remove, reorder lifts; sets, reps, weight and rest for today | yes | yes | yes | yes | change+tool:workout_edit | routine | supported |
+| Workout | Start, skip, pause or extend the rest timer | yes | yes | yes | yes | tool:timer | routine | supported |
+| Workout | Warm-up and cool-down: start, skip, done | yes | yes | yes | yes | tool:workout | routine | supported |
+| Workout | Finish the workout | yes | yes | yes | — | tool:workout | confirm | supported |
 | Workout | Discard the workout in progress | — | — | — | — | ui | excluded | excluded (irreversible; Train screen only) |
 | Program | See the plan, this week and upcoming days | yes | — | — | — | context+read:plan | routine | supported |
-| Program | Swap exercises, prescriptions, days per week, minutes, deload | yes | yes | yes | yes | change | confirm | supported |
-| Program | Move a planned workout to another day | yes | yes | yes | yes | command | confirm | supported |
-| Program | Skip a planned day this week | yes | yes | yes | yes | command | confirm | supported |
-| Program | Swap two planned days | yes | yes | yes | yes | command | confirm | supported |
+| Program | Swap exercises, prescriptions, days per week, minutes, deload | yes | yes | yes | yes | change+tool:workout_edit | confirm | supported |
+| Program | Move or copy a whole planned workout to another day (one week or every week) | yes | yes | yes | yes | tool:schedule | confirm | supported (typed tool resolved against the saved plan; validated by the scheduling handler (done, running, past and occupied days)) |
+| Program | Skip a planned day this week | yes | yes | yes | yes | tool:schedule | confirm | supported |
+| Program | Swap two planned days | yes | yes | yes | yes | tool:schedule | confirm | supported |
+| Program | Add, change or remove timed cardio blocks, repeated blocks and intervals on a planned day | yes | yes | yes | yes | change | confirm | supported (minutes/count blocks; occurrence targets one copy) |
 | Program | Build a new plan (Builder, reviewed before saving) | — | yes | yes | — | change | confirm | supported |
-| Program | Add a training day (repeats a planned workout there) | yes | yes | yes | yes | command | confirm | supported |
-| Program | Change every planned weight at once (by an amount or a percentage) | yes | yes | yes | yes | command | confirm | supported |
-| Program | Rename a planned workout in every week | yes | yes | yes | yes | command | confirm | supported |
-| Program | Pair two planned lifts as a superset, or take them apart | yes | yes | yes | yes | command | confirm | supported |
-| Program | Move every planned workout onto the weekdays named, in order, from next week | yes | yes | yes | yes | command | confirm | supported |
-| Program | Make every Nth week of the program a lighter deload week, from this week on | yes | yes | yes | yes | command | confirm | supported |
-| Program | Handle a missed workout (do it today or skip) | yes | yes | — | — | command | confirm | partial (the skip choice is saved but not read back) |
+| Program | Add a training day (repeats a planned workout there) | yes | yes | yes | yes | tool:schedule | confirm | supported |
+| Program | Change every planned weight at once (by an amount or a percentage) | yes | yes | yes | yes | tool:workout_edit | confirm | supported |
+| Program | Rename a planned workout in every week | yes | yes | yes | yes | tool:schedule | confirm | supported |
+| Program | Pair two planned lifts as a superset, or take them apart | yes | yes | yes | yes | tool:workout_edit | confirm | supported |
+| Program | Move every planned workout onto the weekdays named, in order, from next week | yes | yes | yes | yes | tool:schedule | confirm | supported |
+| Program | Make every Nth week of the program a lighter deload week, from this week on | yes | yes | yes | yes | tool:workout_edit | confirm | supported |
+| Program | Handle a missed workout (do it today or skip) | yes | yes | yes | — | tool:schedule | confirm | supported |
 | History | Past workouts by date or exercise | yes | — | — | — | read:history | routine | supported |
 | History | Progress and bests for an exercise | yes | — | — | — | read:exercise | routine | supported |
-| History | Correct a past set or add a missed set | yes | yes | yes | yes | command | confirm | supported |
+| History | Correct a past set or add a missed set | yes | yes | yes | yes | tool:set | confirm | supported |
 | History | Delete a past workout | — | — | — | — | ui | excluded | excluded (irreversible; History screen only) |
 | Nutrition | A day's food diary and totals | yes | — | — | — | read:nutrition | routine | supported |
 | Nutrition | Log food from a description (Coach's estimate, reviewed) | — | yes | yes | yes | tool:food_log | confirm | supported |
 | Nutrition | Restaurant menu nutrition (published values) and what to order | yes | — | — | — | read:restaurant | routine | supported (Chick-fil-A verified; other chains pending) |
-| Nutrition | Log a previously saved portion again | — | yes | yes | yes | command | confirm | supported |
-| Nutrition | Change, remove or move a diary entry | yes | yes | yes | yes | command | confirm | supported |
+| Nutrition | Log a previously saved portion again | — | yes | yes | yes | tool:nutrition | confirm | supported |
+| Nutrition | Change, remove or move a diary entry | yes | yes | yes | yes | tool:nutrition | confirm | supported |
 | Nutrition | Daily calorie and macro targets | yes | yes | yes | yes | read:nutrition+tool:nutrition_target | confirm | partial (Coach sets and uses them; not yet shown on the Nutrition screen (Dot's area)) |
 | Body | Body weight and measurements | yes | — | — | — | read:body | routine | supported |
-| Body | Log weight, waist or body fat | — | yes | yes | yes | command | confirm | supported |
+| Body | Log weight, waist or body fat | — | yes | yes | yes | tool:body | confirm | supported |
 | Recovery | Sleep, soreness and readiness adjustments for today | yes | yes | yes | yes | change | routine | partial (adjusts today; no stored readiness log) |
 | Profile | Goals, experience, equipment, days and minutes | yes | — | — | — | context | routine | supported |
-| Profile | Change goals or exercises to avoid | yes | yes | yes | yes | command | confirm | supported |
+| Profile | Change goals or exercises to avoid | yes | yes | yes | yes | tool:profile | confirm | supported |
 | Preferences | Coach memory notes | yes | — | — | — | read:memory | routine | supported |
-| Preferences | Remember or forget a preference | yes | yes | yes | — | command | confirm | supported |
-| Preferences | Remember something for a limited time (it stops applying after the date) | yes | yes | yes | — | command | confirm | supported |
+| Preferences | Remember or forget a preference | yes | yes | yes | — | tool:memory | confirm | supported |
+| Preferences | Remember something for a limited time (it stops applying after the date) | yes | yes | yes | — | tool:memory | confirm | supported |
 | Settings | App settings | yes | — | — | — | read:settings | routine | supported |
 | Settings | Units, default rest, RPE, sounds, vibration, voice cues, workout-day start, auto-apply, features | yes | yes | yes | yes | tool:setting | confirm | supported |
 | Settings | Coach voice and personality | — | — | — | — | ui | routine | partial (chosen with previews in Settings) |
@@ -55,14 +56,13 @@ Generated from `public/coach-capabilities.js` by `node test/coach-capabilities.t
 | Equipment | List and switch saved gym environments | yes | yes | yes | — | tool:gym | routine | supported |
 | Settings | Set Coaching autonomy (recommend, adaptive, advanced) | yes | yes | yes | — | tool:autonomy | routine | supported |
 | Coach | Execute multiple coordinated actions with per-step verification | yes | yes | yes | — | tool:batch | routine | supported |
-| Equipment | Equipment available today / at a named gym | yes | yes | yes | yes | command | confirm | supported |
+| Equipment | Equipment available today / at a named gym | yes | yes | yes | yes | tool:gym | confirm | supported |
 | Fitness tests | Fitness test attempts and readings | yes | — | — | — | read:tests | routine | supported |
 | Fitness tests | Record a fitness test attempt | — | — | — | — | ui | routine | partial (protocol confirmation stays on the Fitness test screen) |
 | App help | Explain how to use a BeyondRep feature and link to its screen (verified Learning Center guides) | yes | — | — | — | read:help | routine | supported (typed "how do I…" questions are answered on the device; Live voice doesn't read the guides yet) |
 
 ## Gaps to close
 
-- **Handle a missed workout (do it today or skip)** (partial): the skip choice is saved but not read back
 - **Daily calorie and macro targets** (partial): Coach sets and uses them; not yet shown on the Nutrition screen (Dot's area)
 - **Sleep, soreness and readiness adjustments for today** (partial): adjusts today; no stored readiness log
 - **Coach voice and personality** (partial): chosen with previews in Settings

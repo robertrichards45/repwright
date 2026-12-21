@@ -332,7 +332,7 @@ test("automatic feedback waits for the prompt, limits capture, and stops when th
   await settle();
   const firstListen = native.at(-1);
   assert.equal(firstListen.type,"guidedListen");
-  assert.equal([...timers.values()][0].delay,10000);
+  assert.equal([...timers.values()][0].delay,20000);
 
   await show();
   assert.equal(native.at(-1).type,"guidedStop");

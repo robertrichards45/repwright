@@ -18,7 +18,8 @@
     "start_rest", "pause", "resume", "reset", "extend", "start_timed_exercise", "status",
   ];
   const WORKOUT_ACTIONS = [
-    "start", "pause", "resume", "complete", "skip_exercise", "next_exercise", "previous_exercise", "undo", "switch_program", "status",
+    "start", "pause", "resume", "complete", "skip_exercise", "next_exercise", "previous_exercise",
+    "start_warmup", "skip_warmup", "start_cooldown", "skip_cooldown", "undo", "switch_program", "status",
   ];
   const NAV_SCREENS = [
     "today", "train", "fuel", "progress", "library", "more", "learn", "settings", "coach",
@@ -27,7 +28,7 @@
   const MEMORY_ACTIONS = ["remember", "forget", "temporary"];
   const HYDRATION_ACTIONS = ["log", "undo", "status"];
   const REMINDER_ACTIONS = ["enable", "disable", "set_window", "set_days", "status"];
-  const GYM_ACTIONS = ["list", "switch", "status"];
+  const GYM_ACTIONS = ["list", "switch", "today_equipment", "status"];
   const AUTONOMY_LEVELS = ["recommend", "adaptive", "advanced"];
 
   const UNIFIED_REALTIME_TOOLS = [
@@ -178,6 +179,107 @@
     },
     {
       type: "function",
+      name: "beyondrep_body",
+      description: "Log or check body weight, waist circumference, or body fat percentage and verify storage.",
+      parameters: {
+        type: "object",
+        properties: {
+          action: { type: "string", enum: ["log", "status"], description: "Body measurement action." },
+          metric: { type: "string", enum: ["weight", "waist", "bodyfat"], description: "Measurement type." },
+          value: { type: "number", description: "Numeric measurement value." },
+          unit: { type: "string", enum: ["lb", "kg", "in", "cm", "%"], description: "Measurement unit." },
+        },
+        required: ["action"],
+        additionalProperties: false,
+      },
+    },
+    {
+      type: "function",
+      name: "beyondrep_workout_edit",
+      description: "Apply structured workout or program edits (swap, add, remove, prescribe sets/reps/weight/rest/minutes, cardio blocks) without generating English command strings.",
+      parameters: {
+        type: "object",
+        properties: {
+          scope: { type: "string", enum: ["today", "tomorrow", "week", "phase", "program"], description: "Target scope of the edit." },
+          operations: {
+            type: "array",
+            description: "Structured exercise/cardio operations ({op, exercise, to, sets, reps, weight, unit, rest, minutes, count, day, why}).",
+            items: { type: "object" },
+          },
+        },
+        required: ["scope", "operations"],
+        additionalProperties: false,
+      },
+    },
+    {
+      type: "function",
+      name: "beyondrep_schedule",
+      description: "Move, skip, swap, add, rename, or reschedule planned workout days, or handle a missed workout with persisted verification.",
+      parameters: {
+        type: "object",
+        properties: {
+          action: { type: "string", enum: ["move_day", "skip_day", "swap_days", "add_day", "rename_day", "training_days", "missed"], description: "Schedule action." },
+          fromDay: { type: "string", description: "Source weekday or workout day name." },
+          toDay: { type: "string", description: "Target weekday or workout day name." },
+          name: { type: "string", description: "New workout day name for rename_day." },
+          days: { type: "array", items: { type: "string" }, description: "Ordered training weekdays for training_days." },
+          choice: { type: "string", enum: ["today", "skip"], description: "Choice for a missed workout." },
+        },
+        required: ["action"],
+        additionalProperties: false,
+      },
+    },
+    {
+      type: "function",
+      name: "beyondrep_set",
+      description: "Log or correct a strength/cardio set in the active workout with structured weight, reps, and effort validation.",
+      parameters: {
+        type: "object",
+        properties: {
+          action: { type: "string", enum: ["log", "correct"], description: "Log a new set or correct the last set." },
+          exercise: { type: "string", description: "Optional exercise name." },
+          reps: { type: "number", description: "Repetitions completed (1 to 500)." },
+          weight: { type: "number", description: "Weight used (0 to 2500)." },
+          unit: { type: "string", enum: ["lb", "kg"], description: "Weight unit." },
+          rir: { type: "number", description: "Optional reps in reserve (0 to 10). ONLY include if the user explicitly stated RIR or failure; never default to 0." },
+        },
+        required: ["action"],
+        additionalProperties: false,
+      },
+    },
+    {
+      type: "function",
+      name: "beyondrep_nutrition",
+      description: "Log a previously saved meal portion or edit/remove/move an existing food diary entry.",
+      parameters: {
+        type: "object",
+        properties: {
+          action: { type: "string", enum: ["log_saved", "edit", "remove", "move"], description: "Nutrition diary action." },
+          foodName: { type: "string", description: "Food item name." },
+          meal: { type: "string", enum: ["breakfast", "lunch", "dinner", "snack"], description: "Meal slot." },
+          quantity: { type: "number", description: "Portion multiplier (0.1 to 10)." },
+          date: { type: "string", description: "Day (today, yesterday, or YYYY-MM-DD)." },
+        },
+        required: ["action"],
+        additionalProperties: false,
+      },
+    },
+    {
+      type: "function",
+      name: "beyondrep_profile",
+      description: "Update customer fitness goals or exercises to avoid with saved-state verification.",
+      parameters: {
+        type: "object",
+        properties: {
+          goal: { type: "string", description: "Primary training goal (e.g. strength, hypertrophy, fat loss, endurance)." },
+          avoidAdd: { type: "string", description: "Exercise or movement to avoid." },
+          avoidRemove: { type: "string", description: "Exercise or movement to stop avoiding." },
+        },
+        additionalProperties: false,
+      },
+    },
+    {
+      type: "function",
       name: "beyondrep_batch",
       description: "Execute multiple validated BeyondRep actions sequentially with per-step verification (max 8 calls).",
       parameters: {
@@ -276,7 +378,8 @@
     if (shortName === "gym") {
       const action = String(args.action || "").trim().toLowerCase();
       if (!GYM_ACTIONS.includes(action)) return { ok: false, error: "Unsupported gym action." };
-      return { ok: true, tool: "gym", call: { tool: "gym", action, gymName: cleanStr(args.gymName, 60) } };
+      const equipment = Array.isArray(args.equipment) ? args.equipment.slice(0, 20).map(e => cleanStr(e, 40)).filter(Boolean) : undefined;
+      return { ok: true, tool: "gym", call: { tool: "gym", action, gymName: cleanStr(args.gymName, 60), equipment } };
     }
 
     if (shortName === "autonomy") {
@@ -306,6 +409,80 @@
         validated.push(sub.call);
       }
       return { ok: true, tool: "batch", call: { tool: "batch", calls: validated } };
+    }
+
+    if (shortName === "body") {
+      const action = String(args.action || "status").trim();
+      if (!["log", "status"].includes(action)) return { ok: false, error: "Unsupported body action." };
+      if (action === "status") return { ok: true, tool: "body", call: { tool: "body", action } };
+      const metric = String(args.metric || "weight").trim();
+      if (!["weight", "waist", "bodyfat"].includes(metric)) return { ok: false, error: "Unsupported body metric." };
+      const value = Number(args.value);
+      const bounds = metric === "weight" ? [40, 1000] : metric === "waist" ? [15, 100] : [2, 70];
+      if (!Number.isFinite(value) || value < bounds[0] || value > bounds[1]) {
+        return { ok: false, error: `Body ${metric} must be between ${bounds[0]} and ${bounds[1]}.` };
+      }
+      const unit = args.unit ? String(args.unit).trim() : (metric === "weight" ? "lb" : metric === "waist" ? "in" : "%");
+      return { ok: true, tool: "body", call: { tool: "body", action, metric, value: Math.round(value * 10) / 10, unit } };
+    }
+
+    if (shortName === "workout_edit") {
+      const scope = String(args.scope || "").trim();
+      if (!["today", "tomorrow", "week", "phase", "program"].includes(scope)) return { ok: false, error: "Unsupported workout_edit scope." };
+      const ops = Array.isArray(args.operations) ? args.operations.slice(0, 25).filter(o => o && typeof o === "object") : [];
+      if (!ops.length) return { ok: false, error: "workout_edit requires at least one structured operation." };
+      return { ok: true, tool: "workout_edit", call: { tool: "workout_edit", scope, operations: ops } };
+    }
+
+    if (shortName === "schedule") {
+      const action = String(args.action || "").trim();
+      if (!["move_day", "skip_day", "swap_days", "add_day", "rename_day", "training_days", "missed"].includes(action)) {
+        return { ok: false, error: "Unsupported schedule action." };
+      }
+      const fromDay = args.fromDay ? cleanStr(args.fromDay, 40) : undefined;
+      const toDay = args.toDay ? cleanStr(args.toDay, 40) : undefined;
+      const name = args.name ? cleanStr(args.name, 60) : undefined;
+      const days = Array.isArray(args.days) ? args.days.slice(0, 7).map(d => cleanStr(d, 20)).filter(Boolean) : undefined;
+      const choice = args.choice && ["today", "skip"].includes(String(args.choice)) ? String(args.choice) : undefined;
+      if (action === "training_days" && (!days || !days.length)) return { ok: false, error: "training_days requires at least one weekday." };
+      if (action === "rename_day" && (!fromDay || !name)) return { ok: false, error: "rename_day requires fromDay and name." };
+      return { ok: true, tool: "schedule", call: { tool: "schedule", action, fromDay, toDay, name, days, choice } };
+    }
+
+    if (shortName === "set") {
+      const action = String(args.action || "log").trim();
+      if (!["log", "correct", "correct_history"].includes(action)) return { ok: false, error: "Unsupported set action." };
+      const reps = args.reps != null ? Math.round(Number(args.reps)) : undefined;
+      const weight = args.weight != null ? Number(args.weight) : undefined;
+      const rir = args.rir != null ? Number(args.rir) : undefined;
+      const setIndex = args.setIndex != null ? Math.round(Number(args.setIndex)) : undefined;
+      if (reps !== undefined && (!Number.isFinite(reps) || reps < 1 || reps > 500)) return { ok: false, error: "Reps must be between 1 and 500." };
+      if (weight !== undefined && (!Number.isFinite(weight) || weight < 0 || weight > 2500)) return { ok: false, error: "Weight must be between 0 and 2500." };
+      if (rir !== undefined && (!Number.isFinite(rir) || rir < 0 || rir > 10)) return { ok: false, error: "RIR must be between 0 and 10." };
+      if (setIndex !== undefined && (!Number.isFinite(setIndex) || setIndex < 1 || setIndex > 50)) return { ok: false, error: "setIndex must be between 1 and 50." };
+      const unit = args.unit && ["lb", "kg"].includes(String(args.unit)) ? String(args.unit) : "lb";
+      const exercise = args.exercise ? cleanStr(args.exercise, 80) : undefined;
+      const date = args.date ? cleanStr(args.date, 32) : undefined;
+      return { ok: true, tool: "set", call: { tool: "set", action, exercise, date, setIndex, reps, weight, unit, rir } };
+    }
+
+    if (shortName === "nutrition") {
+      const action = String(args.action || "").trim();
+      if (!["log_saved", "edit", "remove", "move"].includes(action)) return { ok: false, error: "Unsupported nutrition action." };
+      const foodName = args.foodName ? cleanStr(args.foodName, 100) : undefined;
+      const meal = args.meal && ["breakfast", "lunch", "dinner", "snack"].includes(String(args.meal)) ? String(args.meal) : undefined;
+      const quantity = args.quantity != null ? Number(args.quantity) : undefined;
+      if (quantity !== undefined && (!Number.isFinite(quantity) || quantity < 0.1 || quantity > 10)) return { ok: false, error: "Quantity must be between 0.1 and 10." };
+      const date = args.date ? cleanStr(args.date, 24) : undefined;
+      return { ok: true, tool: "nutrition", call: { tool: "nutrition", action, foodName, meal, quantity, date } };
+    }
+
+    if (shortName === "profile") {
+      const goal = args.goal ? cleanStr(args.goal, 60) : undefined;
+      const avoidAdd = args.avoidAdd ? cleanStr(args.avoidAdd, 80) : undefined;
+      const avoidRemove = args.avoidRemove ? cleanStr(args.avoidRemove, 80) : undefined;
+      if (!goal && !avoidAdd && !avoidRemove) return { ok: false, error: "Provide goal, avoidAdd, or avoidRemove." };
+      return { ok: true, tool: "profile", call: { tool: "profile", goal, avoidAdd, avoidRemove } };
     }
 
     return { ok: false, error: "Unknown tool." };
