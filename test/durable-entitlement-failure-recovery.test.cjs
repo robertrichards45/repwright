@@ -279,3 +279,36 @@ test("server enforces durable persistence on /api/subscriptions/verify, /apple-w
     }
   }
 });
+
+test("withDiskLock fails closed when lock acquisition fails and protects purgeSubject", () => {
+  const { createEntitlementStore } = require("../entitlement-store");
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "rw-ent-lock-"));
+  const entFile = path.join(tmp, "entitlements.json");
+  const lockFile = `${entFile}.lock`;
+  try {
+    const store = createEntitlementStore(entFile);
+    const seeded = store.grantLifetimeElite({ subject: "acct_lock_test", actor: "owner", reason: "Seed" });
+    assert.strictEqual(seeded.ok, true);
+
+    // Simulate another process holding a fresh advisory lock
+    fs.writeFileSync(lockFile, "999999");
+
+    const blockedGrant = store.grantLifetimeElite({ subject: "acct_other", actor: "owner" });
+    assert.strictEqual(blockedGrant.ok, false);
+    assert.match(blockedGrant.error || "", /lock/i);
+
+    const blockedPurge = store.purgeSubject("acct_lock_test");
+    assert.strictEqual(blockedPurge, false);
+
+    // Seeded account must remain untouched when lock could not be acquired
+    assert.strictEqual(store.resolveForAccount("acct_lock_test").tier, "elite");
+    assert.strictEqual(store.resolveForAccount("acct_other").tier, "free");
+
+    // Release lock -> purgeSubject now acquires lock and succeeds
+    fs.unlinkSync(lockFile);
+    assert.strictEqual(store.purgeSubject("acct_lock_test"), true);
+    assert.strictEqual(store.resolveForAccount("acct_lock_test").tier, "free");
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});

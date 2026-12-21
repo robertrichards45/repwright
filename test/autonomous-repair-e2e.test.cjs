@@ -319,3 +319,42 @@ test("Durable spending limits persist across server restarts and multiple proces
     fs.rmSync(diagDir, { recursive: true, force: true });
   }
 });
+
+test("runGitHubMaintenance detects duplicate open PRs and queues failed main workflows", async () => {
+  const diagDir = makeTmpDir("rw-gh-maint-");
+  try {
+    const clock = 1_760_000_500_000;
+    let issuesCreated = 0;
+    const ghMock = {
+      configured: true,
+      async listOpenPullRequests() {
+        return [
+          { number: 1050, title: "Fix Coach timer", branch: "fix/timer-a" },
+          { number: 1051, title: "Fix   Coach timer", branch: "fix/timer-b" },
+          { number: 1043, title: "StoreKit rehearsal", branch: "dot/storekit" },
+        ];
+      },
+      async listFailedWorkflowRuns({ branch }) {
+        return [
+          { id: 9001, name: "BeyondRep full browser acceptance", headSha: "deadbeef1234", branch, createdAt: new Date(clock - 1000).toISOString() },
+          { id: 9002, name: "BeyondRep full browser acceptance", headSha: "deadbeef5678", branch, createdAt: new Date(clock - 500).toISOString() },
+        ];
+      },
+      async listBranches() { return ["main"]; },
+      async createIssue() { issuesCreated++; return { ok: true, issueNumber: 950 + issuesCreated }; },
+      async dispatchWorkflow() { return { ok: true, runId: "r-ci-9001" }; },
+    };
+
+    const p = createRepairPipeline(diagDir, { now: () => clock, github: ghMock, currentVersion: "1.5.1" });
+    const res = await p.runGitHubMaintenance({ branch: "main", autoDispatch: true });
+    assert.equal(res.ok, true);
+    assert.equal(res.openPrCount, 3);
+    assert.equal(res.duplicatePrGroups.length, 1);
+    assert.deepEqual(res.duplicatePrGroups[0].prNumbers, [1050, 1051]);
+    assert.equal(res.failedRuns.length, 2);
+    assert.equal(res.dispatchedCount, 1);
+    assert.equal(res.summary.counts.active, 1);
+  } finally {
+    fs.rmSync(diagDir, { recursive: true, force: true });
+  }
+});

@@ -50,7 +50,8 @@ function planRepairs(events, { statuses = {}, now = Date.now(), regressionRegist
   const safe = [];
   const seen = new Set();
   for (const e of events || []) {
-    if (!e || !["testflight", "web"].includes(e.env) || !ELIGIBLE_CODES.has(e.code) ||
+    const allowedEnv = e && (["testflight", "web"].includes(e.env) || (e.env === "ci" && e.code === "ci.test_failed"));
+    if (!allowedEnv || !ELIGIBLE_CODES.has(e.code) ||
         !Number.isFinite(e.at) || e.at < cutoff || e.at > now || !e.id || seen.has(e.id) ||
         !["confirmed", "suspected", "recovered"].includes(e.class)) continue;
     seen.add(e.id);
@@ -205,6 +206,21 @@ function createGitHubRepairAdapter({
       const res = await gh("POST", "/pulls", { title, body, head: branch, base });
       if (!res.ok) return res;
       return { ok: true, prNumber: res.data.number, prUrl: res.data.html_url };
+    },
+    async listFailedWorkflowRuns({ branch = "main", limit = 10 } = {}) {
+      const perPage = Math.min(Math.max(1, Number(limit) || 10), 30);
+      const res = await gh("GET", `/actions/runs?branch=${encodeURIComponent(branch)}&status=failure&per_page=${perPage}`);
+      if (!res.ok) return [];
+      const runs = Array.isArray(res.data?.workflow_runs) ? res.data.workflow_runs : [];
+      return runs.map(r => ({
+        id: r.id,
+        name: r.name || "workflow",
+        workflowId: r.workflow_id || null,
+        headSha: r.head_sha || "",
+        branch: r.head_branch || branch,
+        url: r.html_url || "",
+        createdAt: r.created_at || "",
+      }));
     },
   };
 }
@@ -788,7 +804,56 @@ function createRepairPipeline(dir, {
     };
   }
 
-  return { reconcileAndDispatch, checkRecurrence, recordVerification, importAuditFindings, summary };
+  async function runGitHubMaintenance({ branch = "main", autoDispatch = false } = {}) {
+    const openPrs = typeof gh.listOpenPullRequests === "function"
+      ? await gh.listOpenPullRequests().catch(() => [])
+      : [];
+    const byKey = new Map();
+    for (const pr of Array.isArray(openPrs) ? openPrs : []) {
+      const normTitle = String(pr?.title || "").trim().toLowerCase().replace(/\s+/g, " ");
+      if (!normTitle) continue;
+      if (!byKey.has(normTitle)) byKey.set(normTitle, []);
+      byKey.get(normTitle).push(pr.number);
+    }
+    const duplicatePrGroups = [];
+    for (const [key, prNumbers] of byKey.entries()) {
+      if (prNumbers.length > 1) duplicatePrGroups.push({ key, prNumbers });
+    }
+
+    const failedRuns = typeof gh.listFailedWorkflowRuns === "function"
+      ? await gh.listFailedWorkflowRuns({ branch }).catch(() => [])
+      : [];
+    const failedEvents = (Array.isArray(failedRuns) ? failedRuns : []).map(r => ({
+      id: `ci-${r.id}`,
+      code: "ci.test_failed",
+      feature: "ci",
+      severity: "error",
+      class: "confirmed",
+      env: "ci",
+      build: currentVersion || String(r.headSha || "").slice(0, 8),
+      tester: "github-actions",
+      at: r.createdAt ? (Date.parse(r.createdAt) || now()) : now(),
+      note: `Workflow failed on ${branch}: ${r.name || r.id}`,
+    }));
+
+    let dispatchResult = { dispatchedCount: 0, blocked: [] };
+    if (autoDispatch && failedEvents.length) {
+      dispatchResult = await reconcileAndDispatch(failedEvents);
+    }
+
+    return {
+      ok: true,
+      branch,
+      openPrCount: Array.isArray(openPrs) ? openPrs.length : 0,
+      duplicatePrGroups,
+      failedRuns: Array.isArray(failedRuns) ? failedRuns : [],
+      dispatchedCount: dispatchResult.dispatchedCount || 0,
+      blocked: dispatchResult.blocked || [],
+      summary: summary(),
+    };
+  }
+
+  return { reconcileAndDispatch, checkRecurrence, recordVerification, importAuditFindings, runGitHubMaintenance, summary };
 }
 
 module.exports = {
