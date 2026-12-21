@@ -213,7 +213,7 @@
         <section class="oc-card" id="ownerRepairManagerSection">
           <div class="oc-card-head">
             <div><span class="oc-kicker">Autonomous Repair Command Center</span><h3>Self-Healing &amp; Code Repair Pipeline</h3></div>
-            <div class="oc-row"><button type="button" class="btn sm" data-act="ownerRunRepairs">Run Triage &amp; Dispatch</button><button type="button" class="btn sm ghost" data-oc-act="importAudit">Sync Audit</button></div>
+            <div class="oc-row"><button type="button" class="btn sm" data-act="ownerRunRepairs">Run Triage &amp; Dispatch</button><button type="button" class="btn sm ghost" data-act="ownerGitHubMaintenance">Check GitHub CI &amp; PRs</button><button type="button" class="btn sm ghost" data-oc-act="importAudit">Sync Audit</button></div>
           </div>
           <div class="oc-kpi-grid">
             ${kpi("Investigating", String(counts.investigating ?? 0), "Active diagnosis")}

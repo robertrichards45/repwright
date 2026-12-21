@@ -14317,6 +14317,17 @@ VIEWS.owner.after = () => {
     } catch (e) { toast(`Repair run failed: ${e.message}`); }
     finally { runRepBtn.disabled = false; }
   };
+  const ghMaintBtn = $('[data-act="ownerGitHubMaintenance"]');
+  if (ghMaintBtn) ghMaintBtn.onclick = async () => {
+    ghMaintBtn.disabled = true;
+    try {
+      const res = await ownerFetch("api/owner/repairs/github-maintenance", { method: "POST", body: JSON.stringify({ branch: "main", autoDispatch: false }) });
+      ownerOpsExtra.repairs = null;
+      render();
+      toast(`GitHub check: ${res.openPrCount ?? 0} open PRs, ${(res.duplicatePrGroups || []).length} duplicate groups, ${(res.failedRuns || []).length} failed main runs.`);
+    } catch (e) { toast(`GitHub check failed: ${e.message}`); }
+    finally { ghMaintBtn.disabled = false; }
+  };
   $$("[data-owner-apr]").forEach(btn => btn.onclick = async () => {
     try { await ownerFetch("api/owner/approvals/decide", {method:"POST", body:JSON.stringify({id:btn.dataset.ownerApr, decision:btn.dataset.dec})}); ownerOpsExtra.automation = null; render(); toast(`Recorded: ${btn.dataset.dec}.`); }
     catch (e) { toast(`Failed: ${e.message}`); }
