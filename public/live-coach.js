@@ -1062,7 +1062,7 @@ window.RWLiveCoach = (() => {
         if(data.name==="beyondrep_review_set"&&setCapture&&words.trim())result=reviewSet(words);
         else if(data.name==="beyondrep_review_feedback"&&setCapture?.feedback&&words.trim())result=reviewSet(words,"feedback");
         else if(data.name==="beyondrep_latest_set"&&setCapture?.latest&&args&&typeof args==="object"&&!Array.isArray(args)&&Object.keys(args).length===0)result=await setCapture.latest();
-        else if(onUnifiedTool&&/^beyondrep_(?:read|timer|workout|navigate|music|memory|hydration|reminders|gym|autonomy|batch)$/.test(data.name))result=await onUnifiedTool(data.name,args||{});
+        else if(onUnifiedTool&&/^beyondrep_(?:read|timer|workout|navigate|music|memory|hydration|reminders|gym|autonomy|body|workout_edit|batch)$/.test(data.name))result=await onUnifiedTool(data.name,args||{});
         else if(changeTurn&&["beyondrep_change","beyondrep_confirm"].includes(data.name)&&words.trim()){
           const confirming=data.name==="beyondrep_confirm";
           const sameProposal=source&&current.proposalSource?.[0]===source[0]&&current.proposalSource?.[1]===source[1];

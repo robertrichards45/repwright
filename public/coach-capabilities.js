@@ -52,7 +52,7 @@
     C("nutrition.targets", "Nutrition", "Daily calorie and macro targets", {read:true, write:true, verify:true, undo:true, via:"read:nutrition+tool:nutrition_target", risk:"confirm", status:"partial", note:"Coach sets and uses them; not yet shown on the Nutrition screen (Dot's area)"}),
     // Body and recovery
     C("body.view", "Body", "Body weight and measurements", {read:true, via:"read:body"}),
-    C("body.log", "Body", "Log weight, waist or body fat", {write:true, verify:true, undo:true, via:"command", risk:"confirm", example:"I weighed 212 pounds today"}),
+    C("body.log", "Body", "Log weight, waist or body fat", {write:true, verify:true, undo:true, via:"tool:body", risk:"confirm", example:"I weighed 212 pounds today"}),
     C("recovery.checkin", "Recovery", "Sleep, soreness and readiness adjustments for today", {read:true, write:true, verify:true, undo:true, via:"change", status:"partial", note:"adjusts today; no stored readiness log"}),
     // Profile, memory, preferences
     C("profile.view", "Profile", "Goals, experience, equipment, days and minutes", {read:true, via:"context"}),

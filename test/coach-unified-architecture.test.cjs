@@ -18,11 +18,15 @@ test("Unified Coach Tool Registry validates all user-facing domains and blocks u
     [
       "beyondrep_read", "beyondrep_timer", "beyondrep_workout", "beyondrep_navigate",
       "beyondrep_music", "beyondrep_memory", "beyondrep_hydration", "beyondrep_reminders",
-      "beyondrep_gym", "beyondrep_autonomy", "beyondrep_batch",
+      "beyondrep_gym", "beyondrep_autonomy", "beyondrep_body", "beyondrep_workout_edit", "beyondrep_batch",
     ]
   );
 
-  // Valid calls across all 11 unified domains
+  // Valid calls across all 13 unified domains
+  assert.equal(U.validateToolCall("beyondrep_body", { action: "log", metric: "weight", value: 182.5, unit: "lb" }).ok, true);
+  assert.equal(U.validateToolCall("beyondrep_body", { action: "log", metric: "weight", value: 9999, unit: "lb" }).ok, false);
+  assert.equal(U.validateToolCall("beyondrep_workout_edit", { scope: "today", operations: [{ op: "swap", exercise: "bench", to: "incline" }] }).ok, true);
+  assert.equal(U.validateToolCall("beyondrep_workout_edit", { scope: "invalid", operations: [] }).ok, false);
   assert.equal(U.validateToolCall("beyondrep_read", { kind: "history", args: { days: 14 } }).ok, true);
   assert.equal(U.validateToolCall("beyondrep_timer", { action: "start_rest", seconds: 45 }).call.seconds, 45);
   assert.equal(U.validateToolCall("beyondrep_workout", { action: "skip_exercise" }).ok, true);

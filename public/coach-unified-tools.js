@@ -178,6 +178,40 @@
     },
     {
       type: "function",
+      name: "beyondrep_body",
+      description: "Log or check body weight, waist circumference, or body fat percentage and verify storage.",
+      parameters: {
+        type: "object",
+        properties: {
+          action: { type: "string", enum: ["log", "status"], description: "Body measurement action." },
+          metric: { type: "string", enum: ["weight", "waist", "bodyfat"], description: "Measurement type." },
+          value: { type: "number", description: "Numeric measurement value." },
+          unit: { type: "string", enum: ["lb", "kg", "in", "cm", "%"], description: "Measurement unit." },
+        },
+        required: ["action"],
+        additionalProperties: false,
+      },
+    },
+    {
+      type: "function",
+      name: "beyondrep_workout_edit",
+      description: "Apply structured workout or program edits (swap, add, remove, prescribe sets/reps/weight/rest/minutes, cardio blocks) without generating English command strings.",
+      parameters: {
+        type: "object",
+        properties: {
+          scope: { type: "string", enum: ["today", "tomorrow", "week", "phase", "program"], description: "Target scope of the edit." },
+          operations: {
+            type: "array",
+            description: "Structured exercise/cardio operations ({op, exercise, to, sets, reps, weight, unit, rest, minutes, count, day, why}).",
+            items: { type: "object" },
+          },
+        },
+        required: ["scope", "operations"],
+        additionalProperties: false,
+      },
+    },
+    {
+      type: "function",
       name: "beyondrep_batch",
       description: "Execute multiple validated BeyondRep actions sequentially with per-step verification (max 8 calls).",
       parameters: {
@@ -306,6 +340,29 @@
         validated.push(sub.call);
       }
       return { ok: true, tool: "batch", call: { tool: "batch", calls: validated } };
+    }
+
+    if (shortName === "body") {
+      const action = String(args.action || "status").trim();
+      if (!["log", "status"].includes(action)) return { ok: false, error: "Unsupported body action." };
+      if (action === "status") return { ok: true, tool: "body", call: { tool: "body", action } };
+      const metric = String(args.metric || "weight").trim();
+      if (!["weight", "waist", "bodyfat"].includes(metric)) return { ok: false, error: "Unsupported body metric." };
+      const value = Number(args.value);
+      const bounds = metric === "weight" ? [40, 1000] : metric === "waist" ? [15, 100] : [2, 70];
+      if (!Number.isFinite(value) || value < bounds[0] || value > bounds[1]) {
+        return { ok: false, error: `Body ${metric} must be between ${bounds[0]} and ${bounds[1]}.` };
+      }
+      const unit = args.unit ? String(args.unit).trim() : (metric === "weight" ? "lb" : metric === "waist" ? "in" : "%");
+      return { ok: true, tool: "body", call: { tool: "body", action, metric, value: Math.round(value * 10) / 10, unit } };
+    }
+
+    if (shortName === "workout_edit") {
+      const scope = String(args.scope || "").trim();
+      if (!["today", "tomorrow", "week", "phase", "program"].includes(scope)) return { ok: false, error: "Unsupported workout_edit scope." };
+      const ops = Array.isArray(args.operations) ? args.operations.slice(0, 25).filter(o => o && typeof o === "object") : [];
+      if (!ops.length) return { ok: false, error: "workout_edit requires at least one structured operation." };
+      return { ok: true, tool: "workout_edit", call: { tool: "workout_edit", scope, operations: ops } };
     }
 
     return { ok: false, error: "Unknown tool." };

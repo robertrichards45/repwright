@@ -37,7 +37,7 @@ Generated from `public/coach-capabilities.js` by `node test/coach-capabilities.t
 | Nutrition | Change, remove or move a diary entry | yes | yes | yes | yes | command | confirm | supported |
 | Nutrition | Daily calorie and macro targets | yes | yes | yes | yes | read:nutrition+tool:nutrition_target | confirm | partial (Coach sets and uses them; not yet shown on the Nutrition screen (Dot's area)) |
 | Body | Body weight and measurements | yes | — | — | — | read:body | routine | supported |
-| Body | Log weight, waist or body fat | — | yes | yes | yes | command | confirm | supported |
+| Body | Log weight, waist or body fat | — | yes | yes | yes | tool:body | confirm | supported |
 | Recovery | Sleep, soreness and readiness adjustments for today | yes | yes | yes | yes | change | routine | partial (adjusts today; no stored readiness log) |
 | Profile | Goals, experience, equipment, days and minutes | yes | — | — | — | context | routine | supported |
 | Profile | Change goals or exercises to avoid | yes | yes | yes | yes | command | confirm | supported |

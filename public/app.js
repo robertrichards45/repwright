@@ -20840,7 +20840,7 @@ async function coachCloudInstead(q){
 // messages say what changed. The capability registry (coach-capabilities.js) lists what is and isn't reachable.
 const COACH_TOOLS_RE=/```beyondrep-tools\s*([\s\S]*?)```/i;
 let coachToolRun=null;
-const COACH_TOOL_NAMES=new Set(["read","command","food_log","setting","nutrition_target","timer","workout","navigate","music","memory","hydration","reminders","gym","autonomy","batch"]);
+const COACH_TOOL_NAMES=new Set(["read","command","food_log","setting","nutrition_target","timer","workout","navigate","music","memory","hydration","reminders","gym","autonomy","body","workout_edit","batch"]);
 let coachFocusState = window.RWCoachUnifiedTools?.createFocusTracker?.() || { exerciseName: null };
 async function coachExecuteUnifiedTool(name, rawArgs = {}) {
   const U = window.RWCoachUnifiedTools;
@@ -21039,6 +21039,49 @@ async function coachExecuteUnifiedTool(name, rawArgs = {}) {
       return { ok: true, saved: false, text: `Sent music ${c.action} to native player.` };
     }
     return { ok: false, saved: false, text: "Music control is unavailable on this browser." };
+  }
+
+  if (c.tool === "body") {
+    if (c.action === "status") {
+      const b = await COACH_READS.body();
+      return { ok: true, saved: false, text: `Body metrics: ${JSON.stringify(b)}` };
+    }
+    const label = c.metric === "bodyfat" ? "body fat" : c.metric;
+    const cmdText = `log my ${label} as ${c.value} ${c.unit}`;
+    const r = await coachRunCommand(cmdText);
+    const v = verifiedCmd(r);
+    render();
+    return { ok: v.ok, saved: v.saved, text: v.msg || `Logged ${label}: ${c.value} ${c.unit}.` };
+  }
+
+  if (c.tool === "workout_edit") {
+    if (c.scope === "today" && ACTIVE && typeof offerActiveP === "function" && typeof coachTodayOpsFromAi === "function") {
+      const ops = coachTodayOpsFromAi(c.operations);
+      if (!ops.length) return { ok: false, saved: false, text: "No valid active-workout operations were provided." };
+      await offerActiveP(null, { title: "Structured Coach edit", operations: ops }, "Review this workout update.");
+      render();
+      return { ok: true, saved: false, pending: true, text: "Prepared your workout update for review." };
+    }
+    if (typeof RWCoachActions?.applyOperations === "function" && typeof prog === "function" && prog()) {
+      const p = prog();
+      const ctxInfo = { currentWeek: Number(S?.week) || 1, week: Number(S?.week) || 1, dow: new Date().getDay(), units: S?.settings?.units || "lb" };
+      const res = RWCoachActions.applyOperations(p, { scope: c.scope, operations: c.operations }, ctxInfo, typeof EX !== "undefined" ? EX : []);
+      if (res?.rejected?.length && !res?.rows?.length) {
+        return { ok: false, saved: false, text: res.rejected[0]?.reason || "Could not apply those structured operations." };
+      }
+      if (typeof offerCoachChange === "function" && res?.next) {
+        await offerCoachChange(null, { title: `Structured ${c.scope} update`, scopeLabel: c.scope, rows: res.rows || [] }, async () => {
+          await RWDB.put("programs", p.id, res.next);
+          const back = await RWDB.get("programs", p.id).catch(() => null);
+          if (!back) return { ok: false, message: "Could not verify saved program update." };
+          if (typeof PROGS === "object" && PROGS) PROGS[p.id] = back;
+          return { ok: true, message: `Saved ${c.scope} program update.` };
+        });
+        return { ok: true, saved: false, pending: true, text: `Prepared ${res.rows?.length || c.operations.length} ${c.scope} update(s) for review.` };
+      }
+      return { ok: true, saved: false, text: `Validated ${res?.rows?.length || 0} ${c.scope} operation(s).` };
+    }
+    return { ok: false, saved: false, text: "No active workout or saved program is available for structured edits." };
   }
 
   if (c.tool === "command") {
@@ -21385,7 +21428,7 @@ async function coachRunToolAction(c){
   else if(c.tool==="setting")await coachToolSetting(c);
   else if(c.tool==="nutrition_target")await coachToolNutritionTarget(c);
   else if(c.tool==="command"&&typeof coachExecuteUnifiedTool!=="function"){const r=await coachRunCommand(c.text);if(!r.ok&&!r.abandoned)await coachPost(null,`I couldn’t do “${String(c.text||"").slice(0,80)}” here, so nothing changed for it.`);}
-  else if(c.tool==="command"||c.tool==="hydration"||c.tool==="reminders"||c.tool==="gym"||c.tool==="autonomy"||c.tool==="batch"||c.tool==="timer"||c.tool==="workout"||c.tool==="navigate"||c.tool==="music"||c.tool==="memory"){
+  else if(c.tool==="command"||c.tool==="hydration"||c.tool==="reminders"||c.tool==="gym"||c.tool==="autonomy"||c.tool==="body"||c.tool==="workout_edit"||c.tool==="batch"||c.tool==="timer"||c.tool==="workout"||c.tool==="navigate"||c.tool==="music"||c.tool==="memory"){
     const r=await coachExecuteUnifiedTool(c.tool,c);
     if(r?.text)await coachPost(null,r.text);
     else if(r&&!r.ok)await coachPost(null,"That action couldn’t be verified, so nothing changed.");
@@ -28479,7 +28522,7 @@ async function askUnwatched(q,{typedHere=false}={}) {
   if(!waiting&&route()!=="coach"&&await handleCoachLibraryRequest(q))return;
   // A new request (not a yes/no) drops any of the AI's actions still waiting their turn.
   if(!coachToolRun&&coachToolQueue&&coachApprovalDirection(RWCoachActions.normalize(q),RWGuided.parse(q)) !== "confirm")coachToolQueue=null;
-  if(route()==="coach"&&!coachIntentDepth&&!pendingCoachChange()){
+  if(route()==="coach"&&!coachIntentDepth&&!pendingCoachChange()&&!cloudCoachUsable()){
     const early=coachIntentClassify(q);
     if(early&&(COACH_EARLY_INTENTS.has(early.intent)||early.action==="correct_last"||COACH_PLAN_INTENTS.has(early.intent)||early.intent==="next_info"&&early.read)&&await coachIntentTyped(q))return;
   }
