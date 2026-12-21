@@ -1089,7 +1089,7 @@ window.RWLiveCoach = (() => {
     }
     function startIdleCountdown(current) {
       clearTimeout(current.idleTimer);
-      const idleLimitSec = commandTurn ? LIVE_WORKOUT_IDLE_SECONDS : LIVE_IDLE_SECONDS;
+      const idleLimitSec = (commandTurn && wakeStart) ? LIVE_WORKOUT_IDLE_SECONDS : LIVE_IDLE_SECONDS;
       const idleMsg = commandTurn
         ? "Live voice ended after 3 minutes without conversation. Start it again when you’re ready."
         : "Live voice ended after a minute without conversation. Start it again when you’re ready.";
