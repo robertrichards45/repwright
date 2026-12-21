@@ -17501,7 +17501,7 @@ function coachChangeProtocol(question) {
   const schedule = weekBlock ? plannedDays(weekBlock).map(d => `${DOWL[d.dow]}: ${d.name}`).join("; ") : "";
   const today = wants && ACTIVE ? `\nToday's workout in progress (copy names exactly; use scope "today" for changes to it): ${ACTIVE.exercises.filter(e => !e.skipped).map(e => e.name).join("; ")}.` : "";
   const names = wants ? `${today}\nPlan exercises (copy names exactly): ${planNames.join("; ")}.\nPlan day names (for add/remove "day"): ${dayNames.join("; ")}.${schedule ? `\nThis week's schedule (program week ${curWeek()}): ${schedule}. Today is ${DOWL[trainingDate().getDay()]}, ${ymd(trainingDate())}.` : ""}\nExercise examples that fit their equipment and movement rules: ${library.slice(0, 260).join("; ")}. The app searches and validates the complete eligible exercise database; these examples are not an allowlist. You may name another real library exercise, and the app will resolve its exact name or recognized alternative name.${followUp ? "\nThe athlete is asking you to make the change you just recommended. Propose it now as a change block, with the exercise name; do not reject it only because it isn't in this examples list." : ""}` : "";
-  return wants ? `You have full authorized control over BeyondRep's user-facing features through your native \`beyondrep_*\` tools (\`beyondrep_schedule\` including \`add_day\` with \`exercises\`/\`workoutType\`/\`programName\`, \`beyondrep_workout_edit\`, \`beyondrep_program_build\`, \`beyondrep_workout\`, \`beyondrep_set\`, \`beyondrep_nutrition\`, \`beyondrep_hydration\`, \`beyondrep_profile\`, \`beyondrep_gym\`, \`beyondrep_reminders\`, \`beyondrep_body\`, \`beyondrep_memory\`, \`beyondrep_timer\`, \`beyondrep_music\`, \`beyondrep_navigate\`, \`beyondrep_autonomy\`, \`beyondrep_read\`, \`beyondrep_batch\`) as well as \`beyondrep-change\` proposals. Never claim you cannot add a cardio day, edit schedule days, update nutrition, change settings, or modify workouts — call the appropriate \`beyondrep_*\` tool directly with the user's structured details so the app can review, confirm, execute, and verify it. Never say a change is saved before the app confirms it. When proposing via \`beyondrep-change\`, explain the change in plain words, then add one fenced block:
+  return wants ? `You have full authorized control over BeyondRep's user-facing features through your native \`beyondrep_*\` tools (\`beyondrep_plan_edit\` — the general plan editor for ANY change to what is on planned days: add a day (a cardio day on top of a five-day week), replace or append to a day's exercises and cardio blocks, make days rest days, rename days or the plan, this week only or every week from now on; days you don't list stay exactly as they are; use it whenever no more specific operation fits — \`beyondrep_schedule\` including \`add_day\` with \`exercises\`/\`workoutType\`/\`programName\`, \`beyondrep_workout_edit\`, \`beyondrep_program_build\`, \`beyondrep_workout\`, \`beyondrep_set\`, \`beyondrep_nutrition\`, \`beyondrep_hydration\`, \`beyondrep_profile\`, \`beyondrep_gym\`, \`beyondrep_reminders\`, \`beyondrep_body\`, \`beyondrep_memory\`, \`beyondrep_timer\`, \`beyondrep_music\`, \`beyondrep_navigate\`, \`beyondrep_autonomy\`, \`beyondrep_read\`, \`beyondrep_batch\`) as well as \`beyondrep-change\` proposals. Never claim you cannot add a cardio day, edit schedule days, update nutrition, change settings, or modify workouts — call the appropriate \`beyondrep_*\` tool directly with the user's structured details so the app can review, confirm, execute, and verify it. Never say a change is saved before the app confirms it. When proposing via \`beyondrep-change\`, explain the change in plain words, then add one fenced block:
 \`\`\`beyondrep-change
 {"title":"short title","reason":"one sentence","scope":"program|phase|week|tomorrow|today","operations":[{"op":"replace","from":"exercise","to":"exercise"},{"op":"replace","from":"lift","to":"cardio machine","minutes":20},{"op":"replace","from":"cardio machine","to":"lift","sets":3,"reps":"8"},{"op":"prescribe","exercise":"name","sets":4,"reps":"5","load":"185 lb","rest":180,"note":"optional"},{"op":"add","day":"day name","exercise":"name","sets":3,"reps":"10","rest":90},{"op":"remove","exercise":"name","day":"day name"},{"op":"days","days":4},{"op":"minutes","minutes":45}]}
 For the workout in progress use scope "today" (a change with no time named during a running workout is for today). Today also accepts {"op":"add","exercise":"name","sets":3,"reps":"10"} (cardio: "minutes":10), {"op":"order","exercise":"name","before":"other name"}, {"op":"move","exercise":"name","position":"next|last"}, and prescribe with any of sets, reps, load ("185 lb") and rest (seconds). Small changes to today are applied at once by the app when the athlete allows it, and the app reports exactly what changed, so say what you're changing and why, never that it's done. "Do that for tomorrow too" means the same operations with scope "tomorrow"; "go back to what we had" means they want the last change undone — tell them to say "undo that".
@@ -21112,7 +21112,10 @@ async function coachCloudInstead(q){
 // messages say what changed. The capability registry (coach-capabilities.js) lists what is and isn't reachable.
 const COACH_TOOLS_RE=/```beyondrep-tools\s*([\s\S]*?)```/i;
 let coachToolRun=null;
-const COACH_TOOL_NAMES=new Set(["read","command","food_log","setting","nutrition_target","timer","workout","navigate","music","memory","hydration","reminders","gym","autonomy","body","workout_edit","program_build","schedule","set","nutrition","profile","owner_dev","batch"]);
+// Typed chat reads every tool in the shared registry (the same one Live Voice uses), plus the typed-only fences.
+// A hand-kept list once silently dropped a new tool's calls; the registry is the single source now.
+const COACH_TOOL_NAMES=new Set(["read","command","food_log","setting","nutrition_target","timer","workout","navigate","music","memory","hydration","reminders","gym","autonomy","body","workout_edit","program_build","schedule","set","nutrition","profile","owner_dev","batch",
+  ...(window.RWCoachUnifiedTools?.UNIFIED_REALTIME_TOOLS||[]).map(t=>String(t.name||"").replace(/^beyondrep_/,"")).filter(Boolean)]);
 let coachFocusState = window.RWCoachUnifiedTools?.createFocusTracker?.() || { exerciseName: null };
 async function coachExecuteUnifiedTool(name, rawArgs = {}) {
   const U = window.RWCoachUnifiedTools;
@@ -21467,64 +21470,25 @@ async function coachExecuteUnifiedTool(name, rawArgs = {}) {
     if (c.action === "add_day") {
       if (!p) return { ok: false, saved: false, text: "There's no saved program to add a day to yet." };
       const dowNames = ["sunday", "monday", "tuesday", "wednesday", "thursday", "friday", "saturday"];
-      const dayToken = String(c.toDay || c.fromDay || "saturday").trim().toLowerCase();
+      const dayToken = String(c.toDay || c.fromDay || "").trim().toLowerCase();
+      if (!dayToken) return { ok: false, saved: false, text: "Ask which weekday the new workout goes on (a rest day), then add it." };
       const dow = typeof RWCoachActions?.dayOfWeek === "function" ? RWCoachActions.dayOfWeek(dayToken) : dowNames.findIndex(d => dayToken.startsWith(d.slice(0, 3)));
       if (!Number.isInteger(dow) || dow < 0 || dow > 6) return { ok: false, saved: false, text: `Specify which weekday to add (e.g. Saturday).` };
       const curBlk = typeof blockFor === "function" ? blockFor(p, curWeek()) : p.blocks?.[0];
       const taken = (curBlk?.days || []).find(d => d.dow === dow && (typeof RWCoachActions?.dayHasWork === "function" ? RWCoachActions.dayHasWork(d) : d.items?.length));
-      if (taken) return { ok: false, saved: false, text: `${dowNames[dow]} already has "${taken.name}". Use swap or replace instead.` };
+      if (taken) return { ok: false, saved: false, needsInput: true, text: `${dowNames[dow]} already has "${taken.name}". Ask whether to add these to it (beyondrep_plan_edit mode append), replace it (mode replace), or put them on a rest day instead.` };
       if (Array.isArray(c.exercises) && c.exercises.length) {
-        const lib = typeof EX !== "undefined" ? EX : [];
-        const items = c.exercises.map((spec, idx) => {
-          const rawName = String(spec.exercise || spec.name || "Cardio").trim();
-          const low = rawName.toLowerCase();
-          const match = (typeof RWCoachActions?.cardioExercise === "function" && (spec.minutes || c.workoutType === "cardio") ? RWCoachActions.cardioExercise(low, lib) : null)
-            || lib.find(x => x && (x.n.toLowerCase() === low || x.n.toLowerCase().includes(low) || low.includes(x.n.toLowerCase())));
-          const isCardio = c.workoutType === "cardio" || spec.minutes != null || match?.kind === "cardio" || match?.p === "cardio";
-          const mins = spec.minutes != null ? Math.max(1, Math.min(180, Math.round(Number(spec.minutes) || 15))) : null;
-          return {
-            uid: typeof uid === "function" ? uid() : `add_${Date.now()}_${idx}`,
-            ex: match?.n || rawName,
-            exId: match?.id || low.replace(/[^a-z0-9]+/g, "-"),
-            kind: isCardio ? "cardio" : "strength",
-            sets: isCardio ? 1 : Math.max(1, Math.min(12, Math.round(Number(spec.sets) || 3))),
-            reps: isCardio && mins ? `${mins} min` : String(spec.reps || "8-10"),
-            rest: isCardio ? 0 : Math.max(0, Math.min(600, Math.round(Number(spec.rest) || 90))),
-            load: String(spec.intensity || spec.load || (spec.weight != null ? `${spec.weight} ${spec.unit || "lb"}` : "")),
-            ...(spec.note ? { note: String(spec.note).slice(0, 140) } : {}),
-          };
-        });
-        const dayName = c.name || (items.every(i => i.kind === "cardio") ? "Cardio" : "Training");
-        const scope = ["week", "phase", "program"].includes(c.scope) ? c.scope : "program";
-        const expectedJson = JSON.stringify(p);
-        const next = JSON.parse(expectedJson);
-        const wk = typeof curWeek === "function" ? curWeek() : 1;
-        const targetBlocks = scope === "program" ? (next.blocks || []) : (next.blocks || []).filter(b => b.weeks?.includes(wk));
-        for (const blk of targetBlocks) {
-          blk.days = [...(blk.days || []).filter(d => d.dow !== dow), { dow, name: dayName, items }].sort((a, b) => (a.dow + 6) % 7 - (b.dow + 6) % 7);
-        }
-        const summary = items.map(i => `${i.ex} (${i.kind === "cardio" ? i.reps : `${i.sets}×${i.reps}`})`).join(", ");
-        if (typeof offerCoachChange === "function") {
-          await offerCoachChange(null, { title: `Add ${dayName} on ${dowNames[dow]}`, scopeLabel: scope === "program" ? "Every week in program" : `Week ${wk}`, rows: [{ label: dowNames[dow], before: "Rest day", after: `${dayName}: ${summary}` }], reason: c.notes || "Existing training days and rest days stay unchanged.", major: false }, async () => {
-            if (typeof RWDB?.compareAndPutProgram !== "function") return { ok: false, message: "Storage unavailable." };
-            const written = await RWDB.compareAndPutProgram(p.id, expectedJson, next);
-            if (written !== true) return { ok: false, stale: true, message: "Your plan changed before saving. Ask me again." };
-            const back = await RWDB.get("programs", p.id).catch(() => null);
-            if (!back || JSON.stringify(back) !== JSON.stringify(next)) return { ok: false, reason: "unverified", message: "Could not verify the added workout day in storage." };
-            if (typeof PROGS === "object" && PROGS) PROGS[p.id] = back;
-            if (typeof render === "function") render();
-            if (typeof pushWatchSummary === "function") { lastWatchSummary = ""; pushWatchSummary(); }
-            return { ok: true, message: `Added ${dayName} on ${dowNames[dow]} (${summary}).` };
-          });
-          return { ok: true, saved: false, pending: true, text: `Prepared ${dayName} on ${dowNames[dow]} (${summary}) for review.` };
-        }
+        // The new day's full contents go through the general plan editor: library identity, cardio blocks, this week or
+        // every week from now on (past weeks untouched), review, verified save and undo.
+        if (!c.scope) return { ok: false, saved: false, text: `Ask whether the new ${dowNames[dow]} workout is for this week only or every week from now on, then add it with that scope.` };
+        return coachPlanEdit({ tool: "plan_edit", scope: c.scope, summary: c.summary || "", days: [{ day: dowNames[dow], ...(c.name ? { name: c.name } : {}),
+          items: c.exercises.map(spec => ({ exercise: spec.exercise || spec.name, ...(c.workoutType === "cardio" || spec.minutes != null ? { kind: "cardio" } : {}),
+            ...Object.fromEntries(["sets", "reps", "minutes", "count", "load", "weight", "unit", "rest", "note"].filter(k => spec[k] != null).map(k => [k, spec[k]])),
+            ...(spec.intensity && !spec.load ? { load: String(spec.intensity) } : {}) })) }] });
       }
-      if (typeof coachAddTrainingDay === "function") {
-        await coachAddTrainingDay(null, { dow, scope: c.scope || null });
-        render();
-        return { ok: true, saved: false, pending: !!pendingCoachChange(), text: `Prepared adding ${dowNames[dow]} training day.` };
-      }
-      return { ok: false, saved: false, text: "Add-day handler is unavailable." };
+      // No contents yet: the day can hold anything (cardio, mobility, a new lifting session, or a copy of a planned
+      // workout), so Coach asks instead of assuming it repeats an existing lifting day.
+      return { ok: false, saved: false, needsInput: true, text: `Ask what they want on ${dowNames[dow]} (and whether it's this week only or every week), then call beyondrep_plan_edit with that day's exercises or cardio blocks. To repeat an existing workout there, use beyondrep_schedule move_day with mode copy.` };
     }
     if (c.action === "rename_day") {
       if (!p || typeof coachDayRename !== "function") return { ok: false, saved: false, text: "No saved program is available to rename." };
@@ -21558,6 +21522,8 @@ async function coachExecuteUnifiedTool(name, rawArgs = {}) {
     }
     return { ok: false, saved: false, text: `Schedule action "${c.action}" could not be resolved.` };
   }
+
+  if (c.tool === "plan_edit") return coachPlanEdit(c);
 
   if (c.tool === "set") {
     if (!ACTIVE) return { ok: false, saved: false, text: "Start a workout first before logging or correcting sets." };
@@ -22990,7 +22956,7 @@ function releaseUntouchedPlanDraft(programId){
   const [wk,dow]=String(edit.key||"").split(":").map(Number), block=blockFor(p,wk), day=block?.days.find(d=>d.dow===dow);
   if(day&&JSON.stringify(day)===JSON.stringify(edit.day))editBuf=null;
 }
-async function coachProgramWrite(programId, expected, blocks, label, scheduleGuard=null, evidenceGuard=null) {
+async function coachProgramWrite(programId, expected, blocks, label, scheduleGuard=null, evidenceGuard=null, fields=null) {
   if (planEditSaving) return {ok:false, message:"Another plan change is saving. Try again in a moment."};
   releaseUntouchedPlanDraft(programId);
   if (editBuf?.programId === programId) return {ok:false, message:"Save or cancel the plan edit you have open first."};
@@ -23000,6 +22966,7 @@ async function coachProgramWrite(programId, expected, blocks, label, scheduleGua
   const next = JSON.parse(expected);
   snapshot(next, label);
   next.blocks = JSON.parse(JSON.stringify(blocks));
+  if (typeof fields?.name === "string" && fields.name.trim()) next.name = fields.name.trim().slice(0, 80);
   const lockConflict=RWDB.programLockConflict(current,next);
   if(lockConflict)return {ok:false,message:lockConflict};
   planEditSaving = true;
@@ -24922,6 +24889,41 @@ function coachPlanMovementPolicy(program,state=S){
   return JSON.stringify([profile.equipment,profile.limits,profile.limitNotes,profile.noBodyweight,
     profile.avoid,profile.activityRules,state.avoidExercises||[]]);
 }
+// ---- the general plan editor (beyondrep_plan_edit) ----
+// The plan engine (RWCoachActions.planEdit) builds the whole edit or rejects it with exact reasons; Coach shows every
+// changed day; the confirmed edit is saved through coachProgramWrite (revision snapshot for undo, edit locks,
+// compare-and-put, read-back) and every screen and the Watch refresh from the saved plan.
+async function coachPlanEdit(c) {
+  const p = prog();
+  if (!p) return {ok:false, saved:false, text:"There's no saved plan to edit yet. Build one first with beyondrep_program_build."};
+  const cw = curWeek(), todayDow = trainingDate().getDay();
+  const week = c.scope === "week" ? (c.week === "next" ? cw + 1 : /^\d+$/.test(String(c.week || "")) ? Number(c.week) : cw) : cw;
+  if (week < 1 || week > (p.weeksTotal || week)) return {ok:false, saved:false, text:`Week ${week} isn't part of this plan.`};
+  const plan = RWCoachActions.planEdit(p, c, {currentWeek:cw, week, todayDow}, EX);
+  if (plan.invalid) return {ok:false, saved:false, text:`That edit can't be applied yet: ${plan.invalid}.`};
+  if (ACTIVE && ACTIVE.programId === p.id && plan.days.includes(ACTIVE.dow) && plan.weeks[0] <= ACTIVE.wk && ACTIVE.wk <= plan.weeks[1])
+    return {ok:false, saved:false, text:`${DOWL[ACTIVE.dow]}'s workout is in progress. Finish or end it before changing that day's plan, or edit the workout in progress instead.`};
+  const expected = JSON.stringify(p);
+  const scopeLabel = plan.scope === "week" ? `Week ${week} only` : plan.scope === "phase" ? "This phase" : "Every week from now on";
+  const title = plan.rows.length === 1 && plan.rows[0].before === "Rest day" ? `Add ${plan.rows[0].label.split(" · ")[0]} workout` : "Edit your plan";
+  await offerCoachChange(null, {title, scopeLabel, rows:plan.rows, reason:c.summary || ""}, async () => {
+    const result = await coachProgramWrite(p.id, expected, plan.next.blocks, `Coach: ${title}`, null, null, plan.next.name !== p.name ? {name:plan.next.name} : null);
+    if (!result.ok) return result;
+    // Read back what the athlete will see: every edited day now resolves to the new contents.
+    const wk = Math.max(cw, plan.weeks[0]);
+    const off = plan.days.filter(dow => {
+      const want = plan.next.blocks.find(b => b.weeks.includes(wk))?.days.find(d => d.dow === dow) || null;
+      const got = scheduledDayFor(result.stored, wk, dow);
+      return JSON.stringify(want && dayHasWork(want) ? want.items : null) !== JSON.stringify(got ? got.items : null);
+    });
+    if (off.length) return {ok:false, reason:"unverified", message:`The plan saved, but ${off.map(d => DOWL[d]).join(", ")} didn't read back as expected. Check Plan; Undo restores the previous version.`};
+    if (["plan", "today", "train"].includes(route())) render();
+    if (typeof pushWatchSummary === "function") { lastWatchSummary = ""; pushWatchSummary(); }
+    return {ok:true, message:`Saved and checked: ${plan.rows.map(r => `${r.label.split(" · ")[0]} → ${r.after}`).join("; ")}. Everything else in your plan is unchanged.`,
+      undo:{type:"program", programId:p.id, after:JSON.stringify(result.stored), at:result.stored.revisions[0].at}};
+  });
+  return {ok:true, saved:false, pending:true, text:`Prepared for review (${scopeLabel}): ${plan.rows.map(r => `${r.label}: ${r.before} → ${r.after}`).join("; ")}. Nothing is saved until they confirm.`};
+}
 // ---- one path for a new program (AI program_build tool and new_plan change) ----
 // Details come from the AI's structured call. A plan for someone else (forOther) doesn't assume this athlete's saved
 // equipment or limitations; the athlete's own plan never drops a saved limitation. Values the Builder doesn't offer are
@@ -26137,7 +26139,9 @@ async function coachChangeTurnInner(q, stage = "all") {
   const food = C.parseNutrition(q, RW.FOOD_EXCLUSIONS || []);
   if (food) { await coachNutrition(q, food); return true; }
   // "Add another training day on Saturday" plans a new day; it isn't "add another" of a logged food.
-  const addDay = C.parseAddTrainingDay(q);
+  // This handler can only repeat an existing workout on another weekday. When the AI is available it decides
+  // what the new day holds (cardio, a new session, a copy) through beyondrep_plan_edit, so it isn't intercepted here.
+  const addDay = cloudCoachUsable() ? null : C.parseAddTrainingDay(q);
   if (addDay) { await coachAddTrainingDay(q, addDay); return true; }
   const foodEdit = C.parseFoodLogEdit(q);
   if (foodEdit && await coachFoodLogEdit(q, foodEdit)) return true;
@@ -29652,10 +29656,15 @@ async function askUnwatched(q,{typedHere=false}={}) {
       finally { coachBusy=false; render(); }
       return;
     }
+    // With the AI available it decides what a request means and acts through its structured tools, which run the same
+    // plan, schedule and workout engines. The phrase handlers are the offline fallback (and answer follow-ups to a
+    // question they asked); they never get first say, so they can't turn a request they only half-understand into a
+    // refusal or a narrower action (e.g. "add a cardio day" offered only as repeating a lifting day).
     if(await coachChangeTurn(q,"requests"))return;
   }
   // Words no exact handler knew: the intent layer recognizes the workout action behind them ("give me a minute",
-  // "throw another 10 on", "got eight at one thirty five") and runs the same command, before any AI call.
+  // "throw another 10 on", "got eight at one thirty five") and runs the same command, before any AI call. With the AI
+  // available it does that only during a workout, where hands-free logging and timers must be instant.
   if(!coachIntentDepth&&await coachIntentTyped(q))return;
   // Without AI (offline, paused or not set up), a pain or injury report still gets the safety answer instead of a toast.
   if(!aiReady()&&coachOfflinePainReport(q)){await coachPost(q,presentPainReadOnly+" If the pain is sharp, spreading or doesn’t ease with rest, get it checked by a clinician.",{movementNoWriteAt:Date.now()});return;}

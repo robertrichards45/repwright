@@ -4,8 +4,8 @@ const T = require("../public/coach-unified-tools.js");
 
 const root = path.join(__dirname, "..");
 
-test("all 19 unified tools have valid schemas, executor branches, and reject invalid parameters", () => {
-  assert.equal(T.UNIFIED_REALTIME_TOOLS.length, 19);
+test("all 20 unified tools have valid schemas, executor branches, and reject invalid parameters", () => {
+  assert.equal(T.UNIFIED_REALTIME_TOOLS.length, 20);
   const appSrc = fs.readFileSync(path.join(root, "public/app.js"), "utf8");
   for (const def of T.UNIFIED_REALTIME_TOOLS) {
     const short = def.name.replace(/^beyondrep_/, "");
@@ -21,9 +21,11 @@ test("all 19 unified tools have valid schemas, executor branches, and reject inv
   assert.equal(T.validateToolCall("beyondrep_workout_edit", { scope: "program", operations: [] }).ok, false);
   assert.equal(T.validateToolCall("beyondrep_schedule", { action: "teleport" }).ok, false);
   assert.equal(T.validateToolCall("beyondrep_autonomy", { action: "set", level: "root" }).ok, false);
+  assert.equal(T.validateToolCall("beyondrep_plan_edit", { days: [{ day: "saturday", items: [{ exercise: "Elliptical — steady", minutes: 20 }] }] }).ok, false, "plan_edit never assumes the scope");
+  assert.equal(T.validateToolCall("beyondrep_plan_edit", { scope: "program", days: [{ day: "saturday", items: [{ exercise: "Elliptical — steady", bpm: 140 }] }] }).ok, false, "unknown fields are reported, not dropped");
 });
 
-test("valid parameter calls across all 19 tools validate cleanly and preserve target-program context", () => {
+test("valid parameter calls across all 20 tools validate cleanly and preserve target-program context", () => {
   const validCalls = [
     ["beyondrep_read", { kind: "plan" }],
     ["beyondrep_timer", { action: "start_rest", seconds: 90 }],
@@ -44,6 +46,7 @@ test("valid parameter calls across all 19 tools validate cleanly and preserve ta
     ["beyondrep_profile", { goal: "strength" }],
     ["beyondrep_owner_dev", { action: "status" }],
     ["beyondrep_batch", { calls: [{ tool: "beyondrep_read", kind: "plan" }, { tool: "beyondrep_hydration", action: "status" }] }],
+    ["beyondrep_plan_edit", { scope: "program", days: [{ day: "saturday", name: "Cardio", items: [{ exercise: "Elliptical — steady", minutes: 20 }, { exercise: "Spin bike — steady", minutes: 15 }] }] }],
   ];
   for (const [name, args] of validCalls) {
     const res = T.validateToolCall(name, args);

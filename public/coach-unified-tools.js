@@ -275,6 +275,60 @@
     },
     {
       type: "function",
+      name: "beyondrep_plan_edit",
+      description: "The general plan editor: change what is on any planned day in one confirmed edit. Add a day (e.g. a cardio day on top of a five-day week), replace a day's exercises, append exercises or cardio blocks to a day, make days rest days, rename days or the plan, this week only or every week from now on. Days not listed are never touched and past weeks are never rewritten. Use it whenever no more specific operation fits; never tell the user the app can't make a plan change.",
+      parameters: {
+        type: "object",
+        properties: {
+          scope: { type: "string", enum: ["week", "phase", "program"], description: "week = this week only (one-time), phase = the current phase, program = every week from now on. Ask the user if they didn't say." },
+          week: { type: "string", description: "For scope week: \"this\" (default), \"next\" or a program week number." },
+          days: {
+            type: "array",
+            maxItems: 7,
+            description: "One entry per day to change.",
+            items: {
+              type: "object",
+              properties: {
+                day: { type: "string", description: "Weekday, today, tomorrow or a plan day's name." },
+                mode: { type: "string", enum: ["replace", "append"], description: "replace = these items are the day's complete new contents (default); append = add them after what is already there." },
+                rest: { type: "boolean", description: "true = make this day a rest day (removes its workout, warm-up included)." },
+                name: { type: "string", description: "Optional day name, e.g. Cardio or Lower B." },
+                items: {
+                  type: "array",
+                  maxItems: 16,
+                  items: {
+                    type: "object",
+                    properties: {
+                      exercise: { type: "string", description: "Exercise name from the library (e.g. Back squat, Elliptical — steady, Spin bike — intervals)." },
+                      kind: { type: "string", enum: ["main", "acc", "cardio", "warmup", "cooldown"], description: "main = main lift, acc = accessory, cardio, warmup or cooldown (timed)." },
+                      sets: { type: "integer" },
+                      reps: { type: "string", description: "e.g. 5, 8-10, 30 s hard." },
+                      minutes: { type: "number", description: "Duration for cardio, warm-up or cool-down blocks." },
+                      count: { type: "integer", description: "Repeat a cardio block this many times as separate blocks." },
+                      load: { type: "string", description: "Prescribed load or intensity, e.g. 185 lb, RPE 8, Moderate." },
+                      weight: { type: "number" },
+                      unit: { type: "string", enum: ["lb", "kg"] },
+                      rest: { type: "integer", description: "Rest seconds between sets." },
+                      note: { type: "string" },
+                    },
+                    required: ["exercise"],
+                    additionalProperties: false,
+                  },
+                },
+              },
+              required: ["day"],
+              additionalProperties: false,
+            },
+          },
+          programName: { type: "string", description: "Optional new name for the plan." },
+          summary: { type: "string", description: "One sentence restating what the user asked, for the review." },
+        },
+        required: ["scope"],
+        additionalProperties: false,
+      },
+    },
+    {
+      type: "function",
       name: "beyondrep_set",
       description: "Log or correct a strength/cardio set in the active workout with structured weight, reps, and effort validation.",
       parameters: {
@@ -501,6 +555,37 @@
       }
       const unit = args.unit ? String(args.unit).trim() : (metric === "weight" ? "lb" : metric === "waist" ? "in" : "%");
       return { ok: true, tool: "body", call: { tool: "body", action, metric, value: Math.round(value * 10) / 10, unit } };
+    }
+
+    if (shortName === "plan_edit") {
+      // Structure only; the plan engine validates exercises, days and scope against the saved plan. Unknown fields are
+      // reported back to the AI instead of being silently dropped.
+      const scope = typeof args.scope === "string" ? args.scope.trim() : "";
+      if (!["week", "phase", "program"].includes(scope)) return {ok:false, error:"plan_edit needs scope: week (this week only), phase or program (every week from now on). Ask the user if unclear."};
+      const DAY_KEYS = new Set(["day", "mode", "rest", "name", "items"]), ITEM_KEYS = new Set(["exercise", "name", "kind", "sets", "reps", "minutes", "count", "load", "weight", "unit", "rest", "note"]);
+      const days = Array.isArray(args.days) ? args.days : [];
+      if (days.length > 7) return {ok:false, error:"plan_edit: at most seven days."};
+      const cleanDays = [];
+      for (const d of days) {
+        if (!d || typeof d !== "object" || typeof d.day !== "string" || !d.day.trim()) return {ok:false, error:"plan_edit: every day needs a day (weekday, today, tomorrow or a plan day name)."};
+        const extra = Object.keys(d).filter(k => !DAY_KEYS.has(k));
+        if (extra.length) return {ok:false, error:`plan_edit: unknown day fields ${extra.join(", ")}.`};
+        const items = Array.isArray(d.items) ? d.items : [];
+        if (items.length > 16) return {ok:false, error:"plan_edit: at most 16 items per day."};
+        for (const it of items) {
+          const bad = it && typeof it === "object" ? Object.keys(it).filter(k => !ITEM_KEYS.has(k)) : ["(not an object)"];
+          if (bad.length) return {ok:false, error:`plan_edit: unknown item fields ${bad.join(", ")}.`};
+        }
+        cleanDays.push({day:cleanStr(d.day, 40), ...(d.mode === "append" ? {mode:"append"} : {}), ...(d.rest === true ? {rest:true} : {}),
+          ...(typeof d.name === "string" && d.name.trim() ? {name:cleanStr(d.name, 40)} : {}),
+          items:items.map(it => Object.fromEntries(Object.entries(it).map(([k, v]) => [k, typeof v === "string" ? cleanStr(v, k === "note" ? 200 : 80) : v])))});
+      }
+      const programName = typeof args.programName === "string" && args.programName.trim() ? cleanStr(args.programName, 80) : undefined;
+      if (!cleanDays.length && !programName) return {ok:false, error:"plan_edit: list the days to change."};
+      const week = args.week == null ? undefined : String(args.week).trim();
+      if (week !== undefined && !/^(?:this|next|\d{1,2})$/.test(week)) return {ok:false, error:"plan_edit: week is this, next or a week number."};
+      return {ok:true, tool:"plan_edit", call:{tool:"plan_edit", scope, days:cleanDays, ...(week ? {week} : {}), ...(programName ? {programName} : {}),
+        ...(typeof args.summary === "string" && args.summary.trim() ? {summary:cleanStr(args.summary, 200)} : {})}};
     }
 
     if (shortName === "program_build") {

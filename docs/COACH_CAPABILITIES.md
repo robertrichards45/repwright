@@ -2,7 +2,7 @@
 
 Generated from `public/coach-capabilities.js` by `node test/coach-capabilities.test.cjs --write`. Do not edit by hand.
 
-58 application functions: 51 supported, 4 partial, 0 missing, 3 excluded on purpose.
+59 application functions: 52 supported, 4 partial, 0 missing, 3 excluded on purpose.
 
 | Domain | Function | Read | Write | Verify | Undo | How Coach reaches it | Risk | Status |
 |---|---|---|---|---|---|---|---|---|
@@ -21,6 +21,7 @@ Generated from `public/coach-capabilities.js` by `node test/coach-capabilities.t
 | Program | Swap two planned days | yes | yes | yes | yes | tool:schedule | confirm | supported |
 | Program | Add, change or remove timed cardio blocks, repeated blocks and intervals on a planned day | yes | yes | yes | yes | change | confirm | supported (minutes/count blocks; occurrence targets one copy) |
 | Program | Build a new plan (Builder, reviewed before saving) | — | yes | yes | — | change | confirm | supported |
+| Program | General plan editor: add a day with any exercises or cardio, replace or append to any day's contents, make days rest days, rename days or the plan (one week, one phase or every week from now on) | yes | yes | yes | yes | tool:plan_edit | confirm | supported (days not listed are never touched; past weeks never rewritten; whole edit or nothing; saved through the verified program write) |
 | Program | Add a training day (repeats a planned workout there) | yes | yes | yes | yes | tool:schedule | confirm | supported |
 | Program | Change every planned weight at once (by an amount or a percentage) | yes | yes | yes | yes | tool:workout_edit | confirm | supported |
 | Program | Rename a planned workout in every week | yes | yes | yes | yes | tool:schedule | confirm | supported |
