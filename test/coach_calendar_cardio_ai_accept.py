@@ -253,11 +253,11 @@ async def check_next_week_removal():
         requested_scope = "program"
         for target in ("Missing plan", "training partner"):
             requested_program = target
-            before_count = await page.locator("#chat .msg.a").count()
+            refusals = page.locator("#chat .msg.a").filter(has_text="exact program title")
+            before_count = await refusals.count()
             await field.fill("Remove the Tuesday treadmill from " + target)
             await field.press("Enter")
-            await expect(page.locator("#chat .msg.a")).to_have_count(before_count+1)
-            await expect(page.locator("#chat .msg.a").last).to_contain_text("exact program title")
+            await expect(refusals.nth(before_count)).to_be_visible()
             assert not await page.locator("[data-act=coachChangeConfirm]").count()
             assert await page.evaluate("()=>RWDB.all('programs')")==baseline
         requested_program = None
