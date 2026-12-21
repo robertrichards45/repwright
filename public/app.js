@@ -24931,7 +24931,7 @@ async function coachChangeTurnInner(q, stage = "all") {
       const ahead=p.blocks.filter(b=>b.weeks.some(w=>w>offeredWeek)).flatMap(b=>b.days);
       const busy=trainingDays.rest.filter(d=>ahead.some(x=>x.dow===d));
       if(!busy.length){
-        await coachPost(q,`${rest} ${trainingDays.rest.length===1?"is already a rest day":"are already rest days"} in your plan from next week. Nothing changed.`);
+        await coachPost(q,`${rest} ${trainingDays.rest.length===1?"is already a rest day":"are already rest days"} in your plan from next week. It has ${plan.planDays} training ${plan.planDays===1?"day":"days"} a week, so it has ${off} rest ${off===1?"day":"days"} in all. Nothing changed.`);
         return true;
       }
       if(trainingDays.rest.length===1){
