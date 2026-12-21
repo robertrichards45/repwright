@@ -21149,22 +21149,45 @@ async function coachExecuteUnifiedTool(name, rawArgs = {}) {
     }
     if (typeof RWCoachActions?.applyOperations === "function" && typeof prog === "function" && prog()) {
       const p = prog();
-      const ctxInfo = { currentWeek: Number(S?.week) || 1, week: Number(S?.week) || 1, dow: new Date().getDay(), units: S?.settings?.units || "lb" };
+      const wk = typeof curWeek === "function" ? curWeek() : (Number(S?.week) || 1);
+      const td = typeof trainingDate === "function" ? trainingDate() : new Date();
+      const todayKey = typeof ymd === "function" ? ymd(td) : td.toISOString().slice(0, 10);
+      const scopeDow = c.scope === "today" ? td.getDay() : (c.scope === "tomorrow" ? (td.getDay() + 1) % 7 : null);
+      const ctxInfo = { currentWeek: wk, week: wk, dow: scopeDow, units: S?.settings?.units || "lb" };
       const normalizedOps = (c.operations || []).map(o => {
         if (!o || typeof o !== "object") return o;
         if (o.op === "swap") return { ...o, op: "replace", from: o.from || o.exercise || o.target, to: o.to || o.replacement };
         return o;
       });
-      const res = RWCoachActions.applyOperations(p, { scope: c.scope, operations: normalizedOps }, ctxInfo, typeof EX !== "undefined" ? EX : []);
+      const opScope = (c.scope === "today" || c.scope === "tomorrow") ? "week" : c.scope;
+      const res = RWCoachActions.applyOperations(p, { scope: opScope, week: wk, operations: normalizedOps }, ctxInfo, typeof EX !== "undefined" ? EX : []);
       if (res?.rejected?.length && !res?.rows?.length) {
-        return { ok: false, saved: false, text: res.rejected[0]?.reason || "Could not apply those structured operations." };
+        return { ok: false, saved: false, text: res.rejected[0]?.reason || (typeof res.rejected[0] === "string" ? res.rejected[0] : "") || "Could not apply those structured operations." };
       }
       if (typeof offerCoachChange === "function" && res?.next) {
+        // Prune days whose working items were completely removed so Today/nextPlanned never displays an empty card.
+        for (const blk of (res.next.blocks || [])) {
+          if (Array.isArray(blk.days)) blk.days = blk.days.filter(d => Array.isArray(d.items) && d.items.length > 0);
+        }
+        const expectedJson = JSON.stringify(p);
         await offerCoachChange(null, { title: `Structured ${c.scope} update`, scopeLabel: c.scope, rows: res.rows || [] }, async () => {
-          await RWDB.put("programs", p.id, res.next);
+          if (typeof RWDB.compareAndPutProgram === "function") {
+            const cmp = await RWDB.compareAndPutProgram(p.id, expectedJson, res.next, null);
+            if (!cmp?.saved) return { ok: false, stale: true, message: "Your plan changed before saving. Ask me again." };
+          } else {
+            await RWDB.put("programs", p.id, res.next);
+          }
           const back = await RWDB.get("programs", p.id).catch(() => null);
-          if (!back) return { ok: false, message: "Could not verify saved program update." };
+          if (!back || JSON.stringify(back) !== JSON.stringify(res.next)) {
+            return { ok: false, message: "Could not verify saved program update in storage." };
+          }
+          if (c.scope === "today" && S?.dayOverrides?.[todayKey]?.type === "moved" && typeof applyScheduleChange === "function") {
+            const nextSched = scheduleFields();
+            delete nextSched.dayOverrides[todayKey];
+            await applyScheduleChange(RWDB.scheduleStamp(S), nextSched);
+          }
           if (typeof PROGS === "object" && PROGS) PROGS[p.id] = back;
+          if (typeof render === "function") render();
           return { ok: true, message: `Saved ${c.scope} program update.` };
         });
         return { ok: true, saved: false, pending: true, text: `Prepared ${res.rows?.length || c.operations.length} ${c.scope} update(s) for review.` };
@@ -23152,7 +23175,7 @@ function coachPlanTarget(scope, q) {
   if (scope === "phase") return {scope:"phase", week:curWeek(), dow:null, label:"Rest of this phase"};
   return {scope:"program", week:curWeek(), dow:null, label:"All future workouts in this program"};
 }
-function offerProgramPlan(q, plan, {title, reason, label, confirm, major = true, phaseTarget = false, cardioSection = false, scheduledPlan = false, showAllRows = false, liftReview = null, revalidate = null, revalidateFailure = "", scheduleGuard = null, evidenceGuard = null}) {
+function offerProgramPlan(q, plan, {title, reason, label, confirm, major = true, phaseTarget = false, cardioSection = false, scheduledPlan = false, showAllRows = false, liftReview = null, revalidate = null, revalidateFailure = "", scheduleGuard = null, evidenceGuard = null, onSaved = null}) {
   const p = prog();
   if (plan.invalid) return coachPost(q, plan.invalid);
   const expected = JSON.stringify(p), blocks = plan.next.blocks, name = title;
@@ -23169,6 +23192,7 @@ function offerProgramPlan(q, plan, {title, reason, label, confirm, major = true,
       if(revalidate&&!await revalidate())return {ok:false,stale:!revalidateFailure,message:revalidateFailure||"The schedule changed. Check the new scope before confirming."};
       const r = await coachProgramWrite(p.id, expected, blocks, `Coach: ${name}`,scheduleGuard,evidenceGuard);
       if (!r.ok) return r;
+      if (typeof onSaved === "function") await onSaved(r);
       if (["plan","today","train"].includes(route())) render();
       return {ok:true, message:`Saved to your plan: ${name.charAt(0).toLowerCase() + name.slice(1)} (${scopeInSentence(label)}). You can undo it here or in Edit history.`,
         undo:{type:"program", programId:p.id, after:JSON.stringify(r.stored), at:r.stored.revisions[0].at}};
@@ -26720,7 +26744,13 @@ async function coachDayRemove(q,request){
     if(SESS.some(s=>matchesPlanDay(s,p,wk,dow)))return "done";
     if(ACTIVE&&ACTIVE.programId===p.id&&ACTIVE.wk===wk&&ACTIVE.dow===dow)return "running";
     const date=dateOf(wk);
-    if(Object.entries(S.dayOverrides||{}).some(([key,o])=>date&&key===ymd(date)||o&&o.wk===wk&&o.dow===dow))return "moved";
+    const todayKey=ymd(now);
+    const isTodayTarget=scope==="week"&&date&&ymd(date)===todayKey;
+    if(Object.entries(S.dayOverrides||{}).some(([key,o])=>{
+      if(isTodayTarget&&key===todayKey)return false;
+      if(isTodayTarget&&o&&o.wk===wk&&o.dow===dow&&S.dayOverrides?.[todayKey])return false;
+      return date&&key===ymd(date)||o&&o.wk===wk&&o.dow===dow;
+    }))return "moved";
     if(date&&ymd(date)<ymd(now))return "past";
     return null;
   };
@@ -26744,7 +26774,16 @@ async function coachDayRemove(q,request){
     reason:`The ${name} workout comes off your plan, and your other days stay as they are.${skipped?` This week stays as it is because ${why[skipped]}.`:""} Completed workouts don’t change, and Edit history keeps the earlier version.`,
     confirm:`Make ${name} a rest day in ${plan.count||0} ${plan.count===1?"week":"weeks"} (${scopeInSentence(label)}). Should I save it? Earlier versions stay in Edit history.`,
     revalidate:()=>RWDB.scheduleStamp(S)===stamp&&SESS.length===done&&!!ACTIVE===running,
-    revalidateFailure:"Your schedule changed since I made this. Ask me again. Nothing changed."});
+    revalidateFailure:"Your schedule changed since I made this. Ask me again. Nothing changed.",
+    onSaved: async () => {
+      const todayKey = ymd(now);
+      const ov = S.dayOverrides?.[todayKey];
+      if (scope === "week" && ov && (ov.wk === week && ov.dow === dow || dateOf(week) && ymd(dateOf(week)) === todayKey) && typeof applyScheduleChange === "function") {
+        const nextSched = scheduleFields();
+        delete nextSched.dayOverrides[todayKey];
+        await applyScheduleChange(RWDB.scheduleStamp(S), nextSched);
+      }
+    }});
 }
 // "Increase all my weights by 5 lb", "lower all my main lifts by 10%": every planned weight at once, this week or
 // every week, through the usual plan review with undo.
