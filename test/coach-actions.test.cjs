@@ -4211,3 +4211,21 @@ test("structured edits shift every planned weight and make training harder or ea
     assert.equal(C.applyOperations(p, {scope:"program", operations:[op]}, {currentWeek:2}, LIB).next, null, JSON.stringify(op));
   assert.equal(C.applyOperations(p, {scope:"tomorrow", operations:[{op:"intensity", direction:"easier"}]}, {currentWeek:2, dow:2}, LIB).next, null);
 });
+
+test("structured edits move a planned lift to another weekday and add work for a muscle group through the reviewed planners", () => {
+  const p = program(), snapshot = JSON.stringify(p);
+  const week3 = r => r.next.blocks.find(b => b.weeks.includes(3)).days;
+  const moved = C.applyOperations(p, {scope:"phase", operations:[{op:"move_to_day", exercise:"dumbbell lateral raise", to:"friday"}]}, {currentWeek:2}, LIB);
+  assert.equal(JSON.stringify(p), snapshot);
+  assert.deepEqual(moved.rejected, []);
+  const days = week3(moved);
+  assert.ok(!days.find(d => d.dow === 2).items.some(i => i.exId === "dumbbell-lateral-raise"));
+  const raise = days.find(d => d.dow === 5).items.find(i => i.exId === "dumbbell-lateral-raise");
+  assert.equal(raise.sets, 4); assert.equal(raise.reps, "12");
+  const more = C.applyOperations(p, {scope:"program", operations:[{op:"emphasis", group:"shoulders"}]}, {currentWeek:2, units:"lb"}, LIB);
+  assert.deepEqual(more.rejected, []);
+  assert.equal(week3(more).find(d => d.dow === 2).items.find(i => i.exId === "dumbbell-lateral-raise").sets, 5);
+  for (const [scope, op] of [["program", {op:"move_to_day", exercise:"lying leg curl", to:"someday"}], ["today", {op:"move_to_day", exercise:"lying leg curl", to:"friday"}],
+    ["program", {op:"move_to_day", exercise:"lying leg curl", to:"friday", from:"blursday"}], ["program", {op:"emphasis", group:"elbows"}], ["week", {op:"emphasis", group:"shoulders"}]])
+    assert.equal(C.applyOperations(p, {scope, operations:[op]}, {currentWeek:2, dow:1}, LIB).next, null, `${scope} ${JSON.stringify(op)}`);
+});

@@ -3867,7 +3867,7 @@
 
   // A cloud Coach proposal: a short list of allowed operations, each validated against the saved plan and library.
   // The model never writes anything; unknown, unsafe or unmatched operations are rejected and listed.
-  const OPS = new Set(["replace", "prescribe", "remove", "add", "days", "minutes", "set", "reorder", "superset", "bulk_load", "intensity", "bulk_replace", "bulk_remove", "bulk_prescribe", "bulk_rest", "bulk_volume", "bulk_add_cardio", "bulk_trim"]);
+  const OPS = new Set(["replace", "prescribe", "remove", "add", "days", "minutes", "set", "reorder", "superset", "bulk_load", "intensity", "move_to_day", "emphasis", "bulk_replace", "bulk_remove", "bulk_prescribe", "bulk_rest", "bulk_volume", "bulk_add_cardio", "bulk_trim"]);
   const SCOPES = new Set(["program", "phase", "week", "tomorrow"]);
   const OUTDOOR_RE = /\b(?:outdoor|outside|hill|trail|park|track|sled)\b/i;
   const HIGH_IMPACT_RE = /\b(?:jump|box jump|burpee|plyo|sprint|run|treadmill run|outdoor run|skipping)\b/i;
@@ -4398,6 +4398,23 @@
         else if (op.op === "reorder") r = planExerciseOrder(next, {exId:ex.id, where:String(op.where || "").toLowerCase(), otherId:other?.id || null, dow:opDow, scope, currentWeek, week:targetWeek}, library);
         else r = other ? planSuperset(next, {action:op.action === "unpair" ? "unpair" : "pair", exId:ex.id, otherId:other.id, dow:opDow, scope, currentWeek, week:targetWeek}, library)
           : {invalid:"a superset needs two exercises"};
+      } else if (op.op === "move_to_day") {
+        // {op:"move_to_day", exercise, to, from}: a planned lift moves to another weekday with its sets, reps and weights,
+        // through the same planner as "move curls to Friday". "from" picks the source day when the lift is on several.
+        const dayIndex = v => typeof v === "string" ? DAYS.indexOf(normalize(v).replace(/s$/, "")) : -1;
+        const ex = find(op.exercise), to = dayIndex(op.to), from = op.from == null ? null : dayIndex(op.from);
+        r = scope === "today" || scope === "tomorrow" ? {invalid:"moving a lift to another weekday covers a week or more, not one workout"}
+          : !ex ? {invalid:`couldn’t match ${String(op.exercise).slice(0, 40)}`}
+          : to < 0 ? {invalid:"name the weekday it should move to"}
+          : from === -1 ? {invalid:"name the weekday it should move from"}
+          : planExerciseMove(next, {exId:ex.id, from, to, scope, currentWeek, week:targetWeek}, library);
+      } else if (op.op === "emphasis") {
+        // {op:"emphasis", group, keep_length}: one more set on each exercise for that muscle group for the rest of the
+        // program, as "more shoulder work"; keep_length takes a set from another accessory those days.
+        const group = String(op.group || "").toLowerCase();
+        r = !EMPHASIS_GROUPS[group] ? {invalid:`name a muscle group: ${Object.keys(EMPHASIS_GROUPS).join(", ")}`}
+          : scope !== "program" ? {invalid:"more work for a muscle group covers the rest of the program"}
+          : planEmphasis(next, {group, keepLength:op.keep_length === true || op.keepLength === true, currentWeek, units}, library);
       } else if (op.op === "bulk_load") {
         // {op:"bulk_load", delta, unit, percent, kind}: every planned weight in the scope moves by the same amount, through
         // the same planner as "increase all my weights by 5 lb". kind "main" or "acc" narrows it.
