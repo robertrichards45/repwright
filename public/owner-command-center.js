@@ -253,6 +253,12 @@
                   ${renderLifecycleBar(j)}
                   <p class="small" style="margin:8px 0"><b>Plain-language summary:</b> ${esc(j.rootCause || j.instruction || "Under automated investigation.")}</p>
                   <p class="small mute" style="margin:0">Owner: ${esc(j.owner || "Antigravity")} · Cost: ${money(j.costUsd || 0)} · Regression test: <code>${esc(j.regressionTest || "pending")}</code>${j.prNumber ? ` · PR #${j.prNumber}` : ""}${j.issueNumber ? ` · Issue #${j.issueNumber}` : ""}</p>
+                  ${j.proposal?.acceptanceCriteria?.length ? `<p class="small mute" style="margin:4px 0 0">Criteria: ${j.proposal.acceptanceCriteria.map(c => esc(c)).join(" · ")}</p>` : ""}
+                  <div class="oc-row" style="margin-top:8px">
+                    ${j.state === "awaiting_owner_approval" ? `<button type="button" class="btn sm" data-owner-dev-act="approve" data-owner-dev-id="${esc(j.id)}">Approve &amp; Dispatch</button><button type="button" class="btn sm ghost" data-owner-dev-act="reject" data-owner-dev-id="${esc(j.id)}">Reject</button>` : ""}
+                    ${j.state === "paused" ? `<button type="button" class="btn sm ghost" data-owner-dev-act="resume" data-owner-dev-id="${esc(j.id)}">Resume</button>` : (!["cancelled", "completed", "resolved", "monitoring"].includes(j.state) ? `<button type="button" class="btn sm ghost" data-owner-dev-act="pause" data-owner-dev-id="${esc(j.id)}">Pause</button>` : "")}
+                    ${!["cancelled", "completed", "resolved"].includes(j.state) ? `<button type="button" class="btn sm ghost" data-owner-dev-act="cancel" data-owner-dev-id="${esc(j.id)}">Cancel</button>` : ""}
+                  </div>
                   ${j.recurrenceHistory?.length ? `<p class="small" style="color:#fca5a5;margin:6px 0 0">Recurred ${j.reopenCount}×: ${esc(j.recurrenceHistory[j.recurrenceHistory.length - 1].reason)}</p>` : ""}
                 </div>
               </details>

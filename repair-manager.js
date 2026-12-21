@@ -872,14 +872,19 @@ function createRepairPipeline(dir, {
     if (!title || !description) {
       return { ok: false, status: 400, error: "Issue title and description are required." };
     }
-    const category = /^(coach|schedule|timer|workout|music|sync|ui|other)$/.test(String(report.category || ""))
+    const category = /^(coach|schedule|timer|workout|music|sync|ui|other|feature)$/.test(String(report.category || ""))
       ? String(report.category) : "other";
+    const kind = report.kind === "improvement" ? "improvement" : "defect";
     const priority = /^(normal|high|critical)$/.test(String(report.priority || ""))
       ? String(report.priority) : "high";
     const expected = D.redact(String(report.expected || "").trim(), 500);
     const actual = D.redact(String(report.actual || "").trim(), 500);
+    const acceptanceCriteria = Array.isArray(report.acceptanceCriteria)
+      ? report.acceptanceCriteria.slice(0, 8).map(c => D.redact(String(c || "").trim(), 200)).filter(Boolean)
+      : [];
+    const estimatedCostUsd = Number.isFinite(Number(report.estimatedCostUsd)) ? Math.max(0, Math.min(50, Number(report.estimatedCostUsd))) : 0;
     const slug = title.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 48) || "issue";
-    const id = `owner.report.${category}.${slug}`;
+    const id = `owner.${kind === "improvement" ? "dev" : "report"}.${category}.${slug}`;
     const s = load();
     const ts = now();
     let job = s.jobs[id];
@@ -898,19 +903,29 @@ function createRepairPipeline(dir, {
     };
 
     if (!job) {
+      const initialState = kind === "improvement" ? "awaiting_owner_approval" : "investigating";
       job = {
         id,
+        kind,
         code: `owner.${category}`,
         label: title,
         feature: category,
         priority,
-        state: "investigating",
-        level: authorizationLevelFor({ feature: category }),
+        state: initialState,
+        level: kind === "improvement" ? "level3" : authorizationLevelFor({ feature: category }),
         owner: "Antigravity",
         occurrences: 1,
         affectedUsersCount: 1,
         rootCause: description,
         instruction: [description, expected ? `Expected: ${expected}` : "", actual ? `Actual: ${actual}` : ""].filter(Boolean).join(" | "),
+        proposal: kind === "improvement" ? {
+          summary: description,
+          acceptanceCriteria,
+          estimatedCostUsd,
+          revision: 1,
+          scope: category,
+        } : null,
+        approval: null,
         evidence,
         issueNumber: null,
         prNumber: null,
@@ -918,7 +933,7 @@ function createRepairPipeline(dir, {
         costUsd: 0,
         createdAt: ts,
         updatedAt: ts,
-        history: [{ at: ts, state: "investigating", note: "Submitted via Owner Report an Issue" }],
+        history: [{ at: ts, state: initialState, note: kind === "improvement" ? "Proposed improvement awaiting owner approval" : "Submitted via Owner Report an Issue" }],
       };
       s.jobs[id] = job;
       const keys = Object.keys(s.jobs);
@@ -935,8 +950,10 @@ function createRepairPipeline(dir, {
     }
 
     let dispatched = false;
-    let dispatchNote = "Saved locally; set RW_REPAIR_DISPATCH_TOKEN in Railway for live GitHub dispatch.";
-    if (autoDispatch && github.configured) {
+    let dispatchNote = kind === "improvement"
+      ? "Proposal saved and awaiting explicit owner approval before dispatch."
+      : "Saved locally; set RW_REPAIR_DISPATCH_TOKEN in Railway for live GitHub dispatch.";
+    if (kind !== "improvement" && autoDispatch && github.configured) {
       try {
         if (!job.issueNumber) {
           const created = await github.createIssue(job);
@@ -970,7 +987,72 @@ function createRepairPipeline(dir, {
     };
   }
 
-  return { reconcileAndDispatch, submitDeveloperIssue, checkRecurrence, recordVerification, importAuditFindings, runGitHubMaintenance, summary };
+  async function manageDevelopmentTask({ jobId, action, priority, ownerIdentity = "authenticated-owner" } = {}) {
+    const validActions = new Set(["approve", "reject", "pause", "resume", "cancel", "prioritize"]);
+    if (!validActions.has(action)) return { ok: false, status: 400, error: "Invalid development action." };
+    const s = load();
+    let job = jobId ? s.jobs[jobId] : null;
+    if (!job && action === "approve") {
+      job = Object.values(s.jobs).sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0)).find(j => j.state === "awaiting_owner_approval");
+    }
+    if (!job) return { ok: false, status: 404, error: "Development or repair task not found." };
+    const ts = now();
+    let dispatched = false;
+    let message = "";
+
+    if (action === "approve") {
+      job.approval = {
+        approvedBy: ownerIdentity,
+        approvedAt: ts,
+        revision: job.proposal?.revision || 1,
+        scope: job.proposal?.scope || job.feature,
+        acceptanceCriteria: job.proposal?.acceptanceCriteria || [],
+        budgetCapUsd: job.proposal?.estimatedCostUsd || 5,
+      };
+      job.state = "investigating";
+      message = `Approved "${job.label}".`;
+      pushHistory(job, "approved", message);
+      if (github.configured) {
+        try {
+          if (!job.issueNumber) {
+            const created = await github.createIssue(job);
+            if (created?.number) { job.issueNumber = created.number; job.state = "issue_created"; }
+          }
+          const disp = await github.dispatchWorkflow(job);
+          if (disp?.ok) {
+            job.state = "repair_dispatched";
+            dispatched = true;
+            message = `Approved and dispatched "${job.label}"${job.issueNumber ? ` (Issue #${job.issueNumber})` : ""}.`;
+          }
+        } catch (err) {
+          pushHistory(job, job.state, `Dispatch note: ${D.redact(err.message, 120)}`);
+        }
+      }
+    } else if (action === "reject" || action === "cancel") {
+      job.state = "cancelled";
+      message = `${action === "reject" ? "Rejected" : "Cancelled"} "${job.label}".`;
+      pushHistory(job, "cancelled", message);
+    } else if (action === "pause") {
+      job.pausedFromState = job.state;
+      job.state = "paused";
+      message = `Paused "${job.label}".`;
+      pushHistory(job, "paused", message);
+    } else if (action === "resume") {
+      job.state = job.pausedFromState && job.pausedFromState !== "paused" ? job.pausedFromState : "investigating";
+      delete job.pausedFromState;
+      message = `Resumed "${job.label}".`;
+      pushHistory(job, job.state, message);
+    } else if (action === "prioritize") {
+      job.priority = /^(normal|high|critical)$/.test(String(priority || "")) ? String(priority) : "critical";
+      message = `Set priority of "${job.label}" to ${job.priority}.`;
+      pushHistory(job, job.state, message);
+    }
+    job.updatedAt = ts;
+    save();
+    return { ok: true, dispatched, jobId: job.id, state: job.state, issueNumber: job.issueNumber, message, job };
+  }
+
+  return { reconcileAndDispatch, submitDeveloperIssue, manageDevelopmentTask, checkRecurrence, recordVerification, importAuditFindings, runGitHubMaintenance, summary };
 }
 
 module.exports = {

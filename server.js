@@ -526,6 +526,11 @@ const server = http.createServer(async (req, res) => {
         const r = await REPAIR_PIPELINE.submitDeveloperIssue(body, { autoDispatch: body?.autoDispatch !== false });
         return r.ok ? send(res, 200, r, undefined, noStore) : send(res, r.status || 400, r, undefined, noStore);
       }
+      if (p === "/api/owner/repairs/manage" && req.method === "POST") {
+        let body; try { body = await readBody(req, 8000); } catch { return send(res, 400, { error: "Invalid management payload." }); }
+        const r = await REPAIR_PIPELINE.manageDevelopmentTask(body || {});
+        return r.ok ? send(res, 200, r, undefined, noStore) : send(res, r.status || 400, r, undefined, noStore);
+      }
       if (p === "/api/owner/repairs/update" && req.method === "POST") {
         let body; try { body = await readBody(req, 8000); } catch { return send(res, 400, {error:"Invalid request."}); }
         const r = REPAIR_PIPELINE.recordVerification(body?.jobId, body || {});

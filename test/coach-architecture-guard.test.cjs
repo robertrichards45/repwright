@@ -18,7 +18,7 @@ test("UNIFIED_REALTIME_TOOLS schemas are valid, safe, and wired to validateToolC
   for (const tool of UNIFIED_REALTIME_TOOLS) {
     assert.equal(tool.type, "function");
     assert.match(tool.name, /^beyondrep_[a-z_]+$/);
-    assert.ok(!/owner|admin|sql|eval|exec/i.test(tool.name), `Unsafe tool exposed: ${tool.name}`);
+    assert.ok(tool.name === "beyondrep_owner_dev" || !/owner|admin|sql|eval|exec/i.test(tool.name), `Unsafe tool exposed: ${tool.name}`);
     const shortName = tool.name.replace(/^beyondrep_/, "");
     assert.ok(
       app.includes(`c.tool === "${shortName}"`) || app.includes(`c.tool==="${shortName}"`),

@@ -14371,6 +14371,13 @@ VIEWS.owner.after = () => {
     try { await ownerFetch("api/owner/feedback/status", {method:"POST", body:JSON.stringify({id:btn.dataset.ownerFbResolve, status:"resolved"})}); ownerOpsExtra.feedback = null; render(); toast("Ticket resolved."); }
     catch (e) { toast(`Not saved: ${e.message}`); }
   });
+  $$("[data-owner-dev-act]").forEach(btn => btn.onclick = async () => {
+    try {
+      const res = await ownerFetch("api/owner/repairs/manage", { method: "POST", body: JSON.stringify({ jobId: btn.dataset.ownerDevId, action: btn.dataset.ownerDevAct }) });
+      ownerOpsExtra.repairs = null; ownerOpsExtra.automation = null; render();
+      toast(res.message || `Updated (${res.state}).`);
+    } catch (e) { toast(`Action failed: ${e.message}`); }
+  });
   $("#ownerIssueDictate")?.addEventListener("click", () => {
     const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
     const desc = $("#ownerIssueDesc"), st = $("#ownerIssueStatus");
@@ -21262,6 +21269,59 @@ async function coachExecuteUnifiedTool(name, rawArgs = {}) {
     const v = verifiedCmd(r);
     render();
     return { ok: v.ok, saved: v.saved, text: v.msg || "Profile update reviewed." };
+  }
+
+  if (c.tool === "owner_dev") {
+    const key = typeof ownerKey === "function" ? await ownerKey().catch(() => "") : "";
+    if (!key) return { ok: false, saved: false, text: "Owner authorization is required for development and repair controls." };
+    try {
+      if (c.action === "status") {
+        const st = await ownerFetch("api/owner/repairs");
+        const pipe = st?.pipeline || st || {};
+        const counts = pipe.counts || {};
+        const recent = (pipe.jobs || []).slice(0, 5).map(j => `${j.label || j.id} (${j.state}${j.issueNumber ? `, #${j.issueNumber}` : ""}${j.prNumber ? `, PR #${j.prNumber}` : ""})`);
+        return {
+          ok: true, saved: false,
+          text: `Repair/dev pipeline: ${counts.investigating || 0} investigating, ${counts.active || 0} active, ${counts.awaitingApproval || 0} awaiting approval, ${counts.completed || 0} completed.${recent.length ? " Recent: " + recent.join("; ") : ""}`,
+        };
+      }
+      if (c.action === "report_defect" || c.action === "propose_improvement") {
+        const bb = window.RWBlackBox?.snapshot?.() || {};
+        const aw = typeof coachWorkoutAwareness === "function" ? coachWorkoutAwareness(3) : null;
+        const payload = {
+          kind: c.action === "propose_improvement" ? "improvement" : "defect",
+          title: c.title || String(c.description || "").slice(0, 80) || "Owner voice request",
+          category: c.category || "other",
+          priority: c.priority || "high",
+          description: c.description || c.title || "Owner voice request",
+          expected: c.expected || "",
+          actual: c.actual || "",
+          acceptanceCriteria: c.acceptanceCriteria || [],
+          appVersion: window.RW_NATIVE?.version || SERVER.appVersion || "1.5.1",
+          nativeBuild: window.RW_NATIVE?.build || "",
+          webBuild: typeof currentWebBuild === "function" ? currentWebBuild() : String(WEB_BUILD),
+          blackBox: { events: Array.isArray(bb.events) ? bb.events.slice(-15) : [] },
+          coachEvidence: aw ? JSON.stringify(aw.summaryForCoach).slice(0, 500) : "",
+        };
+        const res = await ownerFetch("api/owner/repairs/report", { method: "POST", body: JSON.stringify(payload) });
+        return {
+          ok: !!res?.ok,
+          saved: !!res?.ok,
+          text: `${res.message || "Recorded."} (Job: ${res.jobId}, state: ${res.state}${res.issueNumber ? `, Issue #${res.issueNumber}` : ""}).`,
+        };
+      }
+      const res = await ownerFetch("api/owner/repairs/manage", {
+        method: "POST",
+        body: JSON.stringify({ jobId: c.jobId, action: c.action, priority: c.priority }),
+      });
+      return {
+        ok: !!res?.ok,
+        saved: !!res?.ok,
+        text: res.message || `Updated ${res.jobId} (${res.state}).`,
+      };
+    } catch (err) {
+      return { ok: false, saved: false, text: `Owner development action rejected: ${err.message}` };
+    }
   }
 
   if (c.tool === "command") {
