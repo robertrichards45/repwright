@@ -200,7 +200,7 @@
       parameters: {
         type: "object",
         properties: {
-          scope: { type: "string", enum: ["today", "tomorrow", "week", "phase", "program"], description: "Target scope of the edit." },
+          scope: { type: "string", enum: ["today", "tomorrow", "week", "next_week", "phase", "program"], description: "Target scope: week means this week only; next_week means the following training week only. Use next_week for requests that specifically name next week." },
           programName: { type: "string", description: "Optional saved program title or participant name (e.g. \"Wife's 12-Week Strength\") when modifying a non-active saved program instead of the user's active plan." },
           programId: { type: "string", description: "Optional saved program id when targeting a specific saved program." },
           operations: {
@@ -249,8 +249,8 @@
       parameters: {
         type: "object",
         properties: {
-          action: { type: "string", enum: ["move_day", "skip_day", "swap_days", "add_day", "rename_day", "training_days", "rest_days", "shift_days", "deload", "missed"], description: "Schedule action." },
-          fromDay: { type: "string", description: "Source weekday or workout day name." },
+          action: { type: "string", enum: ["move_day", "skip_day", "swap_days", "add_day", "rename_day", "training_days", "rest_days", "shift_days", "deload", "missed"], description: "For a request to remove, cancel, or skip a whole workout on today or tomorrow, use skip_day with fromDay today or tomorrow. Do not remove its exercises individually; the calendar workout and its warm-up and cooldown must go together." },
+          fromDay: { type: "string", description: "Source weekday or workout day name, or today/tomorrow for one-time skip_day." },
           toDay: { type: "string", description: "Target weekday or workout day name." },
           scope: { type: "string", enum: ["week", "phase", "program"], description: "Move, swap or skip_day: week for a one-time change; phase or program only when requested. Omit when unclear (the app asks)." },
           name: { type: "string", description: "New workout day name for rename_day." },
@@ -525,7 +525,7 @@
 
     if (shortName === "workout_edit") {
       const scope = String(args.scope || "").trim();
-      if (!["today", "tomorrow", "week", "phase", "program"].includes(scope)) return { ok: false, error: "Unsupported workout_edit scope." };
+      if (!["today", "tomorrow", "week", "next_week", "phase", "program"].includes(scope)) return { ok: false, error: "Unsupported workout_edit scope." };
       const ops = Array.isArray(args.operations) ? args.operations.slice(0, 25).filter(o => o && typeof o === "object") : [];
       if (!ops.length) return { ok: false, error: "workout_edit requires at least one structured operation." };
       const fresh = ops.find(o => o.op === "new_plan");
