@@ -2749,6 +2749,51 @@
     const n = Number(m[2]);
     return Number.isInteger(n) && n >= 1 && n <= 52 ? {week:n} : null;
   }
+  // "Add a deload every 4th week", "deload every four weeks", "make every fourth week a deload". every is the
+  // cadence in weeks (2 to 52); weeks of the program that are a multiple of it become deload weeks.
+  function parseDeloadEvery(text) {
+    const t = listWords(text);
+    if (!t || String(text).includes("?") || !/\bdeload/.test(t) || ADVICE.test(t)) return null;
+    const N = "(\\d{1,2}(?:st|nd|rd|th)?|second|third|fourth|fifth|sixth|seventh|eighth|ninth|tenth|other|two|three|four|five|six|seven|eight|nine|ten)";
+    const D = "(?:a |my )?deload(?: week)?";
+    const EVERY = `every ${N}(?: weeks?)?`;
+    const m = new RegExp(`^(?:add|schedule|plan|put in|give me|i want|i'd like|let's do|lets do|do|take|start|program in|build in) ${D} ${EVERY}(?: (?:from now on|going forward|for the rest of (?:the |my )?(?:program|plan)))?$`).exec(t) ||
+      new RegExp(`^deload ${EVERY}(?: (?:from now on|going forward|for the rest of (?:the |my )?(?:program|plan)))?$`).exec(t) ||
+      new RegExp(`^(?:make|turn|set) every ${N}(?: weeks?)? (?:into |as )?${D}$`).exec(t) ||
+      new RegExp(`^every ${N}(?: weeks?)? should be ${D}$`).exec(t);
+    if (!m) return null;
+    const w = m[1];
+    const words = {other:2, two:2, three:3, four:4, five:5, six:6, seven:7, eight:8, nine:9, ten:10,
+      second:2, third:3, fourth:4, fifth:5, sixth:6, seventh:7, eighth:8, ninth:9, tenth:10};
+    const n = words[w] ?? Number(String(w).replace(/(?:st|nd|rd|th)$/, ""));
+    return Number.isInteger(n) && n >= 2 && n <= 52 ? {every:n} : null;
+  }
+  // A deload in every week of the program that is a multiple of every, from currentWeek on. Weeks that are
+  // already deloads, have passed, or have nothing left to lighten are left alone. skip maps a week to the days
+  // already done or running in it.
+  function planDeloadEvery(program, {every, currentWeek, skip = {}, units = "lb"}, library = []) {
+    const nthWord = n => `${n}${n % 100 >= 11 && n % 100 <= 13 ? "th" : ["th","st","nd","rd"][n % 10] || "th"}`;
+    const total = program.weeksTotal || Math.max(...program.blocks.flatMap(b => b.weeks));
+    if (!Number.isInteger(every) || every < 2) return {invalid:"Name how often to deload, every 2nd week or more. Nothing changed.", reason:"range"};
+    if (every > total) return {invalid:`Your program has ${total} weeks, so it has no ${nthWord(every)} week to lighten. Nothing changed.`, reason:"range"};
+    let next = program, count = 0, already = 0;
+    const rows = [], weeks = [];
+    for (let week = every; week <= total; week += every) {
+      if (week < currentWeek) continue;
+      const one = planDeload(next, {week, currentWeek, skip:skip[week] || [], units}, library);
+      if (one.invalid) { if (one.reason === "already") already++; continue; }
+      next = one.next; count += one.count; weeks.push(week);
+      for (const row of one.rows) if (rows.length < 7) rows.push(row);
+    }
+    if (!weeks.length) {
+      const left = [];
+      for (let week = every; week <= total; week += every) if (week >= currentWeek) left.push(week);
+      return {invalid:!left.length ? `Every ${nthWord(every)} week of your program has already passed. Nothing changed.`
+        : already === left.length ? `Every ${nthWord(every)} week left in your program is already a deload week. Nothing changed.`
+        : `There’s no strength work left to lighten in every ${nthWord(every)} week. Nothing changed.`, reason:already === left.length && left.length ? "already" : "nothing"};
+    }
+    return {next, rows, count, weeks:[weeks[0], weeks[weeks.length - 1]], deloadWeeks:weeks, already};
+  }
   // One lighter week: working sets drop by about 40% (main lifts keep at least 2) and planned weights by about
   // 10% (RPE by 2, percentages by 10 points). Warm-ups, cardio and every other week stay as they are. Days the
   // caller lists in skip (already done or running) are left alone.
@@ -5928,7 +5973,7 @@
   }
 
   const api = {normalize, scopeOf, intent, parseRelativeLoad, parseStartTodayWorkout, parseResumeActiveWorkout, isUnsupportedWorkoutStart, matchExercise, parseHistoryCorrection, planHistoryCorrection, parseExactSidedHistoryCorrection, isExactSidedHistoryLead, planReplace,parseFuturePhaseTarget,parseFuturePhaseActivity,parseFuturePhaseRoutine,parseFuturePhaseRoutineBundle,planFuturePhaseTarget,planFuturePhaseRoutineBundle,
-    planEquipmentCap, planShorten, cardioSeconds, cardioInterval, planDays, parseAddTrainingDay, planPrescription, planSetTarget, parseSetTargetChange, parseExerciseListChange, planExerciseListChange, parseExerciseMove, planExerciseMove, parseExerciseOrder, planExerciseOrder, parseSuperset, planSuperset, parseTrainingDays, planTrainingDays, parseScheduleShift, parseDayMove, parseDayCopy, planDayMove, namedPlanDay, parseDayRemove, planDayRemove, parseDayRename, planDayRename, parseBulkLoad, planBulkLoad, parseDeload, planDeload, parseBuildToday, parseNoOutdoor, parseGearToday, parseRebuild, parseEmphasis, planEmphasis, parseNeverExercise, parseTravel, travelWindow, parseEasierToday, parseIntensity, planIntensity, parseScopedPrescription, activeSetTargets, materializeSetTargets, storeSetTargets, setTargetsSummary, normalizeSetRows, startingSetRows, planComparableFeedbackIncrease, parseRemaining, singleSetTargetEdit, parseSkipWorkingSet, extractProposal, applyOperations, estimateDayMinutes, feedbackSignals, feedbackProposal, hasWorkoutFeedbackWarning, explicitEffortOwner, automaticEffortReply, automaticCardioEarlyReply, parseReplace, matchReplacement,
+    planEquipmentCap, planShorten, cardioSeconds, cardioInterval, planDays, parseAddTrainingDay, planPrescription, planSetTarget, parseSetTargetChange, parseExerciseListChange, planExerciseListChange, parseExerciseMove, planExerciseMove, parseExerciseOrder, planExerciseOrder, parseSuperset, planSuperset, parseTrainingDays, planTrainingDays, parseScheduleShift, parseDayMove, parseDayCopy, planDayMove, namedPlanDay, parseDayRemove, planDayRemove, parseDayRename, planDayRename, parseBulkLoad, planBulkLoad, parseDeload, planDeload, parseDeloadEvery, planDeloadEvery, parseBuildToday, parseNoOutdoor, parseGearToday, parseRebuild, parseEmphasis, planEmphasis, parseNeverExercise, parseTravel, travelWindow, parseEasierToday, parseIntensity, planIntensity, parseScopedPrescription, activeSetTargets, materializeSetTargets, storeSetTargets, setTargetsSummary, normalizeSetRows, startingSetRows, planComparableFeedbackIncrease, parseRemaining, singleSetTargetEdit, parseSkipWorkingSet, extractProposal, applyOperations, estimateDayMinutes, feedbackSignals, feedbackProposal, hasWorkoutFeedbackWarning, explicitEffortOwner, automaticEffortReply, automaticCardioEarlyReply, parseReplace, matchReplacement,
     parseEquipmentCap, parseDays, parseTime, parseCardioSection, parseCardioSplit, parseActivePhaseActivity, parseActivePhaseRoutine, parseActivePhaseRoutineBundle, parseUnscopedPhaseRoutineBundle, allocateCardioSplit, cardioSectionTiming, cardioMachine, parseGym, parseNamedSetCorrection, parseCurrentNamedSetStatus, parseNextSetTargets, parseNamedSavedSetNote, isNamedSetNoteReadRequest, parseCurrentNamedRoundStatus, parseSavedPortionIntake, parseBodyMeasurementReport, coachWorkoutRemainingRequested, parseGuidedPortionSnapshot, parseNutrition, planNutrition, scopeQuestion, weekRange, isolateWeeks};
   api.cardioExercise = cardioExercise;
   api.shiftSessionTime = shiftSessionTime;
