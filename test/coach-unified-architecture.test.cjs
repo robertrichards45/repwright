@@ -29,6 +29,17 @@ test("Unified Coach Tool Registry validates all user-facing domains and blocks u
   assert.equal(U.validateToolCall("beyondrep_profile", {}).ok, false);
   assert.equal(U.validateToolCall("beyondrep_schedule", { action: "training_days", days: ["Monday", "Wednesday", "Friday"] }).ok, true);
   assert.equal(U.validateToolCall("beyondrep_schedule", { action: "training_days", days: [] }).ok, false);
+  assert.deepEqual(U.validateToolCall("beyondrep_schedule", { action: "rest_days", days: ["Wednesday", "sun"] }).call, { tool: "schedule", action: "rest_days", days: ["wednesday", "sunday"] });
+  assert.equal(U.validateToolCall("beyondrep_schedule", { action: "rest_days", days: ["Funday"] }).ok, false);
+  assert.equal(U.validateToolCall("beyondrep_schedule", { action: "rest_days", days: ["Monday", "monday"] }).ok, false);
+  assert.deepEqual(U.validateToolCall("beyondrep_schedule", { action: "shift_days", count: -1 }).call, { tool: "schedule", action: "shift_days", count: -1 });
+  assert.equal(U.validateToolCall("beyondrep_schedule", { action: "shift_days", count: 3 }).ok, false);
+  assert.equal(U.validateToolCall("beyondrep_schedule", { action: "shift_days", count: 0 }).ok, false);
+  assert.deepEqual(U.validateToolCall("beyondrep_schedule", { action: "deload", every: 4 }).call, { tool: "schedule", action: "deload", every: 4 });
+  assert.deepEqual(U.validateToolCall("beyondrep_schedule", { action: "deload", week: "Next" }).call, { tool: "schedule", action: "deload", week: "next" });
+  assert.deepEqual(U.validateToolCall("beyondrep_schedule", { action: "deload", week: 6 }).call, { tool: "schedule", action: "deload", week: "6" });
+  for (const bad of [{ action: "deload" }, { action: "deload", every: 1 }, { action: "deload", week: "60" }, { action: "deload", week: "next", every: 4 }])
+    assert.equal(U.validateToolCall("beyondrep_schedule", bad).ok, false, JSON.stringify(bad));
   assert.equal(U.validateToolCall("beyondrep_set", { action: "log", reps: 8, weight: 185, unit: "lb" }).ok, true);
   assert.equal(U.validateToolCall("beyondrep_set", { action: "log", reps: 9999 }).ok, false);
   assert.equal(U.validateToolCall("beyondrep_body", { action: "log", metric: "weight", value: 182.5, unit: "lb" }).ok, true);

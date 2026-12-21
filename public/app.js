@@ -21405,6 +21405,22 @@ async function coachExecuteUnifiedTool(name, rawArgs = {}) {
       if (route?.ambiguous) return { ok: false, saved: false, text: "Multiple matching days found; clarify which day." };
       return { ok: true, saved: false, pending: !!pendingCoachChange(), text: `Prepared ${c.action} schedule review.` };
     }
+    // Rest days, a shift of every workout and deload weeks go straight to their reviewed handlers.
+    if (c.action === "rest_days" || c.action === "shift_days" || c.action === "deload") {
+      if (!p) return { ok: false, saved: false, text: "There's no saved program to change yet." };
+      const before = pendingCoachChange();
+      if (c.action === "rest_days") {
+        const rest = (c.days || []).map(d => ["sunday","monday","tuesday","wednesday","thursday","friday","saturday"].indexOf(d)).filter(d => d >= 0);
+        await coachTrainingDays(null, { dows: [0, 1, 2, 3, 4, 5, 6].filter(d => !rest.includes(d)), rest });
+      } else if (c.action === "shift_days") await coachScheduleShift(null, { shift: c.count });
+      else if (c.every) await coachDeloadEvery(null, { every: c.every });
+      else await coachDeload(null, { week: c.week === "this" || c.week === "next" ? c.week : Number(c.week) });
+      render();
+      const pending = pendingCoachChange();
+      if (pending && pending !== before) return { ok: true, saved: false, pending: true, text: `Prepared ${c.action.replace("_", " ")} review.` };
+      const said = typeof CHAT !== "undefined" && Array.isArray(CHAT) ? String(CHAT.at(-1)?.content || "").slice(0, 300) : "";
+      return { ok: false, saved: false, text: said || "Nothing changed." };
+    }
     const cmdMap = {
       move_day: `move ${c.fromDay || "today"}'s workout to ${c.toDay || "tomorrow"}`,
       skip_day: `skip ${c.fromDay || "today"}'s workout this week`,
@@ -25514,48 +25530,10 @@ async function coachChangeTurnInner(q, stage = "all") {
   // "Move tomorrow's workout to Friday" names one date: that weekday's workout, this week only.
   // "Move all my workouts one day later": every planned workout moves by that many days, from next week.
   const scheduleShift=C.parseScheduleShift(q);
-  if(scheduleShift){
-    const p=prog();
-    if(!p){await coachPost(q,"You don’t have a saved program to change yet. Start one in Plan, or ask me to build one.");return true;}
-    const n=Math.abs(scheduleShift.shift),offeredWeek=curWeek();
-    await offerProgramPlan(q,C.planTrainingDays(p,{shift:scheduleShift.shift,currentWeek:offeredWeek}),
-      {title:`Move every workout ${n} ${n===1?"day":"days"} ${scheduleShift.shift>0?"later":"earlier"}`,label:"From next week",reason:"Each workout keeps its exercises and its order in the week. This week stays as it is, so nothing already done or running moves.",
-        revalidate:async()=>curWeek()===offeredWeek,revalidateFailure:"A new training week has started since this review. Ask again so this week stays as it is. Nothing changed."});
-    return true;
-  }
+  if(scheduleShift){await coachScheduleShift(q,scheduleShift);return true;}
   // "I want to train Monday, Wednesday and Friday": every planned workout moves onto those weekdays, in order, from next week.
   const trainingDays=C.parseTrainingDays(q);
-  if(trainingDays){
-    const p=prog();
-    if(!p){await coachPost(q,"You don’t have a saved program to change yet. Start one in Plan, or ask me to build one.");return true;}
-    const join=names=>names.length>2?`${names.slice(0,-1).join(", ")} and ${names.at(-1)}`:names.join(" and ");
-    const list=join(trainingDays.dows.map(d=>DOWL[d])),rest=trainingDays.rest?join([...trainingDays.rest].sort((a,b)=>(a+6)%7-(b+6)%7).map(d=>DOWL[d])):null;
-    // The review is for the weeks after this one: if a new program week starts before it's confirmed, ask again.
-    const offeredWeek=curWeek(),plan=C.planTrainingDays(p,{dows:trainingDays.dows,currentWeek:offeredWeek});
-    // "Make Wednesday and Sunday my rest days" leaves the other weekdays to train on, so the count is said in rest days.
-    if(rest&&plan.reason==="count"){
-      const off=7-plan.planDays;
-      // Rest days that already have no workout in the weeks ahead need no change; one rest day that has a workout
-      // can be freed by moving that workout to a day the plan leaves open.
-      const ahead=p.blocks.filter(b=>b.weeks.some(w=>w>offeredWeek)).flatMap(b=>b.days);
-      const busy=trainingDays.rest.filter(d=>ahead.some(x=>x.dow===d));
-      if(!busy.length){
-        await coachPost(q,`${rest} ${trainingDays.rest.length===1?"is already a rest day":"are already rest days"} in your plan from next week. It has ${plan.planDays} training ${plan.planDays===1?"day":"days"} a week, so it has ${off} rest ${off===1?"day":"days"} in all. Nothing changed.`);
-        return true;
-      }
-      if(trainingDays.rest.length===1){
-        const d=busy[0],name=ahead.find(x=>x.dow===d)?.name,free=[1,2,3,4,5,6,0].find(x=>x!==d&&!ahead.some(y=>y.dow===x));
-        await coachPost(q,`Your plan has ${plan.planDays} training ${plan.planDays===1?"day":"days"} a week, so it already has ${off} rest days. ${DOWL[d]} has ${name?`your ${name} workout`:"a workout"}. To keep ${DOWL[d]} free, say “move my ${DOWL[d]} workout to ${free!=null?DOWL[free]:"another day"} every week”. Nothing changed.`);
-        return true;
-      }
-      await coachPost(q,`Your plan has ${plan.planDays} training ${plan.planDays===1?"day":"days"} a week, so it has ${off} rest ${off===1?"day":"days"}, not ${trainingDays.rest.length}. Name ${off} rest ${off===1?"day":"days"}, or say “make my plan ${trainingDays.dows.length} days a week” first. Nothing changed.`);
-      return true;
-    }
-    await offerProgramPlan(q,plan,
-      {title:rest?`Make ${rest} your rest ${trainingDays.rest.length===1?"day":"days"}`:`Train on ${list}`,label:"From next week",reason:"Each workout keeps its exercises and its place in the week's order. This week stays as it is, so nothing already done or running moves.",
-        revalidate:async()=>curWeek()===offeredWeek,revalidateFailure:"A new training week has started since this review. Ask again so this week stays as it is. Nothing changed."});
-    return true;
-  }
+  if(trainingDays){await coachTrainingDays(q,trainingDays);return true;}
   // "Can we move tomorrow's workout to Friday?" is the same request asked politely.
   let dayMoveWords=/^(?:can|could) (?:we|you|i) (?:please )?(?:move|switch|shift|push|swap)\b/i.test(q)?q.replace(/^(?:can|could) (?:we|you|i) (?:please )?/i,"").replace(/\?\s*$/,""):q;
   const relativeDay=/\b(today|tomorrow)(?:'s|’s|s)? (workout|session|training)\b/i.exec(q);
@@ -26868,6 +26846,52 @@ async function coachSuperset(q,request){
 // "Copy my Monday workout to Saturday" uses the same path with copy set: Monday stays as it is,
 // so only the new day has to be free, unstarted and still ahead.
 
+// "Move all my workouts one day later": every planned workout moves by that many days, from next week. Also the
+// structured schedule tool's shift_days action, which passes no message (q is null).
+async function coachScheduleShift(q,scheduleShift){
+  const C=RWCoachActions;
+  const p=prog();
+  if(!p){await coachPost(q,"You don’t have a saved program to change yet. Start one in Plan, or ask me to build one.");return true;}
+  const n=Math.abs(scheduleShift.shift),offeredWeek=curWeek();
+  await offerProgramPlan(q,C.planTrainingDays(p,{shift:scheduleShift.shift,currentWeek:offeredWeek}),
+    {title:`Move every workout ${n} ${n===1?"day":"days"} ${scheduleShift.shift>0?"later":"earlier"}`,label:"From next week",reason:"Each workout keeps its exercises and its order in the week. This week stays as it is, so nothing already done or running moves.",
+      revalidate:async()=>curWeek()===offeredWeek,revalidateFailure:"A new training week has started since this review. Ask again so this week stays as it is. Nothing changed."});
+  return true;
+}
+// "I want to train Monday, Wednesday and Friday" or "make Wednesday and Sunday my rest days": every planned workout
+// moves onto the training weekdays, in order, from next week. Also the structured schedule tool's rest_days action.
+async function coachTrainingDays(q,trainingDays){
+  const C=RWCoachActions;
+  const p=prog();
+  if(!p){await coachPost(q,"You don’t have a saved program to change yet. Start one in Plan, or ask me to build one.");return true;}
+  const join=names=>names.length>2?`${names.slice(0,-1).join(", ")} and ${names.at(-1)}`:names.join(" and ");
+  const list=join(trainingDays.dows.map(d=>DOWL[d])),rest=trainingDays.rest?join([...trainingDays.rest].sort((a,b)=>(a+6)%7-(b+6)%7).map(d=>DOWL[d])):null;
+  // The review is for the weeks after this one: if a new program week starts before it's confirmed, ask again.
+  const offeredWeek=curWeek(),plan=C.planTrainingDays(p,{dows:trainingDays.dows,currentWeek:offeredWeek});
+  // "Make Wednesday and Sunday my rest days" leaves the other weekdays to train on, so the count is said in rest days.
+  if(rest&&plan.reason==="count"){
+    const off=7-plan.planDays;
+    // Rest days that already have no workout in the weeks ahead need no change; one rest day that has a workout
+    // can be freed by moving that workout to a day the plan leaves open.
+    const ahead=p.blocks.filter(b=>b.weeks.some(w=>w>offeredWeek)).flatMap(b=>b.days);
+    const busy=trainingDays.rest.filter(d=>ahead.some(x=>x.dow===d));
+    if(!busy.length){
+      await coachPost(q,`${rest} ${trainingDays.rest.length===1?"is already a rest day":"are already rest days"} in your plan from next week. It has ${plan.planDays} training ${plan.planDays===1?"day":"days"} a week, so it has ${off} rest ${off===1?"day":"days"} in all. Nothing changed.`);
+      return true;
+    }
+    if(trainingDays.rest.length===1){
+      const d=busy[0],name=ahead.find(x=>x.dow===d)?.name,free=[1,2,3,4,5,6,0].find(x=>x!==d&&!ahead.some(y=>y.dow===x));
+      await coachPost(q,`Your plan has ${plan.planDays} training ${plan.planDays===1?"day":"days"} a week, so it already has ${off} rest days. ${DOWL[d]} has ${name?`your ${name} workout`:"a workout"}. To keep ${DOWL[d]} free, say “move my ${DOWL[d]} workout to ${free!=null?DOWL[free]:"another day"} every week”. Nothing changed.`);
+      return true;
+    }
+    await coachPost(q,`Your plan has ${plan.planDays} training ${plan.planDays===1?"day":"days"} a week, so it has ${off} rest ${off===1?"day":"days"}, not ${trainingDays.rest.length}. Name ${off} rest ${off===1?"day":"days"}, or say “make my plan ${trainingDays.dows.length} days a week” first. Nothing changed.`);
+    return true;
+  }
+  await offerProgramPlan(q,plan,
+    {title:rest?`Make ${rest} your rest ${trainingDays.rest.length===1?"day":"days"}`:`Train on ${list}`,label:"From next week",reason:"Each workout keeps its exercises and its place in the week's order. This week stays as it is, so nothing already done or running moves.",
+      revalidate:async()=>curWeek()===offeredWeek,revalidateFailure:"A new training week has started since this review. Ask again so this week stays as it is. Nothing changed."});
+  return true;
+}
 // "Make next week a deload", "deload week 6": one lighter week through the review card and undo. Workouts
 // already done or running in that week stay as they are; the weeks around it don't change.
 async function coachDeload(q,request){

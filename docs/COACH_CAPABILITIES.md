@@ -2,7 +2,7 @@
 
 Generated from `public/coach-capabilities.js` by `node test/coach-capabilities.test.cjs --write`. Do not edit by hand.
 
-54 application functions: 47 supported, 4 partial, 0 missing, 3 excluded on purpose.
+57 application functions: 50 supported, 4 partial, 0 missing, 3 excluded on purpose.
 
 | Domain | Function | Read | Write | Verify | Undo | How Coach reaches it | Risk | Status |
 |---|---|---|---|---|---|---|---|---|
@@ -26,7 +26,10 @@ Generated from `public/coach-capabilities.js` by `node test/coach-capabilities.t
 | Program | Rename a planned workout in every week | yes | yes | yes | yes | tool:schedule | confirm | supported |
 | Program | Pair two planned lifts as a superset, or take them apart | yes | yes | yes | yes | tool:workout_edit | confirm | supported |
 | Program | Move every planned workout onto the weekdays named, in order, from next week | yes | yes | yes | yes | tool:schedule | confirm | supported |
-| Program | Make every Nth week of the program a lighter deload week, from this week on | yes | yes | yes | yes | tool:workout_edit | confirm | supported |
+| Program | Make every Nth week of the program a lighter deload week, from this week on | yes | yes | yes | yes | tool:schedule | confirm | supported |
+| Program | Make one week of the program a lighter deload week | yes | yes | yes | yes | tool:schedule | confirm | supported |
+| Program | Name the rest weekdays; the other weekdays become the training days from next week | yes | yes | yes | yes | tool:schedule | confirm | supported |
+| Program | Move every planned workout one or two days later or earlier from next week | yes | yes | yes | yes | tool:schedule | confirm | supported |
 | Program | Handle a missed workout (do it today or skip) | yes | yes | yes | — | tool:schedule | confirm | supported |
 | History | Past workouts by date or exercise | yes | — | — | — | read:history | routine | supported |
 | History | Progress and bests for an exercise | yes | — | — | — | read:exercise | routine | supported |

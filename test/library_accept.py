@@ -24,6 +24,10 @@ async def main():
         await expect(more).to_have_attribute("open", "")
 
         async def shown(muscle, pattern, q):
+            # The muscle and pattern filters sit in the "More filters" panel: open it again if a redraw has closed it.
+            if not await page.locator("#libM").is_visible():
+                await page.locator("details.lib-more summary").click()
+                await expect(page.locator("#libM")).to_be_visible()
             await page.select_option("#libM", muscle); await page.select_option("#libP", pattern)
             await page.locator("#libQ").fill(q); await page.wait_for_timeout(250)
             return await page.inner_text("main")
