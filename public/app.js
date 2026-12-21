@@ -17637,7 +17637,7 @@ function coachChangeProtocol(question) {
   const schedule = weekBlock ? plannedDays(weekBlock).map(d => `${DOWL[d.dow]}: ${d.name}`).join("; ") : "";
   const today = wants && ACTIVE ? `\nToday's workout in progress (copy names exactly; use scope "today" for changes to it): ${ACTIVE.exercises.filter(e => !e.skipped).map(e => e.name).join("; ")}.` : "";
   const names = wants ? `${today}\nPlan exercises (copy names exactly): ${planNames.join("; ")}.\nPlan day names (for add/remove "day"): ${dayNames.join("; ")}.${schedule ? `\nThis week's schedule (program week ${curWeek()}): ${schedule}. Today is ${DOWL[trainingDate().getDay()]}, ${ymd(trainingDate())}.` : ""}\nExercise examples that fit their equipment and movement rules: ${library.slice(0, 260).join("; ")}. The app searches and validates the complete eligible exercise database; these examples are not an allowlist. You may name another real library exercise, and the app will resolve its exact name or recognized alternative name.${followUp ? "\nThe athlete is asking you to make the change you just recommended. Propose it now as a change block, with the exercise name; do not reject it only because it isn't in this examples list." : ""}` : "";
-  return wants ? `You have full authorized control over BeyondRep's user-facing features through your native \`beyondrep_*\` tools (\`beyondrep_plan_edit\` — the general plan editor for ANY change to what is on planned days: add a day (a cardio day on top of a five-day week), replace or append to a day's exercises and cardio blocks, make days rest days, rename days or the plan, this week only or every week from now on; days you don't list stay exactly as they are; use it whenever no more specific operation fits — \`beyondrep_schedule\` including \`add_day\` with \`exercises\`/\`workoutType\`/\`programName\`, \`beyondrep_workout_edit\`, \`beyondrep_program_build\`, \`beyondrep_workout\`, \`beyondrep_set\`, \`beyondrep_nutrition\`, \`beyondrep_hydration\`, \`beyondrep_profile\`, \`beyondrep_gym\`, \`beyondrep_reminders\`, \`beyondrep_body\`, \`beyondrep_memory\`, \`beyondrep_timer\`, \`beyondrep_music\`, \`beyondrep_navigate\`, \`beyondrep_autonomy\`, \`beyondrep_read\`, \`beyondrep_batch\`) as well as \`beyondrep-change\` proposals. Never claim you cannot add a cardio day, edit schedule days, update nutrition, change settings, or modify workouts — call the appropriate \`beyondrep_*\` tool directly with the user's structured details so the app can review, confirm, execute, and verify it. Never say a change is saved before the app confirms it. When proposing via \`beyondrep-change\`, explain the change in plain words, then add one fenced block:
+  return wants ? `You have full authorized control over BeyondRep's user-facing features through your native \`beyondrep_*\` tools (\`beyondrep_plan_edit\` — the general plan editor for ANY change to what is on planned days: add a day (a cardio day on top of a five-day week), replace or append to a day's exercises and cardio blocks, make days rest days, rename days or the plan, this week only or every week from now on; days you don't list stay exactly as they are; use it whenever no more specific operation fits; \`beyondrep_settings\` — ANY app setting (appearance, accent color, text size, units, rest, plates, Coach name/style/voice/intensity/autonomy, Guided Coach behavior, nutrition and Today cards), several at once; \`beyondrep_history_edit\` — fix ANY logged workout (sets, weights, reps, RIR, add/remove/replace exercises, name, note, date/time/duration, delete it) or log a missed one; \`beyondrep_food_edit\` — change or delete ANY food diary entry on any day (name, calories, macros, fiber, sugar, sodium); \`beyondrep_plan_create\` — build a brand-new plan exactly as the user dictates (any days, exercises, phases, length; for them or someone else); exercises not in the library can be created with newExercise in plan_edit, plan_create and history_edit — \`beyondrep_schedule\` including \`add_day\` with \`exercises\`/\`workoutType\`/\`programName\`, \`beyondrep_workout_edit\`, \`beyondrep_program_build\`, \`beyondrep_workout\`, \`beyondrep_set\`, \`beyondrep_nutrition\`, \`beyondrep_hydration\`, \`beyondrep_profile\`, \`beyondrep_gym\`, \`beyondrep_reminders\`, \`beyondrep_body\`, \`beyondrep_memory\`, \`beyondrep_timer\`, \`beyondrep_music\`, \`beyondrep_navigate\`, \`beyondrep_autonomy\`, \`beyondrep_read\`, \`beyondrep_batch\`) as well as \`beyondrep-change\` proposals. Never claim you cannot change something in the app: plans, days, settings, History, nutrition, workouts, exercises. The only things you don't change are AI/privacy consent, OS permissions, purchases and subscriptions, and account security; say so plainly if asked. Never claim you cannot add a cardio day, edit schedule days, update nutrition, change settings, or modify workouts — call the appropriate \`beyondrep_*\` tool directly with the user's structured details so the app can review, confirm, execute, and verify it. Never say a change is saved before the app confirms it. When proposing via \`beyondrep-change\`, explain the change in plain words, then add one fenced block:
 \`\`\`beyondrep-change
 {"title":"short title","reason":"one sentence","scope":"program|phase|week|tomorrow|today","operations":[{"op":"replace","from":"exercise","to":"exercise"},{"op":"replace","from":"lift","to":"cardio machine","minutes":20},{"op":"replace","from":"cardio machine","to":"lift","sets":3,"reps":"8"},{"op":"prescribe","exercise":"name","sets":4,"reps":"5","load":"185 lb","rest":180,"note":"optional"},{"op":"add","day":"day name","exercise":"name","sets":3,"reps":"10","rest":90},{"op":"remove","exercise":"name","day":"day name"},{"op":"days","days":4},{"op":"minutes","minutes":45}]}
 For the workout in progress use scope "today" (a change with no time named during a running workout is for today). Today also accepts {"op":"add","exercise":"name","sets":3,"reps":"10"} (cardio: "minutes":10), {"op":"order","exercise":"name","before":"other name"}, {"op":"move","exercise":"name","position":"next|last"}, and prescribe with any of sets, reps, load ("185 lb") and rest (seconds). Small changes to today are applied at once by the app when the athlete allows it, and the app reports exactly what changed, so say what you're changing and why, never that it's done. "Do that for tomorrow too" means the same operations with scope "tomorrow"; "go back to what we had" means they want the last change undone — tell them to say "undo that".
@@ -21477,12 +21477,14 @@ async function coachExecuteUnifiedTool(name, rawArgs = {}) {
       const b = await COACH_READS.body();
       return { ok: true, saved: false, text: `Body metrics: ${JSON.stringify(b)}` };
     }
-    const key = c.metric === "bodyfat" ? "bodyFat" : c.metric === "weight" ? "weight" : c.metric;
-    if (typeof coachBodyMeasurement === "function" && RWBody?.fields?.[key]) {
+    const key = c.metric;
+    // Today's new reading keeps its own review; corrections, removals and other days go through the general editor.
+    if (c.action === "log" && (c.date || "today") === "today" && typeof coachBodyMeasurement === "function" && RWBody?.fields?.[key]) {
       await coachBodyMeasurement(null, { key, value: c.value, unit: c.unit });
       render();
       return { ok: true, saved: false, pending: !!pendingCoachChange(), text: `Prepared ${RWBody.fields[key][0]} update (${c.value} ${c.unit}) for review.` };
     }
+    if (typeof coachBodyEdit === "function" && RWBody?.fields?.[key]) return coachBodyEdit(c);
     return { ok: false, saved: false, text: "Body measurement handler is unavailable on this screen." };
   }
 
@@ -21685,6 +21687,10 @@ async function coachExecuteUnifiedTool(name, rawArgs = {}) {
   }
 
   if (c.tool === "plan_edit") return coachPlanEdit(c);
+  if (c.tool === "settings") return coachSettingsChange(c);
+  if (c.tool === "history_edit") return coachHistoryEditTool(c);
+  if (c.tool === "plan_create") return coachPlanCreateTool(c);
+  if (c.tool === "food_edit") return coachFoodEditTool(c);
 
   if (c.tool === "set" && c.action === "correct_history") {
     // A finished earlier workout, through the same reviewed history planner as "yesterday my bench was 185 for 8 on
@@ -22267,7 +22273,8 @@ async function coachRunToolAction(c){
   else if(c.tool==="nutrition_target")await coachToolNutritionTarget(c);
   else if(COACH_TOOL_NAMES.has(c.tool)&&c.tool!=="command"){
     const r=await coachExecuteUnifiedTool(c.tool,c);
-    if(r?.text)await coachPost(null,r.text);
+    // A change waiting for confirmation is already on screen as its review card; the text is for the AI.
+    if(r?.text&&!r.pending)await coachPost(null,r.text);
     else if(r&&!r.ok)await coachPost(null,"That action couldn’t be verified, so nothing changed.");
   }
   else await coachPost(null,"Coach asked for an action the app doesn’t have. Nothing changed for it.");
@@ -23382,6 +23389,51 @@ async function coachActiveWrite(P,{lease}={}) {
     :{type:"active",before:P.expectedWorkout,after:applied}};
 }
 const COACH_UNDO = {
+  async coachFoodEdit(u) {
+    const r = await RWDB.replaceFoodEntry(u.day, u.id, u.after, JSON.parse(u.before));
+    if (Array.isArray(r?.meals)) { FOOD[u.day] = r.meals; if (route() === "fuel") render(); }
+    return r?.saved ? {ok:true, message:"That food entry is back the way it was."} : {ok:false, message:"That entry changed after Coach's edit. Check Nutrition."};
+  },
+  async coachFoodRestore(u) {
+    const entry = JSON.parse(u.entry), list = await RWDB.appendFoodEntries(u.day, [entry]);
+    FOOD[u.day] = list; if (route() === "fuel") render();
+    return list.some(e => e?.id === entry.id) ? {ok:true, message:`${entry.name || "That food"} is back in the diary.`} : {ok:false, message:"I couldn't put it back. Check Nutrition."};
+  },
+  async coachSettings(u) {
+    const r = await coachSettingsWrite(u.writes);
+    return r.ok ? {ok:true, message:"Those settings are back the way they were."} : r;
+  },
+  async coachHistory(u) {
+    const before = JSON.parse(u.before), now = SESS.find(x => x.id === u.id);
+    if (!now || JSON.stringify(now) !== u.after) return {ok:false, message:"That workout changed after Coach's edit. Check History."};
+    const r = await coachHistoryWrite(u.id, u.after, before, now.start, [...now.exercises, ...before.exercises].map(e => [e.exId, e.loadBasis || ""]));
+    return r.ok ? {ok:true, message:"That workout is back the way it was."} : r;
+  },
+  async coachHistoryRestore(u) {
+    const session = JSON.parse(u.session);
+    if (await RWDB.get("sessions", session.id)) return {ok:false, message:"That workout is already in History."};
+    await RWDB.put("sessions", session.id, session);
+    if (session.source === "health") await forgetHealthImportDeleted(session); else cancelHealthDelete(session.id);
+    SESS.push(session); SESS.sort((a, b) => b.start - a.start);
+    if (JSON.stringify(await RWDB.get("sessions", session.id)) !== u.session) return {ok:false, message:"I couldn't confirm the workout came back. Check History."};
+    render(); return {ok:true, message:`${session.name} is back in History.`};
+  },
+  async coachHistoryRemove(u) {
+    const now = await RWDB.get("sessions", u.id);
+    if (!now || JSON.stringify(now) !== u.after) return {ok:false, message:"That workout changed after Coach logged it. Check History."};
+    await RWDB.del("sessions", u.id); SESS = SESS.filter(x => x.id !== u.id);
+    render(); return {ok:true, message:"The workout Coach logged was removed."};
+  },
+  async coachPlanCreate(u) {
+    if (ACTIVE) return {ok:false, message:"Finish or end the workout in progress first."};
+    if (u.activated && S.activeProgramId === u.id) {
+      if (u.prevId && PROGS[u.prevId]) { try { await activateProgram(u.prevId, u.prevStart); } catch (error) { return {ok:false, message:error.message}; } }
+      else { S.activeProgramId = null; await saveState(true); }
+    }
+    await RWDB.del("programs", u.id); delete PROGS[u.id];
+    if (await RWDB.get("programs", u.id)) return {ok:false, message:"I couldn't remove the new plan. Check Plan."};
+    render(); return {ok:true, message:u.prevId ? `The new plan is removed and ${PROGS[u.prevId]?.name || "your previous plan"} is active again.` : "The new plan is removed."};
+  },
   async coachFood(u) {
     const {meals, removed} = await RWDB.removeFoodEntries(u.day, u.entries);
     FOOD[u.day] = meals; if (route() === "fuel") render();
@@ -25140,6 +25192,8 @@ async function coachPlanEdit(c) {
   const scopeLabel = plan.scope === "week" ? `Week ${week} only` : plan.scope === "phase" ? "This phase" : "Every week from now on";
   const title = plan.rows.length === 1 && plan.rows[0].before === "Rest day" ? `Add ${plan.rows[0].label.split(" · ")[0]} workout` : "Edit your plan";
   await offerCoachChange(null, {title, scopeLabel, rows:plan.rows, showAllRows:true, reason:c.summary || ""}, async () => {
+    const madeEx = await coachSaveCustomExercises(plan.newExercises);
+    if (!madeEx.ok) return madeEx;
     const result = await coachProgramWrite(p.id, expected, plan.next.blocks, `Coach: ${title}`, scheduleGuard, null, plan.next.name !== p.name ? {name:plan.next.name} : null);
     if (!result.ok) return result;
     // Read back what the athlete will see: every edited day now resolves to the new contents.
@@ -25156,6 +25210,302 @@ async function coachPlanEdit(c) {
       undo:{type:"program", programId:p.id, after:JSON.stringify(result.stored), at:result.stored.revisions[0].at}};
   });
   return {ok:true, saved:false, pending:true, text:`Prepared for review (${scopeLabel}): ${plan.rows.map(r => `${r.label}: ${r.before} → ${r.after}`).join("; ")}. Nothing is saved until they confirm.`};
+}
+// ---- Coach's general editors beyond the plan: settings, History and new plans (owner, 2026-12-21: "Coach can do
+// anything inside the app"). Each one validates the whole change first, shows it for confirmation, writes it in one
+// guarded write, reads it back, and offers Undo. Consent, permissions, purchases and account security are not here. ----
+async function coachSaveCustomExercises(list) {
+  const fresh = (list || []).filter(x => x && !EXI.has(x.id));
+  if (!fresh.length) return {ok:true};
+  for (const x of fresh) { registerEx(x); S.customEx.push(x); }
+  try { await saveState(true); } catch { return {ok:false, message:"I couldn't save the new exercise. Nothing else changed."}; }
+  const stored = await RWDB.get("kv", "state").catch(() => null);
+  if (fresh.some(x => !(stored?.customEx || []).some(y => y.id === x.id))) return {ok:false, reason:"unverified", message:"I couldn't verify the new exercise saved. Nothing else changed."};
+  return {ok:true};
+}
+const coachSettingShowAny = (key, v) => {
+  const spec = RWCoachUnifiedTools.SETTINGS_SCHEMA[key] || {};
+  if (spec.type === "bool") return v ? "On" : "Off";
+  if (spec.type === "dashboard") return `${(v?.order || []).filter(x => !(v?.hidden || []).includes(x)).join(", ")}${v?.hidden?.length ? ` (hidden: ${v.hidden.join(", ")})` : ""}`;
+  if (Array.isArray(v)) return v.length ? v.join(", ") : "none";
+  if (key === "restDefault") return `${v} s`;
+  if (key === "workoutDayStart") return coachSettingLabel(key, v);
+  return v === "" || v == null ? (key === "cardioDistanceDefault" ? "Choose each time" : "(none)") : String(v);
+};
+const coachSettingNow = (key, spec) => spec.top ? S[key] : key === "workoutDayStart" ? RWDB.workoutDayStart(S) : S.settings[key];
+async function coachSettingsChange(c) {
+  const U = RWCoachUnifiedTools, stored = await RWDB.get("kv", "state").catch(() => null);
+  const changes = [...c.changes];
+  if (changes.some(x => x.key === "fastingOn" && x.value === true) && !fastingAllowed()) return {ok:false, saved:false, text:"The fasting timer isn't available for people under 18. Nothing changed."};
+  // The autonomy level and the auto-apply switch are one setting on screen; they change together.
+  const level = changes.find(x => x.key === "coachAutonomy");
+  if (level && !changes.some(x => x.key === "coachAutoApply")) changes.push({key:"coachAutoApply", value:level.value !== "recommend"});
+  const rows = [], writes = [];
+  for (const {key, value} of changes) {
+    const spec = U.SETTINGS_SCHEMA[key], now = coachSettingNow(key, spec);
+    if (JSON.stringify(now ?? null) === JSON.stringify(value)) continue;
+    rows.push({label:spec.label, before:coachSettingShowAny(key, now), after:coachSettingShowAny(key, value)});
+    writes.push({key, top:!!spec.top, value, expected:JSON.stringify((spec.top ? stored?.[key] : stored?.settings?.[key]) ?? null), before:now ?? null});
+  }
+  if (!writes.length) return {ok:true, saved:false, text:`Already set: ${changes.map(x => `${U.SETTINGS_SCHEMA[x.key].label} ${coachSettingShowAny(x.key, x.value)}`).join("; ")}.`};
+  const title = writes.length === 1 ? `${rows[0].label}: ${rows[0].after}` : `Change ${writes.length} settings`;
+  await offerCoachChange(null, {title, scopeLabel:"App settings", coachSetting:true, rows, reason:c.summary || ""}, async () => {
+    const r = await coachSettingsWrite(writes.map(w => ({key:w.key, top:w.top, value:w.value, expected:w.expected})));
+    return r.ok ? {...r, undo:{type:"coachSettings", writes:writes.map(w => ({key:w.key, top:w.top, value:w.before, expected:JSON.stringify(w.value)}))}} : r;
+  }, `${title}. Save?`);
+  return {ok:true, saved:false, pending:true, text:`Prepared for review: ${rows.map(r => `${r.label} ${r.before} → ${r.after}`).join("; ")}. Nothing is saved until they confirm.`};
+}
+async function coachSettingsWrite(writes) {
+  if (!RWDB.compareAndPutSettings) return {ok:false, message:"Reload BeyondRep before changing settings."};
+  const result = await RWDB.compareAndPutSettings(writes, S);
+  if (!result.saved) return {ok:false, reason:"review-invalid", message:result.reason === "stale" ? "That setting changed since the review. Ask again." : "Those settings couldn't be saved. Nothing changed."};
+  const stored = await RWDB.get("kv", "state");
+  const off = writes.filter(w => JSON.stringify((w.top ? stored?.[w.key] : stored?.settings?.[w.key]) ?? null) !== JSON.stringify(w.value ?? null));
+  if (off.length) return {ok:false, reason:"unverified", message:`I couldn't verify ${off.map(w => w.key).join(", ")}. Check Settings.`};
+  for (const w of writes) { if (w.top) S[w.key] = w.value; else S.settings[w.key] = w.value; }
+  try { applyAppearance(); } catch {}
+  if (!$("#sheet")) render();
+  return {ok:true, message:`Saved and checked: ${writes.map(w => `${RWCoachUnifiedTools.SETTINGS_SCHEMA[w.key]?.label || w.key} → ${coachSettingShowAny(w.key, w.value)}`).join("; ")}.`};
+}
+// "today", "yesterday", a weekday in the past week, or YYYY-MM-DD → the workout day it names.
+function coachHistoryDay(words) {
+  const t = String(words || "").trim().toLowerCase(), today = trainingDate();
+  if (/^\d{4}-\d{2}-\d{2}$/.test(t)) return t > ymd(today) ? null : t;
+  if (t === "today" || t === "tonight") return ymd(today);
+  if (t === "yesterday") { const d = new Date(today); d.setDate(d.getDate() - 1); return ymd(d); }
+  const dow = DOWL.findIndex(n => n.toLowerCase().startsWith(t.replace(/^last\s+/, "").slice(0, 3)) && t.replace(/^last\s+/, "").length >= 3);
+  if (dow < 0) return null;
+  const d = new Date(today); d.setDate(d.getDate() - (((today.getDay() - dow) + 7) % 7 || 7) + (today.getDay() === dow && !/^last/.test(t) ? 7 : 0)); return ymd(d);
+}
+function coachFindLogged(w) {
+  const day = coachHistoryDay(w?.date);
+  if (!day) return {invalid:`I couldn't tell which day “${String(w?.date || "").slice(0, 20)}” means. Use a date like 2026-12-18, today or yesterday.`};
+  const label = fmtDate(+parseYmd(day));
+  let list = SESS.filter(x => workoutRecordDay(x) === day);
+  if (w.name) { const k = RWCoachActions.normalize(w.name); const named = list.filter(x => RWCoachActions.normalize(x.name || "").includes(k) || k.includes(RWCoachActions.normalize(x.name || ""))); if (named.length) list = named; }
+  if (!list.length) return {invalid:`There's no workout logged on ${label}.`, day};
+  if (list.length > 1) return {invalid:`${label} has ${list.length} workouts: ${list.map(x => x.name).join(", ")}. Which one?`, day};
+  return {session:list[0], day};
+}
+async function coachHistoryWrite(id, expected, draft, oldStart, rebuild) {
+  draft.volumeLb = strengthVolumeLb(draft.exercises);
+  draft.setCount = draft.exercises.reduce((n, e) => n + e.sets.filter(z => z.t !== "w").length, 0);
+  if (draft.coachReview) draft.coachReview = {...draft.coachReview, status:"stale"};
+  const result = await RWDB.correctCompletedSet(id, expected, current => window.RWRecords ? RWRecords.movedHistory(current, draft, S.settings.units, oldStart, rebuild) : [draft]);
+  if (!result.saved) { otherWindowChanged = true; return {ok:false, stale:true, reason:"review-invalid", message:"That workout changed since the review. Ask again."}; }
+  for (const {entry, expected:old} of result.changes) {
+    const i = SESS.findIndex(row => row.id === entry.id);
+    if (i >= 0 && JSON.stringify(SESS[i]) === old) SESS[i] = entry; else queueOtherWindowRefresh();
+  }
+  SESS.sort((x, y) => y.start - x.start);
+  const stored = await RWDB.get("sessions", id);
+  if (!stored || ["name", "start", "end", "workoutNote"].some(k => JSON.stringify(stored[k] ?? null) !== JSON.stringify(draft[k] ?? null)) || JSON.stringify(stored.exercises) !== JSON.stringify(draft.exercises))
+    return {ok:false, reason:"unverified", message:"I couldn't confirm the change saved. Check History."};
+  if (["history", "today", "progress"].includes(route())) render();
+  return {ok:true, stored};
+}
+async function coachHistoryEditTool(c) {
+  const ops = c.operations;
+  if (ops[0].op === "log_workout") return coachLogPastWorkout(ops[0]);
+  const found = coachFindLogged(c.workout);
+  if (found.invalid) return {ok:false, saved:false, needsInput:/Which one\?$/.test(found.invalid), text:found.invalid};
+  const session = found.session, expected = JSON.stringify(session), label = `${session.name} · ${fmtDate(session.start)}`;
+  if (ACTIVE && ACTIVE.id === session.id) return {ok:false, saved:false, text:"That workout is still in progress; change it in Train."};
+  if (ops.some(o => o.op === "delete_workout")) {
+    if (ops.length > 1) return {ok:false, saved:false, text:"Deleting a workout goes in its own request."};
+    await offerCoachChange(null, {title:`Delete ${session.name}`, scopeLabel:"History", rows:[{label, before:`${session.exercises.length} exercises`, after:"deleted"}], reason:c.summary || ""}, async () => {
+      const now = await RWDB.get("sessions", session.id);
+      if (JSON.stringify(now) !== expected) return {ok:false, reason:"review-invalid", message:"That workout changed since the review. Ask again."};
+      await RWDB.del("sessions", session.id);
+      SESS = SESS.filter(x => x.id !== session.id);
+      if (session.source === "health") await rememberHealthImportDeleted(session); else queueHealthDelete(session.id);
+      if (await RWDB.get("sessions", session.id)) return {ok:false, reason:"unverified", message:"I couldn't confirm it was deleted. Check History."};
+      if (["history", "today", "progress"].includes(route())) render();
+      return {ok:true, message:`Deleted ${label}.`, undo:{type:"coachHistoryRestore", session:expected}};
+    }, `Delete ${label}? Undo can bring it back.`);
+    return {ok:true, saved:false, pending:true, text:`Prepared for review: delete ${label}.`};
+  }
+  const timeOps = ops.filter(o => o.op === "time"), rest = ops.filter(o => o.op !== "time");
+  let plan = {next:JSON.parse(expected), rows:[], rebuild:[], newExercises:[]};
+  if (rest.length) {
+    plan = RWCoachActions.historyEdit(session, rest, EX, {units:S.settings.units, uid, at:session.end || session.start});
+    if (plan.invalid) return {ok:false, saved:false, text:`That change can't be made yet: ${plan.invalid}.`};
+  }
+  for (const o of timeOps) {
+    const draft = plan.next, startDate = new Date(draft.start);
+    const day = o.date ? coachHistoryDay(o.date) : ymd(startDate);
+    if (!day) return {ok:false, saved:false, text:`I couldn't tell which day “${o.date}” means.`};
+    const m = /^(\d{1,2}):(\d{2})$/.exec(String(o.start || "")) || [null, startDate.getHours(), startDate.getMinutes()];
+    const d = parseYmd(day); d.setHours(+m[1], +m[2], 0, 0);
+    const dur = o.durationMinutes != null ? Math.round(o.durationMinutes * 60e3) : draft.end > draft.start ? draft.end - draft.start : null;
+    if (+d > Date.now()) return {ok:false, saved:false, text:"A logged workout can't start in the future."};
+    const before = `${fmtDate(draft.start)} ${new Date(draft.start).toLocaleTimeString([], {hour:"numeric", minute:"2-digit"})}${draft.end > draft.start ? ` · ${Math.round((draft.end - draft.start) / 60e3)} min` : ""}`;
+    draft.start = +d; if (dur) draft.end = +d + dur; else delete draft.end;
+    if (draft.dateOnly) { draft.dateOnly = false; delete draft.recordedDate; }
+    plan.rows.push({label:"When", before, after:`${fmtDate(draft.start)} ${d.toLocaleTimeString([], {hour:"numeric", minute:"2-digit"})}${dur ? ` · ${Math.round(dur / 60e3)} min` : ""}`});
+  }
+  if (JSON.stringify(plan.next) === expected) return {ok:true, saved:false, text:"That workout already looks like that."};
+  const rebuild = [...plan.rebuild, ...session.exercises.map(e => [e.exId, e.loadBasis || ""])];
+  await offerCoachChange(null, {title:`Fix ${session.name}`, scopeLabel:`History · ${fmtDate(session.start)}`, rows:plan.rows, reason:c.summary || ""}, async () => {
+    const saved = await coachSaveCustomExercises(plan.newExercises);
+    if (!saved.ok) return saved;
+    const draft = JSON.parse(JSON.stringify(plan.next));
+    const r = await coachHistoryWrite(session.id, expected, draft, session.start, rebuild);
+    if (!r.ok) return r;
+    return {ok:true, message:`Saved and checked: ${plan.rows.map(x => `${x.label} → ${x.after}`).join("; ")}. Records were recalculated.`,
+      undo:{type:"coachHistory", id:session.id, before:expected, after:JSON.stringify(r.stored)}};
+  });
+  return {ok:true, saved:false, pending:true, text:`Prepared for review (${label}): ${plan.rows.map(x => `${x.label}: ${x.before} → ${x.after}`).join("; ")}. Nothing is saved until they confirm.`};
+}
+async function coachLogPastWorkout(o) {
+  const day = coachHistoryDay(o.date || "today");
+  if (!day) return {ok:false, saved:false, text:`I couldn't tell which day “${o.date}” means, or it's in the future.`};
+  const list = Array.isArray(o.exercises) ? o.exercises : [];
+  if (!list.length) return {ok:false, saved:false, needsInput:true, text:"Ask what exercises they did (with sets, reps and weights, or minutes for cardio), then log it."};
+  const exercises = list.slice(0, 40).map(x => {
+    const ex = RWCoachActions.matchReplacement(String(x.exercise || ""), EX, []);
+    const name = ex?.n || String(x.exercise || "").trim().slice(0, 80), cardio = ex ? ex.p === "cardio" : x.minutes != null || x.distance != null;
+    const sets = cardio ? [{min:x.minutes ?? "", dist:x.distance != null ? `${x.distance} ${x.distanceUnit || "mi"}` : ""}]
+      : (Array.isArray(x.sets) ? x.sets : []).map(z => ({w:z.weight ?? "", u:S.settings.units, r:z.reps ?? "", ...(z.rir != null ? {rpe:Math.max(0, 10 - z.rir)} : {})}));
+    return {name, kind:cardio ? "cardio" : "strength", sets, ...(cardio && x.distanceUnit ? {distanceUnit:x.distanceUnit} : {})};
+  });
+  const missing = exercises.filter(e => e.kind !== "cardio" && !e.sets.length).map(e => e.name);
+  if (missing.length) return {ok:false, saved:false, needsInput:true, text:`Ask for the sets (reps and weight) of ${missing.join(", ")}.`};
+  let session;
+  try {
+    session = buildPastSession(pastDraft({name:o.name || "Workout", date:day, time:/^\d{1,2}:\d{2}$/.test(o.start || "") ? o.start.padStart(5, "0") : "",
+      durationSeconds:o.durationMinutes ? Math.round(o.durationMinutes * 60) : "", workoutNote:o.note || "", exercises}));
+  } catch (error) { return {ok:false, saved:false, text:`That workout can't be logged yet: ${error.message}`}; }
+  const rows = [{label:"Log workout", before:"", after:`${session.name} · ${fmtDate(session.start)}`},
+    ...session.exercises.slice(0, 10).map(e => ({label:e.name, before:"", after:e.kind === "cardio" ? `${e.sets[0]?.min || "—"} min${e.sets[0]?.dist ? ` · ${e.sets[0].dist}` : ""}` : e.sets.map(z => `${z.w !== "" ? `${z.w} ${z.u}` : "bw"}×${z.r}`).join(", ")}))];
+  await offerCoachChange(null, {title:`Log ${session.name}`, scopeLabel:"History", rows}, async () => {
+    const result = await RWDB.savePastWorkouts([session], samePastWorkout);
+    if (!result.added.length) return {ok:false, reason:"review-invalid", message:"A matching workout is already logged for that day. Nothing was added."};
+    SESS.push(session); SESS.sort((a, b) => b.start - a.start);
+    for (const e of session.exercises) if (!EXI.has(e.exId)) { const x = {id:e.exId, n:e.name, m:"custom", s:"", e:"", p:e.kind === "cardio" ? "cardio" : "", r:null, f:"", custom:true}; registerEx(x); S.customEx.push(x); }
+    void saveState();
+    const stored = await RWDB.get("sessions", session.id);
+    if (JSON.stringify(stored) !== JSON.stringify(session)) return {ok:false, reason:"unverified", message:"I couldn't confirm the workout saved. Check History."};
+    if (["history", "today", "progress"].includes(route())) render();
+    return {ok:true, message:`Logged ${session.name} on ${fmtDate(session.start)}.`, undo:{type:"coachHistoryRemove", id:session.id, after:JSON.stringify(stored)}};
+  });
+  return {ok:true, saved:false, pending:true, text:`Prepared for review: log ${session.name} on ${fmtDate(session.start)}.`};
+}
+async function coachPlanCreateTool(c) {
+  const id = "coach-" + RWCoachActions.normalize(c.name).replace(/[^a-z0-9]+/g, "-").slice(0, 30) + "-" + uid().slice(0, 5);
+  const made = RWCoachActions.planCreate(c, EX, {id});
+  if (made.invalid) return {ok:false, saved:false, text:`That plan can't be created yet: ${made.invalid}.`};
+  const program = {...made.program, ...(c.forPerson ? {forPerson:c.forPerson} : {}), createdAt:Date.now()};
+  const today = trainingDate(), monday = mondayOf(today), next = new Date(monday); next.setDate(next.getDate() + 7);
+  const startDate = c.start === "now" ? ymd(monday) : c.start === "next_monday" ? ymd(next) : null;
+  const prevId = S.activeProgramId, prevStart = S.startDate;
+  const rows = [...made.rows, {label:"Starts", before:prevId && startDate ? (PROGS[prevId]?.name || "current plan") : "", after:startDate ? `${c.start === "now" ? "This week" : "Next Monday"} (replaces ${PROGS[prevId]?.name || "no plan"} as your active plan)` : "Saved for later"}];
+  await offerCoachChange(null, {title:`Create ${program.name}`, scopeLabel:c.forPerson ? `New plan for ${c.forPerson}` : "New plan", rows}, async () => {
+    if (ACTIVE && startDate) return {ok:false, message:"Finish or end the workout in progress before switching plans. Nothing changed."};
+    const saved = await coachSaveCustomExercises(made.newExercises);
+    if (!saved.ok) return saved;
+    PROGS[program.id] = program;
+    try { await saveProgram(program, true); } catch (error) { delete PROGS[program.id]; return {ok:false, message:`The plan couldn't be saved: ${error.message || "storage error"}. Nothing changed.`}; }
+    const stored = await RWDB.get("programs", program.id);
+    if (!stored || JSON.stringify(stored.blocks) !== JSON.stringify(program.blocks)) return {ok:false, reason:"unverified", message:"I couldn't verify the plan saved. Check Plan."};
+    if (startDate) {
+      try { await activateProgram(program.id, startDate); } catch (error) { return {ok:false, message:`The plan saved but couldn't start: ${error.message}. Find it in Plan → saved plans.`}; }
+      if (S.activeProgramId !== program.id) return {ok:false, reason:"unverified", message:"The plan saved but I couldn't verify it started. Check Plan."};
+    }
+    render();
+    if (typeof pushWatchSummary === "function") { lastWatchSummary = ""; pushWatchSummary(); }
+    return {ok:true, message:`Saved and checked: ${program.name}, ${program.weeksTotal} weeks${startDate ? `, starting ${fmtDate(+parseYmd(startDate))}` : ", saved for later"}.`,
+      undo:{type:"coachPlanCreate", id:program.id, prevId, prevStart, activated:!!startDate}};
+  });
+  return {ok:true, saved:false, pending:true, text:`Prepared for review: new plan ${program.name}. Nothing is saved until they confirm.`};
+}
+async function coachFoodEditTool(c) {
+  if (!S.settings.nutritionOn) return {ok:false, saved:false, text:"Nutrition is hidden. Ask whether to turn it on (beyondrep_settings nutritionOn) first."};
+  const day = coachHistoryDay(c.date);
+  if (!day) return {ok:false, saved:false, text:`I couldn't tell which day “${c.date}” means.`};
+  const label = day === ymd(trainingDate()) ? "today" : fmtDate(+parseYmd(day));
+  let entries; try { entries = await RWDB.get("meals", day) || []; } catch { return {ok:false, saved:false, text:"I couldn't read the food diary on this device."}; }
+  const key = RWCoachActions.normalize(c.food).replace(/s$/, "");
+  const hits = entries.filter(e => e && typeof e.id === "string" && (RWCoachActions.normalize(e.name || "").includes(key) || key.includes(RWCoachActions.normalize(e.name || "")) && (e.name || "").length > 2));
+  if (!hits.length) return {ok:false, saved:false, text:`There's no “${c.food}” in ${label}'s food diary. Logged that day: ${entries.map(e => e.name).filter(Boolean).slice(0, 12).join(", ") || "nothing"}.`};
+  if (hits.length > 1 && !c.which) return {ok:false, saved:false, needsInput:true, text:`${label} has ${hits.length} entries matching “${c.food}”: ${hits.map((e, i) => `${i + 1}. ${e.name}${foodValueRecorded(e, "cal") ? ` (${Math.round(e.cal)} kcal)` : ""}`).join("; ")}. Which one?`};
+  const entry = hits[(c.which || 1) - 1];
+  if (!entry) return {ok:false, saved:false, text:`${label} has only ${hits.length} matching entries.`};
+  const expected = JSON.stringify(entry), name = entry.name || "that food";
+  const refresh = meals => { FOOD[day] = meals; if (route() === "fuel") render(); };
+  const unit = k => k === "cal" ? " kcal" : k === "sodium" ? " mg" : " g";
+  if (c.op === "delete") {
+    await offerCoachChange(null, {title:`Remove ${name}`, scopeLabel:`Food diary · ${label}`, rows:[{label:name, before:foodValueRecorded(entry, "cal") ? `${Math.round(entry.cal)} kcal` : "logged", after:"removed"}]}, async () => {
+      const r = await RWDB.removeFoodEntries(day, [entry]);
+      refresh(r.meals);
+      if (!r.removed) return {ok:false, reason:"review-invalid", message:"That entry changed since the review. Ask again."};
+      const back = await RWDB.get("meals", day).catch(() => null);
+      if ((back || []).some(e => e?.id === entry.id)) return {ok:false, reason:"unverified", message:"I couldn't confirm it was removed. Check Nutrition."};
+      return {ok:true, message:`Removed ${name} from ${label}'s diary.`, undo:{type:"coachFoodRestore", day, entry:expected}};
+    });
+    return {ok:true, saved:false, pending:true, text:`Prepared for review: remove ${name} from ${label}.`};
+  }
+  const next = {...entry, ...c.set, src:entry.src || "Edited with Coach"};
+  const rows = Object.entries(c.set).map(([k, v]) => ({label:k === "name" ? "Name" : (foodLogFields.find(f => f[0] === k)?.[1] || k[0].toUpperCase() + k.slice(1)),
+    before:k === "name" ? entry.name || "" : entry[k] == null || entry[k] === "" ? "not recorded" : `${entry[k]}${unit(k)}`, after:k === "name" ? v : `${v}${unit(k)}`})).filter(r => r.before !== r.after);
+  if (!rows.length) return {ok:true, saved:false, text:`${name} already has those values.`};
+  await offerCoachChange(null, {title:`Edit ${name}`, scopeLabel:`Food diary · ${label}`, rows, reason:"Only this entry changes."}, async () => {
+    const r = await RWDB.replaceFoodEntry(day, entry.id, expected, next);
+    if (!r?.saved) { if (Array.isArray(r?.meals)) refresh(r.meals); return {ok:false, reason:"review-invalid", message:"That entry changed since the review. Ask again."}; }
+    const back = await RWDB.get("meals", day).catch(() => null), saved = (back || []).filter(e => e?.id === entry.id);
+    if (saved.length !== 1 || JSON.stringify(saved[0]) !== JSON.stringify(next)) return {ok:false, reason:"unverified", message:"I couldn't verify the change. Check Nutrition."};
+    refresh(back);
+    return {ok:true, message:`Saved and checked: ${rows.map(x => `${x.label} → ${x.after}`).join("; ")}.`, undo:{type:"coachFoodEdit", day, id:entry.id, before:expected, after:JSON.stringify(next)}};
+  });
+  return {ok:true, saved:false, pending:true, text:`Prepared for review: ${name} (${label}) ${rows.map(x => `${x.label} ${x.before} → ${x.after}`).join("; ")}.`};
+}
+// Any body measurement on any day: log or correct a value, or remove it. One guarded write of the measurement list;
+// the profile's body weight follows only when the changed day is the latest weigh-in.
+async function coachBodyEdit(c) {
+  if (!S.settings.bodyOn) return {ok:false, saved:false, text:"Body tracking is off. Ask whether to turn it on (beyondrep_settings bodyOn) first."};
+  const day = coachHistoryDay(c.date || "today");
+  if (!day) return {ok:false, saved:false, text:`I couldn't tell which day “${c.date}” means, or it's in the future.`};
+  const field = RWBody.fields[c.metric], label = field[0], when = day === ymd() ? "today" : fmtDate(+parseYmd(day));
+  const previous = Array.isArray(S.body) ? S.body : [], expected = JSON.stringify(previous), row = previous.find(r => r?.date === day);
+  const shown = r => r?.[c.metric] == null ? "" : r.measurementMeta?.[c.metric] ? `${r.measurementMeta[c.metric].original} ${r.measurementMeta[c.metric].unit}` : `${Math.round(r[c.metric] * 10) / 10} ${field[1]}`;
+  let next, after;
+  if (c.action === "delete") {
+    if (row?.[c.metric] == null) return {ok:false, saved:false, text:`There's no ${label.toLowerCase()} recorded on ${when}.`};
+    const keys = Object.keys(RWBody.fields);
+    next = previous.flatMap(r => {
+      if (r?.date !== day) return [r];
+      const {[c.metric]:_gone, ...rest} = r;
+      if (rest.measurementMeta) { const {[c.metric]:_m, ...meta} = rest.measurementMeta; rest.measurementMeta = meta; }
+      return keys.some(k => rest[k] != null) ? [rest] : [];
+    });
+    after = "removed";
+  } else {
+    let entries;
+    try { const n = RWBody.normalize(c.metric, c.value, c.unit, "unspecified"); entries = {[c.metric]:{value:n.original, unit:n.unit, method:n.method}}; }
+    catch (error) { return {ok:false, saved:false, text:`${error.message}. Nothing changed.`}; }
+    try { next = RWBody.mergeDay(previous, day, entries, ymd()); } catch (error) { return {ok:false, saved:false, text:`${error.message}. Nothing changed.`}; }
+    after = `${c.value} ${c.unit}`;
+    if (shown(row) === after) return {ok:true, saved:false, text:`${label} on ${when} is already ${after}.`};
+  }
+  const latestWeight = list => list.filter(r => r?.weight != null).sort((a, b) => b.date.localeCompare(a.date))[0];
+  // The profile's weight is the latest weigh-in; it follows only if this change alters that latest value.
+  const nowLatest = latestWeight(next), wasLatest = latestWeight(previous);
+  const weightOpt = c.metric === "weight" && nowLatest && nowLatest.weight !== wasLatest?.weight ? {weight:nowLatest.weight} : {};
+  await offerCoachChange(null, {title:`${c.action === "delete" ? "Remove" : "Save"} ${label.toLowerCase()} for ${when}`, scopeLabel:"Body measurements",
+    rows:[{label:`${label} · ${when}`, before:shown(row) || "not recorded", after}], reason:"Only this measurement changes."}, async () => {
+    if (JSON.stringify(S.body) !== expected) return {ok:false, reason:"review-invalid", message:"Your measurements changed since the review. Ask again."};
+    const previousWeight = S.profile.weightLb;
+    let result;
+    try { result = await RWDB.compareAndPutBody(expected, next, weightOpt, S); } catch { return {ok:false, message:"I couldn't save that on this device. Nothing changed."}; }
+    if (!result?.saved) return {ok:false, reason:"review-invalid", message:"Your measurements changed in another window. Ask again."};
+    const stored = await RWDB.get("kv", "state").catch(() => null);
+    if (JSON.stringify(stored?.body || []) !== JSON.stringify(next)) return {ok:false, reason:"unverified", message:"I couldn't verify the change. Check Body."};
+    S.body = next; if (result.weightChanged) S.profile.weightLb = result.weight;
+    if (["body", "progress", "today"].includes(route())) render();
+    return {ok:true, message:`Saved and checked: ${label.toLowerCase()} on ${when} ${after === "removed" ? "removed" : `is ${after}`}.`,
+      undo:{type:"body", before:expected, after:JSON.stringify(next), profileWeightLb:previousWeight, weight:weightOpt.weight ?? null}};
+  });
+  return {ok:true, saved:false, pending:true, text:`Prepared for review: ${label} on ${when} ${shown(row) || "not recorded"} → ${after}.`};
 }
 // ---- one path for a new program (AI program_build tool and new_plan change) ----
 // Details come from the AI's structured call. A plan for someone else (forOther) doesn't assume this athlete's saved
@@ -25890,6 +26240,17 @@ async function coachUndoTurn(q){
 // "use the exact name"), and Coach with AI is on, the request goes to Coach with AI instead, like a person would take
 // it. Its proposal is still validated and needs the athlete's confirmation.
 const COACH_WORDING_REFUSAL=/couldn[’']t (?:find|identify|match|tell which|work out)|exact (?:name|exercise|movement)|use the (?:name|short name)|name (?:the|a|one) (?:exercise|movement)|which exercise|what[’']s it called|try another name|isn[’']t in (?:today|your)|not in your (?:plan|workout)|say (?:it|the)[^.]* in one sentence/i;
+// A narrower local handler that couldn't do what was asked ("I couldn’t find … in today’s food diary") hands the turn to
+// the AI, which has the general editors, instead of showing its refusal. Returns true when the AI took the turn.
+async function coachRefusalToAI(q, before){
+  if(!cloudCoachUsable()||coachCapture)return false;
+  const reply=CHAT.slice(before).reverse().find(m=>m.role==="assistant");
+  if(!reply||reply.change||pendingCoachChange()||coachChangeQuestion||/Nothing (?:was )?(?:saved|logged)/i.test(String(reply.content||""))||!COACH_WORDING_REFUSAL.test(String(reply.content||"")))return false;
+  CHAT=CHAT.slice(0,before);
+  try{await persistCoachChat();}catch{}
+  await coachCloudInstead(q);
+  return true;
+}
 async function coachChangeTurnWithFallback(q, stage){
   const before=CHAT.length;
   const handled=await coachChangeTurnInner(q,stage);
@@ -29229,7 +29590,7 @@ async function coachSwitchGym(q, where, gyms, expectedGymProfiles, spokenGymLeas
 // athlete confirms the number and unit the app is about to record.
 async function coachBodyMeasurement(q, reading) {
   if (!S.settings.bodyOn) return coachPost(q, "Body tracking is off. Turn it on in Settings, then tell me the measurement again. Nothing was saved.");
-  const label = RWBody.fields[reading.key][0], unit = reading.unit === "%" ? "%" : reading.unit === "kg" ? "kg" : "lb";
+  const label = RWBody.fields[reading.key][0], unit = ["%", "kg", "lb", "in", "cm"].includes(reading.unit) ? reading.unit : reading.key === "weight" ? "lb" : "in";
   let entries;
   try {
     const n = RWBody.normalize(reading.key, reading.value, unit, "unspecified");
@@ -29801,9 +30162,10 @@ async function askUnwatched(q,{typedHere=false}={}) {
     const foodEdit=!pendingCoachChange()&&(!intakeFirst||intakeFirst.unsupported)&&!RWCoachActions.parseNutrition(q,RW.FOOD_EXCLUSIONS||[])&&!RWCoachActions.parseAddTrainingDay(q)&&!planRenameTarget(RWCoachActions.parseDayRename(q))&&RWCoachActions.parseFoodLogEdit(q);
     if(foodEdit){
       coachBusy=true;let done=false;
+      const before=CHAT.length;
       try {done=await coachFoodLogEdit(q,foodEdit);}
       finally {coachBusy=false;if(route()==="coach")render();}
-      if(done)return;
+      if(done){await coachRefusalToAI(q,before);return;}
     }
     const intake=readCoachIntake(q);
     if(intake){

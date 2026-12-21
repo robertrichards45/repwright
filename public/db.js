@@ -524,6 +524,27 @@ window.RWDB = (() => {
         }catch(error){reject(error);store.transaction.abort();}
       };
     })),
+    // Several preferences in one guarded write: each key must still hold the value the review showed (compared as
+    // JSON), or nothing is written. Keys are validated by the caller's schema; this only refuses unexpected shapes.
+    compareAndPutSettings: (changes,fallback) => tx("kv","readwrite",store=>new Promise((resolve,reject)=>{
+      if(!Array.isArray(changes)||!changes.length||changes.some(c=>!c||typeof c.key!=="string"||!/^[a-zA-Z]{2,40}$/.test(c.key)||typeof c.expected!=="string"||c.value===undefined))
+        return resolve({saved:false,reason:"invalid"});
+      const read=store.get("state");
+      read.onerror=()=>reject(read.error);
+      read.onsuccess=()=>{
+        try{
+          const latest=read.result||fallback;
+          if(!latest||typeof latest!=="object")return resolve({saved:false,reason:"missing"});
+          const at=c=>c.top?latest[c.key]:latest.settings?.[c.key];
+          const stale=changes.find(c=>JSON.stringify(at(c)??null)!==c.expected);
+          if(stale)return resolve({saved:false,reason:"stale",key:stale.key});
+          const updated={...latest,settings:{...latest.settings}};
+          for(const c of changes){if(c.top)updated[c.key]=c.value;else updated.settings[c.key]=c.value;}
+          const write=store.put(updated,"state");
+          write.onerror=()=>reject(write.error);write.onsuccess=()=>resolve({saved:true});
+        }catch(error){reject(error);store.transaction.abort();}
+      };
+    })),
     compareAndPutGymProfiles: (expected,next) => tx("kv","readwrite",store=>new Promise((resolve,reject)=>{
       const read=store.get("gymProfiles");
       read.onerror=()=>reject(read.error);
