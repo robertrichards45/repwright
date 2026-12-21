@@ -55,6 +55,9 @@ async def main():
                 page.on("pageerror", lambda e: errs.append(str(e)))
                 await page.goto(base + "/#coach"); await page.wait_for_function("()=>window.__brLaunch?.isReady()&&!!window.__rw?.state.S&&!!window.RWDiagRecord")
                 await page.evaluate("async()=>{const st=(await RWDB.get('kv','state'))||JSON.parse(JSON.stringify(window.__rw.state.S)); st.welcomeDismissed=true; await RWDB.put('kv','state',st);}")
+                # Launch readiness can precede diagnostics initialization. The saved
+                # installation ID is the signal that the fixture is ready to report.
+                await until(page, """async()=>/^t[a-z0-9]{15}$/.test((await RWDB.get('kv','diagTester'))||'')""")
                 return ctx, page, errs
             queue = "async()=>((await RWDB.get('kv','diagQueue'))||[]).map(e=>e.code)"
             # Tester A goes offline, records a stall; it waits on the device.
@@ -99,11 +102,16 @@ async def main():
             check("secretword" not in open(store).read(), "nothing the tester typed reaches the server")
             # Tester B records the same stall.
             cb, pb, eb = await tester()
-            await pb.evaluate("()=>window.RWDiagRecord('coach.no_response',{stage:'ai-sent',op:'text',class:'suspected'})")
+            check(await pb.evaluate("()=>window.RWDiagRecord('coach.no_response',{stage:'ai-sent',op:'text',class:'suspected'})"),
+                  "tester B accepts the diagnostic")
+            ids = [await page.evaluate("()=>RWDB.get('kv','diagTester')") for page in (pa, pb)]
+            check(len(set(ids)) == 2, "tester profiles use separate installation ids")
+            # Flush only after the async enqueue, then verify exact server attribution.
+            await until(pb, "async()=>((await RWDB.get('kv','diagQueue'))||[]).some(e=>e.code==='coach.no_response')")
             await pb.evaluate("()=>RWDiagFlush()")
             await until(pb, "async()=>!((await RWDB.get('kv','diagQueue'))||[]).some(e=>e.code==='coach.no_response')")
-            testers = {e["tester"] for e in lines(store) if e["code"] == "coach.no_response"}
-            check(len(testers) == 2 and all(t.startswith("t") for t in testers), "two testers, each a random pseudonymous id")
+            testers = {e.get("tester") for e in lines(store) if e["code"] == "coach.no_response"}
+            check(testers == set(ids), "two testers, each a random pseudonymous id")
             check(all(e["env"] == "automated" for e in lines(store)), "automated test traffic is labelled automated")
             # Hold the first real unauthenticated response until after both
             # form submissions. A stale 401 must not close a verified view.
