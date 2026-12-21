@@ -242,3 +242,38 @@ test('coachRunToolNext clears queue and posts safe error if an action throws',as
   assert.equal(posted.length,1);
   assert.match(posted[0],/error running that step/i);
 });
+
+test('behavioral E2E: body, schedule, set, nutrition, and profile structured tools validate, execute, and verify',async()=>{
+  const RWCoachUnifiedTools=require('../public/coach-unified-tools.js');
+  const kv=new Map();
+  kv.set('state',{activeProgram:'p1'});
+  kv.set('active',{id:'w1',name:'Upper A',exercises:[{name:'Bench press',sets:[{done:true,w:'185',r:'8'}]}]});
+  const ranCommands=[];
+  const RWDB={
+    get:async(_s,k)=>kv.has(k)?JSON.parse(JSON.stringify(kv.get(k))):null,
+    put:async(_s,k,v)=>{kv.set(k,JSON.parse(JSON.stringify(v)));return v;},
+  };
+  const startExec=app.indexOf('async function coachExecuteUnifiedTool(');
+  const endExec=app.indexOf('const COACH_READS');
+  const ctx=vm.createContext({
+    Date,Math,Number,String,Array,Object,JSON,Promise,Set,Map,RegExp,Error,
+    window:{RWCoachUnifiedTools},
+    RWDB,ACTIVE:kv.get('active'),S:kv.get('state'),PROGS:{p1:{id:'p1',name:'Base'}},
+    COACH_READS:{body:async()=>({weightLb:182})},
+    render:()=>{},saveActive:async()=>{},saveState:async()=>{},
+    coachRunCommand:async txt=>{ranCommands.push(txt);return {ok:true,posted:[{content:`Saved: ${txt}`}]};},
+  });
+  vm.runInContext(app.slice(startExec,endExec),ctx);
+
+  const b=await ctx.coachExecuteUnifiedTool('body',{action:'log',metric:'weight',value:182.5,unit:'lb'});
+  assert.equal(b.ok,true);assert.equal(b.saved,true);
+  const sch=await ctx.coachExecuteUnifiedTool('schedule',{action:'missed',choice:'skip'});
+  assert.equal(sch.ok,true);assert.equal(sch.saved,true);
+  const st=await ctx.coachExecuteUnifiedTool('set',{action:'log',reps:8,weight:185,unit:'lb',exercise:'Bench press'});
+  assert.equal(st.ok,true);assert.equal(st.saved,true);
+  const nut=await ctx.coachExecuteUnifiedTool('nutrition',{action:'log_saved',foodName:'Oatmeal',meal:'breakfast'});
+  assert.equal(nut.ok,true);assert.equal(nut.saved,true);
+  const prof=await ctx.coachExecuteUnifiedTool('profile',{goal:'strength',avoidAdd:'lunges'});
+  assert.equal(prof.ok,true);assert.equal(prof.saved,true);
+  assert.equal(ranCommands.length,5);
+});
