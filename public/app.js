@@ -24400,11 +24400,16 @@ function coachCloudChange(text) {
 }
 function coachCloudPlanChange(proposal, content, p) {
   if (!p) return {content:content + "\n\nYou don’t have a saved program yet, so there’s nothing to change. Build one in Plan first."};
-  const tomorrow = addDays(trainingDate(), 1);
-  // "Today" with no workout open is today's planned workout: changed for this one day, the rest of the plan stays.
+  // One-off edits follow the actual calendar occurrence, including a moved day,
+  // and can't silently change a rest day, a completed workout, or a stale preview.
+  const now = new Date(), today = trainingDate(now);
   const todayPlanned = proposal.scope === "today" && !ACTIVE;
+  const exactDate = todayPlanned ? today : proposal.scope === "tomorrow" ? addDays(today, 1) : null;
+  const occurrence = exactDate && coachCardioDay(p, exactDate, S, SESS, ACTIVE);
+  if (exactDate && !occurrence) return {content:content + `\n\nThere isn’t one unstarted workout I can identify for ${todayPlanned ? "today" : "tomorrow"}. Nothing changed.`};
   if (todayPlanned) proposal = {...proposal, scope:"tomorrow"};
-  const target = todayPlanned ? {week:curWeek(), dow:trainingDate().getDay()} : proposal.scope === "tomorrow" ? {week:coachWeekFor(tomorrow), dow:tomorrow.getDay()} : {week:curWeek(), dow:null};
+  const target = occurrence || {week:curWeek(), dow:null};
+  const scheduleGuard = occurrence ? coachCardioScheduleGuard(now, exactDate, occurrence) : null;
   const movementPolicy=coachPlanMovementPolicy(p);
   const addsMovement=proposal.operations?.some(op=>op?.op==="add"||op?.op==="replace"||op?.op==="swap");
   const plan = RWCoachActions.applyOperations(p, proposal, {currentWeek:curWeek(), week:target.week,
@@ -24420,7 +24425,7 @@ function coachCloudPlanChange(proposal, content, p) {
       if(!state||coachPlanMovementPolicy(p,state)!==movementPolicy)
         return {ok:false,stale:true,message:"Your saved equipment or movement rules changed. Ask again before applying the plan."};
     }
-    const r = await coachProgramWrite(p.id, expected, blocks, `Coach: ${title}`);
+    const r = await coachProgramWrite(p.id, expected, blocks, `Coach: ${title}`, scheduleGuard);
     if (!r.ok) return r;
     if (["plan","today","train"].includes(route())) render();
     return {ok:true, message:`Saved to your plan: ${title} (${scopeInSentence(label)}). You can undo it here or in Edit history.`,
@@ -25160,11 +25165,24 @@ async function coachChangeTurnInner(q, stage = "all") {
     // "Make Wednesday and Sunday my rest days" leaves the other weekdays to train on, so the count is said in rest days.
     if(rest&&plan.reason==="count"){
       const off=7-plan.planDays;
+      // Rest days that already have no workout in the weeks ahead need no change; one rest day that has a workout
+      // can be freed by moving that workout to a day the plan leaves open.
+      const ahead=p.blocks.filter(b=>b.weeks.some(w=>w>offeredWeek)).flatMap(b=>b.days);
+      const busy=trainingDays.rest.filter(d=>ahead.some(x=>x.dow===d));
+      if(!busy.length){
+        await coachPost(q,`${rest} ${trainingDays.rest.length===1?"is already a rest day":"are already rest days"} in your plan from next week. It has ${plan.planDays} training ${plan.planDays===1?"day":"days"} a week, so it has ${off} rest ${off===1?"day":"days"} in all. Nothing changed.`);
+        return true;
+      }
+      if(trainingDays.rest.length===1){
+        const d=busy[0],name=ahead.find(x=>x.dow===d)?.name,free=[1,2,3,4,5,6,0].find(x=>x!==d&&!ahead.some(y=>y.dow===x));
+        await coachPost(q,`Your plan has ${plan.planDays} training ${plan.planDays===1?"day":"days"} a week, so it already has ${off} rest days. ${DOWL[d]} has ${name?`your ${name} workout`:"a workout"}. To keep ${DOWL[d]} free, say “move my ${DOWL[d]} workout to ${free!=null?DOWL[free]:"another day"} every week”. Nothing changed.`);
+        return true;
+      }
       await coachPost(q,`Your plan has ${plan.planDays} training ${plan.planDays===1?"day":"days"} a week, so it has ${off} rest ${off===1?"day":"days"}, not ${trainingDays.rest.length}. Name ${off} rest ${off===1?"day":"days"}, or say “make my plan ${trainingDays.dows.length} days a week” first. Nothing changed.`);
       return true;
     }
     await offerProgramPlan(q,plan,
-      {title:rest?`Make ${rest} your rest days`:`Train on ${list}`,label:"From next week",reason:"Each workout keeps its exercises and its place in the week's order. This week stays as it is, so nothing already done or running moves.",
+      {title:rest?`Make ${rest} your rest ${trainingDays.rest.length===1?"day":"days"}`:`Train on ${list}`,label:"From next week",reason:"Each workout keeps its exercises and its place in the week's order. This week stays as it is, so nothing already done or running moves.",
         revalidate:async()=>curWeek()===offeredWeek,revalidateFailure:"A new training week has started since this review. Ask again so this week stays as it is. Nothing changed."});
     return true;
   }

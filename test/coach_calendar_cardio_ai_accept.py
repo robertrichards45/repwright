@@ -92,6 +92,19 @@ async def run_case(structured):
             await expect(replies.last).to_contain_text("plan or schedule changed")
             assert await read()==changed
             await expect(page.locator("[data-act=coachChangeUndo]")).to_have_count(0)
+            await page.reload()
+            await expect(field).to_be_visible()
+            no_longer_scheduled = await send()
+            await page.evaluate("""async()=>{
+                const state=await RWDB.get('kv','state');
+                state.dayOverrides={'2026-12-22':{type:'rest'}};
+                await RWDB.put('kv','state',state);
+            }""")
+            await no_longer_scheduled.locator("[data-act=coachChangeConfirm]").click()
+            await expect(replies.last).to_contain_text("plan or schedule changed")
+            assert await read()==changed
+            await expect(page.locator("[data-act=coachChangeUndo]")).to_have_count(0)
+
         await browser.close()
         print("PASS mocked Coach: incomplete bundle refused; exact one-day cardio saved and undone")
 async def check_friday_move(recurring=False):
