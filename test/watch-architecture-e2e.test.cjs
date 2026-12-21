@@ -177,6 +177,28 @@ test("Watch state emits monotonic revisions, pause/resume atomic updates and unb
   assert.equal(pushed.at(-1).ackStatus, "applied");
 });
 
+test("Watch repeat while saving waits for the exact terminal receipt; rejected saves never become success", async () => {
+  const active = { id:"w100", name:"Upper", exercises:[
+    {uid:"e1", name:"Bench press", kind:"strength", sets:[{id:"s1", w:"185", r:"8", done:false}]},
+  ] };
+  const {ctx,pushed} = buildWatchHarness({activeWorkout:active});
+  let resolveSave, writes = 0;
+  const gate = new Promise(resolve => resolveSave = resolve);
+  ctx.RWDB.compareAndPutActive = async () => { writes++; return gate; };
+  const tap = {action:"pauseWorkout", key:"w100", actionId:"in-flight"};
+  const first = ctx.handleWatchAction(tap);
+  await ctx.handleWatchAction(tap);
+  assert.equal(writes, 1);
+  assert.ok(!pushed.some(x => x.ackActionId === tap.actionId), "no receipt before persisted result");
+  resolveSave(false);
+  await first;
+  assert.equal(pushed.at(-1).ackStatus, "rejected");
+  await ctx.handleWatchAction(tap);
+  assert.equal(writes, 1);
+  assert.equal(pushed.at(-1).ackStatus, "rejected");
+  assert.equal(ctx.ACTIVE.pausedAt, undefined);
+});
+
 test("Watch Coach routes unlocked action requests through unified tools and answers read questions when locked", async () => {
   const active = {
     id: "w100",

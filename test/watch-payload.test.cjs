@@ -15,7 +15,7 @@ test("watch-native payload and complication signature stay bounded and budget-sa
   new Function("exports", "requireOptionalNativeModule", stripped + "\nObject.assign(exports, { watchPayload, complicationSignature, watchSendCause });")(mod, () => null);
 
   const json = mod.watchPayload({
-    endedWorkoutId: 'prior-w',
+    endedWorkoutId: 'prior-w', ackActionId: 'tap-1', ackStatus: 'rejected', ackMessage: 'Stale set.',
     today: { name: "Upper A", when: "Today", minutes: 45, exercises: 6, done: 2, planned: 4, active: true },
     live: { workout: "Upper A", exercise: "Bench press", set: 2, sets: 4, target: "185 lb × 8", key: "ex1:s2", canLog: true, completed: 3, total: 12, workoutId: "w1", paused: true, kind: "cardio" },
   });
@@ -27,11 +27,15 @@ test("watch-native payload and complication signature stay bounded and budget-sa
   assert.equal(parsed.live.paused, true);
   assert.equal(parsed.live.kind, "cardio");
   assert.equal(parsed.endedWorkoutId, 'prior-w');
+  assert.equal(parsed.ackActionId, 'tap-1');
+  assert.equal(parsed.ackStatus, 'rejected');
+  assert.equal(parsed.ackMessage, 'Stale set.');
   const invalid = JSON.parse(mod.watchPayload({
-    endedWorkoutId: 'invalid id',
+    endedWorkoutId: 'invalid id', ackActionId: 'invalid id', ackStatus: 'applied',
     live: { exercise: 'Test', kind: 'invalid', paused: 'true' },
   }));
   assert.equal(invalid.endedWorkoutId, undefined);
+  assert.equal(invalid.ackStatus, undefined);
   assert.equal(invalid.live.kind, undefined);
   assert.equal(invalid.live.paused, undefined);
 
@@ -54,4 +58,12 @@ test("phone transport stamps once across JS reloads and reuses revision for comp
   assert.match(src, /updateApplicationContext\(\["payload": stamped\]\)/);
   assert.match(src, /latest\.input == json, pending == nil/);
   assert.match(src, /transferCurrentComplicationUserInfo\(\["payload": latest\.stamped\]\)/);
+});
+
+test("Watch receipt matching does not treat unrelated state progress as a saved set", () => {
+  const src = fs.readFileSync(path.join(__dirname, "../mobile/targets/watch/BeyondRepWatchApp.swift"), "utf8");
+  assert.ok(src.includes("let matchedSet = id == sentActionID || id == queuedActionID"));
+  assert.ok(src.includes("let matchedControl = id == controlActionID"));
+  assert.ok(!src.includes("next.live?.key != self.sentKey"));
+  assert.ok(src.includes("Waiting for iPhone to confirm the set."));
 });

@@ -20,7 +20,7 @@ const text = (v: unknown, n: number) => typeof v === 'string' && v.trim() ? v.tr
 const num = (v: unknown, max = 10000) => Number.isFinite(v) && (v as number) >= 0 && (v as number) < max ? Math.round(v as number) : undefined;
 
 export function watchPayload(message: unknown): string | null {
-  const m = message as { today?: any; live?: any; endedWorkoutId?: unknown } | null;
+  const m = message as { today?: any; live?: any; endedWorkoutId?: unknown; ackActionId?: unknown; ackStatus?: unknown; ackMessage?: unknown } | null;
   if (!m || typeof m !== 'object') return null;
   const t = m.today && typeof m.today === 'object' ? m.today : null;
   const l = m.live && typeof m.live === 'object' ? m.live : null;
@@ -28,8 +28,11 @@ export function watchPayload(message: unknown): string | null {
   const restEnd = Number.isFinite(l?.restEnd) && l.restEnd > now && l.restEnd < now + 3 * 3600e3 ? Math.round(l.restEnd) : undefined;
   const restStart = restEnd && Number.isFinite(l?.restStart) && l.restStart < restEnd && restEnd - l.restStart <= 2 * 3600e3 ? Math.round(l.restStart) : undefined;
   const endedWorkoutId = typeof m.endedWorkoutId === 'string' && WORKOUT_ID.test(m.endedWorkoutId) ? m.endedWorkoutId : undefined;
+  const ackActionId = typeof m.ackActionId === 'string' && /^[A-Za-z0-9_-]{1,100}$/.test(m.ackActionId) ? m.ackActionId : undefined;
+  const ackStatus = m.ackStatus === 'applied' || m.ackStatus === 'duplicate' || m.ackStatus === 'rejected' ? m.ackStatus : undefined;
   const payload = {
     endedWorkoutId,
+    ...(ackActionId && ackStatus ? { ackActionId, ackStatus, ackMessage: ackStatus === 'rejected' ? text(m.ackMessage, 100) : undefined } : {}),
     today: t ? { name: text(t.name, 60), when: text(t.when, 20), minutes: num(t.minutes), exercises: num(t.exercises),
       done: num(t.done), planned: num(t.planned), active: t.active === true } : undefined,
     live: l && text(l.exercise, 60) ? { workout: text(l.workout, 60), exercise: text(l.exercise, 60), set: num(l.set, 100), sets: num(l.sets, 100),
