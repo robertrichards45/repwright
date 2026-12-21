@@ -497,3 +497,35 @@ test('gym equipment_limit goes straight to the reviewed equipment-limit flow wit
   const refused=await ctx.coachExecuteUnifiedTool('gym',{action:'equipment_limit',exercise:'leg press',limit:1500,unit:'lb'});
   assert.equal(refused.ok,false);assert.match(refused.text,/Nothing changed/);
 });
+
+test('set correct_history goes straight to the reviewed history planner with the day, set and values the user named',async()=>{
+  const RWCoachUnifiedTools=require('../public/coach-unified-tools.js');
+  const v=a=>RWCoachUnifiedTools.validateToolCall('beyondrep_set',{action:'correct_history',...a});
+  assert.equal(v({date:'yesterday',exercise:'bench',lastSet:true,weight:185,reps:8}).ok,true);
+  assert.equal(v({date:'monday',renameTo:'Leg Day'}).ok,true);
+  assert.equal(v({date:'2026-01-02',exercise:'bench',setIndex:1,reps:8}).ok,false);
+  assert.equal(v({date:'yesterday',exercise:'bench',reps:8}).ok,false,'needs a set');
+  assert.equal(v({date:'yesterday',exercise:'bench',setIndex:2}).ok,false,'needs a value');
+  assert.equal(v({date:'yesterday',setIndex:2,reps:8}).ok,false,'needs an exercise');
+  const requests=[];let pending=null;const CHAT=[];
+  const ctx=vm.createContext({
+    Date,Math,Number,String,Array,Object,JSON,Promise,Set,Map,RegExp,Error,
+    window:{RWCoachUnifiedTools},RWCoachActions:require('../public/coach-actions.js'),S:{settings:{}},CHAT,ACTIVE:null,
+    pendingCoachChange:()=>pending,render:()=>{},coachChangeQuestion:null,
+    coachHistory:async(_q,r)=>{requests.push(r);if(r.exercise==='rows'){CHAT.push({role:'assistant',content:'I couldn’t find a completed workout on that day. Which date was it?'});}else pending={id:requests.length};},
+    coachRunCommand:async()=>{throw new Error('coachRunCommand must never be called by structured tools');},
+  });
+  vm.runInContext(app.slice(app.indexOf('async function coachExecuteUnifiedTool('),app.indexOf('const COACH_READS')),ctx);
+  const fix=await ctx.coachExecuteUnifiedTool('set',{action:'correct_history',date:'yesterday',exercise:'bench',lastSet:true,weight:185,reps:8});
+  assert.equal(fix.ok,true);assert.equal(fix.pending,true);
+  assert.equal((await ctx.coachExecuteUnifiedTool('set',{action:'correct_history',date:'monday',exercise:'squat',setIndex:3,reps:8})).ok,true);
+  assert.equal((await ctx.coachExecuteUnifiedTool('set',{action:'correct_history',date:'last',exercise:'curls',removeExercise:true})).ok,true);
+  assert.equal((await ctx.coachExecuteUnifiedTool('set',{action:'correct_history',date:'today',renameTo:'Leg Day'})).ok,true);
+  assert.deepEqual(JSON.parse(JSON.stringify(requests)),[
+    {daysAgo:1,exercise:'bench',set:-1,weight:185,unit:null,reps:8},
+    {weekday:1,exercise:'squat',set:3,reps:8},
+    {last:true,exercise:'curls',removeExercise:true},
+    {daysAgo:0,renameTo:'Leg Day'}]);
+  const none=await ctx.coachExecuteUnifiedTool('set',{action:'correct_history',date:'friday',exercise:'rows',setIndex:1,reps:10});
+  assert.equal(none.ok,false);assert.match(none.text,/Which date was it/);
+});

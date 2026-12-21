@@ -230,6 +230,12 @@ final class BeyondRepWatchLink: NSObject, WCSessionDelegate {
             abs(Date().timeIntervalSince1970 * 1000 - sentAt) <= 12000 else { return false }
       item["controlKey"] = controlKey
     }
+    if action == "startWorkout" {
+      guard via == "message", key == "today",
+            let id = message["actionId"] as? String, UUID(uuidString: id) != nil,
+            let sentAt = message["at"] as? Double, sentAt.isFinite,
+            abs(Date().timeIntervalSince1970 * 1000 - sentAt) <= 12000 else { return false }
+    }
     if action == "workoutEnded" { item["saved"] = (message["saved"] as? Bool) == true }
     if action == "logSet" {
       if let raw = message["repDelta"] {
@@ -246,7 +252,7 @@ final class BeyondRepWatchLink: NSObject, WCSessionDelegate {
     enqueue(item)
     return true
   }
-  // Taps queued while the phone was out of reach, starts from the watch, and the watch's "workout ended" result.
+  // Taps queued while the phone was out of reach, and the watch's "workout ended" result.
   func session(_ session: WCSession, didReceiveUserInfo userInfo: [String: Any]) {
     _ = keepTap(userInfo, via: "transfer")
   }

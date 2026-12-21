@@ -80,6 +80,12 @@ async def main():
             await pg.evaluate("()=>window.dispatchEvent(new CustomEvent('rw-watch-action',{detail:{action:'startWorkout',key:'today',at:Date.now()-2400000}}))")
             await pg.wait_for_timeout(600)
             check(not await pg.evaluate("()=>!!window.__rw.state.ACTIVE"), "a start from the watch 40 minutes old is ignored")
+            await pg.evaluate("""()=>window.dispatchEvent(new CustomEvent('rw-watch-action',{detail:{
+                action:'startWorkout',key:'today',at:Date.now(),queued:true,actionId:'queued-start'}}))""")
+            await until(pg, "()=>sentNative.filter(m=>m.type==='watchSummary').at(-1)?.ackActionId==='queued-start'")
+            rejected = await last("watchSummary")
+            check(rejected.get("ackStatus") == "rejected" and not await pg.evaluate("()=>!!window.__rw.state.ACTIVE"),
+                  "a recent queued tap does not start a workout")
             # Start from the watch.
             check(await start_from_watch(pg), "a start from the watch starts today's planned workout")
             await pg.wait_for_timeout(800)

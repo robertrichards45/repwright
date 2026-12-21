@@ -5,7 +5,7 @@
 
 ---
 
-## 1. Unified Tool Verification Matrix (20 / 20 Tools)
+## 1. Unified Tool Verification Matrix (24 / 24 Tools)
 
 | # | Tool Name | Executor (`app.js`) | Schema & Bounds (`coach-unified-tools.js`) | State Persistence & Readback | Typed & Voice Parity | Automated Verification |
 |---:|---|---|---|---|---|---|
@@ -29,6 +29,10 @@
 | 17 | `beyondrep_profile` | `c.tool === "profile"` | `action` (`get`, `update`), `daysPerWeek`, `sessionMin`, `equipment`, `limitations`, `units` | Updates `S.profile` / `S.settings` + `saveState()` | Yes | `fitness-profile.test.cjs`, `coach-capability-matrix.test.cjs` |
 | 18 | `beyondrep_owner_dev` | `c.tool === "owner_dev"` | `action` (`report_bug`, `request_feature`, `status`, `approve`, `reject`, `pause`, `resume`), server-enforced owner auth | Routes through authenticated `/api/owner/*` endpoints; ordinary customers rejected server-side | Yes (owner-only) | `owner-voice-dev.test.cjs` |
 | 19 | `beyondrep_batch` | `c.tool === "batch"` | `steps` array (1..10 validated sub-tool calls, no nested batch) | Executes sequential validated sub-calls with atomic/per-step result reporting | Yes | `large-scale-coach-editing.test.cjs`, `coach-capability-matrix.test.cjs` |
+| 20 | `beyondrep_settings` | `c.tool === "settings"` | `changes` (1..12) of `{key, value}` checked against `SETTINGS_SCHEMA` (every user-facing preference; consent, permissions, purchases, security excluded) | `coachSettingsChange` -> review -> `RWDB.compareAndPutSettings` (all-or-nothing, stale check) -> read-back -> `applyAppearance` | Yes (`coachSettings`) | `coach-full-control.test.cjs`, `coach_full_control_ai_accept.py` |
+| 21 | `beyondrep_history_edit` | `c.tool === "history_edit"` | `workout.date` (+name) and `operations`: set_set, add_set, remove_set, add/remove/replace_exercise, rename, note, time, delete_workout, log_workout | `RWCoachActions.historyEdit` -> review -> `RWDB.correctCompletedSet` + `RWRecords.movedHistory` (records recalculated) -> read-back; delete/log via the same paths as the History screen | Yes (`coachHistory`, `coachHistoryRestore`, `coachHistoryRemove`) | `coach-full-control.test.cjs`, `coach_full_control_ai_accept.py` |
+| 22 | `beyondrep_plan_create` | `c.tool === "plan_create"` | `name`, `weeks` (1..52), optional `phases`, `days` with items (newExercise allowed), `start` now/next_monday/later | `RWCoachActions.planCreate` -> review -> `saveProgram` -> read-back -> `activateProgram` when starting | Yes (`coachPlanCreate`, restores the previous plan) | `coach-full-control.test.cjs`, `coach_full_control_ai_accept.py` |
+| 23 | `beyondrep_food_edit` | `c.tool === "food_edit"` | `op` update/delete, `date`, `food`, `which` (duplicates), `set` (name, cal, protein, carbs, fat, fiber, sugar, sodium; bounded) | `coachFoodEditTool` -> review -> `RWDB.replaceFoodEntry` / `removeFoodEntries` -> read-back | Yes (`coachFoodEdit`, `coachFoodRestore`) | `coach-full-control.test.cjs`, `coach_full_control_ai_accept.py` |
 
 ---
 

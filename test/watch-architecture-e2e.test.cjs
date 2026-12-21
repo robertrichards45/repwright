@@ -296,14 +296,14 @@ test("Native WatchConnectivity & HealthKit files enforce revision monotonicity, 
 test("Watch start only acknowledges the new persisted workout, never an already-active workout or a pending check-in", async () => {
   const active = {id:"started-1", name:"Upper", exercises:[], start:Date.now()};
   const existing = buildWatchHarness({activeWorkout:active});
-  await existing.ctx.handleWatchAction({action:"startWorkout", key:"today", actionId:"existing"});
+  await existing.ctx.handleWatchAction({action:"startWorkout", key:"today", actionId:"existing", at:Date.now()});
   assert.equal(existing.pushed.at(-1).ackStatus, "rejected");
   assert.match(existing.pushed.at(-1).ackMessage, /already active/i);
 
   const testStart = async (startDay, expected, message) => {
     const h = buildWatchHarness();
     h.ctx.startDay = () => startDay(h);
-    await h.ctx.handleWatchAction({action:"startWorkout", key:"today", actionId:"new-start"});
+    await h.ctx.handleWatchAction({action:"startWorkout", key:"today", actionId:"new-start", at:Date.now()});
     assert.equal(h.pushed.at(-1).ackActionId, "new-start");
     assert.equal(h.pushed.at(-1).ackStatus, expected);
     if (message) assert.match(h.pushed.at(-1).ackMessage, message);
@@ -352,4 +352,38 @@ test("Watch Skip rest accepts only the connected tap for the exact displayed tim
   assert.equal(pushed.at(-1).ackStatus, "duplicate");
   assert.equal(attempts.length, 1);
   assert.equal(attempts[0].action, "skip");
+});
+
+test("Watch start waits for the phone instead of starting an unbound HealthKit session", () => {
+  const watch = fs.readFileSync(path.join(root,"mobile/targets/watch/BeyondRepWatchApp.swift"),"utf8");
+  const start = watch.slice(watch.indexOf("  func startWorkout()"), watch.indexOf("  // Ask the phone to log the set"));
+  assert.match(start, /WCSession\.default\.isReachable/);
+  assert.match(start, /"actionId": actionId/);
+  assert.match(start, /controlActionID == actionId/);
+  assert.doesNotMatch(start, /transferUserInfo|tracker\.start|WorkoutTracker\.shared\.start/i);
+});
+
+test("Watch workout start refuses queued, expired, or simultaneous requests", async () => {
+  const {ctx,pushed} = buildWatchHarness();
+  let calls = 0, finish;
+  ctx.startDay = () => { calls++; return new Promise(resolve => { finish = resolve; }); };
+  const tap = (id, fields = {}) => ctx.handleWatchAction({action:"startWorkout", key:"today", actionId:id, at:Date.now(), ...fields});
+  // Resolve promptly if an old implementation accidentally enters the start flow.
+  const queued = tap("queued",{queued:true});
+  finish?.(false);
+  await queued;
+  assert.equal(calls,0);
+  assert.equal(pushed.at(-1).ackStatus,"rejected");
+  await tap("stale",{at:Date.now()-16000});
+  assert.equal(calls,0);
+  const first = tap("first");
+  const release = finish;
+  const second = tap("second");
+  if (finish !== release) finish(false);
+  await second;
+  assert.equal(pushed.at(-1).ackActionId,"second");
+  assert.equal(pushed.at(-1).ackStatus,"rejected");
+  release(false);
+  await first;
+  assert.equal(calls,1);
 });
