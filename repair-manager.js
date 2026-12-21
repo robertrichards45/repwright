@@ -210,7 +210,7 @@ function createGitHubRepairAdapter({
     async listFailedWorkflowRuns({ branch = "main", limit = 10 } = {}) {
       const perPage = Math.min(Math.max(1, Number(limit) || 10), 30);
       const res = await gh("GET", `/actions/runs?branch=${encodeURIComponent(branch)}&status=failure&per_page=${perPage}`);
-      if (!res.ok) return [];
+      if (!res.ok) return null;
       const runs = Array.isArray(res.data?.workflow_runs) ? res.data.workflow_runs : [];
       return runs.map(r => ({
         id: r.id,
@@ -805,9 +805,15 @@ function createRepairPipeline(dir, {
   }
 
   async function runGitHubMaintenance({ branch = "main", autoDispatch = false } = {}) {
-    const openPrs = typeof gh.listOpenPullRequests === "function"
-      ? await gh.listOpenPullRequests().catch(() => [])
-      : [];
+    // A missing token or failed lookup must never read as "nothing is wrong".
+    if (gh.configured === false) {
+      return { ok: false, status: "disconnected", connected: false, branch, error: "GitHub is not connected. Set RW_REPAIR_DISPATCH_TOKEN to enable CI and PR checks.", openPrCount: null, duplicatePrGroups: [], failedRuns: [], dispatchedCount: 0, blocked: [], summary: summary() };
+    }
+    const errors = [];
+    let openPrs = [];
+    try { openPrs = typeof gh.listOpenPullRequests === "function" ? await gh.listOpenPullRequests() : []; }
+    catch { errors.push("open_prs_unavailable"); }
+    if (!Array.isArray(openPrs)) { errors.push("open_prs_unavailable"); openPrs = []; }
     const byKey = new Map();
     for (const pr of Array.isArray(openPrs) ? openPrs : []) {
       const normTitle = String(pr?.title || "").trim().toLowerCase().replace(/\s+/g, " ");
@@ -820,9 +826,10 @@ function createRepairPipeline(dir, {
       if (prNumbers.length > 1) duplicatePrGroups.push({ key, prNumbers });
     }
 
-    const failedRuns = typeof gh.listFailedWorkflowRuns === "function"
-      ? await gh.listFailedWorkflowRuns({ branch }).catch(() => [])
-      : [];
+    let failedRuns = [];
+    try { failedRuns = typeof gh.listFailedWorkflowRuns === "function" ? await gh.listFailedWorkflowRuns({ branch }) : []; }
+    catch { failedRuns = null; }
+    if (!Array.isArray(failedRuns)) { errors.push("workflow_runs_unavailable"); failedRuns = []; }
     const failedEvents = (Array.isArray(failedRuns) ? failedRuns : []).map(r => ({
       id: `ci-${r.id}`,
       code: "ci.test_failed",
@@ -842,7 +849,10 @@ function createRepairPipeline(dir, {
     }
 
     return {
-      ok: true,
+      ok: errors.length === 0,
+      status: errors.length ? "partial" : "ok",
+      connected: true,
+      errors,
       branch,
       openPrCount: Array.isArray(openPrs) ? openPrs.length : 0,
       duplicatePrGroups,

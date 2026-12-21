@@ -157,6 +157,7 @@ jobs:
             test/health_heart_rate_accept.py \
             test/blank_build_accept.py \
             test/diagnostics_pipeline_accept.py \
+            test/owner_github_check_accept.py \
             test/plan_entry_accept.py \
             test/workout_intent_accept.py \
             test/builder_splits_answers_accept.py \

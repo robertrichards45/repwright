@@ -367,6 +367,47 @@ test("runGitHubMaintenance detects duplicate open PRs and queues failed main wor
   }
 });
 
+test("runGitHubMaintenance reports disconnected and partial states instead of an all-clear", async () => {
+  const diagDir = makeTmpDir("rw-gh-maint-states-");
+  try {
+    const clock = 1_760_000_900_000;
+    // Disconnected: never reads as "0 problems", never dispatches.
+    let touched = 0;
+    const off = { configured: false, async listOpenPullRequests() { touched++; return []; }, async listFailedWorkflowRuns() { touched++; return []; }, async dispatchWorkflow() { touched++; return { ok: true }; }, async createIssue() { touched++; return { ok: true }; } };
+    const p1 = createRepairPipeline(diagDir, { now: () => clock, github: off });
+    const r1 = await p1.runGitHubMaintenance({ branch: "main", autoDispatch: true });
+    assert.equal(r1.status, "disconnected");
+    assert.equal(r1.ok, false);
+    assert.equal(r1.connected, false);
+    assert.equal(r1.openPrCount, null);
+    assert.equal(r1.dispatchedCount, 0);
+    assert.equal(touched, 0);
+
+    // Partial: a failed workflow lookup is reported, not hidden as zero failures.
+    const flaky = { configured: true, async listOpenPullRequests() { return [{ number: 1, title: "A", branch: "a" }]; }, async listFailedWorkflowRuns() { return null; }, async listBranches() { return ["main"]; } };
+    const p2 = createRepairPipeline(diagDir, { now: () => clock, github: flaky });
+    const r2 = await p2.runGitHubMaintenance({ branch: "main" });
+    assert.equal(r2.status, "partial");
+    assert.equal(r2.ok, false);
+    assert.deepEqual(r2.errors, ["workflow_runs_unavailable"]);
+    assert.equal(r2.openPrCount, 1);
+
+    // Inspection alone (autoDispatch omitted) never dispatches even with failed runs.
+    let dispatched = 0;
+    const live = { configured: true, async listOpenPullRequests() { return []; }, async listBranches() { return ["main"]; },
+      async listFailedWorkflowRuns() { return [{ id: 7, name: "CI", headSha: "abc12345", branch: "main", createdAt: new Date(clock - 100).toISOString() }]; },
+      async createIssue() { dispatched++; return { ok: true, issueNumber: 1 }; }, async dispatchWorkflow() { dispatched++; return { ok: true }; } };
+    const p3 = createRepairPipeline(diagDir, { now: () => clock, github: live, currentVersion: "1.5.1" });
+    const r3 = await p3.runGitHubMaintenance({ branch: "main" });
+    assert.equal(r3.status, "ok");
+    assert.equal(r3.failedRuns.length, 1);
+    assert.equal(r3.dispatchedCount, 0);
+    assert.equal(dispatched, 0);
+  } finally {
+    fs.rmSync(diagDir, { recursive: true, force: true });
+  }
+});
+
 test("HTTP security & validation: /api/owner/repairs/github-maintenance rejects unauthorized and malformed requests", async () => {
   const { spawn } = require("node:child_process");
   const diagDir = makeTmpDir("rw-gh-maint-http-");
@@ -400,11 +441,14 @@ test("HTTP security & validation: /api/owner/repairs/github-maintenance rejects 
       assert.equal(bad.status, 400, `expected 400 for payload ${raw}`);
     }
 
-    // Valid authenticated request succeeds
+    // Authenticated and well-formed, but GitHub is not configured in this environment:
+    // the response must say so rather than report a clean bill of health.
     const okRes = await fetch(url, { method: "POST", headers: authHdr, body: JSON.stringify({ branch: "main", autoDispatch: false }) });
     assert.equal(okRes.status, 200);
     const okJson = await okRes.json();
-    assert.equal(okJson.ok, true);
+    assert.equal(okJson.status, "disconnected");
+    assert.equal(okJson.ok, false);
+    assert.equal(okJson.connected, false);
     assert.equal(okJson.branch, "main");
     assert.equal(okJson.dispatchedCount, 0);
   } finally {

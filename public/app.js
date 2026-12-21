@@ -14319,14 +14319,31 @@ VIEWS.owner.after = () => {
   };
   const ghMaintBtn = $('[data-act="ownerGitHubMaintenance"]');
   if (ghMaintBtn) ghMaintBtn.onclick = async () => {
-    ghMaintBtn.disabled = true;
+    // One inspection at a time: a second click while one is running does nothing.
+    if (window.__ownerGhCheck?.state === "running") return;
+    const show = (state, message) => {
+      window.__ownerGhCheck = { state, message, at: Date.now() };
+      const line = $("#ownerGhCheckStatus");
+      if (line) { line.textContent = message; line.dataset.state = state; }
+    };
+    ghMaintBtn.disabled = true; ghMaintBtn.textContent = "Checking GitHub…";
+    show("running", "Checking GitHub CI and pull requests…");
     try {
+      // Inspection only: this button never dispatches repairs.
       const res = await ownerFetch("api/owner/repairs/github-maintenance", { method: "POST", body: JSON.stringify({ branch: "main", autoDispatch: false }) });
+      if (res.status === "disconnected") show("disconnected", res.error || "GitHub is not connected, so nothing was checked.");
+      else {
+        const parts = `${res.openPrCount ?? 0} open PRs · ${(res.duplicatePrGroups || []).length} duplicate PR groups · ${(res.failedRuns || []).length} failed runs on ${res.branch || "main"}`;
+        show(res.ok ? "success" : "partial", res.ok ? `Checked: ${parts}.` : `Partly checked (${(res.errors || []).join(", ")}): ${parts}.`);
+      }
       ownerOpsExtra.repairs = null;
+    } catch (e) {
+      show("failed", e.status === 401 ? "Owner key rejected. Nothing was checked." : `GitHub check failed: ${e.message}`);
+    } finally {
+      const done = window.__ownerGhCheck;
       render();
-      toast(`GitHub check: ${res.openPrCount ?? 0} open PRs, ${(res.duplicatePrGroups || []).length} duplicate groups, ${(res.failedRuns || []).length} failed main runs.`);
-    } catch (e) { toast(`GitHub check failed: ${e.message}`); }
-    finally { ghMaintBtn.disabled = false; }
+      if (done) { window.__ownerGhCheck = done; const line = $("#ownerGhCheckStatus"); if (line) { line.textContent = done.message; line.dataset.state = done.state; } }
+    }
   };
   $$("[data-owner-apr]").forEach(btn => btn.onclick = async () => {
     try { await ownerFetch("api/owner/approvals/decide", {method:"POST", body:JSON.stringify({id:btn.dataset.ownerApr, decision:btn.dataset.dec})}); ownerOpsExtra.automation = null; render(); toast(`Recorded: ${btn.dataset.dec}.`); }
