@@ -13,6 +13,7 @@ function harness(overrides = {}) {
     watchSummary:()=>({live:{key:"exercise:set"}}),native:m=>replies.push(m),
     RWGuided:{parse:()=>({type:"unknown"})},RWCoachActions:{normalize:s=>s},coachApprovalDirection:()=>null,
     coachGuidedLocalAnswer:async()=>null,coachLocalSchedule:async()=>null,
+    pastNamedSetCorrection:()=>null,coachUndoLastSetWords:w=>w==="take back my last set",coachUndoWords:w=>w==="put it back how it was",
     coachVoiceChange:async (words,opts)=>{calls.push(words);assert.equal(opts.localOnly,true);assert.equal(opts.watchGuard(),true);return {text:"Review ready",pending:true}},
     coachIsQuestion:()=>true,aiReady:()=>false,hasAiConsent:()=>false, SERVER:{provider:"openai"},
     AbortController,setTimeout:(fn,ms)=>{const t=setTimeout(fn,ms);if(ms===60000)t.unref();return t;},clearTimeout, ...overrides};
@@ -23,7 +24,7 @@ test("request is routed to shared Coach and review remains on phone",async()=>{
   const h=harness();await h.run();assert.equal(h.calls.length,1);assert.match(h.replies[0].text,/Review and confirm on your iPhone/);assert.equal(h.replies[0].ok,false);
 });
 test("unreviewed undo commands from Watch cannot reach the phone mutation dispatcher",async()=>{
-  for(const words of ["undo the last set","undo that"]){
+  for(const words of ["undo the last set","undo that","take back my last set","put it back how it was"]){
     const h=harness();await h.run({text:words});
     assert.equal(h.calls.length,0);
     assert.match(h.replies[0].text,/iPhone/);
