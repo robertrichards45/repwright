@@ -2284,7 +2284,7 @@
   function planPrescription(program, {exId, changes, scope = "program", currentWeek, week = currentWeek, dow = null, occurrence = null, day:wantDay = null}, library) {
     const allowed = {};
     if (changes.sets != null) { const n = Number(changes.sets); if (!(Number.isInteger(n) && n >= 1 && n <= 10)) return {invalid:"Sets must be 1–10."}; allowed.sets = n; }
-    if (changes.reps != null) { const r = String(changes.reps).trim(); if (!/^\d{1,3}(?:\s*[-–]\s*\d{1,3})?(?: each side| min| sec| s(?: hard)?)?$/.test(r)) return {invalid:"Reps must look like 8, 8-10 or 20 min."}; allowed.reps = r; }
+    if (changes.reps != null) { const r = String(changes.reps).trim(); if (!/^\d{1,3}(?:\s*[-–]\s*\d{1,3})?(?: each side| min| sec)?$/.test(r)) return {invalid:"Reps must look like 8, 8-10 or 20 min."}; allowed.reps = r; }
     if (changes.rest != null) { const s = Number(changes.rest); if (!(s >= 0 && s <= 600)) return {invalid:"Rest must be 0–600 seconds."}; allowed.rest = s; }
     if (changes.load != null) {
       const l = String(changes.load).trim();
@@ -4027,7 +4027,7 @@
     return ops.filter(op => op && SCHEDULE_OPS.has(op.op));
   }
   function resolvePlanDay(program, words, {todayDow, currentWeek}) {
-    const t = normalize(String(words ?? "")).replace(/^(?:my|the|this|next) /, "").replace(/(?:'s)? (?:workout|session|training|day)$/, "").trim();
+    const t = normalize(String(words ?? "")).trim();
     if (!t || t.length > 40) return {invalid:"Which day?"};
     // Date extraction: one weekday or relative day anywhere in the value ("Friday's cardio", "fri", "today").
     const tokens = t.replace(/['’]s\b/g, "").split(/[^a-z]+/).filter(Boolean);
@@ -4038,7 +4038,8 @@
     if (wds.length) return {dow:wds[0]};
     // A plan day by its own name ("Conditioning", "Lower A"), then by kind ("leg day", "cardio").
     const block = (program?.blocks || []).find(b => (b.weeks || []).includes(currentWeek)) || program?.blocks?.[0];
-    const exact = (block?.days || []).filter(d => normalize(d.name || "") === t);
+    // Identity resolution against the athlete's own plan: the value is, or contains, a planned day's name.
+    const exact = (block?.days || []).filter(d => { const n = normalize(d.name || "").trim(); return n && (n === t || ` ${t} `.includes(` ${n} `)); });
     if (exact.length === 1) return {dow:exact[0].dow, name:exact[0].name};
     const kind = exact.length > 1 ? {ambiguous:exact.map(d => ({dow:d.dow, name:d.name}))} : namedPlanDay(program, t, currentWeek);
     if (kind?.ambiguous) return {ambiguous:kind.ambiguous};
