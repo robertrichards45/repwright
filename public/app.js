@@ -1282,7 +1282,7 @@ function pushWidgetSummary() {
 // Apple Watch: today's workout, and during a workout the current exercise, set, target and rest countdown.
 // Display only; the watch never logs anything. Sent only when something changed.
 let lastWatchSummary = "";
-let watchStateRev = 0, lastWatchAck = null, lastEndedWorkoutId = null, watchMovementTicket = null;
+let watchStateRev = 0, lastWatchAck = null, lastEndedWorkoutId = null, watchMovementTicket = null, watchRestTicket = null;
 // Short opaque reference to the exact phone-owned workout snapshot, never a
 // guessed current exercise. Reloading the phone invalidates the old ticket.
 function watchExactMovement(workout, current) {
@@ -1293,6 +1293,18 @@ function watchExactMovement(workout, current) {
   if (watchMovementTicket?.snapshot !== snapshot || watchMovementTicket?.exerciseUid !== current.uid)
     watchMovementTicket = {snapshot, exerciseUid:current.uid, key:"w-" + uid(), workoutId:String(workout.id)};
   return watchMovementTicket;
+}
+function watchExactRest(workout) {
+  const deadline = restEnd;
+  if (!workout?.id || !window.RW_NATIVE?.watchControlV1 || !Number.isFinite(deadline) ||
+      deadline <= Date.now() || workout.restEnd !== deadline || workout.pausedAt || workout.interval) {
+    watchRestTicket = null;
+    return null;
+  }
+  const snapshot = guidedWorkoutKey(workout);
+  if (watchRestTicket?.snapshot !== snapshot || watchRestTicket?.deadline !== deadline)
+    watchRestTicket = {snapshot, deadline, key:"w-" + uid(), workoutId:String(workout.id)};
+  return watchRestTicket;
 }
 const watchPlanReps = (e, z) => { const n = parseInt(String(z?.r || "").trim() || (String(e?.target?.reps || "").match(/\d+/) || [""])[0], 10);
   return Number.isInteger(n) && n > 0 && n <= 100 ? String(n) : ""; };
@@ -1306,6 +1318,7 @@ function watchSummary() {
         minutes:estMinutes(day), exercises:day.items.filter(i => i.kind !== "warmup").length, done, planned}
     : {name:p ? "Rest day" : "No program yet", when:"Today", done, planned};
   let live = null;
+  const rest = watchExactRest(ACTIVE);
   // Rest is timed from the last logged set (see the rest timer), so the watch can draw how much is left.
   const lastAt = list => { const at = Math.max(0, ...list.flatMap(e => (e.sets || []).filter(z => z.done && Number.isFinite(z.at)).map(z => z.at)));
     return at && at < restEnd && restEnd - at <= 2 * 3600e3 ? at : null; };
@@ -1329,6 +1342,7 @@ function watchSummary() {
         restEnd:restEnd > Date.now() ? restEnd : null, restStart:restEnd > Date.now() ? lastAt(list) : null,
         next:list[at + 1]?.name || "", completed, total, workoutId:String(ACTIVE.id),
         paused:Boolean(ACTIVE.pausedAt), kind:e.kind || "strength",
+        ...(rest ? {controlKey:rest.key} : {}),
         ...(movement ? {controlKey:movement.key, canDefer:list.slice(at + 1).some(next => work(next).some(z => !z.done)) && !e.deferCount} : {})};
     } else live = {workout:ACTIVE.name, exercise:"All sets done", completed, total, next:"Finish on your iPhone", workoutId:String(ACTIVE.id), paused:Boolean(ACTIVE.pausedAt)};
   }
@@ -1472,10 +1486,11 @@ async function handleWatchAction(detail) {
   // These Watch versions send only the workout id, not the exercise or the
   // snapshot it showed. Never substitute the iPhone's current exercise.
   const movement = detail.action === "skipExercise" || detail.action === "nextExercise";
-  if (detail.action === "previousExercise" || movement && (!window.RW_NATIVE?.watchControlV1 || !actionId || !appLoaded || detail.queued ||
+  const boundControl = movement || detail.action === "skipRest";
+  if (detail.action === "previousExercise" || boundControl && (!window.RW_NATIVE?.watchControlV1 || !actionId || !appLoaded || detail.queued ||
       !/^w-[A-Za-z0-9_-]{1,64}$/.test(detail.controlKey || "") || !Number.isFinite(detail.at) ||
       Math.abs(Date.now() - detail.at) > 12000)) {
-    ackWatchAction(actionId, "rejected", "Open your iPhone to change exercises.");
+    ackWatchAction(actionId, "rejected", detail.action === "skipRest" ? "Open your iPhone to skip rest." : "Open your iPhone to change exercises.");
     return;
   }
   if (!movement && !["startWorkout", "workoutEnded", "skipRest", "finishWorkout", "pauseWorkout", "resumeWorkout", "logSet"].includes(detail.action)) return;
@@ -1560,8 +1575,12 @@ async function applyWatchAction(detail, actionId) {
   if (["skipRest", "finishWorkout", "pauseWorkout", "resumeWorkout"].includes(detail.action)) {
     if (!ACTIVE || String(ACTIVE.id) !== detail.key) { ackWatchAction(actionId, "rejected", "Workout changed on iPhone."); return; }
     if (detail.action === "skipRest") {
-      if (!restEnd || restEnd <= Date.now()) { ackWatchAction(actionId, "rejected", "There is no active rest timer."); return; }
-      const result = await changeRestTimer(ACTIVE, restEnd, "skip", guidedWorkoutKey(ACTIVE));
+      const workout = ACTIVE, published = watchSummary().live, target = watchRestTicket;
+      if (!target || target.key !== detail.controlKey || published?.controlKey !== target.key ||
+          target.workoutId !== detail.key || Math.abs(Date.now() - detail.at) > 12000) {
+        ackWatchAction(actionId, "rejected", "The rest timer changed on your iPhone."); return;
+      }
+      const result = await changeRestTimer(workout, target.deadline, "skip", target.snapshot);
       ackWatchAction(actionId, result?.ok ? "applied" : "rejected", result?.ok ? "" : "The rest timer changed on your iPhone.");
       return;
     }
@@ -6804,6 +6823,7 @@ async function changeRestTimer(workout,deadline,change,coachTarget=null,reviewVi
     const clock=$("#timer");
     if(clock)clock.dataset.until=String(nextEnd);
     tickFn();
+    pushWatchSummary();
     return {ok:true};
   }
   restFor=workout.restFor="";
@@ -6813,6 +6833,7 @@ async function changeRestTimer(workout,deadline,change,coachTarget=null,reviewVi
   $("#timer")?.remove();
   if(change==="skip"){if(!coach&&guide.enabled())void guide.nextCue();}
   else restDone();
+  pushWatchSummary();
   return {ok:true,message:"Rest timer skipped. Your workout log is unchanged."};
 }
 // Count elapsed time even when the browser sleeps, but never present a chime

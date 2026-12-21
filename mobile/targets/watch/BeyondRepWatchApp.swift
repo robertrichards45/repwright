@@ -375,9 +375,9 @@ final class PhoneLink: NSObject, ObservableObject, WCSessionDelegate {
     let actionId = UUID().uuidString
     controlActionID = actionId
     var message: [String: Any] = ["action": action, "key": workoutId, "actionId": actionId, "at": Date().timeIntervalSince1970 * 1000]
-    if action == "skipExercise" || action == "nextExercise" {
+    if ["skipRest", "skipExercise", "nextExercise"].contains(action) {
       guard let key = controlKey, WCSession.default.isReachable else {
-        notice = "Open BeyondRep on your iPhone to change exercises."
+        notice = action == "skipRest" ? "Open BeyondRep on your iPhone to skip rest." : "Open BeyondRep on your iPhone to change exercises."
         return
       }
       message["controlKey"] = key
@@ -881,11 +881,11 @@ struct LiveNowView: View {
               .foregroundStyle(Color.brMuted)
               .lineLimit(2)
           }
-          Button("Skip rest") {
-            if let id = live.workoutId { link.sendWorkoutControl("skipRest", workoutId: id) }
+          if let id = live.workoutId, let key = live.controlKey {
+            Button("Skip rest") { link.sendWorkoutControl("skipRest", workoutId: id, controlKey: key) }
+              .tint(Color.brCrimson)
+              .buttonStyle(.borderedProminent)
           }
-          .tint(Color.brCrimson)
-          .buttonStyle(.borderedProminent)
         } else {
           if let set = live.set, let sets = live.sets {
             HStack(alignment: .firstTextBaseline, spacing: 4) {

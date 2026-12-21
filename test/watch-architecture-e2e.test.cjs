@@ -313,3 +313,43 @@ test("Watch start only acknowledges the new persisted workout, never an already-
   await testStart(h => {h.ctx.ACTIVE = active; return true;}, "rejected", /could not confirm/i);
   await testStart(h => {h.ctx.ACTIVE = active; h.persistPhoneState(); return true;}, "applied");
 });
+
+test("Watch Skip rest accepts only the connected tap for the exact displayed timer", async () => {
+  const now = Date.now();
+  const first = now + 60000, second = now + 120000;
+  const workout = {id:"rest-1", name:"Upper", restEnd:first, exercises:[
+    {uid:"bench",name:"Bench",kind:"strength",sets:[{id:"s1",done:true,at:now-1000},{id:"s2",done:false,r:"8"}]},
+  ]};
+  const {ctx,pushed} = buildWatchHarness({activeWorkout:workout});
+  ctx.restEnd = first;
+  let attempts = [];
+  ctx.changeRestTimer = async (w, deadline, action, snapshot) => {
+    attempts.push({deadline, action, snapshot});
+    assert.equal(w, ctx.ACTIVE);
+    assert.equal(deadline, second);
+    assert.equal(snapshot, ctx.guidedWorkoutKey(w));
+    return {ok:true};
+  };
+  const stale = ctx.watchSummary().live.controlKey;
+  ctx.ACTIVE.restEnd = ctx.restEnd = second;
+  const fresh = ctx.watchSummary().live.controlKey;
+  const tap = (actionId, controlKey, extra={}) => ctx.handleWatchAction({
+    action:"skipRest", key:"rest-1", at:Date.now(), actionId, controlKey, ...extra,
+  });
+  for (const [id, key, extra] of [
+    ["old", stale, {}], ["queued", fresh, {queued:true}], ["legacy", undefined, {}],
+    ["expired", fresh, {at:now-15000}],
+  ]) {
+    await tap(id, key, extra);
+    assert.equal(pushed.at(-1).ackStatus, "rejected", id);
+  }
+  assert.match(stale, /^w-/);
+  assert.match(fresh, /^w-/);
+  assert.notEqual(stale, fresh);
+  await tap("fresh", fresh);
+  assert.equal(pushed.at(-1).ackStatus, "applied");
+  await tap("fresh", fresh);
+  assert.equal(pushed.at(-1).ackStatus, "duplicate");
+  assert.equal(attempts.length, 1);
+  assert.equal(attempts[0].action, "skip");
+});

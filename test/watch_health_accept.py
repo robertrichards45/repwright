@@ -32,7 +32,7 @@ PROGRAM = """async()=>{const s=window.__rw.state.S;Object.assign(s,{imported:tru
 
 async def page(b, base, health):
     ctx = await b.new_context(viewport={"width":390, "height":844}, service_workers="block")
-    await ctx.add_init_script(f"""window.RW_NATIVE={{platform:'ios',version:'1.9.0',watch:true,watchHealth:{str(health).lower()},healthWorkoutSave:true,deviceChecks:true,watchKeyV2:true,liveActivity:false}};
+    await ctx.add_init_script(f"""window.RW_NATIVE={{platform:'ios',version:'1.9.0',watch:true,watchHealth:{str(health).lower()},healthWorkoutSave:true,deviceChecks:true,watchKeyV2:true,watchControlV1:true,liveActivity:false}};
       window.sentNative=[];window.ReactNativeWebView={{postMessage:raw=>{{const m=JSON.parse(raw);sentNative.push(m);
         if(m.type==='saveWorkout')setTimeout(()=>window.dispatchEvent(new CustomEvent('rw-health-save',{{detail:{{id:m.id,saved:true}}}})),30);}}}};""")
     pg = await ctx.new_page(); errors = []; pg.on("pageerror", lambda e: errors.append(str(e)))
@@ -108,6 +108,26 @@ async def main():
               send(id,Date.now()+6_000);
             }""", aid)
             await hr(110); await log_from_watch(1)
+            await until(pg, "()=>!!sentNative.filter(m=>m.type==='watchSummary').at(-1)?.live?.restEnd")
+            original = (await last("watchSummary"))["live"]
+            await pg.get_by_role('button', name='Add 15 seconds').click(timeout=8000)
+            await until(pg, f"()=>sentNative.filter(m=>m.type==='watchSummary').at(-1)?.live?.restEnd>{original['restEnd']}")
+            adjusted = (await last("watchSummary"))["live"]
+
+            async def skip_rest(action_id, shown, queued=False):
+                await pg.evaluate("""({actionId,key,controlKey,queued})=>window.dispatchEvent(new CustomEvent('rw-watch-action',
+                  {detail:{action:'skipRest',actionId,key,controlKey,queued,at:Date.now()}}))""",
+                  {"actionId":action_id,"key":aid,"controlKey":shown.get("controlKey"),"queued":queued})
+                await until(pg, f"()=>sentNative.filter(m=>m.type==='watchSummary').at(-1)?.ackActionId==='{action_id}'")
+                return (await last("watchSummary")).get("ackStatus")
+
+            check(await skip_rest("stale-rest", original) == "rejected", "old Watch rest tap cannot skip the edited timer")
+            check(await skip_rest("queued-rest", adjusted, True) == "rejected", "queued rest tap is rejected")
+            check(await pg.evaluate("async()=> (await RWDB.get('kv','active')).restEnd") == adjusted["restEnd"],
+                  "rejected taps leave the durable timer unchanged")
+            check(await skip_rest("fresh-rest", adjusted) == "applied", "matching Watch rest tap was acknowledged")
+            check(await pg.evaluate("async()=> (await RWDB.get('kv','active')).restEnd") == 0,
+                  "success is backed by the saved timer reset")
             await hr(140); await log_from_watch(2)
             await finish(pg); await pg.wait_for_timeout(1500)
             sess = await pg.evaluate(f"async()=>await RWDB.get('sessions','{aid}')")
