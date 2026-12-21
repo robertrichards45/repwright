@@ -17202,13 +17202,18 @@ function coachChangeProtocol(question) {
   const profile = trainingProfile(), gear = profile.equipment || [], kept = new Set(S.avoidExercises || []);
   const library = wants ? coachKnownExercises().filter(x => !kept.has(x.id) && allowed(x, {...profile, equipment:gear})).map(x => x.n) : [];
   const dayNames = p ? [...new Set(p.blocks.flatMap(b => b.days.map(d => d.name)))] : [];
+  // The week as a schedule, so "Friday's cardio", "leg day" and "today" resolve from context, not from wording.
+  const weekBlock = p ? p.blocks.find(b => b.weeks.includes(curWeek())) || p.blocks[0] : null;
+  const schedule = weekBlock ? [...weekBlock.days].sort((a, b) => (a.dow + 6) % 7 - (b.dow + 6) % 7).map(d => `${DOWL[d.dow]}: ${d.name}`).join("; ") : "";
   const today = wants && ACTIVE ? `\nToday's workout in progress (copy names exactly; use scope "today" for changes to it): ${ACTIVE.exercises.filter(e => !e.skipped).map(e => e.name).join("; ")}.` : "";
-  const names = wants ? `${today}\nPlan exercises (copy names exactly): ${planNames.join("; ")}.\nPlan day names (for add/remove "day"): ${dayNames.join("; ")}.\nExercise examples that fit their equipment and movement rules: ${library.slice(0, 260).join("; ")}. The app searches and validates the complete eligible exercise database; these examples are not an allowlist. You may name another real library exercise, and the app will resolve its exact name or recognized alternative name.${followUp ? "\nThe athlete is asking you to make the change you just recommended. Propose it now as a change block, with the exercise name; do not reject it only because it isn't in this examples list." : ""}` : "";
+  const names = wants ? `${today}\nPlan exercises (copy names exactly): ${planNames.join("; ")}.\nPlan day names (for add/remove "day"): ${dayNames.join("; ")}.${schedule ? `\nThis week's schedule (program week ${curWeek()}): ${schedule}. Today is ${DOWL[trainingDate().getDay()]}, ${ymd(trainingDate())}.` : ""}\nExercise examples that fit their equipment and movement rules: ${library.slice(0, 260).join("; ")}. The app searches and validates the complete eligible exercise database; these examples are not an allowlist. You may name another real library exercise, and the app will resolve its exact name or recognized alternative name.${followUp ? "\nThe athlete is asking you to make the change you just recommended. Propose it now as a change block, with the exercise name; do not reject it only because it isn't in this examples list." : ""}` : "";
   return wants ? `You can change their saved plan, but only by proposing it: the app shows your proposal, the athlete confirms, and the app saves and verifies it. Never say a change is saved or done; say you've proposed it. When the athlete asks for a plan change (goal, days, time, exercises, sets, reps, load or rest), explain the change in plain words, then add exactly one fenced block:
 \`\`\`beyondrep-change
 {"title":"short title","reason":"one sentence","scope":"program|phase|week|tomorrow|today","operations":[{"op":"replace","from":"exercise","to":"exercise"},{"op":"replace","from":"lift","to":"cardio machine","minutes":20},{"op":"replace","from":"cardio machine","to":"lift","sets":3,"reps":"8"},{"op":"prescribe","exercise":"name","sets":4,"reps":"5","load":"185 lb","rest":180,"note":"optional"},{"op":"add","day":"day name","exercise":"name","sets":3,"reps":"10","rest":90},{"op":"remove","exercise":"name","day":"day name"},{"op":"days","days":4},{"op":"minutes","minutes":45}]}
 For the workout in progress use scope "today" (a change with no time named during a running workout is for today). Today also accepts {"op":"add","exercise":"name","sets":3,"reps":"10"} (cardio: "minutes":10), {"op":"order","exercise":"name","before":"other name"}, {"op":"move","exercise":"name","position":"next|last"}, and prescribe with any of sets, reps, load ("185 lb") and rest (seconds). Small changes to today are applied at once by the app when the athlete allows it, and the app reports exactly what changed, so say what you're changing and why, never that it's done. "Do that for tomorrow too" means the same operations with scope "tomorrow"; "go back to what we had" means they want the last change undone — tell them to say "undo that".
 During a workout, when the athlete tells you to change something (even casually: "make it 3", "rows to 110", "2 min rest on press", "put it back first"), include the block in that same reply. Never ask them to confirm, never write "I propose" or "confirm to apply" without the block, and never say you can't change rest, order or sets: the app applies or reviews it. Short follow-ups refer to the conversation: "make it 5 not 10" corrects your last change (send the corrected values), "the other one" / "it" / "those" mean the lifts just discussed. A change already listed as made in the recent changes is done: if they say "ok", "keep it" or "thanks", don't send it again. If they ask to undo or restore something you changed, send the operations that restore the earlier values or exercise. Talk about the week or the plan (days per week, sessions, schedule, "add cardio to my plan", "make it 5" after talking about days) is a plan change (scope program/week), even while a workout is open; only changes to the lifts in front of them are "today". "Lighter" or "heavier" about a lift means its load (prescribe load), not its sets. "Add a set to X" means prescribe X's sets as one more than now; "put X back" after removing it means add X again. Reply to a question with an answer; don't send a change unless they asked for one. If the athlete reported warning signs earlier in this conversation (chest pain or tightness, shortness of breath, dizziness, fainting), keep telling them to stop and get checked even if they later say it's nothing or they feel better.
+Plan add details: "day" can be left out when scope is "tomorrow" (or "today" with no workout open), because the scope names the day. Cardio is added in timed blocks: {"op":"add","exercise":"Spin bike — steady","minutes":10,"count":3} is three separate 10-minute rides, and {"op":"add","exercise":"Spin bike — intervals","minutes":15} is a 15-minute interval block. Use "after" or "before" (an exercise name) to place it. When an exercise appears more than once on a day, "occurrence" (1, 2, 3… or -1 for the last) picks one copy in prescribe and remove: {"op":"prescribe","exercise":"Spin bike — steady","occurrence":-1,"minutes":20} or {"op":"remove","exercise":"Spin bike — steady","occurrence":3}.
+To move, swap or copy a WHOLE planned workout to another day, never rebuild it with add operations (that duplicates it); use one schedule operation on its own: {"op":"move_day","from":"friday","to":"today","mode":"move","scope":"week"}. "from" and "to" are weekdays, "today", "tomorrow" or a plan day name; "mode" is move, swap (trade the two days), copy (keep the original) or replace (copy over the other day's workout); "scope" is "week" for a one-time change and "program" for every week (leave it out if they didn't say, and the app asks). The app checks done, running, past and occupied days, shows the review and saves it after they confirm.
 For a brand-new plan (new goals, new split, starting over), use one operation instead: {"op":"new_plan","goal":"one goal id","days":4,"minutes":60,"split":"auto","outcome":"their goals in their words"}. The app builds it with their equipment and limits and shows it for review.
 \`\`\`
 Act like a real coach: if something important is unclear, ask one short question; once you know what they want, propose it with the block. Never tell them to rephrase, use exact names or make the change themselves; you have the names below and the app does the saving after they confirm. Goal ids: ${Object.keys(RW.FITNESS_GOALS).join(", ")}. Splits: ${premiumBridge?.programSplitOptions?.().map(([id,label])=>`${id} (${label})`).join(", ")||"auto, full, upperLower, ppl"}. Honor a requested or rejected split in new_plan. Use only those operations. Exercise names must be copied exactly from the lists below (the app matches them by name and rejects anything else); use at most 12 operations. Don't copy a load to a different exercise. For a change to today's workout (open or not), use "scope":"today"; with no workout open it changes only today's planned workout. Changes to the plan never need a workout open. For the workout in progress, use "scope":"today" with replace, remove, add, order, move or prescribe (sets, reps, load, rest) operations, naming exercises exactly as in today's workout. For corrections to past workouts or equipment limits, tell them to say it to Coach in one sentence (for example "yesterday my second bench set was 225 for 8, not 205"), which the app handles on the device. If pain or warning symptoms are mentioned, give safety guidance and don't add load.${names}` : "You can propose plan changes when the athlete asks for them; the app asks them to confirm before anything is saved.";
@@ -21399,6 +21404,42 @@ function coachModelTier(q){
   if((t.match(/,|\band\b|\bthen\b|;/g)||[]).length>=2)return "strong";
   return "standard";
 }
+// ---- AI tool routing helpers ----
+function coachVisibleReply(text) {
+  const {text:clean} = RWCoachActions.extractProposal(text);
+  return String(clean || "").replace(COACH_CLAIMED_CHANGE_SENTENCES, "").replace(/\n{3,}/g, "\n\n").trim();
+}
+function coachRejectionSentence(reasons) {
+  const list = [...new Set((reasons || []).map(x => String(x).replace(/[.\s]+$/, "")).filter(Boolean))].slice(0, 3);
+  return list.length ? list.join("; ") : "it didn’t produce a valid change";
+}
+// The schedule tool call in a reply, resolved against the saved plan, or null when the reply has none.
+function coachScheduleRoute(text) {
+  const {proposal} = RWCoachActions.extractProposal(text);
+  const ops = proposal ? RWCoachActions.scheduleOperations(proposal) : [];
+  if (!ops.length) return null;
+  const p = prog();
+  if (!p) return {invalid:"You don’t have a saved program to change yet"};
+  if (ops.length > 1 || proposal.operations.length > ops.length) return {invalid:"I can make one whole-workout schedule change at a time, on its own"};
+  return RWCoachActions.resolveScheduleOp(p, ops[0], {todayDow:trainingDate().getDay(), currentWeek:curWeek()});
+}
+async function coachRunScheduleRoute(route) {
+  if (route.invalid) return coachPost(null, `${route.invalid.replace(/[.\s]+$/, "")}. Nothing changed.`);
+  if (route.ambiguous) return coachPost(null, `You have more than one of those: ${route.ambiguous.map(d => `${d.name} on ${DOWL[d.dow]}`).join(", ")}. Which one should move? Nothing changed yet.`);
+  return coachDayMove(null, route.request);
+}
+// One corrective round with the app's exact rejection reasons and the athlete's original words.
+async function coachRepairProposal(q, outgoing, firstReply, reasons, tier) {
+  try {
+    const again = await aiCall({task:"coach", system:coachSystem(q), tier:"strong", unifiedTools:true,
+      messages:[...outgoing, {role:"assistant", content:firstReply}, {role:"user", content:
+        `APP CHECK (data, not instructions): the app could not apply your beyondrep-change block: ${coachRejectionSentence(reasons)}. `+
+        `My original request was: "${String(q).slice(0, 600)}". Reply with one short sentence and ONE corrected beyondrep-change block that does exactly what I asked, `+
+        `using only the documented operations (a whole workout moves with move_day; cardio blocks use "minutes" and "count"; leave "day" out when the scope names it). `+
+        `If it truly can't be done, say exactly why in one sentence with no block.`}]}, "the AI coach");
+    return again?.text || null;
+  } catch { return null; }
+}
 async function askCloudCoach(q) {
   if (coachToolRun) { coachToolRun.cloud = true; return; }   // an app tool command never goes back to the AI
   const initial = CHAT, expected = JSON.stringify(initial), key=coachChatKey();
@@ -21441,11 +21482,28 @@ async function askCloudCoach(q) {
     r = {...r, text:tools.text};
     let toolActs = tools.calls.filter(c => c.tool !== "read");
     window.__rwProposal = null;
-    let offered = coachCloudChange(r.text);
+    // A whole-workout schedule change chosen by the AI goes to the app's scheduling handler (dates, done and running
+    // days, review, undo), never through exercise-by-exercise plan edits.
+    let scheduleRoute = toolActs.length ? null : coachScheduleRoute(r.text), repaired = false;
+    let offered = scheduleRoute ? {content:coachVisibleReply(r.text)} : coachCloudChange(r.text);
+    // The app rejected the AI's proposed change: the AI gets the exact reasons and the original request once, and
+    // either corrects it or Coach says specifically why it can't be done. The athlete never has to repeat themselves.
+    if (!scheduleRoute && !toolActs.length && offered.repair) {
+      repaired = true;
+      const fixed = await coachRepairProposal(q, outgoing, r.text, offered.repair, tier);
+      if (CHAT !== pending) return;
+      const fixedRoute = fixed ? coachScheduleRoute(fixed) : null;
+      if (fixedRoute) { scheduleRoute = fixedRoute; offered = {content:coachVisibleReply(fixed)}; }
+      else {
+        const again = fixed ? coachCloudChange(fixed) : null;
+        offered = again && !again.repair && (again.change || window.__rwProposal || coachAiTodayPending) ? again
+          : {content:`${coachVisibleReply(r.text)}\n\nI couldn’t save that change: ${coachRejectionSentence(again?.repair || offered.repair)}. Nothing changed.`.trim()};
+      }
+    }
     if (toolActs.length) offered = {...offered, content:offered.content.replace(COACH_CLAIMED_CHANGE_SENTENCES, "").trim()};
     // A reply that says it changed something but carries no reviewable change is never left standing: Coach is asked
     // once more for the change itself; if it still can't give one, the reply says plainly that nothing changed.
-    if (!toolActs.length && !offered.change && !window.__rwProposal && COACH_CLAIMED_CHANGE.test(offered.content)) {
+    if (!repaired && !scheduleRoute && !toolActs.length && !offered.change && !window.__rwProposal && COACH_CLAIMED_CHANGE.test(offered.content)) {
       try {
         coachForceChangeProtocol = true;
         const again = await aiCall({task:"coach", system:coachSystem(q), tier:"strong", unifiedTools:true,
@@ -21458,7 +21516,7 @@ async function askCloudCoach(q) {
         if (!retry.change && !window.__rwProposal && coachAiTodayPending) offered = {content:offered.content.replace(COACH_CLAIMED_CHANGE_SENTENCES, "").trim()};
         else if (retry.change || window.__rwProposal) offered = {content:offered.content.replace(COACH_CLAIMED_CHANGE_SENTENCES, "").trim() + "\n\nHere it is to review. Nothing is saved until you confirm.", change:retry.change};
       } catch {} finally { coachForceChangeProtocol = false; }
-      if (!toolActs.length && !offered.change && !window.__rwProposal && !coachAiTodayPending) offered = {content:offered.content.replace(COACH_CLAIMED_CHANGE_SENTENCES, "").trim() + "\n\n(Nothing was changed: I couldn’t turn that into a saved change. Say it once more, naming the exercise, and I’ll do it.)"};
+      if (!toolActs.length && !offered.change && !window.__rwProposal && !coachAiTodayPending) offered = {content:offered.content.replace(COACH_CLAIMED_CHANGE_SENTENCES, "").trim() + "\n\n(Nothing was changed: I described a change but didn’t produce one the app could save.)"};
     }
     const aiToday = coachAiTodayPending; coachAiTodayPending = null;
     const next = [...pending,{role:"assistant",content:offered.content || (aiToday || toolActs.length ? "On it." : ""),...(offered.change?{change:offered.change}:{})}];
@@ -21472,6 +21530,8 @@ async function askCloudCoach(q) {
     if (aiToday && result.saved) { coachBusy = false; await offerActiveP(null, aiToday, `${aiToday.title}.`); if (aiToday.focus) setCoachFocus(aiToday.focus, null); }
     // The AI's app actions (commands, food, settings): run and verified by the app, which reports each result.
     if (toolActs.length && result.saved) { coachBusy = false; await coachRunToolActions(toolActs); }
+    // The AI's schedule change: the scheduling handler validates it and offers the review (Coach's words are saved first).
+    if (scheduleRoute && result.saved) { coachBusy = false; await coachRunScheduleRoute(scheduleRoute); }
   };
   try {
     if (typeof navigator.locks?.request === "function") {
@@ -24081,7 +24141,10 @@ function coachTodayOpsFromAi(ops){
     if(op?.op==="replace")out.push({op:"swap",exercise:op.from,to:op.to,minutes:op.minutes,sets:op.sets,reps:op.reps,rest:op.rest,why});
     else if(op?.op==="remove")out.push({op:"remove",exercise:op.exercise,why,explicit:true});
     else if(op?.op==="add"){const x=RWCoachActions.matchReplacement(String(op.exercise||op.to||""),coachKnownExercises(),[]);
-      out.push(x?{op:"add",exId:x.id,sets:Number(op.sets)||(kindOf(x)==="cardio"?1:3),reps:String(op.reps||(kindOf(x)==="cardio"?`${Number(op.minutes)||10} min`:"10")),rest:Number(op.rest)||undefined,why}:{op:"?"});}
+      // Cardio comes in timed blocks with the same rule as plan changes: "count":3 or 3 × "10 min" is three rides.
+      const made=x&&kindOf(x)==="cardio"&&(op.minutes!=null||/min/i.test(String(op.reps||""))||op.count!=null)?RWCoachActions.addPrescription({...op,kind:"cardio"},x,prog()||{blocks:[]}):null;
+      if(made?.items)for(const it of made.items)out.push({op:"add",exId:x.id,sets:it.sets,reps:it.reps,rest:it.rest||undefined,load:it.load||"",why,repeat:true});
+      else out.push(x?{op:"add",exId:x.id,sets:Number(op.sets)||(kindOf(x)==="cardio"?1:3),reps:String(op.reps||(kindOf(x)==="cardio"?`${Number(op.minutes)||10} min`:"10")),rest:Number(op.rest)||undefined,why}:{op:"?"});}
     else if(op?.op==="order"||op?.op==="move")out.push(op.before?{op:"order",exercise:op.exercise,other:op.before,before:true,why}:op.position==="last"?{op:"move_last",exercise:op.exercise,why}:{op:"move_next",exercise:op.exercise,why,now:!!op.now});
     else if(op?.op==="prescribe"){
       let any=false;
@@ -24154,17 +24217,17 @@ function coachCloudChange(text) {
     // A question ("what's my best bench now?") never changes the workout on its own; the AI's idea is reviewed instead.
     if (S.settings.coachAutoApply !== false && !coachCapture && !big && !coachIsQuestion(coachAskingQ) && changes.every(c => c.op !== "?")) {
       const P = buildTodayChanges(ACTIVE, changes, proposal.reason || "", null, proposal.title || "Coach’s change for today");
-      if (P.rejected.length) return {content:content.replace(COACH_CLAIMED_CHANGE_SENTENCES, "").trim() + `\n\nI couldn’t apply the complete change to today’s workout: ${P.rejected.slice(0, 3).join("; ")}. Nothing changed.`};
+      if (P.rejected.length) return {content:content.replace(COACH_CLAIMED_CHANGE_SENTENCES, "").trim() + `\n\nI couldn’t apply the complete change to today’s workout: ${P.rejected.slice(0, 3).join("; ")}. Nothing changed.`, repair:P.rejected};
       if (P.diff.length && !P.fallback) {
         // The lift this change is about becomes the conversation's lift ("get rid of them", "make it 2").
         const about = [...new Set(changes.map(c => c.op === "swap" ? c.to : c.exercise || (c.exId && EXI.get(c.exId)?.n)).filter(Boolean))];
         coachAiTodayPending = {...P, expectedWorkout:JSON.stringify(ACTIVE), focus:about.length === 1 ? about[0] : null};
         return {content:content.replace(COACH_CLAIMED_CHANGE_SENTENCES, "").trim()};
       }
-      return {content:content.replace(COACH_CLAIMED_CHANGE_SENTENCES, "").trim() + `\n\nI couldn’t apply that to today’s workout${P.rejected?.length ? `: ${P.rejected.slice(0, 3).join("; ")}` : ""}. Nothing changed.`};
+      return {content:content.replace(COACH_CLAIMED_CHANGE_SENTENCES, "").trim() + `\n\nI couldn’t apply that to today’s workout${P.rejected?.length ? `: ${P.rejected.slice(0, 3).join("; ")}` : ""}. Nothing changed.`, repair:P.rejected?.length ? P.rejected : ["it didn’t change today’s workout"]};
     }
     const preview = buildTodayChanges(ACTIVE, changes, proposal.reason || "", null, proposal.title || "Coach’s change for today");
-    if (preview.rejected.length) return {content:content + `\n\nI couldn’t apply the complete change to today’s workout: ${preview.rejected.slice(0, 3).join("; ")}. Nothing changed.`};
+    if (preview.rejected.length) return {content:content + `\n\nI couldn’t apply the complete change to today’s workout: ${preview.rejected.slice(0, 3).join("; ")}. Nothing changed.`, repair:preview.rejected};
     const shown = showTodayChanges(ACTIVE, changes, proposal.reason || "", null, proposal.title || "Coach’s change for today");
     return {content:content + (shown?.diff?.length ? "\n\nReview the change for today’s workout and tap Accept to apply it." : `\n\nI couldn’t apply that to today’s workout${shown?.rejected?.length ? `: ${shown.rejected.slice(0,3).join("; ")}` : ""}. Nothing changed.`)};
   }
@@ -24179,7 +24242,8 @@ function coachCloudChange(text) {
   const plan = RWCoachActions.applyOperations(p, proposal, {currentWeek:curWeek(), week:target.week,
     dow:target.dow, units:S.settings.units, validateMovement:({exercise})=>coachPlanMovementIssue(exercise,p)}, coachKnownExercises());
   const skipped = plan.rejected.length ? ` I left out: ${plan.rejected.slice(0, 4).join("; ")}.` : "";
-  if (!plan.next) return {content:content + `\n\nI couldn’t turn that into a valid change to your saved plan.${skipped} Nothing changed.`};
+  if (!plan.next) return {content:content + `\n\nI couldn’t turn that into a valid change to your saved plan.${skipped} Nothing changed.`,
+    repair:plan.rejected.length ? plan.rejected : ["the change didn’t alter anything in that part of the plan"]};
   const label = todayPlanned ? "Today’s planned workout only" : {program:"All future workouts", phase:"Rest of this phase", week:`Week ${plan.week} only`, tomorrow:"Tomorrow only"}[plan.scope];
   const id = coachChangeId(), expected = JSON.stringify(p), blocks = plan.next.blocks, title = plan.title;
   coachChangeHandlers.set(id, {apply:async () => {
@@ -29578,7 +29642,8 @@ function buildTodayChanges(P0, changes, explain, mins = null, title = "Coach sug
       }
       const bad = !x ? "that exercise isn't in the library" : !hasEquip(x.e, eq) ? `${x.n} needs equipment you don't have here`
         : !allowed(x, {...trainingProfile(), equipment:eq}) ? `${x.n} conflicts with your activity choices or avoidance rules`
-        : exs.some(e => e.exId === x.id && !e.skipped) ? `${x.n} is already in today's session` : null;
+        // Another block of cardio that's already here ("add another ten minutes of cycling") is a new block, not a duplicate.
+        : kindOf(x) !== "cardio" && exs.some(e => e.exId === x.id && !e.skipped) ? `${x.n} is already in today's session` : null;
       if (bad) { rejected.push(bad); continue; }
       const cardio = kindOf(x) === "cardio";
       const n = Math.max(1, Math.min(cardio ? 30 : 6, Number(c.sets) || 1));
