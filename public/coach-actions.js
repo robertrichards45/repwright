@@ -3305,7 +3305,7 @@
     let count = 0, mismatch = null;
     for (const block of blocks.filter(x => x._target)) {
       const days = [...block.days].sort((x, y) => mon(x.dow) - mon(y.dow));
-      if (days.length !== target.length) { mismatch = mismatch ?? days.length; continue; }
+      if (days.length !== target.length) { mismatch = mismatch ?? days.length; break; }
       const moved = days.filter((d, i) => d.dow !== target[i]);
       if (!moved.length) continue;
       const weeks = `week${block.weeks.length > 1 ? "s" : ""} ${block.weeks[0]}${block.weeks.length > 1 ? "–" + block.weeks.at(-1) : ""}`;
@@ -3313,6 +3313,8 @@
       block.days = days;
       count++;
     }
+    // Every future phase has to fit: changing only some of them would leave the rest on the old days.
+    if (mismatch != null) return {invalid:`Your plan has ${mismatch} training ${mismatch === 1 ? "day" : "days"} a week${count ? " in a later phase" : ""}, so name ${mismatch} weekdays, or say “make my plan ${target.length} days a week” first. Nothing changed.`, reason:"count"};
     if (!count) {
       if (mismatch != null) return {invalid:`Your plan has ${mismatch} training ${mismatch === 1 ? "day" : "days"} a week, so name ${mismatch} weekdays, or say “make my plan ${target.length} days a week” first. Nothing changed.`, reason:"count"};
       return {invalid:`Your plan already trains on ${target.map(day).join(", ")}. Nothing changed.`, reason:"same"};

@@ -4068,6 +4068,9 @@ test("training days named as weekdays move every workout onto them, in order, fr
   assert.equal(C.planTrainingDays(p, {dows:[2, 4], currentWeek:1}).reason, "count");
   assert.equal(C.planTrainingDays(p, {dows:[1, 3, 5], currentWeek:1}).reason, "same");
   assert.equal(C.planTrainingDays(p, {dows:[2, 4, 6], currentWeek:4}).reason, "noweeks");
+  const phased = {weeksTotal:4, blocks:[{name:"A", weeks:[1, 2], days:[{dow:1, name:"U", items:[]}, {dow:3, name:"L", items:[]}, {dow:5, name:"F", items:[]}]},
+    {name:"B", weeks:[3, 4], days:[{dow:1, name:"U", items:[]}, {dow:2, name:"L", items:[]}, {dow:4, name:"F", items:[]}, {dow:5, name:"X", items:[]}]}]};
+  assert.equal(C.planTrainingDays(phased, {dows:[2, 4, 6], currentWeek:1}).reason, "count");
 });
 
 test("a target said as a wish, a day said off and \"instead of … every week\" are read", () => {

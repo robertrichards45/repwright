@@ -24898,8 +24898,11 @@ async function coachChangeTurnInner(q, stage = "all") {
     const p=prog();
     if(!p){await coachPost(q,"You don’t have a saved program to change yet. Start one in Plan, or ask me to build one.");return true;}
     const names=trainingDays.dows.map(d=>DOWL[d]),list=names.length>2?`${names.slice(0,-1).join(", ")} and ${names.at(-1)}`:names.join(" and ");
-    await offerProgramPlan(q,C.planTrainingDays(p,{dows:trainingDays.dows,currentWeek:curWeek()}),
-      {title:`Train on ${list}`,label:"From next week",reason:"Each workout keeps its exercises and its place in the week's order. This week stays as it is, so nothing already done or running moves."});
+    // The review is for the weeks after this one: if a new program week starts before it's confirmed, ask again.
+    const offeredWeek=curWeek();
+    await offerProgramPlan(q,C.planTrainingDays(p,{dows:trainingDays.dows,currentWeek:offeredWeek}),
+      {title:`Train on ${list}`,label:"From next week",reason:"Each workout keeps its exercises and its place in the week's order. This week stays as it is, so nothing already done or running moves.",
+        revalidate:async()=>curWeek()===offeredWeek,revalidateFailure:"A new training week has started since this review. Ask again so this week stays as it is. Nothing changed."});
     return true;
   }
   // "Can we move tomorrow's workout to Friday?" is the same request asked politely.
