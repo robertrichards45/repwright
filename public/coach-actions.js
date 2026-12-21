@@ -4146,12 +4146,16 @@
   // never touched, past weeks are never rewritten, and the whole edit is accepted or rejected as one (no partial plans).
   // Exercise identity is resolved against the athlete's library; the app reviews the result, saves it through its one
   // verified, undoable program write and refreshes every screen.
-  function editItemSpec(spec, program, library, context) {
+  function editItemSpec(spec, program, library, context, validateMovement) {
     if (!spec || typeof spec !== "object") return {invalid:"each item needs an exercise"};
     const name = String(spec.exercise ?? spec.name ?? "").trim().slice(0, 80);
     const kindAsked = String(spec.kind || "").toLowerCase();
     const note = typeof spec.note === "string" && spec.note.trim() ? {note:spec.note.trim().slice(0, 200)} : {};
     if (kindAsked === "warmup" || kindAsked === "cooldown") {
+      const resolved = name && matchReplacement(name, library, context);
+      if (validateMovement && name && !resolved) return {invalid:"choose a library movement for that phase"};
+      const issue = resolved && validateMovement?.(resolved);
+      if (issue) return {invalid:issue};
       const minutes = cardioMinutesOf(spec) || 5;
       const label = name || (kindAsked === "warmup" ? "Warm-up" : "Cool-down");
       return {items:[{ex:label, kind:"warmup", sets:1, reps:`${minutes} min`, load:typeof spec.load === "string" ? spec.load.slice(0, 60) : "Easy", rest:0, ...note}], label:`${label} ${minutes} min`};
@@ -4159,6 +4163,8 @@
     if (!name) return {invalid:"an item has no exercise name"};
     const ex = matchReplacement(name, library, context);
     if (!ex) return {invalid:`“${name}” isn’t in the exercise library; use a library exercise or the closest equivalent`};
+    const issue = validateMovement?.(ex);
+    if (issue) return {invalid:issue};
     const cardio = kindAsked === "cardio" || ex.p === "cardio";
     // A lift listed without sets and reps keeps them from the same exercise already on that day (checked when applied).
     const unprescribed = !cardio && spec.sets == null && spec.reps == null && spec.count == null;
@@ -4174,7 +4180,7 @@
     return {items, label:made.label + (load ? ` @ ${load}` : "")};
   }
   const itemSummary = items => !items?.length ? "Rest day" : items.map(i => i.kind === "cardio" || i.kind === "warmup" ? `${i.ex} ${i.sets > 1 ? `${i.sets}×` : ""}${i.reps}` : `${i.ex} ${i.sets}×${i.reps}${i.load ? ` @ ${i.load}` : ""}`).join(", ");
-  function planEdit(program, edit, {currentWeek, week = currentWeek, todayDow = new Date().getDay(), context = []} = {}, library) {
+  function planEdit(program, edit, {currentWeek, week = currentWeek, todayDow = new Date().getDay(), context = [], validateMovement} = {}, library) {
     if (!program?.blocks?.length) return {invalid:"there's no saved plan to edit"};
     const scope = ["week", "phase", "program"].includes(edit?.scope) ? edit.scope : null;
     if (!scope) return {invalid:"say whether this is for this week only (week), this phase (phase) or every week from now on (program)"};
@@ -4193,7 +4199,7 @@
         const list = Array.isArray(spec.items) ? spec.items : [];
         if (!list.length) { rejected.push(`${DAYS[where.dow]}: no exercises given (set rest to make it a rest day)`); continue; }
         for (const item of list) {
-          const made = editItemSpec(item, program, library, context);
+          const made = editItemSpec(item, program, library, context, validateMovement);
           if (made.invalid) rejected.push(`${DAYS[where.dow]}: ${made.invalid}`); else built.push(...made.items);
         }
         if (built.length > 16) rejected.push(`${DAYS[where.dow]}: more than 16 items`);

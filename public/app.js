@@ -24891,18 +24891,34 @@ function coachPlanMovementPolicy(program,state=S){
 async function coachPlanEdit(c) {
   const p = prog();
   if (!p) return {ok:false, saved:false, text:"There's no saved plan to edit yet. Build one first with beyondrep_program_build."};
-  const cw = curWeek(), todayDow = trainingDate().getDay();
+  const now = new Date(), cw = curWeek(), todayDow = trainingDate(now).getDay();
   const week = c.scope === "week" ? (c.week === "next" ? cw + 1 : /^\d+$/.test(String(c.week || "")) ? Number(c.week) : cw) : cw;
   if (week < 1 || week > (p.weeksTotal || week)) return {ok:false, saved:false, text:`Week ${week} isn't part of this plan.`};
-  const plan = RWCoachActions.planEdit(p, c, {currentWeek:cw, week, todayDow}, EX);
+  const plan = RWCoachActions.planEdit(p, c, {currentWeek:cw, week, todayDow,
+    validateMovement:ex=>coachPlanMovementIssue(ex,p)}, coachKnownExercises());
   if (plan.invalid) return {ok:false, saved:false, text:`That edit can't be applied yet: ${plan.invalid}.`};
   if (ACTIVE && ACTIVE.programId === p.id && plan.days.includes(ACTIVE.dow) && plan.weeks[0] <= ACTIVE.wk && ACTIVE.wk <= plan.weeks[1])
     return {ok:false, saved:false, text:`${DOWL[ACTIVE.dow]}'s workout is in progress. Finish or end it before changing that day's plan, or edit the workout in progress instead.`};
+  const touches = (wk,dow)=>plan.days.includes(dow) && plan.weeks[0]<=wk && wk<=plan.weeks[1];
+  const affected = row=>row?.programId===p.id && touches(row.wk,row.dow);
+  // Pending reviews cannot follow a different calendar, change a moved occurrence,
+  // or overwrite the plan for a workout that was started/completed during review.
+  const moved = state=>Object.entries(state.dayOverrides||{}).some(([key,o])=>{
+    if(o?.type!=="moved")return false;
+    if(touches(o.wk,o.dow))return true;
+    const date=parseYmd(key);
+    return Boolean(state.startDate) && touches(programWeekAt(date,state.startDate),date.getDay());
+  });
+  if (moved(S) || SESS.some(affected))
+    return {ok:false,saved:false,text:"A selected workout was moved or already completed. Nothing changed."};
+  const movementPolicy=coachPlanMovementPolicy(p);
+  const scheduleGuard={...coachCardioScheduleGuard(now), matchesOccurrence:(program,state,history,active)=>
+    coachPlanMovementPolicy(program,state)===movementPolicy && !affected(active) && !history.some(affected) && !moved(state)};
   const expected = JSON.stringify(p);
   const scopeLabel = plan.scope === "week" ? `Week ${week} only` : plan.scope === "phase" ? "This phase" : "Every week from now on";
   const title = plan.rows.length === 1 && plan.rows[0].before === "Rest day" ? `Add ${plan.rows[0].label.split(" · ")[0]} workout` : "Edit your plan";
-  await offerCoachChange(null, {title, scopeLabel, rows:plan.rows, reason:c.summary || ""}, async () => {
-    const result = await coachProgramWrite(p.id, expected, plan.next.blocks, `Coach: ${title}`, null, null, plan.next.name !== p.name ? {name:plan.next.name} : null);
+  await offerCoachChange(null, {title, scopeLabel, rows:plan.rows, showAllRows:true, reason:c.summary || ""}, async () => {
+    const result = await coachProgramWrite(p.id, expected, plan.next.blocks, `Coach: ${title}`, scheduleGuard, null, plan.next.name !== p.name ? {name:plan.next.name} : null);
     if (!result.ok) return result;
     // Read back what the athlete will see: every edited day now resolves to the new contents.
     const wk = Math.max(cw, plan.weeks[0]);
@@ -24911,7 +24927,7 @@ async function coachPlanEdit(c) {
       const got = scheduledDayFor(result.stored, wk, dow);
       return JSON.stringify(want && dayHasWork(want) ? want.items : null) !== JSON.stringify(got ? got.items : null);
     });
-    if (off.length) return {ok:false, reason:"unverified", message:`The plan saved, but ${off.map(d => DOWL[d]).join(", ")} didn't read back as expected. Check Plan; Undo restores the previous version.`};
+    if (off.length) return {ok:false, reason:"unverified", message:`The plan saved, but ${off.map(d => DOWL[d]).join(", ")} didn't read back as expected. Check Plan before retrying.`};
     if (["plan", "today", "train"].includes(route())) render();
     if (typeof pushWatchSummary === "function") { lastWatchSummary = ""; pushWatchSummary(); }
     return {ok:true, message:`Saved and checked: ${plan.rows.map(r => `${r.label.split(" · ")[0]} → ${r.after}`).join("; ")}. Everything else in your plan is unchanged.`,

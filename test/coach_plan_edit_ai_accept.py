@@ -19,6 +19,7 @@ DAYS = [
 SEED = """async(days)=>{
  const s=await RWDB.get('kv','state')||window.__rw.state.S;
  Object.assign(s,{imported:true,welcomeDismissed:true,activeProgramId:'five',startDate:'2026-12-21'});
+ s.profile={...s.profile,equipment:["rw","db"]};
  Object.assign(s.settings,{aiConsent:true,aiConsentProvider:'openai',coachAutoApply:false});
  await RWDB.put('kv','state',s); await RWDB.put('kv','chat',[]);
  await RWDB.put('programs','five',{id:'five',name:'Five-day split',weeksTotal:4,blocks:[{name:'Base',weeks:[1,2,3,4],days}]});
@@ -75,6 +76,40 @@ async def main():
 
         await page.locator("[data-act=coachChangeUndo]").click()
         await page.wait_for_function("async()=>{const p=await RWDB.get('programs','five');return !p.blocks.some(b=>b.days.some(d=>d.dow===6));}", timeout=5000)
+        # A reviewed plan becomes stale when the active occurrence changes,
+        # even if Train came from another tab and Coach's in-memory plan didn't.
+        await field.fill(REQUEST); await field.press("Enter")
+        await expect(confirm).to_have_count(1)
+        await page.evaluate("""async()=>RWDB.put('kv','active',
+          {id:'late',name:'Cardio started',programId:'five',wk:1,dow:6,exercises:[],start:Date.now()})""")
+        await confirm.click()
+        await expect(page.locator("#chat .msg.a").last).to_contain_text("Nothing was saved")
+        assert not any(d["dow"]==6 for b in (await read())["blocks"] for d in b["days"])
+        assert (await page.evaluate("()=>RWDB.get('kv','active')"))["id"]=="late"
+        await page.evaluate("()=>RWDB.put('kv','active',null)")
+        await page.reload(); await expect(field).to_be_visible()
+        await field.fill(REQUEST); await field.press("Enter")
+        await expect(confirm).to_have_count(1)
+        await page.evaluate("""async()=>{
+          const s=await RWDB.get('kv','state');s.profile={...s.profile,equipment:['db']};
+          await RWDB.put('kv','state',s);}""")
+        await confirm.click()
+        await expect(page.locator("#chat .msg.a").last).to_contain_text("Nothing was saved")
+        assert not any(d["dow"]==6 for b in (await read())["blocks"] for d in b["days"])
+        await page.reload(); await expect(field).to_be_visible()
+        await field.fill(REQUEST); await field.press("Enter")
+        await expect(page.locator("#chat .msg.a").last).to_contain_text("doesn’t fit the saved equipment")
+        assert not await confirm.count()
+        assert not any(d["dow"]==6 for b in (await read())["blocks"] for d in b["days"])
+        await page.evaluate("""async()=>{
+          const s=await RWDB.get('kv','state');s.profile={...s.profile,equipment:['rw','db']};
+          s.dayOverrides={'2026-12-26':{type:'moved',wk:1,dow:3,from:'2026-12-23'}};
+          await RWDB.put('kv','state',s);}""")
+        await page.reload(); await expect(field).to_be_visible()
+        await field.fill(REQUEST); await field.press("Enter")
+        await expect(page.locator("#chat .msg.a").last).to_contain_text("moved or already completed")
+        assert not await confirm.count()
+        assert not any(d["dow"]==6 for b in (await read())["blocks"] for d in b["days"])
         assert not errors, errors
         await ctx.close(); await browser.close()
     print("PASS Chromium: the AI's general plan edit adds a Saturday cardio day to a five-day plan from typed chat, reviewed, verified, Mon–Fri untouched, and undone")

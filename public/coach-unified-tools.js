@@ -320,7 +320,7 @@
               additionalProperties: false,
             },
           },
-          programName: { type: "string", description: "Optional new name for the plan." },
+          programName: { type: "string", description: "Optional replacement title for the active plan only. This is not a saved-plan selector; use workout_edit with an exact target when editing a named non-active plan." },
           summary: { type: "string", description: "One sentence restating what the user asked, for the review." },
         },
         required: ["scope"],
