@@ -5,6 +5,7 @@ window.RWLiveCoach = (() => {
   const RECENT_SPEECH_MS = 5000;
   const LIVE_LIMIT_MINUTES = 12;
   const LIVE_WORKOUT_LIMIT_MINUTES = 45;
+  const MAX_WORKOUT_ROLLOVERS = 4;
   const LIVE_POLICY_REFRESH_MS = 60000;
   const FEEDBACK_LISTEN_MS = 20000;
   const LIVE_RECONNECT_GRACE_MS = 8000;
@@ -1171,7 +1172,7 @@ window.RWLiveCoach = (() => {
       }
     }
 
-    async function connect(explicitConsent=false) {
+    async function connect(explicitConsent=false, rolloverCount=0) {
       if (call || speech || liveStartBlocked() || locallyMuted || previewOnly || !mayStart() || document.hidden || !dialog.isConnected) return;
       if(navigator.onLine === false) {
         status.textContent = "You’re offline. Use the local workout controls, or tap Start when you’re back online.";
@@ -1188,6 +1189,7 @@ window.RWLiveCoach = (() => {
       const VG = window.RWCoachVoiceGuard;
       const current = {abort:new AbortController(), greet:!greeted, startedAt:Date.now(),toolCalls:new Set(),seenResponses:new Set(),seenTranscripts:new Set(),
         ledger:VG?.ToolCallLedger ? new VG.ToolCallLedger() : null,
+        rolloverCount,
         interruption:0,requiresRememberedLive:!explicitConsent};
       try{window.RWCoachAudioSession?.shared?.acquire?.("live_voice","live_voice",{duck:false,force:true});}catch{}
       const online = () => restoreConnection(current);
@@ -1295,15 +1297,32 @@ window.RWLiveCoach = (() => {
           if(endIfEmergencyPaused(current))return;
           scheduleLivePolicyCheck(current);
           startIdleCountdown(current);
+          let rolloverCount = current.rolloverCount || 0;
+          const tryRollover = (deferred = false) => {
+            if (call !== current) return;
+            const canRoll = commandTurn && rolloverCount < MAX_WORKOUT_ROLLOVERS && !current.muted &&
+              !liveStartBlocked() && mayStart() && !document.hidden && dialog.isConnected && navigator.onLine !== false;
+            if (!canRoll) {
+              stop("Live voice reached its conversation limit. Start it again when you’re ready.", "limit");
+              return;
+            }
+            if (!deferred && (current.inputSpeech || current.outputSpeech)) {
+              current.limitTimer = setTimeout(() => tryRollover(true), 2000);
+              return;
+            }
+            const nextRoll = rolloverCount + 1;
+            stop("Continuing live voice session for your workout…", "rollover");
+            void connect(true, nextRoll);
+          };
           const sessionLimitMin = commandTurn ? LIVE_WORKOUT_LIMIT_MINUTES : LIVE_LIMIT_MINUTES;
           if (limitNotice) current.limitWarning = setTimeout(() => {
             if (call !== current) return;
             limitNotice.hidden = false;
-            limitNotice.textContent = "Live voice reaches its call limit in about a minute.";
+            limitNotice.textContent = commandTurn && rolloverCount < MAX_WORKOUT_ROLLOVERS
+              ? "Live voice will refresh seamlessly in about a minute to keep your workout connected."
+              : "Live voice reaches its call limit in about a minute.";
           }, (sessionLimitMin - 1) * 60000);
-          current.limitTimer = setTimeout(() => {
-            if (call === current) stop("Live voice reached its conversation limit. Start it again when you’re ready.", "limit");
-          }, sessionLimitMin * 60000);
+          current.limitTimer = setTimeout(() => tryRollover(false), sessionLimitMin * 60000);
           mute.hidden = false;
           updateCallMic(current);
           if (current.reconnectTimer == null) status.textContent = "Connected. Ask your coach a question.";

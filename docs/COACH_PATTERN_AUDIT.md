@@ -26,3 +26,13 @@ Audited: 2026-12-20 on local `main` (merged with `origin/main` `cc219e65`).
 
 - **`package.json` `"test"` script**: Runs `test/coach-architecture-guard.test.cjs`, `test/coach-voice-guard.test.cjs`, and `test/coach-conversational-acceptance-1000.test.cjs` on every local run and CI workflow.
 - **Natural-Language Pass-Through**: `coach-architecture-guard.test.cjs` verifies ordinary conversational requests pass through `parseStartTodayWorkout`, `isUnsupportedWorkoutStart`, and `coachIntent.classify` to AI reasoning without false interception.
+
+## 3. Honest Testing Classification
+
+| Verification Layer | Count / Scope | Uses Live Paid AI? | What It Proves |
+|---|---|---|---|
+| Deterministic unit & guard tests | `coach-architecture-guard`, `coach-voice-guard`, `coach-actions`, `coach-intent`, `guided-coach` | **No (0 calls)** | Schema validation, noise/echo/ledger guards, regex ceiling enforcement, pass-through routing. |
+| Deterministic / mocked-AI execution matrix | `1,058` scenarios (`test/coach-conversational-acceptance-1000.test.cjs`) + `coach-tool-execution.test.cjs` | **No (0 calls)** | Deterministic tool execution, persisted `RWDB` state readback, fail-closed errors, cross-account isolation, duplicate guards. **Does not prove live LLM reasoning.** |
+| Browser & WebKit acceptance | Playwright (`full-browser.yml`, `webkit`) | **No (mocked)** | Real DOM/IndexedDB persistence, Watch/Owner UI, iOS WebKit rendering parity. |
+| Live OpenAI evaluation | Pending owner authorization | **Yes (paid)** | Real natural-language understanding & tool selection across unseen phrasing. |
+| Physical-device acceptance | `docs/PHYSICAL_DEVICE_ACCEPTANCE.md` | Device-dependent | Real iPhone mic, Bluetooth HFP/A2DP, background audio, Watch dictation, HealthKit, StoreKit sandbox. |
