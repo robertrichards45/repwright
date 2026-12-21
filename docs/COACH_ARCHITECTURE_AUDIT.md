@@ -1,20 +1,20 @@
 # BeyondRep AI Coach Architecture Audit & Capability Inventory
 
-Audited: 2026-12-20 against local `main` (`cee9b1c8` / `bee537c4`) and `origin/main` (`e6665f9b` / `cdd304f3`).
-Lead AI Coach Architect: **Claude** | Independent QA & Architecture Verification: **Antigravity**.
+Updated: 2026-12-21 on branch `antigravity/coach-ai-first-overhaul` (above `origin/main` `cc219e65` + merged `origin/p0-cardio-blocks`).
+Lead AI Coach Architect & Implementation: **Antigravity** (reconciled with Claude's PR #1053 & Alice benchmark).
 
 ## 1. Audited Module Inventory & Phrase-Dependency Baseline
 
-| File | Size (bytes) | Lines | `.test(` regex calls | `.match(` calls | Role & Audit Finding |
-|---|---:|---:|---:|---:|---|
-| `public/coach-actions.js` | 525,509 | 5,880 | 672 | 11 | Legacy deterministic command & phrase router; heavily regex-bound. Baseline capped at <= 672 `.test(` calls by `test/coach-architecture-guard.test.cjs`. |
-| `public/coach-intent.js` | 46,652 | 400 | 105 | 0 | Local intent classifier relying on keyword/regex patterns. Baseline capped at <= 105 `.test(` calls. |
-| `public/guided-coach.js` | 81,596 | 1,048 | 165 | 2 | Guided workout parser & voice loop; mixes legitimate deterministic controls (confirm/cancel/stop/timer) with workout-edit regexes. |
-| `public/coach-unified-tools.js` | 19,125 | 404 | 5 | 2 | Target AI-first structured tool registry (`UNIFIED_REALTIME_TOOLS`, 11 tools; `READ_KINDS`, 11 readers) + argument validator. |
+| File | `.test(` regex calls | CI Guard Ceiling | Role & Audit Status |
+|---|---:|---:|---|
+| `public/coach-actions.js` | 659 | <= 665 | Deterministic change-application & offline fallback engine; deduplicated week/every helpers and gated online natural-language edit entry behind `!cloudCoachUsable()`. |
+| `public/coach-intent.js` | 105 | <= 105 | Offline/no-AI local intent classifier (`coachIntentClassify` gated behind `!cloudCoachUsable()`). |
+| `public/coach-unified-tools.js` | — | — | Target AI-first structured tool registry (`UNIFIED_REALTIME_TOOLS`, **17 tools**; `READ_KINDS`, **11 readers**) + argument validator. |
+| `public/coach-capabilities.js` | — | — | **53 capabilities**: **0** `via:"command"` entries remaining; all Coach-reachable actions use structured tools, reads, or reviewed change flows. |
 
 ## 2. Unified Tool Registry Coverage (`public/coach-unified-tools.js`)
 
-- **11 Structured Tools (`UNIFIED_REALTIME_TOOLS`)**: `beyondrep_read`, `beyondrep_timer`, `beyondrep_workout`, `beyondrep_navigate`, `beyondrep_music`, `beyondrep_memory`, `beyondrep_hydration`, `beyondrep_reminders`, `beyondrep_gym`, `beyondrep_autonomy`, `beyondrep_batch`.
+- **17 Structured Tools (`UNIFIED_REALTIME_TOOLS`)**: `beyondrep_read`, `beyondrep_timer`, `beyondrep_workout`, `beyondrep_navigate`, `beyondrep_music`, `beyondrep_memory`, `beyondrep_hydration`, `beyondrep_reminders`, `beyondrep_gym`, `beyondrep_autonomy`, `beyondrep_batch`, `beyondrep_body`, `beyondrep_workout_edit`, `beyondrep_schedule`, `beyondrep_set`, `beyondrep_nutrition`, `beyondrep_profile`.
 - **11 Read Sources (`READ_KINDS` -> `COACH_READS`)**: `history`, `exercise`, `nutrition`, `restaurant`, `body`, `plan`, `memory`, `help`, `settings`, `tests`, `reminders`.
 - **Typed `askCloudCoach` Lifecycle (`public/app.js`)**: Passes `unifiedTools: true` on initial, read-follow-up, and retry turns; `ai-provider.js` converts OpenAI `function_call` items into `beyondrep-tools` blocks; `coachExecuteUnifiedTool` validates arguments and reads back persisted `RWDB` state before confirming.
 

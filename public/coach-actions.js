@@ -13,6 +13,9 @@
   const DAYS = ["sunday","monday","tuesday","wednesday","thursday","friday","saturday"];
   const clone = value => JSON.parse(JSON.stringify(value));
   const num = word => { const w = String(word || "").toLowerCase(); return /^\d+(?:\.\d+)?$/.test(w) ? Number(w) : NUM[w] ?? NaN; };
+  const hasWeekWord = t => /week/.test(t);
+  const hasEveryEach = t => /every|each/.test(t);
+  const tailScope = t => hasWeekWord(t) && !hasEveryEach(t) ? "week" : "program";
 
   // Everyday spelling: "can u", "pls", "wrkout", "prog", curly quotes, extra spaces.
   function normalize(text) {
@@ -2324,7 +2327,7 @@
     if (!t || String(text).includes("?") || ADVICE.test(t)) return null;
     let body = t, scope = null, nextWeek = false;
     const s = / (from now on|going forward|for good|permanently|every week|each week|for the rest of (?:the |my |this )?(?:program|plan)|this week only|this week|next week only|next week|for next week)$/.exec(body);
-    if (s) { body = body.slice(0, s.index); scope = /week/.test(s[1]) && !/every|each/.test(s[1]) ? "week" : "program"; nextWeek = /next week/.test(s[1]); }
+    if (s) { body = body.slice(0, s.index); scope = tailScope(s[1]); nextWeek = /next week/.test(s[1]); }
     const n = String.raw`(\d{1,3}(?:\.\d{1,2})?|${Object.keys(NUM).join("|")})`, u = String.raw`(?: ?(lb|lbs|pounds?|kg|kgs|kilos?|%| percent))?`;
     const all = String.raw`(?:all (?:of )?(?:my |the )?|every (?:one of my )?|each (?:of my )?)(?:(main|compound|accessory|accessories|strength) )?(?:weights?|lifts?|loads?|exercises?|working weights?|planned weights?)?(?: weights?| loads?)?`;
     let m, dir, amount, unit, kind;
@@ -2616,7 +2619,7 @@
     const m = /^(every |each |next |this |coming |upcoming )?(sun|mon|tues|wednes|thurs|fri|satur)day(s|'s)?$/.exec(d);
     if (!m) return null;
     const dow = ["sun","mon","tues","wednes","thurs","fri","satur"].indexOf(m[2]);
-    if (/every|each/.test(m[1] || "") || m[3] === "s" || plural || scope === "program") return {dow, scope:"program"};
+    if (hasEveryEach(m[1] || "") || m[3] === "s" || plural || scope === "program") return {dow, scope:"program"};
     if (m[1] || scope === "only") return /next/.test(m[1] || "") ? {dow, scope:"date", next:true} : {dow, scope:"date"};
     return {dow, scope:null};
   }
@@ -2638,7 +2641,7 @@
     if (!(m = /^(?:move|shift) (.+?)(?: from (.+?))? to (.+)$/.exec(body))) return null;
     const exercise = listName(m[1]), from = m[2] ? listDayRef(m[2]) : null, to = listDayRef(m[3]);
     if (!exercise || (m[2] && (!from || from.plan)) || !to || to.plan || to.dow == null) return null;
-    const scope = tail ? (/week/.test(tail) && !/every|each/.test(tail) ? "week" : "program") :
+    const scope = tail ? (tailScope(tail)) :
       [to.scope, from?.scope].includes("program") ? "program" : null;
     return {exercise, from:from ? from.dow : null, to:to.dow, scope, ...(tail === "next week" ? {nextWeek:true} : {})};
   }
@@ -2725,13 +2728,13 @@
       if (!named) return null;
       const b = listDayRef(named[2]);
       if (!b || typeof b.dow !== "number") return null;
-      const scope = tail ? (/week/.test(tail) && !/every|each/.test(tail) ? "week" : "program") : b.scope === "program" ? "program" : b.scope === "date" ? "week" : null;
+      const scope = tail ? (tailScope(tail)) : b.scope === "program" ? "program" : b.scope === "date" ? "week" : null;
       return {fromName:named[1], to:b.dow, swap:false, scope, ...(/^next week/.test(tail || "") ? {nextWeek:true} : {})};
     }
     const a = listDayRef(from), b = listDayRef(to);
     if (!a || !b || typeof a.dow !== "number" || typeof b.dow !== "number" || a.dow === b.dow) return null;
     const every = [a.scope, b.scope].includes("program"), dated = [a.scope, b.scope].includes("date");
-    const scope = tail ? (/week/.test(tail) && !/every|each/.test(tail) ? "week" : "program") : every ? "program" : dated ? "week" : null;
+    const scope = tail ? (tailScope(tail)) : every ? "program" : dated ? "week" : null;
     return {from:a.dow, to:b.dow, swap, scope, ...(/^next week/.test(tail || "") ? {nextWeek:true} : {}), ...(!tail && dated && !every ? {upcoming:true, ...(a.next ? {nextDay:true} : {})} : {})};
   }
   // "Make next week a deload", "deload week 6", "I need a deload this week". week is "next", "this" or a number;
@@ -3105,22 +3108,22 @@
           (m = new RegExp(`^(?:make|turn) ${own}(${WD})${thing}? (?:into )?(?:(?:an? )?(?:rest|off|recovery) days?|(?:a )?days? off|off)$`).exec(body)) ||
           (m = new RegExp(`^(?:take|have) ${own}(${WD}) off$`).exec(body)) ||
           (m = new RegExp(`^(?:take|have) (?:a )?(?:rest|off) day on ${own}(${WD})$`).exec(body)) ||
-          (tail && /week/.test(tail) && (m = new RegExp(`^skip ${own}(${WD})${thing}?$`).exec(body))))) {
+          (tail && hasWeekWord(tail) && (m = new RegExp(`^skip ${own}(${WD})${thing}?$`).exec(body))))) {
       // "Skip leg day this week", "drop my upper body workout", "make leg day a rest day": a planned day named by
       // what it trains. The caller finds its weekday in the plan.
       const K = `(${DAY_KIND_WORDS})(?: day| workout| session| training)`;
       const named = (m = new RegExp(`^(?:remove|drop|delete|cut|cancel|get rid of|clear) ${own}${K}${where}$`).exec(body)) ||
         (m = new RegExp(`^(?:make|turn) ${own}${K} (?:into )?(?:(?:an? )?(?:rest|off|recovery) days?|(?:a )?days? off|off)$`).exec(body)) ||
         (m = new RegExp(`^(?:take|have) ${own}${K} off$`).exec(body)) ||
-        (tail && /week/.test(tail) && (m = new RegExp(`^skip ${own}(?:${K}|(${DAY_KIND_WORDS}))$`).exec(body)));
+        (tail && hasWeekWord(tail) && (m = new RegExp(`^skip ${own}(?:${K}|(${DAY_KIND_WORDS}))$`).exec(body)));
       if (!named) return null;
-      const scope = tail ? (/week/.test(tail) && !/every|each/.test(tail) ? "week" : "program") : null;
+      const scope = tail ? (tailScope(tail)) : null;
       return {fromName:m[1] || m[2], remove:true, scope, ...(/^next week/.test(tail || "") ? {nextWeek:true} : {})};
     }
     const d = listDayRef(m[1]);
     if (!d || typeof d.dow !== "number") return null;
     const every = d.scope === "program" || /s$/.test(m[1]) && !/'s$/.test(m[1]), dated = d.scope === "date";
-    const scope = tail ? (/week/.test(tail) && !/every|each/.test(tail) ? "week" : "program") : every ? "program" : dated ? "week" : null;
+    const scope = tail ? (tailScope(tail)) : every ? "program" : dated ? "week" : null;
     return {dow:d.dow, remove:true, scope, ...(/^next week/.test(tail || "") ? {nextWeek:true} : {}), ...(!tail && dated && !every ? {upcoming:true, ...(d.next ? {nextDay:true} : {})} : {})};
   }
   // "Rename my Monday workout to Push Day", "call my Friday workout Leg Day", "rename Upper A to Push Day in my plan".
@@ -3218,7 +3221,7 @@
     const a = listDayRef(from), b = listDayRef(to);
     if (!a || !b || typeof a.dow !== "number" || typeof b.dow !== "number" || a.dow === b.dow) return null;
     const every = [a.scope, b.scope].includes("program"), dated = b.scope === "date";
-    const scope = tail ? (/week/.test(tail) && !/every|each/.test(tail) ? "week" : "program") : every ? "program" : dated ? "week" : null;
+    const scope = tail ? (tailScope(tail)) : every ? "program" : dated ? "week" : null;
     return {from:a.dow, to:b.dow, copy:true, replace:true, scope, ...(/^next week/.test(tail || "") ? {nextWeek:true} : {}), ...(!tail && dated && !every ? {upcoming:true, ...(b.next ? {nextDay:true} : {})} : {})};
   }
   // "Copy my Monday workout to Saturday", "repeat Monday's workout on Saturday every week".
@@ -3242,7 +3245,7 @@
     const a = listDayRef(m[1]), b = listDayRef(m[2]);
     if (!a || !b || typeof a.dow !== "number" || typeof b.dow !== "number" || a.dow === b.dow) return null;
     const every = [a.scope, b.scope].includes("program"), dated = b.scope === "date";
-    const scope = tail ? (/week/.test(tail) && !/every|each/.test(tail) ? "week" : "program") : every ? "program" : dated ? "week" : null;
+    const scope = tail ? (tailScope(tail)) : every ? "program" : dated ? "week" : null;
     return {from:a.dow, to:b.dow, copy:true, scope, ...(/^next week/.test(tail || "") ? {nextWeek:true} : {}), ...(!tail && dated && !every ? {upcoming:true, ...(b.next ? {nextDay:true} : {})} : {})};
   }
   // Moves one whole planned day, with every exercise, to another weekday (or swaps two days) in each
@@ -3403,7 +3406,7 @@
       exercise = listName(m[1]); where = pos;
     } else return null;
     if (!exercise || exercise === other) return null;
-    const scope = tail ? (/week/.test(tail) && !/every|each/.test(tail) ? "week" : "program") : day?.scope || null;
+    const scope = tail ? (tailScope(tail)) : day?.scope || null;
     return {exercise, where, ...(other ? {other} : {}), dow:day ? day.dow : null, scope, ...(dayName ? {dayName} : {}), ...(day?.next ? {next:true} : {}), ...(tail === "next week" ? {nextWeek:true} : {})};
   }
   // Moves one exercise within each planned day that has it (and the anchor exercise, for before/after).
@@ -3460,7 +3463,7 @@
     else return null;
     const exercise = listName(m[1]), other = listName(m[2]);
     if (!exercise || !other || exercise === other) return null;
-    const scope = tail ? (/week/.test(tail) && !/every|each/.test(tail) ? "week" : "program") : day?.scope || null;
+    const scope = tail ? (tailScope(tail)) : day?.scope || null;
     return {action, exercise, other, dow:day ? day.dow : null, scope, ...(day?.next ? {next:true} : {}), ...(tail === "next week" ? {nextWeek:true} : {})};
   }
   // Pairs two exercises as a superset (the second moves right after the first, the first rests 0 seconds into it and the

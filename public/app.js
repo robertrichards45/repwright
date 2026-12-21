@@ -28834,19 +28834,19 @@ async function askUnwatched(q,{typedHere=false}={}) {
       return;
     }
     if(coachTextSetLead.test(q.trim())){reviewCoachSet(q,null,{auto:true});return;}
-    const oneTime=RWGuided.parseTodayMove?.(q);
+    const oneTime=!cloudCoachUsable()&&RWGuided.parseTodayMove?.(q);
     if(oneTime){
       const today=trainingDate();
       const days=oneTime.tomorrow?1:(oneTime.weekday-today.getDay()+7)%7||7;
       openMoveToday(ymd(addDays(today,days)));return;
     }
-    const fewer=RWGuided.parseSavedSetReduction?.(q);
+    const fewer=!cloudCoachUsable()&&RWGuided.parseSavedSetReduction?.(q);
     if(fewer){reviewCoachSetReduction(fewer);return;}
-    const phase=RWGuided.parseSavedPhaseTarget?.(q);
+    const phase=!cloudCoachUsable()&&RWGuided.parseSavedPhaseTarget?.(q);
     if(phase){reviewCoachPhaseTarget(phase);return;}
-    const move=RWGuided.parseSavedPlanMove?.(q);
+    const move=!cloudCoachUsable()&&RWGuided.parseSavedPlanMove?.(q);
     if(move){reviewCoachPlanMove(move);return;}
-    const draft=RWGuided.parseNewPlanIntent?.(q);
+    const draft=!cloudCoachUsable()&&RWGuided.parseNewPlanIntent?.(q);
     if(draft){reviewCoachBuilder(draft,q);return;}
     const loadStep=coachLoadStep(q);
     if(ACTIVE&&loadStep){if(S.settings.coachAutoApply!==false)await offerCoachLoadStep(q,loadStep);else await reviewCoachLoadStep(q,loadStep);return;}
