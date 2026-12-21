@@ -21345,6 +21345,13 @@ async function coachExecuteUnifiedTool(name, rawArgs = {}) {
 
   if (c.tool === "workout_edit") {
     const activeProg = typeof prog === "function" ? prog() : null;
+    if (c.scope === "next_week" && (c.programId || c.programName)) {
+      const title = String(c.programName || "").trim().toLowerCase();
+      const matches = title && Object.values(PROGS || {}).filter(p=>p && [p.name,p.forPerson].some(n=>String(n||"").trim().toLowerCase()===title));
+      if ((c.programId && c.programId!==activeProg?.id) ||
+          (title && (matches.length!==1 || matches[0].id!==activeProg?.id)))
+        return {ok:false,saved:false,text:"I can’t match that program to the active calendar. Nothing changed."};
+    }
     const targetProg = typeof resolveCoachTargetProgram === "function" ? resolveCoachTargetProgram(c) : activeProg;
     if ((c.programId || c.programName) && !targetProg)
       return {ok:false,saved:false,text:"I couldn’t identify one saved program from that reference. Use the exact program title. Nothing changed."};
@@ -21416,6 +21423,25 @@ async function coachExecuteUnifiedTool(name, rawArgs = {}) {
 
   if (c.tool === "schedule") {
     const p = typeof prog === "function" ? prog() : null;
+    const exactSkip = c.action === "skip_day" && (!c.scope || c.scope === "week") && /^(today|tomorrow)$/i.test(c.fromDay || "");
+    if (exactSkip) {
+      if (!p) return {ok:false, saved:false, text:"There’s no saved program to change."};
+      const now=new Date(), when=c.fromDay.toLowerCase();
+      const date=addDays(trainingDate(now),when==="tomorrow"?1:0);
+      const hit=coachCardioDay(p,date,S,SESS,ACTIVE);
+      if (!hit) return {ok:false,saved:false,text:`I can’t identify one unstarted workout for ${when}. Nothing changed.`};
+      const plan=RWCoachActions.planDayRemove(p,{dow:hit.dow,scope:"week",currentWeek:curWeek(),week:hit.week});
+      if (!plan.next) return {ok:false,saved:false,text:plan.invalid};
+      const expected=JSON.stringify(p), guard=coachCardioScheduleGuard(now,date,hit);
+      await offerCoachChange(null,{title:`Cancel ${hit.day.name}`,scopeLabel:`${when==="today"?"Today":"Tomorrow"} only`,rows:plan.rows},async()=>{
+        const result=await coachProgramWrite(p.id,expected,plan.next.blocks,`Coach: cancel ${hit.day.name}`,guard);
+        if(!result.ok)return result;
+        if(["plan","today","train"].includes(route()))render();
+        return {ok:true,message:`Canceled ${hit.day.name} for ${when}, including its warm-up and cooldown. Your other workouts are unchanged.`,
+          undo:{type:"program",programId:p.id,after:JSON.stringify(result.stored),at:result.stored.revisions[0].at}};
+      });
+      return {ok:true,saved:false,pending:true,text:`Prepared the whole workout cancellation for ${when}.`};
+    }
     if ((c.action === "move_day" || c.action === "swap_days" || c.action === "skip_day") && p && typeof RWCoachActions?.resolveScheduleOp === "function" && typeof coachRunScheduleRoute === "function") {
       // skip_day takes the whole workout off (warm-up included) through the validated rest-day handler, never by
       // removing its exercises and never through a typed-out command sentence.
@@ -24890,9 +24916,23 @@ function coachCloudPlanChange(proposal, content, p) {
   const exactDate = todayPlanned ? today : proposal.scope === "tomorrow" ? addDays(today, 1) : null;
   const occurrence = exactDate && coachCardioDay(p, exactDate, S, SESS, ACTIVE);
   if (exactDate && !occurrence) return {content:content + `\n\nThere isn’t one unstarted workout I can identify for ${todayPlanned ? "today" : "tomorrow"}. Nothing changed.`};
+  const nextWeekOnly = proposal.scope === "next_week";
+  if (nextWeekOnly && p.id !== prog()?.id)
+    return {content:content + "\n\nNext-week edits require the active plan’s calendar. Nothing changed."};
+  const nextWeek = nextWeekOnly && S.startDate && !S.pause && ymd(today) >= S.startDate ? programWeekAt(today, S.startDate)+1 : null;
+  const nextWeekClear = (program, settings, history, active) => {
+    if (!nextWeek || nextWeek > program.weeksTotal) return false;
+    if (Object.values(settings.dayOverrides || {}).some(o=>o?.type==="moved" && o.wk===nextWeek)) return false;
+    const sameWeek = row=>row?.programId===program.id && row.wk===nextWeek;
+    return !sameWeek(active) && !history.some(sameWeek);
+  };
+  if (nextWeekOnly && !nextWeekClear(p,S,SESS,ACTIVE))
+    return {content:content + "\n\nI couldn’t identify an available, unstarted training week after this one. Nothing changed."};
   if (todayPlanned) proposal = {...proposal, scope:"tomorrow"};
-  const target = occurrence || {week:curWeek(), dow:null};
-  const scheduleGuard = occurrence ? coachCardioScheduleGuard(now, exactDate, occurrence) : null;
+  if (nextWeekOnly) proposal = {...proposal, scope:"week", week:nextWeek};
+  const target = occurrence || {week:nextWeek || curWeek(), dow:null};
+  const scheduleGuard = occurrence ? coachCardioScheduleGuard(now, exactDate, occurrence) :
+    nextWeekOnly ? {...coachCardioScheduleGuard(now), matchesOccurrence:nextWeekClear} : null;
   const movementPolicy=coachPlanMovementPolicy(p);
   const addsMovement=proposal.operations?.some(op=>op?.op==="add"||op?.op==="replace"||op?.op==="swap");
   const plan = RWCoachActions.applyOperations(p, proposal, {currentWeek:curWeek(), week:target.week,

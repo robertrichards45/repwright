@@ -22,6 +22,20 @@ def check(cond, label):
     if not cond: raise Fail(label)
     print("  ok", label)
 
+async def select_four_weeks(page):
+    # The public Customize action remembers the open state synchronously across
+    # startup redraws, unlike a synthetic summary click followed by a toggle event.
+    weeks = page.locator("#rwBuildWeeks")
+    if not await weeks.is_visible():
+        customize = page.get_by_role("button", name="Customize first", exact=True)
+        if await customize.is_visible():
+            await customize.click()
+        else:
+            await page.locator("#rwBuildCustomize:not([open]) > summary").click()
+    await expect(weeks).to_be_visible()
+    await weeks.select_option("4")
+    await expect(weeks).to_have_value("4")
+
 async def build(page, profile, *, days=3, activities=None, notes="", split="auto"):
     base = {"goals": ["muscle"], "experience": "intermediate", "daysPerWeek": days, "sessionMin": 60, "equipment": GYM, "limits": [], "avoid": "",
             "noBodyweight": False, "activities": activities or [], "onlyActivities": False, "noWeights": False, "activityNotes": notes, "maxCardioBlock": ""}
@@ -125,8 +139,7 @@ async def main():
         await apage.evaluate("""async()=>{const s=window.__rw.state.S;await RWDB.put('kv','state',{...s,settings:{...s.settings,aiConsent:true,aiConsentProvider:'openai'},
           profile:{...s.profile,age:35,goals:['muscle'],experience:'intermediate',equipment:['bb','bn','rk','db','bk'],limits:[],avoid:'',daysPerWeek:1,sessionMin:60,activities:[]}});}""")
         await apage.reload(); await apage.wait_for_selector("#rwBuildCustomize")
-        await apage.evaluate("()=>{const d=document.querySelector('#rwBuildCustomize');if(!d.open)d.querySelector('summary').click()}")
-        await apage.locator("#rwBuildWeeks").select_option("4")
+        await select_four_weeks(apage)
         await apage.get_by_role("button", name="Design with Coach", exact=True).click()
         await expect(apage.get_by_role("heading", name="Review your plan")).to_be_visible()
         adays = await apage.evaluate(READ)
@@ -149,8 +162,7 @@ async def main():
         await apage.evaluate("""async()=>{const s=window.__rw.state.S;await RWDB.put('kv','state',{...s,profile:{...s.profile,daysPerWeek:2}});}""")
         await apage.reload(); await apage.wait_for_selector("#rwBuildSplit")
         await apage.locator("#rwBuildSplit").select_option("upperLower")
-        await apage.evaluate("()=>{const d=document.querySelector('#rwBuildCustomize');if(!d.open)d.querySelector('summary').click()}")
-        await apage.locator("#rwBuildWeeks").select_option("4")
+        await select_four_weeks(apage)
         await apage.get_by_role("button",name="Design with Coach",exact=True).click()
         await expect(apage.locator("[data-build-failure]")).to_contain_text("did not match the lower body day")
         split_response = "right"
@@ -186,8 +198,7 @@ async def main():
           profile:{...s.profile,age:72,goals:['general'],experience:'returning',limits:['impact'],daysPerWeek:1,
             outcome:'Improve balance and walking confidence',sessionMin:45}});}""")
         await apage.reload(); await apage.wait_for_selector("#rwBuildCustomize")
-        await apage.evaluate("()=>{const d=document.querySelector('#rwBuildCustomize');if(!d.open)d.querySelector('summary').click()}")
-        await apage.locator("#rwBuildWeeks").select_option("4")
+        await select_four_weeks(apage)
         await apage.get_by_role("button", name="Design with Coach", exact=True).click()
         await expect(apage.get_by_role("heading", name="Review your plan")).to_be_visible()
         balance_day = (await apage.evaluate(READ))[0]["items"]
