@@ -2305,6 +2305,11 @@ async def main():
         check("under 1,200" in r and await page.locator("[data-act=coachChangeConfirm]").count() == 0, "nutrition: an unsafe target is refused")
         r = await say("add 200 calories to my daily target")
         check("don’t have a calorie target yet" in r, "nutrition: “add 200 calories to my daily target” reaches the calorie target")
+        r = await say("my protein should be 180")
+        check("180 g" in r and await page.locator("[data-act=coachChangeConfirm]").count() > 0, "nutrition: “my protein should be 180” proposes the protein target")
+        await say("no")
+        food = await db("return (await RWDB.get('kv','state')).profile.foodPreferences || {}")
+        check(food.get("protein") in (None, 0), "nutrition: declining the protein target saves nothing")
         check(len(ai) == calls_before, "26 none of the on-device changes made an AI request")
 
         print("Cloud proposals (validated), cost, unsafe input (20, 25)")

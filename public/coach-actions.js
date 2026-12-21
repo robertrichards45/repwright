@@ -3099,7 +3099,7 @@
     const own = "(?:my |the |our )?";
     const where = "(?: (?:from|in|out of) (?:my |the |our )?(?:plan|program|schedule|week))?";
     if (!((m = new RegExp(`^(?:remove|drop|delete|cut|cancel|get rid of|clear) ${own}(${WD})${thing}?${where}$`).exec(body)) ||
-          (m = new RegExp(`^(?:make|turn) ${own}(${WD})${thing}? (?:into )?(?:a )?(?:rest|off|recovery) days?$`).exec(body)) ||
+          (m = new RegExp(`^(?:make|turn) ${own}(${WD})${thing}? (?:into )?(?:(?:an? )?(?:rest|off|recovery) days?|(?:a )?days? off|off)$`).exec(body)) ||
           (m = new RegExp(`^(?:take|have) ${own}(${WD}) off$`).exec(body)) ||
           (m = new RegExp(`^(?:take|have) (?:a )?(?:rest|off) day on ${own}(${WD})$`).exec(body)) ||
           (tail && /week/.test(tail) && (m = new RegExp(`^skip ${own}(${WD})${thing}?$`).exec(body))))) {
@@ -3107,7 +3107,7 @@
       // what it trains. The caller finds its weekday in the plan.
       const K = `(${DAY_KIND_WORDS})(?: day| workout| session| training)`;
       const named = (m = new RegExp(`^(?:remove|drop|delete|cut|cancel|get rid of|clear) ${own}${K}${where}$`).exec(body)) ||
-        (m = new RegExp(`^(?:make|turn) ${own}${K} (?:into )?(?:a )?(?:rest|off|recovery) days?$`).exec(body)) ||
+        (m = new RegExp(`^(?:make|turn) ${own}${K} (?:into )?(?:(?:an? )?(?:rest|off|recovery) days?|(?:a )?days? off|off)$`).exec(body)) ||
         (m = new RegExp(`^(?:take|have) ${own}${K} off$`).exec(body)) ||
         (tail && /week/.test(tail) && (m = new RegExp(`^skip ${own}(?:${K}|(${DAY_KIND_WORDS}))$`).exec(body)));
       if (!named) return null;
@@ -4292,7 +4292,7 @@
     const t = normalize(text);
     if (ADVICE.test(t)) return null;
     const m = /\b(?:replace|swap|switch|sub(?:stitute)?) (?:out )?(?:the |my |all )?(.+?) (?:with|for|to) (?:a |an |the )?(.+?)(?: (?:in|for|on|from) (?:my|the|this|all|every|today|tomorrow|next|rest).*| (?:today|tomorrow|this week|next week|permanently|from now on|for good|going forward).*)?$/.exec(t)
-      || /\b(?:use|do) (?:a |an |the )?(.+?) instead of (?:the |my )?(.+?)(?: (?:in|for|on) .*| (?:today|tomorrow|this week|next week|permanently|from now on).*)?$/.exec(t);
+      || /\b(?:use|do) (?:a |an |the )?(.+?) instead of (?:the |my )?(.+?)(?: (?:in|for|on) .*| (?:today|tomorrow|this week|next week|permanently|from now on|going forward|for good|(?:every|each) week).*)?$/.exec(t);
     if (!m) {
       // Explicit alternative preferences are actionable too, but keep advice and conditional clauses out.
       const preference = /^(?:(?:hey |ok |okay )?coach[:,]? )?(?:i\x27d rather|i would rather|i\x27d prefer to|i would prefer to) (?:do|use) (?:the |my |a |an )?(.+?) (?:rather than|instead of|than) (?:the |my )?(.+?)(?: (?:today|tomorrow|this week|next week|permanently|from now on|going forward|in my program|in my plan))?$/.exec(t);
@@ -4311,6 +4311,8 @@
       if (newName.endsWith(" on " + plain)) newName = newName.slice(0, -plain.length - 4).trim();
       return {from:from.trim(), to:newName, scope:"program", dayName:planDayWords(named[2])};
     }
+    // "Use dumbbell bench instead of bench every week": the plan in every week, like "…with dumbbell bench every week".
+    if (/instead of/.test(m[0]) && / (?:every|each) week$/.test(t) && !/\b(?:today|tomorrow|this|next)\b/.test(t)) return {from:from.trim(), to:to.trim(), scope:"program"};
     // "…with incline bench every week", "…with leg press on Fridays", "…every Friday": the plan in every week,
     // on that weekday when one is named; the tail isn't part of the exercise name.
     const tail = / (?:(every|each) week|(?:on |every |each )?(sun|mon|tues|wednes|thurs|fri|satur)days|(?:every|each) (sun|mon|tues|wednes|thurs|fri|satur)day)$/.exec(to.trim());
@@ -5572,8 +5574,14 @@
       if (!m) return null;
       return {delta:/^(?:add|put)$/.test(m[1]) ? Number(m[2]) : -Number(m[2])};
     };
-    const cal = target("(?:calories|calorie|cals|kcal)") || shift("(?:calories|cals|kcal)", "(?:calories?|calorie target|calorie goal|target|goal|intake)");
-    const protein = target("protein") || shift("(?:g|grams?)", "protein") || shift("(?:g|grams?) of protein", "(?:target|goal|intake)");
+    // "My protein should be 180", "I want 180 grams of protein a day", "I want to eat 2200 calories a day": the target said as a wish.
+    const wish = (what, unit) => {
+      const m = new RegExp(String.raw`^(?:my |the )?(?:daily )?${what}(?: target| goal| intake)? (?:should be|needs to be|has to be) (?:about |around )?(\d{2,5})(?: ?${unit})?(?: (?:a|per|each) day| daily)?$`).exec(t)
+        || new RegExp(String.raw`^i (?:want|need|'d like|would like) (?:to (?:eat|get|hit|have) )?(?:about |around )?(\d{2,5}) ?(?:${unit} (?:of )?)?${what}(?: (?:a|per|each) day| daily| every day)$`).exec(t);
+      return m ? {value:Number(m[1])} : null;
+    };
+    const cal = target("(?:calories|calorie|cals|kcal)") || shift("(?:calories|cals|kcal)", "(?:calories?|calorie target|calorie goal|target|goal|intake)") || wish("(?:calories|calorie|cals|kcal)", "(?:kcal)");
+    const protein = target("protein") || shift("(?:g|grams?)", "protein") || shift("(?:g|grams?) of protein", "(?:target|goal|intake)") || wish("protein", "(?:g|grams?)");
     if (cal) out.calories = cal;
     if (protein) out.protein = protein;
     const avoid = /\bi (?:don't|do not|can't|cannot|no longer) eat (.+?)(?: anymore| any more)?$/.exec(t) || /\b(?:add|put) (.+?) (?:to|on) my (?:food )?(?:avoid|exclusion)s?(?: list)?\b/.exec(t)
