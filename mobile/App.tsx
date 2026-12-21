@@ -238,6 +238,10 @@ export default function App() {
           if (ready.current && AppState.currentState === 'active') {
             emitGuided('rw-coach-wake', { name: m.name, epoch: m.epoch, ...(detail?.trailingCommand ? { command: detail.trailingCommand } : {}) });
           }
+        }, status => {
+          if (ready.current && AppState.currentState === 'active') {
+            emitGuided('rw-coach-wake-status', { ...status, epoch: m.epoch });
+          }
         });
         return;
       }

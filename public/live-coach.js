@@ -977,6 +977,9 @@ window.RWLiveCoach = (() => {
       if (checkIn) attemptedFeedback = checkIn.key;
       const usedAudio=!!(call||speech?.listening||playback||readingFeedback);
       call = null;
+      if (previous && typeof window !== "undefined" && typeof window.dispatchEvent === "function" && typeof Event === "function") {
+        setTimeout(() => { try { window.dispatchEvent(new Event("rw-coach-wake-resume")); } catch {} }, 150);
+      }
       // A provider disconnect stops audio, not an already reviewed local
       // set. Keep only a still-fresh preview; its commit rechecks the exact
       // workout and still requires a tap. Deliberate exits clear the draft.

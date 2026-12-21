@@ -49,9 +49,16 @@ export async function requestCoachWakePermission() {
   }
 }
 
+export type WakeStatusEvent = {
+  status: 'listening' | 'standby' | 'error';
+  nextAt?: number;
+  reason?: string;
+};
+
 export async function listenForCoachWake(
   name: string,
-  matched: (detail?: { trailingCommand?: string | null }) => void
+  matched: (detail?: { trailingCommand?: string | null }) => void,
+  onStatus?: (ev: WakeStatusEvent) => void
 ) {
   const phrase = coachWakePhrase(name);
   if (
@@ -105,7 +112,7 @@ export async function listenForCoachWake(
 
   wakeStop = () => finish();
 
-  function ended(error = false) {
+  function ended(error = false, reason = '') {
     if (finished) return;
     if (!started || Date.now() - startedAt < 5000) wakeFailures++;
     else wakeFailures = 0;
@@ -113,6 +120,9 @@ export async function listenForCoachWake(
     if (wakeFailures || error) {
       const exponent = Math.min(4, Math.max(0, wakeFailures - 1));
       wakeNextAt = Date.now() + Math.min(MAX_WAKE_BACKOFF_MS, MIN_WAKE_BACKOFF_MS * 2 ** exponent);
+      try { onStatus?.({ status: 'error', nextAt: wakeNextAt, reason: reason || 'recognition_error' }); } catch {}
+    } else {
+      try { onStatus?.({ status: 'standby', nextAt: wakeNextAt, reason: 'session_ended' }); } catch {}
     }
   }
 
@@ -120,6 +130,7 @@ export async function listenForCoachWake(
     if (!recognition.supportsOnDeviceRecognition()) {
       finish();
       wakeNextAt = Date.now() + 10000;
+      try { onStatus?.({ status: 'error', nextAt: wakeNextAt, reason: 'on_device_unavailable' }); } catch {}
       return;
     }
     const permission = await recognition.getPermissionsAsync();
@@ -127,6 +138,7 @@ export async function listenForCoachWake(
     if (!permission.granted || stopListening || stopPlayer || AppState.currentState !== 'active') {
       finish();
       wakeNextAt = Date.now() + 8000;
+      try { onStatus?.({ status: permission.granted ? 'standby' : 'error', nextAt: wakeNextAt, reason: permission.granted ? 'busy' : 'permission_denied' }); } catch {}
       return;
     }
 
@@ -160,15 +172,18 @@ export async function listenForCoachWake(
           finish({ trailingCommand: null });
         }
       }),
-      recognition.addListener('end', () => ended(false)),
-      recognition.addListener('error', () => ended(true))
+      recognition.addListener('end', () => ended(false, 'session_renew')),
+      recognition.addListener('error', (ev: any) => ended(true, String(ev?.error || ev?.message || 'speech_error')))
     );
 
     // Renew passive session periodically without forcing rapid audio-session churn.
-    timeout = setTimeout(() => finish(), 65000);
+    timeout = setTimeout(() => {
+      finish();
+      try { onStatus?.({ status: 'standby', nextAt: wakeNextAt, reason: 'periodic_renew' }); } catch {}
+    }, 65000);
 
-    // Passive wake does not play speech. Keep voice-processing off and use A2DP + mixWithOthers
-    // so external music (Apple Music / Spotify) continues playing cleanly at full stereo quality.
+    // Passive wake does not play speech. Keep voice-processing off and use A2DP + Bluetooth + mixWithOthers
+    // so external music (Apple Music / Spotify) continues playing cleanly while Bluetooth headset mics work.
     started = true;
     startedAt = Date.now();
     recognition.start({
@@ -182,9 +197,10 @@ export async function listenForCoachWake(
       iosCategory: {
         category: 'playAndRecord',
         mode: 'default',
-        categoryOptions: ['defaultToSpeaker', 'allowBluetoothA2DP', 'mixWithOthers'],
+        categoryOptions: ['defaultToSpeaker', 'allowBluetooth', 'allowBluetoothA2DP', 'mixWithOthers'],
       },
     });
+    try { onStatus?.({ status: 'listening' }); } catch {}
   } catch {
     ended(true);
   }

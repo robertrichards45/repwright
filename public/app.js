@@ -32603,6 +32603,19 @@ window.addEventListener("rw-coach-wake-permission",async event=>{
   if(event.detail.granted!==true)toast("Hey Coach is enabled. Listening is paused until microphone and on-device speech are available.");
   syncCoachWake();
 });
+window.addEventListener("rw-coach-wake-status",event=>{
+  const d=event?.detail;
+  if(!d||coachWakeBackend()!=="native"||d.epoch!==nativeCoachWakeEpoch())return;
+  if(d.status==="error"&&d.reason!=="permission_denied"){
+    try{diagRecord("wake.failed",{op:"wake.listen",outcome:"failed",cause:String(d.reason||"wake_error").slice(0,40),class:"confirmed"});}catch{}
+  }
+  if((d.status==="standby"||d.status==="error")&&coachWakeAllowed()){
+    const delay=Math.max(250,Math.min(16000,((Number(d.nextAt)||0)-Date.now())+150));
+    clearTimeout(window.__rwWakeRearmTimer);
+    window.__rwWakeRearmTimer=setTimeout(()=>{if(appLoaded&&coachWakeAllowed())syncCoachWake();},delay);
+  }
+});
+window.addEventListener("rw-coach-wake-resume",()=>{if(appLoaded&&coachWakeAllowed())syncCoachWake();});
 window.addEventListener("rw-coach-wake",event=>{
   if(coachWakeBackend()!=="native"||peerWakePolicyReading||!coachWakeAllowed()||event.detail?.epoch!==nativeCoachWakeEpoch()||event.detail?.name!==coachWakeName()||coachWakeArmed!==coachWakeName())return;
   if(deviceWakeCheck){
