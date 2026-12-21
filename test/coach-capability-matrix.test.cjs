@@ -4,8 +4,8 @@ const T = require("../public/coach-unified-tools.js");
 
 const root = path.join(__dirname, "..");
 
-test("all 20 unified tools have valid schemas, executor branches, and reject invalid parameters", () => {
-  assert.equal(T.UNIFIED_REALTIME_TOOLS.length, 20);
+test("all 24 unified tools have valid schemas, executor branches, and reject invalid parameters", () => {
+  assert.equal(T.UNIFIED_REALTIME_TOOLS.length, 24);
   const appSrc = fs.readFileSync(path.join(root, "public/app.js"), "utf8");
   for (const def of T.UNIFIED_REALTIME_TOOLS) {
     const short = def.name.replace(/^beyondrep_/, "");
@@ -25,7 +25,7 @@ test("all 20 unified tools have valid schemas, executor branches, and reject inv
   assert.equal(T.validateToolCall("beyondrep_plan_edit", { scope: "program", days: [{ day: "saturday", items: [{ exercise: "Elliptical — steady", bpm: 140 }] }] }).ok, false, "unknown fields are reported, not dropped");
 });
 
-test("valid parameter calls across all 20 tools validate cleanly and preserve target-program context", () => {
+test("valid parameter calls across all 24 tools validate cleanly and preserve target-program context", () => {
   const validCalls = [
     ["beyondrep_read", { kind: "plan" }],
     ["beyondrep_timer", { action: "start_rest", seconds: 90 }],
@@ -47,6 +47,10 @@ test("valid parameter calls across all 20 tools validate cleanly and preserve ta
     ["beyondrep_owner_dev", { action: "status" }],
     ["beyondrep_batch", { calls: [{ tool: "beyondrep_read", kind: "plan" }, { tool: "beyondrep_hydration", action: "status" }] }],
     ["beyondrep_plan_edit", { scope: "program", days: [{ day: "saturday", name: "Cardio", items: [{ exercise: "Elliptical — steady", minutes: 20 }, { exercise: "Spin bike — steady", minutes: 15 }] }] }],
+    ["beyondrep_settings", { changes: [{ key: "appearance", value: "light" }, { key: "accentColor", value: "cobalt" }, { key: "plates", value: [45, 25, 10, 5] }] }],
+    ["beyondrep_history_edit", { workout: { date: "yesterday" }, operations: [{ op: "set_set", exercise: "Barbell bench press", set: 2, weight: 185, reps: 8 }] }],
+    ["beyondrep_food_edit", { op: "update", date: "yesterday", food: "Oatmeal", set: { cal: 320, protein: 11 } }],
+    ["beyondrep_plan_create", { name: "Six-week base", weeks: 6, start: "next_monday", days: [{ day: "monday", items: [{ exercise: "Back squat", sets: 3, reps: "5" }] }] }],
   ];
   for (const [name, args] of validCalls) {
     const res = T.validateToolCall(name, args);

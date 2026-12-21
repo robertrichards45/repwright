@@ -34,6 +34,8 @@
     C("program.cardio_blocks", "Program", "Add, change or remove timed cardio blocks, repeated blocks and intervals on a planned day", {read:true, write:true, verify:true, undo:true, via:"change", risk:"confirm", example:"add three 10-minute rides and 15 minutes of intervals tomorrow", note:"minutes/count blocks; occurrence targets one copy"}),
     C("program.new", "Program", "Build a new plan (Builder, reviewed before saving)", {write:true, verify:true, via:"change", risk:"confirm"}),
     C("program.plan_edit", "Program", "General plan editor: add a day with any exercises or cardio, replace or append to any day's contents, make days rest days, rename days or the plan (one week, one phase or every week from now on)", {read:true, write:true, verify:true, undo:true, via:"tool:plan_edit", risk:"confirm", example:"add a cardio day on Saturday with 20 minutes on the elliptical and 15 on the bike", note:"days not listed are never touched; past weeks never rewritten; whole edit or nothing; saved through the verified program write"}),
+    C("program.create", "Program", "Create a brand-new plan exactly as dictated (any days, exercises, phases and length, for the user or someone else) and start it now, next Monday or later", {write:true, verify:true, undo:true, via:"tool:plan_create", risk:"confirm", example:"make me a 6-week plan: Monday chest and triceps…, Saturday 30 minutes of rowing"}),
+    C("program.custom_exercise", "Program", "Create an exercise that isn't in the library while adding it to a plan or a logged workout", {write:true, verify:true, via:"tool:plan_edit", risk:"confirm", example:"add sled pushes, 4 rounds of 20 meters, to Friday"}),
     C("program.add_day", "Program", "Add a training day (repeats a planned workout there)", {read:true, write:true, verify:true, undo:true, via:"tool:schedule", risk:"confirm", example:"add another training day on Saturday"}),
     C("program.bulk_load", "Program", "Change every planned weight at once (by an amount or a percentage)", {read:true, write:true, verify:true, undo:true, via:"tool:workout_edit", risk:"confirm", example:"increase all my weights by 5 lb every week"}),
     C("program.intensity", "Program", "Make the planned weeks harder or easier, for the program or one week", {read:true, write:true, verify:true, undo:true, via:"tool:workout_edit", risk:"confirm", example:"make my program harder from next week"}),
@@ -52,17 +54,21 @@
     C("history.view", "History", "Past workouts by date or exercise", {read:true, via:"read:history"}),
     C("history.progress", "History", "Progress and bests for an exercise", {read:true, via:"read:exercise"}),
     C("history.correct", "History", "Correct a past set or add a missed set", {read:true, write:true, verify:true, undo:true, via:"tool:set", risk:"confirm", example:"yesterday my second bench set was 225 for 8, not 205"}),
-    C("history.delete", "History", "Delete a past workout", {via:"ui", risk:"excluded", status:"excluded", note:"irreversible; History screen only"}),
+    C("history.edit", "History", "Fix anything in a logged workout: sets, weights, reps, RIR, add/remove/replace exercises, name, note, date, time, duration", {read:true, write:true, verify:true, undo:true, via:"tool:history_edit", risk:"confirm", example:"Tuesday I actually did 4 sets of rows, and change the bench to 185", note:"whole edit or nothing; records recalculated; one guarded write"}),
+    C("history.delete", "History", "Delete a past workout", {read:true, write:true, verify:true, undo:true, via:"tool:history_edit", risk:"confirm", example:"delete yesterday's workout, it was a duplicate", note:"Undo restores it"}),
+    C("history.log", "History", "Log a workout that wasn't recorded", {write:true, verify:true, undo:true, via:"tool:history_edit", risk:"confirm", example:"log yesterday: bench 3x8 at 185, rows 3x10 at 140"}),
     // Nutrition
     C("nutrition.view", "Nutrition", "A day's food diary and totals", {read:true, via:"read:nutrition"}),
     C("nutrition.log", "Nutrition", "Log food from a description (Coach's estimate, reviewed)", {write:true, verify:true, undo:true, via:"tool:food_log", risk:"confirm"}),
     C("nutrition.restaurant", "Nutrition", "Restaurant menu nutrition (published values) and what to order", {read:true, via:"read:restaurant", example:"what can I order at Chick-fil-A?", note:"Chick-fil-A verified; other chains pending"}),
     C("nutrition.log_saved", "Nutrition", "Log a previously saved portion again", {write:true, verify:true, undo:true, via:"tool:nutrition", risk:"confirm", example:"I had the same oatmeal for breakfast"}),
+    C("nutrition.entry_edit", "Nutrition", "Correct any diary entry on any day (name, calories, macros, fiber, sugar, sodium) or remove it", {read:true, write:true, verify:true, undo:true, via:"tool:food_edit", risk:"confirm", example:"the chicken bowl on Tuesday was 640 calories and 48 g protein"}),
     C("nutrition.edit", "Nutrition", "Change, remove or move a diary entry", {read:true, write:true, verify:true, undo:true, via:"tool:nutrition", risk:"confirm", example:"remove the snack I just logged"}),
     C("nutrition.whole_day", "Nutrition", "Copy yesterday's food diary into today, or clear today's or yesterday's diary", {read:true, write:true, verify:true, undo:true, via:"tool:nutrition", risk:"confirm", example:"copy yesterday's food to today"}),
     C("nutrition.targets", "Nutrition", "Daily calorie and macro targets", {read:true, write:true, verify:true, undo:true, via:"read:nutrition+tool:nutrition_target", risk:"confirm", status:"partial", note:"Coach sets and uses them; not yet shown on the Nutrition screen (Dot's area)"}),
     // Body and recovery
     C("body.view", "Body", "Body weight and measurements", {read:true, via:"read:body"}),
+    C("body.edit", "Body", "Log, correct or remove any body measurement on any day (weight, body fat, waist, chest, arms, neck, hips, thighs, calves)", {read:true, write:true, verify:true, undo:true, via:"tool:body", risk:"confirm", example:"my waist last Monday was 34 inches, not 36"}),
     C("body.log", "Body", "Log weight, waist or body fat", {write:true, verify:true, undo:true, via:"tool:body", risk:"confirm", example:"I weighed 212 pounds today"}),
     C("recovery.checkin", "Recovery", "Sleep, soreness and readiness adjustments for today", {read:true, write:true, verify:true, undo:true, via:"change", status:"partial", note:"adjusts today; no stored readiness log"}),
     // Profile, memory, preferences
@@ -74,7 +80,8 @@
     // Settings
     C("settings.view", "Settings", "App settings", {read:true, via:"read:settings"}),
     C("settings.edit", "Settings", "Units, default rest, RPE, sounds, vibration, voice cues, workout-day start, auto-apply, features", {read:true, write:true, verify:true, undo:true, via:"tool:setting", risk:"confirm"}),
-    C("settings.voice", "Settings", "Coach voice and personality", {via:"ui", status:"partial", note:"chosen with previews in Settings"}),
+    C("settings.all", "Settings", "Any app setting, several at once: appearance, accent color, text size, layout, plates and bar, Coach name, Guided Coach behavior, nutrition and Today cards", {read:true, write:true, verify:true, undo:true, via:"tool:settings", risk:"confirm", example:"switch to light mode with the blue accent and bigger text", note:"one schema of every user-facing setting; consent, permissions, purchases and account security excluded"}),
+    C("settings.voice", "Settings", "Coach voice, style, intensity and frequency", {read:true, write:true, verify:true, undo:true, via:"tool:settings", risk:"confirm", example:"make my coach calmer and use the cedar voice"}),
     C("settings.privacy", "Settings", "AI consent, sync, sign-in and backups", {via:"ui", risk:"excluded", status:"excluded", note:"consent stays with the person"}),
     // Reminders and devices
     C("reminders.view", "Reminders", "Workout reminder window and days", {read:true, via:"read:reminders"}),
