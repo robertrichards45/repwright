@@ -208,6 +208,7 @@ async def check_next_week_removal():
         browser=await p.chromium.launch(executable_path=os.environ.get("REPWRIGHT_CHROMIUM"))
         ctx=await browser.new_context(viewport={"width":390,"height":844},service_workers="block",timezone_id="UTC")
         requested_program = "Missing plan"
+        requested_scope = "next_week"
         async def route(r):
             if not r.request.url.startswith(BASE+"/"): return await r.abort()
             if r.request.url.endswith("/api/health"):
@@ -215,7 +216,7 @@ async def check_next_week_removal():
             if r.request.url.endswith("/api/ai"):
                 if r.request.post_data_json.get("task")!="coach":
                     return await r.fulfill(json={"text":"Fixture"})
-                tool=[{"tool":"workout_edit","scope":"next_week","week":1,"operations":[{"op":"remove","exercise":"Treadmill run","day":"Tuesday"}]}]
+                tool=[{"tool":"workout_edit","scope":requested_scope,"week":1,"operations":[{"op":"remove","exercise":"Treadmill run","day":"Tuesday"}]}]
                 if requested_program: tool[0]["programName"] = requested_program
                 return await r.fulfill(json={"text":"```beyondrep-tools\n"+json.dumps(tool)+"\n```"})
             if r.request.method!="GET": return await r.abort()
@@ -243,7 +244,24 @@ async def check_next_week_removal():
         await expect(page.locator("#chat .msg.a").last).to_contain_text("Nothing changed")
         assert await read()==before
         assert not await page.locator("[data-act=coachChangeConfirm]").count()
+        await page.evaluate("""async()=>{const p=await RWDB.get('programs','fixture');
+          for(const id of ['saved-a','saved-b'])
+            await RWDB.put('programs',id,{...p,id,name:id,forOther:true,forPerson:'training partner'});}""")
+        await page.reload()
+        await expect(field).to_be_visible()
+        baseline=await page.evaluate("()=>RWDB.all('programs')")
+        requested_scope = "program"
+        for target in ("Missing plan", "training partner"):
+            requested_program = target
+            refusals = page.locator("#chat .msg.a").filter(has_text="exact program title")
+            before_count = await refusals.count()
+            await field.fill("Remove the Tuesday treadmill from " + target)
+            await field.press("Enter")
+            await expect(refusals.nth(before_count)).to_be_visible()
+            assert not await page.locator("[data-act=coachChangeConfirm]").count()
+            assert await page.evaluate("()=>RWDB.all('programs')")==baseline
         requested_program = None
+        requested_scope = "next_week"
         confirm=await review()
         assert await read()==before
         await confirm.click()
