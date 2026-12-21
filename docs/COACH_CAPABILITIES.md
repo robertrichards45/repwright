@@ -2,7 +2,7 @@
 
 Generated from `public/coach-capabilities.js` by `node test/coach-capabilities.test.cjs --write`. Do not edit by hand.
 
-71 application functions: 66 supported, 3 partial, 0 missing, 2 excluded on purpose.
+72 application functions: 67 supported, 3 partial, 0 missing, 2 excluded on purpose.
 
 | Domain | Function | Read | Write | Verify | Undo | How Coach reaches it | Risk | Status |
 |---|---|---|---|---|---|---|---|---|
@@ -55,7 +55,8 @@ Generated from `public/coach-capabilities.js` by `node test/coach-capabilities.t
 | Body | Body weight and measurements | yes | — | — | — | read:body | routine | supported |
 | Body | Log, correct or remove any body measurement on any day (weight, body fat, waist, chest, arms, neck, hips, thighs, calves) | yes | yes | yes | yes | tool:body | confirm | supported |
 | Body | Log weight, waist or body fat | — | yes | yes | yes | tool:body | confirm | supported |
-| Recovery | Sleep, soreness and readiness adjustments for today | yes | yes | yes | yes | change | routine | partial (adjusts today; no stored readiness log) |
+| Program | Plan around a trip: hotel versions of planned workouts, a pause, or keep the plan | yes | yes | yes | — | tool:schedule | confirm | supported |
+| Recovery | Sleep, soreness and readiness adjustments for today | yes | yes | yes | yes | change+tool:schedule | routine | partial (adjusts today; no stored readiness log) |
 | Profile | Goals, experience, equipment, days and minutes | yes | — | — | — | context | routine | supported |
 | Profile | Change goals or exercises to avoid | yes | yes | yes | yes | tool:profile | confirm | supported |
 | Preferences | Coach memory notes | yes | — | — | — | read:memory | routine | supported |
