@@ -59,6 +59,7 @@
     C("nutrition.restaurant", "Nutrition", "Restaurant menu nutrition (published values) and what to order", {read:true, via:"read:restaurant", example:"what can I order at Chick-fil-A?", note:"Chick-fil-A verified; other chains pending"}),
     C("nutrition.log_saved", "Nutrition", "Log a previously saved portion again", {write:true, verify:true, undo:true, via:"tool:nutrition", risk:"confirm", example:"I had the same oatmeal for breakfast"}),
     C("nutrition.edit", "Nutrition", "Change, remove or move a diary entry", {read:true, write:true, verify:true, undo:true, via:"tool:nutrition", risk:"confirm", example:"remove the snack I just logged"}),
+    C("nutrition.whole_day", "Nutrition", "Copy yesterday's food diary into today, or clear today's or yesterday's diary", {read:true, write:true, verify:true, undo:true, via:"tool:nutrition", risk:"confirm", example:"copy yesterday's food to today"}),
     C("nutrition.targets", "Nutrition", "Daily calorie and macro targets", {read:true, write:true, verify:true, undo:true, via:"read:nutrition+tool:nutrition_target", risk:"confirm", status:"partial", note:"Coach sets and uses them; not yet shown on the Nutrition screen (Dot's area)"}),
     // Body and recovery
     C("body.view", "Body", "Body weight and measurements", {read:true, via:"read:body"}),
