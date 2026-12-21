@@ -245,8 +245,8 @@
       parameters: {
         type: "object",
         properties: {
-          action: { type: "string", enum: ["move_day", "skip_day", "swap_days", "add_day", "rename_day", "training_days", "rest_days", "shift_days", "deload", "missed"], description: "Schedule action." },
-          fromDay: { type: "string", description: "Source weekday or workout day name." },
+          action: { type: "string", enum: ["move_day", "skip_day", "swap_days", "add_day", "rename_day", "training_days", "rest_days", "shift_days", "deload", "missed"], description: "For a request to remove, cancel, or skip a whole workout on today or tomorrow, use skip_day with fromDay today or tomorrow. Do not remove its exercises individually; the calendar workout and its warm-up and cooldown must go together." },
+          fromDay: { type: "string", description: "Source weekday or workout day name, or today/tomorrow for one-time skip_day." },
           toDay: { type: "string", description: "Target weekday or workout day name." },
           scope: { type: "string", enum: ["week", "phase", "program"], description: "Move or swap only: week for a one-time change; phase or program only when requested. Omit when unclear." },
           name: { type: "string", description: "New workout day name for rename_day." },

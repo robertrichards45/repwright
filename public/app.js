@@ -21405,6 +21405,25 @@ async function coachExecuteUnifiedTool(name, rawArgs = {}) {
       if (route?.ambiguous) return { ok: false, saved: false, text: "Multiple matching days found; clarify which day." };
       return { ok: true, saved: false, pending: !!pendingCoachChange(), text: `Prepared ${c.action} schedule review.` };
     }
+    const exactSkip = c.action === "skip_day" && /^(today|tomorrow)$/i.test(c.fromDay || "");
+    if (exactSkip) {
+      if (!p) return {ok:false, saved:false, text:"There’s no saved program to change."};
+      const now=new Date(), when=c.fromDay.toLowerCase();
+      const date=addDays(trainingDate(now),when==="tomorrow"?1:0);
+      const hit=coachCardioDay(p,date,S,SESS,ACTIVE);
+      if (!hit) return {ok:false,saved:false,text:`I can’t identify one unstarted workout for ${when}. Nothing changed.`};
+      const plan=RWCoachActions.planDayRemove(p,{dow:hit.dow,scope:"week",currentWeek:curWeek(),week:hit.week});
+      if (!plan.next) return {ok:false,saved:false,text:plan.invalid};
+      const expected=JSON.stringify(p), guard=coachCardioScheduleGuard(now,date,hit);
+      await offerCoachChange(null,{title:`Cancel ${hit.day.name}`,scopeLabel:`${when==="today"?"Today":"Tomorrow"} only`,rows:plan.rows},async()=>{
+        const result=await coachProgramWrite(p.id,expected,plan.next.blocks,`Coach: cancel ${hit.day.name}`,guard);
+        if(!result.ok)return result;
+        if(["plan","today","train"].includes(route()))render();
+        return {ok:true,message:`Canceled ${hit.day.name} for ${when}, including its warm-up and cooldown. Your other workouts are unchanged.`,
+          undo:{type:"program",programId:p.id,after:JSON.stringify(result.stored),at:result.stored.revisions[0].at}};
+      });
+      return {ok:true,saved:false,pending:true,text:`Prepared the whole workout cancellation for ${when}.`};
+    }
     // Rest days, a shift of every workout and deload weeks go straight to their reviewed handlers.
     if (c.action === "rest_days" || c.action === "shift_days" || c.action === "deload") {
       if (!p) return { ok: false, saved: false, text: "There's no saved program to change yet." };

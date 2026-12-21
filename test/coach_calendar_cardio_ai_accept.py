@@ -1,5 +1,5 @@
 """Scheduled cardio Coach: mocked provider scope, complete timing, durable save and Undo."""
-import asyncio, json, os
+import asyncio, json, os, re
 from datetime import datetime, timezone
 from playwright.async_api import async_playwright, expect
 
@@ -89,7 +89,7 @@ async def run_case(structured):
                 await RWDB.put('programs','fixture',plan); return plan;
             }""")
             await stale.locator("[data-act=coachChangeConfirm]").click()
-            await expect(replies.last).to_contain_text("plan or schedule changed")
+            await expect(replies.filter(has_text=re.compile(r"Nothing was saved.*(?:plan or schedule changed|plan changed since)",re.S)).last).to_be_visible()
             assert await read()==changed
             await expect(page.locator("[data-act=coachChangeUndo]")).to_have_count(0)
             await page.reload()
@@ -153,7 +153,7 @@ async def check_friday_move(recurring=False):
         await browser.close()
         print("PASS mocked Coach: recurring swap and exact Undo" if recurring else "PASS mocked Coach: moved the whole Friday workout once, preserved later weeks, and undid")
 
-async def check_final_exercise_removal():
+async def check_final_exercise_removal(whole_day=False):
     async with async_playwright() as p:
         browser=await p.chromium.launch(executable_path=os.environ.get("REPWRIGHT_CHROMIUM"))
         ctx=await browser.new_context(viewport={"width":390,"height":844},service_workers="block",timezone_id="UTC")
@@ -164,7 +164,7 @@ async def check_final_exercise_removal():
             if r.request.url.endswith("/api/ai"):
                 if r.request.post_data_json.get("task")!="coach":
                     return await r.fulfill(json={"text":"Fixture"})
-                tool=[{"tool":"workout_edit","scope":"today","operations":[{"op":"remove","exercise":"Treadmill run"}]}]
+                tool=[{"tool":"schedule","action":"skip_day","fromDay":"today"}] if whole_day else [{"tool":"workout_edit","scope":"today","operations":[{"op":"remove","exercise":"Treadmill run"}]}]
                 return await r.fulfill(json={"text":"```beyondrep-tools\n"+json.dumps(tool)+"\n```"})
             if r.request.method!="GET": return await r.abort()
             return await r.continue_()
@@ -174,18 +174,18 @@ async def check_final_exercise_removal():
         await page.goto(BASE+"/#coach")
         field=page.locator("#coachIn")
         await expect(field).to_be_visible()
-        await page.evaluate(SEED)
+        await page.evaluate(SEED.replace("name:'Monday',items:", "name:'Monday cardio',phaseTargets:{version:1,warmup:5,cooldown:3},items:") if whole_day else SEED)
         await page.reload()
         await expect(field).to_be_visible()
         read=lambda:page.evaluate("()=>RWDB.get('programs','fixture')")
         before=await read()
-        await field.fill("Let’s leave that Monday treadmill session out this once")
+        await field.fill("Let’s take that whole cardio day back off my schedule for today" if whole_day else "Let’s leave that Monday treadmill session out this once")
         await field.press("Enter")
         confirm=page.locator("[data-act=coachChangeConfirm]")
         await expect(confirm).to_be_visible()
         assert await read()==before
         await confirm.click()
-        await expect(page.locator("#chat .msg.a").last).to_contain_text("Saved to your plan")
+        await expect(page.locator("#chat .msg.a").last).to_contain_text("including its warm-up and cooldown" if whole_day else "Saved to your plan")
         undo=page.locator("[data-act=coachChangeUndo]")
         await expect(undo).to_be_visible()
         await page.goto(BASE+"/#today")
@@ -201,7 +201,7 @@ async def check_final_exercise_removal():
         await expect(page.locator("#chat .msg.a").last).to_contain_text("Undone")
         assert (await read())["blocks"]==before["blocks"]
         await browser.close()
-        print("PASS: removing the final cardio exercise leaves no empty Today workout and Undo restores it")
+        print("PASS: canceling a whole cardio day removes its warm-up and cooldown, preserves upcoming workouts and supports Undo" if whole_day else "PASS: removing the final cardio exercise leaves no empty Today workout and Undo restores it")
 
 async def check_next_week_removal():
     async with async_playwright() as p:
@@ -267,5 +267,6 @@ async def main():
         await check_friday_move()
         await check_friday_move(recurring=True)
         await check_final_exercise_removal()
+        await check_final_exercise_removal(whole_day=True)
         await check_next_week_removal()
 asyncio.run(main())

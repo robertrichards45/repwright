@@ -310,7 +310,6 @@ export async function listenOnce(dispatch: (result: ListenResult) => void, prese
 
 export async function playGuidedCue(base64: string, format: 'mp3' | 'wav' = 'mp3') {
   if (
-    AppState.currentState !== 'active' ||
     stopListening ||
     !/^[A-Za-z0-9+/]+={0,2}$/.test(base64) ||
     base64.length > (format === 'wav' ? 3000000 : 1400000)
@@ -357,7 +356,7 @@ export async function playGuidedCue(base64: string, format: 'mp3' | 'wav' = 'mp3
       allowsRecording: false,
       shouldPlayInBackground: true,
     });
-    if (id !== playbackId || stopListening || AppState.currentState !== 'active') {
+    if (id !== playbackId || stopListening) {
       cleanup();
       return;
     }

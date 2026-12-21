@@ -79,3 +79,17 @@ test("wake.failed Black Box events flow through repair-manager.js (issue -> disp
     fs.rmSync(diagDir, { recursive: true, force: true });
   }
 });
+
+test("locked-screen spoken workout cues and music coexistence: enableBackgroundPlayback=true and playGuidedCue runs when locked", () => {
+  const appJson = JSON.parse(fs.readFileSync(path.join(root, "mobile/app.json"), "utf8"));
+  const audioPlugin = appJson.expo.plugins.find(p => Array.isArray(p) && p[0] === "expo-audio");
+  assert.equal(audioPlugin?.[1]?.enableBackgroundPlayback, true);
+  assert.equal(audioPlugin?.[1]?.enableBackgroundRecording, false);
+
+  const guidedNative = fs.readFileSync(path.join(root, "mobile/guided-native.ts"), "utf8");
+  const playCueFn = guidedNative.slice(guidedNative.indexOf("export async function playGuidedCue"));
+  assert.equal(/AppState\.currentState !== 'active'/.test(playCueFn), false);
+  assert.match(playCueFn, /shouldPlayInBackground:\s*true/);
+  assert.match(playCueFn, /interruptionMode:\s*'duckOthers'/);
+  assert.match(playCueFn, /interruptionMode:\s*'mixWithOthers'/);
+});
