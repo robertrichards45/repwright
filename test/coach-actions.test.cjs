@@ -4111,6 +4111,17 @@ test("training days named as weekdays move every workout onto them, in order, fr
   assert.equal(C.planTrainingDays(phased, {dows:[2, 4, 6], currentWeek:1}).reason, "count");
 });
 
+test("changing one planned lift to another every week reads as a swap", () => {
+  assert.deepEqual(C.parseLiftChange("change bench to dumbbell bench every week"), {fromName:"bench", name:"dumbbell bench"});
+  assert.deepEqual(C.parseLiftChange("switch my curls to hammer curls from now on"), {fromName:"curls", name:"hammer curls"});
+  assert.deepEqual(C.parseLiftChange("change squats to front squats in my plan"), {fromName:"squats", name:"front squats"});
+  assert.deepEqual(C.parseLiftChange("turn my rows into cable rows every week"), {fromName:"rows", name:"cable rows"});
+  for (const q of ["change bench to dumbbell bench", "change bench to 4x8 every week", "change squats to the end every week",
+    "change curls to the end of the workout every week", "change my rest to 90 seconds every week", "change bench to heavier every week",
+    "change monday's bench to incline bench every week", "change my workouts to 45 minutes every week", "should I change bench to dumbbell bench every week"])
+    assert.equal(C.parseLiftChange(q), null, q);
+});
+
 test("rest days named as weekdays leave the other weekdays to train on", () => {
   assert.deepEqual(C.parseTrainingDays("make Wednesday and Sunday my rest days"), {dows:[1, 2, 4, 5, 6], rest:[3, 0]});
   assert.deepEqual(C.parseTrainingDays("my rest days are Wed and Sun"), {dows:[1, 2, 4, 5, 6], rest:[3, 0]});

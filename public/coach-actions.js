@@ -3168,6 +3168,23 @@
   // "Rename my Monday workout to Push Day", "call my Friday workout Leg Day", "rename Upper A to Push Day in my plan".
   // A planned day's name, every week it appears. "Monday's workout" alone is a logged workout (see scopeOf), so the
   // plan reads only "my Monday workout" or a plan word. fromName is checked against the plan by the caller.
+  // "Change bench to dumbbell bench every week", "switch my curls to hammer curls from now on": one planned lift for
+  // another in every week. The new name has to read as an exercise, so "change bench to 4x8 every week" and
+  // "change squats to the end every week" stay with their own readers. A plan-wide tail is required, because
+  // "change bench to dumbbell bench" alone can mean today only.
+  function parseLiftChange(text) {
+    const t = listWords(text);
+    if (!t || String(text).includes("?") || ADVICE.test(t)) return null;
+    const m = /^(?:change|switch|swap|turn) (?:all )?(?:of )?(?:my |the |our )?(.+?) (?:to|into|over to) (?:an? |the )?(.+?) (?:every week|each week|from now on|going forward|for good|permanently|in (?:my |the )?(?:plan|program|routine))$/.exec(t);
+    if (!m) return null;
+    const [, from, to] = m;
+    if (from.length > 40 || to.length > 40 || /\d/.test(to) || /\d/.test(from)) return null;
+    if (/\b(?:workouts?|sessions?|days?|week|rest|weights?|sets?|reps?|load|time|minutes?|seconds?|calories|protein|carbs|fat|target|goal|heavier|lighter|harder|easier|faster|slower|shorter|longer|more|less|fewer|kg|lbs?|pounds?|kilos?|percent|rpe|tempo|order)\b/.test(to)) return null;
+    if (/\b(?:workouts?|sessions?|days?|week|rest|program|plan|schedule|weights?|sets?|reps?|calories|protein|target|goal|order)\b/.test(from)) return null;
+    if (/^(?:end|start|beginning|first|last|front|back|top|bottom|middle)(?: of (?:it|the (?:workout|day|session)))?$/.test(to)) return null;
+    if (/\b(?:yesterday|today|tomorrow|tonight|last|this|next|(?:sun|mon|tues|wednes|thurs|fri|satur)days?)\b/.test(from)) return null;
+    return {fromName:from.trim(), name:to.trim()};
+  }
   function parseDayRename(text) {
     const t = listWords(text);
     if (!t || String(text).includes("?") || ADVICE.test(t)) return null;
@@ -5984,7 +6001,7 @@
   }
 
   const api = {normalize, scopeOf, intent, parseRelativeLoad, parseStartTodayWorkout, parseResumeActiveWorkout, isUnsupportedWorkoutStart, matchExercise, parseHistoryCorrection, planHistoryCorrection, parseExactSidedHistoryCorrection, isExactSidedHistoryLead, planReplace,parseFuturePhaseTarget,parseFuturePhaseActivity,parseFuturePhaseRoutine,parseFuturePhaseRoutineBundle,planFuturePhaseTarget,planFuturePhaseRoutineBundle,
-    planEquipmentCap, planShorten, cardioSeconds, cardioInterval, planDays, parseAddTrainingDay, planPrescription, planSetTarget, parseSetTargetChange, parseExerciseListChange, planExerciseListChange, parseExerciseMove, planExerciseMove, parseExerciseOrder, planExerciseOrder, parseSuperset, planSuperset, parseTrainingDays, planTrainingDays, parseScheduleShift, parseDayMove, parseDayCopy, planDayMove, namedPlanDay, parseDayRemove, planDayRemove, parseDayRename, planDayRename, parseBulkLoad, planBulkLoad, parseDeload, planDeload, parseDeloadEvery, planDeloadEvery, parseBuildToday, parseNoOutdoor, parseGearToday, parseRebuild, parseEmphasis, planEmphasis, parseNeverExercise, parseTravel, travelWindow, parseEasierToday, parseIntensity, planIntensity, parseScopedPrescription, activeSetTargets, materializeSetTargets, storeSetTargets, setTargetsSummary, normalizeSetRows, startingSetRows, planComparableFeedbackIncrease, parseRemaining, singleSetTargetEdit, parseSkipWorkingSet, extractProposal, applyOperations, estimateDayMinutes, feedbackSignals, feedbackProposal, hasWorkoutFeedbackWarning, explicitEffortOwner, automaticEffortReply, automaticCardioEarlyReply, parseReplace, matchReplacement,
+    planEquipmentCap, planShorten, cardioSeconds, cardioInterval, planDays, parseAddTrainingDay, planPrescription, planSetTarget, parseSetTargetChange, parseExerciseListChange, planExerciseListChange, parseExerciseMove, planExerciseMove, parseExerciseOrder, planExerciseOrder, parseSuperset, planSuperset, parseTrainingDays, planTrainingDays, parseScheduleShift, parseDayMove, parseDayCopy, planDayMove, namedPlanDay, parseDayRemove, planDayRemove, parseLiftChange, parseDayRename, planDayRename, parseBulkLoad, planBulkLoad, parseDeload, planDeload, parseDeloadEvery, planDeloadEvery, parseBuildToday, parseNoOutdoor, parseGearToday, parseRebuild, parseEmphasis, planEmphasis, parseNeverExercise, parseTravel, travelWindow, parseEasierToday, parseIntensity, planIntensity, parseScopedPrescription, activeSetTargets, materializeSetTargets, storeSetTargets, setTargetsSummary, normalizeSetRows, startingSetRows, planComparableFeedbackIncrease, parseRemaining, singleSetTargetEdit, parseSkipWorkingSet, extractProposal, applyOperations, estimateDayMinutes, feedbackSignals, feedbackProposal, hasWorkoutFeedbackWarning, explicitEffortOwner, automaticEffortReply, automaticCardioEarlyReply, parseReplace, matchReplacement,
     parseEquipmentCap, parseDays, parseTime, parseCardioSection, parseCardioSplit, parseActivePhaseActivity, parseActivePhaseRoutine, parseActivePhaseRoutineBundle, parseUnscopedPhaseRoutineBundle, allocateCardioSplit, cardioSectionTiming, cardioMachine, parseGym, parseNamedSetCorrection, parseCurrentNamedSetStatus, parseNextSetTargets, parseNamedSavedSetNote, isNamedSetNoteReadRequest, parseCurrentNamedRoundStatus, parseSavedPortionIntake, parseBodyMeasurementReport, coachWorkoutRemainingRequested, parseGuidedPortionSnapshot, parseNutrition, planNutrition, scopeQuestion, weekRange, isolateWeeks};
   api.cardioExercise = cardioExercise;
   api.shiftSessionTime = shiftSessionTime;

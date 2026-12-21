@@ -24966,6 +24966,9 @@ async function coachChangeTurnInner(q, stage = "all") {
   // "Rename squats to front squats in my plan": a planned lift, not a day's name, is swapped in every week.
   const liftRename=dayRename?.fromName&&coachLiftRename(dayRename);
   if(liftRename){await coachReplace(q,liftRename,"program");return true;}
+  // "Change bench to dumbbell bench every week": the same swap, said with "change" or "switch" and a plan-wide tail.
+  const liftChange=!liftRename&&C.parseLiftChange?.(q),liftChangeRequest=liftChange&&coachLiftRename(liftChange);
+  if(liftChangeRequest){await coachReplace(q,liftChangeRequest,"program");return true;}
   const dayRemove=C.parseDayRemove(q);
   // "Skip leg day this week": the planned day named by what it trains, found on its weekday in the plan.
   if(dayRemove?.fromName){
@@ -25194,7 +25197,7 @@ async function coachChangeTurnInner(q, stage = "all") {
   if (asked && asked.kind !== "scopedDuration") {
     // A complete new request ("change my entire program to four days a week") is not an answer to the waiting
     // question just because it contains a word like "entire" or "program"; only an exact choice counts then.
-    const freshRequest=["parseDays","parseTime","parseReplace","parseEquipmentCap","parseIntensity","parseDeload","parseDeloadEvery","parseDayMove","parseDayRemove","parseDayRename","parseBulkLoad","parseCardioSplit","parseExerciseListChange"]
+    const freshRequest=["parseDays","parseTime","parseReplace","parseEquipmentCap","parseIntensity","parseDeload","parseDeloadEvery","parseDayMove","parseDayRemove","parseDayRename","parseLiftChange","parseBulkLoad","parseCardioSplit","parseExerciseListChange"]
       .some(f=>{try{const r=C[f]?.(q);return !!r&&!(f==="parseReplace"&&/^(?:it|that|this|them)$/.test(String(r.from||"").trim()));}catch{return false;}});
     const choice = asked.choices?.find(([value, label]) => text === C.normalize(label) || text === value) ||
       !freshRequest&&asked.choices?.find(([value]) => value === C.scopeOf(q) || (value === "current" && /\b(?:today|just this|this workout|this time)\b/.test(text)) ||
