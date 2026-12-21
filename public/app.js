@@ -1532,7 +1532,8 @@ async function handleWatchCoachRequest(detail) {
     if (!current()) return reply("Your workout or Coach changed. Check your iPhone and ask again.");
     if (typeof local === "string" && local.trim()) return reply(local, true);
     // Saved-set edits and immediate undo must be reviewed on iPhone rather than mutating from Watch.
-    if (/\bundo\b/i.test(words) || (typeof pastNamedSetCorrection === "function" && pastNamedSetCorrection(words))) {
+    if (/\bundo\b/i.test(words) || coachUndoLastSetWords(words) || coachUndoWords(words) ||
+        pastNamedSetCorrection(words)) {
       return reply("Review and confirm changes on your iPhone.");
     }
     // Use the same serialized, locally validated voice edit path; guard again when its turn actually starts.
