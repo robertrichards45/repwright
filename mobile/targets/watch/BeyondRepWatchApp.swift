@@ -114,8 +114,12 @@ final class PhoneLink: NSObject, ObservableObject, WCSessionDelegate {
     // Keep the watch workout session in step with the phone's workout.
     Task { @MainActor in
       let tracker = WorkoutTracker.shared
-      if let id = next.live?.workoutId { tracker.adopt(id) }
-      else if tracker.running && tracker.workoutId != nil { await tracker.end(save: next.healthSave == true) }
+      if let id = next.live?.workoutId {
+        if tracker.running { tracker.adopt(id) }
+        else if WorkoutTracker.enabled { await tracker.start(workoutId: id) }
+      } else if tracker.running && tracker.workoutId != nil {
+        await tracker.end(save: next.healthSave == true)
+      }
       if tracker.waitingTooLong { await tracker.end(save: false) }
     }
   }
@@ -310,14 +314,15 @@ final class PhoneLink: NSObject, ObservableObject, WCSessionDelegate {
     notice = nil
     receivedKey = nil
     WKInterfaceDevice.current().play(.click)
-    var msg: [String: Any] = ["action": "logSet", "key": setKey]
+    let actionId = UUID().uuidString
+    var msg: [String: Any] = ["action": "logSet", "key": setKey, "actionId": actionId]
     if repDelta != 0 { msg["repDelta"] = repDelta }
     if weightDelta != 0 { msg["weightDelta"] = weightDelta }
     WCSession.default.sendMessage(msg, replyHandler: { reply in
       DispatchQueue.main.async { if reply["received"] as? Bool == true { self.receivedKey = setKey } }
     }) { _ in
       DispatchQueue.main.async {
-        if self.sentKey == setKey { self.sentKey = nil; self.queue(setKey, repDelta: repDelta, weightDelta: weightDelta) }
+        if self.sentKey == setKey { self.sentKey = nil; self.queue(setKey, repDelta: repDelta, weightDelta: weightDelta, actionId: actionId) }
       }
     }
     // No update within a few seconds usually means the iPhone is locked. If it confirmed it has the tap, the set
@@ -329,7 +334,7 @@ final class PhoneLink: NSObject, ObservableObject, WCSessionDelegate {
         self.queuedKey = setKey
         self.notice = "Saved on your iPhone. It logs when you open BeyondRep."
       } else {
-        self.queue(setKey, repDelta: repDelta, weightDelta: weightDelta)
+        self.queue(setKey, repDelta: repDelta, weightDelta: weightDelta, actionId: actionId)
       }
     }
   }
@@ -353,13 +358,13 @@ final class PhoneLink: NSObject, ObservableObject, WCSessionDelegate {
 
   // Phone out of reach: hand the tap to WatchConnectivity, which delivers it once the phone is back, even after
   // the watch app closes. The phone only logs it if that set is still the current one.
-  private func queue(_ setKey: String, repDelta: Int = 0, weightDelta: Double = 0) {
+  private func queue(_ setKey: String, repDelta: Int = 0, weightDelta: Double = 0, actionId: String = UUID().uuidString) {
     guard WCSession.default.activationState == .activated else {
       notice = "Couldn't reach your iPhone. Log it there."
       WKInterfaceDevice.current().play(.failure)
       return
     }
-    var msg: [String: Any] = ["action": "logSet", "key": setKey, "at": Date().timeIntervalSince1970 * 1000]
+    var msg: [String: Any] = ["action": "logSet", "key": setKey, "actionId": actionId, "at": Date().timeIntervalSince1970 * 1000]
     if repDelta != 0 { msg["repDelta"] = repDelta }
     if weightDelta != 0 { msg["weightDelta"] = weightDelta }
     WCSession.default.transferUserInfo(msg)

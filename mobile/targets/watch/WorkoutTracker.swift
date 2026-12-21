@@ -16,6 +16,7 @@ final class WorkoutTracker: NSObject, ObservableObject {
   private var builder: HKLiveWorkoutBuilder?
   // The phone workout this session belongs to. Nil while a start from the watch waits for the phone.
   private(set) var workoutId: String?
+  private var pendingWorkoutId: String?
   private var startedAt = Date.distantPast
   private var lastSent = Date.distantPast
 
@@ -34,7 +35,7 @@ final class WorkoutTracker: NSObject, ObservableObject {
       if let workoutId { adopt(workoutId) }
       return
     }
-    guard await authorize() else { return }
+    guard await authorize() else { pendingWorkoutId = nil; return }
     let config = configuration ?? {
       let c = HKWorkoutConfiguration()
       c.activityType = .traditionalStrengthTraining
@@ -48,7 +49,8 @@ final class WorkoutTracker: NSObject, ObservableObject {
       s.delegate = self
       b.delegate = self
       session = s; builder = b
-      self.workoutId = workoutId
+      self.workoutId = workoutId ?? pendingWorkoutId
+      pendingWorkoutId = nil
       running = true
       let now = Date()
       startedAt = now
@@ -62,6 +64,7 @@ final class WorkoutTracker: NSObject, ObservableObject {
   // The phone's workout started (or was already running): tie this session to it.
   func adopt(_ id: String) {
     if running && workoutId == nil { workoutId = id }
+    else if !running && workoutId == nil { pendingWorkoutId = id }
   }
 
   // A start from the watch that the phone never picked up (BeyondRep not opened) ends after 30 minutes unsaved.

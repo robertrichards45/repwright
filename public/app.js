@@ -1456,6 +1456,7 @@ async function handleWatchAction(detail) {
       integrationResult({op:"watch.command", ok:false, cause:"workout-ended"});
       diagRecord("watch.command_rejected", {op:"watch.command", outcome:"ignored", cause:"workout-ended", class:"recovered"});
     }
+    lastWatchSummary = ""; pushWatchSummary();
     return;
   }
   if (watchLogBusy) return;
@@ -1476,20 +1477,22 @@ async function handleWatchAction(detail) {
   watchLogBusy = true;
   try {
     const e = ACTIVE.exercises[ei], z = e.sets[si], baseReps = watchPlanReps(e, z);
-    if (!baseReps) return;
+    if (!baseReps) { lastWatchSummary = ""; pushWatchSummary(); return; }
     const repDelta = Number.isInteger(detail.repDelta) ? Math.max(-20, Math.min(20, detail.repDelta)) : 0;
     const weightDelta = Number.isFinite(detail.weightDelta) ? Math.max(-100, Math.min(100, detail.weightDelta)) : 0;
-    if ((repDelta || weightDelta) && !window.RW_NATIVE?.watchKeyV2) return;
-    const r = Math.max(1, Math.min(200, baseReps + repDelta));
+    if ((repDelta || weightDelta) && !window.RW_NATIVE?.watchKeyV2) { lastWatchSummary = ""; pushWatchSummary(); return; }
+    const r = Math.max(1, Math.min(200, Number(baseReps) + repDelta));
     const values = { r };
     const unit = S.settings.units === "kg" ? "kg" : "lb";
     // The watch edits the number actually displayed in its current unit.
     const displayed = fmtW(z.w,z.u);
-    if (weightDelta && !displayed) {toast("Enter a starting weight on your iPhone before adjusting it from your watch.");return;}
+    if (weightDelta && !displayed) {toast("Enter a starting weight on your iPhone before adjusting it from your watch."); lastWatchSummary = ""; pushWatchSummary(); return;}
     if (displayed) {
       const nextWeight=String(Math.max(0,Number(displayed)+weightDelta));
       if(!guidedNumber(nextWeight,0,2000)||weightDelta&&RWGuided.exceedsEquipmentLoadLimit(e,nextWeight,unit)){
-        toast("That watch adjustment doesn’t fit the current equipment limit. Nothing was logged."); return;
+        toast("That watch adjustment doesn’t fit the current equipment limit. Nothing was logged.");
+        diagRecord("watch.command_rejected", {op:"watch.command", outcome:"ignored", cause:"equipment-limit", class:"recovered"});
+        lastWatchSummary = ""; pushWatchSummary(); return;
       }
       values.w=nextWeight;values.u=unit;
     }
@@ -1497,6 +1500,7 @@ async function handleWatchAction(detail) {
     const stillExact=()=>ACTIVE===workout&&S.settings.units===unit&&(!z.done?watchSummary().live?.key===detail.key:true);
     const ok = await completeManualSet(ei, si, {usePlaceholders:false, values, writeLease:stillExact, suppressZeroRestCue:quietManualFinalSet(ei, si)});
     if (ok) toast(queued ? "Logged the set you tapped on your watch while your phone was away or locked." : "Set logged from your watch.");
+    else diagRecord("watch.update_failed", {op:"watch.command", outcome:"failed", cause:"set-not-saved", class:"confirmed"});
     integrationResult({op:"watch.command", ok:!!ok, ...(ok ? {} : {cause:"set-not-saved"})});
   } finally { watchLogBusy = false; lastWatchSummary = ""; render(); }
 }
@@ -1534,8 +1538,15 @@ async function handleWatchCoachRequest(detail) {
     const live = watchSummary().live;
     return String(ACTIVE?.id || "") === detail.workoutId && String(live?.key || "") === detail.key;
   };
+  const canRead = () => {
+    if (chatScope === "chat:locked" || coachChatKey() !== chatScope || !appLoaded || !Number.isFinite(detail.at) || Math.abs(Date.now() - detail.at) > 15000 ||
+        coachBusy || coachChangeBusy || pendingCoachChange() || coachChangeQuestion || coachToolQueue || $("#sheet")) return false;
+    const live = watchSummary().live;
+    return String(ACTIVE?.id || "") === detail.workoutId && String(live?.key || "") === detail.key;
+  };
   if (!words || words.length > 400) return reply("Invalid request. Ask again.");
-  if (watchCoachBusy || !current()) return reply("Coach is unavailable, a review is open, or your workout changed. Check BeyondRep on your iPhone and try again.");
+  const readQuestion = typeof coachIsQuestion === "function" && coachIsQuestion(words);
+  if (watchCoachBusy || !(current() || (readQuestion && canRead()))) return reply("Coach is unavailable, a review is open, or your workout changed. Check BeyondRep on your iPhone and try again.");
   watchCoachBusy = true;
   clearWatchCoachSpokenReply();
   try {
@@ -1543,33 +1554,36 @@ async function handleWatchCoachRequest(detail) {
     if (["confirm","cancel"].includes(parsed.type) || coachApprovalDirection(RWCoachActions.normalize(words), parsed))
       return reply("Review and confirm changes on your iPhone.");
     const local = await coachGuidedLocalAnswer(words) || await coachLocalSchedule(words);
-    if (!current()) return reply("Your workout or Coach changed. Check your iPhone and ask again.");
+    if (!(current() || (readQuestion && canRead()))) return reply("Your workout or Coach changed. Check your iPhone and ask again.");
     if (typeof local === "string" && local.trim()) return reply(local, true);
     // Saved-set edits and immediate undo must be reviewed on iPhone rather than mutating from Watch.
     if (/\bundo\b/i.test(words) || coachUndoLastSetWords(words) || coachUndoWords(words) ||
         pastNamedSetCorrection(words)) {
       return reply("Review and confirm changes on your iPhone.");
     }
-    // Use the same serialized, locally validated voice edit path; guard again when its turn actually starts.
-    const result = await coachVoiceChange(words, {localOnly:true, watchGuard:current});
-    if (result?.text) {
-      const review = result.pending || pendingCoachChange() || coachChangeQuestion || window.__rwProposal;
-      return reply(result.text + (review ? " Review and confirm on your iPhone." : ""), !review, true);
+    if (current()) {
+      // Use the same serialized, locally validated voice edit path; guard again when its turn actually starts.
+      const result = await coachVoiceChange(words, {localOnly:true, watchGuard:current});
+      if (result?.text) {
+        const review = result.pending || pendingCoachChange() || coachChangeQuestion || window.__rwProposal;
+        return reply(result.text + (review ? " Review and confirm on your iPhone." : ""), !review, true);
+      }
     }
-    if (!current()) return reply("Your workout or Coach changed. Check your iPhone and ask again.");
-    if (!coachIsQuestion(words)) return reply("I couldn't perform that command from your watch. Ask on your iPhone.");
+    if (!(current() || (readQuestion && canRead()))) return reply("Your workout or Coach changed. Check your iPhone and ask again.");
+    if (!readQuestion) return reply("I couldn't perform that command from your watch. Ask on your iPhone.");
     // Unrecognized questions may use consented AI, but this channel cannot execute provider-proposed tools.
     if (!aiReady() || !hasAiConsent(SERVER.provider)) return reply("AI Coach is unavailable. Enable AI on your iPhone or ask a workout question.");
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), 10000);
     try {
       const response = await aiCall({task:"coach",system:coachSystem(words)+"\nWatch read-only answer: respond in at most 450 characters, plain text. Do not propose or execute tools, write changes or say anything was saved. If asked to change anything, direct them to their phone.",messages:[{role:"user",content:words}]}, "Watch Coach", {interactive:false,signal:controller.signal});
-      if (!current() || controller.signal.aborted) return reply("Coach did not confirm a current answer. Ask again.");
+      if (!(current() || canRead()) || controller.signal.aborted) return reply("Coach did not confirm a current answer. Ask again.");
       const answer = typeof response?.text === "string" ? response.text.trim() : "";
       if (!answer || /`{3}|\b(?:beyondrep-tools|beyondrep-change)\b/i.test(answer)) return reply("Coach did not return a usable answer. Ask on your iPhone.");
       return reply(answer, true);
     } finally { clearTimeout(timer); }
-  } catch {
+  } catch (err) {
+    diagRecord("watch.update_failed", {op:"watch.coach", outcome:"failed", cause:"coach-error", class:"confirmed"});
     reply("Coach could not confirm a reply. Check your iPhone before retrying.");
   } finally { watchCoachBusy = false; }
 }
@@ -1643,6 +1657,9 @@ function pushWatchSummary() {
     native({type:"watchSummary", ...summary});
   } catch {}
 }
+window.addEventListener("rw-watch-reachability", e => {
+  if (e?.detail?.reachable) { lastWatchSummary = ""; pushWatchSummary(); }
+});
 // ---- Device integrations: result reporting, a local log for the owner's testing center, and re-sync ----
 // Results come from the iPhone app ("rw-native-result") or from web-side checks. Only changes are logged
 // (a failure, or a recovery after a failure), so a working watch or widget doesn't fill the log.
