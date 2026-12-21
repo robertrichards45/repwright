@@ -2,7 +2,7 @@
 
 Generated from `public/coach-capabilities.js` by `node test/coach-capabilities.test.cjs --write`. Do not edit by hand.
 
-62 application functions: 55 supported, 4 partial, 0 missing, 3 excluded on purpose.
+63 application functions: 56 supported, 4 partial, 0 missing, 3 excluded on purpose.
 
 | Domain | Function | Read | Write | Verify | Undo | How Coach reaches it | Risk | Status |
 |---|---|---|---|---|---|---|---|---|
@@ -45,6 +45,7 @@ Generated from `public/coach-capabilities.js` by `node test/coach-capabilities.t
 | Nutrition | Restaurant menu nutrition (published values) and what to order | yes | — | — | — | read:restaurant | routine | supported (Chick-fil-A verified; other chains pending) |
 | Nutrition | Log a previously saved portion again | — | yes | yes | yes | tool:nutrition | confirm | supported |
 | Nutrition | Change, remove or move a diary entry | yes | yes | yes | yes | tool:nutrition | confirm | supported |
+| Nutrition | Copy yesterday's food diary into today, or clear today's or yesterday's diary | yes | yes | yes | yes | tool:nutrition | confirm | supported |
 | Nutrition | Daily calorie and macro targets | yes | yes | yes | yes | read:nutrition+tool:nutrition_target | confirm | partial (Coach sets and uses them; not yet shown on the Nutrition screen (Dot's area)) |
 | Body | Body weight and measurements | yes | — | — | — | read:body | routine | supported |
 | Body | Log weight, waist or body fat | — | yes | yes | yes | tool:body | confirm | supported |

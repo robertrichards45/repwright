@@ -21719,6 +21719,26 @@ async function coachExecuteUnifiedTool(name, rawArgs = {}) {
       render();
       return { ok: true, saved: false, pending: !!pendingCoachChange(), text: `Prepared nutrition ${c.action} review.` };
     }
+    // A whole day's diary: copy yesterday into today, or clear today or yesterday, through the same reviewed handlers as
+    // "copy yesterday's food to today" and "clear today's food diary". A refusal comes back as what Coach said.
+    if (c.action === "copy_day" || c.action === "clear_day") {
+      const before = pendingCoachChange();
+      if (c.action === "copy_day") await coachFoodDayCopy(null);
+      else if (!S.settings.nutritionOn) await coachPost(null, "Nutrition is hidden. Turn it on in Settings first. Nothing changed.");
+      else {
+        const dayWord = String(c.date || "today").toLowerCase() === "yesterday" ? "yesterday" : "today";
+        const list = await RWDB.get("meals", ymd(dayWord === "yesterday" ? addDays(new Date(), -1) : new Date())).catch(() => undefined);
+        const entries = Array.isArray(list) ? list.filter(e => e && typeof e === "object") : [];
+        if (list === undefined) await coachPost(null, "I couldn’t read the Nutrition diary on this device. Nothing changed.");
+        else if (!entries.length || entries.length !== list.length) await coachPost(null, `${dayWord === "yesterday" ? "Yesterday’s" : "Today’s"} food diary has nothing to clear. Nothing changed.`);
+        else await coachFoodDayClear(null, { day: dayWord, whole: true, scope: "food" }, list);
+      }
+      render();
+      const pending = pendingCoachChange();
+      if (pending && pending !== before) return { ok: true, saved: false, pending: true, text: `Prepared nutrition ${c.action.replace("_", " ")} review.` };
+      const said = typeof CHAT !== "undefined" && Array.isArray(CHAT) ? String(CHAT.at(-1)?.content || "").slice(0, 300) : "";
+      return { ok: false, saved: false, text: said || "Nothing changed." };
+    }
     return { ok: false, saved: false, text: `Nutrition action "${c.action}" is unavailable.` };
   }
 

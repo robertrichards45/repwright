@@ -435,3 +435,34 @@ test('the active-workout adapter reads the structured reorder positions', () => 
   assert.deepEqual(read({op:'reorder', exercise:'Curl', where:'first'}), [{op:'?'}]);
   assert.deepEqual(read({op:'order', exercise:'Curl', other:'Row'}), [{op:'order', exercise:'Curl', other:'Row', before:true, why:''}], 'the older shape still means before');
 });
+
+test('nutrition copy_day and clear_day go straight to the reviewed whole-day diary handlers, and an empty day comes back as a refusal',async()=>{
+  const RWCoachUnifiedTools=require('../public/coach-unified-tools.js');
+  assert.equal(RWCoachUnifiedTools.validateToolCall('beyondrep_nutrition',{action:'copy_day'}).ok,true);
+  assert.equal(RWCoachUnifiedTools.validateToolCall('beyondrep_nutrition',{action:'clear_day',date:'yesterday'}).ok,true);
+  assert.equal(RWCoachUnifiedTools.validateToolCall('beyondrep_nutrition',{action:'clear_day',date:'2026-01-02'}).ok,false);
+  assert.equal(RWCoachUnifiedTools.validateToolCall('beyondrep_nutrition',{action:'copy_day',date:'yesterday'}).ok,false);
+  const today=new Date().toISOString().slice(0,10);
+  const meals=new Map([[today,[{id:'m1',name:'Oatmeal',cal:300}]]]);
+  const calls=[];let pending=null;const CHAT=[];
+  const ctx=vm.createContext({
+    Date,Math,Number,String,Array,Object,JSON,Promise,Set,Map,RegExp,Error,
+    window:{RWCoachUnifiedTools},RWCoachActions:require('../public/coach-actions.js'),
+    S:{settings:{nutritionOn:true}},CHAT,
+    RWDB:{get:async(_s,k)=>meals.has(k)?JSON.parse(JSON.stringify(meals.get(k))):null},
+    ymd:d=>d.toISOString().slice(0,10),addDays:(d,n)=>new Date(d.getTime()+n*86400000),
+    pendingCoachChange:()=>pending,render:()=>{},
+    coachFoodDayCopy:async()=>{calls.push('copy');pending={id:'copy'};},
+    coachFoodDayClear:async(_q,bulk,list)=>{calls.push(`clear:${bulk.day}:${list.length}`);pending={id:'clear'};},
+    coachPost:async(_q,text)=>{CHAT.push({role:'assistant',content:text});},
+    coachRunCommand:async()=>{throw new Error('coachRunCommand must never be called by structured tools');},
+  });
+  vm.runInContext(app.slice(app.indexOf('async function coachExecuteUnifiedTool('),app.indexOf('const COACH_READS')),ctx);
+  const copy=await ctx.coachExecuteUnifiedTool('nutrition',{action:'copy_day'});
+  assert.equal(copy.ok,true);assert.equal(copy.pending,true);
+  const clear=await ctx.coachExecuteUnifiedTool('nutrition',{action:'clear_day',date:'today'});
+  assert.equal(clear.ok,true);assert.deepEqual(calls,['copy','clear:today:1']);
+  const empty=await ctx.coachExecuteUnifiedTool('nutrition',{action:'clear_day',date:'yesterday'});
+  assert.equal(empty.ok,false);assert.match(empty.text,/Yesterday’s food diary has nothing to clear/);
+  assert.deepEqual(calls,['copy','clear:today:1']);
+});
