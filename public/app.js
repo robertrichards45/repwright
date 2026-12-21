@@ -403,18 +403,32 @@ function appUpdateProbes(){
     cameraOpen:route()==="camera"||!!document.querySelector("video[data-live],.camera-live"),
   };
 }
+const currentWebBuild=()=>document.querySelector('meta[name="rw-web-build"]')?.content||String(WEB_BUILD);
+async function hardReloadAppBundle(bustCache=true){
+  try{
+    if(typeof caches!=="undefined"&&caches.keys){
+      const ks=await caches.keys();
+      await Promise.all(ks.filter(k=>k.startsWith("rw-")&&k!=="rw-vendor"&&k!=="rw-exercise-art").map(k=>caches.delete(k)));
+    }
+  }catch{}
+  if(bustCache){
+    const next=`${location.pathname}?rw_u=${Date.now()}${location.hash}`;
+    location.replace(next);
+  }else location.reload();
+}
 function startAutomaticUpdates(){
   const U=window.RWAppUpdate;
   if(!U||appUpdate)return;
   appUpdate=U.create({
     localStorage, sessionStorage, fetch:(url,init)=>fetch(url,init),
     fetchHealth:()=>readServerHealth(),
+    currentBuild:()=>document.querySelector('meta[name="rw-web-build"]')?.content||null,
     registration:()=>navigator.serviceWorker?.getRegistration?.()??Promise.resolve(null),
     online:()=>navigator.onLine!==false,
     visible:()=>!document.hidden,
     probes:appUpdateProbes,
     hash:()=>location.hash, scrollY:()=>window.scrollY,
-    reload:()=>location.reload(),
+    reload:()=>{void hardReloadAppBundle(true);},
     nativeVersion:()=>window.RW_NATIVE?.version||null,
     onNativeUpdate:minimum=>{
       // Only the web content updates itself. A native shell this old needs TestFlight or the App Store.
@@ -1742,6 +1756,8 @@ function render() {
   const priorChat = composer ? $("#chat") : null;
   const chatScroll = priorChat && priorChat.scrollHeight - priorChat.scrollTop - priorChat.clientHeight > 24 ? priorChat.scrollTop : null;
   const odometerDrafts=r==="train"&&lastRoute==="train"?trainOdometerDrafts():null;
+  const libraryFilters = r === "library" && lastRoute === "library" ? $("#libMore") : null;
+  if (libraryFilters) libMoreOpen = libraryFilters.open;
   $("#view").innerHTML = v();
   if(r==="train")holdSetEntryDuringAddition();
   if (r === "coach") {
@@ -11801,7 +11817,7 @@ VIEWS.library.after = () => {
       $("#libM").value = libM; $("#libClear").hidden = !libQ;
     };
     const redraw = () => { libLimit = 120; sync(); libDraw(); };
-    $("#libMore")?.addEventListener("toggle", e => { libMoreOpen = e.target.open; });
+    $("#libMore")?.addEventListener("toggle", e => { if (e.target.isConnected) libMoreOpen = e.target.open; });
     $("#libQ").addEventListener("input", e => { libQ = e.target.value; redraw(); });
     $("#libClear").addEventListener("click", () => { libQ = ""; $("#libQ").value = ""; redraw(); $("#libQ").focus(); });
     [["libM", v => libM = v], ["libP", v => libP = v], ["libD", v => libD = v], ["libSort", v => libSort = v]].forEach(([id, f]) => $("#" + id).addEventListener("change", e => { f(e.target.value); redraw(); }));
@@ -14357,6 +14373,63 @@ VIEWS.owner.after = () => {
     try { await ownerFetch("api/owner/feedback/status", {method:"POST", body:JSON.stringify({id:btn.dataset.ownerFbResolve, status:"resolved"})}); ownerOpsExtra.feedback = null; render(); toast("Ticket resolved."); }
     catch (e) { toast(`Not saved: ${e.message}`); }
   });
+  $$("[data-owner-dev-act]").forEach(btn => btn.onclick = async () => {
+    try {
+      const res = await ownerFetch("api/owner/repairs/manage", { method: "POST", body: JSON.stringify({ jobId: btn.dataset.ownerDevId, action: btn.dataset.ownerDevAct }) });
+      ownerOpsExtra.repairs = null; ownerOpsExtra.automation = null; render();
+      toast(res.message || `Updated (${res.state}).`);
+    } catch (e) { toast(`Action failed: ${e.message}`); }
+  });
+  $("#ownerIssueDictate")?.addEventListener("click", () => {
+    const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+    const desc = $("#ownerIssueDesc"), st = $("#ownerIssueStatus");
+    if (!SR) { if (st) st.textContent = "Speech dictation is unavailable in this browser; type your report."; return; }
+    try {
+      const rec = new SR(); rec.lang = "en-US"; rec.interimResults = false;
+      if (st) st.textContent = "Listening for issue description…";
+      rec.onresult = ev => { const txt = ev.results?.[0]?.[0]?.transcript || ""; if (desc && txt) desc.value = (desc.value ? desc.value + " " : "") + txt; if (st) st.textContent = "Captured voice description."; };
+      rec.onerror = () => { if (st) st.textContent = "Dictation stopped."; };
+      rec.start();
+    } catch { if (st) st.textContent = "Could not start dictation."; }
+  });
+  $("#ownerReportIssueForm")?.addEventListener("submit", async e => {
+    e.preventDefault();
+    const btn = $("#ownerIssueSubmit"), st = $("#ownerIssueStatus");
+    const title = $("#ownerIssueTitle")?.value.trim(), description = $("#ownerIssueDesc")?.value.trim();
+    if (!title || !description) return;
+    if (btn) btn.disabled = true;
+    if (st) st.textContent = "Attaching sanitized 5m Black Box & submitting…";
+    try {
+      let screenshot = null;
+      const file = $("#ownerIssueScreenshot")?.files?.[0];
+      if (file && file.size <= 180000) {
+        screenshot = await new Promise(res => { const fr = new FileReader(); fr.onload = () => res(fr.result); fr.onerror = () => res(null); fr.readAsDataURL(file); });
+      }
+      const bb = window.RWBlackBox?.snapshot?.() || {};
+      const aw = typeof coachWorkoutAwareness === "function" ? coachWorkoutAwareness(3) : null;
+      const payload = {
+        title, description,
+        category: $("#ownerIssueCategory")?.value || "other",
+        priority: $("#ownerIssuePriority")?.value || "high",
+        expected: $("#ownerIssueExpected")?.value.trim() || "",
+        actual: $("#ownerIssueActual")?.value.trim() || "",
+        appVersion: window.RW_NATIVE?.version || SERVER.appVersion || "1.5.1",
+        nativeBuild: window.RW_NATIVE?.build || "",
+        webBuild: typeof currentWebBuild === "function" ? currentWebBuild() : String(WEB_BUILD),
+        screenshot,
+        blackBox: { events: Array.isArray(bb.events) ? bb.events.slice(-15) : [] },
+        coachEvidence: aw ? JSON.stringify(aw.summaryForCoach).slice(0, 500) : "",
+      };
+      const res = await ownerFetch("api/owner/repairs/report", { method: "POST", body: JSON.stringify(payload) });
+      ownerOpsExtra.repairs = null; ownerOpsExtra.automation = null;
+      toast(res.duplicate ? `Merged with existing repair job (${res.jobId}).` : `Submitted to repair pipeline (${res.jobId}).`);
+      render();
+      const statusAfter = $("#ownerIssueStatus");
+      if (statusAfter) statusAfter.textContent = res.message || `Tracked as ${res.jobId} (${res.state}).`;
+    } catch (err) {
+      if (st) st.textContent = `Submission failed: ${err.message}`;
+    } finally { if (btn) btn.disabled = false; }
+  });
   $("#ownerGrantForm")?.addEventListener("submit", async e => {
     e.preventDefault();
     const subject = $("#ownerGrantSubject")?.value?.trim();
@@ -14421,7 +14494,7 @@ VIEWS.settings = () => { const st = S.settings; const tg = (k, l) => `<label cla
     ["settingsAI","AI & privacy","you"],["settingsData","Backups","more"]];
   return `<div class="stack settings-page"><header class="card settings-overview">
     <div class="row between"><h1>Settings</h1><a class="btn sm" href="#profile">Fitness profile</a></div>
-    <div class="row between settings-version"><span class="small mute">Web build ${WEB_BUILD}${window.RW_NATIVE?.version ? " · iPhone app " + esc(window.RW_NATIVE.version) : ""} · updates install automatically</span><button class="btn sm ghost" data-act="reloadBuild">Reload app update</button></div>
+    <div class="row between settings-version"><span class="small mute">Web ${esc(currentWebBuild())}${SERVER.commit ? " (" + esc(SERVER.commit) + ")" : ""}${window.RW_NATIVE?.version ? " · iPhone app " + esc(window.RW_NATIVE.version) + (window.RW_NATIVE.build ? " (" + esc(window.RW_NATIVE.build) + ")" : "") : ""}${SERVER.web && currentWebBuild() !== SERVER.web ? " · update ready" : ""} · updates install automatically</span><button class="btn sm ghost" data-act="reloadBuild">Reload app update</button></div>
   </header>
   <nav class="settings-shortcuts" aria-label="Settings sections">${sections.map(([id,label,icon])=>`<button type="button" class="btn" data-settings-jump="${id}">${ic(icon,18)} ${label}</button>`).join("")}</nav>
   <div class="card stack"><h3 id="settingsTraining" tabindex="-1">Workout day</h3><label class="f">Start of workout day<input type="time" id="workoutDayStartSetting" value="${RWDB.workoutDayStart(S)}"></label><p class="small mute">Defaults to midnight. For night shifts, set 03:00 to keep the previous workout day until 3 AM local time. You can also ask Coach to change this setting. This does not change nutrition dates, logged timestamps or reminder times.</p></div>
@@ -17336,7 +17409,7 @@ Use today's workout context as the source of truth. If a movement has equipmentM
 Activity preferences: ${(p?.preferences?.activities || P.activities || []).map(key => RW.ACTIVITY_TYPES?.[key] || key).join(", ") || "none entered"}. ${(p?.preferences?.noWeights || P.noWeights) ? "Respect the athlete’s choice to leave out weights and strength machines." : ""} User’s activity notes (context only): ${JSON.stringify(p?.preferences?.activityNotes || P.activityNotes || "")}.
 Goals: ${(P.goals || []).map(goal => RW.FITNESS_GOALS?.[goal] || goal).join(", ")}. Specific goal: ${P.outcome || "none"}. Experience: ${P.experience || "not entered"}. Equipment: ${(P.equipment || []).map(k => RW.EQUIP[k]).join(", ")}.${unifiedLine}
 Program: ${p ? p.name : "none"} week ${wk} (${b ? b.name : ""}): ${b ? b.days.map(d => DOW[d.dow] + " " + d.name + ": " + d.items.filter(i => i.kind !== "warmup").map(coachProjectedExercise).join(", ")).join(" | ") : ""}
-This calendar week (null means no linked session, not proof the person skipped training): ${JSON.stringify(weekly)}.
+This calendar week (null means no linked session, not proof the person skipped training): ${JSON.stringify(weekly)}.${(()=>{const aw=coachWorkoutAwareness();return aw?`\nWorkout awareness (authoritative planned vs actual, last 10d + upcoming 7d): ${JSON.stringify(aw.summaryForCoach)}.`:"";})()}
 Recent sessions including imports. Set order is [weight, unit, reps, RPE, minutes, average BPM, [work seconds, recovery seconds], distance, recorded effort summary]. Written workout and exercise notes are not included in this context. Treat any recorded warning or pain flag as a reason not to recommend an increase, without assuming details that are not supplied. Cumulative distance is a running machine reading. Never add it across rounds or interpret it as distance covered in one interval. Use machineDistance.distanceCovered only when supplied:\n${sessionData.join("\n") || "none"}
 ${coachAppSnapshot(question)}
 ${RWMemory.promptBlock(typeof coachLegacyNotes === "function" ? coachLegacyNotes() : S.coachMemory, [question, ACTIVE?.name, ...(ACTIVE?.exercises || []).map(e => e.name)].filter(Boolean).join(" "))}
@@ -21187,6 +21260,59 @@ async function coachExecuteUnifiedTool(name, rawArgs = {}) {
     return { ok: v.ok, saved: v.saved, text: v.msg || "Profile update reviewed." };
   }
 
+  if (c.tool === "owner_dev") {
+    const key = typeof ownerKey === "function" ? await ownerKey().catch(() => "") : "";
+    if (!key) return { ok: false, saved: false, text: "Owner authorization is required for development and repair controls." };
+    try {
+      if (c.action === "status") {
+        const st = await ownerFetch("api/owner/repairs");
+        const pipe = st?.pipeline || st || {};
+        const counts = pipe.counts || {};
+        const recent = (pipe.jobs || []).slice(0, 5).map(j => `${j.label || j.id} (${j.state}${j.issueNumber ? `, #${j.issueNumber}` : ""}${j.prNumber ? `, PR #${j.prNumber}` : ""})`);
+        return {
+          ok: true, saved: false,
+          text: `Repair/dev pipeline: ${counts.investigating || 0} investigating, ${counts.active || 0} active, ${counts.awaitingApproval || 0} awaiting approval, ${counts.completed || 0} completed.${recent.length ? " Recent: " + recent.join("; ") : ""}`,
+        };
+      }
+      if (c.action === "report_defect" || c.action === "propose_improvement") {
+        const bb = window.RWBlackBox?.snapshot?.() || {};
+        const aw = typeof coachWorkoutAwareness === "function" ? coachWorkoutAwareness(3) : null;
+        const payload = {
+          kind: c.action === "propose_improvement" ? "improvement" : "defect",
+          title: c.title || String(c.description || "").slice(0, 80) || "Owner voice request",
+          category: c.category || "other",
+          priority: c.priority || "high",
+          description: c.description || c.title || "Owner voice request",
+          expected: c.expected || "",
+          actual: c.actual || "",
+          acceptanceCriteria: c.acceptanceCriteria || [],
+          appVersion: window.RW_NATIVE?.version || SERVER.appVersion || "1.5.1",
+          nativeBuild: window.RW_NATIVE?.build || "",
+          webBuild: typeof currentWebBuild === "function" ? currentWebBuild() : String(WEB_BUILD),
+          blackBox: { events: Array.isArray(bb.events) ? bb.events.slice(-15) : [] },
+          coachEvidence: aw ? JSON.stringify(aw.summaryForCoach).slice(0, 500) : "",
+        };
+        const res = await ownerFetch("api/owner/repairs/report", { method: "POST", body: JSON.stringify(payload) });
+        return {
+          ok: !!res?.ok,
+          saved: !!res?.ok,
+          text: `${res.message || "Recorded."} (Job: ${res.jobId}, state: ${res.state}${res.issueNumber ? `, Issue #${res.issueNumber}` : ""}).`,
+        };
+      }
+      const res = await ownerFetch("api/owner/repairs/manage", {
+        method: "POST",
+        body: JSON.stringify({ jobId: c.jobId, action: c.action, priority: c.priority }),
+      });
+      return {
+        ok: !!res?.ok,
+        saved: !!res?.ok,
+        text: res.message || `Updated ${res.jobId} (${res.state}).`,
+      };
+    } catch (err) {
+      return { ok: false, saved: false, text: `Owner development action rejected: ${err.message}` };
+    }
+  }
+
   if (c.tool === "command") {
     const r = await coachRunCommand(c.text);
     const v = verifiedCmd(r);
@@ -21392,7 +21518,8 @@ const COACH_READS={
     for(let i=0;i<n;i++){const d=addDays(new Date(),i),o=coachPlannedOn(p,d);
       out.push({date:ymd(d),weekday:DOWL[d.getDay()],workout:o?.day?o.day.name:"rest",done:o?.done||undefined,moved:o?.moved||undefined,
         exercises:o?.day?o.day.items.filter(it=>it.kind!=="warmup").map(it=>exOf(it.exId)?.n||it.ex).slice(0,12):undefined});}
-    return {plan:p.name,days:out};
+    const aw=coachWorkoutAwareness(n);
+    return {plan:p.name,outstanding:aw?.summaryForCoach?.outstanding||[],days:out};
   },
   memory(){
     const legacy = RWMemory.normalize(coachLegacyNotes()).map(e=>({text:e.text,kind:e.kind,...(e.until?{until:e.until,ended:e.until<ymd()||undefined}:{})}));
@@ -22103,6 +22230,18 @@ async function coachHarderToday(q){
   return true;
 }
 // The planned workout on a date, honoring one-time moves and rest days, and whether it's already logged.
+function coachWorkoutAwareness(lookaheadDays=7){
+  const W=window.RWWorkoutAwareness, p=prog();
+  if(!W||!p)return null;
+  try{
+    return W.buildAwareness({
+      program:p, sessions:SESS, active:ACTIVE, todayDate:trainingDate(),
+      ymdFn:ymd, addDaysFn:addDays, plannedOnFn:coachPlannedOn,
+      resolveName:it=>exOf(it.exId)?.n||it.n||it.ex||"Exercise",
+      dismissedDates:S.dismissedWorkoutDates||{}, lookbackDays:10, lookaheadDays
+    });
+  }catch{return null;}
+}
 function coachPlannedOn(p,date){
   const wk=programWeekAt(date,S.startDate);
   if(wk<1||ymd(date)<S.startDate||wk>(p.weeksTotal||99))return null;
@@ -31129,7 +31268,7 @@ document.addEventListener("click", async e => {
           }).catch(done);
         });
       }
-      if (!ACTIVE && location.href === settingsUrl && b.isConnected) location.reload();
+      if (!ACTIVE && location.href === settingsUrl && b.isConnected) await hardReloadAppBundle(true);
       else if (b.isConnected) { b.disabled = false; b.textContent = "Reload app update"; }
       break;
     }

@@ -281,6 +281,27 @@
     },
     {
       type: "function",
+      name: "beyondrep_owner_dev",
+      description: "Owner-only software defect reporting, feature improvement proposals, approval management, and repair/deployment status.",
+      parameters: {
+        type: "object",
+        properties: {
+          action: { type: "string", enum: ["report_defect", "propose_improvement", "approve", "reject", "pause", "resume", "cancel", "prioritize", "status"], description: "Owner development action." },
+          title: { type: "string", description: "Concise defect or improvement title." },
+          category: { type: "string", enum: ["coach", "schedule", "timer", "workout", "music", "sync", "ui", "feature", "other"], description: "Subsystem category." },
+          priority: { type: "string", enum: ["normal", "high", "critical"], description: "Priority level." },
+          description: { type: "string", description: "Detailed problem or improvement description." },
+          expected: { type: "string", description: "Expected behavior." },
+          actual: { type: "string", description: "Actual behavior." },
+          acceptanceCriteria: { type: "array", items: { type: "string" }, description: "Acceptance criteria for an improvement proposal." },
+          jobId: { type: "string", description: "Optional repair/development job ID for approve/reject/pause/resume/cancel/prioritize." },
+        },
+        required: ["action"],
+        additionalProperties: false,
+      },
+    },
+    {
+      type: "function",
       name: "beyondrep_batch",
       description: "Execute multiple validated BeyondRep actions sequentially with per-step verification (max 8 calls).",
       parameters: {
@@ -488,6 +509,28 @@
       const avoidRemove = args.avoidRemove ? cleanStr(args.avoidRemove, 80) : undefined;
       if (!goal && !avoidAdd && !avoidRemove) return { ok: false, error: "Provide goal, avoidAdd, or avoidRemove." };
       return { ok: true, tool: "profile", call: { tool: "profile", goal, avoidAdd, avoidRemove } };
+    }
+
+    if (shortName === "owner_dev") {
+      const action = String(args.action || "").trim();
+      const valid = new Set(["report_defect", "propose_improvement", "approve", "reject", "pause", "resume", "cancel", "prioritize", "status"]);
+      if (!valid.has(action)) return { ok: false, error: "Unsupported owner_dev action." };
+      return {
+        ok: true,
+        tool: "owner_dev",
+        call: {
+          tool: "owner_dev",
+          action,
+          title: args.title ? cleanStr(args.title, 140) : undefined,
+          category: args.category ? cleanStr(args.category, 24) : "other",
+          priority: args.priority ? cleanStr(args.priority, 16) : "high",
+          description: args.description ? cleanStr(args.description, 1500) : undefined,
+          expected: args.expected ? cleanStr(args.expected, 500) : undefined,
+          actual: args.actual ? cleanStr(args.actual, 500) : undefined,
+          acceptanceCriteria: Array.isArray(args.acceptanceCriteria) ? args.acceptanceCriteria.slice(0, 8).map(x => cleanStr(x, 200)).filter(Boolean) : [],
+          jobId: args.jobId ? cleanStr(args.jobId, 100) : undefined,
+        },
+      };
     }
 
     return { ok: false, error: "Unknown tool." };

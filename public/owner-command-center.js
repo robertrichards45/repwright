@@ -224,6 +224,23 @@
             ${kpi("Recurring Defects", String(counts.reopened ?? 0), "Auto-reopened")}
             ${kpi("Failed / Escalated", String(counts.failed ?? 0), "Bounded retries")}
           </div>
+          <form id="ownerReportIssueForm" class="oc-card stack" style="margin-top:14px">
+            <div class="oc-card-head"><div><span class="oc-kicker">Developer Submission</span><h4>Report an Issue</h4></div><button type="button" class="btn sm ghost" id="ownerIssueDictate">Dictate</button></div>
+            <div class="grid2">
+              <label class="f">Title<input type="text" id="ownerIssueTitle" required maxlength="140" placeholder="e.g. Friday missed cardio not offered for today"></label>
+              <label class="f">Category<select id="ownerIssueCategory"><option value="schedule">Schedule / Awareness</option><option value="coach">AI Coach</option><option value="timer">Timers</option><option value="workout">Workout / Logging</option><option value="music">Music / Audio</option><option value="sync">Sync / Backup</option><option value="ui">UI / Layout</option><option value="other">Other</option></select></label>
+            </div>
+            <div class="grid2">
+              <label class="f">Priority<select id="ownerIssuePriority"><option value="high">High</option><option value="critical">Critical</option><option value="normal">Normal</option></select></label>
+              <label class="f">Screenshot (optional)<input type="file" id="ownerIssueScreenshot" accept="image/*"></label>
+            </div>
+            <label class="f">Description<textarea id="ownerIssueDesc" rows="2" required maxlength="1500" placeholder="Describe what happened..."></textarea></label>
+            <div class="grid2">
+              <label class="f">Expected behavior<input type="text" id="ownerIssueExpected" maxlength="500" placeholder="What should happen"></label>
+              <label class="f">Actual behavior<input type="text" id="ownerIssueActual" maxlength="500" placeholder="What actually happened"></label>
+            </div>
+            <div class="oc-row"><button type="submit" class="btn sm" id="ownerIssueSubmit">Submit to Repair Pipeline</button><span id="ownerIssueStatus" class="small mute" role="status" aria-live="polite">Attaches sanitized 5m Black Box &amp; Coach context automatically.</span></div>
+          </form>
           <div class="oc-stack" style="margin-top:14px">
             ${jobs.length ? jobs.slice(0, 20).map(j => `
               <details class="oc-incident ${j.priority === "critical" ? "sev-crit" : ""}">
@@ -236,6 +253,12 @@
                   ${renderLifecycleBar(j)}
                   <p class="small" style="margin:8px 0"><b>Plain-language summary:</b> ${esc(j.rootCause || j.instruction || "Under automated investigation.")}</p>
                   <p class="small mute" style="margin:0">Owner: ${esc(j.owner || "Antigravity")} · Cost: ${money(j.costUsd || 0)} · Regression test: <code>${esc(j.regressionTest || "pending")}</code>${j.prNumber ? ` · PR #${j.prNumber}` : ""}${j.issueNumber ? ` · Issue #${j.issueNumber}` : ""}</p>
+                  ${j.proposal?.acceptanceCriteria?.length ? `<p class="small mute" style="margin:4px 0 0">Criteria: ${j.proposal.acceptanceCriteria.map(c => esc(c)).join(" · ")}</p>` : ""}
+                  <div class="oc-row" style="margin-top:8px">
+                    ${j.state === "awaiting_owner_approval" ? `<button type="button" class="btn sm" data-owner-dev-act="approve" data-owner-dev-id="${esc(j.id)}">Approve &amp; Dispatch</button><button type="button" class="btn sm ghost" data-owner-dev-act="reject" data-owner-dev-id="${esc(j.id)}">Reject</button>` : ""}
+                    ${j.state === "paused" ? `<button type="button" class="btn sm ghost" data-owner-dev-act="resume" data-owner-dev-id="${esc(j.id)}">Resume</button>` : (!["cancelled", "completed", "resolved", "monitoring"].includes(j.state) ? `<button type="button" class="btn sm ghost" data-owner-dev-act="pause" data-owner-dev-id="${esc(j.id)}">Pause</button>` : "")}
+                    ${!["cancelled", "completed", "resolved"].includes(j.state) ? `<button type="button" class="btn sm ghost" data-owner-dev-act="cancel" data-owner-dev-id="${esc(j.id)}">Cancel</button>` : ""}
+                  </div>
                   ${j.recurrenceHistory?.length ? `<p class="small" style="color:#fca5a5;margin:6px 0 0">Recurred ${j.reopenCount}×: ${esc(j.recurrenceHistory[j.recurrenceHistory.length - 1].reason)}</p>` : ""}
                 </div>
               </details>

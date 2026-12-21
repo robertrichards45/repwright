@@ -457,3 +457,101 @@ test("HTTP security & validation: /api/owner/repairs/github-maintenance rejects 
     fs.rmSync(diagDir, { recursive: true, force: true });
   }
 });
+
+test("Developer Report an Issue: Friday missed-cardio submission, dedupe, dispatch, HTTP auth, and auto-triggers", async () => {
+  const diagDir = makeTmpDir("rw-dev-report-");
+  try {
+    const createdIssues = [], dispatched = [];
+    const ghMock = {
+      configured: true,
+      async listOpenPullRequests() { return []; },
+      async listBranches() { return ["main"]; },
+      async createIssue(job) { const num = 1100 + createdIssues.length; createdIssues.push({ num, job }); return { ok: true, number: num, issueNumber: num }; },
+      async dispatchWorkflow(job) { dispatched.push(job.id); return { ok: true, runId: "run-1100" }; },
+    };
+    const pipe = createRepairPipeline(diagDir, { github: ghMock });
+
+    const r1 = await pipe.submitDeveloperIssue({
+      title: "Friday missed cardio not offered for today",
+      category: "schedule",
+      priority: "critical",
+      description: "Did Arms on Friday instead of Friday Cardio; Coach did not offer Friday Cardio today.",
+      expected: "Coach identifies substituted Friday Cardio and offers to move it to today.",
+      actual: "Coach missed Friday Cardio.",
+      appVersion: "1.5.1",
+      nativeBuild: "11",
+      webBuild: "bfe9c26c66c220b2",
+      screenshot: "data:image/png;base64,iVBORw0KGgo=",
+      blackBox: { events: [{ code: "coach.schedule.missed", at: Date.now() }] },
+      coachEvidence: "outstanding:[Friday Cardio]",
+    });
+    assert.equal(r1.ok, true);
+    assert.equal(r1.duplicate, false);
+    assert.equal(r1.dispatched, true);
+    assert.equal(r1.issueNumber, 1100);
+    assert.equal(r1.state, "repair_dispatched");
+    assert.equal(r1.job.evidence.hasScreenshot, true);
+
+    // Duplicate report merges into existing job without creating a second GitHub issue
+    const r2 = await pipe.submitDeveloperIssue({
+      title: "Friday missed cardio not offered for today",
+      category: "schedule",
+      priority: "high",
+      description: "Same issue happened again.",
+    });
+    assert.equal(r2.ok, true);
+    assert.equal(r2.duplicate, true);
+    assert.equal(r2.job.occurrences, 2);
+    assert.equal(createdIssues.length, 1);
+
+    // Automatic triggers: timer, workout save, coach tool, music interruption, sync
+    const autoEvents = [
+      { id: "t1", code: "timer.stalled", feature: "timer", severity: "error", class: "confirmed", env: "testflight", build: "1.5.1+cur", tester: "t1", at: Date.now() - 2000 },
+      { id: "t2", code: "timer.stalled", feature: "timer", severity: "error", class: "confirmed", env: "testflight", build: "1.5.1+cur", tester: "t2", at: Date.now() - 1000 },
+      { id: "w1", code: "workout.save_failed", feature: "workout", severity: "critical", class: "confirmed", env: "testflight", build: "1.5.1+cur", tester: "t1", at: Date.now() - 1000 },
+      { id: "c1", code: "coach.change_failed", feature: "coach", severity: "error", class: "confirmed", env: "testflight", build: "1.5.1+cur", tester: "t1", at: Date.now() },
+      { id: "m1", code: "music.interrupted", feature: "music", severity: "error", class: "confirmed", env: "testflight", build: "1.5.1+cur", tester: "t1", at: Date.now() },
+      { id: "s1", code: "sync.failed", feature: "sync", severity: "error", class: "confirmed", env: "testflight", build: "1.5.1+cur", tester: "t1", at: Date.now() },
+    ];
+    const diagDirAuto = makeTmpDir("rw-auto-trig-");
+    const pipeAuto = createRepairPipeline(diagDirAuto, { github: ghMock });
+    const autoRes = await pipeAuto.reconcileAndDispatch(autoEvents, { currentBuild: "1.5.1+cur" });
+    fs.rmSync(diagDirAuto, { recursive: true, force: true });
+    assert.ok(autoRes.dispatchedCount >= 1);
+
+    // HTTP endpoint security check on POST /api/owner/repairs/report
+    const port = 3989;
+    const srv = require("node:child_process").spawn(process.execPath, ["server.js"], {
+      cwd: path.resolve(__dirname, ".."),
+      env: { ...process.env, PORT: String(port), RW_OWNER_KEY: "test-owner-key-1234", RW_DIAGNOSTICS_DIR: diagDir },
+      stdio: "ignore",
+    });
+    try {
+      let up = false;
+      for (let i = 0; i < 40; i++) {
+        try { const h = await fetch(`http://127.0.0.1:${port}/api/health`); if (h.ok) { up = true; break; } } catch {}
+        await new Promise(r => setTimeout(r, 100));
+      }
+      assert.equal(up, true);
+      const url = `http://127.0.0.1:${port}/api/owner/repairs/report`;
+      const unauth = await fetch(url, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ title: "x", description: "y" }) });
+      assert.ok(unauth.status === 401 || unauth.status === 403);
+      const bad = await fetch(url, { method: "POST", headers: { "Content-Type": "application/json", "x-owner-key": "test-owner-key-1234" }, body: JSON.stringify({ title: "", description: "" }) });
+      assert.equal(bad.status, 400);
+      const good = await fetch(url, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "x-owner-key": "test-owner-key-1234" },
+        body: JSON.stringify({ title: "HTTP test report", description: "Verified owner submission", category: "coach", autoDispatch: false }),
+      });
+      assert.equal(good.status, 200);
+      const goodJson = await good.json();
+      assert.equal(goodJson.ok, true);
+      assert.equal(goodJson.jobId, "owner.report.coach.http-test-report");
+    } finally {
+      srv.kill();
+      await new Promise(r => { srv.once("exit", r); setTimeout(r, 500); });
+    }
+  } finally {
+    fs.rmSync(diagDir, { recursive: true, force: true });
+  }
+});

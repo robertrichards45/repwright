@@ -84,7 +84,7 @@
     const local = opts.localStorage, session = opts.sessionStorage;
     const log = opts.log || (() => {});
     const bootAt = now();
-    let baseline = null, target = null, swReady = false, lastCheck = 0, lastInput = bootAt, foregroundAt = 0;
+    let baseline = validBuild(opts.currentBuild?.()) ? opts.currentBuild().toLowerCase() : null, target = null, swReady = false, lastCheck = 0, lastInput = bootAt, foregroundAt = 0;
     let checking = null, applying = false, nativeNoticed = false, timer = 0;
 
     const read = (store, key) => { try { return JSON.parse(store.getItem(key) || "null"); } catch { return null; } };
