@@ -515,6 +515,15 @@
           note,
         };
 
+        const warmup = colMap.warmup != null ? row[colMap.warmup] || '' : '';
+        const cooldown = colMap.cooldown != null ? row[colMap.cooldown] || '' : '';
+        let phaseTargets;
+        if (warmup || cooldown) {
+          if (!phasesApi?.readTargets) fail(r + 1, 'the phase target editor is unavailable.');
+          try { phaseTargets = phasesApi.readTargets({warmup,cooldown}); }
+          catch(error) { fail(r + 1, error.message); }
+        }
+
         for (const wk of curWeeks) {
           if (!weekMap.has(wk)) {
             weekMap.set(wk, {
@@ -527,6 +536,13 @@
             wEntry.days.set(effectiveDow, { dow: effectiveDow, name: curWorkout || (curDeload ? 'Deload' : 'Workout'), items: [] });
           }
           const dEntry = wEntry.days.get(effectiveDow);
+          if (phaseTargets) {
+            const prior = dEntry.phaseTargets;
+            if (prior && ['warmup','cooldown'].some(phase=>prior[phase]&&phaseTargets[phase]&&prior[phase]!==phaseTargets[phase])) {
+              fail(r + 1, 'each workout day can have only one warm-up and one cool-down target. Leave repeated cells blank or repeat the same value.');
+            }
+            dEntry.phaseTargets={version:1,warmup:prior?.warmup||phaseTargets.warmup,cooldown:prior?.cooldown||phaseTargets.cooldown};
+          }
           const dupKey = `${wk}/${effectiveDow}/${item.exId}`;
           if (seenPerDay.has(dupKey)) {
             // Keep distinct entry if duplicate in same day rather than crashing

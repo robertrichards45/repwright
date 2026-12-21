@@ -4225,13 +4225,20 @@
         const wantDay = typeof op.day === "string" ? normalize(op.day) : null;
         const occurrence = occurrenceOf(op);
         let count = 0, onlyMain = false;
-        for (const block of blocks.filter(x => x._target)) for (const day of block.days) {
-          if (!dayMatches(day, dow, wantDay)) continue;
-          const i = nthItemIndex(day.items, ex.id, occurrence);
-          if (i < 0) continue;
-          if (day.items[i].kind === "main" && day.items.filter(x => x.kind === "main").length === 1 && !op.allowMain) { onlyMain = true; continue; }
-          const removed = day.items.splice(i, 1)[0]; count++;
-          if (rows.length < 8) rows.push({label:`${day.name} · weeks ${block.weeks[0]}–${block.weeks.at(-1)}`, before:`${ex.n} ${removed.sets}×${removed.reps}`, after:"removed"});
+        for (const block of blocks.filter(x => x._target)) {
+          const emptied = new Set();
+          for (const day of block.days) {
+            if (!dayMatches(day, dow, wantDay)) continue;
+            const i = nthItemIndex(day.items, ex.id, occurrence);
+            if (i < 0) continue;
+            if (day.items[i].kind === "main" && day.items.filter(x => x.kind === "main").length === 1 && !op.allowMain) { onlyMain = true; continue; }
+            const removed = day.items.splice(i, 1)[0]; count++;
+            // Removing the final item should not leave a startable zero-exercise workout.
+            // Keep unrelated or explicitly phase-only days and untouched weeks intact.
+            if (!day.items.length && !day.phaseTargets && !day.phases) emptied.add(day);
+            if (rows.length < 8) rows.push({label:`${day.name} · weeks ${block.weeks[0]}–${block.weeks.at(-1)}`, before:`${ex.n} ${removed.sets}×${removed.reps}`, after:emptied.has(day) ? "removed · rest day" : "removed"});
+          }
+          if (emptied.size) block.days = block.days.filter(day => !emptied.has(day));
         }
         r = count > 0 ? {next:{...clone(next), blocks:finish(blocks)}, rows:[]}
           : {invalid:onlyMain ? `${ex.n} is the only main lift there, so I kept it` : `${ex.n}${occurrence ? ` (${occurrenceWord(occurrence)})` : ""} isn’t in ${dayPhrase(op, dow)}`};

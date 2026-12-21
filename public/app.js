@@ -2419,7 +2419,7 @@ VIEWS.planimport.after=()=>{
   chooseBtn.onclick=()=>{try{file.click();}catch(e){recordImportBlackBox("builder.invalid",e?.message||"picker_open_failed");setStatus("Couldn’t open file picker. Try pasting your plan rows instead.",true);}};
   $("#pastedPlanTemplate").onclick=()=>download("beyondrep-training-plan-template.csv",RWPlanImport.template("csv"),"text/csv;charset=utf-8");
   $("#pastedPlanTargetTemplate").onclick=()=>download("beyondrep-training-plan-with-timer-targets.csv",RWPlanImport.template("csv",false,true),"text/csv;charset=utf-8");
-  name.oninput=()=>{pastedPlanInput={...pastedPlanInput,name:name.value};};
+  name.oninput=()=>invalidate(true);
   text.oninput=()=>{fileRead++;pastedPlanPdfRun?.abort();invalidate(false);};
   const prepare=$("#pastedPlanPreparePdf"),pdfStatus=$("#pastedPlanPdfStatus");
   prepare.onclick=async()=>{
