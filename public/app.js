@@ -21346,7 +21346,9 @@ async function coachExecuteUnifiedTool(name, rawArgs = {}) {
   if (c.tool === "workout_edit") {
     const activeProg = typeof prog === "function" ? prog() : null;
     const targetProg = typeof resolveCoachTargetProgram === "function" ? resolveCoachTargetProgram(c) : activeProg;
-    const isTargetActive = !targetProg || !activeProg || targetProg.id === activeProg.id;
+    if ((c.programId || c.programName) && !targetProg)
+      return {ok:false,saved:false,text:"I couldn’t identify one saved program from that reference. Use the exact program title. Nothing changed."};
+    const isTargetActive = !targetProg || targetProg.id === activeProg?.id;
     if (c.scope === "today" && isTargetActive && ACTIVE && typeof offerActiveP === "function" && typeof coachTodayOpsFromAi === "function") {
       const ops = coachTodayOpsFromAi(c.operations);
       if (!ops.length) return { ok: false, saved: false, text: "No valid active-workout operations were provided." };
@@ -24764,15 +24766,15 @@ function coachPlanMovementPolicy(program,state=S){
 // kept as notes, so nothing the athlete asked for is silently lost.
 function resolveCoachTargetProgram(c = {}) {
   const list = typeof PROGS === "object" && PROGS ? Object.values(PROGS).filter(Boolean) : [];
-  if (c.programId && typeof PROGS === "object" && PROGS?.[c.programId]) return PROGS[c.programId];
-  const q = typeof c.programName === "string" ? c.programName.trim().toLowerCase() : "";
-  if (q) {
-    const exact = list.find(x => String(x.name || "").toLowerCase() === q || String(x.forPerson || "").toLowerCase() === q);
-    if (exact) return exact;
-    const partial = list.find(x => String(x.name || "").toLowerCase().includes(q) || (x.forPerson && q.includes(String(x.forPerson).toLowerCase())));
-    if (partial) return partial;
-    const other = list.find(x => x.forOther);
-    if (other) return other;
+  const name = String(c.programName || "").trim().toLowerCase();
+  const sameName = p => [p.name,p.forPerson].some(label=>String(label||"").trim().toLowerCase()===name);
+  if (c.programId) {
+    const exact = list.find(p=>p.id===c.programId);
+    return exact && (!name || sameName(exact)) ? exact : null;
+  }
+  if (name) {
+    const matches = list.filter(sameName);
+    return matches.length === 1 ? matches[0] : null;
   }
   return typeof prog === "function" ? prog() : null;
 }
