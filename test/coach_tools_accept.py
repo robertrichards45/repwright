@@ -1,7 +1,7 @@
 """Coach app tools (owner directive 2026-12-18: one conversational AI with controlled access to the whole app).
 The AI asks for data in a beyondrep-tools block and gets it back for a second reply; it asks for actions (on-device
-commands, food logging, settings) and the app runs them through verified, undoable paths, reports each result itself,
-and never lets the AI's own words claim success. A command the app doesn't know is reported as not done, with no
+structured memory, body, food logging, settings) and the app runs them through verified, undoable paths, reports each result itself,
+and never lets the AI's own words claim success. A disabled generic command is reported as not done, with no
 further AI call. Mocked AI."""
 import asyncio, json, os, datetime
 from playwright.async_api import async_playwright
@@ -80,15 +80,18 @@ async def main():
         print("  ok a setting change is reviewed, saved, verified and undoable")
 
         r = await say("I really can't stand burpees, keep that in mind",
-                      "Got it.\n" + TOOLS([{"tool":"command","text":"remember that I hate burpees"}]))
+                      "Got it.\n" + TOOLS([{"type":"function_call","name":"beyondrep_memory","arguments":json.dumps({"action":"remember","text":"I hate burpees"})}]))
         assert "Save “I hate burpees” to Coach memory?" in r or "burpees" in r, r
+        assert not any("burpees" in m for m in (await state())["memory"])
         await confirm()
         assert any("burpees" in m for m in (await state())["memory"]), await state()
-        print("  ok a command runs through the on-device handler (memory), with its own review")
+        print("  ok a native structured memory tool requires review before saving")
 
         n0 = len(calls)
+        unchanged=await state()
         r = await say("book me a massage for friday", "I'll see what I can do.\n" + TOOLS([{"tool":"command","text":"book a massage on friday at 5pm"}]))
-        assert len(calls) == n0 + 1 and "couldn’t do “book a massage on friday at 5pm”" in r, (len(calls) - n0, r)
+        assert len(calls) == n0 + 1 and "Nothing changed" in r, (len(calls) - n0, r)
+        assert await state()==unchanged and not await page.locator("[data-act=coachChangeConfirm]").count()
         print("  ok a command the app doesn't know is reported as not done and never goes back to the AI")
 
         r = await say("log a coffee with milk, set my rest to 2 minutes and aim me at 180 grams of protein a day",
@@ -139,24 +142,24 @@ async def main():
         print("  ok tool calls in a json fence, a bare JSON line or a settings-scoped change block are all understood")
         n0 = len(calls)
         r = await say("weighed in at 198 this morning", ["Thanks, your weight is recorded as 198 pounds today.",
-                      "Logging it.\n" + TOOLS([{"tool":"command","text":"I weighed 198 pounds today"}])])
+                      "Logging it.\n" + TOOLS([{"tool":"body","action":"log","metric":"weight","value":198,"unit":"lb"}])])
         assert len(calls) == n0 + 2 and "is recorded" not in r and "198" in r and "Save it?" in r, r
         await say("no")
         print("  ok a reply that says something was recorded is asked once more for the block, and the app runs it")
 
-        r = await say("noted, also remember I train mornings and turn on rpe", 'Sure.\n```json\n{"tool":"setting","key":"showRpe","value":true}\n{"tool":"command","text":"remember that I train mornings"}\n```')
+        r = await say("noted, also remember I train mornings and turn on rpe", 'Sure.\n```json\n{"tool":"setting","key":"showRpe","value":true}\n{"tool":"memory","action":"remember","text":"I train mornings"}\n```')
         assert "Change Show RPE to On?" in r and "```" not in r, r
         r = await say("yes")
-        assert "Save “I train mornings” to Coach memory?" in r, ("a queued command runs after a confirmation", r)
+        assert "Save “I train mornings” to Coach memory?" in r, ("a queued memory edit runs after a confirmation", r)
         await say("yes")
         assert any("mornings" in m for m in (await state())["memory"]), await state()
-        print("  ok several calls in one json fence are queued; a queued command runs after the previous yes")
+        print("  ok several calls in one json fence are queued; a queued memory edit runs after the previous yes")
         r = await say("put yesterday's oatmeal in for today", 'Here.\n' + TOOLS([{"tool":"food_log","meal":"breakfast","items":[{"name":"Oatmeal"}]}]))
         assert "about 300 kcal" in r, ("an item named without numbers takes them from the diary", r)
         await say("no")
         print("  ok food named without numbers takes them from the latest diary entry of that name")
         n0 = len(calls)
-        r = await say("weighed 199 today", ["Noted your weight at 199 pounds.", "Logging.\n" + TOOLS([{"tool":"command","text":"I weighed 199 pounds today"}])])
+        r = await say("weighed 199 today", ["Noted your weight at 199 pounds.", "Logging.\n" + TOOLS([{"tool":"body","action":"log","metric":"weight","value":199,"unit":"lb"}])])
         assert len(calls) == n0 + 2 and "Save it?" in r, r
         await say("no")
         print("  ok 'noted your weight' without a block is asked once more for it")
