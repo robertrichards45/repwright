@@ -108,7 +108,7 @@ test("app schedule resolver: a warm-up-only remnant is a rest day on every scree
     grab(/const dayFor = \(p, wk, dow\) => \{[^\n]*\};/),
     grab(/const dayHasWork = d => RWCoachActions\.dayHasWork\(d\);/),
     grab(/const scheduledDayFor = \(p, wk, dow\) => \{[^\n]*\};/),
-    grab(/function plannedDays\(block\) \{\n[^\n]*\n\}/),
+    grab(/function plannedDays\(block\) \{\r?\n[^\n]*\r?\n\}/),
   ].join("\n") + "\n;({dayFor, scheduledDayFor, plannedDays});";
   const remnant = program();
   remnant.blocks[0].days.push({dow:5, name:"Cardio", items:[{...WARM}]});
