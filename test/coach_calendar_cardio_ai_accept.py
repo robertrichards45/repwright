@@ -207,6 +207,7 @@ async def check_next_week_removal():
     async with async_playwright() as p:
         browser=await p.chromium.launch(executable_path=os.environ.get("REPWRIGHT_CHROMIUM"))
         ctx=await browser.new_context(viewport={"width":390,"height":844},service_workers="block",timezone_id="UTC")
+        requested_program = "Missing plan"
         async def route(r):
             if not r.request.url.startswith(BASE+"/"): return await r.abort()
             if r.request.url.endswith("/api/health"):
@@ -215,6 +216,7 @@ async def check_next_week_removal():
                 if r.request.post_data_json.get("task")!="coach":
                     return await r.fulfill(json={"text":"Fixture"})
                 tool=[{"tool":"workout_edit","scope":"next_week","week":1,"operations":[{"op":"remove","exercise":"Treadmill run","day":"Tuesday"}]}]
+                if requested_program: tool[0]["programName"] = requested_program
                 return await r.fulfill(json={"text":"```beyondrep-tools\n"+json.dumps(tool)+"\n```"})
             if r.request.method!="GET": return await r.abort()
             return await r.continue_()
@@ -236,6 +238,12 @@ async def check_next_week_removal():
             await expect(confirm).to_be_visible()
             await expect(page.locator("#chat .msg.a").filter(has=confirm)).to_contain_text("Week 3 only",ignore_case=True)
             return confirm
+        await field.fill("Remove Tuesday treadmill next week in Missing plan")
+        await field.press("Enter")
+        await expect(page.locator("#chat .msg.a").last).to_contain_text("Nothing changed")
+        assert await read()==before
+        assert not await page.locator("[data-act=coachChangeConfirm]").count()
+        requested_program = None
         confirm=await review()
         assert await read()==before
         await confirm.click()
