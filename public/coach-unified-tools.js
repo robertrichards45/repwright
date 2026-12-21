@@ -212,6 +212,42 @@
     },
     {
       type: "function",
+      name: "beyondrep_schedule",
+      description: "Move, skip, swap, add, rename, or reschedule planned workout days, or handle a missed workout with persisted verification.",
+      parameters: {
+        type: "object",
+        properties: {
+          action: { type: "string", enum: ["move_day", "skip_day", "swap_days", "add_day", "rename_day", "training_days", "missed"], description: "Schedule action." },
+          fromDay: { type: "string", description: "Source weekday or workout day name." },
+          toDay: { type: "string", description: "Target weekday or workout day name." },
+          name: { type: "string", description: "New workout day name for rename_day." },
+          days: { type: "array", items: { type: "string" }, description: "Ordered training weekdays for training_days." },
+          choice: { type: "string", enum: ["today", "skip"], description: "Choice for a missed workout." },
+        },
+        required: ["action"],
+        additionalProperties: false,
+      },
+    },
+    {
+      type: "function",
+      name: "beyondrep_set",
+      description: "Log or correct a strength/cardio set in the active workout with structured weight, reps, and effort validation.",
+      parameters: {
+        type: "object",
+        properties: {
+          action: { type: "string", enum: ["log", "correct"], description: "Log a new set or correct the last set." },
+          exercise: { type: "string", description: "Optional exercise name." },
+          reps: { type: "number", description: "Repetitions completed (1 to 500)." },
+          weight: { type: "number", description: "Weight used (0 to 2500)." },
+          unit: { type: "string", enum: ["lb", "kg"], description: "Weight unit." },
+          rir: { type: "number", description: "Optional reps in reserve (0 to 10)." },
+        },
+        required: ["action"],
+        additionalProperties: false,
+      },
+    },
+    {
+      type: "function",
       name: "beyondrep_batch",
       description: "Execute multiple validated BeyondRep actions sequentially with per-step verification (max 8 calls).",
       parameters: {
@@ -363,6 +399,35 @@
       const ops = Array.isArray(args.operations) ? args.operations.slice(0, 25).filter(o => o && typeof o === "object") : [];
       if (!ops.length) return { ok: false, error: "workout_edit requires at least one structured operation." };
       return { ok: true, tool: "workout_edit", call: { tool: "workout_edit", scope, operations: ops } };
+    }
+
+    if (shortName === "schedule") {
+      const action = String(args.action || "").trim();
+      if (!["move_day", "skip_day", "swap_days", "add_day", "rename_day", "training_days", "missed"].includes(action)) {
+        return { ok: false, error: "Unsupported schedule action." };
+      }
+      const fromDay = args.fromDay ? cleanStr(args.fromDay, 40) : undefined;
+      const toDay = args.toDay ? cleanStr(args.toDay, 40) : undefined;
+      const name = args.name ? cleanStr(args.name, 60) : undefined;
+      const days = Array.isArray(args.days) ? args.days.slice(0, 7).map(d => cleanStr(d, 20)).filter(Boolean) : undefined;
+      const choice = args.choice && ["today", "skip"].includes(String(args.choice)) ? String(args.choice) : undefined;
+      if (action === "training_days" && (!days || !days.length)) return { ok: false, error: "training_days requires at least one weekday." };
+      if (action === "rename_day" && (!fromDay || !name)) return { ok: false, error: "rename_day requires fromDay and name." };
+      return { ok: true, tool: "schedule", call: { tool: "schedule", action, fromDay, toDay, name, days, choice } };
+    }
+
+    if (shortName === "set") {
+      const action = String(args.action || "log").trim();
+      if (!["log", "correct"].includes(action)) return { ok: false, error: "Unsupported set action." };
+      const reps = args.reps != null ? Math.round(Number(args.reps)) : undefined;
+      const weight = args.weight != null ? Number(args.weight) : undefined;
+      const rir = args.rir != null ? Number(args.rir) : undefined;
+      if (reps !== undefined && (!Number.isFinite(reps) || reps < 1 || reps > 500)) return { ok: false, error: "Reps must be between 1 and 500." };
+      if (weight !== undefined && (!Number.isFinite(weight) || weight < 0 || weight > 2500)) return { ok: false, error: "Weight must be between 0 and 2500." };
+      if (rir !== undefined && (!Number.isFinite(rir) || rir < 0 || rir > 10)) return { ok: false, error: "RIR must be between 0 and 10." };
+      const unit = args.unit && ["lb", "kg"].includes(String(args.unit)) ? String(args.unit) : "lb";
+      const exercise = args.exercise ? cleanStr(args.exercise, 80) : undefined;
+      return { ok: true, tool: "set", call: { tool: "set", action, exercise, reps, weight, unit, rir } };
     }
 
     return { ok: false, error: "Unknown tool." };

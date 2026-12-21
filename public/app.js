@@ -20840,7 +20840,7 @@ async function coachCloudInstead(q){
 // messages say what changed. The capability registry (coach-capabilities.js) lists what is and isn't reachable.
 const COACH_TOOLS_RE=/```beyondrep-tools\s*([\s\S]*?)```/i;
 let coachToolRun=null;
-const COACH_TOOL_NAMES=new Set(["read","command","food_log","setting","nutrition_target","timer","workout","navigate","music","memory","hydration","reminders","gym","autonomy","body","workout_edit","batch"]);
+const COACH_TOOL_NAMES=new Set(["read","command","food_log","setting","nutrition_target","timer","workout","navigate","music","memory","hydration","reminders","gym","autonomy","body","workout_edit","schedule","set","batch"]);
 let coachFocusState = window.RWCoachUnifiedTools?.createFocusTracker?.() || { exerciseName: null };
 async function coachExecuteUnifiedTool(name, rawArgs = {}) {
   const U = window.RWCoachUnifiedTools;
@@ -21082,6 +21082,41 @@ async function coachExecuteUnifiedTool(name, rawArgs = {}) {
       return { ok: true, saved: false, text: `Validated ${res?.rows?.length || 0} ${c.scope} operation(s).` };
     }
     return { ok: false, saved: false, text: "No active workout or saved program is available for structured edits." };
+  }
+
+  if (c.tool === "schedule") {
+    const cmdMap = {
+      move_day: `move ${c.fromDay || "today"}'s workout to ${c.toDay || "tomorrow"}`,
+      skip_day: `skip ${c.fromDay || "today"}'s workout this week`,
+      swap_days: `swap ${c.fromDay || "Friday"} and ${c.toDay || "Saturday"}'s workouts`,
+      add_day: `add another training day on ${c.toDay || c.fromDay || "Saturday"}`,
+      rename_day: `rename my ${c.fromDay || "Monday"} workout to ${c.name || "Workout"}`,
+      training_days: `I want to train ${(c.days || []).join(", ")}`,
+      missed: c.choice === "skip" ? "skip yesterday's missed workout" : "I missed yesterday's workout",
+    };
+    const r = await coachRunCommand(cmdMap[c.action] || "plan");
+    if (c.action === "missed" && c.choice === "skip") {
+      const stored = await RWDB.get("kv", "state").catch(() => null);
+      if (!stored) return { ok: false, saved: false, text: "Couldn't verify the missed-workout skip in storage." };
+    }
+    const v = verifiedCmd(r);
+    render();
+    return { ok: v.ok, saved: v.saved, text: v.msg || `Prepared ${c.action} schedule review.` };
+  }
+
+  if (c.tool === "set") {
+    if (!ACTIVE) return { ok: false, saved: false, text: "Start a workout first before logging or correcting sets." };
+    const parts = [];
+    if (c.action === "correct") parts.push("that last set was actually");
+    else parts.push("I did");
+    if (c.reps != null) parts.push(`${c.reps} reps`);
+    if (c.weight != null) parts.push(`at ${c.weight} ${c.unit || "lb"}`);
+    if (c.exercise) parts.push(`on ${c.exercise}`);
+    if (c.rir != null) parts.push(`with ${c.rir} RIR`);
+    const r = await coachRunCommand(parts.join(" "));
+    const v = verifiedCmd(r);
+    render();
+    return { ok: v.ok, saved: v.saved, text: v.msg || "Set update reviewed." };
   }
 
   if (c.tool === "command") {
@@ -21428,7 +21463,7 @@ async function coachRunToolAction(c){
   else if(c.tool==="setting")await coachToolSetting(c);
   else if(c.tool==="nutrition_target")await coachToolNutritionTarget(c);
   else if(c.tool==="command"&&typeof coachExecuteUnifiedTool!=="function"){const r=await coachRunCommand(c.text);if(!r.ok&&!r.abandoned)await coachPost(null,`I couldn’t do “${String(c.text||"").slice(0,80)}” here, so nothing changed for it.`);}
-  else if(c.tool==="command"||c.tool==="hydration"||c.tool==="reminders"||c.tool==="gym"||c.tool==="autonomy"||c.tool==="body"||c.tool==="workout_edit"||c.tool==="batch"||c.tool==="timer"||c.tool==="workout"||c.tool==="navigate"||c.tool==="music"||c.tool==="memory"){
+  else if(c.tool==="command"||c.tool==="hydration"||c.tool==="reminders"||c.tool==="gym"||c.tool==="autonomy"||c.tool==="body"||c.tool==="workout_edit"||c.tool==="schedule"||c.tool==="set"||c.tool==="batch"||c.tool==="timer"||c.tool==="workout"||c.tool==="navigate"||c.tool==="music"||c.tool==="memory"){
     const r=await coachExecuteUnifiedTool(c.tool,c);
     if(r?.text)await coachPost(null,r.text);
     else if(r&&!r.ok)await coachPost(null,"That action couldn’t be verified, so nothing changed.");

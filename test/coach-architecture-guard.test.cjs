@@ -12,7 +12,7 @@ test("UNIFIED_REALTIME_TOOLS schemas are valid, safe, and wired to validateToolC
   const { UNIFIED_REALTIME_TOOLS, READ_KINDS, validateToolCall } = require("../public/coach-unified-tools");
   const app = read("public/app.js");
 
-  assert.ok(Array.isArray(UNIFIED_REALTIME_TOOLS) && UNIFIED_REALTIME_TOOLS.length >= 13);
+  assert.ok(Array.isArray(UNIFIED_REALTIME_TOOLS) && UNIFIED_REALTIME_TOOLS.length >= 15);
   for (const tool of UNIFIED_REALTIME_TOOLS) {
     assert.equal(tool.type, "function");
     assert.match(tool.name, /^beyondrep_[a-z_]+$/);

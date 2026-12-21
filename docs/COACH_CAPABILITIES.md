@@ -2,30 +2,30 @@
 
 Generated from `public/coach-capabilities.js` by `node test/coach-capabilities.test.cjs --write`. Do not edit by hand.
 
-52 application functions: 44 supported, 5 partial, 0 missing, 3 excluded on purpose.
+52 application functions: 45 supported, 4 partial, 0 missing, 3 excluded on purpose.
 
 | Domain | Function | Read | Write | Verify | Undo | How Coach reaches it | Risk | Status |
 |---|---|---|---|---|---|---|---|---|
 | Workout | See the workout in progress (sets, weights, targets, rest) | yes | — | — | — | context | routine | supported |
-| Workout | Log a set (reps, weight, effort) | yes | yes | yes | yes | command | routine | supported |
-| Workout | Correct the set just logged | yes | yes | yes | yes | command | routine | supported |
-| Workout | Swap, add, remove, reorder lifts; sets, reps, weight and rest for today | yes | yes | yes | yes | change | routine | supported |
-| Workout | Start, skip, pause or extend the rest timer | yes | yes | yes | yes | command | routine | supported |
+| Workout | Log a set (reps, weight, effort) | yes | yes | yes | yes | tool:set | routine | supported |
+| Workout | Correct the set just logged | yes | yes | yes | yes | tool:set | routine | supported |
+| Workout | Swap, add, remove, reorder lifts; sets, reps, weight and rest for today | yes | yes | yes | yes | change+tool:workout_edit | routine | supported |
+| Workout | Start, skip, pause or extend the rest timer | yes | yes | yes | yes | tool:timer | routine | supported |
 | Workout | Warm-up and cool-down: start, skip, done | yes | yes | yes | yes | command | routine | supported |
 | Workout | Finish the workout | yes | yes | yes | — | command | confirm | supported |
 | Workout | Discard the workout in progress | — | — | — | — | ui | excluded | excluded (irreversible; Train screen only) |
 | Program | See the plan, this week and upcoming days | yes | — | — | — | context+read:plan | routine | supported |
-| Program | Swap exercises, prescriptions, days per week, minutes, deload | yes | yes | yes | yes | change | confirm | supported |
-| Program | Move a planned workout to another day | yes | yes | yes | yes | command | confirm | supported |
-| Program | Skip a planned day this week | yes | yes | yes | yes | command | confirm | supported |
-| Program | Swap two planned days | yes | yes | yes | yes | command | confirm | supported |
+| Program | Swap exercises, prescriptions, days per week, minutes, deload | yes | yes | yes | yes | change+tool:workout_edit | confirm | supported |
+| Program | Move a planned workout to another day | yes | yes | yes | yes | tool:schedule | confirm | supported |
+| Program | Skip a planned day this week | yes | yes | yes | yes | tool:schedule | confirm | supported |
+| Program | Swap two planned days | yes | yes | yes | yes | tool:schedule | confirm | supported |
 | Program | Build a new plan (Builder, reviewed before saving) | — | yes | yes | — | change | confirm | supported |
-| Program | Add a training day (repeats a planned workout there) | yes | yes | yes | yes | command | confirm | supported |
+| Program | Add a training day (repeats a planned workout there) | yes | yes | yes | yes | tool:schedule | confirm | supported |
 | Program | Change every planned weight at once (by an amount or a percentage) | yes | yes | yes | yes | command | confirm | supported |
-| Program | Rename a planned workout in every week | yes | yes | yes | yes | command | confirm | supported |
+| Program | Rename a planned workout in every week | yes | yes | yes | yes | tool:schedule | confirm | supported |
 | Program | Pair two planned lifts as a superset, or take them apart | yes | yes | yes | yes | command | confirm | supported |
-| Program | Move every planned workout onto the weekdays named, in order, from next week | yes | yes | yes | yes | command | confirm | supported |
-| Program | Handle a missed workout (do it today or skip) | yes | yes | — | — | command | confirm | partial (the skip choice is saved but not read back) |
+| Program | Move every planned workout onto the weekdays named, in order, from next week | yes | yes | yes | yes | tool:schedule | confirm | supported |
+| Program | Handle a missed workout (do it today or skip) | yes | yes | yes | — | tool:schedule | confirm | supported |
 | History | Past workouts by date or exercise | yes | — | — | — | read:history | routine | supported |
 | History | Progress and bests for an exercise | yes | — | — | — | read:exercise | routine | supported |
 | History | Correct a past set or add a missed set | yes | yes | yes | yes | command | confirm | supported |
@@ -61,7 +61,6 @@ Generated from `public/coach-capabilities.js` by `node test/coach-capabilities.t
 
 ## Gaps to close
 
-- **Handle a missed workout (do it today or skip)** (partial): the skip choice is saved but not read back
 - **Daily calorie and macro targets** (partial): Coach sets and uses them; not yet shown on the Nutrition screen (Dot's area)
 - **Sleep, soreness and readiness adjustments for today** (partial): adjusts today; no stored readiness log
 - **Coach voice and personality** (partial): chosen with previews in Settings

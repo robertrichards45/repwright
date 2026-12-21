@@ -18,11 +18,16 @@ test("Unified Coach Tool Registry validates all user-facing domains and blocks u
     [
       "beyondrep_read", "beyondrep_timer", "beyondrep_workout", "beyondrep_navigate",
       "beyondrep_music", "beyondrep_memory", "beyondrep_hydration", "beyondrep_reminders",
-      "beyondrep_gym", "beyondrep_autonomy", "beyondrep_body", "beyondrep_workout_edit", "beyondrep_batch",
+      "beyondrep_gym", "beyondrep_autonomy", "beyondrep_body", "beyondrep_workout_edit",
+      "beyondrep_schedule", "beyondrep_set", "beyondrep_batch",
     ]
   );
 
-  // Valid calls across all 13 unified domains
+  // Valid calls across all 15 unified domains
+  assert.equal(U.validateToolCall("beyondrep_schedule", { action: "training_days", days: ["Monday", "Wednesday", "Friday"] }).ok, true);
+  assert.equal(U.validateToolCall("beyondrep_schedule", { action: "training_days", days: [] }).ok, false);
+  assert.equal(U.validateToolCall("beyondrep_set", { action: "log", reps: 8, weight: 185, unit: "lb" }).ok, true);
+  assert.equal(U.validateToolCall("beyondrep_set", { action: "log", reps: 9999 }).ok, false);
   assert.equal(U.validateToolCall("beyondrep_body", { action: "log", metric: "weight", value: 182.5, unit: "lb" }).ok, true);
   assert.equal(U.validateToolCall("beyondrep_body", { action: "log", metric: "weight", value: 9999, unit: "lb" }).ok, false);
   assert.equal(U.validateToolCall("beyondrep_workout_edit", { scope: "today", operations: [{ op: "swap", exercise: "bench", to: "incline" }] }).ok, true);
