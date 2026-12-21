@@ -250,11 +250,11 @@
     {
       type: "function",
       name: "beyondrep_schedule",
-      description: "Move, skip, swap, add, rename, or reschedule planned workout days, shift every workout by a day or two, name the rest days, plan a deload week (one week or every Nth week), or handle a missed workout with persisted verification.",
+      description: "Move, skip, swap, add, rename, or reschedule planned workout days, shift every workout by a day or two, name the rest days, plan a deload week (one week or every Nth week), handle a missed workout, plan around travel, or make today easier, with persisted verification.",
       parameters: {
         type: "object",
         properties: {
-          action: { type: "string", enum: ["move_day", "skip_day", "swap_days", "add_day", "rename_day", "training_days", "rest_days", "shift_days", "deload", "missed"], description: "For a request to remove, cancel, or skip a whole workout on today or tomorrow, use skip_day with fromDay today or tomorrow. Do not remove its exercises individually; the calendar workout and its warm-up and cooldown must go together." },
+          action: { type: "string", enum: ["move_day", "skip_day", "swap_days", "add_day", "rename_day", "training_days", "rest_days", "shift_days", "deload", "missed", "travel", "easier_today"], description: "travel = the user is traveling (hotel versions of planned workouts, a pause, or keep the plan; the app asks). easier_today = make today easier because of poor sleep, low energy or soreness, today only and never the program (the app offers an easier planned workout, a short easy one, or rest). For a request to remove, cancel, or skip a whole workout on today or tomorrow, use skip_day with fromDay today or tomorrow. Do not remove its exercises individually; the calendar workout and its warm-up and cooldown must go together." },
           programName: { type: "string", description: "Optional saved program title or participant name (e.g. \"Wife's 12-Week Strength\")." },
           programId: { type: "string", description: "Optional saved program id." },
           fromDay: { type: "string", description: "Source weekday or workout day name, or today/tomorrow for one-time skip_day." },
@@ -273,6 +273,9 @@
           week: { type: "string", description: "For a one-week deload: \"this\", \"next\" or a program week number." },
           every: { type: "integer", description: "For a recurring deload: make every Nth program week a deload (2 to 52)." },
           choice: { type: "string", enum: ["today", "skip"], description: "Choice for a missed workout." },
+          travelWhen: { type: "string", enum: ["today", "tomorrow", "this-week", "next-week", "this-weekend", "next-weekend", "days"], description: "For travel: when the trip is; days means starting today for travelDays days." },
+          travelDays: { type: "integer", description: "For travel with travelWhen days: how many days (1 to 28)." },
+          feeling: { type: "array", items: { type: "string", enum: ["poor_sleep", "low_energy", "sore"] }, description: "For easier_today: why today should be easier, as the user said it." },
         },
         required: ["action"],
         additionalProperties: false,
@@ -671,7 +674,7 @@
 
     if (shortName === "schedule") {
       const action = String(args.action || "").trim();
-      if (!["move_day", "skip_day", "swap_days", "add_day", "rename_day", "training_days", "rest_days", "shift_days", "deload", "missed"].includes(action)) {
+      if (!["move_day", "skip_day", "swap_days", "add_day", "rename_day", "training_days", "rest_days", "shift_days", "deload", "missed", "travel", "easier_today"].includes(action)) {
         return { ok: false, error: "Unsupported schedule action." };
       }
       const fromDay = args.fromDay ? cleanStr(args.fromDay, 40) : undefined;
@@ -692,6 +695,18 @@
         const named = (days || []).map(d => weekdays.find(w => w.startsWith(String(d).toLowerCase().replace(/s$/, "").slice(0, 3))));
         if (!named.length || named.some(d => !d) || new Set(named).size !== named.length || named.length > 6) return { ok: false, error: "rest_days requires one to six different weekdays." };
         return { ok: true, tool: "schedule", call: { tool: "schedule", action, days:named } };
+      }
+      if (action === "travel") {
+        const when = String(args.travelWhen || "");
+        if (!["today", "tomorrow", "this-week", "next-week", "this-weekend", "next-weekend", "days"].includes(when)) return { ok: false, error: "travel requires travelWhen." };
+        const daysN = Number(args.travelDays);
+        if (when === "days" && (!Number.isInteger(daysN) || daysN < 1 || daysN > 28)) return { ok: false, error: "travel with travelWhen days requires travelDays from 1 to 28." };
+        return { ok: true, tool: "schedule", call: { tool: "schedule", action, travelWhen: when, ...(when === "days" ? { travelDays: daysN } : {}) } };
+      }
+      if (action === "easier_today") {
+        const feeling = [...new Set((Array.isArray(args.feeling) ? args.feeling : []).map(f => String(f)))];
+        if (feeling.some(f => !["poor_sleep", "low_energy", "sore"].includes(f))) return { ok: false, error: "easier_today feeling must be poor_sleep, low_energy or sore." };
+        return { ok: true, tool: "schedule", call: { tool: "schedule", action, feeling } };
       }
       if (action === "shift_days") {
         const count = Number(args.count);
