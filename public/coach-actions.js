@@ -3940,7 +3940,10 @@
     const maxOps = allowLargeScale ? 200 : 24;
     const ops = requested.slice(0, maxOps);
     const scope = SCOPES.has(proposal?.scope) ? proposal.scope : "program";
-    const targetWeek = Number.isInteger(proposal?.week) && proposal.week >= 1 && proposal.week <= (program.weeksTotal || 52) ? proposal.week : week;
+    // The calling app resolves actual calendar dates; a model-supplied week
+    // cannot move a request for that one day to a different week's workout.
+    const exactCalendarDay = scope === "tomorrow" && Number.isInteger(dow) && dow >= 0 && dow <= 6;
+    const targetWeek = !exactCalendarDay && Number.isInteger(proposal?.week) && proposal.week >= 1 && proposal.week <= (program.weeksTotal || 52) ? proposal.week : week;
     const context = program.blocks.flatMap(b => b.days.flatMap(d => d.items.map(i => i.exId)));
     let next = clone(program), rows = [], rejected = [], atomicAbort = false, affectedCount = 0;
     if (requested.length > maxOps) return {next:null,rows:[],rejected:[`A single review can contain up to ${maxOps} operations.`],scope,week:targetWeek,
@@ -3967,6 +3970,10 @@
         if (!ex) { rejected.push(`couldn’t match ${String(op.exercise).slice(0, 40)}`); atomicAbort = true; continue; }
         const [a, b] = weekRange(next, scope, currentWeek, targetWeek), blocks = isolateWeeks(next, a, b);
         const wantDay = typeof op.day === "string" ? normalize(op.day) : null;
+        if (op.op === "add" && exactCalendarDay &&
+            blocks.filter(b=>b._target).flatMap(b=>b.days).filter(d=>d.dow===dow).length !== 1) {
+          rejected.push("I couldn’t identify one saved workout on that date"); continue;
+        }
         let count = 0;
         for (const block of blocks.filter(x => x._target)) for (const day of block.days) {
           if (dow != null && day.dow !== dow) continue;
@@ -3978,16 +3985,24 @@
             day.items.splice(i, 1); count++;
             if (rows.length < 8) rows.push({label:`${day.name} · weeks ${block.weeks[0]}–${block.weeks.at(-1)}`, before:ex.n, after:"removed"});
           } else {
-            if (!wantDay || day.items.some(x => x.exId === ex.id)) continue;
+            if ((!wantDay && !exactCalendarDay) || day.items.some(x => x.exId === ex.id)) continue;
             const sets = Number(op.sets), reps = String(op.reps ?? "").trim();
-            if (!(Number.isInteger(sets) && sets >= 1 && sets <= 10) || !/^\d{1,3}(?:\s*[-–]\s*\d{1,3})?(?: min)?$/.test(reps)) { count = -1; break; }
+            const secondsTarget = exactCalendarDay && ex.p === "cardio" && /^\d{1,3} s$/.test(reps);
+            if (!(Number.isInteger(sets) && sets >= 1 && sets <= 10) || (!secondsTarget && !/^\d{1,3}(?:\s*[-–]\s*\d{1,3})?(?: min)?$/.test(reps))) { count = -1; break; }
+            if (exactCalendarDay && (ex.id.includes("-intervals") || ex.id === "treadmill-sprints") &&
+                (!/^\d{1,3} (?:min|s)$/.test(reps) || !cardioSeconds(reps) || !Number.isInteger(Number(op.rest)) || Number(op.rest) <= 0 || Number(op.rest) > 600)) {
+              rejected.push(`give the work and recovery times for ${ex.n}`); continue;
+            }
             if (day.items.length >= 14) continue;
             const concern = validateMovement?.({exercise:ex, day, operation:"add", from:null});
             if (concern) { rejected.push(String(concern)); atomicAbort = true; continue; }
             day.items.push({exId:ex.id, ex:ex.n, kind:op.kind === "cardio" || ex.p === "cardio" ? "cardio" : "acc", sets, reps,
               rest:Number(op.rest) >= 0 && Number(op.rest) <= 600 ? Number(op.rest) : 90, load:""});
             count++;
-            if (rows.length < 8) rows.push({label:`${day.name} · weeks ${block.weeks[0]}–${block.weeks.at(-1)}`, before:"", after:`add ${ex.n} ${sets}×${reps}`});
+            const interval = ex.p === "cardio" && exactCalendarDay ? cardioInterval(day.items.at(-1)) : null;
+            if (rows.length < 8) rows.push({label:`${day.name} · weeks ${block.weeks[0]}–${block.weeks.at(-1)}`, before:"",
+              after:interval ? `add ${ex.n}: ${sets} × (${interval.work} s work + ${interval.recovery} s recovery), ${sets*(interval.work+interval.recovery)/60} min total` :
+                `add ${ex.n} ${sets}×${reps}`});
           }
         }
         r = count > 0 ? {next:{...clone(next), blocks:finish(blocks)}, rows:[]} : {invalid:count < 0 ? `invalid sets or reps for ${ex.n}` : `nothing to ${op.op} for ${ex.n}${wantDay ? " on " + op.day : ""}`};
@@ -4002,7 +4017,11 @@
       if (r.invalid) { rejected.push(r.invalid.replace(/\.$/, "")); if (op.op === "replace" || op.op === "add" || op.op === "remove" || op.op === "set") atomicAbort = true; continue; }
       next = r.next; rows.push(...(r.rows || []));
     }
-    const changed = JSON.stringify(next.blocks) !== JSON.stringify(program.blocks);
+    // A single scheduled workout request that adds several sections is a
+    // bundle. Do not offer a partial save if any requested section failed.
+    const complete = !exactCalendarDay || !ops.some(o=>o?.op==="add") || !rejected.length;
+    const changed = complete && JSON.stringify(next.blocks) !== JSON.stringify(program.blocks);
+    if (!complete) rows = [];
     // Invalid operations are reported, but valid operations remain reviewable.
     // Confirmation saves only the independently validated next tree.
     return {next:changed ? next : null, rows:rows.slice(0, 12), rejected, scope, week:targetWeek, affectedCount,

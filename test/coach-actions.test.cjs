@@ -4110,3 +4110,31 @@ test("a calorie or protein target shifted by adding or taking off an amount", ()
   assert.deepEqual(C.parseNutrition("add 15g of protein to my goal"), { protein: { delta: 15 } });
   assert.equal(C.parseNutrition("add 200 calories"), null);
 });
+
+test("calendar-scoped Coach can review both new exercises on the resolved day without asking a weekday again", () => {
+  const p = program();
+  const source = JSON.stringify(p);
+  const proposal = {scope:"tomorrow", week:3, operations:[
+    {op:"add", exercise:"spin-bike-steady", sets:3, reps:"10 min", rest:0},
+    {op:"add", exercise:"spin-bike-intervals", sets:5, reps:"1 min", rest:120},
+  ]};
+  const opts = {currentWeek:1, week:1, dow:1};
+  const plan = C.applyOperations(p, proposal, opts, LIB);
+  assert.deepEqual(plan.rejected, []);
+  const target = plan.next.blocks.find(b=>b.weeks.includes(1)).days.find(d=>d.dow===1);
+  assert.deepEqual(target.items.slice(-2).map(x=>[x.exId,x.sets,x.reps]), [
+    ["spin-bike-steady",3,"10 min"], ["spin-bike-intervals",5,"1 min"],
+  ]);
+  assert.deepEqual(C.cardioInterval(target.items.at(-1)), {work:60,recovery:120});
+  assert.equal(plan.week, 1);
+  const incomplete = {...proposal,operations:[proposal.operations[0], {...proposal.operations[1],rest:0}]};
+  assert.equal(C.applyOperations(p,incomplete,opts,LIB).next,null);
+  assert.equal(JSON.stringify(p),source);
+  assert.deepEqual(plan.next.blocks.find(b=>b.weeks.includes(3)).days, p.blocks[0].days);
+  const blocked = C.applyOperations(p,proposal,{...opts,validateMovement:({exercise})=>
+    exercise.id==="spin-bike-intervals"?"Bike intervals not available":null},LIB);
+  assert.equal(blocked.next,null);
+  assert.match(blocked.rejected.join(" "),/not available/);
+  assert.equal(C.applyOperations(p,{...proposal,scope:"program"},opts,LIB).next,null);
+  assert.equal(C.applyOperations(p,proposal,{currentWeek:1,week:1},LIB).next,null);
+});
