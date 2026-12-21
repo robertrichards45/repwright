@@ -14,6 +14,8 @@ Every authorized user-facing capability must follow:
 4. **1-to-1 Schema-to-Executor Parity:** Every `beyondrep_*` tool in `UNIFIED_REALTIME_TOOLS` must have a matching executor branch in `coachExecuteUnifiedTool`.
 5. **Verified Persistence Only:** Never report `saved: true` or success unless storage write succeeded (`compareAndPut*` / `RWDB.put`) and independent readback (`RWDB.get`) confirmed the expected state.
 6. **Typed and Voice Parity:** Typed Coach, Live Voice, and Guided Coach must converge on the same structured tool schemas and authoritative handlers.
+8. **No narrower handler intercepts the AI:** Local handlers may answer reads, log sets and run full engine edits instantly (offline, during a workout, and to keep simple turns free). A local handler that can only do a narrower version of a request (e.g. "add a day" offered only as repeating an existing workout) must not intercept it when the AI is available (`cloudCoachUsable()`), and a local wording refusal is handed to the AI instead of shown (`coachChangeTurnWithFallback`). Enforced by `test/coach-plan-editor.test.cjs`.
+9. **General plan editor:** Any change to what is on planned days goes through `beyondrep_plan_edit` → `RWCoachActions.planEdit` → `coachProgramWrite` (whole edit or nothing; untouched days and past weeks unchanged; read-back; undo). Never answer that a plan change "can't be done" when it can be expressed as day contents.
 7. **Participant Isolation:** `forOther` program creation and follow-up edits (`programName` / `programId`) must never leak owner profile/history or overwrite `S.activeProgramId`.
 
 ## 3. New User-Facing Feature Rule
