@@ -24920,11 +24920,18 @@ async function coachChangeTurnInner(q, stage = "all") {
   if(trainingDays){
     const p=prog();
     if(!p){await coachPost(q,"You don’t have a saved program to change yet. Start one in Plan, or ask me to build one.");return true;}
-    const names=trainingDays.dows.map(d=>DOWL[d]),list=names.length>2?`${names.slice(0,-1).join(", ")} and ${names.at(-1)}`:names.join(" and ");
+    const join=names=>names.length>2?`${names.slice(0,-1).join(", ")} and ${names.at(-1)}`:names.join(" and ");
+    const list=join(trainingDays.dows.map(d=>DOWL[d])),rest=trainingDays.rest?join([...trainingDays.rest].sort((a,b)=>(a+6)%7-(b+6)%7).map(d=>DOWL[d])):null;
     // The review is for the weeks after this one: if a new program week starts before it's confirmed, ask again.
-    const offeredWeek=curWeek();
-    await offerProgramPlan(q,C.planTrainingDays(p,{dows:trainingDays.dows,currentWeek:offeredWeek}),
-      {title:`Train on ${list}`,label:"From next week",reason:"Each workout keeps its exercises and its place in the week's order. This week stays as it is, so nothing already done or running moves.",
+    const offeredWeek=curWeek(),plan=C.planTrainingDays(p,{dows:trainingDays.dows,currentWeek:offeredWeek});
+    // "Make Wednesday and Sunday my rest days" leaves the other weekdays to train on, so the count is said in rest days.
+    if(rest&&plan.reason==="count"){
+      const off=7-plan.planDays;
+      await coachPost(q,`Your plan has ${plan.planDays} training ${plan.planDays===1?"day":"days"} a week, so it has ${off} rest ${off===1?"day":"days"}, not ${trainingDays.rest.length}. Name ${off} rest ${off===1?"day":"days"}, or say “make my plan ${trainingDays.dows.length} days a week” first. Nothing changed.`);
+      return true;
+    }
+    await offerProgramPlan(q,plan,
+      {title:rest?`Make ${rest} your rest days`:`Train on ${list}`,label:"From next week",reason:"Each workout keeps its exercises and its place in the week's order. This week stays as it is, so nothing already done or running moves.",
         revalidate:async()=>curWeek()===offeredWeek,revalidateFailure:"A new training week has started since this review. Ask again so this week stays as it is. Nothing changed."});
     return true;
   }
