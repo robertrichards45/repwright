@@ -207,4 +207,38 @@ test('behavioral E2E: askCloudCoach executes read -> follow-up unifiedTools -> c
   assert.equal(aiRequests.length,priorLen);
   assert.equal(drafts.at(-1),'Duplicate tab test');
   assert.match(toasts.at(-1),/another tab/i);
+
+  // 5. Workout pause/resume/undo, navigate, and music status with persisted readback
+  const pausedW=await ctx.coachExecuteUnifiedTool('workout',{action:'pause'});
+  assert.equal(pausedW.ok,true);assert.equal(pausedW.saved,true);assert.ok(kv.get('active').pausedAt>0);
+  const resumedW=await ctx.coachExecuteUnifiedTool('workout',{action:'resume'});
+  assert.equal(resumedW.ok,true);assert.equal(resumedW.saved,true);assert.equal(kv.get('active').pausedAt,undefined);
+  ctx.ACTIVE.exercises[0].sets[0].done=true;
+  const undoneW=await ctx.coachExecuteUnifiedTool('workout',{action:'undo'});
+  assert.equal(undoneW.ok,true);assert.equal(undoneW.saved,true);assert.equal(kv.get('active').exercises[0].sets[0].done,false);
+  const nav=await ctx.coachExecuteUnifiedTool('navigate',{screen:'library'});
+  assert.equal(nav.ok,true);assert.equal(ctx.location.hash,'#library');
+  const mus=await ctx.coachExecuteUnifiedTool('music',{action:'status'});
+  assert.equal(mus.ok,true);
+});
+
+test('coachRunToolNext clears queue and posts safe error if an action throws',async()=>{
+  const posted=[];
+  const ctx=vm.createContext({
+    Date,
+    pendingCoachChange:()=>null,
+    coachChangeQuestion:null,
+    coachPost:async(_w,m)=>posted.push(m),
+    coachRunCommand:async text=>{
+      if(text==='boom')throw new Error('storage exploded');
+      posted.push('ran '+text);
+      return {ok:true};
+    },
+  });
+  const source=app.slice(app.indexOf('let coachToolQueue=null;'), app.indexOf('// Hybrid model routing'));
+  vm.runInContext(source+'\nfunction getQueue(){return coachToolQueue;}',ctx);
+  await ctx.coachRunToolActions([{tool:'command',text:'boom'},{tool:'command',text:'never'}]);
+  assert.equal(ctx.getQueue(),null);
+  assert.equal(posted.length,1);
+  assert.match(posted[0],/error running that step/i);
 });

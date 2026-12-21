@@ -522,6 +522,12 @@ const server = http.createServer(async (req, res) => {
         const r = REPAIR_PIPELINE.importAuditFindings(CODEX_AUDIT_FINDINGS);
         return send(res, 200, r, undefined, noStore);
       }
+      if (p === "/api/owner/repairs/github-maintenance" && req.method === "POST") {
+        let body = {}; try { body = await readBody(req, 4000); } catch {}
+        const branch = typeof body?.branch === "string" && /^[A-Za-z0-9_./-]{1,80}$/.test(body.branch) ? body.branch : "main";
+        const r = await REPAIR_PIPELINE.runGitHubMaintenance({ branch, autoDispatch: body?.autoDispatch === true });
+        return send(res, 200, r, undefined, noStore);
+      }
       if (p === "/api/owner/automation" && req.method === "GET") {
         const requests = requestGate.status();
         const openSupportTickets = FEEDBACK.enabled ? FEEDBACK.list({ status: "open", limit: 500 }).length : 0;

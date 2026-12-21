@@ -21377,7 +21377,13 @@ async function coachRunToolNext(){
   try{
     while(coachToolQueue===q&&q.rest.length&&Date.now()-q.at<10*60e3){
       if(pendingCoachChange()||coachChangeQuestion)return;
-      await coachRunToolAction(q.rest.shift());
+      try{
+        await coachRunToolAction(q.rest.shift());
+      }catch{
+        if(coachToolQueue===q)coachToolQueue=null;
+        await coachPost(null,"Coach hit an error running that step, so remaining steps were stopped.");
+        break;
+      }
     }
     if(coachToolQueue===q)coachToolQueue=null;
   }finally{q.draining=false;}
