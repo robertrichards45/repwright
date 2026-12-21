@@ -24892,6 +24892,16 @@ async function coachChangeTurnInner(q, stage = "all") {
   const intensity=C.parseIntensity(q);
   if(intensity){await coachIntensity(q,intensity);return true;}
   // "Move tomorrow's workout to Friday" names one date: that weekday's workout, this week only.
+  // "I want to train Monday, Wednesday and Friday": every planned workout moves onto those weekdays, in order, from next week.
+  const trainingDays=C.parseTrainingDays(q);
+  if(trainingDays){
+    const p=prog();
+    if(!p){await coachPost(q,"You don’t have a saved program to change yet. Start one in Plan, or ask me to build one.");return true;}
+    const names=trainingDays.dows.map(d=>DOWL[d]),list=names.length>2?`${names.slice(0,-1).join(", ")} and ${names.at(-1)}`:names.join(" and ");
+    await offerProgramPlan(q,C.planTrainingDays(p,{dows:trainingDays.dows,currentWeek:curWeek()}),
+      {title:`Train on ${list}`,label:"From next week",reason:"Each workout keeps its exercises and its place in the week's order. This week stays as it is, so nothing already done or running moves."});
+    return true;
+  }
   // "Can we move tomorrow's workout to Friday?" is the same request asked politely.
   let dayMoveWords=/^(?:can|could) (?:we|you|i) (?:please )?(?:move|switch|shift|push|swap)\b/i.test(q)?q.replace(/^(?:can|could) (?:we|you|i) (?:please )?/i,"").replace(/\?\s*$/,""):q;
   const relativeDay=/\b(today|tomorrow)(?:'s|’s|s)? (workout|session|training)\b/i.exec(q);
