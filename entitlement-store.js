@@ -103,6 +103,7 @@ function createEntitlementStore(filePath = "", { now = () => new Date() } = {}) 
   }
 
   function grantLifetimeElite({ subject, actor = "owner", reason = "Founding tester" } = {}) {
+    return withDiskLock(() => {
     const id = String(subject || "").trim();
     if (!/^[A-Za-z0-9_-]{1,96}$/.test(id)) return { ok: false, error: "Valid subject is required." };
     const existing = state.grants.find(
@@ -138,9 +139,11 @@ function createEntitlementStore(filePath = "", { now = () => new Date() } = {}) 
       return { ok: false, error: "Durable entitlement write failed." };
     }
     return { ok: true, grant };
+    });
   }
 
   function revokeGrant({ subject, grantId, actor = "owner", reason = "Owner revoked" } = {}) {
+    return withDiskLock(() => {
     const id = String(subject || "").trim();
     const g = state.grants.find(x => (grantId ? x.id === grantId : x.subject === id && x.status === "active"));
     if (!g) return { ok: false, error: "Active grant not found." };
@@ -161,6 +164,7 @@ function createEntitlementStore(filePath = "", { now = () => new Date() } = {}) 
       return { ok: false, error: "Durable entitlement revocation write failed." };
     }
     return { ok: true, grant: g };
+    });
   }
 
   function recordPurchase({ subject, tier, transactionId, expiresAtMs, familyShared = false } = {}) {
@@ -266,6 +270,7 @@ function createEntitlementStore(filePath = "", { now = () => new Date() } = {}) 
   }
 
   function revokeByTransaction(transactionId, reason = "Apple REVOKE/REFUND") {
+    return withDiskLock(() => {
     const tx = String(transactionId || "").trim();
     if (!tx) return { ok: false, changed: false, error: "Transaction ID is required." };
     const hadRevokedTx = Object.prototype.hasOwnProperty.call(state.revokedTransactions, tx);
@@ -297,9 +302,11 @@ function createEntitlementStore(filePath = "", { now = () => new Date() } = {}) 
       return { ok: false, changed: false, error: "Durable transaction revocation write failed." };
     }
     return { ok: true, changed };
+    });
   }
 
   function applyRenewal({ transactionId, originalTransactionId, tier, expiresAtMs, notificationType = "DID_RENEW" } = {}) {
+    return withDiskLock(() => {
     const tx = String(transactionId || "").trim();
     const orig = String(originalTransactionId || tx).trim();
     if (!tx || !VALID_TIERS.has(tier) || !Number.isSafeInteger(expiresAtMs)) {
@@ -356,6 +363,7 @@ function createEntitlementStore(filePath = "", { now = () => new Date() } = {}) 
       return { ok: false, error: "Durable renewal write failed." };
     }
     return { ok: true, subject, entitlements: resolveForAccount(subject) };
+    });
   }
 
   function purgeSubject(subject) {

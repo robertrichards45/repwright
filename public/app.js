@@ -2254,7 +2254,7 @@ VIEWS.today = () => {
     ${coach}
     ${eventTodayCard()}${nativeUpdateCard()}
     <div class="today-feature-grid">
-      ${formCheckEnabled() ? `<a class="today-feature today-photo-surface" href="#camera"${photo(cat === "lower" ? "upper" : "lower")}>${ic("camera",22)}<span><b>Camera coach</b><small>Check your form</small></span>${ic("chev",16)}</a>` : ""}
+      <a class="today-feature today-photo-surface" href="${formCheckEnabled() ? "#camera" : "#scan"}"${photo(cat === "lower" ? "upper" : "lower")}>${ic("camera",22)}<span><b>${formCheckEnabled() ? "Camera coach" : "Equipment scanner"}</b><small>${formCheckEnabled() ? "Check your form" : "Scan your gym"}</small></span>${ic("chev",16)}</a>
       <a class="today-feature today-photo-surface" href="#photos"${photo(cat === "full" ? "cardio" : "full")}>${ic("image",22)}<span><b>Progress photos</b><small>Compare your progress</small></span>${ic("chev",16)}</a>
     </div>
     <nav class="today-shortcuts" aria-label="Workout shortcuts">
@@ -21412,7 +21412,7 @@ async function askCloudCoach(q) {
     const outgoing = window.RWMemory?.outboundChat?.(pending) ?? [{role:"user",content:q}];
     coachAiTodayPending = null; coachAskingQ = q;
     const tier = coachModelTier(q);
-    let r = await aiCall({task:"coach",system:coachSystem(q),messages:outgoing,tier},"the AI coach");
+    let r = await aiCall({task:"coach",system:coachSystem(q),messages:outgoing,tier,unifiedTools:true},"the AI coach");
     if (CHAT !== pending) return; // This tab started a new chat while the request was in flight.
     // App tools: reads are answered from this device and the AI replies again with the data (one extra round at most).
     let tools = coachExtractTools(r.text);
