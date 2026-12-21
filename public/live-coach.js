@@ -1300,7 +1300,7 @@ window.RWLiveCoach = (() => {
           let rolloverCount = current.rolloverCount || 0;
           const tryRollover = (deferred = false) => {
             if (call !== current) return;
-            const canRoll = commandTurn && rolloverCount < MAX_WORKOUT_ROLLOVERS && !current.muted &&
+            const canRoll = commandTurn && wakeStart && rolloverCount < MAX_WORKOUT_ROLLOVERS && !current.muted &&
               !liveStartBlocked() && mayStart() && !document.hidden && dialog.isConnected && navigator.onLine !== false;
             if (!canRoll) {
               stop("Live voice reached its conversation limit. Start it again when you’re ready.", "limit");
@@ -1314,11 +1314,11 @@ window.RWLiveCoach = (() => {
             stop("Continuing live voice session for your workout…", "rollover");
             void connect(true, nextRoll);
           };
-          const sessionLimitMin = commandTurn ? LIVE_WORKOUT_LIMIT_MINUTES : LIVE_LIMIT_MINUTES;
+          const sessionLimitMin = LIVE_LIMIT_MINUTES;
           if (limitNotice) current.limitWarning = setTimeout(() => {
             if (call !== current) return;
             limitNotice.hidden = false;
-            limitNotice.textContent = commandTurn && rolloverCount < MAX_WORKOUT_ROLLOVERS
+            limitNotice.textContent = commandTurn && wakeStart && rolloverCount < MAX_WORKOUT_ROLLOVERS
               ? "Live voice will refresh seamlessly in about a minute to keep your workout connected."
               : "Live voice reaches its call limit in about a minute.";
           }, (sessionLimitMin - 1) * 60000);

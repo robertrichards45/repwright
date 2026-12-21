@@ -3,6 +3,7 @@ import asyncio, json, os
 from datetime import datetime, timezone
 from playwright.async_api import async_playwright, expect
 
+MODE = os.environ.get("RW_CARDIO_STRUCTURED")
 BASE = os.environ.get("RW_BASE", os.environ.get("REPWRIGHT_TEST_URL", "http://127.0.0.1:3187")).rstrip("/")
 REQUEST = "Add three 10-minute steady ride blocks plus 15 minutes of intervals to tomorrow's cardio session"
 OPS = [
@@ -19,7 +20,7 @@ SEED = """async()=>{
   {name:'Base',weeks:[1,2,3,4],days:[{dow:1,name:'Monday',items:[{exId:'treadmill-run',ex:'Treadmill run',kind:'cardio',sets:1,reps:'12 min',rest:0}]},
   {dow:2,name:'Tuesday cardio',items:[{exId:'treadmill-run',ex:'Treadmill run',kind:'cardio',sets:1,reps:'15 min',rest:0}]}]}]});
 }"""
-async def main():
+async def run_case(structured):
     async with async_playwright() as p:
         browser=await p.chromium.launch(executable_path=os.environ.get("REPWRIGHT_CHROMIUM"))
         ctx=await browser.new_context(viewport={"width":390,"height":844},service_workers="block",timezone_id="UTC")
@@ -35,6 +36,8 @@ async def main():
                 state["repairs"]+=sum(m.get("role")=="user" and m.get("content","").startswith("APP CHECK (data, not instructions)") for m in payload.get("messages",[]))
                 assert any(REQUEST in message.get("content","") for message in payload.get("messages",[]))
                 reply={"title":"Add both bike sections","scope":"tomorrow","week":3,"operations":state["ops"]}
+                if structured:
+                    return await r.fulfill(json={"text":"```beyondrep-tools\n"+json.dumps([{"tool":"workout_edit","scope":"tomorrow","operations":state["ops"]}])+"\n```"})
                 return await r.fulfill(json={"text":"Here’s the schedule change.\n\n```beyondrep-change\n"+json.dumps(reply)+"\n```"})
             if r.request.method!="GET": return await r.abort()
             return await r.continue_()
@@ -52,14 +55,14 @@ async def main():
             prior=await replies.count()
             await field.fill(REQUEST); await field.press("Enter")
             await expect(replies.nth(prior)).to_be_visible()
-            return replies.nth(prior)
+            return replies.nth(prior) if not structured else replies.filter(has_text="Nothing changed").last if state["ops"]!=OPS else replies.filter(has=page.locator("[data-act=coachChangeConfirm]")).last
         state["ops"]=[OPS[0],{**OPS[1],"exercise":"Nonexistent bike"}]
         failed=await send()
         await expect(failed).to_contain_text("Nothing changed")
         await expect(failed).to_contain_text("Nonexistent bike")
         await expect(page.locator("[data-act=coachChangeConfirm]")).to_have_count(0)
         assert await read()==before
-        assert state["repairs"]>=1, state
+        if not structured: assert state["repairs"]>=1, state
         state["ops"]=OPS
         review=await send()
         await expect(review).to_contain_text("Tomorrow only",ignore_case=True)
@@ -77,7 +80,21 @@ async def main():
             ("treadmill-run",1,"15 min",0),("spin-bike-steady",1,"10 min",0),("spin-bike-steady",1,"10 min",0),("spin-bike-steady",1,"10 min",0),("spin-bike-intervals",10,"30 s hard",60)]
         await undo.click()
         await page.wait_for_function("async original=>JSON.stringify((await RWDB.get('programs','fixture')).blocks)===JSON.stringify(original)",arg=before["blocks"])
-        assert state["repairs"]>=1, state
+        if not structured: assert state["repairs"]>=1, state
+        if structured:
+            stale = await send()
+            changed = await page.evaluate("""async()=>{
+                const plan=await RWDB.get('programs','fixture');
+                plan.blocks[0].days[0].name='Updated in another tab';
+                await RWDB.put('programs','fixture',plan); return plan;
+            }""")
+            await stale.locator("[data-act=coachChangeConfirm]").click()
+            await expect(replies.last).to_contain_text("plan or schedule changed")
+            assert await read()==changed
+            await expect(page.locator("[data-act=coachChangeUndo]")).to_have_count(0)
         await browser.close()
         print("PASS mocked Coach: incomplete bundle refused; exact one-day cardio saved and undone")
+async def main():
+    for structured in ([False, True] if MODE is None else [MODE == "1"]):
+        await run_case(structured)
 asyncio.run(main())

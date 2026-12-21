@@ -21072,29 +21072,17 @@ async function coachExecuteUnifiedTool(name, rawArgs = {}) {
       render();
       return { ok: true, saved: false, pending: true, text: "Prepared your workout update for review." };
     }
-    if (typeof RWCoachActions?.applyOperations === "function" && typeof prog === "function" && prog()) {
-      const p = prog();
-      const ctxInfo = { currentWeek: Number(S?.week) || 1, week: Number(S?.week) || 1, dow: new Date().getDay(), units: S?.settings?.units || "lb" };
-      const normalizedOps = (c.operations || []).map(o => {
-        if (!o || typeof o !== "object") return o;
-        if (o.op === "swap") return { ...o, op: "replace", from: o.from || o.exercise || o.target, to: o.to || o.replacement };
-        return o;
-      });
-      const res = RWCoachActions.applyOperations(p, { scope: c.scope, operations: normalizedOps }, ctxInfo, typeof EX !== "undefined" ? EX : []);
-      if (res?.rejected?.length && !res?.rows?.length) {
-        return { ok: false, saved: false, text: res.rejected[0]?.reason || "Could not apply those structured operations." };
-      }
-      if (typeof offerCoachChange === "function" && res?.next) {
-        await offerCoachChange(null, { title: `Structured ${c.scope} update`, scopeLabel: c.scope, rows: res.rows || [] }, async () => {
-          await RWDB.put("programs", p.id, res.next);
-          const back = await RWDB.get("programs", p.id).catch(() => null);
-          if (!back) return { ok: false, message: "Could not verify saved program update." };
-          if (typeof PROGS === "object" && PROGS) PROGS[p.id] = back;
-          return { ok: true, message: `Saved ${c.scope} program update.` };
-        });
-        return { ok: true, saved: false, pending: true, text: `Prepared ${res.rows?.length || c.operations.length} ${c.scope} update(s) for review.` };
-      }
-      return { ok: true, saved: false, text: `Validated ${res?.rows?.length || 0} ${c.scope} operation(s).` };
+    const p = prog();
+    if (p) {
+      const operations = c.operations.map(o => o.op === "swap"
+        ? {...o, op:"replace", from:o.from || o.exercise || o.target, to:o.to || o.replacement}
+        : o);
+      // Structured tool calls and conversational change blocks use the same
+      // calendar, movement rules, compare-and-write, and verified Undo.
+      const review = coachCloudPlanChange({scope:c.scope, operations}, "", p);
+      if (!review.change) return {ok:false, saved:false, text:review.content.trim() || "Nothing changed."};
+      await coachPost(null, review.content.trim() || `${review.change.title}. Review before saving.`, {change:review.change});
+      return {ok:true, saved:false, pending:true, text:"Prepared the workout changes for review."};
     }
     return { ok: false, saved: false, text: "No active workout or saved program is available for structured edits." };
   }
@@ -24409,6 +24397,9 @@ function coachCloudChange(text) {
     const shown = showTodayChanges(ACTIVE, changes, proposal.reason || "", null, proposal.title || "Coach’s change for today");
     return {content:content + (shown?.diff?.length ? "\n\nReview the change for today’s workout and tap Accept to apply it." : `\n\nI couldn’t apply that to today’s workout${shown?.rejected?.length ? `: ${shown.rejected.slice(0,3).join("; ")}` : ""}. Nothing changed.`)};
   }
+  return coachCloudPlanChange(proposal, content, p);
+}
+function coachCloudPlanChange(proposal, content, p) {
   if (!p) return {content:content + "\n\nYou don’t have a saved program yet, so there’s nothing to change. Build one in Plan first."};
   const tomorrow = addDays(trainingDate(), 1);
   // "Today" with no workout open is today's planned workout: changed for this one day, the rest of the plan stays.
@@ -25161,11 +25152,18 @@ async function coachChangeTurnInner(q, stage = "all") {
   if(trainingDays){
     const p=prog();
     if(!p){await coachPost(q,"You don’t have a saved program to change yet. Start one in Plan, or ask me to build one.");return true;}
-    const names=trainingDays.dows.map(d=>DOWL[d]),list=names.length>2?`${names.slice(0,-1).join(", ")} and ${names.at(-1)}`:names.join(" and ");
+    const join=names=>names.length>2?`${names.slice(0,-1).join(", ")} and ${names.at(-1)}`:names.join(" and ");
+    const list=join(trainingDays.dows.map(d=>DOWL[d])),rest=trainingDays.rest?join([...trainingDays.rest].sort((a,b)=>(a+6)%7-(b+6)%7).map(d=>DOWL[d])):null;
     // The review is for the weeks after this one: if a new program week starts before it's confirmed, ask again.
-    const offeredWeek=curWeek();
-    await offerProgramPlan(q,C.planTrainingDays(p,{dows:trainingDays.dows,currentWeek:offeredWeek}),
-      {title:`Train on ${list}`,label:"From next week",reason:"Each workout keeps its exercises and its place in the week's order. This week stays as it is, so nothing already done or running moves.",
+    const offeredWeek=curWeek(),plan=C.planTrainingDays(p,{dows:trainingDays.dows,currentWeek:offeredWeek});
+    // "Make Wednesday and Sunday my rest days" leaves the other weekdays to train on, so the count is said in rest days.
+    if(rest&&plan.reason==="count"){
+      const off=7-plan.planDays;
+      await coachPost(q,`Your plan has ${plan.planDays} training ${plan.planDays===1?"day":"days"} a week, so it has ${off} rest ${off===1?"day":"days"}, not ${trainingDays.rest.length}. Name ${off} rest ${off===1?"day":"days"}, or say “make my plan ${trainingDays.dows.length} days a week” first. Nothing changed.`);
+      return true;
+    }
+    await offerProgramPlan(q,plan,
+      {title:rest?`Make ${rest} your rest days`:`Train on ${list}`,label:"From next week",reason:"Each workout keeps its exercises and its place in the week's order. This week stays as it is, so nothing already done or running moves.",
         revalidate:async()=>curWeek()===offeredWeek,revalidateFailure:"A new training week has started since this review. Ask again so this week stays as it is. Nothing changed."});
     return true;
   }
@@ -28858,7 +28856,7 @@ async function askUnwatched(q,{typedHere=false}={}) {
     }
     const allowLegacyLocalEdit = !!pendingCoachChange() || !cloudCoachUsable();
     if(allowLegacyLocalEdit&&await coachGroundedTypedSwap(q))return;
-    if(allowLegacyLocalEdit&&await coachChangeTurn(q,"answers"))return;
+    if((!!coachChangeQuestion||allowLegacyLocalEdit)&&await coachChangeTurn(q,"answers"))return;
     if(allowLegacyLocalEdit&&(coachScopedDurationRequest(q)||coachSetPairRequested(q)||coachActivePhaseRequest(q)||coachFuturePhaseRequest(q)||coachUnscopedPhaseRequest(q)||coachBulkLiftRequest(q)||coachFutureLiftRequest(q)||coachBulkCardioRequest(q)||RWCoachActions.parseCardioSplit(q)||RWCoachActions.parseCardioSection(q))&&await coachChangeTurn(q,"requests"))return;
     const liftCountRead=coachCurrentLiftCountRequested(q);
     if(liftCountRead){
