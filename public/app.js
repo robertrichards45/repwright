@@ -1431,8 +1431,8 @@ async function handleWatchAction(detail) {
   if (!window.RW_NATIVE?.watch || typeof detail?.key !== "string") return;
   const actionId = typeof detail.actionId === "string" && detail.actionId ? detail.actionId : null;
   if (actionId) {
-    if (seenWatchActionIds.has(actionId)) { ackWatchAction(actionId, "duplicate"); return; }
-    seenWatchActionIds.add(actionId);
+    if (seenWatchActionIds.has(detail.actionId)) { ackWatchAction(actionId, "duplicate"); return; }
+    seenWatchActionIds.add(detail.actionId);
     if (seenWatchActionIds.size > 200) seenWatchActionIds.delete(seenWatchActionIds.values().next().value);
   }
   if (detail.action === "startWorkout" || detail.action === "workoutEnded") {

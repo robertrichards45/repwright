@@ -1,5 +1,5 @@
 const test=require('node:test'), assert=require('node:assert/strict'), fs=require('node:fs'), vm=require('node:vm');
-const app=fs.readFileSync(require('node:path').join(__dirname,'../public/app.js'),'utf8');
+const app=fs.readFileSync(require('node:path').join(__dirname,'../public/app.js'),'utf8').replace(/\r\n/g,'\n');
 function harness(perform){
   const source=app.slice(app.indexOf('let coachToolQueue=null;'), app.indexOf('// Hybrid model routing'));
   const ctx=vm.createContext({Date,Set,COACH_TOOL_NAMES:new Set(['timer']),pendingCoachChange:()=>ctx.review,coachChangeQuestion:null,
