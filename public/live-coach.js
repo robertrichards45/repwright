@@ -1,10 +1,12 @@
 window.RWLiveCoach = (() => {
   const LIVE_IDLE_SECONDS = 60;
+  const LIVE_WORKOUT_IDLE_SECONDS = 180;
   const LIVE_IDLE_GRACE_MS = 12000;
   const RECENT_SPEECH_MS = 5000;
   const LIVE_LIMIT_MINUTES = 12;
+  const LIVE_WORKOUT_LIMIT_MINUTES = 45;
   const LIVE_POLICY_REFRESH_MS = 60000;
-  const FEEDBACK_LISTEN_MS = 10000;
+  const FEEDBACK_LISTEN_MS = 20000;
   const LIVE_RECONNECT_GRACE_MS = 8000;
   // Both sides of the recent live conversation, kept in memory only (never stored), so a call that ended on
   // the idle timer, or a voice sheet closed and reopened, picks up where it left off for a short while.
@@ -1041,6 +1043,16 @@ window.RWLiveCoach = (() => {
       }catch{}finally{current.actionsDraining=false;}
     }
     async function runChangeTool(current, data, valid, source) {
+      const ledger = current.ledger;
+      const claim = ledger ? ledger.claim(data.call_id, data.name) : { kind: "new" };
+      if (claim.kind === "replay" || claim.kind === "rejected") {
+        if (!valid()) return false;
+        try {
+          const out = claim.kind === "replay" ? claim.result : { say: claim.result, saved: false };
+          current.events.send(JSON.stringify({ type: "conversation.item.create", item: { type: "function_call_output", call_id: data.call_id, output: JSON.stringify(out) } }));
+          return true;
+        } catch { return false; }
+      }
       let args = null;
       try { args = JSON.parse(data.arguments); } catch {}
       let result;
@@ -1063,6 +1075,7 @@ window.RWLiveCoach = (() => {
       const output = result ? {say:result.text, saved:result.saved === true, awaitingAnswer:result.pending === true}
         : {say:"I couldn’t check that against your records. Ask me again or type it in Coach.", saved:false};
       try {
+        if (ledger) ledger.finish(data.call_id, output);
         current.events.send(JSON.stringify({type:"conversation.item.create", item:{type:"function_call_output", call_id:data.call_id, output:JSON.stringify(output)}}));
         if (result) { startIdleCountdown(current); controls(); }
         return true;
@@ -1075,8 +1088,12 @@ window.RWLiveCoach = (() => {
     }
     function startIdleCountdown(current) {
       clearTimeout(current.idleTimer);
+      const idleLimitSec = commandTurn ? LIVE_WORKOUT_IDLE_SECONDS : LIVE_IDLE_SECONDS;
+      const idleMsg = commandTurn
+        ? "Live voice ended after 3 minutes without conversation. Start it again when you’re ready."
+        : "Live voice ended after a minute without conversation. Start it again when you’re ready.";
       const endIdle = () => {
-        if (call === current) stop("Live voice ended after a minute without conversation. Start it again when you’re ready.", "idle");
+        if (call === current) stop(idleMsg, "idle");
       };
       current.idleTimer = setTimeout(() => {
         if (call !== current) return;
@@ -1087,7 +1104,7 @@ window.RWLiveCoach = (() => {
         if (current.reconnectTimer == null && (awaitingReply || current.outputSpeech)) {
           current.idleTimer = setTimeout(endIdle,LIVE_IDLE_GRACE_MS);
         } else endIdle();
-      }, LIVE_IDLE_SECONDS * 1000);
+      }, idleLimitSec * 1000);
     }
 
     function updateCallMic(current) {
@@ -1168,7 +1185,9 @@ window.RWLiveCoach = (() => {
       stopPlayback();
       audio.muted = false;
       const selected = selection();
+      const VG = window.RWCoachVoiceGuard;
       const current = {abort:new AbortController(), greet:!greeted, startedAt:Date.now(),toolCalls:new Set(),seenResponses:new Set(),seenTranscripts:new Set(),
+        ledger:VG?.ToolCallLedger ? new VG.ToolCallLedger() : null,
         interruption:0,requiresRememberedLive:!explicitConsent};
       try{window.RWCoachAudioSession?.shared?.acquire?.("live_voice","live_voice",{duck:false,force:true});}catch{}
       const online = () => restoreConnection(current);
@@ -1276,14 +1295,15 @@ window.RWLiveCoach = (() => {
           if(endIfEmergencyPaused(current))return;
           scheduleLivePolicyCheck(current);
           startIdleCountdown(current);
+          const sessionLimitMin = commandTurn ? LIVE_WORKOUT_LIMIT_MINUTES : LIVE_LIMIT_MINUTES;
           if (limitNotice) current.limitWarning = setTimeout(() => {
             if (call !== current) return;
             limitNotice.hidden = false;
             limitNotice.textContent = "Live voice reaches its call limit in about a minute.";
-          }, (LIVE_LIMIT_MINUTES - 1) * 60000);
+          }, (sessionLimitMin - 1) * 60000);
           current.limitTimer = setTimeout(() => {
             if (call === current) stop("Live voice reached its conversation limit. Start it again when you’re ready.", "limit");
-          }, LIVE_LIMIT_MINUTES * 60000);
+          }, sessionLimitMin * 60000);
           mute.hidden = false;
           updateCallMic(current);
           if (current.reconnectTimer == null) status.textContent = "Connected. Ask your coach a question.";
@@ -1414,6 +1434,9 @@ window.RWLiveCoach = (() => {
               if (typeof data.item_id === "string") current.seenTranscripts?.add(data.item_id);
               const slot = history.find(t => t.itemId && t.itemId === data.item_id);
               const text = typeof data.transcript === "string" ? data.transcript.trim().slice(0,600) : "";
+              const VG = window.RWCoachVoiceGuard;
+              const lastAssistant = history.slice().reverse().find(t => t.role === "assistant")?.content || "";
+              if (text && VG && (!VG.usableVoiceTranscript(text) || VG.isPlaybackEcho(text, lastAssistant))) break;
               if (slot) { slot.content = text; delete slot.itemId; carried.at = Date.now();
                 try { if (text) window.RWMemoryClient?.recordTurns?.([{role:"user", content:text, channel:"voice"}], {channel:"voice", autoExtract:true})?.catch?.(()=>{}); } catch {}
               }
