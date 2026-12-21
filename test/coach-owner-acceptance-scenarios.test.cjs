@@ -86,10 +86,21 @@ function buildCoachExecutorHarness({ initialProgs, activeId = "p5", activeWorkou
     coachFoodLogEdit: async (_q, req) => { foodEdits.push(req); },
     coachProfileFields: async (_q, req) => { profileCalls.push(req); },
     coachMemoryTurn: async (_q, text, parsed) => { memoryCalls.push({ text, parsed }); },
+    // The real plan editor and the real verified program write (add_day and plan_edit save through them).
+    DOWL: ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"],
+    route: () => "coach",
+    editBuf: null,
+    planEditSaving: false,
+    releaseUntouchedPlanDraft: () => {},
+    snapshot: (p, label) => { p.revisions = [{ at: Date.now(), label }, ...(p.revisions || [])]; },
     Date, Math, Number, String, Set, Array, Object, JSON,
   };
+  ctx.RWDB.programLockConflict = () => null;
   vm.createContext(ctx);
   vm.runInContext(
+    slice("const dayFor = (p, wk, dow) =>", "\n") + "\n" + slice("const dayHasWork = d =>", "\n") + "\n" + slice("const scheduledDayFor = (p, wk, dow) =>", "\n") + "\n" +
+    slice("async function coachProgramWrite(programId, expected, blocks, label", "async function coachSessionWrite(") +
+    slice("async function coachPlanEdit(c) {", "// ---- one path for a new program") +
     slice("function resolveCoachTargetProgram(c = {})", "function coachCloudChange(text) {") +
     slice("async function coachExecuteUnifiedTool(name, rawArgs = {})", "function coachExtractTools(text){") +
     "\n;globalThis.__runTool = coachExecuteUnifiedTool;",
