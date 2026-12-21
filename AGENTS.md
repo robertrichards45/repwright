@@ -24,3 +24,8 @@ Natural-language interpretation must be handled by AI intelligence and structure
 - **Prohibited** as primary NLU mechanisms: exact sentence matching, hardcoded command phrases, keyword-only intent detection, lists of acceptable user expressions, regular expressions intended to recognize arbitrary conversational requests, and separate NLU systems for voice vs. typed Coach.
 - **Permitted deterministic mechanisms**: wake words, emergency stop controls, explicit UI button/command actions, structured date/number/unit parsing, safety and authorization validation, data integrity checks, structured tool argument validation, and local timer execution.
 - **Enforcement**: `test/coach-architecture-guard.test.cjs` caps legacy phrase-regex counts in `public/coach-actions.js` (677 at `cc219e65`) and `public/coach-intent.js` (105) and verifies `UNIFIED_REALTIME_TOOLS` / `READ_KINDS` / `askCloudCoach` wiring. Any new Coach capability must be exposed as a validated structured tool rather than a new phrase parser.
+
+## Mandatory continuous execution protocol (2026-12-20)
+
+- **Continuous loop**: Identify highest-priority unfinished requirement -> implement -> run targeted tests -> fix defects -> run regression tests -> commit verified work -> update persistent checkpoint -> advance to next requirement without stopping for routine permission.
+- **Nonblocking CI**: Never wait idly for GitHub CI, PR checks, background suites, or unavailable agents. Use isolated branches for substantial work, batch pushes to avoid cancelling active `main` acceptance runs, and stop only for genuine owner/auth/spending/hardware blockers.

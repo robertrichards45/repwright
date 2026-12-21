@@ -20840,7 +20840,7 @@ async function coachCloudInstead(q){
 // messages say what changed. The capability registry (coach-capabilities.js) lists what is and isn't reachable.
 const COACH_TOOLS_RE=/```beyondrep-tools\s*([\s\S]*?)```/i;
 let coachToolRun=null;
-const COACH_TOOL_NAMES=new Set(["read","command","food_log","setting","nutrition_target","timer","workout","navigate","music","memory","hydration","reminders","gym","autonomy","body","workout_edit","schedule","set","batch"]);
+const COACH_TOOL_NAMES=new Set(["read","command","food_log","setting","nutrition_target","timer","workout","navigate","music","memory","hydration","reminders","gym","autonomy","body","workout_edit","schedule","set","nutrition","profile","batch"]);
 let coachFocusState = window.RWCoachUnifiedTools?.createFocusTracker?.() || { exerciseName: null };
 async function coachExecuteUnifiedTool(name, rawArgs = {}) {
   const U = window.RWCoachUnifiedTools;
@@ -21117,6 +21117,30 @@ async function coachExecuteUnifiedTool(name, rawArgs = {}) {
     const v = verifiedCmd(r);
     render();
     return { ok: v.ok, saved: v.saved, text: v.msg || "Set update reviewed." };
+  }
+
+  if (c.tool === "nutrition") {
+    const cmdMap = {
+      log_saved: `I had the same ${c.foodName || "meal"} for ${c.meal || "lunch"}`,
+      edit: `update ${c.foodName || "my meal"} in my food diary`,
+      remove: `remove ${c.foodName || "the entry"} from my food diary`,
+      move: `move ${c.foodName || "the entry"} to ${c.meal || "dinner"}`,
+    };
+    const r = await coachRunCommand(cmdMap[c.action] || "nutrition");
+    const v = verifiedCmd(r);
+    render();
+    return { ok: v.ok, saved: v.saved, text: v.msg || `Prepared nutrition ${c.action} review.` };
+  }
+
+  if (c.tool === "profile") {
+    const parts = [];
+    if (c.goal) parts.push(`my main goal is ${c.goal} now`);
+    if (c.avoidAdd) parts.push(`avoid ${c.avoidAdd}`);
+    if (c.avoidRemove) parts.push(`stop avoiding ${c.avoidRemove}`);
+    const r = await coachRunCommand(parts.join(" and ") || "update profile");
+    const v = verifiedCmd(r);
+    render();
+    return { ok: v.ok, saved: v.saved, text: v.msg || "Profile update reviewed." };
   }
 
   if (c.tool === "command") {
@@ -21463,7 +21487,7 @@ async function coachRunToolAction(c){
   else if(c.tool==="setting")await coachToolSetting(c);
   else if(c.tool==="nutrition_target")await coachToolNutritionTarget(c);
   else if(c.tool==="command"&&typeof coachExecuteUnifiedTool!=="function"){const r=await coachRunCommand(c.text);if(!r.ok&&!r.abandoned)await coachPost(null,`I couldn’t do “${String(c.text||"").slice(0,80)}” here, so nothing changed for it.`);}
-  else if(c.tool==="command"||c.tool==="hydration"||c.tool==="reminders"||c.tool==="gym"||c.tool==="autonomy"||c.tool==="body"||c.tool==="workout_edit"||c.tool==="schedule"||c.tool==="set"||c.tool==="batch"||c.tool==="timer"||c.tool==="workout"||c.tool==="navigate"||c.tool==="music"||c.tool==="memory"){
+  else if(c.tool==="command"||c.tool==="hydration"||c.tool==="reminders"||c.tool==="gym"||c.tool==="autonomy"||c.tool==="body"||c.tool==="workout_edit"||c.tool==="schedule"||c.tool==="set"||c.tool==="nutrition"||c.tool==="profile"||c.tool==="batch"||c.tool==="timer"||c.tool==="workout"||c.tool==="navigate"||c.tool==="music"||c.tool==="memory"){
     const r=await coachExecuteUnifiedTool(c.tool,c);
     if(r?.text)await coachPost(null,r.text);
     else if(r&&!r.ok)await coachPost(null,"That action couldn’t be verified, so nothing changed.");
