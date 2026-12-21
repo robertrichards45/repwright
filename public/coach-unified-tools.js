@@ -241,7 +241,7 @@
           reps: { type: "number", description: "Repetitions completed (1 to 500)." },
           weight: { type: "number", description: "Weight used (0 to 2500)." },
           unit: { type: "string", enum: ["lb", "kg"], description: "Weight unit." },
-          rir: { type: "number", description: "Optional reps in reserve (0 to 10)." },
+          rir: { type: "number", description: "Optional reps in reserve (0 to 10). ONLY include if the user explicitly stated RIR or failure; never default to 0." },
         },
         required: ["action"],
         additionalProperties: false,

@@ -21075,7 +21075,12 @@ async function coachExecuteUnifiedTool(name, rawArgs = {}) {
     if (typeof RWCoachActions?.applyOperations === "function" && typeof prog === "function" && prog()) {
       const p = prog();
       const ctxInfo = { currentWeek: Number(S?.week) || 1, week: Number(S?.week) || 1, dow: new Date().getDay(), units: S?.settings?.units || "lb" };
-      const res = RWCoachActions.applyOperations(p, { scope: c.scope, operations: c.operations }, ctxInfo, typeof EX !== "undefined" ? EX : []);
+      const normalizedOps = (c.operations || []).map(o => {
+        if (!o || typeof o !== "object") return o;
+        if (o.op === "swap") return { ...o, op: "replace", from: o.from || o.exercise || o.target, to: o.to || o.replacement };
+        return o;
+      });
+      const res = RWCoachActions.applyOperations(p, { scope: c.scope, operations: normalizedOps }, ctxInfo, typeof EX !== "undefined" ? EX : []);
       if (res?.rejected?.length && !res?.rows?.length) {
         return { ok: false, saved: false, text: res.rejected[0]?.reason || "Could not apply those structured operations." };
       }
