@@ -21934,6 +21934,18 @@ async function coachExecuteUnifiedTool(name, rawArgs = {}) {
     return { ok: true, saved: true, text: `Saved workout reminders: ${next.settings.enabled ? "on" : "off"}, ${next.settings.start}–${next.settings.end}.` };
   }
 
+  if (c.tool === "gym" && c.action === "equipment_limit") {
+    // "My leg press only goes up to 300 lb": the same reviewed limit flow as the typed request, for today's workout,
+    // one saved gym, or both when the user didn't say. A refusal comes back as what Coach said.
+    const before = pendingCoachChange();
+    await coachEquipmentCap(null, { exercise: c.exercise, cap: c.limit, unit: c.unit || null, home: c.home === true,
+      ...(c.scope === "workout" ? { capScope: "active" } : c.scope === "gym" ? { capScope: "gym", gymName: c.gymName || "" } : {}) });
+    render();
+    const pending = pendingCoachChange();
+    if (pending && pending !== before) return { ok: true, saved: false, pending: true, text: "Prepared equipment limit review." };
+    const said = typeof CHAT !== "undefined" && Array.isArray(CHAT) ? String(CHAT.at(-1)?.content || "").slice(0, 300) : "";
+    return { ok: false, saved: false, text: said || "Nothing changed." };
+  }
   if (c.tool === "gym") {
     const GP = window.RWGymProfiles;
     const list = GP?.list ? GP.list(S.settings) : [{ id: "default", name: "Default Gym" }, { id: "travel", name: "Travel" }];

@@ -28,7 +28,7 @@
   const MEMORY_ACTIONS = ["remember", "forget", "temporary"];
   const HYDRATION_ACTIONS = ["log", "undo", "status"];
   const REMINDER_ACTIONS = ["enable", "disable", "set_window", "set_days", "status"];
-  const GYM_ACTIONS = ["list", "switch", "today_equipment", "status"];
+  const GYM_ACTIONS = ["list", "switch", "today_equipment", "status", "equipment_limit"];
   const AUTONOMY_LEVELS = ["recommend", "adaptive", "advanced"];
 
   const UNIFIED_REALTIME_TOOLS = [
@@ -152,12 +152,17 @@
     {
       type: "function",
       name: "beyondrep_gym",
-      description: "List saved gym environments or switch the active gym profile.",
+      description: "List saved gym environments, switch the active gym profile, or record an equipment weight limit (e.g. the leg press only goes up to 300 lb) so workouts fit it.",
       parameters: {
         type: "object",
         properties: {
           action: { type: "string", enum: GYM_ACTIONS, description: "Gym environment action." },
           gymName: { type: "string", description: "Name or id of the saved gym (e.g. Home Gym, Commercial Gym, Travel)." },
+          exercise: { type: "string", description: "For equipment_limit: the exercise or machine the limit is for (e.g. leg press, dumbbells)." },
+          limit: { type: "number", description: "For equipment_limit: the heaviest weight the equipment goes up to." },
+          unit: { type: "string", enum: ["lb", "kg"], description: "For equipment_limit: unit of the limit." },
+          scope: { type: "string", enum: ["workout", "gym"], description: "For equipment_limit: workout = today's workout only; gym = save it to the named gym for future workouts there only. Omit when the user didn't say (the app reviews both)." },
+          home: { type: "boolean", description: "For equipment_limit: true when the user said it's their home equipment." },
         },
         required: ["action"],
         additionalProperties: false,
@@ -512,6 +517,16 @@
       const action = String(args.action || "").trim().toLowerCase();
       if (!GYM_ACTIONS.includes(action)) return { ok: false, error: "Unsupported gym action." };
       const equipment = Array.isArray(args.equipment) ? args.equipment.slice(0, 20).map(e => cleanStr(e, 40)).filter(Boolean) : undefined;
+      if (action === "equipment_limit") {
+        const exercise = cleanStr(args.exercise, 60), limit = Number(args.limit);
+        const unit = args.unit == null ? undefined : String(args.unit).toLowerCase();
+        if (!exercise) return { ok: false, error: "equipment_limit needs the exercise or machine." };
+        if (!Number.isFinite(limit) || limit <= 0 || limit > 2000) return { ok: false, error: "equipment_limit needs a limit above 0 and up to 2000." };
+        if (unit !== undefined && !["lb", "kg"].includes(unit)) return { ok: false, error: "equipment_limit unit must be lb or kg." };
+        const scope = args.scope == null ? undefined : String(args.scope).toLowerCase();
+        if (scope !== undefined && !["workout", "gym"].includes(scope)) return { ok: false, error: "equipment_limit scope must be workout or gym." };
+        return { ok: true, tool: "gym", call: { tool: "gym", action, exercise, limit, unit, scope, gymName: cleanStr(args.gymName, 60), home: args.home === true } };
+      }
       return { ok: true, tool: "gym", call: { tool: "gym", action, gymName: cleanStr(args.gymName, 60), equipment } };
     }
 
