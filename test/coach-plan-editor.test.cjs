@@ -185,13 +185,13 @@ test("executor: a workout in progress on that day is not rewritten; a bad edit e
   assert.match(src, /if \(c\.tool === "plan_edit"\) return coachPlanEdit\(c\);/);
 });
 
-test("with the AI available, phrase handlers never get first say; add_day never falls back to repeating a workout", () => {
+test("no narrower local handler intercepts the AI; add_day never falls back to repeating a workout", () => {
   const src = fs.readFileSync(path.join(__dirname, "../public/app.js"), "utf8");
   const turn = src.slice(src.indexOf("async function askUnwatched("), src.indexOf("const coachPainParts="));
   assert.match(turn, /const allowLegacyLocalEdit = !!pendingCoachChange\(\) \|\| !cloudCoachUsable\(\);/);
-  assert.match(turn, /if\(\(allowLegacyLocalEdit\|\|!!coachChangeQuestion\)&&await coachChangeTurn\(q,"requests"\)\)return;/, "the parse cascade is the offline fallback");
-  assert.doesNotMatch(turn, /\n\s*if\(await coachChangeTurn\(q,"requests"\)\)return;/, "no unconditional local interception");
-  assert.match(turn, /if\(!coachIntentDepth&&\(!cloudCoachUsable\(\)\|\|ACTIVE\)&&await coachIntentTyped\(q\)\)return;/, "keyword intents only offline or mid-workout");
+  const addDayBranch = src.slice(src.indexOf("const addDay = "), src.indexOf("const addDay = ") + 120);
+  assert.match(addDayBranch, /^const addDay = cloudCoachUsable\(\) \? null : C\.parseAddTrainingDay\(q\);/, "the repeat-only add-day handler never intercepts when the AI can build the day");
+  assert.match(src, /if\(!handled\|\|!cloudCoachUsable\(\)\|\|coachCapture\)return handled;/, "local wording refusals are handed to the AI");
   const addDay = src.slice(src.indexOf('if (c.action === "add_day") {'), src.indexOf('if (c.action === "rename_day") {'));
   assert.doesNotMatch(addDay, /coachAddTrainingDay\(/, "the AI's add_day is never turned into 'which workout should I repeat?'");
   assert.match(addDay, /needsInput: true/);

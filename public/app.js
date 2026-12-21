@@ -26131,7 +26131,9 @@ async function coachChangeTurnInner(q, stage = "all") {
   const food = C.parseNutrition(q, RW.FOOD_EXCLUSIONS || []);
   if (food) { await coachNutrition(q, food); return true; }
   // "Add another training day on Saturday" plans a new day; it isn't "add another" of a logged food.
-  const addDay = C.parseAddTrainingDay(q);
+  // This handler can only repeat an existing workout on another weekday. When the AI is available it decides
+  // what the new day holds (cardio, a new session, a copy) through beyondrep_plan_edit, so it isn't intercepted here.
+  const addDay = cloudCoachUsable() ? null : C.parseAddTrainingDay(q);
   if (addDay) { await coachAddTrainingDay(q, addDay); return true; }
   const foodEdit = C.parseFoodLogEdit(q);
   if (foodEdit && await coachFoodLogEdit(q, foodEdit)) return true;
@@ -29650,12 +29652,12 @@ async function askUnwatched(q,{typedHere=false}={}) {
     // plan, schedule and workout engines. The phrase handlers are the offline fallback (and answer follow-ups to a
     // question they asked); they never get first say, so they can't turn a request they only half-understand into a
     // refusal or a narrower action (e.g. "add a cardio day" offered only as repeating a lifting day).
-    if((allowLegacyLocalEdit||!!coachChangeQuestion)&&await coachChangeTurn(q,"requests"))return;
+    if(await coachChangeTurn(q,"requests"))return;
   }
   // Words no exact handler knew: the intent layer recognizes the workout action behind them ("give me a minute",
   // "throw another 10 on", "got eight at one thirty five") and runs the same command, before any AI call. With the AI
   // available it does that only during a workout, where hands-free logging and timers must be instant.
-  if(!coachIntentDepth&&(!cloudCoachUsable()||ACTIVE)&&await coachIntentTyped(q))return;
+  if(!coachIntentDepth&&await coachIntentTyped(q))return;
   // Without AI (offline, paused or not set up), a pain or injury report still gets the safety answer instead of a toast.
   if(!aiReady()&&coachOfflinePainReport(q)){await coachPost(q,presentPainReadOnly+" If the pain is sharp, spreading or doesn’t ease with rest, get it checked by a clinician.",{movementNoWriteAt:Date.now()});return;}
   await askCloudCoach(q);
