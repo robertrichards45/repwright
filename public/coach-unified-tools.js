@@ -196,14 +196,14 @@
     {
       type: "function",
       name: "beyondrep_workout_edit",
-      description: "Apply structured workout or program edits (swap, add, remove, prescribe sets/reps/weight/rest/minutes, cardio blocks) without generating English command strings.",
+      description: "Apply structured workout or program edits (swap, add, remove, prescribe sets/reps/weight/rest/minutes, cardio blocks, reorder an exercise, pair or unpair a superset) without generating English command strings.",
       parameters: {
         type: "object",
         properties: {
           scope: { type: "string", enum: ["today", "tomorrow", "week", "phase", "program"], description: "Target scope of the edit." },
           operations: {
             type: "array",
-            description: "Structured exercise/cardio operations ({op, exercise, to, sets, reps, weight, unit, rest, minutes, count, day, why}).",
+            description: "Structured exercise/cardio operations ({op, exercise, to, sets, reps, weight, unit, rest, minutes, count, day, why}). Reorder: {op:\"reorder\", exercise, where:\"first\"|\"last\"|\"before\"|\"after\"|\"swap\", other}. Superset: {op:\"superset\", exercise, other, action:\"pair\"|\"unpair\"}.",
             items: { type: "object" },
           },
         },

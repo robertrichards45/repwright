@@ -2,7 +2,7 @@
 
 Generated from `public/coach-capabilities.js` by `node test/coach-capabilities.test.cjs --write`. Do not edit by hand.
 
-57 application functions: 50 supported, 4 partial, 0 missing, 3 excluded on purpose.
+58 application functions: 51 supported, 4 partial, 0 missing, 3 excluded on purpose.
 
 | Domain | Function | Read | Write | Verify | Undo | How Coach reaches it | Risk | Status |
 |---|---|---|---|---|---|---|---|---|
@@ -24,6 +24,7 @@ Generated from `public/coach-capabilities.js` by `node test/coach-capabilities.t
 | Program | Add a training day (repeats a planned workout there) | yes | yes | yes | yes | tool:schedule | confirm | supported |
 | Program | Change every planned weight at once (by an amount or a percentage) | yes | yes | yes | yes | tool:workout_edit | confirm | supported |
 | Program | Rename a planned workout in every week | yes | yes | yes | yes | tool:schedule | confirm | supported |
+| Program | Move a planned lift first, last, or before or after another, or trade two lifts' places | yes | yes | yes | yes | tool:workout_edit | confirm | supported |
 | Program | Pair two planned lifts as a superset, or take them apart | yes | yes | yes | yes | tool:workout_edit | confirm | supported |
 | Program | Move every planned workout onto the weekdays named, in order, from next week | yes | yes | yes | yes | tool:schedule | confirm | supported |
 | Program | Make every Nth week of the program a lighter deload week, from this week on | yes | yes | yes | yes | tool:schedule | confirm | supported |

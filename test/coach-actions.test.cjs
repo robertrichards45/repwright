@@ -4168,3 +4168,19 @@ test("a calorie or protein target shifted by adding or taking off an amount", ()
   assert.deepEqual(C.parseNutrition("add 15g of protein to my goal"), { protein: { delta: 15 } });
   assert.equal(C.parseNutrition("add 200 calories"), null);
 });
+
+test("structured edits reorder an exercise and pair a superset through the reviewed planners", () => {
+  const p = program(), snapshot = JSON.stringify(p);
+  const order = C.applyOperations(p, {scope:"program", operations:[{op:"reorder", exercise:"lateral raise", where:"first", day:"Tuesday"}]}, {currentWeek:2}, LIB);
+  assert.equal(JSON.stringify(p), snapshot);
+  assert.deepEqual(order.rejected, []);
+  const upper = order.next.blocks.find(b => b.weeks.includes(3)).days.find(d => d.dow === 2).items.map(i => i.exId);
+  assert.deepEqual(upper, ["dumbbell-lateral-raise", "barbell-bench-press", "barbell-bent-over-row"]);
+  const pair = C.applyOperations(p, {scope:"program", operations:[{op:"superset", exercise:"bent-over row", other:"lateral raise"}]}, {currentWeek:2}, LIB);
+  assert.deepEqual(pair.rejected, []);
+  const day = pair.next.blocks.find(b => b.weeks.includes(3)).days.find(d => d.dow === 2).items;
+  assert.equal(day.find(i => i.exId === "barbell-bent-over-row").rest, 0, "the first lift goes straight into the second");
+  const bad = C.applyOperations(p, {scope:"program", operations:[{op:"reorder", exercise:"lateral raise", where:"sideways"}]}, {currentWeek:2}, LIB);
+  assert.equal(bad.next, null); assert.equal(bad.rejected.length, 1);
+  assert.equal(C.applyOperations(p, {scope:"program", operations:[{op:"superset", exercise:"bench press"}]}, {currentWeek:2}, LIB).rejected.length, 1);
+});
