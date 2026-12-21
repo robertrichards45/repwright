@@ -235,11 +235,16 @@ test("coachExtractTools unwraps OpenAI native function_call items and live-coach
   const end = appSrc.indexOf("let coachFocusState =", start);
   const extStart = appSrc.indexOf("function coachExtractTools(text){");
   const extEnd = appSrc.indexOf("function coachToolsFromChangeBlock(", extStart);
-  const ctx = vm.createContext({ Set, Array, Object, JSON, String });
+  const registry = require(path.join(root, "public/coach-unified-tools.js"));
+  const ctx = vm.createContext({ Set, Array, Object, JSON, String, window: { RWCoachUnifiedTools: registry } });
   vm.runInContext(appSrc.slice(start, end) + "\n" + appSrc.slice(extStart, extEnd) + "\n;globalThis.__ext = coachExtractTools; globalThis.__names = COACH_TOOL_NAMES;", ctx);
 
   assert.equal(ctx.__names.has("program_build"), true);
   assert.equal(ctx.__names.has("owner_dev"), true);
+  for (const tool of registry.UNIFIED_REALTIME_TOOLS) assert.equal(ctx.__names.has(tool.name.replace(/^beyondrep_/, "")), true, `typed chat reads ${tool.name}`);
+  const editOut = ctx.__ext('```beyondrep-tools\n[{"tool":"plan_edit","scope":"program","days":[{"day":"Saturday","items":[{"exercise":"Rowing machine — steady","minutes":30}]}]}]\n```');
+  assert.equal(editOut.calls.length, 1);
+  assert.equal(editOut.calls[0].tool, "plan_edit");
 
   const raw = 'Done!\n```beyondrep-tools\n[{"type":"function_call","name":"beyondrep_schedule","arguments":"{\\"action\\":\\"add_day\\",\\"toDay\\":\\"saturday\\",\\"scope\\":\\"program\\",\\"exercises\\":[{\\"exercise\\":\\"Elliptical — steady\\",\\"minutes\\":20}]}"}]\n```';
   const out = ctx.__ext(raw);

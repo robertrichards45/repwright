@@ -196,3 +196,9 @@ test("no narrower local handler intercepts the AI; add_day never falls back to r
   assert.doesNotMatch(addDay, /coachAddTrainingDay\(/, "the AI's add_day is never turned into 'which workout should I repeat?'");
   assert.match(addDay, /needsInput: true/);
 });
+
+test("typed chat reads every tool in the shared registry, so a new tool's calls are never dropped", () => {
+  const src = fs.readFileSync(path.join(__dirname, "../public/app.js"), "utf8");
+  const decl = src.slice(src.indexOf("const COACH_TOOL_NAMES=new Set("), src.indexOf("let coachFocusState"));
+  assert.match(decl, /\.\.\.\(window\.RWCoachUnifiedTools\?\.UNIFIED_REALTIME_TOOLS\|\|\[\]\)\.map\(t=>String\(t\.name\|\|""\)\.replace\(\/\^beyondrep_\/,""\)\)/);
+});

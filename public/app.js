@@ -21112,7 +21112,10 @@ async function coachCloudInstead(q){
 // messages say what changed. The capability registry (coach-capabilities.js) lists what is and isn't reachable.
 const COACH_TOOLS_RE=/```beyondrep-tools\s*([\s\S]*?)```/i;
 let coachToolRun=null;
-const COACH_TOOL_NAMES=new Set(["read","command","food_log","setting","nutrition_target","timer","workout","navigate","music","memory","hydration","reminders","gym","autonomy","body","workout_edit","program_build","schedule","set","nutrition","profile","owner_dev","batch"]);
+// Typed chat reads every tool in the shared registry (the same one Live Voice uses), plus the typed-only fences.
+// A hand-kept list once silently dropped a new tool's calls; the registry is the single source now.
+const COACH_TOOL_NAMES=new Set(["read","command","food_log","setting","nutrition_target","timer","workout","navigate","music","memory","hydration","reminders","gym","autonomy","body","workout_edit","program_build","schedule","set","nutrition","profile","owner_dev","batch",
+  ...(window.RWCoachUnifiedTools?.UNIFIED_REALTIME_TOOLS||[]).map(t=>String(t.name||"").replace(/^beyondrep_/,"")).filter(Boolean)]);
 let coachFocusState = window.RWCoachUnifiedTools?.createFocusTracker?.() || { exerciseName: null };
 async function coachExecuteUnifiedTool(name, rawArgs = {}) {
   const U = window.RWCoachUnifiedTools;
