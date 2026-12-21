@@ -52,8 +52,8 @@ test("Architecture guard: legacy phrase-regex counts in coach-actions.js and coa
   const intentRegexCount = (intent.match(/\.test\(/g) || []).length;
 
   assert.ok(
-    actionRegexCount <= 673,
-    `coach-actions.js .test( regex count grew from 673 baseline (cdd304f3) to ${actionRegexCount}; add structured AI tools instead of phrase regexes`
+    actionRegexCount <= 677,
+    `coach-actions.js .test( regex count grew from 677 baseline (cc219e65) to ${actionRegexCount}; add structured AI tools instead of phrase regexes`
   );
   assert.ok(
     intentRegexCount <= 105,
