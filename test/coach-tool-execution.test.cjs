@@ -2,7 +2,7 @@ const test=require('node:test'), assert=require('node:assert/strict'), fs=requir
 const app=fs.readFileSync(require('node:path').join(__dirname,'../public/app.js'),'utf8');
 function harness(perform){
   const source=app.slice(app.indexOf('let coachToolQueue=null;'), app.indexOf('// Hybrid model routing'));
-  const ctx=vm.createContext({Date,pendingCoachChange:()=>ctx.review,coachChangeQuestion:null,
+  const ctx=vm.createContext({Date,Set,COACH_TOOL_NAMES:new Set(['timer']),pendingCoachChange:()=>ctx.review,coachChangeQuestion:null,
     coachPost:async()=>{},
     coachExecuteUnifiedTool:async(_tool,c)=>{await perform(c.action||c.text,ctx);return {ok:true};}});
   vm.runInContext(source+'\nfunction stopQueued(){coachToolQueue=null;}\nfunction queued(){return coachToolQueue?.rest.length??0;}',ctx);
@@ -227,7 +227,8 @@ test('behavioral E2E: askCloudCoach executes read -> follow-up unifiedTools -> c
 test('coachRunToolNext clears queue and posts safe error if an action throws',async()=>{
   const posted=[];
   const ctx=vm.createContext({
-    Date,
+    Date,Set,
+    COACH_TOOL_NAMES:new Set(['timer']),
     pendingCoachChange:()=>null,
     coachChangeQuestion:null,
     coachPost:async(_w,m)=>posted.push(m),

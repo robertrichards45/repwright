@@ -216,3 +216,33 @@ test("Scenarios F, G, H: structured nutrition, profile, set logging/correction, 
   assert.equal(h.ctx.S.profile.daysPerWeek, 6);
   assert.equal(h.ctx.S.settings.units, "kg");
 });
+
+test("coachExtractTools unwraps OpenAI native function_call items and live-coach routes all unified tools including program_build", () => {
+  const appSrc = fs.readFileSync(path.join(root, "public/app.js"), "utf8");
+  const liveSrc = fs.readFileSync(path.join(root, "public/live-coach.js"), "utf8");
+  const start = appSrc.indexOf("const COACH_TOOL_NAMES=");
+  const end = appSrc.indexOf("let coachFocusState =", start);
+  const extStart = appSrc.indexOf("function coachExtractTools(text){");
+  const extEnd = appSrc.indexOf("function coachToolsFromChangeBlock(", extStart);
+  const ctx = vm.createContext({ Set, Array, Object, JSON, String });
+  vm.runInContext(appSrc.slice(start, end) + "\n" + appSrc.slice(extStart, extEnd) + "\n;globalThis.__ext = coachExtractTools; globalThis.__names = COACH_TOOL_NAMES;", ctx);
+
+  assert.equal(ctx.__names.has("program_build"), true);
+  assert.equal(ctx.__names.has("owner_dev"), true);
+
+  const raw = 'Done!\n```beyondrep-tools\n[{"type":"function_call","name":"beyondrep_schedule","arguments":"{\\"action\\":\\"add_day\\",\\"toDay\\":\\"saturday\\",\\"scope\\":\\"program\\",\\"exercises\\":[{\\"exercise\\":\\"Elliptical — steady\\",\\"minutes\\":20}]}"}]\n```';
+  const out = ctx.__ext(raw);
+  assert.equal(out.text, "Done!");
+  assert.equal(out.calls.length, 1);
+  assert.equal(out.calls[0].tool, "schedule");
+  assert.equal(out.calls[0].action, "add_day");
+  assert.equal(out.calls[0].toDay, "saturday");
+  assert.equal(out.calls[0].exercises[0].minutes, 20);
+
+  const progOut = ctx.__ext('```beyondrep-tools\n[{"type":"function_call","name":"beyondrep_program_build","arguments":"{\\"goal\\":\\"strength\\",\\"weeks\\":12}"}]\n```');
+  assert.equal(progOut.calls.length, 1);
+  assert.equal(progOut.calls[0].tool, "program_build");
+  assert.equal(progOut.calls[0].weeks, 12);
+
+  assert.match(liveSrc, /onUnifiedTool&&\/\^beyondrep_\[a-z_\]\+\$\/\.test\(data\.name\)/);
+});

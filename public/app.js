@@ -17501,7 +17501,7 @@ function coachChangeProtocol(question) {
   const schedule = weekBlock ? plannedDays(weekBlock).map(d => `${DOWL[d.dow]}: ${d.name}`).join("; ") : "";
   const today = wants && ACTIVE ? `\nToday's workout in progress (copy names exactly; use scope "today" for changes to it): ${ACTIVE.exercises.filter(e => !e.skipped).map(e => e.name).join("; ")}.` : "";
   const names = wants ? `${today}\nPlan exercises (copy names exactly): ${planNames.join("; ")}.\nPlan day names (for add/remove "day"): ${dayNames.join("; ")}.${schedule ? `\nThis week's schedule (program week ${curWeek()}): ${schedule}. Today is ${DOWL[trainingDate().getDay()]}, ${ymd(trainingDate())}.` : ""}\nExercise examples that fit their equipment and movement rules: ${library.slice(0, 260).join("; ")}. The app searches and validates the complete eligible exercise database; these examples are not an allowlist. You may name another real library exercise, and the app will resolve its exact name or recognized alternative name.${followUp ? "\nThe athlete is asking you to make the change you just recommended. Propose it now as a change block, with the exercise name; do not reject it only because it isn't in this examples list." : ""}` : "";
-  return wants ? `You can change their saved plan, but only by proposing it: the app shows your proposal, the athlete confirms, and the app saves and verifies it. Never say a change is saved or done; say you've proposed it. When the athlete asks for a plan change (goal, days, time, exercises, sets, reps, load or rest), explain the change in plain words, then add exactly one fenced block:
+  return wants ? `You have full authorized control over BeyondRep's user-facing features through your native \`beyondrep_*\` tools (\`beyondrep_schedule\` including \`add_day\` with \`exercises\`/\`workoutType\`/\`programName\`, \`beyondrep_workout_edit\`, \`beyondrep_program_build\`, \`beyondrep_workout\`, \`beyondrep_set\`, \`beyondrep_nutrition\`, \`beyondrep_hydration\`, \`beyondrep_profile\`, \`beyondrep_gym\`, \`beyondrep_reminders\`, \`beyondrep_body\`, \`beyondrep_memory\`, \`beyondrep_timer\`, \`beyondrep_music\`, \`beyondrep_navigate\`, \`beyondrep_autonomy\`, \`beyondrep_read\`, \`beyondrep_batch\`) as well as \`beyondrep-change\` proposals. Never claim you cannot add a cardio day, edit schedule days, update nutrition, change settings, or modify workouts — call the appropriate \`beyondrep_*\` tool directly with the user's structured details so the app can review, confirm, execute, and verify it. Never say a change is saved before the app confirms it. When proposing via \`beyondrep-change\`, explain the change in plain words, then add one fenced block:
 \`\`\`beyondrep-change
 {"title":"short title","reason":"one sentence","scope":"program|phase|week|tomorrow|today","operations":[{"op":"replace","from":"exercise","to":"exercise"},{"op":"replace","from":"lift","to":"cardio machine","minutes":20},{"op":"replace","from":"cardio machine","to":"lift","sets":3,"reps":"8"},{"op":"prescribe","exercise":"name","sets":4,"reps":"5","load":"185 lb","rest":180,"note":"optional"},{"op":"add","day":"day name","exercise":"name","sets":3,"reps":"10","rest":90},{"op":"remove","exercise":"name","day":"day name"},{"op":"days","days":4},{"op":"minutes","minutes":45}]}
 For the workout in progress use scope "today" (a change with no time named during a running workout is for today). Today also accepts {"op":"add","exercise":"name","sets":3,"reps":"10"} (cardio: "minutes":10), {"op":"order","exercise":"name","before":"other name"}, {"op":"move","exercise":"name","position":"next|last"}, and prescribe with any of sets, reps, load ("185 lb") and rest (seconds). Small changes to today are applied at once by the app when the athlete allows it, and the app reports exactly what changed, so say what you're changing and why, never that it's done. "Do that for tomorrow too" means the same operations with scope "tomorrow"; "go back to what we had" means they want the last change undone — tell them to say "undo that".
@@ -17511,7 +17511,7 @@ To move, swap or copy a WHOLE planned workout to another day, never rebuild it w
 To take a WHOLE workout off the schedule (make that day a rest day), use one operation on its own: {"op":"remove_day","day":"friday","scope":"week"}. "day" is a weekday, "today", "tomorrow" or a plan day name. Never do it by removing its exercises one by one. Removing the last working exercise of a day also makes it a rest day, with its warm-up.
 For a brand-new multi-week personalized program (new goals, frequency, duration, equipment, limitations, deloads, cardio, or starting over), call beyondrep_program_build (or use {"op":"new_plan","goal":"one goal id","weeks":4,"days":4,"minutes":60,"split":"auto","outcome":"their goals in their words"}). The app's Builder makes the full multi-week plan, shows a preview, and they save it for later or start it. Pass only what they actually told you; anything unsaid comes from their profile. For a plan for someone else (a spouse, a friend), set "forOther":true and ask that person's goal, experience, equipment and limitations in a natural conversation, one short question at a time, before calling it.
 \`\`\`
-Act like a real coach: if something important is unclear, ask one short question; once you know what they want, propose it with the block. Never tell them to rephrase, use exact names or make the change themselves; you have the names below and the app does the saving after they confirm. Goal ids: ${Object.keys(RW.FITNESS_GOALS).join(", ")}. Splits: ${premiumBridge?.programSplitOptions?.().map(([id,label])=>`${id} (${label})`).join(", ")||"auto, full, upperLower, ppl"}. Honor a requested or rejected split in new_plan. Use only those operations. Exercise names must be copied exactly from the lists below (the app matches them by name and rejects anything else); use at most 12 operations. Don't copy a load to a different exercise. For a change to today's workout (open or not), use "scope":"today"; with no workout open it changes only today's planned workout. Changes to the plan never need a workout open. For the workout in progress, use "scope":"today" with replace, remove, add, order, move or prescribe (sets, reps, load, rest) operations, naming exercises exactly as in today's workout. For corrections to past workouts or equipment limits, tell them to say it to Coach in one sentence (for example "yesterday my second bench set was 225 for 8, not 205"), which the app handles on the device. If pain or warning symptoms are mentioned, give safety guidance and don't add load.${names}` : "You can propose plan changes when the athlete asks for them; the app asks them to confirm before anything is saved.";
+Act like a real coach: if something important is unclear, ask one short question; once you know what they want, execute or propose it immediately via your \`beyondrep_*\` tools or a change block. Never tell them to rephrase, use exact names or make the change themselves; you have the names below and the app does the saving after they confirm. Goal ids: ${Object.keys(RW.FITNESS_GOALS).join(", ")}. Splits: ${premiumBridge?.programSplitOptions?.().map(([id,label])=>`${id} (${label})`).join(", ")||"auto, full, upperLower, ppl"}. Honor a requested or rejected split in new_plan / beyondrep_program_build. To add a new training or cardio day (e.g. a 6th day on Saturday with 20m elliptical and 15m bike) while keeping existing days intact, call \`beyondrep_schedule\` with \`action:"add_day"\`, \`toDay\`, \`scope\`, and \`exercises:[...]\`. Exercise names must be copied from the lists below or resolved from the exercise database. Don't copy a load to a different exercise. For a change to today's workout (open or not), use "scope":"today"; with no workout open it changes only today's planned workout. Changes to the plan never need a workout open. For the workout in progress, use "scope":"today" with replace, remove, add, order, move or prescribe (sets, reps, load, rest) operations, naming exercises exactly as in today's workout. If pain or warning symptoms are mentioned, give safety guidance and don't add load.${names}` : "You have full authorized control over BeyondRep through your native `beyondrep_*` tools. Use them directly when the athlete asks to create, edit, schedule, log, or configure anything in the app; the app confirms and verifies every change before saving.";
 }
 // A small, always-present picture of the rest of the app, so everyday questions don't need a read tool.
 // Food names go out only when the question is about eating; otherwise only the day's totals do.
@@ -21112,7 +21112,7 @@ async function coachCloudInstead(q){
 // messages say what changed. The capability registry (coach-capabilities.js) lists what is and isn't reachable.
 const COACH_TOOLS_RE=/```beyondrep-tools\s*([\s\S]*?)```/i;
 let coachToolRun=null;
-const COACH_TOOL_NAMES=new Set(["read","command","food_log","setting","nutrition_target","timer","workout","navigate","music","memory","hydration","reminders","gym","autonomy","body","workout_edit","schedule","set","nutrition","profile","batch"]);
+const COACH_TOOL_NAMES=new Set(["read","command","food_log","setting","nutrition_target","timer","workout","navigate","music","memory","hydration","reminders","gym","autonomy","body","workout_edit","program_build","schedule","set","nutrition","profile","owner_dev","batch"]);
 let coachFocusState = window.RWCoachUnifiedTools?.createFocusTracker?.() || { exerciseName: null };
 async function coachExecuteUnifiedTool(name, rawArgs = {}) {
   const U = window.RWCoachUnifiedTools;
@@ -21832,9 +21832,32 @@ async function coachExecuteUnifiedTool(name, rawArgs = {}) {
 // app's tools is read the same way (and never shown to the athlete as raw JSON).
 function coachExtractTools(text){
   let rest=String(text||""), calls=[];
-  // {"food_log":{...}} / {"setting":{...}}: a tool written as the key instead of "tool":"…" is read the same way.
-  const keyed=c=>{if(!c||typeof c!=="object"||c.tool)return c;const k=Object.keys(c);return k.length===1&&COACH_TOOL_NAMES.has(k[0])&&c[k[0]]&&typeof c[k[0]]==="object"?{tool:k[0],...c[k[0]]}:c;};
-  const one=raw=>{try{const j=JSON.parse(raw.trim());return (Array.isArray(j)?j:Array.isArray(j?.calls)?j.calls:[j]).map(keyed).filter(c=>c&&typeof c==="object"&&COACH_TOOL_NAMES.has(c.tool));}catch{return null;}};
+  // Normalize native OpenAI function_call items, beyondrep_* prefixed tool names, and {toolName:{...}} keyed objects.
+  const norm=c=>{
+    if(!c||typeof c!=="object")return c;
+    if(c.type==="function_call"&&typeof c.name==="string"){
+      let parsed={};try{parsed=typeof c.arguments==="string"?JSON.parse(c.arguments):(c.arguments||{});}catch{}
+      const short=c.name.replace(/^beyondrep_/,"");
+      return {tool:short,...(parsed&&typeof parsed==="object"&&!Array.isArray(parsed)?parsed:{})};
+    }
+    if(c.function&&typeof c.function.name==="string"){
+      let parsed={};try{parsed=typeof c.function.arguments==="string"?JSON.parse(c.function.arguments):(c.function.arguments||{});}catch{}
+      const short=c.function.name.replace(/^beyondrep_/,"");
+      return {tool:short,...(parsed&&typeof parsed==="object"&&!Array.isArray(parsed)?parsed:{})};
+    }
+    if(typeof c.tool==="string"&&c.tool.startsWith("beyondrep_")){
+      return {...c,tool:c.tool.replace(/^beyondrep_/,"")};
+    }
+    if(!c.tool){
+      const k=Object.keys(c);
+      if(k.length===1){
+        const short=k[0].replace(/^beyondrep_/,"");
+        if(COACH_TOOL_NAMES.has(short)&&c[k[0]]&&typeof c[k[0]]==="object")return {tool:short,...c[k[0]]};
+      }
+    }
+    return c;
+  };
+  const one=raw=>{try{const j=JSON.parse(raw.trim());return (Array.isArray(j)?j:Array.isArray(j?.calls)?j.calls:[j]).map(norm).filter(c=>c&&typeof c==="object"&&COACH_TOOL_NAMES.has(c.tool));}catch{return null;}};
   // One JSON value, or several objects one per line in the same fence.
   const take=raw=>{let list=one(raw);
     if(!list){const lines=String(raw).split(/\n+/).map(l=>l.trim()).filter(Boolean);const parts=lines.map(one);if(lines.length&&parts.every(Boolean))list=parts.flat();}
@@ -22057,7 +22080,7 @@ async function coachRunToolAction(c){
   if(c.tool==="food_log")await coachToolFoodLog(c);
   else if(c.tool==="setting")await coachToolSetting(c);
   else if(c.tool==="nutrition_target")await coachToolNutritionTarget(c);
-  else if(c.tool==="hydration"||c.tool==="reminders"||c.tool==="gym"||c.tool==="autonomy"||c.tool==="body"||c.tool==="workout_edit"||c.tool==="schedule"||c.tool==="set"||c.tool==="nutrition"||c.tool==="profile"||c.tool==="batch"||c.tool==="timer"||c.tool==="workout"||c.tool==="navigate"||c.tool==="music"||c.tool==="memory"){
+  else if(COACH_TOOL_NAMES.has(c.tool)&&c.tool!=="command"){
     const r=await coachExecuteUnifiedTool(c.tool,c);
     if(r?.text)await coachPost(null,r.text);
     else if(r&&!r.ok)await coachPost(null,"That action couldn’t be verified, so nothing changed.");
