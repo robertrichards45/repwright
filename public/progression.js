@@ -155,7 +155,61 @@
     if(rows.some(r=>r.effort.some((n,i)=>n!==rows[0].effort[i])))return {status:"effort_changed"};
     return {status:"review",weeks:Math.floor((days[0]-days[last])/7),sessions:rows.map(({id,start})=>({id,start}))};
   }
-  const api = {suggest, weeklyEvidence, strengthTrend, strengthStallReview};
+  // What to do with one lift next time, from what was actually logged in this workout (owner, 2026-12-22: "if they
+  // think I can go heavier, let's go heavier; if I'm dropping sets, lighter might be an option; not arbitrary").
+  // Numbers first: sets completed against the plan, reps against the target range, logged effort. Pain, "hard" and
+  // RPE 9.5+ block an increase; a missed set alone (time, stopped early) keeps the weight rather than cutting it.
+  // Returns {direction:"up"|"hold"|"down", safety?, weight, unit, next?, step?, done, planned, reps, lo, hi, text}
+  // or null when there's nothing to judge (skipped, cardio, timed, no completed working set).
+  function nextTime(exercise, {step} = {}) {
+    if (!exercise || exercise.skipped || exercise.kind !== "strength" || exercise.timed || !Array.isArray(exercise.sets)) return null;
+    const name = String(exercise.name || "this lift");
+    const working = exercise.sets.filter(z => z && (z.t === "n" || z.t === "a"));
+    const done = working.filter(z => z.done === true && Number(z.r) > 0);
+    if (!done.length) return null;
+    const pain = exercise.feedback?.effort === "pain" || working.some(z => z.feedback?.effort === "pain");
+    const hard = exercise.feedback?.effort === "hard" || done.filter(z => z.feedback?.effort === "hard").length >= 2;
+    const rpe = done.map(z => Number(z.rpe)).filter(n => Number.isFinite(n) && n >= 1 && n <= 10);
+    const avgRpe = rpe.length ? rpe.reduce((a, b) => a + b, 0) / rpe.length : null;
+    const m = /^\s*(\d{1,3})(?:\s*[-–]\s*(\d{1,3}))?\s*$/.exec(String(exercise.target?.reps ?? ""));
+    const lo = m ? Number(m[1]) : null, hi = m ? Number(m[2] || m[1]) : null;
+    const planned = Math.max(working.length, Number(exercise.target?.sets) || 0);
+    const reps = done.map(z => Number(z.r));
+    const weighted = done.filter(z => Number(z.w) > 0 && (z.u === "lb" || z.u === "kg"));
+    const last = weighted.at(-1), weight = last ? Number(last.w) : null, unit = last ? last.u : null;
+    const sameWeight = weighted.length === done.length && weighted.every(z => Number(z.w) === weight && z.u === unit);
+    const stepFor = w => (typeof step === "function" ? step(w, unit) : null) || (unit === "kg" ? (w >= 90 ? 5 : 2.5) : (w >= 200 ? 10 : 5));
+    const fmt = w => `${Number(Number(w).toFixed(2))} ${unit}`;
+    const target = lo == null ? "" : lo === hi ? `${lo}` : `${lo}–${hi}`;
+    const repText = `${reps.join(", ")} reps${target ? ` (target ${target})` : ""}`;
+    const setText = `${done.length} of ${planned} set${planned === 1 ? "" : "s"}`;
+    const base = {weight, unit, done:done.length, planned, reps, lo, hi};
+    if (pain) return {...base, direction:"hold", safety:true,
+      text:`You noted pain on ${name}. Don't add weight. Keep it where it is or swap the movement until it's pain-free, and get it checked if it's sharp or getting worse.`};
+    const missedReps = lo != null && reps.filter(r => r < lo - 1).length >= Math.ceil(done.length / 2);
+    const tooHard = hard || (avgRpe != null && avgRpe >= 9.5);
+    // Down: the weight beat you (most sets well short of the target, or effort at the limit). One loadable step,
+    // never a percentage of sets.
+    if (missedReps && weight) {
+      const s = stepFor(weight), next = Math.round((weight - s) * 100) / 100;
+      if (next > 0) return {...base, direction:"down", next, step:s,
+        text:`${name}: ${setText} at ${fmt(weight)}, ${repText}${tooHard ? (avgRpe != null ? `, average RPE ${avgRpe.toFixed(1)}` : ", logged as hard") : ""}. Next time try ${fmt(next)} (down ${fmt(s)}) and aim to complete every set${target ? ` in the ${target} range` : ""}.`};
+    }
+    // Up: every planned set done, every set at the top of the range, same weight, effort not at the limit.
+    if (weight && sameWeight && hi != null && done.length >= planned && reps.every(r => r >= hi) && !tooHard && (avgRpe == null || avgRpe <= 8)) {
+      const s = stepFor(weight), next = Math.round((weight + s) * 100) / 100;
+      return {...base, direction:"up", next, step:s,
+        text:`${name}: all ${planned} sets at ${fmt(weight)}, ${repText}${avgRpe != null ? `, average RPE ${avgRpe.toFixed(1)}` : ""}. You've earned more weight: go to ${fmt(next)} (up ${fmt(s)}) next time.`};
+    }
+    // Hold: say exactly what earns the next step. Every rep made but at the limit is a hold, not a cut.
+    if (tooHard) return {...base, direction:"hold",
+      text:`${name}: ${setText}${weight ? ` at ${fmt(weight)}` : ""}, ${repText}, ${avgRpe != null ? `average RPE ${avgRpe.toFixed(1)}` : "logged as hard"}. Stay ${weight ? `at ${fmt(weight)}` : "where you are"} until it feels more manageable before adding weight.`};
+    const goal = hi == null ? "" : done.length < planned ? ` Finish all ${planned} sets${hi ? ` at ${target}` : ""} before adding weight.`
+      : ` When every set reaches ${hi} reps, go up ${weight ? fmt(stepFor(weight)) : "a step"}.`;
+    return {...base, direction:"hold",
+      text:`${name}: ${setText}${weight ? ` at ${fmt(weight)}` : ""}, ${repText}. Stay ${weight ? `at ${fmt(weight)}` : "where you are"} next time.${goal}`};
+  }
+  const api = {suggest, weeklyEvidence, strengthTrend, strengthStallReview, nextTime};
   if (typeof module !== "undefined") module.exports = api;
   else root.RWProgression = api;
 })(typeof window !== "undefined" ? window : globalThis);
