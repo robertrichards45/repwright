@@ -129,7 +129,13 @@
     if (/^(?:more encouragement|encourage me more|talk to me more|more motivation|more cues)$/.test(lower)) return {type:"coach_frequency", value:"frequent"};
     if (/^(?:please )?(?:remember|recall) (?:what|when|which|how|our discussion)\b/i.test(t)) return null;
     let m = /^(?:remember|note|please remember) (?:that )?(.{3,})$/i.exec(t);
-    if (m) { const until = expiryFrom(m[1]); return {type:"remember", text:clean(m[1]), kind:kindOfPreference(m[1]), ...(until ? {until} : {})}; }
+    if (m) {
+      const until = expiryFrom(m[1]);
+      // "Remember that until Sunday" names only a date: "that" points back into the conversation, which Coach's
+      // AI memory tool can read and this phrase parser can't. Saving the date words as the note was c021 (run 10).
+      if (until && clean(m[1].replace(/\b(?:until|till|til|thru|through|to)\b.*$|\b(?:today only|just today|for today|this week)\b.*$/i, "")).length < 3) return null;
+      return {type:"remember", text:clean(m[1]), kind:kindOfPreference(m[1]), ...(until ? {until} : {})};
+    }
     if (t.includes("?") || t.split(/\s+/).length > 8 || CHANGED.test(t)) return null;
     m = new RegExp(`^i (?:really |just |honestly )?(?:hate|dislike|can't stand|cannot stand|loathe|detest|${NEG} (?:like|love|enjoy|care for)) (.{2,60})$`, "i").exec(t) ||
       /^i(?:'d| would)? (?:prefer|rather) (?:not (?:to )?(?:do )?|to avoid |avoid |to skip |skip )(.{2,60})$/i.exec(t) ||

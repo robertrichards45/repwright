@@ -129,7 +129,9 @@
     }
     if (/\b(?:how (?:much|long)|time)\b.*\b(?:rest|left|remaining|to go)\b|\bwhen (?:is|does) (?:my |the )?rest (?:end|over|done)\b/.test(t) && !/\b(?:workout|session|sets?|exercises?)\b/.test(t))
       return out("rest_left", "how much rest is left");
-    if (/^(?:start|begin|set|put on|run)\b.*\b(?:rest|timer|clock)\b|^rest(?: for)? \d/.test(t) && !question) {
+    // No "set": "set my default rest to 75 seconds" is a lasting setting, not a timer. "Set a timer for 90 seconds"
+    // is still started on the phone by the workout parser; anything else with "set" goes to Coach's AI tools (c020).
+    if (/^(?:start|begin|put on|run)\b.*\b(?:rest|timer|clock)\b|^rest(?: for)? \d/.test(t) && !question) {
       const s = seconds(t);
       if (s != null) return s >= 5 && s <= 300 ? out("rest_start", `start rest for ${s} seconds`, {seconds:s}) : null;
       return /\b(?:rest|timer)\b/.test(t) && !/\d/.test(t) ? out("rest_start", "start my rest") : null;
