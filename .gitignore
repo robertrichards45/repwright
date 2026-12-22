@@ -4,3 +4,7 @@ node_modules
 
 __pycache__/
 *.pyc
+
+# Exercise illustrations are downloaded at install time (scripts/fetch-exercise-art.js); RepDB terms forbid republishing them.
+public/exercise-art/*
+!public/exercise-art/ATTRIBUTION.md
