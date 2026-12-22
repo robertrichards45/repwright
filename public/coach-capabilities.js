@@ -96,7 +96,7 @@
     C("tests.view", "Fitness tests", "Fitness test attempts and readings", {read:true, via:"read:tests"}),
     C("tests.log", "Fitness tests", "Record a fitness test attempt", {via:"ui", status:"partial", note:"protocol confirmation stays on the Fitness test screen"}),
     // Using the app itself
-    C("help.app", "App help", "Explain how to use a BeyondRep feature and link to its screen (verified Learning Center guides)", {read:true, via:"read:help", example:"how do I scan my meal?", note:"typed \"how do I…\" questions are answered on the device; Live voice doesn't read the guides yet"}),
+    C("help.app", "App help", "Explain how to use a BeyondRep feature and link to its screen (verified Learning Center guides)", {read:true, via:"read:help", example:"how do I scan my meal?", note:"typed \"how do I…\" questions are answered on the device; voice and Watch Coach read them through beyondrep_read {kind:\"help\"}"}),
   ];
   const READ_TOOLS = {
     history:"past workouts: {\"days\":30, \"exercise\":\"optional name\"}",

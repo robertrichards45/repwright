@@ -15688,7 +15688,7 @@ VIEWS.about = () => `<div class="stack"><h1>What's in this release</h1>
   <div class="card"><h3>Working now</h3><ul class="small"><li>My Program import with review, editing, duplicating, rescheduling, edit history & undo</li><li>Offline workout logger: warm-up/drop sets, supersets, RPE, cardio time & distance, previous performance, copy, undo, rest timer, auto-save of every set, resume after restart</li><li>Equipment busy: move later, swap (today only), skip; stop on pain</li><li>Plates, warm-ups, 1RM; history, calendar, records, charts, weekly check-in, progress verdict; CSV and JSON export</li><li>Past workout and share-text import with preview and duplicate detection; calendar (.ics) export with review</li><li>Camera coach: bodyweight squat, side view, on-device</li></ul></div>
   <div class="card"><h3>Planning and nutrition</h3><ul class="small"><li>Offline program designer, weekly balance preview, program reviews and reusable workout blocks</li><li>Private progress photo journal with encrypted backup and optional visual review</li><li>Barcode photo scanning and lookup, saved meals, manual logging and food log CSV import</li><li>Notebook, return week after a pause, trainer export and session-adjustment previews</li></ul></div>
   <div class="card"><h3>AI features</h3><ul class="small"><li>Optional coaching, plan generation, session adjustments, meal estimates and visual progress comparisons</li></ul></div>
-  <div class="card"><h3>Not yet available</h3><ul class="small"><li>Cross-device sync and accounts</li><li>Apple Watch controls and live sync with Alice</li><li>Exercise demo videos and camera coaching for additional movements</li></ul></div></div>`;
+  <div class="card"><h3>Not yet available</h3><ul class="small"><li>Cross-device sync and accounts</li><li>Coach voice on Apple Watch and live sync with Alice (the watch shows your workout and, on current iPhone builds, can start a workout and log the set it shows)</li><li>Exercise demo videos and camera coaching for additional movements</li></ul></div></div>`;
 // Existing Body screen adapter; shared measurement state only.
 let bodySavePending = false, bodyClearDraftOnRender = false;
 async function commitBodyChange(previous,next,options={}) {
@@ -30536,8 +30536,9 @@ async function askUnwatched(q,{typedHere=false}={}) {
       return;
     }
     // App-guide help is lower priority than verified scientific plan questions,
-    // schedule reads, and other on-device data answers.
-    const appHelp=!pendingCoachChange()&&!coachChangeQuestion&&window.RWLearn?.coachAnswer?.(q);
+    // schedule reads, and other on-device data answers. Online, the AI Coach reads the same guides through
+    // beyondrep_read {kind:"help"} (owner rule: no local phrase interception); this is the offline fallback only.
+    const appHelp=!cloudCoachUsable()&&!pendingCoachChange()&&!coachChangeQuestion&&window.RWLearn?.coachAnswer?.(q);
     if(appHelp){await coachPost(q,appHelp.text,{learn:appHelp.learn});return;}
     const resume=coachResumeActiveWorkout(q,()=>route()==="coach");
     if(resume){

@@ -77,7 +77,7 @@ Generated from `public/coach-capabilities.js` by `node test/coach-capabilities.t
 | Equipment | Record an equipment weight limit for today's workout or one saved gym, with ways to keep training around it | yes | yes | yes | yes | tool:gym | confirm | supported |
 | Fitness tests | Fitness test attempts and readings | yes | — | — | — | read:tests | routine | supported |
 | Fitness tests | Record a fitness test attempt | — | — | — | — | ui | routine | partial (protocol confirmation stays on the Fitness test screen) |
-| App help | Explain how to use a BeyondRep feature and link to its screen (verified Learning Center guides) | yes | — | — | — | read:help | routine | supported (typed "how do I…" questions are answered on the device; Live voice doesn't read the guides yet) |
+| App help | Explain how to use a BeyondRep feature and link to its screen (verified Learning Center guides) | yes | — | — | — | read:help | routine | supported (typed "how do I…" questions are answered on the device; voice and Watch Coach read them through beyondrep_read {kind:"help"}) |
 
 ## Gaps to close
 

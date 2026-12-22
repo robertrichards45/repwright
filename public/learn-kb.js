@@ -152,6 +152,7 @@
         "Start the call and speak normally. Coach can see your plan, recent workouts and the current workout.",
         "Tap End when you're finished.",
       ],
+      tips:["Ask “how do I…?” about any part of the app and Coach reads you the same steps as the Learning Center."],
       limits:"Talk to Coach streams microphone audio to the AI provider only after you start the call, and needs a connection and AI access. Logging sets by voice in a guided workout uses on-device dictation instead.",
       route:"coach", routeLabel:"Open Coach", tour:"coach",
       refs:["Talk to Coach"],
