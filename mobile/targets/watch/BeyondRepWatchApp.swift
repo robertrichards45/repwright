@@ -537,12 +537,15 @@ final class PhoneLink: NSObject, ObservableObject, WCSessionDelegate {
     let center = UNUserNotificationCenter.current()
     center.removePendingNotificationRequests(withIdentifiers: ["beyondrep.rest"])
     guard let state = liveState(), let end = state.restEnd, end.timeIntervalSinceNow > 0.5 else { return }
+    let local = state.restIsLocal
     let work = DispatchWorkItem { [weak self] in
       guard let self else { return }
       self.restTick &+= 1
-      if WKApplication.shared().applicationState == .active || (!state.restIsLocal && WorkoutTracker.shared.running) {
-        WKInterfaceDevice.current().play(.notification)
+      // Runs on the main queue (below), where the app state and the workout session live.
+      let tapWrist = MainActor.assumeIsolated {
+        WKApplication.shared().applicationState == .active || (!local && WorkoutTracker.shared.running)
       }
+      if tapWrist { WKInterfaceDevice.current().play(.notification) }
     }
     restWork = work
     DispatchQueue.main.asyncAfter(deadline: .now() + end.timeIntervalSinceNow, execute: work)
