@@ -111,7 +111,7 @@
       try{
         if(action==='start'){state=create(selected,selectedDate,today(),settings());receipt=null;resetInput();}
         else if(action==='remember'){if(!templateKeys(selected))throw Error('Choose at least one measurement');if(!presets)throw Error('Saving selections is unavailable');presets.setItem('beyondrep.measurement.fields.v1',JSON.stringify(selected));notice='Field selection saved on this device.';}
-        else if(action.startsWith('up_')||action.startsWith('down_')){if(state)throw Error('Order can only be changed before starting');const up=action.startsWith('up_'),k=action.slice(up?3:5),i=selected.indexOf(k),j=i+(up?-1:1);if(i>=0&&j>=0&&j<selected.length)[selected[i],selected[j]]=[selected[j],selected[i]];}
+        else if(action.startsWith('up_')||action.startsWith('down_')){if(state)throw Error('Order can only be changed before starting');const up=action.startsWith('up_'),k=action.slice(up?3:5),i=selected.indexOf(k),j=i+(up?-1:1);if(i>=0&&j>=0&&j<selected.length){[selected[i],selected[j]]=[selected[j],selected[i]];notice=`${B.fields[k][0]} moved to number ${j+1}.`;}}
         else if(action==='review')state=draft(state,entry,unit,method);
         else if(action==='cancel')state=cancel(state);
         else if(action==='skip'){state=skip(state);receipt=null;resetInput();}

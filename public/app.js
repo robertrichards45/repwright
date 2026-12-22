@@ -2596,7 +2596,7 @@ VIEWS.today = () => {
     <ul class="small">${volumeRows.map(({session,lb})=>`<li><a href="#session/${esc(session.id)}">${esc(session.name||"Workout")}</a> · ${formatVolume(lb)} ${volumeUnit}${hasDetailedVolume(session)?"":" (saved summary)"}</li>`).join("")}</ul></details>` : "";
   const pct = planned ? Math.min(100, Math.round(done / planned * 1000) / 10) : 0;
   const cname = (S.settings.coachName || "").trim() || "Coach";
-  const dash = `<header class="fp-greet today-heading"><div><h1>Today</h1><p>${esc(fmtDate(Date.now()))} · Good ${part}${firstName ? ", " + esc(firstName) : ""}</p></div><a class="fp-avatar" href="#settings" aria-label="Profile and settings">${firstName ? esc(firstName[0].toUpperCase()) : ic("you",22)}</a></header>`;
+  const dash = `<header class="fp-greet today-heading"><div><h1>Today</h1><p><span class="nowrap">${esc(fmtDate(Date.now()))}</span> · <span class="nowrap">Good ${part}${firstName ? ", " + esc(firstName) : ""}</span></p></div><a class="fp-avatar" href="#settings" aria-label="Profile and settings">${firstName ? esc(firstName[0].toUpperCase()) : ic("you",22)}</a></header>`;
   const pctTxt = pct % 1 ? pct.toFixed(1) : String(pct);
   const progress = `<section class="fp-card fp-prog" aria-label="Your progress this week"><div class="fp-card-hd"><h3>Training this week</h3><a class="fp-link" href="#checkin">This week ${ic("chev",14)}</a></div>
     ${planned ? `<div class="fp-prog-row"><div class="fp-ring" style="--p:${pct}" role="img" aria-label="${done} of ${planned} workouts, ${pctTxt}%"><svg viewBox="0 0 64 64" aria-hidden="true"><circle cx="32" cy="32" r="28" class="t"/><circle cx="32" cy="32" r="28" class="v" pathLength="100" style="stroke-dasharray:${pct} 100${pct ? "" : ";opacity:0"}"/></svg><b>${pctTxt}%</b></div>
@@ -2643,6 +2643,7 @@ VIEWS.today = () => {
   return `<div class="today-dashboard">${renderOwnerLaunchBanner()}${dash}
   <div class="today-primary">
     ${imp && !ACTIVE && !S.pause ? imp : work}
+    ${ACTIVE ? "" : missedHtml}
     ${setupChecklistHtml}
     ${coach}
     ${eventTodayCard()}${nativeUpdateCard()}
@@ -2672,8 +2673,6 @@ VIEWS.today = () => {
       return order.filter(id => !hidden.includes(id)).map(id => cards[id] || "").join("");
     })()}
   </div>
-  ${releaseNoticeCard()}
-  ${missedHtml}
 
   <div class="fp-section-hd"><h3>Tools</h3><div class="row" style="gap:8px">${ACTIVE||ns?"":`<button class="fp-link" data-premium="music">${ic("music",14)} Workout music</button>`}<button class="fp-link" data-act="customizeToday">Customize Today</button></div></div>
   <div class="quick">
@@ -2683,6 +2682,7 @@ VIEWS.today = () => {
   </div>
   ${SESS[0] ? `<div class="fp-section-hd"><h3>Last session</h3><a class="fp-link" href="#history">All history ${ic("chev",14)}</a></div><a class="fp-card fp-last li" href="#session/${esc(SESS[0].id)}">${fpThumb(sessionCategory(SESS[0]))}<span class="grow"><b>${esc(SESS[0].name)}</b><span class="small mute">${esc(fmtDate(SESS[0].start))} · ${SESS[0].setCount || 0} sets${(SESS[0].prs || []).length ? ` · ${SESS[0].prs.length} PR` : ""}</span></span>›</a>` : ""}
   ${p && !ACTIVE && p.revisions && p.revisions.length ? `<p class="fp-foot"><a href="#revisions" style="color:inherit">Last plan edit: ${esc(p.revisions[0].label)}.</a></p>` : ""}
+  ${releaseNoticeCard()}
   ${!SERVER.online ? `<p class="fp-foot">Offline — logging works normally and everything saves on this phone.</p>` : ""}</div>`;
 };
 
@@ -2954,7 +2954,7 @@ VIEWS.plan = () => {
   const savedPlans = `<section class="card stack saved-plans" aria-labelledby="savedPlansHeading">
     <h2 id="savedPlansHeading" tabindex="-1">Saved plans</h2>
     ${plans.length ? `<div class="list">${plans.map(saved => `<div class="li saved-plan">
-      <span class="grow"><b>${esc(saved.name)}</b><span class="small mute">${esc(saved.weeksTotal)} weeks · </span>${evidenceLink(saved)}</span>
+      <span class="grow"><b>${esc(saved.name)}</b><span class="small mute">${esc(saved.weeksTotal)} weeks${saved.id === p?.id ? "" : " · "}</span>${saved.id === p?.id ? "" : evidenceLink(saved)}</span>
       <div class="row wrap">${saved.id === p?.id ? '<span class="tag ok">Active</span>' : libraryAction(saved,"switchPlan","Activate")+libraryAction(saved,"sharePlan","Share")+
         (ACTIVE?.programId===saved.id?"":libraryAction(saved,"archiveSavedPlan","Archive"))}</div>
     </div>`).join("")}</div>` : '<p class="mute">No plans in your saved list.</p>'}
@@ -2983,8 +2983,7 @@ VIEWS.plan = () => {
       <a class="btn" href="#planstudio">Open plan studio</a>
     </section>
     <section class="stack plan-schedule" aria-labelledby="scheduleHeading">
-      <div class="row between plan-section-heading"><div><h2 id="scheduleHeading">Training schedule</h2><span class="small mute">Week ${wk} of ${p.weeksTotal} · ${esc(block.name)}</span></div>
-        <a class="btn sm ghost" href="#review">Program review</a></div>
+      <div class="row between plan-section-heading"><div><h2 id="scheduleHeading">Training schedule</h2><span class="small mute">Week ${wk} of ${p.weeksTotal} · ${esc(block.name)}</span></div></div>
       <div class="seg plan-weeks" role="tablist" aria-label="Week">${Array.from({length:p.weeksTotal},(_,i) => `<button role="tab" aria-selected="${i+1 === wk}" class="${i+1 === wk ? "on" : ""}" data-act="planWeek" data-wk="${i+1}">Wk ${i+1}${i+1 === current ? " •" : ""}</button>`).join("")}</div>
       ${block.note ? `<p class="small mute plan-phase-note">${esc(block.note)}</p>` : ""}
       ${days.length ? days.map(d => {
@@ -3005,7 +3004,11 @@ VIEWS.plan = () => {
         }).join("")}${phaseRow("cooldown")}</div>
         ${workoutPlanLocks(p,d,wk)}
       </div>`;}).join("") : '<div class="card empty">No workouts scheduled this week.</div>'}
-      <div class="row wrap"><a class="btn sm" href="#balance/${wk}">Check balance</a><a class="btn sm" href="#programscience/${wk}">Scientific program review</a></div>
+    </section>
+    <section class="card stack plan-reviews" aria-labelledby="planReviewsHeading">
+      <h2 id="planReviewsHeading">Review this plan</h2>
+      <p class="small mute" style="margin:0">How your training has gone, whether each muscle group gets enough work, and how week ${wk} lines up with training guidelines.</p>
+      <div class="row wrap"><a class="btn sm" href="#review">Program review</a><a class="btn sm" href="#balance/${wk}">Check balance</a><a class="btn sm" href="#programscience/${wk}">Scientific program review</a></div>
     </section>
     ${savedPlans}
     ${planActions}
@@ -4866,11 +4869,14 @@ function phaseWalkthrough(workout,phase,lift=null){
       if(route()==="train"){render();guide.nextCue(false,true);}
       return offerUndoPhaseSetting(outcome,"phaseStepOrder",reset?"Default step order restored.":"Step order saved for this workout only.");
     }
-    if(action==="startTimer")void armWorkoutAudio(true);
+    // Not in the iPhone app: there the alarm starts the engine itself, so music isn't paused by the tap.
+    const tapArmsAudio=!(globalThis.window?.RW_NATIVE?.platform==="ios"&&globalThis.window?.ReactNativeWebView)||
+      typeof premiumBridge?.captureLocalWorkoutMusicCue?.()==="function";
+    if(action==="startTimer"&&tapArmsAudio)void armWorkoutAudio(true);
     if(["startTimer","cancelTimer","pauseTimer","resumeTimer"].includes(action)){
       const previous=stepTimer;
       const message=advance(action), status=$("#phaseStepTimerMessage",host);
-      if(action==="resumeTimer"&&stepTimer&&stepTimer!==previous)void armWorkoutAudio(true);
+      if(action==="resumeTimer"&&stepTimer&&stepTimer!==previous&&tapArmsAudio)void armWorkoutAudio(true);
       if(status)status.textContent=message;
       const next=action==="pauseTimer"?"resumeTimer":action==="resumeTimer"?"pauseTimer":stepTimer?'cancelTimer':'startTimer';
       host.querySelector('[data-step-guide="'+next+'"]:not([hidden])')?.focus();
@@ -7121,8 +7127,10 @@ function applyMusicSafeAudioSession(){
   if(session.type!==want){try{session.type=want;}catch{}}
 }
 function probeOtherAppAudio(){
-  if(!window.RW_NATIVE?.appleMusic||!window.ReactNativeWebView||document.hidden||!navigator.audioSession)return;
-  if(!ACTIVE&&!document.querySelector("#rwNowToggle"))return;
+  // Runs even where the page can't change its audio session: the answer also holds back sounds that would stop
+  // the music (timer media, the rest alarm's engine start).
+  if(!window.RW_NATIVE?.appleMusic||!window.ReactNativeWebView||document.hidden)return;
+  // Checked on every screen, not only during a workout: a sound on Today or in Settings stopped music too.
   const id="audio-"+Date.now()+"-"+(++audioProbeSeq);
   const receive=event=>{
     if(event.detail?.id!==id)return;
@@ -7133,8 +7141,13 @@ function probeOtherAppAudio(){
   setTimeout(()=>window.removeEventListener("rw-audio-probe",receive),2000);
   native({type:"audioProbe",id});
 }
+// The phone also pushes a change the moment another app's music starts or stops (id "push", newer builds).
+window.addEventListener?.("rw-audio-probe",event=>{
+  if(event.detail?.id==="push"&&typeof event.detail.other==="boolean"){otherAppAudio=event.detail.other;applyMusicSafeAudioSession();}
+});
 if(typeof setInterval==="function"&&typeof setTimeout==="function"){
-  setInterval(probeOtherAppAudio,10000);
+  setInterval(probeOtherAppAudio,4000);
+  setTimeout(probeOtherAppAudio,100);   // right after opening, so the answer is in before the first sound
   window.addEventListener?.("rw-music-started",()=>setTimeout(probeOtherAppAudio,800));
   document.addEventListener?.("visibilitychange",()=>{if(!document.hidden)setTimeout(probeOtherAppAudio,300);});
 }
@@ -7178,6 +7191,13 @@ function playLocalTimerTone(context,frequency,volume=.3,duration=.7,signal,onCom
   }catch{return false;}
 }
 async function playWorkoutPrompt(blob, signal, stillValid=()=>true) {
+  // In the iPhone app no tap wakes the engine (so set checkmarks never pause other music); a spoken Coach prompt
+  // the person turned on starts it here instead, briefly, as a tap used to.
+  if((!actx||actx.state!=="running")&&globalThis.window?.RW_NATIVE?.platform==="ios"&&globalThis.window?.ReactNativeWebView&&!signal?.aborted){
+    let wait;
+    await Promise.race([armWorkoutAudio(true),new Promise(resolve=>{wait=setTimeout(resolve,400);})]);
+    clearTimeout(wait);
+  }
   const context=actx;
   const valid=()=>!signal.aborted&&stillValid();
   if(!context||!valid())return false;
@@ -7228,7 +7248,11 @@ async function playWorkoutPrompt(blob, signal, stillValid=()=>true) {
 // Select one local playback surface before issuing the first sound.
 // Never replay a partly completed WebAudio clip through another player.
 function playRestWorkoutClip(blob,signal,stillValid) {
-  if(actx?.state==="running")return playWorkoutPrompt(blob,signal,stillValid);
+  // The iPhone app plays the clip through the audio engine, not a media player: a media player takes over as main
+  // media and stops other apps' music. playWorkoutPrompt starts the engine there itself.
+  const nativeIos=globalThis.window?.RW_NATIVE?.platform==="ios"&&globalThis.window?.ReactNativeWebView&&
+    (globalThis.window?.AudioContext||globalThis.window?.webkitAudioContext);
+  if(actx?.state==="running"||nativeIos)return playWorkoutPrompt(blob,signal,stillValid);
   const valid=()=>!signal.aborted&&stillValid();
   if(!valid()||typeof window.Audio!=="function"||!URL.createObjectURL)return false;
   return new Promise(resolve=>{
@@ -7319,7 +7343,9 @@ function localTimerWave(frequency,shortTick=false) {
 // Prefer the already armed Web Audio tone. If that isn't available, don't
 // start an element over music that the workout can verify is playing.
 function protectWorkoutMusicFromTimerMedia(){
-  return window.RW_NATIVE?.platform==="ios"&&premiumBridge?.workoutMusicObservedPlaying?.()===true;
+  // Any other app's music counts (Spotify, a podcast), not only music this app started: a fallback media tone
+  // would take over as main media and stop it.
+  return window.RW_NATIVE?.platform==="ios"&&(premiumBridge?.workoutMusicObservedPlaying?.()===true||typeof otherAppAudio!=="undefined"&&otherAppAudio===true);
 }
 function staleWorkoutAppleMusic(){
   return window.RW_NATIVE?.platform==="ios"&&Boolean(premiumBridge?.staleAppleTimerObservation?.());
@@ -7415,9 +7441,12 @@ async function playCountdownChime(frequency=880,signal,diagnostic=false,stillOwn
   }
   // A suspended audio engine can leave resume() pending. Give it a short
   // chance, leaving time for the independent media player to start instead.
-  if(actx && actx.state!=="running"){
+  // In the iPhone app no tap arms the engine (see armAudioOnInteraction), so the alarm may start it here, after
+  // the music checks above.
+  const nativeIos=globalThis.window?.RW_NATIVE?.platform==="ios"&&!!globalThis.window?.ReactNativeWebView;
+  if((actx && actx.state!=="running")||(nativeIos&&!actx)){
     let timeout;
-    const context=await Promise.race([armWorkoutAudio(),new Promise(resolve=>{timeout=setTimeout(()=>resolve(null),400);})]);
+    const context=await Promise.race([armWorkoutAudio(nativeIos),new Promise(resolve=>{timeout=setTimeout(()=>resolve(null),400);})]);
     clearTimeout(timeout);
     const refreshed=soundPolicy?.()??true;
     const resumedPermission=refreshed===true?true:await refreshed;
@@ -13291,6 +13320,7 @@ function quickIssueSheet() {
   sheet(`<h3>What went wrong?</h3><p class="small mute" style="margin:0">One tap is enough. BeyondRep attaches the technical details of your last request (timing and which step it reached), never what you said.</p>
     <div class="stack" style="gap:8px">${kinds.map(([k, l]) => `<button class="btn" data-act="quickIssueSend" data-kind="${esc(k)}">${esc(l)}</button>`).join("")}</div>
     ${diagOn() ? "" : '<p class="small" style="margin:0">Anonymous diagnostics are off in Settings, so this stays on this device.</p>'}
+    <button class="btn" data-act="reportProblem" data-screen="coach" data-cat="guidance" data-close-sheet="1">Describe it instead</button>
     <button class="btn ghost" data-act="close">Cancel</button>`);
 }
 async function quickIssueSend(kind) {
@@ -14928,7 +14958,7 @@ VIEWS.owner.after = () => {
       const res = await ownerFetch("api/owner/repairs/run", { method: "POST", body: "{}" });
       ownerOpsExtra.repairs = null; ownerOpsExtra.automation = null;
       render();
-      toast(`Triage complete: ${res.dispatchedCount || 0} dispatched, ${res.reopenedCount || 0} reopened.`);
+      toast(res.message ? `Triage complete. ${res.message}` : `Triage complete: ${res.dispatchedCount || 0} dispatched, ${res.reopenedCount || 0} reopened.`);
     } catch (e) { toast(`Repair run failed: ${e.message}`); }
     finally { runRepBtn.disabled = false; }
   };
@@ -14970,10 +15000,14 @@ VIEWS.owner.after = () => {
   });
   $$("[data-owner-dev-act]").forEach(btn => btn.onclick = async () => {
     try {
-      const res = await ownerFetch("api/owner/repairs/manage", { method: "POST", body: JSON.stringify({ jobId: btn.dataset.ownerDevId, action: btn.dataset.ownerDevAct }) });
+      const res = await ownerFetch("api/owner/repairs/manage", { method: "POST", body: JSON.stringify({ jobId: btn.dataset.ownerDevId, action: btn.dataset.ownerDevAct, ...(btn.dataset.ownerDevAgent ? { agent: btn.dataset.ownerDevAgent } : {}) }) });
       ownerOpsExtra.repairs = null; ownerOpsExtra.automation = null; render();
       toast(res.message || `Updated (${res.state}).`);
-    } catch (e) { toast(`Action failed: ${e.message}`); }
+    } catch (e) {
+      // 409: the choice of agent was saved, but dispatch isn't connected yet — say exactly that.
+      if (e.status === 409) { ownerOpsExtra.repairs = null; ownerOpsExtra.automation = null; render(); toast(e.message); }
+      else toast(`Action failed: ${e.message}`);
+    }
   });
   $("#ownerIssueDictate")?.addEventListener("click", () => {
     const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
@@ -15089,7 +15123,8 @@ VIEWS.settings = () => { const st = S.settings; const tg = (k, l) => `<label cla
     ["settingsAI","AI & privacy","you"],["settingsData","Backups","more"]];
   return `<div class="stack settings-page"><header class="card settings-overview">
     <div class="row between"><h1>Settings</h1><a class="btn sm" href="#profile">Fitness profile</a></div>
-    <div class="row between settings-version"><span class="small mute" title="Web build ${esc(currentWebBuild())}">Version ${esc(currentWebBuild().slice(0,7))}${SERVER.commit ? " (" + esc(SERVER.commit) + ")" : ""}${window.RW_NATIVE?.version ? " · iPhone app " + esc(window.RW_NATIVE.version) + (window.RW_NATIVE.build ? " (" + esc(window.RW_NATIVE.build) + ")" : "") : ""}${SERVER.web && currentWebBuild() !== SERVER.web ? " · update ready" : ""} · updates install automatically</span><button class="btn sm ghost" data-act="reloadBuild">Reload app update</button></div>
+    <div class="row between settings-version"><span class="small mute">${window.RW_NATIVE?.version ? "iPhone app " + esc(window.RW_NATIVE.version) : "BeyondRep web app"}${!SERVER.web ? "" : currentWebBuild() !== SERVER.web ? " · update ready" : " · up to date"}<br>Updates install automatically</span><button class="btn sm ghost" data-act="reloadBuild">Reload app update</button></div>
+    <details class="settings-build"><summary class="small mute">Build details</summary><p class="small mute num" style="margin:4px 0 0">Web build ${esc(currentWebBuild().slice(0,7))}${SERVER.commit ? " (" + esc(SERVER.commit) + ")" : ""}${window.RW_NATIVE?.build ? " · iPhone build " + esc(window.RW_NATIVE.build) : ""}</p></details>
   </header>
   <nav class="settings-shortcuts" aria-label="Settings sections">${sections.map(([id,label,icon])=>`<button type="button" class="btn" data-settings-jump="${id}">${ic(icon,18)} ${label}</button>`).join("")}</nav>
   <div class="card stack"><h3 id="settingsTraining" tabindex="-1">Workout day</h3><label class="f">Start of workout day<input type="time" id="workoutDayStartSetting" value="${RWDB.workoutDayStart(S)}"></label><p class="small mute">Defaults to midnight. For night shifts, set 03:00 to keep the previous workout day until 3 AM local time. You can also ask Coach to change this setting. This does not change nutrition dates, logged timestamps or reminder times.</p></div>
@@ -18823,7 +18858,7 @@ VIEWS.coach = () => {
   </details>
   <div class="row"><button class="btn sm ghost" data-act="coachFeedback">Give ${cname} feedback</button>
     <button class="btn sm ghost" data-act="reportProblem" data-screen="coach" data-cat="guidance">Report a problem</button>
-    <button class="btn sm ghost" data-act="quickIssue">Something went wrong?</button></div></div>`;
+    <button class="btn sm ghost" data-act="quickIssue">Coach didn’t work? One tap</button></div></div>`;
 };
 // An unsent Coach message survives the phone closing the app (switching to music, a call): kept on this device
 // only, for 12 hours, and cleared when sent.
@@ -32504,6 +32539,13 @@ const armAudioOnInteraction=event=>{
      (addSet&&ACTIVE?.exercises[Number(addSet.dataset.ei)]?.group))return;
   if(panel?.querySelector("#liveCoachAudio, #rwMusicStatus, #rwAppleStatus")||
      target?.closest?.(separateAudio)||label?.querySelector("#coachWakeSetting, #browserMusicPrioritySetting, #workoutMusicSourceSetting"))return;
+  // The installed iPhone app plays sound without a tap (mediaPlaybackRequiresUserAction is off), so a tap never
+  // needs to wake the audio engine there. Doing it anyway took audio focus from Spotify or Apple Music on every
+  // set checkmark (owner report 2026-12-22: "at the end of every set it's still pausing the music, even with
+  // Coach off"). The rest alarm starts the engine itself when it plays, and only when no other music is playing.
+  // The one exception is music this page plays itself (audio files): the engine can't stop its own player.
+  if(globalThis.window?.RW_NATIVE?.platform==="ios"&&globalThis.window?.ReactNativeWebView&&
+     typeof premiumBridge?.captureLocalWorkoutMusicCue?.()!=="function")return;
   // The elapsed rest alarm owns the sound. Don't take audio focus before
   // logging the set when BeyondRep has seen music on the installed iPhone.
   const doneSet=target?.closest?.('[data-act="doneSet"]');
@@ -32607,7 +32649,7 @@ document.addEventListener("click", async e => {
     case "undoToday": await undoTodaySchedule(); break;
     case "startDeviceTimerCheck": startDeviceTimerCheck(); break;
     case "cancelDeviceTimerCheck": stopDeviceTimerCheck("Timer check cancelled."); break;
-    case "reportProblem": openReport(b.dataset.screen || routeName(), b.dataset.cat); break;
+    case "reportProblem": if (b.dataset.closeSheet) closeSheet(); openReport(b.dataset.screen || routeName(), b.dataset.cat); break;
     case "quickIssue": quickIssueSheet(); break;
     case "ownerRefresh": ownerOpsExtra.automation = null; ownerOpsExtra.repairs = null; resetOwnerRoster(); await ownerLoad(); void checkOwnerLaunchPriority(true); toast("Refreshed."); break;
     case "deferOwnerLaunch": ownerOpsExtra.launchDeferred = true; render(); toast("Deferred to workout."); break;
@@ -34554,6 +34596,6 @@ window.RWLearnCenter?.install({VIEWS, $, $$, esc, ic, sheet, closeSheet, toast, 
   }
   if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
 })();
-window.__rw = {get state() { return {S, PROGS, SESS, ACTIVE}; }, aiCall, requestAi, dispatch:dispatchGuidedAction, guidedKeys:() => ({workout:guidedWorkoutKey(ACTIVE), set:ACTIVE ? guidedSetKey(ACTIVE, nextOpenSet()) : null}), restEnd:() => restEnd, stepFor, coachVoiceChange, noteIncident, noteVoiceEnd, incidentsIdle:() => incidentWrite, nextOpen:() => { const n = nextOpenSet(); return n ? {exId:n.e.exId, name:n.e.name} : null; }};
+window.__rw = {get state() { return {S, PROGS, SESS, ACTIVE}; }, musicProtected:()=>protectWorkoutMusicFromTimerMedia(), aiCall, requestAi, dispatch:dispatchGuidedAction, guidedKeys:() => ({workout:guidedWorkoutKey(ACTIVE), set:ACTIVE ? guidedSetKey(ACTIVE, nextOpenSet()) : null}), restEnd:() => restEnd, stepFor, coachVoiceChange, noteIncident, noteVoiceEnd, incidentsIdle:() => incidentWrite, nextOpen:() => { const n = nextOpenSet(); return n ? {exId:n.e.exId, name:n.e.name} : null; }};
 window.__rw.todayWorkout = options => premiumBridge.todayWorkout(options);
 }
