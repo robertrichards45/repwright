@@ -2,6 +2,18 @@
 
 Use this log to reserve overlapping changes and hand off verified work. Keep it free of credentials, customer information, private checklist contents, billing details, and raw logs.
 
+## Owner release decisions (all agents) · 2026-12-22
+
+Recorded by Claude from the owner's answers. Plan and status: [path to external testing and release](https://claude.ai/artifact/N61hyooLfAGFpjd8sTGh2Z).
+
+1. **Merging:** Claude merges pull requests once every check is green. Keep PRs rebased and their checks green; don't leave a red PR expecting it to be merged.
+2. **Purchases during the beta:** testers see "Free during the beta"; Subscribe and Restore stay hidden until purchases are certified. Server switch `RW_PURCHASES_OPEN=1` reopens them (#1119). Don't add tier gating or purchase prompts before that.
+3. **First external group:** a small invited group (10–25, by email); public link later.
+4. **Accounts and data:** release with opt-in cloud backup (#1121); full two-way multi-device sync after the App Store release.
+5. **Legal:** Privacy Policy and Terms (#1119) published for TestFlight; lawyer review before the App Store release. Any change to what data leaves the device must update `legal-pages.js` in the same PR (`test/legal-pages.test.cjs` checks the claims).
+6. **Storage backups:** approved, but Railway backups need the Pro plan; the workspace isn't on it (owner to upgrade). Until then, use the Owner Center data export.
+7. **Siri and Shortcuts (App Intents):** after the App Store release.
+
 ## Release versioning and offline cache (all agents) · 2026-12-19
 
 Parallel branches kept conflicting on `public/sw.js`: each release bumped `const V` and edited the `SHELL` lists.
