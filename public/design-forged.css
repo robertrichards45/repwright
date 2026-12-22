@@ -277,3 +277,6 @@ table.imp td:first-child{width:auto}
 .today-work .fp-work-acts{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;border-top:0;padding-top:6px}
 .today-work .fp-act{justify-content:center;text-align:center;border-radius:12px;padding:0 10px;background:rgba(12,13,16,.58);border:1px solid rgba(255,255,255,.14);-webkit-backdrop-filter:blur(8px);backdrop-filter:blur(8px);transition:border-color .15s,background .15s}
 .today-work .fp-act:hover,.today-work .fp-act:focus-visible{border-color:rgba(255,255,255,.32);background:rgba(20,21,25,.7)}
+/* A button-styled disclosure keeps room for its chevron (it used to sit on top of the label's last letters). */
+details>summary.btn:not(:has(svg)){padding-right:36px}
+details>summary.btn:not(:has(svg))::after{right:14px}
