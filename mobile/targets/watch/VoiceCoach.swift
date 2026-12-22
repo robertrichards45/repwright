@@ -222,8 +222,10 @@ final class VoiceCoach: NSObject, ObservableObject, AVAudioPlayerDelegate {
     if let words = json["heard"] as? String, !words.isEmpty { heard = words }
     let action = json["action"] as? [String: Any] ?? [:]
     let said = (json["reply"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-    // Not a workout control: the iPhone's full Coach answers (safety replies stay as they are).
-    if (action["type"] as? String ?? "none") == "none", json["safety"] as? Bool != true, !heard.isEmpty, phoneReachable {
+    // Not a workout control: the iPhone's full Coach answers. Safety replies and a set refused because its numbers
+    // weren't what was said ("checked") stay on the watch.
+    if (action["type"] as? String ?? "none") == "none", json["safety"] as? Bool != true, json["checked"] == nil,
+       !heard.isEmpty, phoneReachable {
       askPhone(heard, fallback: said.isEmpty ? nil : said)
       return
     }
