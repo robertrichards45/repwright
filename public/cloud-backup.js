@@ -27,8 +27,10 @@
   }
   const saveChoice = () => root.RWDB.put("kv", KEY, {scope:state.scope, on:state.on, at:state.at, sessions:state.sessions, print:state.print});
 
+  // Asks only a server that already said it has accounts, so an accountless or offline app sends nothing extra.
   async function refresh() {
     await loadChoice();
+    if (!root.RWMemoryClient?.getState?.().serverEnabled && !state.on) return get();
     try {
       const data = await call();
       state = {...state, loaded:true, enabled:data.enabled === true, signedIn:data.signedIn === true && !!scopeNow(), backups:data.backups || [], error:""};

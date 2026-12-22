@@ -374,7 +374,7 @@ function syncCoachMemoryCapability(health){
   }
   if(memoryHealthProbe||Date.now()-memoryHealthChecked<30000)return;
   memoryHealthChecked=Date.now();
-  memoryHealthProbe=Promise.resolve(window.RWMemoryClient?.hydrate?.()).catch(()=>{}).finally(()=>{memoryHealthProbe=null;});
+  memoryHealthProbe=Promise.resolve(window.RWMemoryClient?.hydrate?.()).catch(()=>{}).finally(()=>{memoryHealthProbe=null;if(!window.RWCloudBackup?.get().loaded&&document.querySelector("#cloudBackup"))void window.RWCloudBackup?.refresh();});
 }
 let liveForegroundHealth=null;
 function refreshLiveForegroundHealth(stillOpen){
