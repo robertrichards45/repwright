@@ -609,11 +609,14 @@ test('hydration undo says it undid only when there was an entry and storage no l
 
 test('profile tool only accepts the profile\'s own goal, experience, equipment and limit keys, and its review shows their names',async()=>{
   const U=require('../public/coach-unified-tools.js');
-  for(const args of [{goal:'hypertrophy'},{experience:'beginner'},{equipment:['dumbbells']},{limitations:['back']}])
+  for(const args of [{goal:'get huge'},{experience:'pro athlete'},{equipment:['dumbbells']},{limitations:['back']}])
     assert.equal(U.validateToolCall('beyondrep_profile',args).ok,false,JSON.stringify(args));
   assert.match(U.validateToolCall('beyondrep_profile',{equipment:['db','dumbbells']}).error,/Unknown equipment "dumbbells"/);
   const ok=U.validateToolCall('beyondrep_profile',{goal:'muscle',experience:'new',equipment:['db','db','bb'],limitations:['knee']});
   assert.equal(ok.ok,true);assert.deepEqual(ok.call.equipment,['db','bb']);assert.equal(ok.call.experience,'new');
+  for(const [said,key] of [['fat loss','fatloss'],['Build muscle','muscle'],['hypertrophy','muscle'],['endurance','conditioning']])
+    assert.equal(U.validateToolCall('beyondrep_profile',{goal:said}).call.goal,key,said);
+  assert.equal(U.validateToolCall('beyondrep_profile',{experience:'Beginner'}).call.experience,'new');
 
   const offers=[];let stored=null;
   const S={profile:{goals:['general'],experience:'intermediate',equipment:['bw'],limits:[]},settings:{units:'lb'}};
@@ -628,7 +631,7 @@ test('profile tool only accepts the profile\'s own goal, experience, equipment a
     coachRunCommand:async()=>{throw new Error('coachRunCommand must never be called by structured tools');},
   });
   vm.runInContext(app.slice(app.indexOf('async function coachExecuteUnifiedTool('),app.indexOf('const COACH_READS')),ctx);
-  const bad=await ctx.coachExecuteUnifiedTool('profile',{experience:'beginner'});
+  const bad=await ctx.coachExecuteUnifiedTool('profile',{experience:'pro athlete'});
   assert.equal(bad.ok,false);assert.equal(offers.length,0);
   const res=await ctx.coachExecuteUnifiedTool('profile',{experience:'new',equipment:['db','bb'],limitations:['knee']});
   assert.equal(res.ok,true);assert.equal(res.pending,true);

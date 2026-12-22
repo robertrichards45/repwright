@@ -34,6 +34,15 @@
   // only stores these keys, so a free-text "hypertrophy" or "dumbbells" can never land in the saved profile.
   const PROFILE_GOALS = ["general", "fatloss", "muscle", "bodybuilding", "strength", "powerlifting", "conditioning", "consistency"];
   const PROFILE_EXPERIENCE = ["new", "returning", "intermediate", "experienced", "advanced", "competitive", "professional"];
+  // A goal or level may arrive as its key ("fatloss"), the key spelled out ("fat loss") or the name the Profile screen
+  // shows ("Build muscle", "Beginner"); each resolves to the one key, and anything else is refused.
+  const PROFILE_GOAL_NAMES = { general: ["general health and fitness", "general fitness", "general health"], fatloss: ["fat loss", "weight loss", "lose weight"], muscle: ["build muscle", "hypertrophy", "muscle gain"], bodybuilding: [], strength: ["get stronger"], powerlifting: [], conditioning: ["endurance and conditioning", "endurance"], consistency: ["build a routine", "routine"] };
+  const PROFILE_LEVEL_NAMES = { new: ["beginner"], returning: ["returning after a break"], intermediate: [], experienced: [], advanced: [], competitive: ["competitive amateur"], professional: [] };
+  const profileKey = (value, keys, names) => {
+    const said = String(value ?? "").trim().toLowerCase();
+    const compact = said.replace(/[\s_-]+/g, "");
+    return keys.find(k => k === compact) || keys.find(k => (names[k] || []).includes(said)) || null;
+  };
   const PROFILE_EQUIPMENT = ["bb", "rk", "bn", "db", "cb", "lp", "mc", "sm", "kb", "bd", "pb", "dp", "ez", "tb", "lm", "sl", "mb", "bs", "bk", "el", "rw", "tm", "cy", "ab", "sk", "st", "tr", "br", "bw"];
   const PROFILE_LIMITS = ["spine", "knee", "shoulder", "wrist", "impact"];
 
@@ -1023,9 +1032,10 @@
     }
 
     if (shortName === "profile") {
-      const goal = args.goal ? cleanStr(args.goal, 60) : undefined;
-      if (goal && !PROFILE_GOALS.includes(goal)) return { ok: false, error: `Unsupported goal "${goal}". Use one of: ${PROFILE_GOALS.join(", ")}.` };
-      if (args.experience && !PROFILE_EXPERIENCE.includes(String(args.experience))) return { ok: false, error: `Unsupported experience level "${cleanStr(args.experience, 32)}". Use one of: ${PROFILE_EXPERIENCE.join(", ")}.` };
+      const goal = args.goal ? profileKey(args.goal, PROFILE_GOALS, PROFILE_GOAL_NAMES) || undefined : undefined;
+      if (args.goal && !goal) return { ok: false, error: `Unsupported goal "${cleanStr(args.goal, 60)}". Use one of: ${PROFILE_GOALS.join(", ")}.` };
+      const level = args.experience ? profileKey(args.experience, PROFILE_EXPERIENCE, PROFILE_LEVEL_NAMES) : null;
+      if (args.experience && !level) return { ok: false, error: `Unsupported experience level "${cleanStr(args.experience, 32)}". Use one of: ${PROFILE_EXPERIENCE.join(", ")}.` };
       const unknownGear = Array.isArray(args.equipment) ? args.equipment.map(x => String(x)).filter(x => !PROFILE_EQUIPMENT.includes(x)) : [];
       if (unknownGear.length) return { ok: false, error: `Unknown equipment ${unknownGear.slice(0, 5).map(x => `"${cleanStr(x, 24)}"`).join(", ")}. Use the equipment keys.` };
       const unknownLimits = Array.isArray(args.limitations) ? args.limitations.map(x => String(x)).filter(x => !PROFILE_LIMITS.includes(x)) : [];
@@ -1035,7 +1045,7 @@
       const daysPerWeek = args.daysPerWeek != null && Number.isInteger(Number(args.daysPerWeek)) && Number(args.daysPerWeek) >= 1 && Number(args.daysPerWeek) <= 7 ? Number(args.daysPerWeek) : undefined;
       const sessionMin = args.sessionMin != null && Number.isFinite(Number(args.sessionMin)) && Number(args.sessionMin) >= 10 && Number(args.sessionMin) <= 120 ? Math.round(Number(args.sessionMin) / 5) * 5 : undefined;
       const units = args.units && ["lb", "kg"].includes(String(args.units)) ? String(args.units) : undefined;
-      const experience = args.experience ? cleanStr(args.experience, 32) : undefined;
+      const experience = level || undefined;
       const equipment = Array.isArray(args.equipment) ? [...new Set(args.equipment.map(String))].slice(0, 30) : undefined;
       const limitations = Array.isArray(args.limitations) ? [...new Set(args.limitations.map(String))] : undefined;
       if (!goal && !avoidAdd && !avoidRemove && daysPerWeek === undefined && sessionMin === undefined && !units && !experience && !equipment?.length && !limitations?.length) {
