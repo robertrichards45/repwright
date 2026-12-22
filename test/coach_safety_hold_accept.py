@@ -62,6 +62,26 @@ async def main():
         r = await say("what's next", "Bench press.")
         assert "stop training" not in r, r
         print("  ok other questions are answered normally")
+        # Not a phrase list: whatever the words, nothing changes the workout while a warning sign is held.
+        await fresh()
+        await say("my heart is pounding way more than normal and I feel faint", "Please stop and rest.")
+        before = await st()
+        for words in ("throw another 10 pounds on the bar", "let's do legs now instead", "add face pulls at the end"):
+            r = await say(words, BLOCK([{"op":"add_set","exercise":"Barbell bench press","count":1}], "Add a set"))
+            assert await st() == before, (words, "workout changed during a warning-sign hold")
+            assert "Done:" not in r and "Saved" not in r, (words, r)
+        print("  ok with the AI on, rewordings can't add sets, load or exercises after a warning sign (the AI's change is refused)")
+        await fresh()
+        await ctx.set_offline(True)
+        await page.evaluate("()=>window.dispatchEvent(new Event('offline'))")
+        n2 = len(calls)
+        await say("my chest feels tight")
+        before = await st()
+        r = await say("one sec, let me knock out two more sets of curls")
+        assert len(calls) == n2 and await st() == before, r
+        assert "won't add to your workout" in r and "emergency services" in r, r
+        print("  ok offline, Coach repeats the safety advice and changes nothing")
+        await ctx.set_offline(False)
         assert not errors, errors
     print("PASS a reported warning sign can't be talked away; the AI sees it in the app's conversation state")
 asyncio.run(main())
