@@ -32,7 +32,7 @@ PROGRAM = """async()=>{const s=window.__rw.state.S;Object.assign(s,{imported:tru
 
 async def page(b, base, health):
     ctx = await b.new_context(viewport={"width":390, "height":844}, service_workers="block")
-    await ctx.add_init_script(f"""window.RW_NATIVE={{platform:'ios',version:'1.9.0',watch:true,watchHealth:{str(health).lower()},healthWorkoutSave:true,deviceChecks:true,watchKeyV2:true,liveActivity:false}};
+    await ctx.add_init_script(f"""window.RW_NATIVE={{platform:'ios',version:'1.9.0',watch:true,watchHealth:{str(health).lower()},healthWorkoutSave:true,deviceChecks:true,watchKeyV2:true,watchControlV1:true,liveActivity:false}};
       window.sentNative=[];window.ReactNativeWebView={{postMessage:raw=>{{const m=JSON.parse(raw);sentNative.push(m);
         if(m.type==='saveWorkout')setTimeout(()=>window.dispatchEvent(new CustomEvent('rw-health-save',{{detail:{{id:m.id,saved:true}}}})),30);}}}};""")
     pg = await ctx.new_page(); errors = []; pg.on("pageerror", lambda e: errors.append(str(e)))
@@ -80,6 +80,23 @@ async def main():
             await pg.evaluate("()=>window.dispatchEvent(new CustomEvent('rw-watch-action',{detail:{action:'startWorkout',key:'today',at:Date.now()-2400000}}))")
             await pg.wait_for_timeout(600)
             check(not await pg.evaluate("()=>!!window.__rw.state.ACTIVE"), "a start from the watch 40 minutes old is ignored")
+            await pg.evaluate("""()=>window.dispatchEvent(new CustomEvent('rw-watch-action',{detail:{
+                action:'startWorkout',key:'today',at:Date.now(),queued:true,actionId:'queued-start'}}))""")
+            await until(pg, "()=>sentNative.filter(m=>m.type==='watchSummary').at(-1)?.ackActionId==='queued-start'")
+            rejected = await last("watchSummary")
+            check(rejected.get("ackStatus") == "rejected" and not await pg.evaluate("()=>!!window.__rw.state.ACTIVE"),
+                  "a recent queued tap does not start a workout")
+            await pg.evaluate("""()=>{
+              window.__rw.state.S.settings.readinessCheckIn = true;
+              sheet('<label>Unsaved notes<input id="watchStartUnsaved" value="keep me"></label>');
+              window.dispatchEvent(new CustomEvent('rw-watch-action',{detail:{
+                action:'startWorkout',key:'today',at:Date.now(),actionId:'watch-start-over-sheet'}}));
+            }""")
+            await until(pg, "()=>sentNative.filter(m=>m.type==='watchSummary').at(-1)?.ackActionId==='watch-start-over-sheet'")
+            check(await pg.locator("#watchStartUnsaved").count() == 1 and
+                  await pg.locator("#watchStartUnsaved").input_value() == "keep me",
+                  "a Watch start does not replace an open phone draft")
+            await pg.evaluate("()=>closeSheet()")
             # Start from the watch.
             check(await start_from_watch(pg), "a start from the watch starts today's planned workout")
             await pg.wait_for_timeout(800)
@@ -97,12 +114,44 @@ async def main():
                 key = (await last("watchSummary"))["live"]["key"]
                 await pg.evaluate(f"()=>window.dispatchEvent(new CustomEvent('rw-watch-action',{{detail:{{action:'logSet',key:'{key}'}}}}))")
                 await pg.wait_for_function(f"()=>(sentNative.filter(m=>m.type==='watchSummary').at(-1).live||{{}}).completed==={n}", timeout=8000)
+            # Apple Watch sends an empty ID before it binds, and the old session
+            # can still be sending while a new BeyondRep workout is underway.
+            await pg.evaluate("""(id)=>{
+              const send=(workoutId,at)=>window.dispatchEvent(new CustomEvent('rw-watch-hr',
+                {detail:{bpm:220,workoutId,at}}));
+              send('previous-workout',Date.now());
+              send('',Date.now());
+              send(id,window.__rw.state.ACTIVE.start-1000);
+              send(id,Date.now()+6_000);
+            }""", aid)
             await hr(110); await log_from_watch(1)
+            await until(pg, "()=>!!sentNative.filter(m=>m.type==='watchSummary').at(-1)?.live?.restEnd")
+            original = (await last("watchSummary"))["live"]
+            await pg.get_by_role('button', name='Add 15 seconds').click(timeout=8000)
+            await until(pg, f"()=>sentNative.filter(m=>m.type==='watchSummary').at(-1)?.live?.restEnd>{original['restEnd']}")
+            adjusted = (await last("watchSummary"))["live"]
+
+            async def skip_rest(action_id, shown, queued=False):
+                await pg.evaluate("""({actionId,key,controlKey,queued})=>window.dispatchEvent(new CustomEvent('rw-watch-action',
+                  {detail:{action:'skipRest',actionId,key,controlKey,queued,at:Date.now()}}))""",
+                  {"actionId":action_id,"key":aid,"controlKey":shown.get("controlKey"),"queued":queued})
+                await until(pg, f"()=>sentNative.filter(m=>m.type==='watchSummary').at(-1)?.ackActionId==='{action_id}'")
+                return (await last("watchSummary")).get("ackStatus")
+
+            check(await skip_rest("stale-rest", original) == "rejected", "old Watch rest tap cannot skip the edited timer")
+            check(await skip_rest("queued-rest", adjusted, True) == "rejected", "queued rest tap is rejected")
+            check(await pg.evaluate("async()=> (await RWDB.get('kv','active')).restEnd") == adjusted["restEnd"],
+                  "rejected taps leave the durable timer unchanged")
+            check(await skip_rest("fresh-rest", adjusted) == "applied", "matching Watch rest tap was acknowledged")
+            check(await pg.evaluate("async()=> (await RWDB.get('kv','active')).restEnd") == 0,
+                  "success is backed by the saved timer reset")
             await hr(140); await log_from_watch(2)
             await finish(pg); await pg.wait_for_timeout(1500)
             sess = await pg.evaluate(f"async()=>await RWDB.get('sessions','{aid}')")
             hrs = [z.get("hr") for e in sess["exercises"] for z in e["sets"] if z.get("done")]
             check(sess.get("heartRate", {}).get("source") == "Apple Watch" and sess["heartRate"]["max"] >= 143, f"the workout gets a heart rate summary ({sess.get('heartRate')})")
+            check(sess.get("heartRate", {}).get("samples") == 8 and sess["heartRate"]["max"] == 143,
+                  f"only samples from this workout and its active time window are counted ({sess.get('heartRate')})")
             check(len(hrs) >= 2 and 105 <= int(hrs[0]) <= 120 and 135 <= int(hrs[1]) <= 150, f"each logged set gets its own average heart rate ({hrs})")
             check(await pg.evaluate("()=>sentNative.filter(m=>m.type==='saveWorkout').length") == 0, "the phone doesn't save to Health while the watch is saving it")
             q = await pg.evaluate("async()=>(await RWDB.get('kv','healthSaveQueue'))||[]")

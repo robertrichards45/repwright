@@ -224,11 +224,17 @@ final class BeyondRepWatchLink: NSObject, WCSessionDelegate {
            "pauseWorkout", "resumeWorkout", "nextExercise", "previousExercise"].contains(action),
           let key = message["key"] as? String, key.count <= 150 else { return false }
     var item: [String: Any] = ["action": action, "key": key, "at": (message["at"] as? Double) ?? Date().timeIntervalSince1970 * 1000, "via": via]
-    if ["nextExercise", "skipExercise"].contains(action) {
+    if ["nextExercise", "skipExercise", "skipRest"].contains(action) {
       guard via == "message", let controlKey = message["controlKey"] as? String, controlKey.count <= 66,
             let sentAt = message["at"] as? Double, sentAt.isFinite,
             abs(Date().timeIntervalSince1970 * 1000 - sentAt) <= 12000 else { return false }
       item["controlKey"] = controlKey
+    }
+    if action == "startWorkout" {
+      guard via == "message", key == "today",
+            let id = message["actionId"] as? String, UUID(uuidString: id) != nil,
+            let sentAt = message["at"] as? Double, sentAt.isFinite,
+            abs(Date().timeIntervalSince1970 * 1000 - sentAt) <= 12000 else { return false }
     }
     if action == "workoutEnded" { item["saved"] = (message["saved"] as? Bool) == true }
     if action == "logSet" {
@@ -246,7 +252,7 @@ final class BeyondRepWatchLink: NSObject, WCSessionDelegate {
     enqueue(item)
     return true
   }
-  // Taps queued while the phone was out of reach, starts from the watch, and the watch's "workout ended" result.
+  // Taps queued while the phone was out of reach, and the watch's "workout ended" result.
   func session(_ session: WCSession, didReceiveUserInfo userInfo: [String: Any]) {
     _ = keepTap(userInfo, via: "transfer")
   }

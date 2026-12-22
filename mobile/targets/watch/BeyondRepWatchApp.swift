@@ -306,29 +306,31 @@ final class PhoneLink: NSObject, ObservableObject, WCSessionDelegate {
     WCSession.default.transferUserInfo(["action": "workoutEnded", "key": id, "saved": saved, "at": Date().timeIntervalSince1970 * 1000])
   }
 
-  // Start today's planned workout from the watch. Heart rate starts here at once; the phone starts the workout
-  // as soon as BeyondRep is open (straight away if it's in front).
+  // The phone saves the workout first. A confirmed workout summary, not
+  // this tap, starts the Watch's bound HealthKit session.
   func startWorkout() {
-    WKInterfaceDevice.current().play(.start)
-    if WorkoutTracker.enabled { Task { await WorkoutTracker.shared.start(workoutId: nil) } }
-    let message: [String: Any] = ["action": "startWorkout", "key": "today"]
-    notice = "Starting on your iPhone…"
-    guard WCSession.default.activationState == .activated else { notice = "Open BeyondRep on your iPhone to start."; return }
-    if WCSession.default.isReachable {
-      WCSession.default.sendMessage(message, replyHandler: { _ in
-        DispatchQueue.main.asyncAfter(deadline: .now() + 6) {
-          if self.payload?.live == nil { self.notice = "Open BeyondRep on your iPhone to start. Heart rate is already recording." }
-        }
-      }) { _ in
-        DispatchQueue.main.async {
-          WCSession.default.transferUserInfo(message.merging(["at": Date().timeIntervalSince1970 * 1000]) { a, _ in a })
-          self.notice = "Open BeyondRep on your iPhone to start."
-        }
-      }
-    } else {
-      WCSession.default.transferUserInfo(message.merging(["at": Date().timeIntervalSince1970 * 1000]) { a, _ in a })
+    guard controlActionID == nil else { return }
+    guard WCSession.isSupported(), WCSession.default.activationState == .activated,
+          WCSession.default.isReachable else {
       notice = "Open BeyondRep on your iPhone to start."
+      return
     }
+    let actionId = UUID().uuidString
+    controlActionID = actionId
+    notice = "Starting on your iPhone…"
+    let message: [String: Any] = ["action": "startWorkout", "key": "today",
+                                  "actionId": actionId, "at": Date().timeIntervalSince1970 * 1000]
+    let unavailable = {
+      DispatchQueue.main.async {
+        guard self.controlActionID == actionId else { return }
+        self.controlActionID = nil
+        self.notice = "Could not confirm the start. Check your iPhone."
+      }
+    }
+    WCSession.default.sendMessage(message, replyHandler: { reply in
+      if reply["received"] as? Bool != true { unavailable() }
+    }, errorHandler: { _ in unavailable() })
+    DispatchQueue.main.asyncAfter(deadline: .now() + 15) { unavailable() }
   }
 
   // Ask the phone to log the set the watch is showing. The phone checks it is still that set.
@@ -375,9 +377,9 @@ final class PhoneLink: NSObject, ObservableObject, WCSessionDelegate {
     let actionId = UUID().uuidString
     controlActionID = actionId
     var message: [String: Any] = ["action": action, "key": workoutId, "actionId": actionId, "at": Date().timeIntervalSince1970 * 1000]
-    if action == "skipExercise" || action == "nextExercise" {
+    if ["skipRest", "skipExercise", "nextExercise"].contains(action) {
       guard let key = controlKey, WCSession.default.isReachable else {
-        notice = "Open BeyondRep on your iPhone to change exercises."
+        notice = action == "skipRest" ? "Open BeyondRep on your iPhone to skip rest." : "Open BeyondRep on your iPhone to change exercises."
         return
       }
       message["controlKey"] = key
@@ -881,11 +883,11 @@ struct LiveNowView: View {
               .foregroundStyle(Color.brMuted)
               .lineLimit(2)
           }
-          Button("Skip rest") {
-            if let id = live.workoutId { link.sendWorkoutControl("skipRest", workoutId: id) }
+          if let id = live.workoutId, let key = live.controlKey {
+            Button("Skip rest") { link.sendWorkoutControl("skipRest", workoutId: id, controlKey: key) }
+              .tint(Color.brCrimson)
+              .buttonStyle(.borderedProminent)
           }
-          .tint(Color.brCrimson)
-          .buttonStyle(.borderedProminent)
         } else {
           if let set = live.set, let sets = live.sets {
             HStack(alignment: .firstTextBaseline, spacing: 4) {

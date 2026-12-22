@@ -1282,7 +1282,7 @@ function pushWidgetSummary() {
 // Apple Watch: today's workout, and during a workout the current exercise, set, target and rest countdown.
 // Display only; the watch never logs anything. Sent only when something changed.
 let lastWatchSummary = "";
-let watchStateRev = 0, lastWatchAck = null, lastEndedWorkoutId = null, watchMovementTicket = null;
+let watchStateRev = 0, lastWatchAck = null, lastEndedWorkoutId = null, watchMovementTicket = null, watchRestTicket = null;
 // Short opaque reference to the exact phone-owned workout snapshot, never a
 // guessed current exercise. Reloading the phone invalidates the old ticket.
 function watchExactMovement(workout, current) {
@@ -1293,6 +1293,18 @@ function watchExactMovement(workout, current) {
   if (watchMovementTicket?.snapshot !== snapshot || watchMovementTicket?.exerciseUid !== current.uid)
     watchMovementTicket = {snapshot, exerciseUid:current.uid, key:"w-" + uid(), workoutId:String(workout.id)};
   return watchMovementTicket;
+}
+function watchExactRest(workout) {
+  const deadline = restEnd;
+  if (!workout?.id || !window.RW_NATIVE?.watchControlV1 || !Number.isFinite(deadline) ||
+      deadline <= Date.now() || workout.restEnd !== deadline || workout.pausedAt || workout.interval) {
+    watchRestTicket = null;
+    return null;
+  }
+  const snapshot = guidedWorkoutKey(workout);
+  if (watchRestTicket?.snapshot !== snapshot || watchRestTicket?.deadline !== deadline)
+    watchRestTicket = {snapshot, deadline, key:"w-" + uid(), workoutId:String(workout.id)};
+  return watchRestTicket;
 }
 const watchPlanReps = (e, z) => { const n = parseInt(String(z?.r || "").trim() || (String(e?.target?.reps || "").match(/\d+/) || [""])[0], 10);
   return Number.isInteger(n) && n > 0 && n <= 100 ? String(n) : ""; };
@@ -1306,6 +1318,7 @@ function watchSummary() {
         minutes:estMinutes(day), exercises:day.items.filter(i => i.kind !== "warmup").length, done, planned}
     : {name:p ? "Rest day" : "No program yet", when:"Today", done, planned};
   let live = null;
+  const rest = watchExactRest(ACTIVE);
   // Rest is timed from the last logged set (see the rest timer), so the watch can draw how much is left.
   const lastAt = list => { const at = Math.max(0, ...list.flatMap(e => (e.sets || []).filter(z => z.done && Number.isFinite(z.at)).map(z => z.at)));
     return at && at < restEnd && restEnd - at <= 2 * 3600e3 ? at : null; };
@@ -1329,6 +1342,7 @@ function watchSummary() {
         restEnd:restEnd > Date.now() ? restEnd : null, restStart:restEnd > Date.now() ? lastAt(list) : null,
         next:list[at + 1]?.name || "", completed, total, workoutId:String(ACTIVE.id),
         paused:Boolean(ACTIVE.pausedAt), kind:e.kind || "strength",
+        ...(rest ? {controlKey:rest.key} : {}),
         ...(movement ? {controlKey:movement.key, canDefer:list.slice(at + 1).some(next => work(next).some(z => !z.done)) && !e.deferCount} : {})};
     } else live = {workout:ACTIVE.name, exercise:"All sets done", completed, total, next:"Finish on your iPhone", workoutId:String(ACTIVE.id), paused:Boolean(ACTIVE.pausedAt)};
   }
@@ -1361,17 +1375,34 @@ let watchLogBusy = false;
 // workouts to Apple Health, the watch saves the richer workout itself and the phone skips its copy unless the
 // watch reports it couldn't.
 const WATCH_HR_KEY = "watchHr";
-let watchHr = null, watchHrDirty = false, watchStartSent = new Set();
-async function startWorkoutFromWatch(detail) {
-  if (ACTIVE) return;
-  const age = Date.now() - (Number(detail.at) || Date.now());
-  if (age > 30 * 6e4) { toast("A workout start from your watch was more than 30 minutes ago, so it wasn't started."); return; }
+let watchHr = null, watchHrDirty = false, watchStartSent = new Set(), watchStartBusy = false;
+async function startWorkoutFromWatch() {
+  if (ACTIVE) return {ok:false, message:"A workout is already active on your iPhone."};
+  if (watchStartBusy) return {ok:false, message:"A workout start is already in progress. Check your iPhone."};
+  const clearPhoneScreen = () => !$("#sheet");
+  const currentSheetMessage = "Finish what’s open on your iPhone before starting from Watch.";
+  if (!clearPhoneScreen()) return {ok:false, message:currentSheetMessage};
   const p = prog(), nx = p && nextPlanned(p);
-  if (!nx || nx.inDays !== 0) { toast("There's no planned workout today to start from your watch."); return; }
-  integrationResult({op:"watch.start", ok:true});
-  toast(`Starting ${nx.day.name} from your watch.`);
+  if (!nx || nx.inDays !== 0) {
+    const message = "There’s no planned workout today to start from your watch.";
+    toast(message);
+    return {ok:false, message};
+  }
+  watchStartBusy = true;
   watchStartSent.add("pending");
-  await startDay(nx.wk, nx.day.dow);
+  try {
+    const result = await startDay(nx.wk, nx.day.dow, clearPhoneScreen);
+    if (result && result !== true) return {ok:false, message:"Complete the check-in on your iPhone to start."};
+    if (result === false && !clearPhoneScreen()) return {ok:false, message:currentSheetMessage};
+    const active = ACTIVE;
+    if (result !== true || !active || guidedWorkoutKey(await RWDB.get("kv", "active")) !== guidedWorkoutKey(active) || ACTIVE !== active)
+      return {ok:false, message:"Could not confirm the workout started. Check your iPhone."};
+    integrationResult({op:"watch.start", ok:true});
+    return {ok:true};
+  } finally {
+    watchStartSent.delete("pending");
+    watchStartBusy = false;
+  }
 }
 async function watchWorkoutEnded(detail) {
   const id = detail.key;
@@ -1387,10 +1418,16 @@ async function watchWorkoutEnded(detail) {
 }
 // Heart rate samples for the workout in progress, saved every 30 seconds so a restart keeps them.
 window.addEventListener("rw-watch-hr", e => {
-  const d = e.detail; if (!d || !ACTIVE || !(d.bpm > 30 && d.bpm < 230)) return;
-  const id = String(ACTIVE.id);
+  const d = e.detail, workout = ACTIVE;
+  if (window.RW_NATIVE?.watchHealth !== true || !d || !workout?.id ||
+      !Number.isInteger(d.bpm) || d.bpm <= 30 || d.bpm >= 230) return;
+  const id = String(workout.id), now = Date.now();
+  // A wrist session may outlive the phone's previous workout. Unbound
+  // samples sent before pairing are not attributable to a saved workout.
+  if (d.workoutId !== id || !Number.isFinite(workout.start) || !Number.isFinite(d.at) ||
+      d.at < workout.start || d.at > now + 5000) return;
   if (!watchHr || watchHr.id !== id) watchHr = {id, samples:[]};
-  watchHr.samples.push([Math.round(Number(d.at) || Date.now()), Math.round(d.bpm)]);
+  watchHr.samples.push([Math.round(d.at), d.bpm]);
   if (watchHr.samples.length > 2400) watchHr.samples = watchHr.samples.filter((_, i) => i % 2 === 0);
   if (!watchHrDirty) { watchHrDirty = true; setTimeout(() => { watchHrDirty = false; RWDB.put("kv", WATCH_HR_KEY, watchHr).catch(() => {}); }, 30000); }
   integrationResult({op:"watch.hr", ok:true});
@@ -1450,13 +1487,21 @@ async function handleWatchAction(detail) {
   // These Watch versions send only the workout id, not the exercise or the
   // snapshot it showed. Never substitute the iPhone's current exercise.
   const movement = detail.action === "skipExercise" || detail.action === "nextExercise";
-  if (detail.action === "previousExercise" || movement && (!window.RW_NATIVE?.watchControlV1 || !actionId || !appLoaded || detail.queued ||
+  const boundControl = movement || detail.action === "skipRest";
+  if (detail.action === "previousExercise" || boundControl && (!window.RW_NATIVE?.watchControlV1 || !actionId || !appLoaded || detail.queued ||
       !/^w-[A-Za-z0-9_-]{1,64}$/.test(detail.controlKey || "") || !Number.isFinite(detail.at) ||
       Math.abs(Date.now() - detail.at) > 12000)) {
-    ackWatchAction(actionId, "rejected", "Open your iPhone to change exercises.");
+    ackWatchAction(actionId, "rejected", detail.action === "skipRest" ? "Open your iPhone to skip rest." : "Open your iPhone to change exercises.");
     return;
   }
   if (!movement && !["startWorkout", "workoutEnded", "skipRest", "finishWorkout", "pauseWorkout", "resumeWorkout", "logSet"].includes(detail.action)) return;
+  if (detail.action === "startWorkout" && (detail.key !== "today" || !appLoaded || detail.queued ||
+      !Number.isFinite(detail.at) || Math.abs(Date.now() - detail.at) > 12000)) {
+    const message = "That workout start expired or could not reach your iPhone. Try again with BeyondRep open.";
+    toast(message);
+    ackWatchAction(actionId, "rejected", message);
+    return;
+  }
   // Only mark ids seen when actually processing. The boot queue re-enters
   // this handler, so marking a held action seen would discard it on replay.
   if (!appLoaded) {
@@ -1528,15 +1573,22 @@ async function applyWatchAction(detail, actionId) {
   }
 
   if (detail.action === "startWorkout" || detail.action === "workoutEnded") {
-    if (detail.action === "startWorkout") { await startWorkoutFromWatch(detail); ackWatchAction(actionId, ACTIVE ? "applied" : "rejected", ACTIVE ? "" : "No planned workout today."); }
+    if (detail.action === "startWorkout") {
+      const result = await startWorkoutFromWatch();
+      ackWatchAction(actionId, result.ok ? "applied" : "rejected", result.message);
+    }
     else { await watchWorkoutEnded(detail); ackWatchAction(actionId, "applied"); }
     return;
   }
   if (["skipRest", "finishWorkout", "pauseWorkout", "resumeWorkout"].includes(detail.action)) {
     if (!ACTIVE || String(ACTIVE.id) !== detail.key) { ackWatchAction(actionId, "rejected", "Workout changed on iPhone."); return; }
     if (detail.action === "skipRest") {
-      if (!restEnd || restEnd <= Date.now()) { ackWatchAction(actionId, "rejected", "There is no active rest timer."); return; }
-      const result = await changeRestTimer(ACTIVE, restEnd, "skip", guidedWorkoutKey(ACTIVE));
+      const workout = ACTIVE, published = watchSummary().live, target = watchRestTicket;
+      if (!target || target.key !== detail.controlKey || published?.controlKey !== target.key ||
+          target.workoutId !== detail.key || Math.abs(Date.now() - detail.at) > 12000) {
+        ackWatchAction(actionId, "rejected", "The rest timer changed on your iPhone."); return;
+      }
+      const result = await changeRestTimer(workout, target.deadline, "skip", target.snapshot);
       ackWatchAction(actionId, result?.ok ? "applied" : "rejected", result?.ok ? "" : "The rest timer changed on your iPhone.");
       return;
     }
@@ -3715,8 +3767,8 @@ function publishNewWorkout(draft,view,requestedGuide=false) {
   return true;
 }
 let manualWorkoutStarting=false;
-async function persistManualWorkoutStart(draft,view=null,planGuard=null) {
-  if(manualWorkoutStarting||ACTIVE||document.hidden||(view&&!view.isConnected))return false;
+async function persistManualWorkoutStart(draft,view=null,planGuard=null,canStart=()=>true) {
+  if(manualWorkoutStarting||ACTIVE||document.hidden||(view&&!view.isConnected)||!canStart())return false;
   const hash=location.hash;
   manualWorkoutStarting=true;
   if(view)for(const button of view.querySelectorAll("button"))button.disabled=true;
@@ -3731,7 +3783,7 @@ async function persistManualWorkoutStart(draft,view=null,planGuard=null) {
     }
     // Do not overwrite a start from another tab while this check-in is open.
     const existing=await RWDB.get("kv","active");
-    const current=()=>!ACTIVE&&!document.hidden&&location.hash===hash&&(!view||view.isConnected);
+    const current=()=>!ACTIVE&&!document.hidden&&location.hash===hash&&(!view||view.isConnected)&&canStart();
     if(existing!=null||!current()||
        !await RWDB.compareAndPutActive(JSON.stringify(existing),start.workout,{expectedGymProfiles:start.expectedGymProfiles,lease:current})){
       if(view?.isConnected)closeSheet();
@@ -3747,15 +3799,16 @@ async function persistManualWorkoutStart(draft,view=null,planGuard=null) {
     toast("I couldn’t save the workout on this device. Nothing was started.");return false;
   }finally{manualWorkoutStarting=false;}
 }
-async function startDay(wk, dow) {
+async function startDay(wk, dow, canPresent = () => true) {
   const p = prog(), d = p && dayFor(p, wk, dow); if (!d) return;
   const expected=JSON.stringify(p);
   const saved=await RWDB.get("programs",p.id).catch(()=>null);
   if(!saved||JSON.stringify(saved)!==expected||JSON.stringify(prog())!==expected){
     toast("Your saved plan changed. Refreshing it before you start.");queueOtherWindowRefresh();return false;
   }
+  if(!canPresent())return false;
   const draft=buildScheduledWorkout(p,d,wk,dow);
-  const commit=view=>persistManualWorkoutStart(draft,view,{id:p.id,expected});
+  const commit=view=>persistManualWorkoutStart(draft,view,{id:p.id,expected},view?undefined:canPresent);
   if(S.settings.readinessCheckIn!==false)return readinessCheckIn(draft,{commit});
   return commit(null);
 }
@@ -6779,6 +6832,7 @@ async function changeRestTimer(workout,deadline,change,coachTarget=null,reviewVi
     const clock=$("#timer");
     if(clock)clock.dataset.until=String(nextEnd);
     tickFn();
+    pushWatchSummary();
     return {ok:true};
   }
   restFor=workout.restFor="";
@@ -6788,6 +6842,7 @@ async function changeRestTimer(workout,deadline,change,coachTarget=null,reviewVi
   $("#timer")?.remove();
   if(change==="skip"){if(!coach&&guide.enabled())void guide.nextCue();}
   else restDone();
+  pushWatchSummary();
   return {ok:true,message:"Rest timer skipped. Your workout log is unchanged."};
 }
 // Count elapsed time even when the browser sleeps, but never present a chime
