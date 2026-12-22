@@ -1,0 +1,47 @@
+{
+  "version": 1,
+  "decision": "Owner decision 2026-12-20: Coach understands requests through the AI and registered, validated application tools. No new hardcoded phrase recognition as the way to understand ordinary requests.",
+  "scope": [
+    "public/app.js",
+    "public/coach-*.js",
+    "public/workout-intent.js",
+    "public/guided-*.js",
+    "public/live-coach.js",
+    "public/session-adjust.js",
+    "public/workout-phases.js",
+    "public/nutrition-core.js",
+    "live-coach.js",
+    "coach-voice.js",
+    "coach-memory-routes.js",
+    "coach-memory-store.js"
+  ],
+  "excludeFiles": [
+    "public/coach-capabilities.js"
+  ],
+  "thresholds": {
+    "regexContentWords": 3,
+    "regexAlternatives": 4,
+    "phraseListSize": 3,
+    "compareWords": 3
+  },
+  "exceptionCategories": [
+    "wake-phrase",
+    "emergency-stop",
+    "number-date-unit-extraction",
+    "schema-validation",
+    "security",
+    "exercise-identity",
+    "offline-fallback",
+    "ai-output-safety"
+  ],
+  "approvalLabel": "owner-approved-architecture",
+  "protected": [
+    "tools/nl-architecture/check.cjs",
+    "tools/nl-architecture/policy.json",
+    "tools/nl-architecture/legacy-baseline.json",
+    "tools/nl-architecture/exceptions.json",
+    "tools/nl-architecture/vendor/acorn.js",
+    ".github/workflows/nl-architecture.yml",
+    "docs/NATURAL_LANGUAGE_ARCHITECTURE.md"
+  ]
+}
