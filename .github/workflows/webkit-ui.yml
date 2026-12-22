@@ -10,6 +10,7 @@ on:
       - 'test/gate_u_emulated_accept.py'
       - 'test/gym_scan_accept.py'
       - 'test/field_size_accept.py'
+      - 'test/premium_pass_accept.py'
       - '.github/workflows/webkit-ui.yml'
   push:
     branches: [main]
@@ -52,5 +53,6 @@ jobs:
           for i in {1..40}; do curl -fsS http://127.0.0.1:3187/api/health >/dev/null && break; sleep 1; done
           python test/gym_scan_accept.py
           python test/field_size_accept.py
+          python test/premium_pass_accept.py
           python test/ui_polish_accept.py
           python test/gate_u_emulated_accept.py

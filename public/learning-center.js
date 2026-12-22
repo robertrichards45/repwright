@@ -142,7 +142,7 @@ window.RWLearnCenter = {install(api) {
   function tourButtons(id) {
     const st = tourStatus(id), title = K.TOURS[id].title;
     const main = st.state === "active" || st.state === "skipped" ? "Resume" : st.state === "done" ? "Repeat" : "Start";
-    return `<button type="button" class="btn sm ${main === "Repeat" ? "" : "pri"}" data-learn-tour="${id}" ${main === "Repeat" ? 'data-learn-from="0"' : ""} aria-label="${main} tutorial: ${esc(title)}">${main}</button>
+    return `<button type="button" class="btn sm ${main === "Resume" ? "pri" : ""}" data-learn-tour="${id}" ${main === "Repeat" ? 'data-learn-from="0"' : ""} aria-label="${main} tutorial: ${esc(title)}">${main}</button>
       ${st.state === "active" || st.state === "skipped" ? `<button type="button" class="btn sm ghost" data-learn-tour="${id}" data-learn-from="0" aria-label="Start over: ${esc(title)}">Start over</button>` : ""}
       ${st.state !== "new" ? `<button type="button" class="btn sm ghost" data-learn-reset="${id}" aria-label="Reset tutorial: ${esc(title)}">Reset</button>` : ""}`;
   }
@@ -364,8 +364,16 @@ window.RWLearnCenter = {install(api) {
       const a = K.get(id), b = document.createElement("button");
       b.type = "button"; b.className = "learn-help"; b.dataset.learnHelp = id;
       b.setAttribute("aria-label", `Help: ${a.title}`); b.textContent = "?";
-      const parent = h.parentElement, flex = parent && /flex|grid/.test(getComputedStyle(parent).display);
-      if (flex) h.after(b); else { b.classList.add("float"); h.before(b); }
+      // Beside the heading: in a row layout, right after it; in a stacked (grid or column) layout, the heading and the
+      // button share one line so the button doesn't open a gap between the heading and its subtitle.
+      const parent = h.parentElement, cs = parent && getComputedStyle(parent);
+      const row = cs && /flex/.test(cs.display) && !/column/.test(cs.flexDirection);
+      if (row) h.after(b);
+      else if (cs && /flex|grid/.test(cs.display)) {
+        const line = document.createElement("div");
+        line.className = "learn-title";
+        h.before(line); line.append(h, b);
+      } else { b.classList.add("float"); h.before(b); }
     }
     if (r === "more") void lpReady.then(moreNotice);
   }

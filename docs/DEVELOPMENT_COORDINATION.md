@@ -539,3 +539,12 @@ Dot is working on device-saved memory retrieval and workout substitutions on the
 - UI owners please note: `design-forged.css` UI-33 makes `label.f>select` fit its longest choice (min ~176 px or the column, max the column) instead of stretching full width, and short time/date/number entries in `label.f` cap at 14rem. Bare selects outside `label.f` can use `class="fit-select"` (Progress strength trend, Coach memory note type).
 - Guard: `test/field_size_accept.py` (19 screens at 390/720 px; in the browser acceptance list and the WebKit job) fails on a stretched dropdown, oversized field or page overflow.
 - `button.qa` (Today "Repeat last workout" tile) now left-aligns like the other tool tiles.
+
+### 2026-12-22 · Claude: premium pass, round 1 (owner: "every feature, every page, premium, runs as intended")
+- Bug: Nutrition's food journal printed a stray `}` under the meals (extra brace in the template). Fixed; `test/premium_pass_accept.py` now fails on any stray template text, `undefined`, `NaN` or `[object` on 28 screens.
+- Library saved-plan rows squeezed the title to one word per line and overlapped the badge: `.li` rows with a button row now wrap (design-forged UI-34).
+- UI owners: UI-34 in `design-forged.css` also makes phone button groups (rows of only `.btn`) share each line evenly (`flex:1 0 auto`, never shrinking, so horizontal scroll rows like the exercise action row are unchanged), Today shortcuts stack icon over label at ≤430 px, Today workout-card actions are glass chips, and settings help/account destinations are one list card.
+- Learning Center (`learning-center.js decorate`): in a stacked header the "?" now shares the heading's line (`.learn-title`) instead of opening a gap between heading and subtitle.
+- Coach session: Coaching autonomy options now read Ask first / Adaptive / Proactive with the explanation under the select; "Do routine workout changes without asking" is a switch like the others. Values unchanged.
+- Recovery check-in: fatigue, soreness and stress are 1–5 tap scales (hidden inputs keep the same ids and saved values).
+- Body: the heading comes before Guided measurements; reorder buttons are arrows with the same accessible names.

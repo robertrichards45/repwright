@@ -13,7 +13,7 @@ from playwright.async_api import async_playwright
 BASE = os.environ.get("REPWRIGHT_TEST_URL", "http://127.0.0.1:3187").rstrip("/")
 ROUTES = (os.environ.get("AUDIT_ROUTES") or "today train plan progress history fuel coach more settings library tools import body checkin "
           "coachmemory connect help about profile fitnesstests camera planimport planstudio recovery event subscriptions share guide "
-          "programscience revisions pause edit train-active").split()
+          "programscience revisions pause edit scan train-active").split()
 DEPTH2 = os.environ.get("AUDIT_DEPTH2", "1") == "1"
 # How many menus deep to go: 2 = a screen and the sheets it opens; 3 = also the sheets those sheets open.
 MAX_DEPTH = int(os.environ.get("AUDIT_DEPTH", "3")) if DEPTH2 else 1
