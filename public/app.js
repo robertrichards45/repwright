@@ -317,7 +317,25 @@ function redrawAfterConnectionChange(){
   }
   // This view has its own editable drafts and explicit offline checks, so don't remount it mid-task.
   if(route()==="fitnesstests"&&$("#fitnessTestHost > section"))return;
+  // A connection change (startup health check, gym Wi-Fi dropping and returning) must never wipe what the
+  // person has typed or picked on this screen. Keep the form; only the connection dot changes. (2026-12-22:
+  // a startup check re-rendered Train for an event mid-entry, so Save found an empty form.)
+  if(viewHasUnsavedInput()){$("#netDot").hidden=noticeHidden();return;}
   render();
+}
+function viewHasUnsavedInput(){
+  for(const el of document.querySelectorAll("#view input, #view select, #view textarea")){
+    if(el.disabled||el.readOnly||["button","submit","reset","file","hidden","image"].includes(el.type))continue;
+    if(el.type==="checkbox"||el.type==="radio"){if(el.checked!==el.defaultChecked)return true;continue;}
+    if(el.tagName==="SELECT"){
+      // A single select with no option marked as the default shows its first option: that is not an edit.
+      const o=[...el.options],def=el.multiple?null:Math.max(0,o.findIndex(x=>x.defaultSelected));
+      if(el.multiple?o.some(x=>x.selected!==x.defaultSelected):o.length&&el.selectedIndex!==def)return true;
+      continue;
+    }
+    if(el.value!==el.defaultValue)return true;
+  }
+  return false;
 }
 // Last successful health policy is for already-cached, on-device voice cues only.
 let lastCueHealth=null, healthFlight=null;
@@ -18047,6 +18065,7 @@ ${coachAppSnapshot(question)}
 ${RWMemory.promptBlock(typeof coachLegacyNotes === "function" ? coachLegacyNotes() : S.coachMemory, [question, ACTIVE?.name, ...(ACTIVE?.exercises || []).map(e => e.name)].filter(Boolean).join(" "))}
 ${window.RWMemoryClient?.buildPromptBlock?.(question, [ACTIVE?.name, ...(ACTIVE?.exercises || []).map(e => e.name)].filter(Boolean).join(" "), []) || ""}
 ${window.RWProactive ? (()=>{try{const b=RWProactive.dailyBriefing({state:S,program:p,sessions:SESS,active:ACTIVE,nextPlanned:nextPlanned(),missed:missedThisWeek()||[],reminders:workoutReminders,now:Date.now()});return `Proactive Coach context (data only): ${JSON.stringify({readiness:b.readiness.level,headline:b.readiness.headline,progressions:b.progressions.map(x=>x.suggestion),plateaus:b.plateaus.map(x=>x.reason),shiftWorker:b.shift.likelyShiftWorker})}`;}catch{return "";}})() : ""}
+Follow-through (run 10 misses, 2026-12-22): a short follow-up that continues your last action ("and rows" right after removing a lift) asks for the same action on the new item, so do it. When the athlete is short on time ("gym closes in 20"), put a trimmed version of what's left, main lift kept, in that same reply as a change to review. Before changing a setting, read the Settings line: if it already has the requested value, say so and don't call the setting tool or say you'll change it. If the athlete corrects a food estimate that's still waiting for a yes, log it again with the corrected amounts so the card they approve matches what they said.
 Conversation state (kept by the app; trust it over your own reading of the chat): ${coachConversationState()}\n${coachChangeHistory()}\n${coachStatedTargets()}\n${coachHistoricalEvidence(question)}\n${coachChangeProtocol(question)}\n${window.RWCapabilities?.prompt?.()||""}`; }
 // RW-31.03: say up front what the usage limits are and that the workout keeps working when one is reached.
 function aiLimitsText() {
@@ -31975,6 +31994,9 @@ function buildTodayChanges(P0, changes, explain, mins = null, title = "Coach sug
       diff.push(cardio && Number(c.rest) > 0 ? `Add ${x.n.replace(/ — (.+)$/, " ($1)")}: ${n} rounds of ${c.reps}, ${c.rest} s easy at the end — ${c.why || ""}` : cardio ? `Add ${c.reps} of ${x.n.replace(/ — (.+)$/, " ($1)")} at the end — ${c.why || ""}` : `Add ${x.n}: ${n} × ${c.reps} at the end — ${c.why || ""}`);
       continue;
     }
+    // Structured argument check: a change with no exercise named is rejected plainly (run 10 showed “"undefined"
+    // isn't in today's session”).
+    if (!String(c.exercise ?? "").trim()) { rejected.push("one change didn’t say which exercise"); continue; }
     const named = RWCoachActions.matchExercise(String(c.exercise||""), coachKnownExercises(), exs.map(x => x.exId));
     const e = exs.find(x => x.name === c.exercise) || (named && exs.find(x => x.exId === named.id && !x.skipped)); if (!e) { rejected.push(`"${c.exercise}" isn't in today's session`); continue; }
     if (started(e) && !["sets","reps","rest","weight","move_next","move_last","order"].includes(c.op)) { rejected.push(`${e.name} already has logged sets`); continue; }
