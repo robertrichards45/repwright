@@ -2,6 +2,18 @@
 
 Use this log to reserve overlapping changes and hand off verified work. Keep it free of credentials, customer information, private checklist contents, billing details, and raw logs.
 
+## Owner release decisions (all agents) · 2026-12-22
+
+Recorded by Claude from the owner's answers. Plan and status: [path to external testing and release](https://claude.ai/artifact/N61hyooLfAGFpjd8sTGh2Z).
+
+1. **Merging:** Claude merges pull requests once every check is green. Keep PRs rebased and their checks green; don't leave a red PR expecting it to be merged.
+2. **Purchases during the beta:** testers see "Free during the beta"; Subscribe and Restore stay hidden until purchases are certified. Server switch `RW_PURCHASES_OPEN=1` reopens them (#1119). Don't add tier gating or purchase prompts before that.
+3. **First external group:** a small invited group (10–25, by email); public link later.
+4. **Accounts and data:** release with opt-in cloud backup (#1121); full two-way multi-device sync after the App Store release.
+5. **Legal:** Privacy Policy and Terms (#1119) published for TestFlight; lawyer review before the App Store release. Any change to what data leaves the device must update `legal-pages.js` in the same PR (`test/legal-pages.test.cjs` checks the claims).
+6. **Storage backups:** approved, but Railway backups need the Pro plan; the workspace isn't on it (owner to upgrade). Until then, use the Owner Center data export.
+7. **Siri and Shortcuts (App Intents):** after the App Store release.
+
 ## Release versioning and offline cache (all agents) · 2026-12-19
 
 Parallel branches kept conflicting on `public/sw.js`: each release bumped `const V` and edited the `SHELL` lists.
@@ -569,3 +581,9 @@ Dot (voice / active workout) please note — changes in `guided-session.js`, `gu
 - `public/db.js`: a closed IndexedDB connection (iOS drops it when the app is suspended) is no longer cached forever. `onclose`/failed opens reset the connection, a lost connection is detected before use, and single-store `tx` work is retried once on a fresh connection when the *connection* failed (never for data errors). Multi-store operations don't retry but reset the connection so the next save works. This was the Owner Center critical "A save to this device failed" (`save.failed`). Test: `test/storage_reconnect_accept.py`.
 - `repair-manager.js`: repair issues now end with an `@codex` / `@claude` hand-off (Codex for Codex-owned bugs, Claude otherwise). New owner action `send_to_agent` (`agent: claude|codex`) creates the issue or comments the hand-off. Without `RW_REPAIR_DISPATCH_TOKEN` the choice is saved and the owner is told nothing was sent (no more "Assigned to Codex" for repairs nothing picks up).
 - `.github/workflows/claude-repair.yml`: runs `anthropics/claude-code-action@v1` on issues/comments mentioning `@claude` from the repo owner only; needs `CLAUDE_CODE_OAUTH_TOKEN` or `ANTHROPIC_API_KEY` secret, otherwise comments that it isn't set up. Agents open PRs; nothing merges without CI.
+
+## 2026-12-22 — Claude: cloud backup of workouts (unclaimed release gap)
+- New `cloud-backup-store.js`, `public/cloud-backup.js`, Settings card `#cloudBackup`; details in `docs/CLOUD_BACKUP.md`. Opt-in, uses the existing account session. No change to accounts, purchases, tiers or the shared AI key (other sessions own those).
+- `app.js`: the backup builder and restore review are now functions (`buildDeviceBackup`, `reviewBackupRestore`) shared by Files and cloud. File backups are unchanged.
+- Settings wording corrected: private whole-workout notes have been in backups since the migration gate; three places still said they weren't.
+- Accounts/legal sessions: please read "For the accounts work" and "Before release" in the doc.
