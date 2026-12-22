@@ -124,10 +124,11 @@ async def main():
         r = await say("yes")
         assert "Coffee with milk" in await meals() and "Change Default rest to 120 s?" in r, r
         r = await say("yes")
-        assert (await state())["rest"] == 120 and "Save daily targets of protein 180 g?" in r, r
+        # Coach's targets are the Nutrition screen's (one set, reviewed through the profile planner).
+        assert (await state())["rest"] == 120 and "daily protein" in r.lower() and "180 g" in r, r
         await say("yes")
-        t = await page.evaluate("async()=>(await RWDB.get('kv','state')).nutritionTargets")
-        assert t == {"protein":180}, t
+        t = await page.evaluate("async()=>(await RWDB.get('kv','state')).profile.foodPreferences.protein")
+        assert t == 180, t
         print("  ok three actions in one message are reviewed one at a time; each 'yes' answers one review")
         r = await say("log afternoon tea with milk, set default rest to 150 seconds and aim me at 190 grams of protein a day",
                       TOOLS([{"tool":"food_log","meal":"snack","items":[{"name":"Afternoon tea with milk","cal":30}]},
@@ -138,7 +139,7 @@ async def main():
         await page.wait_for_timeout(400)
         assert "Afternoon tea with milk" not in await meals() and (await state())["rest"]==120
         assert await page.locator("[data-act=coachChangeConfirm]").count()==0 and len(calls)==n0
-        assert await page.evaluate("async()=>(await RWDB.get('kv','state')).nutritionTargets")=={"protein":180}
+        assert await page.evaluate("async()=>(await RWDB.get('kv','state')).profile.foodPreferences.protein")==180
         print("  ok cancellation discards outstanding model actions without a second provider call")
         n0 = len(calls)
         r = await say("how am I doing against my protein goal?",

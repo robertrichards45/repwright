@@ -20,6 +20,7 @@ ACTIVE = r"""async()=>{const now=Date.now();const set=(id,done,w,r)=>({id,t:'n',
 
 YDAY = "const y=new Date(Date.now()-864e5);const yk=`${y.getFullYear()}-${String(y.getMonth()+1).padStart(2,'0')}-${String(y.getDate()).padStart(2,'0')}`;"
 SETUPS = {
+  "macro-targets": "async()=>{const s=await RWDB.get('kv','state');s.profile={...s.profile,foodPreferences:{...(s.profile.foodPreferences||{}),calories:2300,carbs:250,fat:70}};await RWDB.put('kv','state',s);}",
   "paused": "async()=>{const a=await RWDB.get('kv','active');a.pausedAt=Date.now()-60e3;await RWDB.put('kv','active',a);}",
   "resting": "async()=>{const a=await RWDB.get('kv','active');a.restEnd=Date.now()+90e3;a.restFor='b';await RWDB.put('kv','active',a);}",
   "water": "async()=>{const d=new Date();const k=`${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`;await RWDB.put('kv','hydration',{days:{[k]:[{id:'wseed',ml:500,at:Date.now()-60e3}]}});}",
@@ -147,7 +148,7 @@ CASES = [
   ("read history", False, {"tool":"read", "kind":"history"}, "READ:Barbell bench press"),
   ("read plan", False, {"tool":"read", "kind":"plan"}, "READ:Romanian deadlift"),
   ("read nutrition", False, {"tool":"read", "kind":"nutrition"}, "READ:Chicken bowl"),
-  ("read nutrition targets", False, {"tool":"read", "kind":"nutrition"}, "READ:\\\"dailyTargets\\\":{\\\"calories\\\""),
+  ("read nutrition targets", False, {"tool":"read", "kind":"nutrition"}, "READ:\\\"dailyTargets\\\":{\\\"calories\\\":2300,\\\"carbs\\\":250,\\\"fat\\\":70}", "macro-targets"),
   ("read body", False, {"tool":"read", "kind":"body"}, "READ:202"),
   ("read settings", False, {"tool":"read", "kind":"settings"}, "READ:restDefault"),
   ("history log missed", False, {"tool":"history_edit", "operations":[{"op":"log_workout", "name":"Missed rows", "date":"__H1__", "exercises":[{"exercise":"Seated cable row", "sets":[{"weight":120, "reps":10}]}]}]},

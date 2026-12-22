@@ -18,6 +18,9 @@ DEPTH2 = os.environ.get("AUDIT_DEPTH2", "1") == "1"
 # How many menus deep to go: 2 = a screen and the sheets it opens; 3 = also the sheets those sheets open.
 MAX_DEPTH = int(os.environ.get("AUDIT_DEPTH", "3")) if DEPTH2 else 1
 OUT = os.environ.get("AUDIT_JSON")
+# AUDIT_SHARD="i/n" checks every n-th control of each screen (and what it opens), starting at i, so a large screen
+# (the workout in progress) can be split across runners.
+SHARD = tuple(int(x) for x in os.environ.get("AUDIT_SHARD", "0/1").split("/"))
 
 SEED = r"""async()=>{
  const now=Date.now(), day=864e5, ymd=d=>{const x=new Date(d);return `${x.getFullYear()}-${String(x.getMonth()+1).padStart(2,'0')}-${String(x.getDate()).padStart(2,'0')}`};
@@ -167,7 +170,8 @@ async def main():
                 prob = name_problem(c)
                 if prob: findings["unnamed"].append({"where":where, "control":sig(c), "problem":prob, "cls":c["cls"]})
             openers = []
-            for c in controls:
+            for n, c in enumerate(controls):
+                if not path and n % SHARD[1] != SHARD[0]: continue
                 if c["disabled"] or c["tag"] in ("select",) or (c["href"] and c["href"].startswith("http")): continue
                 if c["tag"] == "input": continue
                 if c["href"] and c["href"].lstrip("#") == ("today" if r == "train-active" else r): continue   # the tab for the screen already open

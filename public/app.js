@@ -16408,6 +16408,12 @@ function targets() {
   const values = S.profile.foodPreferences || {};
   return {cal:Number(values.calories) || 0, protein:Number(values.protein) || 0, carbs:Number(values.carbs) || 0, fat:Number(values.fat) || 0};
 }
+// The daily targets the person set, as Coach reads them (the same numbers the Nutrition screen shows).
+function setTargets() {
+  const t = targets(), out = {};
+  for (const [k, name] of [["cal", "calories"], ["protein", "protein"], ["carbs", "carbs"], ["fat", "fat"]]) if (t[k] > 0) out[name] = t[k];
+  return out;
+}
 async function adaptiveNutritionContext(request){
   const A=window.RWAdaptive;
   if(!A||!RWDB.adaptiveNutritionSnapshot||!crypto.subtle)throw Error("Adaptive review is unavailable in this version. Update BeyondRep.");
@@ -17868,7 +17874,7 @@ function coachAppSnapshot(question=""){
   if(S.settings.nutritionOn){
     const day=d=>{const items=FOOD[d]||[];const t={cal:0,protein:0};for(const f of items)for(const k of Object.keys(t))if(Number.isFinite(Number(f[k])))t[k]+=Number(f[k]);
       return items.length?`${items.length} entries${foodTalk?` (${items.slice(0,6).map(f=>String(f.name).slice(0,40)).join(", ")}${items.length>6?", …":""})`:""}, ${Math.round(t.cal)} kcal, ${Math.round(t.protein)} g protein`:"nothing logged";};
-    lines.push(`Food diary — today: ${day(ymd())}; yesterday: ${day(ymd(addDays(new Date(),-1)))}.${(t=>Object.values(t).some(Boolean)?` Daily targets (the Nutrition screen's): ${JSON.stringify(t)}.`:" No daily targets saved.")(targets())}`);
+    lines.push(`Food diary — today: ${day(ymd())}; yesterday: ${day(ymd(addDays(new Date(),-1)))}.${(t=>Object.keys(t).length?` Daily targets: ${JSON.stringify(t)}.`:" No daily targets saved.")(setTargets())}`);
   }else lines.push("Nutrition is turned off in Settings.");
   const rows=Array.isArray(S.body)?S.body.filter(b=>b&&b.date):[], last=rows.at(-1);
   if(S.settings.bodyOn)lines.push(`Body: ${S.profile?.weightLb?`profile weight ${S.profile.weightLb} lb`:"no profile weight"}; ${rows.length?`${rows.length} measurement days, latest ${last.date}`:"no measurements logged"} (read tool "body" for details).`);
@@ -22391,7 +22397,7 @@ const COACH_READS={
     const items=(FOOD[day]||[]).slice(0,60), tot={cal:0,protein:0,carbs:0,fat:0};
     for(const f of items)for(const k of Object.keys(tot))if(Number.isFinite(Number(f[k])))tot[k]+=Number(f[k]);
     return {date:day,entries:items.map(f=>({name:f.name,cal:f.cal,protein:f.protein,carbs:f.carbs,fat:f.fat})),totals:Object.fromEntries(Object.entries(tot).map(([k,v])=>[k,Math.round(v)])),
-      dailyTargets:(({cal,protein,carbs,fat})=>({calories:cal||null,protein:protein||null,carbs:carbs||null,fat:fat||null}))(targets())};
+      dailyTargets:setTargets()};
   },
   restaurant(a){
     const R=window.RWRestaurants;if(!R)return {error:"restaurant data unavailable"};
