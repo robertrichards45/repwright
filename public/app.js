@@ -1286,7 +1286,7 @@ function pushWidgetSummary() {
 // Apple Watch: today's workout, and during a workout the current exercise, set, target and rest countdown.
 // Display only; the watch never logs anything. Sent only when something changed.
 let lastWatchSummary = "";
-let watchStateRev = 0, lastWatchAck = null, lastEndedWorkoutId = null, watchMovementTicket = null, watchRestTicket = null;
+let watchStateRev = 0, lastWatchAck = null, recentWatchAcks = [], lastEndedWorkoutId = null, watchMovementTicket = null, watchRestTicket = null;
 // Short opaque reference to the exact phone-owned workout snapshot, never a
 // guessed current exercise. Reloading the phone invalidates the old ticket.
 function watchExactMovement(workout, current) {
@@ -1312,6 +1312,37 @@ function watchExactRest(workout) {
 }
 const watchPlanReps = (e, z) => { const n = parseInt(String(z?.r || "").trim() || (String(e?.target?.reps || "").match(/\d+/) || [""])[0], 10);
   return Number.isInteger(n) && n > 0 && n <= 100 ? String(n) : ""; };
+// Rest after a set, as startRest would start it: none mid-superset, otherwise the exercise's planned rest.
+function watchRestAfter(workout, e) {
+  if (e.group) { const grp = workout.exercises.filter(x => x.group === e.group && !x.skipped); if (grp[grp.length - 1] !== e) return 0; }
+  const sec = Number(e.target?.rest ?? S.settings.restDefault);
+  return Number.isFinite(sec) && sec > 0 ? Math.min(900, Math.round(sec)) : 0;
+}
+// One set as the watch shows it: structured weight, unit and reps (so the watch can show real numbers and step them),
+// the exact key a tap must name, and the rest that follows. The watch walks these on its own while the iPhone is
+// locked or out of reach, and the iPhone applies the queued taps in order when BeyondRep opens.
+function watchSetEntry(workout, e, z, si, sets) {
+  const planReps = watchPlanReps(e, z);
+  const loggable = e.kind === "strength" && !e.timed && !e.assisted && !workout.interval && !!e.uid && !!z?.id && !!planReps;
+  const shown = e.kind === "strength" && z?.w !== "" && z?.w != null ? Number(fmtW(z.w, z.u)) : null;
+  return {ex:String(e.name || exOf(e.exId)?.n || "").slice(0, 40), set:si + 1, sets:sets.length, canLog:loggable,
+    ...(loggable ? {key:watchSetKey(e, z, planReps), r:Number(planReps), rest:watchRestAfter(workout, e)} : {}),
+    ...(loggable && Number.isFinite(shown) ? {w:shown, u:S.settings.units === "kg" ? "kg" : "lb"} : {})};
+}
+// The sets after the current one, in the order the phone will expect them, up to the first one the watch can't log.
+function watchUpcoming(workout, list, at, si) {
+  const out = [];
+  for (let i = at; i < list.length && out.length < 10; i++) {
+    const e = list[i], sets = (e.sets || []).filter(z => z.t !== "w");
+    for (let j = i === at ? si + 1 : 0; j < sets.length && out.length < 10; j++) {
+      if (sets[j].done) continue;
+      const entry = watchSetEntry(workout, e, sets[j], j, sets);
+      out.push(entry);
+      if (!entry.canLog) return out;
+    }
+  }
+  return out;
+}
 function watchSummary() {
   const p = prog(), nx = p ? nextPlanned(p) : null, day = nx?.day;
   const wkStart = mondayOf(new Date()).getTime();
@@ -1346,6 +1377,8 @@ function watchSummary() {
         restEnd:restEnd > Date.now() ? restEnd : null, restStart:restEnd > Date.now() ? lastAt(list) : null,
         next:list[at + 1]?.name || "", completed, total, workoutId:String(ACTIVE.id),
         paused:Boolean(ACTIVE.pausedAt), kind:e.kind || "strength",
+        ...(() => { const entry = watchSetEntry(ACTIVE, e, z, si, sets); return {w:entry.w, u:entry.u, r:entry.r, rest:entry.rest}; })(),
+        upcoming:watchUpcoming(ACTIVE, list, at, si),
         ...(rest ? {controlKey:rest.key} : {}),
         ...(movement ? {controlKey:movement.key, canDefer:list.slice(at + 1).some(next => work(next).some(z => !z.done)) && !e.deferCount} : {})};
     } else live = {workout:ACTIVE.name, exercise:"All sets done", completed, total, next:"Finish on your iPhone", workoutId:String(ACTIVE.id), paused:Boolean(ACTIVE.pausedAt)};
@@ -1357,7 +1390,9 @@ function watchSummary() {
     canStart:!ACTIVE && !!day && nx?.inDays === 0} : {};
   return {rev:++watchStateRev, today, live, ...extra,
     ...(lastEndedWorkoutId && !ACTIVE ? {endedWorkoutId:lastEndedWorkoutId} : {}),
-    ...(lastWatchAck ? {ackActionId:lastWatchAck.id, ackStatus:lastWatchAck.status, ackMessage:lastWatchAck.message || ""} : {})};
+    ...(lastWatchAck ? {ackActionId:lastWatchAck.id, ackStatus:lastWatchAck.status, ackMessage:lastWatchAck.message || ""} : {}),
+    // Several queued taps can be applied in one go; the watch needs every receipt, not only the last one.
+    ...(recentWatchAcks.length ? {acks:recentWatchAcks.map(a => [a.id, a.status])} : {})};
 }
 // The key names one set and, on newer iPhone builds, fingerprints what the watch shows for it (exercise, weight,
 // unit, reps). A swap keeps the exercise and set ids, so without the fingerprint a tap queued before a swap or a
@@ -1479,13 +1514,22 @@ const watchHeld = [], seenWatchActionIds = new Map();
 function ackWatchAction(actionId, status, message = "") {
   if (actionId) {
     lastWatchAck = { id: actionId, status, message };
+    recentWatchAcks = [...recentWatchAcks.filter(a => a.id !== actionId), {id:actionId, status}].slice(-12);
     const entry = seenWatchActionIds.get(actionId);
     if (entry && !entry.receipt) entry.receipt = {status, message};
   }
   lastWatchSummary = "";
   pushWatchSummary();
 }
-async function handleWatchAction(detail) {
+// Queued watch taps arrive together when BeyondRep opens. Apply them strictly one after another (each set is
+// checked against the workout as the previous one left it), instead of rejecting all but the first as "busy".
+let watchActionChain = Promise.resolve();
+function handleWatchAction(detail) {
+  const run = watchActionChain.then(() => handleWatchActionNow(detail));
+  watchActionChain = run.catch(() => {});
+  return run;
+}
+async function handleWatchActionNow(detail) {
   if (!window.RW_NATIVE?.watch || typeof detail?.key !== "string") return;
   const actionId = typeof detail.actionId === "string" && detail.actionId ? detail.actionId : null;
   // These Watch versions send only the workout id, not the exercise or the
@@ -1669,12 +1713,22 @@ async function applyWatchAction(detail, actionId) {
     }
     const workout=ACTIVE;
     const stillExact=()=>ACTIVE===workout&&S.settings.units===unit&&(!z.done?watchSummary().live?.key===detail.key:true);
-    const ok = await completeManualSet(ei, si, {usePlaceholders:false, values, writeLease:stillExact, suppressZeroRestCue:quietManualFinalSet(ei, si)});
+    // A tap delivered late (phone locked or away) records the set when it was done on the wrist, not when the phone
+    // opened: history, rest and per-set heart rate stay true. Never before the workout or an earlier logged set.
+    const doneAt = watchTapTime(workout, detail);
+    const ok = await completeManualSet(ei, si, {usePlaceholders:false, values, writeLease:stillExact, suppressZeroRestCue:quietManualFinalSet(ei, si), doneAt});
     if (ok) toast(queued ? "Logged the set you tapped on your watch while your phone was away or locked." : "Set logged from your watch.");
     else diagRecord("watch.update_failed", {op:"watch.command", outcome:"failed", cause:"set-not-saved", class:"confirmed"});
     integrationResult({op:"watch.command", ok:!!ok, ...(ok ? {} : {cause:"set-not-saved"})});
     ackWatchAction(actionId, ok ? "applied" : "rejected", ok ? "" : "Could not save set.");
   } finally { watchLogBusy = false; lastWatchSummary = ""; render(); }
+}
+function watchTapTime(workout, detail) {
+  if (detail.queued !== true || !Number.isFinite(detail.at)) return undefined;
+  const now = Date.now(), floor = Math.max(Number(workout?.start) || 0,
+    ...(workout?.exercises || []).flatMap(e => (e.sets || []).filter(z => z.done && Number.isFinite(z.at)).map(z => z.at + 1)));
+  if (detail.at > now || detail.at < floor || now - detail.at < 15000) return undefined;
+  return Math.round(detail.at);
 }
 window.addEventListener("rw-watch-action", event => { void handleWatchAction(event.detail); });
 // Watch Coach is a live request/reply, not a queued workout control. The phone is the authority.
@@ -7416,7 +7470,7 @@ function finishExerciseWithoutRest(workout,exercise,set,onDone){
   },done);
   return true;
 }
-async function completeSet(ei, si, {usePlaceholders = true, strict = false, values, expected, notifyGuide = true, restSeconds, writeLease, skipRest=false,suppressFallbackCue=false,suppressZeroRestCue=false, receiptLease} = {}) {
+async function completeSet(ei, si, {usePlaceholders = true, strict = false, values, expected, notifyGuide = true, restSeconds, writeLease, skipRest=false,suppressFallbackCue=false,suppressZeroRestCue=false, receiptLease, doneAt} = {}) {
   const workout = ACTIVE;
   // A reviewed one-time rest is written in the same CAS as the set, but the
   // running clock is not published to the UI/native bridge until that CAS wins.
@@ -7457,7 +7511,7 @@ async function completeSet(ei, si, {usePlaceholders = true, strict = false, valu
     }
     if (e.kind === "strength" && z.w !== "" && z.u !== S.settings.units) z.u = S.settings.units;
     if(e.kind==="cardio"){delete z.intervalClockId;delete z.intervalClockRound;delete z.finishedIntervalClock;}
-    z.done = true; z.at = Date.now();
+    z.done = true; z.at = Number.isFinite(doneAt) && doneAt <= Date.now() ? doneAt : Date.now();
     if (!strict) haptic("light");
     if(restSeconds===undefined){if(!skipRest)startRest(e,z,!strict);}
     else committedRest={restEnd:z.at+restSeconds*1000,restFor:e.name,restSource:{exercise:e.uid,set:z.id,at:z.at}};
@@ -7566,7 +7620,7 @@ async function completeSet(ei, si, {usePlaceholders = true, strict = false, valu
   };
   toast(z.done ? `${e.name}: set ${setLabelSeq(e)[si]} logged` : "Set unmarked",undo);
 }
-async function completeManualSet(ei,si,{usePlaceholders=true,values,writeLease,expectedWorkout,notifyGuide=true,skipRest=false,suppressZeroRestCue=false}={}) {
+async function completeManualSet(ei,si,{usePlaceholders=true,values,writeLease,expectedWorkout,notifyGuide=true,skipRest=false,suppressZeroRestCue=false,doneAt}={}) {
   const workout=ACTIVE,exercise=workout?.exercises[ei],set=exercise?.sets[si];
   if(!set||exercise.skipped)return false;
   const marker=[set.done,set.at];
@@ -7584,7 +7638,7 @@ async function completeManualSet(ei,si,{usePlaceholders=true,values,writeLease,e
   if(expectedWorkout!==undefined&&expected!==expectedWorkout)return false;
   guidedWrite=true;
   try {
-    await completeSet(ei,si,{usePlaceholders,strict:true,values,expected,writeLease,notifyGuide,skipRest,suppressZeroRestCue});
+    await completeSet(ei,si,{usePlaceholders,strict:true,values,expected,writeLease,notifyGuide,skipRest,suppressZeroRestCue,doneAt});
     return true;
   } catch(error) {
     if(error.message==="guided_stale"){

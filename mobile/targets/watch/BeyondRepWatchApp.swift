@@ -3,6 +3,7 @@ import WatchConnectivity
 import WatchKit
 import WidgetKit
 import AVFoundation
+import UserNotifications
 
 // MARK: - Data from the phone
 // Application context, key "payload", a JSON string. Read-only on the watch:
@@ -35,6 +36,70 @@ struct WatchLive: Codable {
   var canDefer: Bool?
   var paused: Bool?
   var kind: String?
+  // Structured values of the current set (newer iPhone builds): shown weight and unit, planned reps, rest after it.
+  var w: Double?
+  var u: String?
+  var r: Int?
+  var rest: Int?
+  // The sets after this one, in the order the iPhone expects them, up to the first one the watch can't log.
+  var upcoming: [WatchUpcoming]?
+}
+
+struct WatchUpcoming: Codable {
+  var key: String?
+  var ex: String?
+  var set: Int?
+  var sets: Int?
+  var w: Double?
+  var u: String?
+  var r: Int?
+  var rest: Int?
+  var canLog: Bool?
+}
+
+// One set as the watch shows it, from the iPhone's current set or its look-ahead.
+struct ShownSet: Equatable {
+  let key: String?
+  let exercise: String
+  let set: Int
+  let sets: Int
+  let w: Double?
+  let u: String?
+  let r: Int?
+  let rest: Int
+  let canLog: Bool
+}
+
+// A set logged on the watch that the iPhone hasn't confirmed yet. Saved on the watch, so a relaunch keeps it.
+struct PendingSet: Codable, Equatable {
+  let actionId: String
+  let key: String
+  let workoutId: String
+  let exercise: String
+  let at: Double
+  var received: Bool
+  var restStart: Double?
+  var restEnd: Double?
+}
+
+// What the live screens show: the iPhone's workout with the watch's own unconfirmed sets applied on top.
+struct LiveState {
+  let live: WatchLive
+  let current: ShownSet?
+  let nextExercise: String?
+  let restStart: Date?
+  let restEnd: Date?
+  let restIsLocal: Bool
+  let pending: Int
+  let unreceived: Int
+  let completed: Int
+  let total: Int
+  // The watch has moved past the set the iPhone last reported, so iPhone-bound controls (skip, next) would be stale.
+  let advanced: Bool
+}
+
+func formatWeight(_ value: Double) -> String {
+  value.truncatingRemainder(dividingBy: 1) == 0 ? String(Int(value)) : String(format: "%.1f", value)
 }
 
 struct WatchPayload: Codable {
@@ -50,13 +115,13 @@ struct WatchPayload: Codable {
   var ackActionId: String?
   var ackStatus: String?
   var ackMessage: String?
+  // Receipts for the last several watch actions: queued sets are applied together when the iPhone opens BeyondRep.
+  var acks: [[String]]?
 }
 
 final class PhoneLink: NSObject, ObservableObject, WCSessionDelegate {
   static let shared = PhoneLink()
   @Published var payload: WatchPayload?
-  // The set key a "Log set" tap was sent for; cleared when the phone's next update moves past it.
-  @Published var sentKey: String?
   @Published var notice: String?
   @Published var coachReply = ""
   @Published var coachBusy = false
@@ -73,18 +138,28 @@ final class PhoneLink: NSObject, ObservableObject, WCSessionDelegate {
   private var voiceSessionActive = false
   private var coachAutoSpeak = false
   @Published private(set) var phoneReachable = false
-  // A tap saved on the watch while the phone was out of reach; delivered by transferUserInfo when it's back.
-  @Published var queuedKey: String?
-  private var sentActionID: String?
-  private var queuedActionID: String?
+  // Sets logged on the watch, oldest first, until the iPhone confirms each one. The watch moves on to the next set
+  // right away, so a locked or distant iPhone never blocks the workout on the wrist.
+  @Published private(set) var pendingSets: [PendingSet] = []
+  // A weight change carries to the remaining sets of that exercise (exercise name -> change from the planned weight).
+  @Published private(set) var weightCarry: [String: Double] = [:]
+  // Bumped when a rest ends, so the live screen switches from the countdown back to the set.
+  @Published private(set) var restTick = 0
   private var controlActionID: String?
-  private var phoneReceivedActionID: String?
+  private var restWork: DispatchWorkItem?
+  private var notificationsAsked = false
   private let key = "beyondrep.payload"
+  private let pendingKey = "beyondrep.pendingSets"
 
   override init() {
     super.init()
     if let data = UserDefaults.standard.data(forKey: key), let saved = try? JSONDecoder().decode(WatchPayload.self, from: data) {
       payload = saved
+    }
+    if let data = UserDefaults.standard.data(forKey: pendingKey), let saved = try? JSONDecoder().decode([PendingSet].self, from: data) {
+      // Nothing older than six hours: that workout is long over.
+      let cutoff = Date().timeIntervalSince1970 * 1000 - 6 * 3600_000
+      pendingSets = saved.filter { $0.at > cutoff }
     }
     if WCSession.isSupported() {
       let session = WCSession.default
@@ -115,27 +190,19 @@ final class PhoneLink: NSObject, ObservableObject, WCSessionDelegate {
   private func applyOnMain(_ next: WatchPayload, data: Data) {
     if let prevRev = payload?.rev, let nextRev = next.rev, nextRev < prevRev { return }
     UserDefaults.standard.set(data, forKey: key)
-    // Share with the watch face complication (same App Group) and refresh it.
-    UserDefaults(suiteName: "group.com.robert.repwright")?.set(data, forKey: "watchPayload")
-    WidgetCenter.shared.reloadAllTimelines()
     withAnimation(.easeInOut(duration: 0.3)) { self.payload = next }
-    if let id = next.ackActionId, let status = next.ackStatus,
+    if let id = next.ackActionId, let status = next.ackStatus, id == controlActionID,
        ["applied", "duplicate", "rejected"].contains(status) {
-      let matchedSet = id == sentActionID || id == queuedActionID
-      let matchedControl = id == controlActionID
-      if id == sentActionID { sentActionID = nil; sentKey = nil; phoneReceivedActionID = nil }
-      if id == queuedActionID { queuedActionID = nil; queuedKey = nil }
-      if matchedControl { controlActionID = nil }
-      if matchedSet || matchedControl {
-        if status == "rejected" {
-          notice = next.ackMessage ?? "Not applied. Check your iPhone."
-          WKInterfaceDevice.current().play(.failure)
-        } else {
-          notice = matchedSet ? "Set logged." : nil
-          WKInterfaceDevice.current().play(.success)
-        }
+      controlActionID = nil
+      if status == "rejected" {
+        notice = next.ackMessage ?? "Not applied. Check your iPhone."
+        WKInterfaceDevice.current().play(.failure)
+      } else {
+        notice = nil
+        WKInterfaceDevice.current().play(.success)
       }
     }
+    reconcilePending(with: next)
     if next.live != nil && self.notice?.hasPrefix("Starting") == true { self.notice = nil }
     // Keep the watch workout session in step with the phone's workout.
     Task { @MainActor in
@@ -341,39 +408,178 @@ final class PhoneLink: NSObject, ObservableObject, WCSessionDelegate {
     DispatchQueue.main.asyncAfter(deadline: .now() + 15) { unavailable() }
   }
 
-  // Ask the phone to log the set the watch is showing. The phone checks it is still that set.
-  func logSet(_ setKey: String, repDelta: Int = 0, weightDelta: Double = 0) {
-    guard WCSession.isSupported(), WCSession.default.activationState == .activated else { return }
-    guard queuedKey != setKey, sentKey != setKey else { return }
-    guard WCSession.default.isReachable else { queue(setKey, repDelta: repDelta, weightDelta: weightDelta); return }
-    sentKey = setKey
-    notice = nil
-    phoneReceivedActionID = nil
-    WKInterfaceDevice.current().play(.click)
+  // Log the set the watch is showing. The watch saves it, moves on to the next set and starts the rest right away;
+  // the iPhone applies it (checking it is still that exact set) live, or later in order if it is locked or away.
+  func logSet(_ shown: ShownSet, repDelta: Int = 0, weightDelta: Double = 0) {
+    guard shown.canLog, let setKey = shown.key, let workoutId = payload?.live?.workoutId, !workoutId.isEmpty,
+          !pendingSets.contains(where: { $0.key == setKey }) else { return }
+    guard WCSession.isSupported(), WCSession.default.activationState == .activated else {
+      notice = "Couldn't reach your iPhone. Log it there."
+      WKInterfaceDevice.current().play(.failure)
+      return
+    }
+    let now = Date().timeIntervalSince1970 * 1000
     let actionId = UUID().uuidString
-    sentActionID = actionId
-    var msg: [String: Any] = ["action": "logSet", "key": setKey, "actionId": actionId]
+    var pending = PendingSet(actionId: actionId, key: setKey, workoutId: workoutId, exercise: shown.exercise, at: now, received: false)
+    if shown.rest > 0 { pending.restStart = now; pending.restEnd = now + Double(shown.rest) * 1000 }
+    pendingSets.append(pending)
+    if weightDelta != 0 { weightCarry[shown.exercise] = weightDelta } else { weightCarry.removeValue(forKey: shown.exercise) }
+    savePending()
+    notice = nil
+    WKInterfaceDevice.current().play(.success)
+    var msg: [String: Any] = ["action": "logSet", "key": setKey, "actionId": actionId, "at": now]
     if repDelta != 0 { msg["repDelta"] = repDelta }
     if weightDelta != 0 { msg["weightDelta"] = weightDelta }
-    WCSession.default.sendMessage(msg, replyHandler: { reply in
-      DispatchQueue.main.async { if self.sentActionID == actionId && reply["received"] as? Bool == true { self.phoneReceivedActionID = actionId } }
-    }) { _ in
-      DispatchQueue.main.async {
-        if self.sentActionID == actionId { self.sentActionID = nil; self.sentKey = nil; self.queue(setKey, repDelta: repDelta, weightDelta: weightDelta, actionId: actionId) }
+    if WCSession.default.isReachable {
+      // The reply only says the iPhone has the tap saved; the set itself is confirmed by the next update.
+      // Anything else goes to the guaranteed queue (the iPhone ignores a repeat of the same actionId).
+      WCSession.default.sendMessage(msg, replyHandler: { reply in
+        if reply["received"] as? Bool == true { DispatchQueue.main.async { self.markReceived(actionId) } }
+        else { WCSession.default.transferUserInfo(msg) }
+      }, errorHandler: { _ in WCSession.default.transferUserInfo(msg) })
+    } else {
+      WCSession.default.transferUserInfo(msg)
+    }
+    scheduleRestAlerts()
+    publishToFace()
+  }
+
+  private func markReceived(_ actionId: String) {
+    guard let i = pendingSets.firstIndex(where: { $0.actionId == actionId }) else { return }
+    pendingSets[i].received = true
+    savePending()
+  }
+
+  private func savePending() {
+    if let data = try? JSONEncoder().encode(pendingSets) { UserDefaults.standard.set(data, forKey: pendingKey) }
+  }
+
+  // Each iPhone update settles the watch's own sets: a receipt (applied, already logged, or not added), or the
+  // iPhone has moved past that set or that workout. A set the iPhone refused is no longer shown as done.
+  private func reconcilePending(with next: WatchPayload) {
+    var receipts: [String: String] = [:]
+    for ack in next.acks ?? [] where ack.count == 2 { receipts[ack[0]] = ack[1] }
+    if let id = next.ackActionId, let status = next.ackStatus { receipts[id] = status }
+    let live = next.live
+    let keys = Set(([live?.key] + (live?.upcoming ?? []).map { $0.key }).compactMap { $0 })
+    var refused: String?
+    let before = pendingSets
+    pendingSets.removeAll { p in
+      if let status = receipts[p.actionId] {
+        if status == "rejected" && refused == nil {
+          refused = (next.ackActionId == p.actionId ? next.ackMessage : nil) ?? "A set from your Watch wasn't added. Check your iPhone."
+        }
+        return true
+      }
+      return live?.workoutId != p.workoutId || !keys.contains(p.key)
+    }
+    if live?.workoutId == nil { weightCarry = [:] }
+    if pendingSets != before { savePending() }
+    if let refused {
+      notice = refused
+      WKInterfaceDevice.current().play(.failure)
+    }
+    scheduleRestAlerts()
+    publishToFace()
+  }
+
+  // The live screens: the iPhone's workout with the watch's unconfirmed sets applied on top.
+  func liveState() -> LiveState? {
+    guard let live = payload?.live, live.exercise != nil else { return nil }
+    let pend = pendingSets.filter { $0.workoutId == live.workoutId }
+    let logged = Set(pend.map(\.key))
+    var entries: [ShownSet] = []
+    if let set = live.set {
+      entries.append(ShownSet(key: live.key, exercise: live.exercise ?? "", set: set, sets: live.sets ?? set,
+                              w: live.w, u: live.u, r: live.r, rest: live.rest ?? 0, canLog: live.canLog == true && live.key != nil))
+    }
+    for u in live.upcoming ?? [] {
+      guard let ex = u.ex, let set = u.set else { continue }
+      entries.append(ShownSet(key: u.key, exercise: ex, set: set, sets: u.sets ?? set, w: u.w, u: u.u, r: u.r,
+                              rest: u.rest ?? 0, canLog: u.canLog == true && u.key != nil))
+    }
+    let remaining = Array(entries.drop { entry in entry.key.map { logged.contains($0) } ?? false })
+    let current = remaining.first
+    let advanced = !pend.isEmpty && current?.key != live.key
+    let nextExercise: String? = {
+      guard let current else { return nil }
+      if let other = remaining.dropFirst().first(where: { $0.exercise != current.exercise }) { return other.exercise }
+      return advanced ? nil : (live.next?.isEmpty == false ? live.next : nil)
+    }()
+    var restStart: Date?, restEnd: Date?, local = false
+    if let last = pend.max(by: { $0.at < $1.at }) {
+      if let end = last.restEnd { restEnd = Date(timeIntervalSince1970: end / 1000); restStart = last.restStart.map { Date(timeIntervalSince1970: $0 / 1000) }; local = true }
+    } else if let end = live.restEnd {
+      restEnd = Date(timeIntervalSince1970: end / 1000)
+      restStart = Date(timeIntervalSince1970: (live.restStart ?? (end - 90_000)) / 1000)
+    }
+    return LiveState(live: live, current: current, nextExercise: nextExercise, restStart: restStart, restEnd: restEnd,
+                     restIsLocal: local, pending: pend.count, unreceived: pend.filter { !$0.received }.count,
+                     completed: (live.completed ?? 0) + pend.count, total: live.total ?? 0, advanced: advanced)
+  }
+
+  // Skip a rest the watch started itself (no iPhone round trip needed).
+  func skipLocalRest() {
+    guard let workoutId = payload?.live?.workoutId,
+          let i = pendingSets.lastIndex(where: { $0.workoutId == workoutId }) else { return }
+    pendingSets[i].restEnd = Date().timeIntervalSince1970 * 1000
+    savePending()
+    WKInterfaceDevice.current().play(.click)
+    scheduleRestAlerts()
+    restTick &+= 1
+  }
+
+  // When the rest ends: the screen flips back to the set and the wrist taps. A rest the watch started also posts a
+  // notification, which taps the wrist even with the app in the background; for a rest started on the iPhone, the
+  // iPhone's own notification is forwarded to the watch while it is locked.
+  private func scheduleRestAlerts() {
+    restWork?.cancel(); restWork = nil
+    let center = UNUserNotificationCenter.current()
+    center.removePendingNotificationRequests(withIdentifiers: ["beyondrep.rest"])
+    guard let state = liveState(), let end = state.restEnd, end.timeIntervalSinceNow > 0.5 else { return }
+    let work = DispatchWorkItem { [weak self] in
+      guard let self else { return }
+      self.restTick &+= 1
+      if WKApplication.shared().applicationState == .active || (!state.restIsLocal && WorkoutTracker.shared.running) {
+        WKInterfaceDevice.current().play(.notification)
       }
     }
-    // No update within a few seconds usually means the iPhone is locked. If it confirmed it has the tap, the set
-    // logs as soon as BeyondRep is opened; if not, hand the tap to the delivery queue (the phone ignores a repeat).
-    DispatchQueue.main.asyncAfter(deadline: .now() + 8) {
-      guard self.sentActionID == actionId else { return }
-      self.sentKey = nil
-      self.sentActionID = nil
-      if self.phoneReceivedActionID == actionId {
-        self.trackQueuedSet(setKey, actionId: actionId)
-        self.notice = "Tap received. Waiting for iPhone to confirm the set."
-      } else {
-        self.queue(setKey, repDelta: repDelta, weightDelta: weightDelta, actionId: actionId)
-      }
+    restWork = work
+    DispatchQueue.main.asyncAfter(deadline: .now() + end.timeIntervalSinceNow, execute: work)
+    guard state.restIsLocal, let next = state.current else { return }
+    let post = {
+      let content = UNMutableNotificationContent()
+      content.title = "Rest is over"
+      var line = "\(next.exercise) · set \(next.set) of \(next.sets)"
+      if let r = next.r { line += next.w.map { " · \(formatWeight($0)) \(next.u ?? "") × \(r)" } ?? " · \(r) reps" }
+      content.body = line
+      content.sound = .default
+      let trigger = UNTimeIntervalNotificationTrigger(timeInterval: max(1, end.timeIntervalSinceNow), repeats: false)
+      center.add(UNNotificationRequest(identifier: "beyondrep.rest", content: content, trigger: trigger))
+    }
+    if notificationsAsked { post() }
+    else {
+      notificationsAsked = true
+      center.requestAuthorization(options: [.alert, .sound]) { granted, _ in if granted { DispatchQueue.main.async { post() } } }
+    }
+  }
+
+  // The watch face shows the same progress as the app, including sets the iPhone hasn't confirmed yet.
+  private func publishToFace() {
+    guard var shown = payload else { return }
+    if let state = liveState() {
+      var live = state.live
+      live.exercise = state.current?.exercise ?? "Sets saved on Watch"
+      live.set = state.current?.set
+      live.sets = state.current?.sets
+      live.completed = state.completed
+      live.restEnd = state.restEnd.map { $0.timeIntervalSince1970 * 1000 }
+      live.upcoming = nil
+      shown.live = live
+    }
+    if let data = try? JSONEncoder().encode(shown) {
+      UserDefaults(suiteName: "group.com.robert.repwright")?.set(data, forKey: "watchPayload")
+      WidgetCenter.shared.reloadAllTimelines()
     }
   }
 
@@ -405,7 +611,9 @@ final class PhoneLink: NSObject, ObservableObject, WCSessionDelegate {
       }
       return
     }
-    if WCSession.default.isReachable {
+    // Behind sets still on their way, a finish (or pause) must not overtake them: the guaranteed queue keeps order.
+    let behindQueuedSets = pendingSets.contains { !$0.received && $0.workoutId == workoutId }
+    if WCSession.default.isReachable && !behindQueuedSets {
       WCSession.default.sendMessage(message, replyHandler: nil) { _ in
         WCSession.default.transferUserInfo(message)
       }
@@ -422,34 +630,6 @@ final class PhoneLink: NSObject, ObservableObject, WCSessionDelegate {
     default: notice = "Finishing on your iPhone…"
     }
     WKInterfaceDevice.current().play(action == "finishWorkout" ? .start : .click)
-  }
-
-  // Phone out of reach: hand the tap to WatchConnectivity, which delivers it once the phone is back, even after
-  // the watch app closes. The phone only logs it if that set is still the current one.
-  private func queue(_ setKey: String, repDelta: Int = 0, weightDelta: Double = 0, actionId: String = UUID().uuidString) {
-    guard WCSession.default.activationState == .activated else {
-      notice = "Couldn't reach your iPhone. Log it there."
-      WKInterfaceDevice.current().play(.failure)
-      return
-    }
-    var msg: [String: Any] = ["action": "logSet", "key": setKey, "actionId": actionId, "at": Date().timeIntervalSince1970 * 1000]
-    if repDelta != 0 { msg["repDelta"] = repDelta }
-    if weightDelta != 0 { msg["weightDelta"] = weightDelta }
-    WCSession.default.transferUserInfo(msg)
-    trackQueuedSet(setKey, actionId: actionId)
-    notice = "Tap queued. Waiting for iPhone to confirm the set."
-    WKInterfaceDevice.current().play(.click)
-  }
-
-  private func trackQueuedSet(_ setKey: String, actionId: String) {
-    queuedKey = setKey
-    queuedActionID = actionId
-    DispatchQueue.main.asyncAfter(deadline: .now() + 45) {
-      guard self.queuedActionID == actionId else { return }
-      self.queuedActionID = nil
-      self.queuedKey = nil
-      self.notice = "Set not confirmed yet. Check your iPhone before logging again."
-    }
   }
 
   func session(_ session: WCSession, activationDidCompleteWith activationState: WCSessionActivationState, error: Error?) {
@@ -609,10 +789,10 @@ struct ContentView: View {
   var body: some View {
     let payload = link.payload
     TabView {
-      if let live = payload?.live, live.exercise != nil {
-        LiveNowView(live: live, updated: payload?.updated)
+      if let state = link.liveState() {
+        LiveNowView(state: state, updated: payload?.updated)
           .containerBackground(brandGradient, for: .tabView)
-        LiveProgressView(live: live, today: payload?.today)
+        LiveProgressView(state: state, today: payload?.today)
           .containerBackground(brandGradient, for: .tabView)
       } else if let today = payload?.today {
         TodayView(today: today, updated: payload?.updated)
@@ -648,7 +828,6 @@ struct WatchCoachView: View {
   @State private var draft = ""
   @FocusState private var inputFocused: Bool
   @AppStorage("watchCoachSpeakReplies") private var speakReplies = true
-  @AppStorage("watchStayOpenWorkouts") private var stayOpenDuringWorkouts = true
   @Environment(\.scenePhase) private var scenePhase
   var body: some View {
     ScrollView {
@@ -687,7 +866,6 @@ struct WatchCoachView: View {
           }
           .disabled(link.coachBusy)
         Toggle("Speak replies", isOn: $speakReplies).font(.caption)
-        Toggle("Stay open in workout", isOn: $stayOpenDuringWorkouts).font(.caption)
         if !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
           Button("Send") {
             link.sendCoach(draft, speak: speakReplies)
@@ -838,33 +1016,72 @@ struct RestCountdown: View {
 
 struct LogSetButton: View {
   @EnvironmentObject var link: PhoneLink
-  let setKey: String
+  let shown: ShownSet
   var repDelta: Int = 0
   var weightDelta: Double = 0
   var body: some View {
-    let sending = link.sentKey == setKey
-    let queued = link.queuedKey == setKey
     Button {
-      link.logSet(setKey, repDelta: repDelta, weightDelta: weightDelta)
+      link.logSet(shown, repDelta: repDelta, weightDelta: weightDelta)
     } label: {
-      HStack(spacing: 6) {
-        if sending { ProgressView().tint(.white).frame(width: 16, height: 16) } else { Image(systemName: queued ? "clock" : "checkmark") }
-        Text(sending ? "Logging…" : queued ? "Queued" : "Log set").font(.system(.body, design: .rounded).weight(.bold))
-      }
-      .frame(maxWidth: .infinity)
+      Label("Log set", systemImage: "checkmark")
+        .font(.system(.body, design: .rounded).weight(.bold))
+        .frame(maxWidth: .infinity)
     }
     .tint(Color.brCrimson)
     .buttonStyle(.borderedProminent)
     .buttonBorderShape(.capsule)
-    .disabled(sending || queued)
-    .accessibilityHint("Logs this set on your iPhone with the planned weight and reps")
+    .accessibilityHint("Logs this set and starts your rest. Your iPhone saves it, even if it is locked right now.")
+  }
+}
+
+// Weight and reps as numbers you can step before logging: what you tap is what gets saved.
+struct SetValuesEditor: View {
+  let shown: ShownSet
+  @Binding var repDelta: Int
+  @Binding var weightDelta: Double
+  var body: some View {
+    let step = shown.u == "kg" ? 2.5 : 5
+    VStack(spacing: 4) {
+      if let w = shown.w {
+        HStack(spacing: 4) {
+          Button { weightDelta = max(max(-100, -w), weightDelta - step) } label: { Image(systemName: "minus") }
+            .buttonStyle(.bordered).frame(width: 40)
+            .accessibilityLabel("Less weight")
+          Text("\(formatWeight(w + weightDelta)) \(shown.u ?? "")")
+            .font(.system(size: 18, weight: .heavy, design: .rounded)).monospacedDigit()
+            .foregroundStyle(weightDelta == 0 ? Color.white : Color.brEmber)
+            .frame(maxWidth: .infinity)
+            .minimumScaleFactor(0.6).lineLimit(1)
+          Button { weightDelta = min(100, weightDelta + step) } label: { Image(systemName: "plus") }
+            .buttonStyle(.bordered).frame(width: 40)
+            .accessibilityLabel("More weight")
+        }
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("Weight \(formatWeight(w + weightDelta)) \(shown.u == "kg" ? "kilograms" : "pounds")")
+      }
+      if let r = shown.r {
+        HStack(spacing: 4) {
+          Button { repDelta = max(max(-20, 1 - r), repDelta - 1) } label: { Image(systemName: "minus") }
+            .buttonStyle(.bordered).frame(width: 40)
+            .accessibilityLabel("One rep fewer")
+          Text("\(r + repDelta) reps")
+            .font(.system(size: 18, weight: .heavy, design: .rounded)).monospacedDigit()
+            .foregroundStyle(repDelta == 0 ? Color.white : Color.brEmber)
+            .frame(maxWidth: .infinity)
+            .minimumScaleFactor(0.6).lineLimit(1)
+          Button { repDelta = min(20, repDelta + 1) } label: { Image(systemName: "plus") }
+            .buttonStyle(.bordered).frame(width: 40)
+            .accessibilityLabel("One more rep")
+        }
+      }
+    }
   }
 }
 
 struct LiveNowView: View {
   @EnvironmentObject var link: PhoneLink
   @Environment(\.scenePhase) private var scenePhase
-  let live: WatchLive
+  let state: LiveState
   let updated: Double?
   @AppStorage("watchAssistedRepCounting") private var assistedRepCounting = false
   @StateObject private var repMotion = RepMotionCapture()
@@ -872,56 +1089,46 @@ struct LiveNowView: View {
   @State private var repDelta: Int = 0
   @State private var weightDelta: Double = 0
 
+  private var live: WatchLive { state.live }
+
   var body: some View {
-    let now = Date().timeIntervalSince1970
-    let resting = (live.restEnd ?? 0) / 1000 > now
-    let finished = live.set == nil
+    // Re-read every time a rest ends (restTick), so the countdown hands back to the set without an iPhone update.
+    let _ = link.restTick
+    let resting = (state.restEnd?.timeIntervalSinceNow ?? 0) > 0
+    let shown = state.current
     ScrollView {
       VStack(alignment: .leading, spacing: 7) {
         Kicker(text: live.workout ?? "Workout")
-        WatchCoachButton()
-        Text(live.exercise ?? "")
+        Text(shown?.exercise ?? (state.pending > 0 ? "Sets saved on Watch" : live.exercise ?? ""))
           .font(.system(.headline, design: .rounded).weight(.bold))
           .lineLimit(2)
           .minimumScaleFactor(0.75)
-        if finished {
-          HStack(spacing: 8) {
-            Image(systemName: "checkmark.circle.fill").font(.system(size: 30)).foregroundStyle(Color.brEmber)
-            Text("Finish and save on your iPhone.").font(.system(size: 13, design: .rounded)).foregroundStyle(Color.brMuted)
-          }
-        } else if resting, let endMs = live.restEnd {
-          let end = Date(timeIntervalSince1970: endMs / 1000)
-          let start = Date(timeIntervalSince1970: (live.restStart ?? (endMs - 90_000)) / 1000)
-          RestCountdown(start: start, end: end)
+        if resting, let end = state.restEnd {
+          RestCountdown(start: state.restStart ?? end.addingTimeInterval(-90), end: end)
             .frame(width: 92, height: 92)
             .frame(maxWidth: .infinity)
-          if let set = live.set, let sets = live.sets {
-            Text("Up next: set \(set) of \(sets)\(live.target.map { " · " + $0 } ?? "")")
+          if let shown {
+            Text("Up next: set \(shown.set) of \(shown.sets)\(targetText(shown).map { " · " + $0 } ?? "")")
               .font(.system(size: 12, weight: .semibold, design: .rounded))
               .foregroundStyle(Color.brMuted)
               .lineLimit(2)
           }
-          if let id = live.workoutId, let key = live.controlKey {
+          if state.restIsLocal {
+            Button("Skip rest") { link.skipLocalRest() }
+              .tint(Color.brCrimson)
+              .buttonStyle(.borderedProminent)
+          } else if let id = live.workoutId, let key = live.controlKey {
             Button("Skip rest") { link.sendWorkoutControl("skipRest", workoutId: id, controlKey: key) }
               .tint(Color.brCrimson)
               .buttonStyle(.borderedProminent)
           }
-        } else {
-          if let set = live.set, let sets = live.sets {
-            HStack(alignment: .firstTextBaseline, spacing: 4) {
-              Text("SET").font(.system(size: 11, weight: .heavy, design: .rounded)).foregroundStyle(Color.brMuted)
-              Text("\(set)").font(.system(size: 30, weight: .heavy, design: .rounded)).monospacedDigit()
-              Text("/ \(sets)").font(.system(size: 16, weight: .bold, design: .rounded)).foregroundStyle(Color.brMuted)
-            }
-            SetDots(set: set, sets: sets)
+        } else if let shown {
+          HStack(alignment: .firstTextBaseline, spacing: 4) {
+            Text("SET").font(.system(size: 11, weight: .heavy, design: .rounded)).foregroundStyle(Color.brMuted)
+            Text("\(shown.set)").font(.system(size: 30, weight: .heavy, design: .rounded)).monospacedDigit()
+            Text("/ \(shown.sets)").font(.system(size: 16, weight: .bold, design: .rounded)).foregroundStyle(Color.brMuted)
           }
-          if let target = live.target, !target.isEmpty {
-            Text(target)
-              .font(.system(.title3, design: .rounded).weight(.semibold))
-              .foregroundStyle(Color.brEmber)
-              .lineLimit(1)
-              .minimumScaleFactor(0.6)
-          }
+          SetDots(set: shown.set, sets: shown.sets)
           if assistedRepCounting {
             HStack(spacing: 4) {
               Image(systemName: repMotion.supported ? "waveform.path.ecg" : "hand.tap")
@@ -934,36 +1141,48 @@ struct LiveNowView: View {
               ? "Suggested reps \(repMotion.suggestedReps), confidence \(Int(repMotion.confidence * 100)) percent"
               : "Manual rep confirmation")
           }
-          if live.canLog == true, let setKey = live.key {
-            HStack(spacing: 6) {
-              Button("-1r") { repDelta = max(-20, repDelta - 1) }.buttonStyle(.bordered).font(.system(size: 11, design: .rounded))
-              Text(repDelta == 0 ? "Reps" : "\(repDelta > 0 ? "+" : "")\(repDelta)r").font(.system(size: 11, weight: .semibold, design: .rounded)).foregroundStyle(repDelta == 0 ? Color.brMuted : Color.brEmber)
-              Button("+1r") { repDelta = min(20, repDelta + 1) }.buttonStyle(.bordered).font(.system(size: 11, design: .rounded))
+          if shown.canLog {
+            if shown.r != nil {
+              SetValuesEditor(shown: shown, repDelta: $repDelta, weightDelta: $weightDelta)
+            } else if let target = live.target, !target.isEmpty {
+              // Older iPhone builds send the target as text only.
+              Text(target).font(.system(.title3, design: .rounded).weight(.semibold)).foregroundStyle(Color.brEmber)
+                .lineLimit(1).minimumScaleFactor(0.6)
             }
-            HStack(spacing: 6) {
-              Button("-5") { weightDelta = max(-100, weightDelta - 5) }.buttonStyle(.bordered).font(.system(size: 11, design: .rounded))
-              Text(weightDelta == 0 ? "Wt" : "\(weightDelta > 0 ? "+" : "")\(Int(weightDelta))").font(.system(size: 11, weight: .semibold, design: .rounded)).foregroundStyle(weightDelta == 0 ? Color.brMuted : Color.brEmber)
-              Button("+5") { weightDelta = min(100, weightDelta + 5) }.buttonStyle(.bordered).font(.system(size: 11, design: .rounded))
+            LogSetButton(shown: shown, repDelta: repDelta, weightDelta: weightDelta).padding(.top, 2)
+          } else {
+            if let target = targetText(shown) ?? (state.advanced ? nil : live.target), !target.isEmpty {
+              Text(target).font(.system(.title3, design: .rounded).weight(.semibold)).foregroundStyle(Color.brEmber)
+                .lineLimit(1).minimumScaleFactor(0.6)
             }
-            LogSetButton(setKey: setKey, repDelta: repDelta, weightDelta: weightDelta)
-              .padding(.top, 2)
-              .onChange(of: setKey) { _ in repDelta = 0; weightDelta = 0 }
+            Text("Log this one on your iPhone.")
+              .font(.system(size: 12, design: .rounded)).foregroundStyle(Color.brMuted)
+          }
+        } else {
+          HStack(spacing: 8) {
+            Image(systemName: "checkmark.circle.fill").font(.system(size: 30)).foregroundStyle(Color.brEmber)
+            Text(state.pending > 0 ? "Open BeyondRep on your iPhone to save these sets and continue."
+                                   : "Finish and save on your iPhone.")
+              .font(.system(size: 13, design: .rounded)).foregroundStyle(Color.brMuted)
+              .fixedSize(horizontal: false, vertical: true)
           }
         }
+        if state.pending > 0 { PendingSetsNote(state: state) }
         if let id = live.workoutId, !id.isEmpty {
           HStack(spacing: 6) {
             Button(live.paused == true ? "Resume" : "Pause") {
               link.sendWorkoutControl(live.paused == true ? "resumeWorkout" : "pauseWorkout", workoutId: id)
             }
             .font(.system(size: 11, weight: .semibold, design: .rounded))
-            if !finished, live.canDefer == true, let key = live.controlKey {
+            // Skip/next act on the iPhone's current exercise: only offered while the watch shows that same set.
+            if !state.advanced, shown != nil, live.canDefer == true, let key = live.controlKey {
               Button("Next ex") { link.sendWorkoutControl("nextExercise", workoutId: id, controlKey: key) }
                 .font(.system(size: 11, weight: .semibold, design: .rounded))
             }
           }
           .frame(maxWidth: .infinity)
           HStack(spacing: 6) {
-            if !finished, let key = live.controlKey {
+            if !state.advanced, shown != nil, !resting, let key = live.controlKey {
               Button("Skip exercise") { link.sendWorkoutControl("skipExercise", workoutId: id, controlKey: key) }
                 .font(.system(size: 11, weight: .semibold, design: .rounded))
             }
@@ -975,6 +1194,7 @@ struct LiveNowView: View {
         if let notice = link.notice {
           Text(notice).font(.system(size: 12, design: .rounded)).foregroundStyle(Color.brEmber).fixedSize(horizontal: false, vertical: true)
         }
+        WatchCoachButton()
         HeartRateLabel()
         PhoneConnectionBadge()
         UpdatedFooter(updated: updated)
@@ -982,16 +1202,18 @@ struct LiveNowView: View {
       .frame(maxWidth: .infinity, alignment: .leading)
     }
     .onAppear {
-      if assistedRepCounting, let exercise = live.exercise { repMotion.start(for: exercise) }
+      resetValues()
+      if assistedRepCounting, let exercise = currentExercise() { repMotion.start(for: exercise) }
     }
-    .onChange(of: live.exercise) { _, exercise in
+    .onChange(of: state.current?.key) { _, _ in resetValues() }
+    .onChange(of: state.current?.exercise) { _, exercise in
       if assistedRepCounting, let exercise { repMotion.start(for: exercise) } else { repMotion.stop() }
     }
     .onChange(of: assistedRepCounting) { _, enabled in
-      if enabled, let exercise = live.exercise { repMotion.start(for: exercise) } else { repMotion.stop() }
+      if enabled, let exercise = currentExercise() { repMotion.start(for: exercise) } else { repMotion.stop() }
     }
     .onChange(of: scenePhase) { _, phase in
-      if phase == .active, assistedRepCounting, let exercise = live.exercise {
+      if phase == .active, assistedRepCounting, let exercise = currentExercise() {
         repMotion.start(for: exercise)
       } else if phase != .active {
         repMotion.stop()
@@ -1003,8 +1225,41 @@ struct LiveNowView: View {
         if let id = live.workoutId { link.sendWorkoutControl("finishWorkout", workoutId: id) }
       }
     } message: {
-      Text("The phone will save the sets you have logged so far.")
+      Text(state.pending > 0 ? "Your iPhone saves every set you logged here, then finishes the workout."
+                             : "The phone will save the sets you have logged so far.")
     }
+  }
+
+  private func currentExercise() -> String? { state.current?.exercise }
+
+  // A new set starts from its planned values; a weight change made earlier in this exercise carries over.
+  private func resetValues() {
+    repDelta = 0
+    weightDelta = state.current.map { link.weightCarry[$0.exercise] ?? 0 } ?? 0
+  }
+
+  private func targetText(_ shown: ShownSet) -> String? {
+    guard let r = shown.r else { return nil }
+    if let w = shown.w { return "\(formatWeight(w)) \(shown.u ?? "") × \(r)" }
+    return "\(r) reps"
+  }
+}
+
+// Sets logged on the watch that the iPhone hasn't confirmed yet, and what will happen to them.
+struct PendingSetsNote: View {
+  @EnvironmentObject var link: PhoneLink
+  let state: LiveState
+  var body: some View {
+    let n = state.pending, sets = n == 1 ? "set" : "sets"
+    HStack(alignment: .top, spacing: 4) {
+      Image(systemName: state.unreceived > 0 ? "clock.arrow.circlepath" : "iphone").font(.system(size: 10, weight: .bold))
+      Text(state.unreceived > 0
+           ? "\(n) \(sets) saved on your Watch. They go to your iPhone when it's in range."
+           : "Your iPhone has \(n) \(sets). They're saved as soon as BeyondRep is open.")
+    }
+    .font(.system(size: 11, design: .rounded))
+    .foregroundStyle(Color.brMuted)
+    .fixedSize(horizontal: false, vertical: true)
   }
 }
 
@@ -1040,18 +1295,18 @@ struct StartWorkoutButton: View {
 }
 
 struct LiveProgressView: View {
-  let live: WatchLive
+  let state: LiveState
   let today: WatchToday?
 
   var body: some View {
-    let completed = live.completed ?? 0, total = live.total ?? 0
+    let completed = state.completed, total = state.total
     VStack(alignment: .leading, spacing: 8) {
       Kicker(text: "Progress")
       HStack(spacing: 12) {
         ZStack {
           Ring(fraction: total > 0 ? Double(completed) / Double(total) : 0, lineWidth: 8)
           VStack(spacing: 0) {
-            Text(total > 0 ? "\(Int((Double(completed) / Double(total) * 100).rounded()))%" : "–")
+            Text(total > 0 ? "\(Int((Double(min(completed, total)) / Double(total) * 100).rounded()))%" : "–")
               .font(.system(size: 17, weight: .heavy, design: .rounded))
               .monospacedDigit()
             Text("SETS").font(.system(size: 8, weight: .bold, design: .rounded)).foregroundStyle(Color.brMuted)
@@ -1065,7 +1320,7 @@ struct LiveProgressView: View {
           Text("sets done").font(.system(size: 12, design: .rounded)).foregroundStyle(Color.brMuted)
         }
       }
-      if let next = live.next, !next.isEmpty {
+      if let next = state.nextExercise, !next.isEmpty {
         HStack(spacing: 6) {
           Image(systemName: "arrow.forward.circle.fill").foregroundStyle(Color.brEmber)
           VStack(alignment: .leading, spacing: 0) {
