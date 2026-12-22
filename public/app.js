@@ -7122,7 +7122,7 @@ function applyMusicSafeAudioSession(){
 }
 function probeOtherAppAudio(){
   if(!window.RW_NATIVE?.appleMusic||!window.ReactNativeWebView||document.hidden||!navigator.audioSession)return;
-  if(!ACTIVE&&!document.querySelector("#rwNowToggle"))return;
+  // Checked on every screen, not only during a workout: a sound on Today or in Settings stopped music too.
   const id="audio-"+Date.now()+"-"+(++audioProbeSeq);
   const receive=event=>{
     if(event.detail?.id!==id)return;
@@ -7133,8 +7133,13 @@ function probeOtherAppAudio(){
   setTimeout(()=>window.removeEventListener("rw-audio-probe",receive),2000);
   native({type:"audioProbe",id});
 }
+// The phone also pushes a change the moment another app's music starts or stops (id "push", newer builds).
+window.addEventListener?.("rw-audio-probe",event=>{
+  if(event.detail?.id==="push"&&typeof event.detail.other==="boolean"){otherAppAudio=event.detail.other;applyMusicSafeAudioSession();}
+});
 if(typeof setInterval==="function"&&typeof setTimeout==="function"){
-  setInterval(probeOtherAppAudio,10000);
+  setInterval(probeOtherAppAudio,4000);
+  setTimeout(probeOtherAppAudio,600);
   window.addEventListener?.("rw-music-started",()=>setTimeout(probeOtherAppAudio,800));
   document.addEventListener?.("visibilitychange",()=>{if(!document.hidden)setTimeout(probeOtherAppAudio,300);});
 }
@@ -7319,7 +7324,9 @@ function localTimerWave(frequency,shortTick=false) {
 // Prefer the already armed Web Audio tone. If that isn't available, don't
 // start an element over music that the workout can verify is playing.
 function protectWorkoutMusicFromTimerMedia(){
-  return window.RW_NATIVE?.platform==="ios"&&premiumBridge?.workoutMusicObservedPlaying?.()===true;
+  // Any other app's music counts (Spotify, a podcast), not only music this app started: a fallback media tone
+  // would take over as main media and stop it.
+  return window.RW_NATIVE?.platform==="ios"&&(premiumBridge?.workoutMusicObservedPlaying?.()===true||typeof otherAppAudio!=="undefined"&&otherAppAudio===true);
 }
 function staleWorkoutAppleMusic(){
   return window.RW_NATIVE?.platform==="ios"&&Boolean(premiumBridge?.staleAppleTimerObservation?.());
@@ -34490,6 +34497,6 @@ window.RWLearnCenter?.install({VIEWS, $, $$, esc, ic, sheet, closeSheet, toast, 
   }
   if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
 })();
-window.__rw = {get state() { return {S, PROGS, SESS, ACTIVE}; }, aiCall, requestAi, dispatch:dispatchGuidedAction, guidedKeys:() => ({workout:guidedWorkoutKey(ACTIVE), set:ACTIVE ? guidedSetKey(ACTIVE, nextOpenSet()) : null}), restEnd:() => restEnd, stepFor, coachVoiceChange, noteIncident, noteVoiceEnd, incidentsIdle:() => incidentWrite, nextOpen:() => { const n = nextOpenSet(); return n ? {exId:n.e.exId, name:n.e.name} : null; }};
+window.__rw = {get state() { return {S, PROGS, SESS, ACTIVE}; }, musicProtected:()=>protectWorkoutMusicFromTimerMedia(), aiCall, requestAi, dispatch:dispatchGuidedAction, guidedKeys:() => ({workout:guidedWorkoutKey(ACTIVE), set:ACTIVE ? guidedSetKey(ACTIVE, nextOpenSet()) : null}), restEnd:() => restEnd, stepFor, coachVoiceChange, noteIncident, noteVoiceEnd, incidentsIdle:() => incidentWrite, nextOpen:() => { const n = nextOpenSet(); return n ? {exId:n.e.exId, name:n.e.name} : null; }};
 window.__rw.todayWorkout = options => premiumBridge.todayWorkout(options);
 }
