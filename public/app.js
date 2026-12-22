@@ -4866,11 +4866,13 @@ function phaseWalkthrough(workout,phase,lift=null){
       if(route()==="train"){render();guide.nextCue(false,true);}
       return offerUndoPhaseSetting(outcome,"phaseStepOrder",reset?"Default step order restored.":"Step order saved for this workout only.");
     }
-    if(action==="startTimer")void armWorkoutAudio(true);
+    // Not in the iPhone app: there the alarm starts the engine itself, so music isn't paused by the tap.
+    const tapArmsAudio=!(globalThis.window?.RW_NATIVE?.platform==="ios"&&globalThis.window?.ReactNativeWebView);
+    if(action==="startTimer"&&tapArmsAudio)void armWorkoutAudio(true);
     if(["startTimer","cancelTimer","pauseTimer","resumeTimer"].includes(action)){
       const previous=stepTimer;
       const message=advance(action), status=$("#phaseStepTimerMessage",host);
-      if(action==="resumeTimer"&&stepTimer&&stepTimer!==previous)void armWorkoutAudio(true);
+      if(action==="resumeTimer"&&stepTimer&&stepTimer!==previous&&tapArmsAudio)void armWorkoutAudio(true);
       if(status)status.textContent=message;
       const next=action==="pauseTimer"?"resumeTimer":action==="resumeTimer"?"pauseTimer":stepTimer?'cancelTimer':'startTimer';
       host.querySelector('[data-step-guide="'+next+'"]:not([hidden])')?.focus();
@@ -7422,9 +7424,12 @@ async function playCountdownChime(frequency=880,signal,diagnostic=false,stillOwn
   }
   // A suspended audio engine can leave resume() pending. Give it a short
   // chance, leaving time for the independent media player to start instead.
-  if(actx && actx.state!=="running"){
+  // In the iPhone app no tap arms the engine (see armAudioOnInteraction), so the alarm may start it here, after
+  // the music checks above.
+  const nativeIos=globalThis.window?.RW_NATIVE?.platform==="ios"&&!!globalThis.window?.ReactNativeWebView;
+  if((actx && actx.state!=="running")||(nativeIos&&!actx)){
     let timeout;
-    const context=await Promise.race([armWorkoutAudio(),new Promise(resolve=>{timeout=setTimeout(()=>resolve(null),400);})]);
+    const context=await Promise.race([armWorkoutAudio(nativeIos),new Promise(resolve=>{timeout=setTimeout(()=>resolve(null),400);})]);
     clearTimeout(timeout);
     const refreshed=soundPolicy?.()??true;
     const resumedPermission=refreshed===true?true:await refreshed;
@@ -32447,6 +32452,11 @@ const armAudioOnInteraction=event=>{
      (addSet&&ACTIVE?.exercises[Number(addSet.dataset.ei)]?.group))return;
   if(panel?.querySelector("#liveCoachAudio, #rwMusicStatus, #rwAppleStatus")||
      target?.closest?.(separateAudio)||label?.querySelector("#coachWakeSetting, #browserMusicPrioritySetting, #workoutMusicSourceSetting"))return;
+  // The installed iPhone app plays sound without a tap (mediaPlaybackRequiresUserAction is off), so a tap never
+  // needs to wake the audio engine there. Doing it anyway took audio focus from Spotify or Apple Music on every
+  // set checkmark (owner report 2026-12-22: "at the end of every set it's still pausing the music, even with
+  // Coach off"). The rest alarm starts the engine itself when it plays, and only when no other music is playing.
+  if(globalThis.window?.RW_NATIVE?.platform==="ios"&&globalThis.window?.ReactNativeWebView)return;
   // The elapsed rest alarm owns the sound. Don't take audio focus before
   // logging the set when BeyondRep has seen music on the installed iPhone.
   const doneSet=target?.closest?.('[data-act="doneSet"]');

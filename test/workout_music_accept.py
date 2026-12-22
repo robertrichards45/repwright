@@ -210,7 +210,9 @@ async def coach_off_timer_preserves_workout_music(browser, paused=False, apple=F
           };
         }""")
         await page.locator("#elapsed").click()
-        assert await page.evaluate("()=>timerContextResumes===1&&timerTestContext.state==='running'")
+        # In the iPhone app a tap never wakes the audio engine (owner report 2026-12-22: the set checkmark paused
+        # Spotify every set); the alarm starts it itself, after its music checks.
+        assert await page.evaluate("()=>timerContextResumes===0&&!window.timerTestContext")
     await page.evaluate("source=>localStorage.setItem('br-workout-music-source-v1',source)","apple" if apple else "auto")
     if not apple:
         # Keep explicit file tests out of the Apple Music bridge.
@@ -319,16 +321,16 @@ async def coach_off_timer_preserves_workout_music(browser, paused=False, apple=F
         print("PASS aged Apple Music suppresses optional short interval cues")
         return
     if suspended:
-        await page.evaluate("()=>{timerTestContext.state='suspended';}")
+        await page.evaluate("()=>{if(window.timerTestContext)timerTestContext.state='suspended';}")
     await page.clock.fast_forward(initial["restEnd"]-await page.evaluate("()=>Date.now()")+400)
     await page.clock.run_for(1600)
     await expect(page.locator("#restCompletion")).to_contain_text("Rest is over")
     if suspended:
         if paused or expired=="paused":
-            assert await page.evaluate("()=>timerContextResumes===2&&(!musicGuardTrack||musicGuardTrack.paused)")
+            assert await page.evaluate("()=>timerContextResumes===1&&(!musicGuardTrack||musicGuardTrack.paused)")
             assert await page.evaluate("n=>musicGuardPlayers.length>n",num), "a deliberately paused track must not block fallback audio"
         else:
-            assert await page.evaluate("()=>timerContextResumes===1&&(!musicGuardTrack||!musicGuardTrack.paused)"), "the timer must not resume a suspended context over verified music"
+            assert await page.evaluate("()=>timerContextResumes===0&&(!musicGuardTrack||!musicGuardTrack.paused)"), "the timer must not resume a suspended context over verified music"
             await expect(page.locator("#restCompletion")).to_contain_text("Chime skipped to protect music")
             assert await page.evaluate("n=>musicGuardPlayers.length===n",num)
         assert await page.evaluate("()=>musicGuardPackets.some(m=>m.type==='haptic')&&musicGuardVoice.length===0")
