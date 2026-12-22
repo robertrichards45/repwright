@@ -1926,8 +1926,30 @@ function pushLiveActivity() {
     native({type:"liveActivity", ...state});
   } catch {}
 }
+// Talk to Coach on the watch goes straight from the watch to the server (so it works with the iPhone locked or
+// away). The watch needs: whether the person agreed to AI Coach with OpenAI, the server and access code this app
+// already uses, the units and the Coach's name. Nothing at all is sent without that consent; withdrawing it clears
+// the watch's copy. Stored on the watch in its Keychain, never in the shared watch-face data.
+let lastWatchVoiceConfig = "";
+function pushWatchVoiceConfig() {
+  if (!window.RW_NATIVE?.watchVoice) return;
+  try {
+    const consent = aiReady() && SERVER.provider === "openai" && hasAiConsent("openai") && coachChatKey() !== "chat:locked" && !!(S.settings.aiPass || nativeAppPass());
+    const config = consent ? {consent:true, origin:location.origin, pass:S.settings.aiPass || nativeAppPass(), provider:"openai",
+      units:S.settings.units === "kg" ? "kg" : "lb", coach:String(S.settings.coachName || "Coach").slice(0, 30),
+      // Replies are spoken in the Coach voice chosen on the iPhone, never a different system voice.
+      style:S.voiceStyle || "motivational", voice:RWGuided.voices.includes(legacyCoachVoice()) ? legacyCoachVoice() : "auto",
+      intensity:window.RWPersonalities?.intensityKey?.(S.settings.coachIntensity) || S.settings.coachIntensity || "normal",
+      adult:S.settings.coachAdultLanguage === true} : {consent:false};
+    const text = JSON.stringify(config);
+    if (text === lastWatchVoiceConfig) return;
+    lastWatchVoiceConfig = text;
+    native({type:"watchVoiceConfig", config});
+  } catch {}
+}
 function pushWatchSummary() {
   if (!window.RW_NATIVE?.watch || !appLoaded) return;
+  pushWatchVoiceConfig();
   pushWatchCoachContext();
   try {
     // The revision goes up only when what the watch shows changes. It used to be bumped by every read of the

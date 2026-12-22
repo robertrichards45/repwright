@@ -91,6 +91,12 @@ async def main():
             acks = dict(tuple(x) for x in summary.get("acks", []))
             check(acks.get("t5") == "rejected" and acks.get("t6") == "applied", "a stale tap gets its own 'rejected' receipt; the next valid one still applies")
             check(summary["live"]["exercise"] == "Treadmill" and not summary["live"]["canLog"], "after the rows the watch shows the cardio set, to be logged on the iPhone")
+            # Talk to Coach settings: without AI consent the watch gets nothing but "no consent".
+            await pg.evaluate("()=>{window.RW_NATIVE.watchVoice=true;sentNative.length=0;window.dispatchEvent(new Event('rw-watch-reachability'));}")
+            await pg.evaluate("()=>window.dispatchEvent(new CustomEvent('rw-watch-reachability',{detail:{reachable:true}}))")
+            await pg.wait_for_timeout(300)
+            cfg = await pg.evaluate("()=>sentNative.filter(m=>m.type==='watchVoiceConfig').at(-1)")
+            check(cfg and cfg["config"] == {"consent": False}, "without AI consent the watch is sent no server, access code or voice")
             check(not errors, f"no page errors {errors}")
             await ctx.close(); await b.close()
         print("PASS watch with the iPhone locked: look-ahead sets, queued taps applied in order at tap time, one receipt each")
