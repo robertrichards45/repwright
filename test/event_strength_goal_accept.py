@@ -27,8 +27,10 @@ async def main():
         await pg.select_option("#evType", "strength-milestone")
         await expect(pg.locator("#evLiftRow")).to_be_visible()
         await pg.fill("#evDate", (datetime.date.today() + datetime.timedelta(weeks=10)).isoformat())
+        await pg.fill("#evTarget", "")  # the idea filled a goal; clear it so this save is the blocked one
         await pg.locator("#eventForm button.btn.pri").click()
         await expect(pg.locator("#evLiftRow")).to_be_visible()  # blocked: lift and goal required
+        assert (await pg.evaluate("async()=>(await RWDB.get('kv','state')).eventGoal")) is None  # nothing saved, so no re-render can overwrite the next entry
         await pg.select_option("#evLift", "back-squat"); await pg.fill("#evTarget", "290")
         await pg.locator("#eventForm button.btn.pri").click()
         f = pg.locator("[aria-label='Strength goal forecast']")
