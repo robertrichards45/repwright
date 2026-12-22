@@ -935,3 +935,13 @@ details.plan-locks[open]>summary{color:inherit}
 .music-find summary{cursor:pointer;font-weight:600}
 .music-now .music-meta{flex:1 1 auto}
 .music-card #rwAppleStatus:empty{display:none}
+/* Workout screen (2026-12-22 premium pass 2): the equipment limit is a quiet link-size control, not a full-width
+   bar under every exercise; the notes / switch / discard row sits inside the workout card. */
+#view .row.ex-limit{justify-content:flex-start;gap:8px;margin:2px 0}
+#view .card .row.ex-limit > .btn.btn{flex:0 0 auto;width:auto;min-height:44px;padding:8px 14px;font-size:13px}
+#view .card.train-overview .row.train-secondary{margin-top:8px;padding-top:8px;border-top:1px solid light-dark(#e3e6ea,#2a2e34);justify-content:flex-start;gap:4px}
+#view .card.train-overview .row.train-secondary > .btn.btn{flex:0 0 auto;width:auto;border-color:transparent;background:transparent;min-height:44px}
+#view .card.train-overview .row.train-secondary > [data-act="cancelW"]{margin-left:auto;color:light-dark(#b3261e,#ff6b6b)}
+/* Fitness profile: the long form keeps its Save button in reach while you scroll (above the tab bar). */
+#view .row.profile-save{position:sticky;bottom:calc(var(--tabbar-h,72px) + env(safe-area-inset-bottom,0px) + 10px);z-index:6;
+  padding:10px 0 0;background:linear-gradient(to top,light-dark(#f4f5f7,#0b0c0e) 70%,transparent)}

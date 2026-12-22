@@ -2122,6 +2122,9 @@ function render() {
   const odometerDrafts=r==="train"&&lastRoute==="train"?trainOdometerDrafts():null;
   const libraryFilters = r === "library" && lastRoute === "library" ? $("#libMore") : null;
   if (libraryFilters) libMoreOpen = libraryFilters.open;
+  // Logging a set re-draws the workout, and the content above can change height (the warm-up folds away after the
+  // first working set). Keep the exercise you were working on where it was, instead of landing somewhere else.
+  const trainAnchor = r==="train"&&lastRoute==="train" ? trainRenderAnchor() : null;
   $("#view").innerHTML = v();
   if(r==="train")holdSetEntryDuringAddition();
   if (r === "coach") {
@@ -2133,6 +2136,11 @@ function render() {
   if (r === "review" && p) void renderWeeklyCoachReview(p);
   if (bodyDraft) RWBody.restoreDraft(document,bodyDraft);
   if(odometerDrafts?.size)restoreTrainOdometerDrafts(odometerDrafts);
+  if(trainAnchor){
+    const card=document.getElementById("ex-"+trainAnchor.uid);
+    const delta=card?card.getBoundingClientRect().top-trainAnchor.top:0;
+    if(Math.abs(delta)>1)window.scrollBy(0,delta);
+  }
   if (coachDraft) {
     const field=$("#coachIn");
     if(field){
@@ -2942,7 +2950,7 @@ VIEWS.plan = () => {
     .sort((a,b)=>b.archivedAt-a.archivedAt);
   const libraryAction = (saved,action,label) => `<button class="btn sm${action==="switchPlan"?"":" ghost"}" data-act="${action}" data-id="${esc(saved.id)}" aria-label="${esc(label)} ${esc(saved.name)}">${label}</button>`;
   const evidenceLink = saved => `<a class="small fp-link" href="#programscience/1/${encodeURIComponent(saved.id)}" aria-label="Scientific review for ${esc(saved.name)}">Scientific review</a>`;
-  const planActions = `<div class="row plan-library-actions"><a class="btn sm pri" href="#build">Build a program</a><a class="btn sm" href="#planimport">Import a training plan</a>${p ? "" : '<a class="btn sm" href="#build/manual">Build my own</a>'}<a class="btn sm" href="#fitnesstests">Fitness test preparation</a></div>`;
+  const planActions = `<div class="row plan-library-actions"><a class="btn sm${p ? "" : " pri"}" href="#build">Build a program</a><a class="btn sm" href="#planimport">Import a training plan</a>${p ? "" : '<a class="btn sm" href="#build/manual">Build my own</a>'}<a class="btn sm" href="#fitnesstests">Fitness test preparation</a></div>`;
   const savedPlans = `<section class="card stack saved-plans" aria-labelledby="savedPlansHeading">
     <h2 id="savedPlansHeading" tabindex="-1">Saved plans</h2>
     ${plans.length ? `<div class="list">${plans.map(saved => `<div class="li saved-plan">
@@ -2959,6 +2967,8 @@ VIEWS.plan = () => {
   if (!p) return `<div class="stack plan-view"><h1>Plans</h1>${planActions}${savedPlans}</div>`;
   const current = curWeek(), wk = planWeek || current, block = blockFor(p,wk);
   const days = block.days.slice().sort((a,b) => (a.dow+6)%7 - (b.dow+6)%7);
+  // One red Start: the next planned workout. The other days start the same way with a quieter button.
+  const upNext = nextPlanned(p);
   return `<div class="stack plan-view">
     ${planFinishedCard(p)}
     <section class="card plan-overview" aria-label="Active plan">
@@ -2970,7 +2980,7 @@ VIEWS.plan = () => {
     </section>
     <section class="card studio-entry" aria-label="Plan studio">
       <div><h2>Plan studio</h2><p class="mute">Review changes from your workout logs or rebuild upcoming workouts around your locks.</p></div>
-      <a class="btn pri" href="#planstudio">Open plan studio</a>
+      <a class="btn" href="#planstudio">Open plan studio</a>
     </section>
     <section class="stack plan-schedule" aria-labelledby="scheduleHeading">
       <div class="row between plan-section-heading"><div><h2 id="scheduleHeading">Training schedule</h2><span class="small mute">Week ${wk} of ${p.weeksTotal} · ${esc(block.name)}</span></div>
@@ -2985,7 +2995,7 @@ VIEWS.plan = () => {
         };
         return `<div class="card plan-session">
         <div class="row between plan-session-head"><div><span class="tag">${DOWL[d.dow]}</span><h3>${esc(d.name)}</h3><span class="small mute">${d.items.filter(i=>i.kind!=="warmup").length} exercise${d.items.filter(i=>i.kind!=="warmup").length===1 ? "" : "s"} · about ${estMinutes(d)} min</span></div>
-        <div class="row"><a class="btn sm" href="#edit/${wk}:${d.dow}">Edit</a><button class="btn sm pri" data-act="startDay" data-dow="${d.dow}" data-wk="${wk}">Start</button></div></div>
+        <div class="row"><a class="btn sm" href="#edit/${wk}:${d.dow}">Edit</a><button class="btn sm${upNext&&upNext.wk===wk&&upNext.day?.dow===d.dow?" pri":""}" data-act="startDay" data-dow="${d.dow}" data-wk="${wk}">Start</button></div></div>
         ${(window.RWWorkoutPhases?.targetSummary(d,Object.keys(phaseBookends))||[]).map(t=>`<p class="small mute">${esc(t)}</p>`).join("")}
         <div class="list plan-exercises">${phaseRow("warmup")}${d.items.map(it => {
           const perSet = window.RWCoachActions?.setTargetsSummary?.(it, S.settings.units), perSetRows = perSet && window.RWCoachActions.activeSetTargets(it, S.settings.units);
@@ -5010,15 +5020,15 @@ VIEWS.train = () => {
     <div class="row train-tools">
       <button class="btn sm" data-act="addEx">${ic("plus",18)} Add exercise</button>
       <button class="btn sm" data-act="adjust">Adjust today</button>
-      <button type="button" id="workoutGuidanceToggle" class="btn sm ${guide.enabled()?"pri":"ghost"}" role="switch" aria-label="Guided Coach" aria-checked="${!!guide.enabled()}" data-act="guideToggle">Guided Coach ${guide.enabled()?"on":"off"}</button>
+      <button type="button" id="workoutGuidanceToggle" class="btn sm ${guide.enabled()?"pri":""}" role="switch" aria-label="Guided Coach" aria-checked="${!!guide.enabled()}" data-act="guideToggle">Guided Coach ${guide.enabled()?"on":"off"}</button>
       ${guide.enabled() ? "" : '<button class="btn sm" data-act="liveCoach">Talk to Coach</button>'}
     </div>
+    <div class="row train-secondary">
+      <button class="btn sm ghost" data-act="workoutNotes">${A.workoutNote ? "Edit workout notes" : "Workout notes"}</button>
+      <a class="btn sm ghost" href="#plan">Switch plan</a>
+      <button class="btn sm ghost" data-act="cancelW">Discard</button>
+    </div>
   </section>
-  <div class="row train-secondary">
-    <button class="btn sm ghost" data-act="workoutNotes">${A.workoutNote ? "Edit workout notes" : "Workout notes"}</button>
-    <a class="btn sm ghost" href="#plan">Switch plan</a>
-    <button class="btn sm ghost" data-act="cancelW">Discard</button>
-  </div>
   ${A.outdoorRun ? '<div class="card row between"><b>Outdoor GPS</b><button class="btn sm" data-act="resumeRun">Open run tracker</button></div>' : ""}
   ${A.equipmentToday?.version===1 ? `<p class="small mute">Equipment confirmed for this workout: ${esc(confirmedEquipment(A.equipmentToday.available).map(k=>RW.EQUIP[k]).join(", ")||"bodyweight only")}.</p>` : ""}
   ${(A.adjustLog || []).length ? `<p class="small mute" style="margin:0">Adjusted today: ${A.adjustLog.map(x => esc(x.title)).join("; ")}</p>` : ""}
@@ -5083,6 +5093,14 @@ for(const name of ["pointerdown","touchmove","wheel","keydown","input","focusin"
   document.addEventListener(name,event=>{
     if(event.isTrusted&&route()==="train")trainViewportInteraction++;
   },{capture:true,passive:true});
+}
+// The exercise card being worked on (the one holding the tapped control, or the one in view) and where it sits.
+function trainRenderAnchor(){
+  if(!ACTIVE||!(window.scrollY>1)||$("#sheet"))return null;
+  const own=document.activeElement?.closest?.('[id^="ex-"]');
+  const cards=ACTIVE.exercises.map(e=>document.getElementById("ex-"+e.uid)).filter(Boolean);
+  const card=own&&cards.includes(own)?own:cards.find(c=>{const b=c.getBoundingClientRect();return b.bottom>120&&b.top<window.innerHeight*.65;});
+  return card?{uid:card.id.slice(3),top:card.getBoundingClientRect().top}:null;
 }
 function rememberTrainViewport(){
   if(trainViewportWidth!==window.innerWidth)return;
@@ -5618,7 +5636,7 @@ function exCard(e, ei) {
     <div class="tgt">${e.target ? `Target ${[`${esc(e.target.sets)} × ${esc(e.target.reps)}`, esc(e.target.load || ""), e.target.rest ? `rest ${restLabel(e.target.rest)}` : ""].filter(Boolean).join(" · ")}` : "No target — log what you do"}${e.target?.tempo ? ` · tempo ${esc(e.target.tempo)}` : ""}${e.target && e.target.note ? `<br>${esc(e.target.note)}` : ""}${swapped ? `<br><span class="tag warn">Swapped today only</span>` : ""}</div></div>
     <button class="iconbtn" data-act="exMenu" data-ei="${ei}" aria-label="Options for ${esc(e.name)}"><svg viewBox="0 0 24 24" fill="currentColor"><circle cx="5" cy="12" r="2"/><circle cx="12" cy="12" r="2"/><circle cx="19" cy="12" r="2"/></svg></button></div>
     ${["warmup","cooldown"].filter(phase=>window.RWWorkoutPhases?.exercisePhaseRoutine?.(e,phase)?.every(({id})=>phaseActivityFits(ACTIVE,id))&&liftPhaseReady(ACTIVE,e,phase)).map(phase=>`<button class="btn sm" data-act="showLiftPhase" data-phase="${phase}" data-ei="${ei}">View optional ${liftPhaseLabel(phase)} steps</button>`).join("")}
-    ${canSetWorkoutLoadLimit(e)?`<div class="row">${limit?`<span class="small mute">Equipment limit today: ${limit.weight} ${limit.unit}.</span>`:""}<button class="btn sm ghost" data-act="workoutLoadLimit" data-ei="${ei}">${limit?"Edit equipment limit":"Set equipment limit"}</button>${limit&&e.sets.some(z=>z.t==="n"&&!z.done)?`<button class="btn sm" data-act="underLimitReview" data-ei="${ei}">Review remaining sets</button>`:""}</div>`:""}
+    ${canSetWorkoutLoadLimit(e)?`<div class="row ex-limit">${limit?`<span class="small mute">Equipment limit today: ${limit.weight} ${limit.unit}.</span>`:""}<button class="btn sm ghost" data-act="workoutLoadLimit" data-ei="${ei}">${limit?"Edit equipment limit":"Set equipment limit"}</button>${limit&&e.sets.some(z=>z.t==="n"&&!z.done)?`<button class="btn sm" data-act="underLimitReview" data-ei="${ei}">Review remaining sets</button>`:""}</div>`:""}
     ${limit?`<p class="small" data-workout-limit-warning role="status" ${overLimit?"":"hidden"}>A working weight is above the equipment limit. Review it before your next set.</p>`:""}
     ${previousPartial ? `<p class="small mute" data-last-before-skip>${esc(previousPartial)}</p>` : ""}
     ${e.feedbackAdjustment ? `<p class="small mute">${esc(e.feedbackAdjustment)}</p>` : ""}
@@ -10873,6 +10891,8 @@ function cardioWeeklyTrendCard(){
       <span class="small mute">This week ${conv(h[0].km)} ${du}${h[0].pace?` · avg ${E.formatTime(miles?h[0].pace*1.609344:h[0].pace)} per ${du}`:""} · best week ${conv(max)} ${du}</span></div>`;}).join("")}</section>`;
 }
 function renderMachineDistanceHistory(series){
+  // No empty card for people who don't do cardio; cardio users still see how to start the history.
+  if(!series.length&&!SESS.some(s=>(s.exercises||[]).some(e=>e.kind==="cardio")))return "";
   if(!series.length)return `<section class="card stack" aria-label="Machine distance history"><h3>Machine distance history</h3><p class="small mute">No comparable machine distances yet. To include a workout, enter the starting counter and matching readings in Train or History.</p></section>`;
   const current=series.find(s=>s.key===progressMachineKey)||series[0];
   progressMachineKey=current.key;
@@ -12107,7 +12127,7 @@ VIEWS.library = () => {
   return `<div class="stack library-page" id="libraryRoot">
     <header class="card stack" style="gap:10px">
       <div class="row between wrap">
-        <div><span class="lib-kicker">Forged Performance</span><h1 style="margin:2px 0 0">Library</h1></div>
+        <div><span class="lib-kicker">Your training</span><h1 style="margin:2px 0 0">Library</h1></div>
         <span class="small mute">Programs · Workouts · Exercises</span>
       </div>
       <nav class="seg seg-grid" role="tablist" aria-label="Library sections">
@@ -13184,7 +13204,7 @@ function profileFields(profile, metric, display=profileEntryUnits(null,metric)) 
       <div class="grid2">${numeric("calories","Daily calorie target (optional)",1,10000,1,food.calories)}${numeric("protein","Daily protein target (g, optional)",1,500,1,food.protein)}${numeric("carbs","Daily carb target (g, optional)",1,1000,1,food.carbs)}${numeric("fat","Daily fat target (g, optional)",1,400,1,food.fat)}</div>
       <p class="small mute">Add targets you already follow. If you need a personalized weight-management estimate, see the <a href="https://www.niddk.nih.gov/health-information/weight-management/body-weight-planner" rel="noreferrer">NIDDK Body Weight Planner</a>.</p>
     </section>
-    <div class="row"><button class="btn pri">Save fitness profile</button></div>
+    <div class="row profile-save"><button class="btn pri">Save fitness profile</button></div>
   </form>`;
 }
 VIEWS.profile = () => `<div class="stack"><h1>Fitness profile</h1><p class="mute">Your profile is saved on this device. Workout and meal planners use relevant details when you request AI help and have allowed AI features.</p><nav class="profile-jump" aria-label="Profile sections">${[["pf-goals","Goals"],["pf-equipment","Equipment"],["pf-body","Body"],["pf-limits","Limitations"],["pf-food","Food"]].map(([id,label])=>`<button type="button" class="btn sm" data-act="profileJump" data-to="${id}">${label}</button>`).join("")}</nav>${profileFields(S.profile,S.settings.units === "kg",profileEntryUnits(S.settings,S.settings.units === "kg"))}</div>`;
@@ -15087,8 +15107,8 @@ VIEWS.settings = () => { const st = S.settings; const tg = (k, l) => `<label cla
   ${premiumBridge.musicSourceSettingsMarkup()}
   <div class="card stack"><h3 id="settingsAppearance" tabindex="-1">Appearance &amp; Layout</h3>
     <div class="grid2">
-      <label class="f">Theme<select id="appearanceSetting">${[["system","Match my phone"],["dark","Dark (Forged)"],["amoled","AMOLED Black (Pure)"],["light","Light (Platinum)"]].map(([v, l]) => `<option value="${v}" ${(S.settings.appearance || "system") === v ? "selected" : ""}>${l}</option>`).join("")}</select></label>
-      <label class="f">Accent color<select id="accentColorSetting">${[["crimson","Forged Crimson"],["silver","Titanium Silver"],["cobalt","Cobalt Blue"],["emerald","Emerald"],["amber","Amber Gold"]].map(([v, l]) => `<option value="${v}" ${(S.settings.accentColor || "crimson") === v ? "selected" : ""}>${l}</option>`).join("")}</select></label>
+      <label class="f">Theme<select id="appearanceSetting">${[["system","Match my phone"],["dark","Dark"],["amoled","AMOLED Black (Pure)"],["light","Light (Platinum)"]].map(([v, l]) => `<option value="${v}" ${(S.settings.appearance || "system") === v ? "selected" : ""}>${l}</option>`).join("")}</select></label>
+      <label class="f">Accent color<select id="accentColorSetting">${[["crimson","Crimson"],["silver","Titanium Silver"],["cobalt","Cobalt Blue"],["emerald","Emerald"],["amber","Amber Gold"]].map(([v, l]) => `<option value="${v}" ${(S.settings.accentColor || "crimson") === v ? "selected" : ""}>${l}</option>`).join("")}</select></label>
       <label class="f">Text size<select id="textSizeSetting">${TEXT_SIZES.map(([v, l]) => `<option value="${v}" ${(S.settings.textSize || "standard") === v ? "selected" : ""}>${l}</option>`).join("")}</select></label>
       <label class="f">Layout density<select id="layoutDensitySetting">${[["comfortable","Comfortable"],["compact","Compact"]].map(([v, l]) => `<option value="${v}" ${(S.settings.layoutDensity || "comfortable") === v ? "selected" : ""}>${l}</option>`).join("")}</select></label>
     </div>
