@@ -19,9 +19,26 @@ const CONTROL_KEY = /^w-[A-Za-z0-9_-]{1,64}$/;
 const WORKOUT_ID = /^[A-Za-z0-9:_-]{1,100}$/;
 const text = (v: unknown, n: number) => typeof v === 'string' && v.trim() ? v.trim().slice(0, n) : undefined;
 const num = (v: unknown, max = 10000) => Number.isFinite(v) && (v as number) >= 0 && (v as number) < max ? Math.round(v as number) : undefined;
+// A displayed weight keeps its half steps (2.5 kg); reps are whole numbers.
+const weight = (v: unknown) => Number.isFinite(v) && (v as number) >= 0 && (v as number) <= 2000 ? Math.round((v as number) * 2) / 2 : undefined;
+const unit = (v: unknown) => v === 'kg' || v === 'lb' ? v : undefined;
+const reps = (v: unknown) => Number.isInteger(v) && (v as number) >= 1 && (v as number) <= 100 ? v as number : undefined;
+const restSeconds = (v: unknown) => Number.isInteger(v) && (v as number) >= 0 && (v as number) <= 900 ? v as number : undefined;
+// The next sets, so the watch can keep going on its own while the iPhone is locked or away.
+function upcomingSets(v: unknown) {
+  if (!Array.isArray(v)) return undefined;
+  const out = v.slice(0, 10).flatMap((x: any) => {
+    const ex = text(x?.ex, 40), set = num(x?.set, 100), sets = num(x?.sets, 100);
+    if (!ex || !set || !sets) return [];
+    const canLog = x.canLog === true && typeof x.key === 'string' && WATCH_KEY.test(x.key) && reps(x.r) !== undefined;
+    const w = canLog ? weight(x.w) : undefined, u = w !== undefined ? unit(x.u) : undefined;
+    return [{ ex, set, sets, canLog, ...(canLog ? { key: x.key, r: x.r, rest: restSeconds(x.rest) ?? 0 } : {}), ...(w !== undefined && u ? { w, u } : {}) }];
+  });
+  return out.length ? out : undefined;
+}
 
 export function watchPayload(message: unknown): string | null {
-  const m = message as { today?: any; live?: any; endedWorkoutId?: unknown; ackActionId?: unknown; ackStatus?: unknown; ackMessage?: unknown } | null;
+  const m = message as { today?: any; live?: any; endedWorkoutId?: unknown; ackActionId?: unknown; ackStatus?: unknown; ackMessage?: unknown; acks?: unknown } | null;
   if (!m || typeof m !== 'object') return null;
   const t = m.today && typeof m.today === 'object' ? m.today : null;
   const l = m.live && typeof m.live === 'object' ? m.live : null;
@@ -31,9 +48,12 @@ export function watchPayload(message: unknown): string | null {
   const endedWorkoutId = typeof m.endedWorkoutId === 'string' && WORKOUT_ID.test(m.endedWorkoutId) ? m.endedWorkoutId : undefined;
   const ackActionId = typeof m.ackActionId === 'string' && /^[A-Za-z0-9_-]{1,100}$/.test(m.ackActionId) ? m.ackActionId : undefined;
   const ackStatus = m.ackStatus === 'applied' || m.ackStatus === 'duplicate' || m.ackStatus === 'rejected' ? m.ackStatus : undefined;
+  const acks = Array.isArray(m.acks) ? m.acks.slice(-12).flatMap((a: any) => Array.isArray(a) && typeof a[0] === 'string' && /^[A-Za-z0-9_-]{1,100}$/.test(a[0]) &&
+    ['applied', 'duplicate', 'rejected'].includes(a[1]) ? [[a[0], a[1]]] : []) : [];
   const payload = {
     endedWorkoutId,
     ...(ackActionId && ackStatus ? { ackActionId, ackStatus, ackMessage: ackStatus === 'rejected' ? text(m.ackMessage, 100) : undefined } : {}),
+    ...(acks.length ? { acks } : {}),
     today: t ? { name: text(t.name, 60), when: text(t.when, 20), minutes: num(t.minutes), exercises: num(t.exercises),
       done: num(t.done), planned: num(t.planned), active: t.active === true } : undefined,
     live: l && text(l.exercise, 60) ? { workout: text(l.workout, 60), exercise: text(l.exercise, 60), set: num(l.set, 100), sets: num(l.sets, 100),
@@ -44,13 +64,18 @@ export function watchPayload(message: unknown): string | null {
       canDefer: l.canDefer === true,
       paused: typeof l.paused === 'boolean' ? l.paused : undefined,
       kind: l.kind === 'strength' || l.kind === 'cardio' ? l.kind : undefined,
+      w: weight(l.w), u: weight(l.w) !== undefined ? unit(l.u) : undefined, r: reps(l.r), rest: restSeconds(l.rest),
+      upcoming: upcomingSets(l.upcoming),
       workoutId: typeof l.workoutId === 'string' && WORKOUT_ID.test(l.workoutId) ? l.workoutId : undefined } : undefined,
     updated: now,
     healthSave: (m as any).healthSave === true ? true : undefined,
     canStart: (m as any).canStart === true ? true : undefined,
   };
-  const json = JSON.stringify(payload);
-  return json.length <= 4000 ? json : null;
+  let json = JSON.stringify(payload);
+  // Too long (very long exercise names): send the live set without the look-ahead rather than nothing at all.
+  if (json.length > 8000 && payload.live?.upcoming) { delete (payload.live as any).upcoming; json = JSON.stringify(payload); }
+  // Application context and complication transfers allow far more; the phone module caps at 16 KB.
+  return json.length <= 8000 ? json : null;
 }
 
 // What the watch face shows: idle week ring, the set gauge, or a rest countdown. Only a change here spends one of

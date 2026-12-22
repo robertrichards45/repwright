@@ -299,6 +299,8 @@ test("AC-004 native OpenAI tool calling, AC-007 multi-instance entitlement lock,
   // Apple Watch voice-first Talk to Coach & Stay open default
   const watchSwift = fs.readFileSync(path.join(__dirname, "..", "mobile", "targets", "watch", "BeyondRepWatchApp.swift"), "utf8");
   assert.match(watchSwift, /@FocusState private var inputFocused: Bool/);
-  assert.match(watchSwift, /@AppStorage\("watchStayOpenWorkouts"\) private var stayOpenDuringWorkouts = true/);
+  // "Stay open in workout" was a toggle nothing read (2026-12-21 watch audit): removed. The running workout session
+  // is what keeps BeyondRep on the wrist during a workout.
+  assert.doesNotMatch(watchSwift, /watchStayOpenWorkouts/);
   assert.match(watchSwift, /Tap & Speak/);
 });
