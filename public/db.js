@@ -3,19 +3,42 @@ window.RWDB = (() => {
   const NAME = "repwright", VER = 2;
   const STORES = ["kv", "programs", "sessions", "meals", "clips", "progressPhotos"];
   let dbp = null;
+  // The open connection is reused, but never past its life: iOS drops IndexedDB connections when the app is
+  // suspended ("Connection to Indexed Database server lost"), and a failed open must not be cached either.
+  // Before this, one lost connection made every later save fail until the app was restarted (save.failed).
   function open() {
-    if (dbp) return dbp;
-    dbp = new Promise((res, rej) => {
-      const r = indexedDB.open(NAME, VER);
+    if (dbp) return dbp.then(db => {
+      // A connection iOS has closed throws as soon as a transaction is requested; find out before the save does.
+      try { db.transaction("kv", "readonly"); return db; }
+      catch (e) { if (!connectionLost(e)) throw e; dropConnection(db); return open(); }
+    });
+    const p = new Promise((res, rej) => {
+      let r;
+      try { r = indexedDB.open(NAME, VER); } catch (e) { rej(e); return; }
       r.onupgradeneeded = () => { const d = r.result; for (const s of STORES) if (!d.objectStoreNames.contains(s)) d.createObjectStore(s); };
       r.onsuccess = () => {
         const db = r.result;
-        db.onversionchange = () => { db.close(); dbp = null; };
+        const forget = () => { if (dbp === p) dbp = null; };
+        db.onversionchange = () => { db.close(); forget(); };
+        db.onclose = forget;
         res(db);
       };
       r.onerror = () => rej(r.error);
+      r.onblocked = () => {};
     });
-    return dbp;
+    dbp = p;
+    p.catch(() => { if (dbp === p) dbp = null; });
+    return p;
+  }
+  // Failures that mean the connection (not the data) is the problem. The transaction never committed, so it's
+  // safe to run it once more on a fresh connection.
+  function connectionLost(e) {
+    return !!e && (e.name === "InvalidStateError" || e.name === "UnknownError" ||
+      e.name === "TransactionInactiveError" || /connection|database server|closing|closed/i.test(String(e.message || "")));
+  }
+  function dropConnection(d) {
+    try { d?.close(); } catch {}
+    dbp = null;
   }
   // RW-16.03/RW-42.03: tell this app's other open windows that stored data changed, so a stale window
   // reloads before it can overwrite newer work. BroadcastChannel never delivers to the sender.
@@ -47,13 +70,31 @@ window.RWDB = (() => {
   // as a workout write can revoke a microphone, readback, or timer in another tab.
   const localDiagnosticKeys = new Set(["diagQueue","diagTester","crashTimes","ownerKey"]);
   const shouldAnnounceWrite = (store,key) => store !== "kv" || !localDiagnosticKeys.has(key);
-  async function tx(store, mode, fn, alongside, notify = true) {
-    const d = await open();
-    return new Promise((res, rej) => {
-      const t = d.transaction(alongside ? [store, alongside] : store, mode); const s = t.objectStore(store); let out;
-      try { Promise.resolve(fn(s, alongside ? t.objectStore(alongside) : undefined)).then(v => { out = v; }, rej); } catch (e) { rej(e); }
-      t.oncomplete = () => { res(out); if (mode === "readwrite" && notify) announce(store); }; t.onerror = () => rej(t.error); t.onabort = () => rej(t.error);
-    });
+  async function tx(store, mode, fn, alongside, notify = true, retried = false) {
+    let d;
+    try { d = await open(); }
+    catch (e) { if (!retried) return tx(store, mode, fn, alongside, notify, true); throw e; }
+    let started = false, ownError = false;
+    try {
+      return await new Promise((res, rej) => {
+        const t = d.transaction(alongside ? [store, alongside] : store, mode); started = true;
+        const s = t.objectStore(store); let out;
+        const fail = e => { ownError = true; rej(e); };
+        try { Promise.resolve(fn(s, alongside ? t.objectStore(alongside) : undefined)).then(v => { out = v; }, fail); } catch (e) { fail(e); }
+        t.oncomplete = () => { res(out); if (mode === "readwrite" && notify) announce(store); };
+        t.onerror = () => rej(t.error || Object.assign(new Error("The save was interrupted."), {name:"UnknownError"}));
+        t.onabort = () => rej(t.error || Object.assign(new Error("The database connection closed before the save finished."), {name:"UnknownError"}));
+      });
+    } catch (e) {
+      // Retry once on a fresh connection when the connection itself failed: either before the transaction began,
+      // or the transaction was aborted with a connection error (never committed). Errors from the work itself
+      // (bad data, a failed check) are returned as they are.
+      if (!retried && !ownError && connectionLost(e) && (!started || e.name !== "ConstraintError")) {
+        dropConnection(d);
+        return tx(store, mode, fn, alongside, notify, true);
+      }
+      throw e;
+    }
   }
   const allowsRestFeedbackShortcut=state=>{
     const settings=state?.settings;
@@ -209,7 +250,20 @@ window.RWDB = (() => {
     }
     return true;
   }
-  return {
+  // Operations that open their own multi-store transactions don't retry (part of the work may have committed), but a
+  // connection failure still drops the dead connection so the very next save opens a fresh one.
+  const resetOnConnectionLoss = api => {
+    for (const [name, value] of Object.entries(api)) {
+      if (typeof value !== "function") continue;
+      api[name] = function (...args) {
+        let out;
+        try { out = value.apply(this, args); } catch (e) { if (connectionLost(e)) dbp = null; throw e; }
+        return out && typeof out.then === "function" ? out.catch(e => { if (connectionLost(e)) dbp = null; throw e; }) : out;
+      };
+    }
+    return api;
+  };
+  return resetOnConnectionLoss({
     // Messages from other windows only: a BroadcastChannel never delivers to the instance that posted.
     onOtherWindowWrite: fn => { if (channel) channel.onmessage = event => fn(event.data); },
     scheduleStamp,workoutDayStart,workoutDate,workoutBoundary,
@@ -1580,5 +1634,5 @@ window.RWDB = (() => {
     all: (store) => tx(store, "readonly", async s => { const keys = await req(s.getAllKeys()); const vals = await req(s.getAll()); return keys.map((k, i) => [k, vals[i]]); }),
     clear: (store) => tx(store, "readwrite", s => { s.clear(); }),
     wipe: async () => { for (const s of STORES) await tx(s, "readwrite", st => { st.clear(); }); }
-  };
+  });
 })();

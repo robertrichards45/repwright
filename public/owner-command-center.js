@@ -215,6 +215,11 @@
             <div><span class="oc-kicker">Autonomous Repair Command Center</span><h3>Self-Healing &amp; Code Repair Pipeline</h3></div>
             <div class="oc-row"><button type="button" class="btn sm" data-act="ownerRunRepairs">Run Triage &amp; Dispatch</button><button type="button" class="btn sm ghost" data-act="ownerGitHubMaintenance">Check GitHub CI &amp; PRs</button><button type="button" class="btn sm ghost" data-oc-act="importAudit">Sync Audit</button></div>
           </div>
+          <div class="oc-note" id="ownerRepairAgents" data-connected="${rep.summary?.dispatchConfigured ? "yes" : "no"}" style="margin-top:10px">
+            ${rep.summary?.dispatchConfigured
+              ? "<b>Repair agents connected.</b> Send a repair to Claude or Codex below — the agent opens a pull request with a fix and a regression test, and CI must pass before it merges."
+              : "<b>Repair agents aren't connected yet.</b> Triage still runs, but nothing reaches Claude or Codex until a GitHub token is added in Railway as <code>RW_REPAIR_DISPATCH_TOKEN</code>. You can still choose who takes each repair; it's sent as soon as dispatch is connected."}
+          </div>
           ${(() => { const g = typeof window !== "undefined" ? window.__ownerGhCheck : null; return `<p id="ownerGhCheckStatus" class="small mute" role="status" aria-live="polite" data-state="${esc(g?.state || "idle")}" style="margin:8px 0 0">${esc(g?.message || "")}</p>`; })()}
           <div class="oc-kpi-grid">
             ${kpi("Investigating", String(counts.investigating ?? 0), "Active diagnosis")}
@@ -252,9 +257,10 @@
                 <div class="oc-incident-body">
                   ${renderLifecycleBar(j)}
                   <p class="small" style="margin:8px 0"><b>Plain-language summary:</b> ${esc(j.rootCause || j.instruction || "Under automated investigation.")}</p>
-                  <p class="small mute" style="margin:0">Owner: ${esc(j.owner || "Antigravity")} · Cost: ${money(j.costUsd || 0)} · Regression test: <code>${esc(j.regressionTest || "pending")}</code>${j.prNumber ? ` · PR #${j.prNumber}` : ""}${j.issueNumber ? ` · Issue #${j.issueNumber}` : ""}</p>
+                  <p class="small mute" style="margin:0">Owner: ${esc(j.owner || "Antigravity")}${j.agent ? ` · Agent: ${j.agent === "codex" ? "Codex" : "Claude"}` : ""} · Cost: ${money(j.costUsd || 0)} · Regression test: <code>${esc(j.regressionTest || "pending")}</code>${j.prNumber ? ` · PR #${j.prNumber}` : ""}${j.issueNumber ? ` · Issue #${j.issueNumber}` : ""}</p>
                   ${j.proposal?.acceptanceCriteria?.length ? `<p class="small mute" style="margin:4px 0 0">Criteria: ${j.proposal.acceptanceCriteria.map(c => esc(c)).join(" · ")}</p>` : ""}
                   <div class="oc-row" style="margin-top:8px">
+                    ${!["cancelled", "completed", "resolved", "monitoring", "awaiting_owner_approval"].includes(j.state) ? `<button type="button" class="btn sm" data-owner-dev-act="send_to_agent" data-owner-dev-agent="claude" data-owner-dev-id="${esc(j.id)}">Send to Claude</button><button type="button" class="btn sm" data-owner-dev-act="send_to_agent" data-owner-dev-agent="codex" data-owner-dev-id="${esc(j.id)}">Send to Codex</button>` : ""}
                     ${j.state === "awaiting_owner_approval" ? `<button type="button" class="btn sm" data-owner-dev-act="approve" data-owner-dev-id="${esc(j.id)}">Approve &amp; Dispatch</button><button type="button" class="btn sm ghost" data-owner-dev-act="reject" data-owner-dev-id="${esc(j.id)}">Reject</button>` : ""}
                     ${j.state === "paused" ? `<button type="button" class="btn sm ghost" data-owner-dev-act="resume" data-owner-dev-id="${esc(j.id)}">Resume</button>` : (!["cancelled", "completed", "resolved", "monitoring"].includes(j.state) ? `<button type="button" class="btn sm ghost" data-owner-dev-act="pause" data-owner-dev-id="${esc(j.id)}">Pause</button>` : "")}
                     ${!["cancelled", "completed", "resolved"].includes(j.state) ? `<button type="button" class="btn sm ghost" data-owner-dev-act="cancel" data-owner-dev-id="${esc(j.id)}">Cancel</button>` : ""}
