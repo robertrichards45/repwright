@@ -23,7 +23,7 @@ SEED = r"""async()=>{
  const s=await RWDB.get('kv','state')||JSON.parse(JSON.stringify(window.__rw.state.S));
  Object.assign(s,{imported:true,welcomeDismissed:true,introSeen:true,tourDone:true,activeProgramId:'audit',startDate:ymd(mon),
    body:[{date:ymd(now-7*day),weight:202,waist:36},{date:ymd(now-day),weight:200}],
-   profile:{...s.profile,goals:['strength'],experience:'intermediate',daysPerWeek:4,sessionMin:60,equipment:['bb','db','cable','bk','rower'],age:38,heightIn:70,weightLb:200,sex:'male'}});
+   profile:{...s.profile,goals:['strength'],experience:'intermediate',daysPerWeek:4,sessionMin:60,equipment:['bb','db','cb','bn','rk','bk','rw','bw'],age:38,heightIn:70,weightLb:200,sex:'male'}});
  Object.assign(s.settings,{aiConsent:false,guideAutoStart:false,coachAutoApply:false,nutritionOn:true,bodyOn:true});
  await RWDB.put('kv','state',s); await RWDB.put('kv','chat',[{role:'user',content:'How is my week going?'},{role:'assistant',content:'You have trained twice this week.',local:true}]);
  const L=(exId,ex,kind,sets,reps,load='')=>({exId,ex,kind,sets,reps,rest:kind==='cardio'?0:120,load});
@@ -33,7 +33,7 @@ SEED = r"""async()=>{
    {dow:4,name:'Full',items:[L('back-squat','Back squat','main',3,'5'),L('dumbbell-curl','Dumbbell curl','acc',3,'12')]},
    {dow:6,name:'Cardio',items:[L('rowing-machine-steady','Rowing machine — steady','cardio',1,'30 min')]},
  ]}]});
- const sess=(id,daysAgo,name,ex)=>({id,name,source:'repwright',programId:'audit',wk:1,dow:new Date(now-daysAgo*day).getDay(),start:now-daysAgo*day,end:now-daysAgo*day+3600e3,swaps:[],prs:[],volumeLb:5000,setCount:6,exercises:ex});
+ const sess=(id,daysAgo,name,ex)=>({id,name,source:'repwright',start:now-daysAgo*day,end:now-daysAgo*day+3600e3,swaps:[],prs:[],volumeLb:5000,setCount:6,exercises:ex});
  const lift=(uid,exId,name,w)=>({uid,exId,name,kind:'strength',sets:[1,2,3].map(i=>({id:uid+i,t:'n',w:String(w),u:'lb',r:'5',done:true,at:now}))});
  await RWDB.put('sessions','h1',sess('h1',2,'Lower',[lift('a','back-squat','Back squat',225)]));
  await RWDB.put('sessions','h2',sess('h2',5,'Upper',[lift('b','barbell-bench-press','Barbell bench press',185)]));
