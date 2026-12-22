@@ -1,0 +1,4 @@
+{
+  "note": "Approved deterministic uses that the scanner would otherwise flag. Each entry needs a category from policy.json, a justification and the owner's approval label on the pull request that adds it.",
+  "entries": []
+}
