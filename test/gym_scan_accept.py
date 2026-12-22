@@ -71,8 +71,18 @@ async def main():
             await expect(scan.locator(".scan-thumbs img")).to_have_count(6)
         except AssertionError:
             print("DIAG error:", await scan.locator("#scanError").text_content(), "count:", await scan.locator("#scanPhotoCount").text_content())
-            print("DIAG decode:", await page.evaluate("""async()=>{try{const b=await (await fetch('data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+kA4kAAAAASUVORK5CYII=')).blob();
-                const f=new File([b],'x.png',{type:'image/png'});const r=await shrink(f,1280);return 'ok '+(r&&r.type)+' '+(r&&r.size);}catch(e){return 'fail '+e+' '+(e&&e.type);}}"""))
+            print("DIAG steps:", await page.evaluate("""async()=>{const out=[];
+                const c=document.createElement('canvas');c.width=8;c.height=8;c.getContext('2d').fillRect(0,0,8,8);
+                const png=await new Promise(r=>c.toBlob(r,'image/png'));out.push('png '+(png&&png.size));
+                const jpg=await new Promise(r=>c.toBlob(r,'image/jpeg',.8));out.push('jpg '+(jpg&&jpg.size));
+                const bin=atob('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+kA4kAAAAASUVORK5CYII=');
+                const gray=new Blob([Uint8Array.from(bin,ch=>ch.charCodeAt(0))],{type:'image/png'});
+                for(const [name,b] of [['canvas-png',png],['gray-pixel',gray]]){
+                  const url=URL.createObjectURL(b);
+                  out.push(name+' img '+await new Promise(r=>{const i=new Image();i.onload=()=>r('ok '+i.width);i.onerror=e=>r('error');i.src=url;}));
+                  try{const r=await shrink(b,1280);out.push(name+' shrink '+(r&&r.size));}catch(e){out.push(name+' shrink fail '+e);}
+                }
+                return out.join(' | ');}"""))
             raise
         await expect(scan.locator("#scanError")).to_contain_text("Only 6 photos fit")
         await scan.get_by_role("button", name="Remove photo 6").click()
