@@ -714,7 +714,7 @@ async def guided_wake_while_music_plays(browser, warmup=False, leave_train=False
           const {name,epoch}=wakeGuidedTrace.findLast(m=>m.type==='coachWakePoll');
           dispatchEvent(new CustomEvent('rw-coach-wake',{detail:{name,epoch}}));return epoch;
         }""")
-        await page.wait_for_function("n=>wakeGuidedTrace.filter(m=>m.type==='guidedListen').length===n",arg=n,timeout=3500)
+        await page.wait_for_function("n=>wakeGuidedTrace.filter(m=>m.type==='guidedListen').length===n",arg=n,timeout=15000)   # 3.5 s timed out once on a loaded CI runner (2026-12-22)
         capture=await page.evaluate("()=>wakeGuidedTrace.findLast(m=>m.type==='guidedListen')")
         assert capture["source"]=="wake"
         await expect(page.get_by_role("dialog")).to_have_count(0)

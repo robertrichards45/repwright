@@ -20,6 +20,7 @@ ACTIVE = r"""async()=>{const now=Date.now();const set=(id,done,w,r)=>({id,t:'n',
 
 YDAY = "const y=new Date(Date.now()-864e5);const yk=`${y.getFullYear()}-${String(y.getMonth()+1).padStart(2,'0')}-${String(y.getDate()).padStart(2,'0')}`;"
 SETUPS = {
+  "macro-targets": "async()=>{const s=await RWDB.get('kv','state');s.profile={...s.profile,foodPreferences:{...(s.profile.foodPreferences||{}),calories:2300,carbs:250,fat:70}};await RWDB.put('kv','state',s);}",
   "paused": "async()=>{const a=await RWDB.get('kv','active');a.pausedAt=Date.now()-60e3;await RWDB.put('kv','active',a);}",
   "resting": "async()=>{const a=await RWDB.get('kv','active');a.restEnd=Date.now()+90e3;a.restFor='b';await RWDB.put('kv','active',a);}",
   "water": "async()=>{const d=new Date();const k=`${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`;await RWDB.put('kv','hydration',{days:{[k]:[{id:'wseed',ml:500,at:Date.now()-60e3}]}});}",
@@ -32,7 +33,7 @@ CASES = [
   ("workout pause", True, {"tool":"workout", "action":"pause"}, "async()=>!!(await RWDB.get('kv','active'))?.pausedAt"),
   ("timer start rest", True, {"tool":"timer", "action":"start_rest", "seconds":90}, "async()=>((await RWDB.get('kv','active'))?.restEnd||0)>Date.now()"),
   ("set log", True, {"tool":"set", "action":"log", "exercise":"Barbell bench press", "reps":5, "weight":190, "unit":"lb"},
-     "async()=>{const s=(await RWDB.get('kv','active')).exercises[0].sets[1];return s.done&&s.w=='190'&&s.r=='5';}"),
+     "async()=>{const a=await RWDB.get('kv','active'),s=a.exercises[0].sets[1];return s.done&&s.w=='190'&&s.r=='5'&&a.restEnd>Date.now()&&a.restSource?.set===s.id;}"),
   ("set correct last", True, {"tool":"set", "action":"correct", "exercise":"Barbell bench press", "reps":6, "weight":185, "unit":"lb"},
      "async()=>{const s=(await RWDB.get('kv','active')).exercises[0].sets[0];return s.r=='6';}"),
   ("workout skip exercise", True, {"tool":"workout", "action":"skip_exercise"}, "async()=>(await RWDB.get('kv','active')).exercises.some(e=>e.skipped)"),
@@ -69,6 +70,8 @@ CASES = [
      "async()=>{const d=new Date();const k=`${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`;return (await RWDB.get('meals',k)||[]).find(e=>e.name==='Oatmeal')?.cal==600;}"),
   ("nutrition targets", False, {"tool":"nutrition", "action":"set_targets", "calGoal":2400, "proteinGoal":180},
      "async()=>{const f=(await RWDB.get('kv','state')).profile.foodPreferences||{};return f.calories===2400&&f.protein===180;}"),
+  ("nutrition carb and fat targets", False, {"tool":"nutrition", "action":"set_targets", "carbsGoal":250, "fatGoal":70},
+     "async()=>{const f=(await RWDB.get('kv','state')).profile.foodPreferences||{};return f.carbs===250&&f.fat===70;}"),
   ("food entry edit", False, {"tool":"food_edit", "op":"update", "date":"today", "food":"Chicken bowl", "set":{"cal":700}},
      "async()=>{const d=new Date();const k=`${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`;return (await RWDB.get('meals',k)||[]).find(e=>e.name==='Chicken bowl')?.cal===700;}"),
   # Body, water, reminders, profile, memory, settings, gym, navigation
@@ -145,6 +148,7 @@ CASES = [
   ("read history", False, {"tool":"read", "kind":"history"}, "READ:Barbell bench press"),
   ("read plan", False, {"tool":"read", "kind":"plan"}, "READ:Romanian deadlift"),
   ("read nutrition", False, {"tool":"read", "kind":"nutrition"}, "READ:Chicken bowl"),
+  ("read nutrition targets", False, {"tool":"read", "kind":"nutrition"}, "READ:\\\"dailyTargets\\\":{\\\"calories\\\":2300,\\\"carbs\\\":250,\\\"fat\\\":70}", "macro-targets"),
   ("read body", False, {"tool":"read", "kind":"body"}, "READ:202"),
   ("read settings", False, {"tool":"read", "kind":"settings"}, "READ:restDefault"),
   ("history log missed", False, {"tool":"history_edit", "operations":[{"op":"log_workout", "name":"Missed rows", "date":"__H1__", "exercises":[{"exercise":"Seated cable row", "sets":[{"weight":120, "reps":10}]}]}]},
