@@ -8,6 +8,7 @@ import UIKit
 // Do not activate or reconfigure AVAudioSession here. Coach owns microphone routing.
 public class BeyondRepMusicModule: Module {
   private var player: MPMusicPlayerController { MPMusicPlayerController.systemMusicPlayer }
+  private var otherAudioObserver: NSObjectProtocol?
 
   public func definition() -> ModuleDefinition {
     Name("BeyondRepMusic")
@@ -39,6 +40,28 @@ public class BeyondRepMusicModule: Module {
 
     // Read-only: another app (Apple Music, Spotify, a podcast) is playing. Never activates or changes the session.
     Function("otherAudioPlaying") { () -> Bool in AVAudioSession.sharedInstance().isOtherAudioPlaying }
+
+    // Tells the web app the moment another app's music starts or stops (owner report 2026-12-22: music still
+    // cutting out). Until now the page only learned this from a check every 10 seconds, and a sound it played in
+    // between took over as main media and stopped the music. Read-only; never changes the audio session.
+    Events("onOtherAudio")
+    OnStartObserving {
+      guard self.otherAudioObserver == nil else { return }
+      self.otherAudioObserver = NotificationCenter.default.addObserver(
+        forName: AVAudioSession.silenceSecondaryAudioHintNotification, object: nil, queue: .main
+      ) { [weak self] note in
+        var other = AVAudioSession.sharedInstance().isOtherAudioPlaying
+        if let raw = note.userInfo?[AVAudioSessionSilenceSecondaryAudioHintTypeKey] as? UInt,
+           let type = AVAudioSession.SilenceSecondaryAudioHintType(rawValue: raw) {
+          other = type == .begin
+        }
+        self?.sendEvent("onOtherAudio", ["other": other])
+      }
+    }
+    OnStopObserving {
+      if let observer = self.otherAudioObserver { NotificationCenter.default.removeObserver(observer) }
+      self.otherAudioObserver = nil
+    }
 
     AsyncFunction("command") { (action: String, kind: String, term: String) -> [String: Any] in
       guard MPMediaLibrary.authorizationStatus() == .authorized else {
