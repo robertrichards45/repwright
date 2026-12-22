@@ -53,3 +53,7 @@ Last updated: 2026-12-21 (Branch: `antigravity/coach-ai-first-overhaul`)
 - [ ] **Physical-Device Acceptance (`AC-005`, `AC-010`, `#1026`, `#1022`, `#1019`)**: Real iPhone/Apple Watch voice & personality output, music coexistence, wake phrase, Apple Watch Talk to Coach + HealthKit, StoreKit Sandbox purchase/restore/Family Sharing, and live production Owner Center verification.
 - [ ] **Independent Codex Review**: External review of latest `main` commit.
 - [ ] **Public App Store Submission**: **HOLD** pending explicit owner authorization.
+
+## Natural language architecture (owner P0, 2026-12-20)
+
+Permanent rule: [NATURAL_LANGUAGE_ARCHITECTURE.md](NATURAL_LANGUAGE_ARCHITECTURE.md). Order: (1) intent and tool selection, (2) reliable execution and saving, (3) owner incidents #1051/#1052 (PR #1053), (4) capability audit and registry, (5) natural speech, pauses and interruptions, (6) persistent memory, (7) feature expansion. Suspend new phrase parsers. Migrate legacy `parse*` routing to tools and shrink `tools/nl-architecture/legacy-baseline.json` (1,475 findings at start).
