@@ -1,5 +1,5 @@
 // Repwright service worker: the app opens and logs workouts with no connection.
-const V = "rw-v532-storage-reconnect";
+const V = "rw-v533-storage-reconnect";
 const SLOW_MS = 3500;
 const SHELL = ["./", "index.html", "fonts/fonts.css", "fonts/barlow-condensed-latin-500-normal.woff2", "fonts/barlow-condensed-latin-600-normal.woff2", "fonts/barlow-condensed-latin-700-normal.woff2", "fonts/exo-2-latin-600-normal.woff2", "fonts/exo-2-latin-700-italic.woff2", "fonts/exo-2-latin-700-normal.woff2", "fonts/inter-latin-400-normal.woff2", "fonts/inter-latin-500-normal.woff2", "fonts/inter-latin-600-normal.woff2", "fonts/inter-latin-700-normal.woff2", "brand/emblem-96.webp", "brand/emblem-320.webp", "brand/wordmark.webp", "brand/wordmark-slogan.webp", "brand/banner.webp", "brand/fp/metal-tile-512.webp", "brand/fp/metal.webp", "brand/fp/mountains-1400.webp", "brand/fp/mountains-800.webp", "brand/fp/mountains-light-1400.webp", "brand/fp/mountains-light-800.webp", "brand/fp/shield-144.webp", "brand/fp/shield-216.webp", "brand/fp/shield-72.webp", "brand/fp/wordmark-480.webp", "brand/fp/wordmark-900.webp", "brand/fp/wordmark-light-480.webp", "brand/fp/wordmark-light-900.webp", "brand/fp/wordmark-light-slogan-1350.webp", "brand/fp/wordmark-light-slogan-900.webp", "brand/fp/wordmark-slogan-1350.webp", "brand/fp/wordmark-slogan-900.webp", "brand/fp/workout-cardio-1200.webp", "brand/fp/workout-cardio-720.webp", "brand/fp/workout-full-body-1200.webp", "brand/fp/workout-full-body-720.webp", "brand/fp/workout-lower-body-1200.webp", "brand/fp/workout-lower-body-720.webp", "brand/fp/workout-recovery-1200.webp", "brand/fp/workout-recovery-720.webp", "brand/fp/workout-upper-body-1200.webp", "brand/fp/workout-upper-body-720.webp", "favicon.ico", "db.js", "data.js", "program.js", "guides.js", "exercise-reference.js", "coach-personalities.js", "live-coach.js", "guided-coach.js", "session-adjust.js", "event-prep.js", "device-checks.js", "health-import.js", "coach-actions.js", "incidents.js", "coach-memory.js", "problem-report.js", "guided-session.js", "premium.js", "workout-screenshot.js", "app.js", "pose.js", "squat.mjs", "manifest.webmanifest", "icons/icon-192.png", "icons/icon-512.png", "icons/icon-180.png"];
 SHELL.push("plan-import.js", "plan-workbook.js", "plan-pdf.js", "plan-image.js", "plan-liftosaur.js", "gym-profiles.js", "backup-integrity.js", "body-measurements.js", "workout-reminders.js", "workout-targets.js", "measurement-session.js", "nutrition-review.js", "workout-phases.js", "gym-equipment-ideas.js", "fitness-test-scoring.js", "fitness-source-directory.js", "fitness-test-intake-core.js", "fitness-tests.js", "progression.js", "program-evidence.js", "program-studio.js", "records.js", "coach-longitudinal.js", "pushup.mjs", "plank.mjs", "barbell-form.mjs");
@@ -15,7 +15,7 @@ SHELL.push("coach-intent.js", "coach-capabilities.js", "training-load.js", "exer
 const EXTRA = (Array.isArray(self.RW_AUTO_SHELL) ? self.RW_AUTO_SHELL : []).filter(url => !SHELL.includes(url));
 self.addEventListener("install", e => { e.waitUntil(caches.open(V).then(c => c.addAll(SHELL.map(url => new Request(url, {cache:"no-cache"})))
   .then(() => Promise.all(EXTRA.map(url => c.add(new Request(url, {cache:"no-cache"})).catch(() => {}))))).then(() => self.skipWaiting())); });
-self.addEventListener("activate", e => { e.waitUntil(caches.keys().then(ks => Promise.all(ks.filter(k => k !== V && k !== "rw-vendor" && k !== "rw-exercise-art").map(k => caches.delete(k)))).then(() => self.clients.claim())); });
+self.addEventListener("activate", e => { e.waitUntil(caches.keys().then(ks => Promise.all(ks.filter(k => k !== V && k !== "rw-vendor" && k !== "rw-exercise-art-repdb").map(k => caches.delete(k)))).then(() => self.clients.claim())); });
 self.addEventListener("fetch", e => {
   const u = new URL(e.request.url);
   if (e.request.method !== "GET" || u.origin !== location.origin || u.pathname.startsWith("/api/")) return;
@@ -26,7 +26,7 @@ self.addEventListener("fetch", e => {
   // Artwork and fonts: cache first. Each new service worker version re-validates every one of them
   // at install, so a changed asset arrives with the release that changed it; a missing entry falls through to the network.
   if (u.pathname.startsWith("/exercise-art/")) { // exercise illustrations: cache first, fetched when first shown
-    e.respondWith(caches.open("rw-exercise-art").then(async c => {
+    e.respondWith(caches.open("rw-exercise-art-repdb").then(async c => {
       const cached = await c.match(e.request);
       if (cached) return cached;
       try {
