@@ -942,3 +942,6 @@ details.plan-locks[open]>summary{color:inherit}
 #view .card.train-overview .row.train-secondary{margin-top:8px;padding-top:8px;border-top:1px solid light-dark(#e3e6ea,#2a2e34);justify-content:flex-start;gap:4px}
 #view .card.train-overview .row.train-secondary > .btn.btn{flex:0 0 auto;width:auto;border-color:transparent;background:transparent;min-height:40px}
 #view .card.train-overview .row.train-secondary > [data-act="cancelW"]{margin-left:auto;color:light-dark(#b3261e,#ff6b6b)}
+/* Fitness profile: the long form keeps its Save button in reach while you scroll (above the tab bar). */
+#view .row.profile-save{position:sticky;bottom:calc(var(--tabbar-h,72px) + env(safe-area-inset-bottom,0px) + 10px);z-index:6;
+  padding:10px 0 0;background:linear-gradient(to top,light-dark(#f4f5f7,#0b0c0e) 70%,transparent)}

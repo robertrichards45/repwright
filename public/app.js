@@ -13189,7 +13189,7 @@ function profileFields(profile, metric, display=profileEntryUnits(null,metric)) 
       <div class="grid2">${numeric("calories","Daily calorie target (optional)",1,10000,1,food.calories)}${numeric("protein","Daily protein target (g, optional)",1,500,1,food.protein)}${numeric("carbs","Daily carb target (g, optional)",1,1000,1,food.carbs)}${numeric("fat","Daily fat target (g, optional)",1,400,1,food.fat)}</div>
       <p class="small mute">Add targets you already follow. If you need a personalized weight-management estimate, see the <a href="https://www.niddk.nih.gov/health-information/weight-management/body-weight-planner" rel="noreferrer">NIDDK Body Weight Planner</a>.</p>
     </section>
-    <div class="row"><button class="btn pri">Save fitness profile</button></div>
+    <div class="row profile-save"><button class="btn pri">Save fitness profile</button></div>
   </form>`;
 }
 VIEWS.profile = () => `<div class="stack"><h1>Fitness profile</h1><p class="mute">Your profile is saved on this device. Workout and meal planners use relevant details when you request AI help and have allowed AI features.</p><nav class="profile-jump" aria-label="Profile sections">${[["pf-goals","Goals"],["pf-equipment","Equipment"],["pf-body","Body"],["pf-limits","Limitations"],["pf-food","Food"]].map(([id,label])=>`<button type="button" class="btn sm" data-act="profileJump" data-to="${id}">${label}</button>`).join("")}</nav>${profileFields(S.profile,S.settings.units === "kg",profileEntryUnits(S.settings,S.settings.units === "kg"))}</div>`;
@@ -15092,8 +15092,8 @@ VIEWS.settings = () => { const st = S.settings; const tg = (k, l) => `<label cla
   ${premiumBridge.musicSourceSettingsMarkup()}
   <div class="card stack"><h3 id="settingsAppearance" tabindex="-1">Appearance &amp; Layout</h3>
     <div class="grid2">
-      <label class="f">Theme<select id="appearanceSetting">${[["system","Match my phone"],["dark","Dark (Forged)"],["amoled","AMOLED Black (Pure)"],["light","Light (Platinum)"]].map(([v, l]) => `<option value="${v}" ${(S.settings.appearance || "system") === v ? "selected" : ""}>${l}</option>`).join("")}</select></label>
-      <label class="f">Accent color<select id="accentColorSetting">${[["crimson","Forged Crimson"],["silver","Titanium Silver"],["cobalt","Cobalt Blue"],["emerald","Emerald"],["amber","Amber Gold"]].map(([v, l]) => `<option value="${v}" ${(S.settings.accentColor || "crimson") === v ? "selected" : ""}>${l}</option>`).join("")}</select></label>
+      <label class="f">Theme<select id="appearanceSetting">${[["system","Match my phone"],["dark","Dark"],["amoled","AMOLED Black (Pure)"],["light","Light (Platinum)"]].map(([v, l]) => `<option value="${v}" ${(S.settings.appearance || "system") === v ? "selected" : ""}>${l}</option>`).join("")}</select></label>
+      <label class="f">Accent color<select id="accentColorSetting">${[["crimson","Crimson"],["silver","Titanium Silver"],["cobalt","Cobalt Blue"],["emerald","Emerald"],["amber","Amber Gold"]].map(([v, l]) => `<option value="${v}" ${(S.settings.accentColor || "crimson") === v ? "selected" : ""}>${l}</option>`).join("")}</select></label>
       <label class="f">Text size<select id="textSizeSetting">${TEXT_SIZES.map(([v, l]) => `<option value="${v}" ${(S.settings.textSize || "standard") === v ? "selected" : ""}>${l}</option>`).join("")}</select></label>
       <label class="f">Layout density<select id="layoutDensitySetting">${[["comfortable","Comfortable"],["compact","Compact"]].map(([v, l]) => `<option value="${v}" ${(S.settings.layoutDensity || "comfortable") === v ? "selected" : ""}>${l}</option>`).join("")}</select></label>
     </div>
