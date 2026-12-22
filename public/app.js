@@ -1880,10 +1880,13 @@ async function handleWatchCoachRequest(detail) {
       const actionCalls = (extracted.calls || []).filter(c => c.tool !== "read");
       if (actionCalls.length && typeof coachExecuteUnifiedTool === "function") {
         const results = [];
-        for (const call of actionCalls.slice(0, 3)) {
-          if (!current() || controller.signal.aborted) break;
-          results.push(await coachExecuteUnifiedTool(call.tool, call));
-        }
+        coachSetWords = words;   // a set from the watch is checked against what was said on the watch
+        try {
+          for (const call of actionCalls.slice(0, 3)) {
+            if (!current() || controller.signal.aborted) break;
+            results.push(await coachExecuteUnifiedTool(call.tool, call));
+          }
+        } finally { coachSetWords = null; }
         const summary = results.map(r => r?.text).filter(Boolean).join(" ") || extracted.text;
         const hasPending = results.some(r => r?.pending);
         return reply(summary + (hasPending ? " Review and confirm on your iPhone." : ""), !hasPending, true);
@@ -18413,7 +18416,13 @@ function liveCoach(previewOnly = false, wakeStart = false, recoveredRestFeedback
     trailingCommand,
     deviceAccessEnabled:SERVER.deviceAccessEnabled, deviceAccessRequired:SERVER.deviceAccessEnabled&&!SERVER.deviceAuthorized&&!hasNativeAppAccess(),
     coachName: cnameOf(),
-    onUnifiedTool: (name, args) => coachExecuteUnifiedTool(name, args),
+    // A spoken set is checked against what was heard; without a transcript nothing is logged.
+    onUnifiedTool: async (name, args, meta) => {
+      if (meta?.voice && name === "beyondrep_set" && !String(meta.heard || "").trim())
+        return {ok:false, saved:false, text:"I couldn’t hear that clearly, so nothing was logged. Say the set again."};
+      coachSetWords = meta?.voice ? String(meta.heard || "") : null;
+      try { return await coachExecuteUnifiedTool(name, args); } finally { coachSetWords = null; }
+    },
     sheet, closeSheet, context:previewOnly ? undefined : coachSystem, onDispose:releaseGuidance, onAudioReleased:releaseIdleWorkoutAudio,
     onVoiceStarting:()=>premiumBridge.holdMusicForCoach?.(), style:S.voiceStyle, intensity:S.settings.coachIntensity, adult:S.settings.coachAdultLanguage === true, voice:RWGuided.preferredVoice(S),
     voiceSetting:RWGuided.voices.includes(voiceSetting) ? voiceSetting : "auto", passcode,
@@ -22013,15 +22022,36 @@ async function coachExecuteUnifiedTool(name, rawArgs = {}) {
   if (c.tool === "set") {
     if (!ACTIVE) return { ok: false, saved: false, text: "Start a workout first before logging or correcting sets." };
     const next = typeof nextOpenSet === "function" ? nextOpenSet() : null;
-    const ex = c.exercise
-      ? (ACTIVE.exercises || []).find(e => e.name.toLowerCase().includes(String(c.exercise).toLowerCase()))
-      : (c.action === "correct" ? (ACTIVE.exercises || []).find(e => e.sets?.some(s => s.done)) : next?.e);
+    const exercises = ACTIVE.exercises || [];
+    // The exercise named: its exact name first; a partial name only when it fits one exercise (or the one up next).
+    // "Correct my last set" means the set finished most recently, not the first exercise with a finished set.
+    let ex = null;
+    const want = String(c.exercise || "").toLowerCase().trim();
+    if (want) {
+      ex = exercises.find(e => String(e.name).toLowerCase() === want) || null;
+      if (!ex) {
+        const hits = exercises.filter(e => String(e.name).toLowerCase().includes(want));
+        ex = hits.length === 1 ? hits[0] : hits.find(e => e === next?.e) || null;
+        if (!ex && hits.length > 1) return { ok: false, saved: false, text: `More than one exercise matches ${c.exercise}: ${hits.map(e => e.name).join(", ")}. Which one? Nothing was logged.` };
+      }
+    } else if (c.action === "correct") {
+      let latest = -1;
+      for (const e of exercises) for (const z of e.sets || []) if (z.done && (Number(z.at) || 0) >= latest) { latest = Number(z.at) || 0; ex = e; }
+    } else ex = next?.e || null;
     if (!ex) return { ok: false, saved: false, text: `Couldn't find ${c.exercise || "an active exercise"} in today's workout.` };
+    // Only numbers the person said or typed can be saved (Dot's voice set-logging finding, 2026-12-22).
+    const words = (typeof coachSetWords === "undefined" ? null : coachSetWords) ?? (typeof coachAskingQ === "undefined" ? "" : coachAskingQ);
+    const unitNow = (ex.sets || []).find(z => !z.done)?.u || (ex.sets || []).find(z => z.u)?.u || (S.settings.units === "kg" ? "kg" : "lb");
+    const spoken = window.RWSpokenNumbers?.checkSet?.({reps: c.reps, weight: c.weight, unit: c.unit}, words, {setUnit: unitNow});
+    if (spoken && !spoken.ok) return { ok: false, saved: false, text: spoken.say };
+    if (spoken?.unit && !c.unit) c.unit = spoken.unit;
+    if (spoken?.ok && spoken.reps !== undefined) c.reps = spoken.reps;
+    if (spoken?.ok && spoken.weight !== undefined) c.weight = spoken.weight;
     const expected = guidedWorkoutKey(ACTIVE);
     const draft = JSON.parse(JSON.stringify(ACTIVE));
     const dEx = draft.exercises.find(e => e.uid === ex.uid);
     const targetSet = c.action === "correct"
-      ? [...(dEx.sets || [])].reverse().find(s => s.done)
+      ? [...(dEx.sets || [])].filter(s => s.done).sort((a, b) => (Number(a.at) || 0) - (Number(b.at) || 0)).at(-1)
       : (dEx.sets || []).find(s => !s.done);
     if (!targetSet) return { ok: false, saved: false, text: `No matching set found on ${ex.name}.` };
     if (c.reps != null) targetSet.r = String(c.reps);
@@ -25501,6 +25531,9 @@ function coachTodayOpsFromAi(ops){
   return out;
 }
 let coachAskingQ="";
+// The words behind the Coach tool call being run, when they didn't come from the typed chat (a watch request, a live
+// voice turn). Spoken or typed numbers are checked against these before a set is saved.
+let coachSetWords=null;
 function coachIsQuestion(q){
   const t=String(q||"").trim().toLowerCase().replace(/[’]/g,"'");
   if(!t||/^(?:can|could|would|will) you\b|^please\b/.test(t))return false;
