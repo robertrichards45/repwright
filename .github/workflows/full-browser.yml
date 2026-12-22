@@ -21,7 +21,7 @@ concurrency:
 jobs:
   acceptance:
     runs-on: ubuntu-latest
-    timeout-minutes: 35
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -200,6 +200,7 @@ jobs:
             test/coach_full_control_ai_accept.py \
             test/rebalance_week_accept.py \
             test/remove_set_accept.py \
+            test/nutrition_macro_targets_accept.py \
             test/device_integration_sim_accept.py \
             test/device_recovery_sim_accept.py \
             test/device_sync_accept.py \

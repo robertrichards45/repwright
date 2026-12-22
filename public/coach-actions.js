@@ -6289,6 +6289,15 @@
       if (v < 20 || v > 500) return {invalid:"Protein targets must be between 20 and 500 g."};
       next.protein = Math.round(v); rows.push({label:"Daily protein", before:before.protein ? `${before.protein} g` : "not set", after:`${Math.round(v)} g`});
     }
+    // Carb and fat targets (grams), shown on the Nutrition screen beside calories and protein.
+    for (const [key, label, lo, hi] of [["carbs", "carbs", 20, 1000], ["fat", "fat", 10, 400]]) {
+      if (!request[key]) continue;
+      const was = Number(prefs?.[key]) || 0;
+      const v = request[key].value != null ? request[key].value : was ? was + request[key].delta : null;
+      if (v == null) return {invalid:`You don’t have a ${label} target yet. Tell me the number, for example “set my ${label} to ${key === "carbs" ? 250 : 70} grams”.`};
+      if (v < lo || v > hi) return {invalid:`${label[0].toUpperCase() + label.slice(1)} targets must be between ${lo} and ${hi} g.`};
+      next[key] = Math.round(v); rows.push({label:`Daily ${label}`, before:was ? `${was} g` : "not set", after:`${Math.round(v)} g`});
+    }
     if (request.avoid?.exclusion) {
       const list = [...new Set([...(prefs?.exclusions || []), request.avoid.exclusion])];
       if (list.length === (prefs?.exclusions || []).length) return {invalid:`${request.avoid.exclusion} is already excluded.`};

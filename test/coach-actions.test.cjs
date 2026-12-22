@@ -4229,3 +4229,13 @@ test("structured edits move a planned lift to another weekday and add work for a
     ["program", {op:"move_to_day", exercise:"lying leg curl", to:"friday", from:"blursday"}], ["program", {op:"emphasis", group:"elbows"}], ["week", {op:"emphasis", group:"shoulders"}]])
     assert.equal(C.applyOperations(p, {scope, operations:[op]}, {currentWeek:2, dow:1}, LIB).next, null, `${scope} ${JSON.stringify(op)}`);
 });
+
+test("nutrition planner sets carb and fat targets within limits and shows before and after", () => {
+  const p = C.planNutrition({calories:2200, carbs:200}, {carbs:{value:260}, fat:{value:70}});
+  assert.equal(p.next.carbs, 260); assert.equal(p.next.fat, 70); assert.equal(p.next.calories, 2200);
+  assert.deepEqual(p.rows.map(r => [r.label, r.before, r.after]), [["Daily carbs", "200 g", "260 g"], ["Daily fat", "not set", "70 g"]]);
+  assert.equal(C.planNutrition({carbs:200}, {carbs:{delta:-30}}).next.carbs, 170, "a change by an amount starts from the current target");
+  assert.match(C.planNutrition({}, {fat:{delta:5}}).invalid, /don’t have a fat target/);
+  assert.match(C.planNutrition({}, {carbs:{value:5}}).invalid, /between 20 and 1000/);
+  assert.match(C.planNutrition({}, {fat:{value:900}}).invalid, /between 10 and 400/);
+});
