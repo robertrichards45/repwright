@@ -61,9 +61,9 @@ test("one-sided and two-sided variants never share a picture (issue #794)", () =
   const one = /\b(?:single[- ](?:arm|leg)|one[- ](?:arm|leg)|suitcase|kroc)\b/i, oneArt = /\b(?:single|one)-/;
   for (const [name, slug] of Object.entries(art.map))
     assert.equal(one.test(name), oneArt.test(slug), `${name} shows ${slug}`);
+  // One-sided exercises without a dedicated illustration show none rather than the two-sided picture.
   for (const name of ["Single-leg leg press", "Single-leg leg extension", "Single-arm lat pulldown", "Suitcase carry (one dumbbell)"])
-    assert.notEqual(art.map[name], undefined, `${name} must use its dedicated one-sided demonstration`);
-  assert.equal(art.map["Horizontal leg press (machine)"], "horizontal-leg-press");
+    assert.ok(!art.map[name] || oneArt.test(art.map[name]), `${name} must not show a two-sided picture`);
 });
 
 test("pictures whose movement is one-sided only illustrate one-sided exercises, and the reverse (UI audit 2026-12-18)", () => {
@@ -77,10 +77,6 @@ test("pictures whose movement is one-sided only illustrate one-sided exercises, 
     if (oneSidedArt.has(slug)) assert.ok(oneSidedName.test(name), `${name} is two-sided but shows the one-sided ${slug}`);
     if (twoSidedArt.has(slug)) assert.ok(!oneSidedName.test(name), `${name} is one-sided but shows the two-sided ${slug}`);
   }
-  for (const name of ["Landmine press (standing, two hands)", "Leg extension (cable or ankle strap)", "Cable lateral raise",
-    "Lean-away cable lateral raise", "Bayesian cable curl"])
-    assert.notEqual(art.map[name], undefined, `${name} must use its dedicated demonstration`);
-  assert.equal(art.map["Half-kneeling landmine press"], "half-kneeling-landmine-press");
   assert.equal(art.map["Leg extension (machine)"], "leg-extension");
 });
 
@@ -110,8 +106,13 @@ test("every picture pairing and close-match label has been visually reviewed; re
     assert.equal(reviewed.closeMatchLabels[name], label, `${name}: close-match label "${label}" not reviewed`);
   for (const [name, {slug}] of Object.entries(reviewed.removedAsIncorrect))
     assert.notEqual(art.map[name], slug, `${name} must not show ${slug} again`);
-  // Outdoor and real-water activities use dedicated exact demonstrations.
-  for (const name of ["Outdoor run", "Brisk walk (outdoors)", "Outdoor cycling", "Swimming"]) assert.ok(art.map[name] && !art.similar?.[name], `${name} must use exact demonstration`);
+  // Outdoor and real-water activities never borrow a treadmill/bike/pool-machine picture.
+  for (const name of ["Outdoor run", "Brisk walk (outdoors)", "Outdoor cycling", "Swimming"]) assert.ok(!art.similar?.[name], `${name} must not use a close match`);
+  // Stick-figure placeholders were removed for quality (owner, 2026-12-22) and must not come back under the same slug.
+  for (const [name, slug] of Object.entries(reviewed.removedPlaceholders?.pairs || {})) {
+    assert.notEqual(art.map[name], slug, `${name} must not show the removed placeholder ${slug}`);
+    assert.ok(!fs.existsSync(path.join(dir, slug)), `${slug} placeholder folder must stay deleted`);
+  }
   const gen = require("child_process").spawnSync(process.execPath, [path.join(__dirname, "../tools/exercise_demo_register.js"), "--check"], {encoding: "utf8"});
   assert.equal(gen.status, 0, gen.stderr || gen.stdout);
 });
@@ -128,4 +129,13 @@ test("no two demonstration folders share identical frame sequences, and every fo
     assert.ok(!seen.has(sig), `${d.name} duplicates frame sequence of ${seen.get(sig)}`);
     seen.set(sig, d.name);
   }
+});
+
+test("demonstrations are full illustrations, not stick-figure placeholders (owner quality bar, 2026-12-22)", () => {
+  // The removed placeholders were drawn with a crimson equipment accent and a grey floor line. Real artwork is white line
+  // art only. A WebP decoder isn't available in node, so this checks the generator that drew them can't silently refill
+  // the folder, and that the review record kept the removal.
+  const reviewed = JSON.parse(fs.readFileSync(path.join(__dirname, "fixtures/exercise-art-reviewed.json"), "utf8"));
+  assert.ok(Object.keys(reviewed.removedPlaceholders.pairs).length >= 100);
+  assert.ok(!fs.existsSync(path.join(__dirname, "../scripts/generate-unique-exercise-art.py")), "placeholder generator must not ship");
 });
