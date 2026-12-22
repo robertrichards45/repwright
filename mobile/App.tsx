@@ -12,7 +12,7 @@ import * as Sharing from 'expo-sharing';
 import { File, Paths } from 'expo-file-system';
 import Constants from 'expo-constants';
 import { outdoorRunCommand } from './run-native';
-import { nativeMusicAvailable, otherAudioPlaying, nativeMusicCommand } from './music-native';
+import { nativeMusicAvailable, otherAudioPlaying, onOtherAudio, nativeMusicCommand } from './music-native';
 import { nativeLiveActivityAvailable, syncLiveActivity, liveActivityEnabled } from './live-activity-native';
 import { nativeWatchAvailable, sendToWatch, sendWatchVoiceConfig, watchVoiceAvailable, onWatchAction, watchStatus, watchSendCause, takePendingWatchActions, watchQueueAvailable, onWatchActionsPending, onWatchHeartRate, startWatchWorkout, watchCoachAvailable, onWatchCoachRequest, completeWatchCoach, watchCoachVoiceAvailable, onWatchCoachVoice, completeWatchCoachVoice, clearWatchCoachVoice } from './watch-native';
 import { isHealthDataAvailable, requestAuthorization, queryQuantitySamples, saveWorkoutSample, WorkoutActivityType, authorizationStatusFor, deleteObjects, queryWorkoutSamples } from '@kingstinct/react-native-healthkit';
@@ -195,6 +195,8 @@ export default function App() {
       else completeWatchCoachVoice(request.id, '', 'Open BeyondRep on your iPhone.');
     }) : () => {};
     const stopWatchHr = WATCH_HEALTH ? onWatchHeartRate(e => { if (ready.current && AppState.currentState === 'active') emitGuided('rw-watch-hr', e); }) : () => {};
+    // Another app's music started or stopped: the web app mixes its own sounds under it from that moment.
+    const stopOtherAudio = onOtherAudio(other => { if (ready.current) emitGuided('rw-audio-probe', { id: 'push', other }); });
     // Tapping a workout reminder opens Today.
     const tapped = Notifications.addNotificationResponseReceivedListener(response => {
       const url = response.notification.request.content.data?.url;
@@ -211,7 +213,7 @@ export default function App() {
       if (state === 'background' && ready.current) emitGuided('rw-app-background');
     });
     void Linking.getInitialURL().then(link).catch(() => {});
-    return () => { mounted = false; ready.current = false; urls.remove(); tapped.remove(); stopWatch(); stopWatchQueue(); stopWatchCoach(); for (const t of watchCoachAcks.current.values()) clearTimeout(t); watchCoachAcks.current.clear(); stopWatchVoice(); clearWatchCoachVoice(); stopWatchHr(); appState.remove(); stopGuidedNative(); };
+    return () => { mounted = false; ready.current = false; urls.remove(); tapped.remove(); stopWatch(); stopWatchQueue(); stopWatchCoach(); for (const t of watchCoachAcks.current.values()) clearTimeout(t); watchCoachAcks.current.clear(); stopWatchVoice(); clearWatchCoachVoice(); stopWatchHr(); stopOtherAudio(); appState.remove(); stopGuidedNative(); };
   }, [checkIn, emitGuided, deliverWatchQueue]);
 
   const onMessage = useCallback(async (e: WebViewMessageEvent) => {

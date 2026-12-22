@@ -117,6 +117,20 @@ async def main():
         await page.evaluate("()=>{window.otherPlaying=false}")
         await page.wait_for_function("()=>window.fakeSession.type==='auto'", timeout=12000)
         check(await page.evaluate("()=>probes>=2"), "when the music stops, the app's sounds go back to normal")
+        # Owner report 2026-12-22 (music still cutting out): the phone pushes the change the moment another app's
+        # music starts, so a sound between checks can't take over; checks run on every screen, every 4 seconds.
+        await page.evaluate("()=>window.dispatchEvent(new CustomEvent('rw-audio-probe',{detail:{id:'push',other:true}}))")
+        check(await page.evaluate("()=>window.fakeSession.type") == "ambient", "a pushed 'other music started' switches the app's sounds to mixing at once")
+        await page.evaluate("()=>window.dispatchEvent(new CustomEvent('rw-audio-probe',{detail:{id:'push',other:false}}))")
+        check(await page.evaluate("()=>window.fakeSession.type") == "auto", "a pushed 'other music stopped' puts them back")
+        await page.evaluate("()=>{location.hash='#settings'}")
+        before = await page.evaluate("()=>probes")
+        await page.wait_for_function("n=>probes>n", arg=before, timeout=6000)
+        check(True, "the check runs outside a workout too (Settings)")
+        # With Spotify (or any other app) playing, a fallback timer tone never plays as media over it.
+        await page.evaluate("()=>window.dispatchEvent(new CustomEvent('rw-audio-probe',{detail:{id:'push',other:true}}))")
+        protected = await page.evaluate("()=>{const was=window.RW_NATIVE.platform;window.RW_NATIVE.platform='ios';const r=window.__rw.musicProtected();window.RW_NATIVE.platform=was;return r;}")
+        check(protected is True, "another app's music (Spotify, a podcast) is protected from the fallback timer tone")
         check(not errors, f"no page errors {errors}")
         await browser.close()
         print("PASS Workout music player: cover, song, scrub, play/pause, next/previous, shuffle, repeat and playlists")

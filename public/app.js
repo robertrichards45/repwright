@@ -4876,11 +4876,14 @@ function phaseWalkthrough(workout,phase,lift=null){
       if(route()==="train"){render();guide.nextCue(false,true);}
       return offerUndoPhaseSetting(outcome,"phaseStepOrder",reset?"Default step order restored.":"Step order saved for this workout only.");
     }
-    if(action==="startTimer")void armWorkoutAudio(true);
+    // Not in the iPhone app: there the alarm starts the engine itself, so music isn't paused by the tap.
+    const tapArmsAudio=!(globalThis.window?.RW_NATIVE?.platform==="ios"&&globalThis.window?.ReactNativeWebView)||
+      typeof premiumBridge?.captureLocalWorkoutMusicCue?.()==="function";
+    if(action==="startTimer"&&tapArmsAudio)void armWorkoutAudio(true);
     if(["startTimer","cancelTimer","pauseTimer","resumeTimer"].includes(action)){
       const previous=stepTimer;
       const message=advance(action), status=$("#phaseStepTimerMessage",host);
-      if(action==="resumeTimer"&&stepTimer&&stepTimer!==previous)void armWorkoutAudio(true);
+      if(action==="resumeTimer"&&stepTimer&&stepTimer!==previous&&tapArmsAudio)void armWorkoutAudio(true);
       if(status)status.textContent=message;
       const next=action==="pauseTimer"?"resumeTimer":action==="resumeTimer"?"pauseTimer":stepTimer?'cancelTimer':'startTimer';
       host.querySelector('[data-step-guide="'+next+'"]:not([hidden])')?.focus();
@@ -7131,8 +7134,10 @@ function applyMusicSafeAudioSession(){
   if(session.type!==want){try{session.type=want;}catch{}}
 }
 function probeOtherAppAudio(){
-  if(!window.RW_NATIVE?.appleMusic||!window.ReactNativeWebView||document.hidden||!navigator.audioSession)return;
-  if(!ACTIVE&&!document.querySelector("#rwNowToggle"))return;
+  // Runs even where the page can't change its audio session: the answer also holds back sounds that would stop
+  // the music (timer media, the rest alarm's engine start).
+  if(!window.RW_NATIVE?.appleMusic||!window.ReactNativeWebView||document.hidden)return;
+  // Checked on every screen, not only during a workout: a sound on Today or in Settings stopped music too.
   const id="audio-"+Date.now()+"-"+(++audioProbeSeq);
   const receive=event=>{
     if(event.detail?.id!==id)return;
@@ -7143,8 +7148,13 @@ function probeOtherAppAudio(){
   setTimeout(()=>window.removeEventListener("rw-audio-probe",receive),2000);
   native({type:"audioProbe",id});
 }
+// The phone also pushes a change the moment another app's music starts or stops (id "push", newer builds).
+window.addEventListener?.("rw-audio-probe",event=>{
+  if(event.detail?.id==="push"&&typeof event.detail.other==="boolean"){otherAppAudio=event.detail.other;applyMusicSafeAudioSession();}
+});
 if(typeof setInterval==="function"&&typeof setTimeout==="function"){
-  setInterval(probeOtherAppAudio,10000);
+  setInterval(probeOtherAppAudio,4000);
+  setTimeout(probeOtherAppAudio,100);   // right after opening, so the answer is in before the first sound
   window.addEventListener?.("rw-music-started",()=>setTimeout(probeOtherAppAudio,800));
   document.addEventListener?.("visibilitychange",()=>{if(!document.hidden)setTimeout(probeOtherAppAudio,300);});
 }
@@ -7188,6 +7198,13 @@ function playLocalTimerTone(context,frequency,volume=.3,duration=.7,signal,onCom
   }catch{return false;}
 }
 async function playWorkoutPrompt(blob, signal, stillValid=()=>true) {
+  // In the iPhone app no tap wakes the engine (so set checkmarks never pause other music); a spoken Coach prompt
+  // the person turned on starts it here instead, briefly, as a tap used to.
+  if((!actx||actx.state!=="running")&&globalThis.window?.RW_NATIVE?.platform==="ios"&&globalThis.window?.ReactNativeWebView&&!signal?.aborted){
+    let wait;
+    await Promise.race([armWorkoutAudio(true),new Promise(resolve=>{wait=setTimeout(resolve,400);})]);
+    clearTimeout(wait);
+  }
   const context=actx;
   const valid=()=>!signal.aborted&&stillValid();
   if(!context||!valid())return false;
@@ -7238,7 +7255,11 @@ async function playWorkoutPrompt(blob, signal, stillValid=()=>true) {
 // Select one local playback surface before issuing the first sound.
 // Never replay a partly completed WebAudio clip through another player.
 function playRestWorkoutClip(blob,signal,stillValid) {
-  if(actx?.state==="running")return playWorkoutPrompt(blob,signal,stillValid);
+  // The iPhone app plays the clip through the audio engine, not a media player: a media player takes over as main
+  // media and stops other apps' music. playWorkoutPrompt starts the engine there itself.
+  const nativeIos=globalThis.window?.RW_NATIVE?.platform==="ios"&&globalThis.window?.ReactNativeWebView&&
+    (globalThis.window?.AudioContext||globalThis.window?.webkitAudioContext);
+  if(actx?.state==="running"||nativeIos)return playWorkoutPrompt(blob,signal,stillValid);
   const valid=()=>!signal.aborted&&stillValid();
   if(!valid()||typeof window.Audio!=="function"||!URL.createObjectURL)return false;
   return new Promise(resolve=>{
@@ -7329,7 +7350,9 @@ function localTimerWave(frequency,shortTick=false) {
 // Prefer the already armed Web Audio tone. If that isn't available, don't
 // start an element over music that the workout can verify is playing.
 function protectWorkoutMusicFromTimerMedia(){
-  return window.RW_NATIVE?.platform==="ios"&&premiumBridge?.workoutMusicObservedPlaying?.()===true;
+  // Any other app's music counts (Spotify, a podcast), not only music this app started: a fallback media tone
+  // would take over as main media and stop it.
+  return window.RW_NATIVE?.platform==="ios"&&(premiumBridge?.workoutMusicObservedPlaying?.()===true||typeof otherAppAudio!=="undefined"&&otherAppAudio===true);
 }
 function staleWorkoutAppleMusic(){
   return window.RW_NATIVE?.platform==="ios"&&Boolean(premiumBridge?.staleAppleTimerObservation?.());
@@ -7425,9 +7448,12 @@ async function playCountdownChime(frequency=880,signal,diagnostic=false,stillOwn
   }
   // A suspended audio engine can leave resume() pending. Give it a short
   // chance, leaving time for the independent media player to start instead.
-  if(actx && actx.state!=="running"){
+  // In the iPhone app no tap arms the engine (see armAudioOnInteraction), so the alarm may start it here, after
+  // the music checks above.
+  const nativeIos=globalThis.window?.RW_NATIVE?.platform==="ios"&&!!globalThis.window?.ReactNativeWebView;
+  if((actx && actx.state!=="running")||(nativeIos&&!actx)){
     let timeout;
-    const context=await Promise.race([armWorkoutAudio(),new Promise(resolve=>{timeout=setTimeout(()=>resolve(null),400);})]);
+    const context=await Promise.race([armWorkoutAudio(nativeIos),new Promise(resolve=>{timeout=setTimeout(()=>resolve(null),400);})]);
     clearTimeout(timeout);
     const refreshed=soundPolicy?.()??true;
     const resumedPermission=refreshed===true?true:await refreshed;
@@ -32483,6 +32509,13 @@ const armAudioOnInteraction=event=>{
      (addSet&&ACTIVE?.exercises[Number(addSet.dataset.ei)]?.group))return;
   if(panel?.querySelector("#liveCoachAudio, #rwMusicStatus, #rwAppleStatus")||
      target?.closest?.(separateAudio)||label?.querySelector("#coachWakeSetting, #browserMusicPrioritySetting, #workoutMusicSourceSetting"))return;
+  // The installed iPhone app plays sound without a tap (mediaPlaybackRequiresUserAction is off), so a tap never
+  // needs to wake the audio engine there. Doing it anyway took audio focus from Spotify or Apple Music on every
+  // set checkmark (owner report 2026-12-22: "at the end of every set it's still pausing the music, even with
+  // Coach off"). The rest alarm starts the engine itself when it plays, and only when no other music is playing.
+  // The one exception is music this page plays itself (audio files): the engine can't stop its own player.
+  if(globalThis.window?.RW_NATIVE?.platform==="ios"&&globalThis.window?.ReactNativeWebView&&
+     typeof premiumBridge?.captureLocalWorkoutMusicCue?.()!=="function")return;
   // The elapsed rest alarm owns the sound. Don't take audio focus before
   // logging the set when BeyondRep has seen music on the installed iPhone.
   const doneSet=target?.closest?.('[data-act="doneSet"]');
@@ -34533,6 +34566,6 @@ window.RWLearnCenter?.install({VIEWS, $, $$, esc, ic, sheet, closeSheet, toast, 
   }
   if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
 })();
-window.__rw = {get state() { return {S, PROGS, SESS, ACTIVE}; }, aiCall, requestAi, dispatch:dispatchGuidedAction, guidedKeys:() => ({workout:guidedWorkoutKey(ACTIVE), set:ACTIVE ? guidedSetKey(ACTIVE, nextOpenSet()) : null}), restEnd:() => restEnd, stepFor, coachVoiceChange, noteIncident, noteVoiceEnd, incidentsIdle:() => incidentWrite, nextOpen:() => { const n = nextOpenSet(); return n ? {exId:n.e.exId, name:n.e.name} : null; }};
+window.__rw = {get state() { return {S, PROGS, SESS, ACTIVE}; }, musicProtected:()=>protectWorkoutMusicFromTimerMedia(), aiCall, requestAi, dispatch:dispatchGuidedAction, guidedKeys:() => ({workout:guidedWorkoutKey(ACTIVE), set:ACTIVE ? guidedSetKey(ACTIVE, nextOpenSet()) : null}), restEnd:() => restEnd, stepFor, coachVoiceChange, noteIncident, noteVoiceEnd, incidentsIdle:() => incidentWrite, nextOpen:() => { const n = nextOpenSet(); return n ? {exId:n.e.exId, name:n.e.name} : null; }};
 window.__rw.todayWorkout = options => premiumBridge.todayWorkout(options);
 }
