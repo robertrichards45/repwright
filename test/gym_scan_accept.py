@@ -39,7 +39,8 @@ async def main():
                 requests.append(json.loads(request.post_data))
                 status, body = replies.pop(0) if replies else (500, {"error": "unexpected"})
                 await route.fulfill(status=status, json=body)
-            elif request.url.startswith(BASE + "/"):
+            elif request.url.startswith(BASE + "/") or request.url.startswith(("blob:", "data:")):
+                # WebKit routes blob: photo previews through here; Chromium doesn't.
                 await route.continue_()
             else:
                 await route.abort()
@@ -67,23 +68,7 @@ async def main():
 
         # 2. Picking photos: bounded, removable, nothing sent.
         await scan.locator("#gymScanPick").set_input_files([photo(f"private-{i}.png") for i in range(8)])
-        try:
-            await expect(scan.locator(".scan-thumbs img")).to_have_count(6)
-        except AssertionError:
-            print("DIAG error:", await scan.locator("#scanError").text_content(), "count:", await scan.locator("#scanPhotoCount").text_content())
-            print("DIAG steps:", await page.evaluate("""async()=>{const out=[];
-                const c=document.createElement('canvas');c.width=8;c.height=8;c.getContext('2d').fillRect(0,0,8,8);
-                const png=await new Promise(r=>c.toBlob(r,'image/png'));out.push('png '+(png&&png.size));
-                const jpg=await new Promise(r=>c.toBlob(r,'image/jpeg',.8));out.push('jpg '+(jpg&&jpg.size));
-                const bin=atob('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+kA4kAAAAASUVORK5CYII=');
-                const gray=new Blob([Uint8Array.from(bin,ch=>ch.charCodeAt(0))],{type:'image/png'});
-                for(const [name,b] of [['canvas-png',png],['gray-pixel',gray]]){
-                  const url=URL.createObjectURL(b);
-                  out.push(name+' img '+await new Promise(r=>{const i=new Image();i.onload=()=>r('ok '+i.width);i.onerror=e=>r('error');i.src=url;}));
-                  try{const r=await shrink(b,1280);out.push(name+' shrink '+(r&&r.size));}catch(e){out.push(name+' shrink fail '+e);}
-                }
-                return out.join(' | ');}"""))
-            raise
+        await expect(scan.locator(".scan-thumbs img")).to_have_count(6)
         await expect(scan.locator("#scanError")).to_contain_text("Only 6 photos fit")
         await scan.get_by_role("button", name="Remove photo 6").click()
         await scan.get_by_role("button", name="Remove photo 5").click()
