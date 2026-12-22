@@ -34,14 +34,11 @@
   // only stores these keys, so a free-text "hypertrophy" or "dumbbells" can never land in the saved profile.
   const PROFILE_GOALS = ["general", "fatloss", "muscle", "bodybuilding", "strength", "powerlifting", "conditioning", "consistency"];
   const PROFILE_EXPERIENCE = ["new", "returning", "intermediate", "experienced", "advanced", "competitive", "professional"];
-  // A goal or level may arrive as its key ("fatloss"), the key spelled out ("fat loss") or the name the Profile screen
-  // shows ("Build muscle", "Beginner"); each resolves to the one key, and anything else is refused.
-  const PROFILE_GOAL_NAMES = { general: ["general health and fitness", "general fitness", "general health"], fatloss: ["fat loss", "weight loss", "lose weight"], muscle: ["build muscle", "hypertrophy", "muscle gain"], bodybuilding: [], strength: ["get stronger"], powerlifting: [], conditioning: ["endurance and conditioning", "endurance"], consistency: ["build a routine", "routine"] };
-  const PROFILE_LEVEL_NAMES = { new: ["beginner"], returning: ["returning after a break"], intermediate: [], experienced: [], advanced: [], competitive: ["competitive amateur"], professional: [] };
-  const profileKey = (value, keys, names) => {
-    const said = String(value ?? "").trim().toLowerCase();
-    const compact = said.replace(/[\s_-]+/g, "");
-    return keys.find(k => k === compact) || keys.find(k => (names[k] || []).includes(said)) || null;
+  // A goal or level may arrive with spaces, underscores or hyphens in its key ("fat loss", "fat_loss"); that spelling
+  // resolves to the one key, and anything else is refused with the list of keys.
+  const profileKey = (value, keys) => {
+    const compact = String(value ?? "").trim().toLowerCase().replace(/[\s_-]+/g, "");
+    return keys.find(k => k === compact) || null;
   };
   const PROFILE_EQUIPMENT = ["bb", "rk", "bn", "db", "cb", "lp", "mc", "sm", "kb", "bd", "pb", "dp", "ez", "tb", "lm", "sl", "mb", "bs", "bk", "el", "rw", "tm", "cy", "ab", "sk", "st", "tr", "br", "bw"];
   const PROFILE_LIMITS = ["spine", "knee", "shoulder", "wrist", "impact"];
@@ -1032,9 +1029,9 @@
     }
 
     if (shortName === "profile") {
-      const goal = args.goal ? profileKey(args.goal, PROFILE_GOALS, PROFILE_GOAL_NAMES) || undefined : undefined;
+      const goal = args.goal ? profileKey(args.goal, PROFILE_GOALS) || undefined : undefined;
       if (args.goal && !goal) return { ok: false, error: `Unsupported goal "${cleanStr(args.goal, 60)}". Use one of: ${PROFILE_GOALS.join(", ")}.` };
-      const level = args.experience ? profileKey(args.experience, PROFILE_EXPERIENCE, PROFILE_LEVEL_NAMES) : null;
+      const level = args.experience ? profileKey(args.experience, PROFILE_EXPERIENCE) : null;
       if (args.experience && !level) return { ok: false, error: `Unsupported experience level "${cleanStr(args.experience, 32)}". Use one of: ${PROFILE_EXPERIENCE.join(", ")}.` };
       const unknownGear = Array.isArray(args.equipment) ? args.equipment.map(x => String(x)).filter(x => !PROFILE_EQUIPMENT.includes(x)) : [];
       if (unknownGear.length) return { ok: false, error: `Unknown equipment ${unknownGear.slice(0, 5).map(x => `"${cleanStr(x, 24)}"`).join(", ")}. Use the equipment keys.` };

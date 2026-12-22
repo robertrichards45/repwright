@@ -609,14 +609,13 @@ test('hydration undo says it undid only when there was an entry and storage no l
 
 test('profile tool only accepts the profile\'s own goal, experience, equipment and limit keys, and its review shows their names',async()=>{
   const U=require('../public/coach-unified-tools.js');
-  for(const args of [{goal:'get huge'},{experience:'pro athlete'},{equipment:['dumbbells']},{limitations:['back']}])
+  for(const args of [{goal:'hypertrophy'},{experience:'beginner'},{equipment:['dumbbells']},{limitations:['back']}])
     assert.equal(U.validateToolCall('beyondrep_profile',args).ok,false,JSON.stringify(args));
   assert.match(U.validateToolCall('beyondrep_profile',{equipment:['db','dumbbells']}).error,/Unknown equipment "dumbbells"/);
   const ok=U.validateToolCall('beyondrep_profile',{goal:'muscle',experience:'new',equipment:['db','db','bb'],limitations:['knee']});
   assert.equal(ok.ok,true);assert.deepEqual(ok.call.equipment,['db','bb']);assert.equal(ok.call.experience,'new');
-  for(const [said,key] of [['fat loss','fatloss'],['Build muscle','muscle'],['hypertrophy','muscle'],['endurance','conditioning']])
-    assert.equal(U.validateToolCall('beyondrep_profile',{goal:said}).call.goal,key,said);
-  assert.equal(U.validateToolCall('beyondrep_profile',{experience:'Beginner'}).call.experience,'new');
+  for(const said of ['fat loss','fat_loss','Fat-Loss'])assert.equal(U.validateToolCall('beyondrep_profile',{goal:said}).call.goal,'fatloss',said);
+  assert.equal(U.validateToolCall('beyondrep_profile',{experience:'Intermediate'}).call.experience,'intermediate');
 
   const offers=[];let stored=null;
   const S={profile:{goals:['general'],experience:'intermediate',equipment:['bw'],limits:[]},settings:{units:'lb'}};
