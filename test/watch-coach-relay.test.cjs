@@ -107,16 +107,18 @@ test("consented AI question returns text only; tool payload is rejected",async()
 test("native relay is explicit, live only, and retains existing watch controls",()=>{
   const read=p=>fs.readFileSync(require("node:path").join(__dirname,"..",p),"utf8");
   const watch=read("mobile/targets/watch/BeyondRepWatchApp.swift"), phone=read("mobile/modules/beyondrep-watch/ios/BeyondRepWatchModule.swift"), bridge=read("mobile/App.tsx");
-  assert.match(watch,/Label\("Talk to Coach", systemImage: "mic.fill"\)/);
-  assert.match(watch,/TextField\("Ask Coach…"/);
-  assert.match(watch,/TextFieldLink\(prompt: Text\("Ask Coach"\)\)/, "Tap & Speak opens the system dictation input");
+  // The watch talks to Coach directly now (owner request 2026-12-21: one tap, then talk); the iPhone relay below stays
+  // for watches still on an older build.
+  const voice=read("mobile/targets/watch/VoiceCoach.swift");
+  assert.match(voice,/URL\(string: origin \+ "\/api\/watch-coach"\)/);
+  assert.match(voice,/TextFieldLink\(prompt: Text\("Type to Coach"\)\)/, "typing stays available in a quiet room");
   assert.doesNotMatch(watch,/inputFocused = true/, "focusing a TextField from code does nothing on watchOS");
-  assert.match(watch,/Label\("Confirm", systemImage: "checkmark.circle.fill"\)/);
   assert.match(phone,/"changeId": changeId/);
   assert.match(bridge,/case 'watchCoachAck'/); assert.match(bridge,/answerWatchCoachDirect\(APP_ORIGIN, APP_PASS/);
   assert.doesNotMatch(bridge,/ready\.current && ref\.current && AppState\.currentState === 'active'\) emitGuided\('rw-watch-coach-request'/, "the iPhone doesn't have to be open in front");
-  const send=watch.slice(watch.indexOf("func sendCoach("),watch.indexOf("// Live heart rate"));
-  assert.match(send,/sendMessage/);assert.doesNotMatch(send,/transferUserInfo/);
+  // A spoken request is live only: never queued for later.
+  const send=voice.slice(voice.indexOf("  private func send(_ fields"),voice.indexOf("  private static func message("));
+  assert.match(send,/URLSession\.shared\.data/);assert.doesNotMatch(send,/transferUserInfo/);
   assert.match(phone,/onWatchCoachRequest/);assert.match(phone,/completeCoachRequest/);
   assert.match(phone,/"workoutEnded", "skipRest", "skipExercise", "finishWorkout"/);
   assert.match(bridge,/case 'watchCoachReply'/);assert.match(bridge,/watchCoach: /);
@@ -156,8 +158,11 @@ test("stale, unconsented and invalid audio never trigger system speech or repeat
 test("native voice chunks stay bounded, playback uses AI bytes, and stop clears memory",()=>{
   const read=p=>fs.readFileSync(require("node:path").join(__dirname,"..",p),"utf8");
   const watch=read("mobile/targets/watch/BeyondRepWatchApp.swift"),phone=read("mobile/modules/beyondrep-watch/ios/BeyondRepWatchModule.swift");
-  assert.match(watch,/AVAudioPlayer\(data: audio\)/);assert.match(watch,/\.mixWithOthers/);
-  assert.match(watch,/chunk.count <= 49152/);assert.match(phone,/offset \+ 49152/);
+  // The watch plays the chosen Coach voice itself (bounded), never a system voice.
+  const voice=read("mobile/targets/watch/VoiceCoach.swift");
+  assert.match(voice,/AVAudioPlayer\(data: data\)/);assert.match(voice,/data\.count <= 2_097_152/);
+  assert.match(voice,/"\/api\/guided-voice"/);assert.doesNotMatch(voice,/AVSpeechSynthesizer/);
+  assert.match(phone,/offset \+ 49152/);
   assert.match(phone,/bytes.count <= 2097152/);assert.match(phone,/voiceClip = nil/);
   assert.doesNotMatch(watch,/AVSpeechSynthesizer/);
 });

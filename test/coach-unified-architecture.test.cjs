@@ -298,9 +298,13 @@ test("AC-004 native OpenAI tool calling, AC-007 multi-instance entitlement lock,
 
   // Apple Watch voice-first Talk to Coach & Stay open default
   const watchSwift = fs.readFileSync(path.join(__dirname, "..", "mobile", "targets", "watch", "BeyondRepWatchApp.swift"), "utf8");
-  assert.match(watchSwift, /@FocusState private var inputFocused: Bool/);
+  // Voice first (owner, 2026-12-21): one tap on Talk to Coach opens the microphone straight away.
+  const voiceSwift = fs.readFileSync(path.join(__dirname, "..", "mobile", "targets", "watch", "VoiceCoach.swift"), "utf8");
+  assert.match(voiceSwift, /\.onAppear \{ if voice\.phase == \.idle \{ voice\.listen\(\) \} \}/);
+  assert.match(voiceSwift, /struct PulsingMic: View/);
+  assert.match(watchSwift, /\.sheet\(isPresented: \$voice\.presented\)/);
   // "Stay open in workout" was a toggle nothing read (2026-12-21 watch audit): removed. The running workout session
   // is what keeps BeyondRep on the wrist during a workout.
   assert.doesNotMatch(watchSwift, /watchStayOpenWorkouts/);
-  assert.match(watchSwift, /Tap & Speak/);
+  assert.doesNotMatch(watchSwift, /Tap & Speak/, "no second Talk to Coach button behind the first");
 });

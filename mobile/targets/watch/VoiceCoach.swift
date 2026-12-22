@@ -1,0 +1,416 @@
+import SwiftUI
+import AVFoundation
+import WatchKit
+import Security
+
+// Talk to Coach on the watch (owner request 2026-12-21): one tap opens the microphone, the person just talks
+// ("done", "got 6 at 175", "skip rest", "how long left?"), and the watch acts on what Coach understood. The clip goes
+// straight from the watch to BeyondRep's server, so it works with the iPhone locked in a pocket. Sets are logged the
+// same way as the watch's Log set button: saved on the watch until the iPhone confirms them.
+
+struct VoiceConfig: Codable {
+  var consent: Bool
+  var origin: String?
+  var pass: String?
+  var provider: String?
+  var units: String?
+  var coach: String?
+  var style: String?
+  var voice: String?
+  var intensity: String?
+  var adult: Bool?
+}
+
+// The settings the iPhone sends (only with the person's AI consent), kept in the watch's Keychain.
+enum VoiceConfigStore {
+  private static let base: [String: Any] = [kSecClass as String: kSecClassGenericPassword,
+                                            kSecAttrService as String: "com.robert.repwright.watchvoice",
+                                            kSecAttrAccount as String: "config"]
+  static func save(_ json: String) {
+    guard let data = json.data(using: .utf8), let config = try? JSONDecoder().decode(VoiceConfig.self, from: data) else { return }
+    SecItemDelete(base as CFDictionary)
+    guard config.consent else { return }
+    var add = base
+    add[kSecValueData as String] = data
+    add[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
+    SecItemAdd(add as CFDictionary, nil)
+  }
+  static func load() -> VoiceConfig? {
+    var query = base
+    query[kSecReturnData as String] = true
+    query[kSecMatchLimit as String] = kSecMatchLimitOne
+    var out: CFTypeRef?
+    guard SecItemCopyMatching(query as CFDictionary, &out) == errSecSuccess, let data = out as? Data,
+          let config = try? JSONDecoder().decode(VoiceConfig.self, from: data), config.consent,
+          config.origin?.hasPrefix("https://") == true, !(config.pass ?? "").isEmpty else { return nil }
+    return config
+  }
+}
+
+// What the watch did with a voice request, said back to the person.
+struct VoiceResult {
+  var text: String?
+  var failed = false
+  var done = false
+  var confirmFinish = false
+}
+
+@MainActor
+final class VoiceCoach: NSObject, ObservableObject, AVAudioPlayerDelegate {
+  static let shared = VoiceCoach()
+  enum Phase: Equatable { case idle, listening, thinking, answered, failed }
+  @Published private(set) var phase: Phase = .idle
+  @Published private(set) var level: Double = 0
+  @Published private(set) var heard = ""
+  @Published private(set) var reply = ""
+  @Published var confirmFinish = false
+  @Published var presented = false
+  private var recorder: AVAudioRecorder?
+  private var meter: Timer?
+  private var started = Date.distantPast
+  private var spoke: Date?
+  private var quiet: Date?
+  private var floor = 0.0
+  private var request: Task<Void, Never>?
+  private var generation = 0
+  // A finished action (set logged, rest skipped) returns to the workout once Coach has said it.
+  private var autoClose = false
+  private var player: AVAudioPlayer?
+  private var speech: Task<Void, Never>?
+  private var fileURL: URL { FileManager.default.temporaryDirectory.appendingPathComponent("coach-voice.m4a") }
+
+
+  var speakReplies: Bool { UserDefaults.standard.object(forKey: "watchCoachSpeakReplies") as? Bool ?? true }
+
+  func open() { presented = true }
+
+  // Called as soon as the Coach screen appears: the microphone opens straight away, no second button.
+  func listen() {
+    cancel()
+    heard = ""; reply = ""; confirmFinish = false
+    guard VoiceConfigStore.load() != nil else {
+      fail("Turn on AI Coach in BeyondRep on your iPhone, then open the app there once.")
+      return
+    }
+    phase = .listening
+    AVAudioApplication.requestRecordPermission { granted in
+      Task { @MainActor in
+        guard self.phase == .listening, self.recorder == nil else { return }
+        if granted { self.beginRecording() }
+        else { self.fail("Allow the microphone for BeyondRep: Settings on your watch → Privacy & Security → Microphone.") }
+      }
+    }
+  }
+
+  private func beginRecording() {
+    stopSpeaking()
+    do {
+      let session = AVAudioSession.sharedInstance()
+      try session.setCategory(.record, mode: .default)
+      try session.setActive(true)
+      try? FileManager.default.removeItem(at: fileURL)
+      let settings: [String: Any] = [AVFormatIDKey: Int(kAudioFormatMPEG4AAC), AVSampleRateKey: 16000,
+                                     AVNumberOfChannelsKey: 1, AVEncoderBitRateKey: 32000,
+                                     AVEncoderAudioQualityKey: AVAudioQuality.medium.rawValue]
+      let r = try AVAudioRecorder(url: fileURL, settings: settings)
+      r.isMeteringEnabled = true
+      guard r.record(forDuration: 15) else { throw CocoaError(.featureUnsupported) }
+      recorder = r
+    } catch {
+      fail("The microphone couldn't start. Try again.")
+      return
+    }
+    started = Date(); spoke = nil; quiet = nil; floor = 0; level = 0
+    WKInterfaceDevice.current().play(.start)
+    meter = Timer.scheduledTimer(withTimeInterval: 0.08, repeats: true) { [weak self] _ in
+      Task { @MainActor in self?.tick() }
+    }
+  }
+
+  // Level for the pulsing microphone, and stop on its own about a second after the person stops talking. The quiet
+  // level adapts to the room (gym music), so speech is measured against what the microphone hears without it.
+  private func tick() {
+    guard phase == .listening, let r = recorder else { return }
+    guard r.isRecording else { finishListening(); return }
+    r.updateMeters()
+    let db = Double(r.averagePower(forChannel: 0))
+    level = max(0, min(1, (db + 50) / 45))
+    floor = floor == 0 ? db : min(floor + 0.05, db)
+    let now = Date()
+    if db > floor + 14 && db > -42 { if spoke == nil { spoke = now }; quiet = nil }
+    else if spoke != nil && db < floor + 7 { if quiet == nil { quiet = now } }
+    if let q = quiet, now.timeIntervalSince(q) > 1.1, let s = spoke, q.timeIntervalSince(s) > 0.25 { finishListening() }
+    else if spoke == nil && now.timeIntervalSince(started) > 7 {
+      stopRecorder()
+      fail("I didn't hear anything. Tap the mic and try again.")
+    }
+  }
+
+  // Also the tap on the pulsing microphone: send now.
+  func finishListening() {
+    guard phase == .listening else { return }
+    guard recorder != nil else { return }
+    stopRecorder()
+    guard let data = try? Data(contentsOf: fileURL), data.count > 1500 else {
+      fail("I didn't catch that. Tap the mic and try again.")
+      return
+    }
+    send(["audio": data.base64EncodedString()])
+  }
+
+  func sendTyped(_ text: String) {
+    let words = text.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard !words.isEmpty, words.utf16.count <= 400 else { return }
+    cancel()
+    heard = words
+    send(["text": words])
+  }
+
+  private func send(_ fields: [String: Any]) {
+    guard let config = VoiceConfigStore.load(), let origin = config.origin, let url = URL(string: origin + "/api/watch-coach") else {
+      fail("Turn on AI Coach in BeyondRep on your iPhone, then open the app there once.")
+      return
+    }
+    phase = .thinking
+    WKInterfaceDevice.current().play(.click)
+    var body = fields
+    body["state"] = PhoneLink.shared.voiceState(coach: config.coach)
+    generation += 1
+    let mine = generation
+    request = Task { @MainActor in
+      do {
+        var req = URLRequest(url: url, timeoutInterval: 25)
+        req.httpMethod = "POST"
+        req.setValue("application/json", forHTTPHeaderField: "content-type")
+        req.setValue(config.pass, forHTTPHeaderField: "x-rw-pass")
+        req.setValue(config.provider ?? "openai", forHTTPHeaderField: "x-rw-provider")
+        req.httpBody = try JSONSerialization.data(withJSONObject: body)
+        let (data, response) = try await URLSession.shared.data(for: req)
+        guard mine == self.generation, self.phase == .thinking else { return }
+        let status = (response as? HTTPURLResponse)?.statusCode ?? 0
+        let json = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] ?? [:]
+        guard status == 200 else { self.fail(Self.message(status, json["error"] as? String)); return }
+        self.handle(json)
+      } catch {
+        guard mine == self.generation, self.phase == .thinking else { return }
+        self.fail("Coach couldn't be reached. Check that your watch or iPhone is online, then try again.")
+      }
+    }
+  }
+
+  private static func message(_ status: Int, _ error: String?) -> String {
+    switch status {
+    case 401: return "Coach couldn't sign in. Open BeyondRep on your iPhone once, then try again."
+    case 409: return "Open BeyondRep on your iPhone once to update Coach, then try again."
+    case 429: return "Coach is busy right now. Try again in a moment."
+    case 503: return error.map { String($0.prefix(140)) } ?? "Coach is unavailable right now."
+    default: return "Coach couldn't answer. Try again."
+    }
+  }
+
+  // The watch carries out the action itself and says what actually happened; Coach's own words follow.
+  private func handle(_ json: [String: Any]) {
+    if let words = json["heard"] as? String, !words.isEmpty { heard = words }
+    let action = json["action"] as? [String: Any] ?? [:]
+    let said = (json["reply"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+    let result = PhoneLink.shared.performVoice(action)
+    confirmFinish = result.confirmFinish
+    let parts = result.failed ? [result.text] : [result.text, said]
+    reply = parts.compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " ")
+    if reply.isEmpty { reply = "Okay." }
+    phase = .answered
+    WKInterfaceDevice.current().play(result.failed ? .failure : .success)
+    if result.failed { finishSpeaking() } else { speak(reply) }
+    // A done action closes the Coach screen by itself, back to the set or the rest timer: after the spoken reply,
+    // or after a few seconds to read it when replies aren't spoken. Answers to questions stay until closed.
+    autoClose = result.done && !result.confirmFinish
+  }
+
+  private func fail(_ text: String) {
+    stopRecorder()
+    reply = text
+    phase = .failed
+    WKInterfaceDevice.current().play(.failure)
+    deactivateAudio()
+  }
+
+  // Spoken in the Coach voice chosen on the iPhone (owner rule: the voice never switches to a system voice). The
+  // reply is already on screen and the wrist has tapped; the voice follows when it arrives, or not at all.
+  private func speak(_ text: String) {
+    guard speakReplies, let config = VoiceConfigStore.load(), let origin = config.origin,
+          let url = URL(string: origin + "/api/guided-voice") else { finishSpeaking(); return }
+    let mine = generation
+    speech = Task { @MainActor in
+      do {
+        var req = URLRequest(url: url, timeoutInterval: 15)
+        req.httpMethod = "POST"
+        req.setValue("application/json", forHTTPHeaderField: "content-type")
+        req.setValue(config.pass, forHTTPHeaderField: "x-rw-pass")
+        req.setValue("openai", forHTTPHeaderField: "x-rw-provider")
+        req.httpBody = try JSONSerialization.data(withJSONObject: ["text": String(text.prefix(480)), "style": config.style ?? "motivational",
+          "voice": config.voice ?? "auto", "intensity": config.intensity ?? "normal", "adult": config.adult == true])
+        let (data, response) = try await URLSession.shared.data(for: req)
+        guard mine == self.generation, self.phase == .answered, (response as? HTTPURLResponse)?.statusCode == 200,
+              !data.isEmpty, data.count <= 2_097_152 else { self.finishSpeaking(); return }
+        let session = AVAudioSession.sharedInstance()
+        try session.setCategory(.playback, mode: .default, options: [.duckOthers])
+        try session.setActive(true)
+        let player = try AVAudioPlayer(data: data)
+        player.delegate = self
+        self.player = player
+        guard player.play() else { self.finishSpeaking(); return }
+      } catch {
+        if mine == self.generation { self.finishSpeaking() }
+      }
+    }
+  }
+
+  nonisolated func audioPlayerDidFinishPlaying(_ player: AVAudioPlayer, successfully flag: Bool) {
+    Task { @MainActor in self.finishSpeaking() }
+  }
+
+  private var isSpeaking: Bool { player?.isPlaying == true }
+
+  private func finishSpeaking() {
+    player = nil
+    deactivateAudio()
+    guard autoClose, phase == .answered else { return }
+    let mine = generation
+    DispatchQueue.main.asyncAfter(deadline: .now() + (speakReplies ? 0.8 : 3.5)) {
+      if mine == self.generation, self.phase == .answered, self.autoClose { self.close() }
+    }
+  }
+
+  private func stopSpeaking() {
+    speech?.cancel(); speech = nil
+    player?.stop(); player = nil
+  }
+
+  private func stopRecorder() {
+    meter?.invalidate(); meter = nil
+    recorder?.stop(); recorder = nil
+    level = 0
+  }
+
+  private func deactivateAudio() {
+    guard !isSpeaking else { return }
+    try? AVAudioSession.sharedInstance().setActive(false, options: [.notifyOthersOnDeactivation])
+  }
+
+  private func cancel() {
+    generation += 1
+    autoClose = false
+    request?.cancel(); request = nil
+    stopRecorder()
+    stopSpeaking()
+  }
+
+  func close() {
+    cancel()
+    phase = .idle
+    confirmFinish = false
+    presented = false
+    deactivateAudio()
+  }
+}
+
+// The microphone: breathes while listening and grows with the voice.
+struct PulsingMic: View {
+  let level: Double
+  let active: Bool
+  @State private var breathe = false
+  var body: some View {
+    ZStack {
+      Circle().fill(Color.brCrimson.opacity(0.22))
+        .scaleEffect(active ? (breathe ? 1.0 : 0.82) + level * 0.18 : 0.8)
+      Circle().fill(Color.brCrimson.opacity(0.42))
+        .scaleEffect(active ? 0.72 + level * 0.2 : 0.7)
+      Circle().fill(LinearGradient(colors: [Color.brEmber, Color.brCrimson], startPoint: .top, endPoint: .bottom))
+        .scaleEffect(0.56)
+      Image(systemName: "mic.fill")
+        .font(.system(size: 30, weight: .bold))
+        .foregroundStyle(.white)
+    }
+    .animation(.easeOut(duration: 0.12), value: level)
+    .onAppear { withAnimation(.easeInOut(duration: 0.9).repeatForever(autoreverses: true)) { breathe = true } }
+    .accessibilityElement(children: .ignore)
+    .accessibilityLabel(active ? "Listening. Tap to send." : "Microphone")
+  }
+}
+
+// The one Coach button on the main screens: a tap opens the microphone straight away.
+struct CoachMicButton: View {
+  @EnvironmentObject var voice: VoiceCoach
+  let hint: String
+  var body: some View {
+    Button { voice.open() } label: {
+      VStack(spacing: 3) {
+        ZStack {
+          Circle().fill(LinearGradient(colors: [Color.brEmber, Color.brCrimson], startPoint: .top, endPoint: .bottom))
+          Image(systemName: "mic.fill").font(.system(size: 24, weight: .bold)).foregroundStyle(.white)
+        }
+        .frame(width: 58, height: 58)
+        Text("Talk to Coach").font(.system(size: 13, weight: .bold, design: .rounded))
+        Text(hint).font(.system(size: 10, design: .rounded)).foregroundStyle(Color.brMuted)
+          .multilineTextAlignment(.center).fixedSize(horizontal: false, vertical: true)
+      }
+      .frame(maxWidth: .infinity)
+    }
+    .buttonStyle(.plain)
+    .accessibilityLabel("Talk to Coach")
+    .accessibilityHint(hint)
+  }
+}
+
+struct VoiceCoachView: View {
+  @EnvironmentObject var voice: VoiceCoach
+  @EnvironmentObject var link: PhoneLink
+  var body: some View {
+    ScrollView {
+      VStack(spacing: 8) {
+        switch voice.phase {
+        case .idle, .listening:
+          Button { voice.finishListening() } label: {
+            PulsingMic(level: voice.level, active: voice.phase == .listening).frame(width: 108, height: 108)
+          }
+          .buttonStyle(.plain)
+          Text("Listening…").font(.system(.headline, design: .rounded))
+          Text("Say “done”, “got 6 at 175”, “skip rest”, or ask anything. Tap the mic to send.")
+            .font(.system(size: 11, design: .rounded)).foregroundStyle(Color.brMuted)
+            .multilineTextAlignment(.center).fixedSize(horizontal: false, vertical: true)
+          TextFieldLink(prompt: Text("Type to Coach")) {
+            Label("Type instead", systemImage: "keyboard").font(.system(size: 12, design: .rounded))
+          } onSubmit: { voice.sendTyped($0) }
+        case .thinking:
+          ProgressView().tint(Color.brEmber).padding(.top, 20)
+          Text("Coach is thinking…").font(.system(.headline, design: .rounded))
+          if !voice.heard.isEmpty {
+            Text("“\(voice.heard)”").font(.system(size: 12, design: .rounded)).foregroundStyle(Color.brMuted)
+              .multilineTextAlignment(.center)
+          }
+        case .answered, .failed:
+          if !voice.heard.isEmpty {
+            Text("“\(voice.heard)”").font(.system(size: 12, design: .rounded)).foregroundStyle(Color.brMuted)
+              .multilineTextAlignment(.center).fixedSize(horizontal: false, vertical: true)
+          }
+          Text(voice.reply)
+            .font(.system(.body, design: .rounded).weight(.semibold))
+            .foregroundStyle(voice.phase == .failed ? Color.brEmber : Color.white)
+            .multilineTextAlignment(.center).fixedSize(horizontal: false, vertical: true)
+          if voice.confirmFinish {
+            Button("Finish workout", role: .destructive) { link.finishFromVoice(); voice.close() }
+            Button("Keep going") { voice.close() }
+          } else {
+            Button { voice.listen() } label: { Label("Talk again", systemImage: "mic.fill").frame(maxWidth: .infinity) }
+              .tint(Color.brCrimson)
+            Button("Done") { voice.close() }
+          }
+        }
+      }
+      .frame(maxWidth: .infinity)
+    }
+    .onAppear { if voice.phase == .idle { voice.listen() } }
+    // Closed by the system's close button or by finishing: stop listening, speaking and any request.
+    .onDisappear { voice.close() }
+  }
+}
