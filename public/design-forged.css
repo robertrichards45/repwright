@@ -220,3 +220,13 @@ main .studio-hero h1:not(:has(*)),main .studio-hero h2{background:linear-gradien
 #scanGym [data-scan-name]{width:100%;max-width:360px;align-self:flex-start}
 .scan-error:empty,#scanNote:empty{display:none}
 .scan-error{color:var(--warn)}
+
+/* UI-33 · Dropdowns sized to their choices. A labelled select used to stretch across the whole card (324 px on an
+   iPhone, 654 px on a wide screen) even for "lb"/"kg" or "1–7", and grew taller when a neighbouring field wrapped.
+   It now fits its longest option, never narrower than about 176 px or the column it sits in, never wider than it. */
+label.f>select{justify-self:start;align-self:start;width:auto;min-width:min(100%,11rem);max-width:100%}
+select.fit-select{display:block;width:auto;flex:0 1 auto;min-width:min(100%,11rem);max-width:100%}
+/* Short entries (times, dates, numbers) no longer stretch a single value across the whole card. */
+label.f>input:is([type=time],[type=date],[type=number],[inputmode=decimal],[inputmode=numeric]){justify-self:start;width:100%;max-width:14rem}
+/* "Repeat last workout" is a button among link tiles; align its text with the other Today tool tiles. */
+button.qa{text-align:left;font:inherit;color:inherit}

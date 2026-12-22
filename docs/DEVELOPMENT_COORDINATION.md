@@ -534,3 +534,8 @@ Dot is working on device-saved memory retrieval and workout substitutions on the
 - Saved gyms may carry `maxLoads {db,kb,bb,unit}` (validated in `gym-profiles.js`; backups keep them). They are applied only when that gym is used for a workout (`applyGymMaxLoads` in the Today builder start and `namedGymWorkoutProposal`), never through `RWNamedGyms.loadLimit`, because other code applies those limits across all gyms.
 - UI owners: the screen uses existing `.card`/`.checks`/`.btn` styles plus a small `.scan-*` block at the end of `design-forged.css`.
 - iPhone camera and photo-library permission strings in `mobile/app.json` now mention gym photos (accurate disclosure; needs a new TestFlight build to show).
+
+### 2026-12-21 · Claude: field sizes (owner request: oversized dropdowns)
+- UI owners please note: `design-forged.css` UI-33 makes `label.f>select` fit its longest choice (min ~176 px or the column, max the column) instead of stretching full width, and short time/date/number entries in `label.f` cap at 14rem. Bare selects outside `label.f` can use `class="fit-select"` (Progress strength trend, Coach memory note type).
+- Guard: `test/field_size_accept.py` (19 screens at 390/720 px; in the browser acceptance list and the WebKit job) fails on a stretched dropdown, oversized field or page overflow.
+- `button.qa` (Today "Repeat last workout" tile) now left-aligns like the other tool tiles.
