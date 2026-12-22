@@ -67,7 +67,13 @@ async def main():
 
         # 2. Picking photos: bounded, removable, nothing sent.
         await scan.locator("#gymScanPick").set_input_files([photo(f"private-{i}.png") for i in range(8)])
-        await expect(scan.locator(".scan-thumbs img")).to_have_count(6)
+        try:
+            await expect(scan.locator(".scan-thumbs img")).to_have_count(6)
+        except AssertionError:
+            print("DIAG error:", await scan.locator("#scanError").text_content(), "count:", await scan.locator("#scanPhotoCount").text_content())
+            print("DIAG decode:", await page.evaluate("""async()=>{try{const b=await (await fetch('data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+kA4kAAAAASUVORK5CYII=')).blob();
+                const f=new File([b],'x.png',{type:'image/png'});const r=await shrink(f,1280);return 'ok '+(r&&r.type)+' '+(r&&r.size);}catch(e){return 'fail '+e+' '+(e&&e.type);}}"""))
+            raise
         await expect(scan.locator("#scanError")).to_contain_text("Only 6 photos fit")
         await scan.get_by_role("button", name="Remove photo 6").click()
         await scan.get_by_role("button", name="Remove photo 5").click()
