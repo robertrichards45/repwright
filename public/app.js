@@ -7185,6 +7185,13 @@ function playLocalTimerTone(context,frequency,volume=.3,duration=.7,signal,onCom
   }catch{return false;}
 }
 async function playWorkoutPrompt(blob, signal, stillValid=()=>true) {
+  // In the iPhone app no tap wakes the engine (so set checkmarks never pause other music); a spoken Coach prompt
+  // the person turned on starts it here instead, briefly, as a tap used to.
+  if((!actx||actx.state!=="running")&&globalThis.window?.RW_NATIVE?.platform==="ios"&&globalThis.window?.ReactNativeWebView&&!signal?.aborted){
+    let wait;
+    await Promise.race([armWorkoutAudio(true),new Promise(resolve=>{wait=setTimeout(resolve,400);})]);
+    clearTimeout(wait);
+  }
   const context=actx;
   const valid=()=>!signal.aborted&&stillValid();
   if(!context||!valid())return false;
