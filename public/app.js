@@ -4867,7 +4867,8 @@ function phaseWalkthrough(workout,phase,lift=null){
       return offerUndoPhaseSetting(outcome,"phaseStepOrder",reset?"Default step order restored.":"Step order saved for this workout only.");
     }
     // Not in the iPhone app: there the alarm starts the engine itself, so music isn't paused by the tap.
-    const tapArmsAudio=!(globalThis.window?.RW_NATIVE?.platform==="ios"&&globalThis.window?.ReactNativeWebView);
+    const tapArmsAudio=!(globalThis.window?.RW_NATIVE?.platform==="ios"&&globalThis.window?.ReactNativeWebView)||
+      typeof premiumBridge?.captureLocalWorkoutMusicCue?.()==="function";
     if(action==="startTimer"&&tapArmsAudio)void armWorkoutAudio(true);
     if(["startTimer","cancelTimer","pauseTimer","resumeTimer"].includes(action)){
       const previous=stepTimer;
@@ -7123,7 +7124,9 @@ function applyMusicSafeAudioSession(){
   if(session.type!==want){try{session.type=want;}catch{}}
 }
 function probeOtherAppAudio(){
-  if(!window.RW_NATIVE?.appleMusic||!window.ReactNativeWebView||document.hidden||!navigator.audioSession)return;
+  // Runs even where the page can't change its audio session: the answer also holds back sounds that would stop
+  // the music (timer media, the rest alarm's engine start).
+  if(!window.RW_NATIVE?.appleMusic||!window.ReactNativeWebView||document.hidden)return;
   // Checked on every screen, not only during a workout: a sound on Today or in Settings stopped music too.
   const id="audio-"+Date.now()+"-"+(++audioProbeSeq);
   const receive=event=>{
@@ -7141,7 +7144,7 @@ window.addEventListener?.("rw-audio-probe",event=>{
 });
 if(typeof setInterval==="function"&&typeof setTimeout==="function"){
   setInterval(probeOtherAppAudio,4000);
-  setTimeout(probeOtherAppAudio,600);
+  setTimeout(probeOtherAppAudio,100);   // right after opening, so the answer is in before the first sound
   window.addEventListener?.("rw-music-started",()=>setTimeout(probeOtherAppAudio,800));
   document.addEventListener?.("visibilitychange",()=>{if(!document.hidden)setTimeout(probeOtherAppAudio,300);});
 }
@@ -7242,7 +7245,11 @@ async function playWorkoutPrompt(blob, signal, stillValid=()=>true) {
 // Select one local playback surface before issuing the first sound.
 // Never replay a partly completed WebAudio clip through another player.
 function playRestWorkoutClip(blob,signal,stillValid) {
-  if(actx?.state==="running")return playWorkoutPrompt(blob,signal,stillValid);
+  // The iPhone app plays the clip through the audio engine, not a media player: a media player takes over as main
+  // media and stops other apps' music. playWorkoutPrompt starts the engine there itself.
+  const nativeIos=globalThis.window?.RW_NATIVE?.platform==="ios"&&globalThis.window?.ReactNativeWebView&&
+    (globalThis.window?.AudioContext||globalThis.window?.webkitAudioContext);
+  if(actx?.state==="running"||nativeIos)return playWorkoutPrompt(blob,signal,stillValid);
   const valid=()=>!signal.aborted&&stillValid();
   if(!valid()||typeof window.Audio!=="function"||!URL.createObjectURL)return false;
   return new Promise(resolve=>{
@@ -32463,7 +32470,9 @@ const armAudioOnInteraction=event=>{
   // needs to wake the audio engine there. Doing it anyway took audio focus from Spotify or Apple Music on every
   // set checkmark (owner report 2026-12-22: "at the end of every set it's still pausing the music, even with
   // Coach off"). The rest alarm starts the engine itself when it plays, and only when no other music is playing.
-  if(globalThis.window?.RW_NATIVE?.platform==="ios"&&globalThis.window?.ReactNativeWebView)return;
+  // The one exception is music this page plays itself (audio files): the engine can't stop its own player.
+  if(globalThis.window?.RW_NATIVE?.platform==="ios"&&globalThis.window?.ReactNativeWebView&&
+     typeof premiumBridge?.captureLocalWorkoutMusicCue?.()!=="function")return;
   // The elapsed rest alarm owns the sound. Don't take audio focus before
   // logging the set when BeyondRep has seen music on the installed iPhone.
   const doneSet=target?.closest?.('[data-act="doneSet"]');
