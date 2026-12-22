@@ -8,6 +8,7 @@ on:
       - 'public/**'
       - 'test/ui_polish_accept.py'
       - 'test/gate_u_emulated_accept.py'
+      - 'test/gym_scan_accept.py'
       - '.github/workflows/webkit-ui.yml'
   push:
     branches: [main]
@@ -48,5 +49,6 @@ jobs:
           PORT=3187 node server.js > /tmp/s3187.log 2>&1 &
           trap 'kill $(jobs -p) 2>/dev/null || true; tail -40 /tmp/s3187.log' EXIT
           for i in {1..40}; do curl -fsS http://127.0.0.1:3187/api/health >/dev/null && break; sleep 1; done
+          python test/gym_scan_accept.py
           python test/ui_polish_accept.py
           python test/gate_u_emulated_accept.py

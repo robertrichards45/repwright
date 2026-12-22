@@ -356,7 +356,7 @@ test("Watch Skip rest accepts only the connected tap for the exact displayed tim
 
 test("Watch start waits for the phone instead of starting an unbound HealthKit session", () => {
   const watch = fs.readFileSync(path.join(root,"mobile/targets/watch/BeyondRepWatchApp.swift"),"utf8");
-  const start = watch.slice(watch.indexOf("  func startWorkout()"), watch.indexOf("  // Ask the phone to log the set"));
+  const start = watch.slice(watch.indexOf("  func startWorkout()"), watch.indexOf("  // Log the set the watch is showing."));
   assert.match(start, /WCSession\.default\.isReachable/);
   assert.match(start, /"actionId": actionId/);
   assert.match(start, /controlActionID == actionId/);
