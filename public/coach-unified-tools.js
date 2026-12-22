@@ -923,7 +923,8 @@
       const choice = args.choice && ["today", "skip"].includes(String(args.choice)) ? String(args.choice) : undefined;
       const changesSchedule = action === "move_day" || action === "swap_days";
       const scope = args.scope == null ? undefined : String(args.scope).trim();
-      if (scope !== undefined && (!(changesSchedule || action === "skip_day" || action === "add_day") || !["week", "phase", "program"].includes(scope))) return {ok:false, error:"Unsupported schedule scope."};
+      // A day's name is the same in every week, so a scope on rename_day is accepted and has no effect.
+      if (scope !== undefined && (!(changesSchedule || action === "skip_day" || action === "add_day" || action === "rename_day") || !["week", "phase", "program"].includes(scope))) return {ok:false, error:"Unsupported schedule scope."};
       // Taking a whole workout off the schedule needs to know which one; it never defaults to today.
       if (action === "skip_day" && !fromDay) return {ok:false, error:"skip_day requires fromDay (the workout day to take off the schedule)."};
       if (changesSchedule && (!fromDay || !toDay)) return {ok:false, error:"Both schedule days are required."};
@@ -987,7 +988,7 @@
       if (action === "correct_history") {
         // An earlier finished workout: the day picks it, then exactly one kind of correction.
         const day = String(date || "").toLowerCase();
-        if (!/^(?:today|yesterday|last|sunday|monday|tuesday|wednesday|thursday|friday|saturday)$/.test(day)) return { ok: false, error: "correct_history needs date: today, yesterday, last or a weekday name." };
+        if (!/^(?:today|yesterday|last|sunday|monday|tuesday|wednesday|thursday|friday|saturday|\d{4}-\d{2}-\d{2})$/.test(day)) return { ok: false, error: "correct_history needs date: today, yesterday, last, a weekday name or YYYY-MM-DD." };
         const renameTo = args.renameTo ? cleanStr(args.renameTo, 60) : undefined;
         const removeExercise = args.removeExercise === true, lastSet = args.lastSet === true;
         if (!renameTo && !exercise) return { ok: false, error: "correct_history needs the exercise, or renameTo for the workout's name." };
