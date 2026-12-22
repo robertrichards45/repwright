@@ -9,6 +9,7 @@ How to record:
 - Owner Center → **iPhone & Watch checks** shows most results without reading logs. Take a screenshot of it at the start and at the end.
 
 ## 0. Before you start
+- [ ] Hands-free (wake phrase, voice logging, rest voice, music, interruptions): run the one-workout [hands-free gym script](HANDS_FREE_GYM_SCRIPT.md) and record its 18 checks there.
 - [ ] Install the latest TestFlight build (TestFlight → BeyondRep → Update). Settings shows the web build and the iPhone app version.
 - [ ] Owner Center → iPhone & Watch checks → **Run checks**. Expected: no "too old to report" row; every row is Pass or Not checked.
 
