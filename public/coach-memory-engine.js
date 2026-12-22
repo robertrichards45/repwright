@@ -9,8 +9,10 @@
   const MAX_SUMMARY = 600;
   const MAX_MEMORIES = 200;
   const MAX_CONVERSATIONS = 100;
-  const MAX_PROMPT_CHARS = 2800;
-  const MAX_PROMPT_MEMORIES = 16;
+  // Owner (2026-12-22): Coach must remember between chats. Every active note can reach Coach, with room for them.
+  const MAX_PROMPT_CHARS = 7000;
+  const MAX_PROMPT_MEMORIES = 60;
+  const MAX_EXCERPT_CHARS = 1600;
   const MAX_PROMPT_SUMMARIES = 5;
 
   const CATEGORIES = Object.freeze({
@@ -585,6 +587,18 @@
   }
 
   // Deterministic, compact conversation summarizer (survives "New chat", app restart, device switch).
+  function excerptOf(messages) {
+    const lines = [];
+    let size = 0;
+    for (const m of messages.slice(-16).reverse()) {
+      const line = `${m.role === "user" ? "Athlete" : "Coach"}: ${clean(m.content, 240)}`;
+      if (size + line.length > MAX_EXCERPT_CHARS) break;
+      lines.unshift(line);
+      size += line.length + 1;
+    }
+    return lines;
+  }
+
   function summarizeConversation(messages, { id, startedAt, updatedAt, channels = [], existingSummary = null, changes = [] } = {}) {
     const valid = (Array.isArray(messages) ? messages : [])
       .filter(m => m && typeof m.content === "string" && m.content.trim() && m.local !== true && ["user", "assistant"].includes(m.role));
@@ -671,13 +685,15 @@
       topics,
       channels: [...channelSet],
       turnCount: valid.length,
+      // The end of the conversation in the person's and Coach's own words, so a later chat can pick it up.
+      excerpt: excerptOf(valid),
       startedAt: firstAt,
       updatedAt: lastAt,
     };
   }
 
   // Intelligent retrieval over memories + conversation summaries with strict token/char budgeting.
-  function retrieveContext({ memories = [], conversations = [], query = "", activeWorkoutText = "", today = new Date(), maxChars = MAX_PROMPT_CHARS } = {}) {
+  function retrieveContext({ memories = [], conversations = [], query = "", activeWorkoutText = "", today = new Date(), maxChars = MAX_PROMPT_CHARS, activeConversationId = "" } = {}) {
     const qInfo = classifyMemoryQuery(query);
     const isRecall = ["recall_conversation", "apply_prior", "recall_weight", "already_told", "contextual_recall"].includes(qInfo.type);
     const fullQuery = [query, activeWorkoutText].filter(Boolean).join(" ");
@@ -698,7 +714,9 @@
       ) ? 8 : 0;
       const recency = Math.min(2, Math.max(0, 2 - (Date.now() - e.updated) / (14 * 864e5)));
       const score = (alwaysKeep ? 10 : 0) + overlap * 4 + (exHit ? 6 : 0) + recallBoost + e.priority + recency;
-      const keep = alwaysKeep || overlap > 0 || exHit || recallBoost > 0 || (!qTokens.size && !isRecall);
+      // Every active note is kept: relevance only orders them (a note about Saturdays matters even when the
+      // question doesn't say "Saturday"). The character budget below decides what fits.
+      const keep = true;
       return { e, i, score, keep, mustKeep: alwaysKeep || recallBoost > 0 || exHit };
     }).filter(x => x.keep);
 
@@ -710,7 +728,7 @@
       .filter(c => c && !c.deleted && typeof c.summary === "string" && c.summary.trim())
       .sort((a, b) => (Number(b.updatedAt) || 0) - (Number(a.updatedAt) || 0));
 
-    const scoredConvs = convs.map((c, i) => {
+    const scoredConvs = convs.filter(c => c.id !== activeConversationId).map((c, i) => {
       const hay = [c.title, c.summary, ...(c.decisions || []), ...(c.pending || []), ...(c.weightDecisions || []), ...(c.mentionedExercises || []), ...(c.topics || [])].join(" ");
       const cTokens = tokenize(hay, { expandSynonyms: true });
       const overlap = [...cTokens].filter(w => qTokens.has(w)).length;
@@ -771,6 +789,9 @@
       packMem(m);
     }
 
+    // The most recent earlier conversation (not the one in progress, which Coach already has) goes in with its excerpt.
+    const previous = convs.find(c => c.id !== activeConversationId && Array.isArray(c.excerpt) && c.excerpt.length);
+    if (previous && !selectedConvs.includes(previous)) selectedConvs.unshift(previous);
     for (const c of selectedConvs) {
       const compact = {
         date: c.day,
@@ -780,6 +801,7 @@
         ...(c.weightDecisions?.length ? { weights: c.weightDecisions.slice(0, 3).map(w => clean(w, 90)) } : {}),
         ...(c.pending?.length ? { pending: c.pending.slice(0, 2).map(p => clean(p, 90)) } : {}),
         ...(c.channels?.length ? { channels: c.channels } : {}),
+        ...(c === previous ? { lastExchange: c.excerpt.map(l => clean(l, 240)) } : {}),
       };
       const len = JSON.stringify(compact).length + 2;
       if (used + len <= maxChars) {

@@ -4150,7 +4150,11 @@
   // equipment}). The id is stable for the name, so the same request makes the same exercise; the caller saves it to the
   // athlete's custom exercises when the change is applied. Free-text equipment is kept as a note, never as an equipment
   // code, so the athlete's equipment rules still judge the exercise. The library entry is shared by later edits in the same turn.
-  function customExercise(name, spec, library) {
+  // fallbackType: used when the AI named an exercise in no library without describing it (owner, 2026-12-22: Coach
+  // can put in any exercise). Without it the old rule holds: no description, no new exercise.
+  function customExercise(name, spec, library, fallbackType = null) {
+    if ((!spec || typeof spec !== "object" || !["strength", "cardio", "mobility"].includes(spec.type)) && fallbackType)
+      spec = {...(spec && typeof spec === "object" ? spec : {}), type:fallbackType};
     if (!spec || typeof spec !== "object" || !["strength", "cardio", "mobility"].includes(spec.type)) return null;
     const n = String(name).replace(/[\p{Cc}<>]/gu, "").trim().slice(0, 60);
     const id = "c-" + normalize(n).replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 48);
@@ -4244,7 +4248,7 @@
       if (op.op === "note") { const n = String(op.note || "").slice(0, 4000); rows.push({label:"Note", before:next.workoutNote || "", after:n || "(none)"}); next.workoutNote = n; continue; }
       if (op.op === "time") { rejected.push("time is resolved by the app"); continue; }
       if (op.op === "add_exercise") {
-        const ex = matchReplacement(String(op.exercise || ""), lib, []) || customExercise(String(op.exercise || ""), op.newExercise, lib);
+        const ex = matchReplacement(String(op.exercise || ""), lib, []) || customExercise(String(op.exercise || ""), op.newExercise, lib, op.minutes != null ? "cardio" : "strength");
         if (!ex) { rejected.push(`“${String(op.exercise || "").slice(0, 40)}” isn’t in the exercise library`); continue; }
         const cardio = ex.p === "cardio", e = {uid:uid(), exId:ex.id, name:ex.n, kind:cardio ? "cardio" : "strength", sets:[]};
         const n = cardio ? 1 : Math.round(op.sets ?? 1);
@@ -4262,7 +4266,7 @@
         rows.push({label:"Remove exercise", before:`${label(e)} (${list.length} set${list.length === 1 ? "" : "s"})`, after:"removed"}); continue;
       }
       if (op.op === "replace_exercise") {
-        const ex = matchReplacement(String(op.to || ""), lib, []) || customExercise(String(op.to || ""), op.newExercise, lib);
+        const ex = matchReplacement(String(op.to || ""), lib, []) || customExercise(String(op.to || ""), op.newExercise, lib, e.kind === "cardio" ? "cardio" : "strength");
         if (!ex) { rejected.push(`“${String(op.to || "").slice(0, 40)}” isn’t in the exercise library`); continue; }
         rebuild.set(e.exId, [e.exId, e.loadBasis || ""]); rows.push({label:"Exercise", before:label(e), after:ex.n});
         e.exId = ex.id; e.name = ex.n; rebuild.set(ex.id, [ex.id, ""]); continue;
@@ -4320,7 +4324,7 @@
       return {items:[{ex:label, kind:"warmup", sets:1, reps:`${minutes} min`, load:typeof spec.load === "string" ? spec.load.slice(0, 60) : "Easy", rest:0, ...note}], label:`${label} ${minutes} min`};
     }
     if (!name) return {invalid:"an item has no exercise name"};
-    const ex = matchReplacement(name, library, context) || customExercise(name, spec.newExercise, library);
+    const ex = matchReplacement(name, library, context) || customExercise(name, spec.newExercise, library, cardioMinutesOf(spec) || spec.kind === "cardio" ? "cardio" : "strength");
     if (!ex) return {invalid:`“${name}” isn’t in the exercise library; use a library exercise, or give newExercise {type} to create it`};
     const issue = validateMovement?.(ex);
     if (issue) return {invalid:issue};
