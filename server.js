@@ -390,6 +390,9 @@ const server = http.createServer(async (req, res) => {
         reports:FEEDBACK.enabled, diagnostics:DIAG.enabled, owner:!!DIAG.ownerReady, coachMemory:MEMORY_STORE.enabled, audioCache:audioCacheReady, guidedCueLookup:audioCacheReady,
         limits:{perMinute:PER_MINUTE, daily:requestGate.dailyLimit > 0 ? requestGate.dailyLimit : null},
         disabled:SWITCHES.disabled,
+        // Owner decision 2026-12-22: testers see "Free during the beta" and no buy buttons until purchases are certified.
+        // Set RW_PURCHASES_OPEN=1 in Railway to show Subscribe and Restore again; no app update needed.
+        purchasesOpen:process.env.RW_PURCHASES_OPEN === "1",
         formCheck:process.env.RW_ENABLE_FORM_CHECK === "1",
         bundleId:process.env.RW_APPLE_BUNDLE_ID || "com.robert.repwright",
         serverVersion:require("./package.json").version,

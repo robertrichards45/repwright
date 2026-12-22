@@ -53,3 +53,13 @@ test("cloud backup is described exactly when its server module is in the build",
   if (present) { assert.match(p, /<h3>Cloud backup \(optional\)<\/h3>/); assert.match(p, /newest 5 copies/); }
   else assert.doesNotMatch(p, /Cloud backup/);
 });
+
+test("purchases stay closed during the beta unless RW_PURCHASES_OPEN=1 (owner decision 2026-12-22)", () => {
+  const s = read("server.js"), app = read("public/app.js");
+  assert.match(s, /purchasesOpen:process\.env\.RW_PURCHASES_OPEN === "1"/);
+  assert.match(app, /const purchasesOpen = SERVER\.health\?\.purchasesOpen === true;/);
+  assert.match(app, /<b>Free during the beta<\/b>/);
+  // Buy and restore buttons are only rendered on the purchasesOpen branch.
+  const view = app.slice(app.indexOf("VIEWS.subscriptions = () =>"), app.indexOf("VIEWS.subscriptions.after"));
+  assert.ok(view.indexOf("!purchasesOpen ?") < view.indexOf("data-storekit-buy"), "closed branch comes first");
+});
