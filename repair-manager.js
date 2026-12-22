@@ -133,6 +133,24 @@ function planRepairs(events, { statuses = {}, now = Date.now(), regressionRegist
   };
 }
 
+// Which coding agent picks a repair up. Codex owns backend and bugs; Claude owns everything else it is assigned.
+const REPAIR_AGENTS = { codex: "Codex", claude: "Claude" };
+function repairAgentFor(job = {}) {
+  if (REPAIR_AGENTS[job.agent]) return job.agent;
+  return job.owner === "Codex" ? "codex" : "claude";
+}
+// The issue (or comment) text that starts the agent: @codex is picked up by the Codex GitHub connection, @claude by
+// .github/workflows/claude-repair.yml. Agents open a pull request; nothing merges without passing CI.
+function repairAgentHandoff(agent) {
+  const who = agent === "codex" ? "@codex" : "@claude";
+  return `${who} please fix this defect.\n\n` +
+    "- Read AGENTS.md / CLAUDE.md and docs/DEVELOPMENT_COORDINATION.md first; don't overwrite another agent's work.\n" +
+    "- Find the root cause from the details above, fix it, and add a regression test that fails without the fix.\n" +
+    "- Run `npm test` and the relevant browser tests, then open a pull request that references this issue. Do not merge it yourself.\n" +
+    "- Never put keys, passcodes or personal data in code, logs or the PR.";
+}
+const DISPATCH_SETUP_HINT = "Repair dispatch isn't connected, so nothing was sent to Claude or Codex. Add a GitHub token as RW_REPAIR_DISPATCH_TOKEN in Railway to turn it on.";
+
 function createGitHubRepairAdapter({
   token = process.env.RW_REPAIR_DISPATCH_TOKEN || process.env.GITHUB_TOKEN || "",
   repo = process.env.GITHUB_REPOSITORY || "robertrichards45/repwright",
@@ -161,6 +179,13 @@ function createGitHubRepairAdapter({
       const res = await gh("POST", "/issues", { title, body, labels });
       if (!res.ok) return res;
       return { ok: true, issueNumber: res.data.number, issueUrl: res.data.html_url };
+    },
+    async commentIssue({ issueNumber, body }) {
+      const n = Number(issueNumber);
+      if (!Number.isSafeInteger(n) || n <= 0) return { ok: false, error: "Invalid issue number." };
+      const res = await gh("POST", `/issues/${n}/comments`, { body });
+      if (!res.ok) return res;
+      return { ok: true, commentUrl: res.data?.html_url || null };
     },
     async dispatchWorkflow({ workflow = "autonomous-repair.yml", ref = "main", inputs = {} }) {
       const res = await gh("POST", `/actions/workflows/${workflow}/dispatches`, { ref, inputs });
@@ -520,7 +545,7 @@ function createRepairPipeline(dir, {
       if (!job.issueNumber) {
         const iss = await gh.createIssue({
           title: `[Autonomous Repair] ${job.label} (${job.code})`,
-          body: `Sanitized Black Box Fingerprint: \`${job.id}\`\nFeature: \`${job.feature}\`\nOccurrences: ${job.occurrences} (${job.unresolved} unresolved, ${job.recovered} recovered)\nAuthorization: \`${job.authorizationLevel}\`\n\n${job.instruction}`,
+          body: `Sanitized Black Box Fingerprint: \`${job.id}\`\nFeature: \`${job.feature}\`\nOccurrences: ${job.occurrences} (${job.unresolved} unresolved, ${job.recovered} recovered)\nAuthorization: \`${job.authorizationLevel}\`\n\n${job.instruction}\n\n${repairAgentHandoff(repairAgentFor(job))}`,
           labels: ["autonomous-repair", job.priority === "critical" ? "priority:critical" : "priority:normal"],
         });
         if (!iss.ok) {
@@ -576,6 +601,7 @@ function createRepairPipeline(dir, {
       dispatchConfigured: gh.configured,
       reopenedCount: reopened.length,
       dispatchedCount: dispatched.length,
+      message: !gh.configured && blocked.some(b => b.reason === "github_dispatch_unconfigured") ? DISPATCH_SETUP_HINT : "",
       blocked,
       summary: summary(),
     };
@@ -790,6 +816,7 @@ function createRepairPipeline(dir, {
       capabilities: {
         workflowPermissions: ["contents:read", "issues:write"],
         workflowRole: "verify_and_comment_only",
+        agents: ["claude", "codex"],
         adapterPrCreation: gh.configured,
       },
       limits: { maxConcurrentJobs, maxDailyDispatches, maxAttemptsPerIssue, perIncidentBudgetUsd, dailyCostCeilingUsd, monthlyCostCeilingUsd },
@@ -800,7 +827,7 @@ function createRepairPipeline(dir, {
       monthlyCostUsd: s.monthlyCostUsd || 0,
       totalCostUsd: s.totalCostUsd,
       counts,
-      jobs: list.slice(0, MAX_JOBS),
+      jobs: list.slice(0, MAX_JOBS).map(j => ({ ...j, agent: repairAgentFor(j) })),
     };
   }
 
@@ -963,7 +990,7 @@ function createRepairPipeline(dir, {
           if (!job.issueNumber) {
             const created = await gh.createIssue({
               title: `[Owner Issue] ${D.redact(job.label, 120)}`,
-              body: `Sanitized Job ID: \`${job.id}\`\nCategory: \`${job.feature}\`\nPriority: \`${job.priority}\`\n\n${D.redact(job.instruction || job.rootCause || "", 1200)}`,
+              body: `Sanitized Job ID: \`${job.id}\`\nCategory: \`${job.feature}\`\nPriority: \`${job.priority}\`\n\n${D.redact(job.instruction || job.rootCause || "", 1200)}\n\n${repairAgentHandoff(repairAgentFor(job))}`,
               labels: ["autonomous-repair", "owner-reported", job.priority === "critical" ? "priority:critical" : "priority:normal"],
             });
             const issNum = created?.issueNumber || created?.number || null;
@@ -1016,8 +1043,8 @@ function createRepairPipeline(dir, {
     };
   }
 
-  async function manageDevelopmentTask({ jobId, action, priority, expectedRevision = null, ownerIdentity = "authenticated-owner" } = {}) {
-    const validActions = new Set(["approve", "reject", "pause", "resume", "cancel", "prioritize"]);
+  async function manageDevelopmentTask({ jobId, action, priority, agent = null, expectedRevision = null, ownerIdentity = "authenticated-owner" } = {}) {
+    const validActions = new Set(["approve", "reject", "pause", "resume", "cancel", "prioritize", "send_to_agent"]);
     if (!validActions.has(action)) return { ok: false, status: 400, error: "Invalid development action." };
     const s = load();
     let job = jobId ? s.jobs[jobId] : null;
@@ -1051,7 +1078,7 @@ function createRepairPipeline(dir, {
           if (!job.issueNumber) {
             const created = await gh.createIssue({
               title: `[Owner Approved] ${D.redact(job.label, 120)}`,
-              body: `Sanitized Job ID: \`${job.id}\`\nApproved Revision: ${currentRev}\nCategory: \`${job.feature}\`\n\n${D.redact(job.instruction || job.rootCause || "", 1200)}`,
+              body: `Sanitized Job ID: \`${job.id}\`\nApproved Revision: ${currentRev}\nCategory: \`${job.feature}\`\n\n${D.redact(job.instruction || job.rootCause || "", 1200)}\n\n${repairAgentHandoff(repairAgentFor(job))}`,
               labels: ["autonomous-repair", "owner-approved", job.priority === "critical" ? "priority:critical" : "priority:normal"],
             });
             const issNum = created?.issueNumber || created?.number || null;
@@ -1107,6 +1134,41 @@ function createRepairPipeline(dir, {
       delete job.pausedFromState;
       message = `Resumed "${job.label}".`;
       pushHistory(job, job.state, message);
+    } else if (action === "send_to_agent") {
+      const chosen = String(agent || "").toLowerCase();
+      if (!REPAIR_AGENTS[chosen]) return { ok: false, status: 400, error: "Choose Claude or Codex." };
+      job.agent = chosen;
+      const name = REPAIR_AGENTS[chosen];
+      if (!gh.configured) {
+        job.state = "awaiting_dispatch_config";
+        job.updatedAt = ts;
+        pushHistory(job, job.state, `Owner chose ${name}; waiting for dispatch to be connected.`);
+        save();
+        return { ok: false, status: 409, code: "dispatch_unconfigured", jobId: job.id, state: job.state, job,
+          error: `${name} will take this once repair dispatch is connected. Add a GitHub token as RW_REPAIR_DISPATCH_TOKEN in Railway.` };
+      }
+      try {
+        if (!job.issueNumber) {
+          const created = await gh.createIssue({
+            title: `[Autonomous Repair] ${D.redact(job.label || job.id, 120)}${job.code ? ` (${job.code})` : ""}`,
+            body: `Sanitized Job ID: \`${job.id}\`\nFeature: \`${job.feature}\`\nOccurrences: ${job.occurrences || 1}\n\n${D.redact(job.instruction || job.rootCause || "", 1200)}\n\n${repairAgentHandoff(chosen)}`,
+            labels: ["autonomous-repair", `agent:${chosen}`, job.priority === "critical" ? "priority:critical" : "priority:normal"],
+          });
+          if (!created?.ok || !created.issueNumber) return { ok: false, status: 502, error: `GitHub didn't accept the repair: ${D.redact(created?.error || "unknown error", 160)}` };
+          job.issueNumber = created.issueNumber;
+          job.issueUrl = created.issueUrl || null;
+        } else {
+          const c = await gh.commentIssue({ issueNumber: job.issueNumber, body: repairAgentHandoff(chosen) });
+          if (!c?.ok) return { ok: false, status: 502, error: `GitHub didn't accept the hand-off: ${D.redact(c?.error || "unknown error", 160)}` };
+        }
+        job.state = "repair_dispatched";
+        job.dispatchedAt = ts;
+        dispatched = true;
+        message = `Sent "${job.label}" to ${name} (issue #${job.issueNumber}). It will open a pull request with a fix and a regression test.`;
+        pushHistory(job, job.state, `Sent to ${name}`);
+      } catch (err) {
+        return { ok: false, status: 502, error: `Couldn't reach GitHub: ${D.redact(err.message, 120)}` };
+      }
     } else if (action === "prioritize") {
       job.priority = /^(normal|high|critical)$/.test(String(priority || "")) ? String(priority) : "critical";
       message = `Set priority of "${job.label}" to ${job.priority}.`;
@@ -1126,6 +1188,8 @@ module.exports = {
   classifyVersionStatus,
   createGitHubRepairAdapter,
   createRepairPipeline,
+  repairAgentFor,
+  repairAgentHandoff,
   MAX_JOBS,
   ELIGIBLE_CODES,
 };
