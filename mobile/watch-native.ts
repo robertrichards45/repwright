@@ -3,7 +3,7 @@
 import { requireOptionalNativeModule } from 'expo';
 
 export type WatchStatus = { supported: boolean; activated?: boolean; paired: boolean; installed: boolean; reachable?: boolean };
-type WatchModule = { update(json: string): boolean; status(): WatchStatus; takePending?(): unknown; updateComplication?(json: string): boolean;
+type WatchModule = { update(json: string): boolean; setVoiceConfig?(json: string): boolean; status(): WatchStatus; takePending?(): unknown; updateComplication?(json: string): boolean;
   startWatchWorkout?(): Promise<boolean>;
   completeCoachRequest?(id: string, text: string, ok: boolean, speakable: boolean, confirmId: string, confirmTitle: string): void;
   completeCoachVoice?(id: string, audio: string, error: string): void;
@@ -210,4 +210,21 @@ export function onWatchHeartRate(listener: (e: { bpm: number; workoutId: string;
 export async function startWatchWorkout(): Promise<boolean> {
   if (!watch?.startWatchWorkout) return false;
   try { return await watch.startWatchWorkout(); } catch { return false; }
+}
+
+// Talk to Coach on the watch: the watch records, sends the clip to this app's own server and acts on the decision,
+// so it works with the iPhone locked. It needs the consent decision, the server and the access code the app already
+// uses. Only an https server on this app's own origin is passed on; without consent the watch's copy is cleared.
+export const watchVoiceAvailable = typeof watch?.setVoiceConfig === 'function';
+export function sendWatchVoiceConfig(config: unknown, appOrigin: string): boolean {
+  if (!watch?.setVoiceConfig) return false;
+  const c = config as { consent?: unknown; origin?: unknown; pass?: unknown; provider?: unknown; units?: unknown; coach?: unknown;
+    style?: unknown; voice?: unknown; intensity?: unknown; adult?: unknown } | null;
+  const word = (v: unknown, fallback: string) => typeof v === 'string' && /^[a-z0-9_-]{1,24}$/i.test(v) ? v : fallback;
+  const ok = !!c && c.consent === true && typeof c.origin === 'string' && c.origin === appOrigin && /^https:\/\//.test(c.origin) &&
+    typeof c.pass === 'string' && c.pass.length > 0 && c.pass.length <= 400 && c.provider === 'openai';
+  const clean = ok ? { consent: true, origin: c!.origin, pass: c!.pass, provider: 'openai', units: c!.units === 'kg' ? 'kg' : 'lb',
+    coach: typeof c!.coach === 'string' ? c!.coach.slice(0, 30) : 'Coach',
+    style: word(c!.style, 'motivational'), voice: word(c!.voice, 'auto'), intensity: word(c!.intensity, 'normal'), adult: c!.adult === true } : { consent: false };
+  try { return watch.setVoiceConfig(JSON.stringify(clean)); } catch { return false; }
 }

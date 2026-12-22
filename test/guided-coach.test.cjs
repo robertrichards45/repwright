@@ -2393,3 +2393,19 @@ test("a bare rep count logs the next set like 'I did N'",()=>{
   assert.deepEqual(RWGuided.parse("twelve reps"),RWGuided.parse("I did twelve"));
   assert.equal(RWGuided.parse("more reps").type,"question");
 });
+
+test("everyday answers to 'how did that feel?' map to effort; requests and vague words don't (owner report 2026-12-22)", () => {
+  const G = require("../public/guided-coach.js");
+  const cases = {"felt great":"right","heavy":"hard","light":"easy","solid":"right","brutal":"hard","challenging":"right",
+    "that was rough":"hard","two more in the tank":"right","I could have done 2 more":"right","one more in the tank":"hard",
+    "could have done 5 more":"easy","0 left":"hard","felt strong":"right","it was tough":"hard","really heavy today":"hard",
+    "alright":"right","not bad":"right","good":"right","too easy":"easy"};
+  for (const [text, effort] of Object.entries(cases)) {
+    assert.strictEqual(G.parseFeedback(text).effort, effort, text);
+    if (!["good","too easy","it was tough"].includes(text)) assert.ok(G.everydayEffort(text), text);
+  }
+  for (const text of ["meh","swap to dumbbells","I want a heavier weight","great job coach can you add a set","skip"]) {
+    assert.strictEqual(G.everydayEffort(text), false, text);
+  }
+  assert.ok(G.recurringCues.includes("Feedback skipped.") && G.recurringCues.includes("I didn’t catch how it felt. Nothing was saved."));
+});

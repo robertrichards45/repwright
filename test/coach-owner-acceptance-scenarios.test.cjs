@@ -221,11 +221,15 @@ test("Scenarios F, G, H: structured nutrition, profile, set logging/correction, 
 
   // Nutrition log_entry, edit, set_targets
   await h.ctx.__runTool("nutrition", { action: "log_entry", foodName: "Chicken bowl", meal: "lunch", calories: 600, protein: 50 });
-  assert.equal(h.foodLogs[0].name, "Chicken bowl");
+  // The diary logger takes a list of items (a flat object used to log nothing).
+  assert.equal(h.foodLogs[0].items[0].name, "Chicken bowl");
+  assert.equal(h.foodLogs[0].items[0].cal, 600);
   await h.ctx.__runTool("nutrition", { action: "edit", foodName: "Chicken bowl", quantity: 0.5 });
   assert.equal(h.foodEdits[0].servings, 0.5);
   await h.ctx.__runTool("nutrition", { action: "set_targets", calGoal: 2400, proteinGoal: 180 });
-  assert.equal(h.nutritionCalls[0].proteinGoal, 180);
+  // Mapped to the fields the Nutrition planner reads.
+  assert.equal(h.nutritionCalls[0].protein.value, 180);
+  assert.equal(h.nutritionCalls[0].calories.value, 2400);
 
   // Profile daysPerWeek & units
   await h.ctx.__runTool("profile", { daysPerWeek: 6, units: "kg" });

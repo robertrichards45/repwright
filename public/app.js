@@ -235,6 +235,13 @@ window.addEventListener("rw-coach-memory-scope",()=>{
 async function load() {
   const st = await RWDB.get("kv", "state");
   if (st) S = Object.assign(S, st, {settings:{...SETTINGS0, ...(st.settings || {})}, profile:{...S.profile, ...st.profile}});
+  // One set of daily targets: ones agreed with Coach before the Nutrition screen showed carbs and fat move there
+  // (only where the screen has no target of its own), so Coach and the screen never disagree.
+  if (S.nutritionTargets && typeof S.nutritionTargets === "object") {
+    const fp = {...(S.profile.foodPreferences || {})}, map = {cal:"calories", protein:"protein", carbs:"carbs", fat:"fat"};
+    for (const [from, to] of Object.entries(map)) if (!(Number(fp[to]) > 0) && Number(S.nutritionTargets[from]) > 0) fp[to] = Math.round(Number(S.nutritionTargets[from]));
+    S.profile = {...S.profile, foodPreferences:fp};
+  }
   // Appearance: new installs start in the dark Forged Performance identity; existing installs keep following the phone.
   if (!S.settings.appearance) S.settings.appearance = st ? "system" : "dark";
   applyAppearance();
@@ -602,9 +609,27 @@ const AI_TROUBLE = {
   busy:"The AI service is busy. Wait a minute and try again.",
   down:"The AI service is having trouble right now. Try again shortly — everything else keeps working.",
 };
+// Every AI request has a time limit on every iPhone: AbortSignal.timeout arrived in iOS 16 and AbortSignal.any in
+// iOS 17.4. Without these fallbacks a caller's own cancel signal silently replaced the time limit, so a stalled
+// request could leave Coach "thinking" for the rest of a workout.
+function aiTimeoutSignal(ms) {
+  if (typeof AbortSignal.timeout === "function") return AbortSignal.timeout(ms);
+  const c = new AbortController();
+  setTimeout(() => c.abort(Object.assign(new Error("Timed out"), {name:"TimeoutError"})), ms);
+  return c.signal;
+}
+function aiAnySignal(signals) {
+  if (typeof AbortSignal.any === "function") return AbortSignal.any(signals);
+  const c = new AbortController();
+  for (const s of signals) {
+    if (s.aborted) { c.abort(s.reason); break; }
+    s.addEventListener("abort", () => c.abort(s.reason), {once:true});
+  }
+  return c.signal;
+}
 async function requestAi(body,provider,signal) {
-  const limit = AbortSignal.timeout ? AbortSignal.timeout(window.__rwAiTimeoutMs || AI_TIMEOUT_MS) : null;
-  const both = signal && limit && AbortSignal.any ? AbortSignal.any([signal, limit]) : signal || limit || undefined;
+  const limit = aiTimeoutSignal(window.__rwAiTimeoutMs || AI_TIMEOUT_MS);
+  const both = signal ? aiAnySignal([signal, limit]) : limit;
   let r;
   const startedAt = Date.now(), task = String(body?.task || "ai").replace(/[^\w-]/g, "").slice(0, 30);
   const memoryScope=body?.task==="coach" ? window.RWMemoryClient?.getState?.().ownerScope : null;
@@ -1393,7 +1418,7 @@ function watchSummary() {
   // today's planned workout can be started from the watch.
   const extra = window.RW_NATIVE?.watchHealth ? {healthSave:S.settings.saveWorkoutsToHealth === true,
     canStart:!ACTIVE && !!day && nx?.inDays === 0} : {};
-  return {rev:++watchStateRev, today, live, ...extra,
+  return {today, live, ...extra,
     ...(lastEndedWorkoutId && !ACTIVE ? {endedWorkoutId:lastEndedWorkoutId} : {}),
     ...(lastWatchAck ? {ackActionId:lastWatchAck.id, ackStatus:lastWatchAck.status, ackMessage:lastWatchAck.message || ""} : {}),
     // Several queued taps can be applied in one go; the watch needs every receipt, not only the last one.
@@ -1933,13 +1958,37 @@ function pushLiveActivity() {
     native({type:"liveActivity", ...state});
   } catch {}
 }
+// Talk to Coach on the watch goes straight from the watch to the server (so it works with the iPhone locked or
+// away). The watch needs: whether the person agreed to AI Coach with OpenAI, the server and access code this app
+// already uses, the units and the Coach's name. Nothing at all is sent without that consent; withdrawing it clears
+// the watch's copy. Stored on the watch in its Keychain, never in the shared watch-face data.
+let lastWatchVoiceConfig = "";
+function pushWatchVoiceConfig() {
+  if (!window.RW_NATIVE?.watchVoice) return;
+  try {
+    const consent = aiReady() && SERVER.provider === "openai" && hasAiConsent("openai") && coachChatKey() !== "chat:locked" && !!(S.settings.aiPass || nativeAppPass());
+    const config = consent ? {consent:true, origin:location.origin, pass:S.settings.aiPass || nativeAppPass(), provider:"openai",
+      units:S.settings.units === "kg" ? "kg" : "lb", coach:String(S.settings.coachName || "Coach").slice(0, 30),
+      // Replies are spoken in the Coach voice chosen on the iPhone, never a different system voice.
+      style:S.voiceStyle || "motivational", voice:RWGuided.voices.includes(legacyCoachVoice()) ? legacyCoachVoice() : "auto",
+      intensity:window.RWPersonalities?.intensityKey?.(S.settings.coachIntensity) || S.settings.coachIntensity || "normal",
+      adult:S.settings.coachAdultLanguage === true} : {consent:false};
+    const text = JSON.stringify(config);
+    if (text === lastWatchVoiceConfig) return;
+    lastWatchVoiceConfig = text;
+    native({type:"watchVoiceConfig", config});
+  } catch {}
+}
 function pushWatchSummary() {
   if (!window.RW_NATIVE?.watch || !appLoaded) return;
+  pushWatchVoiceConfig();
   try {
+    // The revision goes up only when what the watch shows changes. It used to be bumped by every read of the
+    // summary, so no two summaries ever matched and the watch was re-sent the same state on every update.
     const summary = watchSummary(), text = JSON.stringify(summary);
     if (text === lastWatchSummary) return;
     lastWatchSummary = text;
-    native({type:"watchSummary", ...summary});
+    native({type:"watchSummary", rev:++watchStateRev, ...summary});
   } catch {}
 }
 window.addEventListener("rw-watch-reachability", e => {
@@ -2062,6 +2111,9 @@ function render() {
   const odometerDrafts=r==="train"&&lastRoute==="train"?trainOdometerDrafts():null;
   const libraryFilters = r === "library" && lastRoute === "library" ? $("#libMore") : null;
   if (libraryFilters) libMoreOpen = libraryFilters.open;
+  // Logging a set re-draws the workout, and the content above can change height (the warm-up folds away after the
+  // first working set). Keep the exercise you were working on where it was, instead of landing somewhere else.
+  const trainAnchor = r==="train"&&lastRoute==="train" ? trainRenderAnchor() : null;
   $("#view").innerHTML = v();
   if(r==="train")holdSetEntryDuringAddition();
   if (r === "coach") {
@@ -2073,6 +2125,11 @@ function render() {
   if (r === "review" && p) void renderWeeklyCoachReview(p);
   if (bodyDraft) RWBody.restoreDraft(document,bodyDraft);
   if(odometerDrafts?.size)restoreTrainOdometerDrafts(odometerDrafts);
+  if(trainAnchor){
+    const card=document.getElementById("ex-"+trainAnchor.uid);
+    const delta=card?card.getBoundingClientRect().top-trainAnchor.top:0;
+    if(Math.abs(delta)>1)window.scrollBy(0,delta);
+  }
   if (coachDraft) {
     const field=$("#coachIn");
     if(field){
@@ -2569,7 +2626,7 @@ VIEWS.today = () => {
   const coach = `<section class="fp-card fp-coach today-coach today-photo-surface"${photo(cat === "recovery" ? "upper" : "recovery")} aria-label="${esc(cname)}">
     <div class="fp-coach-hd"><span class="fp-coach-av" aria-hidden="true">${ic("coach",22)}<i class="${S.settings.coachMicMuted || !noticeHidden() ? "off" : "on"}"></i></span><div><h3>${esc(cname)}</h3><span class="fp-sub">${noticeHidden() ? micTxt : "Offline · logging still works"}</span></div><a class="fp-icon" href="#settings/coach" aria-label="${esc(cname)} settings">${ic("more",20)}</a></div>
     <div class="today-coach-actions"><button class="fp-btn pri" data-act="liveCoach">${ic("mic",18)} Talk to ${esc(cname)}</button><a class="fp-btn ghost" href="#coach">Chat with ${esc(cname)}</a></div>
-    ${!ACTIVE&&!S.pause&&window.RWProactive?(()=>{const b=RWProactive.dailyBriefing({state:S,program:p,sessions:SESS,active:ACTIVE,nextPlanned:nx,missed,reminders:workoutReminders,now:+now});return `<p class="small mute" style="margin:6px 0 0">${esc(b.summary)} <a class="fp-link" href="#coachcenter">Coach insights</a></p>`;})():""}
+    ${!ACTIVE&&!S.pause&&window.RWProactive?(()=>{const b=RWProactive.dailyBriefing({state:S,program:p,sessions:SESS,active:ACTIVE,nextPlanned:nx,missed,reminders:workoutReminders,now:+now});return `<p class="small mute" style="margin:6px 0 0">${esc(b.summary)} <a class="fp-link fp-inline" href="#coachcenter">Coach insights</a></p>`;})():""}
     ${!ACTIVE&&!S.pause&&window.RWProgramStudio?.hasReviewEvidence(p,SESS,+now)?'<a class="fp-btn ghost" href="#planstudio/adapt">Review recent training</a>':""}
   </section>`;
   return `<div class="today-dashboard">${renderOwnerLaunchBanner()}${dash}
@@ -2882,7 +2939,7 @@ VIEWS.plan = () => {
     .sort((a,b)=>b.archivedAt-a.archivedAt);
   const libraryAction = (saved,action,label) => `<button class="btn sm${action==="switchPlan"?"":" ghost"}" data-act="${action}" data-id="${esc(saved.id)}" aria-label="${esc(label)} ${esc(saved.name)}">${label}</button>`;
   const evidenceLink = saved => `<a class="small fp-link" href="#programscience/1/${encodeURIComponent(saved.id)}" aria-label="Scientific review for ${esc(saved.name)}">Scientific review</a>`;
-  const planActions = `<div class="row plan-library-actions"><a class="btn sm pri" href="#build">Build a program</a><a class="btn sm" href="#planimport">Import a training plan</a>${p ? "" : '<a class="btn sm" href="#build/manual">Build my own</a>'}<a class="btn sm" href="#fitnesstests">Fitness test preparation</a></div>`;
+  const planActions = `<div class="row plan-library-actions"><a class="btn sm${p ? "" : " pri"}" href="#build">Build a program</a><a class="btn sm" href="#planimport">Import a training plan</a>${p ? "" : '<a class="btn sm" href="#build/manual">Build my own</a>'}<a class="btn sm" href="#fitnesstests">Fitness test preparation</a></div>`;
   const savedPlans = `<section class="card stack saved-plans" aria-labelledby="savedPlansHeading">
     <h2 id="savedPlansHeading" tabindex="-1">Saved plans</h2>
     ${plans.length ? `<div class="list">${plans.map(saved => `<div class="li saved-plan">
@@ -2899,6 +2956,8 @@ VIEWS.plan = () => {
   if (!p) return `<div class="stack plan-view"><h1>Plans</h1>${planActions}${savedPlans}</div>`;
   const current = curWeek(), wk = planWeek || current, block = blockFor(p,wk);
   const days = block.days.slice().sort((a,b) => (a.dow+6)%7 - (b.dow+6)%7);
+  // One red Start: the next planned workout. The other days start the same way with a quieter button.
+  const upNext = nextPlanned(p);
   return `<div class="stack plan-view">
     ${planFinishedCard(p)}
     <section class="card plan-overview" aria-label="Active plan">
@@ -2910,7 +2969,7 @@ VIEWS.plan = () => {
     </section>
     <section class="card studio-entry" aria-label="Plan studio">
       <div><h2>Plan studio</h2><p class="mute">Review changes from your workout logs or rebuild upcoming workouts around your locks.</p></div>
-      <a class="btn pri" href="#planstudio">Open plan studio</a>
+      <a class="btn" href="#planstudio">Open plan studio</a>
     </section>
     <section class="stack plan-schedule" aria-labelledby="scheduleHeading">
       <div class="row between plan-section-heading"><div><h2 id="scheduleHeading">Training schedule</h2><span class="small mute">Week ${wk} of ${p.weeksTotal} · ${esc(block.name)}</span></div>
@@ -2925,7 +2984,7 @@ VIEWS.plan = () => {
         };
         return `<div class="card plan-session">
         <div class="row between plan-session-head"><div><span class="tag">${DOWL[d.dow]}</span><h3>${esc(d.name)}</h3><span class="small mute">${d.items.filter(i=>i.kind!=="warmup").length} exercise${d.items.filter(i=>i.kind!=="warmup").length===1 ? "" : "s"} · about ${estMinutes(d)} min</span></div>
-        <div class="row"><a class="btn sm" href="#edit/${wk}:${d.dow}">Edit</a><button class="btn sm pri" data-act="startDay" data-dow="${d.dow}" data-wk="${wk}">Start</button></div></div>
+        <div class="row"><a class="btn sm" href="#edit/${wk}:${d.dow}">Edit</a><button class="btn sm${upNext&&upNext.wk===wk&&upNext.day?.dow===d.dow?" pri":""}" data-act="startDay" data-dow="${d.dow}" data-wk="${wk}">Start</button></div></div>
         ${(window.RWWorkoutPhases?.targetSummary(d,Object.keys(phaseBookends))||[]).map(t=>`<p class="small mute">${esc(t)}</p>`).join("")}
         <div class="list plan-exercises">${phaseRow("warmup")}${d.items.map(it => {
           const perSet = window.RWCoachActions?.setTargetsSummary?.(it, S.settings.units), perSetRows = perSet && window.RWCoachActions.activeSetTargets(it, S.settings.units);
@@ -4950,15 +5009,15 @@ VIEWS.train = () => {
     <div class="row train-tools">
       <button class="btn sm" data-act="addEx">${ic("plus",18)} Add exercise</button>
       <button class="btn sm" data-act="adjust">Adjust today</button>
-      <button type="button" id="workoutGuidanceToggle" class="btn sm ${guide.enabled()?"pri":"ghost"}" role="switch" aria-label="Guided Coach" aria-checked="${!!guide.enabled()}" data-act="guideToggle">Guided Coach ${guide.enabled()?"on":"off"}</button>
+      <button type="button" id="workoutGuidanceToggle" class="btn sm ${guide.enabled()?"pri":""}" role="switch" aria-label="Guided Coach" aria-checked="${!!guide.enabled()}" data-act="guideToggle">Guided Coach ${guide.enabled()?"on":"off"}</button>
       ${guide.enabled() ? "" : '<button class="btn sm" data-act="liveCoach">Talk to Coach</button>'}
     </div>
+    <div class="row train-secondary">
+      <button class="btn sm ghost" data-act="workoutNotes">${A.workoutNote ? "Edit workout notes" : "Workout notes"}</button>
+      <a class="btn sm ghost" href="#plan">Switch plan</a>
+      <button class="btn sm ghost" data-act="cancelW">Discard</button>
+    </div>
   </section>
-  <div class="row train-secondary">
-    <button class="btn sm ghost" data-act="workoutNotes">${A.workoutNote ? "Edit workout notes" : "Workout notes"}</button>
-    <a class="btn sm ghost" href="#plan">Switch plan</a>
-    <button class="btn sm ghost" data-act="cancelW">Discard</button>
-  </div>
   ${A.outdoorRun ? '<div class="card row between"><b>Outdoor GPS</b><button class="btn sm" data-act="resumeRun">Open run tracker</button></div>' : ""}
   ${A.equipmentToday?.version===1 ? `<p class="small mute">Equipment confirmed for this workout: ${esc(confirmedEquipment(A.equipmentToday.available).map(k=>RW.EQUIP[k]).join(", ")||"bodyweight only")}.</p>` : ""}
   ${(A.adjustLog || []).length ? `<p class="small mute" style="margin:0">Adjusted today: ${A.adjustLog.map(x => esc(x.title)).join("; ")}</p>` : ""}
@@ -5023,6 +5082,14 @@ for(const name of ["pointerdown","touchmove","wheel","keydown","input","focusin"
   document.addEventListener(name,event=>{
     if(event.isTrusted&&route()==="train")trainViewportInteraction++;
   },{capture:true,passive:true});
+}
+// The exercise card being worked on (the one holding the tapped control, or the one in view) and where it sits.
+function trainRenderAnchor(){
+  if(!ACTIVE||!(window.scrollY>1)||$("#sheet"))return null;
+  const own=document.activeElement?.closest?.('[id^="ex-"]');
+  const cards=ACTIVE.exercises.map(e=>document.getElementById("ex-"+e.uid)).filter(Boolean);
+  const card=own&&cards.includes(own)?own:cards.find(c=>{const b=c.getBoundingClientRect();return b.bottom>120&&b.top<window.innerHeight*.65;});
+  return card?{uid:card.id.slice(3),top:card.getBoundingClientRect().top}:null;
 }
 function rememberTrainViewport(){
   if(trainViewportWidth!==window.innerWidth)return;
@@ -5558,7 +5625,7 @@ function exCard(e, ei) {
     <div class="tgt">${e.target ? `Target ${[`${esc(e.target.sets)} × ${esc(e.target.reps)}`, esc(e.target.load || ""), e.target.rest ? `rest ${restLabel(e.target.rest)}` : ""].filter(Boolean).join(" · ")}` : "No target — log what you do"}${e.target?.tempo ? ` · tempo ${esc(e.target.tempo)}` : ""}${e.target && e.target.note ? `<br>${esc(e.target.note)}` : ""}${swapped ? `<br><span class="tag warn">Swapped today only</span>` : ""}</div></div>
     <button class="iconbtn" data-act="exMenu" data-ei="${ei}" aria-label="Options for ${esc(e.name)}"><svg viewBox="0 0 24 24" fill="currentColor"><circle cx="5" cy="12" r="2"/><circle cx="12" cy="12" r="2"/><circle cx="19" cy="12" r="2"/></svg></button></div>
     ${["warmup","cooldown"].filter(phase=>window.RWWorkoutPhases?.exercisePhaseRoutine?.(e,phase)?.every(({id})=>phaseActivityFits(ACTIVE,id))&&liftPhaseReady(ACTIVE,e,phase)).map(phase=>`<button class="btn sm" data-act="showLiftPhase" data-phase="${phase}" data-ei="${ei}">View optional ${liftPhaseLabel(phase)} steps</button>`).join("")}
-    ${canSetWorkoutLoadLimit(e)?`<div class="row">${limit?`<span class="small mute">Equipment limit today: ${limit.weight} ${limit.unit}.</span>`:""}<button class="btn sm ghost" data-act="workoutLoadLimit" data-ei="${ei}">${limit?"Edit equipment limit":"Set equipment limit"}</button>${limit&&e.sets.some(z=>z.t==="n"&&!z.done)?`<button class="btn sm" data-act="underLimitReview" data-ei="${ei}">Review remaining sets</button>`:""}</div>`:""}
+    ${canSetWorkoutLoadLimit(e)?`<div class="row ex-limit">${limit?`<span class="small mute">Equipment limit today: ${limit.weight} ${limit.unit}.</span>`:""}<button class="btn sm ghost" data-act="workoutLoadLimit" data-ei="${ei}">${limit?"Edit equipment limit":"Set equipment limit"}</button>${limit&&e.sets.some(z=>z.t==="n"&&!z.done)?`<button class="btn sm" data-act="underLimitReview" data-ei="${ei}">Review remaining sets</button>`:""}</div>`:""}
     ${limit?`<p class="small" data-workout-limit-warning role="status" ${overLimit?"":"hidden"}>A working weight is above the equipment limit. Review it before your next set.</p>`:""}
     ${previousPartial ? `<p class="small mute" data-last-before-skip>${esc(previousPartial)}</p>` : ""}
     ${e.feedbackAdjustment ? `<p class="small mute">${esc(e.feedbackAdjustment)}</p>` : ""}
@@ -5595,7 +5662,7 @@ function exCard(e, ei) {
     ${e.kind === "cardio" ? healthHeartRate()
       ? `<p class="small mute hr-health" data-hr-health>${ic("heart",14)} ${e.sets.some(z => z.hr) ? e.sets.map((z, si) => z.hr ? `Set ${labs[si]}: ${esc(z.hr)} bpm` : "").filter(Boolean).join(" · ") + " from Apple Health." : "Heart rate comes from Apple Health after you log each set."}</p>`
       : `<div class="stack">${e.sets.map((z, si) => `<label class="f">Avg. heart rate · Set ${labs[si]} (bpm)${z.hrSource === "health" && z.hr ? " · from Apple Health" : ""}<input inputmode="numeric" type="text" maxlength="3" value="${esc(z.hr || "")}" data-in="hr" data-ei="${ei}" data-si="${si}"></label>`).join("")}</div>` : ""}
-    <div class="row"><button class="btn sm" data-act="exerciseFeedback" data-ei="${ei}">${e.feedback ? "Edit feedback" : "How it felt"}</button><button class="btn sm ghost" data-act="addSet" data-ei="${ei}">${ic("plus",16)} ${e.group ? "Add round" : e.sides ? "Add pair" : "Add set"}</button>${e.sets.some(z=>!recordedSet(e,z))? `<button class="btn sm ghost" data-act="swapEx" data-ei="${ei}">Swap exercise</button>`:""}<button class="btn sm ghost" data-act="exerciseRest" data-ei="${ei}">${e.kind==="cardio"?"Cardio setup":"Rest timer"}</button>${e.kind === "strength" || e.kind === "time" || e.kind === "carry" ? `<button class="btn sm ghost" data-act="setOptions" data-ei="${ei}">Set options</button>` : ""}${e.kind === "strength" ? `<button class="btn sm ghost" data-act="warmups" data-ei="${ei}">Warm-ups</button>` : ""}<button class="btn sm ghost" data-act="platesFor" data-ei="${ei}">${ic("calc",16)} Weight calculator</button><button class="btn sm ghost" data-act="busy" data-ei="${ei}">Equipment busy</button>${["bodyweight-squat","push-up","plank","barbell-bench-press","conventional-deadlift"].includes(e.exId) ? `<a class="btn sm ghost" href="#camera/${esc(e.exId)}">${ic("camera",16)} Check my form</a>` : ""}</div>
+    <div class="row"><button class="btn sm" data-act="exerciseFeedback" data-ei="${ei}">${e.feedback ? "Edit feedback" : "How it felt"}</button><button class="btn sm ghost" data-act="addSet" data-ei="${ei}">${ic("plus",16)} ${e.group ? "Add round" : e.sides ? "Add pair" : "Add set"}</button>${removableSetTail(e) ? `<button class="btn sm ghost" data-act="removeSet" data-ei="${ei}">${e.sides ? "Remove pair" : "Remove set"}</button>` : ""}${e.sets.some(z=>!recordedSet(e,z))? `<button class="btn sm ghost" data-act="swapEx" data-ei="${ei}">Swap exercise</button>`:""}<button class="btn sm ghost" data-act="exerciseRest" data-ei="${ei}">${e.kind==="cardio"?"Cardio setup":"Rest timer"}</button>${e.kind === "strength" || e.kind === "time" || e.kind === "carry" ? `<button class="btn sm ghost" data-act="setOptions" data-ei="${ei}">Set options</button>` : ""}${e.kind === "strength" ? `<button class="btn sm ghost" data-act="warmups" data-ei="${ei}">Warm-ups</button>` : ""}<button class="btn sm ghost" data-act="platesFor" data-ei="${ei}">${ic("calc",16)} Weight calculator</button><button class="btn sm ghost" data-act="busy" data-ei="${ei}">Equipment busy</button>${["bodyweight-squat","push-up","plank","barbell-bench-press","conventional-deadlift"].includes(e.exId) ? `<a class="btn sm ghost" href="#camera/${esc(e.exId)}">${ic("camera",16)} Check my form</a>` : ""}</div>
   </div>`;
 }
 function runClock(seconds) {
@@ -7029,6 +7096,36 @@ function tickFn() {
   }
   if (!t && route() === "train") $("#thumbbar")?.insertAdjacentHTML("afterbegin", timerHtml());
   const tl = $("#tleft"); if (tl) tl.textContent = `${Math.floor(left / 60)}:${pad(left % 60)}`;
+}
+// Keep other apps' music playing (owner report 2026-12-22: gym music cutting out and turning off). In the iPhone
+// app, a sound this page plays (timer tone, voice preview) is main media by default, and iOS stops Apple Music or
+// Spotify for it. While the phone reports another app playing, the page's own sounds are mixed under that music
+// instead ("ambient"; they follow the silent switch, the music keeps going). Read-only check, every 10 seconds
+// during a workout or with the music sheet open; no audio session is changed from here otherwise.
+let otherAppAudio=null, audioProbeSeq=0;
+function applyMusicSafeAudioSession(){
+  const session=navigator.audioSession;
+  if(!session||typeof session.type!=="string")return;
+  const want=otherAppAudio===true?"ambient":"auto";
+  if(session.type!==want){try{session.type=want;}catch{}}
+}
+function probeOtherAppAudio(){
+  if(!window.RW_NATIVE?.appleMusic||!window.ReactNativeWebView||document.hidden||!navigator.audioSession)return;
+  if(!ACTIVE&&!document.querySelector("#rwNowToggle"))return;
+  const id="audio-"+Date.now()+"-"+(++audioProbeSeq);
+  const receive=event=>{
+    if(event.detail?.id!==id)return;
+    window.removeEventListener("rw-audio-probe",receive);
+    if(typeof event.detail.other==="boolean"){otherAppAudio=event.detail.other;applyMusicSafeAudioSession();}
+  };
+  window.addEventListener("rw-audio-probe",receive);
+  setTimeout(()=>window.removeEventListener("rw-audio-probe",receive),2000);
+  native({type:"audioProbe",id});
+}
+if(typeof setInterval==="function"&&typeof setTimeout==="function"){
+  setInterval(probeOtherAppAudio,10000);
+  window.addEventListener?.("rw-music-started",()=>setTimeout(probeOtherAppAudio,800));
+  document.addEventListener?.("visibilitychange",()=>{if(!document.hidden)setTimeout(probeOtherAppAudio,300);});
 }
 let actx = null;
 function armWorkoutAudio(allowCreate=false){
@@ -10554,6 +10651,14 @@ function resumeWorkoutReviews(preferred=null,priorityOnly=false,allowNetworkRetr
   })();
 }
 document.addEventListener("visibilitychange",()=>{if(!document.hidden)resumeWorkoutReviews(null,false,false);});
+// The sets "Remove set" takes off: the last working set (or the last left/right pair), only while nothing is recorded
+// in it and at least one other working set stays. Logged sets are changed or removed from the set itself, never here.
+function removableSetTail(e) {
+  if (!e || e.group || !Array.isArray(e.sets)) return null;
+  const count = e.sides ? 2 : 1, tail = e.sets.slice(-count), working = e.sets.filter(z => z.t !== "w").length;
+  if (tail.length < count || working <= count || tail.some(z => z.t === "w" || z.done || recordedSet(e, z))) return null;
+  return tail;
+}
 function recordedSet(exercise, set) {
   return set.done || (exercise.kind === "cardio" && !set.excludeFromWorkout &&
     (Number(set.min) > 0 || Number(set.hr) > 0 || parseFloat(set.dist) > 0));
@@ -10775,6 +10880,8 @@ function cardioWeeklyTrendCard(){
       <span class="small mute">This week ${conv(h[0].km)} ${du}${h[0].pace?` · avg ${E.formatTime(miles?h[0].pace*1.609344:h[0].pace)} per ${du}`:""} · best week ${conv(max)} ${du}</span></div>`;}).join("")}</section>`;
 }
 function renderMachineDistanceHistory(series){
+  // No empty card for people who don't do cardio; cardio users still see how to start the history.
+  if(!series.length&&!SESS.some(s=>(s.exercises||[]).some(e=>e.kind==="cardio")))return "";
   if(!series.length)return `<section class="card stack" aria-label="Machine distance history"><h3>Machine distance history</h3><p class="small mute">No comparable machine distances yet. To include a workout, enter the starting counter and matching readings in Train or History.</p></section>`;
   const current=series.find(s=>s.key===progressMachineKey)||series[0];
   progressMachineKey=current.key;
@@ -10944,7 +11051,7 @@ VIEWS.progress = () => {
   <div class="cal" role="group" aria-label="Workout calendar for ${esc(m.toLocaleDateString(undefined,{month:"long",year:"numeric"}))}">${["M","T","W","T","F","S","S"].map(d => `<span class="ch">${d}</span>`).join("")}${Array(startPad).fill("<span></span>").join("")}${Array.from({length:daysIn}, (_, i) => { const k = ymd(new Date(m.getFullYear(), m.getMonth(), i + 1)); const s = byDay[k]; return s ? `<a class="cd on" href="#session/${s[0].id}" aria-label="${esc(k)}: ${esc(s.map(x => x.name).join(", "))}">${i + 1}</a>` : `<span class="cd ${k === trainingDay() ? "today" : ""}">${i + 1}</span>`; }).join("")}</div></div>
   <div class="card"><h3>Consistency</h3><p class="small mute" style="margin:2px 0 8px">Logged workouts per week, last 12 weeks. Days only marked done don’t count.</p><div id="consFig" class="barfig"></div></div>
   <div class="card"><h3>Weekly volume</h3><p class="small mute" style="margin:2px 0 8px">Working-set weight × reps (${S.settings.units}), warm-ups excluded</p><div id="volFig" class="barfig"></div></div>
-  <div class="card"><h3>Strength trend</h3>${lifted.length ? `<select id="progEx" aria-label="Exercise for the strength trend" style="margin:8px 0">${lifted.map(id => `<option value="${esc(id)}" ${id === progEx ? "selected" : ""}>${esc(loggedLiftName(id))}</option>`).join("")}</select><p class="small mute" style="margin:0 0 6px">Estimated 1RM per session from completed working sets of 1–12 reps. This isn’t a tested max.</p><div id="strengthTrendDetail"></div><div class="fig" id="exFig"></div>` : `<p class="mute">Log a workout to see trends.</p>`}</div>
+  <div class="card"><h3>Strength trend</h3>${lifted.length ? `<select id="progEx" class="fit-select" aria-label="Exercise for the strength trend" style="margin:8px 0">${lifted.map(id => `<option value="${esc(id)}" ${id === progEx ? "selected" : ""}>${esc(loggedLiftName(id))}</option>`).join("")}</select><p class="small mute" style="margin:0 0 6px">Estimated 1RM per session from completed working sets of 1–12 reps. This isn’t a tested max.</p><div id="strengthTrendDetail"></div><div class="fig" id="exFig"></div>` : `<p class="mute">Log a workout to see trends.</p>`}</div>
   ${cardioWeeklyTrendCard()}
   ${renderMachineDistanceHistory(machineDistanceSeries())}
   ${progressEstimatedBests(lifted)}
@@ -11175,7 +11282,7 @@ VIEWS.checkin = () => {
   <header class="card planning-hero">
     <div class="row between"><h1>Weekly check-in</h1><button class="btn sm" data-act="pastWorkout" data-offset="${off}">Add past workout</button></div>
     <div class="row between"><a class="btn sm week-arrow" href="#checkin/${off - 1}" aria-label="Previous week">‹</a>
-  <p class="mute" style="margin:0">${esc(W.ws.toLocaleDateString(undefined, {month:"short", day:"numeric"}))} – ${esc(addDays(new Date(W.we), -1).toLocaleDateString(undefined, {month:"short", day:"numeric"}))}${W.wkNum && p ? ` · Program week ${W.wkNum}` : ""}</p>
+  <p class="mute" style="margin:0">${esc(W.ws.toLocaleDateString(undefined, {month:"short", day:"numeric"}))} – ${esc(addDays(new Date(W.we), -1).toLocaleDateString(undefined, {month:"short", day:"numeric"}))}${W.wkNum && p ? ` · <span style="white-space:nowrap">Program week ${W.wkNum}</span>` : ""}</p>
       ${off < 0 ? `<a class="btn sm week-arrow" href="#checkin/${off + 1}" aria-label="Next week">›</a>` : '<button class="btn sm week-arrow" aria-label="Next week" disabled>›</button>'}</div>
     <div class="checkin-totals">
       <div><b>${W.done.length}</b><span>Workouts logged</span></div>
@@ -12009,7 +12116,7 @@ VIEWS.library = () => {
   return `<div class="stack library-page" id="libraryRoot">
     <header class="card stack" style="gap:10px">
       <div class="row between wrap">
-        <div><span class="lib-kicker">Forged Performance</span><h1 style="margin:2px 0 0">Library</h1></div>
+        <div><span class="lib-kicker">Your training</span><h1 style="margin:2px 0 0">Library</h1></div>
         <span class="small mute">Programs · Workouts · Exercises</span>
       </div>
       <nav class="seg seg-grid" role="tablist" aria-label="Library sections">
@@ -13083,10 +13190,10 @@ function profileFields(profile, metric, display=profileEntryUnits(null,metric)) 
       <b>Food exclusions</b>${checkboxList("exclusions",Object.fromEntries(RW.FOOD_EXCLUSIONS.map(name => [name,name])),food.exclusions)}
       <label class="f">Other foods to exclude<input name="foodAvoid" maxlength="180" placeholder="Separate foods with commas" value="${esc(food.avoid)}"></label>
       <label class="f">Budget, cooking time or preferred foods<input name="foodNeeds" maxlength="180" placeholder="Example: quick lunches, low-cost staples" value="${esc(food.needs)}"></label>
-      <div class="grid2">${numeric("calories","Daily calorie target (optional)",1,10000,1,food.calories)}${numeric("protein","Daily protein target (g, optional)",1,500,1,food.protein)}</div>
+      <div class="grid2">${numeric("calories","Daily calorie target (optional)",1,10000,1,food.calories)}${numeric("protein","Daily protein target (g, optional)",1,500,1,food.protein)}${numeric("carbs","Daily carb target (g, optional)",1,1000,1,food.carbs)}${numeric("fat","Daily fat target (g, optional)",1,400,1,food.fat)}</div>
       <p class="small mute">Add targets you already follow. If you need a personalized weight-management estimate, see the <a href="https://www.niddk.nih.gov/health-information/weight-management/body-weight-planner" rel="noreferrer">NIDDK Body Weight Planner</a>.</p>
     </section>
-    <div class="row"><button class="btn pri">Save fitness profile</button></div>
+    <div class="row profile-save"><button class="btn pri">Save fitness profile</button></div>
   </form>`;
 }
 VIEWS.profile = () => `<div class="stack"><h1>Fitness profile</h1><p class="mute">Your profile is saved on this device. Workout and meal planners use relevant details when you request AI help and have allowed AI features.</p><nav class="profile-jump" aria-label="Profile sections">${[["pf-goals","Goals"],["pf-equipment","Equipment"],["pf-body","Body"],["pf-limits","Limitations"],["pf-food","Food"]].map(([id,label])=>`<button type="button" class="btn sm" data-act="profileJump" data-to="${id}">${label}</button>`).join("")}</nav>${profileFields(S.profile,S.settings.units === "kg",profileEntryUnits(S.settings,S.settings.units === "kg"))}</div>`;
@@ -13114,7 +13221,7 @@ function profileFromForm(form, metric, previous, display=profileEntryUnits(null,
     noWeights:form.has("noWeights"), activityNotes:text("activityNotes",320),
     limits:selected("limits",Object.keys(FITNESS_LIMITS)), noBodyweight:form.has("noBodyweight"), avoid:text("avoid",220), limitNotes:text("limitNotes",400),
     foodPreferences:{diet:select("diet",RW.FOOD_STYLES,"any"), exclusions:selected("exclusions",RW.FOOD_EXCLUSIONS),
-      avoid:text("foodAvoid",180), needs:text("foodNeeds",180), calories:number("calories"), protein:number("protein")}};
+      avoid:text("foodAvoid",180), needs:text("foodNeeds",180), calories:number("calories"), protein:number("protein"), carbs:number("carbs"), fat:number("fat")}};
 }
 VIEWS.profile.after = () => {
   const form = $("#fitnessProfile");
@@ -13741,7 +13848,7 @@ VIEWS.help = () => {
   const outbox = (S.reportOutbox || []).slice().reverse();
   const label = {draft:"Draft", sent:"Sent", failed:"Waiting to send", not_collected:"Not collected by this server", invalid:"Needs editing"};
   return `<div class="stack"><h1>Help & status</h1>
-  <div class="card row between"><span><b>Learning Center</b><span class="small mute"> Step-by-step guides, tutorials and a hands-free practice workout</span></span><a class="btn" href="#learn">Open</a></div>
+  <nav class="card settings-links" aria-label="Learning Center"><a class="li settings-link" href="#learn"><span class="grow"><b>Learning Center</b><span class="small mute">Step-by-step guides, tutorials and a hands-free practice workout</span></span>${ic("chev",18)}</a></nav>
   <div class="card stack"><div class="row between"><h3>Service status</h3><button class="btn sm" data-act="statusCheck">Check again</button></div>${SERVER.healthAt ? `<p class="small mute" style="margin:0">Checked at ${esc(new Date(SERVER.healthAt).toLocaleTimeString())}</p>` : ""}<div class="list">
     ${row(online, "Internet connection", online ? "This device reports a connection." : "Offline. Logging, timers, plans and history keep working; AI replies and premium speech need a connection.")}
     ${row(h ? true : SERVER.healthAt ? false : null, "BeyondRep server", h ? "Reachable." : SERVER.healthAt ? "Couldn’t reach the server. Your workouts are saved on this device." : "Not checked yet.")}
@@ -14267,12 +14374,8 @@ VIEWS.recovery = () => {
       ${ACTIVE && assess.recommendation.volumeMultiplier < 1 ? `<div class="row"><button type="button" class="btn sm pri" id="applyRecoveryTrimBtn">Apply recovery adjustment to active workout</button></div>` : ""}
     </section>` : ""}
     <form id="recoveryCheckInForm" class="card stack"><h3>Daily check-in</h3>
-      <div class="grid2">
-        <label class="f">Fatigue (1–5)<input type="number" min="1" max="5" id="recFatigue" value="${Number(checkIn.fatigue || 2)}"></label>
-        <label class="f">Soreness (1–5)<input type="number" min="1" max="5" id="recSoreness" value="${Number(checkIn.soreness || 2)}"></label>
-        <label class="f">Stress (1–5)<input type="number" min="1" max="5" id="recStress" value="${Number(checkIn.stress || 2)}"></label>
-        <label class="f">Sleep (hours)<input type="number" min="0" max="16" step="0.5" id="recSleep" value="${Number(checkIn.sleepHours ?? 7)}"></label>
-      </div>
+      ${[["recFatigue","Fatigue",checkIn.fatigue],["recSoreness","Soreness",checkIn.soreness],["recStress","Stress",checkIn.stress]].map(([id,label,v])=>{const val=Math.min(5,Math.max(1,Math.round(Number(v||2))));return `<div class="f rec-scale"><span id="${id}Label">${label}</span><input type="hidden" id="${id}" value="${val}"><div class="seg" role="group" aria-labelledby="${id}Label">${[1,2,3,4,5].map(n=>`<button type="button" data-rec-scale="${id}" data-val="${n}" class="${n===val?"on":""}" aria-pressed="${n===val}" aria-label="${label} ${n} of 5">${n}</button>`).join("")}</div><span class="rec-scale-ends small mute"><span>Low</span><span>High</span></span></div>`;}).join("")}
+      <label class="f">Sleep (hours)<input type="number" inputmode="decimal" min="0" max="16" step="0.5" id="recSleep" value="${Number(checkIn.sleepHours ?? 7)}"></label>
       <label class="switch"><input type="checkbox" id="recPain" ${checkIn.pain ? "checked" : ""}> Experiencing joint or sharp pain</label>
       <div class="row"><button type="submit" class="btn pri">Save check-in</button></div>
     </form>
@@ -14283,6 +14386,11 @@ VIEWS.recovery = () => {
 };
 VIEWS.recovery.after = () => {
   const form = $("#recoveryCheckInForm");
+  form?.querySelectorAll("[data-rec-scale]").forEach(b => b.onclick = () => {
+    const input = $("#" + b.dataset.recScale);
+    if (input) input.value = b.dataset.val;
+    b.parentElement.querySelectorAll("button").forEach(x => { const on = x === b; x.classList.toggle("on", on); x.setAttribute("aria-pressed", String(on)); });
+  });
   if (form) form.onsubmit = async e => {
     e.preventDefault();
     S.recoveryCheckIn = {
@@ -14349,7 +14457,7 @@ VIEWS.coachmemory = () => {
       <button class="btn sm" data-act="memEdit" data-id="${esc(e.id)}">Edit</button><button class="btn sm ghost" data-act="memDel" data-id="${esc(e.id)}" aria-label="Delete ${esc(e.text)}">Delete</button></div>`).join("")}</div>`
       : `<p class="small mute" style="margin:0">Nothing yet. Add a note, or tell Coach during a workout, e.g. “I hate burpees” or “remember that I prefer machines”.</p>`}
     <form id="memAdd" class="stack" style="gap:6px"><label class="f">Add a note<input type="text" id="memText" maxlength="${RWMemory.MAX_TEXT}" placeholder="e.g. I like the bike for cardio"></label>
-      <div class="row"><select id="memKind" aria-label="Note type">${Object.entries(RWMemory.KINDS).map(([k,l]) => `<option value="${k}">${l}</option>`).join("")}</select><input type="date" id="memUntil" aria-label="End date (optional)" title="Leave empty for permanent"><button class="btn pri">Save note</button></div></form></div>
+      <div class="row"><select id="memKind" class="fit-select" aria-label="Note type">${Object.entries(RWMemory.KINDS).map(([k,l]) => `<option value="${k}">${l}</option>`).join("")}</select><input type="date" id="memUntil" aria-label="End date (optional)" title="Leave empty for permanent"><button class="btn pri">Save note</button></div></form></div>
   ${richMems.length ? `<div class="card stack"><div class="row between"><h3>Remembered from conversations</h3><span class="small mute">${richMems.length}</span></div>
     <div class="list">${richMems.map(e => `<div class="li"><span class="grow"><b>${esc(e.text)}</b><span class="small mute">${esc(catLabel(e.category))} · ${esc(e.scope === "temporary" && e.until ? `until ${e.until}` : "permanent")}${e.channel && e.channel !== "ui" ? ` · via ${esc(e.channel)}` : ""} · updated ${esc(when(e.updated))}</span></span>
       <button class="btn sm" data-act="memV2Edit" data-id="${esc(e.id)}">Edit</button><button class="btn sm ghost" data-act="memV2Del" data-id="${esc(e.id)}" aria-label="Delete ${esc(e.text)}">Delete</button></div>`).join("")}</div></div>` : ""}
@@ -14393,7 +14501,7 @@ async function coachMemoryAction(act, b) {
   if (act === "memEdit") {
     const entry = RWMemory.normalize(coachLegacyNotes()).find(e => e.id === b.dataset.id); if (!entry) return;
     const view = sheet(`<h3>Edit note</h3><label class="f">Note<input type="text" id="memEditText" maxlength="${RWMemory.MAX_TEXT}" value="${esc(entry.text)}"></label>
-      <select id="memEditKind" aria-label="Note type">${Object.entries(RWMemory.KINDS).map(([k,l]) => `<option value="${k}" ${k === entry.kind ? "selected" : ""}>${l}</option>`).join("")}</select>
+      <select id="memEditKind" class="fit-select" aria-label="Note type">${Object.entries(RWMemory.KINDS).map(([k,l]) => `<option value="${k}" ${k === entry.kind ? "selected" : ""}>${l}</option>`).join("")}</select>
       <label class="f">End date (leave blank for permanent)<input type="date" id="memEditUntil" value="${esc(entry.until || "")}"></label>
       <div class="row"><button class="btn pri" id="memEditSave">Save</button><button class="btn" data-act="close">Cancel</button></div>`);
     view.querySelector("#memEditSave").onclick = async () => {
@@ -14970,7 +15078,7 @@ VIEWS.settings = () => { const st = S.settings; const tg = (k, l) => `<label cla
     ["settingsAI","AI & privacy","you"],["settingsData","Backups","more"]];
   return `<div class="stack settings-page"><header class="card settings-overview">
     <div class="row between"><h1>Settings</h1><a class="btn sm" href="#profile">Fitness profile</a></div>
-    <div class="row between settings-version"><span class="small mute">Web ${esc(currentWebBuild())}${SERVER.commit ? " (" + esc(SERVER.commit) + ")" : ""}${window.RW_NATIVE?.version ? " · iPhone app " + esc(window.RW_NATIVE.version) + (window.RW_NATIVE.build ? " (" + esc(window.RW_NATIVE.build) + ")" : "") : ""}${SERVER.web && currentWebBuild() !== SERVER.web ? " · update ready" : ""} · updates install automatically</span><button class="btn sm ghost" data-act="reloadBuild">Reload app update</button></div>
+    <div class="row between settings-version"><span class="small mute" title="Web build ${esc(currentWebBuild())}">Version ${esc(currentWebBuild().slice(0,7))}${SERVER.commit ? " (" + esc(SERVER.commit) + ")" : ""}${window.RW_NATIVE?.version ? " · iPhone app " + esc(window.RW_NATIVE.version) + (window.RW_NATIVE.build ? " (" + esc(window.RW_NATIVE.build) + ")" : "") : ""}${SERVER.web && currentWebBuild() !== SERVER.web ? " · update ready" : ""} · updates install automatically</span><button class="btn sm ghost" data-act="reloadBuild">Reload app update</button></div>
   </header>
   <nav class="settings-shortcuts" aria-label="Settings sections">${sections.map(([id,label,icon])=>`<button type="button" class="btn" data-settings-jump="${id}">${ic(icon,18)} ${label}</button>`).join("")}</nav>
   <div class="card stack"><h3 id="settingsTraining" tabindex="-1">Workout day</h3><label class="f">Start of workout day<input type="time" id="workoutDayStartSetting" value="${RWDB.workoutDayStart(S)}"></label><p class="small mute">Defaults to midnight. For night shifts, set 03:00 to keep the previous workout day until 3 AM local time. You can also ask Coach to change this setting. This does not change nutrition dates, logged timestamps or reminder times.</p></div>
@@ -14988,12 +15096,12 @@ VIEWS.settings = () => { const st = S.settings; const tg = (k, l) => `<label cla
   ${premiumBridge.musicSourceSettingsMarkup()}
   <div class="card stack"><h3 id="settingsAppearance" tabindex="-1">Appearance &amp; Layout</h3>
     <div class="grid2">
-      <label class="f">Theme<select id="appearanceSetting">${[["system","Match my phone"],["dark","Dark (Forged)"],["amoled","AMOLED Black (Pure)"],["light","Light (Platinum)"]].map(([v, l]) => `<option value="${v}" ${(S.settings.appearance || "system") === v ? "selected" : ""}>${l}</option>`).join("")}</select></label>
-      <label class="f">Accent color<select id="accentColorSetting">${[["crimson","Forged Crimson"],["silver","Titanium Silver"],["cobalt","Cobalt Blue"],["emerald","Emerald"],["amber","Amber Gold"]].map(([v, l]) => `<option value="${v}" ${(S.settings.accentColor || "crimson") === v ? "selected" : ""}>${l}</option>`).join("")}</select></label>
+      <label class="f">Theme<select id="appearanceSetting">${[["system","Match my phone"],["dark","Dark"],["amoled","AMOLED Black (Pure)"],["light","Light (Platinum)"]].map(([v, l]) => `<option value="${v}" ${(S.settings.appearance || "system") === v ? "selected" : ""}>${l}</option>`).join("")}</select></label>
+      <label class="f">Accent color<select id="accentColorSetting">${[["crimson","Crimson"],["silver","Titanium Silver"],["cobalt","Cobalt Blue"],["emerald","Emerald"],["amber","Amber Gold"]].map(([v, l]) => `<option value="${v}" ${(S.settings.accentColor || "crimson") === v ? "selected" : ""}>${l}</option>`).join("")}</select></label>
       <label class="f">Text size<select id="textSizeSetting">${TEXT_SIZES.map(([v, l]) => `<option value="${v}" ${(S.settings.textSize || "standard") === v ? "selected" : ""}>${l}</option>`).join("")}</select></label>
       <label class="f">Layout density<select id="layoutDensitySetting">${[["comfortable","Comfortable"],["compact","Compact"]].map(([v, l]) => `<option value="${v}" ${(S.settings.layoutDensity || "comfortable") === v ? "selected" : ""}>${l}</option>`).join("")}</select></label>
     </div>
-    <label class="f">Workout screen detail<select id="workoutDisplayModeSetting">${[["detailed","Detailed (metrics, demos & Coach tips)"],["simple","Simplified (sets, weights & rest timer)"]].map(([v, l]) => `<option value="${v}" ${(S.settings.workoutDisplayMode || "detailed") === v ? "selected" : ""}>${l}</option>`).join("")}</select></label>
+    <label class="f">Workout screen detail<select id="workoutDisplayModeSetting">${[["detailed","Detailed"],["simple","Simplified"]].map(([v, l]) => `<option value="${v}" ${(S.settings.workoutDisplayMode || "detailed") === v ? "selected" : ""}>${l}</option>`).join("")}</select></label><p class="small mute" style="margin:0">Detailed shows metrics, demos and Coach tips. Simplified shows sets, weights and the rest timer.</p>
     <label class="switch"><input type="checkbox" id="reducedMotionSetting" ${S.settings.reducedMotion ? "checked" : ""}> Reduced motion (minimize transitions &amp; animations)</label>
     <div class="row"><button type="button" class="btn sm" data-act="customizeToday">Customize Today dashboard</button><button type="button" class="btn sm ghost" id="resetAppearanceBtn">Reset appearance defaults</button><a class="btn sm ghost" href="forged-intro.html">Preview launch intro</a></div></div>
   <div class="card stack"><h3>Features</h3>${tg("nutritionOn", "Show nutrition")}${tg("bodyOn", "Track body measurements")}</div>
@@ -15011,11 +15119,11 @@ VIEWS.settings = () => { const st = S.settings; const tg = (k, l) => `<label cla
     <label class="f">Encouragement frequency<select id="coachFrequencySetting">${Object.entries(RWPersonalities.frequencyLabels).map(([value,label]) => `<option value="${value}" ${RWPersonalities.frequencyKey(st.coachFrequency) === value ? "selected" : ""}>${label}</option>`).join("")}</select></label>
   </div><p class="small mute" style="margin:0">Intensity changes energy within the style. Pain, injury and safety talk stays calm at every setting.</p>
   <label class="f">Coaching autonomy<select id="coachAutonomySetting">
-    <option value="recommend" ${(st.coachAutonomy || (st.coachAutoApply===false?"recommend":"adaptive"))==="recommend"?"selected":""}>Recommendation Only (always ask first)</option>
-    <option value="adaptive" ${(st.coachAutonomy || (st.coachAutoApply===false?"recommend":"adaptive"))==="adaptive"?"selected":""}>Adaptive Coaching (apply routine reversible adjustments with Undo)</option>
-    <option value="advanced" ${(st.coachAutonomy || (st.coachAutoApply===false?"recommend":"adaptive"))==="advanced"?"selected":""}>Advanced Adaptive Coaching (proactive + routine adjustments with Undo)</option>
-  </select></label>
-  <label class="row" style="gap:8px;align-items:flex-start"><input type="checkbox" id="coachAutoApplySetting" ${st.coachAutoApply!==false?"checked":""}><span><b>Do routine workout changes without asking</b><br><span class="small mute">Rest timer, a set you state with reps and weight, and small weight steps happen right away with Undo. Plan edits, deleting, finishing a workout and anything unclear still ask first.</span></span></label>
+    <option value="recommend" ${(st.coachAutonomy || (st.coachAutoApply===false?"recommend":"adaptive"))==="recommend"?"selected":""}>Ask first</option>
+    <option value="adaptive" ${(st.coachAutonomy || (st.coachAutoApply===false?"recommend":"adaptive"))==="adaptive"?"selected":""}>Adaptive</option>
+    <option value="advanced" ${(st.coachAutonomy || (st.coachAutoApply===false?"recommend":"adaptive"))==="advanced"?"selected":""}>Proactive</option>
+  </select></label><p class="small mute" style="margin:0"><b>Ask first:</b> Coach only suggests. <b>Adaptive:</b> routine, reversible adjustments happen with Undo. <b>Proactive:</b> Coach also offers changes before you ask, with Undo.</p>
+  <label class="switch"><input type="checkbox" id="coachAutoApplySetting" ${st.coachAutoApply!==false?"checked":""}> Do routine workout changes without asking</label><p class="small mute" style="margin:0">Rest timer, a set you state with reps and weight, and small weight steps happen right away with Undo. Plan edits, deleting, finishing a workout and anything unclear still ask first.</p>
   <label class="f">Your first name (for greetings)<input type="text" id="firstNameSetting" maxlength="40" autocomplete="given-name" value="${esc(S.profile.firstName || "")}"></label>
   <div class="row wrap"><button class="btn sm pri" data-act="previewCoachVoice">Preview this Coach</button><button type="button" class="btn sm" id="openVoicePreviewStudioBtn">Compare 5 scenarios</button><a class="btn sm" href="#coachmemory">What Coach knows about me</a></div>
   <label class="switch"><input id="coachWakeSetting" type="checkbox" ${st.coachWakeEnabled === true ? "checked" : ""} ${coachWakeCanSet() ? "" : "disabled"}> <span id="coachWakeLabel">Hands-free wake phrase: “Hey ${esc(coachWakeName())}”</span></label><p id="coachWakeSettingsStatus" class="small mute" role="status" style="margin:0" ${nativeWakeSettingsMessage()?"":"hidden"}>${esc(nativeWakeSettingsMessage())}</p>
@@ -15054,10 +15162,7 @@ VIEWS.settings = () => { const st = S.settings; const tg = (k, l) => `<label cla
     : SERVER.passcode ? (nativeAppPass() ? '<p class="mut">App passcode: built into the iPhone app.</p>'
       : `<label class="f">App passcode<input type="password" data-setv="aiPass" value="${esc(st.aiPass)}" autocomplete="off"></label>`) : ""}
   ${SERVER.ai && SERVER.provider === "openai" ? `<div class="row between"><span><b>Model check</b><span class="small mute"> Compare the current voice and Coach models with their replacements</span></span><a class="btn" href="#modelcheck">Open</a></div>` : ""}</div>
-  <div class="card row between"><span><b>Learning Center</b><span class="small mute"> Guides, tutorials and a hands-free practice workout</span></span><a class="btn" href="#learn">Open</a></div>
-  <div class="card row between"><span><b>Interactive guide</b><span class="small mute"> Searchable walkthroughs for hands-free Coach, music, Watch & shifts</span></span><a class="btn" href="#guide">Open</a></div>
-  <div class="card row between"><span><b>Subscription & account</b><span class="small mute"> Tier details, Family Sharing privacy & permanent deletion</span></span><a class="btn" href="#subscriptions">Open</a></div>
-  <div class="card row between"><span><b>Help & status</b><span class="small mute"> Connection checks, recovery steps and problem reports</span></span><a class="btn" href="#help">Open</a></div>
+  <nav class="card settings-links" aria-label="Help and account"><a class="li settings-link" href="#learn"><span class="grow"><b>Learning Center</b><span class="small mute">Guides, tutorials and a hands-free practice workout</span></span>${ic("chev",18)}</a><a class="li settings-link" href="#guide"><span class="grow"><b>Interactive guide</b><span class="small mute">Searchable walkthroughs for hands-free Coach, music, Watch & shifts</span></span>${ic("chev",18)}</a><a class="li settings-link" href="#subscriptions"><span class="grow"><b>Subscription & account</b><span class="small mute">Tier details, Family Sharing privacy & permanent deletion</span></span>${ic("chev",18)}</a><a class="li settings-link" href="#help"><span class="grow"><b>Help & status</b><span class="small mute">Connection checks, recovery steps and problem reports</span></span>${ic("chev",18)}</a></nav>
   <div class="card stack"><h3 id="settingsData" tabindex="-1">Your data</h3><p class="small mute" style="margin:0">Save your backup to Files, iCloud Drive or another device. Restoring merges new plans, workouts and custom fitness tests. Protect the backup file because it contains personal records. Progress photos have a separate encrypted backup. Private whole-workout feedback stays on this device and isn’t in the backup.</p><p class="small" role="status" style="margin:0${backupStatus().due ? ";color:var(--warn)" : ""}">${esc(backupStatus().text)}</p><div class="row"><button class="btn" data-act="backup">Save backup to Files</button><label class="btn" style="cursor:pointer">Restore from Files<input type="file" accept=".json,application/json" id="restore" hidden></label><button class="btn ghost" data-act="wipe" style="color:var(--acc-text)">Delete all data</button></div></div></div>`; };
 // Voice Studio samples must use exactly the selected AI voice, never silently imitate it with phone TTS.
 async function requestVoiceStudioSample({text,style,voice,intensity,adult}, signal) {
@@ -15682,7 +15787,9 @@ async function changeBodyReminder(skip){
   }catch(error){toast(error.message||"Could not save check-in settings.");}
   finally{bodyReminderWrite=false;}
 }
-VIEWS.body = () => S.settings.bodyOn ? '<div id="guidedMeasurements"></div>'+RWBody.render(S.body,ymd(),S.settings)+renderQuickBodyEntry()+RWBody.renderReminderSettings(bodyReminder,ymd(),S.body) : `<div class="card empty">Body tracking is off. Turn it on in <a href="#settings">Settings</a>.</div>`;
+// The page heading comes first; guided measurements sit under its intro line.
+const bodyWithGuided = html => { const at = html.indexOf("</p>"); return at < 0 ? '<div id="guidedMeasurements"></div>' + html : html.slice(0, at + 4) + '<div id="guidedMeasurements"></div>' + html.slice(at + 4); };
+VIEWS.body = () => S.settings.bodyOn ? bodyWithGuided(RWBody.render(S.body,ymd(),S.settings))+renderQuickBodyEntry()+RWBody.renderReminderSettings(bodyReminder,ymd(),S.body) : `<div class="card empty">Body tracking is off. Turn it on in <a href="#settings">Settings</a>.</div>`;
 VIEWS.body.after = () => {
   if (!S.settings.bodyOn) { bodyGuidedController=null; try{window.sessionStorage.removeItem('beyondrep.measurement.checkpoint.v1');}catch{} return; }
   mountBodyGuided();
@@ -16356,7 +16463,13 @@ const cleanFood = f => ({...f, name:String(f.name || "").trim().slice(0, 120) ||
 const macroCalories = f => Math.round(4 * foodNum(f.protein) + 4 * foodNum(f.carbs) + 9 * foodNum(f.fat));
 function targets() {
   const values = S.profile.foodPreferences || {};
-  return {cal:Number(values.calories) || 0, protein:Number(values.protein) || 0};
+  return {cal:Number(values.calories) || 0, protein:Number(values.protein) || 0, carbs:Number(values.carbs) || 0, fat:Number(values.fat) || 0};
+}
+// The daily targets the person set, as Coach reads them (the same numbers the Nutrition screen shows).
+function setTargets() {
+  const t = targets(), out = {};
+  for (const [k, name] of [["cal", "calories"], ["protein", "protein"], ["carbs", "carbs"], ["fat", "fat"]]) if (t[k] > 0) out[name] = t[k];
+  return out;
 }
 async function adaptiveNutritionContext(request){
   const A=window.RWAdaptive;
@@ -16962,7 +17075,7 @@ VIEWS.fuel = () => { if (!S.settings.nutritionOn) return `<div class="card empty
       <div class="${eatenCal>t.cal?"over":"left"}"><b>${Math.abs(t.cal-eatenCal).toLocaleString()}</b><span>${eatenCal>t.cal?"Over":"Left"}</span></div></div>`:""}
     ${metric("cal","Calories",t.cal," kcal")}
     <div class="fuel-macro-grid">
-      ${metric("protein","Protein",t.protein," g")}${metric("carbs","Carbs",null," g",split?`${split.carbs}% of kcal`:"")}${metric("fat","Fat",null," g",split?`${split.fat}% of kcal`:"")}
+      ${metric("protein","Protein",t.protein," g")}${metric("carbs","Carbs",t.carbs||null," g",split?`${split.carbs}% of kcal`:"")}${metric("fat","Fat",t.fat||null," g",split?`${split.fat}% of kcal`:"")}
     </div>
     ${fuelCardHidden("extras")?"":fiberLine}
     ${incomplete ? '<p class="small mute">Some foods are missing nutrition values. Totals include only recorded amounts.</p>' : ""}
@@ -16979,7 +17092,7 @@ VIEWS.fuel = () => { if (!S.settings.nutritionOn) return `<div class="card empty
   ${RWNutritionReview.mealClipFrame?'<button type="button" class="btn sm ghost" data-act="mealClipFrame">Choose meal clip</button>':""}</div>
   <p class="small mute fuel-ai-note">Preview a meal photo on this device before deciding whether to estimate it. Estimates use AI with your consent. If you continue, the photo goes to ${providerLabel()} for this estimate and BeyondRep does not keep it on its server. Review and edit the estimate before saving. Manual entry works offline.</p></section>
   <div id="foodAI"></div>
-  <section class="card list fuel-journal"><div class="row between"><h2>Food journal</h2><span class="small mute">${journalCal}${items.length} ${items.length === 1 ? "item" : "items"}</span></div>${items.length?"":`<div class="empty">Nothing logged.${fuelDate===ymd()&&(FOOD[ymd(addDays(parseYmd(fuelDate),-1))]||[]).length?` <button type="button" class="btn sm" data-act="copyYesterdayFood">Copy yesterday’s ${((n)=>n===1?"food":n+" foods")((FOOD[ymd(addDays(parseYmd(fuelDate),-1))]||[]).length)}</button>`:""}</div>`}${journalGroups.map(g=>`<div class="fuel-meal" data-meal="${g.key||"none"}"><div class="fuel-meal-head"><h3>${esc(g.label)}</h3>${g.rows.length?`<span class="small mute">${g.cal.toLocaleString()} kcal · ${g.protein} g protein</span>`:'<span class="small mute">Nothing yet</span>'}${g.key&&fuelDate===ymd()?`<button type="button" class="btn sm ghost fuel-meal-add" data-act="fuelAddTo" data-meal="${g.key}" aria-label="Add food to ${esc(g.label)}">+ Add</button>`:g.rows.length&&fuelDate<ymd()?`<button type="button" class="btn sm ghost fuel-meal-add" data-act="copyMealToday" data-day="${esc(fuelDate)}" data-meal="${g.key||"none"}" aria-label="Copy ${esc(g.label||"these foods")} to today">Copy to today</button>`:""}</div>${g.rows.map(({f,i})=>foodRow(f,i)).join("")}</div>`).join("")}}</section>
+  <section class="card list fuel-journal"><div class="row between"><h2>Food journal</h2><span class="small mute">${journalCal}${items.length} ${items.length === 1 ? "item" : "items"}</span></div>${items.length?"":`<div class="empty">Nothing logged.${fuelDate===ymd()&&(FOOD[ymd(addDays(parseYmd(fuelDate),-1))]||[]).length?` <button type="button" class="btn sm" data-act="copyYesterdayFood">Copy yesterday’s ${((n)=>n===1?"food":n+" foods")((FOOD[ymd(addDays(parseYmd(fuelDate),-1))]||[]).length)}</button>`:""}</div>`}${journalGroups.map(g=>`<div class="fuel-meal" data-meal="${g.key||"none"}"><div class="fuel-meal-head"><h3>${esc(g.label)}</h3>${g.rows.length?`<span class="small mute">${g.cal.toLocaleString()} kcal · ${g.protein} g protein</span>`:'<span class="small mute">Nothing yet</span>'}${g.key&&fuelDate===ymd()?`<button type="button" class="btn sm ghost fuel-meal-add" data-act="fuelAddTo" data-meal="${g.key}" aria-label="Add food to ${esc(g.label)}">+ Add</button>`:g.rows.length&&fuelDate<ymd()?`<button type="button" class="btn sm ghost fuel-meal-add" data-act="copyMealToday" data-day="${esc(fuelDate)}" data-meal="${g.key||"none"}" aria-label="Copy ${esc(g.label||"these foods")} to today">Copy to today</button>`:""}</div>${g.rows.map(({f,i})=>foodRow(f,i)).join("")}</div>`).join("")}</section>
   ${fuelCardHidden("water")?"":hydrationCard()}
   ${fastingCard()}
   ${fuelCardHidden("week")?"":nutritionWeekCard()}
@@ -17818,7 +17931,7 @@ function coachAppSnapshot(question=""){
   if(S.settings.nutritionOn){
     const day=d=>{const items=FOOD[d]||[];const t={cal:0,protein:0};for(const f of items)for(const k of Object.keys(t))if(Number.isFinite(Number(f[k])))t[k]+=Number(f[k]);
       return items.length?`${items.length} entries${foodTalk?` (${items.slice(0,6).map(f=>String(f.name).slice(0,40)).join(", ")}${items.length>6?", …":""})`:""}, ${Math.round(t.cal)} kcal, ${Math.round(t.protein)} g protein`:"nothing logged";};
-    lines.push(`Food diary — today: ${day(ymd())}; yesterday: ${day(ymd(addDays(new Date(),-1)))}.${S.nutritionTargets?` Daily targets: ${JSON.stringify(S.nutritionTargets)}.`:" No daily targets saved."}`);
+    lines.push(`Food diary — today: ${day(ymd())}; yesterday: ${day(ymd(addDays(new Date(),-1)))}.${(t=>Object.keys(t).length?` Daily targets: ${JSON.stringify(t)}.`:" No daily targets saved.")(setTargets())}`);
   }else lines.push("Nutrition is turned off in Settings.");
   const rows=Array.isArray(S.body)?S.body.filter(b=>b&&b.date):[], last=rows.at(-1);
   if(S.settings.bodyOn)lines.push(`Body: ${S.profile?.weightLb?`profile weight ${S.profile.weightLb} lb`:"no profile weight"}; ${rows.length?`${rows.length} measurement days, latest ${last.date}`:"no measurements logged"} (read tool "body" for details).`);
@@ -18655,7 +18768,7 @@ VIEWS.coach = () => {
   <header class="fp-card fp-coach-hero">
     <div class="fp-coach-top"><span class="fp-coach-av lg" aria-hidden="true">${ic("coach",30)}<i class="${muted || !noticeHidden() ? "off" : "on"}"></i></span>
       <div class="grow"><h1>${cname}</h1><span class="fp-sub">AI coach · ${style}${inten ? ` · ${inten} intensity` : ""}</span></div>
-      <a class="btn sm ghost coach-settings" href="#settings/coach" aria-label="Coach settings and voice previews">${ic("more",20)} Settings</a>
+      <a class="btn sm ghost coach-settings" href="#settings/coach" aria-label="Coach settings and voice previews">${ic("more",20)}<span class="coach-settings-label"> Settings</span></a>
     </div>
     <div class="coach-primary-actions">
       <button class="fp-btn pri" data-act="liveCoach">${ic("mic",20)} Talk to ${cname}</button>
@@ -18671,6 +18784,7 @@ VIEWS.coach = () => {
     <div class="row between"><h2 id="coachConversationTitle">Conversation</h2>
       ${CHAT.length ? '<button class="btn sm ghost" data-act="clearChat">New chat</button>' : ""}</div>
   <div class="chatlog" id="chat" aria-label="Coach conversation" ${CHAT.length ? 'tabindex="0"' : ""}>${CHAT.length ? "" : '<p class="small mute coach-empty">Ask about your training, plan, or recent workouts.</p>'}${CHAT.map((m, i) => `<div class="msg ${m.role === "user" ? "u" : "a"}">${m.local === true && m.role === "assistant" ? '<span class="small mute">On-device answer</span><br>' : ""}${esc(m.content)}${m.local&&m.programScience?.id&&Number.isInteger(m.programScience.week) ? `<div><a class="fp-link" href="#programscience/${m.programScience.week}/${encodeURIComponent(m.programScience.id)}">Scientific program review</a></div>` : ""}${m.local&&m.learn?.id ? (window.RWLearn?.chatLinks?.(m.learn) || "") : ""}${m.change ? coachChangeCard(m.change) : ""}${m.choices && i === CHAT.length - 1 && coachChangeQuestion ? `<div class="cc-choices">${m.choices.map(c => `<button type="button" class="btn sm" data-act="coachChoice" data-q="${esc(c.label)}">${esc(c.label)}</button>`).join("")}</div>` : ""}</div>`).join("")}</div>
+  ${coachFailure && Date.now() - coachFailure.at < 15 * 60000 ? `<div class="coach-fail" role="alert"><span><b>Coach couldn’t answer.</b> ${esc(coachFailure.message)}</span><button type="button" class="btn sm" data-act="coachRetry">Try again</button></div>` : ""}
   <form id="coachForm" class="row composer"><input type="text" id="coachIn" placeholder="Ask ${cname}" autocomplete="off" aria-label="Message"><button class="btn pri" ${coachBusy ? "aria-busy=\"true\"" : ""}>Send</button><button class="btn" type="button" data-act="liveCoach" aria-label="Talk to Coach">${ic("mic",18)}</button></form>
   </section>
   ${CHAT.length ? "" : `<section class="coach-quick"><h2>Quick coaching</h2><div class="fp-quick">${quick.map(([i,t,q]) => `<button class="fp-qa" data-act="ask" data-q="${esc(q)}">${ic(i,20)}<b>${t}</b></button>`).join("")}</div></section>`}
@@ -19168,15 +19282,20 @@ function coachLocalRead(command,result) {
 const coachTextRest = new Set(["start_rest_timer","extend_rest_timer","invalid_rest"]);
 function reviewCoachRest(command,question) {
   const shownQuestion=coachShown(question);
+  // Answers stay in the conversation (and are spoken in voice mode); a toast alone vanished mid-set.
+  const reply = text => coachPost(shownQuestion, text);
   const workout = ACTIVE, target = guidedWorkoutKey(workout);
-  if (!workout) return toast("Start a workout in Train before setting a rest timer.");
+  if (!workout) return reply("Start a workout in Train before setting a rest timer.");
   if (workout.interval || workout.outdoorRun || workout.phaseTimer)
-    return toast("Finish or review the current timer in Train first.");
-  if (command.type === "invalid_rest") return toast("Choose a rest change from 5 seconds to 5 minutes.");
-  if(pausedLiftingRestMs(workout))return toast("Resume or skip the paused rest timer first.");
+    return reply("Finish or review the current timer in Train first.");
+  if (command.type === "invalid_rest") return reply("Choose a rest change from 5 seconds to 5 minutes.");
+  if(pausedLiftingRestMs(workout))return reply("Resume or skip the paused rest timer first.");
   const extend = command.type === "extend_rest_timer";
-  if (extend !== (restEnd > Date.now()))
-    return toast(extend ? "No rest timer is running. Ask to start rest first." : "Rest is already running. Ask to extend it.");
+  if (extend !== (restEnd > Date.now())) {
+    const left = Math.max(1, Math.round((restEnd - Date.now()) / 1000));
+    return reply(extend ? "No rest timer is running. Ask to start rest first."
+      : `Rest is already running with ${left} seconds left. Ask to extend it, or say “skip rest” to end it.`);
+  }
   const label = extend ? `Add ${command.seconds} seconds to rest?` : `Start a ${command.seconds}-second rest timer?`;
   const dialog = sheet(`<h3>${esc(label)}</h3><p class="small mute">This changes only the current workout’s rest timer. It works on this device without AI.</p>
     <div class="row"><button class="btn pri" id="confirmCoachRest">Confirm rest</button><button class="btn" data-act="close">Cancel</button></div>`);
@@ -19821,30 +19940,37 @@ async function offerCoachLoadStep(q,step,note=""){
       return result.ok?{ok:true,message:result.message,undo:{type:"openLoad",workout:ACTIVE?.id,exercise:preview.exerciseId,sets:before,after:String(preview.after)}}:{ok:false,stale:true,message:result.message};
     });
 }
+// A typed set Coach can't log is answered in the conversation (the words stay with the reason); a toast alone
+// vanished and took the typed set with it.
+function coachSetRefusal(question, text) {
+  return coachPost(coachShown(question), text.endsWith("Nothing was logged.") ? text : `${text} Nothing was logged.`, {movementNoWriteAt:Date.now()});
+}
 async function reviewCoachSet(question,repeatCommand=null,{auto=false}={}) {
   const shownQuestion=coachShown(question);
   const compound=RWGuided.splitSetEffort(question);
   const feedback=compound&&RWGuided.setEffortFeedback(compound.note);
-  if(compound&&!feedback)return toast("Use one short effort rating or log the set and feedback separately. Nothing was logged.");
+  if(compound&&!feedback)return coachSetRefusal(question,"Use one short effort rating or log the set and feedback separately. Nothing was logged.");
   // Units are optional: "log 5 reps at 225" uses the workout's units (shown in the review before anything saves).
   const match = /^log\s+(?:(?:(?:a|the|my|this)\s+)?set(?:\s*:\s*|\s+))?(\d{1,3})\s+reps?\s+at\s+(\d{1,4}(?:\.\d{1,2})?)\s*(kg|kilograms?|lbs?|pounds?)?(?:\s+(each|total))?[.!]?$/i.exec((compound?.head||question).trim());
-  if (!match&&!repeatCommand) return toast("Include reps and weight, like “Log 8 reps at 135.” Use Train for bodyweight or timed sets.");
+  if (!match&&!repeatCommand) return coachSetRefusal(question,"Include reps and weight, like “Log 8 reps at 135.” Use Train for bodyweight or timed sets.");
   const workout = ACTIVE, next = nextOpenSet(), exercise = next?.e, z = exercise?.sets[next.si];
   const repeated=repeatCommand?await previewRepeatSameLoad(workout,next,repeatCommand):null;
   if(repeated&&(route()!=="coach"||document.hidden))return;
   if(repeated&&!repeated.ok)return coachPost(question,repeated.message,{movementNoWriteAt:Date.now()});
   const reps = repeated?.values.r??String(Number(match[1])), weight = repeated?.values.w??String(Number(match[2]));
   const unit = repeated?.values.u??(!match[3] ? S.settings.units : /^(?:kg|kilograms?)/i.test(match[3]) ? "kg" : "lb"), spokenBasis = match?.[4]?.toLowerCase();
-  if (!guidedNumber(reps,1,200) || !guidedNumber(weight,0.01,2000)) return toast("Use 1 to 200 reps and a positive weight up to 2000.");
-  if (unit !== S.settings.units) return toast(`This workout uses ${S.settings.units}. Use those units or enter the set in Train.`);
-  if (!workout) return toast("Start a workout in Train before logging a set.");
+  if (!guidedNumber(reps,1,200) || !guidedNumber(weight,0.01,2000)) return coachSetRefusal(question,"Use 1 to 200 reps and a positive weight up to 2000.");
+  if (unit !== S.settings.units) return coachSetRefusal(question,`This workout uses ${S.settings.units}. Use those units or enter the set in Train.`);
+  if (!workout) return coachSetRefusal(question,"Start a workout in Train before logging a set.");
   if (workout.interval || workout.outdoorRun || workout.phaseTimer || pausedLiftingRestMs(workout)||restEnd > Date.now())
-    return toast("Finish the current timer before logging another set.");
+    return coachSetRefusal(question,restEnd > Date.now() && !(workout.interval || workout.outdoorRun || workout.phaseTimer)
+      ? `Rest is still running (${Math.max(1, Math.round((restEnd - Date.now()) / 1000))} seconds left), so I didn’t log that — it protects against logging the same set twice. If you’ve started your next set, say “skip rest” and tell me the set again, or tap Log set in Train.`
+      : "Finish the current timer before logging another set.");
   if (!exercise || exercise.kind !== "strength" || exercise.timed || exercise.assisted || exercise.sides || exercise.group || z?.t !== "n")
-    return toast("Use Train to log this set. Typed logging is for regular strength working sets.");
+    return coachSetRefusal(question,"Use Train to log this set. Typed logging is for regular strength working sets.");
   const basis = exercise.loadBasis === undefined ? loadBasisFor(exOf(exercise.exId)) : exercise.loadBasis;
-  if (!repeated && basis === "each" && spokenBasis !== "each") return toast("This exercise logs weight per hand. Include “each” or use Train to enter the weight.");
-  if (!repeated && basis !== "each" && spokenBasis === "each") return toast("This exercise does not log per-hand weight. Use the full load or check the set in Train.");
+  if (!repeated && basis === "each" && spokenBasis !== "each") return coachSetRefusal(question,"This exercise logs weight per hand. Include “each” or use Train to enter the weight.");
+  if (!repeated && basis !== "each" && spokenBasis === "each") return coachSetRefusal(question,"This exercise does not log per-hand weight. Use the full load or check the set in Train.");
   const amount = repeated?.amount??`${weight} ${unit}${basis === "each" ? " each" : basis === "total" ? " total" : ""}`;
   const target = guidedSetKey(workout,next), workoutTarget = guidedWorkoutKey(workout), expires = Date.now()+30000;
   const showSet = `${exercise.name}, set ${setLabelSeq(exercise)[next.si]}`;
@@ -21584,7 +21710,7 @@ async function coachExecuteUnifiedTool(name, rawArgs = {}) {
       const expected = guidedWorkoutKey(ACTIVE);
       const draft = JSON.parse(JSON.stringify(ACTIVE));
       draft.exercises[next.ei].skipped = "busy";
-      const ok = await RWDB.compareAndPutActive(expected, draft, guidedSwapGuard);
+      const ok = await RWDB.compareAndPutActive(expected, draft);   // guidedSwapGuard belonged to another function; it threw here
       if (!ok) return { ok: false, saved: false, text: "Workout changed before saving. Try skipping again." };
       ACTIVE = await RWDB.get("kv", "active").catch(() => draft);
       render();
@@ -21672,10 +21798,15 @@ async function coachExecuteUnifiedTool(name, rawArgs = {}) {
     const isTargetActive = !targetProg || targetProg.id === activeProg?.id;
     if (c.scope === "today" && isTargetActive && ACTIVE && typeof offerActiveP === "function" && typeof coachTodayOpsFromAi === "function") {
       const ops = coachTodayOpsFromAi(c.operations);
-      if (!ops.length) return { ok: false, saved: false, text: "No valid active-workout operations were provided." };
-      await offerActiveP(null, { title: "Structured Coach edit", operations: ops }, "Review this workout update.");
+      if (!ops.length || ops.some(o => o.op === "?")) return { ok: false, saved: false, text: "No valid active-workout operations were provided." };
+      if (ACTIVE.interval || ACTIVE.outdoorRun) return { ok: false, saved: false, text: "Finish the active cardio timer first, then ask again. Nothing changed." };
+      // The review needs the computed change (what moves, what's added); passing the raw operations showed
+      // "Today's workout already fits" for every structured edit.
+      const P = buildTodayChanges(ACTIVE, ops, String(c.summary || ""), null, "Coach’s change for today");
+      if (!P.diff.length || P.fallback) return { ok: false, saved: false, text: `I couldn’t change today’s workout${P.rejected?.length ? `: ${P.rejected.slice(0, 2).join("; ")}` : ""}. Nothing changed.` };
+      await offerActiveP(null, {...P, expectedWorkout: JSON.stringify(ACTIVE)}, `${P.title}.`);
       render();
-      return { ok: true, saved: false, pending: true, text: "Prepared your workout update for review." };
+      return { ok: true, saved: false, pending: !!pendingCoachChange(), text: `Prepared for review: ${P.diff.slice(0, 3).join("; ")}.` };
     }
     const p = targetProg;
     if (p && typeof coachCloudPlanChange === "function" && typeof coachPost === "function") {
@@ -21812,8 +21943,12 @@ async function coachExecuteUnifiedTool(name, rawArgs = {}) {
     }
     if (c.action === "rename_day") {
       if (!p || typeof coachDayRename !== "function") return { ok: false, saved: false, text: "No saved program is available to rename." };
-      const dow = typeof RWCoachActions?.dayOfWeek === "function" ? RWCoachActions.dayOfWeek(c.fromDay || "") : -1;
-      await coachDayRename(null, { ...(dow >= 0 ? { dow } : {}), fromName: c.fromDay, name: c.name || "Workout" });
+      // RWCoachActions.dayOfWeek never existed, so a weekday never resolved and nothing was renamed. The plan's own
+      // day resolver takes a weekday, today/tomorrow or the day's current name.
+      const where = RWCoachActions.resolvePlanDay(p, c.fromDay || "", {todayDow: trainingDate().getDay(), currentWeek: curWeek()});
+      if (where.invalid || where.ambiguous) return { ok: false, saved: false, text: where.invalid || `“${c.fromDay}” matches ${where.ambiguous.map(d => d.name).join(" and ")}. Which one?` };
+      const handled = await coachDayRename(null, { dow: where.dow, fromName: c.fromDay, name: c.name || "Workout" });
+      if (handled === false) return { ok: false, saved: false, text: `I couldn't find ${c.fromDay} in your plan. Nothing changed.` };
       render();
       return { ok: true, saved: false, pending: !!pendingCoachChange(), text: `Prepared renaming ${c.fromDay || "workout"} to ${c.name || "Workout"}.` };
     }
@@ -21853,7 +21988,9 @@ async function coachExecuteUnifiedTool(name, rawArgs = {}) {
     // A finished earlier workout, through the same reviewed history planner as "yesterday my bench was 185 for 8 on
     // the last set": the correction is shown for review, and a question or refusal comes back as what Coach said.
     const days = ["sunday", "monday", "tuesday", "wednesday", "thursday", "friday", "saturday"];
-    const request = c.date === "last" ? { last: true } : c.date === "today" ? { daysAgo: 0 } : c.date === "yesterday" ? { daysAgo: 1 } : { weekday: days.indexOf(c.date) };
+    const isoAgo = /^\d{4}-\d{2}-\d{2}$/.test(c.date || "") ? Math.round((parseYmd(ymd(trainingDate())) - parseYmd(c.date)) / 864e5) : null;
+    if (isoAgo != null && !(isoAgo >= 0 && isoAgo <= 366)) return { ok: false, saved: false, text: `${c.date} isn't a past workout day.` };
+    const request = isoAgo != null ? { daysAgo: isoAgo } : c.date === "last" ? { last: true } : c.date === "today" ? { daysAgo: 0 } : c.date === "yesterday" ? { daysAgo: 1 } : { weekday: days.indexOf(c.date) };
     if (c.renameTo) request.renameTo = c.renameTo;
     else {
       request.exercise = c.exercise;
@@ -21893,22 +22030,42 @@ async function coachExecuteUnifiedTool(name, rawArgs = {}) {
     if (c.rir != null) targetSet.rpe = String(Math.max(5, Math.min(10, 10 - Number(c.rir))));
     targetSet.done = true;
     targetSet.at = Date.now();
-    const ok = await RWDB.compareAndPutActive(expected, draft, guidedSwapGuard);
+    const ok = await RWDB.compareAndPutActive(expected, draft);   // guidedSwapGuard belonged to another function; it threw here
     if (!ok) return { ok: false, saved: false, text: "Workout changed before saving set. Try again." };
     ACTIVE = await RWDB.get("kv", "active").catch(() => draft);
+    // A set logged by Coach starts the rest clock exactly as a tap on its checkmark does (planned rest, the
+    // short warm-up rest, none mid-superset). Corrections never touch the clock.
+    let restNote = "";
+    if (c.action !== "correct" && typeof startRest === "function") {
+      const liveEx = ACTIVE?.exercises?.find(e => e.uid === ex.uid), liveSet = liveEx?.sets?.find(z => z.id === targetSet.id);
+      if (liveEx && liveSet?.done && !ACTIVE.interval && !ACTIVE.outdoorRun) {
+        const beforeRest = ACTIVE.restEnd || 0;
+        startRest(liveEx, liveSet, true);
+        if ((ACTIVE.restEnd || 0) !== beforeRest) {
+          try { await saveActive(); restNote = ` Rest ${Math.round((ACTIVE.restEnd - liveSet.at) / 1000)} s started.`; }
+          catch { restNote = " The rest timer couldn’t be saved; start it from the workout."; }
+        }
+      }
+    }
     render();
     if (typeof pushWatchSummary === "function") { lastWatchSummary = ""; pushWatchSummary(); }
-    return { ok: true, saved: true, text: `${c.action === "correct" ? "Corrected" : "Logged"} ${ex.name}: ${targetSet.w || "BW"} ${targetSet.u || "lb"} × ${targetSet.r || "—"}.` };
+    return { ok: true, saved: true, text: `${c.action === "correct" ? "Corrected" : "Logged"} ${ex.name}: ${targetSet.w || "BW"} ${targetSet.u || "lb"} × ${targetSet.r || "—"}.${restNote}` };
   }
 
   if (c.tool === "nutrition") {
     if (c.action === "set_targets" && typeof coachNutrition === "function") {
-      await coachNutrition(null, { calGoal: c.calGoal, proteinGoal: c.proteinGoal, carbsGoal: c.carbsGoal, fatGoal: c.fatGoal });
+      // The Nutrition screen's targets: calories and protein (the old call passed field names the planner never reads).
+      const req = {};
+      for (const [from, to] of [["calGoal", "calories"], ["proteinGoal", "protein"], ["carbsGoal", "carbs"], ["fatGoal", "fat"]]) if (c[from] != null) req[to] = { value: Number(c[from]) };
+      if (!Object.keys(req).length) return { ok: false, saved: false, text: "Give a calorie, protein, carb or fat target. Nothing changed." };
+      await coachNutrition(null, req);
       render();
       return { ok: true, saved: false, pending: !!pendingCoachChange(), text: "Prepared nutrition target update for review." };
     }
     if (c.action === "log_entry" && typeof coachToolFoodLog === "function") {
-      await coachToolFoodLog({ name: c.foodName || "Meal", meal: c.meal || "lunch", cal: c.calories, protein: c.protein, carbs: c.carbs, fat: c.fat, date: c.date || "today", quantity: c.quantity || 1 });
+      // The diary logger takes a list of items; one item with this food's numbers (times the portion).
+      const q = Number(c.quantity) > 0 ? Number(c.quantity) : 1, times = v => v == null ? undefined : Math.round(Number(v) * q * 10) / 10;
+      await coachToolFoodLog({ meal: c.meal || "snack", date: c.date || "today", items: [{ name: c.foodName || "Meal", cal: times(c.calories), protein: times(c.protein), carbs: times(c.carbs), fat: times(c.fat) }] });
       render();
       return { ok: true, saved: false, pending: !!pendingCoachChange(), text: `Prepared food entry "${c.foodName || "Meal"}" for review.` };
     }
@@ -21917,8 +22074,26 @@ async function coachExecuteUnifiedTool(name, rawArgs = {}) {
       render();
       return { ok: true, saved: false, pending: !!pendingCoachChange(), text: `Prepared saved meal "${c.foodName || "meal"}" for review.` };
     }
+    // "Put the chicken bowl under dinner": a different meal on the same day. (The diary editor's move is to another day.)
+    if (c.action === "move" && c.meal && window.RWNutrition?.setMeal) {
+      const day = coachHistoryDay(c.date || "today");
+      if (!day) return { ok: false, saved: false, text: `I couldn't tell which day “${c.date}” means.` };
+      const list = await RWDB.get("meals", day).catch(() => null) || [], key = RWCoachActions.normalize(c.foodName || "");
+      const hits = list.filter(e => e && typeof e.id === "string" && key && RWCoachActions.normalize(e.name || "").includes(key));
+      if (!hits.length) return { ok: false, saved: false, text: `There's no “${c.foodName}” in that day's diary.` };
+      if (hits.length > 1) return { ok: false, saved: false, needsInput: true, text: `${hits.length} entries match “${c.foodName}”: ${hits.map(e => e.name).join("; ")}. Which one?` };
+      const entry = hits[0], before = FMEALS?.days?.[day]?.[entry.id] || "auto";
+      await offerCoachChange(null, {title:`Move ${entry.name} to ${c.meal}`, scopeLabel:`Food diary · ${day === ymd() ? "today" : day}`, rows:[{label:entry.name, before, after:c.meal}]}, async () => {
+        try { FMEALS = await RWDB.updateFoodMeals(cur => RWNutrition.setMeal(cur, day, entry.id, c.meal, ymd())); } catch { return {ok:false, message:"The meal couldn't be saved. Nothing changed."}; }
+        const back = await RWDB.get("kv", "foodMeals").catch(() => null);
+        if (back?.days?.[day]?.[entry.id] !== c.meal) return {ok:false, reason:"unverified", message:"I couldn't verify the meal changed. Check Nutrition."};
+        if (route() === "fuel") render();
+        return {ok:true, message:`${entry.name} is now under ${c.meal}.`};
+      });
+      return { ok: true, saved: false, pending: true, text: `Prepared for review: move ${entry.name} to ${c.meal}.` };
+    }
     if (["edit", "remove", "move"].includes(c.action) && typeof coachFoodLogEdit === "function") {
-      await coachFoodLogEdit(null, { action: c.action === "remove" ? "delete" : c.action === "move" ? "move" : "scale", target: { name: c.foodName || "", day: c.date || "today", last: !c.foodName }, servings: c.quantity, meal: c.meal });
+      await coachFoodLogEdit(null, { action: c.action === "remove" ? "remove" : c.action === "move" ? "move" : "scale", target: { name: c.foodName || "", day: c.date || "today", last: !c.foodName }, servings: c.quantity, meal: c.meal });
       render();
       return { ok: true, saved: false, pending: !!pendingCoachChange(), text: `Prepared nutrition ${c.action} review.` };
     }
@@ -22049,15 +22224,28 @@ async function coachExecuteUnifiedTool(name, rawArgs = {}) {
   }
 
   if (c.tool === "memory") {
+    // RWMemory.remove takes a note id and returns the list; this passed the words and read fields that don't exist,
+    // so "forget" never found anything. The note is found by its words, reviewed, removed by id and read back.
     if (c.action === "forget" && window.RWMemory?.remove) {
-      const before = S.coachMemory || [];
-      const res = window.RWMemory.remove(before, c.text);
-      if (!res?.removed) return { ok: false, saved: false, text: `I couldn't find "${c.text}" in Coach memory.` };
-      S.coachMemory = res.list;
-      await saveState(true);
-      const stored = await RWDB.get("kv", "state").catch(() => null);
-      if (!stored) return { ok: false, saved: false, text: "Couldn't verify memory removal in storage." };
-      return { ok: true, saved: true, text: `Removed "${c.text}" from Coach memory.` };
+      const words = RWCoachActions.normalize(String(c.text || "")).split(" ").filter(w => w.length > 2 && !/^(?:the|that|about|really|just|said)$/.test(w));
+      const entries = RWMemory.normalize(coachLegacyNotes());
+      const v2 = (window.RWMemoryClient?.getState?.().memories || []).filter(e => e.status === "active" && !entries.some(x => x.id === e.id));
+      const hits = [...entries.map(e => ({...e, _v:1})), ...v2.map(e => ({...e, _v:2}))].filter(e => { const k = RWCoachActions.normalize(e.text); return words.length && words.every(w => k.includes(w.replace(/(?<=[a-z]{3})s$/, ""))); });
+      if (!hits.length) return { ok: false, saved: false, text: `There's no Coach memory note matching "${c.text}". Notes: ${entries.map(e => e.text).slice(0, 8).join("; ") || "none"}.` };
+      if (hits.length > 1) return { ok: false, saved: false, needsInput: true, text: `More than one note matches: ${hits.map(e => e.text).join("; ")}. Which one?` };
+      const note = hits[0];
+      await offerCoachChange(null, {title:"Delete from Coach memory", scopeLabel:"Coach memory", rows:[{label:"Note", before:note.text, after:"Deleted"}]}, async () => {
+        if (note._v === 1) {
+          if (!RWMemory.normalize(coachLegacyNotes()).some(e => e.id === note.id)) return {ok:false, reason:"review-invalid", message:"That note changed. Ask again."};
+          const before = S.coachMemory; S.coachMemory = RWMemory.remove(S.coachMemory, note.id);
+          try { await saveState(true); } catch (error) { S.coachMemory = before; return {ok:false, message:"That note couldn't be deleted."}; }
+          const stored = await RWDB.get("kv", "state").catch(() => null);
+          if ((stored?.coachMemory || []).some(e => e?.id === note.id)) return {ok:false, reason:"unverified", message:"I couldn't verify the note was deleted. Check Settings › Coach memory."};
+        }
+        try { await window.RWMemoryClient?.deleteMemory?.(note.id); } catch {}
+        return {ok:true, message:`Deleted from Coach memory: “${note.text}”.`};
+      });
+      return { ok: true, saved: false, pending: true, text: `Prepared for review: delete "${note.text}" from Coach memory.` };
     }
     if (typeof coachMemoryTurn === "function") {
       await coachMemoryTurn(null, c.text, { type: "remember", text: c.text, until: c.until || null, kind: c.category || "preference" });
@@ -22076,9 +22264,15 @@ async function coachExecuteUnifiedTool(name, rawArgs = {}) {
       return { ok: true, saved: false, text: `Hydration today: ${H.fmt ? H.fmt(totalMl, waterMetric()) : `${totalMl} ml`}.` };
     }
     if (c.action === "undo") {
-      await changeWater(current => H.undoLast(H.clean(current), day).state);
+      // Say it was undone only when there was an entry to take back and storage no longer has it: changeWater
+      // reports a failed save with a toast, not an error, and an empty day has nothing to undo.
+      let removed = null;
+      await changeWater(current => { const r = H.undoLast(H.clean(current), day); removed = r.removed; return r.state; });
+      if (!removed) return { ok: false, saved: false, text: "There’s no water logged today to undo. Nothing changed." };
+      const still = Array.isArray(WATER?.days?.[day]) && WATER.days[day].some(e => e?.id === removed.id);
+      if (still) return { ok: false, saved: false, text: "Couldn't verify the undo in storage. Nothing changed." };
       render();
-      return { ok: true, saved: true, text: "Undid the last water entry for today." };
+      return { ok: true, saved: true, text: `Undid the last water entry for today (${H.fmt ? H.fmt(removed.ml, waterMetric()) : `${removed.ml} ml`}).` };
     }
     const ml = c.unit === "ml" ? Math.round(c.amount) : Math.round(c.amount * 29.5735);
     const id = uid();
@@ -22267,12 +22461,13 @@ const COACH_READS={
     return {exercise:x.n,sessions:rows,bestEstMax:rows.length?Math.max(...rows.map(r=>r.estMax)):null};
   },
   nutrition(a){
-    const day=coachToolDay(a?.date);if(!day)return {error:"date must be today, yesterday or YYYY-MM-DD"};
+    // No date means today (a read for "what have I eaten" used to return an error instead of the diary).
+    const day=coachToolDay(a?.date||"today");if(!day)return {error:"date must be today, yesterday or YYYY-MM-DD"};
     if(!S.settings.nutritionOn)return {error:"nutrition is turned off in Settings"};
     const items=(FOOD[day]||[]).slice(0,60), tot={cal:0,protein:0,carbs:0,fat:0};
     for(const f of items)for(const k of Object.keys(tot))if(Number.isFinite(Number(f[k])))tot[k]+=Number(f[k]);
     return {date:day,entries:items.map(f=>({name:f.name,cal:f.cal,protein:f.protein,carbs:f.carbs,fat:f.fat})),totals:Object.fromEntries(Object.entries(tot).map(([k,v])=>[k,Math.round(v)])),
-      dailyTargets:S.nutritionTargets||null};
+      dailyTargets:setTargets()};
   },
   restaurant(a){
     const R=window.RWRestaurants;if(!R)return {error:"restaurant data unavailable"};
@@ -22313,6 +22508,8 @@ const COACH_READS={
   reminders(){const s=workoutReminders?.settings;return s?{enabled:!!s.enabled,days:s.days,window:[s.start,s.end],mode:s.mode}:{enabled:false};},
 };
 async function coachReadTools(calls){
+  // Native tool calls name the read "kind" (the registry's field); older blocks used "name". Both are read.
+  calls=calls.map(c=>c?.tool==="read"&&!c.name&&c.kind?{...c,name:String(c.kind),args:c.args||Object.fromEntries(Object.entries(c).filter(([k])=>!["tool","kind","name"].includes(k)))}:c);
   const reads=calls.filter(c=>c.tool==="read"&&Object.hasOwn(COACH_READS,c.name)).slice(0,3);
   if(!reads.length)return "";
   // Readers do not mutate records. Start independent reads together and
@@ -22398,19 +22595,16 @@ async function coachToolSetting(call){
 // Daily nutrition targets the athlete agreed with Coach (calories and macros); reviewed, read back and undoable.
 const COACH_TARGET_LIMITS={cal:[800,8000],protein:[20,500],carbs:[0,1000],fat:[10,400]};
 async function coachToolNutritionTarget(call){
-  const next={};
-  for(const [k,[lo,hi]] of Object.entries(COACH_TARGET_LIMITS)){
+  // The same targets the Nutrition screen shows (one set, reviewed and undoable through the profile planner).
+  const req={};
+  for(const [k,key] of [["cal","calories"],["protein","protein"],["carbs","carbs"],["fat","fat"]]){
     if(call[k]==null||call[k]==="")continue;
-    const n=Math.round(Number(call[k]));
-    if(!Number.isFinite(n)||n<lo||n>hi)return coachPost(null,`A daily ${k==="cal"?"calorie":k} target of ${call[k]} is outside what Coach can set (${lo}–${hi}${k==="cal"?" kcal":" g"}). Nothing changed.`);
-    next[k]=n;
+    const n=Number(call[k]);
+    if(!Number.isFinite(n))return coachPost(null,`I didn’t understand a ${key} target of ${call[k]}. Nothing changed.`);
+    req[key]={value:n};
   }
-  if(!Object.keys(next).length)return coachPost(null,"I didn’t get a target to save. Nothing changed.");
-  const before=S.nutritionTargets?{...S.nutritionTargets}:null, after={...(before||{}),...next};
-  const show=t=>t?Object.entries(t).map(([k,v])=>k==="cal"?`${v} kcal`:`${k} ${v} g`).join(" · "):"none";
-  return offerCoachChange(null,{title:`Daily nutrition targets: ${show(next)}`,scopeLabel:"Nutrition targets",rows:[{label:"Daily targets",before:show(before),after:show(after)}],
-    reason:"Coach uses these when it reviews your eating. You can change them any time."},
-    ()=>coachWriteNutritionTargets(before,after),`Save daily targets of ${show(next)}?`);
+  if(!Object.keys(req).length)return coachPost(null,"I didn’t get a target to save. Nothing changed.");
+  return coachNutrition(null,req);
 }
 async function coachWriteNutritionTargets(expected,next){
   if(JSON.stringify(S.nutritionTargets||null)!==JSON.stringify(expected))return {ok:false,stale:true,message:"Your targets changed. Ask again."};
@@ -22449,9 +22643,13 @@ async function coachRunToolNext(){
   try{
     while(coachToolQueue===q&&q.rest.length&&Date.now()-q.at<10*60e3){
       if(pendingCoachChange()||coachChangeQuestion)return;
+      const step=q.rest.shift();
       try{
-        await coachRunToolAction(q.rest.shift());
-      }catch{
+        await coachRunToolAction(step);
+      }catch(error){
+        // Recorded (tool and error kind only) so a failing step can be found and fixed instead of only "an error".
+        console.warn("Coach tool step failed", step?.tool, step?.action||"", error?.name||"", error?.message||"");
+        try{noteIncident("coach.tool_failed",{op:String(step?.tool||"tool").slice(0,30),outcome:"error",cause:"code",confidence:"medium",detail:String(error?.name||"Error").slice(0,40)});}catch{}
         if(coachToolQueue===q)coachToolQueue=null;
         await coachPost(null,"Coach hit an error running that step, so remaining steps were stopped.");
         break;
@@ -22508,8 +22706,11 @@ async function coachRepairProposal(q, outgoing, firstReply, reasons, tier) {
     return again?.text || null;
   } catch { return null; }
 }
+// The last question Coach couldn't answer: kept on screen with Try again (a toast alone disappears mid-set).
+let coachFailure = null;
 async function askCloudCoach(q) {
   if (coachToolRun) { coachToolRun.cloud = true; return; }   // an app tool command never goes back to the AI
+  coachFailure = null;
   const initial = CHAT, expected = JSON.stringify(initial), key=coachChatKey();
   let pending = null, restoreDraft = false;
   coachBusy = true;
@@ -22533,6 +22734,9 @@ async function askCloudCoach(q) {
     coachAiTodayPending = null; coachAskingQ = q;
     const tier = coachModelTier(q);
     let r = await aiCall({task:"coach",system:coachSystem(q),messages:outgoing,tier,unifiedTools:true},"the AI coach");
+    // An empty or unreadable reply is a failure, not a silent blank bubble: the question goes back with Try again.
+    if (typeof r?.text !== "string" || !r.text.trim())
+      throw Object.assign(new Error("Coach didn’t send an answer. Try again — your workout is saved on this phone."), {retryable:true});
     if (CHAT !== pending) return; // This tab started a new chat while the request was in flight.
     // App tools: reads are answered from this device and the AI replies again with the data (one extra round at most).
     let tools = coachExtractTools(r.text);
@@ -22611,8 +22815,10 @@ async function askCloudCoach(q) {
     } else await run();
   } catch (error) {
     if (CHAT === pending) CHAT = initial;
-    // The question goes back in the box so nothing typed is lost when Coach can't be reached.
+    // The question goes back in the box so nothing typed is lost when Coach can't be reached, and the reason stays
+    // on screen with Try again. Logging sets, timers and other on-device commands keep working meanwhile.
     restoreDraft = true;
+    coachFailure = {q, message:String(error?.message || "Try again.").slice(0, 240), at:Date.now()};
     toast(error.message);
   } finally {
     coachBusy = false; render();
@@ -32112,7 +32318,7 @@ function openCardioVariety(){
 function adjustSheet() {
   const budget=timeBudgetEstimate(ACTIVE),m=Math.ceil(budget.total);
   sheet(`<h3>Adjust today</h3><p class="small mute">Changes apply to today only and you'll see exactly what changes before anything happens. Currently about ${m} min left including rest${budget.phaseSeconds?" and optional warm-up/cool-down":""}.</p>
-  <div class="card stack" style="gap:8px"><b>Short on time</b><div class="row" style="flex-wrap:nowrap"><select id="adjMin">${[15,20,25,30,40,45,60].map(x => `<option ${x === 25 ? "selected" : ""}>${x}</option>`).join("")}</select><span>minutes</span><button class="btn pri" data-act="adjShort">Fit it</button></div></div>
+  <div class="card stack" style="gap:8px"><b>Short on time</b><div class="row adj-short" style="flex-wrap:nowrap"><select id="adjMin" aria-label="Minutes available">${[15,20,25,30,40,45,60].map(x => `<option ${x === 25 ? "selected" : ""}>${x}</option>`).join("")}</select><span>minutes</span><button class="btn pri" data-act="adjShort">Fit it</button></div></div>
   <div class="card stack" style="gap:8px"><b>Equipment taken or missing</b><div class="checks">${workoutEquipment().filter(k => k !== "bw" && RW.EQUIP[k]).map(k => `<label><input type="checkbox" data-miss="${k}"> ${esc(RW.EQUIP[k])}</label>`).join("")}</div><button class="btn" data-act="adjEquip">Swap around it</button></div>
   <div class="card stack" style="gap:8px"><b>Different gym today</b><p class="small mute">Use only equipment you confirm for this workout, without changing your home profile or program.</p><button class="btn" data-act="equipmentToday">Choose today's equipment</button></div>
   <div class="card stack" style="gap:8px"><b>Cardio</b><button class="btn" data-act="cardioVariety">Vary cardio today</button></div>
@@ -32725,6 +32931,28 @@ document.addEventListener("click", async e => {
         if(pendingSetAddition===owner)pendingSetAddition=null;
         if(route()==="train")render();
       }
+      break;
+    }
+    case "removeSet": {
+      const e2=A?.exercises[ei];
+      if(!e2||A.interval?.exercise===e2.uid||A.outdoorRun?.exercise===e2.uid)return toast("Finish the active timer before removing sets.");
+      if(pendingSetAddition||guidedWrite||equipmentTodayWrite)return;
+      const tail=removableSetTail(e2);
+      if(!tail){toast("There’s no unlogged set at the end to remove.");break;}
+      const owner=pendingSetAddition={workout:A,exercise:e2};
+      holdSetEntryDuringAddition();
+      const removed=e2.sets.splice(e2.sets.length-tail.length,tail.length), beforeTarget=e2.target;
+      e2.target={...e2.target,sets:e2.sides?e2.sets.filter(z=>z.t!=="w").length/2:e2.sets.filter(z=>z.t!=="w").length};
+      let saved=false;
+      try{await saveActive();saved=true;}
+      finally{
+        if(pendingSetAddition===owner)pendingSetAddition=null;
+        if(route()==="train")render();
+      }
+      if(saved)toast(`${e2.sides?"Pair":"Set"} removed from ${e2.name}.`,async()=>{
+        if(ACTIVE!==A||!A.exercises.includes(e2))return;
+        e2.sets.push(...removed);e2.target=beforeTarget;await saveActive();if(route()==="train")render();
+      });
       break;
     }
     case "exerciseRest": if(A)manualWorkoutRestSheet(A,A.exercises[ei]);break;
@@ -33392,6 +33620,13 @@ document.addEventListener("click", async e => {
       if (b.dataset.armed !== "1") { b.dataset.armed = "1"; b.textContent = "Tap again to delete everything"; setTimeout(() => { if (b.isConnected) { b.dataset.armed = ""; b.textContent = "Delete all"; } }, 5000); break; }
       await RWDB.put("kv", "incidents", RWIncidents.empty()); render(); toast("Detected problems deleted."); break;
     case "coachChangeConfirm": await confirmCoachChange(b.dataset.id,e.isTrusted); break;
+    case "coachRetry": {
+      const failed = coachFailure; coachFailure = null;
+      const field = $("#coachIn"), form = $("#coachForm");
+      if (failed && field && form && !coachBusy) { field.value = failed.q; form.requestSubmit(); }
+      else render();
+      break;
+    }
     case "coachChangeCancel": await cancelCoachChange(b.dataset.id); break;
     case "coachChangeUndo": await undoCoachChange(b.dataset.id); break;
     case "clearChat": {
@@ -34121,7 +34356,7 @@ window.addEventListener("rw-coach-wake",event=>{
 // Returning before the microphone handoff delay has elapsed is still a new
 // visit. A wake captured before navigation or backgrounding is no longer fresh.
 function leaveCoachWakeVisit(){++coachWakeVisit;stopDeviceWakeCheck();stopCoachWakeBridge();}
-document.addEventListener("visibilitychange",()=>{if(document.hidden){window.__rwBgTransitions=(window.__rwBgTransitions||0)+1;leaveCoachWakeVisit();try{window.RWCoachAudioSession?.shared?.handleInterruption?.("background");}catch{}}else{try{window.RWCoachAudioSession?.shared?.recover?.();}catch{}if(window.RW_NATIVE?.watch){lastWatchSummary="";pushWatchSummary();}syncCoachWake();scheduleClosedLoopRecovery("foreground");}});
+document.addEventListener("visibilitychange",()=>{if(document.hidden){window.__rwBgTransitions=(window.__rwBgTransitions||0)+1;leaveCoachWakeVisit();try{window.RWCoachAudioSession?.shared?.handleInterruption?.("background");}catch{}}else{try{window.RWCoachAudioSession?.shared?.recover?.();}catch{}syncCoachWake();scheduleClosedLoopRecovery("foreground");/* the watch is re-sent once by resyncDeviceIntegrations */}});
 navigator.mediaDevices?.addEventListener?.("devicechange",()=>{try{window.RWCoachAudioSession?.shared?.setRoute?.({kind:"devicechange",bluetooth:true,label:"route_updated"});}catch{}});
 document.addEventListener("focusin",()=>{if(appLoaded&&!coachWakeAllowed())stopCoachWakeBridge();});
 window.addEventListener("hashchange",()=>{++coachWakeVisit;if(route()!=="help")stopDeviceWakeCheck();if(appLoaded)syncCoachWake();});

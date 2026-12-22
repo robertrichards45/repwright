@@ -1,0 +1,106 @@
+"use strict";
+// Talk to Coach on the watch (owner request 2026-12-21): the watch records what the person says, the server turns it
+// into text and asks the AI what it means for the workout on the wrist. The watch then does the action itself (log the
+// set, skip rest, pause, resume, start) and says what happened. The AI only chooses from these actions, with values it
+// must take from the words; the watch checks every value against the set it shows before doing anything.
+// Platform-neutral: any watch (or phone) can send {audio|text, state} and act on {heard, reply, action}.
+
+const ACTIONS = ["log_set", "skip_rest", "pause", "resume", "finish", "start", "none"];
+const MAX_AUDIO_BASE64 = 700000; // about 500 KB of audio: well over a 15 second clip at watch quality
+const TRANSCRIBE_URL = "https://api.openai.com/v1/audio/transcriptions";
+
+// Warning signs are checked without the AI, like the phone's safety hold: stop and get help, never log a set.
+const RED_FLAG = /\b(chest (?:pain|hurts?|is tight|feels tight|tightness|pressure)|tight chest|can'?t breathe|short(?:ness)? of breath|struggling to breathe|(?:arm|jaw|face) (?:is |feels |went )?numb|numb(?:ness)? in my (?:arm|jaw|face)|passing out|pass out|faint(?:ing)?|dizzy|black(?:ed|ing)? out|heart (?:is )?(?:racing|pounding)|palpitations?)\b/i;
+const SAFETY_REPLY = "Stop training now and rest. If it doesn't ease quickly, or you have chest pain, trouble breathing or numbness, call 911.";
+
+function cleanState(raw) {
+  const s = raw && typeof raw === "object" && !Array.isArray(raw) ? raw : {};
+  const text = (v, n = 60) => typeof v === "string" && v.trim() ? v.trim().slice(0, n) : undefined;
+  const int = (v, lo, hi) => Number.isInteger(v) && v >= lo && v <= hi ? v : undefined;
+  const num = (v, lo, hi) => Number.isFinite(v) && v >= lo && v <= hi ? v : undefined;
+  return {
+    workout: text(s.workout), exercise: text(s.exercise), set: int(s.set, 1, 100), sets: int(s.sets, 1, 100),
+    reps: int(s.reps, 1, 100), weight: num(s.weight, 0, 2000), unit: s.unit === "kg" || s.unit === "lb" ? s.unit : undefined,
+    canLog: s.canLog === true, restLeft: int(s.restLeft, 0, 3600), next: text(s.next), paused: s.paused === true,
+    completed: int(s.completed, 0, 1000), total: int(s.total, 0, 1000), active: s.active === true,
+    canStart: s.canStart === true, today: text(s.today), coach: text(s.coach, 30),
+  };
+}
+
+function system(state) {
+  const coach = state.coach || "Coach";
+  return [
+    `You are ${coach}, the person's BeyondRep strength coach, answering on their Apple Watch mid-workout.`,
+    "They speak short phrases between sets. Decide what they want and reply in one short spoken sentence (at most 140 characters, plain text, no lists).",
+    "Choose exactly one action:",
+    "- log_set: they finished the current set (\"done\", \"log it\", \"got 8\", \"did 6 at 175\", \"that's the set\", \"easy, all reps\"). Put reps and weight ONLY if they said a number; otherwise leave them out (the planned values are used). Weight is in the current unit.",
+    "- skip_rest: they want to start the next set now. pause / resume: pause or continue the workout timer.",
+    "- finish: they want to end the workout (the watch asks them to confirm). start: start today's planned workout (only when no workout is active and canStart is true).",
+    "- none: a question, a comment, or anything else; answer it briefly and helpfully from the workout state.",
+    "Never claim you logged, changed or saved anything: the watch confirms actions itself. For log_set, reply with a short encouragement or tip, not a confirmation.",
+    "If they want something the watch can't do (swap an exercise, edit an earlier set, change the plan), use none and say to do it on the iPhone.",
+    "If they mention pain, injury or feeling unwell, use none and tell them to stop that exercise; for chest pain, trouble breathing, numbness or fainting, tell them to stop and call 911.",
+    "Return ONLY JSON: {\"action\":\"log_set|skip_rest|pause|resume|finish|start|none\",\"reps\":number?,\"weight\":number?,\"reply\":\"...\"}.",
+    `Workout state (from the watch): ${JSON.stringify(state)}`,
+  ].join("\n");
+}
+
+function parseDecision(raw, state) {
+  let j = null;
+  try { j = JSON.parse(String(raw).match(/\{[\s\S]*\}/)?.[0] || "null"); } catch { j = null; }
+  if (!j || typeof j !== "object") return {action: {type: "none"}, reply: "Sorry, I didn't catch that. Try again."};
+  let type = ACTIONS.includes(j.action) ? j.action : "none";
+  const action = {type};
+  if (type === "log_set") {
+    if (!state.active || !state.canLog) type = action.type = "none";
+    else {
+      if (Number.isInteger(j.reps) && j.reps >= 1 && j.reps <= 100) action.reps = j.reps;
+      if (Number.isFinite(j.weight) && j.weight >= 0 && j.weight <= 2000) action.weight = Math.round(j.weight * 2) / 2;
+    }
+  }
+  if (type === "start" && (state.active || !state.canStart)) action.type = "none";
+  if (["skip_rest", "pause", "resume", "finish"].includes(type) && !state.active) action.type = "none";
+  const reply = typeof j.reply === "string" && j.reply.trim() ? j.reply.trim().replace(/\s+/g, " ").slice(0, 220)
+    : action.type === "none" ? "Ask me again on your iPhone." : "";
+  return {action, reply};
+}
+
+async function transcribe(provider, audioBase64, state, request = fetch, onUsage) {
+  const bytes = Buffer.from(audioBase64, "base64");
+  if (!bytes.length || bytes.length > 520000) throw Object.assign(new Error("Invalid audio."), {status: 400});
+  const form = new FormData();
+  const model = process.env.OPENAI_MODEL_TRANSCRIBE?.trim() || "gpt-4o-mini-transcribe";
+  form.append("model", model);
+  form.append("file", new Blob([bytes], {type: "audio/mp4"}), "watch.m4a");
+  // Gym words and the names on screen help short, noisy clips.
+  form.append("prompt", ["Gym workout voice command: done, log it, reps, sets, pounds, kilos, skip rest, pause, finish.",
+    state.exercise, state.next].filter(Boolean).join(" ").slice(0, 300));
+  const started = Date.now();
+  let status = "failed";
+  try {
+    const r = await request(TRANSCRIBE_URL, {method: "POST", headers: {Authorization: `Bearer ${provider.key}`}, body: form,
+      signal: AbortSignal.timeout(20000)});
+    if (!r.ok) throw Object.assign(new Error("Transcription failed."), {status: r.status === 429 ? 429 : 502});
+    const j = await r.json();
+    status = "completed";
+    return typeof j.text === "string" ? j.text.trim().slice(0, 400) : "";
+  } finally {
+    onUsage?.({feature: "watch-transcribe", model, provider: "openai", status, latencyMs: Date.now() - started, audioBytes: bytes.length});
+  }
+}
+
+// body: {audio?: base64 m4a, text?: string, state}. complete(payload) runs the AI with {system, messages, maxTokens, json}.
+async function watchCoachTurn(body, {provider, complete, request = fetch, onUsage} = {}) {
+  const state = cleanState(body?.state);
+  let heard = typeof body?.text === "string" ? body.text.trim().slice(0, 400) : "";
+  if (!heard && typeof body?.audio === "string") {
+    if (body.audio.length > MAX_AUDIO_BASE64 || !/^[A-Za-z0-9+/]+={0,2}$/.test(body.audio)) throw Object.assign(new Error("Invalid audio."), {status: 400});
+    heard = await transcribe(provider, body.audio, state, request, onUsage);
+  }
+  if (!heard) return {heard: "", reply: "I didn't hear anything. Tap and try again.", action: {type: "none"}};
+  if (RED_FLAG.test(heard)) return {heard, reply: SAFETY_REPLY, action: {type: "none"}, safety: true};
+  const raw = await complete({system: system(state), messages: [{role: "user", content: heard}], maxTokens: 200, json: true});
+  return {heard, ...parseDecision(raw, state)};
+}
+
+module.exports = {watchCoachTurn, parseDecision, cleanState, system, RED_FLAG, SAFETY_REPLY, ACTIONS, MAX_AUDIO_BASE64};

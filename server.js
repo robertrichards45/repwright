@@ -10,6 +10,7 @@ function retiringModels(env = process.env) {
   return [...new Set(names)].map(k => ({k, r:retirement(String(env[k] || "").trim())})).filter(x => x.r).map(({k, r}) => ({variable:k, ...r}));
 }
 const { createGenericSpeechCache } = require("./generic-speech-cache");
+const { watchCoachTurn } = require("./watch-coach");
 const { createUsageLedger } = require("./ai-usage");
 const { createRequestGate, createRouteWindow } = require("./ai-request-limits");
 const { createLiveBudgetGuard } = require("./ai-budget-store");
@@ -837,7 +838,7 @@ const server = http.createServer(async (req, res) => {
       if (!claims) return send(res, 403, {error:"Not allowed."}, undefined, {"Cache-Control":"no-store"});
       return send(res, 200, {key:BUILD_KEY}, "application/json", {"Cache-Control":"no-store"});
     }
-    if (["/api/ai", "/api/voice", "/api/live-coach", "/api/guided-voice", "/api/model-check"].includes(p) && req.method === "POST") {
+    if (["/api/ai", "/api/voice", "/api/live-coach", "/api/guided-voice", "/api/model-check", "/api/watch-coach"].includes(p) && req.method === "POST") {
       if (requestGate.paused) return send(res, 503, {error:"AI is paused. Manual workouts and logging still work."});
       if (!PROVIDER || !(PASS||DEVICE_ACCESS.enabled)) return send(res, 503, {error:"AI needs an API key and authorized access in Railway."});
       const ip = String(req.headers["x-forwarded-for"] || req.socket.remoteAddress).split(",")[0];
@@ -858,7 +859,7 @@ const server = http.createServer(async (req, res) => {
       if (req.headers["x-rw-provider"] !== PROVIDER.name) {
         return send(res, 409, {error:"The AI provider has changed. Close and reopen BeyondRep to review the updated AI settings."});
       }
-      const body = await readBody(req, p === "/api/live-coach" ? 160000 : undefined);
+      const body = await readBody(req, p === "/api/live-coach" ? 160000 : p === "/api/watch-coach" ? 760000 : undefined);
       if (!body || typeof body !== "object" || Array.isArray(body)) return send(res, 400, {error:"Invalid AI request."});
       const switchedOff = SWITCHES.blocks(p, body);
       if (switchedOff) return send(res, 503, {error:SWITCHES.message(switchedOff), reason:"disabled", feature:switchedOff});
@@ -950,6 +951,22 @@ const server = http.createServer(async (req, res) => {
         }
         if ((p === "/api/live-coach" || p === "/api/ai" && body.task === "coach") && !MEMORY_ROUTES.matchesScope(req, DEVICE_ACCESS))
           return send(res, 409, {error:"Coach memory account changed. Reopen Coach before continuing."});
+        // Talk to Coach on the watch: speech to text, then one structured decision the watch carries out itself.
+        if (p === "/api/watch-coach") {
+          if (PROVIDER.name !== "openai") return send(res, 503, {error:"Watch voice needs OpenAI."});
+          try {
+            const result = await watchCoachTurn(body, {provider:PROVIDER,
+              complete:payload => completeAi("watch-coach", payload, 0, "dialogue"),
+              onUsage:process.env.RW_USAGE_LEDGER_FILE ? event => recordUsage({...event, imageCount:0}) : undefined});
+            budgetOutcome = "billed";
+            budgetCharge = reservation.estimate;
+            return send(res, 200, result, "application/json", {"Cache-Control":"no-store"});
+          } catch (e) {
+            const status = e && e.status;
+            return send(res, status === 400 ? 400 : status === 429 ? 429 : 502,
+              {error:status === 400 ? "That recording couldn't be used. Try again." : "Coach couldn't answer right now. Try again."});
+          }
+        }
         if (p === "/api/live-coach") {
           const enrichedLive = {...body, context:MEMORY_ROUTES.enrichLiveContext(req, body.context, DEVICE_ACCESS)};
           const sdp = await voiceAttempt("realtime-connect", liveModel(process.env.OPENAI_REALTIME_MODEL?.trim() || "gpt-realtime-1.5"),

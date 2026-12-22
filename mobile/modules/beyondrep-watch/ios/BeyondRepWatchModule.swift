@@ -90,6 +90,34 @@ final class BeyondRepWatchLink: NSObject, WCSessionDelegate {
     return true
   }
 
+  // Talk to Coach settings for the watch (consent, server, access code). Guaranteed delivery; only the newest copy
+  // stays queued. Never part of the status payload, which the watch shares with its watch-face complication.
+  private var lastVoiceConfig: String?
+  private var pendingVoiceConfig: String?
+  func setVoiceConfig(_ json: String) -> Bool {
+    guard WCSession.isSupported(), json.utf8.count <= 2000,
+          (try? JSONSerialization.jsonObject(with: Data(json.utf8))) is [String: Any] else { return false }
+    summaryLock.lock(); pendingVoiceConfig = json; summaryLock.unlock()
+    return flushVoiceConfig(WCSession.default)
+  }
+  // Held until the session is active and the watch app is installed (the web app only resends when it changes).
+  private func flushVoiceConfig(_ session: WCSession) -> Bool {
+    summaryLock.lock(); defer { summaryLock.unlock() }
+    guard let json = pendingVoiceConfig else { return true }
+    guard session.activationState == .activated else { start(); return false }
+    guard session.isPaired, session.isWatchAppInstalled else { return false }
+    if json != lastVoiceConfig {
+      for transfer in session.outstandingUserInfoTransfers where transfer.userInfo["voiceConfig"] != nil { transfer.cancel() }
+      session.transferUserInfo(["voiceConfig": json])
+      lastVoiceConfig = json
+    }
+    pendingVoiceConfig = nil
+    return true
+  }
+  func sessionWatchStateDidChange(_ session: WCSession) {
+    if session.activationState == .activated { _ = flushSummary(session); _ = flushVoiceConfig(session) }
+  }
+
   func status() -> [String: Bool] {
     guard WCSession.isSupported() else { return ["supported": false, "activated": false, "paired": false, "installed": false, "reachable": false] }
     let session = WCSession.default
@@ -99,7 +127,7 @@ final class BeyondRepWatchLink: NSObject, WCSessionDelegate {
   }
 
   func session(_ session: WCSession, activationDidCompleteWith activationState: WCSessionActivationState, error: Error?) {
-    if activationState == .activated { _ = flushSummary(session) }
+    if activationState == .activated { _ = flushSummary(session); _ = flushVoiceConfig(session) }
     DispatchQueue.main.async { self.module?.sendEvent("onWatchReachabilityChanged", ["reachable": activationState == .activated && session.isReachable]) }
   }
   func sessionReachabilityDidChange(_ session: WCSession) {
@@ -295,6 +323,7 @@ public class BeyondRepWatchModule: Module {
     }
     Function("clearCoachVoice") { BeyondRepWatchLink.shared.clearCoachVoice() }
     Function("status") { () -> [String: Bool] in BeyondRepWatchLink.shared.status() }
+    Function("setVoiceConfig") { (json: String) -> Bool in BeyondRepWatchLink.shared.setVoiceConfig(json) }
     Function("takePending") { () -> [[String: Any]] in BeyondRepWatchLink.shared.takePending() }
     AsyncFunction("startWatchWorkout") { (promise: Promise) in
       BeyondRepWatchLink.shared.startWatchWorkout { ok in promise.resolve(ok) }

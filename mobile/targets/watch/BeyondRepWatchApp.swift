@@ -123,20 +123,6 @@ final class PhoneLink: NSObject, ObservableObject, WCSessionDelegate {
   static let shared = PhoneLink()
   @Published var payload: WatchPayload?
   @Published var notice: String?
-  @Published var coachReply = ""
-  @Published var coachBusy = false
-  // A change Coach prepared from the Watch that waits for a yes: confirmed or cancelled right here.
-  @Published private(set) var coachConfirm: (changeId: String, title: String)?
-  private var coachRequestID: String?
-  @Published private(set) var coachVoiceID: String?
-  @Published private(set) var coachVoicePlaying = false
-  @Published private(set) var coachVoiceStatus = ""
-  private var voiceGeneration: UUID?
-  private var voiceBytes = Data()
-  private var cachedVoice: (id: String, bytes: Data, expires: Date)?
-  private var voicePlayer: AVAudioPlayer?
-  private var voiceSessionActive = false
-  private var coachAutoSpeak = false
   @Published private(set) var phoneReachable = false
   // Sets logged on the watch, oldest first, until the iPhone confirms each one. The watch moves on to the next set
   // right away, so a locked or distant iPhone never blocks the workout on the wrist.
@@ -217,155 +203,6 @@ final class PhoneLink: NSObject, ObservableObject, WCSessionDelegate {
       }
       if tracker.waitingTooLong { await tracker.end(save: false) }
     }
-  }
-
-  // Coach requests are live only: never queue a spoken command for later execution.
-  func sendCoach(_ words: String, speak: Bool, answer: String? = nil) {
-    let text = words.trimmingCharacters(in: .whitespacesAndNewlines)
-    guard !coachBusy, !text.isEmpty, text.utf16.count <= 400 else { return }
-    guard WCSession.isSupported(), WCSession.default.activationState == .activated,
-          WCSession.default.isReachable else {
-      coachReply = "Open BeyondRep on your iPhone and try again."
-      return
-    }
-    stopCoachVoice(clear: true)
-    coachVoiceID = nil
-    coachAutoSpeak = speak
-    let confirmFor = answer != nil ? coachConfirm?.changeId : nil
-    coachConfirm = nil
-    let id = UUID().uuidString
-    coachRequestID = id
-    coachBusy = true
-    coachReply = "Waiting for Coach…"
-    var message: [String: Any] = ["action": "coachRequest", "id": id, "text": text,
-      "workoutId": payload?.live?.workoutId ?? "", "key": payload?.live?.key ?? "",
-      "at": Date().timeIntervalSince1970 * 1000]
-    if let changeId = confirmFor, let answer = answer { message["changeId"] = changeId; message["answer"] = answer }
-    let failed = {
-      DispatchQueue.main.async {
-        guard self.coachRequestID == id else { return }
-        self.coachRequestID = nil
-        self.coachBusy = false
-        self.coachReply = "No confirmed reply. Check your iPhone before retrying."
-      }
-    }
-    WCSession.default.sendMessage(message, replyHandler: { reply in
-      DispatchQueue.main.async {
-        guard self.coachRequestID == id else { return }
-        self.coachRequestID = nil
-        self.coachBusy = false
-        self.coachReply = reply["id"] as? String == id
-          ? (reply["text"] as? String ?? "No reply. Check your iPhone.")
-          : "Update BeyondRep on your iPhone and try again."
-        if reply["id"] as? String == id, let changeId = reply["confirmId"] as? String, !changeId.isEmpty, changeId.count <= 80 {
-          self.coachConfirm = (changeId, String((reply["confirmTitle"] as? String ?? "this change").prefix(80)))
-        }
-        if reply["id"] as? String == id, reply["speakable"] as? Bool == true {
-          self.coachVoiceID = id
-          if self.coachAutoSpeak { self.playCoachVoice() }
-        }
-      }
-    }, errorHandler: { _ in failed() })
-    DispatchQueue.main.asyncAfter(deadline: .now() + 25) { failed() }
-  }
-
-  // Speak the exact confirmed reply using the chosen AI voice; no system speech fallback.
-  func playCoachVoice() {
-    guard let id = coachVoiceID else { return }
-    stopCoachVoice()
-    let generation = UUID()
-    voiceGeneration = generation
-    if let cached = cachedVoice, cached.id == id, cached.expires > Date() {
-      startCoachPlayer(cached.bytes, generation: generation)
-      return
-    }
-    cachedVoice = nil
-    guard WCSession.isSupported(), WCSession.default.activationState == .activated, WCSession.default.isReachable else {
-      coachVoiceStatus = "Voice needs your connected iPhone."; return
-    }
-    voiceBytes = Data()
-    coachVoiceStatus = "Preparing AI voice…"
-    fetchVoiceChunk(id: id, generation: generation, expectedTotal: nil)
-    DispatchQueue.main.asyncAfter(deadline: .now() + 35) {
-      guard self.voiceGeneration == generation, self.voicePlayer == nil else { return }
-      self.stopCoachVoice()
-      self.coachVoiceStatus = "Voice timed out. Your reply is above."
-    }
-  }
-  private func fetchVoiceChunk(id: String, generation: UUID, expectedTotal: Int?) {
-    let offset = voiceBytes.count
-    let failed = {
-      DispatchQueue.main.async {
-        guard self.voiceGeneration == generation else { return }
-        self.stopCoachVoice()
-        self.coachVoiceStatus = "AI voice could not play. Your reply is above."
-      }
-    }
-    WCSession.default.sendMessage(["action": "coachVoice", "id": id, "offset": offset], replyHandler: { reply in
-      DispatchQueue.main.async {
-        guard self.voiceGeneration == generation, self.coachVoiceID == id else { return }
-        if let error = reply["error"] as? String {
-          self.stopCoachVoice()
-          self.coachVoiceStatus = error
-          return
-        }
-        guard reply["id"] as? String == id, reply["offset"] as? Int == offset,
-              let total = reply["total"] as? Int, total > 0, total <= 2097152,
-              expectedTotal == nil || expectedTotal == total,
-              let chunk = reply["chunk"] as? Data, !chunk.isEmpty, chunk.count <= 49152,
-              offset + chunk.count <= total else { failed(); return }
-        self.voiceBytes.append(chunk)
-        if self.voiceBytes.count == total {
-          let audio = self.voiceBytes
-          self.cachedVoice = (id, audio, Date().addingTimeInterval(60))
-          DispatchQueue.main.asyncAfter(deadline: .now() + 60) {
-            if self.cachedVoice?.id == id { self.cachedVoice = nil }
-          }
-          self.voiceBytes = Data()
-          self.startCoachPlayer(audio, generation: generation)
-        } else { self.fetchVoiceChunk(id: id, generation: generation, expectedTotal: total) }
-      }
-    }, errorHandler: { _ in failed() })
-  }
-  private func startCoachPlayer(_ audio: Data, generation: UUID) {
-    guard voiceGeneration == generation else { return }
-    do {
-      let session = AVAudioSession.sharedInstance()
-      try session.setCategory(.playback, mode: .default, options: [.mixWithOthers])
-      try session.setActive(true)
-      voiceSessionActive = true
-      let player = try AVAudioPlayer(data: audio)
-      voicePlayer = player
-      guard player.prepareToPlay(), player.play() else {
-        stopCoachVoice()
-        coachVoiceStatus = "AI voice playback unavailable. Check your audio output."
-        return
-      }
-      coachVoicePlaying = true
-      coachVoiceStatus = "Playing AI voice"
-      DispatchQueue.main.asyncAfter(deadline: .now() + player.duration + 0.4) {
-        guard self.voiceGeneration == generation else { return }
-        self.stopCoachVoice()
-      }
-    } catch {
-      stopCoachVoice()
-      coachVoiceStatus = "AI voice playback unavailable. Check your audio output."
-    }
-  }
-  func stopCoachVoice(clear: Bool = false) {
-    voiceGeneration = nil
-    voiceBytes = Data()
-    if voicePlayer != nil {
-      voicePlayer?.stop()
-      voicePlayer = nil
-    }
-    if voiceSessionActive {
-      voiceSessionActive = false
-      try? AVAudioSession.sharedInstance().setActive(false, options: [.notifyOthersOnDeactivation])
-    }
-    coachVoicePlaying = false
-    coachVoiceStatus = ""
-    if clear { cachedVoice = nil; coachAutoSpeak = false }
   }
 
   // Live heart rate to the phone, best effort: a missed sample is fine.
@@ -530,6 +367,82 @@ final class PhoneLink: NSObject, ObservableObject, WCSessionDelegate {
     restTick &+= 1
   }
 
+  // What Coach is told about the wrist: the set the watch shows (with a carried weight change), rest, progress.
+  func voiceState(coach: String?) -> [String: Any] {
+    var s: [String: Any] = ["canStart": payload?.canStart == true]
+    if let coach { s["coach"] = coach }
+    if let today = payload?.today?.name { s["today"] = today }
+    guard let state = liveState() else { s["active"] = false; return s }
+    s["active"] = true
+    s["paused"] = state.live.paused == true
+    s["completed"] = state.completed
+    s["total"] = state.total
+    if let workout = state.live.workout { s["workout"] = workout }
+    if let c = state.current {
+      s["exercise"] = c.exercise; s["set"] = c.set; s["sets"] = c.sets; s["canLog"] = c.canLog
+      if let r = c.r { s["reps"] = r }
+      if let w = c.w { s["weight"] = w + (weightCarry[c.exercise] ?? 0); s["unit"] = c.u ?? "lb" }
+    }
+    if let end = state.restEnd, end.timeIntervalSinceNow > 0 { s["restLeft"] = Int(end.timeIntervalSinceNow.rounded()) }
+    if let next = state.nextExercise { s["next"] = next }
+    return s
+  }
+
+  // Carry out what Coach understood, checked against the set on the wrist, and say what really happened.
+  func performVoice(_ action: [String: Any]) -> VoiceResult {
+    let type = action["type"] as? String ?? "none"
+    switch type {
+    case "log_set":
+      guard let state = liveState(), let c = state.current, c.canLog, let r = c.r else {
+        return VoiceResult(text: "Log this one on your iPhone.", failed: true)
+      }
+      let reps = (action["reps"] as? NSNumber)?.intValue ?? r
+      var weightDelta = weightCarry[c.exercise] ?? 0
+      if let said = (action["weight"] as? NSNumber)?.doubleValue {
+        guard let planned = c.w else { return VoiceResult(text: "Add the weight on your iPhone. From the watch I can log reps only.", failed: true) }
+        weightDelta = said - planned
+      }
+      let repDelta = reps - r
+      guard reps >= 1, (-20...20).contains(repDelta), (-100.0...100.0).contains(weightDelta), (c.w ?? 0) + weightDelta >= 0 else {
+        return VoiceResult(text: "That's too far from the plan to log from the watch. Log it on your iPhone.", failed: true)
+      }
+      logSet(c, repDelta: repDelta, weightDelta: weightDelta)
+      guard let key = c.key, pendingSets.contains(where: { $0.key == key }) else {
+        return VoiceResult(text: notice ?? "That set wasn't logged. Check your iPhone.", failed: true)
+      }
+      var text = "Set \(c.set) logged: " + (c.w.map { "\(formatWeight($0 + weightDelta)) \(c.u ?? "") × \(reps)." } ?? "\(reps) reps.")
+      if c.rest > 0 { text += " Rest " + (c.rest % 60 == 0 ? "\(c.rest / 60) \(c.rest == 60 ? "minute" : "minutes")." : "\(c.rest) seconds.") }
+      return VoiceResult(text: text, done: true)
+    case "skip_rest":
+      guard let state = liveState(), let end = state.restEnd, end.timeIntervalSinceNow > 0 else {
+        return VoiceResult(text: "No rest is running.", done: true)
+      }
+      if state.restIsLocal { skipLocalRest(); return VoiceResult(text: "Rest skipped.", done: true) }
+      if let id = state.live.workoutId, let key = state.live.controlKey {
+        sendWorkoutControl("skipRest", workoutId: id, controlKey: key)
+        return VoiceResult(text: "Skipping rest.", done: true)
+      }
+      return VoiceResult(text: "Skip this rest on your iPhone.", failed: true)
+    case "pause", "resume":
+      guard let id = liveState()?.live.workoutId else { return VoiceResult(text: "No workout is running.", failed: true) }
+      sendWorkoutControl(type == "pause" ? "pauseWorkout" : "resumeWorkout", workoutId: id)
+      return VoiceResult(text: type == "pause" ? "Pausing your workout." : "Resuming your workout.", done: true)
+    case "finish":
+      guard liveState()?.live.workoutId != nil else { return VoiceResult(text: "No workout is running.", failed: true) }
+      return VoiceResult(text: "Finish the workout?", confirmFinish: true)
+    case "start":
+      guard payload?.canStart == true, liveState() == nil else { return VoiceResult(text: "Start this one on your iPhone.", failed: true) }
+      startWorkout()
+      return VoiceResult(text: "Starting today's workout on your iPhone.", done: true)
+    default:
+      return VoiceResult()
+    }
+  }
+
+  func finishFromVoice() {
+    if let id = liveState()?.live.workoutId { sendWorkoutControl("finishWorkout", workoutId: id) }
+  }
+
   // When the rest ends: the screen flips back to the set and the wrist taps. A rest the watch started also posts a
   // notification, which taps the wrist even with the app in the background; for a rest started on the iPhone, the
   // iPhone's own notification is forwarded to the watch while it is locked.
@@ -652,6 +565,8 @@ final class PhoneLink: NSObject, ObservableObject, WCSessionDelegate {
   // Complication updates from the phone (same payload as the application context).
   func session(_ session: WCSession, didReceiveUserInfo userInfo: [String: Any]) {
     if userInfo["payload"] != nil { apply(userInfo) }
+    // Talk to Coach settings from the iPhone: kept in the watch's Keychain (never in the watch-face data).
+    if let json = userInfo["voiceConfig"] as? String { VoiceConfigStore.save(json) }
   }
 
   @MainActor func drainPending() async {
@@ -774,10 +689,11 @@ struct BeyondRepWatchApp: App {
   // One link for the whole app: the background task below can run without any window.
   @StateObject private var link = PhoneLink.shared
   @StateObject private var tracker = WorkoutTracker.shared
+  @StateObject private var voice = VoiceCoach.shared
   @WKApplicationDelegateAdaptor(WatchAppDelegate.self) private var appDelegate
   var body: some Scene {
     WindowGroup {
-      ContentView().environmentObject(link).environmentObject(tracker)
+      ContentView().environmentObject(link).environmentObject(tracker).environmentObject(voice)
     }
     // The phone sends complication updates with transferCurrentComplicationUserInfo, which wakes the watch app in
     // the background. Stay awake until WatchConnectivity has handed everything over, so the face refreshes.
@@ -789,12 +705,15 @@ struct BeyondRepWatchApp: App {
 
 struct ContentView: View {
   @EnvironmentObject var link: PhoneLink
+  @EnvironmentObject var voice: VoiceCoach
 
   var body: some View {
     let payload = link.payload
     TabView {
       if let state = link.liveState() {
         LiveNowView(state: state, updated: payload?.updated)
+          .containerBackground(brandGradient, for: .tabView)
+        WorkoutControlsView(state: state)
           .containerBackground(brandGradient, for: .tabView)
         LiveProgressView(state: state, today: payload?.today)
           .containerBackground(brandGradient, for: .tabView)
@@ -805,117 +724,16 @@ struct ContentView: View {
         EmptyStateView()
           .containerBackground(brandGradient, for: .tabView)
       }
-      WatchCoachView()
-        .containerBackground(brandGradient, for: .tabView)
     }
     .tabViewStyle(.verticalPage)
+    // Talk to Coach opens straight into listening: no second screen, no second button.
+    .sheet(isPresented: $voice.presented) {
+      VoiceCoachView().environmentObject(link).environmentObject(voice)
+    }
   }
 }
 
 // MARK: - Screens
-
-struct WatchCoachButton: View {
-  @EnvironmentObject var link: PhoneLink
-  @State private var showing = false
-  var body: some View {
-    Button { showing = true } label: {
-      Label("Talk to Coach", systemImage: "mic.fill")
-        .font(.system(.body, design: .rounded).weight(.bold))
-    }
-    .tint(Color.brCrimson)
-    .sheet(isPresented: $showing) { WatchCoachView().environmentObject(link) }
-  }
-}
-
-struct WatchCoachView: View {
-  @EnvironmentObject var link: PhoneLink
-  @State private var draft = ""
-  @FocusState private var inputFocused: Bool
-  @AppStorage("watchCoachSpeakReplies") private var speakReplies = true
-  @Environment(\.scenePhase) private var scenePhase
-  var body: some View {
-    ScrollView {
-      VStack(alignment: .leading, spacing: 8) {
-        HStack {
-          Label("Talk to Coach", systemImage: "mic.fill")
-            .font(.headline)
-          Spacer()
-          Circle()
-            .fill(link.phoneReachable ? Color.green : Color.brCrimson)
-            .frame(width: 8, height: 8)
-            .accessibilityLabel(link.connectionLabel)
-        }
-        // TextFieldLink opens the system input (dictation first, then Scribble or keyboard). Focusing a TextField from
-        // code doesn't open it on watchOS, which left the old "Tap & Speak" button doing nothing.
-        TextFieldLink(prompt: Text("Ask Coach")) {
-          Label(link.coachBusy ? "Thinking…" : link.coachVoicePlaying ? "Speaking…" : "Tap & Speak", systemImage: link.coachVoicePlaying ? "waveform" : "mic.circle.fill")
-            .font(.system(.body, design: .rounded).weight(.bold))
-            .frame(maxWidth: .infinity)
-        } onSubmit: { spoken in
-          let text = spoken.trimmingCharacters(in: .whitespacesAndNewlines)
-          guard !text.isEmpty, text.utf16.count <= 400 else { return }
-          WKInterfaceDevice.current().play(.start)
-          link.sendCoach(text, speak: speakReplies)
-        }
-        .tint(Color.brCrimson)
-        .disabled(link.coachBusy)
-        TextField("Ask Coach…", text: $draft)
-          .focused($inputFocused)
-          .submitLabel(.send)
-          .onSubmit {
-            let text = draft.trimmingCharacters(in: .whitespacesAndNewlines)
-            guard !text.isEmpty, text.utf16.count <= 400 else { return }
-            link.sendCoach(text, speak: speakReplies)
-            draft = ""
-          }
-          .disabled(link.coachBusy)
-        Toggle("Speak replies", isOn: $speakReplies).font(.caption)
-        if !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-          Button("Send") {
-            link.sendCoach(draft, speak: speakReplies)
-            draft = ""
-          }
-          .tint(Color.brCrimson)
-          .disabled(link.coachBusy || draft.utf16.count > 400)
-        }
-        if link.coachBusy { ProgressView("Coach is thinking…") }
-        if !link.coachReply.isEmpty {
-          Text(link.coachReply).font(.body).fixedSize(horizontal: false, vertical: true)
-        }
-        if let confirm = link.coachConfirm, !link.coachBusy {
-          Button {
-            WKInterfaceDevice.current().play(.success)
-            link.sendCoach("Confirm \(confirm.title)", speak: speakReplies, answer: "confirm")
-          } label: { Label("Confirm", systemImage: "checkmark.circle.fill").frame(maxWidth: .infinity) }
-          .tint(.green)
-          .accessibilityLabel("Confirm \(confirm.title)")
-          Button(role: .cancel) {
-            link.sendCoach("Cancel \(confirm.title)", speak: speakReplies, answer: "cancel")
-          } label: { Label("Cancel", systemImage: "xmark.circle").frame(maxWidth: .infinity) }
-        }
-        if link.coachVoiceID != nil {
-          Button(link.coachVoicePlaying || link.coachVoiceStatus == "Preparing AI voice…" ? "Stop voice" : "Hear reply") {
-            if link.coachVoicePlaying || link.coachVoiceStatus == "Preparing AI voice…" { link.stopCoachVoice() } else { link.playCoachVoice() }
-          }
-          .tint(Color.brCrimson)
-        }
-        if !link.coachVoiceStatus.isEmpty {
-          Text(link.coachVoiceStatus).font(.caption).foregroundStyle(Color.brMuted)
-        }
-        PhoneConnectionBadge()
-      }
-      .frame(maxWidth: .infinity, alignment: .leading)
-    }
-    .onAppear { if !link.coachBusy { WKInterfaceDevice.current().play(.start) } }
-    .onDisappear { link.stopCoachVoice(clear: true) }
-    .onChange(of: scenePhase) { _, phase in
-      if phase != .active { link.stopCoachVoice(clear: true) }
-    }
-    .onChange(of: speakReplies) { _, enabled in
-      if !enabled { link.stopCoachVoice(clear: true) }
-    }
-  }
-}
 
 struct EmptyStateView: View {
   var body: some View {
@@ -924,7 +742,7 @@ struct EmptyStateView: View {
         .font(.system(size: 40, weight: .semibold))
         .foregroundStyle(LinearGradient(colors: [Color.brEmber, Color.brCrimson], startPoint: .top, endPoint: .bottom))
       Text("BeyondRep").font(.system(.headline, design: .rounded).weight(.heavy))
-      Text("Open BeyondRep on your iPhone to send today's workout here.")
+      Text("Open BeyondRep on your iPhone once to set up your watch.")
         .font(.system(size: 13, design: .rounded))
         .foregroundStyle(Color.brMuted)
         .multilineTextAlignment(.center)
@@ -936,6 +754,7 @@ struct EmptyStateView: View {
 struct TodayView: View {
   @EnvironmentObject var link: PhoneLink
   @AppStorage("watchAssistedRepCounting") private var assistedRepCounting = false
+  @AppStorage("watchCoachSpeakReplies") private var speakReplies = true
   let today: WatchToday
   let updated: Double?
   var canStart: Bool { link.payload?.canStart == true }
@@ -945,7 +764,6 @@ struct TodayView: View {
     ScrollView {
       VStack(alignment: .leading, spacing: 8) {
         Kicker(text: today.when ?? "Today")
-        WatchCoachButton()
         Text(today.name ?? "No workout")
           .font(.system(.title3, design: .rounded).weight(.bold))
           .lineLimit(2)
@@ -968,21 +786,23 @@ struct TodayView: View {
             if let count = today.exercises, count > 0 { Chip(icon: "dumbbell.fill", text: "\(count) exercises") }
           }
         }
-        if canStart {
-          StartWorkoutButton().padding(.top, 2)
-          Toggle("Assisted rep suggestions", isOn: $assistedRepCounting)
-            .font(.system(size: 12, design: .rounded))
-            .tint(Color.brCrimson)
-            .accessibilityHint("Uses local wrist motion and never logs a set automatically")
-        } else {
-          Text("Start your workout on your iPhone. Your sets and rest show up here.")
-            .font(.system(size: 12, design: .rounded))
+        if canStart { StartWorkoutButton().padding(.top, 2) }
+        CoachMicButton(hint: canStart ? "Say “start my workout”, or ask anything" : "Ask anything about your training")
+          .padding(.vertical, 4)
+        if !canStart {
+          Text("Start your workout on your iPhone and it shows up here.")
+            .font(.system(size: 11, design: .rounded))
             .foregroundStyle(Color.brMuted)
             .fixedSize(horizontal: false, vertical: true)
         }
         if let notice = link.notice {
           Text(notice).font(.system(size: 12, design: .rounded)).foregroundStyle(Color.brEmber).fixedSize(horizontal: false, vertical: true)
         }
+        Toggle("Coach speaks replies", isOn: $speakReplies).font(.system(size: 12, design: .rounded)).tint(Color.brCrimson)
+        Toggle("Suggest reps from wrist motion", isOn: $assistedRepCounting)
+          .font(.system(size: 12, design: .rounded))
+          .tint(Color.brCrimson)
+          .accessibilityHint("Uses local wrist motion and never logs a set by itself")
         HeartRateLabel()
         PhoneConnectionBadge()
         UpdatedFooter(updated: updated)
@@ -1018,27 +838,7 @@ struct RestCountdown: View {
   }
 }
 
-struct LogSetButton: View {
-  @EnvironmentObject var link: PhoneLink
-  let shown: ShownSet
-  var repDelta: Int = 0
-  var weightDelta: Double = 0
-  var body: some View {
-    Button {
-      link.logSet(shown, repDelta: repDelta, weightDelta: weightDelta)
-    } label: {
-      Label("Log set", systemImage: "checkmark")
-        .font(.system(.body, design: .rounded).weight(.bold))
-        .frame(maxWidth: .infinity)
-    }
-    .tint(Color.brCrimson)
-    .buttonStyle(.borderedProminent)
-    .buttonBorderShape(.capsule)
-    .accessibilityHint("Logs this set and starts your rest. Your iPhone saves it, even if it is locked right now.")
-  }
-}
-
-// Weight and reps as numbers you can step before logging: what you tap is what gets saved.
+// Weight and reps as numbers you can step, for when talking isn't an option: what you tap is what gets saved.
 struct SetValuesEditor: View {
   let shown: ShownSet
   @Binding var repDelta: Int
@@ -1060,8 +860,6 @@ struct SetValuesEditor: View {
             .buttonStyle(.bordered).frame(width: 40)
             .accessibilityLabel("More weight")
         }
-        .accessibilityElement(children: .contain)
-        .accessibilityLabel("Weight \(formatWeight(w + weightDelta)) \(shown.u == "kg" ? "kilograms" : "pounds")")
       }
       if let r = shown.r {
         HStack(spacing: 4) {
@@ -1082,6 +880,31 @@ struct SetValuesEditor: View {
   }
 }
 
+// Change the numbers by hand and log (the quiet-room fallback to telling Coach).
+struct AdjustSetView: View {
+  @EnvironmentObject var link: PhoneLink
+  @Environment(\.dismiss) private var dismiss
+  let shown: ShownSet
+  @State private var repDelta = 0
+  @State private var weightDelta = 0.0
+  var body: some View {
+    ScrollView {
+      VStack(spacing: 8) {
+        Text(shown.exercise).font(.system(.headline, design: .rounded)).lineLimit(2).minimumScaleFactor(0.7)
+        Text("Set \(shown.set) of \(shown.sets)").font(.system(size: 12, design: .rounded)).foregroundStyle(Color.brMuted)
+        SetValuesEditor(shown: shown, repDelta: $repDelta, weightDelta: $weightDelta)
+        Button {
+          link.logSet(shown, repDelta: repDelta, weightDelta: weightDelta)
+          dismiss()
+        } label: { Label("Log set", systemImage: "checkmark").frame(maxWidth: .infinity) }
+        .tint(Color.brCrimson)
+        .buttonStyle(.borderedProminent)
+      }
+    }
+    .onAppear { weightDelta = link.weightCarry[shown.exercise] ?? 0 }
+  }
+}
+
 struct LiveNowView: View {
   @EnvironmentObject var link: PhoneLink
   @Environment(\.scenePhase) private var scenePhase
@@ -1089,9 +912,7 @@ struct LiveNowView: View {
   let updated: Double?
   @AppStorage("watchAssistedRepCounting") private var assistedRepCounting = false
   @StateObject private var repMotion = RepMotionCapture()
-  @State private var confirmingFinish = false
-  @State private var repDelta: Int = 0
-  @State private var weightDelta: Double = 0
+  @State private var adjusting = false
 
   private var live: WatchLive { state.live }
 
@@ -1101,115 +922,85 @@ struct LiveNowView: View {
     let resting = (state.restEnd?.timeIntervalSinceNow ?? 0) > 0
     let shown = state.current
     ScrollView {
-      VStack(alignment: .leading, spacing: 7) {
-        Kicker(text: live.workout ?? "Workout")
+      VStack(alignment: .leading, spacing: 6) {
+        Kicker(text: live.paused == true ? "Paused" : live.workout ?? "Workout")
         Text(shown?.exercise ?? (state.pending > 0 ? "Sets saved on Watch" : live.exercise ?? ""))
           .font(.system(.headline, design: .rounded).weight(.bold))
           .lineLimit(2)
           .minimumScaleFactor(0.75)
         if resting, let end = state.restEnd {
           RestCountdown(start: state.restStart ?? end.addingTimeInterval(-90), end: end)
-            .frame(width: 92, height: 92)
+            .frame(width: 88, height: 88)
             .frame(maxWidth: .infinity)
           if let shown {
-            Text("Up next: set \(shown.set) of \(shown.sets)\(targetText(shown).map { " · " + $0 } ?? "")")
+            Text("Next: set \(shown.set) of \(shown.sets)\(targetText(shown).map { " · " + $0 } ?? "")")
               .font(.system(size: 12, weight: .semibold, design: .rounded))
               .foregroundStyle(Color.brMuted)
               .lineLimit(2)
           }
+          CoachMicButton(hint: "Say “skip rest”, or ask anything")
           if state.restIsLocal {
-            Button("Skip rest") { link.skipLocalRest() }
-              .tint(Color.brCrimson)
-              .buttonStyle(.borderedProminent)
+            Button("Skip rest") { link.skipLocalRest() }.font(.system(size: 13, weight: .semibold, design: .rounded))
           } else if let id = live.workoutId, let key = live.controlKey {
             Button("Skip rest") { link.sendWorkoutControl("skipRest", workoutId: id, controlKey: key) }
-              .tint(Color.brCrimson)
-              .buttonStyle(.borderedProminent)
+              .font(.system(size: 13, weight: .semibold, design: .rounded))
           }
         } else if let shown {
           HStack(alignment: .firstTextBaseline, spacing: 4) {
             Text("SET").font(.system(size: 11, weight: .heavy, design: .rounded)).foregroundStyle(Color.brMuted)
-            Text("\(shown.set)").font(.system(size: 30, weight: .heavy, design: .rounded)).monospacedDigit()
-            Text("/ \(shown.sets)").font(.system(size: 16, weight: .bold, design: .rounded)).foregroundStyle(Color.brMuted)
+            Text("\(shown.set)").font(.system(size: 26, weight: .heavy, design: .rounded)).monospacedDigit()
+            Text("/ \(shown.sets)").font(.system(size: 15, weight: .bold, design: .rounded)).foregroundStyle(Color.brMuted)
+            Spacer()
+            if let target = targetText(shown) ?? (state.advanced ? nil : live.target), !target.isEmpty {
+              Text(target).font(.system(size: 15, weight: .bold, design: .rounded)).foregroundStyle(Color.brEmber)
+                .lineLimit(1).minimumScaleFactor(0.6)
+            }
           }
           SetDots(set: shown.set, sets: shown.sets)
-          if assistedRepCounting {
-            HStack(spacing: 4) {
-              Image(systemName: repMotion.supported ? "waveform.path.ecg" : "hand.tap")
-              Text(repMotion.supported ? "Suggested reps \(repMotion.suggestedReps)" : "Manual confirmation")
-              if repMotion.confidence > 0 { Text("\(Int(repMotion.confidence * 100))%") }
-            }
-            .font(.system(size: 11, weight: .semibold, design: .rounded))
-            .foregroundStyle(repMotion.supported ? Color.brEmber : Color.brMuted)
-            .accessibilityLabel(repMotion.supported
-              ? "Suggested reps \(repMotion.suggestedReps), confidence \(Int(repMotion.confidence * 100)) percent"
-              : "Manual rep confirmation")
+          if assistedRepCounting && repMotion.supported && repMotion.suggestedReps > 0 {
+            Text("Wrist count: \(repMotion.suggestedReps) reps").font(.system(size: 11, weight: .semibold, design: .rounded))
+              .foregroundStyle(Color.brEmber)
           }
           if shown.canLog {
-            if shown.r != nil {
-              SetValuesEditor(shown: shown, repDelta: $repDelta, weightDelta: $weightDelta)
-            } else if let target = live.target, !target.isEmpty {
-              // Older iPhone builds send the target as text only.
-              Text(target).font(.system(.title3, design: .rounded).weight(.semibold)).foregroundStyle(Color.brEmber)
-                .lineLimit(1).minimumScaleFactor(0.6)
+            CoachMicButton(hint: "Say “done” or “got 6 at 175” when the set is over")
+              .padding(.top, 2)
+            HStack(spacing: 6) {
+              Button { link.logSet(shown, repDelta: 0, weightDelta: link.weightCarry[shown.exercise] ?? 0) } label: {
+                Label("Done", systemImage: "checkmark").font(.system(size: 12, weight: .semibold, design: .rounded))
+              }
+              .accessibilityHint("Logs this set as planned")
+              if shown.r != nil {
+                Button("Adjust") { adjusting = true }.font(.system(size: 12, weight: .semibold, design: .rounded))
+              }
             }
-            LogSetButton(shown: shown, repDelta: repDelta, weightDelta: weightDelta).padding(.top, 2)
           } else {
-            if let target = targetText(shown) ?? (state.advanced ? nil : live.target), !target.isEmpty {
-              Text(target).font(.system(.title3, design: .rounded).weight(.semibold)).foregroundStyle(Color.brEmber)
-                .lineLimit(1).minimumScaleFactor(0.6)
-            }
             Text("Log this one on your iPhone.")
               .font(.system(size: 12, design: .rounded)).foregroundStyle(Color.brMuted)
+            CoachMicButton(hint: "Ask anything")
           }
         } else {
           HStack(spacing: 8) {
             Image(systemName: "checkmark.circle.fill").font(.system(size: 30)).foregroundStyle(Color.brEmber)
             Text(state.pending > 0 ? "Open BeyondRep on your iPhone to save these sets and continue."
-                                   : "Finish and save on your iPhone.")
+                                   : "All sets done. Swipe up to finish, or tell Coach.")
               .font(.system(size: 13, design: .rounded)).foregroundStyle(Color.brMuted)
               .fixedSize(horizontal: false, vertical: true)
           }
+          CoachMicButton(hint: "Say “finish my workout”")
         }
         if state.pending > 0 { PendingSetsNote(state: state) }
-        if let id = live.workoutId, !id.isEmpty {
-          HStack(spacing: 6) {
-            Button(live.paused == true ? "Resume" : "Pause") {
-              link.sendWorkoutControl(live.paused == true ? "resumeWorkout" : "pauseWorkout", workoutId: id)
-            }
-            .font(.system(size: 11, weight: .semibold, design: .rounded))
-            // Skip/next act on the iPhone's current exercise: only offered while the watch shows that same set.
-            if !state.advanced, shown != nil, live.canDefer == true, let key = live.controlKey {
-              Button("Next ex") { link.sendWorkoutControl("nextExercise", workoutId: id, controlKey: key) }
-                .font(.system(size: 11, weight: .semibold, design: .rounded))
-            }
-          }
-          .frame(maxWidth: .infinity)
-          HStack(spacing: 6) {
-            if !state.advanced, shown != nil, !resting, let key = live.controlKey {
-              Button("Skip exercise") { link.sendWorkoutControl("skipExercise", workoutId: id, controlKey: key) }
-                .font(.system(size: 11, weight: .semibold, design: .rounded))
-            }
-            Button("Finish workout", role: .destructive) { confirmingFinish = true }
-              .font(.system(size: 11, weight: .semibold, design: .rounded))
-          }
-          .frame(maxWidth: .infinity)
-        }
         if let notice = link.notice {
           Text(notice).font(.system(size: 12, design: .rounded)).foregroundStyle(Color.brEmber).fixedSize(horizontal: false, vertical: true)
         }
-        WatchCoachButton()
         HeartRateLabel()
         PhoneConnectionBadge()
-        UpdatedFooter(updated: updated)
       }
       .frame(maxWidth: .infinity, alignment: .leading)
     }
-    .onAppear {
-      resetValues()
-      if assistedRepCounting, let exercise = currentExercise() { repMotion.start(for: exercise) }
+    .sheet(isPresented: $adjusting) {
+      if let shown { AdjustSetView(shown: shown).environmentObject(link) }
     }
-    .onChange(of: state.current?.key) { _, _ in resetValues() }
+    .onAppear { if assistedRepCounting, let exercise = currentExercise() { repMotion.start(for: exercise) } }
     .onChange(of: state.current?.exercise) { _, exercise in
       if assistedRepCounting, let exercise { repMotion.start(for: exercise) } else { repMotion.stop() }
     }
@@ -1217,41 +1008,72 @@ struct LiveNowView: View {
       if enabled, let exercise = currentExercise() { repMotion.start(for: exercise) } else { repMotion.stop() }
     }
     .onChange(of: scenePhase) { _, phase in
-      if phase == .active, assistedRepCounting, let exercise = currentExercise() {
-        repMotion.start(for: exercise)
-      } else if phase != .active {
-        repMotion.stop()
-      }
+      if phase == .active, assistedRepCounting, let exercise = currentExercise() { repMotion.start(for: exercise) }
+      else if phase != .active { repMotion.stop() }
     }
     .onDisappear { repMotion.stop() }
+  }
+
+  private func currentExercise() -> String? { state.current?.exercise }
+
+  private func targetText(_ shown: ShownSet) -> String? {
+    guard let r = shown.r else { return nil }
+    let carry = link.weightCarry[shown.exercise] ?? 0
+    if let w = shown.w { return "\(formatWeight(w + carry)) \(shown.u ?? "") × \(r)" }
+    return "\(r) reps"
+  }
+}
+
+// Second page: the workout controls, out of the way of the set.
+struct WorkoutControlsView: View {
+  @EnvironmentObject var link: PhoneLink
+  @AppStorage("watchCoachSpeakReplies") private var speakReplies = true
+  let state: LiveState
+  @State private var confirmingFinish = false
+  private var live: WatchLive { state.live }
+  var body: some View {
+    let resting = (state.restEnd?.timeIntervalSinceNow ?? 0) > 0
+    ScrollView {
+      VStack(spacing: 6) {
+        Kicker(text: "Workout").frame(maxWidth: .infinity, alignment: .leading)
+        if let id = live.workoutId, !id.isEmpty {
+          Button {
+            link.sendWorkoutControl(live.paused == true ? "resumeWorkout" : "pauseWorkout", workoutId: id)
+          } label: { Label(live.paused == true ? "Resume" : "Pause", systemImage: live.paused == true ? "play.fill" : "pause.fill").frame(maxWidth: .infinity) }
+          // Skip/next act on the iPhone's current exercise: only offered while the watch shows that same set.
+          if !state.advanced, state.current != nil, live.canDefer == true, let key = live.controlKey {
+            Button { link.sendWorkoutControl("nextExercise", workoutId: id, controlKey: key) } label: {
+              Label("Do this exercise later", systemImage: "arrow.uturn.down").frame(maxWidth: .infinity)
+            }
+          }
+          if !state.advanced, state.current != nil, !resting, let key = live.controlKey {
+            Button { link.sendWorkoutControl("skipExercise", workoutId: id, controlKey: key) } label: {
+              Label("Skip exercise", systemImage: "forward.fill").frame(maxWidth: .infinity)
+            }
+          }
+          Button(role: .destructive) { confirmingFinish = true } label: {
+            Label("Finish workout", systemImage: "flag.checkered").frame(maxWidth: .infinity)
+          }
+        }
+        if let notice = link.notice {
+          Text(notice).font(.system(size: 12, design: .rounded)).foregroundStyle(Color.brEmber).fixedSize(horizontal: false, vertical: true)
+        }
+        Toggle("Coach speaks replies", isOn: $speakReplies).font(.system(size: 12, design: .rounded)).tint(Color.brCrimson)
+      }
+    }
     .confirmationDialog("Finish workout?", isPresented: $confirmingFinish) {
       Button("Finish workout", role: .destructive) {
         if let id = live.workoutId { link.sendWorkoutControl("finishWorkout", workoutId: id) }
       }
     } message: {
       Text(state.pending > 0 ? "Your iPhone saves every set you logged here, then finishes the workout."
-                             : "The phone will save the sets you have logged so far.")
+                             : "Your iPhone saves the sets you have logged so far.")
     }
-  }
-
-  private func currentExercise() -> String? { state.current?.exercise }
-
-  // A new set starts from its planned values; a weight change made earlier in this exercise carries over.
-  private func resetValues() {
-    repDelta = 0
-    weightDelta = state.current.map { link.weightCarry[$0.exercise] ?? 0 } ?? 0
-  }
-
-  private func targetText(_ shown: ShownSet) -> String? {
-    guard let r = shown.r else { return nil }
-    if let w = shown.w { return "\(formatWeight(w)) \(shown.u ?? "") × \(r)" }
-    return "\(r) reps"
   }
 }
 
 // Sets logged on the watch that the iPhone hasn't confirmed yet, and what will happen to them.
 struct PendingSetsNote: View {
-  @EnvironmentObject var link: PhoneLink
   let state: LiveState
   var body: some View {
     let n = state.pending, sets = n == 1 ? "set" : "sets"

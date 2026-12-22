@@ -126,3 +126,32 @@ test("native queue preserves live control tickets and pause/resume through its r
   assert.equal(pending[1].controlKey, undefined);
   assert.equal(pending[1].via, "transfer");
 });
+
+test("Talk to Coach settings reach the watch only with consent, for this app's own https server", () => {
+  const src = fs.readFileSync(path.join(__dirname, "../mobile/watch-native.ts"), "utf8");
+  const sent = [];
+  const stripped = require("node:module").stripTypeScriptTypes(src.replace(/\r\n/g, "\n"))
+    .replace(/^import .*\n/gm, "").replace(/^export /gm, "")
+    .replace(/const watch = requireOptionalNativeModule\s*\(.*?\);/, "const watch = {setVoiceConfig:j=>{sent.push(JSON.parse(j));return true;}};");
+  const mod = {};
+  new Function("exports", "sent", "requireOptionalNativeModule", stripped + "\nObject.assign(exports, { sendWatchVoiceConfig, watchVoiceAvailable });")(mod, sent, () => null);
+  assert.equal(mod.watchVoiceAvailable, true);
+  const origin = "https://repwright-production.up.railway.app";
+  const good = {consent:true, origin, pass:"p4ss", provider:"openai", units:"kg", coach:"Max", style:"drill", voice:"ash", intensity:"high", adult:false, extra:"x"};
+  mod.sendWatchVoiceConfig(good, origin);
+  assert.deepEqual(sent.at(-1), {consent:true, origin, pass:"p4ss", provider:"openai", units:"kg", coach:"Max", style:"drill", voice:"ash", intensity:"high", adult:false});
+  for (const bad of [{...good, consent:false}, {...good, origin:"https://evil.example"}, {...good, provider:"anthropic"}, {...good, pass:""}, null]) {
+    mod.sendWatchVoiceConfig(bad, origin);
+    assert.deepEqual(sent.at(-1), {consent:false}, "anything off clears the watch's copy");
+  }
+  mod.sendWatchVoiceConfig({...good, origin:"http://repwright.local"}, "http://repwright.local");
+  assert.deepEqual(sent.at(-1), {consent:false}, "never over plain http");
+  mod.sendWatchVoiceConfig({...good, voice:"../../etc"}, origin);
+  assert.equal(sent.at(-1).voice, "auto");
+  // The watch keeps it in its Keychain, never in the watch-face (App Group) data.
+  const voiceSwift = fs.readFileSync(path.join(__dirname, "../mobile/targets/watch/VoiceCoach.swift"), "utf8");
+  const appSwift = fs.readFileSync(path.join(__dirname, "../mobile/targets/watch/BeyondRepWatchApp.swift"), "utf8");
+  assert.match(voiceSwift, /kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly/);
+  assert.match(appSwift, /if let json = userInfo\["voiceConfig"\] as\? String \{ VoiceConfigStore\.save\(json\) \}/);
+  assert.doesNotMatch(appSwift, /voiceConfig.*group\.com\.robert\.repwright/);
+});

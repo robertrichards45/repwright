@@ -12,9 +12,9 @@ import * as Sharing from 'expo-sharing';
 import { File, Paths } from 'expo-file-system';
 import Constants from 'expo-constants';
 import { outdoorRunCommand } from './run-native';
-import { nativeMusicAvailable, nativeMusicCommand } from './music-native';
+import { nativeMusicAvailable, otherAudioPlaying, nativeMusicCommand } from './music-native';
 import { nativeLiveActivityAvailable, syncLiveActivity, liveActivityEnabled } from './live-activity-native';
-import { nativeWatchAvailable, sendToWatch, onWatchAction, watchStatus, watchSendCause, takePendingWatchActions, watchQueueAvailable, onWatchActionsPending, onWatchHeartRate, startWatchWorkout, watchCoachAvailable, onWatchCoachRequest, completeWatchCoach, watchCoachVoiceAvailable, onWatchCoachVoice, completeWatchCoachVoice, clearWatchCoachVoice } from './watch-native';
+import { nativeWatchAvailable, sendToWatch, sendWatchVoiceConfig, watchVoiceAvailable, onWatchAction, watchStatus, watchSendCause, takePendingWatchActions, watchQueueAvailable, onWatchActionsPending, onWatchHeartRate, startWatchWorkout, watchCoachAvailable, onWatchCoachRequest, completeWatchCoach, watchCoachVoiceAvailable, onWatchCoachVoice, completeWatchCoachVoice, clearWatchCoachVoice } from './watch-native';
 import { isHealthDataAvailable, requestAuthorization, queryQuantitySamples, saveWorkoutSample, WorkoutActivityType, authorizationStatusFor, deleteObjects, queryWorkoutSamples } from '@kingstinct/react-native-healthkit';
 import { listenOnce, playGuidedCue, stopGuidedNative, stopGuidedPlayback, listenForCoachWake, stopCoachWake, requestCoachWakePermission, resetWakeBackoff } from './guided-native';
 import { purchaseSubscription, restoreSubscriptions } from './storekit-native';
@@ -116,7 +116,7 @@ async function cancelRest() {
 // react-native-webview's class typings don't line up with React 19.3's; runtime is unaffected.
 const WV: any = WebView;
 
-const BRIDGE = `window.RW_NATIVE = { platform: 'ios', alice: true, guidedCoach: true, coachWake: true, heartRateImport: true, healthWorkoutSave: true, widget: ${JSON.stringify(WIDGET)}, watch: ${JSON.stringify(WATCH)}, heartRateAuto: true, workoutReminders: true, deviceChecks: true, watchKeyV2: true, watchControlV1: ${JSON.stringify(WATCH && watchQueueAvailable)}, watchCoach: ${JSON.stringify(WATCH && watchCoachAvailable)}, watchCoachVoice: ${JSON.stringify(WATCH && watchCoachVoiceAvailable)}, healthWorkoutDelete: true, healthWorkoutImport: true, watchHealth: ${JSON.stringify(WATCH_HEALTH)}, liveActivity: ${JSON.stringify(LIVE_ACTIVITY)}, textShare: true, outdoorRun: true, appleMusic: ${JSON.stringify(nativeMusicAvailable)}, openSettings: true, version: ${JSON.stringify(VERSION)}, build: ${JSON.stringify(BUILD)} }; if (location.origin === ${JSON.stringify(APP_ORIGIN)} && ${JSON.stringify(APP_PASS)}) window.RW_NATIVE.appPass = ${JSON.stringify(APP_PASS)}; window.dispatchEvent(new Event('rw-native')); true;`;
+const BRIDGE = `window.RW_NATIVE = { platform: 'ios', alice: true, guidedCoach: true, coachWake: true, heartRateImport: true, healthWorkoutSave: true, widget: ${JSON.stringify(WIDGET)}, watch: ${JSON.stringify(WATCH)}, heartRateAuto: true, workoutReminders: true, deviceChecks: true, watchKeyV2: true, watchControlV1: ${JSON.stringify(WATCH && watchQueueAvailable)}, watchCoach: ${JSON.stringify(WATCH && watchCoachAvailable)}, watchCoachVoice: ${JSON.stringify(WATCH && watchCoachVoiceAvailable)}, healthWorkoutDelete: true, healthWorkoutImport: true, watchHealth: ${JSON.stringify(WATCH_HEALTH)}, watchVoice: ${JSON.stringify(WATCH && watchVoiceAvailable)}, liveActivity: ${JSON.stringify(LIVE_ACTIVITY)}, textShare: true, outdoorRun: true, appleMusic: ${JSON.stringify(nativeMusicAvailable)}, openSettings: true, version: ${JSON.stringify(VERSION)}, build: ${JSON.stringify(BUILD)} }; if (location.origin === ${JSON.stringify(APP_ORIGIN)} && ${JSON.stringify(APP_PASS)}) window.RW_NATIVE.appPass = ${JSON.stringify(APP_PASS)}; window.dispatchEvent(new Event('rw-native')); true;`;
 
 export default function App() {
   const ref = useRef<any>(null);
@@ -223,6 +223,13 @@ export default function App() {
         void Linking.openSettings().catch(() => {});
         return;
       }
+      // Is another app (Apple Music, Spotify, a podcast) playing right now? The web app then plays its own short
+      // sounds mixed under it instead of as main media, which would stop that music.
+      if (m.type === 'audioProbe') {
+        if (e.nativeEvent.url?.split('#')[0] !== APP_URL || typeof m.id !== 'string' || m.id.length > 100) return;
+        emitGuided('rw-audio-probe', { id: m.id, other: otherAudioPlaying() });
+        return;
+      }
       if (m.type === 'appleMusic') {
         if (e.nativeEvent.url?.split('#')[0] !== APP_URL || !ready.current ||
             AppState.currentState !== 'active' || typeof m.id !== 'string' || !/^[a-z0-9:-]{1,80}$/i.test(m.id)) return;
@@ -262,7 +269,9 @@ export default function App() {
         if (m.type === 'guidedReady') { ready.current = true; checkIn(); deliverWatchQueue(); }
         if (m.type === 'guidedListen') {
           if (!ready.current || AppState.currentState !== 'active' || typeof m.id !== 'string' || m.id.length > 100) return;
-          await listenOnce(result => { if (ready.current) emitGuided('rw-guided-result', { ...result, id: m.id }); }, m.source === 'wake');
+          // Always keep music playing while Coach listens (owner report 2026-12-22: music cutting out). Voice
+          // processing ducks other audio hard and the call profile (HFP) drops AirPods out of music quality.
+          await listenOnce(result => { if (ready.current) emitGuided('rw-guided-result', { ...result, id: m.id }); }, true);
         }
         if (m.type === 'guidedCue' && typeof m.audio === 'string') await playGuidedCue(m.audio, m.format === 'wav' ? 'wav' : 'mp3');
         if (m.type === 'guidedStop') stopGuidedNative();
@@ -274,6 +283,12 @@ export default function App() {
         if (!WATCH || e.nativeEvent.url?.split('#')[0] !== APP_URL) return;
         const sent = sendToWatch(m);
         emitGuided('rw-native-result', { op: 'watch.update', ok: sent, ...(sent ? {} : { cause: watchSendCause(watchStatus()) }) });
+        return;
+      }
+      // Talk to Coach on the watch: consent, server and access code for the watch's own requests (see watch-native).
+      if (m.type === 'watchVoiceConfig') {
+        if (!WATCH || e.nativeEvent.url?.split('#')[0] !== APP_URL) return;
+        sendWatchVoiceConfig(m.config, APP_ORIGIN);
         return;
       }
       // Home/Lock Screen widget summary: written to the shared App Group, then the widget reloads.

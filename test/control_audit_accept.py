@@ -1,5 +1,5 @@
-"""Every control on every screen, in a realistic seeded account (owner audit, 2026-12-21: "buttons with no writing",
-"buttons that don't do anything"). For each screen, and for each sheet a control opens, every visible button, link,
+"""Every control on every screen, three menus deep, in a realistic seeded account (owner audit, 2026-12-21: "buttons with no writing",
+"buttons that don't do anything"). For each screen, each sheet a control opens and each sheet opened from that sheet, every visible button, link,
 toggle and select is checked for:
   - a readable name: visible text or an accessible name, and visible text that actually contrasts with its background
   - a click that does something: navigation, a sheet or dialog, a change on screen, a toast, a save, a request, a file
@@ -13,9 +13,14 @@ from playwright.async_api import async_playwright
 BASE = os.environ.get("REPWRIGHT_TEST_URL", "http://127.0.0.1:3187").rstrip("/")
 ROUTES = (os.environ.get("AUDIT_ROUTES") or "today train plan progress history fuel coach more settings library tools import body checkin "
           "coachmemory connect help about profile fitnesstests camera planimport planstudio recovery event subscriptions share guide "
-          "programscience revisions pause edit train-active").split()
+          "programscience revisions pause edit scan train-active").split()
 DEPTH2 = os.environ.get("AUDIT_DEPTH2", "1") == "1"
+# How many menus deep to go: 2 = a screen and the sheets it opens; 3 = also the sheets those sheets open.
+MAX_DEPTH = int(os.environ.get("AUDIT_DEPTH", "3")) if DEPTH2 else 1
 OUT = os.environ.get("AUDIT_JSON")
+# AUDIT_SHARD="i/n" checks every n-th control of each screen (and what it opens), starting at i, so a large screen
+# (the workout in progress) can be split across runners.
+SHARD = tuple(int(x) for x in os.environ.get("AUDIT_SHARD", "0/1").split("/"))
 
 SEED = r"""async()=>{
  const now=Date.now(), day=864e5, ymd=d=>{const x=new Date(d);return `${x.getFullYear()}-${String(x.getMonth()+1).padStart(2,'0')}-${String(x.getDate()).padStart(2,'0')}`};
@@ -23,7 +28,7 @@ SEED = r"""async()=>{
  const s=await RWDB.get('kv','state')||JSON.parse(JSON.stringify(window.__rw.state.S));
  Object.assign(s,{imported:true,welcomeDismissed:true,introSeen:true,tourDone:true,activeProgramId:'audit',startDate:ymd(mon),
    body:[{date:ymd(now-7*day),weight:202,waist:36},{date:ymd(now-day),weight:200}],
-   profile:{...s.profile,goals:['strength'],experience:'intermediate',daysPerWeek:4,sessionMin:60,equipment:['bb','db','cable','bk','rower'],age:38,heightIn:70,weightLb:200,sex:'male'}});
+   profile:{...s.profile,goals:['strength'],experience:'intermediate',daysPerWeek:4,sessionMin:60,equipment:['bb','db','cb','bn','rk','bk','rw','bw'],age:38,heightIn:70,weightLb:200,sex:'male'}});
  Object.assign(s.settings,{aiConsent:false,guideAutoStart:false,coachAutoApply:false,nutritionOn:true,bodyOn:true});
  await RWDB.put('kv','state',s); await RWDB.put('kv','chat',[{role:'user',content:'How is my week going?'},{role:'assistant',content:'You have trained twice this week.',local:true}]);
  const L=(exId,ex,kind,sets,reps,load='')=>({exId,ex,kind,sets,reps,rest:kind==='cardio'?0:120,load});
@@ -33,7 +38,7 @@ SEED = r"""async()=>{
    {dow:4,name:'Full',items:[L('back-squat','Back squat','main',3,'5'),L('dumbbell-curl','Dumbbell curl','acc',3,'12')]},
    {dow:6,name:'Cardio',items:[L('rowing-machine-steady','Rowing machine — steady','cardio',1,'30 min')]},
  ]}]});
- const sess=(id,daysAgo,name,ex)=>({id,name,source:'repwright',programId:'audit',wk:1,dow:new Date(now-daysAgo*day).getDay(),start:now-daysAgo*day,end:now-daysAgo*day+3600e3,swaps:[],prs:[],volumeLb:5000,setCount:6,exercises:ex});
+ const sess=(id,daysAgo,name,ex)=>({id,name,source:'repwright',start:now-daysAgo*day,end:now-daysAgo*day+3600e3,swaps:[],prs:[],volumeLb:5000,setCount:6,exercises:ex});
  const lift=(uid,exId,name,w)=>({uid,exId,name,kind:'strength',sets:[1,2,3].map(i=>({id:uid+i,t:'n',w:String(w),u:'lb',r:'5',done:true,at:now}))});
  await RWDB.put('sessions','h1',sess('h1',2,'Lower',[lift('a','back-squat','Back squat',225)]));
  await RWDB.put('sessions','h2',sess('h2',5,'Upper',[lift('b','barbell-bench-press','Barbell bench press',185)]));
@@ -82,6 +87,7 @@ PICK = r"""([scope,i])=>{
  return uniq[i]||null;
 }"""
 STATE = """()=>({hash:location.hash, sheet:!!document.querySelector('#sheet'), sheetHtml:(document.querySelector('#sheet')?.innerHTML||'').length,
+  sheetTitle:(document.querySelector('#sheet h1, #sheet h2, #sheet h3, #sheet [role=heading]')?.textContent||'').trim().slice(0,60),
   view:(document.querySelector('#view')?.innerHTML||'').length, toast:!!document.querySelector('.toast:not([hidden]), #toast:not(:empty)'),
   dialog:!!document.querySelector('dialog[open]'), focus:['BUTTON','A','SUMMARY','BODY'].includes(document.activeElement?.tagName)?'':(document.activeElement?.tagName||'')+'#'+(document.activeElement?.id||'')+'|'+(document.activeElement?.textContent||'').slice(0,20), events:[...(window.__audit?.events||[])], mut:window.__audit?.mut||0,
   scroll:[window.scrollY,...[...document.querySelectorAll('#view, #view *, #sheet, #sheet *')].filter(e=>e.scrollTop>0||e.scrollLeft>0).slice(0,20).map(e=>e.scrollTop+e.scrollLeft)].join(','),
@@ -140,29 +146,37 @@ async def main():
                 m = str(e)
                 return "covered" if "intercepts pointer events" in m else "notclickable"
 
-        async def probe(r, scope, opener=None):
+        async def follow(r, path):
+            """Reopen the menus on the path (each step a control signature in its scope); True when all opened."""
             await fresh(r)
-            if opener is not None:
-                if await tap("view", opener) != "ok": return
+            for scope, sg in path:
+                now = await page.evaluate(ENUM, scope)
+                k = next((x["i"] for x in now if sig(x) == sig_of(sg)), None) if isinstance(sg, dict) else None
+                if k is None or await tap(scope, k) != "ok": return False
                 await page.wait_for_timeout(500)
-                if not await page.locator("#sheet").count(): return
+                if not await page.locator("#sheet").count(): return False
                 await page.evaluate(HOOKS)
+            return True
+
+        def sig_of(c): return sig(c)
+
+        async def probe(r, path=()):
+            scope = "sheet" if path else "view"
+            if not await follow(r, path): return
             controls = await page.evaluate(ENUM, scope)
-            where = f"{r}" + (f" › sheet from #{opener}" if opener is not None else "")
+            where = f"{r}" + "".join(f" › {'sheet' if i else 'opened'} from “{(c['text'] or c['label'] or c['act'])[:28]}”" for i, (_, c) in enumerate(path))
             findings["controls"] += len(controls)
             for c in controls:
                 prob = name_problem(c)
                 if prob: findings["unnamed"].append({"where":where, "control":sig(c), "problem":prob, "cls":c["cls"]})
             openers = []
-            for c in controls:
+            for n, c in enumerate(controls):
+                if not path and n % SHARD[1] != SHARD[0]: continue
                 if c["disabled"] or c["tag"] in ("select",) or (c["href"] and c["href"].startswith("http")): continue
                 if c["tag"] == "input": continue
                 if c["href"] and c["href"].lstrip("#") == ("today" if r == "train-active" else r): continue   # the tab for the screen already open
                 if c.get("current"): continue   # a shortcut to the screen already open (aria-current="page")
-                await fresh(r)
-                if opener is not None:
-                    if await tap("view", opener) != "ok": continue
-                    await page.wait_for_timeout(500); await page.evaluate(HOOKS)
+                if not await follow(r, path): continue
                 now = await page.evaluate(ENUM, scope)
                 k = next((x["i"] for x in now if sig(x) == sig(c)), None)
                 if k is None: continue
@@ -174,22 +188,27 @@ async def main():
                 try: after = await page.evaluate(STATE)
                 except Exception: after = {**before, "hash":"(navigated)"}
                 findings["clicked"] += 1
+                if path: findings.setdefault("depth", {}).setdefault(str(len(path) + 1), 0); findings["depth"][str(len(path) + 1)] += 1
                 did = (after["hash"] != before["hash"] or after["sheet"] != before["sheet"] or after["sheetHtml"] != before["sheetHtml"] or
                        after.get("scroll") != before.get("scroll") or (before.get("mark") and not after.get("mark")) or after.get("inputs") != before.get("inputs") or after.get("focus") != before.get("focus") or after.get("audio") or
                        after["view"] != before["view"] or after["toast"] or after["dialog"] or len(after["events"]) > len(before["events"]) or side or after["mut"] > before["mut"] + 2)
                 if len(errs) > e0: findings["errors"].append({"where":where, "control":sig(c), "error":errs[-1]})
                 if not did: findings["dead"].append({"where":where, "control":sig(c)})
-                if scope == "view" and DEPTH2 and not before["sheet"] and after["sheet"]: openers.append(k if k == c["i"] else c["i"])
-            if scope == "view" and DEPTH2:
-                for o in openers[:25]: await probe(r, "sheet", o)
+                # A control that opens a sheet (from the screen), or a different sheet (from a sheet: a new title on
+                # the same hash), is a menu to go into next.
+                opens = after["sheet"] and after["hash"] == before["hash"] and (not before["sheet"] or (after["sheetTitle"] and after["sheetTitle"] != before["sheetTitle"]))
+                if opens and len(path) + 1 < MAX_DEPTH: openers.append(c)
+            limit = 25 if not path else 12
+            for c in openers[:limit]: await probe(r, (*path, (scope, c)))
 
         for r in ROUTES:
             n0 = findings["clicked"]
-            try: await probe(r, "view")
+            try: await probe(r)
             except Exception as e: findings["errors"].append({"where":r, "control":"(screen)", "error":str(e)[:200]})
             print(f"  {r}: {findings['clicked'] - n0} clicks · {len(findings['dead'])} dead · {len(findings['unnamed'])} unnamed so far · {int(time.time()-t0)} s", flush=True)
         await browser.close()
     if OUT: json.dump(findings, open(OUT, "w"), indent=1)
+    print(f"clicks by menu depth: {findings.get('depth', {})} (depth 1 is the rest)")
     print(f"controls seen {findings['controls']}, clicked {findings['clicked']}, dead {len(findings['dead'])}, unnamed/unreadable {len(findings['unnamed'])}, page errors {len(findings['errors'])}")
     for k in ("unnamed", "dead", "covered", "errors"):
         for x in findings[k][:400]: print(k.upper(), json.dumps(x, ensure_ascii=False))

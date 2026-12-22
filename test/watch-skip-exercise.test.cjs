@@ -9,7 +9,7 @@ test("Apple Watch exercise and rest controls require the live ticket across both
   const ts = fs.readFileSync(path.join(__dirname, "..", "mobile", "watch-native.ts"), "utf8");
   const app = fs.readFileSync(path.join(__dirname, "..", "public", "app.js"), "utf8");
 
-  assert.match(swift, /Button\("Skip exercise"\).*sendWorkoutControl\("skipExercise", workoutId: id, controlKey: key\)/);
+  assert.match(swift, /Button \{ link\.sendWorkoutControl\("skipExercise", workoutId: id, controlKey: key\) \} label: \{\s*Label\("Skip exercise"/);
   assert.match(swift, /if \["skipRest", "skipExercise", "nextExercise"\]\.contains\(action\) \{\s*guard let key = controlKey, WCSession\.default\.isReachable/);
   assert.match(swift, /Button\("Skip rest"\).*sendWorkoutControl\("skipRest", workoutId: id, controlKey: key\)/);
   assert.match(phone, /if \["nextExercise", "skipExercise", "skipRest"\]\.contains\(action\) \{\s*guard via == "message", let controlKey/);

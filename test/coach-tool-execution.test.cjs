@@ -350,6 +350,7 @@ test('owner gym workflows: structured body, schedule, workout_edit, profile, tim
     coachRunScheduleRoute:async(route)=>{directCalls.push(['schedule',route]);},
     coachProfileFields:async(_q,req)=>{directCalls.push(['profile',req]);},
     offerActiveP:async(_q,p)=>{directCalls.push(['workout_edit',p]);},
+    buildTodayChanges:(w,ops,summary,_q,title)=>({ops,summary,title,draft:w,diff:ops.map(o=>o.op+' '+(o.target||o.exercise))}),
     coachTodayOpsFromAi:ops=>ops,
     render:()=>{},
     saveActive:async()=>{kv.set('active',JSON.parse(JSON.stringify(active)));},
@@ -503,7 +504,8 @@ test('set correct_history goes straight to the reviewed history planner with the
   const v=a=>RWCoachUnifiedTools.validateToolCall('beyondrep_set',{action:'correct_history',...a});
   assert.equal(v({date:'yesterday',exercise:'bench',lastSet:true,weight:185,reps:8}).ok,true);
   assert.equal(v({date:'monday',renameTo:'Leg Day'}).ok,true);
-  assert.equal(v({date:'2026-01-02',exercise:'bench',setIndex:1,reps:8}).ok,false);
+  assert.equal(v({date:'2026-01-02',exercise:'bench',setIndex:1,reps:8}).ok,true,'a calendar date names the day too');
+  assert.equal(v({date:'Jan 2',exercise:'bench',setIndex:1,reps:8}).ok,false);
   assert.equal(v({date:'yesterday',exercise:'bench',reps:8}).ok,false,'needs a set');
   assert.equal(v({date:'yesterday',exercise:'bench',setIndex:2}).ok,false,'needs a value');
   assert.equal(v({date:'yesterday',setIndex:2,reps:8}).ok,false,'needs an exercise');
@@ -582,4 +584,25 @@ test('workout undo reports what Coach really did: an undone change is saved, not
   next='';
   const silent=await ctx.coachExecuteUnifiedTool('workout',{action:'undo'});
   assert.equal(silent.ok,false);assert.equal(silent.text,'Nothing was undone.');
+});
+
+test('hydration undo says it undid only when there was an entry and storage no longer has it',async()=>{
+  const RWCoachUnifiedTools=require('../public/coach-unified-tools.js'),H=require('../public/hydration.js');
+  const day='2026-12-22';let failSave=false;
+  const ctx=vm.createContext({
+    Date,Math,Number,String,Array,Object,JSON,Promise,Set,Map,RegExp,Error,
+    window:{RWCoachUnifiedTools,RWHydration:H},RWCoachActions:require('../public/coach-actions.js'),S:{settings:{}},CHAT:[],ACTIVE:null,
+    WATER:H.add(H.clean({}),day,500,'w1',1),trainingDay:()=>day,waterMetric:()=>true,render:()=>{},pendingCoachChange:()=>null,
+    changeWater:async change=>{const next=change(ctx.WATER);if(!failSave)ctx.WATER=next;},
+    coachRunCommand:async()=>{throw new Error('coachRunCommand must never be called by structured tools');},
+  });
+  vm.runInContext(app.slice(app.indexOf('async function coachExecuteUnifiedTool('),app.indexOf('const COACH_READS')),ctx);
+  failSave=true;
+  const unsaved=await ctx.coachExecuteUnifiedTool('hydration',{action:'undo'});
+  assert.equal(unsaved.ok,false);assert.match(unsaved.text,/Couldn't verify/);
+  failSave=false;
+  const undone=await ctx.coachExecuteUnifiedTool('hydration',{action:'undo'});
+  assert.equal(undone.ok,true);assert.equal(undone.saved,true);assert.match(undone.text,/Undid the last water entry/);
+  const empty=await ctx.coachExecuteUnifiedTool('hydration',{action:'undo'});
+  assert.equal(empty.ok,false);assert.equal(empty.saved,false);assert.match(empty.text,/no water logged today/);
 });

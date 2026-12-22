@@ -848,16 +848,45 @@
     return clauses.some((part,index)=>effortCue(part)&&clauses.some((other,j)=>j!==index&&reserveCue(other)))
       ?{invalid:true}:null;
   }
+  // Everyday answers to "how did that feel?" (owner report 2026-12-22: "felt great", "heavy", "two more in the tank"
+  // were answered "Nothing was saved"). Short, whole-answer phrases only, so a request or a story isn't read as effort.
+  const FEEL_LEAD = String.raw`^(?:(?:it|that|this|the set|that set|this set|the exercise|that one|my last set)\s+)?(?:(?:felt|was|is|feels)\s+)?(?:(?:really|pretty|very|kind of|kinda|a bit|a little|super|so|quite)\s+)?`;
+  const FEEL_END = String.raw`(?:\s+(?:today|again|though|honestly|actually))?[.!]*$`;
+  const feel = words => new RegExp(FEEL_LEAD + "(?:" + words + ")" + FEEL_END);
+  const EVERYDAY_HARD = feel(String.raw`heavy|rough|brutal|killer|a grind|grindy|a struggle|weak|tired|draining|exhausting|nasty|savage|beat|toast|cooked|maxed out|all out|max effort|nothing left|almost failed|barely made it|barely got it|that was it`);
+  const EVERYDAY_EASY = feel(String.raw`light|a breeze|easy peasy|effortless|way too easy|could do more|could have done more|warm.?up weight`);
+  const EVERYDAY_RIGHT = feel(String.raw`great|perfect|solid|strong|smooth|decent|alright|all right|not bad|pretty good|really good|nice|awesome|challenging|moderate|medium|tough but doable|doable|on point|right on|spot on|just fine`);
+  const SMALL = {zero:0, none:0, no:0, one:1, a:1, two:2, three:3, four:4, five:5, six:6};
+  // "two more in the tank", "could have done 3 more", "one left", "0 reps in reserve" → reps in reserve.
+  function repsInReserve(text) {
+    const n = String.raw`(\d|zero|none|no|one|a|two|three|four|five|six)`;
+    const m = new RegExp(String.raw`^(?:i\s+)?(?:had\s+|have\s+|got\s+)?` + n + String.raw`\s+(?:more\s+)?(?:reps?\s+)?(?:left|more|in the tank|in reserve)(?:\s+in the tank)?[.!]*$`).exec(text)
+      || new RegExp(String.raw`^(?:i\s+)?could(?:'ve| have)?\s+(?:done|gotten|got|had)\s+` + n + String.raw`\s+more(?:\s+reps?)?[.!]*$`).exec(text);
+    if (!m) return null;
+    const v = /^\d$/.test(m[1]) ? Number(m[1]) : SMALL[m[1]];
+    return Number.isInteger(v) ? v : null;
+  }
+  // True for a short everyday answer about how a set or exercise felt (the automatic check-in mic accepts these).
+  function everydayEffort(input) {
+    const text = String(input || "").trim().toLowerCase().replaceAll("’", "'");
+    if (!text || text.length > 60) return false;
+    return repsInReserve(text) != null || EVERYDAY_HARD.test(text) || EVERYDAY_EASY.test(text) || EVERYDAY_RIGHT.test(text);
+  }
   function parseFeedback(input) {
     const note = String(input || "").trim().slice(0,400);
     const text = note.toLowerCase().replaceAll("’", "'");
     const stopped = /\b(?:stopp?ed|ended|cut it short|could(?:n't| not) finish|had to stop)\b/.test(text);
     const pain = /\b(?:pain(?:ful)?|hurt(?:s|ing)?|sharp|dizz(?:y|iness))\b/.test(text.replace(/\b(?:no|without) pain\b/g, ""));
     let effort = "";
+    const reserve = repsInReserve(text);
     if (pain) effort = "pain";
+    else if (reserve != null) effort = reserve <= 1 ? "hard" : reserve >= 4 ? "easy" : "right";
     else if (/\b(?:too hard|too long|very hard|struggled|exhausted|tough|hard|gassed)\b/.test(text)) effort = "hard";
+    else if (EVERYDAY_HARD.test(text)) effort = "hard";
+    else if (EVERYDAY_EASY.test(text)) effort = "easy";
     else if (/\b(?:too easy|very easy|easy|too light|lighter)\b/.test(text.replace(/\b(?:not|wasn't|isn't|weren't)\s+(?:too easy|very easy|easy|too light|lighter)\b/g,""))) effort = "easy";
     else if (/\b(?:about right|just right|felt good|manageable|comfortable|fine|good)\b|^(?:(?:it|that|this (?:set|exercise)|that set|the set|my last set) (?:felt|was) )?(?:okay|ok)[.!]?$/.test(text)) effort = "right";
+    else if (EVERYDAY_RIGHT.test(text)) effort = "right";
     const minutesEarly = text.match(/\b(\d+(?:\.\d+)?|[a-z]+)\s+minutes? early\b/);
     const minutesDone = text.match(/\b(?:stopped at|stopped after|did|finished)\s+(\d+(?:\.\d+)?|[a-z]+)\s+minutes?\b(?!\s+early)/);
     return {note, effort, stoppedEarly:stopped || !!minutesEarly,
@@ -1027,6 +1056,8 @@
     "How did that set feel? Too easy, about right, too hard, or say skip.",
     "How did that exercise feel overall? Tell me what went well or why you stopped, or say skip.",
     "Feedback saved.",
+    "Feedback skipped.",
+    "I didn’t catch how it felt. Nothing was saved.",
     "Set logged.",
     "All planned sets are logged.",
     "Canceled.",
@@ -1040,7 +1071,7 @@
     const text=String(value || "").trim();
     return text===heartRateCue || text===feedbackCheckCue || recurringCues.includes(text);
   };
-  const api = {parseExactSpokenWeightWords,activeRemovalName, exactActiveRemoval, resolvePairedGuidedSet, resolvePairedGuidedSets, pairedRoundAddition, temporarySpokenGymLocation, isUnscopedPresentPain, exactTimedStrengthSeconds, describeTimedStrengthTarget, equipmentLoadLimit, describeEquipmentLoadLimit, exceedsEquipmentLoadLimit, heartRateCue, feedbackCheckCue, recurringCues, isRecurringCue, parse, parseExactUnnumberedWakeSet, parseAssistedSetResult, nextMovementQuestion, restFollowingRead, machineDistanceQuestion, splitSetEffort, setEffortFeedback, workoutChangeScope, workoutScopeNotice, parseNewPlanIntent, parseSavedPlanMove, parseSavedPhaseTarget, parseSavedSetReduction, parseTodayMove, parseSpokenAmrap, parseSpokenNumberedSide, parseEarlierIntervalBpm, parseCompletedCardioDistance, parseHeartRate, parseRepsInReserve, parseSetEffortRir, parseFeedback, parseEffortBundle, loadProposal, cameraEvidence, encouragement, exerciseEncouragement,
+  const api = {everydayEffort,parseExactSpokenWeightWords,activeRemovalName, exactActiveRemoval, resolvePairedGuidedSet, resolvePairedGuidedSets, pairedRoundAddition, temporarySpokenGymLocation, isUnscopedPresentPain, exactTimedStrengthSeconds, describeTimedStrengthTarget, equipmentLoadLimit, describeEquipmentLoadLimit, exceedsEquipmentLoadLimit, heartRateCue, feedbackCheckCue, recurringCues, isRecurringCue, parse, parseExactUnnumberedWakeSet, parseAssistedSetResult, nextMovementQuestion, restFollowingRead, machineDistanceQuestion, splitSetEffort, setEffortFeedback, workoutChangeScope, workoutScopeNotice, parseNewPlanIntent, parseSavedPlanMove, parseSavedPhaseTarget, parseSavedSetReduction, parseTodayMove, parseSpokenAmrap, parseSpokenNumberedSide, parseEarlierIntervalBpm, parseCompletedCardioDistance, parseHeartRate, parseRepsInReserve, parseSetEffortRir, parseFeedback, parseEffortBundle, loadProposal, cameraEvidence, encouragement, exerciseEncouragement,
     voices, styleVoices, styleLabels, preferredVoice, personalities:P};
   if (typeof module !== "undefined") module.exports = api;
   else root.RWGuided = api;

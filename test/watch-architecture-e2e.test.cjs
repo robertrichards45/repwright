@@ -125,11 +125,17 @@ test("Watch state emits monotonic revisions, pause/resume atomic updates and unb
       { uid: "e2", name: "Lat pulldown", exId: "lat-pulldown", kind: "strength", sets: [{ id: "s2", w: "130", u: "lb", r: "10", done: false }] },
     ],
   };
-  const { ctx, pushed, persistPhoneState } = buildWatchHarness({ activeWorkout: active });
+  const { ctx, pushed, persistPhoneState, nativeMsgs } = buildWatchHarness({ activeWorkout: active });
 
-  const s1 = ctx.watchSummary();
+  // The revision is stamped when a changed summary is sent, so it rises with each change and an unchanged
+  // state is not re-sent (it used to rise on every read, which defeated the duplicate check).
+  const sends = () => nativeMsgs.filter(m => m.type === "watchSummary");
+  vm.runInContext("lastWatchSummary = ''; pushWatchSummary(); pushWatchSummary();", ctx);
+  assert.equal(sends().length, 1, "an unchanged watch state is sent once");
+  vm.runInContext("ACTIVE.pausedAt = Date.now(); pushWatchSummary(); delete ACTIVE.pausedAt; pushWatchSummary();", ctx);
+  const [r1, r2, r3] = sends().map(m => m.rev);
+  assert.ok(r1 < r2 && r2 < r3, "revisions must be strictly monotonic");
   const s2 = ctx.watchSummary();
-  assert.ok(s2.rev > s1.rev, "revisions must be strictly monotonic");
   assert.equal(s2.live.paused, false);
   assert.equal(s2.live.kind, "strength");
 

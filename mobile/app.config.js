@@ -20,6 +20,8 @@ function watchInfoPlist(health) {
   <key>WKBackgroundModes</key>
   <array><string>workout-processing</string></array>` : '';
   const body = `${session}
+  <key>NSMicrophoneUsageDescription</key>
+  <string>${esc('BeyondRep listens when you tap Coach, so you can log sets and ask questions by voice.')}</string>
   <key>NSHealthShareUsageDescription</key>
   <string>${esc('BeyondRep reads your heart rate during workouts to show it live and record it with your sets.')}</string>
   <key>NSHealthUpdateUsageDescription</key>
