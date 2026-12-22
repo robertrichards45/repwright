@@ -791,10 +791,18 @@ window.RWGuidedSession = (() => {
       if(!restPhoneReadbackEnabled())return status(text);
       return say(text,true,false,true);
     }
-    function announceRoutineReceipt(text,line,deviceLine=line){
+    // Every saved or skipped check-in is confirmed even when no voice clip can play: a success tap on the iPhone and
+    // a brief on-screen note wherever the athlete is looking (the Coach panel may be scrolled away mid-set).
+    function feedbackConfirmed(line){
+      native({type:"haptic",style:"success"});
+      try{toast(line);}catch(_){}
+    }
+    function announceRoutineReceipt(text,line,deviceLine=line,{phoneVoice=false}={}){
       // Keep the full result on-screen. Use only the already preloaded
       // selected voice, never a paid request or surprise phone voice.
-      if(state().S.settings.deviceRoutineReadback===true)
+      // When the phone's voice is the chosen Coach voice, the receipt uses it too: the question was just spoken in that
+      // voice, so silence afterwards sounded like nothing was written down.
+      if(state().S.settings.deviceRoutineReadback===true||phoneVoice&&state().S.voiceEngine==="device")
         return say(text,false,false,true,deviceLine);
       return say(text,false,false,false,line,true);
     }
@@ -1312,7 +1320,9 @@ window.RWGuidedSession = (() => {
       if(target.type!=="effort"&&RWGuided.isUnscopedPresentPain?.(text))return showUnscopedPain();
       if(target.type==="heartRate"&&RWGuided.parseCompletedCardioDistance?.(text)?.recovery)
         return status("Distance wasn’t saved. Give or skip the heart-rate reading first.",true);
-      if(privateSetStatusRequested?.(text)||actualRirIntent?.(text))
+      // A short everyday answer to the effort question ("two more in the tank") is the answer, not a separate RIR command.
+      const everydayAnswer=target.type==="effort"&&RWGuided.everydayEffort?.(text);
+      if(!everydayAnswer&&(privateSetStatusRequested?.(text)||actualRirIntent?.(text)))
         return explicit?submit(text,target,true):status("Use Voice check-in or type the set question. Nothing was saved.");
       if (target.type === "heartRate") return logHeartRate(text,target,nativeAnswer);
       if(target.type==="effort"&&(target.finalSetFollowUp||target.finalSetOverall||target.completedOnly)){
@@ -1356,6 +1366,9 @@ window.RWGuidedSession = (() => {
         discardSetFeedback(target.exercise,target.set);
         const handoff=target.cardioHandoff?.();
         status("Feedback skipped."+(handoff?" "+handoff:""));
+        // Say and show that the skip was heard, like a saved answer (owner report 2026-12-22: skips had no confirmation).
+        feedbackConfirmed("Feedback skipped.");
+        if(!handoff)void announceRoutineReceipt("Feedback skipped.","Feedback skipped.","Feedback skipped.",{phoneVoice:true});
         const advance=spokenSkip&&target.finalSetFollowUp;
         endPrompt(target,!advance);
         if(handoff&&target.steadyHandoff)void speakSteadyHandoff(target);
@@ -1379,10 +1392,15 @@ window.RWGuidedSession = (() => {
       if(hasSides)return answerEffortBundle(bundle,parsed,target,explicit);
       const scopedReply=target.type==="effort"&&window.RWCoachActions?.automaticEffortReply?.(text,effortScope(target));
       if (!parsed.note || (!explicit && !scopedReply && !parsed.effort && !parsed.stoppedEarly && !parsed.actualMinutes && !/^(?:i |(?:it|that|the set|the exercise|this set) felt |my )/i.test(parsed.note))) {
-        return status("Nothing was saved. Say how it felt, tell me why you stopped, or say skip.");
+        // Heard but not understood: say so out loud (it used to be screen text only, so it sounded like nothing happened).
+        const unclear="Nothing was saved. Say how it felt, tell me why you stopped, or say skip.";
+        status(unclear);
+        native({type:"haptic",style:"warning"});
+        return announceRoutineReceipt(unclear,"I didn’t catch how it felt. Nothing was saved.","I didn’t catch how it felt. Nothing was saved.",{phoneVoice:true});
       }
       if (await persistPromptAnswer(target,parsed.note,cardioEarlyNote ? {cardioEarlyNote:true} : undefined)) {
         if (prompted !== target) return;
+        feedbackConfirmed("Feedback saved.");
         endPrompt(target,!target.finalSetFollowUp);
         render();
         const location = target.set ? target.exercise.name + ", set " + setNumber(target.exercise,target.exercise.sets.indexOf(target.set)) : target.exercise.name;
@@ -1404,7 +1422,7 @@ window.RWGuidedSession = (() => {
         const installedReceipt=pain ? line+" "+caution : line;
         const announce=target.set&&!session.localTurn
           ? announceExactGuidedFeedback(fullReceipt,line,installedReceipt,target)
-          : announceRoutineReceipt(fullReceipt,line,installedReceipt);
+          : announceRoutineReceipt(fullReceipt,line,installedReceipt,{phoneVoice:true});
         if(!target.finalSetFollowUp||pain)return announce;
         await announce;
         void target.finalSetFollowUp({textOnly:!!session?.localTurn});
@@ -2660,6 +2678,9 @@ window.RWGuidedSession = (() => {
       // This does not confer wake authority, extend a mic, or retry it.
       const workoutMusicMix=path==="#train"&&window.RW_NATIVE?.platform==="ios"&&
         (api.workoutMusicOwnsPlayback?.()===true||api.workoutAppleMusicConfirmed?.()===true);
+      // A light tap as the mic opens, so it's clear Coach is listening (owner report 2026-12-22). Sent just before the
+      // capture request so the capture stays the latest bridge message.
+      if(window.ReactNativeWebView)native({type:"haptic",style:"light"});
       if(native({type:"guidedListen",id:nativeId,...(preserveWakeMusic||mixEffort||mixHeartRate||recoveryBpmRetry||workoutMusicMix?{source:"wake"}:{})})===false){
         // The bridge never accepted this capture. Do not keep an invisible
         // mic lease, stop someone else's mic, or switch to a paid voice turn.
@@ -3018,11 +3039,15 @@ window.RWGuidedSession = (() => {
           return;
         }
         if(!text || !validRirPair&&!skipFeedbackReply(text) && !window.RWCoachActions?.automaticEffortReply?.(text,effortScope(prompt))){
+          // Heard something that isn't feedback: a warning tap (before the mic closes) and the reason said out loud below.
+          if(text&&currentPrompt(prompt))native({type:"haptic",style:"warning"});
           if(!mixEffort)native({type:"guidedStop"});
           if(currentPrompt(prompt)){
             const written=(!text&&notice ? "Mic off. "+notice
               : "Mic off. I didn’t hear set or exercise feedback.")+" Nothing was saved. "+effortRetryHint();
             status(written);
+            // Heard something that isn't feedback: say so (screen text alone sounded like it was ignored).
+            if(text)void announceRoutineReceipt(written,"I didn’t catch how it felt. Nothing was saved.","I didn’t catch how it felt. Nothing was saved.",{phoneVoice:true});
             if(mixEffort&&!text&&(!prompt.followUp||prompt.finalSetFollowUp)&&(
                notice==="I didn’t hear a clear command. Check in again or type it."||
                notice==="Mic off. Check in again when you’re ready.")){
