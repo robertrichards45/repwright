@@ -68,8 +68,14 @@
 .fp-coach-hero .fp-coach-top .fp-sub{text-wrap:balance}
 
 /* UI-16 · Exercise details without a verified picture say so (instead of an unexplained gap). */
-.ex-art-none{display:flex;align-items:center;gap:10px;margin:0;padding:10px 12px;border:1px dashed var(--pv-hair,var(--line));border-radius:var(--r-sm,12px)}
-.ex-art-none::before{content:"";flex:none;width:28px;height:28px;border-radius:8px;background:radial-gradient(circle,light-dark(rgba(20,21,24,.3),rgba(255,255,255,.28)) 0 2.5px,transparent 3px),light-dark(#eceef1,#191b1f)}
+.ex-art-none{display:flex;align-items:center;gap:16px;margin:0;padding:18px;border:1px solid light-dark(rgba(20,21,24,.1),rgba(255,255,255,.08));border-radius:var(--r-md,16px);background:radial-gradient(120% 140% at 0% 0%,light-dark(rgba(225,29,72,.07),rgba(225,29,72,.16)),transparent 60%),light-dark(#f6f7f9,#121317)}
+.ex-art-none-mark{flex:none;display:grid;place-items:center;width:64px;height:64px;border-radius:16px;font:700 italic 24px/1 "Exo 2","Barlow Condensed",sans-serif;letter-spacing:.02em;color:#fff;background:linear-gradient(150deg,#e3e7ee 0%,#9aa3b2 38%,#5b6270 62%,#2a2e36 100%);box-shadow:inset 0 1px 0 rgba(255,255,255,.55),inset 0 -2px 0 rgba(225,29,72,.85),0 6px 18px rgba(0,0,0,.35);text-shadow:0 1px 2px rgba(0,0,0,.45)}
+.ex-art-none-text{display:flex;flex-direction:column;gap:4px;min-width:0}
+.ex-art-none-text b{font-size:16px}
+.ex-art-none-text>span{color:var(--mute,#8a8f98);font-size:14px}
+.ex-art-none-muscles{display:flex;flex-wrap:wrap;gap:6px;margin-top:6px}
+.ex-art-none-muscles i{font-style:normal;font-size:12px;font-weight:600;padding:3px 9px;border-radius:999px;background:light-dark(rgba(20,21,24,.06),rgba(255,255,255,.07));color:inherit}
+.ex-art-none-muscles i.pri{background:rgba(225,29,72,.16);color:light-dark(#b0123f,#ff6b8a)}
 
 /* UI-17 · Active workout: the exercise you're on is unmistakable, finished exercises step back, the set you're about to
    do is marked in the table, a logged set confirms itself, and the progress line carries a percentage. Markers only

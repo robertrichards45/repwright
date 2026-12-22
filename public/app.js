@@ -11658,7 +11658,12 @@ function libTile(x, size = "") {
 const exerciseArtSimilar = x => (x && window.RW_EXERCISE_ART?.similar?.[x.n]) || "";
 function exerciseArtFigure(x) {
   const art = exerciseArtAny(x);
-  if (!art) return `<p class="small mute ex-art-none" role="note">No verified demonstration for this exercise yet. Follow the written steps below; a picture of a different variation would mislead.</p>`;
+  if (!art) {
+    const muscles = [x.m, ...(x.s ? String(x.s).split(/,\s*/) : [])].filter(Boolean).slice(0, 4);
+    return `<div class="ex-art-none" role="note"><span class="ex-art-none-mark" aria-hidden="true">${esc(PATTERN_MARK[x.p || x.pf] || "EX")}</span>
+      <div class="ex-art-none-text"><b>Written form guide</b><span>Setup, cues and common mistakes are below.</span>
+      ${muscles.length ? `<span class="ex-art-none-muscles">${muscles.map((m, i) => `<i class="${i ? "" : "pri"}">${esc(m)}</i>`).join("")}</span>` : ""}</div></div>`;
+  }
   const similar = exerciseArtSimilar(x);
   return `<figure class="ex-art${similar ? " ex-art-similar" : ""}" data-art="${esc(art)}">
     ${similar ? `<p class="small ex-art-note"><b>Similar movement shown:</b> ${esc(similar)}. Follow the steps for ${esc(x.n)}.</p>` : ""}

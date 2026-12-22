@@ -57,15 +57,12 @@ async def main():
         await expect(credit.get_by_role("link", name="CC BY-SA 4.0")).to_have_attribute("href", "https://creativecommons.org/licenses/by-sa/4.0/")
         await guide.get_by_role("button", name="Close", exact=True).click()
 
-        # Dedicated exact demonstrations render 3 frames with no close-match note.
-        await page.evaluate("() => exDetail('power-clean')")
-        await expect(page.locator("#sheet .ex-art-frame")).to_have_count(3)
-        await expect(page.locator("#sheet .ex-art-note")).to_have_count(0)
-        await page.evaluate("() => closeSheet()")
-        await page.evaluate("() => exDetail('pendulum-squat')")
-        await expect(page.locator("#sheet .ex-art-frame")).to_have_count(3)
-        await expect(page.locator("#sheet .ex-art-note")).to_have_count(0)
-        await page.evaluate("() => closeSheet()")
+        # Exercises without real artwork (the old stick-figure placeholders were removed) show the written-guide card.
+        for ex in ("power-clean", "pendulum-squat", "chest-supported-dumbbell-row"):
+            await page.evaluate(f"() => exDetail('{ex}')")
+            await expect(page.locator("#sheet .ex-art-frame")).to_have_count(0)
+            await expect(page.locator("#sheet .ex-art-none")).to_contain_text("Written form guide")
+            await page.evaluate("() => closeSheet()")
         await page.evaluate("() => exDetail('barbell-bench-press')")
         await expect(page.locator("#sheet .ex-art-note")).to_have_count(0)
         await page.evaluate("() => closeSheet()")
