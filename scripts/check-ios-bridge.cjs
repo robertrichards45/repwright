@@ -48,7 +48,7 @@ has(app, "value: 'beyondrep:' + m.id", "Health delete targets BeyondRep's own sy
   has(app, "deliverWatchQueue();", "queued watch taps delivered once the web app is ready");
   has(app, "AppState.currentState !== 'active') return;\n    for (const a of takePendingWatchActions())", "watch taps handed to the web app only while BeyondRep is in front");
   has(wm, "replyHandler([\"received\": keepTap(message, via: \"message\")])", "live watch taps saved on the phone before the receipt");
-  has(read("mobile/targets/watch/BeyondRepWatchApp.swift"), "Tap received. Waiting for iPhone to confirm the set.", "watch distinguishes receipt of a tap from a saved set"); }
+  has(read("mobile/targets/watch/BeyondRepWatchApp.swift"), "They're saved as soon as BeyondRep is open.", "watch distinguishes receipt of a tap from a saved set"); }
 // Live Activity: the attributes type is declared twice (app module and widget extension); ActivityKit pairs them by
 // name, so the fields must match exactly or updates silently stop.
 { const fields = src => { const m = src.match(/struct BeyondRepWorkoutAttributes: ActivityAttributes \{([\s\S]*?)\n\}/);

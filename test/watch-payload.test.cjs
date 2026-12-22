@@ -62,10 +62,48 @@ test("phone transport stamps once across JS reloads and reuses revision for comp
 
 test("Watch receipt matching does not treat unrelated state progress as a saved set", () => {
   const src = fs.readFileSync(path.join(__dirname, "../mobile/targets/watch/BeyondRepWatchApp.swift"), "utf8");
-  assert.ok(src.includes("let matchedSet = id == sentActionID || id == queuedActionID"));
-  assert.ok(src.includes("let matchedControl = id == controlActionID"));
-  assert.ok(!src.includes("next.live?.key != self.sentKey"));
-  assert.ok(src.includes("Waiting for iPhone to confirm the set."));
+  // Receipts are matched per tap (actionId), from the list of recent receipts plus the latest one.
+  assert.ok(src.includes("for ack in next.acks ?? [] where ack.count == 2 { receipts[ack[0]] = ack[1] }"));
+  assert.ok(src.includes("if let status = receipts[p.actionId] {"));
+  // A refused set is reported; the iPhone simply moving on is not announced as "Set logged".
+  assert.ok(src.includes('"A set from your Watch wasn\'t added. Check your iPhone."'));
+  assert.ok(!src.includes('notice = matchedSet ? "Set logged." : nil'));
+  // Workout controls still wait for their own receipt.
+  assert.ok(src.includes("id == controlActionID"));
+  // Unconfirmed sets survive a relaunch, and a finish never overtakes sets still on their way.
+  assert.ok(src.includes('private let pendingKey = "beyondrep.pendingSets"'));
+  assert.ok(src.includes("let behindQueuedSets = pendingSets.contains { !$0.received && $0.workoutId == workoutId }"));
+});
+
+test("watch look-ahead, receipts and set values survive the bridge sanitizer, bounded", () => {
+  const src = fs.readFileSync(path.join(__dirname, "../mobile/watch-native.ts"), "utf8");
+  const stripped = require("node:module").stripTypeScriptTypes(src.replace(/\r\n/g, "\n"))
+    .replace(/^import .*\n/gm, "").replace(/^export /gm, "")
+    .replace(/const watch = requireOptionalNativeModule\(.*?\);/, "const watch = null;");
+  const mod = {};
+  new Function("exports", "requireOptionalNativeModule", stripped + "\nObject.assign(exports, { watchPayload });")(mod, () => null);
+  const up = (i, extra = {}) => ({ ex: "Bench press", set: i, sets: 12, canLog: true, key: `ex1:s${i}:abc`, w: 187.25, u: "lb", r: 8, rest: 90, ...extra });
+  const parsed = JSON.parse(mod.watchPayload({
+    acks: [["t1", "applied"], ["t2", "rejected"], ["bad id", "applied"], ["t3", "maybe"]],
+    live: { exercise: "Bench press", set: 1, sets: 12, key: "ex1:s1:abc", canLog: true, w: 185, u: "lb", r: 8, rest: 90, workoutId: "w1",
+      upcoming: [up(2), up(3, { w: 9999 }), up(4, { key: "bad key" }), up(5, { r: 0 }), up(6, { u: "stone" }), { ex: "Row", set: 1, sets: 2, canLog: false, key: "ex2:s1" },
+        ...Array.from({ length: 10 }, (_, i) => up(7 + i))] },
+  }));
+  assert.deepEqual(parsed.acks, [["t1", "applied"], ["t2", "rejected"]]);
+  assert.equal(parsed.live.w, 185); assert.equal(parsed.live.u, "lb"); assert.equal(parsed.live.r, 8); assert.equal(parsed.live.rest, 90);
+  const u = parsed.live.upcoming;
+  assert.equal(u.length, 10, "at most ten upcoming sets");
+  assert.equal(u[0].w, 187.5, "weights keep half steps");
+  assert.equal(u[1].w, undefined, "an impossible weight is dropped, the set stays");
+  assert.equal(u[2].canLog, false); assert.equal(u[2].key, undefined, "a malformed key can't be logged");
+  assert.equal(u[3].canLog, false, "no reps, no logging");
+  assert.equal(u[4].u, undefined); assert.equal(u[4].w, undefined, "an unknown unit drops the weight");
+  assert.equal(u[5].canLog, false); assert.equal(u[5].key, undefined, "a set the phone marks unloggable never carries a key");
+  // Too long for the watch: the live set still goes out, without the look-ahead.
+  const long = "x".repeat(60);
+  const big = JSON.parse(mod.watchPayload({ live: { exercise: long, workout: long, set: 1, sets: 3, workoutId: "w1",
+    upcoming: Array.from({ length: 10 }, (_, i) => ({ ex: long, set: i + 1, sets: 99, canLog: true, key: `${"k".repeat(64)}:${"s".repeat(64)}:abc`, r: 8, rest: 90, w: 100, u: "lb" })) } }));
+  assert.equal(big.live.exercise, long);
 });
 
 test("native queue preserves live control tickets and pause/resume through its real sanitizer", () => {

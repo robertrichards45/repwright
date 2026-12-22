@@ -1521,15 +1521,11 @@ function ackWatchAction(actionId, status, message = "") {
   lastWatchSummary = "";
   pushWatchSummary();
 }
-// Queued watch taps arrive together when BeyondRep opens. Apply them strictly one after another (each set is
-// checked against the workout as the previous one left it), instead of rejecting all but the first as "busy".
-let watchActionChain = Promise.resolve();
-function handleWatchAction(detail) {
-  const run = watchActionChain.then(() => handleWatchActionNow(detail));
-  watchActionChain = run.catch(() => {});
-  return run;
-}
-async function handleWatchActionNow(detail) {
+// Queued watch taps arrive together when BeyondRep opens. Repeats are answered at once; the changes themselves are
+// applied strictly one after another (each set checked against the workout as the previous one left it), instead of
+// rejecting all but the first as "busy".
+let watchApplyChain = Promise.resolve();
+async function handleWatchAction(detail) {
   if (!window.RW_NATIVE?.watch || typeof detail?.key !== "string") return;
   const actionId = typeof detail.actionId === "string" && detail.actionId ? detail.actionId : null;
   // These Watch versions send only the workout id, not the exercise or the
@@ -1585,7 +1581,13 @@ async function handleWatchActionNow(detail) {
     }
   }
   try {
-    await applyWatchAction(detail, actionId);
+    // A start (or the watch's Health result) never waits in line: a second start while one runs is refused at once.
+    if (detail.action === "startWorkout" || detail.action === "workoutEnded") await applyWatchAction(detail, actionId);
+    else {
+      const run = watchApplyChain.then(() => applyWatchAction(detail, actionId));
+      watchApplyChain = run.catch(() => {});
+      await run;
+    }
   } catch {
     ackWatchAction(actionId, "rejected", "Could not verify the change. Check your iPhone.");
   }
