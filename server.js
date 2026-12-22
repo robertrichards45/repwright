@@ -891,7 +891,9 @@ const server = http.createServer(async (req, res) => {
         if (lease.code === "paused") return send(res, 503, {error:"AI is paused. Manual workouts and logging still work."});
         return send(res, 429, {error:lease.code === "daily" ? "This server has reached today's AI request limit. Manual workouts and logging still work." : "AI is busy on this server. Try again in a moment.",reason:lease.code === "daily" ? "server_daily_limit" : "server_concurrency"}, undefined, {"Retry-After":String(lease.retryAfter)});
       }
-      const actor = budgetGuard.deriveActorId(passHeader, ip);
+      const budgetAccount = typeof MEMORY_STORE.getSessionAccount === "function" ? MEMORY_STORE.getSessionAccount(req.headers) : null;
+      const deviceSession = deviceAuthorized ? (/(?:^|;\s*)__Host-rw-ai-session=([^;]+)/.exec(String(req.headers.cookie || ""))?.[1] || "") : "";
+      const actor = budgetGuard.budgetActorId({accountId:budgetAccount?.id || "", deviceSession, passHeader, sharedKey:buildKeyMatches(passHeader), ip});
       const operation = randomUUID();
       const reservation = await budgetGuard.begin({ actor, operation });
       if (reservation.status !== "admitted") {
