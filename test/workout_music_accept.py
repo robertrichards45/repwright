@@ -90,7 +90,8 @@ async def coach_off_timer_preserves_workout_music(browser, paused=False, apple=F
             return await r.fulfill(json={"ok":True,"ai":False})
         await r.continue_()
     await ctx.route("**/*",local)
-    await ctx.add_init_script("""window.musicGuardPackets=[];window.musicGuardVoice=[];window.musicGuardPlayers=[];
+    await ctx.add_init_script("""// The music sheet's own passive refreshes (marked auto, 2026-12-22 redesign) are not counted as requests.
+    window.musicGuardPackets=[];window.musicGuardVoice=[];window.musicGuardPlayers=[];
       window.AudioContext=window.webkitAudioContext=undefined;
       window.fakeApplePlayback="playing";
       window.RW_NATIVE={platform:'ios',guidedCoach:true,coachWake:true,appleMusic:true};
@@ -168,7 +169,7 @@ async def coach_off_timer_preserves_workout_music(browser, paused=False, apple=F
         await expect(page.locator("#timer")).to_be_visible()
         assert await page.evaluate("""()=>fakeApplePlayback==='playing'&&guideAudioClaims===0&&
           !musicGuardPlayers.length&&!musicGuardVoice.length&&
-          !musicGuardPackets.some(m=>['guidedListen','coachWakePoll','appleMusic'].includes(m.type))""")
+          !musicGuardPackets.some(m=>['guidedListen','coachWakePoll','appleMusic'].includes(m.type)&&!m.auto)""")
         assert await page.evaluate("()=>RWDB.get('kv','active')")==initial
         assert not outside and not errors,(outside,errors)
         await ctx.close()
@@ -185,7 +186,7 @@ async def coach_off_timer_preserves_workout_music(browser, paused=False, apple=F
         assert saved["exercises"][0]["sets"][0]["done"] and not saved.get("restEnd")
         assert await page.evaluate("""()=>blindClaims===0&&fakeApplePlayback==='playing'&&
           !musicGuardPlayers.length&&!musicGuardVoice.length&&musicGuardPackets.some(p=>p.type==='haptic')&&
-          !musicGuardPackets.some(p=>['appleMusic','guidedListen','restStart'].includes(p.type))""")
+          !musicGuardPackets.some(p=>['appleMusic','guidedListen','restStart'].includes(p.type)&&!p.auto)""")
         assert not outside and not errors,(outside,errors)
         await ctx.close()
         print("PASS Coach-off zero-rest final set preserves unobserved external playback")
@@ -221,7 +222,7 @@ async def coach_off_timer_preserves_workout_music(browser, paused=False, apple=F
     await page.get_by_role("button",name="Workout music",exact=True).click()
     panel=page.get_by_role("dialog",name="Workout music",exact=True)
     if apple:
-        await panel.get_by_role("button",name="Now playing",exact=True).click()
+        await panel.get_by_role("button",name="Refresh",exact=True).click()
         await expect(panel.locator("#rwAppleStatus")).to_have_text("Playing: Test track")
     else:
         await panel.locator("#rwAudioFile").set_input_files({"name":"Workout.wav","mimeType":"audio/wav","buffer":wav_fixture()})
@@ -307,11 +308,11 @@ async def coach_off_timer_preserves_workout_music(browser, paused=False, apple=F
         await page.clock.run_for(1750)
         assert await page.evaluate("()=>!musicGuardVoice.some(t=>/^[123]$/.test(t.trim()))"), "countdown speech could interrupt aged Apple Music playback"
         assert await page.evaluate("n=>musicGuardPlayers.length===n",num)
-        assert await page.evaluate("()=>musicGuardPackets.filter(m=>m.type==='appleMusic').length===1")
+        assert await page.evaluate("()=>musicGuardPackets.filter(m=>m.type==='appleMusic'&&!m.auto).length===1")
         await page.clock.run_for(1500)
         await page.wait_for_function("async()=>(await RWDB.get('kv','active')).interval?.phase==='recovery'")
-        assert await page.evaluate("""n=>musicGuardPlayers.length===n&&musicGuardPackets.filter(m=>m.type==='appleMusic').length<=2&&
-            musicGuardPackets.filter(m=>m.type==='appleMusic').every(m=>m.action==='status')&&
+        assert await page.evaluate("""n=>musicGuardPlayers.length===n&&musicGuardPackets.filter(m=>m.type==='appleMusic'&&!m.auto).length<=2&&
+            musicGuardPackets.filter(m=>m.type==='appleMusic'&&!m.auto).every(m=>m.action==='status')&&
             !musicGuardPackets.some(m=>m.type==='guidedListen')""",num), await page.evaluate("()=>({players:musicGuardPlayers.length, packets:musicGuardPackets, voice:musicGuardVoice})")
         assert not outside and not errors,(outside,errors)
         await ctx.close()
@@ -334,15 +335,15 @@ async def coach_off_timer_preserves_workout_music(browser, paused=False, apple=F
         assert await page.evaluate("async()=>!(await RWDB.get('kv','active')).restEnd")
         assert (await page.evaluate("()=>RWDB.get('kv','active')"))["exercises"]==initial["exercises"]
         if expired:
-            assert await page.evaluate("""()=>musicGuardPackets.filter(m=>m.type==='appleMusic').length===2&&
-                musicGuardPackets.filter(m=>m.type==='appleMusic').every(m=>m.action==='status')"""), "an aged Apple Music snapshot needs exactly one read-only status check"
+            assert await page.evaluate("""()=>musicGuardPackets.filter(m=>m.type==='appleMusic'&&!m.auto).length===2&&
+                musicGuardPackets.filter(m=>m.type==='appleMusic'&&!m.auto).every(m=>m.action==='status')"""), "an aged Apple Music snapshot needs exactly one read-only status check"
         assert not outside and not errors,(outside,errors)
         await ctx.close()
         print("PASS suspended rest chime",{"apple":expired,"guided":guided,"paused":paused})
         return
     if expired:
-        assert await page.evaluate("""()=>musicGuardPackets.filter(m=>m.type==='appleMusic').length===2&&
-          musicGuardPackets.filter(m=>m.type==='appleMusic').every(m=>m.action==='status')&&
+        assert await page.evaluate("""()=>musicGuardPackets.filter(m=>m.type==='appleMusic'&&!m.auto).length===2&&
+          musicGuardPackets.filter(m=>m.type==='appleMusic'&&!m.auto).every(m=>m.action==='status')&&
           musicGuardPackets.some(m=>m.type==='haptic')&&musicGuardVoice.length===0""")
         if expired=="paused":
             assert await page.evaluate("n=>musicGuardPlayers.length>n",num),"the timer should be audible after a verified pause"
@@ -375,7 +376,7 @@ async def coach_off_timer_preserves_workout_music(browser, paused=False, apple=F
     assert await page.evaluate("()=>musicGuardPackets.some(m=>m.type==='haptic')")
     if apple:
         assert await page.evaluate("""n=>musicGuardPlayers.length===n&&
-            musicGuardPackets.filter(m=>m.type==='appleMusic').every(m=>m.action==='status')""",num)
+            musicGuardPackets.filter(m=>m.type==='appleMusic'&&!m.auto).every(m=>m.action==='status')""",num)
     elif not paused:
         assert await page.evaluate("n=>musicGuardPlayers.length===n&&!musicGuardTrack.paused",num)
     assert not outside and not errors,(outside,errors)
@@ -1354,8 +1355,8 @@ async def apple_music_stays_in_train(browser):
     await panel.get_by_role("button",name="Allow Apple Music access").click()
     await expect(status).to_have_text("Waiting for iPhone music permission…")
     async def requested(count):
-        await page.wait_for_function("n=>musicRequests.filter(m=>m.type==='appleMusic').length===n",arg=count)
-        return await page.evaluate("()=>musicRequests.findLast(m=>m.type==='appleMusic')")
+        await page.wait_for_function("n=>musicRequests.filter(m=>m.type==='appleMusic'&&!m.auto).length===n",arg=count)
+        return await page.evaluate("()=>musicRequests.findLast(m=>m.type==='appleMusic'&&!m.auto)")
     async def deliver(request,result):
         await page.evaluate("([id,result])=>musicResult(id,result)",[request["id"],result])
     auth=await requested(1)
@@ -1417,7 +1418,7 @@ async def apple_music_stays_in_train(browser):
     await page.evaluate("""id=>dispatchEvent(new CustomEvent('rw-guided-result',
       {detail:{id,text:'What’s next?'}}))""",capture["id"])
     await expect(page.locator("#guidedStatus")).to_contain_text("Barbell bench press")
-    assert await page.evaluate("()=>musicRequests.filter(m=>m.type==='appleMusic').length")==5
+    assert await page.evaluate("()=>musicRequests.filter(m=>m.type==='appleMusic'&&!m.auto).length")==5
 
     # The real installed wake entry point should also stay in Guided,
     # not open the general conversation and take over the music route.
@@ -1433,7 +1434,7 @@ async def apple_music_stays_in_train(browser):
     await page.evaluate("""id=>dispatchEvent(new CustomEvent('rw-guided-result',
       {detail:{id,text:'What is my next lifting set?'}}))""",wake_capture["id"])
     await expect(page.locator("#guidedStatus")).to_contain_text("Barbell bench press")
-    assert await page.evaluate("()=>musicRequests.filter(m=>m.type==='appleMusic').length")==5
+    assert await page.evaluate("()=>musicRequests.filter(m=>m.type==='appleMusic'&&!m.auto).length")==5
     await expect(page).to_have_url(BASE+"/#train")
     assert len(ctx.pages)==1 and await page.evaluate("musicOpenCount") == 0
     assert await page.evaluate("()=>RWDB.get('kv','active')")==before
@@ -1447,11 +1448,11 @@ async def apple_music_stays_in_train(browser):
     await expect(panel.get_by_role("button",name="Play music",exact=True)).to_be_enabled()
     await deliver(timed_out,{"ok":True})
     await expect(status).to_contain_text("If iPhone shows a permission prompt")
-    await panel.get_by_role("button",name="Now playing",exact=True).click()
+    await panel.get_by_role("button",name="Refresh",exact=True).click()
     await requested(7)
     await page.clock.fast_forward(5100)
     await expect(status).to_contain_text("Check playback before trying again")
-    await panel.get_by_role("button",name="Now playing",exact=True).click()
+    await panel.get_by_role("button",name="Refresh",exact=True).click()
     leave=await requested(8)
     await panel.get_by_role("button",name="Done",exact=True).click()
     await expect(panel).to_have_count(0)
@@ -1475,7 +1476,7 @@ async def apple_music_stays_in_train(browser):
     assert no_queue["action"]=="resume"
     await deliver(no_queue,{"ok":False,"reason":"empty-queue"})
     await expect(status).to_contain_text("Start your playlist in Music once")
-    assert await page.evaluate("()=>musicRequests.filter(m=>m.type==='appleMusic').length")==11
+    assert await page.evaluate("()=>musicRequests.filter(m=>m.type==='appleMusic'&&!m.auto).length")==11
     await panel.get_by_role("button",name="Done",exact=True).click()
     await dictate("Play my workout music")
     spoken_play=await requested(12)
@@ -1485,9 +1486,9 @@ async def apple_music_stays_in_train(browser):
     await page.clock.fast_forward(60100)
     await dictate("What’s next?")
     await expect(page.locator("#guidedStatus")).to_contain_text("Barbell bench press")
-    assert await page.evaluate("()=>musicRequests.filter(m=>m.type==='appleMusic').length")==12
+    assert await page.evaluate("()=>musicRequests.filter(m=>m.type==='appleMusic'&&!m.auto).length")==12
     await page.get_by_role("button",name="Workout music",exact=True).click()
-    await panel.get_by_role("button",name="Now playing",exact=True).click()
+    await panel.get_by_role("button",name="Refresh",exact=True).click()
     old_visit=await requested(13)
     await page.evaluate("""()=>{
       Object.defineProperty(document,'hidden',{configurable:true,value:true});
@@ -1499,7 +1500,7 @@ async def apple_music_stays_in_train(browser):
     await panel.get_by_role("button",name="Done",exact=True).click()
     await dictate("What is my next lifting set?")
     await expect(page.locator("#guidedStatus")).to_contain_text("Barbell bench press")
-    assert await page.evaluate("()=>musicRequests.filter(m=>m.type==='appleMusic').length")==13
+    assert await page.evaluate("()=>musicRequests.filter(m=>m.type==='appleMusic'&&!m.auto).length")==13
     assert len(ctx.pages)==1 and await page.evaluate("musicOpenCount") == 0
     assert await page.evaluate("musicIgnored")==0
     assert await page.evaluate("()=>RWDB.get('kv','active')")==before
@@ -1567,9 +1568,9 @@ async def guided_timer_apple_music_confirmation(browser, stale=False, interval=F
     from datetime import datetime, timezone
     now=await page.evaluate("()=>Date.now()+100")
     await page.clock.pause_at(datetime.fromtimestamp(now/1000,timezone.utc))
-    await panel.get_by_role("button",name="Now playing",exact=True).click()
+    await panel.get_by_role("button",name="Refresh",exact=True).click()
     await page.evaluate("""()=>{
-      const {id}=timerMusicTrace.findLast(x=>x.type==='appleMusic');
+      const {id}=timerMusicTrace.findLast(x=>x.type==='appleMusic'&&!x.auto);
       nativePlaying=true;
       dispatchEvent(new CustomEvent('rw-apple-music',{detail:{id,ok:true,state:'playing',title:'Existing Apple queue'}}));
     }""")
@@ -1617,7 +1618,7 @@ async def guided_timer_apple_music_confirmation(browser, stale=False, interval=F
             assert after["restEnd"]==0 and after["restPausedMs"]>0
             assert after["restSource"]==before["restSource"]
         assert after["exercises"]==before["exercises"]
-    assert await page.evaluate("()=>nativePlaying&&timerMusicTrace.filter(x=>x.type==='appleMusic').length===1")
+    assert await page.evaluate("()=>nativePlaying&&timerMusicTrace.filter(x=>x.type==='appleMusic'&&!x.auto).length===1")
     assert not blocked and not errors,(blocked,errors)
     await ctx.close()
     print("PASS Apple Music survives an exact timer review",stale,interval)
@@ -1639,7 +1640,7 @@ async def guided_apple_start_confirmation(browser, interrupt=""):
     await ctx.add_init_script("""window.startTrace=[];
       window.RW_NATIVE={platform:'ios',guidedCoach:true,appleMusic:true};
       window.ReactNativeWebView={postMessage:raw=>startTrace.push(JSON.parse(raw))};
-      window.startCommands=()=>startTrace.filter(x=>x.type==='appleMusic');
+      window.startCommands=()=>startTrace.filter(x=>x.type==='appleMusic'&&!x.auto);
       window.startResponse=(req,result)=>dispatchEvent(new CustomEvent('rw-apple-music',
         {detail:{id:req.id,...result}}));""")
     page=await ctx.new_page()
@@ -1730,7 +1731,7 @@ async def late_apple_music_reply_keeps_new_file(browser):
     await page.get_by_role("button",name="Workout music",exact=True).click()
     panel=page.get_by_role("dialog",name="Workout music",exact=True)
     await panel.get_by_role("button",name="Play music",exact=True).click()
-    request=await page.evaluate("()=>lateMusic.find(m=>m.type==='appleMusic')")
+    request=await page.evaluate("()=>lateMusic.find(m=>m.type==='appleMusic'&&!m.auto)")
     assert request["action"]=="resume"
     await panel.get_by_text("Play audio files instead",exact=True).click()
     await panel.locator("#rwAudioFile").set_input_files({"name":"New choice.wav","mimeType":"audio/wav","buffer":wav_fixture()})
@@ -1742,7 +1743,7 @@ async def late_apple_music_reply_keeps_new_file(browser):
     assert await page.evaluate("()=>!latePlayers.find(p=>p.src.startsWith('blob:')).paused")
     await expect(panel.locator("#rwAppleStatus")).to_contain_text("Music selection changed")
     await expect(panel.locator("#rwMusicStatus")).to_have_text("Playing: New choice.wav")
-    assert await page.evaluate("()=>lateMusic.filter(m=>m.type==='appleMusic').map(m=>m.action)")==["resume"]
+    assert await page.evaluate("()=>lateMusic.filter(m=>m.type==='appleMusic'&&!m.auto).map(m=>m.action)")==["resume"]
     after=await page.evaluate("()=>RWDB.get('kv','active')")
     assert after==before,(before,after)
     assert not outside and not errors,(outside,errors)
@@ -1792,11 +1793,11 @@ async def guided_automatic_music_owner(browser, local_playing=False, rejected=Fa
         await expect(panel.locator("#rwMusicStatus")).to_contain_text("Paused")
     assert await page.evaluate("()=>ownerPlayers.find(p=>p.src.startsWith('blob:')).paused")== (not local_playing)
     async def requested(count):
-        await page.wait_for_function("n=>ownerMusic.filter(m=>m.type==='appleMusic').length===n",arg=count,timeout=3500)
-        return await page.evaluate("()=>ownerMusic.findLast(m=>m.type==='appleMusic')")
+        await page.wait_for_function("n=>ownerMusic.filter(m=>m.type==='appleMusic'&&!m.auto).length===n",arg=count,timeout=3500)
+        return await page.evaluate("()=>ownerMusic.findLast(m=>m.type==='appleMusic'&&!m.auto)")
     async def deliver(m,result):
         await page.evaluate("([m,result])=>deliverOwnerMusic(m,result)",[m,result])
-    await panel.get_by_role("button",name="Now playing",exact=True).click()
+    await panel.get_by_role("button",name="Refresh",exact=True).click()
     observed=await requested(1)
     assert observed["action"]=="status"
     await deliver(observed,{"ok":True,"state":"playing","title":"Existing Apple queue"})
@@ -1813,7 +1814,7 @@ async def guided_automatic_music_owner(browser, local_playing=False, rejected=Fa
     status=page.locator("#guidedStatus")
     if local_playing:
         await expect(status).to_have_text("Workout music is paused.")
-        assert await page.evaluate("()=>ownerMusic.filter(m=>m.type==='appleMusic').length")==1
+        assert await page.evaluate("()=>ownerMusic.filter(m=>m.type==='appleMusic'&&!m.auto).length")==1
     else:
         pause=await requested(2)
         assert pause["action"]=="pause"
@@ -1823,7 +1824,7 @@ async def guided_automatic_music_owner(browser, local_playing=False, rejected=Fa
         await tell("Resume my workout music")
         if rejected:
             await expect(status).to_contain_text("Workout music is playing")
-            assert await page.evaluate("()=>ownerMusic.filter(m=>m.type==='appleMusic').length")==2
+            assert await page.evaluate("()=>ownerMusic.filter(m=>m.type==='appleMusic'&&!m.auto).length")==2
         else:
             resume=await requested(3)
             assert resume["action"]=="resume" and not resume["term"]
@@ -1853,6 +1854,8 @@ async def default_music_source_in_settings(browser):
       window.ReactNativeWebView={postMessage:raw=>{
         const m=JSON.parse(raw);
         if(m.type!=='appleMusic')return;
+        // The sheet's own passive look on open: Apple Music paused on the last track. Not counted as a command.
+        if(m.auto){queueMicrotask(()=>dispatchEvent(new CustomEvent('rw-apple-music',{detail:{id:m.id,ok:true,state:mockAppleCommands.length?'playing':'paused',title:'Last Apple track'}})));return;}
         mockAppleCommands.push(m);
         queueMicrotask(()=>dispatchEvent(new CustomEvent('rw-apple-music',{detail:{id:m.id,ok:true,state:'playing',title:'Last Apple track'}})));
       }};

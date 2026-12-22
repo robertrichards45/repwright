@@ -6,6 +6,7 @@ type MusicModule = {
   authorize(): Promise<boolean>;
   authorizationStatus?(): string;
   command(action: string, kind: string, term: string): Promise<MusicResult>;
+  otherAudioPlaying?(): boolean;
 };
 
 const music = requireOptionalNativeModule<MusicModule>('BeyondRepMusic');
@@ -33,4 +34,9 @@ export async function nativeMusicCommand(message: unknown, current: () => boolea
     return {ok:false,reason:'query'};
   if (!current()) return {ok:false,reason:'unavailable'};
   return music.command(action,kind,term.trim());
+}
+
+// Read-only: another app's audio is playing (never changes the audio session). null on builds without it.
+export function otherAudioPlaying(): boolean | null {
+  try { return typeof music?.otherAudioPlaying === 'function' ? music.otherAudioPlaying() === true : null; } catch { return null; }
 }

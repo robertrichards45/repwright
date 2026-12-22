@@ -12,7 +12,7 @@ import * as Sharing from 'expo-sharing';
 import { File, Paths } from 'expo-file-system';
 import Constants from 'expo-constants';
 import { outdoorRunCommand } from './run-native';
-import { nativeMusicAvailable, nativeMusicCommand } from './music-native';
+import { nativeMusicAvailable, otherAudioPlaying, nativeMusicCommand } from './music-native';
 import { nativeLiveActivityAvailable, syncLiveActivity, liveActivityEnabled } from './live-activity-native';
 import { nativeWatchAvailable, sendToWatch, sendWatchVoiceConfig, watchVoiceAvailable, onWatchAction, watchStatus, watchSendCause, takePendingWatchActions, watchQueueAvailable, onWatchActionsPending, onWatchHeartRate, startWatchWorkout, watchCoachAvailable, onWatchCoachRequest, completeWatchCoach, answerWatchCoachDirect, type WatchCoachContext, watchCoachVoiceAvailable, onWatchCoachVoice, completeWatchCoachVoice, clearWatchCoachVoice } from './watch-native';
 import { isHealthDataAvailable, requestAuthorization, queryQuantitySamples, saveWorkoutSample, WorkoutActivityType, authorizationStatusFor, deleteObjects, queryWorkoutSamples } from '@kingstinct/react-native-healthkit';
@@ -225,6 +225,13 @@ export default function App() {
         void Linking.openSettings().catch(() => {});
         return;
       }
+      // Is another app (Apple Music, Spotify, a podcast) playing right now? The web app then plays its own short
+      // sounds mixed under it instead of as main media, which would stop that music.
+      if (m.type === 'audioProbe') {
+        if (e.nativeEvent.url?.split('#')[0] !== APP_URL || typeof m.id !== 'string' || m.id.length > 100) return;
+        emitGuided('rw-audio-probe', { id: m.id, other: otherAudioPlaying() });
+        return;
+      }
       if (m.type === 'appleMusic') {
         if (e.nativeEvent.url?.split('#')[0] !== APP_URL || !ready.current ||
             AppState.currentState !== 'active' || typeof m.id !== 'string' || !/^[a-z0-9:-]{1,80}$/i.test(m.id)) return;
@@ -264,7 +271,9 @@ export default function App() {
         if (m.type === 'guidedReady') { ready.current = true; checkIn(); deliverWatchQueue(); }
         if (m.type === 'guidedListen') {
           if (!ready.current || AppState.currentState !== 'active' || typeof m.id !== 'string' || m.id.length > 100) return;
-          await listenOnce(result => { if (ready.current) emitGuided('rw-guided-result', { ...result, id: m.id }); }, m.source === 'wake');
+          // Always keep music playing while Coach listens (owner report 2026-12-22: music cutting out). Voice
+          // processing ducks other audio hard and the call profile (HFP) drops AirPods out of music quality.
+          await listenOnce(result => { if (ready.current) emitGuided('rw-guided-result', { ...result, id: m.id }); }, true);
         }
         if (m.type === 'guidedCue' && typeof m.audio === 'string') await playGuidedCue(m.audio, m.format === 'wav' ? 'wav' : 'mp3');
         if (m.type === 'guidedStop') stopGuidedNative();
