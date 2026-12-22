@@ -441,7 +441,7 @@ async function hardReloadAppBundle(bustCache=true){
   try{
     if(typeof caches!=="undefined"&&caches.keys){
       const ks=await caches.keys();
-      await Promise.all(ks.filter(k=>k.startsWith("rw-")&&k!=="rw-vendor"&&k!=="rw-exercise-art").map(k=>caches.delete(k)));
+      await Promise.all(ks.filter(k=>k.startsWith("rw-")&&k!=="rw-vendor"&&k!=="rw-exercise-art-repdb").map(k=>caches.delete(k)));
     }
   }catch{}
   if(bustCache){
@@ -11729,7 +11729,7 @@ function libUsage() {
   libUsageCache = {n: SESS.length, map}; return map;
 }
 const libLevel = x => ({beginner: 1, intermediate: 2, advanced: 3})[difficulty(x)] || 1;
-// Exercise illustrations: Workout Guide by Bryl Lim (from Everkinetic), CC BY-SA 4.0. See public/exercise-art/ATTRIBUTION.md.
+// Exercise illustrations: RepDB free dataset (repdb.co), downloaded at install time. See public/exercise-art/ATTRIBUTION.md.
 // Small previews (workout cards, plans, the library list) show exact matches only, since they have no room to say a
 // picture is of a similar movement; the exercise detail shows a close match with that note.
 const exerciseArtAny = x => (x && !x.reference && window.RW_EXERCISE_ART?.map?.[x.n]) || null;
@@ -11743,16 +11743,25 @@ function libTile(x, size = "") {
 const exerciseArtSimilar = x => (x && window.RW_EXERCISE_ART?.similar?.[x.n]) || "";
 function exerciseArtFigure(x) {
   const art = exerciseArtAny(x);
-  if (!art) return `<p class="small mute ex-art-none" role="note">No verified demonstration for this exercise yet. Follow the written steps below; a picture of a different variation would mislead.</p>`;
+  if (!art) {
+    const muscles = [x.m, ...(x.s ? String(x.s).split(/,\s*/) : [])].filter(Boolean).slice(0, 4);
+    return `<div class="ex-art-none" role="note"><span class="ex-art-none-mark" aria-hidden="true">${esc(PATTERN_MARK[x.p || x.pf] || "EX")}</span>
+      <div class="ex-art-none-text"><b>Written form guide</b><span>Setup, cues and common mistakes are below.</span>
+      ${muscles.length ? `<span class="ex-art-none-muscles">${muscles.map((m, i) => `<i class="${i ? "" : "pri"}">${esc(m)}</i>`).join("")}</span>` : ""}</div></div>`;
+  }
   const similar = exerciseArtSimilar(x);
+  const still = (window.RW_EXERCISE_ART?.still || []).includes(art);
+  const credit = `<figcaption class="small mute">Exercise data by <a href="https://repdb.co" rel="nofollow noreferrer">RepDB (repdb.co)</a></figcaption>`;
+  if (still) return `<figure class="ex-art ex-art-still" data-art="${esc(art)}">
+    ${similar ? `<p class="small ex-art-note"><b>Similar movement shown:</b> ${esc(similar)}. Follow the steps for ${esc(x.n)}.</p>` : ""}
+    <div class="ex-art-stage" role="img" aria-label="${similar ? `Illustration of a similar movement, ${esc(similar)}` : `Illustration of ${esc(x.n)}`}"><img class="ex-art-frame f1" src="exercise-art/${art}/1.webp" alt="" decoding="async" width="512" height="512"></div>
+    ${credit}</figure>`;
   return `<figure class="ex-art${similar ? " ex-art-similar" : ""}" data-art="${esc(art)}">
     ${similar ? `<p class="small ex-art-note"><b>Similar movement shown:</b> ${esc(similar)}. Follow the steps for ${esc(x.n)}.</p>` : ""}
-    <div class="ex-art-stage" role="img" aria-label="${similar ? `Illustration of a similar movement, ${esc(similar)}` : `Illustration of ${esc(x.n)}`}, three positions shown in turn">${[1, 2, 3].map(i => `<img class="ex-art-frame f${i}" src="exercise-art/${art}/${i}.webp" alt="" decoding="async" width="384" height="384">`).join("")}</div>
+    <div class="ex-art-stage" role="img" aria-label="${similar ? `Illustration of a similar movement, ${esc(similar)}` : `Illustration of ${esc(x.n)}`}, three positions shown in turn">${[1, 2, 3].map(i => `<img class="ex-art-frame f${i}" src="exercise-art/${art}/${i}.webp" alt="" decoding="async" width="512" height="512">`).join("")}</div>
     <div class="ex-art-controls"><button type="button" class="btn sm ex-art-play" data-act="artPlay" aria-pressed="false">Pause</button>
       <div class="seg ex-art-steps" role="group" aria-label="Show one position">${[1, 2, 3].map(i => `<button type="button" data-act="artStep" data-frame="${i}" aria-pressed="false">${i}</button>`).join("")}</div></div>
-    <figcaption class="small mute">${(window.RW_EXERCISE_ART?.everkinetic || []).includes(art)
-      ? `Illustration: <a href="https://github.com/everkinetic/data" rel="noreferrer">Everkinetic</a> · <a href="https://creativecommons.org/licenses/by-sa/4.0/" rel="noreferrer">CC BY-SA 4.0</a>. Recolored and resized for the app.`
-      : `Illustration: <a href="https://github.com/bryllim/workout-guide" rel="noreferrer">Workout Guide</a> by Bryl Lim, based on <a href="https://github.com/everkinetic/data" rel="noreferrer">Everkinetic</a> · <a href="https://creativecommons.org/licenses/by-sa/4.0/" rel="noreferrer">CC BY-SA 4.0</a>. Resized for the app.`}</figcaption></figure>`;
+    ${credit}</figure>`;
 }
 function libRow(x, usage) {
   const fav = S.favorites.includes(x.id), u = usage.get(x.id), lvl = libLevel(x), equip = libEquipLabel(x);
@@ -14976,7 +14985,7 @@ VIEWS.owner.after = () => {
       const res = await ownerFetch("api/owner/repairs/run", { method: "POST", body: "{}" });
       ownerOpsExtra.repairs = null; ownerOpsExtra.automation = null;
       render();
-      toast(`Triage complete: ${res.dispatchedCount || 0} dispatched, ${res.reopenedCount || 0} reopened.`);
+      toast(res.message ? `Triage complete. ${res.message}` : `Triage complete: ${res.dispatchedCount || 0} dispatched, ${res.reopenedCount || 0} reopened.`);
     } catch (e) { toast(`Repair run failed: ${e.message}`); }
     finally { runRepBtn.disabled = false; }
   };
@@ -15018,10 +15027,14 @@ VIEWS.owner.after = () => {
   });
   $$("[data-owner-dev-act]").forEach(btn => btn.onclick = async () => {
     try {
-      const res = await ownerFetch("api/owner/repairs/manage", { method: "POST", body: JSON.stringify({ jobId: btn.dataset.ownerDevId, action: btn.dataset.ownerDevAct }) });
+      const res = await ownerFetch("api/owner/repairs/manage", { method: "POST", body: JSON.stringify({ jobId: btn.dataset.ownerDevId, action: btn.dataset.ownerDevAct, ...(btn.dataset.ownerDevAgent ? { agent: btn.dataset.ownerDevAgent } : {}) }) });
       ownerOpsExtra.repairs = null; ownerOpsExtra.automation = null; render();
       toast(res.message || `Updated (${res.state}).`);
-    } catch (e) { toast(`Action failed: ${e.message}`); }
+    } catch (e) {
+      // 409: the choice of agent was saved, but dispatch isn't connected yet — say exactly that.
+      if (e.status === 409) { ownerOpsExtra.repairs = null; ownerOpsExtra.automation = null; render(); toast(e.message); }
+      else toast(`Action failed: ${e.message}`);
+    }
   });
   $("#ownerIssueDictate")?.addEventListener("click", () => {
     const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
@@ -21598,6 +21611,21 @@ async function coachExecuteUnifiedTool(name, rawArgs = {}) {
   const v = U.validateToolCall(name, rawArgs);
   if (!v.ok) return { ok: false, saved: false, text: v.error };
   const c = v.call;
+  // A tool that prepares a review reports what Coach really did: a new review waiting for the person, a change that
+  // routine auto-apply already saved, or a question back. Otherwise (a refusal, nothing matched) it returns Coach's
+  // own words and ok:false, so the AI never says a review is waiting when none is.
+  const reviewBefore = typeof pendingCoachChange === "function" ? pendingCoachChange() : null;
+  const askedBefore = typeof coachChangeQuestion !== "undefined" ? coachChangeQuestion : null;
+  const chatBefore = typeof CHAT !== "undefined" && Array.isArray(CHAT) ? CHAT.length : 0;
+  const reviewed = text => {
+    const pending = typeof pendingCoachChange === "function" ? pendingCoachChange() : null;
+    if (pending && pending !== reviewBefore) return { ok: true, saved: false, pending: true, text };
+    const fresh = typeof CHAT !== "undefined" && Array.isArray(CHAT) ? CHAT.slice(chatBefore) : [];
+    const said = String(fresh.at(-1)?.content || "").slice(0, 300);
+    if (fresh.some(m => m?.change?.status === "saved")) return { ok: true, saved: true, text: said || text };
+    if (typeof coachChangeQuestion !== "undefined" && coachChangeQuestion && coachChangeQuestion !== askedBefore) return { ok: true, saved: false, question: true, text: said || text };
+    return { ok: false, saved: false, text: said || "Nothing changed." };
+  };
 
   if (c.tool === "read") {
     const fn = COACH_READS[c.name];
@@ -21826,7 +21854,7 @@ async function coachExecuteUnifiedTool(name, rawArgs = {}) {
     if (c.action === "log" && (c.date || "today") === "today" && typeof coachBodyMeasurement === "function" && RWBody?.fields?.[key]) {
       await coachBodyMeasurement(null, { key, value: c.value, unit: c.unit });
       render();
-      return { ok: true, saved: false, pending: !!pendingCoachChange(), text: `Prepared ${RWBody.fields[key][0]} update (${c.value} ${c.unit}) for review.` };
+      return reviewed(`Prepared ${RWBody.fields[key][0]} update (${c.value} ${c.unit}) for review.`);
     }
     if (typeof coachBodyEdit === "function" && RWBody?.fields?.[key]) return coachBodyEdit(c);
     return { ok: false, saved: false, text: "Body measurement handler is unavailable on this screen." };
@@ -21867,7 +21895,7 @@ async function coachExecuteUnifiedTool(name, rawArgs = {}) {
       if (!P.diff.length || P.fallback) return { ok: false, saved: false, text: `I couldn’t change today’s workout${P.rejected?.length ? `: ${P.rejected.slice(0, 2).join("; ")}` : ""}. Nothing changed.` };
       await offerActiveP(null, {...P, expectedWorkout: JSON.stringify(ACTIVE)}, `${P.title}.`);
       render();
-      return { ok: true, saved: false, pending: !!pendingCoachChange(), text: `Prepared for review: ${P.diff.slice(0, 3).join("; ")}.` };
+      return reviewed(`Prepared for review: ${P.diff.slice(0, 3).join("; ")}.`);
     }
     const p = targetProg;
     if (p && typeof coachCloudPlanChange === "function" && typeof coachPost === "function") {
@@ -21977,7 +22005,7 @@ async function coachExecuteUnifiedTool(name, rawArgs = {}) {
       render();
       if (route?.invalid) return { ok: false, saved: false, text: route.invalid };
       if (route?.ambiguous) return { ok: false, saved: false, text: "Multiple matching days found; clarify which day." };
-      return { ok: true, saved: false, pending: !!pendingCoachChange(), text: `Prepared ${c.action} schedule review.` };
+      return reviewed(`Prepared ${c.action} schedule review.`);
     }
     if (c.action === "add_day") {
       if (!p) return { ok: false, saved: false, text: "There's no saved program to add a day to yet." };
@@ -22011,7 +22039,7 @@ async function coachExecuteUnifiedTool(name, rawArgs = {}) {
       const handled = await coachDayRename(null, { dow: where.dow, fromName: c.fromDay, name: c.name || "Workout" });
       if (handled === false) return { ok: false, saved: false, text: `I couldn't find ${c.fromDay} in your plan. Nothing changed.` };
       render();
-      return { ok: true, saved: false, pending: !!pendingCoachChange(), text: `Prepared renaming ${c.fromDay || "workout"} to ${c.name || "Workout"}.` };
+      return reviewed(`Prepared renaming ${c.fromDay || "workout"} to ${c.name || "Workout"}.`);
     }
     if (c.action === "training_days" || c.action === "rest_days" || c.action === "shift_days" || c.action === "deload") {
       if (!p) return { ok: false, saved: false, text: "There's no saved program to change yet." };
@@ -22034,7 +22062,7 @@ async function coachExecuteUnifiedTool(name, rawArgs = {}) {
     if (c.action === "missed" && typeof coachMissedWorkout === "function") {
       await coachMissedWorkout(null);
       render();
-      return { ok: true, saved: false, pending: !!pendingCoachChange(), text: "Reviewed missed workout options." };
+      return reviewed("Reviewed missed workout options.");
     }
     return { ok: false, saved: false, text: `Schedule action "${c.action}" could not be resolved.` };
   }
@@ -22121,19 +22149,19 @@ async function coachExecuteUnifiedTool(name, rawArgs = {}) {
       if (!Object.keys(req).length) return { ok: false, saved: false, text: "Give a calorie, protein, carb or fat target. Nothing changed." };
       await coachNutrition(null, req);
       render();
-      return { ok: true, saved: false, pending: !!pendingCoachChange(), text: "Prepared nutrition target update for review." };
+      return reviewed("Prepared nutrition target update for review.");
     }
     if (c.action === "log_entry" && typeof coachToolFoodLog === "function") {
       // The diary logger takes a list of items; one item with this food's numbers (times the portion).
       const q = Number(c.quantity) > 0 ? Number(c.quantity) : 1, times = v => v == null ? undefined : Math.round(Number(v) * q * 10) / 10;
       await coachToolFoodLog({ meal: c.meal || "snack", date: c.date || "today", items: [{ name: c.foodName || "Meal", cal: times(c.calories), protein: times(c.protein), carbs: times(c.carbs), fat: times(c.fat) }] });
       render();
-      return { ok: true, saved: false, pending: !!pendingCoachChange(), text: `Prepared food entry "${c.foodName || "Meal"}" for review.` };
+      return reviewed(`Prepared food entry "${c.foodName || "Meal"}" for review.`);
     }
     if (c.action === "log_saved" && typeof coachSavedPortionIntake === "function") {
       await coachSavedPortionIntake(null, { name: c.foodName || "", meal: c.meal || "lunch", servings: c.quantity || 1, date: c.date || "today" });
       render();
-      return { ok: true, saved: false, pending: !!pendingCoachChange(), text: `Prepared saved meal "${c.foodName || "meal"}" for review.` };
+      return reviewed(`Prepared saved meal "${c.foodName || "meal"}" for review.`);
     }
     // "Put the chicken bowl under dinner": a different meal on the same day. (The diary editor's move is to another day.)
     if (c.action === "move" && c.meal && window.RWNutrition?.setMeal) {
@@ -22156,7 +22184,7 @@ async function coachExecuteUnifiedTool(name, rawArgs = {}) {
     if (["edit", "remove", "move"].includes(c.action) && typeof coachFoodLogEdit === "function") {
       await coachFoodLogEdit(null, { action: c.action === "remove" ? "remove" : c.action === "move" ? "move" : "scale", target: { name: c.foodName || "", day: c.date || "today", last: !c.foodName }, servings: c.quantity, meal: c.meal });
       render();
-      return { ok: true, saved: false, pending: !!pendingCoachChange(), text: `Prepared nutrition ${c.action} review.` };
+      return reviewed(`Prepared nutrition ${c.action} review.`);
     }
     // A whole day's diary: copy yesterday into today, or clear today or yesterday, through the same reviewed handlers as
     // "copy yesterday's food to today" and "clear today's food diary". A refusal comes back as what Coach said.
@@ -22188,7 +22216,7 @@ async function coachExecuteUnifiedTool(name, rawArgs = {}) {
         if (goalKey) {
           await coachProfileFields(null, { goal: goalKey });
           render();
-          return { ok: true, saved: false, pending: !!pendingCoachChange(), text: `Prepared goal update to ${RW.FITNESS_GOALS[goalKey]} for review.` };
+          return reviewed(`Prepared goal update to ${RW.FITNESS_GOALS[goalKey]} for review.`);
         }
       }
       if (c.avoidAdd) {
@@ -22196,13 +22224,13 @@ async function coachExecuteUnifiedTool(name, rawArgs = {}) {
         const count = typeof EX !== "undefined" ? EX.filter(x => !x.reference && RWCoachActions.normalize(x.n).includes(term)).length : 1;
         await coachProfileFields(null, { avoidExercises: [{ name: term, count: Math.max(1, count) }] });
         render();
-        return { ok: true, saved: false, pending: !!pendingCoachChange(), text: `Prepared avoid-list addition (${c.avoidAdd}) for review.` };
+        return reviewed(`Prepared avoid-list addition (${c.avoidAdd}) for review.`);
       }
       if (c.avoidRemove) {
         const term = RWCoachActions.normalize(c.avoidRemove);
         await coachProfileFields(null, { allowExercises: [{ name: term, count: 1 }] });
         render();
-        return { ok: true, saved: false, pending: !!pendingCoachChange(), text: `Prepared avoid-list removal (${c.avoidRemove}) for review.` };
+        return reviewed(`Prepared avoid-list removal (${c.avoidRemove}) for review.`);
       }
       const directProfile = {};
       if (c.daysPerWeek != null) directProfile.daysPerWeek = c.daysPerWeek;
@@ -22311,7 +22339,7 @@ async function coachExecuteUnifiedTool(name, rawArgs = {}) {
     if (typeof coachMemoryTurn === "function") {
       await coachMemoryTurn(null, c.text, { type: "remember", text: c.text, until: c.until || null, kind: c.category || "preference" });
       render();
-      return { ok: true, saved: false, pending: !!pendingCoachChange(), text: `Prepared Coach memory update ("${c.text}") for review.` };
+      return reviewed(`Prepared Coach memory update ("${c.text}") for review.`);
     }
     return { ok: false, saved: false, text: "Coach memory handler is unavailable." };
   }
