@@ -24,16 +24,19 @@ test('every gym scan asks for the fields parseWithDetails reads, with only known
   assert.deepEqual(Object.keys(req).sort(),['images','maxTokens','prompt','system','task']);
   assert.equal(req.task,'json');
   assert.deepEqual(req.images,['AAAA','BBBB']);
-  for(const field of ['"visible"','"environment"','"capacities"','"dbMax"','"kbMax"','"bbMax"','"unit"'])assert.ok(req.prompt.includes(field),field);
+  for(const field of ['"visible"','"maybe"','"environment"','"capacities"','"dbMax"','"kbMax"','"bbMax"','"unit"'])assert.ok(req.prompt.includes(field),field);
   assert.ok(req.prompt.includes('"db":"Dumbbells"')&&req.prompt.includes('"bn":"Adjustable bench"'));
   assert.ok(!req.prompt.includes('Bodyweight only'));
   assert.match(req.system,/untrusted/);
   assert.match(req.system,/Do not identify or describe people/);
-  assert.throws(()=>scanRequest({db:'Dumbbells'},[]),/one to six/);
-  assert.throws(()=>scanRequest({db:'Dumbbells'},Array(9).fill('A')),/one to six/);
+  assert.throws(()=>scanRequest({db:'Dumbbells'},[]),/one to eight/);
+  assert.throws(()=>scanRequest({db:'Dumbbells'},Array(9).fill('A')),/one to eight/);
   // A typical model reply round-trips through the parser.
   const out=parseWithDetails({visible:['db','bn','rk'],environment:'Garage',capacities:{dbMax:'52.5',bbMax:405,unit:'lb'}},['db','bn','rk','bw']);
-  assert.deepEqual(out,{visible:['bn','db','rk'],environment:'garage',capacities:{dbMax:53,bbMax:405,unit:'lb'},followUps:[]});
+  assert.deepEqual(out,{visible:['bn','db','rk'],maybe:[],environment:'garage',capacities:{dbMax:53,bbMax:405,unit:'lb'},followUps:[]});
+  // "Maybe" items (walk-through scan follow-up questions): known ids only, never one already seen, at most six.
+  assert.deepEqual(parseWithDetails({visible:['db'],maybe:['sm','db','zz','bw','cb',7]},['db','sm','cb','bw']).maybe,['sm','cb']);
+  assert.equal(parseWithDetails({visible:[],maybe:['a','b','c','d','e','f','g']},['a','b','c','d','e','f','g']).maybe.length,6);
 });
 test('maximum weights become a saved gym record only when valid and in a stated unit',()=>{
   assert.deepEqual(maxLoadsFrom({dbMax:'50',kbMax:0,bbMax:2000},'lb'),{db:50,unit:'lb'});
