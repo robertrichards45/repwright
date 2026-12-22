@@ -15,7 +15,7 @@ SHELL.push("coach-intent.js", "coach-capabilities.js", "training-load.js", "exer
 const EXTRA = (Array.isArray(self.RW_AUTO_SHELL) ? self.RW_AUTO_SHELL : []).filter(url => !SHELL.includes(url));
 self.addEventListener("install", e => { e.waitUntil(caches.open(V).then(c => c.addAll(SHELL.map(url => new Request(url, {cache:"no-cache"})))
   .then(() => Promise.all(EXTRA.map(url => c.add(new Request(url, {cache:"no-cache"})).catch(() => {}))))).then(() => self.skipWaiting())); });
-self.addEventListener("activate", e => { e.waitUntil(caches.keys().then(ks => Promise.all(ks.filter(k => k !== V && k !== "rw-vendor" && k !== "rw-exercise-art").map(k => caches.delete(k)))).then(() => self.clients.claim())); });
+self.addEventListener("activate", e => { e.waitUntil(caches.keys().then(ks => Promise.all(ks.filter(k => k !== V && k !== "rw-vendor" && k !== "rw-exercise-art-repdb").map(k => caches.delete(k)))).then(() => self.clients.claim())); });
 self.addEventListener("fetch", e => {
   const u = new URL(e.request.url);
   if (e.request.method !== "GET" || u.origin !== location.origin || u.pathname.startsWith("/api/")) return;
@@ -26,7 +26,7 @@ self.addEventListener("fetch", e => {
   // Artwork and fonts: cache first. Each new service worker version re-validates every one of them
   // at install, so a changed asset arrives with the release that changed it; a missing entry falls through to the network.
   if (u.pathname.startsWith("/exercise-art/")) { // exercise illustrations: cache first, fetched when first shown
-    e.respondWith(caches.open("rw-exercise-art").then(async c => {
+    e.respondWith(caches.open("rw-exercise-art-repdb").then(async c => {
       const cached = await c.match(e.request);
       if (cached) return cached;
       try {

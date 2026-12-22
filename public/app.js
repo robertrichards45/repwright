@@ -423,7 +423,7 @@ async function hardReloadAppBundle(bustCache=true){
   try{
     if(typeof caches!=="undefined"&&caches.keys){
       const ks=await caches.keys();
-      await Promise.all(ks.filter(k=>k.startsWith("rw-")&&k!=="rw-vendor"&&k!=="rw-exercise-art").map(k=>caches.delete(k)));
+      await Promise.all(ks.filter(k=>k.startsWith("rw-")&&k!=="rw-vendor"&&k!=="rw-exercise-art-repdb").map(k=>caches.delete(k)));
     }
   }catch{}
   if(bustCache){
@@ -11644,7 +11644,7 @@ function libUsage() {
   libUsageCache = {n: SESS.length, map}; return map;
 }
 const libLevel = x => ({beginner: 1, intermediate: 2, advanced: 3})[difficulty(x)] || 1;
-// Exercise illustrations: Workout Guide by Bryl Lim (from Everkinetic), CC BY-SA 4.0. See public/exercise-art/ATTRIBUTION.md.
+// Exercise illustrations: RepDB free dataset (repdb.co), downloaded at install time. See public/exercise-art/ATTRIBUTION.md.
 // Small previews (workout cards, plans, the library list) show exact matches only, since they have no room to say a
 // picture is of a similar movement; the exercise detail shows a close match with that note.
 const exerciseArtAny = x => (x && !x.reference && window.RW_EXERCISE_ART?.map?.[x.n]) || null;
@@ -11665,14 +11665,18 @@ function exerciseArtFigure(x) {
       ${muscles.length ? `<span class="ex-art-none-muscles">${muscles.map((m, i) => `<i class="${i ? "" : "pri"}">${esc(m)}</i>`).join("")}</span>` : ""}</div></div>`;
   }
   const similar = exerciseArtSimilar(x);
+  const still = (window.RW_EXERCISE_ART?.still || []).includes(art);
+  const credit = `<figcaption class="small mute">Exercise data by <a href="https://repdb.co" rel="nofollow noreferrer">RepDB (repdb.co)</a></figcaption>`;
+  if (still) return `<figure class="ex-art ex-art-still" data-art="${esc(art)}">
+    ${similar ? `<p class="small ex-art-note"><b>Similar movement shown:</b> ${esc(similar)}. Follow the steps for ${esc(x.n)}.</p>` : ""}
+    <div class="ex-art-stage" role="img" aria-label="${similar ? `Illustration of a similar movement, ${esc(similar)}` : `Illustration of ${esc(x.n)}`}"><img class="ex-art-frame f1" src="exercise-art/${art}/1.webp" alt="" decoding="async" width="512" height="512"></div>
+    ${credit}</figure>`;
   return `<figure class="ex-art${similar ? " ex-art-similar" : ""}" data-art="${esc(art)}">
     ${similar ? `<p class="small ex-art-note"><b>Similar movement shown:</b> ${esc(similar)}. Follow the steps for ${esc(x.n)}.</p>` : ""}
-    <div class="ex-art-stage" role="img" aria-label="${similar ? `Illustration of a similar movement, ${esc(similar)}` : `Illustration of ${esc(x.n)}`}, three positions shown in turn">${[1, 2, 3].map(i => `<img class="ex-art-frame f${i}" src="exercise-art/${art}/${i}.webp" alt="" decoding="async" width="384" height="384">`).join("")}</div>
+    <div class="ex-art-stage" role="img" aria-label="${similar ? `Illustration of a similar movement, ${esc(similar)}` : `Illustration of ${esc(x.n)}`}, three positions shown in turn">${[1, 2, 3].map(i => `<img class="ex-art-frame f${i}" src="exercise-art/${art}/${i}.webp" alt="" decoding="async" width="512" height="512">`).join("")}</div>
     <div class="ex-art-controls"><button type="button" class="btn sm ex-art-play" data-act="artPlay" aria-pressed="false">Pause</button>
       <div class="seg ex-art-steps" role="group" aria-label="Show one position">${[1, 2, 3].map(i => `<button type="button" data-act="artStep" data-frame="${i}" aria-pressed="false">${i}</button>`).join("")}</div></div>
-    <figcaption class="small mute">${(window.RW_EXERCISE_ART?.everkinetic || []).includes(art)
-      ? `Illustration: <a href="https://github.com/everkinetic/data" rel="noreferrer">Everkinetic</a> · <a href="https://creativecommons.org/licenses/by-sa/4.0/" rel="noreferrer">CC BY-SA 4.0</a>. Recolored and resized for the app.`
-      : `Illustration: <a href="https://github.com/bryllim/workout-guide" rel="noreferrer">Workout Guide</a> by Bryl Lim, based on <a href="https://github.com/everkinetic/data" rel="noreferrer">Everkinetic</a> · <a href="https://creativecommons.org/licenses/by-sa/4.0/" rel="noreferrer">CC BY-SA 4.0</a>. Resized for the app.`}</figcaption></figure>`;
+    ${credit}</figure>`;
 }
 function libRow(x, usage) {
   const fav = S.favorites.includes(x.id), u = usage.get(x.id), lvl = libLevel(x), equip = libEquipLabel(x);
