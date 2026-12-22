@@ -609,9 +609,27 @@ const AI_TROUBLE = {
   busy:"The AI service is busy. Wait a minute and try again.",
   down:"The AI service is having trouble right now. Try again shortly — everything else keeps working.",
 };
+// Every AI request has a time limit on every iPhone: AbortSignal.timeout arrived in iOS 16 and AbortSignal.any in
+// iOS 17.4. Without these fallbacks a caller's own cancel signal silently replaced the time limit, so a stalled
+// request could leave Coach "thinking" for the rest of a workout.
+function aiTimeoutSignal(ms) {
+  if (typeof AbortSignal.timeout === "function") return AbortSignal.timeout(ms);
+  const c = new AbortController();
+  setTimeout(() => c.abort(Object.assign(new Error("Timed out"), {name:"TimeoutError"})), ms);
+  return c.signal;
+}
+function aiAnySignal(signals) {
+  if (typeof AbortSignal.any === "function") return AbortSignal.any(signals);
+  const c = new AbortController();
+  for (const s of signals) {
+    if (s.aborted) { c.abort(s.reason); break; }
+    s.addEventListener("abort", () => c.abort(s.reason), {once:true});
+  }
+  return c.signal;
+}
 async function requestAi(body,provider,signal) {
-  const limit = AbortSignal.timeout ? AbortSignal.timeout(window.__rwAiTimeoutMs || AI_TIMEOUT_MS) : null;
-  const both = signal && limit && AbortSignal.any ? AbortSignal.any([signal, limit]) : signal || limit || undefined;
+  const limit = aiTimeoutSignal(window.__rwAiTimeoutMs || AI_TIMEOUT_MS);
+  const both = signal ? aiAnySignal([signal, limit]) : limit;
   let r;
   const startedAt = Date.now(), task = String(body?.task || "ai").replace(/[^\w-]/g, "").slice(0, 30);
   const memoryScope=body?.task==="coach" ? window.RWMemoryClient?.getState?.().ownerScope : null;
@@ -18757,6 +18775,7 @@ VIEWS.coach = () => {
     <div class="row between"><h2 id="coachConversationTitle">Conversation</h2>
       ${CHAT.length ? '<button class="btn sm ghost" data-act="clearChat">New chat</button>' : ""}</div>
   <div class="chatlog" id="chat" aria-label="Coach conversation" ${CHAT.length ? 'tabindex="0"' : ""}>${CHAT.length ? "" : '<p class="small mute coach-empty">Ask about your training, plan, or recent workouts.</p>'}${CHAT.map((m, i) => `<div class="msg ${m.role === "user" ? "u" : "a"}">${m.local === true && m.role === "assistant" ? '<span class="small mute">On-device answer</span><br>' : ""}${esc(m.content)}${m.local&&m.programScience?.id&&Number.isInteger(m.programScience.week) ? `<div><a class="fp-link" href="#programscience/${m.programScience.week}/${encodeURIComponent(m.programScience.id)}">Scientific program review</a></div>` : ""}${m.local&&m.learn?.id ? (window.RWLearn?.chatLinks?.(m.learn) || "") : ""}${m.change ? coachChangeCard(m.change) : ""}${m.choices && i === CHAT.length - 1 && coachChangeQuestion ? `<div class="cc-choices">${m.choices.map(c => `<button type="button" class="btn sm" data-act="coachChoice" data-q="${esc(c.label)}">${esc(c.label)}</button>`).join("")}</div>` : ""}</div>`).join("")}</div>
+  ${coachFailure && Date.now() - coachFailure.at < 15 * 60000 ? `<div class="coach-fail" role="alert"><span><b>Coach couldn’t answer.</b> ${esc(coachFailure.message)}</span><button type="button" class="btn sm" data-act="coachRetry">Try again</button></div>` : ""}
   <form id="coachForm" class="row composer"><input type="text" id="coachIn" placeholder="Ask ${cname}" autocomplete="off" aria-label="Message"><button class="btn pri" ${coachBusy ? "aria-busy=\"true\"" : ""}>Send</button><button class="btn" type="button" data-act="liveCoach" aria-label="Talk to Coach">${ic("mic",18)}</button></form>
   </section>
   ${CHAT.length ? "" : `<section class="coach-quick"><h2>Quick coaching</h2><div class="fp-quick">${quick.map(([i,t,q]) => `<button class="fp-qa" data-act="ask" data-q="${esc(q)}">${ic(i,20)}<b>${t}</b></button>`).join("")}</div></section>`}
@@ -19254,15 +19273,20 @@ function coachLocalRead(command,result) {
 const coachTextRest = new Set(["start_rest_timer","extend_rest_timer","invalid_rest"]);
 function reviewCoachRest(command,question) {
   const shownQuestion=coachShown(question);
+  // Answers stay in the conversation (and are spoken in voice mode); a toast alone vanished mid-set.
+  const reply = text => coachPost(shownQuestion, text);
   const workout = ACTIVE, target = guidedWorkoutKey(workout);
-  if (!workout) return toast("Start a workout in Train before setting a rest timer.");
+  if (!workout) return reply("Start a workout in Train before setting a rest timer.");
   if (workout.interval || workout.outdoorRun || workout.phaseTimer)
-    return toast("Finish or review the current timer in Train first.");
-  if (command.type === "invalid_rest") return toast("Choose a rest change from 5 seconds to 5 minutes.");
-  if(pausedLiftingRestMs(workout))return toast("Resume or skip the paused rest timer first.");
+    return reply("Finish or review the current timer in Train first.");
+  if (command.type === "invalid_rest") return reply("Choose a rest change from 5 seconds to 5 minutes.");
+  if(pausedLiftingRestMs(workout))return reply("Resume or skip the paused rest timer first.");
   const extend = command.type === "extend_rest_timer";
-  if (extend !== (restEnd > Date.now()))
-    return toast(extend ? "No rest timer is running. Ask to start rest first." : "Rest is already running. Ask to extend it.");
+  if (extend !== (restEnd > Date.now())) {
+    const left = Math.max(1, Math.round((restEnd - Date.now()) / 1000));
+    return reply(extend ? "No rest timer is running. Ask to start rest first."
+      : `Rest is already running with ${left} seconds left. Ask to extend it, or say “skip rest” to end it.`);
+  }
   const label = extend ? `Add ${command.seconds} seconds to rest?` : `Start a ${command.seconds}-second rest timer?`;
   const dialog = sheet(`<h3>${esc(label)}</h3><p class="small mute">This changes only the current workout’s rest timer. It works on this device without AI.</p>
     <div class="row"><button class="btn pri" id="confirmCoachRest">Confirm rest</button><button class="btn" data-act="close">Cancel</button></div>`);
@@ -19907,30 +19931,37 @@ async function offerCoachLoadStep(q,step,note=""){
       return result.ok?{ok:true,message:result.message,undo:{type:"openLoad",workout:ACTIVE?.id,exercise:preview.exerciseId,sets:before,after:String(preview.after)}}:{ok:false,stale:true,message:result.message};
     });
 }
+// A typed set Coach can't log is answered in the conversation (the words stay with the reason); a toast alone
+// vanished and took the typed set with it.
+function coachSetRefusal(question, text) {
+  return coachPost(coachShown(question), text.endsWith("Nothing was logged.") ? text : `${text} Nothing was logged.`, {movementNoWriteAt:Date.now()});
+}
 async function reviewCoachSet(question,repeatCommand=null,{auto=false}={}) {
   const shownQuestion=coachShown(question);
   const compound=RWGuided.splitSetEffort(question);
   const feedback=compound&&RWGuided.setEffortFeedback(compound.note);
-  if(compound&&!feedback)return toast("Use one short effort rating or log the set and feedback separately. Nothing was logged.");
+  if(compound&&!feedback)return coachSetRefusal(question,"Use one short effort rating or log the set and feedback separately. Nothing was logged.");
   // Units are optional: "log 5 reps at 225" uses the workout's units (shown in the review before anything saves).
   const match = /^log\s+(?:(?:(?:a|the|my|this)\s+)?set(?:\s*:\s*|\s+))?(\d{1,3})\s+reps?\s+at\s+(\d{1,4}(?:\.\d{1,2})?)\s*(kg|kilograms?|lbs?|pounds?)?(?:\s+(each|total))?[.!]?$/i.exec((compound?.head||question).trim());
-  if (!match&&!repeatCommand) return toast("Include reps and weight, like “Log 8 reps at 135.” Use Train for bodyweight or timed sets.");
+  if (!match&&!repeatCommand) return coachSetRefusal(question,"Include reps and weight, like “Log 8 reps at 135.” Use Train for bodyweight or timed sets.");
   const workout = ACTIVE, next = nextOpenSet(), exercise = next?.e, z = exercise?.sets[next.si];
   const repeated=repeatCommand?await previewRepeatSameLoad(workout,next,repeatCommand):null;
   if(repeated&&(route()!=="coach"||document.hidden))return;
   if(repeated&&!repeated.ok)return coachPost(question,repeated.message,{movementNoWriteAt:Date.now()});
   const reps = repeated?.values.r??String(Number(match[1])), weight = repeated?.values.w??String(Number(match[2]));
   const unit = repeated?.values.u??(!match[3] ? S.settings.units : /^(?:kg|kilograms?)/i.test(match[3]) ? "kg" : "lb"), spokenBasis = match?.[4]?.toLowerCase();
-  if (!guidedNumber(reps,1,200) || !guidedNumber(weight,0.01,2000)) return toast("Use 1 to 200 reps and a positive weight up to 2000.");
-  if (unit !== S.settings.units) return toast(`This workout uses ${S.settings.units}. Use those units or enter the set in Train.`);
-  if (!workout) return toast("Start a workout in Train before logging a set.");
+  if (!guidedNumber(reps,1,200) || !guidedNumber(weight,0.01,2000)) return coachSetRefusal(question,"Use 1 to 200 reps and a positive weight up to 2000.");
+  if (unit !== S.settings.units) return coachSetRefusal(question,`This workout uses ${S.settings.units}. Use those units or enter the set in Train.`);
+  if (!workout) return coachSetRefusal(question,"Start a workout in Train before logging a set.");
   if (workout.interval || workout.outdoorRun || workout.phaseTimer || pausedLiftingRestMs(workout)||restEnd > Date.now())
-    return toast("Finish the current timer before logging another set.");
+    return coachSetRefusal(question,restEnd > Date.now() && !(workout.interval || workout.outdoorRun || workout.phaseTimer)
+      ? `Rest is still running (${Math.max(1, Math.round((restEnd - Date.now()) / 1000))} seconds left), so I didn’t log that — it protects against logging the same set twice. If you’ve started your next set, say “skip rest” and tell me the set again, or tap Log set in Train.`
+      : "Finish the current timer before logging another set.");
   if (!exercise || exercise.kind !== "strength" || exercise.timed || exercise.assisted || exercise.sides || exercise.group || z?.t !== "n")
-    return toast("Use Train to log this set. Typed logging is for regular strength working sets.");
+    return coachSetRefusal(question,"Use Train to log this set. Typed logging is for regular strength working sets.");
   const basis = exercise.loadBasis === undefined ? loadBasisFor(exOf(exercise.exId)) : exercise.loadBasis;
-  if (!repeated && basis === "each" && spokenBasis !== "each") return toast("This exercise logs weight per hand. Include “each” or use Train to enter the weight.");
-  if (!repeated && basis !== "each" && spokenBasis === "each") return toast("This exercise does not log per-hand weight. Use the full load or check the set in Train.");
+  if (!repeated && basis === "each" && spokenBasis !== "each") return coachSetRefusal(question,"This exercise logs weight per hand. Include “each” or use Train to enter the weight.");
+  if (!repeated && basis !== "each" && spokenBasis === "each") return coachSetRefusal(question,"This exercise does not log per-hand weight. Use the full load or check the set in Train.");
   const amount = repeated?.amount??`${weight} ${unit}${basis === "each" ? " each" : basis === "total" ? " total" : ""}`;
   const target = guidedSetKey(workout,next), workoutTarget = guidedWorkoutKey(workout), expires = Date.now()+30000;
   const showSet = `${exercise.name}, set ${setLabelSeq(exercise)[next.si]}`;
@@ -22666,8 +22697,11 @@ async function coachRepairProposal(q, outgoing, firstReply, reasons, tier) {
     return again?.text || null;
   } catch { return null; }
 }
+// The last question Coach couldn't answer: kept on screen with Try again (a toast alone disappears mid-set).
+let coachFailure = null;
 async function askCloudCoach(q) {
   if (coachToolRun) { coachToolRun.cloud = true; return; }   // an app tool command never goes back to the AI
+  coachFailure = null;
   const initial = CHAT, expected = JSON.stringify(initial), key=coachChatKey();
   let pending = null, restoreDraft = false;
   coachBusy = true;
@@ -22691,6 +22725,9 @@ async function askCloudCoach(q) {
     coachAiTodayPending = null; coachAskingQ = q;
     const tier = coachModelTier(q);
     let r = await aiCall({task:"coach",system:coachSystem(q),messages:outgoing,tier,unifiedTools:true},"the AI coach");
+    // An empty or unreadable reply is a failure, not a silent blank bubble: the question goes back with Try again.
+    if (typeof r?.text !== "string" || !r.text.trim())
+      throw Object.assign(new Error("Coach didn’t send an answer. Try again — your workout is saved on this phone."), {retryable:true});
     if (CHAT !== pending) return; // This tab started a new chat while the request was in flight.
     // App tools: reads are answered from this device and the AI replies again with the data (one extra round at most).
     let tools = coachExtractTools(r.text);
@@ -22769,8 +22806,10 @@ async function askCloudCoach(q) {
     } else await run();
   } catch (error) {
     if (CHAT === pending) CHAT = initial;
-    // The question goes back in the box so nothing typed is lost when Coach can't be reached.
+    // The question goes back in the box so nothing typed is lost when Coach can't be reached, and the reason stays
+    // on screen with Try again. Logging sets, timers and other on-device commands keep working meanwhile.
     restoreDraft = true;
+    coachFailure = {q, message:String(error?.message || "Try again.").slice(0, 240), at:Date.now()};
     toast(error.message);
   } finally {
     coachBusy = false; render();
@@ -33569,6 +33608,13 @@ document.addEventListener("click", async e => {
       if (b.dataset.armed !== "1") { b.dataset.armed = "1"; b.textContent = "Tap again to delete everything"; setTimeout(() => { if (b.isConnected) { b.dataset.armed = ""; b.textContent = "Delete all"; } }, 5000); break; }
       await RWDB.put("kv", "incidents", RWIncidents.empty()); render(); toast("Detected problems deleted."); break;
     case "coachChangeConfirm": await confirmCoachChange(b.dataset.id,e.isTrusted); break;
+    case "coachRetry": {
+      const failed = coachFailure; coachFailure = null;
+      const field = $("#coachIn"), form = $("#coachForm");
+      if (failed && field && form && !coachBusy) { field.value = failed.q; form.requestSubmit(); }
+      else render();
+      break;
+    }
     case "coachChangeCancel": await cancelCoachChange(b.dataset.id); break;
     case "coachChangeUndo": await undoCoachChange(b.dataset.id); break;
     case "clearChat": {
