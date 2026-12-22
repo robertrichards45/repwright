@@ -1,5 +1,5 @@
 const test=require('node:test'), assert=require('node:assert/strict'), fs=require('node:fs'), path=require('node:path');
-const {parse, parseWithDetails, followUpQuestions}=require('../public/gym-equipment-ideas');
+const {parse, parseWithDetails, followUpQuestions, scanRequest, maxLoadsFrom}=require('../public/gym-equipment-ideas');
 test('gym photo suggestions only accept unique known visible equipment IDs',()=>{
   assert.deepEqual(parse({visible:['db','db','bn','bw','brand-x','__proto__',{},5]},['bn','db','bw']),['bn','db']);
   assert.deepEqual(parse({visible:[]},['bn','db']),[]);
@@ -15,5 +15,29 @@ test('parseWithDetails extracts environment, bounded capacities, and conversatio
   assert.ok(out.followUps.some(f=>f.key==='kbMax')&&out.followUps.some(f=>f.key==='bbMax'));
   const appSrc=fs.readFileSync(path.join(__dirname,'..','public','app.js'),'utf8');
   assert.ok(appSrc.includes('selected.length>6'));
-  assert.ok(appSrc.includes('S.settings.gymCaps'));
+  // Follow-up maximums are kept with the chosen saved gym (not an unused setting).
+  assert.ok(appSrc.includes('RWNamedGyms.save(raw,{...gym,maxLoads},known)'));
+  assert.ok(!appSrc.includes('S.settings.gymCaps'));
+});
+test('every gym scan asks for the fields parseWithDetails reads, with only known labels and no extra request keys',()=>{
+  const req=scanRequest({db:'Dumbbells',bn:'Adjustable bench',bw:'Bodyweight only'},['AAAA','BBBB']);
+  assert.deepEqual(Object.keys(req).sort(),['images','maxTokens','prompt','system','task']);
+  assert.equal(req.task,'json');
+  assert.deepEqual(req.images,['AAAA','BBBB']);
+  for(const field of ['"visible"','"environment"','"capacities"','"dbMax"','"kbMax"','"bbMax"','"unit"'])assert.ok(req.prompt.includes(field),field);
+  assert.ok(req.prompt.includes('"db":"Dumbbells"')&&req.prompt.includes('"bn":"Adjustable bench"'));
+  assert.ok(!req.prompt.includes('Bodyweight only'));
+  assert.match(req.system,/untrusted/);
+  assert.match(req.system,/Do not identify or describe people/);
+  assert.throws(()=>scanRequest({db:'Dumbbells'},[]),/one to six/);
+  assert.throws(()=>scanRequest({db:'Dumbbells'},Array(9).fill('A')),/one to six/);
+  // A typical model reply round-trips through the parser.
+  const out=parseWithDetails({visible:['db','bn','rk'],environment:'Garage',capacities:{dbMax:'52.5',bbMax:405,unit:'lb'}},['db','bn','rk','bw']);
+  assert.deepEqual(out,{visible:['bn','db','rk'],environment:'garage',capacities:{dbMax:53,bbMax:405,unit:'lb'},followUps:[]});
+});
+test('maximum weights become a saved gym record only when valid and in a stated unit',()=>{
+  assert.deepEqual(maxLoadsFrom({dbMax:'50',kbMax:0,bbMax:2000},'lb'),{db:50,unit:'lb'});
+  assert.deepEqual(maxLoadsFrom({dbMax:22.5,kbMax:24,bbMax:140},'kg'),{db:22.5,kb:24,bb:140,unit:'kg'});
+  assert.equal(maxLoadsFrom({dbMax:50},'stone'),null);
+  assert.equal(maxLoadsFrom({},'lb'),null);
 });
