@@ -1393,7 +1393,7 @@ function watchSummary() {
   // today's planned workout can be started from the watch.
   const extra = window.RW_NATIVE?.watchHealth ? {healthSave:S.settings.saveWorkoutsToHealth === true,
     canStart:!ACTIVE && !!day && nx?.inDays === 0} : {};
-  return {rev:++watchStateRev, today, live, ...extra,
+  return {today, live, ...extra,
     ...(lastEndedWorkoutId && !ACTIVE ? {endedWorkoutId:lastEndedWorkoutId} : {}),
     ...(lastWatchAck ? {ackActionId:lastWatchAck.id, ackStatus:lastWatchAck.status, ackMessage:lastWatchAck.message || ""} : {}),
     // Several queued taps can be applied in one go; the watch needs every receipt, not only the last one.
@@ -1930,10 +1930,12 @@ function pushWatchSummary() {
   if (!window.RW_NATIVE?.watch || !appLoaded) return;
   pushWatchCoachContext();
   try {
+    // The revision goes up only when what the watch shows changes. It used to be bumped by every read of the
+    // summary, so no two summaries ever matched and the watch was re-sent the same state on every update.
     const summary = watchSummary(), text = JSON.stringify(summary);
     if (text === lastWatchSummary) return;
     lastWatchSummary = text;
-    native({type:"watchSummary", ...summary});
+    native({type:"watchSummary", rev:++watchStateRev, ...summary});
   } catch {}
 }
 // What the shell may use to answer a Watch question read-only while this page is suspended in the background:
@@ -22379,6 +22381,8 @@ const COACH_READS={
   reminders(){const s=workoutReminders?.settings;return s?{enabled:!!s.enabled,days:s.days,window:[s.start,s.end],mode:s.mode}:{enabled:false};},
 };
 async function coachReadTools(calls){
+  // Native tool calls name the read "kind" (the registry's field); older blocks used "name". Both are read.
+  calls=calls.map(c=>c?.tool==="read"&&!c.name&&c.kind?{...c,name:String(c.kind),args:c.args||Object.fromEntries(Object.entries(c).filter(([k])=>!["tool","kind","name"].includes(k)))}:c);
   const reads=calls.filter(c=>c.tool==="read"&&Object.hasOwn(COACH_READS,c.name)).slice(0,3);
   if(!reads.length)return "";
   // Readers do not mutate records. Start independent reads together and
@@ -34210,7 +34214,7 @@ window.addEventListener("rw-coach-wake",event=>{
 // Returning before the microphone handoff delay has elapsed is still a new
 // visit. A wake captured before navigation or backgrounding is no longer fresh.
 function leaveCoachWakeVisit(){++coachWakeVisit;stopDeviceWakeCheck();stopCoachWakeBridge();}
-document.addEventListener("visibilitychange",()=>{if(document.hidden){window.__rwBgTransitions=(window.__rwBgTransitions||0)+1;leaveCoachWakeVisit();try{window.RWCoachAudioSession?.shared?.handleInterruption?.("background");}catch{}}else{try{window.RWCoachAudioSession?.shared?.recover?.();}catch{}if(window.RW_NATIVE?.watch){lastWatchSummary="";pushWatchSummary();}syncCoachWake();scheduleClosedLoopRecovery("foreground");}});
+document.addEventListener("visibilitychange",()=>{if(document.hidden){window.__rwBgTransitions=(window.__rwBgTransitions||0)+1;leaveCoachWakeVisit();try{window.RWCoachAudioSession?.shared?.handleInterruption?.("background");}catch{}}else{try{window.RWCoachAudioSession?.shared?.recover?.();}catch{}syncCoachWake();scheduleClosedLoopRecovery("foreground");/* the watch is re-sent once by resyncDeviceIntegrations */}});
 navigator.mediaDevices?.addEventListener?.("devicechange",()=>{try{window.RWCoachAudioSession?.shared?.setRoute?.({kind:"devicechange",bluetooth:true,label:"route_updated"});}catch{}});
 document.addEventListener("focusin",()=>{if(appLoaded&&!coachWakeAllowed())stopCoachWakeBridge();});
 window.addEventListener("hashchange",()=>{++coachWakeVisit;if(route()!=="help")stopDeviceWakeCheck();if(appLoaded)syncCoachWake();});

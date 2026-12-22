@@ -350,6 +350,7 @@ test('owner gym workflows: structured body, schedule, workout_edit, profile, tim
     coachRunScheduleRoute:async(route)=>{directCalls.push(['schedule',route]);},
     coachProfileFields:async(_q,req)=>{directCalls.push(['profile',req]);},
     offerActiveP:async(_q,p)=>{directCalls.push(['workout_edit',p]);},
+    buildTodayChanges:(w,ops,summary,_q,title)=>({ops,summary,title,draft:w,diff:ops.map(o=>o.op+' '+(o.target||o.exercise))}),
     coachTodayOpsFromAi:ops=>ops,
     render:()=>{},
     saveActive:async()=>{kv.set('active',JSON.parse(JSON.stringify(active)));},
@@ -503,7 +504,8 @@ test('set correct_history goes straight to the reviewed history planner with the
   const v=a=>RWCoachUnifiedTools.validateToolCall('beyondrep_set',{action:'correct_history',...a});
   assert.equal(v({date:'yesterday',exercise:'bench',lastSet:true,weight:185,reps:8}).ok,true);
   assert.equal(v({date:'monday',renameTo:'Leg Day'}).ok,true);
-  assert.equal(v({date:'2026-01-02',exercise:'bench',setIndex:1,reps:8}).ok,false);
+  assert.equal(v({date:'2026-01-02',exercise:'bench',setIndex:1,reps:8}).ok,true,'a calendar date names the day too');
+  assert.equal(v({date:'Jan 2',exercise:'bench',setIndex:1,reps:8}).ok,false);
   assert.equal(v({date:'yesterday',exercise:'bench',reps:8}).ok,false,'needs a set');
   assert.equal(v({date:'yesterday',exercise:'bench',setIndex:2}).ok,false,'needs a value');
   assert.equal(v({date:'yesterday',setIndex:2,reps:8}).ok,false,'needs an exercise');

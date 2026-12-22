@@ -206,10 +206,11 @@ async def main():
                     except Exception: pass
                     await page.wait_for_timeout(600)
                 if check.startswith("READ:"):
-                    if any(check[5:] in x for x in seen[n_seen:]): ok = True; break
+                    # Only the follow-up request counts: the first one already carries general context.
+                    if any(check[5:] in x and "APP DATA" in x for x in seen[n_seen + 1:]): ok = True; break
                 elif await page.evaluate(check): ok = True; break
             said = " // ".join([await page.locator("#chat .msg.a").nth(i).inner_text() for i in range(n_msgs, await page.locator("#chat .msg.a").count())])[-400:]
-            if os.environ.get("MATRIX_OBSERVE") == "1": print("  ", name, "→", said.replace("\n", " "))
+            if os.environ.get("MATRIX_OBSERVE") == "1": print("  ", name, "→", said.replace("\n", " "), "\n   requests:", [x[-300:] for x in seen[n_seen:]])
             if ok and len(errors) == e0: passed.append(name); print(f"  ok {name}", flush=True)
             else: failed.append((name, said.replace("\n", " "), errors[e0:])); print(f"  FAIL {name}: {said.replace(chr(10), ' ')[-300:]} {errors[e0:]}", flush=True)
         await browser.close()
