@@ -14928,7 +14928,7 @@ VIEWS.owner.after = () => {
       const res = await ownerFetch("api/owner/repairs/run", { method: "POST", body: "{}" });
       ownerOpsExtra.repairs = null; ownerOpsExtra.automation = null;
       render();
-      toast(`Triage complete: ${res.dispatchedCount || 0} dispatched, ${res.reopenedCount || 0} reopened.`);
+      toast(res.message ? `Triage complete. ${res.message}` : `Triage complete: ${res.dispatchedCount || 0} dispatched, ${res.reopenedCount || 0} reopened.`);
     } catch (e) { toast(`Repair run failed: ${e.message}`); }
     finally { runRepBtn.disabled = false; }
   };
@@ -14970,10 +14970,14 @@ VIEWS.owner.after = () => {
   });
   $$("[data-owner-dev-act]").forEach(btn => btn.onclick = async () => {
     try {
-      const res = await ownerFetch("api/owner/repairs/manage", { method: "POST", body: JSON.stringify({ jobId: btn.dataset.ownerDevId, action: btn.dataset.ownerDevAct }) });
+      const res = await ownerFetch("api/owner/repairs/manage", { method: "POST", body: JSON.stringify({ jobId: btn.dataset.ownerDevId, action: btn.dataset.ownerDevAct, ...(btn.dataset.ownerDevAgent ? { agent: btn.dataset.ownerDevAgent } : {}) }) });
       ownerOpsExtra.repairs = null; ownerOpsExtra.automation = null; render();
       toast(res.message || `Updated (${res.state}).`);
-    } catch (e) { toast(`Action failed: ${e.message}`); }
+    } catch (e) {
+      // 409: the choice of agent was saved, but dispatch isn't connected yet — say exactly that.
+      if (e.status === 409) { ownerOpsExtra.repairs = null; ownerOpsExtra.automation = null; render(); toast(e.message); }
+      else toast(`Action failed: ${e.message}`);
+    }
   });
   $("#ownerIssueDictate")?.addEventListener("click", () => {
     const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
