@@ -9,15 +9,15 @@ import UIKit
 public class BeyondRepMusicModule: Module {
   private var player: MPMusicPlayerController { MPMusicPlayerController.systemMusicPlayer }
   private var otherAudioObserver: NSObjectProtocol?
-  private var speechRenderers: [AVSpeechSynthesizer] = []
-  private let speechQueue = DispatchQueue(label: "beyondrep.coach-sound")
 
   // The best installed voice for the phone's English (an enhanced or premium voice if the person downloaded one).
   private static func coachVoice() -> AVSpeechSynthesisVoice? {
     let current = AVSpeechSynthesisVoice.currentLanguageCode()
     let language = current.hasPrefix("en") ? current : "en-US"
     let voices = AVSpeechSynthesisVoice.speechVoices().filter { $0.language == language }
-    return voices.first { $0.quality == .premium } ?? voices.first { $0.quality == .enhanced } ?? AVSpeechSynthesisVoice(language: language)
+    // Premium voices exist from iOS 16; this module still builds for iOS 15.1.
+    if #available(iOS 16.0, *), let premium = voices.first(where: { $0.quality == .premium }) { return premium }
+    return voices.first { $0.quality == .enhanced } ?? AVSpeechSynthesisVoice(language: language)
   }
 
   public func definition() -> ModuleDefinition {
@@ -77,37 +77,14 @@ public class BeyondRepMusicModule: Module {
       try? fm.removeItem(at: url)
       let utterance = AVSpeechUtterance(string: text)
       utterance.voice = BeyondRepMusicModule.coachVoice()
-      let synth = AVSpeechSynthesizer()
-      let queue = self.speechQueue
-      var file: AVAudioFile?
-      var finished = false
-      let finish: (Bool) -> Void = { [weak self] ok in
-        if finished { return }
-        finished = true
-        let wrote = file != nil
-        file = nil   // closes and flushes the file before anyone reads it
-        DispatchQueue.main.async { self?.speechRenderers.removeAll { $0 === synth } }
-        promise.resolve(ok && wrote && fm.fileExists(atPath: url.path) ? url.path : nil)
-      }
-      DispatchQueue.main.async { self.speechRenderers.append(synth) }
-      synth.write(utterance) { buffer in
+      // One writer per line, touched only on its own serial queue; the callbacks keep it alive until it's done.
+      let job = CoachSoundJob(url: url, promise: promise)
+      job.synth.write(utterance) { buffer in
         guard let pcm = buffer as? AVAudioPCMBuffer else { return }
-        queue.async {
-          if finished { return }
-          if pcm.frameLength == 0 { finish(true); return }
-          do {
-            if file == nil {
-              let settings: [String: Any] = [AVFormatIDKey: kAudioFormatLinearPCM, AVSampleRateKey: pcm.format.sampleRate,
-                AVNumberOfChannelsKey: pcm.format.channelCount, AVLinearPCMBitDepthKey: 16,
-                AVLinearPCMIsFloatKey: false, AVLinearPCMIsBigEndianKey: false]
-              file = try AVAudioFile(forWriting: url, settings: settings, commonFormat: pcm.format.commonFormat, interleaved: pcm.format.isInterleaved)
-            }
-            try file?.write(from: pcm)
-          } catch { finish(false) }
-        }
+        job.queue.sync { job.take(pcm) }
       }
-      queue.asyncAfter(deadline: .now() + 6) { finish(false) }
-    }
+      job.queue.asyncAfter(deadline: .now() + 6) { job.finish(false) }
+    }.runOnQueue(.main)
 
     Events("onOtherAudio")
     OnStartObserving {
@@ -225,5 +202,46 @@ public class BeyondRepMusicModule: Module {
     q.addFilterPredicate(MPMediaPropertyPredicate(value: term, forProperty: property, comparisonType: .contains))
     if kind == "playlist" { return q.collections?.first?.items }
     return q.items
+  }
+}
+
+// Writes one spoken line to a CAF file (16-bit linear PCM, which notification sounds accept). All state is used
+// only on `queue`.
+private final class CoachSoundJob: @unchecked Sendable {
+  let synth = AVSpeechSynthesizer()
+  let queue = DispatchQueue(label: "beyondrep.coach-sound")
+  private let url: URL
+  private let promise: Promise
+  private var file: AVAudioFile?
+  private var finished = false
+
+  init(url: URL, promise: Promise) {
+    self.url = url
+    self.promise = promise
+  }
+
+  func take(_ pcm: AVAudioPCMBuffer) {
+    if finished { return }
+    if pcm.frameLength == 0 { finish(true); return }
+    do {
+      if file == nil {
+        let settings: [String: Any] = [AVFormatIDKey: kAudioFormatLinearPCM, AVSampleRateKey: pcm.format.sampleRate,
+          AVNumberOfChannelsKey: pcm.format.channelCount, AVLinearPCMBitDepthKey: 16,
+          AVLinearPCMIsFloatKey: false, AVLinearPCMIsBigEndianKey: false]
+        file = try AVAudioFile(forWriting: url, settings: settings, commonFormat: pcm.format.commonFormat, interleaved: pcm.format.isInterleaved)
+      }
+      try file?.write(from: pcm)
+    } catch {
+      finish(false)
+    }
+  }
+
+  func finish(_ ok: Bool) {
+    if finished { return }
+    finished = true
+    let wrote = file != nil
+    file = nil   // closes and flushes the file before anyone reads it
+    let path = url.path
+    promise.resolve(ok && wrote && FileManager.default.fileExists(atPath: path) ? path : nil)
   }
 }
