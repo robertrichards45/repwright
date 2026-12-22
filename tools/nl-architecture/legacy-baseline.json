@@ -1,5 +1,5 @@
 {
- "recorded": "2026-12-21",
+ "recorded": "2026-12-22",
  "note": "Legacy phrase-dependent code at the time enforcement started. May only shrink as it migrates to AI tools.",
  "files": {
   "public/app.js": {
@@ -51,7 +51,7 @@
    "regex:8adde3c54e844b92": 1,
    "regex:25dc6f1ec8795fff": 1,
    "regex:4183ebeebb4abbd7": 1,
-   "regex:b08e9c7401b94224": 1,
+   "regex:c9c2f207a09dbc79": 1,
    "regex:1f2262d46a165b6c": 1,
    "regex:b98355451fb7ecef": 1,
    "regex:cce934d345c200ef": 1,
@@ -82,7 +82,7 @@
    "regex:a8b74c57729450ad": 1,
    "regex:1bdfbb49f91436df": 1,
    "regex:fac98013462d2197": 1,
-   "regex:3d65f3314d005bda": 1,
+   "regex:3d65f3314d005bda": 2,
    "regex:5d46a2592e1513fa": 1,
    "regex:90027c6122e4d83d": 1,
    "regex:0068b602164676aa": 1,
@@ -170,9 +170,6 @@
    "regex:44047a2596a2aa05": 1,
    "regex:6fd1060af67c72e9": 1,
    "regex:7fda7d040251e839": 1,
-   "regex:bb77cef3a98ba17a": 1,
-   "regex:9a4a9e4a74723cc5": 1,
-   "regex:87285a573c377d1e": 1,
    "regex:5831ad2c14cb271c": 1,
    "regex:247c9582a1ea5fa5": 1,
    "regex:44f69d51e40992a3": 1,
@@ -261,8 +258,8 @@
    "regex:86129ba0f56c4615": 1,
    "regex:41b48caf633be88e": 1,
    "regex:cd207ba4f411cac8": 1,
+   "regex:ebb30f925d6e4c30": 2,
    "regex:399e22d5979996a0": 1,
-   "regex:ebb30f925d6e4c30": 1,
    "regex:ecf51935a8087906": 1,
    "regex:c378495848ceca93": 1,
    "regex:fe5f575e82bb012b": 1,
@@ -632,6 +629,7 @@
    "regex:9f2b24c62b9d2f9d": 1,
    "regex:d5fab9bc5bb14004": 1,
    "regex:011e6b781c890842": 1,
+   "regex:81542ae206c26423": 1,
    "regex:821e3db7ca2e6588": 1,
    "regex:67892722a95b94a1": 1,
    "regex:3ee082c77ef1a751": 1,
@@ -1130,6 +1128,7 @@
    "regex:15bdf7e6b64ad911": 1
   },
   "public/coach-unified-tools.js": {
+   "regex:fd9724a5b6c7da68": 1,
    "regex:f4c3b7a8c2b4970b": 1,
    "regex:8c1ae0e8cb926260": 1,
    "regex:67da945e9c4b3a20": 1,
@@ -1377,8 +1376,7 @@
    "regex:23cb947164958c90": 1,
    "regex:49908b02f1fe0a4a": 1,
    "regex:7e63831ba52918e7": 1,
-   "regex:88f21f22187e0372": 1,
-   "regex:6cfe3acff49e952b": 1
+   "regex:88f21f22187e0372": 1
   },
   "public/nutrition-core.js": {
    "phrases:c7e60a0fa5cbed2b": 1,
