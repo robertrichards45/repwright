@@ -290,3 +290,7 @@ details>summary.btn:not(:has(svg))::after{right:14px}
 .adj-short>select{flex:0 0 auto;width:auto;min-width:5.5rem}
 .adj-short>span{flex:1 1 auto;min-width:0}
 .adj-short>.btn{flex:0 0 auto;white-space:nowrap}
+/* Coach: a failed answer stays visible with Try again until it's retried or a new question is sent. */
+.coach-fail{display:flex;align-items:center;gap:12px;padding:12px 14px;border-radius:14px;border:1px solid rgba(255,180,0,.35);background:rgba(255,180,0,.08);font-size:calc(14px * var(--ts,1))}
+.coach-fail>span{flex:1 1 auto;min-width:0}
+.coach-fail>.btn{flex:0 0 auto}

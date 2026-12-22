@@ -2,6 +2,18 @@
 
 Use this log to reserve overlapping changes and hand off verified work. Keep it free of credentials, customer information, private checklist contents, billing details, and raw logs.
 
+## Owner release decisions (all agents) · 2026-12-22
+
+Recorded by Claude from the owner's answers. Plan and status: [path to external testing and release](https://claude.ai/artifact/N61hyooLfAGFpjd8sTGh2Z).
+
+1. **Merging:** Claude merges pull requests once every check is green. Keep PRs rebased and their checks green; don't leave a red PR expecting it to be merged.
+2. **Purchases during the beta:** testers see "Free during the beta"; Subscribe and Restore stay hidden until purchases are certified. Server switch `RW_PURCHASES_OPEN=1` reopens them (#1119). Don't add tier gating or purchase prompts before that.
+3. **First external group:** a small invited group (10–25, by email); public link later.
+4. **Accounts and data:** release with opt-in cloud backup (#1121); full two-way multi-device sync after the App Store release.
+5. **Legal:** Privacy Policy and Terms (#1119) published for TestFlight; lawyer review before the App Store release. Any change to what data leaves the device must update `legal-pages.js` in the same PR (`test/legal-pages.test.cjs` checks the claims).
+6. **Storage backups:** approved, but Railway backups need the Pro plan; the workspace isn't on it (owner to upgrade). Until then, use the Owner Center data export.
+7. **Siri and Shortcuts (App Intents):** after the App Store release.
+
 ## Release versioning and offline cache (all agents) · 2026-12-19
 
 Parallel branches kept conflicting on `public/sw.js`: each release bumped `const V` and edited the `SHELL` lists.
@@ -548,3 +560,24 @@ Dot is working on device-saved memory retrieval and workout substitutions on the
 - Coach session: Coaching autonomy options now read Ask first / Adaptive / Proactive with the explanation under the select; "Do routine workout changes without asking" is a switch like the others. Values unchanged.
 - Recovery check-in: fatigue, soreness and stress are 1–5 tap scales (hidden inputs keep the same ids and saved values).
 - Body: the heading comes before Guided measurements; reorder buttons are arrows with the same accessible names.
+
+### 2026-12-22 · Claude: Coach mid-workout resilience (owner: "make sure Coach doesn't fail in the middle of somebody's workout")
+Coach conversation owners and Dot please note — found with fault injection during a live workout and fixed:
+- **Older iPhones (iOS < 17.4 / < 16):** `AbortSignal.any` / `AbortSignal.timeout` are missing there, so the server check threw (app believed it was offline, AI off) and guided/live voice requests failed. New `public/compat.js` (first script, cached by the service worker) restores both; `requestAi` also no longer drops its time limit when a caller passes its own signal.
+- **AI failure was only a 2.6 s toast:** `askCloudCoach` now keeps the reason on screen (`.coach-fail`, `data-act="coachRetry"` Try again) as well as restoring the question to the box. An empty AI reply now counts as a failure instead of a blank bubble.
+- **Typed set refused during rest vanished:** "I did 8 reps at 135" while rest runs is still refused (the rest window guards against double logging — behaviour unchanged), but every `reviewCoachSet` pre-check refusal now answers in the conversation (`coachSetRefusal`) and says how to proceed ("skip rest" then tell me again, or Log set in Train).
+- **Rest timer commands while rest runs** ("start a 90 second rest timer") were a toast only; `reviewCoachRest` refusals now answer in the conversation with the seconds left.
+- Guard: `test/coach_midworkout_resilience_accept.py` (full browser list and the WebKit job): 7 AI failure modes (500, server "AI is paused" 503, 429, dropped connection, never-answering request, HTML error page, empty reply), offline, slow back-to-back questions, reload mid-question and old-iPhone signal APIs — workout and sets unchanged, on-device logging/timer/next-set keep working, Try again recovers. `test/compat.test.cjs` covers the shims.
+
+### 2026-12-22 · Claude: Guided Coach check-ins (owner report: asked after every set, feelings not logged, no confirmation of listening, saving or skipping)
+Dot (voice / active workout) please note — changes in `guided-session.js`, `guided-coach.js`, `coach-actions.js`:
+- **Not logged:** most everyday answers ("felt great", "heavy", "solid", "tough", "two more in the tank") had no effort match, so the check-in replied "Nothing was saved" (screen text only) and the automatic mic dropped them. `RWGuided.parseFeedback` now maps a whole-answer everyday vocabulary and reps-in-reserve phrases (≤1 hard, 2–3 right, ≥4 easy); `RWGuided.everydayEffort` is the shared test used by `RWCoachActions.automaticEffortReply` and by `answerPrompt` (so a reserve answer to the effort question is no longer treated as a separate RIR command). Requests and vague words ("meh") still aren't saved.
+- **Confirmation:** a light haptic as the mic opens (sent just before `guidedListen`, so captures stay the last bridge message); success haptic + toast on save and on skip (`feedbackConfirmed`); "Feedback skipped." and "I didn’t catch how it felt. Nothing was saved." are now spoken (added to `recurringCues`, so they're cached in the selected voice) with a warning haptic for the latter. When the phone voice is the chosen Coach voice, feedback receipts use it (`announceRoutineReceipt(..., {phoneVoice:true})`); "Set logged." behaviour is unchanged.
+- **Per set vs per exercise:** unchanged by design — Coach asks once per exercise unless "Also ask how individual lifting sets felt" is on (owner told where to switch it off).
+- Guard: `test/guided_feedback_confirm_accept.py` (full browser list) and a vocabulary unit test in `guided-coach.test.cjs`.
+- Locally `guided_workout_phases_accept` (cross-window chime receipt) fails on main too and `coach_spoken_rest_accept` is timing-sensitive on a loaded 2-core box; both pass in CI.
+
+## 2026-12-22 — Claude: storage reconnect + repairs to Claude/Codex (Codex: backend/bugs FYI)
+- `public/db.js`: a closed IndexedDB connection (iOS drops it when the app is suspended) is no longer cached forever. `onclose`/failed opens reset the connection, a lost connection is detected before use, and single-store `tx` work is retried once on a fresh connection when the *connection* failed (never for data errors). Multi-store operations don't retry but reset the connection so the next save works. This was the Owner Center critical "A save to this device failed" (`save.failed`). Test: `test/storage_reconnect_accept.py`.
+- `repair-manager.js`: repair issues now end with an `@codex` / `@claude` hand-off (Codex for Codex-owned bugs, Claude otherwise). New owner action `send_to_agent` (`agent: claude|codex`) creates the issue or comments the hand-off. Without `RW_REPAIR_DISPATCH_TOKEN` the choice is saved and the owner is told nothing was sent (no more "Assigned to Codex" for repairs nothing picks up).
+- `.github/workflows/claude-repair.yml`: runs `anthropics/claude-code-action@v1` on issues/comments mentioning `@claude` from the repo owner only; needs `CLAUDE_CODE_OAUTH_TOKEN` or `ANTHROPIC_API_KEY` secret, otherwise comments that it isn't set up. Agents open PRs; nothing merges without CI.

@@ -4830,6 +4830,9 @@
     const owner=explicitEffortOwner(t);
     if(owner&&(scope||owner.form==="this")&&owner.subject!==(scope==="cardio-exercise"?"exercise":scope))return false;
     if (singleAutomaticEffort(t)) return true;
+    // Everyday answers ("felt great", "heavy", "two more in the tank") — the same list Guided Coach saves from.
+    const guided = typeof module === "object" && module.exports ? (()=>{try{return require("./guided-coach");}catch(_){return null;}})() : root.RWGuided;
+    if (!owner && guided?.everydayEffort?.(raw)) return true;
     // Permit exactly one contrast between two known pieces of feedback. The second
     // clause has its own allowlist: no requests, unrelated context, or side intents.
     // Only a completed lifting exercise can carry this extra one-clause
