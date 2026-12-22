@@ -9,6 +9,7 @@ import os
 from playwright.async_api import async_playwright, expect
 
 BASE = os.environ.get("REPWRIGHT_TEST_URL", "http://127.0.0.1:3187").rstrip("/")
+ENGINE = os.environ.get("REPWRIGHT_BROWSER", "chromium")   # chromium | webkit (iOS engine, run in CI)
 PIXEL = base64.b64decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+kA4kAAAAASUVORK5CYII=")
 
 
@@ -18,10 +19,14 @@ def photo(name):
 
 async def main():
     async with async_playwright() as p:
-        browser = await p.chromium.launch(executable_path=os.environ.get("REPWRIGHT_CHROMIUM"),
-                                          args=["--use-fake-device-for-media-stream", "--use-fake-ui-for-media-stream"])
-        ctx = await browser.new_context(viewport={"width": 390, "height": 844}, is_mobile=True, has_touch=True,
-                                        service_workers="block", permissions=["camera"])
+        if ENGINE == "webkit":
+            browser = await p.webkit.launch()
+            ctx = await browser.new_context(viewport={"width": 390, "height": 844}, is_mobile=True, has_touch=True, service_workers="block")
+        else:
+            browser = await p.chromium.launch(executable_path=os.environ.get("REPWRIGHT_CHROMIUM"),
+                                              args=["--use-fake-device-for-media-stream", "--use-fake-ui-for-media-stream"])
+            ctx = await browser.new_context(viewport={"width": 390, "height": 844}, is_mobile=True, has_touch=True,
+                                            service_workers="block", permissions=["camera"])
         health = {"ok": True, "ai": True, "provider": "openai"}
         replies = []
         requests = []
@@ -203,20 +208,25 @@ async def main():
         await scan.locator('[data-scan="save"]').click()
         await expect(scan.locator("#scanError")).to_contain_text("Check at least one")
 
-        # 14. Live camera: several captures in one session, then a scan with them.
+        # 14. Live camera (Chromium's fake camera): several captures in one session, then a scan with them.
+        #     WebKit has no fake camera here, so it scans picked photos instead.
         await scan.get_by_role("button", name="Scan photos instead").click()
-        await scan.get_by_role("button", name="Take photos").click()
-        shutter = page.locator("#gymCamCapture")
-        await expect(shutter).to_be_enabled(timeout=10000)
-        await shutter.click()
-        await expect(page.locator("#gymCamCount")).to_have_text("1 of 6 photos")
-        await expect(shutter).to_be_enabled()
-        await shutter.click()
-        await expect(page.locator("#gymCamCount")).to_have_text("2 of 6 photos")
-        await page.locator("#gymCamDone").click()
-        await expect(page.locator("#gymCamCapture")).to_have_count(0)
-        await expect(scan.locator(".scan-thumbs img")).to_have_count(2)
-        assert await page.evaluate("()=>!document.querySelector('video')||!document.querySelector('video').srcObject")
+        if ENGINE == "webkit":
+            await scan.locator("#gymScanPick").set_input_files([photo("a.png"), photo("b.png")])
+            await expect(scan.locator(".scan-thumbs img")).to_have_count(2)
+        else:
+            await scan.get_by_role("button", name="Take photos").click()
+            shutter = page.locator("#gymCamCapture")
+            await expect(shutter).to_be_enabled(timeout=10000)
+            await shutter.click()
+            await expect(page.locator("#gymCamCount")).to_have_text("1 of 6 photos")
+            await expect(shutter).to_be_enabled()
+            await shutter.click()
+            await expect(page.locator("#gymCamCount")).to_have_text("2 of 6 photos")
+            await page.locator("#gymCamDone").click()
+            await expect(page.locator("#gymCamCapture")).to_have_count(0)
+            await expect(scan.locator(".scan-thumbs img")).to_have_count(2)
+            assert await page.evaluate("()=>!document.querySelector('video')||!document.querySelector('video').srcObject")
         replies.append((200, {"json": {"visible": []}}))
         await send.click()
         await expect(scan.locator("#scanNote")).to_contain_text("Nothing was clear enough")
@@ -243,7 +253,7 @@ async def main():
 
         assert not errors, errors
         await browser.close()
-    print("PASS Chromium: Scan your gym — reachable, explicit consented send, reviewed suggestions, verified saves, gym maximums, camera, errors")
+    print(f"PASS {ENGINE}: Scan your gym — reachable, explicit consented send, reviewed suggestions, verified saves, gym maximums, camera, errors")
 
 
 asyncio.run(main())
