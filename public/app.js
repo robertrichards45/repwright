@@ -7072,6 +7072,36 @@ function tickFn() {
   if (!t && route() === "train") $("#thumbbar")?.insertAdjacentHTML("afterbegin", timerHtml());
   const tl = $("#tleft"); if (tl) tl.textContent = `${Math.floor(left / 60)}:${pad(left % 60)}`;
 }
+// Keep other apps' music playing (owner report 2026-12-22: gym music cutting out and turning off). In the iPhone
+// app, a sound this page plays (timer tone, voice preview) is main media by default, and iOS stops Apple Music or
+// Spotify for it. While the phone reports another app playing, the page's own sounds are mixed under that music
+// instead ("ambient"; they follow the silent switch, the music keeps going). Read-only check, every 10 seconds
+// during a workout or with the music sheet open; no audio session is changed from here otherwise.
+let otherAppAudio=null, audioProbeSeq=0;
+function applyMusicSafeAudioSession(){
+  const session=navigator.audioSession;
+  if(!session||typeof session.type!=="string")return;
+  const want=otherAppAudio===true?"ambient":"auto";
+  if(session.type!==want){try{session.type=want;}catch{}}
+}
+function probeOtherAppAudio(){
+  if(!window.RW_NATIVE?.appleMusic||!window.ReactNativeWebView||document.hidden||!navigator.audioSession)return;
+  if(!ACTIVE&&!document.querySelector("#rwNowToggle"))return;
+  const id="audio-"+Date.now()+"-"+(++audioProbeSeq);
+  const receive=event=>{
+    if(event.detail?.id!==id)return;
+    window.removeEventListener("rw-audio-probe",receive);
+    if(typeof event.detail.other==="boolean"){otherAppAudio=event.detail.other;applyMusicSafeAudioSession();}
+  };
+  window.addEventListener("rw-audio-probe",receive);
+  setTimeout(()=>window.removeEventListener("rw-audio-probe",receive),2000);
+  native({type:"audioProbe",id});
+}
+if(typeof setInterval==="function"&&typeof setTimeout==="function"){
+  setInterval(probeOtherAppAudio,10000);
+  window.addEventListener?.("rw-music-started",()=>setTimeout(probeOtherAppAudio,800));
+  document.addEventListener?.("visibilitychange",()=>{if(!document.hidden)setTimeout(probeOtherAppAudio,300);});
+}
 let actx = null;
 function armWorkoutAudio(allowCreate=false){
   if(document.hidden)return Promise.resolve(null);

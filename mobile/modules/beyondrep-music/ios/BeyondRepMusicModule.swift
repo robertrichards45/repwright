@@ -1,3 +1,4 @@
+import AVFoundation
 import ExpoModulesCore
 import MediaPlayer
 import MusicKit
@@ -35,6 +36,9 @@ public class BeyondRepMusicModule: Module {
       @unknown default: return "unknown"
       }
     }
+
+    // Read-only: another app (Apple Music, Spotify, a podcast) is playing. Never activates or changes the session.
+    Function("otherAudioPlaying") { () -> Bool in AVAudioSession.sharedInstance().isOtherAudioPlaying }
 
     AsyncFunction("command") { (action: String, kind: String, term: String) -> [String: Any] in
       guard MPMediaLibrary.authorizationStatus() == .authorized else {

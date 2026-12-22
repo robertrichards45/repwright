@@ -3301,15 +3301,19 @@ window.RWPremium = (() => {
     window.addEventListener("hashchange",invalidateAppleMusicMix);
     window.addEventListener("pagehide",invalidateAppleMusicMix);
     window.addEventListener("storage",event=>{if(event.key===musicSourceKey)invalidateAppleMusicMix();});
+    let appleAutoSequence=0;
     function requestAppleMusic(action,options={},signal){
       if(!appleMusicAvailable()||document.hidden||signal?.aborted)return Promise.resolve({ok:false,reason:"unavailable"});
-      clearApplePlaybackFollowup();
+      // The music sheet's own refresh (on open and every 2 seconds) only looks: it never supersedes a real request,
+      // cancels the post-Play check or forgets that music was seen playing.
+      const auto=options.auto===true&&action==="status";
+      if(!auto)clearApplePlaybackFollowup();
       return new Promise(resolve=>{
-        const seq=++appleMusicSequence, id="music-"+Date.now()+"-"+seq, bridge=window.ReactNativeWebView;
+        const seq=auto?appleMusicSequence:++appleMusicSequence, id="music-"+Date.now()+"-"+(auto?"auto"+(++appleAutoSequence):seq), bridge=window.ReactNativeWebView;
         const source=defaultMusicSource(),epoch=appleMusicMixEpoch,fileEpoch=musicEpoch;
         const currentMusicRequest=()=>seq===appleMusicSequence&&epoch===appleMusicMixEpoch&&
           source===defaultMusicSource()&&bridge===window.ReactNativeWebView&&appleMusicAvailable()&&!document.hidden;
-        if(action!=="authorize")appleMusicMixProof=null;
+        if(action!=="authorize"&&!auto)appleMusicMixProof=null;
         let timer,settled=false;
         function finish(result){
           if(settled)return;settled=true;
@@ -3336,6 +3340,9 @@ window.RWPremium = (() => {
               },700);
             }
           }
+          // Any current full answer (a tap, the check after Play, a voice command) keeps an open music card in step.
+          if(result?.ok===true&&result.title!==undefined&&currentMusicRequest()&&!signal?.aborted)
+            window.dispatchEvent(new CustomEvent("rw-apple-music-state",{detail:result}));
           resolve(result);
         }
         function receive(event){
@@ -3352,7 +3359,7 @@ window.RWPremium = (() => {
           // iOS can reset its bridge-ready flag across a WebView reload.
           // Reannounce before a deliberate music action; don't retry playback.
           bridge.postMessage(JSON.stringify({type:"guidedReady"}));
-          bridge.postMessage(JSON.stringify({type:"appleMusic",id,action,kind:options.kind||"any",term:options.term||""}));
+          bridge.postMessage(JSON.stringify({type:"appleMusic",id,action,kind:options.kind||"any",term:options.term||"",...(auto?{auto:true}:{})}));
         }
         catch{finish({ok:false,reason:"unavailable"});}
       });
@@ -3513,25 +3520,25 @@ window.RWPremium = (() => {
       const unavailable=preferred==="apple"&&!apple;
       const panelLife=new AbortController();
       const dialog = musicPanel = sheet(`<div class="row between"><h3>Workout music</h3><button class="btn" data-act="close">Done</button></div>
-        ${apple?`<section class="card"><h4>Apple Music</h4>
-        <p class="small mute">Play resumes what you were listening to in Apple Music. No song selection needed.</p>
-        <div class="row"><button class="btn pri" data-apple-music="resume">Play music</button><button class="btn" data-apple-music="pause">Pause music</button><button class="btn" data-apple-music="next">Skip</button><button class="btn" data-apple-music="status">Now playing</button></div>
-        <button class="btn" data-apple-player="open" id="rwNowOpen">Now playing and controls</button>
-        <div class="music-player stack" id="rwNowPlaying" hidden aria-label="Now playing">
-          <div class="row music-now"><img id="rwNowArt" alt="" width="64" height="64" hidden><div class="grow"><b id="rwNowTitle"></b><span class="small mute" id="rwNowArtist"></span></div></div>
-          <input type="range" id="rwNowSeek" min="0" max="1" step="1" value="0" aria-label="Song position">
-          <div class="row between small mute"><span id="rwNowPos">0:00</span><span id="rwNowDur">0:00</span></div>
-          <div class="row wrap music-controls"><button class="btn" data-apple-player="previous" aria-label="Previous song">Previous</button><button class="btn pri" data-apple-player="toggle" id="rwNowToggle">Pause</button><button class="btn" data-apple-player="next" aria-label="Next song">Next</button></div>
-          <div class="row wrap"><button class="btn sm" data-apple-player="shuffle" id="rwNowShuffle" aria-pressed="false">Shuffle off</button><button class="btn sm" data-apple-player="repeat" id="rwNowRepeat">Repeat off</button><button class="btn sm" data-apple-player="playlists">Playlists</button></div>
-          <div class="list" id="rwPlaylistList" hidden></div>
+        ${apple?`<section class="card music-card" aria-label="Apple Music">
+        <div class="row music-now"><img id="rwNowArt" alt="" width="64" height="64" hidden><div class="music-art-empty" id="rwNowArtEmpty" aria-hidden="true">♪</div>
+          <div class="grow music-meta"><span class="music-kicker">Apple Music</span><b id="rwNowTitle">Checking Apple Music…</b><span class="small mute" id="rwNowArtist"></span></div>
+          <button class="btn sm ghost music-refresh" data-apple-music="status" aria-label="Refresh">↻</button></div>
+        <div class="music-seek" id="rwNowSeekRow" hidden><input type="range" id="rwNowSeek" min="0" max="1" step="1" value="0" aria-label="Song position">
+          <div class="row between small mute"><span id="rwNowPos">0:00</span><span id="rwNowDur">0:00</span></div></div>
+        <div class="music-transport">
+          <button class="btn music-skip" data-apple-player="previous" aria-label="Previous song"><svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true" focusable="false"><path fill="currentColor" d="M6 5h2v14H6zM20 5v14L9.5 12z"/></svg></button>
+          <button class="btn pri music-toggle" data-apple-music="resume" id="rwNowToggle" aria-label="Play music"><svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true" focusable="false"><path fill="currentColor" d="M8 5v14l11-7z"/></svg></button>
+          <button class="btn music-skip" data-apple-player="next" aria-label="Next song"><svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true" focusable="false"><path fill="currentColor" d="M16 5h2v14h-2zM4 5l10.5 7L4 19z"/></svg></button>
         </div>
-        <button class="btn" id="rwAppleAuthorize">Allow Apple Music access</button>
-        ${window.RW_NATIVE?.openSettings===true?`<button class="btn" id="rwAppleSettings" hidden>Open iPhone Settings</button>`:""}
+        <div class="row wrap music-modes"><button class="btn sm" data-apple-player="shuffle" id="rwNowShuffle" aria-pressed="false">Shuffle off</button><button class="btn sm" data-apple-player="repeat" id="rwNowRepeat">Repeat off</button><button class="btn sm" data-apple-player="playlists" id="rwNowPlaylists" aria-expanded="false">Playlists</button></div>
+        <div class="list music-playlists" id="rwPlaylistList" hidden></div>
         <p class="small mute" id="rwAppleStatus" role="status" aria-live="polite"></p>
-        <details><summary>Find different music</summary>
+        <div class="row wrap music-access"><button class="btn sm ghost" id="rwAppleAuthorize">Allow Apple Music access</button>${window.RW_NATIVE?.openSettings===true?`<button class="btn sm" id="rwAppleSettings" hidden>Open iPhone Settings</button>`:""}</div>
+        <details class="music-find"><summary>Find different music</summary>
         <label class="f">Find music<input id="rwAppleTerm" type="search" maxlength="120" placeholder="Song, artist, album or playlist"></label>
         <label class="f">Search type<select id="rwAppleKind"><option value="any">Any</option><option value="song">Song</option><option value="artist">Artist</option><option value="album">Album</option><option value="playlist">Playlist</option></select></label>
-        <div class="row"><button class="btn" data-apple-music="search">Find and play</button><button class="btn ghost" data-apple-music="previous">Previous</button><button class="btn ghost" data-apple-music="stop">Stop music</button></div></details></section>`:""}
+        <button class="btn" data-apple-music="search">Find and play</button></details></section>`:""}
         ${unavailable?`<p role="status">Apple Music is your default, but the current build can’t control it on this device. <a href="#settings/music" data-premium="musicSettings">Change default in Settings</a>.</p>`:""}
         ${files?`${apple?"<details><summary>Play audio files instead</summary>":""}
         <p class="small mute">${chooseFiles?"Choose up to 12 audio files for a temporary playlist, then tap Play. Live Coach pauses and resumes the same local track when you end the call.":"Play or resume the audio files you set up for this session."}</p>
@@ -3555,12 +3562,20 @@ window.RWPremium = (() => {
             const result=await requestAppleMusic(action,action==="search"?{kind,term}:{},panelLife.signal);
             if(dialog.isConnected&&!panelLife.signal.aborted){
               if(result.ok&&["search","play","resume"].includes(action)){
+                window.dispatchEvent(new Event("rw-music-started"));
                 appleMusicSelected=true;
                 if(musicPlayer&&!musicPlayer.paused)pauseWorkoutFile();
               }
               appleStatus.textContent=appleMusicMessage(result,action);
               const settingsButton=$("#rwAppleSettings",dialog);
               if(settingsButton)settingsButton.hidden=!["permission","restricted"].includes(result?.reason);
+              // The card follows every answer: a full status updates it now; a bare acknowledgement asks once.
+              if(result?.ok&&result.title!==undefined)show(result);
+              else if(result?.ok&&action!=="authorize")void act("status","",true);
+              // Right after Play, iOS often still reports "paused": show Pause at once (what you asked for); the next
+              // refresh corrects it if the music didn't start.
+              if(result?.ok&&["play","resume","search"].includes(action))setToggle(true);
+              if(result?.ok&&action==="authorize")$("#rwAppleAuthorize",dialog).hidden=true;
             }
           }finally{
             pending=false;
@@ -3570,41 +3585,51 @@ window.RWPremium = (() => {
         authorizer.onclick=()=>run("authorize");
         const settingsButton=$("#rwAppleSettings",dialog);
         if(settingsButton)settingsButton.onclick=()=>{try{window.ReactNativeWebView?.postMessage(JSON.stringify({type:"openSettings"}));}catch{}};
-        // Now playing, like a music app: cover, song, position you can drag, play/pause, previous/next, shuffle,
-        // repeat and your playlists. Refreshes every 2 seconds while this sheet is open.
-        const player=$("#rwNowPlaying",dialog), seek=$("#rwNowSeek",dialog), clock=t=>{t=Math.max(0,Math.round(Number(t)||0));return `${Math.floor(t/60)}:${String(t%60).padStart(2,"0")}`;};
+        // Now playing, like a music app, shown as soon as the sheet opens: cover, song, position you can drag, one
+        // play/pause button between previous and next, shuffle, repeat and your playlists. Refreshes every 2 seconds.
+        const seek=$("#rwNowSeek",dialog), clock=t=>{t=Math.max(0,Math.round(Number(t)||0));return `${Math.floor(t/60)}:${String(t%60).padStart(2,"0")}`;};
         let now=null,dragging=false,busy=false;
-        // Nothing playing yet still opens the controls (with Play and Playlists) instead of silently doing nothing.
-        const show=r=>{
+        const toggle=$("#rwNowToggle",dialog);
+        const setToggle=playing=>{
+          toggle.dataset.appleMusic=playing?"pause":"resume";
+          toggle.setAttribute("aria-label",playing?"Pause music":"Play music");
+          toggle.innerHTML=playing?`<svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true" focusable="false"><path fill="currentColor" d="M6 5h4v14H6zM14 5h4v14h-4z"/></svg>`:`<svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true" focusable="false"><path fill="currentColor" d="M8 5v14l11-7z"/></svg>`;
+        };
+        function show(r){
           if(!r?.ok||!dialog.isConnected)return;
           const idle=!r.title;
-          now=r;player.hidden=false;$("#rwNowOpen",dialog).hidden=true;
+          now=r;
           $("#rwNowTitle",dialog).textContent=idle?"Nothing playing":r.title;
-          $("#rwNowArtist",dialog).textContent=idle?"Tap Play to continue your Apple Music queue, or choose one of your playlists.":[r.artist,r.album].filter(Boolean).join(" · ");
-          const art=$("#rwNowArt",dialog);if(typeof r.artwork==="string"&&r.artwork.startsWith("data:image/jpeg;base64,")){art.src=r.artwork;art.hidden=false;}else art.hidden=true;
+          $("#rwNowArtist",dialog).textContent=idle?"Tap play to continue your Apple Music queue, or pick a playlist.":[r.artist,r.album].filter(Boolean).join(" · ");
+          const art=$("#rwNowArt",dialog), empty=$("#rwNowArtEmpty",dialog);
+          const hasArt=typeof r.artwork==="string"&&r.artwork.startsWith("data:image/jpeg;base64,");
+          if(hasArt)art.src=r.artwork;
+          art.hidden=!hasArt;empty.hidden=hasArt;
+          $("#rwNowSeekRow",dialog).hidden=idle||!(r.duration>0);
           if(!dragging){seek.max=String(Math.max(1,Math.round(r.duration||0)));seek.value=String(Math.round(r.position||0));}
           $("#rwNowPos",dialog).textContent=clock(dragging?seek.value:r.position);$("#rwNowDur",dialog).textContent=clock(r.duration);
-          $("#rwNowToggle",dialog).textContent=r.state==="playing"?"Pause":"Play";
+          setToggle(r.state==="playing"||r.state==="starting");
           const sh=$("#rwNowShuffle",dialog);sh.textContent=r.shuffle==="on"?"Shuffle on":"Shuffle off";sh.setAttribute("aria-pressed",String(r.shuffle==="on"));
           $("#rwNowRepeat",dialog).textContent={off:"Repeat off",one:"Repeat one",all:"Repeat all"}[r.repeat]||"Repeat off";
-        };
+          $("#rwAppleAuthorize",dialog).hidden=true;
+        }
         // A tap waits for the request already on its way (the 2-second refresh, or the previous tap) instead of being
         // dropped; only the background refresh is skipped while another request is on its way.
         let queue=Promise.resolve();
-        const act=(action,term="")=>{
+        const act=(action,term="",auto=false)=>{
           if(action==="status"&&busy)return Promise.resolve(null);
-          const next=queue.then(()=>send(action,term));
+          const next=queue.then(()=>send(action,term,auto));
           queue=next.catch(()=>{});
           return next;
         };
-        const send=async(action,term)=>{
+        const send=async(action,term,auto=false)=>{
           if(pending||document.hidden||!dialog.isConnected||panelLife.signal.aborted)return null;
           // Play/pause, shuffle and repeat read the player's state when their turn comes, so two quick taps step twice.
           if(typeof action==="function")action=action();
           if(typeof term==="function")term=term();
           busy=true;
           try{
-            const r=await requestAppleMusic(action,{term},panelLife.signal);
+            const r=await requestAppleMusic(action,{term,auto},panelLife.signal);
             if(r?.ok&&["play","resume","next","previous","playlist"].includes(action)){appleMusicSelected=true;if(musicPlayer&&!musicPlayer.paused)pauseWorkoutFile();}
             if(!r?.ok&&action!=="status")appleStatus.textContent=appleMusicMessage(r,action);
             if(r?.ok&&action!=="playlists"){const st=r.title===undefined?await requestAppleMusic("status",{},panelLife.signal):r;show(st?.ok?{...st,title:st.title||""}:st);}
@@ -3613,26 +3638,16 @@ window.RWPremium = (() => {
         };
         for(const button of dialog.querySelectorAll("[data-apple-player]"))button.onclick=async()=>{
           const a=button.dataset.applePlayer;
-          if(a==="open"){
-            appleStatus.textContent="Checking Apple Music…";
-            startPolling();
-            const r=await act("status");
-            // A failed first check says why (permission, no response, not available) instead of leaving the button dead.
-            appleStatus.textContent=r?.ok?"":appleMusicMessage(r||{ok:false,reason:"timeout"},"status");
-            if(r?.ok&&r.title===undefined)show({...r,title:""});
-            return r;
-          }
-          if(a==="toggle")return act(()=>now?.state==="playing"?"pause":"resume");
           if(a==="shuffle")return act("shuffle",()=>now?.shuffle==="on"?"off":"on");
           if(a==="repeat")return act("repeat",()=>({off:"all",all:"one",one:"off"})[now?.repeat||"off"]);
           if(a==="playlists"){
             const list=$("#rwPlaylistList",dialog);
-            if(!list.hidden){list.hidden=true;return;}
+            if(!list.hidden){list.hidden=true;button.setAttribute("aria-expanded","false");return;}
             const r=await act("playlists");
             if(!r?.ok)return;
             list.innerHTML=(r.playlists||[]).map(name=>`<button class="li" data-apple-playlist="${esc(name)}">${esc(name)}</button>`).join("")||'<p class="small mute">No playlists in your library.</p>';
-            list.hidden=false;
-            for(const item of list.querySelectorAll("[data-apple-playlist]"))item.onclick=async()=>{const r2=await act("playlist",item.dataset.applePlaylist);if(r2?.ok)list.hidden=true;};
+            list.hidden=false;button.setAttribute("aria-expanded","true");
+            for(const item of list.querySelectorAll("[data-apple-playlist]"))item.onclick=async()=>{const r2=await act("playlist",item.dataset.applePlaylist);if(r2?.ok){list.hidden=true;button.setAttribute("aria-expanded","false");}};
             return;
           }
           return act(a);
@@ -3642,10 +3657,20 @@ window.RWPremium = (() => {
         let poll=null;
         function startPolling(){
           if(poll)return;
-          poll=setInterval(()=>{if(!dialog.isConnected||panelLife.signal.aborted){clearInterval(poll);return;}if(!document.hidden&&!busy&&!pending)void act("status");},2000);
+          poll=setInterval(()=>{if(!dialog.isConnected||panelLife.signal.aborted){clearInterval(poll);return;}if(!document.hidden&&!busy&&!pending)void act("status","",true);},2000);
           panelLife.signal.addEventListener("abort",()=>clearInterval(poll),{once:true});
         }
         for(const button of dialog.querySelectorAll("[data-apple-music]"))button.onclick=()=>run(button.dataset.appleMusic);
+        window.addEventListener("rw-apple-music-state",event=>show(event.detail),{signal:panelLife.signal});
+        // Open on what's playing: no extra "Now playing" button. A failed first look says why (permission, no
+        // answer) on the card instead of leaving it blank.
+        startPolling();
+        void act("status","",true).then(r=>{
+          if(!dialog.isConnected||panelLife.signal.aborted)return;
+          if(r?.ok){if(r.title===undefined)show({...r,title:""});return;}
+          $("#rwNowTitle",dialog).textContent="Apple Music";
+          $("#rwNowArtist",dialog).textContent=appleMusicMessage(r||{ok:false,reason:"timeout"},"status");
+        });
         $("#rwAppleTerm",dialog).addEventListener("keydown",event=>{
           if(event.isTrusted&&event.key==="Enter"){event.preventDefault();void run("search");}
         });
