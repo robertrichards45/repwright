@@ -247,7 +247,7 @@ button.qa{text-align:left;font:inherit;color:inherit}
 /* Button groups on a phone: buttons share each line evenly and a button alone on its line spans it, so a group
    reads as one tidy block instead of a ragged stack of different widths. List rows and chip rows keep their sizes. */
 @media(max-width:520px){
-  #view .row:not(.between):not(:has(> :not(.btn,input[type=file]))) > .btn{flex:1 0 auto;justify-content:center;text-align:center}
+  #view .row:not(.between):not(:has(> :not(.btn,input[type=file]))) > .btn{flex:1 0 auto;max-width:100%;justify-content:center;text-align:center}
   .li .row > .btn,.card .row > .btn.ghost[aria-label]:not(:has(*)){flex:0 0 auto}
 }
 /* Settings: help and account destinations as one list card with chevrons (was four cards with "Open" buttons). */
