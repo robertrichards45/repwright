@@ -220,3 +220,22 @@ test("the watch sends non-workout requests to the iPhone Coach and keeps set log
   assert.ok(swift.indexOf("askPhone(heard, fallback:") < swift.indexOf("let result = PhoneLink.shared.performVoice(action)"));
   assert.match(swift, /Button \{ voice\.answerChange\(true\) \}/);
 });
+test("a change the full Coach prepares from a watch request can be confirmed on the watch", async () => {
+  let waiting = null;
+  const h = harness({
+    coachVoiceChange:async()=>null, coachIsQuestion:()=>false, aiReady:()=>true, hasAiConsent:()=>true, coachSystem:()=>"",
+    aiCall:async()=>({text:"tools"}),
+    coachExtractTools:()=>({text:"", calls:[{tool:"plan_edit"}]}),
+    pendingCoachChange:()=>waiting,
+    coachExecuteUnifiedTool:async()=>{ waiting = {id:"chg-9", title:"Swap squats for leg press", status:"pending"}; return {text:"Ready to swap squats for leg press.", pending:true}; },
+    confirmCoachChangeOnce:async()=>{ waiting.status = "saved"; const w = waiting; waiting = null; w.status = "saved"; return {ok:true}; },
+  });
+  await h.run({text:"swap squats for leg press"});
+  const first = h.replies.at(-1);
+  assert.equal(first.confirmId, "chg-9");
+  assert.match(first.text, /Confirm it here or on your iPhone/);
+  const saved = waiting;
+  await h.run({id:"11111111-2222-4333-8444-555555555555", text:"Confirm", changeId:"chg-9", answer:"confirm"});
+  assert.equal(saved.status, "saved");
+  assert.equal(h.replies.at(-1).ok, true);
+});

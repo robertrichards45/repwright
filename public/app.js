@@ -1894,7 +1894,11 @@ async function handleWatchCoachRequest(detail) {
         const summary = results.map(r => r?.text).filter(Boolean).join(" ") || extracted.text;
         await saveWatchExchange(words, summary, chatScope);
         const hasPending = results.some(r => r?.pending);
-        return reply(summary + (hasPending ? " Review and confirm on your iPhone." : ""), !hasPending, true);
+        // This request only ran with no review waiting, so a review waiting now is the one it made: it can be
+        // confirmed on the watch, under the same workout/account ticket as on-device reviews.
+        const owned = hasPending ? pendingCoachChange() : null;
+        return reply(summary + (hasPending ? (owned && canAct(owned) ? " Confirm it here or on your iPhone." : " Review and confirm on your iPhone.") : ""),
+          !hasPending, true, owned);
       }
       const answer = String(extracted.text || "").trim();
       if (!answer) return reply("Coach did not return a usable answer. Ask on your iPhone.");
