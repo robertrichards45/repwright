@@ -22165,9 +22165,15 @@ async function coachExecuteUnifiedTool(name, rawArgs = {}) {
       return { ok: true, saved: false, text: `Hydration today: ${H.fmt ? H.fmt(totalMl, waterMetric()) : `${totalMl} ml`}.` };
     }
     if (c.action === "undo") {
-      await changeWater(current => H.undoLast(H.clean(current), day).state);
+      // Say it was undone only when there was an entry to take back and storage no longer has it: changeWater
+      // reports a failed save with a toast, not an error, and an empty day has nothing to undo.
+      let removed = null;
+      await changeWater(current => { const r = H.undoLast(H.clean(current), day); removed = r.removed; return r.state; });
+      if (!removed) return { ok: false, saved: false, text: "There’s no water logged today to undo. Nothing changed." };
+      const still = Array.isArray(WATER?.days?.[day]) && WATER.days[day].some(e => e?.id === removed.id);
+      if (still) return { ok: false, saved: false, text: "Couldn't verify the undo in storage. Nothing changed." };
       render();
-      return { ok: true, saved: true, text: "Undid the last water entry for today." };
+      return { ok: true, saved: true, text: `Undid the last water entry for today (${H.fmt ? H.fmt(removed.ml, waterMetric()) : `${removed.ml} ml`}).` };
     }
     const ml = c.unit === "ml" ? Math.round(c.amount) : Math.round(c.amount * 29.5735);
     const id = uid();
