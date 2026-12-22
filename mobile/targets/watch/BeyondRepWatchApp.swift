@@ -430,15 +430,16 @@ final class PhoneLink: NSObject, ObservableObject, WCSessionDelegate {
     var msg: [String: Any] = ["action": "logSet", "key": setKey, "actionId": actionId, "at": now]
     if repDelta != 0 { msg["repDelta"] = repDelta }
     if weightDelta != 0 { msg["weightDelta"] = weightDelta }
+    let message = msg
     if WCSession.default.isReachable {
       // The reply only says the iPhone has the tap saved; the set itself is confirmed by the next update.
       // Anything else goes to the guaranteed queue (the iPhone ignores a repeat of the same actionId).
-      WCSession.default.sendMessage(msg, replyHandler: { reply in
+      WCSession.default.sendMessage(message, replyHandler: { reply in
         if reply["received"] as? Bool == true { DispatchQueue.main.async { self.markReceived(actionId) } }
-        else { WCSession.default.transferUserInfo(msg) }
-      }, errorHandler: { _ in WCSession.default.transferUserInfo(msg) })
+        else { WCSession.default.transferUserInfo(message) }
+      }, errorHandler: { _ in WCSession.default.transferUserInfo(message) })
     } else {
-      WCSession.default.transferUserInfo(msg)
+      WCSession.default.transferUserInfo(message)
     }
     scheduleRestAlerts()
     publishToFace()
