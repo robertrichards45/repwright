@@ -235,6 +235,13 @@ window.addEventListener("rw-coach-memory-scope",()=>{
 async function load() {
   const st = await RWDB.get("kv", "state");
   if (st) S = Object.assign(S, st, {settings:{...SETTINGS0, ...(st.settings || {})}, profile:{...S.profile, ...st.profile}});
+  // One set of daily targets: ones agreed with Coach before the Nutrition screen showed carbs and fat move there
+  // (only where the screen has no target of its own), so Coach and the screen never disagree.
+  if (S.nutritionTargets && typeof S.nutritionTargets === "object") {
+    const fp = {...(S.profile.foodPreferences || {})}, map = {cal:"calories", protein:"protein", carbs:"carbs", fat:"fat"};
+    for (const [from, to] of Object.entries(map)) if (!(Number(fp[to]) > 0) && Number(S.nutritionTargets[from]) > 0) fp[to] = Math.round(Number(S.nutritionTargets[from]));
+    S.profile = {...S.profile, foodPreferences:fp};
+  }
   // Appearance: new installs start in the dark Forged Performance identity; existing installs keep following the phone.
   if (!S.settings.appearance) S.settings.appearance = st ? "system" : "dark";
   applyAppearance();
@@ -13126,7 +13133,7 @@ function profileFields(profile, metric, display=profileEntryUnits(null,metric)) 
       <b>Food exclusions</b>${checkboxList("exclusions",Object.fromEntries(RW.FOOD_EXCLUSIONS.map(name => [name,name])),food.exclusions)}
       <label class="f">Other foods to exclude<input name="foodAvoid" maxlength="180" placeholder="Separate foods with commas" value="${esc(food.avoid)}"></label>
       <label class="f">Budget, cooking time or preferred foods<input name="foodNeeds" maxlength="180" placeholder="Example: quick lunches, low-cost staples" value="${esc(food.needs)}"></label>
-      <div class="grid2">${numeric("calories","Daily calorie target (optional)",1,10000,1,food.calories)}${numeric("protein","Daily protein target (g, optional)",1,500,1,food.protein)}</div>
+      <div class="grid2">${numeric("calories","Daily calorie target (optional)",1,10000,1,food.calories)}${numeric("protein","Daily protein target (g, optional)",1,500,1,food.protein)}${numeric("carbs","Daily carb target (g, optional)",1,1000,1,food.carbs)}${numeric("fat","Daily fat target (g, optional)",1,400,1,food.fat)}</div>
       <p class="small mute">Add targets you already follow. If you need a personalized weight-management estimate, see the <a href="https://www.niddk.nih.gov/health-information/weight-management/body-weight-planner" rel="noreferrer">NIDDK Body Weight Planner</a>.</p>
     </section>
     <div class="row"><button class="btn pri">Save fitness profile</button></div>
@@ -13157,7 +13164,7 @@ function profileFromForm(form, metric, previous, display=profileEntryUnits(null,
     noWeights:form.has("noWeights"), activityNotes:text("activityNotes",320),
     limits:selected("limits",Object.keys(FITNESS_LIMITS)), noBodyweight:form.has("noBodyweight"), avoid:text("avoid",220), limitNotes:text("limitNotes",400),
     foodPreferences:{diet:select("diet",RW.FOOD_STYLES,"any"), exclusions:selected("exclusions",RW.FOOD_EXCLUSIONS),
-      avoid:text("foodAvoid",180), needs:text("foodNeeds",180), calories:number("calories"), protein:number("protein")}};
+      avoid:text("foodAvoid",180), needs:text("foodNeeds",180), calories:number("calories"), protein:number("protein"), carbs:number("carbs"), fat:number("fat")}};
 }
 VIEWS.profile.after = () => {
   const form = $("#fitnessProfile");
@@ -16399,7 +16406,7 @@ const cleanFood = f => ({...f, name:String(f.name || "").trim().slice(0, 120) ||
 const macroCalories = f => Math.round(4 * foodNum(f.protein) + 4 * foodNum(f.carbs) + 9 * foodNum(f.fat));
 function targets() {
   const values = S.profile.foodPreferences || {};
-  return {cal:Number(values.calories) || 0, protein:Number(values.protein) || 0};
+  return {cal:Number(values.calories) || 0, protein:Number(values.protein) || 0, carbs:Number(values.carbs) || 0, fat:Number(values.fat) || 0};
 }
 async function adaptiveNutritionContext(request){
   const A=window.RWAdaptive;
@@ -17005,7 +17012,7 @@ VIEWS.fuel = () => { if (!S.settings.nutritionOn) return `<div class="card empty
       <div class="${eatenCal>t.cal?"over":"left"}"><b>${Math.abs(t.cal-eatenCal).toLocaleString()}</b><span>${eatenCal>t.cal?"Over":"Left"}</span></div></div>`:""}
     ${metric("cal","Calories",t.cal," kcal")}
     <div class="fuel-macro-grid">
-      ${metric("protein","Protein",t.protein," g")}${metric("carbs","Carbs",null," g",split?`${split.carbs}% of kcal`:"")}${metric("fat","Fat",null," g",split?`${split.fat}% of kcal`:"")}
+      ${metric("protein","Protein",t.protein," g")}${metric("carbs","Carbs",t.carbs||null," g",split?`${split.carbs}% of kcal`:"")}${metric("fat","Fat",t.fat||null," g",split?`${split.fat}% of kcal`:"")}
     </div>
     ${fuelCardHidden("extras")?"":fiberLine}
     ${incomplete ? '<p class="small mute">Some foods are missing nutrition values. Totals include only recorded amounts.</p>' : ""}
@@ -17861,7 +17868,7 @@ function coachAppSnapshot(question=""){
   if(S.settings.nutritionOn){
     const day=d=>{const items=FOOD[d]||[];const t={cal:0,protein:0};for(const f of items)for(const k of Object.keys(t))if(Number.isFinite(Number(f[k])))t[k]+=Number(f[k]);
       return items.length?`${items.length} entries${foodTalk?` (${items.slice(0,6).map(f=>String(f.name).slice(0,40)).join(", ")}${items.length>6?", …":""})`:""}, ${Math.round(t.cal)} kcal, ${Math.round(t.protein)} g protein`:"nothing logged";};
-    lines.push(`Food diary — today: ${day(ymd())}; yesterday: ${day(ymd(addDays(new Date(),-1)))}.${S.nutritionTargets?` Daily targets: ${JSON.stringify(S.nutritionTargets)}.`:" No daily targets saved."}`);
+    lines.push(`Food diary — today: ${day(ymd())}; yesterday: ${day(ymd(addDays(new Date(),-1)))}.${(t=>Object.values(t).some(Boolean)?` Daily targets (the Nutrition screen's): ${JSON.stringify(t)}.`:" No daily targets saved.")(targets())}`);
   }else lines.push("Nutrition is turned off in Settings.");
   const rows=Array.isArray(S.body)?S.body.filter(b=>b&&b.date):[], last=rows.at(-1);
   if(S.settings.bodyOn)lines.push(`Body: ${S.profile?.weightLb?`profile weight ${S.profile.weightLb} lb`:"no profile weight"}; ${rows.length?`${rows.length} measurement days, latest ${last.date}`:"no measurements logged"} (read tool "body" for details).`);
@@ -21950,16 +21957,32 @@ async function coachExecuteUnifiedTool(name, rawArgs = {}) {
     const ok = await RWDB.compareAndPutActive(expected, draft);   // guidedSwapGuard belonged to another function; it threw here
     if (!ok) return { ok: false, saved: false, text: "Workout changed before saving set. Try again." };
     ACTIVE = await RWDB.get("kv", "active").catch(() => draft);
+    // A set logged by Coach starts the rest clock exactly as a tap on its checkmark does (planned rest, the
+    // short warm-up rest, none mid-superset). Corrections never touch the clock.
+    let restNote = "";
+    if (c.action !== "correct" && typeof startRest === "function") {
+      const liveEx = ACTIVE?.exercises?.find(e => e.uid === ex.uid), liveSet = liveEx?.sets?.find(z => z.id === targetSet.id);
+      if (liveEx && liveSet?.done && !ACTIVE.interval && !ACTIVE.outdoorRun) {
+        const beforeRest = ACTIVE.restEnd || 0;
+        startRest(liveEx, liveSet, true);
+        if ((ACTIVE.restEnd || 0) !== beforeRest) {
+          try { await saveActive(); restNote = ` Rest ${Math.round((ACTIVE.restEnd - liveSet.at) / 1000)} s started.`; }
+          catch { restNote = " The rest timer couldn’t be saved; start it from the workout."; }
+        }
+      }
+    }
     render();
     if (typeof pushWatchSummary === "function") { lastWatchSummary = ""; pushWatchSummary(); }
-    return { ok: true, saved: true, text: `${c.action === "correct" ? "Corrected" : "Logged"} ${ex.name}: ${targetSet.w || "BW"} ${targetSet.u || "lb"} × ${targetSet.r || "—"}.` };
+    return { ok: true, saved: true, text: `${c.action === "correct" ? "Corrected" : "Logged"} ${ex.name}: ${targetSet.w || "BW"} ${targetSet.u || "lb"} × ${targetSet.r || "—"}.${restNote}` };
   }
 
   if (c.tool === "nutrition") {
     if (c.action === "set_targets" && typeof coachNutrition === "function") {
       // The Nutrition screen's targets: calories and protein (the old call passed field names the planner never reads).
-      if (c.calGoal == null && c.proteinGoal == null) return { ok: false, saved: false, text: "Give a calorie or protein target. Carb and fat targets aren't tracked on the Nutrition screen yet." };
-      await coachNutrition(null, { ...(c.calGoal != null ? { calories: { value: Number(c.calGoal) } } : {}), ...(c.proteinGoal != null ? { protein: { value: Number(c.proteinGoal) } } : {}) });
+      const req = {};
+      for (const [from, to] of [["calGoal", "calories"], ["proteinGoal", "protein"], ["carbsGoal", "carbs"], ["fatGoal", "fat"]]) if (c[from] != null) req[to] = { value: Number(c[from]) };
+      if (!Object.keys(req).length) return { ok: false, saved: false, text: "Give a calorie, protein, carb or fat target. Nothing changed." };
+      await coachNutrition(null, req);
       render();
       return { ok: true, saved: false, pending: !!pendingCoachChange(), text: "Prepared nutrition target update for review." };
     }
@@ -22368,7 +22391,7 @@ const COACH_READS={
     const items=(FOOD[day]||[]).slice(0,60), tot={cal:0,protein:0,carbs:0,fat:0};
     for(const f of items)for(const k of Object.keys(tot))if(Number.isFinite(Number(f[k])))tot[k]+=Number(f[k]);
     return {date:day,entries:items.map(f=>({name:f.name,cal:f.cal,protein:f.protein,carbs:f.carbs,fat:f.fat})),totals:Object.fromEntries(Object.entries(tot).map(([k,v])=>[k,Math.round(v)])),
-      dailyTargets:S.nutritionTargets||null, screenTargets:(({calories,protein})=>({calories:calories||null,protein:protein||null}))(S.profile.foodPreferences||{})};
+      dailyTargets:(({cal,protein,carbs,fat})=>({calories:cal||null,protein:protein||null,carbs:carbs||null,fat:fat||null}))(targets())};
   },
   restaurant(a){
     const R=window.RWRestaurants;if(!R)return {error:"restaurant data unavailable"};
@@ -22496,19 +22519,16 @@ async function coachToolSetting(call){
 // Daily nutrition targets the athlete agreed with Coach (calories and macros); reviewed, read back and undoable.
 const COACH_TARGET_LIMITS={cal:[800,8000],protein:[20,500],carbs:[0,1000],fat:[10,400]};
 async function coachToolNutritionTarget(call){
-  const next={};
-  for(const [k,[lo,hi]] of Object.entries(COACH_TARGET_LIMITS)){
+  // The same targets the Nutrition screen shows (one set, reviewed and undoable through the profile planner).
+  const req={};
+  for(const [k,key] of [["cal","calories"],["protein","protein"],["carbs","carbs"],["fat","fat"]]){
     if(call[k]==null||call[k]==="")continue;
-    const n=Math.round(Number(call[k]));
-    if(!Number.isFinite(n)||n<lo||n>hi)return coachPost(null,`A daily ${k==="cal"?"calorie":k} target of ${call[k]} is outside what Coach can set (${lo}–${hi}${k==="cal"?" kcal":" g"}). Nothing changed.`);
-    next[k]=n;
+    const n=Number(call[k]);
+    if(!Number.isFinite(n))return coachPost(null,`I didn’t understand a ${key} target of ${call[k]}. Nothing changed.`);
+    req[key]={value:n};
   }
-  if(!Object.keys(next).length)return coachPost(null,"I didn’t get a target to save. Nothing changed.");
-  const before=S.nutritionTargets?{...S.nutritionTargets}:null, after={...(before||{}),...next};
-  const show=t=>t?Object.entries(t).map(([k,v])=>k==="cal"?`${v} kcal`:`${k} ${v} g`).join(" · "):"none";
-  return offerCoachChange(null,{title:`Daily nutrition targets: ${show(next)}`,scopeLabel:"Nutrition targets",rows:[{label:"Daily targets",before:show(before),after:show(after)}],
-    reason:"Coach uses these when it reviews your eating. You can change them any time."},
-    ()=>coachWriteNutritionTargets(before,after),`Save daily targets of ${show(next)}?`);
+  if(!Object.keys(req).length)return coachPost(null,"I didn’t get a target to save. Nothing changed.");
+  return coachNutrition(null,req);
 }
 async function coachWriteNutritionTargets(expected,next){
   if(JSON.stringify(S.nutritionTargets||null)!==JSON.stringify(expected))return {ok:false,stale:true,message:"Your targets changed. Ask again."};
