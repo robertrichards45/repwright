@@ -12,6 +12,7 @@ on:
       - 'test/field_size_accept.py'
       - 'test/premium_pass_accept.py'
       - 'test/coach_midworkout_resilience_accept.py'
+      - 'test/storage_reconnect_accept.py'
       - '.github/workflows/webkit-ui.yml'
   push:
     branches: [main]
@@ -56,5 +57,6 @@ jobs:
           python test/field_size_accept.py
           python test/premium_pass_accept.py
           python test/coach_midworkout_resilience_accept.py
+          python test/storage_reconnect_accept.py
           python test/ui_polish_accept.py
           python test/gate_u_emulated_accept.py
