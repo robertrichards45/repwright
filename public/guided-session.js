@@ -2305,10 +2305,9 @@ window.RWGuidedSession = (() => {
       render();
     }
     function controls() {
-      // Off: the workout card already has the Guided Coach button; only an interrupted session adds Resume here.
       if (!enabled()) return offersManualResume(state().ACTIVE)
-        ? '<div class="row wrap"><button class="btn sm pri" data-act="guideResume">Resume Guided Coach</button></div>'
-        : '';
+        ? '<div class="row wrap"><button class="btn sm pri" data-act="guideResume">Resume Guided Coach</button><button class="btn sm" data-act="guideStart">Guided Coach</button></div>'
+        : '<button class="btn sm" data-act="guideStart">Guided Coach</button>';
       return `<div class="card stack"><b>Guided Coach</b><p id="guidedStatus" role="status" style="margin:0">${esc(session.status)}</p>${ownsPlanReview(session.voicePlanReview?.id)?renderInlinePlanReview?.(session.voicePlanReview.id)||"":""}${completeSetReceiptMarkup()}${promptedSetReceiptMarkup()}${window.RW_NATIVE?.coachWake&&state().S.settings.coachWakeEnabled===true&&!micMuted()&&!session.quiet?
         '<p class="small mute" style="margin:0">Say your wake phrase for another check-in while BeyondRep is open. You don’t need to stop your music.</p>':""}
         <div class="row">${canListen() && !micMuted() ? '<button class="btn sm pri" data-act="guideListen">Voice check-in</button>' : ''}

@@ -458,7 +458,7 @@
       {route:"build", label:"Build my program", title:"Build", text:"Builds a plan for review. Nothing is saved until you accept it."},
     ]},
     "nutrition": {title:"Add food", version:1, needs:"nutrition", steps:[
-      {route:"fuel", sel:"#takeMealPhoto", label:"Take photo", title:"Meal photo", text:"Estimate a meal from a picture. You review it before saving."},
+      {route:"fuel", sel:"#takeMealPhoto", label:"Take meal photo", title:"Meal photo", text:"Estimate a meal from a picture. You review it before saving."},
       {route:"fuel", sel:'[data-premium="barcode"]', title:"Scan barcode", text:"Look up a packaged food, then set the serving."},
       {route:"fuel", label:"Read nutrition label", title:"Nutrition label", text:"Read the panel on the package."},
       {route:"fuel", label:"Manual entry", title:"Manual entry", text:"Type in a food and its numbers yourself."},
