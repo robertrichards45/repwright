@@ -9,7 +9,7 @@ function harness(overrides = {}) {
   const replies = [], acks = [], calls = [], listener = {};
   const ctx = {window:{RW_NATIVE:{watchCoach:true},addEventListener:(name,fn)=>listener[name]=fn},document:{hidden:false},
     appLoaded:true,S:{settings:{}},ACTIVE:{id:"workout"},coachBusy:false,coachChangeBusy:false,coachChangeQuestion:null,
-    coachToolQueue:null,nativeGuidedCaptureId:null,pendingCoachChange:()=>null,$:()=>null,coachChatKey:()=>"chat:owner",
+    coachToolQueue:null,nativeGuidedCaptureId:null,pendingCoachChange:()=>null,$:()=>null,coachChatKey:()=>"chat:owner",CHAT:[],chatAppend:(...m)=>{ctx.CHAT.push(...m);return Promise.resolve();},route:()=>"today",
     watchSummary:()=>({live:{key:"exercise:set"}}),native:m=>(m.type==="watchCoachAck"?acks:replies).push(m),
     RWGuided:{parse:()=>({type:"unknown"})},RWCoachActions:{normalize:s=>s},coachApprovalDirection:()=>null,
     coachGuidedLocalAnswer:async()=>null,coachLocalSchedule:async()=>null,
@@ -165,4 +165,38 @@ test("native voice chunks stay bounded, playback uses AI bytes, and stop clears 
   assert.match(phone,/offset \+ 49152/);
   assert.match(phone,/bytes.count <= 2097152/);assert.match(phone,/voiceClip = nil/);
   assert.doesNotMatch(watch,/AVSpeechSynthesizer/);
+});
+test("Watch Coach uses the same conversation as the iPhone chat and saves the exchange to it", async () => {
+  let sent = null;
+  const earlier = [{role:"user",content:"I want to train Saturdays now"},{role:"assistant",content:"Got it, Saturdays it is."}];
+  const h = harness({
+    coachVoiceChange:async()=>null, aiReady:()=>true, hasAiConsent:()=>true, coachSystem:()=>"",
+    CHAT:[...earlier],
+    aiCall:async req=>{sent=req.messages;return {text:"Yes, your Saturday workout is Lower A."};},
+  });
+  h.ctx.window.RWMemory = {outboundChat:m=>m};
+  await h.run({text:"what's on Saturday?"});
+  assert.equal(h.replies[0].ok, true);
+  assert.equal(JSON.stringify(sent.slice(0, 2)), JSON.stringify(earlier), "earlier chat turns go with the watch request");
+  assert.equal(JSON.stringify(sent.at(-1)), JSON.stringify({role:"user", content:"what's on Saturday?"}));
+  const saved = h.ctx.CHAT.slice(-2);
+  assert.equal(JSON.stringify(saved.map(m => [m.role, m.content, m.via])), JSON.stringify([["user","what's on Saturday?","watch"],["assistant","Yes, your Saturday workout is Lower A.","watch"]]));
+});
+test("a watch exchange is not saved into a different or locked chat", async () => {
+  for (const key of ["chat:locked"]) {
+    const h = harness({coachVoiceChange:async()=>null, aiReady:()=>true, hasAiConsent:()=>true, coachSystem:()=>"",
+      aiCall:async()=>({text:"Answer."})});
+    h.ctx.coachChatKey = () => key;
+    await h.run({text:"how long should I rest?"});
+    assert.equal(h.ctx.CHAT.length, 0);
+  }
+});
+test("the watch sends non-workout requests to the iPhone Coach and keeps set logging on its own path", () => {
+  const swift = fs.readFileSync(require("node:path").join(__dirname,"../mobile/targets/watch/VoiceCoach.swift"),"utf8");
+  assert.match(swift, /\(action\["type"\] as\? String \?\? "none"\) == "none", json\["safety"\] as\? Bool != true, !heard\.isEmpty, phoneReachable/);
+  assert.match(swift, /"action": "coachRequest"/);
+  assert.match(swift, /message\["changeId"\] = change\.id; message\["answer"\] = answer/);
+  // Workout controls (log set and the rest) still go through the watch's own checks, before any iPhone routing.
+  assert.ok(swift.indexOf("askPhone(heard, fallback:") < swift.indexOf("let result = PhoneLink.shared.performVoice(action)"));
+  assert.match(swift, /Button \{ voice\.answerChange\(true\) \}/);
 });

@@ -1854,19 +1854,23 @@ async function handleWatchCoachRequest(detail) {
     if (!aiReady() || !hasAiConsent(SERVER.provider)) return reply("AI Coach is unavailable. Enable AI on your iPhone or ask a workout question.");
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), 14000);
+    // Same conversation as the iPhone's Coach chat (owner request 2026-12-22): recent turns go with the request, and
+    // the exchange is saved to the chat, so Coach remembers what was said on the watch.
+    const history = window.RWMemory?.outboundChat?.([...CHAT, {role:"user",content:words}]) ?? [{role:"user",content:words}];
     try {
-      const response = await aiCall({task:"coach",unifiedTools:!readQuestion,system:coachSystem(words)+(readQuestion ? "\nWatch read-only answer: respond in at most 450 characters, plain text. Do not propose or execute tools, write changes or say anything was saved." : "\nWatch Coach: keep spoken/display replies concise (under 450 characters) and invoke beyondrep_* tools directly for supported actions."),messages:[{role:"user",content:words}]}, "Watch Coach", {interactive:false,signal:controller.signal});
+      const response = await aiCall({task:"coach",unifiedTools:!readQuestion,system:coachSystem(words)+(readQuestion ? "\nWatch read-only answer: respond in at most 450 characters, plain text. Do not propose or execute tools, write changes or say anything was saved." : "\nWatch Coach: keep spoken/display replies concise (under 450 characters) and invoke beyondrep_* tools directly for supported actions."),messages:history}, "Watch Coach", {interactive:false,signal:controller.signal});
       if (!(current() || canRead()) || controller.signal.aborted) return reply("Coach did not confirm a current answer. Ask again.");
       if (readQuestion) {
         const answer = typeof response?.text === "string" ? response.text.trim() : "";
         if (!answer || /`{3}|\b(?:beyondrep-tools|beyondrep-change)\b/i.test(answer)) return reply("Coach did not return a usable answer. Ask on your iPhone.");
+        await saveWatchExchange(words, answer, chatScope);
         return reply(answer, true);
       }
       let extracted = typeof coachExtractTools === "function" ? coachExtractTools(response?.text || "") : {text:response?.text || "", calls:[]};
       if (extracted.calls?.length && typeof coachReadTools === "function") {
         const readData = await coachReadTools(extracted.calls);
         if (readData) {
-          const r2 = await aiCall({task:"coach",unifiedTools:true,system:coachSystem(words),messages:[{role:"user",content:words},{role:"assistant",content:response.text},{role:"user",content:`APP DATA:\n${readData}\nReply concisely.`}]}, "Watch Coach", {interactive:false,signal:controller.signal});
+          const r2 = await aiCall({task:"coach",unifiedTools:true,system:coachSystem(words),messages:[...history,{role:"assistant",content:response.text},{role:"user",content:`APP DATA:\n${readData}\nReply concisely.`}]}, "Watch Coach", {interactive:false,signal:controller.signal});
           extracted = coachExtractTools(r2?.text || "");
         }
       }
@@ -1877,17 +1881,27 @@ async function handleWatchCoachRequest(detail) {
           results.push(await coachExecuteUnifiedTool(call.tool, call));
         }
         const summary = results.map(r => r?.text).filter(Boolean).join(" ") || extracted.text;
+        await saveWatchExchange(words, summary, chatScope);
         const hasPending = results.some(r => r?.pending);
         return reply(summary + (hasPending ? " Confirm it here or on your iPhone." : ""), !hasPending, true);
       }
       const answer = String(extracted.text || "").trim();
       if (!answer) return reply("Coach did not return a usable answer. Ask on your iPhone.");
+      await saveWatchExchange(words, answer, chatScope);
       return reply(answer, true);
     } finally { clearTimeout(timer); }
   } catch (err) {
     diagRecord("watch.update_failed", {op:"watch.coach", outcome:"failed", cause:"coach-error", class:"confirmed"});
     reply("Coach could not confirm a reply. Check your iPhone before retrying.");
   } finally { watchCoachBusy = false; }
+}
+// A watch exchange goes into the Coach chat like a typed one, marked as from the watch. Only when the chat is still
+// the one the request was answered in (a switched or locked chat keeps nothing).
+async function saveWatchExchange(words, answer, scope) {
+  const text = String(answer || "").trim();
+  if (!words || !text || scope === "chat:locked" || coachChatKey() !== scope) return;
+  try { await chatAppend({role:"user",content:words,via:"watch"},{role:"assistant",content:text,via:"watch"}); } catch {}
+  if (route() === "coach") render();
 }
 window.addEventListener("rw-watch-coach-request", event => { void handleWatchCoachRequest(event.detail); });
 document.addEventListener?.("visibilitychange", () => { if (document.hidden) pushWatchCoachContext(); });
@@ -18794,7 +18808,7 @@ VIEWS.coach = () => {
   <section class="card coach-conversation" aria-labelledby="coachConversationTitle">
     <div class="row between"><h2 id="coachConversationTitle">Conversation</h2>
       ${CHAT.length ? '<button class="btn sm ghost" data-act="clearChat">New chat</button>' : ""}</div>
-  <div class="chatlog" id="chat" aria-label="Coach conversation" ${CHAT.length ? 'tabindex="0"' : ""}>${CHAT.length ? "" : '<p class="small mute coach-empty">Ask about your training, plan, or recent workouts.</p>'}${CHAT.map((m, i) => `<div class="msg ${m.role === "user" ? "u" : "a"}">${m.local === true && m.role === "assistant" ? '<span class="small mute">On-device answer</span><br>' : ""}${esc(m.content)}${m.local&&m.programScience?.id&&Number.isInteger(m.programScience.week) ? `<div><a class="fp-link" href="#programscience/${m.programScience.week}/${encodeURIComponent(m.programScience.id)}">Scientific program review</a></div>` : ""}${m.local&&m.learn?.id ? (window.RWLearn?.chatLinks?.(m.learn) || "") : ""}${m.change ? coachChangeCard(m.change) : ""}${m.choices && i === CHAT.length - 1 && coachChangeQuestion ? `<div class="cc-choices">${m.choices.map(c => `<button type="button" class="btn sm" data-act="coachChoice" data-q="${esc(c.label)}">${esc(c.label)}</button>`).join("")}</div>` : ""}</div>`).join("")}</div>
+  <div class="chatlog" id="chat" aria-label="Coach conversation" ${CHAT.length ? 'tabindex="0"' : ""}>${CHAT.length ? "" : '<p class="small mute coach-empty">Ask about your training, plan, or recent workouts.</p>'}${CHAT.map((m, i) => `<div class="msg ${m.role === "user" ? "u" : "a"}">${m.local === true && m.role === "assistant" ? '<span class="small mute">On-device answer</span><br>' : ""}${m.via === "watch" && m.role === "user" ? '<span class="small mute">From your watch</span><br>' : ""}${esc(m.content)}${m.local&&m.programScience?.id&&Number.isInteger(m.programScience.week) ? `<div><a class="fp-link" href="#programscience/${m.programScience.week}/${encodeURIComponent(m.programScience.id)}">Scientific program review</a></div>` : ""}${m.local&&m.learn?.id ? (window.RWLearn?.chatLinks?.(m.learn) || "") : ""}${m.change ? coachChangeCard(m.change) : ""}${m.choices && i === CHAT.length - 1 && coachChangeQuestion ? `<div class="cc-choices">${m.choices.map(c => `<button type="button" class="btn sm" data-act="coachChoice" data-q="${esc(c.label)}">${esc(c.label)}</button>`).join("")}</div>` : ""}</div>`).join("")}</div>
   ${coachFailure && Date.now() - coachFailure.at < 15 * 60000 ? `<div class="coach-fail" role="alert"><span><b>Coach couldn’t answer.</b> ${esc(coachFailure.message)}</span><button type="button" class="btn sm" data-act="coachRetry">Try again</button></div>` : ""}
   <form id="coachForm" class="row composer"><input type="text" id="coachIn" placeholder="Ask ${cname}" autocomplete="off" aria-label="Message"><button class="btn pri" ${coachBusy ? "aria-busy=\"true\"" : ""}>Send</button><button class="btn" type="button" data-act="liveCoach" aria-label="Talk to Coach">${ic("mic",18)}</button></form>
   </section>

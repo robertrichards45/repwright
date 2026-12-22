@@ -2,10 +2,15 @@ import SwiftUI
 import AVFoundation
 import WatchKit
 import Security
+import WatchConnectivity
 
 // Talk to Coach on the watch (owner request 2026-12-21): one tap opens the microphone, the person just talks
-// ("done", "got 6 at 175", "skip rest", "how long left?"), and the watch acts on what Coach understood. The clip goes
-// straight from the watch to BeyondRep's server, so it works with the iPhone locked in a pocket. Sets are logged the
+// ("done", "got 6 at 175", "skip rest", "how long left?"), and the watch acts on what Coach understood.
+// Same Coach as the iPhone (owner request 2026-12-22): workout controls (log set, skip rest, pause, resume, finish,
+// start) are done by the watch itself; anything else (swap an exercise, change the plan, nutrition, questions) goes to
+// the iPhone's own Coach, with its tools, memory and chat, and its changes are confirmed on the watch. When the
+// iPhone can't be reached, the watch's own short answer is used instead.
+// The clip goes straight from the watch to BeyondRep's server, so workout controls work with the iPhone locked in a pocket. Sets are logged the
 // same way as the watch's Log set button: saved on the watch until the iPhone confirms them.
 
 struct VoiceConfig: Codable {
@@ -47,6 +52,9 @@ enum VoiceConfigStore {
   }
 }
 
+// A change the iPhone's Coach is waiting for a yes on, confirmed or cancelled from the watch.
+struct PhoneChange: Equatable { var id: String; var title: String }
+
 // What the watch did with a voice request, said back to the person.
 struct VoiceResult {
   var text: String?
@@ -64,6 +72,7 @@ final class VoiceCoach: NSObject, ObservableObject, AVAudioPlayerDelegate {
   @Published private(set) var heard = ""
   @Published private(set) var reply = ""
   @Published var confirmFinish = false
+  @Published private(set) var phoneChange: PhoneChange?
   @Published var presented = false
   private var recorder: AVAudioRecorder?
   private var meter: Timer?
@@ -87,7 +96,7 @@ final class VoiceCoach: NSObject, ObservableObject, AVAudioPlayerDelegate {
   // Called as soon as the Coach screen appears: the microphone opens straight away, no second button.
   func listen() {
     cancel()
-    heard = ""; reply = ""; confirmFinish = false
+    heard = ""; reply = ""; confirmFinish = false; phoneChange = nil
     guard VoiceConfigStore.load() != nil else {
       fail("Turn on AI Coach in BeyondRep on your iPhone, then open the app there once.")
       return
@@ -213,6 +222,11 @@ final class VoiceCoach: NSObject, ObservableObject, AVAudioPlayerDelegate {
     if let words = json["heard"] as? String, !words.isEmpty { heard = words }
     let action = json["action"] as? [String: Any] ?? [:]
     let said = (json["reply"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+    // Not a workout control: the iPhone's full Coach answers (safety replies stay as they are).
+    if (action["type"] as? String ?? "none") == "none", json["safety"] as? Bool != true, !heard.isEmpty, phoneReachable {
+      askPhone(heard, fallback: said.isEmpty ? nil : said)
+      return
+    }
     let result = PhoneLink.shared.performVoice(action)
     confirmFinish = result.confirmFinish
     let parts = result.failed ? [result.text] : [result.text, said]
@@ -224,6 +238,60 @@ final class VoiceCoach: NSObject, ObservableObject, AVAudioPlayerDelegate {
     // A done action closes the Coach screen by itself, back to the set or the rest timer: after the spoken reply,
     // or after a few seconds to read it when replies aren't spoken. Answers to questions stay until closed.
     autoClose = result.done && !result.confirmFinish
+  }
+
+  private var phoneReachable: Bool {
+    WCSession.isSupported() && WCSession.default.activationState == .activated && WCSession.default.isReachable
+  }
+
+  // Sends the words (or a Confirm / Cancel for a waiting change) to the iPhone's Coach and shows its reply.
+  // Live only: never queued, because a request is answered against the workout as it is right now.
+  private func askPhone(_ text: String, change: PhoneChange? = nil, answer: String = "", fallback: String?) {
+    guard phoneReachable else {
+      if let fallback { show(fallback) } else { fail("Open BeyondRep on your iPhone, then try again.") }
+      return
+    }
+    phase = .thinking
+    generation += 1
+    let mine = generation
+    let live = PhoneLink.shared.payload?.live
+    let key = live?.key ?? ""
+    var message: [String: Any] = ["action": "coachRequest", "id": UUID().uuidString, "text": String(text.prefix(400)),
+                                  "workoutId": key.isEmpty ? "" : (live?.workoutId ?? ""), "key": key,
+                                  "at": Date().timeIntervalSince1970 * 1000]
+    if let change, ["confirm", "cancel"].contains(answer) { message["changeId"] = change.id; message["answer"] = answer }
+    let unreachable: @MainActor () -> Void = {
+      guard mine == self.generation, self.phase == .thinking else { return }
+      if let fallback { self.show(fallback) } else { self.fail("Coach on your iPhone didn't answer. Check your iPhone, then try again.") }
+    }
+    WCSession.default.sendMessage(message, replyHandler: { r in
+      let said = (r["text"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+      let cid = r["confirmId"] as? String ?? "", title = r["confirmTitle"] as? String ?? "", ok = r["ok"] as? Bool == true
+      Task { @MainActor in
+        guard mine == self.generation, self.phase == .thinking else { return }
+        guard !said.isEmpty else { unreachable(); return }
+        self.phoneChange = cid.isEmpty ? nil : PhoneChange(id: cid, title: title.isEmpty ? "this change" : title)
+        self.show(said, failed: !ok && cid.isEmpty)
+      }
+    }, errorHandler: { _ in Task { @MainActor in unreachable() } })
+    DispatchQueue.main.asyncAfter(deadline: .now() + 22) { Task { @MainActor in unreachable() } }
+  }
+
+  // Confirm or Cancel on the watch for the change the iPhone's Coach is waiting on.
+  func answerChange(_ confirm: Bool) {
+    guard let change = phoneChange else { return }
+    stopSpeaking()
+    heard = ""
+    phoneChange = nil
+    askPhone(confirm ? "Confirm" : "Cancel", change: change, answer: confirm ? "confirm" : "cancel", fallback: nil)
+  }
+
+  private func show(_ text: String, failed: Bool = false) {
+    reply = text
+    phase = failed ? .failed : .answered
+    autoClose = false
+    WKInterfaceDevice.current().play(failed ? .failure : .success)
+    if failed { deactivateAudio() } else { speak(text) }
   }
 
   private func fail(_ text: String) {
@@ -309,6 +377,7 @@ final class VoiceCoach: NSObject, ObservableObject, AVAudioPlayerDelegate {
     cancel()
     phase = .idle
     confirmFinish = false
+    phoneChange = nil
     presented = false
     deactivateAudio()
   }
@@ -375,7 +444,7 @@ struct VoiceCoachView: View {
           }
           .buttonStyle(.plain)
           Text("Listening…").font(.system(.headline, design: .rounded))
-          Text("Say “done”, “got 6 at 175”, “skip rest”, or ask anything. Tap the mic to send.")
+          Text("Say “done”, “got 6 at 175”, “swap this for dumbbells”, or ask anything. Tap the mic to send.")
             .font(.system(size: 11, design: .rounded)).foregroundStyle(Color.brMuted)
             .multilineTextAlignment(.center).fixedSize(horizontal: false, vertical: true)
           TextFieldLink(prompt: Text("Type to Coach")) {
@@ -397,7 +466,12 @@ struct VoiceCoachView: View {
             .font(.system(.body, design: .rounded).weight(.semibold))
             .foregroundStyle(voice.phase == .failed ? Color.brEmber : Color.white)
             .multilineTextAlignment(.center).fixedSize(horizontal: false, vertical: true)
-          if voice.confirmFinish {
+          if let change = voice.phoneChange {
+            Button { voice.answerChange(true) } label: { Label("Confirm", systemImage: "checkmark").frame(maxWidth: .infinity) }
+              .tint(Color.brCrimson)
+              .accessibilityHint("Saves \(change.title)")
+            Button("Cancel") { voice.answerChange(false) }
+          } else if voice.confirmFinish {
             Button("Finish workout", role: .destructive) { link.finishFromVoice(); voice.close() }
             Button("Keep going") { voice.close() }
           } else {
