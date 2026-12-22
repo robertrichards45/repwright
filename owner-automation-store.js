@@ -327,7 +327,10 @@ function createOwnerAutomationStore(dir, { now = () => Date.now(), warn = () => 
           source: "repair_manager",
           severity: "critical",
           title: `${j.returned ? "Reopened defect" : "Critical defect"}: ${j.label}`,
-          action: j.requiresOwnerApproval ? "Review and approve Level-3 fix in Owner Center." : `Assigned to ${j.owner} (${j.occurrences}×).`,
+          action: j.requiresOwnerApproval ? "Review and approve Level-3 fix in Owner Center."
+            : repairQueue.mode === "triage-only"
+              ? `Not sent to Claude or Codex yet — repair dispatch isn't connected (${j.occurrences}×). Open Inspect Repairs.`
+              : `Queued for ${j.owner === "Codex" ? "Codex" : "Claude"} (${j.occurrences}×).`,
           acknowledged: !!state.alertsAck[id],
         });
       }

@@ -74,7 +74,7 @@ async def main():
         await pg.goto(BASE + "/#event")
         await pg.reload(); await expect(pg.locator("[aria-label='Event countdown'] h2")).to_have_text("Half marathon")
         await pg.select_option("#evType", "usmc-pft"); await pg.locator("#eventForm button.btn.pri").click()
-        await expect(pg.locator("[aria-label='Event countdown']")).to_contain_text("official")
+        await expect(pg.locator("[aria-label='Event countdown']")).to_contain_text("official", timeout=20000)  # CI runs ~40 browser tests back to back
         await pg.locator("#evClear").click()
         await expect(pg.locator("[aria-label='Event countdown']")).to_have_count(0)
         await pg.goto(BASE + "/#today"); await expect(pg.locator("[aria-label='Today']").or_(pg.locator("h1")).first).to_be_visible()
