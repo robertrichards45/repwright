@@ -1,0 +1,47 @@
+// Privacy Policy, Terms and Support pages: served without script, contact from RW_SUPPORT_EMAIL only, and the
+// factual claims stay true to the code (providers, retention numbers, on-device dictation, deletion path).
+const test = require("node:test"), assert = require("node:assert"), fs = require("fs"), path = require("path");
+const L = require("../legal-pages");
+const read = f => fs.readFileSync(path.join(__dirname, "..", f), "utf8");
+
+test("pages render for /privacy, /terms and /support only", () => {
+  for (const p of ["/privacy", "/terms", "/support", "/privacy/", "/terms.html"]) assert.match(L.page(p, {}), /^<!doctype html>/, p);
+  for (const p of ["/", "/privacy-old", "/app.js"]) assert.equal(L.page(p, {}), null, p);
+  for (const p of L.PATHS) assert.doesNotMatch(L.page(p, {}), /<script/i, `${p}: no script`);
+});
+
+test("contact comes only from RW_SUPPORT_EMAIL, escaped, with an in-app fallback", () => {
+  assert.doesNotMatch(read("legal-pages.js"), /[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+\.[a-z]{2,}/, "no address in code");
+  const none = L.page("/support", {});
+  assert.match(none, /Report a problem/); assert.doesNotMatch(none, /mailto:/);
+  const set = L.page("/privacy", {RW_SUPPORT_EMAIL:"help@beyondrep.test"});
+  assert.match(set, /mailto:help@beyondrep\.test/);
+  assert.equal(L.contactEmail({RW_SUPPORT_EMAIL:"<x>@evil"}), "", "invalid values ignored");
+});
+
+test("privacy claims match the code", () => {
+  const p = L.page("/privacy", {});
+  assert.match(read("ai-provider.js"), /api\.openai\.com|openai/); assert.match(p, /OpenAI/);
+  assert.match(read("ai-provider.js"), /anthropic/); assert.match(p, /Anthropic/);
+  assert.match(read("barcode.js") + read("server.js"), /openfoodfacts/); assert.match(p, /Open Food Facts/);
+  assert.match(read("public/diagnostics.js"), /RETENTION_DAYS = 90/); assert.match(p, /up to 90 days/);
+  assert.match(read("coach-memory-store.js"), /MAX_MESSAGES_PER_CONV = 400/); assert.match(p, /latest 400 messages/);
+  assert.match(read("coach-memory-store.js"), /SESSION_MS = 90 \* 24/); assert.match(p, /up to 90 days/);
+  assert.match(read("coach-memory-store.js"), /scrypt/); assert.match(p, /salted hash/);
+  assert.match(read("mobile/guided-native.ts"), /requiresOnDeviceRecognition: true/); assert.match(p, /on-device speech recognition/);
+  assert.match(read("public/app.js"), />Delete account & all data</); assert.match(p, /Delete account &amp; all data/);
+  for (const label of ["Save backup to Files", "Share anonymous diagnostics", "Report a problem", "Delete all data"]) assert.ok(read("public/app.js").includes(label), label);
+});
+
+test("terms carry the safety, AI, beta, subscription and governing-law sections", () => {
+  const t = L.page("/terms", {});
+  for (const h of ["Not medical advice", "AI Coach", "Beta versions", "Subscriptions", "Governing law"]) assert.match(t, new RegExp(`<h2>${h}</h2>`));
+  assert.match(t, /State of Georgia/); assert.match(t, /Robert Richards/);
+});
+
+test("the server serves them before the app fallback, with a no-script policy, and Settings links them", () => {
+  const s = read("server.js");
+  assert.ok(s.indexOf("LEGAL_PAGES.page(p)") > 0 && s.indexOf("LEGAL_PAGES.page(p)") < s.indexOf('if (!fs.existsSync(f)) f = path.join(PUB, "index.html")'));
+  assert.match(s, /default-src 'none'; style-src 'self'/);
+  assert.match(read("public/app.js"), /href="\/privacy"/); assert.match(read("public/app.js"), /href="\/terms"/);
+});

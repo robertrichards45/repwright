@@ -22,6 +22,7 @@ const { createOwnerAutomationStore } = require("./owner-automation-store");
 const { createRepairPipeline } = require("./repair-manager");
 const { CODEX_AUDIT_FINDINGS } = require("./repair-agent");
 const { UNIFIED_REALTIME_TOOLS } = require("./public/coach-unified-tools");
+const LEGAL_PAGES = require("./legal-pages");
 const requestGate = createRequestGate(process.env);
 if (requestGate.invalid.length) console.warn("AI paused: invalid limit settings:", requestGate.invalid.join(", "));
 
@@ -1061,6 +1062,10 @@ const server = http.createServer(async (req, res) => {
       res.writeHead(200, headersWith({...headers, "Content-Length":SW_STAMPED.body.length}));
       return res.end(req.method === "HEAD" ? undefined : SW_STAMPED.body);
     }
+    // Privacy Policy, Terms of Use and Support: public pages for App Store Connect, TestFlight and Settings.
+    const legal = LEGAL_PAGES.page(p);
+    if (legal) return send(res, 200, req.method === "HEAD" ? "" : legal, "text/html; charset=utf-8", {"Cache-Control":"no-cache",
+      "Content-Security-Policy":"default-src 'none'; style-src 'self'; img-src 'self'; base-uri 'none'; form-action 'none'"});
     let f = path.normalize(path.join(PUB, p === "/" ? "index.html" : p));
     if (!f.startsWith(PUB + path.sep)) return send(res, 403, "Forbidden", "text/plain");
     if (!fs.existsSync(f)) f = path.join(PUB, "index.html");
