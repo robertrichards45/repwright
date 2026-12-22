@@ -2125,6 +2125,7 @@ function render() {
   // Logging a set re-draws the workout, and the content above can change height (the warm-up folds away after the
   // first working set). Keep the exercise you were working on where it was, instead of landing somewhere else.
   const trainAnchor = r==="train"&&lastRoute==="train" ? trainRenderAnchor() : null;
+  const eventDraft = r === "event" && lastRoute === "event" ? captureEventDraft() : null;
   $("#view").innerHTML = v();
   if(r==="train")holdSetEntryDuringAddition();
   if (r === "coach") {
@@ -2135,6 +2136,7 @@ function render() {
   try { window.RWLearn?.decorate?.(r); } catch {}
   if (r === "review" && p) void renderWeeklyCoachReview(p);
   if (bodyDraft) RWBody.restoreDraft(document,bodyDraft);
+  if (eventDraft) restoreEventDraft(eventDraft);
   if(odometerDrafts?.size)restoreTrainOdometerDrafts(odometerDrafts);
   if(trainAnchor){
     const card=document.getElementById("ex-"+trainAnchor.uid);
@@ -14112,7 +14114,31 @@ VIEWS.event = () => {
     ${bal ? `<p class="small" style="margin:0;${bal.status === "ok" ? "" : "color:var(--warn)"}">${esc(bal.message)}</p>` : ""}</section>`; })() : `<p class="small mute">Add your age in your fitness profile to see heart-rate zones.</p>`}
   <p class="small mute">This is a training outline from BeyondRep rules, not a medical or professional assessment.</p></div>`;
 };
+// The event form is redrawn when stored state finishes loading or a status refresh arrives. Fields the person has
+// changed but not saved are kept across those redraws (like the Body and Coach drafts); saving or removing the
+// event forgets them, so the form then shows what was saved.
+const EVENT_DRAFT_FIELDS = ["evType", "evDate", "evKm", "evMin", "evLift", "evTarget"];
+function captureEventDraft() {
+  const out = {};
+  for (const id of EVENT_DRAFT_FIELDS) { const el = document.getElementById(id); if (el?.dataset.touched === "1") out[id] = el.value; }
+  return Object.keys(out).length ? out : null;
+}
+function restoreEventDraft(draft) {
+  for (const [id, value] of Object.entries(draft)) {
+    const el = document.getElementById(id);
+    if (!el) continue;
+    if (el.tagName === "SELECT" && ![...el.options].some(o => o.value === value)) continue;
+    el.value = value; el.dataset.touched = "1";
+  }
+  const row = document.getElementById("evLiftRow");
+  if (row) row.hidden = document.getElementById("evType")?.value !== "strength-milestone";
+}
+function touchEventFields(...ids) { for (const id of ids) { const el = document.getElementById(id); if (el) el.dataset.touched = "1"; } }
+function forgetEventDraft() { for (const id of EVENT_DRAFT_FIELDS) document.getElementById(id)?.removeAttribute("data-touched"); }
 VIEWS.event.after = () => {
+  const markTouched = e => { if (EVENT_DRAFT_FIELDS.includes(e.target?.id)) e.target.dataset.touched = "1"; };
+  $("#eventForm").addEventListener("input", markTouched);
+  $("#eventForm").addEventListener("change", markTouched);
   $("#eventForm").onsubmit = async e => {
     e.preventDefault();
     const event = $("#evType").value, date = $("#evDate").value;
@@ -14121,7 +14147,7 @@ VIEWS.event.after = () => {
     const tv = Number($("#evTarget")?.value), targetLb = tv > 0 ? Math.round(($("#evTarget").dataset.unit === "kg" ? tv / KG : tv) * 10) / 10 : null;
     if (event === "strength-milestone" && (!$("#evLift").value || !targetLb)) return toast("Choose the lift and your goal weight.");
     S.eventGoal = {event, date, recentKm:km, recentMin:$("#evMin").value, saved:Date.now(), ...(event === "strength-milestone" ? {liftId:$("#evLift").value, targetLb} : {})};
-    await saveState(); render(); toast("Event saved");
+    forgetEventDraft(); await saveState(); render(); toast("Event saved");
   };
   $("#evType").addEventListener("change", () => { $("#evLiftRow").hidden = $("#evType").value !== "strength-milestone"; });
   $("#evBuild")?.addEventListener("click", () => {
@@ -14141,12 +14167,13 @@ VIEWS.event.after = () => {
   document.querySelectorAll("[data-ev-idea]").forEach(btn => btn.addEventListener("click", () => {
     $("#evType").value = btn.dataset.evIdea; $("#evDate").value = btn.dataset.evDate;
     $("#evLiftRow").hidden = btn.dataset.evIdea !== "strength-milestone";
-    if (btn.dataset.evLift) { $("#evLift").value = btn.dataset.evLift; $("#evTarget").value = btn.dataset.evTarget; }
+    if (btn.dataset.evLift) { $("#evLift").value = btn.dataset.evLift; $("#evTarget").value = btn.dataset.evTarget; touchEventFields("evLift", "evTarget"); }
+    touchEventFields("evType", "evDate");
     $("#evType").scrollIntoView({block:"center"}); toast("Filled in. Check the date, then save.");
   }));
-  $("#evNext")?.addEventListener("click", () => { $("#evDate").value = ""; $("#evDate").focus(); toast("Choose your next event and date."); });
-  $("#evClear")?.addEventListener("click", async () => { delete S.eventGoal; await saveState(); render(); });
-  $("#evUseLog")?.addEventListener("click", () => { const b = window.RWEventPrep.bestRecentEffort(cardioEfforts(), "run"); if (b) { const mi = $("#evKm").dataset.unit === "mi"; $("#evKm").value = Math.round((mi ? b.km / 1.609344 : b.km) * 100) / 100; $("#evMin").value = Math.round(b.seconds / 6) / 10; } });
+  $("#evNext")?.addEventListener("click", () => { $("#evDate").value = ""; touchEventFields("evDate"); $("#evDate").focus(); toast("Choose your next event and date."); });
+  $("#evClear")?.addEventListener("click", async () => { delete S.eventGoal; forgetEventDraft(); await saveState(); render(); });
+  $("#evUseLog")?.addEventListener("click", () => { const b = window.RWEventPrep.bestRecentEffort(cardioEfforts(), "run"); if (b) { const mi = $("#evKm").dataset.unit === "mi"; $("#evKm").value = Math.round((mi ? b.km / 1.609344 : b.km) * 100) / 100; $("#evMin").value = Math.round(b.seconds / 6) / 10; touchEventFields("evKm", "evMin"); } });
 };
 VIEWS.diagnostics = () => `<div class="stack"><h1>Detected problems</h1>
   <p class="small mute">BeyondRep records errors, failed saves, AI stalls and Coach voice cut-offs it can detect, with a likely cause. It stays on this phone,

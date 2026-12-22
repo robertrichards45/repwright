@@ -245,5 +245,6 @@ jobs:
             test/coach_concurrency_accept.py \
             test/coach_midworkout_resilience_accept.py \
             test/guided_feedback_confirm_accept.py \
-            test/storage_reconnect_accept.py || remaining_status=$?
+            test/storage_reconnect_accept.py \
+            test/event_form_draft_accept.py || remaining_status=$?
           test "$intro_status" = 0 && test "$remaining_status" = 0
