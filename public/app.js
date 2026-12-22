@@ -96,7 +96,10 @@ let S = {settings:{...SETTINGS0}, profile:JSON.parse(JSON.stringify(RW.DEFAULT_P
 let PROGS = {}, SESS = [], ACTIVE = null, FOOD = {}, WATER = null, FAST = null, FAVS = null, FMEALS = null, CHAT = [], bodyReminder = null, workoutReminders = null, workoutReminderPresets = null, workoutTargets=null;
 let SERVER = {ai:false, checked:false, online:navigator.onLine};
 // Header buttons (no inline handlers, so the strict Content-Security-Policy can block inline script).
-document.addEventListener("click", e => { const nav = e.target.closest?.("header [data-nav]"); if (nav) location.hash = nav.dataset.nav; });
+// Header buttons go to their screen; on that screen already, they scroll back to its top instead of doing nothing.
+document.addEventListener("click", e => { const nav = e.target.closest?.("header [data-nav]"); if (!nav) return;
+  if (route() === nav.dataset.nav && !routeArg()) { window.scrollTo({top:0, behavior:matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth"}); $("#view")?.scrollTo?.({top:0}); }
+  else location.hash = nav.dataset.nav; });
 // RW-P53.05: experimental features the server has switched off (RW_DISABLED_FEATURES).
 const featureOff = name => Array.isArray(SERVER.disabled) && SERVER.disabled.includes(name);
 const saveState = (strict = false) => {
@@ -1991,6 +1994,8 @@ function render() {
   $("#tabs").style?.setProperty?.("--tab-count", String(TABS.length));
   $("#tabs").innerHTML = TABS.map(([k, l]) => `<a href="#${k}" class="${active === k ? "on" : ""}" ${active === k ? 'aria-current="page"' : ""}>${ic(k)}<span>${l}</span></a>`).join("");
   const p = prog(); $("#weekChip").textContent = p ? `Week ${curWeek()} of ${p.weeksTotal}` : "No program";
+  // Header shortcuts to the screen already open are marked as the current page, like the tab bar; tapping one scrolls up.
+  for (const b of document.querySelectorAll("header [data-nav]")) { if (b.dataset.nav === r && !routeArg()) b.setAttribute("aria-current", "page"); else b.removeAttribute("aria-current"); }
   // The notice follows the reported connection state, not the last server answer, so a dropped connection
   // shows at once and a restored one never leaves a stale notice behind.
   $("#netDot").hidden = noticeHidden();
@@ -14120,7 +14125,7 @@ VIEWS.subscriptions = () => {
       <p class="small mute" style="margin:0">Permanently deletes your BeyondRep workouts, programs, nutrition logs, Coach memory, and disconnects this device session. Type <b>DELETE</b> to confirm.</p>
       <label class="f">Confirmation<input type="text" id="deleteAccountConfirmInput" autocomplete="off" placeholder="Type DELETE"></label>
       <p id="deleteAccountStatus" class="small" role="status" style="margin:0;color:var(--warn)" hidden></p>
-      <div class="row"><button type="button" class="btn pri" id="deleteAccountBtn" style="background:var(--acc)">Delete account & local data</button></div>
+      <div class="row"><button type="button" class="btn pri" id="deleteAccountBtn" style="background:#b4232f;border-color:#b4232f;color:#fff">Delete account & local data</button></div>
     </div>
   </div>`;
 };
@@ -18672,6 +18677,7 @@ VIEWS.coach.after = () => {
     return;
   }
   if(v){field.value="";coachDraftStore("");ask(v,{typedHere:e.isTrusted});}
+  else field.focus();   // An empty Send opens the keyboard instead of doing nothing.
 }; };
 function reviewCoachBuilder(intent,request){
   const profile=S.profile, allowedMinutes=Array.from({length:23},(_,i)=>10+i*5), allowedDays=[1,2,3,4,5,6,7];
@@ -32405,7 +32411,8 @@ document.addEventListener("click", async e => {
     case "removeWorkoutTarget": confirmRemoveWorkoutTarget(b.dataset.goal);break;
     case "calNav": { const n = trainingDate(); const m = calMonth || new Date(n.getFullYear(), n.getMonth(), 1); calMonth = new Date(m.getFullYear(), m.getMonth() + +b.dataset.d, 1); render(); break; }
     case "calcMode": calc.mode = b.dataset.m; render(); break;
-    case "calcBump": calc.target = Math.max(0, (+calc.target || 0) + +b.dataset.d); $("#calcBody").innerHTML = calcBody(); break;
+    // The field holds text; a number here made the plate math throw, so −10/−5/+5/+10 did nothing.
+    case "calcBump": calc.target = String(Math.max(0, (+calc.target || 0) + +b.dataset.d)); $("#calcBody").innerHTML = calcBody(); break;
     case "exportCsv": download(`beyondrep-sets-${ymd()}.csv`, exportSetsCsv(), "text/csv"); break;
     case "exportFeedbackCsv": await exportPrivateTrainingNotes(b); break;
     case "openAlice": native({type:"openAlice"}); break;
@@ -32531,6 +32538,7 @@ document.addEventListener("click", async e => {
     case "fuelDay": { if(foodDraft?.saving)break;clearFoodDraft();const d = parseYmd(fuelDate); d.setDate(d.getDate() + +b.dataset.d); if (ymd(d) <= ymd()) { fuelDate = ymd(d); fuelFollowsToday = fuelDate === ymd(); } render(); break; }
     case "mealText": {
       const text=$("#mealText").value.trim().slice(0,1200);
+      if(!text){$("#mealText").focus();toast("Describe what you ate first, then tap Estimate.");break;}
       if(text&&!foodDraft?.saving&&foodDraft?.stage!=="loading"){
         clearFoodDraft();foodDraft={day:fuelDate,today:fuelFollowsToday,text,stage:"text"};
         void estimateFoodDraft(foodDraft);
@@ -32819,7 +32827,8 @@ document.addEventListener("click", async e => {
     case "liveCoach": liveCoach(); break;
     case "connectAIDevice": if(SERVER.deviceAccessEnabled)await connectAIOnDevice(); break;
     case "disconnectAIDevice": if(SERVER.deviceAccessEnabled)await disconnectAIOnDevice(); break;
-    case "previewCoachVoice": if(route()==="settings"&&routeArg()==="coach")liveCoach(true); break;
+    // Shown on Settings and on Settings › Coach; it used to work only on the second, so on Settings it did nothing.
+    case "previewCoachVoice": if(route()==="settings")liveCoach(true); break;
     case "guideStart": guide.open(); break;
     case "guideResume": {
       if(!e.isTrusted||!A||!b.isConnected||!b.closest("#view")||document.hidden||route()!=="train"||$("#sheet"))break;

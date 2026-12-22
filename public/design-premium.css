@@ -508,7 +508,7 @@ main :is(.card,.fp-card)>h3:first-child::before{content:"";position:absolute;lef
 /* Workout for today: muscle picks */
 .today-muscles{display:flex;flex-wrap:wrap;gap:8px}
 .today-muscles .chip{min-height:44px;min-width:44px;padding:0 14px;border-radius:999px;border:1px solid rgba(255,255,255,.14);background:rgba(255,255,255,.04);color:inherit;font:inherit;font-weight:600;cursor:pointer}
-.today-muscles .chip.on{background:var(--acc);border-color:var(--acc);color:#fff}
+.today-muscles .chip.on{background:var(--acc);border-color:var(--acc);color:var(--acc-ink,#fff)}
 /* Warm-up and cool-down as cards in the workout flow */
 .phase-card h3{margin:0}
 .phase-card .phase-steps{margin:0;padding-left:22px;display:grid;gap:10px}
@@ -821,10 +821,10 @@ details.plan-locks[open]>summary{color:inherit}
 }
 [data-theme="amoled"] header.top{background:rgba(0,0,0,.88)}
 [data-theme="amoled"] nav.tabs{background:rgba(0,0,0,.95)}
-[data-accent="silver"]{--pv-crimson:#94a3b8;--pv-crimson-soft:rgba(148,163,184,.16);--acc:#cbd5e1;--pv-acc-text:#e2e8f0}
+[data-accent="silver"]{--pv-crimson:#94a3b8;--pv-crimson-soft:rgba(148,163,184,.16);--acc:#cbd5e1;--acc-ink:#111318;--pv-acc-text:#e2e8f0}
 [data-accent="cobalt"]{--pv-crimson:#3b82f6;--pv-crimson-soft:rgba(59,130,246,.16);--acc:#3b82f6;--pv-acc-text:#93c5fd}
-[data-accent="emerald"]{--pv-crimson:#10b981;--pv-crimson-soft:rgba(16,185,129,.16);--acc:#10b981;--pv-acc-text:#6ee7b7}
-[data-accent="amber"]{--pv-crimson:#f59e0b;--pv-crimson-soft:rgba(245,158,11,.16);--acc:#f59e0b;--pv-acc-text:#fcd34d}
+[data-accent="emerald"]{--pv-crimson:#10b981;--pv-crimson-soft:rgba(16,185,129,.16);--acc:#10b981;--acc-ink:#062b1f;--pv-acc-text:#6ee7b7}
+[data-accent="amber"]{--pv-crimson:#f59e0b;--pv-crimson-soft:rgba(245,158,11,.16);--acc:#f59e0b;--acc-ink:#2a1a00;--pv-acc-text:#fcd34d}
 [data-density="compact"] .card,[data-density="compact"] .fp-card{padding:11px 12px;gap:8px}
 [data-density="compact"] .li{padding-block:8px;min-height:42px}
 [data-density="compact"] .stack{gap:8px}

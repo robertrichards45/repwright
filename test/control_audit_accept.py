@@ -43,7 +43,7 @@ SEED = r"""async()=>{
 SNAPSHOT = """async()=>{const out={};for(const s of ['kv','programs','sessions','meals','clips','progressPhotos']){try{out[s]=await RWDB.all(s);}catch{out[s]=[];}}return out;}"""
 RESTORE = """async(snap)=>{for(const [s,rows] of Object.entries(snap)){try{await RWDB.clear(s);}catch{} for(const [k,v] of rows){try{await RWDB.put(s,k,v);}catch{}}}}"""
 HOOKS = r"""()=>{
- window.__audit={events:[]}; const ev=t=>window.__audit.events.push(t);
+ window.__audit={events:[]}; window.__auditMark=1; const ev=t=>window.__audit.events.push(t);
  const f=window.fetch; window.fetch=function(u,...a){ev('fetch:'+String(u).slice(0,60));return f.call(this,u,...a);};
  window.open=(u)=>{ev('open:'+u);return null;}; window.print=()=>ev('print');
  if(navigator.share)navigator.share=async()=>{ev('share');}; else navigator.share=async()=>{ev('share');};
@@ -56,7 +56,7 @@ ENUM = r"""(scope)=>{
  const root=scope==='sheet'?document.querySelector('#sheet'):document;
  if(!root)return [];
  const vis=el=>{const r=el.getBoundingClientRect(),cs=getComputedStyle(el);return r.width>0&&r.height>0&&cs.visibility!=='hidden'&&cs.display!=='none'&&!el.closest('[hidden],[aria-hidden=true],[inert]')&&parseFloat(cs.opacity)>0.05;};
- const lum=c=>{const m=c.match(/[\d.]+/g);if(!m)return null;const [r,g,b,a=1]=m.map(Number);if(a<0.05)return null;const f=v=>{v/=255;return v<=0.03928?v/12.92:Math.pow((v+0.055)/1.055,2.4)};return {L:0.2126*f(r)+0.7152*f(g)+0.0722*f(b),a};};
+ const lum=c=>{const srgb=/^color\(srgb/.test(c);const m=c.replace(/^color\(srgb/,'').match(/[\d.]+/g);if(!m)return null;let [r,g,b,a=1]=m.map(Number);if(srgb){r*=255;g*=255;b*=255;}if(a<0.05)return null;const f=v=>{v/=255;return v<=0.03928?v/12.92:Math.pow((v+0.055)/1.055,2.4)};return {L:0.2126*f(r)+0.7152*f(g)+0.0722*f(b),a};};
  const bgOf=el=>{for(let p=el;p;p=p.parentElement){const cs=getComputedStyle(p);if(cs.backgroundImage&&cs.backgroundImage!=='none')return null;const l=lum(cs.backgroundColor);if(l&&l.a>0.6)return l.L;}return lum(getComputedStyle(document.body).backgroundColor)?.L??0;};
  const sel='button, [role=button], a[href], summary, select, input[type=checkbox], input[type=radio], [data-act]';
  const inScope=el=>scope==='sheet'?true:!el.closest('#sheet');
@@ -70,7 +70,7 @@ ENUM = r"""(scope)=>{
    const svg=el.querySelector('svg'), svgEmpty=svg&&!svg.innerHTML.replace(/undefined/g,'').trim();
    return {i,tag:el.tagName.toLowerCase(),act:el.dataset.act||'',id:el.id||'',href:el.getAttribute('href')||'',text:text.slice(0,60),label:label.replace(/\s+/g,' ').trim().slice(0,60),
      contrast:contrast&&Math.round(contrast*10)/10,fontSize:parseFloat(cs.fontSize),svgEmpty:!!svgEmpty,disabled:!!el.disabled||el.getAttribute('aria-disabled')==='true',
-     cls:[...el.classList].slice(0,3).join('.')};
+     cls:[...el.classList].slice(0,3).join('.'), current:el.getAttribute('aria-current')==='page'};
  });
 }"""
 PICK = r"""([scope,i])=>{
@@ -83,7 +83,10 @@ PICK = r"""([scope,i])=>{
 }"""
 STATE = """()=>({hash:location.hash, sheet:!!document.querySelector('#sheet'), sheetHtml:(document.querySelector('#sheet')?.innerHTML||'').length,
   view:(document.querySelector('#view')?.innerHTML||'').length, toast:!!document.querySelector('.toast:not([hidden]), #toast:not(:empty)'),
-  dialog:!!document.querySelector('dialog[open]'), focus:document.activeElement?.tagName, events:[...(window.__audit?.events||[])], mut:window.__audit?.mut||0})"""
+  dialog:!!document.querySelector('dialog[open]'), focus:['BUTTON','A','SUMMARY','BODY'].includes(document.activeElement?.tagName)?'':(document.activeElement?.tagName||'')+'#'+(document.activeElement?.id||'')+'|'+(document.activeElement?.textContent||'').slice(0,20), events:[...(window.__audit?.events||[])], mut:window.__audit?.mut||0,
+  scroll:[window.scrollY,...[...document.querySelectorAll('#view, #view *, #sheet, #sheet *')].filter(e=>e.scrollTop>0||e.scrollLeft>0).slice(0,20).map(e=>e.scrollTop+e.scrollLeft)].join(','),
+  inputs:[...document.querySelectorAll('input, textarea, select')].map(e=>e.type==='checkbox'||e.type==='radio'?(e.checked?'1':'0'):e.value).join('\u0001'),
+  audio:[...document.querySelectorAll('audio')].some(a=>!a.paused), mark:window.__auditMark===1})"""
 
 def name_problem(c):
     if c["disabled"]: return None
@@ -155,6 +158,7 @@ async def main():
                 if c["disabled"] or c["tag"] in ("select",) or (c["href"] and c["href"].startswith("http")): continue
                 if c["tag"] == "input": continue
                 if c["href"] and c["href"].lstrip("#") == ("today" if r == "train-active" else r): continue   # the tab for the screen already open
+                if c.get("current"): continue   # a shortcut to the screen already open (aria-current="page")
                 await fresh(r)
                 if opener is not None:
                     if await tap("view", opener) != "ok": continue
@@ -171,6 +175,7 @@ async def main():
                 except Exception: after = {**before, "hash":"(navigated)"}
                 findings["clicked"] += 1
                 did = (after["hash"] != before["hash"] or after["sheet"] != before["sheet"] or after["sheetHtml"] != before["sheetHtml"] or
+                       after.get("scroll") != before.get("scroll") or (before.get("mark") and not after.get("mark")) or after.get("inputs") != before.get("inputs") or after.get("focus") != before.get("focus") or after.get("audio") or
                        after["view"] != before["view"] or after["toast"] or after["dialog"] or len(after["events"]) > len(before["events"]) or side or after["mut"] > before["mut"] + 2)
                 if len(errs) > e0: findings["errors"].append({"where":where, "control":sig(c), "error":errs[-1]})
                 if not did: findings["dead"].append({"where":where, "control":sig(c)})
