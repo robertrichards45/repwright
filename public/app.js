@@ -1680,14 +1680,14 @@ window.addEventListener("rw-watch-action", event => { void handleWatchAction(eve
 // Watch Coach is a live request/reply, not a queued workout control. The phone is the authority.
 let watchCoachBusy = false;
 const watchCoachSeen = new Set();
-let watchCoachVoiceReply = null, watchCoachVoiceAbort = null;
+let watchCoachVoiceReply = null, watchCoachVoiceAbort = null, watchCoachReview = null;
 function clearWatchCoachSpokenReply() {
   watchCoachVoiceAbort?.abort(); watchCoachVoiceAbort = null; watchCoachVoiceReply = null;
   if (window.RW_NATIVE?.watchCoachVoice) native({type:"watchCoachVoiceClear"});
 }
 async function handleWatchCoachRequest(detail) {
   if (!window.RW_NATIVE?.watchCoach || !/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(detail?.id || "")) return;
-  const reply = (text, ok = false, speakable = ok) => {
+  const reply = (text, ok = false, speakable = ok, ownReview = null) => {
     let line = String(text).trim();
     // The existing voice endpoint accepts at most 500 characters. The exact same text is displayed and spoken.
     if (line.length > 500) line = line.slice(0,497).replace(/\s+\S*$/, "") + "…";
@@ -1696,26 +1696,27 @@ async function handleWatchCoachRequest(detail) {
       const entry = watchCoachVoiceReply = {id:detail.id,text:line,scope:chatScope,expires:Date.now()+60000,used:false};
       setTimeout(() => { if (watchCoachVoiceReply === entry) clearWatchCoachSpokenReply(); },60000);
     }
-    // A change waiting for a yes can be confirmed or cancelled on the Watch itself.
-    const waiting = pendingCoachChange();
+    const waiting = ownReview && canAct(ownReview) && pendingCoachChange() === ownReview ? ownReview : null;
+    if (waiting) watchCoachReview = {waiting, scope:chatScope, workoutId, key:reviewKey, expires:Date.now()+30000};
     native({type:"watchCoachReply", id:detail.id, text:line, ok, speakable:canSpeak,
       ...(waiting ? {confirmId:waiting.id, confirmTitle:String(waiting.title || "this change").slice(0, 80)} : {})});
   };
-  // Tell the shell this page is running, so it doesn't answer from its read-only fallback.
+  // Tell the shell the account-scoped Coach page received this request.
   native({type:"watchCoachAck", id:detail.id});
   if (watchCoachSeen.has(detail.id)) return;
   watchCoachSeen.add(detail.id);
   if (watchCoachSeen.size > 100) watchCoachSeen.delete(watchCoachSeen.values().next().value);
   const words = typeof detail.text === "string" ? detail.text.trim() : "";
   const chatScope = coachChatKey();
-  const current = () => {
-    if (chatScope === "chat:locked" || coachChatKey() !== chatScope || !appLoaded || !Number.isFinite(detail.at) || Math.abs(Date.now() - detail.at) > 20000 ||
-        S.settings.coachMicMuted || coachBusy || coachChangeBusy || pendingCoachChange() || coachChangeQuestion ||
-        coachToolQueue || $("#sheet") || nativeGuidedCaptureId) return false;
-    if (!detail.workoutId) return true;
-    const live = watchSummary().live;
-    return String(ACTIVE?.id || "") === detail.workoutId && String(live?.key || "") === detail.key;
-  };
+  const workoutId = String(ACTIVE?.id || ""), reviewKey = workoutId ? String(watchSummary().live?.key || "") : "";
+  const canAct = (expectedReview=null) =>
+    chatScope !== "chat:locked" && coachChatKey() === chatScope && appLoaded && !document.hidden &&
+    Number.isFinite(detail.at) && Math.abs(Date.now() - detail.at) <= 20000 &&
+    !S.settings.coachMicMuted && !coachBusy && !coachChangeBusy && pendingCoachChange() === expectedReview &&
+    !coachChangeQuestion && !coachToolQueue && !$("#sheet") && !nativeGuidedCaptureId &&
+    String(ACTIVE?.id || "") === workoutId &&
+    (workoutId ? detail.workoutId === workoutId && detail.key === reviewKey && String(watchSummary().live?.key || "") === reviewKey : !detail.workoutId);
+  const current = () => canAct();
   const canRead = () => {
     if (chatScope === "chat:locked" || coachChatKey() !== chatScope || !appLoaded || !Number.isFinite(detail.at) || Math.abs(Date.now() - detail.at) > 20000 ||
         coachBusy || coachChangeBusy || pendingCoachChange() || coachChangeQuestion || coachToolQueue || $("#sheet")) return false;
@@ -1725,17 +1726,22 @@ async function handleWatchCoachRequest(detail) {
   };
   if (!words || words.length > 400) return reply("Invalid request. Ask again.");
   if (detail.changeId && (detail.answer === "confirm" || detail.answer === "cancel")) {
-    const waiting = pendingCoachChange();
-    if (!waiting || waiting.id !== detail.changeId) return reply("That change is no longer waiting. Ask Coach again.");
-    if (watchCoachBusy || coachChangeBusy) return reply("Coach is busy. Try again in a moment.");
+    const ticket = watchCoachReview, waiting = pendingCoachChange();
+    if (!ticket || !waiting || ticket.waiting !== waiting || waiting.id !== detail.changeId ||
+        ticket.scope !== chatScope || ticket.workoutId !== workoutId || ticket.key !== reviewKey ||
+        Date.now() > ticket.expires || !canAct(waiting) || watchCoachBusy)
+      return reply("That Watch review is no longer valid. Confirm or cancel on your iPhone.");
+    watchCoachReview = null; // Consume once, before crossing any async boundary.
     watchCoachBusy = true;
     try {
-      if (detail.answer === "cancel") { await cancelCoachChange(waiting.id); return reply("Cancelled. Nothing changed.", true); }
-      const result = await confirmCoachChange(waiting.id, true);
-      const saved = CHAT.find(m => m.change?.id === waiting.id)?.change;
-      if (result?.ok === false || saved?.status !== "saved") return reply(result?.message || "That change couldn't be saved. Check your iPhone.");
-      const said = [...CHAT].reverse().find(m => m.role === "assistant" && !m.change && m.content)?.content || "Saved.";
-      return reply(String(said).slice(0, 480), true);
+      if (detail.answer === "cancel") {
+        await cancelCoachChangeOnce(waiting.id);
+        return reply(coachChatKey() === chatScope && waiting.status === "cancelled"
+          ? "Cancelled. Nothing changed." : "Could not verify cancellation. Check your iPhone.", coachChatKey() === chatScope && waiting.status === "cancelled");
+      }
+      const result = await confirmCoachChangeOnce(waiting.id, true);
+      const saved = coachChatKey() === chatScope && waiting.status === "saved" && result?.ok === true;
+      return reply(saved ? "Saved." : "Could not verify that change. Check your iPhone.", saved);
     } finally { watchCoachBusy = false; if (route() === "coach") render(); }
   }
   const readQuestion = typeof coachIsQuestion === "function" && coachIsQuestion(words);
@@ -1759,7 +1765,8 @@ async function handleWatchCoachRequest(detail) {
       const result = await coachVoiceChange(words, {localOnly:true, watchGuard:current});
       if (result?.text) {
         const review = result.pending || pendingCoachChange() || coachChangeQuestion || window.__rwProposal;
-        return reply(result.text + (review ? " Confirm it here or on your iPhone." : ""), !review, true);
+        const owned = result.reviewId && pendingCoachChange()?.id === result.reviewId ? pendingCoachChange() : null;
+        return reply(result.text + (review ? (owned && canAct(owned) ? " Confirm it here or on your iPhone." : " Review and confirm on your iPhone.") : ""), !review, true, owned);
       }
     }
     if (!(current() || (readQuestion && canRead()))) return reply("Your workout or Coach changed. Check your iPhone and ask again.");
@@ -1788,11 +1795,12 @@ async function handleWatchCoachRequest(detail) {
       if (actionCalls.length && typeof coachExecuteUnifiedTool === "function") {
         const results = [];
         for (const call of actionCalls.slice(0, 3)) {
+          if (!current() || controller.signal.aborted) break;
           results.push(await coachExecuteUnifiedTool(call.tool, call));
         }
         const summary = results.map(r => r?.text).filter(Boolean).join(" ") || extracted.text;
         const hasPending = results.some(r => r?.pending);
-        return reply(summary + (hasPending ? " Confirm it here or on your iPhone." : ""), !hasPending, true);
+        return reply(summary + (hasPending ? " Review and confirm on your iPhone." : ""), !hasPending, true);
       }
       const answer = String(extracted.text || "").trim();
       if (!answer) return reply("Coach did not return a usable answer. Ask on your iPhone.");
@@ -1804,7 +1812,6 @@ async function handleWatchCoachRequest(detail) {
   } finally { watchCoachBusy = false; }
 }
 window.addEventListener("rw-watch-coach-request", event => { void handleWatchCoachRequest(event.detail); });
-document.addEventListener?.("visibilitychange", () => { if (document.hidden) pushWatchCoachContext(); });
 async function handleWatchCoachVoice(detail) {
   if (!window.RW_NATIVE?.watchCoachVoice || !/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(detail?.id || "")) return;
   const reply = (audio,error="") => native({type:"watchCoachVoiceReply", id:detail.id, audio,error});
@@ -1867,29 +1874,11 @@ function pushLiveActivity() {
 }
 function pushWatchSummary() {
   if (!window.RW_NATIVE?.watch || !appLoaded) return;
-  pushWatchCoachContext();
   try {
     const summary = watchSummary(), text = JSON.stringify(summary);
     if (text === lastWatchSummary) return;
     lastWatchSummary = text;
     native({type:"watchSummary", ...summary});
-  } catch {}
-}
-// What the shell may use to answer a Watch question read-only while this page is suspended in the background:
-// the consent decision and a short, current picture of training. Shared only with the shell, kept in its memory.
-let lastWatchCoachContext = "";
-function pushWatchCoachContext() {
-  if (!window.RW_NATIVE?.watchCoach || !appLoaded) return;
-  try {
-    const consent = aiReady() && hasAiConsent(SERVER.provider) && coachChatKey() !== "chat:locked";
-    const recent = SESS.slice(0, 4).map(x => `${x.name} on ${ymd(new Date(x.start))}`).join("; ");
-    const goals = (S.profile?.goals || []).join(", ");
-    const system = consent ? [`You are ${S.settings.coachName || "Coach"}, the user's BeyondRep fitness coach.`, `Today is ${trainingDay()}. Units: ${S.settings.units}.`,
-      goals ? `Goals: ${goals}.` : "", coachWorkoutContext(prog()), recent ? `Recent workouts: ${recent}.` : ""].filter(Boolean).join("\n").slice(0, 5500) : "";
-    const text = JSON.stringify([consent, SERVER.provider, system]);
-    if (text === lastWatchCoachContext) return;
-    lastWatchCoachContext = text;
-    native({type:"watchCoachContext", consent, provider:SERVER.provider || "openai", system});
   } catch {}
 }
 window.addEventListener("rw-watch-reachability", e => {
@@ -23107,7 +23096,10 @@ async function coachPost(q, content, extra = null) {
   if (coachReplay) q = null;      // re-checking an earlier request: don't repeat the athlete's words
   if (content && coachCapture){
     coachCapture.said.push(content);
-    if(coachChangeHandlers.get(extra?.change?.id)?.workoutTrace)coachCapture.offered=true;
+    if(coachChangeHandlers.get(extra?.change?.id)?.workoutTrace){
+      coachCapture.offered=true;
+      if(extra.change?.status==="pending")coachCapture.offeredReviewId=extra.change.id;
+    }
   }
   const trace=!coachCapture&&coachChangeHandlers.get(extra?.change?.id)?.workoutTrace&&coachWorkoutTraceText(q)&&coachWorkoutTraceText(content)?
     RWDB.coachTroubleshooting("read").catch(()=>null):null;
@@ -25190,7 +25182,7 @@ async function coachVoiceTurn(words, {confirm = false, temporaryGym, localOnly =
     if (refused) return {text:capture.said.join(" ").replace(/\s+/g, " ").slice(0, 600), saved:false, pending:false};
     return null;
   }
-  return {text:capture.said.join(" ").replace(/\s+/g, " ").slice(0, 600), saved:capture.saved, pending:!!pendingCoachChange() || !!coachChangeQuestion,temporaryGymReply:pending?.spokenGymReview===true};
+  return {text:capture.said.join(" ").replace(/\s+/g, " ").slice(0, 600), saved:capture.saved, pending:!!pendingCoachChange() || !!coachChangeQuestion,reviewId:capture.offeredReviewId,temporaryGymReply:pending?.spokenGymReview===true};
 }
 // Guided Coach picks up the updated workout; a running rest timer is left alone and the cue waits for it.
 function coachResumeGuided() {

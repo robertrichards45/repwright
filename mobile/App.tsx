@@ -14,7 +14,7 @@ import Constants from 'expo-constants';
 import { outdoorRunCommand } from './run-native';
 import { nativeMusicAvailable, nativeMusicCommand } from './music-native';
 import { nativeLiveActivityAvailable, syncLiveActivity, liveActivityEnabled } from './live-activity-native';
-import { nativeWatchAvailable, sendToWatch, onWatchAction, watchStatus, watchSendCause, takePendingWatchActions, watchQueueAvailable, onWatchActionsPending, onWatchHeartRate, startWatchWorkout, watchCoachAvailable, onWatchCoachRequest, completeWatchCoach, answerWatchCoachDirect, type WatchCoachContext, watchCoachVoiceAvailable, onWatchCoachVoice, completeWatchCoachVoice, clearWatchCoachVoice } from './watch-native';
+import { nativeWatchAvailable, sendToWatch, onWatchAction, watchStatus, watchSendCause, takePendingWatchActions, watchQueueAvailable, onWatchActionsPending, onWatchHeartRate, startWatchWorkout, watchCoachAvailable, onWatchCoachRequest, completeWatchCoach, watchCoachVoiceAvailable, onWatchCoachVoice, completeWatchCoachVoice, clearWatchCoachVoice } from './watch-native';
 import { isHealthDataAvailable, requestAuthorization, queryQuantitySamples, saveWorkoutSample, WorkoutActivityType, authorizationStatusFor, deleteObjects, queryWorkoutSamples } from '@kingstinct/react-native-healthkit';
 import { listenOnce, playGuidedCue, stopGuidedNative, stopGuidedPlayback, listenForCoachWake, stopCoachWake, requestCoachWakePermission, resetWakeBackoff } from './guided-native';
 import { purchaseSubscription, restoreSubscriptions } from './storekit-native';
@@ -125,7 +125,6 @@ export default function App() {
   const ready = useRef(false);
   // Watch Coach: the web app acknowledges a request at once; without that, its page is suspended (BeyondRep in the
   // background) and the shell answers read-only from the context the app last shared. Memory only, never stored.
-  const watchCoachCtx = useRef<WatchCoachContext | null>(null);
   const watchCoachAcks = useRef(new Map<string, ReturnType<typeof setTimeout>>());
   const musicGeneration = useRef(0);
   const musicBusy = useRef(false);
@@ -178,19 +177,18 @@ export default function App() {
     // Taps the watch queued while the phone was out of reach wait in the module until the web app is ready.
     const stopWatchQueue = WATCH ? onWatchActionsPending(() => deliverWatchQueue()) : () => {};
     // Live heart rate only matters while BeyondRep is in front (it's recorded with the sets being logged).
-    const answerDirect = (request: { id: string; text: string; answer: string }) => {
-      if (request.answer) { completeWatchCoach(request.id, 'Open BeyondRep on your iPhone to confirm that change.', false); return; }
-      const controller = new AbortController(), timer = setTimeout(() => controller.abort(), 14000);
-      void answerWatchCoachDirect(APP_ORIGIN, APP_PASS, watchCoachCtx.current, request.text, controller.signal)
-        .then(text => completeWatchCoach(request.id, text, true, false))
-        .catch(() => completeWatchCoach(request.id, 'Coach could not answer right now. Open BeyondRep on your iPhone and ask again.', false))
-        .finally(() => clearTimeout(timer));
-    };
+    // The page owns the current account and AI consent. A suspended page
+    // must not cause a second provider request from cached personal context.
+    const watchCoachUnavailable = (id: string) =>
+      completeWatchCoach(id, 'Open BeyondRep on your iPhone and ask again.', false);
     const stopWatchCoach = WATCH && watchCoachAvailable ? onWatchCoachRequest(request => {
-      if (!ready.current || !ref.current) { answerDirect(request); return; }
+      if (!ready.current || !ref.current) { watchCoachUnavailable(request.id); return; }
+      const timer = setTimeout(() => {
+        watchCoachAcks.current.delete(request.id);
+        watchCoachUnavailable(request.id);
+      }, 1500);
+      watchCoachAcks.current.set(request.id, timer);
       emitGuided('rw-watch-coach-request', request);
-      // The page answers "watchCoachAck" right away when it is running; a suspended page never does.
-      watchCoachAcks.current.set(request.id, setTimeout(() => { watchCoachAcks.current.delete(request.id); answerDirect(request); }, 1500));
     }) : () => {};
     const stopWatchVoice = WATCH && watchCoachVoiceAvailable ? onWatchCoachVoice(request => {
       if (ready.current && ref.current) emitGuided('rw-watch-coach-voice', request);
@@ -213,7 +211,7 @@ export default function App() {
       if (state === 'background' && ready.current) emitGuided('rw-app-background');
     });
     void Linking.getInitialURL().then(link).catch(() => {});
-    return () => { mounted = false; ready.current = false; urls.remove(); tapped.remove(); stopWatch(); stopWatchQueue(); stopWatchCoach(); stopWatchVoice(); clearWatchCoachVoice(); stopWatchHr(); appState.remove(); stopGuidedNative(); };
+    return () => { mounted = false; ready.current = false; urls.remove(); tapped.remove(); stopWatch(); stopWatchQueue(); stopWatchCoach(); for (const t of watchCoachAcks.current.values()) clearTimeout(t); watchCoachAcks.current.clear(); stopWatchVoice(); clearWatchCoachVoice(); stopWatchHr(); appState.remove(); stopGuidedNative(); };
   }, [checkIn, emitGuided, deliverWatchQueue]);
 
   const onMessage = useCallback(async (e: WebViewMessageEvent) => {
@@ -466,10 +464,6 @@ export default function App() {
           if (t && e.nativeEvent.url?.split('#')[0] === APP_URL) { clearTimeout(t); watchCoachAcks.current.delete(m.id); }
           break;
         }
-        case 'watchCoachContext':
-          if (WATCH && e.nativeEvent.url?.split('#')[0] === APP_URL && typeof m.system === 'string')
-            watchCoachCtx.current = { consent: m.consent === true, provider: typeof m.provider === 'string' ? m.provider.slice(0, 20) : 'openai', system: m.system.slice(0, 6000), at: Date.now() };
-          break;
         case 'watchCoachReply': {
           if (!WATCH || !watchCoachAvailable || e.nativeEvent.url?.split('#')[0] !== APP_URL) break;
           const t = typeof m.id === 'string' ? watchCoachAcks.current.get(m.id) : undefined;
