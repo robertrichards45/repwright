@@ -239,7 +239,7 @@ test('behavioral E2E: askCloudCoach executes read -> follow-up unifiedTools -> c
   assert.equal(pausedW.ok,true);assert.equal(pausedW.saved,true);assert.ok(kv.get('active').pausedAt>0);
   const resumedW=await ctx.coachExecuteUnifiedTool('workout',{action:'resume'});
   assert.equal(resumedW.ok,true);assert.equal(resumedW.saved,true);assert.equal(kv.get('active').pausedAt,undefined);
-  ctx.coachUndoTurn=async()=>{ctx.ACTIVE.exercises[0].sets[0].done=false;kv.set('active',ctx.ACTIVE);};
+  ctx.coachUndoTurn=async()=>{ctx.ACTIVE.exercises[0].sets[0].done=false;kv.set('active',ctx.ACTIVE);ctx.CHAT.push({role:'assistant',content:'Undone: Bench press, set 1 is unfinished again.'});};
   ctx.ACTIVE.exercises[0].sets[0].done=true;
   const undoneW=await ctx.coachExecuteUnifiedTool('workout',{action:'undo'});
   assert.equal(undoneW.ok,true);assert.equal(undoneW.saved,true);assert.equal(kv.get('active').exercises[0].sets[0].done,false);
@@ -558,4 +558,28 @@ test('schedule travel and easier_today ask through the same reviewed questions, 
   ctx.ACTIVE={id:'w1'};
   const busy=await ctx.coachExecuteUnifiedTool('schedule',{action:'easier_today',feeling:['sore']});
   assert.equal(busy.ok,false);assert.match(busy.text,/workout in progress/);assert.equal(calls.length,2);
+});
+
+test('workout undo reports what Coach really did: an undone change is saved, nothing to undo is not',async()=>{
+  const RWCoachUnifiedTools=require('../public/coach-unified-tools.js');
+  const CHAT=[];let next='';
+  const ctx=vm.createContext({
+    Date,Math,Number,String,Array,Object,JSON,Promise,Set,Map,RegExp,Error,
+    window:{RWCoachUnifiedTools},RWCoachActions:require('../public/coach-actions.js'),S:{settings:{}},CHAT,ACTIVE:null,
+    pendingCoachChange:()=>null,render:()=>{},prog:()=>null,
+    coachUndoTurn:async()=>{if(next)CHAT.push({role:'assistant',content:next});},
+    coachRunCommand:async()=>{throw new Error('coachRunCommand must never be called by structured tools');},
+  });
+  vm.runInContext(app.slice(app.indexOf('async function coachExecuteUnifiedTool('),app.indexOf('const COACH_READS')),ctx);
+  next='Undone. Your plan is back the way it was.';
+  const undone=await ctx.coachExecuteUnifiedTool('workout',{action:'undo'});
+  assert.equal(undone.ok,true);assert.equal(undone.saved,true);assert.match(undone.text,/^Undone/);
+  next='I don’t have a recent Coach change to undo. Earlier plan versions are in Plan, under Edit history. Nothing changed.';
+  const none=await ctx.coachExecuteUnifiedTool('workout',{action:'undo'});
+  assert.equal(none.ok,false);assert.equal(none.saved,false);assert.match(none.text,/Nothing changed/);
+  next='Nothing was undone. The plan changed since.';
+  assert.equal((await ctx.coachExecuteUnifiedTool('workout',{action:'undo'})).ok,false);
+  next='';
+  const silent=await ctx.coachExecuteUnifiedTool('workout',{action:'undo'});
+  assert.equal(silent.ok,false);assert.equal(silent.text,'Nothing was undone.');
 });
