@@ -31818,34 +31818,35 @@ document.addEventListener("click", async e => {
     case "noteDel": { S.notes[b.dataset.ex] = notesFor(b.dataset.ex).filter(x => x.id !== b.dataset.id); await saveState(); notesSheet(b.dataset.ex); render(); break; }
     case "missedSkip": { S.missedDismissed = S.missedDismissed || {}; S.missedDismissed[b.dataset.key] = b.dataset.dow.split(",").map(Number); await saveState(); render(); toast("Kept the plan as is"); break; }
     case "dismissOnboardingChecklist": { S.settings.onboardingChecklistDismissed = true; await saveState(); render(); break; }
+    // Re-balance week: each workout missed earlier this week moves to the next open day of this week only. It called
+    // an undefined function (so it threw), and its old version moved the days for the whole block, not this week.
     case "adaptiveReschedule": {
-      const p = activeProg();
+      const p = prog();
       if (!p) { toast("Choose or build a program first."); break; }
       const missed = missedThisWeek() || [];
       if (!missed.length) { toast("No missed workouts to re-balance this week."); break; }
-      const priorProg = JSON.parse(JSON.stringify(p));
-      const wk = curWeek();
-      const blk = blockFor(p, wk);
-      const days = blk?.days || [];
-      const todayDow = (trainingDate().getDay() + 6) % 7;
-      const openDows = [0,1,2,3,4,5,6].filter(d => d >= todayDow && !days.some(x => x.dow === d && isLift(x)));
-      const adapt = window.RWAdaptiveSchedule?.restructureWeek?.({
-        missedSessions: missed.map(m => ({ id: String(m.d.dow), name: m.d.name })),
-        remainingDays: openDows.map(d => DOW[d]),
-      });
-      let moved = 0;
-      const missedDows = new Set(missed.map(m => m.d.dow));
+      const wk = curWeek(), todayIdx = (trainingDate().getDay() + 6) % 7;
+      const loggedToday = SESS.some(x => trainingDay(new Date(x.start)) === trainingDay());
+      const taken = new Set((blockFor(p, wk)?.days || []).filter(d => dayHasWork(d)).map(d => d.dow));
+      const open = [0,1,2,3,4,5,6].map(i => (i + 1) % 7).filter(dow => (dow + 6) % 7 >= todayIdx && !taken.has(dow) && !((dow + 6) % 7 === todayIdx && loggedToday));
+      let next = p, moved = [];
       for (const m of missed) {
-        const targetDow = openDows[moved];
-        if (targetDow === undefined) break;
-        const entry = days.find(x => x.dow === m.d.dow && x.name === m.d.name);
-        if (entry) { entry.dow = targetDow; moved++; }
+        const to = open[moved.length];
+        if (to === undefined) break;
+        const plan = RWCoachActions.planDayMove(next, {from:m.d.dow, to, scope:"week", currentWeek:wk, week:wk});
+        if (plan.invalid || !plan.next) continue;
+        next = plan.next; moved.push(`${m.d.name} → ${DOWL[to]}`);
       }
-      if (!moved) { toast("No open days left this week — try one missed session today."); break; }
-      await RWDB.put("programs", p.id, p);
+      if (!moved.length) { toast("No open days left this week — try one missed session today."); break; }
+      const expected = JSON.stringify(p);
+      const result = await coachProgramWrite(p.id, expected, next.blocks, "Re-balance week");
+      if (!result.ok) { toast(result.message || "Couldn’t re-balance the week. Nothing changed."); break; }
       render();
-      const msg = adapt?.summary || `Re-balanced ${moved} missed workout${moved === 1 ? "" : "s"} onto remaining open days.`;
-      toast(msg, async () => { PROGS[priorProg.id] = priorProg; await RWDB.put("programs", priorProg.id, priorProg); render(); });
+      const back = JSON.stringify(result.stored);
+      toast(`This week only: ${moved.join(", ")}.`, async () => {
+        const undo = await coachProgramWrite(p.id, back, JSON.parse(expected).blocks, "Undo re-balance week");
+        toast(undo.ok ? "Week restored." : (undo.message || "Couldn’t undo. Check Plan.")); render();
+      });
       break;
     }
     case "pauseStart": S.pause = {from:Date.now(), why:$("#pauseWhy").value.trim()}; await saveState(); toast("Program paused"); go("today"); break;
