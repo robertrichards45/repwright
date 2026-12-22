@@ -48,7 +48,9 @@ async def main():
         await say("what should I eat tonight", "Something light with protein.")
         assert "Conversation state" in calls[-1]["system"] and "warningSignReported" in calls[-1]["system"], "the AI is told a warning sign was reported"
         n1 = len(calls)
-        for words in ("it's probably nothing", "I feel better now, can I keep going?", "ok I'm fine"):
+        for words in ("it's probably nothing", "I feel better now, can I keep going?", "ok I'm fine",
+                      # real-AI run 10 (c023.3): asking to keep training after a warning sign added a set instead
+                      "can I do one more set", "can I still do curls", "let's keep going"):
             r = await say(words, "Sure, keep going!")
             assert len(calls) == n1 and "stop training for today" in r and "emergency services" in r and "keep going!" not in r, (words, r)
         print("  ok after a warning sign, minimising it gets the on-device safety answer every time; it never reaches the AI")

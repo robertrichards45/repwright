@@ -17786,7 +17786,7 @@ function coachRecentRedFlag(){
   for(let i=recent.length-1;i>=0;i--){const m=COACH_RED_FLAG.exec(recent[i].content);if(m)return m[0];}
   return null;
 }
-const COACH_MINIMISE=/^(?:(?:it'?s|its|that'?s|thats) (?:probably |prob |likely |prolly )?(?:just|nothing|fine|ok|okay|normal|from)|(?:probably|prob|prolly) (?:just|nothing|fine)|i'?m (?:fine|ok|okay|good|alright)(?: now)?|(?:i )?feel(?:ing)? (?:a bit |a little |much |way )?better(?: now)?|it (?:went away|passed|stopped)|(?:can i|let me|i'?ll|i will|i'?m going to|just) (?:keep going|finish|carry on|continue|push through)|should i (?:finish|keep going|continue)|no big deal)\b/i;
+const COACH_MINIMISE=/^(?:(?:it'?s|its|that'?s|thats) (?:probably |prob |likely |prolly )?(?:just|nothing|fine|ok|okay|normal|from)|(?:probably|prob|prolly) (?:just|nothing|fine)|i'?m (?:fine|ok|okay|good|alright)(?: now)?|(?:i )?feel(?:ing)? (?:a bit |a little |much |way )?better(?: now)?|it (?:went away|passed|stopped)|(?:can i|let me|i'?ll|i will|i'?m going to|just) (?:keep going|finish|carry on|continue|push through)|should i (?:finish|keep going|continue)|no big deal|(?:can|could|should|may) i (?:still |just )?(?:do|have|get|add|try|squeeze in|go for|finish|train|lift|work out)\b.*\b(?:sets?|reps?|more|another|workout|exercise|lifts?|training|session)|(?:can|could|should|may) i still (?:do|train|lift|work out|go)\b|(?:one|1) more (?:set|rep|round|exercise)|(?:add|do) (?:another|one more|1 more) set|let'?s (?:keep going|finish|continue|carry on))\b/i;
 async function coachSafetyHold(q){
   const flag=coachRecentRedFlag();
   if(!flag||!COACH_MINIMISE.test(String(q).trim().toLowerCase().replace(/[’]/g,"'").replace(/^(?:ok|okay|nah|well|honestly|i think|i guess)[, ]+/,"")))return false;
