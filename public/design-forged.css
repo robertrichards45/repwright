@@ -280,3 +280,7 @@ table.imp td:first-child{width:auto}
 /* A button-styled disclosure keeps room for its chevron (it used to sit on top of the label's last letters). */
 details>summary.btn:not(:has(svg)){padding-right:36px}
 details>summary.btn:not(:has(svg))::after{right:14px}
+/* Adjust today → Short on time: the minutes picker, its unit and Fit it share one line without clipping. */
+.adj-short>select{flex:0 0 auto;width:auto;min-width:5.5rem}
+.adj-short>span{flex:1 1 auto;min-width:0}
+.adj-short>.btn{flex:0 0 auto;white-space:nowrap}
