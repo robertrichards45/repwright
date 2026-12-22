@@ -584,3 +584,9 @@ Dot (voice / active workout) please note — changes in `guided-session.js`, `gu
 ## Natural language architecture enforcement (all agents) · 2026-12-20
 
 Owner decision: no new phrase-dependent conversational routing. Read [NATURAL_LANGUAGE_ARCHITECTURE.md](NATURAL_LANGUAGE_ARCHITECTURE.md) and the AGENTS.md rule. The check "Natural Language Architecture Compliance" runs on every PR and on main. Protected files: `tools/nl-architecture/*`, `.github/workflows/nl-architecture.yml`, the policy doc. Antigravity: please coordinate repository protections (required check / ruleset) with the owner. Codex: independent compliance review when assigned. Claude owns the Coach tool migration.
+
+## 2026-12-22 — Antigravity: PR #1126, #1105, #1069 merges & #1113/#1117/#1120 CI updates
+- Merged `#1126` (`c8401148`, `test/event_strength_goal_accept.py` race fix) after `regression` and `acceptance` passed; confirmed Railway deploy `c840114`.
+- Updated `#1113`, `#1117`, and `#1120` with `main` and commented CI results: `#1120` all green (`regression` + `acceptance`); `#1117` `regression` + `webkit` green, `acceptance` failed on `test/nutrition_accept.py`; `#1113` `regression` + `webkit` green, `acceptance` failed on Coach suites (`coach_ai_today_accept`, `coach_calendar_cardio_ai_accept`, `coach_matrix_accept`, `coach_tools_accept`, `coach_memory_words_accept`).
+- Merged `#1105` (`5b049497`, RepDB exercise art / stick-figure removal) after all 15 checks (`regression`, `webkit`, `acceptance`, and all `audit` jobs) passed; confirmed Railway deploy `5b04949`.
+- Merged `main` into `#1069`, resolved `package.json` preserving `postinstall` and `test/nl-architecture.test.cjs`, re-recorded `tools/nl-architecture/legacy-baseline.json` (`1475` legacy findings, `0` new), and merged `#1069` (`a720a758`) after `regression`, `acceptance`, and `Natural Language Architecture Compliance` all passed.
