@@ -30,6 +30,7 @@ const { webBuildFingerprint, minNativeVersion, appFiles, stampServiceWorker } = 
 const { coachAudio, guidedSpeech, speechModel, previewCue, recurringCueSpec } = require("./coach-voice");
 const { startCoachCall } = require("./live-coach");
 const MODEL_CHECK = require("./model-compare");
+const COST_PROBE = require("./cost-probe");
 const SWITCHES = require("./feature-switches").featureSwitches();
 if (SWITCHES.unknown.length) console.warn("Ignored unknown RW_DISABLED_FEATURES:", SWITCHES.unknown.join(", "));
 const { createResearchLookup, publicResearch, programmingEvidence } = require("./training-research");
@@ -919,6 +920,15 @@ const server = http.createServer(async (req, res) => {
         }
         if (p === "/api/model-check") {
           if (PROVIDER.name !== "openai") return send(res, 503, {error:"The model check needs OpenAI."});
+          if (COST_PROBE.isProbe(body)) {
+            if (!oidcClaims) return send(res, 403, {error:"This paid measurement runs only from the repository's own test workflow."});
+            try {
+              const result = await COST_PROBE.runProbe(body, PROVIDER);
+              budgetOutcome = "billed";
+              budgetCharge = reservation.estimate;
+              return send(res, 200, result, "application/json", {"Cache-Control":"no-store"});
+            } catch (e) { return send(res, e?.status === 400 ? 400 : 502, {error:String(e?.message || "Probe failed.").slice(0, 200)}); }
+          }
           const check = MODEL_CHECK.parseRequest(body);
           if (check.error) return send(res, 400, {error:check.error});
           const started = Date.now();
