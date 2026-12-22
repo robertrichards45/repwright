@@ -203,3 +203,88 @@ main .studio-hero h1:not(:has(*)),main .studio-hero h2{background:linear-gradien
 /* UI-32 · Workout dock tool buttons (Coach, Music, How the set felt) used the small 40 px button style, under the
    44 px touch-target minimum, on every phone when no rest timer was running. */
 .thumbbar.train-dock .train-dock-tools .btn{min-height:44px}
+
+/* Scan your gym (#scan): photo thumbnails, the reviewed equipment list and save choices. */
+.scan-gym .h3{font-size:calc(17px * var(--ts,1));margin:0}
+.scan-actions .btn{display:inline-flex;align-items:center;justify-content:center;gap:8px;flex:1 1 150px}
+.scan-thumbs{list-style:none;margin:0;padding:0;display:grid;grid-template-columns:repeat(auto-fill,minmax(96px,1fr));gap:10px}
+.scan-thumbs li{display:flex;flex-direction:column;gap:6px}
+.scan-thumbs img{width:100%;aspect-ratio:1;object-fit:cover;border-radius:12px;border:1px solid var(--line)}
+.scan-checks label{flex:1 1 220px}
+.scan-item{display:flex;align-items:center;gap:10px;min-height:44px}
+.scan-item input{width:20px;height:20px;flex:0 0 auto;accent-color:var(--acc)}
+.scan-seen{color:var(--acc);font-weight:600;margin-left:auto;white-space:nowrap}
+.scan-more summary{cursor:pointer;min-height:44px;display:flex;align-items:center;font-weight:600}
+#scanGym .scan-unit select{width:auto;min-width:110px;max-width:160px;align-self:flex-start}
+#scanGym [data-scan-max]{width:100%;max-width:220px;align-self:flex-start}
+#scanGym [data-scan-name]{width:100%;max-width:360px;align-self:flex-start}
+.scan-error:empty,#scanNote:empty{display:none}
+.scan-error{color:var(--warn)}
+
+/* UI-33 · Dropdowns sized to their choices. A labelled select used to stretch across the whole card (324 px on an
+   iPhone, 654 px on a wide screen) even for "lb"/"kg" or "1–7", and grew taller when a neighbouring field wrapped.
+   It now fits its longest option, never narrower than about 176 px or the column it sits in, never wider than it. */
+label.f>select{justify-self:start;align-self:start;width:auto;min-width:min(100%,11rem);max-width:100%}
+select.fit-select{display:block;width:auto;flex:0 1 auto;min-width:min(100%,11rem);max-width:100%}
+/* Short entries (times, dates, numbers) no longer stretch a single value across the whole card. */
+label.f>input:is([type=time],[type=date],[type=number],[inputmode=decimal],[inputmode=numeric]){justify-self:start;width:100%;max-width:14rem}
+/* "Repeat last workout" is a button among link tiles; align its text with the other Today tool tiles. */
+button.qa{text-align:left;font:inherit;color:inherit}
+
+/* UI-34 · Premium pass (owner request 2026-12-22: every page premium and working). */
+/* An inline link inside a sentence keeps the sentence's line height (its tap area comes from ::after). */
+.fp-link.fp-inline{display:inline;min-height:0;padding:0;font-size:inherit;line-height:inherit;color:var(--ink);text-decoration:underline;text-underline-offset:3px}
+/* Today shortcuts: three across never clip a label ("Weekly review") on a phone; the icon sits above the label. */
+@media(max-width:430px){.today-shortcuts a{flex-direction:column;gap:3px;white-space:normal;font-size:calc(13px * var(--ts,1))}}
+/* A list row with a set of buttons: the title keeps a readable width and the buttons wrap beneath it,
+   instead of squeezing the title to one word per line and overlapping its badge. */
+.li .grow{min-width:0}
+.li:has(> .row.wrap){flex-wrap:wrap}
+.li:has(> .row.wrap) > .grow{flex:1 1 12rem}
+/* Coach header on a phone: Settings is an icon button so the name and style line keep their width. */
+@media(max-width:430px){.coach-settings .coach-settings-label{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
+  .coach-settings{min-width:44px;justify-content:center;padding-inline:10px}}
+/* Button groups on a phone: buttons share each line evenly and a button alone on its line spans it, so a group
+   reads as one tidy block instead of a ragged stack of different widths. List rows and chip rows keep their sizes. */
+@media(max-width:520px){
+  #view .row:not(.between):not(:has(> :not(.btn,input[type=file]))) > .btn{flex:1 0 auto;max-width:100%;justify-content:center;text-align:center}
+  .li .row > .btn,.card .row > .btn.ghost[aria-label]:not(:has(*)){flex:0 0 auto}
+}
+/* Settings: help and account destinations as one list card with chevrons (was four cards with "Open" buttons). */
+.settings-links{padding-block:4px}
+.settings-links .li{min-height:60px;color:var(--ink);text-decoration:none;padding-inline:0;gap:12px}
+.settings-links .li:last-child{border-bottom:0}
+.settings-links .li .grow{display:grid;gap:2px}
+.settings-links .li svg{transform:rotate(-90deg);color:var(--mute);flex:0 0 auto}
+/* Guided measurements: compact reorder arrows. */
+.ms-moves{display:flex;gap:6px;flex:0 0 auto}
+.ms-move{min-width:44px;min-height:44px;padding:0;justify-content:center;font-size:calc(18px * var(--ts,1))}
+/* Imported plan preview: the exercise name gets the room; sets and rest stay on one line each. */
+table.imp td.num{white-space:nowrap;text-align:right;padding-inline:8px}
+table.imp td.small{white-space:nowrap;text-align:right;width:1%}
+table.imp td:first-child{width:auto}
+@media(max-width:430px){table.imp,table.imp tbody{display:block;width:100%}
+  table.imp tr{display:grid;grid-template-columns:minmax(0,1fr) auto;column-gap:10px;padding:8px 0;border-bottom:1px solid var(--line)}
+  table.imp td{display:block;padding:0;border:0}
+  table.imp td:first-child{grid-row:1 / span 2;align-self:center}
+  table.imp td.num{grid-column:2;padding:0}
+  table.imp td.small{grid-column:2;padding:0}
+  table.imp td.small:empty{display:none}}
+/* Recovery check-in: 1–5 scales as tap targets instead of number boxes. */
+.rec-scale .seg{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));max-width:22rem}
+.rec-scale-ends{display:flex;justify-content:space-between;max-width:22rem}
+/* Today's workout card: its secondary actions read as buttons (glass chips over the photo), not loose captions. */
+.today-work .fp-work-acts{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;border-top:0;padding-top:6px}
+.today-work .fp-act{justify-content:center;text-align:center;border-radius:12px;padding:0 10px;background:rgba(12,13,16,.58);border:1px solid rgba(255,255,255,.14);-webkit-backdrop-filter:blur(8px);backdrop-filter:blur(8px);transition:border-color .15s,background .15s}
+.today-work .fp-act:hover,.today-work .fp-act:focus-visible{border-color:rgba(255,255,255,.32);background:rgba(20,21,25,.7)}
+/* A button-styled disclosure keeps room for its chevron (it used to sit on top of the label's last letters). */
+details>summary.btn:not(:has(svg)){padding-right:36px}
+details>summary.btn:not(:has(svg))::after{right:14px}
+/* Adjust today → Short on time: the minutes picker, its unit and Fit it share one line without clipping. */
+.adj-short>select{flex:0 0 auto;width:auto;min-width:5.5rem}
+.adj-short>span{flex:1 1 auto;min-width:0}
+.adj-short>.btn{flex:0 0 auto;white-space:nowrap}
+/* Coach: a failed answer stays visible with Try again until it's retried or a new question is sent. */
+.coach-fail{display:flex;align-items:center;gap:12px;padding:12px 14px;border-radius:14px;border:1px solid rgba(255,180,0,.35);background:rgba(255,180,0,.08);font-size:calc(14px * var(--ts,1))}
+.coach-fail>span{flex:1 1 auto;min-width:0}
+.coach-fail>.btn{flex:0 0 auto}

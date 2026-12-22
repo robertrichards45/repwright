@@ -11,11 +11,13 @@ final class WorkoutTracker: NSObject, ObservableObject {
   static let shared = WorkoutTracker()
   @Published private(set) var heartRate: Int?
   @Published private(set) var running = false
+  @Published private(set) var paused = false
   private let store = HKHealthStore()
   private var session: HKWorkoutSession?
   private var builder: HKLiveWorkoutBuilder?
   // The phone workout this session belongs to. Nil while a start from the watch waits for the phone.
   private(set) var workoutId: String?
+  private var pendingWorkoutId: String?
   private var startedAt = Date.distantPast
   private var lastSent = Date.distantPast
 
@@ -29,15 +31,15 @@ final class WorkoutTracker: NSObject, ObservableObject {
     do { try await store.requestAuthorization(toShare: share, read: read); return true } catch { return false }
   }
 
-  func start(workoutId: String?, configuration: HKWorkoutConfiguration? = nil) async {
+  func start(workoutId: String?, activityType: String? = nil, configuration: HKWorkoutConfiguration? = nil) async {
     guard Self.enabled, session == nil else {
       if let workoutId { adopt(workoutId) }
       return
     }
-    guard await authorize() else { return }
+    guard await authorize() else { pendingWorkoutId = nil; return }
     let config = configuration ?? {
       let c = HKWorkoutConfiguration()
-      c.activityType = .traditionalStrengthTraining
+      c.activityType = activityType == "cardio" ? .mixedCardio : .traditionalStrengthTraining
       c.locationType = .indoor
       return c
     }()
@@ -48,7 +50,8 @@ final class WorkoutTracker: NSObject, ObservableObject {
       s.delegate = self
       b.delegate = self
       session = s; builder = b
-      self.workoutId = workoutId
+      self.workoutId = workoutId ?? pendingWorkoutId
+      pendingWorkoutId = nil
       running = true
       let now = Date()
       startedAt = now
@@ -62,6 +65,7 @@ final class WorkoutTracker: NSObject, ObservableObject {
   // The phone's workout started (or was already running): tie this session to it.
   func adopt(_ id: String) {
     if running && workoutId == nil { workoutId = id }
+    else if !running && workoutId == nil { pendingWorkoutId = id }
   }
 
   // A start from the watch that the phone never picked up (BeyondRep not opened) ends after 30 minutes unsaved.
@@ -88,8 +92,20 @@ final class WorkoutTracker: NSObject, ObservableObject {
     if let id { PhoneLink.shared.sendWorkoutEnded(id: id, saved: saved) }
   }
 
+  func pause() {
+    guard running, !paused, let s = session else { return }
+    s.pause()
+    paused = true
+  }
+
+  func resume() {
+    guard running, paused, let s = session else { return }
+    s.resume()
+    paused = false
+  }
+
   private func reset() {
-    session = nil; builder = nil; workoutId = nil; running = false; heartRate = nil
+    session = nil; builder = nil; workoutId = nil; running = false; paused = false; heartRate = nil
   }
 
   fileprivate func heartRateArrived(_ bpm: Int) {
@@ -109,7 +125,12 @@ final class WorkoutTracker: NSObject, ObservableObject {
 
 extension WorkoutTracker: HKWorkoutSessionDelegate {
   nonisolated func workoutSession(_ workoutSession: HKWorkoutSession, didChangeTo toState: HKWorkoutSessionState,
-                                  from fromState: HKWorkoutSessionState, date: Date) {}
+                                  from fromState: HKWorkoutSessionState, date: Date) {
+    Task { @MainActor in
+      if toState == .paused { WorkoutTracker.shared.paused = true }
+      else if toState == .running { WorkoutTracker.shared.paused = false }
+    }
+  }
   nonisolated func workoutSession(_ workoutSession: HKWorkoutSession, didFailWithError error: Error) {
     Task { @MainActor in WorkoutTracker.shared.failed() }
   }

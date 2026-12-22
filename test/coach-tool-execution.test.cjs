@@ -1,13 +1,14 @@
 const test=require('node:test'), assert=require('node:assert/strict'), fs=require('node:fs'), vm=require('node:vm');
-const app=fs.readFileSync(require('node:path').join(__dirname,'../public/app.js'),'utf8');
+const app=fs.readFileSync(require('node:path').join(__dirname,'../public/app.js'),'utf8').replace(/\r\n/g,'\n');
 function harness(perform){
   const source=app.slice(app.indexOf('let coachToolQueue=null;'), app.indexOf('// Hybrid model routing'));
-  const ctx=vm.createContext({Date,pendingCoachChange:()=>ctx.review,coachChangeQuestion:null,
-    coachRunCommand:async text=>{await perform(text,ctx);return {ok:true};}});
+  const ctx=vm.createContext({Date,Set,COACH_TOOL_NAMES:new Set(['timer']),pendingCoachChange:()=>ctx.review,coachChangeQuestion:null,
+    coachPost:async()=>{},
+    coachExecuteUnifiedTool:async(_tool,c)=>{await perform(c.action||c.text,ctx);return {ok:true};}});
   vm.runInContext(source+'\nfunction stopQueued(){coachToolQueue=null;}\nfunction queued(){return coachToolQueue?.rest.length??0;}',ctx);
   return ctx;
 }
-const command=text=>({tool:'command',text});
+const command=text=>({tool:'timer',action:text});
 test('model actions wait for an auto-saved change receipt before running the next action',async()=>{
   const calls=[], ctx=harness(async(text,runner)=>{
     calls.push('start '+text);
@@ -76,4 +77,532 @@ test('courtesy never authorizes a Coach write but explicit conversational approv
     assert.equal(ctx.coachApprovalDirection(text,guided.parse(text)),'confirm',text);
   for(const text of ['no thanks','cancel','not now'])
     assert.equal(ctx.coachApprovalDirection(text,guided.parse(text)),'cancel',text);
+});
+
+test('behavioral E2E: askCloudCoach executes read -> follow-up unifiedTools -> compound timer/workout tools with persisted readback',async()=>{
+  const RWCoachUnifiedTools=require('../public/coach-unified-tools.js');
+  const kv=new Map();
+  kv.set('chat:owner',[]);
+  kv.set('state',{activeProgram:'p1'});
+  kv.set('active',{id:'w1',name:'Upper A',restEnd:0,restFor:'',exercises:[{name:'Bench press',sets:[{done:false}]}]});
+  let failActiveReadback=false;
+  const RWDB={
+    guardsActiveWriteLease:true,
+    compareAndPutActive:async(expected,next,{lease})=>{
+      if(JSON.stringify(kv.get("active"))!==expected||!lease())return false;
+      kv.set("active",JSON.parse(JSON.stringify(next)));return true;
+    },
+    get:async(store,k)=>{
+      if(store==='kv'&&k==='active'&&failActiveReadback)return {id:'w1',name:'Upper A',restEnd:0,restPausedMs:0};
+      const v=kv.get(k);
+      return v===undefined?null:JSON.parse(JSON.stringify(v));
+    },
+    put:async(store,k,val)=>{kv.set(k,JSON.parse(JSON.stringify(val)));return val;},
+    compareAndPutCoachChat:async(expectedJson,next,key)=>{
+      const cur=kv.get(key)||[];
+      if(JSON.stringify(cur)!==expectedJson)return {saved:false,current:cur};
+      kv.set(key,JSON.parse(JSON.stringify(next)));
+      return {saved:true,current:next};
+    },
+  };
+
+  const aiRequests=[];
+  const nativeMsgs=[];
+  const toasts=[];
+  const drafts=[];
+  const startAsk=app.indexOf('async function coachReadTools(');
+  const endAsk=app.indexOf('function openWorkoutEditor(');
+  const startExec=app.indexOf('async function coachExecuteUnifiedTool(');
+  const endExec=app.indexOf('const COACH_READS');
+  assert.ok(startExec>=0&&endExec>startExec&&startAsk>=0&&endAsk>startAsk);
+  const execSlice=app.slice(startExec,endExec);
+  const askSlice=app.slice(startAsk,endAsk);
+
+  const ctx=vm.createContext({
+    Date,Math,Number,String,Array,Object,JSON,Promise,Set,Map,RegExp,Error,setTimeout,clearTimeout,
+    window:{RWCoachUnifiedTools,__rwProposal:null,RW_NATIVE:{},RWMemory:null,RWMemoryClient:null},
+    document:{createElement:()=>({className:'',innerHTML:''}),querySelector:()=>null},
+    navigator:{},
+    location:{hash:'#today'},
+    RWDB,
+    CHAT:kv.get('chat:owner'),
+    ACTIVE:kv.get('active'),
+    S:kv.get('state'),
+    PROGS:{p1:{id:'p1',name:'Strength Base'},p2:{id:'p2',name:'Hypertrophy 4-Day'}},
+    restEnd:0,restFor:'',guidedWrite:false,restControlWrite:false,workoutPhaseWrite:false,
+    equipmentTodayWrite:false,finishingWorkout:false,intervalClockWrite:false,activeSyncBase:null,
+    guidedWorkoutKey:w=>w?JSON.stringify(w):null,waitForLocalActiveWrites:async()=>{},
+    queueOtherWindowRefresh:()=>{},invalidateRestCompletion:()=>{},
+    coachBusy:false,coachToolRun:null,coachReplay:false,coachForceChangeProtocol:false,
+    coachAiTodayPending:null,coachAskingQ:'',coachChangeQuestion:null,
+    COACH_CLAIMED_CHANGE:/\b(changed|updated|saved)\b/i,
+    COACH_CLAIMED_CHANGE_SENTENCES:/\b(?:saved|updated)\b[^.?!]*[.?!]?/gi,
+    COACH_READS:{
+      today:async()=>({workout:ctx.ACTIVE.name,exercises:ctx.ACTIVE.exercises.length}),
+      program:async()=>({active:ctx.PROGS[ctx.S.activeProgram]?.name}),
+    },
+    COACH_SETTING_KEYS:{},
+    COACH_TOOL_NAMES:new Set(['read','command','food_log','setting','nutrition_target','hydration','reminders','gym','autonomy','batch','timer','workout','navigate','music','memory']),
+    coachChatKey:()=>'chat:owner',
+    coachRecentRedFlag:()=>false,
+    coachSystem:()=>'system',
+    coachCloudChange:text=>({content:text||'',change:null}),
+    pendingCoachChange:()=>null,
+    coachPost:async(_who,msg)=>{ctx.CHAT.push({role:'assistant',content:msg});kv.set('chat:owner',JSON.parse(JSON.stringify(ctx.CHAT)));},
+    saveActive:async()=>{kv.set('active',JSON.parse(JSON.stringify(ctx.ACTIVE)));},
+    saveState:async()=>{kv.set('state',JSON.parse(JSON.stringify(ctx.S)));},
+    activateSavedProgramId:id=>{ctx.S.activeProgram=id;},
+    prog:()=>ctx.PROGS[ctx.S.activeProgram],
+    routeName:()=>ctx.location.hash.slice(1),
+    route:()=>ctx.location.hash.slice(1),
+    coachChangeHandlers:new Map(),
+    render:()=>{},
+    native:m=>nativeMsgs.push(m),
+    toast:m=>toasts.push(m),
+    coachDraftStore:q=>drafts.push(q),
+    $:()=>null,
+    askUnwatched:async text=>{
+      if(text==='undo that'){
+        ctx.ACTIVE.exercises[0].sets[0].done=false;
+        kv.set('active',JSON.parse(JSON.stringify(ctx.ACTIVE)));
+        ctx.CHAT.push({role:'assistant',content:'Undid the last set and saved.'});
+      }
+    },
+    aiCall:async payload=>{
+      aiRequests.push(payload);
+      if(aiRequests.length===1){
+        return {text:'```beyondrep-tools\n[{"tool":"read","name":"today"}]\n```'};
+      }
+      return {text:'Starting your 90s rest timer and switching next program.\n```beyondrep-tools\n[{"tool":"timer","action":"start_rest","seconds":90},{"tool":"workout","action":"switch_program","reason":"Hypertrophy"}]\n```'};
+    },
+  });
+  vm.runInContext(execSlice+'\n'+askSlice,ctx);
+
+  // 1. Full multi-turn read -> follow-up unifiedTools:true -> compound timer + workout execution + readback
+  await ctx.askCloudCoach('Check today, start a 90s rest timer, and switch to Hypertrophy');
+  assert.deepEqual(toasts,[]);
+  assert.equal(aiRequests.length,2);
+  assert.equal(aiRequests[0].unifiedTools,true);
+  assert.equal(aiRequests[1].unifiedTools,true);
+  assert.match(aiRequests[1].messages.at(-1).content,/APP DATA.*"workout":"Upper A"/s);
+  assert.ok(kv.get('active').restEnd>Date.now());
+  assert.equal(kv.get('state').activeProgram,'p2');
+  assert.equal(nativeMsgs.some(m=>m.type==='restStart'&&m.seconds===90),true);
+  assert.ok(ctx.CHAT.some(m=>/Started a 90-second rest timer/.test(m.content)));
+  assert.ok(ctx.CHAT.some(m=>/Switched active program to "Hypertrophy 4-Day"/.test(m.content)));
+
+  // 2. Timer lifecycle: extend, pause, resume, reset
+  const ext=await ctx.coachExecuteUnifiedTool('timer',{action:'extend',seconds:30});
+  assert.equal(ext.ok,true);assert.equal(ext.saved,true);
+  const paused=await ctx.coachExecuteUnifiedTool('timer',{action:'pause'});
+  assert.equal(paused.ok,true);assert.ok(kv.get('active').restPausedMs>0);
+  const resumed=await ctx.coachExecuteUnifiedTool('timer',{action:'resume'});
+  assert.equal(resumed.ok,true);assert.ok(kv.get('active').restEnd>Date.now());
+  const reset=await ctx.coachExecuteUnifiedTool('timer',{action:'reset'});
+  assert.equal(reset.ok,true);assert.equal(kv.get('active').restEnd,0);
+
+  // 3. Unverified storage readback fails closed
+  failActiveReadback=true;
+  const failedTimer=await ctx.coachExecuteUnifiedTool('timer',{action:'start_rest',seconds:60});
+  assert.equal(failedTimer.ok,false);
+  assert.equal(failedTimer.saved,false);
+  assert.match(failedTimer.text,/Couldn't verify/);
+  failActiveReadback=false;
+  ctx.ACTIVE=JSON.parse(JSON.stringify(kv.get('active')));
+  const originalGet=RWDB.get;
+  const originalActive=JSON.stringify(ctx.ACTIVE);
+  const pendingNative=nativeMsgs.length;
+  RWDB.get=async (store,key)=>key==='active'?null:originalGet(store,key);
+  const missingReset=await ctx.coachExecuteUnifiedTool('timer',{action:'reset'});
+  assert.equal(missingReset.ok,false,'missing durable readback cannot confirm a reset');
+  assert.equal(missingReset.saved,false);
+  assert.equal(JSON.stringify(ctx.ACTIVE),originalActive,'an unverified reset cannot rewrite the visible workout');
+  assert.equal(nativeMsgs.length,pendingNative,'an unverified reset cannot cancel audio');
+  kv.set('active',JSON.parse(originalActive));
+  RWDB.get=async (store,key)=>key==='active'?{id:'other-workout',restEnd:Date.now()+90_000}:originalGet(store,key);
+  const other=await ctx.coachExecuteUnifiedTool('timer',{action:'start_rest',seconds:60});
+  assert.equal(other.saved,false,'a different workout timer cannot confirm our write');
+  assert.equal(JSON.stringify(ctx.ACTIVE),originalActive);
+  assert.equal(nativeMsgs.length,pendingNative);
+  RWDB.get=originalGet;
+
+  // 4. Concurrent / duplicate tab update guard restores draft without calling AI
+  const priorLen=aiRequests.length;
+  kv.set('chat:owner',[...ctx.CHAT,{role:'assistant',content:'Answered in another tab'}]);
+  await ctx.askCloudCoach('Duplicate tab test');
+  assert.equal(aiRequests.length,priorLen);
+  assert.equal(drafts.at(-1),'Duplicate tab test');
+  assert.match(toasts.at(-1),/another tab/i);
+
+  // 5. Workout pause/resume/undo, navigate, and music status with persisted readback
+  const pausedW=await ctx.coachExecuteUnifiedTool('workout',{action:'pause'});
+  assert.equal(pausedW.ok,true);assert.equal(pausedW.saved,true);assert.ok(kv.get('active').pausedAt>0);
+  const resumedW=await ctx.coachExecuteUnifiedTool('workout',{action:'resume'});
+  assert.equal(resumedW.ok,true);assert.equal(resumedW.saved,true);assert.equal(kv.get('active').pausedAt,undefined);
+  ctx.coachUndoTurn=async()=>{ctx.ACTIVE.exercises[0].sets[0].done=false;kv.set('active',ctx.ACTIVE);ctx.CHAT.push({role:'assistant',content:'Undone: Bench press, set 1 is unfinished again.'});};
+  ctx.ACTIVE.exercises[0].sets[0].done=true;
+  const undoneW=await ctx.coachExecuteUnifiedTool('workout',{action:'undo'});
+  assert.equal(undoneW.ok,true);assert.equal(undoneW.saved,true);assert.equal(kv.get('active').exercises[0].sets[0].done,false);
+  const nav=await ctx.coachExecuteUnifiedTool('navigate',{screen:'library'});
+  assert.equal(nav.ok,true);assert.equal(ctx.location.hash,'#library');
+  const mus=await ctx.coachExecuteUnifiedTool('music',{action:'status'});
+  assert.equal(mus.ok,true);
+});
+
+test('coachRunToolNext clears queue and posts safe error if an action throws',async()=>{
+  const posted=[];
+  const ctx=vm.createContext({
+    Date,Set,
+    COACH_TOOL_NAMES:new Set(['timer']),
+    pendingCoachChange:()=>null,
+    coachChangeQuestion:null,
+    coachPost:async(_w,m)=>posted.push(m),
+    coachExecuteUnifiedTool:async(_tool,c)=>{
+      if(c.action==='boom')throw new Error('storage exploded');
+      posted.push('ran '+c.action);
+      return {ok:true};
+    },
+  });
+  const source=app.slice(app.indexOf('let coachToolQueue=null;'), app.indexOf('// Hybrid model routing'));
+  vm.runInContext(source+'\nfunction getQueue(){return coachToolQueue;}',ctx);
+  await ctx.coachRunToolActions([{tool:'timer',action:'boom'},{tool:'timer',action:'status'}]);
+  assert.equal(ctx.getQueue(),null);
+  assert.equal(posted.length,1);
+  assert.match(posted[0],/error running that step/i);
+});
+
+test('behavioral E2E: body, schedule, set, nutrition, and profile structured tools validate, execute, and verify directly without coachRunCommand',async()=>{
+  const RWCoachUnifiedTools=require('../public/coach-unified-tools.js');
+  const RWCoachActions=require('../public/coach-actions.js');
+  const kv=new Map();
+  kv.set('state',{activeProgram:'p1',profile:{goals:['general'],daysPerWeek:4,sessionMin:45},settings:{units:'lb'}});
+  kv.set('active',{id:'w1',name:'Upper A',exercises:[{uid:'e1',name:'Bench press',sets:[{id:'s1',done:false,w:'185',r:'8'}]}]});
+  const directCalls=[];
+  const RWDB={
+    get:async(_s,k)=>kv.has(k)?JSON.parse(JSON.stringify(kv.get(k))):null,
+    put:async(_s,k,v)=>{kv.set(k,JSON.parse(JSON.stringify(v)));return v;},
+    compareAndPutActive:async(_exp,draft)=>{kv.set('active',JSON.parse(JSON.stringify(draft)));return true;},
+  };
+  const startExec=app.indexOf('async function coachExecuteUnifiedTool(');
+  const endExec=app.indexOf('const COACH_READS');
+  const ctx=vm.createContext({
+    Date,Math,Number,String,Array,Object,JSON,Promise,Set,Map,RegExp,Error,
+    window:{RWCoachUnifiedTools},
+    RW:{FITNESS_GOALS:{strength:'Get stronger',general:'General health'}},
+    RWCoachActions,
+    RWBody:{fields:{weight:['Weight','lb']}},
+    RWDB,ACTIVE:kv.get('active'),S:kv.get('state'),PROGS:{p1:{id:'p1',name:'Base'}},
+    COACH_READS:{body:async()=>({weightLb:182})},
+    guidedWorkoutKey:a=>a?.id||'active',
+    guidedSwapGuard:()=>true,
+    nextOpenSet:()=>({ei:0,e:kv.get('active').exercises[0]}),
+    pendingCoachChange:()=>({status:'pending'}),
+    render:()=>{},saveActive:async()=>{},saveState:async()=>{},pushWatchSummary:()=>{},
+    coachBodyMeasurement:async(_q,r)=>{directCalls.push('body:'+r.key);},
+    coachMissedWorkout:async()=>{directCalls.push('schedule:missed');},
+    coachSavedPortionIntake:async(_q,r)=>{directCalls.push('nutrition:'+r.name);},
+    coachProfileFields:async(_q,r)=>{directCalls.push('profile:'+r.goal);},
+    coachRunCommand:async()=>{throw new Error('coachRunCommand must never be called by structured tools');},
+  });
+  vm.runInContext(app.slice(startExec,endExec),ctx);
+
+  const b=await ctx.coachExecuteUnifiedTool('body',{action:'log',metric:'weight',value:182.5,unit:'lb'});
+  assert.equal(b.ok,true);assert.equal(b.pending,true);
+  const sch=await ctx.coachExecuteUnifiedTool('schedule',{action:'missed',choice:'skip'});
+  assert.equal(sch.ok,true);
+  const st=await ctx.coachExecuteUnifiedTool('set',{action:'log',reps:8,weight:185,unit:'lb',exercise:'Bench press'});
+  assert.equal(st.ok,true);assert.equal(st.saved,true);
+  const nut=await ctx.coachExecuteUnifiedTool('nutrition',{action:'log_saved',foodName:'Oatmeal',meal:'breakfast'});
+  assert.equal(nut.ok,true);assert.equal(nut.pending,true);
+  const prof=await ctx.coachExecuteUnifiedTool('profile',{goal:'strength',avoidAdd:'lunges'});
+  assert.equal(prof.ok,true);assert.equal(prof.pending,true);
+  assert.equal(directCalls.length,4);
+});
+
+test('owner gym workflows: structured body, schedule, workout_edit, profile, timer, and pause/resume bypass coachRunCommand',async()=>{
+  const RWCoachUnifiedTools=require('../public/coach-unified-tools.js');
+  const RWCoachActions=require('../public/coach-actions.js');
+  const kv=new Map();
+  const active={id:'w1',name:'Upper A',restEnd:0,exercises:[{name:'Bench press',sets:[{done:false,w:'185',r:'8'}]}]};
+  const progObj={id:'p1',name:'Base',blocks:[{weeks:[1],days:[{dow:1,name:'Push',items:[{exId:'bench',n:'Bench press',sets:3,reps:'8'}]},{dow:5,name:'Cardio',items:[{exId:'bike',n:'Stationary bike',sets:1,reps:'20 min'}]}]}]};
+  kv.set('state',{activeProgram:'p1',profile:{goals:['hypertrophy'],avoid:''}});
+  kv.set('active',active);
+  const directCalls=[], ranCommands=[];
+  const RWDB={
+    get:async(_s,k)=>kv.has(k)?JSON.parse(JSON.stringify(kv.get(k))):null,
+    put:async(_s,k,v)=>{kv.set(k,JSON.parse(JSON.stringify(v)));return v;},
+  };
+  const startExec=app.indexOf('async function coachExecuteUnifiedTool(');
+  const endExec=app.indexOf('const COACH_READS');
+  const ctx=vm.createContext({
+    Date,Math,Number,String,Array,Object,JSON,Promise,Set,Map,RegExp,Error,
+    window:{RWCoachUnifiedTools},
+    RW:{FITNESS_GOALS:{strength:'Strength',hypertrophy:'Hypertrophy'}},
+    RWBody:{fields:{weight:['Body weight']}},
+    RWCoachActions,
+    EX:[{id:'bench',n:'Bench press'},{id:'db_bench',n:'Dumbbell bench press'}],
+    coachCloudPlanChange:(proposal)=>{directCalls.push(['program_change',proposal]);return {change:{id:'review',title:'Review program change'},content:''};},
+    coachPost:async()=>{},
+    RWDB,ACTIVE:active,S:kv.get('state'),PROGS:{p1:progObj},
+    prog:()=>progObj,curWeek:()=>1,trainingDate:()=>new Date('2026-12-21T12:00:00Z'),
+    pendingCoachChange:()=>({id:'rev-1'}),
+    coachBodyMeasurement:async(_q,r)=>{directCalls.push(['body',r]);},
+    coachRunScheduleRoute:async(route)=>{directCalls.push(['schedule',route]);},
+    coachProfileFields:async(_q,req)=>{directCalls.push(['profile',req]);},
+    offerActiveP:async(_q,p)=>{directCalls.push(['workout_edit',p]);},
+    buildTodayChanges:(w,ops,summary,_q,title)=>({ops,summary,title,draft:w,diff:ops.map(o=>o.op+' '+(o.target||o.exercise))}),
+    coachTodayOpsFromAi:ops=>ops,
+    render:()=>{},
+    saveActive:async()=>{kv.set('active',JSON.parse(JSON.stringify(active)));},
+    saveState:async()=>{},
+    coachRunCommand:async txt=>{ranCommands.push(txt);return {ok:true,posted:[{content:txt}]};},
+  });
+  vm.runInContext(app.slice(startExec,endExec),ctx);
+
+  const b=await ctx.coachExecuteUnifiedTool('body',{action:'log',metric:'weight',value:183,unit:'lb'});
+  assert.equal(b.ok,true);assert.equal(b.pending,true);
+  const sch=await ctx.coachExecuteUnifiedTool('schedule',{action:'move_day',fromDay:'Friday',toDay:'Saturday',scope:'week'});
+  assert.equal(sch.ok,true);assert.equal(sch.pending,true);
+  assert.equal(directCalls.at(-1)[1].request.scope,'week');
+  const swap=await ctx.coachExecuteUnifiedTool('schedule',{action:'swap_days',fromDay:'Friday',toDay:'Saturday',scope:'program'});
+  assert.equal(swap.ok,true);
+  assert.equal(directCalls.at(-1)[1].request.scope,'program');
+  assert.equal(directCalls.at(-1)[1].request.swap,true);
+  const unclear=await ctx.coachExecuteUnifiedTool('schedule',{action:'move_day',fromDay:'Friday',toDay:'Saturday'});
+  assert.equal(unclear.ok,true);
+  assert.equal(directCalls.at(-1)[1].request.scope,null);
+  const noTarget=await ctx.coachExecuteUnifiedTool('schedule',{action:'move_day',fromDay:'Friday'});
+  assert.equal(noTarget.ok,false);
+  const we=await ctx.coachExecuteUnifiedTool('workout_edit',{scope:'today',operations:[{op:'replace',target:'Bench press',replacement:'Dumbbell bench press'}]});
+  assert.equal(we.ok,true);assert.equal(we.pending,true);
+  const pr=await ctx.coachExecuteUnifiedTool('profile',{goal:'strength'});
+  assert.equal(pr.ok,true);assert.equal(pr.pending,true);
+  const pPause=await ctx.coachExecuteUnifiedTool('workout',{action:'pause'});
+  assert.equal(pPause.ok,true);assert.equal(pPause.saved,true);
+  const pResume=await ctx.coachExecuteUnifiedTool('workout',{action:'resume'});
+  assert.equal(pResume.ok,true);assert.equal(pResume.saved,true);
+
+  assert.equal(ranCommands.length,0,'Direct structured handlers must not synthesize English coachRunCommand strings');
+  assert.deepEqual(directCalls.map(x=>x[0]),['body','schedule','schedule','schedule','workout_edit','profile']);
+  const weProg=await ctx.coachExecuteUnifiedTool('workout_edit',{scope:'program',operations:[{op:'swap',exercise:'Bench press',to:'Dumbbell bench press'}]});
+  assert.equal(weProg.ok,true,'Program-wide lift swap reaches the guarded plan review');
+  assert.equal(weProg.saved,false);
+  assert.equal(weProg.pending,true);
+  assert.equal(directCalls.at(-1)[1].operations[0].op,'replace');
+  assert.equal(directCalls.at(-1)[1].scope,'program');
+
+});
+
+test('schedule rest_days, shift_days and deload go to their reviewed handlers without English commands',async()=>{
+  const RWCoachUnifiedTools=require('../public/coach-unified-tools.js');
+  const calls=[], ranCommands=[];
+  let review=null;
+  const startExec=app.indexOf('async function coachExecuteUnifiedTool(');
+  const endExec=app.indexOf('const COACH_READS');
+  const ctx=vm.createContext({
+    Date,Math,Number,String,Array,Object,JSON,Promise,Set,Map,RegExp,Error,
+    window:{RWCoachUnifiedTools},RWDB:{get:async()=>null,put:async()=>null},ACTIVE:null,S:{},PROGS:{},CHAT:[],
+    prog:()=>({id:'p1',blocks:[]}),render:()=>{},pendingCoachChange:()=>review,
+    coachTrainingDays:async(q,r)=>{calls.push(['trainingDays',q,r]);review={id:'r1'};},
+    coachScheduleShift:async(q,r)=>{calls.push(['shift',q,r]);review={id:'r2'};},
+    coachDeload:async(q,r)=>{calls.push(['deload',q,r]);review={id:'r3'};},
+    coachDeloadEvery:async(q,r)=>{calls.push(['deloadEvery',q,r]);ctx.CHAT.push({content:'Every 20th week of your program has already passed. Nothing changed.'});},
+    coachRunCommand:async txt=>{ranCommands.push(txt);return {ok:true};},
+  });
+  vm.runInContext(app.slice(startExec,endExec),ctx);
+  const rest=await ctx.coachExecuteUnifiedTool('schedule',{action:'rest_days',days:['Wednesday','Sunday']});
+  assert.equal(rest.ok,true);assert.equal(rest.pending,true);
+  assert.deepEqual(JSON.parse(JSON.stringify(calls[0])),['trainingDays',null,{dows:[1,2,4,5,6],rest:[3,0]}]);
+  const shift=await ctx.coachExecuteUnifiedTool('schedule',{action:'shift_days',count:-1});
+  assert.equal(shift.ok,true);assert.deepEqual(JSON.parse(JSON.stringify(calls[1])),['shift',null,{shift:-1}]);
+  const week=await ctx.coachExecuteUnifiedTool('schedule',{action:'deload',week:'6'});
+  assert.equal(week.ok,true);assert.deepEqual(JSON.parse(JSON.stringify(calls[2])),['deload',null,{week:6}]);
+  const every=await ctx.coachExecuteUnifiedTool('schedule',{action:'deload',every:20});
+  assert.equal(every.ok,false,'a refusal is not reported as a prepared change');
+  assert.match(every.text,/already passed/);
+  assert.equal(ranCommands.length,0);
+});
+
+test('the active-workout adapter reads the structured reorder positions', () => {
+  const start = app.indexOf('function coachTodayOpsFromAi(ops){');
+  const end = app.indexOf('\n}\n', start) + 3;
+  const ctx = vm.createContext({String, Number, Object, RWCoachActions:{}, S:{settings:{units:'lb'}}});
+  vm.runInContext(app.slice(start, end), ctx);
+  const read = op => JSON.parse(JSON.stringify(ctx.coachTodayOpsFromAi([op])));
+  assert.deepEqual(read({op:'reorder', exercise:'Curl', where:'last'}), [{op:'move_last', exercise:'Curl', why:''}]);
+  assert.deepEqual(read({op:'reorder', exercise:'Curl', where:'before', other:'Row'}), [{op:'order', exercise:'Curl', other:'Row', before:true, why:''}]);
+  assert.deepEqual(read({op:'reorder', exercise:'Curl', where:'swap', other:'Row'}), [{op:'order', exercise:'Curl', other:'Row', why:''}]);
+  assert.deepEqual(read({op:'reorder', exercise:'Curl', where:'after', other:'Row'}), [{op:'?'}]);
+  assert.deepEqual(read({op:'reorder', exercise:'Curl', where:'first'}), [{op:'?'}]);
+  assert.deepEqual(read({op:'order', exercise:'Curl', other:'Row'}), [{op:'order', exercise:'Curl', other:'Row', before:true, why:''}], 'the older shape still means before');
+});
+
+test('nutrition copy_day and clear_day go straight to the reviewed whole-day diary handlers, and an empty day comes back as a refusal',async()=>{
+  const RWCoachUnifiedTools=require('../public/coach-unified-tools.js');
+  assert.equal(RWCoachUnifiedTools.validateToolCall('beyondrep_nutrition',{action:'copy_day'}).ok,true);
+  assert.equal(RWCoachUnifiedTools.validateToolCall('beyondrep_nutrition',{action:'clear_day',date:'yesterday'}).ok,true);
+  assert.equal(RWCoachUnifiedTools.validateToolCall('beyondrep_nutrition',{action:'clear_day',date:'2026-01-02'}).ok,false);
+  assert.equal(RWCoachUnifiedTools.validateToolCall('beyondrep_nutrition',{action:'copy_day',date:'yesterday'}).ok,false);
+  const today=new Date().toISOString().slice(0,10);
+  const meals=new Map([[today,[{id:'m1',name:'Oatmeal',cal:300}]]]);
+  const calls=[];let pending=null;const CHAT=[];
+  const ctx=vm.createContext({
+    Date,Math,Number,String,Array,Object,JSON,Promise,Set,Map,RegExp,Error,
+    window:{RWCoachUnifiedTools},RWCoachActions:require('../public/coach-actions.js'),
+    S:{settings:{nutritionOn:true}},CHAT,
+    RWDB:{get:async(_s,k)=>meals.has(k)?JSON.parse(JSON.stringify(meals.get(k))):null},
+    ymd:d=>d.toISOString().slice(0,10),addDays:(d,n)=>new Date(d.getTime()+n*86400000),
+    pendingCoachChange:()=>pending,render:()=>{},
+    coachFoodDayCopy:async()=>{calls.push('copy');pending={id:'copy'};},
+    coachFoodDayClear:async(_q,bulk,list)=>{calls.push(`clear:${bulk.day}:${list.length}`);pending={id:'clear'};},
+    coachPost:async(_q,text)=>{CHAT.push({role:'assistant',content:text});},
+    coachRunCommand:async()=>{throw new Error('coachRunCommand must never be called by structured tools');},
+  });
+  vm.runInContext(app.slice(app.indexOf('async function coachExecuteUnifiedTool('),app.indexOf('const COACH_READS')),ctx);
+  const copy=await ctx.coachExecuteUnifiedTool('nutrition',{action:'copy_day'});
+  assert.equal(copy.ok,true);assert.equal(copy.pending,true);
+  const clear=await ctx.coachExecuteUnifiedTool('nutrition',{action:'clear_day',date:'today'});
+  assert.equal(clear.ok,true);assert.deepEqual(calls,['copy','clear:today:1']);
+  const empty=await ctx.coachExecuteUnifiedTool('nutrition',{action:'clear_day',date:'yesterday'});
+  assert.equal(empty.ok,false);assert.match(empty.text,/Yesterday’s food diary has nothing to clear/);
+  assert.deepEqual(calls,['copy','clear:today:1']);
+});
+
+test('gym equipment_limit goes straight to the reviewed equipment-limit flow with the scope the user named',async()=>{
+  const RWCoachUnifiedTools=require('../public/coach-unified-tools.js');
+  const v=(a)=>RWCoachUnifiedTools.validateToolCall('beyondrep_gym',{action:'equipment_limit',...a});
+  assert.equal(v({exercise:'leg press',limit:300,unit:'lb'}).ok,true);
+  assert.equal(v({exercise:'leg press',limit:0}).ok,false);
+  assert.equal(v({limit:300}).ok,false);
+  assert.equal(v({exercise:'leg press',limit:300,unit:'stone'}).ok,false);
+  assert.equal(v({exercise:'leg press',limit:300,scope:'forever'}).ok,false);
+  const calls=[];let pending=null;const CHAT=[];
+  const ctx=vm.createContext({
+    Date,Math,Number,String,Array,Object,JSON,Promise,Set,Map,RegExp,Error,
+    window:{RWCoachUnifiedTools},RWCoachActions:require('../public/coach-actions.js'),S:{settings:{}},CHAT,
+    pendingCoachChange:()=>pending,render:()=>{},
+    coachEquipmentCap:async(_q,cap)=>{calls.push(cap);if(cap.cap>1000)CHAT.push({role:'assistant',content:'Give the exact equipment limit. Nothing changed.'});else pending={id:calls.length};},
+    coachRunCommand:async()=>{throw new Error('coachRunCommand must never be called by structured tools');},
+  });
+  vm.runInContext(app.slice(app.indexOf('async function coachExecuteUnifiedTool('),app.indexOf('const COACH_READS')),ctx);
+  const today=await ctx.coachExecuteUnifiedTool('gym',{action:'equipment_limit',exercise:'leg press',limit:300,unit:'lb',scope:'workout'});
+  assert.equal(today.ok,true);assert.equal(today.pending,true);
+  const gym=await ctx.coachExecuteUnifiedTool('gym',{action:'equipment_limit',exercise:'dumbbells',limit:50,unit:'lb',scope:'gym',gymName:'Home Gym'});
+  assert.equal(gym.ok,true);
+  const open=await ctx.coachExecuteUnifiedTool('gym',{action:'equipment_limit',exercise:'cable stack',limit:90,home:true});
+  assert.equal(open.ok,true);
+  assert.deepEqual(JSON.parse(JSON.stringify(calls)),[
+    {exercise:'leg press',cap:300,unit:'lb',home:false,capScope:'active'},
+    {exercise:'dumbbells',cap:50,unit:'lb',home:false,capScope:'gym',gymName:'Home Gym'},
+    {exercise:'cable stack',cap:90,unit:null,home:true}]);
+  const refused=await ctx.coachExecuteUnifiedTool('gym',{action:'equipment_limit',exercise:'leg press',limit:1500,unit:'lb'});
+  assert.equal(refused.ok,false);assert.match(refused.text,/Nothing changed/);
+});
+
+test('set correct_history goes straight to the reviewed history planner with the day, set and values the user named',async()=>{
+  const RWCoachUnifiedTools=require('../public/coach-unified-tools.js');
+  const v=a=>RWCoachUnifiedTools.validateToolCall('beyondrep_set',{action:'correct_history',...a});
+  assert.equal(v({date:'yesterday',exercise:'bench',lastSet:true,weight:185,reps:8}).ok,true);
+  assert.equal(v({date:'monday',renameTo:'Leg Day'}).ok,true);
+  assert.equal(v({date:'2026-01-02',exercise:'bench',setIndex:1,reps:8}).ok,true,'a calendar date names the day too');
+  assert.equal(v({date:'Jan 2',exercise:'bench',setIndex:1,reps:8}).ok,false);
+  assert.equal(v({date:'yesterday',exercise:'bench',reps:8}).ok,false,'needs a set');
+  assert.equal(v({date:'yesterday',exercise:'bench',setIndex:2}).ok,false,'needs a value');
+  assert.equal(v({date:'yesterday',setIndex:2,reps:8}).ok,false,'needs an exercise');
+  const requests=[];let pending=null;const CHAT=[];
+  const ctx=vm.createContext({
+    Date,Math,Number,String,Array,Object,JSON,Promise,Set,Map,RegExp,Error,
+    window:{RWCoachUnifiedTools},RWCoachActions:require('../public/coach-actions.js'),S:{settings:{}},CHAT,ACTIVE:null,
+    pendingCoachChange:()=>pending,render:()=>{},coachChangeQuestion:null,
+    coachHistory:async(_q,r)=>{requests.push(r);if(r.exercise==='rows'){CHAT.push({role:'assistant',content:'I couldn’t find a completed workout on that day. Which date was it?'});}else pending={id:requests.length};},
+    coachRunCommand:async()=>{throw new Error('coachRunCommand must never be called by structured tools');},
+  });
+  vm.runInContext(app.slice(app.indexOf('async function coachExecuteUnifiedTool('),app.indexOf('const COACH_READS')),ctx);
+  const fix=await ctx.coachExecuteUnifiedTool('set',{action:'correct_history',date:'yesterday',exercise:'bench',lastSet:true,weight:185,reps:8});
+  assert.equal(fix.ok,true);assert.equal(fix.pending,true);
+  assert.equal((await ctx.coachExecuteUnifiedTool('set',{action:'correct_history',date:'monday',exercise:'squat',setIndex:3,reps:8})).ok,true);
+  assert.equal((await ctx.coachExecuteUnifiedTool('set',{action:'correct_history',date:'last',exercise:'curls',removeExercise:true})).ok,true);
+  assert.equal((await ctx.coachExecuteUnifiedTool('set',{action:'correct_history',date:'today',renameTo:'Leg Day'})).ok,true);
+  assert.deepEqual(JSON.parse(JSON.stringify(requests)),[
+    {daysAgo:1,exercise:'bench',set:-1,weight:185,unit:null,reps:8},
+    {weekday:1,exercise:'squat',set:3,reps:8},
+    {last:true,exercise:'curls',removeExercise:true},
+    {daysAgo:0,renameTo:'Leg Day'}]);
+  const none=await ctx.coachExecuteUnifiedTool('set',{action:'correct_history',date:'friday',exercise:'rows',setIndex:1,reps:10});
+  assert.equal(none.ok,false);assert.match(none.text,/Which date was it/);
+});
+
+test('schedule travel and easier_today ask through the same reviewed questions, and a running workout keeps today as planned',async()=>{
+  const RWCoachUnifiedTools=require('../public/coach-unified-tools.js');
+  const v=a=>RWCoachUnifiedTools.validateToolCall('beyondrep_schedule',a);
+  assert.equal(v({action:'travel',travelWhen:'next-week'}).ok,true);
+  assert.equal(v({action:'travel',travelWhen:'days',travelDays:3}).ok,true);
+  assert.equal(v({action:'travel'}).ok,false);
+  assert.equal(v({action:'travel',travelWhen:'days',travelDays:40}).ok,false);
+  assert.equal(v({action:'easier_today',feeling:['poor_sleep','sore']}).ok,true);
+  assert.equal(v({action:'easier_today',feeling:['hungover']}).ok,false);
+  const calls=[];const CHAT=[];
+  const ctx=vm.createContext({
+    Date,Math,Number,String,Array,Object,JSON,Promise,Set,Map,RegExp,Error,
+    window:{RWCoachUnifiedTools},RWCoachActions:require('../public/coach-actions.js'),S:{settings:{}},CHAT,ACTIVE:null,coachChangeQuestion:null,
+    pendingCoachChange:()=>null,render:()=>{},
+    coachTravel:async(_q,r)=>{calls.push(['travel',r]);ctx.coachChangeQuestion={kind:'travel'};CHAT.push({role:'assistant',content:'Got it, traveling next week.'});},
+    coachEasierToday:async(_q,f)=>{calls.push(['easier',f]);ctx.coachChangeQuestion={kind:'easierToday'};CHAT.push({role:'assistant',content:'Let’s keep it easier.'});},
+    coachPost:async(_q,t)=>{CHAT.push({role:'assistant',content:t});},
+    coachRunCommand:async()=>{throw new Error('coachRunCommand must never be called by structured tools');},
+  });
+  vm.runInContext(app.slice(app.indexOf('async function coachExecuteUnifiedTool('),app.indexOf('const COACH_READS')),ctx);
+  const trip=await ctx.coachExecuteUnifiedTool('schedule',{action:'travel',travelWhen:'days',travelDays:3});
+  assert.equal(trip.ok,true);assert.equal(trip.question,true);
+  const easy=await ctx.coachExecuteUnifiedTool('schedule',{action:'easier_today',feeling:['poor_sleep','low_energy','sore']});
+  assert.equal(easy.ok,true);assert.equal(easy.question,true);
+  assert.deepEqual(JSON.parse(JSON.stringify(calls)),[['travel',{when:'days',days:3}],['easier',{sleep:'poor',energy:'low',soreness:'some'}]]);
+  ctx.ACTIVE={id:'w1'};
+  const busy=await ctx.coachExecuteUnifiedTool('schedule',{action:'easier_today',feeling:['sore']});
+  assert.equal(busy.ok,false);assert.match(busy.text,/workout in progress/);assert.equal(calls.length,2);
+});
+
+test('workout undo reports what Coach really did: an undone change is saved, nothing to undo is not',async()=>{
+  const RWCoachUnifiedTools=require('../public/coach-unified-tools.js');
+  const CHAT=[];let next='';
+  const ctx=vm.createContext({
+    Date,Math,Number,String,Array,Object,JSON,Promise,Set,Map,RegExp,Error,
+    window:{RWCoachUnifiedTools},RWCoachActions:require('../public/coach-actions.js'),S:{settings:{}},CHAT,ACTIVE:null,
+    pendingCoachChange:()=>null,render:()=>{},prog:()=>null,
+    coachUndoTurn:async()=>{if(next)CHAT.push({role:'assistant',content:next});},
+    coachRunCommand:async()=>{throw new Error('coachRunCommand must never be called by structured tools');},
+  });
+  vm.runInContext(app.slice(app.indexOf('async function coachExecuteUnifiedTool('),app.indexOf('const COACH_READS')),ctx);
+  next='Undone. Your plan is back the way it was.';
+  const undone=await ctx.coachExecuteUnifiedTool('workout',{action:'undo'});
+  assert.equal(undone.ok,true);assert.equal(undone.saved,true);assert.match(undone.text,/^Undone/);
+  next='I don’t have a recent Coach change to undo. Earlier plan versions are in Plan, under Edit history. Nothing changed.';
+  const none=await ctx.coachExecuteUnifiedTool('workout',{action:'undo'});
+  assert.equal(none.ok,false);assert.equal(none.saved,false);assert.match(none.text,/Nothing changed/);
+  next='Nothing was undone. The plan changed since.';
+  assert.equal((await ctx.coachExecuteUnifiedTool('workout',{action:'undo'})).ok,false);
+  next='';
+  const silent=await ctx.coachExecuteUnifiedTool('workout',{action:'undo'});
+  assert.equal(silent.ok,false);assert.equal(silent.text,'Nothing was undone.');
+});
+
+test('hydration undo says it undid only when there was an entry and storage no longer has it',async()=>{
+  const RWCoachUnifiedTools=require('../public/coach-unified-tools.js'),H=require('../public/hydration.js');
+  const day='2026-12-22';let failSave=false;
+  const ctx=vm.createContext({
+    Date,Math,Number,String,Array,Object,JSON,Promise,Set,Map,RegExp,Error,
+    window:{RWCoachUnifiedTools,RWHydration:H},RWCoachActions:require('../public/coach-actions.js'),S:{settings:{}},CHAT:[],ACTIVE:null,
+    WATER:H.add(H.clean({}),day,500,'w1',1),trainingDay:()=>day,waterMetric:()=>true,render:()=>{},pendingCoachChange:()=>null,
+    changeWater:async change=>{const next=change(ctx.WATER);if(!failSave)ctx.WATER=next;},
+    coachRunCommand:async()=>{throw new Error('coachRunCommand must never be called by structured tools');},
+  });
+  vm.runInContext(app.slice(app.indexOf('async function coachExecuteUnifiedTool('),app.indexOf('const COACH_READS')),ctx);
+  failSave=true;
+  const unsaved=await ctx.coachExecuteUnifiedTool('hydration',{action:'undo'});
+  assert.equal(unsaved.ok,false);assert.match(unsaved.text,/Couldn't verify/);
+  failSave=false;
+  const undone=await ctx.coachExecuteUnifiedTool('hydration',{action:'undo'});
+  assert.equal(undone.ok,true);assert.equal(undone.saved,true);assert.match(undone.text,/Undid the last water entry/);
+  const empty=await ctx.coachExecuteUnifiedTool('hydration',{action:'undo'});
+  assert.equal(empty.ok,false);assert.equal(empty.saved,false);assert.match(empty.text,/no water logged today/);
 });

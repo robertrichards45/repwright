@@ -33,6 +33,8 @@ async def main():
     tmp = tempfile.mkdtemp(prefix="rwdiag-"); os.chmod(tmp, 0o700)
     port = free_port(); base = f"http://127.0.0.1:{port}"
     env = {**os.environ, "PORT":str(port), "RW_DIAGNOSTICS_DIR":tmp, "RW_OWNER_KEY":KEY}
+    for name in ("RW_ASC_REPORTING_APP_ID", "RW_ASC_REPORTING_ISSUER_ID", "RW_ASC_REPORTING_KEY_ID", "RW_ASC_REPORTING_PRIVATE_KEY"):
+        env.pop(name, None)
     for k in ("OPENAI_API_KEY", "ANTHROPIC_API_KEY", "APP_PASSCODE", "RW_FEEDBACK_FILE", "RW_USAGE_LEDGER_FILE"): env.pop(k, None)
     server = subprocess.Popen(["node", "server.js"], cwd=ROOT, env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     store = os.path.join(tmp, "diagnostics.jsonl")
@@ -53,6 +55,9 @@ async def main():
                 page.on("pageerror", lambda e: errs.append(str(e)))
                 await page.goto(base + "/#coach"); await page.wait_for_function("()=>window.__brLaunch?.isReady()&&!!window.__rw?.state.S&&!!window.RWDiagRecord")
                 await page.evaluate("async()=>{const st=(await RWDB.get('kv','state'))||JSON.parse(JSON.stringify(window.__rw.state.S)); st.welcomeDismissed=true; await RWDB.put('kv','state',st);}")
+                # Launch readiness can precede diagnostics initialization. The saved
+                # installation ID is the signal that the fixture is ready to report.
+                await until(page, """async()=>/^t[a-z0-9]{15}$/.test((await RWDB.get('kv','diagTester'))||'')""")
                 return ctx, page, errs
             queue = "async()=>((await RWDB.get('kv','diagQueue'))||[]).map(e=>e.code)"
             # Tester A goes offline, records a stall; it waits on the device.
@@ -97,11 +102,16 @@ async def main():
             check("secretword" not in open(store).read(), "nothing the tester typed reaches the server")
             # Tester B records the same stall.
             cb, pb, eb = await tester()
-            await pb.evaluate("()=>window.RWDiagRecord('coach.no_response',{stage:'ai-sent',op:'text',class:'suspected'})")
+            check(await pb.evaluate("()=>window.RWDiagRecord('coach.no_response',{stage:'ai-sent',op:'text',class:'suspected'})"),
+                  "tester B accepts the diagnostic")
+            ids = [await page.evaluate("()=>RWDB.get('kv','diagTester')") for page in (pa, pb)]
+            check(len(set(ids)) == 2, "tester profiles use separate installation ids")
+            # Flush only after the async enqueue, then verify exact server attribution.
+            await until(pb, "async()=>((await RWDB.get('kv','diagQueue'))||[]).some(e=>e.code==='coach.no_response')")
             await pb.evaluate("()=>RWDiagFlush()")
             await until(pb, "async()=>!((await RWDB.get('kv','diagQueue'))||[]).some(e=>e.code==='coach.no_response')")
-            testers = {e["tester"] for e in lines(store) if e["code"] == "coach.no_response"}
-            check(len(testers) == 2 and all(t.startswith("t") for t in testers), "two testers, each a random pseudonymous id")
+            testers = {e.get("tester") for e in lines(store) if e["code"] == "coach.no_response"}
+            check(testers == set(ids), "two testers, each a random pseudonymous id")
             check(all(e["env"] == "automated" for e in lines(store)), "automated test traffic is labelled automated")
             # Hold the first real unauthenticated response until after both
             # form submissions. A stale 401 must not close a verified view.
@@ -123,6 +133,9 @@ async def main():
             await expect(pa.locator("#ownerKeyForm")).to_contain_text("wasn’t accepted")
             await pa.locator("#ownerKeyIn").fill(KEY); await pa.locator("#ownerKeyForm button[type=submit]").click()
             await expect(pa.locator(".owner-center h2", has_text="Overview")).to_be_visible()
+            await expect(pa.locator("#ownerTestFlightRoster")).to_contain_text("Not connected")
+            await expect(pa.locator("#ownerDiagnosticSources")).to_contain_text("Automated tests")
+            await expect(pa.get_by_text("Reporting installations", exact=True)).to_be_visible()
             release_initial.set()
             await asyncio.wait_for(initial_delivered.wait(), 5)
             await pa.wait_for_timeout(250)  # let the delayed response settle
@@ -131,7 +144,7 @@ async def main():
             check(True, "real-tester view excludes automated traffic")
             await pa.locator('[data-owner-filter="env"]').select_option("automated")
             issue = pa.locator(".owner-issue", has_text="Coach didn't answer a request")
-            await expect(issue).to_contain_text("2 testers")
+            await expect(issue).to_contain_text("2 reporting installations")
             await issue.locator("summary").click()
             await expect(issue).to_contain_text("stopped at: ai-sent")
             await issue.locator("[data-owner-status]").select_option("resolved")

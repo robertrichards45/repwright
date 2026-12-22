@@ -279,3 +279,384 @@ test("Owner Center executiveHealth endpoint and first-screen UI rendering", asyn
     fs.rmSync(diagDir, { recursive: true, force: true });
   }
 });
+
+test("Durable spending limits persist across server restarts and multiple processes", async () => {
+  const diagDir = makeTmpDir("rw-budget-persist-");
+  try {
+    const clock = 1_760_000_000_000;
+    const ghMock = {
+      configured: true,
+      async listOpenPullRequests() { return []; },
+      async listBranches() { return ["main"]; },
+      async createIssue() { return { ok: true, issueNumber: 901 }; },
+      async dispatchWorkflow() { return { ok: true, runId: "r-901" }; },
+    };
+
+    // Process 1: dispatch and record $4.90 against $5.00 daily ceiling
+    const p1 = createRepairPipeline(diagDir, { now: () => clock, github: ghMock, dailyCostCeilingUsd: 5.0 });
+    const events1 = [
+      { id: "b1", code: "coach.false_refusal", feature: "coach", severity: "error", class: "confirmed", env: "web", build: "1.5.1+cur", tester: "t1", at: clock - 2000 },
+      { id: "b2", code: "coach.false_refusal", feature: "coach", severity: "error", class: "confirmed", env: "web", build: "1.5.1+cur", tester: "t2", at: clock - 1000 },
+    ];
+    const r1 = await p1.reconcileAndDispatch(events1);
+    assert.equal(r1.dispatchedCount, 1);
+    const job1 = r1.summary.jobs[0];
+    p1.recordVerification(job1.id, { costUsd: 5.05 });
+
+    // Process 2 (fresh instance reading persisted repair-pipeline.json): must enforce $5.00 daily cap
+    const p2 = createRepairPipeline(diagDir, { now: () => clock, github: ghMock, dailyCostCeilingUsd: 5.0 });
+    assert.equal(p2.summary().dailyCostUsd, 5.05);
+    assert.equal(p2.summary().capabilities.workflowRole, "verify_and_comment_only");
+    const events2 = [
+      ...events1,
+      { id: "b3", code: "progression.failed", feature: "progression", severity: "error", class: "confirmed", env: "web", build: "1.5.1+cur", tester: "t1", at: clock - 900 },
+      { id: "b4", code: "progression.failed", feature: "progression", severity: "error", class: "confirmed", env: "web", build: "1.5.1+cur", tester: "t2", at: clock - 800 },
+    ];
+    const r2 = await p2.reconcileAndDispatch(events2);
+    assert.equal(r2.dispatchedCount, 0);
+    assert.ok(r2.blocked.some(b => b.reason === "budget_or_concurrency_limit"));
+  } finally {
+    fs.rmSync(diagDir, { recursive: true, force: true });
+  }
+});
+
+test("runGitHubMaintenance detects duplicate open PRs and queues failed main workflows", async () => {
+  const diagDir = makeTmpDir("rw-gh-maint-");
+  try {
+    const clock = 1_760_000_500_000;
+    let issuesCreated = 0;
+    const ghMock = {
+      configured: true,
+      async listOpenPullRequests() {
+        return [
+          { number: 1050, title: "Fix Coach timer", branch: "fix/timer-a" },
+          { number: 1051, title: "Fix   Coach timer", branch: "fix/timer-b" },
+          { number: 1043, title: "StoreKit rehearsal", branch: "dot/storekit" },
+        ];
+      },
+      async listFailedWorkflowRuns({ branch }) {
+        return [
+          { id: 9001, name: "BeyondRep full browser acceptance", headSha: "deadbeef1234", branch, createdAt: new Date(clock - 1000).toISOString() },
+          { id: 9002, name: "BeyondRep full browser acceptance", headSha: "deadbeef5678", branch, createdAt: new Date(clock - 500).toISOString() },
+        ];
+      },
+      async listBranches() { return ["main"]; },
+      async createIssue() { issuesCreated++; return { ok: true, issueNumber: 950 + issuesCreated }; },
+      async dispatchWorkflow() { return { ok: true, runId: "r-ci-9001" }; },
+    };
+
+    const p = createRepairPipeline(diagDir, { now: () => clock, github: ghMock, currentVersion: "1.5.1" });
+    const res = await p.runGitHubMaintenance({ branch: "main", autoDispatch: true });
+    assert.equal(res.ok, true);
+    assert.equal(res.openPrCount, 3);
+    assert.equal(res.duplicatePrGroups.length, 1);
+    assert.deepEqual(res.duplicatePrGroups[0].prNumbers, [1050, 1051]);
+    assert.equal(res.failedRuns.length, 2);
+    assert.equal(res.dispatchedCount, 1);
+    assert.equal(res.summary.counts.active, 1);
+
+    // Second run with the same failed workflows must not create duplicate issues or dispatches
+    let dispatchCount = 1;
+    ghMock.dispatchWorkflow = async () => { dispatchCount++; return { ok: true, runId: "r-dup" }; };
+    const res2 = await p.runGitHubMaintenance({ branch: "main", autoDispatch: true });
+    assert.equal(res2.dispatchedCount, 0);
+    assert.equal(issuesCreated, 1);
+    assert.equal(dispatchCount, 1);
+  } finally {
+    fs.rmSync(diagDir, { recursive: true, force: true });
+  }
+});
+
+test("runGitHubMaintenance reports disconnected and partial states instead of an all-clear", async () => {
+  const diagDir = makeTmpDir("rw-gh-maint-states-");
+  try {
+    const clock = 1_760_000_900_000;
+    // Disconnected: never reads as "0 problems", never dispatches.
+    let touched = 0;
+    const off = { configured: false, async listOpenPullRequests() { touched++; return []; }, async listFailedWorkflowRuns() { touched++; return []; }, async dispatchWorkflow() { touched++; return { ok: true }; }, async createIssue() { touched++; return { ok: true }; } };
+    const p1 = createRepairPipeline(diagDir, { now: () => clock, github: off });
+    const r1 = await p1.runGitHubMaintenance({ branch: "main", autoDispatch: true });
+    assert.equal(r1.status, "disconnected");
+    assert.equal(r1.ok, false);
+    assert.equal(r1.connected, false);
+    assert.equal(r1.openPrCount, null);
+    assert.equal(r1.dispatchedCount, 0);
+    assert.equal(touched, 0);
+
+    // Partial: a failed workflow lookup is reported, not hidden as zero failures.
+    const flaky = { configured: true, async listOpenPullRequests() { return [{ number: 1, title: "A", branch: "a" }]; }, async listFailedWorkflowRuns() { return null; }, async listBranches() { return ["main"]; } };
+    const p2 = createRepairPipeline(diagDir, { now: () => clock, github: flaky });
+    const r2 = await p2.runGitHubMaintenance({ branch: "main" });
+    assert.equal(r2.status, "partial");
+    assert.equal(r2.ok, false);
+    assert.deepEqual(r2.errors, ["workflow_runs_unavailable"]);
+    assert.equal(r2.openPrCount, 1);
+
+    // Inspection alone (autoDispatch omitted) never dispatches even with failed runs.
+    let dispatched = 0;
+    const live = { configured: true, async listOpenPullRequests() { return []; }, async listBranches() { return ["main"]; },
+      async listFailedWorkflowRuns() { return [{ id: 7, name: "CI", headSha: "abc12345", branch: "main", createdAt: new Date(clock - 100).toISOString() }]; },
+      async createIssue() { dispatched++; return { ok: true, issueNumber: 1 }; }, async dispatchWorkflow() { dispatched++; return { ok: true }; } };
+    const p3 = createRepairPipeline(diagDir, { now: () => clock, github: live, currentVersion: "1.5.1" });
+    const r3 = await p3.runGitHubMaintenance({ branch: "main" });
+    assert.equal(r3.status, "ok");
+    assert.equal(r3.failedRuns.length, 1);
+    assert.equal(r3.dispatchedCount, 0);
+    assert.equal(dispatched, 0);
+  } finally {
+    fs.rmSync(diagDir, { recursive: true, force: true });
+  }
+});
+
+test("HTTP security & validation: /api/owner/repairs/github-maintenance rejects unauthorized and malformed requests", async () => {
+  const { spawn } = require("node:child_process");
+  const diagDir = makeTmpDir("rw-gh-maint-http-");
+  const port = 36225;
+  const ownerKey = "owner-maint-secret-key-991";
+  const srv = spawn(process.execPath, ["server.js"], {
+    cwd: path.join(__dirname, ".."),
+    env: { ...process.env, PORT: String(port), RW_DIAGNOSTICS_DIR: diagDir, RW_OWNER_KEY: ownerKey },
+    stdio: ["ignore", "pipe", "pipe"],
+  });
+  try {
+    for (let i = 0; i < 40; i++) {
+      try {
+        const r = await fetch(`http://127.0.0.1:${port}/api/health`);
+        if (r.ok) break;
+      } catch {}
+      await new Promise(r => setTimeout(r, 100));
+    }
+    const url = `http://127.0.0.1:${port}/api/owner/repairs/github-maintenance`;
+    const authHdr = { "content-type": "application/json", "x-owner-key": ownerKey };
+
+    // Unauthorized requests must be rejected with 401
+    const unauth = await fetch(url, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ branch: "main" }) });
+    assert.equal(unauth.status, 401);
+    const badKey = await fetch(url, { method: "POST", headers: { "content-type": "application/json", "x-owner-key": "wrong-key" }, body: JSON.stringify({ branch: "main" }) });
+    assert.equal(badKey.status, 401);
+
+    // Malformed JSON, non-object bodies, invalid branches, and non-boolean autoDispatch must be rejected with 400
+    for (const raw of ["{not-json", "[]", JSON.stringify({ branch: "../evil" }), JSON.stringify({ branch: "-flag" }), JSON.stringify({ branch: 123 }), JSON.stringify({ autoDispatch: "true" })]) {
+      const bad = await fetch(url, { method: "POST", headers: authHdr, body: raw });
+      assert.equal(bad.status, 400, `expected 400 for payload ${raw}`);
+    }
+
+    // Authenticated and well-formed, but GitHub is not configured in this environment:
+    // the response must say so rather than report a clean bill of health.
+    const okRes = await fetch(url, { method: "POST", headers: authHdr, body: JSON.stringify({ branch: "main", autoDispatch: false }) });
+    assert.equal(okRes.status, 200);
+    const okJson = await okRes.json();
+    assert.equal(okJson.status, "disconnected");
+    assert.equal(okJson.ok, false);
+    assert.equal(okJson.connected, false);
+    assert.equal(okJson.branch, "main");
+    assert.equal(okJson.dispatchedCount, 0);
+  } finally {
+    srv.kill();
+    await new Promise(resolve => { srv.once("exit", resolve); setTimeout(resolve, 500); });
+    fs.rmSync(diagDir, { recursive: true, force: true });
+  }
+});
+
+test("Developer Report an Issue: Friday missed-cardio submission, dedupe, dispatch, HTTP auth, and auto-triggers", async () => {
+  const diagDir = makeTmpDir("rw-dev-report-");
+  try {
+    const createdIssues = [], dispatched = [];
+    const ghMock = {
+      configured: true,
+      async listOpenPullRequests() { return []; },
+      async listBranches() { return ["main"]; },
+      async createIssue(payload) { const num = 1100 + createdIssues.length; createdIssues.push({ num, payload }); return { ok: true, issueNumber: num }; },
+      async dispatchWorkflow(payload) { dispatched.push(payload.inputs?.job_id || payload.id); return { ok: true, runId: "run-1100" }; },
+    };
+    const pipe = createRepairPipeline(diagDir, { github: ghMock });
+
+    const r1 = await pipe.submitDeveloperIssue({
+      title: "Friday missed cardio not offered for today",
+      category: "schedule",
+      priority: "critical",
+      description: "Did Arms on Friday instead of Friday Cardio; Coach did not offer Friday Cardio today.",
+      expected: "Coach identifies substituted Friday Cardio and offers to move it to today.",
+      actual: "Coach missed Friday Cardio.",
+      appVersion: "1.5.1",
+      nativeBuild: "11",
+      webBuild: "bfe9c26c66c220b2",
+      screenshot: "data:image/png;base64,iVBORw0KGgo=",
+      blackBox: { events: [{ code: "coach.schedule.missed", at: Date.now() }] },
+      coachEvidence: "outstanding:[Friday Cardio]",
+    });
+    assert.equal(r1.ok, true);
+    assert.equal(r1.duplicate, false);
+    assert.equal(r1.dispatched, true);
+    assert.equal(r1.issueNumber, 1100);
+    assert.equal(r1.state, "repair_dispatched");
+    assert.equal(r1.job.evidence.hasScreenshot, true);
+
+    // Duplicate report merges into existing job without creating a second GitHub issue
+    const r2 = await pipe.submitDeveloperIssue({
+      title: "Friday missed cardio not offered for today",
+      category: "schedule",
+      priority: "high",
+      description: "Same issue happened again.",
+    });
+    assert.equal(r2.ok, true);
+    assert.equal(r2.duplicate, true);
+    assert.equal(r2.job.occurrences, 2);
+    assert.equal(createdIssues.length, 1);
+
+    // Automatic triggers: timer, workout save, coach tool, music interruption, sync
+    const autoEvents = [
+      { id: "t1", code: "timer.stalled", feature: "timer", severity: "error", class: "confirmed", env: "testflight", build: "1.5.1+cur", tester: "t1", at: Date.now() - 2000 },
+      { id: "t2", code: "timer.stalled", feature: "timer", severity: "error", class: "confirmed", env: "testflight", build: "1.5.1+cur", tester: "t2", at: Date.now() - 1000 },
+      { id: "w1", code: "workout.save_failed", feature: "workout", severity: "critical", class: "confirmed", env: "testflight", build: "1.5.1+cur", tester: "t1", at: Date.now() - 1000 },
+      { id: "c1", code: "coach.change_failed", feature: "coach", severity: "error", class: "confirmed", env: "testflight", build: "1.5.1+cur", tester: "t1", at: Date.now() },
+      { id: "m1", code: "music.interrupted", feature: "music", severity: "error", class: "confirmed", env: "testflight", build: "1.5.1+cur", tester: "t1", at: Date.now() },
+      { id: "s1", code: "sync.failed", feature: "sync", severity: "error", class: "confirmed", env: "testflight", build: "1.5.1+cur", tester: "t1", at: Date.now() },
+    ];
+    const diagDirAuto = makeTmpDir("rw-auto-trig-");
+    const pipeAuto = createRepairPipeline(diagDirAuto, { github: ghMock });
+    const autoRes = await pipeAuto.reconcileAndDispatch(autoEvents, { currentBuild: "1.5.1+cur" });
+    fs.rmSync(diagDirAuto, { recursive: true, force: true });
+    assert.ok(autoRes.dispatchedCount >= 1);
+
+    // HTTP endpoint security check on POST /api/owner/repairs/report
+    const port = 3989;
+    const srv = require("node:child_process").spawn(process.execPath, ["server.js"], {
+      cwd: path.resolve(__dirname, ".."),
+      env: { ...process.env, PORT: String(port), RW_OWNER_KEY: "test-owner-key-1234", RW_DIAGNOSTICS_DIR: diagDir },
+      stdio: "ignore",
+    });
+    try {
+      let up = false;
+      for (let i = 0; i < 40; i++) {
+        try { const h = await fetch(`http://127.0.0.1:${port}/api/health`); if (h.ok) { up = true; break; } } catch {}
+        await new Promise(r => setTimeout(r, 100));
+      }
+      assert.equal(up, true);
+      const url = `http://127.0.0.1:${port}/api/owner/repairs/report`;
+      const unauth = await fetch(url, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ title: "x", description: "y" }) });
+      assert.ok(unauth.status === 401 || unauth.status === 403);
+      const bad = await fetch(url, { method: "POST", headers: { "Content-Type": "application/json", "x-owner-key": "test-owner-key-1234" }, body: JSON.stringify({ title: "", description: "" }) });
+      assert.equal(bad.status, 400);
+      const good = await fetch(url, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "x-owner-key": "test-owner-key-1234" },
+        body: JSON.stringify({ title: "HTTP test report", description: "Verified owner submission", category: "coach", autoDispatch: false }),
+      });
+      assert.equal(good.status, 200);
+      const goodJson = await good.json();
+      assert.equal(goodJson.ok, true);
+      assert.equal(goodJson.jobId, "owner.report.coach.http-test-report");
+    } finally {
+      srv.kill();
+      await new Promise(r => { srv.once("exit", r); setTimeout(r, 500); });
+    }
+  } finally {
+    fs.rmSync(diagDir, { recursive: true, force: true });
+  }
+});
+
+test("Owner voice-controlled dev: workout state inconsistency repair lifecycle, revision-bound approval, and budget caps", async () => {
+  const diagDir = makeTmpDir("rw-owner-dev-lifecycle-");
+  try {
+    const issues = [];
+    const dispatches = [];
+    const ghAdapterLike = {
+      configured: true,
+      async listOpenPullRequests() { return []; },
+      async listBranches() { return ["main"]; },
+      async createIssue({ title, body, labels }) {
+        assert.ok(typeof title === "string" && title.length > 0);
+        assert.ok(typeof body === "string" && body.includes("Sanitized Job ID:"));
+        assert.ok(Array.isArray(labels) && labels.includes("autonomous-repair"));
+        const issueNumber = 1200 + issues.length;
+        issues.push({ issueNumber, title, body, labels });
+        return { ok: true, issueNumber, issueUrl: `https://github.com/robertrichards45/repwright/issues/${issueNumber}` };
+      },
+      async dispatchWorkflow({ workflow, ref, inputs }) {
+        assert.equal(workflow, "autonomous-repair.yml");
+        assert.equal(ref, "main");
+        assert.ok(/^[a-z0-9._#-]{1,64}$/i.test(inputs.job_id));
+        assert.ok(/^[a-z0-9_.:|-]{1,64}$/i.test(inputs.issue_code));
+        assert.ok(inputs.feature);
+        dispatches.push(inputs);
+        return { ok: true, workflow, ref, runId: `run-${dispatches.length}` };
+      },
+    };
+
+    const pipe = createRepairPipeline(diagDir, { github: ghAdapterLike, dailyCostCeilingUsd: 1.0, maxDailyDispatches: 5 });
+
+    // 1. Representative repair case: workout state inconsistency & false cardio deletion confirmation
+    const rep = await pipe.submitDeveloperIssue({
+      kind: "defect",
+      title: "Workout state inconsistency and false cardio deletion confirmation",
+      category: "coach",
+      priority: "critical",
+      description: "Coach reported today's cardio removed, yet Today screen still showed the cardio workout.",
+      expected: "Today screen and RWDB reflect removal after verified compareAndPutProgram readback.",
+      actual: "Today screen still rendered cardio on Week 2+.",
+      appVersion: "1.5.1",
+    });
+    assert.equal(rep.ok, true);
+    assert.equal(rep.dispatched, true);
+    assert.equal(rep.issueNumber, 1200);
+    assert.equal(rep.state, "repair_dispatched");
+    assert.equal(dispatches.length, 1);
+
+    // 2. Progress through PR -> regression test -> CI -> controlled deployment -> owner notification readiness
+    const ver = pipe.recordVerification(rep.jobId, {
+      rootCause: "workout_edit targeted S.week/new Date() instead of curWeek()/trainingDate() and lacked readback check.",
+      prNumber: 1065,
+      prUrl: "https://github.com/robertrichards45/repwright/pull/1065",
+      branch: "fix/coach-workout-consistency",
+      regressionTest: "test/coach-workout-consistency.test.cjs",
+      verificationResults: { passed: true, summary: "30/30 tests passed; release-gate ok" },
+      ciStatus: "passed",
+      deploymentStatus: "verified",
+      commitSha: "8f251281",
+      costUsd: 0.45,
+    });
+    assert.equal(ver.ok, true);
+    assert.equal(ver.job.state, "monitoring");
+    assert.equal(pipe.summary().counts.completed, 1);
+
+    // 3. Improvement proposal -> awaiting_owner_approval -> revision-bound approval
+    const prop = await pipe.submitDeveloperIssue({
+      kind: "improvement",
+      title: "Add post-edit Today card sync badge",
+      category: "today",
+      priority: "normal",
+      description: "Show verified sync timestamp after Coach workout edits.",
+      acceptanceCriteria: ["Badge updates only after compareAndPutProgram readback passes"],
+      estimatedCostUsd: 0.4,
+    });
+    assert.equal(prop.ok, true);
+    assert.equal(prop.dispatched, false);
+    assert.equal(prop.state, "awaiting_owner_approval");
+
+    const staleApprove = await pipe.manageDevelopmentTask({ jobId: prop.jobId, action: "approve", expectedRevision: 99 });
+    assert.equal(staleApprove.ok, false);
+    assert.equal(staleApprove.status, 409);
+
+    const okApprove = await pipe.manageDevelopmentTask({ jobId: prop.jobId, action: "approve", expectedRevision: 1 });
+    assert.equal(okApprove.ok, true);
+    assert.equal(okApprove.dispatched, true);
+    assert.equal(okApprove.issueNumber, 1201);
+    assert.equal(dispatches.length, 2);
+
+    // 4. Budget ceiling blocks further automated dispatches
+    pipe.recordVerification(prop.jobId, { costUsd: 0.65 });
+    const blocked = await pipe.submitDeveloperIssue({
+      kind: "defect",
+      title: "Another minor UI spacing defect",
+      category: "today",
+      priority: "normal",
+      description: "Should be saved locally but blocked from dispatch by daily budget.",
+    });
+    assert.equal(blocked.ok, true);
+    assert.equal(blocked.dispatched, false);
+    assert.match(blocked.message, /budget or dispatch limit/i);
+  } finally {
+    fs.rmSync(diagDir, { recursive: true, force: true });
+  }
+});

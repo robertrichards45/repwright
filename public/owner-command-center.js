@@ -92,6 +92,7 @@
     ownerOpsExtra = {},
     state = {},
     deviceChecksHtml = "",
+    diagnosticsHtml = "",
   }) {
     const cc = ownerOpsExtra.commandCenter || null;
     const auto = ownerOpsExtra.automation || cc?.automation || null;
@@ -173,6 +174,17 @@
         </section>
         <div class="oc-two-col">
           <section class="oc-card">
+            <div class="oc-card-head"><h2>Overview</h2><span class="oc-pill">Diagnostics &amp; Roster</span></div>
+            <div class="oc-kpi-grid">
+              ${kpi("Reporting installations", String(ov.reportingInstallations ?? ov.testers ?? 0), "Anonymous installs (not people)")}
+              ${kpi("Reporting last 24h", String(ov.activeInstallations24h ?? ov.activeTesters ?? 0), "Recorded 24h activity")}
+            </div>
+            ${ownerData?.environmentOverview ? `<div class="oc-list" id="ownerDiagnosticSources">${Object.entries(ownerData.environmentOverview).map(([name, v]) => `<div class="oc-list-row"><span class="small">${esc({ non_automated: "Beta + web (no automated tests)", testflight: "TestFlight", web: "Web", development: "Development", automated: "Automated tests" }[name] || name)}</span><span class="small"><b>${esc(String(v.reportingInstallations ?? 0))}</b> installations · ${esc(String(v.activeInstallations24h ?? 0))} last 24h · ${esc(String(v.events ?? 0))} events</span></div>`).join("")}</div>` : ""}
+            <div class="oc-note" id="ownerTestFlightRoster">
+              <b>Actual Apple TestFlight Roster:</b> ${!ownerOpsExtra.testFlight ? "Checking App Store Connect…" : ownerOpsExtra.testFlight.status === "connected" ? `Roster records: <b>${ownerOpsExtra.testFlight.rosterRecords}</b> · Invited: <b>${ownerOpsExtra.testFlight.invited}</b> · Accepted: <b>${ownerOpsExtra.testFlight.accepted}</b> · Installed: <b>${ownerOpsExtra.testFlight.installed}</b>` : `${ownerOpsExtra.testFlight.status === "not_connected" ? "Not connected" : "Unavailable"} — actual tester counts are unknown, not zero.`}
+            </div>
+          </section>
+          <section class="oc-card">
             <div class="oc-card-head"><h3>Financial Breakdown (${esc(period.toUpperCase())})</h3><span class="oc-pill">Actuals vs Estimates</span></div>
             ${barChartSvg([
               { label: "Gross", value: fin.estimates?.grossRevenueUsd || 0, display: money(fin.estimates?.grossRevenueUsd || 0), color: "#9aa3b2" },
@@ -192,6 +204,7 @@
           </section>
         </div>
         ${deviceChecksHtml}
+        ${diagnosticsHtml}
       `;
     } else if (activeTab === "repairs") {
       const jobs = rep.jobs || [];
@@ -200,8 +213,9 @@
         <section class="oc-card" id="ownerRepairManagerSection">
           <div class="oc-card-head">
             <div><span class="oc-kicker">Autonomous Repair Command Center</span><h3>Self-Healing &amp; Code Repair Pipeline</h3></div>
-            <div class="oc-row"><button type="button" class="btn sm" data-act="ownerRunRepairs">Run Triage &amp; Dispatch</button><button type="button" class="btn sm ghost" data-oc-act="importAudit">Sync Audit</button></div>
+            <div class="oc-row"><button type="button" class="btn sm" data-act="ownerRunRepairs">Run Triage &amp; Dispatch</button><button type="button" class="btn sm ghost" data-act="ownerGitHubMaintenance">Check GitHub CI &amp; PRs</button><button type="button" class="btn sm ghost" data-oc-act="importAudit">Sync Audit</button></div>
           </div>
+          ${(() => { const g = typeof window !== "undefined" ? window.__ownerGhCheck : null; return `<p id="ownerGhCheckStatus" class="small mute" role="status" aria-live="polite" data-state="${esc(g?.state || "idle")}" style="margin:8px 0 0">${esc(g?.message || "")}</p>`; })()}
           <div class="oc-kpi-grid">
             ${kpi("Investigating", String(counts.investigating ?? 0), "Active diagnosis")}
             ${kpi("Repairing / PR", String(counts.active ?? 0), "Isolated branches")}
@@ -210,6 +224,23 @@
             ${kpi("Recurring Defects", String(counts.reopened ?? 0), "Auto-reopened")}
             ${kpi("Failed / Escalated", String(counts.failed ?? 0), "Bounded retries")}
           </div>
+          <form id="ownerReportIssueForm" class="oc-card stack" style="margin-top:14px">
+            <div class="oc-card-head"><div><span class="oc-kicker">Developer Submission</span><h4>Report an Issue</h4></div><button type="button" class="btn sm ghost" id="ownerIssueDictate">Dictate</button></div>
+            <div class="grid2">
+              <label class="f">Title<input type="text" id="ownerIssueTitle" required maxlength="140" placeholder="e.g. Friday missed cardio not offered for today"></label>
+              <label class="f">Category<select id="ownerIssueCategory"><option value="schedule">Schedule / Awareness</option><option value="coach">AI Coach</option><option value="timer">Timers</option><option value="workout">Workout / Logging</option><option value="music">Music / Audio</option><option value="sync">Sync / Backup</option><option value="ui">UI / Layout</option><option value="other">Other</option></select></label>
+            </div>
+            <div class="grid2">
+              <label class="f">Priority<select id="ownerIssuePriority"><option value="high">High</option><option value="critical">Critical</option><option value="normal">Normal</option></select></label>
+              <label class="f">Screenshot (optional)<input type="file" id="ownerIssueScreenshot" accept="image/*"></label>
+            </div>
+            <label class="f">Description<textarea id="ownerIssueDesc" rows="2" required maxlength="1500" placeholder="Describe what happened..."></textarea></label>
+            <div class="grid2">
+              <label class="f">Expected behavior<input type="text" id="ownerIssueExpected" maxlength="500" placeholder="What should happen"></label>
+              <label class="f">Actual behavior<input type="text" id="ownerIssueActual" maxlength="500" placeholder="What actually happened"></label>
+            </div>
+            <div class="oc-row"><button type="submit" class="btn sm" id="ownerIssueSubmit">Submit to Repair Pipeline</button><span id="ownerIssueStatus" class="small mute" role="status" aria-live="polite">Attaches sanitized 5m Black Box &amp; Coach context automatically.</span></div>
+          </form>
           <div class="oc-stack" style="margin-top:14px">
             ${jobs.length ? jobs.slice(0, 20).map(j => `
               <details class="oc-incident ${j.priority === "critical" ? "sev-crit" : ""}">
@@ -222,6 +253,12 @@
                   ${renderLifecycleBar(j)}
                   <p class="small" style="margin:8px 0"><b>Plain-language summary:</b> ${esc(j.rootCause || j.instruction || "Under automated investigation.")}</p>
                   <p class="small mute" style="margin:0">Owner: ${esc(j.owner || "Antigravity")} · Cost: ${money(j.costUsd || 0)} · Regression test: <code>${esc(j.regressionTest || "pending")}</code>${j.prNumber ? ` · PR #${j.prNumber}` : ""}${j.issueNumber ? ` · Issue #${j.issueNumber}` : ""}</p>
+                  ${j.proposal?.acceptanceCriteria?.length ? `<p class="small mute" style="margin:4px 0 0">Criteria: ${j.proposal.acceptanceCriteria.map(c => esc(c)).join(" · ")}</p>` : ""}
+                  <div class="oc-row" style="margin-top:8px">
+                    ${j.state === "awaiting_owner_approval" ? `<button type="button" class="btn sm" data-owner-dev-act="approve" data-owner-dev-id="${esc(j.id)}">Approve &amp; Dispatch</button><button type="button" class="btn sm ghost" data-owner-dev-act="reject" data-owner-dev-id="${esc(j.id)}">Reject</button>` : ""}
+                    ${j.state === "paused" ? `<button type="button" class="btn sm ghost" data-owner-dev-act="resume" data-owner-dev-id="${esc(j.id)}">Resume</button>` : (!["cancelled", "completed", "resolved", "monitoring"].includes(j.state) ? `<button type="button" class="btn sm ghost" data-owner-dev-act="pause" data-owner-dev-id="${esc(j.id)}">Pause</button>` : "")}
+                    ${!["cancelled", "completed", "resolved"].includes(j.state) ? `<button type="button" class="btn sm ghost" data-owner-dev-act="cancel" data-owner-dev-id="${esc(j.id)}">Cancel</button>` : ""}
+                  </div>
                   ${j.recurrenceHistory?.length ? `<p class="small" style="color:#fca5a5;margin:6px 0 0">Recurred ${j.reopenCount}×: ${esc(j.recurrenceHistory[j.recurrenceHistory.length - 1].reason)}</p>` : ""}
                 </div>
               </details>
@@ -270,6 +307,10 @@
         </section>`;
     } else if (activeTab === "subscribers") {
       const records = (subs.records || []).filter(r => !subQuery || `${r.subject} ${r.tier} ${r.status} ${r.reason}`.toLowerCase().includes(subQuery));
+      const roster = ownerOpsExtra.testFlight || null;
+      const ov = ownerData?.overview || {};
+      const installCount = ov.reportingInstallations ?? subs.testers?.activeDiagnosticsInstalls ?? 0;
+      const install24h = ov.activeInstallations24h ?? subs.testers?.activeToday ?? 0;
       bodyHtml = `
         <section class="oc-card" id="ownerEntitlementsSection">
           <div class="oc-card-head"><div><span class="oc-kicker">Subscriber Management Center</span><h3>Subscriptions, Testers &amp; Lifetime Elite</h3></div><input type="search" class="oc-search" data-oc-sub-search value="${esc(state.subQuery || "")}" placeholder="Search subject, tier, or status"></div>
@@ -277,7 +318,10 @@
             ${kpi("Active Paid", String(subs.activePaid ?? 0), `${subs.pro ?? 0} Pro · ${subs.elite ?? 0} Elite`)}
             ${kpi("Lifetime Elite", String(subs.lifetimeElite ?? 0), "Authorized founding grants")}
             ${kpi("Family / Trial", `${subs.family ?? 0} / ${subs.trial ?? 0}`, `Expired: ${subs.expired ?? 0} · Cancelled: ${subs.cancelled ?? 0}`)}
-            ${kpi("Diagnostics Installs", String(subs.testers?.activeDiagnosticsInstalls ?? 0), `Active today: ${subs.testers?.activeToday ?? 0}`)}
+            ${kpi("Anonymous Installs", String(installCount), `Last 24h: ${install24h} (not unique people)`)}
+          </div>
+          <div class="oc-note" id="ownerTestFlightRoster" style="margin-top:8px">
+            <b>Actual Apple TestFlight Roster:</b> ${!roster ? "Checking App Store Connect…" : roster.status === "connected" ? `Roster records: <b>${roster.rosterRecords}</b> · Invited: <b>${roster.invited}</b> · Accepted: <b>${roster.accepted}</b> · Installed: <b>${roster.installed}</b> · Active 24h: <b>${roster.active24h ?? "Unknown"}</b>` : `${roster.status === "not_connected" ? "Not connected (App Store Connect reporting credentials not configured)" : "Unavailable"} — actual tester counts are unknown, never fabricated.`}
           </div>
           <form id="ownerGrantForm" class="oc-grant-row">
             <input type="text" id="ownerGrantSubject" placeholder="Account subject ID" required>
@@ -350,7 +394,7 @@
             </div>`).join("")}</div>` : '<p class="small mute">No approvals awaiting decision.</p>'}
         </section>
         <section class="oc-card" style="margin-top:14px">
-          <div class="oc-card-head"><div><span class="oc-kicker">Security, Infrastructure &amp; Customization</span><h3>Platform Safeguards &amp; Preferences</h3></div><button type="button" class="btn sm" data-oc-act="downloadBackup">Export Backup Snapshot</button></div>
+          <div class="oc-card-head"><div><span class="oc-kicker">Security, Infrastructure &amp; Customization</span><h3>Platform Safeguards &amp; Preferences</h3></div><div class="oc-row"><button type="button" class="btn sm ghost" data-oc-act="downloadDeviceReport">Export Device Diagnostics</button><button type="button" class="btn sm" data-oc-act="downloadBackup">Export Backup Snapshot</button></div></div>
           <div class="oc-kpi-grid">
             ${kpi("Server &amp; API", sec.serverHealthy ? "Healthy" : "Degraded", "Live /api/health")}
             ${kpi("Backup Status", sec.scheduledRailwayBackup ? "Scheduled" : "Export Ready", "Owner snapshot available")}

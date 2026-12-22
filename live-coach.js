@@ -117,7 +117,7 @@ async function startCoachCall(provider, {sdp, context, style, voice, greet, inte
         // Keep server-side interrupt_response false so server VAD cannot cut Coach off mid-sentence
         // on brief gym noise or speaker echo; public/live-coach.js explicitly sends response.cancel
         // after passing the 350ms echo guard and 220ms intentional speech debounce.
-        turn_detection:{type:"semantic_vad", eagerness:"medium", create_response:true, interrupt_response:false},
+        turn_detection:{type:"semantic_vad", eagerness:"low", create_response:true, interrupt_response:false},
       },
       output:{voice:voiceFor(style,voice), speed:P.speedFor(style,intensity)},
     },

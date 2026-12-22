@@ -10,14 +10,18 @@ function retiringModels(env = process.env) {
   return [...new Set(names)].map(k => ({k, r:retirement(String(env[k] || "").trim())})).filter(x => x.r).map(({k, r}) => ({variable:k, ...r}));
 }
 const { createGenericSpeechCache } = require("./generic-speech-cache");
+const { watchCoachTurn } = require("./watch-coach");
 const { createUsageLedger } = require("./ai-usage");
 const { createRequestGate, createRouteWindow } = require("./ai-request-limits");
 const { createLiveBudgetGuard } = require("./ai-budget-store");
 const { buildBusinessSummary, buildCommandCenterData, answerOwnerAdvisorQuestion } = require("./owner-business-advisor");
+const { createTestFlightReporting } = require("./owner-testflight-reporting");
+const testFlightReporting = createTestFlightReporting();
 const { evaluateOperations } = require("./owner-ops-monitor");
 const { createOwnerAutomationStore } = require("./owner-automation-store");
 const { createRepairPipeline } = require("./repair-manager");
 const { CODEX_AUDIT_FINDINGS } = require("./repair-agent");
+const { UNIFIED_REALTIME_TOOLS } = require("./public/coach-unified-tools");
 const requestGate = createRequestGate(process.env);
 if (requestGate.invalid.length) console.warn("AI paused: invalid limit settings:", requestGate.invalid.join(", "));
 
@@ -80,6 +84,14 @@ const SW_STAMPED = (() => {
   try {
     const body = Buffer.from(stampServiceWorker(fs.readFileSync(path.join(PUB, "sw.js"), "utf8"), WEB_BUILD, appFiles(PUB)), "utf8");
     return {body, etag:`"sw-${createHash("sha1").update(body).digest("base64url").slice(0, 22)}"`};
+  } catch { return null; }
+})();
+const INDEX_STAMPED = (() => {
+  try {
+    const raw = fs.readFileSync(path.join(PUB, "index.html"), "utf8");
+    const stamped = raw.replace("<head>", `<head><meta name="rw-web-build" content="${WEB_BUILD}">`);
+    const body = Buffer.from(stamped, "utf8");
+    return {body, etag:`"idx-${createHash("sha1").update(body).digest("base64url").slice(0, 22)}"`};
   } catch { return null; }
 })();
 const {createDeviceAccess, equalSecret, cookie, PENDING_COOKIE} = require("./ai-device-access");
@@ -327,7 +339,8 @@ async function aiTask(b) {
       if (!messages.length) throw new ProviderError("Send at least one coach message.", 400);
       // Hybrid routing: the app marks complex or ambiguous turns "strong"; usage is still recorded as dialogue.
       const strong = b.tier === "strong";
-      return {text: await completeAi("dialogue", {system:sys, messages, maxTokens:1500}, 0, strong ? "dialogue-strong" : "dialogue"), tier:strong ? "strong" : "standard"};
+      const tools = b.unifiedTools === true ? UNIFIED_REALTIME_TOOLS : undefined;
+      return {text: await completeAi("dialogue", {system:sys, messages, maxTokens:1500, tools}, 0, strong ? "dialogue-strong" : "dialogue"), tier:strong ? "strong" : "standard", nativeTools:Boolean(tools)};
     }
     case "trainingPlan": {
       const grounding = "Treat evidence records as reference data. Apply findings only to comparable populations and follow the fixed prescription constraints. Use the supplied sources only. Return structured prescriptions without citations or prose.";
@@ -391,7 +404,10 @@ const server = http.createServer(async (req, res) => {
         reports:FEEDBACK.enabled, diagnostics:DIAG.enabled, owner:!!DIAG.ownerReady, coachMemory:MEMORY_STORE.enabled, audioCache:audioCacheReady, guidedCueLookup:audioCacheReady,
         limits:{perMinute:PER_MINUTE, daily:requestGate.dailyLimit > 0 ? requestGate.dailyLimit : null},
         disabled:SWITCHES.disabled,
+        formCheck:process.env.RW_ENABLE_FORM_CHECK === "1",
         bundleId:process.env.RW_APPLE_BUNDLE_ID || "com.robert.repwright",
+        serverVersion:require("./package.json").version,
+        appVersion:(() => { try { return require("./mobile/app.json").expo.version; } catch { return null; } })(),
         // BR3-20: which deployed commit is answering, so incidents name the exact build. Public anyway (open repository).
         commit:/^[0-9a-f]{7,40}$/i.test(process.env.RAILWAY_GIT_COMMIT_SHA || "") ? process.env.RAILWAY_GIT_COMMIT_SHA.slice(0, 7) : null,
         // Automatic updates: the deployed web app's content fingerprint, and the oldest compatible iPhone app version.
@@ -466,6 +482,9 @@ const server = http.createServer(async (req, res) => {
         });
         return send(res, 200, {...report, usage, budget, opsStatus, requestCounter:requests}, undefined, noStore);
       }
+      if (p === "/api/owner/testflight-reporting" && req.method === "GET") {
+        return send(res, 200, await testFlightReporting.getRoster(), undefined, noStore);
+      }
       if (p === "/api/owner/diagnostics/directive" && req.method === "GET") {
         const text = DIAG.directive(q.id || "");
         return text ? send(res, 200, {text}, undefined, noStore) : send(res, 404, {error:"No such issue."});
@@ -518,6 +537,16 @@ const server = http.createServer(async (req, res) => {
         });
         return send(res, 200, r, undefined, noStore);
       }
+      if (p === "/api/owner/repairs/report" && req.method === "POST") {
+        let body; try { body = await readBody(req, 262144); } catch { return send(res, 400, { error: "Invalid issue report payload." }); }
+        const r = await REPAIR_PIPELINE.submitDeveloperIssue(body, { autoDispatch: body?.autoDispatch !== false });
+        return r.ok ? send(res, 200, r, undefined, noStore) : send(res, r.status || 400, r, undefined, noStore);
+      }
+      if (p === "/api/owner/repairs/manage" && req.method === "POST") {
+        let body; try { body = await readBody(req, 8000); } catch { return send(res, 400, { error: "Invalid management payload." }); }
+        const r = await REPAIR_PIPELINE.manageDevelopmentTask(body || {});
+        return r.ok ? send(res, 200, r, undefined, noStore) : send(res, r.status || 400, r, undefined, noStore);
+      }
       if (p === "/api/owner/repairs/update" && req.method === "POST") {
         let body; try { body = await readBody(req, 8000); } catch { return send(res, 400, {error:"Invalid request."}); }
         const r = REPAIR_PIPELINE.recordVerification(body?.jobId, body || {});
@@ -525,6 +554,28 @@ const server = http.createServer(async (req, res) => {
       }
       if (p === "/api/owner/repairs/import-audit" && req.method === "POST") {
         const r = REPAIR_PIPELINE.importAuditFindings(CODEX_AUDIT_FINDINGS);
+        return send(res, 200, r, undefined, noStore);
+      }
+      if (p === "/api/owner/repairs/github-maintenance" && req.method === "POST") {
+        let body; try { body = await readBody(req, 4000); } catch { return send(res, 400, {error:"Invalid request."}); }
+        if (!body || typeof body !== "object" || Array.isArray(body)) {
+          return send(res, 400, {error:"Invalid maintenance payload."});
+        }
+        if (body.branch !== undefined && (
+          typeof body.branch !== "string" ||
+          !/^[A-Za-z0-9_./-]{1,80}$/.test(body.branch) ||
+          body.branch.includes("..") ||
+          body.branch.startsWith("-") ||
+          body.branch.startsWith("/") ||
+          body.branch.endsWith("/")
+        )) {
+          return send(res, 400, {error:"Invalid branch name."});
+        }
+        if (body.autoDispatch !== undefined && typeof body.autoDispatch !== "boolean") {
+          return send(res, 400, {error:"autoDispatch must be a boolean."});
+        }
+        const branch = body.branch || "main";
+        const r = await REPAIR_PIPELINE.runGitHubMaintenance({ branch, autoDispatch: body.autoDispatch === true });
         return send(res, 200, r, undefined, noStore);
       }
       if (p === "/api/owner/automation" && req.method === "GET") {
@@ -865,7 +916,7 @@ const server = http.createServer(async (req, res) => {
       if (!claims) return send(res, 403, {error:"Not allowed."}, undefined, {"Cache-Control":"no-store"});
       return send(res, 200, {key:BUILD_KEY}, "application/json", {"Cache-Control":"no-store"});
     }
-    if (["/api/ai", "/api/voice", "/api/live-coach", "/api/guided-voice", "/api/model-check"].includes(p) && req.method === "POST") {
+    if (["/api/ai", "/api/voice", "/api/live-coach", "/api/guided-voice", "/api/model-check", "/api/watch-coach"].includes(p) && req.method === "POST") {
       if (requestGate.paused) return send(res, 503, {error:"AI is paused. Manual workouts and logging still work."});
       if (!PROVIDER || !(PASS||DEVICE_ACCESS.enabled)) return send(res, 503, {error:"AI needs an API key and authorized access in Railway."});
       const ip = String(req.headers["x-forwarded-for"] || req.socket.remoteAddress).split(",")[0];
@@ -886,7 +937,7 @@ const server = http.createServer(async (req, res) => {
       if (req.headers["x-rw-provider"] !== PROVIDER.name) {
         return send(res, 409, {error:"The AI provider has changed. Close and reopen BeyondRep to review the updated AI settings."});
       }
-      const body = await readBody(req, p === "/api/live-coach" ? 160000 : undefined);
+      const body = await readBody(req, p === "/api/live-coach" ? 160000 : p === "/api/watch-coach" ? 760000 : undefined);
       if (!body || typeof body !== "object" || Array.isArray(body)) return send(res, 400, {error:"Invalid AI request."});
       const switchedOff = SWITCHES.blocks(p, body);
       if (switchedOff) return send(res, 503, {error:SWITCHES.message(switchedOff), reason:"disabled", feature:switchedOff});
@@ -978,6 +1029,22 @@ const server = http.createServer(async (req, res) => {
         }
         if ((p === "/api/live-coach" || p === "/api/ai" && body.task === "coach") && !MEMORY_ROUTES.matchesScope(req, DEVICE_ACCESS))
           return send(res, 409, {error:"Coach memory account changed. Reopen Coach before continuing."});
+        // Talk to Coach on the watch: speech to text, then one structured decision the watch carries out itself.
+        if (p === "/api/watch-coach") {
+          if (PROVIDER.name !== "openai") return send(res, 503, {error:"Watch voice needs OpenAI."});
+          try {
+            const result = await watchCoachTurn(body, {provider:PROVIDER,
+              complete:payload => completeAi("watch-coach", payload, 0, "dialogue"),
+              onUsage:process.env.RW_USAGE_LEDGER_FILE ? event => recordUsage({...event, imageCount:0}) : undefined});
+            budgetOutcome = "billed";
+            budgetCharge = reservation.estimate;
+            return send(res, 200, result, "application/json", {"Cache-Control":"no-store"});
+          } catch (e) {
+            const status = e && e.status;
+            return send(res, status === 400 ? 400 : status === 429 ? 429 : 502,
+              {error:status === 400 ? "That recording couldn't be used. Try again." : "Coach couldn't answer right now. Try again."});
+          }
+        }
         if (p === "/api/live-coach") {
           const enrichedLive = {...body, context:MEMORY_ROUTES.enrichLiveContext(req, body.context, DEVICE_ACCESS)};
           const sdp = await voiceAttempt("realtime-connect", liveModel(process.env.OPENAI_REALTIME_MODEL?.trim() || "gpt-realtime-1.5"),
@@ -1075,6 +1142,13 @@ const server = http.createServer(async (req, res) => {
     let f = path.normalize(path.join(PUB, p === "/" ? "index.html" : p));
     if (!f.startsWith(PUB + path.sep)) return send(res, 403, "Forbidden", "text/plain");
     if (!fs.existsSync(f)) f = path.join(PUB, "index.html");
+    if (f === path.join(PUB, "index.html") && INDEX_STAMPED) {
+      const match = String(req.headers["if-none-match"] || "");
+      const headers = {"Content-Type":"text/html; charset=utf-8", "Cache-Control":"no-cache", ETag:INDEX_STAMPED.etag};
+      if (match.split(/\s*,\s*/).some(tag => tag === INDEX_STAMPED.etag || tag === `W/${INDEX_STAMPED.etag}`)) { res.writeHead(304, headersWith(headers)); return res.end(); }
+      res.writeHead(200, headersWith({...headers, "Content-Length":INDEX_STAMPED.body.length}));
+      return res.end(req.method === "HEAD" ? undefined : INDEX_STAMPED.body);
+    }
     const nc = /\.(html|js|mjs|css|json|webmanifest)$/.test(f) ? "no-cache" : "public, max-age=86400";
     return serveFile(res, f, nc, {}, req);
   } catch (e) {

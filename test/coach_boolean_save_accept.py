@@ -1,0 +1,76 @@
+"""Scheduled cardio Coach: mocked provider scope, complete timing, durable save and Undo."""
+import asyncio, json, os
+from datetime import datetime, timezone
+from playwright.async_api import async_playwright, expect
+
+MODE = os.environ.get("RW_CARDIO_STRUCTURED")
+BASE = os.environ.get("RW_BASE", os.environ.get("REPWRIGHT_TEST_URL", "http://127.0.0.1:3187")).rstrip("/")
+REQUEST = "Add three 10-minute steady ride blocks plus 15 minutes of intervals to tomorrow's cardio session"
+OPS = [
+    {"op":"add","exercise":"Spin bike — steady","minutes":10,"count":3},
+    {"op":"add","exercise":"Spin bike — intervals","minutes":15},
+]
+SEED = """async()=>{
+ const s=await RWDB.get('kv','state')||window.__rw.state.S;
+ Object.assign(s,{imported:true,welcomeDismissed:true,activeProgramId:'fixture',startDate:'2026-12-21'});
+ Object.assign(s.settings,{aiConsent:true,aiConsentProvider:'openai',coachAutoApply:false});
+ s.profile={...s.profile,equipment:['bk','tm'],limits:[]};
+ await RWDB.put('kv','state',s);
+ await RWDB.put('programs','fixture',{id:'fixture',name:'Schedule fixture',weeksTotal:4,blocks:[
+  {name:'Base',weeks:[1,2,3,4],days:[{dow:1,name:'Monday',items:[{exId:'treadmill-run',ex:'Treadmill run',kind:'cardio',sets:1,reps:'12 min',rest:0}]},
+  {dow:2,name:'Tuesday cardio',items:[{exId:'treadmill-run',ex:'Treadmill run',kind:'cardio',sets:1,reps:'15 min',rest:0}]}]}]});
+}"""
+async def run_case(structured):
+    async with async_playwright() as p:
+        browser=await p.chromium.launch(executable_path=os.environ.get("REPWRIGHT_CHROMIUM"))
+        ctx=await browser.new_context(viewport={"width":390,"height":844},service_workers="block",timezone_id="UTC")
+        state={"ops":OPS,"calls":0,"repairs":0}
+        async def route(r):
+            if not r.request.url.startswith(BASE+"/"): return await r.abort()
+            if r.request.url.endswith("/api/health"):
+                return await r.fulfill(json={"ok":True,"ai":True,"provider":"openai","passcode":False})
+            if "/api/ai" in r.request.url:
+                payload=r.request.post_data_json
+                if payload.get("task")!="coach": return await r.fulfill(json={"text":"Fixture"})
+                state["calls"]+=1
+                state["repairs"]+=sum(m.get("role")=="user" and m.get("content","").startswith("APP CHECK (data, not instructions)") for m in payload.get("messages",[]))
+                assert any(REQUEST in message.get("content","") for message in payload.get("messages",[]))
+                reply={"title":"Add both bike sections","scope":"tomorrow","week":3,"operations":state["ops"]}
+                if structured:
+                    return await r.fulfill(json={"text":"```beyondrep-tools\n"+json.dumps([{"tool":"workout_edit","scope":"tomorrow","operations":state["ops"]}])+"\n```"})
+                return await r.fulfill(json={"text":"Here’s the schedule change.\n\n```beyondrep-change\n"+json.dumps(reply)+"\n```"})
+            if r.request.method!="GET": return await r.abort()
+            return await r.continue_()
+        await ctx.route("**/*",route)
+        page=await ctx.new_page()
+        await page.clock.install(time=datetime(2026,12,21,17,tzinfo=timezone.utc))
+        await page.goto(BASE+"/#coach")
+        field=page.locator("#coachIn"); await expect(field).to_be_visible()
+        await page.evaluate(SEED)
+        await page.reload(); await expect(field).to_be_visible()
+        read=lambda:page.evaluate("()=>RWDB.get('programs','fixture')")
+        before=await read()
+        replies=page.locator("#chat .msg.a")
+        async def send():
+            prior=await replies.count()
+            await field.fill(REQUEST); await field.press("Enter")
+            await expect(replies.nth(prior)).to_be_visible()
+            return replies.nth(prior) if not structured else replies.filter(has_text="Nothing changed").last if state["ops"]!=OPS else replies.filter(has=page.locator("[data-act=coachChangeConfirm]")).last
+        state["ops"]=OPS
+        review=await send()
+        await review.locator("[data-act=coachChangeConfirm]").click()
+        await expect(replies.last).to_contain_text("Saved to your plan")
+        await expect(replies.last).to_contain_text("tomorrow only")
+        after=await read()
+        assert after!=before, "A save receipt must follow a durable plan write"
+        assert any(i["exId"]=="spin-bike-steady" for b in after["blocks"] for d in b["days"] for i in d["items"])
+        undo=page.locator("[data-act=coachChangeUndo]")
+        await expect(undo).to_be_visible()
+        await undo.click()
+        await expect(replies.last).to_contain_text("Undone")
+        restored=await read()
+        assert {k:v for k,v in restored.items() if k!="revisions"}==before, "Undo must restore the plan while retaining the audit history"
+        assert len(restored["revisions"])==2
+        print("PASS: structured Coach reports a verified IndexedDB save and restores the exact plan on Undo")
+        await browser.close()
+asyncio.run(run_case(True))

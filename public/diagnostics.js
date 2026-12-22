@@ -225,7 +225,7 @@
   // Overview numbers come only from recorded events. A metric with no data is null ("not measured"), never 0.
   function overview(events, {now = Date.now(), env = ""} = {}) {
     const ev = events.filter(e => !env || e.env === env);
-    const day = now - 864e5, testers = new Set(ev.map(e => e.tester).filter(Boolean));
+    const day = now - 864e5, testers = new Set(ev.map(e => e.tester).filter(Boolean)); // Installation IDs, not account or Apple tester identities.
     const active = new Set(ev.filter(e => e.at >= day).map(e => e.tester).filter(Boolean));
     const sessions = new Set(ev.map(e => e.session).filter(Boolean));
     const starts = new Set(ev.filter(e => e.code === "session.start" && e.session).map(e => e.session)), crashed = new Set(ev.filter(e => (e.code === "native.crash" || e.code === "startup.crash_loop") && starts.has(e.session)).map(e => e.session));
@@ -249,7 +249,10 @@
     const voice = ev.filter(e => e.feature === "voice");
     const voiceInterruptions = voice.length ? voice.filter(e => e.code === "voice.cutoff" && isFailure(e)).length : null;
     return {
+      // Retain old field names for older clients; the explicit names describe the actual units.
+      reportingInstallations:testers.size || null, activeInstallations24h:active.size || null,
       testers:testers.size || null, activeTesters:active.size || null, sessions:sessions.size || null,
+      sessionsLast24h:new Set(ev.filter(e => e.at >= day).map(e => e.session).filter(Boolean)).size || null,
       sessionsToday:new Set(ev.filter(e => e.at >= day).map(e => e.session).filter(Boolean)).size || null,
       crashFree:starts.size ? Math.round(100 * (1 - crashed.size / starts.size)) : null,
       coachSuccess:coachTotal ? Math.round(100 * results.filter(t => !t.failed).length / coachTotal) : null,
@@ -290,6 +293,63 @@
     return {ok:true};
   }
 
+  const RECOVERY_STRATEGIES = {
+    rearm_wake: "ai.reconnect-session",
+    recover_audio_session: "audio.restore-session",
+    rearm_rest_timer: "timer.recover-stalled",
+    reconcile_program_state: "sync.retry-state",
+    resync_watch: "sync.retry-state",
+  };
+
+  async function runRecoveryPlan(report, handlers = {}, {history = {}, disabled = [], now = Date.now(), record = null} = {}) {
+    const actions = Array.isArray(report?.recommendedRecovery) ? report.recommendedRecovery : [];
+    const seen = new Set(), results = [];
+    let attempted = 0, recovered = 0, failed = 0, escalated = 0, skipped = 0;
+    for (const action of actions) {
+      if (!action || seen.has(action)) continue;
+      seen.add(action);
+      const strategy = RECOVERY_STRATEGIES[action];
+      if (!strategy) { skipped++; results.push({action, status:"skipped", reason:"unknown_action"}); continue; }
+      const actionHistory = Array.isArray(history[action]) ? history[action] : (history[action] = []);
+      const gate = mayRecover(strategy, actionHistory, {disabled, now});
+      if (!gate.ok) {
+        if (gate.why === "limit") {
+          escalated++;
+          try { record?.("recovery.failed", {op:action, outcome:"escalated", reason:"attempt_limit", strategy, class:"confirmed"}); } catch {}
+          results.push({action, status:"escalated", strategy, reason:gate.why});
+        } else {
+          skipped++;
+          results.push({action, status:"skipped", strategy, reason:gate.why});
+        }
+        continue;
+      }
+      const handler = handlers?.[action];
+      if (typeof handler !== "function") { skipped++; results.push({action, status:"skipped", strategy, reason:"no_handler"}); continue; }
+      attempted++;
+      let ok = false, detail = "";
+      try {
+        const res = await handler(report);
+        ok = Boolean(res === true || res?.ok === true);
+        detail = typeof res?.detail === "string" ? res.detail : "";
+      } catch (err) {
+        ok = false;
+        detail = String(err?.message || "handler_error").slice(0, 120);
+      }
+      actionHistory.push({at:now, ok});
+      if (actionHistory.length > 20) actionHistory.splice(0, actionHistory.length - 20);
+      if (ok) {
+        recovered++;
+        try { record?.("recovery.succeeded", {op:action, outcome:"recovered", strategy, recovered:true, class:"recovered", detail}); } catch {}
+        results.push({action, status:"recovered", strategy, detail});
+      } else {
+        failed++;
+        try { record?.("recovery.failed", {op:action, outcome:"failed", strategy, class:"confirmed", detail:detail || "verification_failed"}); } catch {}
+        results.push({action, status:"failed", strategy, detail:detail || "verification_failed"});
+      }
+    }
+    return {attempted, recovered, failed, escalated, skipped, results, history};
+  }
+
   // A development repair directive for one issue: sanitized, ready to paste into an agent or a GitHub issue.
   const OWNERS = {coach:"Dot", voice:"Dot", wake:"Dot", music:"Dot", timers:"Dot", workout:"Dot", builder:"Claude", app:"Claude",
     diagnostics:"Claude", nutrition:"Codex", sync:"Codex", data:"Codex", ai:"Codex", auth:"Codex", subscription:"Codex", health:"Codex", watch:"Codex", notifications:"Codex"};
@@ -298,7 +358,7 @@
     return [`# Repair: ${issue.label}`, "",
       `- Issue: \`${issue.id}\` (${issue.severity}, ${issue.status})`,
       `- Feature: ${issue.feature}${issue.stage ? ` · failed at stage \`${issue.stage}\`` : ""}${issue.op ? ` · operation \`${issue.op}\`` : ""}`,
-      `- Seen ${issue.count} time${issue.count === 1 ? "" : "s"} by ${issue.testers || "an unknown number of"} tester${issue.testers === 1 ? "" : "s"}, ${new Date(issue.first).toISOString().slice(0, 10)} to ${new Date(issue.last).toISOString().slice(0, 10)}`,
+      `- Seen ${issue.count} time${issue.count === 1 ? "" : "s"} by ${issue.testers || "an unknown number of"} reporting installation${issue.testers === 1 ? "" : "s"}, ${new Date(issue.first).toISOString().slice(0, 10)} to ${new Date(issue.last).toISOString().slice(0, 10)}`,
       `- Builds: ${issue.builds.join(", ") || "unknown"} · Devices: ${issue.devices.join(", ")}`,
       `- Automatic recoveries: ${issue.recovered} of ${issue.count}${issue.stillFailing ? " (the underlying defect is still there)" : ""}`,
       `- Suggested owner: ${OWNERS[issue.feature] || "Codex"}`, "",
@@ -334,7 +394,99 @@
     };
   }
 
+  function buildDeviceReport(input = {}, now = Date.now()) {
+    const clean = (v, max = 80) => v == null ? null : redact(String(v), max);
+    const bb = snapshotBlackBox(input.blackBoxEvents || [], now);
+    const anomalies = [];
+    const recommendedRecovery = [];
+    if (input.wakeEnabled && !input.wakeArmed && !input.micBusy) {
+      anomalies.push({ code: "wake.failed", feature: "wake", severity: "error", summary: "Wake phrase enabled but not armed.", recoverable: true });
+      recommendedRecovery.push("rearm_wake");
+    }
+    if (input.lastWakeError) {
+      anomalies.push({ code: "wake.failed", feature: "wake", severity: "error", summary: clean(input.lastWakeError, 80), recoverable: true });
+      recommendedRecovery.push("rearm_wake");
+    }
+    if (input.audioState === "interrupted" || input.listeningState === "interrupted") {
+      anomalies.push({ code: "voice.cutoff", feature: "voice", severity: "error", summary: "Audio or listening session interrupted.", recoverable: true });
+      recommendedRecovery.push("recover_audio_session");
+    }
+    if (input.micUnavailable) {
+      anomalies.push({ code: "mic.failed", feature: "voice", severity: "error", summary: "Microphone unavailable or permission denied.", recoverable: false });
+    }
+    const musicInt = Number.isFinite(Number(input.musicInterruptions)) ? Number(input.musicInterruptions) : 0;
+    const musicRes = Number.isFinite(Number(input.musicRestored)) ? Number(input.musicRestored) : 0;
+    if (musicInt > musicRes) {
+      anomalies.push({ code: "music.interrupted", feature: "music", severity: "warn", summary: "External music ducked/interrupted without resume.", recoverable: true });
+      recommendedRecovery.push("recover_audio_session");
+    }
+    if (Number.isFinite(Number(input.restEnd)) && Number(input.restEnd) < now - 5000 && !input.nativeNotificationArmed) {
+      anomalies.push({ code: "timer.stalled", feature: "timers", severity: "error", summary: "Rest timer expired without active notification.", recoverable: true });
+      recommendedRecovery.push("rearm_rest_timer");
+    }
+    if (input.lastSaveVerified === false || input.nativeWebMismatch) {
+      anomalies.push({ code: "ui_sync.failed", feature: "ui_sync", severity: "critical", summary: input.nativeWebMismatch ? "Native/web build mismatch detected." : "Program/workout save readback verification failed.", recoverable: true });
+      recommendedRecovery.push("reconcile_program_state");
+    }
+    if (input.watch?.paired && input.watch?.installed && input.watchSyncFailed) {
+      anomalies.push({ code: "watch.update_failed", feature: "watch", severity: "warn", summary: "Apple Watch paired/installed but sync failed.", recoverable: true });
+      recommendedRecovery.push("resync_watch");
+    }
+    if (input.memoryLoadFailed) {
+      anomalies.push({ code: "coach.no_response", feature: "coach", severity: "error", summary: "Conversation context or persistent memory failed to load.", recoverable: true });
+    }
+    return {
+      schemaVersion: 1,
+      generatedAt: now,
+      builds: {
+        appVersion: clean(input.appVersion || "1.5.1", 24),
+        nativeBuild: clean(input.nativeBuild || "", 24),
+        webBuild: clean(input.webBuild || "", 40),
+        platform: clean(input.platform || "web", 24),
+      },
+      audioSession: {
+        state: clean(input.audioState || "idle", 32),
+        routeKind: clean(input.routeKind || "default", 32),
+        bluetooth: Boolean(input.bluetooth),
+        duckingActive: Boolean(input.duckingActive),
+      },
+      microphoneAndWake: {
+        listeningState: clean(input.listeningState || "idle", 32),
+        wakeArmed: Boolean(input.wakeArmed),
+        lastWakeError: clean(input.lastWakeError, 80),
+      },
+      lifecycle: {
+        visibilityState: clean(input.visibilityState || "visible", 24),
+        backgroundTransitions: Number.isFinite(Number(input.backgroundTransitions)) ? Number(input.backgroundTransitions) : 0,
+      },
+      timers: {
+        restEnd: Number.isFinite(Number(input.restEnd)) ? Number(input.restEnd) : null,
+        nativeNotificationArmed: Boolean(input.nativeNotificationArmed),
+      },
+      music: {
+        externalPlaying: Boolean(input.externalPlaying),
+        interruptionCount: musicInt,
+        restoredCount: musicRes,
+      },
+      watch: {
+        supported: Boolean(input.watch?.supported),
+        paired: Boolean(input.watch?.paired),
+        installed: Boolean(input.watch?.installed),
+        reachable: Boolean(input.watch?.reachable),
+      },
+      coachAndPersistence: {
+        lastSaveVerified: input.lastSaveVerified !== false,
+        blackBoxCount: bb.count,
+        blackBoxFailures: bb.failureCount,
+        blackBoxRecoveries: bb.recoveryCount,
+        lastFailureCode: bb.lastFailure?.code || null,
+      },
+      anomalies,
+      recommendedRecovery: [...new Set(recommendedRecovery)],
+    };
+  }
+
   return {VERSION, MAX_QUEUE, MAX_BATCH, RETENTION_DAYS, BLACKBOX_WINDOW_MS, BLACKBOX_MAX_EVENTS, SEVERITIES, ENVIRONMENTS, FEATURES, STAGES, CLASSES, CODES, FEEDBACK_KINDS,
     STRATEGIES, OWNERS, redact, sanitize, scrubStoredError, fingerprint, enqueue, takeBatch, acknowledge, backoffMs, isIssue, isFailure, aggregate, compareBuilds, overview,
-    mayRecover, repairDirective, recordBlackBoxEvent, snapshotBlackBox, randomId};
+    mayRecover, RECOVERY_STRATEGIES, runRecoveryPlan, repairDirective, recordBlackBoxEvent, snapshotBlackBox, buildDeviceReport, randomId};
 });

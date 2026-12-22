@@ -41,12 +41,20 @@ async def main():
             assert live["restEnd"] is None and live["restStart"] is None, live
             assert live["key"] == "b:b2" and live["canLog"] is True, live
 
+            for number, words in enumerate(("undo the last set", "take back my last set", "remove my last set")):
+                request_id = f"{number}1234567-89ab-4cde-8f01-23456789abcd"
+                await pg.evaluate("""([id,text,workoutId,key])=>dispatchEvent(new CustomEvent('rw-watch-coach-request',{detail:{
+                    id,text,at:Date.now(),workoutId,key}}))""",[request_id,words,live["workoutId"],live["key"]])
+                await pg.wait_for_function("id=>sentNative.some(m=>m.type==='watchCoachReply'&&m.id===id)", arg=request_id)
+                result=await pg.evaluate("async id=>({reply:sentNative.find(m=>m.type==='watchCoachReply'&&m.id===id),done:(await RWDB.get('kv','active')).exercises[0].sets[0].done})", request_id)
+                assert result["done"] is True, "Watch Coach changed a saved set without phone review"
+                assert result["reply"]["ok"] is False and "iPhone" in result["reply"]["text"], result
             await pg.evaluate("""([workoutId,key])=>dispatchEvent(new CustomEvent('rw-watch-coach-request',{detail:{
-                id:'01234567-89ab-4cde-8f01-23456789abcd',text:'undo the last set',at:Date.now(),workoutId,key}}))""",[live["workoutId"],live["key"]])
-            await pg.wait_for_function("()=>sentNative.some(m=>m.type==='watchCoachReply')")
-            result=await pg.evaluate("async()=>({reply:sentNative.find(m=>m.type==='watchCoachReply'),done:(await RWDB.get('kv','active')).exercises[0].sets[0].done})")
-            print(result)
-            assert result["done"] is True, "Watch Coach changed a saved set without phone review"
+                id:'81234567-89ab-4cde-8f01-23456789abcd',text:"How many sets are left?",at:Date.now(),workoutId,key}}))""",[live["workoutId"],live["key"]])
+            await pg.wait_for_function("()=>sentNative.some(m=>m.type==='watchCoachReply'&&m.id.startsWith('8123'))")
+            readback=await pg.evaluate("()=>sentNative.find(m=>m.type==='watchCoachReply'&&m.id.startsWith('8123'))")
+            assert readback["ok"] is True and "set" in readback["text"].lower(), readback
+            assert not errors, errors
             await ctx.close()
         await b.close()
 asyncio.run(main())

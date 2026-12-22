@@ -38,7 +38,7 @@ function createEntitlementStore(filePath = "", { now = () => new Date() } = {}) 
     if (!filePath || !path.isAbsolute(filePath)) return fn();
     const lockPath = `${filePath}.lock`;
     let acquired = false;
-    for (let i = 0; i < 40; i++) {
+    for (let i = 0; i < 60; i++) {
       try {
         fs.mkdirSync(path.dirname(filePath), { recursive: true, mode: 0o700 });
         const fd = fs.openSync(lockPath, "wx", 0o600);
@@ -52,12 +52,17 @@ function createEntitlementStore(filePath = "", { now = () => new Date() } = {}) 
             const st = fs.statSync(lockPath);
             if (Date.now() - st.mtimeMs > 5000) fs.unlinkSync(lockPath);
           } catch {}
-          const until = Date.now() + 10;
+          const until = Date.now() + 10 + Math.floor(Math.random() * 15);
           while (Date.now() < until) {}
           continue;
         }
         break;
       }
+    }
+    if (!acquired) {
+      const err = new Error("Entitlement store lock acquisition failed.");
+      err.code = "ELOCK";
+      throw err;
     }
     try {
       loadFromDisk();
@@ -69,11 +74,20 @@ function createEntitlementStore(filePath = "", { now = () => new Date() } = {}) 
     }
   }
 
+  function runLockedMutation(fn) {
+    try {
+      return withDiskLock(fn);
+    } catch (err) {
+      if (err && err.code === "ELOCK") return { ok: false, error: err.message };
+      throw err;
+    }
+  }
+
   function saveToDisk() {
     if (!filePath || !path.isAbsolute(filePath)) return true;
     try {
       fs.mkdirSync(path.dirname(filePath), { recursive: true, mode: 0o700 });
-      const tmp = `${filePath}.${process.pid}.tmp`;
+      const tmp = `${filePath}.${process.pid}.${randomUUID()}.tmp`;
       fs.writeFileSync(tmp, JSON.stringify(state, null, 2), { mode: 0o600 });
       fs.renameSync(tmp, filePath);
       return true;
@@ -107,6 +121,7 @@ function createEntitlementStore(filePath = "", { now = () => new Date() } = {}) 
   }
 
   function grantLifetimeElite({ subject, actor = "owner", reason = "Founding tester" } = {}) {
+    return runLockedMutation(() => {
     const id = String(subject || "").trim();
     if (!/^[A-Za-z0-9_-]{1,96}$/.test(id)) return { ok: false, error: "Valid subject is required." };
     const existing = state.grants.find(
@@ -142,9 +157,11 @@ function createEntitlementStore(filePath = "", { now = () => new Date() } = {}) 
       return { ok: false, error: "Durable entitlement write failed." };
     }
     return { ok: true, grant };
+    });
   }
 
   function revokeGrant({ subject, grantId, actor = "owner", reason = "Owner revoked" } = {}) {
+    return runLockedMutation(() => {
     const id = String(subject || "").trim();
     const g = state.grants.find(x => (grantId ? x.id === grantId : x.subject === id && x.status === "active"));
     if (!g) return { ok: false, error: "Active grant not found." };
@@ -165,9 +182,11 @@ function createEntitlementStore(filePath = "", { now = () => new Date() } = {}) 
       return { ok: false, error: "Durable entitlement revocation write failed." };
     }
     return { ok: true, grant: g };
+    });
   }
 
   function recordPurchase({ subject, tier, transactionId, expiresAtMs, familyShared = false } = {}) {
+    return runLockedMutation(() => {
     const id = String(subject || "").trim();
     const tx = String(transactionId || "").trim();
     if (!/^[A-Za-z0-9_-]{1,96}$/.test(id) || !VALID_TIERS.has(tier) || !tx) {
@@ -225,6 +244,7 @@ function createEntitlementStore(filePath = "", { now = () => new Date() } = {}) 
       return { ok: false, error: "Durable purchase write failed." };
     }
     return { ok: true, entitlements: resolveForAccount(id) };
+    });
   }
 
   // Only call after matching an independently verified StoreKit receipt to
@@ -336,6 +356,7 @@ function createEntitlementStore(filePath = "", { now = () => new Date() } = {}) 
   }
 
   function resolveForAccount(subject) {
+    loadFromDisk();
     const id = String(subject || "").trim();
     if (!/^[A-Za-z0-9_-]{1,96}$/.test(id)) {
       return resolveEntitlements({ identity: null, account: null, grants: [], now: now().getTime() });
@@ -351,6 +372,7 @@ function createEntitlementStore(filePath = "", { now = () => new Date() } = {}) 
   }
 
   function claimTransaction(transactionId, subject) {
+    return runLockedMutation(() => {
     const tx = String(transactionId || "").trim();
     const id = String(subject || "").trim();
     if (!tx || !id) return { ok: false, error: "Invalid transaction claim." };
@@ -371,9 +393,11 @@ function createEntitlementStore(filePath = "", { now = () => new Date() } = {}) 
       return { ok: false, error: "Durable transaction claim write failed." };
     }
     return { ok: true };
+    });
   }
 
   function revokeByTransaction(transactionId, reason = "Apple REVOKE/REFUND") {
+    return runLockedMutation(() => {
     const tx = String(transactionId || "").trim();
     if (!tx) return { ok: false, changed: false, error: "Transaction ID is required." };
     const hadRevokedTx = Object.prototype.hasOwnProperty.call(state.revokedTransactions, tx);
@@ -405,9 +429,11 @@ function createEntitlementStore(filePath = "", { now = () => new Date() } = {}) 
       return { ok: false, changed: false, error: "Durable transaction revocation write failed." };
     }
     return { ok: true, changed };
+    });
   }
 
   function applyRenewal({ transactionId, originalTransactionId, tier, expiresAtMs, notificationType = "DID_RENEW" } = {}) {
+    return runLockedMutation(() => {
     const tx = String(transactionId || "").trim();
     const orig = String(originalTransactionId || tx).trim();
     if (!tx || !VALID_TIERS.has(tier) || !Number.isSafeInteger(expiresAtMs)) {
@@ -464,35 +490,44 @@ function createEntitlementStore(filePath = "", { now = () => new Date() } = {}) 
       return { ok: false, error: "Durable renewal write failed." };
     }
     return { ok: true, subject, entitlements: resolveForAccount(subject) };
+    });
   }
 
   function purgeSubject(subject) {
     const id = String(subject || "").trim();
     if (!id) return false;
-    const hadAccount = Object.prototype.hasOwnProperty.call(state.accounts, id);
-    const prevAccount = state.accounts[id];
-    const prevGrants = state.grants.slice();
-    const prevTransactions = { ...state.transactions };
-    const prevAuditLen = state.audit.length;
-    delete state.accounts[id];
-    state.grants = state.grants.filter(g => g.subject !== id);
-    for (const [tx, owner] of Object.entries(state.transactions)) {
-      if (owner === id) delete state.transactions[tx];
+    try {
+      return withDiskLock(() => {
+        const hadAccount = Object.prototype.hasOwnProperty.call(state.accounts, id);
+        const prevAccount = state.accounts[id];
+        const prevGrants = state.grants.slice();
+        const prevTransactions = { ...state.transactions };
+        const prevAuditLen = state.audit.length;
+        delete state.accounts[id];
+        state.grants = state.grants.filter(g => g.subject !== id);
+        for (const [tx, owner] of Object.entries(state.transactions)) {
+          if (owner === id) delete state.transactions[tx];
+        }
+        auditEntry("purge_subject", "redacted", "Account deleted");
+        const persisted = saveToDisk();
+        if (!persisted) {
+          if (hadAccount) state.accounts[id] = prevAccount;
+          state.grants = prevGrants;
+          state.transactions = prevTransactions;
+          state.audit.length = prevAuditLen;
+          return false;
+        }
+        const remaining = state.grants.filter(g => g.subject === id).length + (state.accounts[id] ? 1 : 0);
+        return remaining === 0;
+      });
+    } catch (err) {
+      if (err && err.code === "ELOCK") return false;
+      throw err;
     }
-    auditEntry("purge_subject", "redacted", "Account deleted");
-    const persisted = saveToDisk();
-    if (!persisted) {
-      if (hadAccount) state.accounts[id] = prevAccount;
-      state.grants = prevGrants;
-      state.transactions = prevTransactions;
-      state.audit.length = prevAuditLen;
-      return false;
-    }
-    const remaining = state.grants.filter(g => g.subject === id).length + (state.accounts[id] ? 1 : 0);
-    return remaining === 0;
   }
 
   function listSummary() {
+    loadFromDisk();
     const activeLifetime = state.grants.filter(g => g.kind === "complimentary" && g.lifetime === true && g.status === "active");
     const activeStore = state.grants.filter(g => g.kind === "store" && g.status === "active");
     return {

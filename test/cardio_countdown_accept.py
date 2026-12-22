@@ -2222,7 +2222,10 @@ async def main():
             await spoken_terminal_interval_next(browser,mode,steady=True)
         ctx = await browser.new_context(viewport={"width": 390, "height": 844}, is_mobile=True, has_touch=True)
         await ctx.route("**/*", lambda r: r.continue_() if r.request.url.startswith(BASE + "/") else r.abort())
-        await ctx.add_init_script(SPEECH)
+        await ctx.add_init_script(SPEECH + """
+        window.countdownReadinessEvents = 0;
+        addEventListener('rw-coach-readiness', () => { countdownReadinessEvents++; });
+        """)
         page = await ctx.new_page(); page.set_default_timeout(8000)
         errors = []; page.on("pageerror", lambda e: errors.append(str(e)))
         await page.clock.install()
@@ -2232,8 +2235,14 @@ async def main():
             target:{sets:2, reps:'30 s hard', rest:60}, sets:[{id:'first', t:'n'}, {id:'second', t:'n'}]}]}); }""")
         await page.reload(); await page.clock.run_for(800)
         await page.goto(BASE + "/#train"); await page.clock.run_for(400)
-        await page.get_by_label("Starting machine reading (optional)").fill("0 km")
-        await page.evaluate("()=>dispatchEvent(new HashChangeEvent('hashchange'))")
+        reading=page.get_by_label("Starting machine reading (optional)")
+        # The five dedicated tests above already force redraws during entry.
+        # Start this separate countdown case after initial connection/Train
+        # restoration; the initial readiness render may still replace controls.
+        await page.wait_for_function("""()=>countdownReadinessEvents>0 &&
+          !!document.querySelector('[data-odometer-owner]:not([data-odometer-owner=""])')""")
+        await reading.fill("0 km")
+        await expect(reading).to_have_value("0 km")
         await page.get_by_role("button",name="Save starting reading").click()
         await expect(page.get_by_text("Starting reading saved.",exact=True)).to_be_visible()
         assert (await page.evaluate("()=>RWDB.get('kv','active')"))["exercises"][0]["odometerStart"]=="0 km"

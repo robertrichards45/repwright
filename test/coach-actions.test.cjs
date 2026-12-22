@@ -2477,6 +2477,44 @@ test("a deload lightens one week and leaves the rest of the plan alone", () => {
   assert.equal(C.planDeload(p, {week:2, currentWeek:2, skip:[1, 2, 4, 5]}, LIB).reason, "nothing");
 });
 
+test("reads requests for a deload every few weeks", () => {
+  assert.deepEqual(C.parseDeloadEvery("add a deload every 4th week"), {every:4});
+  assert.deepEqual(C.parseDeloadEvery("Deload every four weeks"), {every:4});
+  assert.deepEqual(C.parseDeloadEvery("make every fourth week a deload week"), {every:4});
+  assert.deepEqual(C.parseDeloadEvery("every 3rd week should be a deload"), {every:3});
+  assert.deepEqual(C.parseDeloadEvery("schedule a deload week every 6 weeks"), {every:6});
+  assert.deepEqual(C.parseDeloadEvery("deload every other week"), {every:2});
+  assert.deepEqual(C.parseDeloadEvery("I want a deload every 4 weeks from now on"), {every:4});
+  for (const q of ["deload every week", "should I deload every 4th week", "how often should I deload?", "make next week a deload", "add a deload"])
+    assert.equal(C.parseDeloadEvery(q), null, q);
+  assert.equal(C.parseDeload("add a deload every 4th week"), null, "one-week deload doesn't claim it");
+});
+
+test("a deload every few weeks lightens each matching week from now on", () => {
+  const p = program(), snapshot = JSON.stringify(p);
+  const r = C.planDeloadEvery(p, {every:2, currentWeek:3}, LIB);
+  assert.equal(JSON.stringify(p), snapshot);
+  const total = p.weeksTotal || Math.max(...p.blocks.flatMap(b => b.weeks));
+  const expected = [];
+  for (let w = 4; w <= total; w += 2) expected.push(w);
+  assert.deepEqual(r.deloadWeeks, expected, "week 2 has passed");
+  const wk = (plan, w) => plan.blocks.find(b => b.weeks.includes(w));
+  for (const w of expected) assert.equal(wk(r.next, w).name, "Deload", `week ${w}`);
+  assert.notEqual(wk(r.next, 3).name, "Deload");
+  assert.notEqual(wk(r.next, 5).name, "Deload");
+  assert.deepEqual(wk(r.next, 5).days, wk(p, 5).days, "an odd week stays as planned");
+  const again = C.planDeloadEvery(r.next, {every:2, currentWeek:3}, LIB);
+  assert.equal(again.reason, "already");
+  const one = C.planDeload(p, {week:4, currentWeek:3}, LIB).next;
+  const mixed = C.planDeloadEvery(one, {every:2, currentWeek:3}, LIB);
+  assert.deepEqual(mixed.deloadWeeks, expected.slice(1), "an existing deload week stays");
+  assert.equal(mixed.already, 1);
+  assert.equal(C.planDeloadEvery(p, {every:total + 1, currentWeek:1}, LIB).reason, "range");
+  const done = C.planDeloadEvery(p, {every:2, currentWeek:4, skip:{4:[1, 2]}}, LIB);
+  assert.deepEqual(wk(done.next, 4).days.find(d => d.dow === 1), wk(p, 4).days.find(d => d.dow === 1), "a done day stays");
+  assert.notDeepEqual(wk(done.next, 4).days.find(d => d.dow === 4), wk(p, 4).days.find(d => d.dow === 4), "a day still ahead is lighter");
+});
+
 test("a deload trims and lightens individual planned sets", () => {
   const p = program();
   const sq = p.blocks[0].days[0].items[0];
@@ -4055,10 +4093,149 @@ test("a time cap said as cutting, shortening or each workout reads as the whole 
     assert.deepEqual(C.parseTime(q), { minutes, remaining: false, scope: "program" }, q);
 });
 
+test("training days named as weekdays move every workout onto them, in order, from next week", () => {
+  assert.deepEqual(C.parseTrainingDays("I want to train Monday, Wednesday and Friday"), {dows:[1, 3, 5]});
+  assert.deepEqual(C.parseTrainingDays("change my training days to Tue, Thu and Sat"), {dows:[2, 4, 6]});
+  assert.deepEqual(C.parseTrainingDays("my workouts should be on Mondays and Thursdays"), {dows:[1, 4]});
+  assert.equal(C.parseTrainingDays("I want to train Monday"), null);
+  assert.equal(C.parseTrainingDays("I did not train Monday and Friday"), null);
+  const p = {weeksTotal:4, blocks:[{name:"B", weeks:[1, 2, 3, 4], days:[{dow:1, name:"Upper", items:[]}, {dow:3, name:"Lower", items:[]}, {dow:5, name:"Full", items:[]}]}]};
+  const r = C.planTrainingDays(p, {dows:[6, 2, 4], currentWeek:1});
+  assert.deepEqual(r.next.blocks.map(b => [b.weeks, b.days.map(d => [d.name, d.dow])]),
+    [[[1], [["Upper", 1], ["Lower", 3], ["Full", 5]]], [[2, 3, 4], [["Upper", 2], ["Lower", 4], ["Full", 6]]]]);
+  assert.equal(C.planTrainingDays(p, {dows:[2, 4], currentWeek:1}).reason, "count");
+  assert.equal(C.planTrainingDays(p, {dows:[1, 3, 5], currentWeek:1}).reason, "same");
+  assert.equal(C.planTrainingDays(p, {dows:[2, 4, 6], currentWeek:4}).reason, "noweeks");
+  const phased = {weeksTotal:4, blocks:[{name:"A", weeks:[1, 2], days:[{dow:1, name:"U", items:[]}, {dow:3, name:"L", items:[]}, {dow:5, name:"F", items:[]}]},
+    {name:"B", weeks:[3, 4], days:[{dow:1, name:"U", items:[]}, {dow:2, name:"L", items:[]}, {dow:4, name:"F", items:[]}, {dow:5, name:"X", items:[]}]}]};
+  assert.equal(C.planTrainingDays(phased, {dows:[2, 4, 6], currentWeek:1}).reason, "count");
+});
+
+test("rest days named as weekdays leave the other weekdays to train on", () => {
+  assert.deepEqual(C.parseTrainingDays("make Wednesday and Sunday my rest days"), {dows:[1, 2, 4, 5, 6], rest:[3, 0]});
+  assert.deepEqual(C.parseTrainingDays("my rest days are Wed and Sun"), {dows:[1, 2, 4, 5, 6], rest:[3, 0]});
+  assert.deepEqual(C.parseTrainingDays("I want Wednesdays and Sundays off"), {dows:[1, 2, 4, 5, 6], rest:[3, 0]});
+  assert.equal(C.parseTrainingDays("make Friday a rest day"), null);
+  const p = {weeksTotal:4, blocks:[{name:"B", weeks:[1, 2, 3, 4], days:[{dow:1, name:"U", items:[]}, {dow:3, name:"L", items:[]}]}]};
+  const r = C.planTrainingDays(p, {dows:[1, 2, 4, 5, 6], currentWeek:1});
+  assert.equal(r.reason, "count"); assert.equal(r.planDays, 2);
+});
+
+test("one rest day named as a weekday leaves the other six to train on", () => {
+  for (const q of ["make Sunday my rest day", "my rest day is Sunday", "I want Sundays off", "I want Sunday off every week", "my only rest day is sunday"])
+    assert.deepEqual(C.parseTrainingDays(q), {dows:[1, 2, 3, 4, 5, 6], rest:[0]}, q);
+  for (const q of ["I want Sunday off", "make Sunday a rest day", "make sunday my rest day?"])
+    assert.equal(C.parseTrainingDays(q), null, q);
+  const six = {weeksTotal:4, blocks:[{name:"B", weeks:[1, 2, 3, 4], days:[0, 1, 2, 3, 4, 5].map(dow => ({dow, name:`D${dow}`, items:[]}))}]};
+  const r = C.planTrainingDays(six, {dows:[0, 1, 2, 3, 4, 5].filter(d => d !== 3).concat(6).sort(), currentWeek:1});
+  assert.deepEqual(r.next.blocks.find(b => b.weeks.includes(2)).days.map(d => d.dow).sort(), [0, 1, 2, 4, 5, 6]);
+});
+
+test("a schedule moved by a day or two shifts every workout from next week, never across the week's edge", () => {
+  assert.deepEqual(C.parseScheduleShift("move all my workouts one day later"), {shift:1});
+  assert.deepEqual(C.parseScheduleShift("push everything back a day"), {shift:1});
+  assert.deepEqual(C.parseScheduleShift("shift my schedule two days earlier"), {shift:-2});
+  assert.equal(C.parseScheduleShift("move my Monday workout one day later"), null);
+  assert.equal(C.parseScheduleShift("move my workouts forward by a day"), null);
+  const p = {weeksTotal:4, blocks:[{name:"B", weeks:[1, 2, 3, 4], days:[{dow:1, name:"U", items:[]}, {dow:3, name:"L", items:[]}, {dow:5, name:"F", items:[]}]}]};
+  assert.deepEqual(C.planTrainingDays(p, {shift:1, currentWeek:1}).next.blocks.map(b => [b.weeks, b.days.map(d => d.dow)]), [[[1], [1, 3, 5]], [[2, 3, 4], [2, 4, 6]]]);
+  const sunday = {weeksTotal:4, blocks:[{name:"B", weeks:[1, 2, 3, 4], days:[{dow:1, name:"U", items:[]}, {dow:0, name:"S", items:[]}]}]};
+  assert.equal(C.planTrainingDays(sunday, {shift:1, currentWeek:1}).reason, "wrap");
+});
+
+test("a target said as a wish, a day said off and \"instead of … every week\" are read", () => {
+  assert.deepEqual(C.parseNutrition("my protein should be 180"), { protein: { value: 180 } });
+  assert.deepEqual(C.parseNutrition("I want to eat 2200 calories a day"), { calories: { value: 2200 } });
+  assert.deepEqual(C.parseNutrition("I need 160g protein daily"), { protein: { value: 160 } });
+  assert.equal(C.parseNutrition("I want 30g of protein"), null);
+  assert.deepEqual(C.parseDayRemove("make Tuesday an off day"), { dow: 2, remove: true, scope: null });
+  assert.deepEqual(C.parseDayRemove("make Tuesdays off"), { dow: 2, remove: true, scope: "program" });
+  assert.deepEqual(C.parseReplace("use dumbbell bench instead of bench every week"), { from: "bench", to: "dumbbell bench", scope: "program" });
+  assert.deepEqual(C.parseReplace("use dumbbell bench instead of bench on my push day every week"), { from: "bench", to: "dumbbell bench", scope: "program", dayName: "push" });
+});
+
+test("an exercise moved to the end of a named day's workout keeps the day and the lift's name", () => {
+  assert.deepEqual(C.parseExerciseOrder("move squats to the end of the workout on Monday"), {exercise:"squats", where:"last", dow:1, scope:null});
+  assert.deepEqual(C.parseExerciseOrder("put squats at the end of Monday's workout"), {exercise:"squats", where:"last", dow:1, scope:null});
+  assert.deepEqual(C.parseExerciseOrder("put curls at the start of the session on Friday"), {exercise:"curls", where:"first", dow:5, scope:null});
+  assert.deepEqual(C.parseExerciseOrder("move squats to the end of the workout"), {exercise:"squats", where:"last", dow:null, scope:null});
+});
+
 test("a calorie or protein target shifted by adding or taking off an amount", () => {
   assert.deepEqual(C.parseNutrition("add 200 calories to my daily target"), { calories: { delta: 200 } });
   assert.deepEqual(C.parseNutrition("cut 250 calories from my target"), { calories: { delta: -250 } });
   assert.deepEqual(C.parseNutrition("take 20 grams off my protein goal"), { protein: { delta: -20 } });
   assert.deepEqual(C.parseNutrition("add 15g of protein to my goal"), { protein: { delta: 15 } });
   assert.equal(C.parseNutrition("add 200 calories"), null);
+});
+
+test("structured edits reorder an exercise and pair a superset through the reviewed planners", () => {
+  const p = program(), snapshot = JSON.stringify(p);
+  const order = C.applyOperations(p, {scope:"program", operations:[{op:"reorder", exercise:"lateral raise", where:"first", day:"Tuesday"}]}, {currentWeek:2}, LIB);
+  assert.equal(JSON.stringify(p), snapshot);
+  assert.deepEqual(order.rejected, []);
+  const upper = order.next.blocks.find(b => b.weeks.includes(3)).days.find(d => d.dow === 2).items.map(i => i.exId);
+  assert.deepEqual(upper, ["dumbbell-lateral-raise", "barbell-bench-press", "barbell-bent-over-row"]);
+  const pair = C.applyOperations(p, {scope:"program", operations:[{op:"superset", exercise:"bent-over row", other:"lateral raise"}]}, {currentWeek:2}, LIB);
+  assert.deepEqual(pair.rejected, []);
+  const day = pair.next.blocks.find(b => b.weeks.includes(3)).days.find(d => d.dow === 2).items;
+  assert.equal(day.find(i => i.exId === "barbell-bent-over-row").rest, 0, "the first lift goes straight into the second");
+  const bad = C.applyOperations(p, {scope:"program", operations:[{op:"reorder", exercise:"lateral raise", where:"sideways"}]}, {currentWeek:2}, LIB);
+  assert.equal(bad.next, null); assert.equal(bad.rejected.length, 1);
+  assert.equal(C.applyOperations(p, {scope:"program", operations:[{op:"superset", exercise:"bench press"}]}, {currentWeek:2}, LIB).rejected.length, 1);
+});
+
+test("a one-off structured reorder keeps the calendar day the app resolved", () => {
+  const p = program();
+  const clash = C.applyOperations(p, {scope:"tomorrow", operations:[{op:"reorder", exercise:"lateral raise", where:"first", day:"Monday"}]}, {currentWeek:2, dow:2}, LIB);
+  assert.equal(clash.next, null); assert.match(clash.rejected[0], /names monday/);
+  const same = C.applyOperations(p, {scope:"tomorrow", operations:[{op:"reorder", exercise:"lateral raise", where:"first"}]}, {currentWeek:2, dow:2}, LIB);
+  assert.deepEqual(same.rejected, []);
+  assert.equal(same.next.blocks.find(b => b.weeks.includes(2)).days.find(d => d.dow === 2).items[0].exId, "dumbbell-lateral-raise");
+});
+
+test("structured edits shift every planned weight and make training harder or easier through the reviewed planners", () => {
+  const p = program(), snapshot = JSON.stringify(p);
+  const up = C.applyOperations(p, {scope:"program", operations:[{op:"bulk_load", delta:5, unit:"lb"}]}, {currentWeek:2}, LIB);
+  assert.equal(JSON.stringify(p), snapshot);
+  assert.deepEqual(up.rejected, []);
+  const squat = up.next.blocks.find(b => b.weeks.includes(3)).days.find(d => d.dow === 1).items[0];
+  assert.equal(squat.load, "280 lb");
+  const mainOnly = C.applyOperations(p, {scope:"program", operations:[{op:"bulk_load", delta:-10, percent:true, kind:"main"}]}, {currentWeek:2}, LIB);
+  const lower = mainOnly.next.blocks.find(b => b.weeks.includes(3)).days.find(d => d.dow === 1).items;
+  assert.equal(lower[0].load, "250 lb"); assert.equal(lower[1].load, "350 lb", "an accessory weight stays");
+  const harder = C.applyOperations(p, {scope:"program", operations:[{op:"intensity", direction:"harder"}]}, {currentWeek:2}, LIB);
+  assert.deepEqual(harder.rejected, []);
+  assert.equal(harder.next.blocks.find(b => b.weeks.includes(3)).days.find(d => d.dow === 2).items[0].sets, 5);
+  for (const op of [{op:"bulk_load", delta:0}, {op:"bulk_load", delta:30, percent:true}, {op:"intensity", direction:"sideways"}])
+    assert.equal(C.applyOperations(p, {scope:"program", operations:[op]}, {currentWeek:2}, LIB).next, null, JSON.stringify(op));
+  assert.equal(C.applyOperations(p, {scope:"tomorrow", operations:[{op:"intensity", direction:"easier"}]}, {currentWeek:2, dow:2}, LIB).next, null);
+});
+
+test("structured edits move a planned lift to another weekday and add work for a muscle group through the reviewed planners", () => {
+  const p = program(), snapshot = JSON.stringify(p);
+  const week3 = r => r.next.blocks.find(b => b.weeks.includes(3)).days;
+  const moved = C.applyOperations(p, {scope:"phase", operations:[{op:"move_to_day", exercise:"dumbbell lateral raise", to:"friday"}]}, {currentWeek:2}, LIB);
+  assert.equal(JSON.stringify(p), snapshot);
+  assert.deepEqual(moved.rejected, []);
+  const days = week3(moved);
+  assert.ok(!days.find(d => d.dow === 2).items.some(i => i.exId === "dumbbell-lateral-raise"));
+  const raise = days.find(d => d.dow === 5).items.find(i => i.exId === "dumbbell-lateral-raise");
+  assert.equal(raise.sets, 4); assert.equal(raise.reps, "12");
+  const more = C.applyOperations(p, {scope:"program", operations:[{op:"emphasis", group:"shoulders"}]}, {currentWeek:2, units:"lb"}, LIB);
+  assert.deepEqual(more.rejected, []);
+  assert.equal(week3(more).find(d => d.dow === 2).items.find(i => i.exId === "dumbbell-lateral-raise").sets, 5);
+  for (const [scope, op] of [["program", {op:"move_to_day", exercise:"lying leg curl", to:"someday"}], ["today", {op:"move_to_day", exercise:"lying leg curl", to:"friday"}],
+    ["program", {op:"move_to_day", exercise:"lying leg curl", to:"friday", from:"blursday"}], ["program", {op:"emphasis", group:"elbows"}], ["week", {op:"emphasis", group:"shoulders"}]])
+    assert.equal(C.applyOperations(p, {scope, operations:[op]}, {currentWeek:2, dow:1}, LIB).next, null, `${scope} ${JSON.stringify(op)}`);
+});
+
+test("nutrition planner sets carb and fat targets within limits and shows before and after", () => {
+  const p = C.planNutrition({calories:2200, carbs:200}, {carbs:{value:260}, fat:{value:70}});
+  assert.equal(p.next.carbs, 260); assert.equal(p.next.fat, 70); assert.equal(p.next.calories, 2200);
+  assert.deepEqual(p.rows.map(r => [r.label, r.before, r.after]), [["Daily carbs", "200 g", "260 g"], ["Daily fat", "not set", "70 g"]]);
+  assert.equal(C.planNutrition({carbs:200}, {carbs:{delta:-30}}).next.carbs, 170, "a change by an amount starts from the current target");
+  assert.match(C.planNutrition({}, {fat:{delta:5}}).invalid, /don’t have a fat target/);
+  assert.match(C.planNutrition({}, {carbs:{value:5}}).invalid, /between 20 and 1000/);
+  assert.match(C.planNutrition({}, {fat:{value:900}}).invalid, /between 10 and 400/);
 });

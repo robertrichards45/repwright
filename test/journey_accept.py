@@ -47,8 +47,9 @@ async def main():
         await expect(page.get_by_role("navigation", name="Workout shortcuts")).to_be_visible()
         featured = page.locator(".today-feature")
         await expect(featured).to_have_count(2)
-        await expect(featured.nth(0)).to_have_attribute("href", "#camera")
+        await expect(featured.nth(0)).to_have_attribute("href", "#scan")
         await expect(featured.nth(1)).to_have_attribute("href", "#photos")
+        await expect(page.locator(".today-feature[href='#camera']")).to_have_count(0)
         assert await featured.evaluate_all("(cards) => cards.every(el => getComputedStyle(el).backgroundImage.includes('.webp'))")
         for width in (320, 390, 430):
             await page.set_viewport_size({"width": width, "height": 844})

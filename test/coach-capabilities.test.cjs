@@ -31,7 +31,7 @@ test("read and action tools named by the registry exist in the app", () => {
     assert.ok(R.READ_TOOLS[m[1]], `${c.id}: read tool ${m[1]} described`);
     assert.match(app, new RegExp(`\\n  (?:async )?${m[1]}\\(`), `${c.id}: COACH_READS.${m[1]} implemented`);
   }
-  for (const c of R.LIST) for (const m of c.via.matchAll(/tool:(\w+)/g)) assert.match(app, new RegExp(`c\\.tool==="${m[1]}"`), `${c.id}: action tool ${m[1]} handled`);
+  for (const c of R.LIST) for (const m of c.via.matchAll(/tool:(\w+)/g)) assert.match(app, new RegExp(`c\\.tool\\s*===\\s*"${m[1]}"`), `${c.id}: action tool ${m[1]} handled`);
   assert.match(R.prompt(), /beyondrep-tools/);
 });
 test("docs/COACH_CAPABILITIES.md is up to date", () => assert.equal(fs.readFileSync(DOC, "utf8").replace(/\r\n/g, "\n"), render().replace(/\r\n/g, "\n")));

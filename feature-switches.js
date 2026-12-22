@@ -6,7 +6,9 @@ const FEATURES = Object.freeze({
   "live-voice": "Live voice",
   "cloud-voice": "Cloud coach voice",
   "camera": "Camera rep counting",
+  "form-check": "Check My Form",
   "photo-import": "AI photo and screenshot reading",
+  "watch-voice": "Talk to Coach on the watch",
 });
 function featureSwitches(env = process.env) {
   const named = String(env.RW_DISABLED_FEATURES || "").split(",").map(x => x.trim().toLowerCase()).filter(Boolean);
@@ -17,6 +19,7 @@ function featureSwitches(env = process.env) {
   function blocks(path, body) {
     if (path === "/api/live-coach" && off("live-voice")) return "live-voice";
     if ((path === "/api/voice" || path === "/api/guided-voice") && off("cloud-voice")) return "cloud-voice";
+    if (path === "/api/watch-coach" && off("watch-voice")) return "watch-voice";
     if (path === "/api/ai" && off("photo-import") && Array.isArray(body?.images) && body.images.length) return "photo-import";
     return null;
   }

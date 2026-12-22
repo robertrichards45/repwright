@@ -1,6 +1,6 @@
 """Universal editing: asking Coach to change one exercise's sets, reps, weight or rest for one day or week ("make
 lateral raises 4x10 on tomorrow's workout", "change the rest on lateral raises to 90 seconds this week") changes only
-those workouts, asks which weeks for a bare weekday (and next workout or every one when no day is said, also for "increase bench by 5 lb" (or "lower squats by 10% every week"), "add 2 reps to bench", "add 2 sets to bench" and "my squat should be 3x5 at 235"; "add another training day on Saturday" asks which workout to repeat; "increase all my weights by 5 lb" asks which weeks; "make lateral raises the first exercise every week" reorders; "put lunges first on my leg day" and "swap lunges for goblet squats on my leg day" find the Lower day; so do "make lunges 3x8 on my leg day" and "add a set to squats on my leg day"; "add 2 sets of lunges on Friday" asks next one or every one; "drop my leg day every week" finds the Lower day; "replace lunges with goblet squats on Fridays" swaps that weekday in every week; "rename Upper A to Push Day" renames the planned day; "do 4 sets of 8 on bench every week" goes straight to review), saves only through the review card, and can be undone. Synthetic
+those workouts, asks which weeks for a bare weekday (and next workout or every one when no day is said, also for "increase bench by 5 lb" (or "lower squats by 10% every week"), "add 2 reps to bench", "add 2 sets to bench" and "my squat should be 3x5 at 235"; "add another training day on Saturday" asks which workout to repeat; "increase all my weights by 5 lb" asks which weeks; "make lateral raises the first exercise every week" reorders; "put lunges first on my leg day" and "swap lunges for goblet squats on my leg day" find the Lower day; so do "make lunges 3x8 on my leg day" and "add a set to squats on my leg day"; "add 2 sets of lunges on Friday" asks next one or every one; "drop my leg day every week" finds the Lower day; "replace lunges with goblet squats on Fridays" swaps that weekday in every week; "rename Upper A to Push Day" renames the planned day and "rename lunges to reverse lunges in my plan" swaps the lift; "I want to train <two weekdays>" moves both workouts there from next week and "move all my workouts one day later" shifts them; "make <weekday> my rest day" says whether that day is free; "add a deload every 2nd week" lightens weeks 2 and 4; "do 4 sets of 8 on bench every week" goes straight to review), saves only through the review card, and can be undone. Synthetic
 plan, no AI consent, all non-loopback traffic blocked."""
 import asyncio, json, os, re, sys
 from playwright.async_api import async_playwright, expect
@@ -533,6 +533,63 @@ async def main():
         r = await say(f"rename my {DOWL[(today + 3) % 7]} workout to Push Day")
         await expect(r).to_contain_text("has no workout in your plan to rename")
         check(await page.evaluate(BLOCKS) == original, "renaming a rest day saves nothing")
+        # "Rename lunges to reverse lunges in my plan": a planned lift, not a day, so the lift is swapped in every week
+        card = await say("rename lunges to reverse lunges in my plan")
+        await expect(card).to_contain_text("Replace Dumbbell walking lunge with Dumbbell reverse lunge")
+        check(await page.evaluate(BLOCKS) == original, "the lift rename review saves nothing")
+        await card.locator('[data-act="coachChangeConfirm"]').click()
+        await expect(answers.last).to_contain_text("Saved to your plan")
+        lifts = await page.evaluate("async () => (await RWDB.get('programs','pa')).blocks.flatMap(b => b.days.flatMap(d => d.items.map(i => i.exId)))")
+        check("dumbbell-reverse-lunge" in lifts and "dumbbell-walking-lunge" not in lifts, f"reverse lunges replaced walking lunges every week {sorted(set(lifts))}")
+        r = await say("undo that")
+        await expect(r).to_contain_text("Undone.")
+        await restored(); check(True, "undo put walking lunges back")
+        # "I want to train <two weekdays>": both workouts move onto those weekdays from next week, in their order
+        a, b = (today + 3) % 7, (today + 5) % 7
+        card = await say(f"I want to train {DOWL[a]} and {DOWL[b]}")
+        await expect(card).to_contain_text("From next week")
+        check(await page.evaluate(BLOCKS) == original, "the training-days review saves nothing")
+        await card.locator('[data-act="coachChangeConfirm"]').click()
+        await expect(answers.last).to_contain_text("Saved to your plan")
+        days = await page.evaluate(DAYS)
+        week1 = sorted(d[1] for d in days if 1 in d[0]); later = sorted(d[1] for d in days if 2 in d[0])
+        check(week1 == sorted([today, (today + 1) % 7]) and later == sorted([a, b]), f"this week stays and later weeks train on the named days {days}")
+        r = await say("undo that")
+        await expect(r).to_contain_text("Undone.")
+        await restored(); check(True, "undo put both workouts back on their days")
+        # "Make <two weekdays> my rest days" leaves five days to train on, but the plan has two, so it says how many rest days it has
+        r = await say(f"make {DOWL[(today + 1) % 7]} and {DOWL[(today + 3) % 7]} my rest days")
+        await expect(r).to_contain_text("so it has 5 rest days, not 2")
+        # Two days that have no workout already are rest days
+        r = await say(f"make {DOWL[(today + 3) % 7]} and {DOWL[(today + 5) % 7]} my rest days")
+        await expect(r).to_contain_text("are already rest days in your plan")
+        await expect(r).to_contain_text("so it has 5 rest days in all")
+        check(await page.evaluate(BLOCKS) == original, "rest days that don't fit the plan save nothing")
+        # "Make <weekday> my rest day": a day with no workout already is one, and a workout day says which workout to move
+        r = await say(f"make {DOWL[(today + 3) % 7]} my rest day")
+        await expect(r).to_contain_text("is already a rest day in your plan")
+        r = await say(f"my rest day is {DOWL[(today + 1) % 7]}")
+        await expect(r).to_contain_text("has your Lower A workout")
+        check(await page.evaluate(BLOCKS) == original, "a single rest day that needs a move saves nothing")
+        # "Move all my workouts one day later/earlier": both workouts shift by a day from next week, never across the week's edge
+        mon = lambda d: (d + 6) % 7
+        planned = [today, (today + 1) % 7]
+        step = 1 if all(mon(d) + 1 <= 6 for d in planned) else -1 if all(mon(d) - 1 >= 0 for d in planned) else 0
+        if step:
+            card = await say(f"move all my workouts one day {'later' if step > 0 else 'earlier'}")
+            await expect(card).to_contain_text("From next week")
+            await card.locator('[data-act="coachChangeConfirm"]').click()
+            await expect(answers.last).to_contain_text("Saved to your plan")
+            days = await page.evaluate(DAYS)
+            later = sorted(d[1] for d in days if 2 in d[0]); week1 = sorted(d[1] for d in days if 1 in d[0])
+            check(week1 == sorted(planned) and later == sorted((d + step) % 7 for d in planned), f"later weeks moved a day and this week stayed {days}")
+            r = await say("undo that")
+            await expect(r).to_contain_text("Undone.")
+            await restored(); check(True, "undo put the schedule back")
+        else:
+            r = await say("move all my workouts one day later")
+            await expect(r).to_contain_text("into the next week")
+            check(await page.evaluate(BLOCKS) == original, "a shift across the week's edge saves nothing")
 
         # "Do 4 sets of 8 on bench every week" reads like "make bench 4x8 from now on"
         card = await say("do 4 sets of 8 on bench every week")
@@ -583,6 +640,19 @@ async def main():
         r = await say("undo that")
         await expect(r).to_contain_text("Undone.")
         await restored(); check(True, "undo restored next week's squat weight")
+
+        # "Add a deload every 2nd week": weeks 2 and 4 get lighter, weeks 1 and 3 stay as planned
+        card = await say("add a deload every 2nd week")
+        await expect(card).to_contain_text("Deload every 2nd week")
+        check(await page.evaluate(BLOCKS) == original, "the recurring deload review saves nothing")
+        await card.locator('[data-act="coachChangeConfirm"]').click()
+        await expect(answers.last).to_contain_text("Saved to your plan")
+        bench = await page.evaluate(ITEMS, "barbell-bench-press")
+        names = await page.evaluate("async () => (await RWDB.get('programs','pa')).blocks.map(b => [b.weeks, b.name])")
+        check(all((x[2] == 2) == (x[0][0] % 2 == 0) for x in bench) and all(n == "Deload" for w, n in names if w[0] % 2 == 0), f"weeks 2 and 4 are deloads and weeks 1 and 3 stay {bench} {names}")
+        r = await say("undo that")
+        await expect(r).to_contain_text("Undone.")
+        await restored(); check(True, "undo took the deload weeks back out")
 
         # A rest for the whole plan: every lift, or only the main lifts, through one review with undo
         card = await say("make all my rest periods 90 seconds")

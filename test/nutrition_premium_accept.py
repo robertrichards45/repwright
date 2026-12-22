@@ -8,13 +8,18 @@ A, B = "a1a1a1a1a1a1a1a1", "b2b2b2b2b2b2b2b2"
 
 def ok(label): print("  ok", label)
 
-async def offline_context(browser, health):
+async def offline_context(browser, health, stamp=False):
     ctx = await browser.new_context(viewport={"width": 390, "height": 844}, timezone_id="America/New_York", service_workers="block")
     posts, outside = [], []
     async def route(r):
         url = r.request.url.split("?")[0]
         if not url.startswith(BASE + "/"):
             outside.append(url); return await r.abort()
+        if stamp and r.request.is_navigation_request() and url == BASE + "/":
+            upstream = await r.fetch()
+            document = re.sub(r'<meta name="rw-web-build" content="[^"]*">', "", await upstream.text())
+            build = health()["web"]
+            return await r.fulfill(response=upstream, body=document.replace("<head>", f'<head><meta name="rw-web-build" content="{build}">', 1))
         if url.endswith("/api/health"):
             return await r.fulfill(json=health())
         if "/api/barcode/" in url:
@@ -372,7 +377,7 @@ async def label(browser):
 
 async def updates(browser):
     state = {"web": A}
-    ctx, posts, outside = await offline_context(browser, lambda: {"ok": True, "ai": False, "passcode": False, "web": state["web"]})
+    ctx, posts, outside = await offline_context(browser, lambda: {"ok": True, "ai": False, "passcode": False, "web": state["web"]}, stamp=True)
     await ctx.add_init_script("""(() => { window.__hidden = false;
       Object.defineProperty(Document.prototype, 'hidden', {configurable:true, get(){ return window.__hidden; }});
       Object.defineProperty(Document.prototype, 'visibilityState', {configurable:true, get(){ return window.__hidden ? 'hidden' : 'visible'; }});

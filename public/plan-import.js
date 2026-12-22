@@ -297,6 +297,295 @@
     try{if(parse(csv,resolve).weeksTotal!==program.weeksTotal)return null;}catch{return null;}
     return csv;
   }
-  const api={header,parse,identity,template,example,textExample,privateShareCsv,maxBytes};
+  function parseWorkbook(sheets, resolve, opts = {}) {
+    if (!Array.isArray(sheets) || !sheets.length) fail(0, 'No worksheets found in this workbook.');
+    if (typeof resolve !== 'function') fail(0, 'The exercise list is unavailable.');
+
+    const colAliases = {
+      weeks: /^(?:weeks?|wks?|week\s*#|week\s*range)$/i,
+      day: /^(?:day|weekday|day\s*of\s*week|session\s*day)$/i,
+      workout: /^(?:workout|session|split|focus|day\s*name|workout\s*name|title|training\s*day)$/i,
+      exercise: /^(?:exercise|movement|lift|activity|exercise\s*name|movement\s*name)$/i,
+      sets: /^(?:sets?|working\s*sets?|num\s*sets?)$/i,
+      reps: /^(?:reps?|reps?\s*or\s*time|rep\s*range|duration|time|targets?|prescribed\s*reps?)$/i,
+      rest: /^(?:rest|rest\s*seconds?|rest\s*\(?s(?:ec|ecs|econds?)?\)?|rest\s*time|recovery)$/i,
+      load: /^(?:load|weights?|intensity|rpe|%\s*1rm|target\s*load|kg|lb|lbs)$/i,
+      notes: /^(?:notes?|tempo|cues?|comments?|progression|coaching\s*cues?)$/i,
+      superset: /^(?:superset|group|circuit|pair)$/i,
+      warmup: /^(?:warm[- ]?up(?:\s*min(?:ute)?s?)?)$/i,
+      cooldown: /^(?:cool[- ]?down(?:\s*min(?:ute)?s?)?)$/i,
+    };
+
+    const shortDays = { sun: 0, mon: 1, tue: 2, tues: 2, wed: 3, thu: 4, thur: 4, thurs: 4, fri: 5, sat: 6 };
+    const parseDow = raw => {
+      const s = String(raw || '').trim().toLowerCase();
+      if (!s) return null;
+      const fullIdx = days.indexOf(s);
+      if (fullIdx >= 0) return fullIdx;
+      for (const [k, v] of Object.entries(shortDays)) {
+        if (s === k || s.startsWith(k + ' ') || s.startsWith(k + ':') || s.startsWith(k + '-')) return v;
+      }
+      const dm = /^day\s*([1-7])\b/i.exec(s);
+      if (dm) return Number(dm[1]) % 7; // Day 1 -> Monday (1), Day 7 -> Sunday (0)
+      return null;
+    };
+
+    const parseWeekNums = (raw, fallbackWeeks) => {
+      const s = String(raw || '').trim();
+      if (!s) return fallbackWeeks;
+      const range = /(\d{1,2})\s*(?:[-–]|to)\s*(\d{1,2})/i.exec(s);
+      if (range) {
+        const a = Number(range[1]), b = Number(range[2]);
+        if (a >= 1 && b >= a && b <= 52) return Array.from({ length: b - a + 1 }, (_, i) => a + i);
+      }
+      const single = /(?:week|wk|w)\s*#?\s*(\d{1,2})\b/i.exec(s) || /^(\d{1,2})$/.exec(s);
+      if (single) {
+        const w = Number(single[1]);
+        if (w >= 1 && w <= 52) return [w];
+      }
+      return fallbackWeeks;
+    };
+
+    const resolveFlexible = name => {
+      const clean = String(name || '').replace(/^[•*-]\s*/, '').trim();
+      if (!clean) return null;
+      const direct = resolve(clean);
+      if (direct) return { ...direct, matchedExact: true };
+      const stripped = clean.replace(/\s*\([^)]*\)\s*/g, ' ').replace(/\s+/g, ' ').trim();
+      if (stripped && stripped !== clean) {
+        const alt = resolve(stripped);
+        if (alt) return { ...alt, matchedExact: false };
+      }
+      return null;
+    };
+
+    const weekMap = new Map(); // weekNum -> { nameHint, deload, days: Map(dow -> dayObj) }
+    const warnings = [];
+    const ambiguities = [];
+    const unmappedExercises = [];
+    let sheetsProcessed = 0;
+    let totalRows = 0;
+    let seqWeek = 1;
+
+    for (const sheet of sheets) {
+      const rows = Array.isArray(sheet?.rows) ? sheet.rows : [];
+      if (!rows.length) continue;
+      const sheetName = String(sheet.name || `Sheet ${sheetsProcessed + 1}`).trim();
+      const sheetDeload = /deload/i.test(sheetName);
+      let sheetWeeks = parseWeekNums(sheetName, null);
+
+      let headerIdx = -1;
+      let colMap = {};
+      for (let r = 0; r < Math.min(rows.length, 10); r++) {
+        const row = rows[r].map(c => String(c || '').trim());
+        const map = {};
+        row.forEach((cell, idx) => {
+          for (const [key, rx] of Object.entries(colAliases)) {
+            if (map[key] == null && rx.test(cell)) map[key] = idx;
+          }
+        });
+        if (map.exercise != null && (map.sets != null || map.reps != null || map.day != null)) {
+          headerIdx = r;
+          colMap = map;
+          break;
+        }
+      }
+
+      if (headerIdx < 0) {
+        warnings.push(`Skipped worksheet "${sheetName}" (no workout table headings detected).`);
+        continue;
+      }
+      sheetsProcessed++;
+      if (!sheetWeeks) {
+        // If multiple tabs exist and tab has no week number, infer sequential week if no Weeks column exists.
+        sheetWeeks = colMap.weeks == null ? [seqWeek++] : [1];
+        if (colMap.weeks == null && sheets.length > 1) {
+          ambiguities.push(`Worksheet "${sheetName}" did not specify week numbers; assigned to Week ${sheetWeeks[0]}.`);
+        }
+      } else {
+        seqWeek = Math.max(seqWeek, Math.max(...sheetWeeks) + 1);
+      }
+
+      let curWeeks = sheetWeeks;
+      let curDow = parseDow(sheetName);
+      let curWorkout = sheetName;
+      let curDeload = sheetDeload;
+      const seenPerDay = new Set();
+
+      for (let r = headerIdx + 1; r < rows.length; r++) {
+        const row = rows[r].map(c => String(c || '').trim());
+        const nonEmpty = row.filter(Boolean);
+        if (!nonEmpty.length) continue;
+
+        // Check for section divider row (e.g. "Monday: Upper" or "Week 2" or "Deload")
+        const exCell = row[colMap.exercise] || '';
+        const setsCell = colMap.sets != null ? row[colMap.sets] || '' : '';
+        const repsCell = colMap.reps != null ? row[colMap.reps] || '' : '';
+        if (nonEmpty.length <= 2 && !setsCell && !repsCell) {
+          const banner = nonEmpty.join(' ');
+          const wBanner = parseWeekNums(banner, null);
+          if (wBanner) curWeeks = wBanner;
+          if (/deload/i.test(banner)) curDeload = true;
+          const dBanner = parseDow(banner);
+          if (dBanner != null) {
+            curDow = dBanner;
+            const afterColon = banner.split(/[:\-–]/).slice(1).join(':').trim();
+            if (afterColon) curWorkout = afterColon.slice(0, 80);
+            continue;
+          }
+          if (wBanner) continue;
+        }
+
+        if (!exCell) continue;
+        if (colMap.weeks != null && row[colMap.weeks]) {
+          curWeeks = parseWeekNums(row[colMap.weeks], curWeeks);
+        }
+        if (colMap.day != null && row[colMap.day]) {
+          const parsedDay = parseDow(row[colMap.day]);
+          if (parsedDay != null) curDow = parsedDay;
+        }
+        if (colMap.workout != null && row[colMap.workout]) {
+          curWorkout = row[colMap.workout].slice(0, 80);
+        }
+        const effectiveDow = curDow != null ? curDow : 1; // default Monday if sheet omits weekday
+        if (curDow == null) {
+          ambiguities.push(`"${sheetName}" row ${r + 1} (${exCell}) had no weekday; placed on Monday.`);
+        }
+
+        // Parse sets & reps (supports combined "3x8-10" or separate columns)
+        let sets = 3;
+        let repsRaw = repsCell;
+        const combined = /^(\d{1,2})\s*[x×]\s*(.+)$/i.exec(setsCell || repsCell);
+        if (combined && (!setsCell || !repsCell || setsCell === repsCell)) {
+          sets = Math.min(12, Math.max(1, Number(combined[1])));
+          repsRaw = combined[2].trim();
+        } else if (/^\d{1,2}/.test(setsCell)) {
+          sets = Math.min(12, Math.max(1, Number(/^(\d{1,2})/.exec(setsCell)[1])));
+        } else {
+          ambiguities.push(`"${sheetName}" row ${r + 1} (${exCell}) omitted sets; defaulted to 3 sets.`);
+        }
+
+        let rest = 60;
+        const restCell = colMap.rest != null ? row[colMap.rest] || '' : '';
+        const restMin = /^(\d+(?:\.\d+)?)\s*m(?:in|ins|inutes?)?$/i.exec(restCell);
+        const restSec = /^(\d{1,3})\s*(?:s|sec|secs|seconds?)?$/i.exec(restCell);
+        if (restMin) rest = Math.min(600, Math.round(Number(restMin[1]) * 60));
+        else if (restSec) rest = Math.min(600, Math.max(0, Number(restSec[1])));
+
+        const load = colMap.load != null ? (row[colMap.load] || '').slice(0, 80) : '';
+        const noteParts = [];
+        if (colMap.superset != null && row[colMap.superset]) noteParts.push(`Superset ${row[colMap.superset]}`);
+        if (colMap.notes != null && row[colMap.notes]) noteParts.push(row[colMap.notes]);
+        if (curDeload && !/deload/i.test(noteParts.join(' '))) noteParts.push('Deload');
+        const note = noteParts.join(' · ').slice(0, 240);
+
+        const resolved = resolveFlexible(exCell);
+        let kind = resolved?.kind || (/bike|treadmill|row|elliptical|run|jog|walk|cardio|swim|jump rope|sled|erg/i.test(exCell + ' ' + repsRaw) ? 'cardio' : 'strength');
+        if (!resolved) {
+          unmappedExercises.push(exCell);
+          ambiguities.push(`"${exCell}" (${sheetName} row ${r + 1}) was not found in the Exercise Library and was kept as a custom exercise.`);
+        } else if (!resolved.matchedExact) {
+          warnings.push(`Matched "${exCell}" to "${resolved.name}".`);
+        }
+
+        let targetReps = '8-10';
+        const timed = /^(\d{1,4})\s*(s|sec|secs|second|seconds|min|mins|minute|minutes)$/i.exec(repsRaw);
+        const strengthReps = /^(\d{1,3})(?:\s*[-–]\s*(\d{1,3}))?(?:\s*reps?)?$/i.exec(repsRaw);
+        if (timed) {
+          const totalSec = Number(timed[1]) * (/^m/i.test(timed[2]) ? 60 : 1);
+          targetReps = totalSec % 60 === 0 ? `${Math.max(1, totalSec / 60)} min` : `${Math.max(10, totalSec)} s`;
+          kind = 'cardio';
+        } else if (strengthReps) {
+          targetReps = strengthReps[2] ? `${strengthReps[1]}-${strengthReps[2]}` : strengthReps[1];
+        } else if (repsRaw) {
+          targetReps = repsRaw.slice(0, 40);
+        } else {
+          ambiguities.push(`"${sheetName}" row ${r + 1} (${exCell}) omitted reps/duration; defaulted to ${kind === 'cardio' ? '15 min' : '8-10'}.`);
+          targetReps = kind === 'cardio' ? '15 min' : '8-10';
+        }
+
+        const item = {
+          ex: resolved ? resolved.name : exCell.slice(0, 120),
+          exId: resolved ? resolved.id : 'custom_' + exCell.toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_|_$/g, '').slice(0, 40),
+          kind,
+          sets,
+          reps: targetReps,
+          rest,
+          load,
+          note,
+        };
+
+        const warmup = colMap.warmup != null ? row[colMap.warmup] || '' : '';
+        const cooldown = colMap.cooldown != null ? row[colMap.cooldown] || '' : '';
+        let phaseTargets;
+        if (warmup || cooldown) {
+          if (!phasesApi?.readTargets) fail(r + 1, 'the phase target editor is unavailable.');
+          try { phaseTargets = phasesApi.readTargets({warmup,cooldown}); }
+          catch(error) { fail(r + 1, error.message); }
+        }
+
+        for (const wk of curWeeks) {
+          if (!weekMap.has(wk)) {
+            weekMap.set(wk, {
+              nameHint: curDeload ? `Week ${wk} · Deload` : `Week ${wk}`,
+              days: new Map(),
+            });
+          }
+          const wEntry = weekMap.get(wk);
+          if (!wEntry.days.has(effectiveDow)) {
+            wEntry.days.set(effectiveDow, { dow: effectiveDow, name: curWorkout || (curDeload ? 'Deload' : 'Workout'), items: [] });
+          }
+          const dEntry = wEntry.days.get(effectiveDow);
+          if (phaseTargets) {
+            const prior = dEntry.phaseTargets;
+            if (prior && ['warmup','cooldown'].some(phase=>prior[phase]&&phaseTargets[phase]&&prior[phase]!==phaseTargets[phase])) {
+              fail(r + 1, 'each workout day can have only one warm-up and one cool-down target. Leave repeated cells blank or repeat the same value.');
+            }
+            dEntry.phaseTargets={version:1,warmup:prior?.warmup||phaseTargets.warmup,cooldown:prior?.cooldown||phaseTargets.cooldown};
+          }
+          const dupKey = `${wk}/${effectiveDow}/${item.exId}`;
+          if (seenPerDay.has(dupKey)) {
+            // Keep distinct entry if duplicate in same day rather than crashing
+            warnings.push(`Multiple entries for "${item.ex}" on Week ${wk} ${days[effectiveDow]}.`);
+          }
+          seenPerDay.add(dupKey);
+          dEntry.items.push({ ...item });
+          totalRows++;
+        }
+      }
+    }
+
+    if (!totalRows || !weekMap.size) {
+      fail(0, 'Could not find any workout exercises across the Excel worksheets.');
+    }
+
+    const sortedWeeks = [...weekMap.keys()].sort((a, b) => a - b);
+    const maxW = Math.max(...sortedWeeks);
+    // Group consecutive weeks with identical day/item structure into blocks
+    const blocks = [];
+    for (const wk of sortedWeeks) {
+      const wEntry = weekMap.get(wk);
+      const daysArr = [...wEntry.days.values()].sort((a, b) => (a.dow + 6) % 7 - (b.dow + 6) % 7);
+      const sig = JSON.stringify(daysArr);
+      const prev = blocks[blocks.length - 1];
+      if (prev && prev._sig === sig && prev.weeks[prev.weeks.length - 1] === wk - 1 && !/deload/i.test(wEntry.nameHint)) {
+        prev.weeks.push(wk);
+        prev.name = `Weeks ${prev.weeks[0]}–${wk}`;
+      } else {
+        blocks.push({ name: wEntry.nameHint, weeks: [wk], days: daysArr, _sig: sig });
+      }
+    }
+    const cleanBlocks = blocks.map(({ _sig, ...rest }) => rest);
+    return {
+      weeksTotal: maxW,
+      blocks: cleanBlocks,
+      rowCount: totalRows,
+      sheetsProcessed,
+      warnings: [...new Set(warnings)].slice(0, 20),
+      ambiguities: [...new Set(ambiguities)].slice(0, 25),
+      unmappedExercises: [...new Set(unmappedExercises)].slice(0, 25),
+    };
+  }
+  const api={header,parse,parseWorkbook,identity,template,example,textExample,privateShareCsv,maxBytes};
   if(typeof module==='object'&&module.exports)module.exports=api;else root.RWPlanImport=api;
 })(typeof window==='undefined'?globalThis:window);

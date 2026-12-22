@@ -16,3 +16,22 @@ Applies to every development agent working on this repository, regardless of mod
 Current priority remains iOS TestFlight readiness. Full Android implementation requires a separately authorized milestone.
 
 Agents that do not automatically load this file must explicitly read it as part of their repository startup workflow. Existing running sessions may need to refresh their checkout or context.
+
+## Mandatory architectural rule: AI-first natural language understanding (2026-12-20)
+
+Natural-language interpretation must be handled by AI intelligence and structured tool calling (`public/coach-unified-tools.js`, `ai-provider.js`, `public/app.js`), not an expanding collection of hardcoded user phrases.
+
+- **Prohibited** as primary NLU mechanisms: exact sentence matching, hardcoded command phrases, keyword-only intent detection, lists of acceptable user expressions, regular expressions intended to recognize arbitrary conversational requests, and separate NLU systems for voice vs. typed Coach.
+- **Permitted deterministic mechanisms**: wake words, emergency stop controls, explicit UI button/command actions, structured date/number/unit parsing, safety and authorization validation, data integrity checks, structured tool argument validation, and local timer execution.
+- **Permanent AI Coach Architectural Contract**: See [docs/COACH_ARCHITECTURAL_CONTRACT.md](docs/COACH_ARCHITECTURAL_CONTRACT.md). Structured Coach tools must NEVER convert parameters into English strings for `coachRunCommand`, `beyondrep_command` must remain disabled, and every user-facing feature must expose a structured Coach capability with readback verification.
+- **Enforcement**: `test/coach-architecture-guard.test.cjs` caps legacy phrase-regex counts in `public/coach-actions.js` (<= 665, down from 677 at `cc219e65`) and `public/coach-intent.js` (<= 105) and verifies `UNIFIED_REALTIME_TOOLS` / `READ_KINDS` / `askCloudCoach` wiring. Any new Coach capability must be exposed as a validated structured tool rather than a new phrase parser.
+
+## Mandatory continuous execution protocol (2026-12-20, updated 2026-12-21)
+
+- **Required cycle**: `IMPLEMENT → TEST → FIX → VERIFY → COMMIT → CONTINUE`. Identify the highest-priority unfinished requirement, implement, run targeted tests (including affected local Playwright acceptance scripts when Playwright is available), fix defects, run regression tests, commit verified work, update persistent checkpoints, and advance without stopping for routine permission.
+- **No blocking timers**: Do not use fixed multi-minute waiting timers (e.g. 18m/20m `schedule` pauses) as a substitute for productive development whenever independent actionable work remains.
+- **Nonblocking CI**: Never wait idly for GitHub CI, PR checks, background suites, or unavailable agents. Use isolated branches/worktrees for independent work so active release-candidate CI runs are not cancelled by unrelated pushes, and stop only for genuine owner/auth/spending/hardware blockers.
+
+## Shared Apple Developer signing safety (owner directive, 2026-12-21)
+
+Apple signing resources are shared across Alice, BeyondRep, PatrolAssist AI, and other owner apps. Never revoke or delete any Apple signing certificate (including API-created development certificates), provisioning profile, identifier, device registration, or App Store Connect key automatically, from CI, or as a workaround for signing failures. Do not use certificate type, name, age, creator, or an ephemeral runner as evidence that a certificate is unused. Certificate inventory must be read-only. Any individual revocation or destructive signing-account change requires fresh, explicit owner approval for that exact resource and an impact audit across all apps. If a limit or signing issue blocks a build, stop the signing step, report the precise error and propose a non-destructive fix; preserve working profiles and installed apps. Prefer existing verified signing identities and explicit profiles; validate changes before uploading. Local temporary keychain/file cleanup is permitted and must not touch remote Apple resources.

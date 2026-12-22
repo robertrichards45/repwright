@@ -18,11 +18,36 @@ test("Unified Coach Tool Registry validates all user-facing domains and blocks u
     [
       "beyondrep_read", "beyondrep_timer", "beyondrep_workout", "beyondrep_navigate",
       "beyondrep_music", "beyondrep_memory", "beyondrep_hydration", "beyondrep_reminders",
-      "beyondrep_gym", "beyondrep_autonomy", "beyondrep_batch",
+      "beyondrep_gym", "beyondrep_autonomy", "beyondrep_body", "beyondrep_workout_edit", "beyondrep_program_build",
+      "beyondrep_schedule", "beyondrep_plan_edit", "beyondrep_set", "beyondrep_nutrition", "beyondrep_profile", "beyondrep_owner_dev", "beyondrep_batch",
+      "beyondrep_settings", "beyondrep_history_edit", "beyondrep_plan_create", "beyondrep_food_edit",
     ]
   );
 
-  // Valid calls across all 11 unified domains
+  // Valid calls across all 17 unified domains
+  assert.equal(U.validateToolCall("beyondrep_nutrition", { action: "log_saved", foodName: "Oatmeal", meal: "breakfast" }).ok, true);
+  assert.equal(U.validateToolCall("beyondrep_profile", { goal: "strength", avoidAdd: "lunges" }).ok, true);
+  assert.equal(U.validateToolCall("beyondrep_profile", {}).ok, false);
+  assert.equal(U.validateToolCall("beyondrep_schedule", { action: "training_days", days: ["Monday", "Wednesday", "Friday"] }).ok, true);
+  assert.equal(U.validateToolCall("beyondrep_schedule", { action: "training_days", days: [] }).ok, false);
+  assert.deepEqual(U.validateToolCall("beyondrep_schedule", { action: "rest_days", days: ["Wednesday", "sun"] }).call, { tool: "schedule", action: "rest_days", days: ["wednesday", "sunday"] });
+  assert.equal(U.validateToolCall("beyondrep_schedule", { action: "rest_days", days: ["Funday"] }).ok, false);
+  assert.equal(U.validateToolCall("beyondrep_schedule", { action: "rest_days", days: ["Monday", "monday"] }).ok, false);
+  assert.deepEqual(U.validateToolCall("beyondrep_schedule", { action: "shift_days", count: -1 }).call, { tool: "schedule", action: "shift_days", count: -1 });
+  assert.equal(U.validateToolCall("beyondrep_schedule", { action: "shift_days", count: 3 }).ok, false);
+  assert.equal(U.validateToolCall("beyondrep_schedule", { action: "shift_days", count: 0 }).ok, false);
+  assert.deepEqual(U.validateToolCall("beyondrep_schedule", { action: "deload", every: 4 }).call, { tool: "schedule", action: "deload", every: 4 });
+  assert.deepEqual(U.validateToolCall("beyondrep_schedule", { action: "deload", week: "Next" }).call, { tool: "schedule", action: "deload", week: "next" });
+  assert.deepEqual(U.validateToolCall("beyondrep_schedule", { action: "deload", week: 6 }).call, { tool: "schedule", action: "deload", week: "6" });
+  for (const bad of [{ action: "deload" }, { action: "deload", every: 1 }, { action: "deload", week: "60" }, { action: "deload", week: "next", every: 4 }])
+    assert.equal(U.validateToolCall("beyondrep_schedule", bad).ok, false, JSON.stringify(bad));
+  assert.equal(U.validateToolCall("beyondrep_set", { action: "log", reps: 8, weight: 185, unit: "lb" }).ok, true);
+  assert.equal(U.validateToolCall("beyondrep_set", { action: "log", reps: 9999 }).ok, false);
+  assert.equal(U.validateToolCall("beyondrep_body", { action: "log", metric: "weight", value: 182.5, unit: "lb" }).ok, true);
+  assert.equal(U.validateToolCall("beyondrep_body", { action: "log", metric: "weight", value: 9999, unit: "lb" }).ok, false);
+  assert.equal(U.validateToolCall("beyondrep_workout_edit", { scope: "today", operations: [{ op: "swap", exercise: "bench", to: "incline" }] }).ok, true);
+  assert.equal(U.validateToolCall("beyondrep_workout_edit", { scope: "invalid", operations: [] }).ok, false);
+  assert.equal(U.validateToolCall("beyondrep_workout_edit", { scope: "next_week", operations: [{op:"remove", exercise:"Treadmill run"}] }).call.scope, "next_week");
   assert.equal(U.validateToolCall("beyondrep_read", { kind: "history", args: { days: 14 } }).ok, true);
   assert.equal(U.validateToolCall("beyondrep_timer", { action: "start_rest", seconds: 45 }).call.seconds, 45);
   assert.equal(U.validateToolCall("beyondrep_workout", { action: "skip_exercise" }).ok, true);
@@ -159,7 +184,10 @@ test("Audit blockers AC-001, AC-002, AC-003, AC-007, AC-008: readback verificati
   // AC-001: workout.start & navigate never report saved:true; pause/resume verify kv active
   assert.match(appJs, /Opened Train so you can choose and start today's workout\."\s*\}/);
   assert.match(appJs, /Couldn't verify workout pause in storage\./);
-  assert.match(appJs, /Couldn't verify timed-exercise timer in storage\./);
+  const timerBranch = appJs.slice(appJs.indexOf('if (c.tool === "timer")',appJs.indexOf("async function coachExecuteUnifiedTool")), appJs.indexOf("  const verifiedCmd"));
+  assert.match(timerBranch, /RWDB\.compareAndPutActive\(expected, draft, transaction\)/);
+  assert.match(timerBranch, /guidedWorkoutKey\(await RWDB\.get\("kv", "active"\)\) === guidedWorkoutKey\(draft\)/);
+  assert.match(timerBranch, /if \(!verified \|\| !exact\(\)\).*Couldn't verify the timer change/s);
 
   // AC-003: durable file-backed AI budget persists across restarts and uses tighter prod defaults
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "rw-budget-dur-"));
@@ -214,4 +242,69 @@ test("Voice & Personality decoupling: distinct voices, speeds, behaviors, and in
   assert.equal(overrideSession.audio.output.voice, "verse");
   assert.match(overrideSession.instructions, /Active personality: Drill Instructor/);
   assert.equal(typeof P.behaviorFor("supportive"), "string");
+});
+
+test("AC-004 native OpenAI tool calling, AC-007 multi-instance entitlement lock, Check My Form flag, and Watch voice-first", async () => {
+  const os = require("node:os");
+  const { UNIFIED_REALTIME_TOOLS } = require("../public/coach-unified-tools");
+  const { requestCompletion } = require("../ai-provider");
+  const { createEntitlementStore } = require("../entitlement-store");
+  const { FEATURES } = require("../feature-switches");
+
+  // AC-004: OpenAI Responses API native tools + function_call extraction
+  let capturedBody = null;
+  const text = await requestCompletion(
+    { name: "openai", key: "fixture", model: "gpt-6-luna" },
+    {
+      system: "Coach",
+      messages: [{ role: "user", content: "Start a 90 second rest timer" }],
+      maxTokens: 200,
+      tools: UNIFIED_REALTIME_TOOLS,
+    },
+    async (_url, init) => {
+      capturedBody = JSON.parse(init.body);
+      return new Response(JSON.stringify({
+        status: "completed",
+        output: [
+          { type: "message", content: [{ type: "output_text", text: "Starting your 90s rest." }] },
+          { type: "function_call", name: "beyondrep_timer", arguments: JSON.stringify({ action: "start_rest", seconds: 90 }) },
+        ],
+      }), { status: 200 });
+    }
+  );
+  assert.ok(Array.isArray(capturedBody.tools) && capturedBody.tools.length === UNIFIED_REALTIME_TOOLS.length);
+  assert.match(text, /```beyondrep-tools/);
+  assert.match(text, /"tool":"timer"/);
+
+  // AC-007: Multi-instance entitlement store reload under lock preserves concurrent writes
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "rw-ent-multi-"));
+  try {
+    const filePath = path.join(dir, "entitlements.json");
+    const storeA = createEntitlementStore(filePath);
+    const storeB = createEntitlementStore(filePath);
+    assert.equal(storeA.recordPurchase({ subject: "acct_a", tier: "pro", transactionId: "tx_a" }).ok, true);
+    assert.equal(storeB.recordPurchase({ subject: "acct_b", tier: "elite", transactionId: "tx_b" }).ok, true);
+    const storeC = createEntitlementStore(filePath);
+    assert.equal(storeC.resolveForAccount("acct_a").tier, "pro");
+    assert.equal(storeC.resolveForAccount("acct_b").tier, "elite");
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+
+  // Check My Form reversible feature flag
+  assert.equal(FEATURES["form-check"], "Check My Form");
+  const appJs = fs.readFileSync(path.join(__dirname, "..", "public", "app.js"), "utf8");
+  assert.match(appJs, /const formCheckEnabled = \(\) => Boolean\(SERVER\.formCheck \|\| S\.settings\?\.ownerFormCheckPreview\)/);
+
+  // Apple Watch voice-first Talk to Coach & Stay open default
+  const watchSwift = fs.readFileSync(path.join(__dirname, "..", "mobile", "targets", "watch", "BeyondRepWatchApp.swift"), "utf8");
+  // Voice first (owner, 2026-12-21): one tap on Talk to Coach opens the microphone straight away.
+  const voiceSwift = fs.readFileSync(path.join(__dirname, "..", "mobile", "targets", "watch", "VoiceCoach.swift"), "utf8");
+  assert.match(voiceSwift, /\.onAppear \{ if voice\.phase == \.idle \{ voice\.listen\(\) \} \}/);
+  assert.match(voiceSwift, /struct PulsingMic: View/);
+  assert.match(watchSwift, /\.sheet\(isPresented: \$voice\.presented\)/);
+  // "Stay open in workout" was a toggle nothing read (2026-12-21 watch audit): removed. The running workout session
+  // is what keeps BeyondRep on the wrist during a workout.
+  assert.doesNotMatch(watchSwift, /watchStayOpenWorkouts/);
+  assert.doesNotMatch(watchSwift, /Tap & Speak/, "no second Talk to Coach button behind the first");
 });

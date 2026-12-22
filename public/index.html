@@ -43,6 +43,7 @@ button,input,select,textarea{font:inherit;color:inherit}
 </style>
 </head>
 <body>
+<script src="compat.js"></script>
 <script src="boot-guard.js"></script>
 <script src="forged-launch.js"></script>
 <style>
@@ -51,7 +52,7 @@ header.top{position:sticky;top:0;z-index:20;display:flex;align-items:center;gap:
 .brand{display:flex;align-items:center;gap:8px;font:700 calc(clamp(20px,5.5vw,24px) * var(--ts,1))/1 var(--fd);letter-spacing:.02em}
 .brand svg{width:30px;height:30px}
 .top .sp{flex:1}
-.chip:has(input:checked){background:var(--acc);color:#fff}.chip input{position:absolute;opacity:0;pointer-events:none}.chips{display:flex;flex-wrap:wrap;gap:6px}
+.chip:has(input:checked){background:var(--acc);color:var(--acc-ink,#fff)}.chip input{position:absolute;opacity:0;pointer-events:none}.chips{display:flex;flex-wrap:wrap;gap:6px}
 .chip{display:inline-flex;align-items:center;gap:6px;padding:6px 12px;border-radius:999px;background:var(--card2);font:600 calc(14px * var(--ts,1))/1 var(--ft);border:0;cursor:pointer;white-space:nowrap}
 .iconbtn{width:44px;height:44px;border-radius:12px;border:1px solid var(--line);background:var(--card);display:grid;place-items:center;cursor:pointer}
 .iconbtn svg{width:22px;height:22px}
@@ -243,7 +244,7 @@ background:radial-gradient(120% 80% at 50% 0%,rgba(210,15,42,.28),rgba(11,11,12,
 .cc-choices{display:flex;flex-wrap:wrap;gap:8px;margin-top:10px;white-space:normal}
 .sr-only{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
 .msg{padding:12px 14px;border-radius:16px;max-width:88%;white-space:pre-wrap}
-.msg.u{justify-self:end;background:var(--acc);color:#fff;border-bottom-right-radius:4px}
+.msg.u{justify-self:end;background:var(--acc);color:var(--acc-ink,#fff);border-bottom-right-radius:4px}
 .msg.a{justify-self:start;background:var(--card);border:1px solid var(--line);border-bottom-left-radius:4px}
 .thumbs{display:flex;gap:8px;overflow-x:auto}.thumbs img{height:96px;border-radius:10px;flex:none}
 .fig{position:relative;min-height:180px}.fig>svg{position:absolute;inset:0;width:100%;height:100%}
@@ -303,7 +304,7 @@ label.radio,label.switch{display:flex;align-items:center;gap:10px;min-height:40p
 .timer .t-wrap{display:grid;flex:1;line-height:1.1}.timer .t-wrap .small{opacity:.75}
 .cal{display:grid;grid-template-columns:repeat(7,1fr);gap:4px;margin-top:10px;text-align:center}
 .cal .ch{font-size:calc(12px * var(--ts,1));color:var(--mute);font-weight:700}.cal .cd{display:grid;place-items:center;aspect-ratio:1;border-radius:10px;font:600 calc(15px * var(--ts,1))/1 var(--fd);color:var(--mute)}
-.cal .cd.on{background:var(--acc);color:#fff;text-decoration:none}.cal .cd.today{outline:2px solid var(--acc);color:var(--ink)}
+.cal .cd.on{background:var(--acc);color:var(--acc-ink,#fff);text-decoration:none}.cal .cd.today{outline:2px solid var(--acc);color:var(--ink)}
 .barfig .bars{display:flex;align-items:flex-end;gap:4px;height:130px;padding-top:6px}
 .bars .b{flex:1;display:flex;flex-direction:column;align-items:center;justify-content:flex-end;height:100%;gap:4px}
 .bars .bv{width:100%;max-width:26px;border-radius:6px 6px 2px 2px;min-height:2px}.bars .bl{font-size:calc(10px * var(--ts,1));color:var(--mute);white-space:nowrap}
@@ -363,7 +364,7 @@ h3{font:600 calc(17px * var(--ts,1))/1.25 var(--ft)}
 .fp-btn.block{width:100%;min-height:52px;font-size:calc(16px * var(--ts,1))}
 .fp-btn svg{width:20px;height:20px}
 .tag{background:var(--card2);border:1px solid var(--line)}
-.seg button{background:var(--surf);border-color:var(--line)}.seg button.on{background:var(--acc);border-color:var(--acc);color:#fff}
+.seg button{background:var(--surf);border-color:var(--line)}.seg button.on{background:var(--acc);border-color:var(--acc);color:var(--acc-ink,#fff)}
 input:not([type]),input[type=text],input[type=number],input[type=search],input[type=date],input[type=time],select,textarea{background:var(--bg2);border-color:var(--line)}
 /* header: forged bar, compact; expands into the cinematic hero at the top of Today */
 header.top{background:linear-gradient(180deg,#0d0d0f,#0b0b0c);border-bottom:1px solid rgba(201,205,211,.08);transition:background .25s,border-color .25s}
@@ -594,7 +595,7 @@ nav.tabs a.on::before{content:"";position:absolute;top:-6px;left:30%;right:30%;h
 .builder-section .fs{margin:0}
 .builder-section p{margin:0}
 .builder-build,.builder-preview,.review-next{border-color:color-mix(in srgb,var(--acc) 30%,var(--line))}
-.builder-build [data-premium=buildAI],.builder-build [data-premium=buildRules]:only-child,.builder-build [data-premium=manualDraft],.builder-preview [data-premium=applyPlan]{background:var(--acc);border-color:var(--acc);color:#fff}
+.builder-build [data-premium=buildAI],.builder-build [data-premium=buildRules]:only-child,.builder-build [data-premium=manualDraft],.builder-preview [data-premium=applyPlan]{background:var(--acc);border-color:var(--acc);color:var(--acc-ink,#fff)}
 .builder-preview details{padding:10px 12px;border:1px solid var(--line);border-radius:12px;background:var(--card)}
 .builder-preview details summary,.session-exercise summary{min-height:44px;align-content:center;cursor:pointer}
 .builder-preview details .list{border-top:1px solid var(--line);padding-block:8px}
@@ -644,7 +645,7 @@ nav.tabs a.on::before{content:"";position:absolute;top:-6px;left:30%;right:30%;h
 .photo-entry input,.photo-entry select{max-width:100%}
 .photo-actions{gap:8px}
 .photo-actions .btn{flex:1 1 auto;text-align:center;padding-inline:12px}
-.photo-actions [data-premium=quickProgressPhoto]{background:var(--acc);border-color:var(--acc);color:#fff}
+.photo-actions [data-premium=quickProgressPhoto]{background:var(--acc);border-color:var(--acc);color:var(--acc-ink,#fff)}
 .photo-entry>p,.photo-compare>p{margin:0}
 .photo-compare{border-color:color-mix(in srgb,var(--acc) 26%,var(--line))}
 .photo-timeline h2{margin-bottom:6px}
@@ -917,7 +918,7 @@ header.top{gap:6px;padding-inline:8px}header.top .chip{min-width:0;flex-shrink:1
 .plate-section-head h3{margin:0;font-size:calc(16px * var(--ts,1))}
 .plate-side-picker{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:4px;border:1px solid var(--line);border-radius:12px;padding:4px;background:var(--bg)}
 .plate-side-picker button{border:0;border-radius:8px;background:transparent;color:var(--mute);min-height:44px;padding:6px 3px;font-weight:700;line-height:1.2;font-size:calc(12px * var(--ts,1))}
-.plate-side-picker button[aria-pressed=true]{background:var(--acc);color:#fff}
+.plate-side-picker button[aria-pressed=true]{background:var(--acc);color:var(--acc-ink,#fff)}
 .plate-palette{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(72px,100%),1fr));gap:8px}
 .plate-palette button{background:var(--card2);border:1px solid var(--line);border-radius:12px;min-height:88px;display:grid;justify-items:center;align-content:center;gap:6px;padding:7px 3px;cursor:pointer}
 .plate-palette button:active{border-color:var(--acc)}
@@ -953,6 +954,7 @@ header.top{gap:6px;padding-inline:8px}header.top .chip{min-width:0;flex-shrink:1
 <script src="exercise-reference.js" defer></script>
 <script src="coach-personalities.js" defer></script>
 <script src="coach-audio-session.js" defer></script>
+<script src="coach-voice-guard.js" defer></script>
 <script src="live-coach.js" defer></script>
 <script src="guided-coach.js" defer></script>
 <script src="session-adjust.js" defer></script>
@@ -985,6 +987,7 @@ header.top{gap:6px;padding-inline:8px}header.top .chip{min-width:0;flex-shrink:1
 <script src="coach-longitudinal.js" defer></script>
 <script src="coach-achievements.js" defer></script>
 <script src="adaptive-schedule.js" defer></script>
+<script src="workout-awareness.js" defer></script>
 <script src="coach-proactive.js" defer></script>
 <script src="workout-screenshot.js" defer></script>
 <script src="body-measurements.js" defer></script>

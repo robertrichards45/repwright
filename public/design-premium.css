@@ -508,7 +508,7 @@ main :is(.card,.fp-card)>h3:first-child::before{content:"";position:absolute;lef
 /* Workout for today: muscle picks */
 .today-muscles{display:flex;flex-wrap:wrap;gap:8px}
 .today-muscles .chip{min-height:44px;min-width:44px;padding:0 14px;border-radius:999px;border:1px solid rgba(255,255,255,.14);background:rgba(255,255,255,.04);color:inherit;font:inherit;font-weight:600;cursor:pointer}
-.today-muscles .chip.on{background:var(--acc);border-color:var(--acc);color:#fff}
+.today-muscles .chip.on{background:var(--acc);border-color:var(--acc);color:var(--acc-ink,#fff)}
 /* Warm-up and cool-down as cards in the workout flow */
 .phase-card h3{margin:0}
 .phase-card .phase-steps{margin:0;padding-left:22px;display:grid;gap:10px}
@@ -821,10 +821,10 @@ details.plan-locks[open]>summary{color:inherit}
 }
 [data-theme="amoled"] header.top{background:rgba(0,0,0,.88)}
 [data-theme="amoled"] nav.tabs{background:rgba(0,0,0,.95)}
-[data-accent="silver"]{--pv-crimson:#94a3b8;--pv-crimson-soft:rgba(148,163,184,.16);--acc:#cbd5e1;--pv-acc-text:#e2e8f0}
+[data-accent="silver"]{--pv-crimson:#94a3b8;--pv-crimson-soft:rgba(148,163,184,.16);--acc:#cbd5e1;--acc-ink:#111318;--pv-acc-text:#e2e8f0}
 [data-accent="cobalt"]{--pv-crimson:#3b82f6;--pv-crimson-soft:rgba(59,130,246,.16);--acc:#3b82f6;--pv-acc-text:#93c5fd}
-[data-accent="emerald"]{--pv-crimson:#10b981;--pv-crimson-soft:rgba(16,185,129,.16);--acc:#10b981;--pv-acc-text:#6ee7b7}
-[data-accent="amber"]{--pv-crimson:#f59e0b;--pv-crimson-soft:rgba(245,158,11,.16);--acc:#f59e0b;--pv-acc-text:#fcd34d}
+[data-accent="emerald"]{--pv-crimson:#10b981;--pv-crimson-soft:rgba(16,185,129,.16);--acc:#10b981;--acc-ink:#062b1f;--pv-acc-text:#6ee7b7}
+[data-accent="amber"]{--pv-crimson:#f59e0b;--pv-crimson-soft:rgba(245,158,11,.16);--acc:#f59e0b;--acc-ink:#2a1a00;--pv-acc-text:#fcd34d}
 [data-density="compact"] .card,[data-density="compact"] .fp-card{padding:11px 12px;gap:8px}
 [data-density="compact"] .li{padding-block:8px;min-height:42px}
 [data-density="compact"] .stack{gap:8px}
@@ -911,3 +911,37 @@ details.plan-locks[open]>summary{color:inherit}
   .oc-nav-btn{width:auto;flex:0 0 auto;white-space:nowrap}
   .oc-two-col{grid-template-columns:1fr}
 }
+/* Workout music (2026-12-22): one now-playing card, one big play/pause between previous and next. */
+.music-card{display:flex;flex-direction:column;gap:10px}
+.music-now{gap:12px;align-items:center}
+.music-now img,.music-art-empty{width:64px;height:64px;border-radius:12px;flex:none;object-fit:cover}
+.music-art-empty{display:grid;place-items:center;font-size:26px;color:var(--pv-acc,#e21834);
+  background:light-dark(#eceef1,#23262b);border:1px solid light-dark(#dde0e4,#30343a)}
+.music-meta{display:flex;flex-direction:column;min-width:0;gap:2px}
+.music-meta b{font-size:16px;line-height:1.25;overflow:hidden;text-overflow:ellipsis;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical}
+.music-kicker{font-size:11px;font-weight:700;letter-spacing:.06em;text-transform:uppercase;color:var(--pv-acc,#e21834)}
+.music-refresh{min-width:44px;min-height:44px;font-size:18px}
+.music-seek input[type=range]{width:100%;accent-color:var(--pv-acc,#e21834)}
+.music-transport{display:flex;align-items:center;justify-content:center;gap:22px;padding:4px 0}
+.music-transport .btn{display:grid;place-items:center;padding:0;border-radius:999px}
+.music-skip{width:52px;height:52px}
+.music-toggle{width:72px;height:72px}
+.music-toggle svg{width:30px;height:30px}
+.music-modes{justify-content:center;gap:8px}
+.music-modes .btn[aria-pressed="true"]{color:var(--pv-acc,#e21834);border-color:currentColor}
+.music-playlists{max-height:240px;overflow:auto}
+.music-access{justify-content:center;gap:8px}
+.music-access:not(:has(button:not([hidden]))){display:none}
+.music-find summary{cursor:pointer;font-weight:600}
+.music-now .music-meta{flex:1 1 auto}
+.music-card #rwAppleStatus:empty{display:none}
+/* Workout screen (2026-12-22 premium pass 2): the equipment limit is a quiet link-size control, not a full-width
+   bar under every exercise; the notes / switch / discard row sits inside the workout card. */
+#view .row.ex-limit{justify-content:flex-start;gap:8px;margin:2px 0}
+#view .card .row.ex-limit > .btn.btn{flex:0 0 auto;width:auto;min-height:44px;padding:8px 14px;font-size:13px}
+#view .card.train-overview .row.train-secondary{margin-top:8px;padding-top:8px;border-top:1px solid light-dark(#e3e6ea,#2a2e34);justify-content:flex-start;gap:4px}
+#view .card.train-overview .row.train-secondary > .btn.btn{flex:0 0 auto;width:auto;border-color:transparent;background:transparent;min-height:44px}
+#view .card.train-overview .row.train-secondary > [data-act="cancelW"]{margin-left:auto;color:light-dark(#b3261e,#ff6b6b)}
+/* Fitness profile: the long form keeps its Save button in reach while you scroll (above the tab bar). */
+#view .row.profile-save{position:sticky;bottom:calc(var(--tabbar-h,72px) + env(safe-area-inset-bottom,0px) + 10px);z-index:6;
+  padding:10px 0 0;background:linear-gradient(to top,light-dark(#f4f5f7,#0b0c0e) 70%,transparent)}

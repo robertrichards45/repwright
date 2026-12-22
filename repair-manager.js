@@ -50,7 +50,8 @@ function planRepairs(events, { statuses = {}, now = Date.now(), regressionRegist
   const safe = [];
   const seen = new Set();
   for (const e of events || []) {
-    if (!e || !["testflight", "web"].includes(e.env) || !ELIGIBLE_CODES.has(e.code) ||
+    const allowedEnv = e && (["testflight", "web"].includes(e.env) || (e.env === "ci" && e.code === "ci.test_failed"));
+    if (!allowedEnv || !ELIGIBLE_CODES.has(e.code) ||
         !Number.isFinite(e.at) || e.at < cutoff || e.at > now || !e.id || seen.has(e.id) ||
         !["confirmed", "suspected", "recovered"].includes(e.class)) continue;
     seen.add(e.id);
@@ -181,6 +182,45 @@ function createGitHubRepairAdapter({
       const res = await gh("GET", "/branches?per_page=50");
       if (!res.ok) return [];
       return (Array.isArray(res.data) ? res.data : []).map(b => b.name).filter(Boolean);
+    },
+    async createBranch({ branch, fromRef = "main" }) {
+      const refRes = await gh("GET", `/git/ref/heads/${encodeURIComponent(fromRef)}`);
+      if (!refRes.ok || !refRes.data?.object?.sha) return { ok: false, error: refRes.error || "Base ref not found" };
+      const res = await gh("POST", "/git/refs", { ref: `refs/heads/${branch}`, sha: refRes.data.object.sha });
+      if (!res.ok) return res;
+      return { ok: true, branch, sha: refRes.data.object.sha };
+    },
+    async upsertFile({ branch, filePath, content, message }) {
+      const existing = await gh("GET", `/contents/${filePath}?ref=${encodeURIComponent(branch)}`);
+      const body = {
+        message: message || `Autonomous repair update: ${filePath}`,
+        content: Buffer.from(String(content), "utf8").toString("base64"),
+        branch,
+        ...(existing.ok && existing.data?.sha ? { sha: existing.data.sha } : {}),
+      };
+      const res = await gh("PUT", `/contents/${filePath}`, body);
+      if (!res.ok) return res;
+      return { ok: true, commitSha: res.data?.commit?.sha || null };
+    },
+    async createPullRequest({ branch, title, body, base = "main" }) {
+      const res = await gh("POST", "/pulls", { title, body, head: branch, base });
+      if (!res.ok) return res;
+      return { ok: true, prNumber: res.data.number, prUrl: res.data.html_url };
+    },
+    async listFailedWorkflowRuns({ branch = "main", limit = 10 } = {}) {
+      const perPage = Math.min(Math.max(1, Number(limit) || 10), 30);
+      const res = await gh("GET", `/actions/runs?branch=${encodeURIComponent(branch)}&status=failure&per_page=${perPage}`);
+      if (!res.ok) return null;
+      const runs = Array.isArray(res.data?.workflow_runs) ? res.data.workflow_runs : [];
+      return runs.map(r => ({
+        id: r.id,
+        name: r.name || "workflow",
+        workflowId: r.workflow_id || null,
+        headSha: r.head_sha || "",
+        branch: r.head_branch || branch,
+        url: r.html_url || "",
+        createdAt: r.created_at || "",
+      }));
     },
   };
 }
@@ -747,6 +787,11 @@ function createRepairPipeline(dir, {
     return {
       mode: gh.configured ? "active" : "triage-only",
       dispatchConfigured: gh.configured,
+      capabilities: {
+        workflowPermissions: ["contents:read", "issues:write"],
+        workflowRole: "verify_and_comment_only",
+        adapterPrCreation: gh.configured,
+      },
       limits: { maxConcurrentJobs, maxDailyDispatches, maxAttemptsPerIssue, perIncidentBudgetUsd, dailyCostCeilingUsd, monthlyCostCeilingUsd },
       dayKey: s.dayKey,
       monthKey: s.monthKey,
@@ -759,7 +804,320 @@ function createRepairPipeline(dir, {
     };
   }
 
-  return { reconcileAndDispatch, checkRecurrence, recordVerification, importAuditFindings, summary };
+  async function runGitHubMaintenance({ branch = "main", autoDispatch = false } = {}) {
+    // A missing token or failed lookup must never read as "nothing is wrong".
+    if (gh.configured === false) {
+      return { ok: false, status: "disconnected", connected: false, branch, error: "GitHub is not connected. Set RW_REPAIR_DISPATCH_TOKEN to enable CI and PR checks.", openPrCount: null, duplicatePrGroups: [], failedRuns: [], dispatchedCount: 0, blocked: [], summary: summary() };
+    }
+    const errors = [];
+    let openPrs = [];
+    try { openPrs = typeof gh.listOpenPullRequests === "function" ? await gh.listOpenPullRequests() : []; }
+    catch { errors.push("open_prs_unavailable"); }
+    if (!Array.isArray(openPrs)) { errors.push("open_prs_unavailable"); openPrs = []; }
+    const byKey = new Map();
+    for (const pr of Array.isArray(openPrs) ? openPrs : []) {
+      const normTitle = String(pr?.title || "").trim().toLowerCase().replace(/\s+/g, " ");
+      if (!normTitle) continue;
+      if (!byKey.has(normTitle)) byKey.set(normTitle, []);
+      byKey.get(normTitle).push(pr.number);
+    }
+    const duplicatePrGroups = [];
+    for (const [key, prNumbers] of byKey.entries()) {
+      if (prNumbers.length > 1) duplicatePrGroups.push({ key, prNumbers });
+    }
+
+    let failedRuns = [];
+    try { failedRuns = typeof gh.listFailedWorkflowRuns === "function" ? await gh.listFailedWorkflowRuns({ branch }) : []; }
+    catch { failedRuns = null; }
+    if (!Array.isArray(failedRuns)) { errors.push("workflow_runs_unavailable"); failedRuns = []; }
+    const failedEvents = (Array.isArray(failedRuns) ? failedRuns : []).map(r => ({
+      id: `ci-${r.id}`,
+      code: "ci.test_failed",
+      feature: "ci",
+      severity: "error",
+      class: "confirmed",
+      env: "ci",
+      build: currentVersion || String(r.headSha || "").slice(0, 8),
+      tester: "github-actions",
+      at: r.createdAt ? (Date.parse(r.createdAt) || now()) : now(),
+      note: `Workflow failed on ${branch}: ${r.name || r.id}`,
+    }));
+
+    let dispatchResult = { dispatchedCount: 0, blocked: [] };
+    if (autoDispatch && failedEvents.length) {
+      dispatchResult = await reconcileAndDispatch(failedEvents);
+    }
+
+    return {
+      ok: errors.length === 0,
+      status: errors.length ? "partial" : "ok",
+      connected: true,
+      errors,
+      branch,
+      openPrCount: Array.isArray(openPrs) ? openPrs.length : 0,
+      duplicatePrGroups,
+      failedRuns: Array.isArray(failedRuns) ? failedRuns : [],
+      dispatchedCount: dispatchResult.dispatchedCount || 0,
+      blocked: dispatchResult.blocked || [],
+      summary: summary(),
+    };
+  }
+
+  async function submitDeveloperIssue(report = {}, { autoDispatch = true } = {}) {
+    if (!report || typeof report !== "object" || Array.isArray(report)) {
+      return { ok: false, status: 400, error: "Invalid issue report payload." };
+    }
+    const title = D.redact(String(report.title || "").trim(), 140);
+    const description = D.redact(String(report.description || "").trim(), 1500);
+    if (!title || !description) {
+      return { ok: false, status: 400, error: "Issue title and description are required." };
+    }
+    const category = /^(coach|schedule|timer|workout|music|sync|ui|other|feature)$/.test(String(report.category || ""))
+      ? String(report.category) : "other";
+    const kind = report.kind === "improvement" ? "improvement" : "defect";
+    const priority = /^(normal|high|critical)$/.test(String(report.priority || ""))
+      ? String(report.priority) : "high";
+    const expected = D.redact(String(report.expected || "").trim(), 500);
+    const actual = D.redact(String(report.actual || "").trim(), 500);
+    const acceptanceCriteria = Array.isArray(report.acceptanceCriteria)
+      ? report.acceptanceCriteria.slice(0, 8).map(c => D.redact(String(c || "").trim(), 200)).filter(Boolean)
+      : [];
+    const estimatedCostUsd = Number.isFinite(Number(report.estimatedCostUsd)) ? Math.max(0, Math.min(50, Number(report.estimatedCostUsd))) : 0;
+    const slug = title.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 48) || "issue";
+    const id = `owner.${kind === "improvement" ? "dev" : "report"}.${category}.${slug}`;
+    const s = load();
+    const ts = now();
+    let job = s.jobs[id];
+    const duplicate = !!job;
+
+    const evidence = {
+      expected,
+      actual,
+      appVersion: D.redact(String(report.appVersion || ""), 24),
+      nativeBuild: D.redact(String(report.nativeBuild || ""), 24),
+      webBuild: D.redact(String(report.webBuild || ""), 40),
+      hasScreenshot: typeof report.screenshot === "string" && report.screenshot.startsWith("data:image/"),
+      blackBoxEvents: Array.isArray(report.blackBox?.events) ? report.blackBox.events.slice(-15) : [],
+      coachSummary: D.redact(String(report.coachEvidence || ""), 600),
+      reportedAt: ts,
+    };
+
+    if (!job) {
+      const initialState = kind === "improvement" ? "awaiting_owner_approval" : "investigating";
+      job = {
+        id,
+        kind,
+        code: `owner.${category}`,
+        label: title,
+        feature: category,
+        priority,
+        state: initialState,
+        level: kind === "improvement" ? "level3" : authorizationLevelFor({ feature: category }),
+        owner: "Antigravity",
+        occurrences: 1,
+        affectedUsersCount: 1,
+        rootCause: description,
+        instruction: [description, expected ? `Expected: ${expected}` : "", actual ? `Actual: ${actual}` : ""].filter(Boolean).join(" | "),
+        proposal: kind === "improvement" ? {
+          summary: description,
+          acceptanceCriteria,
+          estimatedCostUsd,
+          revision: 1,
+          scope: category,
+        } : null,
+        approval: null,
+        evidence,
+        issueNumber: null,
+        prNumber: null,
+        regressionTest: null,
+        costUsd: 0,
+        createdAt: ts,
+        updatedAt: ts,
+        history: [{ at: ts, state: initialState, note: kind === "improvement" ? "Proposed improvement awaiting owner approval" : "Submitted via Owner Report an Issue" }],
+      };
+      s.jobs[id] = job;
+      const keys = Object.keys(s.jobs);
+      if (keys.length > MAX_JOBS) {
+        keys.sort((a, b) => (s.jobs[a]?.updatedAt || 0) - (s.jobs[b]?.updatedAt || 0))
+          .slice(0, keys.length - MAX_JOBS).forEach(k => delete s.jobs[k]);
+      }
+    } else {
+      job.occurrences = (job.occurrences || 1) + 1;
+      job.priority = priority === "critical" ? "critical" : job.priority;
+      job.evidence = evidence;
+      job.updatedAt = ts;
+      pushHistory(job, job.state, "Duplicate developer report merged");
+    }
+
+    let dispatched = false;
+    let dispatchNote = kind === "improvement"
+      ? "Proposal saved and awaiting explicit owner approval before dispatch."
+      : "Saved locally; set RW_REPAIR_DISPATCH_TOKEN in Railway for live GitHub dispatch.";
+    const withinBudget = s.dailyDispatches < maxDailyDispatches && s.dailyCostUsd < dailyCostCeilingUsd && (s.monthlyCostUsd || 0) < monthlyCostCeilingUsd;
+    if (kind !== "improvement" && autoDispatch && gh.configured) {
+      if (!withinBudget) {
+        dispatchNote = "Saved locally; dispatch paused by daily/monthly repair budget or dispatch limit.";
+        pushHistory(job, job.state, dispatchNote);
+      } else {
+        try {
+          if (!job.issueNumber) {
+            const created = await gh.createIssue({
+              title: `[Owner Issue] ${D.redact(job.label, 120)}`,
+              body: `Sanitized Job ID: \`${job.id}\`\nCategory: \`${job.feature}\`\nPriority: \`${job.priority}\`\n\n${D.redact(job.instruction || job.rootCause || "", 1200)}`,
+              labels: ["autonomous-repair", "owner-reported", job.priority === "critical" ? "priority:critical" : "priority:normal"],
+            });
+            const issNum = created?.issueNumber || created?.number || null;
+            if (created?.ok && issNum) {
+              job.issueNumber = issNum;
+              job.issueUrl = created.issueUrl || job.issueUrl || null;
+              job.state = "issue_created";
+              pushHistory(job, "issue_created", `Created GitHub issue #${issNum}`);
+            }
+          }
+          const safeJobId = /^[a-z0-9._#-]{1,64}$/i.test(String(job.id || "")) ? String(job.id) : `owner-${ts}`;
+          const safeCode = ELIGIBLE_CODES.has(job.code) || /^owner\.[a-z0-9_-]{1,32}$/.test(String(job.code || "")) ? String(job.code) : "app.error";
+          const safeFeature = D.FEATURES.includes(job.feature) ? job.feature : "app";
+          const disp = await gh.dispatchWorkflow({
+            workflow: "autonomous-repair.yml",
+            ref: "main",
+            inputs: {
+              job_id: safeJobId,
+              issue_code: safeCode,
+              feature: safeFeature,
+              ...(job.issueNumber ? { issue_number: String(job.issueNumber) } : {}),
+              priority: job.priority === "critical" ? "critical" : "normal",
+            },
+          });
+          if (disp?.ok) {
+            job.state = "repair_dispatched";
+            job.attempts = (job.attempts || 0) + 1;
+            job.workflowRunId = disp.runId || `run-${ts}`;
+            job.dispatchedAt = ts;
+            s.dailyDispatches += 1;
+            dispatched = true;
+            dispatchNote = `Dispatched autonomous-repair.yml${job.issueNumber ? ` (Issue #${job.issueNumber})` : ""}.`;
+            pushHistory(job, "repair_dispatched", dispatchNote);
+          }
+        } catch (err) {
+          pushHistory(job, job.state, `Dispatch note: ${D.redact(err.message, 120)}`);
+        }
+      }
+    }
+    save();
+    return {
+      ok: true,
+      duplicate,
+      dispatched,
+      issueNumber: job.issueNumber,
+      jobId: job.id,
+      state: job.state,
+      message: dispatchNote,
+      job,
+    };
+  }
+
+  async function manageDevelopmentTask({ jobId, action, priority, expectedRevision = null, ownerIdentity = "authenticated-owner" } = {}) {
+    const validActions = new Set(["approve", "reject", "pause", "resume", "cancel", "prioritize"]);
+    if (!validActions.has(action)) return { ok: false, status: 400, error: "Invalid development action." };
+    const s = load();
+    let job = jobId ? s.jobs[jobId] : null;
+    if (!job && action === "approve") {
+      job = Object.values(s.jobs).sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0)).find(j => j.state === "awaiting_owner_approval");
+    }
+    if (!job) return { ok: false, status: 404, error: "Development or repair task not found." };
+    const ts = now();
+    let dispatched = false;
+    let message = "";
+
+    if (action === "approve") {
+      const currentRev = job.proposal?.revision || 1;
+      if (expectedRevision != null && Number(expectedRevision) !== currentRev) {
+        return { ok: false, status: 409, error: `Proposal revision mismatch (expected ${expectedRevision}, current ${currentRev}); review the latest proposal before approving.` };
+      }
+      job.approval = {
+        approvedBy: ownerIdentity,
+        approvedAt: ts,
+        revision: currentRev,
+        scope: job.proposal?.scope || job.feature,
+        acceptanceCriteria: job.proposal?.acceptanceCriteria || [],
+        budgetCapUsd: job.proposal?.estimatedCostUsd || 5,
+      };
+      job.state = "investigating";
+      message = `Approved "${job.label}" (rev ${currentRev}).`;
+      pushHistory(job, "approved", message);
+      const withinBudget = s.dailyDispatches < maxDailyDispatches && s.dailyCostUsd < dailyCostCeilingUsd && (s.monthlyCostUsd || 0) < monthlyCostCeilingUsd;
+      if (gh.configured && withinBudget) {
+        try {
+          if (!job.issueNumber) {
+            const created = await gh.createIssue({
+              title: `[Owner Approved] ${D.redact(job.label, 120)}`,
+              body: `Sanitized Job ID: \`${job.id}\`\nApproved Revision: ${currentRev}\nCategory: \`${job.feature}\`\n\n${D.redact(job.instruction || job.rootCause || "", 1200)}`,
+              labels: ["autonomous-repair", "owner-approved", job.priority === "critical" ? "priority:critical" : "priority:normal"],
+            });
+            const issNum = created?.issueNumber || created?.number || null;
+            if (created?.ok && issNum) {
+              job.issueNumber = issNum;
+              job.issueUrl = created.issueUrl || job.issueUrl || null;
+              job.state = "issue_created";
+              pushHistory(job, "issue_created", `Created GitHub issue #${issNum}`);
+            }
+          }
+          const safeJobId = /^[a-z0-9._#-]{1,64}$/i.test(String(job.id || "")) ? String(job.id) : `owner-${ts}`;
+          const safeCode = ELIGIBLE_CODES.has(job.code) || /^owner\.[a-z0-9_-]{1,32}$/.test(String(job.code || "")) ? String(job.code) : "app.error";
+          const safeFeature = D.FEATURES.includes(job.feature) ? job.feature : "app";
+          const disp = await gh.dispatchWorkflow({
+            workflow: "autonomous-repair.yml",
+            ref: "main",
+            inputs: {
+              job_id: safeJobId,
+              issue_code: safeCode,
+              feature: safeFeature,
+              ...(job.issueNumber ? { issue_number: String(job.issueNumber) } : {}),
+              priority: job.priority === "critical" ? "critical" : "normal",
+            },
+          });
+          if (disp?.ok) {
+            job.state = "repair_dispatched";
+            job.attempts = (job.attempts || 0) + 1;
+            job.workflowRunId = disp.runId || `run-${ts}`;
+            job.dispatchedAt = ts;
+            s.dailyDispatches += 1;
+            dispatched = true;
+            message = `Approved (rev ${currentRev}) and dispatched "${job.label}"${job.issueNumber ? ` (Issue #${job.issueNumber})` : ""}.`;
+            pushHistory(job, "repair_dispatched", message);
+          }
+        } catch (err) {
+          pushHistory(job, job.state, `Dispatch note: ${D.redact(err.message, 120)}`);
+        }
+      } else if (gh.configured && !withinBudget) {
+        message = `Approved "${job.label}" (rev ${currentRev}); dispatch paused by repair budget/dispatch limit.`;
+        pushHistory(job, job.state, message);
+      }
+    } else if (action === "reject" || action === "cancel") {
+      job.state = "cancelled";
+      message = `${action === "reject" ? "Rejected" : "Cancelled"} "${job.label}".`;
+      pushHistory(job, "cancelled", message);
+    } else if (action === "pause") {
+      job.pausedFromState = job.state;
+      job.state = "paused";
+      message = `Paused "${job.label}".`;
+      pushHistory(job, "paused", message);
+    } else if (action === "resume") {
+      job.state = job.pausedFromState && job.pausedFromState !== "paused" ? job.pausedFromState : "investigating";
+      delete job.pausedFromState;
+      message = `Resumed "${job.label}".`;
+      pushHistory(job, job.state, message);
+    } else if (action === "prioritize") {
+      job.priority = /^(normal|high|critical)$/.test(String(priority || "")) ? String(priority) : "critical";
+      message = `Set priority of "${job.label}" to ${job.priority}.`;
+      pushHistory(job, job.state, message);
+    }
+    job.updatedAt = ts;
+    save();
+    return { ok: true, dispatched, jobId: job.id, state: job.state, issueNumber: job.issueNumber, message, job };
+  }
+
+  return { reconcileAndDispatch, submitDeveloperIssue, manageDevelopmentTask, checkRecurrence, recordVerification, importAuditFindings, runGitHubMaintenance, summary };
 }
 
 module.exports = {
