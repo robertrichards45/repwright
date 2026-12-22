@@ -1,0 +1,53 @@
+name: BeyondRep control audit
+# Owner audit (2026-12-21): no button without readable writing, and no button that does nothing. Every control on
+# every screen, and on each sheet those controls open, is clicked from the same seeded account; every screen is read
+# in each theme and accent color. Split across four runners so it finishes alongside the other browser checks.
+on:
+  pull_request:
+    branches: [main]
+    paths: ['public/**', 'test/control_*.py', '.github/workflows/control-audit.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: control-audit-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  audit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {name: tabs, script: control_audit_accept.py, routes: "today train plan progress history"}
+          - {name: fuel-coach, script: control_audit_accept.py, routes: "fuel coach more settings"}
+          - {name: screens, script: control_audit_accept.py, routes: "library tools import body checkin coachmemory connect help about profile fitnesstests camera planimport planstudio recovery event subscriptions share guide programscience revisions pause edit coachcenter session/h1 verdict build build/manual scan photos review learn"}
+          - {name: workout-and-themes, script: control_audit_accept.py, routes: "train-active", themes: "1"}
+    name: audit (${{ matrix.name }})
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: npm ci
+      - name: Install Chromium
+        run: |
+          python -m pip install playwright
+          sudo rm -f /etc/apt/sources.list.d/microsoft-prod.list /etc/apt/sources.list.d/microsoft-prod.sources
+          python -m playwright install --with-deps chromium
+      - name: Click every control
+        env:
+          AUDIT_ROUTES: ${{ matrix.routes }}
+          AUDIT_STRICT: '1'
+        run: |
+          set -euo pipefail
+          PORT=3187 node server.js > /tmp/server.log 2>&1 &
+          trap 'kill $(jobs -p) 2>/dev/null || true; tail -30 /tmp/server.log' EXIT
+          for i in {1..40}; do curl -fsS http://127.0.0.1:3187/api/health >/dev/null && break; sleep 1; done
+          python test/${{ matrix.script }}
+          if [ "${{ matrix.themes }}" = "1" ]; then AUDIT_ROUTES="today train plan progress history fuel coach more settings library tools import body checkin profile planimport subscriptions build photos" python test/control_labels_themes_accept.py; fi

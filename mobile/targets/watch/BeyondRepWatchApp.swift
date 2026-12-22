@@ -60,6 +60,8 @@ final class PhoneLink: NSObject, ObservableObject, WCSessionDelegate {
   @Published var notice: String?
   @Published var coachReply = ""
   @Published var coachBusy = false
+  // A change Coach prepared from the Watch that waits for a yes: confirmed or cancelled right here.
+  @Published private(set) var coachConfirm: (changeId: String, title: String)?
   private var coachRequestID: String?
   @Published private(set) var coachVoiceID: String?
   @Published private(set) var coachVoicePlaying = false
@@ -151,7 +153,7 @@ final class PhoneLink: NSObject, ObservableObject, WCSessionDelegate {
   }
 
   // Coach requests are live only: never queue a spoken command for later execution.
-  func sendCoach(_ words: String, speak: Bool) {
+  func sendCoach(_ words: String, speak: Bool, answer: String? = nil) {
     let text = words.trimmingCharacters(in: .whitespacesAndNewlines)
     guard !coachBusy, !text.isEmpty, text.utf16.count <= 400 else { return }
     guard WCSession.isSupported(), WCSession.default.activationState == .activated,
@@ -162,13 +164,16 @@ final class PhoneLink: NSObject, ObservableObject, WCSessionDelegate {
     stopCoachVoice(clear: true)
     coachVoiceID = nil
     coachAutoSpeak = speak
+    let confirmFor = answer != nil ? coachConfirm?.changeId : nil
+    coachConfirm = nil
     let id = UUID().uuidString
     coachRequestID = id
     coachBusy = true
     coachReply = "Waiting for Coach…"
-    let message: [String: Any] = ["action": "coachRequest", "id": id, "text": text,
+    var message: [String: Any] = ["action": "coachRequest", "id": id, "text": text,
       "workoutId": payload?.live?.workoutId ?? "", "key": payload?.live?.key ?? "",
       "at": Date().timeIntervalSince1970 * 1000]
+    if let changeId = confirmFor, let answer = answer { message["changeId"] = changeId; message["answer"] = answer }
     let failed = {
       DispatchQueue.main.async {
         guard self.coachRequestID == id else { return }
@@ -185,6 +190,9 @@ final class PhoneLink: NSObject, ObservableObject, WCSessionDelegate {
         self.coachReply = reply["id"] as? String == id
           ? (reply["text"] as? String ?? "No reply. Check your iPhone.")
           : "Update BeyondRep on your iPhone and try again."
+        if reply["id"] as? String == id, let changeId = reply["confirmId"] as? String, !changeId.isEmpty, changeId.count <= 80 {
+          self.coachConfirm = (changeId, String((reply["confirmTitle"] as? String ?? "this change").prefix(80)))
+        }
         if reply["id"] as? String == id, reply["speakable"] as? Bool == true {
           self.coachVoiceID = id
           if self.coachAutoSpeak { self.playCoachVoice() }
@@ -654,13 +662,17 @@ struct WatchCoachView: View {
             .frame(width: 8, height: 8)
             .accessibilityLabel(link.connectionLabel)
         }
-        Button {
-          WKInterfaceDevice.current().play(.start)
-          inputFocused = true
-        } label: {
+        // TextFieldLink opens the system input (dictation first, then Scribble or keyboard). Focusing a TextField from
+        // code doesn't open it on watchOS, which left the old "Tap & Speak" button doing nothing.
+        TextFieldLink(prompt: Text("Ask Coach")) {
           Label(link.coachBusy ? "Thinking…" : link.coachVoicePlaying ? "Speaking…" : "Tap & Speak", systemImage: link.coachVoicePlaying ? "waveform" : "mic.circle.fill")
             .font(.system(.body, design: .rounded).weight(.bold))
             .frame(maxWidth: .infinity)
+        } onSubmit: { spoken in
+          let text = spoken.trimmingCharacters(in: .whitespacesAndNewlines)
+          guard !text.isEmpty, text.utf16.count <= 400 else { return }
+          WKInterfaceDevice.current().play(.start)
+          link.sendCoach(text, speak: speakReplies)
         }
         .tint(Color.brCrimson)
         .disabled(link.coachBusy)
@@ -688,6 +700,17 @@ struct WatchCoachView: View {
         if !link.coachReply.isEmpty {
           Text(link.coachReply).font(.body).fixedSize(horizontal: false, vertical: true)
         }
+        if let confirm = link.coachConfirm, !link.coachBusy {
+          Button {
+            WKInterfaceDevice.current().play(.success)
+            link.sendCoach("Confirm \(confirm.title)", speak: speakReplies, answer: "confirm")
+          } label: { Label("Confirm", systemImage: "checkmark.circle.fill").frame(maxWidth: .infinity) }
+          .tint(.green)
+          .accessibilityLabel("Confirm \(confirm.title)")
+          Button(role: .cancel) {
+            link.sendCoach("Cancel \(confirm.title)", speak: speakReplies, answer: "cancel")
+          } label: { Label("Cancel", systemImage: "xmark.circle").frame(maxWidth: .infinity) }
+        }
         if link.coachVoiceID != nil {
           Button(link.coachVoicePlaying || link.coachVoiceStatus == "Preparing AI voice…" ? "Stop voice" : "Hear reply") {
             if link.coachVoicePlaying || link.coachVoiceStatus == "Preparing AI voice…" { link.stopCoachVoice() } else { link.playCoachVoice() }
@@ -701,12 +724,7 @@ struct WatchCoachView: View {
       }
       .frame(maxWidth: .infinity, alignment: .leading)
     }
-    .onAppear {
-      if !link.coachBusy {
-        WKInterfaceDevice.current().play(.start)
-        inputFocused = true
-      }
-    }
+    .onAppear { if !link.coachBusy { WKInterfaceDevice.current().play(.start) } }
     .onDisappear { link.stopCoachVoice(clear: true) }
     .onChange(of: scenePhase) { _, phase in
       if phase != .active { link.stopCoachVoice(clear: true) }

@@ -6,11 +6,11 @@ const source = fs.readFileSync(require("node:path").join(__dirname,"../public/ap
 const relay = source.slice(source.indexOf("let watchCoachBusy = false;"),source.indexOf('// Lock Screen and Dynamic Island card'));
 const id = "01234567-89ab-4cde-8f01-23456789abcd";
 function harness(overrides = {}) {
-  const replies = [], calls = [], listener = {};
+  const replies = [], acks = [], calls = [], listener = {};
   const ctx = {window:{RW_NATIVE:{watchCoach:true},addEventListener:(name,fn)=>listener[name]=fn},document:{hidden:false},
     appLoaded:true,S:{settings:{}},ACTIVE:{id:"workout"},coachBusy:false,coachChangeBusy:false,coachChangeQuestion:null,
     coachToolQueue:null,nativeGuidedCaptureId:null,pendingCoachChange:()=>null,$:()=>null,coachChatKey:()=>"chat:owner",
-    watchSummary:()=>({live:{key:"exercise:set"}}),native:m=>replies.push(m),
+    watchSummary:()=>({live:{key:"exercise:set"}}),native:m=>(m.type==="watchCoachAck"?acks:replies).push(m),
     RWGuided:{parse:()=>({type:"unknown"})},RWCoachActions:{normalize:s=>s},coachApprovalDirection:()=>null,
     coachGuidedLocalAnswer:async()=>null,coachLocalSchedule:async()=>null,
     pastNamedSetCorrection:()=>null,coachUndoLastSetWords:w=>w==="take back my last set",coachUndoWords:w=>w==="put it back how it was",
@@ -18,10 +18,31 @@ function harness(overrides = {}) {
     coachIsQuestion:()=>true,aiReady:()=>false,hasAiConsent:()=>false, SERVER:{provider:"openai"},
     AbortController,setTimeout:(fn,ms)=>{const t=setTimeout(fn,ms);if(ms===60000)t.unref();return t;},clearTimeout, ...overrides};
   vm.createContext(ctx);vm.runInContext(relay,ctx);
-  return {ctx,replies,calls,run:(patch={})=>ctx.handleWatchCoachRequest({id,text:"replace squats",workoutId:"workout",key:"exercise:set",at:Date.now(),...patch})};
+  return {ctx,replies,acks,calls,run:(patch={})=>ctx.handleWatchCoachRequest({id,text:"replace squats",workoutId:"workout",key:"exercise:set",at:Date.now(),...patch})};
 }
-test("request is routed to shared Coach and review remains on phone",async()=>{
-  const h=harness();await h.run();assert.equal(h.calls.length,1);assert.match(h.replies[0].text,/Review and confirm on your iPhone/);assert.equal(h.replies[0].ok,false);
+test("request is routed to shared Coach; a prepared change can be confirmed on the Watch or the phone",async()=>{
+  const h=harness();await h.run();assert.equal(h.calls.length,1);assert.match(h.replies[0].text,/Confirm it here or on your iPhone/);assert.equal(h.replies[0].ok,false);
+  assert.equal(h.acks.length,1,"the page acknowledges at once, so the shell doesn't answer from its fallback");
+});
+test("the reply names the change waiting for a yes, so the Watch can show Confirm and Cancel",async()=>{
+  let waiting=null;
+  const h=harness({pendingCoachChange:()=>waiting,coachVoiceChange:async()=>{waiting={id:"chg-1",title:"Add Saturday workout"};return {text:"Ready to add Saturday",pending:true}}});
+  await h.run();
+  assert.equal(h.replies[0].confirmId,"chg-1");assert.equal(h.replies[0].confirmTitle,"Add Saturday workout");
+});
+test("Confirm on the Watch saves exactly the waiting change; Cancel cancels it; a stale id changes nothing",async()=>{
+  const saved=[],cancelled=[];
+  const mk=()=>{const change={id:"chg-1",title:"Add Saturday workout",status:"pending"};return harness({pendingCoachChange:()=>change.status==="pending"?change:null,
+    CHAT:[{role:"assistant",change},{role:"assistant",content:"Saved and checked: Saturday → Rowing 30 min."}],
+    confirmCoachChange:async(cid,trusted)=>{assert.equal(trusted,true);saved.push(cid);change.status="saved";return {ok:true}},
+    cancelCoachChange:async cid=>{cancelled.push(cid);change.status="cancelled"},route:()=>"today",render:()=>{}});};
+  let h=mk();await h.run({text:"Confirm Add Saturday workout",changeId:"chg-1",answer:"confirm"});
+  assert.deepEqual(saved,["chg-1"]);assert.equal(h.replies[0].ok,true);assert.match(h.replies[0].text,/Saved and checked/);
+  h=mk();await h.run({text:"Cancel",changeId:"chg-1",answer:"cancel"});assert.deepEqual(cancelled,["chg-1"]);assert.match(h.replies[0].text,/Cancelled/);
+  h=mk();await h.run({text:"Confirm",changeId:"chg-OLD",answer:"confirm"});assert.equal(saved.length,1,"a different change is never confirmed");assert.match(h.replies[0].text,/no longer waiting/);
+});
+test("with the iPhone in the background, the Watch can still prepare a change (confirmed on the Watch)",async()=>{
+  const h=harness({document:{hidden:true}});await h.run();assert.equal(h.calls.length,1);
 });
 test("unreviewed undo commands from Watch cannot reach the phone mutation dispatcher",async()=>{
   for(const words of ["undo the last set","undo that","take back my last set","put it back how it was"]){
@@ -60,8 +81,8 @@ test("stale workout, changed set or old timestamp cannot write",async()=>{
     const h=harness();await h.run(patch);assert.equal(h.calls.length,0);assert.equal(h.replies[0].ok,false);
   }
 });
-test("background, mute, pending review, locked account or busy Coach cannot write",async()=>{
-  for(const patch of [{document:{hidden:true}},{S:{settings:{coachMicMuted:true}}},{pendingCoachChange:()=>({id:"review"})},{coachChatKey:()=>"chat:locked"},{coachBusy:true}]){
+test("mute, pending review, locked account or busy Coach cannot write",async()=>{
+  for(const patch of [{S:{settings:{coachMicMuted:true}}},{pendingCoachChange:()=>({id:"review"})},{coachChatKey:()=>"chat:locked"},{coachBusy:true}]){
     const h=harness(patch);await h.run();assert.equal(h.calls.length,0);assert.equal(h.replies[0].ok,false);
   }
 });
@@ -88,6 +109,12 @@ test("native relay is explicit, live only, and retains existing watch controls",
   const watch=read("mobile/targets/watch/BeyondRepWatchApp.swift"), phone=read("mobile/modules/beyondrep-watch/ios/BeyondRepWatchModule.swift"), bridge=read("mobile/App.tsx");
   assert.match(watch,/Label\("Talk to Coach", systemImage: "mic.fill"\)/);
   assert.match(watch,/TextField\("Ask Coach…"/);
+  assert.match(watch,/TextFieldLink\(prompt: Text\("Ask Coach"\)\)/, "Tap & Speak opens the system dictation input");
+  assert.doesNotMatch(watch,/inputFocused = true/, "focusing a TextField from code does nothing on watchOS");
+  assert.match(watch,/Label\("Confirm", systemImage: "checkmark.circle.fill"\)/);
+  assert.match(phone,/"changeId": changeId/);
+  assert.match(bridge,/case 'watchCoachAck'/); assert.match(bridge,/answerWatchCoachDirect\(APP_ORIGIN, APP_PASS/);
+  assert.doesNotMatch(bridge,/ready\.current && ref\.current && AppState\.currentState === 'active'\) emitGuided\('rw-watch-coach-request'/, "the iPhone doesn't have to be open in front");
   const send=watch.slice(watch.indexOf("func sendCoach("),watch.indexOf("// Live heart rate"));
   assert.match(send,/sendMessage/);assert.doesNotMatch(send,/transferUserInfo/);
   assert.match(phone,/onWatchCoachRequest/);assert.match(phone,/completeCoachRequest/);

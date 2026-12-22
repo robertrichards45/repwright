@@ -843,7 +843,8 @@ window.RWLiveCoach = (() => {
     if (form) form.onsubmit = async event => {
       event.preventDefault();
       const words = textInput.value.trim();
-      if (!words || speech || call || document.hidden) return;
+      if (!words) { textInput.focus(); return; }   // An empty Send opens the keyboard instead of doing nothing.
+      if (speech || call || document.hidden) return;
       textInput.value = "";
       const reviewKind=setDraft?.kind;
       const reply=["typed-timed","typed-side","typed-set-rest","typed-active-swap","wake-ordinary"].includes(reviewKind)?
