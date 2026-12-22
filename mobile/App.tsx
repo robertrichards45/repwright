@@ -12,9 +12,9 @@ import * as Sharing from 'expo-sharing';
 import { File, Paths } from 'expo-file-system';
 import Constants from 'expo-constants';
 import { outdoorRunCommand } from './run-native';
-import { nativeMusicAvailable, nativeMusicCommand } from './music-native';
+import { nativeMusicAvailable, otherAudioPlaying, onOtherAudio, nativeMusicCommand } from './music-native';
 import { nativeLiveActivityAvailable, syncLiveActivity, liveActivityEnabled } from './live-activity-native';
-import { nativeWatchAvailable, sendToWatch, onWatchAction, watchStatus, watchSendCause, takePendingWatchActions, onWatchActionsPending, onWatchHeartRate, startWatchWorkout, watchCoachAvailable, onWatchCoachRequest, completeWatchCoach, watchCoachVoiceAvailable, onWatchCoachVoice, completeWatchCoachVoice, clearWatchCoachVoice } from './watch-native';
+import { nativeWatchAvailable, sendToWatch, sendWatchVoiceConfig, watchVoiceAvailable, onWatchAction, watchStatus, watchSendCause, takePendingWatchActions, watchQueueAvailable, onWatchActionsPending, onWatchHeartRate, startWatchWorkout, watchCoachAvailable, onWatchCoachRequest, completeWatchCoach, answerWatchCoachDirect, type WatchCoachContext, watchCoachVoiceAvailable, onWatchCoachVoice, completeWatchCoachVoice, clearWatchCoachVoice } from './watch-native';
 import { isHealthDataAvailable, requestAuthorization, queryQuantitySamples, saveWorkoutSample, WorkoutActivityType, authorizationStatusFor, deleteObjects, queryWorkoutSamples } from '@kingstinct/react-native-healthkit';
 import { listenOnce, playGuidedCue, stopGuidedNative, stopGuidedPlayback, listenForCoachWake, stopCoachWake, requestCoachWakePermission, resetWakeBackoff } from './guided-native';
 import { purchaseSubscription, restoreSubscriptions } from './storekit-native';
@@ -116,13 +116,17 @@ async function cancelRest() {
 // react-native-webview's class typings don't line up with React 19.3's; runtime is unaffected.
 const WV: any = WebView;
 
-const BRIDGE = `window.RW_NATIVE = { platform: 'ios', alice: true, guidedCoach: true, coachWake: true, heartRateImport: true, healthWorkoutSave: true, widget: ${JSON.stringify(WIDGET)}, watch: ${JSON.stringify(WATCH)}, heartRateAuto: true, workoutReminders: true, deviceChecks: true, watchKeyV2: true, watchCoach: ${JSON.stringify(WATCH && watchCoachAvailable)}, watchCoachVoice: ${JSON.stringify(WATCH && watchCoachVoiceAvailable)}, healthWorkoutDelete: true, healthWorkoutImport: true, watchHealth: ${JSON.stringify(WATCH_HEALTH)}, liveActivity: ${JSON.stringify(LIVE_ACTIVITY)}, textShare: true, outdoorRun: true, appleMusic: ${JSON.stringify(nativeMusicAvailable)}, openSettings: true, version: ${JSON.stringify(VERSION)}, build: ${JSON.stringify(BUILD)} }; if (location.origin === ${JSON.stringify(APP_ORIGIN)} && ${JSON.stringify(APP_PASS)}) window.RW_NATIVE.appPass = ${JSON.stringify(APP_PASS)}; window.dispatchEvent(new Event('rw-native')); true;`;
+const BRIDGE = `window.RW_NATIVE = { platform: 'ios', alice: true, guidedCoach: true, coachWake: true, heartRateImport: true, healthWorkoutSave: true, widget: ${JSON.stringify(WIDGET)}, watch: ${JSON.stringify(WATCH)}, heartRateAuto: true, workoutReminders: true, deviceChecks: true, watchKeyV2: true, watchControlV1: ${JSON.stringify(WATCH && watchQueueAvailable)}, watchCoach: ${JSON.stringify(WATCH && watchCoachAvailable)}, watchCoachVoice: ${JSON.stringify(WATCH && watchCoachVoiceAvailable)}, healthWorkoutDelete: true, healthWorkoutImport: true, watchHealth: ${JSON.stringify(WATCH_HEALTH)}, watchVoice: ${JSON.stringify(WATCH && watchVoiceAvailable)}, liveActivity: ${JSON.stringify(LIVE_ACTIVITY)}, textShare: true, outdoorRun: true, appleMusic: ${JSON.stringify(nativeMusicAvailable)}, openSettings: true, version: ${JSON.stringify(VERSION)}, build: ${JSON.stringify(BUILD)} }; if (location.origin === ${JSON.stringify(APP_ORIGIN)} && ${JSON.stringify(APP_PASS)}) window.RW_NATIVE.appPass = ${JSON.stringify(APP_PASS)}; window.dispatchEvent(new Event('rw-native')); true;`;
 
 export default function App() {
   const ref = useRef<any>(null);
   const [failed, setFailed] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const ready = useRef(false);
+  // Watch Coach: the web app acknowledges a request at once; without that, its page is suspended (BeyondRep in the
+  // background) and the shell answers read-only from the context the app last shared. Memory only, never stored.
+  const watchCoachCtx = useRef<WatchCoachContext | null>(null);
+  const watchCoachAcks = useRef(new Map<string, ReturnType<typeof setTimeout>>());
   const musicGeneration = useRef(0);
   const musicBusy = useRef(false);
   const pendingCheckIn = useRef(false);
@@ -139,10 +143,10 @@ export default function App() {
     if (!WATCH || !ready.current || AppState.currentState !== 'active') return;
     for (const a of takePendingWatchActions()) {
         emitGuided('rw-watch-action', { action: a.action, key: a.key, at: a.at, queued: a.via === 'transfer' || Date.now() - a.at > 15000,
-        ...(a.actionId ? { actionId: a.actionId } : {}),
+        ...(a.controlKey ? { controlKey: a.controlKey } : {}),
         ...(a.action === 'workoutEnded' ? { saved: a.saved === true } : {}),
         ...(a.action === 'logSet' ? { repDelta: a.repDelta, weightDelta: a.weightDelta } : {}),
-        ...(a.actionId ? { actionId:a.actionId } : {}) });
+        ...(a.actionId ? { actionId: a.actionId } : {}) });
     }
   }, [emitGuided]);
   const checkIn = useCallback(() => {
@@ -174,15 +178,27 @@ export default function App() {
     // Taps the watch queued while the phone was out of reach wait in the module until the web app is ready.
     const stopWatchQueue = WATCH ? onWatchActionsPending(() => deliverWatchQueue()) : () => {};
     // Live heart rate only matters while BeyondRep is in front (it's recorded with the sets being logged).
+    const answerDirect = (request: { id: string; text: string; answer: string }) => {
+      if (request.answer) { completeWatchCoach(request.id, 'Open BeyondRep on your iPhone to confirm that change.', false); return; }
+      const controller = new AbortController(), timer = setTimeout(() => controller.abort(), 14000);
+      void answerWatchCoachDirect(APP_ORIGIN, APP_PASS, watchCoachCtx.current, request.text, controller.signal)
+        .then(text => completeWatchCoach(request.id, text, true, false))
+        .catch(() => completeWatchCoach(request.id, 'Coach could not answer right now. Open BeyondRep on your iPhone and ask again.', false))
+        .finally(() => clearTimeout(timer));
+    };
     const stopWatchCoach = WATCH && watchCoachAvailable ? onWatchCoachRequest(request => {
-      if (ready.current && ref.current && AppState.currentState === 'active') emitGuided('rw-watch-coach-request', request);
-      else completeWatchCoach(request.id, 'Open BeyondRep on your iPhone and ask again.', false);
+      if (!ready.current || !ref.current) { answerDirect(request); return; }
+      emitGuided('rw-watch-coach-request', request);
+      // The page answers "watchCoachAck" right away when it is running; a suspended page never does.
+      watchCoachAcks.current.set(request.id, setTimeout(() => { watchCoachAcks.current.delete(request.id); answerDirect(request); }, 1500));
     }) : () => {};
     const stopWatchVoice = WATCH && watchCoachVoiceAvailable ? onWatchCoachVoice(request => {
-      if (ready.current && ref.current && AppState.currentState === 'active') emitGuided('rw-watch-coach-voice', request);
+      if (ready.current && ref.current) emitGuided('rw-watch-coach-voice', request);
       else completeWatchCoachVoice(request.id, '', 'Open BeyondRep on your iPhone.');
     }) : () => {};
     const stopWatchHr = WATCH_HEALTH ? onWatchHeartRate(e => { if (ready.current && AppState.currentState === 'active') emitGuided('rw-watch-hr', e); }) : () => {};
+    // Another app's music started or stopped: the web app mixes its own sounds under it from that moment.
+    const stopOtherAudio = onOtherAudio(other => { if (ready.current) emitGuided('rw-audio-probe', { id: 'push', other }); });
     // Tapping a workout reminder opens Today.
     const tapped = Notifications.addNotificationResponseReceivedListener(response => {
       const url = response.notification.request.content.data?.url;
@@ -199,7 +215,7 @@ export default function App() {
       if (state === 'background' && ready.current) emitGuided('rw-app-background');
     });
     void Linking.getInitialURL().then(link).catch(() => {});
-    return () => { mounted = false; ready.current = false; urls.remove(); tapped.remove(); stopWatch(); stopWatchQueue(); stopWatchCoach(); stopWatchVoice(); clearWatchCoachVoice(); stopWatchHr(); appState.remove(); stopGuidedNative(); };
+    return () => { mounted = false; ready.current = false; urls.remove(); tapped.remove(); stopWatch(); stopWatchQueue(); stopWatchCoach(); stopWatchVoice(); clearWatchCoachVoice(); stopWatchHr(); stopOtherAudio(); appState.remove(); stopGuidedNative(); };
   }, [checkIn, emitGuided, deliverWatchQueue]);
 
   const onMessage = useCallback(async (e: WebViewMessageEvent) => {
@@ -209,6 +225,13 @@ export default function App() {
       if (m.type === 'openSettings') {
         if (e.nativeEvent.url?.split('#')[0] !== APP_URL || AppState.currentState !== 'active') return;
         void Linking.openSettings().catch(() => {});
+        return;
+      }
+      // Is another app (Apple Music, Spotify, a podcast) playing right now? The web app then plays its own short
+      // sounds mixed under it instead of as main media, which would stop that music.
+      if (m.type === 'audioProbe') {
+        if (e.nativeEvent.url?.split('#')[0] !== APP_URL || typeof m.id !== 'string' || m.id.length > 100) return;
+        emitGuided('rw-audio-probe', { id: m.id, other: otherAudioPlaying() });
         return;
       }
       if (m.type === 'appleMusic') {
@@ -250,7 +273,9 @@ export default function App() {
         if (m.type === 'guidedReady') { ready.current = true; checkIn(); deliverWatchQueue(); }
         if (m.type === 'guidedListen') {
           if (!ready.current || AppState.currentState !== 'active' || typeof m.id !== 'string' || m.id.length > 100) return;
-          await listenOnce(result => { if (ready.current) emitGuided('rw-guided-result', { ...result, id: m.id }); }, m.source === 'wake');
+          // Always keep music playing while Coach listens (owner report 2026-12-22: music cutting out). Voice
+          // processing ducks other audio hard and the call profile (HFP) drops AirPods out of music quality.
+          await listenOnce(result => { if (ready.current) emitGuided('rw-guided-result', { ...result, id: m.id }); }, true);
         }
         if (m.type === 'guidedCue' && typeof m.audio === 'string') await playGuidedCue(m.audio, m.format === 'wav' ? 'wav' : 'mp3');
         if (m.type === 'guidedStop') stopGuidedNative();
@@ -262,6 +287,12 @@ export default function App() {
         if (!WATCH || e.nativeEvent.url?.split('#')[0] !== APP_URL) return;
         const sent = sendToWatch(m);
         emitGuided('rw-native-result', { op: 'watch.update', ok: sent, ...(sent ? {} : { cause: watchSendCause(watchStatus()) }) });
+        return;
+      }
+      // Talk to Coach on the watch: consent, server and access code for the watch's own requests (see watch-native).
+      if (m.type === 'watchVoiceConfig') {
+        if (!WATCH || e.nativeEvent.url?.split('#')[0] !== APP_URL) return;
+        sendWatchVoiceConfig(m.config, APP_ORIGIN);
         return;
       }
       // Home/Lock Screen widget summary: written to the shared App Group, then the widget reloads.
@@ -444,13 +475,25 @@ export default function App() {
           if (WATCH && e.nativeEvent.url?.split('#')[0] === APP_URL) clearWatchCoachVoice();
           break;
         case 'watchCoachVoiceReply':
-          if (WATCH && watchCoachVoiceAvailable && ready.current && AppState.currentState === 'active' && e.nativeEvent.url?.split('#')[0] === APP_URL)
+          if (WATCH && watchCoachVoiceAvailable && ready.current && e.nativeEvent.url?.split('#')[0] === APP_URL)
             completeWatchCoachVoice(m.id, m.audio, m.error);
           break;
-        case 'watchCoachReply':
-          if (WATCH && watchCoachAvailable && e.nativeEvent.url?.split('#')[0] === APP_URL)
-            completeWatchCoach(m.id, m.text, m.ok === true, m.speakable === true);
+        case 'watchCoachAck': {
+          const t = typeof m.id === 'string' ? watchCoachAcks.current.get(m.id) : undefined;
+          if (t && e.nativeEvent.url?.split('#')[0] === APP_URL) { clearTimeout(t); watchCoachAcks.current.delete(m.id); }
           break;
+        }
+        case 'watchCoachContext':
+          if (WATCH && e.nativeEvent.url?.split('#')[0] === APP_URL && typeof m.system === 'string')
+            watchCoachCtx.current = { consent: m.consent === true, provider: typeof m.provider === 'string' ? m.provider.slice(0, 20) : 'openai', system: m.system.slice(0, 6000), at: Date.now() };
+          break;
+        case 'watchCoachReply': {
+          if (!WATCH || !watchCoachAvailable || e.nativeEvent.url?.split('#')[0] !== APP_URL) break;
+          const t = typeof m.id === 'string' ? watchCoachAcks.current.get(m.id) : undefined;
+          if (t) { clearTimeout(t); watchCoachAcks.current.delete(m.id); }
+          completeWatchCoach(m.id, m.text, m.ok === true, m.speakable === true, m.confirmId, m.confirmTitle);
+          break;
+        }
         case 'watchStartWorkout':
           if (WATCH_HEALTH && e.nativeEvent.url?.split('#')[0] === APP_URL) {
             const ok = await startWatchWorkout();

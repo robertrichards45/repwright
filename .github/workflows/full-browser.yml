@@ -21,7 +21,7 @@ concurrency:
 jobs:
   acceptance:
     runs-on: ubuntu-latest
-    timeout-minutes: 35
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -61,6 +61,10 @@ jobs:
             test/accessibility_accept.py \
             test/ai_disclosure_accept.py \
             test/watch_coach_readonly_accept.py \
+            test/watch_locked_queue_accept.py \
+            test/watch_command_fuzz_accept.py \
+            test/watch_summary_accept.py \
+            test/device_sync_accept.py \
             test/backup_active_accept.py \
             test/browser_gps_commit_accept.py \
             test/cardio_countdown_accept.py \
@@ -192,6 +196,29 @@ jobs:
             test/coach_ai_today_accept.py \
             test/coach_boolean_save_accept.py \
             test/coach_calendar_cardio_ai_accept.py \
+            test/coach_plan_edit_ai_accept.py \
+            test/coach_full_control_ai_accept.py \
+            test/rebalance_week_accept.py \
+            test/remove_set_accept.py \
+            test/set_tap_keeps_music_accept.py \
+            test/nutrition_macro_targets_accept.py \
+            test/device_integration_sim_accept.py \
+            test/device_recovery_sim_accept.py \
+            test/device_sync_accept.py \
+            test/event_builder_taper_accept.py \
+            test/event_prep_accept.py \
+            test/event_start_session_accept.py \
+            test/event_strength_goal_accept.py \
+            test/event_today_lighter_accept.py \
+            test/health_import_accept.py \
+            test/live_activity_accept.py \
+            test/live_coach_plan_confirm_accept.py \
+            test/native_update_notice_accept.py \
+            test/plate_calculator_accept.py \
+            test/watch_command_fuzz_accept.py \
+            test/watch_health_accept.py \
+            test/watch_summary_accept.py \
+            test/workout_reminder_notifications_accept.py \
             test/coach_tools_accept.py \
             test/coach_safety_hold_accept.py \
             test/coach_tool_commands_accept.py \
@@ -215,5 +242,8 @@ jobs:
             test/coach_scoped_prescription_accept.py \
             test/coach_change_accept.py \
             test/diagnostics_accept.py \
-            test/coach_concurrency_accept.py || remaining_status=$?
+            test/coach_concurrency_accept.py \
+            test/coach_midworkout_resilience_accept.py \
+            test/guided_feedback_confirm_accept.py \
+            test/storage_reconnect_accept.py || remaining_status=$?
           test "$intro_status" = 0 && test "$remaining_status" = 0

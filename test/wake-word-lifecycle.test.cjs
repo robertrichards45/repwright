@@ -141,3 +141,18 @@ test("buildDeviceReport produces sanitized physical-device diagnostics covering 
   assert.ok(bad.recommendedRecovery.includes("recover_audio_session"));
   assert.ok(bad.recommendedRecovery.includes("resync_watch"));
 });
+
+test("music keeps playing: the wake microphone rarely restarts and other apps' music is pushed to the page (owner report 2026-12-22)", () => {
+  const guidedNative = fs.readFileSync(path.join(root, "mobile/guided-native.ts"), "utf8");
+  const renew = guidedNative.match(/const WAKE_RENEW_MS = ([^;]+);/);
+  assert.ok(renew, "the wake renewal interval is named");
+  assert.ok(Function(`return ${renew[1]}`)() >= 5 * 60 * 1000, "the passive microphone is not restarted every minute");
+  assert.match(guidedNative, /}, WAKE_RENEW_MS\);/);
+  const swift = fs.readFileSync(path.join(root, "mobile/modules/beyondrep-music/ios/BeyondRepMusicModule.swift"), "utf8");
+  assert.match(swift, /silenceSecondaryAudioHintNotification/);
+  assert.match(swift, /Events\("onOtherAudio"\)/);
+  assert.doesNotMatch(swift, /setCategory|setActive\(/, "the music module never changes the audio session");
+  const app = fs.readFileSync(path.join(root, "mobile/App.tsx"), "utf8");
+  assert.match(app, /onOtherAudio\(other => \{ if \(ready\.current\) emitGuided\('rw-audio-probe', \{ id: 'push', other \}\); \}\)/);
+  assert.match(app, /stopOtherAudio\(\)/, "the subscription is removed with the screen");
+});

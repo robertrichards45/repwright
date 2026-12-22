@@ -75,6 +75,8 @@
   const methods=k=>k==='weight'?['unspecified','scale','clinical','estimate']:k==='bodyFatPct'?['unspecified','bia','caliper','clinical','estimate']:['unspecified','tape','clinical','estimate'];
   const methodLabels={unspecified:'Not specified',scale:'Scale',clinical:'Clinical measurement',estimate:'Personal estimate',bia:'Body composition scale (BIA)',caliper:'Calipers',tape:'Tape measure'};
   const button=(act,name,primary=false)=>`<button type="button" class="btn ${primary?'pri':'sm'}" data-ms="${act}">${name}</button>`;
+  // Order arrows: the name stays for screen readers and voice control, the button shows a compact arrow.
+  const arrow=(act,name,up)=>`<button type="button" class="btn sm ms-move" data-ms="${act}" aria-label="${name}" title="${name}"><span aria-hidden="true">${up?'↑':'↓'}</span></button>`;
   function createController({today,settings,records,save,undo,canEdit=()=>true,storage=null,presets=null}){
     let state=null,host=null,selected=['waist','chest','neck'],entry='',unit='',method='unspecified',extra='',error='',notice='',receipt=null,busy=false;
     let selectedDate=today(),persistError=false;
@@ -88,7 +90,7 @@
       const key=state&&current(state),phase=state?.phase;
       const message=`<div role="status" class="small">${escape(notice)}${persistError?' Check-in recovery is unavailable on this device. Saved measurements are unaffected.':''}</div>${error?`<p role="alert" class="small">${escape(error)}</p>`:''}`;
       let content='';
-      if(!state){content=`<p class="small mute">Choose your fields. No microphone or AI needed. Weight and body fat are optional.</p><label class="f">Check-in date<input type="date" id="msDate" value="${escape(selectedDate)}" max="${escape(today())}"></label><div class="grid2">${Object.keys(B.fields).filter(k=>k!=='arm').map(k=>`<label class="row"><input type="checkbox" data-ms-field="${k}" ${selected.includes(k)?'checked':''}> ${label(k)}</label>`).join('')}</div><div class="list" aria-label="Measurement order">${selected.map((k,i)=>`<div class="li"><span class="grow">${i+1}. ${label(k)}</span>${i?button('up_'+k,'Move '+label(k)+' up'):''}${i<selected.length-1?button('down_'+k,'Move '+label(k)+' down'):''}</div>`).join('')}</div><div class="row wrap">${button('remember','Save field selection')}${button('start','Start measurements',true)}</div>`;}
+      if(!state){content=`<p class="small mute">Choose your fields. No microphone or AI needed. Weight and body fat are optional.</p><label class="f">Check-in date<input type="date" id="msDate" value="${escape(selectedDate)}" max="${escape(today())}"></label><div class="grid2">${Object.keys(B.fields).filter(k=>k!=='arm').map(k=>`<label class="row"><input type="checkbox" data-ms-field="${k}" ${selected.includes(k)?'checked':''}> ${label(k)}</label>`).join('')}</div><div class="list" aria-label="Measurement order">${selected.map((k,i)=>`<div class="li"><span class="grow">${i+1}. ${label(k)}</span><span class="ms-moves">${i?arrow('up_'+k,'Move '+label(k)+' up',true):''}${i<selected.length-1?arrow('down_'+k,'Move '+label(k)+' down',false):''}</span></div>`).join('')}</div><div class="row wrap">${button('remember','Save field selection')}${button('start','Start measurements',true)}</div>`;}
       else if(phase==='finished'){content=`<p class="small">Check-in finished. Only confirmed, saved readings are in your history.</p>${button('reset','New check-in')}`;}
       else if(phase==='paused'){content=`<p class="small">Paused — take your time. Saved measurements are kept.</p><div class="row wrap">${button('resume','Resume',true)}${button('finish','Finish')}</div>`;}
       else if(phase==='confirming'||phase==='saving'){
@@ -109,7 +111,7 @@
       try{
         if(action==='start'){state=create(selected,selectedDate,today(),settings());receipt=null;resetInput();}
         else if(action==='remember'){if(!templateKeys(selected))throw Error('Choose at least one measurement');if(!presets)throw Error('Saving selections is unavailable');presets.setItem('beyondrep.measurement.fields.v1',JSON.stringify(selected));notice='Field selection saved on this device.';}
-        else if(action.startsWith('up_')||action.startsWith('down_')){if(state)throw Error('Order can only be changed before starting');const up=action.startsWith('up_'),k=action.slice(up?3:5),i=selected.indexOf(k),j=i+(up?-1:1);if(i>=0&&j>=0&&j<selected.length)[selected[i],selected[j]]=[selected[j],selected[i]];}
+        else if(action.startsWith('up_')||action.startsWith('down_')){if(state)throw Error('Order can only be changed before starting');const up=action.startsWith('up_'),k=action.slice(up?3:5),i=selected.indexOf(k),j=i+(up?-1:1);if(i>=0&&j>=0&&j<selected.length){[selected[i],selected[j]]=[selected[j],selected[i]];notice=`${B.fields[k][0]} moved to number ${j+1}.`;}}
         else if(action==='review')state=draft(state,entry,unit,method);
         else if(action==='cancel')state=cancel(state);
         else if(action==='skip'){state=skip(state);receipt=null;resetInput();}

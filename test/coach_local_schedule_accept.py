@@ -753,7 +753,7 @@ async def wake_after_reopening_manual_guidance(browser, invalid=None, *, keep_op
     if not keep_open:
         await page.get_by_role("button",name="Workout music",exact=True).click()
         panel=page.get_by_role("dialog",name="Workout music",exact=True)
-        await panel.get_by_role("button",name="Now playing",exact=True).click()
+        await panel.get_by_role("button",name="Refresh",exact=True).click()
         await expect(panel.locator("#rwAppleStatus")).to_have_text("Playing: Continuing music")
         await panel.get_by_role("button",name="Done",exact=True).click()
     assert not await page.evaluate("()=>reopenedWakePackets.some(x=>x.type==='guidedListen')")

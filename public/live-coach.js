@@ -843,7 +843,8 @@ window.RWLiveCoach = (() => {
     if (form) form.onsubmit = async event => {
       event.preventDefault();
       const words = textInput.value.trim();
-      if (!words || speech || call || document.hidden) return;
+      if (!words) { textInput.focus(); return; }   // An empty Send opens the keyboard instead of doing nothing.
+      if (speech || call || document.hidden) return;
       textInput.value = "";
       const reviewKind=setDraft?.kind;
       const reply=["typed-timed","typed-side","typed-set-rest","typed-active-swap","wake-ordinary"].includes(reviewKind)?
@@ -1065,7 +1066,7 @@ window.RWLiveCoach = (() => {
         if(data.name==="beyondrep_review_set"&&setCapture&&words.trim())result=reviewSet(words);
         else if(data.name==="beyondrep_review_feedback"&&setCapture?.feedback&&words.trim())result=reviewSet(words,"feedback");
         else if(data.name==="beyondrep_latest_set"&&setCapture?.latest&&args&&typeof args==="object"&&!Array.isArray(args)&&Object.keys(args).length===0)result=await setCapture.latest();
-        else if(onUnifiedTool&&/^beyondrep_(?:read|timer|workout|navigate|music|memory|hydration|reminders|gym|autonomy|body|workout_edit|schedule|set|nutrition|profile|batch)$/.test(data.name))result=await onUnifiedTool(data.name,args||{});
+        else if(onUnifiedTool&&/^beyondrep_[a-z_]+$/.test(data.name)&&!["beyondrep_change","beyondrep_confirm","beyondrep_command"].includes(data.name))result=await onUnifiedTool(data.name,args||{});
         else if(changeTurn&&["beyondrep_change","beyondrep_confirm"].includes(data.name)&&words.trim()){
           const confirming=data.name==="beyondrep_confirm";
           const sameProposal=source&&current.proposalSource?.[0]===source[0]&&current.proposalSource?.[1]===source[1];

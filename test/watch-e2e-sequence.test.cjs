@@ -19,11 +19,11 @@ test("Apple Watch native Swift/TS contract: 150-char key limit, reachability flu
   assert.match(mod, /onWatchReachabilityChanged/);
   assert.match(tracker, /pendingWorkoutId/);
   assert.match(watchApp, /"actionId": actionId/);
-  assert.match(watchApp, /tracker\.start\(workoutId: id\)/);
+  assert.match(watchApp, /tracker\.start\(workoutId: id/);
   assert.match(appTsx, /a\.actionId \? \{ actionId: a\.actionId \}/);
 });
 
-test("Apple Watch end-to-end sequence: start, logSet + dedupe, locked-screen Coach read, stale resync, HR, skipExercise, finish & HealthKit handoff", async () => {
+test("Apple Watch end-to-end sequence: start, logSet + dedupe, locked-screen Coach read, stale resync, HR, blocked unbound skipExercise, finish & HealthKit handoff", async () => {
   const src = fs.readFileSync(path.join(root, "public/app.js"), "utf8");
   const start = src.indexOf("let lastWatchSummary = \"\";");
   const end = src.indexOf("const INTEGRATION_EXPECT");
@@ -197,9 +197,11 @@ test("Apple Watch end-to-end sequence: start, logSet + dedupe, locked-screen Coa
   assert.equal(coachReply?.ok, true);
   assert.match(coachReply?.text || "", /set 2 of Barbell bench press/i);
 
-  // 4. skipExercise skips ex1 cleanly
-  await ctx.handleWatchAction({ action: "skipExercise", key: "w-100" });
-  assert.equal(activeWorkout.exercises[0].skipped, true);
+  // 4. A workout-only skip cannot change any exercise or a recorded set.
+  const beforeSkip = JSON.stringify(activeWorkout);
+  await ctx.handleWatchAction({ action: "skipExercise", key: "w-100", actionId: "unbound-skip", queued: true });
+  assert.equal(JSON.stringify(activeWorkout), beforeSkip);
+  assert.ok(nativeCalls.some(c => c.type === "watchSummary" && c.ackActionId === "unbound-skip" && c.ackStatus === "rejected"));
 
   // 5. workoutEnded with saved:false triggers phone fallback HealthKit save
   await ctx.handleWatchAction({ action: "workoutEnded", key: "w-100", saved: false });

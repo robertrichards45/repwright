@@ -3867,7 +3867,7 @@
 
   // A cloud Coach proposal: a short list of allowed operations, each validated against the saved plan and library.
   // The model never writes anything; unknown, unsafe or unmatched operations are rejected and listed.
-  const OPS = new Set(["replace", "prescribe", "remove", "add", "days", "minutes", "set", "bulk_replace", "bulk_remove", "bulk_prescribe", "bulk_rest", "bulk_volume", "bulk_add_cardio", "bulk_trim"]);
+  const OPS = new Set(["replace", "prescribe", "remove", "add", "days", "minutes", "set", "reorder", "superset", "bulk_load", "intensity", "move_to_day", "emphasis", "bulk_replace", "bulk_remove", "bulk_prescribe", "bulk_rest", "bulk_volume", "bulk_add_cardio", "bulk_trim"]);
   const SCOPES = new Set(["program", "phase", "week", "tomorrow"]);
   const OUTDOOR_RE = /\b(?:outdoor|outside|hill|trail|park|track|sled)\b/i;
   const HIGH_IMPACT_RE = /\b(?:jump|box jump|burpee|plyo|sprint|run|treadmill run|outdoor run|skipping)\b/i;
@@ -4093,7 +4093,7 @@
       }
     }
     const sets = Number(op.sets), reps = normalizeMinuteReps(String(op.reps ?? "").trim());
-    if (!(Number.isInteger(sets) && sets >= 1 && sets <= 10) || !/^\d{1,3}(?:\s*[-–]\s*\d{1,3})?(?: min| s(?: hard)?| sec)?$/.test(reps))
+    if (!(Number.isInteger(sets) && sets >= 1 && sets <= 10) || !/^\d{1,4}(?:\s*[-–]\s*\d{1,4})?(?: min| s(?: hard)?| sec| m| yd| ft| km| mi| steps| each side| per side)?$/.test(reps))
       return {invalid:cardio ? `${ex.n} needs a time, like 10 minutes` : `${ex.n} needs sets and reps, like 3 × 10`};
     const item = {exId:ex.id, ex:ex.n, kind:cardio ? "cardio" : op.kind === "warmup" ? "warmup" : "acc", sets, reps,
       rest:rest >= 0 && rest <= 600 ? rest : cardio ? 0 : 90, load:""};
@@ -4139,6 +4139,282 @@
     if (present) return {invalid:`${ex.n} is already in ${present}. To do more of it, change its sets instead`};
     if (full) return {invalid:`${full} has too many exercises to add ${made.items.length > 1 ? "those" : "that"}`};
     return {invalid:matchedDay ? `couldn’t add ${ex.n} to ${dayPhrase(op, dow)}` : `there’s no ${dayPhrase(op, dow)} in that part of your plan`};
+  }
+  // ---- the general plan editor (AI tool beyondrep_plan_edit) ----
+  // Any change to what is on planned days, described as data rather than as one of a fixed list of operations: for each
+  // day named, its complete new contents ("replace"), extra items ("append") or a rest day. Days that aren't named are
+  // never touched, past weeks are never rewritten, and the whole edit is accepted or rejected as one (no partial plans).
+  // Exercise identity is resolved against the athlete's library; the app reviews the result, saves it through its one
+  // verified, undoable program write and refreshes every screen.
+  // An exercise the library doesn't have, created on Coach's say-so ({type:"strength"|"cardio"|"mobility", muscle,
+  // equipment}). The id is stable for the name, so the same request makes the same exercise; the caller saves it to the
+  // athlete's custom exercises when the change is applied. Free-text equipment is kept as a note, never as an equipment
+  // code, so the athlete's equipment rules still judge the exercise. The library entry is shared by later edits in the same turn.
+  function customExercise(name, spec, library) {
+    if (!spec || typeof spec !== "object" || !["strength", "cardio", "mobility"].includes(spec.type)) return null;
+    const n = String(name).replace(/[\p{Cc}<>]/gu, "").trim().slice(0, 60);
+    const id = "c-" + normalize(n).replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 48);
+    if (!n || id === "c-") return null;
+    const known = library.find(x => x.id === id);
+    if (known) return known;
+    const ex = {id, n, m:String(spec.muscle || "custom").toLowerCase().slice(0, 30), s:"", e:"", note:spec.equipment ? `Equipment: ${String(spec.equipment).slice(0, 40)}` : "",
+      p:spec.type === "cardio" ? "cardio" : spec.type === "mobility" ? "mobility" : "", r:null, f:"", custom:true, _new:true};
+    library.push(ex);
+    return ex;
+  }
+  const createdIn = library => library.filter(x => x._new).map(({_new, ...x}) => x);
+  // A brand-new plan exactly as dictated: name, weeks, optional phases (each may have its own days), every day's items.
+  // Everything is validated before anything is built; lifts need sets and reps (there is no earlier version to keep).
+  function planCreate(spec, library, {id} = {}) {
+    const name = String(spec?.name || "").replace(/[\p{Cc}<>]/gu, "").trim().slice(0, 60);
+    const weeks = Math.round(Number(spec?.weeks));
+    if (!name) return {invalid:"the plan needs a name"};
+    if (!(weeks >= 1 && weeks <= 52)) return {invalid:"a plan is 1–52 weeks"};
+    const phases = Array.isArray(spec.phases) && spec.phases.length ? spec.phases : [{name:"Plan", weeks, days:null}];
+    if (phases.reduce((n, p) => n + Math.round(Number(p.weeks) || 0), 0) !== weeks) return {invalid:"phase weeks must add up to the plan's weeks"};
+    const lib = [...library], rejected = [], blocks = [], rows = [];
+    let first = 1;
+    const buildDays = (list, where) => {
+      const days = [];
+      for (const d of Array.isArray(list) ? list : []) {
+        const dow = DAYS.findIndex(x => x.startsWith(normalize(String(d?.day || "")).replace(/[^a-z]/g, "").slice(0, 3)) && normalize(String(d?.day || "")).length >= 3);
+        if (dow < 0) { rejected.push(`${where}: “${String(d?.day || "").slice(0, 20)}” isn’t a weekday`); continue; }
+        if (days.some(x => x.dow === dow)) { rejected.push(`${where}: ${DAYS[dow]} is listed twice`); continue; }
+        const items = [];
+        for (const it of Array.isArray(d.items) ? d.items : []) {
+          const made = editItemSpec(it, {blocks:[]}, lib, []);
+          if (made.invalid) { rejected.push(`${where} ${DAYS[dow]}: ${made.invalid}`); continue; }
+          for (const {_given, ...x} of made.items) {
+            if (x.sets == null || x.reps == null) rejected.push(`${where} ${DAYS[dow]}: ${x.ex} needs sets and reps, like 3 × 10`);
+            items.push(x);
+          }
+        }
+        if (!items.some(x => !NON_WORK_KINDS.has(x.kind))) { rejected.push(`${where} ${DAYS[dow]}: needs at least one exercise besides warm-ups`); continue; }
+        if (items.length > 16) rejected.push(`${where} ${DAYS[dow]}: more than 16 items`);
+        const dayName = typeof d.name === "string" && d.name.trim() ? d.name.replace(/[\p{Cc}<>]/gu, "").trim().slice(0, 40)
+          : items.every(x => x.kind === "cardio" || x.kind === "warmup") ? "Cardio" : DAYS[dow].replace(/^./, c => c.toUpperCase());
+        days.push({dow, name:dayName, items});
+      }
+      return days.sort((x, y) => (x.dow + 6) % 7 - (y.dow + 6) % 7);
+    };
+    const shared = buildDays(spec.days, "Plan");
+    for (const ph of phases) {
+      const n = Math.round(Number(ph.weeks)), pname = String(ph.name || "Phase").replace(/[\p{Cc}<>]/gu, "").trim().slice(0, 40) || "Phase";
+      const days = Array.isArray(ph.days) && ph.days.length ? buildDays(ph.days, pname) : clone(shared);
+      if (!days.length) rejected.push(`${pname}: no training days`);
+      const wk = Array.from({length:n}, (_, i) => first + i);
+      blocks.push({name:pname, weeks:wk, days});
+      for (const d of days) if (rows.length < 14) rows.push({label:`${DAYS[d.dow].replace(/^./, c => c.toUpperCase())} · ${phases.length > 1 ? `${pname}, ` : ""}weeks ${wk[0]}–${wk.at(-1)}`, before:"", after:`${d.name}: ${itemSummary(d.items)}`});
+      first += n;
+    }
+    if (rejected.length) return {invalid:rejected.slice(0, 4).join("; "), rejected};
+    const program = {id:id || "coach-" + normalize(name).replace(/[^a-z0-9]+/g, "-").slice(0, 40), name, weeksTotal:weeks, source:"coach", blocks};
+    rows.unshift({label:"New plan", before:"", after:`${name} · ${weeks} week${weeks === 1 ? "" : "s"} · ${blocks[0].days.length} days a week`});
+    return {program, rows, newExercises:createdIn(lib)};
+  }
+  // Any correction to one completed workout, as data. Every operation is checked against the logged workout before
+  // anything changes; the result is the whole corrected workout plus the exercises whose records must be recalculated.
+  function historyEdit(session, ops, library, {units = "lb", uid = () => Math.random().toString(36).slice(2, 10), at = null} = {}) {
+    if (!session || !Array.isArray(session.exercises)) return {invalid:"that workout can't be found"};
+    const next = clone(session), lib = [...library], rows = [], rebuild = new Map(), rejected = [];
+    const label = e => e.name || e.exId;
+    const working = e => e.sets.map((z, i) => ({z, i})).filter(({z}) => z.t !== "w");
+    const find = name => {
+      const want = matchReplacement(String(name || ""), lib, []);
+      const key = normalize(String(name || "")).trim();
+      const hits = next.exercises.filter(e => !e.skipped && ((want && e.exId === want.id) || normalize(e.name || "").trim() === key));
+      if (!key) return {invalid:"name the exercise"};
+      if (!hits.length) return {invalid:`“${String(name).slice(0, 40)}” isn’t in that workout (it has ${next.exercises.filter(e => !e.skipped).map(label).join(", ") || "no exercises"})`};
+      if (hits.length > 1) return {invalid:`that workout has ${hits.length} entries for ${label(hits[0])}; say which by set number`};
+      return {e:hits[0]};
+    };
+    const unitOf = op => op.unit === "kg" || op.unit === "lb" ? op.unit : units;
+    const num = (v, lo, hi) => v == null ? undefined : Number.isFinite(+v) && +v >= lo && +v <= hi ? +v : NaN;
+    const showSet = (e, z) => e.kind === "cardio" ? [z.min !== "" && z.min != null ? `${z.min} min` : "", z.dist || ""].filter(Boolean).join(" ") || "—"
+      : `${z.w !== "" && z.w != null ? `${z.w} ${z.u || units}` : "bodyweight"} × ${z.r || "—"}${Number.isInteger(z.rir) ? ` @ RIR ${z.rir}` : ""}${z.done === false ? " (not done)" : ""}`;
+    const makeSet = (e, op, base) => {
+      if (e.kind === "cardio") return {id:uid(), t:"n", w:"", u:"", r:"", min:op.minutes != null ? +op.minutes : base?.min ?? "", dist:op.distance != null ? `${+op.distance} ${op.distanceUnit || e.distanceUnit || "mi"}` : base?.dist ?? "", hr:"", done:true, ...(at ? {at} : {})};
+      return {id:uid(), t:"n", w:op.weight != null ? String(+op.weight) : base?.w ?? "", u:op.weight != null ? unitOf(op) : base?.u || units, r:op.reps != null ? String(Math.round(+op.reps)) : base?.r ?? "",
+        ...(op.rir != null ? {rir:Math.round(+op.rir)} : {}), done:true, ...(at ? {at} : {})};
+    };
+    for (const op of ops) {
+      const bad = ["weight", "reps", "rir", "minutes", "distance", "sets", "set", "durationMinutes"].find(k => op[k] != null && Number.isNaN(num(op[k], 0, k === "weight" ? 2500 : k === "minutes" || k === "durationMinutes" ? 1440 : k === "distance" ? 500 : 1000)));
+      if (bad) { rejected.push(`${op.op}: ${bad} is out of range`); continue; }
+      if (op.op === "rename") { const n = String(op.name || "").replace(/[\p{Cc}<>]/gu, "").trim().slice(0, 120); if (!n) { rejected.push("rename needs a name"); continue; } rows.push({label:"Workout name", before:next.name || "", after:n}); next.name = n; continue; }
+      if (op.op === "note") { const n = String(op.note || "").slice(0, 4000); rows.push({label:"Note", before:next.workoutNote || "", after:n || "(none)"}); next.workoutNote = n; continue; }
+      if (op.op === "time") { rejected.push("time is resolved by the app"); continue; }
+      if (op.op === "add_exercise") {
+        const ex = matchReplacement(String(op.exercise || ""), lib, []) || customExercise(String(op.exercise || ""), op.newExercise, lib);
+        if (!ex) { rejected.push(`“${String(op.exercise || "").slice(0, 40)}” isn’t in the exercise library`); continue; }
+        const cardio = ex.p === "cardio", e = {uid:uid(), exId:ex.id, name:ex.n, kind:cardio ? "cardio" : "strength", sets:[]};
+        const n = cardio ? 1 : Math.round(op.sets ?? 1);
+        if (!cardio && (op.reps == null)) { rejected.push(`${ex.n}: give reps (and weight) for the sets you did`); continue; }
+        for (let i = 0; i < Math.max(1, Math.min(20, n)); i++) e.sets.push(makeSet(e, op));
+        next.exercises.push(e); rebuild.set(e.exId, [e.exId, ""]);
+        rows.push({label:"Add exercise", before:"", after:`${ex.n}: ${e.sets.length > 1 ? `${e.sets.length} × ` : ""}${showSet(e, e.sets[0])}`});
+        continue;
+      }
+      const hit = find(op.exercise);
+      if (hit.invalid) { rejected.push(hit.invalid); continue; }
+      const e = hit.e, list = working(e);
+      if (op.op === "remove_exercise") {
+        e.skipped = undefined; next.exercises = next.exercises.filter(x => x !== e); rebuild.set(e.exId, [e.exId, e.loadBasis || ""]);
+        rows.push({label:"Remove exercise", before:`${label(e)} (${list.length} set${list.length === 1 ? "" : "s"})`, after:"removed"}); continue;
+      }
+      if (op.op === "replace_exercise") {
+        const ex = matchReplacement(String(op.to || ""), lib, []) || customExercise(String(op.to || ""), op.newExercise, lib);
+        if (!ex) { rejected.push(`“${String(op.to || "").slice(0, 40)}” isn’t in the exercise library`); continue; }
+        rebuild.set(e.exId, [e.exId, e.loadBasis || ""]); rows.push({label:"Exercise", before:label(e), after:ex.n});
+        e.exId = ex.id; e.name = ex.n; rebuild.set(ex.id, [ex.id, ""]); continue;
+      }
+      if (op.op === "add_set") {
+        const base = list.at(-1)?.z, n = Math.max(1, Math.min(20, Math.round(op.sets ?? 1)));
+        if (!base && e.kind !== "cardio" && op.reps == null) { rejected.push(`${label(e)}: give reps for the new set`); continue; }
+        for (let i = 0; i < n; i++) e.sets.push(makeSet(e, op, base));
+        rebuild.set(e.exId, [e.exId, e.loadBasis || ""]);
+        rows.push({label:`${label(e)} · add set${n > 1 ? "s" : ""}`, before:`${list.length} set${list.length === 1 ? "" : "s"}`, after:`${list.length + n} sets (new: ${showSet(e, e.sets.at(-1))})`}); continue;
+      }
+      const k = op.set == null ? (op.op === "remove_set" ? list.length : 0) : Math.round(op.set);
+      const row = list[k - 1];
+      if (!row) { rejected.push(`${label(e)} has ${list.length} set${list.length === 1 ? "" : "s"}${op.set == null ? "; say which set" : `, not a set ${k}`}`); continue; }
+      if (op.op === "remove_set") {
+        if (list.length === 1) { rejected.push(`${label(e)} has only one set; remove the exercise instead`); continue; }
+        e.sets.splice(row.i, 1); rebuild.set(e.exId, [e.exId, e.loadBasis || ""]);
+        rows.push({label:`${label(e)} · set ${k}`, before:showSet(e, row.z), after:"removed"}); continue;
+      }
+      if (op.op === "set_set") {
+        const before = showSet(e, row.z), z = row.z;
+        if (e.kind === "cardio") {
+          if (op.minutes != null) z.min = +op.minutes;
+          if (op.distance != null) z.dist = `${+op.distance} ${op.distanceUnit || e.distanceUnit || "mi"}`;
+        } else {
+          if (op.weight != null) { z.w = String(+op.weight); z.u = unitOf(op); }
+          if (op.reps != null) z.r = String(Math.round(+op.reps));
+          if (op.rir != null) z.rir = Math.round(+op.rir);
+        }
+        if (typeof op.done === "boolean") z.done = op.done;
+        const after = showSet(e, z);
+        if (after === before) { rejected.push(`${label(e)} set ${k} is already ${before}`); continue; }
+        rebuild.set(e.exId, [e.exId, e.loadBasis || ""]);
+        rows.push({label:`${label(e)} · set ${k}`, before, after}); continue;
+      }
+      rejected.push(`${op.op} isn't supported here`);
+    }
+    if (rejected.length) return {invalid:rejected.slice(0, 4).join("; "), rejected};
+    if (!next.exercises.length) return {invalid:"that would leave the workout empty; delete the workout instead"};
+    if (JSON.stringify(next) === JSON.stringify(session)) return {invalid:"the workout already looks like that"};
+    return {next, rows, rebuild:[...rebuild.values()], newExercises:createdIn(lib)};
+  }
+  function editItemSpec(spec, program, library, context, validateMovement) {
+    if (!spec || typeof spec !== "object") return {invalid:"each item needs an exercise"};
+    const name = String(spec.exercise ?? spec.name ?? "").trim().slice(0, 80);
+    const kindAsked = String(spec.kind || "").toLowerCase();
+    const note = typeof spec.note === "string" && spec.note.trim() ? {note:spec.note.trim().slice(0, 200)} : {};
+    if (kindAsked === "warmup" || kindAsked === "cooldown") {
+      const resolved = name && matchReplacement(name, library, context);
+      if (validateMovement && name && !resolved) return {invalid:"choose a library movement for that phase"};
+      const issue = resolved && validateMovement?.(resolved);
+      if (issue) return {invalid:issue};
+      const minutes = cardioMinutesOf(spec) || 5;
+      const label = name || (kindAsked === "warmup" ? "Warm-up" : "Cool-down");
+      return {items:[{ex:label, kind:"warmup", sets:1, reps:`${minutes} min`, load:typeof spec.load === "string" ? spec.load.slice(0, 60) : "Easy", rest:0, ...note}], label:`${label} ${minutes} min`};
+    }
+    if (!name) return {invalid:"an item has no exercise name"};
+    const ex = matchReplacement(name, library, context) || customExercise(name, spec.newExercise, library);
+    if (!ex) return {invalid:`“${name}” isn’t in the exercise library; use a library exercise, or give newExercise {type} to create it`};
+    const issue = validateMovement?.(ex);
+    if (issue) return {invalid:issue};
+    const cardio = kindAsked === "cardio" || ex.p === "cardio";
+    // A lift listed without sets and reps keeps them from the same exercise already on that day (checked when applied).
+    const unprescribed = !cardio && spec.sets == null && spec.reps == null && spec.count == null;
+    const made = unprescribed ? {items:[{exId:ex.id, ex:ex.n, kind:"acc", sets:null, reps:null, rest:90, load:""}], label:ex.n}
+      : addPrescription({...spec, kind:cardio ? "cardio" : "acc"}, ex, program);
+    if (made.invalid) return made;
+    const weight = Number(spec.weight);
+    const load = typeof spec.load === "string" && spec.load.trim() ? spec.load.trim().slice(0, 60)
+      : Number.isFinite(weight) && weight > 0 ? `${Math.round(weight * 10) / 10} ${spec.unit === "kg" ? "kg" : "lb"}` : null;
+    // Which fields the edit actually set: anything else is kept from the same exercise already on that day.
+    const given = {sets:spec.sets != null || spec.count != null, reps:spec.reps != null || spec.minutes != null, load:!!load, rest:spec.rest != null, note:!!note.note, kind:!!kindAsked};
+    const items = made.items.map(it => ({...it, ...(kindAsked === "main" && !cardio ? {kind:"main"} : {}), ...(load ? {load} : {}), ...note, _given:given}));
+    return {items, label:made.label + (load ? ` @ ${load}` : "")};
+  }
+  const itemSummary = items => !items?.length ? "Rest day" : items.map(i => i.kind === "cardio" || i.kind === "warmup" ? `${i.ex} ${i.sets > 1 ? `${i.sets}×` : ""}${i.reps}` : `${i.ex} ${i.sets}×${i.reps}${i.load ? ` @ ${i.load}` : ""}`).join(", ");
+  function planEdit(program, edit, {currentWeek, week = currentWeek, todayDow = new Date().getDay(), context = [], validateMovement} = {}, library) {
+    if (!program?.blocks?.length) return {invalid:"there's no saved plan to edit"};
+    const scope = ["week", "phase", "program"].includes(edit?.scope) ? edit.scope : null;
+    if (!scope) return {invalid:"say whether this is for this week only (week), this phase (phase) or every week from now on (program)"};
+    const specs = Array.isArray(edit.days) ? edit.days : [];
+    const rename = typeof edit.programName === "string" && edit.programName.trim() ? edit.programName.trim().replace(/[\p{Cc}<>]/gu, "").slice(0, 80) : null;
+    if (!specs.length && !rename) return {invalid:"the edit names no days to change"};
+    if (specs.length > 7) return {invalid:"a week has only seven days"};
+    const rejected = [], plans = [], lib = [...library];
+    for (const spec of specs) {
+      const where = resolvePlanDay(program, spec?.day, {todayDow, currentWeek});
+      if (where.invalid || where.ambiguous) { rejected.push(where.invalid || `“${String(spec?.day).slice(0, 30)}” matches more than one day: ${where.ambiguous.map(d => d.name).join(", ")}`); continue; }
+      if (plans.some(p => p.dow === where.dow)) { rejected.push(`${DAYS[where.dow]} is listed twice`); continue; }
+      const mode = spec.rest === true ? "rest" : spec.mode === "append" ? "append" : "replace";
+      const built = [];
+      if (mode !== "rest") {
+        const list = Array.isArray(spec.items) ? spec.items : [];
+        if (!list.length) { rejected.push(`${DAYS[where.dow]}: no exercises given (set rest to make it a rest day)`); continue; }
+        for (const item of list) {
+          const made = editItemSpec(item, program, lib, context, validateMovement);
+          if (made.invalid) rejected.push(`${DAYS[where.dow]}: ${made.invalid}`); else built.push(...made.items);
+        }
+        if (built.length > 16) rejected.push(`${DAYS[where.dow]}: more than 16 items`);
+        if (mode === "replace" && built.length && !built.some(i => !NON_WORK_KINDS.has(i.kind))) rejected.push(`${DAYS[where.dow]}: a workout needs at least one exercise besides warm-ups (set rest to make it a rest day)`);
+      }
+      const name = typeof spec.name === "string" && spec.name.trim() ? spec.name.trim().replace(/[\p{Cc}<>]/gu, "").slice(0, 40) : null;
+      plans.push({dow:where.dow, mode, items:built, name});
+    }
+    if (rejected.length) return {invalid:rejected.slice(0, 4).join("; "), rejected};
+    const [a, b] = weekRange(program, scope, currentWeek, week), blocks = isolateWeeks(program, a, b), rows = [], seen = new Map(), missing = new Set();
+    let targets = 0;
+    for (const block of blocks.filter(x => x._target)) {
+      targets++;
+      const label = `weeks ${block.weeks[0]}–${block.weeks.at(-1)}`;
+      for (const p of plans) {
+        const i = block.days.findIndex(d => d.dow === p.dow), current = i >= 0 ? block.days[i] : null;
+        const before = current && dayHasWork(current) ? itemSummary(current.items) : "Rest day";
+        let after;
+        if (p.mode === "rest") { if (i >= 0) block.days.splice(i, 1); after = "Rest day"; }
+        else {
+          // Replacing a day keeps everything the edit didn't change on exercises that stay (loads, rest, notes, per-set
+          // targets, progression), matched one-to-one by exercise.
+          const pool = p.mode === "replace" && current ? [...current.items] : [];
+          const fresh = p.items.map(x => {
+            const {_given, ...item} = x;
+            const k = item.exId ? pool.findIndex(y => y.exId === item.exId) : -1;
+            if (k < 0) {
+              if (item.sets == null || item.reps == null) missing.add(`${DAYS[p.dow]}: ${item.ex} needs sets and reps, like 3 × 10`);
+              return {...item};
+            }
+            const base = pool.splice(k, 1)[0], merged = {...base, exId:item.exId, ex:item.ex};
+            for (const f of ["sets", "reps", "load", "rest", "note", "kind"]) if (_given?.[f] || base[f] == null) { if (item[f] !== undefined) merged[f] = item[f]; }
+            return merged;
+          });
+          const items = p.mode === "append" && current ? [...current.items, ...fresh] : fresh;
+          const name = p.name || (current && p.mode === "append" ? current.name : null) || (items.every(x => x.kind === "cardio" || x.kind === "warmup") ? "Cardio" : current?.name || "Workout");
+          // The day keeps its own settings (phases, notes); only its name and exercises change.
+          const day = {...(current || {}), dow:p.dow, name, items};
+          if (i >= 0) block.days[i] = day; else block.days.push(day);
+          block.days.sort((x, y) => (x.dow + 6) % 7 - (y.dow + 6) % 7);
+          after = (p.name && p.name !== current?.name ? `${name}: ` : "") + itemSummary(items);
+        }
+        // The same change across several phases is one row covering all of their weeks.
+        const key = `${p.dow}|${before}|${after}`, dayName = DAYS[p.dow].replace(/^./, c => c.toUpperCase());
+        if (before === after) continue;
+        if (seen.has(key)) { const row = seen.get(key); row.from = Math.min(row.from, block.weeks[0]); row.to = Math.max(row.to, block.weeks.at(-1)); row.label = `${dayName} · weeks ${row.from}–${row.to}`; }
+        else if (rows.length < 14) { const row = {label:`${dayName} · ${label}`, before, after, from:block.weeks[0], to:block.weeks.at(-1)}; seen.set(key, row); rows.push(row); }
+      }
+    }
+    if (!targets) return {invalid:"that part of the plan has no weeks left to change"};
+    if (missing.size) return {invalid:[...missing].slice(0, 4).join("; "), rejected:[...missing]};
+    for (const row of rows) { delete row.from; delete row.to; }
+    const next = {...clone(program), blocks:finish(blocks)};
+    if (rename && rename !== program.name) { next.name = rename; rows.unshift({label:"Plan name", before:program.name || "", after:rename}); }
+    if (JSON.stringify(next) === JSON.stringify(program)) return {invalid:"the plan already looks like that"};
+    return {next, rows, scope, weeks:[a, b], days:plans.map(p => p.dow), newExercises:createdIn(lib)};
   }
   // A whole-day schedule change asked of the AI as a tool call: {"op":"move_day","from":"friday"|"today"|"tomorrow"|
   // a plan day's name,"to":...,"mode":"move|swap|copy|replace","scope":"week|program|phase"}. Resolved here to the
@@ -4269,6 +4545,49 @@
       } else if (op.op === "add") {
         r = planAddOperation(next, op, {scope, currentWeek, week:targetWeek, dow, validateMovement, requested:ops, context}, library);
         if (r.concern) atomicAbort = true;
+      } else if (op.op === "reorder" || op.op === "superset") {
+        // Exercise order and supersets reuse the reviewed planners: {op:"reorder", exercise, where:first|last|before|after|swap,
+        // other} and {op:"superset", exercise, other, action:pair|unpair}. A weekday in "day" narrows it to that day.
+        // An exact calendar day resolved by the app wins: a weekday in the operation can't redirect a one-off change.
+        const named = typeof op.day === "string" ? DAYS.indexOf(normalize(op.day).replace(/s$/, "")) : -1;
+        const opDow = exactCalendarDay ? dow : named >= 0 ? named : scope === "today" || scope === "tomorrow" ? dow : null;
+        const ex = find(op.exercise), otherName = op.other || op.with || op.anchor, other = otherName ? find(otherName) : null;
+        if (exactCalendarDay && named >= 0 && named !== dow) r = {invalid:`that change names ${DAYS[named]}, but this review is for ${DAYS[dow]}`};
+        else if (!ex || (otherName && !other)) r = {invalid:`couldn’t match ${String(!ex ? op.exercise : otherName).slice(0, 40)}`};
+        else if (op.op === "reorder") r = planExerciseOrder(next, {exId:ex.id, where:String(op.where || "").toLowerCase(), otherId:other?.id || null, dow:opDow, scope, currentWeek, week:targetWeek}, library);
+        else r = other ? planSuperset(next, {action:op.action === "unpair" ? "unpair" : "pair", exId:ex.id, otherId:other.id, dow:opDow, scope, currentWeek, week:targetWeek}, library)
+          : {invalid:"a superset needs two exercises"};
+      } else if (op.op === "move_to_day") {
+        // {op:"move_to_day", exercise, to, from}: a planned lift moves to another weekday with its sets, reps and weights,
+        // through the same planner as "move curls to Friday". "from" picks the source day when the lift is on several.
+        const dayIndex = v => typeof v === "string" ? DAYS.indexOf(normalize(v).replace(/s$/, "")) : -1;
+        const ex = find(op.exercise), to = dayIndex(op.to), from = op.from == null ? null : dayIndex(op.from);
+        r = scope === "today" || scope === "tomorrow" ? {invalid:"moving a lift to another weekday covers a week or more, not one workout"}
+          : !ex ? {invalid:`couldn’t match ${String(op.exercise).slice(0, 40)}`}
+          : to < 0 ? {invalid:"name the weekday it should move to"}
+          : from === -1 ? {invalid:"name the weekday it should move from"}
+          : planExerciseMove(next, {exId:ex.id, from, to, scope, currentWeek, week:targetWeek}, library);
+      } else if (op.op === "emphasis") {
+        // {op:"emphasis", group, keep_length}: one more set on each exercise for that muscle group for the rest of the
+        // program, as "more shoulder work"; keep_length takes a set from another accessory those days.
+        const group = String(op.group || "").toLowerCase();
+        r = !EMPHASIS_GROUPS[group] ? {invalid:`name a muscle group: ${Object.keys(EMPHASIS_GROUPS).join(", ")}`}
+          : scope !== "program" ? {invalid:"more work for a muscle group covers the rest of the program"}
+          : planEmphasis(next, {group, keepLength:op.keep_length === true || op.keepLength === true, currentWeek, units}, library);
+      } else if (op.op === "bulk_load") {
+        // {op:"bulk_load", delta, unit, percent, kind}: every planned weight in the scope moves by the same amount, through
+        // the same planner as "increase all my weights by 5 lb". kind "main" or "acc" narrows it.
+        const delta = Number(op.delta), percent = op.percent === true;
+        const unit = percent ? null : /^kg$/i.test(String(op.unit || "")) ? "kg" : /^lbs?$/i.test(String(op.unit || "")) ? "lb" : units;
+        const kind = op.kind === "main" || op.kind === "acc" ? op.kind : null;
+        r = !Number.isFinite(delta) || !delta || Math.abs(delta) > (percent ? 25 : 100) ? {invalid:percent ? "a weight change by percent goes up to 25%" : "a weight change goes up to 100 at once"}
+          : scope === "today" || scope === "tomorrow" ? {invalid:"a change to every planned weight covers whole weeks, not one workout"}
+          : planBulkLoad(next, {delta, unit, percent, kind, scope, currentWeek, week:targetWeek}, library);
+      } else if (op.op === "intensity") {
+        // {op:"intensity", direction:"harder"|"easier"}: one working set more or fewer on every lift, as "make my workouts harder".
+        r = op.direction !== "harder" && op.direction !== "easier" ? {invalid:"say harder or easier"}
+          : scope === "today" || scope === "tomorrow" ? {invalid:"harder or easier training covers whole weeks, not one workout"}
+          : planIntensity(next, {direction:op.direction, scope, currentWeek, week:targetWeek, units}, library);
       } else if (op.op.startsWith("bulk_")) {
         r = applyBulkOp(next, { ...op, scope: op.scope || scope }, { currentWeek, week: targetWeek, dow, validateMovement }, library);
         if (r.affectedCount) affectedCount += r.affectedCount;
@@ -4511,6 +4830,9 @@
     const owner=explicitEffortOwner(t);
     if(owner&&(scope||owner.form==="this")&&owner.subject!==(scope==="cardio-exercise"?"exercise":scope))return false;
     if (singleAutomaticEffort(t)) return true;
+    // Everyday answers ("felt great", "heavy", "two more in the tank") — the same list Guided Coach saves from.
+    const guided = typeof module === "object" && module.exports ? (()=>{try{return require("./guided-coach");}catch(_){return null;}})() : root.RWGuided;
+    if (!owner && guided?.everydayEffort?.(raw)) return true;
     // Permit exactly one contrast between two known pieces of feedback. The second
     // clause has its own allowlist: no requests, unrelated context, or side intents.
     // Only a completed lifting exercise can carry this extra one-clause
@@ -5970,6 +6292,15 @@
       if (v < 20 || v > 500) return {invalid:"Protein targets must be between 20 and 500 g."};
       next.protein = Math.round(v); rows.push({label:"Daily protein", before:before.protein ? `${before.protein} g` : "not set", after:`${Math.round(v)} g`});
     }
+    // Carb and fat targets (grams), shown on the Nutrition screen beside calories and protein.
+    for (const [key, label, lo, hi] of [["carbs", "carbs", 20, 1000], ["fat", "fat", 10, 400]]) {
+      if (!request[key]) continue;
+      const was = Number(prefs?.[key]) || 0;
+      const v = request[key].value != null ? request[key].value : was ? was + request[key].delta : null;
+      if (v == null) return {invalid:`You don’t have a ${label} target yet. Tell me the number, for example “set my ${label} to ${key === "carbs" ? 250 : 70} grams”.`};
+      if (v < lo || v > hi) return {invalid:`${label[0].toUpperCase() + label.slice(1)} targets must be between ${lo} and ${hi} g.`};
+      next[key] = Math.round(v); rows.push({label:`Daily ${label}`, before:was ? `${was} g` : "not set", after:`${Math.round(v)} g`});
+    }
     if (request.avoid?.exclusion) {
       const list = [...new Set([...(prefs?.exclusions || []), request.avoid.exclusion])];
       if (list.length === (prefs?.exclusions || []).length) return {invalid:`${request.avoid.exclusion} is already excluded.`};
@@ -6209,7 +6540,7 @@
   }
 
 
-  const api = {dayHasWork, scheduleOperations, resolveScheduleOp, resolvePlanDay, addPrescription, normalize, scopeOf, intent, parseRelativeLoad, parseStartTodayWorkout, parseResumeActiveWorkout, isUnsupportedWorkoutStart, matchExercise, parseHistoryCorrection, planHistoryCorrection, parseExactSidedHistoryCorrection, isExactSidedHistoryLead, planReplace,parseFuturePhaseTarget,parseFuturePhaseActivity,parseFuturePhaseRoutine,parseFuturePhaseRoutineBundle,planFuturePhaseTarget,planFuturePhaseRoutineBundle,
+  const api = {planEdit, planCreate, historyEdit, customExercise, matchReplacement, dayHasWork, scheduleOperations, resolveScheduleOp, resolvePlanDay, addPrescription, normalize, scopeOf, intent, parseRelativeLoad, parseStartTodayWorkout, parseResumeActiveWorkout, isUnsupportedWorkoutStart, matchExercise, parseHistoryCorrection, planHistoryCorrection, parseExactSidedHistoryCorrection, isExactSidedHistoryLead, planReplace,parseFuturePhaseTarget,parseFuturePhaseActivity,parseFuturePhaseRoutine,parseFuturePhaseRoutineBundle,planFuturePhaseTarget,planFuturePhaseRoutineBundle,
     planEquipmentCap, planShorten, cardioSeconds, cardioInterval, planDays, parseAddTrainingDay, planPrescription, planSetTarget, parseSetTargetChange, parseExerciseListChange, planExerciseListChange, parseExerciseMove, planExerciseMove, parseExerciseOrder, planExerciseOrder, parseSuperset, planSuperset, parseTrainingDays, planTrainingDays, parseScheduleShift, parseDayMove, parseDayCopy, planDayMove, namedPlanDay, parseDayRemove, planDayRemove, parseDayRename, planDayRename, parseBulkLoad, planBulkLoad, parseDeload, planDeload, parseDeloadEvery, planDeloadEvery, parseBuildToday, parseNoOutdoor, parseGearToday, parseRebuild, parseEmphasis, planEmphasis, parseNeverExercise, parseTravel, travelWindow, parseEasierToday, parseIntensity, planIntensity, parseScopedPrescription, activeSetTargets, materializeSetTargets, storeSetTargets, setTargetsSummary, normalizeSetRows, startingSetRows, planComparableFeedbackIncrease, parseRemaining, singleSetTargetEdit, parseSkipWorkingSet, extractProposal, applyOperations, estimateDayMinutes, feedbackSignals, feedbackProposal, hasWorkoutFeedbackWarning, explicitEffortOwner, automaticEffortReply, automaticCardioEarlyReply, parseReplace, matchReplacement,
     parseEquipmentCap, parseDays, parseTime, parseCardioSection, parseCardioSplit, parseActivePhaseActivity, parseActivePhaseRoutine, parseActivePhaseRoutineBundle, parseUnscopedPhaseRoutineBundle, allocateCardioSplit, cardioSectionTiming, cardioMachine, parseGym, parseNamedSetCorrection, parseCurrentNamedSetStatus, parseNextSetTargets, parseNamedSavedSetNote, isNamedSetNoteReadRequest, parseCurrentNamedRoundStatus, parseSavedPortionIntake, parseBodyMeasurementReport, coachWorkoutRemainingRequested, parseGuidedPortionSnapshot, parseNutrition, planNutrition, scopeQuestion, weekRange, isolateWeeks};
   api.cardioExercise = cardioExercise;

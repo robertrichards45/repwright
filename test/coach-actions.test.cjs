@@ -4168,3 +4168,74 @@ test("a calorie or protein target shifted by adding or taking off an amount", ()
   assert.deepEqual(C.parseNutrition("add 15g of protein to my goal"), { protein: { delta: 15 } });
   assert.equal(C.parseNutrition("add 200 calories"), null);
 });
+
+test("structured edits reorder an exercise and pair a superset through the reviewed planners", () => {
+  const p = program(), snapshot = JSON.stringify(p);
+  const order = C.applyOperations(p, {scope:"program", operations:[{op:"reorder", exercise:"lateral raise", where:"first", day:"Tuesday"}]}, {currentWeek:2}, LIB);
+  assert.equal(JSON.stringify(p), snapshot);
+  assert.deepEqual(order.rejected, []);
+  const upper = order.next.blocks.find(b => b.weeks.includes(3)).days.find(d => d.dow === 2).items.map(i => i.exId);
+  assert.deepEqual(upper, ["dumbbell-lateral-raise", "barbell-bench-press", "barbell-bent-over-row"]);
+  const pair = C.applyOperations(p, {scope:"program", operations:[{op:"superset", exercise:"bent-over row", other:"lateral raise"}]}, {currentWeek:2}, LIB);
+  assert.deepEqual(pair.rejected, []);
+  const day = pair.next.blocks.find(b => b.weeks.includes(3)).days.find(d => d.dow === 2).items;
+  assert.equal(day.find(i => i.exId === "barbell-bent-over-row").rest, 0, "the first lift goes straight into the second");
+  const bad = C.applyOperations(p, {scope:"program", operations:[{op:"reorder", exercise:"lateral raise", where:"sideways"}]}, {currentWeek:2}, LIB);
+  assert.equal(bad.next, null); assert.equal(bad.rejected.length, 1);
+  assert.equal(C.applyOperations(p, {scope:"program", operations:[{op:"superset", exercise:"bench press"}]}, {currentWeek:2}, LIB).rejected.length, 1);
+});
+
+test("a one-off structured reorder keeps the calendar day the app resolved", () => {
+  const p = program();
+  const clash = C.applyOperations(p, {scope:"tomorrow", operations:[{op:"reorder", exercise:"lateral raise", where:"first", day:"Monday"}]}, {currentWeek:2, dow:2}, LIB);
+  assert.equal(clash.next, null); assert.match(clash.rejected[0], /names monday/);
+  const same = C.applyOperations(p, {scope:"tomorrow", operations:[{op:"reorder", exercise:"lateral raise", where:"first"}]}, {currentWeek:2, dow:2}, LIB);
+  assert.deepEqual(same.rejected, []);
+  assert.equal(same.next.blocks.find(b => b.weeks.includes(2)).days.find(d => d.dow === 2).items[0].exId, "dumbbell-lateral-raise");
+});
+
+test("structured edits shift every planned weight and make training harder or easier through the reviewed planners", () => {
+  const p = program(), snapshot = JSON.stringify(p);
+  const up = C.applyOperations(p, {scope:"program", operations:[{op:"bulk_load", delta:5, unit:"lb"}]}, {currentWeek:2}, LIB);
+  assert.equal(JSON.stringify(p), snapshot);
+  assert.deepEqual(up.rejected, []);
+  const squat = up.next.blocks.find(b => b.weeks.includes(3)).days.find(d => d.dow === 1).items[0];
+  assert.equal(squat.load, "280 lb");
+  const mainOnly = C.applyOperations(p, {scope:"program", operations:[{op:"bulk_load", delta:-10, percent:true, kind:"main"}]}, {currentWeek:2}, LIB);
+  const lower = mainOnly.next.blocks.find(b => b.weeks.includes(3)).days.find(d => d.dow === 1).items;
+  assert.equal(lower[0].load, "250 lb"); assert.equal(lower[1].load, "350 lb", "an accessory weight stays");
+  const harder = C.applyOperations(p, {scope:"program", operations:[{op:"intensity", direction:"harder"}]}, {currentWeek:2}, LIB);
+  assert.deepEqual(harder.rejected, []);
+  assert.equal(harder.next.blocks.find(b => b.weeks.includes(3)).days.find(d => d.dow === 2).items[0].sets, 5);
+  for (const op of [{op:"bulk_load", delta:0}, {op:"bulk_load", delta:30, percent:true}, {op:"intensity", direction:"sideways"}])
+    assert.equal(C.applyOperations(p, {scope:"program", operations:[op]}, {currentWeek:2}, LIB).next, null, JSON.stringify(op));
+  assert.equal(C.applyOperations(p, {scope:"tomorrow", operations:[{op:"intensity", direction:"easier"}]}, {currentWeek:2, dow:2}, LIB).next, null);
+});
+
+test("structured edits move a planned lift to another weekday and add work for a muscle group through the reviewed planners", () => {
+  const p = program(), snapshot = JSON.stringify(p);
+  const week3 = r => r.next.blocks.find(b => b.weeks.includes(3)).days;
+  const moved = C.applyOperations(p, {scope:"phase", operations:[{op:"move_to_day", exercise:"dumbbell lateral raise", to:"friday"}]}, {currentWeek:2}, LIB);
+  assert.equal(JSON.stringify(p), snapshot);
+  assert.deepEqual(moved.rejected, []);
+  const days = week3(moved);
+  assert.ok(!days.find(d => d.dow === 2).items.some(i => i.exId === "dumbbell-lateral-raise"));
+  const raise = days.find(d => d.dow === 5).items.find(i => i.exId === "dumbbell-lateral-raise");
+  assert.equal(raise.sets, 4); assert.equal(raise.reps, "12");
+  const more = C.applyOperations(p, {scope:"program", operations:[{op:"emphasis", group:"shoulders"}]}, {currentWeek:2, units:"lb"}, LIB);
+  assert.deepEqual(more.rejected, []);
+  assert.equal(week3(more).find(d => d.dow === 2).items.find(i => i.exId === "dumbbell-lateral-raise").sets, 5);
+  for (const [scope, op] of [["program", {op:"move_to_day", exercise:"lying leg curl", to:"someday"}], ["today", {op:"move_to_day", exercise:"lying leg curl", to:"friday"}],
+    ["program", {op:"move_to_day", exercise:"lying leg curl", to:"friday", from:"blursday"}], ["program", {op:"emphasis", group:"elbows"}], ["week", {op:"emphasis", group:"shoulders"}]])
+    assert.equal(C.applyOperations(p, {scope, operations:[op]}, {currentWeek:2, dow:1}, LIB).next, null, `${scope} ${JSON.stringify(op)}`);
+});
+
+test("nutrition planner sets carb and fat targets within limits and shows before and after", () => {
+  const p = C.planNutrition({calories:2200, carbs:200}, {carbs:{value:260}, fat:{value:70}});
+  assert.equal(p.next.carbs, 260); assert.equal(p.next.fat, 70); assert.equal(p.next.calories, 2200);
+  assert.deepEqual(p.rows.map(r => [r.label, r.before, r.after]), [["Daily carbs", "200 g", "260 g"], ["Daily fat", "not set", "70 g"]]);
+  assert.equal(C.planNutrition({carbs:200}, {carbs:{delta:-30}}).next.carbs, 170, "a change by an amount starts from the current target");
+  assert.match(C.planNutrition({}, {fat:{delta:5}}).invalid, /don’t have a fat target/);
+  assert.match(C.planNutrition({}, {carbs:{value:5}}).invalid, /between 20 and 1000/);
+  assert.match(C.planNutrition({}, {fat:{value:900}}).invalid, /between 10 and 400/);
+});

@@ -8,6 +8,11 @@ final class BeyondRepWatchLink: NSObject, WCSessionDelegate {
   static let shared = BeyondRepWatchLink()
   weak var module: BeyondRepWatchModule?
   private var pending: String?
+  // Sequence the transport from the phone, not the reloaded web view.
+  // The same stamped packet is used for application context and complications.
+  private let summaryLock = NSRecursiveLock()
+  private let summaryRevisionKey = "beyondrep.watchSummaryRevision"
+  private var latestSummary: (input: String, stamped: String)?
   // Watch taps queued with transferUserInfo can arrive before the web app is ready (or while the phone app is
   // in the background), so they wait here, saved to disk, until the web app asks for them.
   private let queueKey = "beyondrep.watchActions"
@@ -26,8 +31,13 @@ final class BeyondRepWatchLink: NSObject, WCSessionDelegate {
   private func enqueue(_ item: [String: Any]) {
     lock.lock()
     var list = UserDefaults.standard.array(forKey: queueKey) as? [[String: Any]] ?? []
+    if let id = item["actionId"] as? String, !id.isEmpty,
+       list.contains(where: { ($0["actionId"] as? String) == id }) {
+      lock.unlock()
+      return
+    }
     list.append(item)
-    UserDefaults.standard.set(Array(list.suffix(20)), forKey: queueKey)
+    UserDefaults.standard.set(Array(list.suffix(30)), forKey: queueKey)
     lock.unlock()
     DispatchQueue.main.async { self.module?.sendEvent("onWatchActionsPending", [:]) }
   }
@@ -40,24 +50,72 @@ final class BeyondRepWatchLink: NSObject, WCSessionDelegate {
   }
 
   func send(_ json: String) -> Bool {
-    guard WCSession.isSupported() else { return false }
-    let session = WCSession.default
-    guard session.activationState == .activated else { pending = json; start(); return false }
-    guard session.isPaired && session.isWatchAppInstalled else { pending = json; return false }
-    do { try session.updateApplicationContext(["payload": json]); pending = nil; return true }
-    catch { pending = json; return false }
+    guard WCSession.isSupported(), let data = json.data(using: .utf8),
+          var payload = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else { return false }
+    summaryLock.lock(); defer { summaryLock.unlock() }
+    let defaults = UserDefaults.standard
+    let previous = defaults.integer(forKey: summaryRevisionKey)
+    guard previous >= 0, previous < Int.max - 1 else { return false }
+    // A clock floor also makes the first upgraded payload newer than legacy
+    // JS sequence numbers. After that the persisted counter tolerates clock rollback.
+    let revision = max(previous + 1, Int(Date().timeIntervalSince1970 * 1000))
+    payload["rev"] = revision
+    guard let stampedData = try? JSONSerialization.data(withJSONObject: payload),
+          let stamped = String(data: stampedData, encoding: .utf8), stamped.count <= 16384 else { return false }
+    defaults.set(revision, forKey: summaryRevisionKey)
+    latestSummary = (json, stamped)
+    pending = stamped
+    return flushSummary(WCSession.default)
   }
 
-  // Wakes the watch app in the background so the watch face complication refreshes even when the watch app is
-  // closed. Apple allows about 50 a day, so the caller sends only when the face would show something different,
-  // and a small reserve is kept.
+  private func flushSummary(_ session: WCSession) -> Bool {
+    summaryLock.lock(); defer { summaryLock.unlock() }
+    guard let stamped = pending else { return false }
+    guard session.activationState == .activated else { start(); return false }
+    guard session.isPaired && session.isWatchAppInstalled else { return false }
+    do { try session.updateApplicationContext(["payload": stamped]); pending = nil; return true }
+    catch { return false }
+  }
+
+  // A complication may arrive late. Reuse the exact context revision, and
+  // never send out an older snapshot under a freshly issued revision.
   func updateComplication(_ json: String) -> Bool {
     guard WCSession.isSupported() else { return false }
+    summaryLock.lock(); defer { summaryLock.unlock() }
+    guard let latest = latestSummary, latest.input == json, pending == nil else { return false }
     let session = WCSession.default
     guard session.activationState == .activated, session.isPaired, session.isWatchAppInstalled, session.isComplicationEnabled,
           session.remainingComplicationUserInfoTransfers > 3 else { return false }
-    session.transferCurrentComplicationUserInfo(["payload": json])
+    session.transferCurrentComplicationUserInfo(["payload": latest.stamped])
     return true
+  }
+
+  // Talk to Coach settings for the watch (consent, server, access code). Guaranteed delivery; only the newest copy
+  // stays queued. Never part of the status payload, which the watch shares with its watch-face complication.
+  private var lastVoiceConfig: String?
+  private var pendingVoiceConfig: String?
+  func setVoiceConfig(_ json: String) -> Bool {
+    guard WCSession.isSupported(), json.utf8.count <= 2000,
+          (try? JSONSerialization.jsonObject(with: Data(json.utf8))) is [String: Any] else { return false }
+    summaryLock.lock(); pendingVoiceConfig = json; summaryLock.unlock()
+    return flushVoiceConfig(WCSession.default)
+  }
+  // Held until the session is active and the watch app is installed (the web app only resends when it changes).
+  private func flushVoiceConfig(_ session: WCSession) -> Bool {
+    summaryLock.lock(); defer { summaryLock.unlock() }
+    guard let json = pendingVoiceConfig else { return true }
+    guard session.activationState == .activated else { start(); return false }
+    guard session.isPaired, session.isWatchAppInstalled else { return false }
+    if json != lastVoiceConfig {
+      for transfer in session.outstandingUserInfoTransfers where transfer.userInfo["voiceConfig"] != nil { transfer.cancel() }
+      session.transferUserInfo(["voiceConfig": json])
+      lastVoiceConfig = json
+    }
+    pendingVoiceConfig = nil
+    return true
+  }
+  func sessionWatchStateDidChange(_ session: WCSession) {
+    if session.activationState == .activated { _ = flushSummary(session); _ = flushVoiceConfig(session) }
   }
 
   func status() -> [String: Bool] {
@@ -69,11 +127,11 @@ final class BeyondRepWatchLink: NSObject, WCSessionDelegate {
   }
 
   func session(_ session: WCSession, activationDidCompleteWith activationState: WCSessionActivationState, error: Error?) {
-    if activationState == .activated, let json = pending { pending = nil; _ = send(json) }
+    if activationState == .activated { _ = flushSummary(session); _ = flushVoiceConfig(session) }
     DispatchQueue.main.async { self.module?.sendEvent("onWatchReachabilityChanged", ["reachable": activationState == .activated && session.isReachable]) }
   }
   func sessionReachabilityDidChange(_ session: WCSession) {
-    if session.activationState == .activated, let json = pending { pending = nil; _ = send(json) }
+    if session.activationState == .activated { _ = flushSummary(session) }
     DispatchQueue.main.async { self.module?.sendEvent("onWatchReachabilityChanged", ["reachable": session.isReachable]) }
   }
   // "Log set" from the watch. Only a known action and a short set key are passed on; the web app checks the
@@ -107,6 +165,10 @@ final class BeyondRepWatchLink: NSObject, WCSessionDelegate {
           let key = message["key"] as? String, key.count <= 145 else {
       fail("Invalid or expired request. Ask again."); return
     }
+    // A Confirm or Cancel tapped on the Watch names the change it answers; the web app checks it is still that change.
+    let changeId = (message["changeId"] as? String).map { String($0.prefix(80)) } ?? ""
+    let answer = message["answer"] as? String ?? ""
+    guard changeId.isEmpty || ["confirm", "cancel"].contains(answer) else { fail("Invalid answer. Ask again."); return }
     guard !seenCoachIDs.contains(id), coachReplies.isEmpty, let module = self.module else {
       fail("Coach is busy or your request was already received. Check your iPhone."); return
     }
@@ -118,15 +180,17 @@ final class BeyondRepWatchLink: NSObject, WCSessionDelegate {
     seenCoachIDs.append(id)
     if seenCoachIDs.count > 100 { seenCoachIDs.removeFirst() }
     coachReplies[id] = reply
-    module.sendEvent("onWatchCoachRequest", ["id": id, "text": text, "workoutId": workoutId, "key": key, "at": at])
+    module.sendEvent("onWatchCoachRequest", ["id": id, "text": text, "workoutId": workoutId, "key": key, "at": at, "changeId": changeId, "answer": changeId.isEmpty ? "" : answer])
     DispatchQueue.main.asyncAfter(deadline: .now() + 20) {
       self.completeCoachRequest(id, text: "Coach did not confirm a reply. Check your iPhone before retrying.", ok: false)
     }
   }
-  func completeCoachRequest(_ id: String, text: String, ok: Bool, speakable: Bool = false) {
+  func completeCoachRequest(_ id: String, text: String, ok: Bool, speakable: Bool = false, confirmId: String = "", confirmTitle: String = "") {
     DispatchQueue.main.async {
       guard let reply = self.coachReplies.removeValue(forKey: id) else { return }
-      reply(["id": id, "ok": ok, "speakable": speakable, "text": String(text.prefix(600))])
+      var out: [String: Any] = ["id": id, "ok": ok, "speakable": speakable, "text": String(text.prefix(600))]
+      if !confirmId.isEmpty { out["confirmId"] = String(confirmId.prefix(80)); out["confirmTitle"] = String(confirmTitle.prefix(80)) }
+      reply(out)
     }
   }
   // Audio is fetched only for a confirmed response; chunks are transient and never queued.
@@ -190,9 +254,22 @@ final class BeyondRepWatchLink: NSObject, WCSessionDelegate {
       DispatchQueue.main.async { self.module?.sendEvent("onWatchHeartRate", ["bpm": bpm, "workoutId": id, "at": Date().timeIntervalSince1970 * 1000]) }
       return true
     }
-    guard ["logSet", "startWorkout", "workoutEnded", "skipRest", "skipExercise", "finishWorkout"].contains(action),
+    guard ["logSet", "startWorkout", "workoutEnded", "skipRest", "skipExercise", "finishWorkout",
+           "pauseWorkout", "resumeWorkout", "nextExercise", "previousExercise"].contains(action),
           let key = message["key"] as? String, key.count <= 150 else { return false }
     var item: [String: Any] = ["action": action, "key": key, "at": (message["at"] as? Double) ?? Date().timeIntervalSince1970 * 1000, "via": via]
+    if ["nextExercise", "skipExercise", "skipRest"].contains(action) {
+      guard via == "message", let controlKey = message["controlKey"] as? String, controlKey.count <= 66,
+            let sentAt = message["at"] as? Double, sentAt.isFinite,
+            abs(Date().timeIntervalSince1970 * 1000 - sentAt) <= 12000 else { return false }
+      item["controlKey"] = controlKey
+    }
+    if action == "startWorkout" {
+      guard via == "message", key == "today",
+            let id = message["actionId"] as? String, UUID(uuidString: id) != nil,
+            let sentAt = message["at"] as? Double, sentAt.isFinite,
+            abs(Date().timeIntervalSince1970 * 1000 - sentAt) <= 12000 else { return false }
+    }
     if action == "workoutEnded" { item["saved"] = (message["saved"] as? Bool) == true }
     if action == "logSet" {
       if let raw = message["repDelta"] {
@@ -209,7 +286,7 @@ final class BeyondRepWatchLink: NSObject, WCSessionDelegate {
     enqueue(item)
     return true
   }
-  // Taps queued while the phone was out of reach, starts from the watch, and the watch's "workout ended" result.
+  // Taps queued while the phone was out of reach, and the watch's "workout ended" result.
   func session(_ session: WCSession, didReceiveUserInfo userInfo: [String: Any]) {
     _ = keepTap(userInfo, via: "transfer")
   }
@@ -235,23 +312,24 @@ public class BeyondRepWatchModule: Module {
       BeyondRepWatchLink.shared.start()
     }
     Function("update") { (json: String) -> Bool in
-      guard json.count <= 4000 else { return false }
+      guard json.count <= 16384 else { return false }
       return BeyondRepWatchLink.shared.send(json)
     }
-    Function("completeCoachRequest") { (id: String, text: String, ok: Bool, speakable: Bool) in
-      BeyondRepWatchLink.shared.completeCoachRequest(id, text: text, ok: ok, speakable: speakable)
+    Function("completeCoachRequest") { (id: String, text: String, ok: Bool, speakable: Bool, confirmId: String, confirmTitle: String) in
+      BeyondRepWatchLink.shared.completeCoachRequest(id, text: text, ok: ok, speakable: speakable, confirmId: confirmId, confirmTitle: confirmTitle)
     }
     Function("completeCoachVoice") { (id: String, audio: String, error: String) in
       BeyondRepWatchLink.shared.completeCoachVoice(id, audio: audio, error: error)
     }
     Function("clearCoachVoice") { BeyondRepWatchLink.shared.clearCoachVoice() }
     Function("status") { () -> [String: Bool] in BeyondRepWatchLink.shared.status() }
+    Function("setVoiceConfig") { (json: String) -> Bool in BeyondRepWatchLink.shared.setVoiceConfig(json) }
     Function("takePending") { () -> [[String: Any]] in BeyondRepWatchLink.shared.takePending() }
     AsyncFunction("startWatchWorkout") { (promise: Promise) in
       BeyondRepWatchLink.shared.startWatchWorkout { ok in promise.resolve(ok) }
     }
     Function("updateComplication") { (json: String) -> Bool in
-      guard json.count <= 4000 else { return false }
+      guard json.count <= 16384 else { return false }
       return BeyondRepWatchLink.shared.updateComplication(json)
     }
   }

@@ -19,7 +19,8 @@ test("Unified Coach Tool Registry validates all user-facing domains and blocks u
       "beyondrep_read", "beyondrep_timer", "beyondrep_workout", "beyondrep_navigate",
       "beyondrep_music", "beyondrep_memory", "beyondrep_hydration", "beyondrep_reminders",
       "beyondrep_gym", "beyondrep_autonomy", "beyondrep_body", "beyondrep_workout_edit", "beyondrep_program_build",
-      "beyondrep_schedule", "beyondrep_set", "beyondrep_nutrition", "beyondrep_profile", "beyondrep_owner_dev", "beyondrep_batch",
+      "beyondrep_schedule", "beyondrep_plan_edit", "beyondrep_set", "beyondrep_nutrition", "beyondrep_profile", "beyondrep_owner_dev", "beyondrep_batch",
+      "beyondrep_settings", "beyondrep_history_edit", "beyondrep_plan_create", "beyondrep_food_edit",
     ]
   );
 
@@ -46,6 +47,7 @@ test("Unified Coach Tool Registry validates all user-facing domains and blocks u
   assert.equal(U.validateToolCall("beyondrep_body", { action: "log", metric: "weight", value: 9999, unit: "lb" }).ok, false);
   assert.equal(U.validateToolCall("beyondrep_workout_edit", { scope: "today", operations: [{ op: "swap", exercise: "bench", to: "incline" }] }).ok, true);
   assert.equal(U.validateToolCall("beyondrep_workout_edit", { scope: "invalid", operations: [] }).ok, false);
+  assert.equal(U.validateToolCall("beyondrep_workout_edit", { scope: "next_week", operations: [{op:"remove", exercise:"Treadmill run"}] }).call.scope, "next_week");
   assert.equal(U.validateToolCall("beyondrep_read", { kind: "history", args: { days: 14 } }).ok, true);
   assert.equal(U.validateToolCall("beyondrep_timer", { action: "start_rest", seconds: 45 }).call.seconds, 45);
   assert.equal(U.validateToolCall("beyondrep_workout", { action: "skip_exercise" }).ok, true);
@@ -182,7 +184,10 @@ test("Audit blockers AC-001, AC-002, AC-003, AC-007, AC-008: readback verificati
   // AC-001: workout.start & navigate never report saved:true; pause/resume verify kv active
   assert.match(appJs, /Opened Train so you can choose and start today's workout\."\s*\}/);
   assert.match(appJs, /Couldn't verify workout pause in storage\./);
-  assert.match(appJs, /Couldn't verify timed-exercise timer in storage\./);
+  const timerBranch = appJs.slice(appJs.indexOf('if (c.tool === "timer")',appJs.indexOf("async function coachExecuteUnifiedTool")), appJs.indexOf("  const verifiedCmd"));
+  assert.match(timerBranch, /RWDB\.compareAndPutActive\(expected, draft, transaction\)/);
+  assert.match(timerBranch, /guidedWorkoutKey\(await RWDB\.get\("kv", "active"\)\) === guidedWorkoutKey\(draft\)/);
+  assert.match(timerBranch, /if \(!verified \|\| !exact\(\)\).*Couldn't verify the timer change/s);
 
   // AC-003: durable file-backed AI budget persists across restarts and uses tighter prod defaults
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "rw-budget-dur-"));
@@ -293,7 +298,13 @@ test("AC-004 native OpenAI tool calling, AC-007 multi-instance entitlement lock,
 
   // Apple Watch voice-first Talk to Coach & Stay open default
   const watchSwift = fs.readFileSync(path.join(__dirname, "..", "mobile", "targets", "watch", "BeyondRepWatchApp.swift"), "utf8");
-  assert.match(watchSwift, /@FocusState private var inputFocused: Bool/);
-  assert.match(watchSwift, /@AppStorage\("watchStayOpenWorkouts"\) private var stayOpenDuringWorkouts = true/);
-  assert.match(watchSwift, /Tap & Speak/);
+  // Voice first (owner, 2026-12-21): one tap on Talk to Coach opens the microphone straight away.
+  const voiceSwift = fs.readFileSync(path.join(__dirname, "..", "mobile", "targets", "watch", "VoiceCoach.swift"), "utf8");
+  assert.match(voiceSwift, /\.onAppear \{ if voice\.phase == \.idle \{ voice\.listen\(\) \} \}/);
+  assert.match(voiceSwift, /struct PulsingMic: View/);
+  assert.match(watchSwift, /\.sheet\(isPresented: \$voice\.presented\)/);
+  // "Stay open in workout" was a toggle nothing read (2026-12-21 watch audit): removed. The running workout session
+  // is what keeps BeyondRep on the wrist during a workout.
+  assert.doesNotMatch(watchSwift, /watchStayOpenWorkouts/);
+  assert.doesNotMatch(watchSwift, /Tap & Speak/, "no second Talk to Coach button behind the first");
 });

@@ -12,6 +12,7 @@ const HANDOFF_SETTLE_MS = 180;
 const MIN_WAKE_BACKOFF_MS = 1000;
 const MAX_WAKE_BACKOFF_MS = 15000;
 const INTERIM_WAKE_SETTLE_MS = 550;
+const WAKE_RENEW_MS = 10 * 60 * 1000;
 
 let audioState: NativeAudioState = 'idle';
 let stopListening: (() => void) | undefined;
@@ -176,11 +177,13 @@ export async function listenForCoachWake(
       recognition.addListener('error', (ev: any) => ended(true, String(ev?.error || ev?.message || 'speech_error')))
     );
 
-    // Renew passive session periodically without forcing rapid audio-session churn.
+    // Renew the passive session only rarely. Every restart stops and restarts the microphone engine, and each one
+    // can make music in AirPods skip (owner report 2026-12-22: music still cutting out). It used to renew every
+    // 65 seconds; on-device recognition has no one-minute limit, and iOS ending a session restarts it anyway.
     timeout = setTimeout(() => {
       finish();
       try { onStatus?.({ status: 'standby', nextAt: wakeNextAt, reason: 'periodic_renew' }); } catch {}
-    }, 65000);
+    }, WAKE_RENEW_MS);
 
     // Passive wake does not play speech. Keep voice-processing off and use A2DP + Bluetooth + mixWithOthers
     // so external music (Apple Music / Spotify) continues playing cleanly while Bluetooth headset mics work.

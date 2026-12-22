@@ -11,6 +11,7 @@ final class WorkoutTracker: NSObject, ObservableObject {
   static let shared = WorkoutTracker()
   @Published private(set) var heartRate: Int?
   @Published private(set) var running = false
+  @Published private(set) var paused = false
   private let store = HKHealthStore()
   private var session: HKWorkoutSession?
   private var builder: HKLiveWorkoutBuilder?
@@ -30,7 +31,7 @@ final class WorkoutTracker: NSObject, ObservableObject {
     do { try await store.requestAuthorization(toShare: share, read: read); return true } catch { return false }
   }
 
-  func start(workoutId: String?, configuration: HKWorkoutConfiguration? = nil) async {
+  func start(workoutId: String?, activityType: String? = nil, configuration: HKWorkoutConfiguration? = nil) async {
     guard Self.enabled, session == nil else {
       if let workoutId { adopt(workoutId) }
       return
@@ -38,7 +39,7 @@ final class WorkoutTracker: NSObject, ObservableObject {
     guard await authorize() else { pendingWorkoutId = nil; return }
     let config = configuration ?? {
       let c = HKWorkoutConfiguration()
-      c.activityType = .traditionalStrengthTraining
+      c.activityType = activityType == "cardio" ? .mixedCardio : .traditionalStrengthTraining
       c.locationType = .indoor
       return c
     }()
@@ -91,8 +92,20 @@ final class WorkoutTracker: NSObject, ObservableObject {
     if let id { PhoneLink.shared.sendWorkoutEnded(id: id, saved: saved) }
   }
 
+  func pause() {
+    guard running, !paused, let s = session else { return }
+    s.pause()
+    paused = true
+  }
+
+  func resume() {
+    guard running, paused, let s = session else { return }
+    s.resume()
+    paused = false
+  }
+
   private func reset() {
-    session = nil; builder = nil; workoutId = nil; running = false; heartRate = nil
+    session = nil; builder = nil; workoutId = nil; running = false; paused = false; heartRate = nil
   }
 
   fileprivate func heartRateArrived(_ bpm: Int) {
@@ -112,7 +125,12 @@ final class WorkoutTracker: NSObject, ObservableObject {
 
 extension WorkoutTracker: HKWorkoutSessionDelegate {
   nonisolated func workoutSession(_ workoutSession: HKWorkoutSession, didChangeTo toState: HKWorkoutSessionState,
-                                  from fromState: HKWorkoutSessionState, date: Date) {}
+                                  from fromState: HKWorkoutSessionState, date: Date) {
+    Task { @MainActor in
+      if toState == .paused { WorkoutTracker.shared.paused = true }
+      else if toState == .running { WorkoutTracker.shared.paused = false }
+    }
+  }
   nonisolated func workoutSession(_ workoutSession: HKWorkoutSession, didFailWithError error: Error) {
     Task { @MainActor in WorkoutTracker.shared.failed() }
   }
