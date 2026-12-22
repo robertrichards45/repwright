@@ -142,7 +142,7 @@ window.RWLearnCenter = {install(api) {
   function tourButtons(id) {
     const st = tourStatus(id), title = K.TOURS[id].title;
     const main = st.state === "active" || st.state === "skipped" ? "Resume" : st.state === "done" ? "Repeat" : "Start";
-    return `<button type="button" class="btn sm ${main === "Repeat" ? "" : "pri"}" data-learn-tour="${id}" ${main === "Repeat" ? 'data-learn-from="0"' : ""} aria-label="${main} tutorial: ${esc(title)}">${main}</button>
+    return `<button type="button" class="btn sm ${main === "Resume" ? "pri" : ""}" data-learn-tour="${id}" ${main === "Repeat" ? 'data-learn-from="0"' : ""} aria-label="${main} tutorial: ${esc(title)}">${main}</button>
       ${st.state === "active" || st.state === "skipped" ? `<button type="button" class="btn sm ghost" data-learn-tour="${id}" data-learn-from="0" aria-label="Start over: ${esc(title)}">Start over</button>` : ""}
       ${st.state !== "new" ? `<button type="button" class="btn sm ghost" data-learn-reset="${id}" aria-label="Reset tutorial: ${esc(title)}">Reset</button>` : ""}`;
   }
