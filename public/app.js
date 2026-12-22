@@ -21435,9 +21435,14 @@ async function coachExecuteUnifiedTool(name, rawArgs = {}) {
     }
     if (c.action === "undo") {
       if (typeof coachUndoTurn === "function") {
+        // Report what the undo did: "Undone…" only when a change or set was really taken back, otherwise what Coach
+        // said (nothing recent to undo, a change still waiting, another save in progress), so the AI never claims it.
+        const count = typeof CHAT !== "undefined" && Array.isArray(CHAT) ? CHAT.length : 0;
         await coachUndoTurn("undo");
         render();
-        return { ok: true, saved: true, text: "Processed undo request." };
+        const said = typeof CHAT !== "undefined" && Array.isArray(CHAT) && CHAT.length > count ? String(CHAT.at(-1)?.content || "").slice(0, 300) : "";
+        if (/^Undone\b/.test(said)) return { ok: true, saved: true, text: said };
+        return { ok: false, saved: false, text: said || "Nothing was undone." };
       }
       return { ok: false, saved: false, text: "Undo handler is unavailable." };
     }
