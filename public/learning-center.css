@@ -32,6 +32,9 @@
 /* Contextual help button */
 .learn-help{min-width:44px;min-height:44px;border-radius:50%;border:1.5px solid var(--line);background:var(--card);color:var(--ink);font:700 calc(17px * var(--ts,1))/1 var(--ft);display:inline-grid;place-items:center;cursor:pointer;flex:none;margin-left:auto}
 .learn-help.float{float:right;margin:0 0 4px 10px}
+.learn-title{display:flex;align-items:center;justify-content:space-between;gap:10px;min-width:0}
+.learn-title>h1{min-width:0;margin:0}
+.learn-title>.learn-help{flex:0 0 auto}
 .learn-help:hover,.learn-help:focus-visible{border-color:var(--acc);color:var(--acc-text,var(--acc))}
 
 /* Spotlight tutorial */

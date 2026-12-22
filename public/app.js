@@ -2604,7 +2604,7 @@ VIEWS.today = () => {
   const coach = `<section class="fp-card fp-coach today-coach today-photo-surface"${photo(cat === "recovery" ? "upper" : "recovery")} aria-label="${esc(cname)}">
     <div class="fp-coach-hd"><span class="fp-coach-av" aria-hidden="true">${ic("coach",22)}<i class="${S.settings.coachMicMuted || !noticeHidden() ? "off" : "on"}"></i></span><div><h3>${esc(cname)}</h3><span class="fp-sub">${noticeHidden() ? micTxt : "Offline · logging still works"}</span></div><a class="fp-icon" href="#settings/coach" aria-label="${esc(cname)} settings">${ic("more",20)}</a></div>
     <div class="today-coach-actions"><button class="fp-btn pri" data-act="liveCoach">${ic("mic",18)} Talk to ${esc(cname)}</button><a class="fp-btn ghost" href="#coach">Chat with ${esc(cname)}</a></div>
-    ${!ACTIVE&&!S.pause&&window.RWProactive?(()=>{const b=RWProactive.dailyBriefing({state:S,program:p,sessions:SESS,active:ACTIVE,nextPlanned:nx,missed,reminders:workoutReminders,now:+now});return `<p class="small mute" style="margin:6px 0 0">${esc(b.summary)} <a class="fp-link" href="#coachcenter">Coach insights</a></p>`;})():""}
+    ${!ACTIVE&&!S.pause&&window.RWProactive?(()=>{const b=RWProactive.dailyBriefing({state:S,program:p,sessions:SESS,active:ACTIVE,nextPlanned:nx,missed,reminders:workoutReminders,now:+now});return `<p class="small mute" style="margin:6px 0 0">${esc(b.summary)} <a class="fp-link fp-inline" href="#coachcenter">Coach insights</a></p>`;})():""}
     ${!ACTIVE&&!S.pause&&window.RWProgramStudio?.hasReviewEvidence(p,SESS,+now)?'<a class="fp-btn ghost" href="#planstudio/adapt">Review recent training</a>':""}
   </section>`;
   return `<div class="today-dashboard">${renderOwnerLaunchBanner()}${dash}
@@ -11218,7 +11218,7 @@ VIEWS.checkin = () => {
   <header class="card planning-hero">
     <div class="row between"><h1>Weekly check-in</h1><button class="btn sm" data-act="pastWorkout" data-offset="${off}">Add past workout</button></div>
     <div class="row between"><a class="btn sm week-arrow" href="#checkin/${off - 1}" aria-label="Previous week">‹</a>
-  <p class="mute" style="margin:0">${esc(W.ws.toLocaleDateString(undefined, {month:"short", day:"numeric"}))} – ${esc(addDays(new Date(W.we), -1).toLocaleDateString(undefined, {month:"short", day:"numeric"}))}${W.wkNum && p ? ` · Program week ${W.wkNum}` : ""}</p>
+  <p class="mute" style="margin:0">${esc(W.ws.toLocaleDateString(undefined, {month:"short", day:"numeric"}))} – ${esc(addDays(new Date(W.we), -1).toLocaleDateString(undefined, {month:"short", day:"numeric"}))}${W.wkNum && p ? ` · <span style="white-space:nowrap">Program week ${W.wkNum}</span>` : ""}</p>
       ${off < 0 ? `<a class="btn sm week-arrow" href="#checkin/${off + 1}" aria-label="Next week">›</a>` : '<button class="btn sm week-arrow" aria-label="Next week" disabled>›</button>'}</div>
     <div class="checkin-totals">
       <div><b>${W.done.length}</b><span>Workouts logged</span></div>
@@ -13784,7 +13784,7 @@ VIEWS.help = () => {
   const outbox = (S.reportOutbox || []).slice().reverse();
   const label = {draft:"Draft", sent:"Sent", failed:"Waiting to send", not_collected:"Not collected by this server", invalid:"Needs editing"};
   return `<div class="stack"><h1>Help & status</h1>
-  <div class="card row between"><span><b>Learning Center</b><span class="small mute"> Step-by-step guides, tutorials and a hands-free practice workout</span></span><a class="btn" href="#learn">Open</a></div>
+  <nav class="card settings-links" aria-label="Learning Center"><a class="li settings-link" href="#learn"><span class="grow"><b>Learning Center</b><span class="small mute">Step-by-step guides, tutorials and a hands-free practice workout</span></span>${ic("chev",18)}</a></nav>
   <div class="card stack"><div class="row between"><h3>Service status</h3><button class="btn sm" data-act="statusCheck">Check again</button></div>${SERVER.healthAt ? `<p class="small mute" style="margin:0">Checked at ${esc(new Date(SERVER.healthAt).toLocaleTimeString())}</p>` : ""}<div class="list">
     ${row(online, "Internet connection", online ? "This device reports a connection." : "Offline. Logging, timers, plans and history keep working; AI replies and premium speech need a connection.")}
     ${row(h ? true : SERVER.healthAt ? false : null, "BeyondRep server", h ? "Reachable." : SERVER.healthAt ? "Couldn’t reach the server. Your workouts are saved on this device." : "Not checked yet.")}
@@ -14310,12 +14310,8 @@ VIEWS.recovery = () => {
       ${ACTIVE && assess.recommendation.volumeMultiplier < 1 ? `<div class="row"><button type="button" class="btn sm pri" id="applyRecoveryTrimBtn">Apply recovery adjustment to active workout</button></div>` : ""}
     </section>` : ""}
     <form id="recoveryCheckInForm" class="card stack"><h3>Daily check-in</h3>
-      <div class="grid2">
-        <label class="f">Fatigue (1–5)<input type="number" min="1" max="5" id="recFatigue" value="${Number(checkIn.fatigue || 2)}"></label>
-        <label class="f">Soreness (1–5)<input type="number" min="1" max="5" id="recSoreness" value="${Number(checkIn.soreness || 2)}"></label>
-        <label class="f">Stress (1–5)<input type="number" min="1" max="5" id="recStress" value="${Number(checkIn.stress || 2)}"></label>
-        <label class="f">Sleep (hours)<input type="number" min="0" max="16" step="0.5" id="recSleep" value="${Number(checkIn.sleepHours ?? 7)}"></label>
-      </div>
+      ${[["recFatigue","Fatigue",checkIn.fatigue],["recSoreness","Soreness",checkIn.soreness],["recStress","Stress",checkIn.stress]].map(([id,label,v])=>{const val=Math.min(5,Math.max(1,Math.round(Number(v||2))));return `<div class="f rec-scale"><span id="${id}Label">${label}</span><input type="hidden" id="${id}" value="${val}"><div class="seg" role="group" aria-labelledby="${id}Label">${[1,2,3,4,5].map(n=>`<button type="button" data-rec-scale="${id}" data-val="${n}" class="${n===val?"on":""}" aria-pressed="${n===val}" aria-label="${label} ${n} of 5">${n}</button>`).join("")}</div><span class="rec-scale-ends small mute"><span>Low</span><span>High</span></span></div>`;}).join("")}
+      <label class="f">Sleep (hours)<input type="number" inputmode="decimal" min="0" max="16" step="0.5" id="recSleep" value="${Number(checkIn.sleepHours ?? 7)}"></label>
       <label class="switch"><input type="checkbox" id="recPain" ${checkIn.pain ? "checked" : ""}> Experiencing joint or sharp pain</label>
       <div class="row"><button type="submit" class="btn pri">Save check-in</button></div>
     </form>
@@ -14326,6 +14322,11 @@ VIEWS.recovery = () => {
 };
 VIEWS.recovery.after = () => {
   const form = $("#recoveryCheckInForm");
+  form?.querySelectorAll("[data-rec-scale]").forEach(b => b.onclick = () => {
+    const input = $("#" + b.dataset.recScale);
+    if (input) input.value = b.dataset.val;
+    b.parentElement.querySelectorAll("button").forEach(x => { const on = x === b; x.classList.toggle("on", on); x.setAttribute("aria-pressed", String(on)); });
+  });
   if (form) form.onsubmit = async e => {
     e.preventDefault();
     S.recoveryCheckIn = {
@@ -15036,7 +15037,7 @@ VIEWS.settings = () => { const st = S.settings; const tg = (k, l) => `<label cla
       <label class="f">Text size<select id="textSizeSetting">${TEXT_SIZES.map(([v, l]) => `<option value="${v}" ${(S.settings.textSize || "standard") === v ? "selected" : ""}>${l}</option>`).join("")}</select></label>
       <label class="f">Layout density<select id="layoutDensitySetting">${[["comfortable","Comfortable"],["compact","Compact"]].map(([v, l]) => `<option value="${v}" ${(S.settings.layoutDensity || "comfortable") === v ? "selected" : ""}>${l}</option>`).join("")}</select></label>
     </div>
-    <label class="f">Workout screen detail<select id="workoutDisplayModeSetting">${[["detailed","Detailed (metrics, demos & Coach tips)"],["simple","Simplified (sets, weights & rest timer)"]].map(([v, l]) => `<option value="${v}" ${(S.settings.workoutDisplayMode || "detailed") === v ? "selected" : ""}>${l}</option>`).join("")}</select></label>
+    <label class="f">Workout screen detail<select id="workoutDisplayModeSetting">${[["detailed","Detailed"],["simple","Simplified"]].map(([v, l]) => `<option value="${v}" ${(S.settings.workoutDisplayMode || "detailed") === v ? "selected" : ""}>${l}</option>`).join("")}</select></label><p class="small mute" style="margin:0">Detailed shows metrics, demos and Coach tips. Simplified shows sets, weights and the rest timer.</p>
     <label class="switch"><input type="checkbox" id="reducedMotionSetting" ${S.settings.reducedMotion ? "checked" : ""}> Reduced motion (minimize transitions &amp; animations)</label>
     <div class="row"><button type="button" class="btn sm" data-act="customizeToday">Customize Today dashboard</button><button type="button" class="btn sm ghost" id="resetAppearanceBtn">Reset appearance defaults</button><a class="btn sm ghost" href="forged-intro.html">Preview launch intro</a></div></div>
   <div class="card stack"><h3>Features</h3>${tg("nutritionOn", "Show nutrition")}${tg("bodyOn", "Track body measurements")}</div>
@@ -15054,11 +15055,11 @@ VIEWS.settings = () => { const st = S.settings; const tg = (k, l) => `<label cla
     <label class="f">Encouragement frequency<select id="coachFrequencySetting">${Object.entries(RWPersonalities.frequencyLabels).map(([value,label]) => `<option value="${value}" ${RWPersonalities.frequencyKey(st.coachFrequency) === value ? "selected" : ""}>${label}</option>`).join("")}</select></label>
   </div><p class="small mute" style="margin:0">Intensity changes energy within the style. Pain, injury and safety talk stays calm at every setting.</p>
   <label class="f">Coaching autonomy<select id="coachAutonomySetting">
-    <option value="recommend" ${(st.coachAutonomy || (st.coachAutoApply===false?"recommend":"adaptive"))==="recommend"?"selected":""}>Recommendation Only (always ask first)</option>
-    <option value="adaptive" ${(st.coachAutonomy || (st.coachAutoApply===false?"recommend":"adaptive"))==="adaptive"?"selected":""}>Adaptive Coaching (apply routine reversible adjustments with Undo)</option>
-    <option value="advanced" ${(st.coachAutonomy || (st.coachAutoApply===false?"recommend":"adaptive"))==="advanced"?"selected":""}>Advanced Adaptive Coaching (proactive + routine adjustments with Undo)</option>
-  </select></label>
-  <label class="row" style="gap:8px;align-items:flex-start"><input type="checkbox" id="coachAutoApplySetting" ${st.coachAutoApply!==false?"checked":""}><span><b>Do routine workout changes without asking</b><br><span class="small mute">Rest timer, a set you state with reps and weight, and small weight steps happen right away with Undo. Plan edits, deleting, finishing a workout and anything unclear still ask first.</span></span></label>
+    <option value="recommend" ${(st.coachAutonomy || (st.coachAutoApply===false?"recommend":"adaptive"))==="recommend"?"selected":""}>Ask first</option>
+    <option value="adaptive" ${(st.coachAutonomy || (st.coachAutoApply===false?"recommend":"adaptive"))==="adaptive"?"selected":""}>Adaptive</option>
+    <option value="advanced" ${(st.coachAutonomy || (st.coachAutoApply===false?"recommend":"adaptive"))==="advanced"?"selected":""}>Proactive</option>
+  </select></label><p class="small mute" style="margin:0"><b>Ask first:</b> Coach only suggests. <b>Adaptive:</b> routine, reversible adjustments happen with Undo. <b>Proactive:</b> Coach also offers changes before you ask, with Undo.</p>
+  <label class="switch"><input type="checkbox" id="coachAutoApplySetting" ${st.coachAutoApply!==false?"checked":""}> Do routine workout changes without asking</label><p class="small mute" style="margin:0">Rest timer, a set you state with reps and weight, and small weight steps happen right away with Undo. Plan edits, deleting, finishing a workout and anything unclear still ask first.</p>
   <label class="f">Your first name (for greetings)<input type="text" id="firstNameSetting" maxlength="40" autocomplete="given-name" value="${esc(S.profile.firstName || "")}"></label>
   <div class="row wrap"><button class="btn sm pri" data-act="previewCoachVoice">Preview this Coach</button><button type="button" class="btn sm" id="openVoicePreviewStudioBtn">Compare 5 scenarios</button><a class="btn sm" href="#coachmemory">What Coach knows about me</a></div>
   <label class="switch"><input id="coachWakeSetting" type="checkbox" ${st.coachWakeEnabled === true ? "checked" : ""} ${coachWakeCanSet() ? "" : "disabled"}> <span id="coachWakeLabel">Hands-free wake phrase: “Hey ${esc(coachWakeName())}”</span></label><p id="coachWakeSettingsStatus" class="small mute" role="status" style="margin:0" ${nativeWakeSettingsMessage()?"":"hidden"}>${esc(nativeWakeSettingsMessage())}</p>
@@ -15097,10 +15098,7 @@ VIEWS.settings = () => { const st = S.settings; const tg = (k, l) => `<label cla
     : SERVER.passcode ? (nativeAppPass() ? '<p class="mut">App passcode: built into the iPhone app.</p>'
       : `<label class="f">App passcode<input type="password" data-setv="aiPass" value="${esc(st.aiPass)}" autocomplete="off"></label>`) : ""}
   ${SERVER.ai && SERVER.provider === "openai" ? `<div class="row between"><span><b>Model check</b><span class="small mute"> Compare the current voice and Coach models with their replacements</span></span><a class="btn" href="#modelcheck">Open</a></div>` : ""}</div>
-  <div class="card row between"><span><b>Learning Center</b><span class="small mute"> Guides, tutorials and a hands-free practice workout</span></span><a class="btn" href="#learn">Open</a></div>
-  <div class="card row between"><span><b>Interactive guide</b><span class="small mute"> Searchable walkthroughs for hands-free Coach, music, Watch & shifts</span></span><a class="btn" href="#guide">Open</a></div>
-  <div class="card row between"><span><b>Subscription & account</b><span class="small mute"> Tier details, Family Sharing privacy & permanent deletion</span></span><a class="btn" href="#subscriptions">Open</a></div>
-  <div class="card row between"><span><b>Help & status</b><span class="small mute"> Connection checks, recovery steps and problem reports</span></span><a class="btn" href="#help">Open</a></div>
+  <nav class="card settings-links" aria-label="Help and account"><a class="li settings-link" href="#learn"><span class="grow"><b>Learning Center</b><span class="small mute">Guides, tutorials and a hands-free practice workout</span></span>${ic("chev",18)}</a><a class="li settings-link" href="#guide"><span class="grow"><b>Interactive guide</b><span class="small mute">Searchable walkthroughs for hands-free Coach, music, Watch & shifts</span></span>${ic("chev",18)}</a><a class="li settings-link" href="#subscriptions"><span class="grow"><b>Subscription & account</b><span class="small mute">Tier details, Family Sharing privacy & permanent deletion</span></span>${ic("chev",18)}</a><a class="li settings-link" href="#help"><span class="grow"><b>Help & status</b><span class="small mute">Connection checks, recovery steps and problem reports</span></span>${ic("chev",18)}</a></nav>
   <div class="card stack"><h3 id="settingsData" tabindex="-1">Your data</h3><p class="small mute" style="margin:0">Save your backup to Files, iCloud Drive or another device. Restoring merges new plans, workouts and custom fitness tests. Protect the backup file because it contains personal records. Progress photos have a separate encrypted backup. Private whole-workout feedback stays on this device and isn’t in the backup.</p><p class="small" role="status" style="margin:0${backupStatus().due ? ";color:var(--warn)" : ""}">${esc(backupStatus().text)}</p><div class="row"><button class="btn" data-act="backup">Save backup to Files</button><label class="btn" style="cursor:pointer">Restore from Files<input type="file" accept=".json,application/json" id="restore" hidden></label><button class="btn ghost" data-act="wipe" style="color:var(--acc-text)">Delete all data</button></div></div></div>`; };
 // Voice Studio samples must use exactly the selected AI voice, never silently imitate it with phone TTS.
 async function requestVoiceStudioSample({text,style,voice,intensity,adult}, signal) {
@@ -15725,7 +15723,9 @@ async function changeBodyReminder(skip){
   }catch(error){toast(error.message||"Could not save check-in settings.");}
   finally{bodyReminderWrite=false;}
 }
-VIEWS.body = () => S.settings.bodyOn ? '<div id="guidedMeasurements"></div>'+RWBody.render(S.body,ymd(),S.settings)+renderQuickBodyEntry()+RWBody.renderReminderSettings(bodyReminder,ymd(),S.body) : `<div class="card empty">Body tracking is off. Turn it on in <a href="#settings">Settings</a>.</div>`;
+// The page heading comes first; guided measurements sit under its intro line.
+const bodyWithGuided = html => { const at = html.indexOf("</p>"); return at < 0 ? '<div id="guidedMeasurements"></div>' + html : html.slice(0, at + 4) + '<div id="guidedMeasurements"></div>' + html.slice(at + 4); };
+VIEWS.body = () => S.settings.bodyOn ? bodyWithGuided(RWBody.render(S.body,ymd(),S.settings))+renderQuickBodyEntry()+RWBody.renderReminderSettings(bodyReminder,ymd(),S.body) : `<div class="card empty">Body tracking is off. Turn it on in <a href="#settings">Settings</a>.</div>`;
 VIEWS.body.after = () => {
   if (!S.settings.bodyOn) { bodyGuidedController=null; try{window.sessionStorage.removeItem('beyondrep.measurement.checkpoint.v1');}catch{} return; }
   mountBodyGuided();
@@ -17022,7 +17022,7 @@ VIEWS.fuel = () => { if (!S.settings.nutritionOn) return `<div class="card empty
   ${RWNutritionReview.mealClipFrame?'<button type="button" class="btn sm ghost" data-act="mealClipFrame">Choose meal clip</button>':""}</div>
   <p class="small mute fuel-ai-note">Preview a meal photo on this device before deciding whether to estimate it. Estimates use AI with your consent. If you continue, the photo goes to ${providerLabel()} for this estimate and BeyondRep does not keep it on its server. Review and edit the estimate before saving. Manual entry works offline.</p></section>
   <div id="foodAI"></div>
-  <section class="card list fuel-journal"><div class="row between"><h2>Food journal</h2><span class="small mute">${journalCal}${items.length} ${items.length === 1 ? "item" : "items"}</span></div>${items.length?"":`<div class="empty">Nothing logged.${fuelDate===ymd()&&(FOOD[ymd(addDays(parseYmd(fuelDate),-1))]||[]).length?` <button type="button" class="btn sm" data-act="copyYesterdayFood">Copy yesterday’s ${((n)=>n===1?"food":n+" foods")((FOOD[ymd(addDays(parseYmd(fuelDate),-1))]||[]).length)}</button>`:""}</div>`}${journalGroups.map(g=>`<div class="fuel-meal" data-meal="${g.key||"none"}"><div class="fuel-meal-head"><h3>${esc(g.label)}</h3>${g.rows.length?`<span class="small mute">${g.cal.toLocaleString()} kcal · ${g.protein} g protein</span>`:'<span class="small mute">Nothing yet</span>'}${g.key&&fuelDate===ymd()?`<button type="button" class="btn sm ghost fuel-meal-add" data-act="fuelAddTo" data-meal="${g.key}" aria-label="Add food to ${esc(g.label)}">+ Add</button>`:g.rows.length&&fuelDate<ymd()?`<button type="button" class="btn sm ghost fuel-meal-add" data-act="copyMealToday" data-day="${esc(fuelDate)}" data-meal="${g.key||"none"}" aria-label="Copy ${esc(g.label||"these foods")} to today">Copy to today</button>`:""}</div>${g.rows.map(({f,i})=>foodRow(f,i)).join("")}</div>`).join("")}}</section>
+  <section class="card list fuel-journal"><div class="row between"><h2>Food journal</h2><span class="small mute">${journalCal}${items.length} ${items.length === 1 ? "item" : "items"}</span></div>${items.length?"":`<div class="empty">Nothing logged.${fuelDate===ymd()&&(FOOD[ymd(addDays(parseYmd(fuelDate),-1))]||[]).length?` <button type="button" class="btn sm" data-act="copyYesterdayFood">Copy yesterday’s ${((n)=>n===1?"food":n+" foods")((FOOD[ymd(addDays(parseYmd(fuelDate),-1))]||[]).length)}</button>`:""}</div>`}${journalGroups.map(g=>`<div class="fuel-meal" data-meal="${g.key||"none"}"><div class="fuel-meal-head"><h3>${esc(g.label)}</h3>${g.rows.length?`<span class="small mute">${g.cal.toLocaleString()} kcal · ${g.protein} g protein</span>`:'<span class="small mute">Nothing yet</span>'}${g.key&&fuelDate===ymd()?`<button type="button" class="btn sm ghost fuel-meal-add" data-act="fuelAddTo" data-meal="${g.key}" aria-label="Add food to ${esc(g.label)}">+ Add</button>`:g.rows.length&&fuelDate<ymd()?`<button type="button" class="btn sm ghost fuel-meal-add" data-act="copyMealToday" data-day="${esc(fuelDate)}" data-meal="${g.key||"none"}" aria-label="Copy ${esc(g.label||"these foods")} to today">Copy to today</button>`:""}</div>${g.rows.map(({f,i})=>foodRow(f,i)).join("")}</div>`).join("")}</section>
   ${fuelCardHidden("water")?"":hydrationCard()}
   ${fastingCard()}
   ${fuelCardHidden("week")?"":nutritionWeekCard()}
@@ -18698,7 +18698,7 @@ VIEWS.coach = () => {
   <header class="fp-card fp-coach-hero">
     <div class="fp-coach-top"><span class="fp-coach-av lg" aria-hidden="true">${ic("coach",30)}<i class="${muted || !noticeHidden() ? "off" : "on"}"></i></span>
       <div class="grow"><h1>${cname}</h1><span class="fp-sub">AI coach · ${style}${inten ? ` · ${inten} intensity` : ""}</span></div>
-      <a class="btn sm ghost coach-settings" href="#settings/coach" aria-label="Coach settings and voice previews">${ic("more",20)} Settings</a>
+      <a class="btn sm ghost coach-settings" href="#settings/coach" aria-label="Coach settings and voice previews">${ic("more",20)}<span class="coach-settings-label"> Settings</span></a>
     </div>
     <div class="coach-primary-actions">
       <button class="fp-btn pri" data-act="liveCoach">${ic("mic",20)} Talk to ${cname}</button>
