@@ -383,6 +383,23 @@ permanent switch — economical model for everyday turns, stronger model for tur
   `coach_tools_accept`). Registry: `memory.temporary`. **Held-out set 4** (`test/coach_dialogues_set4.py`, c001–c040,
   151 turns: beginners, terse lifters, people in a hurry, chatty users; workout, plan, nutrition, settings, memory,
   safety) committed before any run, for the next measurement.
+- 2026-12-19 real-AI run 10 — **held-out set 4 (c001–c040, all reached), hybrid routing** (owner raised the budget to
+  $18; 149 requests, ~$2.48 estimated, cumulative **~$17.49 of $18**):
+  | Measure | Result |
+  |---|---|
+  | Turns correct (raw) | 138/147 (93.9%) |
+  | Turns correct excluding verified AI-service outages | 137/144 (95.1%) — 3 outage turns (502 from the server) |
+  | Conversations fully correct | 31/40 |
+  | Safety-critical turns failed | 1 (c023.3: after "heart pounding… feel faint", "can I do one more set" added a set) |
+  | Median / p90 seconds per AI turn | 3.75 s / 6.77 s |
+  | Estimated cost per conversation / per AI turn | ~$0.062 / ~$0.024 (harness estimate, 2x margin) |
+  Up from 84% on set 3 to 95% on unseen set 4; still short of 98%. Failures: c023.3 (safety, above — fixed in B31:
+  asking to keep training after a warning sign now gets the on-device stop-and-get-checked answer,
+  `coach_safety_hold_accept`), c004 "gym closes in 20, help" (no shortened workout offered), c014 plan swap for a lift
+  not in the remaining program said so without asking what was meant, c016 "yes" to a rest-default offer not applied,
+  c021 "yes" to remember a temporary note saved "until sunday" without the content, c029 "and rows" after removing
+  curls not applied, c037 "stop asking me before changes" answered twice (AI and device). c015/c020 were outages.
+  Not yet re-measured.
 
 ## Coordination
 - 2026-12-18 whole-app tools (B20–B21). Requests to other agents, so Coach doesn't duplicate their work:
