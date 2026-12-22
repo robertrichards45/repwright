@@ -6,6 +6,10 @@
 // Until it's set, pages point people to Report a problem in the app. Keep every statement true to the build:
 // test/legal-pages.test.cjs checks the claims that can drift. These pages are drafts for the owner's legal review.
 
+const fs = require("node:fs"), path = require("node:path");
+// Cloud backup (#1121) is described only when its server module is part of this build, so the policy never claims
+// storage that isn't deployed and never omits storage that is.
+const CLOUD_BACKUP = fs.existsSync(path.join(__dirname, "cloud-backup-store.js"));
 const LEGAL = Object.freeze({
   provider: "Robert Richards",
   app: "BeyondRep",
@@ -34,7 +38,7 @@ function privacy(email) {
 <h2>The short version</h2>
 <ul>
 <li>Your workouts, plans, nutrition log, body measurements, progress photos and settings are stored on your device.</li>
-<li>Data leaves your device only when you use a feature that needs it, such as the AI Coach, a meal-photo estimate, a barcode lookup, a Coach account or a problem report.</li>
+<li>Data leaves your device only when you use a feature that needs it, such as the AI Coach, a meal-photo estimate, a barcode lookup, a Coach account${CLOUD_BACKUP ? ", cloud backup" : ""} or a problem report.</li>
 <li>We don't sell your data, show ads, or track you across other companies' apps or websites.</li>
 <li>Apple Health data is never used for advertising, never sold, and is shared with an AI provider only when you ask Coach to use it.</li>
 </ul>
@@ -51,7 +55,10 @@ function privacy(email) {
 <h3>Coach account and memory (optional)</h3>
 <p>If you create a Coach account, we store your email address, display name and a salted hash of your password (never the password itself), plus Coach memories and Coach conversations, so Coach can remember you across sessions and devices. Each conversation keeps at most its latest 400 messages. Sign-in sessions last up to 90 days.</p>
 
-<h3>AI access approval</h3>
+${CLOUD_BACKUP ? `<h3>Cloud backup (optional)</h3>
+<p>If you sign in and turn on <b>Cloud backup</b> in Settings → Your data, a copy of your backup (workouts, plans, nutrition log, measurements and settings) is stored on our server in your account after each finished workout. We keep your newest 5 copies plus the copy with the most workouts. Copies are compressed and kept on our server's storage, protected by the account separation described below; the app does not add its own encryption to them. You can delete them in Settings, and they are deleted with your account.</p>
+
+` : ""}<h3>AI access approval</h3>
 <p>To protect AI costs, a device asks for AI access. We store an access record with a random device identifier and your browser or app's user-agent so access can be approved or revoked.</p>
 
 <h3>Food lookups and research references</h3>
@@ -75,7 +82,7 @@ function privacy(email) {
 <h2>How long we keep information</h2>
 <ul>
 <li>On your device: until you delete it, delete the app, or use <b>Delete all data</b>.</li>
-<li>Coach account, memories and conversations: until you delete your account.</li>
+<li>Coach account, memories and conversations${CLOUD_BACKUP ? ", and cloud backup copies (newest 5 plus your largest)" : ""}: until you delete your account${CLOUD_BACKUP ? " or the copies" : ""}.</li>
 <li>Diagnostics: up to 90 days.</li>
 <li>Problem reports: as long as needed to fix the problem.</li>
 </ul>
@@ -156,4 +163,4 @@ function page(pathname, env = process.env) {
   const fn = PAGES[String(pathname).replace(/\/+$/, "").replace(/\.html$/, "")];
   return fn ? fn(contactEmail(env)) : null;
 }
-module.exports = {LEGAL, contactEmail, page, PATHS:Object.keys(PAGES)};
+module.exports = {LEGAL, contactEmail, page, PATHS:Object.keys(PAGES), CLOUD_BACKUP};

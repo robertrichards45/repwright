@@ -45,3 +45,11 @@ test("the server serves them before the app fallback, with a no-script policy, a
   assert.match(s, /default-src 'none'; style-src 'self'/);
   assert.match(read("public/app.js"), /href="\/privacy"/); assert.match(read("public/app.js"), /href="\/terms"/);
 });
+
+test("cloud backup is described exactly when its server module is in the build", () => {
+  const present = fs.existsSync(path.join(__dirname, "../cloud-backup-store.js"));
+  assert.equal(L.CLOUD_BACKUP, present);
+  const p = L.page("/privacy", {});
+  if (present) { assert.match(p, /<h3>Cloud backup \(optional\)<\/h3>/); assert.match(p, /newest 5 copies/); }
+  else assert.doesNotMatch(p, /Cloud backup/);
+});
