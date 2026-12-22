@@ -9,16 +9,17 @@ pattern, one- versus two-sided execution, start and finish positions and variati
 detail view, with "Similar movement shown: …" naming what the picture actually shows; small previews use exact matches only.
 Exercises without a verified picture say so in the detail view and show written steps.
 
-Reviewed: 2026-12-18 by Claude (UI lane), frame-by-frame contact sheets.
+Reviewed: 2026-12-22 by Claude (UI lane), labelled contact sheets of every RepDB peak/main pose.
 
 ## Summary
 
 | Status | Catalog exercises |
 | --- | --- |
-| Verified exact picture | 296 |
+| Verified exact picture | 201 |
 | Close match, labelled with what is shown | 0 |
-| No picture (marked unavailable) | 0 |
-| Removed as incorrect | 4 |
+| No picture (marked unavailable) | 95 |
+| Removed as incorrect | 10 |
+| Stick-figure placeholders removed (quality) | 110 |
 | Catalog total | 296 |
 
 A further 875 reference entries (`public/exercise-reference.js`) carry written instructions only and no pictures.
@@ -27,10 +28,133 @@ A further 875 reference entries (`public/exercise-reference.js`) carry written i
 
 | Exercise | Picture that was shown | Why |
 | --- | --- | --- |
-| Landmine press (standing, two hands) | landmine-press | picture is a one-arm press |
-| Leg extension (cable or ankle strap) | leg-extension | one leg with an ankle strap; picture is the two-leg machine |
-| Lean-away cable lateral raise | cable-lateral-raise | one arm; picture is a two-arm crossover |
-| Bayesian cable curl | cable-curl | one arm facing away; picture is a two-hand bar curl |
+| Heel-elevated goblet squat | heel-elevated-squat | picture is a barbell back squat, not a goblet squat |
+| Floor press (barbell) | floor-press | picture shows dumbbells |
+| Single-leg dumbbell calf raise | single-leg-calf-raise | no dumbbell in the picture |
+| Dumbbell step-up | step-ups | no dumbbells in the picture |
+| Dumbbell walking lunge | walking-lunge | bodyweight in the picture; db-lunge shows the dumbbells |
+| Dumbbell reverse lunge | reverse-lunge | bodyweight in the picture; db-lunge shows the dumbbells |
+| Doorway pec stretch | doorway-chest-stretch | picture shows no doorway |
+| Cable triceps pressdown (rope) | tricep-pushdown | picture shows a straight bar, not a rope |
+| Cable front raise | cable-front-raise | picture is one-armed; the catalog entry is not marked one-sided |
+| Preacher curl (EZ bar) | barbell-preacher-curl | straight bar; preacher-curl shows the EZ bar |
+
+## Stick-figure placeholders removed for quality
+
+Simplified stick-figure placeholder (scripts/generate-unique-exercise-art.py) removed: not premium quality (owner direction, 2026-12-22). Replace only with full illustrated artwork.
+
+| Exercise | Removed placeholder |
+| --- | --- |
+| 90/90 hip switch | 90-90-hip-switch |
+| Assisted pull-up (band) | assisted-pull-up-band |
+| Band chest press | band-chest-press |
+| Band hip hinge | band-hip-hinge |
+| Band seated row | band-seated-row |
+| Barbell split squat | barbell-split-squat |
+| Bayesian cable curl | bayesian-cable-curl |
+| Body saw | body-saw |
+| Box jump | box-jump |
+| Brisk walk (outdoors) | brisk-walk-outdoors |
+| Broad jump | broad-jump |
+| Cable anti-rotation hold | cable-anti-rotation-hold |
+| Cable chest press | cable-chest-press |
+| Cable external rotation | cable-external-rotation |
+| Cable goblet squat | cable-goblet-squat |
+| Cable lateral raise | cable-lateral-raise |
+| Cable shoulder press | cable-shoulder-press |
+| Cable split squat | cable-split-squat |
+| Chest-supported dumbbell row | chest-supported-dumbbell-row |
+| Chest-supported dumbbell shrug | chest-supported-dumbbell-shrug |
+| Chest-supported lateral raise (incline bench) | chest-supported-lateral-raise |
+| Clean and jerk | clean-and-jerk |
+| Copenhagen side plank | copenhagen-side-plank |
+| Cross-body cable extension | cross-body-cable-extension |
+| Deficit push-up | deficit-push-up |
+| Depth jump | depth-jump |
+| Doorway row | doorway-row |
+| Dumbbell lying leg curl | dumbbell-lying-leg-curl |
+| EZ-bar skull crusher | ez-bar-skull-crusher |
+| Floor press (barbell) | barbell-floor-press |
+| Floor press (dumbbell) | dumbbell-floor-press |
+| Front-rack kettlebell carry | front-rack-kettlebell-carry |
+| Glute-ham raise | glute-ham-raise |
+| Half-kneeling landmine press | half-kneeling-landmine-press |
+| Half-kneeling single-arm cable row | single-half-kneeling-cable-row |
+| Half-kneeling single-arm pulldown | half-kneeling-single-arm-pulldown |
+| Hamstring floss (lying) | hamstring-floss-lying |
+| Hang clean | hang-clean |
+| High-to-low cable fly | high-to-low-cable-fly |
+| Hip thrust machine | hip-thrust-machine |
+| Horizontal leg press (machine) | horizontal-leg-press |
+| Incline machine press | incline-machine-press |
+| Kettlebell clean | kettlebell-clean |
+| Kroc row | one-arm-kroc-row |
+| Landmine T-bar row (standing) | landmine-t-bar-row |
+| Landmine anti-rotation | landmine-anti-rotation |
+| Landmine press (standing, two hands) | landmine-press-two-hands |
+| Landmine reverse lunge | landmine-reverse-lunge |
+| Lat pulldown (neutral grip) | lat-pulldown-neutral |
+| Lean-away cable lateral raise | lean-away-cable-lateral-raise |
+| Leg curl attachment (cable tower) | cable-tower-leg-curl |
+| Leg extension (cable or ankle strap) | cable-leg-extension |
+| Leg press — feet high and wide | leg-press-high-wide |
+| Leg press — feet low and close | leg-press-low-close |
+| Low-impact bodyweight interval circuit | low-impact-interval-circuit |
+| Low-to-high cable fly | low-to-high-cable-fly |
+| Low-to-high cable press | low-to-high-cable-press |
+| Machine crunch | machine-crunch |
+| Machine pullover | machine-pullover |
+| McGill curl-up | mcgill-curl-up |
+| Medicine ball chest pass | medicine-ball-chest-pass |
+| Medicine ball slam | medicine-ball-slam |
+| Neutral-grip dumbbell press | neutral-grip-dumbbell-press |
+| Outdoor cycling | outdoor-cycling |
+| Outdoor run | outdoor-run |
+| Overhead carry | overhead-carry |
+| Pendulum squat | pendulum-squat |
+| Plate pinch | plate-pinch |
+| Power clean | power-clean |
+| Preacher curl (EZ bar) | ez-bar-preacher-curl |
+| Rear-delt dumbbell fly (chest on incline bench) | incline-rear-delt-fly |
+| Reverse snow angel | reverse-snow-angel |
+| Reverse wrist curl | reverse-wrist-curl |
+| Safety bar squat | safety-bar-squat |
+| Seal row | seal-row |
+| Seated dumbbell calf raise | seated-dumbbell-calf-raise |
+| Seated dumbbell lateral raise | seated-dumbbell-lateral-raise |
+| Single-arm cable fly | single-arm-cable-fly |
+| Single-arm lat pulldown | single-arm-lat-pulldown |
+| Single-leg leg extension | single-leg-extension |
+| Single-leg leg press | single-leg-leg-press |
+| Sit-up | floor-sit-up |
+| Sled drag (backwards) | sled-drag-backwards |
+| Sled push | sled-push |
+| Slider leg curl | slider-leg-curl |
+| Smith machine calf raise | smith-machine-calf-raise |
+| Smith machine shoulder press | smith-machine-shoulder-press |
+| Snatch | snatch |
+| Spanish squat (band) | spanish-squat-band |
+| Spin bike — intervals | spin-bike-intervals |
+| Spin bike — steady | spin-bike-steady |
+| Standing cable leg curl (ankle strap) | ankle-strap-cable-leg-curl |
+| Stiff-leg deadlift | stiff-leg-deadlift |
+| Stir the pot | stir-the-pot |
+| Suitcase carry (one dumbbell) | single-suitcase-carry |
+| Supported balance — heel-to-toe walk | supported-balance-heel-to-toe |
+| Supported balance — side steps | supported-balance-side-steps |
+| Swimming | swimming |
+| Thoracic open book | thoracic-open-book |
+| Thruster | thruster |
+| Tibialis raise | tibialis-raise |
+| Towel doorway row | towel-doorway-row |
+| Trap bar carry | trap-bar-carry |
+| Upright row (cable, wide grip) | wide-cable-upright-row |
+| Weighted dead bug | weighted-dead-bug |
+| Weighted decline sit-up | weighted-decline-sit-up |
+| Weighted plank | weighted-plank |
+| Wide-grip seated cable row | wide-grip-seated-cable-row |
+| Wrist curl (dumbbell) | dumbbell-wrist-curl |
+| Y-raise (incline bench) | incline-y-raise |
 
 ## Close matches (labelled)
 
@@ -43,47 +167,31 @@ A further 875 reference entries (`public/exercise-reference.js`) carry written i
 | --- | --- |
 | Back squat | squat |
 | Front squat | front-squat |
-| Safety bar squat | safety-bar-squat |
-| Box squat | box-squat |
-| Pause squat | squat |
+| Box squat | barbell-box-squat |
+| Pause squat | pause-squat |
 | Goblet squat | goblet-squat |
-| Dumbbell squat (dumbbells at sides) | dumbbell-squat |
+| Dumbbell squat (dumbbells at sides) | db-squat |
 | Smith machine squat | smith-machine-squat |
-| Belt squat | belt-squat |
 | Hack squat (machine) | hack-squat |
-| Pendulum squat | pendulum-squat |
-| Leg press — feet high and wide | leg-press-high-wide |
-| Leg press — feet low and close | leg-press-low-close |
 | Leg press — standard stance | leg-press |
-| Single-leg leg press | single-leg-leg-press |
+| Single-leg leg press | single-leg-press |
 | Horizontal leg press (machine) | horizontal-leg-press |
 | Leg extension (machine) | leg-extension |
-| Leg extension (cable or ankle strap) | cable-leg-extension |
 | Single-leg leg extension | single-leg-extension |
 | Sissy squat | sissy-squat |
 | Bodyweight squat | bodyweight-squat |
 | Wall sit | wall-sit |
-| Spanish squat (band) | spanish-squat-band |
-| Heel-elevated goblet squat | heel-elevated-goblet-squat |
-| Landmine squat | landmine-squat |
-| Cable goblet squat | cable-goblet-squat |
-| Dumbbell split squat | split-squat |
+| Dumbbell split squat | dumbbell-split-squat |
 | Rear-foot-elevated split squat (Bulgarian) | bulgarian-split-squat |
-| Barbell split squat | barbell-split-squat |
-| Dumbbell walking lunge | walking-lunge |
-| Dumbbell reverse lunge | reverse-lunge |
+| Dumbbell walking lunge | db-lunge |
+| Dumbbell reverse lunge | db-lunge |
 | Barbell reverse lunge | barbell-reverse-lunge |
 | Smith machine split squat | smith-machine-split-squat |
-| Dumbbell step-up | step-up |
-| Lateral lunge (dumbbell) | dumbbell-lateral-lunge |
-| Curtsy lunge | dumbbell-curtsy-lunge |
-| Bodyweight lunge | forward-lunge |
+| Bodyweight lunge | lunge |
 | Cossack squat | cossack-squat |
-| Landmine reverse lunge | landmine-reverse-lunge |
-| Cable split squat | cable-split-squat |
 | Conventional deadlift | deadlift |
 | Sumo deadlift | sumo-deadlift |
-| Trap bar deadlift | trap-bar-deadlift |
+| Trap bar deadlift | hex-bar-deadlift |
 | Romanian deadlift (barbell) | romanian-deadlift |
 | Romanian deadlift (dumbbell) | dumbbell-romanian-deadlift |
 | Single-leg Romanian deadlift (dumbbell) | single-leg-romanian-deadlift |
@@ -93,250 +201,171 @@ A further 875 reference entries (`public/exercise-reference.js`) carry written i
 | Kettlebell swing | kettlebell-swing |
 | Cable pull-through | cable-pull-through |
 | 45° back extension | back-extension |
-| Reverse hyperextension | reverse-hyperextension |
-| Glute-ham raise | glute-ham-raise |
 | Nordic hamstring curl | nordic-hamstring-curl |
-| Landmine Romanian deadlift | landmine-romanian-deadlift |
 | Barbell hip thrust | hip-thrust |
 | Dumbbell hip thrust | dumbbell-hip-thrust |
-| Hip thrust machine | hip-thrust-machine |
 | Smith machine hip thrust | smith-machine-hip-thrust |
 | Barbell glute bridge | barbell-glute-bridge |
-| Dumbbell glute bridge | dumbbell-glute-bridge |
 | Single-leg glute bridge | single-leg-glute-bridge |
 | Cable glute kickback | cable-kickback |
-| Cable hip abduction | cable-standing-hip-abduction |
-| Hip abduction machine | hip-abduction-machine |
-| Hip adduction machine | hip-adduction-machine |
-| Cable hip adduction | cable-standing-hip-adduction |
+| Hip abduction machine | hip-abduction |
+| Hip adduction machine | hip-adduction |
 | Banded lateral walk | banded-lateral-walk |
-| Frog pump | frog-pump |
-| Lying leg curl (machine) | lying-leg-curl |
+| Lying leg curl (machine) | leg-curl |
 | Seated leg curl (machine) | seated-leg-curl |
-| Standing cable leg curl (ankle strap) | ankle-strap-cable-leg-curl |
-| Dumbbell lying leg curl | dumbbell-lying-leg-curl |
-| Leg curl attachment (cable tower) | cable-tower-leg-curl |
-| Stability ball leg curl | stability-ball-hamstring-curl |
-| Slider leg curl | slider-leg-curl |
-| Standing calf raise (machine) | standing-calf-raise |
+| Stability ball leg curl | ball-leg-curl |
+| Standing calf raise (machine) | machine-calf-raise |
 | Standing calf raise (barbell) | barbell-calf-raise |
-| Calf raise on the leg press | leg-press-calf-raise |
 | Seated calf raise (machine) | seated-calf-raise |
-| Seated dumbbell calf raise | seated-dumbbell-calf-raise |
-| Single-leg dumbbell calf raise | single-leg-calf-raise |
 | Smith machine calf raise | smith-machine-calf-raise |
-| Tibialis raise | tibialis-raise |
 | Barbell bench press | bench-press |
 | Close-grip bench press | close-grip-bench-press |
-| Paused bench press | bench-press |
-| Dumbbell bench press | dumbbell-bench-press |
-| Neutral-grip dumbbell press | neutral-grip-dumbbell-press |
+| Paused bench press | paused-bench-press |
+| Dumbbell bench press | db-bench-press |
 | Smith machine bench press | smith-machine-bench-press |
-| Machine chest press | machine-chest-press |
+| Machine chest press | chest-press-machine |
 | Cable chest press | cable-chest-press |
-| Floor press (barbell) | barbell-floor-press |
 | Floor press (dumbbell) | dumbbell-floor-press |
-| Decline dumbbell press | decline-dumbbell-press |
 | Push-up | push-up |
-| Weighted push-up | weighted-push-up |
-| Deficit push-up | deficit-push-up |
-| Chest dip | chest-dip |
-| Weighted dip | weighted-dip |
+| Deficit push-up | deficit-push-ups |
+| Chest dip | dips |
+| Weighted dip | weighted-dips |
 | Incline barbell bench press | incline-bench-press |
-| Incline dumbbell press | incline-dumbbell-press |
-| Low-incline dumbbell press (15°) | incline-dumbbell-press |
-| Incline Smith machine press | incline-smith-press |
-| Incline machine press | incline-machine-press |
-| Low-to-high cable press | low-to-high-cable-press |
+| Incline dumbbell press | incline-db-press |
+| Low-incline dumbbell press (15°) | incline-db-press |
+| Incline Smith machine press | smith-machine-incline-bench-press |
 | Cable fly (mid) | cable-fly |
-| Low-to-high cable fly | low-to-high-cable-fly |
-| High-to-low cable fly | high-to-low-cable-fly |
-| Dumbbell fly | dumbbell-fly |
+| Dumbbell fly | db-fly |
 | Incline dumbbell fly | incline-dumbbell-fly |
 | Pec deck (machine) | pec-deck |
-| Single-arm cable fly | single-arm-cable-fly |
-| Standing overhead press (barbell) | overhead-press |
-| Seated overhead press (barbell) | seated-barbell-press |
-| Seated dumbbell shoulder press | seated-dumbbell-press |
-| Standing dumbbell shoulder press | standing-dumbbell-press |
+| Standing overhead press (barbell) | ohp |
+| Seated overhead press (barbell) | seated-barbell-overhead-press |
+| Seated dumbbell shoulder press | seated-db-press |
+| Standing dumbbell shoulder press | dumbbell-shoulder-press |
 | Arnold press | arnold-press |
 | Machine shoulder press | machine-shoulder-press |
-| Smith machine shoulder press | smith-machine-shoulder-press |
-| Half-kneeling landmine press | half-kneeling-landmine-press |
-| Landmine press (standing, two hands) | landmine-press-two-hands |
+| Smith machine shoulder press | seated-smith-machine-shoulder-press |
+| Landmine press (standing, two hands) | landmine-press |
 | Push press | push-press |
-| Pike push-up | pike-push-up |
-| Handstand push-up | handstand-push-up |
-| Cable shoulder press | cable-shoulder-press |
+| Pike push-up | pike-push-ups |
+| Handstand push-up | handstand-push-ups |
 | Dumbbell lateral raise | lateral-raise |
 | Seated dumbbell lateral raise | seated-dumbbell-lateral-raise |
 | Cable lateral raise | cable-lateral-raise |
-| Chest-supported lateral raise (incline bench) | chest-supported-lateral-raise |
-| Machine lateral raise | machine-lateral-raise |
-| Lean-away cable lateral raise | lean-away-cable-lateral-raise |
-| Dumbbell front raise | front-raise |
-| Cable front raise | cable-front-raise |
-| Upright row (cable, wide grip) | wide-cable-upright-row |
+| Dumbbell front raise | dumbbell-front-raise |
 | Upright row (barbell) | upright-row |
 | Face pull (cable) | face-pull |
-| Rear-delt dumbbell fly (chest on incline bench) | incline-rear-delt-fly |
-| Reverse pec deck | reverse-pec-deck |
-| Cable rear-delt fly | cable-rear-delt-fly |
 | Band pull-apart | band-pull-apart |
-| Band seated row | band-seated-row |
-| Band chest press | band-chest-press |
-| Band hip hinge | band-hip-hinge |
 | Band squat | banded-squat |
-| Bent-over rear-delt raise | bent-over-rear-delt-raise |
+| Bent-over rear-delt raise | rear-delt-fly |
 | Cable external rotation | cable-external-rotation |
-| Y-raise (incline bench) | incline-y-raise |
 | Barbell shrug | shrug |
-| Dumbbell shrug | dumbbell-shrug |
-| Cable shrug | cable-shrug |
+| Dumbbell shrug | db-shrug |
 | Chest-supported dumbbell shrug | chest-supported-dumbbell-shrug |
 | Smith machine shrug | smith-machine-shrug |
 | Barbell bent-over row | barbell-row |
 | Pendlay row | pendlay-row |
-| Chest-supported dumbbell row | chest-supported-dumbbell-row |
-| Single-arm dumbbell row (bench supported) | one-arm-dumbbell-row |
-| Seal row | seal-row |
-| Seated cable row | seated-row |
-| Single-arm cable row | single-arm-cable-row |
+| Chest-supported dumbbell row | chest-supported-db-row |
+| Single-arm dumbbell row (bench supported) | single-arm-db-row |
+| Seated cable row | seated-cable-row |
+| Single-arm cable row | one-arm-seated-cable-row |
 | Wide-grip seated cable row | wide-grip-seated-cable-row |
-| Machine row (chest pad) | machine-row |
-| T-bar row (chest supported) | t-bar-row |
-| Landmine T-bar row (standing) | landmine-t-bar-row |
-| Meadows row | meadows-row |
+| Machine row (chest pad) | chest-supported-machine-row |
+| Landmine T-bar row (standing) | t-bar-row |
 | Inverted row | inverted-row |
-| Doorway row | doorway-row |
-| Towel doorway row | towel-doorway-row |
-| Reverse snow angel | reverse-snow-angel |
-| Kroc row | one-arm-kroc-row |
-| Half-kneeling single-arm cable row | single-half-kneeling-cable-row |
 | Pull-up | pull-up |
 | Weighted pull-up | weighted-pull-up |
-| Chin-up | chin-up |
-| Neutral-grip pull-up | neutral-grip-pull-up |
-| Assisted pull-up (band) | assisted-pull-up-band |
-| Assisted pull-up (machine) | assisted-pull-up |
+| Chin-up | chin-ups |
+| Neutral-grip pull-up | neutral-grip-pull-ups |
+| Assisted pull-up (band) | band-assisted-pull-ups |
+| Assisted pull-up (machine) | assisted-pull-ups |
 | Lat pulldown (wide grip) | lat-pulldown |
-| Lat pulldown (neutral grip) | lat-pulldown-neutral |
 | Close-grip lat pulldown | close-grip-lat-pulldown |
-| Single-arm lat pulldown | single-arm-lat-pulldown |
-| Half-kneeling single-arm pulldown | half-kneeling-single-arm-pulldown |
+| Single-arm lat pulldown | one-arm-lat-pulldown |
 | Straight-arm cable pulldown | straight-arm-pulldown |
-| Dumbbell pullover (bench) | dumbbell-pullover |
-| Machine pullover | machine-pullover |
+| Dumbbell pullover (bench) | db-pullover |
 | Dumbbell curl | bicep-curl |
 | Barbell curl | barbell-curl |
 | EZ-bar curl | ez-bar-curl |
 | Hammer curl | hammer-curl |
-| Incline dumbbell curl | incline-dumbbell-curl |
-| Preacher curl (EZ bar) | ez-bar-preacher-curl |
-| Preacher curl (dumbbell) | dumbbell-preacher-curl |
+| Incline dumbbell curl | incline-db-curl |
+| Preacher curl (EZ bar) | preacher-curl |
+| Preacher curl (dumbbell) | db-preacher-curl |
 | Cable curl | cable-curl |
-| Bayesian cable curl | bayesian-cable-curl |
-| Rope hammer curl (cable) | rope-hammer-curl |
+| Rope hammer curl (cable) | cable-hammer-curl |
 | Concentration curl | concentration-curl |
 | Spider curl (incline bench) | spider-curl |
-| Machine curl | machine-curl |
+| Machine curl | machine-bicep-curl |
 | Drag curl | drag-curl |
 | Reverse curl | reverse-curl |
 | Cable triceps pressdown (bar) | tricep-pushdown |
-| Cable triceps pressdown (rope) | rope-tricep-pushdown |
-| Single-arm cable pressdown | single-arm-cable-pressdown |
-| Overhead cable triceps extension | overhead-tricep-extension |
-| Lying dumbbell triceps extension | dumbbell-skull-crusher |
-| EZ-bar skull crusher | ez-bar-skull-crusher |
-| Dumbbell overhead triceps extension (seated) | dumbbell-overhead-tricep-extension |
+| Single-arm cable pressdown | single-arm-tricep-pushdown |
+| Overhead cable triceps extension | cable-overhead-tricep-extension |
+| Lying dumbbell triceps extension | lying-tricep-extension |
+| EZ-bar skull crusher | ez-bar-lying-tricep-extension |
+| Dumbbell overhead triceps extension (seated) | seated-dumbbell-tricep-extension |
 | Dumbbell kickback | tricep-kickback |
-| JM press | jm-press |
-| Bench dip | bench-dip |
+| Bench dip | bench-dips |
 | Machine triceps extension | machine-triceps-extension |
-| Cross-body cable extension | cross-body-cable-extension |
-| Diamond push-up | diamond-push-up |
+| Diamond push-up | diamond-push-ups |
 | Wrist curl (dumbbell) | dumbbell-wrist-curl |
-| Reverse wrist curl | reverse-wrist-curl |
+| Reverse wrist curl | db-reverse-wrist-curl |
 | Dead hang | dead-hang |
 | Plate pinch | plate-pinch |
-| Farmer's carry (dumbbells) | farmer-carry |
-| Suitcase carry (one dumbbell) | single-suitcase-carry |
-| Front-rack kettlebell carry | front-rack-kettlebell-carry |
-| Overhead carry | overhead-carry |
-| Trap bar carry | trap-bar-carry |
+| Farmer's carry (dumbbells) | dumbbell-farmers-walk |
+| Suitcase carry (one dumbbell) | suitcase-carry |
+| Overhead carry | db-overhead-carry |
 | Sled push | sled-push |
-| Sled drag (backwards) | sled-drag-backwards |
-| Weighted dead bug | weighted-dead-bug |
 | Dead bug | dead-bug |
 | Bird dog | bird-dog |
 | Front plank | plank |
-| Weighted plank | weighted-plank |
 | Side plank | side-plank |
-| Pallof press (cable) | pallof-press |
-| Half-kneeling Pallof press (cable) | half-kneeling-pallof-press |
+| Pallof press (cable) | cable-pallof-press |
 | Pallof press (band) | banded-pallof-press |
-| Ab wheel rollout | ab-wheel |
-| Body saw | body-saw |
-| Stir the pot | stir-the-pot |
-| Cable anti-rotation hold | cable-anti-rotation-hold |
-| McGill curl-up | mcgill-curl-up |
+| Ab wheel rollout | ab-wheel-rollout |
 | Hollow body hold | hollow-body-hold |
-| Copenhagen side plank | copenhagen-side-plank |
-| Landmine anti-rotation | landmine-anti-rotation |
-| Crunch | crunch |
-| Sit-up | floor-sit-up |
-| Weighted decline sit-up | weighted-decline-sit-up |
+| Copenhagen side plank | copenhagen-plank |
+| Crunch | crunches |
+| Sit-up | sit-ups |
 | Cable crunch | cable-crunch |
 | Hanging leg raise | hanging-leg-raise |
 | Hanging knee raise | hanging-knee-raise |
 | Captain's chair knee raise | captains-chair-knee-raise |
 | Russian twist | russian-twist |
-| Cable woodchop | cable-woodchop |
-| V-up | v-up |
+| V-up | v-ups |
 | Bicycle crunch | bicycle-crunch |
-| Machine crunch | machine-crunch |
+| Machine crunch | machine-seated-crunch |
 | Medicine ball slam | medicine-ball-slam |
-| Spin bike — steady | spin-bike-steady |
-| Outdoor cycling | outdoor-cycling |
-| Low-impact bodyweight interval circuit | low-impact-interval-circuit |
-| Spin bike — intervals | spin-bike-intervals |
-| Air bike — intervals | assault-bike |
-| Elliptical — steady | elliptical |
-| Elliptical — intervals | elliptical |
-| Incline treadmill walk | treadmill-incline-walk |
-| Treadmill run | running |
-| Treadmill sprints | running |
-| Rowing machine — steady | rowing |
-| Rowing machine — intervals | rowing |
-| Ski erg | skierg |
+| Spin bike — steady | stationary-bike |
+| Outdoor cycling | cycling |
+| Spin bike — intervals | stationary-bike |
+| Air bike — intervals | air-bike |
+| Elliptical — steady | elliptical-trainer |
+| Elliptical — intervals | elliptical-trainer |
+| Incline treadmill walk | incline-treadmill-walk |
+| Treadmill run | treadmill-running |
+| Treadmill sprints | treadmill-running |
+| Rowing machine — steady | rowing-machine |
+| Rowing machine — intervals | rowing-machine |
+| Ski erg | ski-erg |
 | Stair climber | stair-climber |
-| Outdoor run | outdoor-run |
-| Brisk walk (outdoors) | brisk-walk-outdoors |
+| Outdoor run | running |
+| Brisk walk (outdoors) | walking |
 | Jump rope | jump-rope |
-| Burpee | burpee |
+| Burpee | burpees |
 | Battle ropes | battle-ropes |
-| Swimming | swimming |
 | Box jump | box-jump |
-| Broad jump | broad-jump |
 | Jump squat | jump-squat |
-| Depth jump | depth-jump |
-| Medicine ball chest pass | medicine-ball-chest-pass |
-| Power clean | power-clean |
 | Hang clean | hang-clean |
 | Snatch | snatch |
 | Clean and jerk | clean-and-jerk |
-| Kettlebell clean | kettlebell-clean |
 | Thruster | thruster |
-| Cat-cow | cat-cow-stretch |
+| Cat-cow | cat-cow |
 | Hip flexor stretch (half-kneeling) | kneeling-hip-flexor-stretch |
-| Thoracic open book | thoracic-open-book |
-| 90/90 hip switch | 90-90-hip-switch |
-| Doorway pec stretch | doorway-chest-stretch |
-| Hamstring floss (lying) | hamstring-floss-lying |
+| 90/90 hip switch | 90-90-switch |
 | Child's pose | childs-pose |
 | World's greatest stretch | worlds-greatest-stretch |
-| Supported balance — side steps | supported-balance-side-steps |
-| Supported balance — heel-to-toe walk | supported-balance-heel-to-toe |
+| Supported balance — heel-to-toe walk | heel-to-toe-walk |
 
 ## No picture yet (art backlog)
 
@@ -345,3 +374,98 @@ two-sided versions, and different equipment shown as exact, are treated as incor
 
 | Exercise | Primary muscle | Equipment |
 | --- | --- | --- |
+| Safety bar squat | quads | bb+rk |
+| Belt squat | quads | bs |
+| Pendulum squat | quads | mc |
+| Leg press — feet high and wide | quads | lp |
+| Leg press — feet low and close | quads | lp |
+| Leg extension (cable or ankle strap) | quads | cb |
+| Spanish squat (band) | quads | bd |
+| Heel-elevated goblet squat | quads | db|kb |
+| Landmine squat | quads | lm |
+| Cable goblet squat | quads | cb |
+| Barbell split squat | quads | bb+rk |
+| Dumbbell step-up | quads | db+bn |
+| Lateral lunge (dumbbell) | adductors | db |
+| Curtsy lunge | glutes | db|bw |
+| Landmine reverse lunge | quads | lm |
+| Cable split squat | quads | cb |
+| Reverse hyperextension | glutes | mc |
+| Glute-ham raise | hamstrings | mc |
+| Landmine Romanian deadlift | hamstrings | lm |
+| Hip thrust machine | glutes | mc |
+| Dumbbell glute bridge | glutes | db |
+| Cable hip abduction | abductors | cb |
+| Cable hip adduction | adductors | cb |
+| Frog pump | glutes | bw|db |
+| Standing cable leg curl (ankle strap) | hamstrings | cb |
+| Dumbbell lying leg curl | hamstrings | db+bn |
+| Leg curl attachment (cable tower) | hamstrings | cb |
+| Slider leg curl | hamstrings | bw |
+| Calf raise on the leg press | calves | lp |
+| Seated dumbbell calf raise | calves | db+bn |
+| Single-leg dumbbell calf raise | calves | db |
+| Tibialis raise | calves | bw|db |
+| Neutral-grip dumbbell press | chest | db+bn |
+| Floor press (barbell) | chest | bb+rk |
+| Decline dumbbell press | chest | db+bn |
+| Weighted push-up | chest | bw |
+| Incline machine press | chest | mc |
+| Low-to-high cable press | chest | cb |
+| Low-to-high cable fly | chest | cb |
+| High-to-low cable fly | chest | cb |
+| Single-arm cable fly | chest | cb |
+| Half-kneeling landmine press | shoulders | lm |
+| Cable shoulder press | shoulders | cb |
+| Chest-supported lateral raise (incline bench) | shoulders | db+bn |
+| Machine lateral raise | shoulders | mc |
+| Lean-away cable lateral raise | shoulders | cb |
+| Cable front raise | shoulders | cb |
+| Upright row (cable, wide grip) | shoulders | cb |
+| Rear-delt dumbbell fly (chest on incline bench) | rear delts | db+bn |
+| Reverse pec deck | rear delts | mc |
+| Cable rear-delt fly | rear delts | cb |
+| Band seated row | back | bd |
+| Band chest press | chest | bd |
+| Band hip hinge | glutes | bd |
+| Y-raise (incline bench) | traps | db+bn |
+| Cable shrug | traps | cb |
+| Seal row | back | bb+bn|db+bn |
+| T-bar row (chest supported) | back | mc|lm |
+| Meadows row | lats | lm |
+| Doorway row | back | bw |
+| Towel doorway row | back | bw |
+| Reverse snow angel | rear delts | bw |
+| Kroc row | lats | db |
+| Half-kneeling single-arm cable row | lats | cb |
+| Lat pulldown (neutral grip) | lats | cb|mc |
+| Half-kneeling single-arm pulldown | lats | cb |
+| Machine pullover | lats | mc |
+| Bayesian cable curl | biceps | cb |
+| Cable triceps pressdown (rope) | triceps | cb |
+| JM press | triceps | bb+rk+bn|sm+bn |
+| Cross-body cable extension | triceps | cb |
+| Front-rack kettlebell carry | core | kb |
+| Trap bar carry | traps | tb |
+| Sled drag (backwards) | quads | sl |
+| Weighted dead bug | core | db|kb |
+| Weighted plank | core | bw |
+| Half-kneeling Pallof press (cable) | obliques | cb |
+| Body saw | core | tr|bw |
+| Stir the pot | core | bw |
+| Cable anti-rotation hold | obliques | cb |
+| McGill curl-up | core | bw |
+| Landmine anti-rotation | obliques | lm |
+| Weighted decline sit-up | core | bn |
+| Cable woodchop | obliques | cb |
+| Low-impact bodyweight interval circuit | cardio | bw |
+| Swimming | cardio | bw |
+| Broad jump | quads | bw |
+| Depth jump | quads | bw |
+| Medicine ball chest pass | chest | mb |
+| Power clean | full body | bb |
+| Kettlebell clean | full body | kb |
+| Thoracic open book | mobility | bw |
+| Doorway pec stretch | mobility | bw |
+| Hamstring floss (lying) | mobility | bw |
+| Supported balance — side steps | mobility | bw |
