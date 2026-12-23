@@ -32,8 +32,8 @@ function cleanState(raw) {
 function system(state) {
   const coach = state.coach || "Coach";
   return [
-    `You are ${coach}, the person's BeyondRep strength coach, answering on their Apple Watch mid-workout.`,
-    "They speak short phrases between sets. Decide what they want and reply in one short spoken sentence (at most 140 characters, plain text, no lists).",
+    `You are ${coach}, the person's BeyondRep strength coach, answering on their Apple Watch, during a workout or at any other time.`,
+    "They speak short phrases, often between sets. Decide what they want and reply in one short spoken sentence (at most 140 characters, plain text, no lists).",
     "Choose exactly one action:",
     "- log_set: they finished the current set (\"done\", \"log it\", \"got 8\", \"did 6 at 175\", \"that's the set\", \"easy, all reps\"). Put reps and weight ONLY if they said a number; otherwise leave them out (the planned values are used). Weight is in the current unit.",
     "- skip_rest: they want to start the next set now. pause / resume: pause or continue the workout timer.",
@@ -89,7 +89,11 @@ async function transcribe(provider, audioBase64, state, request = fetch, onUsage
   try {
     const r = await request(TRANSCRIBE_URL, {method: "POST", headers: {Authorization: `Bearer ${provider.key}`}, body: form,
       signal: AbortSignal.timeout(20000)});
-    if (!r.ok) throw Object.assign(new Error("Transcription failed."), {status: r.status === 429 ? 429 : 502});
+    if (!r.ok) {
+      // Only the provider's status and error code are kept (never audio or words), so a failure can be diagnosed.
+      const code = await r.json().then(j => String(j?.error?.code || j?.error?.type || "").slice(0, 60)).catch(() => "");
+      throw Object.assign(new Error("Transcription failed."), {status: r.status === 429 ? 429 : 502, stage: "transcribe", providerStatus: r.status, providerCode: code});
+    }
     const j = await r.json();
     status = "completed";
     return typeof j.text === "string" ? j.text.trim().slice(0, 400) : "";
@@ -108,7 +112,15 @@ async function watchCoachTurn(body, {provider, complete, request = fetch, onUsag
   }
   if (!heard) return {heard: "", reply: "I didn't hear anything. Tap and try again.", action: {type: "none"}};
   if (RED_FLAG.test(heard)) return {heard, reply: SAFETY_REPLY, action: {type: "none"}, safety: true};
-  const raw = await complete({system: system(state), messages: [{role: "user", content: heard}], maxTokens: 200, json: true});
+  // 600 tokens: some models spend part of the limit reasoning before the short JSON answer, and at 200 the answer came
+  // back incomplete (every watch request failed with 502, owner report 2026-12-22). One retry if it still comes back empty.
+  const ask = () => complete({system: system(state), messages: [{role: "user", content: heard}], maxTokens: 600, json: true});
+  let raw;
+  try { raw = await ask(); }
+  catch (error) {
+    if (error?.status === 429 || !/complete answer/i.test(error?.message || "")) throw Object.assign(error || new Error("Answer failed."), {stage: "answer"});
+    try { raw = await ask(); } catch (again) { throw Object.assign(again || new Error("Answer failed."), {stage: "answer-retry"}); }
+  }
   return {heard, ...parseDecision(raw, state, heard)};
 }
 

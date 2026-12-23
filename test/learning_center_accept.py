@@ -49,8 +49,8 @@ async def main():
         await expect(page.locator("#learnResults a").first).to_contain_text("Scan a meal, barcode or label")
         await page.get_by_label("Search guides").fill("subscription")
         await page.locator("#learnResults a", has_text="Subscription").click()
-        await expect(page.locator(".learn-article")).to_contain_text("Not available yet")
-        await expect(page.locator(".learn-article")).to_contain_text("no paid subscription")
+        await expect(page.locator(".learn-article")).to_contain_text("Partly available")
+        await expect(page.locator(".learn-article")).to_contain_text("Restore Purchases")
         await page.goto(BASE + "/#learn/apple-watch"); await page.wait_for_timeout(300)
         await expect(page.locator(".learn-article")).to_contain_text("Needs the installed iPhone app")
         assert "apple-watch" in (await progress(page))["read"], "opening a guide records it as read"

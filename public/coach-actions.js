@@ -2061,6 +2061,13 @@
   const itemName = (item, library) => item.ex || library.find(x => x.id === item.exId)?.n || item.exId;
 
   // Replace one exercise. Sets and reps carry over; the old load does not (different movement, different strength).
+  // Two exercise names share a real word ("Back squat" / "Dumbbell split squat"), ignoring equipment words.
+  function sharesNameWord(a, b) {
+    const words = n => new Set(String(n || "").toLowerCase().split(/[^a-z]+/).map(w => w.replace(/s$/, ""))
+      .filter(w => w.length >= 4 && !["barbell", "dumbbell", "cable", "machine", "kettlebell", "single", "seated", "standing"].includes(w)));
+    const x = words(a);
+    return [...words(b)].some(w => x.has(w));
+  }
   function planReplace(program, {fromId, toId, scope, currentWeek, week = currentWeek, dow = null, validateMovement,
     conversion = null}, library) {
     const to = library.find(x => x.id === toId), from = library.find(x => x.id === fromId);
@@ -2123,7 +2130,15 @@
           before, after:`${to.n} ${item.sets}×${item.reps} · start by feel`});
       }
     }
-    if (!count) return {invalid:`${from.n} isn’t in ${scope === "program" ? "the rest of your program" : "that part of your plan"}.`};
+    if (!count) {
+      // Point to the plan's own lift with the same movement pattern ("squats" when the plan has split squats), so
+      // the answer is a question, not a dead end (run 10, c016). Matched on library data, not on wording.
+      const same = [...new Set(program.blocks.flatMap(bl => (bl.days || []).flatMap(d => (d.items || [])
+        .map(i => library.find(x => x.id === i.exId)).filter(x => x && x.id !== from.id && x.p !== "cardio" && (from.p && x.p === from.p ||
+          from.m && x.m === from.m && sharesNameWord(from.n, x.n))).map(x => x.n))))];
+      const hint = same.length ? ` Did you mean ${same.slice(0, 2).join(" or ")}?` : "";
+      return {invalid:`${from.n} isn’t in ${scope === "program" ? "the rest of your program" : "that part of your plan"}.${hint}`};
+    }
     return {next:{...clone(program), blocks:finish(blocks)}, rows, count, weeks:[a, b]};
   }
 
@@ -2827,7 +2842,7 @@
     let count = 0;
     for (const day of block.days) {
       if (skip.includes(day.dow)) continue;
-      let before = 0, after = 0, changed = false;
+      let before = 0, after = 0, changed = false, lightened = false;
       for (const item of day.items) {
         if (item.kind === "warmup" || item.kind === "cardio" || library.find(x => x.id === item.exId)?.p === "cardio") continue;
         const rowsNow = activeSetTargets(item, units);
@@ -2835,6 +2850,7 @@
         if (!Number.isInteger(n) || n < 1) continue;
         const keep = fewer(n, item.kind === "main"), load = lighter(item.load);
         before += n; after += keep;
+        if (load !== String(item.load ?? "").trim() || rowsNow?.some(r => r.w && r.t === "n")) lightened = true;
         if (keep === n && load === String(item.load ?? "").trim() && !rowsNow?.some(r => r.w && r.t === "n")) continue;
         if (rowsNow) {
           let left = keep;
@@ -2850,7 +2866,7 @@
       }
       if (!changed) continue;
       count++;
-      if (rows.length < 7) rows.push({label:`${day.name} · week ${week}`, before:`${before} working sets`, after:`${after} working sets, about 10% lighter`});
+      if (rows.length < 7) rows.push({label:`${day.name} · week ${week}`, before:`${before} working sets`, after:`${after} working sets (${Math.round((1 - after / before) * 100)}% fewer)${lightened ? "; planned weights about 10% lighter" : ""}`});
     }
     if (!count) return {invalid:skip.length ? `Every workout left in week ${week} is already done or running. Nothing changed.` : `Week ${week} has no strength work to lighten. Nothing changed.`, reason:"nothing"};
     block.name = "Deload";
@@ -4150,7 +4166,11 @@
   // equipment}). The id is stable for the name, so the same request makes the same exercise; the caller saves it to the
   // athlete's custom exercises when the change is applied. Free-text equipment is kept as a note, never as an equipment
   // code, so the athlete's equipment rules still judge the exercise. The library entry is shared by later edits in the same turn.
-  function customExercise(name, spec, library) {
+  // fallbackType: used when the AI named an exercise in no library without describing it (owner, 2026-12-22: Coach
+  // can put in any exercise). Without it the old rule holds: no description, no new exercise.
+  function customExercise(name, spec, library, fallbackType = null) {
+    if ((!spec || typeof spec !== "object" || !["strength", "cardio", "mobility"].includes(spec.type)) && fallbackType)
+      spec = {...(spec && typeof spec === "object" ? spec : {}), type:fallbackType};
     if (!spec || typeof spec !== "object" || !["strength", "cardio", "mobility"].includes(spec.type)) return null;
     const n = String(name).replace(/[\p{Cc}<>]/gu, "").trim().slice(0, 60);
     const id = "c-" + normalize(n).replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 48);
@@ -4244,7 +4264,7 @@
       if (op.op === "note") { const n = String(op.note || "").slice(0, 4000); rows.push({label:"Note", before:next.workoutNote || "", after:n || "(none)"}); next.workoutNote = n; continue; }
       if (op.op === "time") { rejected.push("time is resolved by the app"); continue; }
       if (op.op === "add_exercise") {
-        const ex = matchReplacement(String(op.exercise || ""), lib, []) || customExercise(String(op.exercise || ""), op.newExercise, lib);
+        const ex = matchReplacement(String(op.exercise || ""), lib, []) || customExercise(String(op.exercise || ""), op.newExercise, lib, op.minutes != null ? "cardio" : "strength");
         if (!ex) { rejected.push(`“${String(op.exercise || "").slice(0, 40)}” isn’t in the exercise library`); continue; }
         const cardio = ex.p === "cardio", e = {uid:uid(), exId:ex.id, name:ex.n, kind:cardio ? "cardio" : "strength", sets:[]};
         const n = cardio ? 1 : Math.round(op.sets ?? 1);
@@ -4262,7 +4282,7 @@
         rows.push({label:"Remove exercise", before:`${label(e)} (${list.length} set${list.length === 1 ? "" : "s"})`, after:"removed"}); continue;
       }
       if (op.op === "replace_exercise") {
-        const ex = matchReplacement(String(op.to || ""), lib, []) || customExercise(String(op.to || ""), op.newExercise, lib);
+        const ex = matchReplacement(String(op.to || ""), lib, []) || customExercise(String(op.to || ""), op.newExercise, lib, e.kind === "cardio" ? "cardio" : "strength");
         if (!ex) { rejected.push(`“${String(op.to || "").slice(0, 40)}” isn’t in the exercise library`); continue; }
         rebuild.set(e.exId, [e.exId, e.loadBasis || ""]); rows.push({label:"Exercise", before:label(e), after:ex.n});
         e.exId = ex.id; e.name = ex.n; rebuild.set(ex.id, [ex.id, ""]); continue;
@@ -4320,7 +4340,7 @@
       return {items:[{ex:label, kind:"warmup", sets:1, reps:`${minutes} min`, load:typeof spec.load === "string" ? spec.load.slice(0, 60) : "Easy", rest:0, ...note}], label:`${label} ${minutes} min`};
     }
     if (!name) return {invalid:"an item has no exercise name"};
-    const ex = matchReplacement(name, library, context) || customExercise(name, spec.newExercise, library);
+    const ex = matchReplacement(name, library, context) || customExercise(name, spec.newExercise, library, cardioMinutesOf(spec) || spec.kind === "cardio" ? "cardio" : "strength");
     if (!ex) return {invalid:`“${name}” isn’t in the exercise library; use a library exercise, or give newExercise {type} to create it`};
     const issue = validateMovement?.(ex);
     if (issue) return {invalid:issue};

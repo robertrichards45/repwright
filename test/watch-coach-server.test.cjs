@@ -84,3 +84,37 @@ test("a set is never logged with numbers the person didn't say (Dot's voice set-
     assert.deepEqual(r.action, {type:"log_set", ...want}, said);
   }
 });
+
+// Owner report 2026-12-22: every watch request failed with 502. The answer now has room (some models reason before
+// the short JSON) and one retry when it comes back incomplete; failures carry the step and provider status for the log.
+test("an incomplete answer is retried once, with a larger token limit, and works outside a workout", async () => {
+  let calls = 0, seen;
+  const complete = async payload => {
+    seen = payload; calls++;
+    if (calls === 1) throw Object.assign(new Error("The AI provider didn’t return a complete answer. Try a shorter request."), {status:502});
+    return '{"action":"none","reply":"Rest days still count. Walk, stretch, and sleep well."}';
+  };
+  const r = await watchCoachTurn({text:"what should I do today", state:{canStart:false}}, {complete});
+  assert.equal(calls, 2);
+  assert.ok(seen.maxTokens >= 600);
+  assert.match(seen.system, /during a workout or at any other time/);
+  assert.equal(r.action.type, "none");
+  assert.match(r.reply, /Rest days/);
+});
+
+test("a second incomplete answer, or a rate limit, fails with the step named; rate limits aren't retried", async () => {
+  let calls = 0;
+  const incomplete = async () => { calls++; throw Object.assign(new Error("didn’t return a complete answer"), {status:502}); };
+  await assert.rejects(watchCoachTurn({text:"hi", state:{}}, {complete:incomplete}), e => e.stage === "answer-retry");
+  assert.equal(calls, 2);
+  calls = 0;
+  const limited = async () => { calls++; throw Object.assign(new Error("rate-limited"), {status:429}); };
+  await assert.rejects(watchCoachTurn({text:"hi", state:{}}, {complete:limited}), e => e.stage === "answer" && e.status === 429);
+  assert.equal(calls, 1);
+});
+
+test("a transcription rejection carries the provider status and error code, never the audio", async () => {
+  const request = async () => ({ok:false, status:400, json:async () => ({error:{code:"unsupported_format", message:"secret detail"}})});
+  await assert.rejects(watchCoachTurn({audio:"AAAA", state:{}}, {provider:{key:"k"}, complete:async () => "{}", request}),
+    e => e.stage === "transcribe" && e.providerStatus === 400 && e.providerCode === "unsupported_format" && e.status === 502 && !/secret/.test(JSON.stringify(e)));
+});

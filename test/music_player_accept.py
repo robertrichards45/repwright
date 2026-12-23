@@ -127,9 +127,17 @@ async def main():
         before = await page.evaluate("()=>probes")
         await page.wait_for_function("n=>probes>n", arg=before, timeout=6000)
         check(True, "the check runs outside a workout too (Settings)")
-        # With Spotify (or any other app) playing, a fallback timer tone never plays as media over it.
-        await page.evaluate("()=>window.dispatchEvent(new CustomEvent('rw-audio-probe',{detail:{id:'push',other:true}}))")
-        protected = await page.evaluate("()=>{const was=window.RW_NATIVE.platform;window.RW_NATIVE.platform='ios';const r=window.__rw.musicProtected();window.RW_NATIVE.platform=was;return r;}")
+        # With Spotify (or any other app) playing, a fallback timer tone never plays as media over it. (The phone's
+        # regular check must report the same music, or its next answer would rightly undo the push.)
+        await page.evaluate("()=>{window.otherPlaying=true;window.dispatchEvent(new CustomEvent('rw-audio-probe',{detail:{id:'push',other:true}}))}")
+        # A routine check already in flight when the push arrived can answer with the old state once; the next one
+        # reports the same music, so wait for the state to settle instead of reading it at that instant (CI flake).
+        probe = "()=>{const was=window.RW_NATIVE.platform;window.RW_NATIVE.platform='ios';const r=window.__rw.musicProtected();window.RW_NATIVE.platform=was;return r===true;}"
+        try:
+            await page.wait_for_function(probe, timeout=10000)
+            protected = True
+        except Exception:
+            protected = await page.evaluate(probe)
         check(protected is True, "another app's music (Spotify, a podcast) is protected from the fallback timer tone")
         check(not errors, f"no page errors {errors}")
         await browser.close()

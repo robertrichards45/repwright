@@ -57,12 +57,14 @@ async def run_case(structured):
             await expect(replies.nth(prior)).to_be_visible()
             return replies.nth(prior) if not structured else replies.filter(has_text="Nothing changed").last if state["ops"]!=OPS else replies.filter(has=page.locator("[data-act=coachChangeConfirm]")).last
         state["ops"]=[OPS[0],{**OPS[1],"exercise":"Nonexistent bike"}]
-        failed=await send()
-        await expect(failed).to_contain_text("Nothing changed")
-        await expect(failed).to_contain_text("Nonexistent bike")
-        await expect(page.locator("[data-act=coachChangeConfirm]")).to_have_count(0)
+        # Owner direction (2026-12-22): an exercise in no library is created as the person's own and offered
+        # for review like any other change. Nothing is saved before Save; Cancel leaves the plan as it was.
+        await send()
+        offered=replies.filter(has=page.locator("[data-act=coachChangeConfirm]")).last
+        await expect(offered).to_contain_text("Nonexistent bike")
         assert await read()==before
-        if not structured: assert state["repairs"]>=1, state
+        await offered.locator("[data-act=coachChangeCancel]").click()
+        assert await read()==before
         state["ops"]=OPS
         review=await send()
         await expect(review).to_contain_text("Tomorrow only",ignore_case=True)
@@ -80,7 +82,7 @@ async def run_case(structured):
             ("treadmill-run",1,"15 min",0),("spin-bike-steady",1,"10 min",0),("spin-bike-steady",1,"10 min",0),("spin-bike-steady",1,"10 min",0),("spin-bike-intervals",10,"30 s hard",60)]
         await undo.click()
         await page.wait_for_function("async original=>JSON.stringify((await RWDB.get('programs','fixture')).blocks)===JSON.stringify(original)",arg=before["blocks"])
-        if not structured: assert state["repairs"]>=1, state
+        # No repair round is needed now: the unknown exercise is offered for review instead of refused.
         if structured:
             stale = await send()
             changed = await page.evaluate("""async()=>{

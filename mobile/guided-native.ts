@@ -311,6 +311,42 @@ export async function listenOnce(dispatch: (result: ListenResult) => void, prese
   }
 }
 
+// Plays a sound file already on the phone (Coach's rest-over line) the same way as a Coach cue: other music is
+// lowered while it plays and comes back after. Ignores the silent switch, unlike a notification sound.
+export async function playCoachSoundFile(path: string) {
+  if (stopListening || typeof path !== 'string' || !/\/Library\/Sounds\/coach-[A-Za-z0-9-]{1,60}\.caf$/.test(path)) return false;
+  stopCoachWake();
+  wakeNextAt = Date.now() + 1800;
+  stopGuidedPlayback();
+  const id = playbackId;
+  let player: ReturnType<typeof createAudioPlayer> | undefined;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  let subscription: { remove: () => void } | undefined;
+  const cleanup = () => {
+    clearTimeout(timer);
+    subscription?.remove();
+    player?.remove();
+    player = undefined;
+    if (stopPlayer === cleanup) stopPlayer = undefined;
+    if (audioState === 'cue') audioState = 'idle';
+    void setAudioModeAsync({ playsInSilentMode: true, interruptionMode: 'mixWithOthers', allowsRecording: false, shouldPlayInBackground: true }).catch(() => {});
+  };
+  stopPlayer = cleanup;
+  audioState = 'cue';
+  try {
+    await setAudioModeAsync({ playsInSilentMode: true, interruptionMode: 'duckOthers', allowsRecording: false, shouldPlayInBackground: true });
+    if (id !== playbackId || stopListening) { cleanup(); return false; }
+    player = createAudioPlayer(path.startsWith('file://') ? path : `file://${path}`);
+    subscription = player.addListener('playbackStatusUpdate', status => { if (status.didJustFinish) cleanup(); });
+    timer = setTimeout(cleanup, 15000);
+    player.play();
+    return true;
+  } catch {
+    cleanup();
+    return false;
+  }
+}
+
 export async function playGuidedCue(base64: string, format: 'mp3' | 'wav' = 'mp3') {
   if (
     stopListening ||

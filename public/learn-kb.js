@@ -11,7 +11,7 @@
  * Data and pure functions only: no DOM, no storage. */
 (function (root) {
   "use strict";
-  const KB_VERSION = "2026.12.19";
+  const KB_VERSION = "2026.12.22";
   const A = (id, cat, title, o) => ({id, cat, title, status:"available", needs:null, limits:"", tips:[], refs:[], keywords:[], added:"2026.12.19", ...o});
 
   const CATEGORIES = [
@@ -38,8 +38,8 @@
         "In Settings → Coach settings, give your coach a name and pick a coaching style and voice.",
         "In Settings → Appearance, choose the theme and text size.",
       ],
-      tips:["Your profile and workouts are saved on this phone. There's no BeyondRep account to create."],
-      limits:"Cross-device accounts and sync aren't available yet. To move to a new phone, use a backup (see Privacy, backups and restoring).",
+      tips:["Your profile and workouts are saved on this phone. An account is optional; it adds Coach memory sync and cloud backup."],
+      limits:"Live workout sync between devices isn't available yet. To move to a new phone, use a cloud backup or a backup file (see Privacy, backups and restoring).",
       route:"profile", routeLabel:"Open Fitness profile", tour:"setup",
       refs:["Fitness profile", "Display units", "Your coach's name", "Theme", "Text size"],
       keywords:["set up", "setup", "get started", "personalize", "profile", "fitness profile", "units", "kilograms", "pounds", "kg", "lb", "account", "sign up", "create account", "theme", "dark mode", "text size", "coach name", "rename coach"]}),
@@ -361,24 +361,31 @@
 
     // ---- Account, privacy, data
     A("subscription", "account", "Subscription and purchases", {
-      summary:"BeyondRep has no paid subscription yet, so there's nothing to buy, cancel or restore.",
-      steps:["There's no subscription to manage today. If paid plans arrive, this guide will explain how to manage them."],
-      status:"not-available", route:"help", routeLabel:"Open Help & status",
-      refs:["BeyondRep has no paid subscription yet"],
-      keywords:["subscription", "cancel subscription", "billing", "payment", "purchase", "restore purchase", "premium", "price", "refund", "manage subscription"]}),
+      summary:"BeyondRep is free during the beta, with every feature included. After the App Store release, Essential stays free and Pro and Elite become monthly subscriptions bought through Apple.",
+      steps:[
+        "Open More → Subscription & account deletion to see your current access and the plans.",
+        "After the beta, in the installed iPhone app, tap Subscribe Pro or Subscribe Elite. Apple shows the price and terms before you confirm.",
+        "Moving to a new phone or reinstalling? Tap Restore Purchases.",
+        "To cancel, use your Apple account's subscription settings (iPhone Settings → your name → Subscriptions).",
+      ],
+      limits:"During the beta the Subscribe and Restore buttons are hidden and nothing is charged; the steps above apply once paid plans start. Purchases will work only in the installed iPhone app. Subscriptions are still being certified for the App Store release.",
+      status:"partial", needs:"native", route:"subscriptions", routeLabel:"Open Subscription & account", added:"2026.12.22",
+      refs:["Restore Purchases", "Subscribe Pro", "Subscribe Elite", "Subscription & account deletion"],
+      keywords:["subscription", "cancel subscription", "billing", "payment", "purchase", "restore purchase", "premium", "price", "refund", "manage subscription", "pro", "elite", "upgrade"]}),
     A("privacy-backups", "account", "Privacy, backups and restoring", {
       summary:"Your workouts, plans and food log stay on this phone. Back them up so you can restore them.",
       steps:[
         "Open Settings → Your data and tap Save backup to Files. Keep the file somewhere safe, like iCloud Drive.",
         "To restore on this or a new phone, tap Restore from Files and pick the backup. It merges plans, workouts and custom tests.",
+        "For automatic copies, sign in and tap Turn on cloud backup in the same place. After each workout a copy goes to your account. To bring it back, tap Restore from cloud.",
         "Progress photos have their own password-encrypted backup in Progress photos.",
         "AI features send only what each feature needs, and only after you allow it in Settings → AI features.",
         "Share anonymous diagnostics sends technical failure facts, never your workouts, food or what you say.",
       ],
       tips:["Back up before deleting the app or clearing its data."],
       route:"settings", routeLabel:"Open Settings", tour:"backup",
-      refs:["Save backup to Files", "Restore from Files", "Share anonymous diagnostics", "Your data"],
-      keywords:["backup", "back up", "restore", "new phone", "transfer", "export data", "privacy", "my data", "delete data", "data stored", "diagnostics", "move to new phone"]}),
+      refs:["Save backup to Files", "Restore from Files", "Turn on cloud backup", "Restore from cloud", "Share anonymous diagnostics", "Your data"],
+      keywords:["backup", "cloud backup", "lost phone", "back up", "restore", "new phone", "transfer", "export data", "privacy", "my data", "delete data", "data stored", "diagnostics", "move to new phone"]}),
 
     // ---- Troubleshooting
     A("troubleshooting", "help", "Troubleshooting", {
