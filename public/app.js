@@ -68,7 +68,7 @@ function defaultPrescriptionFor(x) {
 }
 
 /* ================= state ================= */
-const SETTINGS0 = {coachAutoApply:true, workoutDayStart:"00:00",announceRecords:false, intervalCountdown:true, units:"lb", cardioDistanceDefault:"", profileHeightUnit:"", profileWeightUnit:"", bar:45, plates:[45,35,25,15,10,5,2.5], restDefault:90, showRpe:false, sound:true, vibrate:true, notify:false, aiConsent:false, aiConsentProvider:null, liveVoiceConsent:false, coachWakeEnabled:false, aiPass:"", bodyOn:true, nutritionOn:true, voiceCues:true};
+const SETTINGS0 = {coachAutoApply:true, workoutDayStart:"00:00",announceRecords:false, intervalCountdown:true, units:"lb", cardioDistanceDefault:"", profileHeightUnit:"", profileWeightUnit:"", bar:45, plates:[45,35,25,15,10,5,2.5], restDefault:90, showRpe:false, sound:true, restVoice:true, vibrate:true, notify:false, aiConsent:false, aiConsentProvider:null, liveVoiceConsent:false, coachWakeEnabled:false, aiPass:"", bodyOn:true, nutritionOn:true, voiceCues:true};
 // Public release notes list only behavior available in this build. Change the id for a new edition.
 const PREVIOUS_RELEASE=Object.freeze({
   id:"workout-tools-2026-12-07",
@@ -553,9 +553,14 @@ async function disconnectAIOnDevice(){
 /* ================= native iPhone shell bridge (no-ops in a browser) ================= */
 const NATIVE = () => !!window.ReactNativeWebView;
 let nativeGuidedCaptureId=null, privateWorkoutDictation=null, completedRecapVoice=null, completedRecapSpeech=null;
+// When the iPhone app will say "rest is over" in Coach's voice for the current rest (0 when it won't).
+let restVoiceAt=0;
 function native(msg) {
   try {
     if(!window.ReactNativeWebView)return false;
+    // Every rest timer asks the iPhone app for Coach's spoken "rest is over" (Settings › Logger can turn it off).
+    if(msg.type==="restStart")msg={...msg,voice:S.settings.restVoice!==false};
+    if(msg.type==="restStart"||msg.type==="restCancel")restVoiceAt=0;   // until the app answers for the new rest
     if(msg.type==="guidedListen")stopCompletedRecapSpeech();
     if(appLoaded&&["guidedListen","guidedCue"].includes(msg.type))stopCoachWakeBridge();
     window.ReactNativeWebView.postMessage(JSON.stringify(msg));
@@ -7480,6 +7485,10 @@ function timerSignal(frequency,signal,diagnostic=false,stillOwned,onComplete,sou
   }
   return chime;
 }
+window.addEventListener?.("rw-rest-voice",event=>{
+  const d=event.detail||{};
+  restVoiceAt=d.voice===true&&Number.isFinite(d.at)?d.at:0;
+});
 function invalidateRestCompletion() {
   restCompletion?.controller?.abort();
   restCompletion=null;
@@ -7514,6 +7523,7 @@ function restCompletionText(workout) {
     hidden:" The in-app chime didn’t play while BeyondRep was away or paused.",
     unavailable:" BeyondRep couldn’t start the chime.",
     musicProtected:" Chime skipped to protect music.",
+    voiced:" Coach told you.",
     elapsedSaved:" This saved timer had already ended. The app will not replay its chime."
   };
   return "Rest is over." + (details[receipt.outcome] || "");
@@ -7527,6 +7537,17 @@ function drawRestCompletion() {
 }
 function restDone(inApp=true,natural=false) {
   invalidateRestCompletion();
+  // The iPhone app said Coach's voice announces this rest's end (the rest notification plays it): no chime and no
+  // second spoken cue on top of it; the vibration stays (owner request 2026-12-22).
+  const voiced=natural&&inApp&&restVoiceAt>0&&Math.abs(Date.now()-restVoiceAt)<4000&&S.settings.restVoice!==false;
+  if(voiced){
+    restVoiceAt=0;
+    const receipt=restCompletion={workout:ACTIVE,outcome:"voiced",controller:null};
+    drawRestCompletion();
+    if(guide.enabled())void guide.nextCue(true,true);
+    if(S.settings.vibrate&&window.RW_NATIVE?.platform==="ios"&&NATIVE())haptic("success");
+    return;
+  }
   const controller=inApp?new AbortController():null;
   const receipt = restCompletion = {workout:ACTIVE,outcome:inApp?null:"hidden",controller};
   drawRestCompletion();
@@ -15215,7 +15236,7 @@ VIEWS.settings = () => { const st = S.settings; const tg = (k, l) => `<label cla
   <p class="small mute">Profile units only affect how you enter and see height and weight in Fitness profile. They don’t change saved measurements, lifting units, or the units on the Body screen.</p>
   <b>Plates you own (lb)</b><div class="checks">${[55,45,35,25,15,10,5,2.5,1.25].map(p => `<label><input type="checkbox" data-plate="${p}" ${st.plates.includes(p) ? "checked" : ""}> ${p}</label>`).join("")}</div></div>
   <div class="card stack"><h3>Travel / hotel equipment</h3><div class="checks">${["db","bd","kb","bk","tm","el","cb","mc","pb"].map(k => `<label><input type="checkbox" data-travel="${k}" ${equipFor("travel").includes(k) ? "checked" : ""}> ${esc(RW.EQUIP[k])}</label>`).join("")}</div></div>
-  <div class="card stack"><h3>Logger</h3>${tg("showRpe", "Show RPE column")}${tg("sound", "Timer chimes")}${tg("intervalCountdown", "Count down the last 3 seconds of cardio intervals out loud")}<p class="small mute">Quiet, On demand, or a selected Coach voice without phone readback use countdown ticks instead of spoken numbers. Timer chimes must be on for ticks.</p>${tg("announceRecords", "Say new records out loud when I finish")}<p class="small mute">Record announcements follow your phone voice settings. New records still appear in the workout recap.</p>${tg("vibrate", "Vibrate when workout timers end")}${(NATIVE() ? `<p class="small mute" style="margin:0">The iPhone app can send rest alerts while locked if notifications are allowed. Check BeyondRep in iPhone Settings if an alert is silent.</p>` : tg("notify", "Rest notification when the app is in the background (where supported)"))}${tg("voiceCues", "Voice cues in camera coach")}</div>
+  <div class="card stack"><h3>Logger</h3>${tg("showRpe", "Show RPE column")}${tg("sound", "Timer chimes")}${NATIVE()?tg("restVoice", "Coach says when rest is over (lowers your music, then brings it back)"):""}${tg("intervalCountdown", "Count down the last 3 seconds of cardio intervals out loud")}<p class="small mute">Quiet, On demand, or a selected Coach voice without phone readback use countdown ticks instead of spoken numbers. Timer chimes must be on for ticks.</p>${tg("announceRecords", "Say new records out loud when I finish")}<p class="small mute">Record announcements follow your phone voice settings. New records still appear in the workout recap.</p>${tg("vibrate", "Vibrate when workout timers end")}${(NATIVE() ? `<p class="small mute" style="margin:0">The iPhone app can send rest alerts while locked if notifications are allowed. Check BeyondRep in iPhone Settings if an alert is silent.</p>` : tg("notify", "Rest notification when the app is in the background (where supported)"))}${tg("voiceCues", "Voice cues in camera coach")}</div>
   ${workoutReminderSettings()}
   ${premiumBridge.musicSourceSettingsMarkup()}
   <div class="card stack"><h3 id="settingsAppearance" tabindex="-1">Appearance &amp; Layout</h3>

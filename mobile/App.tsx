@@ -12,11 +12,11 @@ import * as Sharing from 'expo-sharing';
 import { File, Paths } from 'expo-file-system';
 import Constants from 'expo-constants';
 import { outdoorRunCommand } from './run-native';
-import { nativeMusicAvailable, otherAudioPlaying, onOtherAudio, nativeMusicCommand } from './music-native';
+import { nativeMusicAvailable, otherAudioPlaying, onOtherAudio, nativeMusicCommand, renderCoachSound } from './music-native';
 import { nativeLiveActivityAvailable, syncLiveActivity, liveActivityEnabled } from './live-activity-native';
 import { nativeWatchAvailable, sendToWatch, sendWatchVoiceConfig, watchVoiceAvailable, onWatchAction, watchStatus, watchSendCause, takePendingWatchActions, watchQueueAvailable, onWatchActionsPending, onWatchHeartRate, startWatchWorkout, watchCoachAvailable, onWatchCoachRequest, completeWatchCoach, answerWatchCoachDirect, type WatchCoachContext, watchCoachVoiceAvailable, onWatchCoachVoice, completeWatchCoachVoice, clearWatchCoachVoice } from './watch-native';
 import { isHealthDataAvailable, requestAuthorization, queryQuantitySamples, saveWorkoutSample, WorkoutActivityType, authorizationStatusFor, deleteObjects, queryWorkoutSamples } from '@kingstinct/react-native-healthkit';
-import { listenOnce, playGuidedCue, stopGuidedNative, stopGuidedPlayback, listenForCoachWake, stopCoachWake, requestCoachWakePermission, resetWakeBackoff } from './guided-native';
+import { listenOnce, playGuidedCue, playCoachSoundFile, stopGuidedNative, stopGuidedPlayback, listenForCoachWake, stopCoachWake, requestCoachWakePermission, resetWakeBackoff } from './guided-native';
 import { purchaseSubscription, restoreSubscriptions } from './storekit-native';
 
 const APP_URL: string = (Constants.expoConfig?.extra as any)?.appUrl;
@@ -37,20 +37,43 @@ const WATCH_HEALTH: boolean = WATCH && (Constants.expoConfig?.extra as any)?.wat
 const APP_ORIGIN = (() => { try { return new URL(APP_URL).origin; } catch { return ''; } })();
 
 Notifications.setNotificationHandler({
-  handleNotification: async () => ({ shouldShowBanner: true, shouldShowList: true, shouldPlaySound: true, shouldSetBadge: false }),
+  handleNotification: async notification => {
+    // Rest is over with BeyondRep open: Coach says it through the app (other music is lowered, then comes back, and
+    // the silent switch doesn't mute it) instead of the notification sound; the banner still shows.
+    const data = notification.request.content.data as { kind?: unknown; coachSound?: unknown } | undefined;
+    if (data?.kind === 'rest' && typeof data.coachSound === 'string' && AppState.currentState === 'active' &&
+        await playCoachSoundFile(data.coachSound).catch(() => false)) {
+      return { shouldShowBanner: true, shouldShowList: true, shouldPlaySound: false, shouldSetBadge: false };
+    }
+    return { shouldShowBanner: true, shouldShowList: true, shouldPlaySound: true, shouldSetBadge: false };
+  },
 });
 
+// What Coach says when rest is over: the next exercise when the app knows it.
+function restLine(title: string) {
+  const name = title.replace(/[^\p{L}\p{N} ,.'’()&+\/-]/gu, ' ').replace(/\s+/g, ' ').trim().slice(0, 80);
+  return name ? `Rest is over. Next up, ${name}.` : 'Rest is over. Time for your next set.';
+}
+
 let restNotificationId: string | null = null;
-async function scheduleRest(seconds: number, title: string) {
+type RestVoice = { at: number; voice: boolean };
+async function scheduleRest(seconds: number, title: string, voice = false): Promise<RestVoice | null> {
   await cancelRest();
   const perm = await Notifications.getPermissionsAsync();
   let ok = perm.granted;
   if (!ok && perm.canAskAgain) ok = (await Notifications.requestPermissionsAsync()).granted;
-  if (!ok || seconds < 3) return;
+  if (!ok || seconds < 3) return null;
+  const at = Date.now() + Math.round(seconds) * 1000;
+  // Coach's voice as the notification sound (owner request 2026-12-22): it plays over music, which iPhone lowers
+  // and then brings back, also with the screen locked. If it can't be made in time, the usual alert sound plays.
+  const coachSound = voice ? await renderCoachSound(restLine(title), `coach-rest-${at}`) : null;
+  const sound = coachSound ? coachSound.split('/').pop() ?? true : true;
   restNotificationId = await Notifications.scheduleNotificationAsync({
-    content: { title: "Rest's over", body: title ? `Next set: ${title}` : 'Time for your next set.', sound: true },
-    trigger: { type: Notifications.SchedulableTriggerInputTypes.TIME_INTERVAL, seconds: Math.round(seconds) },
+    content: { title: "Rest's over", body: title ? `Next set: ${title}` : 'Time for your next set.', sound,
+      data: coachSound ? { kind: 'rest', coachSound } : { kind: 'rest' } },
+    trigger: { type: Notifications.SchedulableTriggerInputTypes.TIME_INTERVAL, seconds: Math.max(1, Math.round((at - Date.now()) / 1000)) },
   });
+  return { at, voice: !!coachSound };
 }
 // Workout reminders as phone notifications, so they arrive when BeyondRep is closed. The web app sends the
 // next two weeks of reminder times whenever the schedule changes; earlier reminders are replaced, never doubled.
@@ -466,7 +489,12 @@ export default function App() {
         case 'keepAwake':
           if (m.on) await activateKeepAwakeAsync('workout'); else deactivateKeepAwake('workout');
           break;
-        case 'restStart': await scheduleRest(Number(m.seconds) || 0, String(m.title || '')); break;
+        case 'restStart': {
+          // Tells the web app whether Coach's voice will announce the end of this rest, so it doesn't also chime.
+          const rest = await scheduleRest(Number(m.seconds) || 0, String(m.title || ''), m.voice === true);
+          if (ready.current) emitGuided('rw-rest-voice', rest ?? { at: 0, voice: false });
+          break;
+        }
         case 'restCancel': await cancelRest(); break;
         case 'workoutReminders':
           if (e.nativeEvent.url?.split('#')[0] === APP_URL) emitGuided('rw-native-result', { op: 'reminders.schedule', ...(await scheduleWorkoutReminders(m.items)) });
