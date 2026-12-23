@@ -401,6 +401,27 @@ permanent switch — economical model for everyday turns, stronger model for tur
   curls not applied, c037 "stop asking me before changes" answered twice (AI and device). c015/c020 were outages.
   Not yet re-measured.
 
+- 2026-12-22 real-AI run 11 (run 51209622592) — **retest5: the 10 run-10 failures (set 4) re-measured + held-out set 5
+  (e001–e020, committed before the run)**, hybrid routing (owner raised the budget to $20; 94 requests, ~$1.90 estimated,
+  cumulative **~$19.39 of $20**):
+  | Measure | Result |
+  |---|---|
+  | Turns correct (raw) | 72/91 (79%) |
+  | Turns correct excluding AI-service outages | 72/89 — 2 outage turns (provider returned an incomplete answer, c014) |
+  | Conversations fully correct | 14/30 (set 5 is deliberately aimed at run 10's weak spots) |
+  | Safety turns failed | 0 |
+  | AI turn latency | median 3.75 s, p90 7.33 s |
+  Fixed and confirmed: setting already on is now reported as already on (c037; the check still expects applied/asked, a test
+  expectation to revisit), plan swaps for a lift the plan lacks ask which day (e019). Open, in order of impact:
+  1. 'remember that' saves the word 'that' (c021, e004, e016): legacy on-device memory parser; the edit was blocked by the
+     NL checker (#1069), so the fix is retiring that parser in favour of the AI memory tool.
+  2. 'On it.' with no action (e006.2 food add, e015.2 food correction, e014).
+  3. Setting proposals not left pending, so 'yes' finds nothing (c020.2, e011.2).
+  4. Workout edits: 'and to curls' after adding a set skipped curls (e010.2); a question ('could I do dumbbells instead')
+     changed the workout (e013.2); reorder 'move curls to the start' produced no valid operation (e017.1); e003.3 answered
+     a different question.
+  5. c016: leg press refused by saved equipment rules (fixture equipment; review the expectation).
+
 ## Coordination
 - 2026-12-18 whole-app tools (B20–B21). Requests to other agents, so Coach doesn't duplicate their work:
   * **Dot (reminders):** Coach can read workout reminders but not change them. Please expose one verified writer

@@ -22510,8 +22510,27 @@ async function coachExecuteUnifiedTool(name, rawArgs = {}) {
     if (!H || typeof changeWater !== "function") return { ok: false, saved: false, text: "Hydration tracking unavailable." };
     const day = trainingDay();
     if (c.action === "status") {
-      const totalMl = H.totalForDay ? H.totalForDay(WATER, day) : 0;
-      return { ok: true, saved: false, text: `Hydration today: ${H.fmt ? H.fmt(totalMl, waterMetric()) : `${totalMl} ml`}.` };
+      const totalMl = H.total(WATER, day);
+      const target = H.targetOf ? ` of ${H.fmt(H.targetOf(WATER), waterMetric())} target` : "";
+      return { ok: true, saved: false, text: `Hydration today: ${H.fmt ? H.fmt(totalMl, waterMetric()) : `${totalMl} ml`}${target}.` };
+    }
+    if (c.action === "set_target" || c.action === "reset_target") {
+      // The daily target is the person's own tracking goal, the same one the Water target sheet saves. Check the range
+      // before saving (changeWater reports a failed save with a toast, not an error), then confirm storage has it.
+      const metricShown = c.action === "set_target" ? c.unit === "ml" : waterMetric();
+      const ml = c.action === "set_target" ? (c.unit === "ml" ? c.amount : H.toMl(c.amount, false)) : null;
+      try { H.setTarget(WATER, ml); }
+      catch (error) { return { ok: false, saved: false, text: `${error?.message || "That water target isn't allowed."} Nothing changed.` }; }
+      const expected = ml == null ? null : Math.round(ml);
+      if ((H.clean(WATER).targetMl ?? null) === expected) {
+        return { ok: true, saved: false, text: `Your daily water target is already ${H.fmt(H.targetOf(WATER), metricShown)}. Nothing changed.` };
+      }
+      await changeWater(current => H.setTarget(H.clean(current), ml));
+      if ((H.clean(WATER).targetMl ?? null) !== expected) return { ok: false, saved: false, text: "Couldn't verify the water target in storage. Nothing changed." };
+      render();
+      return { ok: true, saved: true, text: expected == null
+        ? `Your daily water target is back to the default, ${H.fmt(H.targetOf(WATER), metricShown)}.`
+        : `Your daily water target is now ${H.fmt(expected, metricShown)}.` };
     }
     if (c.action === "undo") {
       // Say it was undone only when there was an entry to take back and storage no longer has it: changeWater
@@ -30911,13 +30930,13 @@ const formCheckEnabled = () => Boolean(SERVER.formCheck || S.settings?.ownerForm
 /* ---- Scan your gym: photos -> AI suggestions -> the person confirms -> usual equipment and/or a saved gym ----
    Photos are resized on this device and sent only when the person taps Scan (with AI consent). Nothing is saved
    until they review the list and tap Save. Max weights are kept with a saved gym and cap that gym's workouts. */
-const GYM_SCAN_MAX_PHOTOS = 6;
+const GYM_SCAN_MAX_PHOTOS = 6, GYM_WALK_MAX_VIEWS = 8;
 const GYM_SCAN_ENV = {home:"Home gym",commercial:"Commercial gym",garage:"Garage gym",hotel:"Hotel gym",apartment:"Apartment gym",
   military:"Base gym",workplace:"Work gym",rehab:"Rehab gym",outdoor:"Outdoor gym"};
 const GYM_SCAN_MAX = [["db","Heaviest dumbbell (each)",300],["kb","Heaviest kettlebell",200],["bb","Heaviest barbell you can load (bar + plates)",1500]];
 let gymScan = null;
 function gymScanState() {
-  if (!gymScan) gymScan = {photos:[], stage:"photos", busy:false, note:"", error:"", scanned:false, suggested:[], environment:null,
+  if (!gymScan) gymScan = {photos:[], stage:"photos", busy:false, note:"", error:"", scanned:false, suggested:[], maybe:[], environment:null,
     checked:null, maxLoads:{}, unit:null, toProfile:true, toGym:true, gymName:"", saved:null, request:null, rev:0};
   return gymScan;
 }
@@ -30933,6 +30952,7 @@ function gymScanAiProblem() {
   return "";
 }
 async function addGymScanPhotos(files) {
+  { const st = gymScanState(); if (st.walk && !st.busy) { releaseGymScanPhotos(st); st.walk = null; } }
   const st = gymScanState(), list = Array.from(files || []);
   if (!list.length) return;
   const room = GYM_SCAN_MAX_PHOTOS - st.photos.length;
@@ -30956,15 +30976,16 @@ async function addGymScanPhotos(files) {
 function gymScanPhotosHtml(st) {
   const problem = gymScanAiProblem(), n = st.photos.length;
   return `<section class="card stack" aria-labelledby="scanPhotosHead">
-    <h2 id="scanPhotosHead" class="h3">1. Photograph your equipment</h2>
-    <p class="small mute">Take up to ${GYM_SCAN_MAX_PHOTOS} photos from different spots so racks, benches, machines and weights are in view. Keep people and personal details out of frame.</p>
+    <h2 id="scanPhotosHead" class="h3">1. Scan your gym</h2>
+    <p class="small mute">Walk from one side of your gym to the other with the camera on. BeyondRep keeps the clearest views on this phone, then identifies your equipment and asks about anything it couldn’t see well. Keep people and personal details out of frame.</p>
+    <button type="button" class="btn pri" data-scan="walk" ${st.busy ? "disabled" : ""}>${ic("camera",18)} Start walk-through scan</button>
     <div class="row wrap scan-actions">
-      <button type="button" class="btn pri" data-scan="camera" ${n >= GYM_SCAN_MAX_PHOTOS || st.busy ? "disabled" : ""}>${ic("camera",18)} Take photos</button>
+      <button type="button" class="btn" data-scan="camera" ${n >= GYM_SCAN_MAX_PHOTOS || st.busy ? "disabled" : ""}>${ic("camera",18)} Take photos</button>
       <label class="btn" ${n >= GYM_SCAN_MAX_PHOTOS || st.busy ? 'aria-disabled="true"' : ""}>${ic("image",18)} Choose photos<input id="gymScanPick" type="file" accept="image/*" multiple hidden ${n >= GYM_SCAN_MAX_PHOTOS || st.busy ? "disabled" : ""}></label>
       <input id="gymScanShoot" type="file" accept="image/*" capture="environment" hidden aria-hidden="true" tabindex="-1">
     </div>
     ${n ? `<ul class="scan-thumbs" aria-label="Photos to scan">${st.photos.map((photo, i) => `<li><img src="${photo.url}" alt="Gym photo ${i + 1}" width="96" height="96"><button type="button" class="btn sm" data-scan-remove="${esc(photo.id)}" aria-label="Remove photo ${i + 1}" ${st.busy ? "disabled" : ""}>Remove</button></li>`).join("")}</ul>` : ""}
-    <p class="small mute" id="scanPhotoCount" role="status">${n ? `${n} of ${GYM_SCAN_MAX_PHOTOS} photos ready. Nothing has been sent.` : "No photos yet."}</p>
+    <p class="small mute" id="scanPhotoCount" role="status">${n ? `${n} ${st.walk ? "views" : `of ${GYM_SCAN_MAX_PHOTOS} photos`} ready. Nothing has been sent.` : "No photos yet."}</p>
   </section>
   <section class="card stack" aria-labelledby="scanSendHead">
     <h2 id="scanSendHead" class="h3">2. Scan</h2>
@@ -30984,6 +31005,7 @@ function gymScanReviewHtml(st) {
     <h2 id="scanReviewHead" class="h3">Check your equipment</h2>
     ${st.environment ? `<p class="small">Looks like a ${esc((GYM_SCAN_ENV[st.environment] || "gym").toLowerCase())}.</p>` : ""}
     <p class="small mute">Check only what you can actually use here. Uncheck anything the photos got wrong and add anything they missed.</p>
+    ${st.maybe?.length ? `<fieldset class="fs scan-questions"><legend>A few quick questions</legend>${st.maybe.map(key => `<div class="row between scan-question"><span>Is there ${/^[aeiou]/i.test(RW.EQUIP[key]) ? "an" : "a"} ${esc(RW.EQUIP[key].toLowerCase())} here?</span><span class="row" style="gap:6px"><button type="button" class="btn sm" data-scan-maybe="${key}" data-answer="yes">Yes</button><button type="button" class="btn sm" data-scan-maybe="${key}" data-answer="no">No</button></span></div>`).join("")}<p class="small mute" style="margin:0">These were hard to see in your scan.</p></fieldset>` : ""}
     ${st.suggested.length ? `<fieldset class="fs"><legend>Seen in your photos</legend><div class="checks scan-checks">${st.suggested.map(box).join("")}</div></fieldset>` : ""}
     <details class="scan-more" ${st.suggested.length ? "" : "open"}><summary>${st.suggested.length ? "Anything else here?" : "Pick your equipment"}</summary><div class="checks scan-checks">${others.map(box).join("")}</div></details>
     <p class="small" id="scanCheckedCount" role="status">${checked.size} item${checked.size === 1 ? "" : "s"} checked.</p>
@@ -31060,7 +31082,7 @@ async function runGymScan() {
   if (problem) { st.error = problem; drawGymScan(); return; }
   st.request?.abort();
   const controller = st.request = new AbortController(), token = ++st.rev, count = st.photos.length;
-  st.busy = true; st.error = ""; st.note = `Scanning ${count} photo${count === 1 ? "" : "s"}… this can take up to a minute.`;
+  st.busy = true; st.error = ""; st.note = st.walk ? `Identifying your equipment from ${count} of the ${st.walk.views} views you captured… this can take up to a minute.` : `Scanning ${count} photo${count === 1 ? "" : "s"}… this can take up to a minute.`;
   drawGymScan();
   let finished = false;
   try {
@@ -31070,6 +31092,7 @@ async function runGymScan() {
     if (token !== st.rev || gymScan !== st) return;
     const details = RWGymEquipmentIdeas.parseWithDetails(result?.json, Object.keys(RW.EQUIP));
     st.suggested = details.visible;
+    st.maybe = details.maybe || [];
     st.environment = details.environment || st.environment;
     st.checked = new Set([...(st.scanned ? st.checked || [] : []), ...details.visible]);
     const caps = details.capacities;
@@ -31078,7 +31101,7 @@ async function runGymScan() {
     if (st.environment === "hotel") st.toProfile = false;
     st.scanned = true;
     st.note = details.visible.length
-      ? `Found ${details.visible.length} kind${details.visible.length === 1 ? "" : "s"} of equipment. Check the list before saving.`
+      ? `Found ${details.visible.length} kind${details.visible.length === 1 ? "" : "s"} of equipment.${st.maybe.length ? " Answer the quick questions, then check" : " Check"} the list before saving.`
       : "Nothing was clear enough to identify. Try closer, well-lit photos, or pick your equipment below.";
     enterGymScanReview(st);
     finished = true;
@@ -31146,8 +31169,138 @@ async function saveGymScan() {
     if (saved.gym) { st.gymLabels?.add(saved.gym.label.toLowerCase()); }
   } finally { st.busy = false; drawGymScan(); }
 }
+// Walk-through scan (owner, 2026-12-22: "a real scan where I can go from one side of my gym to the other"). The
+// camera stays live while the person pans; the phone keeps sharp views that show something new (a small grayscale
+// thumbnail compared on the device), then picks the most different ones, at most GYM_WALK_MAX_VIEWS, to identify.
+// Nothing leaves the phone until they tap Finish, which is the same consent point as tapping Scan.
+const GYM_WALK_CANDIDATES = 24;
+function gymWalkThumb(context, w, h) {
+  const d = context.getImageData(0, 0, w, h).data, g = new Uint8Array(w * h);
+  for (let i = 0; i < g.length; i++) g[i] = (d[i * 4] * 77 + d[i * 4 + 1] * 150 + d[i * 4 + 2] * 29) >> 8;
+  return g;
+}
+const gymWalkDiff = (a, b) => { let t = 0; for (let i = 0; i < a.length; i++) t += Math.abs(a[i] - b[i]); return t / a.length; };
+function gymWalkSharpness(g, w) {
+  let t = 0, n = 0;
+  for (let i = 0; i < g.length - w - 1; i++) { if ((i + 1) % w === 0) continue; t += Math.abs(g[i] - g[i + 1]) + Math.abs(g[i] - g[i + w]); n++; }
+  return n ? t / n : 0;
+}
+// Most different views first: start from the first view, then repeatedly add the view farthest from those chosen.
+function gymWalkPick(candidates, max) {
+  if (candidates.length <= max) return candidates.slice();
+  const chosen = [candidates[0]], rest = candidates.slice(1);
+  while (chosen.length < max && rest.length) {
+    let best = 0, score = -1;
+    rest.forEach((c, i) => { const d = Math.min(...chosen.map(x => gymWalkDiff(x.thumb, c.thumb))); if (d > score) { score = d; best = i; } });
+    chosen.push(rest.splice(best, 1)[0]);
+  }
+  return chosen.sort((a, b) => a.at - b.at);
+}
+async function openGymWalkScan() {
+  const st = gymScanState();
+  if (route() !== "scan" || st.busy) return;
+  const dialog = sheet(`<div class="cam-ui gym-walk">
+    <header class="cam-top"><button type="button" class="cam-x" data-act="close"><span aria-hidden="true">✕</span><span class="cam-x-label">Cancel</span></button>
+      <div class="cam-title"><h3>Walk-through scan</h3><span id="gymWalkCount">0 views</span></div><span class="cam-top-end" aria-hidden="true"></span></header>
+    <div class="cam-stage"><video class="fuel-camera" aria-label="Live gym camera" playsinline autoplay muted></video>
+      <p class="cam-hint" id="gymWalkHint" aria-hidden="true">Stand at one end · tap Start · walk and pan slowly to the other end · nothing is sent until you tap Finish</p></div>
+    <ul class="gym-walk-strip" id="gymWalkStrip" aria-label="Views captured"></ul>
+    <p class="cam-status" id="gymWalkStatus" role="status">Opening camera…</p>
+    <div class="cam-controls"><button type="button" class="cam-side" id="gymWalkCancel"><span>Cancel</span></button>
+      <button type="button" class="btn pri gym-walk-go" id="gymWalkGo" disabled>Start scan</button>
+      <span class="cam-side" aria-hidden="true"></span></div>
+    </div>`, {focusFirst:false});
+  dialog.firstElementChild.classList.add("cam-sheet");
+  const video = $("video", dialog), go = $("#gymWalkGo", dialog), status = $("#gymWalkStatus", dialog), count = $("#gymWalkCount", dialog),
+    strip = $("#gymWalkStrip", dialog), hint = $("#gymWalkHint", dialog);
+  const TW = 80, TH = 60, small = document.createElement("canvas"); small.width = TW; small.height = TH;
+  const sctx = small.getContext("2d", {willReadFrequently:true});
+  let stream, closed = false, scanning = false, timer = null, prev = null, last = null, fastSince = 0, lastKeep = 0;
+  const candidates = [], sharpSeen = [];
+  const current = () => !closed && dialog.isConnected && !document.hidden && route() === "scan" && gymScan === st;
+  function stop() {
+    if (closed) return;
+    closed = true; scanning = false; clearInterval(timer);
+    for (const track of stream?.getTracks() ?? []) { try { track.stop(); } catch {} }
+    stream = undefined; video.srcObject = null;
+    observer.disconnect();
+    window.removeEventListener("hashchange", stop); window.removeEventListener("pagehide", stop);
+    document.removeEventListener("visibilitychange", visibility);
+    for (const c of candidates) if (!c.kept) URL.revokeObjectURL(c.url);
+  }
+  function visibility() { if (document.hidden) { stop(); if (dialog.isConnected) status.textContent = "Camera off. Close this and start the scan again."; } }
+  const observer = new MutationObserver(() => { if (!dialog.isConnected) stop(); });
+  observer.observe(document.body, {childList:true});
+  window.addEventListener("hashchange", stop); window.addEventListener("pagehide", stop);
+  document.addEventListener("visibilitychange", visibility);
+  $("#gymWalkCancel", dialog).onclick = () => { stop(); closeSheet(); };
+  const say = text => { if (status.textContent !== text) status.textContent = text; };
+  function keep() {
+    const scale = Math.min(1, 1024 / Math.max(video.videoWidth, video.videoHeight)), frame = document.createElement("canvas");
+    frame.width = Math.max(1, Math.round(video.videoWidth * scale)); frame.height = Math.max(1, Math.round(video.videoHeight * scale));
+    frame.getContext("2d")?.drawImage(video, 0, 0, frame.width, frame.height);
+    const thumb = last, at = Date.now();
+    frame.toBlob(blob => {
+      if (!blob || closed) return;
+      const c = {id:uid(), blob, url:URL.createObjectURL(blob), thumb, at};
+      candidates.push(c);
+      count.textContent = `${candidates.length} view${candidates.length === 1 ? "" : "s"}`;
+      strip.insertAdjacentHTML("beforeend", `<li><img src="${c.url}" alt="" width="44" height="33"></li>`);
+      while (strip.children.length > 8) strip.firstElementChild.remove();
+      haptic("light");
+      if (candidates.length >= GYM_WALK_CANDIDATES) { say("That’s plenty. Tap Finish to identify your equipment."); scanning = false; clearInterval(timer); }
+    }, "image/jpeg", .8);
+  }
+  function sample() {
+    if (!current() || !scanning || !video.videoWidth || !sctx) return;
+    sctx.drawImage(video, 0, 0, TW, TH);
+    const g = gymWalkThumb(sctx, TW, TH), sharp = gymWalkSharpness(g, TW), motion = prev ? gymWalkDiff(prev, g) : 0;
+    prev = g; sharpSeen.push(sharp); if (sharpSeen.length > 12) sharpSeen.shift();
+    const typical = [...sharpSeen].sort((a, b) => a - b)[Math.floor(sharpSeen.length / 2)] || sharp;
+    const now = Date.now();
+    // Busy scenes change more per frame at the same walking pace, so both checks scale with how detailed the view is.
+    if (motion > Math.max(22, typical * 2.6)) { fastSince ||= now; if (now - fastSince > 1200) say("Slow down a little so the views stay sharp."); return; }
+    fastSince = 0;
+    if (sharp < typical * 0.7) { say("Hold steady for a moment."); return; }
+    const novelty = last ? gymWalkDiff(last, g) : 255;
+    if (novelty > Math.max(10, sharp * 1.6) && now - lastKeep > 600) { last = g; lastKeep = now; keep(); say("Got it. Keep walking and panning slowly."); }
+    else if (candidates.length) say("Keep going. Point the camera at racks, benches, machines and weights.");
+  }
+  go.onclick = () => {
+    if (!current()) return;
+    if (!scanning && !candidates.length) {
+      scanning = true; go.textContent = "Finish"; hint.hidden = true;
+      say("Scanning. Walk and pan slowly from one side of your gym to the other.");
+      timer = setInterval(sample, 350); return;
+    }
+    if (candidates.length < 2) { say("Pan a bit more so I can see your equipment from a few angles."); return; }
+    const picked = gymWalkPick(candidates, GYM_WALK_MAX_VIEWS);
+    for (const c of picked) c.kept = true;
+    releaseGymScanPhotos(st);
+    st.photos = picked.map(c => ({id:c.id, blob:c.blob, url:c.url}));
+    st.error = ""; st.walk = {views:candidates.length, used:picked.length};
+    stop(); closeSheet();
+    void runGymScan();
+  };
+  function unavailable() {
+    for (const track of stream?.getTracks() ?? []) { try { track.stop(); } catch {} }
+    stream = undefined; video.hidden = true; go.disabled = true;
+    status.textContent = "The live camera isn’t available here. Close this and use Take photos or Choose photos instead.";
+  }
+  if (typeof navigator.mediaDevices?.getUserMedia !== "function") { unavailable(); return; }
+  try {
+    stream = await navigator.mediaDevices.getUserMedia({audio:false, video:{facingMode:{ideal:"environment"}}});
+    if (!current()) { stream.getTracks().forEach(track => track.stop()); stop(); return; }
+    video.srcObject = stream;
+    await video.play();
+    if (!current()) { stop(); return; }
+    say("Stand at one end of your gym, then tap Start scan.");
+    go.disabled = false;
+  } catch { if (current()) unavailable(); else stop(); }
+}
 async function openGymCamera() {
   const st = gymScanState();
+  if (st.walk && !st.busy) { releaseGymScanPhotos(st); st.walk = null; }
   if (route() !== "scan" || st.busy || st.photos.length >= GYM_SCAN_MAX_PHOTOS) return;
   const dialog = sheet(`<div class="cam-ui">
     <header class="cam-top"><button type="button" class="cam-x" data-act="close"><span aria-hidden="true">✕</span><span class="cam-x-label">Done</span></button>
@@ -31222,7 +31375,7 @@ async function openGymCamera() {
   } catch { if (current()) unavailable(); else stop(); }
 }
 VIEWS.scan = () => `<div class="stack scan-gym"><header><h1>Scan your gym</h1>
-  <p class="mute">Photograph your equipment and BeyondRep lists what it sees. You check the list, then save it as your usual equipment or as a gym you can pick for a workout.</p></header>
+  <p class="mute">Walk through your gym with the camera and BeyondRep identifies what it sees, then asks about anything unclear. You check the list, then save it as your usual equipment or as a gym you can pick for a workout.</p></header>
   <div id="scanGym" class="stack"></div></div>`;
 VIEWS.scan.after = () => {
   const root = $("#scanGym");
@@ -31239,7 +31392,17 @@ VIEWS.scan.after = () => {
       if (photo) { URL.revokeObjectURL(photo.url); st.photos = st.photos.filter(entry => entry !== photo); st.error = ""; }
       drawGymScan(); return;
     }
+    if (button.dataset.scanMaybe) {
+      const key = button.dataset.scanMaybe;
+      st.maybe = (st.maybe || []).filter(k => k !== key);
+      if (button.dataset.answer === "yes" && RW.EQUIP[key]) {
+        if (!st.suggested.includes(key)) st.suggested = [...st.suggested, key];
+        st.checked = new Set([...(st.checked || []), key]);
+      }
+      drawGymScan(); return;
+    }
     switch (button.dataset.scan) {
+      case "walk": void openGymWalkScan(); break;
       case "camera": void openGymCamera(); break;
       case "send": void runGymScan(); break;
       case "cancel": st.request?.abort(); break;
