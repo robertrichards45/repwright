@@ -30,6 +30,18 @@
   const REMINDER_ACTIONS = ["enable", "disable", "set_window", "set_days", "status"];
   const GYM_ACTIONS = ["list", "switch", "today_equipment", "status", "equipment_limit"];
   const AUTONOMY_LEVELS = ["recommend", "adaptive", "advanced"];
+  // The profile's own vocabularies (RW.FITNESS_GOALS, RW.TRAINING_LEVELS, RW.EQUIP, FITNESS_LIMITS): a profile save
+  // only stores these keys, so a free-text "hypertrophy" or "dumbbells" can never land in the saved profile.
+  const PROFILE_GOALS = ["general", "fatloss", "muscle", "bodybuilding", "strength", "powerlifting", "conditioning", "consistency"];
+  const PROFILE_EXPERIENCE = ["new", "returning", "intermediate", "experienced", "advanced", "competitive", "professional"];
+  // A goal or level may arrive with spaces, underscores or hyphens in its key ("fat loss", "fat_loss"); that spelling
+  // resolves to the one key, and anything else is refused with the list of keys.
+  const profileKey = (value, keys) => {
+    const compact = String(value ?? "").trim().toLowerCase().replace(/[\s_-]+/g, "");
+    return keys.find(k => k === compact) || null;
+  };
+  const PROFILE_EQUIPMENT = ["bb", "rk", "bn", "db", "cb", "lp", "mc", "sm", "kb", "bd", "pb", "dp", "ez", "tb", "lm", "sl", "mb", "bs", "bk", "el", "rw", "tm", "cy", "ab", "sk", "st", "tr", "br", "bw"];
+  const PROFILE_LIMITS = ["spine", "knee", "shoulder", "wrist", "impact"];
 
   // Every user-facing preference Coach may change, in one place. Consent, credentials, OS permissions, purchases and
   // internal bookkeeping are deliberately absent: those stay the user's own taps (see docs/COACH_ARCHITECTURAL_CONTRACT.md).
@@ -474,13 +486,13 @@
       parameters: {
         type: "object",
         properties: {
-          goal: { type: "string", description: "Primary training goal (e.g. strength, hypertrophy, fat loss, endurance)." },
+          goal: { type: "string", enum: PROFILE_GOALS, description: "Primary training goal: general health, fatloss, muscle (build muscle/hypertrophy), bodybuilding, strength, powerlifting, conditioning (endurance), consistency (build a routine)." },
           daysPerWeek: { type: "number", description: "Preferred training days per week (1 to 7)." },
           sessionMin: { type: "number", description: "Preferred session length in minutes (10 to 120)." },
           units: { type: "string", enum: ["lb", "kg"], description: "Preferred weight unit." },
-          experience: { type: "string", description: "Updated training experience level." },
-          equipment: { type: "array", items: { type: "string" }, description: "Updated available equipment keys." },
-          limitations: { type: "array", items: { type: "string" }, description: "Updated movement limitations." },
+          experience: { type: "string", enum: PROFILE_EXPERIENCE, description: "Training experience level (new = beginner)." },
+          equipment: { type: "array", items: { type: "string", enum: PROFILE_EQUIPMENT }, description: "The person's complete available equipment list (replaces the saved list): bb barbell, rk rack, bn bench, db dumbbells, cb cable, lp leg press, mc gym machines, sm Smith, kb kettlebells, bd bands, pb pull-up bar, dp dip station, ez EZ bar, tb trap bar, lm landmine, sl sled, mb medicine ball, bs belt squat, bk spin bike, el elliptical, rw rower, tm treadmill, cy outdoor bike, ab air bike, sk ski erg, st stair climber, tr TRX, br battle ropes, bw bodyweight only." },
+          limitations: { type: "array", items: { type: "string", enum: PROFILE_LIMITS }, description: "The complete list of movement limitations to protect (replaces the saved list): spine loading, knee stress, shoulder stress, wrist stress, high impact." },
           avoidAdd: { type: "string", description: "Exercise or movement to avoid." },
           avoidRemove: { type: "string", description: "Exercise or movement to stop avoiding." },
         },
@@ -1022,15 +1034,22 @@
     }
 
     if (shortName === "profile") {
-      const goal = args.goal ? cleanStr(args.goal, 60) : undefined;
+      const goal = args.goal ? profileKey(args.goal, PROFILE_GOALS) || undefined : undefined;
+      if (args.goal && !goal) return { ok: false, error: `Unsupported goal "${cleanStr(args.goal, 60)}". Use one of: ${PROFILE_GOALS.join(", ")}.` };
+      const level = args.experience ? profileKey(args.experience, PROFILE_EXPERIENCE) : null;
+      if (args.experience && !level) return { ok: false, error: `Unsupported experience level "${cleanStr(args.experience, 32)}". Use one of: ${PROFILE_EXPERIENCE.join(", ")}.` };
+      const unknownGear = Array.isArray(args.equipment) ? args.equipment.map(x => String(x)).filter(x => !PROFILE_EQUIPMENT.includes(x)) : [];
+      if (unknownGear.length) return { ok: false, error: `Unknown equipment ${unknownGear.slice(0, 5).map(x => `"${cleanStr(x, 24)}"`).join(", ")}. Use the equipment keys.` };
+      const unknownLimits = Array.isArray(args.limitations) ? args.limitations.map(x => String(x)).filter(x => !PROFILE_LIMITS.includes(x)) : [];
+      if (unknownLimits.length) return { ok: false, error: `Unknown limitation ${unknownLimits.slice(0, 5).map(x => `"${cleanStr(x, 24)}"`).join(", ")}. Use one of: ${PROFILE_LIMITS.join(", ")}.` };
       const avoidAdd = args.avoidAdd ? cleanStr(args.avoidAdd, 80) : undefined;
       const avoidRemove = args.avoidRemove ? cleanStr(args.avoidRemove, 80) : undefined;
       const daysPerWeek = args.daysPerWeek != null && Number.isInteger(Number(args.daysPerWeek)) && Number(args.daysPerWeek) >= 1 && Number(args.daysPerWeek) <= 7 ? Number(args.daysPerWeek) : undefined;
       const sessionMin = args.sessionMin != null && Number.isFinite(Number(args.sessionMin)) && Number(args.sessionMin) >= 10 && Number(args.sessionMin) <= 120 ? Math.round(Number(args.sessionMin) / 5) * 5 : undefined;
       const units = args.units && ["lb", "kg"].includes(String(args.units)) ? String(args.units) : undefined;
-      const experience = args.experience ? cleanStr(args.experience, 32) : undefined;
-      const equipment = Array.isArray(args.equipment) ? args.equipment.map(x => cleanStr(x, 24)).filter(Boolean).slice(0, 30) : undefined;
-      const limitations = Array.isArray(args.limitations) ? args.limitations.map(x => cleanStr(x, 24)).filter(Boolean).slice(0, 10) : undefined;
+      const experience = level || undefined;
+      const equipment = Array.isArray(args.equipment) ? [...new Set(args.equipment.map(String))].slice(0, 30) : undefined;
+      const limitations = Array.isArray(args.limitations) ? [...new Set(args.limitations.map(String))] : undefined;
       if (!goal && !avoidAdd && !avoidRemove && daysPerWeek === undefined && sessionMin === undefined && !units && !experience && !equipment?.length && !limitations?.length) {
         return { ok: false, error: "Provide at least one profile field to update." };
       }

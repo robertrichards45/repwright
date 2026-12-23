@@ -74,7 +74,7 @@
     C("recovery.checkin", "Recovery", "Sleep, soreness and readiness adjustments for today", {read:true, write:true, verify:true, undo:true, via:"change+tool:schedule", status:"partial", example:"I barely slept, go easy today", note:"adjusts today; no stored readiness log"}),
     // Profile, memory, preferences
     C("profile.view", "Profile", "Goals, experience, equipment, days and minutes", {read:true, via:"context"}),
-    C("profile.edit", "Profile", "Change goals or exercises to avoid", {read:true, write:true, verify:true, undo:true, via:"tool:profile", risk:"confirm", example:"my main goal is fat loss now"}),
+    C("profile.edit", "Profile", "Change goals, experience, equipment, movement limits or exercises to avoid", {read:true, write:true, verify:true, undo:true, via:"tool:profile", risk:"confirm", example:"my main goal is fat loss now"}),
     C("memory.view", "Preferences", "Coach memory notes", {read:true, via:"read:memory"}),
     C("memory.edit", "Preferences", "Remember or forget a preference", {read:true, write:true, verify:true, via:"tool:memory", risk:"confirm", example:"remember that I hate lunges"}),
     C("memory.temporary", "Preferences", "Remember something for a limited time (it stops applying after the date)", {read:true, write:true, verify:true, via:"tool:memory", risk:"confirm", example:"remember that I'm traveling until the 28th"}),

@@ -22390,7 +22390,17 @@ async function coachExecuteUnifiedTool(name, rawArgs = {}) {
       if (c.equipment) directProfile.equipment = c.equipment;
       if (c.limitations) directProfile.limits = c.limitations;
       if (Object.keys(directProfile).length || c.units) {
-        await offerCoachChange(null, { title: "Update profile preferences", scopeLabel: "Fitness profile", rows: Object.entries({ ...directProfile, ...(c.units ? { units: c.units } : {}) }).map(([k, v]) => ({ label: k, before: String(S.profile[k] ?? S.settings[k] ?? ""), after: Array.isArray(v) ? v.join(", ") : String(v) })) }, async () => {
+        // Show the person's own words for each field (the validator already limits values to the profile's keys).
+        const PROFILE_ROW = {
+          daysPerWeek: ["Training days per week", v => String(v)],
+          sessionMin: ["Session length", v => `${v} min`],
+          experience: ["Experience", v => RW?.TRAINING_LEVELS?.[v] || String(v)],
+          equipment: ["Equipment", v => (v || []).map(k => RW?.EQUIP?.[k] || k).join(", ") || "None"],
+          limits: ["Movement limits", v => (v || []).map(k => (typeof FITNESS_LIMITS !== "undefined" && FITNESS_LIMITS[k]) || k).join(", ") || "None"],
+          units: ["Weight unit", v => String(v)],
+        };
+        const rowFor = (k, before, after) => { const [label, show] = PROFILE_ROW[k] || [k, v => String(v ?? "")]; return { label, before: show(before), after: show(after) }; };
+        await offerCoachChange(null, { title: "Update profile preferences", scopeLabel: "Fitness profile", rows: Object.entries({ ...directProfile, ...(c.units ? { units: c.units } : {}) }).map(([k, v]) => rowFor(k, k === "units" ? S.settings.units : S.profile[k], v)) }, async () => {
           const nextProfile = { ...S.profile, ...directProfile, profileUpdatedAt: Date.now() };
           if (c.units) S.settings.units = c.units;
           await RWDB.putStatePreservingBody({ ...S, profile: nextProfile }, { profileWeightEdited: false });
