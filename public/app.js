@@ -23593,7 +23593,8 @@ async function coachScheduleRead(q,hit){
   }
   const monday=mondayOf(today);
   const rows=Array.from({length:7},(_,i)=>{const d=new Date(monday);d.setDate(d.getDate()+i);const o=coachPlannedOn(p,d);
-    const missed=o?.day&&!o.done&&ymd(d)<ymd(today)?" (not logged)":"";
+    // Days before this plan became active were never its days to log.
+    const activated=S.planActivatedOn?.[p.id], missed=o?.day&&!o.done&&ymd(d)<ymd(today)&&!(activated&&ymd(d)<activated)?" (not logged)":"";
     return `${DOW[d.getDay()]}${ymd(d)===ymd(today)?" (today)":""}: ${coachDayLine(d,o)}${missed}`;});
   return coachPost(q,`This week (week ${curWeek(p)} of ${p.weeksTotal||"?"}):\n${rows.join("\n")}`,{movementNoWriteAt:Date.now()}),true;
 }
