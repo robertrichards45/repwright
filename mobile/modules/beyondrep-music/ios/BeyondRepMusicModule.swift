@@ -10,6 +10,16 @@ public class BeyondRepMusicModule: Module {
   private var player: MPMusicPlayerController { MPMusicPlayerController.systemMusicPlayer }
   private var otherAudioObserver: NSObjectProtocol?
 
+  // The best installed voice for the phone's English (an enhanced or premium voice if the person downloaded one).
+  private static func coachVoice() -> AVSpeechSynthesisVoice? {
+    let current = AVSpeechSynthesisVoice.currentLanguageCode()
+    let language = current.hasPrefix("en") ? current : "en-US"
+    let voices = AVSpeechSynthesisVoice.speechVoices().filter { $0.language == language }
+    // Premium voices exist from iOS 16; this module still builds for iOS 15.1.
+    if #available(iOS 16.0, *), let premium = voices.first(where: { $0.quality == .premium }) { return premium }
+    return voices.first { $0.quality == .enhanced } ?? AVSpeechSynthesisVoice(language: language)
+  }
+
   public func definition() -> ModuleDefinition {
     Name("BeyondRepMusic")
 
@@ -44,6 +54,38 @@ public class BeyondRepMusicModule: Module {
     // Tells the web app the moment another app's music starts or stops (owner report 2026-12-22: music still
     // cutting out). Until now the page only learned this from a check every 10 seconds, and a sound it played in
     // between took over as main media and stopped the music. Read-only; never changes the audio session.
+    // Coach's spoken "rest is over", written to a sound file the rest notification plays (owner request 2026-12-22:
+    // Coach says every time that rest is over, then the music comes back). A notification sound lowers music while
+    // it plays and iPhone brings it back by itself, with the screen locked too. Rendered on the phone with an
+    // installed voice: free, offline, nothing sent anywhere. Writes only Library/Sounds/coach-*.caf; never touches
+    // the audio session. Resolves the file's path, or nil.
+    AsyncFunction("renderSpeechSound") { (text: String, name: String, promise: Promise) in
+      guard !text.isEmpty, text.count <= 300, name.range(of: "^coach-[A-Za-z0-9-]{1,60}$", options: .regularExpression) != nil,
+            let library = FileManager.default.urls(for: .libraryDirectory, in: .userDomainMask).first else {
+        promise.resolve(nil); return
+      }
+      let fm = FileManager.default
+      let dir = library.appendingPathComponent("Sounds", isDirectory: true)
+      try? fm.createDirectory(at: dir, withIntermediateDirectories: true)
+      // Keep the folder small: the two newest coach sounds stay (one may still be waiting in a notification).
+      if let items = try? fm.contentsOfDirectory(at: dir, includingPropertiesForKeys: [.contentModificationDateKey]) {
+        let date = { (url: URL) -> Date in (try? url.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate) ?? .distantPast }
+        let coach = items.filter { $0.lastPathComponent.hasPrefix("coach-") }.sorted { date($0) > date($1) }
+        for old in coach.dropFirst(2) { try? fm.removeItem(at: old) }
+      }
+      let url = dir.appendingPathComponent("\(name).caf")
+      try? fm.removeItem(at: url)
+      let utterance = AVSpeechUtterance(string: text)
+      utterance.voice = BeyondRepMusicModule.coachVoice()
+      // One writer per line, touched only on its own serial queue; the callbacks keep it alive until it's done.
+      let job = CoachSoundJob(url: url, promise: promise)
+      job.synth.write(utterance) { buffer in
+        guard let pcm = buffer as? AVAudioPCMBuffer else { return }
+        job.queue.sync { job.take(pcm) }
+      }
+      job.queue.asyncAfter(deadline: .now() + 6) { job.finish(false) }
+    }.runOnQueue(.main)
+
     Events("onOtherAudio")
     OnStartObserving {
       guard self.otherAudioObserver == nil else { return }
@@ -160,5 +202,46 @@ public class BeyondRepMusicModule: Module {
     q.addFilterPredicate(MPMediaPropertyPredicate(value: term, forProperty: property, comparisonType: .contains))
     if kind == "playlist" { return q.collections?.first?.items }
     return q.items
+  }
+}
+
+// Writes one spoken line to a CAF file (16-bit linear PCM, which notification sounds accept). All state is used
+// only on `queue`.
+private final class CoachSoundJob: @unchecked Sendable {
+  let synth = AVSpeechSynthesizer()
+  let queue = DispatchQueue(label: "beyondrep.coach-sound")
+  private let url: URL
+  private let promise: Promise
+  private var file: AVAudioFile?
+  private var finished = false
+
+  init(url: URL, promise: Promise) {
+    self.url = url
+    self.promise = promise
+  }
+
+  func take(_ pcm: AVAudioPCMBuffer) {
+    if finished { return }
+    if pcm.frameLength == 0 { finish(true); return }
+    do {
+      if file == nil {
+        let settings: [String: Any] = [AVFormatIDKey: kAudioFormatLinearPCM, AVSampleRateKey: pcm.format.sampleRate,
+          AVNumberOfChannelsKey: pcm.format.channelCount, AVLinearPCMBitDepthKey: 16,
+          AVLinearPCMIsFloatKey: false, AVLinearPCMIsBigEndianKey: false]
+        file = try AVAudioFile(forWriting: url, settings: settings, commonFormat: pcm.format.commonFormat, interleaved: pcm.format.isInterleaved)
+      }
+      try file?.write(from: pcm)
+    } catch {
+      finish(false)
+    }
+  }
+
+  func finish(_ ok: Bool) {
+    if finished { return }
+    finished = true
+    let wrote = file != nil
+    file = nil   // closes and flushes the file before anyone reads it
+    let path = url.path
+    promise.resolve(ok && wrote && FileManager.default.fileExists(atPath: path) ? path : nil)
   }
 }

@@ -43,6 +43,16 @@
     if (list.length === 1) delete days[day]; else days[day] = list.slice(0, -1);
     return {state:{...s, days}, removed};
   }
+  // Correct the amount of the day's newest entry, keeping its id and time. Same limits as add.
+  function changeLast(state, day, ml) {
+    const s = clean(state), list = s.days[day] || [];
+    if (!list.length) return {state:s, before:null};
+    const amount = Math.round(ml);
+    if (!okMl(amount, MAX_ENTRY_ML)) throw Error("Enter an amount up to 3 litres (about 100 fl oz).");
+    const before = list[list.length - 1];
+    if (total(s, day) - before.ml + amount > MAX_DAY_ML) throw Error("That would be more than 20 litres in one day. Check the amount.");
+    return {state:{...s, days:{...s.days, [day]:[...list.slice(0, -1), {...before, ml:amount}]}}, before};
+  }
   function setTarget(state, ml) {
     const s = clean(state);
     if (ml == null) return {...s, targetMl:null};
@@ -86,7 +96,7 @@
     return {v:1, targetMl:a.targetMl ?? b.targetMl, bottles:a.bottles ?? b.bottles, days};
   }
 
-  const api = {clean, total, targetOf, bottlesOf, add, undoLast, setTarget, setBottles, history, fmt, toMl, merge,
+  const api = {clean, total, targetOf, bottlesOf, add, undoLast, changeLast, setTarget, setBottles, history, fmt, toMl, merge,
     ML_PER_FLOZ, DEFAULT_TARGET_ML, DEFAULT_BOTTLES_ML};
   if (typeof module === "object" && module.exports) module.exports = api; else root.RWHydration = api;
 })(typeof window === "undefined" ? globalThis : window);

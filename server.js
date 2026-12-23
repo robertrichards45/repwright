@@ -22,6 +22,7 @@ const { createOwnerAutomationStore } = require("./owner-automation-store");
 const { createRepairPipeline } = require("./repair-manager");
 const { CODEX_AUDIT_FINDINGS } = require("./repair-agent");
 const { UNIFIED_REALTIME_TOOLS } = require("./public/coach-unified-tools");
+const LEGAL_PAGES = require("./legal-pages");
 const requestGate = createRequestGate(process.env);
 if (requestGate.invalid.length) console.warn("AI paused: invalid limit settings:", requestGate.invalid.join(", "));
 
@@ -400,6 +401,9 @@ const server = http.createServer(async (req, res) => {
         reports:FEEDBACK.enabled, diagnostics:DIAG.enabled, owner:!!DIAG.ownerReady, coachMemory:MEMORY_STORE.enabled, audioCache:audioCacheReady, guidedCueLookup:audioCacheReady,
         limits:{perMinute:PER_MINUTE, daily:requestGate.dailyLimit > 0 ? requestGate.dailyLimit : null},
         disabled:SWITCHES.disabled,
+        // Owner decision 2026-12-22: testers see "Free during the beta" and no buy buttons until purchases are certified.
+        // Set RW_PURCHASES_OPEN=1 in Railway to show Subscribe and Restore again; no app update needed.
+        purchasesOpen:process.env.RW_PURCHASES_OPEN === "1",
         formCheck:process.env.RW_ENABLE_FORM_CHECK === "1",
         bundleId:process.env.RW_APPLE_BUNDLE_ID || "com.robert.repwright",
         serverVersion:require("./package.json").version,
@@ -905,7 +909,9 @@ const server = http.createServer(async (req, res) => {
         if (lease.code === "paused") return send(res, 503, {error:"AI is paused. Manual workouts and logging still work."});
         return send(res, 429, {error:lease.code === "daily" ? "This server has reached today's AI request limit. Manual workouts and logging still work." : "AI is busy on this server. Try again in a moment.",reason:lease.code === "daily" ? "server_daily_limit" : "server_concurrency"}, undefined, {"Retry-After":String(lease.retryAfter)});
       }
-      const actor = budgetGuard.deriveActorId(passHeader, ip);
+      const budgetAccount = typeof MEMORY_STORE.getSessionAccount === "function" ? MEMORY_STORE.getSessionAccount(req.headers) : null;
+      const deviceSession = deviceAuthorized ? (/(?:^|;\s*)__Host-rw-ai-session=([^;]+)/.exec(String(req.headers.cookie || ""))?.[1] || "") : "";
+      const actor = budgetGuard.budgetActorId({accountId:budgetAccount?.id || "", deviceSession, passHeader, sharedKey:buildKeyMatches(passHeader), ip});
       const operation = randomUUID();
       const reservation = await budgetGuard.begin({ actor, operation });
       if (reservation.status !== "admitted") {
@@ -986,6 +992,9 @@ const server = http.createServer(async (req, res) => {
             return send(res, 200, result, "application/json", {"Cache-Control":"no-store"});
           } catch (e) {
             const status = e && e.status;
+            // Which step failed and the provider's status/code only: no audio, transcript or reply text.
+            console.warn("watch-coach failed", JSON.stringify({stage:e?.stage || "unknown", status:status || null,
+              providerStatus:e?.providerStatus || null, providerCode:e?.providerCode || null, message:String(e?.message || "").slice(0, 120)}));
             return send(res, status === 400 ? 400 : status === 429 ? 429 : 502,
               {error:status === 400 ? "That recording couldn't be used. Try again." : "Coach couldn't answer right now. Try again."});
           }
@@ -1084,6 +1093,10 @@ const server = http.createServer(async (req, res) => {
       res.writeHead(200, headersWith({...headers, "Content-Length":SW_STAMPED.body.length}));
       return res.end(req.method === "HEAD" ? undefined : SW_STAMPED.body);
     }
+    // Privacy Policy, Terms of Use and Support: public pages for App Store Connect, TestFlight and Settings.
+    const legal = LEGAL_PAGES.page(p);
+    if (legal) return send(res, 200, req.method === "HEAD" ? "" : legal, "text/html; charset=utf-8", {"Cache-Control":"no-cache",
+      "Content-Security-Policy":"default-src 'none'; style-src 'self'; img-src 'self'; base-uri 'none'; form-action 'none'"});
     let f = path.normalize(path.join(PUB, p === "/" ? "index.html" : p));
     if (!f.startsWith(PUB + path.sep)) return send(res, 403, "Forbidden", "text/plain");
     if (!fs.existsSync(f)) f = path.join(PUB, "index.html");

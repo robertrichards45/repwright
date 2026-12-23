@@ -43,7 +43,7 @@ async def main():
                 {{uuid:'CCCCCCCC-1111-2222-3333-444444444444',type:50,start:N-1*864e5+60000,end:N-1*864e5+3000000,seconds:2940,km:null,kcal:320,hr:121,app:'Workout'}}];
               window.ReactNativeWebView={{postMessage:raw=>{{const m=JSON.parse(raw);sentNative.push(m);
                 if(m.type==='importWorkouts')setTimeout(()=>window.dispatchEvent(new CustomEvent('rw-health-workouts',{{detail:{{request:m.request,
-                  workouts:window.healthWorkouts.filter(w=>w.start>=m.from&&w.start<m.to),more:false}}}})),30);}}}};""")
+                  workouts:window.healthWorkouts.filter(w=>w.start>=m.from&&w.start<m.to),more:false}}}})),window.healthDelay||30);}}}};""")
             pg = await ctx.new_page(); errors = []; pg.on("pageerror", lambda e: errors.append(str(e)))
             await pg.goto(base + "/#today"); await pg.wait_for_function("()=>!!window.__rw?.state.S")
             await pg.evaluate("""async(n)=>{const s=window.__rw.state.S;Object.assign(s,{imported:true,welcomeDismissed:true});s.settings.units='kg';await RWDB.put('kv','state',s);
@@ -75,6 +75,17 @@ async def main():
             await pg.goto(base + "/#settings"); await pg.wait_for_timeout(400)
             await pg.locator('[data-act="healthImportNow"]').click(); await pg.wait_for_timeout(800)
             check(not await pg.evaluate("()=>window.__rw.state.SESS.some(s=>s.id==='hk-AAAAAAAA-1111-2222-3333-444444444444')"), "a deleted imported workout doesn't come back")
+            # Deleted while an import is still waiting on Apple Health: reopening the app starts an automatic import,
+            # and deleting during it used to let that import add the workout straight back (seen in CI).
+            await pg.evaluate("()=>{window.healthDelay=2500}")
+            await pg.goto(base + "/#session/hk-BBBBBBBB-1111-2222-3333-444444444444"); await pg.reload()
+            await pg.wait_for_function("()=>!!window.__rw?.state.S")
+            await pg.locator('[data-act="delSession"]').click()
+            await pg.wait_for_function("()=>window.sentNative.filter(m=>m.type==='importWorkouts').length>0")
+            await pg.wait_for_timeout(4000)
+            check(not await pg.evaluate("()=>window.__rw.state.SESS.some(s=>s.id==='hk-BBBBBBBB-1111-2222-3333-444444444444')"), "a workout deleted during an import stays deleted")
+            check(not await pg.evaluate("async()=>!!(await RWDB.get('sessions','hk-BBBBBBBB-1111-2222-3333-444444444444'))"), "and isn't saved back")
+            await pg.evaluate("()=>{window.healthDelay=30}")
             check(await pg.evaluate("()=>sentNative.filter(m=>m.type==='deleteWorkout').length") == 0, "and deleting it never touches Apple Health")
             check(not errors, f"no page errors: {errors}"); await ctx.close()
             # Older iPhone build: no switch.
