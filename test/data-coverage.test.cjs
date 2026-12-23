@@ -9,6 +9,7 @@ const app = fs.readFileSync(path.join(dir, "app.js"), "utf8"), db = fs.readFileS
 
 const IN_BACKUP = new Set(["state", "active", "fitnessTests", "gymProfiles", "workoutTargets", "workoutReminderPresets", "chat", "workoutReminders", "bodyReminder", "hydration", "fasting", "foodFavorites", "foodMeals"]);
 const DEVICE_ONLY = {
+  cloudBackup: "whether this device backs up to which account, and when it last did; each device chooses for itself",
   diagQueue: "diagnostics waiting to upload; technical, not personal data",
   diagTester: "this device's tester flag for diagnostics",
   crashTimes: "crash-loop detection for this install",

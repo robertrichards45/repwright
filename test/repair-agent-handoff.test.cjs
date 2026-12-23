@@ -99,3 +99,13 @@ test("Owner Center repairs tab offers Send to Claude / Codex and states the conn
   assert.match(off, /Agent: Codex/);
   assert.match(page(true), /Repair agents connected\./);
 });
+
+test("Repair alerts say what happened instead of a generic Queued", () => {
+  const store = createOwnerAutomationStore(tmp(), { now: () => Date.now() });
+  const say = job => store.buildPrioritySummary({ repairQueue: { mode: "active", jobs: [{ id: "j", priority: "critical", label: "A save to this device failed", owner: "Codex", occurrences: 3, ...job }] } }).alerts.find(a => a.id === "repair:j").action;
+  assert.match(say({ state: "historical_only" }), /older version; the current version has the fix/);
+  assert.match(say({ state: "issue_created", issueNumber: 42 }), /Sent to Codex \(GitHub issue #42\)/);
+  assert.match(say({ state: "pr_opened", prNumber: 7, agent: "claude" }), /Claude opened a fix \(PR #7\)/);
+  assert.match(say({ state: "detected" }), /Not sent yet\. Open Inspect Repairs and tap Send to Codex/);
+  for (const st of ["historical_only", "issue_created", "detected", "monitoring"]) assert.doesNotMatch(say({ state: st }), /^Queued/);
+});

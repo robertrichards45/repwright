@@ -90,7 +90,9 @@ async def scenario(browser, mode):
                 const get=RWDB.get;
                 let failures=mode==='unverified'?2:1;
                 RWDB.get=(...coords)=>{
-                  if(coords[0]==='kv'&&coords[1]==='active'&&failures>0){
+                  // Only the round's own read-back fails. A background reader (workout sync, rest timer) that
+                  // happens to read in between must not use up the injected failures (CI flake 2026-12-22).
+                  if(coords[0]==='kv'&&coords[1]==='active'&&failures>0&&/readBack/.test(new Error().stack||'')){
                     if(--failures===0)RWDB.get=get;
                     return Promise.reject(Error('fixture: read failed after write'));
                   }

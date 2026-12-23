@@ -57,7 +57,7 @@
     profileHeightUnit: E("Height unit", ["in", "cm"]),
     profileWeightUnit: E("Body-weight unit", ["lb", "kg"]),
     workoutDayStart: { type: "time", label: "Workout day starts (HH:MM, 24 h)" },
-    showRpe: B("Show RPE"), sound: B("Timer chimes"), vibrate: B("Vibration"), voiceCues: B("Voice cues"),
+    showRpe: B("Show RPE"), sound: B("Timer chimes"), restVoice: B("Coach says when rest is over"), vibrate: B("Vibration"), voiceCues: B("Voice cues"),
     intervalCountdown: B("Cardio interval countdown"), announceRecords: B("Record announcements"),
     coachAutoApply: B("Do routine workout changes without asking"), nutritionOn: B("Show nutrition"), bodyOn: B("Track body measurements"),
     appearance: E("Appearance", ["system", "dark", "amoled", "light"]),
