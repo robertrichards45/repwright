@@ -22,6 +22,7 @@ const { createOwnerAutomationStore } = require("./owner-automation-store");
 const { createRepairPipeline } = require("./repair-manager");
 const { CODEX_AUDIT_FINDINGS } = require("./repair-agent");
 const { UNIFIED_REALTIME_TOOLS } = require("./public/coach-unified-tools");
+const LEGAL_PAGES = require("./legal-pages");
 const requestGate = createRequestGate(process.env);
 if (requestGate.invalid.length) console.warn("AI paused: invalid limit settings:", requestGate.invalid.join(", "));
 
@@ -30,6 +31,7 @@ const { webBuildFingerprint, minNativeVersion, appFiles, stampServiceWorker } = 
 const { coachAudio, guidedSpeech, speechModel, previewCue, recurringCueSpec } = require("./coach-voice");
 const { startCoachCall } = require("./live-coach");
 const MODEL_CHECK = require("./model-compare");
+const COST_PROBE = require("./cost-probe");
 const SWITCHES = require("./feature-switches").featureSwitches();
 if (SWITCHES.unknown.length) console.warn("Ignored unknown RW_DISABLED_FEATURES:", SWITCHES.unknown.join(", "));
 const { createResearchLookup, publicResearch, programmingEvidence } = require("./training-research");
@@ -153,6 +155,15 @@ const allowMemory = createRouteWindow({requests:60});
 const MEMORY_ROUTES = createCoachMemoryRoutes(MEMORY_STORE, {
   send, readBody, sameOrigin:sameDeviceOrigin, allowRate:allowMemory,
 });
+// Cloud backup copies live beside the account database, on the same private volume.
+const { createCloudBackupStore, createCloudBackupRoutes } = require("./cloud-backup-store");
+let CLOUD_BACKUPS = {enabled:false};
+try { if (MEMORY_STORE.enabled) CLOUD_BACKUPS = createCloudBackupStore(path.join(path.dirname(MEMORY_DB_FILE), "cloud-backups.sqlite"), {publicDir:PUB, warn:console.warn}); }
+catch { console.warn("Cloud backup unavailable; backups to Files still work."); }
+const CLOUD_BACKUP_ROUTES = createCloudBackupRoutes(CLOUD_BACKUPS, {
+  send, readBody, sameOrigin:sameDeviceOrigin, allowRate:createRouteWindow({requests:30}),
+  resolveOwner:req => MEMORY_ROUTES.resolveOwner(req), isDeleted:owner => ACCOUNT_PURGE.isDeleted(owner),
+});
 const ENTITLEMENTS = createEntitlementStore(process.env.RW_ENTITLEMENTS_FILE?.trim() || (DIAG_DIR ? path.join(DIAG_DIR, "entitlements.json") : ""));
 const VERIFIED_SUBS = new Map();
 const ACCOUNT_PURGE = createAccountPurgeService({
@@ -165,6 +176,7 @@ const ACCOUNT_PURGE = createAccountPurgeService({
   onPurgeSync: id => {
     if (process.env.NODE_ENV !== "production" && !process.env.RAILWAY_ENVIRONMENT && process.env.RW_SIMULATE_PURGE_FAILURE === "sync") return false;
     VERIFIED_SUBS.delete(id);
+    if (CLOUD_BACKUPS.enabled && id.startsWith("acct_") && !CLOUD_BACKUPS.purgeOwner(`acct:${id.slice("acct_".length)}`)) return false;
     if (DIAG_DIR && path.isAbsolute(DIAG_DIR)) {
       const syncFiles = [
         path.join(DIAG_DIR, `sync-${id}.json`),
@@ -389,6 +401,9 @@ const server = http.createServer(async (req, res) => {
         reports:FEEDBACK.enabled, diagnostics:DIAG.enabled, owner:!!DIAG.ownerReady, coachMemory:MEMORY_STORE.enabled, audioCache:audioCacheReady, guidedCueLookup:audioCacheReady,
         limits:{perMinute:PER_MINUTE, daily:requestGate.dailyLimit > 0 ? requestGate.dailyLimit : null},
         disabled:SWITCHES.disabled,
+        // Owner decision 2026-12-22: testers see "Free during the beta" and no buy buttons until purchases are certified.
+        // Set RW_PURCHASES_OPEN=1 in Railway to show Subscribe and Restore again; no app update needed.
+        purchasesOpen:process.env.RW_PURCHASES_OPEN === "1",
         formCheck:process.env.RW_ENABLE_FORM_CHECK === "1",
         bundleId:process.env.RW_APPLE_BUNDLE_ID || "com.robert.repwright",
         serverVersion:require("./package.json").version,
@@ -401,6 +416,9 @@ const server = http.createServer(async (req, res) => {
     }
     if (p.startsWith("/api/coach-memory")) {
       return await MEMORY_ROUTES.handle(req, res, p, url, DEVICE_ACCESS);
+    }
+    if (p === "/api/cloud-backup" || p.startsWith("/api/cloud-backup/")) {
+      return await CLOUD_BACKUP_ROUTES(req, res, p);
     }
     if (p.startsWith("/api/ai-access/")) {
       const noStore={"Cache-Control":"no-store"};
@@ -891,7 +909,9 @@ const server = http.createServer(async (req, res) => {
         if (lease.code === "paused") return send(res, 503, {error:"AI is paused. Manual workouts and logging still work."});
         return send(res, 429, {error:lease.code === "daily" ? "This server has reached today's AI request limit. Manual workouts and logging still work." : "AI is busy on this server. Try again in a moment.",reason:lease.code === "daily" ? "server_daily_limit" : "server_concurrency"}, undefined, {"Retry-After":String(lease.retryAfter)});
       }
-      const actor = budgetGuard.deriveActorId(passHeader, ip);
+      const budgetAccount = typeof MEMORY_STORE.getSessionAccount === "function" ? MEMORY_STORE.getSessionAccount(req.headers) : null;
+      const deviceSession = deviceAuthorized ? (/(?:^|;\s*)__Host-rw-ai-session=([^;]+)/.exec(String(req.headers.cookie || ""))?.[1] || "") : "";
+      const actor = budgetGuard.budgetActorId({accountId:budgetAccount?.id || "", deviceSession, passHeader, sharedKey:buildKeyMatches(passHeader), ip});
       const operation = randomUUID();
       const reservation = await budgetGuard.begin({ actor, operation });
       if (reservation.status !== "admitted") {
@@ -919,6 +939,15 @@ const server = http.createServer(async (req, res) => {
         }
         if (p === "/api/model-check") {
           if (PROVIDER.name !== "openai") return send(res, 503, {error:"The model check needs OpenAI."});
+          if (COST_PROBE.isProbe(body)) {
+            if (!oidcClaims) return send(res, 403, {error:"This paid measurement runs only from the repository's own test workflow."});
+            try {
+              const result = await COST_PROBE.runProbe(body, PROVIDER);
+              budgetOutcome = "billed";
+              budgetCharge = reservation.estimate;
+              return send(res, 200, result, "application/json", {"Cache-Control":"no-store"});
+            } catch (e) { return send(res, e?.status === 400 ? 400 : 502, {error:String(e?.message || "Probe failed.").slice(0, 200)}); }
+          }
           const check = MODEL_CHECK.parseRequest(body);
           if (check.error) return send(res, 400, {error:check.error});
           const started = Date.now();
@@ -963,6 +992,9 @@ const server = http.createServer(async (req, res) => {
             return send(res, 200, result, "application/json", {"Cache-Control":"no-store"});
           } catch (e) {
             const status = e && e.status;
+            // Which step failed and the provider's status/code only: no audio, transcript or reply text.
+            console.warn("watch-coach failed", JSON.stringify({stage:e?.stage || "unknown", status:status || null,
+              providerStatus:e?.providerStatus || null, providerCode:e?.providerCode || null, message:String(e?.message || "").slice(0, 120)}));
             return send(res, status === 400 ? 400 : status === 429 ? 429 : 502,
               {error:status === 400 ? "That recording couldn't be used. Try again." : "Coach couldn't answer right now. Try again."});
           }
@@ -1061,6 +1093,10 @@ const server = http.createServer(async (req, res) => {
       res.writeHead(200, headersWith({...headers, "Content-Length":SW_STAMPED.body.length}));
       return res.end(req.method === "HEAD" ? undefined : SW_STAMPED.body);
     }
+    // Privacy Policy, Terms of Use and Support: public pages for App Store Connect, TestFlight and Settings.
+    const legal = LEGAL_PAGES.page(p);
+    if (legal) return send(res, 200, req.method === "HEAD" ? "" : legal, "text/html; charset=utf-8", {"Cache-Control":"no-cache",
+      "Content-Security-Policy":"default-src 'none'; style-src 'self'; img-src 'self'; base-uri 'none'; form-action 'none'"});
     let f = path.normalize(path.join(PUB, p === "/" ? "index.html" : p));
     if (!f.startsWith(PUB + path.sep)) return send(res, 403, "Forbidden", "text/plain");
     if (!fs.existsSync(f)) f = path.join(PUB, "index.html");
@@ -1093,7 +1129,7 @@ function shutdown(signal) {
   if (stopping) return;
   stopping = true;
   console.log(`BeyondRep stopping (${signal}); finishing open requests.`);
-  server.close(() => { try { if (MEMORY_STORE.enabled) MEMORY_STORE.close(); } catch {} process.exit(0); });
+  server.close(() => { try { if (MEMORY_STORE.enabled) MEMORY_STORE.close(); if (CLOUD_BACKUPS.enabled) CLOUD_BACKUPS.close(); } catch {} process.exit(0); });
   server.closeIdleConnections?.();
   setTimeout(() => { server.closeAllConnections?.(); process.exit(0); }, 10000).unref();
 }

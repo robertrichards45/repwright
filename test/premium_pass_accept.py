@@ -91,7 +91,10 @@ async def main():
         await page.evaluate("()=>location.hash='#settings'")
         await page.wait_for_timeout(700)
         links = page.locator(".settings-links a.li")
-        await expect(links).to_have_count(4)
+        await expect(links).to_have_count(6)
+        # Privacy Policy and Terms open the hosted legal pages.
+        assert await links.nth(4).get_attribute("href") == "/privacy"
+        assert await links.nth(5).get_attribute("href") == "/terms"
         await links.nth(3).click()
         await expect(page.get_by_role("heading", name="Help & status")).to_be_visible()
 

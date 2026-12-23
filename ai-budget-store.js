@@ -153,6 +153,18 @@ function deriveActorId(passHeader, ip) {
   return createHash("sha256").update(basis).digest("hex").slice(0, 32);
 }
 
+// Whose monthly AI allowance a request spends. Every installed iPhone app sends the same build key, so keying on the
+// credential alone made all TestFlight testers share one per-actor cap. Most specific identity first: a signed-in
+// Coach account, then a trusted-device session, then the owner passcode or a personal test credential, and only for the
+// shared build key, the network address. The global cap still bounds total spend whatever the actor.
+function budgetActorId({ accountId = "", deviceSession = "", passHeader = "", sharedKey = false, ip = "" } = {}) {
+  const basis = accountId ? `acct:${accountId}`
+    : deviceSession ? `device:${deviceSession}`
+    : passHeader && !sharedKey ? `pass:${passHeader}`
+    : `ip:${ip || "unknown"}${sharedKey ? ":app" : ""}`;
+  return createHash("sha256").update(basis).digest("hex").slice(0, 32);
+}
+
 function createLiveBudgetGuard(env = process.env, { filePath = "" } = {}) {
   const store = filePath && path.isAbsolute(filePath) ? createFileBudgetStore(filePath) : createMemoryBudgetStore();
   const isProd = env.NODE_ENV === "production" || !!env.RAILWAY_ENVIRONMENT;
@@ -187,7 +199,7 @@ function createLiveBudgetGuard(env = process.env, { filePath = "" } = {}) {
     };
   }
 
-  return { begin, finish, status, deriveActorId, defaultEstimate };
+  return { begin, finish, status, deriveActorId, budgetActorId, defaultEstimate };
 }
 
 module.exports = {
@@ -196,4 +208,6 @@ module.exports = {
   createLiveBudgetGuard,
   parseUsdMicros,
   MICROS_PER_USD,
+  budgetActorId,
+  deriveActorId,
 };

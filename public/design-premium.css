@@ -445,14 +445,14 @@ main :is(.card,.fp-card)>h3:first-child::before{content:"";position:absolute;lef
 .ex-history-list b{font:700 17px/1 "Barlow Condensed","Inter",sans-serif;letter-spacing:.02em}
 
 /* ---------- Exercise illustrations (Workout Guide, CC BY-SA 4.0) ---------- */
-.lib-mark.lib-art{padding:0;overflow:hidden;background:radial-gradient(circle at 50% 35%,#2a2d34,#0f1013 80%)}
-.lib-mark.lib-art img{width:100%;height:100%;object-fit:contain;padding:3px;display:block}
+.lib-mark.lib-art{padding:0;overflow:hidden;background:#dcecf7}
+.lib-mark.lib-art img{width:100%;height:100%;object-fit:cover;display:block}
 .ex-art{margin:0;display:grid;gap:10px}
 .ex-art-note{margin:0 0 8px;padding:8px 10px;border-radius:10px;background:var(--surface-2,rgba(255,255,255,.05));border-left:3px solid var(--acc);color:var(--txt,inherit)}
-.ex-art-stage{position:relative;aspect-ratio:1/1;width:min(100%,260px,34vh);margin:0 auto;border-radius:18px;overflow:hidden;
-  background:radial-gradient(ellipse at 50% 20%,rgba(255,255,255,.09),transparent 55%),radial-gradient(ellipse at 50% 100%,rgba(194,13,38,.22),transparent 60%),linear-gradient(180deg,#1b1d22,#0a0b0d);
-  border:1px solid rgba(255,255,255,.08);box-shadow:inset 0 1px 0 rgba(255,255,255,.07),0 12px 30px rgba(0,0,0,.35)}
-.ex-art-frame{position:absolute;inset:6%;width:88%;height:88%;object-fit:contain;opacity:0;filter:drop-shadow(0 0 10px rgba(255,255,255,.12));animation:exArt 3.6s infinite}
+.ex-art-stage{position:relative;aspect-ratio:1/1;width:min(100%,300px,38vh);margin:0 auto;border-radius:18px;overflow:hidden;
+  background:#dcecf7;border:1px solid rgba(255,255,255,.14);box-shadow:inset 0 -3px 0 #c20d26,0 0 0 1px rgba(0,0,0,.35),0 14px 34px rgba(0,0,0,.4)}
+.ex-art-frame{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;opacity:0;animation:exArt 3.6s infinite}
+.ex-art-still .ex-art-frame{animation:none;opacity:1}
 .ex-art-frame.f1{animation-delay:0s}.ex-art-frame.f2{animation-delay:1.2s}.ex-art-frame.f3{animation-delay:2.4s}
 @keyframes exArt{0%{opacity:0}6%{opacity:1}33%{opacity:1}39%{opacity:0}100%{opacity:0}}
 .ex-art.paused .ex-art-frame{animation:none;opacity:0}
@@ -464,7 +464,7 @@ main :is(.card,.fp-card)>h3:first-child::before{content:"";position:absolute;lef
 .ex-art figcaption{line-height:1.4;text-align:center}
 @media (prefers-reduced-motion: reduce){.ex-art-frame{animation:none}.ex-art .f1{opacity:1}}
 .exc .nm.nm-has-art{display:flex;align-items:center;gap:12px;text-align:left}
-.nm-art{flex:none;width:44px;height:44px;border-radius:11px;object-fit:contain;padding:2px;background:radial-gradient(circle at 50% 35%,#2a2d34,#0f1013 80%);border:1px solid rgba(255,255,255,.08);box-shadow:inset 0 -2px 0 #c20d26}
+.nm-art{flex:none;width:44px;height:44px;border-radius:11px;object-fit:cover;padding:0;background:#dcecf7;border:1px solid rgba(255,255,255,.12);box-shadow:0 0 0 1px rgba(0,0,0,.3),0 2px 0 #c20d26}
 .builder-ex{display:flex;align-items:center;gap:10px;min-width:0}
 .builder-ex .nm-art{width:40px;height:40px}
 .builder-ex .small{display:block}
@@ -951,3 +951,11 @@ html body .sheet .stack:has(>b.small+.chips)>b.small{font:600 calc(13px * var(--
 /* Guided measurements: field picker two per row so Body isn't a wall of checkboxes (2026-12-22 premium pass). */
 html body #view .grid2:has(> label > input[data-ms-field]){display:grid;grid-template-columns:1fr 1fr;gap:4px 12px}
 html body #view .grid2:has(> label > input[data-ms-field]) > label{min-height:44px;margin:0;align-items:center;gap:10px}
+/* Next time card: verdict text full width, its plan button underneath (2026-12-22). */
+html body #view .next-time .li{flex-direction:column;align-items:stretch;gap:8px}
+html body #view .next-time .li > .btn{align-self:flex-start;min-height:44px}
+/* Walk-through gym scan (2026-12-22). */
+.gym-walk-strip{display:flex;gap:6px;list-style:none;margin:6px 12px 0;padding:0;min-height:33px;overflow:hidden}
+.gym-walk-strip img{display:block;width:44px;height:33px;object-fit:cover;border-radius:6px}
+.gym-walk .gym-walk-go{min-width:150px;min-height:52px;font-size:17px}
+#view .scan-question{padding:6px 0;gap:10px}

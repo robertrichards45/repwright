@@ -34,7 +34,7 @@ test('removed notes no longer reach the AI context', () => {
 
 test('the entry cap is enforced', () => {
   let list = [];
-  for (let i = 0; i < 40; i++) list = M.add(list, {text:'note ' + i}).list;
+  for (let i = 0; i < 120; i++) list = M.add(list, {text:'note ' + i}).list;
   assert.equal(M.add(list, {text:'one more'}).reason, 'full');
 });
 

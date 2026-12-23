@@ -116,7 +116,8 @@ async def main():
         await pending.last.click()
         await page.wait_for_timeout(800)
         st = await stored()
-        check(st["body"][0].get("neck") == 16, "the other tab’s measurement survives")
+        # If this ever fails again (seen once in CI, 2026-12-22, never locally), show what was stored.
+        check(st["body"][0].get("neck") == 16, f"the other tab’s measurement survives (stored body: {st['body']})")
         check(all(r.get("weight") != 210 for r in st["body"]), "a stale review never writes its weight")
 
         # Body tracking off: a clear message and no card.

@@ -66,6 +66,7 @@ jobs:
             test/watch_summary_accept.py \
             test/device_sync_accept.py \
             test/backup_active_accept.py \
+            test/cloud_backup_accept.py \
             test/browser_gps_commit_accept.py \
             test/cardio_countdown_accept.py \
             test/checkin_outcomes_accept.py \
@@ -201,12 +202,14 @@ jobs:
             test/rebalance_week_accept.py \
             test/remove_set_accept.py \
             test/set_tap_keeps_music_accept.py \
+            test/rest_voice_accept.py \
             test/nutrition_macro_targets_accept.py \
             test/device_integration_sim_accept.py \
             test/device_recovery_sim_accept.py \
             test/device_sync_accept.py \
             test/event_builder_taper_accept.py \
             test/event_prep_accept.py \
+            test/connection_redraw_keeps_input_accept.py \
             test/event_start_session_accept.py \
             test/event_strength_goal_accept.py \
             test/event_today_lighter_accept.py \
@@ -245,5 +248,6 @@ jobs:
             test/coach_concurrency_accept.py \
             test/coach_midworkout_resilience_accept.py \
             test/guided_feedback_confirm_accept.py \
-            test/storage_reconnect_accept.py || remaining_status=$?
+            test/storage_reconnect_accept.py \
+            test/event_form_draft_accept.py || remaining_status=$?
           test "$intro_status" = 0 && test "$remaining_status" = 0
