@@ -10868,7 +10868,7 @@ async function finishWorkout(expected,{spokenRecap=false,mayPresent=captureWorko
   const swapPlan=A.programId&&PROGS[A.programId];
   const expectedSwapPlan=swapPlan?JSON.stringify(swapPlan):null;
   const recap=sheet(`<h2>Workout complete</h2><p class="mute">${esc(sess.name)} · ${workoutDuration(sess.end - sess.start)} total</p>
-  <div class="grid2" style="margin:12px 0">${workoutEntryTiles(sess)}${vol > 0 ? `<div class="kpi"><span class="v">${Math.round(S.settings.units === "kg" ? vol * KG : vol).toLocaleString()}</span><span class="l">Volume, ${S.settings.units}</span></div>` : ""}</div>
+  <div class="grid2" style="margin:12px 0">${workoutEntryTiles(sess)}${vol > 0 ? `<div class="kpi"><span class="v">${Math.round(S.settings.units === "kg" ? vol * KG : vol).toLocaleString()}</span><span class="l">Volume, ${S.settings.units}</span></div>` : `<div class="kpi"><span class="v">${kept.length}</span><span class="l">Exercises</span></div>`}</div>
   ${prs.length ? `<h3>New records</h3><div class="list">${prs.map(x => `<div class="li"><span class="tag gold">PR</span><span class="grow"><b>${esc(x.name)}</b><span class="small mute">${esc(x.text)}</span></span></div>`).join("")}</div>` : `<p class="mute">No new records this time.</p>`}
   ${overallWorkoutFeedbackHtml(sess)}
   <details class="card"><summary>How each exercise felt</summary>${kept.map((e,i) => `<div class="row"><b>${esc(e.name)}</b>${exerciseFeedbackButton(sess,e,i)}</div>`).join("")}</details>

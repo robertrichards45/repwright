@@ -82,6 +82,7 @@ async def main():
         await expect(page.locator("#sheet")).to_contain_text("Workout complete", timeout=8000)
         summary = await page.locator("#sheet").inner_text()
         assert not re.search(r"volume,\s*lb", summary, re.I), "no zero-volume tile for a bodyweight workout"
+        assert re.search(r"\d+\s*Exercises", summary, re.I), f"recap shows an exercise count in place of volume: {summary[:300]}"
         await page.locator("#sheet").get_by_role("button", name="Done", exact=True).first.click(); await page.wait_for_timeout(600)
         print("  ok workout logged and finished; summary has no 0 lb volume")
 
