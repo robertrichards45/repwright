@@ -20,7 +20,7 @@ function pcmToWave(parts,size) {
 }
 
 // Staging-only text-in, audio-out. This connection has no microphone stream.
-function realtimeSpeech(provider, {input, delivery, voice, speed, onUsage}, connect = (url,options) => new WebSocket(url,options)) {
+function realtimeSpeech(provider, {input, delivery, voice, speed, onUsage, onChunk}, connect = (url,options) => new WebSocket(url,options)) {
   const endpoint = new URL("wss://api.openai.com/v1/realtime");
   endpoint.searchParams.set("model",REALTIME_SPEECH_MODEL);
   const socket = connect(endpoint.toString(),{headers:{Authorization:"Bearer " + provider.key}});
@@ -73,6 +73,8 @@ function realtimeSpeech(provider, {input, delivery, voice, speed, onUsage}, conn
         }
         parts.push(chunk);
         size += chunk.length;
+        // Streaming callers (the watch) play each piece as it arrives instead of waiting for the whole reply.
+        try { onChunk?.(chunk); } catch {}
       }
       if (message.type === "response.done" && responseId && message.response?.id === responseId) {
         const complete = message.response.status === "completed" && size > 0 && size % 2 === 0;

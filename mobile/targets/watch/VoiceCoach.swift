@@ -47,6 +47,150 @@ enum VoiceConfigStore {
   }
 }
 
+// One watch Coach reply, streamed (premium pass 2026-12-23). The first line is Coach's decision (JSON), shown and acted
+// on at once; the rest is the Coach voice as 16-bit mono PCM at 24 kHz, played while it is still arriving, so the watch
+// starts speaking about a second after the decision instead of after a second request and a whole WAV download.
+// A server that answers with plain JSON (no voice, an error, or an older release) is passed to onPlain unchanged.
+final class CoachReplyStream: NSObject, URLSessionDataDelegate, @unchecked Sendable {
+  private let queue: OperationQueue = { let q = OperationQueue(); q.maxConcurrentOperationCount = 1; return q }()
+  private var session: URLSession?
+  private var task: URLSessionDataTask?
+  private var status = 0
+  private var streaming = false
+  private var head = Data()
+  private var body = Data()
+  private var decided = false
+  private var play = false
+  private var pending = Data()
+  private var scheduled = 0
+  private var ended = false
+  private var stopped = false
+  private var engine: AVAudioEngine?
+  private var node: AVAudioPlayerNode?
+  private let format = AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: 24000, channels: 1, interleaved: false)
+  // Called on the main thread.
+  var onDecision: (([String: Any]) -> Bool)?
+  var onPlain: ((Int, [String: Any]) -> Void)?
+  var onFailure: (() -> Void)?
+  var onSpoken: (() -> Void)?
+
+  func start(_ request: URLRequest) {
+    let s = URLSession(configuration: .default, delegate: self, delegateQueue: queue)
+    session = s
+    task = s.dataTask(with: request)
+    task?.resume()
+  }
+
+  func cancel() {
+    queue.addOperation { [self] in
+      stopped = true
+      task?.cancel()
+      session?.invalidateAndCancel()
+      node?.stop(); engine?.stop()
+      node = nil; engine = nil
+    }
+  }
+
+  func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive response: URLResponse,
+                  completionHandler: @escaping (URLSession.ResponseDisposition) -> Void) {
+    let http = response as? HTTPURLResponse
+    status = http?.statusCode ?? 0
+    streaming = status == 200 && (http?.value(forHTTPHeaderField: "Content-Type") ?? "").hasPrefix("application/vnd.beyondrep.watch-reply")
+    completionHandler(.allow)
+  }
+
+  func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive data: Data) {
+    if stopped { return }
+    guard streaming else { if body.count < 256_000 { body.append(data) }; return }
+    guard decided else {
+      guard let newline = data.firstIndex(of: 0x0A) else {
+        head.append(data)
+        if head.count > 64_000 { stopped = true; task?.cancel() }
+        return
+      }
+      head.append(data[data.startIndex..<newline])
+      decided = true
+      let json = (try? JSONSerialization.jsonObject(with: head)) as? [String: Any] ?? [:]
+      let gate = DispatchSemaphore(value: 0)
+      var speak = false
+      DispatchQueue.main.async { speak = self.onDecision?(json) ?? false; gate.signal() }
+      gate.wait()
+      play = speak
+      if play { audio(Data(data[data.index(after: newline)...])) }
+      return
+    }
+    if play { audio(data) }
+  }
+
+  func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
+    if stopped { return }
+    guard streaming else {
+      let json = (try? JSONSerialization.jsonObject(with: body)) as? [String: Any] ?? [:]
+      let failed = error != nil && body.isEmpty, code = status
+      stopped = true
+      self.session?.finishTasksAndInvalidate()
+      DispatchQueue.main.async { if failed { self.onFailure?() } else { self.onPlain?(code, json) } }
+      return
+    }
+    guard decided else {
+      stopped = true
+      self.session?.finishTasksAndInvalidate()
+      DispatchQueue.main.async { self.onFailure?() }
+      return
+    }
+    if play, pending.count >= 2 { schedule(pending.prefix(pending.count & ~1)) }
+    pending.removeAll()
+    ended = true
+    finishIfDone()
+  }
+
+  // A short head start (0.2 s) before the first sound, then 0.1 s pieces as they arrive.
+  private func audio(_ data: Data) {
+    pending.append(data)
+    let size = scheduled == 0 && engine == nil ? 9600 : 4800
+    while pending.count >= size {
+      schedule(pending.prefix(size))
+      pending.removeFirst(size)
+    }
+  }
+
+  private func schedule(_ bytes: Data) {
+    guard let format, !stopped else { return }
+    if engine == nil {
+      let session = AVAudioSession.sharedInstance()
+      try? session.setCategory(.playback, mode: .default, options: [.duckOthers])
+      try? session.setActive(true)
+      let e = AVAudioEngine(), n = AVAudioPlayerNode()
+      e.attach(n)
+      e.connect(n, to: e.mainMixerNode, format: format)
+      do { try e.start() } catch { play = false; return }
+      n.play()
+      engine = e; node = n
+    }
+    let frames = bytes.count / 2
+    guard frames > 0, let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: AVAudioFrameCount(frames)),
+          let out = buffer.floatChannelData?[0] else { return }
+    buffer.frameLength = AVAudioFrameCount(frames)
+    bytes.withUnsafeBytes { raw in
+      for i in 0..<frames { out[i] = Float(Int16(littleEndian: raw.loadUnaligned(fromByteOffset: i * 2, as: Int16.self))) / 32768 }
+    }
+    scheduled += 1
+    node?.scheduleBuffer(buffer) { [weak self] in
+      guard let self else { return }
+      self.queue.addOperation { self.scheduled -= 1; self.finishIfDone() }
+    }
+  }
+
+  private func finishIfDone() {
+    guard ended, scheduled == 0, !stopped else { return }
+    stopped = true
+    node?.stop(); engine?.stop()
+    node = nil; engine = nil
+    session?.finishTasksAndInvalidate()
+    DispatchQueue.main.async { self.onSpoken?() }
+  }
+}
+
 // What the watch did with a voice request, said back to the person.
 struct VoiceResult {
   var text: String?
@@ -77,6 +221,8 @@ final class VoiceCoach: NSObject, ObservableObject, AVAudioPlayerDelegate {
   private var autoClose = false
   private var player: AVAudioPlayer?
   private var speech: Task<Void, Never>?
+  private var replyStream: CoachReplyStream?
+  private var streamSpeaking = false
   private var fileURL: URL { FileManager.default.temporaryDirectory.appendingPathComponent("coach-voice.m4a") }
 
 
@@ -139,7 +285,7 @@ final class VoiceCoach: NSObject, ObservableObject, AVAudioPlayerDelegate {
     let now = Date()
     if db > floor + 14 && db > -42 { if spoke == nil { spoke = now }; quiet = nil }
     else if spoke != nil && db < floor + 7 { if quiet == nil { quiet = now } }
-    if let q = quiet, now.timeIntervalSince(q) > 1.1, let s = spoke, q.timeIntervalSince(s) > 0.25 { finishListening() }
+    if let q = quiet, now.timeIntervalSince(q) > 0.85, let s = spoke, q.timeIntervalSince(s) > 0.25 { finishListening() }
     else if spoke == nil && now.timeIntervalSince(started) > 7 {
       stopRecorder()
       fail("I didn't hear anything. Tap the mic and try again.")
@@ -175,27 +321,53 @@ final class VoiceCoach: NSObject, ObservableObject, AVAudioPlayerDelegate {
     WKInterfaceDevice.current().play(.click)
     var body = fields
     body["state"] = PhoneLink.shared.voiceState(coach: config.coach)
+    // Ask for the spoken reply in the same response, streamed in the Coach voice chosen on the iPhone.
+    if speakReplies {
+      body["speak"] = true
+      body["style"] = config.style ?? "motivational"
+      body["voice"] = config.voice ?? "auto"
+      body["intensity"] = config.intensity ?? "normal"
+      body["adult"] = config.adult == true
+    }
     generation += 1
     let mine = generation
-    request = Task { @MainActor in
-      do {
-        var req = URLRequest(url: url, timeoutInterval: 25)
-        req.httpMethod = "POST"
-        req.setValue("application/json", forHTTPHeaderField: "content-type")
-        req.setValue(config.pass, forHTTPHeaderField: "x-rw-pass")
-        req.setValue(config.provider ?? "openai", forHTTPHeaderField: "x-rw-provider")
-        req.httpBody = try JSONSerialization.data(withJSONObject: body)
-        let (data, response) = try await URLSession.shared.data(for: req)
-        guard mine == self.generation, self.phase == .thinking else { return }
-        let status = (response as? HTTPURLResponse)?.statusCode ?? 0
-        let json = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] ?? [:]
-        guard status == 200 else { self.fail(Self.message(status, json["error"] as? String)); return }
-        self.handle(json)
-      } catch {
-        guard mine == self.generation, self.phase == .thinking else { return }
-        self.fail("Coach couldn't be reached. Check that your watch or iPhone is online, then try again.")
+    var req = URLRequest(url: url, timeoutInterval: 25)
+    req.httpMethod = "POST"
+    req.setValue("application/json", forHTTPHeaderField: "content-type")
+    req.setValue(config.pass, forHTTPHeaderField: "x-rw-pass")
+    req.setValue(config.provider ?? "openai", forHTTPHeaderField: "x-rw-provider")
+    guard let payload = try? JSONSerialization.data(withJSONObject: body) else { fail("Coach couldn't answer. Try again."); return }
+    req.httpBody = payload
+    let stream = CoachReplyStream()
+    stream.onDecision = { [weak self] json in
+      MainActor.assumeIsolated {
+        guard let self, mine == self.generation, self.phase == .thinking else { return false }
+        return self.handle(json, streamed: true)
       }
     }
+    stream.onSpoken = { [weak self] in
+      MainActor.assumeIsolated {
+        guard let self, mine == self.generation else { return }
+        self.streamSpeaking = false
+        self.finishSpeaking()
+      }
+    }
+    stream.onPlain = { [weak self] status, json in
+      MainActor.assumeIsolated {
+        guard let self, mine == self.generation, self.phase == .thinking else { return }
+        guard status == 200 else { self.fail(Self.message(status, json["error"] as? String)); return }
+        _ = self.handle(json, streamed: false)
+      }
+    }
+    stream.onFailure = { [weak self] in
+      MainActor.assumeIsolated {
+        guard let self, mine == self.generation, self.phase == .thinking || self.streamSpeaking else { return }
+        if self.phase == .thinking { self.fail("Coach couldn't be reached. Check that your watch or iPhone is online, then try again.") }
+        else { self.streamSpeaking = false; self.finishSpeaking() }
+      }
+    }
+    replyStream = stream
+    stream.start(req)
   }
 
   private static func message(_ status: Int, _ error: String?) -> String {
@@ -209,7 +381,8 @@ final class VoiceCoach: NSObject, ObservableObject, AVAudioPlayerDelegate {
   }
 
   // The watch carries out the action itself and says what actually happened; Coach's own words follow.
-  private func handle(_ json: [String: Any]) {
+  @discardableResult
+  private func handle(_ json: [String: Any], streamed: Bool = false) -> Bool {
     if let words = json["heard"] as? String, !words.isEmpty { heard = words }
     let action = json["action"] as? [String: Any] ?? [:]
     let said = (json["reply"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
@@ -220,10 +393,15 @@ final class VoiceCoach: NSObject, ObservableObject, AVAudioPlayerDelegate {
     if reply.isEmpty { reply = "Okay." }
     phase = .answered
     WKInterfaceDevice.current().play(result.failed ? .failure : .success)
-    if result.failed { finishSpeaking() } else { speak(reply) }
     // A done action closes the Coach screen by itself, back to the set or the rest timer: after the spoken reply,
     // or after a few seconds to read it when replies aren't spoken. Answers to questions stay until closed.
     autoClose = result.done && !result.confirmFinish
+    // Streamed voice: play it only when the action worked and the server is sending it (audio == "stream").
+    let voiceComing = streamed && (json["audio"] as? String) == "stream"
+    if result.failed || (streamed && !voiceComing) { finishSpeaking(); return false }
+    if voiceComing { streamSpeaking = true; return true }
+    speak(reply)
+    return false
   }
 
   private func fail(_ text: String) {
@@ -269,7 +447,7 @@ final class VoiceCoach: NSObject, ObservableObject, AVAudioPlayerDelegate {
     Task { @MainActor in self.finishSpeaking() }
   }
 
-  private var isSpeaking: Bool { player?.isPlaying == true }
+  private var isSpeaking: Bool { player?.isPlaying == true || streamSpeaking }
 
   private func finishSpeaking() {
     player = nil
@@ -284,6 +462,8 @@ final class VoiceCoach: NSObject, ObservableObject, AVAudioPlayerDelegate {
   private func stopSpeaking() {
     speech?.cancel(); speech = nil
     player?.stop(); player = nil
+    replyStream?.cancel(); replyStream = nil
+    streamSpeaking = false
   }
 
   private func stopRecorder() {
