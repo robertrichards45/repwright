@@ -950,6 +950,27 @@ test('profile days, session length and units outside their range are refused, ne
   assert.equal(v({daysPerWeek:4}).call.daysPerWeek,4);
 });
 
+test('water with no unit uses the person\'s own water unit, and an unknown unit is refused',async()=>{
+  const U=require('../public/coach-unified-tools.js'),H=require('../public/hydration.js');
+  assert.match(U.validateToolCall('beyondrep_hydration',{action:'log',amount:1,unit:'liters'}).error,/oz or ml/);
+  assert.equal(U.validateToolCall('beyondrep_hydration',{action:'log',amount:500,unit:'ML'}).call.unit,'ml');
+  assert.equal(U.validateToolCall('beyondrep_hydration',{action:'log',amount:500}).call.unit,undefined);
+  const day='2026-12-22';let metric=true,n=0;
+  const ctx=vm.createContext({
+    Date,Math,Number,String,Array,Object,JSON,Promise,Set,Map,RegExp,Error,
+    window:{RWCoachUnifiedTools:U,RWHydration:H},RWCoachActions:require('../public/coach-actions.js'),S:{settings:{}},CHAT:[],ACTIVE:null,
+    WATER:H.clean({}),trainingDay:()=>day,waterMetric:()=>metric,render:()=>{},pendingCoachChange:()=>null,uid:()=>'w'+(++n),
+    changeWater:async change=>{ctx.WATER=change(ctx.WATER);},
+    coachRunCommand:async()=>{throw new Error('coachRunCommand must never be called by structured tools');},
+  });
+  vm.runInContext(app.slice(app.indexOf('async function coachExecuteUnifiedTool('),app.indexOf('const COACH_READS')),ctx);
+  await ctx.coachExecuteUnifiedTool('hydration',{action:'log',amount:500});
+  assert.equal(ctx.WATER.days[day].at(-1).ml,500);
+  metric=false;
+  await ctx.coachExecuteUnifiedTool('hydration',{action:'log',amount:16});
+  assert.equal(ctx.WATER.days[day].at(-1).ml,473);
+});
+
 test('a set Coach logs or corrects keeps its own unit unless one is said, and an unknown unit is refused',()=>{
   const U=require('../public/coach-unified-tools.js');
   const v=a=>U.validateToolCall('beyondrep_set',a);

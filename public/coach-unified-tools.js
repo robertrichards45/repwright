@@ -710,7 +710,11 @@
     if (shortName === "hydration") {
       const action = String(args.action || "").trim().toLowerCase();
       if (!HYDRATION_ACTIONS.includes(action)) return { ok: false, error: "Unsupported hydration action." };
-      const unit = args.unit === "ml" ? "ml" : "oz";
+      // A unit that isn't oz or ml is refused; with no unit the app uses the person's own water unit, never ounces
+      // by default (500 with no unit would otherwise log 500 oz for someone who tracks in ml).
+      const unitRaw = args.unit == null || args.unit === "" ? "" : String(args.unit).trim().toLowerCase();
+      if (unitRaw && !["oz", "ml"].includes(unitRaw)) return { ok: false, error: `Water is logged in oz or ml, not ${cleanStr(args.unit, 16)}.` };
+      const unit = unitRaw || undefined;
       let amount = args.amount != null ? Number(args.amount) : null;
       if (action === "log" || action === "edit_last") {
         if (!Number.isFinite(amount) || amount <= 0 || amount > 5000) return { ok: false, error: "Hydration amount must be 1..5000." };
@@ -721,7 +725,7 @@
         amount = Math.round(amount * 10) / 10;
       }
       if (action === "reset_target") amount = null;
-      return { ok: true, tool: "hydration", call: { tool: "hydration", action, amount, unit } };
+      return { ok: true, tool: "hydration", call: { tool: "hydration", action, amount, ...(unit ? { unit } : {}) } };
     }
 
     if (shortName === "reminders") {
