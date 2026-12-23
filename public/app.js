@@ -692,7 +692,13 @@ async function activateProgram(id, startDate = null) {
   if(result.status!=="activated")throw Error("Couldn’t find that saved plan.");
   PROGS[id]=result.program;
   Object.assign(S,result.changes);
-  if(previous!==id){planWeek=null;editBuf=null;}
+  if(previous!==id){
+    planWeek=null;editBuf=null;
+    // The day this plan became the active one: its earlier days this week aren't "missed" (a plan started on a
+    // Tuesday used to greet a new person with "1 missed this week" for Monday).
+    S.planActivatedOn={...(S.planActivatedOn||{}),[id]:ymd(trainingDate())};
+    await saveState().catch(()=>{});
+  }
 }
 function trainingProfile(p = ACTIVE?.programId ? PROGS[ACTIVE.programId] : prog(), userProfile = S.profile) {
   const f = p?.preferences;
@@ -2596,7 +2602,8 @@ VIEWS.today = () => {
     ${missed.slice(0, 1).map(r => `<div class="fp-row"><button class="fp-btn sm" data-act="startDay" data-wk="${r.wk}" data-dow="${r.d.dow}">Do ${esc(r.d.name)} today</button><button class="fp-btn sm ghost" data-act="adaptiveReschedule">Re-balance week</button><button class="fp-btn sm ghost" data-act="missedSkip" data-key="${r.key}" data-dow="${missed.map(m => m.d.dow).join(",")}">Skip, keep the plan</button></div>`).join("")}</section>` : "";
   const setupChecklistHtml = (!SESS.length && !S.settings.onboardingChecklistDismissed) ? (() => {
     const steps = [
-      { done: Boolean(S.profile?.goals?.length), label: "Set fitness goals", href: "#profile" },
+      // Done once the person saved their profile; the starter profile's default goal doesn't count.
+      { done: Boolean(S.profile?.profileUpdatedAt && S.profile?.goals?.length), label: "Set fitness goals", href: "#profile" },
       { done: Boolean(S.profile?.equipment?.length), label: "Configure equipment", href: "#profile" },
       { done: Boolean(Object.keys(PROGS).length), label: "Create a training program", href: "#build" },
       { done: Boolean(ACTIVE || SESS.length), label: "Start your first workout", act: "todayWorkout" },
@@ -10861,7 +10868,7 @@ async function finishWorkout(expected,{spokenRecap=false,mayPresent=captureWorko
   const swapPlan=A.programId&&PROGS[A.programId];
   const expectedSwapPlan=swapPlan?JSON.stringify(swapPlan):null;
   const recap=sheet(`<h2>Workout complete</h2><p class="mute">${esc(sess.name)} · ${workoutDuration(sess.end - sess.start)} total</p>
-  <div class="grid2" style="margin:12px 0">${workoutEntryTiles(sess)}<div class="kpi"><span class="v">${Math.round(S.settings.units === "kg" ? vol * KG : vol).toLocaleString()}</span><span class="l">Volume, ${S.settings.units}</span></div></div>
+  <div class="grid2" style="margin:12px 0">${workoutEntryTiles(sess)}${vol > 0 ? `<div class="kpi"><span class="v">${Math.round(S.settings.units === "kg" ? vol * KG : vol).toLocaleString()}</span><span class="l">Volume, ${S.settings.units}</span></div>` : ""}</div>
   ${prs.length ? `<h3>New records</h3><div class="list">${prs.map(x => `<div class="li"><span class="tag gold">PR</span><span class="grow"><b>${esc(x.name)}</b><span class="small mute">${esc(x.text)}</span></span></div>`).join("")}</div>` : `<p class="mute">No new records this time.</p>`}
   ${overallWorkoutFeedbackHtml(sess)}
   <details class="card"><summary>How each exercise felt</summary>${kept.map((e,i) => `<div class="row"><b>${esc(e.name)}</b>${exerciseFeedbackButton(sess,e,i)}</div>`).join("")}</details>
@@ -10949,7 +10956,7 @@ function milestonesCard() {
   const diff = (a, b, unit) => b ? `${a > b ? "up" : a < b ? "down" : "level"} from ${b}${unit}` : "";
   const vol = lb => Math.round(S.settings.units === "kg" ? lb * KG : lb).toLocaleString();
   const weekLine = m.thisWeek.workouts
-    ? `This week: ${m.thisWeek.workouts} workout${m.thisWeek.workouts === 1 ? "" : "s"}, ${m.thisWeek.sets} sets, ${vol(m.thisWeek.volumeLb)} ${S.settings.units} lifted${m.lastWeek.workouts && m.lastWeek.sets ? ` (${diff(m.thisWeek.sets, m.lastWeek.sets, " sets")} last week)` : ""}.`
+    ? `This week: ${m.thisWeek.workouts} workout${m.thisWeek.workouts === 1 ? "" : "s"}, ${m.thisWeek.sets} sets${m.thisWeek.volumeLb > 0 ? `, ${vol(m.thisWeek.volumeLb)} ${S.settings.units} lifted` : ""}${m.lastWeek.workouts && m.lastWeek.sets ? ` (${diff(m.thisWeek.sets, m.lastWeek.sets, " sets")} last week)` : ""}.`
     : m.lastWeek.workouts ? `Nothing logged yet this week. Last week: ${m.lastWeek.workouts} workout${m.lastWeek.workouts === 1 ? "" : "s"}, ${m.lastWeek.sets} sets.` : "A fresh week. Rest weeks are part of training.";
   return `<section class="card stack" aria-labelledby="msHd" style="gap:10px"><h3 id="msHd" style="margin:0">Milestones</h3>
     <div class="row between" style="flex-wrap:nowrap"><span><b>Active in ${m.activeWeeks} of the last ${m.weeks} weeks</b><span class="small mute" style="display:block">Counts weeks with any workout. Rest days never count against you.</span></span>
@@ -13697,9 +13704,11 @@ function openReport(screen, category = "other") {
   document.getElementById("reportLayer")?.remove();
   const layer = document.createElement("div");
   layer.className = "sheet-bg"; layer.id = "reportLayer"; layer.style.zIndex = "1000";
-  layer.innerHTML = `<div class="sheet stack" role="dialog" aria-modal="true" aria-labelledby="reportTitle"><div class="grab"></div><h3 id="reportTitle">Report a problem</h3>
-    <label class="f">What went wrong?<select id="rpCat">${Object.entries(RWReport.CATEGORIES).map(([k,l]) => `<option value="${k}" ${k === category ? "selected" : ""}>${esc(l)}</option>`).join("")}</select></label>
-    <label class="f">Details (optional)<textarea id="rpText" rows="4" maxlength="${RWReport.MAX_DESCRIPTION}" placeholder="What happened, and what did you expect?"></textarea></label>
+  const idea = category === "idea";
+  layer.innerHTML = `<div class="sheet stack" role="dialog" aria-modal="true" aria-labelledby="reportTitle"><div class="grab"></div><h3 id="reportTitle">${idea ? "Send feedback" : "Report a problem"}</h3>
+    ${idea ? `<p class="small mute" style="margin:0">Anything that would make BeyondRep better: something confusing, missing, slow, or that you love. It goes straight to the person building the app.</p>` : ""}
+    <label class="f">${idea ? "What is it about?" : "What went wrong?"}<select id="rpCat">${Object.entries(RWReport.CATEGORIES).map(([k,l]) => `<option value="${k}" ${k === category ? "selected" : ""}>${esc(l)}</option>`).join("")}</select></label>
+    <label class="f">${idea ? "Your feedback" : "Details (optional)"}<textarea id="rpText" rows="4" maxlength="${RWReport.MAX_DESCRIPTION}" placeholder="${idea ? "What would you change, add or keep?" : "What happened, and what did you expect?"}"></textarea></label>
     <label class="switch"><input type="checkbox" id="rpDiag"> Include basic app details</label>
     <details><summary class="small">Preview exactly what will be sent</summary><pre id="rpPreview" class="small" style="white-space:pre-wrap;word-break:break-word;margin:6px 0 0"></pre></details>
     <p class="small mute" style="margin:0">Never included: passcodes, voice recordings, photos, workout contents, health values, notes or location. Emails and long numbers in your text are removed.</p>
@@ -13986,6 +13995,8 @@ VIEWS.help = () => {
   const outbox = (S.reportOutbox || []).slice().reverse();
   const label = {draft:"Draft", sent:"Sent", failed:"Waiting to send", not_collected:"Not collected by this server", invalid:"Needs editing"};
   return `<div class="stack"><h1>Help & status</h1>
+  <div class="card stack"><h3>Send feedback</h3><p class="small mute" style="margin:0">Ideas, anything confusing, or something that didn’t work: tell the person building BeyondRep.</p>
+    <div class="row wrap"><button class="btn pri" data-act="reportProblem" data-screen="help" data-cat="idea">Send feedback or an idea</button><button class="btn" data-act="reportProblem" data-screen="help">Report a problem</button></div></div>
   <nav class="card settings-links" aria-label="Learning Center"><a class="li settings-link" href="#learn"><span class="grow"><b>Learning Center</b><span class="small mute">Step-by-step guides, tutorials and a hands-free practice workout</span></span>${ic("chev",18)}</a></nav>
   <div class="card stack"><div class="row between"><h3>Service status</h3><button class="btn sm" data-act="statusCheck">Check again</button></div>${SERVER.healthAt ? `<p class="small mute" style="margin:0">Checked at ${esc(new Date(SERVER.healthAt).toLocaleTimeString())}</p>` : ""}<div class="list">
     ${row(online, "Internet connection", online ? "This device reports a connection." : "Offline. Logging, timers, plans and history keep working; AI replies and premium speech need a connection.")}
@@ -14762,7 +14773,7 @@ const moreGroups = () => [
   ["Body & nutrition", [["fuel","Nutrition"],["recovery","Recovery & readiness"],["body","Body measurements"],["photos","Private progress photos"]]],
   ["Gym tools", [["scan","Scan your gym's equipment"],["tools","Plates, warm-ups & 1RM"], ...(formCheckEnabled() ? [["camera","Camera coach (squat, side view)"]] : [])]],
   ["You & your data", [["profile","Fitness profile"],["settings","Settings"],["subscriptions","Subscription & account deletion"],["connect","Connections: calendar, Alice, Apple Health"],["share","Share with a trainer"]]],
-  ["Help", [["learn","Learning Center: guides, tutorials & practice"],["guide","Interactive guide & tutorials"],["help","Help, status & report a problem"],["about","What's in this release"],...(SERVER.owner ? [["owner","Owner Center: testing & reliability"]] : [])]],
+  ["Help", [["learn","Learning Center: guides, tutorials & practice"],["guide","Interactive guide & tutorials"],["help","Help, status & send feedback"],["about","What's in this release"],...(SERVER.owner ? [["owner","Owner Center: testing & reliability"]] : [])]],
 ];
 /* ---- Owner Center: live sandbox testing & reliability ----
    Reads the central diagnostics with the owner key (kept only on this device). Every number comes from recorded
@@ -15005,7 +15016,7 @@ VIEWS.owner = () => {
       : '<p class="small mute" style="margin:0">Loading feedback monitor…</p>'}
     </section>
     <section class="card stack" id="ownerSupportSection"><h2>Customer Support Inbox</h2>
-      ${ownerOpsExtra.feedback?.items?.length ? `<div class="list">${ownerOpsExtra.feedback.items.slice(0, 20).map(item => `<div class="li"><span class="grow"><b>${esc(item.category || "report")}</b> · <span class="small mute">${esc(item.status || "open")}</span><br><span class="small">${esc(item.description || "")}</span></span>${item.status !== "resolved" ? `<button type="button" class="btn sm" data-owner-fb-resolve="${esc(item.id)}">Resolve</button>` : '<span class="tag">resolved</span>'}</div>`).join("")}</div>` : '<p class="small mute" style="margin:0">No customer support reports loaded.</p>'}
+      ${ownerOpsExtra.feedback?.items?.length ? `<div class="list">${ownerOpsExtra.feedback.items.slice(0, 20).map(item => `<div class="li"><span class="grow"><b>${esc(RWReport.CATEGORIES[item.category] || item.category || "report")}</b> · <span class="small mute">${esc(item.status || "open")}</span><br><span class="small">${esc(item.description || "")}</span></span>${item.status !== "resolved" ? `<button type="button" class="btn sm" data-owner-fb-resolve="${esc(item.id)}">Resolve</button>` : '<span class="tag">resolved</span>'}</div>`).join("")}</div>` : '<p class="small mute" style="margin:0">No customer support reports loaded.</p>'}
     </section>
     <section class="card stack" id="ownerEntitlementsSection"><h2>Subscribers & Lifetime Elite</h2>
       ${ownerOpsExtra.entitlements ? `<p class="small" style="margin:0">Active Lifetime Elite: <b>${ownerOpsExtra.entitlements.activeLifetimeCount || 0}</b> · Active paid subscriptions: <b>${ownerOpsExtra.entitlements.activeSubscriptionCount || 0}</b></p>` : ""}
@@ -15345,7 +15356,7 @@ VIEWS.settings = () => { const st = S.settings; const tg = (k, l) => `<label cla
     : SERVER.passcode ? (nativeAppPass() ? '<p class="mut">App passcode: built into the iPhone app.</p>'
       : `<label class="f">App passcode<input type="password" data-setv="aiPass" value="${esc(st.aiPass)}" autocomplete="off"></label>`) : ""}
   ${SERVER.ai && SERVER.provider === "openai" ? `<div class="row between"><span><b>Model check</b><span class="small mute"> Compare the current voice and Coach models with their replacements</span></span><a class="btn" href="#modelcheck">Open</a></div>` : ""}</div>
-  <nav class="card settings-links" aria-label="Help and account"><a class="li settings-link" href="#learn"><span class="grow"><b>Learning Center</b><span class="small mute">Guides, tutorials and a hands-free practice workout</span></span>${ic("chev",18)}</a><a class="li settings-link" href="#guide"><span class="grow"><b>Interactive guide</b><span class="small mute">Searchable walkthroughs for hands-free Coach, music, Watch & shifts</span></span>${ic("chev",18)}</a><a class="li settings-link" href="#subscriptions"><span class="grow"><b>Subscription & account</b><span class="small mute">Tier details, Family Sharing privacy & permanent deletion</span></span>${ic("chev",18)}</a><a class="li settings-link" href="#help"><span class="grow"><b>Help & status</b><span class="small mute">Connection checks, recovery steps and problem reports</span></span>${ic("chev",18)}</a><a class="li settings-link" href="/privacy"><span class="grow"><b>Privacy Policy</b><span class="small mute">What stays on your phone, what leaves it and your choices</span></span>${ic("chev",18)}</a><a class="li settings-link" href="/terms"><span class="grow"><b>Terms of Use</b><span class="small mute">Including the fitness and AI safety terms</span></span>${ic("chev",18)}</a></nav>
+  <nav class="card settings-links" aria-label="Help and account"><button type="button" class="li settings-link" data-act="reportProblem" data-screen="settings" data-cat="idea"><span class="grow"><b>Send feedback</b><span class="small mute">Ideas, confusing spots or problems, straight to the person building the app</span></span>${ic("chev",18)}</button><a class="li settings-link" href="#learn"><span class="grow"><b>Learning Center</b><span class="small mute">Guides, tutorials and a hands-free practice workout</span></span>${ic("chev",18)}</a><a class="li settings-link" href="#guide"><span class="grow"><b>Interactive guide</b><span class="small mute">Searchable walkthroughs for hands-free Coach, music, Watch & shifts</span></span>${ic("chev",18)}</a><a class="li settings-link" href="#subscriptions"><span class="grow"><b>Subscription & account</b><span class="small mute">Tier details, Family Sharing privacy & permanent deletion</span></span>${ic("chev",18)}</a><a class="li settings-link" href="#help"><span class="grow"><b>Help & status</b><span class="small mute">Connection checks, recovery steps and problem reports</span></span>${ic("chev",18)}</a><a class="li settings-link" href="/privacy"><span class="grow"><b>Privacy Policy</b><span class="small mute">What stays on your phone, what leaves it and your choices</span></span>${ic("chev",18)}</a><a class="li settings-link" href="/terms"><span class="grow"><b>Terms of Use</b><span class="small mute">Including the fitness and AI safety terms</span></span>${ic("chev",18)}</a></nav>
   <div class="card stack"><h3 id="settingsData" tabindex="-1">Your data</h3><p class="small mute" style="margin:0">Save your backup to Files, iCloud Drive or another device. Restoring merges new plans, workouts and custom fitness tests. Protect the backup file because it contains personal records. Progress photos have a separate encrypted backup. Private whole-workout notes are included.</p><p class="small" role="status" style="margin:0${backupStatus().due ? ";color:var(--warn)" : ""}">${esc(backupStatus().text)}</p><div class="row"><button class="btn" data-act="backup">Save backup to Files</button><label class="btn" style="cursor:pointer">Restore from Files<input type="file" accept=".json,application/json" id="restore" hidden></label><button class="btn ghost" data-act="wipe" style="color:var(--acc-text)">Delete all data</button></div></div>
   <div class="card stack" id="cloudBackup" ${cloudBackupCard() ? "" : "hidden"}>${cloudBackupCard()}</div></div>`; };
 // Voice Studio samples must use exactly the selected AI voice, never silently imitate it with phone TTS.
@@ -32840,7 +32851,9 @@ function adjustSheet() {
 function missedThisWeek() {
   const p = prog(); if (!p || ACTIVE) return null; const W = weekData(0); const todayIdx = (trainingDate().getDay() + 6) % 7;
   const key = ymd(W.ws); const dismissed = (S.missedDismissed || {})[key] || [];
-  return W.rows.filter(r => !r.s && isLift(r.d) && ((r.d.dow + 6) % 7) < todayIdx && !dismissed.includes(r.d.dow)).map(r => ({...r, wk:W.wkNum, key}));
+  // Days before the plan became active don't count as missed.
+  const activated = S.planActivatedOn?.[p.id], activatedIdx = activated && activated > key ? Math.round((new Date(activated + "T12:00") - new Date(key + "T12:00")) / 864e5) : 0;
+  return W.rows.filter(r => !r.s && isLift(r.d) && ((r.d.dow + 6) % 7) < todayIdx && ((r.d.dow + 6) % 7) >= activatedIdx && !dismissed.includes(r.d.dow)).map(r => ({...r, wk:W.wkNum, key}));
 }
 /* ---- notebook ---- */
 // RW-P54.04: per-exercise setup (seat/position, grip, attachment, note) and the smallest weight jump the
@@ -34930,7 +34943,7 @@ const premiumBridge=RWPremium.install({
   sheet, closeSheet, toast, download, shrink, blobToB64, aiCall, aiReady, providerLabel,
   prog, curWeek, blockFor, estMinutes, exOf, EX, allowed, trainingProfile, equipFor, fitnessProfileContext, saveState, saveProgram, saveFood, activateProgram, weeklyCoachReview,
   studioSeed, stageStudioChange,
-  completeSet, saveActive, cardioDistance, countdownChime:playCountdownChime, state:() => ({S, PROGS, SESS, FOOD, SERVER, editBuf, fuelDate, ACTIVE})
+  completeSet, saveActive, cardioDistance, countdownChime:playCountdownChime, setModeDefaults, state:() => ({S, PROGS, SESS, FOOD, SERVER, editBuf, fuelDate, ACTIVE})
 });
 // Learning Center: guides, spotlight tutorials, contextual help, Coach's "how do I…" answers and the hands-free practice.
 window.RWLearnCenter?.install({VIEWS, $, $$, esc, ic, sheet, closeSheet, toast, route, routeArg, render, state:() => ({S, PROGS, SESS, SERVER, ACTIVE, loaded:appLoaded})});

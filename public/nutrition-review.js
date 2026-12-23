@@ -171,7 +171,11 @@
   }
   function mount(host,input){
     const age=Number(input.age);
-    if(!Number.isInteger(age)||age<18||age>120){host.innerHTML='<section class="card"><h3>Training &amp; nutrition check-in</h3><p class="small mute">Adult personalized measurement and food-target review is unavailable without an adult profile.</p><a href="#profile">Review fitness profile</a></section>';return;}
+    if(!Number.isInteger(age)||age<18||age>120){const noAge=!Number.isInteger(age)||age<=0;
+      host.innerHTML=noAge
+        ?'<section class="card"><h3>Training &amp; nutrition check-in</h3><p class="small mute">Add your age in your fitness profile to get this weekly check-in on your measurements and food targets.</p><a href="#profile">Add it in your fitness profile</a></section>'
+        :'<section class="card"><h3>Training &amp; nutrition check-in</h3><p class="small mute">This weekly check-in on measurements and food targets is for adults (18 and over).</p></section>';
+      return;}
     let windowDays=7;
     const dayOptions=(selected=new Set())=>daysBefore(input.today,windowDays).map(d=>{
       const count=input.food[d]?.length||0;

@@ -409,7 +409,7 @@ two-sided versions, and different equipment shown as exact, are treated as incor
 | Neutral-grip dumbbell press | chest | db+bn |
 | Floor press (barbell) | chest | bb+rk |
 | Decline dumbbell press | chest | db+bn |
-| Weighted push-up | chest | bw |
+| Weighted push-up | chest | bb|db|kb |
 | Incline machine press | chest | mc |
 | Low-to-high cable press | chest | cb |
 | Low-to-high cable fly | chest | cb |
@@ -449,7 +449,7 @@ two-sided versions, and different equipment shown as exact, are treated as incor
 | Trap bar carry | traps | tb |
 | Sled drag (backwards) | quads | sl |
 | Weighted dead bug | core | db|kb |
-| Weighted plank | core | bw |
+| Weighted plank | core | bb|db|kb |
 | Half-kneeling Pallof press (cable) | obliques | cb |
 | Body saw | core | tr|bw |
 | Stir the pot | core | bw |
