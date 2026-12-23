@@ -867,6 +867,31 @@ test('autonomy set goes through the reviewed settings change, never a silent wri
   assert.equal(get.text,'Coaching autonomy is set to recommend.');
 });
 
+test('memory notes keep their kind, and a temporary note needs an end date that is not past',async()=>{
+  const U=require('../public/coach-unified-tools.js');
+  const v=a=>U.validateToolCall('beyondrep_memory',a);
+  assert.equal(v({action:'remember',text:'No burpees',kind:'dislike'}).call.kind,'dislike');
+  assert.equal(v({action:'remember',text:'Loves rowing',category:'like'}).call.kind,'like');
+  assert.equal(v({action:'remember',text:'Trains mornings',category:'schedule'}).call.kind,'note');
+  assert.equal(v({action:'temporary',text:'Dumbbells only'}).ok,false);
+  assert.equal(v({action:'temporary',text:'Dumbbells only',until:'2020-01-01'}).ok,false);
+  assert.equal(v({action:'temporary',text:'Dumbbells only',until:'2099-01-01'}).ok,true);
+  assert.equal(v({action:'forget',text:'Dumbbells only',until:'2020-01-01'}).ok,true);
+  const turns=[];
+  const ctx=vm.createContext({
+    Date,Math,Number,String,Array,Object,JSON,Promise,Set,Map,RegExp,Error,
+    window:{RWCoachUnifiedTools:U},RWCoachActions:require('../public/coach-actions.js'),S:{settings:{}},CHAT:[],ACTIVE:null,
+    render:()=>{},pendingCoachChange:()=>null,
+    coachMemoryTurn:async(q,text,parsed)=>{turns.push(parsed);return true;},
+    coachRunCommand:async()=>{throw new Error('coachRunCommand must never be called by structured tools');},
+  });
+  vm.runInContext(app.slice(app.indexOf('async function coachExecuteUnifiedTool('),app.indexOf('const COACH_READS')),ctx);
+  await ctx.coachExecuteUnifiedTool('memory',{action:'remember',text:'No burpees',kind:'dislike'});
+  assert.equal(turns[0].kind,'dislike');
+  await ctx.coachExecuteUnifiedTool('memory',{action:'remember',text:'Trains mornings'});
+  assert.equal(turns[1].kind,'note');
+});
+
 test('a tool that prepares a review reports what Coach did: a new review, a saved change, a question, or the refusal',async()=>{
   const RWCoachUnifiedTools=require('../public/coach-unified-tools.js');
   const CHAT=[];let pending=null,mode='';

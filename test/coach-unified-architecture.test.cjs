@@ -53,7 +53,7 @@ test("Unified Coach Tool Registry validates all user-facing domains and blocks u
   assert.equal(U.validateToolCall("beyondrep_workout", { action: "skip_exercise" }).ok, true);
   assert.equal(U.validateToolCall("beyondrep_navigate", { screen: "library", tab: "workouts" }).ok, true);
   assert.equal(U.validateToolCall("beyondrep_music", { action: "pause" }).ok, true);
-  assert.equal(U.validateToolCall("beyondrep_memory", { action: "temporary", text: "shoulder sore", until: "2027-01-10" }).ok, true);
+  assert.equal(U.validateToolCall("beyondrep_memory", { action: "temporary", text: "shoulder sore", until: "2030-01-10" }).ok, true);
   assert.equal(U.validateToolCall("beyondrep_hydration", { action: "log", amount: 16, unit: "oz" }).ok, true);
   assert.equal(U.validateToolCall("beyondrep_reminders", { action: "set_window", start: "06:30", end: "20:00", days: [1, 3, 5] }).ok, true);
   assert.equal(U.validateToolCall("beyondrep_gym", { action: "switch", gymName: "Home Gym" }).ok, true);

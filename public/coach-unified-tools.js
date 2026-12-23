@@ -26,6 +26,7 @@
   ];
   const MUSIC_ACTIONS = ["play", "pause", "next", "previous", "status"];
   const MEMORY_ACTIONS = ["remember", "forget", "temporary"];
+  const MEMORY_KINDS = ["note", "like", "dislike"];
   const HYDRATION_ACTIONS = ["log", "undo", "edit_last", "status", "set_target", "reset_target"];
   const REMINDER_ACTIONS = ["enable", "disable", "set_window", "set_days", "status"];
   const GYM_ACTIONS = ["list", "switch", "today_equipment", "status", "equipment_limit"];
@@ -203,7 +204,8 @@
         properties: {
           action: { type: "string", enum: MEMORY_ACTIONS, description: "Memory operation." },
           text: { type: "string", description: "Clear preference, restriction, or note to remember/forget (under 240 chars)." },
-          until: { type: "string", description: "Optional YYYY-MM-DD end date for temporary notes." },
+          until: { type: "string", description: "YYYY-MM-DD end date, today or later. Required for temporary notes." },
+          kind: { type: "string", enum: MEMORY_KINDS, description: "note (default), like (something they enjoy), or dislike (something they want to avoid; Coach keeps these in view in every answer)." },
           category: { type: "string", description: "Optional category (preference, restriction, equipment, goal, schedule)." },
         },
         required: ["action", "text"],
@@ -695,8 +697,14 @@
       const text = cleanStr(args.text, 240);
       if (!MEMORY_ACTIONS.includes(action) || !text) return { ok: false, error: "Memory action and text required." };
       const until = typeof args.until === "string" && /^\d{4}-\d{2}-\d{2}$/.test(args.until.trim()) ? args.until.trim() : null;
+      const now = new Date(), today = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`;
+      // A temporary note needs its end date, and an end date already past would save a note Coach never uses.
+      if (action === "temporary" && !until) return { ok: false, error: "A temporary note needs until (YYYY-MM-DD)." };
+      if (action !== "forget" && until && until < today) return { ok: false, error: `until ${until} is already past; use today or a later date.` };
       const category = cleanStr(args.category, 32).toLowerCase() || "preference";
-      return { ok: true, tool: "memory", call: { tool: "memory", action, text, until, category } };
+      const rawKind = String(args.kind || "").trim().toLowerCase();
+      const kind = MEMORY_KINDS.includes(rawKind) ? rawKind : MEMORY_KINDS.includes(category) ? category : "note";
+      return { ok: true, tool: "memory", call: { tool: "memory", action, text, until, category, kind } };
     }
 
     if (shortName === "hydration") {

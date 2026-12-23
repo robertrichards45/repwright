@@ -136,7 +136,7 @@ CASES = [
   ("gym equipment limit", True, {"tool":"gym", "action":"equipment_limit", "exercise":"Dumbbell curl", "limit":25, "unit":"lb", "scope":"workout"},
      "async()=>{const a=await RWDB.get('kv','active');const e=a.exercises.find(x=>x.uid==='c');return e.sets.filter(z=>!z.done).every(z=>Number(z.w)<=25);}"),
   ("memory forget", "memory", {"tool":"memory", "action":"forget", "text":"Hates burpees"}, "async()=>!JSON.stringify((await RWDB.get('kv','state')).coachMemory||[]).includes('burpees')"),
-  ("memory temporary", False, {"tool":"memory", "action":"temporary", "text":"Traveling this week", "until":"2026-12-28"},
+  ("memory temporary", False, {"tool":"memory", "action":"temporary", "text":"Traveling this week", "until":"2030-12-28"},
      "async()=>JSON.stringify((await RWDB.get('kv','state')).coachMemory||[]).includes('Traveling')"),
   ("profile goal", False, {"tool":"profile", "goal":"fat loss"}, "async()=>/fat|lose|loss/i.test(JSON.stringify((await RWDB.get('kv','state')).profile.goals))"),
   ("settings appearance", False, {"tool":"settings", "changes":[{"key":"appearance", "value":"light"}, {"key":"accentColor", "value":"emerald"}]},
