@@ -58,7 +58,7 @@ test("300+ varied unseen conversational scenarios map cleanly across unified voi
   for (const act of musicActs) scenarios.push(["music", { action: act }]);
   scenarios.push(
     ["memory", { action: "remember", text: "My left knee clicks on deep lunges" }],
-    ["memory", { action: "temporary", text: "Travel week dumbbells only", until: "2027-01-05" }],
+    ["memory", { action: "temporary", text: "Travel week dumbbells only", until: "2030-01-05" }],
     ["memory", { action: "forget", text: "old shoulder tweak" }],
     ["hydration", { action: "log", amount: 500, unit: "ml" }],
     ["hydration", { action: "status" }],

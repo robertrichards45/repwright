@@ -22616,7 +22616,7 @@ async function coachExecuteUnifiedTool(name, rawArgs = {}) {
       return { ok: true, saved: false, pending: true, text: `Prepared for review: delete "${note.text}" from Coach memory.` };
     }
     if (typeof coachMemoryTurn === "function") {
-      await coachMemoryTurn(null, c.text, { type: "remember", text: c.text, until: c.until || null, kind: c.category || "preference" });
+      await coachMemoryTurn(null, c.text, { type: "remember", text: c.text, until: c.until || null, kind: c.kind || "note" });
       render();
       return reviewed(`Prepared Coach memory update ("${c.text}") for review.`);
     }
