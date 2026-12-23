@@ -56,3 +56,15 @@ test("incomplete staged speech reports provider usage and never returns partial 
    connector({complete:false})),/did not complete/);
   assert.deepEqual(usage,[{output_tokens:12}]);
 });
+
+// The watch's spoken reply streams: each PCM piece reaches onChunk as the Realtime voice produces it (2026-12-23).
+test("streamed speech hands each PCM piece to onChunk as it arrives; only the Realtime voice streams", async () => {
+  const {streamGuidedSpeech} = require("../coach-voice");
+  const chunks = [];
+  const audio = await streamGuidedSpeech({key:"fixture"},"motivational","cedar","Nice set, rest up.",{
+    model:REALTIME_SPEECH_MODEL, connect:connector(), onChunk:chunk => chunks.push([...chunk])});
+  assert.deepEqual(chunks,[[0,1,2,3]], "the unrelated response's audio is never forwarded");
+  assert.equal(audio.subarray(0,4).toString(),"RIFF", "the whole reply is still returned");
+  assert.equal(await streamGuidedSpeech({key:"fixture"},"motivational","cedar","Nice set.",{model:"gpt-4o-mini-tts"}), null);
+  assert.equal(await streamGuidedSpeech({key:"fixture"},"motivational","cedar","",{model:REALTIME_SPEECH_MODEL}), null);
+});

@@ -138,7 +138,9 @@ test("native relay is explicit, live only, and retains existing watch controls",
   assert.doesNotMatch(bridge,/ready\.current && ref\.current && AppState\.currentState === 'active'\) emitGuided\('rw-watch-coach-request'/, "the iPhone doesn't have to be open in front");
   // A spoken request is live only: never queued for later.
   const send=voice.slice(voice.indexOf("  private func send(_ fields"),voice.indexOf("  private static func message("));
-  assert.match(send,/URLSession\.shared\.data/);assert.doesNotMatch(send,/transferUserInfo/);
+  // Streamed since 2026-12-23: a live data task on a default (not background) session, answered while the person waits.
+  assert.match(send,/stream\.start\(req\)/);assert.doesNotMatch(send,/transferUserInfo/);
+  assert.match(voice,/URLSession\(configuration: \.default, delegate: self/);assert.doesNotMatch(voice,/URLSessionConfiguration\.background/);
   assert.match(phone,/onWatchCoachRequest/);assert.match(phone,/completeCoachRequest/);
   assert.match(phone,/"workoutEnded", "skipRest", "skipExercise", "finishWorkout"/);
   assert.match(bridge,/case 'watchCoachReply'/);assert.match(bridge,/watchCoach: /);

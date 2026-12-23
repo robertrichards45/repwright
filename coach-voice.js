@@ -59,7 +59,7 @@ async function renderSpeech(provider, style, voice, input, request, options = {}
   const {speed,instructions,voice:selected} = speechPerformance(style,voice,options.intensity,options.adult);
   if ((options.model || speechModel()) === REALTIME_SPEECH_MODEL) {
     if (typeof WebSocket !== "function" && !options.connect) throw new Error("Realtime speech requires Node WebSocket support");
-    return realtimeSpeech(provider,{input,delivery:instructions,voice:selected,speed,onUsage:options.onUsage},options.connect);
+    return realtimeSpeech(provider,{input,delivery:instructions,voice:selected,speed,onUsage:options.onUsage,onChunk:options.onChunk},options.connect);
   }
   const response = await request("https://api.openai.com/v1/audio/speech", {
     method:"POST",
@@ -74,4 +74,10 @@ async function renderSpeech(provider, style, voice, input, request, options = {}
   return audio;
 }
 
-module.exports = {isAudio, coachAudio, guidedSpeech, styleFor, voiceFor, coachingRule, speechModel, previewCue, recurringCueSpec};
+// The watch's spoken reply, streamed: raw 16-bit mono PCM at 24 kHz is handed to onChunk as the Realtime voice produces
+// it. Only the Realtime voice streams; null when the text or voice isn't valid or the legacy voice is selected.
+async function streamGuidedSpeech(provider, style, voice, text, options = {}) {
+  if (!validGuidedSpeech(text, voice) || (options.model || speechModel()) !== REALTIME_SPEECH_MODEL) return null;
+  return renderSpeech(provider, style, voice, text.trim(), fetch, {...options, model:REALTIME_SPEECH_MODEL});
+}
+module.exports = {isAudio, coachAudio, guidedSpeech, streamGuidedSpeech, styleFor, voiceFor, coachingRule, speechModel, previewCue, recurringCueSpec};
