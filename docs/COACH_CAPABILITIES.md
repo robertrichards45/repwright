@@ -58,7 +58,7 @@ Generated from `public/coach-capabilities.js` by `node test/coach-capabilities.t
 | Program | Plan around a trip: hotel versions of planned workouts, a pause, or keep the plan | yes | yes | yes | — | tool:schedule | confirm | supported |
 | Recovery | Sleep, soreness and readiness adjustments for today | yes | yes | yes | yes | change+tool:schedule | routine | partial (adjusts today; no stored readiness log) |
 | Profile | Goals, experience, equipment, days and minutes | yes | — | — | — | context | routine | supported |
-| Profile | Change goals, experience, equipment, movement limits or exercises to avoid | yes | yes | yes | yes | tool:profile | confirm | supported |
+| Profile | Change goals, goal weight, experience, equipment, movement limits or exercises to avoid | yes | yes | yes | yes | tool:profile | confirm | supported |
 | Preferences | Coach memory notes | yes | — | — | — | read:memory | routine | supported |
 | Preferences | Remember or forget a preference | yes | yes | yes | — | tool:memory | confirm | supported |
 | Preferences | Remember something for a limited time (it stops applying after the date) | yes | yes | yes | — | tool:memory | confirm | supported |

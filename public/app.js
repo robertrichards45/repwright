@@ -22410,6 +22410,7 @@ async function coachExecuteUnifiedTool(name, rawArgs = {}) {
       const directProfile = {};
       if (c.daysPerWeek != null) directProfile.daysPerWeek = c.daysPerWeek;
       if (c.sessionMin != null) directProfile.sessionMin = c.sessionMin;
+      if (c.goalWeightLb != null) directProfile.goalWeightLb = c.goalWeightLb;
       if (c.experience) directProfile.experience = c.experience;
       if (c.equipment) directProfile.equipment = c.equipment;
       if (c.limitations) directProfile.limits = c.limitations;
@@ -22418,6 +22419,7 @@ async function coachExecuteUnifiedTool(name, rawArgs = {}) {
         const PROFILE_ROW = {
           daysPerWeek: ["Training days per week", v => String(v)],
           sessionMin: ["Session length", v => `${v} min`],
+          goalWeightLb: ["Goal weight", v => { const n = Number(v); if (v === "" || v == null || !Number.isFinite(n)) return "Not set"; return S.settings?.units === "kg" ? `${Math.round(n * 0.453592 * 10) / 10} kg` : `${Math.round(n * 10) / 10} lb`; }],
           experience: ["Experience", v => RW?.TRAINING_LEVELS?.[v] || String(v)],
           equipment: ["Equipment", v => (v || []).map(k => RW?.EQUIP?.[k] || k).join(", ") || "None"],
           limits: ["Movement limits", v => (v || []).map(k => (typeof FITNESS_LIMITS !== "undefined" && FITNESS_LIMITS[k]) || k).join(", ") || "None"],
