@@ -939,6 +939,17 @@ test('nutrition numbers and targets out of range are refused with the reason, ne
   assert.match(v({action:'log_entry',foodName:'Shake',calories:300,meal:'brunch'}).error,/brunch/);
 });
 
+test('profile days, session length and units outside their range are refused, never dropped',()=>{
+  const U=require('../public/coach-unified-tools.js');
+  const v=a=>U.validateToolCall('beyondrep_profile',a);
+  assert.match(v({sessionMin:150}).error,/10 to 120/);
+  assert.match(v({daysPerWeek:8,goal:'strength'}).error,/1 to 7/);
+  assert.match(v({units:'stone'}).error,/lb or kg/);
+  assert.equal(v({units:'KG'}).call.units,'kg');
+  assert.equal(v({sessionMin:47}).call.sessionMin,45);
+  assert.equal(v({daysPerWeek:4}).call.daysPerWeek,4);
+});
+
 test('a tool that prepares a review reports what Coach did: a new review, a saved change, a question, or the refusal',async()=>{
   const RWCoachUnifiedTools=require('../public/coach-unified-tools.js');
   const CHAT=[];let pending=null,mode='';
