@@ -117,7 +117,10 @@ test("plan create: phases, per-phase days, custom exercises and complete prescri
   assert.deepEqual(plain(r.newExercises.map(x => [x.id, x.n, x.m, x.e, x.note])), [["c-sled-push", "Sled push", "legs", "", "Equipment: sled"]]);
   assert.equal(r.program.blocks[0].days[2].items[0].reps, "30 min");
   assert.match(C.planCreate({name:"X", weeks:4, days:[{day:"monday", items:[{exercise:"Back squat"}]}]}, LIB).invalid, /needs sets and reps/);
-  assert.match(C.planCreate({name:"X", weeks:4, days:[{day:"monday", items:[{exercise:"Moon walk", sets:3, reps:"5"}]}]}, LIB).invalid, /isn’t in the exercise library/);
+  // Any exercise can go in (owner, 2026-12-22): one in no library and not described is created as a strength exercise.
+  const moon = C.planCreate({name:"X", weeks:4, days:[{day:"monday", items:[{exercise:"Moon walk", sets:3, reps:"5"}]}]}, LIB);
+  assert.ok(!moon.invalid, moon.invalid);
+  assert.deepEqual(plain(moon.newExercises.map(x => [x.id, x.n, x.p])), [["c-moon-walk", "Moon walk", ""]]);
   assert.match(C.planCreate({name:"X", weeks:4, phases:[{name:"A", weeks:3}], days:[{day:"monday", items:[{exercise:"Back squat", sets:3, reps:"5"}]}]}, LIB).invalid, /add up/);
 });
 

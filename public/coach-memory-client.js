@@ -473,6 +473,7 @@
       conversations: state.conversations,
       query: question,
       activeWorkoutText,
+      activeConversationId: state.activeConversationId || "",
     });
   }
 
