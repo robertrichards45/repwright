@@ -907,6 +907,12 @@
       const num = v => v == null || v === "" ? null : Number(v);
       const goal = cleanStr(args.goal || "", 40);
       const weeksRaw = num(args.weeks), daysRaw = num(args.daysPerWeek ?? args.days), minutesRaw = num(args.sessionMinutes ?? args.minutes);
+      // A length, a day count or a list the Builder can't take is refused with the reason, never clamped or cut: an
+      // excluded exercise past the 16th would otherwise come back in the new program.
+      const outside = [["weeks", weeksRaw, 1, 52], ["daysPerWeek", daysRaw, 1, 7], ["sessionMinutes", minutesRaw, 10, 120]].filter(([, v, lo, hi]) => v != null && !(Number.isFinite(v) && v >= lo && v <= hi));
+      if (outside.length) return { ok: false, error: `${outside.map(([k, , lo, hi]) => `${k} must be ${lo} to ${hi}`).join("; ")}. Nothing was built.` };
+      const longList = ["equipment", "limitations", "excludeExercises", "includeExercises"].find(k => Array.isArray(args[k]) && args[k].length > 16);
+      if (longList) return { ok: false, error: `${longList} takes at most 16 entries; this call has ${args[longList].length}. Nothing was built.` };
       const weeks = Number.isFinite(weeksRaw) && weeksRaw > 0 ? Math.max(1, Math.min(52, Math.round(weeksRaw))) : null;
       const daysPerWeek = Number.isFinite(daysRaw) && daysRaw > 0 ? Math.max(1, Math.min(7, Math.round(daysRaw))) : null;
       const sessionMinutes = Number.isFinite(minutesRaw) && minutesRaw > 0 ? Math.max(10, Math.min(120, Math.round(minutesRaw / 5) * 5)) : null;
