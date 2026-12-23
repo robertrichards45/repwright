@@ -753,6 +753,40 @@ test('profile tool names the fields it did not change when a goal or avoid-list 
   assert.equal(avoid.partial,true);assert.deepEqual([...avoid.notChanged],['experience']);assert.match(avoid.text,/Send it in another call/);
 });
 
+test('gym switch needs a name, asks when a name fits two gyms, keeps memory and storage in step; today_equipment only reads',async()=>{
+  const U=require('../public/coach-unified-tools.js');
+  assert.equal(U.validateToolCall('beyondrep_gym',{action:'switch'}).ok,false);
+  assert.equal(U.validateToolCall('beyondrep_gym',{action:'switch',name:'Hotel Gym'}).call.gymName,'Hotel Gym');
+  const gyms=[{id:'default',name:'Default Gym'},{id:'home',name:'Home Gym'},{id:'g2',name:'Home Gym Garage'},{id:'travel',name:'Travel'}];
+  let failSave=false,stored={settings:{activeGymId:'default'}};
+  const S={settings:{activeGymId:'default'},profile:{}};
+  const ctx=vm.createContext({
+    Date,Math,Number,String,Array,Object,JSON,Promise,Set,Map,RegExp,Error,
+    window:{RWCoachUnifiedTools:U,RWGymProfiles:{list:()=>gyms}},RWCoachActions:require('../public/coach-actions.js'),S,CHAT:[],ACTIVE:null,
+    render:()=>{},pendingCoachChange:()=>null,
+    saveState:async()=>{if(!failSave)stored={settings:{...S.settings}};},
+    RWDB:{get:async()=>stored},
+    coachEquipmentReadback:(scope,w)=>`read ${scope} ${w===null?'none':'w'}`,
+    coachRunCommand:async()=>{throw new Error('coachRunCommand must never be called by structured tools');},
+  });
+  vm.runInContext(app.slice(app.indexOf('async function coachExecuteUnifiedTool('),app.indexOf('const COACH_READS')),ctx);
+  const read=await ctx.coachExecuteUnifiedTool('gym',{action:'today_equipment'});
+  assert.equal(read.saved,false);assert.equal(read.text,'read workout none');assert.equal(S.settings.activeGymId,'default');
+  const status=await ctx.coachExecuteUnifiedTool('gym',{action:'status'});
+  assert.match(status.text,/^Active gym: Default Gym\./);
+  const two=await ctx.coachExecuteUnifiedTool('gym',{action:'switch',gymName:'gym'});
+  assert.equal(two.ok,false);assert.match(two.text,/matches Default Gym and Home Gym and Home Gym Garage\. Which one\? Nothing changed/);
+  const exact=await ctx.coachExecuteUnifiedTool('gym',{action:'switch',gymName:'home gym'});
+  assert.equal(exact.saved,true);assert.equal(exact.text,'Switched active gym to Home Gym.');assert.equal(stored.settings.activeGymId,'home');
+  const again=await ctx.coachExecuteUnifiedTool('gym',{action:'switch',gymName:'Home Gym'});
+  assert.equal(again.saved,false);assert.match(again.text,/already your active gym/);
+  failSave=true;
+  const unsaved=await ctx.coachExecuteUnifiedTool('gym',{action:'switch',gymName:'travel'});
+  assert.equal(unsaved.ok,false);assert.equal(S.settings.activeGymId,'home');
+  const empty=await ctx.coachExecuteUnifiedTool('gym',{action:'switch',gymName:''});
+  assert.equal(empty.ok,false);assert.match(empty.text,/switch needs gymName/);
+});
+
 test('a tool that prepares a review reports what Coach did: a new review, a saved change, a question, or the refusal',async()=>{
   const RWCoachUnifiedTools=require('../public/coach-unified-tools.js');
   const CHAT=[];let pending=null,mode='';
