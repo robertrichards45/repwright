@@ -880,6 +880,26 @@ function cardioTiming(exercise) {
   return interval || (work && exercise.sets.length === 1 ? {work, recovery:0, steady:true} : null);
 }
 // Plans, Coach reviews, the Builder and calendar share one estimate.
+// UI-01 keeps an exercise's tools on one swipeable row. When the row runs past the screen edge, an arrow at the end
+// shows there is more and scrolls to it, so nobody has to guess that the row moves.
+function markToolRows(root=document){
+  for(const row of $$(".exc>.row",root)){
+    if(!row.querySelector(':scope>[data-act="exerciseFeedback"]')||row.nextElementSibling?.classList.contains("tools-more"))continue;
+    const more=document.createElement("button");
+    more.type="button";more.className="tools-more";more.hidden=true;
+    more.setAttribute("aria-label","More exercise tools");more.title="More tools";
+    more.innerHTML=ic("chev",18);
+    const sync=()=>{
+      const over=row.scrollWidth-row.clientWidth>4, end=row.scrollLeft+row.clientWidth>=row.scrollWidth-4;
+      more.hidden=!over||end;
+      if(!more.hidden)more.style.top=`${row.offsetTop+(row.offsetHeight-44)/2}px`;
+    };
+    more.onclick=()=>row.scrollBy({left:Math.max(120,row.clientWidth*.7),behavior:"smooth"});
+    row.addEventListener("scroll",sync,{passive:true});
+    row.after(more);
+    requestAnimationFrame(sync);
+  }
+}
 function estMinutes(day) {
   return RWCoachActions.estimateDayMinutes(day);
 }
@@ -2139,7 +2159,8 @@ function render() {
   if (appLoaded && !ACTIVE) guide.pruneSetFeedbackDrafts?.();
   const r = route(); const tabMap = {fitnesstests:"train",body:"progress", pause:"more", owner:"more", share:"more", train:"train", history:"progress", session:"progress", checkin:"progress", verdict:"progress", photos:"progress", review:"progress", plan:"train", planstudio:"train", planimport:"train", build:"train", balance:"train", edit:"train", camera:"train", tools:"train"};
   const TABS = tabList();
-  const active = TABS.some(t => t[0] === r) ? r : tabMap[r] || "more";
+  // Coach isn't one of the tabs (it opens from anywhere), so no tab claims it.
+  const active = TABS.some(t => t[0] === r) ? r : r === "coach" ? "" : tabMap[r] || "more";
   $("#tabs").style?.setProperty?.("--tab-count", String(TABS.length));
   $("#tabs").innerHTML = TABS.map(([k, l]) => `<a href="#${k}" class="${active === k ? "on" : ""}" ${active === k ? 'aria-current="page"' : ""}>${ic(k)}<span>${l}</span></a>`).join("");
   const p = prog(); $("#weekChip").textContent = p ? `Week ${curWeek()} of ${p.weeksTotal}` : "No program";
@@ -2166,7 +2187,7 @@ function render() {
   const trainAnchor = r==="train"&&lastRoute==="train" ? trainRenderAnchor() : null;
   const eventDraft = r === "event" && lastRoute === "event" ? captureEventDraft() : null;
   $("#view").innerHTML = v();
-  if(r==="train")holdSetEntryDuringAddition();
+  if(r==="train"){holdSetEntryDuringAddition();markToolRows();}
   if (r === "coach") {
     const log = $("#chat");
     if (log) log.scrollTop = chatScroll ?? log.scrollHeight;

@@ -14,6 +14,12 @@
 .exc>.row:has(>[data-act="exerciseFeedback"])::-webkit-scrollbar{display:none}
 .exc>.row:has(>[data-act="exerciseFeedback"])>*{flex:none;scroll-snap-align:start;white-space:nowrap}
 :root[data-ts-large] .exc>.row:has(>[data-act="exerciseFeedback"]){flex-wrap:wrap;overflow:visible;padding-right:2px;-webkit-mask-image:none;mask-image:none}
+/* The arrow that appears when the tools row overflows (markToolRows). */
+.exc{position:relative}
+.exc>.tools-more{position:absolute;right:4px;width:44px;height:44px;min-height:44px;padding:0;border-radius:50%;display:grid;place-items:center;
+  background:var(--card,#1b1b1f);color:var(--fg,inherit);border:1px solid var(--line,rgba(127,127,127,.35));box-shadow:0 2px 8px rgba(0,0,0,.25);z-index:2}
+.exc>.tools-more[hidden]{display:none}
+.exc>.tools-more svg{transform:rotate(-90deg)}
 
 /* UI-02 · Today hero: Edit today / Preview plan / Music / Not today? wrapped with one orphan on its own line on
    narrow phones and at larger text. Lay them out as an even grid that wraps in pairs. */

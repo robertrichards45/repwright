@@ -25,6 +25,8 @@ async def build(page, profile, *, split="auto", outcome="", history="", days=Non
     await page.evaluate("async p=>{const {S}=window.__rw.state;Object.assign(S.profile,p);S.avoidExercises=[];S.favorites=[];await RWDB.put('kv','state',S);}", {**base, **profile})
     await page.goto(BASE + "/#today"); await page.goto(BASE + "/#build"); await page.wait_for_selector("#rwBuildCustomize")
     if not await page.locator("#rwBuildCustomize[open]").count(): await page.locator("#rwBuildCustomize > summary").click()
+    # A beginner's optional questions start folded; open them like a person would.
+    if await page.locator("#rwBuildMoreAbout:not([open])").count(): await page.locator("#rwBuildMoreAbout > summary").click()
     await page.locator("#rwBuildSplit").select_option(split)
     await page.locator("#rwBuildOutcome").fill(outcome)
     await page.locator("#rwBuildHistory").fill(history)

@@ -511,6 +511,12 @@ window.RWPremium = (() => {
     // Quick Build: the full form folds under "Customize" once the profile can drive a plan on its own.
     let customizeOpen = null, builderProfileSig = "";
     try { const saved = sessionStorage.getItem("br-builder-customize-v1"); if (saved) customizeOpen = saved === "open"; } catch {}
+    // "More about you" starts folded for a beginner who hasn't filled any of it in; anything entered keeps it open.
+    let moreAboutOpen = null;
+    const moreAboutUsed = cfg => !!(String(cfg.prefer||"").trim() || String(cfg.history||"").trim() || String(cfg.recentSets||"").trim() ||
+      String(cfg.activityNotes||"").trim() || String(cfg.sexNotes||"").trim() || cfg.eventDate || cfg.activities?.length || cfg.onlyActivities || cfg.noWeights ||
+      (cfg.recovery && cfg.recovery !== "unknown") || !!cfg.trainingSex || (cfg.split && !["auto","focusedAuto"].includes(cfg.split)));
+    const moreAboutIsOpen = (cfg,manual,rebuild) => moreAboutOpen ?? (manual || rebuild || cfg.experience !== "new" || moreAboutUsed(cfg));
     const rememberCustomize = open => { customizeOpen = open; try { sessionStorage.setItem("br-builder-customize-v1", open ? "open" : "closed"); } catch {} };
     let generatedDraftGuard=null, lastRebuild=false;
     const plansByDay = {1:[1], 2:[1,4], 3:[1,3,5], 4:[1,2,4,6], 5:[1,2,3,5,6], 6:[1,2,3,4,5,6], 7:[0,1,2,3,4,5,6]};
@@ -694,6 +700,7 @@ window.RWPremium = (() => {
           <label class="f">Experience<select id="rwBuildExperience">${Object.entries(RW.TRAINING_LEVELS).map(([key,label])=>option(key,label,cfg.experience)).join("")}</select></label>
         </div><label class="f">What do you want to accomplish?<input id="rwBuildOutcome" maxlength="220" placeholder="Example: do my first pull-up" value="${esc(cfg.outcome)}"></label>
         <p class="small mute">Coach uses this: exercises you name get priority, muscles you want to grow get extra sets, and mentioning a break starts you gentler. The plan preview lists exactly what it used.</p>
+        <details class="builder-more" id="rwBuildMoreAbout" ${moreAboutIsOpen(cfg,manual,rebuild)?"open":""}><summary><span class="builder-customize-title">More about you (optional)</span><span class="small mute">Exercises you want, training background and activities you enjoy. Skip this and Coach uses sensible defaults.</span></summary><div class="stack">
         <label class="f">Exercises you want to prioritize<input id="rwBuildPrefer" maxlength="180" placeholder="Exercise names, separated by commas" value="${esc(cfg.prefer)}"></label>
         ${!manual ? `<fieldset class="fs stack"><legend>Training background</legend><div class="grid2">
           ${rebuild||!profileReady(profile)?splitField(cfg):""}
@@ -711,6 +718,7 @@ window.RWPremium = (() => {
           <div class="row between builder-prefs"><span class="small">${(state().S.favorites||[]).length} favorite exercise${(state().S.favorites||[]).length===1?"":"s"} · ${(state().S.avoidExercises||[]).length} kept out of plans</span><button type="button" class="btn sm" data-act="exPrefs">Review exercise preferences</button></div>
           <label class="f">Tell Coach what you like or avoid<input id="rwBuildActivities" maxlength="320" placeholder="I enjoy cycling, interval workouts, and bands. I don’t like lifting weights." value="${esc(cfg.activityNotes)}"></label>
         </fieldset>
+        </div></details>
       </section>
       <section class="card stack builder-section"><h2 id="rwBuildSchedule" tabindex="-1">Schedule and time</h2><div class="grid2">
           <label class="f">Sessions per week<select id="rwBuildDays" ${rebuild?"disabled":""}>${[1,2,3,4,5,6,7].map(n => option(String(n),String(n),cfg.days)).join("")}</select></label>
@@ -1022,6 +1030,8 @@ window.RWPremium = (() => {
       const fold = $("#rwBuildCustomize");
       // A details element rendered open fires its own toggle event; remember only real changes.
       if (fold) { let shown = fold.open; fold.ontoggle = () => { if (fold.open !== shown) { shown = fold.open; rememberCustomize(fold.open); } }; }
+      const more = $("#rwBuildMoreAbout");
+      if (more) { let shown = more.open; more.ontoggle = () => { if (more.open !== shown) { shown = more.open; moreAboutOpen = more.open; } }; }
       mountBuilderGymPresets();
       if(!$("#rwBuildDays"))return;
       $("#rwBuildDays").onchange = () => { builder = readBuilder(true); manualDays = null; planDraft = null; render(); };
@@ -1061,6 +1071,8 @@ window.RWPremium = (() => {
     // These movements depend on specific strength or skill that training age alone does not establish.
     const higherSkillLifts = new Set(["sissy-squat","nordic-hamstring-curl","glute-ham-raise","handstand-push-up","weighted-pull-up","weighted-dip"]);
     const foundationalPulls = new Set(["pull-up","chin-up","neutral-grip-pull-up","chest-dip","triceps-dip"]);
+    // Head-down pressing asks for shoulder strength and comfort upside down that a first program shouldn't assume.
+    const invertedPresses = new Set(["pike-push-up"]);
     function buildCandidates(cfg, familiar = new Set(), {automatic = false} = {}) {
       const beginnerDraft = automatic && foundational(cfg);
       const prof = trainingProfile({preferences:cfg},state().S.profile);
@@ -1074,17 +1086,21 @@ window.RWPremium = (() => {
       const fitsSkill = x => {
         if (!automatic) return true;
         if (balanceDrillIds.has(x.id)) return cfg.functionalBalance === true;
-        if (beginnerDraft) return !higherSkillLifts.has(x.id) && !foundationalPulls.has(x.id) && x.p !== "olympic";
+        if (beginnerDraft) return !higherSkillLifts.has(x.id) && !foundationalPulls.has(x.id) && !invertedPresses.has(x.id) && x.p !== "olympic";
         if (!higherSkillLifts.has(x.id) || cfg.experience !== "intermediate") return true;
         return familiar.has(x.id) || preferred.some(term=>x.n.toLowerCase().includes(term));
       };
-      return EX.filter(x => !x.custom && !kept.has(x.id) && allowed(x,prof) && !(cfg.indoorOnly && isOutdoor(x)) && fitsSkill(x) &&
+      const list = EX.filter(x => !x.custom && !kept.has(x.id) && allowed(x,prof) && !(cfg.indoorOnly && isOutdoor(x)) && fitsSkill(x) &&
           // Generated plans skip bodyweight moves that need a prop the equipment list can't ask about (a stability ball,
           // an ab wheel, a jump rope, a box). Anyone can still add them by hand, or name them as exercises they want.
           !(automatic && needsUnlistedProp(x) && !preferred.some(term => x.n.toLowerCase().includes(term)) && !favs.has(x.id)))
         .sort((a,b) => priority(b) - priority(a));
+      // A doorway or towel row is a stand-in for people with nothing to row with; anyone with bands, dumbbells or a
+      // cable gets the real thing in a generated plan (they can still pick the improvised one by hand).
+      const improvised = x => /\bdoorway row\b/i.test(x.n) && !preferred.some(term => x.n.toLowerCase().includes(term)) && !favs.has(x.id);
+      return automatic ? list.filter(x => !improvised(x) || !list.some(y => y.p === x.p && y.e !== "bw" && !improvised(y))) : list;
     }
-    const needsUnlistedProp = x => x.e === "bw" && /\b(stability ball|swiss ball|ab wheel|jump rope|box jump|step-up onto|plyo box)\b|^weighted (push-up|plank)\b/i.test(x.n);
+    const needsUnlistedProp = x => x.e === "bw" && /\b(stability ball|swiss ball|ab wheel|jump rope|box jump|step-up onto|plyo box|slider)\b|^weighted (push-up|plank)\b/i.test(x.n);
     // Outdoor exercises (outdoor cycling, outdoor runs and walks). Someone who says they train indoors never gets them.
     const isOutdoor = x => x.e === "cy" || /\boutdoors?\b/i.test(x.n);
     function saysIndoorOnly(cfg) {
@@ -3880,7 +3896,10 @@ window.RWPremium = (() => {
           // when the same equipment and restriction checks used by Coach allow it.
           const generated=generatedDraftGuard?.id===draft.id;
           const profile=generated?trainingProfile(draft,S.profile):null;
-          const eligiblePhaseIds=profile&&!profile.limits?.length?
+          // The candidate list already applies the knee, impact, shoulder and wrist rules, so a machine it offers fits
+          // them. Written restriction notes or a back rule could mean anything, so those plans name no machine.
+          const tagRulesOnly=profile&&![profile.limitNotes,draft.preferences?.limitNotes].some(note=>String(note||"").trim())&&!(profile.limits||[]).includes("spine");
+          const eligiblePhaseIds=tagRulesOnly?
             buildCandidates(draft.preferences).map(exercise=>exercise.id):[];
           const blocks=targets?draft.blocks.map(block=>({...block,days:block.days.map(day=>{
             const timed={...day,phaseTargets:{...targets}};
