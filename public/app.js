@@ -374,7 +374,7 @@ function syncCoachMemoryCapability(health){
   }
   if(memoryHealthProbe||Date.now()-memoryHealthChecked<30000)return;
   memoryHealthChecked=Date.now();
-  memoryHealthProbe=Promise.resolve(window.RWMemoryClient?.hydrate?.()).catch(()=>{}).finally(()=>{memoryHealthProbe=null;});
+  memoryHealthProbe=Promise.resolve(window.RWMemoryClient?.hydrate?.()).catch(()=>{}).finally(()=>{memoryHealthProbe=null;if(!window.RWCloudBackup?.get().loaded&&document.querySelector("#cloudBackup"))void window.RWCloudBackup?.refresh();});
 }
 let liveForegroundHealth=null;
 function refreshLiveForegroundHealth(stillOpen){
@@ -2125,6 +2125,7 @@ function render() {
   // Logging a set re-draws the workout, and the content above can change height (the warm-up folds away after the
   // first working set). Keep the exercise you were working on where it was, instead of landing somewhere else.
   const trainAnchor = r==="train"&&lastRoute==="train" ? trainRenderAnchor() : null;
+  const eventDraft = r === "event" && lastRoute === "event" ? captureEventDraft() : null;
   $("#view").innerHTML = v();
   if(r==="train")holdSetEntryDuringAddition();
   if (r === "coach") {
@@ -2135,6 +2136,7 @@ function render() {
   try { window.RWLearn?.decorate?.(r); } catch {}
   if (r === "review" && p) void renderWeeklyCoachReview(p);
   if (bodyDraft) RWBody.restoreDraft(document,bodyDraft);
+  if (eventDraft) restoreEventDraft(eventDraft);
   if(odometerDrafts?.size)restoreTrainOdometerDrafts(odometerDrafts);
   if(trainAnchor){
     const card=document.getElementById("ex-"+trainAnchor.uid);
@@ -10005,7 +10007,7 @@ function overallWorkoutFeedbackHtml(session) {
   const current=storedOverallFeedback(session);
   return `<section class="card stack" aria-label="Private workout feedback">
     <h3>How did the whole workout feel?</h3>
-    <p class="small mute">Optional. This stays in this device’s workout history. It isn’t sent to AI or included in backups or exports.</p>
+    <p class="small mute">Optional. This stays in your workout history and in backups you make. It isn’t sent to AI.</p>
     <form class="stack" data-overall-workout-feedback="${esc(session.id)}">
       <label class="f">Overall effort (optional)<select name="effort" aria-label="Overall effort (optional)">
         <option value="">Not rated</option>${Array.from({length:10},(_,i)=>i+1).map(n=>`<option value="${n}"${String(n)===current.effort?" selected":""}>${n}${n===1?" · Very easy":n===10?" · Maximum effort":""}</option>`).join("")}
@@ -10764,6 +10766,7 @@ async function finishWorkout(expected,{spokenRecap=false,mayPresent=captureWorko
   SESS.unshift(sess);
   void syncHeartRate();
   void saveWorkoutToHealth(sess);
+  window.RWCloudBackup?.schedule();
   ACTIVE = null; restEnd = 0; invalidateRestCompletion(); guide.stop(); native({type:"restCancel"}); native({type:"keepAwake", on:false}); haptic("success");
   S.recent = [...new Set(kept.map(e => e.exId).concat(S.recent))].slice(0, 20); saveState();
   const completePresentation=()=>{
@@ -13592,6 +13595,11 @@ function noteVoiceEnd(evidence) {
 }
 function backupStatus() {
   const b = S.lastBackup, since = b ? SESS.filter(s => s.start > b.at || (s.end || 0) > b.at).length : SESS.length;
+  const c = window.RWCloudBackup?.get();
+  if (c?.on && c.at > (b?.at || 0)) {
+    const newer = SESS.filter(s => (s.end || s.start) > c.at).length;
+    return {due:newer >= 3, text:`Last cloud copy ${new Date(c.at).toLocaleDateString()} with ${c.sessions} workouts.${newer ? ` ${newer} newer ${newer === 1 ? "workout isn’t" : "workouts aren’t"} in it yet.` : ""}`};
+  }
   const days = b ? Math.floor((Date.now() - b.at) / 864e5) : null;
   const due = SESS.length > 0 && (!b || (days >= 14 && since > 0) || since >= 10);
   const text = !b ? (SESS.length ? `No backup file created yet. ${SESS.length} workouts exist only on this device.` : "No workouts to back up yet.")
@@ -14112,7 +14120,31 @@ VIEWS.event = () => {
     ${bal ? `<p class="small" style="margin:0;${bal.status === "ok" ? "" : "color:var(--warn)"}">${esc(bal.message)}</p>` : ""}</section>`; })() : `<p class="small mute">Add your age in your fitness profile to see heart-rate zones.</p>`}
   <p class="small mute">This is a training outline from BeyondRep rules, not a medical or professional assessment.</p></div>`;
 };
+// The event form is redrawn when stored state finishes loading or a status refresh arrives. Fields the person has
+// changed but not saved are kept across those redraws (like the Body and Coach drafts); saving or removing the
+// event forgets them, so the form then shows what was saved.
+const EVENT_DRAFT_FIELDS = ["evType", "evDate", "evKm", "evMin", "evLift", "evTarget"];
+function captureEventDraft() {
+  const out = {};
+  for (const id of EVENT_DRAFT_FIELDS) { const el = document.getElementById(id); if (el?.dataset.touched === "1") out[id] = el.value; }
+  return Object.keys(out).length ? out : null;
+}
+function restoreEventDraft(draft) {
+  for (const [id, value] of Object.entries(draft)) {
+    const el = document.getElementById(id);
+    if (!el) continue;
+    if (el.tagName === "SELECT" && ![...el.options].some(o => o.value === value)) continue;
+    el.value = value; el.dataset.touched = "1";
+  }
+  const row = document.getElementById("evLiftRow");
+  if (row) row.hidden = document.getElementById("evType")?.value !== "strength-milestone";
+}
+function touchEventFields(...ids) { for (const id of ids) { const el = document.getElementById(id); if (el) el.dataset.touched = "1"; } }
+function forgetEventDraft() { for (const id of EVENT_DRAFT_FIELDS) document.getElementById(id)?.removeAttribute("data-touched"); }
 VIEWS.event.after = () => {
+  const markTouched = e => { if (EVENT_DRAFT_FIELDS.includes(e.target?.id)) e.target.dataset.touched = "1"; };
+  $("#eventForm").addEventListener("input", markTouched);
+  $("#eventForm").addEventListener("change", markTouched);
   $("#eventForm").onsubmit = async e => {
     e.preventDefault();
     const event = $("#evType").value, date = $("#evDate").value;
@@ -14121,7 +14153,7 @@ VIEWS.event.after = () => {
     const tv = Number($("#evTarget")?.value), targetLb = tv > 0 ? Math.round(($("#evTarget").dataset.unit === "kg" ? tv / KG : tv) * 10) / 10 : null;
     if (event === "strength-milestone" && (!$("#evLift").value || !targetLb)) return toast("Choose the lift and your goal weight.");
     S.eventGoal = {event, date, recentKm:km, recentMin:$("#evMin").value, saved:Date.now(), ...(event === "strength-milestone" ? {liftId:$("#evLift").value, targetLb} : {})};
-    await saveState(); render(); toast("Event saved");
+    forgetEventDraft(); await saveState(); render(); toast("Event saved");
   };
   $("#evType").addEventListener("change", () => { $("#evLiftRow").hidden = $("#evType").value !== "strength-milestone"; });
   $("#evBuild")?.addEventListener("click", () => {
@@ -14141,12 +14173,13 @@ VIEWS.event.after = () => {
   document.querySelectorAll("[data-ev-idea]").forEach(btn => btn.addEventListener("click", () => {
     $("#evType").value = btn.dataset.evIdea; $("#evDate").value = btn.dataset.evDate;
     $("#evLiftRow").hidden = btn.dataset.evIdea !== "strength-milestone";
-    if (btn.dataset.evLift) { $("#evLift").value = btn.dataset.evLift; $("#evTarget").value = btn.dataset.evTarget; }
+    if (btn.dataset.evLift) { $("#evLift").value = btn.dataset.evLift; $("#evTarget").value = btn.dataset.evTarget; touchEventFields("evLift", "evTarget"); }
+    touchEventFields("evType", "evDate");
     $("#evType").scrollIntoView({block:"center"}); toast("Filled in. Check the date, then save.");
   }));
-  $("#evNext")?.addEventListener("click", () => { $("#evDate").value = ""; $("#evDate").focus(); toast("Choose your next event and date."); });
-  $("#evClear")?.addEventListener("click", async () => { delete S.eventGoal; await saveState(); render(); });
-  $("#evUseLog")?.addEventListener("click", () => { const b = window.RWEventPrep.bestRecentEffort(cardioEfforts(), "run"); if (b) { const mi = $("#evKm").dataset.unit === "mi"; $("#evKm").value = Math.round((mi ? b.km / 1.609344 : b.km) * 100) / 100; $("#evMin").value = Math.round(b.seconds / 6) / 10; } });
+  $("#evNext")?.addEventListener("click", () => { $("#evDate").value = ""; touchEventFields("evDate"); $("#evDate").focus(); toast("Choose your next event and date."); });
+  $("#evClear")?.addEventListener("click", async () => { delete S.eventGoal; forgetEventDraft(); await saveState(); render(); });
+  $("#evUseLog")?.addEventListener("click", () => { const b = window.RWEventPrep.bestRecentEffort(cardioEfforts(), "run"); if (b) { const mi = $("#evKm").dataset.unit === "mi"; $("#evKm").value = Math.round((mi ? b.km / 1.609344 : b.km) * 100) / 100; $("#evMin").value = Math.round(b.seconds / 6) / 10; touchEventFields("evKm", "evMin"); } });
 };
 VIEWS.diagnostics = () => `<div class="stack"><h1>Detected problems</h1>
   <p class="small mute">BeyondRep records errors, failed saves, AI stalls and Coach voice cut-offs it can detect, with a likely cause. It stays on this phone,
@@ -14616,6 +14649,10 @@ async function coachMemoryAction(act, b) {
         await RWDB.put("kv", key, CHAT);
       }
       closeSheet(); render(); toast(isReg ? "Account created & memory synced" : "Signed in. Memory restored.");
+      if (!isReg && !SESS.length) {
+        const c = await window.RWCloudBackup?.refresh().catch(() => null), best = c?.backups?.[0];
+        if (best && !document.querySelector("dialog[open], .sheet")) sheet(`<h3>Bring back your workouts?</h3><p>Your account has a cloud copy from ${esc(cloudWhen(best.at))} with ${plural(best.sessions, "workout")}. This phone has none yet.</p><div class="row"><a class="btn pri" href="#settings" data-act="close">Open Settings to restore</a><button class="btn" data-act="close">Not now</button></div>`);
+      }
     };
     return;
   }
@@ -15218,7 +15255,8 @@ VIEWS.settings = () => { const st = S.settings; const tg = (k, l) => `<label cla
       : `<label class="f">App passcode<input type="password" data-setv="aiPass" value="${esc(st.aiPass)}" autocomplete="off"></label>`) : ""}
   ${SERVER.ai && SERVER.provider === "openai" ? `<div class="row between"><span><b>Model check</b><span class="small mute"> Compare the current voice and Coach models with their replacements</span></span><a class="btn" href="#modelcheck">Open</a></div>` : ""}</div>
   <nav class="card settings-links" aria-label="Help and account"><a class="li settings-link" href="#learn"><span class="grow"><b>Learning Center</b><span class="small mute">Guides, tutorials and a hands-free practice workout</span></span>${ic("chev",18)}</a><a class="li settings-link" href="#guide"><span class="grow"><b>Interactive guide</b><span class="small mute">Searchable walkthroughs for hands-free Coach, music, Watch & shifts</span></span>${ic("chev",18)}</a><a class="li settings-link" href="#subscriptions"><span class="grow"><b>Subscription & account</b><span class="small mute">Tier details, Family Sharing privacy & permanent deletion</span></span>${ic("chev",18)}</a><a class="li settings-link" href="#help"><span class="grow"><b>Help & status</b><span class="small mute">Connection checks, recovery steps and problem reports</span></span>${ic("chev",18)}</a></nav>
-  <div class="card stack"><h3 id="settingsData" tabindex="-1">Your data</h3><p class="small mute" style="margin:0">Save your backup to Files, iCloud Drive or another device. Restoring merges new plans, workouts and custom fitness tests. Protect the backup file because it contains personal records. Progress photos have a separate encrypted backup. Private whole-workout feedback stays on this device and isn’t in the backup.</p><p class="small" role="status" style="margin:0${backupStatus().due ? ";color:var(--warn)" : ""}">${esc(backupStatus().text)}</p><div class="row"><button class="btn" data-act="backup">Save backup to Files</button><label class="btn" style="cursor:pointer">Restore from Files<input type="file" accept=".json,application/json" id="restore" hidden></label><button class="btn ghost" data-act="wipe" style="color:var(--acc-text)">Delete all data</button></div></div></div>`; };
+  <div class="card stack"><h3 id="settingsData" tabindex="-1">Your data</h3><p class="small mute" style="margin:0">Save your backup to Files, iCloud Drive or another device. Restoring merges new plans, workouts and custom fitness tests. Protect the backup file because it contains personal records. Progress photos have a separate encrypted backup. Private whole-workout notes are included.</p><p class="small" role="status" style="margin:0${backupStatus().due ? ";color:var(--warn)" : ""}">${esc(backupStatus().text)}</p><div class="row"><button class="btn" data-act="backup">Save backup to Files</button><label class="btn" style="cursor:pointer">Restore from Files<input type="file" accept=".json,application/json" id="restore" hidden></label><button class="btn ghost" data-act="wipe" style="color:var(--acc-text)">Delete all data</button></div></div>
+  <div class="card stack" id="cloudBackup" ${cloudBackupCard() ? "" : "hidden"}>${cloudBackupCard()}</div></div>`; };
 // Voice Studio samples must use exactly the selected AI voice, never silently imitate it with phone TTS.
 async function requestVoiceStudioSample({text,style,voice,intensity,adult}, signal) {
   if (!aiReady() || SERVER.provider !== "openai") throw new Error("AI voice not available. Check your connection and AI settings.");
@@ -15496,16 +15534,21 @@ VIEWS.settings.after = () => {
   $("#coachAdultLanguage").onchange = e => { S.settings.coachAdultLanguage = e.target.checked; void saveState(); };
   $("#coachFrequencySetting").onchange = e => { S.settings.coachFrequency = RWPersonalities.frequencyKey(e.target.value); void saveState(); };
   const restoreInput = $("#restore");
-  restoreInput.onchange = async () => {
+  restoreInput.onchange = () => {
     const file = restoreInput.files[0];
     if (!file) return;
+    restoreInput.value = "";
+    return reviewBackupRestore(async () => JSON.parse(await file.text()), file.name);
+  };
+  bindCloudBackup();
+};
+// Review, then restore, a backup from Files or from the person's account.
+async function reviewBackupRestore(load, name) {
     const selection = ++backupRestoreSelection;
     const isCurrentSelection = () => selection === backupRestoreSelection && route() === "settings";
-    restoreInput.value = "";
     try {
-      const contents = await file.text();
+      const backup = await load();
       if (!isCurrentSelection()) return;
-      const backup = JSON.parse(contents);
       if (backup?.app !== "Repwright" || backup.version !== 1 ||
           !Array.isArray(backup.programs) || !Array.isArray(backup.sessions) ||
           backup.programs.some(p => typeof p?.id !== "string" || p.id === "__proto__" || !Array.isArray(p.blocks) || !p.blocks.length) ||
@@ -15521,7 +15564,7 @@ VIEWS.settings.after = () => {
       if (!isCurrentSelection()) return;
       // A new install (after reinstalling, a TestFlight switch or a new phone) restores everything by default.
       const freshDevice=!SESS.length&&!Object.keys(PROGS).length&&!Object.keys(FOOD).length;
-      const dialog = sheet(`<h3>Restore backup</h3><p class="small mute">${esc(file.name)}</p><p>Review what this file can add on this device. Local records with the same key stay as they are.</p>
+      const dialog = sheet(`<h3>Restore backup</h3><p class="small mute">${esc(name)}</p><p>Review what this file can add on this device. Local records with the same key stay as they are.</p>
         <ul class="small" aria-label="Backup restore counts">${preview.map(([label,stats])=>`<li><b>${esc(label)}:</b> ${esc(stats.summary ?? `${stats.added} to add · ${stats.kept} already here${stats.full?` · ${stats.full} won’t fit`:""}`)}</li>`).join("")}</ul>
         <p class="small mute">Body measurements merge by date and field; conflicting local measurements and fitness test records stay. Changes in another tab can stop the restore, so no partial import is saved.</p>
         <p class="small mute">${integrity==="checked"?"Backup checksum matches. This checks for file damage, not who created it.":"Older backup without a checksum. Restore only from a file you trust."}</p>
@@ -15544,8 +15587,63 @@ VIEWS.settings.after = () => {
         } catch (error) { if(error?.message==="Fitness tests changed during backup restore")toast("Fitness tests changed in another tab. Nothing from the backup was saved. Refresh and try again.");else if(error?.message==="Backup records changed during restore")toast("Local records changed. Nothing from the backup was saved. Refresh and try again.");else warnSave(error); if (confirm.isConnected) confirm.disabled = false; }
       };
     } catch (error) { if (isCurrentSelection()) toast(error.message); }
+}
+// Cloud backup (docs/CLOUD_BACKUP.md). Turning it on is the person's own tap: it stores health and training data off the phone.
+const cloudWhen = at => new Date(at).toLocaleString(undefined, {month:"short", day:"numeric", hour:"numeric", minute:"2-digit"});
+const plural = (n, word) => `${n} ${word}${n === 1 ? "" : "s"}`;
+function cloudBackupCard() {
+  const c = window.RWCloudBackup?.get(); if (!c?.enabled) return "";
+  const missing = c.backups.some(x => x.sessions > SESS.length);
+  if (!c.signedIn) return `<h3>Cloud backup</h3><p class="small mute" style="margin:0">Sign in to keep a copy of your history in your account, so a lost phone doesn’t mean lost workouts.</p>
+    <div class="row"><button class="btn sm pri" data-act="memLogin">Sign in</button><button class="btn sm" data-act="memRegister">Create account</button></div>`;
+  return `<div class="row between"><h3>Cloud backup</h3><span class="tag ${c.on && c.at && !c.error ? "ok" : ""}">${c.busy ? "Backing up…" : c.on ? "On" : "Off"}</span></div>
+    <p class="small mute" style="margin:0">Adds a private copy to your account after each workout. It has your workouts and workout notes, plans, food log, body measurements, profile and Coach chat saved on this phone. Progress photos aren’t included. It’s stored on BeyondRep’s server, and you need to be signed in to your account to open it.</p>
+    <p class="small" role="status" style="margin:0${c.error ? ";color:var(--warn)" : ""}">${esc(c.error ? `Last try didn’t finish: ${c.error}` : c.on && c.at ? `Last copy ${cloudWhen(c.at)} with ${plural(c.sessions, "workout")}.` : c.on ? "No copy from this phone yet." : "Off on this phone.")}</p>
+    ${missing ? `<p class="small" style="margin:0">Your account has a copy with more workouts than this phone. Restore it to bring them back.</p>` : ""}
+    <div class="row">${c.on ? `<button class="btn sm" data-cloud="now" ${c.busy ? "disabled" : ""}>Back up now</button>` : `<button class="btn sm pri" data-cloud="on" ${c.busy ? "disabled" : ""}>Turn on cloud backup</button>`}
+      ${c.backups.length ? `<button class="btn sm" data-cloud="list">Restore from cloud</button>` : ""}
+      ${c.on ? `<button class="btn sm ghost" data-cloud="off">Turn off</button>` : ""}${c.backups.length ? `<button class="btn sm ghost" data-cloud="delete" style="color:var(--acc-text)">Delete cloud copies</button>` : ""}</div>`;
+}
+function paintCloudBackup() { const box = document.querySelector("#cloudBackup"); if (!box) return; const html = cloudBackupCard(); box.innerHTML = html; box.hidden = !html; }
+function bindCloudBackup() {
+  const box = $("#cloudBackup"), cloud = window.RWCloudBackup; if (!box || !cloud) return;
+  void cloud.refresh();
+  box.onclick = async e => {
+    const act = e.target.closest?.("[data-cloud]")?.dataset.cloud; if (!act) return;
+    if (act === "on" || act === "now") { const r = await (act === "on" ? cloud.turnOn() : cloud.backupNow({force:true})); toast(r.ok ? "Backed up to your account." : r.error || "The backup didn’t finish."); }
+    if (act === "off") { await cloud.turnOff(); toast("Cloud backup is off on this phone. Existing copies stay in your account."); }
+    if (act === "delete") {
+      const view = sheet(`<h3>Delete all cloud copies?</h3><p>This removes every backup in your account, from every device. Nothing on this phone changes. It can’t be undone.</p>
+        <div class="row"><button class="btn pri" id="cloudDeleteGo">Delete cloud copies</button><button class="btn" data-act="close">Cancel</button></div>`);
+      view.querySelector("#cloudDeleteGo").onclick = async ev => { ev.target.disabled = true; try { await cloud.removeAll(); closeSheet(); toast("Cloud copies deleted."); } catch (error) { ev.target.disabled = false; toast(error.message); } };
+    }
+    if (act === "list") {
+      const rows = cloud.get().backups;
+      const view = sheet(`<h3>Restore from cloud</h3><p class="small mute">Choose a copy. You’ll see what it adds before anything changes.</p><div class="list">${rows.map(x => `<div class="li"><span class="grow"><b>${esc(cloudWhen(x.at))}</b><span class="small mute">${esc(x.device)} · ${plural(x.sessions, "workout")} · ${plural(x.programs, "plan")}</span></span><button class="btn sm" data-cloud-id="${esc(x.id)}">Review</button></div>`).join("")}</div><button class="btn" data-act="close">Cancel</button>`);
+      for (const button of view.querySelectorAll("[data-cloud-id]")) button.onclick = () => { button.disabled = true; const x = rows.find(v => v.id === button.dataset.cloudId); closeSheet(); toast("Getting your backup…"); void reviewBackupRestore(() => cloud.read(x.id), `Cloud copy from ${cloudWhen(x.at)}`); };
+    }
   };
-};
+}
+window.RWCloudBackup?.install({build:() => buildDeviceBackup(), workoutOpen:() => !!ACTIVE, changed:paintCloudBackup});
+// The one description of what a backup contains, used by Save backup to Files and by cloud backup.
+async function buildDeviceBackup(at=Date.now()) {
+  const saved=await RWDB.readBackup();
+  const state=saved.state??JSON.parse(JSON.stringify(S));
+  const settings={...state.settings};
+  for(const key of ["aiPass","aiConsent","aiConsentProvider","liveVoiceConsent"])delete settings[key];
+  let backup={app:"Repwright",version:1,exported:new Date(at).toISOString(),state:{...state,settings},
+    // Everything the person entered moves with them to a new install or device: private workout notes,
+    // the Coach conversation and reminder schedules included (release gate: no data loss on migration).
+    programs:saved.programs,sessions:saved.sessions.slice().sort((a,b)=>b.start-a.start),meals:saved.meals,
+    ...(saved.active ? {active:saved.active} : {})};
+  for(const key of BACKUP_DEVICE_LISTS){const value=await RWDB.get("kv",key);if(value!=null)backup[key]=key==="chat"&&Array.isArray(value)?value.slice(-400):value;}
+  if(saved.fitnessTests!=null)backup.fitnessTests=(await RWFitnessTests.prepareBackupMerge(undefined,saved.fitnessTests)).next;
+  if(saved.gymProfiles!=null)backup.gymProfiles=RWNamedGyms.normalize(saved.gymProfiles,Object.keys(RW.EQUIP));
+  if(saved.workoutTargets!=null)backup.workoutTargets=RWWorkoutTargets.mergeBackup(null,saved.workoutTargets).next;
+  if(saved.workoutReminderPresets!=null)backup.workoutReminderPresets=RWWorkoutReminders.mergePresetBackup(null,saved.workoutReminderPresets).next;
+  if(window.crypto?.subtle?.digest)backup=await RWBackupIntegrity.add(backup);
+  return backup;
+}
 // Saved lists restored only onto a device that has none yet (a new install or another device), so a restore never
 // mixes two Coach conversations or two reminder schedules.
 const BACKUP_DEVICE_LISTS=["chat","workoutReminders","bodyReminder","hydration","fasting","foodFavorites","foodMeals"];
@@ -33226,21 +33324,7 @@ document.addEventListener("click", async e => {
       const at=Date.now();
       let backup;
       try {
-        const saved=await RWDB.readBackup();
-        const state=saved.state??JSON.parse(JSON.stringify(S));
-        const settings={...state.settings};
-        for(const key of ["aiPass","aiConsent","aiConsentProvider","liveVoiceConsent"])delete settings[key];
-        backup={app:"Repwright",version:1,exported:new Date(at).toISOString(),state:{...state,settings},
-          // Everything the person entered moves with them to a new install or device: private workout notes,
-          // the Coach conversation and reminder schedules included (release gate: no data loss on migration).
-          programs:saved.programs,sessions:saved.sessions.slice().sort((a,b)=>b.start-a.start),meals:saved.meals,
-          ...(saved.active ? {active:saved.active} : {})};
-        for(const key of BACKUP_DEVICE_LISTS){const value=await RWDB.get("kv",key);if(value!=null)backup[key]=key==="chat"&&Array.isArray(value)?value.slice(-400):value;}
-        if(saved.fitnessTests!=null)backup.fitnessTests=(await RWFitnessTests.prepareBackupMerge(undefined,saved.fitnessTests)).next;
-        if(saved.gymProfiles!=null)backup.gymProfiles=RWNamedGyms.normalize(saved.gymProfiles,Object.keys(RW.EQUIP));
-        if(saved.workoutTargets!=null)backup.workoutTargets=RWWorkoutTargets.mergeBackup(null,saved.workoutTargets).next;
-        if(saved.workoutReminderPresets!=null)backup.workoutReminderPresets=RWWorkoutReminders.mergePresetBackup(null,saved.workoutReminderPresets).next;
-        if(window.crypto?.subtle?.digest)backup=await RWBackupIntegrity.add(backup);
+        backup=await buildDeviceBackup(at);
       } catch(error) {
         toast("Couldn’t read or verify the saved workout records. No backup was created.");
         b.disabled=false;
@@ -33253,7 +33337,7 @@ document.addEventListener("click", async e => {
       b.disabled=false; render();
       break;
     }
-    case "wipe": sheet(`<h3>Delete all BeyondRep data on this device?</h3><p>Workouts, programs, food logs and clips are permanently deleted. Export a backup first if you might want them. Private whole-workout feedback is not included in backups and cannot be restored.</p><div class="row"><button class="btn pri" data-act="wipeYes" style="background:var(--acc)">Delete everything</button><button class="btn" data-act="close">Cancel</button></div>`); break;
+    case "wipe": sheet(`<h3>Delete all BeyondRep data on this device?</h3><p>Workouts, programs, food logs and clips are permanently deleted. Export a backup first if you might want them.${window.RWCloudBackup?.get().backups.length ? " Cloud copies stay in your account; delete them in Settings → Cloud backup." : ""}</p><div class="row"><button class="btn pri" data-act="wipeYes" style="background:var(--acc)">Delete everything</button><button class="btn" data-act="close">Cancel</button></div>`); break;
     case "wipeYes": await RWDB.wipe(); coachDraftStore(""); location.hash = "#today"; location.reload(); break;
     case "sharePlan": {
       const p=PROGS[b.dataset.id];

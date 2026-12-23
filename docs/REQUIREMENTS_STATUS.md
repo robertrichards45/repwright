@@ -199,3 +199,4 @@ Genuine gaps from the Checklist 3 audit, in order:
 - Text size: try "Follow iPhone text size" and approve or keep Standard.
 - iPhone checks: optional warm-up offer (BR3-28.01); Coach changes by voice in guided training and Talk to Coach (BR3-02, Coach directive).
 - Native iOS build release and signing (BR3-07, BR3-O03).
+- Make "Natural Language Architecture Compliance" a required status check on `main` (branch protection or ruleset). Agents get HTTP 403 on these settings ([NATURAL_LANGUAGE_ARCHITECTURE.md](NATURAL_LANGUAGE_ARCHITECTURE.md)).

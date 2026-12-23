@@ -581,3 +581,21 @@ Dot (voice / active workout) please note — changes in `guided-session.js`, `gu
 - `public/db.js`: a closed IndexedDB connection (iOS drops it when the app is suspended) is no longer cached forever. `onclose`/failed opens reset the connection, a lost connection is detected before use, and single-store `tx` work is retried once on a fresh connection when the *connection* failed (never for data errors). Multi-store operations don't retry but reset the connection so the next save works. This was the Owner Center critical "A save to this device failed" (`save.failed`). Test: `test/storage_reconnect_accept.py`.
 - `repair-manager.js`: repair issues now end with an `@codex` / `@claude` hand-off (Codex for Codex-owned bugs, Claude otherwise). New owner action `send_to_agent` (`agent: claude|codex`) creates the issue or comments the hand-off. Without `RW_REPAIR_DISPATCH_TOKEN` the choice is saved and the owner is told nothing was sent (no more "Assigned to Codex" for repairs nothing picks up).
 - `.github/workflows/claude-repair.yml`: runs `anthropics/claude-code-action@v1` on issues/comments mentioning `@claude` from the repo owner only; needs `CLAUDE_CODE_OAUTH_TOKEN` or `ANTHROPIC_API_KEY` secret, otherwise comments that it isn't set up. Agents open PRs; nothing merges without CI.
+
+## 2026-12-22 — Claude: cloud backup of workouts (unclaimed release gap)
+- New `cloud-backup-store.js`, `public/cloud-backup.js`, Settings card `#cloudBackup`; details in `docs/CLOUD_BACKUP.md`. Opt-in, uses the existing account session. No change to accounts, purchases, tiers or the shared AI key (other sessions own those).
+- `app.js`: the backup builder and restore review are now functions (`buildDeviceBackup`, `reviewBackupRestore`) shared by Files and cloud. File backups are unchanged.
+- Settings wording corrected: private whole-workout notes have been in backups since the migration gate; three places still said they weren't.
+- Accounts/legal sessions: please read "For the accounts work" and "Before release" in the doc.
+## Natural language architecture enforcement (all agents) · 2026-12-20
+
+Owner decision: no new phrase-dependent conversational routing. Read [NATURAL_LANGUAGE_ARCHITECTURE.md](NATURAL_LANGUAGE_ARCHITECTURE.md) and the AGENTS.md rule. The check "Natural Language Architecture Compliance" runs on every PR and on main. Protected files: `tools/nl-architecture/*`, `.github/workflows/nl-architecture.yml`, the policy doc. Antigravity: please coordinate repository protections (required check / ruleset) with the owner. Codex: independent compliance review when assigned. Claude owns the Coach tool migration.
+
+## 2026-12-22 — Antigravity: PR #1126, #1105, #1069 merges & #1113/#1117/#1120 CI updates
+- Merged `#1126` (`c8401148`, `test/event_strength_goal_accept.py` race fix) after `regression` and `acceptance` passed; confirmed Railway deploy `c840114`.
+- Updated `#1113`, `#1117`, and `#1120` with `main` and commented CI results: `#1120` all green (`regression` + `acceptance`); `#1117` `regression` + `webkit` green, `acceptance` failed on `test/nutrition_accept.py`; `#1113` `regression` + `webkit` green, `acceptance` failed on Coach suites (`coach_ai_today_accept`, `coach_calendar_cardio_ai_accept`, `coach_matrix_accept`, `coach_tools_accept`, `coach_memory_words_accept`).
+- Merged `#1105` (`5b049497`, RepDB exercise art / stick-figure removal) after all 15 checks (`regression`, `webkit`, `acceptance`, and all `audit` jobs) passed; confirmed Railway deploy `5b04949`.
+- Merged `main` into `#1069`, resolved `package.json` preserving `postinstall` and `test/nl-architecture.test.cjs`, re-recorded `tools/nl-architecture/legacy-baseline.json` (`1475` legacy findings, `0` new), and merged `#1069` (`a720a758`) after `regression`, `acceptance`, and `Natural Language Architecture Compliance` all passed.
+
+## 2026-12-22 — Claude: event form keeps unsaved changes across redraws
+- `public/app.js` event view: fields the person changed (or filled by an idea / "use my log") are kept when the screen redraws before Save, the same way as the Body and Coach drafts. Save and Remove forget the draft. Fixes `event_prep_accept` flaking in CI (#1117 and others): a redraw right after page load put the saved event back. Test: `test/event_form_draft_accept.py`.
