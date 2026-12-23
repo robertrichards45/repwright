@@ -91,7 +91,7 @@ SCENARIOS = [
   ("edit", "add a set to rows", A(lambda b, a: len(sets(a, R)) == 4)),
   ("edit", "add 10 minutes on the bike at the end", A(lambda b, a: a["ex"][-1][0] == "spin-bike-steady" and a["ex"][-1][2] == "10 min")),
   ("edit", "finish with 5 minutes on the treadmill", A(lambda b, a: a["ex"][-1][0] == "incline-treadmill-walk" and a["ex"][-1][2] == "5 min")),
-  ("edit", "finish with 5 minutes of rowing", ans("needs equipment you don't have")),
+  ("edit", "finish with 5 minutes of rowing", ("review", None)),  # owner 2026-12-22: named exercises go in, with an equipment note, after review
   ("edit", "add 10 minutes of cardio", A(lambda b, a: a["ex"][-1][0] == "spin-bike-steady")),
   ("edit", "replace all barbell exercises with dumbbells", ans("already has logged sets")),
   ("edit", "replace the cable exercises", A(lambda b, a: ex(a, R) is None or ex(a, R)[1] != "" or a != b)),
@@ -132,7 +132,7 @@ SCENARIOS = [
   ("cardio", "tabata on the bike to finish, 20 on 10 off for 8 rounds", A(lambda b, a: a["ex"][-1][0] == "spin-bike-intervals" and len(a["ex"][-1][4]) == 8 and a["ex"][-1][3] == 10)),
   ("cardio", "tabata on the bike", A(lambda b, a: a["ex"][-1][0] == "spin-bike-intervals" and len(a["ex"][-1][4]) == 8)),
   ("cardio", "add intervals on the bike, 30 seconds hard and 60 seconds easy, 10 rounds", A(lambda b, a: a["ex"][-1][0] == "spin-bike-intervals" and len(a["ex"][-1][4]) == 10 and a["ex"][-1][3] == 60 and not a["rest"])),
-  ("cardio", "8 rounds of 20 seconds sprint 40 seconds rest on the rower", ans("needs equipment you don't have")),
+  ("cardio", "8 rounds of 20 seconds sprint 40 seconds rest on the rower", ("review", None)),  # owner 2026-12-22: named exercises go in, with an equipment note, after review
   ("cardio", "give me 30 seconds hard and 60 seconds easy for 6 rounds at the end", A(lambda b, a: a["ex"][-1][0] == "spin-bike-intervals" and len(a["ex"][-1][4]) == 6)),
   ("questions", "how long is the rest of my workout", ans("min left")),
   ("questions", "how much longer", ans("min left")),

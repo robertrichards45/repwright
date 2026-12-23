@@ -43,7 +43,7 @@ function createCoachMemoryRoutes(store, { send, readBody, sameOrigin, allowRate 
     if (!identity) return body;
     try {
       const query = latestUserMessage(body.messages);
-      const { promptBlock } = store.retrieveForPrompt(identity.owner, { query, maxChars: 2400 });
+      const { promptBlock } = store.retrieveForPrompt(identity.owner, { query, maxChars: 6000 });
       if (!promptBlock) return body;
       const base = String(body.system || "");
       // Avoid duplicating identical block if client already appended it, while ensuring fresh server authority.
