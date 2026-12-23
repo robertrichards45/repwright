@@ -69,7 +69,7 @@ Generated from `public/coach-capabilities.js` by `node test/coach-capabilities.t
 | Settings | AI consent, sync, sign-in and backups | — | — | — | — | ui | excluded | excluded (consent stays with the person) |
 | Reminders | Workout reminder window and days | yes | — | — | — | read:reminders | routine | supported |
 | Reminders | Change workout reminders | yes | yes | yes | — | tool:reminders | routine | supported |
-| Hydration | Log and check daily water intake | yes | yes | yes | yes | tool:hydration | routine | supported |
+| Hydration | Log, correct and check daily water intake | yes | yes | yes | yes | tool:hydration | routine | supported |
 | Hydration | Change the daily water target | yes | yes | yes | — | tool:hydration | routine | supported |
 | Equipment | List and switch saved gym environments | yes | yes | yes | — | tool:gym | routine | supported |
 | Settings | Set Coaching autonomy (recommend, adaptive, advanced) | yes | yes | yes | — | tool:autonomy | routine | supported |
