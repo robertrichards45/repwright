@@ -105,7 +105,9 @@ async function watchCoachTurn(body, {provider, complete, request = fetch, onUsag
   if (RED_FLAG.test(heard)) return {heard, reply: SAFETY_REPLY, action: {type: "none"}, safety: true};
   // 600 tokens: some models spend part of the limit reasoning before the short JSON answer, and at 200 the answer came
   // back incomplete (every watch request failed with 502, owner report 2026-12-22). One retry if it still comes back empty.
-  const ask = () => complete({system: system(state), messages: [{role: "user", content: heard}], maxTokens: 600, json: true});
+  // OpenAI's JSON mode rejects a request whose input messages don't mention JSON (the instructions don't count), which
+  // made every watch answer fail with "rejected the request" (Railway log 2026-12-23 04:18). Same fix as /api/ai's json task.
+  const ask = () => complete({system: system(state), messages: [{role: "user", content: `They said: "${heard}"\n\nReturn ONLY the JSON object, no other text.`}], maxTokens: 600, json: true});
   let raw;
   try { raw = await ask(); }
   catch (error) {

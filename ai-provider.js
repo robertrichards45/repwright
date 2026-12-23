@@ -80,7 +80,12 @@ async function requestCompletion(provider, {system, messages, maxTokens, json = 
       throw new ProviderError("The AI provider couldn’t be reached. Try again.", 502);
     }
     if (response.status === 429) throw new ProviderError("The AI provider is rate-limited or out of quota. Try again later or check your API account.", 429);
-    if (!response.ok) throw new ProviderError("The AI provider rejected the request. Check the key, model, and API account in Railway.");
+    if (!response.ok) {
+      // Keep the provider's status and error code (never the request or response text) so a rejection can be diagnosed.
+      const code = await response.json().then(j => String(j?.error?.code || j?.error?.type || "").slice(0, 60)).catch(() => "");
+      throw Object.assign(new ProviderError("The AI provider rejected the request. Check the key, model, and API account in Railway."),
+        {providerStatus:response.status, providerCode:code});
+    }
     result = await response.json().catch(() => null);
     let text = "";
     if (provider.name === "openai" && result?.status === "completed" && Array.isArray(result.output)) {
