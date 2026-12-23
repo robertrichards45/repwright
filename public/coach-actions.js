@@ -2827,7 +2827,7 @@
     let count = 0;
     for (const day of block.days) {
       if (skip.includes(day.dow)) continue;
-      let before = 0, after = 0, changed = false;
+      let before = 0, after = 0, changed = false, lightened = false;
       for (const item of day.items) {
         if (item.kind === "warmup" || item.kind === "cardio" || library.find(x => x.id === item.exId)?.p === "cardio") continue;
         const rowsNow = activeSetTargets(item, units);
@@ -2835,6 +2835,7 @@
         if (!Number.isInteger(n) || n < 1) continue;
         const keep = fewer(n, item.kind === "main"), load = lighter(item.load);
         before += n; after += keep;
+        if (load !== String(item.load ?? "").trim() || rowsNow?.some(r => r.w && r.t === "n")) lightened = true;
         if (keep === n && load === String(item.load ?? "").trim() && !rowsNow?.some(r => r.w && r.t === "n")) continue;
         if (rowsNow) {
           let left = keep;
@@ -2850,7 +2851,7 @@
       }
       if (!changed) continue;
       count++;
-      if (rows.length < 7) rows.push({label:`${day.name} · week ${week}`, before:`${before} working sets`, after:`${after} working sets, about 10% lighter`});
+      if (rows.length < 7) rows.push({label:`${day.name} · week ${week}`, before:`${before} working sets`, after:`${after} working sets (${Math.round((1 - after / before) * 100)}% fewer)${lightened ? "; planned weights about 10% lighter" : ""}`});
     }
     if (!count) return {invalid:skip.length ? `Every workout left in week ${week} is already done or running. Nothing changed.` : `Week ${week} has no strength work to lighten. Nothing changed.`, reason:"nothing"};
     block.name = "Deload";
