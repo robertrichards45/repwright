@@ -16,7 +16,7 @@
 :root[data-ts-large] .exc>.row:has(>[data-act="exerciseFeedback"]){flex-wrap:wrap;overflow:visible;padding-right:2px;-webkit-mask-image:none;mask-image:none}
 /* The arrow that appears when the tools row overflows (markToolRows). */
 .exc{position:relative}
-.exc>.tools-more{position:absolute;right:6px;width:36px;height:36px;min-height:36px;padding:0;border-radius:50%;display:grid;place-items:center;
+.exc>.tools-more{position:absolute;right:4px;width:44px;height:44px;min-height:44px;padding:0;border-radius:50%;display:grid;place-items:center;
   background:var(--card,#1b1b1f);color:var(--fg,inherit);border:1px solid var(--line,rgba(127,127,127,.35));box-shadow:0 2px 8px rgba(0,0,0,.25);z-index:2}
 .exc>.tools-more[hidden]{display:none}
 .exc>.tools-more svg{transform:rotate(-90deg)}

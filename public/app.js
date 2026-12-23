@@ -892,7 +892,7 @@ function markToolRows(root=document){
     const sync=()=>{
       const over=row.scrollWidth-row.clientWidth>4, end=row.scrollLeft+row.clientWidth>=row.scrollWidth-4;
       more.hidden=!over||end;
-      if(!more.hidden)more.style.top=`${row.offsetTop+Math.max(0,(row.offsetHeight-36)/2)}px`;
+      if(!more.hidden)more.style.top=`${row.offsetTop+(row.offsetHeight-44)/2}px`;
     };
     more.onclick=()=>row.scrollBy({left:Math.max(120,row.clientWidth*.7),behavior:"smooth"});
     row.addEventListener("scroll",sync,{passive:true});
