@@ -787,6 +787,39 @@ test('gym switch needs a name, asks when a name fits two gyms, keeps memory and 
   assert.equal(empty.ok,false);assert.match(empty.text,/switch needs gymName/);
 });
 
+test('reminders tool: named days switch to a custom schedule, a bad window is refused, a changed window drops the old snooze',async()=>{
+  const U=require('../public/coach-unified-tools.js'),R=require('../public/workout-reminders.js');
+  let stored=null,putFails=false;
+  const ctx=vm.createContext({
+    Date,Math,Number,String,Array,Object,JSON,Promise,Set,Map,RegExp,Error,
+    window:{RWCoachUnifiedTools:U},RWCoachActions:require('../public/coach-actions.js'),S:{settings:{}},CHAT:[],ACTIVE:null,
+    RWWorkoutReminders:R,render:()=>{},pendingCoachChange:()=>null,syncNativeWorkoutReminders:()=>{},
+    workoutReminders:{settings:R.normalize({...R.defaults,enabled:true}),action:{date:'2026-12-22',used:1,skipped:false,until:1}},
+    RWDB:{compareAndPutWorkoutReminders:async(_exp,next)=>{if(putFails)return false;stored=next;return true;}},
+    coachRunCommand:async()=>{throw new Error('coachRunCommand must never be called by structured tools');},
+  });
+  vm.runInContext(app.slice(app.indexOf('async function coachExecuteUnifiedTool('),app.indexOf('const COACH_READS')),ctx);
+  const status=await ctx.coachExecuteUnifiedTool('reminders',{action:'status'});
+  assert.equal(status.text,"Workout reminders: on, 18:00–22:00, your plan's training days.");
+  assert.deepEqual([...U.validateToolCall('beyondrep_reminders',{action:'set_days',days:['monday','Wed','5']}).call.days],[1,3,5]);
+  assert.equal(U.validateToolCall('beyondrep_reminders',{action:'set_days',days:['funday']}).ok,false);
+  const days=await ctx.coachExecuteUnifiedTool('reminders',{action:'set_days',days:[2,4]});
+  assert.equal(days.saved,true);assert.equal(days.text,'Saved workout reminders: on, 18:00–22:00, Tue, Thu.');
+  assert.equal(stored.settings.mode,'custom');assert.deepEqual([...stored.settings.days],[2,4]);
+  const same=await ctx.coachExecuteUnifiedTool('reminders',{action:'set_days',days:[4,2]});
+  assert.equal(same.saved,false);assert.match(same.text,/already on, 18:00–22:00, Tue, Thu\. Nothing changed/);
+  const bad=await ctx.coachExecuteUnifiedTool('reminders',{action:'set_window',start:'19:00',end:'19:00'});
+  assert.equal(bad.ok,false);assert.match(bad.text,/Start and cutoff must be different valid times\. Nothing changed/);
+  ctx.workoutReminders={...ctx.workoutReminders,action:{date:'2026-12-22',used:1,skipped:false,until:1}};
+  const moved=await ctx.coachExecuteUnifiedTool('reminders',{action:'set_window',start:'06:00',end:'08:00'});
+  assert.equal(moved.saved,true);assert.equal(stored.action,null);assert.equal(stored.settings.start,'06:00');
+  const empty=await ctx.coachExecuteUnifiedTool('reminders',{action:'set_days',days:[]});
+  assert.equal(empty.ok,false);assert.match(empty.text,/Which days/);
+  putFails=true;
+  const lost=await ctx.coachExecuteUnifiedTool('reminders',{action:'disable'});
+  assert.equal(lost.ok,false);assert.match(lost.text,/Nothing changed/);
+});
+
 test('a tool that prepares a review reports what Coach did: a new review, a saved change, a question, or the refusal',async()=>{
   const RWCoachUnifiedTools=require('../public/coach-unified-tools.js');
   const CHAT=[];let pending=null,mode='';

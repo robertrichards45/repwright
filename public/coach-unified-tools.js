@@ -235,7 +235,7 @@
           action: { type: "string", enum: REMINDER_ACTIONS, description: "Reminder action." },
           start: { type: "string", description: "Window start HH:MM (24-hour)." },
           end: { type: "string", description: "Window end HH:MM (24-hour)." },
-          days: { type: "array", items: { type: "number" }, description: "Weekdays 0 (Sun) through 6 (Sat)." },
+          days: { type: "array", items: { type: "number" }, description: "Weekdays 0 (Sun) through 6 (Sat). Naming days switches reminders to a custom schedule on those days." },
         },
         required: ["action"],
         additionalProperties: false,
@@ -723,7 +723,19 @@
       const start = args.start != null ? hhmm(args.start) : null;
       const end = args.end != null ? hhmm(args.end) : null;
       if ((args.start != null && !start) || (args.end != null && !end)) return { ok: false, error: "Reminder times must be HH:MM." };
-      const days = Array.isArray(args.days) ? [...new Set(args.days.map(Number).filter(d => Number.isInteger(d) && d >= 0 && d <= 6))].sort() : null;
+      // A day is 0 (Sunday) to 6, or the weekday's English name or its first three letters; the names come from the
+      // calendar itself, so no word list is kept here.
+      const weekday = i => new Date(Date.UTC(2023, 0, 1 + i)).toLocaleDateString("en-US", { weekday: "long", timeZone: "UTC" }).toLowerCase();
+      const dayOf = v => {
+        if (typeof v === "number" || /^\d$/.test(String(v).trim())) { const n = Number(v); return Number.isInteger(n) && n >= 0 && n <= 6 ? n : null; }
+        const said = String(v ?? "").trim().toLowerCase();
+        if (said.length < 3) return null;
+        const i = [0, 1, 2, 3, 4, 5, 6].find(d => weekday(d).startsWith(said) && (said.length === 3 || said === weekday(d)));
+        return i === undefined ? null : i;
+      };
+      const rawDays = Array.isArray(args.days) ? args.days : null;
+      const days = rawDays ? [...new Set(rawDays.map(dayOf).filter(d => d !== null))].sort() : null;
+      if (rawDays && rawDays.some(v => dayOf(v) === null)) return { ok: false, error: "Reminder days must be 0 (Sunday) to 6 or weekday names." };
       return { ok: true, tool: "reminders", call: { tool: "reminders", action, start, end, days } };
     }
 
