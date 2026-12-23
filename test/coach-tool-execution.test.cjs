@@ -801,6 +801,8 @@ test('reminders tool: named days switch to a custom schedule, a bad window is re
   vm.runInContext(app.slice(app.indexOf('async function coachExecuteUnifiedTool('),app.indexOf('const COACH_READS')),ctx);
   const status=await ctx.coachExecuteUnifiedTool('reminders',{action:'status'});
   assert.equal(status.text,"Workout reminders: on, 18:00–22:00, your plan's training days.");
+  assert.deepEqual([...U.validateToolCall('beyondrep_reminders',{action:'set_days',days:['monday','Wed','5']}).call.days],[1,3,5]);
+  assert.equal(U.validateToolCall('beyondrep_reminders',{action:'set_days',days:['funday']}).ok,false);
   const days=await ctx.coachExecuteUnifiedTool('reminders',{action:'set_days',days:[2,4]});
   assert.equal(days.saved,true);assert.equal(days.text,'Saved workout reminders: on, 18:00–22:00, Tue, Thu.');
   assert.equal(stored.settings.mode,'custom');assert.deepEqual([...stored.settings.days],[2,4]);
