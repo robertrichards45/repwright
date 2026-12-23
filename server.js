@@ -28,7 +28,8 @@ if (requestGate.invalid.length) console.warn("AI paused: invalid limit settings:
 
 const { lookup, barcodeValid } = require("./barcode");
 const { webBuildFingerprint, minNativeVersion, appFiles, stampServiceWorker } = require("./web-build");
-const { coachAudio, guidedSpeech, speechModel, previewCue, recurringCueSpec } = require("./coach-voice");
+const { coachAudio, guidedSpeech, streamGuidedSpeech, speechModel, previewCue, recurringCueSpec } = require("./coach-voice");
+const { REALTIME_SPEECH_MODEL } = require("./realtime-speech");
 const { startCoachCall } = require("./live-coach");
 const MODEL_CHECK = require("./model-compare");
 const COST_PROBE = require("./cost-probe");
@@ -989,8 +990,27 @@ const server = http.createServer(async (req, res) => {
               onUsage:process.env.RW_USAGE_LEDGER_FILE ? event => recordUsage({...event, imageCount:0}) : undefined});
             budgetOutcome = "billed";
             budgetCharge = reservation.estimate;
-            return send(res, 200, result, "application/json", {"Cache-Control":"no-store"});
+            // Spoken reply in the same response (premium pass 2026-12-23): one JSON line with the decision, then the
+            // Coach voice as raw 16-bit mono PCM at 24 kHz, streamed as it's generated, so the watch starts speaking in
+            // well under a second instead of making a second request and waiting for a whole WAV file to download.
+            // With the iPhone reachable (body.phone), the watch hands anything that isn't a workout control to the iPhone's
+            // own Coach, so voicing the watch's short answer would be wasted: same rule as the watch's handle().
+            const phoneAnswers = body.phone === true && (result.action?.type || "none") === "none" && !result.safety && result.checked == null;
+            const speak = body.speak === true && typeof result.reply === "string" && result.reply.trim() && !result.safety &&
+              !phoneAnswers && speechModel() === REALTIME_SPEECH_MODEL;
+            if (!speak) return send(res, 200, result, "application/json", {"Cache-Control":"no-store"});
+            res.writeHead(200, headersWith({"Content-Type":"application/vnd.beyondrep.watch-reply", "Cache-Control":"no-store",
+              "X-RW-Audio":"pcm16;rate=24000;channels=1"}));
+            res.write(JSON.stringify({...result, audio:"stream"}) + "\n");
+            budgetCharge = reservation.estimate * 2; // the same as the separate voice request it replaces
+            try {
+              await voiceAttempt("guided-speech", REALTIME_SPEECH_MODEL, onUsage => streamGuidedSpeech(PROVIDER, body.style, body.voice,
+                result.reply, {onUsage, intensity:body.intensity, adult:body.adult === true, onChunk:chunk => { if (!res.writableEnded) res.write(chunk); }}));
+            } catch (e) { console.warn("watch-coach speech failed", JSON.stringify({message:String(e?.message || "").slice(0, 120)})); }
+            res.end();
+            return;
           } catch (e) {
+            if (res.headersSent) { try { res.end(); } catch {} return; }
             const status = e && e.status;
             // Which step failed and the provider's status/code only: no audio, transcript or reply text.
             console.warn("watch-coach failed", JSON.stringify({stage:e?.stage || "unknown", status:status || null,

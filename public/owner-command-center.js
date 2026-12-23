@@ -385,7 +385,7 @@
         <section class="oc-card" id="ownerSupportSection">
           <div class="oc-card-head"><div><span class="oc-kicker">Customer Support Center</span><h3>Tickets &amp; App Store / TestFlight Feedback</h3></div><span class="oc-pill">${openTicketsCount} Open</span></div>
           <div class="oc-list">
-            ${items.length ? items.slice(0, 25).map(it => `<div class="oc-list-row"><div><b>${esc(it.category || "report")}</b> · <span class="small mute">${esc(it.status || "open")}</span><p class="small" style="margin:4px 0 0">${esc(it.description || "")}</p></div>${it.status !== "resolved" ? `<button type="button" class="btn sm" data-owner-fb-resolve="${esc(it.id)}">Resolve</button>` : '<span class="oc-pill">resolved</span>'}</div>`).join("") : '<p class="small mute">No customer support tickets recorded.</p>'}
+            ${items.length ? items.slice(0, 25).map(it => `<div class="oc-list-row"><div><b>${esc(window.RWReport?.CATEGORIES?.[it.category] || it.category || "report")}</b> · <span class="small mute">${esc(it.status || "open")}</span><p class="small" style="margin:4px 0 0">${esc(it.description || "")}</p></div>${it.status !== "resolved" ? `<button type="button" class="btn sm" data-owner-fb-resolve="${esc(it.id)}">Resolve</button>` : '<span class="oc-pill">resolved</span>'}</div>`).join("") : '<p class="small mute">No customer support tickets recorded.</p>'}
           </div>
         </section>`;
     } else if (activeTab === "security") {

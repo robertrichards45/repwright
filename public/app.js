@@ -692,7 +692,13 @@ async function activateProgram(id, startDate = null) {
   if(result.status!=="activated")throw Error("Couldn’t find that saved plan.");
   PROGS[id]=result.program;
   Object.assign(S,result.changes);
-  if(previous!==id){planWeek=null;editBuf=null;}
+  if(previous!==id){
+    planWeek=null;editBuf=null;
+    // The day this plan became the active one: its earlier days this week aren't "missed" (a plan started on a
+    // Tuesday used to greet a new person with "1 missed this week" for Monday).
+    S.planActivatedOn={...(S.planActivatedOn||{}),[id]:ymd(trainingDate())};
+    await saveState().catch(()=>{});
+  }
 }
 function trainingProfile(p = ACTIVE?.programId ? PROGS[ACTIVE.programId] : prog(), userProfile = S.profile) {
   const f = p?.preferences;
@@ -1789,14 +1795,14 @@ window.addEventListener("rw-watch-action", event => { void handleWatchAction(eve
 // Watch Coach is a live request/reply, not a queued workout control. The phone is the authority.
 let watchCoachBusy = false;
 const watchCoachSeen = new Set();
-let watchCoachVoiceReply = null, watchCoachVoiceAbort = null;
+let watchCoachVoiceReply = null, watchCoachVoiceAbort = null, watchCoachReview = null;
 function clearWatchCoachSpokenReply() {
   watchCoachVoiceAbort?.abort(); watchCoachVoiceAbort = null; watchCoachVoiceReply = null;
   if (window.RW_NATIVE?.watchCoachVoice) native({type:"watchCoachVoiceClear"});
 }
 async function handleWatchCoachRequest(detail) {
   if (!window.RW_NATIVE?.watchCoach || !/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(detail?.id || "")) return;
-  const reply = (text, ok = false, speakable = ok) => {
+  const reply = (text, ok = false, speakable = ok, ownReview = null) => {
     let line = String(text).trim();
     // The existing voice endpoint accepts at most 500 characters. The exact same text is displayed and spoken.
     if (line.length > 500) line = line.slice(0,497).replace(/\s+\S*$/, "") + "…";
@@ -1805,26 +1811,27 @@ async function handleWatchCoachRequest(detail) {
       const entry = watchCoachVoiceReply = {id:detail.id,text:line,scope:chatScope,expires:Date.now()+60000,used:false};
       setTimeout(() => { if (watchCoachVoiceReply === entry) clearWatchCoachSpokenReply(); },60000);
     }
-    // A change waiting for a yes can be confirmed or cancelled on the Watch itself.
-    const waiting = pendingCoachChange();
+    const waiting = ownReview && canAct(ownReview) && pendingCoachChange() === ownReview ? ownReview : null;
+    if (waiting) watchCoachReview = {waiting, scope:chatScope, workoutId, key:reviewKey, expires:Date.now()+30000};
     native({type:"watchCoachReply", id:detail.id, text:line, ok, speakable:canSpeak,
       ...(waiting ? {confirmId:waiting.id, confirmTitle:String(waiting.title || "this change").slice(0, 80)} : {})});
   };
-  // Tell the shell this page is running, so it doesn't answer from its read-only fallback.
+  // Tell the shell the account-scoped Coach page received this request.
   native({type:"watchCoachAck", id:detail.id});
   if (watchCoachSeen.has(detail.id)) return;
   watchCoachSeen.add(detail.id);
   if (watchCoachSeen.size > 100) watchCoachSeen.delete(watchCoachSeen.values().next().value);
   const words = typeof detail.text === "string" ? detail.text.trim() : "";
   const chatScope = coachChatKey();
-  const current = () => {
-    if (chatScope === "chat:locked" || coachChatKey() !== chatScope || !appLoaded || !Number.isFinite(detail.at) || Math.abs(Date.now() - detail.at) > 20000 ||
-        S.settings.coachMicMuted || coachBusy || coachChangeBusy || pendingCoachChange() || coachChangeQuestion ||
-        coachToolQueue || $("#sheet") || nativeGuidedCaptureId) return false;
-    if (!detail.workoutId) return true;
-    const live = watchSummary().live;
-    return String(ACTIVE?.id || "") === detail.workoutId && String(live?.key || "") === detail.key;
-  };
+  const workoutId = String(ACTIVE?.id || ""), reviewKey = workoutId ? String(watchSummary().live?.key || "") : "";
+  const canAct = (expectedReview=null) =>
+    chatScope !== "chat:locked" && coachChatKey() === chatScope && appLoaded && !document.hidden &&
+    Number.isFinite(detail.at) && Math.abs(Date.now() - detail.at) <= 20000 &&
+    !S.settings.coachMicMuted && !coachBusy && !coachChangeBusy && pendingCoachChange() === expectedReview &&
+    !coachChangeQuestion && !coachToolQueue && !$("#sheet") && !nativeGuidedCaptureId &&
+    String(ACTIVE?.id || "") === workoutId &&
+    (workoutId ? detail.workoutId === workoutId && detail.key === reviewKey && String(watchSummary().live?.key || "") === reviewKey : !detail.workoutId);
+  const current = () => canAct();
   const canRead = () => {
     if (chatScope === "chat:locked" || coachChatKey() !== chatScope || !appLoaded || !Number.isFinite(detail.at) || Math.abs(Date.now() - detail.at) > 20000 ||
         coachBusy || coachChangeBusy || pendingCoachChange() || coachChangeQuestion || coachToolQueue || $("#sheet")) return false;
@@ -1834,17 +1841,22 @@ async function handleWatchCoachRequest(detail) {
   };
   if (!words || words.length > 400) return reply("Invalid request. Ask again.");
   if (detail.changeId && (detail.answer === "confirm" || detail.answer === "cancel")) {
-    const waiting = pendingCoachChange();
-    if (!waiting || waiting.id !== detail.changeId) return reply("That change is no longer waiting. Ask Coach again.");
-    if (watchCoachBusy || coachChangeBusy) return reply("Coach is busy. Try again in a moment.");
+    const ticket = watchCoachReview, waiting = pendingCoachChange();
+    if (!ticket || !waiting || ticket.waiting !== waiting || waiting.id !== detail.changeId ||
+        ticket.scope !== chatScope || ticket.workoutId !== workoutId || ticket.key !== reviewKey ||
+        Date.now() > ticket.expires || !canAct(waiting) || watchCoachBusy)
+      return reply("That Watch review is no longer valid. Confirm or cancel on your iPhone.");
+    watchCoachReview = null; // Consume once, before crossing any async boundary.
     watchCoachBusy = true;
     try {
-      if (detail.answer === "cancel") { await cancelCoachChange(waiting.id); return reply("Cancelled. Nothing changed.", true); }
-      const result = await confirmCoachChange(waiting.id, true);
-      const saved = CHAT.find(m => m.change?.id === waiting.id)?.change;
-      if (result?.ok === false || saved?.status !== "saved") return reply(result?.message || "That change couldn't be saved. Check your iPhone.");
-      const said = [...CHAT].reverse().find(m => m.role === "assistant" && !m.change && m.content)?.content || "Saved.";
-      return reply(String(said).slice(0, 480), true);
+      if (detail.answer === "cancel") {
+        await cancelCoachChangeOnce(waiting.id);
+        return reply(coachChatKey() === chatScope && waiting.status === "cancelled"
+          ? "Cancelled. Nothing changed." : "Could not verify cancellation. Check your iPhone.", coachChatKey() === chatScope && waiting.status === "cancelled");
+      }
+      const result = await confirmCoachChangeOnce(waiting.id, true);
+      const saved = coachChatKey() === chatScope && waiting.status === "saved" && result?.ok === true;
+      return reply(saved ? "Saved." : "Could not verify that change. Check your iPhone.", saved);
     } finally { watchCoachBusy = false; if (route() === "coach") render(); }
   }
   const readQuestion = typeof coachIsQuestion === "function" && coachIsQuestion(words);
@@ -1868,7 +1880,8 @@ async function handleWatchCoachRequest(detail) {
       const result = await coachVoiceChange(words, {localOnly:true, watchGuard:current});
       if (result?.text) {
         const review = result.pending || pendingCoachChange() || coachChangeQuestion || window.__rwProposal;
-        return reply(result.text + (review ? " Confirm it here or on your iPhone." : ""), !review, true);
+        const owned = result.reviewId && pendingCoachChange()?.id === result.reviewId ? pendingCoachChange() : null;
+        return reply(result.text + (review ? (owned && canAct(owned) ? " Confirm it here or on your iPhone." : " Review and confirm on your iPhone.") : ""), !review, true, owned);
       }
     }
     if (!(current() || (readQuestion && canRead()))) return reply("Your workout or Coach changed. Check your iPhone and ask again.");
@@ -1877,34 +1890,48 @@ async function handleWatchCoachRequest(detail) {
     if (!aiReady() || !hasAiConsent(SERVER.provider)) return reply("AI Coach is unavailable. Enable AI on your iPhone or ask a workout question.");
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), 14000);
+    // Same conversation as the iPhone's Coach chat (owner request 2026-12-22): recent turns go with the request, and
+    // the exchange is saved to the chat, so Coach remembers what was said on the watch.
+    const history = window.RWMemory?.outboundChat?.([...CHAT, {role:"user",content:words}]) ?? [{role:"user",content:words}];
     try {
-      const response = await aiCall({task:"coach",unifiedTools:!readQuestion,system:coachSystem(words)+(readQuestion ? "\nWatch read-only answer: respond in at most 450 characters, plain text. Do not propose or execute tools, write changes or say anything was saved." : "\nWatch Coach: keep spoken/display replies concise (under 450 characters) and invoke beyondrep_* tools directly for supported actions."),messages:[{role:"user",content:words}]}, "Watch Coach", {interactive:false,signal:controller.signal});
+      const response = await aiCall({task:"coach",unifiedTools:!readQuestion,system:coachSystem(words)+(readQuestion ? "\nWatch read-only answer: respond in at most 450 characters, plain text. Do not propose or execute tools, write changes or say anything was saved." : "\nWatch Coach: keep spoken/display replies concise (under 450 characters) and invoke beyondrep_* tools directly for supported actions."),messages:history}, "Watch Coach", {interactive:false,signal:controller.signal});
       if (!(current() || canRead()) || controller.signal.aborted) return reply("Coach did not confirm a current answer. Ask again.");
       if (readQuestion) {
         const answer = typeof response?.text === "string" ? response.text.trim() : "";
         if (!answer || /`{3}|\b(?:beyondrep-tools|beyondrep-change)\b/i.test(answer)) return reply("Coach did not return a usable answer. Ask on your iPhone.");
+        await saveWatchExchange(words, answer, chatScope);
         return reply(answer, true);
       }
       let extracted = typeof coachExtractTools === "function" ? coachExtractTools(response?.text || "") : {text:response?.text || "", calls:[]};
       if (extracted.calls?.length && typeof coachReadTools === "function") {
         const readData = await coachReadTools(extracted.calls);
         if (readData) {
-          const r2 = await aiCall({task:"coach",unifiedTools:true,system:coachSystem(words),messages:[{role:"user",content:words},{role:"assistant",content:response.text},{role:"user",content:`APP DATA:\n${readData}\nReply concisely.`}]}, "Watch Coach", {interactive:false,signal:controller.signal});
+          const r2 = await aiCall({task:"coach",unifiedTools:true,system:coachSystem(words),messages:[...history,{role:"assistant",content:response.text},{role:"user",content:`APP DATA:\n${readData}\nReply concisely.`}]}, "Watch Coach", {interactive:false,signal:controller.signal});
           extracted = coachExtractTools(r2?.text || "");
         }
       }
       const actionCalls = (extracted.calls || []).filter(c => c.tool !== "read");
       if (actionCalls.length && typeof coachExecuteUnifiedTool === "function") {
         const results = [];
-        for (const call of actionCalls.slice(0, 3)) {
-          results.push(await coachExecuteUnifiedTool(call.tool, call));
-        }
+        coachSetWords = words;   // a set from the watch is checked against what was said on the watch
+        try {
+          for (const call of actionCalls.slice(0, 3)) {
+            if (!current() || controller.signal.aborted) break;
+            results.push(await coachExecuteUnifiedTool(call.tool, call));
+          }
+        } finally { coachSetWords = null; }
         const summary = results.map(r => r?.text).filter(Boolean).join(" ") || extracted.text;
+        await saveWatchExchange(words, summary, chatScope);
         const hasPending = results.some(r => r?.pending);
-        return reply(summary + (hasPending ? " Confirm it here or on your iPhone." : ""), !hasPending, true);
+        // This request only ran with no review waiting, so a review waiting now is the one it made: it can be
+        // confirmed on the watch, under the same workout/account ticket as on-device reviews.
+        const owned = hasPending ? pendingCoachChange() : null;
+        return reply(summary + (hasPending ? (owned && canAct(owned) ? " Confirm it here or on your iPhone." : " Review and confirm on your iPhone.") : ""),
+          !hasPending, true, owned);
       }
       const answer = String(extracted.text || "").trim();
       if (!answer) return reply("Coach did not return a usable answer. Ask on your iPhone.");
+      await saveWatchExchange(words, answer, chatScope);
       return reply(answer, true);
     } finally { clearTimeout(timer); }
   } catch (err) {
@@ -1912,8 +1939,15 @@ async function handleWatchCoachRequest(detail) {
     reply("Coach could not confirm a reply. Check your iPhone before retrying.");
   } finally { watchCoachBusy = false; }
 }
+// A watch exchange goes into the Coach chat like a typed one, marked as from the watch. Only when the chat is still
+// the one the request was answered in (a switched or locked chat keeps nothing).
+async function saveWatchExchange(words, answer, scope) {
+  const text = String(answer || "").trim();
+  if (!words || !text || scope === "chat:locked" || coachChatKey() !== scope) return;
+  try { await chatAppend({role:"user",content:words,via:"watch"},{role:"assistant",content:text,via:"watch"}); } catch {}
+  if (route() === "coach") render();
+}
 window.addEventListener("rw-watch-coach-request", event => { void handleWatchCoachRequest(event.detail); });
-document.addEventListener?.("visibilitychange", () => { if (document.hidden) pushWatchCoachContext(); });
 async function handleWatchCoachVoice(detail) {
   if (!window.RW_NATIVE?.watchCoachVoice || !/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(detail?.id || "")) return;
   const reply = (audio,error="") => native({type:"watchCoachVoiceReply", id:detail.id, audio,error});
@@ -1998,7 +2032,6 @@ function pushWatchVoiceConfig() {
 function pushWatchSummary() {
   if (!window.RW_NATIVE?.watch || !appLoaded) return;
   pushWatchVoiceConfig();
-  pushWatchCoachContext();
   try {
     // The revision goes up only when what the watch shows changes. It used to be bumped by every read of the
     // summary, so no two summaries ever matched and the watch was re-sent the same state on every update.
@@ -2006,23 +2039,6 @@ function pushWatchSummary() {
     if (text === lastWatchSummary) return;
     lastWatchSummary = text;
     native({type:"watchSummary", rev:++watchStateRev, ...summary});
-  } catch {}
-}
-// What the shell may use to answer a Watch question read-only while this page is suspended in the background:
-// the consent decision and a short, current picture of training. Shared only with the shell, kept in its memory.
-let lastWatchCoachContext = "";
-function pushWatchCoachContext() {
-  if (!window.RW_NATIVE?.watchCoach || !appLoaded) return;
-  try {
-    const consent = aiReady() && hasAiConsent(SERVER.provider) && coachChatKey() !== "chat:locked";
-    const recent = SESS.slice(0, 4).map(x => `${x.name} on ${ymd(new Date(x.start))}`).join("; ");
-    const goals = (S.profile?.goals || []).join(", ");
-    const system = consent ? [`You are ${S.settings.coachName || "Coach"}, the user's BeyondRep fitness coach.`, `Today is ${trainingDay()}. Units: ${S.settings.units}.`,
-      goals ? `Goals: ${goals}.` : "", coachWorkoutContext(prog()), recent ? `Recent workouts: ${recent}.` : ""].filter(Boolean).join("\n").slice(0, 5500) : "";
-    const text = JSON.stringify([consent, SERVER.provider, system]);
-    if (text === lastWatchCoachContext) return;
-    lastWatchCoachContext = text;
-    native({type:"watchCoachContext", consent, provider:SERVER.provider || "openai", system});
   } catch {}
 }
 window.addEventListener("rw-watch-reachability", e => {
@@ -2596,7 +2612,8 @@ VIEWS.today = () => {
     ${missed.slice(0, 1).map(r => `<div class="fp-row"><button class="fp-btn sm" data-act="startDay" data-wk="${r.wk}" data-dow="${r.d.dow}">Do ${esc(r.d.name)} today</button><button class="fp-btn sm ghost" data-act="adaptiveReschedule">Re-balance week</button><button class="fp-btn sm ghost" data-act="missedSkip" data-key="${r.key}" data-dow="${missed.map(m => m.d.dow).join(",")}">Skip, keep the plan</button></div>`).join("")}</section>` : "";
   const setupChecklistHtml = (!SESS.length && !S.settings.onboardingChecklistDismissed) ? (() => {
     const steps = [
-      { done: Boolean(S.profile?.goals?.length), label: "Set fitness goals", href: "#profile" },
+      // Done once the person saved their profile; the starter profile's default goal doesn't count.
+      { done: Boolean(S.profile?.profileUpdatedAt && S.profile?.goals?.length), label: "Set fitness goals", href: "#profile" },
       { done: Boolean(S.profile?.equipment?.length), label: "Configure equipment", href: "#profile" },
       { done: Boolean(Object.keys(PROGS).length), label: "Create a training program", href: "#build" },
       { done: Boolean(ACTIVE || SESS.length), label: "Start your first workout", act: "todayWorkout" },
@@ -10861,7 +10878,7 @@ async function finishWorkout(expected,{spokenRecap=false,mayPresent=captureWorko
   const swapPlan=A.programId&&PROGS[A.programId];
   const expectedSwapPlan=swapPlan?JSON.stringify(swapPlan):null;
   const recap=sheet(`<h2>Workout complete</h2><p class="mute">${esc(sess.name)} · ${workoutDuration(sess.end - sess.start)} total</p>
-  <div class="grid2" style="margin:12px 0">${workoutEntryTiles(sess)}<div class="kpi"><span class="v">${Math.round(S.settings.units === "kg" ? vol * KG : vol).toLocaleString()}</span><span class="l">Volume, ${S.settings.units}</span></div></div>
+  <div class="grid2" style="margin:12px 0">${workoutEntryTiles(sess)}${vol > 0 ? `<div class="kpi"><span class="v">${Math.round(S.settings.units === "kg" ? vol * KG : vol).toLocaleString()}</span><span class="l">Volume, ${S.settings.units}</span></div>` : `<div class="kpi"><span class="v">${kept.length}</span><span class="l">Exercises</span></div>`}</div>
   ${prs.length ? `<h3>New records</h3><div class="list">${prs.map(x => `<div class="li"><span class="tag gold">PR</span><span class="grow"><b>${esc(x.name)}</b><span class="small mute">${esc(x.text)}</span></span></div>`).join("")}</div>` : `<p class="mute">No new records this time.</p>`}
   ${overallWorkoutFeedbackHtml(sess)}
   <details class="card"><summary>How each exercise felt</summary>${kept.map((e,i) => `<div class="row"><b>${esc(e.name)}</b>${exerciseFeedbackButton(sess,e,i)}</div>`).join("")}</details>
@@ -10949,7 +10966,7 @@ function milestonesCard() {
   const diff = (a, b, unit) => b ? `${a > b ? "up" : a < b ? "down" : "level"} from ${b}${unit}` : "";
   const vol = lb => Math.round(S.settings.units === "kg" ? lb * KG : lb).toLocaleString();
   const weekLine = m.thisWeek.workouts
-    ? `This week: ${m.thisWeek.workouts} workout${m.thisWeek.workouts === 1 ? "" : "s"}, ${m.thisWeek.sets} sets, ${vol(m.thisWeek.volumeLb)} ${S.settings.units} lifted${m.lastWeek.workouts && m.lastWeek.sets ? ` (${diff(m.thisWeek.sets, m.lastWeek.sets, " sets")} last week)` : ""}.`
+    ? `This week: ${m.thisWeek.workouts} workout${m.thisWeek.workouts === 1 ? "" : "s"}, ${m.thisWeek.sets} sets${m.thisWeek.volumeLb > 0 ? `, ${vol(m.thisWeek.volumeLb)} ${S.settings.units} lifted` : ""}${m.lastWeek.workouts && m.lastWeek.sets ? ` (${diff(m.thisWeek.sets, m.lastWeek.sets, " sets")} last week)` : ""}.`
     : m.lastWeek.workouts ? `Nothing logged yet this week. Last week: ${m.lastWeek.workouts} workout${m.lastWeek.workouts === 1 ? "" : "s"}, ${m.lastWeek.sets} sets.` : "A fresh week. Rest weeks are part of training.";
   return `<section class="card stack" aria-labelledby="msHd" style="gap:10px"><h3 id="msHd" style="margin:0">Milestones</h3>
     <div class="row between" style="flex-wrap:nowrap"><span><b>Active in ${m.activeWeeks} of the last ${m.weeks} weeks</b><span class="small mute" style="display:block">Counts weeks with any workout. Rest days never count against you.</span></span>
@@ -13697,9 +13714,11 @@ function openReport(screen, category = "other") {
   document.getElementById("reportLayer")?.remove();
   const layer = document.createElement("div");
   layer.className = "sheet-bg"; layer.id = "reportLayer"; layer.style.zIndex = "1000";
-  layer.innerHTML = `<div class="sheet stack" role="dialog" aria-modal="true" aria-labelledby="reportTitle"><div class="grab"></div><h3 id="reportTitle">Report a problem</h3>
-    <label class="f">What went wrong?<select id="rpCat">${Object.entries(RWReport.CATEGORIES).map(([k,l]) => `<option value="${k}" ${k === category ? "selected" : ""}>${esc(l)}</option>`).join("")}</select></label>
-    <label class="f">Details (optional)<textarea id="rpText" rows="4" maxlength="${RWReport.MAX_DESCRIPTION}" placeholder="What happened, and what did you expect?"></textarea></label>
+  const idea = category === "idea";
+  layer.innerHTML = `<div class="sheet stack" role="dialog" aria-modal="true" aria-labelledby="reportTitle"><div class="grab"></div><h3 id="reportTitle">${idea ? "Send feedback" : "Report a problem"}</h3>
+    ${idea ? `<p class="small mute" style="margin:0">Anything that would make BeyondRep better: something confusing, missing, slow, or that you love. It goes straight to the person building the app.</p>` : ""}
+    <label class="f">${idea ? "What is it about?" : "What went wrong?"}<select id="rpCat">${Object.entries(RWReport.CATEGORIES).map(([k,l]) => `<option value="${k}" ${k === category ? "selected" : ""}>${esc(l)}</option>`).join("")}</select></label>
+    <label class="f">${idea ? "Your feedback" : "Details (optional)"}<textarea id="rpText" rows="4" maxlength="${RWReport.MAX_DESCRIPTION}" placeholder="${idea ? "What would you change, add or keep?" : "What happened, and what did you expect?"}"></textarea></label>
     <label class="switch"><input type="checkbox" id="rpDiag"> Include basic app details</label>
     <details><summary class="small">Preview exactly what will be sent</summary><pre id="rpPreview" class="small" style="white-space:pre-wrap;word-break:break-word;margin:6px 0 0"></pre></details>
     <p class="small mute" style="margin:0">Never included: passcodes, voice recordings, photos, workout contents, health values, notes or location. Emails and long numbers in your text are removed.</p>
@@ -13986,6 +14005,8 @@ VIEWS.help = () => {
   const outbox = (S.reportOutbox || []).slice().reverse();
   const label = {draft:"Draft", sent:"Sent", failed:"Waiting to send", not_collected:"Not collected by this server", invalid:"Needs editing"};
   return `<div class="stack"><h1>Help & status</h1>
+  <div class="card stack"><h3>Send feedback</h3><p class="small mute" style="margin:0">Ideas, anything confusing, or something that didn’t work: tell the person building BeyondRep.</p>
+    <div class="row wrap"><button class="btn pri" data-act="reportProblem" data-screen="help" data-cat="idea">Send feedback or an idea</button><button class="btn" data-act="reportProblem" data-screen="help">Report a problem</button></div></div>
   <nav class="card settings-links" aria-label="Learning Center"><a class="li settings-link" href="#learn"><span class="grow"><b>Learning Center</b><span class="small mute">Step-by-step guides, tutorials and a hands-free practice workout</span></span>${ic("chev",18)}</a></nav>
   <div class="card stack"><div class="row between"><h3>Service status</h3><button class="btn sm" data-act="statusCheck">Check again</button></div>${SERVER.healthAt ? `<p class="small mute" style="margin:0">Checked at ${esc(new Date(SERVER.healthAt).toLocaleTimeString())}</p>` : ""}<div class="list">
     ${row(online, "Internet connection", online ? "This device reports a connection." : "Offline. Logging, timers, plans and history keep working; AI replies and premium speech need a connection.")}
@@ -14762,7 +14783,7 @@ const moreGroups = () => [
   ["Body & nutrition", [["fuel","Nutrition"],["recovery","Recovery & readiness"],["body","Body measurements"],["photos","Private progress photos"]]],
   ["Gym tools", [["scan","Scan your gym's equipment"],["tools","Plates, warm-ups & 1RM"], ...(formCheckEnabled() ? [["camera","Camera coach (squat, side view)"]] : [])]],
   ["You & your data", [["profile","Fitness profile"],["settings","Settings"],["subscriptions","Subscription & account deletion"],["connect","Connections: calendar, Alice, Apple Health"],["share","Share with a trainer"]]],
-  ["Help", [["learn","Learning Center: guides, tutorials & practice"],["guide","Interactive guide & tutorials"],["help","Help, status & report a problem"],["about","What's in this release"],...(SERVER.owner ? [["owner","Owner Center: testing & reliability"]] : [])]],
+  ["Help", [["learn","Learning Center: guides, tutorials & practice"],["guide","Interactive guide & tutorials"],["help","Help, status & send feedback"],["about","What's in this release"],...(SERVER.owner ? [["owner","Owner Center: testing & reliability"]] : [])]],
 ];
 /* ---- Owner Center: live sandbox testing & reliability ----
    Reads the central diagnostics with the owner key (kept only on this device). Every number comes from recorded
@@ -15005,7 +15026,7 @@ VIEWS.owner = () => {
       : '<p class="small mute" style="margin:0">Loading feedback monitor…</p>'}
     </section>
     <section class="card stack" id="ownerSupportSection"><h2>Customer Support Inbox</h2>
-      ${ownerOpsExtra.feedback?.items?.length ? `<div class="list">${ownerOpsExtra.feedback.items.slice(0, 20).map(item => `<div class="li"><span class="grow"><b>${esc(item.category || "report")}</b> · <span class="small mute">${esc(item.status || "open")}</span><br><span class="small">${esc(item.description || "")}</span></span>${item.status !== "resolved" ? `<button type="button" class="btn sm" data-owner-fb-resolve="${esc(item.id)}">Resolve</button>` : '<span class="tag">resolved</span>'}</div>`).join("")}</div>` : '<p class="small mute" style="margin:0">No customer support reports loaded.</p>'}
+      ${ownerOpsExtra.feedback?.items?.length ? `<div class="list">${ownerOpsExtra.feedback.items.slice(0, 20).map(item => `<div class="li"><span class="grow"><b>${esc(RWReport.CATEGORIES[item.category] || item.category || "report")}</b> · <span class="small mute">${esc(item.status || "open")}</span><br><span class="small">${esc(item.description || "")}</span></span>${item.status !== "resolved" ? `<button type="button" class="btn sm" data-owner-fb-resolve="${esc(item.id)}">Resolve</button>` : '<span class="tag">resolved</span>'}</div>`).join("")}</div>` : '<p class="small mute" style="margin:0">No customer support reports loaded.</p>'}
     </section>
     <section class="card stack" id="ownerEntitlementsSection"><h2>Subscribers & Lifetime Elite</h2>
       ${ownerOpsExtra.entitlements ? `<p class="small" style="margin:0">Active Lifetime Elite: <b>${ownerOpsExtra.entitlements.activeLifetimeCount || 0}</b> · Active paid subscriptions: <b>${ownerOpsExtra.entitlements.activeSubscriptionCount || 0}</b></p>` : ""}
@@ -15345,7 +15366,7 @@ VIEWS.settings = () => { const st = S.settings; const tg = (k, l) => `<label cla
     : SERVER.passcode ? (nativeAppPass() ? '<p class="mut">App passcode: built into the iPhone app.</p>'
       : `<label class="f">App passcode<input type="password" data-setv="aiPass" value="${esc(st.aiPass)}" autocomplete="off"></label>`) : ""}
   ${SERVER.ai && SERVER.provider === "openai" ? `<div class="row between"><span><b>Model check</b><span class="small mute"> Compare the current voice and Coach models with their replacements</span></span><a class="btn" href="#modelcheck">Open</a></div>` : ""}</div>
-  <nav class="card settings-links" aria-label="Help and account"><a class="li settings-link" href="#learn"><span class="grow"><b>Learning Center</b><span class="small mute">Guides, tutorials and a hands-free practice workout</span></span>${ic("chev",18)}</a><a class="li settings-link" href="#guide"><span class="grow"><b>Interactive guide</b><span class="small mute">Searchable walkthroughs for hands-free Coach, music, Watch & shifts</span></span>${ic("chev",18)}</a><a class="li settings-link" href="#subscriptions"><span class="grow"><b>Subscription & account</b><span class="small mute">Tier details, Family Sharing privacy & permanent deletion</span></span>${ic("chev",18)}</a><a class="li settings-link" href="#help"><span class="grow"><b>Help & status</b><span class="small mute">Connection checks, recovery steps and problem reports</span></span>${ic("chev",18)}</a><a class="li settings-link" href="/privacy"><span class="grow"><b>Privacy Policy</b><span class="small mute">What stays on your phone, what leaves it and your choices</span></span>${ic("chev",18)}</a><a class="li settings-link" href="/terms"><span class="grow"><b>Terms of Use</b><span class="small mute">Including the fitness and AI safety terms</span></span>${ic("chev",18)}</a></nav>
+  <nav class="card settings-links" aria-label="Help and account"><button type="button" class="li settings-link" data-act="reportProblem" data-screen="settings" data-cat="idea"><span class="grow"><b>Send feedback</b><span class="small mute">Ideas, confusing spots or problems, straight to the person building the app</span></span>${ic("chev",18)}</button><a class="li settings-link" href="#learn"><span class="grow"><b>Learning Center</b><span class="small mute">Guides, tutorials and a hands-free practice workout</span></span>${ic("chev",18)}</a><a class="li settings-link" href="#guide"><span class="grow"><b>Interactive guide</b><span class="small mute">Searchable walkthroughs for hands-free Coach, music, Watch & shifts</span></span>${ic("chev",18)}</a><a class="li settings-link" href="#subscriptions"><span class="grow"><b>Subscription & account</b><span class="small mute">Tier details, Family Sharing privacy & permanent deletion</span></span>${ic("chev",18)}</a><a class="li settings-link" href="#help"><span class="grow"><b>Help & status</b><span class="small mute">Connection checks, recovery steps and problem reports</span></span>${ic("chev",18)}</a><a class="li settings-link" href="/privacy"><span class="grow"><b>Privacy Policy</b><span class="small mute">What stays on your phone, what leaves it and your choices</span></span>${ic("chev",18)}</a><a class="li settings-link" href="/terms"><span class="grow"><b>Terms of Use</b><span class="small mute">Including the fitness and AI safety terms</span></span>${ic("chev",18)}</a></nav>
   <div class="card stack"><h3 id="settingsData" tabindex="-1">Your data</h3><p class="small mute" style="margin:0">Save your backup to Files, iCloud Drive or another device. Restoring merges new plans, workouts and custom fitness tests. Protect the backup file because it contains personal records. Progress photos have a separate encrypted backup. Private whole-workout notes are included.</p><p class="small" role="status" style="margin:0${backupStatus().due ? ";color:var(--warn)" : ""}">${esc(backupStatus().text)}</p><div class="row"><button class="btn" data-act="backup">Save backup to Files</button><label class="btn" style="cursor:pointer">Restore from Files<input type="file" accept=".json,application/json" id="restore" hidden></label><button class="btn ghost" data-act="wipe" style="color:var(--acc-text)">Delete all data</button></div></div>
   <div class="card stack" id="cloudBackup" ${cloudBackupCard() ? "" : "hidden"}>${cloudBackupCard()}</div></div>`; };
 // Voice Studio samples must use exactly the selected AI voice, never silently imitate it with phone TTS.
@@ -15890,7 +15911,7 @@ VIEWS.about = () => `<div class="stack"><h1>What's in this release</h1>
   <div class="card"><h3>Working now</h3><ul class="small"><li>My Program import with review, editing, duplicating, rescheduling, edit history & undo</li><li>Offline workout logger: warm-up/drop sets, supersets, RPE, cardio time & distance, previous performance, copy, undo, rest timer, auto-save of every set, resume after restart</li><li>Equipment busy: move later, swap (today only), skip; stop on pain</li><li>Plates, warm-ups, 1RM; history, calendar, records, charts, weekly check-in, progress verdict; CSV and JSON export</li><li>Past workout and share-text import with preview and duplicate detection; calendar (.ics) export with review</li><li>Camera coach: bodyweight squat, side view, on-device</li></ul></div>
   <div class="card"><h3>Planning and nutrition</h3><ul class="small"><li>Offline program designer, weekly balance preview, program reviews and reusable workout blocks</li><li>Private progress photo journal with encrypted backup and optional visual review</li><li>Barcode photo scanning and lookup, saved meals, manual logging and food log CSV import</li><li>Notebook, return week after a pause, trainer export and session-adjustment previews</li></ul></div>
   <div class="card"><h3>AI features</h3><ul class="small"><li>Optional coaching, plan generation, session adjustments, meal estimates and visual progress comparisons</li></ul></div>
-  <div class="card"><h3>Not yet available</h3><ul class="small"><li>Cross-device sync and accounts</li><li>Apple Watch controls and live sync with Alice</li><li>Exercise demo videos and camera coaching for additional movements</li></ul></div></div>`;
+  <div class="card"><h3>Not yet available</h3><ul class="small"><li>Cross-device sync and accounts</li><li>Coach voice on Apple Watch and live sync with Alice (the watch shows your workout and, on current iPhone builds, can start a workout and log the set it shows)</li><li>Exercise demo videos and camera coaching for additional movements</li></ul></div></div>`;
 // Existing Body screen adapter; shared measurement state only.
 let bodySavePending = false, bodyClearDraftOnRender = false;
 async function commitBodyChange(previous,next,options={}) {
@@ -18668,7 +18689,13 @@ function liveCoach(previewOnly = false, wakeStart = false, recoveredRestFeedback
     trailingCommand,
     deviceAccessEnabled:SERVER.deviceAccessEnabled, deviceAccessRequired:SERVER.deviceAccessEnabled&&!SERVER.deviceAuthorized&&!hasNativeAppAccess(),
     coachName: cnameOf(),
-    onUnifiedTool: (name, args) => coachExecuteUnifiedTool(name, args),
+    // A spoken set is checked against what was heard; without a transcript nothing is logged.
+    onUnifiedTool: async (name, args, meta) => {
+      if (meta?.voice && name === "beyondrep_set" && !String(meta.heard || "").trim())
+        return {ok:false, saved:false, text:"I couldn’t hear that clearly, so nothing was logged. Say the set again."};
+      coachSetWords = meta?.voice ? String(meta.heard || "") : null;
+      try { return await coachExecuteUnifiedTool(name, args); } finally { coachSetWords = null; }
+    },
     sheet, closeSheet, context:previewOnly ? undefined : coachSystem, onDispose:releaseGuidance, onAudioReleased:releaseIdleWorkoutAudio,
     onVoiceStarting:()=>premiumBridge.holdMusicForCoach?.(), style:S.voiceStyle, intensity:S.settings.coachIntensity, adult:S.settings.coachAdultLanguage === true, voice:RWGuided.preferredVoice(S),
     voiceSetting:RWGuided.voices.includes(voiceSetting) ? voiceSetting : "auto", passcode,
@@ -19038,7 +19065,7 @@ VIEWS.coach = () => {
   <section class="card coach-conversation" aria-labelledby="coachConversationTitle">
     <div class="row between"><h2 id="coachConversationTitle">Conversation</h2>
       ${CHAT.length ? '<button class="btn sm ghost" data-act="clearChat">New chat</button>' : ""}</div>
-  <div class="chatlog" id="chat" aria-label="Coach conversation" ${CHAT.length ? 'tabindex="0"' : ""}>${CHAT.length ? "" : '<p class="small mute coach-empty">Ask about your training, plan, or recent workouts.</p>'}${CHAT.map((m, i) => `<div class="msg ${m.role === "user" ? "u" : "a"}">${m.local === true && m.role === "assistant" ? '<span class="small mute">On-device answer</span><br>' : ""}${esc(m.content)}${m.local&&m.programScience?.id&&Number.isInteger(m.programScience.week) ? `<div><a class="fp-link" href="#programscience/${m.programScience.week}/${encodeURIComponent(m.programScience.id)}">Scientific program review</a></div>` : ""}${m.local&&m.learn?.id ? (window.RWLearn?.chatLinks?.(m.learn) || "") : ""}${m.change ? coachChangeCard(m.change) : ""}${m.choices && i === CHAT.length - 1 && coachChangeQuestion ? `<div class="cc-choices">${m.choices.map(c => `<button type="button" class="btn sm" data-act="coachChoice" data-q="${esc(c.label)}">${esc(c.label)}</button>`).join("")}</div>` : ""}</div>`).join("")}</div>
+  <div class="chatlog" id="chat" aria-label="Coach conversation" ${CHAT.length ? 'tabindex="0"' : ""}>${CHAT.length ? "" : '<p class="small mute coach-empty">Ask about your training, plan, or recent workouts.</p>'}${CHAT.map((m, i) => `<div class="msg ${m.role === "user" ? "u" : "a"}">${m.local === true && m.role === "assistant" ? '<span class="small mute">On-device answer</span><br>' : ""}${m.via === "watch" && m.role === "user" ? '<span class="small mute">From your watch</span><br>' : ""}${esc(m.content)}${m.local&&m.programScience?.id&&Number.isInteger(m.programScience.week) ? `<div><a class="fp-link" href="#programscience/${m.programScience.week}/${encodeURIComponent(m.programScience.id)}">Scientific program review</a></div>` : ""}${m.local&&m.learn?.id ? (window.RWLearn?.chatLinks?.(m.learn) || "") : ""}${m.change ? coachChangeCard(m.change) : ""}${m.choices && i === CHAT.length - 1 && coachChangeQuestion ? `<div class="cc-choices">${m.choices.map(c => `<button type="button" class="btn sm" data-act="coachChoice" data-q="${esc(c.label)}">${esc(c.label)}</button>`).join("")}</div>` : ""}</div>`).join("")}</div>
   ${coachFailure && Date.now() - coachFailure.at < 15 * 60000 ? `<div class="coach-fail" role="alert"><span><b>Coach couldn’t answer.</b> ${esc(coachFailure.message)}</span><button type="button" class="btn sm" data-act="coachRetry">Try again</button></div>` : ""}
   <form id="coachForm" class="row composer"><input type="text" id="coachIn" placeholder="Ask ${cname}" autocomplete="off" aria-label="Message"><button class="btn pri" ${coachBusy ? "aria-busy=\"true\"" : ""}>Send</button><button class="btn" type="button" data-act="liveCoach" aria-label="Talk to Coach">${ic("mic",18)}</button></form>
   </section>
@@ -22290,15 +22317,36 @@ async function coachExecuteUnifiedTool(name, rawArgs = {}) {
   if (c.tool === "set") {
     if (!ACTIVE) return { ok: false, saved: false, text: "Start a workout first before logging or correcting sets." };
     const next = typeof nextOpenSet === "function" ? nextOpenSet() : null;
-    const ex = c.exercise
-      ? (ACTIVE.exercises || []).find(e => e.name.toLowerCase().includes(String(c.exercise).toLowerCase()))
-      : (c.action === "correct" ? (ACTIVE.exercises || []).find(e => e.sets?.some(s => s.done)) : next?.e);
+    const exercises = ACTIVE.exercises || [];
+    // The exercise named: its exact name first; a partial name only when it fits one exercise (or the one up next).
+    // "Correct my last set" means the set finished most recently, not the first exercise with a finished set.
+    let ex = null;
+    const want = String(c.exercise || "").toLowerCase().trim();
+    if (want) {
+      ex = exercises.find(e => String(e.name).toLowerCase() === want) || null;
+      if (!ex) {
+        const hits = exercises.filter(e => String(e.name).toLowerCase().includes(want));
+        ex = hits.length === 1 ? hits[0] : hits.find(e => e === next?.e) || null;
+        if (!ex && hits.length > 1) return { ok: false, saved: false, text: `More than one exercise matches ${c.exercise}: ${hits.map(e => e.name).join(", ")}. Which one? Nothing was logged.` };
+      }
+    } else if (c.action === "correct") {
+      let latest = -1;
+      for (const e of exercises) for (const z of e.sets || []) if (z.done && (Number(z.at) || 0) >= latest) { latest = Number(z.at) || 0; ex = e; }
+    } else ex = next?.e || null;
     if (!ex) return { ok: false, saved: false, text: `Couldn't find ${c.exercise || "an active exercise"} in today's workout.` };
+    // Only numbers the person said or typed can be saved (Dot's voice set-logging finding, 2026-12-22).
+    const words = (typeof coachSetWords === "undefined" ? null : coachSetWords) ?? (typeof coachAskingQ === "undefined" ? "" : coachAskingQ);
+    const unitNow = (ex.sets || []).find(z => !z.done)?.u || (ex.sets || []).find(z => z.u)?.u || (S.settings.units === "kg" ? "kg" : "lb");
+    const spoken = window.RWSpokenNumbers?.checkSet?.({reps: c.reps, weight: c.weight, unit: c.unit}, words, {setUnit: unitNow});
+    if (spoken && !spoken.ok) return { ok: false, saved: false, text: spoken.say };
+    if (spoken?.unit && !c.unit) c.unit = spoken.unit;
+    if (spoken?.ok && spoken.reps !== undefined) c.reps = spoken.reps;
+    if (spoken?.ok && spoken.weight !== undefined) c.weight = spoken.weight;
     const expected = guidedWorkoutKey(ACTIVE);
     const draft = JSON.parse(JSON.stringify(ACTIVE));
     const dEx = draft.exercises.find(e => e.uid === ex.uid);
     const targetSet = c.action === "correct"
-      ? [...(dEx.sets || [])].reverse().find(s => s.done)
+      ? [...(dEx.sets || [])].filter(s => s.done).sort((a, b) => (Number(a.at) || 0) - (Number(b.at) || 0)).at(-1)
       : (dEx.sets || []).find(s => !s.done);
     if (!targetSet) return { ok: false, saved: false, text: `No matching set found on ${ex.name}.` };
     if (c.reps != null) targetSet.r = String(c.reps);
@@ -22399,12 +22447,22 @@ async function coachExecuteUnifiedTool(name, rawArgs = {}) {
 
   if (c.tool === "profile") {
     if (typeof coachProfileFields === "function" && typeof RWCoachActions?.planProfileChange === "function" && S?.profile) {
+      // One review at a time: a goal or avoid-list change prepares its own review, so any other field sent in the same
+      // call is named back as not changed, for the AI to send next, instead of being dropped without a word.
+      const PROFILE_PARTS = { goal: "goal", avoidAdd: "avoidAdd", avoidRemove: "avoidRemove", daysPerWeek: "daysPerWeek", sessionMin: "sessionMin", goalWeightLb: "goalWeight", units: "units", experience: "experience", equipment: "equipment", limitations: "limitations" };
+      const sentParts = Object.keys(PROFILE_PARTS).filter(k => c[k] != null && c[k] !== "" && !(Array.isArray(c[k]) && !c[k].length));
+      const onlyThis = (done, result) => {
+        const left = sentParts.filter(k => k !== done).map(k => PROFILE_PARTS[k]);
+        if (!left.length) return result;
+        const note = ` Not changed yet: ${left.join(", ")}. Send ${left.length === 1 ? "it" : "them"} in another call once this review is answered.`;
+        return { ...result, partial: true, notChanged: left, text: `${result.text}${note}` };
+      };
       if (c.goal) {
         const goalKey = Object.keys(RW?.FITNESS_GOALS || {}).find(k => k === c.goal || String(RW.FITNESS_GOALS[k] || "").toLowerCase().includes(String(c.goal).toLowerCase()));
         if (goalKey) {
           await coachProfileFields(null, { goal: goalKey });
           render();
-          return reviewed(`Prepared goal update to ${RW.FITNESS_GOALS[goalKey]} for review.`);
+          return onlyThis("goal", reviewed(`Prepared goal update to ${RW.FITNESS_GOALS[goalKey]} for review.`));
         }
       }
       if (c.avoidAdd) {
@@ -22412,17 +22470,18 @@ async function coachExecuteUnifiedTool(name, rawArgs = {}) {
         const count = typeof EX !== "undefined" ? EX.filter(x => !x.reference && RWCoachActions.normalize(x.n).includes(term)).length : 1;
         await coachProfileFields(null, { avoidExercises: [{ name: term, count: Math.max(1, count) }] });
         render();
-        return reviewed(`Prepared avoid-list addition (${c.avoidAdd}) for review.`);
+        return onlyThis("avoidAdd", reviewed(`Prepared avoid-list addition (${c.avoidAdd}) for review.`));
       }
       if (c.avoidRemove) {
         const term = RWCoachActions.normalize(c.avoidRemove);
         await coachProfileFields(null, { allowExercises: [{ name: term, count: 1 }] });
         render();
-        return reviewed(`Prepared avoid-list removal (${c.avoidRemove}) for review.`);
+        return onlyThis("avoidRemove", reviewed(`Prepared avoid-list removal (${c.avoidRemove}) for review.`));
       }
       const directProfile = {};
       if (c.daysPerWeek != null) directProfile.daysPerWeek = c.daysPerWeek;
       if (c.sessionMin != null) directProfile.sessionMin = c.sessionMin;
+      if (c.goalWeightLb != null) directProfile.goalWeightLb = c.goalWeightLb;
       if (c.experience) directProfile.experience = c.experience;
       if (c.equipment) directProfile.equipment = c.equipment;
       if (c.limitations) directProfile.limits = c.limitations;
@@ -22431,6 +22490,7 @@ async function coachExecuteUnifiedTool(name, rawArgs = {}) {
         const PROFILE_ROW = {
           daysPerWeek: ["Training days per week", v => String(v)],
           sessionMin: ["Session length", v => `${v} min`],
+          goalWeightLb: ["Goal weight", v => { const n = Number(v); if (v === "" || v == null || !Number.isFinite(n)) return "Not set"; return S.settings?.units === "kg" ? `${Math.round(n * 0.453592 * 10) / 10} kg` : `${Math.round(n * 10) / 10} lb`; }],
           experience: ["Experience", v => RW?.TRAINING_LEVELS?.[v] || String(v)],
           equipment: ["Equipment", v => (v || []).map(k => RW?.EQUIP?.[k] || k).join(", ") || "None"],
           limits: ["Movement limits", v => (v || []).map(k => (typeof FITNESS_LIMITS !== "undefined" && FITNESS_LIMITS[k]) || k).join(", ") || "None"],
@@ -23593,7 +23653,8 @@ async function coachScheduleRead(q,hit){
   }
   const monday=mondayOf(today);
   const rows=Array.from({length:7},(_,i)=>{const d=new Date(monday);d.setDate(d.getDate()+i);const o=coachPlannedOn(p,d);
-    const missed=o?.day&&!o.done&&ymd(d)<ymd(today)?" (not logged)":"";
+    // Days before this plan became active were never its days to log.
+    const activated=S.planActivatedOn?.[p.id], missed=o?.day&&!o.done&&ymd(d)<ymd(today)&&!(activated&&ymd(d)<activated)?" (not logged)":"";
     return `${DOW[d.getDay()]}${ymd(d)===ymd(today)?" (today)":""}: ${coachDayLine(d,o)}${missed}`;});
   return coachPost(q,`This week (week ${curWeek(p)} of ${p.weeksTotal||"?"}):\n${rows.join("\n")}`,{movementNoWriteAt:Date.now()}),true;
 }
@@ -23707,7 +23768,10 @@ async function coachPost(q, content, extra = null) {
   if (coachReplay) q = null;      // re-checking an earlier request: don't repeat the athlete's words
   if (content && coachCapture){
     coachCapture.said.push(content);
-    if(coachChangeHandlers.get(extra?.change?.id)?.workoutTrace)coachCapture.offered=true;
+    if(coachChangeHandlers.get(extra?.change?.id)?.workoutTrace){
+      coachCapture.offered=true;
+      if(extra.change?.status==="pending")coachCapture.offeredReviewId=extra.change.id;
+    }
   }
   const trace=!coachCapture&&coachChangeHandlers.get(extra?.change?.id)?.workoutTrace&&coachWorkoutTraceText(q)&&coachWorkoutTraceText(content)?
     RWDB.coachTroubleshooting("read").catch(()=>null):null;
@@ -25798,7 +25862,7 @@ async function coachVoiceTurn(words, {confirm = false, temporaryGym, localOnly =
     if (refused) return {text:capture.said.join(" ").replace(/\s+/g, " ").slice(0, 600), saved:false, pending:false};
     return null;
   }
-  return {text:capture.said.join(" ").replace(/\s+/g, " ").slice(0, 600), saved:capture.saved, pending:!!pendingCoachChange() || !!coachChangeQuestion,temporaryGymReply:pending?.spokenGymReview===true};
+  return {text:capture.said.join(" ").replace(/\s+/g, " ").slice(0, 600), saved:capture.saved, pending:!!pendingCoachChange() || !!coachChangeQuestion,reviewId:capture.offeredReviewId,temporaryGymReply:pending?.spokenGymReview===true};
 }
 // Guided Coach picks up the updated workout; a running rest timer is left alone and the cue waits for it.
 function coachResumeGuided() {
@@ -25855,6 +25919,9 @@ function coachTodayOpsFromAi(ops){
   return out;
 }
 let coachAskingQ="";
+// The words behind the Coach tool call being run, when they didn't come from the typed chat (a watch request, a live
+// voice turn). Spoken or typed numbers are checked against these before a set is saved.
+let coachSetWords=null;
 function coachIsQuestion(q){
   const t=String(q||"").trim().toLowerCase().replace(/[’]/g,"'");
   if(!t||/^(?:can|could|would|will) you\b|^please\b/.test(t))return false;
@@ -30881,8 +30948,9 @@ async function askUnwatched(q,{typedHere=false}={}) {
       return;
     }
     // App-guide help is lower priority than verified scientific plan questions,
-    // schedule reads, and other on-device data answers.
-    const appHelp=!pendingCoachChange()&&!coachChangeQuestion&&window.RWLearn?.coachAnswer?.(q);
+    // schedule reads, and other on-device data answers. Online, the AI Coach reads the same guides through
+    // beyondrep_read {kind:"help"} (owner rule: no local phrase interception); this is the offline fallback only.
+    const appHelp=!cloudCoachUsable()&&!pendingCoachChange()&&!coachChangeQuestion&&window.RWLearn?.coachAnswer?.(q);
     if(appHelp){await coachPost(q,appHelp.text,{learn:appHelp.learn});return;}
     const resume=coachResumeActiveWorkout(q,()=>route()==="coach");
     if(resume){
@@ -32879,7 +32947,9 @@ function adjustSheet() {
 function missedThisWeek() {
   const p = prog(); if (!p || ACTIVE) return null; const W = weekData(0); const todayIdx = (trainingDate().getDay() + 6) % 7;
   const key = ymd(W.ws); const dismissed = (S.missedDismissed || {})[key] || [];
-  return W.rows.filter(r => !r.s && isLift(r.d) && ((r.d.dow + 6) % 7) < todayIdx && !dismissed.includes(r.d.dow)).map(r => ({...r, wk:W.wkNum, key}));
+  // Days before the plan became active don't count as missed.
+  const activated = S.planActivatedOn?.[p.id], activatedIdx = activated && activated > key ? Math.round((new Date(activated + "T12:00") - new Date(key + "T12:00")) / 864e5) : 0;
+  return W.rows.filter(r => !r.s && isLift(r.d) && ((r.d.dow + 6) % 7) < todayIdx && ((r.d.dow + 6) % 7) >= activatedIdx && !dismissed.includes(r.d.dow)).map(r => ({...r, wk:W.wkNum, key}));
 }
 /* ---- notebook ---- */
 // RW-P54.04: per-exercise setup (seat/position, grip, attachment, note) and the smallest weight jump the
@@ -34969,7 +35039,7 @@ const premiumBridge=RWPremium.install({
   sheet, closeSheet, toast, download, shrink, blobToB64, aiCall, aiReady, providerLabel,
   prog, curWeek, blockFor, estMinutes, exOf, EX, allowed, trainingProfile, equipFor, fitnessProfileContext, saveState, saveProgram, saveFood, activateProgram, weeklyCoachReview,
   studioSeed, stageStudioChange,
-  completeSet, saveActive, cardioDistance, countdownChime:playCountdownChime, state:() => ({S, PROGS, SESS, FOOD, SERVER, editBuf, fuelDate, ACTIVE})
+  completeSet, saveActive, cardioDistance, countdownChime:playCountdownChime, setModeDefaults, state:() => ({S, PROGS, SESS, FOOD, SERVER, editBuf, fuelDate, ACTIVE})
 });
 // Learning Center: guides, spotlight tutorials, contextual help, Coach's "how do I…" answers and the hands-free practice.
 window.RWLearnCenter?.install({VIEWS, $, $$, esc, ic, sheet, closeSheet, toast, route, routeArg, render, state:() => ({S, PROGS, SESS, SERVER, ACTIVE, loaded:appLoaded})});

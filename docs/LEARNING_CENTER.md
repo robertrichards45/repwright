@@ -18,7 +18,7 @@ hands-free guided workout without help and without memorizing commands.
 | 2. Natural conversation | Same parsers as real Guided Coach. Things only the AI Coach handles (swaps by name, open questions) are explained honestly instead of faked | Done |
 | 3. Searchable Learning Center | `#learn` from More → Help, Settings, Help & status, Today welcome, every ? button | Done: 29 guides, 11 topics, 10 tutorials |
 | 3. Screenshots / demonstrations | "Show me" spotlights highlight the live controls instead of screenshots, so they can't go stale | Done (deliberately no static screenshots) |
-| 4. Coach-powered app help | Typed "how do I…/where do I…/why isn't…" questions get the verified guide on the device with links to the screen and Show me (`app.js` `askUnwatched`). AI Coach has a `help` read tool returning the same guides | Done for typed Coach. Live voice (Talk to Coach) doesn't read the guides yet |
+| 4. Coach-powered app help | Typed "how do I…/where do I…/why isn't…" questions get the verified guide on the device with links to the screen and Show me (`app.js` `askUnwatched`). AI Coach has a `help` read tool returning the same guides | Done. Online, text, voice and Watch Coach read the guides through the shared `beyondrep_read {kind:"help"}` tool; the pattern-matched on-device answer runs only when the AI is unavailable (owner AI-first rule) |
 | 4. Version-controlled knowledge base | `public/learn-kb.js` (`KB_VERSION`), in git, checked by tests | Done |
 | 4. Never describe unavailable features as working | Each guide has `status` and `needs`; subscriptions say "Not available yet"; Watch/Health/widgets say they need the iPhone app | Done |
 | 5. Contextual help | ? button beside the heading of Today, Plans, Build, Coach, Nutrition, Progress, History, Body, Settings, Profile, Help, Event, Camera, Connections, Review. None during a running workout | Done |
@@ -65,10 +65,7 @@ It isn't in backups on purpose; losing it only brings tutorials back.
 ## Outstanding
 
 - Device evidence for Gate L (microphone permission states, AirPods/music, Duo fold, largest text, a first-time tester run).
-- Live voice (Talk to Coach, server-side tools in `live-coach.js`) can't read the guides yet — needs the Coach/voice owner.
 - The practice uses typed input or browser speech recognition. On the installed iPhone app the native dictation path
   is reached through Help & status → Practice a spoken set; wiring the practice screen to the native Guided
   microphone bridge belongs to Dot's Guided/voice lane.
-- `#about` still lists "Apple Watch controls" as not yet available, but current iPhone builds can start a workout and
-  log the shown set from the watch. The Watch guide describes the current behaviour; the About text needs updating.
 - A Coach tab or Today shortcut into the practice workout could improve discovery; not added to keep Today uncluttered.

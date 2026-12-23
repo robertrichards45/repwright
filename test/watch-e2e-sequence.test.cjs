@@ -134,6 +134,9 @@ test("Apple Watch end-to-end sequence: start, logSet + dedupe, locked-screen Coa
       return { live: { workoutId: ctx.ACTIVE.id, key: "done", canLog: false } };
     },
     coachChatKey: () => "chat:owner",
+    CHAT: [],
+    chatAppend: (...messages) => { ctx.CHAT.push(...messages); return Promise.resolve(); },
+    route: () => "today",
     coachBusy: false,
     coachChangeBusy: false,
     pendingCoachChange: () => null,

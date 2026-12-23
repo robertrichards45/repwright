@@ -74,7 +74,7 @@
     C("recovery.checkin", "Recovery", "Sleep, soreness and readiness adjustments for today", {read:true, write:true, verify:true, undo:true, via:"change+tool:schedule", status:"partial", example:"I barely slept, go easy today", note:"adjusts today; no stored readiness log"}),
     // Profile, memory, preferences
     C("profile.view", "Profile", "Goals, experience, equipment, days and minutes", {read:true, via:"context"}),
-    C("profile.edit", "Profile", "Change goals, experience, equipment, movement limits or exercises to avoid", {read:true, write:true, verify:true, undo:true, via:"tool:profile", risk:"confirm", example:"my main goal is fat loss now"}),
+    C("profile.edit", "Profile", "Change goals, goal weight, experience, equipment, movement limits or exercises to avoid", {read:true, write:true, verify:true, undo:true, via:"tool:profile", risk:"confirm", example:"my main goal is fat loss now"}),
     C("memory.view", "Preferences", "Coach memory notes", {read:true, via:"read:memory"}),
     C("memory.edit", "Preferences", "Remember or forget a preference", {read:true, write:true, verify:true, via:"tool:memory", risk:"confirm", example:"remember that I hate lunges"}),
     C("memory.temporary", "Preferences", "Remember something for a limited time (it stops applying after the date)", {read:true, write:true, verify:true, via:"tool:memory", risk:"confirm", example:"remember that I'm traveling until the 28th"}),
@@ -97,7 +97,7 @@
     C("tests.view", "Fitness tests", "Fitness test attempts and readings", {read:true, via:"read:tests"}),
     C("tests.log", "Fitness tests", "Record a fitness test attempt", {via:"ui", status:"partial", note:"protocol confirmation stays on the Fitness test screen"}),
     // Using the app itself
-    C("help.app", "App help", "Explain how to use a BeyondRep feature and link to its screen (verified Learning Center guides)", {read:true, via:"read:help", example:"how do I scan my meal?", note:"typed \"how do I…\" questions are answered on the device; Live voice doesn't read the guides yet"}),
+    C("help.app", "App help", "Explain how to use a BeyondRep feature and link to its screen (verified Learning Center guides)", {read:true, via:"read:help", example:"how do I scan my meal?", note:"typed \"how do I…\" questions are answered on the device; voice and Watch Coach read them through beyondrep_read {kind:\"help\"}"}),
   ];
   const READ_TOOLS = {
     history:"past workouts: {\"days\":30, \"exercise\":\"optional name\"}",

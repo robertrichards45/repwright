@@ -703,6 +703,56 @@ test('profile tool only accepts the profile\'s own goal, experience, equipment a
   assert.equal(stored.profile.experience,'new');assert.deepEqual(stored.profile.equipment,['db','bb']);assert.deepEqual(stored.profile.limits,['knee']);
 });
 
+test('profile tool sets a goal weight in pounds within the Profile range, and its review shows it in the person\'s units',async()=>{
+  const U=require('../public/coach-unified-tools.js');
+  assert.equal(U.validateToolCall('beyondrep_profile',{goalWeight:180,goalWeightUnit:'lb'}).call.goalWeightLb,180);
+  assert.equal(U.validateToolCall('beyondrep_profile',{goalWeight:80,goalWeightUnit:'kg'}).call.goalWeightLb,176.4);
+  for(const args of [{goalWeight:5,goalWeightUnit:'lb'},{goalWeight:2000,goalWeightUnit:'lb'},{goalWeight:180}])
+    assert.equal(U.validateToolCall('beyondrep_profile',args).ok,false,JSON.stringify(args));
+  const offers=[];let stored=null;
+  const S={profile:{goals:['general'],goalWeightLb:200},settings:{units:'kg'}};
+  const ctx=vm.createContext({
+    Date,Math,Number,String,Array,Object,JSON,Promise,Set,Map,RegExp,Error,
+    window:{RWCoachUnifiedTools:U},RWCoachActions:{...require('../public/coach-actions.js'),planProfileChange:()=>null},S,CHAT:[],ACTIVE:null,
+    RW:{FITNESS_GOALS:{general:'General health and fitness'},TRAINING_LEVELS:{},EQUIP:{}},FITNESS_LIMITS:{},
+    render:()=>{},pendingCoachChange:()=>offers.length?offers.at(-1):null,coachProfileFields:async()=>{},
+    offerCoachChange:async(_q,review,apply)=>{offers.push({review,apply});},
+    RWDB:{putStatePreservingBody:async state=>{stored=state;},get:async()=>stored},
+    coachRunCommand:async()=>{throw new Error('coachRunCommand must never be called by structured tools');},
+  });
+  vm.runInContext(app.slice(app.indexOf('async function coachExecuteUnifiedTool('),app.indexOf('const COACH_READS')),ctx);
+  const res=await ctx.coachExecuteUnifiedTool('profile',{goalWeight:80,goalWeightUnit:'kg'});
+  assert.equal(res.ok,true);assert.equal(res.pending,true);
+  assert.deepEqual(JSON.parse(JSON.stringify(offers[0].review.rows)),[{label:'Goal weight',before:'90.7 kg',after:'80 kg'}]);
+  assert.equal((await offers[0].apply()).ok,true);
+  assert.equal(stored.profile.goalWeightLb,176.4);
+});
+
+test('profile tool names the fields it did not change when a goal or avoid-list review takes the call',async()=>{
+  const U=require('../public/coach-unified-tools.js');
+  const profileCalls=[];let pending=null;
+  const S={profile:{goals:['general']},settings:{units:'lb'}};
+  const ctx=vm.createContext({
+    Date,Math,Number,String,Array,Object,JSON,Promise,Set,Map,RegExp,Error,
+    window:{RWCoachUnifiedTools:U},RWCoachActions:{...require('../public/coach-actions.js'),planProfileChange:()=>null},S,CHAT:[],ACTIVE:null,
+    RW:{FITNESS_GOALS:{general:'General health and fitness',muscle:'Build muscle'},TRAINING_LEVELS:{},EQUIP:{}},FITNESS_LIMITS:{},EX:[],
+    render:()=>{},pendingCoachChange:()=>pending,
+    coachProfileFields:async(_q,r)=>{profileCalls.push(r);pending={id:profileCalls.length};},
+    offerCoachChange:async()=>{throw new Error('a second review must not be opened in the same call');},
+    coachRunCommand:async()=>{throw new Error('coachRunCommand must never be called by structured tools');},
+  });
+  vm.runInContext(app.slice(app.indexOf('async function coachExecuteUnifiedTool('),app.indexOf('const COACH_READS')),ctx);
+  const both=await ctx.coachExecuteUnifiedTool('profile',{goal:'muscle',daysPerWeek:4,goalWeight:180,goalWeightUnit:'lb'});
+  assert.equal(both.ok,true);assert.equal(both.pending,true);assert.equal(both.partial,true);
+  assert.deepEqual([...both.notChanged],['daysPerWeek','goalWeight']);
+  assert.match(both.text,/^Prepared goal update to Build muscle for review\. Not changed yet: daysPerWeek, goalWeight\. Send them in another call/);
+  assert.deepEqual(JSON.parse(JSON.stringify(profileCalls)),[{goal:'muscle'}]);
+  const alone=await ctx.coachExecuteUnifiedTool('profile',{goal:'muscle'});
+  assert.equal(alone.partial,undefined);assert.equal(alone.text,'Prepared goal update to Build muscle for review.');
+  const avoid=await ctx.coachExecuteUnifiedTool('profile',{avoidAdd:'burpees',experience:'new'});
+  assert.equal(avoid.partial,true);assert.deepEqual([...avoid.notChanged],['experience']);assert.match(avoid.text,/Send it in another call/);
+});
+
 test('a tool that prepares a review reports what Coach did: a new review, a saved change, a question, or the refusal',async()=>{
   const RWCoachUnifiedTools=require('../public/coach-unified-tools.js');
   const CHAT=[];let pending=null,mode='';

@@ -11,7 +11,8 @@ test("a spoken set becomes one checked log_set action; numbers only when said", 
   let seen;
   const complete = async payload => { seen = payload; return '{"action":"log_set","reps":6,"weight":175.3,"reply":"Nice work, keep the bar path tight."}'; };
   const r = await watchCoachTurn({text:"did six at one seventy five", state:live}, {complete});
-  assert.deepEqual(r.action, {type:"log_set", reps:6, weight:175.5});
+  // The AI read 175.3; the person said 175, and 175 is what is logged (never the AI's rounding).
+  assert.deepEqual(r.action, {type:"log_set", reps:6, weight:175});
   assert.equal(r.heard, "did six at one seventy five");
   assert.match(seen.system, /"exercise":"Bench press"/);
   assert.equal(seen.json, true);
@@ -62,6 +63,28 @@ test("the watch voice route has its own kill switch", () => {
   assert.equal(featureSwitches({}).blocks("/api/watch-coach", {}), null);
 });
 
+test("a set is never logged with numbers the person didn't say (Dot's voice set-logging finding)", async () => {
+  const turn = async (said, ai) => watchCoachTurn({text:said, state:live}, {complete: async () => JSON.stringify({action:"log_set", reply:"Nice.", ...ai})});
+  // The AI changed the reps or the weight, or dropped a number that was said: nothing is logged, the person is asked again.
+  for (const [said, ai] of [["got 6", {reps:8}], ["did 6 at 175", {reps:6, weight:165}], ["got 6", {}], ["6 at 175", {reps:6}],
+                            ["did 6 at 175", {reps:6, weight:177}]]) {
+    const r = await turn(said, ai);
+    assert.equal(r.action.type, "none", `${said} → ${JSON.stringify(ai)}`);
+    assert.match(r.reply, /nothing was logged/i);
+  }
+  // A spoken unit that isn't the set's unit is not saved as the wrong unit.
+  const kilos = await turn("8 at 100 kilos", {reps:8, weight:100});
+  assert.equal(kilos.action.type, "none");
+  assert.match(kilos.reply, /That set is in lb, but I heard kg/);
+  // Numbers that are said correctly still log, in digits or words; a set number or RIR isn't a load.
+  for (const [said, ai, want] of [["got 6", {reps:6}, {reps:6}], ["one seventy five for five", {reps:5, weight:175}, {reps:5, weight:175}],
+                                  ["that was set 2, 8 reps", {reps:8}, {reps:8}], ["225x5", {reps:5, weight:225}, {reps:5, weight:225}],
+                                  ["done", {}, {}], ["eight reps, two RIR", {reps:8}, {reps:8}]]) {
+    const r = await turn(said, ai);
+    assert.deepEqual(r.action, {type:"log_set", ...want}, said);
+  }
+});
+
 // Owner report 2026-12-22: every watch request failed with 502. The answer now has room (some models reason before
 // the short JSON) and one retry when it comes back incomplete; failures carry the step and provider status for the log.
 test("an incomplete answer is retried once, with a larger token limit, and works outside a workout", async () => {
@@ -94,4 +117,12 @@ test("a transcription rejection carries the provider status and error code, neve
   const request = async () => ({ok:false, status:400, json:async () => ({error:{code:"unsupported_format", message:"secret detail"}})});
   await assert.rejects(watchCoachTurn({audio:"AAAA", state:{}}, {provider:{key:"k"}, complete:async () => "{}", request}),
     e => e.stage === "transcribe" && e.providerStatus === 400 && e.providerCode === "unsupported_format" && e.status === 502 && !/secret/.test(JSON.stringify(e)));
+});
+
+test("the input message itself asks for JSON (OpenAI's JSON mode rejects requests whose messages don't say JSON)", async () => {
+  let seen;
+  await watchCoachTurn({text:"what's my workout today", state:{}}, {complete:async p => { seen = p; return '{"action":"none","reply":"Upper A."}'; }});
+  assert.equal(seen.json, true);
+  assert.match(seen.messages.map(m => m.content).join(" "), /JSON/);
+  assert.match(seen.messages[0].content, /what's my workout today/);
 });

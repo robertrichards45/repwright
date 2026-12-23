@@ -19,6 +19,8 @@ def free_port():
 async def open_repairs(pg, base):
     await pg.goto(base + "/#owner"); await pg.wait_for_function("()=>!!window.__rw?.state.S")
     key_in = pg.locator("#ownerKeyIn")
+    # The owner screen draws after its data loads; wait for the key box or the tabs before deciding (CI flake).
+    await expect(key_in.or_(pg.locator('[data-oc-tab="repairs"]')).first).to_be_visible(timeout=15000)
     if await key_in.count():
         await key_in.fill(KEY); await pg.locator("#ownerKeyForm button[type=submit]").click()
     tab = pg.locator('[data-oc-tab="repairs"]').first

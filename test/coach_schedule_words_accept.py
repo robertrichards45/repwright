@@ -27,6 +27,10 @@ async def main():
         await page.evaluate("async()=>{const s=await RWDB.get('kv','state')||JSON.parse(JSON.stringify(window.__rw.state.S));Object.assign(s,{imported:true,welcomeDismissed:true});s.settings.aiConsent=false;await RWDB.put('kv','state',s);await RWDB.del('kv','active').catch(()=>{});}")
         await page.reload(); await page.wait_for_function(READY)
         await page.goto(BASE+"/#import"); await page.wait_for_timeout(500); await page.click("text=Import plan"); await page.wait_for_timeout(800)
+        # A plan someone has been on since last week, so this week's earlier unlogged days count as missed.
+        await page.evaluate("""async()=>{const st=await RWDB.get('kv','state');const d=new Date();d.setDate(d.getDate()-7);
+          st.planActivatedOn={...(st.planActivatedOn||{}),[st.activeProgramId]:d.toISOString().slice(0,10)};await RWDB.put('kv','state',st)}""")
+        await page.reload(); await page.wait_for_function(READY)
         await page.goto(BASE+"/#coach"); await page.locator("#coachIn").wait_for()
         async def say(words):
             n = await page.locator("#chat .msg.a").count()

@@ -297,6 +297,25 @@ test('program builder keeps offline limited-recovery prescriptions conservative 
   assert.equal(validatePrescription(cardio,cfg,{sets:4,workSeconds:20,restSeconds:60}).sets,4);
 });
 
+test('program builder prescribes holds and carries in seconds, the unit the workout logs them in', () => {
+  const source = readFileSync(require.resolve('../public/premium.js'),'utf8');
+  const start = source.indexOf('    const foundational =');
+  const end = source.indexOf('    function phaseWeeks',start);
+  const timedNames = /plank|carry|wall sit/i;
+  const {movementFor,validatePrescription} = vm.runInNewContext(source.slice(start,end)+'\n;({movementFor,validatePrescription})',
+    {setModeDefaults: x => ({timed: timedNames.test(x.n)})});
+  const beginner = {experience:'new',recovery:'normal',goal:'general',minutes:30};
+  const plank = movementFor({n:'Front plank',id:'front-plank',p:'core'},beginner);
+  assert.equal(plank.reps,'20–30 s'); assert.equal(plank.sets,2);
+  const carry = movementFor({n:'Overhead carry',id:'overhead-carry',p:'carry'},{...beginner,experience:'intermediate',minutes:45});
+  assert.equal(carry.reps,'30–40 s'); assert.equal(carry.sets,3);
+  assert.equal(movementFor({n:'Cat-cow',id:'cat-cow',p:'mobility'},beginner).reps,'30–45 s');
+  // A Coach-designed draft sets the sets and rest of a hold; its seconds target stays.
+  const drafted = validatePrescription({n:'Front plank',id:'front-plank',p:'core'},beginner,{sets:3,repsMin:8,repsMax:12,restSeconds:60,rir:3});
+  assert.equal(drafted.reps,'20–30 s'); assert.equal(drafted.sets,3);
+  assert.equal(movementFor({n:'Push-up',id:'push-up',p:'hpush'},beginner).reps,'8–12');
+});
+
 
 test('phase evidence separates steady cardio, interval work and primary strength volume', () => {
   const source = readFileSync(require.resolve('../public/premium.js'),'utf8');
