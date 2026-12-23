@@ -30758,6 +30758,10 @@ async function askUnwatched(q,{typedHere=false}={}) {
   const heldFlag=holdReady&&!coachToolRun&&!coachIntentDepth&&!waiting?coachRecentRedFlag():null;
   if(heldFlag){
     if(cloudCoachUsable()){await askCloudCoach(q);return;}
+    // Form and muscle questions only read the exercise guide (nothing changes), so they're still answered,
+    // with the reminder not to train today.
+    const reference=typeof coachExerciseReference==="function"?coachExerciseReference(q):null;
+    if(reference){await coachPost(q,`${reference} You mentioned ${heldFlag.toLowerCase()} earlier, so please don't train with it today.`,{movementNoWriteAt:Date.now()});return;}
     await coachPost(q,coachRedFlagHoldText(heldFlag),{movementNoWriteAt:Date.now()});
     return;
   }
