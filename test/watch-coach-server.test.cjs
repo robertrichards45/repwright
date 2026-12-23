@@ -2,6 +2,8 @@
 // Talk to Coach on the watch, server side: speech to text, one structured decision, safety without the AI.
 const test = require("node:test");
 const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const path = require("node:path");
 const {watchCoachTurn, parseDecision, cleanState, RED_FLAG} = require("../watch-coach");
 const { featureSwitches } = require("../feature-switches");
 
@@ -140,4 +142,30 @@ test("schedule questions are answered from the plan summary the watch sends", as
   assert.match(r.reply, /Upper A/);
   const s = cleanState({brief:"x".repeat(2000)});
   assert.equal(s.brief.length, 700);
+});
+
+// Owner report 2026-12-23: "What's on the schedule for today?" waited on a sleeping iPhone app and then failed with
+// "Coach did not confirm a reply". Questions are answered on the watch; only what the AI marks phone:true goes to the
+// iPhone's full Coach (with the watch reply as the fallback).
+test("only requests the AI marks phone:true go to the iPhone; questions are answered on the watch", async () => {
+  const brief = "Today: Upper A: Bench press, Row\nThis week's plan: Upper A · Lower A";
+  const ask = async (text, raw) => { let seen; const r = await watchCoachTurn({text, state:{brief}}, {complete: async p => { seen = p; return raw; }}); return {r, seen}; };
+  const schedule = await ask("what's on the schedule for today", '{"action":"none","phone":false,"reply":"Upper A: bench press and rows."}');
+  assert.equal(schedule.r.phone, undefined, "answered on the watch");
+  assert.match(schedule.seen.system, /set "phone": true/);
+  assert.match(schedule.seen.system, /Answer everything else yourself with phone false/);
+  const swap = await ask("swap bench for incline dumbbell press", '{"action":"none","phone":true,"reply":"Do that swap on your iPhone."}');
+  assert.equal(swap.r.phone, true);
+  assert.match(swap.r.reply, /iPhone/, "the fallback if the iPhone can't answer");
+  // phone only rides with "none": a workout control is always done on the watch.
+  const r = parseDecision('{"action":"pause","phone":true,"reply":"Paused."}', {active:true});
+  assert.equal(r.action.type, "pause"); assert.equal(r.phone, undefined);
+});
+
+test("the server voices watch answers unless they're handed to the iPhone; older watch builds keep the old rule", () => {
+  const server = fs.readFileSync(path.join(__dirname, "..", "server.js"), "utf8");
+  assert.match(server, /const phoneAnswers = body\.phone === true && \(result\.action\?\.type \|\| "none"\) === "none" && !result\.safety && result\.checked == null &&\s*\(body\.route !== "ai" \|\| result\.phone === true\);/);
+  const swift = fs.readFileSync(path.join(__dirname, "..", "mobile", "targets", "watch", "VoiceCoach.swift"), "utf8");
+  assert.match(swift, /body\["route"\] = "ai"/);
+  assert.match(swift, /json\["phone"\] as\? Bool == true, json\["safety"\] as\? Bool != true,/);
 });

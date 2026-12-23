@@ -334,6 +334,9 @@ final class VoiceCoach: NSObject, ObservableObject, AVAudioPlayerDelegate {
     // When the iPhone is reachable its own Coach answers anything that isn't a workout control, so the server only
     // voices workout-control replies then.
     body["phone"] = phoneReachable
+    // Only what the AI marks "phone" goes to the iPhone's Coach; questions are answered here straight away
+    // (owner report 2026-12-23: a schedule question waited on a sleeping iPhone app, then failed).
+    body["route"] = "ai"
     if speakReplies {
       body["speak"] = true
       body["style"] = config.style ?? "motivational"
@@ -398,10 +401,11 @@ final class VoiceCoach: NSObject, ObservableObject, AVAudioPlayerDelegate {
     if let words = json["heard"] as? String, !words.isEmpty { heard = words }
     let action = json["action"] as? [String: Any] ?? [:]
     let said = (json["reply"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-    // Not a workout control: the iPhone's full Coach answers. Safety replies and a set refused because its numbers
-    // weren't what was said ("checked") stay on the watch.
-    if (action["type"] as? String ?? "none") == "none", json["safety"] as? Bool != true, json["checked"] == nil,
-       !heard.isEmpty, phoneReachable {
+    // A change the watch can't make, or a question about data it doesn't have: the iPhone's full Coach answers, with
+    // this reply as the fallback. Everything else (schedule, today's workout, the set, technique) is answered here.
+    // Safety replies and a set refused because its numbers weren't what was said ("checked") stay on the watch.
+    if (action["type"] as? String ?? "none") == "none", json["phone"] as? Bool == true, json["safety"] as? Bool != true,
+       json["checked"] == nil, !heard.isEmpty, phoneReachable {
       askPhone(heard, fallback: said.isEmpty ? nil : said)
       return false
     }

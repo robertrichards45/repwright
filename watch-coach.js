@@ -40,9 +40,10 @@ function system(state) {
     "- finish: they want to end the workout (the watch asks them to confirm). start: start today's planned workout (only when no workout is active and canStart is true).",
     "- none: a question, a comment, or anything else; answer it briefly and helpfully from the workout state. Questions about today's workout or the week's schedule are answered from brief (the plan as the iPhone last sent it); if it isn't there, say so plainly.",
     "Never claim you logged, changed or saved anything: the watch confirms actions itself. For log_set, reply with a short encouragement or tip, not a confirmation.",
-    "If they want something the watch can't do (swap an exercise, edit an earlier set, change the plan), use none and say to do it on the iPhone.",
+    "If they want something the watch can't do (swap an exercise, edit an earlier set, change the plan, a setting or a food log), or ask about something that isn't in the workout state or brief (past workouts, records, nutrition, what they told Coach before), use none and set \"phone\": true: the iPhone's full Coach takes it. Your reply is then only used if the iPhone can't answer, so say to do it on the iPhone.",
+    "Answer everything else yourself with phone false, including questions about today's workout, the week's schedule, the current set, rest and technique: the person is waiting on their wrist.",
     "If they mention pain, injury or feeling unwell, use none and tell them to stop that exercise; for chest pain, trouble breathing, numbness or fainting, tell them to stop and call 911.",
-    "Return ONLY JSON: {\"action\":\"log_set|skip_rest|pause|resume|finish|start|none\",\"reps\":number?,\"weight\":number?,\"reply\":\"...\"}.",
+    "Return ONLY JSON: {\"action\":\"log_set|skip_rest|pause|resume|finish|start|none\",\"reps\":number?,\"weight\":number?,\"phone\":boolean?,\"reply\":\"...\"}.",
     `Workout state (from the watch): ${JSON.stringify(state)}`,
   ].join("\n");
 }
@@ -71,7 +72,9 @@ function parseDecision(raw, state, heard) {
   if (["skip_rest", "pause", "resume", "finish"].includes(type) && !state.active) action.type = "none";
   const reply = typeof j.reply === "string" && j.reply.trim() ? j.reply.trim().replace(/\s+/g, " ").slice(0, 220)
     : action.type === "none" ? "Ask me again on your iPhone." : "";
-  return {action, reply};
+  // phone: the AI says this needs the iPhone's full Coach (a change the watch can't make, or data it doesn't have).
+  // Everything else is answered on the watch straight away instead of waiting on a sleeping iPhone app.
+  return action.type === "none" && j.phone === true ? {action, reply, phone: true} : {action, reply};
 }
 
 async function transcribe(provider, audioBase64, state, request = fetch, onUsage) {

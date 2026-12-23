@@ -213,9 +213,10 @@ test("a watch exchange is not saved into a different or locked chat", async () =
     assert.equal(h.ctx.CHAT.length, 0);
   }
 });
-test("the watch sends non-workout requests to the iPhone Coach and keeps set logging on its own path", () => {
+test("the watch sends requests the AI marks for the iPhone to its Coach and keeps set logging on its own path", () => {
   const swift = fs.readFileSync(require("node:path").join(__dirname,"../mobile/targets/watch/VoiceCoach.swift"),"utf8");
-  assert.match(swift, /\(action\["type"\] as\? String \?\? "none"\) == "none", json\["safety"\] as\? Bool != true, json\["checked"\] == nil,\s+!heard\.isEmpty, phoneReachable/);
+  // Only what the AI marks phone:true goes to the iPhone (questions are answered on the watch, owner report 2026-12-23).
+  assert.match(swift, /\(action\["type"\] as\? String \?\? "none"\) == "none", json\["phone"\] as\? Bool == true, json\["safety"\] as\? Bool != true,\s+json\["checked"\] == nil, !heard\.isEmpty, phoneReachable/);
   assert.match(swift, /"action": "coachRequest"/);
   assert.match(swift, /message\["changeId"\] = change\.id; message\["answer"\] = answer/);
   // Workout controls (log set and the rest) still go through the watch's own checks, before any iPhone routing.
