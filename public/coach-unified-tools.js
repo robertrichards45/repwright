@@ -490,6 +490,8 @@
           daysPerWeek: { type: "number", description: "Preferred training days per week (1 to 7)." },
           sessionMin: { type: "number", description: "Preferred session length in minutes (10 to 120)." },
           units: { type: "string", enum: ["lb", "kg"], description: "Preferred weight unit." },
+          goalWeight: { type: "number", description: "The person's goal body weight, in goalWeightUnit." },
+          goalWeightUnit: { type: "string", enum: ["lb", "kg"], description: "Unit of goalWeight, as the person said it." },
           experience: { type: "string", enum: PROFILE_EXPERIENCE, description: "Training experience level (new = beginner)." },
           equipment: { type: "array", items: { type: "string", enum: PROFILE_EQUIPMENT }, description: "The person's complete available equipment list (replaces the saved list): bb barbell, rk rack, bn bench, db dumbbells, cb cable, lp leg press, mc gym machines, sm Smith, kb kettlebells, bd bands, pb pull-up bar, dp dip station, ez EZ bar, tb trap bar, lm landmine, sl sled, mb medicine ball, bs belt squat, bk spin bike, el elliptical, rw rower, tm treadmill, cy outdoor bike, ab air bike, sk ski erg, st stair climber, tr TRX, br battle ropes, bw bodyweight only." },
           limitations: { type: "array", items: { type: "string", enum: PROFILE_LIMITS }, description: "The complete list of movement limitations to protect (replaces the saved list): spine loading, knee stress, shoulder stress, wrist stress, high impact." },
@@ -1047,13 +1049,21 @@
       const daysPerWeek = args.daysPerWeek != null && Number.isInteger(Number(args.daysPerWeek)) && Number(args.daysPerWeek) >= 1 && Number(args.daysPerWeek) <= 7 ? Number(args.daysPerWeek) : undefined;
       const sessionMin = args.sessionMin != null && Number.isFinite(Number(args.sessionMin)) && Number(args.sessionMin) >= 10 && Number(args.sessionMin) <= 120 ? Math.round(Number(args.sessionMin) / 5) * 5 : undefined;
       const units = args.units && ["lb", "kg"].includes(String(args.units)) ? String(args.units) : undefined;
+      // Goal weight is stored in pounds, within the Profile screen's own range (20 to 1500 lb).
+      let goalWeightLb;
+      if (args.goalWeight != null) {
+        const n = Number(args.goalWeight), lb = args.goalWeightUnit === "kg" ? n * 2.20462 : n;
+        if (!Number.isFinite(n) || lb < 20 || lb > 1500) return { ok: false, error: "Goal weight must be between 20 and 1500 lb (9 to 680 kg)." };
+        if (!["lb", "kg"].includes(String(args.goalWeightUnit || ""))) return { ok: false, error: "Say whether the goal weight is in lb or kg (goalWeightUnit)." };
+        goalWeightLb = Math.round(lb * 10) / 10;
+      }
       const experience = level || undefined;
       const equipment = Array.isArray(args.equipment) ? [...new Set(args.equipment.map(String))].slice(0, 30) : undefined;
       const limitations = Array.isArray(args.limitations) ? [...new Set(args.limitations.map(String))] : undefined;
-      if (!goal && !avoidAdd && !avoidRemove && daysPerWeek === undefined && sessionMin === undefined && !units && !experience && !equipment?.length && !limitations?.length) {
+      if (!goal && !avoidAdd && !avoidRemove && daysPerWeek === undefined && sessionMin === undefined && !units && goalWeightLb === undefined && !experience && !equipment?.length && !limitations?.length) {
         return { ok: false, error: "Provide at least one profile field to update." };
       }
-      return { ok: true, tool: "profile", call: { tool: "profile", goal, avoidAdd, avoidRemove, ...(daysPerWeek !== undefined ? { daysPerWeek } : {}), ...(sessionMin !== undefined ? { sessionMin } : {}), ...(units ? { units } : {}), ...(experience ? { experience } : {}), ...(equipment?.length ? { equipment } : {}), ...(limitations?.length ? { limitations } : {}) } };
+      return { ok: true, tool: "profile", call: { tool: "profile", goal, avoidAdd, avoidRemove, ...(daysPerWeek !== undefined ? { daysPerWeek } : {}), ...(sessionMin !== undefined ? { sessionMin } : {}), ...(units ? { units } : {}), ...(goalWeightLb !== undefined ? { goalWeightLb } : {}), ...(experience ? { experience } : {}), ...(equipment?.length ? { equipment } : {}), ...(limitations?.length ? { limitations } : {}) } };
     }
 
     if (shortName === "owner_dev") {
