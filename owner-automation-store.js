@@ -302,6 +302,22 @@ function createOwnerAutomationStore(dir, { now = () => Date.now(), warn = () => 
     return wr.ok ? { ok: true, entry: state.regressionRegistry[id] } : wr;
   }
 
+  // Say what actually happened to the repair, never a generic "Queued" (owner report 2026-12-22).
+  function repairAlertAction(j) {
+    const who = (j.agent === "claude" || j.agent === "codex") ? (j.agent === "codex" ? "Codex" : "Claude") : (j.owner === "Codex" ? "Codex" : "Claude");
+    const n = `${j.occurrences || 1}×`;
+    const issue = j.issueNumber ? ` (GitHub issue #${j.issueNumber})` : "";
+    switch (j.state) {
+      case "historical_only": return `Only seen on an older version; the current version has the fix. Nothing to send unless it happens again (${n}).`;
+      case "pr_opened": return `${who} opened a fix${j.prNumber ? ` (PR #${j.prNumber})` : ""}; it merges once its checks pass.`;
+      case "repair_dispatched": case "issue_created": return `Sent to ${who}${issue}; working on a fix (${n}).`;
+      case "monitoring": case "deployed": return `Fix is live; watching to make sure it doesn't come back.`;
+      case "resolved": return `Fixed.`;
+      case "escalation_required": return `${who} couldn't fix it automatically; needs a look (${n}).`;
+      default: return j.issueNumber ? `Sent to ${who}${issue} (${n}).` : `Not sent yet. Open Inspect Repairs and tap Send to ${who} (${n}).`;
+    }
+  }
+
   function buildPrioritySummary({ opsStatus = null, repairQueue = null, openSupportTickets = 0 } = {}) {
     load();
     const ts = now();
@@ -330,7 +346,7 @@ function createOwnerAutomationStore(dir, { now = () => Date.now(), warn = () => 
           action: j.requiresOwnerApproval ? "Review and approve Level-3 fix in Owner Center."
             : repairQueue.mode === "triage-only"
               ? `Not sent to Claude or Codex yet — repair dispatch isn't connected (${j.occurrences}×). Open Inspect Repairs.`
-              : `Queued for ${j.owner === "Codex" ? "Codex" : "Claude"} (${j.occurrences}×).`,
+              : repairAlertAction(j),
           acknowledged: !!state.alertsAck[id],
         });
       }

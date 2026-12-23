@@ -65,7 +65,7 @@ const LATEST_SET_TOOL={type:"function",name:"beyondrep_latest_set",
 const SET_FEEDBACK_TOOL={type:"function",name:"beyondrep_review_feedback",
   description:"Stage feedback only when the athlete explicitly asks to save their last lifting set feedback or to answer a waiting workout effort check-in. It is not saved until the athlete taps Save feedback.",
   parameters:{type:"object",properties:{request:{type:"string",description:"The athlete’s exact request and answer, such as ‘Save my last set feedback: too hard near the end’ or ‘Answer my workout check-in: that felt hard.’"}},required:["request"],additionalProperties:false}};
-async function startCoachCall(provider, {sdp, context, style, voice, greet, intensity, adult, recent, changes, setCapture, unifiedTools}, request = fetch) {
+async function startCoachCall(provider, {sdp, context, style, voice, greet, intensity, adult, recent, changes, setCapture, unifiedTools}, request = fetch, override = {}) {
   if (provider.name !== "openai") throw new ProviderError("Live Coach requires an OpenAI connection.", 503);
   if (typeof sdp !== "string" || sdp.length > 24000 || !/^v=0\r?\n/.test(sdp) || !/^m=audio /m.test(sdp)) {
     throw new ProviderError("Invalid voice connection offer.", 400);
@@ -75,7 +75,7 @@ async function startCoachCall(provider, {sdp, context, style, voice, greet, inte
   form.set("sdp", sdp);
   form.set("session", JSON.stringify({
     type:"realtime",
-    model:liveModel(process.env.OPENAI_REALTIME_MODEL?.trim() || "gpt-realtime-1.5"),
+    model:override.model || liveModel(process.env.OPENAI_REALTIME_MODEL?.trim() || "gpt-realtime-1.5"),
     output_modalities:["audio"],
     max_output_tokens:500,
     instructions:[
@@ -113,7 +113,7 @@ async function startCoachCall(provider, {sdp, context, style, voice, greet, inte
       input:{
         noise_reduction:{type:"near_field"},
         // Transcribe the athlete's words so the app can carry both sides of the conversation across a restart.
-        transcription:{model:process.env.OPENAI_TRANSCRIBE_MODEL?.trim() || "gpt-4o-mini-transcribe"},
+        transcription:{model:override.transcription || process.env.OPENAI_TRANSCRIBE_MODEL?.trim() || "gpt-4o-mini-transcribe"},
         // Keep server-side interrupt_response false so server VAD cannot cut Coach off mid-sentence
         // on brief gym noise or speaker echo; public/live-coach.js explicitly sends response.cancel
         // after passing the 350ms echo guard and 220ms intentional speech debounce.

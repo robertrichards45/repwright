@@ -57,7 +57,7 @@ test("all 16 directive topics have a guide", () => {
 test("unavailable features are never described as working", () => {
   assert.equal(K.get("subscription").status, "partial");
   assert.match(K.get("subscription").limits, /still being certified/);
-  assert.match(K.get("account-setup").limits, /aren't available yet/);
+  assert.match(K.get("account-setup").limits, /sync between devices isn't available yet/);
   for (const id of ["apple-watch", "apple-health", "notifications-widgets"]) assert.equal(K.get(id).needs, "native", id);
   assert.match(K.get("apple-watch").limits, /doesn't speak or listen on the watch/);
 });

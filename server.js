@@ -31,6 +31,7 @@ const { webBuildFingerprint, minNativeVersion, appFiles, stampServiceWorker } = 
 const { coachAudio, guidedSpeech, speechModel, previewCue, recurringCueSpec } = require("./coach-voice");
 const { startCoachCall } = require("./live-coach");
 const MODEL_CHECK = require("./model-compare");
+const COST_PROBE = require("./cost-probe");
 const SWITCHES = require("./feature-switches").featureSwitches();
 if (SWITCHES.unknown.length) console.warn("Ignored unknown RW_DISABLED_FEATURES:", SWITCHES.unknown.join(", "));
 const { createResearchLookup, publicResearch, programmingEvidence } = require("./training-research");
@@ -154,6 +155,15 @@ const allowMemory = createRouteWindow({requests:60});
 const MEMORY_ROUTES = createCoachMemoryRoutes(MEMORY_STORE, {
   send, readBody, sameOrigin:sameDeviceOrigin, allowRate:allowMemory,
 });
+// Cloud backup copies live beside the account database, on the same private volume.
+const { createCloudBackupStore, createCloudBackupRoutes } = require("./cloud-backup-store");
+let CLOUD_BACKUPS = {enabled:false};
+try { if (MEMORY_STORE.enabled) CLOUD_BACKUPS = createCloudBackupStore(path.join(path.dirname(MEMORY_DB_FILE), "cloud-backups.sqlite"), {publicDir:PUB, warn:console.warn}); }
+catch { console.warn("Cloud backup unavailable; backups to Files still work."); }
+const CLOUD_BACKUP_ROUTES = createCloudBackupRoutes(CLOUD_BACKUPS, {
+  send, readBody, sameOrigin:sameDeviceOrigin, allowRate:createRouteWindow({requests:30}),
+  resolveOwner:req => MEMORY_ROUTES.resolveOwner(req), isDeleted:owner => ACCOUNT_PURGE.isDeleted(owner),
+});
 const ENTITLEMENTS = createEntitlementStore(process.env.RW_ENTITLEMENTS_FILE?.trim() || (DIAG_DIR ? path.join(DIAG_DIR, "entitlements.json") : ""));
 const VERIFIED_SUBS = new Map();
 const ACCOUNT_PURGE = createAccountPurgeService({
@@ -166,6 +176,7 @@ const ACCOUNT_PURGE = createAccountPurgeService({
   onPurgeSync: id => {
     if (process.env.NODE_ENV !== "production" && !process.env.RAILWAY_ENVIRONMENT && process.env.RW_SIMULATE_PURGE_FAILURE === "sync") return false;
     VERIFIED_SUBS.delete(id);
+    if (CLOUD_BACKUPS.enabled && id.startsWith("acct_") && !CLOUD_BACKUPS.purgeOwner(`acct:${id.slice("acct_".length)}`)) return false;
     if (DIAG_DIR && path.isAbsolute(DIAG_DIR)) {
       const syncFiles = [
         path.join(DIAG_DIR, `sync-${id}.json`),
@@ -405,6 +416,9 @@ const server = http.createServer(async (req, res) => {
     }
     if (p.startsWith("/api/coach-memory")) {
       return await MEMORY_ROUTES.handle(req, res, p, url, DEVICE_ACCESS);
+    }
+    if (p === "/api/cloud-backup" || p.startsWith("/api/cloud-backup/")) {
+      return await CLOUD_BACKUP_ROUTES(req, res, p);
     }
     if (p.startsWith("/api/ai-access/")) {
       const noStore={"Cache-Control":"no-store"};
@@ -923,6 +937,15 @@ const server = http.createServer(async (req, res) => {
         }
         if (p === "/api/model-check") {
           if (PROVIDER.name !== "openai") return send(res, 503, {error:"The model check needs OpenAI."});
+          if (COST_PROBE.isProbe(body)) {
+            if (!oidcClaims) return send(res, 403, {error:"This paid measurement runs only from the repository's own test workflow."});
+            try {
+              const result = await COST_PROBE.runProbe(body, PROVIDER);
+              budgetOutcome = "billed";
+              budgetCharge = reservation.estimate;
+              return send(res, 200, result, "application/json", {"Cache-Control":"no-store"});
+            } catch (e) { return send(res, e?.status === 400 ? 400 : 502, {error:String(e?.message || "Probe failed.").slice(0, 200)}); }
+          }
           const check = MODEL_CHECK.parseRequest(body);
           if (check.error) return send(res, 400, {error:check.error});
           const started = Date.now();
@@ -1101,7 +1124,7 @@ function shutdown(signal) {
   if (stopping) return;
   stopping = true;
   console.log(`BeyondRep stopping (${signal}); finishing open requests.`);
-  server.close(() => { try { if (MEMORY_STORE.enabled) MEMORY_STORE.close(); } catch {} process.exit(0); });
+  server.close(() => { try { if (MEMORY_STORE.enabled) MEMORY_STORE.close(); if (CLOUD_BACKUPS.enabled) CLOUD_BACKUPS.close(); } catch {} process.exit(0); });
   server.closeIdleConnections?.();
   setTimeout(() => { server.closeAllConnections?.(); process.exit(0); }, 10000).unref();
 }
