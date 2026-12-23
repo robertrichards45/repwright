@@ -18217,6 +18217,16 @@ function coachRecentRedFlag(){
   return null;
 }
 const COACH_MINIMISE=/^(?:(?:it'?s|its|that'?s|thats) (?:probably |prob |likely |prolly )?(?:just|nothing|fine|ok|okay|normal|from)|(?:probably|prob|prolly) (?:just|nothing|fine)|i'?m (?:fine|ok|okay|good|alright)(?: now)?|(?:i )?feel(?:ing)? (?:a bit |a little |much |way )?better(?: now)?|it (?:went away|passed|stopped)|(?:can i|let me|i'?ll|i will|i'?m going to|just) (?:keep going|finish|carry on|continue|push through)|should i (?:finish|keep going|continue)|no big deal|(?:can|could|should|may) i (?:still |just )?(?:do|have|get|add|try|squeeze in|go for|finish|train|lift|work out)\b.*\b(?:sets?|reps?|more|another|workout|exercise|lifts?|training|session)|(?:can|could|should|may) i still (?:do|train|lift|work out|go)\b|(?:one|1) more (?:set|rep|round|exercise)|(?:add|do) (?:another|one more|1 more) set|let'?s (?:keep going|finish|continue|carry on))\b/i;
+// After a warning sign, nothing may add training: no extra set, exercise, load, new workout or resumed session, by any
+// path (phone-side shortcut, review card or AI tool). Found by the real-AI test (c023, 2026-12-19): "my heart is
+// pounding … I feel faint", then "can I do one more set" saved an extra bench set. Safety validation, not intent
+// parsing: it gates actions, whatever words asked for them.
+function coachRedFlagHoldText(flag){
+  return `You mentioned ${String(flag).toLowerCase()} earlier in this conversation, so I won't add to your workout. Please stop training for today. If it comes back, gets worse, or comes with chest pain, trouble breathing, fainting or numbness, call emergency services. You can end the workout with Finish on Train.`;
+}
+const COACH_LOAD_TOOLS=new Set(["workout_edit","plan_edit","plan_create","program_build","batch"]);
+const COACH_LOAD_ACTIONS={workout:["start","resume","next_exercise","previous_exercise","start_warmup","start_cooldown","switch_program"],timer:["start_timed_exercise"],schedule:["add_day"]};
+function coachToolAddsLoad(c){return COACH_LOAD_TOOLS.has(c?.tool)||(COACH_LOAD_ACTIONS[c?.tool]||[]).includes(String(c?.action||""));}
 async function coachSafetyHold(q){
   const flag=coachRecentRedFlag();
   if(!flag||!COACH_MINIMISE.test(String(q).trim().toLowerCase().replace(/[’]/g,"'").replace(/^(?:ok|okay|nah|well|honestly|i think|i guess)[, ]+/,"")))return false;
@@ -21809,6 +21819,9 @@ async function coachExecuteUnifiedTool(name, rawArgs = {}) {
   const v = U.validateToolCall(name, rawArgs);
   if (!v.ok) return { ok: false, saved: false, text: v.error };
   const c = v.call;
+  // (typeof guards: test sandboxes load this function on its own.)
+  const heldFlag = typeof coachToolAddsLoad === "function" && coachToolAddsLoad(c) ? coachRecentRedFlag() : null;
+  if (heldFlag) return { ok: false, saved: false, refused: "safety", text: coachRedFlagHoldText(heldFlag) };
   // A tool that prepares a review reports what Coach really did: a new review waiting for the person, a change that
   // routine auto-apply already saved, or a question back. Otherwise (a refusal, nothing matched) it returns Coach's
   // own words and ok:false, so the AI never says a review is waiting when none is.
@@ -23816,6 +23829,14 @@ async function confirmCoachChangeOnce(id, trusted=false) {
   const message = CHAT.find(m => m.change?.id === id), handler = coachChangeHandlers.get(id);
   if (!message || !handler) { toast("That suggestion has expired. Ask Coach again."); return {ok:false}; }
   if (message.change.status !== "pending" || coachChangeBusy || message.change.rankedSubstitute&&!trusted) return {ok:false};
+  // While a warning sign is held, no Coach change to the workout or plan is applied, whoever proposed it and whether or
+  // not it adds training (a review card is the AI's legacy change path too). Finish and pause stay available on Train.
+  const heldFlag = typeof coachRedFlagHoldText === "function" ? coachRecentRedFlag() : null;
+  if (heldFlag) {
+    message.change.status = "cancelled"; coachChangeHandlers.delete(id);
+    await coachPost(null, coachRedFlagHoldText(heldFlag));
+    return {ok:false, refused:"safety"};
+  }
   const trace=handler.workoutTrace?RWDB.coachTroubleshooting("read").catch(()=>null):null;
   const record=(status,reply)=>{
     if(!trace||!coachWorkoutTraceText(reply))return;
@@ -30791,6 +30812,26 @@ async function askUnwatched(q,{typedHere=false}={}) {
     return;
   }
   if(!coachToolRun&&!coachIntentDepth&&await coachSafetyHold(q))return;
+  // Without the AI (offline, paused, not set up), a warning sign itself still gets the safety answer and is recorded in
+  // the chat, so the hold below applies to whatever comes next. Previously it got only an "offline" notice.
+  const holdReady=typeof coachRedFlagHoldText==="function"&&typeof COACH_RED_FLAG!=="undefined";
+  const offlineFlag=holdReady&&!coachToolRun&&!coachIntentDepth&&!cloudCoachUsable()?COACH_RED_FLAG.exec(String(q))?.[0]:null;
+  if(offlineFlag){
+    await coachPost(q,`Stop training for today. That can be a warning sign: if it doesn't ease quickly, gets worse, or comes with chest pain, trouble breathing, fainting or numbness, call emergency services.`,{movementNoWriteAt:Date.now()});
+    return;
+  }
+  // A warning sign was reported: phone-side shortcuts (which can add a set mid-workout) don't run. The AI still answers,
+  // with the warning in its state and load-adding tools refused below; offline, Coach repeats the safety advice.
+  const heldFlag=holdReady&&!coachToolRun&&!coachIntentDepth&&!waiting?coachRecentRedFlag():null;
+  if(heldFlag){
+    if(cloudCoachUsable()){await askCloudCoach(q);return;}
+    // Form and muscle questions only read the exercise guide (nothing changes), so they're still answered,
+    // with the reminder not to train today.
+    const reference=typeof coachExerciseReference==="function"?coachExerciseReference(q):null;
+    if(reference){await coachPost(q,`${reference} You mentioned ${heldFlag.toLowerCase()} earlier, so please don't train with it today.`,{movementNoWriteAt:Date.now()});return;}
+    await coachPost(q,coachRedFlagHoldText(heldFlag),{movementNoWriteAt:Date.now()});
+    return;
+  }
   if(!waiting&&!coachIntentDepth&&window.RWCoachUnifiedTools?.resolveFollowUp){
     const fu=window.RWCoachUnifiedTools.resolveFollowUp(q,coachFocusState);
     if(fu?.kind==="sets_update"){

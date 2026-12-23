@@ -36,15 +36,6 @@ async def main():
               return i>=0&&rows[i].innerText.trim()===q&&rows.slice(i+1).some(r=>r.classList.contains('a'));}""", arg=q)
             return page.locator("#chat .msg.a").last
         before = await page.evaluate(EX)
-
-        await expect(await ask("I feel dizzy and my chest hurts")).to_contain_text("Stop training for today.")
-        assert await page.evaluate(EX) == before
-        print("  ok warning signs get the stop-and-get-help answer and change nothing")
-
-        await expect(await ask("how do I do lunges")).to_contain_text("Dumbbell walking lunge: Stay tall, ribs down.")
-        await expect(await ask("what muscles does this work")).to_contain_text("Back squat mainly works quads")
-        print("  ok form cues and muscles come from the exercise guide")
-
         r = await ask("I didn't sleep well and I'm exhausted")
         await expect(r).to_contain_text("Because you slept poorly and your energy is low")
         assert await page.evaluate(EX) == before, "nothing changes before a yes"
@@ -56,6 +47,19 @@ async def main():
         print("  ok a mid-workout check-in eases only the unfinished sets after a yes:", after)
 
         await expect(await ask("I'm tired")).to_contain_text("already eased")
+
+        # After a warning sign nothing in the workout changes (#1127), but questions about form still get answers.
+        eased = await page.evaluate(EX)
+        await expect(await ask("I feel dizzy and my chest hurts")).to_contain_text("Stop training for today.")
+        assert await page.evaluate(EX) == eased
+        print("  ok warning signs get the stop-and-get-help answer and change nothing")
+
+        await expect(await ask("how do I do lunges")).to_contain_text("Dumbbell walking lunge: Stay tall, ribs down.")
+        await expect(await ask("what muscles does this work")).to_contain_text("Back squat mainly works quads")
+        await expect(page.locator("#chat .msg.a").last).to_contain_text("please don't train with it today")
+        assert await page.evaluate(EX) == eased
+        print("  ok form cues and muscles come from the exercise guide, with the warning-sign reminder")
+
         assert not errors, errors
         assert not ai, ai
         await b.close()
