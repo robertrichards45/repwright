@@ -1012,6 +1012,14 @@ test('a program build with a length, day count or list the Builder can\'t take i
   assert.equal(ok.weeks,12);assert.equal(ok.daysPerWeek,4);assert.equal(ok.sessionMinutes,45);
 });
 
+test('plan edit keeps "Append" as append, and an unknown mode is refused instead of replacing the day',()=>{
+  const U=require('../public/coach-unified-tools.js');
+  const v=mode=>U.validateToolCall('beyondrep_plan_edit',{scope:'week',days:[{day:'monday',mode,items:[{exercise:'Plank',sets:3,reps:'30s'}]}]});
+  assert.equal(v('Append').call.days[0].mode,'append');
+  assert.equal(v('replace').call.days[0].mode,undefined);
+  assert.match(v('add').error,/append or replace/);
+});
+
 test('a tool that prepares a review reports what Coach did: a new review, a saved change, a question, or the refusal',async()=>{
   const RWCoachUnifiedTools=require('../public/coach-unified-tools.js');
   const CHAT=[];let pending=null,mode='';
