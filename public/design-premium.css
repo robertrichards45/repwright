@@ -951,6 +951,9 @@ html body .sheet .stack:has(>b.small+.chips)>b.small{font:600 calc(13px * var(--
 /* Guided measurements: field picker two per row so Body isn't a wall of checkboxes (2026-12-22 premium pass). */
 html body #view .grid2:has(> label > input[data-ms-field]){display:grid;grid-template-columns:1fr 1fr;gap:4px 12px}
 html body #view .grid2:has(> label > input[data-ms-field]) > label{min-height:44px;margin:0;align-items:center;gap:10px}
+/* Next time card: verdict text full width, its plan button underneath (2026-12-22). */
+html body #view .next-time .li{flex-direction:column;align-items:stretch;gap:8px}
+html body #view .next-time .li > .btn{align-self:flex-start;min-height:44px}
 /* Walk-through gym scan (2026-12-22). */
 .gym-walk-strip{display:flex;gap:6px;list-style:none;margin:6px 12px 0;padding:0;min-height:33px;overflow:hidden}
 .gym-walk-strip img{display:block;width:44px;height:33px;object-fit:cover;border-radius:6px}

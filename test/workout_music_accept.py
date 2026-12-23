@@ -712,11 +712,17 @@ async def guided_wake_while_music_plays(browser, warmup=False, leave_train=False
         await ctx.close()
         return
     async def wake(previous,n):
-        await page.wait_for_function("e=>wakeGuidedTrace.some(m=>m.type==='coachWakePoll'&&m.epoch>e)",arg=previous)
-        epoch=await page.evaluate("""()=>{
-          const {name,epoch}=wakeGuidedTrace.findLast(m=>m.type==='coachWakePoll');
-          dispatchEvent(new CustomEvent('rw-coach-wake',{detail:{name,epoch}}));return epoch;
-        }""")
+        # Fire the wake the way the phone does: only while the app is listening with the setup it last sent.
+        # Wake listening pauses while the app speaks (for example the "I didn't hear your feedback" retry
+        # line), so a poll read just before that pause is stale and the app rightly ignores it. Checking and
+        # firing in one step avoids that race on a slow runner; if the app never re-arms, this still times out.
+        epoch=await (await page.wait_for_function("""e=>{
+          // Armed with this poll = no coachWakeStop after it (every disarm sends one, and re-arming sends a
+          // poll with a new epoch), and nothing right now (speech, a sheet, the mic) would disarm it.
+          const poll=wakeGuidedTrace.findLast(m=>m.type==='coachWakePoll'||m.type==='coachWakeStop');
+          if(poll?.type!=='coachWakePoll'||poll.epoch<=e||!coachWakeAllowed())return false;
+          dispatchEvent(new CustomEvent('rw-coach-wake',{detail:{name:poll.name,epoch:poll.epoch}}));return poll.epoch;
+        }""",arg=previous,timeout=15000)).json_value()
         await page.wait_for_function("n=>wakeGuidedTrace.filter(m=>m.type==='guidedListen').length===n",arg=n,timeout=15000)   # 3.5 s timed out once on a loaded CI runner (2026-12-22)
         capture=await page.evaluate("()=>wakeGuidedTrace.findLast(m=>m.type==='guidedListen')")
         assert capture["source"]=="wake"

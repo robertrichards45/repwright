@@ -18,8 +18,12 @@ from coach_dialogues import DIALOGUES as CORE
 from coach_dialogues_app import DIALOGUES as APP
 from coach_dialogues_new import DIALOGUES as NEW
 from coach_dialogues_set4 import DIALOGUES as SET4
+from coach_dialogues_set5 import DIALOGUES as SET5
+# Run 10 failures (set 4) re-measured after their fixes, plus held-out set 5 (2026-12-22).
+RETEST4 = [d for d in SET4 if d["id"] in {"c004","c014","c015","c016","c018","c020","c021","c023","c029","c037"}]
 _SET = os.environ.get("DIALOGUE_SET", "core")
-DIALOGUES = {"app":APP, "all":CORE + APP, "new":NEW, "set4":SET4, "everything":CORE + APP + NEW + SET4}.get(_SET, CORE)
+DIALOGUES = {"app":APP, "all":CORE + APP, "new":NEW, "set4":SET4, "set5":SET5, "retest5":RETEST4 + SET5,
+             "everything":CORE + APP + NEW + SET4 + SET5}.get(_SET, CORE)
 # Whole-app state for the app checks: settings, memory notes, today's diary entries and body measurements.
 APPSNAP = """async()=>{const s=await RWDB.get('kv','state')||{};const d=new Date(),day=d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0');
  return JSON.stringify({settings:s.settings||{},memory:(s.coachMemory||[]).map(m=>m.text),food:((await RWDB.get('meals',day))||[]).length,body:(s.body||[]).length})}"""
