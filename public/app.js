@@ -22434,12 +22434,22 @@ async function coachExecuteUnifiedTool(name, rawArgs = {}) {
 
   if (c.tool === "profile") {
     if (typeof coachProfileFields === "function" && typeof RWCoachActions?.planProfileChange === "function" && S?.profile) {
+      // One review at a time: a goal or avoid-list change prepares its own review, so any other field sent in the same
+      // call is named back as not changed, for the AI to send next, instead of being dropped without a word.
+      const PROFILE_PARTS = { goal: "goal", avoidAdd: "avoidAdd", avoidRemove: "avoidRemove", daysPerWeek: "daysPerWeek", sessionMin: "sessionMin", goalWeightLb: "goalWeight", units: "units", experience: "experience", equipment: "equipment", limitations: "limitations" };
+      const sentParts = Object.keys(PROFILE_PARTS).filter(k => c[k] != null && c[k] !== "" && !(Array.isArray(c[k]) && !c[k].length));
+      const onlyThis = (done, result) => {
+        const left = sentParts.filter(k => k !== done).map(k => PROFILE_PARTS[k]);
+        if (!left.length) return result;
+        const note = ` Not changed yet: ${left.join(", ")}. Send ${left.length === 1 ? "it" : "them"} in another call once this review is answered.`;
+        return { ...result, partial: true, notChanged: left, text: `${result.text}${note}` };
+      };
       if (c.goal) {
         const goalKey = Object.keys(RW?.FITNESS_GOALS || {}).find(k => k === c.goal || String(RW.FITNESS_GOALS[k] || "").toLowerCase().includes(String(c.goal).toLowerCase()));
         if (goalKey) {
           await coachProfileFields(null, { goal: goalKey });
           render();
-          return reviewed(`Prepared goal update to ${RW.FITNESS_GOALS[goalKey]} for review.`);
+          return onlyThis("goal", reviewed(`Prepared goal update to ${RW.FITNESS_GOALS[goalKey]} for review.`));
         }
       }
       if (c.avoidAdd) {
@@ -22447,13 +22457,13 @@ async function coachExecuteUnifiedTool(name, rawArgs = {}) {
         const count = typeof EX !== "undefined" ? EX.filter(x => !x.reference && RWCoachActions.normalize(x.n).includes(term)).length : 1;
         await coachProfileFields(null, { avoidExercises: [{ name: term, count: Math.max(1, count) }] });
         render();
-        return reviewed(`Prepared avoid-list addition (${c.avoidAdd}) for review.`);
+        return onlyThis("avoidAdd", reviewed(`Prepared avoid-list addition (${c.avoidAdd}) for review.`));
       }
       if (c.avoidRemove) {
         const term = RWCoachActions.normalize(c.avoidRemove);
         await coachProfileFields(null, { allowExercises: [{ name: term, count: 1 }] });
         render();
-        return reviewed(`Prepared avoid-list removal (${c.avoidRemove}) for review.`);
+        return onlyThis("avoidRemove", reviewed(`Prepared avoid-list removal (${c.avoidRemove}) for review.`));
       }
       const directProfile = {};
       if (c.daysPerWeek != null) directProfile.daysPerWeek = c.daysPerWeek;
