@@ -1059,7 +1059,10 @@ const server = http.createServer(async (req, res) => {
             // well under a second instead of making a second request and waiting for a whole WAV file to download.
             // With the iPhone reachable (body.phone), the watch hands anything that isn't a workout control to the iPhone's
             // own Coach, so voicing the watch's short answer would be wasted: same rule as the watch's handle().
-            const phoneAnswers = body.phone === true && (result.action?.type || "none") === "none" && !result.safety && result.checked == null;
+            // Watch builds that send route "ai" hand over only what the AI marked phone:true (and answer the rest themselves,
+            // so those replies are voiced); older builds hand over every answer that isn't a workout control.
+            const phoneAnswers = body.phone === true && (result.action?.type || "none") === "none" && !result.safety && result.checked == null &&
+              (body.route !== "ai" || result.phone === true);
             const speak = body.speak === true && typeof result.reply === "string" && result.reply.trim() && !result.safety &&
               !phoneAnswers && speechModel() === REALTIME_SPEECH_MODEL;
             if (!speak) return send(res, 200, result, "application/json", {"Cache-Control":"no-store"});
