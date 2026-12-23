@@ -1749,8 +1749,11 @@ window.RWPremium = (() => {
             estMinutes({...day,items,phaseTargets:phaseTargetsOf(reserve)}) <= Number(cfg.minutes);
           let items = [drill,...day.items];
           if (!fits(items)) {
-            const index = day.items.findLastIndex(item=>item.kind==="mobility"&&!item.group&&
+            const removable = test => day.items.findLastIndex(item=>test(item)&&!item.group&&
               !preferred.some(term=>String(item.ex).toLowerCase().includes(term)));
+            // A mobility item makes room first; otherwise a timed hold (a plank or wall sit) gives way to balance practice.
+            let index = removable(item=>item.kind==="mobility");
+            if (index < 0) index = removable(item=>item.kind==="strength"&&/\d\s*s$/.test(String(item.reps||"")));
             if (index < 0) continue;
             items = [drill,...day.items.filter((_,i)=>i!==index)];
           }
