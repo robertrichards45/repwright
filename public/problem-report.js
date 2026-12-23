@@ -6,6 +6,8 @@
   const CATEGORIES = {
     guidance:"Inaccurate guidance", wake:"Missed or false “Hey Coach”", command:"Wrong command", import:"Wrong import",
     audio:"Voice or audio", data:"Workout data", subscription:"Subscription or billing", other:"Something else",
+    // Testers' main job is ideas, not only problems (owner, 2026-12-22).
+    idea:"Suggestion or idea",
   };
   const MAX_DESCRIPTION = 2000;
   const PLATFORMS = ["ios", "android", "desktop", "other"];

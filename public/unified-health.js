@@ -63,7 +63,10 @@
       guidance.push(`Hydration is ${Math.round(Number(hydrationOz))} oz so far today.`);
     }
     if (!guidance.length) {
-      guidance.push("Training load, nutrition, and recovery signals are aligned.");
+      // With nothing logged today there is nothing to compare, so it says how to get a reading instead of "aligned".
+      guidance.push(items.length
+        ? "Training load, nutrition, and recovery signals are aligned."
+        : "Log what you eat today to see how it lines up with your training and recovery.");
     }
 
     return {

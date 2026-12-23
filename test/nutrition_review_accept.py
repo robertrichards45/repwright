@@ -765,7 +765,7 @@ async def main():
         assert before==await page.evaluate("async()=>JSON.stringify(await RWDB.get('kv','state'))")
         await page.evaluate("""async()=>{const st=await RWDB.get('kv','state');st.profile.age=16;await RWDB.put('kv','state',st)}""")
         await page.reload()
-        await expect(page.get_by_text("Adult personalized measurement and food-target review is unavailable",exact=False)).to_be_visible()
+        await expect(page.get_by_text("This weekly check-in on measurements and food targets is for adults (18 and over).",exact=False)).to_be_visible()
         # This part covers barcode photos: a device with no camera, so the scanner's automatic live start falls back quietly.
         await page.evaluate("()=>{navigator.mediaDevices.getUserMedia=async()=>{throw new DOMException('No camera','NotFoundError');}}")
         await page.get_by_role("button",name="Scan barcode").click()

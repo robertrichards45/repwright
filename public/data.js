@@ -82,7 +82,7 @@ RW.EX_RAW = [
 ["Dumbbell step-up","quads","glutes","db+bn","lunge",1,""],
 ["Lateral lunge (dumbbell)","adductors","quads, glutes","db","lunge",1,"K"],
 ["Curtsy lunge","glutes","quads","db|bw","lunge",1,"K"],
-["Bodyweight lunge","quads","glutes","bw","lunge",0,"B"],
+["Bodyweight lunge","quads","glutes","bw","lunge",0,"KB"],
 ["Cossack squat","adductors","quads","bw|kb","lunge",1,"KB"],
 ["Landmine reverse lunge","quads","glutes","lm","lunge",1,""],
 ["Cable split squat","quads","glutes","cb","lunge",1,"K"],

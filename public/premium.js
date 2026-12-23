@@ -17,7 +17,7 @@ window.RWPremium = (() => {
     const {
       VIEWS, $, $$, esc, uid, ymd, parseYmd, mondayOf, fmtDate, route, routeArg, go, render,
       sheet, closeSheet, toast, download, shrink, blobToB64, aiCall, aiReady, providerLabel,
-      prog, curWeek, blockFor, estMinutes, exOf, EX, allowed, trainingProfile, equipFor, fitnessProfileContext, saveState, saveProgram, activateProgram, weeklyCoachReview, completeSet, saveActive, cardioDistance, countdownChime, state, studioSeed, stageStudioChange
+      prog, curWeek, blockFor, estMinutes, exOf, EX, allowed, trainingProfile, equipFor, fitnessProfileContext, saveState, saveProgram, activateProgram, weeklyCoachReview, completeSet, saveActive, cardioDistance, countdownChime, state, studioSeed, stageStudioChange, setModeDefaults
     } = api;
     const copy = value => JSON.parse(JSON.stringify(value));
     const option = (value, label, selected) => `<option value="${esc(value)}" ${value === selected ? "selected" : ""}>${esc(label)}</option>`;
@@ -1078,9 +1078,13 @@ window.RWPremium = (() => {
         if (!higherSkillLifts.has(x.id) || cfg.experience !== "intermediate") return true;
         return familiar.has(x.id) || preferred.some(term=>x.n.toLowerCase().includes(term));
       };
-      return EX.filter(x => !x.custom && !kept.has(x.id) && allowed(x,prof) && !(cfg.indoorOnly && isOutdoor(x)) && fitsSkill(x))
+      return EX.filter(x => !x.custom && !kept.has(x.id) && allowed(x,prof) && !(cfg.indoorOnly && isOutdoor(x)) && fitsSkill(x) &&
+          // Generated plans skip bodyweight moves that need a prop the equipment list can't ask about (a stability ball,
+          // an ab wheel, a jump rope, a box). Anyone can still add them by hand, or name them as exercises they want.
+          !(automatic && needsUnlistedProp(x) && !preferred.some(term => x.n.toLowerCase().includes(term)) && !favs.has(x.id)))
         .sort((a,b) => priority(b) - priority(a));
     }
+    const needsUnlistedProp = x => x.e === "bw" && /\b(stability ball|swiss ball|ab wheel|jump rope|box jump|step-up onto|plyo box)\b|^weighted (push-up|plank)\b/i.test(x.n);
     // Outdoor exercises (outdoor cycling, outdoor runs and walks). Someone who says they train indoors never gets them.
     const isOutdoor = x => x.e === "cy" || /\boutdoors?\b/i.test(x.n);
     function saysIndoorOnly(cfg) {
@@ -1273,8 +1277,17 @@ window.RWPremium = (() => {
         note:x.id==="supported-balance-side-steps"
           ?"Take five small steps each way beside a fixed rail or counter. Keep support within reach and stop if you cannot stay steady."
           :"Take five controlled steps alongside a fixed rail or counter, with the heel close to the other toes. Use support and stop if you cannot stay steady."};
-      if (x.p === "mobility") return {ex:x.n, exId:x.id, kind:"mobility", sets:1, reps:"8–10", rest:40, load:"Controlled range", note:""};
+      // The workout logs holds, carries and mobility in seconds, so the plan's target is in seconds too (a plan used to
+      // say "Front plank 2 × 8–12" next to a SEC column).
+      if (x.p === "mobility") return {ex:x.n, exId:x.id, kind:"mobility", sets:1, reps:"30–45 s", rest:40, load:"Controlled range", note:""};
       const novice = foundational(cfg), limited = cfg.recovery === "limited";
+      if (typeof setModeDefaults === "function" && setModeDefaults(x)?.timed) {
+        const sets = novice || limited || +cfg.minutes < 35 ? 2 : 3;
+        if (x.p === "carry") return {ex:x.n, exId:x.id, kind:"strength", sets, reps:novice || limited ? "20–30 s" : "30–40 s", rest:90,
+          load:"A weight you can carry with tall posture", note:""};
+        return {ex:x.n, exId:x.id, kind:"strength", sets, reps:novice || limited ? "20–30 s" : "30–45 s", rest:60,
+          load:"Steady breathing; stop before your form slips", note:""};
+      }
       const advanced = ["advanced","competitive","professional"].includes(cfg.experience);
       const heavy = !novice && !limited && ["strength","powerlifting"].includes(cfg.goal) && ["squat","legpress","hpush","hpull","hrow","hinge","vpush","vpull"].includes(x.p);
       const volume = advanced && !limited && ["muscle","bodybuilding"].includes(cfg.goal) && +cfg.minutes >= 50 && +cfg.recentSets >= 10;
@@ -1301,6 +1314,12 @@ window.RWPremium = (() => {
         return {...item,reps:`${entry.minutes} min`};
       }
       const novice = foundational(cfg), limited = cfg.recovery === "limited";
+      // Holds and carries keep their seconds target; the draft sets only how many sets and the rest.
+      if (/\d s$/.test(String(item.reps || ""))) {
+        if (!integer(entry.sets,1,novice || limited ? 3 : 6) || !integer(entry.restSeconds,30,360))
+          throw new Error("A set or rest target was outside the program limits. Regenerate the draft.");
+        return {...item, sets:entry.sets, rest:entry.restSeconds};
+      }
       const minReps = novice || limited ? 5 : 1;
       const maxSets = novice || limited ? 3 : 6;
       if (!integer(entry.sets,1,maxSets) || !integer(entry.repsMin,minReps,30) || !integer(entry.repsMax,entry.repsMin,30) ||
@@ -1730,8 +1749,11 @@ window.RWPremium = (() => {
             estMinutes({...day,items,phaseTargets:phaseTargetsOf(reserve)}) <= Number(cfg.minutes);
           let items = [drill,...day.items];
           if (!fits(items)) {
-            const index = day.items.findLastIndex(item=>item.kind==="mobility"&&!item.group&&
+            const removable = test => day.items.findLastIndex(item=>test(item)&&!item.group&&
               !preferred.some(term=>String(item.ex).toLowerCase().includes(term)));
+            // A mobility item makes room first; otherwise a timed hold (a plank or wall sit) gives way to balance practice.
+            let index = removable(item=>item.kind==="mobility");
+            if (index < 0) index = removable(item=>item.kind==="strength"&&/\d\s*s$/.test(String(item.reps||"")));
             if (index < 0) continue;
             items = [drill,...day.items.filter((_,i)=>i!==index)];
           }
