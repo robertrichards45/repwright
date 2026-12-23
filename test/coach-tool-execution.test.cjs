@@ -1001,6 +1001,17 @@ test('a new day\'s type and exercises are taken whole or refused, never cut or d
   assert.equal(v({exercises:Array.from({length:20},()=>ex)}).call.exercises.length,20);
 });
 
+test('a program build with a length, day count or list the Builder can\'t take is refused, never clamped or cut',()=>{
+  const U=require('../public/coach-unified-tools.js');
+  const v=a=>U.validateToolCall('beyondrep_program_build',{goal:'strength',...a});
+  assert.match(v({daysPerWeek:8}).error,/daysPerWeek must be 1 to 7/);
+  assert.match(v({weeks:60}).error,/weeks must be 1 to 52/);
+  assert.match(v({sessionMinutes:200}).error,/sessionMinutes must be 10 to 120/);
+  assert.match(v({excludeExercises:Array.from({length:17},(_,i)=>'Move '+i)}).error,/excludeExercises takes at most 16/);
+  const ok=v({weeks:12,daysPerWeek:4,sessionMinutes:47,excludeExercises:['Lunges']}).call;
+  assert.equal(ok.weeks,12);assert.equal(ok.daysPerWeek,4);assert.equal(ok.sessionMinutes,45);
+});
+
 test('a tool that prepares a review reports what Coach did: a new review, a saved change, a question, or the refusal',async()=>{
   const RWCoachUnifiedTools=require('../public/coach-unified-tools.js');
   const CHAT=[];let pending=null,mode='';
