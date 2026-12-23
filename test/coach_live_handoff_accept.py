@@ -1303,7 +1303,11 @@ async def main():
         assert len(handshakes)==2 and json.loads(handshakes[-1])["setCapture"] is True
         assert json.loads(handshakes[-1])["voice"]=="cedar"
         async def tool(name,call_id,words,key="request"):
+            # A real call transcribes what the athlete said before the model relays a set; the app checks the set's
+            # numbers against that transcript (spoken-numbers.js), so the fixture sends it first.
             await page.evaluate("""([name,call_id,words,key])=>{
+              if(name==='beyondrep_review_set')fixtureCoachPeer.events.onmessage({data:JSON.stringify({
+                type:'conversation.item.input_audio_transcription.completed',item_id:'said-'+call_id,transcript:words})});
               fixtureCoachPeer.events.onmessage({data:JSON.stringify({type:'response.function_call_arguments.done',
                 name,call_id,arguments:JSON.stringify({[key]:words})})});
             }""",[name,call_id,words,key])

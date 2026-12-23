@@ -8,6 +8,8 @@
 const ACTIONS = ["log_set", "skip_rest", "pause", "resume", "finish", "start", "none"];
 const MAX_AUDIO_BASE64 = 700000; // about 500 KB of audio: well over a 15 second clip at watch quality
 const TRANSCRIBE_URL = "https://api.openai.com/v1/audio/transcriptions";
+// A set is only logged with numbers the person said (see public/spoken-numbers.js).
+const {checkSet} = require("./public/spoken-numbers.js");
 
 // Warning signs are checked without the AI, like the phone's safety hold: stop and get help, never log a set.
 const RED_FLAG = /\b(chest (?:pain|hurts?|is tight|feels tight|tightness|pressure)|tight chest|can'?t breathe|short(?:ness)? of breath|struggling to breathe|(?:arm|jaw|face) (?:is |feels |went )?numb|numb(?:ness)? in my (?:arm|jaw|face)|passing out|pass out|faint(?:ing)?|dizzy|black(?:ed|ing)? out|heart (?:is )?(?:racing|pounding)|palpitations?)\b/i;
@@ -45,7 +47,8 @@ function system(state) {
   ].join("\n");
 }
 
-function parseDecision(raw, state) {
+// heard: the words the person said. When given, a log_set is checked against them before the watch sees it.
+function parseDecision(raw, state, heard) {
   let j = null;
   try { j = JSON.parse(String(raw).match(/\{[\s\S]*\}/)?.[0] || "null"); } catch { j = null; }
   if (!j || typeof j !== "object") return {action: {type: "none"}, reply: "Sorry, I didn't catch that. Try again."};
@@ -56,6 +59,12 @@ function parseDecision(raw, state) {
     else {
       if (Number.isInteger(j.reps) && j.reps >= 1 && j.reps <= 100) action.reps = j.reps;
       if (Number.isFinite(j.weight) && j.weight >= 0 && j.weight <= 2000) action.weight = Math.round(j.weight * 2) / 2;
+      if (typeof heard === "string") {
+        const check = checkSet({reps: action.reps, weight: action.weight}, heard, {setUnit: state.unit});
+        if (!check.ok) return {action: {type: "none"}, reply: check.say, checked: "numbers"};
+        if (check.reps !== undefined) action.reps = check.reps;
+        if (check.weight !== undefined) action.weight = check.weight;
+      }
     }
   }
   if (type === "start" && (state.active || !state.canStart)) action.type = "none";
@@ -114,7 +123,7 @@ async function watchCoachTurn(body, {provider, complete, request = fetch, onUsag
     if (error?.status === 429 || !/complete answer/i.test(error?.message || "")) throw Object.assign(error || new Error("Answer failed."), {stage: "answer"});
     try { raw = await ask(); } catch (again) { throw Object.assign(again || new Error("Answer failed."), {stage: "answer-retry"}); }
   }
-  return {heard, ...parseDecision(raw, state)};
+  return {heard, ...parseDecision(raw, state, heard)};
 }
 
 module.exports = {watchCoachTurn, parseDecision, cleanState, system, RED_FLAG, SAFETY_REPLY, ACTIONS, MAX_AUDIO_BASE64};

@@ -155,6 +155,11 @@ CASES = [
      "async()=>(await RWDB.all('sessions')).some(([k,s])=>s.name==='Missed rows')"),
 ]
 
+SAID = {
+  "set log": "bench press, 5 reps at 190 pounds",
+  "set correct last": "my last bench press set was actually 6 at 185 pounds",
+}
+
 async def main():
     only = set(filter(None, (os.environ.get("MATRIX_ONLY") or "").split(",")))
     failed, passed = [], []
@@ -200,7 +205,8 @@ async def main():
             e0 = len(errors)
             n_msgs = await page.locator("#chat .msg.a").count(); n_seen = len(seen)
             reply["call"] = call
-            await page.locator("#coachIn").fill(f"[matrix case {CASES.index(case)}]"); await page.locator("#coachIn").press("Enter")
+            # A set is only saved with numbers the person said (spoken-numbers.js), so these cases say them.
+            await page.locator("#coachIn").fill(SAID.get(case[0], f"[matrix case {CASES.index(case)}]")); await page.locator("#coachIn").press("Enter")
             ok = False
             for _ in range(24):
                 await page.wait_for_timeout(500)

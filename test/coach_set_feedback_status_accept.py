@@ -127,7 +127,10 @@ async def main():
         await page.goto(BASE+"/#coach")
         field=page.locator("#coachIn")
         baseline=await page.evaluate("async()=>[await RWDB.get('kv','active'),await RWDB.all('sessions')]")
+        # Wait for the offline event to redraw Coach before opening the
+        # disclosure. A redraw between the two clicks closes it again.
         await ctx.set_offline(True)
+        await expect(page.locator(".coach-offline-note")).to_be_visible()
         async def ask(words, answer):
             await field.fill(words)
             await page.get_by_role("button",name="Send",exact=True).click()
