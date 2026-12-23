@@ -981,6 +981,17 @@ test('a set Coach logs or corrects keeps its own unit unless one is said, and an
   assert.match(app,/if \(c\.unit\) targetSet\.u = c\.unit;/,'a set with no unit said keeps the unit it already has');
 });
 
+test('a new day\'s type and exercises are taken whole or refused, never cut or dropped',()=>{
+  const U=require('../public/coach-unified-tools.js');
+  const v=a=>U.validateToolCall('beyondrep_schedule',{action:'add_day',toDay:'saturday',scope:'week',...a});
+  const ex={exercise:'Rower',minutes:20};
+  assert.equal(v({workoutType:'Cardio',exercises:[ex]}).call.workoutType,'cardio');
+  assert.match(v({workoutType:'zumba',exercises:[ex]}).error,/zumba/);
+  assert.match(v({exercises:Array.from({length:21},()=>ex)}).error,/at most 20/);
+  assert.match(v({exercises:[ex,'squats']}).error,/entry 2/);
+  assert.equal(v({exercises:Array.from({length:20},()=>ex)}).call.exercises.length,20);
+});
+
 test('a tool that prepares a review reports what Coach did: a new review, a saved change, a question, or the refusal',async()=>{
   const RWCoachUnifiedTools=require('../public/coach-unified-tools.js');
   const CHAT=[];let pending=null,mode='';
