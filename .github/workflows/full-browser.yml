@@ -202,12 +202,14 @@ jobs:
             test/rebalance_week_accept.py \
             test/remove_set_accept.py \
             test/set_tap_keeps_music_accept.py \
+            test/rest_voice_accept.py \
             test/nutrition_macro_targets_accept.py \
             test/device_integration_sim_accept.py \
             test/device_recovery_sim_accept.py \
             test/device_sync_accept.py \
             test/event_builder_taper_accept.py \
             test/event_prep_accept.py \
+            test/connection_redraw_keeps_input_accept.py \
             test/event_start_session_accept.py \
             test/event_strength_goal_accept.py \
             test/event_today_lighter_accept.py \

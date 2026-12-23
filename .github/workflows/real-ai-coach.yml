@@ -10,7 +10,7 @@ on:
         description: "Most AI requests this run"
         default: "40"
       budget_usd:
-        description: "Cumulative real-AI test budget in USD (owner approved $15 on 2026-12-19)"
+        description: "Cumulative real-AI test budget in USD (owner approved $15 on 2026-12-19, raised to $20 on 2026-12-22)"
         default: "15"
       price_multiplier:
         description: "Cost estimate multiplier for the server's Coach model (1 = gpt-4.1-mini, 5 = gpt-4.1)"
@@ -25,7 +25,7 @@ on:
         description: "For the dialogues suite: ids or ranges, e.g. d001-d050 or a001-a040 (empty = all)"
         default: ""
       dialogue_set:
-        description: "Which conversations: core (d001-d100), app (a001-a040), new (b001-b040, held-out set 3), set4 (c001-c040, held-out set 4), all (core+app) or everything"
+        description: "Which conversations: core (d001-d100), app (a001-a040), new (b001-b040, held-out set 3), set4 (c001-c040, held-out set 4), set5 (e001-e020), retest5 (run-10 failures + set5), all (core+app) or everything"
         default: "core"
   push:
     tags: ['real-ai-*']

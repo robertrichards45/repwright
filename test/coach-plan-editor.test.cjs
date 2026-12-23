@@ -77,9 +77,13 @@ test("replace keeps what wasn't changed (loads, rest, notes); append adds cardio
 
 test("one bad part rejects the whole edit with exact reasons; nothing is partially applied", () => {
   const p = fiveDay();
-  const bad = C.planEdit(p, {scope:"program", days:[{day:"saturday", items:[{exercise:"Elliptical — steady", minutes:20}]}, {day:"sunday", items:[{exercise:"Underwater basket weaving", sets:3, reps:"10"}]}]}, {currentWeek:1, todayDow:3}, LIB);
+  const bad = C.planEdit(p, {scope:"program", days:[{day:"saturday", items:[{exercise:"Elliptical — steady", minutes:20}]}, {day:"sunday", items:[{exercise:"Back squat"}]}]}, {currentWeek:1, todayDow:3}, LIB);
   assert.equal(bad.next, undefined);
-  assert.match(bad.invalid, /sunday: “Underwater basket weaving” isn’t in the exercise library/);
+  assert.match(bad.invalid, /sunday: Back squat needs sets and reps/);
+  // An exercise in no library is no longer a bad part: it is created as the person's own (owner, 2026-12-22).
+  const made = C.planEdit(p, {scope:"program", days:[{day:"sunday", items:[{exercise:"Underwater basket weaving", sets:3, reps:"10"}]}]}, {currentWeek:1}, LIB);
+  assert.ok(!made.invalid, made.invalid);
+  assert.equal(made.newExercises[0].n, "Underwater basket weaving");
   assert.match(C.planEdit(p, {days:CARDIO_DAY.days}, {currentWeek:1}, LIB).invalid, /this week only \(week\).*every week from now on \(program\)/, "never assumes the scope");
   assert.match(C.planEdit(p, {scope:"program", days:[{day:"saturday", items:[]}]}, {currentWeek:1}, LIB).invalid, /no exercises given/);
   assert.match(C.planEdit(p, {scope:"program", days:[{day:"sat", items:[{exercise:"Warm-up", kind:"warmup"}]}]}, {currentWeek:1}, LIB).invalid, /needs at least one exercise besides warm-ups/);
@@ -177,8 +181,8 @@ test("executor: a workout in progress on that day is not rewritten; a bad edit e
   assert.equal(blocked.ok, false);
   assert.match(blocked.text, /Saturday's workout is in progress/);
   const {ctx, offered, src} = executor();
-  const bad = await ctx.coachPlanEdit({tool:"plan_edit", scope:"program", days:[{day:"saturday", items:[{exercise:"Moon jumps", minutes:5}]}]});
-  assert.match(bad.text, /That edit can't be applied yet: saturday: “Moon jumps” isn’t in the exercise library/);
+  const bad = await ctx.coachPlanEdit({tool:"plan_edit", scope:"program", days:[{day:"saturday", items:[{exercise:"Back squat"}]}]});
+  assert.match(bad.text, /That edit can't be applied yet: saturday: Back squat needs sets and reps/);
   assert.equal(offered.length, 0);
   // add_day with contents goes through the same editor, asks for the scope, and never defaults the day.
   assert.match(src, /return coachPlanEdit\(\{ tool: "plan_edit", scope: c\.scope/);
