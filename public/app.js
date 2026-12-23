@@ -22500,8 +22500,27 @@ async function coachExecuteUnifiedTool(name, rawArgs = {}) {
     if (!H || typeof changeWater !== "function") return { ok: false, saved: false, text: "Hydration tracking unavailable." };
     const day = trainingDay();
     if (c.action === "status") {
-      const totalMl = H.totalForDay ? H.totalForDay(WATER, day) : 0;
-      return { ok: true, saved: false, text: `Hydration today: ${H.fmt ? H.fmt(totalMl, waterMetric()) : `${totalMl} ml`}.` };
+      const totalMl = H.total(WATER, day);
+      const target = H.targetOf ? ` of ${H.fmt(H.targetOf(WATER), waterMetric())} target` : "";
+      return { ok: true, saved: false, text: `Hydration today: ${H.fmt ? H.fmt(totalMl, waterMetric()) : `${totalMl} ml`}${target}.` };
+    }
+    if (c.action === "set_target" || c.action === "reset_target") {
+      // The daily target is the person's own tracking goal, the same one the Water target sheet saves. Check the range
+      // before saving (changeWater reports a failed save with a toast, not an error), then confirm storage has it.
+      const metricShown = c.action === "set_target" ? c.unit === "ml" : waterMetric();
+      const ml = c.action === "set_target" ? (c.unit === "ml" ? c.amount : H.toMl(c.amount, false)) : null;
+      try { H.setTarget(WATER, ml); }
+      catch (error) { return { ok: false, saved: false, text: `${error?.message || "That water target isn't allowed."} Nothing changed.` }; }
+      const expected = ml == null ? null : Math.round(ml);
+      if ((H.clean(WATER).targetMl ?? null) === expected) {
+        return { ok: true, saved: false, text: `Your daily water target is already ${H.fmt(H.targetOf(WATER), metricShown)}. Nothing changed.` };
+      }
+      await changeWater(current => H.setTarget(H.clean(current), ml));
+      if ((H.clean(WATER).targetMl ?? null) !== expected) return { ok: false, saved: false, text: "Couldn't verify the water target in storage. Nothing changed." };
+      render();
+      return { ok: true, saved: true, text: expected == null
+        ? `Your daily water target is back to the default, ${H.fmt(H.targetOf(WATER), metricShown)}.`
+        : `Your daily water target is now ${H.fmt(expected, metricShown)}.` };
     }
     if (c.action === "undo") {
       // Say it was undone only when there was an entry to take back and storage no longer has it: changeWater

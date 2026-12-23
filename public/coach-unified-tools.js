@@ -26,7 +26,7 @@
   ];
   const MUSIC_ACTIONS = ["play", "pause", "next", "previous", "status"];
   const MEMORY_ACTIONS = ["remember", "forget", "temporary"];
-  const HYDRATION_ACTIONS = ["log", "undo", "status"];
+  const HYDRATION_ACTIONS = ["log", "undo", "status", "set_target", "reset_target"];
   const REMINDER_ACTIONS = ["enable", "disable", "set_window", "set_days", "status"];
   const GYM_ACTIONS = ["list", "switch", "today_equipment", "status", "equipment_limit"];
   const AUTONOMY_LEVELS = ["recommend", "adaptive", "advanced"];
@@ -201,12 +201,12 @@
     {
       type: "function",
       name: "beyondrep_hydration",
-      description: "Log or check daily water/hydration intake and verify storage.",
+      description: "Log or check daily water/hydration intake, or change the daily water target, and verify storage.",
       parameters: {
         type: "object",
         properties: {
-          action: { type: "string", enum: HYDRATION_ACTIONS, description: "Hydration action." },
-          amount: { type: "number", description: "Amount of water (1 to 5000)." },
+          action: { type: "string", enum: HYDRATION_ACTIONS, description: "Hydration action. set_target changes the daily water target to amount; reset_target goes back to the default target." },
+          amount: { type: "number", description: "Amount of water (1 to 5000), or for set_target the new daily target." },
           unit: { type: "string", enum: ["oz", "ml"], description: "Unit (oz or ml)." },
         },
         required: ["action"],
@@ -694,6 +694,11 @@
         if (!Number.isFinite(amount) || amount <= 0 || amount > 5000) return { ok: false, error: "Hydration amount must be 1..5000." };
         amount = Math.round(amount * 10) / 10;
       }
+      if (action === "set_target") {
+        if (!Number.isFinite(amount) || amount <= 0 || amount > 10000) return { ok: false, error: "Water target must be 1..10000." };
+        amount = Math.round(amount * 10) / 10;
+      }
+      if (action === "reset_target") amount = null;
       return { ok: true, tool: "hydration", call: { tool: "hydration", action, amount, unit } };
     }
 
