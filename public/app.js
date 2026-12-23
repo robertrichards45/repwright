@@ -22082,6 +22082,8 @@ async function coachExecuteUnifiedTool(name, rawArgs = {}) {
       return { ok: true, saved: false, text: `Body metrics: ${JSON.stringify(b)}` };
     }
     const key = c.metric;
+    // No unit said: the person's own body units from Settings, the same ones the Body screen shows.
+    if (!c.unit && RWBody?.fields?.[key] && typeof RWBody.displayUnit === "function") c.unit = RWBody.displayUnit(key, S.settings || {});
     // Today's new reading keeps its own review; corrections, removals and other days go through the general editor.
     if (c.action === "log" && (c.date || "today") === "today" && typeof coachBodyMeasurement === "function" && RWBody?.fields?.[key]) {
       await coachBodyMeasurement(null, { key, value: c.value, unit: c.unit });
