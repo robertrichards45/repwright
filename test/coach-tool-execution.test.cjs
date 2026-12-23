@@ -867,6 +867,18 @@ test('autonomy set goes through the reviewed settings change, never a silent wri
   assert.equal(get.text,'Coaching autonomy is set to recommend.');
 });
 
+test('training days resolve like rest days, and an unknown or repeated day is refused instead of dropped',()=>{
+  const U=require('../public/coach-unified-tools.js');
+  const v=days=>U.validateToolCall('beyondrep_schedule',{action:'training_days',days});
+  assert.deepEqual(v(['Mon','Wednesdays','friday']).call.days,['monday','wednesday','friday']);
+  const bad=v(['Monday','Funday','Friday']);
+  assert.equal(bad.ok,false);assert.match(bad.error,/Funday/);
+  assert.equal(v(['Monday','mon']).ok,false);
+  assert.equal(v([]).ok,false);
+  assert.equal(U.validateToolCall('beyondrep_schedule',{action:'rest_days',days:['sat','Funday']}).ok,false);
+  assert.deepEqual(U.validateToolCall('beyondrep_schedule',{action:'rest_days',days:['Sat','Sundays']}).call.days,['saturday','sunday']);
+});
+
 test('a tool that prepares a review reports what Coach did: a new review, a saved change, a question, or the refusal',async()=>{
   const RWCoachUnifiedTools=require('../public/coach-unified-tools.js');
   const CHAT=[];let pending=null,mode='';
