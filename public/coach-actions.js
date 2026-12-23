@@ -2061,6 +2061,13 @@
   const itemName = (item, library) => item.ex || library.find(x => x.id === item.exId)?.n || item.exId;
 
   // Replace one exercise. Sets and reps carry over; the old load does not (different movement, different strength).
+  // Two exercise names share a real word ("Back squat" / "Dumbbell split squat"), ignoring equipment words.
+  function sharesNameWord(a, b) {
+    const words = n => new Set(String(n || "").toLowerCase().split(/[^a-z]+/).map(w => w.replace(/s$/, ""))
+      .filter(w => w.length >= 4 && !["barbell", "dumbbell", "cable", "machine", "kettlebell", "single", "seated", "standing"].includes(w)));
+    const x = words(a);
+    return [...words(b)].some(w => x.has(w));
+  }
   function planReplace(program, {fromId, toId, scope, currentWeek, week = currentWeek, dow = null, validateMovement,
     conversion = null}, library) {
     const to = library.find(x => x.id === toId), from = library.find(x => x.id === fromId);
@@ -2123,7 +2130,15 @@
           before, after:`${to.n} ${item.sets}×${item.reps} · start by feel`});
       }
     }
-    if (!count) return {invalid:`${from.n} isn’t in ${scope === "program" ? "the rest of your program" : "that part of your plan"}.`};
+    if (!count) {
+      // Point to the plan's own lift with the same movement pattern ("squats" when the plan has split squats), so
+      // the answer is a question, not a dead end (run 10, c016). Matched on library data, not on wording.
+      const same = [...new Set(program.blocks.flatMap(bl => (bl.days || []).flatMap(d => (d.items || [])
+        .map(i => library.find(x => x.id === i.exId)).filter(x => x && x.id !== from.id && x.p !== "cardio" && (from.p && x.p === from.p ||
+          from.m && x.m === from.m && sharesNameWord(from.n, x.n))).map(x => x.n))))];
+      const hint = same.length ? ` Did you mean ${same.slice(0, 2).join(" or ")}?` : "";
+      return {invalid:`${from.n} isn’t in ${scope === "program" ? "the rest of your program" : "that part of your plan"}.${hint}`};
+    }
     return {next:{...clone(program), blocks:finish(blocks)}, rows, count, weeks:[a, b]};
   }
 
