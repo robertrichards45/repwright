@@ -58,7 +58,7 @@ Generated from `public/coach-capabilities.js` by `node test/coach-capabilities.t
 | Program | Plan around a trip: hotel versions of planned workouts, a pause, or keep the plan | yes | yes | yes | — | tool:schedule | confirm | supported |
 | Recovery | Sleep, soreness and readiness adjustments for today | yes | yes | yes | yes | change+tool:schedule | routine | partial (adjusts today; no stored readiness log) |
 | Profile | Goals, experience, equipment, days and minutes | yes | — | — | — | context | routine | supported |
-| Profile | Change goals, experience, equipment, movement limits or exercises to avoid | yes | yes | yes | yes | tool:profile | confirm | supported |
+| Profile | Change goals, goal weight, experience, equipment, movement limits or exercises to avoid | yes | yes | yes | yes | tool:profile | confirm | supported |
 | Preferences | Coach memory notes | yes | — | — | — | read:memory | routine | supported |
 | Preferences | Remember or forget a preference | yes | yes | yes | — | tool:memory | confirm | supported |
 | Preferences | Remember something for a limited time (it stops applying after the date) | yes | yes | yes | — | tool:memory | confirm | supported |
@@ -69,7 +69,7 @@ Generated from `public/coach-capabilities.js` by `node test/coach-capabilities.t
 | Settings | AI consent, sync, sign-in and backups | — | — | — | — | ui | excluded | excluded (consent stays with the person) |
 | Reminders | Workout reminder window and days | yes | — | — | — | read:reminders | routine | supported |
 | Reminders | Change workout reminders | yes | yes | yes | — | tool:reminders | routine | supported |
-| Hydration | Log and check daily water intake | yes | yes | yes | yes | tool:hydration | routine | supported |
+| Hydration | Log, correct and check daily water intake | yes | yes | yes | yes | tool:hydration | routine | supported |
 | Hydration | Change the daily water target | yes | yes | yes | — | tool:hydration | routine | supported |
 | Equipment | List and switch saved gym environments | yes | yes | yes | — | tool:gym | routine | supported |
 | Settings | Set Coaching autonomy (recommend, adaptive, advanced) | yes | yes | yes | — | tool:autonomy | routine | supported |

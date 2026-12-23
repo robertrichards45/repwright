@@ -638,6 +638,34 @@ test('hydration status reads today\'s total and target, and Coach can change or 
   assert.equal(RWCoachUnifiedTools.validateToolCall('beyondrep_hydration',{action:'set_target'}).ok,false);
 });
 
+test('hydration edit_last corrects today\'s newest water entry, keeps its time, and verifies storage',async()=>{
+  const RWCoachUnifiedTools=require('../public/coach-unified-tools.js'),H=require('../public/hydration.js');
+  const day='2026-12-22';let failSave=false;
+  const ctx=vm.createContext({
+    Date,Math,Number,String,Array,Object,JSON,Promise,Set,Map,RegExp,Error,
+    window:{RWCoachUnifiedTools,RWHydration:H},RWCoachActions:require('../public/coach-actions.js'),S:{settings:{}},CHAT:[],ACTIVE:null,
+    WATER:H.add(H.add(H.clean({}),day,250,'w1',1),day,Math.round(16*H.ML_PER_FLOZ),'w2',2),trainingDay:()=>day,waterMetric:()=>false,render:()=>{},pendingCoachChange:()=>null,
+    changeWater:async change=>{const next=change(ctx.WATER);if(!failSave)ctx.WATER=next;},
+    coachRunCommand:async()=>{throw new Error('coachRunCommand must never be called by structured tools');},
+  });
+  vm.runInContext(app.slice(app.indexOf('async function coachExecuteUnifiedTool('),app.indexOf('const COACH_READS')),ctx);
+  failSave=true;
+  const unsaved=await ctx.coachExecuteUnifiedTool('hydration',{action:'edit_last',amount:12,unit:'oz'});
+  assert.equal(unsaved.ok,false);assert.match(unsaved.text,/Couldn't verify the water correction/);
+  failSave=false;
+  const fixed=await ctx.coachExecuteUnifiedTool('hydration',{action:'edit_last',amount:12,unit:'oz'});
+  assert.equal(fixed.ok,true);assert.equal(fixed.saved,true);assert.equal(fixed.text,'Changed your last water entry from 16 fl oz to 12 fl oz.');
+  assert.deepEqual(JSON.parse(JSON.stringify(ctx.WATER.days[day])),[{id:'w1',ml:250,at:1},{id:'w2',ml:Math.round(12*H.ML_PER_FLOZ),at:2}]);
+  const same=await ctx.coachExecuteUnifiedTool('hydration',{action:'edit_last',amount:12,unit:'oz'});
+  assert.equal(same.saved,false);assert.match(same.text,/already 12 fl oz\. Nothing changed/);
+  const tooBig=await ctx.coachExecuteUnifiedTool('hydration',{action:'edit_last',amount:4000,unit:'ml'});
+  assert.equal(tooBig.ok,false);assert.match(tooBig.text,/up to 3 litres.*Nothing changed/);
+  ctx.WATER=H.clean({});
+  const empty=await ctx.coachExecuteUnifiedTool('hydration',{action:'edit_last',amount:12,unit:'oz'});
+  assert.equal(empty.ok,false);assert.match(empty.text,/no water logged today to correct/);
+  assert.equal(RWCoachUnifiedTools.validateToolCall('beyondrep_hydration',{action:'edit_last'}).ok,false);
+});
+
 test('profile tool only accepts the profile\'s own goal, experience, equipment and limit keys, and its review shows their names',async()=>{
   const U=require('../public/coach-unified-tools.js');
   for(const args of [{goal:'hypertrophy'},{experience:'beginner'},{equipment:['dumbbells']},{limitations:['back']}])
