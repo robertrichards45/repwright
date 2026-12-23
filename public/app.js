@@ -17956,7 +17956,7 @@ function coachChangeProtocol(question) {
   const schedule = weekBlock ? plannedDays(weekBlock).map(d => `${DOWL[d.dow]}: ${d.name}`).join("; ") : "";
   const today = wants && ACTIVE ? `\nToday's workout in progress (copy names exactly; use scope "today" for changes to it): ${ACTIVE.exercises.filter(e => !e.skipped).map(e => e.name).join("; ")}.` : "";
   const names = wants ? `${today}\nPlan exercises (copy names exactly): ${planNames.join("; ")}.\nPlan day names (for add/remove "day"): ${dayNames.join("; ")}.${schedule ? `\nThis week's schedule (program week ${curWeek()}): ${schedule}. Today is ${DOWL[trainingDate().getDay()]}, ${ymd(trainingDate())}.` : ""}\nExercise examples that fit their equipment and movement rules: ${library.slice(0, 260).join("; ")}. The app searches and validates the complete eligible exercise database; these examples are not an allowlist. You may name another real library exercise, and the app will resolve its exact name or recognized alternative name.${followUp ? "\nThe athlete is asking you to make the change you just recommended. Propose it now as a change block, with the exercise name; do not reject it only because it isn't in this examples list." : ""}` : "";
-  return wants ? `You have full authorized control over BeyondRep's user-facing features through your native \`beyondrep_*\` tools (\`beyondrep_plan_edit\` — the general plan editor for ANY change to what is on planned days: add a day (a cardio day on top of a five-day week), replace or append to a day's exercises and cardio blocks, make days rest days, rename days or the plan, this week only or every week from now on; days you don't list stay exactly as they are; use it whenever no more specific operation fits; \`beyondrep_settings\` — ANY app setting (appearance, accent color, text size, units, rest, plates, Coach name/style/voice/intensity/autonomy, Guided Coach behavior, nutrition and Today cards), several at once; \`beyondrep_history_edit\` — fix ANY logged workout (sets, weights, reps, RIR, add/remove/replace exercises, name, note, date/time/duration, delete it) or log a missed one; \`beyondrep_food_edit\` — change or delete ANY food diary entry on any day (name, calories, macros, fiber, sugar, sodium); \`beyondrep_plan_create\` — build a brand-new plan exactly as the user dictates (any days, exercises, phases, length; for them or someone else); exercises not in the library can be created with newExercise in plan_edit, plan_create and history_edit — \`beyondrep_schedule\` including \`add_day\` with \`exercises\`/\`workoutType\`/\`programName\`, \`beyondrep_workout_edit\`, \`beyondrep_program_build\`, \`beyondrep_workout\`, \`beyondrep_set\`, \`beyondrep_nutrition\`, \`beyondrep_hydration\`, \`beyondrep_profile\`, \`beyondrep_gym\`, \`beyondrep_reminders\`, \`beyondrep_body\`, \`beyondrep_memory\`, \`beyondrep_timer\`, \`beyondrep_music\`, \`beyondrep_navigate\`, \`beyondrep_autonomy\`, \`beyondrep_read\`, \`beyondrep_batch\`) as well as \`beyondrep-change\` proposals. Never claim you cannot change something in the app: plans, days, settings, History, nutrition, workouts, exercises. Memory: whenever the athlete tells you something that should still matter in a later conversation (a preference, a dislike, an injury or limitation, a schedule or availability change, equipment they have or lost, a goal, a decision you made together, how they want you to coach), call \`beyondrep_memory\` with action remember and one clear sentence, in the same reply, without asking first; say in a few words that you'll remember it. Use until for anything temporary. Don't save small talk or one-off workout numbers. Use the saved memory and earlier conversations below as facts you already know: never ask the athlete to repeat what is there. The only things you don't change are AI/privacy consent, OS permissions, purchases and subscriptions, and account security; say so plainly if asked. Never claim you cannot add a cardio day, edit schedule days, update nutrition, change settings, or modify workouts — call the appropriate \`beyondrep_*\` tool directly with the user's structured details so the app can review, confirm, execute, and verify it. Never say a change is saved before the app confirms it. When proposing via \`beyondrep-change\`, explain the change in plain words, then add one fenced block:
+  return wants ? `You have full authorized control over BeyondRep's user-facing features through your native \`beyondrep_*\` tools (\`beyondrep_plan_edit\` — the general plan editor for ANY change to what is on planned days: add a day (a cardio day on top of a five-day week), replace or append to a day's exercises and cardio blocks, make days rest days, rename days or the plan, this week only or every week from now on; days you don't list stay exactly as they are; use it whenever no more specific operation fits; \`beyondrep_settings\` — ANY app setting (appearance, accent color, text size, units, rest, plates, Coach name/style/voice/intensity/autonomy, Guided Coach behavior, nutrition and Today cards), several at once; \`beyondrep_history_edit\` — fix ANY logged workout (sets, weights, reps, RIR, add/remove/replace exercises, name, note, date/time/duration, delete it) or log a missed one; \`beyondrep_food_edit\` — change or delete ANY food diary entry on any day (name, calories, macros, fiber, sugar, sodium); \`beyondrep_plan_create\` — build a brand-new plan exactly as the user dictates (any days, exercises, phases, length; for them or someone else); exercises not in the library can be created with newExercise in plan_edit, plan_create and history_edit — \`beyondrep_schedule\` including \`add_day\` with \`exercises\`/\`workoutType\`/\`programName\`, \`beyondrep_workout_edit\`, \`beyondrep_program_build\`, \`beyondrep_workout\`, \`beyondrep_set\`, \`beyondrep_nutrition\`, \`beyondrep_hydration\`, \`beyondrep_profile\`, \`beyondrep_gym\`, \`beyondrep_reminders\`, \`beyondrep_body\`, \`beyondrep_memory\`, \`beyondrep_timer\`, \`beyondrep_music\`, \`beyondrep_navigate\`, \`beyondrep_autonomy\`, \`beyondrep_read\`, \`beyondrep_batch\`) as well as \`beyondrep-change\` proposals. Never claim you cannot change something in the app: plans, days, settings, History, nutrition, workouts, exercises. Memory: whenever the athlete tells you something that should still matter in a later conversation (a preference, a dislike, an injury or limitation, a schedule or availability change, equipment they have or lost, a goal, a decision you made together, how they want you to coach), call \`beyondrep_memory\` with action remember and one clear sentence, in the same reply, without asking first; the app shows it for a one-tap save. Use until for anything temporary. Don't save small talk or one-off workout numbers. Use the saved memory and earlier conversations below as facts you already know: never ask the athlete to repeat what is there. The only things you don't change are AI/privacy consent, OS permissions, purchases and subscriptions, and account security; say so plainly if asked. Never claim you cannot add a cardio day, edit schedule days, update nutrition, change settings, or modify workouts — call the appropriate \`beyondrep_*\` tool directly with the user's structured details so the app can review, confirm, execute, and verify it. Never say a change is saved before the app confirms it. When proposing via \`beyondrep-change\`, explain the change in plain words, then add one fenced block:
 \`\`\`beyondrep-change
 {"title":"short title","reason":"one sentence","scope":"program|phase|week|tomorrow|today","operations":[{"op":"replace","from":"exercise","to":"exercise"},{"op":"replace","from":"lift","to":"cardio machine","minutes":20},{"op":"replace","from":"cardio machine","to":"lift","sets":3,"reps":"8"},{"op":"prescribe","exercise":"name","sets":4,"reps":"5","load":"185 lb","rest":180,"note":"optional"},{"op":"add","day":"day name","exercise":"name","sets":3,"reps":"10","rest":90},{"op":"remove","exercise":"name","day":"day name"},{"op":"days","days":4},{"op":"minutes","minutes":45}]}
 For the workout in progress use scope "today" (a change with no time named during a running workout is for today). Today also accepts {"op":"add","exercise":"name","sets":3,"reps":"10"} (cardio: "minutes":10), {"op":"order","exercise":"name","before":"other name"}, {"op":"move","exercise":"name","position":"next|last"}, and prescribe with any of sets, reps, load ("185 lb") and rest (seconds). Small changes to today are applied at once by the app when the athlete allows it, and the app reports exactly what changed, so say what you're changing and why, never that it's done. "Do that for tomorrow too" means the same operations with scope "tomorrow"; "go back to what we had" means they want the last change undone — tell them to say "undo that".
@@ -19645,32 +19645,28 @@ function coachWorkoutExercise(words){
 // Coach memory in plain words: "remember that I hate lunges", "I prefer dumbbells", "forget that I hate lunges",
 // "what do you know about me". Saving or deleting a note is reviewed first; notes stay on this device (Coach memory
 // in Settings shows and edits them).
-// One Coach memory note, saved and verified: in the account's memory when signed in, otherwise on this device.
-async function coachSaveMemoryNote(parsed){
-  const text=String(parsed?.text||"").trim();
-  if(!text)return {ok:false,message:"There was nothing to remember."};
-  const entries=RWMemory.normalize(coachLegacyNotes());
-  if(entries.some(e=>e.text.toLowerCase()===text.toLowerCase()))return {ok:true,message:`I already have “${text}” in Coach memory.`};
-  const kind=RWMemory.KINDS[parsed.kind]?parsed.kind:"note";
-  const untilLabel=parsed.until?parseYmd(parsed.until).toLocaleDateString(undefined,{month:"short",day:"numeric"}):"";
-  if(coachChatKey()!=="chat"){
-    const r=await window.RWMemoryClient?.addMemory?.({text,kind,source:"coach",channel:coachCapture?"voice":"text",...(parsed.until?{until:parsed.until,scope:"temporary"}:{})});
-    return r?.ok?{ok:true,saved:true,message:`Saved to Coach memory: “${text}”${untilLabel?` (until ${untilLabel})`:""}.`}:{ok:false,message:"That note couldn’t be saved."};
-  }
-  const r=RWMemory.add(S.coachMemory,{text,kind,source:"coach",until:parsed.until});
-  if(!r.ok)return {ok:false,message:r.reason==="full"?"Coach memory is full. Delete an old note in Settings → Coach memory. Nothing was saved.":"Coach memory couldn’t take that note."};
-  const before=S.coachMemory;S.coachMemory=r.list;
-  try{await saveState(true);}catch(error){S.coachMemory=before;warnSave(error);return {ok:false,message:"That note couldn’t be saved."};}
-  try{await window.RWMemoryClient?.addMemory?.({id:r.entry.id,text:r.entry.text,kind:r.entry.kind,source:"coach",channel:coachCapture?"voice":"text",scope:parsed.until?"temporary":"permanent",...(parsed.until?{until:parsed.until}:{})});}catch{}
-  return {ok:true,saved:true,message:`Saved to Coach memory: “${r.entry.text}”${untilLabel?` (until ${untilLabel})`:""}.`};
-}
 async function coachMemoryTurn(q,text,parsed){
   const t=String(text||"").replace(/[’‘]/g,"'").replace(/[?.!]+$/,"").replace(/^(?:ok |okay |hey )?(?:coach[,:]? )?(?:please )?/,"");
-  // Saved straight away (owner, 2026-12-22: no review step for a note the person just told Coach); every note
-  // stays visible and editable in Settings → Coach memory.
   if(parsed.type==="remember"&&parsed.text){
-    const r=await coachSaveMemoryNote(parsed);
-    await coachPost(q,r.message);
+    const entries=RWMemory.normalize(coachLegacyNotes());
+    if(entries.some(e=>e.text.toLowerCase()===parsed.text.toLowerCase())){await coachPost(q,`I already have “${parsed.text}” in Coach memory.`);return true;}
+    if(entries.length>=40){await coachPost(q,"Coach memory is full (40 notes). Delete one in Settings → Coach memory first. Nothing was saved.");return true;}
+    const untilLabel=parsed.until?` (until ${parseYmd(parsed.until).toLocaleDateString(undefined,{month:"short",day:"numeric"})})`:"";
+    await offerCoachChange(q,{title:parsed.until?"Save to Coach memory until "+parseYmd(parsed.until).toLocaleDateString(undefined,{month:"short",day:"numeric"}):"Save to Coach memory",scopeLabel:parsed.until?"Coach memory · temporary":"Coach memory",rows:[{label:RWMemory.KINDS[parsed.kind]||"Note",before:"",after:parsed.text+untilLabel}],
+      reason:"Kept on this device. Coach uses it to tailor advice; you can edit or delete it in Settings → Coach memory.",
+      confirm:`Save “${parsed.text}” to Coach memory?`},
+      async()=>{
+        if(coachChatKey()!=="chat"){
+          const r=await window.RWMemoryClient?.addMemory?.({text:parsed.text,kind:parsed.kind,source:"coach",channel:coachCapture?"voice":"text",...(parsed.until?{until:parsed.until,scope:"temporary"}:{})});
+          return r?.ok?{ok:true,message:r.synced?"Saved to Coach memory.":"Saved in this account’s cache on this device; sync not verified."}:{ok:false,message:"That note couldn’t be saved."};
+        }
+        const r=RWMemory.add(S.coachMemory,{text:parsed.text,kind:parsed.kind,source:"coach",until:parsed.until});
+        if(!r.ok)return {ok:false,message:r.reason==="duplicate"?"That note is already saved.":"Coach memory couldn’t take that note."};
+        const before=S.coachMemory;S.coachMemory=r.list;
+        try{await saveState(true);}catch(error){S.coachMemory=before;warnSave(error);return {ok:false,message:"That note couldn’t be saved."};}
+        try{await window.RWMemoryClient?.addMemory?.({id:r.entry.id,text:r.entry.text,kind:r.entry.kind,source:"coach",channel:coachCapture?"voice":"text",scope:parsed.until?"temporary":"permanent",...(parsed.until?{until:parsed.until}:{})});}catch{}
+        return {ok:true,message:`Saved to Coach memory: “${r.entry.text}”${untilLabel?`. Coach will stop using it after ${untilLabel.slice(8,-1)}`:""}.`};
+      });
     return true;
   }
   // Natural recall/correction phrasing backed by persistent cross-chat memory (without overriding cloud AI when available).
@@ -22325,11 +22321,10 @@ async function coachExecuteUnifiedTool(name, rawArgs = {}) {
       });
       return { ok: true, saved: false, pending: true, text: `Prepared for review: delete "${note.text}" from Coach memory.` };
     }
-    if (typeof coachSaveMemoryNote === "function") {
-      const kinds = {dislike:"dislike", like:"like"};
-      const r = await coachSaveMemoryNote({ text: c.text, until: c.until || null, kind: kinds[c.category] || "note" });
-      if (route() === "coach") render();
-      return { ok: r.ok, saved: !!r.saved, text: r.message };
+    if (typeof coachMemoryTurn === "function") {
+      await coachMemoryTurn(null, c.text, { type: "remember", text: c.text, until: c.until || null, kind: c.category || "preference" });
+      render();
+      return reviewed(`Prepared Coach memory update ("${c.text}") for review.`);
     }
     return { ok: false, saved: false, text: "Coach memory handler is unavailable." };
   }
@@ -32023,6 +32018,8 @@ function buildTodayChanges(P0, changes, explain, mins = null, title = "Coach sug
   const eq = P0.equipmentToday?workoutEquipment(P0.exercises):equipFor(S.activeEquip || "home");
   const r = {changes, explain};
   const exs = cloneEx(P0.exercises); const diff = [], rejected = [];
+  // A change that goes past equipment, keep-out or duplicate checks is shown for review, never applied at once.
+  let review = false;
   for (const c of (r.changes || []).slice(0, 12)) {
     // A new block for today only (Coach "add 10 minutes on the bike"): library, equipment and avoidance rules apply.
     if (c.op === "add") {
@@ -32039,9 +32036,9 @@ function buildTodayChanges(P0, changes, explain, mins = null, title = "Coach sug
       }
       if (!x) { rejected.push("that exercise couldn't be created"); continue; }
       // Asked for by name, so equipment and activity rules are shown as a note, not a refusal (owner, 2026-12-22).
-      const addNote = !hasEquip(x.e, eq) ? " (note: it needs equipment that isn't on today's list)"
+      const addNote = !hasEquip(x.e, eq) ? " (note: it needs equipment you don't have here)"
         : !allowed(x, {...trainingProfile(), equipment:eq}) ? " (note: it's outside your activity choices or avoidance rules)" : "";
-      if (addNote) diff.push(`${x.n}${addNote}`);
+      if (addNote) { diff.push(`${x.n}${addNote}`); review = true; }
       const cardio = kindOf(x) === "cardio";
       const n = Math.max(1, Math.min(cardio ? 30 : 6, Number(c.sets) || 1));
       const added = makeExercise({exId:x.id, sets:n, reps:String(c.reps || ""), rest:cardio ? (Number(c.rest) || 0) : 60, load:c.load || "", ...(cardio ? {kind:"cardio"} : {})});
@@ -32085,6 +32082,7 @@ function buildTodayChanges(P0, changes, explain, mins = null, title = "Coach sug
       if (e.exId === x.id) { rejected.push(`${e.name} is already ${x.n}`); continue; }
       // The person named it, so these are told, not refused: equipment, activity choices, keep-out list, a second copy.
       const swapNote = check ? ` (note: ${x.n} ${check})` : "";
+      if (check) review = true;
       if (crossKind) {
         if (x.p === "cardio") {
           e.sets = [{id:uid(),t:"n",w:"",u:S.settings.units,r:"",rpe:"",min:"",dist:"",done:false}];
@@ -32131,7 +32129,7 @@ function buildTodayChanges(P0, changes, explain, mins = null, title = "Coach sug
   }
   if (mins && sessionMinutes(exs) > mins * 1.1) rejected.push(`AI plan still runs about ${Math.ceil(sessionMinutes(exs))} min — over your ${mins}-minute limit`);
   if (mins && sessionMinutes(exs) > mins * 1.1) { const fb = proposeShort(mins); fb.title += " (rules-based fallback)"; fb.rejected = rejected; return {title, after:exs, diff, rejected, explain:r.explain || "", fallback:fb}; }
-  return {title, after:exs, diff, rejected, explain:r.explain || ""};
+  return {title, after:exs, diff, rejected, explain:r.explain || "", ...(review ? {routine:false} : {})};
 }
 async function makeGymPhotoPreview(files){
   // One bounded JPEG for all photos; never upload or retain each raw file.
