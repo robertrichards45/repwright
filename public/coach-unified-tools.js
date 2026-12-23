@@ -1086,9 +1086,16 @@
       if (unknownLimits.length) return { ok: false, error: `Unknown limitation ${unknownLimits.slice(0, 5).map(x => `"${cleanStr(x, 24)}"`).join(", ")}. Use one of: ${PROFILE_LIMITS.join(", ")}.` };
       const avoidAdd = args.avoidAdd ? cleanStr(args.avoidAdd, 80) : undefined;
       const avoidRemove = args.avoidRemove ? cleanStr(args.avoidRemove, 80) : undefined;
-      const daysPerWeek = args.daysPerWeek != null && Number.isInteger(Number(args.daysPerWeek)) && Number(args.daysPerWeek) >= 1 && Number(args.daysPerWeek) <= 7 ? Number(args.daysPerWeek) : undefined;
-      const sessionMin = args.sessionMin != null && Number.isFinite(Number(args.sessionMin)) && Number(args.sessionMin) >= 10 && Number(args.sessionMin) <= 120 ? Math.round(Number(args.sessionMin) / 5) * 5 : undefined;
-      const units = args.units && ["lb", "kg"].includes(String(args.units)) ? String(args.units) : undefined;
+      // Days, session length and units outside the Profile screen's own choices are refused with the reason, never
+      // dropped: a dropped field would leave the review showing less than was asked, or nothing at all.
+      const given = k => args[k] != null && args[k] !== "";
+      if (given("daysPerWeek") && !(Number.isInteger(Number(args.daysPerWeek)) && Number(args.daysPerWeek) >= 1 && Number(args.daysPerWeek) <= 7)) return { ok: false, error: "daysPerWeek must be a whole number from 1 to 7. Nothing changed." };
+      if (given("sessionMin") && !(Number.isFinite(Number(args.sessionMin)) && Number(args.sessionMin) >= 10 && Number(args.sessionMin) <= 120)) return { ok: false, error: "sessionMin must be from 10 to 120 minutes (the Profile screen's range). Nothing changed." };
+      const unitsRaw = given("units") ? String(args.units).trim().toLowerCase() : "";
+      if (unitsRaw && !["lb", "kg"].includes(unitsRaw)) return { ok: false, error: `units is lb or kg, not ${cleanStr(args.units, 16)}. Nothing changed.` };
+      const daysPerWeek = given("daysPerWeek") ? Number(args.daysPerWeek) : undefined;
+      const sessionMin = given("sessionMin") ? Math.round(Number(args.sessionMin) / 5) * 5 : undefined;
+      const units = unitsRaw || undefined;
       // Goal weight is stored in pounds, within the Profile screen's own range (20 to 1500 lb).
       let goalWeightLb;
       if (args.goalWeight != null) {
