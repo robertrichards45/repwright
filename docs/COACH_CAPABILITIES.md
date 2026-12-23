@@ -2,7 +2,7 @@
 
 Generated from `public/coach-capabilities.js` by `node test/coach-capabilities.test.cjs --write`. Do not edit by hand.
 
-72 application functions: 67 supported, 3 partial, 0 missing, 2 excluded on purpose.
+73 application functions: 68 supported, 3 partial, 0 missing, 2 excluded on purpose.
 
 | Domain | Function | Read | Write | Verify | Undo | How Coach reaches it | Risk | Status |
 |---|---|---|---|---|---|---|---|---|
@@ -70,6 +70,7 @@ Generated from `public/coach-capabilities.js` by `node test/coach-capabilities.t
 | Reminders | Workout reminder window and days | yes | — | — | — | read:reminders | routine | supported |
 | Reminders | Change workout reminders | yes | yes | yes | — | tool:reminders | routine | supported |
 | Hydration | Log and check daily water intake | yes | yes | yes | yes | tool:hydration | routine | supported |
+| Hydration | Change the daily water target | yes | yes | yes | — | tool:hydration | routine | supported |
 | Equipment | List and switch saved gym environments | yes | yes | yes | — | tool:gym | routine | supported |
 | Settings | Set Coaching autonomy (recommend, adaptive, advanced) | yes | yes | yes | — | tool:autonomy | routine | supported |
 | Coach | Execute multiple coordinated actions with per-step verification | yes | yes | yes | — | tool:batch | routine | supported |

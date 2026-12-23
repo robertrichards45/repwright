@@ -954,3 +954,8 @@ html body #view .grid2:has(> label > input[data-ms-field]) > label{min-height:44
 /* Next time card: verdict text full width, its plan button underneath (2026-12-22). */
 html body #view .next-time .li{flex-direction:column;align-items:stretch;gap:8px}
 html body #view .next-time .li > .btn{align-self:flex-start;min-height:44px}
+/* Walk-through gym scan (2026-12-22). */
+.gym-walk-strip{display:flex;gap:6px;list-style:none;margin:6px 12px 0;padding:0;min-height:33px;overflow:hidden}
+.gym-walk-strip img{display:block;width:44px;height:33px;object-fit:cover;border-radius:6px}
+.gym-walk .gym-walk-go{min-width:150px;min-height:52px;font-size:17px}
+#view .scan-question{padding:6px 0;gap:10px}
