@@ -22527,6 +22527,21 @@ async function coachExecuteUnifiedTool(name, rawArgs = {}) {
       const target = H.targetOf ? ` of ${H.fmt(H.targetOf(WATER), waterMetric())} target` : "";
       return { ok: true, saved: false, text: `Hydration today: ${H.fmt ? H.fmt(totalMl, waterMetric()) : `${totalMl} ml`}${target}.` };
     }
+    if (c.action === "edit_last") {
+      // Correct today's newest entry ("that was 12 oz, not 16"), keeping its time; storage must show the new amount.
+      const ml = c.unit === "ml" ? c.amount : H.toMl(c.amount, false), shown = c.unit === "ml";
+      let before = null;
+      try { before = H.changeLast(WATER, day, ml).before; }
+      catch (error) { return { ok: false, saved: false, text: `${error?.message || "That amount isn't allowed."} Nothing changed.` }; }
+      if (!before) return { ok: false, saved: false, text: "There’s no water logged today to correct. Nothing changed." };
+      const amount = Math.round(ml);
+      if (before.ml === amount) return { ok: true, saved: false, text: `Your last water entry is already ${H.fmt(amount, shown)}. Nothing changed.` };
+      await changeWater(current => { const r = H.changeLast(H.clean(current), day, ml); return r.before?.id === before.id ? r.state : H.clean(current); });
+      const row = Array.isArray(WATER?.days?.[day]) ? WATER.days[day].find(e => e?.id === before.id) : null;
+      if (!row || row.ml !== amount) return { ok: false, saved: false, text: "Couldn't verify the water correction in storage. Nothing changed." };
+      render();
+      return { ok: true, saved: true, text: `Changed your last water entry from ${H.fmt(before.ml, shown)} to ${H.fmt(amount, shown)}.` };
+    }
     if (c.action === "set_target" || c.action === "reset_target") {
       // The daily target is the person's own tracking goal, the same one the Water target sheet saves. Check the range
       // before saving (changeWater reports a failed save with a toast, not an error), then confirm storage has it.
