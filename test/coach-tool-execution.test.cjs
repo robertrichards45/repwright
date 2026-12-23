@@ -846,6 +846,27 @@ test('batch stops after a step that leaves a review waiting, and its summary say
   assert.match(U.validateToolCall('beyondrep_batch',{calls:nine}).error,/1\.\.8 calls/);
 });
 
+test('autonomy set goes through the reviewed settings change, never a silent write',async()=>{
+  const U=require('../public/coach-unified-tools.js');
+  const calls=[];let wrote=false;
+  const S={settings:{coachAutonomy:'recommend',coachAutoApply:false}};
+  const ctx=vm.createContext({
+    Date,Math,Number,String,Array,Object,JSON,Promise,Set,Map,RegExp,Error,
+    window:{RWCoachUnifiedTools:U},RWCoachActions:require('../public/coach-actions.js'),S,CHAT:[],ACTIVE:null,
+    render:()=>{},pendingCoachChange:()=>null,saveState:async()=>{wrote=true;},
+    coachAutonomyLevel:()=>S.settings.coachAutonomy,
+    coachSettingsChange:async c=>{calls.push(JSON.parse(JSON.stringify(c)));return {ok:true,saved:false,pending:true,text:'Prepared for review: Coaching autonomy Recommend → Advanced.'};},
+    coachRunCommand:async()=>{throw new Error('coachRunCommand must never be called by structured tools');},
+  });
+  vm.runInContext(app.slice(app.indexOf('async function coachExecuteUnifiedTool('),app.indexOf('const COACH_READS')),ctx);
+  const r=await ctx.coachExecuteUnifiedTool('autonomy',{action:'set',level:'advanced'});
+  assert.equal(r.pending,true);assert.equal(r.saved,false);
+  assert.deepEqual(calls[0].changes,[{key:'coachAutonomy',value:'advanced'}]);
+  assert.equal(wrote,false);assert.equal(S.settings.coachAutonomy,'recommend');
+  const get=await ctx.coachExecuteUnifiedTool('autonomy',{action:'get'});
+  assert.equal(get.text,'Coaching autonomy is set to recommend.');
+});
+
 test('a tool that prepares a review reports what Coach did: a new review, a saved change, a question, or the refusal',async()=>{
   const RWCoachUnifiedTools=require('../public/coach-unified-tools.js');
   const CHAT=[];let pending=null,mode='';

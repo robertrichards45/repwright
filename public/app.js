@@ -22767,13 +22767,9 @@ async function coachExecuteUnifiedTool(name, rawArgs = {}) {
     if (c.action === "get") {
       return { ok: true, saved: false, text: `Coaching autonomy is set to ${coachAutonomyLevel()}.` };
     }
-    S.settings.coachAutonomy = c.level;
-    S.settings.coachAutoApply = c.level !== "recommend";
-    await saveState(true);
-    const stored = await RWDB.get("kv", "state").catch(() => null);
-    if (stored?.settings?.coachAutonomy !== c.level) return { ok: false, saved: false, text: "Couldn't verify autonomy setting in storage." };
-    render();
-    return { ok: true, saved: true, text: `Updated coaching autonomy to ${c.level}.` };
+    // How much Coach may change on its own is the person's call: the same reviewed settings change as "set my coaching
+    // autonomy" in Settings (autonomy and auto-apply together, stale-checked, undoable), never a silent write.
+    return coachSettingsChange({ changes: [{ key: "coachAutonomy", value: c.level }], summary: "How much Coach may change on its own." });
   }
 
   if (c.tool === "batch") {
