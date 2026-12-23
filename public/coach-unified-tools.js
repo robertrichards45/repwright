@@ -1034,7 +1034,11 @@
       if (weight !== undefined && (!Number.isFinite(weight) || weight < 0 || weight > 2500)) return { ok: false, error: "Weight must be between 0 and 2500." };
       if (rir !== undefined && (!Number.isFinite(rir) || rir < 0 || rir > 10)) return { ok: false, error: "RIR must be between 0 and 10." };
       if (setIndex !== undefined && (!Number.isFinite(setIndex) || setIndex < 1 || setIndex > 50)) return { ok: false, error: "setIndex must be between 1 and 50." };
-      const unit = args.unit && ["lb", "kg"].includes(String(args.unit)) ? String(args.unit) : "lb";
+      // A set keeps its own unit unless one is said: defaulting to lb saved a kg lifter's 100 as 100 lb. "KG" is kg;
+      // a unit that isn't lb or kg is refused.
+      const unitRaw = args.unit == null || args.unit === "" ? "" : String(args.unit).trim().toLowerCase();
+      if (unitRaw && !["lb", "kg"].includes(unitRaw)) return { ok: false, error: `Set weight is lb or kg, not ${cleanStr(args.unit, 16)}.` };
+      const unit = unitRaw || undefined;
       const exercise = args.exercise ? cleanStr(args.exercise, 80) : undefined;
       const date = args.date ? cleanStr(args.date, 32) : undefined;
       if (action === "correct_history") {
@@ -1046,10 +1050,10 @@
         if (!renameTo && !exercise) return { ok: false, error: "correct_history needs the exercise, or renameTo for the workout's name." };
         if (!renameTo && !removeExercise && reps === undefined && weight === undefined) return { ok: false, error: "correct_history needs the corrected reps or weight." };
         if (!renameTo && !removeExercise && setIndex === undefined && !lastSet) return { ok: false, error: "correct_history needs setIndex or lastSet." };
-        const histUnit = args.unit && ["lb", "kg"].includes(String(args.unit)) ? String(args.unit) : undefined;
+        const histUnit = unit;
         return { ok: true, tool: "set", call: { tool: "set", action, date: day, ...(renameTo ? { renameTo } : { exercise, ...(removeExercise ? { removeExercise } : { setIndex, lastSet, reps, weight, unit: histUnit }) }) } };
       }
-      return { ok: true, tool: "set", call: { tool: "set", action, exercise, date, setIndex, reps, weight, unit, rir } };
+      return { ok: true, tool: "set", call: { tool: "set", action, exercise, date, setIndex, reps, weight, ...(unit ? { unit } : {}), rir } };
     }
 
     if (shortName === "nutrition") {

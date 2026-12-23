@@ -950,6 +950,16 @@ test('profile days, session length and units outside their range are refused, ne
   assert.equal(v({daysPerWeek:4}).call.daysPerWeek,4);
 });
 
+test('a set Coach logs or corrects keeps its own unit unless one is said, and an unknown unit is refused',()=>{
+  const U=require('../public/coach-unified-tools.js');
+  const v=a=>U.validateToolCall('beyondrep_set',a);
+  assert.equal(v({action:'log',reps:5,weight:100}).call.unit,undefined);
+  assert.equal(v({action:'log',reps:5,weight:100,unit:'KG'}).call.unit,'kg');
+  assert.match(v({action:'correct',reps:5,weight:100,unit:'stone'}).error,/lb or kg/);
+  assert.equal(v({action:'correct_history',date:'yesterday',exercise:'bench',lastSet:true,weight:100,unit:'Kg'}).call.unit,'kg');
+  assert.match(app,/if \(c\.unit\) targetSet\.u = c\.unit;/,'a set with no unit said keeps the unit it already has');
+});
+
 test('a tool that prepares a review reports what Coach did: a new review, a saved change, a question, or the refusal',async()=>{
   const RWCoachUnifiedTools=require('../public/coach-unified-tools.js');
   const CHAT=[];let pending=null,mode='';
