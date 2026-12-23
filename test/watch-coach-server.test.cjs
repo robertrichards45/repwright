@@ -95,3 +95,11 @@ test("a transcription rejection carries the provider status and error code, neve
   await assert.rejects(watchCoachTurn({audio:"AAAA", state:{}}, {provider:{key:"k"}, complete:async () => "{}", request}),
     e => e.stage === "transcribe" && e.providerStatus === 400 && e.providerCode === "unsupported_format" && e.status === 502 && !/secret/.test(JSON.stringify(e)));
 });
+
+test("the input message itself asks for JSON (OpenAI's JSON mode rejects requests whose messages don't say JSON)", async () => {
+  let seen;
+  await watchCoachTurn({text:"what's my workout today", state:{}}, {complete:async p => { seen = p; return '{"action":"none","reply":"Upper A."}'; }});
+  assert.equal(seen.json, true);
+  assert.match(seen.messages.map(m => m.content).join(" "), /JSON/);
+  assert.match(seen.messages[0].content, /what's my workout today/);
+});
