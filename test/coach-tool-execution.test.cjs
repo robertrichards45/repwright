@@ -928,6 +928,17 @@ test('body measurements are range-checked in the unit given, and no unit means t
   assert.equal(JSON.stringify(seen[0]),JSON.stringify({key:'waist',value:90,unit:'cm'}));
 });
 
+test('nutrition numbers and targets out of range are refused with the reason, never dropped',()=>{
+  const U=require('../public/coach-unified-tools.js');
+  const v=a=>U.validateToolCall('beyondrep_nutrition',a);
+  const t=v({action:'set_targets',calGoal:12000,proteinGoal:150});
+  assert.equal(t.ok,false);assert.match(t.error,/calGoal must be a number from 500 to 10000/);
+  assert.equal(v({action:'set_targets',calGoal:2200,proteinGoal:150}).call.calGoal,2200);
+  assert.equal(v({action:'log_entry',foodName:'Shake',calories:'lots'}).ok,false);
+  assert.equal(v({action:'log_entry',foodName:'Shake',calories:300,meal:'Breakfast'}).call.meal,'breakfast');
+  assert.match(v({action:'log_entry',foodName:'Shake',calories:300,meal:'brunch'}).error,/brunch/);
+});
+
 test('a tool that prepares a review reports what Coach did: a new review, a saved change, a question, or the refusal',async()=>{
   const RWCoachUnifiedTools=require('../public/coach-unified-tools.js');
   const CHAT=[];let pending=null,mode='';

@@ -1056,7 +1056,14 @@
       const action = String(args.action || "").trim();
       if (!["log_saved", "log_entry", "edit", "remove", "move", "set_targets", "copy_day", "clear_day"].includes(action)) return { ok: false, error: "Unsupported nutrition action." };
       const foodName = args.foodName ? cleanStr(args.foodName, 100) : undefined;
-      const meal = args.meal && ["breakfast", "lunch", "dinner", "snack"].includes(String(args.meal)) ? String(args.meal) : undefined;
+      // A meal, a food's numbers or a target outside its range is refused with the reason, never dropped: a dropped
+      // number would put a different change up for review than the one asked for.
+      const mealRaw = args.meal == null || args.meal === "" ? "" : String(args.meal).trim().toLowerCase();
+      if (mealRaw && !["breakfast", "lunch", "dinner", "snack"].includes(mealRaw)) return { ok: false, error: `meal is breakfast, lunch, dinner or snack, not ${cleanStr(args.meal, 24)}.` };
+      const meal = mealRaw || undefined;
+      const outOfRange = [["calories", 0, 10000], ["protein", 0, 1000], ["carbs", 0, 1500], ["fat", 0, 1000], ["calGoal", 500, 10000], ["proteinGoal", 20, 600], ["carbsGoal", 0, 1200], ["fatGoal", 10, 400]]
+        .filter(([k, min, max]) => args[k] != null && args[k] !== "" && !(Number.isFinite(Number(args[k])) && Number(args[k]) >= min && Number(args[k]) <= max));
+      if (outOfRange.length) return { ok: false, error: `${outOfRange.map(([k, min, max]) => `${k} must be a number from ${min} to ${max}`).join("; ")}. Nothing changed.` };
       const quantity = args.quantity != null ? Number(args.quantity) : undefined;
       if (quantity !== undefined && (!Number.isFinite(quantity) || quantity < 0.1 || quantity > 10)) return { ok: false, error: "Quantity must be between 0.1 and 10." };
       const numOpt = (v, min, max) => v != null && Number.isFinite(Number(v)) && Number(v) >= min && Number(v) <= max ? Math.round(Number(v) * 10) / 10 : undefined;
