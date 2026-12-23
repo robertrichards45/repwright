@@ -82,6 +82,7 @@
         `Coach memory & conversation summaries (${memoriesCount} items)`,
         `Workout history & saved plans (${workoutsCount} sessions)`,
         "Nutrition, hydration, body measurements, and private notes",
+        "Every cloud backup copy in your account",
       ],
       appleBillingNote: "Deleting your BeyondRep account removes your app data immediately. Active App Store subscriptions must still be canceled in Apple Account Subscriptions.",
     };

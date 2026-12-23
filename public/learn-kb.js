@@ -38,8 +38,8 @@
         "In Settings → Coach settings, give your coach a name and pick a coaching style and voice.",
         "In Settings → Appearance, choose the theme and text size.",
       ],
-      tips:["Your profile and workouts are saved on this phone. There's no BeyondRep account to create."],
-      limits:"Cross-device accounts and sync aren't available yet. To move to a new phone, use a backup (see Privacy, backups and restoring).",
+      tips:["Your profile and workouts are saved on this phone. An account is optional; it adds Coach memory sync and cloud backup."],
+      limits:"Live workout sync between devices isn't available yet. To move to a new phone, use a cloud backup or a backup file (see Privacy, backups and restoring).",
       route:"profile", routeLabel:"Open Fitness profile", tour:"setup",
       refs:["Fitness profile", "Display units", "Your coach's name", "Theme", "Text size"],
       keywords:["set up", "setup", "get started", "personalize", "profile", "fitness profile", "units", "kilograms", "pounds", "kg", "lb", "account", "sign up", "create account", "theme", "dark mode", "text size", "coach name", "rename coach"]}),
@@ -371,14 +371,15 @@
       steps:[
         "Open Settings → Your data and tap Save backup to Files. Keep the file somewhere safe, like iCloud Drive.",
         "To restore on this or a new phone, tap Restore from Files and pick the backup. It merges plans, workouts and custom tests.",
+        "For automatic copies, sign in and tap Turn on cloud backup in the same place. After each workout a copy goes to your account. To bring it back, tap Restore from cloud.",
         "Progress photos have their own password-encrypted backup in Progress photos.",
         "AI features send only what each feature needs, and only after you allow it in Settings → AI features.",
         "Share anonymous diagnostics sends technical failure facts, never your workouts, food or what you say.",
       ],
       tips:["Back up before deleting the app or clearing its data."],
       route:"settings", routeLabel:"Open Settings", tour:"backup",
-      refs:["Save backup to Files", "Restore from Files", "Share anonymous diagnostics", "Your data"],
-      keywords:["backup", "back up", "restore", "new phone", "transfer", "export data", "privacy", "my data", "delete data", "data stored", "diagnostics", "move to new phone"]}),
+      refs:["Save backup to Files", "Restore from Files", "Turn on cloud backup", "Restore from cloud", "Share anonymous diagnostics", "Your data"],
+      keywords:["backup", "cloud backup", "lost phone", "back up", "restore", "new phone", "transfer", "export data", "privacy", "my data", "delete data", "data stored", "diagnostics", "move to new phone"]}),
 
     // ---- Troubleshooting
     A("troubleshooting", "help", "Troubleshooting", {
