@@ -87,7 +87,7 @@
     // Reminders and devices
     C("reminders.view", "Reminders", "Workout reminder window and days", {read:true, via:"read:reminders"}),
     C("reminders.edit", "Reminders", "Change workout reminders", {read:true, write:true, verify:true, via:"tool:reminders", example:"turn on workout reminders from 6:00 to 20:00"}),
-    C("hydration.log", "Hydration", "Log and check daily water intake", {read:true, write:true, verify:true, undo:true, via:"tool:hydration", example:"log 16 oz of water"}),
+    C("hydration.log", "Hydration", "Log, correct and check daily water intake", {read:true, write:true, verify:true, undo:true, via:"tool:hydration", example:"log 16 oz of water"}),
     C("hydration.target", "Hydration", "Change the daily water target", {read:true, write:true, verify:true, via:"tool:hydration", example:"make my water goal 100 oz"}),
     C("gym.switch", "Equipment", "List and switch saved gym environments", {read:true, write:true, verify:true, via:"tool:gym", example:"switch to my home gym"}),
     C("coach.autonomy", "Settings", "Set Coaching autonomy (recommend, adaptive, advanced)", {read:true, write:true, verify:true, via:"tool:autonomy"}),
@@ -130,7 +130,7 @@ Action tools (the app executes them, verifies the saved result and tells the ath
 {"tool":"navigate","screen":"today|train|fuel|progress|library|more|learn|settings|coach","tab":"programs|discover|workouts|exercises"} opens a screen.
 {"tool":"music","action":"play|pause|next|previous|status"} controls music playback.
 {"tool":"memory","action":"remember|forget|temporary","text":"...","until":"YYYY-MM-DD"} saves or removes durable/temporary preferences and restrictions.
-{"tool":"hydration","action":"log|undo|status|set_target|reset_target","amount":16,"unit":"oz|ml"} logs or checks daily water intake, or changes the daily water target.
+{"tool":"hydration","action":"log|undo|edit_last|status|set_target|reset_target","amount":16,"unit":"oz|ml"} logs or checks daily water intake, or changes the daily water target.
 {"tool":"reminders","action":"enable|disable|set_window|set_days|status","start":"06:00","end":"20:00","days":[1,3,5]} updates workout reminders.
 {"tool":"gym","action":"list|switch|status","gymName":"Home Gym"} lists or switches active gym environments.
 {"tool":"autonomy","action":"get|set","level":"recommend|adaptive|advanced"} reads or updates Coaching autonomy.

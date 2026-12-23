@@ -26,7 +26,7 @@
   ];
   const MUSIC_ACTIONS = ["play", "pause", "next", "previous", "status"];
   const MEMORY_ACTIONS = ["remember", "forget", "temporary"];
-  const HYDRATION_ACTIONS = ["log", "undo", "status", "set_target", "reset_target"];
+  const HYDRATION_ACTIONS = ["log", "undo", "edit_last", "status", "set_target", "reset_target"];
   const REMINDER_ACTIONS = ["enable", "disable", "set_window", "set_days", "status"];
   const GYM_ACTIONS = ["list", "switch", "today_equipment", "status", "equipment_limit"];
   const AUTONOMY_LEVELS = ["recommend", "adaptive", "advanced"];
@@ -217,7 +217,7 @@
       parameters: {
         type: "object",
         properties: {
-          action: { type: "string", enum: HYDRATION_ACTIONS, description: "Hydration action. set_target changes the daily water target to amount; reset_target goes back to the default target." },
+          action: { type: "string", enum: HYDRATION_ACTIONS, description: "Hydration action. edit_last corrects the amount of today's most recent water entry to amount; set_target changes the daily water target to amount; reset_target goes back to the default target." },
           amount: { type: "number", description: "Amount of water (1 to 5000), or for set_target the new daily target." },
           unit: { type: "string", enum: ["oz", "ml"], description: "Unit (oz or ml)." },
         },
@@ -702,7 +702,7 @@
       if (!HYDRATION_ACTIONS.includes(action)) return { ok: false, error: "Unsupported hydration action." };
       const unit = args.unit === "ml" ? "ml" : "oz";
       let amount = args.amount != null ? Number(args.amount) : null;
-      if (action === "log") {
+      if (action === "log" || action === "edit_last") {
         if (!Number.isFinite(amount) || amount <= 0 || amount > 5000) return { ok: false, error: "Hydration amount must be 1..5000." };
         amount = Math.round(amount * 10) / 10;
       }
