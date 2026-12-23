@@ -821,8 +821,8 @@
     }
 
     if (shortName === "batch") {
-      const rawCalls = Array.isArray(args.calls) ? args.calls.slice(0, 8) : null;
-      if (!rawCalls || !rawCalls.length) return { ok: false, error: "Batch requires 1..8 calls." };
+      const rawCalls = Array.isArray(args.calls) ? args.calls : null;
+      if (!rawCalls || !rawCalls.length || rawCalls.length > 8) return { ok: false, error: "Batch requires 1..8 calls. Split longer lists into several batches." };
       const validated = [];
       for (const item of rawCalls) {
         if (!item || typeof item !== "object" || String(item.tool || "").replace(/^beyondrep_/, "") === "batch") {
