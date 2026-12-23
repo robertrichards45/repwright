@@ -945,7 +945,13 @@
     if (shortName === "workout_edit") {
       const scope = String(args.scope || "").trim();
       if (!["today", "tomorrow", "week", "next_week", "phase", "program"].includes(scope)) return { ok: false, error: "Unsupported workout_edit scope." };
-      const ops = Array.isArray(args.operations) ? args.operations.slice(0, 25).filter(o => o && typeof o === "object") : [];
+      // Every operation is applied or the whole call is refused: cutting the list at 25 or skipping an entry that isn't
+      // an operation would put part of the edit up for review as though it were all of it.
+      const rawOps = Array.isArray(args.operations) ? args.operations : [];
+      if (rawOps.length > 25) return { ok: false, error: `workout_edit takes at most 25 operations; this call has ${rawOps.length}. Split it into smaller edits.` };
+      const badOp = rawOps.findIndex(o => !o || typeof o !== "object" || Array.isArray(o));
+      if (badOp >= 0) return { ok: false, error: `workout_edit operation ${badOp + 1} isn't an operation object. Nothing changed.` };
+      const ops = rawOps;
       if (!ops.length) return { ok: false, error: "workout_edit requires at least one structured operation." };
       const fresh = ops.find(o => o.op === "new_plan");
       if (fresh) {
