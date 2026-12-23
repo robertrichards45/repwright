@@ -981,6 +981,15 @@ test('a set Coach logs or corrects keeps its own unit unless one is said, and an
   assert.match(app,/if \(c\.unit\) targetSet\.u = c\.unit;/,'a set with no unit said keeps the unit it already has');
 });
 
+test('a workout edit with too many operations or a non-operation entry is refused whole, never cut short',()=>{
+  const U=require('../public/coach-unified-tools.js');
+  const op={op:'remove',exercise:'Lunges'};
+  const v=ops=>U.validateToolCall('beyondrep_workout_edit',{scope:'today',operations:ops});
+  assert.match(v(Array.from({length:26},()=>op)).error,/at most 25/);
+  assert.match(v([op,'remove curls']).error,/operation 2/);
+  assert.equal(v(Array.from({length:25},()=>op)).call.operations.length,25);
+});
+
 test('a new day\'s type and exercises are taken whole or refused, never cut or dropped',()=>{
   const U=require('../public/coach-unified-tools.js');
   const v=a=>U.validateToolCall('beyondrep_schedule',{action:'add_day',toDay:'saturday',scope:'week',...a});
