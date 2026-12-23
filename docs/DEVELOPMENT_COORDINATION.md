@@ -599,3 +599,6 @@ Owner decision: no new phrase-dependent conversational routing. Read [NATURAL_LA
 
 ## 2026-12-22 — Claude: event form keeps unsaved changes across redraws
 - `public/app.js` event view: fields the person changed (or filled by an idea / "use my log") are kept when the screen redraws before Save, the same way as the Body and Coach drafts. Save and Remove forget the draft. Fixes `event_prep_accept` flaking in CI (#1117 and others): a redraw right after page load put the saved event back. Test: `test/event_form_draft_accept.py`.
+
+## 2026-12-22 — Claude: deleted Apple Health imports stay deleted during an import
+- `public/app.js`: deleting an imported workout is remembered in memory at once, and imports re-check right before saving, so an automatic import already waiting on Apple Health (it starts when the app opens) can't add the workout back. This was the `health_import_accept` "a deleted imported workout doesn't come back" failure on #1117 and #1131. Test step added to `test/health_import_accept.py`.

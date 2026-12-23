@@ -9333,13 +9333,18 @@ function healthDeleteAttempt(item) {
 // minutes) and on Import now; adds new workouts to history (see health-import.js for the rules).
 let healthImporting = false, healthImportLast = 0;
 const healthImportSeen = async () => { try { const v = await RWDB.get("kv", "healthImportSeen"); return Array.isArray(v) ? v : []; } catch { return []; } };
+// Deleted imports are remembered in memory at once, so an import already waiting on Apple Health when the person
+// deletes the workout can't add it back before the stored list is written.
+const healthImportDeletedNow = new Set();
 async function rememberHealthImportDeleted(s) {
   const uuid = s?.imported?.uuid; if (!uuid) return;
+  healthImportDeletedNow.add(uuid);
   const seen = await healthImportSeen();
   if (!seen.includes(uuid)) await RWDB.put("kv", "healthImportSeen", [...seen, uuid].slice(-3000)).catch(() => {});
 }
 async function forgetHealthImportDeleted(s) {
   const uuid = s?.imported?.uuid; if (!uuid) return;
+  healthImportDeletedNow.delete(uuid);
   await RWDB.put("kv", "healthImportSeen", (await healthImportSeen()).filter(x => x !== uuid)).catch(() => {});
 }
 function readHealthWorkouts(from, to) {
@@ -9365,8 +9370,12 @@ async function importHealthWorkouts(manual = false) {
     while (pages++ < 5) {
       const r = await readHealthWorkouts(from, win.to);
       if (r?.error) { failed = r.cause || "failed"; break; }
-      const result = H.plan(r.workouts || [], SESS, await healthImportSeen(), {units:S.settings.units});
-      for (const sess of result.add) { await saveSession(sess); SESS.push(sess); added.push(sess); }
+      const result = H.plan(r.workouts || [], SESS, [...await healthImportSeen(), ...healthImportDeletedNow], {units:S.settings.units});
+      for (const sess of result.add) {
+        // Checked again right before saving: the person may have deleted it while this import was running.
+        if (healthImportDeletedNow.has(sess.imported?.uuid) || SESS.some(x => x.id === sess.id)) continue;
+        await saveSession(sess); SESS.push(sess); added.push(sess);
+      }
       const last = (r.workouts || []).at(-1);
       if (!r.more || !last) break;
       from = last.start + 1;
@@ -13992,7 +14001,7 @@ VIEWS.help = () => {
     <li><b>Coach can’t hear you:</b> unmute the Coach microphone in Settings → Coach settings, allow microphone access for BeyondRep in iPhone Settings, and use headphones with a mic in a loud gym.</li>
     <li><b>App looks out of date:</b> BeyondRep updates itself when you’re not training. If it still looks old, use Settings → Reload app update.</li>
     <li><b>Data looks wrong or missing:</b> don’t delete anything. Save a backup from Settings → Your data, then report it below.</li>
-    <li><b>Cancellation or restore:</b> BeyondRep has no paid subscription yet. To move to a new phone, save a backup and restore it there.</li></ul></div>
+    <li><b>Cancellation or restore:</b> Cancel Pro or Elite in your Apple account's subscription settings; tap Restore Purchases in More → Subscription &amp; account deletion after reinstalling. Your workouts move with a backup: save one and restore it on the new phone.</li></ul></div>
   <div class="card row between"><span><b>Detected problems</b><span class="small mute"> Errors, failed saves and voice cut-offs this phone noticed on its own. Stays on this device.</span></span><a class="btn" href="#diagnostics">Open</a></div>
   <div class="card stack"><div class="row between"><h3>Problem reports</h3><button class="btn sm pri" data-act="reportProblem" data-screen="help">Report a problem</button></div>
     ${outbox.length ? `<div class="list">${outbox.map(x => `<div class="li"><span class="grow"><b>${esc(RWReport.CATEGORIES[x.report.category])}</b><span class="small mute">${esc(label[x.status] || x.status)} · ${esc(new Date(x.at).toLocaleString())}${x.report.description ? " · " + esc(x.report.description.slice(0,60)) : ""}</span></span>
@@ -14417,17 +14426,23 @@ VIEWS.subscriptions = () => {
   const plans = Sub?.TIERS || (Sub?.PLANS ? Object.values(Sub.PLANS) : []);
   const statusInfo = Sub?.formatEntitlementStatus ? Sub.formatEntitlementStatus(S.entitlement || S.settings?.entitlement || {}) : null;
   const familyNote = Sub?.FAMILY_SHARING_PRIVACY?.note || Sub?.familySharingPolicy?.()?.summary || "Family Sharing shares subscription access only — never your workouts, nutrition, health data, or Coach memory.";
+  // Owner decision 2026-12-22: until purchases are certified the server keeps them closed (health.purchasesOpen), and
+  // testers see that the beta is free. Nothing is gated by tier, so every feature is already included.
+  const purchasesOpen = SERVER.health?.purchasesOpen === true;
   return `<div class="stack"><h1>Subscription & Account</h1>
-    <div class="card stack"><h3>Current Access</h3>
-      <p style="margin:0"><b>${esc(statusInfo?.badge || "Essential (Free)")}</b></p>
-      <p class="small mute" style="margin:0">${esc(statusInfo?.renewalDisclosure || "Essential tier is free. Upgrade to Pro ($9.99/month) or Elite ($19.99/month) via Apple App Store in-app purchases.")}</p>
+    <div class="card stack" id="subscriptionAccess"><h3>Current Access</h3>
+      ${purchasesOpen ? `<p style="margin:0"><b>${esc(statusInfo?.badge || "Essential (Free)")}</b></p>
+      <p class="small mute" style="margin:0">${esc(statusInfo?.renewalDisclosure || "Essential tier is free. Upgrade to Pro ($9.99/month) or Elite ($19.99/month) via Apple App Store in-app purchases.")}</p>`
+      : `<p style="margin:0"><b>Free during the beta</b></p>
+      <p class="small mute" style="margin:0">Every feature is included while BeyondRep is in testing. Nothing is charged, and there's nothing to buy or restore. Paid plans start after the App Store release.</p>`}
     </div>
-    <div class="card stack"><h3>Plans</h3>
+    <div class="card stack"><h3>${purchasesOpen ? "Plans" : "Plans after the beta"}</h3>
       ${plans.length ? `<div class="list">${plans.map(p => `<div class="li"><span class="grow"><b>${esc(p.name)} · <span class="tag">${esc(p.priceLabel || "Included")}</span></b><span class="small mute">${esc(p.summary || "")}</span></span></div>`).join("")}</div>`
         : `<p class="small mute" style="margin:0">Essential (Free), Pro ($9.99/month), and Elite ($19.99/month) tiers are managed via Apple App Store in-app purchases on iOS. Founding tester Lifetime Elite grants remain account-bound and free.</p>`}
       <p class="small mute" style="margin:0">${esc(familyNote)}</p>
       <div class="row wrap" style="gap:6px">
-        ${window.RW_NATIVE?.platform === "ios"
+        ${!purchasesOpen ? `<span class="small mute">Subscriptions open after the beta.</span>`
+          : window.RW_NATIVE?.platform === "ios"
           ? `<button type="button" class="btn sm pri" data-storekit-buy="com.beyondrep.pro.monthly">Subscribe Pro ($9.99/mo)</button>
              <button type="button" class="btn sm pri" data-storekit-buy="com.beyondrep.elite.monthly">Subscribe Elite ($19.99/mo)</button>
              <button type="button" class="btn sm" id="storekitRestoreBtn">Restore Purchases</button>`
@@ -14443,6 +14458,11 @@ VIEWS.subscriptions = () => {
   </div>`;
 };
 VIEWS.subscriptions.after = () => {
+  // Whether purchases are open comes from the server; redraw once it's known (or has changed).
+  const shownOpen = SERVER.health?.purchasesOpen === true;
+  if (!SERVER.health || Date.now() - (SERVER.healthAt || 0) > 60000) {
+    void refreshHealth().then(() => { if (route() === "subscriptions" && (SERVER.health?.purchasesOpen === true) !== shownOpen) render(); });
+  }
   for (const b of document.querySelectorAll("[data-storekit-buy]")) {
     b.onclick = () => native({ type: "storekitPurchase", productId: b.dataset.storekitBuy });
   }
@@ -15325,7 +15345,7 @@ VIEWS.settings = () => { const st = S.settings; const tg = (k, l) => `<label cla
     : SERVER.passcode ? (nativeAppPass() ? '<p class="mut">App passcode: built into the iPhone app.</p>'
       : `<label class="f">App passcode<input type="password" data-setv="aiPass" value="${esc(st.aiPass)}" autocomplete="off"></label>`) : ""}
   ${SERVER.ai && SERVER.provider === "openai" ? `<div class="row between"><span><b>Model check</b><span class="small mute"> Compare the current voice and Coach models with their replacements</span></span><a class="btn" href="#modelcheck">Open</a></div>` : ""}</div>
-  <nav class="card settings-links" aria-label="Help and account"><a class="li settings-link" href="#learn"><span class="grow"><b>Learning Center</b><span class="small mute">Guides, tutorials and a hands-free practice workout</span></span>${ic("chev",18)}</a><a class="li settings-link" href="#guide"><span class="grow"><b>Interactive guide</b><span class="small mute">Searchable walkthroughs for hands-free Coach, music, Watch & shifts</span></span>${ic("chev",18)}</a><a class="li settings-link" href="#subscriptions"><span class="grow"><b>Subscription & account</b><span class="small mute">Tier details, Family Sharing privacy & permanent deletion</span></span>${ic("chev",18)}</a><a class="li settings-link" href="#help"><span class="grow"><b>Help & status</b><span class="small mute">Connection checks, recovery steps and problem reports</span></span>${ic("chev",18)}</a></nav>
+  <nav class="card settings-links" aria-label="Help and account"><a class="li settings-link" href="#learn"><span class="grow"><b>Learning Center</b><span class="small mute">Guides, tutorials and a hands-free practice workout</span></span>${ic("chev",18)}</a><a class="li settings-link" href="#guide"><span class="grow"><b>Interactive guide</b><span class="small mute">Searchable walkthroughs for hands-free Coach, music, Watch & shifts</span></span>${ic("chev",18)}</a><a class="li settings-link" href="#subscriptions"><span class="grow"><b>Subscription & account</b><span class="small mute">Tier details, Family Sharing privacy & permanent deletion</span></span>${ic("chev",18)}</a><a class="li settings-link" href="#help"><span class="grow"><b>Help & status</b><span class="small mute">Connection checks, recovery steps and problem reports</span></span>${ic("chev",18)}</a><a class="li settings-link" href="/privacy"><span class="grow"><b>Privacy Policy</b><span class="small mute">What stays on your phone, what leaves it and your choices</span></span>${ic("chev",18)}</a><a class="li settings-link" href="/terms"><span class="grow"><b>Terms of Use</b><span class="small mute">Including the fitness and AI safety terms</span></span>${ic("chev",18)}</a></nav>
   <div class="card stack"><h3 id="settingsData" tabindex="-1">Your data</h3><p class="small mute" style="margin:0">Save your backup to Files, iCloud Drive or another device. Restoring merges new plans, workouts and custom fitness tests. Protect the backup file because it contains personal records. Progress photos have a separate encrypted backup. Private whole-workout notes are included.</p><p class="small" role="status" style="margin:0${backupStatus().due ? ";color:var(--warn)" : ""}">${esc(backupStatus().text)}</p><div class="row"><button class="btn" data-act="backup">Save backup to Files</button><label class="btn" style="cursor:pointer">Restore from Files<input type="file" accept=".json,application/json" id="restore" hidden></label><button class="btn ghost" data-act="wipe" style="color:var(--acc-text)">Delete all data</button></div></div>
   <div class="card stack" id="cloudBackup" ${cloudBackupCard() ? "" : "hidden"}>${cloudBackupCard()}</div></div>`; };
 // Voice Studio samples must use exactly the selected AI voice, never silently imitate it with phone TTS.
