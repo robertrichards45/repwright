@@ -1732,8 +1732,21 @@ window.RWPremium = (() => {
           if (!fits(items)) {
             const index = day.items.findLastIndex(item=>item.kind==="mobility"&&!item.group&&
               !preferred.some(term=>String(item.ex).toLowerCase().includes(term)));
-            if (index < 0) continue;
-            items = [drill,...day.items.filter((_,i)=>i!==index)];
+            if (index >= 0) items = [drill,...day.items.filter((_,i)=>i!==index)];
+          }
+          // Still short of time: take one set off a timed hold or carry the person didn't ask for (planks and
+          // carries are logged in seconds and take longer per set), so the balance practice they asked for fits.
+          for (let guard = 0; !fits(items) && guard < 6; guard++) {
+            const index = items.findLastIndex(item=>item!==drill&&!item.group&&Number(item.sets)>1&&/\bs$/.test(String(item.reps||"").trim())&&
+              !preferred.some(term=>String(item.ex).toLowerCase().includes(term)));
+            if (index < 0) break;
+            items = items.map((item,i)=>i===index?{...item,sets:Number(item.sets)-1}:item);
+          }
+          // Last resort: the balance drill takes the place of one timed hold the person didn't ask for.
+          if (!fits(items)) {
+            const index = items.findLastIndex(item=>item!==drill&&!item.group&&/\bs$/.test(String(item.reps||"").trim())&&
+              !preferred.some(term=>String(item.ex).toLowerCase().includes(term)));
+            if (index >= 0) items = items.filter((_,i)=>i!==index);
           }
           if (fits(items)) { day.items = items; daysCovered++; }
         }

@@ -602,3 +602,6 @@ Owner decision: no new phrase-dependent conversational routing. Read [NATURAL_LA
 
 ## 2026-12-22 — Claude: deleted Apple Health imports stay deleted during an import
 - `public/app.js`: deleting an imported workout is remembered in memory at once, and imports re-check right before saving, so an automatic import already waiting on Apple Health (it starts when the app opens) can't add the workout back. This was the `health_import_accept` "a deleted imported workout doesn't come back" failure on #1117 and #1131. Test step added to `test/health_import_accept.py`.
+
+## 2026-12-23 — Claude: Builder keeps supported balance practice when time is tight
+- `public/premium.js` `addFunctionalBalance`: when a day has no room for the balance drill, it now also takes a set off (or, last, the place of) a timed hold or carry the person didn't ask for, after trying a mobility item. Timed holds take longer per set once they're prescribed in seconds (#1139), which pushed balance practice off a 30-minute day for the older-adult trainer scenario (`program_builder_profile_matrix` quality run). Quality matrix: 1021 profiles valid on main and with #1139.
