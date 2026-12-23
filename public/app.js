@@ -1411,6 +1411,12 @@ function watchSummary() {
     : day ? {name:day.name, when:nx.inDays === 0 ? "Today" : nx.inDays === 1 ? "Tomorrow" : DOWL[nx.date.getDay()],
         minutes:estMinutes(day), exercises:day.items.filter(i => i.kind !== "warmup").length, done, planned}
     : {name:p ? "Rest day" : "No program yet", when:"Today", done, planned};
+  // A short plan summary the watch can send with a question, so Coach answers on the watch even while the
+  // iPhone app is asleep (owner, 2026-12-23: talking to Coach shouldn't need the app open).
+  const dayLine = d => `${d.name}: ${(d.items || []).filter(i => i.kind !== "warmup").map(i => exOf(i.exId)?.n || i.name).filter(Boolean).slice(0, 8).join(", ") || "no exercises listed"}`;
+  const week = p ? blockFor(p, curWeek()).days.map(d => d.name).filter(Boolean) : [];
+  const brief = [ACTIVE ? `Now: ${ACTIVE.name}` : day ? `${today.when}: ${dayLine(day)}` : `Today: ${today.name}`,
+    week.length ? `This week's plan: ${week.join(" · ")} (${done} of ${planned} workouts done)` : ""].filter(Boolean).join("\n").slice(0, 700);
   let live = null;
   const rest = watchExactRest(ACTIVE);
   // Rest is timed from the last logged set (see the rest timer), so the watch can draw how much is left.
@@ -1447,7 +1453,7 @@ function watchSummary() {
   // today's planned workout can be started from the watch.
   const extra = window.RW_NATIVE?.watchHealth ? {healthSave:S.settings.saveWorkoutsToHealth === true,
     canStart:!ACTIVE && !!day && nx?.inDays === 0} : {};
-  return {today, live, ...extra,
+  return {today, live, brief, ...extra,
     ...(lastEndedWorkoutId && !ACTIVE ? {endedWorkoutId:lastEndedWorkoutId} : {}),
     ...(lastWatchAck ? {ackActionId:lastWatchAck.id, ackStatus:lastWatchAck.status, ackMessage:lastWatchAck.message || ""} : {}),
     // Several queued taps can be applied in one go; the watch needs every receipt, not only the last one.

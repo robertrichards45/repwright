@@ -126,3 +126,18 @@ test("the input message itself asks for JSON (OpenAI's JSON mode rejects request
   assert.match(seen.messages.map(m => m.content).join(" "), /JSON/);
   assert.match(seen.messages[0].content, /what's my workout today/);
 });
+
+// Owner 2026-12-23: talking to Coach on the watch shouldn't need the iPhone app open. The iPhone keeps a short plan
+// summary on the watch; the watch sends it with the question, so the server's Coach can answer schedule questions.
+test("schedule questions are answered from the plan summary the watch sends", async () => {
+  let seen;
+  const brief = "Today: Upper A: Bench press, Row, Overhead press\nThis week's plan: Upper A · Lower A · Upper B · Lower B (1 of 4 workouts done)";
+  const r = await watchCoachTurn({text:"what's on the schedule for today", state:{canStart:true, today:"Upper A", brief}},
+    {complete: async payload => { seen = payload; return '{"action":"none","reply":"Upper A: bench, rows and overhead press."}'; }});
+  assert.match(seen.system, /Bench press, Row, Overhead press/);
+  assert.match(seen.system, /answered from brief/);
+  assert.equal(r.action.type, "none");
+  assert.match(r.reply, /Upper A/);
+  const s = cleanState({brief:"x".repeat(2000)});
+  assert.equal(s.brief.length, 700);
+});

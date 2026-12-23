@@ -105,6 +105,8 @@ func formatWeight(_ value: Double) -> String {
 struct WatchPayload: Codable {
   var rev: Int?
   var today: WatchToday?
+  // Short plan summary from the iPhone, sent with Coach questions so they're answered while the iPhone app sleeps.
+  var brief: String?
   var live: WatchLive?
   var updated: Double?
   // The person saves finished workouts to Apple Health: a watch workout session then saves the workout itself.
@@ -372,6 +374,7 @@ final class PhoneLink: NSObject, ObservableObject, WCSessionDelegate {
     var s: [String: Any] = ["canStart": payload?.canStart == true]
     if let coach { s["coach"] = coach }
     if let today = payload?.today?.name { s["today"] = today }
+    if let brief = payload?.brief, !brief.isEmpty { s["brief"] = brief }
     guard let state = liveState() else { s["active"] = false; return s }
     s["active"] = true
     s["paused"] = state.live.paused == true

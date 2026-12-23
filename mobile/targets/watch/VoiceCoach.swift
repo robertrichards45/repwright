@@ -453,6 +453,9 @@ final class VoiceCoach: NSObject, ObservableObject, AVAudioPlayerDelegate {
       Task { @MainActor in
         guard mine == self.generation, self.phase == .thinking else { return }
         guard !said.isEmpty else { unreachable(); return }
+        // The iPhone app is asleep (its Coach can't answer in the background): use Coach's answer from the server,
+        // which already has today's workout and the week's plan. Talking to Coach never needs the app open.
+        if !ok && cid.isEmpty, let fallback { self.show(fallback); return }
         self.phoneChange = cid.isEmpty ? nil : PhoneChange(id: cid, title: title.isEmpty ? "this change" : title)
         self.show(said, failed: !ok && cid.isEmpty)
       }

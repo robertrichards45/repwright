@@ -25,7 +25,7 @@ function cleanState(raw) {
     reps: int(s.reps, 1, 100), weight: num(s.weight, 0, 2000), unit: s.unit === "kg" || s.unit === "lb" ? s.unit : undefined,
     canLog: s.canLog === true, restLeft: int(s.restLeft, 0, 3600), next: text(s.next), paused: s.paused === true,
     completed: int(s.completed, 0, 1000), total: int(s.total, 0, 1000), active: s.active === true,
-    canStart: s.canStart === true, today: text(s.today), coach: text(s.coach, 30),
+    canStart: s.canStart === true, today: text(s.today), coach: text(s.coach, 30), brief: text(s.brief, 700),
   };
 }
 
@@ -38,7 +38,7 @@ function system(state) {
     "- log_set: they finished the current set (\"done\", \"log it\", \"got 8\", \"did 6 at 175\", \"that's the set\", \"easy, all reps\"). Put reps and weight ONLY if they said a number; otherwise leave them out (the planned values are used). Weight is in the current unit.",
     "- skip_rest: they want to start the next set now. pause / resume: pause or continue the workout timer.",
     "- finish: they want to end the workout (the watch asks them to confirm). start: start today's planned workout (only when no workout is active and canStart is true).",
-    "- none: a question, a comment, or anything else; answer it briefly and helpfully from the workout state.",
+    "- none: a question, a comment, or anything else; answer it briefly and helpfully from the workout state. Questions about today's workout or the week's schedule are answered from brief (the plan as the iPhone last sent it); if it isn't there, say so plainly.",
     "Never claim you logged, changed or saved anything: the watch confirms actions itself. For log_set, reply with a short encouragement or tip, not a confirmation.",
     "If they want something the watch can't do (swap an exercise, edit an earlier set, change the plan), use none and say to do it on the iPhone.",
     "If they mention pain, injury or feeling unwell, use none and tell them to stop that exercise; for chest pain, trouble breathing, numbness or fainting, tell them to stop and call 911.",
