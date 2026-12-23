@@ -1,9 +1,9 @@
 'use strict';
 // Partial BR2-15.02/.04/.05. Offline reporting over sanitized ledger metadata.
 // Rates are explicitly supplied by the owner/reconciler; no guessed provider rates.
-const textFeatures=new Set(['dialogue','training-plan','structured','text']);
+const textFeatures=new Set(['dialogue','training-plan','structured','text','watch-coach']);
 const voiceFeatures=new Set(['voice-preview','guided-speech']);
-const features=new Set([...textFeatures,...voiceFeatures,'vision','workout-screenshot','realtime-connect']);
+const features=new Set([...textFeatures,...voiceFeatures,'vision','workout-screenshot','realtime-connect','model-check','watch-transcribe']);
 const providers=new Set(['openai','anthropic']);
 const statuses=new Set(['completed','incomplete','failed']);
 const cacheStates=new Set(['disabled','hit','miss','coalesced']);

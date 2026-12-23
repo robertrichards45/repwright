@@ -1,4 +1,4 @@
-"""Chromium acceptance: exercise illustrations (Workout Guide, CC BY-SA 4.0). The exercise screen shows the
+"""Chromium acceptance: exercise illustrations (RepDB, downloaded at install time). The exercise screen shows the
 three positions in turn with Pause and single-position buttons and a visible credit; the library shows
 thumbnails; reduced motion starts paused; illustrations still show offline once seen; exercises without
 a matching illustration show none. Synthetic data."""
@@ -53,26 +53,24 @@ async def main():
         await guide.get_by_role("button", name="Play").click()
         await expect(guide.get_by_role("button", name="Pause")).to_be_visible()
         credit = guide.locator(".ex-art figcaption")
-        await expect(credit).to_contain_text("Workout Guide by Bryl Lim, based on Everkinetic · CC BY-SA 4.0")
-        await expect(credit.get_by_role("link", name="CC BY-SA 4.0")).to_have_attribute("href", "https://creativecommons.org/licenses/by-sa/4.0/")
+        await expect(credit).to_contain_text("Exercise data by RepDB (repdb.co)")
+        await expect(credit.get_by_role("link", name="RepDB (repdb.co)")).to_have_attribute("href", "https://repdb.co")
         await guide.get_by_role("button", name="Close", exact=True).click()
 
-        # Dedicated exact demonstrations render 3 frames with no close-match note.
-        await page.evaluate("() => exDetail('power-clean')")
-        await expect(page.locator("#sheet .ex-art-frame")).to_have_count(3)
-        await expect(page.locator("#sheet .ex-art-note")).to_have_count(0)
-        await page.evaluate("() => closeSheet()")
-        await page.evaluate("() => exDetail('pendulum-squat')")
-        await expect(page.locator("#sheet .ex-art-frame")).to_have_count(3)
-        await expect(page.locator("#sheet .ex-art-note")).to_have_count(0)
-        await page.evaluate("() => closeSheet()")
+        # Exercises without real artwork (the old stick-figure placeholders were removed) show the written-guide card.
+        for ex in ("power-clean", "pendulum-squat", "jm-press"):
+            await page.evaluate(f"() => exDetail('{ex}')")
+            await expect(page.locator("#sheet .ex-art-frame")).to_have_count(0)
+            await expect(page.locator("#sheet .ex-art-none")).to_contain_text("Written form guide")
+            await page.evaluate("() => closeSheet()")
         await page.evaluate("() => exDetail('barbell-bench-press')")
         await expect(page.locator("#sheet .ex-art-note")).to_have_count(0)
         await page.evaluate("() => closeSheet()")
-        # Everkinetic artwork is credited to Everkinetic.
-        await page.evaluate("() => exDetail('jm-press')")
-        await expect(page.locator("#sheet .ex-art figcaption")).to_contain_text("Everkinetic · CC BY-SA 4.0. Recolored and resized for the app.")
-        await expect(page.locator("#sheet .ex-art-note")).to_have_count(0)
+        # Single-pose pictures (holds, cardio) show one frame with no playback controls.
+        await page.evaluate("() => exDetail('front-plank')")
+        await expect(page.locator("#sheet .ex-art-still .ex-art-frame")).to_have_count(1)
+        await expect(page.locator("#sheet .ex-art-play")).to_have_count(0)
+        await expect(page.locator("#sheet .ex-art figcaption")).to_contain_text("Exercise data by RepDB")
         await page.evaluate("() => closeSheet()")
 
         # Offline: an illustration already seen still shows.
@@ -80,18 +78,18 @@ async def main():
         await ctx.set_offline(True)
         await page.evaluate("() => exDetail('barbell-bench-press')")
         await page.wait_for_function(timeout=20000, expression="() => document.querySelector('#sheet .ex-art-frame.f1')?.naturalWidth > 0")
-        unseen = "/exercise-art/stability-ball-hamstring-curl/1.webp"
-        await page.evaluate("async path => (await caches.open('rw-exercise-art')).delete(path)", unseen)
+        unseen = "/exercise-art/ball-leg-curl/1.webp"
+        await page.evaluate("async path => (await caches.open('rw-exercise-art-repdb')).delete(path)", unseen)
         cached_art = await page.evaluate("""async path => {
             const r = await fetch(path);
-            return [r.ok, r.headers.get("X-Exercise-Art"), !!(await (await caches.open("rw-exercise-art")).match(path))];
+            return [r.ok, r.headers.get("X-Exercise-Art"), !!(await (await caches.open("rw-exercise-art-repdb")).match(path))];
         }""", unseen)
         assert cached_art == [True, "unavailable", False], cached_art
         await ctx.set_offline(False)
         assert await page.evaluate("""async path => {
             const r = await fetch(path);
             return r.ok && r.headers.get("Content-Type")?.includes("image/webp") &&
-                !!(await (await caches.open("rw-exercise-art")).match(path));
+                !!(await (await caches.open("rw-exercise-art-repdb")).match(path));
         }""", unseen)
         await page.evaluate("() => closeSheet()")
 

@@ -86,3 +86,7 @@ is retained, and is linked by this app or its providers.
 | Diagnostics and usage | Review technical incident and opted-in diagnostic payloads separately from feedback, Coach memory and usage ledger. Do not infer Apple classification from the absence of raw health or transcript values in an incident export. |
 | Purchases | Subscription verification can send signed StoreKit transaction information to the server; server purchase records are separate from card/payment information. Verify account linkage and the live product configuration. |
 | Location, barcode and tracking | Review outdoor workout and route-sharing flows separately from barcode lookup. Confirm actual location transmission, provider destinations and any tracking against the exact release, not from a blanket local-only statement. |
+
+## Coach natural-language architecture (2026-12-20)
+
+Release blocker until resolved: two owner-reported Coach execution failures (#1051, #1052) where the AI understood a request but couldn't turn it into a saved change. Fix in PR #1053, pending production verification. The permanent architecture rule and compliance check are in [NATURAL_LANGUAGE_ARCHITECTURE.md](NATURAL_LANGUAGE_ARCHITECTURE.md). Merge blocking requires the owner to make "Natural Language Architecture Compliance" a required check on `main`.

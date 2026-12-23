@@ -16,7 +16,7 @@ on:
         description: "Cost estimate multiplier for the server's Coach model (1 = gpt-4.1-mini, 5 = gpt-4.1)"
         default: "5"
       suite:
-        description: "conversation, dialogues, or capped-memory (exact SHA, two synthetic text calls)"
+        description: "conversation, dialogues, cost-probe (own ledger, at most $5), or capped-memory (exact SHA, two synthetic text calls)"
         default: "conversation"
       expected_release_sha:
         description: "Required exact deployed main SHA for capped-memory only"
@@ -93,6 +93,24 @@ jobs:
           python test/real_ai_coach_dialogues.py || status=$?
           python test/coach_dialogue_quality.py report/real-ai-report.json report/dialogue-transcripts.md || true
           exit ${status:-0}
+      - name: Cost per customer and speech-to-text replacement (own $5 ledger)
+        if: ${{ github.event.inputs.suite == 'cost-probe' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PROBE_LEDGER: ${{ github.workspace }}/probe-ledger/cost-probe-ledger.json
+        run: |
+          mkdir -p probe-ledger
+          id=$(gh api "repos/${{ github.repository }}/actions/artifacts?name=cost-probe-ledger&per_page=1" --jq '.artifacts[0].id // empty')
+          if [ -n "$id" ]; then gh api "repos/${{ github.repository }}/actions/artifacts/$id/zip" > /tmp/probe.zip && unzip -o -q /tmp/probe.zip -d probe-ledger; fi
+          python test/real_ai_cost_probe.py
+      - uses: actions/upload-artifact@v4
+        if: ${{ always() && github.event.inputs.suite == 'cost-probe' }}
+        with:
+          name: cost-probe-ledger
+          path: probe-ledger/cost-probe-ledger.json
+          retention-days: 90
+          overwrite: true
+          if-no-files-found: ignore
       - name: Show the report (no secrets in it)
         if: always()
         run: |

@@ -1,0 +1,62 @@
+name: Natural Language Architecture Compliance
+
+# Owner decision 2026-12-20 (docs/NATURAL_LANGUAGE_ARCHITECTURE.md): Coach understands requests through the AI and
+# registered, validated tools. This check fails when a change adds phrase-dependent conversational routing, expands
+# recorded legacy patterns, or weakens the enforcement files without the owner's approval label.
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, labeled, unlabeled, ready_for_review]
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: nl-architecture-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: true
+
+jobs:
+  compliance:
+    name: Natural Language Architecture Compliance
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - name: Use the base branch's enforcement (a change can't weaken its own check)
+        env:
+          BASE_SHA: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.sha || github.event.before }}
+        run: |
+          set -euo pipefail
+          if [ -n "${BASE_SHA:-}" ] && git cat-file -e "${BASE_SHA}:tools/nl-architecture/check.cjs" 2>/dev/null; then
+            mkdir -p "$RUNNER_TEMP/nl-base"
+            git archive "$BASE_SHA" tools/nl-architecture | tar -x -C "$RUNNER_TEMP/nl-base"
+            for f in .github/workflows/nl-architecture.yml docs/NATURAL_LANGUAGE_ARCHITECTURE.md; do
+              if git cat-file -e "${BASE_SHA}:$f" 2>/dev/null; then mkdir -p "$RUNNER_TEMP/nl-base/$(dirname "$f")"; git show "${BASE_SHA}:$f" > "$RUNNER_TEMP/nl-base/$f"; fi
+            done
+            echo "NL_BASE=$RUNNER_TEMP/nl-base" >> "$GITHUB_ENV"
+            echo "Enforcement from base ${BASE_SHA}."
+          else
+            echo "No enforcement on the base yet (this change introduces it); using this change's copy."
+          fi
+      - name: Owner approval label
+        if: github.event_name == 'pull_request' && contains(github.event.pull_request.labels.*.name, 'owner-approved-architecture')
+        run: echo "NL_OWNER_APPROVED=1" >> "$GITHUB_ENV"
+      - name: Protected enforcement files
+        if: env.NL_BASE != ''
+        env:
+          NL_ROOT: ${{ github.workspace }}
+        run: NL_DATA="$NL_BASE/tools/nl-architecture" node "$NL_BASE/tools/nl-architecture/check.cjs" --guard "$NL_BASE"
+      - name: Scan for phrase-dependent conversational routing
+        env:
+          NL_ROOT: ${{ github.workspace }}
+          NL_DATA: ${{ github.workspace }}/tools/nl-architecture
+        run: |
+          if [ -n "${NL_BASE:-}" ]; then node "$NL_BASE/tools/nl-architecture/check.cjs"; else node tools/nl-architecture/check.cjs; fi
+      - name: Enforcement self-test (violation and legitimate fixtures)
+        run: node --test test/nl-architecture.test.cjs
