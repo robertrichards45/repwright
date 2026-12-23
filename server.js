@@ -65,7 +65,8 @@ const BUILD_KEY = !process.env.APP_BUILD_KEY_REPOSITORY ? "" : (process.env.APP_
 const buildKeyOidc = createGithubOidcVerifier({repository:process.env.APP_BUILD_KEY_REPOSITORY || "", workflowPath:".github/workflows/ios-testflight.yml",
   audience:"beyondrep-app-build-key", refPattern:/^refs\/heads\/main$/});
 function buildKeyMatches(header) {
-  if (!BUILD_KEY || typeof header !== "string") return false;
+  // Once the owner retires the shared key in the Owner Center, installed apps need their own invite code.
+  if (!BUILD_KEY || typeof header !== "string" || TESTERS.sharedKeyRetired) return false;
   const a = Buffer.from(header), b = Buffer.from(BUILD_KEY);
   return a.length === b.length && timingSafeEqual(a, b);
 }
@@ -126,6 +127,9 @@ const { createAccountPurgeService } = require("./account-purge");
 const DIAG_DIR = process.env.RW_DIAGNOSTICS_DIR?.trim() || (process.env.RW_FEEDBACK_FILE ? path.dirname(process.env.RW_FEEDBACK_FILE) : "");
 const budgetGuard = createLiveBudgetGuard(process.env, { filePath: DIAG_DIR && path.isAbsolute(DIAG_DIR) ? path.join(DIAG_DIR, "ai-budget-ledger.json") : "" });
 const DIAG = createDiagnosticsStore(DIAG_DIR, {publicDir:PUB, ownerKey:process.env.RW_OWNER_KEY || "", warn:console.warn});
+// External TestFlight: one-time invite codes swapped for a private token per tester (see tester-access.js).
+const { createTesterAccess } = require("./tester-access");
+const TESTERS = createTesterAccess(process.env.RW_TESTER_DIR?.trim() || DIAG_DIR, {publicDir:PUB, warn:console.warn});
 const CURRENT_REVISION = /^[0-9a-f]{7,40}$/i.test(process.env.RAILWAY_GIT_COMMIT_SHA || "") ? process.env.RAILWAY_GIT_COMMIT_SHA.slice(0, 8) : "";
 const OWNER_AUTOMATION = createOwnerAutomationStore(DIAG_DIR, {warn:console.warn});
 const REPAIR_PIPELINE = createRepairPipeline(DIAG_DIR, { ownerAutomation: OWNER_AUTOMATION, currentVersion: CURRENT_REVISION, warn: console.warn });
@@ -273,6 +277,10 @@ const allowBarcode = createRouteWindow({requests:PER_MINUTE});
 const allowAI = createRouteWindow({requests:PER_MINUTE});
 const allowDeviceAccess = createRouteWindow({requests:40});
 const allowDeviceRequest = createRouteWindow({requests:4});
+// Invite codes: a few tries a minute per address, and a ceiling on wrong guesses from everyone together.
+const allowInviteTry = createRouteWindow({requests:5});
+const allowOwnerTesters = createRouteWindow({requests:40});
+const allowInviteMiss = createRouteWindow({requests:60, windowMs:60 * 60 * 1000});
 const allowDeviceAdmin = createRouteWindow({requests:20});
 
 // Security headers on every response (audit): no framing by other sites, no referrer leaks, only the device
@@ -399,6 +407,7 @@ const server = http.createServer(async (req, res) => {
         ...(protectedAI && retiringModels().length ? {modelRetirements:retiringModels()} : {}),
         provider:protectedAI ? PROVIDER?.name || null : null,
         ...(device?{deviceAccess:{enabled:true,authorized:device.authorized,pending:device.pending}}:{}),
+        ...(TESTERS.enabled?{testerInvites:{enabled:true,sharedKeyRetired:TESTERS.sharedKeyRetired}}:{}),
         reports:FEEDBACK.enabled, diagnostics:DIAG.enabled, owner:!!DIAG.ownerReady, coachMemory:MEMORY_STORE.enabled, audioCache:audioCacheReady, guidedCueLookup:audioCacheReady,
         limits:{perMinute:PER_MINUTE, daily:requestGate.dailyLimit > 0 ? requestGate.dailyLimit : null},
         disabled:SWITCHES.disabled,
@@ -464,6 +473,39 @@ const server = http.createServer(async (req, res) => {
       const result = await DIAG.submit(body);
       if (result.ok) scheduleAutoRepairReconcile();
       return result.ok ? send(res, 200, {ok:true, acked:result.acked}, undefined, {"Cache-Control":"no-store"}) : send(res, result.status, {error:"The batch couldn't be stored."});
+    }
+    // Owner Center → Testers has its own request allowance: one Owner Center visit already uses most of the shared one.
+    if (p === "/api/owner/testers" || p.startsWith("/api/owner/testers/")) {
+      const ip = String(req.headers["x-forwarded-for"] || req.socket.remoteAddress).split(",")[0];
+      const noStore = {"Cache-Control":"no-store"};
+      if (!allowOwnerTesters(ip)) return send(res, 429, {error:"Too many requests. Wait a minute."}, undefined, noStore);
+      if (!DIAG.enabled || !DIAG.ownerReady) return send(res, 503, {error:"The Owner Center isn't set up on this server.", configured:false}, undefined, noStore);
+      // Wrong keys still count against the shared owner allowance, so this route doesn't widen key guessing
+      // (a request with no key yet, before the owner has typed it, doesn't).
+      const ownerKeyTried = String(req.headers["x-owner-key"] || "");
+      if (!DIAG.ownerOk(ownerKeyTried)) { if (ownerKeyTried) allowOwner(ip); return send(res, 401, {error:"Owner key required."}, undefined, noStore); }
+      if (p === "/api/owner/testers" && req.method === "GET") {
+        if (!TESTERS.enabled) return send(res, 503, {error:"Tester invites aren't set up on this server."}, undefined, noStore);
+        return send(res, 200, {ok:true, ...TESTERS.list(), sharedKeyConfigured:!!BUILD_KEY}, undefined, noStore);
+      }
+      if (p.startsWith("/api/owner/testers/") && req.method === "POST") {
+        if (!TESTERS.enabled) return send(res, 503, {error:"Tester invites aren't set up on this server."}, undefined, noStore);
+        let body; try { body = await readBody(req, 2048); } catch { return send(res, 400, {error:"Invalid request."}, undefined, noStore); }
+      if (!body || typeof body !== "object" || Array.isArray(body)) return send(res, 400, {error:"Invalid request."}, undefined, noStore);
+        const id = typeof body?.id === "string" ? body.id : "";
+        if (p === "/api/owner/testers/invite") {
+          const made = TESTERS.createInvite(body?.label);
+          return made.ok ? send(res, 200, {ok:true, code:made.code, invite:made.invite}, undefined, noStore) : send(res, 400, {error:made.error}, undefined, noStore);
+        }
+        if (p === "/api/owner/testers/cancel") return TESTERS.cancelInvite(id) ? send(res, 200, {ok:true}, undefined, noStore) : send(res, 404, {error:"That invite isn't open."}, undefined, noStore);
+        if (p === "/api/owner/testers/revoke") return TESTERS.revokeTester(id) ? send(res, 200, {ok:true}, undefined, noStore) : send(res, 404, {error:"That tester isn't active."}, undefined, noStore);
+        if (p === "/api/owner/testers/shared-key") {
+          if (typeof body?.retired !== "boolean") return send(res, 400, {error:"Say whether the shared key is retired."}, undefined, noStore);
+          return send(res, 200, {ok:true, sharedKeyRetired:TESTERS.setSharedKeyRetired(body.retired)}, undefined, noStore);
+        }
+        return send(res, 404, {error:"Unknown tester action."}, undefined, noStore);
+      }
+      return send(res, 404, {error:"Not found."}, undefined, noStore);
     }
     if (p.startsWith("/api/owner/")) {
       const ip = String(req.headers["x-forwarded-for"] || req.socket.remoteAddress).split(",")[0];
@@ -851,11 +893,32 @@ const server = http.createServer(async (req, res) => {
         return send(res, 200, product);
       } catch { return send(res, 502, {error:"The food database is unavailable. Enter the label values manually."}); }
     }
+    if (p === "/api/tester/redeem" && req.method === "POST") {
+      const noStore = {"Cache-Control":"no-store"};
+      if (!TESTERS.enabled) return send(res, 503, {error:"Tester invites aren't set up on this server."}, undefined, noStore);
+      if (!sameDeviceOrigin(req)) return send(res, 400, {error:"Invalid request."}, undefined, noStore);
+      const ip = String(req.headers["x-forwarded-for"] || req.socket.remoteAddress).split(",")[0];
+      if (!allowInviteTry(ip)) return send(res, 429, {error:"Too many tries. Wait a minute and try again."}, undefined, noStore);
+      let body; try { body = await readBody(req, 2048); } catch { return send(res, 400, {error:"Invalid request."}, undefined, noStore); }
+      if (!body || typeof body !== "object" || Array.isArray(body)) return send(res, 400, {error:"Invalid request."}, undefined, noStore);
+      const result = TESTERS.redeem(body?.code, /iPhone|iPad/i.test(String(req.headers["user-agent"] || "")) ? "iPhone" : "");
+      if (result.ok) return send(res, 200, {ok:true, token:result.token, tester:{label:result.tester.label}}, undefined, noStore);
+      if (result.full) return send(res, 429, {error:"The tester list is full. Ask the owner to make room."}, undefined, noStore);
+      if (!allowInviteMiss("all")) return send(res, 429, {error:"Too many tries. Wait a while and try again."}, undefined, noStore);
+      return send(res, 400, {error:"That code didn't work. Check it, or ask for a new one (codes work once and expire after 14 days)."}, undefined, noStore);
+    }
+    if (p === "/api/tester/status" && req.method === "GET") {
+      const noStore = {"Cache-Control":"no-store"};
+      const tester = TESTERS.enabled ? TESTERS.testerFor(String(req.headers["x-rw-pass"] || "")) : null;
+      return tester ? send(res, 200, {ok:true, tester:{label:tester.label}}, undefined, noStore)
+        : send(res, 401, {error:"This invite access isn't active. Enter a new invite code in Settings → AI features."}, undefined, noStore);
+    }
     if (p === "/api/app-build-key" && req.method === "POST") {
       const auth = String(req.headers.authorization || "");
       const claims = BUILD_KEY && buildKeyOidc && auth.startsWith("Bearer eyJ") ? await buildKeyOidc(auth.slice(7)) : null;
       if (!claims) return send(res, 403, {error:"Not allowed."}, undefined, {"Cache-Control":"no-store"});
-      return send(res, 200, {key:BUILD_KEY}, "application/json", {"Cache-Control":"no-store"});
+      // A retired shared key is never handed to a new build: those builds ask for an invite code instead.
+      return send(res, 200, {key:TESTERS.sharedKeyRetired ? "" : BUILD_KEY}, "application/json", {"Cache-Control":"no-store"});
     }
     if (["/api/ai", "/api/voice", "/api/live-coach", "/api/guided-voice", "/api/model-check", "/api/watch-coach"].includes(p) && req.method === "POST") {
       if (requestGate.paused) return send(res, 503, {error:"AI is paused. Manual workouts and logging still work."});
@@ -864,11 +927,12 @@ const server = http.createServer(async (req, res) => {
       if (!allowAI(ip)) return send(res, 429, {error:"Too many AI requests — wait a minute."});
       const passHeader=typeof req.headers["x-rw-pass"]==="string"?req.headers["x-rw-pass"]:"";
       const deviceAuthorized=DEVICE_ACCESS.enabled&&sameDeviceOrigin(req)&&DEVICE_ACCESS.authorized(req.headers);
-      const appPass=equalSecret(passHeader,PASS)||buildKeyMatches(passHeader);
+      const tester=!deviceAuthorized&&!equalSecret(passHeader,PASS)&&!buildKeyMatches(passHeader)?TESTERS.testerFor(passHeader):null;
+      const appPass=equalSecret(passHeader,PASS)||buildKeyMatches(passHeader)||!!tester;
       const oidcClaims=!deviceAuthorized&&!appPass&&testOidc&&passHeader.startsWith("eyJ") ? await testOidc(passHeader) : null;
       const testPass=!deviceAuthorized&&!appPass&&(testCredential(passHeader)||!!oidcClaims);
       if (!deviceAuthorized&&!appPass&&!testPass) {
-        return send(res,401,{error:DEVICE_ACCESS.enabled?"Connect this device in Settings → AI features.":"Wrong or missing app passcode. Enter it in Settings → AI."});
+        return send(res,401,{error:TESTERS.enabled&&TESTERS.sharedKeyRetired?"Enter your tester invite code in Settings → AI features.":DEVICE_ACCESS.enabled?"Connect this device in Settings → AI features.":"Wrong or missing app passcode. Enter it in Settings → AI."});
       }
       const aiSubject = createHash("sha256").update(passHeader || String(req.headers.cookie || "device")).digest("hex").slice(0, 32);
       if (ACCOUNT_PURGE.isDeleted(aiSubject)) {
@@ -912,7 +976,7 @@ const server = http.createServer(async (req, res) => {
       }
       const budgetAccount = typeof MEMORY_STORE.getSessionAccount === "function" ? MEMORY_STORE.getSessionAccount(req.headers) : null;
       const deviceSession = deviceAuthorized ? (/(?:^|;\s*)__Host-rw-ai-session=([^;]+)/.exec(String(req.headers.cookie || ""))?.[1] || "") : "";
-      const actor = budgetGuard.budgetActorId({accountId:budgetAccount?.id || "", deviceSession, passHeader, sharedKey:buildKeyMatches(passHeader), ip});
+      const actor = budgetGuard.budgetActorId({accountId:budgetAccount?.id || "", testerId:tester?.id || "", deviceSession, passHeader, sharedKey:buildKeyMatches(passHeader), ip});
       const operation = randomUUID();
       const reservation = await budgetGuard.begin({ actor, operation });
       if (reservation.status !== "admitted") {

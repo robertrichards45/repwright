@@ -14,6 +14,18 @@ Recorded by Claude from the owner's answers. Plan and status: [path to external 
 6. **Storage backups:** approved, but Railway backups need the Pro plan; the workspace isn't on it (owner to upgrade). Until then, use the Owner Center data export.
 7. **Siri and Shortcuts (App Intents):** after the App Store release.
 
+## Tester invites replace the shared built-in key (all agents) · 2026-12-23
+
+Owner decision: Option A. See [docs/TESTER_INVITES.md](TESTER_INVITES.md).
+
+- One-time invite codes are made in Owner Center → Testers and swapped for a private per-phone token
+  (`tester-access.js`). The token travels as `x-rw-pass` like the passcode.
+- The owner retires the shared built-in key from the same card. After that, `buildKeyMatches` refuses it and
+  `/api/app-build-key` returns no key.
+- Don't add new routes that accept only `PASS`/`buildKeyMatches` for tester features. Accept a tester token too
+  (`TESTERS.testerFor`).
+- Don't overwrite a tester token in `S.settings.aiPass` (`isTesterToken` in `public/app.js`).
+
 ## Release versioning and offline cache (all agents) · 2026-12-19
 
 Parallel branches kept conflicting on `public/sw.js`: each release bumped `const V` and edited the `SHELL` lists.

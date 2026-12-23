@@ -205,6 +205,7 @@ jobs:
             test/rest_voice_accept.py \
             test/beta_first_run_accept.py \
             test/beta_polish_accept.py \
+            test/tester_invites_accept.py \
             test/nutrition_macro_targets_accept.py \
             test/device_integration_sim_accept.py \
             test/device_recovery_sim_accept.py \

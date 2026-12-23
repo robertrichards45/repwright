@@ -144,7 +144,7 @@ jobs:
           echo "::add-mask::$token"
           key=$(curl -fsS -X POST -H "Authorization: Bearer $token" https://repwright-production.up.railway.app/api/app-build-key | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>process.stdout.write(JSON.parse(s).key||""))') || key=""
           if [ -n "$key" ]; then echo "::add-mask::$key"; echo "BEYONDREP_APP_PASSCODE=$key" >> "$GITHUB_ENV"; echo "Built-in AI key fetched."
-          else echo "::warning::No built-in AI key; the app will ask for the passcode."; fi
+          else echo "No built-in AI key (the owner retired the shared key, or it isn't set up): testers enter their own invite code in Settings."; fi
       - name: Sign, verify and upload for TestFlight
         env:
           APPLE_TEAM_ID: ${{ vars.APPLE_TEAM_ID }}

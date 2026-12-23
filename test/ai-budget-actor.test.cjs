@@ -29,6 +29,7 @@ test("the guard exposes it and the AI route uses it with the shared-key flag", (
   const g = createLiveBudgetGuard({});
   assert.equal(typeof g.budgetActorId, "function");
   const server = fs.readFileSync(path.join(__dirname, "../server.js"), "utf8");
-  assert.match(server, /budgetGuard\.budgetActorId\(\{accountId:budgetAccount\?\.id \|\| "", deviceSession, passHeader, sharedKey:buildKeyMatches\(passHeader\), ip\}\)/);
+  // A redeemed tester invite (tester-access.js) is its own allowance, ahead of the device session and network address.
+  assert.match(server, /budgetGuard\.budgetActorId\(\{accountId:budgetAccount\?\.id \|\| "", testerId:tester\?\.id \|\| "", deviceSession, passHeader, sharedKey:buildKeyMatches\(passHeader\), ip\}\)/);
   assert.doesNotMatch(server, /budgetGuard\.deriveActorId\(passHeader, ip\)/);
 });

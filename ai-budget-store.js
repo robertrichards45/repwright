@@ -157,8 +157,9 @@ function deriveActorId(passHeader, ip) {
 // credential alone made all TestFlight testers share one per-actor cap. Most specific identity first: a signed-in
 // Coach account, then a trusted-device session, then the owner passcode or a personal test credential, and only for the
 // shared build key, the network address. The global cap still bounds total spend whatever the actor.
-function budgetActorId({ accountId = "", deviceSession = "", passHeader = "", sharedKey = false, ip = "" } = {}) {
+function budgetActorId({ accountId = "", testerId = "", deviceSession = "", passHeader = "", sharedKey = false, ip = "" } = {}) {
   const basis = accountId ? `acct:${accountId}`
+    : testerId ? `tester:${testerId}`
     : deviceSession ? `device:${deviceSession}`
     : passHeader && !sharedKey ? `pass:${passHeader}`
     : `ip:${ip || "unknown"}${sharedKey ? ":app" : ""}`;
