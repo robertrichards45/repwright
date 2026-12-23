@@ -156,3 +156,20 @@ test("music keeps playing: the wake microphone rarely restarts and other apps' m
   assert.match(app, /onOtherAudio\(other => \{ if \(ready\.current\) emitGuided\('rw-audio-probe', \{ id: 'push', other \}\); \}\)/);
   assert.match(app, /stopOtherAudio\(\)/, "the subscription is removed with the screen");
 });
+
+test("rest is over: Coach's voice is the rest notification's sound, played in-app when open (owner request 2026-12-22)", () => {
+  const app = fs.readFileSync(path.join(root, "mobile/App.tsx"), "utf8");
+  assert.match(app, /renderCoachSound\(restLine\(title\), `coach-rest-\$\{at\}`\)/, "each rest renders Coach's line");
+  assert.match(app, /data: coachSound \? \{ kind: 'rest', coachSound \}/);
+  assert.match(app, /data\?\.kind === 'rest' && typeof data\.coachSound === 'string' && AppState\.currentState === 'active'/);
+  assert.match(app, /shouldPlaySound: false/, "open app: Coach plays it instead of the notification sound, no double");
+  assert.match(app, /emitGuided\('rw-rest-voice'/, "the web app learns whether to skip its chime");
+  const swift = fs.readFileSync(path.join(root, "mobile/modules/beyondrep-music/ios/BeyondRepMusicModule.swift"), "utf8");
+  assert.match(swift, /AsyncFunction\("renderSpeechSound"\)/);
+  assert.match(swift, /\^coach-\[A-Za-z0-9-\]\{1,60\}\$/, "only coach-* names");
+  assert.match(swift, /appendingPathComponent\("Sounds", isDirectory: true\)/);
+  assert.doesNotMatch(swift, /setCategory|setActive\(/);
+  const guided = fs.readFileSync(path.join(root, "mobile/guided-native.ts"), "utf8");
+  assert.match(guided, /export async function playCoachSoundFile/);
+  assert.match(guided, /interruptionMode: 'duckOthers'[\s\S]*interruptionMode: 'mixWithOthers'/, "music lowered, then back");
+});

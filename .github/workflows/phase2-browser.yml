@@ -90,6 +90,7 @@ jobs:
             test/coach_equipment_limits_accept.py \
             test/gym_equipment_photo_accept.py \
             test/gym_scan_accept.py \
+            test/gym_walk_scan_accept.py \
             test/field_size_accept.py \
             test/premium_pass_accept.py \
             test/camera_countdown_chimes_accept.py \

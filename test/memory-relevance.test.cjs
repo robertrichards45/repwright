@@ -75,13 +75,13 @@ test("common exercise inflections recall topical preferences without matching ge
 });
 
 test("newly edited preferences win an equal relevance score and the cap is literal", () => {
-  const notes=Array.from({length:20},(_,i)=>({id:String(i),text:"Neutral grip press " + i,created:i+1,updated:i+1}));
+  const notes=Array.from({length:50},(_,i)=>({id:String(i),text:"Neutral grip press " + i,created:i+1,updated:i+1}));
   const revised=M.update(notes,"0",{text:"Wide grip press"},100).list;
   assert.deepStrictEqual(M.relevant(revised,"press",1).map(x=>x.id),["0"]);
   assert.deepStrictEqual(M.relevant(revised,"",1).map(x=>x.id),["0"]);
   assert.deepStrictEqual(M.relevant(revised,"",0),[]);
   assert.deepStrictEqual(M.relevant(revised,"press",-1),[]);
-  assert.equal(M.relevant(revised,"press",999).length,15);
+  assert.equal(M.relevant(revised,"press",999).length,40);
 });
 
 test("outbound workout targets keep only bounded, recognized training prescriptions", () => {
@@ -117,18 +117,18 @@ test("outbound workout feedback never exports notes or non-structured additions"
 test("explicit avoid preferences survive a crowded relevance window without expanding cloud context", () => {
   const notes=[
     {id:"avoid",text:"Avoid deep lunges",kind:"dislike",created:1,updated:1},
-    ...Array.from({length:20},(_,i)=>({id:"ordinary-"+i,text:"Neutral grip bench press "+i,kind:"note",created:i+2,updated:i+2}))
+    ...Array.from({length:50},(_,i)=>({id:"ordinary-"+i,text:"Neutral grip bench press "+i,kind:"note",created:i+2,updated:i+2}))
   ];
   for(const q of ["bench press neutral grip",""]){
     const result=M.relevant(notes,q);
-    assert.strictEqual(result.length,15);
+    assert.strictEqual(result.length,40);
     assert.ok(result.some(e=>e.id==="avoid"));
-    assert.ok(result.some(e=>e.id==="ordinary-19"));
+    assert.ok(result.some(e=>e.id==="ordinary-49"));
     assert.match(M.promptBlock(notes,q),/Avoid deep lunges/);
   }
   assert.deepStrictEqual(M.relevant(notes,"bench press",1).map(e=>e.id),["avoid"]);
-  const onlyAvoid=Array.from({length:20},(_,i)=>({id:"avoid-"+i,text:"Avoid movement "+i,kind:"dislike",created:i+1,updated:i+1}));
-  assert.strictEqual(M.relevant(onlyAvoid,"",99).length,15);
+  const onlyAvoid=Array.from({length:50},(_,i)=>({id:"avoid-"+i,text:"Avoid movement "+i,kind:"dislike",created:i+1,updated:i+1}));
+  assert.strictEqual(M.relevant(onlyAvoid,"",99).length,40);
 });
 
 test("past-discussion references follow recall instead of saving the question", () => {

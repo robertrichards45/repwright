@@ -607,6 +607,74 @@ test('hydration undo says it undid only when there was an entry and storage no l
   assert.equal(empty.ok,false);assert.equal(empty.saved,false);assert.match(empty.text,/no water logged today/);
 });
 
+test('hydration status reads today\'s total and target, and Coach can change or reset the daily water target',async()=>{
+  const RWCoachUnifiedTools=require('../public/coach-unified-tools.js'),H=require('../public/hydration.js');
+  const day='2026-12-22';let failSave=false;
+  const ctx=vm.createContext({
+    Date,Math,Number,String,Array,Object,JSON,Promise,Set,Map,RegExp,Error,
+    window:{RWCoachUnifiedTools,RWHydration:H},RWCoachActions:require('../public/coach-actions.js'),S:{settings:{}},CHAT:[],ACTIVE:null,
+    WATER:H.add(H.clean({}),day,500,'w1',1),trainingDay:()=>day,waterMetric:()=>true,render:()=>{},pendingCoachChange:()=>null,
+    changeWater:async change=>{const next=change(ctx.WATER);if(!failSave)ctx.WATER=next;},
+    coachRunCommand:async()=>{throw new Error('coachRunCommand must never be called by structured tools');},
+  });
+  vm.runInContext(app.slice(app.indexOf('async function coachExecuteUnifiedTool('),app.indexOf('const COACH_READS')),ctx);
+  const status=await ctx.coachExecuteUnifiedTool('hydration',{action:'status'});
+  assert.equal(status.text,'Hydration today: 500 ml of 2 L target.');
+  failSave=true;
+  const unsaved=await ctx.coachExecuteUnifiedTool('hydration',{action:'set_target',amount:100,unit:'oz'});
+  assert.equal(unsaved.ok,false);assert.match(unsaved.text,/Couldn't verify the water target/);
+  failSave=false;
+  const set=await ctx.coachExecuteUnifiedTool('hydration',{action:'set_target',amount:100,unit:'oz'});
+  assert.equal(set.ok,true);assert.equal(set.saved,true);assert.equal(set.text,'Your daily water target is now 100 fl oz.');
+  assert.equal(ctx.WATER.targetMl,Math.round(100*H.ML_PER_FLOZ));
+  const same=await ctx.coachExecuteUnifiedTool('hydration',{action:'set_target',amount:100,unit:'oz'});
+  assert.equal(same.saved,false);assert.match(same.text,/already 100 fl oz\. Nothing changed/);
+  const tooLow=await ctx.coachExecuteUnifiedTool('hydration',{action:'set_target',amount:100,unit:'ml'});
+  assert.equal(tooLow.ok,false);assert.match(tooLow.text,/between 250 ml and 10 litres\. Nothing changed/);
+  assert.equal(ctx.WATER.targetMl,Math.round(100*H.ML_PER_FLOZ));
+  const reset=await ctx.coachExecuteUnifiedTool('hydration',{action:'reset_target'});
+  assert.equal(reset.ok,true);assert.equal(reset.saved,true);assert.equal(reset.text,'Your daily water target is back to the default, 2 L.');
+  assert.equal(ctx.WATER.targetMl,null);
+  assert.equal(RWCoachUnifiedTools.validateToolCall('beyondrep_hydration',{action:'set_target'}).ok,false);
+});
+
+test('profile tool only accepts the profile\'s own goal, experience, equipment and limit keys, and its review shows their names',async()=>{
+  const U=require('../public/coach-unified-tools.js');
+  for(const args of [{goal:'hypertrophy'},{experience:'beginner'},{equipment:['dumbbells']},{limitations:['back']}])
+    assert.equal(U.validateToolCall('beyondrep_profile',args).ok,false,JSON.stringify(args));
+  assert.match(U.validateToolCall('beyondrep_profile',{equipment:['db','dumbbells']}).error,/Unknown equipment "dumbbells"/);
+  const ok=U.validateToolCall('beyondrep_profile',{goal:'muscle',experience:'new',equipment:['db','db','bb'],limitations:['knee']});
+  assert.equal(ok.ok,true);assert.deepEqual(ok.call.equipment,['db','bb']);assert.equal(ok.call.experience,'new');
+  for(const said of ['fat loss','fat_loss','Fat-Loss'])assert.equal(U.validateToolCall('beyondrep_profile',{goal:said}).call.goal,'fatloss',said);
+  assert.equal(U.validateToolCall('beyondrep_profile',{experience:'Intermediate'}).call.experience,'intermediate');
+
+  const offers=[];let stored=null;
+  const S={profile:{goals:['general'],experience:'intermediate',equipment:['bw'],limits:[]},settings:{units:'lb'}};
+  const ctx=vm.createContext({
+    Date,Math,Number,String,Array,Object,JSON,Promise,Set,Map,RegExp,Error,
+    window:{RWCoachUnifiedTools:U},RWCoachActions:{...require('../public/coach-actions.js'),planProfileChange:()=>null},S,CHAT:[],ACTIVE:null,
+    RW:{FITNESS_GOALS:{muscle:'Build muscle'},TRAINING_LEVELS:{new:'Beginner',intermediate:'Intermediate'},EQUIP:{db:'Dumbbells',bb:'Barbell',bw:'Bodyweight only'}},
+    FITNESS_LIMITS:{knee:'Knee stress'},render:()=>{},pendingCoachChange:()=>offers.length?offers.at(-1):null,
+    coachProfileFields:async()=>{},
+    offerCoachChange:async(_q,review,apply)=>{offers.push({review,apply});},
+    RWDB:{putStatePreservingBody:async state=>{stored=state;},get:async()=>stored},
+    coachRunCommand:async()=>{throw new Error('coachRunCommand must never be called by structured tools');},
+  });
+  vm.runInContext(app.slice(app.indexOf('async function coachExecuteUnifiedTool('),app.indexOf('const COACH_READS')),ctx);
+  const bad=await ctx.coachExecuteUnifiedTool('profile',{experience:'pro athlete'});
+  assert.equal(bad.ok,false);assert.equal(offers.length,0);
+  const res=await ctx.coachExecuteUnifiedTool('profile',{experience:'new',equipment:['db','bb'],limitations:['knee']});
+  assert.equal(res.ok,true);assert.equal(res.pending,true);
+  assert.deepEqual(JSON.parse(JSON.stringify(offers[0].review.rows)),[
+    {label:'Experience',before:'Intermediate',after:'Beginner'},
+    {label:'Equipment',before:'Bodyweight only',after:'Dumbbells, Barbell'},
+    {label:'Movement limits',before:'None',after:'Knee stress'},
+  ]);
+  const saved=await offers[0].apply();
+  assert.equal(saved.ok,true);
+  assert.equal(stored.profile.experience,'new');assert.deepEqual(stored.profile.equipment,['db','bb']);assert.deepEqual(stored.profile.limits,['knee']);
+});
+
 test('a tool that prepares a review reports what Coach did: a new review, a saved change, a question, or the refusal',async()=>{
   const RWCoachUnifiedTools=require('../public/coach-unified-tools.js');
   const CHAT=[];let pending=null,mode='';

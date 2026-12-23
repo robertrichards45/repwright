@@ -8,6 +8,7 @@ type MusicModule = {
   command(action: string, kind: string, term: string): Promise<MusicResult>;
   otherAudioPlaying?(): boolean;
   addListener?(event: 'onOtherAudio', listener: (e: { other?: boolean }) => void): { remove(): void };
+  renderSpeechSound?(text: string, name: string): Promise<string | null>;
 };
 
 const music = requireOptionalNativeModule<MusicModule>('BeyondRepMusic');
@@ -48,4 +49,16 @@ export function onOtherAudio(listener: (other: boolean) => void): () => void {
     const sub = typeof music?.addListener === 'function' ? music.addListener('onOtherAudio', e => listener(e?.other === true)) : null;
     return () => { try { sub?.remove(); } catch {} };
   } catch { return () => {}; }
+}
+
+// Coach's spoken line written to a notification sound file in Library/Sounds (device voice, offline). Resolves the
+// file's path, or null on builds without it or if it can't be written in time.
+export async function renderCoachSound(text: string, name: string, timeoutMs = 2500): Promise<string | null> {
+  if (typeof music?.renderSpeechSound !== 'function') return null;
+  try {
+    return await Promise.race([
+      music.renderSpeechSound(text, name).then(path => (typeof path === 'string' && path ? path : null)),
+      new Promise<null>(resolve => setTimeout(() => resolve(null), timeoutMs)),
+    ]);
+  } catch { return null; }
 }

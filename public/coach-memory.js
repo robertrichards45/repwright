@@ -3,7 +3,7 @@
 // provider only as clearly labeled data, never as instructions.
 (function (root) {
   "use strict";
-  const MAX_TEXT = 160, MAX_ENTRIES = 40, PROMPT_ENTRIES = 15;
+  const MAX_TEXT = 240, MAX_ENTRIES = 120, PROMPT_ENTRIES = 40;
   const KINDS = {note:"Note", like:"Likes", dislike:"Avoid / dislikes"};
   const SOURCES = {you:"You added this", coach:"Saved from a Coach conversation after you confirmed"};
 
