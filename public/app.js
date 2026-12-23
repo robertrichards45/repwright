@@ -9333,13 +9333,18 @@ function healthDeleteAttempt(item) {
 // minutes) and on Import now; adds new workouts to history (see health-import.js for the rules).
 let healthImporting = false, healthImportLast = 0;
 const healthImportSeen = async () => { try { const v = await RWDB.get("kv", "healthImportSeen"); return Array.isArray(v) ? v : []; } catch { return []; } };
+// Deleted imports are remembered in memory at once, so an import already waiting on Apple Health when the person
+// deletes the workout can't add it back before the stored list is written.
+const healthImportDeletedNow = new Set();
 async function rememberHealthImportDeleted(s) {
   const uuid = s?.imported?.uuid; if (!uuid) return;
+  healthImportDeletedNow.add(uuid);
   const seen = await healthImportSeen();
   if (!seen.includes(uuid)) await RWDB.put("kv", "healthImportSeen", [...seen, uuid].slice(-3000)).catch(() => {});
 }
 async function forgetHealthImportDeleted(s) {
   const uuid = s?.imported?.uuid; if (!uuid) return;
+  healthImportDeletedNow.delete(uuid);
   await RWDB.put("kv", "healthImportSeen", (await healthImportSeen()).filter(x => x !== uuid)).catch(() => {});
 }
 function readHealthWorkouts(from, to) {
@@ -9365,8 +9370,12 @@ async function importHealthWorkouts(manual = false) {
     while (pages++ < 5) {
       const r = await readHealthWorkouts(from, win.to);
       if (r?.error) { failed = r.cause || "failed"; break; }
-      const result = H.plan(r.workouts || [], SESS, await healthImportSeen(), {units:S.settings.units});
-      for (const sess of result.add) { await saveSession(sess); SESS.push(sess); added.push(sess); }
+      const result = H.plan(r.workouts || [], SESS, [...await healthImportSeen(), ...healthImportDeletedNow], {units:S.settings.units});
+      for (const sess of result.add) {
+        // Checked again right before saving: the person may have deleted it while this import was running.
+        if (healthImportDeletedNow.has(sess.imported?.uuid) || SESS.some(x => x.id === sess.id)) continue;
+        await saveSession(sess); SESS.push(sess); added.push(sess);
+      }
       const last = (r.workouts || []).at(-1);
       if (!r.more || !last) break;
       from = last.start + 1;
