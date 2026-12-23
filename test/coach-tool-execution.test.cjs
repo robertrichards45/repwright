@@ -820,6 +820,32 @@ test('reminders tool: named days switch to a custom schedule, a bad window is re
   assert.equal(lost.ok,false);assert.match(lost.text,/Nothing changed/);
 });
 
+test('batch stops after a step that leaves a review waiting, and its summary says saved, waiting and not run',async()=>{
+  const U=require('../public/coach-unified-tools.js'),H=require('../public/hydration.js');
+  const day='2026-12-22';let pending=null;
+  const ctx=vm.createContext({
+    Date,Math,Number,String,Array,Object,JSON,Promise,Set,Map,RegExp,Error,
+    window:{RWCoachUnifiedTools:U,RWHydration:H},RWCoachActions:{...require('../public/coach-actions.js'),planProfileChange:()=>null},
+    S:{profile:{goals:['general']},settings:{}},CHAT:[],ACTIVE:null,coachChangeQuestion:null,
+    RW:{FITNESS_GOALS:{muscle:'Build muscle'},TRAINING_LEVELS:{},EQUIP:{}},FITNESS_LIMITS:{},EX:[],
+    WATER:H.clean({}),uid:(()=>{let n=0;return()=>'u'+(++n);})(),trainingDay:()=>day,waterMetric:()=>true,render:()=>{},pendingCoachChange:()=>pending,
+    changeWater:async change=>{ctx.WATER=change(ctx.WATER);},
+    coachProfileFields:async()=>{pending={id:1};},
+    coachRunCommand:async()=>{throw new Error('coachRunCommand must never be called by structured tools');},
+  });
+  vm.runInContext(app.slice(app.indexOf('async function coachExecuteUnifiedTool('),app.indexOf('const COACH_READS')),ctx);
+  const r=await ctx.coachExecuteUnifiedTool('batch',{calls:[
+    {tool:'beyondrep_hydration',action:'log',amount:250,unit:'ml'},
+    {tool:'beyondrep_profile',goal:'muscle'},
+    {tool:'beyondrep_hydration',action:'log',amount:300,unit:'ml'},
+  ]});
+  assert.equal(r.ok,true);assert.equal(r.saved,true);assert.equal(r.pending,true);assert.equal(r.partial,true);
+  assert.match(r.text,/^3 steps: 1 saved, 1 waiting for review, 1 not run yet\. 1\. SAVED: .* \| 2\. REVIEW: .* \| 3\. NOT RUN: Not run: waiting on the review above\.$/);
+  assert.equal(H.total(ctx.WATER,day),250);
+  const nine=Array.from({length:9},()=>({tool:'beyondrep_hydration',action:'status'}));
+  assert.match(U.validateToolCall('beyondrep_batch',{calls:nine}).error,/1\.\.8 calls/);
+});
+
 test('a tool that prepares a review reports what Coach did: a new review, a saved change, a question, or the refusal',async()=>{
   const RWCoachUnifiedTools=require('../public/coach-unified-tools.js');
   const CHAT=[];let pending=null,mode='';

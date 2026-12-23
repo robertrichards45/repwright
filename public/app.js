@@ -22777,21 +22777,31 @@ async function coachExecuteUnifiedTool(name, rawArgs = {}) {
   }
 
   if (c.tool === "batch") {
+    // Steps run in order. Coach holds one review or one question at a time, so once a step leaves one waiting, the
+    // steps after it are not run (a second review would replace the first) and come back as not run, to send again
+    // once the person has answered. The summary says what was saved, what waits for review and what failed.
     const results = [];
+    let waiting = null;
     for (const sub of c.calls) {
+      if (waiting) { results.push({ tool: sub.tool, ok: false, saved: false, skipped: true, text: `Not run: waiting on the ${waiting} above.` }); continue; }
       const r = await coachExecuteUnifiedTool(sub.tool, sub);
-      results.push({ tool: sub.tool, ok: !!r.ok, saved: !!r.saved, text: r.text });
+      results.push({ tool: sub.tool, ok: !!r.ok, saved: !!r.saved, pending: !!r.pending, question: !!r.question || !!r.needsInput, text: r.text });
+      if (r.ok && r.pending) waiting = "review";
+      else if (r.question || r.needsInput) waiting = "question";
     }
-    const succeeded = results.filter(r => r.ok).length;
-    const failed = results.length - succeeded;
+    const count = f => results.filter(f).length;
+    const saved = count(r => r.ok && r.saved), reviews = count(r => r.ok && r.pending), questions = count(r => r.question);
+    const failed = count(r => !r.ok && !r.skipped && !r.question), skipped = count(r => r.skipped), done = count(r => r.ok && !r.saved && !r.pending);
     render();
+    const parts = [saved && `${saved} saved`, done && `${done} done`, reviews && `${reviews} waiting for review`, questions && `${questions} waiting for an answer`,
+      failed && `${failed} failed`, skipped && `${skipped} not run yet`].filter(Boolean).join(", ");
     return {
       ok: failed === 0,
-      saved: results.some(r => r.saved),
+      saved: saved > 0,
+      ...(reviews ? { pending: true } : {}),
+      ...(skipped ? { partial: true } : {}),
       results,
-      text: failed === 0
-        ? `Completed all ${succeeded} actions: ${results.map(r => r.text).join(" ")}`
-        : `Completed ${succeeded} of ${results.length} actions (${failed} failed): ${results.map(r => `${r.ok ? "OK" : "FAILED"}: ${r.text}`).join(" | ")}`,
+      text: `${results.length} step${results.length === 1 ? "" : "s"}: ${parts}. ${results.map((r, i) => `${i + 1}. ${r.skipped ? "NOT RUN" : r.question ? "QUESTION" : !r.ok ? "FAILED" : r.pending ? "REVIEW" : r.saved ? "SAVED" : "OK"}: ${r.text}`).join(" | ")}`,
     };
   }
 
