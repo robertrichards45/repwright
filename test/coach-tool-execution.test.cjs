@@ -904,6 +904,30 @@ test('training days resolve like rest days, and an unknown or repeated day is re
   assert.deepEqual(U.validateToolCall('beyondrep_schedule',{action:'rest_days',days:['Sat','Sundays']}).call.days,['saturday','sunday']);
 });
 
+test('body measurements are range-checked in the unit given, and no unit means the person\'s own body units',async()=>{
+  const U=require('../public/coach-unified-tools.js');
+  const v=a=>U.validateToolCall('beyondrep_body',a);
+  assert.equal(v({action:'log',metric:'waist',value:110,unit:'cm'}).ok,true);
+  assert.equal(v({action:'log',metric:'waist',value:110,unit:'in'}).ok,false);
+  assert.equal(v({action:'log',metric:'weight',value:30,unit:'kg'}).ok,true);
+  assert.equal(v({action:'log',metric:'weight',value:30,unit:'lb'}).ok,false);
+  assert.match(v({action:'log',metric:'waist',value:34,unit:'kg'}).error,/in or cm/);
+  assert.equal(v({action:'log',metric:'bodyfat',value:18,unit:'lb'}).ok,false);
+  const noUnit=v({action:'log',metric:'waist',value:90});
+  assert.equal(noUnit.ok,true);assert.equal(noUnit.call.unit,undefined);
+  const seen=[];
+  const ctx=vm.createContext({
+    Date,Math,Number,String,Array,Object,JSON,Promise,Set,Map,RegExp,Error,
+    window:{RWCoachUnifiedTools:U},RWCoachActions:require('../public/coach-actions.js'),S:{settings:{bodyLengthUnit:'cm'}},CHAT:[],ACTIVE:null,
+    RWBody:require('../public/body-measurements.js'),render:()=>{},pendingCoachChange:()=>null,
+    coachBodyMeasurement:async(q,r)=>{seen.push(r);},
+    coachRunCommand:async()=>{throw new Error('coachRunCommand must never be called by structured tools');},
+  });
+  vm.runInContext(app.slice(app.indexOf('async function coachExecuteUnifiedTool('),app.indexOf('const COACH_READS')),ctx);
+  await ctx.coachExecuteUnifiedTool('body',{action:'log',metric:'waist',value:90});
+  assert.equal(JSON.stringify(seen[0]),JSON.stringify({key:'waist',value:90,unit:'cm'}));
+});
+
 test('a tool that prepares a review reports what Coach did: a new review, a saved change, a question, or the refusal',async()=>{
   const RWCoachUnifiedTools=require('../public/coach-unified-tools.js');
   const CHAT=[];let pending=null,mode='';

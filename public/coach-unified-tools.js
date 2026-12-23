@@ -852,12 +852,18 @@
       const date = args.date == null ? "today" : cleanStr(args.date, 20);
       if (action === "delete") return { ok: true, tool: "body", call: { tool: "body", action, metric, date } };
       const value = Number(args.value);
-      const bounds = metric === "weight" ? [40, 1000] : metric === "bodyFatPct" ? [2, 70] : [3, 100];
-      if (!Number.isFinite(value) || value < bounds[0] || value > bounds[1]) {
-        return { ok: false, error: `Body ${metric} must be between ${bounds[0]} and ${bounds[1]}.` };
+      // The range is checked in the unit given: a 110 cm waist is 43 in, not out of range. A unit that doesn't fit the
+      // measurement is refused; with no unit the app uses the person's own body units.
+      const units = metric === "weight" ? ["lb", "kg"] : metric === "bodyFatPct" ? ["%"] : ["in", "cm"];
+      const unit = args.unit == null || args.unit === "" ? (units.length === 1 ? units[0] : undefined) : String(args.unit).trim().toLowerCase();
+      if (unit !== undefined && !units.includes(unit)) return { ok: false, error: `Body ${metric} is measured in ${units.join(" or ")}, not ${unit}.` };
+      const base = metric === "weight" ? [40, 1000] : metric === "bodyFatPct" ? [2, 70] : [3, 100];
+      const factor = unit === "kg" ? 0.45359237 : unit === "cm" ? 2.54 : 1;
+      const range = (unit ? [factor] : [1, units[1] === "kg" ? 0.45359237 : units[1] === "cm" ? 2.54 : 1]).map(f => [Math.round(base[0] * f * 10) / 10, Math.round(base[1] * f * 10) / 10]);
+      if (!Number.isFinite(value) || !range.some(([lo, hi]) => value >= lo && value <= hi)) {
+        return { ok: false, error: `Body ${metric} must be between ${range.map(([lo, hi], i) => `${lo} and ${hi} ${unit || units[i]}`).join(", or ")}.` };
       }
-      const unit = args.unit ? String(args.unit).trim() : (metric === "weight" ? "lb" : metric === "bodyFatPct" ? "%" : "in");
-      return { ok: true, tool: "body", call: { tool: "body", action, metric, value: Math.round(value * 10) / 10, unit, date } };
+      return { ok: true, tool: "body", call: { tool: "body", action, metric, value: Math.round(value * 10) / 10, ...(unit ? { unit } : {}), date } };
     }
 
     if (shortName === "plan_edit") {
