@@ -248,8 +248,8 @@
       parameters: {
         type: "object",
         properties: {
-          action: { type: "string", enum: GYM_ACTIONS, description: "Gym environment action." },
-          gymName: { type: "string", description: "Name or id of the saved gym (e.g. Home Gym, Commercial Gym, Travel)." },
+          action: { type: "string", enum: GYM_ACTIONS, description: "Gym environment action. switch needs gymName. today_equipment reads the equipment confirmed for the running workout (it changes nothing)." },
+          gymName: { type: "string", description: "Name or id of the saved gym (e.g. Home Gym, Commercial Gym, Travel). Required for switch." },
           exercise: { type: "string", description: "For equipment_limit: the exercise or machine the limit is for (e.g. leg press, dumbbells)." },
           limit: { type: "number", description: "For equipment_limit: the heaviest weight the equipment goes up to." },
           unit: { type: "string", enum: ["lb", "kg"], description: "For equipment_limit: unit of the limit." },
@@ -741,7 +741,9 @@
         if (scope !== undefined && !["workout", "gym"].includes(scope)) return { ok: false, error: "equipment_limit scope must be workout or gym." };
         return { ok: true, tool: "gym", call: { tool: "gym", action, exercise, limit, unit, scope, gymName: cleanStr(args.gymName, 60), home: args.home === true } };
       }
-      return { ok: true, tool: "gym", call: { tool: "gym", action, gymName: cleanStr(args.gymName, 60), equipment } };
+      const gymName = cleanStr(args.gymName ?? args.name, 60);
+      if (action === "switch" && !gymName) return { ok: false, error: "switch needs gymName: the saved gym to switch to." };
+      return { ok: true, tool: "gym", call: { tool: "gym", action, gymName, equipment } };
     }
 
     if (shortName === "food_edit") {

@@ -22723,19 +22723,33 @@ async function coachExecuteUnifiedTool(name, rawArgs = {}) {
   if (c.tool === "gym") {
     const GP = window.RWGymProfiles;
     const list = GP?.list ? GP.list(S.settings) : [{ id: "default", name: "Default Gym" }, { id: "travel", name: "Travel" }];
+    const label = g => g?.name || g?.id || "";
+    const curId = S.settings.activeGymId || "default", current = list.find(g => g.id === curId);
     if (c.action === "list" || c.action === "status") {
-      const cur = S.settings.activeGymId || "default";
-      return { ok: true, saved: false, text: `Active gym: ${cur}. Available: ${list.map(g => g.name || g.id).join(", ")}.` };
+      return { ok: true, saved: false, text: `Active gym: ${label(current) || curId}. Available: ${list.map(label).join(", ")}.` };
     }
-    const qName = (c.gymName || "").toLowerCase();
-    const match = list.find(g => String(g.id || "").toLowerCase() === qName || String(g.name || "").toLowerCase().includes(qName));
-    if (!match) return { ok: false, saved: false, text: `Couldn't find gym "${c.gymName}". Available: ${list.map(g => g.name || g.id).join(", ")}.` };
+    // Read only: what's confirmed for the running workout. It used to fall through to switch and change the gym.
+    if (c.action === "today_equipment") return { ok: true, saved: false, text: coachEquipmentReadback("workout", ACTIVE) };
+    // Switch: an exact id or name first, then a name that contains the words; two or more partial matches are asked
+    // about, never guessed, and an empty name never matches.
+    const qName = String(c.gymName || "").trim().toLowerCase();
+    if (!qName) return { ok: false, saved: false, text: `Which gym? Available: ${list.map(label).join(", ")}.` };
+    const exact = list.filter(g => String(g.id || "").toLowerCase() === qName || String(g.name || "").toLowerCase() === qName);
+    const partial = exact.length ? exact : list.filter(g => String(g.name || "").toLowerCase().includes(qName));
+    if (!partial.length) return { ok: false, saved: false, text: `Couldn't find gym "${c.gymName}". Available: ${list.map(label).join(", ")}.` };
+    if (partial.length > 1) return { ok: false, saved: false, text: `"${c.gymName}" matches ${partial.map(label).join(" and ")}. Which one? Nothing changed.` };
+    const match = partial[0];
+    if (match.id === curId) return { ok: true, saved: false, text: `${label(match)} is already your active gym. Nothing changed.` };
+    const previous = S.settings.activeGymId;
     S.settings.activeGymId = match.id;
     await saveState(true);
     const stored = await RWDB.get("kv", "state").catch(() => null);
-    if (stored?.settings?.activeGymId !== match.id) return { ok: false, saved: false, text: "Couldn't verify gym switch in storage." };
+    if (stored?.settings?.activeGymId !== match.id) {
+      S.settings.activeGymId = previous;
+      return { ok: false, saved: false, text: "Couldn't verify the gym switch in storage. Nothing changed." };
+    }
     render();
-    return { ok: true, saved: true, text: `Switched active gym to ${match.name || match.id}.` };
+    return { ok: true, saved: true, text: `Switched active gym to ${label(match)}.` };
   }
 
   if (c.tool === "autonomy") {
