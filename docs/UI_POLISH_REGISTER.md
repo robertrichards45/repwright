@@ -170,6 +170,8 @@ The owner asked for the Gate U checklist to be run. The physical iPhone Duo can'
 | ID | Finding | Change |
 | --- | --- | --- |
 | UI-33 | On the open Duo, the "set N logged · Undo" toast was centred on the whole screen and covered Coach and Music at the top of the workout column for a few seconds after every set (found by the U15 fold/unfold run) | While the column dock is shown, toasts centre over the workout area |
+| UI-34 | Train: new testers didn't know the UI-01 tools row scrolls; Swap, Rest timer and the rest sat off the edge with only a fade | An arrow at the row's end appears only when it overflows, scrolls toward the hidden tools and hides at the end; the one-row layout and order are unchanged (`beta_polish_accept`) |
+| UI-35 | Coach: the screen highlighted the More tab although Coach isn't reached from More | No tab is highlighted on Coach (`beta_polish_accept`) |
 
 Emulated passes:
 - U01 fresh install
