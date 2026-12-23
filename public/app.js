@@ -22727,6 +22727,8 @@ async function coachExecuteUnifiedTool(name, rawArgs = {}) {
   if (c.tool === "hydration") {
     const H = window.RWHydration;
     if (!H || typeof changeWater !== "function") return { ok: false, saved: false, text: "Hydration tracking unavailable." };
+    // No unit said: the person's own water unit, the same one the Water card shows.
+    if (!c.unit) c.unit = typeof waterMetric === "function" && waterMetric() ? "ml" : "oz";
     const day = trainingDay();
     if (c.action === "status") {
       const totalMl = H.total(WATER, day);
