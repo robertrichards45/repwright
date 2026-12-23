@@ -972,9 +972,14 @@
       if (action === "training_days" && (!days || !days.length)) return { ok: false, error: "training_days requires at least one weekday." };
       if (action === "rename_day" && (!fromDay || !name)) return { ok: false, error: "rename_day requires fromDay and name." };
       const weekdays = ["sunday", "monday", "tuesday", "wednesday", "thursday", "friday", "saturday"];
-      if (action === "rest_days") {
+      // Training days resolve the same way as rest days ("Mon", "Wednesdays"): an unknown or repeated day is refused, never
+      // dropped, because a dropped day would put a different week up for review than the one asked for.
+      if (action === "rest_days" || action === "training_days") {
         const named = (days || []).map(d => weekdays.find(w => w.startsWith(String(d).toLowerCase().replace(/s$/, "").slice(0, 3))));
-        if (!named.length || named.some(d => !d) || new Set(named).size !== named.length || named.length > 6) return { ok: false, error: "rest_days requires one to six different weekdays." };
+        const unknown = (days || []).filter((d, i) => !named[i]);
+        if (unknown.length) return { ok: false, error: `${action} has days that aren't weekdays: ${unknown.join(", ")}. Nothing changed.` };
+        if (action === "rest_days" && (!named.length || new Set(named).size !== named.length || named.length > 6)) return { ok: false, error: "rest_days requires one to six different weekdays." };
+        if (action === "training_days" && new Set(named).size !== named.length) return { ok: false, error: "training_days lists the same weekday twice." };
         return { ok: true, tool: "schedule", call: { tool: "schedule", action, days:named } };
       }
       if (action === "travel") {
