@@ -993,8 +993,11 @@ const server = http.createServer(async (req, res) => {
             // Spoken reply in the same response (premium pass 2026-12-23): one JSON line with the decision, then the
             // Coach voice as raw 16-bit mono PCM at 24 kHz, streamed as it's generated, so the watch starts speaking in
             // well under a second instead of making a second request and waiting for a whole WAV file to download.
+            // With the iPhone reachable (body.phone), the watch hands anything that isn't a workout control to the iPhone's
+            // own Coach, so voicing the watch's short answer would be wasted: same rule as the watch's handle().
+            const phoneAnswers = body.phone === true && (result.action?.type || "none") === "none" && !result.safety && result.checked == null;
             const speak = body.speak === true && typeof result.reply === "string" && result.reply.trim() && !result.safety &&
-              speechModel() === REALTIME_SPEECH_MODEL;
+              !phoneAnswers && speechModel() === REALTIME_SPEECH_MODEL;
             if (!speak) return send(res, 200, result, "application/json", {"Cache-Control":"no-store"});
             res.writeHead(200, headersWith({"Content-Type":"application/vnd.beyondrep.watch-reply", "Cache-Control":"no-store",
               "X-RW-Audio":"pcm16;rate=24000;channels=1"}));

@@ -212,21 +212,6 @@ export async function startWatchWorkout(): Promise<boolean> {
   try { return await watch.startWatchWorkout(); } catch { return false; }
 }
 
-// When the web app can't answer (BeyondRep is in the background and its page is suspended), the shell answers a Watch
-// question itself from the last context the app shared while it was open, using the same server and credential.
-// Read-only: it never changes anything, and it says so when a change was asked for.
-export type WatchCoachContext = { consent: boolean; provider: string; system: string; at: number };
-export async function answerWatchCoachDirect(origin: string, pass: string, ctx: WatchCoachContext | null, text: string, signal: AbortSignal): Promise<string> {
-  if (!ctx || !ctx.consent || !origin) return 'Open BeyondRep on your iPhone once so Coach can answer from your Watch.';
-  const system = ctx.system.slice(0, 6000) + '\nYou are answering on the Apple Watch while the iPhone app is in the background. Answer in at most 450 characters of plain text. You cannot change anything from here: if the person asks for a change, say you will need BeyondRep open on the iPhone to make it, and do not claim anything was saved.';
-  const r = await fetch(`${origin}/api/ai`, { method: 'POST', signal, headers: { 'content-type': 'application/json', 'x-rw-pass': pass, 'x-rw-provider': ctx.provider || 'openai' },
-    body: JSON.stringify({ task: 'coach', system, messages: [{ role: 'user', content: text.slice(0, 400) }] }) });
-  const j: any = await r.json().catch(() => ({}));
-  const answer = typeof j?.text === 'string' ? j.text.replace(/```[\s\S]*?```/g, '').trim() : '';
-  if (!r.ok || !answer) return 'Coach could not answer right now. Open BeyondRep on your iPhone and ask again.';
-  return answer.slice(0, 500);
-}
-
 // Talk to Coach on the watch: the watch records, sends the clip to this app's own server and acts on the decision,
 // so it works with the iPhone locked. It needs the consent decision, the server and the access code the app already
 // uses. Only an https server on this app's own origin is passed on; without consent the watch's copy is cleared.

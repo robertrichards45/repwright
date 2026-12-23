@@ -218,11 +218,15 @@ test("Live Coach keeps an exact pending review and fences interrupted provider c
   peer.connectionState="connected";
   const event=(type, fields={})=>peer.channel.onmessage({data:JSON.stringify({type,...fields})});
   const tool=(call_id,name,args,response_id)=>event("response.function_call_arguments.done",{call_id,name,response_id,arguments:JSON.stringify(args)});
+  // What the athlete said arrives as a transcript; a set is only reviewed with those numbers.
+  event("conversation.item.input_audio_transcription.completed",{item_id:"u-set",transcript:"8 reps at 135 pounds"});
   tool("set-1","beyondrep_review_set",{request:"8 reps at 135 lb"});
+  await new Promise(r=>setTimeout(r,0));
   assert.equal(h.nodes.get("#liveCoachSetSummary").textContent,"8 reps at 135 lb");
   h.network(false);
   tool("stale-1","beyondrep_review_set",{request:"5 reps at 150 lb"});
   tool("stale-2","beyondrep_confirm",{heard:"yes"});
+  await new Promise(r=>setTimeout(r,0));
   event("output_audio_buffer.started");
   assert.match(h.status(), /mic is paused/i,"late audio does not hide the outage");
   assert.equal(h.nodes.get("#liveCoachSetSummary").textContent,"8 reps at 135 lb");

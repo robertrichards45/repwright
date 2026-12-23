@@ -272,3 +272,46 @@ test("coachExtractTools unwraps OpenAI native function_call items and live-coach
 
   assert.match(liveSrc, /onUnifiedTool&&\/\^beyondrep_\[a-z_\]\+\$\/\.test\(data\.name\)/);
 });
+
+test("Coach's set tool saves only the numbers the person said, on the exercise they named (Dot's voice finding)", async () => {
+  const active = () => ({
+    id: "act2", name: "Upper B",
+    exercises: [
+      { uid: "e1", name: "Incline bench press", sets: [{ id: "a1", w: "135", u: "lb", r: "8", done: false }] },
+      { uid: "e2", name: "Bench press", sets: [{ id: "b1", w: "185", u: "lb", r: "8", done: true, at: 1000 }, { id: "b2", w: "185", u: "lb", r: "8", done: false }] },
+      { uid: "e3", name: "Lat pulldown", sets: [{ id: "c1", w: "130", u: "lb", r: "10", done: true, at: 5000 }, { id: "c2", w: "130", u: "lb", r: "10", done: false }] },
+    ],
+  });
+  const run = async (words, args, workout = active()) => {
+    const h = buildCoachExecutorHarness({ initialProgs: { p5: fiveDayProgram() }, activeWorkout: workout });
+    h.ctx.window.RWSpokenNumbers = require("../public/spoken-numbers.js");
+    vm.runInContext(`coachSetWords = ${JSON.stringify(words)};`, h.ctx);
+    return { h, res: await h.ctx.__runTool("set", args) };
+  };
+  // The AI's numbers differ from what was said: nothing saved.
+  let { h, res } = await run("bench press, 6 at 175", { action: "log", exercise: "Bench press", reps: 8, weight: 175 });
+  assert.equal(res.saved, false);
+  assert.match(res.text, /nothing was logged/i);
+  assert.equal(h.ctx.ACTIVE.exercises[1].sets[1].done, false);
+  // The right numbers on "Bench press" go to Bench press, not to "Incline bench press" listed first.
+  ({ h, res } = await run("bench press, 6 at 175", { action: "log", exercise: "Bench press", reps: 6, weight: 175 }));
+  assert.equal(res.saved, true);
+  assert.deepEqual([h.ctx.ACTIVE.exercises[1].sets[1].r, h.ctx.ACTIVE.exercises[1].sets[1].w], ["6", "175"]);
+  assert.equal(h.ctx.ACTIVE.exercises[0].sets[0].done, false);
+  // A partial name that fits two exercises goes to the one up next when it is one of them…
+  ({ h, res } = await run("bench, 6 at 175", { action: "log", exercise: "bench", reps: 6, weight: 175 }));
+  assert.equal(res.saved, true);
+  assert.equal(h.ctx.ACTIVE.exercises[0].sets[0].r, "6");
+  // …and is asked about, not guessed, when it isn't.
+  const pulldownNext = active();
+  pulldownNext.exercises[0].sets[0].done = true;
+  pulldownNext.exercises[1].sets[1].done = true;
+  ({ res } = await run("bench, 6 at 175", { action: "log", exercise: "bench", reps: 6, weight: 175 }, pulldownNext));
+  assert.equal(res.saved, false);
+  assert.match(res.text, /More than one exercise matches/);
+  // "Correct my last set" corrects the set finished most recently (Lat pulldown), not the first exercise with a done set.
+  ({ h, res } = await run("my last set was 9 reps", { action: "correct", reps: 9 }));
+  assert.equal(res.saved, true);
+  assert.equal(h.ctx.ACTIVE.exercises[2].sets[0].r, "9");
+  assert.equal(h.ctx.ACTIVE.exercises[1].sets[0].r, "8");
+});

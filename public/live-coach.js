@@ -165,7 +165,7 @@ window.RWLiveCoach = (() => {
     function remember(role, content) {
       if (typeof content !== "string" || !content.trim()) return;
       const trimmed = content.trim().slice(0,1200);
-      history.push({role, content:trimmed});
+      history.push({role, content:trimmed, at:Date.now()});
       history.splice(0, Math.max(0, history.length - 10));
       carried.at = Date.now();
       try { window.RWMemoryClient?.recordTurns?.([{role, content:trimmed, channel:"voice"}], {channel:"voice", autoExtract:role === "user"})?.catch?.(()=>{}); } catch {}
@@ -444,6 +444,17 @@ window.RWLiveCoach = (() => {
       if(!dialog.isConnected||document.hidden)return;
       controls();
       status.textContent="That set review expired. Check Train before trying again.";
+    }
+    // The athlete's own latest words (the transcript of what they said), waiting briefly when this turn's transcript
+    // is still on its way. "" when nothing recent was heard.
+    async function heardWords() {
+      const started = Date.now();
+      for (;;) {
+        const waiting = history.some(t => t.role === "user" && t.itemId);
+        const last = [...history].reverse().find(t => t.role === "user" && !t.itemId && t.content);
+        if (!waiting || Date.now() - started > 2500) return last && Date.now() - (last.at || 0) < 30000 ? last.content : "";
+        await new Promise(r => setTimeout(r, 120));
+      }
     }
     function reviewSet(words, kind="set") {
       if(!setCapture||setSaving||document.hidden||!dialog.isConnected)return null;
@@ -1063,10 +1074,16 @@ window.RWLiveCoach = (() => {
       let result;
       try {
         const words = data.name === "beyondrep_confirm" ? String(args?.heard || "").slice(0, 80) : String(args?.request || "").slice(0, 300);
-        if(data.name==="beyondrep_review_set"&&setCapture&&words.trim())result=reviewSet(words);
+        // A set is reviewed only with the numbers the athlete said, not the model's retelling (Dot's finding).
+        if(data.name==="beyondrep_review_set"&&setCapture&&words.trim()){
+          const heard=await heardWords(), N=window.RWSpokenNumbers;
+          result=N&&heard&&!N.sameNumbers(words,heard)
+            ?{text:"I didn’t catch the numbers clearly, so nothing was logged. Say the set again, like “8 at 175”."}
+            :N&&!heard?{text:"I couldn’t hear that clearly, so nothing was logged. Say the set again."}:reviewSet(words);
+        }
         else if(data.name==="beyondrep_review_feedback"&&setCapture?.feedback&&words.trim())result=reviewSet(words,"feedback");
         else if(data.name==="beyondrep_latest_set"&&setCapture?.latest&&args&&typeof args==="object"&&!Array.isArray(args)&&Object.keys(args).length===0)result=await setCapture.latest();
-        else if(onUnifiedTool&&/^beyondrep_[a-z_]+$/.test(data.name)&&!["beyondrep_change","beyondrep_confirm","beyondrep_command"].includes(data.name))result=await onUnifiedTool(data.name,args||{});
+        else if(onUnifiedTool&&/^beyondrep_[a-z_]+$/.test(data.name)&&!["beyondrep_change","beyondrep_confirm","beyondrep_command"].includes(data.name))result=await onUnifiedTool(data.name,args||{},{voice:true,heard:data.name==="beyondrep_set"?await heardWords():""});
         else if(changeTurn&&["beyondrep_change","beyondrep_confirm"].includes(data.name)&&words.trim()){
           const confirming=data.name==="beyondrep_confirm";
           const sameProposal=source&&current.proposalSource?.[0]===source[0]&&current.proposalSource?.[1]===source[1];
@@ -1462,7 +1479,7 @@ window.RWLiveCoach = (() => {
               const lastAssistant = history.slice().reverse().find(t => t.role === "assistant")?.content || "";
               if (text && VG && (!VG.usableVoiceTranscript(text) || VG.isPlaybackEcho(text, lastAssistant))) break;
               if (text) startIdleCountdown(current);
-              if (slot) { slot.content = text; delete slot.itemId; carried.at = Date.now();
+              if (slot) { slot.content = text; slot.at = Date.now(); delete slot.itemId; carried.at = Date.now();
                 try { if (text) window.RWMemoryClient?.recordTurns?.([{role:"user", content:text, channel:"voice"}], {channel:"voice", autoExtract:true})?.catch?.(()=>{}); } catch {}
               }
               else remember("user", text);
