@@ -606,3 +606,32 @@ test('hydration undo says it undid only when there was an entry and storage no l
   const empty=await ctx.coachExecuteUnifiedTool('hydration',{action:'undo'});
   assert.equal(empty.ok,false);assert.equal(empty.saved,false);assert.match(empty.text,/no water logged today/);
 });
+
+test('a tool that prepares a review reports what Coach did: a new review, a saved change, a question, or the refusal',async()=>{
+  const RWCoachUnifiedTools=require('../public/coach-unified-tools.js');
+  const CHAT=[];let pending=null,mode='';
+  const ctx=vm.createContext({
+    Date,Math,Number,String,Array,Object,JSON,Promise,Set,Map,RegExp,Error,
+    window:{RWCoachUnifiedTools},RWCoachActions:require('../public/coach-actions.js'),S:{settings:{nutritionOn:true}},CHAT,ACTIVE:null,coachChangeQuestion:null,
+    pendingCoachChange:()=>pending,render:()=>{},
+    coachSavedPortionIntake:async()=>{
+      if(mode==='review'){pending={id:'c1',status:'pending'};CHAT.push({role:'assistant',content:'Log the oatmeal?',change:pending});}
+      else if(mode==='saved')CHAT.push({role:'assistant',content:'Saved: oatmeal logged.',change:{id:'c2',status:'saved'}});
+      else if(mode==='ask'){ctx.coachChangeQuestion={kind:'portion'};CHAT.push({role:'assistant',content:'Which oatmeal portion?'});}
+      else CHAT.push({role:'assistant',content:'I couldn’t find a saved portion called oatmeal. Nothing changed.'});
+    },
+    coachRunCommand:async()=>{throw new Error('coachRunCommand must never be called by structured tools');},
+  });
+  vm.runInContext(app.slice(app.indexOf('async function coachExecuteUnifiedTool('),app.indexOf('const COACH_READS')),ctx);
+  const call=()=>ctx.coachExecuteUnifiedTool('nutrition',{action:'log_saved',foodName:'oatmeal',meal:'breakfast'});
+  mode='refuse';const refused=await call();
+  assert.equal(refused.ok,false);assert.match(refused.text,/couldn’t find a saved portion/);
+  mode='ask';const asked=await call();
+  assert.equal(asked.ok,true);assert.equal(asked.question,true);assert.match(asked.text,/Which oatmeal/);
+  mode='saved';const saved=await call();
+  assert.equal(saved.ok,true);assert.equal(saved.saved,true);
+  mode='review';const review=await call();
+  assert.equal(review.ok,true);assert.equal(review.pending,true);
+  mode='refuse';const stillWaiting=await call();
+  assert.equal(stillWaiting.ok,false,'an older review still waiting is not a new one');
+});

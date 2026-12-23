@@ -1,25 +1,14 @@
 # Exercise illustrations
 
-The illustrations in this folder come from **Workout Guide** by Bryl Lim
-(https://github.com/bryllim/workout-guide), whose first-pose artwork is based on
-**Everkinetic** (https://github.com/everkinetic/data).
+Exercise data by RepDB (https://repdb.co) — the free RepDB exercise dataset,
+https://github.com/sergei-argutin/exercise-dataset, pinned to the commit in `public/exercise-art.js`.
 
-License: **CC BY-SA 4.0** (https://creativecommons.org/licenses/by-sa/4.0/). Workout Guide's license
-notice is in `LICENSE-NOTICE.txt`; the full license text is at the link above.
+RepDB's free tier may be used inside apps, including paid apps, with a visible credit
+("Exercise data by RepDB (repdb.co)"). It may not be republished or redistributed as a dataset,
+dataset repository or API, so the image files are not stored in this repository.
+`scripts/fetch-exercise-art.js` downloads them during `npm install` into this folder, which git ignores.
 
-Changes made for BeyondRep: each 512 × 512 PNG frame was resized to 384 × 384 and saved
-as WebP (`<exercise>/1.webp`, `2.webp`, `3.webp`). These adapted files are shared under
-the same CC BY-SA 4.0 license. The BeyondRep app code is separate and is not covered by
-this license.
+Changes made for BeyondRep: none to the images. Each start pose is saved as `1.webp` and `3.webp` and the
+peak pose as `2.webp` so the app can cycle the positions.
 
-The app credits the artwork under every illustration it shows.
-
-## Everkinetic illustrations
-
-The folders listed under `everkinetic` in `exercise-art.js` (for example `jm-press`, `machine-curl`, `box-squat`) come
-directly from **Everkinetic** by Greg Priday (https://github.com/everkinetic/data), license **CC BY-SA 4.0**.
-
-Changes made for BeyondRep: the two poses (relaxation and tension PNGs) were inverted to white line art on a
-transparent background, cropped to the same square, resized to 384 × 384 and saved as WebP in the order start,
-end, start (`1.webp`, `2.webp`, `3.webp`). These adapted files are shared under the same CC BY-SA 4.0 license.
-The app credits Everkinetic under each of these illustrations.
+The app credits RepDB under every illustration it shows.
