@@ -986,6 +986,9 @@ const server = http.createServer(async (req, res) => {
             return send(res, 200, result, "application/json", {"Cache-Control":"no-store"});
           } catch (e) {
             const status = e && e.status;
+            // Which step failed and the provider's status/code only: no audio, transcript or reply text.
+            console.warn("watch-coach failed", JSON.stringify({stage:e?.stage || "unknown", status:status || null,
+              providerStatus:e?.providerStatus || null, providerCode:e?.providerCode || null, message:String(e?.message || "").slice(0, 120)}));
             return send(res, status === 400 ? 400 : status === 429 ? 429 : 502,
               {error:status === 400 ? "That recording couldn't be used. Try again." : "Coach couldn't answer right now. Try again."});
           }
