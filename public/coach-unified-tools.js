@@ -1027,8 +1027,15 @@
       }
       const programName = args.programName ? cleanStr(args.programName, 80) : undefined;
       const programId = args.programId ? cleanStr(args.programId, 60) : undefined;
-      const workoutType = args.workoutType && ["lifting", "cardio", "recovery", "mobility", "rest"].includes(String(args.workoutType)) ? String(args.workoutType) : undefined;
-      const exercises = Array.isArray(args.exercises) ? args.exercises.slice(0, 20).filter(e => e && typeof e === "object") : undefined;
+      // The new day's type and contents are taken whole or refused: dropping "Cardio" (capitalized) lost the cardio
+      // marking, and cutting the list at 20 or skipping a non-exercise entry reviewed only part of the day.
+      const typeRaw = args.workoutType == null || args.workoutType === "" ? "" : String(args.workoutType).trim().toLowerCase();
+      if (typeRaw && !["lifting", "cardio", "recovery", "mobility", "rest"].includes(typeRaw)) return { ok: false, error: `workoutType is lifting, cardio, recovery, mobility or rest, not ${cleanStr(args.workoutType, 24)}.` };
+      const workoutType = typeRaw || undefined;
+      if (Array.isArray(args.exercises) && args.exercises.length > 20) return { ok: false, error: `A new day takes at most 20 exercises; this call has ${args.exercises.length}.` };
+      const badEx = Array.isArray(args.exercises) ? args.exercises.findIndex(e => !e || typeof e !== "object" || Array.isArray(e)) : -1;
+      if (badEx >= 0) return { ok: false, error: `exercises entry ${badEx + 1} isn't an exercise object. Nothing changed.` };
+      const exercises = Array.isArray(args.exercises) ? args.exercises : undefined;
       const notes = args.notes ? cleanStr(args.notes, 240) : undefined;
       return { ok: true, tool: "schedule", call: { tool: "schedule", action, fromDay, toDay, name, days, choice, scope, ...(programName ? { programName } : {}), ...(programId ? { programId } : {}), ...(workoutType ? { workoutType } : {}), ...(exercises?.length ? { exercises } : {}), ...(notes ? { notes } : {}) } };
     }
