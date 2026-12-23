@@ -382,7 +382,8 @@ function serverHealthState(j){
     const provider = ["openai", "anthropic"].includes(j.provider) ? j.provider : null;
   return {commit:/^[0-9a-f]{7}$/.test(j.commit || "") ? j.commit : null, ai:!!(j.ai && provider), provider, passcode:!!j.passcode, deviceAccessEnabled:j.deviceAccess?.enabled===true,
       deviceAuthorized:j.deviceAccess?.authorized===true, paused:emergencyLivePolicy(j), guidedCueLookup:j.guidedCueLookup===true, checked:true, online:true, limits:j.limits && typeof j.limits === "object" ? j.limits : null,
-      disabled:Array.isArray(j.disabled) ? j.disabled.filter(x => typeof x === "string") : [], diagnostics:j.diagnostics === true, owner:j.owner === true, formCheck:j.formCheck === true};
+      disabled:Array.isArray(j.disabled) ? j.disabled.filter(x => typeof x === "string") : [], diagnostics:j.diagnostics === true, owner:j.owner === true, formCheck:j.formCheck === true,
+      testerInvites:j.testerInvites?.enabled === true, sharedKeyRetired:j.testerInvites?.sharedKeyRetired === true};
 }
 let memoryHealthProbe=null, memoryHealthChecked=0;
 function syncCoachMemoryCapability(health){
@@ -407,7 +408,10 @@ function refreshLiveForegroundHealth(stillOpen){
     window.dispatchEvent(new Event("rw-coach-readiness"));
   },()=>{});
 }
-const nativeAppPass=()=>typeof window.RW_NATIVE?.appPass==="string"?window.RW_NATIVE.appPass.trim():"";
+// Tester access (Option A): an invite code is swapped for this private token, kept where a typed passcode would be.
+const isTesterToken=value=>typeof value==="string"&&/^rwt_[A-Za-z0-9_-]{43}$/.test(value);
+// The built-in iPhone key stops counting once the owner retires it; the app then asks for an invite code.
+const nativeAppPass=()=>!SERVER.sharedKeyRetired&&typeof window.RW_NATIVE?.appPass==="string"?window.RW_NATIVE.appPass.trim():"";
 const hasNativeAppAccess=()=>!!nativeAppPass()&&S.settings.aiPass===nativeAppPass();
 let deviceAccessMigrationAttempted=false;
 async function deviceAccessPost(action,pass=""){
@@ -484,7 +488,7 @@ function startAutomaticUpdates(){
 async function checkServer() {
   try {
     let j = await readServerHealth();
-    if(j.deviceAccess?.enabled&&!j.deviceAccess.authorized&&S.settings.aiPass&&!hasNativeAppAccess()&&!deviceAccessMigrationAttempted){
+    if(j.deviceAccess?.enabled&&!j.deviceAccess.authorized&&S.settings.aiPass&&!hasNativeAppAccess()&&!isTesterToken(S.settings.aiPass)&&!deviceAccessMigrationAttempted){
       deviceAccessMigrationAttempted=true;
       try{
         const result=await deviceAccessPost("migrate",S.settings.aiPass);
@@ -502,6 +506,7 @@ async function checkServer() {
       }catch{/* The pending request can be resumed from Settings. */}
     }
     SERVER=serverHealthState(j);
+    await syncTesterAccess();
     void checkOwnerLaunchPriority();
     syncCoachMemoryCapability(j);
     appUpdate?.noteHealth(j);
@@ -553,6 +558,51 @@ async function connectAIOnDevice() {
     status.textContent=`Waiting for approval · ${result.request.label} · Request ${result.request.id.slice(-6).toUpperCase()}. Leave this screen open while your access is approved.`;
     void poll();
   }catch(error){if(view.isConnected)status.textContent=error.message;}
+}
+// Keeps this phone's AI access honest with the server: a retired built-in key or a revoked tester token is cleared
+// so Settings and Coach ask for an invite code instead of failing on every request.
+let testerStatusChecked="";
+async function syncTesterAccess(){
+  if(!SERVER.testerInvites||!S?.settings)return;
+  const pass=S.settings.aiPass||"", builtIn=typeof window.RW_NATIVE?.appPass==="string"?window.RW_NATIVE.appPass.trim():"";
+  if(SERVER.sharedKeyRetired&&builtIn&&pass===builtIn){S.settings.aiPass="";await saveState().catch(()=>{});return;}
+  if(!isTesterToken(pass)||testerStatusChecked===pass)return;
+  try{
+    const response=await fetch("/api/tester/status",{headers:{"x-rw-pass":pass},cache:"no-store"});
+    if(response.status===401){S.settings.aiPass="";S.settings.testerLabel="";await saveState().catch(()=>{});
+      toast("Your tester access was turned off. Enter a new invite code in Settings → AI features.");return;}
+    if(response.ok){testerStatusChecked=pass;const j=await response.json().catch(()=>({}));
+      if(j.tester?.label&&S.settings.testerLabel!==j.tester.label){S.settings.testerLabel=j.tester.label;await saveState().catch(()=>{});}}
+  }catch{/* Offline: keep the access and check again next time. */}
+}
+async function redeemTesterInvite(input){
+  const code=String(input?.value||"").trim(), status=input?.closest(".tester-invite")?.querySelector("[data-tester-status]");
+  const say=text=>{if(status)status.textContent=text;};
+  if(!code){say("Type the invite code you were sent.");input?.focus();return;}
+  say("Checking your code…");
+  try{
+    const response=await fetch("/api/tester/redeem",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({code}),cache:"no-store"});
+    const j=await response.json().catch(()=>({}));
+    if(!response.ok||!isTesterToken(j.token)){say(j.error||"That code didn't work. Try again.");return;}
+    S.settings.aiPass=j.token;S.settings.testerLabel=String(j.tester?.label||"").slice(0,60);testerStatusChecked=j.token;
+    await saveState();
+    await checkServer();
+    toast("You're in. Coach and the other AI features are on for this phone.");
+    render();
+  }catch{say("Couldn't reach BeyondRep. Check your connection and try again.");}
+}
+// Settings → AI features: the invite code box, or who this phone's tester access belongs to.
+function testerAccessBlock(st){
+  if(!SERVER.testerInvites||SERVER.deviceAuthorized)return "";
+  if(isTesterToken(st.aiPass))return `<div class="tester-invite stack" style="gap:.4rem"><p class="small" style="margin:0"><b>Tester access is on</b>${st.testerLabel?` for ${esc(st.testerLabel)}`:""}. Coach and the other AI features use your own access on this phone.</p>
+    <button class="btn ghost sm" data-act="testerForget">Use a different invite code</button></div>`;
+  const form=`<label class="f">Tester invite code<input type="text" data-tester-code inputmode="text" autocomplete="off" autocapitalize="characters" autocorrect="off" spellcheck="false" maxlength="20" placeholder="XXXX-XXXX-XXXX"></label>
+    <button class="btn pri" data-act="testerRedeem">Turn on AI features</button>
+    <p class="small mute" style="margin:0" data-tester-status role="status" aria-live="polite">Enter the code from your invite once. It works one time, and AI features then stay on for this phone.</p>`;
+  // While the built-in key still works, the code box is tucked away so nobody thinks they need it yet.
+  return nativeAppPass()&&S.settings.aiPass===nativeAppPass()
+    ? `<details class="tester-invite"><summary>Have a tester invite code?</summary><div class="stack" style="gap:.5rem;margin-top:.5rem">${form}</div></details>`
+    : `<div class="tester-invite stack" style="gap:.5rem">${form}</div>`;
 }
 async function disconnectAIOnDevice(){
   try{
@@ -14914,8 +14964,50 @@ async function ownerFetch(path, init = {}) {
   if (!r.ok) throw Object.assign(new Error(j.error || `HTTP ${r.status}`), {status:r.status});
   return j;
 }
+// Owner Center → Testers: one-time invite codes, who has access, and the shared built-in key (Option A).
+let ownerTesters = null, ownerTesterCode = null, ownerTestersAt = 0;
+async function ownerTestersLoad({force = true} = {}) {
+  // The Owner Center reloads several times on open; the tester list only needs one fetch for that.
+  if (!force && ownerTesters && Date.now() - ownerTestersAt < 5000) return;
+  ownerTestersAt = Date.now();
+  try { ownerTesters = await ownerFetch("api/owner/testers"); }
+  catch (e) { ownerTesters = e.status === 503 ? {unavailable:true} : null; }
+  refreshOwnerTestersCard();
+}
+// Redraw only the Testers card: a full Owner Center render starts another round of owner requests.
+function refreshOwnerTestersCard() {
+  if (routeName() !== "owner") return;
+  const old = document.getElementById("ownerTesters"), html = ownerTestersCard();
+  if (old) { if (html) old.outerHTML = html; else old.remove(); return; }
+  if (!html) return;
+  const head = document.querySelector(".owner-center > header");
+  if (head) head.insertAdjacentHTML("afterend", html);
+}
+const testerInviteMessage = code => `You're invited to test BeyondRep. Install it from your TestFlight invite, then open BeyondRep → More → Settings → AI features and enter this code: ${code}. It works once, within 14 days.`;
+function ownerTestersCard() {
+  const t = ownerTesters;
+  if (!t) return "";
+  if (t.unavailable) return `<section class="card stack" id="ownerTesters"><h2>Testers</h2><p class="small mute" style="margin:0">Tester invites need the private data folder on this server.</p></section>`;
+  const when = ms => ms ? new Date(ms).toLocaleDateString(undefined, {month:"short", day:"numeric"}) : "—";
+  const active = t.testers.filter(x => !x.revoked), open = t.invites.filter(x => x.status === "open");
+  const fresh = ownerTesterCode ? `<div class="card stack" style="gap:.5rem;border:1px solid var(--line)" role="status"><b>Invite code for ${esc(ownerTesterCode.label)}</b>
+      <p style="margin:0;font:700 1.35rem/1.2 ui-monospace,Menlo,monospace;letter-spacing:.06em" data-owner-tester-code>${esc(ownerTesterCode.code)}</p>
+      <p class="small mute" style="margin:0">Shown only now. Send it to them; it works once, within 14 days.</p>
+      <div class="row wrap" style="gap:.5rem"><button class="btn sm pri" data-act="ownerTesterShare">Send invite</button><button class="btn sm" data-act="ownerTesterCopy">Copy message</button><button class="btn sm ghost" data-act="ownerTesterDone">Done</button></div></div>` : "";
+  const keyState = !t.sharedKeyConfigured ? '<p class="small mute" style="margin:0">This server has no shared built-in key.</p>'
+    : t.sharedKeyRetired
+      ? '<p class="small" style="margin:0"><b>Shared built-in key: retired.</b> Every phone needs its own invite code; new builds don’t get the key.</p><button class="btn sm ghost" data-act="ownerSharedKey" data-retired="false">Turn the shared key back on</button>'
+      : '<p class="small" style="margin:0"><b>Shared built-in key: still on.</b> Every installed copy can use AI without a code. Retire it before inviting outside testers, once your own phone has its code.</p><button class="btn sm pri" data-act="ownerSharedKey" data-retired="true">Retire the shared key</button>';
+  return `<section class="card stack" id="ownerTesters"><div class="row between"><h2>Testers</h2><span class="tag">${active.length} active · ${open.length} open invite${open.length === 1 ? "" : "s"}</span></div>
+    <div class="row wrap" style="gap:.5rem;align-items:flex-end"><label class="f" style="margin:0;flex:1 1 12rem">Tester's name<input id="ownerTesterName" maxlength="60" autocomplete="off" placeholder="Paige"></label><button class="btn pri" data-act="ownerTesterInvite">Make invite code</button></div>
+    ${fresh}
+    ${active.length ? `<div class="stack" style="gap:.35rem">${active.map(x => `<div class="row between"><span><b>${esc(x.label)}</b><span class="small mute"> · joined ${when(x.createdAt)} · last used ${when(x.lastSeenAt)}</span></span><button class="btn sm ghost" data-act="ownerTesterRevoke" data-id="${esc(x.id)}" data-label="${esc(x.label)}">Remove</button></div>`).join("")}</div>` : `<p class="small mute" style="margin:0">${t.testers.length ? "No active testers. Removed testers can join again with a new code." : "No testers have joined yet."}</p>`}
+    ${open.length ? `<details><summary>Open invites (${open.length})</summary><div class="stack" style="gap:.35rem;margin-top:.5rem">${open.map(x => `<div class="row between"><span>${esc(x.label)}<span class="small mute"> · expires ${when(x.expiresAt)}</span></span><button class="btn sm ghost" data-act="ownerTesterCancel" data-id="${esc(x.id)}">Cancel</button></div>`).join("")}</div></details>` : ""}
+    <div class="stack" style="gap:.4rem;border-top:1px solid var(--line);padding-top:.6rem">${keyState}</div></section>`;
+}
 async function ownerLoad() {
   const version = ++ownerLoadVersion;
+  void ownerTestersLoad({force:false});
   ownerLoading = true;
   ownerError = "";
   try {
@@ -14961,7 +15053,7 @@ VIEWS.owner = () => {
         <div class="row"><label class="f" style="margin:0">Status<select data-owner-status="${esc(i.id)}">${statusOpts.map(x => `<option ${x === i.status || (i.status === "reopened" && x === "new") ? "selected" : ""}>${x}</option>`).join("")}</select></label>
         <button class="btn sm" data-act="ownerDirective" data-id="${esc(i.id)}">Repair directive</button></div></details>`).join("") : '<p class="mute">No issues recorded for these filters.</p>'}</section>`;
   if (window.RWOwnerCommandCenter && ownerOpsExtra.commandCenter) {
-    return `<div class="stack owner-center">${head}${window.RWOwnerCommandCenter.render({ ownerData, ownerOpsExtra, state: ownerCommandState, deviceChecksHtml: deviceChecksCard(), diagnosticsHtml })}</div>`;
+    return `<div class="stack owner-center">${head}${ownerTestersCard()}${window.RWOwnerCommandCenter.render({ ownerData, ownerOpsExtra, state: ownerCommandState, deviceChecksHtml: deviceChecksCard(), diagnosticsHtml })}</div>`;
   }
   const exec = ownerOpsExtra.automation?.executiveHealth || null;
   const healthBanner = exec && (exec.overallHealth === "critical" || ownerOpsExtra.automation?.launchStatus === "action_required")
@@ -14988,7 +15080,7 @@ VIEWS.owner = () => {
       ${tile("Monitoring", `<b>${exec.monitoringStatus?.autoTriageActive ? "Auto-triage active" : "Manual"}</b>`)}
     </div>
   </section>` : "";
-  return `<div class="stack owner-center">${head}${healthBanner}${execCard}${deviceChecksCard()}
+  return `<div class="stack owner-center">${head}${healthBanner}${ownerTestersCard()}${execCard}${deviceChecksCard()}
     <section class="card stack"><div class="row between"><h2>Overview</h2><button class="btn sm" data-act="ownerRefresh">Refresh</button></div>
       <div class="owner-tiles">
         ${tile("Reporting installations", ownerMetric(o.reportingInstallations ?? o.testers))}${tile("Reporting last 24h", ownerMetric(o.activeInstallations24h ?? o.activeTesters))}${tile("Recorded sessions", ownerMetric(o.sessions))}${tile("Sessions last 24h", ownerMetric(o.sessionsLast24h ?? o.sessionsToday))}
@@ -15385,7 +15477,8 @@ VIEWS.settings = () => { const st = S.settings; const tg = (k, l) => `<label cla
   <div class="card stack"><h3 id="settingsAI" tabindex="-1">AI features</h3><p class="small mute" style="margin:0">Server: ${SERVER.ai ? providerLabel() + " is configured" : "AI isn’t available"}.  ${SERVER.deviceAccessEnabled ? (SERVER.deviceAuthorized ? "This device is connected." : hasNativeAppAccess() ? "AI access is built into this iPhone app." : "Connect this device for AI access.") : SERVER.passcode ? "This server requires a passcode." : ""}${SERVER.ai ? ` ${aiLimitsText()}` : ""}</p>${SERVER.ai ? tg("aiConsent", "Allow AI features to send the needed data to " + providerLabel()) : ""}
   <label class="switch"><input type="checkbox" id="automaticWorkoutReviews" ${automaticWorkoutReviewsEnabled()?"checked":""}> Automatically request AI workout reviews</label>
   <p class="small mute">Turn this off to keep the local recap and request an AI review only when you tap Analyze workout. An AI workout review can send logged sets, recorded cardio metrics, comparable past sets, written workout feedback, goals, and limitations when AI access is available. Private whole-workout feedback isn’t sent. This is separate from Coach chat and Live voice.</p>
-  ${SERVER.deviceAccessEnabled ? (SERVER.deviceAuthorized
+  ${testerAccessBlock(st)}
+  ${isTesterToken(st.aiPass) && !SERVER.deviceAuthorized ? "" : SERVER.deviceAccessEnabled ? (SERVER.deviceAuthorized
     ? `<button class="btn" data-act="disconnectAIDevice">${nativeAppPass()?"Disconnect trusted device":"Disconnect AI access"}</button>`
     : nativeAppPass()
       ? '<p class="small mute">App AI access is built into the iPhone app.</p><button class="btn ghost" data-act="connectAIDevice">Use trusted-device access</button>'
@@ -15769,7 +15862,7 @@ async function buildDeviceBackup(at=Date.now()) {
   const saved=await RWDB.readBackup();
   const state=saved.state??JSON.parse(JSON.stringify(S));
   const settings={...state.settings};
-  for(const key of ["aiPass","aiConsent","aiConsentProvider","liveVoiceConsent"])delete settings[key];
+  for(const key of ["aiPass","testerLabel","aiConsent","aiConsentProvider","liveVoiceConsent"])delete settings[key];
   let backup={app:"Repwright",version:1,exported:new Date(at).toISOString(),state:{...state,settings},
     // Everything the person entered moves with them to a new install or device: private workout notes,
     // the Coach conversation and reminder schedules included (release gate: no data loss on migration).
@@ -15892,7 +15985,7 @@ async function restoreBackup(d, preferences, mealMerges=[]) {
   const meals = Object.entries(d.meals || {}).filter(([key,value]) => /^\d{4}-\d{2}-\d{2}$/.test(key) && !Object.hasOwn(FOOD,key) && !mergedDays.has(key) && Array.isArray(value));
   const localSettings = local.settings;
   const settings = preferences ? {...localSettings, ...d.state?.settings,
-    aiPass:localSettings.aiPass, aiConsent:localSettings.aiConsent, aiConsentProvider:localSettings.aiConsentProvider, liveVoiceConsent:localSettings.liveVoiceConsent,
+    aiPass:localSettings.aiPass, testerLabel:localSettings.testerLabel, aiConsent:localSettings.aiConsent, aiConsentProvider:localSettings.aiConsentProvider, liveVoiceConsent:localSettings.liveVoiceConsent,
     autoHeartRateSince:localSettings.autoHeartRateSince, guideEffort:localSettings.guideEffort, guideEachSetFeedback:localSettings.guideEachSetFeedback, guideAutoStart:localSettings.guideAutoStart, guideHeartRate:localSettings.guideHeartRate} : localSettings;
   const importedState = preferences ? Object.fromEntries(Object.entries(d.state || {}).filter(([key]) => key !== "__proto__")) : {};
   const next = {...local, ...importedState, settings,
@@ -16335,7 +16428,7 @@ async function readWorkoutScreenshot(file, progress = () => {}, knownHash, activ
   const fullySaved = saved.some(s => s.screenshotTotal === saved.length) && saved.every(s => s.screenshotTotal === saved.length);
   if (fullySaved) return {workouts:[], alreadySaved:saved.length};
   if (!aiReady()) throw new Error("Screenshot reading needs an online AI connection. You can still paste or import a workout file.");
-  if (SERVER.passcode && !S.settings.aiPass) throw new Error(SERVER.deviceAccessEnabled?"Connect this device in Settings under AI features, then try the screenshot again.":"Enter your app passcode in Settings under AI features, then try the screenshot again.");
+  if (SERVER.passcode && !S.settings.aiPass) throw new Error(SERVER.testerInvites?"Enter your tester invite code in Settings under AI features, then try the screenshot again.":SERVER.deviceAccessEnabled?"Connect this device in Settings under AI features, then try the screenshot again.":"Enter your app passcode in Settings under AI features, then try the screenshot again.");
   if (!await needConsent("reading workout screenshots", SERVER.provider)) return null;
   progress("Preparing screenshot sections…");
   const tiles = await reader.crops(file);
@@ -18640,7 +18733,7 @@ function liveCoachStartBlock(passcode=S.settings.aiPass) {
   if(SERVER.paused)return "Live voice is paused right now. Typed workout commands still work.";
   if(!SERVER.ai||SERVER.provider!=="openai")return "Live Coach requires an OpenAI connection.";
   if(SERVER.deviceAccessEnabled&&!SERVER.deviceAuthorized&&!hasNativeAppAccess())return "Connect this device for AI Coach in Settings → AI features.";
-  if(SERVER.passcode&&!S.settings.aiPass)return "Enter your app passcode in More → Settings → AI features, then come back.";
+  if(SERVER.passcode&&!S.settings.aiPass)return SERVER.testerInvites?"Enter your tester invite code in More → Settings → AI features, then come back.":"Enter your app passcode in More → Settings → AI features, then come back.";
   if(SERVER.passcode&&passcode!==S.settings.aiPass)return "Reopen Coach to use the updated app passcode.";
   if(!hasAiConsent("openai"))return "Live voice is off. Enable OpenAI in Settings → AI features, or keep using text.";
   return "";
@@ -33257,6 +33350,36 @@ document.addEventListener("click", async e => {
     case "deviceWatchResend": lastWatchSummary = ""; pushWatchSummary(); toast("Sent the latest workout to the watch."); setTimeout(() => void runDeviceChecks(), 800); break;
     case "deviceHealthRetry": await retryHealthSaves(); toast("Retrying Apple Health saves."); setTimeout(() => void runDeviceChecks(), 3000); break;
     case "ownerForget": await RWDB.del("kv", "ownerKey").catch(() => {}); resetOwnerRoster(); ownerData = null; ownerError = ""; render(); break;
+    case "ownerTesterInvite": {
+      const name = $("#ownerTesterName")?.value.trim();
+      if (!name) { toast("Add the tester's name first."); $("#ownerTesterName")?.focus(); break; }
+      try { const made = await ownerFetch("api/owner/testers/invite", {method:"POST", body:JSON.stringify({label:name})}); ownerTesterCode = {code:made.code, label:made.invite.label}; await ownerTestersLoad(); }
+      catch (e) { toast(e.message); }
+      break;
+    }
+    case "ownerTesterCopy": if (ownerTesterCode) { try { await navigator.clipboard.writeText(testerInviteMessage(ownerTesterCode.code)); toast("Invite message copied."); } catch { toast("Couldn't copy. Select the code and copy it."); } } break;
+    case "ownerTesterShare": if (ownerTesterCode) { const text = testerInviteMessage(ownerTesterCode.code);
+      if (navigator.share) { try { await navigator.share({text}); } catch {} } else { try { await navigator.clipboard.writeText(text); toast("Invite message copied."); } catch { toast("Couldn't copy. Select the code and copy it."); } } } break;
+    case "ownerTesterDone": ownerTesterCode = null; refreshOwnerTestersCard(); break;
+    case "ownerTesterCancel": try { await ownerFetch("api/owner/testers/cancel", {method:"POST", body:JSON.stringify({id:b.dataset.id})}); await ownerTestersLoad(); toast("Invite cancelled."); } catch (e) { toast(e.message); } break;
+    case "ownerTesterRevoke": {
+      const dialog = sheet(`<h3>Remove ${esc(b.dataset.label || "this tester")}?</h3><p>Their AI features stop right away. Their workouts stay on their phone. You can send them a new invite later.</p><div class="row"><button class="btn" data-act="close">Cancel</button><button class="btn pri" id="ownerTesterRevokeConfirmed">Remove</button></div>`);
+      const id = b.dataset.id;
+      dialog.querySelector("#ownerTesterRevokeConfirmed").onclick = async () => {
+        try { await ownerFetch("api/owner/testers/revoke", {method:"POST", body:JSON.stringify({id})}); if (dialog.isConnected) closeSheet(); await ownerTestersLoad(); toast("Tester removed."); }
+        catch (e) { toast(e.message); } };
+      break;
+    }
+    case "ownerSharedKey": {
+      const retire = b.dataset.retired === "true";
+      const dialog = sheet(retire
+        ? `<h3>Retire the shared key?</h3><p>Every installed copy that uses the built-in key loses AI features until it enters its own invite code, and new builds won't get the key. Make sure your own phone has its code first.</p><div class="row"><button class="btn" data-act="close">Cancel</button><button class="btn pri" id="ownerSharedKeyConfirmed">Retire it</button></div>`
+        : `<h3>Turn the shared key back on?</h3><p>Every installed copy can use AI again without a code, including copies outside your tester list. Only do this if you aren't inviting outside testers.</p><div class="row"><button class="btn" data-act="close">Cancel</button><button class="btn pri" id="ownerSharedKeyConfirmed">Turn it on</button></div>`);
+      dialog.querySelector("#ownerSharedKeyConfirmed").onclick = async () => {
+        try { await ownerFetch("api/owner/testers/shared-key", {method:"POST", body:JSON.stringify({retired:retire})}); if (dialog.isConnected) closeSheet(); await ownerTestersLoad(); await checkServer(); toast(retire ? "Shared key retired." : "Shared key turned back on."); }
+        catch (e) { toast(e.message); } };
+      break;
+    }
     case "ownerExport": if (ownerData) download(`beyondrep-diagnostics-${ymd()}.json`, JSON.stringify({generated:ownerData.generated, environment:ownerData.environment, environmentOverview:ownerData.environmentOverview, testFlight:ownerOpsExtra.testFlight, overview:ownerData.overview, features:ownerData.features, comparison:ownerData.comparison, issues:ownerData.issues}, null, 2), "application/json"); break;
     case "ownerDirective": try { const {text} = await ownerFetch("api/owner/diagnostics/directive?id=" + encodeURIComponent(b.dataset.id)); sheet(`<h3>Repair directive</h3><p class="small mute" style="margin:0">Sanitized. Paste it into a GitHub issue or give it to the agent that owns this area.</p><textarea readonly rows="14" style="width:100%">${esc(text)}</textarea><div class="row"><button class="btn pri" data-act="ownerCopy">Copy</button><button class="btn ghost" data-act="close">Close</button></div>`); } catch (e) { toast(e.message); } break;
     case "ownerCopy": { const t = $("#sheet textarea"); if (t) { try { await navigator.clipboard.writeText(t.value); toast("Copied."); } catch { t.select(); toast("Select and copy the text."); } } break; }
@@ -34195,6 +34318,14 @@ document.addEventListener("click", async e => {
     }
     case "liveCoach": liveCoach(); break;
     case "connectAIDevice": if(SERVER.deviceAccessEnabled)await connectAIOnDevice(); break;
+    case "testerRedeem": await redeemTesterInvite(b.closest(".tester-invite")?.querySelector("[data-tester-code]")); break;
+    case "testerForget": {
+      const dialog=sheet(`<h3>Use a different invite code?</h3><p>AI features stay off on this phone until you enter a new code. Your workouts and settings don't change.</p><div class="row"><button class="btn" data-act="close">Cancel</button><button class="btn pri" id="testerForgetConfirmed">Remove my access</button></div>`);
+      dialog.querySelector("#testerForgetConfirmed").onclick=async()=>{
+        S.settings.aiPass=nativeAppPass();S.settings.testerLabel="";testerStatusChecked="";await saveState();
+        if(dialog.isConnected)closeSheet();await checkServer();render();};
+      break;
+    }
     case "disconnectAIDevice": if(SERVER.deviceAccessEnabled)await disconnectAIOnDevice(); break;
     // Shown on Settings and on Settings › Coach; it used to work only on the second, so on Settings it did nothing.
     case "previewCoachVoice": if(route()==="settings")liveCoach(true); break;
@@ -34531,7 +34662,8 @@ window.addEventListener("rw-health-resume",resumeWorkoutTimers);
 // The iPhone app builds the app passcode in, so testers never type it. It's kept like a typed passcode.
 function adoptNativePass(resume=true){
   const pass=nativeAppPass();
-  if(!pass||!S?.settings||S.settings.aiPass===pass)return false;
+  // A tester's own invite access is never replaced by the shared built-in key.
+  if(!pass||!S?.settings||S.settings.aiPass===pass||isTesterToken(S.settings.aiPass))return false;
   S.settings.aiPass=pass;
   void saveState().catch(()=>{});
   if(resume)resumeWorkoutReviews();
