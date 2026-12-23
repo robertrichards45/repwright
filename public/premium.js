@@ -1084,7 +1084,7 @@ window.RWPremium = (() => {
           !(automatic && needsUnlistedProp(x) && !preferred.some(term => x.n.toLowerCase().includes(term)) && !favs.has(x.id)))
         .sort((a,b) => priority(b) - priority(a));
     }
-    const needsUnlistedProp = x => x.e === "bw" && /\b(stability ball|swiss ball|ab wheel|jump rope|box jump|step-up onto|plyo box)\b/i.test(x.n);
+    const needsUnlistedProp = x => x.e === "bw" && /\b(stability ball|swiss ball|ab wheel|jump rope|box jump|step-up onto|plyo box)\b|^weighted (push-up|plank)\b/i.test(x.n);
     // Outdoor exercises (outdoor cycling, outdoor runs and walks). Someone who says they train indoors never gets them.
     const isOutdoor = x => x.e === "cy" || /\boutdoors?\b/i.test(x.n);
     function saysIndoorOnly(cfg) {
