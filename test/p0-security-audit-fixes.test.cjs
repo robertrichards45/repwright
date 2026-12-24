@@ -29,25 +29,25 @@ test("P0 #1 regression: unsigned, tampered, wrong-bundleId, and wrong-key JWS fa
   const futureMs = Date.now() + 30 * 86400_000;
 
   // Forged plain JSON (original P0 defect) -> must fail closed 403
-  const forged = verifyTransactionPayload({ productId: "com.beyondrep.pro.monthly", transactionId: "tx_forged" }, { trustedPublicKeyPem: pub1 });
+  const forged = verifyTransactionPayload({ productId: "com.beyondrep.pro.month", transactionId: "tx_forged" }, { trustedPublicKeyPem: pub1 });
   assert.strictEqual(forged.ok, false);
   assert.strictEqual(forged.statusCode, 403);
 
   // Signed by wrong private key -> 403
   const wrongKeyJws = signEs256({
-    bundleId: "com.beyondrep.app", environment: "Production", productId: "com.beyondrep.pro.monthly", transactionId: "tx_wrong", expiresDate: futureMs,
+    bundleId: "com.beyondrep.app", environment: "Production", productId: "com.beyondrep.pro.month", transactionId: "tx_wrong", expiresDate: futureMs,
   }, k2.privateKey);
   assert.strictEqual(verifyTransactionPayload({ signedTransactionInfo: wrongKeyJws }, { trustedPublicKeyPem: pub1 }).ok, false);
 
   // Wrong bundleId -> 403
   const wrongBundle = signEs256({
-    bundleId: "com.attacker.app", environment: "Production", productId: "com.beyondrep.pro.monthly", transactionId: "tx_bundle", expiresDate: futureMs,
+    bundleId: "com.attacker.app", environment: "Production", productId: "com.beyondrep.pro.month", transactionId: "tx_bundle", expiresDate: futureMs,
   }, k1.privateKey);
   assert.strictEqual(verifyTransactionPayload({ signedTransactionInfo: wrongBundle }, { trustedPublicKeyPem: pub1 }).ok, false);
 
   // Tampered payload -> 403
   const valid = signEs256({
-    bundleId: "com.beyondrep.app", environment: "Production", productId: "com.beyondrep.pro.monthly", transactionId: "tx_valid", expiresDate: futureMs,
+    bundleId: "com.beyondrep.app", environment: "Production", productId: "com.beyondrep.pro.month", transactionId: "tx_valid", expiresDate: futureMs,
   }, k1.privateKey);
   const parts = valid.split(".");
   const tamperedPayload = b64u(JSON.stringify({ bundleId: "com.beyondrep.app", environment: "Production", productId: "com.beyondrep.elite.monthly", transactionId: "tx_valid", expiresDate: futureMs }));

@@ -14542,7 +14542,7 @@ VIEWS.subscriptions = () => {
         ${!purchasesOpen ? `<span class="small mute">Subscriptions open after the beta.</span>`
           : window.RW_NATIVE?.platform === "ios"
           ? `<button type="button" class="btn sm pri" data-storekit-buy="com.beyondrep.pro.annual">Pro yearly ($59.99/yr)</button>
-             <button type="button" class="btn sm" data-storekit-buy="com.beyondrep.pro.monthly">Pro monthly ($9.99/mo)</button>
+             <button type="button" class="btn sm" data-storekit-buy="com.beyondrep.pro.month">Pro monthly ($9.99/mo)</button>
              <button type="button" class="btn sm pri" data-storekit-buy="com.beyondrep.elite.annual">Elite yearly ($119.99/yr)</button>
              <button type="button" class="btn sm" data-storekit-buy="com.beyondrep.elite.monthly">Elite monthly ($19.99/mo)</button>
              <button type="button" class="btn sm" id="storekitRestoreBtn">Restore Purchases</button>`

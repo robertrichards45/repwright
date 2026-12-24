@@ -25,7 +25,7 @@
       id: "pro",
       name: "Pro",
       priceLabel: "$9.99/month",
-      productId: "com.beyondrep.pro.monthly",
+      productId: "com.beyondrep.pro.month",
       annualPriceLabel: "$59.99/year",
       annualProductId: "com.beyondrep.pro.annual",
       annualSavingsLabel: "Save 50%",

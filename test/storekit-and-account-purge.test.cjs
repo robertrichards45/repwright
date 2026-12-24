@@ -51,7 +51,7 @@ test("cryptographic JWS subscription verification, Apple webhook, and permanent 
     const validJws = signEs256Jws({
       bundleId: "com.beyondrep.app",
       environment: "Production",
-      productId: "com.beyondrep.pro.monthly",
+      productId: "com.beyondrep.pro.month",
       transactionId: "tx_123456",
       expiresDate: futureMs,
       inAppOwnershipType: "FAMILY_SHARED",
@@ -61,7 +61,7 @@ test("cryptographic JWS subscription verification, Apple webhook, and permanent 
     const unsigned = await fetch(base + "/api/subscriptions/verify", {
       method: "POST",
       headers: { "content-type": "application/json", "x-rw-pass": pass },
-      body: JSON.stringify({ productId: "com.beyondrep.pro.monthly", transactionId: "tx_12345" }),
+      body: JSON.stringify({ productId: "com.beyondrep.pro.month", transactionId: "tx_12345" }),
     });
     assert.strictEqual(unsigned.status, 403);
     await unsigned.arrayBuffer();

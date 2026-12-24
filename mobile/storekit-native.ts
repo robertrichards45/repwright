@@ -32,7 +32,7 @@ export const nativeStoreKitAvailable = !!storeKit;
 
 export const DEFAULT_PRODUCT_IDS = [
   'com.beyondrep.essential.monthly',
-  'com.beyondrep.pro.monthly',
+  'com.beyondrep.pro.month',
   'com.beyondrep.pro.annual',
   'com.beyondrep.elite.monthly',
   'com.beyondrep.elite.annual',

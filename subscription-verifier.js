@@ -6,7 +6,7 @@ const SHIPPED_BUNDLE_ID = "com.robert.repwright";
 
 const PRODUCT_CATALOG = Object.freeze({
   "com.beyondrep.essential.monthly": { tier: "free", name: "Essential" },
-  "com.beyondrep.pro.monthly": { tier: "pro", name: "Pro" },
+  "com.beyondrep.pro.month": { tier: "pro", name: "Pro" },
   "com.beyondrep.pro.annual": { tier: "pro", name: "Pro Annual" },
   "com.beyondrep.elite.monthly": { tier: "elite", name: "Elite" },
   "com.beyondrep.elite.annual": { tier: "elite", name: "Elite Annual" },

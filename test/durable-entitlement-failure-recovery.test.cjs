@@ -130,7 +130,7 @@ test("server enforces durable persistence on /api/subscriptions/verify, /apple-w
   const txJws = signEs256({
     bundleId: "com.beyondrep.app",
     environment: "Production",
-    productId: "com.beyondrep.pro.monthly",
+    productId: "com.beyondrep.pro.month",
     transactionId: "tx_srv_1",
     originalTransactionId: "tx_srv_1",
     expiresDate: futureMs,

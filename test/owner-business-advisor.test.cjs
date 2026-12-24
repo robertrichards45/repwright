@@ -34,7 +34,7 @@ test("StoreKit purchase/restore bridge and Owner businessSummary are wired end-t
   assert.match(swift, /signedTransactionInfo.*jwsRepresentation/);
   assert.match(mobileApp, /case 'storekitPurchase':/);
   assert.match(mobileApp, /case 'storekitRestore':/);
-  assert.match(app, /data-storekit-buy="com\.beyondrep\.pro\.monthly"/);
+  assert.match(app, /data-storekit-buy="com\.beyondrep\.pro\.month"/);
   assert.match(app, /id="storekitRestoreBtn"/);
   assert.match(srv, /buildBusinessSummary\(/);
 });
@@ -44,7 +44,7 @@ test("buildCommandCenterData, answerOwnerAdvisorQuestion, and RWOwnerCommandCent
     period: "30d",
     entitlementsSummary: {
       subscriptions: [
-        { subject: "u1", tier: "pro", status: "active", productId: "com.beyondrep.pro.monthly" },
+        { subject: "u1", tier: "pro", status: "active", productId: "com.beyondrep.pro.month" },
         { subject: "u2", tier: "elite", status: "active", productId: "com.beyondrep.elite.monthly", familyShared: true },
       ],
       grants: [{ id: "g1", subject: "f1", tier: "elite", kind: "lifetime", status: "active", reason: "Founding tester" }],
