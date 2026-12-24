@@ -113,11 +113,12 @@ test("a double tap on Start opens one call", async () => {
   assert.strictEqual(h.tracks.filter(t => !t.stopped).length, 1);
 });
 
-// RW-35.03: measured heart rate is labelled as Apple Health, typed or spoken values as entered.
+// RW-35.03: measured heart rate is labelled by its actual source, typed or spoken values as entered.
 test("heart-rate source is shown wherever heart rate is shared", () => {
   const src = readFileSync(require.resolve("../public/app.js"), "utf8");
   assert.match(src, /row\.hrSource="health"/);
-  assert.match(src, /\(Apple Health\)" : " \(entered\)"/);
+  assert.match(src, /set\.hrSource === "health" \? " \(Apple Health\)" : set\.hrSource === "watch" \? " \(Apple Watch\)" : " \(entered\)"/);
+  assert.match(src, /z\.hr && z\.hrSource === "watch" \? " · from Apple Watch"/);
   assert.match(src, /dataset\.in === "hr"\) \{[^}]*delete z\.hrSource/);
 });
 
