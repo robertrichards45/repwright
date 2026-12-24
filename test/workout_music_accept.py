@@ -681,37 +681,10 @@ async def guided_wake_while_music_plays(browser, warmup=False, leave_train=False
         await ctx.close()
         return
     if warmup:
-        await page.clock.install()
-        await page.get_by_role("button",name="Start warm-up timer",exact=True).click()
         snapshot=await page.evaluate("()=>RWDB.get('kv','active')")
-        assert snapshot["phaseTimer"]["target"]==300
-        await page.evaluate("()=>{musicWarmupSpeech.length=0}")
-        if leave_train:
-            await page.evaluate("()=>{location.hash='today'}")
-            await page.clock.run_for(200)
-        await page.clock.fast_forward(300500)
-        await page.clock.run_for(1800)
-        if leave_train:
-            await page.evaluate("()=>{location.hash='train'}")
-            await page.clock.run_for(2000)
-            assert not await page.evaluate("()=>musicWarmupSpeech.filter(x=>x.includes('timer’s up'))")
-            assert not await page.evaluate("()=>wakeGuidedTrace.some(m=>m.type==='guidedListen')")
-            assert await page.evaluate("()=>RWDB.get('kv','active')")==snapshot
-            assert not outside,outside
-            await ctx.close()
-            return
-        if protected_phase:
-            await expect(page.locator("#phaseReached")).to_contain_text("Chime skipped to protect music")
-            assert await page.evaluate("()=>musicFiles.length===1")
-        await expect(page.locator("#guidedStatus")).to_contain_text("Next up, Barbell bench press")
-        said=await page.evaluate("()=>musicWarmupSpeech.filter(x=>x.includes('timer’s up'))")
-        expected_count=0 if chosen_with_readback or protected_phase and chosen_without_device else 1
-        assert said==["Warm-up timer’s up. Next, Barbell bench press."]*expected_count,await page.evaluate("()=>musicWarmupSpeech")
+        assert snapshot.get("phaseTimer") is None, "strength warm-up must not create a phase timer"
+        assert await page.get_by_role("button",name="Start warm-up timer",exact=True).count()==0
         assert await page.evaluate("()=>!playingTestMusic.paused&&testMusicPauses===0")
-        assert not await page.evaluate("()=>wakeGuidedTrace.some(m=>m.type==='guidedListen')")
-        assert await page.evaluate("()=>RWDB.get('kv','active')")==snapshot
-        await page.clock.run_for(3000)
-        assert await page.evaluate("()=>musicWarmupSpeech.filter(x=>x.includes('timer’s up')).length")==expected_count
         assert not outside,outside
         await ctx.close()
         return
@@ -905,9 +878,13 @@ async def guided_wake_while_music_plays(browser, warmup=False, leave_train=False
         print("PASS final spoken set and exercise-only feedback over local music")
         return
     if journey:
-        await page.clock.install()
-        await page.evaluate("()=>{window.simulateIOSRecordingRoute=true;musicWarmupSpeech.length=0;}")
-        await page.get_by_role("button",name="Start warm-up timer",exact=True).click()
+        snapshot=await page.evaluate("()=>RWDB.get('kv','active')")
+        assert snapshot.get("phaseTimer") is None, "strength warm-up must not create a phase timer"
+        assert await page.get_by_role("button",name="Start warm-up timer",exact=True).count()==0
+        assert await page.evaluate("()=>!playingTestMusic.paused&&testMusicPauses===0")
+        assert not outside,outside
+        await ctx.close()
+        return
         await page.clock.fast_forward(300500)
         await page.clock.run_for(1800)
         await expect(page.locator("#guidedStatus")).to_contain_text("Next up, Barbell bench press")

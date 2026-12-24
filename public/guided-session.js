@@ -240,7 +240,13 @@ window.RWGuidedSession = (() => {
     const available = () => enabled() && (!session.conversation || !!session.localTurn);
     const canListen = () => !!window.RW_NATIVE?.guidedCoach;
     const micMuted = () => !!state().S.settings.coachMicMuted;
-    const heartRateOn = () => enabled() && session.askHeartRate && !session.quiet && api.automaticHeartRate?.() !== true;
+    // Apple Watch/Health import owns cardio heart rate when it is enabled.
+    // Do not open a competing spoken/manual BPM prompt in that mode; the
+    // saved workout will be filled from the watch samples after finishing.
+    const healthHeartRateOn = () => window.RW_NATIVE?.heartRateAuto === true &&
+      state().S?.settings?.autoHeartRateSince;
+    const heartRateOn = () => enabled() && session.askHeartRate && !session.quiet &&
+      !healthHeartRateOn() && api.automaticHeartRate?.() !== true;
     const audioReady = () => {
       const {S,SERVER} = state();
       return SERVER.online && SERVER.ai && SERVER.provider === "openai" && !(SERVER.disabled || []).includes("cloud-voice") && S.settings.aiConsent === true &&

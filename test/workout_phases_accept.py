@@ -28,7 +28,7 @@ async def saved_set_survives_partial_exercise_skip(browser):
         return put(store,key,data);
       };
     }""")
-    await page.get_by_role("button",name="Add set",exact=True).click()
+    await page.locator('button[data-act="addSet"][data-ei="0"]').click()
     await page.wait_for_function("()=>typeof window.releaseFixtureAddSet==='function'")
     first_load=page.locator('[data-in=w][data-ei="0"][data-si="0"]')
     await expect(first_load).to_be_disabled()
@@ -122,7 +122,7 @@ async def main():
         await page.get_by_role("button",name="Add exercise",exact=True).click()
         await page.locator("#pickSafe").uncheck();await page.locator("#pickQ").fill("Barbell bench press")
         await page.locator('#pickList [data-pick="barbell-bench-press"]').first.click()
-        await page.get_by_role("button",name="Add set",exact=True).click()
+        await page.locator('button[data-act="addSet"][data-ei="0"]').click()
         # Timer and editing controls sit under "Timer and options" on the warm-up and cool-down cards.
         await page.evaluate("()=>{for(const p of ['warmup','cooldown'])sessionStorage.setItem('br-phase-options-'+p,'1');document.querySelectorAll('details[data-phase-options]').forEach(d=>d.open=true)}")
         g=page.locator("#view:has([data-phase-card])")
@@ -150,6 +150,14 @@ async def main():
         await g.get_by_role("button",name="Undo warm-up record").click()
         await expect(g.locator("#phaseMinutes_warmup")).to_be_visible()
         await expect(g.get_by_text("Rehearse Barbell bench press",exact=False)).to_be_visible()
+        # A strength-only warm-up stays timerless. Exercise the phase timer
+        # with an explicit cardio warm-up, including the mixed-session case.
+        await page.evaluate("""async()=>{
+          const w=await RWDB.get('kv','active');
+          w.phaseActivities={version:1,warmup:'spin-bike-steady'};
+          await RWDB.put('kv','active',w);
+        }""")
+        await page.reload()
         await g.locator("#phaseTarget_warmup").fill("1")
         await g.get_by_role("button",name="Start warm-up timer").click()
         await expect(g.locator("#phaseClock")).to_be_visible()
