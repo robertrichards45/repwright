@@ -7,7 +7,7 @@ test('warm-up phase timer is exposed only for cardio sessions',()=>{
  assert.equal(P.phaseTimerAllowed(workout(),'warmup','upper'),false);
  assert.equal(P.phaseTimerAllowed({exercises:[{kind:'cardio',sets:[{min:'10'}]}]},'warmup','cardio'),true);
  assert.equal(P.phaseTimerAllowed({exercises:[{kind:'strength',sets:[{t:'n'}]}],phaseActivities:{version:1,warmup:'spin-bike-steady'}},'warmup','full'),true,'an explicit cardio warm-up works in a mixed session');
- assert.equal(P.phaseTimerAllowed({exercises:[{kind:'strength',sets:[{t:'n'}]}],phaseItems:{version:1,warmup:[{kind:'cardio',sets:[{min:'5'}]}]}},'warmup','full'),true,'a saved cardio warm-up row works in a mixed session');
+ assert.equal(P.phaseTimerAllowed({exercises:[{kind:'strength',sets:[{t:'n'}]}],phaseItems:{version:1,warmup:[{kind:'cardio',sets:[{min:'5'}]}]}},'warmup','full'),false,'saved cardio warm-up rows use their exact row timer, not a whole-phase timer');
  assert.equal(P.phaseTimerAllowed({exercises:[{kind:'strength',sets:[{t:'n'}]}],authoredWarmup:{version:1,steps:[{kind:'warmup',name:'Bike',type:'cardio'}]}},'warmup','full'),true,'an authored cardio warm-up works in a mixed session');
  assert.equal(P.phaseTimerAllowed({exercises:[{kind:'strength',sets:[{t:'n'}]}]},'warmup','full'),false,'generated strength guidance stays timerless');
  assert.equal(P.phaseTimerAllowed({exercises:[{kind:'strength',sets:[{t:'n'}]}]},'cooldown','upper'),true);

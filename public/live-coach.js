@@ -15,7 +15,7 @@ window.RWLiveCoach = (() => {
   const carried = {turns:[], at:0};
 
   function open({sheet, closeSheet, context, style, voice, intensity, adult, voiceSetting, passcode, unavailable, deviceAccessEnabled=false, deviceAccessRequired=false, getLiveStartBlock = null, refreshForegroundHealth = null, emergencyPaused = null, refreshEmergencyPause = null, explicitStartOnly = false, previewOnly = false,
-    previewAvailable = true, replyAudioAvailable = previewAvailable, changeTurn = null, onUnifiedTool = null, onEnd = null, deviceRoutineReadback = false, allowDeviceFallback = false, speechTurn, commandTurn, pairedReadback, savedPortionForm, typedAssistanceForm, typedRestFollowing, typedTimedSet, typedNumberedSide, typedSetRest, typedNamedSwap, pendingCommand, feedback, lastSetFeedback, setCapture, traceEvent, onRealtimeTurn, onDeviceCheckIn = !!speechTurn, native, onSelection, onDispose, onAudioReleased, onVoiceStarting, autoStart = false, wakeStart = false, trailingCommand = null, wakeOrdinarySet, wakeShortcutAllowed, scopedFeedbackPeerMute, mayStart = () => true, onVoiceConsent, useText, planReview, coachName = "Coach"}) {
+    previewAvailable = true, replyAudioAvailable = previewAvailable, changeTurn = null, onUnifiedTool = null, onEnd = null, deviceRoutineReadback = false, allowDeviceFallback = false, speechTurn, commandTurn, pairedReadback, savedPortionForm, typedAssistanceForm, typedRestFollowing, typedTimedSet, typedNumberedSide, typedSetRest, typedNamedSwap, pendingCommand, feedback, lastSetFeedback, setCapture, onTranscript = null, traceEvent, onRealtimeTurn, onDeviceCheckIn = !!speechTurn, native, onSelection, onDispose, onAudioReleased, onVoiceStarting, autoStart = false, wakeStart = false, trailingCommand = null, wakeOrdinarySet, wakeShortcutAllowed, scopedFeedbackPeerMute, mayStart = () => true, onVoiceConsent, useText, planReview, coachName = "Coach"}) {
     const catalog = window.RWGuided;
     const styles = catalog?.styleLabels || window.RWPersonalities?.labels || {motivational:"Motivational"};
     const voices = catalog?.voices || ["marin","cedar","coral","verse","sage"];
@@ -174,6 +174,11 @@ window.RWLiveCoach = (() => {
       history.splice(0, Math.max(0, history.length - 10));
       carried.at = Date.now();
       try { window.RWMemoryClient?.recordTurns?.([{role, content:trimmed, channel:"voice"}], {channel:"voice", autoExtract:role === "user"})?.catch?.(()=>{}); } catch {}
+    }
+    function saveTranscript(role, content, id) {
+      const text=typeof content==="string"?content.trim().slice(0,600):"";
+      if(!text)return;
+      try { onTranscript?.({role,content:text,id:typeof id==="string"?id:undefined}); } catch {}
     }
     function controls() {
       const target = feedback?.get();
@@ -1490,7 +1495,7 @@ window.RWLiveCoach = (() => {
               if(key&&current.seenOutputTranscripts.has(key))break;
               if(key){current.seenOutputTranscripts.add(key);if(current.seenOutputTranscripts.size>100)current.seenOutputTranscripts.delete(current.seenOutputTranscripts.values().next().value);}
               actualRealtimeTurn("assistant",data.transcript);
-              remember("assistant", data.transcript); break;
+              remember("assistant", data.transcript); saveTranscript("assistant",data.transcript,data.response_id); break;
             }
             // What the athlete said, so a restarted call knows both sides, not only Coach's replies.
             case "conversation.item.input_audio_transcription.completed": {
@@ -1508,7 +1513,8 @@ window.RWLiveCoach = (() => {
               if (slot) { slot.content = text; slot.at = Date.now(); delete slot.itemId; carried.at = Date.now();
                 try { if (text) window.RWMemoryClient?.recordTurns?.([{role:"user", content:text, channel:"voice"}], {channel:"voice", autoExtract:true})?.catch?.(()=>{}); } catch {}
               }
-              else remember("user", text);
+              else { remember("user", text); saveTranscript("user",text,data.item_id); }
+              if(slot) saveTranscript("user",text,data.item_id);
               break;
             }
             // Coach-modification directive: the model passes words back; the app validates, proposes and saves.

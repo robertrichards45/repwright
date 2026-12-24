@@ -380,7 +380,9 @@
   // opening, or a cardio session. The row-specific controls handle everything else.
   function phaseTimerAllowed(workout,phase,category='general',canUseActivity){
     if(phase==='cooldown')return true;
-    if(phase!=='warmup'||authoredWarmup(workout))return false;
+    if(phase!=='warmup')return false;
+    const authored=authoredWarmup(workout);
+    if(authored)return !!authored.steps?.some(step=>String(step.type||'').trim().toLowerCase()==='cardio');
     const selected=phaseActivity(workout,phase),routine=phaseRoutine(workout,phase);
     const exercises=Array.isArray(workout?.exercises)?workout.exercises.filter(e=>e&&!e.skipped):[];
     return !!(routine&&routine.every(({id})=>!canUseActivity||canUseActivity(id)))||!!(selected&&(!canUseActivity||canUseActivity(selected)))||
