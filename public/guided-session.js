@@ -240,7 +240,7 @@ window.RWGuidedSession = (() => {
     const available = () => enabled() && (!session.conversation || !!session.localTurn);
     const canListen = () => !!window.RW_NATIVE?.guidedCoach;
     const micMuted = () => !!state().S.settings.coachMicMuted;
-    const heartRateOn = () => enabled() && session.askHeartRate && !session.quiet;
+    const heartRateOn = () => enabled() && session.askHeartRate && !session.quiet && api.automaticHeartRate?.() !== true;
     const audioReady = () => {
       const {S,SERVER} = state();
       return SERVER.online && SERVER.ai && SERVER.provider === "openai" && !(SERVER.disabled || []).includes("cloud-voice") && S.settings.aiConsent === true &&

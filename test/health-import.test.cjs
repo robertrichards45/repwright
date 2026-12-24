@@ -66,3 +66,49 @@ test("imported workouts survive a sealed backup and the restore checks", async (
   const saved = await add({app:"Repwright", version:1, state:{settings:{units:"lb"}}, programs:[], sessions}, digest);
   assert.equal(await verify(JSON.parse(JSON.stringify(saved)), digest), "checked");
 });
+
+// Evaluate the actual active-workout import implementation with a controlled
+// Health bridge and a compare-and-put store, not a duplicate algorithm.
+function activeHeartHarness({watch=false, bpm=145, hold=false}={}) {
+  const vm=require("node:vm"), fs=require("node:fs"), app=fs.readFileSync(require.resolve("../public/app.js"),"utf8");
+  const source=app.slice(app.indexOf("const heartRateImports = new Set();"),app.indexOf("async function importHeartRate("));
+  const time=Date.now(), row={id:"round",done:true,at:time-1000,min:"1.50",interval:{work:30,recovery:60}};
+  const earlier={id:"previous",done:true,at:time-92000,min:"1"};
+  const exercise={uid:"bike",exId:"bike",kind:"cardio",sets:[earlier,row]};
+  const workout={id:"current",start:time-200000,exercises:[exercise]}, settings={autoHeartRateSince:time-200000};
+  // The earlier round already has a verified measurement.
+  earlier.hr="120";
+  const requests=[]; let persisted=structuredClone(workout), writes=0, release;
+  const context=vm.createContext({window:{},document:{hidden:false,querySelector:()=>null},ACTIVE:workout,S:{settings},Date,
+    healthHeartRate:()=>!!settings.autoHeartRateSince, watchHr:watch?{id:"current",samples:[
+      [time-93000,200],[time-91000,140],[time-81000,160],[time-81000,160],[time,210]]}:null,
+    guidedWrite:false,workoutPhaseWrite:false,finishingWorkout:false,equipmentTodayWrite:false,
+    waitForLocalActiveWrites:async()=>{},guidedWorkoutKey:JSON.stringify,route:()=>"train",render(){},queueOtherWindowRefresh(){},
+    heartRateRequest:async request=>{requests.push(request);if(hold)await new Promise(r=>release=r);return {bpm};},
+    RWDB:{get:async(_,key)=>structuredClone(key==="state"?{settings}:persisted),
+      compareAndPutActive:async(expected,next,{lease,expectedWarmupState})=>{
+        if(JSON.stringify(persisted)!==expected||JSON.stringify({settings})!==expectedWarmupState||!lease())return false;
+        writes++;persisted=structuredClone(next);return true;
+      }}
+  });
+  vm.runInContext(source,context);
+  return {row,exercise,workout,settings,requests,time,context,release:()=>release?.(),writes:()=>writes,persisted:()=>persisted,
+    scan:async()=>{vm.runInContext("maybeSyncActiveHeartRate()",context);await new Promise(r=>setImmediate(r));}};
+}
+test("active cardio imports only its measured round from Health and durably saves it",async()=>{
+  const h=activeHeartHarness();await h.scan();
+  assert.deepEqual(JSON.parse(JSON.stringify(h.requests)),[{type:"importHeartRate",from:h.time-91000,to:h.time-1000}]);
+  assert.equal(h.writes(),1);assert.equal(h.row.hr,"145");assert.equal(h.persisted().exercises[0].sets[1].hrSource,"health");
+});
+test("same-workout live Watch samples average only the exact round and ignore duplicate/stale samples",async()=>{
+  const h=activeHeartHarness({watch:true});await h.scan();
+  assert.equal(h.requests.length,0);assert.equal(h.row.hr,"150");assert.equal(h.row.hrSource,"watch");
+});
+test("missing measurement, active interval, revoked consent or changed workout never writes a reading",async()=>{
+  let h=activeHeartHarness({bpm:0});await h.scan();assert.equal(h.writes(),0);assert.equal(h.row.hr,undefined);
+  h=activeHeartHarness();h.workout.interval={};await h.scan();assert.equal(h.requests.length,0);
+  h=activeHeartHarness();h.settings.autoHeartRateSince=h.time-30000;await h.scan();assert.equal(h.requests.length,0);
+  h=activeHeartHarness({hold:true});await h.scan();h.settings.autoHeartRateSince=0;h.release();await new Promise(r=>setImmediate(r));assert.equal(h.writes(),0);
+  h=activeHeartHarness({hold:true});await h.scan();h.context.ACTIVE={id:"other"};h.release();await new Promise(r=>setImmediate(r));assert.equal(h.writes(),0);
+  h=activeHeartHarness({hold:true});await h.scan();h.row.hr="161";h.release();await new Promise(r=>setImmediate(r));assert.equal(h.writes(),0);assert.equal(h.row.hr,"161");
+});

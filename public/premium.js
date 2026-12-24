@@ -3298,9 +3298,12 @@ window.RWPremium = (() => {
     function protectAppleMusicAtTimerFallback(signal,stillOwned){
       const proof=staleAppleTimerObservation();
       if(!proof||signal?.aborted||stillOwned?.()===false)return Promise.resolve(false);
-      const id="timer-music-"+Date.now()+"-"+(++appleTimerSequence), sequence=appleMusicSequence, fileEpoch=musicEpoch;
-      const owns=()=>!signal?.aborted&&stillOwned?.()!==false&&
-        staleAppleTimerObservation()===proof&&appleMusicSequence===sequence&&musicEpoch===fileEpoch;
+      const id="timer-music-"+Date.now()+"-"+(++appleTimerSequence), sequence=appleMusicSequence, fileEpoch=musicEpoch, mixEpoch=appleMusicMixEpoch;
+      const sameScope=()=>!signal?.aborted&&stillOwned?.()!==false&&
+        route()==="train"&&!document.hidden&&state().ACTIVE?.id===proof.workout&&state().ACTIVE?.start===proof.start&&
+        proof.source===defaultMusicSource()&&proof.bridge===window.ReactNativeWebView&&
+        appleMusicSequence===sequence&&musicEpoch===fileEpoch&&appleMusicMixEpoch===mixEpoch;
+      const owns=()=>sameScope()&&staleAppleTimerObservation()===proof;
       return new Promise(resolve=>{
         let settled=false,timer;
         function finish(protect){
@@ -3315,13 +3318,21 @@ window.RWPremium = (() => {
           if(result?.id!==id)return;
           // A newer foreground request may now own playback. This probe
           // cannot invalidate it or authorize the timer's second player.
-          if(!owns())return finish(true);
+          if(!owns()){
+            // If the ordinary passive status refresh already verified a pause
+            // in this exact scope, respect it. A changed/superseded scope is
+            // never permission to take a new audio route.
+            return finish(!(sameScope()&&!appleAudioObservedPlaying&&!appleMusicMixProof));
+          }
           if(result.ok===true&&result.state==="playing"){
             appleMusicMixProof={...proof,at:Date.now()};
             return finish(true);
           }
           if(result.ok===true&&["paused","stopped"].includes(result.state)){
             appleMusicMixProof=null;
+            appleAudioObservedPlaying=false;
+            appleAudioPendingUntil=0;
+            window.dispatchEvent?.(new CustomEvent("rw-apple-music-protection",{detail:{state:result.state}}));
             return finish(false);
           }
           finish(true);
@@ -3339,7 +3350,15 @@ window.RWPremium = (() => {
     window.addEventListener("hashchange",invalidateAppleMusicMix);
     window.addEventListener("pagehide",invalidateAppleMusicMix);
     window.addEventListener("storage",event=>{if(event.key===musicSourceKey)invalidateAppleMusicMix();});
-    let appleAutoSequence=0;
+    let appleAutoSequence=0, appleAudioObservedPlaying=false, appleAudioCheckInFlight=false, appleAudioPendingUntil=0;
+    // Keep the mixing policy until the system player itself confirms a stop,
+    // even if an older native build reports false from its generic audio probe.
+    // Poll only while playback has actually been seen; this is not a Play retry.
+    if(typeof setInterval==="function")setInterval(()=>{
+      if(!appleAudioObservedPlaying||appleAudioCheckInFlight||document.hidden||musicPanel?.isConnected||!appleMusicAvailable())return;
+      appleAudioCheckInFlight=true;
+      void requestAppleMusic("status",{auto:true}).finally(()=>{appleAudioCheckInFlight=false;});
+    },10000);
     function requestAppleMusic(action,options={},signal){
       if(!appleMusicAvailable()||document.hidden||signal?.aborted)return Promise.resolve({ok:false,reason:"unavailable"});
       // The music sheet's own refresh (on open and every 2 seconds) only looks: it never supersedes a real request,
@@ -3352,6 +3371,21 @@ window.RWPremium = (() => {
         const currentMusicRequest=()=>seq===appleMusicSequence&&epoch===appleMusicMixEpoch&&
           source===defaultMusicSource()&&bridge===window.ReactNativeWebView&&appleMusicAvailable()&&!document.hidden;
         if(action!=="authorize"&&!auto)appleMusicMixProof=null;
+        const startsPlayback=["search","play","resume","playlist"].includes(action);
+        const protect=state=>{
+          if(state==="starting")appleAudioPendingUntil=Date.now()+3000;
+          else{
+            if(state!=="playing"&&!["pause","stop"].includes(action)&&Date.now()<appleAudioPendingUntil)return;
+            appleAudioPendingUntil=0;
+            appleAudioObservedPlaying=state==="playing";
+            if(!appleAudioObservedPlaying)appleMusicMixProof=null;
+          }
+          window.dispatchEvent(new CustomEvent("rw-apple-music-protection",{detail:{state,explicit:["pause","stop"].includes(action)}}));
+        };
+        // A deliberate playback request can be followed immediately by Done,
+        // before iOS answers or its generic audio probe catches up. Mixing is
+        // safe during that bounded handoff and does not issue another play.
+        if(startsPlayback)protect("starting");
         let timer,settled=false;
         function finish(result){
           if(settled)return;settled=true;
@@ -3360,13 +3394,20 @@ window.RWPremium = (() => {
           // A request acknowledgement is not playback. Accept only a
           // current observed playing state, never a stale or paused receipt.
           const sameMusicRequest=()=>source!=="files"&&currentMusicRequest();
+          // Audio mixing observes the system player even if the user has
+          // changed the default source to local files. There is no playback
+          // command here, just a current and permission-checked observation.
+          if(result?.ok===true&&currentMusicRequest()&&!signal?.aborted){
+            if(result.state==="playing")protect("playing");
+            else if(!startsPlayback&&["paused","stopped"].includes(result.state))protect(result.state);
+          }
           if(result?.ok===true&&sameMusicRequest()&&!signal?.aborted){
             if(result.state==="playing"&&!["authorize","pause","stop"].includes(action))
               appleMusicMixProof={bridge,source,at:Date.now(),workout:state().ACTIVE?.id,start:state().ACTIVE?.start};
             // Native Play/Resume can acknowledge before audio is actually
             // playing. Check exactly once, after the accepted foreground
             // action. Do not retry Play or infer playback from its reply.
-            else if(route()==="train"&&["search","play","resume"].includes(action)&&
+            else if(route()==="train"&&["search","play","resume","playlist"].includes(action)&&
                     ["starting","paused","stopped","other"].includes(result.state)){
               const acknowledgedAt=Date.now();
               applePlaybackFollowup=setTimeout(()=>{
@@ -3597,13 +3638,16 @@ window.RWPremium = (() => {
           appleStatus.textContent=action==="authorize"?"Waiting for iPhone music permission…":
             action==="search"?"Looking in your music library…":action==="status"?"Checking playback…":"Contacting Apple Music…";
           try{
-            const result=await requestAppleMusic(action,action==="search"?{kind,term}:{},panelLife.signal);
+            // Done dismisses the controls, not a playback action already sent.
+            // Let that accepted request establish the actual audio observation.
+            const playbackAction=["search","play","resume"].includes(action);
+            const result=await requestAppleMusic(action,action==="search"?{kind,term}:{},playbackAction?undefined:panelLife.signal);
+            if(result.ok&&playbackAction){
+              window.dispatchEvent(new Event("rw-music-started"));
+              appleMusicSelected=true;
+              if(musicPlayer&&!musicPlayer.paused)pauseWorkoutFile();
+            }
             if(dialog.isConnected&&!panelLife.signal.aborted){
-              if(result.ok&&["search","play","resume"].includes(action)){
-                window.dispatchEvent(new Event("rw-music-started"));
-                appleMusicSelected=true;
-                if(musicPlayer&&!musicPlayer.paused)pauseWorkoutFile();
-              }
               appleStatus.textContent=appleMusicMessage(result,action);
               const settingsButton=$("#rwAppleSettings",dialog);
               if(settingsButton)settingsButton.hidden=!["permission","restricted"].includes(result?.reason);
@@ -3667,7 +3711,8 @@ window.RWPremium = (() => {
           if(typeof term==="function")term=term();
           busy=true;
           try{
-            const r=await requestAppleMusic(action,{term,auto},panelLife.signal);
+            const playbackAction=["play","resume","playlist"].includes(action);
+            const r=await requestAppleMusic(action,{term,auto},playbackAction?undefined:panelLife.signal);
             if(r?.ok&&["play","resume","next","previous","playlist"].includes(action)){appleMusicSelected=true;if(musicPlayer&&!musicPlayer.paused)pauseWorkoutFile();}
             if(!r?.ok&&action!=="status")appleStatus.textContent=appleMusicMessage(r,action);
             if(r?.ok&&action!=="playlists"){const st=r.title===undefined?await requestAppleMusic("status",{},panelLife.signal):r;show(st?.ok?{...st,title:st.title||""}:st);}

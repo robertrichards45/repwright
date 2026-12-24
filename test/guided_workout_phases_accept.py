@@ -443,6 +443,12 @@ async def natural_interval_offers_optional_cooldown(browser, mode):
     await page.get_by_label("Ask for my heart rate during cardio",exact=True).uncheck()
     await page.get_by_role("button",name="Start guided workout",exact=True).click()
     await page.locator("#ex-bike").get_by_role("button",name="Start intervals",exact=True).click()
+    # The manual start is an asynchronous IndexedDB compare-and-put; wait for
+    # both the exact persisted and mounted clock before advancing test time.
+    await page.wait_for_function("""async()=>{
+      const live=window.__rw.state.ACTIVE?.interval, saved=(await RWDB.get('kv','active'))?.interval;
+      return !!live&&live.phase==='work'&&JSON.stringify(live)===JSON.stringify(saved);
+    }""")
     status=page.locator("#guidedStatus")
     await expect(status).to_contain_text("Spin bike")
     if mode=="panel":
@@ -1603,7 +1609,9 @@ async def main():
         await start_prescribed_voice()
         played=await phase_page.evaluate("window.phaseSpeech")
         assert len(played)==1 and played[0]["voice"]=="Installed test voice", played
+        # Naming the warm-up's movements comes with the warm-up changes in #1174, not in this branch.
         assert "optional target is 3 minutes" in played[0]["text"] and "Private fixture" not in played[0]["text"], played
+        assert "start warm-up" in played[0]["text"] and "skip warm-up" in played[0]["text"], played
         await phase_page.evaluate("()=>{window.phaseSpeech=[]}")
         await phase_page.get_by_role("button",name="Talk to Coach",exact=True).first.click()
         private_panel=phase_page.get_by_role("dialog")

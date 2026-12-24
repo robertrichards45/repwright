@@ -851,7 +851,7 @@ async def main(combined_only=False, voice_pair=None, rest_lease_only=False):
         paused_cardio=await read()
         assert paused_cardio["interval"]["pausedMs"]>0
         assert paused_cardio=={**before,"interval":{**before["interval"],
-            "end":0,"pausedMs":paused_cardio["interval"]["pausedMs"]}}
+            "end":0,"pausedMs":paused_cardio["interval"]["pausedMs"],"hrSpanInterrupted":True}}
         assert await cancellations()==before_native
         await say("Resume interval timer")
         await expect(status).to_contain_text("Resume the paused cardio interval?")
@@ -868,7 +868,7 @@ async def main(combined_only=False, voice_pair=None, rest_lease_only=False):
         await interval_card.get_by_role("button",name="Make this change",exact=True).click()
         await expect(chat.locator(".msg.a").last).to_contain_text("Cardio interval resumed.")
         resumed_cardio=await read()
-        assert resumed_cardio=={**before,"interval":{**before["interval"],"end":resumed_cardio["interval"]["end"]}}
+        assert resumed_cardio=={**before,"interval":{**before["interval"],"end":resumed_cardio["interval"]["end"],"hrSpanInterrupted":True}}
         assert resumed_cardio["interval"]["end"]>0 and await cancellations()==after_reload_native
 
         # Freeze the exact running deadline once; neither a reload nor the
