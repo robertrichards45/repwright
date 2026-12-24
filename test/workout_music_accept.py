@@ -516,12 +516,13 @@ async def guided_wake_while_music_plays(browser, warmup=False, leave_train=False
     page=await ctx.new_page()
     await page.goto(BASE+"/#train")
     await page.wait_for_function("()=>!!window.__rw?.state.S")
-    await page.evaluate("""async ([spoken,workingRest,effortMusic,cooldown,chosenWithoutDevice,retryNearRestEnd,intervalIdentity,finishMusic,chosenWithReadback,exerciseOnly,cachedReceipt])=>{
+    await page.evaluate("""async ([spoken,workingRest,effortMusic,cooldown,chosenWithoutDevice,retryNearRestEnd,intervalIdentity,finishMusic,chosenWithReadback,exerciseOnly,cachedReceipt,cardioWarmup])=>{
       const s=window.__rw.state.S,n=Date.now();
       s.voiceEngine=(chosenWithoutDevice||chosenWithReadback||cachedReceipt)?'coral':'device';
       Object.assign(s.settings,{coachWakeEnabled:true,coachMicMuted:false,guideAutoStart:false,guideSpoken:spoken,guideEffort:effortMusic||exerciseOnly,guideEachSetFeedback:effortMusic,
         deviceRoutineReadback:spoken&&!chosenWithoutDevice,deviceVoiceFallback:exerciseOnly!=="selected",vibrate:workingRest});
       if(cachedReceipt) Object.assign(s.settings,{aiConsent:true,aiConsentProvider:"openai"});
+      if(cardioWarmup)s.profile={...s.profile,equipment:[...new Set([...(s.profile?.equipment||[]),'bk'])],limits:[]};
       await RWDB.put('kv','state',s);
       const roundCount=typeof intervalIdentity==='string'&&intervalIdentity.startsWith('rounds'), one=intervalIdentity==='rounds-final';
       const bike={uid:'bike',exId:'spin-bike-intervals',name:intervalIdentity==='private'?'My private cardio drill':'Spin bike — intervals',kind:'cardio',
@@ -529,12 +530,12 @@ async def guided_wake_while_music_plays(browser, warmup=False, leave_train=False
           [{id:'past',t:'n',done:true,at:n-10000},{id:'round',t:'n',done:false},...(one?[]:[{id:'future',t:'n',done:false}])]:[{id:'round',t:'n',done:false}]};
       const interval=intervalIdentity?{clockId:'wake-read-cardio',work:30,recovery:60,exercise:bike.uid,
         exId:bike.exId,sets:roundCount?(one?['past','round']:['past','round','future']):['round'],index:roundCount?1:0,phase:'work',end:n+(['near','rounds-near'].includes(intervalIdentity)?6500:27000)}:null;
-      await RWDB.put('kv','active',{id:'guided-music',name:'Workout',start:n-10000,swaps:[],
+      await RWDB.put('kv','active',{id:'guided-music',name:'Workout',start:n-10000,swaps:[],...(cardioWarmup?{phaseActivities:{version:1,warmup:'spin-bike-steady'}}:{}),
         ...(interval?{interval}:{}),exercises:[...(interval?[bike]:[]),{uid:'bench',exId:'barbell-bench-press',name:'Barbell bench press',kind:'strength',
         target:{sets:effortMusic?3:workingRest?2:1,reps:'8',rest:retryNearRestEnd?19:workingRest?30:60},
         sets:[{id:'bench-set',t:'n',done:cooldown||finishMusic,...(cooldown||finishMusic?{at:n-2000,w:'135',r:'8',u:'lb'}:{})},...(workingRest||effortMusic?[{id:'bench-next',t:'n',done:false}]:[]),
           ...(effortMusic?[{id:'bench-third',t:'n',done:false}]:[])]}]});
-    }""",[warmup or working_rest or effort_music or journey or cooldown or next_identity or interval_identity or finish_music or exercise_only,working_rest or journey,effort_music or journey,cooldown,chosen_without_device,retry_near_rest_end,interval_identity,finish_music,chosen_with_readback,exercise_only,cached_receipt])
+    }""",[warmup or working_rest or effort_music or journey or cooldown or next_identity or interval_identity or finish_music or exercise_only,working_rest or journey,effort_music or journey,cooldown,chosen_without_device,retry_near_rest_end,interval_identity,finish_music,chosen_with_readback,exercise_only,cached_receipt,warmup or journey])
     await page.reload()
     await page.get_by_role("button",name="Guided Coach",exact=True).click()
     await page.get_by_label("Speak workout cues",exact=True).set_checked(warmup or working_rest or effort_music or journey or cooldown or next_identity or interval_identity or finish_music or exercise_only)

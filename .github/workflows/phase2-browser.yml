@@ -83,6 +83,7 @@ jobs:
             test/coach_local_schedule_accept.py \
             test/coach_chat_dedupe_accept.py \
             test/workout_review_cost_accept.py \
+            test/workout_review_recovery_accept.py \
             test/voice_preload_accept.py \
             test/coach_preview_accept.py \
             test/voice_persistence_accept.py \

@@ -123,7 +123,7 @@ test("private Coach trace is off by default, bounded, and revocable across windo
   let value,announced=false;
   const result=vm.runInNewContext("({"+segment+"})",{
     tx(_store,_mode,callback,_extra,notify){announced||=notify;return callback({get:()=>value,put:v=>{value=v;}});},
-    req:v=>Promise.resolve(v)
+    req:v=>Promise.resolve(v),RWReport:require("../public/problem-report.js")
   }).coachTroubleshooting;
   const row={epoch:0,path:"local voice edit",status:"review offered",heard:"Change tomorrow’s workout",reply:"Tap Review"};
   assert.equal(await result("append",row),false);

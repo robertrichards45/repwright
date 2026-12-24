@@ -10,6 +10,10 @@
     idea:"Suggestion or idea",
   };
   const MAX_DESCRIPTION = 2000;
+  // Preserve a genuine transcript as written, or omit credential-like
+  // material entirely. This is a storage/privacy filter, not language routing.
+  const hasCredentialLikeText = text => typeof text !== "string" ||
+    /(?:api[ -]?key|bearer|pass(?:word|code)|access[ -]?token|secret|system prompt|sk-[a-z0-9_-]{8,})/i.test(text);
   const PLATFORMS = ["ios", "android", "desktop", "other"];
 
   const cleanText = (t, max) => String(t ?? "").replace(/[\u0000-\u0008\u000b-\u001f\u007f]/g, "").trim().slice(0, max);
@@ -71,7 +75,7 @@
     return /Windows|Macintosh|Linux|CrOS/.test(ua) ? "desktop" : "other";
   }
 
-  const api = Object.freeze({CATEGORIES, MAX_DESCRIPTION, build, validate, redact, platformOf});
+  const api = Object.freeze({CATEGORIES, MAX_DESCRIPTION, build, validate, redact, platformOf, hasCredentialLikeText});
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   else root.RWReport = api;
 })(typeof window !== "undefined" ? window : globalThis);

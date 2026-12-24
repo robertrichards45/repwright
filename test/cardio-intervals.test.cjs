@@ -80,10 +80,12 @@ function logger({fetch, tiles = 3, visualHash} = {}) {
         return [structuredClone(saved.get("kv/active")),
           [...saved].filter(([key])=>key.startsWith("sessions/")).map(([,session])=>structuredClone(session))];
       },
-      async saveWorkoutReview(id, expected, review) {
+      async saveWorkoutReview(id, expected, review, {provider,pass,lease}={}) {
         const key = "sessions/" + id;
-        const latest = saved.get(key);
-        if (!latest || JSON.stringify(latest) !== expected) return {saved:false,latest:structuredClone(latest)};
+        const latest = saved.get(key), settings=saved.get("kv/state")?.settings;
+        if (!latest || JSON.stringify(latest) !== expected || !["openai","anthropic"].includes(provider) ||
+          settings?.aiConsent!==true || settings.aiConsentProvider!==provider || (settings.aiPass||"")!==(pass||"") ||
+          typeof lease!=="function" || !lease()) return {saved:false,latest:structuredClone(latest)};
         saved.set(key,structuredClone({...latest, coachReview:review}));
         return {saved:true};
       },

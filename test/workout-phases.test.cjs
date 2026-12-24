@@ -758,3 +758,31 @@ test("named schedule rows suppress only their own summary and never create a pha
   assert.equal(P.plannedPhaseOrder({...day,items:[{kind:"rest"}]}),null);
   assert.equal(JSON.stringify(day),saved);
 });
+
+test('warm-up timing is limited to actual cardio rows and exact saved durations',()=>{
+ const w={...workout(),phaseTargets:{version:1,warmup:5},phaseItems:{version:1,warmup:[
+   {id:'row-bike',kind:'cardio',sets:[{id:'ride',min:'2.5',done:false}]},
+   {id:'row-drill',kind:'reps',sets:[{id:'r',r:'12',done:false}]},
+   {id:'row-mobility',kind:'time',sets:[{id:'hold',sec:'30',done:false}]}]}};
+ assert.equal(P.phaseTimerAllowed(w,'warmup','upper'),false);
+ assert.equal(P.phaseTimerAllowed({...w,phaseActivities:{version:1,warmup:'spin-bike-steady'}},'warmup','upper',()=>true),true);
+ assert.equal(P.phaseTimerAllowed({...w,phaseRoutines:{version:1,warmup:[{id:'spin-bike-steady',minutes:2},{id:'rowing-machine-steady',minutes:3}]}},'warmup','upper',()=>true),true);
+ assert.equal(P.phaseTimerAllowed({...w,exercises:[{kind:'cardio',sets:[{done:false}]}]},'warmup','cardio'),true);
+ assert.equal(P.phaseTimerAllowed({...w,phaseActivities:{version:1,warmup:'plank'}},'warmup','cardio'),false);
+ assert.doesNotMatch(P.renderCard(w,'warmup','upper'),/Start warm-up timer|phaseTarget_warmup/);
+ assert.throws(()=>P.startWarmupCardioRow(w,'row-drill','r',1000));
+ assert.throws(()=>P.startWarmupCardioRow(w,'row-mobility','hold',1000));
+ w.phaseTimer=P.startWarmupCardioRow(w,'row-bike','ride',1000);
+ assert.equal(w.phaseTimer.target,150);
+ assert.equal(P.timerView(w,1000).left,150);
+ w.phaseTimer=P.timerChange(w,{phase:'warmup',action:'pause'},31000);
+ assert.equal(P.timerView(w).left,120);
+ w.phaseTimer=P.timerChange(w,{phase:'warmup',action:'resume'},200000);
+ assert.equal(P.timerView(w,320000).left,0);
+ assert.match(P.timerReached(w,P.timerView(w,320000)).message,/this row/);
+ w.phaseTimer=P.timerChange(w,{phase:'warmup',action:'review'},320000);
+ assert.equal(P.timer(w).itemId,'row-bike');
+ assert.throws(()=>P.changeFields(w,{phase:'warmup',action:'performed',minutes:3,category:'upper'},320001),/exact cardio row/);
+ assert.equal(P.timerChange(w,{phase:'warmup',action:'discard'},320001),null);
+ assert.ok(w.phaseItems.warmup.every(item=>item.sets.every(row=>!row.done)));
+});

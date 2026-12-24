@@ -198,6 +198,7 @@ jobs:
             test/coach_ai_today_accept.py \
             test/coach_boolean_save_accept.py \
             test/coach_calendar_cardio_ai_accept.py \
+            test/coach_interval_edit_accept.py \
             test/coach_plan_edit_ai_accept.py \
             test/coach_full_control_ai_accept.py \
             test/rebalance_week_accept.py \
@@ -221,6 +222,7 @@ jobs:
             test/health_import_accept.py \
             test/live_activity_accept.py \
             test/live_coach_plan_confirm_accept.py \
+            test/coach_transcript_accept.py \
             test/native_update_notice_accept.py \
             test/plate_calculator_accept.py \
             test/watch_command_fuzz_accept.py \

@@ -44,6 +44,8 @@ async def main():
         await expect(warm).to_be_visible()
         order = await page.evaluate("()=>[...document.querySelectorAll('[data-phase-card],.exc[id^=ex-]')].map(x=>x.dataset.phaseCard||'exercise')")
         check(order[0] == "warmup" and order[-1] == "cooldown", f"warm-up comes first and cool-down last: {order}")
+        await expect(warm.get_by_role('button',name='Start warm-up timer',exact=True)).to_have_count(0)
+        await expect(warm.get_by_role('button',name='Start Stationary bike timer, set 1')).to_be_visible()
         rows = warm.locator("[data-act=phaseItemDone]")
         check(await rows.count() >= 5, "warm-up exercises have set rows with checks")
         check("Stationary bike" in await warm.inner_text() and "Barbell bench press warm-up" in await warm.inner_text(), "bike, drills and bench warm-up sets listed")
@@ -68,6 +70,55 @@ async def main():
         await warm.get_by_role("button", name="Undo warm-up record").click(); await page.wait_for_timeout(400)
         await warm.get_by_role("button", name="Skip warm-up", exact=True).click(); await page.wait_for_timeout(400)
         check(await warm.locator("[data-act=phaseItemDone]").count() == 0, "skipping removes the warm-up rows")
+        # A mixed authored warm-up uses the exact prescribed rows, not a blanket
+        # five-minute countdown or a guessed strength warm-up.
+        await page.evaluate("""async()=>{
+          const row=await RWDB.get('kv','active');
+          row.id='authored-mixed-warmup';row.start=Date.now();
+          delete row.prePost;delete row.phaseItems;delete row.phaseTimer;
+          row.restEnd=0;row.restFor='';row.phaseTargets={version:1,warmup:5};
+          row.authoredWarmup={version:1,steps:[
+            {kind:'warmup',name:'Easy rowing',type:'Cardio',sets:1,reps:'easy pace',load:'Level 3',duration:'2 min',note:'Easy pace'},
+            {kind:'warmup',name:'Light practice',type:'Rehearsal',sets:2,reps:'5 reps',load:'45 lb',duration:'',note:'Use light effort'},
+            {kind:'warmup',name:'Gentle stretch',type:'Mobility',sets:1,reps:'',load:'',duration:'30 sec',note:'Comfortable range'}]};
+          await RWDB.put('kv','active',row);
+        }""")
+        await page.reload();await expect(warm).to_be_visible()
+        await page.evaluate("""async()=>{const w=await RWDB.get('kv','active');w.phaseTimer={version:1,phase:'warmup',target:300,elapsed:30,status:'paused',startedAt:null};await RWDB.put('kv','active',w);}""")
+        await page.reload();await expect(warm.locator('#phaseClock')).to_contain_text('Paused')
+        await warm.get_by_role('button',name='Discard timer').click()
+        await expect(warm.locator('#phaseClock')).to_have_count(0)
+        assert not (await page.evaluate("()=>RWDB.get('kv','active')")).get('prePost')
+        await expect(warm.locator('#phaseTarget_warmup')).to_have_count(0)
+        await expect(warm.get_by_role('button',name='Start warm-up timer',exact=True)).to_have_count(0)
+        await expect(warm.get_by_role('button',name='Start Easy rowing timer, set 1')).to_be_visible()
+        await expect(warm.get_by_role('button',name='Start Light practice timer, set 1')).to_have_count(0)
+        await expect(warm.get_by_role('button',name='Start Gentle stretch timer, set 1')).to_have_count(0)
+        await expect(warm.get_by_label('Light practice reps, set 1')).to_have_value('5')
+        await expect(warm.get_by_label('Light practice weight, set 2')).to_have_value('45')
+        await page.clock.install()
+        await warm.get_by_role('button',name='Start Easy rowing timer, set 1').click()
+        await expect(warm.locator('#phaseClock')).to_be_visible()
+        active = await page.evaluate("()=>RWDB.get('kv','active')")
+        check(active['phaseTimer']['target']==120 and active['phaseTimer']['itemId']=='warmup-authored1', 'exact 2-minute cardio row clock, not 5 minutes')
+        await page.clock.fast_forward(120100)
+        await warm.get_by_role('button',name='Review elapsed time').click()
+        await expect(warm.get_by_role('button',name='Log elapsed Easy rowing set 1')).to_be_enabled()
+        await warm.get_by_role('button',name='Log elapsed Easy rowing set 1').click()
+        await expect(warm.locator('#phaseClock')).to_have_count(0)
+        active = await page.evaluate("()=>RWDB.get('kv','active')")
+        check(active['phaseItems']['warmup'][0]['sets'][0]['done'] and not active.get('prePost'), 'only the cardio row is logged')
+        check(all(not row['done'] for item in active['phaseItems']['warmup'][1:] for row in item['sets']), 'strength/mobility rows remain incomplete')
+        await warm.get_by_role('button',name='Complete Light practice set 1').click()
+        await expect(warm.get_by_role('button',name='Undo Light practice set 1')).to_be_visible()
+        await page.reload();await expect(warm.get_by_role('button',name='Undo Light practice set 1')).to_be_visible()
+        await warm.get_by_role('button',name='Complete Light practice set 2').click()
+        await expect(warm.get_by_role('button',name='Undo Light practice set 2')).to_be_visible()
+        await warm.get_by_role('button',name='Complete Gentle stretch set 1').click()
+        await expect(warm).to_contain_text('Warm-up:')
+        active = await page.evaluate("()=>RWDB.get('kv','active')")
+        check(active['prePost']['warmup']['status']=='performed' and not active.get('phaseTimer'), 'only completing all prescribed rows finishes the warm-up')
+        check(active['exercises'][0]['sets']==[{"id":"bs1","t":"n","w":"165","u":"lb","r":"8","done":False}], 'prescribed warm-up leaves working sets untouched')
         check(not errors, f"no page errors {errors}")
         await browser.close()
         print("PASS Warm-up and cool-down tracked like working sets: rows with checks, warm-up rest, auto-record, skip removes them")

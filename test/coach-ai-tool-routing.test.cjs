@@ -165,3 +165,16 @@ test("schedule tools are never mixed into exercise edits", () => {
   assert.match(r.rejected[0], /whole-workout move goes through the schedule/);
   assert.deepEqual(C.scheduleOperations({operations:[{op:"add"}, {op:"move_day"}, {op:"copy_day"}]}).map(x => x.op), ["move_day", "copy_day"]);
 });
+
+test('active exact interval prescriptions retain requested round counts and reject conflicting quantities',()=>{
+  const x=LIB.find(x=>x.id==='spin-bike-intervals'), p=plan(), exact=o=>C.addPrescription({kind:'cardio',exactCardio:true,...o},x,p);
+  const made=exact({sets:8,reps:'25 s hard',rest:35,count:1});
+  assert.equal(made.items.length,1);assert.deepEqual(made.items.map(({sets,reps,rest})=>[sets,reps,rest]),[[8,'25 s hard',35]]);
+  assert.ok(exact({sets:8,reps:'25 s hard',rest:35,count:7}).invalid);
+  assert.ok(exact({sets:8,reps:'25 s hard',rest:35,minutes:12}).invalid);
+  assert.ok(exact({sets:31,reps:'25 s hard',rest:35}).invalid);
+  assert.ok(exact({sets:8,reps:'25 s hard',rest:0}).invalid);
+  assert.ok(exact({sets:3,minutes:15}).invalid);
+  assert.equal(exact({minutes:15}).items[0].sets,10);
+  assert.ok(exact({minutes:14}).invalid,'do not silently round the duration');
+});

@@ -236,12 +236,12 @@ async def main():
         assert "minute" in text.lower(), text[-300:]
         assert "warmup" not in ((await active(page)).get("prePost") or {}), "recorded a warm-up without minutes"
         await ctx.close()
-        # "start warm-up" with no planned target starts a timer.
+        # A generic strength preparation has no blanket countdown; guide directs to a cardio row.
         ctx, page, errors = await start(browser, False)
         await say(page, "start warm-up")
         t = (await active(page)).get("phaseTimer") or (await active(page)).get("prePostTimer")
         txt = (await page.locator("#sheet").inner_text()) if await page.locator("#sheet").count() else ""
-        assert t or "timer" in txt.lower() or "minutes" in txt.lower(), (t, txt[-300:])
+        assert not t and "cardio warm-up row" in (await status(page)), (t, await status(page), txt[-300:])
         await ctx.close()
         # The Settings switch is on by default and turns the offer off.
         ctx2 = await browser.new_context(viewport={"width": 390, "height": 844}, is_mobile=True)
@@ -356,6 +356,6 @@ async def main():
         await ctx.close()
         await active_shortcut_foreground(browser)
         await browser.close()
-    print("PASS Chromium 390px: no plan warm-up -> optional general warm-up offered first (not set 1); skip (confirmed with 'yes') records a skip and logs no work, then set 1; 'I already warmed up' asks for actual minutes; 'start warm-up' starts a timer; offer can be turned off; planned warm-up first, ordered imported prescriptions never start a timer or log work; deliberate Shortcut alone resumes the exact loaded Guide, and navigation and changed durable identity keep the mic off")
+    print("PASS Chromium 390px: no plan warm-up -> optional general warm-up offered first (not set 1); skip (confirmed with 'yes') records a skip and logs no work, then set 1; 'I already warmed up' asks for actual minutes; generic strength warm-up never starts a blanket timer; offer can be turned off; planned warm-up first, ordered imported prescriptions never start a timer or log work; deliberate Shortcut alone resumes the exact loaded Guide, and navigation and changed durable identity keep the mic off")
 
 asyncio.run(main())
