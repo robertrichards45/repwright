@@ -4451,7 +4451,7 @@ function phaseWalkthrough(workout,phase,lift=null){
 function prepareWorkoutPhase(workout,phase,action,mode,minutes){
   if(!workout||!window.RWWorkoutPhases||workoutPhaseWrite||guidedWrite||equipmentTodayWrite||finishingWorkout)throw Error("Finish the current save first.");
   if(restEnd>Date.now()&&!(action==="timer"&&mode==="discard"))throw Error("Finish the current rest timer first.");
-  if(action==="timer"&&!window.RWWorkoutPhases.phaseTimerAllowed?.(workout,phase,phaseCategory(workout)))
+  if(action==="timer"&&mode!=="discard"&&!window.RWWorkoutPhases.phaseTimerAllowed?.(workout,phase,phaseCategory(workout)))
     throw Error("Warm-up timers are available only for cardio sessions.");
   return RWWorkoutPhases.changeFields(workout,{phase,action,mode,minutes,category:phaseCategory(workout)});
 }
