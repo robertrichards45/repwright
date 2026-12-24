@@ -14530,19 +14530,21 @@ VIEWS.subscriptions = () => {
   return `<div class="stack"><h1>Subscription & Account</h1>
     <div class="card stack" id="subscriptionAccess"><h3>Current Access</h3>
       ${purchasesOpen ? `<p style="margin:0"><b>${esc(statusInfo?.badge || "Essential (Free)")}</b></p>
-      <p class="small mute" style="margin:0">${esc(statusInfo?.renewalDisclosure || "Essential tier is free. Upgrade to Pro ($9.99/month) or Elite ($19.99/month) via Apple App Store in-app purchases.")}</p>`
+      <p class="small mute" style="margin:0">${esc(statusInfo?.renewalDisclosure || "Essential is free. Upgrade to Pro ($9.99/month or $59.99/year) or Elite ($19.99/month or $119.99/year) through the App Store.")}</p>`
       : `<p style="margin:0"><b>Free during the beta</b></p>
       <p class="small mute" style="margin:0">Every feature is included while BeyondRep is in testing. Nothing is charged, and there's nothing to buy or restore. Paid plans start after the App Store release.</p>`}
     </div>
     <div class="card stack"><h3>${purchasesOpen ? "Plans" : "Plans after the beta"}</h3>
-      ${plans.length ? `<div class="list">${plans.map(p => `<div class="li"><span class="grow"><b>${esc(p.name)} · <span class="tag">${esc(p.priceLabel || "Included")}</span></b><span class="small mute">${esc(p.summary || "")}</span></span></div>`).join("")}</div>`
-        : `<p class="small mute" style="margin:0">Essential (Free), Pro ($9.99/month), and Elite ($19.99/month) tiers are managed via Apple App Store in-app purchases on iOS. Founding tester Lifetime Elite grants remain account-bound and free.</p>`}
+      ${plans.length ? `<div class="list">${plans.map(p => `<div class="li" data-plan="${esc(p.id || "")}"><span class="grow"><b>${esc(p.name)} · <span class="tag">${esc(p.priceLabel || "Included")}</span>${p.annualPriceLabel ? ` <span class="tag">${esc(p.annualPriceLabel)}${p.annualSavingsLabel ? ` · ${esc(p.annualSavingsLabel)}` : ""}</span>` : ""}</b>${Array.isArray(p.features) && p.features.length ? p.features.map(f => `<span class="small plan-feature" style="display:block">✓ ${esc(f)}</span>`).join("") : `<span class="small mute">${esc(p.summary || "")}</span>`}</span></div>`).join("")}</div>`
+        : `<p class="small mute" style="margin:0">Essential (Free), Pro ($9.99/month or $59.99/year), and Elite ($19.99/month or $119.99/year) are managed through App Store in-app purchases on iOS. Founding tester Lifetime Elite grants remain account-bound and free.</p>`}
       <p class="small mute" style="margin:0">${esc(familyNote)}</p>
       <div class="row wrap" style="gap:6px">
         ${!purchasesOpen ? `<span class="small mute">Subscriptions open after the beta.</span>`
           : window.RW_NATIVE?.platform === "ios"
-          ? `<button type="button" class="btn sm pri" data-storekit-buy="com.beyondrep.pro.monthly">Subscribe Pro ($9.99/mo)</button>
-             <button type="button" class="btn sm pri" data-storekit-buy="com.beyondrep.elite.monthly">Subscribe Elite ($19.99/mo)</button>
+          ? `<button type="button" class="btn sm pri" data-storekit-buy="com.beyondrep.pro.annual">Pro yearly ($59.99/yr)</button>
+             <button type="button" class="btn sm" data-storekit-buy="com.beyondrep.pro.monthly">Pro monthly ($9.99/mo)</button>
+             <button type="button" class="btn sm pri" data-storekit-buy="com.beyondrep.elite.annual">Elite yearly ($119.99/yr)</button>
+             <button type="button" class="btn sm" data-storekit-buy="com.beyondrep.elite.monthly">Elite monthly ($19.99/mo)</button>
              <button type="button" class="btn sm" id="storekitRestoreBtn">Restore Purchases</button>`
           : `<span class="small mute">In-app purchases &amp; restoration unlock on the installed iOS app.</span>`}
       </div>

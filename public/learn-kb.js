@@ -362,17 +362,17 @@
 
     // ---- Account, privacy, data
     A("subscription", "account", "Subscription and purchases", {
-      summary:"BeyondRep is free during the beta, with every feature included. After the App Store release, Essential stays free and Pro and Elite become monthly subscriptions bought through Apple.",
+      summary:"BeyondRep is free during the beta, with every feature included. After the App Store release, Essential stays free (with 5 AI Coach messages a week) and Pro and Elite become monthly or yearly subscriptions bought through Apple. Pro adds unlimited Coach messages; Elite adds hands-free live voice coaching.",
       steps:[
         "Open More → Subscription & account deletion to see your current access and the plans.",
-        "After the beta, in the installed iPhone app, tap Subscribe Pro or Subscribe Elite. Apple shows the price and terms before you confirm.",
+        "After the beta, in the installed iPhone app, tap a Pro or Elite plan (yearly or monthly). Apple shows the price and terms before you confirm.",
         "Moving to a new phone or reinstalling? Tap Restore Purchases.",
         "To cancel, use your Apple account's subscription settings (iPhone Settings → your name → Subscriptions).",
       ],
       limits:"During the beta the Subscribe and Restore buttons are hidden and nothing is charged; the steps above apply once paid plans start. Purchases will work only in the installed iPhone app. Subscriptions are still being certified for the App Store release.",
       status:"partial", needs:"native", route:"subscriptions", routeLabel:"Open Subscription & account", added:"2026.12.22",
-      refs:["Restore Purchases", "Subscribe Pro", "Subscribe Elite", "Subscription & account deletion"],
-      keywords:["subscription", "cancel subscription", "billing", "payment", "purchase", "restore purchase", "premium", "price", "refund", "manage subscription", "pro", "elite", "upgrade"]}),
+      refs:["Restore Purchases", "Pro yearly", "Elite yearly", "Subscription & account deletion"],
+      keywords:["subscription", "cancel subscription", "billing", "payment", "purchase", "restore purchase", "premium", "price", "refund", "manage subscription", "pro", "elite", "upgrade", "yearly", "annual", "free coach messages", "live voice"]}),
     A("privacy-backups", "account", "Privacy, backups and restoring", {
       summary:"Your workouts, plans and food log stay on this phone. Back them up so you can restore them.",
       steps:[
