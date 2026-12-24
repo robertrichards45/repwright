@@ -54,6 +54,7 @@ function privacy(email) {
 
 <h3>Coach account and memory (optional)</h3>
 <p>If you create a Coach account, we store your email address, display name and a salted hash of your password (never the password itself), plus Coach memories and Coach conversations, so Coach can remember you across sessions and devices. Each conversation keeps at most its latest 400 messages. Sign-in sessions last up to 90 days.</p>
+<p>If you use <b>Sign in with Apple</b>, Apple gives us a private identifier for your Apple ID and, if you choose to share it, your email address (which may be an Apple private relay address) and name; we never see your Apple ID password. Signing in also turns on the AI Coach for your account: each phone you sign in on gets its own private access key, stored on our server only as a hash, and AI use counts against your account's allowance. Signing out or deleting your account turns that access off.</p>
 
 ${CLOUD_BACKUP ? `<h3>Cloud backup (optional)</h3>
 <p>If you sign in and turn on <b>Cloud backup</b> in Settings → Your data, a copy of your backup (workouts, plans, nutrition log, measurements and settings) is stored on our server in your account after each finished workout. We keep your newest 5 copies plus the copy with the most workouts. Copies are compressed and kept on our server's storage, protected by the account separation described below; the app does not add its own encryption to them. You can delete them in Settings, and they are deleted with your account.</p>

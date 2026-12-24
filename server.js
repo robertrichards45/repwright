@@ -157,8 +157,11 @@ let MEMORY_STORE = {enabled:false};
 try { MEMORY_STORE = createCoachMemoryStore(MEMORY_DB_FILE, {publicDir:PUB, warn:console.warn}); }
 catch { console.warn("Persistent Coach memory unavailable; local Coach and workouts remain available."); }
 const allowMemory = createRouteWindow({requests:60});
+// Sign in with Apple: tokens must be for this app (bundle IDs from RW_APPLE_BUNDLE_IDS, default the iPhone app's).
+const { createAppleIdentity } = require("./apple-identity");
+const APPLE_IDENTITY = createAppleIdentity({audiences:(process.env.RW_APPLE_BUNDLE_IDS || "com.robert.repwright").split(",").map(v => v.trim()).filter(Boolean)});
 const MEMORY_ROUTES = createCoachMemoryRoutes(MEMORY_STORE, {
-  send, readBody, sameOrigin:sameDeviceOrigin, allowRate:allowMemory,
+  send, readBody, sameOrigin:sameDeviceOrigin, allowRate:allowMemory, appleIdentity:APPLE_IDENTITY,
 });
 // Cloud backup copies live beside the account database, on the same private volume.
 const { createCloudBackupStore, createCloudBackupRoutes } = require("./cloud-backup-store");
@@ -866,6 +869,7 @@ const server = http.createServer(async (req, res) => {
       if (!purge.ok) {
         return send(res, 500, {ok:false, deleted:false, status:purge.status || "incomplete", purge}, undefined, noStore);
       }
+      if (TESTERS.enabled && typeof TESTERS.revokeAccount === "function") TESTERS.revokeAccount(sessionAcct.id);
       const clearedCookie = DEVICE_ACCESS.enabled ? DEVICE_ACCESS.disconnect(req.headers) : null;
       const clearMemCookie = typeof MEMORY_STORE.clearSessionCookieHeader === "function" ? MEMORY_STORE.clearSessionCookieHeader() : null;
       const cookies = [clearedCookie, clearMemCookie].filter(Boolean);
@@ -892,6 +896,22 @@ const server = http.createServer(async (req, res) => {
         if (!product) return send(res, 404, {error:"No usable nutrition entry was found. You can log it manually."});
         return send(res, 200, product);
       } catch { return send(res, 502, {error:"The food database is unavailable. Enter the label values manually."}); }
+    }
+    // Automatic AI access (owner, 2026-12-23): a phone signed in to a BeyondRep account gets its own private AI
+    // token, no invite code. It spends the account's allowance and stops when the account signs out or is deleted.
+    if (p === "/api/account/ai-access" && req.method === "POST") {
+      const noStore = {"Cache-Control":"no-store"};
+      if (!TESTERS.enabled) return send(res, 503, {error:"AI access isn't set up on this server."}, undefined, noStore);
+      if (!sameDeviceOrigin(req)) return send(res, 400, {error:"Invalid request."}, undefined, noStore);
+      const ip = String(req.headers["x-forwarded-for"] || req.socket.remoteAddress).split(",")[0];
+      if (!allowInviteTry(ip)) return send(res, 429, {error:"Too many tries. Wait a minute and try again."}, undefined, noStore);
+      const account = typeof MEMORY_STORE.getSessionAccount === "function" ? MEMORY_STORE.getSessionAccount(req.headers) : null;
+      if (!account) return send(res, 401, {error:"Sign in to your BeyondRep account to turn on Coach."}, undefined, noStore);
+      if (ACCOUNT_PURGE.isDeleted(`acct_${account.id}`)) return send(res, 410, {error:"This account has been deleted."}, undefined, noStore);
+      const result = TESTERS.issueForAccount(account.id, account.displayName || account.email || "Account",
+        /iPhone|iPad/i.test(String(req.headers["user-agent"] || "")) ? "iPhone" : "");
+      if (!result.ok) return send(res, result.full ? 429 : 400, {error:result.full ? "AI access is full right now. Try again later." : "Couldn't turn on AI access."}, undefined, noStore);
+      return send(res, 200, {ok:true, token:result.token, account:{label:result.tester.label}}, undefined, noStore);
     }
     if (p === "/api/tester/redeem" && req.method === "POST") {
       const noStore = {"Cache-Control":"no-store"};
@@ -932,7 +952,7 @@ const server = http.createServer(async (req, res) => {
       const oidcClaims=!deviceAuthorized&&!appPass&&testOidc&&passHeader.startsWith("eyJ") ? await testOidc(passHeader) : null;
       const testPass=!deviceAuthorized&&!appPass&&(testCredential(passHeader)||!!oidcClaims);
       if (!deviceAuthorized&&!appPass&&!testPass) {
-        return send(res,401,{error:TESTERS.enabled&&TESTERS.sharedKeyRetired?"Enter your tester invite code in Settings → AI features.":DEVICE_ACCESS.enabled?"Connect this device in Settings → AI features.":"Wrong or missing app passcode. Enter it in Settings → AI."});
+        return send(res,401,{error:TESTERS.enabled&&TESTERS.sharedKeyRetired?"Sign in to turn on Coach: Settings → AI features (Sign in with Apple or email). Testers can enter their invite code there.":DEVICE_ACCESS.enabled?"Connect this device in Settings → AI features.":"Wrong or missing app passcode. Enter it in Settings → AI."});
       }
       const aiSubject = createHash("sha256").update(passHeader || String(req.headers.cookie || "device")).digest("hex").slice(0, 32);
       if (ACCOUNT_PURGE.isDeleted(aiSubject)) {
@@ -976,7 +996,7 @@ const server = http.createServer(async (req, res) => {
       }
       const budgetAccount = typeof MEMORY_STORE.getSessionAccount === "function" ? MEMORY_STORE.getSessionAccount(req.headers) : null;
       const deviceSession = deviceAuthorized ? (/(?:^|;\s*)__Host-rw-ai-session=([^;]+)/.exec(String(req.headers.cookie || ""))?.[1] || "") : "";
-      const actor = budgetGuard.budgetActorId({accountId:budgetAccount?.id || "", testerId:tester?.id || "", deviceSession, passHeader, sharedKey:buildKeyMatches(passHeader), ip});
+      const actor = budgetGuard.budgetActorId({accountId:budgetAccount?.id || tester?.accountId || "", testerId:tester?.id || "", deviceSession, passHeader, sharedKey:buildKeyMatches(passHeader), ip});
       const operation = randomUUID();
       const reservation = await budgetGuard.begin({ actor, operation });
       if (reservation.status !== "admitted") {

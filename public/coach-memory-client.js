@@ -215,6 +215,13 @@
     return await enterAccount(res.data.account);
   }
 
+  // Sign in with Apple: the iPhone app hands over Apple's identity token; the server checks it with Apple.
+  async function signInWithApple({ identityToken, givenName = "", familyName = "" }) {
+    const res = await api("/api/coach-memory/auth/apple", {method:"POST",body:{identityToken,givenName,familyName,deviceLabel:"iPhone"}});
+    if (!res.ok) return {ok:false,error:res.data?.error || "Sign in with Apple didn't work."};
+    return await enterAccount(res.data.account);
+  }
+
   async function logout() {
     const res = await api("/api/coach-memory/auth/logout", {method:"POST"});
     setOwner("locked"); emitScope("locked"); notifyTabs(true);
@@ -491,11 +498,13 @@
   const apiObj = Object.freeze({
     chatKey: () => state.ownerScope === "local" ? "chat" : `chat:${state.ownerScope}`,
     getState: () => ({ ...state, memories: [...state.memories], conversations: [...state.conversations] }),
+    account: () => state.account ? { ...state.account } : null,
     hydrate,
     loadLocal,
     syncNow,
     register,
     login,
+    signInWithApple,
     logout,
     isAuthenticated,
     addMemory,

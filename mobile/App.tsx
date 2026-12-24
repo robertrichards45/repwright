@@ -11,6 +11,7 @@ import { activateKeepAwakeAsync, deactivateKeepAwake } from 'expo-keep-awake';
 import * as Sharing from 'expo-sharing';
 import { File, Paths } from 'expo-file-system';
 import Constants from 'expo-constants';
+import * as AppleAuthentication from 'expo-apple-authentication';
 import { outdoorRunCommand } from './run-native';
 import { nativeMusicAvailable, otherAudioPlaying, onOtherAudio, nativeMusicCommand, renderCoachSound } from './music-native';
 import { nativeLiveActivityAvailable, syncLiveActivity, liveActivityEnabled } from './live-activity-native';
@@ -26,6 +27,8 @@ const BUILD = String((Constants.expoConfig?.ios as any)?.buildNumber ?? '');
 // don't type it. It is handed only to the BeyondRep page itself.
 const APP_PASS: string = (Constants.expoConfig?.extra as any)?.appPass || '';
 const WIDGET: boolean = (Constants.expoConfig?.extra as any)?.widget === true;
+// Sign in with Apple: only in builds whose signing profile has the capability (see app.config.js).
+const APPLE_SIGN_IN: boolean = (Constants.expoConfig?.extra as any)?.appleSignIn === true;
 // Live Activities ship inside the widget extension, so they exist only in builds that include the widget.
 const LIVE_ACTIVITY: boolean = (Constants.expoConfig?.extra as any)?.liveActivity === true && nativeLiveActivityAvailable;
 const APP_GROUP = 'group.com.robert.repwright';
@@ -139,7 +142,7 @@ async function cancelRest() {
 // react-native-webview's class typings don't line up with React 19.3's; runtime is unaffected.
 const WV: any = WebView;
 
-const BRIDGE = `window.RW_NATIVE = { platform: 'ios', alice: true, guidedCoach: true, coachWake: true, heartRateImport: true, healthWorkoutSave: true, widget: ${JSON.stringify(WIDGET)}, watch: ${JSON.stringify(WATCH)}, heartRateAuto: true, workoutReminders: true, deviceChecks: true, watchKeyV2: true, watchControlV1: ${JSON.stringify(WATCH && watchQueueAvailable)}, watchCoach: ${JSON.stringify(WATCH && watchCoachAvailable)}, watchCoachVoice: ${JSON.stringify(WATCH && watchCoachVoiceAvailable)}, healthWorkoutDelete: true, healthWorkoutImport: true, watchHealth: ${JSON.stringify(WATCH_HEALTH)}, watchVoice: ${JSON.stringify(WATCH && watchVoiceAvailable)}, liveActivity: ${JSON.stringify(LIVE_ACTIVITY)}, textShare: true, outdoorRun: true, appleMusic: ${JSON.stringify(nativeMusicAvailable)}, openSettings: true, version: ${JSON.stringify(VERSION)}, build: ${JSON.stringify(BUILD)} }; if (location.origin === ${JSON.stringify(APP_ORIGIN)} && ${JSON.stringify(APP_PASS)}) window.RW_NATIVE.appPass = ${JSON.stringify(APP_PASS)}; window.dispatchEvent(new Event('rw-native')); true;`;
+const BRIDGE = `window.RW_NATIVE = { platform: 'ios', alice: true, guidedCoach: true, coachWake: true, heartRateImport: true, healthWorkoutSave: true, widget: ${JSON.stringify(WIDGET)}, watch: ${JSON.stringify(WATCH)}, heartRateAuto: true, workoutReminders: true, deviceChecks: true, watchKeyV2: true, watchControlV1: ${JSON.stringify(WATCH && watchQueueAvailable)}, watchCoach: ${JSON.stringify(WATCH && watchCoachAvailable)}, watchCoachVoice: ${JSON.stringify(WATCH && watchCoachVoiceAvailable)}, healthWorkoutDelete: true, healthWorkoutImport: true, watchHealth: ${JSON.stringify(WATCH_HEALTH)}, watchVoice: ${JSON.stringify(WATCH && watchVoiceAvailable)}, liveActivity: ${JSON.stringify(LIVE_ACTIVITY)}, textShare: true, outdoorRun: true, appleMusic: ${JSON.stringify(nativeMusicAvailable)}, openSettings: true, appleSignIn: ${JSON.stringify(APPLE_SIGN_IN)}, version: ${JSON.stringify(VERSION)}, build: ${JSON.stringify(BUILD)} }; if (location.origin === ${JSON.stringify(APP_ORIGIN)} && ${JSON.stringify(APP_PASS)}) window.RW_NATIVE.appPass = ${JSON.stringify(APP_PASS)}; window.dispatchEvent(new Event('rw-native')); true;`;
 
 export default function App() {
   const ref = useRef<any>(null);
@@ -243,6 +246,24 @@ export default function App() {
     let m: any; try { m = JSON.parse(e.nativeEvent.data); } catch { return; }
     try {
       // "Open iPhone Settings" from Workout music, after iPhone stopped asking for Apple Music access.
+      // Sign in with Apple for the web app's account sign-in: Apple's identity token goes back to the page, which
+      // sends it to BeyondRep's server to check. Nothing is stored here.
+      if (m.type === 'appleSignIn') {
+        if (e.nativeEvent.url?.split('#')[0] !== APP_URL || typeof m.id !== 'string' || !/^[a-z0-9:-]{1,80}$/i.test(m.id)) return;
+        if (!APPLE_SIGN_IN || !(await AppleAuthentication.isAvailableAsync().catch(() => false))) {
+          emitGuided('rw-apple-signin', { id: m.id, ok: false, error: 'unavailable' });
+          return;
+        }
+        try {
+          const c = await AppleAuthentication.signInAsync({ requestedScopes: [
+            AppleAuthentication.AppleAuthenticationScope.FULL_NAME, AppleAuthentication.AppleAuthenticationScope.EMAIL] });
+          emitGuided('rw-apple-signin', { id: m.id, ok: !!c.identityToken, identityToken: c.identityToken || '',
+            givenName: c.fullName?.givenName || '', familyName: c.fullName?.familyName || '' });
+        } catch (err: any) {
+          emitGuided('rw-apple-signin', { id: m.id, ok: false, error: err?.code === 'ERR_REQUEST_CANCELED' ? 'cancelled' : 'failed' });
+        }
+        return;
+      }
       if (m.type === 'openSettings') {
         if (e.nativeEvent.url?.split('#')[0] !== APP_URL || AppState.currentState !== 'active') return;
         void Linking.openSettings().catch(() => {});

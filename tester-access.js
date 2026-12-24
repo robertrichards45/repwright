@@ -19,6 +19,7 @@ const ALPHABET = "ABCDEFGHJKMNPQRSTUVWXYZ23456789"; // no I, L, O, 0, 1: easy to
 const CODE_LENGTH = 12;                               // 31^12 ≈ 7.9e17 codes
 const INVITE_MS = 14 * 24 * 60 * 60 * 1000;
 const MAX_INVITES = 200, MAX_TESTERS = 200, LABEL_MAX = 60;
+const ACCOUNT_DEVICES = 5, MAX_ACCOUNT_ROWS = 20000;   // accounts: phones per account, and a ceiling on all of them
 const TOKEN_PREFIX = "rwt_";
 const TOKEN_RE = /^rwt_[A-Za-z0-9_-]{43}$/;
 const SEEN_EVERY_MS = 10 * 60 * 1000;
@@ -52,7 +53,7 @@ function createTesterAccess(dir, { publicDir, now = Date.now, warn = () => {} } 
     file = path.join(real, "tester-access.json");
     if (fs.existsSync(file)) {
       const info = fs.lstatSync(file);
-      if (!info.isFile() || info.nlink !== 1 || info.size > 512000) throw Object.assign(new Error("invalid file"), { code: "INVALID_FILE" });
+      if (!info.isFile() || info.nlink !== 1 || info.size > 16000000) throw Object.assign(new Error("invalid file"), { code: "INVALID_FILE" });
       const loaded = JSON.parse(fs.readFileSync(file, "utf8"));
       if (loaded?.version !== 1 || !Array.isArray(loaded.invites) || !Array.isArray(loaded.testers)) throw Object.assign(new Error("invalid state"), { code: "INVALID_STATE" });
       state = { version: 1, sharedKeyRetired: loaded.sharedKeyRetired === true,
@@ -111,7 +112,7 @@ function createTesterAccess(dir, { publicDir, now = Date.now, warn = () => {} } 
       if (!invite || inviteStatus(invite) !== "open") return { ok: false };
       const next = copy();
       next.testers = next.testers.filter(row => !row.revokedAt || row.revokedAt > now() - 30 * 864e5);
-      if (next.testers.filter(row => !row.revokedAt).length >= MAX_TESTERS) return { ok: false, full: true };
+      if (next.testers.filter(row => !row.revokedAt && !row.accountId).length >= MAX_TESTERS) return { ok: false, full: true };
       const token = TOKEN_PREFIX + randomBytes(32).toString("base64url"), at = now();
       const tester = { id: identifier(), hash: digest(token), label: invite.label, device: cleanLabel(label).slice(0, 30), createdAt: at, lastSeenAt: at, inviteId: invite.id };
       next.testers.push(tester);
@@ -133,7 +134,36 @@ function createTesterAccess(dir, { publicDir, now = Date.now, warn = () => {} } 
           save(next);
         } catch { /* last-seen is a convenience; access still works */ }
       }
-      return { id: row.id, label: row.label };
+      return { id: row.id, label: row.label, ...(row.accountId ? { accountId: row.accountId } : {}) };
+    },
+    // Signed-in accounts get AI access automatically (owner, 2026-12-23): no invite code. Each phone signed in to
+    // the account gets its own token; they share the account's AI allowance, and an account keeps at most
+    // ACCOUNT_DEVICES active phones (the oldest is turned off when another signs in).
+    issueForAccount(accountId, label = "", device = "") {
+      const account = String(accountId || "");
+      if (!/^[A-Za-z0-9_:-]{4,80}$/.test(account)) return { ok: false };
+      const next = copy();
+      next.testers = next.testers.filter(row => !row.revokedAt || row.revokedAt > now() - 30 * 864e5);
+      const mine = next.testers.filter(row => row.accountId === account && !row.revokedAt).sort((a, b) => a.createdAt - b.createdAt);
+      const drop = new Set(mine.slice(0, Math.max(0, mine.length - (ACCOUNT_DEVICES - 1))).map(row => row.id));
+      if (drop.size) next.testers = next.testers.map(row => drop.has(row.id) ? { ...row, revokedAt: now() } : row);
+      if (next.testers.filter(row => !row.revokedAt && row.accountId).length >= MAX_ACCOUNT_ROWS) return { ok: false, full: true };
+      const token = TOKEN_PREFIX + randomBytes(32).toString("base64url"), at = now();
+      const tester = { id: identifier(), hash: digest(token), label: cleanLabel(label) || "Account", device: cleanLabel(device).slice(0, 30),
+        createdAt: at, lastSeenAt: at, accountId: account };
+      next.testers.push(tester);
+      save(next);
+      return { ok: true, token, tester: { id: tester.id, label: tester.label, accountId: account } };
+    },
+    // An account was deleted or signed out everywhere: its phones lose AI access at once.
+    revokeAccount(accountId) {
+      const account = String(accountId || "");
+      if (!state.testers.some(row => row.accountId === account && !row.revokedAt)) return 0;
+      const next = copy();
+      let count = 0;
+      next.testers = next.testers.map(row => row.accountId === account && !row.revokedAt ? (count++, { ...row, revokedAt: now() }) : row);
+      save(next);
+      return count;
     },
     revokeTester(id) {
       const row = testerById(id);
@@ -154,7 +184,7 @@ function createTesterAccess(dir, { publicDir, now = Date.now, warn = () => {} } 
         sharedKeyRetired: state.sharedKeyRetired,
         invites: state.invites.map(row => ({ id: row.id, label: row.label, createdAt: row.createdAt, expiresAt: row.expiresAt, status: inviteStatus(row), redeemedAt: row.redeemedAt || null }))
           .sort((a, b) => b.createdAt - a.createdAt),
-        testers: state.testers.map(row => ({ id: row.id, label: row.label, device: row.device || "", createdAt: row.createdAt, lastSeenAt: row.lastSeenAt || row.createdAt, revoked: !!row.revokedAt, revokedAt: row.revokedAt || null }))
+        testers: state.testers.map(row => ({ id: row.id, label: row.label, device: row.device || "", account: !!row.accountId, createdAt: row.createdAt, lastSeenAt: row.lastSeenAt || row.createdAt, revoked: !!row.revokedAt, revokedAt: row.revokedAt || null }))
           .sort((a, b) => (a.revoked - b.revoked) || b.lastSeenAt - a.lastSeenAt),
       };
     },

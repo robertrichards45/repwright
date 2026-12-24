@@ -8,7 +8,7 @@ const Engine = require("./public/coach-memory-engine");
 
 const NO_STORE = { "Cache-Control": "no-store" };
 
-function createCoachMemoryRoutes(store, { send, readBody, sameOrigin, allowRate } = {}) {
+function createCoachMemoryRoutes(store, { send, readBody, sameOrigin, allowRate, appleIdentity } = {}) {
   function isSecureReq(req) {
     return req.headers["x-forwarded-proto"] === "https" ||
       !!process.env.RAILWAY_PUBLIC_DOMAIN ||
@@ -135,6 +135,34 @@ function createCoachMemoryRoutes(store, { send, readBody, sameOrigin, allowRate 
       }
       const sess = store.createSession(out.account.id, body?.deviceLabel || req.headers["user-agent"] || "Browser");
       send(res, 200, { ok: true, account: out.account }, "application/json", {
+        ...NO_STORE,
+        "Set-Cookie": store.sessionCookieHeader(sess.token, { secure }),
+      });
+      return true;
+    }
+
+    // Sign in with Apple from the iPhone app: one tap, no password. The identity token is checked against Apple's keys.
+    if (p === "/api/coach-memory/auth/apple" && req.method === "POST") {
+      if (!appleIdentity) {
+        send(res, 503, { error: "Sign in with Apple isn't set up on this server." }, "application/json", NO_STORE);
+        return true;
+      }
+      const body = await readBody(req, 16000);
+      const checked = await appleIdentity.verifyToken(body?.identityToken);
+      if (!checked.ok) {
+        send(res, checked.error === "unavailable" ? 503 : 401,
+          { error: checked.error === "unavailable" ? "Couldn't reach Apple. Try again in a moment." : "Sign in with Apple didn't work. Try again." },
+          "application/json", NO_STORE);
+        return true;
+      }
+      const name = [body?.givenName, body?.familyName].filter(v => typeof v === "string" && v.trim()).join(" ").slice(0, 60);
+      const out = store.accountForApple({ sub: checked.sub, email: checked.email, emailVerified: checked.emailVerified, displayName: name });
+      if (!out.ok) {
+        send(res, 400, { error: out.error }, "application/json", NO_STORE);
+        return true;
+      }
+      const sess = store.createSession(out.account.id, body?.deviceLabel || "iPhone");
+      send(res, out.created ? 201 : 200, { ok: true, account: out.account, created: out.created }, "application/json", {
         ...NO_STORE,
         "Set-Cookie": store.sessionCookieHeader(sess.token, { secure }),
       });
