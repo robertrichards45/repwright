@@ -319,7 +319,8 @@ async def pending_cardio_chime_ownership(browser):
     await expect(page.locator('#intervalTimer [data-act=intervalResume]')).to_be_visible()
     paused=await page.evaluate("()=>RWDB.get('kv','active')")
     remaining=original["interval"]["end"]-pause_at
-    assert paused=={**original,"interval":{**original["interval"],"end":0,"pausedMs":remaining}}
+    # A pause breaks the continuous heart-rate window, so the clock is marked (#1173).
+    assert paused=={**original,"interval":{**original["interval"],"end":0,"pausedMs":remaining,"hrSpanInterrupted":True}}
     await unlock()
     assert await page.evaluate("()=>cardioTones")==[], "pausing retires the still-pending recovery chime"
     await page.clock.fast_forward(180000)

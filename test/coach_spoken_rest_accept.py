@@ -851,7 +851,7 @@ async def main(combined_only=False, voice_pair=None, rest_lease_only=False):
         paused_cardio=await read()
         assert paused_cardio["interval"]["pausedMs"]>0
         assert paused_cardio=={**before,"interval":{**before["interval"],
-            "end":0,"pausedMs":paused_cardio["interval"]["pausedMs"]}}
+            "end":0,"pausedMs":paused_cardio["interval"]["pausedMs"],"hrSpanInterrupted":True}}
         assert await cancellations()==before_native
         await say("Resume interval timer")
         await expect(status).to_contain_text("Resume the paused cardio interval?")

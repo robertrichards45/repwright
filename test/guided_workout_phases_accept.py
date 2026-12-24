@@ -443,6 +443,8 @@ async def natural_interval_offers_optional_cooldown(browser, mode):
     await page.get_by_label("Ask for my heart rate during cardio",exact=True).uncheck()
     await page.get_by_role("button",name="Start guided workout",exact=True).click()
     await page.locator("#ex-bike").get_by_role("button",name="Start intervals",exact=True).click()
+    # The start is saved before the clock appears (#1173), so wait for the saved clock.
+    await page.wait_for_function("()=>window.__rw.state.ACTIVE.interval?.end>0")
     status=page.locator("#guidedStatus")
     await expect(status).to_contain_text("Spin bike")
     if mode=="panel":

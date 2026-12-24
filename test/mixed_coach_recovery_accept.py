@@ -792,6 +792,8 @@ async def natural_mixed_workout_finishes_in_history(browser, skip_cooldown=False
         await page.wait_for_function("()=>window.__rw.state.ACTIVE.interval?.phase==='work'")
     else:
         await page.locator("#ex-bike").get_by_role("button",name="Start intervals",exact=True).click()
+    # The start is saved before the clock appears (#1173), so wait for the saved clock.
+    await page.wait_for_function("()=>window.__rw.state.ACTIVE.interval?.end>0")
     remaining=lambda:page.evaluate("()=>window.__rw.state.ACTIVE.interval.end-Date.now()")
     await page.clock.fast_forward((await remaining())+500)
     await page.wait_for_function("()=>window.__rw.state.ACTIVE.interval?.phase==='recovery'")
