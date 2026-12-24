@@ -49,13 +49,15 @@ test('uncertain provider outcome cannot free funds; confirmed settlement is repl
   assert.deepEqual(db.snapshot(period).global,{held:0,settled:10,paused:false});
   assert.equal((await reserve(db,{...base,operation:'second'})).status,'admitted');
 });
-test('higher actual charge pauses new reservations in the affected period',async()=>{
+// Owner report 2026-12-23: one spoken watch answer (charged at twice its hold) paused every AI feature for everyone
+// until the month ended. A higher actual charge now counts toward the caps and nothing is paused.
+test('a higher actual charge counts toward the caps without pausing anyone',async()=>{
   const db=fixture();
   await reserve(db,base);
   assert.equal((await settle(db,outcome({charge:26}))).status,'settled_over_estimate');
-  assert.equal((await reserve(db,{...base,actor:'account-b'})).status,'paused');
-  assert.equal((await reserve(db,{...base,period:'2027-01'})).status,'admitted');
-  assert.deepEqual(db.snapshot(period).global,{held:0,settled:26,paused:true});
+  assert.equal((await reserve(db,{...base,actor:'account-b',operation:'b1'})).status,'admitted');
+  assert.equal(db.snapshot(period).global.settled,26);
+  assert.equal(db.snapshot(period).global.paused,false);
 });
 test('zero budgets fail closed and missing or malformed results never settle another actor',async()=>{
   const db=fixture();
@@ -69,4 +71,12 @@ test('zero budgets fail closed and missing or malformed results never settle ano
   assert.equal((await settle(db,noCharge)).status,'settled');
   assert.equal((await settle(db,noCharge)).status,'duplicate');
   assert.deepEqual(db.snapshot(period).global,{held:0,settled:0,paused:false});
+});
+test('a pause stored by the old rule no longer blocks requests; the caps still do',async()=>{
+  const db=fixture();
+  await db.transact(period,tx=>{tx.putGlobal({held:0,settled:10,paused:true});tx.putAccount('account-a',{held:0,settled:10,paused:true});});
+  assert.equal((await reserve(db,{...base,operation:'after-old-pause'})).status,'admitted');
+  const capped=fixture();
+  await capped.transact(period,tx=>{tx.putGlobal({held:0,settled:base.globalCap,paused:true});});
+  assert.equal((await reserve(capped,{...base,actor:'someone-else'})).status,'global_limit');
 });
