@@ -292,7 +292,9 @@
     const saved=workout.phaseItems?.version===1&&Array.isArray(workout.phaseItems[phase])?workout.phaseItems[phase]:[];
     if(saved.some(item=>item?.kind==='cardio'))return true;
     const authored=authoredWarmup(workout);
-    return !!authored?.steps?.some(step=>/cardio|bike|cycle|elliptical|row(?:er|ing)?|run|walk|jog|stair/i.test(`${step.type} ${step.name}`));
+    // Authored rows carry a structured activity type. Do not infer cardio
+    // from free-form names; conversational interpretation belongs to Coach.
+    return !!authored?.steps?.some(step=>String(step.type||'').trim().toLowerCase()==='cardio');
   }
   function phaseTimerAllowed(workout,phase,category){
     if(phase!=='warmup')return true;
