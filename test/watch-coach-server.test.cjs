@@ -203,7 +203,7 @@ test("on a rest day, Coach is told today has no workout and isn't handed the nex
 // Owner report 2026-12-23: the watch's Coach voice glitched. It started after 0.2 s of audio, so the watch's bursty
 // connection ran it dry mid-sentence. It now waits for 0.75 s and pauses cleanly to refill instead of stuttering.
 test("the watch voice keeps a cushion and pauses to refill instead of stuttering", () => {
-  const swift = require("fs").readFileSync(require("path").join(__dirname, "../mobile/targets/watch/VoiceCoach.swift"), "utf8");
+  const swift = require("fs").readFileSync(require("path").join(__dirname, "../mobile/targets/watch/VoiceCoach.swift"), "utf8").replace(/\r\n/g, "\n");
   assert.match(swift, /headStart = 36_000, piece = 12_000, refill = 24_000/);
   assert.match(swift, /if self\.scheduled == 0, !self\.ended, !self\.stopped, !self\.refilling \{ self\.refilling = true; self\.node\?\.pause\(\) \}/);
   assert.match(swift, /ended = true\n\s*resumeIfRefilling\(\)\n\s*finishIfDone\(\)/);

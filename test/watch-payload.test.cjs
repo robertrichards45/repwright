@@ -108,7 +108,7 @@ test("watch look-ahead, receipts and set values survive the bridge sanitizer, bo
 
 test("native queue preserves live control tickets and pause/resume through its real sanitizer", () => {
   const src = fs.readFileSync(path.join(__dirname, "../mobile/watch-native.ts"), "utf8");
-  const stripped = require("node:module").stripTypeScriptTypes(src)
+  const stripped = require("node:module").stripTypeScriptTypes(src.replace(/\r\n/g, "\n"))
     .replace(/^import .*\n/gm, "").replace(/^export /gm, "");
   const mod = {};
   const raw = [

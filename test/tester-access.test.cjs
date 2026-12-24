@@ -23,7 +23,10 @@ test("codes are single use, expire, and only hashes are stored", () => {
   assert.equal(made.invite.label, "Paige script");
   const saved = fs.readFileSync(path.join(dir, "tester-access.json"), "utf8");
   assert.ok(!saved.includes(made.code) && !saved.includes(made.code.replace(/-/g, "")), "the code itself is never stored");
-  assert.equal((fs.statSync(path.join(dir, "tester-access.json")).mode & 0o777), 0o600);
+  // Windows exposes ACL-backed files with a synthetic 0666 mode; the private
+  // mode assertion is meaningful on POSIX, where chmod is the access control.
+  if (process.platform !== "win32")
+    assert.equal((fs.statSync(path.join(dir, "tester-access.json")).mode & 0o777), 0o600);
 
   // Typed in lower case with spaces still works, once.
   const got = access.redeem(made.code.toLowerCase().replace(/-/g, " "));
