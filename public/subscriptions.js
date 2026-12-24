@@ -4,18 +4,21 @@
 (function (root) {
   "use strict";
 
+  // Prices and what each plan includes. Yearly plans are about half the monthly price; Pro starts with a 7-day free
+  // trial (configured on the App Store product). AI allowances match plan-limits.js on the server.
   const TIERS = Object.freeze([
     {
       id: "essential",
       name: "Essential",
       priceLabel: "Free",
       productId: null,
-      summary: "Complete workout logging, plans, timers, Apple Watch companion, and offline backups.",
+      summary: "Complete workout logging, plans, timers, Apple Watch companion, offline backups, and a taste of the AI Coach.",
       features: [
         "Unlimited workout logging & rest timers",
         "Saved training programs & exercise library",
         "Offline-first storage & manual backups",
         "Apple Watch workout companion",
+        "Try the AI Coach: 5 messages a week",
       ],
     },
     {
@@ -23,10 +26,14 @@
       name: "Pro",
       priceLabel: "$9.99/month",
       productId: "com.beyondrep.pro.monthly",
-      summary: "Adds AI Coach chat, proactive briefings, adaptive scheduling, and nutrition insights.",
+      annualPriceLabel: "$59.99/year",
+      annualProductId: "com.beyondrep.pro.annual",
+      annualSavingsLabel: "Save 50%",
+      trialLabel: "7-day free trial",
+      summary: "Unlimited AI Coach by text and voice messages, proactive briefings, adaptive scheduling, and nutrition insights.",
       features: [
         "Everything in Essential",
-        "AI Coach typed & voice conversations",
+        "Unlimited AI Coach — typed & voice messages",
         "Proactive daily & weekly briefings",
         "Adaptive shift-friendly scheduling",
       ],
@@ -36,12 +43,14 @@
       name: "Elite",
       priceLabel: "$19.99/month",
       productId: "com.beyondrep.elite.monthly",
-      summary: "Full hands-free Realtime Live Coach, persistent cross-device memory, and priority AI access.",
+      annualPriceLabel: "$119.99/year",
+      annualProductId: "com.beyondrep.elite.annual",
+      annualSavingsLabel: "Save 50%",
+      summary: "Talk to your Coach hands-free while you train: a live voice coach in your ear, plus everything in Pro.",
       features: [
+        "Hands-free live voice Coach during workouts",
+        "Up to 60 live voice sessions a month",
         "Everything in Pro",
-        "Hands-free Realtime Live Voice Coach",
-        "Persistent cross-device Coach memory",
-        "Priority AI capacity & advanced analytics",
       ],
     },
   ]);

@@ -42,9 +42,18 @@ async def main():
             owner = await owner_ctx.new_page(); owner.on("pageerror", lambda e: errors.append("owner: " + str(e)))
             await owner.goto(base + "/#today"); await ready(owner)
             await owner.evaluate(f"async()=>{{const s=window.__rw.state.S;Object.assign(s,{{imported:true,welcomeDismissed:true}});await RWDB.put('kv','state',s);await RWDB.put('kv','ownerKey',{json.dumps(OWNER)})}}")
+            calls = []
+            owner.on("request", lambda r: calls.append(r.url.split("?")[0].split("/api/")[-1]) if "/api/owner/" in r.url else None)
             await owner.goto(base + "/#owner"); await ready(owner)
             card = owner.locator("#ownerTesters")
             await expect(card).to_be_visible(timeout=10000)
+            await owner.wait_for_timeout(2500)
+            # One Owner Center visit fetches each section once (it used to refetch every section still loading on each
+            # redraw: about 29 owner requests against a limit of 30 a minute).
+            for section in ("owner/feedback", "owner/entitlements", "owner/repairs", "owner/command-center", "owner/testers"):
+                assert calls.count(section) <= 1, f"{section} fetched {calls.count(section)} times: {calls}"
+            assert len(calls) <= 12, f"{len(calls)} owner requests on one visit: {calls}"
+            print(f"  ok one Owner Center visit makes {len(calls)} owner requests, each section once")
             await expect(card.get_by_text("Shared built-in key: still on.")).to_be_visible()
             await card.get_by_role("button", name="Make invite code").click()
             await expect(owner.locator("text=Add the tester's name first.")).to_be_visible()

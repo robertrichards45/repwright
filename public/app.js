@@ -14563,19 +14563,21 @@ VIEWS.subscriptions = () => {
   return `<div class="stack"><h1>Subscription & Account</h1>
     <div class="card stack" id="subscriptionAccess"><h3>Current Access</h3>
       ${purchasesOpen ? `<p style="margin:0"><b>${esc(statusInfo?.badge || "Essential (Free)")}</b></p>
-      <p class="small mute" style="margin:0">${esc(statusInfo?.renewalDisclosure || "Essential tier is free. Upgrade to Pro ($9.99/month) or Elite ($19.99/month) via Apple App Store in-app purchases.")}</p>`
+      <p class="small mute" style="margin:0">${esc(statusInfo?.renewalDisclosure || "Essential is free. Upgrade to Pro ($9.99/month or $59.99/year) or Elite ($19.99/month or $119.99/year) through the App Store.")}</p>`
       : `<p style="margin:0"><b>Free during the beta</b></p>
       <p class="small mute" style="margin:0">Every feature is included while BeyondRep is in testing. Nothing is charged, and there's nothing to buy or restore. Paid plans start after the App Store release.</p>`}
     </div>
     <div class="card stack"><h3>${purchasesOpen ? "Plans" : "Plans after the beta"}</h3>
-      ${plans.length ? `<div class="list">${plans.map(p => `<div class="li"><span class="grow"><b>${esc(p.name)} · <span class="tag">${esc(p.priceLabel || "Included")}</span></b><span class="small mute">${esc(p.summary || "")}</span></span></div>`).join("")}</div>`
-        : `<p class="small mute" style="margin:0">Essential (Free), Pro ($9.99/month), and Elite ($19.99/month) tiers are managed via Apple App Store in-app purchases on iOS. Founding tester Lifetime Elite grants remain account-bound and free.</p>`}
+      ${plans.length ? `<div class="list">${plans.map(p => `<div class="li" data-plan="${esc(p.id || "")}"><span class="grow"><b>${esc(p.name)} · <span class="tag">${esc(p.priceLabel || "Included")}</span>${p.annualPriceLabel ? ` <span class="tag">${esc(p.annualPriceLabel)}${p.annualSavingsLabel ? ` · ${esc(p.annualSavingsLabel)}` : ""}</span>` : ""}</b>${Array.isArray(p.features) && p.features.length ? p.features.map(f => `<span class="small plan-feature" style="display:block">✓ ${esc(f)}</span>`).join("") : `<span class="small mute">${esc(p.summary || "")}</span>`}</span></div>`).join("")}</div>`
+        : `<p class="small mute" style="margin:0">Essential (Free), Pro ($9.99/month or $59.99/year), and Elite ($19.99/month or $119.99/year) are managed through App Store in-app purchases on iOS. Founding tester Lifetime Elite grants remain account-bound and free.</p>`}
       <p class="small mute" style="margin:0">${esc(familyNote)}</p>
       <div class="row wrap" style="gap:6px">
         ${!purchasesOpen ? `<span class="small mute">Subscriptions open after the beta.</span>`
           : window.RW_NATIVE?.platform === "ios"
-          ? `<button type="button" class="btn sm pri" data-storekit-buy="com.beyondrep.pro.monthly">Subscribe Pro ($9.99/mo)</button>
-             <button type="button" class="btn sm pri" data-storekit-buy="com.beyondrep.elite.monthly">Subscribe Elite ($19.99/mo)</button>
+          ? `<button type="button" class="btn sm pri" data-storekit-buy="com.beyondrep.pro.annual">Pro yearly ($59.99/yr)</button>
+             <button type="button" class="btn sm" data-storekit-buy="com.beyondrep.pro.monthly">Pro monthly ($9.99/mo)</button>
+             <button type="button" class="btn sm pri" data-storekit-buy="com.beyondrep.elite.annual">Elite yearly ($119.99/yr)</button>
+             <button type="button" class="btn sm" data-storekit-buy="com.beyondrep.elite.monthly">Elite monthly ($19.99/mo)</button>
              <button type="button" class="btn sm" id="storekitRestoreBtn">Restore Purchases</button>`
           : `<span class="small mute">In-app purchases &amp; restoration unlock on the installed iOS app.</span>`}
       </div>
@@ -15057,8 +15059,21 @@ function ownerTestersCard() {
     ${open.length ? `<details><summary>Open invites (${open.length})</summary><div class="stack" style="gap:.35rem;margin-top:.5rem">${open.map(x => `<div class="row between"><span>${esc(x.label)}<span class="small mute"> · expires ${when(x.expiresAt)}</span></span><button class="btn sm ghost" data-act="ownerTesterCancel" data-id="${esc(x.id)}">Cancel</button></div>`).join("")}</div></details>` : ""}
     <div class="stack" style="gap:.4rem;border-top:1px solid var(--line);padding-top:.6rem">${keyState}</div></section>`;
 }
+// One fetch per Owner Center section at a time. Each finished fetch redraws the page, and the redraw used to start a
+// second fetch for every section still loading: one visit sent about 29 owner requests against a limit of 30 a minute,
+// so the first button pressed after opening could be refused. A failed section waits 30 s before it's tried again.
+const ownerExtraInFlight = new Set(), ownerExtraFailedAt = new Map();
+function ownerExtra(key, path, after) {
+  if (ownerOpsExtra[key] || ownerExtraInFlight.has(key) || Date.now() - (ownerExtraFailedAt.get(key) || 0) < 30000) return;
+  ownerExtraInFlight.add(key);
+  ownerFetch(path)
+    .then(r => { ownerOpsExtra[key] = r; ownerExtraFailedAt.delete(key); after?.(r); if (routeName() === "owner") render(); })
+    .catch(() => { ownerExtraFailedAt.set(key, Date.now()); })
+    .finally(() => ownerExtraInFlight.delete(key));
+}
 async function ownerLoad() {
   const version = ++ownerLoadVersion;
+  ownerExtraFailedAt.clear(); // a deliberate reload (key entered, filter, Refresh) retries every section
   void ownerTestersLoad({force:false});
   ownerLoading = true;
   ownerError = "";
@@ -15221,11 +15236,11 @@ VIEWS.owner.after = () => {
   if (!ownerData && !ownerError && !ownerLoading && SERVER.owner) void ownerLoad();
   if (ownerData && SERVER.owner) {
     void loadOwnerRoster();
-    if (!ownerOpsExtra.feedback) ownerFetch("api/owner/feedback").then(r => { ownerOpsExtra.feedback = r; if (routeName() === "owner") render(); }).catch(() => {});
-    if (!ownerOpsExtra.entitlements) ownerFetch("api/owner/entitlements").then(r => { ownerOpsExtra.entitlements = r; if (routeName() === "owner") render(); }).catch(() => {});
-    if (!ownerOpsExtra.automation) ownerFetch("api/owner/automation").then(r => { ownerOpsExtra.automation = r; ownerOpsExtra.launchBanner = r.launchStatus === "action_required" ? r : null; if (routeName() === "owner") render(); }).catch(() => {});
-    if (!ownerOpsExtra.repairs) ownerFetch("api/owner/repairs").then(r => { ownerOpsExtra.repairs = r; if (routeName() === "owner") render(); }).catch(() => {});
-    if (!ownerOpsExtra.commandCenter) ownerFetch("api/owner/command-center?period=" + encodeURIComponent(ownerCommandState.period || "30d")).then(r => { ownerOpsExtra.commandCenter = r; if (routeName() === "owner") render(); }).catch(() => {});
+    ownerExtra("feedback", "api/owner/feedback");
+    ownerExtra("entitlements", "api/owner/entitlements");
+    ownerExtra("automation", "api/owner/automation", r => { ownerOpsExtra.launchBanner = r.launchStatus === "action_required" ? r : null; });
+    ownerExtra("repairs", "api/owner/repairs");
+    ownerExtra("commandCenter", "api/owner/command-center?period=" + encodeURIComponent(ownerCommandState.period || "30d"));
     if (!ownerOpsExtra.testFlight && typeof loadOwnerRoster === "function") void loadOwnerRoster();
   }
   $$("[data-oc-tab]").forEach(btn => btn.onclick = () => { ownerCommandState.tab = btn.dataset.ocTab; render(); });

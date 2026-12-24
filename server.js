@@ -172,6 +172,12 @@ const CLOUD_BACKUP_ROUTES = createCloudBackupRoutes(CLOUD_BACKUPS, {
   send, readBody, sameOrigin:sameDeviceOrigin, allowRate:createRouteWindow({requests:30}),
   resolveOwner:req => MEMORY_ROUTES.resolveOwner(req), isDeleted:owner => ACCOUNT_PURGE.isDeleted(owner),
 });
+const PLAN_LIMITS_MOD = require("./plan-limits");
+// Plan allowances apply only once paid plans are open (same switch as purchasesOpen); the beta stays unlimited.
+const PLAN_LIMITS = PLAN_LIMITS_MOD.createPlanLimits({
+  filePath: process.env.RW_PLAN_USAGE_FILE?.trim() || (DIAG_DIR ? path.join(DIAG_DIR, "plan-usage.json") : ""),
+  enforced: process.env.RW_PURCHASES_OPEN === "1",
+});
 const ENTITLEMENTS = createEntitlementStore(process.env.RW_ENTITLEMENTS_FILE?.trim() || (DIAG_DIR ? path.join(DIAG_DIR, "entitlements.json") : ""));
 const VERIFIED_SUBS = new Map();
 const ACCOUNT_PURGE = createAccountPurgeService({
@@ -786,7 +792,8 @@ const server = http.createServer(async (req, res) => {
       if (!deviceAuthorized && !appPass) return send(res, 401, {error:"Authentication required."}, undefined, noStore);
       const subject = createHash("sha256").update(passHeader || String(req.headers.cookie || "device")).digest("hex").slice(0, 32);
       if (ACCOUNT_PURGE.isDeleted(subject)) return send(res, 410, {error:"Account has been permanently deleted."}, undefined, noStore);
-      return send(res, 200, {ok:true, subject, ...ENTITLEMENTS.resolveForAccount(subject)}, undefined, noStore);
+      const resolved = ENTITLEMENTS.resolveForAccount(subject);
+      return send(res, 200, {ok:true, subject, ...resolved, planUsage:PLAN_LIMITS.usage({subject, tier:resolved?.tier || "free"})}, undefined, noStore);
     }
     if (p === "/api/subscriptions/verify" && req.method === "POST") {
       const noStore = {"Cache-Control":"no-store"};
@@ -979,6 +986,13 @@ const server = http.createServer(async (req, res) => {
         const mime=audio.subarray(0,4).toString()==="RIFF"?"audio/wav":"audio/mpeg";
         return send(res,200,audio,mime,{"Cache-Control":"no-store"});
       }
+      // What the person's plan includes (Essential: a few Coach messages a week; live voice: Elite). No-op in the beta.
+      const planKind = PLAN_LIMITS_MOD.kindForRequest(p, body);
+      const planTier = planKind && PLAN_LIMITS.enforced ? (ENTITLEMENTS.resolveForAccount(aiSubject)?.tier || "free") : "free";
+      if (planKind) {
+        const allowed = PLAN_LIMITS.check({ subject: aiSubject, tier: planTier, kind: planKind });
+        if (!allowed.ok) return send(res, 402, { error: allowed.error, reason: allowed.code, tier: allowed.tier, upgrade: true }, undefined, {"Cache-Control":"no-store"});
+      }
       const paidSmoke=p==="/api/ai" && body.task==="cappedCoachReleaseSmoke";
       if(paidSmoke){
         const sha=process.env.RAILWAY_GIT_COMMIT_SHA, expected=body.expectedCommit;
@@ -1161,6 +1175,7 @@ const server = http.createServer(async (req, res) => {
         return send(res, 200, aiResult);
       } finally {
         lease.release();
+        if (planKind && budgetOutcome === "billed") PLAN_LIMITS.record({ subject: aiSubject, kind: planKind });
         await budgetGuard.finish({
           period: reservation.period,
           actor,

@@ -226,3 +226,17 @@ test("date-only strength evidence uses the verified entered day instead of a pla
   assert.deepStrictEqual(result[0].points.map(x=>[x.sessionId,x.date]),[["timed-past",day],["provided-day",T]]);
   assert.strictEqual(JSON.stringify(rows),input);
 });
+
+test("weekly milestones count sets for workouts saved without a set count (no '0 sets' beside weight lifted)", () => {
+  const R = require("../public/records.js");
+  const now = new Date(2026, 11, 17, 18).getTime();
+  const z = (w, r, o = {}) => ({t:"n", w:String(w), u:"lb", r:String(r), done:true, ...o});
+  const sessions = [
+    {id:"a", start:new Date(2026, 11, 15, 17).getTime(), exercises:[{kind:"strength", sets:[z(100, 8), z(100, 8), z(45, 10, {t:"w"}), z(100, 6, {done:false})]}]},
+    {id:"b", start:new Date(2026, 11, 16, 17).getTime(), setCount:5, exercises:[{kind:"strength", sets:[z(100, 8)]}]},
+    {id:"c", start:new Date(2026, 11, 16, 18).getTime(), exercises:[{kind:"strength", skipped:true, sets:[z(100, 8)]}]},
+  ];
+  const m = R.milestones(sessions, now);
+  assert.equal(m.thisWeek.workouts, 3);
+  assert.equal(m.thisWeek.sets, 2 + 5 + 0, "finished non-warm-up sets, or the saved count when there is one");
+});
