@@ -992,7 +992,9 @@ const server = http.createServer(async (req, res) => {
       const deviceSession = deviceAuthorized ? (/(?:^|;\s*)__Host-rw-ai-session=([^;]+)/.exec(String(req.headers.cookie || ""))?.[1] || "") : "";
       const actor = budgetGuard.budgetActorId({accountId:budgetAccount?.id || "", testerId:tester?.id || "", deviceSession, passHeader, sharedKey:buildKeyMatches(passHeader), ip});
       const operation = randomUUID();
-      const reservation = await budgetGuard.begin({ actor, operation });
+      // A spoken watch answer costs about two ordinary requests (see the watch-coach charge below): hold that much.
+      const spokenWatch = p === "/api/watch-coach" && body?.speak === true;
+      const reservation = await budgetGuard.begin({ actor, operation, ...(spokenWatch ? {estimate:budgetGuard.defaultEstimate * 2} : {}) });
       if (reservation.status !== "admitted") {
         lease.release();
         const isPaused = reservation.status === "paused";
@@ -1083,7 +1085,7 @@ const server = http.createServer(async (req, res) => {
             res.writeHead(200, headersWith({"Content-Type":"application/vnd.beyondrep.watch-reply", "Cache-Control":"no-store",
               "X-RW-Audio":"pcm16;rate=24000;channels=1"}));
             res.write(JSON.stringify({...result, audio:"stream"}) + "\n");
-            budgetCharge = reservation.estimate * 2; // the same as the separate voice request it replaces
+            budgetCharge = spokenWatch ? reservation.estimate : reservation.estimate * 2; // two ordinary requests' worth, held up front
             try {
               await voiceAttempt("guided-speech", REALTIME_SPEECH_MODEL, onUsage => streamGuidedSpeech(PROVIDER, body.style, body.voice,
                 result.reply, {onUsage, intensity:body.intensity, adult:body.adult === true, onChunk:chunk => { if (!res.writableEnded) res.write(chunk); }}));
@@ -1162,6 +1164,9 @@ const server = http.createServer(async (req, res) => {
           operation,
           outcome: budgetOutcome,
           ...(budgetOutcome === "billed" ? { charge: budgetCharge ?? reservation.estimate } : {}),
+        }).then(done => {
+          // Counted toward the caps; logged so a route that costs more than it holds can be found and fixed.
+          if (done?.status === "settled_over_estimate") console.warn("AI request cost more than its hold", JSON.stringify({path:p, hold:reservation.estimate, charge:budgetCharge}));
         }).catch(() => {});
       }
     }
