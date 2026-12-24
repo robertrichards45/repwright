@@ -1485,7 +1485,11 @@ function watchSummary() {
   // iPhone app is asleep (owner, 2026-12-23: talking to Coach shouldn't need the app open).
   const dayLine = d => `${d.name}: ${(d.items || []).filter(i => i.kind !== "warmup").map(i => exOf(i.exId)?.n || i.name).filter(Boolean).slice(0, 8).join(", ") || "no exercises listed"}`;
   const week = p ? blockFor(p, curWeek()).days.map(d => d.name).filter(Boolean) : [];
-  const brief = [ACTIVE ? `Now: ${ACTIVE.name}` : day ? `${today.when}: ${dayLine(day)}` : `Today: ${today.name}`,
+  // Name today's day so Coach never mistakes the next workout (on a rest day, a later day's) for today's.
+  const todayName = (typeof trainingDate === "function" ? trainingDate() : new Date()).toLocaleDateString("en-US", {weekday:"long"});
+  const brief = [ACTIVE ? `Now: ${ACTIVE.name}` : day && nx.inDays === 0 ? `Today (${todayName}): ${dayLine(day)}`
+      : day ? `Today (${todayName}): rest day, no workout planned. Next workout ${today.when === "Tomorrow" ? "tomorrow" : `on ${today.when}`}: ${dayLine(day)}`
+      : `Today (${todayName}): ${today.name}`,
     week.length ? `This week's plan: ${week.join(" · ")} (${done} of ${planned} workouts done)` : ""].filter(Boolean).join("\n").slice(0, 700);
   let live = null;
   const rest = watchExactRest(ACTIVE);
