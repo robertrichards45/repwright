@@ -43,3 +43,18 @@ account could block AI for everyone.
 
 Tests: `test/tester-access.test.cjs` (store and HTTP routes) and `test/tester_invites_accept.py` (owner and phone end
 to end).
+
+## Automatic access for signed-in accounts (owner, 2026-12-23)
+
+Coach's AI access no longer needs an invite code. A phone signed in to a BeyondRep account (Sign in with Apple, or
+email) asks `POST /api/account/ai-access` and gets its own private token (`issueForAccount` in `tester-access.js`).
+- The token works like a tester token everywhere (`x-rw-pass`, the Watch's voice config), but its AI allowance is the
+  **account's**, shared by the account's phones (at most 5; the oldest is turned off when a sixth signs in).
+- Signing out clears it on the phone; deleting the account revokes every phone at once (`revokeAccount`).
+- Sign in with Apple: the iPhone app returns Apple's identity token; `apple-identity.js` checks it against Apple's
+  keys (issuer, bundle ID `RW_APPLE_BUNDLE_IDS`, expiry, issued within 10 minutes); `/api/coach-memory/auth/apple`
+  opens the linked account, links an Apple-verified email to its existing account, or creates one.
+- The native button appears only in builds whose iPhone signing profile has the Sign in with Apple capability (the
+  TestFlight workflow checks the profile and sets `BEYONDREP_APPLE_SIGNIN`). Until then, email sign-in turns Coach on.
+- Invite codes remain for testers without an account. Retiring the shared key leaves signed-in phones unaffected.
+Tests: `test/account-ai-access.test.cjs`, `test/account_ai_access_accept.py`.

@@ -507,6 +507,7 @@ async function checkServer() {
     }
     SERVER=serverHealthState(j);
     await syncTesterAccess();
+    ensureAccountAiAccess().then(on => { if (on) render(); }).catch(()=>{});
     void checkOwnerLaunchPriority();
     syncCoachMemoryCapability(j);
     appUpdate?.noteHealth(j);
@@ -569,11 +570,35 @@ async function syncTesterAccess(){
   if(!isTesterToken(pass)||testerStatusChecked===pass)return;
   try{
     const response=await fetch("/api/tester/status",{headers:{"x-rw-pass":pass},cache:"no-store"});
-    if(response.status===401){S.settings.aiPass="";S.settings.testerLabel="";await saveState().catch(()=>{});
+    if(response.status===401){const wasAccount=S.settings.aiAccessKind==="account";S.settings.aiPass="";S.settings.testerLabel="";S.settings.aiAccessKind="";await saveState().catch(()=>{});
+      if(wasAccount){accountAccessAsked="";if(await ensureAccountAiAccess())return;toast("Sign in again to turn Coach back on: Settings → AI features.");return;}
       toast("Your tester access was turned off. Enter a new invite code in Settings → AI features.");return;}
     if(response.ok){testerStatusChecked=pass;const j=await response.json().catch(()=>({}));
       if(j.tester?.label&&S.settings.testerLabel!==j.tester.label){S.settings.testerLabel=j.tester.label;await saveState().catch(()=>{});}}
   }catch{/* Offline: keep the access and check again next time. */}
+}
+// Automatic AI access (owner, 2026-12-23): a phone signed in to a BeyondRep account gets its own AI access from the
+// server, no invite code. It replaces the built-in key (so retiring that key changes nothing for this phone) and is
+// never swapped in over an owner passcode, a trusted-device connection or a tester's invite access.
+let accountAccessAsked="";
+async function ensureAccountAiAccess({quiet=true}={}){
+  if(!SERVER.testerInvites||SERVER.deviceAuthorized||!S?.settings)return false;
+  if(!window.RWMemoryClient?.isAuthenticated?.())return false;
+  const pass=S.settings.aiPass||"", builtIn=nativeAppPass();
+  if(pass&&pass!==builtIn)return isTesterToken(pass);
+  const who=window.RWMemoryClient?.account?.()?.id||"signed-in";
+  if(accountAccessAsked===who&&quiet)return false;
+  accountAccessAsked=who;
+  try{
+    const response=await fetch("/api/account/ai-access",{method:"POST",headers:{"content-type":"application/json"},body:"{}",cache:"no-store",credentials:"same-origin"});
+    const j=await response.json().catch(()=>({}));
+    if(!response.ok||!isTesterToken(j.token)){if(!quiet)toast(j.error||"Couldn't turn on Coach for this account.");return false;}
+    S.settings.aiPass=j.token;S.settings.testerLabel=String(j.account?.label||"").slice(0,60);S.settings.aiAccessKind="account";
+    testerStatusChecked=j.token;
+    await saveState();await checkServer();
+    if(!quiet)toast("Coach is on for your account.");
+    return true;
+  }catch{return false;}
 }
 async function redeemTesterInvite(input){
   const code=String(input?.value||"").trim(), status=input?.closest(".tester-invite")?.querySelector("[data-tester-status]");
@@ -584,7 +609,7 @@ async function redeemTesterInvite(input){
     const response=await fetch("/api/tester/redeem",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({code}),cache:"no-store"});
     const j=await response.json().catch(()=>({}));
     if(!response.ok||!isTesterToken(j.token)){say(j.error||"That code didn't work. Try again.");return;}
-    S.settings.aiPass=j.token;S.settings.testerLabel=String(j.tester?.label||"").slice(0,60);testerStatusChecked=j.token;
+    S.settings.aiPass=j.token;S.settings.testerLabel=String(j.tester?.label||"").slice(0,60);S.settings.aiAccessKind="tester";testerStatusChecked=j.token;
     await saveState();
     await checkServer();
     toast("You're in. Coach and the other AI features are on for this phone.");
@@ -594,15 +619,23 @@ async function redeemTesterInvite(input){
 // Settings → AI features: the invite code box, or who this phone's tester access belongs to.
 function testerAccessBlock(st){
   if(!SERVER.testerInvites||SERVER.deviceAuthorized)return "";
+  const signedIn=!!window.RWMemoryClient?.isAuthenticated?.();
+  if(isTesterToken(st.aiPass)&&st.aiAccessKind==="account")return `<div class="tester-invite stack" style="gap:.4rem"><p class="small" style="margin:0"><b>Coach is on for your account</b>${st.testerLabel?` (${esc(st.testerLabel)})`:""}. Your AI features use your own allowance on this phone.</p></div>`;
+  // Automatic access: signing in (one tap with Apple, or email) turns Coach on. Invite codes stay for testers.
+  const signIn=!signedIn&&!isTesterToken(st.aiPass)?`<div class="stack" style="gap:.5rem">
+    <p class="small" style="margin:0"><b>Sign in to turn on Coach.</b> Your AI features then work on this phone with your own allowance, no code needed.</p>
+    ${window.RW_NATIVE?.appleSignIn?`<button class="btn pri" data-act="appleSignIn"> Sign in with Apple</button>`:""}
+    <div class="row"><button class="btn ${window.RW_NATIVE?.appleSignIn?"ghost":"pri"}" data-act="memLogin">Sign in with email</button><button class="btn ghost" data-act="memRegister">Create account</button></div></div>`:"";
+  if(signedIn&&!isTesterToken(st.aiPass)&&(!st.aiPass||st.aiPass===nativeAppPass()))setTimeout(()=>ensureAccountAiAccess().then(on=>{if(on)render();}),0);
   if(isTesterToken(st.aiPass))return `<div class="tester-invite stack" style="gap:.4rem"><p class="small" style="margin:0"><b>Tester access is on</b>${st.testerLabel?` for ${esc(st.testerLabel)}`:""}. Coach and the other AI features use your own access on this phone.</p>
     <button class="btn ghost sm" data-act="testerForget">Use a different invite code</button></div>`;
   const form=`<label class="f">Tester invite code<input type="text" data-tester-code inputmode="text" autocomplete="off" autocapitalize="characters" autocorrect="off" spellcheck="false" maxlength="20" placeholder="XXXX-XXXX-XXXX"></label>
     <button class="btn pri" data-act="testerRedeem">Turn on AI features</button>
     <p class="small mute" style="margin:0" data-tester-status role="status" aria-live="polite">Enter the code from your invite once. It works one time, and AI features then stay on for this phone.</p>`;
   // While the built-in key still works, the code box is tucked away so nobody thinks they need it yet.
-  return nativeAppPass()&&S.settings.aiPass===nativeAppPass()
+  return signIn+(signIn||(nativeAppPass()&&S.settings.aiPass===nativeAppPass())
     ? `<details class="tester-invite"><summary>Have a tester invite code?</summary><div class="stack" style="gap:.5rem;margin-top:.5rem">${form}</div></details>`
-    : `<div class="tester-invite stack" style="gap:.5rem">${form}</div>`;
+    : `<div class="tester-invite stack" style="gap:.5rem">${form}</div>`);
 }
 async function disconnectAIOnDevice(){
   try{
@@ -15014,7 +15047,25 @@ async function coachMemoryAction(act, b) {
   }
   if (act === "memLogout") {
     const result=await window.RWMemoryClient?.logout?.();
-    render(); return toast(result?.ok ? "Signed out of Coach memory." : result?.error || "Unable to sign out.");
+    // Coach's AI access came with the account: signing out turns it off on this phone too.
+    if(S.settings.aiAccessKind==="account"){S.settings.aiPass=nativeAppPass();S.settings.testerLabel="";S.settings.aiAccessKind="";accountAccessAsked="";await saveState().catch(()=>{});await checkServer().catch(()=>{});}
+    render(); return toast(result?.ok ? "Signed out. Sign in again to use Coach." : result?.error || "Unable to sign out.");
+  }
+  if (act === "appleSignIn") {
+    if (!window.RW_NATIVE?.appleSignIn) return toast("Sign in with Apple isn't in this version of the app yet. Use email for now.");
+    const id = "apple-" + Date.now().toString(36);
+    const answer = await new Promise(resolve => {
+      const done = e => { if (e.detail?.id !== id) return; window.removeEventListener("rw-apple-signin", done); clearTimeout(timer); resolve(e.detail); };
+      const timer = setTimeout(() => { window.removeEventListener("rw-apple-signin", done); resolve({ok:false, error:"timeout"}); }, 120000);
+      window.addEventListener("rw-apple-signin", done);
+      native({type:"appleSignIn", id});
+    });
+    if (!answer?.ok) { if (answer?.error !== "cancelled") toast("Sign in with Apple didn't finish. Try again, or use email."); return; }
+    const r = await window.RWMemoryClient?.signInWithApple?.({identityToken:answer.identityToken, givenName:answer.givenName, familyName:answer.familyName});
+    if (!r?.ok) return toast(r?.error || "Sign in with Apple didn't work.");
+    await ensureAccountAiAccess({quiet:false});
+    render();
+    return;
   }
   if (act === "memLogin" || act === "memRegister") {
     const isReg = act === "memRegister";
@@ -15035,6 +15086,7 @@ async function coachMemoryAction(act, b) {
         await RWDB.put("kv", key, CHAT);
       }
       closeSheet(); render(); toast(isReg ? "Account created & memory synced" : "Signed in. Memory restored.");
+      ensureAccountAiAccess().then(on => { if (on) render(); });
       if (!isReg && !SESS.length) {
         const c = await window.RWCloudBackup?.refresh().catch(() => null), best = c?.backups?.[0];
         if (best && !document.querySelector("dialog[open], .sheet")) sheet(`<h3>Bring back your workouts?</h3><p>Your account has a cloud copy from ${esc(cloudWhen(best.at))} with ${plural(best.sessions, "workout")}. This phone has none yet.</p><div class="row"><a class="btn pri" href="#settings" data-act="close">Open Settings to restore</a><button class="btn" data-act="close">Not now</button></div>`);
@@ -16072,7 +16124,7 @@ async function buildDeviceBackup(at=Date.now()) {
   const saved=await RWDB.readBackup();
   const state=saved.state??JSON.parse(JSON.stringify(S));
   const settings={...state.settings};
-  for(const key of ["aiPass","testerLabel","aiConsent","aiConsentProvider","liveVoiceConsent"])delete settings[key];
+  for(const key of ["aiPass","testerLabel","aiAccessKind","aiConsent","aiConsentProvider","liveVoiceConsent"])delete settings[key];
   let backup={app:"Repwright",version:1,exported:new Date(at).toISOString(),state:{...state,settings},
     // Everything the person entered moves with them to a new install or device: private workout notes,
     // the Coach conversation and reminder schedules included (release gate: no data loss on migration).
@@ -16195,7 +16247,7 @@ async function restoreBackup(d, preferences, mealMerges=[]) {
   const meals = Object.entries(d.meals || {}).filter(([key,value]) => /^\d{4}-\d{2}-\d{2}$/.test(key) && !Object.hasOwn(FOOD,key) && !mergedDays.has(key) && Array.isArray(value));
   const localSettings = local.settings;
   const settings = preferences ? {...localSettings, ...d.state?.settings,
-    aiPass:localSettings.aiPass, testerLabel:localSettings.testerLabel, aiConsent:localSettings.aiConsent, aiConsentProvider:localSettings.aiConsentProvider, liveVoiceConsent:localSettings.liveVoiceConsent,
+    aiPass:localSettings.aiPass, testerLabel:localSettings.testerLabel, aiAccessKind:localSettings.aiAccessKind, aiConsent:localSettings.aiConsent, aiConsentProvider:localSettings.aiConsentProvider, liveVoiceConsent:localSettings.liveVoiceConsent,
     autoHeartRateSince:localSettings.autoHeartRateSince, guideEffort:localSettings.guideEffort, guideEachSetFeedback:localSettings.guideEachSetFeedback, guideAutoStart:localSettings.guideAutoStart, guideHeartRate:localSettings.guideHeartRate} : localSettings;
   const importedState = preferences ? Object.fromEntries(Object.entries(d.state || {}).filter(([key]) => key !== "__proto__")) : {};
   const next = {...local, ...importedState, settings,
@@ -34549,7 +34601,7 @@ document.addEventListener("click", async e => {
     case "testerForget": {
       const dialog=sheet(`<h3>Use a different invite code?</h3><p>AI features stay off on this phone until you enter a new code. Your workouts and settings don't change.</p><div class="row"><button class="btn" data-act="close">Cancel</button><button class="btn pri" id="testerForgetConfirmed">Remove my access</button></div>`);
       dialog.querySelector("#testerForgetConfirmed").onclick=async()=>{
-        S.settings.aiPass=nativeAppPass();S.settings.testerLabel="";testerStatusChecked="";await saveState();
+        S.settings.aiPass=nativeAppPass();S.settings.testerLabel="";S.settings.aiAccessKind="";testerStatusChecked="";await saveState();
         if(dialog.isConnected)closeSheet();await checkServer();render();};
       break;
     }

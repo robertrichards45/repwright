@@ -112,6 +112,13 @@ function createCoachMemoryStore(dbFile, { publicDir, now = Date.now, warn = () =
       updated_at INTEGER NOT NULL
     ) STRICT;
 
+    CREATE TABLE IF NOT EXISTS apple_accounts (
+      apple_sub TEXT PRIMARY KEY,
+      account_id TEXT NOT NULL,
+      created_at INTEGER NOT NULL,
+      FOREIGN KEY (account_id) REFERENCES accounts(id) ON DELETE CASCADE
+    ) STRICT;
+
     CREATE TABLE IF NOT EXISTS sessions (
       token_hash TEXT PRIMARY KEY,
       account_id TEXT NOT NULL,
@@ -407,6 +414,32 @@ function createCoachMemoryStore(dbFile, { publicDir, now = Date.now, warn = () =
       return { ok: false, error: "Invalid email or password." };
     }
     return { ok: true, account: { id: row.id, email: row.email_norm, displayName: row.display_name, createdAt: row.created_at } };
+  }
+
+  // Sign in with Apple (already verified by apple-identity.js): the account linked to this Apple ID, else the account
+  // with the same Apple-verified email, else a new account. Apple accounts have no password; a random one is stored
+  // so the email/password sign-in can't open them.
+  function accountForApple({ sub, email = "", emailVerified = false, displayName = "" }) {
+    if (typeof sub !== "string" || !/^[A-Za-z0-9._-]{6,120}$/.test(sub)) return { ok: false, error: "Sign in with Apple didn't work." };
+    const pick = id => db.prepare("SELECT id, email_norm, display_name, created_at FROM accounts WHERE id = ?").get(id);
+    const shape = row => ({ id: row.id, email: row.email_norm, displayName: row.display_name, createdAt: row.created_at });
+    const linked = db.prepare("SELECT account_id FROM apple_accounts WHERE apple_sub = ?").get(sub);
+    if (linked) { const row = pick(linked.account_id); if (row) return { ok: true, account: shape(row), created: false }; }
+    const ts = now();
+    const emailNorm = emailVerified && validEmail(email) ? email.trim().toLowerCase() : "";
+    let row = emailNorm ? db.prepare("SELECT id, email_norm, display_name, created_at FROM accounts WHERE email_norm = ?").get(emailNorm) : null;
+    let created = false;
+    if (!row) {
+      const id = randomId("acct");
+      const placeholder = emailNorm || `apple-${createHash("sha256").update(sub).digest("hex").slice(0, 24)}@users.beyondrep`;
+      const { salt, hash } = hashPassword(randomToken());
+      const name = Engine.clean(displayName || (emailNorm ? emailNorm.split("@")[0] : "BeyondRep athlete"), 60);
+      db.prepare("INSERT INTO accounts (id, email_norm, display_name, password_hash, password_salt, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)")
+        .run(id, placeholder, name, hash, salt, ts, ts);
+      row = pick(id); created = true;
+    }
+    db.prepare("INSERT OR REPLACE INTO apple_accounts (apple_sub, account_id, created_at) VALUES (?, ?, ?)").run(sub, row.id, ts);
+    return { ok: true, account: shape(row), created };
   }
 
   function createSession(accountId, deviceLabel = "Browser") {
@@ -849,6 +882,7 @@ function createCoachMemoryStore(dbFile, { publicDir, now = Date.now, warn = () =
     enabled: true,
     close: () => db.close(),
     registerAccount,
+    accountForApple,
     authenticateAccount,
     createSession,
     getSessionAccount,

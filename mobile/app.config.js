@@ -43,6 +43,7 @@ function writeWatchInfoPlist(health) {
 
 module.exports = ({ config }) => {
   const widget = process.env.BEYONDREP_WIDGET === '1';
+  const appleSignIn = process.env.BEYONDREP_APPLE_SIGNIN === '1';
   const watch = process.env.BEYONDREP_WATCH === '1';
   // The watch face complication lives inside the watch app, so it needs the watch app too.
   const complication = watch && process.env.BEYONDREP_COMPLICATION === '1';
@@ -56,13 +57,16 @@ module.exports = ({ config }) => {
     plugins: [...(config.plugins || []), ...(targets.length ? [['@bacons/apple-targets', { match }]] : [])],
     // The workout Live Activity (Lock Screen and Dynamic Island) is drawn by the widget extension, so it ships
     // with the widget and needs no App ID or profile of its own, only this Info.plist key.
-    ios: widget ? {
+    ios: {
       ...config.ios,
-      entitlements: { ...(config.ios?.entitlements || {}), 'com.apple.security.application-groups': [APP_GROUP] },
-      infoPlist: { ...(config.ios?.infoPlist || {}), NSSupportsLiveActivities: true },
-    } : config.ios,
+      entitlements: { ...(config.ios?.entitlements || {}),
+        ...(widget ? { 'com.apple.security.application-groups': [APP_GROUP] } : {}),
+        // Sign in with Apple, only when the iPhone app's signing profile includes it (the workflow checks).
+        ...(appleSignIn ? { 'com.apple.developer.applesignin': ['Default'] } : {}) },
+      ...(widget ? { infoPlist: { ...(config.ios?.infoPlist || {}), NSSupportsLiveActivities: true } } : {}),
+    },
     extra: { ...(config.extra || {}), appPass: process.env.BEYONDREP_APP_PASSCODE || '', widget, watch, liveActivity: widget,
-      watchHealth: watch && process.env.BEYONDREP_WATCH_HEALTH === '1' },
+      watchHealth: watch && process.env.BEYONDREP_WATCH_HEALTH === '1', appleSignIn },
   };
 };
 module.exports.watchInfoPlist = watchInfoPlist;

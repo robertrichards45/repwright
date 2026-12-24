@@ -88,9 +88,13 @@ async def main():
             await phone.reload(); await ready(phone)
             await phone.wait_for_function("()=>window.__rw.state.S.settings.aiPass===''")
             await phone.goto(base + "/#settings"); await ready(phone)
-            box = phone.locator("div.tester-invite [data-tester-code]")
+            # Owner 2026-12-23: signing in turns Coach on automatically; the invite code is the testers' way in.
+            await expect(phone.get_by_text("Sign in to turn on Coach.")).to_be_visible()
+            await expect(phone.get_by_role("button", name="Sign in with email")).to_be_visible()
+            await phone.locator("details.tester-invite summary").click()
+            box = phone.locator("details.tester-invite [data-tester-code]")
             await expect(box).to_be_visible()
-            print("  ok after retiring, the phone drops the built-in key and asks for a code")
+            print("  ok after retiring, the phone drops the built-in key and offers sign-in, or an invite code")
 
             await box.fill("AAAA-BBBB-CCCC")
             await phone.get_by_role("button", name="Turn on AI features").click()
@@ -118,8 +122,10 @@ async def main():
             await phone.reload(); await ready(phone)
             await phone.wait_for_function("()=>window.__rw.state.S.settings.aiPass===''")
             await phone.goto(base + "/#settings"); await ready(phone)
-            await expect(phone.locator("div.tester-invite [data-tester-code]")).to_be_visible()
-            print("  ok a removed tester's phone drops the access and asks for a new code")
+            await expect(phone.get_by_text("Sign in to turn on Coach.")).to_be_visible()
+            await phone.locator("details.tester-invite summary").click()
+            await expect(phone.locator("details.tester-invite [data-tester-code]")).to_be_visible()
+            print("  ok a removed tester's phone drops the access and offers sign-in or a new code")
 
             assert not errors, errors
             await b.close()

@@ -127,6 +127,17 @@ jobs:
           if [ -n "${IOS_WATCH_PROVISIONING_PROFILE_BASE64:-}" ] && printf '%s' "$IOS_WATCH_PROVISIONING_PROFILE_BASE64" | base64 --decode 2>/dev/null | grep -aq 'com.apple.developer.healthkit'; then
             echo "BEYONDREP_WATCH_HEALTH=1" >> "$GITHUB_ENV"; echo "Watch profile includes HealthKit: workout sessions on."
           else echo "Watch profile has no HealthKit: workout sessions stay off in this build."; fi
+      - name: Detect Sign in with Apple in the iPhone app's signing profile
+        # One-tap account sign-in (automatic AI access) needs the Sign in with Apple entitlement in the iPhone app's
+        # profile. Turn it on only when the profile has it, so uploads keep working until the owner adds the
+        # capability to the App ID and refreshes the profile. Prints nothing from the profile.
+        env:
+          IOS_PROVISIONING_PROFILE_BASE64: ${{ secrets.IOS_PROVISIONING_PROFILE_BASE64 }}
+        run: |
+          set -euo pipefail
+          if [ -n "${IOS_PROVISIONING_PROFILE_BASE64:-}" ] && printf '%s' "$IOS_PROVISIONING_PROFILE_BASE64" | base64 --decode 2>/dev/null | grep -aq 'com.apple.developer.applesignin'; then
+            echo "BEYONDREP_APPLE_SIGNIN=1" >> "$GITHUB_ENV"; echo "iPhone profile includes Sign in with Apple: one-tap sign-in on."
+          else echo "iPhone profile has no Sign in with Apple: account sign-in uses email in this build."; fi
       - name: Prepare native dependencies without credentials
         env:
           BUILD_BASE: ${{ vars.BEYONDREP_TESTFLIGHT_BUILD_BASE }}
