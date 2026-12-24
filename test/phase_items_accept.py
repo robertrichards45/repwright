@@ -2,7 +2,7 @@
 exercise lists exercises with set rows and checks, a loaded warm-up set starts a 1-minute rest, checking every row
 records the warm-up, skipping removes the rows, and the cool-down rows unlock after the last working set. Warm-up
 rows never change records, volume or the working sets. Synthetic plan, no AI, no network."""
-import asyncio, os
+import asyncio, os, re
 from playwright.async_api import async_playwright, expect
 BASE = os.environ.get("REPWRIGHT_TEST_URL", "http://127.0.0.1:3187").rstrip("/")
 SEED = """async () => {
@@ -45,7 +45,7 @@ async def main():
         order = await page.evaluate("()=>[...document.querySelectorAll('[data-phase-card],.exc[id^=ex-]')].map(x=>x.dataset.phaseCard||'exercise')")
         check(order[0] == "warmup" and order[-1] == "cooldown", f"warm-up comes first and cool-down last: {order}")
         await expect(warm.get_by_role('button',name='Start warm-up timer',exact=True)).to_have_count(0)
-        await expect(warm.get_by_role('button',name='Start Stationary bike timer, set 1')).to_be_visible()
+        await expect(warm.get_by_role('button',name=re.compile(r'^Start [0-9]+:[0-9]{2} — Stationary bike timer, set 1$'))).to_be_visible()
         rows = warm.locator("[data-act=phaseItemDone]")
         check(await rows.count() >= 5, "warm-up exercises have set rows with checks")
         check("Stationary bike" in await warm.inner_text() and "Barbell bench press warm-up" in await warm.inner_text(), "bike, drills and bench warm-up sets listed")
@@ -91,13 +91,13 @@ async def main():
         assert not (await page.evaluate("()=>RWDB.get('kv','active')")).get('prePost')
         await expect(warm.locator('#phaseTarget_warmup')).to_have_count(0)
         await expect(warm.get_by_role('button',name='Start warm-up timer',exact=True)).to_have_count(0)
-        await expect(warm.get_by_role('button',name='Start Easy rowing timer, set 1')).to_be_visible()
-        await expect(warm.get_by_role('button',name='Start Light practice timer, set 1')).to_have_count(0)
-        await expect(warm.get_by_role('button',name='Start Gentle stretch timer, set 1')).to_have_count(0)
+        await expect(warm.get_by_role('button',name='Start 2:00 — Easy rowing timer, set 1',exact=True)).to_be_visible()
+        await expect(warm.get_by_role('button',name=re.compile(r'Light practice timer, set 1$'))).to_have_count(0)
+        await expect(warm.get_by_role('button',name=re.compile(r'Gentle stretch timer, set 1$'))).to_have_count(0)
         await expect(warm.get_by_label('Light practice reps, set 1')).to_have_value('5')
         await expect(warm.get_by_label('Light practice weight, set 2')).to_have_value('45')
         await page.clock.install()
-        await warm.get_by_role('button',name='Start Easy rowing timer, set 1').click()
+        await warm.get_by_role('button',name='Start 2:00 — Easy rowing timer, set 1',exact=True).click()
         await expect(warm.locator('#phaseClock')).to_be_visible()
         active = await page.evaluate("()=>RWDB.get('kv','active')")
         check(active['phaseTimer']['target']==120 and active['phaseTimer']['itemId']=='warmup-authored1', 'exact 2-minute cardio row clock, not 5 minutes')
