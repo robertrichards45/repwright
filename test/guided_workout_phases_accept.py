@@ -1280,6 +1280,7 @@ async def whole_phase_peer_chime(browser,mode):
         await RWDB.put('kv','state',s);
         await RWDB.put('kv','active',{id:'whole-phase-timer',name:'Phase timer fixture',start:now-5000,swaps:[],
                 phaseTargets:{version:1,warmup:cooldown?null:2,cooldown:cooldown?2:null},
+                ...(!cooldown?{phaseActivities:{version:1,warmup:"spin-bike-steady"},equipmentToday:{version:1,available:["bb","bk"]}}:{}),
                 exercises:[{uid:'bench',exId:'barbell-bench-press',name:'Barbell bench press',kind:'strength',
                         target:{sets:1,reps:'8',rest:60},sets:[{id:'working',t:'n',r:'',w:cooldown?'100':'',u:'lb',done:cooldown,...(cooldown?{r:'8',at:now-1000}:{})}]}]});}""",[cooldown,mode=="local-off"])
     await pg.reload()
