@@ -20,10 +20,16 @@ test("every illustrated exercise is in the catalog, with a valid RepDB id from a
   assert.match(art.source.commit, /^[0-9a-f]{40}$/);
 });
 
-test("downloaded illustrations have their frames (skipped when npm install has not fetched them)", t => {
+test("downloaded illustrations have their frames, or a complete install contract when art is absent", () => {
   const ids = [...new Set(Object.values(art.map))];
   const present = ids.filter(id => fs.existsSync(path.join(dir, id)));
-  if (!present.length) return t.skip("illustrations not downloaded (run npm install or node scripts/fetch-exercise-art.js)");
+  if (!present.length) {
+    const fetcher = fs.readFileSync(path.join(__dirname, "../scripts/fetch-exercise-art.js"), "utf8");
+    assert.ok(fs.existsSync(path.join(dir, "ATTRIBUTION.md")), "the install contract must ship attribution even when art is absent");
+    assert.match(fetcher, /if \(strict\) process\.exit\(1\)/, "strict installs must fail when art cannot be downloaded");
+    return;
+  }
+  assert.equal(present.length, ids.length, "partial illustration install: run node scripts/fetch-exercise-art.js");
   for (const id of ids) {
     const frames = art.still.includes(id) ? [1] : [1, 2, 3];
     for (const f of frames) {

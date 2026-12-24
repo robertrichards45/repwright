@@ -3,6 +3,7 @@ const http = require("http");
 const fs = require("fs");
 const path = require("path");
 const { timingSafeEqual, createHash, createHmac, randomUUID } = require("node:crypto");
+const { createGracefulShutdown } = require("./server-shutdown");
 const { selectProvider, requestCompletion, completeForFeature, ProviderError } = require("./ai-provider");
 const { liveModel, retirement } = require("./model-lifecycle");
 function retiringModels(env = process.env) {
@@ -1251,14 +1252,11 @@ const server = http.createServer(async (req, res) => {
 }).listen(PORT, () => console.log("BeyondRep on :" + PORT, PROVIDER && (PASS||DEVICE_ACCESS.enabled) ? `(AI: ${PROVIDER.name})` : "(AI off)"));
 // Graceful stop: Railway sends SIGTERM to the old copy on every deploy. Stop taking new connections, let
 // in-flight requests (AI replies, ledger and feedback appends) finish, then exit cleanly instead of being killed.
-let stopping = false;
-function shutdown(signal) {
-  if (stopping) return;
-  stopping = true;
-  console.log(`BeyondRep stopping (${signal}); finishing open requests.`);
-  server.close(() => { try { if (MEMORY_STORE.enabled) MEMORY_STORE.close(); if (CLOUD_BACKUPS.enabled) CLOUD_BACKUPS.close(); } catch {} process.exit(0); });
-  server.closeIdleConnections?.();
-  setTimeout(() => { server.closeAllConnections?.(); process.exit(0); }, 10000).unref();
-}
+const shutdown = createGracefulShutdown({
+  server,
+  closeStores: () => { if (MEMORY_STORE.enabled) MEMORY_STORE.close(); if (CLOUD_BACKUPS.enabled) CLOUD_BACKUPS.close(); },
+  log: message => console.log(message),
+  exit: code => process.exit(code),
+});
 process.on("SIGTERM", () => shutdown("SIGTERM"));
 process.on("SIGINT", () => shutdown("SIGINT"));

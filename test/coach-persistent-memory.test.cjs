@@ -365,11 +365,19 @@ test("trusted AI device access alone does not activate persistent Coach memory",
   assert.equal(denied.status,401);
 });
 
-test("SQLite opens only private files and refuses a broadly readable location", {skip:process.platform==="win32"}, t=>{
+test("SQLite opens only private files and refuses a broadly readable location", t=>{
   const {file}=tempDb(t);
   const fs=require("node:fs"), path=require("node:path");
   const store=createCoachMemoryStore(file);
   assert.equal(store.enabled,true);
+  if (process.platform === "win32") {
+    store.close();
+    const publicDir=path.join(path.dirname(file), "public");
+    fs.mkdirSync(publicDir);
+    const publicFile=path.join(publicDir, "coach.sqlite");
+    assert.equal(createCoachMemoryStore(publicFile,{publicDir}).enabled,false);
+    return;
+  }
   assert.equal(fs.statSync(file).mode&0o077,0);
   store.close();
   fs.chmodSync(file,0o644);

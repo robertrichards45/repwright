@@ -1,32 +1,59 @@
-// Audit: the server finishes an in-flight request and exits 0 on SIGTERM (Railway redeploys), instead of being killed.
+// Audit: the server finishes in-flight work and exits 0 on a graceful stop.
 const test = require("node:test");
-const assert = require("node:assert");
-const {spawn} = require("node:child_process");
-const {once} = require("node:events");
-const path = require("node:path");
+const assert = require("node:assert/strict");
+const {createGracefulShutdown} = require("../server-shutdown");
 
-// Windows has no POSIX signals: child.kill("SIGTERM") terminates the process instead of delivering a
-// signal Node can handle, so graceful stop can only be exercised on POSIX hosts.
-const posix = process.platform !== "win32";
+test("graceful shutdown finishes open requests, closes stores, and exits once", () => {
+  let finish;
+  let fallback;
+  let closedStores = 0;
+  let exitCalls = 0;
+  let exitCode = null;
+  let idleCalls = 0;
+  let forcedCalls = 0;
+  const server = {
+    close(callback) { finish = callback; },
+    closeIdleConnections() { idleCalls++; },
+    closeAllConnections() { forcedCalls++; },
+  };
+  const shutdown = createGracefulShutdown({
+    server,
+    closeStores() { closedStores++; },
+    log(message) { assert.equal(message, "BeyondRep stopping (SIGTERM); finishing open requests."); },
+    exit(code) { exitCalls++; exitCode = code; },
+    schedule(callback) { fallback = callback; return {unref() {}}; },
+  });
 
-test("SIGTERM lets an open request finish, then the server exits cleanly", {skip:posix ? false : "Windows terminates on SIGTERM instead of delivering it; runs on Linux/macOS and CI"}, async () => {
-  // Disjoint test range, outside Fetch’s blocked ports and typical ephemeral ports.
-  const port = 19000 + Math.floor(Math.random() * 400);
-  const child = spawn(process.execPath, [path.join(__dirname, "..", "server.js")], {env:{...process.env, PORT:String(port)}, stdio:["ignore", "pipe", "pipe"]});
-  const exit = once(child, "exit");
-  let out = ""; child.stdout.on("data", d => out += d);
-  try {
-    const base = `http://127.0.0.1:${port}`;
-    for (let i = 0; i < 50 && !out.includes("BeyondRep on"); i++) await new Promise(r => setTimeout(r, 100));
-    const inflight = fetch(base + "/");          // a full page response
-    await new Promise(r => setTimeout(r, 5));
-    child.kill("SIGTERM");
-    const res = await inflight;
-    assert.strictEqual(res.status, 200);
-    await res.text();
-    const [code] = await exit;
-    assert.strictEqual(code, 0);
-    assert.match(out, /stopping \(SIGTERM\)/);
-    await assert.rejects(fetch(base + "/api/health"), "still accepting connections after stop");
-  } finally { if (child.exitCode === null) child.kill(); }
+  shutdown("SIGTERM");
+  shutdown("SIGINT");
+  assert.equal(idleCalls, 1);
+  assert.equal(exitCalls, 0);
+  assert.equal(forcedCalls, 0);
+  assert.equal(typeof fallback, "function");
+
+  finish();
+  assert.equal(closedStores, 1);
+  assert.equal(exitCalls, 1);
+  assert.equal(exitCode, 0);
+  assert.equal(forcedCalls, 0);
+});
+
+test("graceful shutdown force-closes connections after its deadline", () => {
+  let fallback;
+  let exitCalls = 0;
+  let forcedCalls = 0;
+  const server = {
+    close() {},
+    closeIdleConnections() {},
+    closeAllConnections() { forcedCalls++; },
+  };
+  const shutdown = createGracefulShutdown({
+    server,
+    exit() { exitCalls++; },
+    schedule(callback) { fallback = callback; return {unref() {}}; },
+  });
+  shutdown("SIGTERM");
+  fallback();
+  assert.equal(forcedCalls, 1);
+  assert.equal(exitCalls, 1);
 });
