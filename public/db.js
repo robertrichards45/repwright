@@ -203,6 +203,7 @@ window.RWDB = (() => {
     if(transition==="pause"){
       if(!Number.isSafeInteger(end)||end<=now||Object.hasOwn(clock,"pausedMs"))return false;
       draft.pausedMs=left;
+      draft.hrSpanInterrupted=true;
     }else{
       if(end!==0||!Number.isSafeInteger(now+left))return false;
       draft.end=now+left;

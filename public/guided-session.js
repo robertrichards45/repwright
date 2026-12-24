@@ -245,7 +245,8 @@ window.RWGuidedSession = (() => {
     // saved workout will be filled from the watch samples after finishing.
     const healthHeartRateOn = () => window.RW_NATIVE?.heartRateAuto === true &&
       state().S?.settings?.autoHeartRateSince;
-    const heartRateOn = () => enabled() && session.askHeartRate && !session.quiet && !healthHeartRateOn();
+    const heartRateOn = () => enabled() && session.askHeartRate && !session.quiet &&
+      !healthHeartRateOn() && api.automaticHeartRate?.() !== true;
     const audioReady = () => {
       const {S,SERVER} = state();
       return SERVER.online && SERVER.ai && SERVER.provider === "openai" && !(SERVER.disabled || []).includes("cloud-voice") && S.settings.aiConsent === true &&

@@ -231,7 +231,9 @@ async def coach_off_timer_preserves_workout_music(browser, paused=False, apple=F
         if paused: await panel.get_by_role("button",name="Pause",exact=True).click()
     await panel.get_by_role("button",name="Done",exact=True).click()
     if expired:
-        await page.evaluate("state=>window.fakeApplePlayback=state",expired)
+        # A passive status refresh after dismissal can replace the old
+        # expiry-triggered probe. Count only actual post-dismissal refreshes.
+        await page.evaluate("state=>{window.musicGuardDismissedAt=musicGuardPackets.length;window.fakeApplePlayback=state;}",expired)
     num=await page.evaluate("()=>musicGuardPlayers.length")
     initial=await page.evaluate("()=>RWDB.get('kv','active')")
     resume=page.get_by_role("button",name="Resume workout music",exact=True)
@@ -334,16 +336,18 @@ async def coach_off_timer_preserves_workout_music(browser, paused=False, apple=F
         assert await page.evaluate("async()=>!(await RWDB.get('kv','active')).restEnd")
         assert (await page.evaluate("()=>RWDB.get('kv','active')"))["exercises"]==initial["exercises"]
         if expired:
-            assert await page.evaluate("""()=>musicGuardPackets.filter(m=>m.type==='appleMusic').length===2&&
-                musicGuardPackets.filter(m=>m.type==='appleMusic').every(m=>m.action==='status')"""), "an aged Apple Music snapshot needs exactly one read-only status check"
+            assert await page.evaluate("""()=>musicGuardPackets.slice(musicGuardDismissedAt).some(m=>m.type==='appleMusic'&&m.action==='status')&&
+                musicGuardPackets.filter(m=>m.type==='appleMusic').every(m=>m.action==='status')&&
+                musicGuardPackets.filter(m=>m.type==='appleMusic'&&!m.auto).length<=2"""), "aged playback is refreshed read-only, either by passive status or the single expiry check"
         assert not outside and not errors,(outside,errors)
         await ctx.close()
         print("PASS suspended rest chime",{"apple":expired,"guided":guided,"paused":paused})
         return
     if expired:
-        assert await page.evaluate("""()=>musicGuardPackets.filter(m=>m.type==='appleMusic').length===2&&
+        assert await page.evaluate("""()=>musicGuardPackets.slice(musicGuardDismissedAt).some(m=>m.type==='appleMusic'&&m.action==='status')&&
           musicGuardPackets.filter(m=>m.type==='appleMusic').every(m=>m.action==='status')&&
-          musicGuardPackets.some(m=>m.type==='haptic')&&musicGuardVoice.length===0""")
+          musicGuardPackets.filter(m=>m.type==='appleMusic'&&!m.auto).length<=2&&
+          musicGuardPackets.some(m=>m.type==='haptic')&&musicGuardVoice.length===0"""), await page.evaluate("()=>({packets:musicGuardPackets,voice:musicGuardVoice})")
         if expired=="paused":
             assert await page.evaluate("n=>musicGuardPlayers.length>n",num),"the timer should be audible after a verified pause"
         else:

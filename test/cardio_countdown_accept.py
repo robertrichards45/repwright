@@ -319,7 +319,8 @@ async def pending_cardio_chime_ownership(browser):
     await expect(page.locator('#intervalTimer [data-act=intervalResume]')).to_be_visible()
     paused=await page.evaluate("()=>RWDB.get('kv','active')")
     remaining=original["interval"]["end"]-pause_at
-    assert paused=={**original,"interval":{**original["interval"],"end":0,"pausedMs":remaining}}
+    # A pause breaks the continuous heart-rate window, so the clock is marked (#1173).
+    assert paused=={**original,"interval":{**original["interval"],"end":0,"pausedMs":remaining,"hrSpanInterrupted":True}}
     await unlock()
     assert await page.evaluate("()=>cardioTones")==[], "pausing retires the still-pending recovery chime"
     await page.clock.fast_forward(180000)
@@ -334,7 +335,7 @@ async def pending_cardio_chime_ownership(browser):
     await page.locator('#intervalTimer [data-act=intervalResume]').evaluate("button=>button.click()")
     await expect(page.locator('#intervalTimer [data-act=intervalPause]')).to_be_visible()
     running=await page.evaluate("()=>RWDB.get('kv','active')")
-    assert running=={**original,"interval":{**original["interval"],"end":resume_at+remaining}}
+    assert running=={**original,"interval":{**original["interval"],"end":resume_at+remaining,"hrSpanInterrupted":True}}
     assert await page.evaluate("()=>cardioTones")==[], "resuming is not a round boundary"
     await page.clock.fast_forward(remaining-500)
     assert await page.evaluate("()=>RWDB.get('kv','active')")==running
@@ -343,6 +344,7 @@ async def pending_cardio_chime_ownership(browser):
     round_two=await page.evaluate("()=>RWDB.get('kv','active')")
     rows=round_two["exercises"][0]["sets"]
     assert rows[0]["done"] and rows[0]["interval"]=={"work":30,"recovery":60}
+    assert rows[0]["hrSpanInterrupted"] is True and "hrSpanInterrupted" not in round_two["interval"], round_two
     assert rows[1]==original["exercises"][0]["sets"][1], rows
     assert await page.evaluate("()=>cardioTones")==[880], "only the actual recovered boundary sounds"
 
@@ -783,6 +785,7 @@ async def spoken_steady_early_stop(browser, *, refusal=None, request="stop the c
     await page.get_by_role("button",name="Start guided workout",exact=True).click()
     if refusal not in ("no-clock","no-clock-old-review"):
         await page.locator('[data-act=startIntervals]').first.click()
+        await expect(page.locator('#intervalTimer')).to_be_visible()
         await page.clock.fast_forward(180000)
     if refusal=="paused":
         await page.get_by_role("button",name="Pause steady cardio",exact=True).click()
@@ -1868,6 +1871,7 @@ async def failed_spoken_interval_reading(browser, *, interrupted_write=False, pa
     await page.get_by_label("Speak workout cues",exact=True).uncheck()
     await page.get_by_role("button",name="Start guided workout",exact=True).click()
     await page.locator('[data-act=startIntervals]').first.click()
+    await expect(page.locator('#intervalTimer')).to_be_visible()
     await page.clock.fast_forward(30500)
     await expect(page.locator("#intervalHeartStatus")).to_contain_text("average heart rate")
     read=lambda:page.evaluate("()=>RWDB.get('kv','active')")
@@ -2211,9 +2215,86 @@ async def starting_reading_draft(browser,mode):
     await ctx.close()
 
 
+async def manual_interval_continuity(browser,guided=False):
+    """Real Train tap, stored clock, automatic final recovery, and no duplicate rounds."""
+    ctx=await browser.new_context(viewport={"width":390,"height":844},is_mobile=True,has_touch=True)
+    await ctx.route("**/*",lambda r:r.continue_() if r.request.url.startswith(BASE+"/") else r.abort())
+    await ctx.add_init_script(SPEECH)
+    page=await ctx.new_page();errors=[];page.on("pageerror",lambda e:errors.append(str(e)))
+    await page.clock.install()
+    await page.goto(BASE+"/#train")
+    await page.wait_for_function("()=>window.__rw?.state.S")
+    await page.evaluate("""async()=>{
+      const s=(await RWDB.get('kv','state'))??structuredClone(window.__rw.state.S);
+      Object.assign(s.settings,{guideAutoStart:false,guideHeartRate:false,sound:false,intervalCountdown:false});
+      await RWDB.put('kv','state',s);
+      await RWDB.put('kv','active',{id:'continuous-block',name:'Intervals',start:Date.now(),swaps:[],exercises:[{
+        uid:'bike',exId:'spin-bike-intervals',name:'Spin bike',kind:'cardio',target:{sets:3,reps:'10 s hard',rest:12},
+        sets:['one','two','three'].map(id=>({id,t:'n'}))}]});
+    }""")
+    await page.reload()
+    if guided:
+        await page.get_by_role("button",name="Guided Coach",exact=True).click()
+        await page.get_by_label("Ask for my heart rate during cardio",exact=True).check()
+        await page.get_by_label("Speak workout cues",exact=True).uncheck()
+        await page.get_by_role("button",name="Start guided workout",exact=True).click()
+    await expect(page.locator('#thumbbar [data-act=startIntervals]')).to_be_visible()
+    await page.locator('#thumbbar [data-act=startIntervals]').click()
+    await expect(page.locator('#intervalTimer')).to_contain_text('Go hard · Round 1 of 3')
+    await expect(page.locator('#intervalTimer')).to_contain_text('Next: 0:12 recovery')
+    clock=await page.evaluate("async()=>(await RWDB.get('kv','active')).interval")
+    assert clock['phase']=='work' and clock['index']==0 and clock['clockId']
+    async def advance():
+        delay=await page.evaluate("()=>window.__rw.state.ACTIVE.interval.end-Date.now()+1000")
+        await page.clock.fast_forward(delay)
+    await advance()
+    await expect(page.locator('#intervalTimer')).to_contain_text('Recover · Round 1 of 3')
+    if guided:
+        # Leaving the optional measurement unanswered must never block the timer.
+        await expect(page.locator('#intervalHeartStatus')).to_contain_text('average heart rate')
+    else:
+        await page.reload()
+        await expect(page.locator('#intervalTimer')).to_contain_text('Recover · Round 1 of 3')
+    assert (await page.evaluate("async()=>(await RWDB.get('kv','active')).interval.clockId"))==clock['clockId']
+    for i in (2,3):
+        await advance()
+        await expect(page.locator('#intervalTimer')).to_contain_text(f'Go hard · Round {i} of 3')
+        await advance()
+        await expect(page.locator('#intervalTimer')).to_contain_text(f'Recover · Round {i} of 3')
+    await expect(page.locator('#intervalTimer')).to_contain_text('Final recovery · block ends automatically')
+    await advance()
+    await expect(page.locator('#intervalTimer')).to_have_count(0)
+    await expect(page.locator('#cardioCompletion')).to_contain_text('Cardio intervals complete and logged.')
+    durable=await page.evaluate("()=>RWDB.get('kv','active')")
+    assert 'interval' not in durable
+    rounds=durable['exercises'][0]['sets']
+    assert [r['id'] for r in rounds]==['one','two','three'] and all(r['done'] and r['interval']=={'work':10,'recovery':12} for r in rounds)
+    await page.reload();await page.clock.fast_forward(100000)
+    assert await page.evaluate("()=>RWDB.get('kv','active')")==durable
+    # A user can open the cardio card while a warm-up is running. This must
+    # not create two competing countdowns or silently discard either one.
+    await page.evaluate("""async()=>{
+      const row=await RWDB.get('kv','active');
+      row.id='warmup-interval-overlap';row.start=Date.now();
+      row.exercises[0].sets=['one','two','three'].map(id=>({id,t:'n'}));
+      row.phaseTimer={version:1,phase:'warmup',target:60,elapsed:0,status:'running',startedAt:Date.now()};
+      await RWDB.put('kv','active',row);
+    }""")
+    await page.reload()
+    await expect(page.locator('#phaseClock')).to_be_visible()
+    await page.locator('#ex-bike [data-act=startIntervals]').click()
+    await page.clock.run_for(500)
+    overlap=await page.evaluate("()=>RWDB.get('kv','active')")
+    assert 'interval' not in overlap and overlap['phaseTimer']['status']=='running',overlap
+    assert not errors,errors
+    await ctx.close()
+    print(f'Manual interval continuity (guided={guided}): PASS')
+
 async def main():
     async with async_playwright() as p:
         browser = await p.chromium.launch(executable_path=CHROMIUM)
+        await manual_interval_continuity(browser)
+        await manual_interval_continuity(browser,guided=True)
         for draft_mode in ("save","clear","changed","new-baseline","health-during-entry"):
             await starting_reading_draft(browser,draft_mode)
         for mode in ("normal","optout","sound-off","music","music-device","music-optout","music-interrupted","peer","peer-active","route","stale"):
@@ -2238,6 +2319,7 @@ async def main():
         await expect(page.get_by_text("Starting reading saved.",exact=True)).to_be_visible()
         assert (await page.evaluate("()=>RWDB.get('kv','active')"))["exercises"][0]["odometerStart"]=="0 km"
         await page.locator('[data-act=startIntervals]').first.click()
+        await expect(page.locator('#intervalTimer')).to_be_visible()
         timer = await page.evaluate("() => window.__rw.state.ACTIVE.interval")
         assert timer and not timer.get("steady"), timer
         work, rec = timer["work"], timer["recovery"]
@@ -2428,6 +2510,7 @@ async def main():
         await page.get_by_label("Speak workout cues",exact=True).uncheck()
         await page.get_by_role("button",name="Start guided workout",exact=True).click()
         await page.locator('[data-act=startIntervals]').first.click()
+        await expect(page.locator('#intervalTimer')).to_be_visible()
         await page.clock.fast_forward(30500)
         await expect(page.locator("#intervalHeartStatus")).to_contain_text("average heart rate")
         await page.get_by_role("button",name="Heart rate",exact=True).click()

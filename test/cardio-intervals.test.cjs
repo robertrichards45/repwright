@@ -159,7 +159,8 @@ function logger({fetch, tiles = 3, visualHash} = {}) {
     elapsed:() => nodes.get('#elapsed')?.textContent,
     sets:() => saved.get('kv/active').exercises[0].sets,
     click(action, data = {}) {
-      const button = {dataset:{act:action, ei:'0', ...data}};
+      const active=appTest.active();
+      const button = {dataset:{act:action, ei:'0', ...(action==='startIntervals'&&active?{workout:active.id,start:String(active.start),exercise:active.exercises[Number(data.ei??0)]?.uid}:{}), ...data}};
       return clickHandlers.get('click')({target:{closest:() => button}});
     },
   };
@@ -172,6 +173,7 @@ test('an interval runs 30 seconds hard and 60 seconds recovery, including the fi
   assert.match(app.view(), /0:30 hard \+ 1:00 recovery = 1:30 per round/);
   assert.match(app.view(), /value="1.50"[^>]*data-in="min"/);
   assert.match(app.view(), /value=""[^>]*data-in="hr"/);
+  await app.persist();
   await app.click('startIntervals');
   assert.match(app.view(), /Go hard · Round 1 of 2/);
   assert.match(app.view(), /0:30/);
@@ -202,12 +204,14 @@ test('an interval runs 30 seconds hard and 60 seconds recovery, including the fi
 test('stopping preserves completed rounds and a restart runs only the remaining rounds', async () => {
   const app = logger();
   app.setup();
+  await app.persist();
   await app.click('startIntervals');
   await app.advance(100);
   await app.click('stopIntervals');
   assert.doesNotMatch(app.view(), /id="intervalTimer"/);
   assert.ok(app.sets()[0].done);
   assert.ok(!app.sets()[1].done);
+  await app.persist();
   await app.click('startIntervals');
   assert.match(app.view(), /Go hard · Round 1 of 1/);
   await app.advance(90);
@@ -237,6 +241,7 @@ test('finishing automatically analyzes the saved log once and shows the review i
   app.setup();
   app.ai();
   app.note('Kept an even rhythm.');
+  await app.persist();
   await app.click('startIntervals');
   await app.advance(180);
   await Promise.all([app.click('finishW', {confirmed:'1'}), app.click('finishW', {confirmed:'1'})]);
@@ -263,6 +268,7 @@ test('an offline finish saves a pending review and sends it when the approved pr
   }});
   app.setup();
   app.ai({online:false});
+  await app.persist();
   await app.click('startIntervals');
   await app.advance(180);
   await app.click('finishW', {confirmed:'1'});
@@ -285,6 +291,7 @@ test('manual-only opt-out preserves the local workout recap and does not request
   const app=logger({fetch:async()=>{requests++;throw Error('unexpected provider request');}});
   app.setup();
   app.ai({automaticReviews:false});
+  await app.persist();
   await app.click('startIntervals');
   await app.advance(180);
   await app.click('finishW', {confirmed:'1'});
@@ -308,6 +315,7 @@ test('review retry uses the revised notes instead of writing the delayed answer'
   }});
   app.setup();
   app.ai();
+  await app.persist();
   await app.click('startIntervals');
   await app.advance(180);
   await app.click('finishW', {confirmed:'1'});
@@ -330,6 +338,7 @@ test('a late review failure cannot recreate a workout deleted during review', as
   }});
   app.setup();
   app.ai();
+  await app.persist();
   await app.click('startIntervals');
   await app.advance(180);
   await app.click('finishW', {confirmed:'1'});
@@ -344,6 +353,7 @@ test('a late review failure cannot recreate a workout deleted during review', as
 test('stopping in recovery shares timed work and heart rate without guessing effort', async () => {
   const app = logger();
   app.setup();
+  await app.persist();
   await app.click('startIntervals');
   await app.advance(42);
   app.heartRate('148');
@@ -417,6 +427,7 @@ test('steady cardio records actual time and offers a shorter target for review',
   app.setup();
   app.steady();
   assert.match(app.view(), /Start cardio/);
+  await app.persist();
   await app.click('startIntervals');
   app.advance(16 * 60);
   await app.click('stopIntervals');
@@ -1111,6 +1122,7 @@ test("an explicitly entered odometer start separates covered distance from a mac
 test("a failed interval save pauses the phase and keeps measured progress for an explicit retry", async () => {
   const app=logger();
   app.setup();
+  await app.persist();
   await app.click("startIntervals");
   assert.equal(app.sets()[0].done,undefined);
   await app.advance(30);
@@ -1136,6 +1148,7 @@ test("a failed interval save pauses the phase and keeps measured progress for an
 test("interval transitions reject edits from another tab without replacing them", async () => {
   const app=logger();
   app.setup();
+  await app.persist();
   await app.click("startIntervals");
   await app.advance(30);
   const newer=structuredClone(app.active());
@@ -1219,4 +1232,29 @@ test('screenshot crops release image canvas and object URL on success and failed
     assert.equal(canvas.height,0);
     assert.deepEqual(revoked,['blob:synthetic']);
   }
+});
+
+
+test("manual interval start is durable, refuses a stale workout, and cannot claim a failed save", async()=>{
+  const app=logger();
+  app.setup();await app.persist();
+  await app.click("startIntervals",{exercise:"wrong-exercise"});
+  assert.equal(app.active().interval,undefined);
+  app.failSave();await app.click("startIntervals");
+  assert.equal(app.active().interval,undefined);
+  assert.doesNotMatch(app.view(),/id="intervalTimer"/);
+  const replacement=structuredClone(app.active());replacement.id="other-workout";
+  app.otherTab(replacement);await app.click("startIntervals");
+  assert.equal(app.active().interval,undefined);
+  assert.doesNotMatch(app.view(),/id="intervalTimer"/);
+  await app.load();app.render();
+  await Promise.all([app.click("startIntervals"),app.click("startIntervals")]);
+  assert.equal(app.active().id,"other-workout");
+  assert.match(app.view(),/Next: 1:00 recovery/);
+  await app.advance(30);assert.match(app.view(),/Next: 0:30 effort · Round 2/);
+  await app.advance(60);await app.advance(30);
+  assert.match(app.view(),/Final recovery · block ends automatically/);
+  await app.advance(60);
+  const exact=structuredClone(app.sets());assert.ok(exact.every(row=>row.done));
+  await app.advance(180);assert.deepEqual(app.sets(),exact);
 });

@@ -266,18 +266,20 @@ test('boot guard and launch are preloaded and start before the ordered deferred 
 test('Apple Music bridge correlates results, cleans up, and declines unavailable builds',async()=>{
   const premium=readFileSync(require.resolve('../public/premium.js'),'utf8');
   const code=premium.slice(premium.indexOf('    let appleMusicSequence='),premium.indexOf('    async function musicCommand('));
-  const messages=[],listeners=new Map(),persistent=new Map(),documentListeners=new Map(),timers=new Map();
+  const messages=[],protection=[],listeners=new Map(),persistent=new Map(),documentListeners=new Map(),timers=new Map();
   let sequence=0,source='auto';
   const window={RW_NATIVE:{appleMusic:true},ReactNativeWebView:{postMessage:data=>messages.push(JSON.parse(data))},
+    dispatchEvent:e=>protection.push(e.detail),
     addEventListener:(k,fn)=>(k==="rw-apple-music"?listeners:persistent).set(k,fn),
     removeEventListener:(k,fn)=>{if(listeners.get(k)===fn)listeners.delete(k);}};
   const document={hidden:false,addEventListener:(k,fn)=>documentListeners.set(k,fn)};
   const h=runInNewContext('let musicEpoch=0;'+code+';({request:requestAppleMusic,message:appleMusicMessage,confirmed:appleWorkoutPlaybackConfirmed,fileChanged:()=>{musicEpoch++;}})',{
-    window,document,route:()=> "train",defaultMusicSource:()=>source,musicSourceKey:"music-source-fixture",
+    window,document,CustomEvent:class{constructor(type,{detail}){this.type=type;this.detail=detail;}},route:()=> "train",defaultMusicSource:()=>source,musicSourceKey:"music-source-fixture",
     state:()=>({ACTIVE:{id:"fixture",start:1000,guidanceOff:true}}),
     setTimeout:(fn)=>{timers.set(++sequence,fn);return sequence;},clearTimeout:id=>timers.delete(id)
   });
   const pending=h.request('search',{kind:'playlist',term:'Workout'});
+  assert.equal(protection.at(-1).state,'starting');
   assert.equal(messages[0].type,'guidedReady');
   const msg=messages[1];assert.equal(msg.type,'appleMusic');assert.equal(msg.kind,'playlist');assert.equal(msg.term,'Workout');
   listeners.get('rw-apple-music')({detail:{id:'stale',ok:true}});

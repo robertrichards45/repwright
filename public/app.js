@@ -1373,27 +1373,41 @@ function heartRateSummary(session, samples) {
   for (const e of session.exercises) for (const z of e.sets) {
     if (!z.done || !Number.isFinite(z.at)) continue;
     const prev = times.filter(t => t < z.at).at(-1) ?? session.start;
-    const from = Math.max(prev, z.at - 5 * 6e4);
-    const a = avg(samples.filter(([t]) => t >= from && t <= z.at));
+    const cardioSpan = e.kind === "cardio" ? measuredCardioSpan(session,e,z) : null;
+    if (e.kind === "cardio" && !cardioSpan) continue;
+    const from = cardioSpan?.from ?? Math.max(prev, z.at - 5 * 6e4);
+    const to = cardioSpan?.to ?? z.at;
+    const a = avg(samples.filter(([t]) => t >= from && t <= to));
     if (a) sets.push([z, a]);
   }
   const inWorkout = samples.filter(([t]) => t >= session.start && t <= (session.end || Date.now()));
   return inWorkout.length ? {sets, avg:avg(inWorkout), max:Math.max(...inWorkout.map(x => x[1])), samples:inWorkout.length} : null;
 }
+let attachingWatchHeartRate=false;
 async function attachWatchHeartRate() {
-  if (ACTIVE) return;
-  const hr = watchHr || await RWDB.get("kv", WATCH_HR_KEY).catch(() => null);
-  if (!hr?.id) return;
-  const sess = SESS.find(x => String(x.id) === hr.id);
-  if (!sess) { if (!SESS.length || (hr.samples.at(-1)?.[0] || 0) < Date.now() - 864e5) await RWDB.del("kv", WATCH_HR_KEY).catch(() => {}); return; }
-  const sum = heartRateSummary(sess, hr.samples);
-  if (sum) {
-    for (const [z, a] of sum.sets) if (!z.hr) z.hr = String(a);
-    sess.heartRate = {avg:sum.avg, max:sum.max, samples:sum.samples, source:"Apple Watch"};
-    await saveSession(sess);
-  }
-  watchHr = null;
-  await RWDB.del("kv", WATCH_HR_KEY).catch(() => {});
+  if (ACTIVE||attachingWatchHeartRate) return;
+  attachingWatchHeartRate=true;
+  try {
+    const hr = watchHr || await RWDB.get("kv", WATCH_HR_KEY).catch(() => null);
+    if (!hr?.id || ACTIVE) return;
+    const sess = SESS.find(x => String(x.id) === hr.id);
+    if (!sess) { if (!SESS.length || (hr.samples.at(-1)?.[0] || 0) < Date.now() - 864e5) await RWDB.del("kv", WATCH_HR_KEY).catch(() => {}); return; }
+    const expected=JSON.stringify(sess), next=JSON.parse(expected);
+    const sum = heartRateSummary(next, hr.samples);
+    if (sum) {
+      for (const [z, a] of sum.sets) if (!z.hr) { z.hr = String(a); z.hrSource = "watch"; }
+      next.heartRate = {avg:sum.avg, max:sum.max, samples:sum.samples, source:"Apple Watch"};
+      if (!await RWDB.compareAndPutCardioSession(sess.id,expected,next,{emptyActiveLease:()=>!ACTIVE&&SESS.includes(sess)&&JSON.stringify(sess)===expected}))return;
+      if (SESS.includes(sess)&&JSON.stringify(sess)===expected)Object.assign(sess,next);
+      else queueOtherWindowRefresh();
+      window.RWCloudBackup?.schedule();
+    }
+    // A newly started Watch session owns its own samples, not this receipt.
+    if (!ACTIVE&&(!watchHr||watchHr===hr)) {
+      watchHr = null;
+      await RWDB.del("kv", WATCH_HR_KEY).catch(() => {});
+    }
+  } finally {attachingWatchHeartRate=false;}
 }
 // A workout just started on the phone: open the watch app into its workout session.
 function startWatchSessionFor(id) {
@@ -4838,7 +4852,7 @@ function nextSetBar({e, ei, si}) {
   return `<div class="tb-info"><span class="small mute">Next set · ${esc(setLabelSeq(e)[si])}</span><b>${esc(e.name)}</b>
     <span class="small mute" data-train-entered-load ${entered?"":"hidden"}>${esc(entered)}</span>
     ${previous ? `<span class="small mute" data-train-last-load ${entered?"hidden":""}>${esc(previous)}</span>` : ""}</div>
-    <button class="btn pri" data-act="${action}" data-ei="${ei}" data-si="${si}">${interval ? interval.steady ? "Start cardio" : "Start intervals" : e.kind === "strength" ? "Log set" : "Open set"}</button>`;
+    <button class="btn pri" data-act="${action}" data-ei="${ei}" data-si="${si}"${interval?` data-workout="${esc(ACTIVE.id)}" data-start="${esc(ACTIVE.start)}" data-exercise="${esc(e.uid)}"`:""}>${interval ? interval.steady ? "Start cardio" : "Start intervals" : e.kind === "strength" ? "Log set" : "Open set"}</button>`;
 }
 function quickLog(ei, si) {
   const workout = ACTIVE, exercise = workout?.exercises[ei], set = exercise?.sets[si];
@@ -5174,7 +5188,7 @@ function exCard(e, ei) {
     ${!e.sets.some(z => z.done) && notesFor(e.exId).some(n => n.pinned) ? `<div class="pins">${notesFor(e.exId).filter(n => n.pinned).map(n => `<div class="pin">📌 ${esc(n.text)}</div>`).join("")}</div>` : ""}
     ${x.r != null && riskFor(x) !== "ok" ? `<p class="small" style="color:var(--warn);margin:6px 0 0">This exercise conflicts with your avoidance rules (${esc((S.profile.limits || []).join(", "))}). Consider swapping it.</p>` : ""}
     ${["outdoor-run","brisk-walk-outdoors"].includes(e.exId) && e.sets.some(z => !z.done) ? `<button class="btn sm" data-act="trackRun" data-ei="${ei}">Track outdoor distance</button>` : ""}
-    ${interval ? `<div class="row">${!ACTIVE.interval && e.sets.some(z => !z.done) ? `<button class="btn sm" data-act="startIntervals" data-ei="${ei}">${interval.steady ? "Start cardio" : "Start intervals"}</button>` : ""}${interval.steady ? "" : `<span class="small mute">${runClock(interval.work)} ${/\bbrisk\b/i.test(e.target?.reps) ? "brisk" : "hard"} + ${runClock(interval.recovery)} recovery = ${runClock(interval.work + interval.recovery)} per round</span>`}</div>` : ""}
+    ${interval ? `<div class="row">${!ACTIVE.interval && e.sets.some(z => !z.done) ? `<button class="btn sm" data-act="startIntervals" data-ei="${ei}" data-workout="${esc(ACTIVE.id)}" data-start="${esc(ACTIVE.start)}" data-exercise="${esc(e.uid)}">${interval.steady ? "Start cardio" : "Start intervals"}</button>` : ""}${interval.steady ? "" : `<span class="small mute">${runClock(interval.work)} ${/\bbrisk\b/i.test(e.target?.reps) ? "brisk" : "hard"} + ${runClock(interval.recovery)} recovery = ${runClock(interval.work + interval.recovery)} per round</span>`}</div>` : ""}
     ${e.kind === "cardio" && !["outdoor-run","brisk-walk-outdoors"].includes(e.exId) ? cardioDistanceFields(e,ei) : ""}
     ${e.kind === "strength" && (e.sides || e.timed || e.assisted || e.sets.some(z => z.t === "a")) ? `<div class="row" style="gap:6px">${e.sides ? '<span class="tag">Per side · L/R</span>' : ""}${e.timed ? '<span class="tag">Timed · seconds</span>' : ""}${e.assisted ? '<span class="tag">Assisted · not in volume</span>' : ""}${e.sets.some(z => z.t === "a") ? '<span class="tag">A = as many reps as possible</span>' : ""}</div>` : ""}
     <table class="sets"><thead><tr><th>SET</th><th>PREVIOUS</th><th>${e.loadBasis ? `<button class="chip" style="padding:2px 6px;font-size:calc(11px * var(--ts,1))" data-act="loadBasis" data-ei="${ei}" aria-label="Weight is ${e.loadBasis === "each" ? "per dumbbell" : "total"}. Tap to change.">${cols[0]} ${e.loadBasis === "each" ? "EACH" : "TOTAL"}</button>` : cols[0]}</th><th>${cols[1]}</th>${rpe ? "<th>RPE</th>" : ""}<th><span class="sr">Done</span></th></tr></thead><tbody>
@@ -5195,10 +5209,10 @@ function exCard(e, ei) {
     </tbody></table>
     ${e.sets.map((set,i) => set.done ? setFeedbackSummary(set,labs[i]) : "").join("")}
     ${overallExerciseFeedback(e.feedback)}
-    ${e.kind === "cardio" && !healthHeartRate() ? missedIntervalHeartRateFields(e,labs) : ""}
+    ${e.kind === "cardio" ? missedIntervalHeartRateFields(e,labs) : ""}
     ${e.kind === "cardio" ? healthHeartRate()
-      ? `<p class="small mute hr-health" data-hr-health>${ic("heart",14)} ${e.sets.some(z => z.hr) ? e.sets.map((z, si) => z.hr ? `Set ${labs[si]}: ${esc(z.hr)} bpm` : "").filter(Boolean).join(" · ") + " from Apple Health." : "Heart rate comes from Apple Health after you log each set."}</p>`
-      : `<div class="stack">${e.sets.map((z, si) => `<label class="f">Avg. heart rate · Set ${labs[si]} (bpm)${z.hrSource === "health" && z.hr ? " · from Apple Health" : ""}<input inputmode="numeric" type="text" maxlength="3" value="${esc(z.hr || "")}" data-in="hr" data-ei="${ei}" data-si="${si}"></label>`).join("")}</div>` : ""}
+      ? `<p class="small mute hr-health" data-hr-health>${ic("heart",14)} ${e.sets.some(z => z.hr || z.hrSpanInterrupted) ? e.sets.map((z, si) => z.hr ? `Set ${labs[si]}: ${esc(z.hr)} bpm${z.hrSource==="health"?" from Apple Health":z.hrSource==="watch"?" from Apple Watch":""}` : z.hrSpanInterrupted ? `Set ${labs[si]}: timer interrupted; optional manual reading` : "").filter(Boolean).join(" · ") : "Heart rate comes from Apple Health after you log each set. If no reading is available yet, BeyondRep will check again after your Watch syncs."}</p>`
+      : `<div class="stack">${e.sets.map((z, si) => `<label class="f">Avg. heart rate · Set ${labs[si]} (bpm)${z.hr && z.hrSource === "health" ? " · from Apple Health" : z.hr && z.hrSource === "watch" ? " · from Apple Watch" : ""}<input inputmode="numeric" type="text" maxlength="3" value="${esc(z.hr || "")}" data-in="hr" data-ei="${ei}" data-si="${si}"></label>`).join("")}</div>` : ""}
     <div class="row"><button class="btn sm" data-act="exerciseFeedback" data-ei="${ei}">${e.feedback ? "Edit feedback" : "How it felt"}</button><button class="btn sm ghost" data-act="addSet" data-ei="${ei}">${ic("plus",16)} ${e.group ? "Add round" : e.sides ? "Add pair" : "Add set"}</button>${e.sets.some(z=>!recordedSet(e,z))? `<button class="btn sm ghost" data-act="swapEx" data-ei="${ei}">Swap exercise</button>`:""}<button class="btn sm ghost" data-act="exerciseRest" data-ei="${ei}">${e.kind==="cardio"?"Cardio setup":"Rest timer"}</button>${e.kind === "strength" || e.kind === "time" || e.kind === "carry" ? `<button class="btn sm ghost" data-act="setOptions" data-ei="${ei}">Set options</button>` : ""}${e.kind === "strength" ? `<button class="btn sm ghost" data-act="warmups" data-ei="${ei}">Warm-ups</button>` : ""}<button class="btn sm ghost" data-act="platesFor" data-ei="${ei}">${ic("calc",16)} Weight calculator</button><button class="btn sm ghost" data-act="busy" data-ei="${ei}">Equipment busy</button>${["bodyweight-squat","push-up","plank","barbell-bench-press","conventional-deadlift"].includes(e.exId) ? `<a class="btn sm ghost" href="#camera/${esc(e.exId)}">${ic("camera",16)} Check my form</a>` : ""}</div>
   </div>`;
 }
@@ -5474,7 +5488,7 @@ function canFillIntervalHeartRate(workout,exercise,set) {
      !workout.exercises.includes(exercise)||workout.exercises.filter(row=>row.uid===exercise.uid).length!==1||
      !set?.id||set.done!==true||set.excludeFromWorkout||set.hr||!Number.isFinite(set.at)||!(set.interval?.work>0)||
      !exercise.sets.includes(set)||exercise.sets.filter(row=>row.id===set.id).length!==1)return false;
-  if(!workout.interval)return !!guide.unsavedIntervalHeartRate?.(workout,exercise,set)||
+  if(!workout.interval)return !!guide.unsavedIntervalHeartRate?.(workout,exercise,set)||healthHeartRate()||
     S.settings.guideHeartRate===true&&!S.settings.guideQuiet;
   // Only a recovered value for an earlier, naturally completed row can
   // surface while the next round is running. Leave ordinary prompts alone.
@@ -5489,11 +5503,11 @@ function missedIntervalHeartRateFields(exercise,labels) {
   const workout=ACTIVE;
   const choices=exercise.sets.flatMap((set,index)=>{
     if(!canFillIntervalHeartRate(workout,exercise,set))return [];
-    const label=guide.unsavedIntervalHeartRate?.(workout,exercise,set)?"Review unsaved heart rate":"Add heart rate";
+    const label=guide.unsavedIntervalHeartRate?.(workout,exercise,set)?"Review unsaved heart rate":healthHeartRate()?"Enter manually":"Add heart rate";
     return [`<button type="button" class="btn sm" data-act="addMissedIntervalHeartRate" data-workout="${esc(workout.id)}"
       data-exercise="${esc(exercise.uid)}" data-set="${esc(set.id)}" data-at="${esc(set.at)}">${label} for interval set ${esc(labels[index])}</button>`];
   });
-  return choices.length ? `<div class="stack"><p class="small mute">Missed a heart-rate check-in? Review an unsaved reading or enter one you recorded. You can leave it blank.</p><div class="row">${choices.join("")}</div></div>` : "";
+  return choices.length ? `<div class="stack"><p class="small mute">${healthHeartRate()?"Waiting for Apple Watch to sync? You can optionally enter a measured reading or leave it blank.":"Missed a heart-rate check-in? Review an unsaved reading or enter one you recorded. You can leave it blank."}</p><div class="row">${choices.join("")}</div></div>` : "";
 }
 function pendingExactIntervalHeartRate(workout) {
   if(!workout||ACTIVE!==workout)return null;
@@ -5592,6 +5606,7 @@ async function changeIntervalClock(workout,type,target,coach=false,reviewVisible
     timer.end=draft.interval.end;
     if(review.mode==="pause"){
       timer.pausedMs=draft.interval.pausedMs;
+      timer.hrSpanInterrupted=draft.interval.hrSpanInterrupted;
       guide.clearHeartRate?.();
     }else delete timer.pausedMs;
     return {ok:true,message:review.mode==="pause"?"Cardio interval paused. No round was added.":
@@ -5685,7 +5700,7 @@ async function dispatchSteadyClock(workout,action){
       if(pause){
         const left=timer.end-now;
         if(!Number.isSafeInteger(left)||left<=0)return false;
-        draft.interval.end=0;draft.interval.steadyPausedMs=left;
+        draft.interval.end=0;draft.interval.steadyPausedMs=left;draft.interval.hrSpanInterrupted=true;
       }else{
         draft.interval.end=now+timer.steadyPausedMs;delete draft.interval.steadyPausedMs;
       }
@@ -5721,6 +5736,7 @@ function intervalHtml(timer) {
     <span class="small">${timer.steady ? "Cardio" : `${timer.phase === "work" ? (/\bbrisk\b/i.test(exercise?.target?.reps) ? "Brisk effort" : "Go hard") : "Recover"} · Round ${timer.index + 1} of ${timer.sets.length}`}</span>
     <span class="t" id="intervalLeft">${runClock(steadyRetry ? steadySaveIssue.seconds : retry ? 0 : left)}</span><span class="small">${esc(exercise?.name || "Cardio")}${paused?(frozen?" · Paused":" · Timer state unavailable; stop in Train"):
       retry?(steadyRetry?" · elapsed time held for retry":" · timer paused; round progress held for retry"):""}</span>
+    ${!timer.steady&&!paused&&!retry?`<span class="small">${timer.phase==="work"?`Next: ${runClock(timer.recovery)} recovery`:timer.index+1<timer.sets.length?`Next: ${runClock(timer.work)} effort · Round ${timer.index+2}`:"Final recovery · block ends automatically"}</span>`:""}
     ${showHeart ? `<span class="small" id="intervalHeartStatus" role="status">${heartSet.hr?`Saved ${esc(heartSet.hr)} bpm.`:"Enter your average heart rate for this round."}</span>` : ""}</div>
     ${showHeart&&!heartSet.hr&&!saving&&!retry ? '<button data-act="guideHeartListen">Heart rate</button>' : ""}
     ${!saving&&!retry&&exactIntervalRound(ACTIVE)&&(!paused||frozen)?
@@ -5868,22 +5884,49 @@ async function speakCompletedCardioNext(workout,exercise,row,receipt,boundary,si
   if(fileOwned&&prefs?.voiceEngine!=="device")return;
   void guide.intervalDone?.(exercise,row,owns,true,audioReady);
 }
-function startIntervals(exercise) {
-  const workout = ACTIVE;
-  if (workout.interval || exercise?.kind !== "cardio" || exercise.skipped) return;
-  if (workout.outdoorRun) return toast("Finish or discard your outdoor run first.");
-  if(pausedLiftingRestMs(workout))return toast("Resume or skip the paused rest timer first.");
-  const duration = cardioTiming(exercise);
-  const sets = exercise.sets.filter(z => !z.done).map(z => z.id);
-  if (!duration || !sets.length) return;
-
-  guide.clearHeartRate?.();
-  restEnd = workout.restEnd = 0;
-  delete workout.restSource;
-  invalidateRestCompletion();
-  native({type:"restCancel"});
-  workout.interval = newIntervalClock(exercise,duration,sets,Date.now());
-  showStartedInterval(workout,exercise,duration,true);
+async function startIntervals(exercise,button) {
+  const workout=ACTIVE;
+  if(!visibleTrainWorkout(workout)||!workout||workout.id!==button?.dataset.workout||String(workout.start)!==button.dataset.start||
+     exercise?.uid!==button.dataset.exercise||workout.interval||exercise?.kind!=="cardio"||exercise.skipped||
+     !workout.exercises.includes(exercise)||workout.exercises.filter(row=>row.uid===exercise.uid).length!==1)return;
+  if(workout.outdoorRun)return toast("Finish or discard your outdoor run first.");
+  if(workout.phaseTimer||phaseGuideController?.dialog?.isConnected)return toast("Finish or skip the warm-up or cool-down timer first.");
+  if(pausedLiftingRestMs(workout)||restEnd>Date.now()||workout.restEnd>Date.now())return toast("Finish or skip the rest timer first.");
+  const duration=cardioTiming(exercise), sets=exercise.sets.filter(z=>!z.done).map(z=>z.id);
+  if(!duration||!sets.length||exercise.sets.some(row=>typeof row.id!=="string"||!row.id)||
+     new Set(exercise.sets.map(row=>row.id)).size!==exercise.sets.length||
+     !Number.isSafeInteger(duration.work)||duration.work<1||duration.work>3600||
+     !Number.isSafeInteger(duration.recovery)||duration.recovery<0||duration.recovery>3600)return;
+  if(guidedWrite||workoutPhaseWrite||equipmentTodayWrite||finishingWorkout)return toast("Another workout change is saving. Try again.");
+  const expected=guidedWorkoutKey(workout);
+  const owns=()=>visibleTrainWorkout(workout)&&guidedWorkoutKey(workout)===expected&&workout.exercises.includes(exercise)&&
+    !workout.interval&&!workout.phaseTimer&&!workout.outdoorRun&&!phaseGuideController?.dialog?.isConnected&&
+    !pausedLiftingRestMs(workout)&&!(restEnd>Date.now())&&!(workout.restEnd>Date.now());
+  guidedWrite=true;
+  try{
+    await waitForLocalActiveWrites();
+    if(!owns())return toast("The workout changed. No cardio timer started.");
+    const draft=JSON.parse(expected);
+    draft.restEnd=0;delete draft.restSource;
+    draft.interval=newIntervalClock(exercise,duration,sets,Date.now());
+    const saved=await RWDB.compareAndPutActive(expected,draft,{lease:()=>{
+      if(!owns())return false;
+      draft.interval.end=Date.now()+duration.work*1000;
+      return true;
+    }});
+    if(!saved||!owns()||guidedWorkoutKey(await RWDB.get("kv","active"))!==guidedWorkoutKey(draft)||!owns()){
+      if(ACTIVE===workout)activeSyncBase??=expected;
+      queueOtherWindowRefresh();return toast("Couldn’t verify the cardio timer start. Check Train before retrying.");
+    }
+    guide.clearHeartRate?.();
+    restEnd=workout.restEnd=0;delete workout.restSource;
+    invalidateRestCompletion();native({type:"restCancel"});
+    workout.interval=draft.interval;
+    showStartedInterval(workout,exercise,duration,true);
+  }catch{
+    if(ACTIVE===workout)activeSyncBase??=expected;
+    queueOtherWindowRefresh();toast("Couldn’t verify the cardio timer start. Check Train before retrying.");
+  }finally{guidedWrite=false;}
 }
 function newIntervalClock(exercise,duration,sets,now){
   return {...duration, exercise:exercise.uid, exId:exercise.exId, sets, index:0, phase:"work",
@@ -5893,7 +5936,6 @@ function showStartedInterval(workout,exercise,duration,announce){
   cardioCompletion=null;
   void actx?.resume().catch(() => {});
   void cardioTimerSignal(workout,workout.interval,880);
-  if(announce)void saveActive();
   render();
   if(announce)void guide.cardioStarted?.(exercise,duration);
 }
@@ -6040,6 +6082,7 @@ function commitSteadyFinish(workout,timer,exercise,now,stop,review=null) {
       const updated=draft.exercises[ei], row=updated?.sets[si];
       if(!row||row.id!==set.id||row.done||updated.skipped||updated.exId!==timer.exId)return;
       row.min=(seconds/60).toFixed(2);row.at=Math.min(now,timer.end);row.done=true;
+      if(timer.hrSpanInterrupted)row.hrSpanInterrupted=true;
       if(seconds<timer.work)updated.feedback={...updated.feedback,stoppedEarly:true};
     }
     try {
@@ -6195,6 +6238,7 @@ function commitIntervalTransition(workout,timer,now,stop,retry,review=null){
       // spent paused, and don't create a record for an unfinished effort.
       if(frozen&&clock.phase==="recovery"&&set){
         logInterval(set,clock.work,Math.max(0,clock.recovery-Math.ceil(frozen/1000)),now,effort);
+        set.hrSpanInterrupted=true;
         completed.push(set);
       }
       delete draft.interval;
@@ -6208,7 +6252,7 @@ function commitIntervalTransition(workout,timer,now,stop,retry,review=null){
       if(now<clock.end){
         if(stop&&clock.phase==="recovery"){
           const recovery=Math.max(0,clock.recovery-Math.ceil((clock.end-now)/1000));
-          logInterval(set,clock.work,recovery,now,effort);completed.push(set);
+          logInterval(set,clock.work,recovery,now,effort);if(clock.hrSpanInterrupted)set.hrSpanInterrupted=true;completed.push(set);
         }
         break;
       }
@@ -6218,13 +6262,14 @@ function commitIntervalTransition(workout,timer,now,stop,retry,review=null){
         continue;
       }
       recoveryId=null;
-      logInterval(set,clock.work,clock.recovery,clock.end,effort,clock);completed.push(set);
+      logInterval(set,clock.work,clock.recovery,clock.end,effort,clock);if(clock.hrSpanInterrupted)set.hrSpanInterrupted=true;completed.push(set);
+      delete clock.hrSpanInterrupted;
       clock.index++;
       if(clock.index===clock.sets.length)delete draft.interval;
       else {clock.phase="work";clock.end+=clock.work*1000;}
     }
     if(stop)delete draft.interval;
-    if(retry&&draft.interval)clock.end+=Math.max(0,Date.now()-now);
+    if(retry&&draft.interval){clock.end+=Math.max(0,Date.now()-now);clock.hrSpanInterrupted=true;}
     // The boundary cue marks elapsed time, not a successful database write.
     const terminalRow=!stop&&!draft.interval&&boundary!==null&&clock.index===clock.sets.length&&
       completed.at(-1)?.id===clock.sets.at(-1)?completed.at(-1):null;
@@ -6260,7 +6305,7 @@ function commitIntervalTransition(workout,timer,now,stop,retry,review=null){
       const row=live.sets.find(z=>z.id===saved.id);
       Object.assign(row,saved);
     }
-    if(draft.interval)Object.assign(timer,clock);
+    if(draft.interval){Object.assign(timer,clock);if(!clock.hrSpanInterrupted)delete timer.hrSpanInterrupted;}
     else delete workout.interval;
     if(terminal)noteCardioCompletion(workout,live,live.sets.find(row=>row.id===terminalRow.id),true,terminal);
     guide.clearHeartRate?.();
@@ -6578,6 +6623,7 @@ function drawPhaseReached(cue=livePhaseCue()){
 let reminderMinute=-1;
 let lastTrainingDay=null;
 function tickFn() {
+  maybeSyncActiveHeartRate();
   const currentTrainingDay=trainingDay();
   if(lastTrainingDay!==null&&lastTrainingDay!==currentTrainingDay&&!document.hidden&&!ACTIVE&&route()==="today")render();
   lastTrainingDay=currentTrainingDay;
@@ -6631,6 +6677,59 @@ function tickFn() {
   }
   if (!t && route() === "train") $("#thumbbar")?.insertAdjacentHTML("afterbegin", timerHtml());
   const tl = $("#tleft"); if (tl) tl.textContent = `${Math.floor(left / 60)}:${pad(left % 60)}`;
+}
+// Keep other apps' music playing (owner report 2026-12-22: gym music cutting out and turning off). In the iPhone
+// app, a sound this page plays (timer tone, voice preview) is main media by default, and iOS stops Apple Music or
+// Spotify for it. While the phone reports another app playing, the page's own sounds are mixed under that music
+// instead ("ambient"; they follow the silent switch, the music keeps going). Read-only check, every 10 seconds
+// during a workout or with the music sheet open; no audio session is changed from here otherwise.
+let otherAppAudio=null, audioProbeSeq=0, appleMusicConfirmedPlaying=false, appleMusicProtectUntil=0, appleMusicStartUntil=0, appleMusicProtectTimer=null;
+function applyMusicSafeAudioSession(){
+  const session=navigator.audioSession;
+  if(!session||typeof session.type!=="string")return;
+  const want=otherAppAudio===true||appleMusicConfirmedPlaying||Date.now()<appleMusicProtectUntil?"ambient":"auto";
+  if(session.type!==want){try{session.type=want;}catch{}}
+}
+// The system player is controlled by BeyondRep, but it may not yet be reported
+// as "other audio" by AVAudioSession. Protect the Play→Done handoff immediately,
+// and let explicit paused/stopped observations clear the bounded protection.
+window.addEventListener?.("rw-apple-music-protection",event=>{
+  const state=event.detail?.state;
+  if(!["starting","playing","paused","stopped"].includes(state))return;
+  if(state==="starting")appleMusicStartUntil=Date.now()+3000;
+  else if(state==="playing"||event.detail?.explicit)appleMusicStartUntil=0;
+  else if(Date.now()<appleMusicStartUntil)return; // startup status may still say paused
+  clearTimeout(appleMusicProtectTimer);
+  if(state!=="starting")appleMusicConfirmedPlaying=state==="playing";
+  const delay=state==="starting"?3000:0;
+  appleMusicProtectUntil=Date.now()+delay;
+  applyMusicSafeAudioSession();
+  if(delay)appleMusicProtectTimer=setTimeout(applyMusicSafeAudioSession,delay);
+});
+function probeOtherAppAudio(){
+  // Runs even where the page can't change its audio session: the answer also holds back sounds that would stop
+  // the music (timer media, the rest alarm's engine start).
+  if(!window.RW_NATIVE?.appleMusic||!window.ReactNativeWebView||document.hidden)return;
+  // Checked on every screen, not only during a workout: a sound on Today or in Settings stopped music too.
+  const id="audio-"+Date.now()+"-"+(++audioProbeSeq);
+  const receive=event=>{
+    if(event.detail?.id!==id)return;
+    window.removeEventListener("rw-audio-probe",receive);
+    if(typeof event.detail.other==="boolean"){otherAppAudio=event.detail.other;applyMusicSafeAudioSession();}
+  };
+  window.addEventListener("rw-audio-probe",receive);
+  setTimeout(()=>window.removeEventListener("rw-audio-probe",receive),2000);
+  native({type:"audioProbe",id});
+}
+// The phone also pushes a change the moment another app's music starts or stops (id "push", newer builds).
+window.addEventListener?.("rw-audio-probe",event=>{
+  if(event.detail?.id==="push"&&typeof event.detail.other==="boolean"){otherAppAudio=event.detail.other;applyMusicSafeAudioSession();}
+});
+if(typeof setInterval==="function"&&typeof setTimeout==="function"){
+  setInterval(probeOtherAppAudio,4000);
+  setTimeout(probeOtherAppAudio,100);   // right after opening, so the answer is in before the first sound
+  window.addEventListener?.("rw-music-started",()=>setTimeout(probeOtherAppAudio,800));
+  document.addEventListener?.("visibilitychange",()=>{if(!document.hidden)setTimeout(probeOtherAppAudio,300);});
 }
 let actx = null;
 function armWorkoutAudio(allowCreate=false){
@@ -6813,7 +6912,10 @@ function localTimerWave(frequency,shortTick=false) {
 // Prefer the already armed Web Audio tone. If that isn't available, don't
 // start an element over music that the workout can verify is playing.
 function protectWorkoutMusicFromTimerMedia(){
-  return window.RW_NATIVE?.platform==="ios"&&premiumBridge?.workoutMusicObservedPlaying?.()===true;
+  // Any other app's music counts (Spotify, a podcast), not only music this app started: a fallback media tone
+  // would take over as main media and stop it.
+  return window.RW_NATIVE?.platform==="ios"&&(premiumBridge?.workoutMusicObservedPlaying?.()===true||typeof otherAppAudio!=="undefined"&&otherAppAudio===true||
+    typeof appleMusicProtectUntil!=="undefined"&&(appleMusicConfirmedPlaying||Date.now()<appleMusicProtectUntil));
 }
 function staleWorkoutAppleMusic(){
   return window.RW_NATIVE?.platform==="ios"&&Boolean(premiumBridge?.staleAppleTimerObservation?.());
@@ -6822,7 +6924,6 @@ let timerMedia=null;
 function playTimerMedia(frequency,signal,diagnostic=false,stillOwned,shortTick=false,onComplete,onMediaStart,appleStatusChecked=false) {
   if(signal?.aborted||stillOwned?.()===false||document.hidden||!S.settings.sound||typeof window.Audio!=="function"||!URL.createObjectURL)
     return Promise.resolve(false);
-  if(protectWorkoutMusicFromTimerMedia())return Promise.resolve("musicProtected");
   // Don't compete with a previously observed Apple Music track merely
   // because its snapshot aged out. Short ticks cannot wait; on expiry
   // prefer the armed oscillator, then bound a read-only refresh before media.
@@ -6831,6 +6932,7 @@ function playTimerMedia(frequency,signal,diagnostic=false,stillOwned,shortTick=f
     return premiumBridge.protectAppleMusicAtTimerFallback(signal,stillOwned).then(protectedMusic=>
       protectedMusic?"musicProtected":playTimerMedia(frequency,signal,diagnostic,stillOwned,shortTick,onComplete,onMediaStart,true));
   }
+  if(protectWorkoutMusicFromTimerMedia())return Promise.resolve("musicProtected");
   // The abortable Help check must never steal the fallback player from
   // an actual workout timer. A real alarm can replace a diagnostic instead.
   // An optional short tick must not interrupt an existing alarm.
@@ -6890,7 +6992,6 @@ async function playCountdownChime(frequency=880,signal,diagnostic=false,stillOwn
   // An already-running oscillator is welcome. But even resuming a
   // suspended context can take audio focus before any fallback player
   // starts. Leave verified iPhone workout music alone in that case.
-  if(protectWorkoutMusicFromTimerMedia())return "musicProtected";
   // Refresh an aged, same-workout Apple Music observation before doing
   // anything that may claim audio focus, including resuming this context.
   // An unresponsive snapshot is not permission to interrupt the track.
@@ -6907,6 +7008,7 @@ async function playCountdownChime(frequency=880,signal,diagnostic=false,stillOwn
     if(!S.settings.sound)return "disabled";
     if(protectWorkoutMusicFromTimerMedia())return "musicProtected";
   }
+  if(protectWorkoutMusicFromTimerMedia())return "musicProtected";
   // A suspended audio engine can leave resume() pending. Give it a short
   // chance, leaving time for the independent media player to start instead.
   if(actx && actx.state!=="running"){
@@ -8815,14 +8917,92 @@ async function retryHealthSaves() {
   } finally { healthRetrying = false; }
 }
 const heartRateImports = new Set();
+const activeHeartAttempts = new WeakMap();
+let activeHeartScanAt = 0, activeHeartSyncing = false;
+// Use the measured cardio span, not the previous set's arbitrary five-minute
+// window. An interval row stores its exact work + recovery duration.
+function measuredCardioSpan(session, exercise, set) {
+  const to = Number(set.run?.to ?? set.at);
+  const duration = set.interval ? Number(set.interval.work) + Number(set.interval.recovery) : Number(set.min) * 60;
+  const preceding = session.exercises.flatMap(e => e.sets)
+    .filter(row => row !== set && row.done === true && Number.isFinite(row.at) && row.at < to)
+    .reduce((last, row) => Math.max(last, row.at), session.start);
+  const from = Math.max(preceding, set.run?.from ?? (to - duration * 1000));
+  if (exercise.kind !== "cardio" || exercise.skipped || set.done !== true || set.excludeFromWorkout || set.hrSpanInterrupted ||
+      !Number.isFinite(session.start) || !Number.isFinite(set.at) || !Number.isFinite(duration) || duration <= 0 ||
+      !Number.isFinite(from) || !Number.isFinite(to) || from >= to || to > set.at || to > Date.now() ||
+      to > (session.end || Date.now())) return null;
+  return {from,to};
+}
+function watchCardioAverage(session, span) {
+  if (watchHr?.id !== String(session.id)) return null;
+  const distinct = new Map();
+  for (const [at, bpm] of watchHr.samples || []) {
+    if (Number.isFinite(at) && at >= span.from && at <= span.to && Number.isInteger(bpm) && bpm > 30 && bpm < 230)
+      distinct.set(at, bpm);
+  }
+  const values = [...distinct.values()];
+  return values.length ? Math.round(values.reduce((sum,bpm)=>sum+bpm,0)/values.length) : null;
+}
+function canSyncActiveHeartRate(workout) {
+  return healthHeartRate() && !document.hidden && ACTIVE === workout && !workout.interval &&
+    !workout.outdoorRun && !workout.phaseTimer && !document.querySelector("#sheet,dialog[open],[role=dialog][aria-modal=true]") &&
+    !guidedWrite && !workoutPhaseWrite &&
+    !finishingWorkout && !equipmentTodayWrite;
+}
+// Don't delay a countdown or prompt for readings while the Watch syncs.
+// Retry missing readings when idle, after the block is durably recorded.
+function maybeSyncActiveHeartRate() {
+  const workout = ACTIVE;
+  if (!workout || activeHeartSyncing || Date.now() < activeHeartScanAt || !canSyncActiveHeartRate(workout)) return;
+  activeHeartScanAt = Date.now() + 2000;
+  const since = S.settings.autoHeartRateSince;
+  const candidate = workout.exercises.flatMap(e => e.sets.map(set => ({e,set}))).find(({e,set}) =>
+    !set.hr && set.at >= since && measuredCardioSpan(workout,e,set)?.from >= since &&
+    (!activeHeartAttempts.has(set) || Date.now() - activeHeartAttempts.get(set) >= 60000));
+  if (!candidate) return;
+  const {e,set} = candidate;
+  activeHeartAttempts.set(set,Date.now());
+  activeHeartSyncing = true;
+  void (async()=>{
+    const span = measuredCardioSpan(workout,e,set);
+    const key = JSON.stringify([workout.id,workout.start,e.uid,e.exId,set.id,set.at,span]);
+    const valid = () => canSyncActiveHeartRate(workout) && S.settings.autoHeartRateSince === since &&
+      workout.exercises.includes(e) && e.sets.includes(set) && !set.hr && set.at >= since &&
+      JSON.stringify([workout.id,workout.start,e.uid,e.exId,set.id,set.at,measuredCardioSpan(workout,e,set)]) === key;
+    const watch = watchCardioAverage(workout,span);
+    const result = watch ? {bpm:watch} : await heartRateRequest({type:"importHeartRate",...span});
+    if (!valid() || !Number.isInteger(result.bpm) || result.bpm <= 0 || result.bpm > 300) return;
+    await waitForLocalActiveWrites();
+    const storedSettings = await RWDB.get("kv","state");
+    if (!valid() || storedSettings?.settings?.autoHeartRateSince !== since) return;
+    const expected = guidedWorkoutKey(workout), draft = JSON.parse(expected);
+    const ei = workout.exercises.indexOf(e), si = e.sets.indexOf(set);
+    const row = draft.exercises[ei].sets[si];
+    row.hr = String(result.bpm); row.hrSource = watch ? "watch" : "health";
+    if (!await RWDB.compareAndPutActive(expected,draft,{expectedWarmupState:JSON.stringify(storedSettings),lease:()=>valid()&&guidedWorkoutKey(workout)===expected})){
+      queueOtherWindowRefresh();return;
+    }
+    if (valid() && guidedWorkoutKey(workout)===expected &&
+        guidedWorkoutKey(await RWDB.get("kv","active"))===guidedWorkoutKey(draft) && valid() &&
+        guidedWorkoutKey(workout)===expected){
+      set.hr=row.hr;set.hrSource=row.hrSource;
+      if (route()==="train")render();
+    } else { if (ACTIVE===workout) activeSyncBase??=expected; queueOtherWindowRefresh(); }
+  })().catch(()=>{}).finally(()=>{activeHeartSyncing=false;});
+}
 async function importHeartRate(session, set, automatic = false) {
+  if(set?.hrSpanInterrupted)return {error:"The timer was interrupted; no exact continuous heart-rate window is available. You can enter a measured average manually."};
   if (!set?.at || set.hr || !(Number(set.min) > 0) || heartRateImports.has(set)) return {};
   const spanKey=()=>JSON.stringify([session.start,set.at,set.min,set.run?.from,set.run?.to]);
   const measuredSpan=spanKey();
-  const from = Math.max(session.start, set.run?.from || (set.at - Number(set.min) * 60000));
+  const exercise = session.exercises.find(e=>e.sets.includes(set));
+  const span = automatic && exercise ? measuredCardioSpan(session,exercise,set) : null;
+  if (automatic && (!span || span.from < S.settings.autoHeartRateSince)) return {};
+  const from = span?.from ?? Math.max(session.start, set.run?.from || (set.at - Number(set.min) * 60000));
   heartRateImports.add(set);
   try {
-    const result = await heartRateRequest({type:"importHeartRate", from, to:set.run?.to || set.at});
+    const result = await heartRateRequest({type:"importHeartRate", from, to:span?.to ?? (set.run?.to || set.at)});
     if (result.error) return result;
     if (!Number.isInteger(result.bpm) || result.bpm <= 0 || result.bpm > 300 || !SESS.includes(session) ||
         set.hr || spanKey()!==measuredSpan ||
@@ -8866,7 +9046,7 @@ async function syncHeartRate() {
           if (exercise.kind !== "cardio") continue;
           for (const set of exercise.sets) {
             if (!S.settings.autoHeartRateSince || document.hidden) return;
-            if (set.at < cutoff) continue;
+            if (set.at < cutoff || set.hrSpanInterrupted) continue;
             const result = await importHeartRate(session, set, true);
             if (result.error && !result.retryable) return;
             updated ||= !!result.saved;
@@ -9234,7 +9414,7 @@ function openHistoryCardioHeartRate(session,exercise,set) {
   const expected=JSON.stringify(session),label=setLabelSeq(exercise)[si];
   const dialog=sheet(`<h3>Edit recorded heart rate</h3>
     <p class="small">${esc(exercise.name)} · Set ${esc(label)} · ${esc(fmtDate(session.start))}. This changes only the reading in BeyondRep History.</p>
-    <p class="small mute">Enter the average you actually recorded, not a target. ${set.hrSource==="health"?"A correction is labeled manually entered. Nothing in Apple Health changes.":""}</p>
+    <p class="small mute">Enter the average you actually recorded, not a target. ${["health","watch"].includes(set.hrSource)?"A correction is labeled manually entered. Nothing in Apple Health changes.":""}</p>
     <form class="stack" id="historyHeartRateEditor">
       <label class="f">Average heart rate (bpm)<input name="bpm" type="text" inputmode="numeric" maxlength="3" value="${esc(set.hr||"")}"></label>
       <p class="small" role="status"></p><div class="row"><button class="btn pri">Save heart rate</button><button class="btn" type="button" data-act="close">Cancel</button></div>
@@ -11066,7 +11246,7 @@ function cardioShareDetails(exercise, set, delta) {
   const distance = cardioDistance(exercise,set);
   const scope = distance?.mode === "cumulative" ? "Cumulative distance at this round"
     : distance?.mode === "round" ? "Distance for this effort" : "Distance reading (scope unrecorded)";
-  return [phases, time, distance ? `${scope} ${distance.value}` : "", delta ? `Since previous round (work + recovery) ${delta}` : "", Number(set.hr) > 0 ? `Avg. heart rate ${set.hr} bpm${set.hrSource === "health" ? " (Apple Health)" : " (entered)"}` : ""].filter(Boolean);
+  return [phases, time, distance ? `${scope} ${distance.value}` : "", delta ? `Since previous round (work + recovery) ${delta}` : "", Number(set.hr) > 0 ? `Avg. heart rate ${set.hr} bpm${set.hrSource === "health" ? " (Apple Health)" : set.hrSource === "watch" ? " (Apple Watch)" : " (entered)"}` : ""].filter(Boolean);
 }
 function sharedSetLines(exercise) {
   const order=verifiedFinishedSetPositions(exercise)||deriveSetPositions(exercise);
@@ -14343,7 +14523,7 @@ VIEWS.settings = () => { const st = S.settings; const tg = (k, l) => `<label cla
   <div class="card stack"><h3 id="settingsAppleHealth" tabindex="-1">Apple Health</h3>
     <label class="switch"><input type="checkbox" id="autoHeartRate" ${st.autoHeartRateSince ? "checked" : ""} ${window.RW_NATIVE?.heartRateAuto ? "" : "disabled"}> Automatically import Apple Watch heart rate</label>
     <p class="small mute">${window.RW_NATIVE?.heartRateAuto
-      ? "After cardio, BeyondRep checks Apple Health for heart rate during your logged set. It checks again when you reopen BeyondRep, for up to seven days. While this is on, Train doesn’t ask you to type heart rate; you can still correct a reading in History."
+      ? "After cardio, BeyondRep checks Apple Watch and Apple Health for heart rate during your logged set. It checks again when you reopen BeyondRep, for up to seven days. While this is on, Coach won’t interrupt intervals to ask for your heart rate. You can enter or correct a measured reading in History."
       : window.RW_NATIVE?.platform === "ios"
         ? "This installed BeyondRep build" + (window.RW_NATIVE.version ? " (" + esc(window.RW_NATIVE.version) + ")" : "") + " needs an update. Install BeyondRep 1.4.1 HealthKit or later to enable this setting."
         : "Open the installed BeyondRep HealthKit app on your iPhone to enable this setting."}</p>
@@ -30210,7 +30390,7 @@ document.addEventListener("click", async e => {
       if (last) feedbackEditor(A, last.exercise, last.set);
       break;
     }
-    case "startIntervals": startIntervals(A?.exercises[ei]); break;
+    case "startIntervals": await startIntervals(A?.exercises[ei],b); break;
     case "intervalPause": case "intervalResume":
       await changeIntervalClockFromTrain(A,a==="intervalPause",e.isTrusted&&b.isConnected);
       break;
@@ -31645,6 +31825,7 @@ function captureDeviceVoiceOverLocalMusic(){
     !privateWorkoutDictation&&!completedRecapSpeech&&!timerMedia;
 }
 const guide = RWGuidedSession.install({
+  automaticHeartRate:healthHeartRate,
   prepareSpokenSupersetRound:()=>{
     const next=guidedNextOpenSet(),workout=ACTIVE,review=next?.e.group&&prepareSupersetRound(workout,next.ei);
     if(!review)return null;
