@@ -15007,8 +15007,21 @@ function ownerTestersCard() {
     ${open.length ? `<details><summary>Open invites (${open.length})</summary><div class="stack" style="gap:.35rem;margin-top:.5rem">${open.map(x => `<div class="row between"><span>${esc(x.label)}<span class="small mute"> · expires ${when(x.expiresAt)}</span></span><button class="btn sm ghost" data-act="ownerTesterCancel" data-id="${esc(x.id)}">Cancel</button></div>`).join("")}</div></details>` : ""}
     <div class="stack" style="gap:.4rem;border-top:1px solid var(--line);padding-top:.6rem">${keyState}</div></section>`;
 }
+// One fetch per Owner Center section at a time. Each finished fetch redraws the page, and the redraw used to start a
+// second fetch for every section still loading: one visit sent about 29 owner requests against a limit of 30 a minute,
+// so the first button pressed after opening could be refused. A failed section waits 30 s before it's tried again.
+const ownerExtraInFlight = new Set(), ownerExtraFailedAt = new Map();
+function ownerExtra(key, path, after) {
+  if (ownerOpsExtra[key] || ownerExtraInFlight.has(key) || Date.now() - (ownerExtraFailedAt.get(key) || 0) < 30000) return;
+  ownerExtraInFlight.add(key);
+  ownerFetch(path)
+    .then(r => { ownerOpsExtra[key] = r; ownerExtraFailedAt.delete(key); after?.(r); if (routeName() === "owner") render(); })
+    .catch(() => { ownerExtraFailedAt.set(key, Date.now()); })
+    .finally(() => ownerExtraInFlight.delete(key));
+}
 async function ownerLoad() {
   const version = ++ownerLoadVersion;
+  ownerExtraFailedAt.clear(); // a deliberate reload (key entered, filter, Refresh) retries every section
   void ownerTestersLoad({force:false});
   ownerLoading = true;
   ownerError = "";
@@ -15171,11 +15184,11 @@ VIEWS.owner.after = () => {
   if (!ownerData && !ownerError && !ownerLoading && SERVER.owner) void ownerLoad();
   if (ownerData && SERVER.owner) {
     void loadOwnerRoster();
-    if (!ownerOpsExtra.feedback) ownerFetch("api/owner/feedback").then(r => { ownerOpsExtra.feedback = r; if (routeName() === "owner") render(); }).catch(() => {});
-    if (!ownerOpsExtra.entitlements) ownerFetch("api/owner/entitlements").then(r => { ownerOpsExtra.entitlements = r; if (routeName() === "owner") render(); }).catch(() => {});
-    if (!ownerOpsExtra.automation) ownerFetch("api/owner/automation").then(r => { ownerOpsExtra.automation = r; ownerOpsExtra.launchBanner = r.launchStatus === "action_required" ? r : null; if (routeName() === "owner") render(); }).catch(() => {});
-    if (!ownerOpsExtra.repairs) ownerFetch("api/owner/repairs").then(r => { ownerOpsExtra.repairs = r; if (routeName() === "owner") render(); }).catch(() => {});
-    if (!ownerOpsExtra.commandCenter) ownerFetch("api/owner/command-center?period=" + encodeURIComponent(ownerCommandState.period || "30d")).then(r => { ownerOpsExtra.commandCenter = r; if (routeName() === "owner") render(); }).catch(() => {});
+    ownerExtra("feedback", "api/owner/feedback");
+    ownerExtra("entitlements", "api/owner/entitlements");
+    ownerExtra("automation", "api/owner/automation", r => { ownerOpsExtra.launchBanner = r.launchStatus === "action_required" ? r : null; });
+    ownerExtra("repairs", "api/owner/repairs");
+    ownerExtra("commandCenter", "api/owner/command-center?period=" + encodeURIComponent(ownerCommandState.period || "30d"));
     if (!ownerOpsExtra.testFlight && typeof loadOwnerRoster === "function") void loadOwnerRoster();
   }
   $$("[data-oc-tab]").forEach(btn => btn.onclick = () => { ownerCommandState.tab = btn.dataset.ocTab; render(); });

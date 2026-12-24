@@ -63,3 +63,17 @@ test("purchases stay closed during the beta unless RW_PURCHASES_OPEN=1 (owner de
   const view = app.slice(app.indexOf("VIEWS.subscriptions = () =>"), app.indexOf("VIEWS.subscriptions.after"));
   assert.ok(view.indexOf("!purchasesOpen ?") < view.indexOf("data-storekit-buy"), "closed branch comes first");
 });
+
+test("the privacy policy matches how Watch voice and tester invites really work", () => {
+  const fs = require("node:fs"), path = require("node:path");
+  const read = f => fs.readFileSync(path.join(__dirname, "..", f), "utf8");
+  const policy = read("legal-pages.js");
+  // The watch records audio and the server has OpenAI transcribe it (watch-coach.js), not Apple dictation.
+  assert.match(read("mobile/targets/watch/VoiceCoach.swift"), /send\(\["audio": data\.base64EncodedString\(\)\]\)/);
+  assert.match(read("watch-coach.js"), /audio\/transcriptions/);
+  assert.doesNotMatch(policy, /Watch questions are transcribed by Apple dictation/);
+  assert.match(policy, /On Apple Watch, what you say to Coach is recorded on the watch and sent to our server, which has OpenAI turn it into text/);
+  // Tester invites store hashes, a name and dates (tester-access.js).
+  assert.match(read("tester-access.js"), /hash: digest\(token\)/);
+  assert.match(policy, /<h3>Tester invites<\/h3>/);
+});
