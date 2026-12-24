@@ -169,3 +169,17 @@ test("the server voices watch answers unless they're handed to the iPhone; older
   assert.match(swift, /body\["route"\] = "ai"/);
   assert.match(swift, /json\["phone"\] as\? Bool == true, json\["safety"\] as\? Bool != true,/);
 });
+
+// Owner report 2026-12-23: "what's the plan for today" came back as only "Legs B". Watch answers were capped at 140
+// characters with no lists, so the exercises didn't fit. A workout's exercises are now read out by name.
+test("asked what's in a workout, the watch names its exercises from the plan summary", async () => {
+  const brief = "Today: Legs B: Back squat, Romanian deadlift, Leg press, Walking lunge, Lying leg curl, Standing calf raise\nThis week's plan: Upper A · Legs A · Upper B · Legs B (3 of 4 workouts done)";
+  let seen;
+  const long = "Legs B today: back squat, Romanian deadlift, leg press, walking lunge, lying leg curl and standing calf raise. About 55 minutes, and it's your last one this week.";
+  const r = await watchCoachTurn({text:"what's the plan for today", state:{brief, today:"Legs B", canStart:true}},
+    {complete: async p => { seen = p; return JSON.stringify({action:"none", phone:false, reply:long}); }});
+  assert.match(seen.system, /name its exercises from brief in order/);
+  assert.match(seen.system, /Never answer with only the workout's name when brief lists its exercises/);
+  assert.equal(r.reply, long, "a full exercise list isn't cut off");
+  assert.ok(parseDecision(JSON.stringify({action:"none", reply:"x".repeat(500)}), {}).reply.length <= 360);
+});
