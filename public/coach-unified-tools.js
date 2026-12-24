@@ -883,13 +883,17 @@
         if (!d || typeof d !== "object" || typeof d.day !== "string" || !d.day.trim()) return {ok:false, error:"plan_edit: every day needs a day (weekday, today, tomorrow or a plan day name)."};
         const extra = Object.keys(d).filter(k => !DAY_KEYS.has(k));
         if (extra.length) return {ok:false, error:`plan_edit: unknown day fields ${extra.join(", ")}.`};
+        // "Append" written any other way than lowercase used to fall through to replace, which wipes the day's planned
+        // exercises; a mode that isn't append or replace is refused instead.
+        const mode = d.mode == null || d.mode === "" ? "" : String(d.mode).trim().toLowerCase();
+        if (mode && !["append", "replace"].includes(mode)) return {ok:false, error:`plan_edit: mode is append or replace, not ${cleanStr(d.mode, 20)}.`};
         const items = Array.isArray(d.items) ? d.items : [];
         if (items.length > 16) return {ok:false, error:"plan_edit: at most 16 items per day."};
         for (const it of items) {
           const bad = it && typeof it === "object" ? Object.keys(it).filter(k => !ITEM_KEYS.has(k)) : ["(not an object)"];
           if (bad.length) return {ok:false, error:`plan_edit: unknown item fields ${bad.join(", ")}.`};
         }
-        cleanDays.push({day:cleanStr(d.day, 40), ...(d.mode === "append" ? {mode:"append"} : {}), ...(d.rest === true ? {rest:true} : {}),
+        cleanDays.push({day:cleanStr(d.day, 40), ...(mode === "append" ? {mode:"append"} : {}), ...(d.rest === true ? {rest:true} : {}),
           ...(typeof d.name === "string" && d.name.trim() ? {name:cleanStr(d.name, 40)} : {}),
           items:items.map(it => Object.fromEntries(Object.entries(it).map(([k, v]) => [k, typeof v === "string" ? cleanStr(v, k === "note" ? 200 : 80) : v])))});
       }
