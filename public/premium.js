@@ -3302,6 +3302,7 @@ window.RWPremium = (() => {
       if(!appleMusicAvailable()||document.hidden||signal?.aborted)return Promise.resolve({ok:false,reason:"unavailable"});
       clearApplePlaybackFollowup();
       return new Promise(resolve=>{
+        const auto=options?.auto===true;
         const seq=++appleMusicSequence, id="music-"+Date.now()+"-"+seq, bridge=window.ReactNativeWebView;
         const source=defaultMusicSource(),epoch=appleMusicMixEpoch,fileEpoch=musicEpoch;
         const currentMusicRequest=()=>seq===appleMusicSequence&&epoch===appleMusicMixEpoch&&
