@@ -8,7 +8,7 @@ const offer = "v=0\r\nm=audio 9 UDP/TLS/RTP/SAVPF 111\r\n";
 const answer = "v=0\r\nm=audio 10000 UDP/TLS/RTP/SAVPF 111\r\n";
 
 function harness({micDenied = false, captureMissing = false, initiallyOffline = false, changeTurn, setCapture} = {}) {
-  const nodes = new Map(), timers = new Map(), durations = new Map(), peers = [], tracks = [], endings = [];
+  const nodes = new Map(), timers = new Map(), durations = new Map(), peers = [], tracks = [], endings = [], transcripts = [];
   let nextTimer = 0, fetches = 0, lastBody = null;
   const dialog = {isConnected:true, querySelector(sel) {
     if (!nodes.has(sel)) nodes.set(sel, {value:"marin", pause() {}, async play() {}, setAttribute() {}});
@@ -43,9 +43,9 @@ function harness({micDenied = false, captureMissing = false, initiallyOffline = 
     }}}),
     fetch:async (url, req) => { fetches++; lastBody = JSON.parse(req.body); return new Response(answer); },
   });
-  const openArgs = {sheet:() => dialog, passcode:"p", voice:"marin", context:() => "ctx",onEnd:event=>endings.push(event.reason),changeTurn,setCapture};
+  const openArgs = {sheet:() => dialog, passcode:"p", voice:"marin", context:() => "ctx",onEnd:event=>endings.push(event.reason),onTranscript:turn=>transcripts.push(turn),changeTurn,setCapture};
   window.RWLiveCoach.open(openArgs);
-  return {reopen:() => window.RWLiveCoach.open(openArgs), forget:() => window.RWLiveCoach.forgetRecent(), nodes, timers, durations, peers, tracks, endings, start:() => nodes.get("#liveCoachStart").onclick(),
+  return {reopen:() => window.RWLiveCoach.open(openArgs), forget:() => window.RWLiveCoach.forgetRecent(), nodes, timers, durations, peers, tracks, endings, transcripts, start:() => nodes.get("#liveCoachStart").onclick(),
     status:() => nodes.get("#liveCoachStatus").textContent, fetches:() => fetches, lastBody:() => lastBody, network(online) {
       navigator.onLine = online; window.dispatchEvent(new Event(online ? "online" : "offline"));
     }};
@@ -283,6 +283,9 @@ test("a restarted or reopened live call carries both sides of the recent convers
   say({type:"input_audio_buffer.committed", item_id:"u1"});
   say({type:"response.output_audio_transcript.done", transcript:"Sure, three sets of eight on rows."});
   say({type:"conversation.item.input_audio_transcription.completed", item_id:"u1", transcript:"Can I do rows instead of pulldowns?"});
+  assert.equal(JSON.stringify(h.transcripts), JSON.stringify([
+    {role:"assistant", content:"Sure, three sets of eight on rows.", id:undefined},
+    {role:"user", content:"Can I do rows instead of pulldowns?", id:"u1"}]));
   say({type:"input_audio_buffer.committed", item_id:"u2"}); // speech with no transcript yet is not sent
   h.peers.at(-1).channel.onclose();
   await h.start();

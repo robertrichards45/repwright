@@ -11,7 +11,7 @@ window.RWLiveCoach = (() => {
   const LIVE_CARRY_MS = 20 * 60000;
   const carried = {turns:[], at:0};
 
-  function open({sheet, closeSheet, context, style, voice, intensity, adult, voiceSetting, passcode, unavailable, deviceAccessEnabled=false, deviceAccessRequired=false, getLiveStartBlock = null, refreshForegroundHealth = null, emergencyPaused = null, refreshEmergencyPause = null, explicitStartOnly = false, previewOnly = false,
+  function open({sheet, closeSheet, context, style, voice, intensity, adult, voiceSetting, passcode, unavailable, deviceAccessEnabled=false, deviceAccessRequired=false, getLiveStartBlock = null, refreshForegroundHealth = null, emergencyPaused = null, refreshEmergencyPause = null, explicitStartOnly = false, previewOnly = false, onTranscript = null,
     previewAvailable = true, replyAudioAvailable = previewAvailable, changeTurn = null, onUnifiedTool = null, onEnd = null, deviceRoutineReadback = false, allowDeviceFallback = false, speechTurn, commandTurn, pairedReadback, savedPortionForm, typedAssistanceForm, typedRestFollowing, typedTimedSet, typedNumberedSide, typedSetRest, typedNamedSwap, pendingCommand, feedback, lastSetFeedback, setCapture, onDeviceCheckIn = !!speechTurn, native, onSelection, onDispose, onAudioReleased, onVoiceStarting, autoStart = false, wakeStart = false, trailingCommand = null, wakeOrdinarySet, wakeShortcutAllowed, scopedFeedbackPeerMute, mayStart = () => true, onVoiceConsent, useText, planReview, coachName = "Coach"}) {
     const catalog = window.RWGuided;
     const styles = catalog?.styleLabels || window.RWPersonalities?.labels || {motivational:"Motivational"};
@@ -30,7 +30,7 @@ window.RWLiveCoach = (() => {
         <button class="btn pri" type="button" id="liveCoachPreviewApply" disabled>Use these settings</button></div>
         <p class="small mute">Compare samples without changing your saved Coach. Choose Use these settings to keep this delivery and voice.</p>` : `<p class="small mute" id="liveCoachDelivery" data-style="${savedStyle}">Delivery: ${styles[savedStyle]}</p>`}
       ${previewOnly ? "" : `<p>${commandTurn ? "Log a set, change your rest, or ask a workout question." : "Start a two-way conversation about your workout."}</p>
-      <p class="small mute">${commandTurn ? "Workout commands run on this device. General questions and AI-spoken replies use the cloud when enabled. " : ""}Live voice shares microphone audio and workout context with OpenAI. ${setCapture ? "A set is only logged after you tap Confirm set." : "It doesn’t save workout entries."} Don’t use live Coach while driving. It closes after ${LIVE_IDLE_SECONDS} seconds of inactivity or ${LIVE_LIMIT_MINUTES} minutes per call. <a href="#settings/coach">Coach settings</a></p>`}
+      <p class="small mute">${commandTurn ? "Workout commands run on this device. General questions and AI-spoken replies use the cloud when enabled. " : ""}Live voice shares microphone audio and workout context with OpenAI. ${setCapture ? "A set is only logged after you tap Confirm set." : "It doesn’t save workout entries; the conversation is saved in Coach chat."} Don’t use live Coach while driving. It closes after ${LIVE_IDLE_SECONDS} seconds of inactivity or ${LIVE_LIMIT_MINUTES} minutes per call. <a href="#settings/coach">Coach settings</a></p>`}
       <audio id="liveCoachAudio" autoplay playsinline></audio>
       <p id="liveCoachStatus" role="status"></p>
       ${deviceAccessRequired ? '<a class="btn pri" href="#settings/ai">Connect this device</a>' : ""}
@@ -166,6 +166,11 @@ window.RWLiveCoach = (() => {
       history.splice(0, Math.max(0, history.length - 10));
       carried.at = Date.now();
       try { window.RWMemoryClient?.recordTurns?.([{role, content:trimmed, channel:"voice"}], {channel:"voice", autoExtract:role === "user"})?.catch?.(()=>{}); } catch {}
+    }
+    function saveTranscript(role, content, id) {
+      const text=typeof content==="string"?content.trim().slice(0,600):"";
+      if(!text)return;
+      try { onTranscript?.({role,content:text,id:typeof id==="string"?id:undefined}); } catch {}
     }
     function controls() {
       const target = feedback?.get();
@@ -1407,17 +1412,17 @@ window.RWLiveCoach = (() => {
             // RW-09.02: keep what the coach said (the transcript comes with the audio at no extra cost) so a
             // reconnect can pick up the conversation.
             case "response.output_audio_transcript.done": case "response.audio_transcript.done":
-              remember("assistant", data.transcript); break;
+              remember("assistant", data.transcript); saveTranscript("assistant",data.transcript,data.response_id); break;
             // What the athlete said, so a restarted call knows both sides, not only Coach's replies.
             case "conversation.item.input_audio_transcription.completed": {
               if (typeof data.item_id === "string" && current.seenTranscripts?.has(data.item_id)) break;
               if (typeof data.item_id === "string") current.seenTranscripts?.add(data.item_id);
               const slot = history.find(t => t.itemId && t.itemId === data.item_id);
               const text = typeof data.transcript === "string" ? data.transcript.trim().slice(0,600) : "";
-              if (slot) { slot.content = text; delete slot.itemId; carried.at = Date.now();
+              if (slot) { slot.content = text; delete slot.itemId; carried.at = Date.now(); saveTranscript("user",text,data.item_id);
                 try { if (text) window.RWMemoryClient?.recordTurns?.([{role:"user", content:text, channel:"voice"}], {channel:"voice", autoExtract:true})?.catch?.(()=>{}); } catch {}
               }
-              else remember("user", text);
+              else { remember("user", text); saveTranscript("user",text,data.item_id); }
               break;
             }
             // Coach-modification directive: the model passes words back; the app validates, proposes and saves.

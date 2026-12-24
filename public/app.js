@@ -980,12 +980,18 @@ if (!window._rwEscSheetBound) {
 }
 function dismissSheet(event, expected = $("#sheet")) {
   if (!expected || expected !== $("#sheet")) return;
-  if (event.isTrusted && !document.hidden) sheetDismissals.get(expected)?.();
   if (expected === $("#sheet")) closeSheet();
 }
 function closeSheet() {
   const s=$("#sheet");
   if(s){
+    // Every dismissal path (Done, a route link, Escape, swipe, or opening a
+    // replacement sheet) must release the sheet's async work. In particular,
+    // Workout Music uses this to abort an Apple Music request/poll when the
+    // panel is closed by its Done button.
+    const onDismiss=sheetDismissals.get(s);
+    sheetDismissals.delete(s);
+    try{onDismiss?.();}catch{}
     if(privateWorkoutDictation&&s.contains(privateWorkoutDictation.form))stopPrivateWorkoutDictation();
     if(completedRecapVoice?.root===s)completedRecapVoice=null;
     if(completedRecapSpeech?.root===s)stopCompletedRecapSpeech();
@@ -4431,6 +4437,8 @@ function phaseWalkthrough(workout,phase,lift=null){
 function prepareWorkoutPhase(workout,phase,action,mode,minutes){
   if(!workout||!window.RWWorkoutPhases||workoutPhaseWrite||guidedWrite||equipmentTodayWrite||finishingWorkout)throw Error("Finish the current save first.");
   if(restEnd>Date.now()&&!(action==="timer"&&mode==="discard"))throw Error("Finish the current rest timer first.");
+  if(action==="timer"&&!window.RWWorkoutPhases.phaseTimerAllowed?.(workout,phase,phaseCategory(workout)))
+    throw Error("Warm-up timers are available only for cardio sessions.");
   return RWWorkoutPhases.changeFields(workout,{phase,action,mode,minutes,category:phaseCategory(workout)});
 }
 async function saveWorkoutPhase(phase,action,mode,minutes,target){
@@ -5708,7 +5716,7 @@ function intervalHtml(timer) {
   const steadyRetry = steadySaveIssue?.timer === timer;
   const retry = steadyRetry || intervalSaveIssue?.timer === timer;
   const heartSet=timer.phase==="recovery"&&exercise?.sets.find(set=>set.id===timer.sets[timer.index]);
-  const showHeart=!paused&&!!heartSet&&guide.heartRateOn?.();
+  const showHeart=!paused&&!!heartSet&&!healthHeartRate()&&guide.heartRateOn?.();
   return `<div class="timer" id="intervalTimer" role="timer"><div class="t-wrap">
     <span class="small">${timer.steady ? "Cardio" : `${timer.phase === "work" ? (/\bbrisk\b/i.test(exercise?.target?.reps) ? "Brisk effort" : "Go hard") : "Recover"} · Round ${timer.index + 1} of ${timer.sets.length}`}</span>
     <span class="t" id="intervalLeft">${runClock(steadyRetry ? steadySaveIssue.seconds : retry ? 0 : left)}</span><span class="small">${esc(exercise?.name || "Cardio")}${paused?(frozen?" · Paused":" · Timer state unavailable; stop in Train"):
@@ -6269,7 +6277,7 @@ function commitIntervalTransition(workout,timer,now,stop,retry,review=null){
       if(stop&&live?.sets.some(z=>z.done))void guide.exerciseDone?.(live);
       if(!stop&&draft.interval&&timer.phase==="work")void guide.cardioStarted?.(live,timer);
       const recoverySet=recoveryId&&live?.sets.find(z=>z.id===recoveryId);
-      if(!stop&&recoverySet&&draft.interval&&timer.end-Date.now()>=8000){
+      if(!stop&&!healthHeartRate()&&recoverySet&&draft.interval&&timer.end-Date.now()>=8000){
         void guide.askHeartRate?.(live,recoverySet,()=>ACTIVE===workout&&workout.interval===timer&&
           !hasIntervalPauseMarker(timer)&&intervalClockWrite!==timer&&timer.phase==="recovery"&&
           timer.sets[timer.index]===recoverySet.id&&Date.now()<timer.end);
@@ -8557,8 +8565,9 @@ document.addEventListener("change",e=>{
   set[input.dataset.phaseIn]=input.value.trim().slice(0,8);
   void saveActive();
 },true);
-// Checking a warm-up or cool-down row: warm-up sets with a load get a 1-minute rest timer like any workout app.
-// When every row is checked, the phase is recorded with the time it took.
+// Checking a warm-up or cool-down row records the row and, when every row is
+// checked, records the actual time it took. Warm-up rows do not create a
+// lifting-style rest timer; the phase timer is reserved for cardio sessions.
 async function phaseItemDone(phase,ii,si){
   const A=ACTIVE;
   if(!A||!["warmup","cooldown"].includes(phase))return;
@@ -8568,10 +8577,6 @@ async function phaseItemDone(phase,ii,si){
   for(const input of document.querySelectorAll(`input[data-phase-in][data-phase="${phase}"][data-ii="${ii}"][data-si="${si}"]`))set[input.dataset.phaseIn]=input.value.trim().slice(0,8);
   set.done=!set.done;
   if(set.done)set.at=Date.now();else delete set.at;
-  if(set.done&&item.kind==="load"&&items.flatMap(x=>x.sets).some(z=>!z.done)){
-    restEnd=set.at+60000;restFor="Warm-up";A.restEnd=restEnd;A.restFor=restFor;delete A.restSource;delete A.restPausedMs;
-    native({type:"restStart",seconds:60,title:"Warm-up"});
-  }
   if(set.done)haptic("light");
   await saveActive();
   const all=items.flatMap(x=>x.sets);
@@ -8828,7 +8833,10 @@ async function importHeartRate(session, set, automatic = false) {
     const row=next.exercises[ei].sets[si];
     row.hr=String(result.bpm);
     row.hrSource="health"; // Measured by Apple Health, not typed.
-    if(next.coachReview)next.coachReview.status="stale";
+    // Heart-rate enrichment is part of the just-finished log. Keep an
+    // automatic review queued for that enriched log; only an already-published
+    // review becomes stale and needs an explicit retry.
+    if(next.coachReview && next.coachReview.status!=="pending")next.coachReview.status="stale";
     if(!await RWDB.compareAndPutCardioSession(session.id,expected,next)){
       queueOtherWindowRefresh();
       return {error:"This workout changed. Reopen it before importing heart rate.",retryable:true};
@@ -10211,9 +10219,18 @@ async function finishWorkout(expected,{spokenRecap=false,mayPresent=captureWorko
     if(cue){window.speechSynthesis.speak(cue);recordSpeechIssued=true;}
   } catch {}
   SESS.unshift(sess);
-  void syncHeartRate();
+  // Decide Apple Health ownership while the Watch marker is still present.
+  // The phone must queue behind a Watch-saved workout instead of sending a
+  // duplicate save request.
   void saveWorkoutToHealth(sess);
-  ACTIVE = null; restEnd = 0; invalidateRestCompletion(); guide.stop(); native({type:"restCancel"}); native({type:"keepAwake", on:false}); haptic("success");
+  // Finish-time Watch samples live in the bridge cache while the workout is
+  // active. Attach them before the recap/review is rendered so the saved log,
+  // average HR, and Coach review all see the same evidence without requiring
+  // an app reload.
+  ACTIVE = null;
+  await attachWatchHeartRate();
+  await syncHeartRate();
+  restEnd = 0; invalidateRestCompletion(); guide.stop(); native({type:"restCancel"}); native({type:"keepAwake", on:false}); haptic("success");
   S.recent = [...new Set(kept.map(e => e.exId).concat(S.recent))].slice(0, 20); saveState();
   const completePresentation=()=>{
     if(present||route()==="train"||route()==="history")render();
@@ -17497,6 +17514,7 @@ async function readLiveCoachSet(workout) {
   return {text:`Last saved: ${label}, set ${setLabelSeq(exercise)[si]}${visible.length?": "+visible.join(" at "):""} in this workout.`};
 }
 const liveCoachChecking="Checking the AI connection. You can use text now.";
+const liveTranscriptIds=new Set();
 function liveCoachStartBlock(passcode=S.settings.aiPass) {
   if(S.settings.coachMicMuted)return "Coach’s microphone is muted. Unmute it in Settings to start a conversation.";
   if(!SERVER.online||navigator.onLine===false)return "Live Coach needs an internet connection. Use text or wait for it to return.";
@@ -17583,6 +17601,12 @@ function liveCoach(previewOnly = false, wakeStart = false, recoveredRestFeedback
     coachName: cnameOf(),
     onUnifiedTool: (name, args) => coachExecuteUnifiedTool(name, args),
     sheet, closeSheet, context:previewOnly ? undefined : coachSystem, onDispose:releaseGuidance, onAudioReleased:releaseIdleWorkoutAudio,
+    onTranscript:!previewOnly?turn=>{
+      const content=typeof turn?.content==="string"?turn.content.trim().slice(0,600):"";
+      if(!content)return;
+      if(turn.id){if(liveTranscriptIds.has(turn.id))return;liveTranscriptIds.add(turn.id);if(liveTranscriptIds.size>200)liveTranscriptIds.delete(liveTranscriptIds.values().next().value);}
+      void chatAppend({role:turn.role==="assistant"?"assistant":"user",content,local:true,voiceTranscript:true}).then(()=>{if(route()==="coach")render();});
+    }:null,
     onVoiceStarting:()=>premiumBridge.holdMusicForCoach?.(), style:S.voiceStyle, intensity:S.settings.coachIntensity, adult:S.settings.coachAdultLanguage === true, voice:RWGuided.preferredVoice(S),
     voiceSetting:RWGuided.voices.includes(voiceSetting) ? voiceSetting : "auto", passcode,
     unavailable, getLiveStartBlock:!previewOnly?()=>liveCoachStartBlock(passcode):null, refreshForegroundHealth:!previewOnly?refreshLiveForegroundHealth:null,
