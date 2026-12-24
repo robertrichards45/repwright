@@ -7,7 +7,7 @@ test('warm-up phase timer is exposed only for cardio sessions',()=>{
  assert.equal(P.phaseTimerAllowed(workout(),'warmup','upper'),false);
  assert.equal(P.phaseTimerAllowed({exercises:[{kind:'cardio',sets:[{min:'10'}]}]},'warmup','cardio'),true);
  assert.equal(P.phaseTimerAllowed({exercises:[{kind:'strength',sets:[{t:'n'}]}],phaseActivities:{version:1,warmup:'spin-bike-steady'}},'warmup','full'),true,'an explicit cardio warm-up works in a mixed session');
- assert.equal(P.phaseTimerAllowed({exercises:[{kind:'strength',sets:[{t:'n'}]}],phaseItems:{version:1,warmup:[{kind:'cardio',sets:[{min:'5'}]}]}},'warmup','full'),true,'a saved cardio warm-up row works in a mixed session');
+ assert.equal(P.phaseTimerAllowed({exercises:[{kind:'strength',sets:[{t:'n'}]}],phaseItems:{version:1,warmup:[{kind:'cardio',sets:[{min:'5'}]}]}},'warmup','full'),false,'saved cardio warm-up rows use their exact row timer, not a whole-phase timer');
  assert.equal(P.phaseTimerAllowed({exercises:[{kind:'strength',sets:[{t:'n'}]}],authoredWarmup:{version:1,steps:[{kind:'warmup',name:'Bike',type:'cardio'}]}},'warmup','full'),true,'an authored cardio warm-up works in a mixed session');
  assert.equal(P.phaseTimerAllowed({exercises:[{kind:'strength',sets:[{t:'n'}]}]},'warmup','full'),false,'generated strength guidance stays timerless');
  assert.equal(P.phaseTimerAllowed({exercises:[{kind:'strength',sets:[{t:'n'}]}]},'cooldown','upper'),true);
@@ -757,4 +757,32 @@ test("named schedule rows suppress only their own summary and never create a pha
   ]);
   assert.equal(P.plannedPhaseOrder({...day,items:[{kind:"rest"}]}),null);
   assert.equal(JSON.stringify(day),saved);
+});
+
+test('warm-up timing is limited to actual cardio rows and exact saved durations',()=>{
+ const w={...workout(),phaseTargets:{version:1,warmup:5},phaseItems:{version:1,warmup:[
+   {id:'row-bike',kind:'cardio',sets:[{id:'ride',min:'2.5',done:false}]},
+   {id:'row-drill',kind:'reps',sets:[{id:'r',r:'12',done:false}]},
+   {id:'row-mobility',kind:'time',sets:[{id:'hold',sec:'30',done:false}]}]}};
+ assert.equal(P.phaseTimerAllowed(w,'warmup','upper'),false);
+ assert.equal(P.phaseTimerAllowed({...w,phaseActivities:{version:1,warmup:'spin-bike-steady'}},'warmup','upper',()=>true),true);
+ assert.equal(P.phaseTimerAllowed({...w,phaseRoutines:{version:1,warmup:[{id:'spin-bike-steady',minutes:2},{id:'rowing-machine-steady',minutes:3}]}},'warmup','upper',()=>true),true);
+ assert.equal(P.phaseTimerAllowed({...w,exercises:[{kind:'cardio',sets:[{done:false}]}]},'warmup','cardio'),true);
+ assert.equal(P.phaseTimerAllowed({...w,phaseActivities:{version:1,warmup:'plank'}},'warmup','cardio'),false);
+ assert.doesNotMatch(P.renderCard(w,'warmup','upper'),/Start warm-up timer|phaseTarget_warmup/);
+ assert.throws(()=>P.startWarmupCardioRow(w,'row-drill','r',1000));
+ assert.throws(()=>P.startWarmupCardioRow(w,'row-mobility','hold',1000));
+ w.phaseTimer=P.startWarmupCardioRow(w,'row-bike','ride',1000);
+ assert.equal(w.phaseTimer.target,150);
+ assert.equal(P.timerView(w,1000).left,150);
+ w.phaseTimer=P.timerChange(w,{phase:'warmup',action:'pause'},31000);
+ assert.equal(P.timerView(w).left,120);
+ w.phaseTimer=P.timerChange(w,{phase:'warmup',action:'resume'},200000);
+ assert.equal(P.timerView(w,320000).left,0);
+ assert.match(P.timerReached(w,P.timerView(w,320000)).message,/this row/);
+ w.phaseTimer=P.timerChange(w,{phase:'warmup',action:'review'},320000);
+ assert.equal(P.timer(w).itemId,'row-bike');
+ assert.throws(()=>P.changeFields(w,{phase:'warmup',action:'performed',minutes:3,category:'upper'},320001),/exact cardio row/);
+ assert.equal(P.timerChange(w,{phase:'warmup',action:'discard'},320001),null);
+ assert.ok(w.phaseItems.warmup.every(item=>item.sets.every(row=>!row.done)));
 });

@@ -129,7 +129,8 @@ async def main():
         await expect(g).to_contain_text("confirmed working weight")
         await page.evaluate("""async()=>{
           const before=await RWDB.get('kv','active');
-          await RWDB.put('kv','active',{...before,warmupNote:'<b>Legacy warm-up reference</b>'});
+          const state=(await RWDB.get('kv','state'))??window.__rw.state.S;state.profile={...state.profile,equipment:[...new Set([...(state.profile?.equipment||[]),'bk'])],limits:[]};await RWDB.put('kv','state',state);
+          await RWDB.put('kv','active',{...before,phaseActivities:{version:1,warmup:'spin-bike-steady'},warmupNote:'<b>Legacy warm-up reference</b>'});
         }""")
         await page.reload()
         note=g.get_by_label("Plan warm-up note",exact=True)

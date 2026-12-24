@@ -772,7 +772,7 @@ async def complete_shortcut_journey(browser, *, close_preflight=False, interrupt
         coachMicMuted:false,coachWakeEnabled:interrupted,automaticWorkoutReviews:false});
       await RWDB.put('kv','state',s);
       await RWDB.put('kv','active',{id:'whole-shortcut',name:'Hands-free mixed workout',start:Date.now()-600000,
-        swaps:[],equipmentToday:{version:1,available:['bb','bn','bk','rw']},phaseTargets:{version:1,warmup:2,cooldown:2},
+        swaps:[],equipmentToday:{version:1,available:['bb','bn','bk','rw']},phaseTargets:{version:1,warmup:2,cooldown:2},phaseActivities:{version:1,warmup:'spin-bike-steady'},
         phaseRoutines:{version:1,cooldown:[{id:'spin-bike-steady',minutes:2},{id:'rowing-machine-steady',minutes:3}]},
         exercises:[{uid:'bench',exId:'barbell-bench-press',name:'Barbell bench press',kind:'strength',
           target:{sets:1,reps:'8',rest:30},sets:[{id:'one',t:'n',u:'lb',r:'',w:'',done:false}]},
@@ -1217,7 +1217,8 @@ async def silent_spoken_guidance_restore(browser):
         deviceVoiceFallback:true,aiConsent:true,aiConsentProvider:"openai",coachWakeEnabled:false,guidedWarmupOffer:true});
       await RWDB.put("kv","state",state);
       await RWDB.put("kv","active",{id:"silent-restore",start:Date.now()-5000,name:"Silent restore",swaps:[],
-        phaseTargets:{version:1,warmup:3,cooldown:null},
+        phaseTargets:{version:1,warmup:3,cooldown:null},phaseActivities:{version:1,warmup:'spin-bike-steady'},
+        equipmentToday:{version:1,available:['bb','bk']},
         exercises:[{uid:"bench",exId:"barbell-bench-press",name:"Barbell bench press",kind:"strength",
           target:{sets:1,reps:"8",rest:60},sets:[{id:"working",t:"n",r:"",w:"",u:"lb",done:false}]}]});
     }""")
@@ -1279,6 +1280,7 @@ async def whole_phase_peer_chime(browser,mode):
         await RWDB.put('kv','state',s);
         await RWDB.put('kv','active',{id:'whole-phase-timer',name:'Phase timer fixture',start:now-5000,swaps:[],
                 phaseTargets:{version:1,warmup:cooldown?null:2,cooldown:cooldown?2:null},
+                ...(!cooldown?{phaseActivities:{version:1,warmup:"spin-bike-steady"},equipmentToday:{version:1,available:["bb","bk"]}}:{}),
                 exercises:[{uid:'bench',exId:'barbell-bench-press',name:'Barbell bench press',kind:'strength',
                         target:{sets:1,reps:'8',rest:60},sets:[{id:'working',t:'n',r:'',w:cooldown?'100':'',u:'lb',done:cooldown,...(cooldown?{r:'8',at:now-1000}:{})}]}]});}""",[cooldown,mode=="local-off"])
     await pg.reload()
@@ -1409,6 +1411,8 @@ async def main():
         await ctx.set_offline(True)
         await page.reload()
         await page.get_by_role("button", name="Start blank workout", exact=True).click()
+        await page.evaluate("""async()=>{const w=await RWDB.get('kv','active'),s=(await RWDB.get('kv','state'))??window.__rw.state.S;s.profile={...s.profile,equipment:[...new Set([...(s.profile?.equipment||[]),'bk'])],limits:[]};w.phaseActivities={version:1,warmup:'spin-bike-steady'};await RWDB.put('kv','state',s);await RWDB.put('kv','active',w);}""")
+        await page.reload()
         await page.get_by_role("button", name="Guided Coach", exact=True).click()
         await page.locator("#guideSpoken").uncheck()
         await page.locator("#guideEffort").uncheck()
@@ -1591,7 +1595,7 @@ async def main():
         await phase_page.locator('#pickList [data-pick="barbell-bench-press"]').first.click()
         await phase_page.evaluate("""async()=>{
           const {ACTIVE,S}=window.__rw.state;
-          ACTIVE.phaseTargets={version:1,warmup:3,cooldown:null};
+          ACTIVE.phaseTargets={version:1,warmup:3,cooldown:null};ACTIVE.phaseActivities={version:1,warmup:"spin-bike-steady"};S.profile={...S.profile,equipment:[...new Set([...(S.profile?.equipment||[]),"bk"])],limits:[]};
           ACTIVE.warmupNote="Private fixture warm-up movements";
           S.settings.guideEffort=false;
           S.settings.deviceVoiceFallback=true;

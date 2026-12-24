@@ -4093,14 +4093,28 @@
     const rest = Number(op.rest);
     if (cardio) {
       const minutes = cardioMinutesOf(op);
+      if (op.exactCardio && op.minutes != null && (!Number.isInteger(Number(op.minutes)) || !minutes || (/min/i.test(String(op.reps||""))&&cardioSeconds(op.reps)!==minutes*60))) return {invalid:`${ex.n} needs a valid whole-minute duration`};
+      if (op.exactCardio && isIntervalExercise(ex) && op.sets != null && op.reps != null && !/min/i.test(String(op.reps))) {
+        const rounds=Number(op.sets), work=cardioSeconds(op.reps);
+        if (!Number.isInteger(rounds)||rounds<1||rounds>30||!work||work>3600||!Number.isInteger(rest)||rest<1||rest>600||
+            (minutes && rounds*(work+rest)!==minutes*60)) return {invalid:`${ex.n} needs exact rounds, work and recovery, without conflicting duration`};
+        const item={exId:ex.id,ex:ex.n,kind:"cardio",sets:rounds,reps:String(op.reps),rest,load:typeof op.load==="string"?op.load.slice(0,60):""};
+        return {items:Array.from({length:count},()=>({...item})),label:`${ex.n} ${rounds} rounds of ${item.reps}, ${rest} s easy`};
+      }
       if (minutes && isIntervalExercise(ex)) {
         const pat = intervalPattern(program, ex.id);
-        const rounds = Math.max(1, Math.min(60, Math.floor(minutes * 60 / (pat.work + pat.rest))));
+        const rounds = op.exactCardio ? minutes * 60 / (pat.work + pat.rest) : Math.max(1, Math.min(60, Math.floor(minutes * 60 / (pat.work + pat.rest))));
+        if (op.exactCardio && (!Number.isSafeInteger(rounds)||rounds<1||rounds>30||
+            (op.sets!=null&&Number(op.sets)!==1&&Number(op.sets)!==rounds)||
+            (op.rest!=null&&Number(op.rest)!==pat.rest))) return {invalid:`${ex.n} duration does not match exact rounds of work and recovery; specify those instead`};
         const item = {exId:ex.id, ex:ex.n, kind:"cardio", sets:rounds, reps:pat.reps, rest:pat.rest, load:pat.load,
           note:`${minutes} min of intervals: ${pat.note || `${pat.work} s hard, ${pat.rest} s easy.`}`.slice(0, 200)};
         return {items:Array.from({length:count}, () => ({...item})), label:`${ex.n} ${minutes} min (${rounds} × ${pat.reps}, ${pat.rest} s easy)`};
       }
+      if (op.exactCardio && isIntervalExercise(ex)) return {invalid:`${ex.n} needs a duration or exact rounds, work and recovery`};
       if (minutes) {
+        if(op.exactCardio&&((op.rest!=null&&Number(op.rest)!==0)||(op.sets!=null&&(!Number.isInteger(Number(op.sets))||Number(op.sets)<1||Number(op.sets)>6))||
+            ((op.count!=null||op.blocks!=null)&&Number(op.sets)>1&&Number(op.sets)!==count)))return {invalid:`${ex.n} steady block has conflicting count or recovery`};
         // Steady cardio is one timed block; "sets":3 with "10 min" from the AI means three separate 10-minute blocks.
         const sets = Number(op.sets);
         if (op.count == null && op.blocks == null && Number.isInteger(sets) && sets > 1 && sets <= 6) count = sets;

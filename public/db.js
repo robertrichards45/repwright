@@ -367,24 +367,32 @@ window.RWDB = (() => {
       });
     },
     // Deliberately excluded from backup, sync, incidents and peer workout events.
-    coachTroubleshooting: (action,entry) => tx("kv","readwrite",async store=>{
-      const key="coachTroubleshooting",raw=await req(store.get(key)),epoch=raw?.epoch??0,enabled=raw?.enabled===true;
+    coachTroubleshooting: (action,entry,scope=globalThis.RWMemoryClient?.chatKey?.()||"chat") => tx("kv","readwrite",async store=>{
+      const current=()=>scope!=="chat:locked"&&scope===(globalThis.RWMemoryClient?.chatKey?.()||"chat")&&
+        (scope==="chat"||/^chat:acct:[A-Za-z0-9_-]{1,100}$/.test(scope));
+      if(!current())return null;
+      const key=scope==="chat"?"coachTroubleshooting":"coachTroubleshooting:"+scope;
+      const raw=await req(store.get(key)),epoch=raw?.epoch??0,enabled=raw?.enabled===true,full=enabled&&raw?.full===true;
+      if(!current())return null;
       const rows=(Array.isArray(raw?.rows)?raw.rows:[]).filter(row=>row?.at>=Date.now()-7*86400000).slice(-40);
       if(action==="read"){
-        if(raw&&rows.length!==raw.rows?.length)await req(store.put({enabled,epoch,rows},key));
-        return {enabled,epoch,rows};
+        if(raw&&rows.length!==raw.rows?.length)await req(store.put({enabled,full,epoch,rows},key));
+        return {enabled,full,epoch,rows,scope};
       }
-      if(["enable","disable","clear"].includes(action)){
-        const next={enabled:action==="enable"||action==="clear"&&enabled,epoch:epoch+1,rows:[]};
-        await req(store.put(next,key));return next;
+      if(["enable","enableFull","disable","clear"].includes(action)){
+        const next={enabled:action==="enable"||action==="enableFull"||action==="clear"&&enabled,
+          full:action==="enableFull"||action==="clear"&&full,epoch:epoch+1,rows:[]};
+        await req(store.put(next,key));return {...next,scope};
       }
-      if(action!=="append"||!enabled||entry?.epoch!==epoch||
-         !["local voice edit","Coach review"].includes(entry.path)||
-         !["heard","review offered","saved and verified","not saved"].includes(entry.status))return false;
-      const safe=text=>typeof text==="string"&&text.length<=640&&!/[\u0000-\u0008\u000b-\u001f\u007f]/.test(text)&&
-        !/(?:api[ -]?key|bearer|pass(?:word|code)|access[ -]?token|secret|system prompt|sk-[a-z0-9_-]{8,}|https?:\/\/)/i.test(text);
+      const legacy=["local voice edit","Coach review"].includes(entry?.path);
+      const transcript=["Recognized speech","Coach spoken transcript","Typed Coach request","Coach displayed reply","Coach tool"].includes(entry?.path);
+      if(action!=="append"||!enabled||entry?.epoch!==epoch||(!legacy&&(!full||!transcript))||
+         !["heard","reply","review offered","saved and verified","not saved","result unverified"].includes(entry.status))return false;
+      const safe=text=>typeof text==="string"&&text.length<=(legacy?640:1200)&&!/[\u0000-\u0008\u000b-\u001f\u007f]/.test(text)&&
+        globalThis.RWReport?.hasCredentialLikeText?.(text)===false&&!/https?:\/\//i.test(text);
       if(!safe(entry.heard)||!safe(entry.reply)||!entry.heard&&!entry.reply)return false;
-      await req(store.put({enabled,epoch,rows:[...rows,{at:Date.now(),path:entry.path,status:entry.status,heard:entry.heard,reply:entry.reply}].slice(-40)},key));
+      if(!current())return null;
+      await req(store.put({enabled,full,epoch,rows:[...rows,{at:Date.now(),path:entry.path,status:entry.status,heard:entry.heard,reply:entry.reply}].slice(-40)},key));
       return true;
     },undefined,false),
     get: (store, key) => tx(store, "readonly", s => req(s.get(key))),
@@ -1388,19 +1396,17 @@ window.RWDB = (() => {
       });
     },
     workoutReviewSignature,
-    saveWorkoutReview: (id, expected, review) => tx("sessions", "readwrite", store => new Promise((resolve, reject) => {
-      const read = store.get(id);
-      read.onerror = () => reject(read.error);
-      read.onsuccess = () => {
-        const latest = read.result;
-        if (!latest || workoutReviewSignature(latest) !== expected) return resolve({saved:false,latest});
-        try {
-          const write = store.put({...latest, coachReview:review},id);
-          write.onerror = () => reject(write.error);
-          write.onsuccess = () => resolve({saved:true});
-        } catch (error) { reject(error); }
-      };
-    })),
+    saveWorkoutReview: (id, expected, review, {provider,pass,lease}={}) => tx("sessions", "readwrite", async (store,kv) => {
+      const [latest,state]=await Promise.all([req(store.get(id)),req(kv.get("state"))]);
+      if (!latest || workoutReviewSignature(latest) !== expected ||
+          !["openai","anthropic"].includes(provider) ||
+          state?.settings?.aiConsent!==true || state?.settings?.aiConsentProvider!==provider ||
+          (state?.settings?.aiPass||"")!==(pass||"") ||
+          typeof lease!=="function" || lease()!==true)
+        return {saved:false,latest};
+      await req(store.put({...latest, coachReview:review},id));
+      return {saved:true};
+    },"kv"),
     commitFinishedWorkout: async (expected, session) => {
       const db = await open();
       return new Promise((resolve, reject) => {

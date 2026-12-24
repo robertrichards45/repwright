@@ -392,6 +392,8 @@ async def main():
             await expect(warmup).to_contain_text("Skipped", ignore_case=True)
             await refuse()
             await warmup.get_by_role("button", name="Undo warm-up record", exact=True).click()
+            await pp.evaluate("""async()=>{const w=await RWDB.get('kv','active'),s=(await RWDB.get('kv','state'))??window.__rw.state.S;s.profile={...s.profile,equipment:[...new Set([...(s.profile?.equipment||[]),'bk'])],limits:[]};w.phaseActivities={version:1,warmup:'spin-bike-steady'};await RWDB.put('kv','state',s);await RWDB.put('kv','active',w);}""")
+            await pp.reload()
             await warmup.get_by_role("button", name="Start warm-up timer", exact=True).click()
             await expect(warmup.get_by_label("Phase timer", exact=True)).to_be_visible()
             await refuse()
