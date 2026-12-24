@@ -3298,9 +3298,12 @@ window.RWPremium = (() => {
     function protectAppleMusicAtTimerFallback(signal,stillOwned){
       const proof=staleAppleTimerObservation();
       if(!proof||signal?.aborted||stillOwned?.()===false)return Promise.resolve(false);
-      const id="timer-music-"+Date.now()+"-"+(++appleTimerSequence), sequence=appleMusicSequence, fileEpoch=musicEpoch;
-      const owns=()=>!signal?.aborted&&stillOwned?.()!==false&&
-        staleAppleTimerObservation()===proof&&appleMusicSequence===sequence&&musicEpoch===fileEpoch;
+      const id="timer-music-"+Date.now()+"-"+(++appleTimerSequence), sequence=appleMusicSequence, fileEpoch=musicEpoch, mixEpoch=appleMusicMixEpoch;
+      const sameScope=()=>!signal?.aborted&&stillOwned?.()!==false&&
+        route()==="train"&&!document.hidden&&state().ACTIVE?.id===proof.workout&&state().ACTIVE?.start===proof.start&&
+        proof.source===defaultMusicSource()&&proof.bridge===window.ReactNativeWebView&&
+        appleMusicSequence===sequence&&musicEpoch===fileEpoch&&appleMusicMixEpoch===mixEpoch;
+      const owns=()=>sameScope()&&staleAppleTimerObservation()===proof;
       return new Promise(resolve=>{
         let settled=false,timer;
         function finish(protect){
@@ -3315,13 +3318,21 @@ window.RWPremium = (() => {
           if(result?.id!==id)return;
           // A newer foreground request may now own playback. This probe
           // cannot invalidate it or authorize the timer's second player.
-          if(!owns())return finish(true);
+          if(!owns()){
+            // If the ordinary passive status refresh already verified a pause
+            // in this exact scope, respect it. A changed/superseded scope is
+            // never permission to take a new audio route.
+            return finish(!(sameScope()&&!appleAudioObservedPlaying&&!appleMusicMixProof));
+          }
           if(result.ok===true&&result.state==="playing"){
             appleMusicMixProof={...proof,at:Date.now()};
             return finish(true);
           }
           if(result.ok===true&&["paused","stopped"].includes(result.state)){
             appleMusicMixProof=null;
+            appleAudioObservedPlaying=false;
+            appleAudioPendingUntil=0;
+            window.dispatchEvent?.(new CustomEvent("rw-apple-music-protection",{detail:{state:result.state}}));
             return finish(false);
           }
           finish(true);

@@ -335,7 +335,7 @@ async def pending_cardio_chime_ownership(browser):
     await page.locator('#intervalTimer [data-act=intervalResume]').evaluate("button=>button.click()")
     await expect(page.locator('#intervalTimer [data-act=intervalPause]')).to_be_visible()
     running=await page.evaluate("()=>RWDB.get('kv','active')")
-    assert running=={**original,"interval":{**original["interval"],"end":resume_at+remaining}}
+    assert running=={**original,"interval":{**original["interval"],"end":resume_at+remaining,"hrSpanInterrupted":True}}
     assert await page.evaluate("()=>cardioTones")==[], "resuming is not a round boundary"
     await page.clock.fast_forward(remaining-500)
     assert await page.evaluate("()=>RWDB.get('kv','active')")==running
@@ -344,6 +344,7 @@ async def pending_cardio_chime_ownership(browser):
     round_two=await page.evaluate("()=>RWDB.get('kv','active')")
     rows=round_two["exercises"][0]["sets"]
     assert rows[0]["done"] and rows[0]["interval"]=={"work":30,"recovery":60}
+    assert rows[0]["hrSpanInterrupted"] is True and "hrSpanInterrupted" not in round_two["interval"], round_two
     assert rows[1]==original["exercises"][0]["sets"][1], rows
     assert await page.evaluate("()=>cardioTones")==[880], "only the actual recovered boundary sounds"
 
