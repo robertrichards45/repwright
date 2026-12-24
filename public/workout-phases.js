@@ -283,9 +283,20 @@
   function canChange(workout,phase){
     return !!workout&&validPhase(phase)&&!workout.interval&&!workout.outdoorRun&&(phase==='warmup'?!hasWork(workout):hasWork(workout));
   }
+  function explicitCardioWarmup(workout,phase){
+    if(phase!=='warmup'||!workout)return false;
+    // A named phase activity or routine is an explicit cardio choice, even
+    // when the rest of the session is lifting. Do not treat the generated
+    // easy-movement suggestion as a cardio-session timer target.
+    if(phaseActivity(workout,phase)||phaseRoutine(workout,phase))return true;
+    const saved=workout.phaseItems?.version===1&&Array.isArray(workout.phaseItems[phase])?workout.phaseItems[phase]:[];
+    if(saved.some(item=>item?.kind==='cardio'))return true;
+    const authored=authoredWarmup(workout);
+    return !!authored?.steps?.some(step=>/cardio|bike|cycle|elliptical|row(?:er|ing)?|run|walk|jog|stair/i.test(`${step.type} ${step.name}`));
+  }
   function phaseTimerAllowed(workout,phase,category){
     if(phase!=='warmup')return true;
-    if(category==='cardio')return true;
+    if(category==='cardio'||explicitCardioWarmup(workout,phase))return true;
     const active=(Array.isArray(workout?.exercises)?workout.exercises:[]).filter(e=>e&&!e.skipped);
     return active.length>0&&active.every(e=>e.kind==='cardio');
   }

@@ -6369,12 +6369,13 @@ async function liftingRestReadback() {
   try{
     const saved=await RWDB.get("kv","active");
     if(ACTIVE!==active||saved?.id!==active.id)return "The workout changed. Check the current timer in Train.";
-    if(saved.interval||saved.outdoorRun||saved.phaseTimer)return "No lifting rest timer is running.";
+    if(saved.interval||saved.outdoorRun||saved.phaseTimer)return "No lifting or warm-up rest timer is running.";
     const paused=pausedLiftingRestMs(saved);
     if(paused)return `Rest timer paused: ${Math.ceil(paused/1000)} seconds remaining.`;
     if(!hasExactLiftingRest(saved,saved.restEnd))return "No rest timer is running.";
     const seconds=Math.ceil((saved.restEnd-Date.now())/1000);
-    return seconds>0?`Rest timer: ${seconds} second${seconds===1?"":"s"} remaining.`:"No rest timer is running.";
+    const label=saved.restSource?.phase?"Warm-up rest":"Rest timer";
+    return seconds>0?`${label}: ${seconds} second${seconds===1?"":"s"} remaining.`:"No rest timer is running.";
   }catch{return "I couldn’t verify the current rest timer. Check Train.";}
 }
 const workoutTimerReadIntent=type=>type==="get_rest_timer"||type==="get_workout_countdown";
@@ -6442,12 +6443,16 @@ async function activeWorkoutCountdown(timerScope,completionCheck=false){
   if(hasRestClock){
     if(rest&&restEnd!==0||!rest&&(!hasExactLiftingRest(saved,restEnd)||saved.restEnd-now>900000))return text(unknown);
     if(saved.restSource){
-      const owners=saved.exercises.filter(e=>e.uid===saved.restSource.exercise);
-      const rows=owners[0]?.sets?.filter(z=>z.id===saved.restSource.set);
-      if(owners.length!==1||owners[0].kind!=="strength"||owners[0].skipped||rows?.length!==1||
-         rows[0].done!==true||!restBelongsToSet(saved,owners[0],rows[0]))return text(unknown);
+      if(saved.restSource.phase){
+        if(!validPhaseRestSource(saved,saved.restSource))return text(unknown);
+      }else{
+        const owners=saved.exercises.filter(e=>e.uid===saved.restSource.exercise);
+        const rows=owners[0]?.sets?.filter(z=>z.id===saved.restSource.set);
+        if(owners.length!==1||owners[0].kind!=="strength"||owners[0].skipped||rows?.length!==1||
+          rows[0].done!==true||!restBelongsToSet(saved,owners[0],rows[0]))return text(unknown);
+      }
     }
-    return clock("Lifting rest",rest||saved.restEnd-now,!!rest);
+    return clock(saved.restSource?.phase?"Warm-up rest":"Lifting rest",rest||saved.restEnd-now,!!rest);
   }
   if(saved.restSource||restEnd>now)return text(unknown);
   return text("No workout countdown is running. Check Train for planned durations or ask what’s next.");
@@ -8596,7 +8601,7 @@ function concretePhase(workout,phase){
   const machineId=validSelected||{bk:"spin-bike-steady",tm:"incline-treadmill-walk",rw:"rowing-machine-steady",el:"elliptical-steady"}[machine?.[0]];
   const machineLabel=validSelected?phases.activityLabel(validSelected):machine?.[1];
   const cat=sessionCategory(workout)||"general",items=[];
-  const item=(id,name,kind,sets,note="",exId="")=>items.push({id:`${phase}-${id}`,name,kind,note,...(exId&&EXI.get(exId)?{exId}:{}),sets:sets.map((z,i)=>({id:`${phase}-${id}-${i+1}`,...z,done:false})),
+  const item=(id,name,kind,sets,note="",exId="",rest=60)=>items.push({id:`${phase}-${id}`,name,kind,note,rest,...(exId&&EXI.get(exId)?{exId}:{}),sets:sets.map((z,i)=>({id:`${phase}-${id}-${i+1}`,...z,done:false})),
     text:`${name} — ${sets.map(z=>kind==="cardio"?`${z.min} min`:kind==="time"?`${z.sec} s`:kind==="load"?`${z.w} ${z.u} × ${z.r}`:`× ${z.r}`).join(" · ")}${note?` (${note})`:""}`});
   if(phase==="warmup"){
     const min=String(planned||5);
@@ -8645,7 +8650,7 @@ function phaseItemsHtml(workout,phase,locked=false){
     const field=item.kind==="cardio"?"min":item.kind==="time"?"sec":"r";
     return `<div class="exc phase-ex" data-phase-item="${esc(item.id)}">
       <div class="hd"><div class="grow"><span class="nm${art?" nm-has-art":""}">${art?`<img class="nm-art" src="exercise-art/${art}/1.webp" alt="" width="40" height="40" loading="lazy">`:""}<span>${esc(item.name)}</span></span>
-      ${item.note?`<div class="tgt">${esc(item.note[0].toUpperCase()+item.note.slice(1))}</div>`:""}</div></div>
+      ${item.note?`<div class="tgt">${esc(item.note[0].toUpperCase()+item.note.slice(1))}</div>`:""}${item.kind!=="cardio"?`<div class="small mute">Rest ${Math.floor((Number(item.rest)||60)/60)}:${String((Number(item.rest)||60)%60).padStart(2,"0")} after each set</div>`:""}</div><button class="btn sm ghost" data-act="phaseItemAdd" data-phase="${phase}" data-ii="${ii}" ${locked?"disabled":""}>Add set</button></div>
       <table class="sets"><thead><tr><th>SET</th>${cols.map(c=>`<th>${c}</th>`).join("")}<th></th></tr></thead><tbody>
       ${item.sets.map((z,si)=>`<tr class="${z.done?"done":""} warm"><td><span class="typ w" aria-hidden="true">${si+1}</span></td>
         ${item.kind==="load"?`<td><input inputmode="decimal" type="text" value="${esc(z.w??"")}" placeholder="${esc(z.w||"lb")}" data-phase-in="w" data-phase="${phase}" data-ii="${ii}" data-si="${si}" aria-label="${esc(item.name)} weight, set ${si+1}" ${locked?"disabled":""}></td>`:""}
@@ -8667,26 +8672,54 @@ document.addEventListener("change",e=>{
   set[input.dataset.phaseIn]=input.value.trim().slice(0,8);
   void saveActive();
 },true);
+function phaseRestBelongsToSet(workout,phase,item,set){
+  const source=workout?.restSource;
+  return !!source&&source.phase===phase&&source.item===item?.id&&source.set===set?.id&&source.at===set?.at;
+}
+function validPhaseRestSource(workout,source){
+  if(!source?.phase||!source?.item||!source?.set||!Number.isFinite(source.at)||
+     !["warmup","cooldown"].includes(source.phase)||workout?.phaseItems?.version!==1||
+     !Array.isArray(workout.phaseItems[source.phase]))return false;
+  const item=workout.phaseItems[source.phase].find(row=>row?.id===source.item),set=item?.sets?.find(row=>row?.id===source.set);
+  return !!item&&!!set&&set.done===true&&set.at===source.at;
+}
+function startPhaseItemRest(workout,phase,item,set,notify=true){
+  // A cardio warm-up is activity that runs to completion, like a regular
+  // steady-cardio entry. Repetition-based warm-up rows use the same short
+  // rest convention as regular warm-up sets (never more than one minute).
+  if(item?.kind==="cardio")return;
+  const planned=Number.isInteger(item?.rest)?item.rest:Number(S.settings.restDefault)||0;
+  const seconds=Math.max(0,Math.min(planned,60));
+  if(!seconds)return;
+  restEnd=set.at+seconds*1000;restFor=item.name||"Warm-up";
+  workout.restEnd=restEnd;workout.restFor=restFor;
+  workout.restSource={phase,item:item.id,set:set.id,at:set.at};
+  if(notify)native({type:"restStart",seconds,title:"Next warm-up set"});
+}
+function cancelPhaseItemRest(workout,phase,item,set){
+  if(!phaseRestBelongsToSet(workout,phase,item,set))return false;
+  workout.restEnd=0;workout.restFor="";delete workout.restSource;delete workout.restPausedMs;
+  restEnd=0;restFor="";invalidateRestCompletion();native({type:"restCancel"});
+  return true;
+}
 // Checking a warm-up or cool-down row records the row and, when every row is
-// checked, records the actual time it took. Warm-up rows do not create a
-// lifting-style rest timer; the phase timer is reserved for cardio sessions.
+// checked, records the actual time it took. Each non-cardio row also gets the
+// same short rest countdown used by normal warm-up sets.
 async function phaseItemDone(phase,ii,si){
   const A=ACTIVE;
   if(!A||!["warmup","cooldown"].includes(phase))return;
   if(!window.RWWorkoutPhases?.canChange?.(A,phase))return toast(phase==="warmup"?"Working sets have started; the warm-up can’t be recorded now.":"Cool-down opens after your last working set.");
   const items=materializePhaseItems(A,phase),item=items[ii],set=item?.sets[si];
   if(!set)return;
+  if(!set.done&&(restEnd>Date.now()||pausedLiftingRestMs(A)))return toast("Finish or skip the current rest timer before starting the next warm-up set.");
+  const wasDone=set.done===true;
   for(const input of document.querySelectorAll(`input[data-phase-in][data-phase="${phase}"][data-ii="${ii}"][data-si="${si}"]`))set[input.dataset.phaseIn]=input.value.trim().slice(0,8);
   set.done=!set.done;
-  if(set.done)set.at=Date.now();else delete set.at;
+  if(set.done){set.at=Date.now();startPhaseItemRest(A,phase,item,set);}
+  else if(wasDone){cancelPhaseItemRest(A,phase,item,{...set,at:set.at});delete set.at;}
   if(set.done)haptic("light");
   await saveActive();
   const all=items.flatMap(x=>x.sets);
-  if(all.every(z=>z.done)&&A.restFor==="Warm-up"){
-    // The warm-up is over: its own short rest ends with it.
-    restEnd=0;restFor="";A.restEnd=0;A.restFor="";invalidateRestCompletion();native({type:"restCancel"});
-    await saveActive();
-  }
   if(all.every(z=>z.done)){
     const times=all.map(z=>z.at).filter(Number.isFinite),cardio=items.filter(x=>x.kind==="cardio").flatMap(x=>x.sets).reduce((n,z)=>n+(Number(z.min)||0),0);
     const minutes=Math.max(1,Math.min(60,Math.round(Math.max(cardio,(Math.max(...times)-Math.min(...times))/60000+cardio))));
@@ -29951,6 +29984,14 @@ document.addEventListener("click", async e => {
     case "phaseTimer": await changeWorkoutPhase(b.dataset.phase,"timer",b.dataset.mode); break;
     case "phaseLog": await changeWorkoutPhase(b.dataset.phase,"performed"); break;
     case "phaseItemDone": await phaseItemDone(b.dataset.phase,+b.dataset.ii,+b.dataset.si); break;
+    case "phaseItemAdd": {
+      const phase=b.dataset.phase,ii=+b.dataset.ii,item=A&&materializePhaseItems(A,phase)[ii];
+      if(!item||!window.RWWorkoutPhases?.canChange?.(A,phase))break;
+      if(restEnd>Date.now()||pausedLiftingRestMs(A))return toast("Finish or skip the current rest timer before adding a warm-up set.");
+      const last=item.sets.at(-1)||{},copy={...last,id:uid(),done:false};
+      delete copy.at;delete copy.excludeFromWorkout;
+      item.sets.push(copy);await saveActive();render();toast(`Added a set to ${item.name}.`);break;
+    }
     case "phaseSkip": await changeWorkoutPhase(b.dataset.phase,"skipped"); break;
     case "phaseUndo": await changeWorkoutPhase(b.dataset.phase,"undo"); break;
     case "close": closeSheet(); break;

@@ -6,6 +6,10 @@ test('phase order and active timers; existing typed warmup sets do not count as 
 test('warm-up phase timer is exposed only for cardio sessions',()=>{
  assert.equal(P.phaseTimerAllowed(workout(),'warmup','upper'),false);
  assert.equal(P.phaseTimerAllowed({exercises:[{kind:'cardio',sets:[{min:'10'}]}]},'warmup','cardio'),true);
+ assert.equal(P.phaseTimerAllowed({exercises:[{kind:'strength',sets:[{t:'n'}]}],phaseActivities:{version:1,warmup:'spin-bike-steady'}},'warmup','full'),true,'an explicit cardio warm-up works in a mixed session');
+ assert.equal(P.phaseTimerAllowed({exercises:[{kind:'strength',sets:[{t:'n'}]}],phaseItems:{version:1,warmup:[{kind:'cardio',sets:[{min:'5'}]}]}},'warmup','full'),true,'a saved cardio warm-up row works in a mixed session');
+ assert.equal(P.phaseTimerAllowed({exercises:[{kind:'strength',sets:[{t:'n'}]}],authoredWarmup:{version:1,steps:[{kind:'warmup',name:'Bike',type:'cardio'}]}},'warmup','full'),true,'an authored cardio warm-up works in a mixed session');
+ assert.equal(P.phaseTimerAllowed({exercises:[{kind:'strength',sets:[{t:'n'}]}]},'warmup','full'),false,'generated strength guidance stays timerless');
  assert.equal(P.phaseTimerAllowed({exercises:[{kind:'strength',sets:[{t:'n'}]}]},'cooldown','upper'),true);
 });
 test('only explicit actual duration recorded; no mutation or automatic completion',()=>{const w=workout();for(const minutes of ['',0,-1,Infinity,'5 min','2x',61])assert.throws(()=>P.change(w,{phase:'warmup',action:'performed',minutes,category:'upper'}));assert.deepEqual(P.summary(w),[]);const x=P.change(w,{phase:'warmup',action:'performed',minutes:'4.5',category:'upper'},100);assert.deepEqual(x,{version:1,warmup:{status:'performed',category:'upper',minutes:4.5,at:100}});assert.equal(w.prePost,undefined);assert.equal(w.exercises[0].sets[0].done,false);});
