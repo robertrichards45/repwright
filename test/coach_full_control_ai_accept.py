@@ -129,7 +129,8 @@ async def main():
         assert any(x["id"] == "c-tire-drag-sprint" for x in s["customEx"]), "the new exercise was saved to the user's library"
         await page.locator('[data-act=coachChangeUndo]').last.click()
         await page.wait_for_function("async()=>(await RWDB.get('kv','state')).activeProgramId==='base'", timeout=5000)
-        assert not await page.evaluate("id=>RWDB.get('programs',id)", new_id)
+        # The undo deletes the plan just after switching back; wait for it instead of checking once (CI timing flake).
+        await page.wait_for_function("async id=>!(await RWDB.get('programs',id))", arg=new_id, timeout=5000)
         print("  ok plan create: dictated plan with a custom exercise saved and started; Undo restores the previous plan")
 
         text = await chat.inner_text()

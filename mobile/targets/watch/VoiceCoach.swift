@@ -70,6 +70,8 @@ final class CoachReplyStream: NSObject, URLSessionDataDelegate, @unchecked Senda
   private var scheduled = 0
   private var ended = false
   private var stopped = false
+  // True while playback is paused because the stream fell behind; it resumes once a cushion has arrived again.
+  private var refilling = false
   private var engine: AVAudioEngine?
   private var node: AVAudioPlayerNode?
   private let format = AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: 24000, channels: 1, interleaved: false)
@@ -146,17 +148,31 @@ final class CoachReplyStream: NSObject, URLSessionDataDelegate, @unchecked Senda
     if play, pending.count >= 2 { schedule(pending.prefix(pending.count & ~1)) }
     pending.removeAll()
     ended = true
+    resumeIfRefilling()
     finishIfDone()
   }
 
-  // A short head start (0.2 s) before the first sound, then 0.1 s pieces as they arrive.
+  // 24 kHz 16-bit mono is 48,000 bytes a second. The watch's connection (often through the iPhone) arrives in
+  // bursts, so a 0.2 s head start kept running dry mid-sentence and the voice chopped. Start after 0.75 s,
+  // schedule 0.25 s pieces, and if the stream still falls behind, pause cleanly and wait for 0.5 s more
+  // instead of stuttering through every gap.
+  private static let headStart = 36_000, piece = 12_000, refill = 24_000
+
   private func audio(_ data: Data) {
     pending.append(data)
-    let size = scheduled == 0 && engine == nil ? 9600 : 4800
-    while pending.count >= size {
-      schedule(pending.prefix(size))
-      pending.removeFirst(size)
+    let waitingToStart = engine == nil || refilling
+    if waitingToStart && pending.count < (engine == nil ? Self.headStart : Self.refill) { return }
+    while pending.count >= Self.piece {
+      schedule(pending.prefix(Self.piece))
+      pending.removeFirst(Self.piece)
     }
+    resumeIfRefilling()
+  }
+
+  private func resumeIfRefilling() {
+    guard refilling, scheduled > 0, !stopped else { return }
+    refilling = false
+    node?.play()
   }
 
   private func schedule(_ bytes: Data) {
@@ -182,7 +198,12 @@ final class CoachReplyStream: NSObject, URLSessionDataDelegate, @unchecked Senda
     scheduled += 1
     node?.scheduleBuffer(buffer) { [weak self] in
       guard let self else { return }
-      self.queue.addOperation { self.scheduled -= 1; self.finishIfDone() }
+      self.queue.addOperation {
+        self.scheduled -= 1
+        // Ran out before the stream finished: pause instead of playing silence between late pieces.
+        if self.scheduled == 0, !self.ended, !self.stopped, !self.refilling { self.refilling = true; self.node?.pause() }
+        self.finishIfDone()
+      }
     }
   }
 

@@ -169,3 +169,42 @@ test("the server voices watch answers unless they're handed to the iPhone; older
   assert.match(swift, /body\["route"\] = "ai"/);
   assert.match(swift, /json\["phone"\] as\? Bool == true, json\["safety"\] as\? Bool != true,/);
 });
+
+// Owner report 2026-12-23: "what's the plan for today" came back as only "Legs B". Watch answers were capped at 140
+// characters with no lists, so the exercises didn't fit. A workout's exercises are now read out by name.
+test("asked what's in a workout, the watch names its exercises from the plan summary", async () => {
+  const brief = "Today: Legs B: Back squat, Romanian deadlift, Leg press, Walking lunge, Lying leg curl, Standing calf raise\nThis week's plan: Upper A · Legs A · Upper B · Legs B (3 of 4 workouts done)";
+  let seen;
+  const long = "Legs B today: back squat, Romanian deadlift, leg press, walking lunge, lying leg curl and standing calf raise. About 55 minutes, and it's your last one this week.";
+  const r = await watchCoachTurn({text:"what's the plan for today", state:{brief, today:"Legs B", canStart:true}},
+    {complete: async p => { seen = p; return JSON.stringify({action:"none", phone:false, reply:long}); }});
+  assert.match(seen.system, /name its exercises from brief in order/);
+  assert.match(seen.system, /Never answer with only the workout's name when brief lists its exercises/);
+  assert.equal(r.reply, long, "a full exercise list isn't cut off");
+  assert.ok(parseDecision(JSON.stringify({action:"none", reply:"x".repeat(500)}), {}).reply.length <= 360);
+});
+
+// Owner report 2026-12-23: on a rest day the watch said today was "Legs B". The watch sends the next workout's name
+// as "today"; with a plan summary it is left out, and the summary says today is a rest day.
+test("on a rest day, Coach is told today has no workout and isn't handed the next workout as today's", async () => {
+  const brief = "Today (Wednesday): rest day, no workout planned. Next workout tomorrow: Legs B: Back squat, Leg press\nThis week's plan: Upper A · Legs A · Upper B · Legs B (3 of 4 workouts done)";
+  let seen;
+  await watchCoachTurn({text:"what's on the schedule for today", state:{brief, today:"Legs B"}},
+    {complete: async p => { seen = p; return JSON.stringify({action:"none", phone:false, reply:"Rest day today. Legs B is tomorrow."}); }});
+  assert.match(seen.system, /When it says today is a rest day, today has no workout/);
+  assert.match(seen.system, /Never call the next workout today's/);
+  assert.doesNotMatch(seen.system, /"today":"Legs B"/, "the next workout's name isn't passed as today");
+  // During a workout, or with no summary, the watch's own name stays.
+  await watchCoachTurn({text:"how many sets left", state:{today:"Legs B", active:true, workout:"Legs B", brief:"Now: Legs B"}},
+    {complete: async p => { seen = p; return JSON.stringify({action:"none", reply:"Two more."}); }});
+  assert.match(seen.system, /"today":"Legs B"/);
+});
+
+// Owner report 2026-12-23: the watch's Coach voice glitched. It started after 0.2 s of audio, so the watch's bursty
+// connection ran it dry mid-sentence. It now waits for 0.75 s and pauses cleanly to refill instead of stuttering.
+test("the watch voice keeps a cushion and pauses to refill instead of stuttering", () => {
+  const swift = require("fs").readFileSync(require("path").join(__dirname, "../mobile/targets/watch/VoiceCoach.swift"), "utf8");
+  assert.match(swift, /headStart = 36_000, piece = 12_000, refill = 24_000/);
+  assert.match(swift, /if self\.scheduled == 0, !self\.ended, !self\.stopped, !self\.refilling \{ self\.refilling = true; self\.node\?\.pause\(\) \}/);
+  assert.match(swift, /ended = true\n\s*resumeIfRefilling\(\)\n\s*finishIfDone\(\)/);
+});

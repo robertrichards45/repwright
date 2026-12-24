@@ -49,7 +49,7 @@ function privacy(email) {
 <h2>Information that leaves your device</h2>
 <h3>AI Coach and AI features (optional)</h3>
 <p>AI features work only after you allow them in Settings. When you use them, your request goes to our server and then to our AI provider, <b>OpenAI</b> (in some configurations, <b>Anthropic</b>), to produce a reply. Depending on the feature, a request can include what you typed or said, the workout, plan, profile and nutrition details needed to answer, Health-derived details if you allow them, and, for meal or progress-photo estimates, the photo you chose.</p>
-<p><b>Talk to Coach</b> streams your microphone audio to OpenAI only while a call is open. Spoken check-ins during a guided workout on iPhone use Apple's on-device speech recognition and aren't sent to us. Watch questions are transcribed by Apple dictation and then handled like a typed Coach request.</p>
+<p><b>Talk to Coach</b> streams your microphone audio to OpenAI only while a call is open. Spoken check-ins during a guided workout on iPhone use Apple's on-device speech recognition and aren't sent to us. On Apple Watch, what you say to Coach is recorded on the watch and sent to our server, which has OpenAI turn it into text; we don't keep the recording. The words are then handled like a typed Coach request.</p>
 <p>AI providers process these requests under their own API terms and privacy policies (<a href="https://openai.com/policies/privacy-policy">OpenAI</a>, <a href="https://www.anthropic.com/legal/privacy">Anthropic</a>), which may include keeping requests for a limited time for safety and abuse monitoring.</p>
 
 <h3>Coach account and memory (optional)</h3>
@@ -60,6 +60,8 @@ ${CLOUD_BACKUP ? `<h3>Cloud backup (optional)</h3>
 
 ` : ""}<h3>AI access approval</h3>
 <p>To protect AI costs, a device asks for AI access. We store an access record with a random device identifier and your browser or app's user-agent so access can be approved or revoked.</p>
+<h3>Tester invites</h3>
+<p>If you join a test version with an invite code, we store the name the invite was made for, when you joined and last used AI features, and a scrambled (hashed) copy of the access key your phone keeps, never the key itself. The owner can see this list and remove access at any time.</p>
 
 <h3>Food lookups and research references</h3>
 <p>Barcode scans send only the barcode number, through our server, to <a href="https://world.openfoodfacts.org">Open Food Facts</a>. Training-research references send search terms (not your personal data) to the U.S. National Library of Medicine's PubMed service.</p>

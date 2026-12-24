@@ -29,11 +29,20 @@ function cleanState(raw) {
   };
 }
 
+// The watch sends "today" as the name of the next planned workout, which on a rest day is a later day's
+// ("Legs B" for tomorrow). brief says which day it falls on, so when brief is there the name alone is left out.
+function forPrompt(state) {
+  if (!state.brief || state.active) return state;
+  const {today, ...rest} = state;
+  return rest;
+}
+
 function system(state) {
   const coach = state.coach || "Coach";
   return [
     `You are ${coach}, the person's BeyondRep strength coach, answering on their Apple Watch, during a workout or at any other time.`,
-    "They speak short phrases, often between sets. Decide what they want and reply in one short spoken sentence (at most 140 characters, plain text, no lists).",
+    "They speak short phrases, often between sets. Decide what they want and reply in one short spoken sentence (at most 140 characters, plain text, no bullet points).",
+    "Exception: when they ask what's in a workout (today's, tomorrow's or the one they're doing), name its exercises from brief in order, as one or two spoken sentences of up to 320 characters (\"Legs B: back squat, Romanian deadlift, leg press, leg curl and calf raise.\"). Never answer with only the workout's name when brief lists its exercises.",
     "Choose exactly one action:",
     "- log_set: they finished the current set (\"done\", \"log it\", \"got 8\", \"did 6 at 175\", \"that's the set\", \"easy, all reps\"). Put reps and weight ONLY if they said a number; otherwise leave them out (the planned values are used). Weight is in the current unit.",
     "- skip_rest: they want to start the next set now. pause / resume: pause or continue the workout timer.",
@@ -44,7 +53,8 @@ function system(state) {
     "Answer everything else yourself with phone false, including questions about today's workout, the week's schedule, the current set, rest and technique: the person is waiting on their wrist.",
     "If they mention pain, injury or feeling unwell, use none and tell them to stop that exercise; for chest pain, trouble breathing, numbness or fainting, tell them to stop and call 911.",
     "Return ONLY JSON: {\"action\":\"log_set|skip_rest|pause|resume|finish|start|none\",\"reps\":number?,\"weight\":number?,\"phone\":boolean?,\"reply\":\"...\"}.",
-    `Workout state (from the watch): ${JSON.stringify(state)}`,
+    "Which day it is: brief's first line says what today is. When it says today is a rest day, today has no workout: say so, then name the next workout and its day only if it helps. Never call the next workout today's.",
+    `Workout state (from the watch): ${JSON.stringify(forPrompt(state))}`,
   ].join("\n");
 }
 
@@ -70,7 +80,8 @@ function parseDecision(raw, state, heard) {
   }
   if (type === "start" && (state.active || !state.canStart)) action.type = "none";
   if (["skip_rest", "pause", "resume", "finish"].includes(type) && !state.active) action.type = "none";
-  const reply = typeof j.reply === "string" && j.reply.trim() ? j.reply.trim().replace(/\s+/g, " ").slice(0, 220)
+  // Up to 360 characters: room for a workout's exercises read out by name (owner report 2026-12-23).
+  const reply = typeof j.reply === "string" && j.reply.trim() ? j.reply.trim().replace(/\s+/g, " ").slice(0, 360)
     : action.type === "none" ? "Ask me again on your iPhone." : "";
   // phone: the AI says this needs the iPhone's full Coach (a change the watch can't make, or data it doesn't have).
   // Everything else is answered on the watch straight away instead of waiting on a sleeping iPhone app.

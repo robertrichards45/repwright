@@ -64,6 +64,7 @@ jobs:
             test/watch_locked_queue_accept.py \
             test/watch_command_fuzz_accept.py \
             test/watch_summary_accept.py \
+            test/watch_rest_day_brief_accept.py \
             test/device_sync_accept.py \
             test/backup_active_accept.py \
             test/cloud_backup_accept.py \
@@ -224,6 +225,7 @@ jobs:
             test/watch_command_fuzz_accept.py \
             test/watch_health_accept.py \
             test/watch_summary_accept.py \
+            test/watch_rest_day_brief_accept.py \
             test/workout_reminder_notifications_accept.py \
             test/coach_tools_accept.py \
             test/coach_safety_hold_accept.py \

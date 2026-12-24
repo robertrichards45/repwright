@@ -117,6 +117,17 @@
   // RW-P52.01/.03/.04: recovery-friendly milestones. Weeks run Monday to Sunday in local time; rest days never
   // count against anyone and there are no streaks to break.
   const DAY = 86400000;
+  // A workout's sets: the count saved when it finished, or, for workouts saved without one (imported, restored or
+  // logged another way), its finished non-warm-up sets, so "0 sets" never sits beside real weight lifted.
+  function setsIn(session) {
+    if (Number.isSafeInteger(session?.setCount) && session.setCount >= 0) return session.setCount;
+    let n = 0;
+    for (const e of Array.isArray(session?.exercises) ? session.exercises : []) {
+      if (!e || e.skipped) continue;
+      for (const z of Array.isArray(e.sets) ? e.sets : []) if (z && z.done === true && z.t !== "w") n++;
+    }
+    return n;
+  }
   function mondayOf(t) { const d = new Date(t); d.setHours(0, 0, 0, 0); d.setDate(d.getDate() - (d.getDay() + 6) % 7); return d.getTime(); }
   function milestones(sessions, now = Date.now(), weeks = 8, sessionVolume = s => Number(s.volumeLb) || 0,
     {calendarDate = now, sessionDay = s => s.start} = {}) {
@@ -129,7 +140,7 @@
     const lastWeek = weekStarts[weeks - 2];
     const tally = (from, to) => {
       const list = real.filter(row => row.day >= from && row.day < to).map(row => row.session);
-      return {workouts:list.length, sets:list.reduce((a, s) => a + (Number(s.setCount) || 0), 0), volumeLb:list.reduce((a, s) => a + sessionVolume(s), 0)};
+      return {workouts:list.length, sets:list.reduce((a, s) => a + setsIn(s), 0), volumeLb:list.reduce((a, s) => a + sessionVolume(s), 0)};
     };
     const records = real.flatMap(({session,day}) => (Array.isArray(session.prs) ? session.prs : []).map(record => ({
       day, time:session.dateOnly === true ? -Infinity : session.start,
