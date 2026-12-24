@@ -29,6 +29,14 @@ function cleanState(raw) {
   };
 }
 
+// The watch sends "today" as the name of the next planned workout, which on a rest day is a later day's
+// ("Legs B" for tomorrow). brief says which day it falls on, so when brief is there the name alone is left out.
+function forPrompt(state) {
+  if (!state.brief || state.active) return state;
+  const {today, ...rest} = state;
+  return rest;
+}
+
 function system(state) {
   const coach = state.coach || "Coach";
   return [
@@ -45,7 +53,8 @@ function system(state) {
     "Answer everything else yourself with phone false, including questions about today's workout, the week's schedule, the current set, rest and technique: the person is waiting on their wrist.",
     "If they mention pain, injury or feeling unwell, use none and tell them to stop that exercise; for chest pain, trouble breathing, numbness or fainting, tell them to stop and call 911.",
     "Return ONLY JSON: {\"action\":\"log_set|skip_rest|pause|resume|finish|start|none\",\"reps\":number?,\"weight\":number?,\"phone\":boolean?,\"reply\":\"...\"}.",
-    `Workout state (from the watch): ${JSON.stringify(state)}`,
+    "Which day it is: brief's first line says what today is. When it says today is a rest day, today has no workout: say so, then name the next workout and its day only if it helps. Never call the next workout today's.",
+    `Workout state (from the watch): ${JSON.stringify(forPrompt(state))}`,
   ].join("\n");
 }
 

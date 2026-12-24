@@ -183,3 +183,28 @@ test("asked what's in a workout, the watch names its exercises from the plan sum
   assert.equal(r.reply, long, "a full exercise list isn't cut off");
   assert.ok(parseDecision(JSON.stringify({action:"none", reply:"x".repeat(500)}), {}).reply.length <= 360);
 });
+
+// Owner report 2026-12-23: on a rest day the watch said today was "Legs B". The watch sends the next workout's name
+// as "today"; with a plan summary it is left out, and the summary says today is a rest day.
+test("on a rest day, Coach is told today has no workout and isn't handed the next workout as today's", async () => {
+  const brief = "Today (Wednesday): rest day, no workout planned. Next workout tomorrow: Legs B: Back squat, Leg press\nThis week's plan: Upper A · Legs A · Upper B · Legs B (3 of 4 workouts done)";
+  let seen;
+  await watchCoachTurn({text:"what's on the schedule for today", state:{brief, today:"Legs B"}},
+    {complete: async p => { seen = p; return JSON.stringify({action:"none", phone:false, reply:"Rest day today. Legs B is tomorrow."}); }});
+  assert.match(seen.system, /When it says today is a rest day, today has no workout/);
+  assert.match(seen.system, /Never call the next workout today's/);
+  assert.doesNotMatch(seen.system, /"today":"Legs B"/, "the next workout's name isn't passed as today");
+  // During a workout, or with no summary, the watch's own name stays.
+  await watchCoachTurn({text:"how many sets left", state:{today:"Legs B", active:true, workout:"Legs B", brief:"Now: Legs B"}},
+    {complete: async p => { seen = p; return JSON.stringify({action:"none", reply:"Two more."}); }});
+  assert.match(seen.system, /"today":"Legs B"/);
+});
+
+// Owner report 2026-12-23: the watch's Coach voice glitched. It started after 0.2 s of audio, so the watch's bursty
+// connection ran it dry mid-sentence. It now waits for 0.75 s and pauses cleanly to refill instead of stuttering.
+test("the watch voice keeps a cushion and pauses to refill instead of stuttering", () => {
+  const swift = require("fs").readFileSync(require("path").join(__dirname, "../mobile/targets/watch/VoiceCoach.swift"), "utf8");
+  assert.match(swift, /headStart = 36_000, piece = 12_000, refill = 24_000/);
+  assert.match(swift, /if self\.scheduled == 0, !self\.ended, !self\.stopped, !self\.refilling \{ self\.refilling = true; self\.node\?\.pause\(\) \}/);
+  assert.match(swift, /ended = true\n\s*resumeIfRefilling\(\)\n\s*finishIfDone\(\)/);
+});
