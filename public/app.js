@@ -24641,13 +24641,28 @@ async function confirmCoachChangeOnce(id, trusted=false) {
     void trace.then(snapshot=>snapshot?.enabled&&RWDB.coachTroubleshooting("append",
       {epoch:snapshot.epoch,path:"Coach review",status,heard:"",reply},snapshot.scope)).catch(()=>{});
   };
+  const correlationId = `cc-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+  const approvedAt = Date.now();
+  const timing = { correlationId, approvedAt, execStartAt: approvedAt, persistEndAt: null, verifyEndAt: null, totalMs: null };
+  message.change.timing = timing;
+  const timeoutMs = Number(window.__rwCoachConfirmTimeoutMs) > 0 ? Number(window.__rwCoachConfirmTimeoutMs) : 20000;
   coachChangeBusy = true;
   message.change.status = "saving";
   if (route() === "coach") render();
-  let result;
-  try { result = await handler.apply(id); }
+  let result, timeoutId;
+  try {
+    result = await Promise.race([
+      Promise.resolve().then(() => handler.apply(id)),
+      new Promise(resolve => {
+        timeoutId = setTimeout(() => {
+          diagRecord("coach.confirm_timeout", { op: "coach-change", correlationId, elapsedMs: Date.now() - approvedAt, class: "confirmed" });
+          resolve({ ok: false, reason: "timeout", message: "The change took too long to confirm. Check your workout or plan before trying again." });
+        }, timeoutMs);
+      }),
+    ]);
+  }
   catch (error) { console.warn("Coach change failed", error?.name || "error"); result = {ok:false, message:"The change couldn’t be written on this device."}; }
-  finally { coachChangeBusy = false; }
+  finally { clearTimeout(timeoutId); coachChangeBusy = false; timing.persistEndAt = Date.now(); }
   // Verified action execution: a program change is read back from storage independently before Coach says "Saved".
   if (result?.ok && result.undo?.type === "program" && result.undo.programId) {
     let stored = null;
@@ -24663,6 +24678,8 @@ async function confirmCoachChangeOnce(id, trusted=false) {
     }
   }
   if (result?.ok) {
+    timing.verifyEndAt = Date.now();
+    timing.totalMs = timing.verifyEndAt - timing.approvedAt;
     message.change.status = "saved";
     if (coachCapture) coachCapture.saved = true;
     if (result.undo) message.change.undo = result.undo;
@@ -24675,8 +24692,10 @@ async function confirmCoachChangeOnce(id, trusted=false) {
     result.after?.();
     render();
   } else {
-    if(result?.reason==="unverified"){
-      noteIncident("save.unverified",{op:"coach-change",detail:"Readback did not verify the saved change."});
+    if(result?.reason==="unverified"||result?.reason==="timeout"){
+      timing.verifyEndAt = Date.now();
+      timing.totalMs = timing.verifyEndAt - timing.approvedAt;
+      noteIncident(result.reason==="timeout"?"coach.confirm_timeout":"save.unverified",{op:"coach-change",detail:result.reason==="timeout"?"Confirmation timed out waiting for persistence.":"Readback did not verify the saved change."});
       message.change.status="unverified";
       coachChangeHandlers.delete(id);
       await coachPost(null,result.message||"I couldn’t verify the save. Check the records before trying again.");
