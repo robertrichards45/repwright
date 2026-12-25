@@ -67,6 +67,13 @@ jobs:
           cache: npm
       - name: Install dependencies
         run: npm ci
+      - name: Complete pinned exercise art for regression gate
+        run: |
+          for attempt in 1 2 3; do
+            if node scripts/fetch-exercise-art.js --strict; then exit 0; fi
+            sleep 2
+          done
+          exit 1
       - name: Refresh verifier from main for resumed repairs
         if: env.EXISTING_BRANCH != ''
         run: |
