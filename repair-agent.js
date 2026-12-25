@@ -300,7 +300,10 @@ function createOpenAIPatchStrategy({ apiKey = "", fetchFn = typeof fetch === "fu
         const exists = fs.existsSync(target.abs);
         if (!exists && !(target.rel.startsWith("test/") && operation.search === "")) throw new Error("missing target");
         const current = staged.has(target.rel) ? staged.get(target.rel) : exists ? fs.readFileSync(target.abs, "utf8") : "";
-        if (operation.search && current.split(operation.search).length - 1 !== 1) throw new Error("search did not match exactly once");
+        if (operation.search) {
+          const matches = current.split(operation.search).length - 1;
+          if (matches !== 1) throw new Error(`search for ${target.rel} matched ${matches} times`);
+        }
         staged.set(target.rel, operation.search ? current.replace(operation.search, operation.replace) : operation.replace);
         touched.add(target.rel);
       }
@@ -310,7 +313,7 @@ function createOpenAIPatchStrategy({ apiKey = "", fetchFn = typeof fetch === "fu
         fs.writeFileSync(target.abs, content, "utf8");
       }
     } catch (error) {
-        return { ok: false, error: `Generated repair operations failed exact-match validation (${touched.size} applied before failure).` };
+        return { ok: false, error: `Generated repair operations failed exact-match validation (${touched.size} staged before failure): ${String(error.message || error).slice(0, 240)}` };
     }
     let untracked = [];
     try { untracked = execFileSync("git", ["ls-files", "--others", "--exclude-standard"], { cwd: repoRoot, encoding: "utf8" }).split(/\r?\n/).filter(Boolean); } catch {}
