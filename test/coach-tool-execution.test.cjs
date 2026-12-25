@@ -1057,3 +1057,58 @@ test('a tool that prepares a review reports what Coach did: a new review, a save
   mode='refuse';const stillWaiting=await call();
   assert.equal(stillWaiting.ok,false,'an older review still waiting is not a new one');
 });
+
+test('COACH_READS.history and COACH_READS.exercise preserve cardio/running distance, duration, and heart rate', async () => {
+  const start = app.indexOf('const COACH_READS={');
+  const end = app.indexOf('\nasync function coachReadTools(', start);
+  assert.ok(start > 0 && end > start);
+  const now = Date.now();
+  const SESS = [
+    {
+      start: now - 86400000,
+      end: now - 86400000 + 1800000,
+      name: 'Morning Run',
+      exercises: [
+        { exId: 'outdoor-run', name: 'Outdoor run', kind: 'cardio', sets: [{ t: 'n', min: '27', dist: '5 km', hr: '160', done: true }] },
+      ],
+    },
+    {
+      start: now - 172800000,
+      end: now - 172800000 + 2400000,
+      name: 'Upper',
+      exercises: [
+        { exId: 'barbell-bench-press', name: 'Barbell bench press', kind: 'strength', sets: [{ t: 'n', w: '185', u: 'lb', r: '8', done: true }] },
+      ],
+    },
+  ];
+  const catalog = [
+    { id: 'outdoor-run', n: 'Outdoor run', kind: 'cardio' },
+    { id: 'barbell-bench-press', n: 'Barbell bench press', kind: 'strength' },
+  ];
+  const ctx = vm.createContext({
+    Date, Math, Number, String, Array, Object, JSON,
+    SESS, S: { settings: { units: 'lb' } },
+    ymd: d => d.toISOString().slice(0, 10),
+    e1rm: (w, r) => w * (1 + r / 30),
+    cardioDistance: (_e, z) => (z.dist ? { label: z.dist } : null),
+    coachKnownExercises: () => catalog,
+    RWCoachActions: { matchExercise: (q, list) => list.find(x => x.n.toLowerCase().includes(q.toLowerCase())) || null },
+  });
+  vm.runInContext(app.slice(start, end) + ';this.COACH_READS=COACH_READS;', ctx);
+
+  const hist = JSON.parse(JSON.stringify(ctx.COACH_READS.history({ days: 7 })));
+  assert.equal(hist.length, 2);
+  assert.deepEqual(hist[0].exercises[0].sets[0], ['27 min', '5 km', '160 bpm']);
+  assert.deepEqual(hist[1].exercises[0].sets[0], ['185', 'lb', '8']);
+
+  const runRead = JSON.parse(JSON.stringify(ctx.COACH_READS.exercise({ exercise: 'Outdoor run' })));
+  assert.equal(runRead.sessions.length, 1);
+  assert.match(runRead.sessions[0].sets, /27 min/);
+  assert.match(runRead.sessions[0].sets, /5 km/);
+  assert.match(runRead.sessions[0].sets, /160 bpm/);
+
+  const benchRead = JSON.parse(JSON.stringify(ctx.COACH_READS.exercise({ exercise: 'Barbell bench press' })));
+  assert.equal(benchRead.sessions.length, 1);
+  assert.equal(benchRead.sessions[0].sets, '185x8');
+  assert.ok(benchRead.bestEstMax > 200);
+});
