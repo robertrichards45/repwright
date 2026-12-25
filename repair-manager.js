@@ -222,6 +222,11 @@ function createGitHubRepairAdapter({
         mergeCommitSha: pr.merge_commit_sha || "",
       }));
     },
+    async isCommitReachable({ base, head }) {
+      if (!/^[a-fA-F0-9]{7,40}$/.test(String(base || "")) || !/^[a-fA-F0-9]{7,40}$/.test(String(head || ""))) return false;
+      const res = await gh("GET", `/compare/${encodeURIComponent(base)}...${encodeURIComponent(head)}`);
+      return Boolean(res.ok && ["ahead", "identical"].includes(String(res.data?.status || "").toLowerCase()));
+    },
     async listBranches() {
       const res = await gh("GET", "/branches?per_page=50");
       if (!res.ok) return [];
@@ -915,6 +920,11 @@ function createRepairPipeline(dir, {
       const full = String(sha || "").toLowerCase();
       return Boolean(full && current && (full.startsWith(current) || current.startsWith(full.slice(0, 8))));
     };
+    const isDeployedCommit = async sha => {
+      if (isCurrentCommit(sha)) return true;
+      if (!current || typeof gh.isCommitReachable !== "function") return false;
+      try { return await gh.isCommitReachable({ base: sha, head: current }); } catch { return false; }
+    };
     const featureFor = code => {
       const first = String(code || "").split(/[._-]/)[0];
       return D.FEATURES.includes(first) ? first : "app";
@@ -930,7 +940,7 @@ function createRepairPipeline(dir, {
       const code = title.replace(/^\[Autonomous Repair\]\s*/i, "").trim().slice(0, 120) || "app.autonomous_repair";
       const verifiedEvidence = /product regression tests? and an independent (?:unseen|fresh) variation passed|independent (?:unseen|fresh) evaluation passed/i.test(String(pr.body || ""));
       const mergedAt = Date.parse(pr.mergedAt || "") || now();
-      const deployedNow = verifiedEvidence && isCurrentCommit(pr.mergeCommitSha);
+      const deployedNow = verifiedEvidence && await isDeployedCommit(pr.mergeCommitSha);
       if (!job) {
         job = {
           id: jobId,
