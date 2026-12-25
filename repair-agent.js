@@ -240,6 +240,29 @@ function createOpenAIPatchStrategy({ apiKey = "", fetchFn = typeof fetch === "fu
     if (!result.apply) return { ok: false, error: "Repair agent did not find sufficient evidence for a safe routine patch." };
     if (!Array.isArray(result.operations) || result.operations.length < 1 || result.operations.length > 8) return { ok: false, error: "Repair operations were empty or exceeded the safety limit." };
     if (typeof result.regressionTest !== "string" || !/^[A-Za-z0-9._/-]{1,120}$/.test(result.regressionTest) || result.regressionTest.includes("..") || !result.regressionTest.startsWith("test/")) return { ok: false, error: "Repair agent did not return a safe regression-test path." };
+    const preferredTest = typeof job.regressionTest === "string" && job.regressionTest.startsWith("test/") ? job.regressionTest : result.regressionTest;
+    if (preferredTest && !result.operations.some(operation => String(operation.path || "").replace(/\\/g, "/") === preferredTest)) {
+      const target = safePath(repoRoot, preferredTest);
+      const currentTest = target && fs.existsSync(target.abs) ? fs.readFileSync(target.abs, "utf8").slice(0, 12000) : "";
+      const testSchema = { type: "json_schema", name: "autonomous_regression_test", strict: true, schema: { type: "object", additionalProperties: false, properties: { path: { type: "string" }, search: { type: "string" }, replace: { type: "string" } }, required: ["path", "search", "replace"] } };
+      const testResponse = await fetchFn("https://api.openai.com/v1/responses", {
+        method: "POST", headers: { authorization: `Bearer ${apiKey}`, "content-type": "application/json" },
+        body: JSON.stringify({ model, store: false, max_output_tokens: 2600,
+          instructions: "You are the independent regression-test author for an authorized BeyondRep repair. Add exactly one meaningful test operation at the preferred path. The test must fail against the current defective implementation and pass after the proposed repair. Do not assert constants, skip, weaken existing checks, change the test runner, or modify application source. If the file is new, search must be empty and replace must be a complete runnable Node test.",
+          input: `PREFERRED TEST PATH: ${preferredTest}\nROOT CAUSE: ${String(job.rootCause || "").slice(0, 1200)}\nCURRENT TEST FILE:\n${currentTest}`,
+          text: { format: testSchema },
+        }),
+      });
+      const testData = await testResponse.json().catch(() => ({}));
+      const testText = testData.output_text || testData.output?.flatMap(item => item.content || []).map(item => item.text || "").join("") || "";
+      let testOperation = null; try { testOperation = JSON.parse(testText); } catch {}
+      if (!testResponse.ok || !testOperation || testOperation.path !== preferredTest || typeof testOperation.search !== "string" || typeof testOperation.replace !== "string") return { ok: false, error: "Repair agent omitted a valid regression test and the independent test pass could not repair it." };
+      result.operations.push(testOperation);
+      if (result.operations.length > 8) return { ok: false, error: "Repair agent exceeded the bounded operation limit while adding its regression test." };
+      result.regressionTest = preferredTest;
+    } else if (job.regressionTest) {
+      result.regressionTest = preferredTest;
+    }
     if (result.operations.some(operation => !isAllowedRepairPath(operation.path, result.regressionTest))) return { ok: false, error: "Repair agent attempted to change verification code or an out-of-scope path." };
     const touched = new Set();
     try {
