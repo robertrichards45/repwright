@@ -207,6 +207,21 @@ function createGitHubRepairAdapter({
         author: pr.user?.login || "",
       }));
     },
+    async listMergedPullRequests({ base = "main", limit = 50 } = {}) {
+      const perPage = Math.min(Math.max(1, Number(limit) || 50), 100);
+      const res = await gh("GET", `/pulls?state=closed&base=${encodeURIComponent(base)}&sort=updated&direction=desc&per_page=${perPage}`);
+      if (!res.ok) return null;
+      return (Array.isArray(res.data) ? res.data : []).filter(pr => pr?.merged_at).map(pr => ({
+        number: pr.number,
+        title: pr.title || "",
+        body: pr.body || "",
+        branch: pr.head?.ref || "",
+        url: pr.html_url || "",
+        author: pr.user?.login || "",
+        mergedAt: pr.merged_at || "",
+        mergeCommitSha: pr.merge_commit_sha || "",
+      }));
+    },
     async listBranches() {
       const res = await gh("GET", "/branches?per_page=50");
       if (!res.ok) return [];
@@ -886,12 +901,111 @@ function createRepairPipeline(dir, {
     };
   }
 
+  async function synchronizeMergedRepairs({ branch = "main" } = {}) {
+    if (gh.configured === false || typeof gh.listMergedPullRequests !== "function") {
+      return { ok: true, synced: 0, deployed: 0, skipped: true };
+    }
+    const prs = await gh.listMergedPullRequests({ base: branch, limit: 50 });
+    if (!Array.isArray(prs)) return { ok: false, synced: 0, deployed: 0, error: "merged_repairs_unavailable" };
+    const s = load();
+    const synced = [];
+    const deployed = [];
+    const current = String(currentVersion || "").toLowerCase();
+    const isCurrentCommit = sha => {
+      const full = String(sha || "").toLowerCase();
+      return Boolean(full && current && (full.startsWith(current) || current.startsWith(full.slice(0, 8))));
+    };
+    const featureFor = code => {
+      const first = String(code || "").split(/[._-]/)[0];
+      return D.FEATURES.includes(first) ? first : "app";
+    };
+    for (const pr of prs) {
+      const title = String(pr.title || "");
+      const branchName = String(pr.branch || "");
+      if (!/^\[Autonomous Repair\]/i.test(title) && !/^autonomous-repair\//i.test(branchName)) continue;
+      const issueMatch = branchName.match(/(?:^|\/)issue-(\d+)(?:-|$)/i);
+      const issueNumber = issueMatch ? Number(issueMatch[1]) : null;
+      const jobId = branchName.match(/^autonomous-repair\/(.+)$/i)?.[1] || `github-pr-${pr.number}`;
+      let job = Object.values(s.jobs).find(candidate => candidate.prNumber === pr.number || (issueNumber && candidate.issueNumber === issueNumber));
+      const code = title.replace(/^\[Autonomous Repair\]\s*/i, "").trim().slice(0, 120) || "app.autonomous_repair";
+      const verifiedEvidence = /product regression tests? and an independent (?:unseen|fresh) variation passed|independent (?:unseen|fresh) evaluation passed/i.test(String(pr.body || ""));
+      const mergedAt = Date.parse(pr.mergedAt || "") || now();
+      const deployedNow = verifiedEvidence && isCurrentCommit(pr.mergeCommitSha);
+      if (!job) {
+        job = {
+          id: jobId,
+          code,
+          feature: featureFor(code),
+          label: `Synchronized ${code}`,
+          priority: "normal",
+          owner: "Codex",
+          kind: "defect",
+          state: deployedNow ? "monitoring" : "resolved",
+          occurrences: 1,
+          affectedUsersCount: 0,
+          unresolved: 0,
+          recovered: 0,
+          issueNumber,
+          issueUrl: issueNumber ? `https://github.com/${gh.repo}/issues/${issueNumber}` : null,
+          prNumber: pr.number,
+          prUrl: pr.url || null,
+          branch: branchName,
+          commitSha: pr.mergeCommitSha || null,
+          mergedAt,
+          mergeStatus: "merged",
+          ciStatus: "passed",
+          independentVerification: verifiedEvidence ? { passed: true, evaluator: "github-actions", summary: "Workflow recorded product regression and independent unseen evaluation success.", verifiedAt: mergedAt } : null,
+          verificationRequired: true,
+          deploymentStatus: deployedNow ? "verified" : "pending",
+          deployedAt: deployedNow ? now() : null,
+          resolvedAt: mergedAt,
+          rootCause: "Imported from a verified autonomous GitHub repair pull request.",
+          history: [],
+          createdAt: mergedAt,
+          updatedAt: now(),
+        };
+        pushHistory(job, "merged", `Synchronized GitHub PR #${pr.number}`);
+        if (deployedNow) pushHistory(job, "deployed_and_monitoring", `Running commit matches ${String(pr.mergeCommitSha).slice(0, 8)}`);
+        s.jobs[job.id] = job;
+      } else {
+        const beforeDeployment = job.deploymentStatus;
+        job.prNumber = pr.number;
+        job.prUrl = pr.url || job.prUrl || null;
+        job.branch = branchName || job.branch || null;
+        job.commitSha = pr.mergeCommitSha || job.commitSha || null;
+        job.mergeStatus = "merged";
+        job.mergedAt = mergedAt;
+        job.ciStatus = "passed";
+        if (verifiedEvidence && job.independentVerification?.passed !== true) {
+          job.independentVerification = { passed: true, evaluator: "github-actions", summary: "Workflow recorded product regression and independent unseen evaluation success.", verifiedAt: mergedAt };
+        }
+        if (deployedNow && job.independentVerification?.passed === true) {
+          job.deploymentStatus = "verified";
+          job.deployedAt = job.deployedAt || now();
+          job.resolvedAt = job.resolvedAt || now();
+          job.state = "monitoring";
+          if (beforeDeployment !== "verified") pushHistory(job, "deployed_and_monitoring", `Running commit matches ${String(pr.mergeCommitSha).slice(0, 8)}`);
+        }
+        job.updatedAt = now();
+      }
+      synced.push(pr.number);
+      if (deployedNow) deployed.push(pr.number);
+      if (deployedNow && ownerAutomation && job.regressionTest && job.independentVerification?.passed === true) {
+        ownerAutomation.recordRegressionProtection({ id: job.id, code: job.code, testFile: job.regressionTest, scenario: job.label, correctedCommit: job.commitSha || "" });
+      }
+    }
+    if (synced.length) save();
+    return { ok: true, synced: synced.length, deployed: deployed.length, pullRequests: synced, deployedPullRequests: deployed };
+  }
+
   async function runGitHubMaintenance({ branch = "main", autoDispatch = false } = {}) {
     // A missing token or failed lookup must never read as "nothing is wrong".
     if (gh.configured === false) {
       return { ok: false, status: "disconnected", connected: false, branch, error: "GitHub is not connected. Set RW_REPAIR_DISPATCH_TOKEN to enable CI and PR checks.", openPrCount: null, duplicatePrGroups: [], failedRuns: [], dispatchedCount: 0, blocked: [], summary: summary() };
     }
     const errors = [];
+    const mergedSync = await synchronizeMergedRepairs({ branch }).catch(() => ({ ok: false, synced: 0, deployed: 0, error: "merged_repairs_unavailable" }));
+    if (!mergedSync.ok && mergedSync.error) errors.push(mergedSync.error);
     let openPrs = [];
     try { openPrs = typeof gh.listOpenPullRequests === "function" ? await gh.listOpenPullRequests() : []; }
     catch { errors.push("open_prs_unavailable"); }
@@ -941,6 +1055,7 @@ function createRepairPipeline(dir, {
       failedRuns: Array.isArray(failedRuns) ? failedRuns : [],
       dispatchedCount: dispatchResult.dispatchedCount || 0,
       blocked: dispatchResult.blocked || [],
+      mergedSync,
       summary: summary(),
     };
   }

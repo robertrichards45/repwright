@@ -395,6 +395,44 @@ test("runGitHubMaintenance detects duplicate open PRs and queues failed main wor
   }
 });
 
+test("runGitHubMaintenance synchronizes verified merged repairs and only marks deployment on the running commit", async () => {
+  const diagDir = makeTmpDir("rw-gh-merge-sync-");
+  try {
+    const clock = 1_760_001_100_000;
+    const gh = {
+      configured: true,
+      async listMergedPullRequests() {
+        return [{
+          number: 1190,
+          title: "[Autonomous Repair] coach.run_memory_context",
+          body: "Verified routine repair job. Product regression tests and an independent unseen variation passed.",
+          branch: "autonomous-repair/issue-1177-r11",
+          url: "https://github.com/robertrichards45/repwright/pull/1190",
+          mergedAt: new Date(clock - 500).toISOString(),
+          mergeCommitSha: "7a30112e248ca32659cbeb4213eb1dd716729358",
+        }];
+      },
+      async listOpenPullRequests() { return []; },
+      async listFailedWorkflowRuns() { return []; },
+    };
+    const pending = createRepairPipeline(diagDir, { now: () => clock, github: gh, currentVersion: "1e8b5782" });
+    const first = await pending.runGitHubMaintenance({ branch: "main" });
+    assert.equal(first.mergedSync.synced, 1);
+    assert.equal(first.mergedSync.deployed, 0);
+    assert.equal(first.summary.lifecycle.repairsMerged, 1);
+    assert.equal(first.summary.lifecycle.repairsDeployed, 0);
+
+    const live = createRepairPipeline(diagDir, { now: () => clock, github: gh, currentVersion: "7a30112e" });
+    const second = await live.runGitHubMaintenance({ branch: "main" });
+    assert.equal(second.mergedSync.synced, 1);
+    assert.equal(second.mergedSync.deployed, 1);
+    assert.equal(second.summary.lifecycle.repairsMerged, 1);
+    assert.equal(second.summary.lifecycle.repairsDeployed, 1);
+  } finally {
+    fs.rmSync(diagDir, { recursive: true, force: true });
+  }
+});
+
 test("runGitHubMaintenance reports disconnected and partial states instead of an all-clear", async () => {
   const diagDir = makeTmpDir("rw-gh-maint-states-");
   try {

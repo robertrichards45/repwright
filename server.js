@@ -218,6 +218,22 @@ function scheduleAutoRepairReconcile() {
   }, 1500);
   if (typeof autoRepairTimer.unref === "function") autoRepairTimer.unref();
 }
+let autoRepairMaintenanceTimer = null;
+function scheduleAutoRepairMaintenance(delayMs = 5000) {
+  if (!DIAG.enabled || autoRepairMaintenanceTimer || !REPAIR_PIPELINE.summary().dispatchConfigured) return;
+  autoRepairMaintenanceTimer = setTimeout(async () => {
+    autoRepairMaintenanceTimer = null;
+    try {
+      await REPAIR_PIPELINE.runGitHubMaintenance({
+        branch: "main",
+        autoDispatch: process.env.RW_AUTONOMOUS_REPAIR_DISPATCH === "1",
+      });
+    } catch {}
+    scheduleAutoRepairMaintenance(15 * 60 * 1000);
+  }, Math.max(1000, Number(delayMs) || 5000));
+  if (typeof autoRepairMaintenanceTimer.unref === "function") autoRepairMaintenanceTimer.unref();
+}
+scheduleAutoRepairMaintenance();
 const { createCoachMemoryStore } = require("./coach-memory-store");
 const { createCoachMemoryRoutes } = require("./coach-memory-routes");
 // Account data must never fall back to the app image or a diagnostics location.
