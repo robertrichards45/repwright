@@ -280,7 +280,12 @@ function createOpenAIPatchStrategy({ apiKey = "", fetchFn = typeof fetch === "fu
     } catch (error) {
         return { ok: false, error: `Generated repair operations failed exact-match validation (${touched.size} applied before failure).` };
     }
-    const changed = execFileSync("git", ["diff", "--name-only"], { cwd: repoRoot, encoding: "utf8" }).split(/\r?\n/).filter(Boolean);
+    let untracked = [];
+    try { untracked = execFileSync("git", ["ls-files", "--others", "--exclude-standard"], { cwd: repoRoot, encoding: "utf8" }).split(/\r?\n/).filter(Boolean); } catch {}
+    const changed = [...new Set([
+      ...execFileSync("git", ["diff", "--name-only"], { cwd: repoRoot, encoding: "utf8" }).split(/\r?\n/).filter(Boolean),
+      ...untracked,
+    ])];
     if (!changed.length || changed.some(rel => !safePath(repoRoot, rel) || !isAllowedRepairPath(rel, result.regressionTest))) {
       try { execFileSync("git", ["diff", "--", ...changed], { cwd: repoRoot, stdio: "ignore" }); } catch {}
       return { ok: false, error: "Generated repair touched an unsafe or untracked path." };
