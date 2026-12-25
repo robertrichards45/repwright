@@ -1,0 +1,118 @@
+name: Autonomous Repair Integration
+
+on:
+  workflow_run:
+    workflows: ["Autonomous Repair Live"]
+    types: [completed]
+
+# This is the only workflow with pull-request write authority. It does not
+# approve its own PR. Branch protection, required checks and any configured
+# review requirement remain authoritative.
+permissions:
+  contents: write
+  pull-requests: write
+  issues: write
+  actions: read
+
+jobs:
+  integrate:
+    if: github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.name == 'Autonomous Repair Live'
+    runs-on: ubuntu-latest
+    env:
+      SOURCE_RUN_ID: ${{ github.event.workflow_run.id }}
+    steps:
+      - name: Download verified integration manifest
+        uses: actions/download-artifact@v4
+        with:
+          name: autonomous-repair-integration
+          run-id: ${{ github.event.workflow_run.id }}
+          github-token: ${{ github.token }}
+          path: /tmp/autonomous-repair-integration
+      - name: Load and validate sanitized integration request
+        id: manifest
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          manifest=/tmp/autonomous-repair-integration/manifest.json
+          test -s "$manifest"
+          BRANCH=$(jq -r '.branch' "$manifest")
+          JOB_ID=$(jq -r '.job_id' "$manifest")
+          CODE=$(jq -r '.issue_code' "$manifest")
+          ISSUE_NUMBER=$(jq -r '.issue_number' "$manifest")
+          SOURCE_SHA=$(jq -r '.source_sha' "$manifest")
+          SOURCE_REPOSITORY=$(jq -r '.source_repository' "$manifest")
+          printf 'BRANCH=%s\nJOB_ID=%s\nCODE=%s\nISSUE_NUMBER=%s\nSOURCE_SHA=%s\nSOURCE_REPOSITORY=%s\n' "$BRANCH" "$JOB_ID" "$CODE" "$ISSUE_NUMBER" "$SOURCE_SHA" "$SOURCE_REPOSITORY" >> "$GITHUB_ENV"
+          echo "branch=$BRANCH" >> "$GITHUB_OUTPUT"
+          test "$SOURCE_REPOSITORY" = "$GITHUB_REPOSITORY"
+          if ! [[ "$BRANCH" =~ ^[a-zA-Z0-9._/-]{1,120}$ ]]; then echo "unsafe repair branch" >&2; exit 1; fi
+          if ! [[ "$JOB_ID" =~ ^[a-zA-Z0-9._:#|-]{1,128}$ ]]; then echo "unsafe repair job id" >&2; exit 1; fi
+          if ! [[ "$SOURCE_RUN_ID" =~ ^[0-9]+$ ]]; then echo "missing source run" >&2; exit 1; fi
+          if ! [[ "$SOURCE_SHA" =~ ^[0-9a-f]{40}$ ]]; then echo "missing or invalid source commit" >&2; exit 1; fi
+          run=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$SOURCE_RUN_ID")
+          test "$(jq -r '.name' <<<"$run")" = "Autonomous Repair Live"
+          test "$(jq -r '.conclusion' <<<"$run")" = "success"
+          test "$(jq -r '.head_sha' <<<"$run")" = "$SOURCE_SHA"
+      - name: Require protected main branch before integration
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          protection=/tmp/main-branch-protection.json
+          if ! gh api "repos/$GITHUB_REPOSITORY/branches/main/protection" > "$protection"; then
+            echo "main branch protection is not configured; refusing autonomous repair integration" >&2
+            exit 1
+          fi
+          jq -e '.required_status_checks != null' "$protection" >/dev/null
+      - name: Checkout the verified repair branch
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ steps.manifest.outputs.branch }}
+          fetch-depth: 0
+          persist-credentials: true
+      - name: Confirm branch is still based on current main
+        run: |
+          test "$(git rev-parse HEAD)" = "$SOURCE_SHA"
+          git fetch origin main --depth=1
+          if ! git merge-base --is-ancestor origin/main HEAD; then
+            echo "verified repair branch is stale or diverged from main; refusing integration" >&2
+            exit 1
+          fi
+      - name: Open or reuse protected repair pull request
+        id: pr
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          url=$(gh pr list --repo "$GITHUB_REPOSITORY" --base main --head "$BRANCH" --state open --json url --jq '.[0].url')
+          if [ -z "$url" ]; then
+            url=$(gh pr create --repo "$GITHUB_REPOSITORY" --base main --head "$BRANCH" \
+              --title "[Autonomous Repair] $CODE" \
+              --body "Verified routine repair job $JOB_ID. The originating live workflow passed product regression and independent unseen evaluation. No customer transcript or credential was included.")
+          fi
+          echo "url=$url" >> "$GITHUB_OUTPUT"
+      - name: Wait for all pull request checks
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_URL: ${{ steps.pr.outputs.url }}
+        run: gh pr checks "$PR_URL" --repo "$GITHUB_REPOSITORY" --watch --fail-fast
+      - name: Enable protected auto-merge without self-approval
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_URL: ${{ steps.pr.outputs.url }}
+        run: gh pr merge "$PR_URL" --repo "$GITHUB_REPOSITORY" --auto --squash --delete-branch
+      - name: Reconcile merge and close linked issue only after merge
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_URL: ${{ steps.pr.outputs.url }}
+        run: |
+          for attempt in 1 2 3 4 5 6; do
+            state=$(gh pr view "$PR_URL" --repo "$GITHUB_REPOSITORY" --json state,mergedAt --jq '.state+"|"+(.mergedAt//"")')
+            if [[ "$state" == MERGED\|* ]]; then
+              if [[ "$ISSUE_NUMBER" =~ ^[1-9][0-9]*$ ]]; then
+                gh issue close "$ISSUE_NUMBER" --repo "$GITHUB_REPOSITORY" --comment "Verified autonomous repair for $CODE merged after protected checks and independent evaluation. Future recurrence will reopen a new finding."
+                gh issue edit "$ISSUE_NUMBER" --repo "$GITHUB_REPOSITORY" --remove-label autonomous-repair-failed || true
+              fi
+              exit 0
+            fi
+            sleep 10
+          done
+          echo "PR was not merged; leaving the issue open for required approval or branch-protection reconciliation" >&2
+          exit 1

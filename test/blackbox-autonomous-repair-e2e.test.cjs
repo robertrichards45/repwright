@@ -247,10 +247,21 @@ test("Autonomous Repair Security: workflow input isolation, minimal permissions,
   const wfPath = path.resolve(__dirname, "..", ".github", "workflows", "autonomous-repair-live.yml");
   const yml = fs.readFileSync(wfPath, "utf8");
 
-  // 1. Minimal permissions & checkout credential isolation
-  assert.ok(/pull-requests:\s*write/.test(yml), "Workflow must be able to open verified repair PRs");
+  // 1. Minimal permissions & checkout credential isolation. The verified live
+  // workflow hands off to a separate protected PR integration workflow and
+  // does not hold pull-request write authority itself.
+  assert.ok(!/pull-requests:\s*write/.test(yml), "Workflow must not request pull-requests: write");
   assert.ok(/contents:\s*write/.test(yml), "Workflow must be able to push isolated repair branches");
   assert.ok(/persist-credentials:\s*true/.test(yml), "Checkout must retain scoped credentials for branch push");
+  assert.ok(/integration manifest/.test(yml), "Verified repairs must hand off to the protected integration workflow");
+  assert.ok(/source_run_id/.test(yml), "Integration handoff must bind to the exact verified live run");
+  const integration = fs.readFileSync(path.resolve(__dirname, "..", ".github", "workflows", "autonomous-repair-integrate.yml"), "utf8");
+  assert.ok(/pull-requests:\s*write/.test(integration), "Only the protected integration workflow may request pull-requests: write");
+  assert.ok(/SOURCE_RUN_ID/.test(integration) && /SOURCE_SHA/.test(integration) && /workflow_run/.test(integration) && /Autonomous Repair Live/.test(integration), "Integration must validate the originating live run and exact commit");
+  assert.ok(/branches\/main\/protection/.test(integration) && /required_status_checks/.test(integration), "Integration must fail closed without protected main and required checks");
+  assert.ok(/git rev-parse HEAD/.test(integration) && /SOURCE_SHA/.test(integration), "Integration must apply only the verified source commit");
+  assert.ok(!/git push[^\n]*--force/.test(integration) && !/git push origin main/.test(yml), "Repair integration must never force-push or directly update main");
+  assert.ok(!/gh pr review[^\n]*--approve/.test(integration), "Integration must never self-approve a repair");
 
   // 2. No direct ${{ inputs.* }} interpolation inside run: or script: blocks
   const scriptBlock = yml.split("script: |")[1] || "";

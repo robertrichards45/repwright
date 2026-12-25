@@ -906,7 +906,7 @@ function createRepairPipeline(dir, {
       mode: gh.configured ? "active" : "triage-only",
       dispatchConfigured: gh.configured,
       capabilities: {
-        workflowPermissions: ["contents:write", "pull-requests:write", "issues:write"],
+        workflowPermissions: ["contents:write", "issues:write", "pull-requests:write (integration workflow only)"],
         workflowRole: "isolated_branch_verified_merge",
         agents: ["codex", "claude"],
         adapterPrCreation: gh.configured,
