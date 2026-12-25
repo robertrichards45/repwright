@@ -377,12 +377,12 @@ final class PhoneLink: NSObject, ObservableObject, WCSessionDelegate {
       restStart = Date(timeIntervalSince1970: (live.restStart ?? (end - 90_000)) / 1000)
     }
     let phase = live.phase == "work" || live.phase == "recovery" ? live.phase : nil
-    let phaseEnd = phase.flatMap { live.phaseEnd }.map { Date(timeIntervalSince1970: $0 / 1000) }
-    let phaseStart = phase.flatMap { live.phaseStart }.map { Date(timeIntervalSince1970: $0 / 1000) }
+    let phaseEnd = phase.flatMap { _ in live.phaseEnd }.map { Date(timeIntervalSince1970: $0 / 1000) }
+    let phaseStart = phase.flatMap { _ in live.phaseStart }.map { Date(timeIntervalSince1970: $0 / 1000) }
     return LiveState(live: live, current: current, nextExercise: nextExercise, restStart: restStart, restEnd: restEnd,
-                     phaseStart: phaseStart, phaseEnd: phaseEnd, phase: phase,
+                     restIsLocal: local, phaseStart: phaseStart, phaseEnd: phaseEnd, phase: phase,
                      round: live.round, rounds: live.rounds,
-                     restIsLocal: local, pending: pend.count, unreceived: pend.filter { !$0.received }.count,
+                     pending: pend.count, unreceived: pend.filter { !$0.received }.count,
                      completed: (live.completed ?? 0) + pend.count, total: live.total ?? 0, advanced: advanced)
   }
 
