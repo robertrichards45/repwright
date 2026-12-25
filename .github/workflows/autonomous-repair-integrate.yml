@@ -54,7 +54,10 @@ jobs:
           test "$(jq -r '.head_sha' <<<"$run")" = "$SOURCE_SHA"
       - name: Require protected main branch before integration
         env:
-          GH_TOKEN: ${{ github.token }}
+          # GITHUB_TOKEN cannot read branch-protection administration. An
+          # owner-configured least-privilege repository token may be supplied
+          # for this read-only gate; without it the workflow fails closed.
+          GH_TOKEN: ${{ secrets.GH_REPAIR_TOKEN || github.token }}
         run: |
           protection=/tmp/main-branch-protection.json
           if ! gh api "repos/$GITHUB_REPOSITORY/branches/main/protection" > "$protection"; then

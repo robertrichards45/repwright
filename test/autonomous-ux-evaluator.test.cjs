@@ -7,6 +7,7 @@ const os = require("node:os");
 const path = require("node:path");
 const { createUxCampaign, normalizeUxReport } = require("../autonomous-ux-evaluator");
 const { createAutonomousUxLedger } = require("../autonomous-ux-ledger");
+const uxBrowser = fs.readFileSync(path.resolve(__dirname, "../scripts/run-autonomous-ux-browser.py"), "utf8");
 
 test("UX campaigns vary independent personas and task order", () => {
   const a = createUxCampaign({ seed: 11, count: 4 });
@@ -43,4 +44,13 @@ test("UX ledger persists aggregate metrics for Owner Center", () => {
     assert.equal(restored.campaigns, 1);
     assert.equal(restored.metrics.taskCompletionRate, 1);
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
+test("browser UX evaluator uses deterministic navigation and ignores inline controls", () => {
+  assert.match(uxBrowser, /nav\.tabs a\[href\]/);
+  assert.doesNotMatch(uxBrowser, /main a\[href\^='#'\]/);
+  assert.match(uxBrowser, /:not\(\[type=checkbox\]\):not\(\[type=radio\]\)/);
+  assert.match(uxBrowser, /:not\(\.fp-link\):not\(\.fp-inline\)/);
+  assert.match(uxBrowser, /e\.tagName === 'A' && s\.display === 'inline'/);
+  assert.match(uxBrowser, /\.settings-shortcuts,\.fuel-tools,\.lib-chips/);
 });

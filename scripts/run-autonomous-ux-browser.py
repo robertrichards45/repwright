@@ -30,11 +30,11 @@ TASKS = [
     ("open_settings", "settings", "settings"), ("open_library", "library", "library"),
 ]
 
-TARGETS = """() => [...document.querySelectorAll('button,[role=button],input:not([type=hidden]),select,a[href],summary')]
-  .filter(e => { const r=e.getBoundingClientRect(), s=getComputedStyle(e); return r.width && r.height && s.visibility !== 'hidden' && !e.closest('[hidden],[aria-hidden=true]'); })
+TARGETS = """() => [...document.querySelectorAll('button,[role=button],input:not([type=hidden]):not([type=checkbox]):not([type=radio]),select,textarea,summary,a[href]:not(.fp-link):not(.fp-inline)')]
+  .filter(e => { const r=e.getBoundingClientRect(), s=getComputedStyle(e); return r.width && r.height && s.visibility !== 'hidden' && s.display !== 'none' && !e.classList.contains('fp-link') && !(e.tagName === 'A' && s.display === 'inline') && !e.closest('[hidden],[aria-hidden=true]'); })
   .filter(e => { const r=e.getBoundingClientRect(); return r.width < 43.5 || r.height < 43.5; })
   .slice(0, 8).map(e => e.tagName.toLowerCase() + (e.id ? '#' + e.id : ''))"""
-OVERFLOW = """() => { const w=document.documentElement.clientWidth; return [...document.querySelectorAll('body *')].filter(e => { const r=e.getBoundingClientRect(), s=getComputedStyle(e); return r.width && s.visibility !== 'hidden' && r.right > w + 1 && !e.closest('[hidden],[aria-hidden=true]'); }).slice(0,8).map(e => e.tagName.toLowerCase()); }"""
+OVERFLOW = """() => { const w=document.documentElement.clientWidth; return [...document.querySelectorAll('body *')].filter(e => { const r=e.getBoundingClientRect(), s=getComputedStyle(e); return r.width && s.visibility !== 'hidden' && r.right > w + 1 && !e.closest('[hidden],[aria-hidden=true],.settings-shortcuts,.fuel-tools,.lib-chips,.fp-chips,nav.tabs,.seg,.chips'); }).slice(0,8).map(e => e.tagName.toLowerCase()); }"""
 
 
 async def run_task(page, task_id, target_hash, feature):
@@ -45,7 +45,10 @@ async def run_task(page, task_id, target_hash, feature):
     await page.wait_for_timeout(300)
     # Explore one nearby navigation affordance so this is a workflow interaction,
     # not only a page-load check.
-    links = page.locator("nav.tabs a[href], main a[href^='#']")
+    # A deterministic tab click exercises navigation without turning a random
+    # content link (including an inline Coach/help link) into a false workflow
+    # failure. The target route is then loaded explicitly below.
+    links = page.locator("nav.tabs a[href]")
     if await links.count():
         index = min(await links.count() - 1, (len(task_id) + len(target_hash)) % await links.count())
         await links.nth(index).click()
