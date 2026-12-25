@@ -278,6 +278,7 @@ function createAutonomousCoachLoop({
           s.status = "blocked";
           s.lastError = result.reason || "Autonomous runner is not ready.";
           s.lastRun = { id: runId, at: now(), ok: false, reason: s.lastError };
+          warn("Autonomous Coach cycle blocked:", s.lastError);
           s.nextRunAt = now() + s.control.intervalMs;
           save(); schedule();
           return { ok: false, run: s.lastRun, state: publicState() };
@@ -332,6 +333,7 @@ function createAutonomousCoachLoop({
         s.status = "failed";
         s.lastError = safeLabel(error.message || "Autonomous run failed", 240);
         s.lastRun = { id: runId, at: now(), ok: false, error: s.lastError };
+        warn("Autonomous Coach cycle failed:", s.lastError);
         s.nextRunAt = now() + s.control.intervalMs;
         save(); schedule();
         return { ok: false, run: s.lastRun, state: publicState() };
