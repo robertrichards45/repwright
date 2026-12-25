@@ -103,7 +103,7 @@ function normalizeUxReport(raw) {
       averageTaps: average("taps"),
       navigationErrorRate: sessions.reduce((sum, session) => sum + Math.min(1, session.navigationErrors), 0) / count,
       frustrationRate: sessions.reduce((sum, session) => sum + Math.min(1, session.frustrationSignals), 0) / count,
-      accessibilityPassRate: sessions.filter(session => session.accessibilityViolations.length === 0).length / count,
+      accessibilityPassRate: sessions.filter(session => session.accessibilityViolations.length === 0 && (!session.focusSelector || session.focusTargetPass)).length / count,
       layoutPassRate: sessions.filter(session => session.overflow.length === 0).length / count,
       persistenceVerificationRate: sessions.filter(session => session.persistentStateVerified).length / count,
     },

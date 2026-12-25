@@ -29,6 +29,7 @@ test("UX normalization measures workflow evidence and routes only observed failu
 
   const focused = normalizeUxReport({ campaignId: "ux_focus", sessions: [{ personaId: "p", taskId: "t", feature: "settings", completed: true, durationMs: 1, taps: 1, navigationErrors: 0, frustrationSignals: 0, accessibilityViolations: [], overflow: [], persistentStateVerified: true, focusSelector: "#weekChip", focusTargetPass: false, evidence: "focus target" }] });
   assert.equal(focused.findings[0].actualClass, "focus_target_failed");
+  assert.equal(focused.metrics.accessibilityPassRate, 0);
   assert.ok(!JSON.stringify(report).includes("customer@example.com"));
 });
 
