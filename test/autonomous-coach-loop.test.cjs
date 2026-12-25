@@ -38,6 +38,9 @@ test("adaptive virtual-customer cycle records bounded quality metrics and routes
     assert.equal(result.state.metrics.runs, 1);
     assert.equal(result.state.metrics.quality.execution, .5);
     assert.equal(result.state.metrics.frustrationRate, .25);
+    assert.equal(result.state.metrics.measurements.baseline.naturalLanguageUnderstanding, .8);
+    assert.equal(result.state.metrics.measurements.latest.complexRequestExecution, .6);
+    assert.equal(result.state.metrics.measurements.delta.voiceQualityResponsiveness, null);
     assert.equal(result.state.findings[0].scenario, "indirect progress question");
     assert.equal(Object.hasOwn(result.state.findings[0], "transcript"), false);
     assert.equal(Object.hasOwn(result.state.findings[0], "prompt"), false);

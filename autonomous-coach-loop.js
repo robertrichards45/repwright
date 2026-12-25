@@ -17,6 +17,12 @@ const REPAIR_LIFECYCLE_FIELDS = Object.freeze([
   "independentlyVerifiedRepairs", "repairsMerged", "repairsDeployed",
   "recurringDefects", "failedRepairs",
 ]);
+const MEASUREMENT_FIELDS = Object.freeze([
+  "naturalLanguageUnderstanding", "conversationalIntelligence", "complexRequestExecution",
+  "availableCoachCapabilities", "memoryContextRetention", "workoutProgrammingIntelligence",
+  "nutritionIntelligence", "constructiveCriticismAccountability", "personalityAuthenticity",
+  "voiceQualityResponsiveness",
+]);
 
 function boundedNumber(value, min = 0, max = 1) {
   const n = Number(value);
@@ -68,6 +74,43 @@ function emptyQuality() {
 
 function emptyRepairLifecycle() {
   return Object.fromEntries(REPAIR_LIFECYCLE_FIELDS.map(key => [key, 0]));
+}
+
+function emptyMeasurements() {
+  return Object.fromEntries(MEASUREMENT_FIELDS.map(key => [key, null]));
+}
+
+function deriveMeasurements(quality = {}) {
+  const average = (...values) => {
+    const present = values.map(Number).filter(Number.isFinite);
+    return present.length ? present.reduce((sum, value) => sum + value, 0) / present.length : null;
+  };
+  return {
+    naturalLanguageUnderstanding: boundedNumber(quality.understanding),
+    conversationalIntelligence: boundedNumber(quality.customerExperience),
+    complexRequestExecution: average(quality.execution, quality.complexity),
+    // Capability coverage needs explicit tool/state verification; do not infer it from fluency.
+    availableCoachCapabilities: null,
+    memoryContextRetention: average(quality.context, quality.memory),
+    workoutProgrammingIntelligence: boundedNumber(quality.coaching),
+    nutritionIntelligence: boundedNumber(quality.nutrition),
+    constructiveCriticismAccountability: boundedNumber(quality.coaching),
+    personalityAuthenticity: boundedNumber(quality.personality),
+    // The virtual-customer text runner does not generate audio; this remains unmeasured here.
+    voiceQualityResponsiveness: null,
+  };
+}
+
+function mergeMeasurements(previous, next) {
+  const out = {};
+  for (const key of MEASUREMENT_FIELDS) out[key] = next[key] === null ? previous[key] : next[key];
+  return out;
+}
+
+function measurementDelta(baseline, latest) {
+  const out = {};
+  for (const key of MEASUREMENT_FIELDS) out[key] = Number.isFinite(baseline[key]) && Number.isFinite(latest[key]) ? latest[key] - baseline[key] : null;
+  return out;
 }
 
 function normalizeQuality(input = {}) {
@@ -158,7 +201,7 @@ function createAutonomousCoachLoop({
       currentRun: null,
       lastRun: null,
       nextRunAt: null,
-      metrics: { runs: 0, conversations: 0, turns: 0, verifiedDefects: 0, repairs: 0, costUsd: 0, quality: emptyQuality(), frustrationRate: null, repairLifecycle: emptyRepairLifecycle() },
+      metrics: { runs: 0, conversations: 0, turns: 0, verifiedDefects: 0, repairs: 0, costUsd: 0, quality: emptyQuality(), measurements: { baseline: emptyMeasurements(), latest: emptyMeasurements(), delta: emptyMeasurements() }, frustrationRate: null, repairLifecycle: emptyRepairLifecycle() },
       history: [],
       findings: [],
       repairs: [],
@@ -175,7 +218,7 @@ function createAutonomousCoachLoop({
     if (file) {
       try {
         const parsed = JSON.parse(fs.readFileSync(file, "utf8"));
-        if (parsed && typeof parsed === "object") state = { ...state, ...parsed, control: { ...state.control, ...(parsed.control || {}) }, metrics: { ...state.metrics, ...(parsed.metrics || {}), quality: { ...emptyQuality(), ...(parsed.metrics?.quality || {}) }, repairLifecycle: { ...emptyRepairLifecycle(), ...(parsed.metrics?.repairLifecycle || {}) } } };
+        if (parsed && typeof parsed === "object") state = { ...state, ...parsed, control: { ...state.control, ...(parsed.control || {}) }, metrics: { ...state.metrics, ...(parsed.metrics || {}), quality: { ...emptyQuality(), ...(parsed.metrics?.quality || {}) }, measurements: { baseline: { ...emptyMeasurements(), ...(parsed.metrics?.measurements?.baseline || {}) }, latest: { ...emptyMeasurements(), ...(parsed.metrics?.measurements?.latest || {}) }, delta: { ...emptyMeasurements(), ...(parsed.metrics?.measurements?.delta || {}) } }, repairLifecycle: { ...emptyRepairLifecycle(), ...(parsed.metrics?.repairLifecycle || {}) } } };
       } catch {}
     }
     state.campaign = normalizeCampaign(state.campaign, campaignTarget);
@@ -211,7 +254,7 @@ function createAutonomousCoachLoop({
       currentRun: s.currentRun ? { id: s.currentRun.id, startedAt: s.currentRun.startedAt, reason: s.currentRun.reason } : null,
       lastRun: s.lastRun ? { ...s.lastRun } : null,
       nextRunAt: s.nextRunAt,
-      metrics: { ...s.metrics, quality: { ...s.metrics.quality }, repairLifecycle: { ...emptyRepairLifecycle(), ...(s.metrics.repairLifecycle || {}) } },
+      metrics: { ...s.metrics, quality: { ...s.metrics.quality }, measurements: s.metrics.measurements || { baseline: emptyMeasurements(), latest: emptyMeasurements(), delta: emptyMeasurements() }, repairLifecycle: { ...emptyRepairLifecycle(), ...(s.metrics.repairLifecycle || {}) } },
       findings: s.findings.slice(0, 50).map(f => ({ ...f })),
       repairs: s.repairs.slice(0, 50).map(r => ({ ...r })),
       campaign: { ...s.campaign, queued: Math.max(0, s.campaign.target - s.campaign.completed), active: s.currentRun ? 1 : 0 },
@@ -336,12 +379,19 @@ function createAutonomousCoachLoop({
           repairs: s.metrics.repairs,
           costUsd: s.metrics.costUsd + result.costUsd,
           quality: mergeQuality(s.metrics.quality, result.metrics, sampleCount),
+          measurements: s.metrics.measurements || { baseline: emptyMeasurements(), latest: emptyMeasurements(), delta: emptyMeasurements() },
           frustrationRate: result.frustrationRate === null ? s.metrics.frustrationRate : (() => {
             const previous = boundedNumber(s.metrics.frustrationRate);
             return previous === null ? result.frustrationRate : ((previous * (sampleCount - 1)) + result.frustrationRate) / sampleCount;
           })(),
           repairLifecycle: { ...emptyRepairLifecycle(), ...(s.metrics.repairLifecycle || {}) },
         };
+        const measuredNow = deriveMeasurements(result.metrics);
+        const priorMeasurements = s.metrics.measurements || { baseline: emptyMeasurements(), latest: emptyMeasurements(), delta: emptyMeasurements() };
+        const baselineMeasurements = Object.values(priorMeasurements.baseline).some(value => Number.isFinite(value))
+          ? priorMeasurements.baseline : measuredNow;
+        const latestMeasurements = mergeMeasurements(priorMeasurements.latest, measuredNow);
+        s.metrics.measurements = { baseline: baselineMeasurements, latest: latestMeasurements, delta: measurementDelta(baselineMeasurements, latestMeasurements) };
         s.metrics.repairLifecycle.defectsDiscovered += result.defectsDiscovered;
         s.metrics.repairLifecycle.defectsConfirmed += result.verifiedDefects;
         if (s.campaign.target > 0) {
