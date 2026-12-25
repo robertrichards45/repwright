@@ -158,6 +158,8 @@ async function runVirtualCustomerBatch({ customerModel, coachModel, evaluatorMod
     const messages = [{ role: "user", content: String(profile.firstMessage).slice(0, 1200) }];
     let lastCoach = "";
     let conversationTurns = 0;
+    let evaluatorTurns = 0;
+    let evaluationFailed = false;
     for (let turn = 0; turn < Math.max(1, Math.min(6, Number(maxTurns) || 4)); turn++) {
       if (costUsd >= budgetUsd) break;
       const coachResponse = await ask(coachModel, [
@@ -172,8 +174,9 @@ async function runVirtualCustomerBatch({ customerModel, coachModel, evaluatorMod
       turns++;
       conversationTurns++;
       const verdictResponse = await structured(evaluatorModel, defaultEvaluatorSystem(), [{ role: "user", content: JSON.stringify({ goal: safe(profile.goal, 500), capability: safe(profile.capability, 80), style: safe(profile.style, 40), applicationState, exchange: messages.slice(-4) }) }], validEvaluation, "evaluator_model_incomplete", EVALUATION_FORMAT);
-      if (!verdictResponse.ok) { noteFailure(verdictResponse.reason); break; }
+      if (!verdictResponse.ok) { noteFailure(verdictResponse.reason); evaluationFailed = true; break; }
       const verdict = verdictResponse.value;
+      evaluatorTurns++;
       if (verdict?.scores && typeof verdict.scores === "object") for (const key of Object.keys(scores)) {
         const value = bounded(verdict.scores[key]);
         if (value !== null) { scores[key] = (scores[key] === null ? 0 : scores[key]) + value; counts[key]++; }
@@ -190,7 +193,9 @@ async function runVirtualCustomerBatch({ customerModel, coachModel, evaluatorMod
     // A conversation is complete only after at least one Coach turn and an
     // independent evaluator response. A later follow-up failure is retained
     // as diagnostic evidence but does not erase the verified first turn.
-    if (conversationTurns > 0) completed++;
+    // A Coach turn alone is not a completed evaluation. Require an evaluator
+    // verdict, and never count a conversation whose evaluator later failed.
+    if (conversationTurns > 0 && evaluatorTurns > 0 && !evaluationFailed) completed++;
   }
   const uniqueFindings = [...new Map(findings.map(f => [`${f.code}|${f.scenario}`, f])).values()];
   const metrics = Object.fromEntries(Object.keys(scores).map(k => [k, counts[k] ? scores[k] / counts[k] : null]));
