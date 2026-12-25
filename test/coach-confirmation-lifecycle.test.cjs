@@ -17,7 +17,7 @@ function extractRange(src, startMarker, endMarker) {
 }
 
 function buildConfirmationHarness() {
-  const queueSlice = extractRange(appJs, "let coachToolQueue=null, coachConfirmInFlight=null;", "// Hybrid model routing");
+  const queueSlice = extractRange(appJs, "let coachConfirmInFlight=null;", "// Hybrid model routing");
   const confirmSlice = extractRange(appJs, "async function offerCoachChange(q, proposal, apply, say = null)", "async function undoCoachChange(id)");
 
   const posts = [];

@@ -23736,7 +23736,8 @@ async function coachWriteNutritionTargets(expected,next){
 }
 // Runs the AI's action calls in order after its reply is saved. Each call's own messages are the only success claims.
 // An action that waits for a yes holds the rest until it's confirmed or cancelled, so each "yes" answers one review.
-let coachToolQueue=null, coachConfirmInFlight=null;
+let coachConfirmInFlight=null;
+let coachToolQueue=null;
 async function coachRunToolAction(c){
   if(c.tool==="food_log")await coachToolFoodLog(c);
   else if(c.tool==="setting")await coachToolSetting(c);
