@@ -1411,6 +1411,8 @@ async def main():
         await ctx.set_offline(True)
         await page.reload()
         await page.get_by_role("button", name="Start blank workout", exact=True).click()
+        # The new workout is saved after the tap returns, so wait until it is in storage before changing it.
+        await page.wait_for_function("async()=>!!(await RWDB.get('kv','active'))")
         await page.evaluate("""async()=>{const w=await RWDB.get('kv','active'),s=(await RWDB.get('kv','state'))??window.__rw.state.S;s.profile={...s.profile,equipment:[...new Set([...(s.profile?.equipment||[]),'bk'])],limits:[]};w.phaseActivities={version:1,warmup:'spin-bike-steady'};await RWDB.put('kv','state',s);await RWDB.put('kv','active',w);}""")
         await page.reload()
         await page.get_by_role("button", name="Guided Coach", exact=True).click()
