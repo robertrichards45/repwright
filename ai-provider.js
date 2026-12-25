@@ -105,7 +105,10 @@ async function requestCompletion(provider, {system, messages, maxTokens, json = 
       text = result.content.filter(part => part.type === "text" && typeof part.text === "string").map(part => part.text).join("\n");
     }
     status = text.trim() ? "completed" : "incomplete";
-    if (status === "incomplete") throw new ProviderError("The AI provider didn’t return a complete answer. Try a shorter request.");
+    if (status === "incomplete") {
+      const incompleteReason = String(result?.incomplete_details?.reason || result?.incomplete_reason || "unknown").slice(0, 60);
+      throw Object.assign(new ProviderError("The AI provider didn’t return a complete answer. Try a shorter request."), { incompleteReason });
+    }
     return text;
   } finally {
     if (onUsage) await onUsage({status, model:result?.model || liveModel(provider.model), usage:result?.usage, latencyMs:Date.now() - started});

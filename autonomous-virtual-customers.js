@@ -101,7 +101,8 @@ async function runVirtualCustomerBatch({ customerModel, coachModel, evaluatorMod
         try { return { ok: true, value: await invoke(adapter, system, messages, options) }; }
         catch {}
       }
-      return { ok: false, reason };
+      const detail = reason === "coach_model_incomplete" && error?.incompleteReason ? `:${safe(error.incompleteReason, 60)}` : "";
+      return { ok: false, reason: `${reason}${detail}` };
     }
   };
   const structured = async (adapter, system, messages, validate, reason, format, maxTokens = 700) => {
