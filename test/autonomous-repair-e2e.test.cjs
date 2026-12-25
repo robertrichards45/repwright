@@ -570,6 +570,34 @@ test("GitHub repair dispatch falls back to repository_dispatch when workflow dis
   assert.match(calls[1].url, /\/dispatches$/);
 });
 
+test("maintenance imports failed-repair labels into the failed lifecycle bucket", async () => {
+  const diagDir = makeTmpDir("rw-failed-repair-");
+  const gh = {
+    configured: true,
+    async createIssue() { return { ok: true, issueNumber: 1501 }; },
+    async dispatchWorkflow() { return { ok: true, runId: "failed-marker" }; },
+    async listMergedPullRequests() { return []; },
+    async listOpenPullRequests() { return []; },
+    async listFailedWorkflowRuns() { return []; },
+    async listFailedRepairIssues() { return [{ number: 1501, title: "failed repair" }]; },
+  };
+  try {
+    const pipe = createRepairPipeline(diagDir, { github: gh });
+    const submitted = await pipe.submitDeveloperIssue({ title: "Failed repair marker", category: "coach", description: "Confirmed defect", autonomous: true, confirmed: true }, { autoDispatch: false });
+    await pipe.submitDeveloperIssue({ title: "Failed repair marker", category: "coach", description: "Confirmed defect", autonomous: true, confirmed: true }, { autoDispatch: true });
+    assert.equal(submitted.ok, true);
+    const job = pipe.summary().jobs.find(item => item.id === submitted.jobId);
+    job.issueNumber = 1501;
+    fs.writeFileSync(path.join(diagDir, "repair-pipeline.json"), JSON.stringify({ version: 2, jobs: { [job.id]: job } }));
+    const reconciled = createRepairPipeline(diagDir, { github: gh });
+    const maintenance = await reconciled.runGitHubMaintenance();
+    assert.deepEqual(maintenance.failedRepairJobs, [submitted.jobId]);
+    assert.equal(reconciled.summary().lifecycle.failedRepairs, 1);
+  } finally {
+    fs.rmSync(diagDir, { recursive: true, force: true });
+  }
+});
+
 test("Developer Report an Issue: Friday missed-cardio submission, dedupe, dispatch, HTTP auth, and auto-triggers", async () => {
   const diagDir = makeTmpDir("rw-dev-report-");
   try {

@@ -271,6 +271,12 @@ function createGitHubRepairAdapter({
         createdAt: r.created_at || "",
       }));
     },
+    async listFailedRepairIssues({ limit = 50 } = {}) {
+      const perPage = Math.min(Math.max(1, Number(limit) || 50), 100);
+      const res = await gh("GET", `/issues?state=all&labels=autonomous-repair-failed&per_page=${perPage}`);
+      if (!res.ok) return null;
+      return (Array.isArray(res.data) ? res.data : []).map(issue => ({ number: issue.number, url: issue.html_url || "", title: issue.title || "" }));
+    },
   };
 }
 
@@ -1036,6 +1042,25 @@ function createRepairPipeline(dir, {
     try { failedRuns = typeof gh.listFailedWorkflowRuns === "function" ? await gh.listFailedWorkflowRuns({ branch }) : []; }
     catch { failedRuns = null; }
     if (!Array.isArray(failedRuns)) { errors.push("workflow_runs_unavailable"); failedRuns = []; }
+    let failedRepairIssues = [];
+    try { failedRepairIssues = typeof gh.listFailedRepairIssues === "function" ? await gh.listFailedRepairIssues() : []; }
+    catch { failedRepairIssues = null; }
+    if (!Array.isArray(failedRepairIssues)) { errors.push("failed_repair_issues_unavailable"); failedRepairIssues = []; }
+    const failedRepairJobs = [];
+    if (failedRepairIssues.length) {
+      const s = load();
+      for (const issue of failedRepairIssues) {
+        const job = Object.values(s.jobs).find(candidate => Number(candidate.issueNumber) === Number(issue.number));
+        if (!job || ["monitoring", "resolved", "deployed", "rolled_back"].includes(job.state)) continue;
+        job.state = "failed";
+        job.deploymentStatus = "pending";
+        job.failedAt = now();
+        job.lastDispatchError = "Autonomous repair workflow failed its release gate; inspect the linked run before retrying.";
+        pushHistory(job, "failed", `Repair workflow failed for issue #${issue.number}`);
+        failedRepairJobs.push(job.id);
+      }
+      if (failedRepairJobs.length) save();
+    }
     const failedEvents = (Array.isArray(failedRuns) ? failedRuns : []).map(r => ({
       id: `ci-${r.id}`,
       code: "ci.test_failed",
@@ -1063,6 +1088,8 @@ function createRepairPipeline(dir, {
       openPrCount: Array.isArray(openPrs) ? openPrs.length : 0,
       duplicatePrGroups,
       failedRuns: Array.isArray(failedRuns) ? failedRuns : [],
+      failedRepairIssues: Array.isArray(failedRepairIssues) ? failedRepairIssues : [],
+      failedRepairJobs,
       dispatchedCount: dispatchResult.dispatchedCount || 0,
       blocked: dispatchResult.blocked || [],
       mergedSync,
