@@ -24,6 +24,8 @@ on:
         required: false
         default: "normal"
         type: string
+  repository_dispatch:
+    types: [autonomous-repair]
 
 permissions:
   contents: write
@@ -56,10 +58,10 @@ jobs:
       - name: Run automated repair investigation & regression suite
         id: tests
         env:
-          REPAIR_JOB_ID: ${{ inputs.job_id }}
-          REPAIR_ISSUE_CODE: ${{ inputs.issue_code }}
-          REPAIR_FEATURE: ${{ inputs.feature }}
-          REPAIR_ISSUE_NUMBER: ${{ inputs.issue_number }}
+          REPAIR_JOB_ID: ${{ inputs.job_id || github.event.client_payload.job_id }}
+          REPAIR_ISSUE_CODE: ${{ inputs.issue_code || github.event.client_payload.issue_code }}
+          REPAIR_FEATURE: ${{ inputs.feature || github.event.client_payload.feature }}
+          REPAIR_ISSUE_NUMBER: ${{ inputs.issue_number || github.event.client_payload.issue_number }}
           OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
         run: |
           node scripts/run-repair-agent.cjs
@@ -70,7 +72,7 @@ jobs:
         if: steps.tests.outcome == 'success'
         env:
           OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
-          REPAIR_ISSUE_CODE: ${{ inputs.issue_code }}
+          REPAIR_ISSUE_CODE: ${{ inputs.issue_code || github.event.client_payload.issue_code }}
         run: node scripts/run-autonomous-independent-eval.cjs
 
       - name: Open verified repair pull request
@@ -79,9 +81,9 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           BRANCH: ${{ steps.tests.outputs.branch }}
-          ISSUE_NUMBER: ${{ inputs.issue_number }}
-          JOB_ID: ${{ inputs.job_id }}
-          CODE: ${{ inputs.issue_code }}
+          ISSUE_NUMBER: ${{ inputs.issue_number || github.event.client_payload.issue_number }}
+          JOB_ID: ${{ inputs.job_id || github.event.client_payload.job_id }}
+          CODE: ${{ inputs.issue_code || github.event.client_payload.issue_code }}
         run: |
           if [ -z "$BRANCH" ]; then echo "repair branch was not produced" >&2; exit 1; fi
           url=$(gh pr create --repo "$GITHUB_REPOSITORY" --base main --head "$BRANCH" --title "[Autonomous Repair] $CODE" --body "Verified routine repair job $JOB_ID. Regression suite and an independent unseen variation passed. No customer transcript or credential was included.")
@@ -89,14 +91,14 @@ jobs:
           gh pr merge "$url" --repo "$GITHUB_REPOSITORY" --auto --squash --delete-branch
 
       - name: Post sanitized verification status to linked issue
-        if: always() && inputs.issue_number != ''
+        if: always() && (inputs.issue_number != '' || github.event.client_payload.issue_number != '')
         uses: actions/github-script@v7
         env:
-          REPAIR_ISSUE_NUMBER: ${{ inputs.issue_number }}
-          REPAIR_JOB_ID: ${{ inputs.job_id }}
-          REPAIR_ISSUE_CODE: ${{ inputs.issue_code }}
-          REPAIR_FEATURE: ${{ inputs.feature }}
-          REPAIR_PRIORITY: ${{ inputs.priority }}
+          REPAIR_ISSUE_NUMBER: ${{ inputs.issue_number || github.event.client_payload.issue_number }}
+          REPAIR_JOB_ID: ${{ inputs.job_id || github.event.client_payload.job_id }}
+          REPAIR_ISSUE_CODE: ${{ inputs.issue_code || github.event.client_payload.issue_code }}
+          REPAIR_FEATURE: ${{ inputs.feature || github.event.client_payload.feature }}
+          REPAIR_PRIORITY: ${{ inputs.priority || github.event.client_payload.priority }}
           REPAIR_TEST_OUTCOME: ${{ steps.tests.outcome }}
         with:
           script: |
