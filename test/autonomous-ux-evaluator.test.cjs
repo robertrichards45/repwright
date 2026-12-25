@@ -25,6 +25,7 @@ test("UX normalization measures workflow evidence and routes only observed failu
   assert.equal(report.metrics.taskCompletionRate, 0.5);
   assert.equal(report.findings.length, 1);
   assert.equal(report.findings[0].actualClass, "accessibility_violation");
+  assert.match(report.findings[0].evidence, /small-targets=button#start/);
   assert.ok(!JSON.stringify(report).includes("customer@example.com"));
 });
 

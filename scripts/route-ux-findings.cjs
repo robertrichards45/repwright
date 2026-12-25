@@ -24,6 +24,7 @@ const maxFindings = Math.max(0, Math.min(3, Number(process.env.UX_MAX_REPAIRS) |
       `Evidence: ${finding.evidence}`,
       `Expected: ${finding.expectedBehavior}`,
       `Actual: ${finding.actualClass}`,
+      `Root cause category: ${finding.rootCause}`,
       "",
       "This finding came from an independent Playwright browser session. No customer content, credentials or page text was included.",
     ].join("\n");
@@ -31,7 +32,17 @@ const maxFindings = Math.max(0, Math.min(3, Number(process.env.UX_MAX_REPAIRS) |
     if (!issue.ok) { routed.push({ code: finding.code, status: "issue_failed" }); continue; }
     const dispatch = await gh.dispatchWorkflow({
       workflow: "autonomous-repair-live.yml", ref: "main",
-      inputs: { job_id: jobId, issue_code: finding.code, feature: finding.feature, issue_number: String(issue.issueNumber), priority: "normal", root_cause: finding.evidence },
+      inputs: {
+        job_id: jobId,
+        issue_code: finding.code,
+        feature: finding.feature,
+        issue_number: String(issue.issueNumber),
+        priority: "normal",
+        root_cause: `${finding.rootCause}: ${finding.evidence}. Expected: ${finding.expectedBehavior}. Actual: ${finding.actualClass}.`,
+        // The shared UX smoke test is evidence about the evaluator, not a
+        // defect-specific regression. Let the repair agent author a real one.
+        ...(finding.regressionTest && !/autonomous-ux-evaluator/i.test(finding.regressionTest) ? { regression_test: finding.regressionTest } : {}),
+      },
     });
     routed.push({ code: finding.code, issueNumber: issue.issueNumber, status: dispatch.ok ? "repair_dispatched" : "dispatch_failed" });
   }

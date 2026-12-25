@@ -64,7 +64,11 @@ function normalizeUxReport(raw) {
     accessibilityViolations: Array.isArray(session.accessibilityViolations) ? session.accessibilityViolations.map(v => String(v).slice(0, 120)).slice(0, 20) : [],
     overflow: Array.isArray(session.overflow) ? session.overflow.map(v => String(v).slice(0, 120)).slice(0, 20) : [],
     persistentStateVerified: session.persistentStateVerified === true,
-    evidence: String(session.evidence || "browser task evidence").replace(/[\r\n]/g, " ").slice(0, 240),
+    evidence: [
+      String(session.evidence || "browser task evidence").replace(/[\r\n]/g, " "),
+      session.accessibilityViolations.length ? `small-targets=${session.accessibilityViolations.join(",").slice(0, 120)}` : "",
+      session.overflow.length ? `overflow=${session.overflow.join(",").slice(0, 120)}` : "",
+    ].filter(Boolean).join("; ").slice(0, 240),
   }));
   if (!sessions.length) return { ok: false, error: "UX evaluator returned no valid sessions." };
   const count = sessions.length;
