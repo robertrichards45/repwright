@@ -1,0 +1,52 @@
+name: Autonomous Repair Live
+
+on:
+  workflow_dispatch:
+    inputs:
+      job_id:
+        description: "Deterministic repair job ID"
+        required: true
+        type: string
+      issue_code:
+        description: "Sanitized diagnostic code"
+        required: true
+        type: string
+      feature:
+        description: "Affected subsystem"
+        required: true
+        type: string
+      issue_number:
+        description: "Linked issue number"
+        required: false
+        type: string
+  repository_dispatch:
+    types: [autonomous-repair]
+
+permissions:
+  contents: write
+  pull-requests: write
+  issues: write
+
+jobs:
+  repair:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: true
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+      - name: Install dependencies
+        run: npm ci
+      - name: Run repair agent
+        id: repair
+        env:
+          REPAIR_JOB_ID: ${{ github.event.inputs.job_id || github.event.client_payload.job_id }}
+          REPAIR_ISSUE_CODE: ${{ github.event.inputs.issue_code || github.event.client_payload.issue_code }}
+          REPAIR_FEATURE: ${{ github.event.inputs.feature || github.event.client_payload.feature }}
+          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+        run: node scripts/run-repair-agent.cjs
