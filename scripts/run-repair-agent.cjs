@@ -47,6 +47,7 @@ async function main() {
     regressionTest: res.regressionTest,
     costUsd: res.costUsd,
     auditSteps: Array.isArray(res.auditLog) ? res.auditLog.map(step => step.step).slice(0, 20) : [],
+    verification: res.verification ? { ok: res.verification.ok === true, error: String(res.verification.error || "").slice(0, 240) } : null,
   }));
 
   if (!res.ok || !res.patchedFiles?.length || !res.regressionTest) process.exitCode = 1;
