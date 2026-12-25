@@ -100,7 +100,7 @@ function createFileBudgetStore(filePath) {
     } catch (e) {
       // A genuinely new installation may initialize a ledger. Never turn a
       // corrupted, inaccessible or previously observed missing ledger into $0.
-      if (e?.code === "ENOENT" && !seenLedger) return;
+      if (e?.code === "ENOENT" && !seenLedger) { periods.clear(); return; }
       seenLedger = true;
       throw new BudgetStorageError();
     }
