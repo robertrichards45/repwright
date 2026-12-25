@@ -1605,6 +1605,10 @@ async function startWorkoutFromWatch() {
     const active = ACTIVE;
     if (result !== true || !active || guidedWorkoutKey(await RWDB.get("kv", "active")) !== guidedWorkoutKey(active) || ACTIVE !== active)
       return {ok:false, message:"Could not confirm the workout started. Check your iPhone."};
+    if (!active.watchOwned) {
+      active.watchOwned = true;
+      await Promise.resolve(RWDB.put?.("kv", "active", active)).catch(() => {});
+    }
     integrationResult({op:"watch.start", ok:true});
     return {ok:true};
   } finally {
@@ -1796,6 +1800,7 @@ async function applyWatchAction(detail, actionId) {
       if (!exercise) return reject();
       exercise.skipped = "time";
     }
+    draft.watchOwned = true;
     if (!await RWDB.compareAndPutActive(target.snapshot, draft, {lease})) return reject();
     const stored = await RWDB.get("kv", "active");
     if (guidedWorkoutKey(stored) !== guidedWorkoutKey(draft) || ACTIVE !== workout) return reject();
@@ -1828,6 +1833,7 @@ async function applyWatchAction(detail, actionId) {
     if (detail.action === "pauseWorkout" || detail.action === "resumeWorkout") {
       const expected = guidedWorkoutKey(ACTIVE);
       const draft = JSON.parse(JSON.stringify(ACTIVE));
+      draft.watchOwned = true;
       if (detail.action === "pauseWorkout") draft.pausedAt = draft.pausedAt || Date.now();
       else delete draft.pausedAt;
       const ok = await RWDB.compareAndPutActive(expected, draft);
@@ -1842,6 +1848,7 @@ async function applyWatchAction(detail, actionId) {
       return;
     }
     if (finishingWorkout || !hasFinishableWorkoutLog(ACTIVE)) { ackWatchAction(actionId, "rejected", "Log at least one set before finishing."); return; }
+    ACTIVE.watchOwned = true;
     const endedId = String(ACTIVE.id);
     const done = await finishWorkout(guidedWorkoutKey(ACTIVE));
     if (done) lastEndedWorkoutId = endedId;
@@ -1902,6 +1909,10 @@ async function applyWatchAction(detail, actionId) {
     // opened: history, rest and per-set heart rate stay true. Never before the workout or an earlier logged set.
     const doneAt = watchTapTime(workout, detail);
     const ok = await completeManualSet(ei, si, {usePlaceholders:false, values, writeLease:stillExact, suppressZeroRestCue:quietManualFinalSet(ei, si), doneAt});
+    if (ok && ACTIVE === workout && !ACTIVE.watchOwned) {
+      ACTIVE.watchOwned = true;
+      void Promise.resolve(RWDB.put?.("kv", "active", ACTIVE)).catch(() => {});
+    }
     if (ok) toast(queued ? "Logged the set you tapped on your watch while your phone was away or locked." : "Set logged from your watch.");
     else diagRecord("watch.update_failed", {op:"watch.command", outcome:"failed", cause:"set-not-saved", class:"confirmed"});
     integrationResult({op:"watch.command", ok:!!ok, ...(ok ? {} : {cause:"set-not-saved"})});
@@ -9536,7 +9547,7 @@ function saveWorkoutToHealth(sess) {
   const item = {id:String(sess.id), start:sess.start, end:sess.end, kind:kinds.size === 1 && kinds.has("cardio") ? "cardio" : "strength", tries:0};
   // The watch recorded this workout: it saves it to Health itself. The phone's copy waits 10 minutes and is
   // dropped when the watch confirms, or sent if the watch says it couldn't (or never answers).
-  if (window.RW_NATIVE?.watchHealth && watchHr?.id === item.id) {
+  if (window.RW_NATIVE?.watchHealth && (watchHr?.id === item.id || sess.watchOwned === true)) {
     void healthQueueUpdate(q => [...q.filter(x => !(x.id === item.id && x.op !== "delete")), {...item, notBefore:Date.now() + 10 * 6e4, waitWatch:true}]);
     setTimeout(() => void retryHealthSaves(), 10 * 6e4 + 2000);
     return;

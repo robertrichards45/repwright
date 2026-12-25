@@ -25,6 +25,7 @@ const MEASUREMENT_FIELDS = Object.freeze([
 ]);
 
 function boundedNumber(value, min = 0, max = 1) {
+  if (value === null || value === undefined || value === "" || typeof value === "boolean") return null;
   const n = Number(value);
   return Number.isFinite(n) ? Math.max(min, Math.min(max, n)) : null;
 }
