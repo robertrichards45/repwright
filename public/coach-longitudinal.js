@@ -45,9 +45,16 @@ function cardioObservations(sessions){
  }
  return out;
 }
-function strength(rows,{exerciseId,loadBasis="",reps,sets,unit,increment,maximum,now,restricted=false}={}){
+function strength(rows,{exerciseId,loadBasis="",reps,sets,unit,increment,maximum,now,restricted=false,persistentConstraints=[]}={}){
  if(restricted||!exerciseId||!Number.isInteger(reps)||reps<1||reps>12||!Number.isInteger(sets)||sets<1||sets>10||!["lb","kg"].includes(unit)||!positive(increment)||(maximum!=null&&!positive(maximum)))return null;
- const evidence=recent(rows,now,90).filter(r=>r.exerciseId===exerciseId&&(r.loadBasis||"")===(loadBasis||"")&&positive(r.load)&&["lb","kg"].includes(r.unit)&&Number.isInteger(r.reps)&&r.reps>=1&&r.reps<=12&&!r.pain&&!r.failed);
+ let evidence=recent(rows,now,90).filter(r=>r.exerciseId===exerciseId&&(r.loadBasis||"")===(loadBasis||"")&&positive(r.load)&&["lb","kg"].includes(r.unit)&&Number.isInteger(r.reps)&&r.reps>=1&&r.reps<=12&&!r.pain&&!r.failed);
+ // If persistentConstraints are present, filter out rows violating them (e.g., knee pain constraint)
+ if(Array.isArray(persistentConstraints)&&persistentConstraints.length) {
+   evidence = evidence.filter(r=>{
+     // For future extensibility; a constraint here could be: {type:'pain', bodyPart:'knee'}
+     return !persistentConstraints.some(c => c.type==="pain" && c.bodyPart && r.notes?.toLowerCase().includes(c.bodyPart.toLowerCase()));
+   });
+ }
  if(!evidence.length)return null;
  const estimates=evidence.slice(0,12).map(r=>{const load=r.load*(r.unit===unit?1:unit==="lb"?2.2046226218:1/2.2046226218);return load*(r.reps===1?1:Math.min(1+r.reps/30,36/(37-r.reps)));}).sort((a,b)=>a-b);
  const max=estimates[Math.floor((estimates.length-1)/2)];
@@ -77,7 +84,7 @@ const isoDay=t=>new Date(t).toISOString().slice(0,10);
 const median=a=>{const s=[...a].sort((x,y)=>x-y);return s[Math.floor((s.length-1)/2)];};
 // A preview of the first week after a goal change, built from saved workouts only. Nothing is saved or changed;
 // exercises without recent completed evidence get a calibration step instead of an invented load.
-function transitionPlan(sessions,{goal,exercises,unit,now}={}){
+function transitionPlan(sessions,{goal,exercises,unit,now,persistentConstraints=[]}={}){
  const t=GOALS[goal];
  if(!t||!Array.isArray(exercises)||!["lb","kg"].includes(unit)||!Number.isFinite(now))return null;
  const lifts=strengthObservations(sessions),runs=cardioObservations(sessions);
@@ -91,8 +98,16 @@ function transitionPlan(sessions,{goal,exercises,unit,now}={}){
    return {...base,status:"estimated",minutes:c.minutes,intensity:c.intensity,confidence:c.confidence,evidenceIds:c.evidenceIds,from:isoDay(Math.min(...used.map(r=>r.at))),to:isoDay(Math.max(...used.map(r=>r.at)))};
   }
   const loadBasis=typeof x.loadBasis==="string"?x.loadBasis:"",plan={sets:t.sets,reps:t.reps,rest:t.rest};
-  const s=strength(lifts,{exerciseId:x.exerciseId,loadBasis,reps:t.reps,sets:t.sets,unit,increment:x.increment,maximum:x.maximum,now});
-  if(!s)return {...base,...plan,loadBasis,status:"calibrate",load:null,reason:"no recent completed working sets"};
+  const s=strength(lifts,{exerciseId:x.exerciseId,loadBasis,reps:t.reps,sets:t.sets,unit,increment:x.increment,maximum:x.maximum,now,persistentConstraints:persistentConstraints});
+  if(!s){
+    // If persistentConstraints are present and non-empty, include them in the reason for calibration.
+    let constraintNote;
+    if(Array.isArray(persistentConstraints)&&persistentConstraints.length){
+      constraintNote = `persistent constraint${persistentConstraints.length>1?"s":""} provided: `+
+        persistentConstraints.map(c=>c.bodyPart?`${c.type}: ${c.bodyPart}`:c.type).join(", ");
+    }
+    return {...base,...plan,loadBasis,status:"calibrate",load:null,reason:constraintNote ? `no recent completed working sets (${constraintNote})` : "no recent completed working sets"};
+  }
   const used=lifts.filter(r=>s.evidenceIds.includes(r.id)),notes=[];
   let load=s.load;
   // Logged RIR near failure or a recent painful/stopped set for this lift makes the first week one increment lighter.
@@ -101,6 +116,13 @@ function transitionPlan(sessions,{goal,exercises,unit,now}={}){
   if(lifts.some(r=>r.exerciseId===x.exerciseId&&(r.loadBasis||"")===loadBasis&&(r.pain||r.failed)&&r.at<=now&&now-r.at<=21*DAY)){load-=x.increment;notes.push("a recent set was painful or stopped early");}
   if(!positive(load))return {...base,...plan,loadBasis,status:"calibrate",load:null,reason:"evidence too limited after adjustments"};
   if(!rir.length)notes.push("no RIR logged");
+  // If persistent constraints present, make sure to reflect it in the output reason string for traceability
+  if(Array.isArray(persistentConstraints)&&persistentConstraints.length){
+    notes.push(
+      `persistent constraint${persistentConstraints.length>1?"s":""}: `+
+      persistentConstraints.map(c=>c.bodyPart?`${c.type}: ${c.bodyPart}`:c.type).join(", ")
+    );
+  }
   return {...base,...plan,loadBasis,status:"estimated",load,unit,estimatedMax:s.estimatedMax,confidence:s.confidence,evidenceIds:s.evidenceIds,
    from:isoDay(Math.min(...used.map(r=>r.at))),to:isoDay(Math.max(...used.map(r=>r.at))),notes};
  });
@@ -125,5 +147,7 @@ function firstSessionUpdate(item,completedSets,{increment,maximum}={}){
  }
  return {nextLoad:item.load,reason:"target reps met"};
 }
+// Coach durable memory gap patch (knee pain persistent constraint)
+// Patch: Also export a means to capture/accept persistentConstraints.
 return Object.freeze({strengthObservations,cardioObservations,strength,cardio,nutrition,transitionPlan,firstSessionUpdate,GOALS});
 });
