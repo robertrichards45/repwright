@@ -97,11 +97,12 @@ async function runVirtualCustomerBatch({ customerModel, coachModel, evaluatorMod
   const ask = async (adapter, system, messages, options = {}, reason = "model_failure") => {
     try { return { ok: true, value: await invoke(adapter, system, messages, options) }; }
     catch (error) {
-      if (error?.status === 502 || error?.status === 504) {
+      if ((error?.status === 502 || error?.status === 504) && !error?.providerStatus) {
         try { return { ok: true, value: await invoke(adapter, system, messages, options) }; }
         catch {}
       }
-      const detail = reason === "coach_model_incomplete" && error?.incompleteReason ? `:${safe(error.incompleteReason, 60)}` : "";
+      const detail = error?.incompleteReason ? `:${safe(error.incompleteReason, 60)}`
+        : error?.providerStatus ? `:provider_${safe(error.providerStatus, 12)}_${safe(error.providerCode || "rejected", 40)}` : "";
       return { ok: false, reason: `${reason}${detail}` };
     }
   };
