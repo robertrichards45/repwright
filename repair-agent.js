@@ -331,8 +331,10 @@ async function runAutomatedRepairAgent({
     if (patchRes && patchRes.ok) {
       patchedFiles = Array.isArray(patchRes.files) ? patchRes.files : [];
       if (patchRes.rootCause) rootCause = patchRes.rootCause;
-      if (patchRes.regressionTest && !regressionTestFile) regressionTestFile = patchRes.regressionTest;
-      if (regressionTestFile && (!/^[A-Za-z0-9._/-]{1,120}$/.test(regressionTestFile) || regressionTestFile.includes("..") || !regressionTestFile.startsWith("test/"))) return { ok: false, rootCause, error: "Repair regression-test path failed safety validation", costUsd, auditLog };
+      if (patchRes.regressionTest) {
+        if (!/^[A-Za-z0-9._/-]{1,120}$/.test(patchRes.regressionTest) || patchRes.regressionTest.includes("..") || !patchRes.regressionTest.startsWith("test/")) return { ok: false, rootCause, error: "Repair regression-test path failed safety validation", costUsd, auditLog };
+        if (!regressionTestFile) regressionTestFile = patchRes.regressionTest;
+      }
       auditLog.push({ step: "apply_patch", files: patchedFiles });
     } else {
       return { ok: false, rootCause, error: patchRes?.error || "Patch generation failed", costUsd, auditLog };
