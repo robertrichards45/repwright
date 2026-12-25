@@ -84,7 +84,7 @@ test("Autonomous Repair E2E: detection -> Level 1 recovery -> issue -> dispatch 
   assert.equal(r1.dispatchedCount, 1);
   assert.equal(ghCalls.issues.length, 1);
   assert.equal(ghCalls.dispatches.length, 1);
-  assert.equal(ghCalls.dispatches[0].workflow, "autonomous-repair-dispatch.yml");
+  assert.equal(ghCalls.dispatches[0].workflow, "autonomous-repair-live.yml");
 
   const jobId = r1.summary.jobs[0].id;
   assert.equal(r1.summary.jobs[0].state, "repair_dispatched");
@@ -244,7 +244,7 @@ test("Server HTTP integration: /api/diagnostics -> /api/owner/repairs/run -> /ap
 });
 
 test("Autonomous Repair Security: workflow input isolation, minimal permissions, and malicious verification input rejection", () => {
-  const wfPath = path.resolve(__dirname, "..", ".github", "workflows", "autonomous-repair-dispatch.yml");
+  const wfPath = path.resolve(__dirname, "..", ".github", "workflows", "autonomous-repair-live.yml");
   const yml = fs.readFileSync(wfPath, "utf8");
 
   // 1. Minimal permissions & checkout credential isolation

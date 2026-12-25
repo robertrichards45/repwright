@@ -574,7 +574,7 @@ test("Owner voice-controlled dev: workout state inconsistency repair lifecycle, 
         return { ok: true, issueNumber, issueUrl: `https://github.com/robertrichards45/repwright/issues/${issueNumber}` };
       },
       async dispatchWorkflow({ workflow, ref, inputs }) {
-        assert.equal(workflow, "autonomous-repair-dispatch.yml");
+        assert.equal(workflow, "autonomous-repair-live.yml");
         assert.equal(ref, "main");
         assert.ok(/^[a-z0-9._#-]{1,64}$/i.test(inputs.job_id));
         assert.ok(/^[a-z0-9_.:|-]{1,64}$/i.test(inputs.issue_code));

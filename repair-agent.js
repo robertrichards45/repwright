@@ -192,6 +192,12 @@ function runNodeTest(repoRoot, testRelPath) {
   }
 }
 
+function isAllowedRepairPath(relPath, regressionTest = "") {
+  const rel = String(relPath || "").replace(/\\/g, "/");
+  if (rel.startsWith("test/")) return rel === regressionTest;
+  return /^(public\/|server\.js$|autonomous-[^/]+\.js$|coach-[^/]+\.js$|nutrition-[^/]+\.js$|workout-[^/]+\.js$|repair-[^/]+\.js$)/.test(rel);
+}
+
 function createOpenAIPatchStrategy({ apiKey = "", fetchFn = typeof fetch === "function" ? fetch : null, model = "gpt-4.1-mini" } = {}) {
   if (!apiKey || !fetchFn) return null;
   return async ({ repoRoot, job, safeRepoPath: safePath }) => {
@@ -234,6 +240,7 @@ function createOpenAIPatchStrategy({ apiKey = "", fetchFn = typeof fetch === "fu
     if (!result.apply) return { ok: false, error: "Repair agent did not find sufficient evidence for a safe routine patch." };
     if (!Array.isArray(result.operations) || result.operations.length < 1 || result.operations.length > 8) return { ok: false, error: "Repair operations were empty or exceeded the safety limit." };
     if (typeof result.regressionTest !== "string" || !/^[A-Za-z0-9._/-]{1,120}$/.test(result.regressionTest) || result.regressionTest.includes("..") || !result.regressionTest.startsWith("test/")) return { ok: false, error: "Repair agent did not return a safe regression-test path." };
+    if (result.operations.some(operation => !isAllowedRepairPath(operation.path, result.regressionTest))) return { ok: false, error: "Repair agent attempted to change verification code or an out-of-scope path." };
     const touched = new Set();
     try {
       for (const operation of result.operations) {
@@ -251,7 +258,7 @@ function createOpenAIPatchStrategy({ apiKey = "", fetchFn = typeof fetch === "fu
         return { ok: false, error: `Generated repair operations failed exact-match validation (${touched.size} applied before failure).` };
     }
     const changed = execFileSync("git", ["diff", "--name-only"], { cwd: repoRoot, encoding: "utf8" }).split(/\r?\n/).filter(Boolean);
-    if (!changed.length || changed.some(rel => !safePath(repoRoot, rel))) {
+    if (!changed.length || changed.some(rel => !safePath(repoRoot, rel) || !isAllowedRepairPath(rel, result.regressionTest))) {
       try { execFileSync("git", ["diff", "--", ...changed], { cwd: repoRoot, stdio: "ignore" }); } catch {}
       return { ok: false, error: "Generated repair touched an unsafe or untracked path." };
     }
@@ -276,6 +283,11 @@ async function runAutomatedRepairAgent({
   }
   const auditLog = [];
   let costUsd = 0;
+  let baselineRoot = null;
+  const cleanupBaseline = () => {
+    if (baselineRoot) fs.rmSync(baselineRoot, { recursive: true, force: true });
+    baselineRoot = null;
+  };
 
   // 1. Cost boundary check
   if ((job.costUsd || 0) >= (job.perIncidentBudgetUsd || perIncidentBudgetUsd)) {
@@ -329,16 +341,22 @@ async function runAutomatedRepairAgent({
   // 5. Apply bounded patch strategy if supplied (e.g. deterministic repair or controlled test scenario)
   let patchedFiles = [];
   if (typeof patchStrategy === "function") {
+    baselineRoot = fs.mkdtempSync(path.join(require("node:os").tmpdir(), "rw-repair-baseline-"));
+    fs.cpSync(repoRoot, baselineRoot, {
+      recursive: true,
+      filter: source => !source.includes(`${path.sep}.git${path.sep}`) && !source.includes(`${path.sep}node_modules${path.sep}`),
+    });
     const patchRes = await patchStrategy({ repoRoot, job, safeRepoPath });
     if (patchRes && patchRes.ok) {
       patchedFiles = Array.isArray(patchRes.files) ? patchRes.files : [];
       if (patchRes.rootCause) rootCause = patchRes.rootCause;
       if (patchRes.regressionTest) {
-        if (!/^[A-Za-z0-9._/-]{1,120}$/.test(patchRes.regressionTest) || patchRes.regressionTest.includes("..") || !patchRes.regressionTest.startsWith("test/")) return { ok: false, rootCause, error: "Repair regression-test path failed safety validation", costUsd, auditLog };
+        if (!/^[A-Za-z0-9._/-]{1,120}$/.test(patchRes.regressionTest) || patchRes.regressionTest.includes("..") || !patchRes.regressionTest.startsWith("test/")) { cleanupBaseline(); return { ok: false, rootCause, error: "Repair regression-test path failed safety validation", costUsd, auditLog }; }
         if (!regressionTestFile) regressionTestFile = patchRes.regressionTest;
       }
       auditLog.push({ step: "apply_patch", files: patchedFiles });
     } else {
+      cleanupBaseline();
       return { ok: false, rootCause, error: patchRes?.error || "Patch generation failed", costUsd, auditLog };
     }
   }
@@ -348,6 +366,7 @@ async function runAutomatedRepairAgent({
   let verification = { ok: true, output: "No test file specified" };
   if (regTarget) {
     if (!fs.existsSync(regTarget.abs)) {
+      cleanupBaseline();
       return { ok: false, rootCause, regressionTest: regTarget.rel, error: "Repair agent did not provide a real regression test file.", costUsd, auditLog };
     }
     const regressionSource = fs.readFileSync(regTarget.abs, "utf8");
@@ -355,11 +374,24 @@ async function runAutomatedRepairAgent({
     const hasAssertion = /\b(?:assert|expect)\s*\.?[A-Za-z_$]*\s*\(/.test(regressionSource);
     const isPlaceholder = /assert\.ok\(\s*true\b|verified\s+fix|regression\s+protection\s+for/i.test(regressionSource);
     if (regressionSource.length < 80 || !hasTest || !hasAssertion || isPlaceholder) {
+      cleanupBaseline();
       return { ok: false, rootCause, regressionTest: regTarget.rel, error: "Regression test is missing meaningful behavior assertions.", costUsd, auditLog };
+    }
+    if (baselineRoot) {
+      const baselineTest = safeRepoPath(baselineRoot, regTarget.rel);
+      fs.mkdirSync(path.dirname(baselineTest.abs), { recursive: true });
+      fs.copyFileSync(regTarget.abs, baselineTest.abs);
+      const baselineVerification = runNodeTest(baselineRoot, regTarget.rel);
+      auditLog.push({ step: "run_baseline_verification", file: regTarget.rel, ok: baselineVerification.ok });
+      if (baselineVerification.ok) {
+        cleanupBaseline();
+        return { ok: false, rootCause, regressionTest: regTarget.rel, error: "Regression test did not reproduce the original defect on the baseline code.", costUsd, auditLog };
+      }
     }
     verification = runNodeTest(repoRoot, regTarget.rel);
     auditLog.push({ step: "run_verification", file: regTarget.rel, ok: verification.ok });
     if (!verification.ok) {
+      cleanupBaseline();
       return {
         ok: false,
         rootCause,
@@ -394,7 +426,7 @@ async function runAutomatedRepairAgent({
     auditLog.push({ step: "create_pr", ok: !!prResult?.ok, prNumber: prResult?.prNumber || null });
   }
 
-  return {
+  const result = {
     ok: true,
     rootCause,
     patchedFiles,
@@ -406,6 +438,8 @@ async function runAutomatedRepairAgent({
     costUsd,
     auditLog,
   };
+  cleanupBaseline();
+  return result;
 }
 
 module.exports = {
@@ -414,4 +448,5 @@ module.exports = {
   runNodeTest,
   runAutomatedRepairAgent,
   createOpenAIPatchStrategy,
+  isAllowedRepairPath,
 };

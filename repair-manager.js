@@ -187,9 +187,9 @@ function createGitHubRepairAdapter({
       if (!res.ok) return res;
       return { ok: true, commentUrl: res.data?.html_url || null };
     },
-    async dispatchWorkflow({ workflow = "autonomous-repair-dispatch.yml", ref = "main", inputs = {} }) {
+    async dispatchWorkflow({ workflow = "autonomous-repair-live.yml", ref = "main", inputs = {} }) {
       const res = await gh("POST", `/actions/workflows/${workflow}/dispatches`, { ref, inputs });
-      if (!res.ok && workflow === "autonomous-repair-dispatch.yml" && res.status === 422) {
+      if (!res.ok && workflow === "autonomous-repair-live.yml" && res.status === 422) {
         const fallback = await gh("POST", "/dispatches", { event_type: "autonomous-repair", client_payload: inputs });
         if (fallback.ok) return { ok: true, workflow, ref, runId: `repository-dispatch-${Date.now()}`, transport: "repository_dispatch" };
       }
@@ -571,7 +571,7 @@ function createRepairPipeline(dir, {
         continue;
       }
       const disp = await gh.dispatchWorkflow({
-        workflow: "autonomous-repair-dispatch.yml",
+        workflow: "autonomous-repair-live.yml",
         ref: "main",
         inputs: {
           job_id: safeJobId,
@@ -1061,7 +1061,7 @@ function createRepairPipeline(dir, {
           const safeCode = ELIGIBLE_CODES.has(job.code) || /^owner\.[a-z0-9_-]{1,32}$/.test(String(job.code || "")) ? String(job.code) : "app.error";
           const safeFeature = D.FEATURES.includes(job.feature) ? job.feature : "app";
           const disp = await gh.dispatchWorkflow({
-            workflow: "autonomous-repair-dispatch.yml",
+            workflow: "autonomous-repair-live.yml",
             ref: "main",
             inputs: {
               job_id: safeJobId,
@@ -1078,7 +1078,7 @@ function createRepairPipeline(dir, {
             job.dispatchedAt = ts;
             s.dailyDispatches += 1;
             dispatched = true;
-            dispatchNote = `Dispatched autonomous-repair-dispatch.yml${job.issueNumber ? ` (Issue #${job.issueNumber})` : ""}.`;
+            dispatchNote = `Dispatched autonomous-repair-live.yml${job.issueNumber ? ` (Issue #${job.issueNumber})` : ""}.`;
             pushHistory(job, "repair_dispatched", dispatchNote);
           }
         } catch (err) {
@@ -1149,7 +1149,7 @@ function createRepairPipeline(dir, {
           const safeCode = ELIGIBLE_CODES.has(job.code) || /^owner\.[a-z0-9_-]{1,32}$/.test(String(job.code || "")) ? String(job.code) : "app.error";
           const safeFeature = D.FEATURES.includes(job.feature) ? job.feature : "app";
           const disp = await gh.dispatchWorkflow({
-            workflow: "autonomous-repair-dispatch.yml",
+            workflow: "autonomous-repair-live.yml",
             ref: "main",
             inputs: {
               job_id: safeJobId,
