@@ -63,3 +63,43 @@ test("live /api/ai enforces budget cap while /api/health stays available", async
     child.kill();
   }
 });
+
+test("a corrupt, malformed or missing previously observed budget ledger fails closed without overwriting it", async () => {
+  const fs = require("node:fs"), os = require("node:os");
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "rw-budget-recovery-"));
+  const filePath = path.join(dir, "ledger.json");
+  const env = { RW_AI_GLOBAL_BUDGET_USD: "0.025", RW_AI_ACCOUNT_BUDGET_USD: "0.025" };
+  const now = new Date("2026-12-25T12:00:00Z");
+  const begin = (guard, operation) => guard.begin({ actor: "tester", operation, now });
+  try {
+    const guard = createLiveBudgetGuard(env, { filePath });
+    assert.equal((await begin(guard, "first")).status, "admitted");
+    const intact = fs.readFileSync(filePath, "utf8");
+    for (const broken of ["{partial", "{}", '{"version":1,"periods":{"2026-12":{"global":null,"accounts":{"tester":{}},"reservations":{}}}}']) {
+      fs.writeFileSync(filePath, broken);
+      const restarted = createLiveBudgetGuard(env, { filePath });
+      assert.equal((await begin(restarted, "next")).status, "paused");
+      assert.equal(restarted.status(now).storageUnavailable, true);
+      assert.equal(restarted.status(now).totalUsd, null);
+      assert.equal(fs.readFileSync(filePath, "utf8"), broken);
+    }
+    fs.unlinkSync(filePath);
+    assert.equal((await begin(guard, "deleted")).status, "paused");
+    assert.equal(fs.existsSync(filePath), false);
+    fs.writeFileSync(filePath, intact);
+    assert.equal((await begin(guard, "recovered")).status, "global_limit");
+    assert.equal(guard.status(now).totalUsd, 0.025);
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
+test("budget ledger write failure rejects admission rather than losing spending protection", async () => {
+  const fs = require("node:fs"), os = require("node:os");
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "rw-budget-write-"));
+  try {
+    const filePath = path.join(dir, "ledger.json");
+    const guard = createLiveBudgetGuard({}, { filePath });
+    fs.mkdirSync(filePath + "." + process.pid + ".tmp");
+    assert.equal((await guard.begin({ actor:"tester", operation:"write" })).status, "paused");
+    assert.equal(fs.existsSync(filePath), false);
+  } finally { fs.rmSync(dir, { recursive:true, force:true }); }
+});
