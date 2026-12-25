@@ -18,8 +18,10 @@ async function main() {
 
   const res = await runAutomatedRepairAgent({
     repoRoot,
-    job: { id: jobId, code, feature, issueNumber, label: `${feature}:${code}`, rootCause: process.env.REPAIR_ROOT_CAUSE || "Independently confirmed routine defect; inspect the repository before changing code." },
+    job: { id: jobId, code, feature, issueNumber, label: `${feature}:${code}`, rootCause: process.env.REPAIR_ROOT_CAUSE || "Independently confirmed routine defect; inspect the repository before changing code.", regressionTest: process.env.REPAIR_REGRESSION_TEST || null },
     apiKey: process.env.OPENAI_API_KEY || "",
+    regressionTestFile: process.env.REPAIR_REGRESSION_TEST || null,
+    requireRegressionEdit: true,
     patchStrategy: createOpenAIPatchStrategy({ apiKey: process.env.OPENAI_API_KEY || "" }),
     dryRun: true,
   });

@@ -229,7 +229,7 @@ function createOpenAIPatchStrategy({ apiKey = "", fetchFn = typeof fetch === "fu
       method: "POST", headers: { authorization: `Bearer ${apiKey}`, "content-type": "application/json" },
       body: JSON.stringify({ model, store: false, max_output_tokens: 5000,
         instructions: "You are an authorized BeyondRep routine repair agent. Find the underlying cause, not a phrase-specific workaround. Work only on low-risk application code. Return one complete JSON object. Represent the repair as at most 8 exact search-and-replace operations; each search must match exactly once in the current file. regressionTest must be only a repository-relative path beginning with test/ (for example test/coach-memory.test.cjs), never test source code. The regressionTest file must be included in operations: if it is new, use an empty search and provide a real test body; if it exists, update it with an assertion that fails against the current defective behavior. The test must exercise the repaired behavior, not assert a constant, skip, or weaken an existing requirement. Do not touch secrets, credentials, deployment config, native files, billing, privacy, auth, destructive data, package/test-runner configuration, or unrelated files. If the evidence is insufficient, set apply=false and return an empty operations array.",
-        input: `SANITIZED REPAIR JOB\ncode: ${String(job.code || "app.error")}\nfeature: ${String(job.feature || "app")}\nlabel: ${String(job.label || "") }\nroot cause evidence: ${String(job.rootCause || "") }\n\nREPOSITORY CONTEXT\n${context.join("\n\n")}`,
+        input: `SANITIZED REPAIR JOB\ncode: ${String(job.code || "app.error")}\nfeature: ${String(job.feature || "app")}\nlabel: ${String(job.label || "") }\nroot cause evidence: ${String(job.rootCause || "") }\npreferred regression test: ${String(job.regressionTest || "none")}\n\nREPOSITORY CONTEXT\n${context.join("\n\n")}`,
         text: { format: schema },
       }),
     });
@@ -277,6 +277,7 @@ async function runAutomatedRepairAgent({
   apiKey = "",
   fetchFn = typeof fetch === "function" ? fetch : null,
   dryRun = true,
+  requireRegressionEdit = false,
 } = {}) {
   if (!repoRoot || !job || !job.id) {
     return { ok: false, error: "repoRoot and job with id are required." };
@@ -353,6 +354,10 @@ async function runAutomatedRepairAgent({
       if (patchRes.regressionTest) {
         if (!/^[A-Za-z0-9._/-]{1,120}$/.test(patchRes.regressionTest) || patchRes.regressionTest.includes("..") || !patchRes.regressionTest.startsWith("test/")) { cleanupBaseline(); return { ok: false, rootCause, error: "Repair regression-test path failed safety validation", costUsd, auditLog }; }
         if (!regressionTestFile) regressionTestFile = patchRes.regressionTest;
+      }
+      if (requireRegressionEdit && regressionTestFile && !patchedFiles.includes(String(regressionTestFile).replace(/\\/g, "/"))) {
+        cleanupBaseline();
+        return { ok: false, rootCause, error: "Repair agent did not modify the requested regression test.", costUsd, auditLog };
       }
       auditLog.push({ step: "apply_patch", files: patchedFiles });
     } else {
