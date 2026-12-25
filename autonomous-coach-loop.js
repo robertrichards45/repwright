@@ -224,6 +224,14 @@ function createAutonomousCoachLoop({
 
   function clearTimer() { if (timer) { clearTimeoutFn(timer); timer = null; } }
 
+  function nextDelay(s) {
+    const campaignActive = s.campaign && s.campaign.target > s.campaign.completed;
+    const budgetRemaining = Math.max(0, s.control.dailyBudgetUsd - (s.budget?.spentUsd || 0));
+    // Development campaigns keep making bounded progress while budget remains;
+    // ordinary maintenance falls back to the configured six-hour cadence.
+    return campaignActive && budgetRemaining > 0 ? Math.min(s.control.intervalMs, 5 * 60 * 1000) : s.control.intervalMs;
+  }
+
   function schedule() {
     clearTimer();
     const s = load();
@@ -313,7 +321,7 @@ function createAutonomousCoachLoop({
           s.lastError = result.reason || "Autonomous runner is not ready.";
           s.lastRun = { id: runId, at: now(), ok: false, reason: s.lastError };
           warn("Autonomous Coach cycle blocked:", s.lastError);
-          s.nextRunAt = now() + s.control.intervalMs;
+          s.nextRunAt = now() + nextDelay(s);
           save(); schedule();
           return { ok: false, run: s.lastRun, state: publicState() };
         }
@@ -368,7 +376,7 @@ function createAutonomousCoachLoop({
         if (result.failures) s.lastError = `partial_failures:${result.failureReasons.join(",")}`.slice(0, 240);
         s.currentRun = null;
         s.status = "idle";
-        s.nextRunAt = now() + s.control.intervalMs;
+        s.nextRunAt = now() + nextDelay(s);
         save();
         schedule();
         return { ok: true, run: s.lastRun, result: { ...result, findings: result.findings.map(f => ({ id: f.id, code: f.code, severity: f.severity })) }, state: publicState() };
