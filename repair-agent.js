@@ -259,7 +259,11 @@ function createOpenAIPatchStrategy({ apiKey = "", fetchFn = typeof fetch === "fu
     if (!Array.isArray(result.operations) || result.operations.length < 1 || result.operations.length > 8) return { ok: false, error: "Repair operations were empty or exceeded the safety limit." };
     if (typeof result.regressionTest !== "string" || !/^[A-Za-z0-9._/-]{1,120}$/.test(result.regressionTest) || result.regressionTest.includes("..") || !result.regressionTest.startsWith("test/")) return { ok: false, error: "Repair agent did not return a safe regression-test path." };
     const preferredTest = typeof job.regressionTest === "string" && job.regressionTest.startsWith("test/") ? job.regressionTest : result.regressionTest;
-    if (preferredTest && !result.operations.some(operation => String(operation.path || "").replace(/\\/g, "/") === preferredTest)) {
+    const meaningfulTestSource = source => typeof source === "string" && source.length >= 80 && /\b(?:test|it|describe)\s*\(/.test(source) && /\b(?:assert|expect)\s*\.?[A-Za-z_$]*\s*\(/.test(source) && !/assert\.ok\(\s*true\b|assert\.(?:equal|strictEqual)\(\s*true\s*,\s*true\b|verified\s+fix/i.test(source);
+    const preferredOperation = result.operations.find(operation => String(operation.path || "").replace(/\\/g, "/") === preferredTest);
+    const preferredTarget = safePath(repoRoot, preferredTest);
+    const preferredIsNewWeakTest = preferredOperation && !fs.existsSync(preferredTarget?.abs || "") && !meaningfulTestSource(preferredOperation.replace);
+    if (preferredTest && (!preferredOperation || preferredIsNewWeakTest)) {
       const target = safePath(repoRoot, preferredTest);
       const currentTest = target && fs.existsSync(target.abs) ? fs.readFileSync(target.abs, "utf8").slice(0, 12000) : "";
       const testSchema = { type: "json_schema", name: "autonomous_regression_test", strict: true, schema: { type: "object", additionalProperties: false, properties: { path: { type: "string" }, search: { type: "string" }, replace: { type: "string" } }, required: ["path", "search", "replace"] } };
@@ -275,6 +279,7 @@ function createOpenAIPatchStrategy({ apiKey = "", fetchFn = typeof fetch === "fu
       const testText = testData.output_text || testData.output?.flatMap(item => item.content || []).map(item => item.text || "").join("") || "";
       let testOperation = null; try { testOperation = JSON.parse(testText); } catch {}
       if (!testResponse.ok || !testOperation || testOperation.path !== preferredTest || typeof testOperation.search !== "string" || typeof testOperation.replace !== "string") return { ok: false, error: "Repair agent omitted a valid regression test and the independent test pass could not repair it." };
+      result.operations = result.operations.filter(operation => String(operation.path || "").replace(/\\/g, "/") !== preferredTest);
       result.operations.push(testOperation);
       if (result.operations.length > 8) return { ok: false, error: "Repair agent exceeded the bounded operation limit while adding its regression test." };
       result.regressionTest = preferredTest;
