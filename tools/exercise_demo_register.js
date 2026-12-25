@@ -77,7 +77,7 @@ const out = [
 ].join("\n");
 const file = path.join(root, "docs/EXERCISE_DEMO_COVERAGE.md");
 if (process.argv.includes("--check")) {
-  const cur = fs.existsSync(file) ? fs.readFileSync(file, "utf8") : "";
+  const cur = fs.existsSync(file) ? fs.readFileSync(file, "utf8").replace(/\r\n/g, "\n") : "";
   if (cur !== out) { console.error("docs/EXERCISE_DEMO_COVERAGE.md is stale: run node tools/exercise_demo_register.js"); process.exit(1); }
   console.log("exercise demo register up to date");
 } else { fs.writeFileSync(file, out); console.log(`wrote register: ${exact.length} exact, ${close.length} close, ${none.length} none`); }

@@ -1091,7 +1091,7 @@ const server = http.createServer(async (req, res) => {
       const noStore = {"Cache-Control":"no-store"};
       if (!TESTERS.enabled) return send(res, 503, {error:"Tester invites aren't set up on this server."}, undefined, noStore);
       if (!sameDeviceOrigin(req)) return send(res, 400, {error:"Invalid request."}, undefined, noStore);
-      const ip = String(req.headers["x-forwarded-for"] || req.socket.remoteAddress).split(",")[0];
+      const ip = clientAddress(req);
       if (!allowInviteTry(ip)) return send(res, 429, {error:"Too many tries. Wait a minute and try again."}, undefined, noStore);
       let body; try { body = await readBody(req, 2048); } catch { return send(res, 400, {error:"Invalid request."}, undefined, noStore); }
       if (!body || typeof body !== "object" || Array.isArray(body)) return send(res, 400, {error:"Invalid request."}, undefined, noStore);
@@ -1117,7 +1117,7 @@ const server = http.createServer(async (req, res) => {
     if (["/api/ai", "/api/voice", "/api/live-coach", "/api/guided-voice", "/api/model-check", "/api/watch-coach"].includes(p) && req.method === "POST") {
       if (requestGate.paused) return send(res, 503, {error:"AI is paused. Manual workouts and logging still work."});
       if (!PROVIDER || !(PASS||DEVICE_ACCESS.enabled)) return send(res, 503, {error:"AI needs an API key and authorized access in Railway."});
-      const ip = String(req.headers["x-forwarded-for"] || req.socket.remoteAddress).split(",")[0];
+      const ip = clientAddress(req);
       if (!allowAI(ip)) return send(res, 429, {error:"Too many AI requests — wait a minute."});
       const passHeader=typeof req.headers["x-rw-pass"]==="string"?req.headers["x-rw-pass"]:"";
       const deviceAuthorized=DEVICE_ACCESS.enabled&&sameDeviceOrigin(req)&&DEVICE_ACCESS.authorized(req.headers);
