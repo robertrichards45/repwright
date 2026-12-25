@@ -9,6 +9,23 @@ function harness(perform){
   return ctx;
 }
 const command=text=>({tool:'timer',action:text});
+test('clarification-only replies get one evidence-first recovery round through unified tools',async()=>{
+  let request=null;
+  const start=app.indexOf('async function coachFirstPassRecovery(');
+  const end=app.indexOf('// The schedule tool call in a reply',start);
+  const ctx=vm.createContext({
+    window:{RWProactive:{needsFirstPassRecovery:(q,text)=>q==='build a sustainable plan'&&text.endsWith('?')}},
+    coachSystem:()=> 'evidence-first system',
+    aiCall:async body=>{request=body;return {text:'A bounded first pass with the known constraints.'};},
+  });
+  vm.runInContext(app.slice(start,end)+'\n',ctx);
+  const result=await ctx.coachFirstPassRecovery('build a sustainable plan',[{role:'user',content:'build a sustainable plan'}],'What days are you available?', 'standard');
+  assert.equal(result.text,'A bounded first pass with the known constraints.');
+  assert.equal(request.task,'coach');
+  assert.equal(request.tier,'strong');
+  assert.equal(request.unifiedTools,true);
+  assert.match(request.messages.at(-1).content,/bounded, actionable coaching/);
+});
 test('model actions wait for an auto-saved change receipt before running the next action',async()=>{
   const calls=[], ctx=harness(async(text,runner)=>{
     calls.push('start '+text);
