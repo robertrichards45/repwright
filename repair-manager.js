@@ -775,6 +775,11 @@ function createRepairPipeline(dir, {
     }
     job.updatedAt = ts;
     save();
+    if (ownerAutomation && job.approvalId) {
+      if (deploymentStatus === "verified" && job.state === "monitoring") ownerAutomation.updateExecutionState(job.approvalId, "verified_complete", `Production verification passed for ${job.label}.`);
+      else if (deploymentStatus === "rolled_back") ownerAutomation.updateExecutionState(job.approvalId, "rolled_back", rollbackReason || `Deployment rolled back for ${job.label}.`);
+      else if (ciStatus === "failed") ownerAutomation.updateExecutionState(job.approvalId, "failed", `Regression gate failed for ${job.label}.`);
+    }
     return { ok: true, job };
   }
 
@@ -1119,11 +1124,13 @@ function createRepairPipeline(dir, {
   async function dispatchPendingRepairs({ limit = maxConcurrentJobs } = {}) {
     const s = load();
     const max = Math.max(1, Math.min(maxConcurrentJobs, Number(limit) || maxConcurrentJobs));
+    const approvals = ownerAutomation ? ownerAutomation.buildPrioritySummary().approvals || [] : [];
+    const approved = job => !job.requiresOwnerApproval || approvals.some(a => a.id === job.approvalId && a.status === "approved" && a.executionState !== "invalidated_changed");
     const candidates = Object.values(s.jobs)
-      .filter(job => job && job.kind !== "improvement" && !job.requiresOwnerApproval &&
-        ["detected", "investigating", "issue_created", "failed"].includes(job.state) &&
+      .filter(job => job && job.kind !== "improvement" && approved(job) &&
+        ["detected", "investigating", "issue_created", "failed", "awaiting_owner_approval"].includes(job.state) &&
         (job.state !== "failed" || Number(job.attempts || 0) < maxAttemptsPerIssue) &&
-        (job.autonomous === true || job.confirmedAt || job.verificationResults?.passed === true))
+        (job.autonomous === true || job.confirmedAt || job.verificationResults?.passed === true || (job.requiresOwnerApproval && approved(job))))
       .sort((a, b) => (b.priority === "critical" ? 1 : 0) - (a.priority === "critical" ? 1 : 0) || (a.updatedAt || 0) - (b.updatedAt || 0))
       .slice(0, max);
     const results = [];
@@ -1132,6 +1139,7 @@ function createRepairPipeline(dir, {
         await gh.removeIssueLabel({ issueNumber: job.issueNumber, label: "autonomous-repair-failed" }).catch(() => {});
       }
       const result = await submitDeveloperIssue({
+        jobId: job.id,
         title: job.label || job.id,
         description: job.rootCause || job.instruction || job.label || job.id,
         category: D.FEATURES.includes(job.feature) ? job.feature : "other",
@@ -1170,7 +1178,10 @@ function createRepairPipeline(dir, {
     const autonomous = report.autonomous === true;
     const confirmed = report.confirmed === true;
     const slug = title.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 48) || "issue";
-    const id = `owner.${kind === "improvement" ? "dev" : "report"}.${category}.${slug}`;
+    const requestedJobId = String(report.jobId || "").trim();
+    const id = /^[A-Za-z0-9._:-]{1,120}$/.test(requestedJobId)
+      ? requestedJobId
+      : `owner.${kind === "improvement" ? "dev" : "report"}.${category}.${slug}`;
     const s = load();
     const ts = now();
     let job = s.jobs[id];
@@ -1244,8 +1255,12 @@ function createRepairPipeline(dir, {
     let dispatchNote = kind === "improvement"
       ? "Proposal saved and awaiting explicit owner approval before dispatch."
       : "Saved locally; set RW_REPAIR_DISPATCH_TOKEN in Railway for live GitHub dispatch.";
+    const ownerApproval = job.requiresOwnerApproval && ownerAutomation
+      ? ownerAutomation.buildPrioritySummary().approvals.find(a => a.id === job.approvalId)
+      : null;
+    const ownerGateBlocked = job.requiresOwnerApproval && !(ownerApproval?.status === "approved" && ownerApproval.executionState !== "invalidated_changed");
     const withinBudget = s.dailyDispatches < maxDailyDispatches && s.dailyCostUsd < dailyCostCeilingUsd && (s.monthlyCostUsd || 0) < monthlyCostCeilingUsd;
-    if (kind !== "improvement" && autoDispatch && gh.configured) {
+    if (kind !== "improvement" && autoDispatch && gh.configured && !ownerGateBlocked) {
       if (!withinBudget) {
         dispatchNote = "Saved locally; dispatch paused by daily/monthly repair budget or dispatch limit.";
         pushHistory(job, job.state, dispatchNote);

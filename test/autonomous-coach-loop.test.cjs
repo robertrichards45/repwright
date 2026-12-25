@@ -22,6 +22,7 @@ test("adaptive virtual-customer cycle records bounded quality metrics and routes
       runVirtualCustomers: async () => ({
         generatedConversations: 1, completedConversations: 1, turns: 4,
         metrics: { understanding: .8, execution: .5, complexity: .7, context: .9, memory: .8, coaching: .6, nutrition: .7, personality: .9, proactive: .5, customerExperience: .6 },
+        performance: { coachResponseLatencyMs: 420, p95CoachResponseLatencyMs: 510, apiCostPerWorkoutUsd: .03, measuredCoachResponses: 4 },
         frustrationRate: .25, verifiedDefects: 1, costUsd: .03, evaluator: "independent-evaluator-v1", customerModel: "virtual-customer-v1",
         findings: [{ verified: true, code: "coach.insight.generic", severity: "normal", feature: "coach", scenario: "indirect progress question", expectedBehavior: "Give a specific evidence-based insight.", regressionTest: "test/virtual-customer-regression.test.cjs" }],
       }),
@@ -41,6 +42,9 @@ test("adaptive virtual-customer cycle records bounded quality metrics and routes
     assert.equal(result.state.metrics.measurements.baseline.naturalLanguageUnderstanding, .8);
     assert.equal(result.state.metrics.measurements.latest.complexRequestExecution, .6);
     assert.equal(result.state.metrics.measurements.delta.voiceQualityResponsiveness, null);
+    assert.equal(result.state.metrics.performance.baseline.coachResponseLatencyMs, 420);
+    assert.equal(result.state.metrics.performance.latest.apiCostPerWorkoutUsd, .03);
+    assert.equal(result.state.metrics.performance.delta.p95CoachResponseLatencyMs, 0);
     assert.equal(result.state.findings[0].scenario, "indirect progress question");
     assert.equal(Object.hasOwn(result.state.findings[0], "transcript"), false);
     assert.equal(Object.hasOwn(result.state.findings[0], "prompt"), false);
@@ -143,6 +147,18 @@ test("structured virtual-customer responses request JSON and recover once from m
   assert.equal(result.completedConversations, 1);
   assert.equal(customerCalls, 2);
   assert.ok(seen.every(([, json]) => json?.type === "json_schema" && json.strict === true));
+});
+
+test("virtual-customer runs measure real Coach latency and per-workout API cost", async () => {
+  const customer = { name: "customer", complete: async () => ({ goal: "Review my workout", firstMessage: "Can you review today's workout?", capability: "workout_analysis", style: "curious" }) };
+  const coach = { name: "coach", complete: async () => { await new Promise(resolve => setTimeout(resolve, 4)); return "I reviewed the workout and found one actionable change."; } };
+  const evaluator = { name: "evaluator", complete: async () => ({ pass: true, done: true, frustrated: false, scores: { understanding: .8, execution: .8, complexity: .8, context: .8, memory: .8, coaching: .8, nutrition: .8, personality: .8, proactive: .8, customerExperience: .8 }, defect: null }) };
+  const result = await runVirtualCustomerBatch({ customerModel: customer, coachModel: coach, evaluatorModel: evaluator, count: 1, maxTurns: 1, budgetUsd: 1 });
+  assert.equal(result.completedConversations, 1);
+  assert.equal(result.performance.measuredCoachResponses, 1);
+  assert.ok(result.performance.coachResponseLatencyMs >= 1);
+  assert.ok(result.performance.p95CoachResponseLatencyMs >= result.performance.coachResponseLatencyMs);
+  assert.equal(result.performance.apiCostPerWorkoutUsd, 0);
 });
 
 test("evaluator score scale is explicit and rejects out-of-range output", async () => {

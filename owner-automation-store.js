@@ -63,7 +63,7 @@ function stableRefHash(ref) {
   })).digest("hex").slice(0, 16);
 }
 
-function createOwnerAutomationStore(dir, { now = () => Date.now(), warn = () => {} } = {}) {
+function createOwnerAutomationStore(dir, { now = () => Date.now(), warn = () => {}, notificationAdapter = null } = {}) {
   const file = dir && path.isAbsolute(dir) ? path.join(dir, "owner-automation.json") : null;
   let state = null;
 
@@ -71,6 +71,8 @@ function createOwnerAutomationStore(dir, { now = () => Date.now(), warn = () => 
     return {
       version: 1,
       approvals: [],
+      notifications: [],
+      notificationPrefs: { pushEnabled: true, emailEnabled: false },
       alertsAck: {},
       feedbackItems: [],
       feedbackSources: {
@@ -103,6 +105,8 @@ function createOwnerAutomationStore(dir, { now = () => Date.now(), warn = () => 
           ...defaultState(),
           ...parsed,
           feedbackSources: { ...defaultState().feedbackSources, ...(parsed.feedbackSources || {}) },
+          notificationPrefs: { ...defaultState().notificationPrefs, ...(parsed.notificationPrefs || {}) },
+          notifications: Array.isArray(parsed.notifications) ? parsed.notifications : [],
         };
       }
     } catch {}
@@ -127,6 +131,83 @@ function createOwnerAutomationStore(dir, { now = () => Date.now(), warn = () => 
     load();
     state.auditLog.push({ at: now(), ...entry });
     if (state.auditLog.length > 500) state.auditLog = state.auditLog.slice(-500);
+  }
+
+  function queueNotification({ key, channel = "push", kind = "approval", title, body, approvalId = null, severity = "normal" } = {}) {
+    load();
+    if (!["push", "email"].includes(channel) || !key) return { ok: false, error: "Invalid notification." };
+    if (channel === "push" && state.notificationPrefs?.pushEnabled === false) return { ok: true, skipped: true, reason: "push_disabled" };
+    if (channel === "email" && state.notificationPrefs?.emailEnabled !== true) return { ok: true, skipped: true, reason: "email_disabled" };
+    const existing = state.notifications.find(n => n.key === key && n.channel === channel);
+    if (existing) return { ok: true, notification: existing, duplicate: true };
+    const notification = {
+      id: `ntf_${now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`,
+      key, channel, kind, approvalId,
+      title: redactPII(title || "BeyondRep owner notification", 120),
+      body: redactPII(body || "", 500),
+      severity: ["critical", "high", "normal"].includes(severity) ? severity : "normal",
+      createdAt: now(), status: "queued", attempts: 0, deliveredAt: null, lastError: null,
+    };
+    state.notifications.unshift(notification);
+    if (state.notifications.length > 500) state.notifications = state.notifications.slice(0, 500);
+    appendAudit({ type: "owner_notification_queued", id: notification.id, key, channel, kind });
+    const wr = save();
+    if (!wr.ok) return wr;
+    if (notificationAdapter && typeof notificationAdapter.send === "function") {
+      notification.attempts += 1;
+      Promise.resolve(notificationAdapter.send({
+        channel,
+        idempotencyKey: key,
+        payload: { title: notification.title, body: notification.body, severity: notification.severity, kind, approvalId, notificationId: notification.id },
+      })).then(result => {
+        load();
+        const current = state.notifications.find(n => n.id === notification.id);
+        if (!current) return;
+        if (result?.ok) { current.status = "delivered"; current.deliveredAt = now(); current.lastError = null; }
+        else { current.status = result?.status === "unconfigured" ? "queued_unconfigured" : "failed"; current.lastError = redactPII(result?.error || result?.status || "delivery failed", 160); }
+        appendAudit({ type: "owner_notification_delivery", id: current.id, status: current.status });
+        save();
+      }).catch(error => {
+        load();
+        const current = state.notifications.find(n => n.id === notification.id);
+        if (current) { current.status = "failed"; current.lastError = redactPII(error?.message || "delivery failed", 160); appendAudit({ type: "owner_notification_delivery", id: current.id, status: current.status }); save(); }
+      });
+    } else {
+      notification.status = "queued_unconfigured";
+      save();
+    }
+    return { ok: true, notification };
+  }
+
+  function notifyApproval(approval, event = "created") {
+    if (!approval) return { ok: false, error: "Approval required." };
+    const label = event === "created" ? "Owner approval required" : event === "approved" ? "Approved repair is resuming" : event === "rejected" ? "Repair approval denied" : "Repair approval update";
+    const payload = {
+      key: `approval:${approval.id}:${event}`,
+      kind: "approval",
+      approvalId: approval.id,
+      severity: approval.severity,
+      title: `${label}: ${approval.title}`,
+      body: `${approval.whatHappened || "A repair requires attention."} Proposed correction: ${approval.proposedCorrection || "Review in Owner Center."} Estimated cost: $${Number(approval.estimatedCostUsd || 0).toFixed(2)}.`,
+    };
+    const push = queueNotification(payload);
+    queueNotification({ ...payload, channel: "email", key: `${payload.key}:email` });
+    return push;
+  }
+
+  function notifyRepairOutcome({ approvalId = null, jobId = "", title = "Repair", event = "deployed", detail = "" } = {}) {
+    const label = event === "deployed" ? "Approved repair deployed" : event === "failed" ? "Approved repair failed" : "Approved repair rolled back";
+    const payload = {
+      key: `repair:${jobId || approvalId || title}:${event}`,
+      kind: "repair_outcome",
+      approvalId,
+      severity: event === "deployed" ? "normal" : "critical",
+      title: `${label}: ${title}`,
+      body: `${detail || "Open Owner Center for the verified repair result."}`,
+    };
+    const push = queueNotification(payload);
+    queueNotification({ ...payload, channel: "email", key: `${payload.key}:email` });
+    return push;
   }
 
   function createApproval(payload = {}) {
@@ -177,7 +258,9 @@ function createOwnerAutomationStore(dir, { now = () => Date.now(), warn = () => 
     if (state.approvals.length > 200) state.approvals = state.approvals.slice(0, 200);
     appendAudit({ type: "approval_created", id: approval.id, severity: approval.severity, title: approval.title });
     const wr = save();
-    return wr.ok ? { ok: true, approval } : wr;
+    if (!wr.ok) return wr;
+    notifyApproval(approval, "created");
+    return { ok: true, approval };
   }
 
   function decideApproval(id, { decision, reason = "", actor = "owner" } = {}) {
@@ -204,8 +287,11 @@ function createOwnerAutomationStore(dir, { now = () => Date.now(), warn = () => 
       approve: "approved",
       reject: "rejected",
       defer: "deferred",
-      request_details: "details_requested",
-      request_investigation: "investigation_requested",
+      // Details/investigation are requests, not terminal decisions. Keep the
+      // approval actionable so the owner can approve it after reviewing the
+      // additional evidence.
+      request_details: "pending",
+      request_investigation: "pending",
     };
     approval.status = statusMap[decision];
     if (decision === "approve") {
@@ -217,10 +303,14 @@ function createOwnerAutomationStore(dir, { now = () => Date.now(), warn = () => 
       approval.executionState = "deferred";
       approval.reminderDueAt = ts + DEFAULT_REMINDER_MS;
     }
+    if (decision === "request_details") approval.detailsRequestedAt = ts;
+    if (decision === "request_investigation") approval.investigationRequestedAt = ts;
     approval.decisionHistory.push({ at: ts, decision, reason: redactPII(reason, 240), actor: redactPII(actor, 60) });
     appendAudit({ type: "approval_decided", id, decision, status: approval.status });
     const wr = save();
-    return wr.ok ? { ok: true, approval } : wr;
+    if (!wr.ok) return wr;
+    if (["approve", "reject"].includes(decision)) notifyApproval(approval, decision === "approve" ? "approved" : "rejected");
+    return { ok: true, approval };
   }
 
   function updateExecutionState(id, executionState, note = "") {
@@ -233,7 +323,11 @@ function createOwnerAutomationStore(dir, { now = () => Date.now(), warn = () => 
     approval.executionUpdatedAt = now();
     appendAudit({ type: "approval_execution", id, executionState });
     const wr = save();
-    return wr.ok ? { ok: true, approval } : wr;
+    if (!wr.ok) return wr;
+    if (executionState === "verified_complete") notifyRepairOutcome({ approvalId: id, title: approval.title, event: "deployed", detail: approval.executionNote });
+    if (executionState === "failed") notifyRepairOutcome({ approvalId: id, title: approval.title, event: "failed", detail: approval.executionNote });
+    if (executionState === "rolled_back") notifyRepairOutcome({ approvalId: id, title: approval.title, event: "rolled_back", detail: approval.executionNote });
+    return { ok: true, approval };
   }
 
   function acknowledgeAlert(alertId) {
@@ -403,6 +497,13 @@ function createOwnerAutomationStore(dir, { now = () => Date.now(), warn = () => 
       pushNotificationRequired: unackedCritical.length > 0 || overdueApprovals.length > 0,
       alerts,
       approvals: state.approvals.slice(0, 30),
+      notifications: {
+        configured: notificationAdapter?.configured || { push: false, email: false },
+        pending: state.notifications.filter(n => ["queued", "queued_unconfigured"].includes(n.status)).length,
+        delivered: state.notifications.filter(n => n.status === "delivered").length,
+        failed: state.notifications.filter(n => n.status === "failed").length,
+        recent: state.notifications.slice(0, 30),
+      },
       feedbackMonitor: {
         totalItems: state.feedbackItems.length,
         criticalCount: escalatedFeedback.length,
@@ -451,6 +552,13 @@ function createOwnerAutomationStore(dir, { now = () => Date.now(), warn = () => 
     buildPrioritySummary,
     getDashboardPrefs,
     saveDashboardPrefs,
+    setNotificationPrefs: patch => {
+      load();
+      state.notificationPrefs = { ...state.notificationPrefs, pushEnabled: patch?.pushEnabled !== false, emailEnabled: patch?.emailEnabled === true };
+      const wr = save();
+      return wr.ok ? { ok: true, notificationPrefs: state.notificationPrefs } : wr;
+    },
+    notifyRepairOutcome,
     getRegressionRegistry: () => ({ ...load().regressionRegistry }),
   };
 }

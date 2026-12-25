@@ -107,6 +107,7 @@ async function runVirtualCustomerBatch({ customerModel, coachModel, evaluatorMod
   const scores = emptyScores();
   const counts = Object.fromEntries(Object.keys(scores).map(k => [k, 0]));
   let generated = 0, completed = 0, turns = 0, frustrated = 0, costUsd = 0;
+  const coachLatencySamples = [];
   const failures = [];
   const noteFailure = reason => {
     const label = safe(reason, 120) || "model_failure";
@@ -114,7 +115,12 @@ async function runVirtualCustomerBatch({ customerModel, coachModel, evaluatorMod
   };
   const findings = [];
   const usage = event => { const u = event?.usage || {}; costUsd += Math.min(.25, ((Number(u.input_tokens || u.prompt_tokens) || 0) + (Number(u.output_tokens || u.completion_tokens) || 0)) / 1000000 * .5); };
-  const invoke = async (adapter, system, messages, options = {}) => adapter.complete({ system, messages, maxTokens: options.maxTokens || 500, json: options.json || false, onUsage: usage });
+  const invoke = async (adapter, system, messages, options = {}) => {
+    const startedAt = Date.now();
+    const value = await adapter.complete({ system, messages, maxTokens: options.maxTokens || 500, json: options.json || false, onUsage: usage });
+    if (options.measure === "coach") coachLatencySamples.push(Math.max(0, Date.now() - startedAt));
+    return value;
+  };
   const blocked = reason => ({ skipped: true, reason, generatedConversations: generated, completedConversations: completed, turns, costUsd: Math.min(100, costUsd), failures: failures.length, failureReasons: failures, metrics: emptyScores(), evaluator: evaluatorModel.name, customerModel: customerModel.name });
   const ask = async (adapter, system, messages, options = {}, reason = "model_failure") => {
     let lastError;
@@ -167,7 +173,7 @@ async function runVirtualCustomerBatch({ customerModel, coachModel, evaluatorMod
         `Customer capability under test: ${safe(profile.capability || "mixed", 60)}. Customer style: ${safe(profile.style || "natural", 40)}.`,
         applicationState,
         "Do not claim an action was saved unless the supplied state or tool result confirms it.",
-      ].join(" "), messages, { maxTokens: 1200 }, "coach_model_incomplete");
+      ].join(" "), messages, { maxTokens: 1200, measure: "coach" }, "coach_model_incomplete");
       if (!coachResponse.ok || !String(coachResponse.value || "").trim()) { noteFailure(coachResponse.reason || "coach_invalid_output"); break; }
       lastCoach = String(coachResponse.value).slice(0, 3000);
       messages.push({ role: "assistant", content: lastCoach });
@@ -199,10 +205,18 @@ async function runVirtualCustomerBatch({ customerModel, coachModel, evaluatorMod
   }
   const uniqueFindings = [...new Map(findings.map(f => [`${f.code}|${f.scenario}`, f])).values()];
   const metrics = Object.fromEntries(Object.keys(scores).map(k => [k, counts[k] ? scores[k] / counts[k] : null]));
+  const orderedLatency = [...coachLatencySamples].sort((a, b) => a - b);
+  const percentile = (values, fraction) => values.length ? values[Math.min(values.length - 1, Math.ceil(values.length * fraction) - 1)] : null;
+  const performance = {
+    coachResponseLatencyMs: coachLatencySamples.length ? coachLatencySamples.reduce((sum, value) => sum + value, 0) / coachLatencySamples.length : null,
+    p95CoachResponseLatencyMs: percentile(orderedLatency, .95),
+    apiCostPerWorkoutUsd: completed ? costUsd / completed : null,
+    measuredCoachResponses: coachLatencySamples.length,
+  };
   if (completed === 0 && failures.length) return blocked(failures[0]);
   return {
     generatedConversations: generated, completedConversations: completed, turns,
-    metrics, frustrationRate: generated ? frustrated / generated : null,
+    metrics, performance, frustrationRate: generated ? frustrated / generated : null,
     defectsDiscovered: uniqueFindings.length, verifiedDefects: uniqueFindings.length, findings: uniqueFindings.slice(0, 20),
     failures: failures.length,
     failureReasons: failures,
