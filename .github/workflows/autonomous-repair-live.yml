@@ -23,6 +23,11 @@ on:
         description: "Sanitized root-cause evidence"
         required: false
         type: string
+      priority:
+        description: "Repair priority"
+        required: false
+        default: "normal"
+        type: string
   repository_dispatch:
     types: [autonomous-repair]
 
