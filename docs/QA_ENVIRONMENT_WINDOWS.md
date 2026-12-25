@@ -44,3 +44,25 @@ Scripts default some paths to Linux `/tmp`; on Windows set `UI_AUDIT_OUT` to a r
 | 2026-12-24 | Touch targets, 200% zoom clipping, reduced motion, keyboard focus | PASS (same suite run) |
 | 2026-12-24 | Firefox browser present in Playwright cache | verified (`firefox-1538`) |
 | 2026-12-24 | Lighthouse | installed, version 13.9.1 printed; app audit pending |
+| 2026-12-24 | `tools\ui_audit.py --only dark-390` (screen geometry audit, all views) | PASS — zero defects (`{}` summary); needs `UI_AUDIT_OUT` on Windows |
+| 2026-12-24 | `test\workflow_efficiency_accept.py` (new) against branch code | PASS — all checks green |
+
+## Workflow efficiency findings (2026-12-24)
+
+New suite `test\workflow_efficiency_accept.py` counts real taps for the owner-prioritised flows and pins them to
+ceilings, with persisted readback for every write. Measured today, on branch `qa/windows-toolchain-a11y-main`:
+
+| Flow | Measured taps | Ceiling |
+| --- | --- | --- |
+| Resume an active workout from Today | 1 | 2 |
+| Log a completed strength set on Train | 1 | 2 |
+| Log water on Nutrition | 1 | 1 |
+| Save a manual meal on Nutrition | 1 | 3 |
+
+Discoverability guards also passed: exercise substitution (`swapEx`), time/equipment adjustment (`adjust`),
+quick set log (`quickLog`), per-set completion (`doneSet`) and add-set (`addSet`) are all visible directly on the
+active workout screen, and the tab bar sits 63px deep in the bottom one-handed band (ceiling 140px).
+
+Conclusion: the prioritised workflows are already at their minimum tap counts, so no app-code change is warranted
+on this lane. The suite is the improvement: any future change that adds a tap, hides one of those entry points, or
+stops persisting a write now fails this acceptance file.
