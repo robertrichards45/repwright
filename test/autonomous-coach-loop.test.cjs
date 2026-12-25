@@ -139,7 +139,7 @@ test("structured virtual-customer responses request JSON and recover once from m
   const result = await runVirtualCustomerBatch({ customerModel: customer, coachModel: coach, evaluatorModel: evaluator, count: 1, maxTurns: 1, budgetUsd: 1 });
   assert.equal(result.completedConversations, 1);
   assert.equal(customerCalls, 2);
-  assert.ok(seen.every(([, json]) => json === true));
+  assert.ok(seen.every(([, json]) => json?.type === "json_schema" && json.strict === true));
 });
 
 test("campaign progress is durable and resumes in bounded batches", async () => {

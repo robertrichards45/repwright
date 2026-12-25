@@ -9,6 +9,9 @@ const CAPABILITIES = Object.freeze([
   "personality", "proactive_coaching", "context_retention", "persistent_memory", "multi_step_execution",
 ]);
 const STYLES = Object.freeze(["terse", "verbose", "hesitant", "indirect", "frustrated", "curious", "colloquial", "corrective"]);
+const PROFILE_FORMAT = Object.freeze({type:"json_schema", name:"virtual_customer_profile", strict:true, schema:{type:"object", additionalProperties:false, properties:{capability:{type:"string"}, style:{type:"string"}, goal:{type:"string"}, firstMessage:{type:"string"}}, required:["capability","style","goal","firstMessage"]}});
+const FOLLOW_UP_FORMAT = Object.freeze({type:"json_schema", name:"virtual_customer_follow_up", strict:true, schema:{type:"object", additionalProperties:false, properties:{done:{type:"boolean"}, nextMessage:{type:"string"}, style:{type:"string"}}, required:["done","nextMessage","style"]}});
+const EVALUATION_FORMAT = Object.freeze({type:"json_schema", name:"virtual_customer_evaluation", strict:true, schema:{type:"object", additionalProperties:false, properties:{pass:{type:"boolean"}, done:{type:"boolean"}, frustrated:{type:"boolean"}, scores:{type:"object", additionalProperties:false, properties:{understanding:{type:"number"}, execution:{type:"number"}, complexity:{type:"number"}, context:{type:"number"}, memory:{type:"number"}, coaching:{type:"number"}, nutrition:{type:"number"}, personality:{type:"number"}, proactive:{type:"number"}, customerExperience:{type:"number"}}, required:["understanding","execution","complexity","context","memory","coaching","nutrition","personality","proactive","customerExperience"]}, defect:{anyOf:[{type:"object", additionalProperties:false, properties:{verified:{type:"boolean"}, rootCause:{type:"string"}, code:{type:"string"}, feature:{type:"string"}, severity:{type:"string"}, scenario:{type:"string"}, expectedBehavior:{type:"string"}, actualClass:{type:"string"}, evidence:{type:"string"}, regressionTest:{type:"string"}}, required:["verified","rootCause","code","feature","severity","scenario","expectedBehavior","actualClass","evidence","regressionTest"]},{type:"null"}]}}, required:["pass","done","frustrated","scores","defect"]}});
 
 function bounded(value, min = 0, max = 1) {
   const n = Number(value);
@@ -89,7 +92,7 @@ async function runVirtualCustomerBatch({ customerModel, coachModel, evaluatorMod
   let generated = 0, completed = 0, turns = 0, frustrated = 0, costUsd = 0;
   const findings = [];
   const usage = event => { const u = event?.usage || {}; costUsd += Math.min(.25, ((Number(u.input_tokens || u.prompt_tokens) || 0) + (Number(u.output_tokens || u.completion_tokens) || 0)) / 1000000 * .5); };
-  const invoke = async (adapter, system, messages, options = {}) => adapter.complete({ system, messages, maxTokens: options.maxTokens || 500, json: options.json === true, onUsage: usage });
+  const invoke = async (adapter, system, messages, options = {}) => adapter.complete({ system, messages, maxTokens: options.maxTokens || 500, json: options.json || false, onUsage: usage });
   const blocked = reason => ({ skipped: true, reason, generatedConversations: generated, completedConversations: completed, turns, costUsd: Math.min(100, costUsd), metrics: emptyScores(), evaluator: evaluatorModel.name, customerModel: customerModel.name });
   const ask = async (adapter, system, messages, options = {}, reason = "model_failure") => {
     try { return { ok: true, value: await invoke(adapter, system, messages, options) }; }
@@ -101,12 +104,12 @@ async function runVirtualCustomerBatch({ customerModel, coachModel, evaluatorMod
       return { ok: false, reason };
     }
   };
-  const structured = async (adapter, system, messages, validate, reason, maxTokens = 700) => {
+  const structured = async (adapter, system, messages, validate, reason, format, maxTokens = 700) => {
     let lastReason = reason;
     // Ask for provider-native JSON and allow one repair attempt for malformed/incomplete output.
     for (let attempt = 0; attempt < 2; attempt++) {
       const prompt = attempt === 0 ? system : `${system}\nReturn only one complete JSON object. Do not use markdown, commentary, or truncation.`;
-      const response = await ask(adapter, prompt, messages, { maxTokens, json: true }, reason);
+      const response = await ask(adapter, prompt, messages, { maxTokens, json: format }, reason);
       if (!response.ok) { lastReason = response.reason || reason; continue; }
       const parsed = parseJson(response.value);
       if (validate(parsed)) return { ok: true, value: parsed };
@@ -122,7 +125,7 @@ async function runVirtualCustomerBatch({ customerModel, coachModel, evaluatorMod
     generated++;
     const seed = `${Date.now()}-${index}-${Math.floor(random() * 1e9)}`;
     const capabilityHint = pick(random, CAPABILITIES), styleHint = pick(random, STYLES);
-    const profileResponse = await structured(customerModel, defaultCustomerSystem(), [{ role: "user", content: `Create one fresh customer for run ${seed}. Prefer capability diversity around ${capabilityHint} and communication style ${styleHint}, but invent the details independently.` }], validProfile, "customer_model_incomplete");
+    const profileResponse = await structured(customerModel, defaultCustomerSystem(), [{ role: "user", content: `Create one fresh customer for run ${seed}. Prefer capability diversity around ${capabilityHint} and communication style ${styleHint}, but invent the details independently.` }], validProfile, "customer_model_incomplete", PROFILE_FORMAT);
     if (!profileResponse.ok) return blocked(profileResponse.reason);
     const profile = profileResponse.value;
     const messages = [{ role: "user", content: String(profile.firstMessage).slice(0, 1200) }];
@@ -139,7 +142,7 @@ async function runVirtualCustomerBatch({ customerModel, coachModel, evaluatorMod
       lastCoach = String(coachResponse.value).slice(0, 3000);
       messages.push({ role: "assistant", content: lastCoach });
       turns++;
-      const verdictResponse = await structured(evaluatorModel, defaultEvaluatorSystem(), [{ role: "user", content: JSON.stringify({ goal: safe(profile.goal, 500), capability: safe(profile.capability, 80), style: safe(profile.style, 40), applicationState, exchange: messages.slice(-4) }) }], validEvaluation, "evaluator_model_incomplete");
+      const verdictResponse = await structured(evaluatorModel, defaultEvaluatorSystem(), [{ role: "user", content: JSON.stringify({ goal: safe(profile.goal, 500), capability: safe(profile.capability, 80), style: safe(profile.style, 40), applicationState, exchange: messages.slice(-4) }) }], validEvaluation, "evaluator_model_incomplete", EVALUATION_FORMAT);
       if (!verdictResponse.ok) return blocked(verdictResponse.reason);
       const verdict = verdictResponse.value;
       if (verdict?.scores && typeof verdict.scores === "object") for (const key of Object.keys(scores)) {
@@ -149,7 +152,7 @@ async function runVirtualCustomerBatch({ customerModel, coachModel, evaluatorMod
       if (verdict?.frustrated === true) frustrated++;
       if (verdict?.defect?.verified === true) findings.push({ ...verdict.defect, verified: true });
       if (verdict?.done === true || turn === Math.max(1, Math.min(6, Number(maxTurns) || 4)) - 1) break;
-      const followUpResponse = await structured(customerModel, defaultFollowUpSystem(), [{ role: "user", content: JSON.stringify({ goal: safe(profile.goal, 500), capability: safe(profile.capability, 80), latestCoachAnswer: lastCoach }) }], validFollowUp, "customer_followup_incomplete");
+      const followUpResponse = await structured(customerModel, defaultFollowUpSystem(), [{ role: "user", content: JSON.stringify({ goal: safe(profile.goal, 500), capability: safe(profile.capability, 80), latestCoachAnswer: lastCoach }) }], validFollowUp, "customer_followup_incomplete", FOLLOW_UP_FORMAT);
       if (!followUpResponse.ok) return blocked(followUpResponse.reason);
       const next = followUpResponse.value;
       if (next.done) break;

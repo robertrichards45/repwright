@@ -56,7 +56,7 @@ async function requestCompletion(provider, {system, messages, maxTokens, json = 
       max_output_tokens:maxTokens,
       store:false
     };
-    if (json) body.text = {format:{type:"json_object"}};
+    if (json) body.text = {format: typeof json === "object" ? json : {type:"json_object"}};
     if (Array.isArray(tools) && tools.length) body.tools = tools;
   } else {
     headers["x-api-key"] = provider.key;

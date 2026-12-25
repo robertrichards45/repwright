@@ -46,6 +46,16 @@ test("OpenAI meal photos use vision input and JSON mode", async () => {
   });
 });
 
+test("OpenAI Responses structured schema format is forwarded without falling back to legacy JSON mode", async () => {
+  const provider = selectProvider({OPENAI_API_KEY:"fixture"});
+  const format = {type:"json_schema", name:"fixture", strict:true, schema:{type:"object", additionalProperties:false, properties:{ok:{type:"boolean"}}, required:["ok"]}};
+  await requestCompletion(provider, {system:"Return the schema.", messages:[{role:"user", content:"ok"}], maxTokens:100, json:format}, async (_, req) => {
+    const body = JSON.parse(req.body);
+    assert.deepEqual(body.text.format, format);
+    return Response.json(result);
+  });
+});
+
 test("incomplete responses and provider outages report explicit errors", async () => {
   const provider = selectProvider({OPENAI_API_KEY:"fixture"});
   const options = {system:"", messages:[{role:"user", content:"Hi"}], maxTokens:100};
