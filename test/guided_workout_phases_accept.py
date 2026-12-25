@@ -1613,8 +1613,9 @@ async def main():
         await start_prescribed_voice()
         played=await phase_page.evaluate("window.phaseSpeech")
         assert len(played)==1 and played[0]["voice"]=="Installed test voice", played
-        # Naming the warm-up's movements comes with the warm-up changes in #1174, not in this branch.
-        assert "optional target is 3 minutes" in played[0]["text"] and "Private fixture" not in played[0]["text"], played
+        # Current warm-up guidance names the planned movement and exact target.
+        # The private note remains review-only and must never leak into spoken guidance.
+        assert "stationary bike" in played[0]["text"] and "3 minutes" in played[0]["text"] and "Private fixture" not in played[0]["text"], played
         assert "start warm-up" in played[0]["text"] and "skip warm-up" in played[0]["text"], played
         await phase_page.evaluate("()=>{window.phaseSpeech=[]}")
         await phase_page.get_by_role("button",name="Talk to Coach",exact=True).first.click()
@@ -1659,7 +1660,7 @@ async def main():
         await start_prescribed_voice("planned cool-down")
         played=await phase_page.evaluate("window.phaseSpeech")
         assert len(played)==1 and played[0]["voice"]=="Installed test voice", played
-        assert "optional target is 4 minutes" in played[0]["text"]
+        assert "4 minutes" in played[0]["text"] and "planned cool-down" in played[0]["text"]
         assert not await phase_page.evaluate("()=>window.__rw.state.ACTIVE.phaseTimer")
         assert not outbound,outbound
         # With cloud voice available and consented, the private command still never goes online.
