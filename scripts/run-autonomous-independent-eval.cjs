@@ -11,8 +11,8 @@ async function main() {
   let result = null;
   const attempts = [];
   for (let attempt = 0; attempt < 2; attempt++) {
-    result = await runVirtualCustomerBatch({ customerModel: customer, coachModel: coach, evaluatorModel: evaluator, count: 1, maxTurns: 1, budgetUsd: 0.2, applicationState: `${applicationState} Recovery attempt ${attempt + 1}.` });
-    attempts.push({ completed: result.completedConversations, turns: result.turns, failures: result.failures || 0, verifiedDefects: result.verifiedDefects || 0, costUsd: result.costUsd });
+    result = await runVirtualCustomerBatch({ customerModel: customer, coachModel: coach, evaluatorModel: evaluator, count: 1, maxTurns: 2, budgetUsd: 0.3, applicationState: `${applicationState} Recovery attempt ${attempt + 1}.` });
+    attempts.push({ completed: result.completedConversations, turns: result.turns, failures: result.failures || 0, failureReasons: (result.failureReasons || []).map(reason => String(reason).slice(0, 120)), verifiedDefects: result.verifiedDefects || 0, costUsd: result.costUsd });
     if (!result.skipped && result.completedConversations >= 1 && !result.failures && !(result.verifiedDefects > 0)) break;
   }
   console.log(JSON.stringify({ ...attempts.at(-1), attempts }));
