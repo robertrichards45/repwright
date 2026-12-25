@@ -137,7 +137,7 @@ async function runVirtualCustomerBatch({ customerModel, coachModel, evaluatorMod
         `Customer capability under test: ${safe(profile.capability || "mixed", 60)}. Customer style: ${safe(profile.style || "natural", 40)}.`,
         applicationState,
         "Do not claim an action was saved unless the supplied state or tool result confirms it.",
-      ].join(" "), messages, {}, "coach_model_incomplete");
+      ].join(" "), messages, { maxTokens: 1200 }, "coach_model_incomplete");
       if (!coachResponse.ok || !String(coachResponse.value || "").trim()) return blocked(coachResponse.reason || "coach_invalid_output");
       lastCoach = String(coachResponse.value).slice(0, 3000);
       messages.push({ role: "assistant", content: lastCoach });
