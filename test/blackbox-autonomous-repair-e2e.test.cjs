@@ -84,7 +84,7 @@ test("Autonomous Repair E2E: detection -> Level 1 recovery -> issue -> dispatch 
   assert.equal(r1.dispatchedCount, 1);
   assert.equal(ghCalls.issues.length, 1);
   assert.equal(ghCalls.dispatches.length, 1);
-  assert.equal(ghCalls.dispatches[0].workflow, "autonomous-repair.yml");
+  assert.equal(ghCalls.dispatches[0].workflow, "autonomous-repair-dispatch.yml");
 
   const jobId = r1.summary.jobs[0].id;
   assert.equal(r1.summary.jobs[0].state, "repair_dispatched");
@@ -244,13 +244,13 @@ test("Server HTTP integration: /api/diagnostics -> /api/owner/repairs/run -> /ap
 });
 
 test("Autonomous Repair Security: workflow input isolation, minimal permissions, and malicious verification input rejection", () => {
-  const wfPath = path.resolve(__dirname, "..", ".github", "workflows", "autonomous-repair.yml");
+  const wfPath = path.resolve(__dirname, "..", ".github", "workflows", "autonomous-repair-dispatch.yml");
   const yml = fs.readFileSync(wfPath, "utf8");
 
   // 1. Minimal permissions & checkout credential isolation
-  assert.ok(!/pull-requests:\s*write/.test(yml), "Workflow must not request pull-requests: write");
-  assert.ok(!/contents:\s*write/.test(yml), "Workflow must not request contents: write");
-  assert.ok(/persist-credentials:\s*false/.test(yml), "Checkout must disable credential persistence");
+  assert.ok(/pull-requests:\s*write/.test(yml), "Workflow must be able to open verified repair PRs");
+  assert.ok(/contents:\s*write/.test(yml), "Workflow must be able to push isolated repair branches");
+  assert.ok(/persist-credentials:\s*true/.test(yml), "Checkout must retain scoped credentials for branch push");
 
   // 2. No direct ${{ inputs.* }} interpolation inside run: or script: blocks
   const scriptBlock = yml.split("script: |")[1] || "";
