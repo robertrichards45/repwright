@@ -71,7 +71,7 @@ jobs:
         if: env.EXISTING_BRANCH != ''
         run: |
           git fetch origin main --depth=1
-          git checkout origin/main -- scripts/run-autonomous-independent-eval.cjs scripts/check-ios-bridge.cjs
+          git checkout origin/main -- scripts/run-autonomous-independent-eval.cjs scripts/check-ios-bridge.cjs autonomous-virtual-customers.js
       - name: Run repair agent
         id: repair
         if: env.EXISTING_BRANCH == ''
