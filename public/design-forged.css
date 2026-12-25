@@ -162,6 +162,8 @@ main .studio-hero h1:not(:has(*)),main .studio-hero h2{background:linear-gradien
   min-height: 44px !important;
   height: 44px !important;
   padding-block: 0 !important;
+  min-width: 48px !important;
+  padding-inline: 12px !important;
 }
 
 .settings-page [id^="settings"],.settings-page h3[tabindex]{scroll-margin-top:calc(var(--hdr-h,64px) + 72px)}
