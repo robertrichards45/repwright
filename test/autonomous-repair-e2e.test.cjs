@@ -524,6 +524,38 @@ test("HTTP security & validation: /api/owner/repairs/github-maintenance rejects 
   }
 });
 
+test("pending confirmed autonomous defects are dispatched by the durable repair reconciler", async () => {
+  const diagDir = makeTmpDir("rw-pending-dispatch-");
+  const dispatches = [];
+  const gh = {
+    configured: true,
+    async createIssue({ title }) { return { ok: true, issueNumber: 1400 + dispatches.length, issueUrl: `https://github.com/robertrichards45/repwright/issues/${1400 + dispatches.length}`, title }; },
+    async dispatchWorkflow(payload) { dispatches.push(payload); return { ok: true, runId: `pending-${dispatches.length}` }; },
+  };
+  try {
+    const pipe = createRepairPipeline(diagDir, { github: gh, maxConcurrentJobs: 3 });
+    const created = await pipe.submitDeveloperIssue({
+      title: "Confirmed autonomous repair waiting for dispatch",
+      category: "coach",
+      description: "A confirmed Coach execution defect was queued while the remote agent switch was disabled.",
+      expected: "The requested action is persisted and confirmed.",
+      actual: "The action was not persisted.",
+      autonomous: true,
+      confirmed: true,
+    }, { autoDispatch: false });
+    assert.equal(created.state, "investigating");
+    const pending = await pipe.dispatchPendingRepairs();
+    assert.equal(pending.attempted, 1);
+    assert.equal(pending.dispatchedCount, 1);
+    assert.equal(dispatches.length, 1);
+    assert.equal(pipe.summary().lifecycle.repairsAssigned, 1);
+    const again = await pipe.dispatchPendingRepairs();
+    assert.equal(again.attempted, 0, "a dispatched job must not be sent twice by reconciliation");
+  } finally {
+    fs.rmSync(diagDir, { recursive: true, force: true });
+  }
+});
+
 test("Developer Report an Issue: Friday missed-cardio submission, dedupe, dispatch, HTTP auth, and auto-triggers", async () => {
   const diagDir = makeTmpDir("rw-dev-report-");
   try {

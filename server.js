@@ -224,6 +224,9 @@ function scheduleAutoRepairMaintenance(delayMs = 5000) {
   autoRepairMaintenanceTimer = setTimeout(async () => {
     autoRepairMaintenanceTimer = null;
     try {
+      if (process.env.RW_AUTONOMOUS_REPAIR_DISPATCH === "1" && typeof REPAIR_PIPELINE.dispatchPendingRepairs === "function") {
+        await REPAIR_PIPELINE.dispatchPendingRepairs();
+      }
       await REPAIR_PIPELINE.runGitHubMaintenance({
         branch: "main",
         autoDispatch: process.env.RW_AUTONOMOUS_REPAIR_DISPATCH === "1",
@@ -713,11 +716,14 @@ const server = http.createServer(async (req, res) => {
       }
       if (p === "/api/owner/repairs/run" && req.method === "POST") {
         let body = {}; try { body = await readBody(req, 4000); } catch {}
+        const pending = typeof REPAIR_PIPELINE.dispatchPendingRepairs === "function" && body?.autoDispatch !== false
+          ? await REPAIR_PIPELINE.dispatchPendingRepairs()
+          : { attempted: 0, dispatchedCount: 0, results: [] };
         const r = await REPAIR_PIPELINE.reconcileAndDispatch(DIAG.rawEvents ? DIAG.rawEvents() : [], {
           statuses: DIAG.rawStatuses ? DIAG.rawStatuses() : {},
           autoDispatch: body?.autoDispatch !== false,
         });
-        return send(res, 200, r, undefined, noStore);
+        return send(res, 200, { ...r, pending }, undefined, noStore);
       }
       if (p === "/api/owner/repairs/report" && req.method === "POST") {
         let body; try { body = await readBody(req, 262144); } catch { return send(res, 400, { error: "Invalid issue report payload." }); }

@@ -1070,6 +1070,33 @@ function createRepairPipeline(dir, {
     };
   }
 
+  async function dispatchPendingRepairs({ limit = maxConcurrentJobs } = {}) {
+    const s = load();
+    const max = Math.max(1, Math.min(maxConcurrentJobs, Number(limit) || maxConcurrentJobs));
+    const candidates = Object.values(s.jobs)
+      .filter(job => job && job.kind !== "improvement" && !job.requiresOwnerApproval &&
+        ["detected", "investigating", "issue_created"].includes(job.state) &&
+        (job.autonomous === true || job.confirmedAt || job.verificationResults?.passed === true))
+      .sort((a, b) => (b.priority === "critical" ? 1 : 0) - (a.priority === "critical" ? 1 : 0) || (a.updatedAt || 0) - (b.updatedAt || 0))
+      .slice(0, max);
+    const results = [];
+    for (const job of candidates) {
+      const result = await submitDeveloperIssue({
+        title: job.label || job.id,
+        description: job.rootCause || job.instruction || job.label || job.id,
+        category: D.FEATURES.includes(job.feature) ? job.feature : "other",
+        kind: "defect",
+        priority: job.priority,
+        expected: job.evidence?.expected || "The confirmed behavior is repaired and persists.",
+        actual: job.evidence?.actual || job.code || "Confirmed defect",
+        autonomous: job.autonomous === true,
+        confirmed: Boolean(job.confirmedAt || job.verificationResults?.passed || job.autonomous === true),
+      }, { autoDispatch: true });
+      results.push({ jobId: job.id, dispatched: result.dispatched === true, state: result.state, issueNumber: result.issueNumber || null });
+    }
+    return { ok: true, attempted: candidates.length, dispatchedCount: results.filter(result => result.dispatched).length, results, summary: summary() };
+  }
+
   async function submitDeveloperIssue(report = {}, { autoDispatch = true } = {}) {
     if (!report || typeof report !== "object" || Array.isArray(report)) {
       return { ok: false, status: 400, error: "Invalid issue report payload." };
@@ -1367,7 +1394,7 @@ function createRepairPipeline(dir, {
     return { ok: true, dispatched, jobId: job.id, state: job.state, issueNumber: job.issueNumber, message, job };
   }
 
-  return { reconcileAndDispatch, submitDeveloperIssue, manageDevelopmentTask, checkRecurrence, recordVerification, importAuditFindings, runGitHubMaintenance, summary };
+  return { reconcileAndDispatch, dispatchPendingRepairs, submitDeveloperIssue, manageDevelopmentTask, checkRecurrence, recordVerification, importAuditFindings, runGitHubMaintenance, summary };
 }
 
 module.exports = {
