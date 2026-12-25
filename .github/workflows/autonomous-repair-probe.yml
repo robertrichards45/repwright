@@ -1,0 +1,10 @@
+name: Autonomous Repair Trigger Probe
+
+on:
+  workflow_dispatch:
+
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo "autonomous repair trigger probe"
