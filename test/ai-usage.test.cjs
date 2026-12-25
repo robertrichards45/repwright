@@ -5,6 +5,7 @@ const os = require("node:os");
 const path = require("node:path");
 const { createUsageLedger } = require("../ai-usage");
 const { requestCompletion } = require("../ai-provider");
+const { createVoiceBudget } = require("../voice-budget");
 
 // POSIX modes are only enforced where the platform stores them; Windows reports a synthetic 0o666.
 const posix = process.platform !== "win32";
@@ -66,4 +67,31 @@ test("disabled and invalid ledger paths, and symlinks into the public tree, crea
   await record(event);
   assert.equal(warnings,1);
   assert.deepEqual(await fs.readdir(publicDir),[]);
+});
+
+test("voice character caps reserve concurrent work and settle actual usage", () => {
+  let now = Date.parse("2026-12-21T12:00:00Z");
+  const budget = createVoiceBudget({dailyLimit:100,monthlyLimit:120,now:() => now});
+  const first = budget.admit(70); assert.equal(first.ok, true); assert.equal(budget.admit(31).ok, false);
+  budget.settle(first, 60); assert.equal(budget.snapshot().dayUsed, 60); assert.equal(budget.snapshot().monthUsed, 60);
+  const second = budget.admit(40); assert.equal(second.ok, true); budget.settle(second, 40);
+  now = Date.parse("2027-01-01T12:00:00Z"); assert.equal(budget.snapshot().dayUsed, 0); assert.equal(budget.snapshot().monthUsed, 0);
+});
+
+test("seeded voice usage is counted separately by day and month", () => {
+  const budget = createVoiceBudget({dailyLimit:1000,monthlyLimit:5000,now:() => Date.parse("2026-12-21T12:00:00Z")});
+  budget.seed([{date:"2026-12-01T00:00:00Z",usage:{characters:100}},{date:"2026-12-21T00:00:00Z",usage:{characters:200}}]);
+  assert.equal(budget.snapshot().dayUsed, 200); assert.equal(budget.snapshot().monthUsed, 300);
+});
+
+test("ElevenLabs usage records characters and an owner-supplied estimate without content", async t => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(),"rw-eleven-"));
+  t.after(() => fs.rm(root,{recursive:true,force:true}));
+  const file = path.join(root,"usage.jsonl");
+  const record = createUsageLedger(file,{rates:{elevenlabsPer1kCharacters:0.30}});
+  await record({feature:"guided-speech",provider:"elevenlabs",model:"eleven_v4_turbo",status:"completed",usage:{characters:1234},prompt:"private",reply:"private"});
+  const entry = JSON.parse((await fs.readFile(file,"utf8")).trim());
+  assert.deepEqual(entry.usage,{characters:1234});
+  assert.equal(entry.estimatedCostUsd,0.3702);
+  assert.doesNotMatch(JSON.stringify(entry),/private/);
 });

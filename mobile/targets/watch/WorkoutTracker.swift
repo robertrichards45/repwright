@@ -20,6 +20,18 @@ final class WorkoutTracker: NSObject, ObservableObject {
   private var pendingWorkoutId: String?
   private var startedAt = Date.distantPast
   private var lastSent = Date.distantPast
+  private struct HRSample: Codable { let at: Double; let bpm: Int }
+  private var hrBuffer: [HRSample] = []
+  private let hrBufferKey = "beyondrep.watch.hrBuffer"
+
+  override init() {
+    super.init()
+    if let data = UserDefaults.standard.data(forKey: hrBufferKey),
+       let saved = try? JSONDecoder().decode([HRSample].self, from: data) {
+      let cutoff = Date().timeIntervalSince1970 * 1000 - 6 * 3600_000
+      hrBuffer = saved.filter { $0.at > cutoff }
+    }
+  }
 
   nonisolated static var enabled: Bool {
     (Bundle.main.object(forInfoDictionaryKey: "BeyondRepWorkoutSessions") as? Bool) == true && HKHealthStore.isHealthDataAvailable()
@@ -74,6 +86,7 @@ final class WorkoutTracker: NSObject, ObservableObject {
   func end(save: Bool) async {
     guard let s = session, let b = builder else { return }
     let id = workoutId
+    flushHeartRate(workoutId: id)
     s.end()
     var saved = false
     do {
@@ -110,11 +123,22 @@ final class WorkoutTracker: NSObject, ObservableObject {
 
   fileprivate func heartRateArrived(_ bpm: Int) {
     heartRate = bpm
-    // Every 5 seconds is plenty for per-set averages and keeps the radio quiet.
-    if Date().timeIntervalSince(lastSent) >= 5 {
-      lastSent = Date()
-      PhoneLink.shared.sendHeartRate(bpm, workoutId: workoutId)
-    }
+    let at = Date().timeIntervalSince1970 * 1000
+    hrBuffer.append(HRSample(at: at, bpm: bpm))
+    if hrBuffer.count > 600 { hrBuffer.removeFirst(hrBuffer.count - 600) }
+    if let data = try? JSONEncoder().encode(hrBuffer) { UserDefaults.standard.set(data, forKey: hrBufferKey) }
+    // Five-second batches preserve enough readings for per-set averages while
+    // allowing WatchConnectivity to retry the whole batch when needed.
+    if Date().timeIntervalSince(lastSent) >= 5 { flushHeartRate(workoutId: workoutId) }
+  }
+
+  private func flushHeartRate(workoutId: String?) {
+    guard !hrBuffer.isEmpty else { return }
+    lastSent = Date()
+    let batch = hrBuffer.map { ["at": $0.at, "bpm": $0.bpm] as [String: Any] }
+    PhoneLink.shared.sendHeartRateBatch(batch, workoutId: workoutId)
+    hrBuffer.removeAll(keepingCapacity: true)
+    UserDefaults.standard.removeObject(forKey: hrBufferKey)
   }
 
   fileprivate func failed() {

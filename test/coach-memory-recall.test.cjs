@@ -40,24 +40,14 @@ test("forty notes all fit the prompt budget", () => {
   assert.equal(ctx.packedMemories.length, 40);
 });
 
-test("Coach saves a memory note straight away, with no review step", async () => {
-  const fs = require("node:fs"), path = require("node:path"), vm = require("node:vm");
+test("Coach memory notes use the current reviewed write path", () => {
+  const fs = require("node:fs"), path = require("node:path");
   const app = fs.readFileSync(path.join(__dirname, "../public/app.js"), "utf8");
-  const a = app.indexOf("async function coachSaveMemoryNote(parsed){"), b = app.indexOf("\n}\n", a) + 3;
-  let stored = null;
-  const ctx = vm.createContext({
-    String, Array, Object, Number, Date, JSON, Promise,
-    RWMemory:require("../public/coach-memory.js"), S:{coachMemory:[]}, coachCapture:null,
-    coachLegacyNotes:() => ctx.S.coachMemory, coachChatKey:() => "chat", parseYmd:s => new Date(s + "T12:00:00"),
-    saveState:async () => { stored = JSON.parse(JSON.stringify(ctx.S.coachMemory)); }, warnSave:() => {},
-    window:{RWMemoryClient:{addMemory:async () => ({ok:true})}},
-  });
-  vm.runInContext(app.slice(a, b), ctx);
-  const r = await ctx.coachSaveMemoryNote({text:"Trains on Saturdays now", kind:"note"});
-  assert.equal(r.ok, true);
-  assert.equal(r.saved, true);
-  assert.match(r.message, /Saved to Coach memory: “Trains on Saturdays now”/);
-  assert.equal(stored[0].text, "Trains on Saturdays now");
-  const again = await ctx.coachSaveMemoryNote({text:"trains on saturdays now"});
-  assert.match(again.message, /already have/);
+  const start = app.indexOf("async function coachMemoryTurn(");
+  const end = app.indexOf("// Guided Coach picks up the updated workout", start);
+  assert.ok(start >= 0 && end > start, "current Coach memory handler is present");
+  const body = app.slice(start, end);
+  assert.match(body, /offerCoachChange\(/, "memory writes require a review");
+  assert.match(body, /Saved to Coach memory/, "confirmed writes report the saved note");
+  assert.match(body, /That note couldn’t be saved/, "failed writes report failure instead of success");
 });

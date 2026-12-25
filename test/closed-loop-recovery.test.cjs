@@ -63,6 +63,7 @@ test("runRecoveryPlan executes all 5 recovery actions, verifies outcomes, and em
   assert.deepEqual(executed, report.recommendedRecovery);
   assert.equal(recorded.length, 5);
   assert.ok(recorded.every(ev => ev.code === "recovery.succeeded" && ev.recovered === true && ev.class === "recovered"));
+  assert.ok(recorded.find(ev => ev.op === "recover_audio_session").recoveryCodes.includes("music.interrupted"));
 });
 
 test("runRecoveryPlan enforces mayRecover cooldowns and escalates when attempt limit is reached", async () => {
@@ -128,5 +129,21 @@ test("app.js wires closed-loop automatic recovery controller and triggers", () =
   assert.match(src, /RWDiagnostics\.runRecoveryPlan\(/);
   assert.match(src, /runAutoRecovery:\s*\(trigger\s*=\s*"manual"\)\s*=>\s*runClosedLoopRecovery\(trigger\)/);
   assert.match(src, /RECOVERABLE_DIAG_CODES\.has\(code\)/);
+  assert.match(src, /"wake\.failed"/);
+  assert.match(src, /"music\.interrupted"/);
+  assert.doesNotMatch(src, /"voice\.wake_failed"/);
+  assert.doesNotMatch(src, /"music\.no_resume"/);
+  assert.match(src, /if \(RECOVERABLE_DIAG_CODES\.has\(code\)\) scheduleClosedLoopRecovery\(code\);\s*if \(!diagOn\(\)/);
   assert.match(src, /scheduleClosedLoopRecovery\("foreground"\)/);
+});
+
+test("a successful automatic recovery resolves the matching issue without erasing its evidence", () => {
+  const failure = D.sanitize({id:"music-failure", at:NOW - 2000, code:"music.interrupted", op:"music.resume", class:"confirmed", env:"testflight"}, NOW);
+  const recovery = D.sanitize({id:"music-recovery", at:NOW - 1000, code:"recovery.succeeded", op:"recover_audio_session", strategy:"audio.restore-session", recoveryCodes:["music.interrupted"], recovered:true, class:"recovered", env:"testflight"}, NOW);
+  const issues = D.aggregate([failure, recovery], {now:NOW});
+  assert.equal(issues.length, 1);
+  assert.equal(issues[0].status, "resolved");
+  assert.equal(issues[0].autoResolved, true);
+  assert.equal(issues[0].unresolved, false);
+  assert.equal(issues[0].count, 1);
 });

@@ -19,7 +19,7 @@ test("Unified Coach Tool Registry validates all user-facing domains and blocks u
       "beyondrep_read", "beyondrep_timer", "beyondrep_workout", "beyondrep_navigate",
       "beyondrep_music", "beyondrep_memory", "beyondrep_hydration", "beyondrep_reminders",
       "beyondrep_gym", "beyondrep_autonomy", "beyondrep_body", "beyondrep_workout_edit", "beyondrep_program_build",
-      "beyondrep_schedule", "beyondrep_plan_edit", "beyondrep_set", "beyondrep_nutrition", "beyondrep_profile", "beyondrep_owner_dev", "beyondrep_batch",
+      "beyondrep_schedule", "beyondrep_plan_edit", "beyondrep_set", "beyondrep_nutrition", "beyondrep_profile", "beyondrep_owner_dev", "beyondrep_problem_report", "beyondrep_batch",
       "beyondrep_settings", "beyondrep_history_edit", "beyondrep_plan_create", "beyondrep_food_edit",
     ]
   );
@@ -28,6 +28,10 @@ test("Unified Coach Tool Registry validates all user-facing domains and blocks u
   assert.equal(U.validateToolCall("beyondrep_nutrition", { action: "log_saved", foodName: "Oatmeal", meal: "breakfast" }).ok, true);
   assert.equal(U.validateToolCall("beyondrep_profile", { goal: "strength", avoidAdd: "lunges" }).ok, true);
   assert.equal(U.validateToolCall("beyondrep_profile", {}).ok, false);
+  const report = U.validateToolCall("beyondrep_problem_report", {category:"voice", summary:"The selected delivery did not sound right.", includeTechnical:true});
+  assert.equal(report.ok, true);
+  assert.equal(report.call.tool, "problem_report");
+  assert.equal(U.validateToolCall("beyondrep_problem_report", {category:"voice", summary:""}).ok, false);
   assert.equal(U.validateToolCall("beyondrep_schedule", { action: "training_days", days: ["Monday", "Wednesday", "Friday"] }).ok, true);
   assert.equal(U.validateToolCall("beyondrep_schedule", { action: "training_days", days: [] }).ok, false);
   assert.deepEqual(U.validateToolCall("beyondrep_schedule", { action: "rest_days", days: ["Wednesday", "sun"] }).call, { tool: "schedule", action: "rest_days", days: ["wednesday", "sunday"] });

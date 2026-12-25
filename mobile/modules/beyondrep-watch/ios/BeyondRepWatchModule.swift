@@ -245,6 +245,14 @@ final class BeyondRepWatchLink: NSObject, WCSessionDelegate {
       }
     }
   }
+  private func emitHeartRateSamples(_ samples: [[String: Any]], workoutId: String) {
+    for sample in samples.prefix(240) {
+      guard let bpm = sample["bpm"] as? Int, bpm > 30, bpm < 230,
+            let at = sample["at"] as? Double, at.isFinite else { continue }
+      DispatchQueue.main.async { self.module?.sendEvent("onWatchHeartRate", ["bpm": bpm, "workoutId": workoutId, "at": at]) }
+    }
+  }
+
   private func keepTap(_ message: [String: Any], via: String) -> Bool {
     guard let action = message["action"] as? String else { return false }
     // Live heart rate from the watch's workout session: passed straight on, never stored here.
@@ -252,6 +260,17 @@ final class BeyondRepWatchLink: NSObject, WCSessionDelegate {
       guard let bpm = message["bpm"] as? Int, bpm > 30, bpm < 230 else { return false }
       let id = (message["workoutId"] as? String).map { String($0.prefix(100)) } ?? ""
       DispatchQueue.main.async { self.module?.sendEvent("onWatchHeartRate", ["bpm": bpm, "workoutId": id, "at": Date().timeIntervalSince1970 * 1000]) }
+      return true
+    }
+    if action == "hrBatch" {
+      guard let id = message["workoutId"] as? String, id.count <= 100,
+            let samples = message["samples"] as? [[String: Any]], !samples.isEmpty else { return false }
+      if via == "transfer" {
+        enqueue(["action": action, "key": id, "workoutId": id, "samples": samples,
+                 "at": (message["at"] as? Double) ?? Date().timeIntervalSince1970 * 1000, "via": via])
+      } else {
+        emitHeartRateSamples(samples, workoutId: id)
+      }
       return true
     }
     guard ["logSet", "startWorkout", "workoutEnded", "skipRest", "skipExercise", "finishWorkout",

@@ -37,6 +37,7 @@ test("cryptographic JWS subscription verification, Apple webhook, and permanent 
       RW_APPLE_WEBHOOK_SECRET: hookSecret,
       RW_APPLE_JWS_PUBLIC_KEY: pubPem,
       RW_APPLE_BUNDLE_ID: "com.beyondrep.app",
+      RW_COACH_MEMORY_FILE: path.join(tmpDir, "mem", "coach.sqlite"),
     },
     stdio: ["ignore", "pipe", "ignore"],
   });
@@ -106,6 +107,38 @@ test("cryptographic JWS subscription verification, Apple webhook, and permanent 
     const afterDel = await fetch(base + "/api/entitlements", {headers: {"x-rw-pass": pass}});
     assert.equal(afterDel.status, 200);
     await afterDel.arrayBuffer();
+
+    // A signed-in account must use the same acct_<id> subject that account deletion purges.
+    const reg = await fetch(base + "/api/coach-memory/auth/register", {
+      method: "POST", headers: { "content-type": "application/json" },
+      body: JSON.stringify({ email: "purchase-owner@example.com", password: "longpassword1" }),
+    });
+    assert.equal(reg.status, 201);
+    const account = await reg.json();
+    const cookie = (reg.headers.getSetCookie?.()[0] || "").split(";")[0];
+    assert.ok(cookie);
+    const accountJws = signEs256Jws({
+      bundleId: "com.beyondrep.app", environment: "Production", productId: "com.beyondrep.pro.monthly",
+      transactionId: "tx_account_owner", originalTransactionId: "tx_account_owner", expiresDate: futureMs,
+    }, privateKey);
+    const accountSub = await fetch(base + "/api/subscriptions/verify", {
+      method: "POST", headers: { "content-type": "application/json", "x-rw-pass": pass, cookie },
+      body: JSON.stringify({ signedTransactionInfo: accountJws }),
+    });
+    assert.equal(accountSub.status, 200);
+    const accountBody = await accountSub.json();
+    assert.equal(accountBody.subject, `acct_${account.account.id}`);
+    const accountEnt = await fetch(base + "/api/entitlements", { headers: { "x-rw-pass": pass, cookie } });
+    assert.equal((await accountEnt.json()).subject, `acct_${account.account.id}`);
+    const accountDelete = await fetch(base + "/api/account/delete", {
+      method: "POST", headers: { "content-type": "application/json", "x-rw-pass": pass, cookie },
+      body: JSON.stringify({ confirm: "DELETE" }),
+    });
+    assert.equal(accountDelete.status, 200);
+    const deleteBody = await accountDelete.json();
+    assert.equal(deleteBody.purge.subject, `acct_${account.account.id}`);
+    assert.equal(deleteBody.purge.entitlementsPurged, true);
+    assert.equal(deleteBody.purge.tombstoneRecorded, true);
   } finally {
     const exited = new Promise(r => child.once("exit", r));
     child.kill();

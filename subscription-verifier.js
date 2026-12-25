@@ -121,7 +121,7 @@ function verifyTransactionPayload(
     nowMs = Date.now(),
     trustedPublicKeyPem = isProductionRuntime() ? null : (process.env.RW_APPLE_JWS_PUBLIC_KEY || null),
     trustedRootCaPem = process.env.RW_APPLE_ROOT_CA_PEM || null,
-    expectedBundleId = process.env.RW_APPLE_BUNDLE_ID || "com.beyondrep.app",
+    expectedBundleId = process.env.RW_APPLE_BUNDLE_ID || SHIPPED_BUNDLE_ID,
     allowedEnvironments = new Set(
       (process.env.RW_APPLE_ALLOWED_ENVS || (isProductionRuntime() ? "Production" : "Production,Sandbox"))
         .split(",").map(s => s.trim()).filter(Boolean)
@@ -203,7 +203,7 @@ function parseAppleServerNotification(
     nowMs = Date.now(),
     trustedPublicKeyPem = isProductionRuntime() ? null : (process.env.RW_APPLE_JWS_PUBLIC_KEY || null),
     trustedRootCaPem = process.env.RW_APPLE_ROOT_CA_PEM || null,
-    expectedBundleId = process.env.RW_APPLE_BUNDLE_ID || "com.beyondrep.app",
+    expectedBundleId = process.env.RW_APPLE_BUNDLE_ID || SHIPPED_BUNDLE_ID,
     allowPublicKeyOverride = !isProductionRuntime(),
   } = {}
 ) {

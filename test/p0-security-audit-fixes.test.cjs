@@ -76,6 +76,8 @@ test("P0 #1 regression: unsigned, tampered, wrong-bundleId, and wrong-key JWS fa
   const renewed = ent.applyRenewal({ transactionId: "tx_renew_2", originalTransactionId: "tx_renew_1", tier: "elite", expiresAtMs: futureMs + 86400_000, notificationType: "DID_RENEW" });
   assert.strictEqual(renewed.ok, true);
   assert.strictEqual(renewed.entitlements.tier, "elite");
+  assert.strictEqual(ent.revokeByTransaction("tx_renew_1", "REFUND").changed, true, "revoking the original transaction revokes its renewal");
+  assert.strictEqual(ent.resolveForAccount("acct_2").tier, "free");
 
   // Unwritable durable storage path must fail closed on purgeSubject
   const dirAsFile = fs.mkdtempSync(path.join(os.tmpdir(), "br-ent-dir-"));

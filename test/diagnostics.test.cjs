@@ -17,6 +17,18 @@ test("only schema fields survive and text is redacted", () => {
   assert.equal(D.sanitize({...ev(), env:"production-ish", stage:"nope"}, NOW).env, "web");
 });
 
+test('standard voice diagnostics keep structured delivery and billing facts without content', () => {
+  const item = D.sanitize({...ev({code:'voice.fallback'}), personality:'drill', provider:'elevenlabs', voiceId:'voice_abc123', intensity:'high', emotion:'driven', creditCharacters:321, creditTokens:12, costUsd:0.09, cacheStatus:'miss', transcript:'private words'} , NOW);
+  assert.equal(item.personality,'drill');
+  assert.equal(item.provider,'elevenlabs');
+  assert.equal(item.voiceId,'voice_abc123');
+  assert.equal(item.intensity,'high');
+  assert.equal(item.emotion,'driven');
+  assert.equal(item.creditCharacters,321);
+  assert.equal(item.costUsd,0.09);
+  assert.equal(Object.hasOwn(item,'transcript'),false);
+});
+
 test("ten testers with the same failure are one issue; different stages or codes are not merged", () => {
   const events = [];
   for (let i = 0; i < 10; i++) events.push(D.sanitize(ev({tester:"t" + i, session:"s" + i, detail:`waited ${1000 + i} ms`}), NOW));
@@ -118,12 +130,15 @@ test("central automatic errors retain only a known exception class, including le
 
 test("private Coach trace is off by default, bounded, and revocable across windows",async()=>{
   const fs=require("node:fs"),vm=require("node:vm");
-  const db=fs.readFileSync(require.resolve("../public/db.js"),"utf8");
+  const db=fs.readFileSync(require.resolve("../public/db.js"),"utf8"),webcrypto=require("node:crypto").webcrypto,storage=new Map();
   const segment=db.slice(db.indexOf("    coachTroubleshooting:"),db.indexOf("    get: (store, key)"));
   let value,announced=false;
   const result=vm.runInNewContext("({"+segment+"})",{
     tx(_store,_mode,callback,_extra,notify){announced||=notify;return callback({get:()=>value,put:v=>{value=v;}});},
-    req:v=>Promise.resolve(v),RWReport:require("../public/problem-report.js")
+    req:v=>Promise.resolve(v),RWReport:require("../public/problem-report.js"),crypto:webcrypto,
+    localStorage:{getItem:key=>storage.get(key)||null,setItem:(key,value)=>storage.set(key,value)},
+    btoa:value=>Buffer.from(value,"binary").toString("base64"),atob:value=>Buffer.from(value,"base64").toString("binary"),
+    TextEncoder,TextDecoder
   }).coachTroubleshooting;
   const row={epoch:0,path:"local voice edit",status:"review offered",heard:"Change tomorrow’s workout",reply:"Tap Review"};
   assert.equal(await result("append",row),false);

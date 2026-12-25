@@ -366,8 +366,30 @@ window.RWDB = (() => {
         read.onsuccess=()=>{if(JSON.stringify(read.result)===programGuard.value)checkState();};
       });
     },
-    // Deliberately excluded from backup, sync, incidents and peer workout events.
-    coachTroubleshooting: (action,entry,scope=globalThis.RWMemoryClient?.chatKey?.()||"chat") => tx("kv","readwrite",async store=>{
+    // Deliberately excluded from backup, sync, incidents and peer workout events. Full
+    // transcript rows are encrypted locally before they enter IndexedDB. The key is
+    // device-local and never leaves the app; if WebCrypto is unavailable, the trace
+    // refuses to enable rather than silently downgrading its privacy promise.
+    coachTroubleshooting: async (action,entry,scope=globalThis.RWMemoryClient?.chatKey?.()||"chat") => {
+      const keyName="repwright-coach-trace-key";
+      const b64=bytes=>{let s="";for(const b of bytes)s+=String.fromCharCode(b);return globalThis.btoa(s);};
+      const fromB64=s=>Uint8Array.from(globalThis.atob(s),c=>c.charCodeAt(0));
+      const vaultKey=async()=>{
+        if(!globalThis.crypto?.subtle||!globalThis.crypto?.getRandomValues||!globalThis.localStorage)throw Error("Encrypted trace storage unavailable.");
+        let raw=localStorage.getItem(keyName);
+        if(!raw){const bytes=new Uint8Array(32);globalThis.crypto.getRandomValues(bytes);raw=b64(bytes);localStorage.setItem(keyName,raw);}
+        return globalThis.crypto.subtle.importKey("raw",fromB64(raw),{name:"AES-GCM"},false,["encrypt","decrypt"]);
+      };
+      const seal=async value=>{const iv=new Uint8Array(12);globalThis.crypto.getRandomValues(iv);const key=await vaultKey();const data=await globalThis.crypto.subtle.encrypt({name:"AES-GCM",iv},key,new TextEncoder().encode(JSON.stringify(value)));return {v:1,iv:Array.from(iv),data:Array.from(new Uint8Array(data))};};
+      const open=async row=>{
+        if(row?.plain)return row.plain;
+        if(row?.path)return {path:row.path,status:row.status,heard:row.heard,reply:row.reply};
+        if(!row?.sealed)return null;
+        try{const key=await vaultKey();const data=await globalThis.crypto.subtle.decrypt({name:"AES-GCM",iv:Uint8Array.from(row.sealed.iv)},key,Uint8Array.from(row.sealed.data));return JSON.parse(new TextDecoder().decode(data));}catch{return null;}
+      };
+      let sealed=null;
+      if(action==="append")sealed=await seal({path:entry?.path,status:entry?.status,heard:entry?.heard,reply:entry?.reply});
+      const result=await tx("kv","readwrite",async store=>{
       const current=()=>scope!=="chat:locked"&&scope===(globalThis.RWMemoryClient?.chatKey?.()||"chat")&&
         (scope==="chat"||/^chat:acct:[A-Za-z0-9_-]{1,100}$/.test(scope));
       if(!current())return null;
@@ -379,6 +401,7 @@ window.RWDB = (() => {
         if(raw&&rows.length!==raw.rows?.length)await req(store.put({enabled,full,epoch,rows},key));
         return {enabled,full,epoch,rows,scope};
       }
+      if(["enable","enableFull"].includes(action))await vaultKey();
       if(["enable","enableFull","disable","clear"].includes(action)){
         const next={enabled:action==="enable"||action==="enableFull"||action==="clear"&&enabled,
           full:action==="enableFull"||action==="clear"&&full,epoch:epoch+1,rows:[]};
@@ -392,9 +415,12 @@ window.RWDB = (() => {
         globalThis.RWReport?.hasCredentialLikeText?.(text)===false&&!/https?:\/\//i.test(text);
       if(!safe(entry.heard)||!safe(entry.reply)||!entry.heard&&!entry.reply)return false;
       if(!current())return null;
-      await req(store.put({enabled,full,epoch,rows:[...rows,{at:Date.now(),path:entry.path,status:entry.status,heard:entry.heard,reply:entry.reply}].slice(-40)},key));
+       await req(store.put({enabled,full,epoch,rows:[...rows,{at:Date.now(),sealed}].slice(-40)},key));
       return true;
-    },undefined,false),
+      },undefined,false);
+      if(action==="read"&&result)result.rows=(await Promise.all((result.rows||[]).map(async row=>{const value=await open(row);return value?{at:row.at,...value}:null;}))).filter(Boolean);
+      return result;
+    },
     get: (store, key) => tx(store, "readonly", s => req(s.get(key))),
     put: (store,key,value,{reviewProgram}={}) => tx(store,"readwrite",async(records,kv)=>{
       if(store==="programs"){

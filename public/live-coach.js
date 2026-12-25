@@ -319,6 +319,7 @@ window.RWLiveCoach = (() => {
             signal:AbortSignal.any([current.controller.signal,AbortSignal.timeout(15000)]),
             body:JSON.stringify({...settings,text:message,...(cacheOnly?{cacheOnly:true}:{})}),
           });
+           globalThis.RWRecordVoiceDiagnostics?.(response,{op:message?"coach-reply":"voice-preview",personality:settings.style,intensity:settings.intensity});
           if (!response.ok) throw new Error(response.status === 401 ? (deviceAccessEnabled?"Connect this device in Settings → AI features.":"Enter your BeyondRep passcode in Settings → AI features.") : "The AI voice could not play.");
           const blob = await response.blob();
           if (playback !== current || !dialog.isConnected || document.hidden) return;

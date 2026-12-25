@@ -4,8 +4,8 @@ const T = require("../public/coach-unified-tools.js");
 
 const root = path.join(__dirname, "..");
 
-test("all 24 unified tools have valid schemas, executor branches, and reject invalid parameters", () => {
-  assert.equal(T.UNIFIED_REALTIME_TOOLS.length, 24);
+test("all 25 unified tools have valid schemas, executor branches, and reject invalid parameters", () => {
+  assert.equal(T.UNIFIED_REALTIME_TOOLS.length, 25);
   const appSrc = fs.readFileSync(path.join(root, "public/app.js"), "utf8");
   for (const def of T.UNIFIED_REALTIME_TOOLS) {
     const short = def.name.replace(/^beyondrep_/, "");
@@ -25,7 +25,7 @@ test("all 24 unified tools have valid schemas, executor branches, and reject inv
   assert.equal(T.validateToolCall("beyondrep_plan_edit", { scope: "program", days: [{ day: "saturday", items: [{ exercise: "Elliptical — steady", bpm: 140 }] }] }).ok, false, "unknown fields are reported, not dropped");
 });
 
-test("valid parameter calls across all 24 tools validate cleanly and preserve target-program context", () => {
+test("valid parameter calls across all 25 tools validate cleanly and preserve target-program context", () => {
   const validCalls = [
     ["beyondrep_read", { kind: "plan" }],
     ["beyondrep_timer", { action: "start_rest", seconds: 90 }],
@@ -45,6 +45,7 @@ test("valid parameter calls across all 24 tools validate cleanly and preserve ta
     ["beyondrep_nutrition", { action: "log_saved", foodName: "Greek yogurt", meal: "breakfast", quantity: 1 }],
     ["beyondrep_profile", { goal: "strength" }],
     ["beyondrep_owner_dev", { action: "status" }],
+    ["beyondrep_problem_report", { category: "voice", summary: "The selected voice did not sound right.", includeTechnical: true }],
     ["beyondrep_batch", { calls: [{ tool: "beyondrep_read", kind: "plan" }, { tool: "beyondrep_hydration", action: "status" }] }],
     ["beyondrep_plan_edit", { scope: "program", days: [{ day: "saturday", name: "Cardio", items: [{ exercise: "Elliptical — steady", minutes: 20 }, { exercise: "Spin bike — steady", minutes: 15 }] }] }],
     ["beyondrep_settings", { changes: [{ key: "appearance", value: "light" }, { key: "accentColor", value: "cobalt" }, { key: "plates", value: [45, 25, 10, 5] }] }],

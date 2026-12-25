@@ -36,6 +36,13 @@ struct WatchLive: Codable {
   var canDefer: Bool?
   var paused: Bool?
   var kind: String?
+  // Cardio interval clock state. The Watch only needs the current phase and
+  // end time; the iPhone remains the durable source of truth for each round.
+  var phase: String?
+  var phaseStart: Double?
+  var phaseEnd: Double?
+  var round: Int?
+  var rounds: Int?
   // Structured values of the current set (newer iPhone builds): shown weight and unit, planned reps, rest after it.
   var w: Double?
   var u: String?
@@ -90,6 +97,11 @@ struct LiveState {
   let restStart: Date?
   let restEnd: Date?
   let restIsLocal: Bool
+  let phaseStart: Date?
+  let phaseEnd: Date?
+  let phase: String?
+  let round: Int?
+  let rounds: Int?
   let pending: Int
   let unreceived: Int
   let completed: Int
@@ -133,6 +145,7 @@ final class PhoneLink: NSObject, ObservableObject, WCSessionDelegate {
   @Published private(set) var weightCarry: [String: Double] = [:]
   // Bumped when a rest ends, so the live screen switches from the countdown back to the set.
   @Published private(set) var restTick = 0
+  @Published private(set) var lastPayloadAt: Date?
   private var controlActionID: String?
   private var restWork: DispatchWorkItem?
   private var notificationsAsked = false
@@ -179,6 +192,7 @@ final class PhoneLink: NSObject, ObservableObject, WCSessionDelegate {
     if let prevRev = payload?.rev, let nextRev = next.rev, nextRev < prevRev { return }
     UserDefaults.standard.set(data, forKey: key)
     withAnimation(.easeInOut(duration: 0.3)) { self.payload = next }
+    lastPayloadAt = Date(timeIntervalSince1970: (next.updated ?? Date().timeIntervalSince1970 * 1000) / 1000)
     if let id = next.ackActionId, let status = next.ackStatus, id == controlActionID,
        ["applied", "duplicate", "rejected"].contains(status) {
       controlActionID = nil
@@ -207,10 +221,19 @@ final class PhoneLink: NSObject, ObservableObject, WCSessionDelegate {
     }
   }
 
-  // Live heart rate to the phone, best effort: a missed sample is fine.
-  func sendHeartRate(_ bpm: Int, workoutId: String?) {
-    guard WCSession.default.activationState == .activated, WCSession.default.isReachable else { return }
-    WCSession.default.sendMessage(["action": "hr", "bpm": bpm, "workoutId": workoutId ?? ""], replyHandler: nil, errorHandler: nil)
+  // Heart-rate samples travel in a small durable batch. This avoids dropping
+  // readings when the iPhone is locked or briefly out of range while keeping
+  // the Watch UI and radio work light.
+  func sendHeartRateBatch(_ samples: [[String: Any]], workoutId: String?) {
+    guard !samples.isEmpty, WCSession.default.activationState == .activated else { return }
+    let message: [String: Any] = ["action": "hrBatch", "key": workoutId ?? "", "workoutId": workoutId ?? "", "samples": samples]
+    if WCSession.default.isReachable {
+      WCSession.default.sendMessage(message, replyHandler: nil) { _ in
+        WCSession.default.transferUserInfo(message)
+      }
+    } else {
+      WCSession.default.transferUserInfo(message)
+    }
   }
 
   // Whether the watch saved the workout to Apple Health; guaranteed delivery so the phone knows to skip (or make)
@@ -353,7 +376,12 @@ final class PhoneLink: NSObject, ObservableObject, WCSessionDelegate {
       restEnd = Date(timeIntervalSince1970: end / 1000)
       restStart = Date(timeIntervalSince1970: (live.restStart ?? (end - 90_000)) / 1000)
     }
+    let phase = live.phase == "work" || live.phase == "recovery" ? live.phase : nil
+    let phaseEnd = phase.flatMap { live.phaseEnd }.map { Date(timeIntervalSince1970: $0 / 1000) }
+    let phaseStart = phase.flatMap { live.phaseStart }.map { Date(timeIntervalSince1970: $0 / 1000) }
     return LiveState(live: live, current: current, nextExercise: nextExercise, restStart: restStart, restEnd: restEnd,
+                     phaseStart: phaseStart, phaseEnd: phaseEnd, phase: phase,
+                     round: live.round, rounds: live.rounds,
                      restIsLocal: local, pending: pend.count, unreceived: pend.filter { !$0.received }.count,
                      completed: (live.completed ?? 0) + pend.count, total: live.total ?? 0, advanced: advanced)
   }
@@ -386,7 +414,12 @@ final class PhoneLink: NSObject, ObservableObject, WCSessionDelegate {
       if let r = c.r { s["reps"] = r }
       if let w = c.w { s["weight"] = w + (weightCarry[c.exercise] ?? 0); s["unit"] = c.u ?? "lb" }
     }
-    if let end = state.restEnd, end.timeIntervalSinceNow > 0 { s["restLeft"] = Int(end.timeIntervalSinceNow.rounded()) }
+    if let end = state.phaseEnd, end.timeIntervalSinceNow > 0 {
+      s["phase"] = state.phase ?? "work"
+      s["phaseLeft"] = Int(end.timeIntervalSinceNow.rounded())
+      if let round = state.round { s["round"] = round }
+      if let rounds = state.rounds { s["rounds"] = rounds }
+    } else if let end = state.restEnd, end.timeIntervalSinceNow > 0 { s["restLeft"] = Int(end.timeIntervalSinceNow.rounded()) }
     if let next = state.nextExercise { s["next"] = next }
     return s
   }
@@ -453,8 +486,8 @@ final class PhoneLink: NSObject, ObservableObject, WCSessionDelegate {
     restWork?.cancel(); restWork = nil
     let center = UNUserNotificationCenter.current()
     center.removePendingNotificationRequests(withIdentifiers: ["beyondrep.rest"])
-    guard let state = liveState(), let end = state.restEnd, end.timeIntervalSinceNow > 0.5 else { return }
-    let local = state.restIsLocal
+    guard let state = liveState(), let end = state.phaseEnd ?? state.restEnd, end.timeIntervalSinceNow > 0.5 else { return }
+    let local = state.restIsLocal && state.phase == nil
     let work = DispatchWorkItem { [weak self] in
       guard let self else { return }
       self.restTick &+= 1
@@ -841,6 +874,36 @@ struct RestCountdown: View {
   }
 }
 
+struct IntervalCountdown: View {
+  let start: Date
+  let end: Date
+  let phase: String
+  var body: some View {
+    TimelineView(.periodic(from: .now, by: 1)) { context in
+      let total = max(1, end.timeIntervalSince(start))
+      let left = max(0, end.timeIntervalSince(context.date))
+      ZStack {
+        Ring(fraction: left / total, lineWidth: 9)
+          .animation(.linear(duration: 1), value: left)
+        VStack(spacing: 0) {
+          Text(phase == "recovery" ? "REST" : "WORK")
+            .font(.system(size: 10, weight: .heavy, design: .rounded))
+            .tracking(1)
+            .foregroundStyle(phase == "recovery" ? Color.brMuted : Color.brEmber)
+          if end > context.date {
+            Text(timerInterval: context.date...end, countsDown: true)
+              .font(.system(size: 24, weight: .bold, design: .rounded))
+              .monospacedDigit()
+              .multilineTextAlignment(.center)
+          } else {
+            Text("Go").font(.system(size: 24, weight: .heavy, design: .rounded))
+          }
+        }
+      }
+    }
+  }
+}
+
 // Weight and reps as numbers you can step, for when talking isn't an option: what you tap is what gets saved.
 struct SetValuesEditor: View {
   let shown: ShownSet
@@ -923,6 +986,7 @@ struct LiveNowView: View {
     // Re-read every time a rest ends (restTick), so the countdown hands back to the set without an iPhone update.
     let _ = link.restTick
     let resting = (state.restEnd?.timeIntervalSinceNow ?? 0) > 0
+    let intervalRunning = (state.phaseEnd?.timeIntervalSinceNow ?? 0) > 0
     let shown = state.current
     ScrollView {
       VStack(alignment: .leading, spacing: 6) {
@@ -931,7 +995,22 @@ struct LiveNowView: View {
           .font(.system(.headline, design: .rounded).weight(.bold))
           .lineLimit(2)
           .minimumScaleFactor(0.75)
-        if resting, let end = state.restEnd {
+        if intervalRunning, let end = state.phaseEnd {
+          IntervalCountdown(start: state.phaseStart ?? end.addingTimeInterval(-30), end: end,
+                            phase: state.phase ?? "work")
+            .frame(width: 88, height: 88)
+            .frame(maxWidth: .infinity)
+          if let round = state.round {
+            Text("Round \(round) of \(state.rounds ?? round)")
+              .font(.system(size: 12, weight: .semibold, design: .rounded))
+              .foregroundStyle(Color.brMuted)
+              .frame(maxWidth: .infinity)
+          }
+          Text(state.phase == "recovery" ? "Next: work" : "Next: recovery")
+            .font(.system(size: 12, weight: .semibold, design: .rounded))
+            .foregroundStyle(Color.brMuted)
+            .frame(maxWidth: .infinity)
+        } else if resting, let end = state.restEnd {
           RestCountdown(start: state.restStart ?? end.addingTimeInterval(-90), end: end)
             .frame(width: 88, height: 88)
             .frame(maxWidth: .infinity)
@@ -1030,9 +1109,11 @@ struct LiveNowView: View {
 // Second page: the workout controls, out of the way of the set.
 struct WorkoutControlsView: View {
   @EnvironmentObject var link: PhoneLink
+  @EnvironmentObject var tracker: WorkoutTracker
   @AppStorage("watchCoachSpeakReplies") private var speakReplies = true
   let state: LiveState
   @State private var confirmingFinish = false
+  @State private var showingSync = false
   private var live: WatchLive { state.live }
   var body: some View {
     let resting = (state.restEnd?.timeIntervalSinceNow ?? 0) > 0
@@ -1061,6 +1142,11 @@ struct WorkoutControlsView: View {
         if let notice = link.notice {
           Text(notice).font(.system(size: 12, design: .rounded)).foregroundStyle(Color.brEmber).fixedSize(horizontal: false, vertical: true)
         }
+        Button { showingSync = true } label: {
+          Label("Sync status", systemImage: "arrow.triangle.2.circlepath")
+            .font(.system(size: 12, weight: .semibold, design: .rounded))
+            .frame(maxWidth: .infinity)
+        }
         Toggle("Coach speaks replies", isOn: $speakReplies).font(.system(size: 12, design: .rounded)).tint(Color.brCrimson)
       }
     }
@@ -1072,6 +1158,42 @@ struct WorkoutControlsView: View {
       Text(state.pending > 0 ? "Your iPhone saves every set you logged here, then finishes the workout."
                              : "Your iPhone saves the sets you have logged so far.")
     }
+    .sheet(isPresented: $showingSync) {
+      WatchSyncStatusView(state: state).environmentObject(link).environmentObject(tracker)
+    }
+  }
+}
+
+struct WatchSyncStatusView: View {
+  @EnvironmentObject var link: PhoneLink
+  @EnvironmentObject var tracker: WorkoutTracker
+  let state: LiveState
+  var body: some View {
+    ScrollView {
+      VStack(alignment: .leading, spacing: 8) {
+        Kicker(text: "Sync status")
+        Label(link.connectionLabel, systemImage: link.phoneReachable ? "checkmark.circle.fill" : "iphone.slash")
+          .foregroundStyle(link.phoneReachable ? Color.green : Color.brEmber)
+        Label(state.pending == 0 ? "No sets waiting" : "\(state.pending) set\(state.pending == 1 ? "" : "s") waiting on Watch",
+              systemImage: state.pending == 0 ? "checkmark" : "clock.arrow.circlepath")
+        if let at = link.lastPayloadAt {
+          Text("Last phone update \(at, style: .relative)")
+            .font(.system(size: 11, design: .rounded)).foregroundStyle(Color.brMuted)
+        }
+        if let bpm = tracker.heartRate {
+          Text("Apple Watch heart rate: \(bpm) BPM")
+            .font(.system(size: 12, weight: .semibold, design: .rounded))
+        } else {
+          Text("Heart rate will appear when the workout session has a reading.")
+            .font(.system(size: 11, design: .rounded)).foregroundStyle(Color.brMuted)
+        }
+        Text("The Watch keeps the countdown and queued sets locally. The iPhone saves the final workout when it reconnects.")
+          .font(.system(size: 11, design: .rounded)).foregroundStyle(Color.brMuted)
+          .fixedSize(horizontal: false, vertical: true)
+      }
+      .frame(maxWidth: .infinity, alignment: .leading)
+    }
+    .padding(.horizontal, 8)
   }
 }
 

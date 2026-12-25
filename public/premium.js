@@ -2853,7 +2853,7 @@ window.RWPremium = (() => {
       const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
       let pending = null, recognition = null;
       const encouragement = {calm:"Set logged. Take a steady breath and use your planned rest.", motivational:"Set logged. Strong work! Recover, reset, and give the next set your best.", intense:"Set logged. Stay focused. Own the rest, then bring your best to the next set.", gymBro:"Let’s go, bro! Set logged. Catch your breath. Same plan, clean reps on the next one."};
-      const canCloudVoice = state().SERVER.ai && state().SERVER.provider === "openai";
+        const canCloudVoice = state().SERVER.ai && !!(state().SERVER.voiceProvider || state().SERVER.provider === "openai");
       const savedVoice = S.voiceEngine === "device" ? "device" : RWGuided.preferredVoice(S);
       let coachPlayback = null, playbackURL = null, playbackRequest = null;
       const dialog = sheet(`<h3>Hands-free coach</h3><p class="small mute">Say “log 8 reps at 60 pounds”, “confirm”, “cancel”, “too easy”, “too hard” or “stop”. Speech recognition may send audio to your device’s speech service.</p>
@@ -2902,6 +2902,7 @@ window.RWPremium = (() => {
           const response = await fetch(message ? "/api/guided-voice" : "/api/voice", {method:"POST", signal:AbortSignal.any([controller.signal, AbortSignal.timeout(15000)]),
             headers:{"content-type":"application/json", "x-rw-pass":S.settings.aiPass || "", "x-rw-provider":"openai"},
             body:JSON.stringify({style, voice:selectedVoice, intensity:S.settings.coachIntensity, adult:S.settings.coachAdultLanguage === true, text:message})});
+           globalThis.RWRecordVoiceDiagnostics?.(response,{op:message?"coach-reply":"voice-preview",personality:style,intensity:S.settings.coachIntensity});
           if (!response.ok) {
             if (response.status === 401) { status.textContent = SERVER.deviceAccessEnabled?"Connect this device in More → Settings → AI features.":"Enter your BeyondRep passcode in More → Settings → AI features."; return; }
             throw new Error("Voice unavailable");

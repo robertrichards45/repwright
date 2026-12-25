@@ -10,6 +10,10 @@ Applies to every agent (Claude, Codex, Antigravity, Copilot, automated repair ag
 - The **Natural Language Architecture Compliance** check (`tools/nl-architecture/check.cjs`, `.github/workflows/nl-architecture.yml`) must pass. Never weaken the scanner, raise thresholds, grow the legacy baseline, add exceptions without approval, or disable the workflow. When you migrate legacy parsing to a tool, delete the old parser and run `node tools/nl-architecture/check.cjs --shrink-baseline` in the same change.
 - Behavioural tests must verify saved application state, not plausible replies, and must include wording that isn't in your examples.
 
+## Shared project memory
+
+Read `docs/PROJECT_MEMORY.md`, `docs/MASTER_REQUIREMENTS.md`, `docs/CURRENT_STATUS.md` and the relevant release/audit docs before starting work. Preserve active assignments and untracked owner work. Update the memory/status/backlog documents after meaningful changes. Never store credentials, API keys or tokens in project documentation.
+
 ## Mandatory supplemental directive: Android readiness (2026-12-15)
 
 Applies to every development agent working on this repository, regardless of model or vendor. Read this file at the start of each assignment and after refreshing the base branch. Preserve existing project directives, handoffs, agent ownership, and active assignments; this is supplemental, not a replacement. Do not interrupt current work, reassign another agent's work, or delay iOS TestFlight for Android development.
@@ -26,7 +30,6 @@ Applies to every development agent working on this repository, regardless of mod
 Current priority remains iOS TestFlight readiness. Full Android implementation requires a separately authorized milestone.
 
 Agents that do not automatically load this file must explicitly read it as part of their repository startup workflow. Existing running sessions may need to refresh their checkout or context.
-
 ## Mandatory architectural rule: AI-first natural language understanding (2026-12-20)
 
 Natural-language interpretation must be handled by AI intelligence and structured tool calling (`public/coach-unified-tools.js`, `ai-provider.js`, `public/app.js`), not an expanding collection of hardcoded user phrases.

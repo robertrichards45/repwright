@@ -45,6 +45,12 @@ export function watchPayload(message: unknown): string | null {
   const now = Date.now();
   const restEnd = Number.isFinite(l?.restEnd) && l.restEnd > now && l.restEnd < now + 3 * 3600e3 ? Math.round(l.restEnd) : undefined;
   const restStart = restEnd && Number.isFinite(l?.restStart) && l.restStart < restEnd && restEnd - l.restStart <= 2 * 3600e3 ? Math.round(l.restStart) : undefined;
+  // Cardio intervals use the same compact clock on the Watch as lifting rest, but
+  // keep the phase explicit so the wrist never labels work as rest.
+  const phase = l?.phase === 'work' || l?.phase === 'recovery' ? l.phase : undefined;
+  const phaseEnd = Number.isFinite(l?.phaseEnd) && l.phaseEnd > now && l.phaseEnd < now + 2 * 3600e3 ? Math.round(l.phaseEnd) : undefined;
+  const phaseStart = phaseEnd && Number.isFinite(l?.phaseStart) && l.phaseStart < phaseEnd && phaseEnd - l.phaseStart <= 2 * 3600e3 ? Math.round(l.phaseStart) : undefined;
+  const round = num(l?.round, 1000), rounds = num(l?.rounds, 1000);
   const endedWorkoutId = typeof m.endedWorkoutId === 'string' && WORKOUT_ID.test(m.endedWorkoutId) ? m.endedWorkoutId : undefined;
   const ackActionId = typeof m.ackActionId === 'string' && /^[A-Za-z0-9_-]{1,100}$/.test(m.ackActionId) ? m.ackActionId : undefined;
   const ackStatus = m.ackStatus === 'applied' || m.ackStatus === 'duplicate' || m.ackStatus === 'rejected' ? m.ackStatus : undefined;
@@ -58,6 +64,7 @@ export function watchPayload(message: unknown): string | null {
       done: num(t.done), planned: num(t.planned), active: t.active === true } : undefined,
     live: l && text(l.exercise, 60) ? { workout: text(l.workout, 60), exercise: text(l.exercise, 60), set: num(l.set, 100), sets: num(l.sets, 100),
       target: text(l.target, 60), restEnd, restStart,
+      ...(phase && phaseEnd ? { phase, phaseEnd, ...(phaseStart ? { phaseStart } : {}), ...(round ? { round } : {}), ...(rounds ? { rounds } : {}) } : {}),
       key: typeof l.key === 'string' && WATCH_KEY.test(l.key) ? l.key : undefined, canLog: l.canLog === true && typeof l.key === 'string',
       next: text(l.next, 60), completed: num(l.completed, 1000), total: num(l.total, 1000),
       controlKey: typeof l.controlKey === 'string' && CONTROL_KEY.test(l.controlKey) ? l.controlKey : undefined,
@@ -156,7 +163,7 @@ export function onWatchCoachVoice(listener: (request: {id:string}) => void): () 
 export function clearWatchCoachVoice(): void { try { watch?.clearCoachVoice?.(); } catch {} }
 
 const KEY = WATCH_KEY;
-export type QueuedWatchAction = { action: 'logSet' | 'startWorkout' | 'workoutEnded' | 'skipRest' | 'skipExercise' | 'nextExercise' | 'pauseWorkout' | 'resumeWorkout' | 'finishWorkout'; key: string; controlKey?: string; at: number; via: 'message' | 'transfer'; saved?: boolean; actionId?: string; repDelta?: number; weightDelta?: number };
+export type QueuedWatchAction = { action: 'logSet' | 'startWorkout' | 'workoutEnded' | 'skipRest' | 'skipExercise' | 'nextExercise' | 'pauseWorkout' | 'resumeWorkout' | 'finishWorkout' | 'hrBatch'; key: string; controlKey?: string; at: number; via: 'message' | 'transfer'; saved?: boolean; actionId?: string; repDelta?: number; weightDelta?: number; samples?: { at: number; bpm: number }[] };
 // Taps the watch queued while the phone was out of reach (oldest first). Taking them clears the phone's copy.
 export function takePendingWatchActions(): QueuedWatchAction[] {
   if (!watch?.takePending) return [];
@@ -165,15 +172,19 @@ export function takePendingWatchActions(): QueuedWatchAction[] {
   if (!Array.isArray(raw)) return [];
   return raw.flatMap((x: any): QueuedWatchAction[] => {
     if (typeof x?.key !== 'string') return [];
-    const ok = x.action === 'logSet' ? KEY.test(x.key) : x.action === 'startWorkout' ? x.key === 'today'
+    const ok = x.action === 'hrBatch' ? WORKOUT_ID.test(x.key) : x.action === 'logSet' ? KEY.test(x.key) : x.action === 'startWorkout' ? x.key === 'today'
       : ['workoutEnded', 'skipRest', 'skipExercise', 'nextExercise', 'pauseWorkout', 'resumeWorkout', 'finishWorkout'].includes(x.action) ? WORKOUT_ID.test(x.key) : false;
     if (!ok) return [];
     const repDelta = x.action === 'logSet' && Number.isInteger(x.repDelta) ? Math.max(-20, Math.min(20, x.repDelta)) : undefined;
     const weightDelta = x.action === 'logSet' && Number.isFinite(x.weightDelta) ? Math.max(-100, Math.min(100, x.weightDelta)) : undefined;
+    const samples = x.action === 'hrBatch' && Array.isArray(x.samples) ? x.samples.slice(0, 240).flatMap((s: any) =>
+      Number.isFinite(s?.at) && Number.isInteger(s?.bpm) && s.bpm > 30 && s.bpm < 230 ? [{ at: Math.round(s.at), bpm: s.bpm }] : []) : undefined;
+    if (x.action === 'hrBatch' && !samples?.length) return [];
     return [{ action: x.action, key: x.key, at: Number.isFinite(x.at) ? Math.round(x.at) : Date.now(),
       ...(typeof x.controlKey === 'string' && CONTROL_KEY.test(x.controlKey) ? {controlKey:x.controlKey} : {}),
       via: x.via === 'message' ? 'message' : 'transfer', ...(x.action === 'workoutEnded' ? { saved: x.saved === true } : {}),
       ...(repDelta ? { repDelta } : {}), ...(weightDelta ? { weightDelta } : {}),
+      ...(samples?.length ? { samples } : {}),
       ...(typeof x.actionId === 'string' && WORKOUT_ID.test(x.actionId) ? { actionId:x.actionId } : {}) }];
   }).sort((a, b) => a.at - b.at);
 }

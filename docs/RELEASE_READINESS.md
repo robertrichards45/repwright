@@ -1,0 +1,15 @@
+# BeyondRep — release readiness
+
+Status: **NO-GO; not release-certified.** See [`BEYONDREP_MASTER_CONTEXT.md`](BEYONDREP_MASTER_CONTEXT.md) for the reconciled ledger.
+
+Current hard evidence: local HEAD `3d94364eddf92d1c04dfe9f3616135a753decaa9`; `npm test` is red at 1,368/1,371 passed because the exercise-art register is stale; the iOS bridge source check passes 95/95; live Railway health is healthy but serves a different commit (`1374434`, web `5bd2b1db3bd3ec73`). TestFlight/App Store Connect build evidence is conflicting and is not bound to current `main` by one signed manifest.
+
+Release gates include Coach/action read-back correctness; physical iPhone and supported wearable tests; audio/microphone/privacy review; account/sync and deletion/security tests where applicable; CI and deployment evidence; TestFlight/App Store/Google Play metadata; subscription and family entitlement verification; durable spending controls; backup/rollback; store-provider verification; and owner approval. Historical reports, source presence, mocks, unsigned compiles and simulated devices cannot substitute for these gates.
+
+Audit follow-up evidence (2026-12-24): local `npm test` is now **1,675 passed / 0 failed / 0 skipped** after StoreKit/account, Coach action, entitlement revocation, rate-limit, and test-coverage fixes. This does not change the NO-GO status: the checkout is Windows-only for this pass, Swift compilation and paired Watch/TestFlight behavior are not verified, and Railway/StoreKit production configuration and signed build provenance still require external evidence.
+
+Repair follow-up evidence (2026-12-24): local `npm test` now passes **1,676 / 1,676 with 0 failures and 0 skipped**. Automatic recovery trigger names, telemetry-off recovery, recovery-to-incident clearing, and active-queue filtering are covered. This remains source/fixture evidence only and does not change the NO-GO status or the external device/store/deployment gates.
+
+AI personality/voice follow-up evidence (2026-12-24): the 11-personality registry, structured emotional context, safety overrides, provider-neutral ElevenLabs adapter, mocked streaming/abort/metering tests, bounded voice caps, standard diagnostic allowlist, encrypted local Coach trace and reviewed problem-report tool are implemented. Focused evidence is **41 passed / 0 failed / 0 skipped**, with recurring voice-cache and unified-tool capability regressions passing after the final changes. This does not certify ElevenLabs credentials/voice IDs, paid billing, native audio mixing, Watch PCM delivery, Swift/TestFlight, or production deployment; release status remains **NO-GO** until those external gates are demonstrated.
+
+Final local regression evidence (2026-12-24): after the personality/voice changes, `npm test` completed with **1,683 passed / 0 failed / 0 skipped**. This confirms the checkout's automated source and fixture coverage only; it does not replace the outstanding physical iPhone/Watch, authorized ElevenLabs, Swift/TestFlight, billing, or production evidence.

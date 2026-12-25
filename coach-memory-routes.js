@@ -8,7 +8,7 @@ const Engine = require("./public/coach-memory-engine");
 
 const NO_STORE = { "Cache-Control": "no-store" };
 
-function createCoachMemoryRoutes(store, { send, readBody, sameOrigin, allowRate, appleIdentity } = {}) {
+function createCoachMemoryRoutes(store, { send, readBody, sameOrigin, allowRate, appleIdentity, clientAddress } = {}) {
   function isSecureReq(req) {
     return req.headers["x-forwarded-proto"] === "https" ||
       !!process.env.RAILWAY_PUBLIC_DOMAIN ||
@@ -80,7 +80,8 @@ function createCoachMemoryRoutes(store, { send, readBody, sameOrigin, allowRate,
       send(res, 503, { error: "Persistent Coach memory is unavailable on this server." }, "application/json", NO_STORE);
       return true;
     }
-    const ip = String(req.headers["x-forwarded-for"] || req.socket.remoteAddress || "").split(",")[0];
+    // The server passes a socket-derived address unless the deployment explicitly trusts its edge proxy.
+    const ip = typeof clientAddress === "function" ? clientAddress(req) : String(req.socket?.remoteAddress || "unknown");
     if (allowRate && !allowRate(ip)) {
       send(res, 429, { error: "Too many Coach memory requests. Wait a moment." }, "application/json", NO_STORE);
       return true;

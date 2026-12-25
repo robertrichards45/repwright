@@ -163,6 +163,7 @@
         properties: {
           action: { type: "string", enum: WORKOUT_ACTIONS, description: "Workout session or program control action." },
           reason: { type: "string", description: "Optional short reason or program name (under 120 chars)." },
+          minutes: { type: "number", description: "Warm-up or cool-down timer length in minutes (1 to 180)." },
         },
         required: ["action"],
         additionalProperties: false,
@@ -526,6 +527,22 @@
     },
     {
       type: "function",
+      name: "beyondrep_problem_report",
+      description: "Prepare a user-reviewed problem report from the current Coach/workout context. Use this when the person says Coach misunderstood, changed the wrong thing, sounds wrong, or asks to report a problem. Never submit private transcript content automatically.",
+      parameters: {
+        type: "object",
+        properties: {
+          category: { type: "string", enum: ["coach", "voice", "workout", "timer", "music", "sync", "other"], description: "The affected area." },
+          summary: { type: "string", description: "A concise description of the problem in the person's own meaning." },
+          includeTechnical: { type: "boolean", description: "Include the privacy-safe technical events from this device." },
+          requestPrivateReview: { type: "boolean", description: "Ask the person whether to review an optional local transcript excerpt before sharing; never attach it automatically." },
+        },
+        required: ["category", "summary"],
+        additionalProperties: false,
+      },
+    },
+    {
+      type: "function",
       name: "beyondrep_batch",
       description: "Execute multiple validated BeyondRep actions sequentially with per-step verification (max 8 calls).",
       parameters: {
@@ -676,7 +693,9 @@
     if (shortName === "workout") {
       const action = String(args.action || "").trim();
       if (!WORKOUT_ACTIONS.includes(action)) return { ok: false, error: "Unsupported workout action." };
-      return { ok: true, tool: "workout", call: { tool: "workout", action, reason: cleanStr(args.reason, 120) } };
+      const minutes = args.minutes == null ? null : Number(args.minutes);
+      if (minutes != null && (!Number.isFinite(minutes) || minutes < 1 || minutes > 180)) return { ok: false, error: "Phase timer length must be between 1 and 180 minutes." };
+      return { ok: true, tool: "workout", call: { tool: "workout", action, reason: cleanStr(args.reason, 120), minutes } };
     }
 
     if (shortName === "navigate") {
@@ -1164,6 +1183,15 @@
           jobId: args.jobId ? cleanStr(args.jobId, 100) : undefined,
         },
       };
+    }
+
+    if (shortName === "problem_report") {
+      const categories = new Set(["coach", "voice", "workout", "timer", "music", "sync", "other"]);
+      const category = String(args.category || "other").trim();
+      const summary = cleanStr(args.summary, 600);
+      if (!categories.has(category) || !summary) return { ok: false, error: "A report category and concise summary are required." };
+      return {ok:true, tool:"problem_report", call:{tool:"problem_report", category, summary,
+        includeTechnical:args.includeTechnical === true, requestPrivateReview:args.requestPrivateReview === true}};
     }
 
     return { ok: false, error: "Unknown tool." };

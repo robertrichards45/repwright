@@ -18,7 +18,7 @@ import { nativeLiveActivityAvailable, syncLiveActivity, liveActivityEnabled } fr
 import { nativeWatchAvailable, sendToWatch, sendWatchVoiceConfig, watchVoiceAvailable, onWatchAction, watchStatus, watchSendCause, takePendingWatchActions, watchQueueAvailable, onWatchActionsPending, onWatchHeartRate, startWatchWorkout, watchCoachAvailable, onWatchCoachRequest, completeWatchCoach, watchCoachVoiceAvailable, onWatchCoachVoice, completeWatchCoachVoice, clearWatchCoachVoice } from './watch-native';
 import { isHealthDataAvailable, requestAuthorization, queryQuantitySamples, saveWorkoutSample, WorkoutActivityType, authorizationStatusFor, deleteObjects, queryWorkoutSamples } from '@kingstinct/react-native-healthkit';
 import { listenOnce, playGuidedCue, playCoachSoundFile, stopGuidedNative, stopGuidedPlayback, listenForCoachWake, stopCoachWake, requestCoachWakePermission, resetWakeBackoff } from './guided-native';
-import { purchaseSubscription, restoreSubscriptions } from './storekit-native';
+import { nativeStoreKitAvailable, purchaseSubscription, restoreSubscriptions } from './storekit-native';
 
 const APP_URL: string = (Constants.expoConfig?.extra as any)?.appUrl;
 const VERSION = Constants.expoConfig?.version ?? '';
@@ -142,7 +142,7 @@ async function cancelRest() {
 // react-native-webview's class typings don't line up with React 19.3's; runtime is unaffected.
 const WV: any = WebView;
 
-const BRIDGE = `window.RW_NATIVE = { platform: 'ios', alice: true, guidedCoach: true, coachWake: true, heartRateImport: true, healthWorkoutSave: true, widget: ${JSON.stringify(WIDGET)}, watch: ${JSON.stringify(WATCH)}, heartRateAuto: true, workoutReminders: true, deviceChecks: true, watchKeyV2: true, watchControlV1: ${JSON.stringify(WATCH && watchQueueAvailable)}, watchCoach: ${JSON.stringify(WATCH && watchCoachAvailable)}, watchCoachVoice: ${JSON.stringify(WATCH && watchCoachVoiceAvailable)}, healthWorkoutDelete: true, healthWorkoutImport: true, watchHealth: ${JSON.stringify(WATCH_HEALTH)}, watchVoice: ${JSON.stringify(WATCH && watchVoiceAvailable)}, liveActivity: ${JSON.stringify(LIVE_ACTIVITY)}, textShare: true, outdoorRun: true, appleMusic: ${JSON.stringify(nativeMusicAvailable)}, openSettings: true, appleSignIn: ${JSON.stringify(APPLE_SIGN_IN)}, version: ${JSON.stringify(VERSION)}, build: ${JSON.stringify(BUILD)} }; if (location.origin === ${JSON.stringify(APP_ORIGIN)} && ${JSON.stringify(APP_PASS)}) window.RW_NATIVE.appPass = ${JSON.stringify(APP_PASS)}; window.dispatchEvent(new Event('rw-native')); true;`;
+const BRIDGE = `window.RW_NATIVE = { platform: 'ios', alice: true, guidedCoach: true, coachWake: true, heartRateImport: true, healthWorkoutSave: true, widget: ${JSON.stringify(WIDGET)}, watch: ${JSON.stringify(WATCH)}, heartRateAuto: true, workoutReminders: true, deviceChecks: true, watchKeyV2: true, watchControlV1: ${JSON.stringify(WATCH && watchQueueAvailable)}, watchCoach: ${JSON.stringify(WATCH && watchCoachAvailable)}, watchCoachVoice: ${JSON.stringify(WATCH && watchCoachVoiceAvailable)}, healthWorkoutDelete: true, healthWorkoutImport: true, watchHealth: ${JSON.stringify(WATCH_HEALTH)}, watchVoice: ${JSON.stringify(WATCH && watchVoiceAvailable)}, liveActivity: ${JSON.stringify(LIVE_ACTIVITY)}, textShare: true, outdoorRun: true, appleMusic: ${JSON.stringify(nativeMusicAvailable)}, storeKit: ${JSON.stringify(nativeStoreKitAvailable)}, openSettings: true, appleSignIn: ${JSON.stringify(APPLE_SIGN_IN)}, version: ${JSON.stringify(VERSION)}, build: ${JSON.stringify(BUILD)} }; if (location.origin === ${JSON.stringify(APP_ORIGIN)} && ${JSON.stringify(APP_PASS)}) window.RW_NATIVE.appPass = ${JSON.stringify(APP_PASS)}; window.dispatchEvent(new Event('rw-native')); true;`;
 
 export default function App() {
   const ref = useRef<any>(null);
@@ -167,6 +167,10 @@ export default function App() {
   const deliverWatchQueue = useCallback(() => {
     if (!WATCH || !ready.current || AppState.currentState !== 'active') return;
     for (const a of takePendingWatchActions()) {
+      if (a.action === 'hrBatch') {
+        for (const sample of a.samples || []) emitGuided('rw-watch-hr', { ...sample, workoutId: a.key });
+        continue;
+      }
         emitGuided('rw-watch-action', { action: a.action, key: a.key, at: a.at, queued: a.via === 'transfer' || Date.now() - a.at > 15000,
         ...(a.controlKey ? { controlKey: a.controlKey } : {}),
         ...(a.action === 'workoutEnded' ? { saved: a.saved === true } : {}),
@@ -556,13 +560,14 @@ export default function App() {
         case 'storekitPurchase':
           if (e.nativeEvent.url?.split('#')[0] === APP_URL && typeof m.productId === 'string') {
             const result = await purchaseSubscription(m.productId);
-            emitGuided('rw-storekit-result', { op: 'purchase', result });
+            emitGuided('rw-storekit-result', { op: 'purchase', ...result, ok: result.status === 'purchased' || result.status === 'pending' });
           }
           break;
         case 'storekitRestore':
           if (e.nativeEvent.url?.split('#')[0] === APP_URL) {
             const results = await restoreSubscriptions();
-            emitGuided('rw-storekit-result', { op: 'restore', results });
+            if (results.length) results.forEach(result => emitGuided('rw-storekit-result', { op: 'restore', ...result, ok: !!result.signedTransactionInfo }));
+            else emitGuided('rw-storekit-result', { op: 'restore', ok: false, error: 'No App Store purchases were found to restore.' });
           }
           break;
         case 'testNotification':

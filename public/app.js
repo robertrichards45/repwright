@@ -380,7 +380,8 @@ async function refreshActiveCoachPause(signal){
 }
 function serverHealthState(j){
     const provider = ["openai", "anthropic"].includes(j.provider) ? j.provider : null;
-  return {commit:/^[0-9a-f]{7}$/.test(j.commit || "") ? j.commit : null, ai:!!(j.ai && provider), provider, passcode:!!j.passcode, deviceAccessEnabled:j.deviceAccess?.enabled===true,
+    const voiceProvider = ["openai", "elevenlabs"].includes(j.voiceProvider) ? j.voiceProvider : (provider === "openai" ? "openai" : null);
+  return {commit:/^[0-9a-f]{7}$/.test(j.commit || "") ? j.commit : null, ai:!!(j.ai && provider), provider, voiceProvider, voiceFallbackReason:typeof j.voiceFallbackReason === "string" ? j.voiceFallbackReason : null, passcode:!!j.passcode, deviceAccessEnabled:j.deviceAccess?.enabled===true,
       deviceAuthorized:j.deviceAccess?.authorized===true, paused:emergencyLivePolicy(j), guidedCueLookup:j.guidedCueLookup===true, checked:true, online:true, limits:j.limits && typeof j.limits === "object" ? j.limits : null,
       disabled:Array.isArray(j.disabled) ? j.disabled.filter(x => typeof x === "string") : [], diagnostics:j.diagnostics === true, owner:j.owner === true, formCheck:j.formCheck === true,
       testerInvites:j.testerInvites?.enabled === true, sharedKeyRetired:j.testerInvites?.sharedKeyRetired === true};
@@ -648,7 +649,7 @@ window.addEventListener("rw-guided-result",event=>{
 const haptic = style => native({type:"haptic", style});
 /* ================= AI (server-side, opt-in) ================= */
 function aiReady() { return SERVER.ai && SERVER.online; }
-function providerLabel(provider = SERVER.provider) { return provider === "openai" ? "OpenAI" : provider === "anthropic" ? "Anthropic" : "the configured AI provider"; }
+function providerLabel(provider = SERVER.provider) { return provider === "openai" ? "OpenAI" : provider === "anthropic" ? "Anthropic" : provider === "elevenlabs" ? "ElevenLabs" : "the configured AI provider"; }
 function hasAiConsent(provider) {
   return !!provider && S.settings.aiConsent && S.settings.aiConsentProvider === provider;
 }
@@ -1510,12 +1511,22 @@ function watchSummary() {
       // A strength set can be logged from the watch as planned; the key names this exact set.
       const loggable = e.kind === "strength" && !e.timed && !e.assisted && !ACTIVE.interval && !!e.uid && !!z?.id && !!planReps;
       const movement = watchExactMovement(ACTIVE, e);
+      // Keep the Watch glanceable during cardio: one phase, one end time and
+      // one round counter are enough to continue the countdown without
+      // copying the entire interval editor to the wrist.
+      const interval = ACTIVE.interval && ACTIVE.interval.exercise === e.uid ? ACTIVE.interval : null;
+      const phase = interval && (interval.phase === "work" || interval.phase === "recovery") ? interval.phase : null;
+      const phaseEnd = phase && Number.isFinite(interval.end) && interval.end > Date.now() ? interval.end : null;
+      const phaseSeconds = phase === "recovery" ? Number(interval.recovery) : Number(interval?.work);
       live = {workout:ACTIVE.name, exercise:e.name || exOf(e.exId)?.n, set:si + 1, sets:sets.length,
         key:loggable ? watchSetKey(e, z, planReps) : null, canLog:loggable,
         target:[weight, reps && (weight ? `× ${reps}` : String(reps))].filter(Boolean).join(" "),
         restEnd:restEnd > Date.now() ? restEnd : null, restStart:restEnd > Date.now() ? lastAt(list) : null,
         next:list[at + 1]?.name || "", completed, total, workoutId:String(ACTIVE.id),
         paused:Boolean(ACTIVE.pausedAt), kind:e.kind || "strength",
+        ...(phaseEnd ? {phase, phaseStart:phaseEnd - phaseSeconds * 1000, phaseEnd,
+          round:Number.isInteger(interval.index) ? interval.index + 1 : si + 1,
+          rounds:Array.isArray(interval.sets) ? interval.sets.length : sets.length} : {}),
         ...(() => { const entry = watchSetEntry(ACTIVE, e, z, si, sets); return {w:entry.w, u:entry.u, r:entry.r, rest:entry.rest}; })(),
         upcoming:watchUpcoming(ACTIVE, list, at, si),
         ...(rest ? {controlKey:rest.key} : {}),
@@ -13767,7 +13778,9 @@ async function quickIssueSend(kind) {
    off. A tester is a random id for this install, never the account. No workout, meal, health or conversation
    content: RWDiagnostics.sanitize drops every field outside its schema. */
 let diagQueueWrite = Promise.resolve(), diagFlushT = 0, diagFailures = 0, diagNextAt = 0, diagFlushing = false, diagTester = "", diagBlackBox = [], diagRecoveryHistory = {}, diagRecoveryTimer = 0, diagRecoveryRunning = false;
-const RECOVERABLE_DIAG_CODES = new Set(["voice.cutoff", "voice.wake_failed", "music.no_resume", "timer.silent", "workout.save_failed", "watch.update_failed", "sync.failed"]);
+// These names must match the canonical diagnostic codes above. Recovery is local and safe, so it must not depend
+// on the person opting into anonymous telemetry.
+const RECOVERABLE_DIAG_CODES = new Set(["voice.cutoff", "wake.failed", "music.interrupted", "timer.silent", "timer.stalled", "workout.save_failed", "save.failed", "save.unverified", "watch.update_failed", "sync.failed", "ui.sync_failed"]);
 const diagEnv = () => navigator.webdriver ? "automated" : window.RW_NATIVE ? "testflight" : /^(?:localhost|127\.|192\.168\.)/.test(location.hostname) ? "development" : "web";
 const diagOn = () => !!window.RWDiagnostics && S?.settings?.shareDiagnostics !== false;
 function diagBase() {
@@ -13778,6 +13791,7 @@ function diagBase() {
 }
 function diagRecord(code, info = {}) {
   try {
+    if (RECOVERABLE_DIAG_CODES.has(code)) scheduleClosedLoopRecovery(code);
     if (!diagOn() || !window.RWDB) return false;
     const raw = {id:RWDiagnostics.randomId(), at:Date.now(), code, ...diagBase(), ...info};
     diagBlackBox = RWDiagnostics.recordBlackBoxEvent(diagBlackBox, raw, raw.at);
@@ -13788,10 +13802,23 @@ function diagRecord(code, info = {}) {
       try { await RWDB.put("kv", "diagQueue", q); } catch {}
     }).catch(() => {});
     clearTimeout(diagFlushT); diagFlushT = setTimeout(() => void diagFlush(), ["critical", "error"].includes(RWDiagnostics.CODES[code]?.[1]) ? 2000 : 15000);
-    if (RECOVERABLE_DIAG_CODES.has(code)) scheduleClosedLoopRecovery(code);
     return true;
   } catch { return false; }
 }
+function recordVoiceResponse(response, context = {}) {
+  try {
+    const provider = response?.headers?.get("X-RW-Voice-Provider") || "";
+    if (!provider) return;
+    const info = {op:context.op || "voice", outcome:response.ok ? "completed" : "failed", class:response.ok ? "confirmed" : "suspected",
+      provider, voiceId:response.headers.get("X-RW-Voice-ID") || undefined, personality:context.personality,
+      intensity:context.intensity, emotion:response.headers.get("X-RW-Voice-Emotion") || context.emotion,
+      cacheStatus:response.headers.get("X-RW-Voice-Cache") || undefined, ms:Number(response.headers.get("X-RW-Voice-Latency")) || undefined,
+      creditCharacters:Number(response.headers.get("X-RW-Voice-Characters")) || undefined};
+    if (response.headers.get("X-RW-Voice-Fallback")) diagRecord("voice.fallback", {...info, cause:response.headers.get("X-RW-Voice-Fallback")});
+    else diagRecord("voice.delivery", info);
+  } catch {}
+}
+window.RWRecordVoiceDiagnostics = recordVoiceResponse;
 // One batch at a time; the server answers with the ids it stored (or already had), and exactly those leave the queue.
 async function diagFlush({force = false} = {}) {
   if (diagFlushing || !diagOn() || !SERVER.diagnostics || navigator.onLine === false) return false;
@@ -13832,7 +13859,8 @@ function buildDeviceReportInput() {
   const hasRecentUnrecovered = code => {
     const lastFail = [...events].reverse().find(e => e.code === code);
     if (!lastFail) return false;
-    return !events.some(e => e.code === "recovery.succeeded" && e.at >= lastFail.at);
+    return !events.some(e => e.code === "recovery.succeeded" && e.at >= lastFail.at &&
+      (Array.isArray(e.recoveryCodes) && e.recoveryCodes.includes(code) || (!Array.isArray(e.recoveryCodes) && e.op === lastFail.op)));
   };
   return {
     appVersion: window.RW_NATIVE?.version || SERVER.appVersion || "1.5.1",
@@ -14337,7 +14365,7 @@ VIEWS.help = () => {
     ${row(online, "Internet connection", online ? "This device reports a connection." : "Offline. Logging, timers, plans and history keep working; AI replies and premium speech need a connection.")}
     ${row(h ? true : SERVER.healthAt ? false : null, "BeyondRep server", h ? "Reachable." : SERVER.healthAt ? "Couldn’t reach the server. Your workouts are saved on this device." : "Not checked yet.")}
     ${row(h ? !!h.ai : null, "AI coaching", h?.aiPaused ? "AI is paused by the server. Workout logging is unaffected." : h?.ai ? `${providerLabel()} is configured.` : "Not configured on this server. Workout logging is unaffected.")}
-    ${row(h ? h.provider === "openai" : null, "Premium voice", h?.provider === "openai" ? (h.deviceAccess?.enabled ? (h.deviceAccess.authorized ? "This device is connected." : "Connect this device in Settings → AI features.") : "Available after you enter the app passcode in Settings → AI features.") : "Needs an OpenAI connection on the server. Device speech is used instead.")}
+     ${row(h ? ["openai", "elevenlabs"].includes(h.voiceProvider) : null, "Premium voice", h?.voiceProvider ? `${providerLabel(h.voiceProvider)} is configured for spoken Coach delivery.` : "No cloud voice provider is configured. Device speech is used instead.")}
     ${row(!backupStatus().due, "Backup", backupStatus().text + " Settings → Your data.")}
     ${row(h ? !!h.reports : null, "Problem reports", h?.reports ? "Reports go privately to the app owner." : "This server isn’t collecting reports. Save or share them instead.")}
   </div></div>
@@ -14863,7 +14891,10 @@ VIEWS.subscriptions.after = () => {
   if (!window._rwStorekitListenerBound) {
     window._rwStorekitListenerBound = true;
     window.addEventListener("rw-storekit-result", async ev => {
-      const detail = ev?.detail || {};
+      const raw = ev?.detail || {};
+      // Native shells before the unified event contract nested purchase results. Accept both shapes and always
+      // verify the signed payload before changing the displayed entitlement.
+      const detail = raw.result && typeof raw.result === "object" ? { ...raw.result, op: raw.op } : raw;
       if (!detail.ok) {
         if (detail.error && !/cancel/i.test(String(detail.error))) toast(String(detail.error));
         return;
@@ -15348,6 +15379,7 @@ VIEWS.owner = () => {
   const usage = d.usage, roster = ownerOpsExtra.testFlight;
   const sourceLabels = {non_automated:"All non-automated", testflight:"Native app (reported as beta)", web:"Web", development:"Development", automated:"Automated tests", all:"All environments (including automated)"};
   const openIssues = d.issues.filter(i => i.unresolved && i.status !== "wont-fix");
+  const visibleIssues = d.issues.filter(i => i.unresolved || i.returned);
   const matchesCurrent = build => !!SERVER.commit && typeof build === "string" && build.endsWith("+" + SERVER.commit);
   const buildEvidence = i => i.builds.some(matchesCurrent) ? "Recorded on current server revision" : i.builds.some(b => /\+[a-f0-9]{7,40}$/i.test(b)) ? "Recorded on another revision; retest current" : "Revision unknown; retest current";
   const diagnosticsHtml = `<section class="card stack"><h2>Filters</h2><div class="owner-filters">
@@ -15355,7 +15387,7 @@ VIEWS.owner = () => {
       ${sel("build", "Build", (d.builds || []).map(b => [b, b]))}${sel("feature", "Feature", (window.RWDiagnostics?.FEATURES || []).map(x => [x, x]))}
       ${sel("severity", "At least", [["critical", "Critical"], ["error", "High"], ["warn", "Medium"]])}${sel("platform", "Device", (d.platforms || []).map(p => [p, p]))}</div></section>
     <section class="card stack"><div class="row between"><h2>Issues</h2><button class="btn sm" data-act="ownerExport">Export report</button></div>
-      ${d.issues.length ? d.issues.map(i => `<details class="owner-issue sev-${esc(i.severity)}"><summary><span class="owner-sev">${sev[i.severity] || i.severity}</span><b>${esc(i.label)}</b><span class="small mute">${i.count}× · ${i.testers || "?"} reporting installation${i.testers === 1 ? "" : "s"} · ${esc(i.status)}${i.returned ? " · came back" : ""}</span></summary>
+      ${visibleIssues.length ? visibleIssues.map(i => `<details class="owner-issue sev-${esc(i.severity)}"><summary><span class="owner-sev">${sev[i.severity] || i.severity}</span><b>${esc(i.label)}</b><span class="small mute">${i.count}× · ${i.testers || "?"} reporting installation${i.testers === 1 ? "" : "s"} · ${esc(i.status)}${i.returned ? " · came back" : ""}</span></summary>
         <p class="small">Feature: ${esc(i.feature)}${i.stage ? ` · stopped at: ${esc(i.stage)}` : ""}${i.op ? ` · operation: ${esc(i.op)}` : ""}<br>First ${esc(new Date(i.first).toLocaleString())} · last ${esc(new Date(i.last).toLocaleString())}<br>Builds: ${esc(i.builds.join(", ") || "unknown")} · ${esc(buildEvidence(i))} · Devices: ${esc(i.devices.join(", "))}${i.recovered ? `<br>Recovered automatically ${i.recovered} of ${i.count} times${i.stillFailing ? "; the underlying defect is still there" : ""}` : ""}</p>
         <div class="row"><label class="f" style="margin:0">Status<select data-owner-status="${esc(i.id)}">${statusOpts.map(x => `<option ${x === i.status || (i.status === "reopened" && x === "new") ? "selected" : ""}>${x}</option>`).join("")}</select></label>
         <button class="btn sm" data-act="ownerDirective" data-id="${esc(i.id)}">Repair directive</button></div></details>`).join("") : '<p class="mute">No issues recorded for these filters.</p>'}</section>`;
@@ -15407,7 +15439,7 @@ VIEWS.owner = () => {
       ${sel("severity", "At least", [["critical", "Critical"], ["error", "High"], ["warn", "Medium"]])}${sel("platform", "Device", (d.platforms || []).map(p => [p, p]))}</div></section>
     <section class="card stack"><h2>Feature reliability</h2><div class="list">${feats.map(([k, v]) => `<div class="li row between"><span>${esc(k)}</span><span class="small">${v ? `${v.events} events · ${v.failures} failures${v.environmental ? ` · ${v.environmental} environmental warnings` : ""}${v.recovered ? ` · ${v.recovered} recovered` : ""}` : '<span class="mute">Not measured yet</span>'}</span></div>`).join("")}</div></section>
     <section class="card stack"><div class="row between"><h2>Issues</h2><button class="btn sm" data-act="ownerExport">Export report</button></div>
-      ${d.issues.length ? d.issues.map(i => `<details class="owner-issue sev-${esc(i.severity)}"><summary><span class="owner-sev">${sev[i.severity] || i.severity}</span><b>${esc(i.label)}</b><span class="small mute">${i.count}× · ${i.testers || "?"} reporting installation${i.testers === 1 ? "" : "s"} · ${esc(i.status)}${i.returned ? " · came back" : ""}</span></summary>
+      ${visibleIssues.length ? visibleIssues.map(i => `<details class="owner-issue sev-${esc(i.severity)}"><summary><span class="owner-sev">${sev[i.severity] || i.severity}</span><b>${esc(i.label)}</b><span class="small mute">${i.count}× · ${i.testers || "?"} reporting installation${i.testers === 1 ? "" : "s"} · ${esc(i.status)}${i.returned ? " · came back" : ""}</span></summary>
         <p class="small">Feature: ${esc(i.feature)}${i.stage ? ` · stopped at: ${esc(i.stage)}` : ""}${i.op ? ` · operation: ${esc(i.op)}` : ""}<br>First ${esc(new Date(i.first).toLocaleString())} · last ${esc(new Date(i.last).toLocaleString())}<br>Builds: ${esc(i.builds.join(", ") || "unknown")} · ${esc(buildEvidence(i))} · Devices: ${esc(i.devices.join(", "))}${i.recovered ? `<br>Recovered automatically ${i.recovered} of ${i.count} times${i.stillFailing ? "; the underlying defect is still there" : ""}` : ""}</p>
         <div class="row"><label class="f" style="margin:0">Status<select data-owner-status="${esc(i.id)}">${statusOpts.map(x => `<option ${x === i.status || (i.status === "reopened" && x === "new") ? "selected" : ""}>${x}</option>`).join("")}</select></label>
         <button class="btn sm" data-act="ownerDirective" data-id="${esc(i.id)}">Repair directive</button></div></details>`).join("") : '<p class="mute">No issues recorded for these filters.</p>'}</section>
@@ -15437,7 +15469,7 @@ VIEWS.owner = () => {
         const bb = window.RWBlackBox?.snapshot?.() || { count: 0, failureCount: 0, recoveryCount: 0 };
         const rep = ownerOpsExtra.repairs;
         const pipe = rep?.pipeline;
-        const pipeJobs = pipe?.jobs || [];
+        const pipeJobs = (pipe?.jobs || []).filter(j => !["monitoring", "resolved", "deployed", "cancelled", "historical_only"].includes(j.state));
         return `<p class="small mute" style="margin:0">Black Box (5m rolling buffer): <b>${bb.count}</b> events · <b>${bb.failureCount}</b> failures · <b>${bb.recoveryCount}</b> recoveries</p>
         ${rep ? `<p class="small" style="margin:0">Mode: <b>${esc(pipe?.mode || rep.mode)}</b> · GitHub dispatch: <b>${pipe?.dispatchConfigured ? "configured" : "unconfigured (set RW_REPAIR_DISPATCH_TOKEN)"}</b> · Queued triage jobs: <b>${rep.total || 0}</b>${pipe ? ` · Daily dispatches: <b>${pipe.dailyDispatches}/${pipe.limits?.maxDailyDispatches || 10}</b> · Repair cost: <b>$${Number(pipe.dailyCostUsd || 0).toFixed(2)}/$${Number(pipe.limits?.dailyCostCeilingUsd || 5).toFixed(2)}</b>` : ""}</p>
         ${pipeJobs.length ? `<div class="list">${pipeJobs.slice(0, 12).map(j => `<div class="li"><span class="grow"><b>${esc(j.label)}</b><span class="small mute">${esc(j.priority)} · Owner: ${esc(j.owner)} · ${j.occurrences}× (${j.unresolved} unresolved)${j.issueNumber ? ` · Issue #${j.issueNumber}` : ""}${j.prNumber ? ` · PR #${j.prNumber}` : ""}${j.ciStatus && j.ciStatus !== "pending" ? ` · CI: ${esc(j.ciStatus)}` : ""}${j.deploymentStatus && j.deploymentStatus !== "pending" ? ` · Deploy: ${esc(j.deploymentStatus)}` : ""}${j.requiresOwnerApproval ? " · Level-3 approval required" : ""}</span></span><span class="tag">${esc(j.state)}</span></div>`).join("")}</div>`
@@ -15798,13 +15830,14 @@ VIEWS.settings = () => { const st = S.settings; const tg = (k, l) => `<label cla
   <div class="card stack" id="cloudBackup" ${cloudBackupCard() ? "" : "hidden"}>${cloudBackupCard()}</div></div>`; };
 // Voice Studio samples must use exactly the selected AI voice, never silently imitate it with phone TTS.
 async function requestVoiceStudioSample({text,style,voice,intensity,adult}, signal) {
-  if (!aiReady() || SERVER.provider !== "openai") throw new Error("AI voice not available. Check your connection and AI settings.");
-  if (!hasAiConsent("openai")) throw new Error("Enable OpenAI in Settings → AI features to hear an AI voice sample.");
+  if (!aiReady() || !(SERVER.voiceProvider || SERVER.provider === "openai")) throw new Error("AI voice not available. Check your connection and AI settings.");
+  if (!hasAiConsent(SERVER.provider)) throw new Error("Enable AI in Settings → AI features to hear an AI voice sample.");
   const response = await fetch("/api/guided-voice", {
     method:"POST", signal,
-    headers:{"content-type":"application/json", "x-rw-pass":S.settings.aiPass || "", "x-rw-provider":"openai"},
+    headers:{"content-type":"application/json", "x-rw-pass":S.settings.aiPass || "", "x-rw-provider":SERVER.provider},
     body:JSON.stringify({text,style,voice,intensity,adult}),
   });
+  globalThis.RWRecordVoiceDiagnostics?.(response,{op:"voice-studio",personality:style,intensity});
   if (!response.ok) throw new Error("AI voice could not play (HTTP " + response.status + "). Check AI access or try again.");
   if (!/^audio\//i.test(response.headers.get("content-type") || "")) throw new Error("The AI voice service returned no playable audio.");
   return response.blob();
@@ -22260,7 +22293,7 @@ const COACH_TOOLS_RE=/```beyondrep-tools\s*([\s\S]*?)```/i;
 let coachToolRun=null;
 // Typed chat reads every tool in the shared registry (the same one Live Voice uses), plus the typed-only fences.
 // A hand-kept list once silently dropped a new tool's calls; the registry is the single source now.
-const COACH_TOOL_NAMES=new Set(["read","command","food_log","setting","nutrition_target","timer","workout","navigate","music","memory","hydration","reminders","gym","autonomy","body","workout_edit","program_build","schedule","set","nutrition","profile","owner_dev","batch",
+const COACH_TOOL_NAMES=new Set(["read","command","food_log","setting","nutrition_target","timer","workout","navigate","music","memory","hydration","reminders","gym","autonomy","body","workout_edit","program_build","schedule","set","nutrition","profile","owner_dev","problem_report","batch",
   ...(window.RWCoachUnifiedTools?.UNIFIED_REALTIME_TOOLS||[]).map(t=>String(t.name||"").replace(/^beyondrep_/,"")).filter(Boolean)]);
 let coachFocusState = window.RWCoachUnifiedTools?.createFocusTracker?.() || { exerciseName: null };
 async function coachExecuteUnifiedTool(name, rawArgs = {}) {
@@ -22441,6 +22474,16 @@ async function coachExecuteUnifiedTool(name, rawArgs = {}) {
       return { ok: routeName() === "train" || location.hash === "#train", saved: false, text: "Opened Train so you can choose and start today's workout." };
     }
     if (!ACTIVE) return { ok: false, saved: false, text: "No workout is currently active." };
+    if (["start_warmup", "skip_warmup", "start_cooldown", "skip_cooldown"].includes(c.action)) {
+      const phase = c.action.endsWith("warmup") ? "warmup" : "cooldown";
+      const label = phase === "warmup" ? "warm-up" : "cool-down";
+      const result = c.action.startsWith("start_")
+        ? await saveWorkoutPhase(phase, "timer", "start", Math.max(1, Math.min(180, Number(c.minutes) || 5)))
+        : await saveWorkoutPhase(phase, "skipped");
+      return result.ok
+        ? { ok: true, saved: true, text: result.message }
+        : { ok: false, saved: false, text: result.message || `Couldn't change the ${label}. Nothing changed.` };
+    }
     if (c.action === "pause") {
       ACTIVE.pausedAt = ACTIVE.pausedAt || Date.now();
       await saveActive();
@@ -22469,6 +22512,29 @@ async function coachExecuteUnifiedTool(name, rawArgs = {}) {
       render();
       if (typeof pushWatchSummary === "function") { lastWatchSummary = ""; pushWatchSummary(); }
       return { ok: true, saved: true, text: `Skipped ${next.e.name}.` };
+    }
+    if (c.action === "next_exercise") {
+      const next = typeof nextOpenSet === "function" ? nextOpenSet() : null;
+      if (!next?.e) return { ok: false, saved: false, text: "There is no next exercise in this workout." };
+      const expected = guidedWorkoutKey(ACTIVE), draft = JSON.parse(JSON.stringify(ACTIVE));
+      draft.exercises[next.ei].skipped = "coach_next";
+      if (!await RWDB.compareAndPutActive(expected, draft)) return { ok: false, saved: false, text: "The workout changed before moving on. Nothing changed." };
+      ACTIVE = await RWDB.get("kv", "active").catch(() => draft);
+      render();
+      return { ok: true, saved: true, text: `Moved on from ${next.e.name}.` };
+    }
+    if (c.action === "previous_exercise") {
+      const current = nextOpenSet(), draft = JSON.parse(JSON.stringify(ACTIVE));
+      const before = current ? current.ei : draft.exercises.length;
+      const index = draft.exercises.slice(0, before).map((e, i) => ({e, i})).reverse()
+        .find(({e}) => e.skipped && !e.sets.some(z => z.done));
+      if (!index) return { ok: false, saved: false, text: "There is no previous unstarted exercise to return to. Nothing changed." };
+      const expected = guidedWorkoutKey(ACTIVE);
+      delete draft.exercises[index.i].skipped;
+      if (!await RWDB.compareAndPutActive(expected, draft)) return { ok: false, saved: false, text: "The workout changed before moving back. Nothing changed." };
+      ACTIVE = await RWDB.get("kv", "active").catch(() => draft);
+      render();
+      return { ok: true, saved: true, text: `Returned to ${index.e.name}.` };
     }
     if (c.action === "complete") {
       if (typeof finishWorkout === "function") {
@@ -23019,6 +23085,19 @@ async function coachExecuteUnifiedTool(name, rawArgs = {}) {
     } catch (err) {
       return { ok: false, saved: false, text: `Owner development action rejected: ${err.message}` };
     }
+  }
+
+  if (c.tool === "problem_report") {
+    // A voice request prepares a normal reviewed report draft. It never sends
+    // transcript text or a private trace, and the existing Send button remains
+    // the authorization boundary for external submission.
+    try {
+      diagRecord("feedback.tester", {op:"coach.problem-report", outcome:"draft-opened", cause:c.category, class:"confirmed"});
+      openReport(routeName(), c.category, c.summary);
+      const details = document.querySelector("#reportLayer #rpDiag");
+      if (details && c.includeTechnical === true) { details.checked = true; details.dispatchEvent(new Event("change", {bubbles:true})); }
+      return {ok:true, saved:false, pending:true, text:"I prepared a problem report for your review. Nothing was sent. Check the details, choose whether to include technical diagnostics, and tap Send when you’re ready."};
+    } catch { return {ok:false, saved:false, text:"I couldn’t open the report draft. Nothing was sent."}; }
   }
 
   if (c.tool === "command") {
@@ -32169,7 +32248,7 @@ VIEWS.camera.after = async () => {
     const cameraRoute=location.hash;
     const ownsCamera=()=>root.isConnected&&location.hash===cameraRoute&&!document.hidden;
     const cloudCueAllowed=()=>ownsCamera()&&!featureOff("cloud-voice")&&aiReady()&&!SERVER.paused&&
-      SERVER.provider==="openai"&&hasAiConsent("openai")&&(!SERVER.passcode||!!S.settings.aiPass);
+        (SERVER.voiceProvider || SERVER.provider)==="openai"&&hasAiConsent("openai")&&(!SERVER.passcode||!!S.settings.aiPass);
     let controller, audio, audioUrl;
     const interruptCue=()=>{if(!ownsCamera())stopCue();};
     function stopCue() {
@@ -32201,6 +32280,7 @@ VIEWS.camera.after = async () => {
           headers:{"content-type":"application/json", "x-rw-provider":"openai", "x-rw-pass":S.settings.aiPass},
           body:JSON.stringify({text, style:S.voiceStyle || "motivational", voice:RWGuided.preferredVoice(S), intensity:S.settings.coachIntensity, adult:S.settings.coachAdultLanguage === true}),
         });
+        globalThis.RWRecordVoiceDiagnostics?.(res,{op:"camera-cue",personality:S.voiceStyle || "motivational",intensity:S.settings.coachIntensity});
         if (!res.ok || cue.signal.aborted || !cloudCueAllowed()) return;
         const blob = await res.blob();
         if (cue.signal.aborted || !cloudCueAllowed()) return;

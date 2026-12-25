@@ -17,7 +17,7 @@ test("watch-native payload and complication signature stay bounded and budget-sa
   const json = mod.watchPayload({
     endedWorkoutId: 'prior-w', ackActionId: 'tap-1', ackStatus: 'rejected', ackMessage: 'Stale set.',
     today: { name: "Upper A", when: "Today", minutes: 45, exercises: 6, done: 2, planned: 4, active: true },
-    live: { workout: "Upper A", exercise: "Bench press", set: 2, sets: 4, target: "185 lb × 8", key: "ex1:s2", canLog: true, completed: 3, total: 12, workoutId: "w1", paused: true, kind: "cardio" },
+    live: { workout: "Upper A", exercise: "Bench press", set: 2, sets: 4, target: "185 lb × 8", key: "ex1:s2", canLog: true, completed: 3, total: 12, workoutId: "w1", paused: true, kind: "cardio", phase: "recovery", phaseStart: Date.now() - 1000, phaseEnd: Date.now() + 30000, round: 2, rounds: 6 },
   });
   assert.ok(json && json.length <= 4000);
   const parsed = JSON.parse(json);
@@ -26,6 +26,10 @@ test("watch-native payload and complication signature stay bounded and budget-sa
 
   assert.equal(parsed.live.paused, true);
   assert.equal(parsed.live.kind, "cardio");
+  assert.equal(parsed.live.phase, "recovery");
+  assert.equal(parsed.live.round, 2);
+  assert.equal(parsed.live.rounds, 6);
+  assert.ok(parsed.live.phaseEnd > Date.now());
   assert.equal(parsed.endedWorkoutId, 'prior-w');
   assert.equal(parsed.ackActionId, 'tap-1');
   assert.equal(parsed.ackStatus, 'rejected');
@@ -42,6 +46,20 @@ test("watch-native payload and complication signature stay bounded and budget-sa
   // Complication signature changes per completed set, not per rest timestamp
   assert.equal(mod.complicationSignature(json), "[1,3,12]");
   assert.equal(mod.watchSendCause({ supported: true, paired: false, installed: false }), "not-paired");
+});
+
+test("Watch HR batches keep only bounded valid samples for delayed delivery", () => {
+  const src = fs.readFileSync(path.join(__dirname, "../mobile/watch-native.ts"), "utf8");
+  const stripped = require("node:module").stripTypeScriptTypes(src.replace(/\r\n/g, "\n"))
+    .replace(/^import .*\n/gm, "").replace(/^export /gm, "")
+    .replace(/const watch = requireOptionalNativeModule\(.*?\);/, "const watch = null;");
+  const mod = {};
+  new Function("exports", "requireOptionalNativeModule", stripped + "\nObject.assign(exports, { takePendingWatchActions });")(mod, () => ({ takePending: () => [{
+    action: "hrBatch", key: "w1", at: 100, via: "transfer", samples: [{ at: 101, bpm: 145 }, { at: 102, bpm: 20 }, { at: 103, bpm: 155 }]
+  }] }));
+  const batches = mod.takePendingWatchActions();
+  assert.equal(batches.length, 1);
+  assert.deepEqual(batches[0].samples, [{ at: 101, bpm: 145 }, { at: 103, bpm: 155 }]);
 });
 
 test("Lock Screen inline widget avoids exposing sensitive health metrics", () => {

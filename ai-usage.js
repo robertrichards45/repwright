@@ -6,6 +6,7 @@ const { randomUUID } = require("node:crypto");
 const { isUnsafeMode } = require("./private-file-guard");
 const features = new Set(["dialogue","training-plan","structured","vision","workout-screenshot","text","voice-preview","guided-speech","realtime-connect","model-check","watch-coach","watch-transcribe"]);
 const count = n => Number.isSafeInteger(n) && n >= 0 ? n : null;
+const money = n => Number.isFinite(+n) && +n >= 0 && +n < 1e6 ? Math.round(+n * 1e8) / 1e8 : null;
 
 function tokenUsage(provider, raw) {
   if (!raw || typeof raw !== "object") return null;
@@ -22,6 +23,16 @@ function tokenUsage(provider, raw) {
       inputTokens:count(raw.input_tokens), cachedInputTokens:count(raw.cache_read_input_tokens),
       cacheWriteInputTokens:count(raw.cache_creation_input_tokens), outputTokens:count(raw.output_tokens)
     };
+  }
+  if (provider === "elevenlabs") {
+    return {characters:count(raw.characters), ...(count(raw.audioSeconds) !== null ? {audioSeconds:count(raw.audioSeconds)} : {})};
+  }
+  return null;
+}
+
+function estimateCostUsd(provider, usage, rates = {}) {
+  if (provider === "elevenlabs" && count(usage?.characters) !== null && Number.isFinite(+rates.elevenlabsPer1kCharacters)) {
+    return money(usage.characters / 1000 * +rates.elevenlabsPer1kCharacters);
   }
   return null;
 }
@@ -49,13 +60,14 @@ function createSecureAppend(file, {publicDir, name = "RW_USAGE_LEDGER_FILE"} = {
   };
 }
 
-function createUsageLedger(file, {publicDir, warn = () => {}} = {}) {
+function createUsageLedger(file, {publicDir, warn = () => {}, rates = {}} = {}) {
   if (!file) return async () => {};
   const append = createSecureAppend(file, {publicDir});
   let queue = Promise.resolve();
   let warned = false;
   return event => {
-    if (!features.has(event.feature) || !["openai","anthropic"].includes(event.provider)) return Promise.resolve();
+    if (!features.has(event.feature) || !["openai","anthropic","elevenlabs"].includes(event.provider)) return Promise.resolve();
+    const usage = tokenUsage(event.provider,event.usage);
     const entry = {
       version:1, id:randomUUID(), date:new Date().toISOString(),
       actor:"legacy-passcode", feature:event.feature, provider:event.provider,
@@ -63,7 +75,7 @@ function createUsageLedger(file, {publicDir, warn = () => {}} = {}) {
       status:["completed","incomplete","failed"].includes(event.status) ? event.status : "failed",
       cacheStatus:["disabled","hit","miss","coalesced"].includes(event.cacheStatus) ? event.cacheStatus : null,
       latencyMs:count(event.latencyMs), imageCount:count(event.imageCount),
-      usage:tokenUsage(event.provider,event.usage), estimatedCostUsd:null
+      usage, estimatedCostUsd:estimateCostUsd(event.provider, usage, rates)
     };
     queue = queue.then(() => append(entry))
       .catch(() => {
@@ -72,4 +84,4 @@ function createUsageLedger(file, {publicDir, warn = () => {}} = {}) {
     return queue;
   };
 }
-module.exports = {createUsageLedger, createSecureAppend, tokenUsage};
+module.exports = {createUsageLedger, createSecureAppend, tokenUsage, estimateCostUsd};

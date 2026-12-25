@@ -5,7 +5,7 @@ const app=fs.readFileSync(require('node:path').join(__dirname,'../public/app.js'
 const start=app.indexOf('function coachPlanMovementIssue(');
 assert.ok(start>=0);
 const source=app.slice(start,app.indexOf('function coachCloudChange(',start));
-const RW={DEFAULT_PROFILE:{equipment:['bw'],limits:[]}};
+const RW={DEFAULT_PROFILE:{equipment:['bw'],limits:[]},EQUIP:{bw:{},db:{},cable:{},machine:{},barbell:{}}};
 const S={profile:{equipment:['db'],limits:[]},avoidExercises:['leg-press']};
 const C=vm.createContext({S,RW,trainingProfile:(program,profile)=>({...profile,equipment:program?.preferences?.gear||profile.equipment}),
   allowed:(exercise,profile)=>profile.equipment.includes(exercise.e)&&!(profile.limits||[]).includes(exercise.r),

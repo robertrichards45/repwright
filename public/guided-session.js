@@ -249,7 +249,8 @@ window.RWGuidedSession = (() => {
       !healthHeartRateOn() && api.automaticHeartRate?.() !== true;
     const audioReady = () => {
       const {S,SERVER} = state();
-      return SERVER.online && SERVER.ai && SERVER.provider === "openai" && !(SERVER.disabled || []).includes("cloud-voice") && S.settings.aiConsent === true &&
+      const voiceProvider=SERVER.voiceProvider || (SERVER.provider === "openai" ? "openai" : null);
+      return SERVER.online && SERVER.ai && !!voiceProvider && !(SERVER.disabled || []).includes("cloud-voice") && S.settings.aiConsent === true &&
         S.settings.aiConsentProvider === "openai" && (!SERVER.passcode || !!S.settings.aiPass);
     };
     function silence() {
@@ -662,7 +663,7 @@ window.RWGuidedSession = (() => {
     function selectedEffortCacheAllowed(scope) {
       const {S,SERVER}=state();
       const policy=SERVER.cacheVoiceHealth??SERVER; // Prior verified policy authorizes only local cache replay.
-      return selectedEffortVoice(scope) && policy.provider === "openai" && S.settings.aiConsent === true && S.settings.aiConsentProvider === "openai" &&
+      return selectedEffortVoice(scope) && ["openai", "elevenlabs"].includes(policy.voiceProvider || policy.provider) && S.settings.aiConsent === true && S.settings.aiConsentProvider === policy.provider &&
         !(policy.disabled || []).includes("cloud-voice") && (!policy.passcode || !!S.settings.aiPass);
     }
     function cachedSelectedEffort(text,scope) {
@@ -727,6 +728,7 @@ window.RWGuidedSession = (() => {
         headers:{"content-type":"application/json", "x-rw-provider":"openai", "x-rw-pass":S.settings.aiPass},
         body:JSON.stringify({text:text.slice(0,500), style:scope.style, voice:scope.voice, intensity:coachPrefs().intensity, adult:coachPrefs().adult, ...(cacheOnly?{cacheOnly:true}:{})}),
       });
+      globalThis.RWRecordVoiceDiagnostics?.(response,{op:cacheOnly?"guided-cache":"guided-voice",personality:scope.style,intensity:coachPrefs().intensity});
       if (cacheOnly && response.status===404) return null;
       if (!response.ok || !audioReady() || signal.aborted || document.hidden) throw new Error("Voice request failed.");
       const blob = await response.blob();

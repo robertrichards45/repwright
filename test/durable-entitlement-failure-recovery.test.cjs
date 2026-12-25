@@ -128,7 +128,7 @@ test("server enforces durable persistence on /api/subscriptions/verify, /apple-w
   const subject = createHash("sha256").update(pass).digest("hex").slice(0, 32);
   const futureMs = Date.now() + 30 * 86400_000;
   const txJws = signEs256({
-    bundleId: "com.beyondrep.app",
+    bundleId: "com.robert.repwright",
     environment: "Production",
     productId: "com.beyondrep.pro.monthly",
     transactionId: "tx_srv_1",
@@ -140,7 +140,7 @@ test("server enforces durable persistence on /api/subscriptions/verify, /apple-w
       notificationType: "DID_RENEW",
       data: {
         signedTransactionInfo: signEs256({
-          bundleId: "com.beyondrep.app",
+          bundleId: "com.robert.repwright",
           environment: "Production",
           productId: "com.beyondrep.elite.monthly",
           transactionId: "tx_srv_2",

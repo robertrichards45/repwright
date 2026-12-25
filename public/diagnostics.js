@@ -42,6 +42,7 @@
     "command.duplicate":["coach", "warn", "A command arrived twice and was ignored"],
     "voice.cutoff":["voice", "error", "Coach stopped mid-conversation"],
     "voice.playback":["voice", "warn", "Spoken reply stopped early"],
+    "voice.delivery":["voice", "info", "Coach voice delivery completed"],
     "voice.fallback":["voice", "warn", "Voice unexpectedly fell back to default or text"],
     "voice.no_transcript":["voice", "error", "Speech was heard but not transcribed"],
     "wake.failed":["wake", "error", "The wake phrase didn't open Coach"],
@@ -139,8 +140,16 @@
       corr:token(raw.corr, 32) || null, session:token(raw.session, 32) || null, tester:token(raw.tester, 32) || null,
       build:token(raw.build, 48) || null, platform:token(raw.platform, 24) || null, os:token(raw.os, 24) || null,
       device:token(raw.device, 24) || null, env:pick(raw.env, ENVIRONMENTS, "web"), screen:token(raw.screen, 24) || null,
+      personality:token(raw.personality, 32) || null, provider:pick(raw.provider, ["openai", "anthropic", "elevenlabs", "device"], null),
+      voiceId:token(raw.voiceId, 80) || null, intensity:pick(raw.intensity, ["low", "normal", "high"], null),
+      emotion:token(raw.emotion, 32) || null, creditCharacters:num(raw.creditCharacters, 0, 1e6),
+      creditTokens:num(raw.creditTokens, 0, 1e8), costUsd:Number.isFinite(+raw.costUsd) && +raw.costUsd >= 0 && +raw.costUsd < 1e4 ? Math.round(+raw.costUsd * 1e6) / 1e6 : null,
+      cacheStatus:pick(raw.cacheStatus, ["disabled", "hit", "miss", "coalesced"], null),
       ms:num(raw.ms, 0, 864e5), online:typeof raw.online === "boolean" ? raw.online : null,
       kind:FEEDBACK_KINDS[raw.kind] ? raw.kind : null, strategy:token(raw.strategy, 40) || null,
+      recoveryCodes:Array.isArray(raw.recoveryCodes)
+        ? [...new Set(raw.recoveryCodes.filter(code => typeof code === "string" && CODES[code]).map(code => token(code, 48)))].slice(0, 8)
+        : (typeof raw.recoveryCode === "string" && CODES[raw.recoveryCode] ? [token(raw.recoveryCode, 48)] : null),
       attempt:num(raw.attempt, 0, 20), recovered:typeof raw.recovered === "boolean" ? raw.recovered : null,
       detail:safeErrorDetails.has(code) ? automaticErrorDetail(code, raw.detail) : raw.detail ? redact(raw.detail) : null,
     };
@@ -181,6 +190,7 @@
   // Issues across testers. statuses: {fingerprint: {status, note, at}} kept by the owner.
   function aggregate(events, {statuses = {}, env = "", build = "", feature = "", severity = "", platform = "", now = Date.now()} = {}) {
     const cutoff = now - RETENTION_DAYS * 864e5, issues = new Map();
+    const recoveryEvents = events.filter(e => e && e.at >= cutoff && (e.code === "recovery.succeeded" || e.class === "recovered") && e.recovered === true);
     for (const ev of events) {
       if (!ev || ev.at < cutoff || !isIssue(ev)) continue;
       if (env && ev.env !== env) continue;
@@ -203,9 +213,13 @@
       const st = statuses[it.id] || {};
       // A resolved issue that happens again after it was resolved is reopened (a returning failure).
       const returned = st.status === "resolved" && st.at && it.last > st.at;
-      const status = returned ? "reopened" : st.status || "new";
+      const automaticRecovery = recoveryEvents
+        .filter(ev => ev.at >= it.last && Array.isArray(ev.recoveryCodes) && ev.recoveryCodes.includes(it.code))
+        .sort((a, b) => b.at - a.at)[0] || null;
+      const autoResolved = !returned && !st.status && !!automaticRecovery;
+      const status = returned ? "reopened" : st.status || (autoResolved ? "resolved" : "new");
       return {...it, testers:it.testers.size, builds:[...it.builds].sort(), devices:[...it.devices].sort(), envs:[...it.envs].sort(),
-        status, note:st.note || "", returned, unresolved:!["resolved"].includes(status),
+        status, note:st.note || "", returned, autoResolved, resolvedAt:automaticRecovery?.at || (st.status === "resolved" ? st.at : null), unresolved:!["resolved"].includes(status),
         stillFailing:status !== "resolved" && it.count > it.recovered};
     }).filter(it => !severity || SEV_RANK[it.severity] >= SEV_RANK[severity]);
     return out.sort((a, b) => SEV_RANK[b.severity] - SEV_RANK[a.severity] || b.testers - a.testers || b.count - a.count || b.last - a.last);
@@ -300,6 +314,13 @@
     reconcile_program_state: "sync.retry-state",
     resync_watch: "sync.retry-state",
   };
+  const RECOVERY_CODES = {
+    rearm_wake: ["wake.failed"],
+    recover_audio_session: ["voice.cutoff", "music.interrupted"],
+    rearm_rest_timer: ["timer.stalled", "timer.silent"],
+    reconcile_program_state: ["ui.sync_failed", "sync.failed", "save.failed", "save.unverified", "workout.save_failed"],
+    resync_watch: ["watch.update_failed"],
+  };
 
   async function runRecoveryPlan(report, handlers = {}, {history = {}, disabled = [], now = Date.now(), record = null} = {}) {
     const actions = Array.isArray(report?.recommendedRecovery) ? report.recommendedRecovery : [];
@@ -339,7 +360,7 @@
       if (actionHistory.length > 20) actionHistory.splice(0, actionHistory.length - 20);
       if (ok) {
         recovered++;
-        try { record?.("recovery.succeeded", {op:action, outcome:"recovered", strategy, recovered:true, class:"recovered", detail}); } catch {}
+        try { record?.("recovery.succeeded", {op:action, outcome:"recovered", strategy, recoveryCodes:RECOVERY_CODES[action] || [], recovered:true, class:"recovered", detail}); } catch {}
         results.push({action, status:"recovered", strategy, detail});
       } else {
         failed++;
@@ -381,8 +402,12 @@
   function snapshotBlackBox(buffer, now = Date.now()) {
     const cutoff = now - BLACKBOX_WINDOW_MS;
     const events = (Array.isArray(buffer) ? buffer : []).filter(e => e && e.at >= cutoff && e.at <= now + 60e3);
-    const failures = events.filter(e => ["error", "critical"].includes(e.severity) && e.class !== "cancelled" && e.class !== "environment");
     const recoveries = events.filter(e => e.class === "recovered" || e.code === "recovery.succeeded");
+    const recoveryClears = (failure, recovery) => recovery.at >= failure.at &&
+      (Array.isArray(recovery.recoveryCodes) && recovery.recoveryCodes.includes(failure.code) ||
+        (!Array.isArray(recovery.recoveryCodes) && failure.op && recovery.op === failure.op));
+    const failures = events.filter(e => ["error", "critical"].includes(e.severity) && e.class !== "cancelled" && e.class !== "environment" &&
+      !recoveries.some(recovery => recoveryClears(e, recovery)));
     return {
       windowMs: BLACKBOX_WINDOW_MS,
       generatedAt: now,

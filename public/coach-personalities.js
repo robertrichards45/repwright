@@ -115,6 +115,25 @@
     normal:{label:"Normal", restEvery:1, cardioMs:120000},
     frequent:{label:"Frequent", restEvery:1, cardioMs:60000},
   };
+  // Context is deliberately structured data from the workout/Coach state, never a
+  // sentence parser. This keeps emotion consistent across text, TTS, Realtime and
+  // the on-device fallback while making safety states authoritative.
+  const CONTEXTS = Object.freeze({
+    generic:{emotion:"focused", tags:["focused"], energy:0},
+    question:{emotion:"attentive", tags:["attentive"], energy:-1},
+    set_complete:{emotion:"pleased", tags:["pleased","focused"], energy:1},
+    workout_complete:{emotion:"proud", tags:["proud","warm"], energy:1},
+    pr:{emotion:"excited", tags:["excited","proud"], energy:2},
+    countdown:{emotion:"urgent", tags:["urgent","focused"], energy:1},
+    rest_start:{emotion:"reassuring", tags:["reassuring","calm"], energy:-1},
+    interval_work:{emotion:"driven", tags:["driven","focused"], energy:1},
+    interval_rest:{emotion:"reassuring", tags:["reassuring","calm"], energy:-1},
+    missed_rep:{emotion:"steady", tags:["steady","supportive"], energy:-1},
+    pain:{emotion:"calm", tags:["calm","safety"], energy:-3, safety:true},
+    injury:{emotion:"calm", tags:["calm","safety"], energy:-3, safety:true},
+    dizziness:{emotion:"calm", tags:["calm","safety"], energy:-3, safety:true},
+    safety:{emotion:"calm", tags:["calm","safety"], energy:-3, safety:true},
+  });
   // Optional adult language (RW-VOICE.12): off by default, requires an adult opt-in, and is
   // never used in pain, injury, dizziness, recovery or other safety talk.
   const ADULT_NOTE = "The adult lifter opted in to casual profanity. You may occasionally use mild profanity for emphasis about the effort or the weight (for example 'hell yes' or 'damn, that moved'), at most once in a few replies. Never aim it at the person, never insult, shame, threaten or use slurs, and use none at all when discussing pain, injury, dizziness, recovery or safety.";
@@ -141,6 +160,27 @@
   const cadence = frequency => FREQUENCY[pick(FREQUENCY,frequency)];
   // Whether the n-th rest transition (0-based) should open with encouragement.
   const encourageAtRest = (frequency, n) => n % cadence(frequency).restEvery === 0;
+  const contextKey = context => Object.prototype.hasOwnProperty.call(CONTEXTS, context?.event) ? context.event : "generic";
+  const contextFor = (id, intensity = "normal", context = {}, adult = false) => {
+    const profile = get(id), level = pick(INTENSITY, intensity), key = contextKey(context), rule = CONTEXTS[key];
+    const safety = rule.safety === true || context?.safety === true;
+    const effort = Number.isFinite(+context?.effort) ? clamp(+context.effort, -2, 2) : 0;
+    const progress = Number.isFinite(+context?.progress) ? clamp(+context.progress, -2, 2) : 0;
+    const eventEnergy = safety ? -3 : clamp(rule.energy + Math.round(effort * .5) + Math.round(progress * .25), -2, 2);
+    const target = safety || eventEnergy <= -2 ? "low" : eventEnergy >= 2 ? "high" : level;
+    const base = deliveryFor(profile.id, target, adult && !safety);
+    const contextNote = safety
+      ? "Safety mode: slow down, use a calm measured voice, acknowledge the concern, and give only the safest next step. Do not encourage continuing through symptoms."
+      : key === "pr"
+        ? "Personal-record moment: sound genuinely proud and energized, but celebrate only a confirmed result and keep the next instruction technically clear."
+        : key === "missed_rep"
+          ? "Missed-rep mode: stay matter-of-fact and supportive. Remove shame, identify the next controllable step, and do not invent a cause."
+          : key === "question"
+            ? "Question mode: sound attentive and conversational. Answer the question first, then offer one concise actionable suggestion."
+            : "Match the moment: vary warmth, urgency and pacing naturally while keeping the personality recognizable.";
+    return Object.freeze({event:key, emotion:safety ? "calm" : rule.emotion, tags:Object.freeze(safety ? ["calm","safety"] : [...rule.tags]), intensity:target,
+      delivery:Object.freeze([...base, contextNote]), speed:speedFor(profile.id, target), deviceRate:deviceRateFor(profile.id, target), safety});
+  };
 
   const byId = Object.create(null);
   for (const p of list) byId[p.id] = Object.freeze({...p, delivery:Object.freeze([...p.delivery]), prompts:Object.freeze([...p.prompts])});
@@ -186,7 +226,7 @@
   const intensityLabels = Object.fromEntries(Object.entries(INTENSITY).map(([k,v]) => [k,v.label]));
   const intensityLabelsFor = id => get(id).id === "drill" ? DRILL_INTENSITY_LABELS : intensityLabels;
   const frequencyLabels = Object.fromEntries(Object.entries(FREQUENCY).map(([k,v]) => [k,v.label]));
-  const api = Object.freeze({SAFETY_RULE, DEFAULT_ID, ids, labels, autoVoices, has, get, exerciseLine,
+  const api = Object.freeze({SAFETY_RULE, DEFAULT_ID, ids, labels, autoVoices, has, get, exerciseLine, CONTEXTS, contextFor,
     intensityLabels, intensityLabelsFor, DRILL_INTENSITY_LABELS, PREVIEW_SCENARIOS, frequencyLabels, intensityKey:k => pick(INTENSITY,k), frequencyKey:k => pick(FREQUENCY,k),
     speedFor, deviceRateFor, pickDeviceVoice, deviceCue, behaviorFor, deliveryFor, promptsFor, cadence, encourageAtRest});
   if (typeof module !== "undefined" && module.exports) module.exports = api;

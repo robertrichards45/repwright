@@ -295,7 +295,7 @@ function createEntitlementStore(filePath = "", { now = () => new Date() } = {}) 
     state.revokedTransactions[tx] = { revokedAt: now().toISOString(), reason: String(reason || "revoked").slice(0, 80) };
     let changed = false;
     for (const g of state.grants) {
-      if (g.kind === "store" && g.transactionId === tx && g.status === "active") {
+      if (g.kind === "store" && (g.transactionId === tx || g.originalTransactionId === tx) && g.status === "active") {
         modified.push({ grant: g, status: g.status, revokedBy: g.revokedBy, revokedAt: g.revokedAt });
         g.status = "revoked";
         g.revokedBy = "apple_webhook";

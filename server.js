@@ -29,7 +29,9 @@ if (requestGate.invalid.length) console.warn("AI paused: invalid limit settings:
 
 const { lookup, barcodeValid } = require("./barcode");
 const { webBuildFingerprint, minNativeVersion, appFiles, stampServiceWorker } = require("./web-build");
-const { coachAudio, guidedSpeech, streamGuidedSpeech, speechModel, previewCue, recurringCueSpec } = require("./coach-voice");
+const { coachAudio, guidedSpeech, streamGuidedSpeech, speechModel, voiceModel, previewCue, recurringCueSpec } = require("./coach-voice");
+const { selectedProvider, voiceIdFor } = require("./voice-provider");
+const { createVoiceBudget } = require("./voice-budget");
 const { REALTIME_SPEECH_MODEL } = require("./realtime-speech");
 const { startCoachCall } = require("./live-coach");
 const MODEL_CHECK = require("./model-compare");
@@ -43,6 +45,10 @@ const fitnessReferenceStatus=createReferenceStatus();
 
 const PORT = process.env.PORT || 3000;
 const PROVIDER = selectProvider(process.env);
+// Coach intelligence and spoken delivery are separate providers. ElevenLabs is optional and never receives
+// a client credential; when it is absent or incomplete the existing OpenAI voice path remains the fallback.
+const VOICE_PROVIDER = selectedProvider(process.env, {openAIProvider:PROVIDER?.name === "openai" ? PROVIDER : null});
+const VOICE_BUDGET = createVoiceBudget({dailyLimit:process.env.RW_ELEVENLABS_DAILY_CHAR_LIMIT, monthlyLimit:process.env.RW_ELEVENLABS_MONTHLY_CHAR_LIMIT});
 const PASS = process.env.APP_PASSCODE || "";
 // Owner-approved test credential for automated real-AI tests (2026-12-17). Railway stores only its SHA-256
 // (TEST_PASSCODE_SHA256), never the credential. It works only on the AI routes below, needs at least 32 characters,
@@ -109,6 +115,15 @@ function sameDeviceOrigin(req){
     return origin.host===host&&(!process.env.RAILWAY_PUBLIC_DOMAIN||origin.protocol==="https:");
   }catch{return false;}
 }
+// Never let an arbitrary client choose its own rate-limit bucket. Set RW_TRUST_PROXY=1 only when the deployment's
+// edge proxy is known to overwrite X-Forwarded-For with the real client chain.
+const TRUST_PROXY = process.env.RW_TRUST_PROXY === "1";
+function clientAddress(req) {
+  const socket = String(req.socket?.remoteAddress || "").trim();
+  if (!TRUST_PROXY) return socket || "unknown";
+  const forwarded = String(req.headers["x-forwarded-for"] || "").split(",").map(v => v.trim()).filter(Boolean);
+  return forwarded[0] || socket || "unknown";
+}
 // RW-VOICE.17: the generic audio cache folder is created privately at startup (Railway containers start empty).
 const AUDIO_CACHE_DIR = process.env.RW_GENERIC_AUDIO_CACHE_DIR?.trim() || "";
 let audioCacheReady = false;
@@ -162,8 +177,20 @@ const allowMemory = createRouteWindow({requests:60});
 const { createAppleIdentity } = require("./apple-identity");
 const APPLE_IDENTITY = createAppleIdentity({audiences:(process.env.RW_APPLE_BUNDLE_IDS || "com.robert.repwright").split(",").map(v => v.trim()).filter(Boolean)});
 const MEMORY_ROUTES = createCoachMemoryRoutes(MEMORY_STORE, {
-  send, readBody, sameOrigin:sameDeviceOrigin, allowRate:allowMemory, appleIdentity:APPLE_IDENTITY,
+  send, readBody, sameOrigin:sameDeviceOrigin, allowRate:allowMemory, appleIdentity:APPLE_IDENTITY, clientAddress,
 });
+
+// Purchases and account deletion must use the same durable subject. A shared app/device pass is intentionally
+// still supported for beta access, but a signed-in account always owns its purchases under acct_<id>.
+function signedInAccount(req) {
+  return typeof MEMORY_STORE.getSessionAccount === "function" ? MEMORY_STORE.getSessionAccount(req.headers) : null;
+}
+function entitlementSubject(req) {
+  const account = signedInAccount(req);
+  if (account?.id) return `acct_${account.id}`;
+  const passHeader = typeof req.headers["x-rw-pass"] === "string" ? req.headers["x-rw-pass"] : "";
+  return createHash("sha256").update(passHeader || String(req.headers.cookie || "device")).digest("hex").slice(0, 32);
+}
 // Cloud backup copies live beside the account database, on the same private volume.
 const { createCloudBackupStore, createCloudBackupRoutes } = require("./cloud-backup-store");
 let CLOUD_BACKUPS = {enabled:false};
@@ -239,22 +266,37 @@ function usageSummary() {
     return value;
   } catch { return null; }
 }
-const recordUsage = createUsageLedger(process.env.RW_USAGE_LEDGER_FILE, {publicDir:PUB, warn:console.warn});
+const recordUsage = createUsageLedger(process.env.RW_USAGE_LEDGER_FILE, {publicDir:PUB, warn:console.warn,
+  rates:{elevenlabsPer1kCharacters:Number(process.env.RW_ELEVENLABS_COST_PER_1K_CHAR_USD)}});
+if (process.env.RW_USAGE_LEDGER_FILE) {
+  try {
+    const rows = fs.readFileSync(process.env.RW_USAGE_LEDGER_FILE, "utf8").split("\n").slice(-100000).map(line => { try { return JSON.parse(line); } catch { return null; } });
+    VOICE_BUDGET.seed(rows);
+  } catch {}
+}
 function completeAi(feature, options, imageCount = 0, modelFeature = feature) {
   return completeForFeature(PROVIDER, modelFeature, {...options,
     onUsage: process.env.RW_USAGE_LEDGER_FILE ? event => recordUsage({...event, feature, provider:PROVIDER.name, imageCount}) : undefined
   });
 }
-async function voiceAttempt(feature, model, perform, cacheStatus = "disabled") {
-  if (!process.env.RW_USAGE_LEDGER_FILE) return perform(() => {});
+async function voiceAttempt(feature, model, perform, cacheStatus = "disabled", provider = VOICE_PROVIDER, estimatedCharacters = 0) {
+  const reservation = provider?.name === "elevenlabs" ? VOICE_BUDGET.admit(estimatedCharacters) : null;
+  if (reservation && !reservation.ok) {
+    const error = new Error("Voice usage limit reached."); error.status = 429; error.code = `voice_${reservation.code}_limit`; throw error;
+  }
+  if (!process.env.RW_USAGE_LEDGER_FILE) {
+    try { return await perform(observed => VOICE_BUDGET.settle(reservation, observed?.usage?.characters)); }
+    finally { VOICE_BUDGET.settle(reservation, 0); }
+  }
   const started = Date.now();
   let status = "failed", usage;
   try {
-    const result = await perform(observed => { usage = observed; });
+    const result = await perform(observed => { usage = observed; VOICE_BUDGET.settle(reservation, observed?.usage?.characters); });
     if (result) status = "completed";
     return result;
   } finally {
-    await recordUsage({feature, model, provider:PROVIDER.name, status, latencyMs:Date.now() - started, usage, cacheStatus});
+    VOICE_BUDGET.settle(reservation, usage?.usage?.characters);
+    await recordUsage({feature, model, provider:provider?.name || PROVIDER?.name, status, latencyMs:Date.now() - started, usage, cacheStatus});
   }
 }
 const MP = path.join(__dirname, "node_modules", "@mediapipe", "tasks-vision");
@@ -416,6 +458,8 @@ const server = http.createServer(async (req, res) => {
         // Models named in Railway variables that OpenAI is retiring (swapped automatically on the shutdown day).
         ...(protectedAI && retiringModels().length ? {modelRetirements:retiringModels()} : {}),
         provider:protectedAI ? PROVIDER?.name || null : null,
+         voiceProvider:protectedAI ? VOICE_PROVIDER?.name || null : null,
+         voiceFallbackReason:protectedAI ? VOICE_PROVIDER?.voiceFallbackReason || null : null,
         ...(device?{deviceAccess:{enabled:true,authorized:device.authorized,pending:device.pending}}:{}),
         ...(TESTERS.enabled?{testerInvites:{enabled:true,sharedKeyRetired:TESTERS.sharedKeyRetired}}:{}),
         reports:FEEDBACK.enabled, diagnostics:DIAG.enabled, owner:!!DIAG.ownerReady, coachMemory:MEMORY_STORE.enabled, audioCache:audioCacheReady, guidedCueLookup:audioCacheReady,
@@ -443,7 +487,7 @@ const server = http.createServer(async (req, res) => {
     if (p.startsWith("/api/ai-access/")) {
       const noStore={"Cache-Control":"no-store"};
       if(!DEVICE_ACCESS.enabled)return send(res,503,{error:"Trusted device access is unavailable."},undefined,noStore);
-      const ip=String(req.headers["x-forwarded-for"]||req.socket.remoteAddress).split(",")[0];
+      const ip=clientAddress(req);
       const admin=p.startsWith("/api/ai-access/admin/");
       if(!(admin?allowDeviceAdmin:allowDeviceAccess)(ip))return send(res,429,{error:"Please wait before requesting access again."},undefined,noStore);
       if(admin&&!DEVICE_ACCESS.adminAuthorized(req.headers["x-rw-access-key"]))return send(res,401,{error:"Access administrator required."},undefined,noStore);
@@ -475,7 +519,7 @@ const server = http.createServer(async (req, res) => {
       return send(res,status,response,undefined,{...noStore,...(cookies?{"Set-Cookie":cookies}:{})});
     }
     if (p === "/api/diagnostics" && req.method === "POST") {
-      const ip = String(req.headers["x-forwarded-for"] || req.socket.remoteAddress).split(",")[0];
+      const ip = clientAddress(req);
       if (!allowDiagnostics(ip)) return send(res, 429, {error:"Too many diagnostic batches."});
       if (!DIAG.enabled) return send(res, 503, {error:"Diagnostics aren't collected on this server.", collected:false});
       let body;
@@ -486,7 +530,7 @@ const server = http.createServer(async (req, res) => {
     }
     // Owner Center → Testers has its own request allowance: one Owner Center visit already uses most of the shared one.
     if (p === "/api/owner/testers" || p.startsWith("/api/owner/testers/")) {
-      const ip = String(req.headers["x-forwarded-for"] || req.socket.remoteAddress).split(",")[0];
+      const ip = clientAddress(req);
       const noStore = {"Cache-Control":"no-store"};
       if (!allowOwnerTesters(ip)) return send(res, 429, {error:"Too many requests. Wait a minute."}, undefined, noStore);
       if (!DIAG.enabled || !DIAG.ownerReady) return send(res, 503, {error:"The Owner Center isn't set up on this server.", configured:false}, undefined, noStore);
@@ -518,7 +562,7 @@ const server = http.createServer(async (req, res) => {
       return send(res, 404, {error:"Not found."}, undefined, noStore);
     }
     if (p.startsWith("/api/owner/")) {
-      const ip = String(req.headers["x-forwarded-for"] || req.socket.remoteAddress).split(",")[0];
+      const ip = clientAddress(req);
       if (!allowOwner(ip)) return send(res, 429, {error:"Too many requests."});
       if (!DIAG.enabled || !DIAG.ownerReady) return send(res, 503, {error:"The Owner Center isn't set up on this server.", configured:false});
       if (!DIAG.ownerOk(String(req.headers["x-owner-key"] || ""))) return send(res, 401, {error:"Owner key required."});
@@ -790,8 +834,9 @@ const server = http.createServer(async (req, res) => {
       const passHeader = typeof req.headers["x-rw-pass"] === "string" ? req.headers["x-rw-pass"] : "";
       const deviceAuthorized = DEVICE_ACCESS.enabled && DEVICE_ACCESS.authorized(req.headers);
       const appPass = !!PASS && equalSecret(passHeader, PASS);
-      if (!deviceAuthorized && !appPass) return send(res, 401, {error:"Authentication required."}, undefined, noStore);
-      const subject = createHash("sha256").update(passHeader || String(req.headers.cookie || "device")).digest("hex").slice(0, 32);
+      const accountAuthorized = !!signedInAccount(req);
+      if (!deviceAuthorized && !appPass && !accountAuthorized) return send(res, 401, {error:"Authentication required."}, undefined, noStore);
+      const subject = entitlementSubject(req);
       if (ACCOUNT_PURGE.isDeleted(subject)) return send(res, 410, {error:"Account has been permanently deleted."}, undefined, noStore);
       const resolved = ENTITLEMENTS.resolveForAccount(subject);
       return send(res, 200, {ok:true, subject, ...resolved, planUsage:PLAN_LIMITS.usage({subject, tier:resolved?.tier || "free"})}, undefined, noStore);
@@ -802,8 +847,9 @@ const server = http.createServer(async (req, res) => {
       const passHeader = typeof req.headers["x-rw-pass"] === "string" ? req.headers["x-rw-pass"] : "";
       const deviceAuthorized = DEVICE_ACCESS.enabled && DEVICE_ACCESS.authorized(req.headers);
       const appPass = !!PASS && equalSecret(passHeader, PASS);
-      if (!deviceAuthorized && !appPass) return send(res, 401, {error:"Authentication required."}, undefined, noStore);
-      const subject = createHash("sha256").update(passHeader || String(req.headers.cookie || "device")).digest("hex").slice(0, 32);
+      const accountAuthorized = !!signedInAccount(req);
+      if (!deviceAuthorized && !appPass && !accountAuthorized) return send(res, 401, {error:"Authentication required."}, undefined, noStore);
+      const subject = entitlementSubject(req);
       if (ACCOUNT_PURGE.isDeleted(subject)) return send(res, 410, {error:"Account has been permanently deleted."}, undefined, noStore);
       let body; try { body = await readBody(req, 16384); } catch { return send(res, 400, {error:"Invalid payload."}, undefined, noStore); }
       const v = verifyTransactionPayload(body);
@@ -859,9 +905,7 @@ const server = http.createServer(async (req, res) => {
     if (p === "/api/account/delete" && req.method === "POST") {
       const noStore = {"Cache-Control":"no-store"};
       if (!sameDeviceOrigin(req)) return send(res, 400, {error:"Invalid account deletion request."}, undefined, noStore);
-      const sessionAcct = typeof MEMORY_STORE.getSessionAccount === "function"
-        ? MEMORY_STORE.getSessionAccount(req.headers)
-        : null;
+      const sessionAcct = signedInAccount(req);
       if (!sessionAcct) {
         return send(res, 401, {error:"Sign in to the account you want to delete."}, undefined, noStore);
       }
@@ -885,7 +929,7 @@ const server = http.createServer(async (req, res) => {
         {...noStore, ...(cookies.length ? {"Set-Cookie":cookies} : {})});
     }
     if (p === "/api/feedback" && req.method === "POST") {
-      const ip = String(req.headers["x-forwarded-for"] || req.socket.remoteAddress).split(",")[0];
+      const ip = clientAddress(req);
       if (!allowFeedback(ip)) return send(res, 429, {error:"Too many reports. Try again in a minute."});
       if (!FEEDBACK.enabled) return send(res, 503, {error:"Problem reports aren’t collected on this server yet.", collected:false});
       let body;
@@ -897,7 +941,7 @@ const server = http.createServer(async (req, res) => {
     if (p.startsWith("/api/barcode/") && req.method === "GET") {
       const code = p.slice("/api/barcode/".length);
       if (!barcodeValid(code)) return send(res, 400, {error:"Enter a valid UPC, EAN or GTIN barcode."});
-      const ip = String(req.headers["x-forwarded-for"] || req.socket.remoteAddress).split(",")[0];
+      const ip = clientAddress(req);
       if (!allowBarcode(ip)) return send(res, 429, {error:"Too many barcode lookups. Try again in a minute."});
       try {
         const product = await lookup(code);
@@ -911,7 +955,7 @@ const server = http.createServer(async (req, res) => {
       const noStore = {"Cache-Control":"no-store"};
       if (!TESTERS.enabled) return send(res, 503, {error:"AI access isn't set up on this server."}, undefined, noStore);
       if (!sameDeviceOrigin(req)) return send(res, 400, {error:"Invalid request."}, undefined, noStore);
-      const ip = String(req.headers["x-forwarded-for"] || req.socket.remoteAddress).split(",")[0];
+      const ip = clientAddress(req);
       if (!allowInviteTry(ip)) return send(res, 429, {error:"Too many tries. Wait a minute and try again."}, undefined, noStore);
       const account = typeof MEMORY_STORE.getSessionAccount === "function" ? MEMORY_STORE.getSessionAccount(req.headers) : null;
       if (!account) return send(res, 401, {error:"Sign in to your BeyondRep account to turn on Coach."}, undefined, noStore);
@@ -1057,7 +1101,7 @@ const server = http.createServer(async (req, res) => {
             if (check.kind === "voice") {
               const model = MODEL_CHECK.speechModels()[check.engine];
               const audio = await voiceAttempt("model-check", model,
-                onUsage => guidedSpeech(PROVIDER, check.style, check.voice, check.text, fetch, {model, onUsage}));
+                onUsage => guidedSpeech(PROVIDER, check.style, check.voice, check.text, fetch, {model, onUsage}), "disabled", PROVIDER);
               const mime = audio.subarray(0,4).toString() === "RIFF" ? "audio/wav" : "audio/mpeg";
               budgetOutcome = "billed";
               budgetCharge = reservation.estimate;
@@ -1109,7 +1153,7 @@ const server = http.createServer(async (req, res) => {
             budgetCharge = spokenWatch ? reservation.estimate : reservation.estimate * 2; // two ordinary requests' worth, held up front
             try {
               await voiceAttempt("guided-speech", REALTIME_SPEECH_MODEL, onUsage => streamGuidedSpeech(PROVIDER, body.style, body.voice,
-                result.reply, {onUsage, intensity:body.intensity, adult:body.adult === true, onChunk:chunk => { if (!res.writableEnded) res.write(chunk); }}));
+                result.reply, {onUsage, intensity:body.intensity, adult:body.adult === true, onChunk:chunk => { if (!res.writableEnded) res.write(chunk); }}), "disabled", PROVIDER);
             } catch (e) { console.warn("watch-coach speech failed", JSON.stringify({message:String(e?.message || "").slice(0, 120)})); }
             res.end();
             return;
@@ -1126,39 +1170,49 @@ const server = http.createServer(async (req, res) => {
         if (p === "/api/live-coach") {
           const enrichedLive = {...body, context:MEMORY_ROUTES.enrichLiveContext(req, body.context, DEVICE_ACCESS)};
           const sdp = await voiceAttempt("realtime-connect", liveModel(process.env.OPENAI_REALTIME_MODEL?.trim() || "gpt-realtime-1.5"),
-            () => startCoachCall(PROVIDER, enrichedLive));
+            () => startCoachCall(PROVIDER, enrichedLive), "disabled", PROVIDER);
           budgetOutcome = "billed";
           budgetCharge = reservation.estimate;
           return send(res, 200, sdp, "application/sdp", {"Cache-Control":"no-store"});
         }
         if (p === "/api/voice" || p === "/api/guided-voice") {
-          if (PROVIDER.name !== "openai") return send(res, 503, {error:"AI voice requires OpenAI."});
+          if (!VOICE_PROVIDER) return send(res, 503, {error:"AI voice is not configured."});
+          const preview = p === "/api/voice";
+          const voiceStarted = Date.now();
+          const requestedVoiceId = voiceIdFor(VOICE_PROVIDER,body.style,body.voice);
+          const voiceMeta = (cacheStatus, characters) => ({"Cache-Control":"no-store", "X-RW-Voice-Provider":VOICE_PROVIDER.name,
+            "X-RW-Voice-ID":requestedVoiceId || String(body.voice || "auto"), ...(VOICE_PROVIDER.voiceFallbackReason ? {"X-RW-Voice-Fallback":VOICE_PROVIDER.voiceFallbackReason} : {}),
+            "X-RW-Voice-Latency":String(Date.now() - voiceStarted), ...(Number.isSafeInteger(characters) ? {"X-RW-Voice-Characters":String(characters)} : {}),
+            ...(cacheStatus ? {"X-RW-Voice-Cache":cacheStatus} : {})});
           try {
-            const preview = p === "/api/voice";
-            const model = speechModel();
-            let audio;
+            const model = voiceModel(VOICE_PROVIDER);
+            let audio, voiceCharacterCount=0, voiceCacheStatus=null;
             if (preview) {
               const started = Date.now();
-              const spec = previewCue(body.style,body.voice,model,body.intensity);
+              const spec = previewCue(body.style,body.voice,model,body.intensity,VOICE_PROVIDER);
               if (!spec) return send(res,400,{error:"Invalid voice selection."});
+              voiceCharacterCount=spec.text.length;
               const result = await previewCache(spec,() => voiceAttempt("voice-preview",model,
-                onUsage => coachAudio(PROVIDER,body.style,body.voice,fetch,{model,onUsage,intensity:body.intensity}),
-                audioCacheReady ? "miss" : "disabled"));
+               onUsage => coachAudio(VOICE_PROVIDER,body.style,body.voice,fetch,{model,onUsage,intensity:body.intensity,context:body.context}),
+                audioCacheReady ? "miss" : "disabled", VOICE_PROVIDER, previewCue(body.style,body.voice,model,body.intensity,VOICE_PROVIDER)?.text?.length || 0));
               audio = result.audio;
+              voiceCacheStatus=result.cacheStatus;
               if (result.cacheStatus === "hit" || result.cacheStatus === "coalesced") await recordUsage({
-                feature:"voice-preview", model, provider:PROVIDER.name, status:audio ? "completed" : "failed",
+                feature:"voice-preview", model, provider:VOICE_PROVIDER.name, status:audio ? "completed" : "failed",
                 cacheStatus:result.cacheStatus, latencyMs:Date.now() - started
               });
             } else {
+              voiceCharacterCount=String(body.text || "").length;
               const generate = () => voiceAttempt("guided-speech",model,
-                onUsage => guidedSpeech(PROVIDER,body.style,body.voice,body.text,fetch,{model,onUsage,intensity:body.intensity,adult:body.adult === true}));
+                onUsage => guidedSpeech(VOICE_PROVIDER,body.style,body.voice,body.text,fetch,{model,onUsage,intensity:body.intensity,adult:body.adult === true,context:body.context}), "disabled", VOICE_PROVIDER, String(body.text || "").length);
               // RW-VOICE.17: only the fixed, non-personal recurring lines are cached; everything else is generated per request.
-              const spec=recurringCueSpec(body,model);
+              const spec=recurringCueSpec({...body,provider:VOICE_PROVIDER.name,voiceId:voiceIdFor(VOICE_PROVIDER,body.style,body.voice)},model);
               if (spec) {
                 const result = await previewCache(spec,generate);
                 audio = result.audio;
+                voiceCacheStatus=result.cacheStatus;
                 if (result.cacheStatus === "hit" || result.cacheStatus === "coalesced") await recordUsage({
-                  feature:"guided-speech", model, provider:PROVIDER.name, status:audio ? "completed" : "failed", cacheStatus:result.cacheStatus, latencyMs:0
+                  feature:"guided-speech", model, provider:VOICE_PROVIDER.name, status:audio ? "completed" : "failed", cacheStatus:result.cacheStatus, latencyMs:0
                 });
               } else audio = await generate();
             }
@@ -1166,11 +1220,11 @@ const server = http.createServer(async (req, res) => {
             if (audio) {
               budgetOutcome = "billed";
               budgetCharge = reservation.estimate;
-              return send(res, 200, audio, mime, {"Cache-Control":"no-store"});
+              return send(res, 200, audio, mime, voiceMeta(voiceCacheStatus, voiceCharacterCount));
             }
             budgetOutcome = "confirmed_no_charge";
-            return send(res, 400, {error:"Invalid voice selection."});
-          } catch { return send(res, 502, {error:"AI voice unavailable."}); }
+            return send(res, 400, {error:"Invalid voice selection."}, undefined, voiceMeta(null, 0));
+          } catch (error) { return send(res, error?.status === 429 ? 429 : 502, {error:error?.status === 429 ? "Voice usage limit reached. Try again later." : "AI voice unavailable."}, undefined, voiceMeta(null, 0)); }
         }
         const aiResult = await aiTask(MEMORY_ROUTES.enrichCoachBody(req, body, DEVICE_ACCESS));
         budgetOutcome = "billed";

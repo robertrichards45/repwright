@@ -3,6 +3,7 @@ const assert = require('node:assert/strict');
 const P = require('../public/coach-personalities');
 const RWGuided = require('../public/guided-coach');
 const { previewCue, styleFor, voiceFor, coachingRule } = require('../coach-voice');
+const {selectedProvider, parseVoiceMap, voiceIdFor, emotionalText, elevenLabsSpeech} = require('../voice-provider');
 
 const expected = ['calm','motivational','intense','gymBro','drill','trainer','supportive','competitive','discipline','beginner','analytical'];
 
@@ -130,5 +131,41 @@ test('exercise encouragement varies across a workout without immediate repeats',
     assert.ok(new Set(lines).size >= 10, id);
     for (let i = 1; i < lines.length; i++) assert.notEqual(lines[i], lines[i-1]);
     assert.ok(lines.every(l => l.includes('Leg press')));
+  }
+});
+
+test('voice provider selection is optional, mapped, and falls back without a secret', () => {
+  const openAI = {name:'openai', key:'openai-fixture', model:'gpt-fixture'};
+  assert.equal(selectedProvider({RW_VOICE_PROVIDER:'auto'}, {openAIProvider:openAI}).name, 'openai');
+  assert.equal(selectedProvider({RW_VOICE_PROVIDER:'elevenlabs'}, {openAIProvider:openAI}).voiceFallbackReason, 'elevenlabs_unconfigured');
+  assert.equal(selectedProvider({RW_VOICE_PROVIDER:'elevenlabs',ELEVENLABS_API_KEY:'eleven-fixture'}, {openAIProvider:openAI}).voiceFallbackReason, 'elevenlabs_voice_ids_missing');
+  const provider = selectedProvider({ELEVENLABS_API_KEY:'eleven-fixture',RW_ELEVENLABS_VOICE_IDS:JSON.stringify({motivational:'voice_motivational'}),RW_ELEVENLABS_DEFAULT_VOICE_ID:'voice_default'}, {openAIProvider:openAI});
+  assert.equal(provider.name, 'elevenlabs');
+  assert.equal(voiceIdFor(provider,'motivational','auto'), 'voice_motivational');
+  assert.equal(voiceIdFor(provider,'calm','auto'), 'voice_default');
+  assert.deepEqual(parseVoiceMap('calm=voice_calm,motivational=voice_motivational'), {calm:'voice_calm',motivational:'voice_motivational'});
+  assert.equal(emotionalText('Set up.',{tags:['focused','bad[tag]']}), '[focused] Set up.');
+});
+
+test('ElevenLabs streaming adapter sends only provider-safe request fields and forwards chunks', async () => {
+  const provider = selectedProvider({ELEVENLABS_API_KEY:'eleven-fixture',RW_ELEVENLABS_DEFAULT_VOICE_ID:'voice_default'}, {openAIProvider:{name:'openai',key:'fixture'}});
+  let captured; const chunks = [];
+  const audio = Buffer.concat([Buffer.from('ID3'), Buffer.alloc(20, 1)]);
+  const response = {ok:true, body:(async function*(){ yield audio.subarray(0, 8); yield audio.subarray(8); })()};
+  const result = await elevenLabsSpeech(provider, {text:'Push now.',voiceId:'voice_default',intensity:'high',tags:['driven'],onChunk:chunk => chunks.push(chunk),request:async (url, options) => { captured = {url, options}; return response; }});
+  assert.equal(result.provider, 'elevenlabs'); assert.equal(result.characters, 9);
+  assert.equal(Buffer.concat(chunks).length, audio.length); assert.match(captured.url, /voice_default\/stream/);
+  assert.equal(captured.options.headers['xi-api-key'], 'eleven-fixture');
+  const body = JSON.parse(captured.options.body); assert.equal(body.model_id, provider.model); assert.match(body.text, /^\[driven\] Push now\./);
+  assert.equal(Object.hasOwn(body, 'prompt'), false);
+});
+
+test('structured personality contexts change delivery and safety always wins', () => {
+  for (const id of P.ids) {
+    const pr = P.contextFor(id,'normal',{event:'pr',progress:2});
+    const safety = P.contextFor(id,'high',{event:'pain',safety:true});
+    assert.equal(pr.emotion, 'excited', id); assert.ok(pr.tags.includes('excited'), id);
+    assert.equal(safety.emotion, 'calm', id); assert.equal(safety.intensity, 'low', id); assert.ok(safety.tags.includes('safety'), id);
+    assert.match(safety.delivery.at(-1), /Safety mode/);
   }
 });

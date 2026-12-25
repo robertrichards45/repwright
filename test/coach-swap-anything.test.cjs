@@ -6,7 +6,8 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs"), path = require("node:path"), vm = require("node:vm");
 const app = fs.readFileSync(path.join(__dirname, "../public/app.js"), "utf8");
 const RWCoachActions = require("../public/coach-actions.js");
-const fn = (start, endMarker = "\n}\n") => { const a = app.indexOf(start); assert.ok(a >= 0, start); return app.slice(a, app.indexOf(endMarker, a) + endMarker.length); };
+const fn = (start, endMarker = "\n}\n") => { const a = app.indexOf(start); assert.ok(a >= 0, start); const b = app.indexOf(endMarker, a); assert.ok(b >= 0, endMarker); return app.slice(a, b + endMarker.length); };
+const between = (start, end) => { const a = app.indexOf(start); assert.ok(a >= 0, start); const b = app.indexOf(end, a); assert.ok(b >= 0, end); return app.slice(a, b); };
 
 function harness({equipmentOk = true, keepOut = []} = {}) {
   const EX = [
@@ -29,13 +30,16 @@ function harness({equipmentOk = true, keepOut = []} = {}) {
       sets:Array.from({length:it.sets}, (_, i) => ({id:"s" + i, done:false})), target:{sets:it.sets, reps:it.reps, rest:it.rest}}),
     manualRestDefault:() => 90, sessionMinutes:() => 0, proposeShort:() => ({}), ACTIVE:null, prog:() => null,
   };
+  ctx.coachSwapLibrary = () => [...ctx.EX];
   vm.createContext(ctx);
   vm.runInContext([
     fn("function registerEx(x)", "\n"),
-    fn("function recordedSet(exercise, set)"),
+    between("function recordedSet(exercise, set)", "// A confirmed warm-up/cool-down"),
     "const started = e => e.sets.some(z => recordedSet(e,z));\nfunction cloneEx(exs) { return JSON.parse(JSON.stringify(exs)); }\n",
-    fn("const coachKnownExercises = () =>", "\n// The exercise the person named"), fn("function coachEnsureExercise(name, spec) {"),
-    fn("function coachTodayOpsFromAi(ops){"), fn("function buildTodayChanges(P0, changes"),
+    between("const coachKnownExercises = () =>", "// For swaps and additions"),
+    between("function coachEnsureExercise(name, spec) {", "function latestCoachChange()"),
+    between("function coachTodayOpsFromAi(ops){", "let coachAskingQ=\"\";"),
+    between("function buildTodayChanges(P0, changes", "async function makeGymPhotoPreview"),
   ].join("\n"), ctx);
   return ctx;
 }
