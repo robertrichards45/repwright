@@ -13819,6 +13819,17 @@ function recordVoiceResponse(response, context = {}) {
   } catch {}
 }
 window.RWRecordVoiceDiagnostics = recordVoiceResponse;
+// Explicit, consent-gated semantic quality report. Only structured scores and a root-cause class leave the device;
+// Coach/customer text, prompts, replies and health/workout content are never accepted here.
+window.RWRecordCoachQuality = (info = {}) => {
+  try {
+    const rootCause = ["natural_language", "reasoning", "missing_capability", "tooling", "tool_execution", "context", "memory", "coaching_intelligence", "personality", "unknown"].includes(info.rootCause) ? info.rootCause : "unknown";
+    const scores = info.qualityScores && typeof info.qualityScores === "object" ? info.qualityScores : {};
+    const qualityScores = Object.fromEntries(["understanding", "execution", "complexity", "context", "memory", "coaching", "nutrition", "personality", "proactive", "customerExperience"].map(k => [k, Number(scores[k])]).filter(([,v]) => Number.isFinite(v) && v >= 0 && v <= 1));
+    const code = info.capabilityGap === true || rootCause === "missing_capability" ? "coach.capability_gap" : "coach.quality_low";
+    return diagRecord(code, {op:"coach.quality", outcome:info.pass === true ? "pass" : "fail", class:info.verified === true ? "confirmed" : "suspected", cause:rootCause, rootCause, qualityScores, frustration:info.frustrated === true, correctionCount:Number.isFinite(Number(info.correctionCount)) ? Math.max(0, Math.min(20, Math.round(Number(info.correctionCount)))) : undefined});
+  } catch { return false; }
+};
 // One batch at a time; the server answers with the ids it stored (or already had), and exactly those leave the queue.
 async function diagFlush({force = false} = {}) {
   if (diagFlushing || !diagOn() || !SERVER.diagnostics || navigator.onLine === false) return false;
@@ -18779,6 +18790,10 @@ function coachFeedbackSheet() {
 async function coachFeedbackPick(kind) {
   if (!COACH_FEEDBACK[kind]) return;
   S.coachFeedback = {...(S.coachFeedback || {}), [kind]:((S.coachFeedback || {})[kind] || 0) + 1};
+  if (kind === "command" || kind === "advice" || kind === "voice") {
+    const rootCause = kind === "advice" ? "coaching_intelligence" : "unknown";
+    try { window.RWRecordCoachQuality?.({rootCause, pass:false, verified:false, frustrated:true, correctionCount:1, qualityScores:{understanding:kind === "command" ? 0.3 : 0.7, execution:kind === "command" ? 0.2 : 0.8, coaching:kind === "advice" ? 0.2 : 0.8, personality:kind === "voice" ? 0.3 : 0.8, customerExperience:0.2}}); } catch {}
+  }
   closeSheet();
   if (kind === "command" || kind === "advice" || kind === "voice") { await saveState(); openReport("coach", {command:"command", advice:"guidance", voice:"audio"}[kind]); return; }
   const order = ["minimal","normal","frequent"], before = RWPersonalities.frequencyKey(S.settings.coachFrequency), i = order.indexOf(before);

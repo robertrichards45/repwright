@@ -25,6 +25,7 @@ function speechPerformance(style,voice,intensity,adult,context) {
     speed:moment.speed,
     emotion:moment.emotion,
     emotionTags:moment.tags,
+    elevenTags:moment.elevenTags,
     instructions:speechInstructions(moment.delivery),
   };
 }
@@ -73,7 +74,7 @@ async function renderSpeech(provider, style, voice, input, request, options = {}
     const id = voiceIdFor(provider, style, voice);
     if (!id) throw new Error("ElevenLabs voice ID is not configured for this personality.");
     const result = await elevenLabsSpeech(provider, {
-      text: input, voiceId: id, intensity: moment.intensity, tags: options.emotionTags || moment.tags,
+      text: input, voiceId: id, intensity: moment.intensity, tags: options.emotionTags || moment.elevenTags || moment.tags,
       signal: options.signal, request, onChunk: options.onChunk,
     });
     if (!result?.audio) throw new Error("ElevenLabs voice provider returned no audio.");

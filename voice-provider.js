@@ -39,7 +39,7 @@ function selectedProvider(env = process.env, {openAIProvider = null} = {}) {
     ? {
         name: "elevenlabs",
         key: elevenKey,
-        model: MODEL.test(String(env.RW_ELEVENLABS_MODEL || "eleven_v4_turbo")) ? String(env.RW_ELEVENLABS_MODEL || "eleven_v4_turbo") : "eleven_v4_turbo",
+        model: MODEL.test(String(env.RW_ELEVENLABS_MODEL || "eleven_v4")) ? String(env.RW_ELEVENLABS_MODEL || "eleven_v4") : "eleven_v4",
         outputFormat: FORMAT.test(String(env.RW_ELEVENLABS_OUTPUT_FORMAT || "mp3_44100_128")) ? String(env.RW_ELEVENLABS_OUTPUT_FORMAT || "mp3_44100_128") : "mp3_44100_128",
         voiceIds: map,
         defaultVoice,

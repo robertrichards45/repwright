@@ -8,3 +8,5 @@ __pycache__/
 # Exercise illustrations are downloaded at install time (scripts/fetch-exercise-art.js); RepDB terms forbid republishing them.
 public/exercise-art/*
 !public/exercise-art/ATTRIBUTION.md
+# Local secrets written by `elevenlabs onboard`
+/.env

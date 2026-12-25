@@ -5,7 +5,7 @@ const RWGuided = require('../public/guided-coach');
 const { previewCue, styleFor, voiceFor, coachingRule } = require('../coach-voice');
 const {selectedProvider, parseVoiceMap, voiceIdFor, emotionalText, elevenLabsSpeech} = require('../voice-provider');
 
-const expected = ['calm','motivational','intense','gymBro','drill','trainer','supportive','competitive','discipline','beginner','analytical'];
+const expected = ['calm','motivational','intense','gymBro','comedy','drill','trainer','supportive','competitive','discipline','beginner','analytical'];
 
 test('registry holds the four original and six expanded personalities with stable ids', () => {
   assert.deepEqual(P.ids, expected);
@@ -168,4 +168,11 @@ test('structured personality contexts change delivery and safety always wins', (
     assert.equal(safety.emotion, 'calm', id); assert.equal(safety.intensity, 'low', id); assert.ok(safety.tags.includes('safety'), id);
     assert.match(safety.delivery.at(-1), /Safety mode/);
   }
+});
+
+test('ElevenLabs delivery tags follow personality and workout context', () => {
+  assert.deepEqual(P.contextFor('comedy', 'normal', {event:'pr'}).elevenTags, ['laughs', 'mischievously']);
+  assert.deepEqual(P.contextFor('drill', 'high', {event:'interval_work'}).elevenTags, ['shouts']);
+  assert.deepEqual(P.contextFor('gymBro', 'normal', {event:'set_complete'}).elevenTags, ['laughs', 'excited']);
+  assert.deepEqual(P.contextFor('motivational', 'normal', {event:'pain', safety:true}).elevenTags, ['calm']);
 });

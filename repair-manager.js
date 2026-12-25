@@ -11,7 +11,7 @@ const MAX_JOBS = 40;
 const ELIGIBLE_CODES = new Set([
   "app.error", "app.rejection", "app.freeze", "native.crash", "startup.failed", "startup.crash_loop",
   "save.failed", "save.unverified", "data.invariant",
-  "coach.no_response", "coach.unprocessed", "coach.change_failed", "coach.action_unverified", "coach.false_refusal",
+  "coach.no_response", "coach.unprocessed", "coach.change_failed", "coach.action_unverified", "coach.false_refusal", "coach.quality_low", "coach.capability_gap",
   "voice.cutoff", "voice.playback", "voice.fallback", "voice.no_transcript", "wake.failed", "mic.failed",
   "ai.no_reply", "ai.provider", "ai.stalled", "ai.budget_exceeded",
   "workout.save_failed", "timer.silent", "timer.stalled", "music.interrupted",

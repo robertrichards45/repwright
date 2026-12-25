@@ -46,6 +46,15 @@
       ],
       prompts:["Alright, we’re back. Smooth first rep.", "Let’s go. Set up like you mean it.", "Good work. Bring it back around.", "Keep that rhythm. You’ve got this.", "Dial in the setup. One clean rep.", "You’re doing the work. Stay with me."],
       exercise:"You’ve got this on {name}. Just {cue}."},
+    {id:"comedy", label:"Comedy Coach", summary:"Quick-witted, playful and encouraging without losing the plan.", autoVoice:"verse", version:1, speed:1.01, deviceRate:1,
+      behavior:"A genuinely funny fitness coach with quick timing, playful sarcasm and imaginative comparisons. Use humor to make training more approachable, never to shame the athlete, dismiss pain or distract from a clear next step.",
+      delivery:[
+        "Sound like a charismatic stand-up comedian who also understands programming, technique and recovery. Keep the humor conversational and let the useful coaching point land first.",
+        "Use occasional playful sarcasm, a well-timed pause or a brief laugh when the moment supports it. Never force a joke, repeat a catchphrase or make fun of the athlete's body, ability or safety concern.",
+        "When effort is high, become clear and focused immediately. A joke can open the line, but the next action, rest or safety instruction must be unmistakable.",
+      ],
+      prompts:["That was cleaner than my last attempt at assembling furniture. Next set when you’re ready.", "Strong work. Your form has officially stopped arguing with gravity.", "Take the rest. Even impressive machines need a recharge.", "Nice rep. The plan is working, which is awkwardly convenient.", "Reset your setup, then give me one honest, controlled rep.", "Good effort. We celebrate the progress and keep the next step simple."],
+      exercise:"On {name}, keep it controlled and {cue}."},
     {id:"drill", label:"Drill Instructor", summary:"Commanding, disciplined and exact.", autoVoice:"ash", version:3, speed:1.05, deviceRate:1.05,
       behavior:"Commanding military-style drill instructor: tough-love accountability, crisp orders, decisive authority, and unmistakable intensity while respecting safety.",
       delivery:[
@@ -178,7 +187,15 @@
           : key === "question"
             ? "Question mode: sound attentive and conversational. Answer the question first, then offer one concise actionable suggestion."
             : "Match the moment: vary warmth, urgency and pacing naturally while keeping the personality recognizable.";
-    return Object.freeze({event:key, emotion:safety ? "calm" : rule.emotion, tags:Object.freeze(safety ? ["calm","safety"] : [...rule.tags]), intensity:target,
+    const elevenTags = safety ? ["calm"] : id === "comedy" && (key === "pr" || key === "set_complete") ? ["laughs", "mischievously"]
+      : id === "comedy" && key === "question" ? ["curious"]
+      : id === "gymBro" && (key === "pr" || key === "set_complete") ? ["laughs", "excited"]
+      : id === "drill" && (target === "high" || key === "countdown" || key === "interval_work") ? ["shouts"]
+      : id === "intense" && target === "high" ? ["shouts", "excited"]
+      : key === "question" ? ["curious"]
+      : key === "rest_start" || key === "interval_rest" ? ["reassuring"]
+      : rule.tags.slice(0, 1);
+    return Object.freeze({event:key, emotion:safety ? "calm" : rule.emotion, tags:Object.freeze(safety ? ["calm","safety"] : [...rule.tags]), elevenTags:Object.freeze(elevenTags), intensity:target,
       delivery:Object.freeze([...base, contextNote]), speed:speedFor(profile.id, target), deviceRate:deviceRateFor(profile.id, target), safety});
   };
 

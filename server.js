@@ -22,6 +22,8 @@ const { evaluateOperations } = require("./owner-ops-monitor");
 const { createOwnerAutomationStore } = require("./owner-automation-store");
 const { createRepairPipeline } = require("./repair-manager");
 const { CODEX_AUDIT_FINDINGS } = require("./repair-agent");
+const { createAutonomousCoachLoop } = require("./autonomous-coach-loop");
+const { createOpenAITextAdapter, runVirtualCustomerBatch } = require("./autonomous-virtual-customers");
 const { UNIFIED_REALTIME_TOOLS } = require("./public/coach-unified-tools");
 const LEGAL_PAGES = require("./legal-pages");
 const requestGate = createRequestGate(process.env);
@@ -150,6 +152,44 @@ const CURRENT_REVISION = /^[0-9a-f]{7,40}$/i.test(process.env.RAILWAY_GIT_COMMIT
 const OWNER_AUTOMATION = createOwnerAutomationStore(DIAG_DIR, {warn:console.warn});
 const REPAIR_PIPELINE = createRepairPipeline(DIAG_DIR, { ownerAutomation: OWNER_AUTOMATION, currentVersion: CURRENT_REVISION, warn: console.warn });
 if (DIAG_DIR) { try { REPAIR_PIPELINE.importAuditFindings(CODEX_AUDIT_FINDINGS); } catch {} }
+const AUTONOMOUS_DIR = process.env.RW_AUTONOMOUS_COACH_DIR?.trim() || (DIAG_DIR ? path.join(DIAG_DIR, "autonomous-coach") : "");
+const AUTONOMOUS_CUSTOMER_MODEL = process.env.RW_AUTONOMOUS_CUSTOMER_MODEL?.trim() || "";
+const AUTONOMOUS_EVALUATOR_MODEL = process.env.RW_AUTONOMOUS_EVALUATOR_MODEL?.trim() || "";
+const AUTONOMOUS_CUSTOMER = createOpenAITextAdapter({ key: process.env.RW_AUTONOMOUS_CUSTOMER_API_KEY?.trim() || PROVIDER?.key, model: AUTONOMOUS_CUSTOMER_MODEL, role: "customer" });
+const AUTONOMOUS_COACH = PROVIDER?.name === "openai" ? createOpenAITextAdapter({ key: PROVIDER.key, model: PROVIDER.model, role: "coach" }) : null;
+const AUTONOMOUS_EVALUATOR = createOpenAITextAdapter({ key: process.env.RW_AUTONOMOUS_EVALUATOR_API_KEY?.trim() || PROVIDER?.key, model: AUTONOMOUS_EVALUATOR_MODEL, role: "evaluator" });
+const AUTONOMOUS_MODELS_INDEPENDENT = Boolean(
+  AUTONOMOUS_CUSTOMER && AUTONOMOUS_EVALUATOR && AUTONOMOUS_COACH &&
+  AUTONOMOUS_CUSTOMER_MODEL !== PROVIDER?.model &&
+  AUTONOMOUS_EVALUATOR_MODEL !== PROVIDER?.model
+);
+const AUTONOMOUS_LOOP = createAutonomousCoachLoop({
+  directory: AUTONOMOUS_DIR,
+  enabled: process.env.RW_AUTONOMOUS_COACH === "1",
+  approved: process.env.RW_AUTONOMOUS_COACH_APPROVED === "1" && AUTONOMOUS_MODELS_INDEPENDENT,
+  intervalMs: process.env.RW_AUTONOMOUS_COACH_INTERVAL_MS,
+  dailyBudgetUsd: process.env.RW_AUTONOMOUS_COACH_DAILY_USD,
+  autoRepair: process.env.RW_AUTONOMOUS_AUTO_REPAIR === "1",
+  runVirtualCustomers: async ({ budgetUsd }) => runVirtualCustomerBatch({
+    customerModel: AUTONOMOUS_CUSTOMER,
+    coachModel: AUTONOMOUS_COACH,
+    evaluatorModel: AUTONOMOUS_MODELS_INDEPENDENT ? AUTONOMOUS_EVALUATOR : null,
+    count: Number(process.env.RW_AUTONOMOUS_BATCH_SIZE) || 1,
+    maxTurns: Number(process.env.RW_AUTONOMOUS_MAX_TURNS) || 4,
+    budgetUsd,
+  }),
+  onVerifiedFinding: async finding => REPAIR_PIPELINE.submitDeveloperIssue({
+    title: `Coach capability gap: ${finding.scenario}`,
+    description: `Independent evaluation verified a ${finding.rootCause} weakness in ${finding.feature}. ${finding.evidence}`,
+    category: ["coach", "nutrition", "workout", "timer", "music", "sync"].includes(finding.feature) ? finding.feature : "coach",
+    priority: finding.severity,
+    expected: finding.expectedBehavior,
+    actual: finding.actualClass,
+    acceptanceCriteria: [finding.expectedBehavior, finding.regressionTest ? `Permanent regression protection: ${finding.regressionTest}` : "Test unseen conversational variations and verify application state."],
+  }, { autoDispatch: process.env.RW_AUTONOMOUS_REPAIR_DISPATCH === "1" }),
+  warn: console.warn,
+});
+if (process.env.RW_AUTONOMOUS_COACH === "1") AUTONOMOUS_LOOP.start();
 let autoRepairTimer = null;
 function scheduleAutoRepairReconcile() {
   if (!DIAG.enabled || autoRepairTimer) return;
@@ -463,6 +503,7 @@ const server = http.createServer(async (req, res) => {
         ...(device?{deviceAccess:{enabled:true,authorized:device.authorized,pending:device.pending}}:{}),
         ...(TESTERS.enabled?{testerInvites:{enabled:true,sharedKeyRetired:TESTERS.sharedKeyRetired}}:{}),
         reports:FEEDBACK.enabled, diagnostics:DIAG.enabled, owner:!!DIAG.ownerReady, coachMemory:MEMORY_STORE.enabled, audioCache:audioCacheReady, guidedCueLookup:audioCacheReady,
+        autonomousCoach: { enabled: AUTONOMOUS_LOOP.status().control.enabled, status: AUTONOMOUS_LOOP.status().status, independentModels: AUTONOMOUS_MODELS_INDEPENDENT },
         limits:{perMinute:PER_MINUTE, daily:requestGate.dailyLimit > 0 ? requestGate.dailyLimit : null},
         disabled:SWITCHES.disabled,
         // Owner decision 2026-12-22: testers see "Free during the beta" and no buy buttons until purchases are certified.
@@ -715,7 +756,20 @@ const server = http.createServer(async (req, res) => {
           backupStatus: { exportEndpointReady: true, scheduledRailwayBackup: Boolean(process.env.RW_BACKUP_SCHEDULED === "1") },
           monitoringStatus: { blackBoxActive: true, diagnosticsActive: !!DIAG.enabled, autoTriageActive: !!DIAG.enabled },
         };
-        return send(res, 200, { ...summary, repairQueue, repairPipeline: pipe, opsStatus, executiveHealth }, undefined, noStore);
+        executiveHealth.monitoringStatus.autonomousCoach = AUTONOMOUS_LOOP.status().status;
+        return send(res, 200, { ...summary, repairQueue, repairPipeline: pipe, opsStatus, executiveHealth, autonomousCoach: AUTONOMOUS_LOOP.status() }, undefined, noStore);
+      }
+      if (p === "/api/owner/autonomous" && req.method === "GET") {
+        return send(res, 200, { ok: true, autonomousCoach: AUTONOMOUS_LOOP.status(), independentModels: AUTONOMOUS_MODELS_INDEPENDENT }, undefined, noStore);
+      }
+      if (p === "/api/owner/autonomous" && req.method === "POST") {
+        let body = {}; try { body = await readBody(req, 8000); } catch { return send(res, 400, { error: "Invalid autonomous control payload." }); }
+        const action = String(body?.action || "");
+        if (action === "run") return send(res, 200, await AUTONOMOUS_LOOP.runOnce({ reason: "owner_manual" }), undefined, noStore);
+        if (action === "pause") return send(res, 200, { ok: true, autonomousCoach: AUTONOMOUS_LOOP.pause(body?.reason || "owner_paused") }, undefined, noStore);
+        if (action === "resume") return send(res, 200, { ok: true, autonomousCoach: AUTONOMOUS_LOOP.resume() }, undefined, noStore);
+        if (action === "configure" && body?.config && typeof body.config === "object") return send(res, 200, { ok: true, autonomousCoach: AUTONOMOUS_LOOP.configure(body.config) }, undefined, noStore);
+        return send(res, 400, { error: "Use run, pause, resume or configure." }, undefined, noStore);
       }
       if (p === "/api/owner/approvals/create" && req.method === "POST") {
         let body; try { body = await readBody(req, 16000); } catch { return send(res, 400, {error:"Invalid request."}); }

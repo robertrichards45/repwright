@@ -10,6 +10,7 @@ Voices (any voice can be paired with any personality; "Auto" uses the personalit
 | Motivational | `motivational` | marin | 0.98 / 1.02 / 1.06 | 1 | yes | yes | yes | not yet | not yet |
 | Intense | `intense` | cedar | 1.03 / 1.07 / 1.11 | 1.09 | yes | yes | yes | not yet | not yet |
 | Gym Bro | `gymBro` | verse | 0.98 / 1.02 / 1.06 | 1 | yes | yes | yes | not yet | not yet |
+| Comedy Coach | `comedy` | verse | 0.97 / 1.01 / 1.05 | 1 | yes | yes | yes | not yet | not yet |
 | Drill Instructor | `drill` | ash | 1.01 / 1.05 / 1.09 | 1.05 | yes | yes | yes | not yet | not yet |
 | Personal Trainer | `trainer` | coral | 0.96 / 1 / 1.04 | 0.98 | yes | yes | yes | not yet | not yet |
 | Supportive | `supportive` | shimmer | 0.91 / 0.95 / 0.99 | 0.92 | yes | yes | yes | not yet | not yet |

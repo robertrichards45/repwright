@@ -1,0 +1,308 @@
+"use strict";
+
+const fs = require("node:fs");
+const path = require("node:path");
+const { createHash, randomBytes } = require("node:crypto");
+
+const QUALITY_FIELDS = Object.freeze([
+  "understanding", "execution", "complexity", "context", "memory",
+  "coaching", "nutrition", "personality", "proactive", "customerExperience",
+]);
+const MAX_HISTORY = 365;
+const MAX_FINDINGS = 250;
+const MAX_REPAIRS = 250;
+
+function boundedNumber(value, min = 0, max = 1) {
+  const n = Number(value);
+  return Number.isFinite(n) ? Math.max(min, Math.min(max, n)) : null;
+}
+
+function boundedInt(value, min = 0, max = 1000000) {
+  const n = Number(value);
+  return Number.isInteger(n) ? Math.max(min, Math.min(max, n)) : 0;
+}
+
+function safeLabel(value, max = 160) {
+  return String(value || "").replace(/[\p{Cc}]/gu, " ").replace(/\s+/g, " ").trim().slice(0, max);
+}
+
+function hashLabel(value) {
+  return createHash("sha256").update(String(value || "")).digest("hex").slice(0, 24);
+}
+
+function atomicWrite(file, value) {
+  fs.mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
+  const tmp = `${file}.tmp-${process.pid}-${randomBytes(4).toString("hex")}`;
+  fs.writeFileSync(tmp, JSON.stringify(value, null, 2), { mode: 0o600 });
+  fs.renameSync(tmp, file);
+}
+
+function emptyQuality() {
+  return Object.fromEntries(QUALITY_FIELDS.map(key => [key, null]));
+}
+
+function normalizeQuality(input = {}) {
+  const out = {};
+  for (const key of QUALITY_FIELDS) out[key] = boundedNumber(input[key]);
+  return out;
+}
+
+function normalizeFinding(raw = {}) {
+  if (!raw || typeof raw !== "object") return null;
+  const code = safeLabel(raw.code, 80).toLowerCase().replace(/[^a-z0-9._-]/g, "_");
+  if (!code || raw.verified !== true) return null;
+  const severity = ["normal", "high", "critical"].includes(raw.severity) ? raw.severity : "normal";
+  const scenario = safeLabel(raw.scenario || raw.capability || code, 180);
+  return {
+    id: safeLabel(raw.id, 100) || `virtual.${code}.${hashLabel(scenario)}`,
+    code,
+    severity,
+    feature: safeLabel(raw.feature || "coach", 40) || "coach",
+    scenario,
+    expectedBehavior: safeLabel(raw.expectedBehavior || "Coach should be helpful, accurate and complete.", 280),
+    actualClass: safeLabel(raw.actualClass || "quality_failure", 80),
+    rootCause: ["natural_language", "reasoning", "missing_capability", "tooling", "tool_execution", "context", "memory", "coaching_intelligence", "personality", "unknown"].includes(raw.rootCause) ? raw.rootCause : "unknown",
+    regressionTest: safeLabel(raw.regressionTest, 140) || null,
+    verified: true,
+    evidence: safeLabel(raw.evidence || "Independent evaluator and application-state checks agreed.", 280),
+  };
+}
+
+function normalizeResult(result = {}) {
+  const metrics = result.metrics && typeof result.metrics === "object" ? result.metrics : {};
+  return {
+    skipped: result.skipped === true,
+    reason: safeLabel(result.reason, 120) || null,
+    runId: safeLabel(result.runId, 80),
+    generatedConversations: boundedInt(result.generatedConversations, 0, 100),
+    completedConversations: boundedInt(result.completedConversations, 0, 100),
+    turns: boundedInt(result.turns, 0, 1000),
+    metrics: normalizeQuality(metrics),
+    frustrationRate: boundedNumber(result.frustrationRate),
+    defectsDiscovered: boundedInt(result.defectsDiscovered, 0, 100),
+    verifiedDefects: boundedInt(result.verifiedDefects, 0, 100),
+    costUsd: Math.max(0, Math.min(100, Number(result.costUsd) || 0)),
+    findings: Array.isArray(result.findings) ? result.findings.map(normalizeFinding).filter(Boolean).slice(0, 50) : [],
+    evaluator: safeLabel(result.evaluator, 100) || "unreported",
+    customerModel: safeLabel(result.customerModel, 100) || "unreported",
+  };
+}
+
+function createAutonomousCoachLoop({
+  directory = "",
+  enabled = false,
+  approved = false,
+  intervalMs = 3600000,
+  dailyBudgetUsd = 2,
+  autoRepair = false,
+  runVirtualCustomers,
+  onVerifiedFinding,
+  now = () => Date.now(),
+  setTimeoutFn = setTimeout,
+  clearTimeoutFn = clearTimeout,
+  minIntervalMs = 60000,
+  warn = () => {},
+} = {}) {
+  const file = directory && path.isAbsolute(directory) ? path.join(directory, "autonomous-coach-loop.json") : null;
+  const initialInterval = Math.max(minIntervalMs, Math.min(7 * 86400000, Number(intervalMs) || 3600000));
+  let state = null;
+  let timer = null;
+  let running = null;
+
+  function defaults() {
+    return {
+      version: 1,
+      control: {
+        enabled: Boolean(enabled),
+        approved: Boolean(approved),
+        paused: false,
+        intervalMs: initialInterval,
+        dailyBudgetUsd: Math.max(0, Math.min(100, Number(dailyBudgetUsd) || 2)),
+        autoRepair: Boolean(autoRepair),
+      },
+      status: enabled && approved ? "idle" : "disabled",
+      currentRun: null,
+      lastRun: null,
+      nextRunAt: null,
+      metrics: { runs: 0, conversations: 0, turns: 0, verifiedDefects: 0, repairs: 0, costUsd: 0, quality: emptyQuality(), frustrationRate: null },
+      history: [],
+      findings: [],
+      repairs: [],
+      lastError: null,
+      interruptedRuns: 0,
+    };
+  }
+
+  function load() {
+    if (state) return state;
+    state = defaults();
+    if (file) {
+      try {
+        const parsed = JSON.parse(fs.readFileSync(file, "utf8"));
+        if (parsed && typeof parsed === "object") state = { ...state, ...parsed, control: { ...state.control, ...(parsed.control || {}) }, metrics: { ...state.metrics, ...(parsed.metrics || {}), quality: { ...emptyQuality(), ...(parsed.metrics?.quality || {}) } } };
+      } catch {}
+    }
+    if (state.status === "running" || state.currentRun) {
+      state.status = state.control.enabled && state.control.approved ? "interrupted" : "disabled";
+      state.lastError = "Previous autonomous run was interrupted; it will resume safely.";
+      state.currentRun = null;
+      state.interruptedRuns = boundedInt(state.interruptedRuns, 0, 1000000) + 1;
+      save();
+    }
+    return state;
+  }
+
+  function save() {
+    if (!file) return { ok: true, ephemeral: true };
+    try { atomicWrite(file, state); return { ok: true }; }
+    catch (error) { warn("Autonomous Coach state save failed:", error.message); return { ok: false, error: "Autonomous Coach state could not be saved." }; }
+  }
+
+  function publicState() {
+    const s = load();
+    return {
+      version: s.version,
+      control: { ...s.control },
+      status: s.status,
+      currentRun: s.currentRun ? { id: s.currentRun.id, startedAt: s.currentRun.startedAt, reason: s.currentRun.reason } : null,
+      lastRun: s.lastRun ? { ...s.lastRun } : null,
+      nextRunAt: s.nextRunAt,
+      metrics: { ...s.metrics, quality: { ...s.metrics.quality } },
+      findings: s.findings.slice(0, 50).map(f => ({ ...f })),
+      repairs: s.repairs.slice(0, 50).map(r => ({ ...r })),
+      lastError: s.lastError,
+      interruptedRuns: s.interruptedRuns,
+      durable: Boolean(file),
+    };
+  }
+
+  function clearTimer() { if (timer) { clearTimeoutFn(timer); timer = null; } }
+
+  function schedule() {
+    clearTimer();
+    const s = load();
+    if (!file || !s.control.enabled || !s.control.approved || s.control.paused || typeof runVirtualCustomers !== "function") return;
+    const due = Number(s.nextRunAt) || now();
+    const delay = Math.max(0, Math.min(7 * 86400000, due - now()));
+    timer = setTimeoutFn(() => { timer = null; runOnce({ reason: "scheduled" }).catch(() => {}); }, delay);
+    if (typeof timer?.unref === "function") timer.unref();
+  }
+
+  function configure(patch = {}) {
+    const s = load();
+    if (patch.enabled !== undefined) s.control.enabled = patch.enabled === true;
+    if (patch.approved !== undefined) s.control.approved = patch.approved === true;
+    if (patch.paused !== undefined) s.control.paused = patch.paused === true;
+    if (patch.autoRepair !== undefined) s.control.autoRepair = patch.autoRepair === true;
+    if (patch.intervalMs !== undefined) s.control.intervalMs = Math.max(minIntervalMs, Math.min(7 * 86400000, Number(patch.intervalMs) || s.control.intervalMs));
+    if (patch.dailyBudgetUsd !== undefined) s.control.dailyBudgetUsd = Math.max(0, Math.min(100, Number(patch.dailyBudgetUsd) || 0));
+    s.status = s.control.enabled && s.control.approved ? (s.control.paused ? "paused" : "idle") : "disabled";
+    if (s.control.enabled && s.control.approved && !s.control.paused && !s.nextRunAt) s.nextRunAt = now();
+    save();
+    schedule();
+    return publicState();
+  }
+
+  function start() {
+    const s = load();
+    if (!s.control.enabled || !s.control.approved) { s.status = "disabled"; save(); return publicState(); }
+    if (!s.control.paused) { s.status = "idle"; if (!s.nextRunAt) s.nextRunAt = now(); save(); schedule(); }
+    return publicState();
+  }
+
+  function pause(reason = "owner_paused") { const s = load(); s.control.paused = true; s.status = "paused"; s.lastError = safeLabel(reason, 160); save(); clearTimer(); return publicState(); }
+  function resume() { const s = load(); s.control.paused = false; s.status = s.control.enabled && s.control.approved ? "idle" : "disabled"; s.nextRunAt = now(); save(); schedule(); return publicState(); }
+
+  function mergeQuality(previous, next, sampleCount) {
+    const out = {};
+    for (const key of QUALITY_FIELDS) {
+      const n = next[key];
+      const p = boundedNumber(previous[key]);
+      out[key] = n === null ? p : p === null ? n : ((p * Math.max(0, sampleCount - 1)) + n) / Math.max(1, sampleCount);
+    }
+    return out;
+  }
+
+  async function runOnce({ reason = "manual" } = {}) {
+    const s = load();
+    if (!s.control.enabled || !s.control.approved) return { ok: false, reason: "disabled", state: publicState() };
+    if (s.control.paused) return { ok: false, reason: "paused", state: publicState() };
+    if (running) return running;
+    if (typeof runVirtualCustomers !== "function") return { ok: false, reason: "runner_unavailable", state: publicState() };
+    const runId = `ac_${now().toString(36)}_${randomBytes(4).toString("hex")}`;
+    const task = (async () => {
+      s.status = "running";
+      s.currentRun = { id: runId, startedAt: now(), reason: safeLabel(reason, 40) };
+      s.lastError = null;
+      save();
+      try {
+        const raw = await runVirtualCustomers({ runId, budgetUsd: s.control.dailyBudgetUsd, previousMetrics: publicState().metrics });
+        const result = normalizeResult({ ...raw, runId });
+        if (result.skipped) {
+          s.currentRun = null;
+          s.status = "blocked";
+          s.lastError = result.reason || "Autonomous runner is not ready.";
+          s.lastRun = { id: runId, at: now(), ok: false, reason: s.lastError };
+          s.nextRunAt = now() + s.control.intervalMs;
+          save(); schedule();
+          return { ok: false, run: s.lastRun, state: publicState() };
+        }
+        if (result.costUsd > s.control.dailyBudgetUsd) throw new Error("Autonomous Coach run exceeded its configured budget.");
+        const sampleCount = s.metrics.runs + 1;
+        s.metrics = {
+          runs: sampleCount,
+          conversations: s.metrics.conversations + result.completedConversations,
+          turns: s.metrics.turns + result.turns,
+          verifiedDefects: s.metrics.verifiedDefects + result.verifiedDefects,
+          repairs: s.metrics.repairs,
+          costUsd: s.metrics.costUsd + result.costUsd,
+          quality: mergeQuality(s.metrics.quality, result.metrics, sampleCount),
+          frustrationRate: result.frustrationRate === null ? s.metrics.frustrationRate : (() => {
+            const previous = boundedNumber(s.metrics.frustrationRate);
+            return previous === null ? result.frustrationRate : ((previous * (sampleCount - 1)) + result.frustrationRate) / sampleCount;
+          })(),
+        };
+        const repairResults = [];
+        for (const finding of result.findings) {
+          const existing = s.findings.find(f => f.id === finding.id);
+          if (existing) { existing.occurrences = boundedInt(existing.occurrences, 1, 1000000) + 1; existing.lastSeenAt = now(); }
+          else s.findings.unshift({ ...finding, firstSeenAt: now(), lastSeenAt: now(), occurrences: 1, status: "verified" });
+          if (typeof onVerifiedFinding === "function") {
+            try {
+              const repair = await onVerifiedFinding(finding, { autoRepair: s.control.autoRepair, runId });
+              repairResults.push({ findingId: finding.id, status: safeLabel(repair?.status || repair?.state || "queued", 60), jobId: safeLabel(repair?.jobId, 120) || null });
+              s.repairs.unshift({ findingId: finding.id, at: now(), status: repairResults.at(-1).status, jobId: repairResults.at(-1).jobId });
+              s.metrics.repairs += 1;
+            } catch (error) { repairResults.push({ findingId: finding.id, status: "routing_failed" }); warn("Autonomous finding routing failed:", error.message); }
+          }
+        }
+        s.history.unshift({ at: now(), runId, reason: safeLabel(reason, 40), conversations: result.completedConversations, turns: result.turns, verifiedDefects: result.verifiedDefects, costUsd: result.costUsd, evaluator: result.evaluator, customerModel: result.customerModel });
+        s.history = s.history.slice(0, MAX_HISTORY);
+        s.findings = s.findings.slice(0, MAX_FINDINGS);
+        s.repairs = s.repairs.slice(0, MAX_REPAIRS);
+        s.lastRun = { id: runId, at: now(), ok: true, conversations: result.completedConversations, turns: result.turns, verifiedDefects: result.verifiedDefects, costUsd: result.costUsd, evaluator: result.evaluator, customerModel: result.customerModel, repairs: repairResults.length };
+        s.currentRun = null;
+        s.status = "idle";
+        s.nextRunAt = now() + s.control.intervalMs;
+        save();
+        schedule();
+        return { ok: true, run: s.lastRun, result: { ...result, findings: result.findings.map(f => ({ id: f.id, code: f.code, severity: f.severity })) }, state: publicState() };
+      } catch (error) {
+        s.currentRun = null;
+        s.status = "failed";
+        s.lastError = safeLabel(error.message || "Autonomous run failed", 240);
+        s.lastRun = { id: runId, at: now(), ok: false, error: s.lastError };
+        s.nextRunAt = now() + s.control.intervalMs;
+        save(); schedule();
+        return { ok: false, run: s.lastRun, state: publicState() };
+      }
+    })();
+    running = task;
+    try { return await task; } finally { running = null; }
+  }
+
+  load();
+  return { start, stop: clearTimer, pause, resume, configure, runOnce, status: publicState, normalizeResult };
+}
+
+module.exports = { createAutonomousCoachLoop, normalizeFinding, normalizeResult, QUALITY_FIELDS };

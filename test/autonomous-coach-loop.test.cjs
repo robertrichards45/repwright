@@ -1,0 +1,127 @@
+"use strict";
+
+const test = require("node:test");
+const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const os = require("node:os");
+const path = require("node:path");
+const { createAutonomousCoachLoop } = require("../autonomous-coach-loop");
+const { runVirtualCustomerBatch } = require("../autonomous-virtual-customers");
+const { createOwnerAutomationStore } = require("../owner-automation-store");
+const { createRepairPipeline } = require("../repair-manager");
+
+const temp = () => fs.mkdtempSync(path.join(os.tmpdir(), "rw-autonomous-coach-"));
+
+test("adaptive virtual-customer cycle records bounded quality metrics and routes a verified weakness", async () => {
+  const dir = temp();
+  try {
+    const ownerAutomation = createOwnerAutomationStore(dir);
+    const pipeline = createRepairPipeline(dir, { ownerAutomation, github: { configured: false } });
+    const loop = createAutonomousCoachLoop({
+      directory: dir, enabled: true, approved: true, minIntervalMs: 1, intervalMs: 1,
+      runVirtualCustomers: async () => ({
+        generatedConversations: 1, completedConversations: 1, turns: 4,
+        metrics: { understanding: .8, execution: .5, complexity: .7, context: .9, memory: .8, coaching: .6, nutrition: .7, personality: .9, proactive: .5, customerExperience: .6 },
+        frustrationRate: .25, verifiedDefects: 1, costUsd: .03, evaluator: "independent-evaluator-v1", customerModel: "virtual-customer-v1",
+        findings: [{ verified: true, code: "coach.insight.generic", severity: "normal", feature: "coach", scenario: "indirect progress question", expectedBehavior: "Give a specific evidence-based insight.", regressionTest: "test/virtual-customer-regression.test.cjs" }],
+      }),
+      onVerifiedFinding: async finding => pipeline.submitDeveloperIssue({
+        title: `Verified ${finding.scenario}`,
+        description: `${finding.rootCause}: ${finding.evidence}`,
+        category: "coach", priority: finding.severity, expected: finding.expectedBehavior, actual: finding.actualClass,
+        acceptanceCriteria: [finding.regressionTest],
+      }, { autoDispatch: false }),
+    });
+    const result = await loop.runOnce({ reason: "p0-demonstration" });
+    assert.equal(result.ok, true);
+    assert.equal(result.run.verifiedDefects, 1);
+    assert.equal(result.state.metrics.runs, 1);
+    assert.equal(result.state.metrics.quality.execution, .5);
+    assert.equal(result.state.metrics.frustrationRate, .25);
+    assert.equal(result.state.findings[0].scenario, "indirect progress question");
+    assert.equal(Object.hasOwn(result.state.findings[0], "transcript"), false);
+    assert.equal(Object.hasOwn(result.state.findings[0], "prompt"), false);
+    assert.equal(pipeline.summary().jobs.length, 1);
+    assert.equal(pipeline.summary().jobs[0].state, "investigating");
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
+test("loop resumes after a restart and never runs while paused or unapproved", async () => {
+  const dir = temp();
+  try {
+    let calls = 0;
+    const first = createAutonomousCoachLoop({ directory: dir, enabled: true, approved: true, runVirtualCustomers: async () => { calls++; return {}; } });
+    first.pause("owner test pause");
+    assert.equal((await first.runOnce()).reason, "paused");
+    const second = createAutonomousCoachLoop({ directory: dir, enabled: true, approved: true, runVirtualCustomers: async () => { calls++; return { completedConversations: 1 }; } });
+    assert.equal(second.status().status, "paused");
+    second.resume();
+    assert.equal((await second.runOnce()).ok, true);
+    assert.equal(calls, 1);
+    const third = createAutonomousCoachLoop({ directory: dir, enabled: true, approved: true, runVirtualCustomers: async () => { calls++; return {}; } });
+    third.configure({ approved: false });
+    assert.equal((await third.runOnce()).reason, "disabled");
+    assert.equal(calls, 1);
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
+test("an interrupted run is recovered without replaying or exposing customer content", async () => {
+  const dir = temp();
+  try {
+    const file = path.join(dir, "autonomous-coach-loop.json");
+    fs.writeFileSync(file, JSON.stringify({ version: 1, control: { enabled: true, approved: true, paused: false, intervalMs: 1, dailyBudgetUsd: 2, autoRepair: false }, status: "running", currentRun: { id: "crashed", startedAt: 1 }, metrics: { runs: 0, conversations: 0, turns: 0, verifiedDefects: 0, repairs: 0, costUsd: 0, quality: {} }, history: [], findings: [], repairs: [] }));
+    const loop = createAutonomousCoachLoop({ directory: dir, enabled: true, approved: true, runVirtualCustomers: async () => ({}) });
+    const state = loop.status();
+    assert.equal(state.status, "interrupted");
+    assert.equal(state.interruptedRuns, 1);
+    assert.equal(state.currentRun, null);
+    assert.equal(JSON.stringify(state).includes("crashed"), false);
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
+test("independent virtual customer adapts its follow-up and evaluator classifies a capability gap", async () => {
+  let customerCalls = 0;
+  const customer = { name: "independent-customer-model", complete: async ({ messages }) => {
+    customerCalls++;
+    return customerCalls === 1
+      ? { capability: "long_term_progress", style: "indirect", goal: "Understand why progress has stalled and what to change.", firstMessage: "I have been showing up, but the numbers aren't really moving. What am I missing?" }
+      : { done: true, nextMessage: "That was vague. Can you look at my recent pattern and tell me what I should change first?", style: "corrective" };
+  } };
+  const coach = { name: "coach-model", complete: async () => "Keep training consistently and eat enough protein." };
+  const evaluator = { name: "independent-evaluator-model", complete: async () => ({
+    pass: false, done: false, frustrated: true,
+    scores: { understanding: .2, execution: .1, complexity: .2, context: .1, memory: .1, coaching: .2, nutrition: .5, personality: .4, proactive: .1, customerExperience: .1 },
+    defect: { verified: true, rootCause: "coaching_intelligence", code: "coach.insight.generic", feature: "coach", severity: "normal", scenario: "stalling-progress follow-up", expectedBehavior: "Analyze the supplied progress pattern and give a prioritized adjustment.", actualClass: "generic_without_analysis", evidence: "Independent evaluator marked the response unhelpful after the customer requested a concrete analysis.", regressionTest: "test/autonomous-coach-loop.test.cjs" },
+  }) };
+  const result = await runVirtualCustomerBatch({ customerModel: customer, coachModel: coach, evaluatorModel: evaluator, count: 1, maxTurns: 2, budgetUsd: 1, applicationState: "Synthetic history: recent loads unchanged across four completed exposures." });
+  assert.equal(result.completedConversations, 1);
+  assert.equal(customerCalls, 2);
+  assert.equal(result.verifiedDefects, 1);
+  assert.equal(result.findings[0].rootCause, "coaching_intelligence");
+  assert.equal(result.findings[0].scenario, "stalling-progress follow-up");
+  assert.equal(Object.hasOwn(result, "transcript"), false);
+});
+
+test("missing independent models fail closed as blocked, never as a successful empty run", async () => {
+  const dir = temp();
+  try {
+    const loop = createAutonomousCoachLoop({
+      directory: dir, enabled: true, approved: true, runVirtualCustomers: async () => ({ skipped: true, reason: "independent_models_unconfigured" }),
+    });
+    const result = await loop.runOnce();
+    assert.equal(result.ok, false);
+    assert.equal(result.run.reason, "independent_models_unconfigured");
+    assert.equal(result.state.status, "blocked");
+    assert.equal(result.state.metrics.runs, 0);
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
+test("incomplete model output blocks the run instead of escaping as a false success", async () => {
+  const customer = { name: "customer", complete: async () => ({ goal: "missing first message" }) };
+  const coach = { name: "coach", complete: async () => "answer" };
+  const evaluator = { name: "evaluator", complete: async () => ({}) };
+  const result = await runVirtualCustomerBatch({ customerModel: customer, coachModel: coach, evaluatorModel: evaluator, count: 1, maxTurns: 1 });
+  assert.equal(result.skipped, true);
+  assert.equal(result.reason, "customer_invalid_output");
+  assert.equal(result.completedConversations, 0);
+});
