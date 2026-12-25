@@ -156,6 +156,14 @@ main .studio-hero h1:not(:has(*)),main .studio-hero h2{background:linear-gradien
   overscroll-behavior-x:contain;scrollbar-width:none;padding:6px 2px;margin-inline:-2px;background:linear-gradient(var(--bg) 78%,transparent)}
 .settings-page>.settings-shortcuts::-webkit-scrollbar{display:none}
 .settings-page>.settings-shortcuts .btn{flex:none;white-space:nowrap;min-height:44px;padding-inline:12px}
+
+/* settings week selector touch target fix */
+#weekChip {
+  min-height: 44px !important;
+  height: 44px !important;
+  padding-block: 0 !important;
+}
+
 .settings-page [id^="settings"],.settings-page h3[tabindex]{scroll-margin-top:calc(var(--hdr-h,64px) + 72px)}
 @media (orientation:landscape) and (max-height:500px){.settings-page>.settings-shortcuts{top:0}.settings-page [id^="settings"],.settings-page h3[tabindex]{scroll-margin-top:72px}}
 
