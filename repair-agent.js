@@ -208,11 +208,29 @@ function createOpenAIPatchStrategy({ apiKey = "", fetchFn = typeof fetch === "fu
     const priority = [...(job.regressionTest ? [job.regressionTest] : []), "server.js", "coach-memory-store.js", "coach-memory-routes.js", "public/coach-memory.js", "public/coach-memory-engine.js", "public/coach-longitudinal.js", "public/coach-actions.js", "public/coach-intent.js", "public/coach-unified-tools.js", "public/coach-capabilities.js", "public/app.js", "public/adaptive-nutrition.js", "public/nutrition-review.js", "public/progression.js", "autonomous-coach-loop.js", "autonomous-virtual-customers.js"];
     const tracked = [...new Set([...priority, ...allTracked])];
     const context = [];
+    const relevantWindows = (rel, source) => {
+      if (source.length <= 12000) return source;
+      const markers = rel === "public/app.js"
+        ? ["function coachSystem", "function coachHistoricalEvidence", "const COACH_RECENT_SESSION_LIMIT", "function coachAppSnapshot", "function coachConversationState"]
+        : [String(job.code || ""), "memory", "context", "history", "session"];
+      const starts = new Set([0]);
+      for (const marker of markers) {
+        if (!marker) continue;
+        let from = 0;
+        while (starts.size < 12) {
+          const at = source.indexOf(marker, from);
+          if (at < 0) break;
+          starts.add(Math.max(0, at - 5000));
+          from = at + marker.length;
+        }
+      }
+      return [...starts].sort((a, b) => a - b).map(start => source.slice(start, start + 9000)).join("\n/* relevant source window */\n").slice(0, 36000);
+    };
     for (const rel of tracked) {
       const target = safePath(repoRoot, rel);
       if (!target || !fs.existsSync(target.abs)) continue;
       const text = fs.readFileSync(target.abs, "utf8");
-      if (text.length <= 12000) context.push(`FILE ${rel}\n${text}`);
+      context.push(`FILE ${rel}\n${relevantWindows(rel, text)}`);
       if (context.join("\n").length > 60000) break;
     }
     const schema = {
