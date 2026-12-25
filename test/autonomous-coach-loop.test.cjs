@@ -145,6 +145,19 @@ test("structured virtual-customer responses request JSON and recover once from m
   assert.ok(seen.every(([, json]) => json?.type === "json_schema" && json.strict === true));
 });
 
+test("evaluator score scale is explicit and rejects out-of-range output", async () => {
+  const customer = { name: "customer", complete: async () => ({ goal: "Check progress", firstMessage: "Can you review my recent progress?", capability: "workout_analysis", style: "curious" }) };
+  const coach = { name: "coach", complete: async () => "I reviewed the pattern and found one actionable change." };
+  const evaluator = { name: "evaluator", complete: async () => ({
+    pass: true, done: true, frustrated: false,
+    scores: { understanding: 8, execution: 8, complexity: 8, context: 8, memory: 8, coaching: 8, nutrition: 8, personality: 8, proactive: 8, customerExperience: 8 },
+    defect: null,
+  }) };
+  const result = await runVirtualCustomerBatch({ customerModel: customer, coachModel: coach, evaluatorModel: evaluator, count: 1, maxTurns: 1, budgetUsd: 1 });
+  assert.equal(result.completedConversations, 0);
+  assert.ok(result.failureReasons.some(reason => reason.startsWith("evaluator_invalid_output:score_out_of_range_")));
+});
+
 test("campaign progress is durable and resumes in bounded batches", async () => {
   const dir = temp();
   try {

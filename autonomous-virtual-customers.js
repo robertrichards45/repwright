@@ -11,7 +11,8 @@ const CAPABILITIES = Object.freeze([
 const STYLES = Object.freeze(["terse", "verbose", "hesitant", "indirect", "frustrated", "curious", "colloquial", "corrective"]);
 const PROFILE_FORMAT = Object.freeze({type:"json_schema", name:"virtual_customer_profile", strict:true, schema:{type:"object", additionalProperties:false, properties:{capability:{type:"string"}, style:{type:"string"}, goal:{type:"string"}, firstMessage:{type:"string"}}, required:["capability","style","goal","firstMessage"]}});
 const FOLLOW_UP_FORMAT = Object.freeze({type:"json_schema", name:"virtual_customer_follow_up", strict:true, schema:{type:"object", additionalProperties:false, properties:{done:{type:"boolean"}, nextMessage:{type:"string"}, style:{type:"string"}}, required:["done","nextMessage","style"]}});
-const EVALUATION_FORMAT = Object.freeze({type:"json_schema", name:"virtual_customer_evaluation", strict:true, schema:{type:"object", additionalProperties:false, properties:{pass:{type:"boolean"}, done:{type:"boolean"}, frustrated:{type:"boolean"}, scores:{type:"object", additionalProperties:false, properties:{understanding:{type:"number"}, execution:{type:"number"}, complexity:{type:"number"}, context:{type:"number"}, memory:{type:"number"}, coaching:{type:"number"}, nutrition:{type:"number"}, personality:{type:"number"}, proactive:{type:"number"}, customerExperience:{type:"number"}}, required:["understanding","execution","complexity","context","memory","coaching","nutrition","personality","proactive","customerExperience"]}, defect:{anyOf:[{type:"object", additionalProperties:false, properties:{verified:{type:"boolean"}, rootCause:{type:"string"}, code:{type:"string"}, feature:{type:"string"}, severity:{type:"string"}, scenario:{type:"string"}, expectedBehavior:{type:"string"}, actualClass:{type:"string"}, evidence:{type:"string"}, regressionTest:{type:"string"}}, required:["verified","rootCause","code","feature","severity","scenario","expectedBehavior","actualClass","evidence","regressionTest"]},{type:"null"}]}}, required:["pass","done","frustrated","scores","defect"]}});
+const SCORE_SCHEMA = Object.freeze({type:"number", minimum:0, maximum:1});
+const EVALUATION_FORMAT = Object.freeze({type:"json_schema", name:"virtual_customer_evaluation", strict:true, schema:{type:"object", additionalProperties:false, properties:{pass:{type:"boolean"}, done:{type:"boolean"}, frustrated:{type:"boolean"}, scores:{type:"object", additionalProperties:false, properties:{understanding:SCORE_SCHEMA, execution:SCORE_SCHEMA, complexity:SCORE_SCHEMA, context:SCORE_SCHEMA, memory:SCORE_SCHEMA, coaching:SCORE_SCHEMA, nutrition:SCORE_SCHEMA, personality:SCORE_SCHEMA, proactive:SCORE_SCHEMA, customerExperience:SCORE_SCHEMA}, required:["understanding","execution","complexity","context","memory","coaching","nutrition","personality","proactive","customerExperience"]}, defect:{anyOf:[{type:"object", additionalProperties:false, properties:{verified:{type:"boolean"}, rootCause:{type:"string"}, code:{type:"string"}, feature:{type:"string"}, severity:{type:"string"}, scenario:{type:"string"}, expectedBehavior:{type:"string"}, actualClass:{type:"string"}, evidence:{type:"string"}, regressionTest:{type:"string"}}, required:["verified","rootCause","code","feature","severity","scenario","expectedBehavior","actualClass","evidence","regressionTest"]},{type:"null"}]}}, required:["pass","done","frustrated","scores","defect"]}});
 
 function bounded(value, min = 0, max = 1) {
   const n = Number(value);
@@ -42,6 +43,20 @@ function validEvaluation(value) {
     && typeof value.pass === "boolean" && typeof value.done === "boolean"
     && value.scores && typeof value.scores === "object" && !Array.isArray(value.scores)
     && scoreKeys.every(key => Number.isFinite(Number(value.scores[key])) && Number(value.scores[key]) >= 0 && Number(value.scores[key]) <= 1);
+}
+
+function invalidEvaluationReason(value) {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return "not_object";
+  for (const key of ["pass", "done", "frustrated"]) if (typeof value[key] !== "boolean") return `missing_boolean_${key}`;
+  if (!value.scores || typeof value.scores !== "object" || Array.isArray(value.scores)) return "missing_scores";
+  const scoreKeys = ["understanding", "execution", "complexity", "context", "memory", "coaching", "nutrition", "personality", "proactive", "customerExperience"];
+  for (const key of scoreKeys) {
+    const n = Number(value.scores[key]);
+    if (!Number.isFinite(n)) return `invalid_score_${key}`;
+    if (n < 0 || n > 1) return `score_out_of_range_${key}`;
+  }
+  if (!Object.hasOwn(value, "defect")) return "missing_defect";
+  return "schema_mismatch";
 }
 
 function createOpenAITextAdapter({ key, model, role, timeoutMs = 50000 }) {
@@ -80,7 +95,7 @@ function defaultEvaluatorSystem() {
     "You are an independent evaluator, not the Coach and not the virtual customer.",
     "Judge the entire exchange against the customer's goal and the application-state verification result.",
     "A fluent answer can still fail if it is generic, asks unnecessary clarification, gives unsafe nutrition/training guidance, misses context, fails to execute, or breaks the requested personality.",
-    "Return JSON only: {pass:boolean,done:boolean,scores:{understanding,execution,complexity,context,memory,coaching,nutrition,personality,proactive,customerExperience},frustrated:boolean,defect:{verified:boolean,rootCause:natural_language|reasoning|missing_capability|tooling|tool_execution|context|memory|coaching_intelligence|personality,code,feature,severity,scenario,expectedBehavior,actualClass,evidence,regressionTest} | null}.",
+    "Return JSON only. Every score must be a number from 0.0 to 1.0 (never 1-10 or a percentage): {pass:boolean,done:boolean,scores:{understanding,execution,complexity,context,memory,coaching,nutrition,personality,proactive,customerExperience},frustrated:boolean,defect:{verified:boolean,rootCause:natural_language|reasoning|missing_capability|tooling|tool_execution|context|memory|coaching_intelligence|personality,code,feature,severity,scenario,expectedBehavior,actualClass,evidence,regressionTest} | null}.",
   ].join(" ");
 }
 
@@ -127,7 +142,7 @@ async function runVirtualCustomerBatch({ customerModel, coachModel, evaluatorMod
       if (validate(parsed)) return { ok: true, value: parsed };
       lastReason = reason === "customer_model_incomplete" ? "customer_invalid_output"
         : reason === "customer_followup_incomplete" ? "customer_followup_invalid_output"
-          : reason === "evaluator_model_incomplete" ? "evaluator_invalid_output"
+          : reason === "evaluator_model_incomplete" ? `evaluator_invalid_output:${invalidEvaluationReason(parsed)}`
             : `${reason.replace(/_incomplete$/, "")}_invalid_output`;
     }
     return { ok: false, reason: lastReason };
