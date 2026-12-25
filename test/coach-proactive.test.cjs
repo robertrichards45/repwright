@@ -159,3 +159,41 @@ test("intelligent notifications, recommendation center, and conversational onboa
   const s2 = P.onboardingCoachStep({ profile: { goals: ["strength"], experience: "intermediate", equipment: ["db"], daysPerWeek: 4 }, program: { id: "p1" } });
   assert.equal(s2.complete, true);
 });
+
+test("response contract requires useful first-pass coaching without invented evidence", () => {
+  const contract = P.responseContract({ sessions: [], program: null, active: null, reminders: null, nutrition: null });
+  assert.deepEqual(contract.responseOrder, [
+    "use_available_evidence",
+    "give_useful_first_pass",
+    "state_limits_or_assumptions",
+    "offer_one_next_step",
+    "ask_at_most_one_material_question",
+  ]);
+  assert.equal(contract.maxClarifyingQuestions, 1);
+  assert.equal(contract.questionOnlyResponse, "not_allowed_when_a_safe_bounded_first_pass_is_possible");
+  assert.equal(contract.evidencePolicy.hasHistoricalEvidence, false);
+  assert.equal(contract.evidencePolicy.observedFactsOnly, true);
+  assert.equal(contract.evidencePolicy.unknownsMustBeLabeled, true);
+  assert.match(contract.domainRules.form, /Never claim to have observed form/);
+  assert.match(contract.domainRules.recovery, /actionable recovery guidance first/);
+  assert.match(contract.domainRules.programming, /provisional plan/);
+  assert.ok(contract.executionRules.some(rule => /verified persistence/.test(rule)));
+});
+
+test("response contract exposes available evidence without converting it into a script", () => {
+  const session = makeSession({ id: "evidence", daysAgo: 1 });
+  const contract = P.responseContract({
+    sessions: [session],
+    program: { id: "p1" },
+    active: { name: "Today" },
+    reminders: { settings: { enabled: true } },
+    nutrition: { today: [{ name: "oats" }] },
+  });
+  assert.equal(contract.evidencePolicy.completedSessions, 1);
+  assert.equal(contract.evidencePolicy.hasHistoricalEvidence, true);
+  assert.equal(contract.evidencePolicy.hasProgram, true);
+  assert.equal(contract.evidencePolicy.hasActiveWorkout, true);
+  assert.equal(contract.evidencePolicy.hasReminderState, true);
+  assert.equal(contract.evidencePolicy.hasNutritionEvidence, true);
+  assert.equal(contract.evidencePolicy.observedFactsOnly, true);
+});
