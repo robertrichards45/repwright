@@ -1020,6 +1020,35 @@ test('plan edit keeps "Append" as append, and an unknown mode is refused instead
   assert.match(v('add').error,/append or replace/);
 });
 
+test('a Coach memory note saved or deleted in chat can be undone, and the undo is read back from storage',async()=>{
+  const RWMemory=require('../public/coach-memory.js');
+  const src=app.slice(app.indexOf('  async coachMemoryAdd(u) {'),app.indexOf('  async coachFoodEdit(u) {'));
+  const store={};
+  const ctx=vm.createContext({Date,Math,Number,String,Array,Object,JSON,Promise,RWMemory,window:{},
+    S:{coachMemory:[{id:'n1',text:'Hates lunges',kind:'dislike',source:'coach'}]},
+    saveState:async()=>{store.state={coachMemory:JSON.parse(JSON.stringify(ctx.S.coachMemory))};},
+    RWDB:{get:async()=>store.state}});
+  vm.runInContext('var UNDO={'+src+'};',ctx);
+  const removed=await ctx.UNDO.coachMemoryAdd({type:'coachMemoryAdd',id:'n1',v:1});
+  assert.equal(removed.ok,true);assert.equal(ctx.S.coachMemory.length,0);
+  assert.equal((await ctx.UNDO.coachMemoryAdd({type:'coachMemoryAdd',id:'n1',v:1})).ok,false);
+  const entry=JSON.stringify({id:'n1',text:'Hates lunges',kind:'dislike',source:'coach'});
+  const back=await ctx.UNDO.coachMemoryRestore({type:'coachMemoryRestore',entry,v:1});
+  assert.equal(back.ok,true);assert.equal(store.state.coachMemory[0].id,'n1');
+  assert.equal((await ctx.UNDO.coachMemoryRestore({type:'coachMemoryRestore',entry,v:1})).ok,false);
+  const U=require('../public/coach-unified-tools.js');let apply;
+  const ex=vm.createContext({Date,Math,Number,String,Array,Object,JSON,Promise,Set,Map,RegExp,Error,RWMemory,
+    window:{RWCoachUnifiedTools:U,RWMemory},RWCoachActions:require('../public/coach-actions.js'),S:ctx.S,CHAT:[],ACTIVE:null,
+    coachLegacyNotes:()=>ctx.S.coachMemory,saveState:ctx.saveState,RWDB:ctx.RWDB,render:()=>{},pendingCoachChange:()=>null,
+    offerCoachChange:async(q,review,fn)=>{apply=fn;},
+    coachRunCommand:async()=>{throw new Error('coachRunCommand must never be called by structured tools');}});
+  vm.runInContext(app.slice(app.indexOf('async function coachExecuteUnifiedTool('),app.indexOf('const COACH_READS')),ex);
+  assert.equal((await ex.coachExecuteUnifiedTool('memory',{action:'forget',text:'hates lunges'})).pending,true);
+  const done=await apply();
+  assert.equal(done.ok,true);assert.equal(done.undo.type,'coachMemoryRestore');
+  assert.equal(JSON.parse(done.undo.entry).id,'n1');assert.equal(done.undo.v,1);assert.equal('_v' in JSON.parse(done.undo.entry),false);
+});
+
 test('a tool that prepares a review reports what Coach did: a new review, a saved change, a question, or the refusal',async()=>{
   const RWCoachUnifiedTools=require('../public/coach-unified-tools.js');
   const CHAT=[];let pending=null,mode='';

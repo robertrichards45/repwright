@@ -20415,14 +20415,14 @@ async function coachMemoryTurn(q,text,parsed){
       async()=>{
         if(coachChatKey()!=="chat"){
           const r=await window.RWMemoryClient?.addMemory?.({text:parsed.text,kind:parsed.kind,source:"coach",channel:coachCapture?"voice":"text",...(parsed.until?{until:parsed.until,scope:"temporary"}:{})});
-          return r?.ok?{ok:true,message:r.synced?"Saved to Coach memory.":"Saved in this account’s cache on this device; sync not verified."}:{ok:false,message:"That note couldn’t be saved."};
+          return r?.ok?{ok:true,message:r.synced?"Saved to Coach memory.":"Saved in this account’s cache on this device; sync not verified.",...(r.entry?.id&&r.action==="added"?{undo:{type:"coachMemoryAdd",id:r.entry.id,v:2}}:{})}:{ok:false,message:"That note couldn’t be saved."};
         }
         const r=RWMemory.add(S.coachMemory,{text:parsed.text,kind:parsed.kind,source:"coach",until:parsed.until});
         if(!r.ok)return {ok:false,message:r.reason==="duplicate"?"That note is already saved.":"Coach memory couldn’t take that note."};
         const before=S.coachMemory;S.coachMemory=r.list;
         try{await saveState(true);}catch(error){S.coachMemory=before;warnSave(error);return {ok:false,message:"That note couldn’t be saved."};}
         try{await window.RWMemoryClient?.addMemory?.({id:r.entry.id,text:r.entry.text,kind:r.entry.kind,source:"coach",channel:coachCapture?"voice":"text",scope:parsed.until?"temporary":"permanent",...(parsed.until?{until:parsed.until}:{})});}catch{}
-        return {ok:true,message:`Saved to Coach memory: “${r.entry.text}”${untilLabel?`. Coach will stop using it after ${untilLabel.slice(8,-1)}`:""}.`};
+        return {ok:true,message:`Saved to Coach memory: “${r.entry.text}”${untilLabel?`. Coach will stop using it after ${untilLabel.slice(8,-1)}`:""}.`,undo:{type:"coachMemoryAdd",id:r.entry.id,v:1}};
       });
     return true;
   }
@@ -23171,7 +23171,8 @@ async function coachExecuteUnifiedTool(name, rawArgs = {}) {
           if ((stored?.coachMemory || []).some(e => e?.id === note.id)) return {ok:false, reason:"unverified", message:"I couldn't verify the note was deleted. Check Settings › Coach memory."};
         }
         try { await window.RWMemoryClient?.deleteMemory?.(note.id); } catch {}
-        return {ok:true, message:`Deleted from Coach memory: “${note.text}”.`};
+        const {_v, ...kept} = note;
+        return {ok:true, message:`Deleted from Coach memory: “${note.text}”.`, undo:{type:"coachMemoryRestore", entry:JSON.stringify(kept), v:_v}};
       });
       return { ok: true, saved: false, pending: true, text: `Prepared for review: delete "${note.text}" from Coach memory.` };
     }
@@ -24799,6 +24800,41 @@ async function coachActiveWrite(P,{lease}={}) {
     :{type:"active",before:P.expectedWorkout,after:applied}};
 }
 const COACH_UNDO = {
+  // A Coach memory note saved or deleted from chat can be taken back like any other reviewed Coach change: the note
+  // added is removed by its id, the note deleted comes back with its own id, and storage is read back either way.
+  async coachMemoryAdd(u) {
+    if (u.v === 2) {
+      const client = window.RWMemoryClient;
+      if (!client?.deleteMemory) return {ok:false, message:"Coach memory isn't available. Check Settings → Coach memory."};
+      await client.deleteMemory(u.id);
+      return (client.getState?.().memories || []).some(e => e?.id === u.id && e.status !== "deleted")
+        ? {ok:false, message:"I couldn't confirm that note was removed. Check Settings → Coach memory."}
+        : {ok:true, message:"That Coach memory note is removed."};
+    }
+    if (!RWMemory.normalize(S.coachMemory).some(e => e.id === u.id)) return {ok:false, message:"That note isn't in Coach memory anymore."};
+    const before = S.coachMemory; S.coachMemory = RWMemory.remove(S.coachMemory, u.id);
+    try { await saveState(true); } catch { S.coachMemory = before; return {ok:false, message:"That note couldn't be removed."}; }
+    const stored = await RWDB.get("kv", "state").catch(() => null);
+    if ((stored?.coachMemory || []).some(e => e?.id === u.id)) return {ok:false, message:"I couldn't confirm that note was removed. Check Settings → Coach memory."};
+    try { await window.RWMemoryClient?.deleteMemory?.(u.id); } catch {}
+    return {ok:true, message:"That Coach memory note is removed."};
+  },
+  async coachMemoryRestore(u) {
+    const entry = JSON.parse(u.entry);
+    if (u.v === 2) {
+      const r = await window.RWMemoryClient?.addMemory?.({...entry, source:entry.source || "coach"}).catch(() => null);
+      return r?.ok ? {ok:true, message:`“${entry.text}” is back in Coach memory.`} : {ok:false, message:"I couldn't put that note back. Check Settings → Coach memory."};
+    }
+    const list = RWMemory.normalize(S.coachMemory);
+    if (list.some(e => e.id === entry.id || e.text.toLowerCase() === String(entry.text || "").toLowerCase())) return {ok:false, message:"That note is already in Coach memory."};
+    if (list.length >= 40) return {ok:false, message:"Coach memory is full (40 notes). Delete one in Settings → Coach memory first."};
+    const before = S.coachMemory; S.coachMemory = RWMemory.normalize([...list, entry]);
+    try { await saveState(true); } catch { S.coachMemory = before; return {ok:false, message:"That note couldn't be put back."}; }
+    const stored = await RWDB.get("kv", "state").catch(() => null);
+    if (!(stored?.coachMemory || []).some(e => e?.id === entry.id)) return {ok:false, message:"I couldn't confirm that note came back. Check Settings → Coach memory."};
+    try { await window.RWMemoryClient?.addMemory?.({id:entry.id, text:entry.text, kind:entry.kind, source:entry.source || "coach", ...(entry.until ? {until:entry.until, scope:"temporary"} : {scope:"permanent"})}); } catch {}
+    return {ok:true, message:`“${entry.text}” is back in Coach memory.`};
+  },
   async coachFoodEdit(u) {
     const r = await RWDB.replaceFoodEntry(u.day, u.id, u.after, JSON.parse(u.before));
     if (Array.isArray(r?.meals)) { FOOD[u.day] = r.meals; if (route() === "fuel") render(); }
