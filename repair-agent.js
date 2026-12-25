@@ -424,15 +424,41 @@ async function runAutomatedRepairAgent({
     verification = runNodeTest(repoRoot, regTarget.rel);
     auditLog.push({ step: "run_verification", file: regTarget.rel, ok: verification.ok });
     if (!verification.ok) {
-      cleanupBaseline();
-      return {
-        ok: false,
-        rootCause,
-        regressionTest: regTarget.rel,
-        verification,
-        costUsd,
-        auditLog,
-      };
+      let retryVerification = null;
+      if (typeof patchStrategy === "function" && !auditLog.some(step => step.step === "repair_retry")) {
+        const retryJob = { ...job, regressionTest: regTarget.rel, rootCause: `${rootCause} Previous repair attempt failed its regression test. Correct the implementation without weakening the test. Failure: ${String(verification.output || verification.error || "test failed").slice(-1400)}` };
+        const retry = await patchStrategy({ repoRoot, job: retryJob, safeRepoPath });
+        auditLog.push({ step: "repair_retry", ok: !!retry?.ok });
+        if (retry?.ok) {
+          patchedFiles = [...new Set([...patchedFiles, ...(retry.files || [])])];
+          if (retry.rootCause) rootCause = retry.rootCause;
+          const retrySource = fs.readFileSync(regTarget.abs, "utf8");
+          const retryMeaningful = retrySource.length >= 80 && /\b(?:test|it|describe)\s*\(/.test(retrySource) && /\b(?:assert|expect)\s*\.?[A-Za-z_$]*\s*\(/.test(retrySource) && !/assert\.ok\(\s*true\b|assert\.(?:equal|strictEqual)\(\s*true\s*,\s*true\b|verified\s+fix/i.test(retrySource);
+          if (retryMeaningful && baselineRoot) {
+            const baselineTest = safeRepoPath(baselineRoot, regTarget.rel);
+            fs.mkdirSync(path.dirname(baselineTest.abs), { recursive: true });
+            fs.copyFileSync(regTarget.abs, baselineTest.abs);
+            const baselineRetry = runNodeTest(baselineRoot, regTarget.rel);
+            auditLog.push({ step: "run_baseline_verification_retry", file: regTarget.rel, ok: baselineRetry.ok });
+            if (!baselineRetry.ok) {
+              retryVerification = runNodeTest(repoRoot, regTarget.rel);
+              auditLog.push({ step: "run_verification_retry", file: regTarget.rel, ok: retryVerification.ok });
+            }
+          }
+        }
+      }
+      if (!retryVerification?.ok) {
+        cleanupBaseline();
+        return {
+          ok: false,
+          rootCause,
+          regressionTest: regTarget.rel,
+          verification: retryVerification || verification,
+          costUsd,
+          auditLog,
+        };
+      }
+      verification = retryVerification;
     }
   }
 
