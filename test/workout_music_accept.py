@@ -683,8 +683,8 @@ async def guided_wake_while_music_plays(browser, warmup=False, leave_train=False
         return
     if warmup:
         snapshot=await page.evaluate("()=>RWDB.get('kv','active')")
-        assert snapshot.get("phaseTimer") is None, "strength warm-up must not create a phase timer"
-        assert await page.get_by_role("button",name="Start warm-up timer",exact=True).count()==0
+        assert snapshot.get("phaseTimer") is None, "the explicit cardio warm-up must not start before the user chooses"
+        assert await page.get_by_role("button",name="Start warm-up timer",exact=True).count()==1
         assert await page.evaluate("()=>!playingTestMusic.paused&&testMusicPauses===0")
         assert not outside,outside
         await ctx.close()
@@ -880,8 +880,8 @@ async def guided_wake_while_music_plays(browser, warmup=False, leave_train=False
         return
     if journey:
         snapshot=await page.evaluate("()=>RWDB.get('kv','active')")
-        assert snapshot.get("phaseTimer") is None, "strength warm-up must not create a phase timer"
-        assert await page.get_by_role("button",name="Start warm-up timer",exact=True).count()==0
+        assert snapshot.get("phaseTimer") is None, "the explicit cardio warm-up must not start before the user chooses"
+        assert await page.get_by_role("button",name="Start warm-up timer",exact=True).count()==1
         assert await page.evaluate("()=>!playingTestMusic.paused&&testMusicPauses===0")
         assert not outside,outside
         await ctx.close()

@@ -80,6 +80,35 @@ function emptyMeasurements() {
   return Object.fromEntries(MEASUREMENT_FIELDS.map(key => [key, null]));
 }
 
+const PERFORMANCE_FIELDS = Object.freeze([
+  "coachResponseLatencyMs", "p95CoachResponseLatencyMs", "apiCostPerWorkoutUsd", "measuredCoachResponses",
+]);
+
+function emptyPerformance() {
+  return Object.fromEntries(PERFORMANCE_FIELDS.map(key => [key, null]));
+}
+
+function normalizePerformance(input = {}) {
+  const out = emptyPerformance();
+  for (const key of PERFORMANCE_FIELDS) {
+    const value = Number(input[key]);
+    out[key] = Number.isFinite(value) && value >= 0 ? value : null;
+  }
+  return out;
+}
+
+function mergePerformance(previous, next) {
+  const out = { ...emptyPerformance(), ...previous };
+  for (const key of PERFORMANCE_FIELDS) if (next[key] !== null) out[key] = next[key];
+  return out;
+}
+
+function performanceDelta(baseline, latest) {
+  const out = {};
+  for (const key of PERFORMANCE_FIELDS) out[key] = Number.isFinite(baseline[key]) && Number.isFinite(latest[key]) ? latest[key] - baseline[key] : null;
+  return out;
+}
+
 function deriveMeasurements(quality = {}) {
   const average = (...values) => {
     const present = values.map(Number).filter(Number.isFinite);
@@ -155,6 +184,7 @@ function normalizeResult(result = {}) {
     verifiedDefects: boundedInt(result.verifiedDefects, 0, 100),
     costUsd: Math.max(0, Math.min(100, Number(result.costUsd) || 0)),
     findings: Array.isArray(result.findings) ? result.findings.map(normalizeFinding).filter(Boolean).slice(0, 50) : [],
+    performance: normalizePerformance(result.performance),
     evaluator: safeLabel(result.evaluator, 100) || "unreported",
     customerModel: safeLabel(result.customerModel, 100) || "unreported",
     failures: boundedInt(result.failures, 0, 100),
@@ -201,7 +231,7 @@ function createAutonomousCoachLoop({
       currentRun: null,
       lastRun: null,
       nextRunAt: null,
-      metrics: { runs: 0, conversations: 0, turns: 0, verifiedDefects: 0, repairs: 0, costUsd: 0, quality: emptyQuality(), measurements: { baseline: emptyMeasurements(), latest: emptyMeasurements(), delta: emptyMeasurements() }, frustrationRate: null, repairLifecycle: emptyRepairLifecycle() },
+      metrics: { runs: 0, conversations: 0, turns: 0, verifiedDefects: 0, repairs: 0, costUsd: 0, quality: emptyQuality(), measurements: { baseline: emptyMeasurements(), latest: emptyMeasurements(), delta: emptyMeasurements() }, performance: { baseline: emptyPerformance(), latest: emptyPerformance(), delta: emptyPerformance() }, frustrationRate: null, repairLifecycle: emptyRepairLifecycle() },
       history: [],
       findings: [],
       repairs: [],
@@ -218,7 +248,7 @@ function createAutonomousCoachLoop({
     if (file) {
       try {
         const parsed = JSON.parse(fs.readFileSync(file, "utf8"));
-        if (parsed && typeof parsed === "object") state = { ...state, ...parsed, control: { ...state.control, ...(parsed.control || {}) }, metrics: { ...state.metrics, ...(parsed.metrics || {}), quality: { ...emptyQuality(), ...(parsed.metrics?.quality || {}) }, measurements: { baseline: { ...emptyMeasurements(), ...(parsed.metrics?.measurements?.baseline || {}) }, latest: { ...emptyMeasurements(), ...(parsed.metrics?.measurements?.latest || {}) }, delta: { ...emptyMeasurements(), ...(parsed.metrics?.measurements?.delta || {}) } }, repairLifecycle: { ...emptyRepairLifecycle(), ...(parsed.metrics?.repairLifecycle || {}) } } };
+        if (parsed && typeof parsed === "object") state = { ...state, ...parsed, control: { ...state.control, ...(parsed.control || {}) }, metrics: { ...state.metrics, ...(parsed.metrics || {}), quality: { ...emptyQuality(), ...(parsed.metrics?.quality || {}) }, measurements: { baseline: { ...emptyMeasurements(), ...(parsed.metrics?.measurements?.baseline || {}) }, latest: { ...emptyMeasurements(), ...(parsed.metrics?.measurements?.latest || {}) }, delta: { ...emptyMeasurements(), ...(parsed.metrics?.measurements?.delta || {}) } }, performance: { baseline: { ...emptyPerformance(), ...(parsed.metrics?.performance?.baseline || {}) }, latest: { ...emptyPerformance(), ...(parsed.metrics?.performance?.latest || {}) }, delta: { ...emptyPerformance(), ...(parsed.metrics?.performance?.delta || {}) } }, repairLifecycle: { ...emptyRepairLifecycle(), ...(parsed.metrics?.repairLifecycle || {}) } } };
       } catch {}
     }
     state.campaign = normalizeCampaign(state.campaign, campaignTarget);
@@ -254,7 +284,7 @@ function createAutonomousCoachLoop({
       currentRun: s.currentRun ? { id: s.currentRun.id, startedAt: s.currentRun.startedAt, reason: s.currentRun.reason } : null,
       lastRun: s.lastRun ? { ...s.lastRun } : null,
       nextRunAt: s.nextRunAt,
-      metrics: { ...s.metrics, quality: { ...s.metrics.quality }, measurements: s.metrics.measurements || { baseline: emptyMeasurements(), latest: emptyMeasurements(), delta: emptyMeasurements() }, repairLifecycle: { ...emptyRepairLifecycle(), ...(s.metrics.repairLifecycle || {}) } },
+      metrics: { ...s.metrics, quality: { ...s.metrics.quality }, measurements: s.metrics.measurements || { baseline: emptyMeasurements(), latest: emptyMeasurements(), delta: emptyMeasurements() }, performance: s.metrics.performance || { baseline: emptyPerformance(), latest: emptyPerformance(), delta: emptyPerformance() }, repairLifecycle: { ...emptyRepairLifecycle(), ...(s.metrics.repairLifecycle || {}) } },
       findings: s.findings.slice(0, 50).map(f => ({ ...f })),
       repairs: s.repairs.slice(0, 50).map(r => ({ ...r })),
       campaign: { ...s.campaign, queued: Math.max(0, s.campaign.target - s.campaign.completed), active: s.currentRun ? 1 : 0 },
@@ -380,6 +410,7 @@ function createAutonomousCoachLoop({
           costUsd: s.metrics.costUsd + result.costUsd,
           quality: mergeQuality(s.metrics.quality, result.metrics, sampleCount),
           measurements: s.metrics.measurements || { baseline: emptyMeasurements(), latest: emptyMeasurements(), delta: emptyMeasurements() },
+          performance: s.metrics.performance || { baseline: emptyPerformance(), latest: emptyPerformance(), delta: emptyPerformance() },
           frustrationRate: result.frustrationRate === null ? s.metrics.frustrationRate : (() => {
             const previous = boundedNumber(s.metrics.frustrationRate);
             return previous === null ? result.frustrationRate : ((previous * (sampleCount - 1)) + result.frustrationRate) / sampleCount;
@@ -392,6 +423,12 @@ function createAutonomousCoachLoop({
           ? priorMeasurements.baseline : measuredNow;
         const latestMeasurements = mergeMeasurements(priorMeasurements.latest, measuredNow);
         s.metrics.measurements = { baseline: baselineMeasurements, latest: latestMeasurements, delta: measurementDelta(baselineMeasurements, latestMeasurements) };
+        const measuredPerformance = result.performance || emptyPerformance();
+        const priorPerformance = s.metrics.performance || { baseline: emptyPerformance(), latest: emptyPerformance(), delta: emptyPerformance() };
+        const baselinePerformance = Object.values(priorPerformance.baseline).some(value => Number.isFinite(value))
+          ? priorPerformance.baseline : measuredPerformance;
+        const latestPerformance = mergePerformance(priorPerformance.latest, measuredPerformance);
+        s.metrics.performance = { baseline: baselinePerformance, latest: latestPerformance, delta: performanceDelta(baselinePerformance, latestPerformance) };
         s.metrics.repairLifecycle.defectsDiscovered += result.defectsDiscovered;
         s.metrics.repairLifecycle.defectsConfirmed += result.verifiedDefects;
         if (s.campaign.target > 0) {

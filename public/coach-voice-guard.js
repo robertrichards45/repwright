@@ -30,7 +30,10 @@
     if (/^(?:stop|wait|hold on|hang on|coach|hey coach|no|pause|shh|quiet|enough)\b/.test(heard.join(" "))) return true;
     const said = new Set(words(coachText));
     const fresh = heard.filter(w => !said.has(w)).length;
-    if (isFinal) return heard.length < 3 || fresh > 0;
+    // A final one-word transcript is usually a VAD/noise fragment unless it
+    // is an explicit interruption above. Require a short fresh phrase before
+    // treating ordinary background speech as a barge-in.
+    if (isFinal) return heard.length >= 2 && fresh >= Math.max(1, Math.ceil(heard.length / 2));
     return fresh >= 2 || (heard.length >= 2 && fresh > heard.length / 2);
   }
 
@@ -96,5 +99,30 @@
     }
   }
 
-  return { usableVoiceTranscript, isPlaybackEcho, bargeInIsReal, NoiseGate, ToolCallLedger };
+  // Live Coach changes are ordered work, not disposable events. A larger
+  // bounded queue prevents rapid conversations from silently losing actions;
+  // saturation is reported to the caller instead of being treated as success.
+  class ActionQueue {
+    constructor(max = 128) {
+      this.items = [];
+      this.max = Math.max(1, Math.min(512, Number(max) || 128));
+      this.enqueued = 0;
+      this.completed = 0;
+      this.rejected = 0;
+      this.invalidated = 0;
+    }
+    get length() { return this.items.length; }
+    push(item) {
+      if (this.items.length >= this.max) { this.rejected++; return false; }
+      this.items.push(item); this.enqueued++; return true;
+    }
+    unshift(item) {
+      if (this.items.length >= this.max) { this.rejected++; return false; }
+      this.items.unshift(item); this.enqueued++; return true;
+    }
+    shift() { return this.items.shift(); }
+    peek() { return this.items[0]; }
+  }
+
+  return { usableVoiceTranscript, isPlaybackEcho, bargeInIsReal, NoiseGate, ToolCallLedger, ActionQueue };
 });

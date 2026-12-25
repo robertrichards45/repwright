@@ -52,6 +52,12 @@ module.exports = ({ config }) => {
   // watch app target exists (otherwise it falls back to the iPhone app). So the complication is listed first.
   const targets = [...(complication ? ['watch-widget'] : []), ...(widget ? ['widget'] : []), ...(watch ? ['watch'] : [])];
   const match = targets.length > 1 ? `{${targets.join(',')}}` : targets[0];
+  // The workflow enables this only when the selected distribution profile
+  // contains the capability. Remove any stale generated/base entitlement when
+  // it does not, so an older prebuild cannot make archive signing fail.
+  const entitlements = { ...(config.ios?.entitlements || {}) };
+  if (appleSignIn) entitlements['com.apple.developer.applesignin'] = ['Default'];
+  else delete entitlements['com.apple.developer.applesignin'];
   return {
     ...config,
     plugins: [...(config.plugins || []), ...(targets.length ? [['@bacons/apple-targets', { match }]] : [])],
@@ -59,10 +65,8 @@ module.exports = ({ config }) => {
     // with the widget and needs no App ID or profile of its own, only this Info.plist key.
     ios: {
       ...config.ios,
-      entitlements: { ...(config.ios?.entitlements || {}),
-        ...(widget ? { 'com.apple.security.application-groups': [APP_GROUP] } : {}),
-        // Sign in with Apple, only when the iPhone app's signing profile includes it (the workflow checks).
-        ...(appleSignIn ? { 'com.apple.developer.applesignin': ['Default'] } : {}) },
+      entitlements: { ...entitlements,
+        ...(widget ? { 'com.apple.security.application-groups': [APP_GROUP] } : {}) },
       ...(widget ? { infoPlist: { ...(config.ios?.infoPlist || {}), NSSupportsLiveActivities: true } } : {}),
     },
     extra: { ...(config.extra || {}), appPass: process.env.BEYONDREP_APP_PASSCODE || '', widget, watch, liveActivity: widget,

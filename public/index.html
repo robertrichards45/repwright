@@ -266,6 +266,12 @@ label.radio,label.switch{display:flex;align-items:center;gap:10px;min-height:40p
 .impday{margin:10px 0}.imp{width:100%;border-collapse:collapse;font-size:calc(14px * var(--ts,1))}.imp td{padding:6px 4px;border-top:1px solid var(--line)}.imp td.num{white-space:nowrap;text-align:right;font-size:calc(17px * var(--ts,1))}
 .sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)}
 .logger{padding-bottom:195px}
+@media(max-width:520px){
+  /* The fixed workout dock can wrap to three rows on a small phone. Keep
+     controls above it when touch automation or a user scrolls them into view. */
+  .logger{padding-bottom:280px}
+  .train-tools,.train-secondary,.train-tools .btn,.train-secondary .btn{scroll-margin-bottom:280px}
+}
 .train-overview{display:grid;gap:14px;padding:16px;border-color:color-mix(in srgb,var(--acc) 34%,var(--line));background:radial-gradient(ellipse at top right,color-mix(in srgb,var(--acc) 11%,transparent),transparent 64%),var(--surf)}
 .train-heading{align-items:start}
 .train-heading>div{flex:1;min-width:0}
@@ -612,6 +618,12 @@ nav.tabs a.on::before{content:"";position:absolute;top:-6px;left:30%;right:30%;h
 .studio-actions>*{flex:1 1 max-content;text-align:center}
 .studio-review{border-color:color-mix(in srgb,var(--acc) 40%,var(--line))}
 .studio-stats,.builder-metrics{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;margin:0}
+.builder-overview-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;margin:0}
+.builder-overview-grid div{display:flex;flex-direction:column;gap:3px;padding:10px;border:1px solid var(--line);border-radius:10px;background:var(--surf)}
+.builder-overview-grid dt{font-size:calc(.76rem * var(--ts,1));color:var(--muted,var(--ink))}
+.builder-overview-grid dd{margin:0;font-weight:700;overflow-wrap:anywhere}
+.preview-actions{align-items:stretch}
+@media (max-width:520px){.builder-overview-grid{grid-template-columns:1fr 1fr}.preview-actions .btn{flex:1 1 45%;min-width:0}}
 .studio-stats div,.builder-metrics div{display:flex;flex-direction:column-reverse;gap:4px;padding:12px 9px;border:1px solid var(--line);border-radius:12px;background:var(--surf)}
 .studio-stats dt,.builder-metrics dt{font-size:calc(.76rem * var(--ts,1));color:var(--muted,var(--ink));overflow-wrap:anywhere}
 .studio-stats dd,.builder-metrics dd{margin:0;font-size:calc(1.48rem * var(--ts,1));font-weight:700}

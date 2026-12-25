@@ -22,6 +22,8 @@ test("isPlaybackEcho and bargeInIsReal distinguish Coach echo from real user int
   assert.equal(VG.bargeInIsReal("wait hold on", coachLine, false), true);
   assert.equal(VG.bargeInIsReal("ninety second rest timer", coachLine, true), false);
   assert.equal(VG.bargeInIsReal("actually switch to incline press", coachLine, false), true);
+  assert.equal(VG.bargeInIsReal("music", coachLine, true), false, "a one-word noise transcript is not a barge-in");
+  assert.equal(VG.bargeInIsReal("actually switch lifts", coachLine, true), true, "a fresh multi-word request is a barge-in");
 });
 
 test("NoiseGate opens on speech above threshold with prefix frames and adapts floor", () => {
@@ -53,4 +55,19 @@ test("ToolCallLedger enforces fail-closed idempotency, replay, conflict, and cap
 
   assert.deepEqual(ledger.claim("call_2", "beyondrep_workout"), { kind: "new" });
   assert.equal(ledger.claim("call_3", "beyondrep_read").kind, "rejected"); // max=2 reached
+});
+
+test("ActionQueue retains sustained Coach changes through a 100-action burst and reports saturation", () => {
+  const queue = new VG.ActionQueue(128);
+  let accepted = 0;
+  for (const count of [5, 10, 15, 25, 50, 100]) {
+    const batch = Array.from({length:count}, (_, i) => ({id:`${count}-${i}`}));
+    for (const item of batch) if (queue.push(item)) accepted++;
+  }
+  assert.equal(queue.length, 128);
+  assert.equal(queue.enqueued, 128);
+  assert.equal(accepted, 128);
+  assert.equal(queue.rejected, 77);
+  while (queue.length) queue.shift();
+  assert.equal(queue.length, 0);
 });

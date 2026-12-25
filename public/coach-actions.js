@@ -2247,6 +2247,16 @@
       // Keep primary lifts, grouped work and authored per-set prescriptions intact.
       const protectedRows=protectedTimeRows(day,library);
       const accessories=day.items.filter(item=>!protectedRows.has(item)).reverse();
+      // A maximum duration is a constraint, not a request to throw away useful
+      // work. Reclaim avoidable transition time before reducing volume: long
+      // accessory rests are the least costly place to make a session fit, while
+      // primary-lift recovery remains protected below.
+      for (const item of accessories) {
+        if (item.kind !== "cardio" && !item.group && Number(item.rest) > 90) {
+          item.rest = 90;
+          trimmed.push(`${itemName(item, library)} rest to 90s`);
+        }
+      }
       for (const item of accessories) {
         while (estimateDayMinutes(day) > minutes && Number(item.sets) > 2) { item.sets = Number(item.sets) - 1; trimmed.push(`${itemName(item, library)} to ${item.sets} sets`); }
       }

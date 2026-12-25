@@ -161,6 +161,9 @@ async def main():
         split_response = "wrong"
         await apage.evaluate("""async()=>{const s=window.__rw.state.S;await RWDB.put('kv','state',{...s,profile:{...s.profile,daysPerWeek:2}});}""")
         await apage.reload(); await apage.wait_for_selector("#rwBuildSplit")
+        # The builder draft is intentionally separate from the saved profile. Set
+        # the visible schedule control before asking for a two-day split.
+        await apage.locator("#rwBuildDays").select_option("2")
         await apage.locator("#rwBuildSplit").select_option("upperLower")
         await select_four_weeks(apage)
         await apage.get_by_role("button",name="Design with Coach",exact=True).click()
@@ -198,6 +201,10 @@ async def main():
           profile:{...s.profile,age:72,goals:['general'],experience:'returning',limits:['impact'],daysPerWeek:1,
             outcome:'Improve balance and walking confidence',sessionMin:45}});}""")
         await apage.reload(); await apage.wait_for_selector("#rwBuildCustomize")
+        await apage.locator("#rwBuildGoal").select_option("general")
+        await apage.locator("#rwBuildExperience").select_option("returning")
+        await apage.locator("#rwBuildDays").select_option("1")
+        await apage.locator("#rwBuildSplit").select_option("auto")
         await select_four_weeks(apage)
         await apage.get_by_role("button", name="Design with Coach", exact=True).click()
         await expect(apage.get_by_role("heading", name="Review your plan")).to_be_visible()

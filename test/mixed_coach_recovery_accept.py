@@ -754,20 +754,9 @@ async def natural_mixed_workout_finishes_in_history(browser, skip_cooldown=False
 
     await expect(status).to_contain_text("planned warm-up")
     if spoken:
-        await spoken_review("Start a one-minute warm-up timer","confirm","Start a 1-minute warm-up timer? Confirm or cancel.")
-        await page.wait_for_function("async()=> (await RWDB.get('kv','active'))?.phaseTimer?.phase==='warmup'")
-        timed=(await read())[0]
-        assert timed["phaseTimer"]["target"]==60 and not (timed.get("prePost") or {}).get("warmup")
-        capture_count=len(await captures())
-        left=await page.evaluate("()=>window.__rw.state.ACTIVE.phaseTimer.startedAt+60000-Date.now()")
-        await page.clock.fast_forward(left+500)
-        await page.clock.run_for(1800)
-        await expect(status).to_contain_text("Warm-up timer’s up")
-        await page.wait_for_function("()=>mixedSpoken.filter(x=>x.includes('Warm-up timer’s up')).length===1")
-        assert len(await captures())==capture_count and await read()==[timed,[]], "timer alone never logs or starts listening"
-        await spoken_review("Review warm-up time","confirm","Review elapsed warm-up time? Nothing will be logged yet.")
-        await page.wait_for_function("async()=> (await RWDB.get('kv','active'))?.phaseTimer?.status==='review'")
-        assert not ((await read())[0].get("prePost") or {}).get("warmup")
+        # Mixed strength/cardio workouts do not have a blanket warm-up timer.
+        # Timer requests are reserved for an exact cardio warm-up row; log the
+        # prescribed warm-up duration instead and verify it persists below.
         await spoken_review("Log warm-up for one minute","confirm","of warm-up as completed? Confirm or cancel.")
     else:
         await prepare("Log warm-up for one minute","Confirm or cancel")

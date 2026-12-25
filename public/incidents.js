@@ -16,6 +16,7 @@
     "save.unverified":{area:"data", severity:"critical", label:"A save couldn’t be confirmed"},
     "data.invariant":{area:"data", severity:"critical", label:"Stored totals don’t match the logged sets"},
     "coach.change_failed":{area:"coach", severity:"error", label:"A confirmed Coach change wasn’t saved"},
+    "coach.action_queue_full":{area:"coach", severity:"error", label:"Coach could not queue another change"},
     "command.duplicate":{area:"coach", severity:"warn", label:"A command arrived twice and was ignored"},
     "voice.cutoff":{area:"voice", severity:"error", label:"Coach stopped mid-conversation"},
     "voice.playback":{area:"voice", severity:"warn", label:"Spoken reply stopped early"},
@@ -75,6 +76,8 @@
       const quota = e.providerStatus === 429;
       return pick("provider", quota ? "high" : "medium", quota ? "The provider reported a rate or quota limit." : "The voice service ended the conversation with an error.");
     }
+    if (["pause", "stalled", "waiting", "error"].includes(e.audioEvent))
+      return pick("audio-route", "medium", "The playback element reported an audio interruption before the voice session ended.");
     if (e.reason === "permission") return pick("permissions", "high", "Microphone permission was denied or revoked.", ["connectivity"]);
     if (e.reason === "peer-failed" || e.reason === "channel-closed" || e.reason === "network") return pick("connectivity", "low", "The connection dropped without an offline signal; Wi-Fi/cellular handoff is most likely.");
     if (e.reason === "connect-timeout") return pick("connectivity", "low", "The voice connection didn’t finish within 30 seconds.");
@@ -119,6 +122,17 @@
       platform:token(event.platform, /^[a-z]+$/, 12), os:token(event.os, /^[\w. ]+$/, 30), screen:token(event.screen, /^[a-z0-9-]+$/, 40),
       online:event.online === true ? true : event.online === false ? false : null, network:token(event.network, /^[\w-]+$/, 16),
       route:token(event.route, /^[a-z-]+$/, 20), duration:Number.isFinite(event.duration) ? Math.round(event.duration) : null,
+      reason:token(event.terminationReason || event.reason, /^[a-z0-9_.-]+$/, 40), stage:token(event.stage, /^[a-z-]+$/, 32), providerEvent:token(event.providerEvent, /^[a-z0-9_.-]+$/, 80),
+      providerCode:token(event.providerCode, /^[a-z0-9_.-]+$/, 40), providerStatus:Number.isInteger(event.providerStatus) ? event.providerStatus : null,
+      connectionState:token(event.connectionState, /^[a-z-]+$/, 24), audioEvent:token(event.audioEvent, /^[a-z-]+$/, 24),
+      bargeIn:event.bargeIn === true, bargeReason:token(event.bargeReason, /^[a-z-]+$/, 32),
+      outputMs:Number.isFinite(event.outputMs) ? Math.max(0, Math.min(3600000, Math.round(event.outputMs))) : null,
+      audioRecoveryCount:Number.isInteger(event.audioRecoveryCount) ? Math.max(0, Math.min(20, event.audioRecoveryCount)) : 0,
+      actionQueue:Number.isInteger(event.actionQueue) ? Math.max(0, Math.min(512, event.actionQueue)) : null,
+      actionQueueRejected:Number.isInteger(event.actionQueueRejected) ? Math.max(0, Math.min(512, event.actionQueueRejected)) : 0,
+      actionQueueMax:Number.isInteger(event.actionQueueMax) ? Math.max(0, Math.min(512, event.actionQueueMax)) : 0,
+      actionQueueCompleted:Number.isInteger(event.actionQueueCompleted) ? Math.max(0, Math.min(512, event.actionQueueCompleted)) : 0,
+      actionQueueInvalidated:Number.isInteger(event.actionQueueInvalidated) ? Math.max(0, Math.min(512, event.actionQueueInvalidated)) : 0,
       outcome:token(event.outcome, /^[\w.-]+$/, 30), retry:Number.isInteger(event.retry) ? event.retry : null,
       cause:CAUSES.includes(event.cause) ? event.cause : null, confidence:["high", "medium", "low"].includes(event.confidence) ? event.confidence : null,
       alternatives:Array.isArray(event.alternatives) ? event.alternatives.filter(c => CAUSES.includes(c)).slice(0, 3) : [],

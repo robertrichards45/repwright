@@ -7,8 +7,9 @@ const os = require("node:os");
 const path = require("node:path");
 const { spawn } = require("node:child_process");
 
-const { planRepairs, authorizationLevelFor } = require("../repair-manager");
+const { planRepairs, authorizationLevelFor, createRepairPipeline } = require("../repair-manager");
 const { createOwnerAutomationStore, classifyFeedback, redactPII } = require("../owner-automation-store");
+const { createOwnerNotificationAdapter } = require("../owner-notification-adapter");
 
 test("repair-manager: privacy-minimized triage, Level-3 gating, and recurrence promotion", () => {
   const now = Date.now();
@@ -47,6 +48,11 @@ test("owner-automation-store: approvals, material-change invalidation, expiry, a
   });
   assert.equal(created.ok, true);
   assert.equal(created.approval.status, "pending");
+  const details = store.decideApproval("apr_1", { decision: "request_details", reason: "Show the exact verification evidence." });
+  assert.equal(details.ok, true);
+  assert.equal(details.approval.status, "pending", "requesting details must not remove an approval from the actionable queue");
+  assert.ok(details.approval.detailsRequestedAt);
+  assert.equal(store.buildPrioritySummary().notifications.pending, 1, "approval notification is deduplicated");
 
   // Material change invalidates prior approval if already approved
   const d1 = store.decideApproval("apr_1", { decision: "approve", reason: "Verified tests pass" });
@@ -76,6 +82,23 @@ test("owner-automation-store: approvals, material-change invalidation, expiry, a
   fs.rmSync(dir, { recursive: true, force: true });
 });
 
+test("owner notification adapter delivers push/email through configured idempotent webhooks", async () => {
+  const calls = [];
+  const adapter = createOwnerNotificationAdapter({
+    env: { RW_OWNER_PUSH_WEBHOOK_URL: "https://push.invalid", RW_OWNER_EMAIL_WEBHOOK_URL: "https://email.invalid" },
+    fetchFn: async (url, options) => { calls.push({ url, options }); return { ok: true, status: 202 }; },
+  });
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "rw-owner-notify-"));
+  const store = createOwnerAutomationStore(dir, { notificationAdapter: adapter });
+  store.setNotificationPrefs({ emailEnabled: true });
+  store.createApproval({ id: "apr_notify", title: "Deploy verified repair", proposedCorrection: "Ship the isolated fix." });
+  await new Promise(resolve => setTimeout(resolve, 10));
+  assert.equal(calls.length, 2);
+  assert.ok(calls.every(call => call.options.headers["x-idempotency-key"]));
+  assert.equal(store.buildPrioritySummary().notifications.delivered, 2);
+  fs.rmSync(dir, { recursive: true, force: true });
+});
+
 test("owner-automation-store: feedback ingestion, correlation, and explicit unconfigured sources", () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "rw-owner-fb-"));
   const store = createOwnerAutomationStore(dir);
@@ -102,6 +125,36 @@ test("owner-automation-store: feedback ingestion, correlation, and explicit unco
   assert.equal(sum.feedbackMonitor.sources.app_store.status, "active");
   assert.equal(sum.feedbackMonitor.sources.testflight.status, "unconfigured");
 
+  fs.rmSync(dir, { recursive: true, force: true });
+});
+
+test("approved Level-3 repairs resume the same durable job without duplicating it", async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "rw-owner-resume-"));
+  const calls = [];
+  const ownerAutomation = createOwnerAutomationStore(dir);
+  const github = {
+    configured: true,
+    async listOpenPullRequests() { return []; },
+    async listBranches() { return ["main"]; },
+    async createIssue() { return { ok: true, issueNumber: 1901, issueUrl: "https://github.com/robertrichards45/repwright/issues/1901" }; },
+    async dispatchWorkflow(input) { calls.push(input); return { ok: true, runId: "resume-1901" }; },
+  };
+  const pipeline = createRepairPipeline(dir, { ownerAutomation, github, currentVersion: "build-1" });
+  const now = Date.now();
+  const first = await pipeline.reconcileAndDispatch([
+    { id: "sec-a", code: "security.violation", env: "web", class: "confirmed", at: now - 1000, build: "build-1", tester: "a" },
+    { id: "sec-b", code: "security.violation", env: "web", class: "confirmed", at: now - 500, build: "build-1", tester: "b" },
+  ]);
+  const gated = first.summary.jobs.find(job => job.code === "security.violation");
+  assert.equal(gated.state, "awaiting_owner_approval");
+  const approval = ownerAutomation.buildPrioritySummary().approvals.find(item => item.id === gated.approvalId);
+  assert.ok(approval);
+  assert.equal(ownerAutomation.decideApproval(approval.id, { decision: "approve" }).ok, true);
+  const resumed = await pipeline.dispatchPendingRepairs({ limit: 3 });
+  assert.equal(resumed.dispatchedCount, 1);
+  assert.equal(resumed.results[0].jobId, gated.id);
+  assert.equal(pipeline.summary().jobs.filter(job => job.code === "security.violation").length, 1);
+  assert.equal(calls.length, 1);
   fs.rmSync(dir, { recursive: true, force: true });
 });
 

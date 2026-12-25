@@ -147,14 +147,15 @@ async def main():
             await expect(issue).to_contain_text("2 reporting installations")
             await issue.locator("summary").click()
             await expect(issue).to_contain_text("stopped at: ai-sent")
-            await issue.locator("[data-owner-status]").select_option("resolved")
-            await expect(pa.locator(".toast")).to_contain_text("Saved: resolved")
-            check(json.load(open(os.path.join(tmp, "diagnostics-status.json"))), "the status is saved on the server")
-            await pa.locator(".owner-issue", has_text="Coach didn't answer a request").locator("summary").click()
-            await pa.locator(".owner-issue", has_text="Coach didn't answer a request").locator('[data-act="ownerDirective"]').click()
+            # Capture the repair directive while the issue is still visible. The Owner Center intentionally removes
+            # resolved issues from the default list, so looking it up again after saving resolved is stale UI state.
+            await issue.locator('[data-act="ownerDirective"]').click()
             directive = await pa.locator("#sheet textarea").input_value()
             check("# Repair: Coach didn't answer a request" in directive and "secretword" not in directive and "Suggested owner: Dot" in directive, "repair directive is sanitized and names the owner")
             await pa.evaluate("()=>closeSheet()")
+            await issue.locator("[data-owner-status]").select_option("resolved")
+            await expect(pa.locator(".toast")).to_contain_text("Saved: resolved")
+            check(json.load(open(os.path.join(tmp, "diagnostics-status.json"))), "the status is saved on the server")
             # Turning diagnostics off stops recording.
             await pb.evaluate("async()=>{window.__rw.state.S.settings.shareDiagnostics=false; await RWDB.put('kv','diagQueue',[]);}")
             check(await pb.evaluate("()=>window.RWDiagRecord('timer.silent',{})") is False, "with diagnostics off nothing is recorded")

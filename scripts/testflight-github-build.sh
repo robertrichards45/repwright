@@ -28,6 +28,15 @@ prepare() {
   node scripts/testflight-github-number.cjs mobile/app.json
   cd mobile
   ./node_modules/.bin/expo prebuild --platform ios --clean
+  # Some native/config plugins can leave the Apple sign-in entitlement in the
+  # generated project even when the selected distribution profile does not
+  # contain that capability. Keep the email-only fallback signing-safe. The
+  # Detect step sets BEYONDREP_APPLE_SIGNIN only when the profile supports it.
+  if [[ "${BEYONDREP_APPLE_SIGNIN:-}" != "1" ]]; then
+    while IFS= read -r -d '' entitlement; do
+      /usr/libexec/PlistBuddy -c 'Delete :com.apple.developer.applesignin' "$entitlement" >/dev/null 2>&1 || true
+    done < <(find ios -type f -name '*.entitlements' -print0)
+  fi
 }
 
 workspace_and_scheme() {

@@ -54,7 +54,6 @@ on:
 
 permissions:
   contents: write
-  pull-requests: write
   issues: write
 
 jobs:
@@ -153,8 +152,8 @@ jobs:
       - name: Stop isolated UX verification server
         if: always() && env.UX_REPAIR == 'true'
         run: if [ -f /tmp/beyondrep-ux-repair.pid ]; then kill "$(cat /tmp/beyondrep-ux-repair.pid)" 2>/dev/null || true; fi
-      - name: Open verified repair pull request
-        id: pr
+      - name: Publish protected repair integration manifest
+        id: integration_manifest
         if: env.VERIFY_ONLY != 'true' && ((env.UX_REPAIR != 'true' && steps.independent.outcome == 'success') || (env.UX_REPAIR == 'true' && steps.independent_ux.outcome == 'success'))
         env:
           GH_TOKEN: ${{ github.token }}
@@ -164,30 +163,26 @@ jobs:
           CODE: ${{ github.event.inputs.issue_code || github.event.client_payload.issue_code }}
         run: |
           if [ -z "$BRANCH" ]; then echo "repair branch was not produced" >&2; exit 1; fi
-          url=$(gh pr list --repo "$GITHUB_REPOSITORY" --base main --head "$BRANCH" --state open --json url --jq '.[0].url')
-          if [ -z "$url" ]; then
-            url=$(gh pr create --repo "$GITHUB_REPOSITORY" --base main --head "$BRANCH" --title "[Autonomous Repair] $CODE" --body "Verified routine repair job $JOB_ID. Product regression tests and an independent unseen variation passed. No customer transcript or credential was included.")
-          fi
-          echo "url=$url" >> "$GITHUB_OUTPUT"
-          if ! gh pr merge "$url" --repo "$GITHUB_REPOSITORY" --auto --squash --delete-branch; then
-            # Repositories without protected-branch rules reject auto-merge;
-            # the direct fallback is still behind this job's completed gates.
-            gh pr merge "$url" --repo "$GITHUB_REPOSITORY" --squash --delete-branch
-          fi
-      - name: Close linked issue after verified merge
-        if: steps.pr.outcome == 'success' && (github.event.inputs.issue_number != '' || github.event.client_payload.issue_number != '')
-        env:
-          GH_TOKEN: ${{ github.token }}
-          ISSUE_NUMBER: ${{ github.event.inputs.issue_number || github.event.client_payload.issue_number }}
-          CODE: ${{ github.event.inputs.issue_code || github.event.client_payload.issue_code }}
-        run: |
-          gh issue close "$ISSUE_NUMBER" --repo "$GITHUB_REPOSITORY" --comment "Verified autonomous repair for $CODE merged after regression and independent unseen evaluation. Future recurrence will reopen a new finding."
-      - name: Remove stale failed-repair marker after verified merge
-        if: steps.pr.outcome == 'success' && (github.event.inputs.issue_number != '' || github.event.client_payload.issue_number != '')
-        env:
-          GH_TOKEN: ${{ github.token }}
-          ISSUE_NUMBER: ${{ github.event.inputs.issue_number || github.event.client_payload.issue_number }}
-        run: gh issue edit "$ISSUE_NUMBER" --repo "$GITHUB_REPOSITORY" --remove-label autonomous-repair-failed || true
+          if ! [[ "$BRANCH" =~ ^[a-zA-Z0-9._/-]{1,120}$ ]]; then echo "repair branch is not a safe ref" >&2; exit 1; fi
+          mkdir -p /tmp/autonomous-repair-integration
+          jq -n \
+            --arg branch "$BRANCH" \
+            --arg job_id "$JOB_ID" \
+            --arg code "$CODE" \
+            --arg issue "$ISSUE_NUMBER" \
+            --arg source_run "${{ github.run_id }}" \
+            --arg source_sha "${{ github.sha }}" \
+            --arg source_repository "$GITHUB_REPOSITORY" \
+            '{branch:$branch,job_id:$job_id,issue_code:$code,issue_number:$issue,source_run_id:$source_run,source_sha:$source_sha,source_repository:$source_repository}' \
+            > /tmp/autonomous-repair-integration/manifest.json
+          echo "url=https://github.com/$GITHUB_REPOSITORY/actions/workflows/autonomous-repair-integrate.yml" >> "$GITHUB_OUTPUT"
+      - name: Retain protected repair integration manifest
+        if: steps.integration_manifest.outcome == 'success'
+        uses: actions/upload-artifact@v4
+        with:
+          name: autonomous-repair-integration
+          path: /tmp/autonomous-repair-integration/manifest.json
+          retention-days: 1
       - name: Mark failed repair for ledger reconciliation
         if: failure() && (github.event.inputs.issue_number != '' || github.event.client_payload.issue_number != '')
         env:
@@ -214,7 +209,7 @@ jobs:
               `- **Job ID:** \`${clean(process.env.REPAIR_JOB_ID)}\``,
               `- **Code:** \`${clean(process.env.REPAIR_ISSUE_CODE)}\``,
               `- **Independent verification:** \`${clean(process.env.REPAIR_TEST_OUTCOME)}\``,
-              `- **Repair PR:** ${{ steps.pr.outputs.url || 'not-created' }}`,
+              `- **Protected integration workflow:** ${{ steps.integration_manifest.outputs.url || 'not-published' }}`,
               `- **Workflow Run:** #${context.runId}`,
               '',
               '_Sanitized dispatch only; no user content, health records or credentials were included._',

@@ -20,6 +20,7 @@ const { createTestFlightReporting } = require("./owner-testflight-reporting");
 const testFlightReporting = createTestFlightReporting();
 const { evaluateOperations } = require("./owner-ops-monitor");
 const { createOwnerAutomationStore } = require("./owner-automation-store");
+const { createOwnerNotificationAdapter } = require("./owner-notification-adapter");
 const { createRepairPipeline } = require("./repair-manager");
 const { createAutonomousProjectScope } = require("./autonomous-project-scope");
 const { CODEX_AUDIT_FINDINGS } = require("./repair-agent");
@@ -151,7 +152,8 @@ const DIAG = createDiagnosticsStore(DIAG_DIR, {publicDir:PUB, ownerKey:process.e
 const { createTesterAccess } = require("./tester-access");
 const TESTERS = createTesterAccess(process.env.RW_TESTER_DIR?.trim() || DIAG_DIR, {publicDir:PUB, warn:console.warn});
 const CURRENT_REVISION = /^[0-9a-f]{7,40}$/i.test(process.env.RAILWAY_GIT_COMMIT_SHA || "") ? process.env.RAILWAY_GIT_COMMIT_SHA.slice(0, 8) : "";
-const OWNER_AUTOMATION = createOwnerAutomationStore(DIAG_DIR, {warn:console.warn});
+const OWNER_NOTIFIER = createOwnerNotificationAdapter();
+const OWNER_AUTOMATION = createOwnerAutomationStore(DIAG_DIR, {warn:console.warn, notificationAdapter: OWNER_NOTIFIER});
 const AUTONOMOUS_PROJECT = createAutonomousProjectScope();
 const REPAIR_PIPELINE = createRepairPipeline(DIAG_DIR, { projectScope: AUTONOMOUS_PROJECT, ownerAutomation: OWNER_AUTOMATION, currentVersion: CURRENT_REVISION, warn: console.warn });
 if (DIAG_DIR) { try { REPAIR_PIPELINE.importAuditFindings(CODEX_AUDIT_FINDINGS); } catch {} }
@@ -540,7 +542,7 @@ const server = http.createServer(async (req, res) => {
         ...(device?{deviceAccess:{enabled:true,authorized:device.authorized,pending:device.pending}}:{}),
         ...(TESTERS.enabled?{testerInvites:{enabled:true,sharedKeyRetired:TESTERS.sharedKeyRetired}}:{}),
         reports:FEEDBACK.enabled, diagnostics:DIAG.enabled, owner:!!DIAG.ownerReady, coachMemory:MEMORY_STORE.enabled, audioCache:audioCacheReady, guidedCueLookup:audioCacheReady,
-        autonomousCoach: (() => { const ac = AUTONOMOUS_LOOP.status(); const rp = REPAIR_PIPELINE.summary(); return { enabled: ac.control.enabled, status: ac.status, independentModels: AUTONOMOUS_MODELS_INDEPENDENT, lastError: ac.lastError, lastRun: ac.lastRun ? { at: ac.lastRun.at, ok: ac.lastRun.ok, reason: ac.lastRun.reason || ac.lastRun.error || null, conversations: ac.lastRun.conversations || 0, costUsd: ac.lastRun.costUsd || 0, failures: ac.lastRun.failures || 0 } : null, campaign: ac.campaign ? { target: ac.campaign.target, completed: ac.campaign.completed, queued: ac.campaign.queued, status: ac.campaign.status } : null, metrics: { runs: ac.metrics.runs, conversations: ac.metrics.conversations, verifiedDefects: ac.metrics.verifiedDefects, repairs: ac.metrics.repairs, costUsd: ac.metrics.costUsd, measurements: ac.metrics.measurements || null, repairLifecycle: ac.metrics.repairLifecycle || null }, repairLifecycle: rp.lifecycle, agentAvailability: rp.agentAvailability }; })(),
+        autonomousCoach: (() => { const ac = AUTONOMOUS_LOOP.status(); const rp = REPAIR_PIPELINE.summary(); return { enabled: ac.control.enabled, status: ac.status, independentModels: AUTONOMOUS_MODELS_INDEPENDENT, lastError: ac.lastError, lastRun: ac.lastRun ? { at: ac.lastRun.at, ok: ac.lastRun.ok, reason: ac.lastRun.reason || ac.lastRun.error || null, conversations: ac.lastRun.conversations || 0, costUsd: ac.lastRun.costUsd || 0, failures: ac.lastRun.failures || 0 } : null, campaign: ac.campaign ? { target: ac.campaign.target, completed: ac.campaign.completed, queued: ac.campaign.queued, status: ac.campaign.status } : null, metrics: { runs: ac.metrics.runs, conversations: ac.metrics.conversations, verifiedDefects: ac.metrics.verifiedDefects, repairs: ac.metrics.repairs, costUsd: ac.metrics.costUsd, measurements: ac.metrics.measurements || null, performance: ac.metrics.performance || null, repairLifecycle: ac.metrics.repairLifecycle || null }, repairLifecycle: rp.lifecycle, agentAvailability: rp.agentAvailability }; })(),
         autonomousUx: AUTONOMOUS_UX_LEDGER.status(),
         limits:{perMinute:PER_MINUTE, daily:requestGate.dailyLimit > 0 ? requestGate.dailyLimit : null},
         disabled:SWITCHES.disabled,
@@ -830,7 +832,22 @@ const server = http.createServer(async (req, res) => {
       if (p === "/api/owner/approvals/decide" && req.method === "POST") {
         let body; try { body = await readBody(req, 4000); } catch { return send(res, 400, {error:"Invalid request."}); }
         const r = OWNER_AUTOMATION.decideApproval(body?.id, { decision: body?.decision, reason: body?.reason || "" });
+        if (r.ok && body?.decision === "approve") {
+          // Approval is a resumable queue transition, not a request for the
+          // owner to visit GitHub. Other eligible repairs continue in the same
+          // bounded dispatch pass.
+          r.resumed = await REPAIR_PIPELINE.dispatchPendingRepairs({ limit: 3 }).catch(error => ({ ok: false, error: String(error?.message || "resume failed").slice(0, 160) }));
+        }
         return r.ok ? send(res, 200, r, undefined, noStore) : send(res, r.status || 500, r, undefined, noStore);
+      }
+      if (p === "/api/owner/notifications" && req.method === "GET") {
+        const summary = OWNER_AUTOMATION.buildPrioritySummary();
+        return send(res, 200, { ok: true, notifications: summary.notifications, approvals: summary.approvals }, undefined, noStore);
+      }
+      if (p === "/api/owner/notifications/preferences" && req.method === "POST") {
+        let body; try { body = await readBody(req, 4000); } catch { return send(res, 400, {error:"Invalid notification preferences."}); }
+        const r = OWNER_AUTOMATION.setNotificationPrefs(body || {});
+        return r.ok ? send(res, 200, r, undefined, noStore) : send(res, r.status || 400, r, undefined, noStore);
       }
       if (p === "/api/owner/alerts/ack" && req.method === "POST") {
         let body; try { body = await readBody(req, 4000); } catch { return send(res, 400, {error:"Invalid request."}); }

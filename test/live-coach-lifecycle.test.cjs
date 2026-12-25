@@ -252,6 +252,37 @@ test("Live Coach keeps an exact pending review and fences interrupted provider c
   assert.equal(h.fetches(),1);
 });
 
+test("a pending Live Coach review pauses later changes but confirmation is admitted ahead of them", async () => {
+  const calls = [];
+  const h = harness({
+    changeTurn: async (words, options) => {
+      calls.push({words, confirm: options.confirm});
+      return options.confirm ? {text:"Change saved", saved:true} : {text:"Review this change", pending:true};
+    },
+  });
+  await h.start();
+  const peer = h.peers[0];
+  peer.connectionState = "connected";
+  const event = (type, fields = {}) => peer.channel.onmessage({data:JSON.stringify({type, ...fields})});
+  const tool = (call_id, name, args, response_id) => event("response.function_call_arguments.done", {
+    call_id, name, response_id, arguments:JSON.stringify(args),
+  });
+
+  tool("change-1", "beyondrep_change", {request:"add two sets"}, "reply-1");
+  await new Promise(resolve => setTimeout(resolve, 0));
+  tool("change-2", "beyondrep_change", {request:"increase the weight"}, "reply-2");
+  await new Promise(resolve => setTimeout(resolve, 0));
+  assert.deepEqual(calls, [{words:"add two sets", confirm:false}], "the second mutation waits at the review boundary");
+
+  tool("confirm-1", "beyondrep_confirm", {heard:"yes"}, "reply-3");
+  await new Promise(resolve => setTimeout(resolve, 0));
+  assert.deepEqual(calls, [
+    {words:"add two sets", confirm:false},
+    {words:"yes", confirm:true},
+    {words:"increase the weight", confirm:false},
+  ]);
+});
+
 test("an interrupted in-flight tool cannot trigger a late provider response", async () => {
   let finish;
   const h=harness({changeTurn:()=>new Promise(resolve=>{finish=resolve;})});
@@ -327,7 +358,7 @@ test("Live Coach serializes multiple tool calls and requests one combined reply"
   assert.deepEqual(channel.sent.map(message=>message.type),["conversation.item.create","conversation.item.create","response.create"]);
 });
 
-test("a new utterance discards Live Coach actions queued by the previous utterance", async () => {
+test("a new utterance does not discard an already accepted Live Coach action", async () => {
   const started=[];
   let finish;
   const h=harness({changeTurn:words=>{started.push(words);return new Promise(r=>{finish=r;});}});
@@ -340,7 +371,8 @@ test("a new utterance discards Live Coach actions queued by the previous utteran
   event("input_audio_buffer.speech_started",{item_id:"new"});
   finish({text:"Stale reply"});
   await new Promise(setImmediate);
-  assert.deepEqual(started,["first"]);assert.deepEqual(channel.sent,[]);
+  assert.deepEqual(started,["first"]);
+  assert.equal(channel.sent.filter(m=>m.type==="conversation.item.create").length,1);
 });
 
 test("the model cannot approve a review from the same spoken turn that proposed it",async()=>{
@@ -356,7 +388,9 @@ test("the model cannot approve a review from the same spoken turn that proposed 
   utterance("review");tool("beyondrep_change","a",{request:"change my plan"});
   tool("beyondrep_confirm","b",{heard:"yes"});await new Promise(setImmediate);
   assert.deepEqual(commands,[["change my plan",false]]);
-  assert.equal(JSON.parse(channel.sent[1].item.output).saved,false);
+  const sameTurnReply=channel.sent.find(message=>message.type==="conversation.item.create"&&message.item?.call_id==="b");
+  assert.ok(sameTurnReply,"same-turn confirmation must receive an explicit refusal");
+  assert.equal(JSON.parse(sameTurnReply.item.output).saved,false);
   utterance("fresh-answer");tool("beyondrep_confirm","c",{heard:"yes"});await new Promise(setImmediate);
   assert.deepEqual(commands,[["change my plan",false],["yes",true]]);
 });
@@ -370,8 +404,11 @@ test("barge-in resumes only the next reply and restores ducked music while the a
   emit("response.created",{response:{id:"old"}});
   emit("output_audio_buffer.started",{response_id:"old"});
   emit("input_audio_buffer.speech_started",{item_id:"new"});
-  assert.equal(pauses,1);assert.ok(channel.sent.some(m=>m.type==="response.cancel"));
+  assert.equal(pauses,0,"acoustic VAD alone must not cut off Coach");
+  assert.equal(channel.sent.some(m=>m.type==="response.cancel"),false);
   emit("input_audio_buffer.speech_stopped",{item_id:"new"});
+  emit("conversation.item.input_audio_transcription.completed",{item_id:"new",transcript:"actually switch exercises"});
+  assert.equal(pauses,1);assert.ok(channel.sent.some(m=>m.type==="response.cancel"));
   emit("output_audio_buffer.started",{response_id:"old"});
   assert.equal(plays,0);
   emit("output_audio_buffer.started",{response_id:"new-reply"});
@@ -392,9 +429,12 @@ test("completed responses with queued audio do not cancel; cancellation races pr
   assert.equal(h.peers[0].closed,undefined);
   assert.equal(h.tracks[0].stopped,undefined);
   emit("input_audio_buffer.speech_stopped",{item_id:"next"});
+  emit("conversation.item.input_audio_transcription.completed",{item_id:"next",transcript:"change the rest time"});
   emit("response.created",{response:{id:"new"}});
   emit("output_audio_buffer.started",{response_id:"new"});
   emit("input_audio_buffer.speech_started",{item_id:"third"});
+  emit("input_audio_buffer.speech_stopped",{item_id:"third"});
+  emit("conversation.item.input_audio_transcription.completed",{item_id:"third",transcript:"stop that response"});
   assert.equal(channel.sent.filter(m=>m.type==="response.cancel").length,1);
   assert.equal(channel.sent.find(m=>m.type==="response.cancel").response_id,"new");
   emit("error",{error:{code:"response_cancel_not_active"}});

@@ -31,6 +31,19 @@ test("five mid-sentence Coach cutoffs get distinguishable causes; deliberate end
   assert.equal(I.classifyCutoff({reason:"network"}).confidence, "low", "a drop without an offline signal is only a low-confidence guess");
 });
 
+test("voice samples preserve exact termination and queue degradation evidence", () => {
+  const group = I.add(I.empty(), {code:"voice.cutoff", reason:"peer-failed", terminationReason:"peer-failed",
+    stage:"peer-disconnected", providerEvent:"response.done", providerCode:"network_error", connectionState:"disconnected",
+    actionQueue:12, actionQueueRejected:2, actionQueueMax:25, actionQueueCompleted:13, actionQueueInvalidated:1,
+    detail:"peer-failed"}).group;
+  const sample = group.samples[0];
+  assert.equal(sample.reason, "peer-failed");
+  assert.equal(sample.stage, "peer-disconnected");
+  assert.equal(sample.providerEvent, "response.done");
+  assert.equal(sample.actionQueueRejected, 2);
+  assert.equal(sample.actionQueueMax, 25);
+});
+
 test("repeats group by fingerprint across builds and line numbers; fixed incidents reopen on recurrence", () => {
   let j = I.empty();
   const err = (where, build, at) => ({code:"app.error", screen:"coach", where, build, detail:"TypeError: x is undefined"});
