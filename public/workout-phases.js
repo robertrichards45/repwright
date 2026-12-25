@@ -388,6 +388,10 @@
     return !!(routine&&routine.every(({id})=>!canUseActivity||canUseActivity(id)))||!!(selected&&(!canUseActivity||canUseActivity(selected)))||
       exercises.length>0&&exercises.every(e=>e.kind==='cardio');
   }
+  // A prescribed (authored) warm-up keeps only its exact per-row timers; never offer the blanket phase timer.
+  function genericTimerAllowed(workout,phase,category='general',canUseActivity){
+    return phaseTimerAllowed(workout,phase,category,canUseActivity)&&!(phase==='warmup'&&authoredWarmup(workout));
+  }
   function timer(workout){
     const t=workout?.phaseTimer;
     const exact=t?.itemId!=null||t?.setId!=null;
@@ -469,7 +473,7 @@
         'Before your first set, an optional warm-up: easy activity, building gradually.';
       const easy=steps.length>1?' Then '+steps[1].charAt(0).toLowerCase()+steps[1].slice(1).replace(/ Use the existing warm-up set controls.*$/,''):'';
       return {phase,showNote:false,general:true,message:start+easy+
-        (phaseTimerAllowed(workout,phase,options.category,options.canUseActivity)?' Say “start warm-up” for a cardio timer or “skip warm-up” to go straight to your first set.':' Check off the planned warm-up rows in Train, or say “skip warm-up” to go straight to your first set.')};
+        (genericTimerAllowed(workout,phase,options.category,options.canUseActivity)?' Say “start warm-up” for a cardio timer or “skip warm-up” to go straight to your first set.':' Check off the planned warm-up rows in Train, or say “skip warm-up” to go straight to your first set.')};
     }
     if(phase==='cooldown'&&!targets?.cooldown&&activeTimer?.phase!=='cooldown'){
       // Optional close-out after working sets, even without a plan target.
@@ -493,7 +497,7 @@
     const details=activity?' '+activityCue(phase,activity):phase==='warmup'?(hasNote?' Your plan’s movements are listed in the warm-up card.':
       names.firstLift?" "+liftStep(names.firstLift).split(". Use ")[0]+".":names.firstCardio?" "+cardioStep(names.firstCardio):""):
       names.cooldownCardio?" "+easeStep(names.cooldownCardio):"";
-    return {phase,showNote:phase==='warmup'&&hasNote,message:intro+duration+details+(phaseTimerAllowed(workout,phase,options.category,options.canUseActivity)?' Say “start '+label.toLowerCase()+'” for a timer or “skip '+label.toLowerCase()+'” to move on.':' Check off the planned warm-up rows in Train, or say “skip warm-up” to move on.')};
+    return {phase,showNote:phase==='warmup'&&hasNote,message:intro+duration+details+(genericTimerAllowed(workout,phase,options.category,options.canUseActivity)?' Say “start '+label.toLowerCase()+'” for a timer or “skip '+label.toLowerCase()+'” to move on.':' Check off the planned warm-up rows in Train, or say “skip warm-up” to move on.')};
   }
   function coachStatus(workout,phase,mode,category,limits=[],now=Date.now(),canUseActivity){
     if(!validPhase(phase)||!["guide","status","saved"].includes(mode)||mode==="saved"&&phase!=="warmup")throw Error("Unknown phase request.");
@@ -740,7 +744,7 @@
         <p class="small mute">${pendingTimerMessage(t,p)}</p>
         <button type="button" class="btn sm" data-act="phaseTimer" data-phase="${t.phase}" data-mode="discard">Discard ${labels[t.phase].toLowerCase()} timer</button>
       </div>`;
-      const allowTimer=phaseTimerAllowed(workout,p,category,canUseActivity);
+      const allowTimer=genericTimerAllowed(workout,p,category,canUseActivity);
       const timerButton=(mode,label)=>`<button class="btn sm" data-act="phaseTimer" data-phase="${p}" data-mode="${mode}">${label}</button>`;
       const timing=t?.phase===p?`<div class="card stack"><b>${t.itemId?"Cardio warm-up timer":"Optional timer"}</b><span id="phaseClock" class="num" aria-label="Phase timer">${esc(timerText(t))}</span><p id="phaseReached" class="small mute" role="status">${esc(timerReached(workout,t)?.message||'')}</p><p class="small mute">Time is an estimate, not proof of activity. No automatic workout credit.</p><div class="row wrap">${t.status==='running'?timerButton('pause','Pause timer'):t.status==='paused'&&t.left>0?timerButton('resume','Resume timer'):''}${t.status!=='review'?timerButton('review','Review elapsed time'):''}${timerButton('discard','Discard timer')}</div></div>`:!t&&allowTimer?`<div class="row"><label class="f grow">${labels[p]} timer minutes<input id="phaseTarget_${p}" type="number" min="1" max="15" step="1" value="${planned?.[p]??5}"></label>${timerButton('start','Start '+labels[p].toLowerCase()+' timer')}</div>`:'';
       const suggested=t?.phase===p&&t.status==='review'&&t.elapsed>0?String(Math.round(t.elapsed/60*100)/100):'';
@@ -783,6 +787,6 @@
       ${p==='cooldown'?`<details><summary>Guidance sources</summary><ul class="small">${sources.map(s=>`<li><a href="${s.url}" target="_blank" rel="noopener noreferrer">${esc(s.title)}</a></li>`).join('')}</ul><p class="small mute">General guidance only; no guarantee of preventing soreness or injury.</p></details>`:''}
     </section>`;
   }
-  const api={warmupCardioRow,startWarmupCardioRow,phaseTimerAllowed,renderCard,setOptionsOpen,plan,phaseRoutine,scheduledRoutines,exercisePhaseRoutine,scheduledExercisePhaseRoutines,exercisePhaseRoutineFields,canEditExercisePhaseRoutine,exercisePhaseRoutineEdit,exercisePhaseRoutineView,routineText,readRoutine,routineFields,phaseActivity,scheduledActivities,nameGeneratedPhases,readActivities,activityFields,stepSequence,phaseStepOrder,scheduledSequence,phaseSequenceFields,activityLabel,barbellRamp,changeFields,coachStatus,savedWarmupStatus:(workout,category,limits)=>coachStatus(workout,"warmup","saved",category,limits),nextGuidedCue,records,canChange,change,summary,historySummary,plannedPhaseOrder,listedWarmup,scheduledWarmup,authoredWarmup,targetFields,scheduledTargets,phaseBudgetSeconds,readTargets,targetSummary,render,renderPlannedDay,hasWork,timer,timerView,timerChange,timerText,timerReached,phaseStepTimerTarget,exercisePhaseStepTimerTarget,startPhaseStepTimer,phaseStepTimerView,changePhaseStepTimer,phaseStepTimerReached};
+  const api={warmupCardioRow,startWarmupCardioRow,phaseTimerAllowed,genericTimerAllowed,renderCard,setOptionsOpen,plan,phaseRoutine,scheduledRoutines,exercisePhaseRoutine,scheduledExercisePhaseRoutines,exercisePhaseRoutineFields,canEditExercisePhaseRoutine,exercisePhaseRoutineEdit,exercisePhaseRoutineView,routineText,readRoutine,routineFields,phaseActivity,scheduledActivities,nameGeneratedPhases,readActivities,activityFields,stepSequence,phaseStepOrder,scheduledSequence,phaseSequenceFields,activityLabel,barbellRamp,changeFields,coachStatus,savedWarmupStatus:(workout,category,limits)=>coachStatus(workout,"warmup","saved",category,limits),nextGuidedCue,records,canChange,change,summary,historySummary,plannedPhaseOrder,listedWarmup,scheduledWarmup,authoredWarmup,targetFields,scheduledTargets,phaseBudgetSeconds,readTargets,targetSummary,render,renderPlannedDay,hasWork,timer,timerView,timerChange,timerText,timerReached,phaseStepTimerTarget,exercisePhaseStepTimerTarget,startPhaseStepTimer,phaseStepTimerView,changePhaseStepTimer,phaseStepTimerReached};
   if(typeof module==='object'&&module.exports)module.exports=api;else root.RWWorkoutPhases=api;
 })(typeof window==='undefined'?globalThis:window);

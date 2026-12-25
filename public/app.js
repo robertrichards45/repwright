@@ -5059,7 +5059,7 @@ function phaseWalkthrough(workout,phase,lift=null){
 function prepareWorkoutPhase(workout,phase,action,mode,minutes){
   if(!workout||!window.RWWorkoutPhases||workoutPhaseWrite||guidedWrite||equipmentTodayWrite||finishingWorkout)throw Error("Finish the current save first.");
   if(restEnd>Date.now()&&!(action==="timer"&&mode==="discard"))throw Error("Finish the current rest timer first.");
-  if(action==="timer"&&mode==="start"&&!RWWorkoutPhases.phaseTimerAllowed(workout,phase,phaseCategory(workout),id=>phaseActivityFits(workout,id)))
+  if(action==="timer"&&mode==="start"&&!RWWorkoutPhases.genericTimerAllowed(workout,phase,phaseCategory(workout),id=>phaseActivityFits(workout,id)))
     throw Error("Start the timer on an exact cardio warm-up row in Train. Strength and mobility warm-ups are completed by their prescribed sets or reps.");
   return RWWorkoutPhases.changeFields(workout,{phase,action,mode,minutes,category:phaseCategory(workout)});
 }
