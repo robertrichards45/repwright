@@ -23778,11 +23778,11 @@ async function coachRunToolNext(){
   const q=coachToolQueue;
   // An auto-saved action can call this again from its receipt. The outer
   // execution owns the queue until that receipt and any readback finish.
-  if(!q||q.draining)return;
+  if(!q||q.draining||coachConfirmInFlight)return;
   q.draining=true;
   try{
     while(coachToolQueue===q&&q.rest.length&&Date.now()-q.at<10*60e3){
-      if(pendingCoachChange()||coachChangeQuestion)return;
+      if(coachConfirmInFlight||pendingCoachChange()||coachChangeQuestion)return;
       const step=q.rest.shift();
       try{
         await coachRunToolAction(step);
@@ -24620,14 +24620,14 @@ function offerCoachChangeCard(q, proposal, apply, say = null) {
 }
 async function confirmCoachChange(id, trusted=false) {
   const result=await confirmCoachChangeOnce(id,trusted);
-  await coachRunCompoundNext();
+  if(result?.ok)await coachRunCompoundNext();
   return result;
 }
 async function confirmCoachChangeOnce(id, trusted=false) {
   const message = CHAT.find(m => m.change?.id === id), handler = coachChangeHandlers.get(id);
   if (!message || !handler) { toast("That suggestion has expired. Ask Coach again."); return {ok:false}; }
-  if (coachConfirmInFlight && !coachConfirmInFlight.settled) {
-    toast("An earlier change is still finishing or reconciling. Wait a moment before confirming another.");
+  if (coachConfirmInFlight) {
+    toast("An earlier change is still finishing or reconciling. If it does not finish, close and reopen BeyondRep, then check the saved workout or plan.");
     return {ok:false, reason:"reconciling"};
   }
   if (message.change.status !== "pending" || coachChangeBusy || message.change.rankedSubstitute&&!trusted) return {ok:false};
@@ -24652,19 +24652,23 @@ async function confirmCoachChangeOnce(id, trusted=false) {
   message.change.timing = timing;
   const timeoutMs = Number(window.__rwCoachConfirmTimeoutMs) > 0 ? Number(window.__rwCoachConfirmTimeoutMs) : 20000;
   const abortController = typeof AbortController === "function" ? new AbortController() : null;
-  const inFlight = { id, correlationId, settled: false, timedOut: false, at: approvedAt };
+  const inFlight = { id, correlationId, settled: true, finished: false, timedOut: false, at: approvedAt };
+  const releaseIfSafe = () => {
+    if (inFlight.finished && inFlight.settled && coachConfirmInFlight === inFlight) coachConfirmInFlight = null;
+  };
   coachConfirmInFlight = inFlight;
   coachChangeBusy = true;
   message.change.status = "saving";
+  try {
   if (route() === "coach") render();
   let result, timeoutId;
+  inFlight.settled = false;
   const applyPromise = Promise.resolve().then(() => handler.apply(id, { correlationId, signal: abortController?.signal }));
   applyPromise.then(
     lateResult => {
       inFlight.settled = true;
-      if (coachConfirmInFlight === inFlight) coachConfirmInFlight = null;
+      releaseIfSafe();
       if (!inFlight.timedOut) return;
-      coachChangeBusy = false;
       const lateElapsedMs = Date.now() - approvedAt;
       diagRecord("coach.confirm_late_settle", { op: "coach-change", correlationId, lateOk: !!lateResult?.ok, elapsedMs: lateElapsedMs });
       if (lateResult?.ok) {
@@ -24675,9 +24679,8 @@ async function confirmCoachChangeOnce(id, trusted=false) {
     },
     () => {
       inFlight.settled = true;
-      if (coachConfirmInFlight === inFlight) coachConfirmInFlight = null;
+      releaseIfSafe();
       if (inFlight.timedOut) {
-        coachChangeBusy = false;
         diagRecord("coach.confirm_late_error", { op: "coach-change", correlationId, elapsedMs: Date.now() - approvedAt });
       }
     }
@@ -24691,9 +24694,11 @@ async function confirmCoachChangeOnce(id, trusted=false) {
       new Promise(resolve => {
         timeoutId = setTimeout(() => {
           inFlight.timedOut = true;
+          coachToolQueue=null;
+          coachCompound=null;
           try { abortController?.abort("confirm_timeout"); } catch {}
           diagRecord("coach.confirm_timeout", { op: "coach-change", correlationId, elapsedMs: Date.now() - approvedAt, class: "confirmed" });
-          resolve({ ok: false, reason: "timeout", message: "The change took too long to confirm. Check your workout or plan before trying again." });
+          resolve({ ok: false, reason: "timeout", message: "The change took too long to confirm. Remaining queued changes were stopped. Check your workout or plan. If the save never finishes, close and reopen BeyondRep before trying again." });
         }, timeoutMs);
       }),
     ]);
@@ -24705,14 +24710,16 @@ async function confirmCoachChangeOnce(id, trusted=false) {
   }
   finally {
     clearTimeout(timeoutId);
-    if (!inFlight.timedOut && coachConfirmInFlight === inFlight) coachConfirmInFlight = null;
-    coachChangeBusy = false;
     timing.persistEndAt = Date.now();
   }
   // Verified action execution: a program change is read back from storage independently before Coach says "Saved".
   if (result?.ok && result.undo?.type === "program" && result.undo.programId) {
     let stored = null;
-    try { stored = await RWDB.get("programs", result.undo.programId); } catch {}
+    // Readback is independent and read-only. Bound it too, without releasing a write that is still settling.
+    let verifyTimer;
+    try {
+      stored = await Promise.race([RWDB.get("programs", result.undo.programId), new Promise(resolve => { verifyTimer=setTimeout(()=>resolve(null),timeoutMs); })]);
+    } catch {} finally { clearTimeout(verifyTimer); }
     // Compare what the change is about (the plan's workouts and this edit's history entry), key order ignored, so
     // an unrelated field written later (a display setting, a normalized date) doesn't read as a failed save.
     const canon = v => JSON.stringify(v, (k, x) => x && typeof x === "object" && !Array.isArray(x) ? Object.fromEntries(Object.keys(x).sort().map(key => [key, x[key]])) : x);
@@ -24741,6 +24748,8 @@ async function confirmCoachChangeOnce(id, trusted=false) {
     render();
   } else {
     if(result?.reason==="unverified"||result?.reason==="timeout"){
+      coachToolQueue=null;
+      coachCompound=null;
       timing.verifyEndAt = Date.now();
       timing.totalMs = timing.verifyEndAt - timing.approvedAt;
       if (result.reason === "timeout") {
@@ -24778,6 +24787,11 @@ async function confirmCoachChangeOnce(id, trusted=false) {
     else {await coachPost(null,failure);record(needsReview?"not saved":"heard",failure);}
   }
   return result || {ok:false};
+  } finally {
+    inFlight.finished = true;
+    coachChangeBusy = false;
+    releaseIfSafe();
+  }
 }
 async function cancelCoachChange(id) {
   // A user cancellation must not silently run other model-suggested actions.
@@ -24798,7 +24812,7 @@ async function cancelCoachChangeOnce(id) {
 }
 async function undoCoachChange(id) {
   const message = CHAT.find(m => m.change?.id === id), undo = message?.change?.undo;
-  if (!undo || message.change.status !== "saved" || coachChangeBusy) return;
+  if (!undo || message.change.status !== "saved" || coachChangeBusy || coachConfirmInFlight) return;
   coachChangeBusy = true;
   let result;
   try { result = await COACH_UNDO[undo.type]?.(undo) ?? {ok:false, message:"This change can’t be undone from Coach."}; }
@@ -27906,7 +27920,7 @@ async function coachUndoTurn(q){
     return coachPost(q,`“${message.change.title}” isn’t saved yet, so there’s nothing to undo. Say no or tap Cancel to drop it.`);
   if(!message?.change.undo)
     return coachPost(q,`I don’t have a recent Coach change to undo. ${ACTIVE?"To undo a logged set, use Undo in Train. ":""}Earlier plan versions are in Plan, under Edit history. Nothing changed.`);
-  if(coachChangeBusy)return coachPost(q,"Another change is still saving. Try Undo again in a moment. Nothing changed.");
+  if(coachChangeBusy||coachConfirmInFlight)return coachPost(q,"Another change is still saving. Try Undo again in a moment. Nothing changed.");
   await chatAppend({role:"user",content:q,local:true});
   await undoCoachChange(message.change.id);
 }
@@ -27977,6 +27991,7 @@ async function coachRunCompoundClause(clause){
   if(!pendingCoachChange()&&!coachChangeQuestion)await coachRunCompoundNext();
 }
 async function coachRunCompoundNext(){
+  if(coachConfirmInFlight)return;
   const c=coachCompound;
   if(!c)return coachRunToolNext();
   if(!c.rest.length||Date.now()-c.at>10*60e3){coachCompound=null;return;}
