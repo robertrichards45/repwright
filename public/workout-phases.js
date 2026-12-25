@@ -740,7 +740,11 @@
         <p class="small mute">${pendingTimerMessage(t,p)}</p>
         <button type="button" class="btn sm" data-act="phaseTimer" data-phase="${t.phase}" data-mode="discard">Discard ${labels[t.phase].toLowerCase()} timer</button>
       </div>`;
-      const allowTimer=phaseTimerAllowed(workout,p,category,canUseActivity);
+      // Authored warm-ups are rendered as exact rows. A mixed authored plan
+      // may contain one cardio row, but it must not also expose a blanket
+      // phase countdown; the cardio row owns its own duration and controls.
+      const exactWarmupRows=p==='warmup'&&suggestion.authoredWarmup&&concrete?.items?.length;
+      const allowTimer=phaseTimerAllowed(workout,p,category,canUseActivity)&&!exactWarmupRows;
       const timerButton=(mode,label)=>`<button class="btn sm" data-act="phaseTimer" data-phase="${p}" data-mode="${mode}">${label}</button>`;
       const timing=t?.phase===p?`<div class="card stack"><b>${t.itemId?"Cardio warm-up timer":"Optional timer"}</b><span id="phaseClock" class="num" aria-label="Phase timer">${esc(timerText(t))}</span><p id="phaseReached" class="small mute" role="status">${esc(timerReached(workout,t)?.message||'')}</p><p class="small mute">Time is an estimate, not proof of activity. No automatic workout credit.</p><div class="row wrap">${t.status==='running'?timerButton('pause','Pause timer'):t.status==='paused'&&t.left>0?timerButton('resume','Resume timer'):''}${t.status!=='review'?timerButton('review','Review elapsed time'):''}${timerButton('discard','Discard timer')}</div></div>`:!t&&allowTimer?`<div class="row"><label class="f grow">${labels[p]} timer minutes<input id="phaseTarget_${p}" type="number" min="1" max="15" step="1" value="${planned?.[p]??5}"></label>${timerButton('start','Start '+labels[p].toLowerCase()+' timer')}</div>`:'';
       const suggested=t?.phase===p&&t.status==='review'&&t.elapsed>0?String(Math.round(t.elapsed/60*100)/100):'';

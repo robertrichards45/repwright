@@ -205,6 +205,15 @@
     setOwner(accountScope(account.id), account, "account");
     state.serverEnabled = true; state.initialized = true;
     emitScope(state.ownerScope);notifyTabs(true);
+    // Account sign-in also grants the phone its own bounded Coach credential.
+    // The server authenticates this request from the account session cookie;
+    // never put the account password or shared app key into the browser event.
+    const access = await api("/api/account/ai-access", {method:"POST", body:{}});
+    if (access.ok && /^rwt_[A-Za-z0-9_-]{43}$/.test(String(access.data?.token || ""))) {
+      try { root.dispatchEvent(new root.CustomEvent("rw-account-ai-access", {
+        detail: {token:access.data.token, label:String(access.data.account?.label || "").slice(0, 60)}
+      })); } catch {}
+    }
     const synced = await syncNow();
     return {ok:true,account:state.account,activeChat:synced.activeChat || null};
   }
@@ -224,6 +233,7 @@
 
   async function logout() {
     const res = await api("/api/coach-memory/auth/logout", {method:"POST"});
+    try { root.dispatchEvent(new root.CustomEvent("rw-account-ai-access", {detail:{token:"", label:""}})); } catch {}
     setOwner("locked"); emitScope("locked"); notifyTabs(true);
     if (!res.ok) return {ok:false,error:"Could not sign out online. Coach memory is hidden on this tab."};
     await hydrate();

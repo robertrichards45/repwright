@@ -232,6 +232,20 @@ window.addEventListener("rw-coach-memory-scope",()=>{
   }).catch(()=>{});
   if(appLoaded&&route()==="coach")render();
 });
+window.addEventListener("rw-account-ai-access", event => {
+  const token = String(event.detail?.token || "");
+  if (token && /^rwt_[A-Za-z0-9_-]{43}$/.test(token)) {
+    S.settings.aiPass = token;
+    S.settings.aiAccessKind = "account";
+    S.settings.testerLabel = String(event.detail?.label || "").slice(0, 60);
+  } else {
+    S.settings.aiPass = nativeAppPass();
+    delete S.settings.aiAccessKind;
+    delete S.settings.testerLabel;
+  }
+  void saveState().catch(() => {});
+  if (appLoaded) { redrawAfterConnectionChange(); render(); }
+});
 async function load() {
   const st = await RWDB.get("kv", "state");
   if (st) S = Object.assign(S, st, {settings:{...SETTINGS0, ...(st.settings || {})}, profile:{...S.profile, ...st.profile}});
@@ -595,8 +609,12 @@ async function redeemTesterInvite(input){
 // Settings → AI features: the invite code box, or who this phone's tester access belongs to.
 function testerAccessBlock(st){
   if(!SERVER.testerInvites||SERVER.deviceAuthorized)return "";
+  if(st.aiAccessKind==="account"&&isTesterToken(st.aiPass))return `<div class="tester-invite stack" style="gap:.4rem"><p class="small" style="margin:0"><b>Coach is on for your account</b>${st.testerLabel?` · ${esc(st.testerLabel)}`:""}. This phone uses its private account access.</p>
+    <button class="btn ghost sm" data-act="memLogout">Sign out of account</button></div>`;
   if(isTesterToken(st.aiPass))return `<div class="tester-invite stack" style="gap:.4rem"><p class="small" style="margin:0"><b>Tester access is on</b>${st.testerLabel?` for ${esc(st.testerLabel)}`:""}. Coach and the other AI features use your own access on this phone.</p>
     <button class="btn ghost sm" data-act="testerForget">Use a different invite code</button></div>`;
+  if(SERVER.sharedKeyRetired)return `<div class="tester-invite stack" style="gap:.5rem"><p class="small" style="margin:0"><b>Sign in to turn on Coach.</b> The shared phone key is retired. Use your BeyondRep account to get private AI access.</p>
+    <div class="row wrap"><button class="btn sm pri" data-act="memLoginApple">Sign in with Apple</button><button class="btn sm" data-act="memLogin">Sign in with email</button></div></div>`;
   const form=`<label class="f">Tester invite code<input type="text" data-tester-code inputmode="text" autocomplete="off" autocapitalize="characters" autocorrect="off" spellcheck="false" maxlength="20" placeholder="XXXX-XXXX-XXXX"></label>
     <button class="btn pri" data-act="testerRedeem">Turn on AI features</button>
     <p class="small mute" style="margin:0" data-tester-status role="status" aria-live="polite">Enter the code from your invite once. It works one time, and AI features then stay on for this phone.</p>`;
@@ -15154,6 +15172,14 @@ async function coachMemoryAction(act, b) {
   if (act === "memLogout") {
     const result=await window.RWMemoryClient?.logout?.();
     render(); return toast(result?.ok ? "Signed out of Coach memory." : result?.error || "Unable to sign out.");
+  }
+  if (act === "memLoginApple") {
+    // The signed native shell owns Apple's authorization sheet. A browser
+    // cannot safely manufacture an Apple identity token, so disclose the
+    // supported path instead of pretending a click completed sign-in.
+    return toast(window.RW_NATIVE?.platform === "ios"
+      ? "Approve Sign in with Apple in the iPhone app to continue."
+      : "Sign in with Apple is available in the installed iPhone app.");
   }
   if (act === "memLogin" || act === "memRegister") {
     const isReg = act === "memRegister";
@@ -33913,7 +33939,7 @@ document.addEventListener("click", async e => {
     case "deviceWakeCancel": if(e.isTrusted)stopDeviceWakeCheck("Wake phrase check cancelled.");break;
     case "deviceToneCheck": if(e.isTrusted)await playDeviceToneCheck();break;
     case "statusCheck": await refreshHealth(); render(); break;
-    case "memDel": case "memEdit": case "memV2Del": case "memV2Edit": case "memConvDel": case "memSync": case "memLogout": case "memLogin": case "memRegister": case "memLoadDel": case "memRepDel": case "memReset": await coachMemoryAction(a, b); break;
+    case "memDel": case "memEdit": case "memV2Del": case "memV2Edit": case "memConvDel": case "memSync": case "memLogout": case "memLogin": case "memLoginApple": case "memRegister": case "memLoadDel": case "memRepDel": case "memReset": await coachMemoryAction(a, b); break;
     case "proactiveDismiss": S.proactiveDismissed = [...new Set([...(S.proactiveDismissed || []), b.dataset.id])].slice(-30); await saveState(); render(); toast("Recommendation dismissed"); break;
     case "startDay": if (ACTIVE) { go("train"); toast("Finish or discard your current workout first"); break; } startDay(+b.dataset.wk, +b.dataset.dow); break;
     case "importHeartRate": {
