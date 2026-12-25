@@ -32,6 +32,14 @@ on:
         description: "Sanitized repository regression test path"
         required: false
         type: string
+      existing_branch:
+        description: "Existing isolated repair branch to verify"
+        required: false
+        type: string
+      existing_regression_test:
+        description: "Regression test on an existing isolated branch"
+        required: false
+        type: string
   repository_dispatch:
     types: [autonomous-repair]
 
@@ -43,11 +51,15 @@ permissions:
 jobs:
   repair:
     runs-on: ubuntu-latest
+    env:
+      EXISTING_BRANCH: ${{ github.event.inputs.existing_branch || github.event.client_payload.existing_branch || '' }}
+      EXISTING_REGRESSION_TEST: ${{ github.event.inputs.existing_regression_test || github.event.client_payload.existing_regression_test || '' }}
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
         with:
           persist-credentials: true
+          ref: ${{ github.event.inputs.existing_branch || github.event.client_payload.existing_branch || github.ref }}
       - name: Setup Node.js
         uses: actions/setup-node@v4
         with:
@@ -57,6 +69,7 @@ jobs:
         run: npm ci
       - name: Run repair agent
         id: repair
+        if: env.EXISTING_BRANCH == ''
         env:
           REPAIR_JOB_ID: ${{ github.event.inputs.job_id || github.event.client_payload.job_id }}
           REPAIR_ISSUE_CODE: ${{ github.event.inputs.issue_code || github.event.client_payload.issue_code }}
@@ -68,13 +81,14 @@ jobs:
         run: node scripts/run-repair-agent.cjs
       - name: Run product regression suite
         id: regression
-        if: steps.repair.outcome == 'success'
+        if: steps.repair.outcome == 'success' || env.EXISTING_BRANCH != ''
         run: |
           npm test
+          if [ -n "$EXISTING_REGRESSION_TEST" ]; then node --test "$EXISTING_REGRESSION_TEST"; fi
           node scripts/check-ios-bridge.cjs
       - name: Independently evaluate a fresh unseen variation
         id: independent
-        if: steps.regression.outcome == 'success'
+        if: steps.regression.outcome == 'success' && (steps.repair.outcome == 'success' || env.EXISTING_BRANCH != '')
         env:
           OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
           REPAIR_ISSUE_CODE: ${{ github.event.inputs.issue_code || github.event.client_payload.issue_code }}
@@ -84,7 +98,7 @@ jobs:
         if: steps.independent.outcome == 'success'
         env:
           GH_TOKEN: ${{ github.token }}
-          BRANCH: ${{ steps.repair.outputs.branch }}
+          BRANCH: ${{ steps.repair.outputs.branch || env.EXISTING_BRANCH }}
           ISSUE_NUMBER: ${{ github.event.inputs.issue_number || github.event.client_payload.issue_number }}
           JOB_ID: ${{ github.event.inputs.job_id || github.event.client_payload.job_id }}
           CODE: ${{ github.event.inputs.issue_code || github.event.client_payload.issue_code }}
