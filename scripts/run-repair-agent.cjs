@@ -28,6 +28,8 @@ async function main() {
     const branch = res.branch;
     execFileSync("git", ["switch", "-c", branch], { cwd: repoRoot, stdio: "ignore" });
     execFileSync("git", ["add", "--", ...res.patchedFiles], { cwd: repoRoot, stdio: "ignore" });
+    execFileSync("git", ["config", "user.name", "BeyondRep Autonomous Repair"], { cwd: repoRoot, stdio: "ignore" });
+    execFileSync("git", ["config", "user.email", "autonomous-repair@users.noreply.github.com"], { cwd: repoRoot, stdio: "ignore" });
     execFileSync("git", ["commit", "-m", `Autonomous repair: ${code}`], { cwd: repoRoot, stdio: "ignore" });
     execFileSync("git", ["push", "--set-upstream", "origin", branch], { cwd: repoRoot, stdio: "ignore" });
     if (process.env.GITHUB_OUTPUT) {
