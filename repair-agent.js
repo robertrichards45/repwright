@@ -405,7 +405,7 @@ async function runAutomatedRepairAgent({
     const regressionSource = fs.readFileSync(regTarget.abs, "utf8");
     const hasTest = /\b(?:test|it|describe)\s*\(/.test(regressionSource);
     const hasAssertion = /\b(?:assert|expect)\s*\.?[A-Za-z_$]*\s*\(/.test(regressionSource);
-    const isPlaceholder = /assert\.ok\(\s*true\b|verified\s+fix|regression\s+protection\s+for/i.test(regressionSource);
+    const isPlaceholder = /assert\.ok\(\s*true\b|assert\.(?:equal|strictEqual)\(\s*true\s*,\s*true\b|verified\s+fix/i.test(regressionSource);
     if (regressionSource.length < 80 || !hasTest || !hasAssertion || isPlaceholder) {
       cleanupBaseline();
       return { ok: false, rootCause, regressionTest: regTarget.rel, error: "Regression test is missing meaningful behavior assertions.", costUsd, auditLog };
