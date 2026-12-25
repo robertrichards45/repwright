@@ -37,10 +37,12 @@ async function main() {
 
   console.log(JSON.stringify({
     ok: res.ok,
+    error: res.error || null,
     rootCause: res.rootCause,
     branch: res.branch,
     regressionTest: res.regressionTest,
     costUsd: res.costUsd,
+    auditSteps: Array.isArray(res.auditLog) ? res.auditLog.map(step => step.step).slice(0, 20) : [],
   }));
 
   if (!res.ok || !res.patchedFiles?.length || !res.regressionTest) process.exitCode = 1;
