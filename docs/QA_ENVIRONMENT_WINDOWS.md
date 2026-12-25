@@ -66,3 +66,10 @@ active workout screen, and the tab bar sits 63px deep in the bottom one-handed b
 Conclusion: the prioritised workflows are already at their minimum tap counts, so no app-code change is warranted
 on this lane. The suite is the improvement: any future change that adds a tap, hides one of those entry points, or
 stops persisting a write now fails this acceptance file.
+
+## Cloud coverage (2026-12-24)
+
+`test\workflow_efficiency_accept.py` runs in GitHub Actions too: it is listed in `.github/workflows/full-browser.yml`,
+inside the existing full-browser acceptance job that already installs Chromium and axe-core. The repository is public,
+so hosted runners add no billed minutes, and Actions permissions allow all workflows (`allowed_actions: all`).
+This moves the tap-count and discoverability checks off the memory-limited Windows host permanently.

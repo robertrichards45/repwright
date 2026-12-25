@@ -59,6 +59,7 @@ jobs:
           bash scripts/run-browser-suites.sh \
             test/accept.py \
             test/accessibility_accept.py \
+            test/workflow_efficiency_accept.py \
             test/ai_disclosure_accept.py \
             test/watch_coach_readonly_accept.py \
             test/watch_locked_queue_accept.py \
