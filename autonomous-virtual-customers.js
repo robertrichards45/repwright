@@ -37,9 +37,11 @@ function validFollowUp(value) {
     && typeof value.done === "boolean" && (value.done || hasText(value.nextMessage, 1600));
 }
 function validEvaluation(value) {
+  const scoreKeys = ["understanding", "execution", "complexity", "context", "memory", "coaching", "nutrition", "personality", "proactive", "customerExperience"];
   return value && typeof value === "object" && !Array.isArray(value)
     && typeof value.pass === "boolean" && typeof value.done === "boolean"
-    && value.scores && typeof value.scores === "object" && !Array.isArray(value.scores);
+    && value.scores && typeof value.scores === "object" && !Array.isArray(value.scores)
+    && scoreKeys.every(key => Number.isFinite(Number(value.scores[key])) && Number(value.scores[key]) >= 0 && Number(value.scores[key]) <= 1);
 }
 
 function createOpenAITextAdapter({ key, model, role, timeoutMs = 50000 }) {

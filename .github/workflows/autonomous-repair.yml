@@ -26,7 +26,8 @@ on:
         type: string
 
 permissions:
-  contents: read
+  contents: write
+  pull-requests: write
   issues: write
 
 jobs:
@@ -54,10 +55,33 @@ jobs:
           REPAIR_ISSUE_CODE: ${{ inputs.issue_code }}
           REPAIR_FEATURE: ${{ inputs.feature }}
           REPAIR_ISSUE_NUMBER: ${{ inputs.issue_number }}
+          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
         run: |
           node scripts/run-repair-agent.cjs
           npm test
           node scripts/check-ios-bridge.cjs
+
+      - name: Independently evaluate a fresh unseen variation
+        if: steps.tests.outcome == 'success'
+        env:
+          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+          REPAIR_ISSUE_CODE: ${{ inputs.issue_code }}
+        run: node scripts/run-autonomous-independent-eval.cjs
+
+      - name: Open verified repair pull request
+        if: steps.tests.outcome == 'success'
+        id: pr
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BRANCH: ${{ steps.tests.outputs.branch }}
+          ISSUE_NUMBER: ${{ inputs.issue_number }}
+          JOB_ID: ${{ inputs.job_id }}
+          CODE: ${{ inputs.issue_code }}
+        run: |
+          if [ -z "$BRANCH" ]; then echo "repair branch was not produced" >&2; exit 1; fi
+          url=$(gh pr create --repo "$GITHUB_REPOSITORY" --base main --head "$BRANCH" --title "[Autonomous Repair] $CODE" --body "Verified routine repair job $JOB_ID. Regression suite and an independent unseen variation passed. No customer transcript or credential was included.")
+          echo "url=$url" >> "$GITHUB_OUTPUT"
+          gh pr merge "$url" --repo "$GITHUB_REPOSITORY" --auto --squash --delete-branch
 
       - name: Post sanitized verification status to linked issue
         if: always() && inputs.issue_number != ''
@@ -87,6 +111,7 @@ jobs:
               `- **Code:** \`${code}\` (${feature})`,
               `- **Priority:** \`${priority}\``,
               `- **Regression Suite:** \`${outcome}\``,
+              `- **Repair PR:** ${{ steps.pr.outputs.url || 'not-created' }}`,
               `- **Workflow Run:** #${context.runId}`,
               ``,
               `_Sanitized diagnostic dispatch — no user content, health records, or credentials processed._`,

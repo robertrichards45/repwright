@@ -1,0 +1,19 @@
+"use strict";
+
+const { createOpenAITextAdapter, runVirtualCustomerBatch } = require("../autonomous-virtual-customers");
+
+async function main() {
+  const key = process.env.OPENAI_API_KEY || "";
+  const customer = createOpenAITextAdapter({ key, model: "gpt-4.1-mini", role: "repair-customer", timeoutMs: 15000 });
+  const coach = createOpenAITextAdapter({ key, model: "gpt-4.1", role: "repair-coach", timeoutMs: 15000 });
+  const evaluator = createOpenAITextAdapter({ key, model: "gpt-4.1-mini", role: "repair-evaluator", timeoutMs: 15000 });
+  const result = await runVirtualCustomerBatch({
+    customerModel: customer, coachModel: coach, evaluatorModel: evaluator,
+    count: 1, maxTurns: 1, budgetUsd: 0.2,
+    applicationState: `Fresh unseen repair verification for ${process.env.REPAIR_ISSUE_CODE || "routine Coach defect"}. Challenge the changed capability with a natural paraphrase and judge whether the intended behavior is actually fulfilled.`,
+  });
+  console.log(JSON.stringify({ completed: result.completedConversations, turns: result.turns, failures: result.failures || 0, verifiedDefects: result.verifiedDefects, costUsd: result.costUsd }));
+  if (result.skipped || result.completedConversations < 1 || result.failures) process.exitCode = 1;
+}
+
+main().catch(error => { console.error(error.message); process.exitCode = 1; });

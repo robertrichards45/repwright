@@ -1,7 +1,8 @@
 "use strict";
 
 const path = require("node:path");
-const { runAutomatedRepairAgent } = require("../repair-agent");
+const { execFileSync } = require("node:child_process");
+const { runAutomatedRepairAgent, createOpenAIPatchStrategy } = require("../repair-agent");
 
 async function main() {
   const repoRoot = path.resolve(__dirname, "..");
@@ -17,10 +18,22 @@ async function main() {
 
   const res = await runAutomatedRepairAgent({
     repoRoot,
-    job: { id: jobId, code, feature, issueNumber, label: `${feature}:${code}` },
+    job: { id: jobId, code, feature, issueNumber, label: `${feature}:${code}`, rootCause: process.env.REPAIR_ROOT_CAUSE || "Independently confirmed routine defect; inspect the repository before changing code." },
     apiKey: process.env.OPENAI_API_KEY || "",
+    patchStrategy: createOpenAIPatchStrategy({ apiKey: process.env.OPENAI_API_KEY || "" }),
     dryRun: true,
   });
+
+  if (res.ok && res.patchedFiles?.length) {
+    const branch = res.branch;
+    execFileSync("git", ["switch", "-c", branch], { cwd: repoRoot, stdio: "ignore" });
+    execFileSync("git", ["add", "--", ...res.patchedFiles], { cwd: repoRoot, stdio: "ignore" });
+    execFileSync("git", ["commit", "-m", `Autonomous repair: ${code}`], { cwd: repoRoot, stdio: "ignore" });
+    execFileSync("git", ["push", "--set-upstream", "origin", branch], { cwd: repoRoot, stdio: "ignore" });
+    if (process.env.GITHUB_OUTPUT) {
+      require("node:fs").appendFileSync(process.env.GITHUB_OUTPUT, `branch=${branch}\nroot_cause=${String(res.rootCause || "").replace(/[\r\n]/g, " ").slice(0, 240)}\nregression_test=${res.regressionTest || ""}\n`);
+    }
+  }
 
   console.log(JSON.stringify({
     ok: res.ok,
@@ -29,6 +42,8 @@ async function main() {
     regressionTest: res.regressionTest,
     costUsd: res.costUsd,
   }));
+
+  if (!res.ok || !res.patchedFiles?.length || !res.regressionTest) process.exitCode = 1;
 }
 
 main().catch(err => {

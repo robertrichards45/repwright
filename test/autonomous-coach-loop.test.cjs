@@ -138,7 +138,7 @@ test("structured virtual-customer responses request JSON and recover once from m
     return customerCalls === 1 ? "{\"goal\":\"truncated" : { goal: "Understand my stalled progress.", firstMessage: "My lifts have stalled. What should I change first?", capability: "progression", style: "indirect" };
   } };
   const coach = { name: "coach", complete: async () => "Let's inspect your recent pattern and choose one change." };
-  const evaluator = { name: "evaluator", complete: async options => { seen.push(["evaluator", options.json]); return { pass: true, done: true, scores: { understanding: .8, execution: .8, coaching: .8 } }; } };
+  const evaluator = { name: "evaluator", complete: async options => { seen.push(["evaluator", options.json]); return { pass: true, done: true, scores: { understanding: .8, execution: .8, complexity: .8, context: .8, memory: .8, coaching: .8, nutrition: .8, personality: .8, proactive: .8, customerExperience: .8 } }; } };
   const result = await runVirtualCustomerBatch({ customerModel: customer, coachModel: coach, evaluatorModel: evaluator, count: 1, maxTurns: 1, budgetUsd: 1 });
   assert.equal(result.completedConversations, 1);
   assert.equal(customerCalls, 2);
