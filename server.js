@@ -155,15 +155,16 @@ if (DIAG_DIR) { try { REPAIR_PIPELINE.importAuditFindings(CODEX_AUDIT_FINDINGS);
 const AUTONOMOUS_DIR = process.env.RW_AUTONOMOUS_COACH_DIR?.trim() || (DIAG_DIR ? path.join(DIAG_DIR, "autonomous-coach") : "");
 const AUTONOMOUS_CUSTOMER_MODEL = process.env.RW_AUTONOMOUS_CUSTOMER_MODEL?.trim() || "";
 const AUTONOMOUS_EVALUATOR_MODEL = process.env.RW_AUTONOMOUS_EVALUATOR_MODEL?.trim() || "";
+const AUTONOMOUS_COACH_MODEL = process.env.RW_AUTONOMOUS_COACH_MODEL?.trim() || PROVIDER?.model || "";
 const AUTONOMOUS_CUSTOMER = createOpenAITextAdapter({ key: process.env.RW_AUTONOMOUS_CUSTOMER_API_KEY?.trim() || PROVIDER?.key, model: AUTONOMOUS_CUSTOMER_MODEL, role: "customer" });
-const AUTONOMOUS_COACH = PROVIDER?.name === "openai" ? createOpenAITextAdapter({ key: PROVIDER.key, model: PROVIDER.model, role: "coach" }) : null;
+const AUTONOMOUS_COACH = PROVIDER?.name === "openai" ? createOpenAITextAdapter({ key: PROVIDER.key, model: AUTONOMOUS_COACH_MODEL, role: "coach" }) : null;
 const AUTONOMOUS_EVALUATOR = createOpenAITextAdapter({ key: process.env.RW_AUTONOMOUS_EVALUATOR_API_KEY?.trim() || PROVIDER?.key, model: AUTONOMOUS_EVALUATOR_MODEL, role: "evaluator" });
 const AUTONOMOUS_CAMPAIGN_TARGET = Number(process.env.RW_AUTONOMOUS_CAMPAIGN_TARGET) || 0;
 const AUTONOMOUS_CAMPAIGN_BATCH_SIZE = Number(process.env.RW_AUTONOMOUS_BATCH_SIZE) || 1;
 const AUTONOMOUS_MODELS_INDEPENDENT = Boolean(
   AUTONOMOUS_CUSTOMER && AUTONOMOUS_EVALUATOR && AUTONOMOUS_COACH &&
-  AUTONOMOUS_CUSTOMER_MODEL !== PROVIDER?.model &&
-  AUTONOMOUS_EVALUATOR_MODEL !== PROVIDER?.model
+  AUTONOMOUS_CUSTOMER_MODEL !== AUTONOMOUS_COACH_MODEL &&
+  AUTONOMOUS_EVALUATOR_MODEL !== AUTONOMOUS_COACH_MODEL
 );
 const AUTONOMOUS_LOOP = createAutonomousCoachLoop({
   directory: AUTONOMOUS_DIR,
