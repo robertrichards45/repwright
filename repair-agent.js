@@ -205,7 +205,8 @@ function createOpenAIPatchStrategy({ apiKey = "", fetchFn = typeof fetch === "fu
       .split(/\r?\n/).filter(Boolean)
       .filter(file => /^(public\/|server\.js$|autonomous-|coach-|nutrition-|workout-|repair-)/.test(file))
       .slice(0, 120);
-    const priority = [...(job.regressionTest ? [job.regressionTest] : []), "server.js", "coach-memory-store.js", "coach-memory-routes.js", "public/coach-memory.js", "public/coach-memory-engine.js", "public/coach-longitudinal.js", "public/coach-actions.js", "public/coach-intent.js", "public/coach-unified-tools.js", "public/coach-capabilities.js", "public/app.js", "public/adaptive-nutrition.js", "public/nutrition-review.js", "public/progression.js", "autonomous-coach-loop.js", "autonomous-virtual-customers.js"];
+    const uxJob = /ux|accessib|layout|navigation/i.test(`${job.code || ""} ${job.feature || ""} ${job.rootCause || ""}`);
+    const priority = [...(job.regressionTest ? [job.regressionTest] : []), ...(uxJob ? ["public/index.html", "public/design-forged.css", "public/design-premium.css"] : []), "server.js", "coach-memory-store.js", "coach-memory-routes.js", "public/coach-memory.js", "public/coach-memory-engine.js", "public/coach-longitudinal.js", "public/coach-actions.js", "public/coach-intent.js", "public/coach-unified-tools.js", "public/coach-capabilities.js", "public/app.js", "public/adaptive-nutrition.js", "public/nutrition-review.js", "public/progression.js", "autonomous-coach-loop.js", "autonomous-virtual-customers.js"];
     const tracked = [...new Set([...priority, ...allTracked])];
     const context = [];
     const relevantWindows = (rel, source) => {
@@ -213,6 +214,7 @@ function createOpenAIPatchStrategy({ apiKey = "", fetchFn = typeof fetch === "fu
       const markers = rel === "public/app.js"
         ? ["function coachSystem", "function coachHistoricalEvidence", "const COACH_RECENT_SESSION_LIMIT", "function coachAppSnapshot", "function coachConversationState"]
         : [String(job.code || ""), "memory", "context", "history", "session"];
+      if (uxJob) markers.push("weekChip", "touch", "min-height", "overflow", "aria-");
       const starts = new Set([0]);
       for (const marker of markers) {
         if (!marker) continue;
