@@ -205,7 +205,7 @@ function createOpenAIPatchStrategy({ apiKey = "", fetchFn = typeof fetch === "fu
       .split(/\r?\n/).filter(Boolean)
       .filter(file => /^(public\/|server\.js$|autonomous-|coach-|nutrition-|workout-|repair-)/.test(file))
       .slice(0, 120);
-    const priority = ["server.js", "coach-memory-store.js", "coach-memory-routes.js", "public/coach-memory.js", "public/coach-memory-engine.js", "public/coach-longitudinal.js", "public/coach-actions.js", "public/coach-intent.js", "public/coach-unified-tools.js", "public/coach-capabilities.js", "public/app.js", "public/adaptive-nutrition.js", "public/nutrition-review.js", "public/progression.js", "autonomous-coach-loop.js", "autonomous-virtual-customers.js"];
+    const priority = [...(job.regressionTest ? [job.regressionTest] : []), "server.js", "coach-memory-store.js", "coach-memory-routes.js", "public/coach-memory.js", "public/coach-memory-engine.js", "public/coach-longitudinal.js", "public/coach-actions.js", "public/coach-intent.js", "public/coach-unified-tools.js", "public/coach-capabilities.js", "public/app.js", "public/adaptive-nutrition.js", "public/nutrition-review.js", "public/progression.js", "autonomous-coach-loop.js", "autonomous-virtual-customers.js"];
     const tracked = [...new Set([...priority, ...allTracked])];
     const context = [];
     for (const rel of tracked) {

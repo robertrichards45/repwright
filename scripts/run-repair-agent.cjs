@@ -22,7 +22,7 @@ async function main() {
     apiKey: process.env.OPENAI_API_KEY || "",
     regressionTestFile: process.env.REPAIR_REGRESSION_TEST || null,
     requireRegressionEdit: true,
-    patchStrategy: createOpenAIPatchStrategy({ apiKey: process.env.OPENAI_API_KEY || "" }),
+    patchStrategy: createOpenAIPatchStrategy({ apiKey: process.env.OPENAI_API_KEY || "", model: process.env.REPAIR_MODEL || "gpt-4.1" }),
     dryRun: true,
   });
 
