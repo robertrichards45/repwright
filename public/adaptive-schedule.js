@@ -19,7 +19,7 @@
     const curMin = d.getHours() * 60 + d.getMinutes();
     const base = new Date(d.getFullYear(), d.getMonth(), d.getDate());
     if (curMin < rolloverMin) base.setDate(base.getDate() - 1);
-    return base.getFullYear() + "-" + String(base.getMonth() + 1).padStart(2, "0") + "-" + String(base.getDate()).padStart(2, "0");
+    return base.getFullYear() + "-" + String(base.getMonth() + 1).toString().padStart(2, "0") + "-" + String(base.getDate()).toString().padStart(2, "0");
   }
 
   // Intelligently restructure remaining days of a week when sessions are missed or availability shrinks.
