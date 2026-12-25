@@ -11,6 +11,12 @@ const QUALITY_FIELDS = Object.freeze([
 const MAX_HISTORY = 365;
 const MAX_FINDINGS = 250;
 const MAX_REPAIRS = 250;
+const REPAIR_LIFECYCLE_FIELDS = Object.freeze([
+  "defectsDiscovered", "defectsConfirmed", "repairsQueued", "repairsAssigned",
+  "repairsInProgress", "codeChangesCompleted", "regressionTestsPassed",
+  "independentlyVerifiedRepairs", "repairsMerged", "repairsDeployed",
+  "recurringDefects", "failedRepairs",
+]);
 
 function boundedNumber(value, min = 0, max = 1) {
   const n = Number(value);
@@ -39,6 +45,8 @@ function normalizeCampaign(value, fallbackTarget = 0) {
   };
 }
 
+function utcDay(value) { return new Date(Number(value) || Date.now()).toISOString().slice(0, 10); }
+
 function safeLabel(value, max = 160) {
   return String(value || "").replace(/[\p{Cc}]/gu, " ").replace(/\s+/g, " ").trim().slice(0, max);
 }
@@ -56,6 +64,10 @@ function atomicWrite(file, value) {
 
 function emptyQuality() {
   return Object.fromEntries(QUALITY_FIELDS.map(key => [key, null]));
+}
+
+function emptyRepairLifecycle() {
+  return Object.fromEntries(REPAIR_LIFECYCLE_FIELDS.map(key => [key, 0]));
 }
 
 function normalizeQuality(input = {}) {
@@ -102,6 +114,8 @@ function normalizeResult(result = {}) {
     findings: Array.isArray(result.findings) ? result.findings.map(normalizeFinding).filter(Boolean).slice(0, 50) : [],
     evaluator: safeLabel(result.evaluator, 100) || "unreported",
     customerModel: safeLabel(result.customerModel, 100) || "unreported",
+    failures: boundedInt(result.failures, 0, 100),
+    failureReasons: Array.isArray(result.failureReasons) ? result.failureReasons.map(v => safeLabel(v, 120)).filter(Boolean).slice(0, 20) : [],
   };
 }
 
@@ -144,11 +158,12 @@ function createAutonomousCoachLoop({
       currentRun: null,
       lastRun: null,
       nextRunAt: null,
-      metrics: { runs: 0, conversations: 0, turns: 0, verifiedDefects: 0, repairs: 0, costUsd: 0, quality: emptyQuality(), frustrationRate: null },
+      metrics: { runs: 0, conversations: 0, turns: 0, verifiedDefects: 0, repairs: 0, costUsd: 0, quality: emptyQuality(), frustrationRate: null, repairLifecycle: emptyRepairLifecycle() },
       history: [],
       findings: [],
       repairs: [],
       campaign: normalizeCampaign({ target: campaignTarget, createdAt: campaignTarget ? now() : null }, campaignTarget),
+      budget: { day: utcDay(now()), spentUsd: 0 },
       lastError: null,
       interruptedRuns: 0,
     };
@@ -160,10 +175,13 @@ function createAutonomousCoachLoop({
     if (file) {
       try {
         const parsed = JSON.parse(fs.readFileSync(file, "utf8"));
-        if (parsed && typeof parsed === "object") state = { ...state, ...parsed, control: { ...state.control, ...(parsed.control || {}) }, metrics: { ...state.metrics, ...(parsed.metrics || {}), quality: { ...emptyQuality(), ...(parsed.metrics?.quality || {}) } } };
+        if (parsed && typeof parsed === "object") state = { ...state, ...parsed, control: { ...state.control, ...(parsed.control || {}) }, metrics: { ...state.metrics, ...(parsed.metrics || {}), quality: { ...emptyQuality(), ...(parsed.metrics?.quality || {}) }, repairLifecycle: { ...emptyRepairLifecycle(), ...(parsed.metrics?.repairLifecycle || {}) } } };
       } catch {}
     }
     state.campaign = normalizeCampaign(state.campaign, campaignTarget);
+    state.budget = state.budget && typeof state.budget === "object" ? state.budget : { day: utcDay(now()), spentUsd: 0 };
+    if (state.budget.day !== utcDay(now())) state.budget = { day: utcDay(now()), spentUsd: 0 };
+    state.budget.spentUsd = Math.max(0, Math.min(100, Number(state.budget.spentUsd) || 0));
     if (campaignTarget > state.campaign.target && state.campaign.status === "inactive") {
       state.campaign = normalizeCampaign({ target: campaignTarget, createdAt: now() }, campaignTarget);
       save();
@@ -193,10 +211,11 @@ function createAutonomousCoachLoop({
       currentRun: s.currentRun ? { id: s.currentRun.id, startedAt: s.currentRun.startedAt, reason: s.currentRun.reason } : null,
       lastRun: s.lastRun ? { ...s.lastRun } : null,
       nextRunAt: s.nextRunAt,
-      metrics: { ...s.metrics, quality: { ...s.metrics.quality } },
+      metrics: { ...s.metrics, quality: { ...s.metrics.quality }, repairLifecycle: { ...emptyRepairLifecycle(), ...(s.metrics.repairLifecycle || {}) } },
       findings: s.findings.slice(0, 50).map(f => ({ ...f })),
       repairs: s.repairs.slice(0, 50).map(r => ({ ...r })),
       campaign: { ...s.campaign, queued: Math.max(0, s.campaign.target - s.campaign.completed), active: s.currentRun ? 1 : 0 },
+      budget: { day: s.budget.day, spentUsd: s.budget.spentUsd, remainingUsd: Math.max(0, s.control.dailyBudgetUsd - s.budget.spentUsd) },
       lastError: s.lastError,
       interruptedRuns: s.interruptedRuns,
       durable: Boolean(file),
@@ -268,12 +287,27 @@ function createAutonomousCoachLoop({
       save();
       try {
         const pendingCampaign = Math.max(0, s.campaign.target - s.campaign.completed);
+        const remainingBudget = Math.max(0, s.control.dailyBudgetUsd - s.budget.spentUsd);
+        if (remainingBudget <= 0) {
+          s.currentRun = null;
+          s.status = "budget_exhausted";
+          s.lastError = "daily_budget_exhausted";
+          s.lastRun = { id: runId, at: now(), ok: false, reason: s.lastError };
+          s.nextRunAt = now() + Math.max(s.control.intervalMs, 86400000);
+          save(); schedule();
+          return { ok: false, run: s.lastRun, state: publicState() };
+        }
         const requestedCount = pendingCampaign > 0
           ? Math.min(pendingCampaign, Math.max(1, Math.min(100, Number(campaignBatchSize) || 1)))
           : Math.max(1, Math.min(100, Number(campaignBatchSize) || 1));
-        const raw = await runVirtualCustomers({ runId, count: requestedCount, budgetUsd: s.control.dailyBudgetUsd, previousMetrics: publicState().metrics });
+        const raw = await runVirtualCustomers({ runId, count: requestedCount, budgetUsd: remainingBudget, previousMetrics: publicState().metrics });
         const result = normalizeResult({ ...raw, runId });
+        if (!result.skipped && result.generatedConversations === 0 && result.completedConversations === 0 && result.turns === 0 && result.costUsd === 0) {
+          result.skipped = true;
+          result.reason = "runner_empty_result";
+        }
         if (result.skipped) {
+          s.budget.spentUsd = Math.min(100, s.budget.spentUsd + result.costUsd);
           s.currentRun = null;
           s.status = "blocked";
           s.lastError = result.reason || "Autonomous runner is not ready.";
@@ -284,6 +318,7 @@ function createAutonomousCoachLoop({
           return { ok: false, run: s.lastRun, state: publicState() };
         }
         if (result.costUsd > s.control.dailyBudgetUsd) throw new Error("Autonomous Coach run exceeded its configured budget.");
+        s.budget.spentUsd = Math.min(100, s.budget.spentUsd + result.costUsd);
         const sampleCount = s.metrics.runs + 1;
         s.metrics = {
           runs: sampleCount,
@@ -297,7 +332,10 @@ function createAutonomousCoachLoop({
             const previous = boundedNumber(s.metrics.frustrationRate);
             return previous === null ? result.frustrationRate : ((previous * (sampleCount - 1)) + result.frustrationRate) / sampleCount;
           })(),
+          repairLifecycle: { ...emptyRepairLifecycle(), ...(s.metrics.repairLifecycle || {}) },
         };
+        s.metrics.repairLifecycle.defectsDiscovered += result.defectsDiscovered;
+        s.metrics.repairLifecycle.defectsConfirmed += result.verifiedDefects;
         if (s.campaign.target > 0) {
           s.campaign.completed = Math.min(s.campaign.target, s.campaign.completed + result.completedConversations);
           s.campaign.status = s.campaign.completed >= s.campaign.target ? "completed" : "queued";
@@ -313,7 +351,12 @@ function createAutonomousCoachLoop({
               const repair = await onVerifiedFinding(finding, { autoRepair: s.control.autoRepair, runId });
               repairResults.push({ findingId: finding.id, status: safeLabel(repair?.status || repair?.state || "queued", 60), jobId: safeLabel(repair?.jobId, 120) || null });
               s.repairs.unshift({ findingId: finding.id, at: now(), status: repairResults.at(-1).status, jobId: repairResults.at(-1).jobId });
-              s.metrics.repairs += 1;
+              const repairState = repairResults.at(-1).status;
+              s.metrics.repairLifecycle.repairsQueued += 1;
+              if (["issue_created", "repair_dispatched", "assigned"].includes(repairState)) s.metrics.repairLifecycle.repairsAssigned += 1;
+              if (["investigating", "fix-in-progress", "pr_opened"].includes(repairState)) s.metrics.repairLifecycle.repairsInProgress += 1;
+              if (["ci_failed", "rolled_back", "escalation_required", "failed", "routing_failed"].includes(repairState)) s.metrics.repairLifecycle.failedRepairs += 1;
+              s.metrics.repairs = s.metrics.repairLifecycle.repairsQueued;
             } catch (error) { repairResults.push({ findingId: finding.id, status: "routing_failed" }); warn("Autonomous finding routing failed:", error.message); }
           }
         }
@@ -321,7 +364,8 @@ function createAutonomousCoachLoop({
         s.history = s.history.slice(0, MAX_HISTORY);
         s.findings = s.findings.slice(0, MAX_FINDINGS);
         s.repairs = s.repairs.slice(0, MAX_REPAIRS);
-        s.lastRun = { id: runId, at: now(), ok: true, conversations: result.completedConversations, turns: result.turns, verifiedDefects: result.verifiedDefects, costUsd: result.costUsd, evaluator: result.evaluator, customerModel: result.customerModel, repairs: repairResults.length };
+        s.lastRun = { id: runId, at: now(), ok: true, conversations: result.completedConversations, turns: result.turns, verifiedDefects: result.verifiedDefects, costUsd: result.costUsd, evaluator: result.evaluator, customerModel: result.customerModel, repairs: repairResults.length, failures: result.failures, failureReasons: result.failureReasons };
+        if (result.failures) s.lastError = `partial_failures:${result.failureReasons.join(",")}`.slice(0, 240);
         s.currentRun = null;
         s.status = "idle";
         s.nextRunAt = now() + s.control.intervalMs;

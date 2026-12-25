@@ -90,10 +90,15 @@ async function runVirtualCustomerBatch({ customerModel, coachModel, evaluatorMod
   const scores = emptyScores();
   const counts = Object.fromEntries(Object.keys(scores).map(k => [k, 0]));
   let generated = 0, completed = 0, turns = 0, frustrated = 0, costUsd = 0;
+  const failures = [];
+  const noteFailure = reason => {
+    const label = safe(reason, 120) || "model_failure";
+    if (!failures.includes(label) && failures.length < 20) failures.push(label);
+  };
   const findings = [];
   const usage = event => { const u = event?.usage || {}; costUsd += Math.min(.25, ((Number(u.input_tokens || u.prompt_tokens) || 0) + (Number(u.output_tokens || u.completion_tokens) || 0)) / 1000000 * .5); };
   const invoke = async (adapter, system, messages, options = {}) => adapter.complete({ system, messages, maxTokens: options.maxTokens || 500, json: options.json || false, onUsage: usage });
-  const blocked = reason => ({ skipped: true, reason, generatedConversations: generated, completedConversations: completed, turns, costUsd: Math.min(100, costUsd), metrics: emptyScores(), evaluator: evaluatorModel.name, customerModel: customerModel.name });
+  const blocked = reason => ({ skipped: true, reason, generatedConversations: generated, completedConversations: completed, turns, costUsd: Math.min(100, costUsd), failures: failures.length, failureReasons: failures, metrics: emptyScores(), evaluator: evaluatorModel.name, customerModel: customerModel.name });
   const ask = async (adapter, system, messages, options = {}, reason = "model_failure") => {
     let lastError;
     try { return { ok: true, value: await invoke(adapter, system, messages, options) }; }
@@ -131,10 +136,11 @@ async function runVirtualCustomerBatch({ customerModel, coachModel, evaluatorMod
     const seed = `${Date.now()}-${index}-${Math.floor(random() * 1e9)}`;
     const capabilityHint = pick(random, CAPABILITIES), styleHint = pick(random, STYLES);
     const profileResponse = await structured(customerModel, defaultCustomerSystem(), [{ role: "user", content: `Create one fresh customer for run ${seed}. Prefer capability diversity around ${capabilityHint} and communication style ${styleHint}, but invent the details independently.` }], validProfile, "customer_model_incomplete", PROFILE_FORMAT);
-    if (!profileResponse.ok) return blocked(profileResponse.reason);
+    if (!profileResponse.ok) { noteFailure(profileResponse.reason); continue; }
     const profile = profileResponse.value;
     const messages = [{ role: "user", content: String(profile.firstMessage).slice(0, 1200) }];
     let lastCoach = "";
+    let conversationTurns = 0;
     for (let turn = 0; turn < Math.max(1, Math.min(6, Number(maxTurns) || 4)); turn++) {
       if (costUsd >= budgetUsd) break;
       const coachResponse = await ask(coachModel, [
@@ -143,12 +149,13 @@ async function runVirtualCustomerBatch({ customerModel, coachModel, evaluatorMod
         applicationState,
         "Do not claim an action was saved unless the supplied state or tool result confirms it.",
       ].join(" "), messages, { maxTokens: 1200 }, "coach_model_incomplete");
-      if (!coachResponse.ok || !String(coachResponse.value || "").trim()) return blocked(coachResponse.reason || "coach_invalid_output");
+      if (!coachResponse.ok || !String(coachResponse.value || "").trim()) { noteFailure(coachResponse.reason || "coach_invalid_output"); break; }
       lastCoach = String(coachResponse.value).slice(0, 3000);
       messages.push({ role: "assistant", content: lastCoach });
       turns++;
+      conversationTurns++;
       const verdictResponse = await structured(evaluatorModel, defaultEvaluatorSystem(), [{ role: "user", content: JSON.stringify({ goal: safe(profile.goal, 500), capability: safe(profile.capability, 80), style: safe(profile.style, 40), applicationState, exchange: messages.slice(-4) }) }], validEvaluation, "evaluator_model_incomplete", EVALUATION_FORMAT);
-      if (!verdictResponse.ok) return blocked(verdictResponse.reason);
+      if (!verdictResponse.ok) { noteFailure(verdictResponse.reason); break; }
       const verdict = verdictResponse.value;
       if (verdict?.scores && typeof verdict.scores === "object") for (const key of Object.keys(scores)) {
         const value = bounded(verdict.scores[key]);
@@ -158,19 +165,25 @@ async function runVirtualCustomerBatch({ customerModel, coachModel, evaluatorMod
       if (verdict?.defect?.verified === true) findings.push({ ...verdict.defect, verified: true });
       if (verdict?.done === true || turn === Math.max(1, Math.min(6, Number(maxTurns) || 4)) - 1) break;
       const followUpResponse = await structured(customerModel, defaultFollowUpSystem(), [{ role: "user", content: JSON.stringify({ goal: safe(profile.goal, 500), capability: safe(profile.capability, 80), latestCoachAnswer: lastCoach }) }], validFollowUp, "customer_followup_incomplete", FOLLOW_UP_FORMAT);
-      if (!followUpResponse.ok) return blocked(followUpResponse.reason);
+      if (!followUpResponse.ok) { noteFailure(followUpResponse.reason); break; }
       const next = followUpResponse.value;
       if (next.done) break;
       messages.push({ role: "user", content: String(next.nextMessage).slice(0, 1200) });
     }
-    completed++;
+    // A conversation is complete only after at least one Coach turn and an
+    // independent evaluator response. A later follow-up failure is retained
+    // as diagnostic evidence but does not erase the verified first turn.
+    if (conversationTurns > 0) completed++;
   }
   const uniqueFindings = [...new Map(findings.map(f => [`${f.code}|${f.scenario}`, f])).values()];
   const metrics = Object.fromEntries(Object.keys(scores).map(k => [k, counts[k] ? scores[k] / counts[k] : null]));
+  if (completed === 0 && failures.length) return blocked(failures[0]);
   return {
     generatedConversations: generated, completedConversations: completed, turns,
     metrics, frustrationRate: generated ? frustrated / generated : null,
     defectsDiscovered: uniqueFindings.length, verifiedDefects: uniqueFindings.length, findings: uniqueFindings.slice(0, 20),
+    failures: failures.length,
+    failureReasons: failures,
     costUsd: Math.min(100, costUsd), evaluator: evaluatorModel.name, customerModel: customerModel.name,
   };
 }

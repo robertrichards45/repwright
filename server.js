@@ -195,6 +195,8 @@ const AUTONOMOUS_LOOP = createAutonomousCoachLoop({
       priority: sensitive ? "high" : finding.severity,
       expected: finding.expectedBehavior,
       actual: finding.actualClass,
+      autonomous: true,
+      confirmed: true,
       acceptanceCriteria: [finding.expectedBehavior, finding.regressionTest ? `Permanent regression protection: ${finding.regressionTest}` : "Test unseen conversational variations and verify application state."],
     }, { autoDispatch: !sensitive && process.env.RW_AUTONOMOUS_REPAIR_DISPATCH === "1" });
   },
@@ -514,7 +516,7 @@ const server = http.createServer(async (req, res) => {
         ...(device?{deviceAccess:{enabled:true,authorized:device.authorized,pending:device.pending}}:{}),
         ...(TESTERS.enabled?{testerInvites:{enabled:true,sharedKeyRetired:TESTERS.sharedKeyRetired}}:{}),
         reports:FEEDBACK.enabled, diagnostics:DIAG.enabled, owner:!!DIAG.ownerReady, coachMemory:MEMORY_STORE.enabled, audioCache:audioCacheReady, guidedCueLookup:audioCacheReady,
-        autonomousCoach: (() => { const ac = AUTONOMOUS_LOOP.status(); return { enabled: ac.control.enabled, status: ac.status, independentModels: AUTONOMOUS_MODELS_INDEPENDENT, lastError: ac.lastError, lastRun: ac.lastRun ? { at: ac.lastRun.at, ok: ac.lastRun.ok, reason: ac.lastRun.reason || ac.lastRun.error || null, conversations: ac.lastRun.conversations || 0, costUsd: ac.lastRun.costUsd || 0 } : null, campaign: ac.campaign ? { target: ac.campaign.target, completed: ac.campaign.completed, queued: ac.campaign.queued, status: ac.campaign.status } : null, metrics: { runs: ac.metrics.runs, conversations: ac.metrics.conversations, verifiedDefects: ac.metrics.verifiedDefects, repairs: ac.metrics.repairs, costUsd: ac.metrics.costUsd } }; })(),
+        autonomousCoach: (() => { const ac = AUTONOMOUS_LOOP.status(); const rp = REPAIR_PIPELINE.summary(); return { enabled: ac.control.enabled, status: ac.status, independentModels: AUTONOMOUS_MODELS_INDEPENDENT, lastError: ac.lastError, lastRun: ac.lastRun ? { at: ac.lastRun.at, ok: ac.lastRun.ok, reason: ac.lastRun.reason || ac.lastRun.error || null, conversations: ac.lastRun.conversations || 0, costUsd: ac.lastRun.costUsd || 0, failures: ac.lastRun.failures || 0 } : null, campaign: ac.campaign ? { target: ac.campaign.target, completed: ac.campaign.completed, queued: ac.campaign.queued, status: ac.campaign.status } : null, metrics: { runs: ac.metrics.runs, conversations: ac.metrics.conversations, verifiedDefects: ac.metrics.verifiedDefects, repairs: ac.metrics.repairs, costUsd: ac.metrics.costUsd, repairLifecycle: ac.metrics.repairLifecycle || null }, repairLifecycle: rp.lifecycle, agentAvailability: rp.agentAvailability }; })(),
         limits:{perMinute:PER_MINUTE, daily:requestGate.dailyLimit > 0 ? requestGate.dailyLimit : null},
         disabled:SWITCHES.disabled,
         // Owner decision 2026-12-22: testers see "Free during the beta" and no buy buttons until purchases are certified.

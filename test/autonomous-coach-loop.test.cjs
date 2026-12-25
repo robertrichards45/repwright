@@ -50,7 +50,7 @@ test("loop resumes after a restart and never runs while paused or unapproved", a
   const dir = temp();
   try {
     let calls = 0;
-    const first = createAutonomousCoachLoop({ directory: dir, enabled: true, approved: true, runVirtualCustomers: async () => { calls++; return {}; } });
+    const first = createAutonomousCoachLoop({ directory: dir, enabled: true, approved: true, runVirtualCustomers: async () => { calls++; return { generatedConversations: 1, completedConversations: 1, turns: 1 }; } });
     first.pause("owner test pause");
     assert.equal((await first.runOnce()).reason, "paused");
     const second = createAutonomousCoachLoop({ directory: dir, enabled: true, approved: true, runVirtualCustomers: async () => { calls++; return { completedConversations: 1 }; } });
@@ -156,5 +156,34 @@ test("campaign progress is durable and resumes in bounded batches", async () => 
     await resumed.runOnce({ reason: "campaign-resume" });
     assert.equal(resumed.status().campaign.completed, 3);
     assert.equal(resumed.status().campaign.status, "completed");
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
+test("repair lifecycle metrics distinguish dispatch from verified integration", async () => {
+  const dir = temp();
+  try {
+    const pipeline = createRepairPipeline(dir, { github: { configured: false } });
+    const created = await pipeline.submitDeveloperIssue({
+      title: "Autonomous Coach capability gap", description: "A fresh evaluator found a missing capability.",
+      category: "coach", kind: "defect", confirmed: true, autonomous: true, autoDispatch: false,
+    }, { autoDispatch: false });
+    assert.equal(created.ok, true);
+    let life = pipeline.summary().lifecycle;
+    assert.deepEqual({ discovered: life.defectsDiscovered, confirmed: life.defectsConfirmed, queued: life.repairsQueued, assigned: life.repairsAssigned, merged: life.repairsMerged, deployed: life.repairsDeployed }, { discovered: 1, confirmed: 1, queued: 1, assigned: 0, merged: 0, deployed: 0 });
+    const blocked = pipeline.recordVerification(created.jobId, { commitSha: "abcdef1", ciStatus: "passed", deploymentStatus: "verified" });
+    assert.equal(blocked.ok, false);
+    const verified = pipeline.recordVerification(created.jobId, {
+      commitSha: "abcdef1", ciStatus: "passed", mergeStatus: "merged",
+      independentVerification: { passed: true, evaluator: "fresh-evaluator", summary: "Unseen variation passed." },
+      deploymentStatus: "verified", regressionTest: "test/fresh-variation.test.cjs",
+    });
+    assert.equal(verified.ok, true);
+    life = pipeline.summary().lifecycle;
+    assert.equal(life.codeChangesCompleted, 1);
+    assert.equal(life.regressionTestsPassed, 1);
+    assert.equal(life.independentlyVerifiedRepairs, 1);
+    assert.equal(life.repairsMerged, 1);
+    assert.equal(life.repairsDeployed, 1);
+    assert.equal(life.failedRepairs, 0);
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });

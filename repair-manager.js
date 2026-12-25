@@ -619,6 +619,8 @@ function createRepairPipeline(dir, {
     rollbackReason = null,
     rootCause = null,
     verificationResults = null,
+    independentVerification = null,
+    mergeStatus = null,
   } = {}) {
     const s = load();
     const job = s.jobs[jobId];
@@ -634,6 +636,23 @@ function createRepairPipeline(dir, {
         summary: D.redact(String(verificationResults.summary || ""), 200),
         verifiedAt: ts,
       };
+    }
+    if (independentVerification != null && typeof independentVerification === "object") {
+      job.independentVerification = {
+        passed: independentVerification.passed === true,
+        evaluator: D.redact(String(independentVerification.evaluator || "independent-verifier"), 80),
+        summary: D.redact(String(independentVerification.summary || ""), 240),
+        verifiedAt: ts,
+      };
+      pushHistory(job, independentVerification.passed === true ? "independent_verification_passed" : "independent_verification_failed", job.independentVerification.summary);
+    }
+    if (mergeStatus != null) {
+      if (!["pending", "merged"].includes(mergeStatus)) return { ok: false, status: 400, error: "Invalid merge status." };
+      job.mergeStatus = mergeStatus;
+      if (mergeStatus === "merged") {
+        job.mergedAt = ts;
+        pushHistory(job, "merged", commitSha ? `Commit ${commitSha}` : "Authorized integration complete");
+      }
     }
 
     if (prNumber != null) {
@@ -692,7 +711,8 @@ function createRepairPipeline(dir, {
       if (deploymentStatus === "rolled_back") {
         job.state = "rolled_back";
         pushHistory(job, "rolled_back", D.redact(rollbackReason || "Automatic rollback triggered", 160));
-      } else if (deploymentStatus === "verified" && job.ciStatus === "passed") {
+      } else if (deploymentStatus === "verified" && job.ciStatus === "passed" &&
+        (!job.verificationRequired || (job.mergeStatus === "merged" && job.independentVerification?.passed === true))) {
         job.state = "monitoring";
         job.deployedAt = ts;
         job.resolvedAt = ts;
@@ -706,6 +726,8 @@ function createRepairPipeline(dir, {
             correctedCommit: commitSha || "",
           });
         }
+      } else if (deploymentStatus === "verified" && job.verificationRequired) {
+        return { ok: false, status: 409, error: "Autonomous repair requires passed regression tests, authorized merge, and independent verification before deployment can be marked verified." };
       }
     }
     job.updatedAt = ts;
@@ -810,6 +832,21 @@ function createRepairPipeline(dir, {
         counts.criticalActive++;
       }
     }
+    const hasHistory = (job, ...steps) => Array.isArray(job.history) && steps.some(step => job.history.some(h => h?.step === step || h?.state === step));
+    const lifecycle = {
+      defectsDiscovered: list.length,
+      defectsConfirmed: list.filter(j => j.confirmedAt || j.verificationResults?.passed === true || hasHistory(j, "audit_verified")).length,
+      repairsQueued: list.filter(j => j.kind !== "improvement" && !["cancelled", "historical_only"].includes(j.state)).length,
+      repairsAssigned: list.filter(j => hasHistory(j, "repair_dispatched", "assigned", "pr_opened") || ["repair_dispatched", "pr_opened"].includes(j.state)).length,
+      repairsInProgress: list.filter(j => ["investigating", "fix-in-progress", "pr_opened"].includes(j.state)).length,
+      codeChangesCompleted: list.filter(j => Boolean(j.commitSha) || hasHistory(j, "code_changes_completed")).length,
+      regressionTestsPassed: list.filter(j => j.ciStatus === "passed").length,
+      independentlyVerifiedRepairs: list.filter(j => j.independentVerification?.passed === true).length,
+      repairsMerged: list.filter(j => j.mergeStatus === "merged" || Boolean(j.mergedAt) || hasHistory(j, "merged")).length,
+      repairsDeployed: list.filter(j => j.deploymentStatus === "verified" || Boolean(j.deployedAt)).length,
+      recurringDefects: list.filter(j => Array.isArray(j.recurrenceHistory) && j.recurrenceHistory.length > 0).length,
+      failedRepairs: list.filter(j => ["ci_failed", "rolled_back", "escalation_required", "failed"].includes(j.state)).length,
+    };
     return {
       mode: gh.configured ? "active" : "triage-only",
       dispatchConfigured: gh.configured,
@@ -827,6 +864,14 @@ function createRepairPipeline(dir, {
       monthlyCostUsd: s.monthlyCostUsd || 0,
       totalCostUsd: s.totalCostUsd,
       counts,
+      lifecycle,
+      agentAvailability: {
+        desktopIndependent: true,
+        providerConnected: gh.configured,
+        agents: Object.keys(REPAIR_AGENTS).map(id => ({ id, name: REPAIR_AGENTS[id], authorized: gh.configured, mode: gh.configured ? "github_actions" : "disconnected" })),
+        boundedRetries: maxAttemptsPerIssue,
+        persistentQueue: Boolean(file),
+      },
       jobs: list.slice(0, MAX_JOBS).map(j => ({ ...j, agent: repairAgentFor(j) })),
     };
   }
@@ -910,6 +955,8 @@ function createRepairPipeline(dir, {
       ? report.acceptanceCriteria.slice(0, 8).map(c => D.redact(String(c || "").trim(), 200)).filter(Boolean)
       : [];
     const estimatedCostUsd = Number.isFinite(Number(report.estimatedCostUsd)) ? Math.max(0, Math.min(50, Number(report.estimatedCostUsd))) : 0;
+    const autonomous = report.autonomous === true;
+    const confirmed = report.confirmed === true;
     const slug = title.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 48) || "issue";
     const id = `owner.${kind === "improvement" ? "dev" : "report"}.${category}.${slug}`;
     const s = load();
@@ -952,6 +999,9 @@ function createRepairPipeline(dir, {
           revision: 1,
           scope: category,
         } : null,
+        autonomous,
+        confirmedAt: confirmed ? ts : null,
+        verificationRequired: autonomous,
         approval: null,
         evidence,
         issueNumber: null,
@@ -970,6 +1020,8 @@ function createRepairPipeline(dir, {
       }
     } else {
       job.occurrences = (job.occurrences || 1) + 1;
+      if (confirmed && !job.confirmedAt) job.confirmedAt = ts;
+      if (autonomous) { job.autonomous = true; job.verificationRequired = true; }
       job.priority = priority === "critical" ? "critical" : job.priority;
       job.evidence = evidence;
       job.updatedAt = ts;
