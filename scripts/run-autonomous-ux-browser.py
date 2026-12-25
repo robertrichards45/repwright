@@ -12,6 +12,8 @@ from playwright.async_api import async_playwright
 
 BASE = os.environ.get("REPWRIGHT_TEST_URL", "http://127.0.0.1:3187").rstrip("/")
 CHROMIUM = os.environ.get("REPWRIGHT_CHROMIUM")
+FOCUS_SELECTOR = os.environ.get("UX_FOCUS_SELECTOR", "").strip()
+REQUIRE_FOCUS = os.environ.get("UX_REQUIRE_FOCUS", "") == "1"
 SEED = int(os.environ.get("UX_CAMPAIGN_SEED", str(int(time.time()))))
 COUNT = max(1, min(8, int(os.environ.get("UX_PROFILE_COUNT", "8"))))
 
@@ -57,6 +59,14 @@ async def run_task(page, task_id, target_hash, feature):
         errors.append("target_not_reached")
     small_targets = await page.evaluate(TARGETS)
     overflow = await page.evaluate(OVERFLOW)
+    focus_pass = True
+    if FOCUS_SELECTOR:
+        try:
+            focus_box = await page.locator(FOCUS_SELECTOR).first.bounding_box()
+            viewport = page.viewport_size or {"width": 0, "height": 0}
+            focus_pass = bool(focus_box and focus_box["width"] >= 43.5 and focus_box["height"] >= 43.5 and focus_box["x"] >= -1 and focus_box["x"] + focus_box["width"] <= viewport["width"] + 1)
+        except Exception:
+            focus_pass = False
     # Verify a harmless browser-visible state survives a reload; no customer data
     # or app records are written.
     await page.evaluate("() => sessionStorage.setItem('__rw_ux_probe', '1')")
@@ -69,6 +79,8 @@ async def run_task(page, task_id, target_hash, feature):
         "navigationErrors": len(errors), "frustrationSignals": len(errors) + min(2, len(overflow)),
         "accessibilityViolations": small_targets, "overflow": overflow,
         "persistentStateVerified": persistent,
+        "focusSelector": FOCUS_SELECTOR,
+        "focusTargetPass": focus_pass,
         "evidence": f"browser task {task_id}; target={target_hash}; errors={len(errors)}",
     }
 
@@ -105,7 +117,10 @@ async def main():
                                      "evidence": f"browser task {task_id}; execution_error"})
             await context.close()
         await browser.close()
-    print(json.dumps({"campaignId": f"ux_{SEED:x}", "generatedAt": int(time.time() * 1000), "sessions": sessions}, separators=(",", ":")))
+    report = {"campaignId": f"ux_{SEED:x}", "generatedAt": int(time.time() * 1000), "sessions": sessions}
+    if REQUIRE_FOCUS and FOCUS_SELECTOR and not any(s.get("focusTargetPass") for s in sessions):
+        raise SystemExit(2)
+    print(json.dumps(report, separators=(",", ":")))
 
 
 asyncio.run(main())

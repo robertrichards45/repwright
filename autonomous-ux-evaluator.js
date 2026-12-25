@@ -64,6 +64,8 @@ function normalizeUxReport(raw) {
     accessibilityViolations: Array.isArray(session.accessibilityViolations) ? session.accessibilityViolations.map(v => String(v).slice(0, 120)).slice(0, 20) : [],
     overflow: Array.isArray(session.overflow) ? session.overflow.map(v => String(v).slice(0, 120)).slice(0, 20) : [],
     persistentStateVerified: session.persistentStateVerified === true,
+    focusSelector: session.focusSelector ? String(session.focusSelector).slice(0, 120) : "",
+    focusTargetPass: session.focusTargetPass === true,
     evidence: [
       String(session.evidence || "browser task evidence").replace(/[\r\n]/g, " "),
       session.accessibilityViolations.length ? `small-targets=${session.accessibilityViolations.join(",").slice(0, 120)}` : "",
@@ -76,8 +78,8 @@ function normalizeUxReport(raw) {
   const completed = sessions.filter(session => session.completed).length;
   const findings = [];
   for (const session of sessions) {
-    if (!session.completed || session.navigationErrors > 0 || session.accessibilityViolations.length || session.overflow.length) {
-      const kind = session.accessibilityViolations.length ? "accessibility" : session.overflow.length ? "layout" : session.navigationErrors > 0 ? "navigation" : "usability";
+    if (!session.completed || session.navigationErrors > 0 || session.accessibilityViolations.length || session.overflow.length || (session.focusSelector && !session.focusTargetPass)) {
+      const kind = session.focusSelector && !session.focusTargetPass ? "accessibility" : session.accessibilityViolations.length ? "accessibility" : session.overflow.length ? "layout" : session.navigationErrors > 0 ? "navigation" : "usability";
       findings.push({
         code: `ux.${kind}`,
         feature: session.feature,
@@ -85,7 +87,7 @@ function normalizeUxReport(raw) {
         scenario: `${session.personaId} could not complete ${session.taskId}`,
         rootCause: kind,
         expectedBehavior: `The ${session.taskId} workflow completes on the tested device profile and preserves the intended screen state.`,
-        actualClass: session.accessibilityViolations.length ? "accessibility_violation" : session.overflow.length ? "content_overflow" : "workflow_not_completed",
+        actualClass: session.focusSelector && !session.focusTargetPass ? "focus_target_failed" : session.accessibilityViolations.length ? "accessibility_violation" : session.overflow.length ? "content_overflow" : "workflow_not_completed",
         evidence: session.evidence,
         regressionTest: "test/autonomous-ux-evaluator.test.cjs",
       });

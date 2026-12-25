@@ -40,6 +40,10 @@ on:
         description: "Regression test on an existing isolated branch"
         required: false
         type: string
+      ux_focus_selector:
+        description: "Observed UI selector that the independent browser verifier must re-check"
+        required: false
+        type: string
   repository_dispatch:
     types: [autonomous-repair]
 
@@ -54,6 +58,7 @@ jobs:
     env:
       EXISTING_BRANCH: ${{ github.event.inputs.existing_branch || github.event.client_payload.existing_branch || '' }}
       EXISTING_REGRESSION_TEST: ${{ github.event.inputs.existing_regression_test || github.event.client_payload.existing_regression_test || '' }}
+      UX_REPAIR: ${{ startsWith(github.event.inputs.issue_code || github.event.client_payload.issue_code || '', 'ux.') }}
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -100,14 +105,45 @@ jobs:
           node scripts/check-ios-bridge.cjs
       - name: Independently evaluate a fresh unseen variation
         id: independent
-        if: steps.regression.outcome == 'success' && (steps.repair.outcome == 'success' || env.EXISTING_BRANCH != '')
+        if: steps.regression.outcome == 'success' && (steps.repair.outcome == 'success' || env.EXISTING_BRANCH != '') && env.UX_REPAIR != 'true'
         env:
           OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
           REPAIR_ISSUE_CODE: ${{ github.event.inputs.issue_code || github.event.client_payload.issue_code }}
         run: node scripts/run-autonomous-independent-eval.cjs
+      - name: Setup Python for independent UX verification
+        if: env.UX_REPAIR == 'true'
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install independent UX browser verifier
+        if: env.UX_REPAIR == 'true'
+        run: |
+          python -m pip install playwright
+          python -m playwright install --with-deps chromium
+      - name: Start isolated BeyondRep interface for UX verification
+        if: env.UX_REPAIR == 'true'
+        run: |
+          PORT=3187 node server.js > /tmp/beyondrep-ux-repair.log 2>&1 &
+          echo $! > /tmp/beyondrep-ux-repair.pid
+          for i in {1..40}; do curl -fsS http://127.0.0.1:3187/api/health >/dev/null && exit 0; sleep 1; done
+          cat /tmp/beyondrep-ux-repair.log
+          exit 1
+      - name: Independently verify repaired UX against a fresh browser campaign
+        id: independent_ux
+        if: steps.regression.outcome == 'success' && (steps.repair.outcome == 'success' || env.EXISTING_BRANCH != '') && env.UX_REPAIR == 'true'
+        env:
+          REPWRIGHT_TEST_URL: http://127.0.0.1:3187
+          UX_PROFILE_COUNT: "3"
+          UX_FOCUS_SELECTOR: ${{ github.event.inputs.ux_focus_selector || github.event.client_payload.ux_focus_selector || '' }}
+          UX_REQUIRE_FOCUS: "1"
+          UX_REPORT_FILE: /tmp/ux-repair-report.json
+        run: node scripts/run-autonomous-ux-evaluator.cjs
+      - name: Stop isolated UX verification server
+        if: always() && env.UX_REPAIR == 'true'
+        run: if [ -f /tmp/beyondrep-ux-repair.pid ]; then kill "$(cat /tmp/beyondrep-ux-repair.pid)" 2>/dev/null || true; fi
       - name: Open verified repair pull request
         id: pr
-        if: steps.independent.outcome == 'success'
+        if: (env.UX_REPAIR != 'true' && steps.independent.outcome == 'success') || (env.UX_REPAIR == 'true' && steps.independent_ux.outcome == 'success')
         env:
           GH_TOKEN: ${{ github.token }}
           BRANCH: ${{ steps.repair.outputs.branch || env.EXISTING_BRANCH }}
@@ -141,7 +177,7 @@ jobs:
           REPAIR_ISSUE_NUMBER: ${{ github.event.inputs.issue_number || github.event.client_payload.issue_number }}
           REPAIR_JOB_ID: ${{ github.event.inputs.job_id || github.event.client_payload.job_id }}
           REPAIR_ISSUE_CODE: ${{ github.event.inputs.issue_code || github.event.client_payload.issue_code }}
-          REPAIR_TEST_OUTCOME: ${{ steps.independent.outcome }}
+          REPAIR_TEST_OUTCOME: ${{ env.UX_REPAIR == 'true' && steps.independent_ux.outcome || steps.independent.outcome }}
         with:
           script: |
             const issueRaw = process.env.REPAIR_ISSUE_NUMBER || '';

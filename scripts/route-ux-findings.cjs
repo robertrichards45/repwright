@@ -28,6 +28,8 @@ const maxFindings = Math.max(0, Math.min(3, Number(process.env.UX_MAX_REPAIRS) |
       "",
       "This finding came from an independent Playwright browser session. No customer content, credentials or page text was included.",
     ].join("\n");
+    const selectorMatch = String(finding.evidence || "").match(/(?:^|[;, ])([a-z][a-z0-9_-]*#[a-z0-9_-]+)/i);
+    const uxFocusSelector = selectorMatch ? selectorMatch[1] : "";
     const issue = await gh.createIssue({ title, body, labels: ["autonomous-repair", "autonomous-ux", "priority:normal"] });
     if (!issue.ok) { routed.push({ code: finding.code, status: "issue_failed" }); continue; }
     const dispatch = await gh.dispatchWorkflow({
@@ -42,6 +44,7 @@ const maxFindings = Math.max(0, Math.min(3, Number(process.env.UX_MAX_REPAIRS) |
         // The shared UX smoke test is evidence about the evaluator, not a
         // defect-specific regression. Let the repair agent author a real one.
         ...(finding.regressionTest && !/autonomous-ux-evaluator/i.test(finding.regressionTest) ? { regression_test: finding.regressionTest } : {}),
+        ...(uxFocusSelector ? { ux_focus_selector: uxFocusSelector } : {}),
       },
     });
     routed.push({ code: finding.code, issueNumber: issue.issueNumber, status: dispatch.ok ? "repair_dispatched" : "dispatch_failed" });
