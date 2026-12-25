@@ -1613,8 +1613,7 @@ async def main():
         await start_prescribed_voice()
         played=await phase_page.evaluate("window.phaseSpeech")
         assert len(played)==1 and played[0]["voice"]=="Installed test voice", played
-        # Naming the warm-up's movements comes with the warm-up changes in #1174, not in this branch.
-        assert "optional target is 3 minutes" in played[0]["text"] and "Private fixture" not in played[0]["text"], played
+        assert "Start with your planned warm-up: stationary bike, 3 minutes." in played[0]["text"] and "Private fixture" not in played[0]["text"], played
         assert "start warm-up" in played[0]["text"] and "skip warm-up" in played[0]["text"], played
         await phase_page.evaluate("()=>{window.phaseSpeech=[]}")
         await phase_page.get_by_role("button",name="Talk to Coach",exact=True).first.click()
