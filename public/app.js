@@ -5221,7 +5221,7 @@ VIEWS.train = () => {
   ${phaseCard("cooldown")}
   </div>
   <div class="thumbbar train-dock" id="thumbbar">
-    <div class="row between train-dock-tools"><span class="small mute num">Workout time <b id="elapsed" role="timer">${workoutDuration(Date.now() - A.start)}</b></span><div class="row"><button class="btn sm" data-act="${guide.enabled()?"liveCoach":"guideStart"}">Coach</button><button class="btn sm ghost" data-premium="music" aria-label="Workout music">${ic("music",16)} Music</button><button class="btn sm ghost" data-act="coachTroubleshoot" aria-label="Coach troubleshooting">Report</button>${lastStrengthSet(A) ? '<button class="btn sm ghost" data-act="restFeedback">How the set felt</button>' : ""}</div></div>
+    <div class="row between train-dock-tools"><span class="small mute num">Workout time <b id="elapsed" role="timer">${workoutDuration(Date.now() - A.start)}</b></span><div class="row"><button class="btn sm" data-act="${guide.enabled()?"liveCoach":"guideStart"}">Coach</button><button class="btn sm ghost" data-premium="music" aria-label="Workout music">${ic("music",16)} Music</button><button class="btn sm ghost" data-act="coachTroubleshoot" aria-label="Report a Coach problem">Report</button>${lastStrengthSet(A) ? '<button class="btn sm ghost" data-act="restFeedback">How the set felt</button>' : ""}</div></div>
     ${premiumBridge?.musicRecoveryMarkup?.()||""}
     <p id="cardioCompletion" role="status" class="small mute" style="margin:0" ${cardioCompletionText(A)?"":"hidden"}>${esc(cardioCompletionText(A))}</p>
     <p id="restCompletion" role="status" class="small mute" style="margin:0" ${restCompletionText(A) ? "" : "hidden"}>${esc(restCompletionText(A))}</p>
@@ -24162,7 +24162,10 @@ async function coachAddCardio(q,hit){
   const pick=general?["spin-bike-steady","incline-treadmill-walk","rowing-machine-steady","elliptical-steady","brisk-walk-outdoors"].map(id=>EXI.get(id))
     .find(x=>x&&hasEquip(x.e,eq)&&allowed(x,{...trainingProfile(),equipment:eq})):named;
   if(!pick){await coachPost(q,general?"None of the cardio machines are available with today’s equipment. Nothing changed.":`I don’t know a cardio exercise for “${hit.machine}”. Nothing changed.`,{movementNoWriteAt:Date.now()});return true;}
-  await coachTodayChange(q,[{op:"add",exId:pick.id,reps:`${hit.minutes} min`,load:"Moderate — breathing hard but can talk",why:"you asked"}],
+  // A steady cardio addition is one timed round. The active-workout writer
+  // validates cardio round counts explicitly, so carry the single round
+  // instead of leaving sets undefined and rejecting an otherwise valid edit.
+  await coachTodayChange(q,[{op:"add",exId:pick.id,sets:1,reps:`${hit.minutes} min`,load:"Moderate — breathing hard but can talk",why:"you asked"}],
     "Only today’s workout changes. Your plan stays the same.",`Add ${hit.minutes} minutes of ${pick.n} at the end`);
   return true;
 }
