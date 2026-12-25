@@ -210,14 +210,17 @@ function createOpenAIPatchStrategy({ apiKey = "", fetchFn = typeof fetch === "fu
     const schema = {
       type: "json_schema", name: "autonomous_repair_patch", strict: true,
       schema: { type: "object", additionalProperties: false, properties: {
-        apply: { type: "boolean" }, rootCause: { type: "string" }, patch: { type: "string" },
+        apply: { type: "boolean" }, rootCause: { type: "string" },
+        operations: { type: "array", items: { type: "object", additionalProperties: false, properties: {
+          path: { type: "string" }, search: { type: "string" }, replace: { type: "string" },
+        }, required: ["path", "search", "replace"] } },
         regressionTest: { anyOf: [{ type: "string" }, { type: "null" }] }, summary: { type: "string" },
-      }, required: ["apply", "rootCause", "patch", "regressionTest", "summary"] },
+      }, required: ["apply", "rootCause", "operations", "regressionTest", "summary"] },
     };
     const response = await fetchFn("https://api.openai.com/v1/responses", {
       method: "POST", headers: { authorization: `Bearer ${apiKey}`, "content-type": "application/json" },
       body: JSON.stringify({ model, store: false, max_output_tokens: 5000,
-        instructions: "You are an authorized BeyondRep routine repair agent. Find the underlying cause, not a phrase-specific workaround. Work only on low-risk application code. Return one complete JSON object. The patch must be a standard git unified diff that applies with git apply. Do not touch secrets, credentials, deployment config, native files, billing, privacy, auth, destructive data or unrelated files. Add or update a real regression test when appropriate. If the evidence is insufficient, set apply=false and return an empty patch.",
+        instructions: "You are an authorized BeyondRep routine repair agent. Find the underlying cause, not a phrase-specific workaround. Work only on low-risk application code. Return one complete JSON object. Represent the repair as at most 8 exact search-and-replace operations; each search must match exactly once in the current file. Do not touch secrets, credentials, deployment config, native files, billing, privacy, auth, destructive data or unrelated files. Add or update a real regression test when appropriate. If the evidence is insufficient, set apply=false and return an empty operations array.",
         input: `SANITIZED REPAIR JOB\ncode: ${String(job.code || "app.error")}\nfeature: ${String(job.feature || "app")}\nlabel: ${String(job.label || "") }\nroot cause evidence: ${String(job.rootCause || "") }\n\nREPOSITORY CONTEXT\n${context.join("\n\n")}`,
         text: { format: schema },
       }),
@@ -227,15 +230,23 @@ function createOpenAIPatchStrategy({ apiKey = "", fetchFn = typeof fetch === "fu
     const text = data.output_text || data.output?.flatMap(item => item.content || []).map(item => item.text || "").join("") || "";
     let result; try { result = JSON.parse(text); } catch { return { ok: false, error: "OpenAI repair output was not valid structured JSON." }; }
     if (!result.apply) return { ok: false, error: "Repair agent did not find sufficient evidence for a safe routine patch." };
-    if (typeof result.patch !== "string" || result.patch.length < 20 || result.patch.length > 60000) return { ok: false, error: "Repair patch was empty or exceeded the safety limit." };
-    const tmp = path.join(require("node:os").tmpdir(), `beyondrep-repair-${process.pid}.patch`);
+    if (!Array.isArray(result.operations) || result.operations.length < 1 || result.operations.length > 8) return { ok: false, error: "Repair operations were empty or exceeded the safety limit." };
+    const touched = new Set();
     try {
-      fs.writeFileSync(tmp, result.patch, { mode: 0o600 });
-      execFileSync("git", ["apply", "--check", "--whitespace=error", tmp], { cwd: repoRoot, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
-      execFileSync("git", ["apply", "--whitespace=error", tmp], { cwd: repoRoot, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
+      for (const operation of result.operations) {
+        const target = safePath(repoRoot, operation.path);
+        if (!target || typeof operation.search !== "string" || typeof operation.replace !== "string") throw new Error("unsafe operation");
+        const exists = fs.existsSync(target.abs);
+        if (!exists && !(target.rel.startsWith("test/") && operation.search === "")) throw new Error("missing target");
+        const current = exists ? fs.readFileSync(target.abs, "utf8") : "";
+        if (operation.search && current.split(operation.search).length - 1 !== 1) throw new Error("search did not match exactly once");
+        fs.mkdirSync(path.dirname(target.abs), { recursive: true });
+        fs.writeFileSync(target.abs, operation.search ? current.replace(operation.search, operation.replace) : operation.replace, "utf8");
+        touched.add(target.rel);
+      }
     } catch (error) {
-      return { ok: false, error: "Generated repair patch failed git apply validation." };
-    } finally { try { fs.unlinkSync(tmp); } catch {} }
+      return { ok: false, error: "Generated repair operations failed exact-match validation." };
+    }
     const changed = execFileSync("git", ["diff", "--name-only"], { cwd: repoRoot, encoding: "utf8" }).split(/\r?\n/).filter(Boolean);
     if (!changed.length || changed.some(rel => !safePath(repoRoot, rel))) {
       try { execFileSync("git", ["diff", "--", ...changed], { cwd: repoRoot, stdio: "ignore" }); } catch {}
