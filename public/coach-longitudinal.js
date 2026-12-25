@@ -149,5 +149,26 @@ function firstSessionUpdate(item,completedSets,{increment,maximum}={}){
 }
 // Coach durable memory gap patch (knee pain persistent constraint)
 // Patch: Also export a means to capture/accept persistentConstraints.
-return Object.freeze({strengthObservations,cardioObservations,strength,cardio,nutrition,transitionPlan,firstSessionUpdate,GOALS});
+function performance_plateau(rows, { exerciseId, windowDays = 42, now } = {}) {
+  // Estimate a performance plateau: looks for at least 3 non-improving observations in the last windowDays.
+  // Returns { plateau: true/false, evidenceIds, note }
+  if (!exerciseId || !Array.isArray(rows) || !Number.isFinite(now)) return null;
+  const DAY = 86400000;
+  // Take only completed, pain-free, non-failed rows for this lift (strength), most recent N (12)
+  const recentRows = rows.filter(
+    r => r.completed === true && r.exerciseId === exerciseId && Number.isFinite(r.load) && r.load > 0 && !r.pain && !r.failed && Number.isFinite(r.at) && now - r.at <= windowDays * DAY
+  ).sort((a, b) => b.at - a.at).slice(0, 12);
+  if (recentRows.length < 3) return { plateau: false, evidenceIds: recentRows.map(r => r.id), note: "Not enough recent sets" };
+  // Sort by recency, check if best load in the recent window is not noticeably higher than the oldest
+  const loads = recentRows.map(r => r.load);
+  const best = Math.max(...loads), oldest = loads[loads.length - 1];
+  // Define a plateau as max load not increasing by at least 2% relative to earliest in window
+  const improved = best > 1.02 * oldest;
+  return {
+    plateau: !improved,
+    evidenceIds: recentRows.map(r => r.id),
+    note: !improved ? `No significant strength increase in last ${windowDays} days` : "Load has increased"
+  };
+}
+return Object.freeze({strengthObservations,cardioObservations,strength,cardio,nutrition,transitionPlan,firstSessionUpdate,GOALS,performance_plateau});
 });
