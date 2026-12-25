@@ -195,10 +195,12 @@ function runNodeTest(repoRoot, testRelPath) {
 function createOpenAIPatchStrategy({ apiKey = "", fetchFn = typeof fetch === "function" ? fetch : null, model = "gpt-4.1-mini" } = {}) {
   if (!apiKey || !fetchFn) return null;
   return async ({ repoRoot, job, safeRepoPath: safePath }) => {
-    const tracked = execFileSync("git", ["ls-files"], { cwd: repoRoot, encoding: "utf8" })
+    const allTracked = execFileSync("git", ["ls-files"], { cwd: repoRoot, encoding: "utf8" })
       .split(/\r?\n/).filter(Boolean)
       .filter(file => /^(public\/|server\.js$|autonomous-|coach-|nutrition-|workout-|repair-)/.test(file))
-      .slice(0, 80);
+      .slice(0, 120);
+    const priority = ["server.js", "coach-memory-store.js", "coach-memory-routes.js", "public/coach-memory.js", "public/coach-memory-engine.js", "public/coach-longitudinal.js", "public/coach-actions.js", "public/coach-intent.js", "public/coach-unified-tools.js", "public/coach-capabilities.js", "public/app.js", "public/adaptive-nutrition.js", "public/nutrition-review.js", "public/progression.js", "autonomous-coach-loop.js", "autonomous-virtual-customers.js"];
+    const tracked = [...new Set([...priority, ...allTracked])];
     const context = [];
     for (const rel of tracked) {
       const target = safePath(repoRoot, rel);
@@ -246,7 +248,7 @@ function createOpenAIPatchStrategy({ apiKey = "", fetchFn = typeof fetch === "fu
         touched.add(target.rel);
       }
     } catch (error) {
-      return { ok: false, error: "Generated repair operations failed exact-match validation." };
+        return { ok: false, error: `Generated repair operations failed exact-match validation (${touched.size} applied before failure).` };
     }
     const changed = execFileSync("git", ["diff", "--name-only"], { cwd: repoRoot, encoding: "utf8" }).split(/\r?\n/).filter(Boolean);
     if (!changed.length || changed.some(rel => !safePath(repoRoot, rel))) {
