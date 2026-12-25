@@ -214,6 +214,18 @@ function createCoachMemoryStore(dbFile, { publicDir, now = Date.now, warn = () =
   `);
 
   let txDepth = 0;
+
+  // Ensure sync_meta context row exists immediately for every new owner
+  function ensureContextMeta(owner) {
+    if (!owner) return;
+    // Use an UPSERT so it's safe to call often
+    db.prepare(`
+      INSERT INTO sync_meta (owner, memory_revision, conversation_revision, updated_at)
+      VALUES (?, 0, 0, ?)
+      ON CONFLICT(owner) DO NOTHING
+    `).run(owner, now());
+  }
+
   function withTx(fn) {
     if (txDepth > 0) {
       const sp = `sp_${txDepth}`;
@@ -246,6 +258,7 @@ function createCoachMemoryStore(dbFile, { publicDir, now = Date.now, warn = () =
   }
 
   function bumpMeta(owner, field) {
+    ensureContextMeta(owner);
     const ts = now();
     const row = db.prepare("SELECT memory_revision, conversation_revision FROM sync_meta WHERE owner = ?").get(owner);
     const memRev = (row?.memory_revision || 0) + (field === "memory" ? 1 : 0);
@@ -262,6 +275,7 @@ function createCoachMemoryStore(dbFile, { publicDir, now = Date.now, warn = () =
   }
 
   function getMeta(owner) {
+    ensureContextMeta(owner);
     const row = db.prepare("SELECT memory_revision, conversation_revision, updated_at FROM sync_meta WHERE owner = ?").get(owner);
     return row
       ? { memoryRevision: row.memory_revision, conversationRevision: row.conversation_revision, updatedAt: row.updated_at }
@@ -880,6 +894,7 @@ function createCoachMemoryStore(dbFile, { publicDir, now = Date.now, warn = () =
 
   return {
     enabled: true,
+    ensureContextMeta,
     close: () => db.close(),
     registerAccount,
     accountForApple,
