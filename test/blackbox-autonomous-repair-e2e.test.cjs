@@ -257,7 +257,7 @@ test("Autonomous Repair Security: workflow input isolation, minimal permissions,
   assert.ok(/source_run_id/.test(yml), "Integration handoff must bind to the exact verified live run");
   const integration = fs.readFileSync(path.resolve(__dirname, "..", ".github", "workflows", "autonomous-repair-integrate.yml"), "utf8");
   assert.ok(/pull-requests:\s*write/.test(integration), "Only the protected integration workflow may request pull-requests: write");
-  assert.ok(/administration:\s*read/.test(integration), "Integration must be able to read branch protection and fail closed");
+  assert.ok(/GH_REPAIR_TOKEN/.test(integration) && /branches\/main\/protection/.test(integration), "Integration must use an owner-configured protected-read token or fail closed");
   assert.ok(/SOURCE_RUN_ID/.test(integration) && /SOURCE_SHA/.test(integration) && /workflow_run/.test(integration) && /Autonomous Repair Live/.test(integration), "Integration must validate the originating live run and exact commit");
   assert.ok(/branches\/main\/protection/.test(integration) && /required_status_checks/.test(integration), "Integration must fail closed without protected main and required checks");
   assert.ok(/git rev-parse HEAD/.test(integration) && /SOURCE_SHA/.test(integration), "Integration must apply only the verified source commit");
