@@ -9,6 +9,9 @@ window.RWLiveCoach = (() => {
   const LIVE_POLICY_REFRESH_MS = 60000;
   const FEEDBACK_LISTEN_MS = 20000;
   const LIVE_RECONNECT_GRACE_MS = 8000;
+  const LIVE_BARGE_DEBOUNCE_MS = 260;
+  const LIVE_AUDIO_RECOVERY_MS = 280;
+  const LIVE_ACTION_QUEUE_MAX = 128;
   // Both sides of the recent live conversation, kept in memory only (never stored), so a call that ended on
   // the idle timer, or a voice sheet closed and reopened, picks up where it left off for a short while.
   const LIVE_CARRY_MS = 20 * 60000;
@@ -158,6 +161,27 @@ window.RWLiveCoach = (() => {
     let peerMutedMic=false, livePrivacyBlock="", peerCloudRevoked=false;
     const liveStartBlocked=()=>livePrivacyBlock||(getLiveStartBlock?getLiveStartBlock():unavailable)||unsupported;
     let call = null, playback = null, speech = null;
+    const noteAudioEvent = event => {
+      const current=call;
+      if(!current)return;
+      current.lastAudioEvent=event;
+      if((event==="pause"||event==="stalled"||event==="waiting")&&current.outputSpeech&&
+         !current.bargePaused&&current.reconnectTimer==null&&!document.hidden){
+        clearTimeout(current.audioRecoveryTimer);
+        current.audioRecoveryTimer=setTimeout(()=>{
+          if(call===current&&current.outputSpeech&&!current.bargePaused&&audio.paused){
+            current.audioRecoveryCount=(current.audioRecoveryCount||0)+1;
+            current.stage="audio-recovery";
+            void play(current);
+          }
+        },LIVE_AUDIO_RECOVERY_MS);
+      }
+    };
+    audio?.addEventListener?.("pause",()=>noteAudioEvent("pause"));
+    audio?.addEventListener?.("stalled",()=>noteAudioEvent("stalled"));
+    audio?.addEventListener?.("waiting",()=>noteAudioEvent("waiting"));
+    audio?.addEventListener?.("error",()=>noteAudioEvent("error"));
+    audio?.addEventListener?.("playing",()=>noteAudioEvent("playing"));
     const peerMutedPassiveFeedback=new WeakSet();
     let greeted = false, quietHandoff = false;
     if (Date.now() - carried.at > LIVE_CARRY_MS) carried.turns = [];
@@ -166,6 +190,39 @@ window.RWLiveCoach = (() => {
       if(typeof content!=="string"||!content.trim())return;
       try{onRealtimeTurn?.(role,content);}catch{}
       try{traceEvent?.(role==="user"?"Recognized speech":"Coach spoken transcript",role==="user"?"heard":"reply",role==="user"?content:"",role==="assistant"?content:"");}catch{}
+    }
+    function outputText(current){
+      return String(current?.outputTranscript || [...history].reverse().find(t=>t.role==="assistant")?.content || "").slice(-2400);
+    }
+    function cancelForBarge(current, reason="speech"){
+      if(call!==current||!current.outputSpeech||current.reconnectTimer!=null)return false;
+      current.outputSpeech=false;
+      current.bargePaused=true;
+      current.bargedResponse=current.outputResponseId;
+      current.bargeConfirmed=true;
+      current.bargeReason=reason;
+      try{audio.pause();}catch{}
+      try{window.RWCoachAudioSession?.shared?.endSpeaking?.("live_voice");}catch{}
+      if(current.events?.readyState==="open"&&current.activeResponseId&&current.activeResponseId===current.outputResponseId){
+        const response_id=current.activeResponseId;
+        current.activeResponseId=null;
+        try{current.events.send(JSON.stringify({type:"response.cancel",response_id}));}catch{}
+      }
+      status.textContent="Listening…";
+      return true;
+    }
+    function reviewBargeTranscript(current,text){
+      const candidate=current?.bargeCandidate;
+      if(!candidate||!text||call!==current)return false;
+      const VG=window.RWCoachVoiceGuard;
+      if(VG&&!VG.usableVoiceTranscript(text)){candidate.suppressed="noise";return false;}
+      if(VG?.isPlaybackEcho?.(text,outputText(current))){candidate.suppressed="playback-echo";return false;}
+      // The shared guard owns interruption language. The fallback is only a
+      // conservative length check for older shells that did not load it.
+      const real=VG?.bargeInIsReal?.(text,outputText(current),true) ??
+        text.trim().split(/\s+/).length>=2;
+      if(!real){candidate.suppressed="background";return false;}
+      return cancelForBarge(current,"validated-speech");
     }
     function remember(role, content) {
       if (typeof content !== "string" || !content.trim()) return;
@@ -1016,7 +1073,14 @@ window.RWLiveCoach = (() => {
       const retained=retainable&&!setSaving;
       if(!retainable)clearSetDraft();
       if (previous && onEnd) {
-        try { onEnd({reason, ...evidence, duration:Date.now() - (previous.startedAt || Date.now()), connected:!!previous.connected,
+        try { onEnd({reason, stage:previous.stage, providerEvent:previous.lastProviderEvent, providerCode:previous.providerCode,
+          connectionState:previous.connectionState, audioEvent:previous.lastAudioEvent, audioRecoveryCount:previous.audioRecoveryCount||0,
+          bargeIn:previous.bargeConfirmed===true, bargeReason:previous.bargeReason, outputResponseId:previous.outputResponseId,
+          outputMs:previous.outputStartedAt ? Math.max(0,(previous.outputEndedAt||Date.now())-previous.outputStartedAt) : 0,
+          actionQueue:previous.actionQueue?.length||0, actionQueueRejected:previous.queueRejected||0,
+          actionQueueMax:previous.maxActionQueue||0, actionQueueCompleted:previous.actionQueue?.completed||0,
+          actionQueueInvalidated:previous.actionQueue?.invalidated||0,
+          ...evidence, duration:Date.now() - (previous.startedAt || Date.now()), connected:!!previous.connected,
           online:navigator.onLine !== false, wentOffline:!!previous.wentOffline, audioRouteChanged:Date.now() - (previous.routeChangedAt || 0) < 8000}); } catch {}
       }
       stopSpeech();
@@ -1029,6 +1093,8 @@ window.RWLiveCoach = (() => {
         clearTimeout(previous.limitWarning);
         clearTimeout(previous.reconnectTimer);
         clearTimeout(previous.policyTimer);
+        clearTimeout(previous.bargeInTimer);
+        clearTimeout(previous.audioRecoveryTimer);
         previous.abort.abort();
         previous.stream?.getTracks().forEach(track => {try{track.stop();}catch{}});
         try{previous.events?.close();}catch{}
@@ -1053,27 +1119,74 @@ window.RWLiveCoach = (() => {
 
     function queueChangeTool(current,data) {
       if(call!==current||(!changeTurn&&!setCapture)||!current.events||!firstToolDelivery(current,data.call_id))return;
-      const interruption=current.interruption,input=current.lastInputItem;
-      const valid=()=>call===current&&current.interruption===interruption&&current.lastInputItem===input&&
-        !current.inputSpeech&&current.reconnectTimer==null&&!current.awaitingSpeech&&recoveryReply(current,data.response_id);
+      const interruption=current.interruption;
+      // A new utterance is not an interruption of an earlier delivered tool
+      // call. Fencing on lastInputItem discarded queued changes as soon as the
+      // athlete spoke again, which caused long confirmation conversations to
+      // stall. Network interruptions and an explicitly barged response still
+      // invalidate their work.
+      const valid=()=>call===current&&current.interruption===interruption&&
+        current.reconnectTimer==null&&!current.awaitingSpeech&&
+        (!data.response_id||current.bargedResponse!==data.response_id)&&recoveryReply(current,data.response_id);
       if(!valid())return;
-      const queue=current.actionQueue??=[];
-      if(queue.length>=6)return;
-      const source=input?["input",input]:(data.response_id?["response",data.response_id]:null);
-      queue.push({data,valid,source});
-      if(!current.actionsDraining)void drainChangeTools(current);
+      const source=data.response_id?["response",data.response_id]:(current.lastInputItem?["input",current.lastInputItem]:null);
+      const Q=window.RWCoachVoiceGuard?.ActionQueue;
+      const queue=current.actionQueue??=Q?new Q(LIVE_ACTION_QUEUE_MAX):[];
+      const job={data,valid,source};
+      const prioritizeConfirmation=data.name==="beyondrep_confirm"&&current.pendingToolReview;
+      const queued=prioritizeConfirmation&&typeof queue.unshift==="function"?queue.unshift(job):queue.push(job);
+      if(!queued){
+        current.queueRejected=(current.queueRejected||0)+1;
+        current.stage="action-queue-full";
+        try{traceEvent?.("Coach action queue","rejected",data.name,"Too many changes are already waiting; no change was saved.");}catch{}
+        try{current.events.send(JSON.stringify({type:"conversation.item.create",item:{type:"function_call_output",call_id:data.call_id,output:JSON.stringify({say:"I’m still processing the earlier changes. This request was not saved; please repeat it after the pending changes finish.",saved:false,awaitingAnswer:false})}}));}catch{}
+        return;
+      }
+      current.maxActionQueue=Math.max(current.maxActionQueue||0,queue.length);
+      if(!current.actionsDraining&&!current.inputSpeech)void drainChangeTools(current);
     }
     async function drainChangeTools(current){
       current.actionsDraining=true;
       let response=null;
       try {
         while(call===current&&current.actionQueue?.length){
-          const job=current.actionQueue.shift();
-          if(job.valid()&&await runChangeTool(current,job.data,job.valid,job.source))response=job;
+          if(current.inputSpeech||current.awaitingSpeech)break;
+          const job=current.actionQueue.peek?.()||current.actionQueue[0];
+          if(!job)break;
+          if(current.pendingToolReview&&job.data.name!=="beyondrep_confirm")break;
+          current.actionQueue.shift();
+          if(!job.valid()){
+            if(typeof current.actionQueue.invalidated==="number")current.actionQueue.invalidated++;
+            continue;
+          }
+          if(await runChangeTool(current,job.data,job.valid,job.source)){
+            response=job;
+            if(typeof current.actionQueue.completed==="number")current.actionQueue.completed++;
+            // A proposed change is a deliberate pause point. Keep later mutations
+            // ordered behind it, but allow a confirmation to jump ahead so a
+            // rapid follow-up cannot strand the review at the head of the queue.
+            if(current.pendingToolReview&&job.data.name!=="beyondrep_confirm"){
+              const waiting=Array.isArray(current.actionQueue.items)?current.actionQueue.items:current.actionQueue;
+              if(Array.isArray(waiting)&&waiting.length>1){
+                const confirmations=waiting.filter(item=>item?.data?.name==="beyondrep_confirm");
+                if(confirmations.length){
+                  const remainder=waiting.filter(item=>item?.data?.name!=="beyondrep_confirm");
+                  if(Array.isArray(current.actionQueue.items)) current.actionQueue.items=[...confirmations,...remainder];
+                  else current.actionQueue.splice(0,waiting.length,...confirmations,...remainder);
+                }
+              }
+              break;
+            }
+          }
         }
         // Ack each tool separately, but let the model give one compact reply.
         if(response?.valid())current.events.send(JSON.stringify({type:"response.create"}));
-      }catch{}finally{current.actionsDraining=false;}
+      }catch{}finally{
+        current.actionsDraining=false;
+        const next=current.actionQueue?.peek?.()||current.actionQueue?.[0];
+        if(call===current&&!current.inputSpeech&&!current.awaitingSpeech&&next?.data?.name==="beyondrep_confirm")
+          void drainChangeTools(current);
+      }
     }
     async function runChangeTool(current, data, valid, source) {
       const ledger = current.ledger;
@@ -1108,6 +1221,8 @@ window.RWLiveCoach = (() => {
             result={text:"Nothing was saved. Wait for a new answer to the review.",pending:true};
           else result=await changeTurn(words,{confirm:confirming});
           if(!confirming&&valid()&&result?.pending)current.proposalSource=source;
+          if(confirming&&result?.pending!==true)current.pendingToolReview=false;
+          else if(!confirming)current.pendingToolReview=result?.pending===true;
         }
       } catch { result = null; }
       if (!valid()) return false;
@@ -1230,8 +1345,9 @@ window.RWLiveCoach = (() => {
       audio.muted = false;
       const selected = selection();
       const VG = window.RWCoachVoiceGuard;
-      const current = {abort:new AbortController(), greet:!greeted, startedAt:Date.now(),toolCalls:new Set(),seenResponses:new Set(),seenTranscripts:new Set(),
+      const current = {abort:new AbortController(), greet:!greeted, startedAt:Date.now(),stage:"created",toolCalls:new Set(),seenResponses:new Set(),seenTranscripts:new Set(),
         ledger:VG?.ToolCallLedger ? new VG.ToolCallLedger() : null,
+        queueRejected:0,maxActionQueue:0,
         rolloverCount,
         interruption:0,requiresRememberedLive:!explicitConsent};
       try{window.RWCoachAudioSession?.shared?.acquire?.("live_voice","live_voice",{duck:false,force:true});}catch{}
@@ -1248,6 +1364,7 @@ window.RWLiveCoach = (() => {
       navigator.mediaDevices?.addEventListener?.("devicechange", route);
       current.abort.signal.addEventListener?.("abort", () => { window.removeEventListener?.("offline", offline); window.removeEventListener?.("online", online); navigator.mediaDevices?.removeEventListener?.("devicechange", route); });
       call = current;
+      current.stage="starting";
       current.timeout = setTimeout(() => {
         if (call === current) stop("The voice connection timed out. Try again.", "connect-timeout");
       }, 30000);
@@ -1304,6 +1421,7 @@ window.RWLiveCoach = (() => {
           return;
         }
         current.stream = stream;
+        current.stage="microphone-ready";
         const inputTracks = stream.getAudioTracks();
         const stopIfMicrophoneEnded = () => {
           if (call === current && !inputTracks.some(track => track.readyState !== "ended"))
@@ -1314,6 +1432,7 @@ window.RWLiveCoach = (() => {
         stopIfMicrophoneEnded();
         if (call !== current) return;
         status.textContent = "Connecting to your coach…";
+        current.stage="peer-connecting";
         const peer = current.peer = new RTCPeerConnection();
         const events = current.events = peer.createDataChannel("oai-events");
         peer.ontrack = ({track, streams}) => {
@@ -1323,11 +1442,12 @@ window.RWLiveCoach = (() => {
         };
         peer.onconnectionstatechange = () => {
           if (call !== current) return;
+          current.connectionState=peer.connectionState;
           if (peer.connectionState === "failed" || peer.connectionState === "closed") {
             stop("The voice connection dropped. Tap Start to reconnect. Repeat anything Coach didn’t answer.", "peer-failed");
             return;
           }
-          if (peer.connectionState === "disconnected") interrupt(current);
+          if (peer.connectionState === "disconnected") { current.stage="peer-disconnected"; interrupt(current); }
           else restoreConnection(current);
         };
         events.onclose = () => {
@@ -1336,6 +1456,7 @@ window.RWLiveCoach = (() => {
         events.onopen = () => {
           if (call !== current) return;
           current.connected = true;
+          current.stage="connected";
           clearTimeout(current.timeout);
           if(endIfEmergencyPaused(current))return;
           scheduleLivePolicyCheck(current);
@@ -1378,6 +1499,7 @@ window.RWLiveCoach = (() => {
           let data;
           try { data = JSON.parse(event.data); } catch { return; }
           if(typeof data?.type !== "string") return;
+          current.lastProviderEvent=data.type.slice(0,80);
           const recovery = current.recovery;
           if(data.type === "response.created") {
             const id = data.response?.id;
@@ -1420,42 +1542,42 @@ window.RWLiveCoach = (() => {
               } else return;
             }
             if((data.type.startsWith("output_audio_buffer.") || data.type === "response.output_audio_transcript.done" ||
-                data.type === "response.audio_transcript.done") && !recoveryReply(current,data.response_id)) return;
+                data.type === "response.audio_transcript.done" || data.type === "response.output_audio_transcript.delta" ||
+                data.type === "response.audio_transcript.delta") && !recoveryReply(current,data.response_id)) return;
           }
           switch (data.type) {
             case "input_audio_buffer.speech_started":
               current.lastInputItem = data.item_id;
               current.inputSpeech = true;
               current.speechHandoffUntil = 0;
-              // Guard against speaker-echo self-cancellation (first 350ms) and brief gym noise (<220ms):
-              // only barge in and cancel active Coach speech if the user keeps speaking past the debounce window.
-              if (current.outputSpeech) {
-                current.outputSpeech = false;
-                current.bargePaused = true;
-                current.bargedResponse = current.outputResponseId;
-                try { audio.pause(); } catch {}
-                try { window.RWCoachAudioSession?.shared?.endSpeaking?.("live_voice"); } catch {}
-                if (current.events?.readyState === "open" && current.activeResponseId && current.activeResponseId === current.outputResponseId) {
-                  const response_id = current.activeResponseId;
-                  current.activeResponseId = null; // one cancel per response; queued audio can outlive generation
-                  try { current.events.send(JSON.stringify({type:"response.cancel", response_id})); } catch {}
-                }
-              }
+              current.stage="input-vad";
+              clearTimeout(current.bargeInTimer);
+              current.bargeCandidate={itemId:data.item_id,startedAt:Date.now(),ready:false};
+              current.bargeInTimer=setTimeout(()=>{
+                if(call===current&&current.bargeCandidate){current.bargeCandidate.ready=true;current.stage="input-candidate";}
+              },LIVE_BARGE_DEBOUNCE_MS);
+              // speech_started is only an acoustic hint. Do not cancel Coach
+              // here: speaker echo and short gym noise commonly trigger it.
+              // Cancellation happens after a validated transcript below.
               status.textContent = "Listening…";
               break;
             case "input_audio_buffer.speech_stopped":
               if (current.bargeInTimer) { clearTimeout(current.bargeInTimer); current.bargeInTimer = null; }
               if (!current.inputSpeech) break;
               current.inputSpeech = false;
+              if(current.bargeCandidate)current.bargeCandidate.stoppedAt=Date.now();
               current.speechStoppedAt = Date.now();
               current.speechHandoffUntil = current.speechStoppedAt + RECENT_SPEECH_MS;
               status.textContent = "Coach is thinking…";
+              if(!current.actionsDraining)void drainChangeTools(current);
               break;
             case "output_audio_buffer.started":
               if(current.bargePaused && (current.inputSpeech || !data.response_id || data.response_id===current.bargedResponse))break;
               if (current.outputSpeech && (!recovery || current.outputResponseId === data.response_id)) break;
               current.outputStartedAt = Date.now();
               current.outputResponseId = data.response_id;
+              current.outputTranscript="";
+              current.stage="speaking";
               if (current.speechStoppedAt) {
                 try { window.RWCoachAudioSession?.shared?.recordLatency?.("speechToReply", Date.now() - current.speechStoppedAt); } catch {}
                 current.speechStoppedAt = 0;
@@ -1477,6 +1599,8 @@ window.RWLiveCoach = (() => {
             case "output_audio_buffer.stopped":
               if (!current.outputSpeech || (recovery && current.outputResponseId !== data.response_id)) break;
               current.outputSpeech = false;
+              current.outputEndedAt=Date.now();
+              current.stage="connected";
               try { window.RWCoachAudioSession?.shared?.endSpeaking?.("live_voice"); } catch {}
               startIdleCountdown(current);
               status.textContent = "Connected. Ask a follow-up anytime.";
@@ -1484,17 +1608,23 @@ window.RWLiveCoach = (() => {
             case "output_audio_buffer.cleared":
               if(!recovery || current.outputResponseId === data.response_id) {
                 current.outputSpeech = false;
+                current.outputEndedAt=Date.now();
                 try { window.RWCoachAudioSession?.shared?.endSpeaking?.("live_voice"); } catch {}
               }
               break;
             // RW-09.02: keep what the coach said (the transcript comes with the audio at no extra cost) so a
             // reconnect can pick up the conversation.
+            case "response.output_audio_transcript.delta": case "response.audio_transcript.delta":
+              if(typeof data.delta === "string" && (!data.response_id || data.response_id===current.outputResponseId))
+                current.outputTranscript=(current.outputTranscript||"")+data.delta;
+              break;
             case "response.output_audio_transcript.done": case "response.audio_transcript.done": {
               const identity=data.item_id||data.response_id;
               const key=identity?String(identity)+":"+String(data.output_index??0)+":"+String(data.content_index??0):null;
               current.seenOutputTranscripts ||= new Set();
               if(key&&current.seenOutputTranscripts.has(key))break;
               if(key){current.seenOutputTranscripts.add(key);if(current.seenOutputTranscripts.size>100)current.seenOutputTranscripts.delete(current.seenOutputTranscripts.values().next().value);}
+              if(typeof data.transcript === "string" && (!current.outputTranscript || current.outputTranscript.length < data.transcript.length))current.outputTranscript=data.transcript;
               actualRealtimeTurn("assistant",data.transcript);
               remember("assistant", data.transcript); saveTranscript("assistant",data.transcript,data.response_id); break;
             }
@@ -1505,8 +1635,10 @@ window.RWLiveCoach = (() => {
               const slot = history.find(t => t.itemId && t.itemId === data.item_id);
               const text = typeof data.transcript === "string" ? data.transcript.trim().slice(0,1200) : "";
               const VG = window.RWCoachVoiceGuard;
-              const lastAssistant = history.slice().reverse().find(t => t.role === "assistant")?.content || "";
-              if (text && VG && (!VG.usableVoiceTranscript(text) || VG.isPlaybackEcho(text, lastAssistant))) break;
+              if (text && current.bargeCandidate && current.outputSpeech && reviewBargeTranscript(current,text)) {
+                current.bargeCandidate=null;
+              } else if (text && VG && (!VG.usableVoiceTranscript(text) || VG.isPlaybackEcho(text,outputText(current)))) break;
+              if(current.bargeCandidate){current.bargeCandidate=null;clearTimeout(current.bargeInTimer);current.bargeInTimer=null;}
               if (text) {
                 startIdleCountdown(current);
                 actualRealtimeTurn("user",data.transcript);
@@ -1516,6 +1648,7 @@ window.RWLiveCoach = (() => {
               }
               else { remember("user", text); saveTranscript("user",text,data.item_id); }
               if(slot) saveTranscript("user",text,data.item_id);
+              if(!current.actionsDraining)void drainChangeTools(current);
               break;
             }
             // Coach-modification directive: the model passes words back; the app validates, proposes and saves.
@@ -1523,6 +1656,8 @@ window.RWLiveCoach = (() => {
               // Generation can finish between the local cancel and the server receiving it.
               // This is a harmless acknowledgement race, not a lost session.
               if (data.error?.code === "response_cancel_not_active") break;
+              current.providerCode=typeof data.error?.code === "string" ? data.error.code.slice(0,40) : "";
+              current.stage="provider-error";
               stop("The voice service ended the conversation. Try again.", "provider-error", {providerCode:typeof data.error?.code === "string" ? data.error.code.slice(0, 40) : ""}); break;
           }
         };

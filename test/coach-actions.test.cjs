@@ -487,6 +487,23 @@ test("shortening generated plans preserves the primary lift and cannot approve a
   assert.deepEqual(input.blocks[0].days[0].items,[lift,accessory,interval]);
 });
 
+test("a maximum session time reclaims excessive accessory rest before removing feasible work", () => {
+  const input = {id:"p", weeksTotal:1, blocks:[{weeks:[1], days:[{dow:1, name:"Upper body", items:[
+    {exId:"barbell-bench-press", kind:"main", sets:3, reps:"5–8", rest:180},
+    {exId:"dumbbell-curl", kind:"strength", sets:6, reps:"10–12", rest:600},
+    {exId:"spin-bike-intervals", kind:"cardio", sets:1, reps:"20 min", rest:0},
+  ], phaseTargets:{version:1, warmup:8, cooldown:5}}]}]};
+  const result = C.planShorten(input, {minutes:60, currentWeek:1}, LIB);
+  assert.ok(result.next, JSON.stringify(result));
+  const day = result.next.blocks[0].days[0];
+  assert.ok(C.estimateDayMinutes(day) <= 60);
+  assert.equal(day.items[0].sets, 3, "the primary lift keeps its prescribed sets");
+  const curl = day.items.find(item => item.exId === "dumbbell-curl");
+  assert.ok(curl, "feasible accessory work is retained");
+  assert.equal(curl.rest, 90, "avoidable accessory recovery is shortened before volume is discarded");
+  assert.ok(curl.sets >= 2 && curl.sets < 6, "only the necessary accessory set reduction is made");
+});
+
 test("turns a five-day program into four days and keeps every main lift", () => {
   assert.deepEqual(C.parseDays("Change my five-day workout program to four days"), {days:4, from:5});
   const four = C.planDays(program(), {days:4, currentWeek:1}, LIB);

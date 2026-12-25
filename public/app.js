@@ -14067,7 +14067,14 @@ function checkStoredTotals() {
 function noteVoiceEnd(evidence) {
   const cause = RWIncidents?.classifyCutoff({...evidence, jsError:!!lastErrorCode && Date.now() - incidentLast.at < 5000 && incidentLast.key.startsWith("app.")});
   if (!cause) return;
-  noteIncident("voice.cutoff", {...cause, reason:evidence.reason, duration:evidence.duration, outcome:evidence.reason,
+  noteIncident("voice.cutoff", {...cause, reason:evidence.reason, terminationReason:evidence.reason,
+    stage:evidence.stage, providerEvent:evidence.providerEvent, providerCode:evidence.providerCode,
+    providerStatus:evidence.providerStatus, connectionState:evidence.connectionState,
+    audioEvent:evidence.audioEvent, bargeIn:evidence.bargeIn, bargeReason:evidence.bargeReason,
+    outputMs:evidence.outputMs, audioRecoveryCount:evidence.audioRecoveryCount,
+    actionQueue:evidence.actionQueue, actionQueueRejected:evidence.actionQueueRejected,
+    actionQueueMax:evidence.actionQueueMax, actionQueueCompleted:evidence.actionQueueCompleted,
+    actionQueueInvalidated:evidence.actionQueueInvalidated, duration:evidence.duration, outcome:evidence.reason,
     route:evidence.audioRouteChanged ? "changed" : "", detail:[evidence.reason, evidence.providerStatus, evidence.providerCode, evidence.detail].filter(Boolean).join(" ")});
 }
 function backupStatus() {
@@ -23655,8 +23662,25 @@ async function coachRunToolAction(c){
   }
   else await coachPost(null,"Coach asked for an action the app doesn’t have. Nothing changed for it.");
 }
+const COACH_ACTION_QUEUE_MAX=128;
 async function coachRunToolActions(calls){
-  coachToolQueue={rest:calls.filter(c=>c.tool!=="read").slice(0,5),at:Date.now(),draining:false};
+  const incoming=calls.filter(c=>c.tool!=="read");
+  if(!incoming.length)return;
+  if(coachToolQueue){
+    const room=Math.max(0,COACH_ACTION_QUEUE_MAX-coachToolQueue.rest.length);
+    coachToolQueue.rest.push(...incoming.slice(0,room));
+    if(incoming.length>room){
+      coachToolQueue.rejected=(coachToolQueue.rejected||0)+(incoming.length-room);
+      try{noteIncident("coach.action_queue_full",{op:"coach.tool.queue",outcome:"rejected",cause:"capacity",class:"confirmed",detail:`${incoming.length-room} action(s) were not accepted`});}catch{}
+      await coachPost(null,"I’m still processing the earlier changes. Some later requests were not saved; please repeat them after the pending changes finish.");
+    }
+  }else{
+    coachToolQueue={rest:incoming.slice(0,COACH_ACTION_QUEUE_MAX),at:Date.now(),draining:false,rejected:Math.max(0,incoming.length-COACH_ACTION_QUEUE_MAX)};
+    if(incoming.length>COACH_ACTION_QUEUE_MAX){
+      try{noteIncident("coach.action_queue_full",{op:"coach.tool.queue",outcome:"rejected",cause:"capacity",class:"confirmed",detail:`${incoming.length-COACH_ACTION_QUEUE_MAX} action(s) were not accepted`});}catch{}
+      await coachPost(null,"I’m still processing the earlier changes. Some later requests were not saved; please repeat them after the pending changes finish.");
+    }
+  }
   await coachRunToolNext();
 }
 async function coachRunToolNext(){
@@ -26483,7 +26507,9 @@ async function coachVoiceTurn(words, {confirm = false, temporaryGym, localOnly =
   if(stationHint)return {text:stationHint,saved:false};
   if(coachOverallFeedbackRequested(words))return {text:coachPrivateFeedbackHint,saved:false};
   const t = RWCoachActions.normalize(words), parsed = RWGuided.parse(words);
-  if(coachToolQueue&&coachApprovalDirection(t,parsed)!=="confirm")coachToolQueue=null;
+  // Accepted Coach actions remain ordered across voice turns. Explicit
+  // cancellation or a terminal tool failure is responsible for clearing the
+  // queue; an ordinary new request must not silently erase prior work.
   const yes = parsed.type === "confirm" || /^(?:yes|yeah|yep|sure|ok|okay|do it|go ahead|apply it|save it|sounds good)\b/.test(t);
   const no = parsed.type === "cancel" || /^(?:no|nope|cancel|never ?mind|don't|leave it|stop)\b/.test(t);
   const pending = pendingCoachChange();
@@ -31515,8 +31541,8 @@ async function askUnwatched(q,{typedHere=false}={}) {
     }
   }
   if(!waiting&&route()!=="coach"&&await handleCoachLibraryRequest(q))return;
-  // A new request (not a yes/no) drops any of the AI's actions still waiting their turn.
-  if(!coachToolRun&&coachToolQueue&&coachApprovalDirection(RWCoachActions.normalize(q),RWGuided.parse(q)) !== "confirm")coachToolQueue=null;
+  // Keep accepted tool work ordered across new requests. It pauses at a
+  // pending review and resumes after that review is resolved.
   if(route()==="coach"&&!coachIntentDepth&&!pendingCoachChange()&&!cloudCoachUsable()){
     const early=coachIntentClassify(q);
     if(early&&(COACH_EARLY_INTENTS.has(early.intent)||early.action==="correct_last"||COACH_PLAN_INTENTS.has(early.intent)||early.intent==="next_info"&&early.read)&&await coachIntentTyped(q))return;

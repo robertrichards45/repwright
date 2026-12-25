@@ -18,6 +18,15 @@ test('model actions wait for an auto-saved change receipt before running the nex
   await ctx.coachRunToolActions([command('first'),command('second')]);
   assert.deepEqual(calls,['start first','finish first','start second','finish second']);
 });
+test('sustained Coach action batches of 5, 10, 15, 25, 50 and 100 are retained and drained in order',async()=>{
+  const calls=[],ctx=harness(async(text)=>{calls.push(text);});
+  for(const count of [5,10,15,25,50,100]){
+    const expected=Array.from({length:count},(_,i)=>`batch-${count}-${i}`);
+    await ctx.coachRunToolActions(expected.map(command));
+    assert.deepEqual(calls.splice(0),expected);
+  }
+  assert.equal(ctx.queued(),0);
+});
 test('an interrupted tool queue cannot run its next action after the in-flight write resolves',async()=>{
   const calls=[], ctx=harness(async(text,runner)=>{calls.push(text);runner.stopQueued();});
   await ctx.coachRunToolActions([command('first'),command('stale')]);
