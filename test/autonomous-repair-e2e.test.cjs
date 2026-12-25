@@ -9,7 +9,7 @@ const { spawn } = require("node:child_process");
 
 const D = require("../public/diagnostics.js");
 const { createOwnerAutomationStore } = require("../owner-automation-store");
-const { createRepairPipeline, ELIGIBLE_CODES, classifyVersionStatus } = require("../repair-manager");
+const { createRepairPipeline, createGitHubRepairAdapter, ELIGIBLE_CODES, classifyVersionStatus } = require("../repair-manager");
 const { CODEX_AUDIT_FINDINGS, runAutomatedRepairAgent, runNodeTest } = require("../repair-agent");
 
 function makeTmpDir(prefix = "rw-repair-e2e-") {
@@ -554,6 +554,20 @@ test("pending confirmed autonomous defects are dispatched by the durable repair 
   } finally {
     fs.rmSync(diagDir, { recursive: true, force: true });
   }
+});
+
+test("GitHub repair dispatch falls back to repository_dispatch when workflow dispatch is forbidden", async () => {
+  const calls = [];
+  const adapter = createGitHubRepairAdapter({ token: "test-token", repo: "owner/repo", fetchFn: async (url, options) => {
+    calls.push({ url, options });
+    const status = calls.length === 1 ? 403 : 204;
+    return { ok: status >= 200 && status < 300, status, async json() { return status === 403 ? { message: "Resource not accessible by personal access token" } : {}; } };
+  } });
+  const result = await adapter.dispatchWorkflow({ inputs: { job_id: "queued-job", issue_code: "coach.capability_gap", feature: "coach" } });
+  assert.equal(result.ok, true);
+  assert.equal(result.transport, "repository_dispatch");
+  assert.match(calls[0].url, /actions\/workflows\/autonomous-repair-live\.yml\/dispatches$/);
+  assert.match(calls[1].url, /\/dispatches$/);
 });
 
 test("Developer Report an Issue: Friday missed-cardio submission, dedupe, dispatch, HTTP auth, and auto-triggers", async () => {

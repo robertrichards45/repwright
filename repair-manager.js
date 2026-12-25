@@ -189,7 +189,7 @@ function createGitHubRepairAdapter({
     },
     async dispatchWorkflow({ workflow = "autonomous-repair-live.yml", ref = "main", inputs = {} }) {
       const res = await gh("POST", `/actions/workflows/${workflow}/dispatches`, { ref, inputs });
-      if (!res.ok && workflow === "autonomous-repair-live.yml" && res.status === 422) {
+      if (!res.ok && workflow === "autonomous-repair-live.yml" && [403, 404, 422].includes(res.status)) {
         const fallback = await gh("POST", "/dispatches", { event_type: "autonomous-repair", client_payload: inputs });
         if (fallback.ok) return { ok: true, workflow, ref, runId: `repository-dispatch-${Date.now()}`, transport: "repository_dispatch" };
       }
