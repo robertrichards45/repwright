@@ -266,16 +266,21 @@ function createOpenAIPatchStrategy({ apiKey = "", fetchFn = typeof fetch === "fu
     if (result.operations.some(operation => !isAllowedRepairPath(operation.path, result.regressionTest))) return { ok: false, error: "Repair agent attempted to change verification code or an out-of-scope path." };
     const touched = new Set();
     try {
+      const staged = new Map();
       for (const operation of result.operations) {
         const target = safePath(repoRoot, operation.path);
         if (!target || typeof operation.search !== "string" || typeof operation.replace !== "string") throw new Error("unsafe operation");
         const exists = fs.existsSync(target.abs);
         if (!exists && !(target.rel.startsWith("test/") && operation.search === "")) throw new Error("missing target");
-        const current = exists ? fs.readFileSync(target.abs, "utf8") : "";
+        const current = staged.has(target.rel) ? staged.get(target.rel) : exists ? fs.readFileSync(target.abs, "utf8") : "";
         if (operation.search && current.split(operation.search).length - 1 !== 1) throw new Error("search did not match exactly once");
-        fs.mkdirSync(path.dirname(target.abs), { recursive: true });
-        fs.writeFileSync(target.abs, operation.search ? current.replace(operation.search, operation.replace) : operation.replace, "utf8");
+        staged.set(target.rel, operation.search ? current.replace(operation.search, operation.replace) : operation.replace);
         touched.add(target.rel);
+      }
+      for (const [rel, content] of staged) {
+        const target = safePath(repoRoot, rel);
+        fs.mkdirSync(path.dirname(target.abs), { recursive: true });
+        fs.writeFileSync(target.abs, content, "utf8");
       }
     } catch (error) {
         return { ok: false, error: `Generated repair operations failed exact-match validation (${touched.size} applied before failure).` };
