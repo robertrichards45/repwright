@@ -23736,7 +23736,7 @@ async function coachWriteNutritionTargets(expected,next){
 }
 // Runs the AI's action calls in order after its reply is saved. Each call's own messages are the only success claims.
 // An action that waits for a yes holds the rest until it's confirmed or cancelled, so each "yes" answers one review.
-let coachToolQueue=null;
+let coachToolQueue=null, coachConfirmInFlight=null;
 async function coachRunToolAction(c){
   if(c.tool==="food_log")await coachToolFoodLog(c);
   else if(c.tool==="setting")await coachToolSetting(c);
@@ -24625,6 +24625,10 @@ async function confirmCoachChange(id, trusted=false) {
 async function confirmCoachChangeOnce(id, trusted=false) {
   const message = CHAT.find(m => m.change?.id === id), handler = coachChangeHandlers.get(id);
   if (!message || !handler) { toast("That suggestion has expired. Ask Coach again."); return {ok:false}; }
+  if (coachConfirmInFlight && !coachConfirmInFlight.settled) {
+    toast("An earlier change is still finishing or reconciling. Wait a moment before confirming another.");
+    return {ok:false, reason:"reconciling"};
+  }
   if (message.change.status !== "pending" || coachChangeBusy || message.change.rankedSubstitute&&!trusted) return {ok:false};
   // While a warning sign is held, no Coach change to the workout or plan is applied, whoever proposed it and whether or
   // not it adds training (a review card is the AI's legacy change path too). Finish and pause stay available on Train.
@@ -24643,26 +24647,67 @@ async function confirmCoachChangeOnce(id, trusted=false) {
   };
   const correlationId = `cc-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
   const approvedAt = Date.now();
-  const timing = { correlationId, approvedAt, execStartAt: approvedAt, persistEndAt: null, verifyEndAt: null, totalMs: null };
+  const timing = { correlationId, approvedAt, execStartAt: approvedAt, persistEndAt: null, verifyEndAt: null, totalMs: null, mode: "normal", normalMs: null, recoveryMs: null };
   message.change.timing = timing;
   const timeoutMs = Number(window.__rwCoachConfirmTimeoutMs) > 0 ? Number(window.__rwCoachConfirmTimeoutMs) : 20000;
+  const abortController = typeof AbortController === "function" ? new AbortController() : null;
+  const inFlight = { id, correlationId, settled: false, timedOut: false, at: approvedAt };
+  coachConfirmInFlight = inFlight;
   coachChangeBusy = true;
   message.change.status = "saving";
   if (route() === "coach") render();
   let result, timeoutId;
+  const applyPromise = Promise.resolve().then(() => handler.apply(id, { correlationId, signal: abortController?.signal }));
+  applyPromise.then(
+    lateResult => {
+      inFlight.settled = true;
+      if (coachConfirmInFlight === inFlight) coachConfirmInFlight = null;
+      if (!inFlight.timedOut) return;
+      coachChangeBusy = false;
+      const lateElapsedMs = Date.now() - approvedAt;
+      diagRecord("coach.confirm_late_settle", { op: "coach-change", correlationId, lateOk: !!lateResult?.ok, elapsedMs: lateElapsedMs });
+      if (lateResult?.ok) {
+        message.change.status = "reconciled";
+        if (lateResult.undo) message.change.undo = lateResult.undo;
+        void coachPost(null, `Earlier change (“${message.change.title}”) finished saving in the background. Check your workout or plan to confirm.`);
+      }
+    },
+    () => {
+      inFlight.settled = true;
+      if (coachConfirmInFlight === inFlight) coachConfirmInFlight = null;
+      if (inFlight.timedOut) {
+        coachChangeBusy = false;
+        diagRecord("coach.confirm_late_error", { op: "coach-change", correlationId, elapsedMs: Date.now() - approvedAt });
+      }
+    }
+  );
   try {
     result = await Promise.race([
-      Promise.resolve().then(() => handler.apply(id)),
+      applyPromise.then(r => {
+        if (!inFlight.timedOut) inFlight.settled = true;
+        return r;
+      }),
       new Promise(resolve => {
         timeoutId = setTimeout(() => {
+          inFlight.timedOut = true;
+          try { abortController?.abort("confirm_timeout"); } catch {}
           diagRecord("coach.confirm_timeout", { op: "coach-change", correlationId, elapsedMs: Date.now() - approvedAt, class: "confirmed" });
           resolve({ ok: false, reason: "timeout", message: "The change took too long to confirm. Check your workout or plan before trying again." });
         }, timeoutMs);
       }),
     ]);
   }
-  catch (error) { console.warn("Coach change failed", error?.name || "error"); result = {ok:false, message:"The change couldn’t be written on this device."}; }
-  finally { clearTimeout(timeoutId); coachChangeBusy = false; timing.persistEndAt = Date.now(); }
+  catch (error) {
+    inFlight.settled = true;
+    console.warn("Coach change failed", error?.name || "error");
+    result = {ok:false, message:"The change couldn’t be written on this device."};
+  }
+  finally {
+    clearTimeout(timeoutId);
+    if (!inFlight.timedOut && coachConfirmInFlight === inFlight) coachConfirmInFlight = null;
+    coachChangeBusy = false;
+    timing.persistEndAt = Date.now();
+  }
   // Verified action execution: a program change is read back from storage independently before Coach says "Saved".
   if (result?.ok && result.undo?.type === "program" && result.undo.programId) {
     let stored = null;
@@ -24680,6 +24725,8 @@ async function confirmCoachChangeOnce(id, trusted=false) {
   if (result?.ok) {
     timing.verifyEndAt = Date.now();
     timing.totalMs = timing.verifyEndAt - timing.approvedAt;
+    timing.mode = "normal";
+    timing.normalMs = timing.totalMs;
     message.change.status = "saved";
     if (coachCapture) coachCapture.saved = true;
     if (result.undo) message.change.undo = result.undo;
@@ -24695,6 +24742,10 @@ async function confirmCoachChangeOnce(id, trusted=false) {
     if(result?.reason==="unverified"||result?.reason==="timeout"){
       timing.verifyEndAt = Date.now();
       timing.totalMs = timing.verifyEndAt - timing.approvedAt;
+      if (result.reason === "timeout") {
+        timing.mode = "emergency_timeout";
+        timing.recoveryMs = timing.totalMs;
+      }
       noteIncident(result.reason==="timeout"?"coach.confirm_timeout":"save.unverified",{op:"coach-change",detail:result.reason==="timeout"?"Confirmation timed out waiting for persistence.":"Readback did not verify the saved change."});
       message.change.status="unverified";
       coachChangeHandlers.delete(id);

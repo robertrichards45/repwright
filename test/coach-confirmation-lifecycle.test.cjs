@@ -17,7 +17,7 @@ function extractRange(src, startMarker, endMarker) {
 }
 
 function buildConfirmationHarness() {
-  const queueSlice = extractRange(appJs, "let coachToolQueue=null;", "// Hybrid model routing");
+  const queueSlice = extractRange(appJs, "let coachToolQueue=null, coachConfirmInFlight=null;", "// Hybrid model routing");
   const confirmSlice = extractRange(appJs, "async function offerCoachChange(q, proposal, apply, say = null)", "async function undoCoachChange(id)");
 
   const posts = [];
@@ -28,7 +28,7 @@ function buildConfirmationHarness() {
   let idSeq = 0;
 
   const ctx = {
-    Date, Math, JSON, Array, Object, Number, String, Boolean, Promise, Map, Set, console, setTimeout, clearTimeout,
+    Date, Math, JSON, Array, Object, Number, String, Boolean, Promise, Map, Set, AbortController, console, setTimeout, clearTimeout,
     window: { __rwCoachConfirmTimeoutMs: 60 },
     CHAT: [],
     S: { settings: { coachAutoApply: false } },
@@ -82,7 +82,9 @@ test("confirmation lifecycle records correlationId, stage timings, handles dupli
   assert.equal(r1.ok, true);
   assert.equal(ctx.CHAT.at(-2).change.status, "saved");
   assert.match(ctx.CHAT.at(-2).change.timing.correlationId, /^cc-/);
-  assert.equal(typeof ctx.CHAT.at(-2).change.timing.totalMs, "number");
+  assert.equal(ctx.CHAT.at(-2).change.timing.mode, "normal");
+  assert.equal(typeof ctx.CHAT.at(-2).change.timing.normalMs, "number");
+  assert.equal(ctx.CHAT.at(-2).change.timing.recoveryMs, null);
   assert.equal(ctx.coachChangeBusy, false);
 
   // 2. Duplicate confirmation is rejected cleanly without double execution
@@ -98,16 +100,40 @@ test("confirmation lifecycle records correlationId, stage timings, handles dupli
   assert.equal(ctx.ctxGetQueue(), null);
   assert.equal(ctx.CHAT.find(m => m.change?.id === id2).change.status, "cancelled");
 
-  // 4. Stalled apply hits bounded timeout, resets coachChangeBusy, and marks unverified instead of hanging
-  await ctx.offerCoachChange("stall", { title: "Stalled write", scopeLabel: "Plan", rows: [] }, () => new Promise(() => {}));
+  // 4. Stalled apply hits bounded timeout, aborts signal, fences concurrent confirmations, and reconciles on late settle
+  let releaseLate, capturedSignal;
+  await ctx.offerCoachChange("stall", { title: "Stalled write", scopeLabel: "Plan", rows: [] }, (_id, opts) => {
+    capturedSignal = opts?.signal;
+    return new Promise(resolve => { releaseLate = resolve; });
+  });
   const id3 = ctx.CHAT.findLast(m => m.change?.status === "pending").change.id;
   const r3 = await ctx.confirmCoachChange(id3);
   assert.equal(r3.ok, false);
   assert.equal(r3.reason, "timeout");
+  assert.equal(capturedSignal?.aborted, true);
   assert.equal(ctx.coachChangeBusy, false);
   assert.equal(ctx.CHAT.find(m => m.change?.id === id3).change.status, "unverified");
+  assert.equal(ctx.CHAT.find(m => m.change?.id === id3).change.timing.mode, "emergency_timeout");
+  assert.equal(typeof ctx.CHAT.find(m => m.change?.id === id3).change.timing.recoveryMs, "number");
+  assert.equal(ctx.CHAT.find(m => m.change?.id === id3).change.timing.normalMs, null);
   assert.ok(incidents.some(i => i.code === "coach.confirm_timeout"));
   assert.ok(diags.some(d => d.code === "coach.confirm_timeout"));
+
+  // Concurrent confirmation is blocked while the timed-out operation is still settling
+  await ctx.offerCoachChange("concurrent", { title: "Concurrent change", scopeLabel: "Today", rows: [] }, async () => ({ ok: true, message: "Should wait" }));
+  const id4 = ctx.CHAT.findLast(m => m.change?.status === "pending").change.id;
+  const blocked = await ctx.confirmCoachChange(id4);
+  assert.equal(blocked.ok, false);
+  assert.equal(blocked.reason, "reconciling");
+
+  // Late settlement reconciles cleanly and unblocks subsequent confirmations
+  releaseLate({ ok: true, message: "Late finish" });
+  await new Promise(resolve => setTimeout(resolve, 15));
+  assert.equal(ctx.CHAT.find(m => m.change?.id === id3).change.status, "reconciled");
+  assert.ok(diags.some(d => d.code === "coach.confirm_late_settle" && d.detail.lateOk === true));
+
+  const r4 = await ctx.confirmCoachChange(id4);
+  assert.equal(r4.ok, true);
 });
 
 test("coachToolQueue executes 26 consecutive modifications without dropping or stalling", async () => {
