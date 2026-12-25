@@ -598,6 +598,41 @@ test("maintenance imports failed-repair labels into the failed lifecycle bucket"
   }
 });
 
+test("failed routine repairs retry only within the bounded attempt limit", async () => {
+  const diagDir = makeTmpDir("rw-failed-retry-");
+  const removed = [];
+  const dispatched = [];
+  const gh = {
+    configured: true,
+    async removeIssueLabel(payload) { removed.push(payload); return { ok: true }; },
+    async dispatchWorkflow(payload) { dispatched.push(payload); return { ok: true, runId: "retry-1" }; },
+    async createIssue() { return { ok: true, issueNumber: 1601 }; },
+  };
+  try {
+    const pipe = createRepairPipeline(diagDir, { github: gh, maxAttemptsPerIssue: 2 });
+    const created = await pipe.submitDeveloperIssue({ title: "Retryable confirmed defect", category: "coach", description: "Confirmed", autonomous: true, confirmed: true }, { autoDispatch: false });
+    const file = path.join(diagDir, "repair-pipeline.json");
+    const state = JSON.parse(fs.readFileSync(file, "utf8"));
+    state.jobs[created.jobId].state = "failed";
+    state.jobs[created.jobId].issueNumber = 1601;
+    state.jobs[created.jobId].attempts = 1;
+    fs.writeFileSync(file, JSON.stringify(state));
+    const retryPipe = createRepairPipeline(diagDir, { github: gh, maxAttemptsPerIssue: 2 });
+    const retry = await retryPipe.dispatchPendingRepairs();
+    assert.equal(retry.dispatchedCount, 1);
+    assert.equal(removed.length, 1);
+    assert.equal(dispatched.length, 1);
+    const noRetryState = JSON.parse(fs.readFileSync(file, "utf8"));
+    noRetryState.jobs[created.jobId].state = "failed";
+    noRetryState.jobs[created.jobId].attempts = 2;
+    fs.writeFileSync(file, JSON.stringify(noRetryState));
+    const exhaustedPipe = createRepairPipeline(diagDir, { github: gh, maxAttemptsPerIssue: 2 });
+    assert.equal((await exhaustedPipe.dispatchPendingRepairs()).attempted, 0);
+  } finally {
+    fs.rmSync(diagDir, { recursive: true, force: true });
+  }
+});
+
 test("Developer Report an Issue: Friday missed-cardio submission, dedupe, dispatch, HTTP auth, and auto-triggers", async () => {
   const diagDir = makeTmpDir("rw-dev-report-");
   try {

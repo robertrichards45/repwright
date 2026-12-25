@@ -187,6 +187,12 @@ function createGitHubRepairAdapter({
       if (!res.ok) return res;
       return { ok: true, commentUrl: res.data?.html_url || null };
     },
+    async removeIssueLabel({ issueNumber, label }) {
+      const n = Number(issueNumber);
+      if (!Number.isSafeInteger(n) || n <= 0 || !/^[A-Za-z0-9_.-]{1,64}$/.test(String(label || ""))) return { ok: false, error: "Invalid issue label." };
+      const res = await gh("DELETE", `/issues/${n}/labels/${encodeURIComponent(label)}`);
+      return res.ok ? { ok: true } : res;
+    },
     async dispatchWorkflow({ workflow = "autonomous-repair-live.yml", ref = "main", inputs = {} }) {
       const res = await gh("POST", `/actions/workflows/${workflow}/dispatches`, { ref, inputs });
       if (!res.ok && workflow === "autonomous-repair-live.yml" && [403, 404, 422].includes(res.status)) {
@@ -1102,12 +1108,16 @@ function createRepairPipeline(dir, {
     const max = Math.max(1, Math.min(maxConcurrentJobs, Number(limit) || maxConcurrentJobs));
     const candidates = Object.values(s.jobs)
       .filter(job => job && job.kind !== "improvement" && !job.requiresOwnerApproval &&
-        ["detected", "investigating", "issue_created"].includes(job.state) &&
+        ["detected", "investigating", "issue_created", "failed"].includes(job.state) &&
+        (job.state !== "failed" || Number(job.attempts || 0) < maxAttemptsPerIssue) &&
         (job.autonomous === true || job.confirmedAt || job.verificationResults?.passed === true))
       .sort((a, b) => (b.priority === "critical" ? 1 : 0) - (a.priority === "critical" ? 1 : 0) || (a.updatedAt || 0) - (b.updatedAt || 0))
       .slice(0, max);
     const results = [];
     for (const job of candidates) {
+      if (job.state === "failed" && job.issueNumber && typeof gh.removeIssueLabel === "function") {
+        await gh.removeIssueLabel({ issueNumber: job.issueNumber, label: "autonomous-repair-failed" }).catch(() => {});
+      }
       const result = await submitDeveloperIssue({
         title: job.label || job.id,
         description: job.rootCause || job.instruction || job.label || job.id,
