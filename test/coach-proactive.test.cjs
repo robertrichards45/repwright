@@ -197,3 +197,26 @@ test("response contract exposes available evidence without converting it into a 
   assert.equal(contract.evidencePolicy.hasNutritionEvidence, true);
   assert.equal(contract.evidencePolicy.observedFactsOnly, true);
 });
+
+test("first-pass recovery detects clarification-only coaching replies across domains", () => {
+  assert.equal(P.needsFirstPassRecovery(
+    "I've been sore for weeks and need recovery advice",
+    "Can you tell me how long you have been sore and what your sleep is like?"
+  ), true);
+  assert.equal(P.needsFirstPassRecovery(
+    "Can you analyze my running plateau and suggest what to change?",
+    "I can help with that. Share your recent workouts and your usual pace?"
+  ), true);
+  assert.equal(P.needsFirstPassRecovery(
+    "How should I improve my running?",
+    "Start with two easy runs, keep one day for recovery, and track how you feel. What days are available?"
+  ), false);
+  assert.equal(P.needsFirstPassRecovery(
+    "What should I eat before training?",
+    "I don't have your medical or nutrition history, so I won't guess."
+  ), false);
+  assert.equal(P.needsFirstPassRecovery(
+    "Can you analyze my running plateau?",
+    "Which weeks should I compare?"
+  ), true);
+});
