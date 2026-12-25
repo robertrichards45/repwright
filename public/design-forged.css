@@ -8,6 +8,18 @@
    options, Warm-ups, Weight calculator, Equipment busy, Check my form), four to five rows of buttons per exercise.
    They now sit on one swipeable row with an edge fade, so the set table stays the focus. Order is unchanged: the two
    most-used actions stay first. Large text keeps the wrapped layout so nothing needs precise horizontal swiping. */
+
+/* Accessibility: Ensure #weekChip touch area is always at least 44x44px (WCAG, iOS/Android guidance) */
+#weekChip {
+  min-width: 44px;
+  min-height: 44px;
+  padding-block: 0; /* shrink vertical padding to avoid overflow */
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  box-sizing: border-box;
+}
+
 .exc>.row:has(>[data-act="exerciseFeedback"]){flex-wrap:nowrap;overflow-x:auto;overscroll-behavior-x:contain;
   scroll-snap-type:x proximity;scrollbar-width:none;gap:8px;margin-inline:-2px;padding:2px 28px 4px 2px;
   -webkit-mask-image:linear-gradient(90deg,#000 calc(100% - 32px),transparent);mask-image:linear-gradient(90deg,#000 calc(100% - 32px),transparent)}
