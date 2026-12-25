@@ -595,6 +595,39 @@
     };
   }
 
+  // A provider can comply with the words of a clarification policy while still
+  // failing the customer's request by returning only intake questions. This is
+  // a recovery signal, not an intent handler: the next model round still has
+  // to reason from current app evidence and may use the normal tools.
+  function needsFirstPassRecovery(question, reply) {
+    const q = String(question || "").trim();
+    const text = String(reply || "").trim();
+    if (!q || q.length < 20 || !text || text.length > 420) return false;
+
+    // Keep this detector structural rather than phrase-dependent. A question
+    // mark in a short model reply tells us it is asking for intake; the model
+    // recovery round, not a client-side phrase table, decides what guidance is
+    // appropriate for the customer's domain.
+    let part = "", questionParts = 0, nonQuestion = "";
+    const flush = () => {
+      const value = part.trim();
+      if (!value) return;
+      if (value.includes("?")) questionParts++;
+      else nonQuestion += ` ${value}`;
+      part = "";
+    };
+    for (const char of text) {
+      part += char;
+      if (char === "." || char === "!" || char === "?" || char === "\n") flush();
+    }
+    flush();
+    if (!questionParts) return false;
+    const nonQuestionWords = nonQuestion.trim() ? nonQuestion.trim().split(" ").filter(Boolean).length : 0;
+    // A short acknowledgement plus intake questions is still question-only.
+    // Substantive guidance or a bounded assumption makes the reply stand.
+    return nonQuestion.length < 40 && nonQuestionWords < 8;
+  }
+
   const api = Object.freeze({
     registerReadinessAdapter,
     registerNutritionAdapter,
@@ -609,6 +642,7 @@
     buildRecommendations,
     onboardingCoachStep,
     responseContract,
+    needsFirstPassRecovery,
   });
 
   if (typeof module !== "undefined" && module.exports) module.exports = api;
