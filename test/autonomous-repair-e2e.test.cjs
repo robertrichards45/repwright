@@ -165,6 +165,34 @@ test("Level 2 controlled E2E repair lifecycle: deliberate failure -> incident ->
   }
 });
 
+test("repair agent replans once after exact-match rejection without accepting a partial patch", async () => {
+  const repo = makeTmpDir("rw-replan-");
+  try {
+    fs.writeFileSync(path.join(repo, "calc.js"), 'module.exports = value => value + 1;\n', "utf8");
+    require("node:child_process").execFileSync("git", ["init"], { cwd: repo, stdio: "ignore" });
+    require("node:child_process").execFileSync("git", ["add", "."], { cwd: repo, stdio: "ignore" });
+    require("node:child_process").execFileSync("git", ["commit", "-m", "fixture"], { cwd: repo, stdio: "ignore", env: { ...process.env, GIT_AUTHOR_NAME: "fixture", GIT_AUTHOR_EMAIL: "fixture@example.com", GIT_COMMITTER_NAME: "fixture", GIT_COMMITTER_EMAIL: "fixture@example.com" } });
+    let calls = 0;
+    const result = await runAutomatedRepairAgent({
+      repoRoot: repo,
+      job: { id: "replan-fixture", code: "calc.failed", feature: "coach", rootCause: "the calculation increments instead of doubling" },
+      regressionTestFile: "test/calc.test.cjs",
+      patchStrategy: async ({ repoRoot, safeRepoPath }) => {
+        calls++;
+        if (calls === 1) return { ok: false, error: "search did not match exactly once" };
+        fs.writeFileSync(safeRepoPath(repoRoot, "calc.js").abs, "module.exports = value => value * 2;\n", "utf8");
+        fs.mkdirSync(path.join(repoRoot, "test"), { recursive: true });
+        fs.writeFileSync(path.join(repoRoot, "test", "calc.test.cjs"), 'const test=require("node:test"); const assert=require("node:assert/strict"); const calc=require("../calc"); test("doubles",()=>assert.equal(calc(3),6));\n', "utf8");
+        return { ok: true, files: ["calc.js", "test/calc.test.cjs"], regressionTest: "test/calc.test.cjs" };
+      },
+    });
+    assert.equal(result.ok, true);
+    assert.equal(calls, 2);
+    assert.ok(result.auditLog.some(step => step.step === "repair_patch_retry"));
+    assert.equal(result.verification.ok, true);
+  } finally { fs.rmSync(repo, { recursive: true, force: true }); }
+});
+
 test("Conflict prevention, historical version skip, Level-3 gate, escalation cap & audit import", async () => {
   const diagDir = makeTmpDir("rw-guards-");
   try {

@@ -380,7 +380,19 @@ async function runAutomatedRepairAgent({
       recursive: true,
       filter: source => !source.includes(`${path.sep}.git${path.sep}`) && !source.includes(`${path.sep}node_modules${path.sep}`),
     });
-    const patchRes = await patchStrategy({ repoRoot, job, safeRepoPath });
+    let patchRes = await patchStrategy({ repoRoot, job, safeRepoPath });
+    // A structured plan can still miss an exact source boundary. Replan once
+    // against the unchanged checkout, preserving the hard cap and fail-closed
+    // behavior instead of accepting a partial edit or asking a human to apply
+    // routine work.
+    if ((!patchRes || !patchRes.ok) && !auditLog.some(step => step.step === "repair_patch_retry")) {
+      auditLog.push({ step: "repair_patch_retry", reason: String(patchRes?.error || "patch plan rejected").slice(0, 240) });
+      patchRes = await patchStrategy({
+        repoRoot,
+        job: { ...job, rootCause: `${String(job.rootCause || rootCause).slice(0, 1600)} Previous patch plan was rejected by exact-match validation. Re-read the current files and return a new bounded plan using exact current source text; do not assume any first attempt was applied.` },
+        safeRepoPath,
+      });
+    }
     if (patchRes && patchRes.ok) {
       patchedFiles = Array.isArray(patchRes.files) ? patchRes.files : [];
       if (patchRes.rootCause) rootCause = patchRes.rootCause;
