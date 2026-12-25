@@ -15256,7 +15256,7 @@ function deviceChecksCard() {
   </section>`;
 }
 let ownerData = null, ownerError = "", ownerLoadVersion = 0, ownerLoading = false, ownerFilters = {env:"", build:"", feature:"", severity:"", platform:""};
-let ownerOpsExtra = { feedback: null, entitlements: null, automation: null, repairs: null, commandCenter: null, testFlight: null, launchBanner: null, launchChecked: false, launchDeferred: false };
+let ownerOpsExtra = { feedback: null, entitlements: null, automation: null, repairs: null, autonomous: null, commandCenter: null, testFlight: null, launchBanner: null, launchChecked: false, launchDeferred: false };
 let ownerCommandState = { tab: "overview", period: "30d", subQuery: "", advisorMessages: [] };
 let ownerRosterVersion = 0, ownerRosterLoading = false;
 function resetOwnerRoster() { ownerRosterVersion++; ownerRosterLoading = false; ownerOpsExtra.testFlight = null; }
@@ -15375,6 +15375,22 @@ async function ownerLoad() {
   if (routeName() === "owner") render();
 }
 const ownerMetric = (v, suffix = "") => v == null ? '<span class="mute">Not measured yet</span>' : `<b>${esc(String(v))}${suffix}</b>`;
+function autonomousCoachCard(tile) {
+  const a = ownerOpsExtra.autonomous?.autonomousCoach;
+  if (!a) return '<section class="card stack" id="ownerAutonomous"><h2>Autonomous Coach</h2><p class="small mute" style="margin:0">Loading autonomous worker…</p></section>';
+  const m = a.metrics || {}, q = m.quality || {}, c = a.campaign || {};
+  const missing = (a.findings || []).filter(f => f.rootCause === "missing_capability").length;
+  const verified = (a.repairs || []).filter(r => ["verified", "resolved", "deployed"].includes(r.status)).length;
+  const action = a.status === "paused" ? "resume" : a.status === "disabled" ? "start" : "pause";
+  const label = a.status === "paused" || a.status === "disabled" ? (a.status === "disabled" ? "Start" : "Resume") : "Pause";
+  return `<section class="card stack" id="ownerAutonomous"><div class="row between"><h2>Autonomous Coach</h2><span class="tag">${esc(a.status || "unknown")}</span></div>
+    <div class="owner-tiles">
+      ${tile("Campaign", c.target ? `${c.completed}/${c.target}` : "Maintenance")}${tile("Active customers", c.active || 0)}${tile("Queued customers", c.queued || 0)}${tile("Conversations", m.conversations || 0)}${tile("Weaknesses", m.verifiedDefects || 0)}${tile("Missing capabilities", missing)}${tile("Repairs routed", m.repairs || 0)}${tile("Verified repairs", verified)}${tile("Understanding", q.understanding == null ? "—" : `${Math.round(q.understanding * 100)}%`)}${tile("Execution", q.execution == null ? "—" : `${Math.round(q.execution * 100)}%`)}${tile("Coaching quality", q.coaching == null ? "—" : `${Math.round(q.coaching * 100)}%`)}${tile("Personality quality", q.personality == null ? "—" : `${Math.round(q.personality * 100)}%`)}${tile("Spend", `$${Number(m.costUsd || 0).toFixed(4)}`)}
+    </div>
+    <p class="small mute" style="margin:0">Last run: ${a.lastRun?.at ? esc(new Date(a.lastRun.at).toLocaleString()) : "not yet"} · Next: ${a.nextRunAt ? esc(new Date(a.nextRunAt).toLocaleString()) : "not scheduled"} · Durable state: ${a.durable ? "yes" : "no"}. Conversations and customer text are not shown here.</p>
+    ${a.lastError ? `<p class="small" style="margin:0;color:var(--warn)">Last worker note: ${esc(a.lastError)}</p>` : ""}
+    <div class="row wrap" style="gap:6px"><button class="btn sm pri" data-act="ownerAutonomous" data-mode="run">Run now</button><button class="btn sm" data-act="ownerAutonomous" data-mode="${action}">${label}</button><button class="btn sm ghost" data-act="ownerAutonomous" data-mode="stop">Stop</button><button class="btn sm ghost" data-act="ownerAutonomous" data-mode="refresh">Refresh</button></div></section>`;
+}
 VIEWS.owner = () => {
   const d = ownerData, o = d?.overview || {}, f = ownerFilters;
   const sel = (key, label, opts) => `<label class="f">${label}<select data-owner-filter="${key}"><option value="">All</option>${opts.map(([v, l]) => `<option value="${esc(v)}" ${f[key] === v ? "selected" : ""}>${esc(l)}</option>`).join("")}</select></label>`;
@@ -15403,7 +15419,7 @@ VIEWS.owner = () => {
         <div class="row"><label class="f" style="margin:0">Status<select data-owner-status="${esc(i.id)}">${statusOpts.map(x => `<option ${x === i.status || (i.status === "reopened" && x === "new") ? "selected" : ""}>${x}</option>`).join("")}</select></label>
         <button class="btn sm" data-act="ownerDirective" data-id="${esc(i.id)}">Repair directive</button></div></details>`).join("") : '<p class="mute">No issues recorded for these filters.</p>'}</section>`;
   if (window.RWOwnerCommandCenter && ownerOpsExtra.commandCenter) {
-    return `<div class="stack owner-center">${head}${ownerTestersCard()}${window.RWOwnerCommandCenter.render({ ownerData, ownerOpsExtra, state: ownerCommandState, deviceChecksHtml: deviceChecksCard(), diagnosticsHtml })}</div>`;
+    return `<div class="stack owner-center">${head}${ownerTestersCard()}${autonomousCoachCard(tile)}${window.RWOwnerCommandCenter.render({ ownerData, ownerOpsExtra, state: ownerCommandState, deviceChecksHtml: deviceChecksCard(), diagnosticsHtml })}</div>`;
   }
   const exec = ownerOpsExtra.automation?.executiveHealth || null;
   const healthBanner = exec && (exec.overallHealth === "critical" || ownerOpsExtra.automation?.launchStatus === "action_required")
@@ -15430,7 +15446,7 @@ VIEWS.owner = () => {
       ${tile("Monitoring", `<b>${exec.monitoringStatus?.autoTriageActive ? "Auto-triage active" : "Manual"}</b>`)}
     </div>
   </section>` : "";
-  return `<div class="stack owner-center">${head}${healthBanner}${ownerTestersCard()}${execCard}${deviceChecksCard()}
+  return `<div class="stack owner-center">${head}${healthBanner}${ownerTestersCard()}${execCard}${autonomousCoachCard(tile)}${deviceChecksCard()}
     <section class="card stack"><div class="row between"><h2>Overview</h2><button class="btn sm" data-act="ownerRefresh">Refresh</button></div>
       <div class="owner-tiles">
         ${tile("Reporting installations", ownerMetric(o.reportingInstallations ?? o.testers))}${tile("Reporting last 24h", ownerMetric(o.activeInstallations24h ?? o.activeTesters))}${tile("Recorded sessions", ownerMetric(o.sessions))}${tile("Sessions last 24h", ownerMetric(o.sessionsLast24h ?? o.sessionsToday))}
@@ -15523,6 +15539,7 @@ VIEWS.owner.after = () => {
     ownerExtra("entitlements", "api/owner/entitlements");
     ownerExtra("automation", "api/owner/automation", r => { ownerOpsExtra.launchBanner = r.launchStatus === "action_required" ? r : null; });
     ownerExtra("repairs", "api/owner/repairs");
+    ownerExtra("autonomous", "api/owner/autonomous");
     ownerExtra("commandCenter", "api/owner/command-center?period=" + encodeURIComponent(ownerCommandState.period || "30d"));
     if (!ownerOpsExtra.testFlight && typeof loadOwnerRoster === "function") void loadOwnerRoster();
   }
@@ -15589,6 +15606,18 @@ VIEWS.owner.after = () => {
     } catch (e) { toast(`Repair run failed: ${e.message}`); }
     finally { runRepBtn.disabled = false; }
   };
+  $$('[data-act="ownerAutonomous"]').forEach(btn => btn.onclick = async () => {
+    const mode = btn.dataset.mode;
+    if (mode === "refresh") { ownerOpsExtra.autonomous = null; render(); return; }
+    btn.disabled = true;
+    try {
+      const res = await ownerFetch("api/owner/autonomous", { method: "POST", body: JSON.stringify({ action: mode }) });
+      ownerOpsExtra.autonomous = { ok: true, autonomousCoach: res.autonomousCoach, independentModels: res.independentModels };
+      render();
+      toast(mode === "run" ? (res.ok ? "Autonomous cycle started." : "Autonomous cycle did not complete.") : `Autonomous Coach: ${res.autonomousCoach?.status || mode}.`);
+    } catch (e) { toast(`Autonomous control failed: ${e.message}`); }
+    finally { btn.disabled = false; }
+  });
   const ghMaintBtn = $('[data-act="ownerGitHubMaintenance"]');
   if (ghMaintBtn) ghMaintBtn.onclick = async () => {
     // One inspection at a time: a second click while one is running does nothing.

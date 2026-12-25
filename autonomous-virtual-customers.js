@@ -24,6 +24,21 @@ function parseJson(value) {
   try { return match ? JSON.parse(match[0]) : null; } catch { return null; }
 }
 
+function hasText(value, max = 4000) { return typeof value === "string" && value.trim().length > 0 && value.length <= max; }
+function validProfile(value) {
+  return value && typeof value === "object" && !Array.isArray(value)
+    && hasText(value.goal, 800) && hasText(value.firstMessage, 1600);
+}
+function validFollowUp(value) {
+  return value && typeof value === "object" && !Array.isArray(value)
+    && typeof value.done === "boolean" && (value.done || hasText(value.nextMessage, 1600));
+}
+function validEvaluation(value) {
+  return value && typeof value === "object" && !Array.isArray(value)
+    && typeof value.pass === "boolean" && typeof value.done === "boolean"
+    && value.scores && typeof value.scores === "object" && !Array.isArray(value.scores);
+}
+
 function createOpenAITextAdapter({ key, model, role }) {
   if (!key || !model) return null;
   return {
@@ -86,14 +101,30 @@ async function runVirtualCustomerBatch({ customerModel, coachModel, evaluatorMod
       return { ok: false, reason };
     }
   };
-  for (let index = 0; index < Math.max(1, Math.min(8, Number(count) || 1)); index++) {
+  const structured = async (adapter, system, messages, validate, reason, maxTokens = 700) => {
+    let lastReason = reason;
+    // Ask for provider-native JSON and allow one repair attempt for malformed/incomplete output.
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const prompt = attempt === 0 ? system : `${system}\nReturn only one complete JSON object. Do not use markdown, commentary, or truncation.`;
+      const response = await ask(adapter, prompt, messages, { maxTokens, json: true }, reason);
+      if (!response.ok) { lastReason = response.reason || reason; continue; }
+      const parsed = parseJson(response.value);
+      if (validate(parsed)) return { ok: true, value: parsed };
+      lastReason = reason === "customer_model_incomplete" ? "customer_invalid_output"
+        : reason === "customer_followup_incomplete" ? "customer_followup_invalid_output"
+          : reason === "evaluator_model_incomplete" ? "evaluator_invalid_output"
+            : `${reason.replace(/_incomplete$/, "")}_invalid_output`;
+    }
+    return { ok: false, reason: lastReason };
+  };
+  for (let index = 0; index < Math.max(1, Math.min(100, Number(count) || 1)); index++) {
     if (costUsd >= budgetUsd) break;
     generated++;
     const seed = `${Date.now()}-${index}-${Math.floor(random() * 1e9)}`;
-    const profileResponse = await ask(customerModel, defaultCustomerSystem(), [{ role: "user", content: `Create one fresh customer for run ${seed}.` }], {}, "customer_model_incomplete");
+    const capabilityHint = pick(random, CAPABILITIES), styleHint = pick(random, STYLES);
+    const profileResponse = await structured(customerModel, defaultCustomerSystem(), [{ role: "user", content: `Create one fresh customer for run ${seed}. Prefer capability diversity around ${capabilityHint} and communication style ${styleHint}, but invent the details independently.` }], validProfile, "customer_model_incomplete");
     if (!profileResponse.ok) return blocked(profileResponse.reason);
-    const profile = parseJson(profileResponse.value);
-    if (!profile?.firstMessage || !profile?.goal) return blocked("customer_invalid_output");
+    const profile = profileResponse.value;
     const messages = [{ role: "user", content: String(profile.firstMessage).slice(0, 1200) }];
     let lastCoach = "";
     for (let turn = 0; turn < Math.max(1, Math.min(6, Number(maxTurns) || 4)); turn++) {
@@ -108,10 +139,9 @@ async function runVirtualCustomerBatch({ customerModel, coachModel, evaluatorMod
       lastCoach = String(coachResponse.value).slice(0, 3000);
       messages.push({ role: "assistant", content: lastCoach });
       turns++;
-      const verdictResponse = await ask(evaluatorModel, defaultEvaluatorSystem(), [{ role: "user", content: JSON.stringify({ goal: safe(profile.goal, 500), capability: safe(profile.capability, 80), style: safe(profile.style, 40), applicationState, exchange: messages.slice(-4) }) }], {}, "evaluator_model_incomplete");
+      const verdictResponse = await structured(evaluatorModel, defaultEvaluatorSystem(), [{ role: "user", content: JSON.stringify({ goal: safe(profile.goal, 500), capability: safe(profile.capability, 80), style: safe(profile.style, 40), applicationState, exchange: messages.slice(-4) }) }], validEvaluation, "evaluator_model_incomplete");
       if (!verdictResponse.ok) return blocked(verdictResponse.reason);
-      const verdict = parseJson(verdictResponse.value);
-      if (!verdict || typeof verdict.pass !== "boolean" || typeof verdict.done !== "boolean" || !verdict.scores || typeof verdict.scores !== "object") return blocked("evaluator_invalid_output");
+      const verdict = verdictResponse.value;
       if (verdict?.scores && typeof verdict.scores === "object") for (const key of Object.keys(scores)) {
         const value = bounded(verdict.scores[key]);
         if (value !== null) { scores[key] = (scores[key] === null ? 0 : scores[key]) + value; counts[key]++; }
@@ -119,10 +149,9 @@ async function runVirtualCustomerBatch({ customerModel, coachModel, evaluatorMod
       if (verdict?.frustrated === true) frustrated++;
       if (verdict?.defect?.verified === true) findings.push({ ...verdict.defect, verified: true });
       if (verdict?.done === true || turn === Math.max(1, Math.min(6, Number(maxTurns) || 4)) - 1) break;
-      const followUpResponse = await ask(customerModel, defaultFollowUpSystem(), [{ role: "user", content: JSON.stringify({ goal: safe(profile.goal, 500), capability: safe(profile.capability, 80), latestCoachAnswer: lastCoach }) }], {}, "customer_followup_incomplete");
+      const followUpResponse = await structured(customerModel, defaultFollowUpSystem(), [{ role: "user", content: JSON.stringify({ goal: safe(profile.goal, 500), capability: safe(profile.capability, 80), latestCoachAnswer: lastCoach }) }], validFollowUp, "customer_followup_incomplete");
       if (!followUpResponse.ok) return blocked(followUpResponse.reason);
-      const next = parseJson(followUpResponse.value);
-      if (!next || typeof next.done !== "boolean" || (!next.done && !next.nextMessage)) return blocked("customer_followup_invalid_output");
+      const next = followUpResponse.value;
       if (next.done) break;
       messages.push({ role: "user", content: String(next.nextMessage).slice(0, 1200) });
     }

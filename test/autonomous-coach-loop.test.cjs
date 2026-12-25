@@ -125,3 +125,36 @@ test("incomplete model output blocks the run instead of escaping as a false succ
   assert.equal(result.reason, "customer_invalid_output");
   assert.equal(result.completedConversations, 0);
 });
+
+test("structured virtual-customer responses request JSON and recover once from malformed output", async () => {
+  const seen = [];
+  let customerCalls = 0;
+  const customer = { name: "customer", complete: async options => {
+    seen.push(["customer", options.json]);
+    customerCalls++;
+    return customerCalls === 1 ? "{\"goal\":\"truncated" : { goal: "Understand my stalled progress.", firstMessage: "My lifts have stalled. What should I change first?", capability: "progression", style: "indirect" };
+  } };
+  const coach = { name: "coach", complete: async () => "Let's inspect your recent pattern and choose one change." };
+  const evaluator = { name: "evaluator", complete: async options => { seen.push(["evaluator", options.json]); return { pass: true, done: true, scores: { understanding: .8, execution: .8, coaching: .8 } }; } };
+  const result = await runVirtualCustomerBatch({ customerModel: customer, coachModel: coach, evaluatorModel: evaluator, count: 1, maxTurns: 1, budgetUsd: 1 });
+  assert.equal(result.completedConversations, 1);
+  assert.equal(customerCalls, 2);
+  assert.ok(seen.every(([, json]) => json === true));
+});
+
+test("campaign progress is durable and resumes in bounded batches", async () => {
+  const dir = temp();
+  try {
+    let calls = 0;
+    const loop = createAutonomousCoachLoop({ directory: dir, enabled: true, approved: true, campaignTarget: 3, campaignBatchSize: 2, minIntervalMs: 1,
+      runVirtualCustomers: async ({ count }) => { calls++; assert.equal(count, calls === 1 ? 2 : 1); return { generatedConversations: count, completedConversations: count, turns: count, costUsd: .01, metrics: {} }; } });
+    await loop.runOnce({ reason: "campaign" });
+    const first = loop.status().campaign;
+    assert.equal(first.target, 3); assert.equal(first.completed, 2); assert.equal(first.status, "queued"); assert.equal(first.queued, 1); assert.equal(first.lastBatch.conversations, 2);
+    const resumed = createAutonomousCoachLoop({ directory: dir, enabled: true, approved: true, campaignTarget: 3, campaignBatchSize: 2, minIntervalMs: 1,
+      runVirtualCustomers: async ({ count }) => { assert.equal(count, 1); return { generatedConversations: 1, completedConversations: 1, turns: 1, costUsd: .01, metrics: {} }; } });
+    await resumed.runOnce({ reason: "campaign-resume" });
+    assert.equal(resumed.status().campaign.completed, 3);
+    assert.equal(resumed.status().campaign.status, "completed");
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});

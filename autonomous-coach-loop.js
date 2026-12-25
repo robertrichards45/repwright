@@ -22,6 +22,23 @@ function boundedInt(value, min = 0, max = 1000000) {
   return Number.isInteger(n) ? Math.max(min, Math.min(max, n)) : 0;
 }
 
+function normalizeCampaign(value, fallbackTarget = 0) {
+  const target = boundedInt(value?.target ?? fallbackTarget, 0, 1000);
+  const completed = Math.min(target, boundedInt(value?.completed, 0, target || 1000));
+  return {
+    id: safeLabel(value?.id, 80) || null,
+    target,
+    completed,
+    status: target === 0 ? "inactive" : completed >= target ? "completed" : "queued",
+    createdAt: Number.isFinite(Number(value?.createdAt)) ? Number(value.createdAt) : null,
+    lastBatch: value?.lastBatch && typeof value.lastBatch === "object" ? {
+      at: Number(value.lastBatch.at) || null,
+      conversations: boundedInt(value.lastBatch.conversations, 0, 1000),
+      costUsd: Math.max(0, Math.min(100, Number(value.lastBatch.costUsd) || 0)),
+    } : null,
+  };
+}
+
 function safeLabel(value, max = 160) {
   return String(value || "").replace(/[\p{Cc}]/gu, " ").replace(/\s+/g, " ").trim().slice(0, max);
 }
@@ -101,6 +118,9 @@ function createAutonomousCoachLoop({
   setTimeoutFn = setTimeout,
   clearTimeoutFn = clearTimeout,
   minIntervalMs = 60000,
+  campaignTarget = 0,
+  campaignBatchSize = 1,
+  runOnStart = false,
   warn = () => {},
 } = {}) {
   const file = directory && path.isAbsolute(directory) ? path.join(directory, "autonomous-coach-loop.json") : null;
@@ -128,6 +148,7 @@ function createAutonomousCoachLoop({
       history: [],
       findings: [],
       repairs: [],
+      campaign: normalizeCampaign({ target: campaignTarget, createdAt: campaignTarget ? now() : null }, campaignTarget),
       lastError: null,
       interruptedRuns: 0,
     };
@@ -141,6 +162,11 @@ function createAutonomousCoachLoop({
         const parsed = JSON.parse(fs.readFileSync(file, "utf8"));
         if (parsed && typeof parsed === "object") state = { ...state, ...parsed, control: { ...state.control, ...(parsed.control || {}) }, metrics: { ...state.metrics, ...(parsed.metrics || {}), quality: { ...emptyQuality(), ...(parsed.metrics?.quality || {}) } } };
       } catch {}
+    }
+    state.campaign = normalizeCampaign(state.campaign, campaignTarget);
+    if (campaignTarget > state.campaign.target && state.campaign.status === "inactive") {
+      state.campaign = normalizeCampaign({ target: campaignTarget, createdAt: now() }, campaignTarget);
+      save();
     }
     if (state.status === "running" || state.currentRun) {
       state.status = state.control.enabled && state.control.approved ? "interrupted" : "disabled";
@@ -170,6 +196,7 @@ function createAutonomousCoachLoop({
       metrics: { ...s.metrics, quality: { ...s.metrics.quality } },
       findings: s.findings.slice(0, 50).map(f => ({ ...f })),
       repairs: s.repairs.slice(0, 50).map(r => ({ ...r })),
+      campaign: { ...s.campaign, queued: Math.max(0, s.campaign.target - s.campaign.completed), active: s.currentRun ? 1 : 0 },
       lastError: s.lastError,
       interruptedRuns: s.interruptedRuns,
       durable: Boolean(file),
@@ -196,6 +223,10 @@ function createAutonomousCoachLoop({
     if (patch.autoRepair !== undefined) s.control.autoRepair = patch.autoRepair === true;
     if (patch.intervalMs !== undefined) s.control.intervalMs = Math.max(minIntervalMs, Math.min(7 * 86400000, Number(patch.intervalMs) || s.control.intervalMs));
     if (patch.dailyBudgetUsd !== undefined) s.control.dailyBudgetUsd = Math.max(0, Math.min(100, Number(patch.dailyBudgetUsd) || 0));
+    if (patch.campaignTarget !== undefined) {
+      const target = Math.max(0, Math.min(1000, Number(patch.campaignTarget) || 0));
+      if (target > s.campaign.completed) s.campaign = normalizeCampaign({ ...s.campaign, target, id: s.campaign.id || `campaign_${now().toString(36)}`, createdAt: s.campaign.createdAt || now() }, target);
+    }
     s.status = s.control.enabled && s.control.approved ? (s.control.paused ? "paused" : "idle") : "disabled";
     if (s.control.enabled && s.control.approved && !s.control.paused && !s.nextRunAt) s.nextRunAt = now();
     save();
@@ -206,7 +237,7 @@ function createAutonomousCoachLoop({
   function start() {
     const s = load();
     if (!s.control.enabled || !s.control.approved) { s.status = "disabled"; save(); return publicState(); }
-    if (!s.control.paused) { s.status = "idle"; if (!s.nextRunAt) s.nextRunAt = now(); save(); schedule(); }
+    if (!s.control.paused) { s.status = "idle"; if (!s.nextRunAt || runOnStart) s.nextRunAt = now(); save(); schedule(); }
     return publicState();
   }
 
@@ -236,7 +267,11 @@ function createAutonomousCoachLoop({
       s.lastError = null;
       save();
       try {
-        const raw = await runVirtualCustomers({ runId, budgetUsd: s.control.dailyBudgetUsd, previousMetrics: publicState().metrics });
+        const pendingCampaign = Math.max(0, s.campaign.target - s.campaign.completed);
+        const requestedCount = pendingCampaign > 0
+          ? Math.min(pendingCampaign, Math.max(1, Math.min(100, Number(campaignBatchSize) || 1)))
+          : Math.max(1, Math.min(100, Number(campaignBatchSize) || 1));
+        const raw = await runVirtualCustomers({ runId, count: requestedCount, budgetUsd: s.control.dailyBudgetUsd, previousMetrics: publicState().metrics });
         const result = normalizeResult({ ...raw, runId });
         if (result.skipped) {
           s.currentRun = null;
@@ -262,6 +297,11 @@ function createAutonomousCoachLoop({
             return previous === null ? result.frustrationRate : ((previous * (sampleCount - 1)) + result.frustrationRate) / sampleCount;
           })(),
         };
+        if (s.campaign.target > 0) {
+          s.campaign.completed = Math.min(s.campaign.target, s.campaign.completed + result.completedConversations);
+          s.campaign.status = s.campaign.completed >= s.campaign.target ? "completed" : "queued";
+          s.campaign.lastBatch = { at: now(), conversations: result.completedConversations, costUsd: result.costUsd };
+        }
         const repairResults = [];
         for (const finding of result.findings) {
           const existing = s.findings.find(f => f.id === finding.id);

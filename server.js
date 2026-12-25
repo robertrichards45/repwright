@@ -158,6 +158,8 @@ const AUTONOMOUS_EVALUATOR_MODEL = process.env.RW_AUTONOMOUS_EVALUATOR_MODEL?.tr
 const AUTONOMOUS_CUSTOMER = createOpenAITextAdapter({ key: process.env.RW_AUTONOMOUS_CUSTOMER_API_KEY?.trim() || PROVIDER?.key, model: AUTONOMOUS_CUSTOMER_MODEL, role: "customer" });
 const AUTONOMOUS_COACH = PROVIDER?.name === "openai" ? createOpenAITextAdapter({ key: PROVIDER.key, model: PROVIDER.model, role: "coach" }) : null;
 const AUTONOMOUS_EVALUATOR = createOpenAITextAdapter({ key: process.env.RW_AUTONOMOUS_EVALUATOR_API_KEY?.trim() || PROVIDER?.key, model: AUTONOMOUS_EVALUATOR_MODEL, role: "evaluator" });
+const AUTONOMOUS_CAMPAIGN_TARGET = Number(process.env.RW_AUTONOMOUS_CAMPAIGN_TARGET) || 0;
+const AUTONOMOUS_CAMPAIGN_BATCH_SIZE = Number(process.env.RW_AUTONOMOUS_BATCH_SIZE) || 1;
 const AUTONOMOUS_MODELS_INDEPENDENT = Boolean(
   AUTONOMOUS_CUSTOMER && AUTONOMOUS_EVALUATOR && AUTONOMOUS_COACH &&
   AUTONOMOUS_CUSTOMER_MODEL !== PROVIDER?.model &&
@@ -170,23 +172,30 @@ const AUTONOMOUS_LOOP = createAutonomousCoachLoop({
   intervalMs: process.env.RW_AUTONOMOUS_COACH_INTERVAL_MS,
   dailyBudgetUsd: process.env.RW_AUTONOMOUS_COACH_DAILY_USD,
   autoRepair: process.env.RW_AUTONOMOUS_AUTO_REPAIR === "1",
-  runVirtualCustomers: async ({ budgetUsd }) => runVirtualCustomerBatch({
+  campaignTarget: AUTONOMOUS_CAMPAIGN_TARGET,
+  campaignBatchSize: AUTONOMOUS_CAMPAIGN_BATCH_SIZE,
+  runOnStart: process.env.RW_AUTONOMOUS_RUN_ON_START === "1",
+  runVirtualCustomers: async ({ budgetUsd, count }) => runVirtualCustomerBatch({
     customerModel: AUTONOMOUS_CUSTOMER,
     coachModel: AUTONOMOUS_COACH,
     evaluatorModel: AUTONOMOUS_MODELS_INDEPENDENT ? AUTONOMOUS_EVALUATOR : null,
-    count: Number(process.env.RW_AUTONOMOUS_BATCH_SIZE) || 1,
+    count: count || AUTONOMOUS_CAMPAIGN_BATCH_SIZE,
     maxTurns: Number(process.env.RW_AUTONOMOUS_MAX_TURNS) || 4,
     budgetUsd,
   }),
-  onVerifiedFinding: async finding => REPAIR_PIPELINE.submitDeveloperIssue({
-    title: `Coach capability gap: ${finding.scenario}`,
-    description: `Independent evaluation verified a ${finding.rootCause} weakness in ${finding.feature}. ${finding.evidence}`,
-    category: ["coach", "nutrition", "workout", "timer", "music", "sync"].includes(finding.feature) ? finding.feature : "coach",
-    priority: finding.severity,
-    expected: finding.expectedBehavior,
-    actual: finding.actualClass,
-    acceptanceCriteria: [finding.expectedBehavior, finding.regressionTest ? `Permanent regression protection: ${finding.regressionTest}` : "Test unseen conversational variations and verify application state."],
-  }, { autoDispatch: process.env.RW_AUTONOMOUS_REPAIR_DISPATCH === "1" }),
+  onVerifiedFinding: async finding => {
+    const sensitive = finding.severity === "critical" || /security|privacy|billing|destructive|architecture|auth|account/i.test(`${finding.feature} ${finding.rootCause} ${finding.scenario}`);
+    return REPAIR_PIPELINE.submitDeveloperIssue({
+      title: `Coach capability gap: ${finding.scenario}`,
+      description: `Independent evaluation verified a ${finding.rootCause} weakness in ${finding.feature}. ${finding.evidence}`,
+      category: ["coach", "nutrition", "workout", "timer", "music", "sync"].includes(finding.feature) ? finding.feature : "coach",
+      kind: sensitive ? "improvement" : "defect",
+      priority: sensitive ? "high" : finding.severity,
+      expected: finding.expectedBehavior,
+      actual: finding.actualClass,
+      acceptanceCriteria: [finding.expectedBehavior, finding.regressionTest ? `Permanent regression protection: ${finding.regressionTest}` : "Test unseen conversational variations and verify application state."],
+    }, { autoDispatch: !sensitive && process.env.RW_AUTONOMOUS_REPAIR_DISPATCH === "1" });
+  },
   warn: console.warn,
 });
 if (process.env.RW_AUTONOMOUS_COACH === "1") AUTONOMOUS_LOOP.start();
@@ -767,7 +776,9 @@ const server = http.createServer(async (req, res) => {
         const action = String(body?.action || "");
         if (action === "run") return send(res, 200, await AUTONOMOUS_LOOP.runOnce({ reason: "owner_manual" }), undefined, noStore);
         if (action === "pause") return send(res, 200, { ok: true, autonomousCoach: AUTONOMOUS_LOOP.pause(body?.reason || "owner_paused") }, undefined, noStore);
+        if (action === "stop") return send(res, 200, { ok: true, autonomousCoach: AUTONOMOUS_LOOP.pause(body?.reason || "owner_stopped") }, undefined, noStore);
         if (action === "resume") return send(res, 200, { ok: true, autonomousCoach: AUTONOMOUS_LOOP.resume() }, undefined, noStore);
+        if (action === "start") return send(res, 200, { ok: true, autonomousCoach: AUTONOMOUS_LOOP.resume() }, undefined, noStore);
         if (action === "configure" && body?.config && typeof body.config === "object") return send(res, 200, { ok: true, autonomousCoach: AUTONOMOUS_LOOP.configure(body.config) }, undefined, noStore);
         return send(res, 400, { error: "Use run, pause, resume or configure." }, undefined, noStore);
       }
