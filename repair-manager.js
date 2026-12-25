@@ -1092,7 +1092,7 @@ function createRepairPipeline(dir, {
         autonomous: job.autonomous === true,
         confirmed: Boolean(job.confirmedAt || job.verificationResults?.passed || job.autonomous === true),
       }, { autoDispatch: true });
-      results.push({ jobId: job.id, dispatched: result.dispatched === true, state: result.state, issueNumber: result.issueNumber || null });
+      results.push({ jobId: job.id, dispatched: result.dispatched === true, state: result.state, issueNumber: result.issueNumber || null, message: result.message || "" });
     }
     return { ok: true, attempted: candidates.length, dispatchedCount: results.filter(result => result.dispatched).length, results, summary: summary() };
   }
@@ -1239,9 +1239,17 @@ function createRepairPipeline(dir, {
             dispatched = true;
             dispatchNote = `Dispatched autonomous-repair-live.yml${job.issueNumber ? ` (Issue #${job.issueNumber})` : ""}.`;
             pushHistory(job, "repair_dispatched", dispatchNote);
+          } else {
+            const detail = D.redact(disp?.error || `GitHub dispatch failed${disp?.status ? ` (${disp.status})` : ""}.`, 160);
+            dispatchNote = `Saved locally; remote repair dispatch failed: ${detail}`;
+            job.lastDispatchError = detail;
+            pushHistory(job, job.state, dispatchNote);
           }
         } catch (err) {
-          pushHistory(job, job.state, `Dispatch note: ${D.redact(err.message, 120)}`);
+          const detail = D.redact(err.message, 160);
+          job.lastDispatchError = detail;
+          dispatchNote = `Saved locally; remote repair dispatch failed: ${detail}`;
+          pushHistory(job, job.state, dispatchNote);
         }
       }
     }
@@ -1254,6 +1262,7 @@ function createRepairPipeline(dir, {
       jobId: job.id,
       state: job.state,
       message: dispatchNote,
+      dispatchError: job.lastDispatchError || null,
       job,
     };
   }
