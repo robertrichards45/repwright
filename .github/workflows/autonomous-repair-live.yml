@@ -67,6 +67,11 @@ jobs:
           cache: npm
       - name: Install dependencies
         run: npm ci
+      - name: Refresh verifier from main for resumed repairs
+        if: env.EXISTING_BRANCH != ''
+        run: |
+          git fetch origin main --depth=1
+          git checkout origin/main -- scripts/run-autonomous-independent-eval.cjs scripts/check-ios-bridge.cjs
       - name: Run repair agent
         id: repair
         if: env.EXISTING_BRANCH == ''
