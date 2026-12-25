@@ -555,6 +555,46 @@
     };
   }
 
+  // Shared response contract for Coach's reasoning layer. This is deliberately
+  // evidence-first rather than phrase-specific: it tells the model how to act
+  // when records are complete, partial, or absent without inventing customer
+  // history or forcing a brittle intent list into the client.
+  function responseContract({ sessions = [], program = null, active = null, reminders = null, nutrition = null } = {}) {
+    const completed = validSessions(sessions).length;
+    const hasReminderState = !!(reminders && typeof reminders === "object" &&
+      (reminders.settings || Object.hasOwn(reminders, "enabled")));
+    const hasNutritionEvidence = !!(nutrition && typeof nutrition === "object" &&
+      Object.keys(nutrition).some(k => nutrition[k] !== null && nutrition[k] !== undefined));
+    return {
+      responseOrder: ["use_available_evidence", "give_useful_first_pass", "state_limits_or_assumptions", "offer_one_next_step", "ask_at_most_one_material_question"],
+      maxClarifyingQuestions: 1,
+      questionOnlyResponse: "not_allowed_when_a_safe_bounded_first_pass_is_possible",
+      evidencePolicy: {
+        completedSessions: completed,
+        hasHistoricalEvidence: completed > 0,
+        hasActiveWorkout: !!active,
+        hasProgram: !!program,
+        hasReminderState,
+        hasNutritionEvidence,
+        observedFactsOnly: true,
+        unknownsMustBeLabeled: true,
+      },
+      domainRules: {
+        analysis: "Analyze recorded data when present; if it is absent, say so and give a safe general framework or self-check instead of fabricating results.",
+        recovery: "Give conservative, actionable recovery guidance first; escalate pain, neurological symptoms, or worsening symptoms instead of diagnosing.",
+        nutrition: "Give a simple practical starting point from known goals and preferences; label missing intake or medical information and ask only what changes the recommendation.",
+        form: "Never claim to have observed form without an actual supported observation; provide safe self-assessment cues and explain what evidence would enable more specific feedback.",
+        programming: "Preserve known goals, constraints, preferences, and effective work; provide a provisional plan with explicit assumptions when enough information exists, then refine it.",
+        tracking: "When the customer asks to track or remind, use the available logging/reminder tools or explain the smallest missing setting while still confirming what can be started now.",
+      },
+      executionRules: [
+        "Use read tools before asking the customer to repeat information already in the context.",
+        "Never claim a change, memory, reminder, or log was saved until the app returns verified persistence.",
+        "If a request is ambiguous but safe, make the smallest reversible assumption and state it; ask before safety-sensitive or materially destructive changes.",
+      ],
+    };
+  }
+
   const api = Object.freeze({
     registerReadinessAdapter,
     registerNutritionAdapter,
@@ -568,6 +608,7 @@
     intelligentNotifications,
     buildRecommendations,
     onboardingCoachStep,
+    responseContract,
   });
 
   if (typeof module !== "undefined" && module.exports) module.exports = api;
