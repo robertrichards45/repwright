@@ -512,3 +512,10 @@ Dot is working on device-saved memory retrieval and workout substitutions on the
 ## Codex · adaptive Nutrition review · 2026-12-19
 
 - Owner provided Claude's handoff for #973 (open scanner and fill the camera frame), then the unfinished adaptive nutrition estimator. Verify and merge #973 on its own after its required checks. Adaptive work uses a separate branch and the existing review and target controls. It adds deterministic, evidence-confirmed estimation, explicit target confirmation, exact local transaction/readback and Undo. The scope is limited to Nutrition review and Coach's adaptive question response. Native Watch, workouts, other Coach edits, restaurant sources and other active branches remain under their owners.
+
+## Kiro (Kiro Crew) · Windows QA toolchain lane · 2026-12-24
+
+- Scope: developer-host QA environment only. New `docs/QA_ENVIRONMENT_WINDOWS.md` records the audited tool inventory, the shared install dir (`C:\Users\rober\devtools`: axe-core, Lighthouse), Playwright browser coverage (chromium, webkit, firefox) and verification results. Later batches append results to that same file on this lane.
+- Code change: `test/accessibility_accept.py` only. Screenshot evidence now goes to `REPWRIGHT_SHOT_DIR` (OS temp fallback) instead of hardcoded `/tmp`, and capture failures no longer fail the suite — it is evidence, not an assertion. No app logic, no client files, no `sw.js`/`SHELL` changes, no provider calls.
+- Verification: the full accessibility suite passes against the live local server (28 screens x 2 themes); axe-core WCAG 2.1 A/AA reports zero violations through the central axe install. Browser evidence only.
+- Lanes respected: no Coach dispatch/wording, Guided, nutrition, learning-center or model-lifecycle files touched. Maestro/Appium installs are deferred by host memory pressure; the Android SDK stays behind the owner milestone in AGENTS.md.

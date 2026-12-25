@@ -3,9 +3,10 @@
 - 200% text zoom (195 CSS px wide): nothing runs off the screen edge
 - touch targets: interactive controls at least 44x44 (an invisible ::after hit area counts)
 - reduced motion: animations and transitions are off; keyboard focus is visible"""
-import asyncio, os
+import asyncio, os, tempfile
 from playwright.async_api import async_playwright
 BASE = os.environ.get("REPWRIGHT_TEST_URL", "http://127.0.0.1:3187").rstrip("/")
+SHOT_DIR = os.environ.get("REPWRIGHT_SHOT_DIR") or tempfile.gettempdir()
 CHROMIUM = os.environ.get("REPWRIGHT_CHROMIUM")
 AXE_PATH = os.environ.get("REPWRIGHT_AXE", "/home/claude/tools/axe/node_modules/axe-core/axe.min.js")
 VIEWS = "today train plan progress history fuel coach more settings library tools import body checkin coachmemory connect help about profile fitnesstests camera planimport build planstudio learn learn/practice learn/hands-free".split()
@@ -84,7 +85,11 @@ async def main():
         links = set(await page.evaluate("() => [...document.querySelectorAll('nav.tabs a[href], main a[href^=\"#\"]')].map(a => a.getAttribute('href').slice(1))"))
         for feature in "today train progress library plan build review pause fitnesstests coach coachmemory fuel body photos tools camera profile settings connect share help about".split():
             if feature not in links: problems.append(f"no entry point for #{feature} from tabs or More")
-        await page.screenshot(path="/tmp/more.png", full_page=True)
+        try:  # evidence capture only; a slow/hostile screenshot must not fail the suite
+            os.makedirs(SHOT_DIR, exist_ok=True)
+            await page.screenshot(path=os.path.join(SHOT_DIR, "more.png"), full_page=True, timeout=30000)
+        except Exception:
+            pass
         await ctx.close()
         # Reduced motion turns off animation; keyboard focus is visible on the first tab.
         ctx, page = await context(browser, "dark", viewport={"width": 390, "height": 844}, reduced_motion="reduce")
