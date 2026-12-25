@@ -41,8 +41,6 @@ jobs:
           ISSUE_NUMBER=$(jq -r '.issue_number' "$manifest")
           SOURCE_SHA=$(jq -r '.source_sha' "$manifest")
           SOURCE_REPOSITORY=$(jq -r '.source_repository' "$manifest")
-          printf 'BRANCH=%s\nJOB_ID=%s\nCODE=%s\nISSUE_NUMBER=%s\nSOURCE_SHA=%s\nSOURCE_REPOSITORY=%s\n' "$BRANCH" "$JOB_ID" "$CODE" "$ISSUE_NUMBER" "$SOURCE_SHA" "$SOURCE_REPOSITORY" >> "$GITHUB_ENV"
-          echo "branch=$BRANCH" >> "$GITHUB_OUTPUT"
           test "$SOURCE_REPOSITORY" = "$GITHUB_REPOSITORY"
           if ! [[ "$BRANCH" =~ ^[a-zA-Z0-9._/-]{1,120}$ ]]; then echo "unsafe repair branch" >&2; exit 1; fi
           if ! [[ "$JOB_ID" =~ ^[a-zA-Z0-9._:#|-]{1,128}$ ]]; then echo "unsafe repair job id" >&2; exit 1; fi
@@ -52,6 +50,10 @@ jobs:
           test "$(jq -r '.name' <<<"$run")" = "Autonomous Repair Live"
           test "$(jq -r '.conclusion' <<<"$run")" = "success"
           test "$(jq -r '.head_sha' <<<"$run")" = "$SOURCE_SHA"
+          if ! [[ "$CODE" =~ ^[a-zA-Z0-9._:#|-]{1,128}$ ]]; then echo "unsafe issue code" >&2; exit 1; fi
+          if ! [[ "$ISSUE_NUMBER" =~ ^(null|0|[1-9][0-9]*)$ ]]; then echo "unsafe issue number" >&2; exit 1; fi
+          printf 'BRANCH=%s\nJOB_ID=%s\nCODE=%s\nISSUE_NUMBER=%s\nSOURCE_SHA=%s\nSOURCE_REPOSITORY=%s\n' "$BRANCH" "$JOB_ID" "$CODE" "$ISSUE_NUMBER" "$SOURCE_SHA" "$SOURCE_REPOSITORY" >> "$GITHUB_ENV"
+          echo "branch=$BRANCH" >> "$GITHUB_OUTPUT"
       - name: Require protected main branch before integration
         env:
           # GITHUB_TOKEN cannot read branch-protection administration. An
