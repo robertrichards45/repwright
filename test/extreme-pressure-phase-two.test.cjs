@@ -22,19 +22,34 @@ const item = (id, patch = {}) => {
   assert.ok(x, `catalog has ${id}`);
   return { ex: x.n, exId: id, kind: x.p === "cardio" ? "cardio" : "strength", sets: 3, reps: x.p === "cardio" ? "20 min" : "8–12", rest: x.p === "cardio" ? 0 : 90, ...patch };
 };
-const day = (dow, name, ids) => ({ dow, name, items: ids.map(id => item(id)) });
+const day = (dow, name, ids) => ({ dow, name, items: ids.map(id => item(id)), phaseTargets: { version: 1, warmup: 5, cooldown: 3 } });
 
 function qualityPlan() {
   return {
     id: "phase-two-quality",
     weeksTotal: 1,
     blocks: [{ name: "Base", weeks: [1], days: [
-      day(1, "Upper body — strength", ["barbell-bench-press", "seated-cable-row", "lat-pulldown-wide-grip"]),
+      day(1, "Upper body — strength", ["barbell-bench-press", "standing-overhead-press-barbell", "seated-cable-row", "lat-pulldown-wide-grip"]),
       day(2, "Lower body — strength", ["back-squat", "romanian-deadlift-barbell", "lying-leg-curl-machine"]),
       day(4, "Upper body — strength", ["incline-dumbbell-press", "seated-cable-row", "close-grip-lat-pulldown"]),
       day(5, "Lower body — strength", ["leg-press-standard-stance", "dumbbell-reverse-lunge", "seated-leg-curl-machine"]),
     ] }],
   };
+}
+
+function qualityPlanFor(goal) {
+  const plan = qualityPlan();
+  if (["conditioning", "fatloss"].includes(goal)) {
+    for (const workout of plan.blocks[0].days) workout.items.push(item("spin-bike-steady", { sets: 1, reps: "15 min", rest: 0 }));
+  }
+  if (goal === "powerlifting") {
+    plan.blocks[0].days = [
+      day(1, "Squat — strength", ["back-squat", "romanian-deadlift-barbell", "front-plank"]),
+      day(3, "Bench — strength", ["barbell-bench-press", "seated-cable-row", "front-plank"]),
+      day(5, "Deadlift — strength", ["conventional-deadlift", "incline-dumbbell-press", "seated-cable-row"]),
+    ];
+  }
+  return plan;
 }
 
 function languageCases() {
@@ -129,9 +144,12 @@ test("phase two: 500 programming quality evaluations remain valid and reject uns
   const goals = ["strength", "muscle", "general", "conditioning", "fatloss"];
   const started = performance.now();
   const scores = [];
+  const byGoal = Object.fromEntries(goals.map(goal => [goal, []]));
+  const diagnostics = {};
   for (let i = 0; i < 500; i++) {
     const goal = goals[i % goals.length];
-    const result = Q.score(plan.blocks, { goal, experience: i % 3 ? "intermediate" : "new", minutes: 60 }, {
+    const candidate = qualityPlanFor(goal);
+    const result = Q.score(candidate.blocks, { goal, experience: i % 3 ? "intermediate" : "new", minutes: 60 }, {
       lookup,
       estMinutes: () => 42,
       strictProgramming: true,
@@ -139,10 +157,12 @@ test("phase two: 500 programming quality evaluations remain valid and reject uns
     assert.ok(Number.isFinite(result.total));
     assert.equal(result.review.critical.length, 0, `quality candidate ${i} had critical defects: ${JSON.stringify(result.review.critical)}`);
     scores.push(result.total);
+    byGoal[goal].push(result.total);
+    diagnostics[goal] ||= {parts: result.parts, warnings: result.review.warnings.map(warning => warning.key)};
   }
   const average = scores.reduce((a, b) => a + b, 0) / scores.length;
   assert.equal(scores.length, 500);
-  assert.ok(average > 50, `quality average too low: ${average}`);
+  assert.ok(average >= 95, `quality average below the Phase Three target: ${average}; byGoal=${JSON.stringify(Object.fromEntries(Object.entries(byGoal).map(([goal, values]) => [goal, values.reduce((a, b) => a + b, 0) / values.length])))} diagnostics=${JSON.stringify(diagnostics)}`);
   console.log(`PHASE2 quality evaluations=500 averageScore=${average.toFixed(1)} latencyMs=${(performance.now() - started).toFixed(1)}`);
 });
 

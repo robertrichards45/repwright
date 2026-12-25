@@ -133,6 +133,18 @@ test("score rewards goal-aligned work and sessions with a little slack, and neve
   assert.equal(Q.score([{name: "P", weeks: [1], days: [{dow: 1, name: "A", items: []}]}], {goal: "strength", minutes: "45"}, ctxs).total, 0);
 });
 
+test("quality score stays on the documented 0–100 scale when every bonus applies", () => {
+  const r = Q.score([{name: "P", weeks: [1], days: [
+    {dow: 1, name: "Upper body — strength", phaseTargets: W, items: [S("bench"), S("row")]},
+    {dow: 3, name: "Lower body — strength", phaseTargets: W, items: [S("squat"), S("rdl")]},
+  ]}], {goal: "strength", experience: "intermediate", minutes: "60"}, {
+    lookup: id => ({bench: {p: "hpush", m: "chest"}, row: {p: "hpull", m: "back"}, squat: {p: "squat", m: "quads"}, rdl: {p: "hinge", m: "hamstrings"}})[id],
+    estMinutes: () => 45,
+    preferred: () => true,
+  });
+  assert.ok(r.total >= 0 && r.total <= 100, `score escaped 0–100: ${r.total}`);
+});
+
 test("Workout Builder preserves customer inputs and offers retry/offline fallback on HTTP 504 timeouts and network failures", () => {
   const fs = require("node:fs");
   const path = require("node:path");

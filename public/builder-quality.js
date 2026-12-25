@@ -224,7 +224,11 @@
       sustainability: days.length && days.every(d => est(d) <= minutes) ? (days.some(d => est(d) > minutes * 0.97) ? 3 : 5) : 0
     };
     for (const k of Object.keys(parts)) parts[k] = Math.max(0, parts[k]);
-    return {total: Object.values(parts).reduce((a, b) => a + b, 0), parts, review: r};
+    // Keep the published internal score on its documented 0–100 scale. Some
+    // candidates can earn every bonus at once (preference, sustainability and
+    // goal alignment), so clamp only the aggregate; the component breakdown
+    // remains available for diagnosis and candidate comparison.
+    return {total: Math.min(100, Object.values(parts).reduce((a, b) => a + b, 0)), parts, review: r};
   }
 
   const PURPOSE = {

@@ -3,7 +3,7 @@ import argparse
 import asyncio
 from collections import Counter
 from itertools import product
-from statistics import mean
+from statistics import mean, median
 import json
 import os
 from urllib.parse import urlparse
@@ -24,13 +24,20 @@ AVAILABILITY = ((1, 15), (2, 30), (3, 45), (4, 60), (6, 90))
 def quality_report(results):
     samples = [row for row in results if row["status"]=="valid" and "quality" in row]
     weakest = sorted(samples,key=lambda row:(row["quality"]["score"],row["id"]))[:5]
+    scores = sorted(row["quality"]["score"] for row in samples)
+    bottom_index = max(0, min(len(scores) - 1, int(len(scores) * 0.10) - 1)) if scores else 0
     by_goal = {}
     for goal in sorted({row["goal"] for row in samples}):
         rows = [row for row in samples if row["goal"]==goal]
         by_goal[goal] = {"programs":len(rows), "average":round(mean(row["quality"]["score"] for row in rows),1)}
     def entry(row):
         return {"id":row["id"],"goal":row["goal"],**row["quality"]}
-    return {"rated":len(samples), "excluded":len(results)-len(samples), "by_goal":by_goal,
+    return {"rated":len(samples), "excluded":len(results)-len(samples),
+            "overall": {"average": round(mean(scores), 1) if scores else None,
+                        "median": round(median(scores), 1) if scores else None,
+                        "minimum": scores[0] if scores else None,
+                        "bottom10thPercentile": scores[bottom_index] if scores else None},
+            "by_goal":by_goal,
             "warnings":Counter(warning.split("-")[0] for row in samples for warning in row["quality"]["warnings"]),
             "lowest":[entry(row) for row in weakest],
             "scenarios":[entry(row) for row in samples if row["id"].startswith("quality-")]}
@@ -319,6 +326,10 @@ def main():
             assert scenarios["quality-locked-preference"]["preference_coverage"]==1, scenarios
             assert scenarios["quality-hybrid-strength"]["goal_coverage"]==1, scenarios
         print(json.dumps({"quality":report},sort_keys=True))
+        overall_floor=float(os.environ.get("REPWRIGHT_QA_OVERALL_FLOOR","95"))
+        if report["overall"]["average"] < overall_floor:
+            print(json.dumps({"quality_floor":{"overall":report["overall"],"overall_floor":overall_floor}}))
+            if not args.report_only: raise SystemExit(1)
         # Quality floors (2026-12-17 baseline: goal averages 95.3-99.6, weakest plan 83). A drop below these is a
         # regression in the on-device builder, not noise: the matrix is deterministic.
         goal_floor=float(os.environ.get("REPWRIGHT_QA_GOAL_FLOOR","94")); plan_floor=float(os.environ.get("REPWRIGHT_QA_PLAN_FLOOR","75"))
