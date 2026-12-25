@@ -1,7 +1,7 @@
 """Actual mounted Coach structured cardio edits: synthetic provider, exact active state, no live requests."""
 import asyncio, json, os
 from playwright.async_api import async_playwright, expect
-BASE=os.environ.get('RW_BASE',os.environ.get('REPWRIGHT_TEST_URL','http://127.0.0.1:3195')).rstrip('/')
+BASE=os.environ.get('RW_BASE',os.environ.get('REPWRIGHT_TEST_URL','http://127.0.0.1:3187')).rstrip('/')
 async def main():
  async with async_playwright() as p:
   b=await p.chromium.launch(executable_path=os.environ.get('REPWRIGHT_CHROMIUM'))

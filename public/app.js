@@ -613,11 +613,12 @@ function testerAccessBlock(st){
     <button class="btn ghost sm" data-act="memLogout">Sign out of account</button></div>`;
   if(isTesterToken(st.aiPass))return `<div class="tester-invite stack" style="gap:.4rem"><p class="small" style="margin:0"><b>Tester access is on</b>${st.testerLabel?` for ${esc(st.testerLabel)}`:""}. Coach and the other AI features use your own access on this phone.</p>
     <button class="btn ghost sm" data-act="testerForget">Use a different invite code</button></div>`;
-  if(SERVER.sharedKeyRetired)return `<div class="tester-invite stack" style="gap:.5rem"><p class="small" style="margin:0"><b>Sign in to turn on Coach.</b> The shared phone key is retired. Use your BeyondRep account to get private AI access.</p>
-    <div class="row wrap"><button class="btn sm pri" data-act="memLoginApple">Sign in with Apple</button><button class="btn sm" data-act="memLogin">Sign in with email</button></div></div>`;
   const form=`<label class="f">Tester invite code<input type="text" data-tester-code inputmode="text" autocomplete="off" autocapitalize="characters" autocorrect="off" spellcheck="false" maxlength="20" placeholder="XXXX-XXXX-XXXX"></label>
     <button class="btn pri" data-act="testerRedeem">Turn on AI features</button>
     <p class="small mute" style="margin:0" data-tester-status role="status" aria-live="polite">Enter the code from your invite once. It works one time, and AI features then stay on for this phone.</p>`;
+  if(SERVER.sharedKeyRetired)return `<div class="tester-invite stack" style="gap:.5rem"><p class="small" style="margin:0"><b>Sign in to turn on Coach.</b> The shared phone key is retired. Use your BeyondRep account to get private AI access, or use an owner invite code.</p>
+    <div class="row wrap"><button class="btn sm pri" data-act="memLoginApple">Sign in with Apple</button><button class="btn sm" data-act="memLogin">Sign in with email</button></div></div>
+    <details class="tester-invite"><summary>Have a tester invite code?</summary><div class="stack" style="gap:.5rem;margin-top:.5rem">${form}</div></details>`;
   // While the built-in key still works, the code box is tucked away so nobody thinks they need it yet.
   return nativeAppPass()&&S.settings.aiPass===nativeAppPass()
     ? `<details class="tester-invite"><summary>Have a tester invite code?</summary><div class="stack" style="gap:.5rem;margin-top:.5rem">${form}</div></details>`

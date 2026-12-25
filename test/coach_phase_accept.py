@@ -1,7 +1,8 @@
 """Warm-up and cool-down from typed Coach (AI Coach directive §17): "skip the warm-up" records a skip (Undo puts it
-back), "start my warm-up" starts the phase timer, "I did a 5 minute warm-up" records 5 minutes, and "warm up done"
-asks for the minutes instead of guessing. Once working sets are logged, warm-up logging is refused as on the Train
-card. These are phase records, never sets. No AI call."""
+back), a generic strength/mobility warm-up does not start a blanket timer, "I did a 5 minute warm-up" records 5
+minutes, and "warm up done" asks for the minutes instead of guessing. Cardio warm-up rows use their exact authored
+timer on the Train card. Once working sets are logged, warm-up logging is refused as on the Train card. These are
+phase records, never sets. No AI call."""
 import asyncio, json, os
 from playwright.async_api import async_playwright
 src = open(os.path.join(os.path.dirname(__file__), "coach_matrix_accept.py")).read().split("SCENARIOS = [")[0]
@@ -46,8 +47,8 @@ async def main():
         print("  ok 'skip the warm-up' records a skip and 'undo that' removes it")
 
         r = await say("start my warm-up"); s = json.loads(await phase())
-        assert "Warm-up timer started for 5 minutes" in r and s["t"] == {"phase":"warmup"}, (r, s)
-        print("  ok 'start my warm-up' starts the warm-up timer")
+        assert "exact cardio warm-up row" in r and s["t"] is None, (r, s)
+        print("  ok generic strength/mobility warm-up does not start a blanket timer")
 
         await fresh()
         r = await say("I did a 5 minute warm-up"); s = json.loads(await phase())
