@@ -4060,8 +4060,15 @@ window.RWPremium = (() => {
           planDraft = null;
           try { await saveProgram(next, true); }
           catch (error) { planDraft = draft; throw error; }
-          await removeProgramDraft(draftId);
-          setProgramDraftContext(null);
+          if (next.draftOnly) {
+            // A saved draft has two durable representations: the inactive
+            // program card and the Builder draft, so it can be reopened and
+            // revised without activating either one.
+            await persistProgramDraft({...next,draftPhaseValues:copy(draftPhaseValues)});
+          } else {
+            await removeProgramDraft(draftId);
+            setProgramDraftContext(null);
+          }
           draftPhaseValues={};
           PROGS[next.id] = next;
           if (action === "savePlanLater") {
