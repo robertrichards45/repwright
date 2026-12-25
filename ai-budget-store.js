@@ -7,6 +7,14 @@ const { reserve, settle } = require("./ai-budget-reservations");
 
 const MICROS_PER_USD = 1_000_000;
 
+class BudgetStorageError extends Error {
+  constructor() { super("AI spending ledger unavailable"); this.name = "BudgetStorageError"; }
+}
+const record = v => v !== null && typeof v === "object" && !Array.isArray(v);
+const amount = v => Number.isSafeInteger(v) && v >= 0;
+const validTotal = v => record(v) && amount(v.held) && amount(v.settled) && typeof v.paused === "boolean";
+const validReservation = v => record(v) && amount(v.estimate) && v.estimate > 0 && (v.state === "reserved" || (v.state === "settled" && amount(v.charge) && ["billed", "confirmed_no_charge"].includes(v.outcome)));
+
 function parseUsdMicros(raw, fallbackMicros) {
   if (raw === undefined || raw === null || String(raw).trim() === "") return fallbackMicros;
   const n = Number(raw);
@@ -64,21 +72,38 @@ function createFileBudgetStore(filePath) {
   const periods = new Map();
   let queue = Promise.resolve();
 
+  let seenLedger = false;
+
   function loadDisk() {
-    if (!filePath || !path.isAbsolute(filePath)) return;
     try {
       const raw = JSON.parse(fs.readFileSync(filePath, "utf8"));
-      if (raw && typeof raw === "object" && raw.periods && typeof raw.periods === "object") {
-        periods.clear();
-        for (const [k, v] of Object.entries(raw.periods)) {
-          periods.set(k, {
-            global: v.global || null,
-            accounts: new Map(Object.entries(v.accounts || {})),
-            reservations: new Map(Object.entries(v.reservations || {})),
-          });
+      seenLedger = true;
+      if (!record(raw) || raw.version !== 1 || !record(raw.periods)) throw new BudgetStorageError();
+      const loaded = new Map();
+      for (const [k, v] of Object.entries(raw.periods)) {
+        if (!/^(?:20|21)\d\d-(?:0[1-9]|1[012])$/.test(k) || !record(v) ||
+            !record(v.accounts) || !record(v.reservations) ||
+            !(v.global === null || validTotal(v.global)) ||
+            !Object.values(v.accounts).every(validTotal) ||
+            !Object.values(v.reservations).every(validReservation) ||
+            (v.global === null && (Object.keys(v.accounts).length || Object.keys(v.reservations).length))) {
+          throw new BudgetStorageError();
         }
+        loaded.set(k, {
+          global: v.global,
+          accounts: new Map(Object.entries(v.accounts)),
+          reservations: new Map(Object.entries(v.reservations)),
+        });
       }
-    } catch {}
+      periods.clear();
+      for (const [k, v] of loaded) periods.set(k, v);
+    } catch (e) {
+      // A genuinely new installation may initialize a ledger. Never turn a
+      // corrupted, inaccessible or previously observed missing ledger into $0.
+      if (e?.code === "ENOENT" && !seenLedger) return;
+      seenLedger = true;
+      throw new BudgetStorageError();
+    }
   }
 
   function saveDisk() {
@@ -95,9 +120,11 @@ function createFileBudgetStore(filePath) {
     const tmp = `${filePath}.${process.pid}.tmp`;
     fs.writeFileSync(tmp, JSON.stringify(serialized), { mode: 0o600 });
     fs.renameSync(tmp, filePath);
+    seenLedger = true;
   }
 
-  loadDisk();
+  // Defer loading until admission or status; a damaged ledger must not prevent
+  // the server from starting or disable manual workouts.
 
   function getPeriod(period) {
     if (!periods.has(period)) {
@@ -119,7 +146,7 @@ function createFileBudgetStore(filePath) {
         putReservation: async (actor, op, val) => { p.reservations.set(`${actor}:${op}`, { ...val }); },
       };
       const result = await fn(tx);
-      saveDisk();
+      try { saveDisk(); } catch { throw new BudgetStorageError(); }
       return result;
     });
     queue = run.catch(() => {});
@@ -127,7 +154,9 @@ function createFileBudgetStore(filePath) {
   }
 
   function snapshot(period) {
-    loadDisk();
+    try { loadDisk(); } catch {
+      return { period, heldMicros: null, settledMicros: null, totalMicros: null, totalUsd: null, paused: true, accountCount: null, storageUnavailable: true };
+    }
     const p = periods.get(period);
     const g = p?.global || { held: 0, settled: 0, paused: false };
     return {
@@ -176,15 +205,13 @@ function createLiveBudgetGuard(env = process.env, { filePath = "" } = {}) {
 
   async function begin({ actor, operation, estimate = defaultEstimate, now = new Date() }) {
     const period = currentUtcPeriod(now);
-    const res = await reserve(store, {
-      period,
-      actor,
-      operation,
-      estimate,
-      accountCap,
-      globalCap,
-    });
-    return { ...res, period, estimate };
+    try {
+      const res = await reserve(store, { period, actor, operation, estimate, accountCap, globalCap });
+      return { ...res, period, estimate };
+    } catch (error) {
+      if (!(error instanceof BudgetStorageError)) throw error;
+      return { status: "paused", reason: "budget_storage_unavailable", period, estimate };
+    }
   }
 
   async function finish({ period, actor, operation, outcome, charge }) {
