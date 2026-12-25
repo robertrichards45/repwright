@@ -101,5 +101,8 @@ test("budget ledger write failure rejects admission rather than losing spending 
     fs.mkdirSync(filePath + "." + process.pid + ".tmp");
     assert.equal((await guard.begin({ actor:"tester", operation:"write" })).status, "paused");
     assert.equal(fs.existsSync(filePath), false);
+    fs.rmdirSync(filePath + "." + process.pid + ".tmp");
+    assert.equal((await guard.begin({ actor:"tester", operation:"write" })).status, "admitted");
+    assert.equal(guard.status().totalUsd, 0.025);
   } finally { fs.rmSync(dir, { recursive:true, force:true }); }
 });
