@@ -24,6 +24,7 @@ const { createRepairPipeline } = require("./repair-manager");
 const { CODEX_AUDIT_FINDINGS } = require("./repair-agent");
 const { createAutonomousCoachLoop } = require("./autonomous-coach-loop");
 const { createOpenAITextAdapter, runVirtualCustomerBatch } = require("./autonomous-virtual-customers");
+const { createAutonomousUxLedger } = require("./autonomous-ux-ledger");
 const { UNIFIED_REALTIME_TOOLS } = require("./public/coach-unified-tools");
 const LEGAL_PAGES = require("./legal-pages");
 const requestGate = createRequestGate(process.env);
@@ -153,6 +154,8 @@ const OWNER_AUTOMATION = createOwnerAutomationStore(DIAG_DIR, {warn:console.warn
 const REPAIR_PIPELINE = createRepairPipeline(DIAG_DIR, { ownerAutomation: OWNER_AUTOMATION, currentVersion: CURRENT_REVISION, warn: console.warn });
 if (DIAG_DIR) { try { REPAIR_PIPELINE.importAuditFindings(CODEX_AUDIT_FINDINGS); } catch {} }
 const AUTONOMOUS_DIR = process.env.RW_AUTONOMOUS_COACH_DIR?.trim() || (DIAG_DIR ? path.join(DIAG_DIR, "autonomous-coach") : "");
+const AUTONOMOUS_UX_DIR = process.env.RW_AUTONOMOUS_UX_DIR?.trim() || (DIAG_DIR ? path.join(DIAG_DIR, "autonomous-ux") : "");
+const AUTONOMOUS_UX_LEDGER = createAutonomousUxLedger(AUTONOMOUS_UX_DIR);
 const AUTONOMOUS_CUSTOMER_MODEL = process.env.RW_AUTONOMOUS_CUSTOMER_MODEL?.trim() || "";
 const AUTONOMOUS_EVALUATOR_MODEL = process.env.RW_AUTONOMOUS_EVALUATOR_MODEL?.trim() || "";
 const AUTONOMOUS_COACH_MODEL = process.env.RW_AUTONOMOUS_COACH_MODEL?.trim() || PROVIDER?.model || "";
@@ -517,6 +520,7 @@ const server = http.createServer(async (req, res) => {
         ...(TESTERS.enabled?{testerInvites:{enabled:true,sharedKeyRetired:TESTERS.sharedKeyRetired}}:{}),
         reports:FEEDBACK.enabled, diagnostics:DIAG.enabled, owner:!!DIAG.ownerReady, coachMemory:MEMORY_STORE.enabled, audioCache:audioCacheReady, guidedCueLookup:audioCacheReady,
         autonomousCoach: (() => { const ac = AUTONOMOUS_LOOP.status(); const rp = REPAIR_PIPELINE.summary(); return { enabled: ac.control.enabled, status: ac.status, independentModels: AUTONOMOUS_MODELS_INDEPENDENT, lastError: ac.lastError, lastRun: ac.lastRun ? { at: ac.lastRun.at, ok: ac.lastRun.ok, reason: ac.lastRun.reason || ac.lastRun.error || null, conversations: ac.lastRun.conversations || 0, costUsd: ac.lastRun.costUsd || 0, failures: ac.lastRun.failures || 0 } : null, campaign: ac.campaign ? { target: ac.campaign.target, completed: ac.campaign.completed, queued: ac.campaign.queued, status: ac.campaign.status } : null, metrics: { runs: ac.metrics.runs, conversations: ac.metrics.conversations, verifiedDefects: ac.metrics.verifiedDefects, repairs: ac.metrics.repairs, costUsd: ac.metrics.costUsd, measurements: ac.metrics.measurements || null, repairLifecycle: ac.metrics.repairLifecycle || null }, repairLifecycle: rp.lifecycle, agentAvailability: rp.agentAvailability }; })(),
+        autonomousUx: AUTONOMOUS_UX_LEDGER.status(),
         limits:{perMinute:PER_MINUTE, daily:requestGate.dailyLimit > 0 ? requestGate.dailyLimit : null},
         disabled:SWITCHES.disabled,
         // Owner decision 2026-12-22: testers see "Free during the beta" and no buy buttons until purchases are certified.
@@ -682,6 +686,14 @@ const server = http.createServer(async (req, res) => {
         const pipe = REPAIR_PIPELINE.summary();
         const queue = DIAG.repairQueue({ regressionRegistry: OWNER_AUTOMATION.getRegressionRegistry(), dispatchConfigured: pipe.dispatchConfigured });
         return send(res, 200, { ...queue, pipeline: pipe }, undefined, noStore);
+      }
+      if (p === "/api/owner/ux" && req.method === "GET") {
+        return send(res, 200, { ok: true, ...AUTONOMOUS_UX_LEDGER.status() }, undefined, noStore);
+      }
+      if (p === "/api/owner/ux/ingest" && req.method === "POST") {
+        let body; try { body = await readBody(req, 262144); } catch { return send(res, 400, { error: "Invalid UX report." }, undefined, noStore); }
+        const result = AUTONOMOUS_UX_LEDGER.record(body);
+        return result.ok ? send(res, 200, result, undefined, noStore) : send(res, 400, result, undefined, noStore);
       }
       if (p === "/api/owner/repairs/run" && req.method === "POST") {
         let body = {}; try { body = await readBody(req, 4000); } catch {}

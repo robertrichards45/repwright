@@ -19,6 +19,10 @@ on:
         description: "Linked issue number"
         required: false
         type: string
+      root_cause:
+        description: "Sanitized root-cause evidence"
+        required: false
+        type: string
   repository_dispatch:
     types: [autonomous-repair]
 
@@ -49,6 +53,7 @@ jobs:
           REPAIR_ISSUE_CODE: ${{ github.event.inputs.issue_code || github.event.client_payload.issue_code }}
           REPAIR_FEATURE: ${{ github.event.inputs.feature || github.event.client_payload.feature }}
           REPAIR_ISSUE_NUMBER: ${{ github.event.inputs.issue_number || github.event.client_payload.issue_number }}
+          REPAIR_ROOT_CAUSE: ${{ github.event.inputs.root_cause || github.event.client_payload.root_cause }}
           OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
         run: node scripts/run-repair-agent.cjs
       - name: Run product regression suite

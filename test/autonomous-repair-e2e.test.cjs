@@ -306,7 +306,7 @@ test("Durable spending limits persist across server restarts and multiple proces
     // Process 2 (fresh instance reading persisted repair-pipeline.json): must enforce $5.00 daily cap
     const p2 = createRepairPipeline(diagDir, { now: () => clock, github: ghMock, dailyCostCeilingUsd: 5.0 });
     assert.equal(p2.summary().dailyCostUsd, 5.05);
-    assert.equal(p2.summary().capabilities.workflowRole, "verify_and_comment_only");
+    assert.equal(p2.summary().capabilities.workflowRole, "isolated_branch_verified_merge");
     const events2 = [
       ...events1,
       { id: "b3", code: "progression.failed", feature: "progression", severity: "error", class: "confirmed", env: "web", build: "1.5.1+cur", tester: "t1", at: clock - 900 },

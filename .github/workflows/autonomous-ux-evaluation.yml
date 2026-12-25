@@ -1,0 +1,67 @@
+name: BeyondRep Autonomous UX Evaluation
+
+on:
+  schedule:
+    - cron: "17 */6 * * *"
+  workflow_dispatch:
+    inputs:
+      profile_count:
+        description: "Synthetic browser profiles (1-8)"
+        required: false
+        default: "8"
+        type: string
+
+permissions:
+  contents: read
+  issues: write
+  actions: write
+
+concurrency:
+  group: autonomous-ux-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  browser-evaluation:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: npm ci
+      - name: Install shared Playwright browser infrastructure
+        run: |
+          python -m pip install playwright
+          python -m playwright install --with-deps chromium
+      - name: Start real BeyondRep interface
+        run: |
+          PORT=3187 node server.js > /tmp/beyondrep-ux.log 2>&1 &
+          echo $! > /tmp/beyondrep-ux.pid
+          for i in {1..40}; do curl -fsS http://127.0.0.1:3187/api/health >/dev/null && exit 0; sleep 1; done
+          cat /tmp/beyondrep-ux.log
+          exit 1
+      - name: Run independent synthetic browser customers
+        env:
+          REPWRIGHT_TEST_URL: http://127.0.0.1:3187
+          UX_PROFILE_COUNT: ${{ github.event.inputs.profile_count || '8' }}
+          UX_REPORT_FILE: /tmp/ux-report.json
+        run: node scripts/run-autonomous-ux-evaluator.cjs
+      - name: Route confirmed UX findings through repair gates
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+          UX_REPORT_FILE: /tmp/ux-report.json
+        run: node scripts/route-ux-findings.cjs
+      - name: Preserve sanitized UX evidence
+        uses: actions/upload-artifact@v4
+        with:
+          name: autonomous-ux-${{ github.run_id }}
+          path: /tmp/ux-report.json
+          retention-days: 14
+      - if: always()
+        run: if [ -f /tmp/beyondrep-ux.pid ]; then kill "$(cat /tmp/beyondrep-ux.pid)" 2>/dev/null || true; fi; tail -80 /tmp/beyondrep-ux.log || true

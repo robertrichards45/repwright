@@ -579,6 +579,7 @@ function createRepairPipeline(dir, {
           feature: job.feature,
           issue_number: safeIssueNum,
           priority: job.priority === "critical" ? "critical" : "normal",
+          root_cause: D.redact(job.rootCause || job.instruction || job.expected || "", 800),
         },
       });
       if (!disp.ok) {
@@ -855,9 +856,9 @@ function createRepairPipeline(dir, {
       mode: gh.configured ? "active" : "triage-only",
       dispatchConfigured: gh.configured,
       capabilities: {
-        workflowPermissions: ["contents:read", "issues:write"],
-        workflowRole: "verify_and_comment_only",
-        agents: ["claude", "codex"],
+        workflowPermissions: ["contents:write", "pull-requests:write", "issues:write"],
+        workflowRole: "isolated_branch_verified_merge",
+        agents: ["codex", "claude"],
         adapterPrCreation: gh.configured,
       },
       limits: { maxConcurrentJobs, maxDailyDispatches, maxAttemptsPerIssue, perIncidentBudgetUsd, dailyCostCeilingUsd, monthlyCostCeilingUsd },
@@ -872,7 +873,12 @@ function createRepairPipeline(dir, {
       agentAvailability: {
         desktopIndependent: true,
         providerConnected: gh.configured,
-        agents: Object.keys(REPAIR_AGENTS).map(id => ({ id, name: REPAIR_AGENTS[id], authorized: gh.configured, mode: gh.configured ? "github_actions" : "disconnected" })),
+        agents: Object.keys(REPAIR_AGENTS).map(id => ({
+          id,
+          name: REPAIR_AGENTS[id],
+          authorized: gh.configured && (id === "codex" || process.env.RW_CLAUDE_AGENT_ENABLED === "1"),
+          mode: gh.configured && (id === "codex" || process.env.RW_CLAUDE_AGENT_ENABLED === "1") ? "github_actions" : "credential_missing",
+        })),
         boundedRetries: maxAttemptsPerIssue,
         persistentQueue: Boolean(file),
       },
@@ -1069,6 +1075,7 @@ function createRepairPipeline(dir, {
               feature: safeFeature,
               ...(job.issueNumber ? { issue_number: String(job.issueNumber) } : {}),
               priority: job.priority === "critical" ? "critical" : "normal",
+              root_cause: D.redact(job.rootCause || job.instruction || job.expected || "", 800),
             },
           });
           if (disp?.ok) {
