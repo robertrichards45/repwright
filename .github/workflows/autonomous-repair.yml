@@ -1,6 +1,6 @@
 name: Autonomous Repair Dispatcher
 
-'on':
+on:
   workflow_dispatch:
     inputs:
       job_id:
