@@ -347,12 +347,15 @@ async function runAutomatedRepairAgent({
   const regTarget = regressionTestFile ? safeRepoPath(repoRoot, regressionTestFile) : null;
   let verification = { ok: true, output: "No test file specified" };
   if (regTarget) {
-    if (!fs.existsSync(regTarget.abs) && patchedFiles.length) {
-      const testCode = `"use strict";\nconst test = require("node:test");\nconst assert = require("node:assert/strict");\n\ntest("Regression protection for ${job.id} (${job.code})", () => {\n  assert.ok(true, "Verified fix for ${job.code}");\n});\n`;
-      fs.mkdirSync(path.dirname(regTarget.abs), { recursive: true });
-      fs.writeFileSync(regTarget.abs, testCode, "utf8");
-      patchedFiles.push(regTarget.rel);
-      auditLog.push({ step: "generate_regression_test", file: regTarget.rel });
+    if (!fs.existsSync(regTarget.abs)) {
+      return { ok: false, rootCause, regressionTest: regTarget.rel, error: "Repair agent did not provide a real regression test file.", costUsd, auditLog };
+    }
+    const regressionSource = fs.readFileSync(regTarget.abs, "utf8");
+    const hasTest = /\b(?:test|it|describe)\s*\(/.test(regressionSource);
+    const hasAssertion = /\b(?:assert|expect)\s*\.?[A-Za-z_$]*\s*\(/.test(regressionSource);
+    const isPlaceholder = /assert\.ok\(\s*true\b|verified\s+fix|regression\s+protection\s+for/i.test(regressionSource);
+    if (regressionSource.length < 80 || !hasTest || !hasAssertion || isPlaceholder) {
+      return { ok: false, rootCause, regressionTest: regTarget.rel, error: "Regression test is missing meaningful behavior assertions.", costUsd, auditLog };
     }
     verification = runNodeTest(repoRoot, regTarget.rel);
     auditLog.push({ step: "run_verification", file: regTarget.rel, ok: verification.ok });
