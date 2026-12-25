@@ -39,11 +39,13 @@ Natural-language interpretation must be handled by AI intelligence and structure
 - **Permanent AI Coach Architectural Contract**: See [docs/COACH_ARCHITECTURAL_CONTRACT.md](docs/COACH_ARCHITECTURAL_CONTRACT.md). Structured Coach tools must NEVER convert parameters into English strings for `coachRunCommand`, `beyondrep_command` must remain disabled, and every user-facing feature must expose a structured Coach capability with readback verification.
 - **Enforcement**: `test/coach-architecture-guard.test.cjs` caps legacy phrase-regex counts in `public/coach-actions.js` (<= 665, down from 677 at `cc219e65`) and `public/coach-intent.js` (<= 105) and verifies `UNIFIED_REALTIME_TOOLS` / `READ_KINDS` / `askCloudCoach` wiring. Any new Coach capability must be exposed as a validated structured tool rather than a new phrase parser.
 
-## Mandatory continuous execution protocol (2026-12-20, updated 2026-12-21)
+## Mandatory continuous execution protocol (2026-12-20, updated 2026-12-25)
 
-- **Required cycle**: `IMPLEMENT → TEST → FIX → VERIFY → COMMIT → CONTINUE`. Identify the highest-priority unfinished requirement, implement, run targeted tests (including affected local Playwright acceptance scripts when Playwright is available), fix defects, run regression tests, commit verified work, update persistent checkpoints, and advance without stopping for routine permission.
-- **No blocking timers**: Do not use fixed multi-minute waiting timers (e.g. 18m/20m `schedule` pauses) as a substitute for productive development whenever independent actionable work remains.
-- **Nonblocking CI**: Never wait idly for GitHub CI, PR checks, background suites, or unavailable agents. Use isolated branches/worktrees for independent work so active release-candidate CI runs are not cancelled by unrelated pushes, and stop only for genuine owner/auth/spending/hardware blockers.
+- **Required cycle**: `START TASK → LAUNCH BACKGROUND VERIFICATION → RECORD PENDING STATUS → START NEXT ACTIONABLE TASK → CHECK COMPLETED PROCESSES → ADDRESS RESULTS → CONTINUE DEVELOPMENT`.
+- **Zero idle waiting**: Never sit idle waiting for GitHub Actions, browser acceptance, WebKit, regression suites, Railway deployments, TestFlight builds, endurance/pressure runs, timers, or external responses while any independent actionable work remains.
+- **No blocking sleep/polling**: Eliminate `Start-Sleep`, long `sleep` commands, tight polling loops, and synchronous waits for lengthy CI/deploy jobs. Launch long-running checks asynchronously, track their IDs and completion conditions, and immediately switch to another workstream (using isolated git branches/worktrees, separate test ports, and separate temp DBs so concurrent runs never collide).
+- **Live execution queue**: Maintain a live task queue tracking task ID, priority, status (`Ready`, `Actively developing`, `Testing in background`, `Awaiting CI/deployment/verification/owner`, `Blocked`, `Failed`, `Completed`), dependencies, active process ID, and next action. Whenever an active task enters a waiting state, immediately pick up the highest-priority ready task.
+- **Process completed results & protect allowance**: Inspect completed background outputs promptly, fix failures, avoid duplicate audits/builds/unnecessary full runs, batch related repairs, and never incur unauthorized paid AI usage. Stop only when no safe, independently actionable work remains or an actual environment/owner/hardware/spending limit blocks progress.
 
 ## Shared Apple Developer signing safety (owner directive, 2026-12-21)
 
