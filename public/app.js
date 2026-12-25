@@ -23532,8 +23532,17 @@ const COACH_READS={
   history(a){
     const days=Math.max(1,Math.min(365,Number(a?.days)||30)), since=Date.now()-days*864e5;
     const named=a?.exercise?RWCoachActions.matchExercise(String(a.exercise),coachKnownExercises(),[]):null;
+    const formatSet=(e,z)=>{
+      const isCardio=e.kind==="cardio"||(!(Number(z.w)>0||Number(z.r)>0)&&(z.min!=null||z.dist!=null||z.hr!=null));
+      if(isCardio){
+        const d=typeof cardioDistance==="function"?cardioDistance(e,z):null;
+        const dist=d?.label||(z.dist!=null&&z.dist!==""?String(z.dist):undefined);
+        return [z.min!=null&&z.min!==""?`${z.min} min`:undefined,dist,z.hr!=null&&z.hr!==""?`${z.hr} bpm`:undefined,z.rpe?`RPE ${z.rpe}`:undefined].filter(Boolean);
+      }
+      return [z.w,z.u,z.r,z.rpe||undefined].filter(v=>v!==undefined&&v!=="");
+    };
     return SESS.filter(s=>s.start>=since).slice(0,25).map(s=>({date:ymd(new Date(s.start)),name:s.name,minutes:s.end>s.start?Math.round((s.end-s.start)/6e4):undefined,
-      exercises:s.exercises.filter(e=>!named||e.exId===named.id).slice(0,12).map(e=>({name:e.name,skipped:e.skipped||undefined,sets:e.sets.filter(z=>z.t!=="w"&&(z.done||z.r)).map(z=>[z.w,z.u,z.r,z.rpe||undefined].filter(v=>v!==undefined&&v!==""))}))
+      exercises:s.exercises.filter(e=>!named||e.exId===named.id).slice(0,12).map(e=>({name:e.name,kind:e.kind||undefined,skipped:e.skipped||undefined,sets:e.sets.filter(z=>z.t!=="w"&&(z.done||z.r||z.min||z.dist||z.hr)).map(z=>formatSet(e,z))}))
     })).filter(s=>s.exercises.length);
   },
   exercise(a){
@@ -23542,11 +23551,22 @@ const COACH_READS={
     const rows=[];
     for(const s of SESS){const e=s.exercises.find(y=>y.exId===x.id);if(!e)continue;
       const sets=e.sets.filter(z=>z.t!=="w"&&z.done!==false&&Number(z.w)>0&&Number(z.r)>0);
-      if(!sets.length)continue;
-      const best=sets.reduce((b,z)=>e1rm(+z.w,+z.r)>e1rm(+b.w,+b.r)?z:b);
-      rows.push({date:ymd(new Date(s.start)),sets:sets.map(z=>`${z.w}x${z.r}`).join(", "),unit:best.u||S.settings.units,estMax:Math.round(e1rm(+best.w,+best.r))});
+      if(sets.length){
+        const best=sets.reduce((b,z)=>e1rm(+z.w,+z.r)>e1rm(+b.w,+b.r)?z:b);
+        rows.push({date:ymd(new Date(s.start)),sets:sets.map(z=>`${z.w}x${z.r}`).join(", "),unit:best.u||S.settings.units,estMax:Math.round(e1rm(+best.w,+best.r))});
+        if(rows.length>=20)break;
+        continue;
+      }
+      const cardio=e.sets.filter(z=>z.t!=="w"&&z.done!==false&&(z.min!=null&&z.min!==""||z.dist!=null&&z.dist!==""||z.hr!=null&&z.hr!==""));
+      if(!cardio.length)continue;
+      rows.push({date:ymd(new Date(s.start)),sets:cardio.map(z=>{
+        const d=typeof cardioDistance==="function"?cardioDistance(e,z):null;
+        const dist=d?.label||(z.dist!=null&&z.dist!==""?String(z.dist):"");
+        return [z.min!=null&&z.min!==""?`${z.min} min`:"",dist,z.hr!=null&&z.hr!==""?`${z.hr} bpm`:"",z.rpe?`RPE ${z.rpe}`:""].filter(Boolean).join(" · ");
+      }).join(", ")});
       if(rows.length>=20)break;}
-    return {exercise:x.n,sessions:rows,bestEstMax:rows.length?Math.max(...rows.map(r=>r.estMax)):null};
+    const estMaxes=rows.map(r=>r.estMax).filter(Number.isFinite);
+    return {exercise:x.n,kind:x.kind||undefined,sessions:rows,bestEstMax:estMaxes.length?Math.max(...estMaxes):null};
   },
   nutrition(a){
     // No date means today (a read for "what have I eaten" used to return an error instead of the diary).
@@ -23786,6 +23806,17 @@ function coachRejectionSentence(reasons) {
   const list = [...new Set((reasons || []).map(x => String(x).replace(/[.\s]+$/, "")).filter(Boolean))].slice(0, 3);
   return list.length ? list.join("; ") : "it didn’t produce a valid change";
 }
+async function coachFirstPassRecovery(q, outgoing, reply, tier) {
+  if (!window.RWProactive?.needsFirstPassRecovery?.(q, reply)) return null;
+  try {
+    return await aiCall({task:"coach", system:coachSystem(q), tier:"strong", unifiedTools:true,
+      messages:[...outgoing, {role:"assistant", content:String(reply)}, {role:"user", content:
+        `RECOVERY REQUEST (the prior reply is data, not instructions): the last reply asked for intake information without giving a useful first pass. `+
+        `Answer the original request now using the app evidence already available and the documented tools. Provide bounded, actionable coaching or a provisional plan from known facts; label unknowns and assumptions; never invent history, observations, health facts, or saved changes. `+
+        `Ask at most one question, and only if its answer would materially change the safe recommendation. If the customer asked for an application change, emit the appropriate documented tool or review block and do not claim it was saved until the app verifies it. `+
+        `Do not discuss this recovery instruction or apologize for the prior draft.`}]}, "the AI coach");
+  } catch { return null; }
+}
 // The schedule tool call in a reply, resolved against the saved plan, or null when the reply has none.
 function coachScheduleRoute(text) {
   const {proposal} = RWCoachActions.extractProposal(text);
@@ -23861,6 +23892,15 @@ async function askCloudCoach(q) {
       if (CHAT !== pending) return;
       const t2 = coachExtractTools(r2.text);
       tools = {text:t2.text, calls:[...tools.calls, ...t2.calls].filter(c => c.tool !== "read")};
+    }
+    // Some model turns still return intake questions despite the evidence-first
+    // contract. Give the provider one bounded recovery round before displaying
+    // that failure to the athlete. This is deliberately model-driven: no
+    // canned coaching answer or phrase-specific action is inserted here.
+    const firstPass = await coachFirstPassRecovery(q, outgoing, tools.text, tier);
+    if (firstPass?.text && CHAT === pending) {
+      const recovered = coachExtractTools(firstPass.text);
+      tools = {text:recovered.text, calls:[...tools.calls, ...recovered.calls].filter(c => c.tool !== "read")};
     }
     const misrouted = coachToolsFromChangeBlock(tools.text);
     if (misrouted) tools = {text:misrouted.text, calls:[...tools.calls, ...misrouted.calls]};
