@@ -42,12 +42,12 @@ function validEvaluation(value) {
     && value.scores && typeof value.scores === "object" && !Array.isArray(value.scores);
 }
 
-function createOpenAITextAdapter({ key, model, role }) {
+function createOpenAITextAdapter({ key, model, role, timeoutMs = 50000 }) {
   if (!key || !model) return null;
   return {
     name: `openai-${role || "adapter"}:${model}`,
     async complete({ system, messages, maxTokens = 500, json = false, onUsage } = {}) {
-      return requestCompletion({ name: "openai", key, model }, { system, messages, maxTokens, json, onUsage });
+      return requestCompletion({ name: "openai", key, model }, { system, messages, maxTokens, json, onUsage, timeoutMs });
     },
   };
 }
@@ -95,14 +95,17 @@ async function runVirtualCustomerBatch({ customerModel, coachModel, evaluatorMod
   const invoke = async (adapter, system, messages, options = {}) => adapter.complete({ system, messages, maxTokens: options.maxTokens || 500, json: options.json || false, onUsage: usage });
   const blocked = reason => ({ skipped: true, reason, generatedConversations: generated, completedConversations: completed, turns, costUsd: Math.min(100, costUsd), metrics: emptyScores(), evaluator: evaluatorModel.name, customerModel: customerModel.name });
   const ask = async (adapter, system, messages, options = {}, reason = "model_failure") => {
+    let lastError;
     try { return { ok: true, value: await invoke(adapter, system, messages, options) }; }
     catch (error) {
+      lastError = error;
       if ((error?.status === 502 || error?.status === 504) && !error?.providerStatus) {
         try { return { ok: true, value: await invoke(adapter, system, messages, options) }; }
-        catch {}
+        catch (retryError) { lastError = retryError; }
       }
-      const detail = error?.incompleteReason ? `:${safe(error.incompleteReason, 60)}`
-        : error?.providerStatus ? `:provider_${safe(error.providerStatus, 12)}_${safe(error.providerCode || "rejected", 40)}` : "";
+      const detail = lastError?.incompleteReason ? `:${safe(lastError.incompleteReason, 60)}`
+        : lastError?.status === 504 ? ":timeout"
+          : lastError?.providerStatus ? `:provider_${safe(lastError.providerStatus, 12)}_${safe(lastError.providerCode || "rejected", 40)}` : "";
       return { ok: false, reason: `${reason}${detail}` };
     }
   };

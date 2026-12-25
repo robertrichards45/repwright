@@ -44,7 +44,7 @@ function openAIInput(messages) {
   }));
 }
 
-async function requestCompletion(provider, {system, messages, maxTokens, json = false, tools = null, onUsage}, request = fetch) {
+async function requestCompletion(provider, {system, messages, maxTokens, json = false, tools = null, onUsage, timeoutMs = 50000}, request = fetch) {
   const headers = {"Content-Type":"application/json"};
   let body;
   if (provider.name === "openai") {
@@ -69,7 +69,7 @@ async function requestCompletion(provider, {system, messages, maxTokens, json = 
     let response;
     try {
       response = await request(PROVIDER_URL[provider.name], {
-        method:"POST", headers, body:JSON.stringify(body), signal:AbortSignal.timeout(50000)
+        method:"POST", headers, body:JSON.stringify(body), signal:AbortSignal.timeout(Math.max(5000, Math.min(120000, Number(timeoutMs) || 50000)))
       });
     } catch (err) {
       const timedOut = err && (err.name === "TimeoutError" || err.name === "AbortError" || err.code === "ABORT_ERR");
