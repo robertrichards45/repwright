@@ -220,7 +220,7 @@ function createOpenAIPatchStrategy({ apiKey = "", fetchFn = typeof fetch === "fu
     const response = await fetchFn("https://api.openai.com/v1/responses", {
       method: "POST", headers: { authorization: `Bearer ${apiKey}`, "content-type": "application/json" },
       body: JSON.stringify({ model, store: false, max_output_tokens: 5000,
-        instructions: "You are an authorized BeyondRep routine repair agent. Find the underlying cause, not a phrase-specific workaround. Work only on low-risk application code. Return one complete JSON object. Represent the repair as at most 8 exact search-and-replace operations; each search must match exactly once in the current file. Do not touch secrets, credentials, deployment config, native files, billing, privacy, auth, destructive data or unrelated files. Add or update a real regression test when appropriate. If the evidence is insufficient, set apply=false and return an empty operations array.",
+        instructions: "You are an authorized BeyondRep routine repair agent. Find the underlying cause, not a phrase-specific workaround. Work only on low-risk application code. Return one complete JSON object. Represent the repair as at most 8 exact search-and-replace operations; each search must match exactly once in the current file. regressionTest must be only a repository-relative path beginning with test/ (for example test/coach-memory.test.cjs), never test source code. Do not touch secrets, credentials, deployment config, native files, billing, privacy, auth, destructive data or unrelated files. Add or update a real regression test when appropriate. If the evidence is insufficient, set apply=false and return an empty operations array.",
         input: `SANITIZED REPAIR JOB\ncode: ${String(job.code || "app.error")}\nfeature: ${String(job.feature || "app")}\nlabel: ${String(job.label || "") }\nroot cause evidence: ${String(job.rootCause || "") }\n\nREPOSITORY CONTEXT\n${context.join("\n\n")}`,
         text: { format: schema },
       }),
@@ -231,6 +231,7 @@ function createOpenAIPatchStrategy({ apiKey = "", fetchFn = typeof fetch === "fu
     let result; try { result = JSON.parse(text); } catch { return { ok: false, error: "OpenAI repair output was not valid structured JSON." }; }
     if (!result.apply) return { ok: false, error: "Repair agent did not find sufficient evidence for a safe routine patch." };
     if (!Array.isArray(result.operations) || result.operations.length < 1 || result.operations.length > 8) return { ok: false, error: "Repair operations were empty or exceeded the safety limit." };
+    if (typeof result.regressionTest !== "string" || !/^[A-Za-z0-9._/-]{1,120}$/.test(result.regressionTest) || result.regressionTest.includes("..") || !result.regressionTest.startsWith("test/")) return { ok: false, error: "Repair agent did not return a safe regression-test path." };
     const touched = new Set();
     try {
       for (const operation of result.operations) {
@@ -331,6 +332,7 @@ async function runAutomatedRepairAgent({
       patchedFiles = Array.isArray(patchRes.files) ? patchRes.files : [];
       if (patchRes.rootCause) rootCause = patchRes.rootCause;
       if (patchRes.regressionTest && !regressionTestFile) regressionTestFile = patchRes.regressionTest;
+      if (regressionTestFile && (!/^[A-Za-z0-9._/-]{1,120}$/.test(regressionTestFile) || regressionTestFile.includes("..") || !regressionTestFile.startsWith("test/"))) return { ok: false, rootCause, error: "Repair regression-test path failed safety validation", costUsd, auditLog };
       auditLog.push({ step: "apply_patch", files: patchedFiles });
     } else {
       return { ok: false, rootCause, error: patchRes?.error || "Patch generation failed", costUsd, auditLog };
