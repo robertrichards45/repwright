@@ -2960,28 +2960,44 @@ VIEWS.planimport.after=()=>{
       ${warnings.length||ambiguities.length||unmapped.length?`<div class="card" style="border-color:var(--warn)"><strong class="small">Review notes &amp; ambiguities (${warnings.length+ambiguities.length})</strong><ul class="small" style="margin:6px 0 0">${[...ambiguities,...warnings].slice(0,12).map(w=>`<li>${esc(w)}</li>`).join("")}</ul></div>`:""}
       ${plan.blocks.map((b,i)=>`<details ${i===0?"open":""}><summary>${esc(b.name)}</summary>${b.days.map(day=>`<h3>${esc(DOWL[day.dow])} · ${esc(day.name)}</h3>${(window.RWWorkoutPhases?.targetSummary(day)||[]).map(line=>`<p class="small">${esc(line)}</p>`).join("")}<ul>${day.items.map(item=>
       `<li>${esc(item.ex)}: ${item.sets} × ${item.reps} · rest ${item.rest}s${item.load?" · "+esc(item.load):""}${item.note?" · "+esc(item.note):""}</li>`).join("")}</ul>`).join("")}</details>`).join("")}
-      <p class="small mute">Review schedule, sets, rest and units. Your active program and workout history stay untouched.</p>
-      <button type="button" class="btn pri" id="pastedPlanSave">Save as a new plan</button>`;
+      <p class="small mute">Review schedule, sets, rest and units. Your active program and workout history stay untouched until you explicitly activate this preview.</p>
+      <div class="row wrap"><button type="button" class="btn pri" id="pastedPlanActivate">Activate Program</button><button type="button" class="btn" id="pastedPlanSave">Save as a new plan</button><button type="button" class="btn" id="pastedPlanDraft">Save as Draft</button><button type="button" class="btn ghost" id="pastedPlanCompare">Compare with Current Program</button><button type="button" class="btn ghost" id="pastedPlanDiscuss">Discuss with Coach</button><button type="button" class="btn ghost" id="pastedPlanEdit">Edit Program</button><button type="button" class="btn ghost" id="pastedPlanRegenerate">Regenerate Program</button><button type="button" class="btn ghost" id="pastedPlanDiscard">Discard Preview</button></div>`;
     const save=$("#pastedPlanSave",out);
-    save.onclick=async()=>{
-      if(save.disabled||!out.isConnected||route()!=="planimport")return;
-      save.disabled=true;
+    const activateButton=$("#pastedPlanActivate",out), draftButton=$("#pastedPlanDraft",out);
+    const saveImported=async(mode="save")=>{
+      const trigger=mode==="activate"?activateButton:mode==="draft"?draftButton:save;
+      if(trigger?.disabled||!out.isConnected||route()!=="planimport")return;
+      [save,activateButton,draftButton].forEach(button=>{if(button)button.disabled=true;});
       const same=()=>route()==="planimport"&&save.isConnected&&planName===name.value.trim();
       try{
         const id=await RWPlanImport.identity(plan,async value=>Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256",new TextEncoder().encode(value))),b=>b.toString(16).padStart(2,"0")).join(""));
         if(!same())return;
         const blocks=plan.blocks.map(b=>({...b,days:b.days.map(d=>({...d,items:d.items.map(item=>({...item,uid:uid()}))}))}));
-        const next={id,name:planName,weeksTotal:plan.weeksTotal,source:workbookMeta?"Imported from Excel workbook":"Imported from pasted plan",blocks,original:JSON.parse(JSON.stringify(blocks)),revisions:[],createdAt:Date.now()};
-        if(!await RWDB.addImportedPlan(next)){setStatus("An identical plan is already saved. Nothing was changed.",true);return;}
+        const next={id,name:planName,weeksTotal:plan.weeksTotal,source:workbookMeta?"Imported from Excel workbook":"Imported from pasted plan",blocks,original:JSON.parse(JSON.stringify(blocks)),revisions:[],createdAt:Date.now(),...(mode==="draft"?{draftOnly:true}:{})};
+        const added=await RWDB.addImportedPlan(next);
+        if(!added&&mode!=="activate"){setStatus("An identical plan is already saved. Nothing was changed.",true);return;}
         const verified=await RWDB.get("programs",id).catch(()=>null);
         if(!verified){recordImportBlackBox("builder.save_failed","import_readback_missing");setStatus("Could not verify saved plan in storage.",true);return;}
         PROGS[id]=verified;pastedPlanInput={name:"",text:"",workbook:null};
-        if(route()==="planimport"){go("plan");toast("Imported as a saved plan. Activate it whenever you’re ready.");}
+        if(mode==="activate") { await activateProgram(id,ymd(mondayOf(new Date()))); go("plan"); toast("Program activated. Your previous program and workout history are preserved."); }
+        else if(route()==="planimport"){go("plan");toast(mode==="draft"?"Program saved as a draft. Your active program was not changed.":"Imported as a saved plan. Activate it whenever you’re ready.");}
       }catch(error){
         recordImportBlackBox("builder.save_failed",error?.message||"save_failed");
         if(statusTop?.isConnected||status?.isConnected)setStatus("Couldn’t save the plan. Try again.",true);
-      }finally{if(save.isConnected)save.disabled=false;}
+      }finally{[save,activateButton,draftButton].forEach(button=>{if(button?.isConnected)button.disabled=false;});}
     };
+    save.onclick=()=>saveImported("save");
+    activateButton.onclick=()=>saveImported("activate");
+    draftButton.onclick=()=>saveImported("draft");
+    $("#pastedPlanCompare",out).onclick=()=>{
+      const current=prog();
+      if(!current)return toast("There is no active program to compare.");
+      sheet(`<h3>Compare with Current Program</h3><p class="small mute">Nothing changes until you explicitly activate the imported preview.</p><table class="imp"><tbody><tr><th>Program</th><td>${esc(current.name)}</td><td>${esc(planName)}</td></tr><tr><th>Weeks</th><td>${esc(current.weeksTotal||0)}</td><td>${esc(plan.weeksTotal||0)}</td></tr><tr><th>Training days</th><td>${esc(current.blocks?.reduce((n,b)=>n+(b.days?.length||0),0)||0)}</td><td>${esc(plan.blocks?.reduce((n,b)=>n+(b.days?.length||0),0)||0)}</td></tr></tbody></table><button class="btn" data-act="close">Back to Preview</button>`);
+    };
+    $("#pastedPlanDiscuss",out).onclick=()=>{window.RWProgramDraftContext={version:1,at:Date.now(),program:{id:`import-preview-${Date.now()}`,name:planName,weeksTotal:plan.weeksTotal,blocks:plan.blocks,source:"Imported preview"}};go("coach");toast("Coach can discuss this preview without changing your active program.");};
+    $("#pastedPlanEdit",out).onclick=()=>text.focus();
+    $("#pastedPlanRegenerate",out).onclick=()=>{out.replaceChildren();setStatus("Edit the imported rows and choose Review & import plan to generate a new preview.");text.focus();};
+    $("#pastedPlanDiscard",out).onclick=()=>{out.replaceChildren();setStatus("Preview discarded. Your active program was not changed.");};
   }
   file.onchange=async()=>{
     const f=file.files?.[0];file.value="";
@@ -12359,7 +12375,7 @@ function renderLibraryMyPrograms() {
 
   const renderSavedCard = saved => {
     const isArch = RWDB.isArchivedPlan(saved) && saved.id !== p?.id;
-    const st = WL ? WL.programStatus(saved, { activeProgramId: p?.id, paused: !!S.pause, isArchived: isArch }) : (saved.id === p?.id ? "Active" : "Saved");
+    const st = saved.draftOnly ? "Draft" : WL ? WL.programStatus(saved, { activeProgramId: p?.id, paused: !!S.pause, isArchived: isArch }) : (saved.id === p?.id ? "Active" : "Saved");
     const isFav = favIds.includes(saved.id);
     const daysN = saved.blocks?.[0]?.days?.length || 0;
     return `<div class="li">
@@ -12569,40 +12585,69 @@ function openLibraryProgramPreview(tplId) {
   const tpl = WL?.getTemplate(tplId);
   if (!tpl) return;
   const days = tpl.buildDays();
+  const draftSummary = () => {
+    const volume = new Map();
+    for (const day of days) for (const item of day.items || []) volume.set(item.muscle || item.group || "General", (volume.get(item.muscle || item.group || "General") || 0) + Number(item.sets || 0));
+    return [...volume].map(([name, sets]) => `${name}: ${sets} sets`).join(" · ") || "Not classified";
+  };
   const dlg = sheet(`<div class="stack">
     <span class="tag">${esc(tpl.methodology)}</span>
-    <h3>${esc(tpl.name)}</h3>
+    <h3 id="wlibProgramPreviewTitle">${esc(tpl.name)}</h3>
     <p class="small mute">${esc(tpl.desc)}</p>
+    <dl class="builder-overview-grid"><div><dt>Objective</dt><dd>${esc(tpl.goal || tpl.category || "General fitness")}</dd></div><div><dt>Difficulty</dt><dd>${esc(tpl.level || "Not specified")}</dd></div><div><dt>Structure</dt><dd>${esc(tpl.weeks || 1)} weeks · ${days.length} training days</dd></div><div><dt>Recovery</dt><dd>Rest between scheduled days</dd></div></dl>
+    <p class="small"><b>Weekly volume and muscle distribution:</b> ${esc(draftSummary())}</p>
+    <p class="small"><b>Equipment:</b> ${esc((tpl.equipment || []).join(", ") || "See each exercise")}</p>
     <div class="stack">${days.map(d => `<div class="card stack" style="gap:6px">
       <b>${esc(DOWL[d.dow] || "Day")} · ${esc(d.name)} (~${d.est} min)</b>
-      <div class="list">${d.items.map(it => `<div class="li"><span class="grow">${esc(it.ex)}</span><span class="num small">${esc(it.sets)} × ${esc(it.reps)}</span></div>`).join("")}</div>
+      <div class="list">${d.items.map(it => `<div class="li"><span class="grow">${esc(it.ex)}<span class="small mute">${it.kind === "cardio" ? "Cardio prescription" : "Working set"}${it.rest ? ` · ${Math.round(it.rest / 60 * 10) / 10} min rest` : ""}</span></span><span class="num small">${esc(it.sets)} × ${esc(it.reps)}</span></div>`).join("")}</div>
     </div>`).join("")}</div>
+    <p class="small mute">This is a complete preview. Choosing Activate Program is the only action that changes the active program; history is preserved.</p>
     <div class="row wrap">
-      <button type="button" class="btn pri" id="wlibPrevStart">Start Program</button>
+      <button type="button" class="btn pri" id="wlibPrevActivate">Activate Program</button>
+      <button type="button" class="btn" id="wlibPrevStart">Start Program</button>
+      <button type="button" class="btn" id="wlibPrevDraft">Save as Draft</button>
       <button type="button" class="btn" id="wlibPrevSave">Save to My Programs</button>
+      <button type="button" class="btn ghost" id="wlibPrevCompare">Compare with Current Program</button>
+      <button type="button" class="btn ghost" id="wlibPrevDiscuss">Discuss with Coach</button>
+      <a class="btn ghost" href="#build" data-act="close">Edit Program</a>
+      <a class="btn ghost" href="#build" data-act="close">Regenerate Program</a>
       <a class="btn ghost" href="#build" data-act="close">Customize with Coach</a>
-      <button type="button" class="btn ghost" data-act="close">Close</button>
+      <button type="button" class="btn ghost" data-act="close">Discard Preview</button>
     </div></div>`);
-  dlg.querySelector("#wlibPrevStart").onclick = async () => {
-    const progObj = WL.materializeProgram(tpl.id, { profile: S.profile });
+  const materialize = () => WL.materializeProgram(tpl.id, { profile: S.profile });
+  const saveOnly = async (draft=false) => {
+    const progObj = materialize();
+    if (!progObj) return;
+    if (draft) progObj.draftOnly = true;
+    PROGS[progObj.id] = progObj;
+    await saveProgram(progObj);
+    closeSheet();
+    toast(`${draft ? "Saved draft" : "Saved"} "${progObj.name}". Your active program was not changed.`);
+    render();
+  };
+  const activate = async () => {
+    const progObj = materialize();
     if (!progObj) return;
     PROGS[progObj.id] = progObj;
-    activateSavedProgramId(progObj.id);
-    S.startDate = ymd(mondayOf(new Date()));
     await saveProgram(progObj);
-    await saveState();
+    await activateProgram(progObj.id, ymd(mondayOf(new Date())));
     closeSheet();
-    toast(`Started "${progObj.name}".`);
+    toast(`Activated "${progObj.name}". Your previous program and workout history are preserved.`);
     go("plan");
   };
-  dlg.querySelector("#wlibPrevSave").onclick = async () => {
-    const progObj = WL.materializeProgram(tpl.id, { profile: S.profile });
-    if (!progObj) return;
-    PROGS[progObj.id] = progObj;
-    await saveProgram(progObj);
-    closeSheet();
-    toast(`Saved "${progObj.name}" to My Programs.`);
-    render();
+  dlg.querySelector("#wlibPrevActivate").onclick = activate;
+  dlg.querySelector("#wlibPrevStart").onclick = activate;
+  dlg.querySelector("#wlibPrevDraft").onclick = () => saveOnly(true);
+  dlg.querySelector("#wlibPrevSave").onclick = () => saveOnly(false);
+  dlg.querySelector("#wlibPrevCompare").onclick = () => {
+    const current=prog(), next=materialize();
+    if (!current || !next) return toast("There is no active program to compare.");
+    sheet(`<h3>Compare with Current Program</h3><p class="small mute">Nothing changes until you explicitly activate the preview.</p><table class="imp"><tbody><tr><th>Program</th><td>${esc(current.name)}</td><td>${esc(next.name)}</td></tr><tr><th>Weeks</th><td>${esc(current.weeksTotal || 0)}</td><td>${esc(next.weeksTotal || 0)}</td></tr><tr><th>Training days</th><td>${esc(current.blocks?.reduce((n,b)=>n+(b.days?.length||0),0) || 0)}</td><td>${esc(next.blocks?.reduce((n,b)=>n+(b.days?.length||0),0) || 0)}</td></tr></tbody></table><button class="btn" data-act="close">Back to Preview</button>`);
+  };
+  dlg.querySelector("#wlibPrevDiscuss").onclick = () => {
+    const next=materialize();
+    if (next) window.RWProgramDraftContext={version:1,at:Date.now(),program:next};
+    closeSheet(); go("coach"); toast("Coach can discuss this preview without changing your active program.");
   };
 }
 VIEWS.library = () => {
@@ -18742,6 +18787,11 @@ function coachAppSnapshot(question=""){
   const gymSpecs = S.settings?.machineSpecs?.[gymScope];
   const savedPlans = Object.values(PROGS || {}).filter(x => !RWDB.isArchivedPlan(x) || x.id === prog()?.id).map(x => `${x.name}${x.id === prog()?.id ? " (active)" : ""}`);
   lines.push(`Settings: units ${S.settings.units}, bar ${S.settings.bar} lb, plates [${(S.settings.plates || []).join(",")}], active gym "${gymScope}"${gymSpecs && Object.keys(gymSpecs).length ? `, saved machineSpecs ${JSON.stringify(gymSpecs)}` : ""}, saved workout plans (${savedPlans.length}): [${savedPlans.slice(0, 12).join(", ")}], built-in library templates: ${window.RWWorkoutLibrary?.listCatalog?.().length || 0}, default rest ${S.settings.restDefault} s, routine workout changes without asking ${S.settings.coachAutoApply===false?"off":"on"}.`);
+  const preview=window.RWProgramDraftContext?.program;
+  if(preview?.blocks?.length) {
+    const days=preview.blocks.flatMap(block=>(block.days||[]).map(day=>`${DOWL[day.dow]||"Day"}: ${day.name} (${(day.items||[]).length} prescribed items)`));
+    lines.push(`Unactivated program preview is open: "${String(preview.name||"Program draft").slice(0,100)}", ${preview.weeksTotal||0} weeks, ${days.slice(0,14).join("; ")}. It is a draft only; do not claim it changed the active program. Coach may discuss or revise this preview, and activation requires the athlete's explicit approval.`);
+  }
   return lines.join("\n");
 }
 // Warning signs reported in this conversation. Kept by the app, not left to the model: a later "it's probably nothing"

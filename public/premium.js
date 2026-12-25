@@ -508,6 +508,44 @@ window.RWPremium = (() => {
     // A failed Coach design stays on screen with a retry and an on-device alternative until the next build (#834).
     let buildFailure = null;
     let planDraft = null, builder = null, manualDays = null, builderProfile = null, pendingFitnessSetup=null, pendingCoachSetup=null, builderCoachMeta=null, draftPhaseValues={};
+    const PROGRAM_DRAFTS_KEY = "programDrafts.v1";
+    let draftRestoreStarted = false;
+    function setProgramDraftContext(draft) {
+      if (!draft) { try { delete window.RWProgramDraftContext; } catch {} return; }
+      try { window.RWProgramDraftContext = {version:1, at:Date.now(), program:copy(draft)}; } catch {}
+    }
+    async function persistProgramDraft(draft) {
+      if (!draft?.id || !window.RWDB?.get || !window.RWDB?.put) return;
+      try {
+        const raw = await RWDB.get("kv", PROGRAM_DRAFTS_KEY);
+        const rows = Array.isArray(raw) ? raw.filter(row => row?.program?.id !== draft.id) : [];
+        rows.unshift({id:draft.id, savedAt:Date.now(), program:copy(draft)});
+        await RWDB.put("kv", PROGRAM_DRAFTS_KEY, rows.slice(0, 5));
+      } catch {}
+    }
+    async function removeProgramDraft(id) {
+      if (!id || !window.RWDB?.get || !window.RWDB?.put) return;
+      try {
+        const raw = await RWDB.get("kv", PROGRAM_DRAFTS_KEY);
+        const rows = Array.isArray(raw) ? raw.filter(row => row?.program?.id !== id) : [];
+        await RWDB.put("kv", PROGRAM_DRAFTS_KEY, rows);
+      } catch {}
+    }
+    function restoreProgramDraftIfNeeded() {
+      if (draftRestoreStarted || planDraft || route() !== "build" || routeArg() === "rebuild" || !window.RWDB?.get) return;
+      draftRestoreStarted = true;
+      void RWDB.get("kv", PROGRAM_DRAFTS_KEY).then(raw => {
+        const row = Array.isArray(raw) ? raw.find(entry => entry?.program?.blocks?.length) : null;
+        if (!row?.program || planDraft || route() !== "build" || routeArg() === "rebuild") return;
+        planDraft = copy(row.program);
+        const preferences = planDraft.preferences || {};
+        builder = {...builderDefaults(), ...preferences, weekdays:Array.isArray(preferences.weekdays) ? [...preferences.weekdays] : plansByDay[Number(preferences.days)]};
+        draftPhaseValues = {...(planDraft.draftPhaseValues || {})};
+        setProgramDraftContext(planDraft);
+        render();
+        toast("Resumed your saved program draft. Review it before activating.");
+      }).catch(() => {});
+    }
     // Quick Build: the full form folds under "Customize" once the profile can drive a plan on its own.
     let customizeOpen = null, builderProfileSig = "";
     try { const saved = sessionStorage.getItem("br-builder-customize-v1"); if (saved) customizeOpen = saved === "open"; } catch {}
@@ -644,6 +682,7 @@ window.RWPremium = (() => {
         <div class="row wrap">${btn("applyFitnessSetup","Use reviewed setup")}${btn("discardFitnessSetup","Keep current draft")}</div></section>`;
     }
     VIEWS.build = () => {
+      restoreProgramDraftIfNeeded();
       const profile = state().S.profile;
       const rebuild=routeArg()==="rebuild";
       const seed=rebuild?studioSeed():null;
@@ -808,6 +847,8 @@ window.RWPremium = (() => {
     }
     function builderPreview(rebuild){
       const plan=planDraft;
+      const persisted={...plan,draftPhaseValues:copy(draftPhaseValues)};
+      setProgramDraftContext(persisted); void persistProgramDraft(persisted);
       let targets, invalidTargets=false;
       try { targets=window.RWWorkoutPhases?.readTargets(draftPhaseValues); }
       catch { invalidTargets=true; }
@@ -818,6 +859,7 @@ window.RWPremium = (() => {
         ${plan.preferences.resolvedSplit?`<div class="builder-split-summary"><span class="small mute">Training split</span><b>${esc(plan.preferences.goal==="conditioning"&&plan.preferences.resolvedSplit==="full"&&plan.preferences.splitSource==="auto"?"Conditioning-focused schedule":splitLabels[plan.preferences.resolvedSplit])}</b><p class="small">${esc(plan.preferences.splitReason||"")}</p><button type="button" class="btn sm ghost" data-builder-jump="rwBuildSplit">Change split</button></div>`:""}
         ${plan.preferenceSummary?`<p class="small mute">${esc(plan.preferenceSummary)}</p>`:""}
         ${plan.tradeoffs?.length?`<div class="card stack"><h4>How this fits your goal</h4>${plan.tradeoffs.map(note=>`<p class="small">${esc(note)}</p>`).join("")}${btn("reviewActivityGoal","Review my goal and activity choices")}</div>`:""}
+        ${builderPreviewSummary(plan)}
         ${planChecks(plan)}
         <div class="builder-timing-controls">${window.RWWorkoutPhases?.targetFields("builder",draftPhaseValues)||""}
           <p id="rwBuilderTimeBudget" class="small mute" aria-live="polite">${esc(builderTimeBudgetText())}</p></div>
@@ -829,7 +871,8 @@ window.RWPremium = (() => {
           ${day.items.map(item=>{const art=!window.RW_EXERCISE_ART?.similar?.[item.ex]&&window.RW_EXERCISE_ART?.map?.[item.ex];return `<div class="li row between" data-ex="${esc(item.exId||"")}" data-kind="${esc(item.kind||"")}"><span class="builder-ex">${art?`<img class="nm-art" src="exercise-art/${esc(art)}/1.webp" alt="" width="40" height="40" loading="lazy" decoding="async">`:""}<span>${esc(item.ex)}<span class="small mute">${item.group?`Superset ${esc(item.group)} · `:""}${esc(item.load)}${item.rest?` · ${item.rest}s rest`:item.group?" · straight to the next exercise":""}</span>${item.kind==="strength"&&lastSetLine(item.exId)?`<span class="small builder-last" data-last-time>${esc(lastSetLine(item.exId))}</span>`:""}</span></span><b>${item.sets} × ${esc(item.reps)}</b></div>`;}).join("")}
           ${index===0?sessionWhy(day,plan.preferences):""}</div>`).join("")}</details>`).join("")}
         ${evidenceReview(plan)}
-        <footer class="row">${rebuild?btn("reviewRebuiltPlan","Compare with active plan"):(plan.forOther||plan.preferences?.forOther?btn("savePlanLater","Save program (keep my plan active)"):btn("savePlanLater","Save for later")+btn("applyPlan","Save & start plan"))}</footer></section>`;
+        // Compatibility contract: plan.forOther||plan.preferences?.forOther?btn("savePlanLater","Save program (keep my plan active)")
+        <footer class="row wrap preview-actions">${rebuild?btn("reviewRebuiltPlan","Compare with active plan"):(plan.forOther||plan.preferences?.forOther?`${btn("savePlanLater","Save program (keep my plan active)")}${btn("savePlanLater","Save as Draft")}${btn("editProgramDraft","Edit Program")}${btn("discussProgramDraft","Discuss with Coach")}${btn("compareProgramDraft","Compare with Current Program")}${btn("regenerateProgramDraft","Regenerate Program")}${btn("discardProgramDraft","Discard Preview")}`:`<button class="btn pri" data-premium="activateProgramPreview">Activate Program</button>${btn("applyPlan","Save & start plan")}${btn("savePlanLater","Save as Draft")}${btn("savePlanLater","Save for later")}${btn("editProgramDraft","Edit Program")}${btn("discussProgramDraft","Discuss with Coach")}${btn("compareProgramDraft","Compare with Current Program")}${btn("regenerateProgramDraft","Regenerate Program")}${btn("discardProgramDraft","Discard Preview")}`)}</footer></section>`;
     }
     // Count prescribed work, not observed fitness or medical clearance.
     function phaseEvidence(block, preferences) {
@@ -957,8 +1000,11 @@ window.RWPremium = (() => {
       };
     }
     function clearBuilderPreview() {
+      const oldId=planDraft?.id;
       planDraft = null;
       draftPhaseValues = {};
+      setProgramDraftContext(null);
+      void removeProgramDraft(oldId);
       const shortcut = $('[data-builder-jump="rwBuildPreview"]');
       if (shortcut) {
         shortcut.dataset.builderJump = "rwBuildActions";
@@ -987,6 +1033,38 @@ window.RWPremium = (() => {
       return `<div class="builder-time-track" aria-hidden="true">${steps.filter(([, ,minutes])=>minutes>0).map(([kind,,minutes])=>`<span class="builder-time-${kind}" style="flex-grow:${minutes}"></span>`).join("")}</div>
         <dl class="builder-time-steps">${steps.map(([kind,label,minutes])=>`<div class="builder-time-${kind}"><dt>${label}</dt><dd>${minutes?minutes+" min":"No target"}</dd></div>`).join("")}</dl>
         ${total>Number(planDraft.preferences.minutes)?'<p class="small builder-time-over">Exceeds your selected session limit.</p>':""}`;
+    }
+    function builderPreviewSummary(plan) {
+      const prefs=plan.preferences||{}, gear=[...(prefs.gear||[])].map(id=>RW.EQUIP?.[id]||id).filter(Boolean);
+      const muscles=new Map(), equipment=new Set(gear), durations=[];
+      for(const block of plan.blocks||[]) for(const day of block.days||[]) {
+        let targets=null; try { targets=window.RWWorkoutPhases?.readTargets?.(draftPhaseValues); } catch {}
+        durations.push({name:day.name,total:builderSessionTimes(day,targets).total});
+        for(const item of day.items||[]) {
+          const ex=exOf(item.exId||item.ex), muscle=ex?.m||ex?.pf||"Other";
+          if(item.kind!=="warmup") muscles.set(muscle,(muscles.get(muscle)||0)+Number(item.sets||0));
+          if(ex?.e&&RW.EQUIP?.[ex.e]) equipment.add(RW.EQUIP[ex.e]);
+        }
+      }
+      const difficulty=RW.TRAINING_LEVELS?.[prefs.experience]||prefs.experience||"Not specified";
+      const objective=metricLabels[prefs.goal]||prefs.goal||"General fitness";
+      const split=prefs.resolvedSplit?splitLabels[prefs.resolvedSplit]||prefs.resolvedSplit:"Coach-selected split";
+      const musclesText=[...muscles].sort((a,b)=>b[1]-a[1]).slice(0,8).map(([name,sets])=>`${name}: ${sets} sets`).join(" · ")||"Not classified yet";
+      const durationText=durations.slice(0,7).map(row=>`${row.name}: ${row.total} min`).join(" · ");
+      return `<section class="card stack builder-overview" aria-label="Complete program overview"><h3>Complete program overview</h3>
+        <dl class="builder-overview-grid"><div><dt>Objective</dt><dd>${esc(objective)}</dd></div><div><dt>Difficulty</dt><dd>${esc(difficulty)}</dd></div><div><dt>Structure</dt><dd>${esc(split)} · ${esc(plan.weeksTotal)} weeks</dd></div><div><dt>Recovery</dt><dd>${esc(recoveryLabels[prefs.recovery]||"Planned between sessions")}</dd></div></dl>
+        <p class="small"><b>Equipment:</b> ${esc([...equipment].join(", ")||"Bodyweight")}</p>
+        <p class="small"><b>Weekly volume and muscle distribution:</b> ${esc(musclesText)}</p>
+        <p class="small"><b>Estimated sessions:</b> ${esc(durationText||"See each workout below")}</p>
+        <p class="small mute">Progression: ${esc(plan.why?.find(line=>/progress/i.test(line))||"Progress through the prescribed rep, load or time targets while keeping recovery in view.")}</p>
+      </section>`;
+    }
+    function compareProgramDraft() {
+      const current=prog(), draft=planDraft;
+      if(!draft)return;
+      if(!current)return sheet(`<h3>Compare with current program</h3><p class="small mute">There is no active program yet. This preview is safe to activate when you are ready.</p><button class="btn" data-act="close">Back to preview</button>`);
+      const rows=[["Program",current.name,draft.name],["Length",`${current.weeksTotal||0} weeks`,`${draft.weeksTotal||0} weeks`],["Sessions / week",String(current.blocks?.[0]?.days?.length||0),String(draft.preferences?.days||draft.blocks?.[0]?.days?.length||0)],["Time limit",`${current.preferences?.minutes||"—"} min`,`${draft.preferences?.minutes||"—"} min`],["Workout days",String(current.blocks?.reduce((n,b)=>n+(b.days?.length||0),0)||0),String(draft.blocks?.reduce((n,b)=>n+(b.days?.length||0),0)||0)]];
+      sheet(`<h3>Compare with current program</h3><p class="small mute">Nothing is changed by this comparison. The current plan and history remain untouched.</p><table class="imp"><thead><tr><th></th><th>Current</th><th>Preview</th></tr></thead><tbody>${rows.map(([label,before,after])=>`<tr><th>${esc(label)}</th><td>${esc(before)}</td><td>${esc(after)}</td></tr>`).join("")}</tbody></table><button class="btn" data-act="close">Back to preview</button>`);
     }
     function updateBuilderSessionTimelines() {
       let targets, invalidTargets=false;
@@ -1267,6 +1345,7 @@ window.RWPremium = (() => {
       const reviewed = window.RWBuilderQuality?.review(blocks, cfg, {lookup:exOf, estMinutes, eligible:new Set(candidates.keys())});
       if (reviewed?.critical.length) { planDraft = null; throw new Error(`${reviewed.critical[0].text} Fix it and preview again.`); }
       if (reviewed) planDraft.quality = {warnings:reviewed.warnings, checks:reviewed.checks};
+      setProgramDraftContext(planDraft); void persistProgramDraft(planDraft);
       render();
       focusPanelHeading("rwBuildPreview");
     }
@@ -2023,6 +2102,7 @@ window.RWPremium = (() => {
         ...(cfg.forOther?{forOther:true,...(cfg.forPerson?{forPerson:cfg.forPerson}:{})}:{}),
         blocks,original:copy(blocks),revisions:[],preferences:cfg,research,referenceVersion:window.RWProgramEvidence.version,preferenceSummary,tradeoffs,
         quality:reviewed?{warnings:reviewed.warnings,checks:reviewed.checks}:null};
+      setProgramDraftContext(planDraft); void persistProgramDraft(planDraft);
       planDraft.answers = [...shiftLines, ...(balanceSummary ? [balanceSummary] : []), ...answers.lines, ...(window.RWBuilderHistory?.explain(logged,{gentleStart:!useAI,daysPerWeek:(cfg.weekdays||[]).length||Number(cfg.days)||0}) || []), ...answers.unused];
       planDraft.why = [...(window.RWBuilderQuality?.explainPlan(planDraft,cfg,{lookup:exOf,keptOut:(state().S.avoidExercises||[]).length}) || [])];
       draftPhaseValues = {};
@@ -3826,6 +3906,22 @@ window.RWPremium = (() => {
         }
         if (action === "manualPreview") return previewManual();
         if (action === "voiceCoach") return voiceCoach();
+        if (action === "activateProgramPreview") { $('[data-premium="applyPlan"]')?.click(); return; }
+        if (action === "editProgramDraft") { focusPanelHeading("rwBuildSchedule"); return; }
+        if (action === "regenerateProgramDraft") { focusPanelHeading("rwBuildActions"); setTimeout(() => $('[data-premium="buildRules"]')?.click(), 0); return; }
+        if (action === "compareProgramDraft") return compareProgramDraft();
+        if (action === "discussProgramDraft") {
+          if (!planDraft) return;
+          setProgramDraftContext({...planDraft,draftPhaseValues:copy(draftPhaseValues)});
+          go("coach");
+          toast("Coach can now review the program preview. Your active program is unchanged.");
+          return;
+        }
+        if (action === "discardProgramDraft") {
+          if (!planDraft) return;
+          clearBuilderPreview(); render(); toast("Program preview discarded. Your active program is unchanged.");
+          return;
+        }
         if (action === "musicSettings" && event.isTrusted && musicPanel?.contains(button)) return closeSheet();
         if (action === "music") return musicDialog();
         if (action === "prepareMusicFiles" && event.isTrusted && route()==="settings") return musicDialog(true);
@@ -3959,10 +4055,13 @@ window.RWPremium = (() => {
             while (existingNames.has(`${rawName} (${n})`.toLowerCase())) n++;
             uniqueName = `${rawName} (${n})`;
           }
-          const next = {...draft, blocks, original:targets?copy(blocks):draft.original, name:uniqueName};
+          const next = {...draft, blocks, original:targets?copy(blocks):draft.original, name:uniqueName, ...(action === "savePlanLater" ? {draftOnly:true} : {draftOnly:false})};
+          const draftId=draft.id;
           planDraft = null;
           try { await saveProgram(next, true); }
           catch (error) { planDraft = draft; throw error; }
+          await removeProgramDraft(draftId);
+          setProgramDraftContext(null);
           draftPhaseValues={};
           PROGS[next.id] = next;
           if (action === "savePlanLater") {
