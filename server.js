@@ -21,6 +21,7 @@ const testFlightReporting = createTestFlightReporting();
 const { evaluateOperations } = require("./owner-ops-monitor");
 const { createOwnerAutomationStore } = require("./owner-automation-store");
 const { createRepairPipeline } = require("./repair-manager");
+const { createAutonomousProjectScope } = require("./autonomous-project-scope");
 const { CODEX_AUDIT_FINDINGS } = require("./repair-agent");
 const { createAutonomousCoachLoop } = require("./autonomous-coach-loop");
 const { createOpenAITextAdapter, runVirtualCustomerBatch } = require("./autonomous-virtual-customers");
@@ -151,7 +152,8 @@ const { createTesterAccess } = require("./tester-access");
 const TESTERS = createTesterAccess(process.env.RW_TESTER_DIR?.trim() || DIAG_DIR, {publicDir:PUB, warn:console.warn});
 const CURRENT_REVISION = /^[0-9a-f]{7,40}$/i.test(process.env.RAILWAY_GIT_COMMIT_SHA || "") ? process.env.RAILWAY_GIT_COMMIT_SHA.slice(0, 8) : "";
 const OWNER_AUTOMATION = createOwnerAutomationStore(DIAG_DIR, {warn:console.warn});
-const REPAIR_PIPELINE = createRepairPipeline(DIAG_DIR, { ownerAutomation: OWNER_AUTOMATION, currentVersion: CURRENT_REVISION, warn: console.warn });
+const AUTONOMOUS_PROJECT = createAutonomousProjectScope();
+const REPAIR_PIPELINE = createRepairPipeline(DIAG_DIR, { projectScope: AUTONOMOUS_PROJECT, ownerAutomation: OWNER_AUTOMATION, currentVersion: CURRENT_REVISION, warn: console.warn });
 if (DIAG_DIR) { try { REPAIR_PIPELINE.importAuditFindings(CODEX_AUDIT_FINDINGS); } catch {} }
 const AUTONOMOUS_DIR = process.env.RW_AUTONOMOUS_COACH_DIR?.trim() || (DIAG_DIR ? path.join(DIAG_DIR, "autonomous-coach") : "");
 const AUTONOMOUS_UX_DIR = process.env.RW_AUTONOMOUS_UX_DIR?.trim() || (DIAG_DIR ? path.join(DIAG_DIR, "autonomous-ux") : "");

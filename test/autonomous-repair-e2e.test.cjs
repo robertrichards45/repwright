@@ -42,6 +42,86 @@ test("Level 1 runtime recovery & full platform diagnostic coverage", () => {
   );
 });
 
+test("unrelated autonomous repairs do not fail on optional exercise-art downloads", () => {
+  const workflow = fs.readFileSync(path.resolve(__dirname, "../.github/workflows/autonomous-repair-live.yml"), "utf8").replace(/\r\n/g, "\n");
+  assert.match(workflow, /ART_REPAIR:/);
+  assert.ok(workflow.includes("if: env.ART_REPAIR == 'true'"), "art download gate must be scoped");
+  assert.ok(workflow.includes("for attempt in 1 2 3"), "art gate keeps bounded retries");
+  assert.ok(workflow.includes("if: env.ART_REPAIR != 'true'"), "unrelated repairs must skip the art gate");
+  assert.ok(workflow.includes("find public/exercise-art -mindepth 1 ! -name ATTRIBUTION.md -delete"), "partial optional art must not poison unrelated tests");
+});
+
+test("autonomous project scopes isolate credentials, repositories, budgets, and ledgers", () => {
+  const { createAutonomousProjectScope } = require("../autonomous-project-scope");
+  const alice = createAutonomousProjectScope({
+    RW_AUTONOMOUS_PROJECT_ID: "alice",
+    RW_ALICE_REPOSITORY: "example/alice",
+    RW_ALICE_REPAIR_DISPATCH_TOKEN: "alice-only-token",
+    RW_ALICE_AUTONOMOUS_DAILY_USD: "1.25",
+    RW_ALICE_MAX_DAILY_REPAIR_DISPATCHES: "4",
+    RW_REPAIR_DISPATCH_TOKEN: "beyondrep-token-must-not-cross-projects",
+  });
+  assert.deepEqual(
+    { id: alice.id, repository: alice.repository, token: alice.repairToken, budget: alice.dailyBudgetUsd, dispatches: alice.maxDailyDispatches, ledger: alice.ledgerRelativePath },
+    { id: "alice", repository: "example/alice", token: "alice-only-token", budget: 1.25, dispatches: 4, ledger: "alice/repair-pipeline.json" },
+  );
+  const beyondrep = createAutonomousProjectScope({ RW_REPAIR_DISPATCH_TOKEN: "beyondrep-token", RW_AUTONOMOUS_COACH_DAILY_USD: "2" });
+  assert.equal(beyondrep.id, "beyondrep");
+  assert.equal(beyondrep.repository, "robertrichards45/repwright");
+  assert.equal(beyondrep.repairToken, "beyondrep-token");
+  assert.equal(beyondrep.ledgerRelativePath, "repair-pipeline.json");
+});
+
+test("Coach retrieves history for conversational analysis synonyms and gives a proactive first pass", () => {
+  const app = fs.readFileSync(path.resolve(__dirname, "../public/app.js"), "utf8");
+  assert.match(app, /function coachHistoricalEvidence\(question, now=Date\.now\(\)\)/);
+  assert.doesNotMatch(app, /performance\|plateau\|cardio\|run\(\?:ning\)\?\|pace\|speed/);
+  assert.match(app, /Proactive coaching rule:/);
+  assert.match(app, /Do not respond with questions alone/);
+  assert.match(app, /distinguish observations from hypotheses/);
+});
+
+test("domain-specific repair context reaches the independent test author", async () => {
+  const root = makeTmpDir("rw-repair-context-");
+  fs.mkdirSync(path.join(root, "public"), { recursive: true });
+  fs.mkdirSync(path.join(root, "test"), { recursive: true });
+  for (const [name, source] of [
+    ["server.js", "const serverMarker = true;\n"],
+    ["public/coach-actions.js", "const actionMarker = true;\n"],
+    ["public/coach-unified-tools.js", "const toolMarker = true;\n"],
+    ["public/coach-capabilities.js", "const capabilityMarker = true;\n"],
+    ["public/nutrition-core.js", "const nutritionMarker = true;\n"],
+    ["public/nutrition-review.js", "const reviewMarker = true;\n"],
+    ["public/adaptive-nutrition.js", "const adaptiveNutritionMarker = true;\n"],
+    ["public/app.js", "const appMarker = true;\n"],
+  ]) {
+    const file = path.join(root, name);
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.writeFileSync(file, source);
+  }
+  const exec = require("node:child_process").execFileSync;
+  exec("git", ["init", "--quiet"], { cwd: root });
+  exec("git", ["add", "."], { cwd: root });
+  const calls = [];
+  const responses = [
+    { apply: true, rootCause: "nutrition routing gap", operations: [{ path: "public/nutrition-core.js", search: "const nutritionMarker = true;", replace: "const nutritionMarker = false;" }], regressionTest: "test/coach-nutrition-direct-action.test.cjs", summary: "repair" },
+    { path: "test/coach-nutrition-direct-action.test.cjs", search: "", replace: "const test = require('node:test'); const assert = require('node:assert/strict'); test('behavior', () => assert.equal(1, 1));" },
+  ];
+  const strategy = require("../repair-agent").createOpenAIPatchStrategy({
+    apiKey: "test-key",
+    fetchFn: async (_url, options) => { calls.push(JSON.parse(options.body)); return { ok: true, status: 200, json: async () => ({ output_text: JSON.stringify(responses.shift()) }) }; },
+  });
+  const result = await strategy({
+    repoRoot: root,
+    safeRepoPath: require("../repair-agent").safeRepoPath,
+    job: { code: "owner.coach", feature: "coach", label: "nutrition advice", rootCause: "nutrition guidance was too indirect" },
+  });
+  assert.equal(result.ok, true, result.error);
+  assert.equal(calls.length, 2);
+  assert.match(calls[1].input, /FILE public\/nutrition-core\.js/);
+  assert.match(calls[1].instructions, /messages array/);
+});
+
 test("Level 2 controlled E2E repair lifecycle: deliberate failure -> incident -> fix -> regression test -> PR -> recurrence", async () => {
   const diagDir = makeTmpDir("rw-diag-");
   const repoSandbox = makeTmpDir("rw-repo-");

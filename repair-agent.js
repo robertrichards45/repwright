@@ -219,6 +219,7 @@ function createOpenAIPatchStrategy({ apiKey = "", fetchFn = typeof fetch === "fu
           : ["server.js", "public/coach-actions.js", "public/coach-intent.js", "public/coach-unified-tools.js", "public/coach-capabilities.js", "public/app.js", "autonomous-coach-loop.js", "autonomous-virtual-customers.js"];
     const priority = [...(job.regressionTest ? [job.regressionTest] : []), ...(uxJob ? ["public/index.html", "public/design-forged.css", "public/design-premium.css"] : []), ...domainPriority];
     const tracked = [...new Set([...priority, ...allTracked])];
+    const domainFiles = new Set(tracked);
     const context = [];
     const relevantWindows = (rel, source) => {
       if (source.length <= 12000) return source;
@@ -281,13 +282,16 @@ function createOpenAIPatchStrategy({ apiKey = "", fetchFn = typeof fetch === "fu
       const currentTest = target && fs.existsSync(target.abs) ? fs.readFileSync(target.abs, "utf8").slice(0, 12000) : "";
       const testSchema = { type: "json_schema", name: "autonomous_regression_test", strict: true, schema: { type: "object", additionalProperties: false, properties: { path: { type: "string" }, search: { type: "string" }, replace: { type: "string" } }, required: ["path", "search", "replace"] } };
       const testAuthorContext = context
-        .filter(block => /^(?:FILE (?:coach-memory-store\.js|coach-memory-engine\.js|coach-memory-routes\.js|public\/coach-longitudinal\.js|public\/app\.js)\n)/.test(block))
+        .filter(block => {
+          const fileName = /^FILE ([^\n]+)/.exec(block)?.[1] || "";
+          return domainFiles.has(fileName) || fileName === preferredTest;
+        })
         .join("\n\n")
-        .slice(0, 30000);
+        .slice(0, 36000) || context.join("\n\n").slice(0, 36000);
       const testResponse = await fetchFn("https://api.openai.com/v1/responses", {
         method: "POST", headers: { authorization: `Bearer ${apiKey}`, "content-type": "application/json" },
         body: JSON.stringify({ model, store: false, max_output_tokens: 2600,
-          instructions: "You are the independent regression-test author for an authorized BeyondRep repair. Add exactly one meaningful test operation at the preferred path. The test must fail against the current defective implementation and pass after the proposed repair. Use only Node's built-in `node:test` and `node:assert/strict` APIs; do not use Mocha/Jest globals such as describe or it unless you import them. For a .cjs file use require(), never top-level import syntax. Do not invent helper methods: use only functions actually exported or visibly defined in the repository context. Do not assert constants, skip, weaken existing checks, change the test runner, or modify application source. If the file is new, search must be empty and replace must be a complete runnable Node test. The test must exercise the real application behavior and use an absolute temporary path when a file-backed store is required.",
+          instructions: "You are the independent regression-test author for an authorized BeyondRep repair. Add exactly one meaningful test operation at the preferred path. The test must fail against the current defective implementation and pass after the proposed repair. Use only Node's built-in `node:test` and `node:assert/strict` APIs; do not use Mocha/Jest globals such as describe or it unless you import them. For a .cjs file use require(), never top-level import syntax. Do not invent helper methods: use only functions actually exported or visibly defined in the repository context. For virtual-customer adapters, pass the actual object shape used by the visible API, including a messages array when calling complete(); never call complete() with an omitted or guessed argument. Do not assert constants, skip, weaken existing checks, change the test runner, or modify application source. If the file is new, search must be empty and replace must be a complete runnable Node test. The test must exercise the real application behavior and use an absolute temporary path when a file-backed store is required.",
           input: `PREFERRED TEST PATH: ${preferredTest}\nROOT CAUSE AND ANY PRIOR TEST FAILURE: ${String(job.rootCause || "").slice(0, 2600)}\nCURRENT TEST FILE:\n${currentTest}\n\nREPOSITORY API CONTEXT (use actual exports and signatures; do not guess):\n${testAuthorContext}`,
           text: { format: testSchema },
         }),

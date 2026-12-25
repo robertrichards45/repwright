@@ -6,6 +6,7 @@
 const fs = require("node:fs");
 const path = require("node:path");
 const D = require("./public/diagnostics");
+const { createAutonomousProjectScope } = require("./autonomous-project-scope");
 
 const MAX_JOBS = 40;
 const ELIGIBLE_CODES = new Set([
@@ -152,10 +153,13 @@ function repairAgentHandoff(agent) {
 const DISPATCH_SETUP_HINT = "Repair dispatch isn't connected, so nothing was sent to Claude or Codex. Add a GitHub token as RW_REPAIR_DISPATCH_TOKEN in Railway to turn it on.";
 
 function createGitHubRepairAdapter({
-  token = process.env.RW_REPAIR_DISPATCH_TOKEN || process.env.GITHUB_TOKEN || "",
-  repo = process.env.GITHUB_REPOSITORY || "robertrichards45/repwright",
+  token,
+  repo,
+  projectScope = createAutonomousProjectScope(),
   fetchFn = typeof fetch === "function" ? fetch : null,
 } = {}) {
+  token = token ?? projectScope.repairToken;
+  repo = repo ?? projectScope.repository;
   const configured = !!(token && repo && fetchFn);
   async function gh(method, apiPath, body) {
     if (!configured) return { ok: false, unconfigured: true, error: "GitHub dispatch token not configured." };
@@ -297,16 +301,18 @@ function createRepairPipeline(dir, {
   perIncidentBudgetUsd = 1.5,
   dailyCostCeilingUsd = 5.0,
   monthlyCostCeilingUsd = 25.0,
+  projectScope = createAutonomousProjectScope(),
   warn = () => {},
 } = {}) {
-  const file = dir && path.isAbsolute(dir) ? path.join(dir, "repair-pipeline.json") : null;
-  const gh = github || createGitHubRepairAdapter();
+  const file = dir && path.isAbsolute(dir) ? path.join(dir, projectScope.ledgerRelativePath) : null;
+  const gh = github || createGitHubRepairAdapter({ projectScope });
   let state = null;
 
   function defaultState() {
     const iso = new Date(now()).toISOString();
     return {
       version: 2,
+      projectId: projectScope.id,
       dayKey: iso.slice(0, 10),
       monthKey: iso.slice(0, 7),
       dailyDispatches: 0,
@@ -342,7 +348,7 @@ function createRepairPipeline(dir, {
     try {
       const parsed = JSON.parse(fs.readFileSync(file, "utf8"));
       if (parsed && typeof parsed === "object") {
-        state = { ...defaultState(), ...parsed, jobs: parsed.jobs || {} };
+        state = { ...defaultState(), ...parsed, projectId: projectScope.id, jobs: parsed.jobs || {} };
       }
     } catch {}
     rollDayIfNeeded(state);
@@ -885,6 +891,13 @@ function createRepairPipeline(dir, {
       failedRepairs: list.filter(j => ["ci_failed", "rolled_back", "escalation_required", "failed"].includes(j.state)).length,
     };
     return {
+      project: {
+        id: projectScope.id,
+        repository: projectScope.repository,
+        ledger: projectScope.ledgerRelativePath,
+        autonomousDailyBudgetUsd: projectScope.dailyBudgetUsd,
+        maxDailyRepairDispatches: projectScope.maxDailyDispatches,
+      },
       mode: gh.configured ? "active" : "triage-only",
       dispatchConfigured: gh.configured,
       capabilities: {

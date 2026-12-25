@@ -64,6 +64,7 @@ jobs:
       EXISTING_BRANCH: ${{ github.event.inputs.existing_branch || github.event.client_payload.existing_branch || '' }}
       EXISTING_REGRESSION_TEST: ${{ github.event.inputs.existing_regression_test || github.event.client_payload.existing_regression_test || '' }}
       UX_REPAIR: ${{ startsWith(github.event.inputs.issue_code || github.event.client_payload.issue_code || '', 'ux.') }}
+      ART_REPAIR: ${{ contains(github.event.inputs.issue_code || github.event.client_payload.issue_code || '', 'exercise_art') || contains(github.event.inputs.feature || github.event.client_payload.feature || '', 'exercise-art') }}
       VERIFY_ONLY: ${{ github.event.inputs.verification_only || github.event.client_payload.verification_only || 'false' }}
     steps:
       - name: Checkout repository
@@ -79,12 +80,17 @@ jobs:
       - name: Install dependencies
         run: npm ci
       - name: Complete pinned exercise art for regression gate
+        if: env.ART_REPAIR == 'true'
         run: |
           for attempt in 1 2 3; do
             if node scripts/fetch-exercise-art.js --strict; then exit 0; fi
             sleep 2
           done
           exit 1
+      - name: Remove optional exercise art after install for unrelated repairs
+        if: env.ART_REPAIR != 'true'
+        run: |
+          find public/exercise-art -mindepth 1 ! -name ATTRIBUTION.md -delete 2>/dev/null || true
       - name: Refresh verifier from main for resumed repairs
         if: env.EXISTING_BRANCH != ''
         run: |
