@@ -44,6 +44,11 @@ on:
         description: "Observed UI selector that the independent browser verifier must re-check"
         required: false
         type: string
+      verification_only:
+        description: "Verify an existing branch or main without creating or merging a repair"
+        required: false
+        default: "false"
+        type: string
   repository_dispatch:
     types: [autonomous-repair]
 
@@ -59,6 +64,7 @@ jobs:
       EXISTING_BRANCH: ${{ github.event.inputs.existing_branch || github.event.client_payload.existing_branch || '' }}
       EXISTING_REGRESSION_TEST: ${{ github.event.inputs.existing_regression_test || github.event.client_payload.existing_regression_test || '' }}
       UX_REPAIR: ${{ startsWith(github.event.inputs.issue_code || github.event.client_payload.issue_code || '', 'ux.') }}
+      VERIFY_ONLY: ${{ github.event.inputs.verification_only || github.event.client_payload.verification_only || 'false' }}
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -86,7 +92,7 @@ jobs:
           git checkout origin/main -- scripts/run-autonomous-independent-eval.cjs scripts/check-ios-bridge.cjs autonomous-virtual-customers.js
       - name: Run repair agent
         id: repair
-        if: env.EXISTING_BRANCH == ''
+        if: env.EXISTING_BRANCH == '' && env.VERIFY_ONLY != 'true'
         env:
           REPAIR_JOB_ID: ${{ github.event.inputs.job_id || github.event.client_payload.job_id }}
           REPAIR_ISSUE_CODE: ${{ github.event.inputs.issue_code || github.event.client_payload.issue_code }}
@@ -98,14 +104,14 @@ jobs:
         run: node scripts/run-repair-agent.cjs
       - name: Run product regression suite
         id: regression
-        if: steps.repair.outcome == 'success' || env.EXISTING_BRANCH != ''
+        if: steps.repair.outcome == 'success' || env.EXISTING_BRANCH != '' || env.VERIFY_ONLY == 'true'
         run: |
           npm test
           if [ -n "$EXISTING_REGRESSION_TEST" ]; then node --test "$EXISTING_REGRESSION_TEST"; fi
           node scripts/check-ios-bridge.cjs
       - name: Independently evaluate a fresh unseen variation
         id: independent
-        if: steps.regression.outcome == 'success' && (steps.repair.outcome == 'success' || env.EXISTING_BRANCH != '') && env.UX_REPAIR != 'true'
+        if: steps.regression.outcome == 'success' && (steps.repair.outcome == 'success' || env.EXISTING_BRANCH != '' || env.VERIFY_ONLY == 'true') && env.UX_REPAIR != 'true'
         env:
           OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
           REPAIR_ISSUE_CODE: ${{ github.event.inputs.issue_code || github.event.client_payload.issue_code }}
@@ -130,7 +136,7 @@ jobs:
           exit 1
       - name: Independently verify repaired UX against a fresh browser campaign
         id: independent_ux
-        if: steps.regression.outcome == 'success' && (steps.repair.outcome == 'success' || env.EXISTING_BRANCH != '') && env.UX_REPAIR == 'true'
+        if: steps.regression.outcome == 'success' && (steps.repair.outcome == 'success' || env.EXISTING_BRANCH != '' || env.VERIFY_ONLY == 'true') && env.UX_REPAIR == 'true'
         env:
           REPWRIGHT_TEST_URL: http://127.0.0.1:3187
           UX_PROFILE_COUNT: "3"
@@ -143,7 +149,7 @@ jobs:
         run: if [ -f /tmp/beyondrep-ux-repair.pid ]; then kill "$(cat /tmp/beyondrep-ux-repair.pid)" 2>/dev/null || true; fi
       - name: Open verified repair pull request
         id: pr
-        if: (env.UX_REPAIR != 'true' && steps.independent.outcome == 'success') || (env.UX_REPAIR == 'true' && steps.independent_ux.outcome == 'success')
+        if: env.VERIFY_ONLY != 'true' && ((env.UX_REPAIR != 'true' && steps.independent.outcome == 'success') || (env.UX_REPAIR == 'true' && steps.independent_ux.outcome == 'success'))
         env:
           GH_TOKEN: ${{ github.token }}
           BRANCH: ${{ steps.repair.outputs.branch || env.EXISTING_BRANCH }}
