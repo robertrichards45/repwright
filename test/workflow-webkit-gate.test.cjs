@@ -27,3 +27,10 @@ test("webkit-ui workflow runs on every PR to main without path-filter deadlocks 
     assert.ok(yml.includes(`python ${script}`), `missing WebKit acceptance script: ${script}`);
   }
 });
+
+test("full-browser workflow runs on every PR to main without path-filter deadlocks", () => {
+  const yml = fs.readFileSync(path.join(root, ".github/workflows/full-browser.yml"), "utf8");
+  assert.doesNotMatch(yml, /^\s*paths\s*:/m, "full-browser on.pull_request must not use paths: which starves branch protection");
+  assert.match(yml, /^\s*acceptance:\s*$/m, "job name must remain acceptance for branch protection");
+  assert.match(yml, /Determine browser acceptance applicability/);
+});
