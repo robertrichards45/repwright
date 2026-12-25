@@ -7572,7 +7572,6 @@ let timerMedia=null;
 function playTimerMedia(frequency,signal,diagnostic=false,stillOwned,shortTick=false,onComplete,onMediaStart,appleStatusChecked=false) {
   if(signal?.aborted||stillOwned?.()===false||document.hidden||!S.settings.sound||typeof window.Audio!=="function"||!URL.createObjectURL)
     return Promise.resolve(false);
-  if(protectWorkoutMusicFromTimerMedia())return Promise.resolve("musicProtected");
   // Don't compete with a previously observed Apple Music track merely
   // because its snapshot aged out. Short ticks cannot wait; on expiry
   // prefer the armed oscillator, then bound a read-only refresh before media.
@@ -7581,6 +7580,7 @@ function playTimerMedia(frequency,signal,diagnostic=false,stillOwned,shortTick=f
     return premiumBridge.protectAppleMusicAtTimerFallback(signal,stillOwned).then(protectedMusic=>
       protectedMusic?"musicProtected":playTimerMedia(frequency,signal,diagnostic,stillOwned,shortTick,onComplete,onMediaStart,true));
   }
+  if(protectWorkoutMusicFromTimerMedia())return Promise.resolve("musicProtected");
   // The abortable Help check must never steal the fallback player from
   // an actual workout timer. A real alarm can replace a diagnostic instead.
   // An optional short tick must not interrupt an existing alarm.
@@ -7637,10 +7637,6 @@ async function playCountdownChime(frequency=880,signal,diagnostic=false,stillOwn
   if(away())return "hidden";
   if(!S.settings.sound)return "disabled";
   if(playLocalTimerTone(actx,frequency,undefined,undefined,signal,onComplete))return "started";
-  // An already-running oscillator is welcome. But even resuming a
-  // suspended context can take audio focus before any fallback player
-  // starts. Leave verified iPhone workout music alone in that case.
-  if(protectWorkoutMusicFromTimerMedia())return "musicProtected";
   // Refresh an aged, same-workout Apple Music observation before doing
   // anything that may claim audio focus, including resuming this context.
   // An unresponsive snapshot is not permission to interrupt the track.
@@ -7657,6 +7653,10 @@ async function playCountdownChime(frequency=880,signal,diagnostic=false,stillOwn
     if(!S.settings.sound)return "disabled";
     if(protectWorkoutMusicFromTimerMedia())return "musicProtected";
   }
+  // An already-running oscillator is welcome. But even resuming a
+  // suspended context can take audio focus before any fallback player
+  // starts. Leave verified iPhone workout music alone in that case.
+  if(protectWorkoutMusicFromTimerMedia())return "musicProtected";
   // A suspended audio engine can leave resume() pending. Give it a short
   // chance, leaving time for the independent media player to start instead.
   // In the iPhone app no tap arms the engine (see armAudioOnInteraction), so the alarm may start it here, after
