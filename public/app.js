@@ -20529,14 +20529,14 @@ async function coachMemoryTurn(q,text,parsed){
       async()=>{
         if(coachChatKey()!=="chat"){
           const r=await window.RWMemoryClient?.addMemory?.({text:parsed.text,kind:parsed.kind,source:"coach",channel:coachCapture?"voice":"text",...(parsed.until?{until:parsed.until,scope:"temporary"}:{})});
-          return r?.ok?{ok:true,message:r.synced?"Saved to Coach memory.":"Saved in this account’s cache on this device; sync not verified."}:{ok:false,message:"That note couldn’t be saved."};
+          return r?.ok?{ok:true,message:r.synced?"Saved to Coach memory.":"Saved in this account’s cache on this device; sync not verified.",...(r.entry?.id&&r.action==="added"?{undo:{type:"coachMemoryAdd",id:r.entry.id,v:2}}:{})}:{ok:false,message:"That note couldn’t be saved."};
         }
         const r=RWMemory.add(S.coachMemory,{text:parsed.text,kind:parsed.kind,source:"coach",until:parsed.until});
         if(!r.ok)return {ok:false,message:r.reason==="duplicate"?"That note is already saved.":"Coach memory couldn’t take that note."};
         const before=S.coachMemory;S.coachMemory=r.list;
         try{await saveState(true);}catch(error){S.coachMemory=before;warnSave(error);return {ok:false,message:"That note couldn’t be saved."};}
         try{await window.RWMemoryClient?.addMemory?.({id:r.entry.id,text:r.entry.text,kind:r.entry.kind,source:"coach",channel:coachCapture?"voice":"text",scope:parsed.until?"temporary":"permanent",...(parsed.until?{until:parsed.until}:{})});}catch{}
-        return {ok:true,message:`Saved to Coach memory: “${r.entry.text}”${untilLabel?`. Coach will stop using it after ${untilLabel.slice(8,-1)}`:""}.`};
+        return {ok:true,message:`Saved to Coach memory: “${r.entry.text}”${untilLabel?`. Coach will stop using it after ${untilLabel.slice(8,-1)}`:""}.`,undo:{type:"coachMemoryAdd",id:r.entry.id,v:1}};
       });
     return true;
   }
@@ -23268,14 +23268,54 @@ async function coachExecuteUnifiedTool(name, rawArgs = {}) {
   if (c.tool === "memory") {
     // RWMemory.remove takes a note id and returns the list; this passed the words and read fields that don't exist,
     // so "forget" never found anything. The note is found by its words, reviewed, removed by id and read back.
-    if (c.action === "forget" && window.RWMemory?.remove) {
-      const words = RWCoachActions.normalize(String(c.text || "")).split(" ").filter(w => w.length > 2 && !/^(?:the|that|about|really|just|said)$/.test(w));
+    const memoryNoteFor = words => {
+      const keys = RWCoachActions.normalize(String(words || "")).split(" ").filter(w => w.length > 2 && !/^(?:the|that|about|really|just|said)$/.test(w));
       const entries = RWMemory.normalize(coachLegacyNotes());
       const v2 = (window.RWMemoryClient?.getState?.().memories || []).filter(e => e.status === "active" && !entries.some(x => x.id === e.id));
-      const hits = [...entries.map(e => ({...e, _v:1})), ...v2.map(e => ({...e, _v:2}))].filter(e => { const k = RWCoachActions.normalize(e.text); return words.length && words.every(w => k.includes(w.replace(/(?<=[a-z]{3})s$/, ""))); });
-      if (!hits.length) return { ok: false, saved: false, text: `There's no Coach memory note matching "${c.text}". Notes: ${entries.map(e => e.text).slice(0, 8).join("; ") || "none"}.` };
-      if (hits.length > 1) return { ok: false, saved: false, needsInput: true, text: `More than one note matches: ${hits.map(e => e.text).join("; ")}. Which one?` };
-      const note = hits[0];
+      const all = [...entries.map(e => ({...e, _v:1})), ...v2.map(e => ({...e, _v:2}))];
+      const hits = all.filter(e => { const k = RWCoachActions.normalize(e.text); return keys.length && keys.every(w => k.includes(w.replace(/(?<=[a-z]{3})s$/, ""))); });
+      if (!hits.length) return {fail:{ ok: false, saved: false, text: `There's no Coach memory note matching "${words}". Notes: ${all.map(e => e.text).slice(0, 8).join("; ") || "none"}.` }};
+      if (hits.length > 1) return {fail:{ ok: false, saved: false, needsInput: true, text: `More than one note matches: ${hits.map(e => e.text).join("; ")}. Which one?` }};
+      return {note:hits[0], all};
+    };
+    // Correcting a saved note ("I can do lunges again, change that note"): one reviewed edit of that note's words,
+    // checked against storage and undoable, instead of a delete and a second save.
+    if (c.action === "change" && window.RWMemory?.update) {
+      const found = memoryNoteFor(c.text);
+      if (found.fail) return found.fail;
+      const note = found.note, kind = c.kind || note.kind || "note";
+      if (note.text === c.newText && (note.kind || "note") === kind) return { ok: true, saved: false, text: `That note already reads "${note.text}".` };
+      if (found.all.some(e => e.id !== note.id && e.text.toLowerCase() === c.newText.toLowerCase())) return { ok: false, saved: false, text: `Coach memory already has "${c.newText}". Delete one of them instead.` };
+      const rows = [{label:"Note", before:note.text, after:c.newText}];
+      if ((note.kind || "note") !== kind) rows.push({label:"Kind", before:RWMemory.KINDS?.[note.kind] || note.kind || "Note", after:RWMemory.KINDS?.[kind] || kind});
+      await offerCoachChange(null, {title:"Change a Coach memory note", scopeLabel:"Coach memory", rows, reason:"Only this note changes."}, async () => {
+        const {_v, ...before} = note;
+        if (_v === 1) {
+          const now = RWMemory.normalize(coachLegacyNotes()).find(e => e.id === note.id);
+          if (!now || now.text !== note.text) return {ok:false, reason:"review-invalid", message:"That note changed. Ask again."};
+          const r = RWMemory.update(S.coachMemory, note.id, {text:c.newText, kind});
+          if (!r.ok) return {ok:false, message:"That note couldn't be changed."};
+          const prior = S.coachMemory; S.coachMemory = r.list;
+          try { await saveState(true); } catch { S.coachMemory = prior; return {ok:false, message:"That note couldn't be changed."}; }
+          const stored = await RWDB.get("kv", "state").catch(() => null);
+          if (!(stored?.coachMemory || []).some(e => e?.id === note.id && e.text === c.newText)) return {ok:false, reason:"unverified", message:"I couldn't verify the change. Check Settings › Coach memory."};
+          try { await window.RWMemoryClient?.updateMemory?.(note.id, {text:c.newText, kind}); } catch {}
+        } else {
+          const client = window.RWMemoryClient;
+          const now = (client?.getState?.().memories || []).find(e => e.id === note.id && e.status === "active");
+          if (!now || now.text !== note.text) return {ok:false, reason:"review-invalid", message:"That note changed. Ask again."};
+          const r = await client.updateMemory(note.id, {text:c.newText, kind}).catch(() => null);
+          if (!r?.ok || !(client.getState?.().memories || []).some(e => e.id === note.id && e.text === c.newText)) return {ok:false, reason:"unverified", message:"I couldn't verify the change. Check Settings › Coach memory."};
+        }
+        return {ok:true, message:`Coach memory now reads: "${c.newText}".`, undo:{type:"coachMemoryEdit", id:note.id, before:JSON.stringify(before), after:c.newText, v:_v}};
+      });
+      return { ok: true, saved: false, pending: true, text: `Prepared for review: change "${note.text}" to "${c.newText}".` };
+    }
+    if (c.action === "change") return { ok: false, saved: false, text: "Coach memory isn't available on this device, so nothing changed." };
+    if (c.action === "forget" && window.RWMemory?.remove) {
+      const found = memoryNoteFor(c.text);
+      if (found.fail) return found.fail;
+      const note = found.note;
       await offerCoachChange(null, {title:"Delete from Coach memory", scopeLabel:"Coach memory", rows:[{label:"Note", before:note.text, after:"Deleted"}]}, async () => {
         if (note._v === 1) {
           if (!RWMemory.normalize(coachLegacyNotes()).some(e => e.id === note.id)) return {ok:false, reason:"review-invalid", message:"That note changed. Ask again."};
@@ -23285,7 +23325,8 @@ async function coachExecuteUnifiedTool(name, rawArgs = {}) {
           if ((stored?.coachMemory || []).some(e => e?.id === note.id)) return {ok:false, reason:"unverified", message:"I couldn't verify the note was deleted. Check Settings › Coach memory."};
         }
         try { await window.RWMemoryClient?.deleteMemory?.(note.id); } catch {}
-        return {ok:true, message:`Deleted from Coach memory: “${note.text}”.`};
+        const {_v, ...kept} = note;
+        return {ok:true, message:`Deleted from Coach memory: “${note.text}”.`, undo:{type:"coachMemoryRestore", entry:JSON.stringify(kept), v:_v}};
       });
       return { ok: true, saved: false, pending: true, text: `Prepared for review: delete "${note.text}" from Coach memory.` };
     }
@@ -23302,11 +23343,15 @@ async function coachExecuteUnifiedTool(name, rawArgs = {}) {
     if (!H || typeof changeWater !== "function") return { ok: false, saved: false, text: "Hydration tracking unavailable." };
     // No unit said: the person's own water unit, the same one the Water card shows.
     if (!c.unit) c.unit = typeof waterMetric === "function" && waterMetric() ? "ml" : "oz";
-    const day = trainingDay();
+    // Another day's water when a date is given; a future day, or one older than the water history keeps, is refused.
+    const today = trainingDay(), day = c.date || today;
+    if (day > today) return { ok: false, saved: false, text: `${fmtDate(+parseYmd(day))} hasn't happened yet. Nothing changed.` };
+    if ((Date.parse(today + "T00:00:00Z") - Date.parse(day + "T00:00:00Z")) / 86400e3 > 365) return { ok: false, saved: false, text: "Water history goes back one year. Nothing changed." };
+    const dayLabel = day === today ? "today" : fmtDate(+parseYmd(day));
     if (c.action === "status") {
       const totalMl = H.total(WATER, day);
       const target = H.targetOf ? ` of ${H.fmt(H.targetOf(WATER), waterMetric())} target` : "";
-      return { ok: true, saved: false, text: `Hydration today: ${H.fmt ? H.fmt(totalMl, waterMetric()) : `${totalMl} ml`}${target}.` };
+      return { ok: true, saved: false, text: `Hydration ${day === today ? "today" : `on ${dayLabel}`}: ${H.fmt ? H.fmt(totalMl, waterMetric()) : `${totalMl} ml`}${target}.` };
     }
     if (c.action === "edit_last") {
       // Correct today's newest entry ("that was 12 oz, not 16"), keeping its time; storage must show the new amount.
@@ -23314,14 +23359,14 @@ async function coachExecuteUnifiedTool(name, rawArgs = {}) {
       let before = null;
       try { before = H.changeLast(WATER, day, ml).before; }
       catch (error) { return { ok: false, saved: false, text: `${error?.message || "That amount isn't allowed."} Nothing changed.` }; }
-      if (!before) return { ok: false, saved: false, text: "There’s no water logged today to correct. Nothing changed." };
+      if (!before) return { ok: false, saved: false, text: `There’s no water logged ${day === today ? "today" : `on ${dayLabel}`} to correct. Nothing changed.` };
       const amount = Math.round(ml);
       if (before.ml === amount) return { ok: true, saved: false, text: `Your last water entry is already ${H.fmt(amount, shown)}. Nothing changed.` };
       await changeWater(current => { const r = H.changeLast(H.clean(current), day, ml); return r.before?.id === before.id ? r.state : H.clean(current); });
       const row = Array.isArray(WATER?.days?.[day]) ? WATER.days[day].find(e => e?.id === before.id) : null;
       if (!row || row.ml !== amount) return { ok: false, saved: false, text: "Couldn't verify the water correction in storage. Nothing changed." };
       render();
-      return { ok: true, saved: true, text: `Changed your last water entry from ${H.fmt(before.ml, shown)} to ${H.fmt(amount, shown)}.` };
+      return { ok: true, saved: true, text: `Changed your last water entry${day === today ? "" : ` on ${dayLabel}`} from ${H.fmt(before.ml, shown)} to ${H.fmt(amount, shown)}.` };
     }
     if (c.action === "set_target" || c.action === "reset_target") {
       // The daily target is the person's own tracking goal, the same one the Water target sheet saves. Check the range
@@ -23346,19 +23391,20 @@ async function coachExecuteUnifiedTool(name, rawArgs = {}) {
       // reports a failed save with a toast, not an error, and an empty day has nothing to undo.
       let removed = null;
       await changeWater(current => { const r = H.undoLast(H.clean(current), day); removed = r.removed; return r.state; });
-      if (!removed) return { ok: false, saved: false, text: "There’s no water logged today to undo. Nothing changed." };
+      if (!removed) return { ok: false, saved: false, text: `There’s no water logged ${day === today ? "today" : `on ${dayLabel}`} to undo. Nothing changed.` };
       const still = Array.isArray(WATER?.days?.[day]) && WATER.days[day].some(e => e?.id === removed.id);
       if (still) return { ok: false, saved: false, text: "Couldn't verify the undo in storage. Nothing changed." };
       render();
-      return { ok: true, saved: true, text: `Undid the last water entry for today (${H.fmt ? H.fmt(removed.ml, waterMetric()) : `${removed.ml} ml`}).` };
+      return { ok: true, saved: true, text: `Undid the last water entry for ${dayLabel} (${H.fmt ? H.fmt(removed.ml, waterMetric()) : `${removed.ml} ml`}).` };
     }
     const ml = c.unit === "ml" ? Math.round(c.amount) : Math.round(c.amount * 29.5735);
     const id = uid();
-    await changeWater(current => H.add(current, day, ml, id, Date.now()));
+    // A past day's entry is stamped at that day's noon, so it sorts inside that day and never looks like today's.
+    await changeWater(current => H.add(current, day, ml, id, day === today ? Date.now() : +parseYmd(day) + 12 * 3600e3));
     const verified = Array.isArray(WATER?.days?.[day]) && WATER.days[day].some(e => e?.id === id);
     if (!verified) return { ok: false, saved: false, text: "Couldn't verify the hydration entry in storage." };
     render();
-    return { ok: true, saved: true, text: `Logged ${H.fmt ? H.fmt(ml, c.unit === "ml") : `${c.amount} ${c.unit}`} of water.` };
+    return { ok: true, saved: true, text: `Logged ${H.fmt ? H.fmt(ml, c.unit === "ml") : `${c.amount} ${c.unit}`} of water${day === today ? "" : ` on ${dayLabel}`}.` };
   }
 
   if (c.tool === "reminders") {
@@ -25169,6 +25215,62 @@ async function coachActiveWrite(P,{lease}={}) {
     :{type:"active",before:P.expectedWorkout,after:applied}};
 }
 const COACH_UNDO = {
+  // A Coach memory note saved or deleted from chat can be taken back like any other reviewed Coach change: the note
+  // added is removed by its id, the note deleted comes back with its own id, and storage is read back either way.
+  async coachMemoryAdd(u) {
+    if (u.v === 2) {
+      const client = window.RWMemoryClient;
+      if (!client?.deleteMemory) return {ok:false, message:"Coach memory isn't available. Check Settings → Coach memory."};
+      await client.deleteMemory(u.id);
+      return (client.getState?.().memories || []).some(e => e?.id === u.id && e.status !== "deleted")
+        ? {ok:false, message:"I couldn't confirm that note was removed. Check Settings → Coach memory."}
+        : {ok:true, message:"That Coach memory note is removed."};
+    }
+    if (!RWMemory.normalize(S.coachMemory).some(e => e.id === u.id)) return {ok:false, message:"That note isn't in Coach memory anymore."};
+    const before = S.coachMemory; S.coachMemory = RWMemory.remove(S.coachMemory, u.id);
+    try { await saveState(true); } catch { S.coachMemory = before; return {ok:false, message:"That note couldn't be removed."}; }
+    const stored = await RWDB.get("kv", "state").catch(() => null);
+    if ((stored?.coachMemory || []).some(e => e?.id === u.id)) return {ok:false, message:"I couldn't confirm that note was removed. Check Settings → Coach memory."};
+    try { await window.RWMemoryClient?.deleteMemory?.(u.id); } catch {}
+    return {ok:true, message:"That Coach memory note is removed."};
+  },
+  async coachMemoryEdit(u) {
+    const before = JSON.parse(u.before), kind = before.kind || "note";
+    if (u.v === 2) {
+      const client = window.RWMemoryClient, now = (client?.getState?.().memories || []).find(e => e.id === u.id);
+      if (!now || now.text !== u.after) return {ok:false, message:"That note changed after Coach's edit. Check Settings → Coach memory."};
+      const r = await client.updateMemory(u.id, {text:before.text, kind}).catch(() => null);
+      return r?.ok && (client.getState?.().memories || []).some(e => e.id === u.id && e.text === before.text)
+        ? {ok:true, message:`That note reads "${before.text}" again.`} : {ok:false, message:"I couldn't put that note back. Check Settings → Coach memory."};
+    }
+    const now = RWMemory.normalize(S.coachMemory).find(e => e.id === u.id);
+    if (!now || now.text !== u.after) return {ok:false, message:"That note changed after Coach's edit. Check Settings → Coach memory."};
+    const r = RWMemory.update(S.coachMemory, u.id, {text:before.text, kind});
+    if (!r.ok) return {ok:false, message:"I couldn't put that note back."};
+    const prior = S.coachMemory; S.coachMemory = r.list;
+    try { await saveState(true); } catch { S.coachMemory = prior; return {ok:false, message:"I couldn't put that note back."}; }
+    const stored = await RWDB.get("kv", "state").catch(() => null);
+    if (!(stored?.coachMemory || []).some(e => e?.id === u.id && e.text === before.text)) return {ok:false, message:"I couldn't confirm that note was put back. Check Settings → Coach memory."};
+    try { await window.RWMemoryClient?.updateMemory?.(u.id, {text:before.text, kind}); } catch {}
+    return {ok:true, message:`That note reads "${before.text}" again.`};
+  },
+  async coachMemoryRestore(u) {
+
+    const entry = JSON.parse(u.entry);
+    if (u.v === 2) {
+      const r = await window.RWMemoryClient?.addMemory?.({...entry, source:entry.source || "coach"}).catch(() => null);
+      return r?.ok ? {ok:true, message:`“${entry.text}” is back in Coach memory.`} : {ok:false, message:"I couldn't put that note back. Check Settings → Coach memory."};
+    }
+    const list = RWMemory.normalize(S.coachMemory);
+    if (list.some(e => e.id === entry.id || e.text.toLowerCase() === String(entry.text || "").toLowerCase())) return {ok:false, message:"That note is already in Coach memory."};
+    if (list.length >= 40) return {ok:false, message:"Coach memory is full (40 notes). Delete one in Settings → Coach memory first."};
+    const before = S.coachMemory; S.coachMemory = RWMemory.normalize([...list, entry]);
+    try { await saveState(true); } catch { S.coachMemory = before; return {ok:false, message:"That note couldn't be put back."}; }
+    const stored = await RWDB.get("kv", "state").catch(() => null);
+    if (!(stored?.coachMemory || []).some(e => e?.id === entry.id)) return {ok:false, message:"I couldn't confirm that note came back. Check Settings → Coach memory."};
+    try { await window.RWMemoryClient?.addMemory?.({id:entry.id, text:entry.text, kind:entry.kind, source:entry.source || "coach", ...(entry.until ? {until:entry.until, scope:"temporary"} : {scope:"permanent"})}); } catch {}
+    return {ok:true, message:`“${entry.text}” is back in Coach memory.`};
+  },
   async coachFoodEdit(u) {
     const r = await RWDB.replaceFoodEntry(u.day, u.id, u.after, JSON.parse(u.before));
     if (Array.isArray(r?.meals)) { FOOD[u.day] = r.meals; if (route() === "fuel") render(); }
