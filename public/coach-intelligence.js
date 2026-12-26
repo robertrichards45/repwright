@@ -832,6 +832,332 @@
     return list;
   }
 
+  function personalityTone(personality, { natural, intense, drill }) {
+    const p = normalizeText(personality || "natural");
+    if (p.includes("drill")) return drill || intense || natural;
+    if (p.includes("intense")) return intense || natural;
+    return natural;
+  }
+
+  // Active Workout Intelligence: concise workout intro + historical starting-weight recommendations + restriction check.
+  function buildWorkoutBriefing({
+    workout = null,
+    sessions = [],
+    profile = {},
+    memoryEntries = [],
+    units = "lb",
+    plates = null,
+    personality = "natural",
+    now = Date.now(),
+  } = {}) {
+    if (!workout || !Array.isArray(workout.exercises) || !workout.exercises.length) {
+      return { ok: false, error: "No active workout exercises to brief." };
+    }
+    const step = smallestStep(plates, units);
+    const byLift = extractLiftExposures(sessions, now);
+    const avoidTexts = (Array.isArray(memoryEntries) ? memoryEntries : [])
+      .filter(m => m && (m.kind === "dislike" || m.category === "restriction" || m.category === "exercise_dislike"))
+      .map(m => normalizeText(m.text || ""));
+    const limits = Array.isArray(profile?.limits) ? profile.limits.map(normalizeText) : [];
+
+    const startingWeights = [];
+    const restrictionFlags = [];
+    const working = workout.exercises.filter(e => e && e.kind !== "warmup" && !e.skipped);
+
+    for (const ex of working) {
+      const name = String(ex.name || ex.ex || ex.exId || "").trim();
+      const lower = normalizeText(name);
+      const flaggedByMemory = avoidTexts.some(t => t && lower && (t.includes(lower) || lower.split(" ").some(tok => tok.length >= 4 && t.includes(tok))));
+      const flaggedByLimit = limits.some(lim => (LIMITATION_AVOID_TAGS[lim] || []).some(tag => lower.includes(tag)));
+      if (flaggedByMemory || flaggedByLimit) {
+        restrictionFlags.push({ exId: ex.exId || name, name, reason: flaggedByMemory ? "saved_memory_restriction" : "profile_limitation" });
+      }
+      if (ex.kind === "cardio") continue;
+      const history = byLift.get(ex.exId || name) || byLift.get(name) || [];
+      if (!history.length) continue;
+      const latest = history[history.length - 1];
+      const baseVal = fromLb(latest.topWeightLb, units);
+      const bump = latest.avgRpe != null && latest.avgRpe <= 7.5 && latest.topReps >= 8 ? step : 0;
+      const recommended = roundToStep(baseVal + bump, step);
+      startingWeights.push({
+        exId: ex.exId || name,
+        name,
+        lastWeight: roundToStep(baseVal, step),
+        lastReps: latest.topReps,
+        recommendedWeight: recommended,
+        unit: units,
+        rationale: bump > 0
+          ? `Last session (${roundToStep(baseVal, step)} ${units}×${latest.topReps}, RPE ${latest.avgRpe.toFixed(1)}) moved cleanly — try ${recommended} ${units}.`
+          : `Match last session's ${recommended} ${units} and focus on clean reps.`,
+      });
+    }
+
+    const estMin = working.reduce((sum, e) => sum + (e.kind === "cardio" ? 15 : Math.max(4, (e.sets?.length || 3) * 2.5)), 0);
+    const leadWeight = startingWeights[0]
+      ? `Start ${startingWeights[0].name} at ${startingWeights[0].recommendedWeight} ${units}.`
+      : "";
+    const restrictionNote = restrictionFlags.length
+      ? `Note: ${restrictionFlags[0].name} matches a saved restriction — say swap if you want an alternative.`
+      : "";
+
+    const intro = personalityTone(personality, {
+      natural: `${workout.name || "Today's workout"}: ${working.length} exercises (~${Math.round(estMin)} min). ${leadWeight} ${restrictionNote}`.trim(),
+      intense: `${workout.name || "Workout"} locked in — ${working.length} movements, ~${Math.round(estMin)} min. ${leadWeight} ${restrictionNote} Stay sharp.`.trim(),
+      drill: `${workout.name || "Workout"}: ${working.length} movements, ${Math.round(estMin)} minutes on the clock. ${leadWeight} ${restrictionNote} Move with purpose.`.trim(),
+    });
+
+    return {
+      ok: true,
+      objective: `${workout.name || "Workout"} (${working.length} exercises, ~${Math.round(estMin)} min)`,
+      estimatedMinutes: Math.round(estMin),
+      startingWeights,
+      restrictionFlags,
+      intro,
+    };
+  }
+
+  // Real-time end-of-exercise comparison against comparable history + rest recommendation.
+  function evaluateExercisePerformance({
+    exercise = null,
+    sessions = [],
+    units = "lb",
+    plates = null,
+    personality = "natural",
+    now = Date.now(),
+  } = {}) {
+    if (!exercise || exercise.kind === "cardio") {
+      return { ok: true, status: "logged", feedback: "", restAdjustmentSec: 0, nextSessionTarget: null };
+    }
+    const doneSets = (exercise.sets || []).filter(z => z && z.done && z.t !== "w");
+    if (!doneSets.length) return { ok: true, status: "unlogged", feedback: "", restAdjustmentSec: 0, nextSessionTarget: null };
+
+    const step = smallestStep(plates, units);
+    let curBest = 0, curTopLb = 0, curTopReps = 0, rpeSum = 0, rpeCount = 0;
+    for (const z of doneSets) {
+      const lb = toLb(z.w, z.u);
+      const r = Number(z.r) || 0;
+      const est = e1rm(lb, r);
+      if (est > curBest) { curBest = est; curTopLb = lb; curTopReps = r; }
+      const rpe = Number(z.rpe);
+      if (Number.isFinite(rpe) && rpe >= 1 && rpe <= 10) { rpeSum += rpe; rpeCount++; }
+    }
+    const avgRpe = rpeCount ? rpeSum / rpeCount : null;
+    const byLift = extractLiftExposures(sessions, now);
+    const history = byLift.get(exercise.exId || exercise.name) || byLift.get(exercise.name) || [];
+    const prev = history.length ? history[history.length - 1] : null;
+    const prevBestAll = history.reduce((m, h) => Math.max(m, h.best1rm), 0);
+
+    let status = "baseline";
+    let restAdjustmentSec = 0;
+    let nextSessionTarget = curTopLb > 0 ? roundToStep(fromLb(curTopLb, units), step) : null;
+    let feedback = "";
+
+    if (prev && curBest > 0) {
+      const pctVsPrev = (curBest - prev.best1rm) / prev.best1rm;
+      if (curBest > prevBestAll * 1.005) {
+        status = "pr";
+        nextSessionTarget = roundToStep(fromLb(curTopLb, units) + (avgRpe != null && avgRpe <= 8.5 ? step : 0), step);
+        feedback = personalityTone(personality, {
+          natural: `New best on ${exercise.name} (${roundToStep(fromLb(curTopLb, units), step)} ${units}×${curTopReps}, +${Math.round(pctVsPrev * 100)}% vs last time).`,
+          intense: `New PR on ${exercise.name} — ${roundToStep(fromLb(curTopLb, units), step)} ${units} for ${curTopReps}. Keep pushing!`,
+          drill: `PR logged on ${exercise.name}. ${roundToStep(fromLb(curTopLb, units), step)} ${units} for ${curTopReps}. Carry that standard to the next station.`,
+        });
+      } else if (pctVsPrev <= -0.06 || (avgRpe != null && avgRpe >= 9.2)) {
+        status = "fatigue_dip";
+        restAdjustmentSec = 30;
+        feedback = personalityTone(personality, {
+          natural: `${exercise.name} felt heavier than last time — take an extra 30s rest and hold ${nextSessionTarget} ${units} next session.`,
+          intense: `${exercise.name} bit back today — grab 30 extra seconds to recover and lock in the next movement.`,
+          drill: `Output dipped on ${exercise.name}. Take 30 extra seconds, reset your breathing, and execute the next set cleanly.`,
+        });
+      } else if (avgRpe != null && avgRpe <= 7.5 && curTopReps >= 8) {
+        status = "progression_ready";
+        nextSessionTarget = roundToStep(fromLb(curTopLb, units) + step, step);
+        feedback = personalityTone(personality, {
+          natural: `Strong control on ${exercise.name} — ready for ${nextSessionTarget} ${units} next session.`,
+          intense: `${exercise.name} moved fast. Bump to ${nextSessionTarget} ${units} next time.`,
+          drill: `Too light on ${exercise.name}. Add ${step} ${units} next session.`,
+        });
+      } else {
+        status = "on_track";
+        feedback = personalityTone(personality, {
+          natural: `Solid work on ${exercise.name} — right on pace with last session.`,
+          intense: `Consistent output on ${exercise.name}. On to the next.`,
+          drill: `${exercise.name} complete. On target. Next exercise.`,
+        });
+      }
+    } else if (curTopLb > 0) {
+      feedback = `${exercise.name} baseline logged at ${roundToStep(fromLb(curTopLb, units), step)} ${units}×${curTopReps}.`;
+    }
+
+    return {
+      ok: true,
+      exercise: exercise.name || exercise.exId,
+      status,
+      avgRpe,
+      restAdjustmentSec,
+      nextSessionTarget,
+      unit: units,
+      feedback,
+    };
+  }
+
+  // Personalized post-workout summary + durable memory takeaway.
+  function buildWorkoutSummary({
+    session = null,
+    sessions = [],
+    prs = [],
+    units = "lb",
+    plates = null,
+    personality = "natural",
+    now = Date.now(),
+  } = {}) {
+    if (!session || !Array.isArray(session.exercises)) {
+      return { ok: false, summary: "", memoryTakeaway: "", highlights: [], nextFocus: "" };
+    }
+    const prior = (Array.isArray(sessions) ? sessions : []).filter(s => s && s.id !== session.id);
+    const evals = session.exercises
+      .filter(e => e && e.kind === "strength" && !e.skipped)
+      .map(e => evaluateExercisePerformance({ exercise: e, sessions: prior, units, plates, personality, now }));
+
+    const prNames = Array.isArray(prs) ? prs.map(p => p.name).filter(Boolean) : [];
+    const improved = evals.filter(e => e.status === "pr" || e.status === "progression_ready");
+    const dipped = evals.filter(e => e.status === "fatigue_dip");
+
+    const highlights = [];
+    if (prNames.length) highlights.push(`New PR${prNames.length > 1 ? "s" : ""}: ${prNames.slice(0, 3).join(", ")}.`);
+    else if (improved.length) highlights.push(`Progression ready on ${improved.map(e => `${e.exercise} (${e.nextSessionTarget} ${units})`).slice(0, 2).join(", ")}.`);
+    if (dipped.length) highlights.push(`Higher fatigue noted on ${dipped.map(e => e.exercise).slice(0, 2).join(", ")} — prioritize recovery before adding load.`);
+
+    const nextFocus = dipped.length
+      ? `Hold weight on ${dipped[0].exercise} next session until effort stabilizes.`
+      : improved.length
+        ? `Target ${improved[0].nextSessionTarget} ${units} on ${improved[0].exercise} next session.`
+        : `Keep building steady volume on ${session.name || "your next session"}.`;
+
+    const summary = personalityTone(personality, {
+      natural: `${session.name || "Workout"} complete. ${highlights.join(" ")} Next focus: ${nextFocus}`.trim(),
+      intense: `${session.name || "Workout"} crushed. ${highlights.join(" ")} Next target: ${nextFocus}`.trim(),
+      drill: `${session.name || "Workout"} complete. ${highlights.join(" ")} Next mission: ${nextFocus}`.trim(),
+    });
+
+    const memoryTakeaway = improved.length || dipped.length || prNames.length
+      ? `${session.name || "Workout"} outcome: ${highlights.join(" ")} ${nextFocus}`.trim().slice(0, 220)
+      : "";
+
+    return { ok: true, summary, memoryTakeaway, highlights, nextFocus, evaluations: evals };
+  }
+
+  // Event-driven proactive coaching detector (pure local deterministic check, zero AI cost, cooldown-deduped).
+  function evaluateProactiveCoaching({
+    program = null,
+    sessions = [],
+    foodByDay = {},
+    targets = {},
+    waterState = null,
+    missedWorkouts = [],
+    recommendations = [],
+    decisions = [],
+    cooldowns = {},
+    todayYmd = "",
+    now = Date.now(),
+  } = {}) {
+    const COOLDOWN_MS = 24 * 3600 * 1000;
+    const isCooled = key => Number.isFinite(cooldowns?.[key]) && (now - cooldowns[key]) < COOLDOWN_MS;
+    const opportunities = [];
+
+    if (Array.isArray(missedWorkouts) && missedWorkouts.length && !isCooled("missed_workout")) {
+      const m = missedWorkouts[0];
+      opportunities.push({
+        id: "missed_workout",
+        priority: 1,
+        title: `Missed ${m.name || m.day || "workout"}`,
+        message: `You missed ${m.name || m.day || "a scheduled workout"}. Want me to fit it into an open recovery day this week?`,
+        actionPrompt: "Help me reorganize my week around my missed workout.",
+      });
+    }
+
+    const perf = analyzePerformance({ sessions, recommendations, now });
+    const avoidRep = Array.isArray(perf?.avoidRepeating) ? perf.avoidRepeating : [];
+    const declining = Array.isArray(perf?.declining) ? perf.declining : [];
+    const plateaus = Array.isArray(perf?.plateaus) ? perf.plateaus : [];
+    const progReady = Array.isArray(perf?.progressionReady) ? perf.progressionReady : [];
+
+    if (avoidRep.length && !isCooled("ineffective_recommendation")) {
+      const a = avoidRep[0];
+      opportunities.push({
+        id: "ineffective_recommendation",
+        priority: 2,
+        title: `Adjust strategy for ${a.exId}`,
+        message: `Our previous adjustment on ${a.exId} didn't move the needle. Want to try a different rep range or exercise variation?`,
+        actionPrompt: `Review ${a.exId} — our last approach didn't work, let's try a different strategy.`,
+      });
+    }
+
+    if (declining.length && !isCooled("fatigue_dip")) {
+      const d = declining[0];
+      opportunities.push({
+        id: "fatigue_dip",
+        priority: 2,
+        title: `Recovery check on ${d.name}`,
+        message: `${d.name} performance dipped ${Math.abs(d.deltaPct)}% recently. Want to schedule a lighter session or deload?`,
+        actionPrompt: `My ${d.name} dipped recently — should we adjust load or recovery?`,
+      });
+    } else if (plateaus.length && !isCooled("plateau")) {
+      const pl = plateaus[0];
+      opportunities.push({
+        id: "plateau",
+        priority: 3,
+        title: `Break ${pl.name} plateau`,
+        message: `${pl.name} has held steady across ${pl.exposures} sessions. Want a structured plan to break through?`,
+        actionPrompt: `Help me break my plateau on ${pl.name}.`,
+      });
+    } else if (progReady.length && !isCooled("milestone")) {
+      const pr = progReady[0];
+      opportunities.push({
+        id: "milestone",
+        priority: 3,
+        title: `Ready to progress ${pr.name}`,
+        message: `${pr.name} is trending up — ready to step up to ${pr.recommendedLoad} ${pr.unit}.`,
+        actionPrompt: `Let's update my ${pr.name} target to ${pr.recommendedLoad} ${pr.unit}.`,
+      });
+    }
+
+    if (program && !isCooled("consistency_change")) {
+      const ev = evaluateProgram({ program, sessions, recommendations, now });
+      const freqAct = ev?.actions?.find(a => a.kind === "adjust_frequency");
+      if (freqAct) {
+        opportunities.push({
+          id: "consistency_change",
+          priority: 3,
+          title: "Schedule frequency mismatch",
+          message: `You've averaged ${ev.actualPerWeek} sessions/wk on a ${ev.plannedPerWeek}-day plan. Want to consolidate to ${freqAct.recommendedDays} high-value days?`,
+          actionPrompt: `Review my program frequency — consolidate to ${freqAct.recommendedDays} days a week.`,
+        });
+      }
+    }
+
+    const nut = analyzeNutritionAndRecovery({ foodByDay, targets, waterState, sessions, days: 7, todayYmd });
+    if (nut.hasData && nut.recommendations.length && !isCooled("nutrition_conflict")) {
+      opportunities.push({
+        id: "nutrition_conflict",
+        priority: 4,
+        title: "Training-day nutrition gap",
+        message: nut.recommendations[0],
+        actionPrompt: "Review my nutrition against my training goals and suggest simple fixes.",
+      });
+    }
+
+    opportunities.sort((a, b) => a.priority - b.priority);
+    return {
+      ok: true,
+      worthIntervening: opportunities.length > 0,
+      topOpportunity: opportunities[0] || null,
+      opportunities: opportunities.slice(0, 3),
+      requiresAuthorization: true,
+    };
+  }
+
   return {
     analyzePerformance,
     adaptWorkoutForConstraints,
@@ -843,6 +1169,10 @@
     analyzeCardioProgression,
     generateWeeklyReview,
     recordDecision,
+    buildWorkoutBriefing,
+    evaluateExercisePerformance,
+    buildWorkoutSummary,
+    evaluateProactiveCoaching,
     roundToStep,
   };
 });
