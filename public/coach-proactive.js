@@ -40,6 +40,25 @@
       .filter(s => s && !s.completionOnly && Number.isFinite(s.start) && s.start <= now)
       .sort((a, b) => b.start - a.start);
 
+  // Used by typed chat, the realtime session and the isolated customer simulator.
+  // The model chooses the activity from the conversation. No client intent routing.
+  const coachingPrinciples = Object.freeze({
+    activity: "Follow the athlete's current activity and goal even when older records describe another sport. For running or endurance, compare like sessions by pace, duration and effort when recorded. Choose one relevant next step and explain how to judge progress. Avoid unrelated weight or rep targets.",
+    effort: "Give a provisional effort assessment first using the reported difficulty, completed work and recovery. If evidence is missing, explain what would indicate too much, too little or appropriate effort. Never treat missing ratings as easy. Respect pain and safety limits.",
+    analysis: "Lead with the most useful observation and what to do next. Separate facts from assumptions. With no comparable records, offer a concrete comparison or self-check without inventing a trend. Ask at most one follow-up if the answer changes the recommendation."
+  });
+
+  function recordedNumber(value) {
+    if (typeof value !== "number" && typeof value !== "string") return null;
+    const n = Number(value);
+    return Number.isFinite(n) && n > 0 ? n : null;
+  }
+
+  function recordedRpe(value) {
+    const n = recordedNumber(value);
+    return n !== null && n >= 1 && n <= 10 ? n : null;
+  }
+
   function sessionVolumeLb(session) {
     if (!session || !Array.isArray(session.exercises)) return 0;
     let total = 0;
@@ -161,9 +180,9 @@
       }
 
       // Check newest completed session for clean progression opportunity
-      const lastSess = recent.find(s => (s.exercises || []).some(e => e.exId === exId && !e.skipped));
+      const lastSess = recent.find(s => (s.exercises || []).some(e => e?.exId === exId && !e.skipped));
       if (!lastSess) continue;
-      const ex = lastSess.exercises.find(e => e.exId === exId);
+      const ex = lastSess.exercises.find(e => e?.exId === exId && !e.skipped);
       const sets = (ex?.sets || []).filter(z => z && z.done === true && z.t !== "w");
       if (!sets.length) continue;
 
@@ -172,13 +191,17 @@
         sets.some(z => z.feedback?.effort === "pain");
       if (hasPain) continue;
 
-      const allEasyOrRight = sets.every(z => !z.rpe || Number(z.rpe) <= 7.5) &&
+      if (ex.kind !== "strength" || ex.feedback?.effort === "hard" || sets.some(z => z.feedback?.effort === "hard")) continue;
+      const unit = sets[0].u;
+      if (!["kg", "lb"].includes(unit) || !sets.every(z => z.u === unit)) continue;
+      const ratings = sets.map(z => recordedRpe(z.rpe));
+      const allEasyOrRight = sets.every((z, i) =>
+        z.rpe == null || z.rpe === "" || (ratings[i] !== null && ratings[i] <= 7.5)) &&
         (ex.feedback?.effort === "easy" || sets.every(z => z.feedback?.effort === "easy") ||
-         (sets.every(z => Number.isFinite(+z.rpe) && +z.rpe <= 7) && sets.length >= 2));
+         (ratings.length >= 2 && ratings.every(n => n !== null && n <= 7)));
 
       const hasNumericLoad = sets.every(z => Number.isFinite(+z.w) && +z.w > 0 && Number.isInteger(+z.r) && +z.r > 0);
       if (allEasyOrRight && hasNumericLoad && !plateaus.some(p => p.exId === exId)) {
-        const unit = sets[0].u === "kg" ? "kg" : "lb";
         const topW = Math.max(...sets.map(z => +z.w));
         const step = unit === "kg" ? 2.5 : 5;
         progressions.push({
@@ -262,13 +285,39 @@
     const minutes = session.end > session.start ? Math.round((session.end - session.start) / 60000) : null;
     const skippedCount = (session.exercises || []).filter(e => e?.skipped).length;
 
+    const working = (session.exercises || []).filter(e => e && !e.skipped && Array.isArray(e.sets));
+    const rounds = working.filter(e => e.kind === "cardio")
+      .flatMap(e => e.sets.filter(z => z?.done === true && z.t !== "w"));
+    const times = rounds.map(z => recordedNumber(z.min));
+    const cardioMinutes = times.length && times.every(n => n !== null)
+      ? Math.round(times.reduce((sum, n) => sum + n, 0) * 100) / 100 : null;
+    const ratings = rounds.map(z => recordedRpe(z.rpe)).filter(n => n !== null);
+    const painFlag = stats.pain > 0 || ["pain","urgent"].includes(session.readiness?.level) ||
+      (session.exercises || []).some(e => e?.skipped === "pain" || e?.feedback?.effort === "pain") ||
+      rounds.some(z => z.feedback?.effort === "pain");
     const highlights = [];
+    if (rounds.length) {
+      const duration = cardioMinutes === null ? "" : " (" + cardioMinutes + " min)";
+      highlights.push("Completed " + rounds.length + " cardio round" + (rounds.length === 1 ? "" : "s") + duration + ".");
+      if (ratings.length) {
+        const low = Math.min(...ratings), high = Math.max(...ratings);
+        highlights.push("Recorded cardio effort (RPE) " + low + (high === low ? "" : "–" + high) + " out of 10.");
+      }
+    }
     if (prs.length) highlights.push(`${prs.length} new personal record${prs.length === 1 ? "" : "s"} logged.`);
     if (stats.sets > 0) highlights.push(`Completed ${stats.sets} working set${stats.sets === 1 ? "" : "s"}${volume > 0 ? ` (${Math.round(unit === "kg" ? volume * 0.45359237 : volume).toLocaleString()} ${unit} volume)` : ""}.`);
     if (skippedCount > 0) highlights.push(`${skippedCount} movement${skippedCount === 1 ? " was" : "s were"} skipped.`);
     if (stats.pain > 0) highlights.push(`Pain flagged on ${stats.pain} set${stats.pain === 1 ? "" : "s"} — hold load increases and recover.`);
 
-    const progCheck = detectPlateausAndProgressions({ sessions: [session, ...sessions.filter(s => s?.id !== session.id)], now });
+    // Restrict progression evidence to completed lifts in this workout.
+    const eligible = working.filter(e => e.kind === "strength" && e.sets.some(z => z?.done === true && z.t !== "w"));
+    const checked = eligible.length && !painFlag && !session.completionOnly && Number.isFinite(session.start) && session.start <= now
+      ? detectPlateausAndProgressions({ sessions: [{...session, exercises:eligible}, ...sessions.filter(s => s?.id !== session.id && s?.start < session.start)], now })
+      : null;
+    const progression = checked?.progressions.find(p => eligible.some(e => e.exId === p.exId));
+    const cardioStep = ratings.length
+      ? "Compare your pace or distance at a similar effort on the same route or machine next time."
+      : "Record your effort alongside time and distance next time so we can compare similar sessions.";
 
     return {
       sessionId: session.id || null,
@@ -280,11 +329,11 @@
       painSets: stats.pain,
       skippedCount,
       highlights,
-      nextStep: stats.pain > 0
+      cardioRounds: rounds.length,
+      cardioMinutes,
+      nextStep: painFlag
         ? "Prioritize recovery and substitute any movement that caused discomfort."
-        : progCheck.progressions.length
-          ? progCheck.progressions[0].suggestion
-          : "Keep your current progression steady into the next session.",
+        : progression?.suggestion || (rounds.length ? cardioStep : "Keep your current progression steady into the next session."),
     };
   }
 
@@ -580,7 +629,7 @@
         unknownsMustBeLabeled: true,
       },
       domainRules: {
-        analysis: "Analyze recorded data when present; if it is absent, say so and give a safe general framework or self-check instead of fabricating results.",
+        ...coachingPrinciples,
         recovery: "Give conservative, actionable recovery guidance first; escalate pain, neurological symptoms, or worsening symptoms instead of diagnosing.",
         nutrition: "Give a simple practical starting point from known goals and preferences; label missing intake or medical information and ask only what changes the recommendation.",
         form: "Never claim to have observed form without an actual supported observation; provide safe self-assessment cues and explain what evidence would enable more specific feedback.",
@@ -641,6 +690,7 @@
     intelligentNotifications,
     buildRecommendations,
     onboardingCoachStep,
+    coachingPrinciples,
     responseContract,
     needsFirstPassRecovery,
   });

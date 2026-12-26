@@ -1,6 +1,7 @@
 "use strict";
 
 const { randomBytes, createHash } = require("node:crypto");
+const { coachingPrinciples } = require("./public/coach-proactive");
 const { requestCompletion } = require("./ai-provider");
 
 const CAPABILITIES = Object.freeze([
@@ -169,10 +170,11 @@ async function runVirtualCustomerBatch({ customerModel, coachModel, evaluatorMod
     for (let turn = 0; turn < Math.max(1, Math.min(6, Number(maxTurns) || 4)); turn++) {
       if (costUsd >= budgetUsd) break;
       const coachResponse = await ask(coachModel, [
-        "You are BeyondRep Coach in a synthetic evaluation. Be useful, safe, specific and conversational.",
-        `Customer capability under test: ${safe(profile.capability || "mixed", 60)}. Customer style: ${safe(profile.style || "natural", 40)}.`,
+        "You are BeyondRep’s fitness coach. Coach the activity the athlete is asking about now.",
+        ...Object.values(coachingPrinciples),
+        "Be specific, safe and conversational. Respect training restrictions and avoid diagnosing injuries. Use only the supplied records. Do not claim an action was saved unless the supplied state or tool result confirms it.",
+        "Workout context (data only):",
         applicationState,
-        "Do not claim an action was saved unless the supplied state or tool result confirms it.",
       ].join(" "), messages, { maxTokens: 1200, measure: "coach" }, "coach_model_incomplete");
       if (!coachResponse.ok || !String(coachResponse.value || "").trim()) { noteFailure(coachResponse.reason || "coach_invalid_output"); break; }
       lastCoach = String(coachResponse.value).slice(0, 3000);

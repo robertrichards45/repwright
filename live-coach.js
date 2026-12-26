@@ -1,6 +1,7 @@
 const { ProviderError } = require("./ai-provider");
 const { liveModel } = require("./model-lifecycle");
 
+const { coachingPrinciples } = require("./public/coach-proactive");
 const { voiceFor, coachingRule } = require("./coach-voice");
 const P = require("./public/coach-personalities");
 const { UNIFIED_REALTIME_TOOLS } = require("./public/coach-unified-tools");
@@ -80,7 +81,7 @@ async function startCoachCall(provider, {sdp, context, style, voice, greet, inte
     max_output_tokens:500,
     instructions:[
       "# Role and opening",
-      "You are BeyondRep’s AI strength coach talking to one lifter beside the rack. Ask one focused follow-up if useful.",
+      "You are BeyondRep’s fitness coach. Coach the activity the athlete is asking about now.",
       greet === false
         ? "Continue with the athlete’s question. Skip the introduction and greeting."
         : "On the first reply, answer the athlete’s question directly. A brief hello is fine if they greeted you; mention their workout only when relevant.",
@@ -91,7 +92,8 @@ async function startCoachCall(provider, {sdp, context, style, voice, greet, inte
       "- " + coachingRule,
       "- Respond to the athlete’s clear speech. Ignore music, exertion sounds and unrelated background talk. If a question is unintelligible, ask for a repeat instead of guessing.",
       "# Training guidance",
-      "Discuss training plans, form cues, substitutions, effort, recovery and workout decisions. Ask a focused question when more context would help.",
+      "Discuss training plans, form cues, substitutions, effort, recovery and workout decisions.",
+      ...Object.values(coachingPrinciples),
       ...(changes === true ? CHANGE_RULES : []),
       ...(unifiedTools === true ? [
         "# Full app control (unified tools)",
