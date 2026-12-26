@@ -116,3 +116,31 @@ test("OpenAI native function_call items are forwarded as beyondrep-tools blocks"
   assert.match(reply, /"seconds":90/);
   assert.match(reply, /"tool":"workout"/);
 });
+
+test("Anthropic max_tokens truncation is flagged incomplete rather than returning a mid-sentence cutoff (#1228)", async () => {
+  const fs = require("fs");
+  const path = require("path");
+  const provider = selectProvider({ANTHROPIC_API_KEY:"fixture"});
+  let recordedStatus = null;
+  await assert.rejects(
+    requestCompletion(
+      provider,
+      {
+        system: "Coach",
+        messages: [{role:"user", content:"Give me a detailed workout plan"}],
+        maxTokens: 2400,
+        onUsage: u => { recordedStatus = u.status; },
+      },
+      async () => Response.json({
+        stop_reason: "max_tokens",
+        content: [{type:"text", text:"Here is your plan: Day 1 starts with"}],
+      })
+    ),
+    err => err && err.incompleteReason === "max_tokens"
+  );
+  assert.equal(recordedStatus, "incomplete");
+
+  const serverSrc = fs.readFileSync(path.join(__dirname, "..", "server.js"), "utf8");
+  const m = serverSrc.match(/completeAi\("dialogue",\s*\{[^}]*maxTokens:(\d+)/);
+  assert.ok(m && Number(m[1]) >= 2400, "Coach dialogue maxTokens must be at least 2400 to prevent mid-sentence cutoffs");
+});

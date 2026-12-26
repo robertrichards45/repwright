@@ -102,11 +102,13 @@ async function requestCompletion(provider, {system, messages, maxTokens, json = 
         text = `${text ? text + "\n" : ""}\`\`\`beyondrep-tools\n${JSON.stringify(nativeCalls)}\n\`\`\``;
       }
     } else if (provider.name === "anthropic" && Array.isArray(result?.content)) {
-      text = result.content.filter(part => part.type === "text" && typeof part.text === "string").map(part => part.text).join("\n");
+      if (result.stop_reason !== "max_tokens") {
+        text = result.content.filter(part => part.type === "text" && typeof part.text === "string").map(part => part.text).join("\n");
+      }
     }
     status = text.trim() ? "completed" : "incomplete";
     if (status === "incomplete") {
-      const incompleteReason = String(result?.incomplete_details?.reason || result?.incomplete_reason || "unknown").slice(0, 60);
+      const incompleteReason = String(result?.incomplete_details?.reason || result?.incomplete_reason || (result?.stop_reason === "max_tokens" ? "max_tokens" : "unknown")).slice(0, 60);
       throw Object.assign(new ProviderError("The AI provider didn’t return a complete answer. Try a shorter request."), { incompleteReason });
     }
     return text;

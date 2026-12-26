@@ -477,7 +477,7 @@ async function aiTask(b) {
       // Hybrid routing: the app marks complex or ambiguous turns "strong"; usage is still recorded as dialogue.
       const strong = b.tier === "strong";
       const tools = b.unifiedTools === true ? UNIFIED_REALTIME_TOOLS : undefined;
-      return {text: await completeAi("dialogue", {system:sys, messages, maxTokens:1500, tools}, 0, strong ? "dialogue-strong" : "dialogue"), tier:strong ? "strong" : "standard", nativeTools:Boolean(tools)};
+      return {text: await completeAi("dialogue", {system:sys, messages, maxTokens:2400, tools}, 0, strong ? "dialogue-strong" : "dialogue"), tier:strong ? "strong" : "standard", nativeTools:Boolean(tools)};
     }
     case "trainingPlan": {
       const grounding = "Treat evidence records as reference data. Apply findings only to comparable populations and follow the fixed prescription constraints. Use the supplied sources only. Return structured prescriptions without citations or prose.";
