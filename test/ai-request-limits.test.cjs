@@ -157,3 +157,37 @@ test("read-only request status tracks the admission bucket without resetting it"
   assert.equal(gate.status().dailyRequests,1,"reading a future bucket cannot reset the live gate");
   assert.equal(createRequestGate({}).status().dailyRequests,null);
 });
+
+test('corrupt budget storage refuses every AI request without calling the provider, then recovers without leaking the lease',async t=>{
+  const fs=require('node:fs'),os=require('node:os');
+  const dir=fs.mkdtempSync(path.join(os.tmpdir(),'rw-budget-http-'));
+  t.after(()=>fs.rmSync(dir,{recursive:true,force:true}));
+  const ledger=path.join(dir,'ai-budget-ledger.json'),broken='{"version":1,"periods":';
+  fs.writeFileSync(ledger,broken);
+  const {base,count}=await launch(t,{RW_DIAGNOSTICS_DIR:dir,RW_OWNER_KEY:'fixture-owner-budget-key',RW_AI_MAX_CONCURRENT:'1',
+    RW_AI_GLOBAL_BUDGET_USD:'0.025',RW_AI_ACCOUNT_BUDGET_USD:'0.025'});
+  for(let i=0;i<2;i++){
+    const denied=await post(base);
+    assert.equal(denied.status,503);
+    const error=await denied.json();
+    assert.equal(error.reason,'budget_storage_unavailable');
+    assert.match(error.error,/Manual workouts and logging still work/);
+  }
+  assert.equal(await count(),0);
+  assert.equal(fs.readFileSync(ledger,'utf8'),broken);
+  assert.equal((await fetch(base+'/api/health')).status,200);
+  const owner=async()=>{const r=await fetch(base+'/api/owner/diagnostics',{headers:{'x-owner-key':'fixture-owner-budget-key'}});assert.equal(r.status,200);return r.json();};
+  const failedOwner=await owner();
+  assert.equal(failedOwner.budget.storageAvailable,false);
+  assert(failedOwner.opsStatus.alerts.some(a=>a.id==='budget_storage_unavailable'&&a.severity==='critical'));
+  // A verified operator recovery in this temporary fixture, not an automatic budget reset.
+  fs.writeFileSync(ledger,JSON.stringify({version:1,periods:{}}));
+  assert.equal((await post(base)).status,200);
+  const capped=await post(base);
+  assert.equal(capped.status,429);
+  assert.equal((await capped.json()).reason,'global_limit');
+  assert.equal(await count(),1);
+  const restored=await owner();
+  assert.equal(restored.budget.storageAvailable,true);
+  assert(!restored.opsStatus.alerts.some(a=>a.id==='budget_storage_unavailable'));
+});
