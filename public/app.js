@@ -8014,7 +8014,16 @@ async function completeSet(ei, si, {usePlaceholders = true, strict = false, valu
       toast("Couldn’t undo this set. Try again.",undo);
     } finally {guidedWrite=false;}
   };
-  toast(z.done ? `${e.name}: set ${setLabelSeq(e)[si]} logged` : "Set unmarked",undo);
+  let exerciseNote = "";
+  if (z.done && e.kind === "strength" && z.t !== "w" && e.sets.every(row => row.done === true || row.t === "w") && window.RWCoachIntelligence?.evaluateExercisePerformance) {
+    const ev = RWCoachIntelligence.evaluateExercisePerformance({
+      exercise: e, sessions: SESS, units: S.settings.units, plates: S.settings.plates, personality: S.voiceStyle
+    });
+    if (ev?.ok && ["pr", "fatigue_dip", "progression_ready"].includes(ev.status) && ev.feedback) {
+      exerciseNote = ` — ${ev.feedback}`;
+    }
+  }
+  toast(z.done ? `${e.name}: set ${setLabelSeq(e)[si]} logged${exerciseNote}` : "Set unmarked",undo);
 }
 async function completeManualSet(ei,si,{usePlaceholders=true,values,writeLease,expectedWorkout,notifyGuide=true,skipRest=false,suppressZeroRestCue=false,doneAt}={}) {
   const workout=ACTIVE,exercise=workout?.exercises[ei],set=exercise?.sets[si];
@@ -14890,10 +14899,24 @@ VIEWS.coachcenter = () => {
     .filter(r => !dismissed.has(r.id));
   const lastAnalysis = SESS[0] ? PC.postWorkoutAnalysis({session:SESS[0], sessions:SESS, state:S, now}) : null;
   const onb = PC.onboardingCoachStep({profile:S.profile, program:p, reminders:workoutReminders});
+  const CI = window.RWCoachIntelligence;
+  const decisions = Array.isArray(S.coachDecisions) ? S.coachDecisions : [];
+  const proIntel = CI?.evaluateProactiveCoaching?.({
+    program:p, sessions:SESS, foodByDay:typeof FOOD==="object"&&FOOD?FOOD:{}, targets:typeof setTargets==="function"?setTargets():{},
+    waterState:typeof WATER!=="undefined"?WATER:null, missedWorkouts:missed, recommendations:decisions, decisions, todayYmd:ymd(), now
+  }) || null;
+  const monthlyIntel = CI?.generateMonthlyReview?.({
+    program:p, sessions:SESS, missedWorkouts:missed, foodByDay:typeof FOOD==="object"&&FOOD?FOOD:{}, targets:typeof setTargets==="function"?setTargets():{},
+    waterState:typeof WATER!=="undefined"?WATER:null, profile:S.profile||{}, units:S.settings.units||"lb", plates:S.settings.plates||null,
+    recommendations:decisions, decisions, todayYmd:ymd(), now
+  }) || null;
   return `<div class="stack"><h1>Coach briefing & insights</h1>
   <div class="card stack"><div class="row between"><h3>${esc(briefing.greeting)}</h3><span class="tag ${briefing.readiness.level === "ease" ? "warn" : "ok"}">${esc(briefing.readiness.level === "ease" ? "Recovery focus" : briefing.readiness.level === "moderate" ? "Pace effort" : "Ready")}</span></div>
     <p style="margin:0">${esc(briefing.summary)}</p>
     <p class="small mute" style="margin:0">${esc(briefing.readiness.action)}</p></div>
+  ${proIntel?.opportunities?.length ? `<div class="card stack"><div class="row between"><h3>Coaching priorities</h3><span class="small mute">${proIntel.opportunities.length}</span></div>
+    <div class="list">${proIntel.opportunities.map(o => `<div class="li"><span class="grow"><b>${esc(o.title)}</b><span class="small mute">${esc(o.message)}</span></span>
+      <button type="button" class="btn sm pri" data-act="coachDiscuss" data-prompt="${esc(o.actionPrompt)}">Discuss with Coach</button></div>`).join("")}</div></div>` : ""}
   <div class="card stack"><div class="row between"><h3>Personalized recommendations</h3><span class="small mute">${recs.length}</span></div>
     ${recs.length ? `<div class="list">${recs.map(r => `<div class="li"><span class="grow"><b>${esc(r.title)}</b><span class="small mute">${esc(r.body)}</span></span>
       <a class="btn sm pri" href="${esc(r.href)}">${esc(r.cta)}</a><button class="btn sm ghost" data-act="proactiveDismiss" data-id="${esc(r.id)}" aria-label="Dismiss">Dismiss</button></div>`).join("")}</div>`
@@ -14903,10 +14926,14 @@ VIEWS.coachcenter = () => {
     <p class="small mute" style="margin:0">Next step: ${esc(lastAnalysis.nextStep)}</p></div>` : ""}
   <div class="grid2">
     <div class="card stack"><h3>Weekly review (7 days)</h3><p style="margin:0">${esc(weekly.summary)}</p>
-      ${weekly.volumeDeltaPct !== null ? `<p class="small mute" style="margin:0">Volume ${weekly.volumeDeltaPct >= 0 ? "+" : ""}${weekly.volumeDeltaPct}% vs prior week.</p>` : ""}</div>
-    <div class="card stack"><h3>Monthly review (28 days)</h3><p style="margin:0">${esc(monthly.summary)}</p>
-      ${monthly.volumeDeltaPct !== null ? `<p class="small mute" style="margin:0">Volume ${monthly.volumeDeltaPct >= 0 ? "+" : ""}${monthly.volumeDeltaPct}% vs prior 4 weeks.</p>` : ""}</div>
+      ${weekly.volumeDeltaPct !== null ? `<p class="small mute" style="margin:0">Volume ${weekly.volumeDeltaPct >= 0 ? "+" : ""}${weekly.volumeDeltaPct}% vs prior week.</p>` : ""}
+      <div><button type="button" class="btn sm" data-act="coachDiscuss" data-prompt="Walk me through my interactive weekly review and suggest any adjustments.">Interactive weekly review</button></div></div>
+    <div class="card stack"><h3>Monthly review (28 days)</h3><p style="margin:0">${esc(monthlyIntel?.summary || monthly.summary)}</p>
+      ${monthly.volumeDeltaPct !== null ? `<p class="small mute" style="margin:0">Volume ${monthly.volumeDeltaPct >= 0 ? "+" : ""}${monthly.volumeDeltaPct}% vs prior 4 weeks.</p>` : ""}
+      <div><button type="button" class="btn sm" data-act="coachDiscuss" data-prompt="Walk me through my monthly review and evaluate whether my program should evolve.">Interactive monthly review</button></div></div>
   </div>
+  ${decisions.length ? `<div class="card stack"><h3>Previous coaching decisions</h3>
+    <ul class="small" style="margin:0;padding-left:18px">${decisions.slice(-5).reverse().map(d => `<li><b>${esc(d.topic)}</b>: ${esc(d.recommendation)} <span class="mute">(${esc(d.outcome || "pending")})</span></li>`).join("")}</ul></div>` : ""}
   ${briefing.shift.insights.length ? `<div class="card stack"><h3>Schedule & shift intelligence</h3>
     <ul class="small" style="margin:0;padding-left:18px">${briefing.shift.insights.map(i => `<li>${esc(i)}</li>`).join("")}</ul></div>` : ""}
   ${!onb.complete ? `<div class="card stack"><h3>Finish Coach onboarding</h3><p style="margin:0">${esc(onb.question)}</p><a class="btn sm" href="#build">Continue setup</a></div>` : ""}
@@ -23598,6 +23625,39 @@ async function coachExecuteUnifiedTool(name, rawArgs = {}) {
       });
       return { ok: true, saved: false, data: review, text: review.summary };
     }
+    if (c.mode === "monthly_review") {
+      const p = typeof prog === "function" ? prog() : null;
+      const aw = typeof coachWorkoutAwareness === "function" ? coachWorkoutAwareness(7) : null;
+      const recs = Array.isArray(S?.coachDecisions) ? S.coachDecisions : [];
+      const review = CI.generateMonthlyReview({
+        program: p,
+        sessions: Array.isArray(SESS) ? SESS : [],
+        missedWorkouts: aw?.summaryForCoach?.outstanding || [],
+        foodByDay: typeof FOOD === "object" && FOOD ? FOOD : {},
+        targets: typeof setTargets === "function" ? setTargets() : {},
+        waterState: typeof WATER !== "undefined" ? WATER : null,
+        profile: S?.profile || {},
+        units: S?.settings?.units || "lb",
+        plates: S?.settings?.plates || null,
+        recommendations: recs,
+        decisions: recs,
+        todayYmd: typeof ymd === "function" ? ymd() : "",
+      });
+      return { ok: true, saved: false, data: review, text: review.summary };
+    }
+    if (c.mode === "quarterly_review" || c.mode === "annual_review") {
+      const p = typeof prog === "function" ? prog() : null;
+      const recs = Array.isArray(S?.coachDecisions) ? S.coachDecisions : [];
+      const report = CI.generateLongTermReport({
+        sessions: Array.isArray(SESS) ? SESS : [],
+        program: p,
+        profile: S?.profile || {},
+        decisions: recs,
+        period: c.mode === "annual_review" ? "annual" : "quarterly",
+        units: S?.settings?.units || "lb",
+      });
+      return { ok: true, saved: false, data: report, text: report.summary };
+    }
     if (c.mode === "decision_history") {
       if (c.decision) {
         S.coachDecisions = CI.recordDecision(S.coachDecisions, c.decision);
@@ -23620,17 +23680,51 @@ async function coachExecuteUnifiedTool(name, rawArgs = {}) {
   }
 
   if (c.tool === "batch") {
-    // Steps run in order. Coach holds one review or one question at a time, so once a step leaves one waiting, the
-    // steps after it are not run (a second review would replace the first) and come back as not run, to send again
-    // once the person has answered. The summary says what was saved, what waits for review and what failed.
+    // Durable transactional operation ledger (survives reloads, WebView restarts, and network drops).
+    const txScope = window.RWMemoryClient?.getState?.()?.ownerScope || "local";
+    if (!window._rwTxLedger && window.RWCoachTxLedger?.createLedger) {
+      window._rwTxLedger = window.RWCoachTxLedger.createLedger({ scope: txScope });
+    } else if (window._rwTxLedger && window._rwTxLedger.getScope() !== txScope) {
+      await window._rwTxLedger.switchScope(txScope).catch(() => {});
+    }
+    const batchSig = JSON.stringify(c.calls || []);
+    const nowTs = Date.now();
+    if (!window._rwBatchIdem) window._rwBatchIdem = new Map();
+    for (const [k, ts] of window._rwBatchIdem.entries()) if (nowTs - ts > 15000) window._rwBatchIdem.delete(k);
+    if (window._rwTxLedger) {
+      const dup = await window._rwTxLedger.checkDuplicate({ operationId: c.operationId, calls: c.calls, allowRepeat: c.allowRepeat === true, now: nowTs }).catch(() => ({ duplicate: false }));
+      if (dup.duplicate) {
+        return { ok: false, saved: false, duplicate: true, operationId: dup.prior?.operationId, text: "That exact operation was already recorded. Skipped duplicate replay so nothing is double-saved." };
+      }
+    } else if (window._rwBatchIdem.has(batchSig)) {
+      return { ok: false, saved: false, duplicate: true, text: "That exact batch was just executed. Skipped duplicate replay so nothing is double-saved." };
+    }
+    window._rwBatchIdem.set(batchSig, nowTs);
+    const txEntry = window._rwTxLedger ? await window._rwTxLedger.beginOperation({
+      operationId: c.operationId,
+      calls: c.calls,
+      snapshot: { activeId: ACTIVE?.id || null, activeProgramId: S?.activeProgramId || null },
+      now: nowTs,
+    }).catch(() => null) : null;
+    // Steps run in order. Coach holds one review or one question at a time, and halts dependent steps on failure
+    // so partial execution is always reported honestly without falsely claiming atomic rollback.
     const results = [];
     let waiting = null;
     for (const sub of c.calls) {
-      if (waiting) { results.push({ tool: sub.tool, ok: false, saved: false, skipped: true, text: `Not run: waiting on the ${waiting} above.` }); continue; }
+      if (waiting) {
+        const msg = waiting === "failed step" ? "Not run: halted after failed step above." : `Not run: waiting on the ${waiting} above.`;
+        results.push({ tool: sub.tool, ok: false, saved: false, skipped: true, text: msg });
+        continue;
+      }
       const r = await coachExecuteUnifiedTool(sub.tool, sub);
       results.push({ tool: sub.tool, ok: !!r.ok, saved: !!r.saved, pending: !!r.pending, question: !!r.question || !!r.needsInput, text: r.text });
       if (r.ok && r.pending) waiting = "review";
       else if (r.question || r.needsInput) waiting = "question";
+      else if (!r.ok) waiting = "failed step";
+    }
+    if (txEntry && window._rwTxLedger) {
+      const txStatus = waiting === "failed step" ? "partial_failed" : waiting ? "waiting_review" : "committed";
+      await window._rwTxLedger.completeOperation(txEntry.operationId, { status: txStatus, results }).catch(() => {});
     }
     const count = f => results.filter(f).length;
     const saved = count(r => r.ok && r.saved), reviews = count(r => r.ok && r.pending), questions = count(r => r.question);
@@ -34391,6 +34485,12 @@ document.addEventListener("click", async e => {
     case "statusCheck": await refreshHealth(); render(); break;
     case "memDel": case "memEdit": case "memV2Del": case "memV2Edit": case "memConvDel": case "memSync": case "memLogout": case "memLogin": case "memLoginApple": case "memRegister": case "memLoadDel": case "memRepDel": case "memReset": await coachMemoryAction(a, b); break;
     case "proactiveDismiss": S.proactiveDismissed = [...new Set([...(S.proactiveDismissed || []), b.dataset.id])].slice(-30); await saveState(); render(); toast("Recommendation dismissed"); break;
+    case "coachDiscuss": {
+      const prompt = String(b.dataset.prompt || "").trim();
+      go("coach");
+      if (prompt && typeof ask === "function") setTimeout(() => { void ask(prompt); }, 50);
+      break;
+    }
     case "startDay": if (ACTIVE) { go("train"); toast("Finish or discard your current workout first"); break; } startDay(+b.dataset.wk, +b.dataset.dow); break;
     case "importHeartRate": {
       const session = SESS.find(s => s.id === routeArg());
