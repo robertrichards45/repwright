@@ -120,6 +120,12 @@
     if (/\bi'?m training for\b|\btraining for (?:a|the|my) /.test(t)) return {type:"modify", scope:"program", goal:true};
     if (CHANGE_VERB.test(t) && RECORD_NOUN.test(t) && !ADVICE.test(t))
       return {type:"modify", scope:scopeOf(t)};
+    // Detect soreness, recovery struggle, or user frustration for recovery tips
+    if ((/\b(sore|soreness|hurts?|pain|painful|tight|stiff|aching?|fatigue|fatigued|tired|exhausted|slow recovery|not recovering|recovery isn't|recovery is not|can't recover|hard to recover|keep getting sore|muscles are|can't walk)\b/.test(t) ||
+         /\b(frustrated|frustration|annoyed|difficult|can't continue|hard to keep going|hard to train)\b/.test(t)) &&
+        !/\b(?:how|why|when|should|what can i do|what should i do|do you think|is it (?:ok|okay|safe|better)|should i)\b/.test(t)) {
+      return {type:"recovery", guidance:true};
+    }
     return null;
   }
 
