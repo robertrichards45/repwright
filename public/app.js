@@ -224,7 +224,8 @@ const coachLegacyNotes=()=>coachChatKey()==="chat" ? S.coachMemory : [];
 window.addEventListener("rw-coach-memory-scope",()=>{
   if(!coachChatBooted)return;
   const key=coachChatKey();
-  CHAT=[];chatUnsaved=[];coachToolQueue=null;coachCompound=null;coachChangeQuestion=null;coachChangeHandlers.clear();
+  CHAT=[];chatUnsaved=[];coachToolQueue=null;coachConfirmInFlight=null;coachCompound=null;coachChangeQuestion=null;coachChangeHandlers.clear();
+  if(typeof persistCoachToolQueue==="function")persistCoachToolQueue();
   window.RWLiveCoach?.forgetRecent?.();
   const empty=CHAT;
   if(key!=="chat:locked")void RWDB.get("kv",key).then(rows=>{
@@ -18783,6 +18784,46 @@ function coachEventLine(now=Date.now()){
   const lift=g.liftId&&g.targetLb?` Goal: ${exOf(g.liftId)?.n||g.liftId} ${g.targetLb} lb one-rep max.`:"";
   return `Event goal: ${sm.label} on ${g.date}, ${sm.daysLeft} days away, week ${sm.week} of ${sm.weeks} (${sm.phase}${sm.recovery?", recovery week":""}${sm.checkpoint?", test week":""}). Focus: ${sm.focus}${wk}${lift}${sm.predictedSeconds?` Predicted finish from their result: ${E.formatTime(sm.predictedSeconds)} (estimate).`:""}${sm.warnings?.length?` Notes: ${sm.warnings.join(" ")}`:""}${sm.standardNote?` ${sm.standardNote}`:""} The full plan is on the Train for an event page.`.slice(0,900);
 }
+function coachTrainingIntelligenceSnapshot(now=Date.now()){
+  const recent=(Array.isArray(SESS)?SESS:[]).filter(s=>s&&Number.isFinite(s.end||s.start)&&(now-(s.end||s.start))<=14*864e5);
+  const parts=[];
+  if(recent.length){
+    parts.push(`${recent.length} workout${recent.length===1?"":"s"} in last 14 days`);
+    const byLift=new Map();
+    for(const s of recent){
+      for(const e of s.exercises||[]){
+        if(e.kind!=="strength"||!e.exId)continue;
+        let best=0;
+        for(const z of e.sets||[]){
+          if(!z?.done||z.t==="w")continue;
+          const lb=toLb(+z.w||0,z.u), r=+z.r||0;
+          if(lb>0&&r>0)best=Math.max(best,e1rm(lb,r));
+        }
+        if(best>0){
+          const arr=byLift.get(e.exId)||[];
+          arr.push({name:e.name||e.exId,best,at:s.end||s.start});
+          byLift.set(e.exId,arr);
+        }
+      }
+    }
+    const rising=[], declining=[];
+    for(const [,arr] of byLift){
+      if(arr.length<2)continue;
+      arr.sort((a,b)=>b.at-a.at);
+      const ratio=arr[0].best/arr[1].best;
+      if(ratio>=1.03)rising.push(arr[0].name);
+      else if(ratio<=0.95)declining.push(arr[0].name);
+    }
+    if(rising.length)parts.push(`trending up: ${rising.slice(0,3).join(", ")}`);
+    if(declining.length)parts.push(`recent dip/fatigue: ${declining.slice(0,3).join(", ")}`);
+  }
+  try{
+    const aw=typeof coachWorkoutAwareness==="function"?coachWorkoutAwareness(14):null;
+    const missed=aw?.summaryForCoach?.outstanding?.length||0;
+    if(missed)parts.push(`${missed} missed scheduled workout${missed===1?"":"s"} available to reschedule`);
+  }catch{}
+  return parts.length?`Training intelligence (verified history, never fabricate): ${parts.join("; ")}.`:"";
+}
 function coachAppSnapshot(question=""){
   const lines=[], foodTalk=/\b(?:eat|ate|eating|food|meal|breakfast|lunch|dinner|snack|diet|calorie|calories|kcal|protein|carb|carbs|fat|macro|macros|nutrition|diary|log|logged|drink|drank)\b/i.test(String(question||""));
   if(S.settings.nutritionOn){
@@ -18794,6 +18835,7 @@ function coachAppSnapshot(question=""){
   if(S.settings.bodyOn)lines.push(`Body: ${S.profile?.weightLb?`profile weight ${S.profile.weightLb} lb`:"no profile weight"}; ${rows.length?`${rows.length} measurement days, latest ${last.date}`:"no measurements logged"} (read tool "body" for details).`);
   // The athlete's saved event (Train for an event), read-only, so Coach can talk about their preparation.
   try{const ev=coachEventLine();if(ev)lines.push(ev);}catch{}
+  try{const ti=coachTrainingIntelligenceSnapshot();if(ti)lines.push(ti);}catch{}
   const gymScope = activeGymCalcScope(ACTIVE);
   const gymSpecs = S.settings?.machineSpecs?.[gymScope];
   const savedPlans = Object.values(PROGS || {}).filter(x => !RWDB.isArchivedPlan(x) || x.id === prog()?.id).map(x => `${x.name}${x.id === prog()?.id ? " (active)" : ""}`);
@@ -32126,6 +32168,14 @@ async function askUnwatched(q,{typedHere=false}={}) {
     // plan, schedule and workout engines. The phrase handlers are the offline fallback (and answer follow-ups to a
     // question they asked); they never get first say, so they can't turn a request they only half-understand into a
     // refusal or a narrower action (e.g. "add a cardio day" offered only as repeating a lifting day).
+    // Instant active-workout controls (undo, rest timer controls) never wait on a cloud round-trip.
+    if(ACTIVE&&coachUndoLastSetWords(q)){await coachUndoLastSet(q);return;}
+    if(coachUndoWords(q)){await coachUndoTurn(q);return;}
+    if(["skip_rest_timer","pause_rest_timer","resume_rest_timer"].includes(command.type)&&ACTIVE&&!ACTIVE.interval&&!ACTIVE.outdoorRun&&!ACTIVE.phaseTimer){await coachRestTimer(q,command.type);return;}
+    const instantRestAlias=!coachCapture&&coachRestTimerAlias(q);
+    if(instantRestAlias==="already_paused"){await coachPost(q,"The rest timer is already paused. "+await liftingRestReadback(),{restNoWriteAt:Date.now()});return;}
+    if(instantRestAlias==="already_running"){await coachPost(q,"The rest timer is already running. "+await liftingRestReadback(),{restNoWriteAt:Date.now()});return;}
+    if(instantRestAlias){await coachRestTimer(q,instantRestAlias);return;}
     if((allowLegacyLocalEdit||!!coachChangeQuestion)&&await coachChangeTurn(q,"requests"))return;
   }
   // Words no exact handler knew: the intent layer recognizes the workout action behind them ("give me a minute",

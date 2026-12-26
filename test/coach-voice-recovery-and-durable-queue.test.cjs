@@ -120,11 +120,54 @@ test("failure injection: beyondrep_set and beyondrep_hydration refuse false succ
   assert.equal(hydRes.reason, "unverified");
 });
 
-test("online nutrition/planning parsers are gated behind !cloudCoachUsable() so AI Coach controls requests online", () => {
+test("online nutrition/planning parsers are gated behind !cloudCoachUsable() while instant workout controls stay on-device", () => {
   assert.match(appJs, /if\(hit\.action==="schedule_read"&&!cloudCoachUsable\(\)\)return coachScheduleRead\(q,hit\);/);
   assert.match(appJs, /if\(hit\.action==="skip_day"&&!cloudCoachUsable\(\)\)return coachSkipDay\(q,hit\);/);
   assert.match(appJs, /if\(hit\.action==="missed"&&!cloudCoachUsable\(\)\)return coachMissedWorkout\(q\);/);
   assert.match(appJs, /if\(hit\.action==="new_split"&&!cloudCoachUsable\(\)\)return coachAsk/);
   assert.match(appJs, /const intakeFirst=!cloudCoachUsable\(\)&&readCoachIntake\(q\);/);
   assert.match(appJs, /const intake=!cloudCoachUsable\(\)&&readCoachIntake\(q\);/);
+  assert.match(appJs, /const instantRestAlias=!coachCapture&&coachRestTimerAlias\(q\);/);
+  assert.match(appJs, /coachToolQueue=null;coachConfirmInFlight=null;[\s\S]{0,200}persistCoachToolQueue\(\);/);
+});
+
+test("coachTrainingIntelligenceSnapshot computes verified progression, fatigue dips, and missed workouts without fabricating history", () => {
+  const start = appJs.indexOf("function coachTrainingIntelligenceSnapshot(");
+  const end = appJs.indexOf("function coachAppSnapshot(", start);
+  assert.ok(start >= 0 && end > start);
+
+  const now = Date.now();
+  const ctx = vm.createContext({
+    Date, Math, Array, Number, Map,
+    SESS: [
+      {
+        end: now - 1 * 864e5,
+        exercises: [
+          { exId: "bench", name: "Barbell bench press", kind: "strength", sets: [{ done: true, w: 205, u: "lb", r: 8 }] },
+          { exId: "squat", name: "Back squat", kind: "strength", sets: [{ done: true, w: 225, u: "lb", r: 5 }] },
+        ],
+      },
+      {
+        end: now - 5 * 864e5,
+        exercises: [
+          { exId: "bench", name: "Barbell bench press", kind: "strength", sets: [{ done: true, w: 185, u: "lb", r: 8 }] },
+          { exId: "squat", name: "Back squat", kind: "strength", sets: [{ done: true, w: 275, u: "lb", r: 5 }] },
+        ],
+      },
+    ],
+    toLb: w => w,
+    e1rm: (w, r) => w * (1 + r / 30),
+    coachWorkoutAwareness: () => ({ summaryForCoach: { outstanding: [{ day: "Friday" }] } }),
+  });
+  vm.runInContext(appJs.slice(start, end), ctx);
+
+  const snap = ctx.coachTrainingIntelligenceSnapshot(now);
+  assert.match(snap, /2 workouts in last 14 days/);
+  assert.match(snap, /trending up: Barbell bench press/);
+  assert.match(snap, /recent dip\/fatigue: Back squat/);
+  assert.match(snap, /1 missed scheduled workout available to reschedule/);
+
+  ctx.SESS = [];
+  ctx.coachWorkoutAwareness = () => ({ summaryForCoach: { outstanding: [] } });
+  assert.equal(ctx.coachTrainingIntelligenceSnapshot(now), "");
 });
