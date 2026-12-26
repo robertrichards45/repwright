@@ -194,8 +194,128 @@ function createFileBudgetStore(filePath) {
   return { transact, snapshot };
 }
 
+const SQLITE_PATH_QUEUES = new Map();
+
+function createSqliteBudgetStore(dbPath) {
+  const { DatabaseSync } = require("node:sqlite");
+  const canonPath = path.resolve(dbPath);
+  fs.mkdirSync(path.dirname(canonPath), { recursive: true, mode: 0o700 });
+  const db = new DatabaseSync(canonPath);
+  db.exec("PRAGMA journal_mode = WAL; PRAGMA synchronous = FULL; PRAGMA busy_timeout = 100;");
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS budget_global (
+      period TEXT PRIMARY KEY,
+      held INTEGER NOT NULL DEFAULT 0,
+      settled INTEGER NOT NULL DEFAULT 0,
+      paused INTEGER NOT NULL DEFAULT 0
+    );
+    CREATE TABLE IF NOT EXISTS budget_accounts (
+      period TEXT NOT NULL,
+      actor TEXT NOT NULL,
+      held INTEGER NOT NULL DEFAULT 0,
+      settled INTEGER NOT NULL DEFAULT 0,
+      PRIMARY KEY (period, actor)
+    );
+    CREATE TABLE IF NOT EXISTS budget_reservations (
+      period TEXT NOT NULL,
+      actor TEXT NOT NULL,
+      op TEXT NOT NULL,
+      payload TEXT NOT NULL,
+      PRIMARY KEY (period, actor, op)
+    );
+  `);
+
+  const stmtGetGlobal = db.prepare("SELECT held, settled, paused FROM budget_global WHERE period = ?");
+  const stmtPutGlobal = db.prepare("INSERT INTO budget_global (period, held, settled, paused) VALUES (?, ?, ?, ?) ON CONFLICT(period) DO UPDATE SET held=excluded.held, settled=excluded.settled, paused=excluded.paused");
+  const stmtGetAcct = db.prepare("SELECT held, settled FROM budget_accounts WHERE period = ? AND actor = ?");
+  const stmtPutAcct = db.prepare("INSERT INTO budget_accounts (period, actor, held, settled) VALUES (?, ?, ?, ?) ON CONFLICT(period, actor) DO UPDATE SET held=excluded.held, settled=excluded.settled");
+  const stmtGetRes = db.prepare("SELECT payload FROM budget_reservations WHERE period = ? AND actor = ? AND op = ?");
+  const stmtPutRes = db.prepare("INSERT INTO budget_reservations (period, actor, op, payload) VALUES (?, ?, ?, ?) ON CONFLICT(period, actor, op) DO UPDATE SET payload=excluded.payload");
+  const stmtAcctCount = db.prepare("SELECT COUNT(*) AS n FROM budget_accounts WHERE period = ?");
+
+  async function beginImmediateAsync() {
+    for (let attempt = 0; attempt < 40; attempt++) {
+      try {
+        db.exec("BEGIN IMMEDIATE");
+        return;
+      } catch (err) {
+        if (err && err.errcode === 5 && attempt < 39) {
+          await new Promise(r => setTimeout(r, 15 + Math.floor(Math.random() * 20)));
+          continue;
+        }
+        throw err;
+      }
+    }
+  }
+
+  async function transact(period, fn) {
+    const prev = SQLITE_PATH_QUEUES.get(canonPath) || Promise.resolve();
+    const run = prev.then(async () => {
+      await beginImmediateAsync();
+      try {
+        const tx = {
+          getGlobal: async () => {
+            const row = stmtGetGlobal.get(period);
+            return row ? { held: Number(row.held) || 0, settled: Number(row.settled) || 0, paused: Boolean(row.paused) } : null;
+          },
+          putGlobal: async val => {
+            stmtPutGlobal.run(period, Number(val?.held) || 0, Number(val?.settled) || 0, val?.paused ? 1 : 0);
+          },
+          getAccount: async actor => {
+            const row = stmtGetAcct.get(period, String(actor));
+            return row ? { held: Number(row.held) || 0, settled: Number(row.settled) || 0 } : null;
+          },
+          putAccount: async (actor, val) => {
+            stmtPutAcct.run(period, String(actor), Number(val?.held) || 0, Number(val?.settled) || 0);
+          },
+          getReservation: async (actor, op) => {
+            const row = stmtGetRes.get(period, String(actor), String(op));
+            return row ? JSON.parse(row.payload) : null;
+          },
+          putReservation: async (actor, op, val) => {
+            stmtPutRes.run(period, String(actor), String(op), JSON.stringify(val));
+          },
+        };
+        const result = await fn(tx);
+        db.exec("COMMIT");
+        return result;
+      } catch (err) {
+        try { db.exec("ROLLBACK"); } catch {}
+        throw err;
+      }
+    });
+    SQLITE_PATH_QUEUES.set(canonPath, run.catch(() => {}));
+    return run;
+  }
+
+  function snapshot(period) {
+    const row = stmtGetGlobal.get(period);
+    const held = row ? Number(row.held) || 0 : 0;
+    const settled = row ? Number(row.settled) || 0 : 0;
+    const paused = row ? Boolean(row.paused) : false;
+    const cnt = stmtAcctCount.get(period);
+    return {
+      period,
+      backend: "sqlite",
+      heldMicros: held,
+      settledMicros: settled,
+      totalMicros: held + settled,
+      totalUsd: Number(((held + settled) / MICROS_PER_USD).toFixed(4)),
+      paused,
+      accountCount: cnt ? Number(cnt.n) || 0 : 0,
+    };
+  }
+
+  function close() { try { db.close(); } catch {} }
+  return { transact, snapshot, close };
+}
+
 function currentUtcPeriod(now = new Date()) {
   return now.toISOString().slice(0, 7);
+}
+
+function currentUtcDay(now = new Date()) {
+  return now.toISOString().slice(0, 10);
 }
 
 function deriveActorId(passHeader, ip) {
@@ -216,16 +336,56 @@ function budgetActorId({ accountId = "", testerId = "", deviceSession = "", pass
   return createHash("sha256").update(basis).digest("hex").slice(0, 32);
 }
 
-function createLiveBudgetGuard(env = process.env, { filePath = "" } = {}) {
-  const store = filePath && path.isAbsolute(filePath) ? createFileBudgetStore(filePath) : createMemoryBudgetStore();
+function createLiveBudgetGuard(env = process.env, { filePath = "", dbPath = "" } = {}) {
+  const effectiveDb = dbPath || env.RW_AI_BUDGET_DB?.trim() || (filePath && /\.(?:sqlite|db)$/i.test(filePath) ? filePath : "");
+  const store = effectiveDb && path.isAbsolute(effectiveDb)
+    ? createSqliteBudgetStore(effectiveDb)
+    : filePath && path.isAbsolute(filePath)
+      ? createFileBudgetStore(filePath)
+      : createMemoryBudgetStore();
   const isProd = env.NODE_ENV === "production" || !!env.RAILWAY_ENVIRONMENT;
   // Tighter fail-closed production defaults ($100 global / $15 per actor monthly) unless explicitly configured.
   const globalCap = parseUsdMicros(env.RW_AI_GLOBAL_BUDGET_USD, (isProd ? 100 : 10_000) * MICROS_PER_USD);
+  const dailyGlobalCap = parseUsdMicros(env.RW_AI_GLOBAL_DAILY_BUDGET_USD, 0);
   const accountCap = parseUsdMicros(env.RW_AI_ACCOUNT_BUDGET_USD, (isProd ? 15 : 500) * MICROS_PER_USD);
   const defaultEstimate = Math.max(1, parseUsdMicros(env.RW_AI_ESTIMATE_USD, 25_000)); // $0.025 default hold if unset
+  const alertPct = Math.max(50, Math.min(99, Number(env.RW_AI_BUDGET_ALERT_PCT) || 80));
+
+  async function reserveDaily(dayPeriod, actor, operation, estimate) {
+    return store.transact(dayPeriod, async tx => {
+      const existing = await tx.getReservation(actor, operation);
+      if (existing) return { status: "duplicate" };
+      const g = (await tx.getGlobal()) || { held: 0, settled: 0, paused: false };
+      if (g.paused || g.held + g.settled + estimate > dailyGlobalCap) {
+        return { status: "daily_global_limit" };
+      }
+      await tx.putGlobal({ held: g.held + estimate, settled: g.settled, paused: g.paused });
+      await tx.putReservation(actor, operation, { held: estimate, settled: 0, status: "held" });
+      return { status: "admitted" };
+    });
+  }
+
+  async function settleDaily(dayPeriod, actor, operation, charge) {
+    return store.transact(dayPeriod, async tx => {
+      const existing = await tx.getReservation(actor, operation);
+      if (!existing || existing.status !== "held") return;
+      const g = (await tx.getGlobal()) || { held: 0, settled: 0, paused: false };
+      const actual = Math.max(0, Math.min(existing.held, Number(charge) || 0));
+      await tx.putGlobal({ held: Math.max(0, g.held - existing.held), settled: g.settled + actual, paused: g.paused });
+      await tx.putReservation(actor, operation, { held: 0, settled: actual, status: "settled" });
+    });
+  }
 
   async function begin({ actor, operation, estimate = defaultEstimate, now = new Date() }) {
     const period = currentUtcPeriod(now);
+    const dayPeriod = currentUtcDay(now);
+    const dayOp = `${operation}_day`;
+    if (dailyGlobalCap > 0) {
+      const dayRes = await reserveDaily(dayPeriod, actor, dayOp, estimate);
+      if (dayRes.status !== "admitted") {
+        return { ...dayRes, period, dayPeriod, estimate };
+      }
+    }
     const res = await reserve(store, {
       period,
       actor,
@@ -234,28 +394,52 @@ function createLiveBudgetGuard(env = process.env, { filePath = "" } = {}) {
       accountCap,
       globalCap,
     });
-    return { ...res, period, estimate };
+    if (res.status !== "admitted" && dailyGlobalCap > 0) {
+      await settleDaily(dayPeriod, actor, dayOp, 0).catch(() => {});
+    }
+    const snap = store.snapshot(period);
+    const usedPct = globalCap > 0 ? Math.round((snap.totalMicros / globalCap) * 100) : 0;
+    const alert = usedPct >= 100
+      ? { level: "exceeded", pct: usedPct, scope: "global" }
+      : usedPct >= alertPct
+        ? { level: "warning", pct: usedPct, scope: "global" }
+        : null;
+    return { ...res, period, ...(dailyGlobalCap > 0 ? { dayPeriod } : {}), estimate, ...(alert ? { alert } : {}) };
   }
 
-  async function finish({ period, actor, operation, outcome, charge }) {
+  async function finish({ period, dayPeriod, actor, operation, outcome, charge }) {
+    if (dailyGlobalCap > 0 && dayPeriod) {
+      await settleDaily(dayPeriod, actor, `${operation}_day`, outcome === "failed" ? 0 : charge).catch(() => {});
+    }
     return settle(store, { period, actor, operation, outcome, charge });
   }
 
   function status(now = new Date()) {
     const snap = store.snapshot(currentUtcPeriod(now));
+    const dailySnap = dailyGlobalCap > 0 ? store.snapshot(currentUtcDay(now)) : null;
+    const usedPct = globalCap > 0 ? Math.round((snap.totalMicros / globalCap) * 100) : 0;
     return {
       ...snap,
       globalCapUsd: Number((globalCap / MICROS_PER_USD).toFixed(2)),
       accountCapUsd: Number((accountCap / MICROS_PER_USD).toFixed(2)),
+      ...(dailyGlobalCap > 0 ? {
+        dailyGlobalCapUsd: Number((dailyGlobalCap / MICROS_PER_USD).toFixed(2)),
+        dailyUsedUsd: dailySnap?.totalUsd ?? 0,
+      } : {}),
+      usedPct,
+      alert: usedPct >= 100 ? "exceeded" : usedPct >= alertPct ? "warning" : "ok",
     };
   }
 
-  return { begin, finish, status, deriveActorId, budgetActorId, defaultEstimate };
+  function close() { if (typeof store.close === "function") store.close(); }
+
+  return { begin, finish, status, close, deriveActorId, budgetActorId, defaultEstimate };
 }
 
 module.exports = {
   createMemoryBudgetStore,
   createFileBudgetStore,
+  createSqliteBudgetStore,
   createLiveBudgetGuard,
   parseUsdMicros,
   MICROS_PER_USD,

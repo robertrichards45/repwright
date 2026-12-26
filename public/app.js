@@ -23621,26 +23621,51 @@ async function coachExecuteUnifiedTool(name, rawArgs = {}) {
   }
 
   if (c.tool === "batch") {
-    // Idempotency guard: prevent duplicate execution when an identical multi-step batch is replayed within 15s.
+    // Durable transactional operation ledger (survives reloads, WebView restarts, and network drops).
+    const txScope = window.RWMemoryClient?.getState?.()?.ownerScope || "local";
+    if (!window._rwTxLedger && window.RWCoachTxLedger?.createLedger) {
+      window._rwTxLedger = window.RWCoachTxLedger.createLedger({ scope: txScope });
+    } else if (window._rwTxLedger && window._rwTxLedger.getScope() !== txScope) {
+      await window._rwTxLedger.switchScope(txScope).catch(() => {});
+    }
     const batchSig = JSON.stringify(c.calls || []);
     const nowTs = Date.now();
     if (!window._rwBatchIdem) window._rwBatchIdem = new Map();
     for (const [k, ts] of window._rwBatchIdem.entries()) if (nowTs - ts > 15000) window._rwBatchIdem.delete(k);
-    if (window._rwBatchIdem.has(batchSig)) {
+    if (window._rwTxLedger) {
+      const dup = await window._rwTxLedger.checkDuplicate({ operationId: c.operationId, calls: c.calls, allowRepeat: c.allowRepeat === true, now: nowTs }).catch(() => ({ duplicate: false }));
+      if (dup.duplicate) {
+        return { ok: false, saved: false, duplicate: true, operationId: dup.prior?.operationId, text: "That exact operation was already recorded. Skipped duplicate replay so nothing is double-saved." };
+      }
+    } else if (window._rwBatchIdem.has(batchSig)) {
       return { ok: false, saved: false, duplicate: true, text: "That exact batch was just executed. Skipped duplicate replay so nothing is double-saved." };
     }
     window._rwBatchIdem.set(batchSig, nowTs);
+    const txEntry = window._rwTxLedger ? await window._rwTxLedger.beginOperation({
+      operationId: c.operationId,
+      calls: c.calls,
+      snapshot: { activeId: ACTIVE?.id || null, activeProgramId: S?.activeProgramId || null },
+      now: nowTs,
+    }).catch(() => null) : null;
     // Steps run in order. Coach holds one review or one question at a time, and halts dependent steps on failure
     // so partial execution is always reported honestly without falsely claiming atomic rollback.
     const results = [];
     let waiting = null;
     for (const sub of c.calls) {
-      if (waiting) { results.push({ tool: sub.tool, ok: false, saved: false, skipped: true, text: `Not run: halted after ${waiting} above.` }); continue; }
+      if (waiting) {
+        const msg = waiting === "failed step" ? "Not run: halted after failed step above." : `Not run: waiting on the ${waiting} above.`;
+        results.push({ tool: sub.tool, ok: false, saved: false, skipped: true, text: msg });
+        continue;
+      }
       const r = await coachExecuteUnifiedTool(sub.tool, sub);
       results.push({ tool: sub.tool, ok: !!r.ok, saved: !!r.saved, pending: !!r.pending, question: !!r.question || !!r.needsInput, text: r.text });
       if (r.ok && r.pending) waiting = "review";
       else if (r.question || r.needsInput) waiting = "question";
       else if (!r.ok) waiting = "failed step";
+    }
+    if (txEntry && window._rwTxLedger) {
+      const txStatus = waiting === "failed step" ? "partial_failed" : waiting ? "waiting_review" : "committed";
+      await window._rwTxLedger.completeOperation(txEntry.operationId, { status: txStatus, results }).catch(() => {});
     }
     const count = f => results.filter(f).length;
     const saved = count(r => r.ok && r.saved), reviews = count(r => r.ok && r.pending), questions = count(r => r.question);
