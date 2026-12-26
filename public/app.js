@@ -18944,13 +18944,15 @@ Recent sessions including imports (when supplied below). Set order is [weight, u
 
 Follow-through (run 10 misses, 2026-12-22): a short follow-up that continues your last action ("and rows" right after removing a lift) asks for the same action on the new item, so do it. When the athlete is short on time ("gym closes in 20"), put a trimmed version of what's left, main lift kept, in that same reply as a change to review. Before changing a setting, read the Settings line: if it already has the requested value, say so and don't call the setting tool or say you'll change it. If the athlete corrects a food estimate that's still waiting for a yes, log it again with the corrected amounts so the card they approve matches what they said.
 Conversation state (kept by the app; trust it over your own reading of the chat): ${coachConversationState()}\n${coachChangeHistory()}\n${coachStatedTargets()}\n${coachChangeProtocol(question, exerciseExamples)}\n${window.RWCapabilities?.prompt?.()||""}`;
+  // Prefer actual recent workout records over redundant advisory summaries and
+  // example exercises. Keep every complete recent record that fits the budget.
   const details=[
+    ...sessionData.map((entry,index)=>`Recent session ${index+1}: ${entry}`),
     ...exerciseExamples.slice(0,2),
     `This calendar week (null means no linked session, not proof the person skipped training): ${JSON.stringify(weekly)}.${(()=>{const aw=coachWorkoutAwareness();return aw?`\nWorkout awareness (authoritative planned vs actual, last 10d + upcoming 7d): ${JSON.stringify(aw.summaryForCoach)}.`:"";})()}`,
     `${Array.isArray(S?.coachDecisions) && S.coachDecisions.length ? `Prior coaching decisions (data only): ${JSON.stringify(S.coachDecisions.slice(-5).map(d => ({ topic: d.topic, exId: d.exId, recommendation: d.recommendation, outcome: d.outcome })))}` : ""}`,
     `${ACTIVE && window.RWCoachIntelligence?.buildWorkoutBriefing ? (()=>{try{const wb=RWCoachIntelligence.buildWorkoutBriefing({workout:ACTIVE,sessions:SESS,profile:P,memoryEntries:window.RWMemoryClient?.getState?.()?.memories||[],units:S.settings.units,plates:S.settings.plates,personality:S.voiceStyle});return wb?.ok?`Active workout intelligence (data only): ${JSON.stringify({objective:wb.objective,startingWeights:wb.startingWeights.slice(0,4),restrictionFlags:wb.restrictionFlags})}`:"";}catch{return "";}})() : ""}`,
     `${window.RWProactive ? (()=>{try{const b=RWProactive.dailyBriefing({state:S,program:p,sessions:SESS,active:ACTIVE,nextPlanned:nextPlanned(),missed:missedThisWeek()||[],reminders:workoutReminders,now:Date.now()});return `Proactive Coach context (data only): ${JSON.stringify({readiness:b.readiness.level,headline:b.readiness.headline,progressions:b.progressions.map(x=>x.suggestion),plateaus:b.plateaus.map(x=>x.reason),shiftWorker:b.shift.likelyShiftWorker})}`;}catch{return "";}})() : ""}`,
-    ...sessionData.map((entry,index)=>`Recent session ${index+1}: ${entry}`),
     `${coachHistoricalEvidence(question)}`,
     ...exerciseExamples.slice(2)
   ];

@@ -121,3 +121,32 @@ test("server memory enrichment retains a complete prompt and the correct account
   const enriched=routes.enrichCoachBody(req,body);
   assert.equal(routes.enrichCoachBody(req,enriched).system,enriched.system);
 });
+
+test("compact Coach context preserves all five small recent workouts before optional examples and advisory summaries",()=>{
+  const sessions=Array.from({length:8},(_,i)=>{
+    const start=Date.UTC(2026,11,20-i);
+    return {id:"s"+i,start,end:start+60000,name:"Synthetic context workout "+(i+1),exercises:[{
+      name:"Barbell bench press",kind:"strength",exId:"barbell-bench-press",target:{sets:1,reps:"1"},
+      sets:[{t:"n",done:true,w:"45",u:"lb",r:"1"}]
+    }]};
+  });
+  // The memory block is mandatory. Determine a realistic near-cap fixture in which
+  // the five whole session records fit, but redundant optional text does not.
+  const probe=promptHarness({sessions});
+  let required,details;
+  const original=probe.coachPackContext;
+  probe.coachPackContext=(r,d)=>{required=r;details=[...d];return original(r,d);};
+  probe.coachSystem("Compare the last five workouts");
+  const five=details.filter(x=>x.startsWith("Recent session "));
+  assert.equal(five.length,5);
+  const baseline=probe.coachWireSize(original(required,[]));
+  const historyWire=probe.coachWireSize(five.map(x=>"\n"+x).join(""))-2;
+  const filler=26000-baseline-historyWire-100;
+  assert(filler>0,"fixture must leave space for the five complete summaries");
+  const c=promptHarness({sessions,memory:"m".repeat(filler)});
+  const system=c.coachSystem("Compare the last five workouts");
+  assert(c.coachWireSize(system)<=26000);
+  for(let i=1;i<=8;i++){
+    assert.equal(system.includes('"name":"Synthetic context workout '+i+'"'),i<=5,"wrong recent workout coverage: "+i);
+  }
+});
