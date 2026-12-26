@@ -126,3 +126,12 @@ test("live sessions request input transcription", async () => {
   assert.equal(typeof s.audio.input.transcription.model, "string");
   assert.ok(s.audio.input.transcription.model.length > 0);
 });
+
+test("Live Coach sends the complete bounded context including late safety and review information",async()=>{
+  const context="x".repeat(23000)+"\nRestriction and pending review: do not apply until approved.";
+  const session=await sessionFor({context,unifiedTools:true});
+  assert(session.instructions.includes(context));
+  let called=false;
+  await assert.rejects(startCoachCall({name:"openai",key:"fixture"},{sdp:offer,context:"x".repeat(45000)},async()=>{called=true;return new Response(answer);}),/too large/i);
+  assert.equal(called,false);
+});

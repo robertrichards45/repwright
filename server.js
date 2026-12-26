@@ -467,12 +467,19 @@ function extractJson(t) {
 }
 // Each task sends only what that feature needs.
 async function aiTask(b) {
-  const sys = String(b.system || "").slice(0, 20000);
+  const rawSystem = String(b.system || "");
+  const sys = b.task === "coach" ? rawSystem : rawSystem.slice(0, 20000);
   switch (b.task) {
     case "coach": {
       if (!Array.isArray(b.messages)) throw new ProviderError("Send at least one coach message.", 400);
       const messages = b.messages.slice(-14).filter(m => m && typeof m.content === "string")
-        .map(m => ({role:m.role === "assistant" ? "assistant" : "user", content:m.content.slice(0, 6000)}));
+        .map(m => ({role:m.role === "assistant" ? "assistant" : "user", content:m.content}));
+      // The client budgets its whole request below 40k, with room here for
+      // the account-scoped server memory block. Never chop the tool contract,
+      // a pending review, or a structured read in the middle.
+      if (sys.length > 44000 || messages.some(m=>m.content.length>18000) ||
+          sys.length + messages.reduce((n,m)=>n+m.content.length,0)>46000)
+        throw new ProviderError("Coach's context is too large to send safely. Try a new Coach chat. Nothing was changed.",400);
       if (!messages.length) throw new ProviderError("Send at least one coach message.", 400);
       // Hybrid routing: the app marks complex or ambiguous turns "strong"; usage is still recorded as dialogue.
       const strong = b.tier === "strong";
