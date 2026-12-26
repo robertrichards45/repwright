@@ -32,7 +32,7 @@ jobs:
           CHANGED=$(git diff --name-only "$BASE_SHA"...HEAD)
           echo "Changed files:"
           echo "$CHANGED"
-          if echo "$CHANGED" | grep -Eq '^(public/|test/(ui_polish_accept|gate_u_emulated_accept|gym_scan_accept|field_size_accept|premium_pass_accept|coach_midworkout_resilience_accept|storage_reconnect_accept|event_form_draft_accept)\.py$|\.github/workflows/webkit-ui\.yml$)'; then
+          if echo "$CHANGED" | grep -Eq '^(public/|server\.js$|package(-lock)?\.json$|coach-memory-routes\.js$|ai-provider\.js$|entitlement-store\.js$|subscription-verifier\.js$|test/(ui_polish_accept|gate_u_emulated_accept|gym_scan_accept|field_size_accept|premium_pass_accept|coach_midworkout_resilience_accept|storage_reconnect_accept|event_form_draft_accept)\.py$|\.github/workflows/webkit-ui\.yml$)'; then
             echo "run_webkit=true" >> "$GITHUB_OUTPUT"
           else
             echo "run_webkit=false" >> "$GITHUB_OUTPUT"

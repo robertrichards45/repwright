@@ -3,13 +3,6 @@ name: BeyondRep full browser acceptance
 on:
   pull_request:
     branches: [main]
-    paths:
-      - 'public/**'
-      - 'test/**'
-      - 'scripts/run-browser-suites.sh'
-      - 'package.json'
-      - '*.js'
-      - '.github/workflows/full-browser.yml'
   push:
     branches: [main]
   workflow_dispatch:
@@ -24,15 +17,39 @@ jobs:
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Determine browser acceptance applicability
+        id: scope
+        shell: bash
+        run: |
+          if [ "${{ github.event_name }}" != "pull_request" ]; then
+            echo "run_acceptance=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          BASE_SHA="${{ github.event.pull_request.base.sha }}"
+          CHANGED=$(git diff --name-only "$BASE_SHA"...HEAD)
+          echo "Changed files:"
+          echo "$CHANGED"
+          if echo "$CHANGED" | grep -Eq '^(public/|test/|scripts/run-browser-suites\.sh$|package(-lock)?\.json$|[^/]+\.js$|\.github/workflows/full-browser\.yml$)'; then
+            echo "run_acceptance=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "run_acceptance=false" >> "$GITHUB_OUTPUT"
+            echo "No browser-covered files changed; acceptance suite not applicable for this PR."
+          fi
       - uses: actions/setup-node@v4
+        if: steps.scope.outputs.run_acceptance == 'true'
         with:
           node-version: 24
           cache: npm
       - uses: actions/setup-python@v5
+        if: steps.scope.outputs.run_acceptance == 'true'
         with:
           python-version: '3.12'
-      - run: npm ci
+      - if: steps.scope.outputs.run_acceptance == 'true'
+        run: npm ci
       - name: Install Chromium and axe-core
+        if: steps.scope.outputs.run_acceptance == 'true'
         run: |
           python -m pip install playwright pillow
           # Chromium's system libraries come from Ubuntu; the runner's Microsoft package list
@@ -41,6 +58,7 @@ jobs:
           python -m playwright install --with-deps chromium
           npm install --no-save axe-core@4
       - name: Browser acceptance (remaining suites)
+        if: steps.scope.outputs.run_acceptance == 'true'
         env:
           REPWRIGHT_AXE: node_modules/axe-core/axe.min.js
           REPWRIGHT_QA_QUALITY: "1"
