@@ -18836,9 +18836,11 @@ function coachConversationState(){
   const focus=currentCoachFocus(), pending=pendingCoachChange();
   const changes=CHAT.filter(m=>m.change).slice(-4).map(m=>({title:m.change.title,status:m.change.status,scope:m.change.scope||undefined}));
   const flag=coachRecentRedFlag();
+  const interrupted=!coachToolQueue&&typeof readInterruptedCoachQueue==="function"?readInterruptedCoachQueue():null;
   return JSON.stringify({workoutOpen:!!ACTIVE,liftBeingDone:nextOpenSet()?.e?.name||undefined,liftInConversation:focus?.name||undefined,
     pendingReview:pending?{title:pending.title,scope:pending.scope||undefined,note:"waiting for the athlete's yes or no; don't send it again"}:undefined,
     recentChanges:changes.length?changes:undefined,queuedActions:coachToolQueue?.rest?.length||undefined,
+    interruptedSteps:interrupted?{originRequest:interrupted.originQ||undefined,remainingTools:interrupted.rest.map(x=>x.tool).slice(0,8),note:"interrupted by reload/restart; never execute without fresh confirmation"}:undefined,
     warningSignReported:flag?{said:flag,rule:"keep advising them to stop and get checked, even if they later minimise it"}:undefined});
 }
 function coachSystem(question = "") {
@@ -23736,6 +23738,24 @@ async function coachWriteNutritionTargets(expected,next){
 }
 // Runs the AI's action calls in order after its reply is saved. Each call's own messages are the only success claims.
 // An action that waits for a yes holds the rest until it's confirmed or cancelled, so each "yes" answers one review.
+const COACH_QUEUE_STORAGE_KEY="rw_coach_tool_queue_v1";
+function persistCoachToolQueue(){
+  try{
+    if(!coachToolQueue||!Array.isArray(coachToolQueue.rest)||!coachToolQueue.rest.length){sessionStorage.removeItem(COACH_QUEUE_STORAGE_KEY);return;}
+    sessionStorage.setItem(COACH_QUEUE_STORAGE_KEY,JSON.stringify({originQ:String(coachAskingQ||"").slice(0,300),rest:coachToolQueue.rest.slice(0,COACH_ACTION_QUEUE_MAX),at:coachToolQueue.at||Date.now()}));
+  }catch{}
+}
+function readInterruptedCoachQueue(){
+  try{
+    const raw=sessionStorage.getItem(COACH_QUEUE_STORAGE_KEY);
+    if(!raw)return null;
+    const parsed=JSON.parse(raw);
+    if(!parsed||!Array.isArray(parsed.rest)||!parsed.rest.length||!Number.isFinite(parsed.at)||Date.now()-parsed.at>=10*60e3){
+      sessionStorage.removeItem(COACH_QUEUE_STORAGE_KEY);return null;
+    }
+    return parsed;
+  }catch{return null;}
+}
 let coachConfirmInFlight=null;
 let coachToolQueue=null;
 async function coachRunToolAction(c){
@@ -23772,6 +23792,7 @@ async function coachRunToolActions(calls){
       await coachPost(null,"I’m still processing the earlier changes. Some later requests were not saved; please repeat them after the pending changes finish.");
     }
   }
+  if(typeof persistCoachToolQueue==="function")persistCoachToolQueue();
   await coachRunToolNext();
 }
 async function coachRunToolNext(){
@@ -23784,18 +23805,19 @@ async function coachRunToolNext(){
     while(coachToolQueue===q&&q.rest.length&&Date.now()-q.at<10*60e3){
       if(pendingCoachChange()||coachChangeQuestion)return;
       const step=q.rest.shift();
+      if(typeof persistCoachToolQueue==="function")persistCoachToolQueue();
       try{
         await coachRunToolAction(step);
       }catch(error){
         // Recorded (tool and error kind only) so a failing step can be found and fixed instead of only "an error".
         console.warn("Coach tool step failed", step?.tool, step?.action||"", error?.name||"", error?.message||"");
         try{noteIncident("coach.tool_failed",{op:String(step?.tool||"tool").slice(0,30),outcome:"error",cause:"code",confidence:"medium",detail:String(error?.name||"Error").slice(0,40)});}catch{}
-        if(coachToolQueue===q)coachToolQueue=null;
+        if(coachToolQueue===q){coachToolQueue=null;if(typeof persistCoachToolQueue==="function")persistCoachToolQueue();}
         await coachPost(null,"Coach hit an error running that step, so remaining steps were stopped.");
         break;
       }
     }
-    if(coachToolQueue===q)coachToolQueue=null;
+    if(coachToolQueue===q){coachToolQueue=null;if(typeof persistCoachToolQueue==="function")persistCoachToolQueue();}
   }finally{q.draining=false;}
 }
 // Hybrid model routing (2026-12-19): simple, unambiguous actions never reach the AI (on-device); everyday chat uses
@@ -24486,10 +24508,10 @@ async function coachIntentTyped(q){
   if(!hit)return false;
   if(hit.action==="skip_after"&&ACTIVE)return coachSkipAfter(q,hit);
   if(hit.action==="volume_today"&&ACTIVE)return coachVolumeToday(q);
-  if(hit.action==="schedule_read")return coachScheduleRead(q,hit);
-  if(hit.action==="skip_day")return coachSkipDay(q,hit);
-  if(hit.action==="missed")return coachMissedWorkout(q);
-  if(hit.action==="new_split")return coachAsk(q,`A ${hit.split} split is a new plan, so the Workout Builder makes it from your goals and equipment. Your current plan stays until you save the new one. Open the Builder?`,{kind:"rebuild"},[["build","Open the Builder"],["cancel","Not now"]]),true;
+  if(hit.action==="schedule_read"&&!cloudCoachUsable())return coachScheduleRead(q,hit);
+  if(hit.action==="skip_day"&&!cloudCoachUsable())return coachSkipDay(q,hit);
+  if(hit.action==="missed"&&!cloudCoachUsable())return coachMissedWorkout(q);
+  if(hit.action==="new_split"&&!cloudCoachUsable())return coachAsk(q,`A ${hit.split} split is a new plan, so the Workout Builder makes it from your goals and equipment. Your current plan stays until you save the new one. Open the Builder?`,{kind:"rebuild"},[["build","Open the Builder"],["cancel","Not now"]]),true;
   if((hit.action==="redesign"||hit.action==="add_focus")&&ACTIVE)return coachRedesignToday(q,hit);
   if(hit.action==="harder"&&ACTIVE)return coachHarderToday(q);
   if(hit.action==="phase"&&ACTIVE)return coachPhaseTurn(q,hit);
