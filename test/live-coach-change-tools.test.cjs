@@ -77,6 +77,10 @@ test("the phone answers tool calls through the app and asks the model to speak t
   assert.equal(sent[0].item.call_id, "c1");
   assert.deepEqual(JSON.parse(sent[0].item.output), {say:"I’d swap bench press for dumbbell bench press for your 3 remaining sets. Want me to swap it?", saved:false, awaitingAnswer:true});
   assert.equal(sent[1].type, "response.create");
+  // A tool replay is meaningful only after an actual second utterance.
+  for(const type of ["input_audio_buffer.speech_started","input_audio_buffer.speech_stopped","input_audio_buffer.committed"])
+    channel.onmessage({data:JSON.stringify({type,item_id:"approval"})});
+  channel.onmessage({data:JSON.stringify({type:"conversation.item.input_audio_transcription.completed",item_id:"approval",transcript:"yeah do it"})});
   const confirmation={data:JSON.stringify({type:"response.function_call_arguments.done", name:"beyondrep_confirm", call_id:"c2", arguments:JSON.stringify({heard:"yeah do it"})})};
   channel.onmessage(confirmation);
   channel.onmessage(confirmation);
@@ -121,4 +125,13 @@ test("live sessions request input transcription", async () => {
   const s = await sessionFor({});
   assert.equal(typeof s.audio.input.transcription.model, "string");
   assert.ok(s.audio.input.transcription.model.length > 0);
+});
+
+test("Live Coach sends the complete bounded context including late safety and review information",async()=>{
+  const context="x".repeat(23000)+"\nRestriction and pending review: do not apply until approved.";
+  const session=await sessionFor({context,unifiedTools:true});
+  assert(session.instructions.includes(context));
+  let called=false;
+  await assert.rejects(startCoachCall({name:"openai",key:"fixture"},{sdp:offer,context:"x".repeat(45000)},async()=>{called=true;return new Response(answer);}),/too large/i);
+  assert.equal(called,false);
 });

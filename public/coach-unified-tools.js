@@ -249,7 +249,7 @@
     {
       type: "function",
       name: "beyondrep_gym",
-      description: "List saved gym environments, switch the active gym profile, or record an equipment weight limit (e.g. the leg press only goes up to 300 lb) so workouts fit it.",
+      description: "Use status with gymName to check confirmed equipment and load ceilings before recommending a workout. List saved names, review a switch for this workout only, or record a weight limit.",
       parameters: {
         type: "object",
         properties: {

@@ -18,7 +18,7 @@ window.RWLiveCoach = (() => {
   const carried = {turns:[], at:0};
 
   function open({sheet, closeSheet, context, style, voice, intensity, adult, voiceSetting, passcode, unavailable, deviceAccessEnabled=false, deviceAccessRequired=false, getLiveStartBlock = null, refreshForegroundHealth = null, emergencyPaused = null, refreshEmergencyPause = null, explicitStartOnly = false, previewOnly = false,
-    previewAvailable = true, replyAudioAvailable = previewAvailable, changeTurn = null, onUnifiedTool = null, onEnd = null, deviceRoutineReadback = false, allowDeviceFallback = false, speechTurn, commandTurn, pairedReadback, savedPortionForm, typedAssistanceForm, typedRestFollowing, typedTimedSet, typedNumberedSide, typedSetRest, typedNamedSwap, pendingCommand, feedback, lastSetFeedback, setCapture, onTranscript = null, traceEvent, onRealtimeTurn, onDeviceCheckIn = !!speechTurn, native, onSelection, onDispose, onAudioReleased, onVoiceStarting, autoStart = false, wakeStart = false, trailingCommand = null, wakeOrdinarySet, wakeShortcutAllowed, scopedFeedbackPeerMute, mayStart = () => true, onVoiceConsent, useText, planReview, coachName = "Coach"}) {
+    previewAvailable = true, replyAudioAvailable = previewAvailable, changeTurn = null, onUnifiedTool = null, onEnd = null, deviceRoutineReadback = false, allowDeviceFallback = false, speechTurn, commandTurn, pairedReadback, savedPortionForm, typedAssistanceForm, typedRestFollowing, typedTimedSet, typedNumberedSide, typedSetRest, typedNamedSwap, pendingCommand, getReviewId, feedback, lastSetFeedback, setCapture, onTranscript = null, traceEvent, onRealtimeTurn, onDeviceCheckIn = !!speechTurn, native, onSelection, onDispose, onAudioReleased, onVoiceStarting, autoStart = false, wakeStart = false, trailingCommand = null, wakeOrdinarySet, wakeShortcutAllowed, scopedFeedbackPeerMute, mayStart = () => true, onVoiceConsent, useText, planReview, coachName = "Coach"}) {
     const catalog = window.RWGuided;
     const styles = catalog?.styleLabels || window.RWPersonalities?.labels || {motivational:"Motivational"};
     const voices = catalog?.voices || ["marin","cedar","coral","verse","sage"];
@@ -125,6 +125,7 @@ window.RWLiveCoach = (() => {
     const feedbackSpeak = feedbackCard && dialog.querySelector("#liveCoachFeedbackSpeak");
     const feedbackStop = feedbackCard && dialog.querySelector("#liveCoachFeedbackStop");
     const feedbackSkip = feedbackCard && dialog.querySelector("#liveCoachFeedbackSkip");
+    let displayedReviewId = null;
     let shownFeedback = null, readingFeedback = null, attemptedFeedback, shownNotice = "";
     let locallyMuted = false;
     if(previewOnly){styleSelect.value=savedStyle;voiceSelect.value=savedVoice;}
@@ -208,8 +209,18 @@ window.RWLiveCoach = (() => {
         current.activeResponseId=null;
         try{current.events.send(JSON.stringify({type:"response.cancel",response_id}));}catch{}
       }
-      status.textContent="Listening…";
+      status.textContent=current.inputSpeech?"Listening…":"Coach is thinking…";
       return true;
+    }
+    function endSpeech(current,itemId){
+      if(!current.inputSpeech || (current.lastInputItem && itemId!==current.lastInputItem))return;
+      clearTimeout(current.bargeInTimer);current.bargeInTimer=null;
+      current.inputSpeech=false;
+      current.speechStoppedAt=Date.now();
+      if(current.bargeCandidate)current.bargeCandidate.stoppedAt=current.speechStoppedAt;
+      current.speechHandoffUntil=current.speechStoppedAt+RECENT_SPEECH_MS;
+      status.textContent="Coach is thinking…";
+      if(!current.actionsDraining)void drainChangeTools(current);
     }
     function reviewBargeTranscript(current,text){
       const candidate=current?.bargeCandidate;
@@ -223,6 +234,25 @@ window.RWLiveCoach = (() => {
         text.trim().split(/\s+/).length>=2;
       if(!real){candidate.suppressed="background";return false;}
       return cancelForBarge(current,"validated-speech");
+    }
+    function acceptInputTranscript(current,data,text){
+      const VG = window.RWCoachVoiceGuard;
+      // Transcription may finish after the reply begins. Only the utterance
+      // that overlapped this exact playback may stop it, even without response IDs.
+      const candidate=current.bargeCandidate;
+      if(candidate && candidate.itemId===data.item_id){
+        if(data.item_id)endSpeech(current,data.item_id);
+        if(text && current.outputSpeech && candidate.playback===current.playbackEpoch)
+          reviewBargeTranscript(current,text);
+        current.bargeCandidate=null;
+        clearTimeout(current.bargeInTimer);current.bargeInTimer=null;
+      }
+      const filtered=text && VG && (!VG.usableVoiceTranscript(text)||VG.isPlaybackEcho(text,outputText(current)));
+      if(data.item_id && data.item_id===current.lastInputItem){
+        current.answerTranscript={id:data.item_id,text:filtered?"":text};
+        current.waitForAnswer?.(current.answerTranscript.text);
+      }
+      return !filtered;
     }
     function remember(role, content) {
       if (typeof content !== "string" || !content.trim()) return;
@@ -277,12 +307,13 @@ window.RWLiveCoach = (() => {
       }
       if (pending) {
         const description = plan ? null : pendingCommand();
+        displayedReviewId = description ? getReviewId?.() ?? null : null;
         pending.hidden = !description;
         pendingText.textContent = description && status.textContent !== description ? description : "";
         pendingText.hidden = !pendingText.textContent;
         // During a live call the on-screen Confirm and Cancel decide the proposed change directly (same as saying
         // yes or no), so a spoken "it's waiting for your approval" always has buttons that work.
-        confirmButton.disabled = cancelButton.disabled = !!speech || deciding || (!!call && !changeTurn);
+        confirmButton.disabled = cancelButton.disabled = !!speech || deciding || !!call?.voiceDecision || (!!call && !changeTurn);
       }
       if (feedbackCard) {
         feedbackCard.hidden = !target || !!setDraft?.checkIn;
@@ -897,13 +928,23 @@ window.RWLiveCoach = (() => {
       }
       await runTurn(current,event.detail.text,true,assistanceLease);
     }
+    // The answer belongs to the card the athlete actually heard or saw.
+    // Never let a later card inherit it, including while a transcript is in flight.
+    function decideReview(words,reviewId){
+      if(getReviewId && (getReviewId()??null)!==(reviewId??null))
+        return {saved:false,text:"The review changed. Check the current proposal before confirming it."};
+      return changeTurn(words,{confirm:true,...(getReviewId?{reviewId:reviewId??null}:{})});
+    }
     let deciding = false;
     async function decideDuringCall(event, yes) {
       const current = call;
-      if (!event?.isTrusted || !current || !changeTurn || deciding || speech || document.hidden) return;
-      deciding = true; controls();
+      if (!event?.isTrusted || !current || !changeTurn || deciding || current.voiceDecision || speech || document.hidden) return;
+      const reviewId=displayedReviewId;
+      deciding = true;
+      current.reviewDecisionTurn=current.inputTurn||0;
+      current.waitForAnswer?.(""); controls();
       let result = null;
-      try { result = await changeTurn(yes ? "yes" : "no", {confirm:true}); } catch { result = null; }
+      try { result = await decideReview(yes ? "yes" : "no",reviewId); } catch { result = null; }
       deciding = false;
       if (call === current) {
         status.textContent = result?.text || "I couldn’t apply that. Nothing changed.";
@@ -911,6 +952,10 @@ window.RWLiveCoach = (() => {
         try { current.events?.send(JSON.stringify({type:"conversation.item.create", item:{type:"message", role:"user",
           content:[{type:"input_text", text:`(App note, not the athlete speaking) The athlete tapped ${yes ? "Confirm" : "Cancel"} on the proposed change. Result: ${status.textContent}`.slice(0,600)}]}})); } catch {}
         remember("assistant", status.textContent);
+        if(current.pendingToolReview){
+          settleVoiceReview(current,result);
+          if(!current.pendingToolReview)void drainChangeTools(current);
+        }
       }
       controls();
     }
@@ -1118,7 +1163,7 @@ window.RWLiveCoach = (() => {
     }
 
     function queueChangeTool(current,data) {
-      if(call!==current||(!changeTurn&&!setCapture)||!current.events||!firstToolDelivery(current,data.call_id))return;
+      if(call!==current||(!changeTurn&&!setCapture&&!onUnifiedTool)||!current.events||!firstToolDelivery(current,data.call_id))return;
       const interruption=current.interruption;
       // A new utterance is not an interruption of an earlier delivered tool
       // call. Fencing on lastInputItem discarded queued changes as soon as the
@@ -1129,12 +1174,14 @@ window.RWLiveCoach = (() => {
         current.reconnectTimer==null&&!current.awaitingSpeech&&
         (!data.response_id||current.bargedResponse!==data.response_id)&&recoveryReply(current,data.response_id);
       if(!valid())return;
-      const source=data.response_id?["response",data.response_id]:(current.lastInputItem?["input",current.lastInputItem]:null);
+      const source={response:data.response_id,input:current.lastInputItem,turn:current.inputTurn||0};
       const Q=window.RWCoachVoiceGuard?.ActionQueue;
-      const queue=current.actionQueue??=Q?new Q(LIVE_ACTION_QUEUE_MAX):[];
+      // A full mutation backlog must leave a slot for its own approval or cancellation.
+      const queue=current.actionQueue??=Q?new Q(LIVE_ACTION_QUEUE_MAX+1):[];
       const job={data,valid,source};
       const prioritizeConfirmation=data.name==="beyondrep_confirm"&&current.pendingToolReview;
-      const queued=prioritizeConfirmation&&typeof queue.unshift==="function"?queue.unshift(job):queue.push(job);
+      const capacity=LIVE_ACTION_QUEUE_MAX+(data.name==="beyondrep_confirm"?1:0);
+      const queued=queue.length<capacity && (prioritizeConfirmation?queue.unshift(job):queue.push(job));
       if(!queued){
         current.queueRejected=(current.queueRejected||0)+1;
         current.stage="action-queue-full";
@@ -1145,7 +1192,36 @@ window.RWLiveCoach = (() => {
       current.maxActionQueue=Math.max(current.maxActionQueue||0,queue.length);
       if(!current.actionsDraining&&!current.inputSpeech)void drainChangeTools(current);
     }
+    // Use the athlete's own transcript, even if the model paraphrased "no"
+    // as approval. Never borrow a previous turn while transcription catches up.
+    function reviewAnswer(current,source){
+      if(!source.input||source.turn!==current.inputTurn)return "";
+      if(current.answerTranscript?.id===source.input)return current.answerTranscript.text;
+      return new Promise(resolve=>{
+        const finish=text=>{
+          if(current.waitForAnswer===finish)current.waitForAnswer=null;
+          clearTimeout(timer);
+          resolve(text);
+        };
+        const timer=setTimeout(()=>finish(""),2500);
+        current.waitForAnswer=finish;
+      });
+    }
+    function settleVoiceReview(current,result){
+      if(result?.pending===true)return;
+      current.pendingToolReview=false;
+      current.proposalSource=null;
+      if(result?.saved===true)return;
+      // A declined or unverified prerequisite invalidates the rest of the batch.
+      while(current.actionQueue?.length){
+        const job=current.actionQueue.shift();
+        if(!job.valid())continue;
+        const output={saved:false,awaitingAnswer:false,say:"Skipped this step because the earlier change was cancelled or could not be verified."};
+        try{current.events.send(JSON.stringify({type:"conversation.item.create",item:{type:"function_call_output",call_id:job.data.call_id,output:JSON.stringify(output)}}));}catch{}
+      }
+    }
     async function drainChangeTools(current){
+      if(deciding||current.actionsDraining)return;
       current.actionsDraining=true;
       let response=null;
       try {
@@ -1216,16 +1292,42 @@ window.RWLiveCoach = (() => {
         else if(onUnifiedTool&&/^beyondrep_[a-z_]+$/.test(data.name)&&!["beyondrep_change","beyondrep_confirm","beyondrep_command"].includes(data.name))result=await onUnifiedTool(data.name,args||{},{voice:true,heard:data.name==="beyondrep_set"?await heardWords():""});
         else if(changeTurn&&["beyondrep_change","beyondrep_confirm"].includes(data.name)&&words.trim()){
           const confirming=data.name==="beyondrep_confirm";
-          const sameProposal=source&&current.proposalSource?.[0]===source[0]&&current.proposalSource?.[1]===source[1];
-          if(confirming&&sameProposal)
+          const proposal=current.proposalSource;
+          const sameProposal=proposal && (source.turn<=proposal.turn ||
+            (source.response && source.response===proposal.response) ||
+            (source.input && source.input===proposal.input));
+          // A second provider call ID is not a second answer. Claim the
+          // speech turn before dispatch, including when a tap won the race.
+          if(confirming&&source.turn<=current.reviewDecisionTurn)
+            result={saved:false,pending:!!current.pendingToolReview,text:"This answer was already handled. No additional change was made."};
+          else if(confirming&&sameProposal)
             result={text:"Nothing was saved. Wait for a new answer to the review.",pending:true};
-          else result=await changeTurn(words,{confirm:confirming});
-          if(!confirming&&valid()&&result?.pending)current.proposalSource=source;
-          if(confirming&&result?.pending!==true)current.pendingToolReview=false;
-          else if(!confirming)current.pendingToolReview=result?.pending===true;
+          else if(confirming&&proposal){
+            const answer=await reviewAnswer(current,source);
+            if(!valid())return false;
+            if(answer && !deciding && source.turn===current.inputTurn && current.proposalSource===proposal){
+              current.reviewDecisionTurn=source.turn;
+              current.voiceDecision=true;
+              try {
+                controls();
+                result=await decideReview(answer,proposal.reviewId);
+              } finally {
+                current.voiceDecision=false;
+                if(call===current)controls();
+              }
+            }else result={text:"I couldn’t verify your answer. Please repeat it or use the review buttons.",pending:true};
+          }else result=confirming?await decideReview(words,null):await changeTurn(words,{confirm:false});
         }
       } catch { result = null; }
       if (!valid()) return false;
+      // Structured tools and legacy changes share the same review boundary.
+      // A deferred proposal must not reuse the answer which unblocked it.
+      if(data.name==="beyondrep_confirm"){
+        if(current.pendingToolReview)settleVoiceReview(current,result);
+      }else if(result?.pending===true){
+        current.pendingToolReview=true;
+        current.proposalSource={...source,turn:current.inputTurn||0,reviewId:result.reviewId??getReviewId?.()??null};
+      }
       if(["beyondrep_workout","beyondrep_workout_edit","beyondrep_timer","beyondrep_set","beyondrep_schedule","beyondrep_plan_edit","beyondrep_batch"].includes(data.name)){
         const request=data.name+" "+(typeof data.arguments==="string"?data.arguments:"");
         const actionStatus=result?.saved===true?"saved and verified":result?.pending===true?"review offered":result?"not saved":"result unverified";
@@ -1347,7 +1449,7 @@ window.RWLiveCoach = (() => {
       const VG = window.RWCoachVoiceGuard;
       const current = {abort:new AbortController(), greet:!greeted, startedAt:Date.now(),stage:"created",toolCalls:new Set(),seenResponses:new Set(),seenTranscripts:new Set(),
         ledger:VG?.ToolCallLedger ? new VG.ToolCallLedger() : null,
-        queueRejected:0,maxActionQueue:0,
+        queueRejected:0,maxActionQueue:0,reviewDecisionTurn:-1,voiceDecision:false,
         rolloverCount,
         interruption:0,requiresRememberedLive:!explicitConsent};
       try{window.RWCoachAudioSession?.shared?.acquire?.("live_voice","live_voice",{duck:false,force:true});}catch{}
@@ -1531,6 +1633,8 @@ window.RWLiveCoach = (() => {
             if(current.muted && (data.type === "input_audio_buffer.speech_started" || data.type === "input_audio_buffer.speech_stopped")) return;
             if(data.type === "input_audio_buffer.committed") {
               if(recovery?.item && data.item_id === recovery.item) recovery.committed = true;
+              // Commit is also an end-of-speech signal if VAD lost the stop event.
+              if(data.item_id && !current.awaitingSpeech)endSpeech(current,data.item_id);
               // Reserve the athlete's turn now, so a transcript that arrives after Coach's reply still sits before it.
               if(typeof data.item_id === "string" && data.item_id.length <= 128 && !history.some(t => t.itemId === data.item_id)) {
                 history.push({role:"user", content:"", itemId:data.item_id}); history.splice(0, Math.max(0, history.length - 12));
@@ -1554,12 +1658,17 @@ window.RWLiveCoach = (() => {
           }
           switch (data.type) {
             case "input_audio_buffer.speech_started":
+              if(data.item_id && current.lastInputItem===data.item_id)break;
+              current.waitForAnswer?.("");
+              current.answerTranscript=null;
+              current.inputTurn=(current.inputTurn||0)+1;
               current.lastInputItem = data.item_id;
               current.inputSpeech = true;
               current.speechHandoffUntil = 0;
               current.stage="input-vad";
               clearTimeout(current.bargeInTimer);
-              current.bargeCandidate={itemId:data.item_id,startedAt:Date.now(),ready:false};
+              current.bargeCandidate={itemId:data.item_id,startedAt:Date.now(),ready:false,
+                playback:current.outputSpeech?current.playbackEpoch:null};
               current.bargeInTimer=setTimeout(()=>{
                 if(call===current&&current.bargeCandidate){current.bargeCandidate.ready=true;current.stage="input-candidate";}
               },LIVE_BARGE_DEBOUNCE_MS);
@@ -1569,18 +1678,12 @@ window.RWLiveCoach = (() => {
               status.textContent = "Listening…";
               break;
             case "input_audio_buffer.speech_stopped":
-              if (current.bargeInTimer) { clearTimeout(current.bargeInTimer); current.bargeInTimer = null; }
-              if (!current.inputSpeech) break;
-              current.inputSpeech = false;
-              if(current.bargeCandidate)current.bargeCandidate.stoppedAt=Date.now();
-              current.speechStoppedAt = Date.now();
-              current.speechHandoffUntil = current.speechStoppedAt + RECENT_SPEECH_MS;
-              status.textContent = "Coach is thinking…";
-              if(!current.actionsDraining)void drainChangeTools(current);
+              endSpeech(current,data.item_id);
               break;
             case "output_audio_buffer.started":
               if(current.bargePaused && (current.inputSpeech || !data.response_id || data.response_id===current.bargedResponse))break;
               if (current.outputSpeech && (!recovery || current.outputResponseId === data.response_id)) break;
+              current.playbackEpoch=(current.playbackEpoch||0)+1;
               current.outputStartedAt = Date.now();
               current.outputResponseId = data.response_id;
               current.outputTranscript="";
@@ -1604,16 +1707,16 @@ window.RWLiveCoach = (() => {
               status.textContent = "Coach is speaking…";
               break;
             case "output_audio_buffer.stopped":
-              if (!current.outputSpeech || (recovery && current.outputResponseId !== data.response_id)) break;
+              if (!current.outputSpeech || ((recovery || data.response_id && current.outputResponseId) && current.outputResponseId !== data.response_id)) break;
               current.outputSpeech = false;
               current.outputEndedAt=Date.now();
               current.stage="connected";
               try { window.RWCoachAudioSession?.shared?.endSpeaking?.("live_voice"); } catch {}
               startIdleCountdown(current);
-              status.textContent = "Connected. Ask a follow-up anytime.";
+              status.textContent = current.inputSpeech ? "Listening…" : current.speechStoppedAt ? "Coach is thinking…" : "Connected. Ask a follow-up anytime.";
               break;
             case "output_audio_buffer.cleared":
-              if(!recovery || current.outputResponseId === data.response_id) {
+              if(current.outputResponseId === data.response_id || (!recovery && (!data.response_id || !current.outputResponseId))) {
                 current.outputSpeech = false;
                 current.outputEndedAt=Date.now();
                 try { window.RWCoachAudioSession?.shared?.endSpeaking?.("live_voice"); } catch {}
@@ -1641,11 +1744,11 @@ window.RWLiveCoach = (() => {
               if (typeof data.item_id === "string") current.seenTranscripts?.add(data.item_id);
               const slot = history.find(t => t.itemId && t.itemId === data.item_id);
               const text = typeof data.transcript === "string" ? data.transcript.trim().slice(0,1200) : "";
-              const VG = window.RWCoachVoiceGuard;
-              if (text && current.bargeCandidate && current.outputSpeech && reviewBargeTranscript(current,text)) {
-                current.bargeCandidate=null;
-              } else if (text && VG && (!VG.usableVoiceTranscript(text) || VG.isPlaybackEcho(text,outputText(current)))) break;
-              if(current.bargeCandidate){current.bargeCandidate=null;clearTimeout(current.bargeInTimer);current.bargeInTimer=null;}
+              if(!acceptInputTranscript(current,data,text)){
+                // A discarded echo must not leave a placeholder that delays the next set.
+                if(slot)history.splice(history.indexOf(slot),1);
+                break;
+              }
               if (text) {
                 startIdleCountdown(current);
                 actualRealtimeTurn("user",data.transcript);
