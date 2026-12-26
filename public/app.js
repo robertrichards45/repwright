@@ -23599,6 +23599,19 @@ async function coachExecuteUnifiedTool(name, rawArgs = {}) {
       });
       return { ok: true, saved: false, data: review, text: review.summary };
     }
+    if (c.mode === "quarterly_review" || c.mode === "annual_review") {
+      const p = typeof prog === "function" ? prog() : null;
+      const recs = Array.isArray(S?.coachDecisions) ? S.coachDecisions : [];
+      const report = CI.generateLongTermReport({
+        sessions: Array.isArray(SESS) ? SESS : [],
+        program: p,
+        profile: S?.profile || {},
+        decisions: recs,
+        period: c.mode === "annual_review" ? "annual" : "quarterly",
+        units: S?.settings?.units || "lb",
+      });
+      return { ok: true, saved: false, data: report, text: report.summary };
+    }
     if (c.mode === "decision_history") {
       if (c.decision) {
         S.coachDecisions = CI.recordDecision(S.coachDecisions, c.decision);

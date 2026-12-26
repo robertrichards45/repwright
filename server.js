@@ -28,6 +28,8 @@ const { createAutonomousCoachLoop } = require("./autonomous-coach-loop");
 const { createOpenAITextAdapter, runVirtualCustomerBatch } = require("./autonomous-virtual-customers");
 const { createAutonomousUxLedger } = require("./autonomous-ux-ledger");
 const { UNIFIED_REALTIME_TOOLS } = require("./public/coach-unified-tools");
+const { createCommercialAnalytics } = require("./commercial-analytics");
+const COMMERCIAL_ANALYTICS = createCommercialAnalytics();
 const LEGAL_PAGES = require("./legal-pages");
 const requestGate = createRequestGate(process.env);
 if (requestGate.invalid.length) console.warn("AI paused: invalid limit settings:", requestGate.invalid.join(", "));
@@ -864,6 +866,9 @@ const server = http.createServer(async (req, res) => {
         let body; try { body = await readBody(req, 8000); } catch { return send(res, 400, {error:"Invalid request."}); }
         const r = OWNER_AUTOMATION.recordRegressionProtection(body);
         return r.ok ? send(res, 200, r, undefined, noStore) : send(res, r.status || 400, r, undefined, noStore);
+      }
+      if (p === "/api/owner/commercial-analytics" && req.method === "GET") {
+        return json(res, 200, { ok: true, analytics: COMMERCIAL_ANALYTICS.summarize() }, noStore);
       }
       if (p === "/api/owner/command-center" && req.method === "GET") {
         const requests = requestGate.status();
