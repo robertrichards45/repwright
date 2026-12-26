@@ -668,7 +668,7 @@
       parameters: {
         type: "object",
         properties: {
-          mode: { type: "string", enum: ["performance_review", "adapt_session", "plan_cardio", "nutrition_review", "program_review", "weekly_plan", "weekly_review", "decision_history"] },
+          mode: { type: "string", enum: ["performance_review", "adapt_session", "plan_cardio", "nutrition_review", "program_review", "weekly_plan", "weekly_review", "monthly_review", "decision_history"] },
           availableMinutes: { type: "number", description: "For adapt_session: time budget in minutes (10-180)." },
           limitations: { type: "array", items: { type: "string" }, description: "For adapt_session: affected joints/areas (e.g. back, knee, shoulder)." },
           unavailableEquipment: { type: "array", items: { type: "string" }, description: "For adapt_session: equipment not available today." },
@@ -1250,8 +1250,8 @@
 
     if (shortName === "coach_analyze") {
       const mode = cleanStr(args.mode, 32);
-      if (!["performance_review", "adapt_session", "plan_cardio", "nutrition_review", "program_review", "weekly_plan", "weekly_review", "decision_history"].includes(mode)) {
-        return { ok: false, error: "coach_analyze mode must be performance_review, adapt_session, plan_cardio, nutrition_review, program_review, weekly_plan, weekly_review, or decision_history." };
+      if (!["performance_review", "adapt_session", "plan_cardio", "nutrition_review", "program_review", "weekly_plan", "weekly_review", "monthly_review", "decision_history"].includes(mode)) {
+        return { ok: false, error: "coach_analyze mode must be performance_review, adapt_session, plan_cardio, nutrition_review, program_review, weekly_plan, weekly_review, monthly_review, or decision_history." };
       }
       const availableMinutes = args.availableMinutes != null ? Number(args.availableMinutes) : undefined;
       if (availableMinutes !== undefined && (!Number.isFinite(availableMinutes) || availableMinutes < 10 || availableMinutes > 180)) {

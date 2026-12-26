@@ -812,6 +812,74 @@
     };
   }
 
+  function generateMonthlyReview({
+    program = null,
+    sessions = [],
+    missedWorkouts = [],
+    foodByDay = {},
+    targets = {},
+    waterState = null,
+    profile = {},
+    units = "lb",
+    plates = null,
+    recommendations = [],
+    decisions = [],
+    todayYmd = "",
+    now = Date.now(),
+  } = {}) {
+    const all = Array.isArray(sessions) ? sessions.filter(s => s && Number.isFinite(s.end || s.start)) : [];
+    const last28 = all.filter(s => now - (s.end || s.start) <= 28 * DAY_MS);
+    const prior28 = all.filter(s => {
+      const age = now - (s.end || s.start);
+      return age > 28 * DAY_MS && age <= 56 * DAY_MS;
+    });
+    const perf = analyzePerformance({ sessions: all, units, plates, recommendations, now });
+    const cardio = analyzeCardioProgression({ sessions: all, now });
+    const nutrition = analyzeNutritionAndRecovery({ foodByDay, targets, waterState, sessions: all, days: 28, todayYmd });
+    const programEval = program ? evaluateProgram({ program, sessions: all, profile, units, plates, recommendations, now }) : null;
+
+    const uncertainties = [];
+    if (last28.length < 4) uncertainties.push("Limited training history in the last 28 days — trends will sharpen as more sessions are logged.");
+    if (!nutrition.hasData) uncertainties.push("No nutrition days logged in the last 28 days, so recovery fueling could not be evaluated.");
+    if (!cardio.hasData) uncertainties.push("No cardio sessions logged in the last 28 days.");
+
+    const decisionList = Array.isArray(decisions) ? decisions.slice(-10) : [];
+    const effectiveDecisions = decisionList.filter(d => d && d.outcome === "improved").length;
+    const ineffectiveDecisions = Array.isArray(perf?.avoidRepeating) ? perf.avoidRepeating.length : 0;
+
+    const nextMonthActions = [];
+    if (programEval?.actions?.length) nextMonthActions.push(...programEval.actions.map(a => a.reason));
+    if (perf.declining?.length) nextMonthActions.push(`Deload or trim volume on ${perf.declining[0].name} before pushing load again.`);
+    if (perf.plateaus?.length) nextMonthActions.push(`Rotate rep range or variation on ${perf.plateaus[0].name} to break the plateau.`);
+    if (perf.progressionReady?.length) nextMonthActions.push(`Progress ${perf.progressionReady[0].name} toward ${perf.progressionReady[0].recommendedLoad} ${perf.progressionReady[0].unit}.`);
+    if (nutrition.hasData && nutrition.recommendations.length) nextMonthActions.push(nutrition.recommendations[0]);
+
+    const summary = [
+      `Monthly PT Review (28 days): ${last28.length} workout${last28.length === 1 ? "" : "s"} completed${prior28.length ? ` (vs ${prior28.length} prior 28d)` : ""}.`,
+      perf.hasData ? perf.summary : "Not enough strength data yet.",
+      cardio.hasData ? cardio.summary : "",
+      nutrition.hasData ? nutrition.summary : "",
+      programEval?.ok ? programEval.summary : "",
+      ineffectiveDecisions ? `${ineffectiveDecisions} prior adjustment(s) did not improve output — Coach will try a different strategy.` : "",
+      nextMonthActions.length ? `Next-month priorities: ${nextMonthActions.slice(0, 3).join(" | ")}` : "",
+    ].filter(Boolean).join(" ");
+
+    return {
+      ok: true,
+      completedLast28d: last28.length,
+      completedPrior28d: prior28.length,
+      missedThisWeek: Array.isArray(missedWorkouts) ? missedWorkouts.length : 0,
+      performance: perf,
+      cardio,
+      nutrition,
+      program: programEval,
+      uncertainties,
+      decisionSummary: { total: decisionList.length, effective: effectiveDecisions, ineffective: ineffectiveDecisions },
+      nextMonthActions: nextMonthActions.slice(0, 4),
+      summary,
+    };
+  }
+
   function recordDecision(history, entry = {}) {
     const list = Array.isArray(history) ? history.slice(-49) : [];
     const item = {
@@ -1168,6 +1236,7 @@
     planWeeklyRecovery,
     analyzeCardioProgression,
     generateWeeklyReview,
+    generateMonthlyReview,
     recordDecision,
     buildWorkoutBriefing,
     evaluateExercisePerformance,
