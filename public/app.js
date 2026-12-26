@@ -34475,7 +34475,7 @@ document.addEventListener("click", async e => {
     case "coachDiscuss": {
       const prompt = String(b.dataset.prompt || "").trim();
       go("coach");
-      if (prompt) setTimeout(() => { void askCoach(prompt); }, 50);
+      if (prompt && typeof ask === "function") setTimeout(() => { void ask(prompt); }, 50);
       break;
     }
     case "startDay": if (ACTIVE) { go("train"); toast("Finish or discard your current workout first"); break; } startDay(+b.dataset.wk, +b.dataset.dow); break;
