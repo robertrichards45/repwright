@@ -1110,6 +1110,37 @@ test('a saved Coach memory note can be changed in one reviewed, undoable edit, a
   assert.equal((await uc.UNDO.coachMemoryEdit(done.undo)).ok,false);
 });
 
+test('water can be logged, corrected, undone and read for an earlier day, never a future one or today by mistake',async()=>{
+  const RWCoachUnifiedTools=require('../public/coach-unified-tools.js'),H=require('../public/hydration.js');
+  const v=a=>RWCoachUnifiedTools.validateToolCall('beyondrep_hydration',a);
+  assert.equal(v({action:'log',amount:16,date:'yesterday'}).ok,false);
+  assert.equal(v({action:'set_target',amount:2000,date:'2026-12-21'}).ok,false);
+  assert.equal(v({action:'log',amount:16,date:'2026-12-21'}).call.date,'2026-12-21');
+  assert.equal('date' in v({action:'log',amount:16}).call,false);
+  const today='2026-12-22',past='2026-12-21';
+  const parseYmd=x=>{const [y,m,d]=String(x).split('-').map(Number);return new Date(y,m-1,d);};
+  const ctx=vm.createContext({
+    Date,Math,Number,String,Array,Object,JSON,Promise,Set,Map,RegExp,Error,
+    window:{RWCoachUnifiedTools,RWHydration:H},RWCoachActions:require('../public/coach-actions.js'),S:{settings:{}},CHAT:[],ACTIVE:null,
+    WATER:H.add(H.clean({}),today,500,'t1',1),trainingDay:()=>today,waterMetric:()=>true,render:()=>{},pendingCoachChange:()=>null,
+    parseYmd,fmtDate:ms=>new Date(ms).toISOString().slice(0,10),uid:()=>'p1',
+    changeWater:async change=>{ctx.WATER=change(ctx.WATER);},
+    coachRunCommand:async()=>{throw new Error('coachRunCommand must never be called by structured tools');},
+  });
+  vm.runInContext(app.slice(app.indexOf('async function coachExecuteUnifiedTool('),app.indexOf('const COACH_READS')),ctx);
+  assert.equal((await ctx.coachExecuteUnifiedTool('hydration',{action:'log',amount:300,unit:'ml',date:'2026-12-23'})).ok,false);
+  assert.equal((await ctx.coachExecuteUnifiedTool('hydration',{action:'log',amount:300,unit:'ml',date:'2025-01-01'})).ok,false);
+  const logged=await ctx.coachExecuteUnifiedTool('hydration',{action:'log',amount:300,unit:'ml',date:past});
+  assert.equal(logged.ok,true);assert.match(logged.text,/on /);
+  assert.equal(H.total(ctx.WATER,past),300);assert.equal(H.total(ctx.WATER,today),500);
+  assert.equal(ctx.WATER.days[past][0].at,+parseYmd(past)+12*3600e3);
+  const fixed=await ctx.coachExecuteUnifiedTool('hydration',{action:'edit_last',amount:400,unit:'ml',date:past});
+  assert.equal(fixed.ok,true);assert.equal(H.total(ctx.WATER,past),400);assert.equal(H.total(ctx.WATER,today),500);
+  assert.match((await ctx.coachExecuteUnifiedTool('hydration',{action:'status',date:past})).text,/400/);
+  assert.equal((await ctx.coachExecuteUnifiedTool('hydration',{action:'undo',date:past})).ok,true);
+  assert.equal(H.total(ctx.WATER,past),0);assert.equal(H.total(ctx.WATER,today),500);
+});
+
 test('a tool that prepares a review reports what Coach did: a new review, a saved change, a question, or the refusal',async()=>{
   const RWCoachUnifiedTools=require('../public/coach-unified-tools.js');
   const CHAT=[];let pending=null,mode='';

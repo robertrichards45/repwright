@@ -23343,11 +23343,15 @@ async function coachExecuteUnifiedTool(name, rawArgs = {}) {
     if (!H || typeof changeWater !== "function") return { ok: false, saved: false, text: "Hydration tracking unavailable." };
     // No unit said: the person's own water unit, the same one the Water card shows.
     if (!c.unit) c.unit = typeof waterMetric === "function" && waterMetric() ? "ml" : "oz";
-    const day = trainingDay();
+    // Another day's water when a date is given; a future day, or one older than the water history keeps, is refused.
+    const today = trainingDay(), day = c.date || today;
+    if (day > today) return { ok: false, saved: false, text: `${fmtDate(+parseYmd(day))} hasn't happened yet. Nothing changed.` };
+    if ((Date.parse(today + "T00:00:00Z") - Date.parse(day + "T00:00:00Z")) / 86400e3 > 365) return { ok: false, saved: false, text: "Water history goes back one year. Nothing changed." };
+    const dayLabel = day === today ? "today" : fmtDate(+parseYmd(day));
     if (c.action === "status") {
       const totalMl = H.total(WATER, day);
       const target = H.targetOf ? ` of ${H.fmt(H.targetOf(WATER), waterMetric())} target` : "";
-      return { ok: true, saved: false, text: `Hydration today: ${H.fmt ? H.fmt(totalMl, waterMetric()) : `${totalMl} ml`}${target}.` };
+      return { ok: true, saved: false, text: `Hydration ${day === today ? "today" : `on ${dayLabel}`}: ${H.fmt ? H.fmt(totalMl, waterMetric()) : `${totalMl} ml`}${target}.` };
     }
     if (c.action === "edit_last") {
       // Correct today's newest entry ("that was 12 oz, not 16"), keeping its time; storage must show the new amount.
@@ -23355,14 +23359,14 @@ async function coachExecuteUnifiedTool(name, rawArgs = {}) {
       let before = null;
       try { before = H.changeLast(WATER, day, ml).before; }
       catch (error) { return { ok: false, saved: false, text: `${error?.message || "That amount isn't allowed."} Nothing changed.` }; }
-      if (!before) return { ok: false, saved: false, text: "There’s no water logged today to correct. Nothing changed." };
+      if (!before) return { ok: false, saved: false, text: `There’s no water logged ${day === today ? "today" : `on ${dayLabel}`} to correct. Nothing changed.` };
       const amount = Math.round(ml);
       if (before.ml === amount) return { ok: true, saved: false, text: `Your last water entry is already ${H.fmt(amount, shown)}. Nothing changed.` };
       await changeWater(current => { const r = H.changeLast(H.clean(current), day, ml); return r.before?.id === before.id ? r.state : H.clean(current); });
       const row = Array.isArray(WATER?.days?.[day]) ? WATER.days[day].find(e => e?.id === before.id) : null;
       if (!row || row.ml !== amount) return { ok: false, saved: false, text: "Couldn't verify the water correction in storage. Nothing changed." };
       render();
-      return { ok: true, saved: true, text: `Changed your last water entry from ${H.fmt(before.ml, shown)} to ${H.fmt(amount, shown)}.` };
+      return { ok: true, saved: true, text: `Changed your last water entry${day === today ? "" : ` on ${dayLabel}`} from ${H.fmt(before.ml, shown)} to ${H.fmt(amount, shown)}.` };
     }
     if (c.action === "set_target" || c.action === "reset_target") {
       // The daily target is the person's own tracking goal, the same one the Water target sheet saves. Check the range
@@ -23387,19 +23391,20 @@ async function coachExecuteUnifiedTool(name, rawArgs = {}) {
       // reports a failed save with a toast, not an error, and an empty day has nothing to undo.
       let removed = null;
       await changeWater(current => { const r = H.undoLast(H.clean(current), day); removed = r.removed; return r.state; });
-      if (!removed) return { ok: false, saved: false, text: "There’s no water logged today to undo. Nothing changed." };
+      if (!removed) return { ok: false, saved: false, text: `There’s no water logged ${day === today ? "today" : `on ${dayLabel}`} to undo. Nothing changed.` };
       const still = Array.isArray(WATER?.days?.[day]) && WATER.days[day].some(e => e?.id === removed.id);
       if (still) return { ok: false, saved: false, text: "Couldn't verify the undo in storage. Nothing changed." };
       render();
-      return { ok: true, saved: true, text: `Undid the last water entry for today (${H.fmt ? H.fmt(removed.ml, waterMetric()) : `${removed.ml} ml`}).` };
+      return { ok: true, saved: true, text: `Undid the last water entry for ${dayLabel} (${H.fmt ? H.fmt(removed.ml, waterMetric()) : `${removed.ml} ml`}).` };
     }
     const ml = c.unit === "ml" ? Math.round(c.amount) : Math.round(c.amount * 29.5735);
     const id = uid();
-    await changeWater(current => H.add(current, day, ml, id, Date.now()));
+    // A past day's entry is stamped at that day's noon, so it sorts inside that day and never looks like today's.
+    await changeWater(current => H.add(current, day, ml, id, day === today ? Date.now() : +parseYmd(day) + 12 * 3600e3));
     const verified = Array.isArray(WATER?.days?.[day]) && WATER.days[day].some(e => e?.id === id);
     if (!verified) return { ok: false, saved: false, text: "Couldn't verify the hydration entry in storage." };
     render();
-    return { ok: true, saved: true, text: `Logged ${H.fmt ? H.fmt(ml, c.unit === "ml") : `${c.amount} ${c.unit}`} of water.` };
+    return { ok: true, saved: true, text: `Logged ${H.fmt ? H.fmt(ml, c.unit === "ml") : `${c.amount} ${c.unit}`} of water${day === today ? "" : ` on ${dayLabel}`}.` };
   }
 
   if (c.tool === "reminders") {

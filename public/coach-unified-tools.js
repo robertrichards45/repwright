@@ -224,6 +224,7 @@
           action: { type: "string", enum: HYDRATION_ACTIONS, description: "Hydration action. edit_last corrects the amount of today's most recent water entry to amount; set_target changes the daily water target to amount; reset_target goes back to the default target." },
           amount: { type: "number", description: "Amount of water (1 to 5000), or for set_target the new daily target." },
           unit: { type: "string", enum: ["oz", "ml"], description: "Unit (oz or ml)." },
+          date: { type: "string", description: "YYYY-MM-DD for another day's water (log, undo, edit_last or status); leave out for today. Never a future day." },
         },
         required: ["action"],
         additionalProperties: false,
@@ -809,7 +810,14 @@
         amount = Math.round(amount * 10) / 10;
       }
       if (action === "reset_target") amount = null;
-      return { ok: true, tool: "hydration", call: { tool: "hydration", action, amount, ...(unit ? { unit } : {}) } };
+      // Another day's water ("I forgot to log 40 oz yesterday"): a calendar date, refused when it isn't one, so the
+      // entry never lands on today by mistake. The target is not per day, so a date there is refused too.
+      const dateRaw = args.date == null ? "" : String(args.date).trim();
+      if (dateRaw) {
+        if (!/^\d{4}-\d{2}-\d{2}$/.test(dateRaw) || Number.isNaN(Date.parse(dateRaw + "T00:00:00Z"))) return { ok: false, error: `date must be YYYY-MM-DD, not ${cleanStr(args.date, 24)}.` };
+        if (action === "set_target" || action === "reset_target") return { ok: false, error: "The water target is the same every day; leave date out." };
+      }
+      return { ok: true, tool: "hydration", call: { tool: "hydration", action, amount, ...(unit ? { unit } : {}), ...(dateRaw ? { date: dateRaw } : {}) } };
     }
 
     if (shortName === "reminders") {
