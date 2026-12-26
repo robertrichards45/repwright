@@ -1605,6 +1605,10 @@ async function startWorkoutFromWatch() {
     const active = ACTIVE;
     if (result !== true || !active || guidedWorkoutKey(await RWDB.get("kv", "active")) !== guidedWorkoutKey(active) || ACTIVE !== active)
       return {ok:false, message:"Could not confirm the workout started. Check your iPhone."};
+    if (!active.watchOwned) {
+      active.watchOwned = true;
+      await Promise.resolve(RWDB.put?.("kv", "active", active)).catch(() => {});
+    }
     integrationResult({op:"watch.start", ok:true});
     return {ok:true};
   } finally {
@@ -1796,6 +1800,7 @@ async function applyWatchAction(detail, actionId) {
       if (!exercise) return reject();
       exercise.skipped = "time";
     }
+    draft.watchOwned = true;
     if (!await RWDB.compareAndPutActive(target.snapshot, draft, {lease})) return reject();
     const stored = await RWDB.get("kv", "active");
     if (guidedWorkoutKey(stored) !== guidedWorkoutKey(draft) || ACTIVE !== workout) return reject();
@@ -1828,6 +1833,7 @@ async function applyWatchAction(detail, actionId) {
     if (detail.action === "pauseWorkout" || detail.action === "resumeWorkout") {
       const expected = guidedWorkoutKey(ACTIVE);
       const draft = JSON.parse(JSON.stringify(ACTIVE));
+      draft.watchOwned = true;
       if (detail.action === "pauseWorkout") draft.pausedAt = draft.pausedAt || Date.now();
       else delete draft.pausedAt;
       const ok = await RWDB.compareAndPutActive(expected, draft);
@@ -1842,6 +1848,7 @@ async function applyWatchAction(detail, actionId) {
       return;
     }
     if (finishingWorkout || !hasFinishableWorkoutLog(ACTIVE)) { ackWatchAction(actionId, "rejected", "Log at least one set before finishing."); return; }
+    ACTIVE.watchOwned = true;
     const endedId = String(ACTIVE.id);
     const done = await finishWorkout(guidedWorkoutKey(ACTIVE));
     if (done) lastEndedWorkoutId = endedId;
@@ -1902,6 +1909,10 @@ async function applyWatchAction(detail, actionId) {
     // opened: history, rest and per-set heart rate stay true. Never before the workout or an earlier logged set.
     const doneAt = watchTapTime(workout, detail);
     const ok = await completeManualSet(ei, si, {usePlaceholders:false, values, writeLease:stillExact, suppressZeroRestCue:quietManualFinalSet(ei, si), doneAt});
+    if (ok && ACTIVE === workout && !ACTIVE.watchOwned) {
+      ACTIVE.watchOwned = true;
+      void Promise.resolve(RWDB.put?.("kv", "active", ACTIVE)).catch(() => {});
+    }
     if (ok) toast(queued ? "Logged the set you tapped on your watch while your phone was away or locked." : "Set logged from your watch.");
     else diagRecord("watch.update_failed", {op:"watch.command", outcome:"failed", cause:"set-not-saved", class:"confirmed"});
     integrationResult({op:"watch.command", ok:!!ok, ...(ok ? {} : {cause:"set-not-saved"})});
@@ -9536,7 +9547,7 @@ function saveWorkoutToHealth(sess) {
   const item = {id:String(sess.id), start:sess.start, end:sess.end, kind:kinds.size === 1 && kinds.has("cardio") ? "cardio" : "strength", tries:0};
   // The watch recorded this workout: it saves it to Health itself. The phone's copy waits 10 minutes and is
   // dropped when the watch confirms, or sent if the watch says it couldn't (or never answers).
-  if (window.RW_NATIVE?.watchHealth && watchHr?.id === item.id) {
+  if (window.RW_NATIVE?.watchHealth && (watchHr?.id === item.id || sess.watchOwned === true)) {
     void healthQueueUpdate(q => [...q.filter(x => !(x.id === item.id && x.op !== "delete")), {...item, notBefore:Date.now() + 10 * 6e4, waitWatch:true}]);
     setTimeout(() => void retryHealthSaves(), 10 * 6e4 + 2000);
     return;
@@ -23725,6 +23736,7 @@ async function coachWriteNutritionTargets(expected,next){
 }
 // Runs the AI's action calls in order after its reply is saved. Each call's own messages are the only success claims.
 // An action that waits for a yes holds the rest until it's confirmed or cancelled, so each "yes" answers one review.
+let coachConfirmInFlight=null;
 let coachToolQueue=null;
 async function coachRunToolAction(c){
   if(c.tool==="food_log")await coachToolFoodLog(c);
@@ -24614,6 +24626,10 @@ async function confirmCoachChange(id, trusted=false) {
 async function confirmCoachChangeOnce(id, trusted=false) {
   const message = CHAT.find(m => m.change?.id === id), handler = coachChangeHandlers.get(id);
   if (!message || !handler) { toast("That suggestion has expired. Ask Coach again."); return {ok:false}; }
+  if (coachConfirmInFlight && !coachConfirmInFlight.settled) {
+    toast("An earlier change is still finishing or reconciling. Wait a moment before confirming another.");
+    return {ok:false, reason:"reconciling"};
+  }
   if (message.change.status !== "pending" || coachChangeBusy || message.change.rankedSubstitute&&!trusted) return {ok:false};
   // While a warning sign is held, no Coach change to the workout or plan is applied, whoever proposed it and whether or
   // not it adds training (a review card is the AI's legacy change path too). Finish and pause stay available on Train.
@@ -24630,13 +24646,69 @@ async function confirmCoachChangeOnce(id, trusted=false) {
     void trace.then(snapshot=>snapshot?.enabled&&RWDB.coachTroubleshooting("append",
       {epoch:snapshot.epoch,path:"Coach review",status,heard:"",reply},snapshot.scope)).catch(()=>{});
   };
+  const correlationId = `cc-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+  const approvedAt = Date.now();
+  const timing = { correlationId, approvedAt, execStartAt: approvedAt, persistEndAt: null, verifyEndAt: null, totalMs: null, mode: "normal", normalMs: null, recoveryMs: null };
+  message.change.timing = timing;
+  const timeoutMs = Number(window.__rwCoachConfirmTimeoutMs) > 0 ? Number(window.__rwCoachConfirmTimeoutMs) : 20000;
+  const abortController = typeof AbortController === "function" ? new AbortController() : null;
+  const inFlight = { id, correlationId, settled: false, timedOut: false, at: approvedAt };
+  coachConfirmInFlight = inFlight;
   coachChangeBusy = true;
   message.change.status = "saving";
   if (route() === "coach") render();
-  let result;
-  try { result = await handler.apply(id); }
-  catch (error) { console.warn("Coach change failed", error?.name || "error"); result = {ok:false, message:"The change couldn’t be written on this device."}; }
-  finally { coachChangeBusy = false; }
+  let result, timeoutId;
+  const applyPromise = Promise.resolve().then(() => handler.apply(id, { correlationId, signal: abortController?.signal }));
+  applyPromise.then(
+    lateResult => {
+      inFlight.settled = true;
+      if (coachConfirmInFlight === inFlight) coachConfirmInFlight = null;
+      if (!inFlight.timedOut) return;
+      coachChangeBusy = false;
+      const lateElapsedMs = Date.now() - approvedAt;
+      diagRecord("coach.confirm_late_settle", { op: "coach-change", correlationId, lateOk: !!lateResult?.ok, elapsedMs: lateElapsedMs });
+      if (lateResult?.ok) {
+        message.change.status = "reconciled";
+        if (lateResult.undo) message.change.undo = lateResult.undo;
+        void coachPost(null, `Earlier change (“${message.change.title}”) finished saving in the background. Check your workout or plan to confirm.`);
+      }
+    },
+    () => {
+      inFlight.settled = true;
+      if (coachConfirmInFlight === inFlight) coachConfirmInFlight = null;
+      if (inFlight.timedOut) {
+        coachChangeBusy = false;
+        diagRecord("coach.confirm_late_error", { op: "coach-change", correlationId, elapsedMs: Date.now() - approvedAt });
+      }
+    }
+  );
+  try {
+    result = await Promise.race([
+      applyPromise.then(r => {
+        if (!inFlight.timedOut) inFlight.settled = true;
+        return r;
+      }),
+      new Promise(resolve => {
+        timeoutId = setTimeout(() => {
+          inFlight.timedOut = true;
+          try { abortController?.abort("confirm_timeout"); } catch {}
+          diagRecord("coach.confirm_timeout", { op: "coach-change", correlationId, elapsedMs: Date.now() - approvedAt, class: "confirmed" });
+          resolve({ ok: false, reason: "timeout", message: "The change took too long to confirm. Check your workout or plan before trying again." });
+        }, timeoutMs);
+      }),
+    ]);
+  }
+  catch (error) {
+    inFlight.settled = true;
+    console.warn("Coach change failed", error?.name || "error");
+    result = {ok:false, message:"The change couldn’t be written on this device."};
+  }
+  finally {
+    clearTimeout(timeoutId);
+    if (!inFlight.timedOut && coachConfirmInFlight === inFlight) coachConfirmInFlight = null;
+    coachChangeBusy = false;
+    timing.persistEndAt = Date.now();
+  }
   // Verified action execution: a program change is read back from storage independently before Coach says "Saved".
   if (result?.ok && result.undo?.type === "program" && result.undo.programId) {
     let stored = null;
@@ -24652,6 +24724,10 @@ async function confirmCoachChangeOnce(id, trusted=false) {
     }
   }
   if (result?.ok) {
+    timing.verifyEndAt = Date.now();
+    timing.totalMs = timing.verifyEndAt - timing.approvedAt;
+    timing.mode = "normal";
+    timing.normalMs = timing.totalMs;
     message.change.status = "saved";
     if (coachCapture) coachCapture.saved = true;
     if (result.undo) message.change.undo = result.undo;
@@ -24664,8 +24740,14 @@ async function confirmCoachChangeOnce(id, trusted=false) {
     result.after?.();
     render();
   } else {
-    if(result?.reason==="unverified"){
-      noteIncident("save.unverified",{op:"coach-change",detail:"Readback did not verify the saved change."});
+    if(result?.reason==="unverified"||result?.reason==="timeout"){
+      timing.verifyEndAt = Date.now();
+      timing.totalMs = timing.verifyEndAt - timing.approvedAt;
+      if (result.reason === "timeout") {
+        timing.mode = "emergency_timeout";
+        timing.recoveryMs = timing.totalMs;
+      }
+      noteIncident(result.reason==="timeout"?"coach.confirm_timeout":"save.unverified",{op:"coach-change",detail:result.reason==="timeout"?"Confirmation timed out waiting for persistence.":"Readback did not verify the saved change."});
       message.change.status="unverified";
       coachChangeHandlers.delete(id);
       await coachPost(null,result.message||"I couldn’t verify the save. Check the records before trying again.");
