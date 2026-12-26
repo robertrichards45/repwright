@@ -94,7 +94,11 @@
       if (typeof v === "string" && /^(true|false|on|off|yes|no)$/i.test(v.trim())) v = /^(true|on|yes)$/i.test(v.trim());
       return typeof v === "boolean" ? { ok: true, value: v } : { ok: false, error: `${spec.label} needs true or false.` };
     }
-    if (spec.type === "enum") { v = v == null ? "" : String(v).trim(); return spec.values.includes(v) ? { ok: true, value: v } : { ok: false, error: `${spec.label} must be one of: ${spec.values.map(x => x || "(choose each time)").join(", ")}.` }; }
+    if (spec.type === "enum") {
+      v = v == null ? "" : String(v).trim();
+      const matched = spec.values.find(x => x === v || x.toLowerCase() === v.toLowerCase());
+      return matched !== undefined ? { ok: true, value: matched } : { ok: false, error: `${spec.label} must be one of: ${spec.values.map(x => x || "(choose each time)").join(", ")}.` };
+    }
     if (spec.type === "int" || spec.type === "number") {
       v = Number(v); if (spec.type === "int") v = Math.round(v);
       return Number.isFinite(v) && v >= spec.min && v <= spec.max ? { ok: true, value: v } : { ok: false, error: `${spec.label} must be ${spec.min}–${spec.max}.` };

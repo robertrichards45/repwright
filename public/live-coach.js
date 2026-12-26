@@ -1213,7 +1213,13 @@ window.RWLiveCoach = (() => {
         }
         else if(data.name==="beyondrep_review_feedback"&&setCapture?.feedback&&words.trim())result=reviewSet(words,"feedback");
         else if(data.name==="beyondrep_latest_set"&&setCapture?.latest&&args&&typeof args==="object"&&!Array.isArray(args)&&Object.keys(args).length===0)result=await setCapture.latest();
-        else if(onUnifiedTool&&/^beyondrep_[a-z_]+$/.test(data.name)&&!["beyondrep_change","beyondrep_confirm","beyondrep_command"].includes(data.name))result=await onUnifiedTool(data.name,args||{},{voice:true,heard:data.name==="beyondrep_set"?await heardWords():""});
+        else if(onUnifiedTool&&/^beyondrep_[a-z_]+$/.test(data.name)&&!["beyondrep_change","beyondrep_confirm","beyondrep_command"].includes(data.name)){
+          result=await onUnifiedTool(data.name,args||{},{voice:true,heard:data.name==="beyondrep_set"?await heardWords():""});
+          if(valid()){
+            if(result?.pending===true){current.pendingToolReview=true;if(source)current.proposalSource=source;}
+            else if(result?.saved===true&&current.pendingToolReview)current.pendingToolReview=false;
+          }
+        }
         else if(changeTurn&&["beyondrep_change","beyondrep_confirm"].includes(data.name)&&words.trim()){
           const confirming=data.name==="beyondrep_confirm";
           const sameProposal=source&&current.proposalSource?.[0]===source[0]&&current.proposalSource?.[1]===source[1];
@@ -1231,8 +1237,29 @@ window.RWLiveCoach = (() => {
         const actionStatus=result?.saved===true?"saved and verified":result?.pending===true?"review offered":result?"not saved":"result unverified";
         try{traceEvent?.("Coach tool",actionStatus,request,result?.text||"No result was verified.");}catch{}
       }
-      const output = result ? {say:result.text, saved:result.saved === true, awaitingAnswer:result.pending === true}
-        : {say:"I couldn’t check that against your records. Ask me again or type it in Coach.", saved:false};
+      let recoveryMode = result?.recovery || (result && result.ok === false ? (result.refused === "safety" ? "safety_refusal" : (result.needsInput || result.question) ? "needs_user_input" : result.reason === "unverified" ? "unverified_write" : "recoverable_tool_error") : null);
+      let recoveryInstruction = null;
+      if (result && result.ok !== false) {
+        current.toolRecoveryStreak = 0;
+      } else if (recoveryMode === "recoverable_tool_error") {
+        current.toolRecoveryStreak = (current.toolRecoveryStreak || 0) + 1;
+        current.turnRecoveryTotal = (current.turnRecoveryTotal || 0) + 1;
+        if (current.toolRecoveryStreak <= 2 && current.turnRecoveryTotal <= 3) {
+          recoveryInstruction = "Tool failed with a recoverable error. Fix the arguments or call a different beyondrep_* tool once; do not claim anything was saved.";
+        } else {
+          recoveryMode = "recovery_budget_exhausted";
+          recoveryInstruction = "Recovery retry limit reached for this turn. Stop calling tools and explain plainly to the athlete what could not be done.";
+        }
+      }
+      const output = result ? {
+        say: result.text,
+        saved: result.saved === true,
+        awaitingAnswer: result.pending === true,
+        ...(result.ok === false ? { ok: false } : {}),
+        ...(result.partial ? { partial: true } : {}),
+        ...(recoveryMode ? { recovery: recoveryMode } : {}),
+        ...(recoveryInstruction ? { instruction: recoveryInstruction } : {}),
+      } : {say:"I couldn’t check that against your records. Ask me again or type it in Coach.", ok:false, saved:false, recovery:"unverified_write"};
       try {
         if (ledger) ledger.finish(data.call_id, output);
         current.events.send(JSON.stringify({type:"conversation.item.create", item:{type:"function_call_output", call_id:data.call_id, output:JSON.stringify(output)}}));
@@ -1530,6 +1557,8 @@ window.RWLiveCoach = (() => {
             if(current.reconnectTimer != null) return;
             if(current.muted && (data.type === "input_audio_buffer.speech_started" || data.type === "input_audio_buffer.speech_stopped")) return;
             if(data.type === "input_audio_buffer.committed") {
+              current.toolRecoveryStreak = 0;
+              current.turnRecoveryTotal = 0;
               if(recovery?.item && data.item_id === recovery.item) recovery.committed = true;
               // Reserve the athlete's turn now, so a transcript that arrives after Coach's reply still sits before it.
               if(typeof data.item_id === "string" && data.item_id.length <= 128 && !history.some(t => t.itemId === data.item_id)) {
