@@ -179,8 +179,17 @@ test("rest is over: Coach's voice is the rest notification's sound, played in-ap
   assert.match(guided, /interruptionMode: 'duckOthers'[\s\S]*interruptionMode: 'mixWithOthers'/, "music lowered, then back");
 });
 
-test("long multi-clause spoken wake commands (>160 chars) are accepted without truncation", () => {
+test("long multi-clause spoken wake commands (>160 chars) and end-to-end native audio route/interruption recovery are wired", () => {
   const wakeTs = fs.readFileSync(path.join(root, "mobile/coach-wake.ts"), "utf8");
   assert.match(wakeTs, /transcript\.length > 400/);
   assert.match(wakeTs, /trailing\.length <= 360/);
+  const mobileApp = fs.readFileSync(path.join(root, "mobile/App.tsx"), "utf8");
+  assert.match(mobileApp, /const stopAudioRoute = onAudioRouteChange\(/);
+  assert.match(mobileApp, /emitGuided\('rw-audio-route', ev\)/);
+  assert.match(mobileApp, /const stopAudioInterruption = onAudioInterruption\(/);
+  assert.match(mobileApp, /emitGuided\('rw-audio-interruption', ev\)/);
+  assert.match(mobileApp, /stopAudioRoute\(\); stopAudioInterruption\(\);/);
+  const webApp = fs.readFileSync(path.join(root, "public/app.js"), "utf8");
+  assert.match(webApp, /window\.addEventListener\?\.\("rw-audio-route"/);
+  assert.match(webApp, /window\.addEventListener\?\.\("rw-audio-interruption"/);
 });
