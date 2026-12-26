@@ -125,8 +125,6 @@ test("online nutrition/planning parsers are gated behind !cloudCoachUsable() whi
   assert.match(appJs, /if\(hit\.action==="skip_day"&&!cloudCoachUsable\(\)\)return coachSkipDay\(q,hit\);/);
   assert.match(appJs, /if\(hit\.action==="missed"&&!cloudCoachUsable\(\)\)return coachMissedWorkout\(q\);/);
   assert.match(appJs, /if\(hit\.action==="new_split"&&!cloudCoachUsable\(\)\)return coachAsk/);
-  assert.match(appJs, /const intakeFirst=!cloudCoachUsable\(\)&&readCoachIntake\(q\);/);
-  assert.match(appJs, /const intake=!cloudCoachUsable\(\)&&readCoachIntake\(q\);/);
   assert.match(appJs, /if\(await coachChangeTurn\(q,"requests"\)\)return;/);
   assert.match(appJs, /coachToolQueue=null;coachConfirmInFlight=null;[\s\S]{0,200}persistCoachToolQueue\(\);/);
 });

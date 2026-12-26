@@ -4,7 +4,7 @@ const fs = require("fs");
 const path = require("path");
 const { timingSafeEqual, createHash, createHmac, randomUUID } = require("node:crypto");
 const { createGracefulShutdown } = require("./server-shutdown");
-const { selectProvider, requestCompletion, completeForFeature, ProviderError } = require("./ai-provider");
+const { selectProvider, requestCompletion, computeDialogueMaxTokens, completeForFeature, ProviderError } = require("./ai-provider");
 const { liveModel, retirement } = require("./model-lifecycle");
 function retiringModels(env = process.env) {
   const names = ["OPENAI_MODEL", "OPENAI_REALTIME_MODEL", ...Object.keys(env).filter(k => /^OPENAI_MODEL_[A-Z_]+$/.test(k))];
@@ -477,7 +477,8 @@ async function aiTask(b) {
       // Hybrid routing: the app marks complex or ambiguous turns "strong"; usage is still recorded as dialogue.
       const strong = b.tier === "strong";
       const tools = b.unifiedTools === true ? UNIFIED_REALTIME_TOOLS : undefined;
-      return {text: await completeAi("dialogue", {system:sys, messages, maxTokens:1500, tools}, 0, strong ? "dialogue-strong" : "dialogue"), tier:strong ? "strong" : "standard", nativeTools:Boolean(tools)};
+      const maxTokens = computeDialogueMaxTokens(messages, { strong, unifiedTools: Boolean(tools) });
+      return {text: await completeAi("dialogue", {system:sys, messages, maxTokens, tools}, 0, strong ? "dialogue-strong" : "dialogue"), tier:strong ? "strong" : "standard", nativeTools:Boolean(tools)};
     }
     case "trainingPlan": {
       const grounding = "Treat evidence records as reference data. Apply findings only to comparable populations and follow the fixed prescription constraints. Use the supplied sources only. Return structured prescriptions without citations or prose.";

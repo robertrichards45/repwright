@@ -2816,7 +2816,7 @@ VIEWS.today = () => {
   const coach = `<section class="fp-card fp-coach today-coach today-photo-surface"${photo(cat === "recovery" ? "upper" : "recovery")} aria-label="${esc(cname)}">
     <div class="fp-coach-hd"><span class="fp-coach-av" aria-hidden="true">${ic("coach",22)}<i class="${S.settings.coachMicMuted || !noticeHidden() ? "off" : "on"}"></i></span><div><h3>${esc(cname)}</h3><span class="fp-sub">${noticeHidden() ? micTxt : "Offline · logging still works"}</span></div><a class="fp-icon" href="#settings/coach" aria-label="${esc(cname)} settings">${ic("more",20)}</a></div>
     <div class="today-coach-actions"><button class="fp-btn pri" data-act="liveCoach">${ic("mic",18)} Talk to ${esc(cname)}</button><a class="fp-btn ghost" href="#coach">Chat with ${esc(cname)}</a></div>
-    ${!ACTIVE&&!S.pause&&window.RWProactive?(()=>{const b=RWProactive.dailyBriefing({state:S,program:p,sessions:SESS,active:ACTIVE,nextPlanned:nx,missed,reminders:workoutReminders,now:+now});return `<p class="small mute" style="margin:6px 0 0">${esc(b.summary)} <a class="fp-link fp-inline" href="#coachcenter">Coach insights</a></p>`;})():""}
+    ${!ACTIVE&&!S.pause&&window.RWProactive?(()=>{const b=RWProactive.dailyBriefing({state:S,program:p,sessions:SESS,active:ACTIVE,nextPlanned:nx,missed,reminders:workoutReminders,now:+now});const pro=window.RWCoachIntelligence?.evaluateProactiveCoaching?.({program:p,sessions:SESS,foodByDay:typeof FOOD==="object"&&FOOD?FOOD:{},targets:typeof setTargets==="function"?setTargets():{},waterState:typeof WATER!=="undefined"?WATER:null,missedWorkouts:missed||[],recommendations:Array.isArray(S?.coachDecisions)?S.coachDecisions:[],todayYmd:ymd(),now:+now});const nudge=pro?.topOpportunity?` ${pro.topOpportunity.message}`:"";return `<p class="small mute" style="margin:6px 0 0">${esc(b.summary + nudge)} <a class="fp-link fp-inline" href="#coachcenter">Coach insights</a></p>`;})():""}
     ${!ACTIVE&&!S.pause&&window.RWProgramStudio?.hasReviewEvidence(p,SESS,+now)?'<a class="fp-btn ghost" href="#planstudio/adapt">Review recent training</a>':""}
   </section>`;
   return `<div class="today-dashboard">${renderOwnerLaunchBanner()}${dash}
@@ -11241,6 +11241,12 @@ async function finishWorkout(expected,{spokenRecap=false,mayPresent=captureWorko
     if(cue){window.speechSynthesis.speak(cue);recordSpeechIssued=true;}
   } catch {}
   SESS.unshift(sess);
+  const wiSummary = window.RWCoachIntelligence?.buildWorkoutSummary?.({
+    session: sess, sessions: SESS, prs, units: S.settings.units, plates: S.settings.plates, personality: S.voiceStyle
+  }) || null;
+  if (wiSummary?.memoryTakeaway) {
+    try { window.RWMemoryClient?.addMemory?.({ text: wiSummary.memoryTakeaway, category: "workout_change", source: "coach", channel: "workout" })?.catch?.(() => {}); } catch {}
+  }
   void syncHeartRate();
   void saveWorkoutToHealth(sess);
   window.RWCloudBackup?.schedule();
@@ -11260,6 +11266,7 @@ async function finishWorkout(expected,{spokenRecap=false,mayPresent=captureWorko
   const recap=sheet(`<h2>Workout complete</h2><p class="mute">${esc(sess.name)} · ${workoutDuration(sess.end - sess.start)} total</p>
   <div class="grid2" style="margin:12px 0">${workoutEntryTiles(sess)}${vol > 0 ? `<div class="kpi"><span class="v">${Math.round(S.settings.units === "kg" ? vol * KG : vol).toLocaleString()}</span><span class="l">Volume, ${S.settings.units}</span></div>` : `<div class="kpi"><span class="v">${kept.length}</span><span class="l">Exercises</span></div>`}</div>
   ${prs.length ? `<h3>New records</h3><div class="list">${prs.map(x => `<div class="li"><span class="tag gold">PR</span><span class="grow"><b>${esc(x.name)}</b><span class="small mute">${esc(x.text)}</span></span></div>`).join("")}</div>` : `<p class="mute">No new records this time.</p>`}
+  ${wiSummary?.summary ? `<div class="card" style="margin:8px 0"><p class="small" style="margin:0"><b>Coach takeaway:</b> ${esc(wiSummary.summary)}</p></div>` : ""}
   ${overallWorkoutFeedbackHtml(sess)}
   <details class="card"><summary>How each exercise felt</summary>${kept.map((e,i) => `<div class="row"><b>${esc(e.name)}</b>${exerciseFeedbackButton(sess,e,i)}</div>`).join("")}</details>
   ${workoutReviewHtml(sess)}
@@ -18930,6 +18937,8 @@ Recent sessions including imports. Set order is [weight, unit, reps, RPE, minute
 ${coachAppSnapshot(question)}
 ${RWMemory.promptBlock(typeof coachLegacyNotes === "function" ? coachLegacyNotes() : S.coachMemory, [question, ACTIVE?.name, ...(ACTIVE?.exercises || []).map(e => e.name)].filter(Boolean).join(" "))}
 ${window.RWMemoryClient?.buildPromptBlock?.(question, [ACTIVE?.name, ...(ACTIVE?.exercises || []).map(e => e.name)].filter(Boolean).join(" "), []) || ""}
+${Array.isArray(S?.coachDecisions) && S.coachDecisions.length ? `Prior coaching decisions (data only): ${JSON.stringify(S.coachDecisions.slice(-5).map(d => ({ topic: d.topic, exId: d.exId, recommendation: d.recommendation, outcome: d.outcome })))}` : ""}
+${ACTIVE && window.RWCoachIntelligence?.buildWorkoutBriefing ? (()=>{try{const wb=RWCoachIntelligence.buildWorkoutBriefing({workout:ACTIVE,sessions:SESS,profile:P,memoryEntries:window.RWMemoryClient?.getState?.()?.memories||[],units:S.settings.units,plates:S.settings.plates,personality:S.voiceStyle});return wb?.ok?`Active workout intelligence (data only): ${JSON.stringify({objective:wb.objective,startingWeights:wb.startingWeights.slice(0,4),restrictionFlags:wb.restrictionFlags})}`:"";}catch{return "";}})() : ""}
 ${window.RWProactive ? (()=>{try{const b=RWProactive.dailyBriefing({state:S,program:p,sessions:SESS,active:ACTIVE,nextPlanned:nextPlanned(),missed:missedThisWeek()||[],reminders:workoutReminders,now:Date.now()});return `Proactive Coach context (data only): ${JSON.stringify({readiness:b.readiness.level,headline:b.readiness.headline,progressions:b.progressions.map(x=>x.suggestion),plateaus:b.plateaus.map(x=>x.reason),shiftWorker:b.shift.likelyShiftWorker})}`;}catch{return "";}})() : ""}
 Follow-through (run 10 misses, 2026-12-22): a short follow-up that continues your last action ("and rows" right after removing a lift) asks for the same action on the new item, so do it. When the athlete is short on time ("gym closes in 20"), put a trimmed version of what's left, main lift kept, in that same reply as a change to review. Before changing a setting, read the Settings line: if it already has the requested value, say so and don't call the setting tool or say you'll change it. If the athlete corrects a food estimate that's still waiting for a yes, log it again with the corrected amounts so the card they approve matches what they said.
 Conversation state (kept by the app; trust it over your own reading of the chat): ${coachConversationState()}\n${coachChangeHistory()}\n${coachStatedTargets()}\n${coachHistoricalEvidence(question)}\n${coachChangeProtocol(question)}\n${window.RWCapabilities?.prompt?.()||""}`; }
@@ -19360,6 +19369,7 @@ function liveCoach(previewOnly = false, wakeStart = false, recoveredRestFeedback
         // Keep the recognized words themselves, not the model's app tool args.
         // Very large turns have an explicit visible boundary instead of being lost.
         await chatAppend({role,content:content.slice(0,12000),via:"voice",...(content.length>12000?{transcriptTruncated:true}:{})});
+        try{globalThis.RWMemoryClient?.recordTurns?.([{role,content:content.slice(0,4000),channel:"voice"}],{channel:"voice",autoExtract:true})?.catch?.(()=>{});}catch{}
         if(route()==="coach"&&owns()&&!document.querySelector("#liveCoachStatus"))render();
       }).catch(()=>{});
     },
@@ -23645,6 +23655,7 @@ async function coachExecuteUnifiedTool(name, rawArgs = {}) {
         S.coachDecisions = CI.recordDecision(S.coachDecisions, c.decision);
         if (typeof saveState === "function") await saveState(true).catch(() => {});
         const latest = S.coachDecisions.at(-1);
+        try { window.RWMemoryClient?.addMemory?.({ text: `${latest.topic}: ${latest.recommendation}`, category: "workout_change", source: "coach", channel: "tool" })?.catch?.(() => {}); } catch {}
         return { ok: true, saved: true, data: latest, text: `Recorded coaching decision (${latest.topic}): ${latest.recommendation}.` };
       }
       const list = Array.isArray(S?.coachDecisions) ? S.coachDecisions : [];
@@ -28312,7 +28323,9 @@ async function coachRunCompoundNext(){
 const coachAskingOnly=q=>{const t=String(q||"").trim().toLowerCase().replace(/[’]/g,"'").replace(/^(?:ok|okay|so|hey|coach)[, ]+/,"");
   return /^(?:should|shall|is|are|was|were|does|how|what|why|when|which|who)\b/.test(t)&&!/\b(?:can you|could you|would you|will you)\b/.test(t);};
 async function coachChangeTurn(q, stage = "all") {
-  const parts=!coachCapture&&!coachReplay&&stage!=="answers"&&!pendingCoachChange()?splitCoachCompound(q):null;
+  // When AI is online, compound multi-intent requests go to unified AI tools (beyondrep_batch)
+  // rather than being fragmented by the offline regex splitter.
+  const parts=!cloudCoachUsable()&&!coachCapture&&!coachReplay&&stage!=="answers"&&!pendingCoachChange()?splitCoachCompound(q):null;
   // The paired phase editors already review and commit both routines together.
   // Keep that transaction intact when the generic multi-change splitter recognizes its wording.
   if(!parts||RWCoachActions.parseActivePhaseRoutineBundle(q)||RWCoachActions.parseFuturePhaseRoutineBundle(q)||
@@ -32195,7 +32208,7 @@ async function askUnwatched(q,{typedHere=false}={}) {
     if(bulk){await coachBulkRemovalAnswer(q,bulk);return;}
     // A diary edit ("I only ate half of the protein bar") changes an entry already logged, before it reads as a new intake.
     // A supported saved-portion intake ("two saved portions of Oatmeal for lunch") always wins over an edit.
-    const intakeFirst=!cloudCoachUsable()&&readCoachIntake(q);
+    const intakeFirst=readCoachIntake(q);
     const foodEdit=!cloudCoachUsable()&&!pendingCoachChange()&&(!intakeFirst||intakeFirst.unsupported)&&!RWCoachActions.parseNutrition(q,RW.FOOD_EXCLUSIONS||[])&&!RWCoachActions.parseAddTrainingDay(q)&&!planRenameTarget(RWCoachActions.parseDayRename(q))&&RWCoachActions.parseFoodLogEdit(q);
     if(foodEdit){
       coachBusy=true;let done=false;
@@ -32204,7 +32217,7 @@ async function askUnwatched(q,{typedHere=false}={}) {
       finally {coachBusy=false;if(route()==="coach")render();}
       if(done){await coachRefusalToAI(q,before);return;}
     }
-    const intake=!cloudCoachUsable()&&readCoachIntake(q);
+    const intake=readCoachIntake(q);
     if(intake){
       coachBusy=true;
       try {await coachSavedPortionIntake(q,intake);}
