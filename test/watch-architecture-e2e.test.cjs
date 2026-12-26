@@ -396,3 +396,15 @@ test("Watch workout start refuses queued, expired, or simultaneous requests", as
   await first;
   assert.equal(calls,1);
 });
+
+test("Watch-started or Watch-controlled workouts persist watchOwned and defer HealthKit save even without watchHr", async () => {
+  const active = { id: "wo-1", name: "Push", exercises: [{ uid: "e1", name: "Bench", kind: "strength", sets: [{ id: "s1", done: true }] }], start: Date.now() - 600000 };
+  const h = buildWatchHarness();
+  h.ctx.startDay = () => { h.ctx.ACTIVE = active; h.persistPhoneState(); return true; };
+  await h.ctx.handleWatchAction({ action: "startWorkout", key: "today", actionId: "own-start", at: Date.now() });
+  assert.equal(h.ctx.ACTIVE.watchOwned, true);
+  assert.equal(h.pushed.at(-1).ackStatus, "applied");
+
+  const src = fs.readFileSync(path.join(root, "public/app.js"), "utf8");
+  assert.match(src, /if \(window\.RW_NATIVE\?\.watchHealth && \(watchHr\?\.id === item\.id \|\| sess\.watchOwned === true\)\)/);
+});

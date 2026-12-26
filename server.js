@@ -4,7 +4,7 @@ const fs = require("fs");
 const path = require("path");
 const { timingSafeEqual, createHash, createHmac, randomUUID } = require("node:crypto");
 const { createGracefulShutdown } = require("./server-shutdown");
-const { selectProvider, requestCompletion, completeForFeature, ProviderError } = require("./ai-provider");
+const { selectProvider, requestCompletion, computeDialogueMaxTokens, completeForFeature, ProviderError } = require("./ai-provider");
 const { liveModel, retirement } = require("./model-lifecycle");
 function retiringModels(env = process.env) {
   const names = ["OPENAI_MODEL", "OPENAI_REALTIME_MODEL", ...Object.keys(env).filter(k => /^OPENAI_MODEL_[A-Z_]+$/.test(k))];
@@ -477,7 +477,8 @@ async function aiTask(b) {
       // Hybrid routing: the app marks complex or ambiguous turns "strong"; usage is still recorded as dialogue.
       const strong = b.tier === "strong";
       const tools = b.unifiedTools === true ? UNIFIED_REALTIME_TOOLS : undefined;
-      return {text: await completeAi("dialogue", {system:sys, messages, maxTokens:1500, tools}, 0, strong ? "dialogue-strong" : "dialogue"), tier:strong ? "strong" : "standard", nativeTools:Boolean(tools)};
+      const maxTokens = computeDialogueMaxTokens(messages, { strong, unifiedTools: Boolean(tools) });
+      return {text: await completeAi("dialogue", {system:sys, messages, maxTokens, tools}, 0, strong ? "dialogue-strong" : "dialogue"), tier:strong ? "strong" : "standard", nativeTools:Boolean(tools)};
     }
     case "trainingPlan": {
       const grounding = "Treat evidence records as reference data. Apply findings only to comparable populations and follow the fixed prescription constraints. Use the supplied sources only. Return structured prescriptions without citations or prose.";
@@ -1091,7 +1092,7 @@ const server = http.createServer(async (req, res) => {
       const noStore = {"Cache-Control":"no-store"};
       if (!TESTERS.enabled) return send(res, 503, {error:"Tester invites aren't set up on this server."}, undefined, noStore);
       if (!sameDeviceOrigin(req)) return send(res, 400, {error:"Invalid request."}, undefined, noStore);
-      const ip = String(req.headers["x-forwarded-for"] || req.socket.remoteAddress).split(",")[0];
+      const ip = clientAddress(req);
       if (!allowInviteTry(ip)) return send(res, 429, {error:"Too many tries. Wait a minute and try again."}, undefined, noStore);
       let body; try { body = await readBody(req, 2048); } catch { return send(res, 400, {error:"Invalid request."}, undefined, noStore); }
       if (!body || typeof body !== "object" || Array.isArray(body)) return send(res, 400, {error:"Invalid request."}, undefined, noStore);
@@ -1117,7 +1118,7 @@ const server = http.createServer(async (req, res) => {
     if (["/api/ai", "/api/voice", "/api/live-coach", "/api/guided-voice", "/api/model-check", "/api/watch-coach"].includes(p) && req.method === "POST") {
       if (requestGate.paused) return send(res, 503, {error:"AI is paused. Manual workouts and logging still work."});
       if (!PROVIDER || !(PASS||DEVICE_ACCESS.enabled)) return send(res, 503, {error:"AI needs an API key and authorized access in Railway."});
-      const ip = String(req.headers["x-forwarded-for"] || req.socket.remoteAddress).split(",")[0];
+      const ip = clientAddress(req);
       if (!allowAI(ip)) return send(res, 429, {error:"Too many AI requests — wait a minute."});
       const passHeader=typeof req.headers["x-rw-pass"]==="string"?req.headers["x-rw-pass"]:"";
       const deviceAuthorized=DEVICE_ACCESS.enabled&&sameDeviceOrigin(req)&&DEVICE_ACCESS.authorized(req.headers);
