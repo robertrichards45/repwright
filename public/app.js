@@ -22659,7 +22659,12 @@ async function coachExecuteUnifiedTool(name, rawArgs = {}) {
       draft.exercises[next.ei].skipped = "busy";
       const ok = await RWDB.compareAndPutActive(expected, draft);   // guidedSwapGuard belonged to another function; it threw here
       if (!ok) return { ok: false, saved: false, text: "Workout changed before saving. Try skipping again." };
-      ACTIVE = await RWDB.get("kv", "active").catch(() => draft);
+      const stored = await RWDB.get("kv", "active").catch(() => null);
+      if (!stored || stored.exercises?.[next.ei]?.skipped !== "busy") {
+        try { diagRecord("coach.action_unverified", { op: "skip-exercise", outcome: "readback-mismatch", class: "confirmed", stage: "persisted" }); } catch {}
+        return { ok: false, saved: false, reason: "unverified", text: `I couldn’t confirm skipping ${next.e.name} was saved. Check Train before trying again.` };
+      }
+      ACTIVE = stored;
       render();
       if (typeof pushWatchSummary === "function") { lastWatchSummary = ""; pushWatchSummary(); }
       return { ok: true, saved: true, text: `Skipped ${next.e.name}.` };
@@ -22670,7 +22675,12 @@ async function coachExecuteUnifiedTool(name, rawArgs = {}) {
       const expected = guidedWorkoutKey(ACTIVE), draft = JSON.parse(JSON.stringify(ACTIVE));
       draft.exercises[next.ei].skipped = "coach_next";
       if (!await RWDB.compareAndPutActive(expected, draft)) return { ok: false, saved: false, text: "The workout changed before moving on. Nothing changed." };
-      ACTIVE = await RWDB.get("kv", "active").catch(() => draft);
+      const stored = await RWDB.get("kv", "active").catch(() => null);
+      if (!stored || stored.exercises?.[next.ei]?.skipped !== "coach_next") {
+        try { diagRecord("coach.action_unverified", { op: "next-exercise", outcome: "readback-mismatch", class: "confirmed", stage: "persisted" }); } catch {}
+        return { ok: false, saved: false, reason: "unverified", text: `I couldn’t confirm moving on from ${next.e.name} was saved. Check Train before trying again.` };
+      }
+      ACTIVE = stored;
       render();
       return { ok: true, saved: true, text: `Moved on from ${next.e.name}.` };
     }
@@ -22683,7 +22693,12 @@ async function coachExecuteUnifiedTool(name, rawArgs = {}) {
       const expected = guidedWorkoutKey(ACTIVE);
       delete draft.exercises[index.i].skipped;
       if (!await RWDB.compareAndPutActive(expected, draft)) return { ok: false, saved: false, text: "The workout changed before moving back. Nothing changed." };
-      ACTIVE = await RWDB.get("kv", "active").catch(() => draft);
+      const stored = await RWDB.get("kv", "active").catch(() => null);
+      if (!stored || stored.exercises?.[index.i]?.skipped) {
+        try { diagRecord("coach.action_unverified", { op: "previous-exercise", outcome: "readback-mismatch", class: "confirmed", stage: "persisted" }); } catch {}
+        return { ok: false, saved: false, reason: "unverified", text: `I couldn’t confirm returning to ${index.e.name} was saved. Check Train before trying again.` };
+      }
+      ACTIVE = stored;
       render();
       return { ok: true, saved: true, text: `Returned to ${index.e.name}.` };
     }
@@ -23029,7 +23044,13 @@ async function coachExecuteUnifiedTool(name, rawArgs = {}) {
     targetSet.at = Date.now();
     const ok = await RWDB.compareAndPutActive(expected, draft);   // guidedSwapGuard belonged to another function; it threw here
     if (!ok) return { ok: false, saved: false, text: "Workout changed before saving set. Try again." };
-    ACTIVE = await RWDB.get("kv", "active").catch(() => draft);
+    const stored = await RWDB.get("kv", "active").catch(() => null);
+    const savedSet = stored?.exercises?.find(e => e.uid === ex.uid)?.sets?.find(s => s.id === targetSet.id);
+    if (!stored || !savedSet?.done) {
+      try { diagRecord("coach.action_unverified", { op: "set-log", outcome: "readback-mismatch", class: "confirmed", stage: "persisted" }); } catch {}
+      return { ok: false, saved: false, reason: "unverified", text: `I couldn’t confirm ${ex.name} was saved on this device. Check Train before logging it again.` };
+    }
+    ACTIVE = stored;
     // A set logged by Coach starts the rest clock exactly as a tap on its checkmark does (planned rest, the
     // short warm-up rest, none mid-superset). Corrections never touch the clock.
     let restNote = "";
@@ -23770,17 +23791,17 @@ async function coachRunToolAction(c){
   else if(c.tool==="nutrition_target")await coachToolNutritionTarget(c);
   else if(COACH_TOOL_NAMES.has(c.tool)&&c.tool!=="command"){
     const trace=typeof coachFullTraceLease==="function"&&["workout","workout_edit","timer","set","schedule","plan_edit","batch"].includes(c.tool)?coachFullTraceLease():null;
-    let r=await coachExecuteUnifiedTool(c.tool,c);
-    let ranCall=c;
-    if(r&&r.ok===false&&!r.pending&&!r.needsInput&&r.refused!=="safety"&&!c._repaired){
-      const repaired=await coachRepairToolCall(c,r.text);
-      if(repaired?.result){r=repaired.result;ranCall=repaired.call;}
+    const r=await coachExecuteUnifiedTool(c.tool,c);
+    let finalRes=r, ranCall=c;
+    if(finalRes&&finalRes.ok===false&&!finalRes.pending&&!finalRes.needsInput&&finalRes.refused!=="safety"&&!c._repaired){
+      const repaired=await coachRepairToolCall(c,finalRes.text);
+      if(repaired?.result){finalRes=repaired.result;ranCall=repaired.call;}
     }
-    if(trace)void coachFullTrace(trace,"Coach tool",r?.saved===true?"saved and verified":r?.pending===true?"review offered":r?"not saved":"result unverified",
-      ranCall.tool+" "+JSON.stringify(ranCall),r?.text||"No result was verified.");
+    if(trace)void coachFullTrace(trace,"Coach tool",finalRes?.saved===true?"saved and verified":finalRes?.pending===true?"review offered":finalRes?"not saved":"result unverified",
+      ranCall.tool+" "+JSON.stringify(ranCall),finalRes?.text||"No result was verified.");
     // A change waiting for confirmation is already on screen as its review card; the text is for the AI.
-    if(r?.text&&!r.pending)await coachPost(null,r.text);
-    else if(r&&!r.ok)await coachPost(null,"That action couldn’t be verified, so nothing changed.");
+    if(finalRes?.text&&!finalRes.pending)await coachPost(null,finalRes.text);
+    else if(finalRes&&!finalRes.ok)await coachPost(null,"That action couldn’t be verified, so nothing changed.");
   }
   else await coachPost(null,"Coach asked for an action the app doesn’t have. Nothing changed for it.");
 }
@@ -32001,7 +32022,7 @@ async function askUnwatched(q,{typedHere=false}={}) {
     // plan, schedule and workout engines. The phrase handlers are the offline fallback (and answer follow-ups to a
     // question they asked); they never get first say, so they can't turn a request they only half-understand into a
     // refusal or a narrower action (e.g. "add a cardio day" offered only as repeating a lifting day).
-    if(await coachChangeTurn(q,"requests"))return;
+    if((allowLegacyLocalEdit||!!coachChangeQuestion)&&await coachChangeTurn(q,"requests"))return;
   }
   // Words no exact handler knew: the intent layer recognizes the workout action behind them ("give me a minute",
   // "throw another 10 on", "got eight at one thirty five") and runs the same command, before any AI call. With the AI

@@ -19,6 +19,8 @@ test("AI-first fallback: deterministic parsers never block unrecognized natural 
   // Ensure typed and voice Coach share coachExecuteUnifiedTool
   assert.match(appJs, /onUnifiedTool:\s*async \(name, args, meta\) => \{[\s\S]{0,500}?return await coachExecuteUnifiedTool\(name, args\)/);
   assert.match(appJs, /const r=await coachExecuteUnifiedTool\(c\.tool,c\)/);
+  // Ensure legacy local request handlers never intercept natural language when AI is online
+  assert.match(appJs, /if\(\(allowLegacyLocalEdit\|\|!!coachChangeQuestion\)&&await coachChangeTurn\(q,"requests"\)\)return;/);
 });
 
 test("300+ varied unseen conversational scenarios map cleanly across unified voice & typed tool schemas", () => {
