@@ -23738,15 +23738,46 @@ async function coachWriteNutritionTargets(expected,next){
 // An action that waits for a yes holds the rest until it's confirmed or cancelled, so each "yes" answers one review.
 let coachConfirmInFlight=null;
 let coachToolQueue=null;
+async function coachRepairToolCall(failedCall, errorText) {
+  if (!failedCall || failedCall._repaired || typeof cloudCoachUsable !== "function" || !cloudCoachUsable() ||
+      typeof aiCall !== "function" || typeof coachExtractTools !== "function" || !coachAskingQ || coachCapture) return null;
+  try {
+    const cleanArgs = Object.fromEntries(Object.entries(failedCall).filter(([k]) => !k.startsWith("_")));
+    const reply = await aiCall({
+      task: "coach",
+      system: coachSystem(coachAskingQ),
+      tier: "strong",
+      unifiedTools: true,
+      messages: [
+        { role: "user", content: String(coachAskingQ).slice(0, 1200) },
+        { role: "assistant", content: `Attempted tool beyondrep_${failedCall.tool} with ${JSON.stringify(cleanArgs).slice(0, 800)}.` },
+        { role: "user", content: `APP TOOL ERROR: ${String(errorText || "Tool call failed.").slice(0, 400)}\nFix the tool arguments or choose the right native beyondrep_* tool to fulfill my request. Never claim anything was saved yet. If genuinely impossible (consent, billing, OS permission, or missing required detail), explain plainly without calling a tool.` },
+      ],
+    }, "the AI coach");
+    if (typeof reply?.text !== "string" || !reply.text.trim()) return null;
+    const extracted = coachExtractTools(reply.text);
+    const mis = typeof coachToolsFromChangeBlock === "function" ? coachToolsFromChangeBlock(extracted.text) : null;
+    const nextCalls = [...extracted.calls, ...(mis?.calls || [])].filter(x => x && x.tool !== "read" && x.tool !== "command" && COACH_TOOL_NAMES.has(x.tool));
+    if (!nextCalls.length) return null;
+    const fixedCall = { ...nextCalls[0], _repaired: true };
+    const retryRes = await coachExecuteUnifiedTool(fixedCall.tool, fixedCall);
+    return retryRes ? { result: retryRes, call: fixedCall } : null;
+  } catch { return null; }
+}
 async function coachRunToolAction(c){
   if(c.tool==="food_log")await coachToolFoodLog(c);
   else if(c.tool==="setting")await coachToolSetting(c);
   else if(c.tool==="nutrition_target")await coachToolNutritionTarget(c);
   else if(COACH_TOOL_NAMES.has(c.tool)&&c.tool!=="command"){
     const trace=typeof coachFullTraceLease==="function"&&["workout","workout_edit","timer","set","schedule","plan_edit","batch"].includes(c.tool)?coachFullTraceLease():null;
-    const r=await coachExecuteUnifiedTool(c.tool,c);
+    let r=await coachExecuteUnifiedTool(c.tool,c);
+    let ranCall=c;
+    if(r&&r.ok===false&&!r.pending&&!r.needsInput&&r.refused!=="safety"&&!c._repaired){
+      const repaired=await coachRepairToolCall(c,r.text);
+      if(repaired?.result){r=repaired.result;ranCall=repaired.call;}
+    }
     if(trace)void coachFullTrace(trace,"Coach tool",r?.saved===true?"saved and verified":r?.pending===true?"review offered":r?"not saved":"result unverified",
-      c.tool+" "+JSON.stringify(c),r?.text||"No result was verified.");
+      ranCall.tool+" "+JSON.stringify(ranCall),r?.text||"No result was verified.");
     // A change waiting for confirmation is already on screen as its review card; the text is for the AI.
     if(r?.text&&!r.pending)await coachPost(null,r.text);
     else if(r&&!r.ok)await coachPost(null,"That action couldn’t be verified, so nothing changed.");
@@ -23944,7 +23975,7 @@ async function askCloudCoach(q) {
       try {
         coachForceChangeProtocol = true;
         const again = await aiCall({task:"coach", system:coachSystem(q), tier:"strong", unifiedTools:true,
-          messages:[...outgoing, {role:"assistant", content:r.text}, {role:"user", content:"You described a change or said something was saved, but the app can only save what comes in a block. Reply with one short sentence and the block for exactly that action: the beyondrep-change block for today's workout or the plan, or the beyondrep-tools block (command, food_log, setting, nutrition_target) for anything else. Use names from the lists."}]}, "the AI coach");
+          messages:[...outgoing, {role:"assistant", content:r.text}, {role:"user", content:"You described a change or said something was saved, but the app can only save what comes through a tool call. Call the right native beyondrep_* tool directly (such as beyondrep_plan_edit, beyondrep_plan_create, beyondrep_workout_edit, beyondrep_schedule, beyondrep_settings, beyondrep_history_edit, beyondrep_food_edit, beyondrep_nutrition, beyondrep_hydration, beyondrep_profile, beyondrep_gym, beyondrep_reminders, beyondrep_body, beyondrep_memory, beyondrep_timer, beyondrep_music, beyondrep_workout, beyondrep_set, or beyondrep_batch) with the exact structured arguments, and reply with one short sentence."}]}, "the AI coach");
         if (CHAT !== pending) return;
         const againTools = coachExtractTools(again.text), againMis = coachToolsFromChangeBlock(againTools.text);
         const againActs = [...againTools.calls, ...(againMis?.calls || [])].filter(c => c.tool !== "read");

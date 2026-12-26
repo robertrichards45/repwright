@@ -1129,3 +1129,71 @@ test('COACH_READS.history and COACH_READS.exercise preserve cardio/running dista
   assert.equal(benchRead.sessions[0].sets, '185x8');
   assert.ok(benchRead.bestEstMax > 200);
 });
+
+test('coachRunToolAction performs one bounded AI self-repair on recoverable tool failure and never retries safety refusals', async () => {
+  const start = app.indexOf('async function coachRepairToolCall(failedCall, errorText)');
+  const end = app.indexOf('const COACH_ACTION_QUEUE_MAX=128;', start);
+  assert.ok(start >= 0 && end > start);
+
+  let aiCalls = 0;
+  const executed = [];
+  const posted = [];
+  const ctx = vm.createContext({
+    Object, String, JSON, Array, Set, Promise,
+    COACH_TOOL_NAMES: new Set(['workout_edit', 'plan_edit', 'settings']),
+    coachAskingQ: 'Add a cardio day on Saturday',
+    coachCapture: null,
+    cloudCoachUsable: () => true,
+    coachSystem: () => 'system',
+    aiCall: async ({ messages }) => {
+      aiCalls++;
+      assert.match(messages.at(-1).content, /APP TOOL ERROR: No active workout/);
+      return { text: '```beyondrep-tools\n[{"tool":"plan_edit","scope":"week","days":[{"day":"Saturday","name":"Cardio"}]}]\n```' };
+    },
+    coachExtractTools: text => {
+      const m = /```beyondrep-tools\s*([\s\S]*?)```/.exec(text);
+      return { text: '', calls: m ? JSON.parse(m[1]) : [] };
+    },
+    coachExecuteUnifiedTool: async (tool, call) => {
+      executed.push({ tool, repaired: !!call._repaired });
+      if (tool === 'workout_edit') return { ok: false, saved: false, text: 'No active workout is available.' };
+      if (tool === 'settings') return { ok: false, saved: false, refused: 'safety', text: 'Safety hold active.' };
+      return { ok: true, saved: false, pending: true, text: 'Prepared plan edit review.' };
+    },
+    coachPost: async (_q, text) => posted.push(text),
+  });
+  vm.runInContext(app.slice(start, end), ctx);
+
+  // 1. Recoverable failure self-repairs in 1 round without showing raw error
+  await ctx.coachRunToolAction({ tool: 'workout_edit', ops: [] });
+  assert.equal(aiCalls, 1);
+  assert.deepEqual(executed, [
+    { tool: 'workout_edit', repaired: false },
+    { tool: 'plan_edit', repaired: true },
+  ]);
+  assert.equal(posted.length, 0);
+
+  // 2. Safety refusal is NEVER retried
+  await ctx.coachRunToolAction({ tool: 'settings', changes: [] });
+  assert.equal(aiCalls, 1);
+  assert.equal(posted.at(-1), 'Safety hold active.');
+});
+
+test('beyondrep_settings accepts case-insensitive enum values and normalizes them to canonical values', () => {
+  const U = require('../public/coach-unified-tools');
+  const res = U.validateToolCall('beyondrep_settings', {
+    changes: [
+      { key: 'appearance', value: 'Dark' },
+      { key: 'units', value: 'LB' },
+      { key: 'voiceStyle', value: 'GYMBRO' },
+    ],
+  });
+  assert.equal(res.ok, true);
+  assert.deepEqual(res.call.changes, [
+    { key: 'appearance', value: 'dark' },
+    { key: 'units', value: 'lb' },
+    { key: 'voiceStyle', value: 'gymBro' },
+  ]);
+  const bad = U.validateToolCall('beyondrep_settings', { changes: [{ key: 'appearance', value: 'neon-purple' }] });
+  assert.equal(bad.ok, false);
+});
