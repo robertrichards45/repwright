@@ -260,7 +260,13 @@ test("Autonomous Repair Security: workflow input isolation, minimal permissions,
   assert.ok(/GH_REPAIR_TOKEN/.test(integration) && /branches\/main\/protection/.test(integration), "Integration must use an owner-configured protected-read token or fail closed");
   assert.ok(/SOURCE_RUN_ID/.test(integration) && /SOURCE_SHA/.test(integration) && /workflow_run/.test(integration) && /Autonomous Repair Live/.test(integration), "Integration must validate the originating live run and exact commit");
   assert.ok(/branches\/main\/protection/.test(integration) && /required_status_checks/.test(integration), "Integration must fail closed without protected main and required checks");
-  assert.ok(/git rev-parse HEAD/.test(integration) && /SOURCE_SHA/.test(integration), "Integration must apply only the verified source commit");
+  assert.ok(integration.includes('test "$(git rev-parse HEAD)" = "$VERIFIED_SHA"'), "Integration must apply only the independently verified candidate commit");
+  assert.ok(yml.includes("VERIFIED_SHA=$(git rev-parse HEAD)") && yml.includes("verified_sha:$verified_sha"), "Manifest must bind the actual tested repair branch tip, not just the dispatch SHA");
+  assert.ok(integration.includes("source_run_id") && integration.includes('= "$SOURCE_RUN_ID"'), "Artifact must identify the originating run");
+  assert.ok(integration.includes('--match-head-commit "$VERIFIED_SHA"'), "Protected merge must reject PR head drift");
+  assert.ok(!/gh pr merge[^\n]*--auto/.test(integration), "Do not enable a delayed merge that could consume a different candidate");
+  assert.ok(!/gh issue close/.test(integration), "Merge is not proof of production deployment");
+  assert.ok(integration.indexOf("unsafe issue number") < integration.indexOf('>> "$GITHUB_ENV"'), "Validate manifest fields before exporting environment variables");
   assert.ok(!/git push[^\n]*--force/.test(integration) && !/git push origin main/.test(yml), "Repair integration must never force-push or directly update main");
   assert.ok(!/gh pr review[^\n]*--approve/.test(integration), "Integration must never self-approve a repair");
 
