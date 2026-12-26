@@ -313,7 +313,7 @@ window.RWLiveCoach = (() => {
         pendingText.hidden = !pendingText.textContent;
         // During a live call the on-screen Confirm and Cancel decide the proposed change directly (same as saying
         // yes or no), so a spoken "it's waiting for your approval" always has buttons that work.
-        confirmButton.disabled = cancelButton.disabled = !!speech || deciding || (!!call && !changeTurn);
+        confirmButton.disabled = cancelButton.disabled = !!speech || deciding || !!call?.voiceDecision || (!!call && !changeTurn);
       }
       if (feedbackCard) {
         feedbackCard.hidden = !target || !!setDraft?.checkIn;
@@ -938,9 +938,11 @@ window.RWLiveCoach = (() => {
     let deciding = false;
     async function decideDuringCall(event, yes) {
       const current = call;
-      if (!event?.isTrusted || !current || !changeTurn || deciding || speech || document.hidden) return;
+      if (!event?.isTrusted || !current || !changeTurn || deciding || current.voiceDecision || speech || document.hidden) return;
       const reviewId=displayedReviewId;
-      deciding = true; current.waitForAnswer?.(""); controls();
+      deciding = true;
+      current.reviewDecisionTurn=current.inputTurn||0;
+      current.waitForAnswer?.(""); controls();
       let result = null;
       try { result = await decideReview(yes ? "yes" : "no",reviewId); } catch { result = null; }
       deciding = false;
@@ -1294,14 +1296,26 @@ window.RWLiveCoach = (() => {
           const sameProposal=proposal && (source.turn<=proposal.turn ||
             (source.response && source.response===proposal.response) ||
             (source.input && source.input===proposal.input));
-          if(confirming&&sameProposal)
+          // A second provider call ID is not a second answer. Claim the
+          // speech turn before dispatch, including when a tap won the race.
+          if(confirming&&source.turn<=current.reviewDecisionTurn)
+            result={saved:false,pending:!!current.pendingToolReview,text:"This answer was already handled. No additional change was made."};
+          else if(confirming&&sameProposal)
             result={text:"Nothing was saved. Wait for a new answer to the review.",pending:true};
           else if(confirming&&proposal){
             const answer=await reviewAnswer(current,source);
             if(!valid())return false;
-            result=answer && source.turn===current.inputTurn && current.proposalSource===proposal
-              ? await decideReview(answer,proposal.reviewId)
-              : {text:"I couldn’t verify your answer. Please repeat it or use the review buttons.",pending:true};
+            if(answer && !deciding && source.turn===current.inputTurn && current.proposalSource===proposal){
+              current.reviewDecisionTurn=source.turn;
+              current.voiceDecision=true;
+              try {
+                controls();
+                result=await decideReview(answer,proposal.reviewId);
+              } finally {
+                current.voiceDecision=false;
+                if(call===current)controls();
+              }
+            }else result={text:"I couldn’t verify your answer. Please repeat it or use the review buttons.",pending:true};
           }else result=confirming?await decideReview(words,null):await changeTurn(words,{confirm:false});
         }
       } catch { result = null; }
@@ -1435,7 +1449,7 @@ window.RWLiveCoach = (() => {
       const VG = window.RWCoachVoiceGuard;
       const current = {abort:new AbortController(), greet:!greeted, startedAt:Date.now(),stage:"created",toolCalls:new Set(),seenResponses:new Set(),seenTranscripts:new Set(),
         ledger:VG?.ToolCallLedger ? new VG.ToolCallLedger() : null,
-        queueRejected:0,maxActionQueue:0,
+        queueRejected:0,maxActionQueue:0,reviewDecisionTurn:-1,voiceDecision:false,
         rolloverCount,
         interruption:0,requiresRememberedLive:!explicitConsent};
       try{window.RWCoachAudioSession?.shared?.acquire?.("live_voice","live_voice",{duck:false,force:true});}catch{}

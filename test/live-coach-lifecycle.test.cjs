@@ -590,3 +590,40 @@ for(const mode of ["transcript","tap"])test("a "+mode+" cannot confirm a replace
   assert.equal(s.output("dependent").saved,false);
   assert.equal(pending,"replacement");
 });
+
+for(const mode of ["voice","tap"])test("one "+mode+" decision survives a second call ID and a simultaneous tap",async()=>{
+  let pending,finish;
+  const decisions=[];
+  const s=await liveSequence({
+    getReviewId:()=>pending,
+    pendingCommand:()=>pending?"Check this edit":null,
+    onUnifiedTool:async()=>{pending=decisions.length?"next":"first";return {pending:true,text:"Review this edit"};},
+    changeTurn:async(words,opts)=>{
+      decisions.push([words,opts.reviewId]);
+      if(decisions.length===1)await new Promise(resolve=>{finish=resolve;});
+      pending=null;
+      return {saved:true,text:"Verified"};
+    }
+  });
+  s.speak("request");
+  await s.tool("beyondrep_workout_edit","edit","reply");
+  s.speak("decision");s.transcript("decision","yes");
+  const tap=()=>s.h.nodes.get("#liveCoachConfirm").onclick({isTrusted:true});
+  const first=mode==="tap"?tap():s.tool("beyondrep_confirm","confirm","ack",{heard:"yes"});
+  await new Promise(setImmediate);
+  assert.equal(decisions.length,1);
+  const second=tap();
+  finish();
+  await Promise.all([first,second]);
+  await new Promise(setImmediate);
+  await s.tool("beyondrep_confirm","retry","another-response",{heard:"yes"});
+  assert.deepEqual(decisions,[["yes","first"]]);
+  assert.equal(s.output("retry").saved,false);
+  assert.equal(s.output("retry").awaitingAnswer,false);
+  s.speak("another-request");
+  await s.tool("beyondrep_workout_edit","edit-next","reply-next");
+  s.speak("another-decision");s.transcript("another-decision","yes");
+  await s.tool("beyondrep_confirm","save-next","ack-next",{heard:"yes"});
+  assert.deepEqual(decisions,[["yes","first"],["yes","next"]]);
+  assert.equal(s.output("save-next").saved,true);
+});
