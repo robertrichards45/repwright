@@ -172,3 +172,57 @@ test("audio-session watchdogs recover stuck dictating and speaking states and re
   assert.strictEqual(snap.musicDucked, false);
   assert.strictEqual(vol, 0.8);
 });
+
+test("adversarial audio state machine: session fencing blocks stale callbacks, self-speech blocks wake, cues cannot preempt live voice, and rapid routes/recoveries coalesce", () => {
+  let clock = 1000;
+  const session = AudioSession.createAudioSessionCoordinator({
+    now: () => clock,
+    routeDebounceMs: 500,
+    recoverCooldownMs: 400,
+  });
+
+  // 1. Session 1 acquires live_voice; Session 2 supersedes it -> stale callback from Session 1 CANNOT release Session 2
+  const s1 = session.acquire("live_voice", AudioSession.STATES.LIVE_VOICE);
+  assert.equal(s1.ok, true);
+  assert.ok(s1.sessionId >= 1);
+  const s2 = session.acquire("live_voice", AudioSession.STATES.LIVE_VOICE, { force: true });
+  assert.equal(s2.ok, true);
+  assert.ok(s2.sessionId > s1.sessionId);
+
+  const staleRelease = session.release("live_voice", { sessionId: s1.sessionId });
+  assert.equal(staleRelease.ok, false);
+  assert.equal(staleRelease.reason, "stale_session");
+  assert.equal(session.snapshot().state, AudioSession.STATES.LIVE_VOICE);
+
+  // 2. Rest timer cue (speaking_cue) CANNOT preempt active live_voice conversation
+  const cuePreempt = session.acquire("rest_timer", AudioSession.STATES.SPEAKING_CUE);
+  assert.equal(cuePreempt.ok, false);
+  assert.equal(cuePreempt.reason, "busy");
+
+  // 3. Coach's own speech blocks wake-word acquisition (self-speech gate)
+  assert.equal(session.beginSpeaking("live_voice", { sessionId: s2.sessionId }), true);
+  assert.equal(session.snapshot().canTriggerWake, false);
+  const selfWake = session.acquire("wake", AudioSession.STATES.WAKE_LISTENING);
+  assert.equal(selfWake.ok, false);
+
+  // 4. Rapid duplicate Bluetooth route changes within 500ms coalesce without triggering duplicate events
+  const r1 = session.setRoute({ kind: "new_device", bluetooth: true, label: "BluetoothA2DPOutput" });
+  assert.equal(r1.coalesced, undefined);
+  clock += 120;
+  const r2 = session.setRoute({ kind: "new_device", bluetooth: true, label: "BluetoothA2DPOutput" });
+  assert.equal(r2.coalesced, true);
+
+  // 5. Multiple recovery mechanisms cannot repeatedly restart each other within cooldown
+  session.handleInterruption("os_interruption");
+  const rec1 = session.recover();
+  assert.equal(rec1.recovered, true);
+  session.handleInterruption("os_interruption");
+  clock += 100;
+  const rec2 = session.recover();
+  assert.equal(rec2.coalesced, true);
+
+  const finalSnap = session.snapshot();
+  assert.ok(finalSnap.metrics.staleCallbacksBlocked >= 1);
+  assert.ok(finalSnap.metrics.duplicateRoutesCoalesced >= 1);
+  assert.ok(finalSnap.recentTransitions.length >= 3);
+});

@@ -36157,6 +36157,16 @@ window.addEventListener("rw-coach-wake",event=>{
 function leaveCoachWakeVisit(){++coachWakeVisit;stopDeviceWakeCheck();stopCoachWakeBridge();}
 document.addEventListener("visibilitychange",()=>{if(document.hidden){window.__rwBgTransitions=(window.__rwBgTransitions||0)+1;leaveCoachWakeVisit();try{window.RWCoachAudioSession?.shared?.handleInterruption?.("background");}catch{}}else{try{window.RWCoachAudioSession?.shared?.recover?.();}catch{}syncCoachWake();scheduleClosedLoopRecovery("foreground");/* the watch is re-sent once by resyncDeviceIntegrations */}});
 navigator.mediaDevices?.addEventListener?.("devicechange",()=>{try{window.RWCoachAudioSession?.shared?.setRoute?.({kind:"devicechange",bluetooth:true,label:"route_updated"});}catch{}});
+window.addEventListener?.("rw-audio-route",ev=>{
+  const d=ev?.detail||{};
+  try{window.RWCoachAudioSession?.shared?.setRoute?.({kind:String(d.reason||"route_change"),bluetooth:d.hasBluetooth===true,label:String(d.outputPort||"unknown")});}catch{}
+  if(appLoaded){syncCoachWake();if(typeof scheduleClosedLoopRecovery==="function")scheduleClosedLoopRecovery("audio_route");}
+});
+window.addEventListener?.("rw-audio-interruption",ev=>{
+  const d=ev?.detail||{};
+  if(d.type==="began"){try{window.RWCoachAudioSession?.shared?.handleInterruption?.("os_interruption");}catch{}}
+  else{try{window.RWCoachAudioSession?.shared?.recover?.({reason:"os_interruption_ended"});}catch{}if(appLoaded){syncCoachWake();if(typeof scheduleClosedLoopRecovery==="function")scheduleClosedLoopRecovery("audio_interruption_ended");}}
+});
 document.addEventListener("focusin",()=>{if(appLoaded&&!coachWakeAllowed())stopCoachWakeBridge();});
 window.addEventListener("hashchange",()=>{++coachWakeVisit;if(route()!=="help")stopDeviceWakeCheck();if(appLoaded)syncCoachWake();});
 window.addEventListener("pagehide",leaveCoachWakeVisit);

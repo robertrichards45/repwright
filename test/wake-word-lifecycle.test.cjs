@@ -150,8 +150,13 @@ test("music keeps playing: the wake microphone rarely restarts and other apps' m
   assert.match(guidedNative, /}, WAKE_RENEW_MS\);/);
   const swift = fs.readFileSync(path.join(root, "mobile/modules/beyondrep-music/ios/BeyondRepMusicModule.swift"), "utf8");
   assert.match(swift, /silenceSecondaryAudioHintNotification/);
-  assert.match(swift, /Events\("onOtherAudio"\)/);
+  assert.match(swift, /routeChangeNotification/);
+  assert.match(swift, /interruptionNotification/);
+  assert.match(swift, /Events\("onOtherAudio",\s*"onAudioRouteChange",\s*"onAudioInterruption"\)/);
   assert.doesNotMatch(swift, /setCategory|setActive\(/, "the music module never changes the audio session");
+  const musicNative = fs.readFileSync(path.join(root, "mobile/music-native.ts"), "utf8");
+  assert.match(musicNative, /export function onAudioRouteChange/);
+  assert.match(musicNative, /export function onAudioInterruption/);
   const app = fs.readFileSync(path.join(root, "mobile/App.tsx"), "utf8");
   assert.match(app, /onOtherAudio\(other => \{ if \(ready\.current\) emitGuided\('rw-audio-probe', \{ id: 'push', other \}\); \}\)/);
   assert.match(app, /stopOtherAudio\(\)/, "the subscription is removed with the screen");
@@ -172,4 +177,19 @@ test("rest is over: Coach's voice is the rest notification's sound, played in-ap
   const guided = fs.readFileSync(path.join(root, "mobile/guided-native.ts"), "utf8");
   assert.match(guided, /export async function playCoachSoundFile/);
   assert.match(guided, /interruptionMode: 'duckOthers'[\s\S]*interruptionMode: 'mixWithOthers'/, "music lowered, then back");
+});
+
+test("long multi-clause spoken wake commands (>160 chars) and end-to-end native audio route/interruption recovery are wired", () => {
+  const wakeTs = fs.readFileSync(path.join(root, "mobile/coach-wake.ts"), "utf8");
+  assert.match(wakeTs, /transcript\.length > 400/);
+  assert.match(wakeTs, /trailing\.length <= 360/);
+  const mobileApp = fs.readFileSync(path.join(root, "mobile/App.tsx"), "utf8");
+  assert.match(mobileApp, /const stopAudioRoute = onAudioRouteChange\(/);
+  assert.match(mobileApp, /emitGuided\('rw-audio-route', ev\)/);
+  assert.match(mobileApp, /const stopAudioInterruption = onAudioInterruption\(/);
+  assert.match(mobileApp, /emitGuided\('rw-audio-interruption', ev\)/);
+  assert.match(mobileApp, /stopAudioRoute\(\); stopAudioInterruption\(\);/);
+  const webApp = fs.readFileSync(path.join(root, "public/app.js"), "utf8");
+  assert.match(webApp, /window\.addEventListener\?\.\("rw-audio-route"/);
+  assert.match(webApp, /window\.addEventListener\?\.\("rw-audio-interruption"/);
 });
