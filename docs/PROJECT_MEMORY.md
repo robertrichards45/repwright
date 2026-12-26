@@ -33,6 +33,6 @@ Future agents must read this file, `docs/BEYONDREP_MASTER_CONTEXT.md`, `AGENTS.m
 
 ### December 25, 2026 · Coach review of #1224–#1226
 
-The activity and effort guidance in public/coach-proactive.js is shared by typed chat, Live Coach and the simulated customer runner. The evaluator keeps its private goals and labels. The Coach receives the conversation and workout context. This change does not give simulated conversations access to real accounts or tools.
+The activity and effort guidance in public/coach-proactive.js is shared by typed chat, Live Coach and the simulated customer runner. Apple Watch shares the activity guidance while retaining short replies and phone handoff for missing history. The evaluator keeps its private goals and labels. The Coach receives the conversation and workout context. This change does not give simulated conversations access to real accounts or tools.
 
 Workout recaps use completed cardio rounds and recorded effort. A lift from a different workout cannot supply the recap's suggested increase. Blank ratings, hard feedback and mixed load units cannot independently justify an increase. Before closing the three reports, verify actual model replies for running progression, incomplete history and effort feedback. Automated fixtures check the inputs and local behavior. Live answer quality remains unverified.

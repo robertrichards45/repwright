@@ -238,3 +238,18 @@ test("repair lifecycle metrics distinguish dispatch from verified integration", 
     assert.equal(life.failedRepairs, 0);
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });
+
+test("not-applicable null scores (such as nutrition on non-nutrition runs) remain null instead of coercing to 0", async () => {
+  const customer = { name: "customer", complete: async () => ({ goal: "Adjust leg day", firstMessage: "Swap barbell squat for leg press.", capability: "workout_editing", style: "terse" }) };
+  const coach = { name: "coach", complete: async () => "Prepared a swap from barbell squat to leg press." };
+  const evaluator = { name: "evaluator", complete: async () => ({
+    pass: true, done: true, frustrated: false,
+    scores: { understanding: .9, execution: .9, complexity: .8, context: .9, memory: null, coaching: .9, nutrition: null, personality: .9, proactive: .8, customerExperience: .9 },
+    defect: null,
+  }) };
+  const result = await runVirtualCustomerBatch({ customerModel: customer, coachModel: coach, evaluatorModel: evaluator, count: 1, maxTurns: 1, budgetUsd: 1 });
+  assert.equal(result.completedConversations, 1);
+  assert.equal(result.metrics.nutrition, null);
+  assert.equal(result.metrics.memory, null);
+  assert.equal(result.metrics.understanding, .9);
+});

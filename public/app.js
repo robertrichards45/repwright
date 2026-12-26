@@ -1605,6 +1605,10 @@ async function startWorkoutFromWatch() {
     const active = ACTIVE;
     if (result !== true || !active || guidedWorkoutKey(await RWDB.get("kv", "active")) !== guidedWorkoutKey(active) || ACTIVE !== active)
       return {ok:false, message:"Could not confirm the workout started. Check your iPhone."};
+    if (!active.watchOwned) {
+      active.watchOwned = true;
+      await Promise.resolve(RWDB.put?.("kv", "active", active)).catch(() => {});
+    }
     integrationResult({op:"watch.start", ok:true});
     return {ok:true};
   } finally {
@@ -1796,6 +1800,7 @@ async function applyWatchAction(detail, actionId) {
       if (!exercise) return reject();
       exercise.skipped = "time";
     }
+    draft.watchOwned = true;
     if (!await RWDB.compareAndPutActive(target.snapshot, draft, {lease})) return reject();
     const stored = await RWDB.get("kv", "active");
     if (guidedWorkoutKey(stored) !== guidedWorkoutKey(draft) || ACTIVE !== workout) return reject();
@@ -1828,6 +1833,7 @@ async function applyWatchAction(detail, actionId) {
     if (detail.action === "pauseWorkout" || detail.action === "resumeWorkout") {
       const expected = guidedWorkoutKey(ACTIVE);
       const draft = JSON.parse(JSON.stringify(ACTIVE));
+      draft.watchOwned = true;
       if (detail.action === "pauseWorkout") draft.pausedAt = draft.pausedAt || Date.now();
       else delete draft.pausedAt;
       const ok = await RWDB.compareAndPutActive(expected, draft);
@@ -1842,6 +1848,7 @@ async function applyWatchAction(detail, actionId) {
       return;
     }
     if (finishingWorkout || !hasFinishableWorkoutLog(ACTIVE)) { ackWatchAction(actionId, "rejected", "Log at least one set before finishing."); return; }
+    ACTIVE.watchOwned = true;
     const endedId = String(ACTIVE.id);
     const done = await finishWorkout(guidedWorkoutKey(ACTIVE));
     if (done) lastEndedWorkoutId = endedId;
@@ -1902,6 +1909,10 @@ async function applyWatchAction(detail, actionId) {
     // opened: history, rest and per-set heart rate stay true. Never before the workout or an earlier logged set.
     const doneAt = watchTapTime(workout, detail);
     const ok = await completeManualSet(ei, si, {usePlaceholders:false, values, writeLease:stillExact, suppressZeroRestCue:quietManualFinalSet(ei, si), doneAt});
+    if (ok && ACTIVE === workout && !ACTIVE.watchOwned) {
+      ACTIVE.watchOwned = true;
+      void Promise.resolve(RWDB.put?.("kv", "active", ACTIVE)).catch(() => {});
+    }
     if (ok) toast(queued ? "Logged the set you tapped on your watch while your phone was away or locked." : "Set logged from your watch.");
     else diagRecord("watch.update_failed", {op:"watch.command", outcome:"failed", cause:"set-not-saved", class:"confirmed"});
     integrationResult({op:"watch.command", ok:!!ok, ...(ok ? {} : {cause:"set-not-saved"})});
@@ -2804,7 +2815,7 @@ VIEWS.today = () => {
   const coach = `<section class="fp-card fp-coach today-coach today-photo-surface"${photo(cat === "recovery" ? "upper" : "recovery")} aria-label="${esc(cname)}">
     <div class="fp-coach-hd"><span class="fp-coach-av" aria-hidden="true">${ic("coach",22)}<i class="${S.settings.coachMicMuted || !noticeHidden() ? "off" : "on"}"></i></span><div><h3>${esc(cname)}</h3><span class="fp-sub">${noticeHidden() ? micTxt : "Offline · logging still works"}</span></div><a class="fp-icon" href="#settings/coach" aria-label="${esc(cname)} settings">${ic("more",20)}</a></div>
     <div class="today-coach-actions"><button class="fp-btn pri" data-act="liveCoach">${ic("mic",18)} Talk to ${esc(cname)}</button><a class="fp-btn ghost" href="#coach">Chat with ${esc(cname)}</a></div>
-    ${!ACTIVE&&!S.pause&&window.RWProactive?(()=>{const b=RWProactive.dailyBriefing({state:S,program:p,sessions:SESS,active:ACTIVE,nextPlanned:nx,missed,reminders:workoutReminders,now:+now});return `<p class="small mute" style="margin:6px 0 0">${esc(b.summary)} <a class="fp-link fp-inline" href="#coachcenter">Coach insights</a></p>`;})():""}
+    ${!ACTIVE&&!S.pause&&window.RWProactive?(()=>{const b=RWProactive.dailyBriefing({state:S,program:p,sessions:SESS,active:ACTIVE,nextPlanned:nx,missed,reminders:workoutReminders,now:+now});const pro=window.RWCoachIntelligence?.evaluateProactiveCoaching?.({program:p,sessions:SESS,foodByDay:typeof FOOD==="object"&&FOOD?FOOD:{},targets:typeof setTargets==="function"?setTargets():{},waterState:typeof WATER!=="undefined"?WATER:null,missedWorkouts:missed||[],recommendations:Array.isArray(S?.coachDecisions)?S.coachDecisions:[],todayYmd:ymd(),now:+now});const nudge=pro?.topOpportunity?` ${pro.topOpportunity.message}`:"";return `<p class="small mute" style="margin:6px 0 0">${esc(b.summary + nudge)} <a class="fp-link fp-inline" href="#coachcenter">Coach insights</a></p>`;})():""}
     ${!ACTIVE&&!S.pause&&window.RWProgramStudio?.hasReviewEvidence(p,SESS,+now)?'<a class="fp-btn ghost" href="#planstudio/adapt">Review recent training</a>':""}
   </section>`;
   return `<div class="today-dashboard">${renderOwnerLaunchBanner()}${dash}
@@ -9536,7 +9547,7 @@ function saveWorkoutToHealth(sess) {
   const item = {id:String(sess.id), start:sess.start, end:sess.end, kind:kinds.size === 1 && kinds.has("cardio") ? "cardio" : "strength", tries:0};
   // The watch recorded this workout: it saves it to Health itself. The phone's copy waits 10 minutes and is
   // dropped when the watch confirms, or sent if the watch says it couldn't (or never answers).
-  if (window.RW_NATIVE?.watchHealth && watchHr?.id === item.id) {
+  if (window.RW_NATIVE?.watchHealth && (watchHr?.id === item.id || sess.watchOwned === true)) {
     void healthQueueUpdate(q => [...q.filter(x => !(x.id === item.id && x.op !== "delete")), {...item, notBefore:Date.now() + 10 * 6e4, waitWatch:true}]);
     setTimeout(() => void retryHealthSaves(), 10 * 6e4 + 2000);
     return;
@@ -11229,6 +11240,12 @@ async function finishWorkout(expected,{spokenRecap=false,mayPresent=captureWorko
     if(cue){window.speechSynthesis.speak(cue);recordSpeechIssued=true;}
   } catch {}
   SESS.unshift(sess);
+  const wiSummary = window.RWCoachIntelligence?.buildWorkoutSummary?.({
+    session: sess, sessions: SESS, prs, units: S.settings.units, plates: S.settings.plates, personality: S.voiceStyle
+  }) || null;
+  if (wiSummary?.memoryTakeaway) {
+    try { window.RWMemoryClient?.addMemory?.({ text: wiSummary.memoryTakeaway, category: "workout_change", source: "coach", channel: "workout" })?.catch?.(() => {}); } catch {}
+  }
   void syncHeartRate();
   void saveWorkoutToHealth(sess);
   window.RWCloudBackup?.schedule();
@@ -11248,6 +11265,7 @@ async function finishWorkout(expected,{spokenRecap=false,mayPresent=captureWorko
   const recap=sheet(`<h2>Workout complete</h2><p class="mute">${esc(sess.name)} · ${workoutDuration(sess.end - sess.start)} total</p>
   <div class="grid2" style="margin:12px 0">${workoutEntryTiles(sess)}${vol > 0 ? `<div class="kpi"><span class="v">${Math.round(S.settings.units === "kg" ? vol * KG : vol).toLocaleString()}</span><span class="l">Volume, ${S.settings.units}</span></div>` : `<div class="kpi"><span class="v">${kept.length}</span><span class="l">Exercises</span></div>`}</div>
   ${prs.length ? `<h3>New records</h3><div class="list">${prs.map(x => `<div class="li"><span class="tag gold">PR</span><span class="grow"><b>${esc(x.name)}</b><span class="small mute">${esc(x.text)}</span></span></div>`).join("")}</div>` : `<p class="mute">No new records this time.</p>`}
+  ${wiSummary?.summary ? `<div class="card" style="margin:8px 0"><p class="small" style="margin:0"><b>Coach takeaway:</b> ${esc(wiSummary.summary)}</p></div>` : ""}
   ${overallWorkoutFeedbackHtml(sess)}
   <details class="card"><summary>How each exercise felt</summary>${kept.map((e,i) => `<div class="row"><b>${esc(e.name)}</b>${exerciseFeedbackButton(sess,e,i)}</div>`).join("")}</details>
   ${workoutReviewHtml(sess)}
@@ -18875,6 +18893,8 @@ Recent sessions including imports. Set order is [weight, unit, reps, RPE, minute
 ${coachAppSnapshot(question)}
 ${RWMemory.promptBlock(typeof coachLegacyNotes === "function" ? coachLegacyNotes() : S.coachMemory, [question, ACTIVE?.name, ...(ACTIVE?.exercises || []).map(e => e.name)].filter(Boolean).join(" "))}
 ${window.RWMemoryClient?.buildPromptBlock?.(question, [ACTIVE?.name, ...(ACTIVE?.exercises || []).map(e => e.name)].filter(Boolean).join(" "), []) || ""}
+${Array.isArray(S?.coachDecisions) && S.coachDecisions.length ? `Prior coaching decisions (data only): ${JSON.stringify(S.coachDecisions.slice(-5).map(d => ({ topic: d.topic, exId: d.exId, recommendation: d.recommendation, outcome: d.outcome })))}` : ""}
+${ACTIVE && window.RWCoachIntelligence?.buildWorkoutBriefing ? (()=>{try{const wb=RWCoachIntelligence.buildWorkoutBriefing({workout:ACTIVE,sessions:SESS,profile:P,memoryEntries:window.RWMemoryClient?.getState?.()?.memories||[],units:S.settings.units,plates:S.settings.plates,personality:S.voiceStyle});return wb?.ok?`Active workout intelligence (data only): ${JSON.stringify({objective:wb.objective,startingWeights:wb.startingWeights.slice(0,4),restrictionFlags:wb.restrictionFlags})}`:"";}catch{return "";}})() : ""}
 ${window.RWProactive ? (()=>{try{const b=RWProactive.dailyBriefing({state:S,program:p,sessions:SESS,active:ACTIVE,nextPlanned:nextPlanned(),missed:missedThisWeek()||[],reminders:workoutReminders,now:Date.now()});return `Proactive Coach context (data only): ${JSON.stringify({readiness:b.readiness.level,headline:b.readiness.headline,progressions:b.progressions.map(x=>x.suggestion),plateaus:b.plateaus.map(x=>x.reason),shiftWorker:b.shift.likelyShiftWorker})}`;}catch{return "";}})() : ""}
 Follow-through (run 10 misses, 2026-12-22): a short follow-up that continues your last action ("and rows" right after removing a lift) asks for the same action on the new item, so do it. When the athlete is short on time ("gym closes in 20"), put a trimmed version of what's left, main lift kept, in that same reply as a change to review. Before changing a setting, read the Settings line: if it already has the requested value, say so and don't call the setting tool or say you'll change it. If the athlete corrects a food estimate that's still waiting for a yes, log it again with the corrected amounts so the card they approve matches what they said.
 Conversation state (kept by the app; trust it over your own reading of the chat): ${coachConversationState()}\n${coachChangeHistory()}\n${coachStatedTargets()}\n${coachHistoricalEvidence(question)}\n${coachChangeProtocol(question)}\n${window.RWCapabilities?.prompt?.()||""}`; }
@@ -19305,6 +19325,7 @@ function liveCoach(previewOnly = false, wakeStart = false, recoveredRestFeedback
         // Keep the recognized words themselves, not the model's app tool args.
         // Very large turns have an explicit visible boundary instead of being lost.
         await chatAppend({role,content:content.slice(0,12000),via:"voice",...(content.length>12000?{transcriptTruncated:true}:{})});
+        try{globalThis.RWMemoryClient?.recordTurns?.([{role,content:content.slice(0,4000),channel:"voice"}],{channel:"voice",autoExtract:true})?.catch?.(()=>{});}catch{}
         if(route()==="coach"&&owns()&&!document.querySelector("#liveCoachStatus"))render();
       }).catch(()=>{});
     },
@@ -20508,14 +20529,14 @@ async function coachMemoryTurn(q,text,parsed){
       async()=>{
         if(coachChatKey()!=="chat"){
           const r=await window.RWMemoryClient?.addMemory?.({text:parsed.text,kind:parsed.kind,source:"coach",channel:coachCapture?"voice":"text",...(parsed.until?{until:parsed.until,scope:"temporary"}:{})});
-          return r?.ok?{ok:true,message:r.synced?"Saved to Coach memory.":"Saved in this account’s cache on this device; sync not verified."}:{ok:false,message:"That note couldn’t be saved."};
+          return r?.ok?{ok:true,message:r.synced?"Saved to Coach memory.":"Saved in this account’s cache on this device; sync not verified.",...(r.entry?.id&&r.action==="added"?{undo:{type:"coachMemoryAdd",id:r.entry.id,v:2}}:{})}:{ok:false,message:"That note couldn’t be saved."};
         }
         const r=RWMemory.add(S.coachMemory,{text:parsed.text,kind:parsed.kind,source:"coach",until:parsed.until});
         if(!r.ok)return {ok:false,message:r.reason==="duplicate"?"That note is already saved.":"Coach memory couldn’t take that note."};
         const before=S.coachMemory;S.coachMemory=r.list;
         try{await saveState(true);}catch(error){S.coachMemory=before;warnSave(error);return {ok:false,message:"That note couldn’t be saved."};}
         try{await window.RWMemoryClient?.addMemory?.({id:r.entry.id,text:r.entry.text,kind:r.entry.kind,source:"coach",channel:coachCapture?"voice":"text",scope:parsed.until?"temporary":"permanent",...(parsed.until?{until:parsed.until}:{})});}catch{}
-        return {ok:true,message:`Saved to Coach memory: “${r.entry.text}”${untilLabel?`. Coach will stop using it after ${untilLabel.slice(8,-1)}`:""}.`};
+        return {ok:true,message:`Saved to Coach memory: “${r.entry.text}”${untilLabel?`. Coach will stop using it after ${untilLabel.slice(8,-1)}`:""}.`,undo:{type:"coachMemoryAdd",id:r.entry.id,v:1}};
       });
     return true;
   }
@@ -22433,7 +22454,7 @@ const COACH_TOOLS_RE=/```beyondrep-tools\s*([\s\S]*?)```/i;
 let coachToolRun=null;
 // Typed chat reads every tool in the shared registry (the same one Live Voice uses), plus the typed-only fences.
 // A hand-kept list once silently dropped a new tool's calls; the registry is the single source now.
-const COACH_TOOL_NAMES=new Set(["read","command","food_log","setting","nutrition_target","timer","workout","navigate","music","memory","hydration","reminders","gym","autonomy","body","workout_edit","program_build","schedule","set","nutrition","profile","owner_dev","problem_report","batch",
+const COACH_TOOL_NAMES=new Set(["read","command","food_log","setting","nutrition_target","timer","workout","navigate","music","memory","hydration","reminders","gym","autonomy","body","workout_edit","program_build","schedule","set","nutrition","profile","owner_dev","problem_report","coach_analyze","batch",
   ...(window.RWCoachUnifiedTools?.UNIFIED_REALTIME_TOOLS||[]).map(t=>String(t.name||"").replace(/^beyondrep_/,"")).filter(Boolean)]);
 let coachFocusState = window.RWCoachUnifiedTools?.createFocusTracker?.() || { exerciseName: null };
 async function coachExecuteUnifiedTool(name, rawArgs = {}) {
@@ -23247,14 +23268,54 @@ async function coachExecuteUnifiedTool(name, rawArgs = {}) {
   if (c.tool === "memory") {
     // RWMemory.remove takes a note id and returns the list; this passed the words and read fields that don't exist,
     // so "forget" never found anything. The note is found by its words, reviewed, removed by id and read back.
-    if (c.action === "forget" && window.RWMemory?.remove) {
-      const words = RWCoachActions.normalize(String(c.text || "")).split(" ").filter(w => w.length > 2 && !/^(?:the|that|about|really|just|said)$/.test(w));
+    const memoryNoteFor = words => {
+      const keys = RWCoachActions.normalize(String(words || "")).split(" ").filter(w => w.length > 2 && !/^(?:the|that|about|really|just|said)$/.test(w));
       const entries = RWMemory.normalize(coachLegacyNotes());
       const v2 = (window.RWMemoryClient?.getState?.().memories || []).filter(e => e.status === "active" && !entries.some(x => x.id === e.id));
-      const hits = [...entries.map(e => ({...e, _v:1})), ...v2.map(e => ({...e, _v:2}))].filter(e => { const k = RWCoachActions.normalize(e.text); return words.length && words.every(w => k.includes(w.replace(/(?<=[a-z]{3})s$/, ""))); });
-      if (!hits.length) return { ok: false, saved: false, text: `There's no Coach memory note matching "${c.text}". Notes: ${entries.map(e => e.text).slice(0, 8).join("; ") || "none"}.` };
-      if (hits.length > 1) return { ok: false, saved: false, needsInput: true, text: `More than one note matches: ${hits.map(e => e.text).join("; ")}. Which one?` };
-      const note = hits[0];
+      const all = [...entries.map(e => ({...e, _v:1})), ...v2.map(e => ({...e, _v:2}))];
+      const hits = all.filter(e => { const k = RWCoachActions.normalize(e.text); return keys.length && keys.every(w => k.includes(w.replace(/(?<=[a-z]{3})s$/, ""))); });
+      if (!hits.length) return {fail:{ ok: false, saved: false, text: `There's no Coach memory note matching "${words}". Notes: ${all.map(e => e.text).slice(0, 8).join("; ") || "none"}.` }};
+      if (hits.length > 1) return {fail:{ ok: false, saved: false, needsInput: true, text: `More than one note matches: ${hits.map(e => e.text).join("; ")}. Which one?` }};
+      return {note:hits[0], all};
+    };
+    // Correcting a saved note ("I can do lunges again, change that note"): one reviewed edit of that note's words,
+    // checked against storage and undoable, instead of a delete and a second save.
+    if (c.action === "change" && window.RWMemory?.update) {
+      const found = memoryNoteFor(c.text);
+      if (found.fail) return found.fail;
+      const note = found.note, kind = c.kind || note.kind || "note";
+      if (note.text === c.newText && (note.kind || "note") === kind) return { ok: true, saved: false, text: `That note already reads "${note.text}".` };
+      if (found.all.some(e => e.id !== note.id && e.text.toLowerCase() === c.newText.toLowerCase())) return { ok: false, saved: false, text: `Coach memory already has "${c.newText}". Delete one of them instead.` };
+      const rows = [{label:"Note", before:note.text, after:c.newText}];
+      if ((note.kind || "note") !== kind) rows.push({label:"Kind", before:RWMemory.KINDS?.[note.kind] || note.kind || "Note", after:RWMemory.KINDS?.[kind] || kind});
+      await offerCoachChange(null, {title:"Change a Coach memory note", scopeLabel:"Coach memory", rows, reason:"Only this note changes."}, async () => {
+        const {_v, ...before} = note;
+        if (_v === 1) {
+          const now = RWMemory.normalize(coachLegacyNotes()).find(e => e.id === note.id);
+          if (!now || now.text !== note.text) return {ok:false, reason:"review-invalid", message:"That note changed. Ask again."};
+          const r = RWMemory.update(S.coachMemory, note.id, {text:c.newText, kind});
+          if (!r.ok) return {ok:false, message:"That note couldn't be changed."};
+          const prior = S.coachMemory; S.coachMemory = r.list;
+          try { await saveState(true); } catch { S.coachMemory = prior; return {ok:false, message:"That note couldn't be changed."}; }
+          const stored = await RWDB.get("kv", "state").catch(() => null);
+          if (!(stored?.coachMemory || []).some(e => e?.id === note.id && e.text === c.newText)) return {ok:false, reason:"unverified", message:"I couldn't verify the change. Check Settings › Coach memory."};
+          try { await window.RWMemoryClient?.updateMemory?.(note.id, {text:c.newText, kind}); } catch {}
+        } else {
+          const client = window.RWMemoryClient;
+          const now = (client?.getState?.().memories || []).find(e => e.id === note.id && e.status === "active");
+          if (!now || now.text !== note.text) return {ok:false, reason:"review-invalid", message:"That note changed. Ask again."};
+          const r = await client.updateMemory(note.id, {text:c.newText, kind}).catch(() => null);
+          if (!r?.ok || !(client.getState?.().memories || []).some(e => e.id === note.id && e.text === c.newText)) return {ok:false, reason:"unverified", message:"I couldn't verify the change. Check Settings › Coach memory."};
+        }
+        return {ok:true, message:`Coach memory now reads: "${c.newText}".`, undo:{type:"coachMemoryEdit", id:note.id, before:JSON.stringify(before), after:c.newText, v:_v}};
+      });
+      return { ok: true, saved: false, pending: true, text: `Prepared for review: change "${note.text}" to "${c.newText}".` };
+    }
+    if (c.action === "change") return { ok: false, saved: false, text: "Coach memory isn't available on this device, so nothing changed." };
+    if (c.action === "forget" && window.RWMemory?.remove) {
+      const found = memoryNoteFor(c.text);
+      if (found.fail) return found.fail;
+      const note = found.note;
       await offerCoachChange(null, {title:"Delete from Coach memory", scopeLabel:"Coach memory", rows:[{label:"Note", before:note.text, after:"Deleted"}]}, async () => {
         if (note._v === 1) {
           if (!RWMemory.normalize(coachLegacyNotes()).some(e => e.id === note.id)) return {ok:false, reason:"review-invalid", message:"That note changed. Ask again."};
@@ -23264,7 +23325,8 @@ async function coachExecuteUnifiedTool(name, rawArgs = {}) {
           if ((stored?.coachMemory || []).some(e => e?.id === note.id)) return {ok:false, reason:"unverified", message:"I couldn't verify the note was deleted. Check Settings › Coach memory."};
         }
         try { await window.RWMemoryClient?.deleteMemory?.(note.id); } catch {}
-        return {ok:true, message:`Deleted from Coach memory: “${note.text}”.`};
+        const {_v, ...kept} = note;
+        return {ok:true, message:`Deleted from Coach memory: “${note.text}”.`, undo:{type:"coachMemoryRestore", entry:JSON.stringify(kept), v:_v}};
       });
       return { ok: true, saved: false, pending: true, text: `Prepared for review: delete "${note.text}" from Coach memory.` };
     }
@@ -23281,11 +23343,15 @@ async function coachExecuteUnifiedTool(name, rawArgs = {}) {
     if (!H || typeof changeWater !== "function") return { ok: false, saved: false, text: "Hydration tracking unavailable." };
     // No unit said: the person's own water unit, the same one the Water card shows.
     if (!c.unit) c.unit = typeof waterMetric === "function" && waterMetric() ? "ml" : "oz";
-    const day = trainingDay();
+    // Another day's water when a date is given; a future day, or one older than the water history keeps, is refused.
+    const today = trainingDay(), day = c.date || today;
+    if (day > today) return { ok: false, saved: false, text: `${fmtDate(+parseYmd(day))} hasn't happened yet. Nothing changed.` };
+    if ((Date.parse(today + "T00:00:00Z") - Date.parse(day + "T00:00:00Z")) / 86400e3 > 365) return { ok: false, saved: false, text: "Water history goes back one year. Nothing changed." };
+    const dayLabel = day === today ? "today" : fmtDate(+parseYmd(day));
     if (c.action === "status") {
       const totalMl = H.total(WATER, day);
       const target = H.targetOf ? ` of ${H.fmt(H.targetOf(WATER), waterMetric())} target` : "";
-      return { ok: true, saved: false, text: `Hydration today: ${H.fmt ? H.fmt(totalMl, waterMetric()) : `${totalMl} ml`}${target}.` };
+      return { ok: true, saved: false, text: `Hydration ${day === today ? "today" : `on ${dayLabel}`}: ${H.fmt ? H.fmt(totalMl, waterMetric()) : `${totalMl} ml`}${target}.` };
     }
     if (c.action === "edit_last") {
       // Correct today's newest entry ("that was 12 oz, not 16"), keeping its time; storage must show the new amount.
@@ -23293,14 +23359,14 @@ async function coachExecuteUnifiedTool(name, rawArgs = {}) {
       let before = null;
       try { before = H.changeLast(WATER, day, ml).before; }
       catch (error) { return { ok: false, saved: false, text: `${error?.message || "That amount isn't allowed."} Nothing changed.` }; }
-      if (!before) return { ok: false, saved: false, text: "There’s no water logged today to correct. Nothing changed." };
+      if (!before) return { ok: false, saved: false, text: `There’s no water logged ${day === today ? "today" : `on ${dayLabel}`} to correct. Nothing changed.` };
       const amount = Math.round(ml);
       if (before.ml === amount) return { ok: true, saved: false, text: `Your last water entry is already ${H.fmt(amount, shown)}. Nothing changed.` };
       await changeWater(current => { const r = H.changeLast(H.clean(current), day, ml); return r.before?.id === before.id ? r.state : H.clean(current); });
       const row = Array.isArray(WATER?.days?.[day]) ? WATER.days[day].find(e => e?.id === before.id) : null;
       if (!row || row.ml !== amount) return { ok: false, saved: false, text: "Couldn't verify the water correction in storage. Nothing changed." };
       render();
-      return { ok: true, saved: true, text: `Changed your last water entry from ${H.fmt(before.ml, shown)} to ${H.fmt(amount, shown)}.` };
+      return { ok: true, saved: true, text: `Changed your last water entry${day === today ? "" : ` on ${dayLabel}`} from ${H.fmt(before.ml, shown)} to ${H.fmt(amount, shown)}.` };
     }
     if (c.action === "set_target" || c.action === "reset_target") {
       // The daily target is the person's own tracking goal, the same one the Water target sheet saves. Check the range
@@ -23325,19 +23391,20 @@ async function coachExecuteUnifiedTool(name, rawArgs = {}) {
       // reports a failed save with a toast, not an error, and an empty day has nothing to undo.
       let removed = null;
       await changeWater(current => { const r = H.undoLast(H.clean(current), day); removed = r.removed; return r.state; });
-      if (!removed) return { ok: false, saved: false, text: "There’s no water logged today to undo. Nothing changed." };
+      if (!removed) return { ok: false, saved: false, text: `There’s no water logged ${day === today ? "today" : `on ${dayLabel}`} to undo. Nothing changed.` };
       const still = Array.isArray(WATER?.days?.[day]) && WATER.days[day].some(e => e?.id === removed.id);
       if (still) return { ok: false, saved: false, text: "Couldn't verify the undo in storage. Nothing changed." };
       render();
-      return { ok: true, saved: true, text: `Undid the last water entry for today (${H.fmt ? H.fmt(removed.ml, waterMetric()) : `${removed.ml} ml`}).` };
+      return { ok: true, saved: true, text: `Undid the last water entry for ${dayLabel} (${H.fmt ? H.fmt(removed.ml, waterMetric()) : `${removed.ml} ml`}).` };
     }
     const ml = c.unit === "ml" ? Math.round(c.amount) : Math.round(c.amount * 29.5735);
     const id = uid();
-    await changeWater(current => H.add(current, day, ml, id, Date.now()));
+    // A past day's entry is stamped at that day's noon, so it sorts inside that day and never looks like today's.
+    await changeWater(current => H.add(current, day, ml, id, day === today ? Date.now() : +parseYmd(day) + 12 * 3600e3));
     const verified = Array.isArray(WATER?.days?.[day]) && WATER.days[day].some(e => e?.id === id);
     if (!verified) return { ok: false, saved: false, text: "Couldn't verify the hydration entry in storage." };
     render();
-    return { ok: true, saved: true, text: `Logged ${H.fmt ? H.fmt(ml, c.unit === "ml") : `${c.amount} ${c.unit}`} of water.` };
+    return { ok: true, saved: true, text: `Logged ${H.fmt ? H.fmt(ml, c.unit === "ml") : `${c.amount} ${c.unit}`} of water${day === today ? "" : ` on ${dayLabel}`}.` };
   }
 
   if (c.tool === "reminders") {
@@ -23425,6 +23492,131 @@ async function coachExecuteUnifiedTool(name, rawArgs = {}) {
     // How much Coach may change on its own is the person's call: the same reviewed settings change as "set my coaching
     // autonomy" in Settings (autonomy and auto-apply together, stale-checked, undoable), never a silent write.
     return coachSettingsChange({ changes: [{ key: "coachAutonomy", value: c.level }], summary: "How much Coach may change on its own." });
+  }
+
+  if (c.tool === "coach_analyze") {
+    const CI = window.RWCoachIntelligence;
+    if (!CI) return { ok: false, saved: false, text: "Coaching intelligence engine is unavailable." };
+    if (c.mode === "performance_review") {
+      const recs = Array.isArray(S?.coachRecommendations) ? S.coachRecommendations : [];
+      const analysis = CI.analyzePerformance({
+        sessions: Array.isArray(SESS) ? SESS : [],
+        units: S?.settings?.units || "lb",
+        plates: S?.settings?.plates || null,
+        recommendations: recs,
+      });
+      return { ok: true, saved: false, data: analysis, text: analysis.summary };
+    }
+    if (c.mode === "adapt_session") {
+      const p = typeof prog === "function" ? prog() : null;
+      const planned = p && typeof coachPlannedOn === "function" ? coachPlannedOn(p, typeof trainingDate === "function" ? trainingDate() : new Date())?.day : null;
+      const day = ACTIVE ? { name: ACTIVE.name || "Today's workout", items: (ACTIVE.exercises || []).filter(e => !e.skipped).map(e => ({ name: e.name, exId: e.exId, kind: e.kind, sets: (e.sets || []).length || 3, reps: e.reps || "8-10", rest: e.rest || 90 })) } : planned;
+      const mc = window.RWMemoryClient?.getState?.();
+      const memoryNotes = Array.isArray(mc?.memories) ? mc.memories.filter(m => m && m.status === "active") : [];
+      const aw = typeof coachWorkoutAwareness === "function" ? coachWorkoutAwareness(14) : null;
+      const catalog = typeof coachKnownExercises === "function" ? coachKnownExercises() : (Array.isArray(EX) ? EX : []);
+      const adapted = CI.adaptWorkoutForConstraints({
+        day,
+        availableMinutes: c.availableMinutes,
+        limitations: c.limitations || [],
+        unavailableEquipment: c.unavailableEquipment || [],
+        avoidExercises: S?.avoidExercises || [],
+        memoryNotes,
+        catalog,
+        missedWorkouts: aw?.summaryForCoach?.outstanding || [],
+      });
+      if (!adapted.ok) return { ok: false, saved: false, text: adapted.error || "Could not adapt workout." };
+      return { ok: true, saved: false, data: adapted, text: adapted.explanation };
+    }
+    if (c.mode === "plan_cardio") {
+      const watchHrHistory = (Array.isArray(SESS) ? SESS : []).slice(0, 15).flatMap(s =>
+        (s?.exercises || []).filter(e => e?.kind === "cardio").flatMap(e => (e.sets || []).map(z => Number(z?.hr)).filter(n => Number.isFinite(n) && n > 40))
+      );
+      const plan = CI.planCardioSession({
+        blocks: c.blocks || [],
+        maxMinutes: c.maxMinutes,
+        watchHrHistory,
+        targetDate: c.targetDate || "today",
+      });
+      if (!plan.ok) return { ok: false, saved: false, text: plan.error || "Could not plan cardio session." };
+      return { ok: true, saved: false, data: plan, text: plan.summary };
+    }
+    if (c.mode === "nutrition_review") {
+      const rev = CI.analyzeNutritionAndRecovery({
+        foodByDay: typeof FOOD === "object" && FOOD ? FOOD : {},
+        targets: typeof setTargets === "function" ? setTargets() : {},
+        waterState: typeof WATER !== "undefined" ? WATER : null,
+        sessions: Array.isArray(SESS) ? SESS : [],
+        days: c.days || 7,
+        todayYmd: typeof ymd === "function" ? ymd() : "",
+      });
+      return { ok: true, saved: false, data: rev, text: `${rev.summary}${rev.recommendations?.length ? " " + rev.recommendations.join(" ") : ""}`.trim() };
+    }
+    if (c.mode === "program_review") {
+      const p = typeof prog === "function" ? prog() : null;
+      const recs = Array.isArray(S?.coachDecisions) ? S.coachDecisions : (Array.isArray(S?.coachRecommendations) ? S.coachRecommendations : []);
+      const ev = CI.evaluateProgram({
+        program: p,
+        sessions: Array.isArray(SESS) ? SESS : [],
+        profile: S?.profile || {},
+        units: S?.settings?.units || "lb",
+        plates: S?.settings?.plates || null,
+        recommendations: recs,
+      });
+      if (!ev.ok) return { ok: false, saved: false, text: ev.error || "No active program to review." };
+      return { ok: true, saved: false, data: ev, text: ev.summary };
+    }
+    if (c.mode === "weekly_plan") {
+      const p = typeof prog === "function" ? prog() : null;
+      const block = p?.blocks?.[0] || null;
+      const aw = typeof coachWorkoutAwareness === "function" ? coachWorkoutAwareness(7) : null;
+      const todayD = typeof trainingDate === "function" ? trainingDate() : new Date();
+      const plan = CI.planWeeklyRecovery({
+        plannedDays: Array.isArray(block?.days) ? block.days : [],
+        missedWorkouts: aw?.summaryForCoach?.outstanding || [],
+        fatigueLevel: c.fatigueLevel || "normal",
+        todayDow: todayD.getDay(),
+      });
+      return { ok: true, saved: false, data: plan, text: plan.explanation };
+    }
+    if (c.mode === "weekly_review") {
+      const p = typeof prog === "function" ? prog() : null;
+      const aw = typeof coachWorkoutAwareness === "function" ? coachWorkoutAwareness(7) : null;
+      const recs = Array.isArray(S?.coachDecisions) ? S.coachDecisions : (Array.isArray(S?.coachRecommendations) ? S.coachRecommendations : []);
+      const review = CI.generateWeeklyReview({
+        program: p,
+        sessions: Array.isArray(SESS) ? SESS : [],
+        missedWorkouts: aw?.summaryForCoach?.outstanding || [],
+        foodByDay: typeof FOOD === "object" && FOOD ? FOOD : {},
+        targets: typeof setTargets === "function" ? setTargets() : {},
+        waterState: typeof WATER !== "undefined" ? WATER : null,
+        profile: S?.profile || {},
+        units: S?.settings?.units || "lb",
+        plates: S?.settings?.plates || null,
+        recommendations: recs,
+        todayYmd: typeof ymd === "function" ? ymd() : "",
+      });
+      return { ok: true, saved: false, data: review, text: review.summary };
+    }
+    if (c.mode === "decision_history") {
+      if (c.decision) {
+        S.coachDecisions = CI.recordDecision(S.coachDecisions, c.decision);
+        if (typeof saveState === "function") await saveState(true).catch(() => {});
+        const latest = S.coachDecisions.at(-1);
+        try { window.RWMemoryClient?.addMemory?.({ text: `${latest.topic}: ${latest.recommendation}`, category: "workout_change", source: "coach", channel: "tool" })?.catch?.(() => {}); } catch {}
+        return { ok: true, saved: true, data: latest, text: `Recorded coaching decision (${latest.topic}): ${latest.recommendation}.` };
+      }
+      const list = Array.isArray(S?.coachDecisions) ? S.coachDecisions : [];
+      return {
+        ok: true,
+        saved: false,
+        data: list.slice(-15),
+        text: list.length
+          ? `Recent coaching decisions (${list.length} on record): ${list.slice(-5).map(d => `${d.topic}: ${d.recommendation} [${d.outcome}]`).join(" | ")}`
+          : "No coaching decisions recorded yet.",
+      };
+    }
+    return { ok: false, saved: false, text: "Unsupported coaching analysis mode." };
   }
 
   if (c.tool === "batch") {
@@ -23725,6 +23917,7 @@ async function coachWriteNutritionTargets(expected,next){
 }
 // Runs the AI's action calls in order after its reply is saved. Each call's own messages are the only success claims.
 // An action that waits for a yes holds the rest until it's confirmed or cancelled, so each "yes" answers one review.
+let coachConfirmInFlight=null;
 let coachToolQueue=null;
 async function coachRunToolAction(c){
   if(c.tool==="food_log")await coachToolFoodLog(c);
@@ -24614,6 +24807,10 @@ async function confirmCoachChange(id, trusted=false) {
 async function confirmCoachChangeOnce(id, trusted=false) {
   const message = CHAT.find(m => m.change?.id === id), handler = coachChangeHandlers.get(id);
   if (!message || !handler) { toast("That suggestion has expired. Ask Coach again."); return {ok:false}; }
+  if (coachConfirmInFlight && !coachConfirmInFlight.settled) {
+    toast("An earlier change is still finishing or reconciling. Wait a moment before confirming another.");
+    return {ok:false, reason:"reconciling"};
+  }
   if (message.change.status !== "pending" || coachChangeBusy || message.change.rankedSubstitute&&!trusted) return {ok:false};
   // While a warning sign is held, no Coach change to the workout or plan is applied, whoever proposed it and whether or
   // not it adds training (a review card is the AI's legacy change path too). Finish and pause stay available on Train.
@@ -24630,13 +24827,69 @@ async function confirmCoachChangeOnce(id, trusted=false) {
     void trace.then(snapshot=>snapshot?.enabled&&RWDB.coachTroubleshooting("append",
       {epoch:snapshot.epoch,path:"Coach review",status,heard:"",reply},snapshot.scope)).catch(()=>{});
   };
+  const correlationId = `cc-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+  const approvedAt = Date.now();
+  const timing = { correlationId, approvedAt, execStartAt: approvedAt, persistEndAt: null, verifyEndAt: null, totalMs: null, mode: "normal", normalMs: null, recoveryMs: null };
+  message.change.timing = timing;
+  const timeoutMs = Number(window.__rwCoachConfirmTimeoutMs) > 0 ? Number(window.__rwCoachConfirmTimeoutMs) : 20000;
+  const abortController = typeof AbortController === "function" ? new AbortController() : null;
+  const inFlight = { id, correlationId, settled: false, timedOut: false, at: approvedAt };
+  coachConfirmInFlight = inFlight;
   coachChangeBusy = true;
   message.change.status = "saving";
   if (route() === "coach") render();
-  let result;
-  try { result = await handler.apply(id); }
-  catch (error) { console.warn("Coach change failed", error?.name || "error"); result = {ok:false, message:"The change couldn’t be written on this device."}; }
-  finally { coachChangeBusy = false; }
+  let result, timeoutId;
+  const applyPromise = Promise.resolve().then(() => handler.apply(id, { correlationId, signal: abortController?.signal }));
+  applyPromise.then(
+    lateResult => {
+      inFlight.settled = true;
+      if (coachConfirmInFlight === inFlight) coachConfirmInFlight = null;
+      if (!inFlight.timedOut) return;
+      coachChangeBusy = false;
+      const lateElapsedMs = Date.now() - approvedAt;
+      diagRecord("coach.confirm_late_settle", { op: "coach-change", correlationId, lateOk: !!lateResult?.ok, elapsedMs: lateElapsedMs });
+      if (lateResult?.ok) {
+        message.change.status = "reconciled";
+        if (lateResult.undo) message.change.undo = lateResult.undo;
+        void coachPost(null, `Earlier change (“${message.change.title}”) finished saving in the background. Check your workout or plan to confirm.`);
+      }
+    },
+    () => {
+      inFlight.settled = true;
+      if (coachConfirmInFlight === inFlight) coachConfirmInFlight = null;
+      if (inFlight.timedOut) {
+        coachChangeBusy = false;
+        diagRecord("coach.confirm_late_error", { op: "coach-change", correlationId, elapsedMs: Date.now() - approvedAt });
+      }
+    }
+  );
+  try {
+    result = await Promise.race([
+      applyPromise.then(r => {
+        if (!inFlight.timedOut) inFlight.settled = true;
+        return r;
+      }),
+      new Promise(resolve => {
+        timeoutId = setTimeout(() => {
+          inFlight.timedOut = true;
+          try { abortController?.abort("confirm_timeout"); } catch {}
+          diagRecord("coach.confirm_timeout", { op: "coach-change", correlationId, elapsedMs: Date.now() - approvedAt, class: "confirmed" });
+          resolve({ ok: false, reason: "timeout", message: "The change took too long to confirm. Check your workout or plan before trying again." });
+        }, timeoutMs);
+      }),
+    ]);
+  }
+  catch (error) {
+    inFlight.settled = true;
+    console.warn("Coach change failed", error?.name || "error");
+    result = {ok:false, message:"The change couldn’t be written on this device."};
+  }
+  finally {
+    clearTimeout(timeoutId);
+    if (!inFlight.timedOut && coachConfirmInFlight === inFlight) coachConfirmInFlight = null;
+    coachChangeBusy = false;
+    timing.persistEndAt = Date.now();
+  }
   // Verified action execution: a program change is read back from storage independently before Coach says "Saved".
   if (result?.ok && result.undo?.type === "program" && result.undo.programId) {
     let stored = null;
@@ -24652,6 +24905,10 @@ async function confirmCoachChangeOnce(id, trusted=false) {
     }
   }
   if (result?.ok) {
+    timing.verifyEndAt = Date.now();
+    timing.totalMs = timing.verifyEndAt - timing.approvedAt;
+    timing.mode = "normal";
+    timing.normalMs = timing.totalMs;
     message.change.status = "saved";
     if (coachCapture) coachCapture.saved = true;
     if (result.undo) message.change.undo = result.undo;
@@ -24664,8 +24921,14 @@ async function confirmCoachChangeOnce(id, trusted=false) {
     result.after?.();
     render();
   } else {
-    if(result?.reason==="unverified"){
-      noteIncident("save.unverified",{op:"coach-change",detail:"Readback did not verify the saved change."});
+    if(result?.reason==="unverified"||result?.reason==="timeout"){
+      timing.verifyEndAt = Date.now();
+      timing.totalMs = timing.verifyEndAt - timing.approvedAt;
+      if (result.reason === "timeout") {
+        timing.mode = "emergency_timeout";
+        timing.recoveryMs = timing.totalMs;
+      }
+      noteIncident(result.reason==="timeout"?"coach.confirm_timeout":"save.unverified",{op:"coach-change",detail:result.reason==="timeout"?"Confirmation timed out waiting for persistence.":"Readback did not verify the saved change."});
       message.change.status="unverified";
       coachChangeHandlers.delete(id);
       await coachPost(null,result.message||"I couldn’t verify the save. Check the records before trying again.");
@@ -24952,6 +25215,62 @@ async function coachActiveWrite(P,{lease}={}) {
     :{type:"active",before:P.expectedWorkout,after:applied}};
 }
 const COACH_UNDO = {
+  // A Coach memory note saved or deleted from chat can be taken back like any other reviewed Coach change: the note
+  // added is removed by its id, the note deleted comes back with its own id, and storage is read back either way.
+  async coachMemoryAdd(u) {
+    if (u.v === 2) {
+      const client = window.RWMemoryClient;
+      if (!client?.deleteMemory) return {ok:false, message:"Coach memory isn't available. Check Settings → Coach memory."};
+      await client.deleteMemory(u.id);
+      return (client.getState?.().memories || []).some(e => e?.id === u.id && e.status !== "deleted")
+        ? {ok:false, message:"I couldn't confirm that note was removed. Check Settings → Coach memory."}
+        : {ok:true, message:"That Coach memory note is removed."};
+    }
+    if (!RWMemory.normalize(S.coachMemory).some(e => e.id === u.id)) return {ok:false, message:"That note isn't in Coach memory anymore."};
+    const before = S.coachMemory; S.coachMemory = RWMemory.remove(S.coachMemory, u.id);
+    try { await saveState(true); } catch { S.coachMemory = before; return {ok:false, message:"That note couldn't be removed."}; }
+    const stored = await RWDB.get("kv", "state").catch(() => null);
+    if ((stored?.coachMemory || []).some(e => e?.id === u.id)) return {ok:false, message:"I couldn't confirm that note was removed. Check Settings → Coach memory."};
+    try { await window.RWMemoryClient?.deleteMemory?.(u.id); } catch {}
+    return {ok:true, message:"That Coach memory note is removed."};
+  },
+  async coachMemoryEdit(u) {
+    const before = JSON.parse(u.before), kind = before.kind || "note";
+    if (u.v === 2) {
+      const client = window.RWMemoryClient, now = (client?.getState?.().memories || []).find(e => e.id === u.id);
+      if (!now || now.text !== u.after) return {ok:false, message:"That note changed after Coach's edit. Check Settings → Coach memory."};
+      const r = await client.updateMemory(u.id, {text:before.text, kind}).catch(() => null);
+      return r?.ok && (client.getState?.().memories || []).some(e => e.id === u.id && e.text === before.text)
+        ? {ok:true, message:`That note reads "${before.text}" again.`} : {ok:false, message:"I couldn't put that note back. Check Settings → Coach memory."};
+    }
+    const now = RWMemory.normalize(S.coachMemory).find(e => e.id === u.id);
+    if (!now || now.text !== u.after) return {ok:false, message:"That note changed after Coach's edit. Check Settings → Coach memory."};
+    const r = RWMemory.update(S.coachMemory, u.id, {text:before.text, kind});
+    if (!r.ok) return {ok:false, message:"I couldn't put that note back."};
+    const prior = S.coachMemory; S.coachMemory = r.list;
+    try { await saveState(true); } catch { S.coachMemory = prior; return {ok:false, message:"I couldn't put that note back."}; }
+    const stored = await RWDB.get("kv", "state").catch(() => null);
+    if (!(stored?.coachMemory || []).some(e => e?.id === u.id && e.text === before.text)) return {ok:false, message:"I couldn't confirm that note was put back. Check Settings → Coach memory."};
+    try { await window.RWMemoryClient?.updateMemory?.(u.id, {text:before.text, kind}); } catch {}
+    return {ok:true, message:`That note reads "${before.text}" again.`};
+  },
+  async coachMemoryRestore(u) {
+
+    const entry = JSON.parse(u.entry);
+    if (u.v === 2) {
+      const r = await window.RWMemoryClient?.addMemory?.({...entry, source:entry.source || "coach"}).catch(() => null);
+      return r?.ok ? {ok:true, message:`“${entry.text}” is back in Coach memory.`} : {ok:false, message:"I couldn't put that note back. Check Settings → Coach memory."};
+    }
+    const list = RWMemory.normalize(S.coachMemory);
+    if (list.some(e => e.id === entry.id || e.text.toLowerCase() === String(entry.text || "").toLowerCase())) return {ok:false, message:"That note is already in Coach memory."};
+    if (list.length >= 40) return {ok:false, message:"Coach memory is full (40 notes). Delete one in Settings → Coach memory first."};
+    const before = S.coachMemory; S.coachMemory = RWMemory.normalize([...list, entry]);
+    try { await saveState(true); } catch { S.coachMemory = before; return {ok:false, message:"That note couldn't be put back."}; }
+    const stored = await RWDB.get("kv", "state").catch(() => null);
+    if (!(stored?.coachMemory || []).some(e => e?.id === entry.id)) return {ok:false, message:"I couldn't confirm that note came back. Check Settings → Coach memory."};
+    try { await window.RWMemoryClient?.addMemory?.({id:entry.id, text:entry.text, kind:entry.kind, source:entry.source || "coach", ...(entry.until ? {until:entry.until, scope:"temporary"} : {scope:"permanent"})}); } catch {}
+    return {ok:true, message:`“${entry.text}” is back in Coach memory.`};
+  },
   async coachFoodEdit(u) {
     const r = await RWDB.replaceFoodEntry(u.day, u.id, u.after, JSON.parse(u.before));
     if (Array.isArray(r?.meals)) { FOOD[u.day] = r.meals; if (route() === "fuel") render(); }
@@ -27908,7 +28227,9 @@ async function coachRunCompoundNext(){
 const coachAskingOnly=q=>{const t=String(q||"").trim().toLowerCase().replace(/[’]/g,"'").replace(/^(?:ok|okay|so|hey|coach)[, ]+/,"");
   return /^(?:should|shall|is|are|was|were|does|how|what|why|when|which|who)\b/.test(t)&&!/\b(?:can you|could you|would you|will you)\b/.test(t);};
 async function coachChangeTurn(q, stage = "all") {
-  const parts=!coachCapture&&!coachReplay&&stage!=="answers"&&!pendingCoachChange()?splitCoachCompound(q):null;
+  // When AI is online, compound multi-intent requests go to unified AI tools (beyondrep_batch)
+  // rather than being fragmented by the offline regex splitter.
+  const parts=!cloudCoachUsable()&&!coachCapture&&!coachReplay&&stage!=="answers"&&!pendingCoachChange()?splitCoachCompound(q):null;
   // The paired phase editors already review and commit both routines together.
   // Keep that transaction intact when the generic multi-change splitter recognizes its wording.
   if(!parts||RWCoachActions.parseActivePhaseRoutineBundle(q)||RWCoachActions.parseFuturePhaseRoutineBundle(q)||

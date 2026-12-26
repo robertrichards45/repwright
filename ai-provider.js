@@ -44,6 +44,25 @@ function openAIInput(messages) {
   }));
 }
 
+// Context-sensitive dialogue response budgeting: keeps routine turns lean (950 tokens) while giving
+// complex planning, weekly reviews, and multi-step tool turns sufficient headroom (2200 tokens)
+// without blindly inflating token limits across every request.
+function computeDialogueMaxTokens(messages, { strong = false, unifiedTools = false } = {}) {
+  const list = Array.isArray(messages) ? messages : [];
+  const lastUser = [...list].reverse().find(m => m && m.role === "user");
+  const content = typeof lastUser?.content === "string" ? lastUser.content.trim() : "";
+  const len = content.length;
+  const lower = content.toLowerCase();
+  const isComplexTopic = strong || len >= 240 ||
+    lower.includes("program") || lower.includes("weekly review") || lower.includes("plan") ||
+    lower.includes("reorganize") || lower.includes("progression") || lower.includes("nutrition") ||
+    lower.includes("analyze") || lower.includes("analysis");
+  if (isComplexTopic) return 2200;
+  if (len <= 120 && !unifiedTools && list.length <= 4) return 950;
+  if (len <= 100 && !lower.includes("and") && !lower.includes("also")) return 950;
+  return 1500;
+}
+
 async function requestCompletion(provider, {system, messages, maxTokens, json = false, tools = null, onUsage, timeoutMs = 50000}, request = fetch) {
   const headers = {"Content-Type":"application/json"};
   let body;
@@ -102,11 +121,13 @@ async function requestCompletion(provider, {system, messages, maxTokens, json = 
         text = `${text ? text + "\n" : ""}\`\`\`beyondrep-tools\n${JSON.stringify(nativeCalls)}\n\`\`\``;
       }
     } else if (provider.name === "anthropic" && Array.isArray(result?.content)) {
-      text = result.content.filter(part => part.type === "text" && typeof part.text === "string").map(part => part.text).join("\n");
+      if (result.stop_reason !== "max_tokens") {
+        text = result.content.filter(part => part.type === "text" && typeof part.text === "string").map(part => part.text).join("\n");
+      }
     }
     status = text.trim() ? "completed" : "incomplete";
     if (status === "incomplete") {
-      const incompleteReason = String(result?.incomplete_details?.reason || result?.incomplete_reason || "unknown").slice(0, 60);
+      const incompleteReason = String(result?.incomplete_details?.reason || result?.incomplete_reason || (result?.stop_reason === "max_tokens" ? "max_tokens" : "unknown")).slice(0, 60);
       throw Object.assign(new ProviderError("The AI provider didn’t return a complete answer. Try a shorter request."), { incompleteReason });
     }
     return text;
@@ -148,4 +169,4 @@ async function completeForFeature(provider, feature, options, request = fetch, e
   }
 }
 
-module.exports = { selectProvider, requestCompletion, completeForFeature, modelFor, modelRegistry, MODEL_ROLES, ProviderError };
+module.exports = { selectProvider, requestCompletion, computeDialogueMaxTokens, completeForFeature, modelFor, modelRegistry, MODEL_ROLES, ProviderError };
