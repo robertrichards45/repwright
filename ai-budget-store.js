@@ -175,11 +175,28 @@ function createFileBudgetStore(filePath) {
   }
 
   function snapshot(period) {
-    try { loadDisk({ failClosed: true }); } catch {
-      return { period, heldMicros: 0, settledMicros: 0, totalMicros: 0, totalUsd: 0, paused: true, unreadable: true, accountCount: 0 };
+    let g = null, accountCount = 0;
+    if (filePath && path.isAbsolute(filePath)) {
+      try {
+        const rawText = fs.readFileSync(filePath, "utf8");
+        const raw = JSON.parse(rawText);
+        if (!raw || typeof raw !== "object" || !raw.periods || typeof raw.periods !== "object") {
+          return { period, heldMicros: 0, settledMicros: 0, totalMicros: 0, totalUsd: 0, paused: true, unreadable: true, accountCount: 0 };
+        }
+        const diskP = raw.periods[period];
+        g = diskP?.global || { held: 0, settled: 0, paused: false };
+        accountCount = diskP?.accounts ? Object.keys(diskP.accounts).length : 0;
+      } catch (err) {
+        if (!err || err.code !== "ENOENT") {
+          return { period, heldMicros: 0, settledMicros: 0, totalMicros: 0, totalUsd: 0, paused: true, unreadable: true, accountCount: 0 };
+        }
+      }
     }
-    const p = periods.get(period);
-    const g = p?.global || { held: 0, settled: 0, paused: false };
+    if (!g) {
+      const p = periods.get(period);
+      g = p?.global || { held: 0, settled: 0, paused: false };
+      accountCount = p ? p.accounts.size : 0;
+    }
     return {
       period,
       heldMicros: g.held,
@@ -187,7 +204,7 @@ function createFileBudgetStore(filePath) {
       totalMicros: g.held + g.settled,
       totalUsd: Number(((g.held + g.settled) / MICROS_PER_USD).toFixed(4)),
       paused: !!g.paused,
-      accountCount: p ? p.accounts.size : 0,
+      accountCount,
     };
   }
 
