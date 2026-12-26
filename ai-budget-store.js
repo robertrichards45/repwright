@@ -63,22 +63,65 @@ function createMemoryBudgetStore() {
 function createFileBudgetStore(filePath) {
   const periods = new Map();
   let queue = Promise.resolve();
+  const lockPath = filePath && path.isAbsolute(filePath) ? `${filePath}.lock` : "";
 
-  function loadDisk() {
-    if (!filePath || !path.isAbsolute(filePath)) return;
-    try {
-      const raw = JSON.parse(fs.readFileSync(filePath, "utf8"));
-      if (raw && typeof raw === "object" && raw.periods && typeof raw.periods === "object") {
-        periods.clear();
-        for (const [k, v] of Object.entries(raw.periods)) {
-          periods.set(k, {
-            global: v.global || null,
-            accounts: new Map(Object.entries(v.accounts || {})),
-            reservations: new Map(Object.entries(v.reservations || {})),
-          });
-        }
+  function acquireDiskLock() {
+    if (!lockPath) return null;
+    fs.mkdirSync(path.dirname(lockPath), { recursive: true, mode: 0o700 });
+    const deadline = Date.now() + 600;
+    while (true) {
+      try {
+        const fd = fs.openSync(lockPath, "wx", 0o600);
+        fs.writeFileSync(fd, `${process.pid}:${Date.now()}`);
+        return fd;
+      } catch (err) {
+        if (err && err.code !== "EEXIST") throw Object.assign(new Error("budget_lock_unavailable"), { code: "BUDGET_LOCK_UNAVAILABLE" });
+        try {
+          const st = fs.statSync(lockPath);
+          if (Date.now() - st.mtimeMs > 15000) fs.unlinkSync(lockPath);
+        } catch {}
+        if (Date.now() >= deadline) throw Object.assign(new Error("budget_lock_unavailable"), { code: "BUDGET_LOCK_UNAVAILABLE" });
+        const pauseUntil = Date.now() + 15;
+        while (Date.now() < pauseUntil) {}
       }
-    } catch {}
+    }
+  }
+
+  function releaseDiskLock(fd) {
+    if (fd == null) return;
+    try { fs.closeSync(fd); } catch {}
+    try { fs.unlinkSync(lockPath); } catch {}
+  }
+
+  function loadDisk({ failClosed = true } = {}) {
+    if (!filePath || !path.isAbsolute(filePath)) return;
+    let rawText;
+    try {
+      rawText = fs.readFileSync(filePath, "utf8");
+    } catch (err) {
+      if (err && err.code === "ENOENT") return;
+      if (failClosed) throw Object.assign(new Error("budget_ledger_unreadable"), { code: "BUDGET_LEDGER_UNREADABLE" });
+      return;
+    }
+    let raw;
+    try {
+      raw = JSON.parse(rawText);
+    } catch {
+      if (failClosed) throw Object.assign(new Error("budget_ledger_corrupt"), { code: "BUDGET_LEDGER_CORRUPT" });
+      return;
+    }
+    if (raw && typeof raw === "object" && raw.periods && typeof raw.periods === "object") {
+      periods.clear();
+      for (const [k, v] of Object.entries(raw.periods)) {
+        periods.set(k, {
+          global: v.global || null,
+          accounts: new Map(Object.entries(v.accounts || {})),
+          reservations: new Map(Object.entries(v.reservations || {})),
+        });
+      }
+    } else if (failClosed) {
+      throw Object.assign(new Error("budget_ledger_invalid"), { code: "BUDGET_LEDGER_INVALID" });
+    }
   }
 
   function saveDisk() {
@@ -92,12 +135,12 @@ function createFileBudgetStore(filePath) {
         reservations: Object.fromEntries(p.reservations.entries()),
       };
     }
-    const tmp = `${filePath}.${process.pid}.tmp`;
+    const tmp = `${filePath}.${process.pid}.${Date.now()}.tmp`;
     fs.writeFileSync(tmp, JSON.stringify(serialized), { mode: 0o600 });
     fs.renameSync(tmp, filePath);
   }
 
-  loadDisk();
+  loadDisk({ failClosed: false });
 
   function getPeriod(period) {
     if (!periods.has(period)) {
@@ -108,26 +151,33 @@ function createFileBudgetStore(filePath) {
 
   async function transact(period, fn) {
     const run = queue.then(async () => {
-      loadDisk();
-      const p = getPeriod(period);
-      const tx = {
-        getGlobal: async () => (p.global ? { ...p.global } : null),
-        putGlobal: async val => { p.global = { ...val }; },
-        getAccount: async actor => (p.accounts.has(actor) ? { ...p.accounts.get(actor) } : null),
-        putAccount: async (actor, val) => { p.accounts.set(actor, { ...val }); },
-        getReservation: async (actor, op) => (p.reservations.get(`${actor}:${op}`) ? { ...p.reservations.get(`${actor}:${op}`) } : null),
-        putReservation: async (actor, op, val) => { p.reservations.set(`${actor}:${op}`, { ...val }); },
-      };
-      const result = await fn(tx);
-      saveDisk();
-      return result;
+      const fd = acquireDiskLock();
+      try {
+        loadDisk({ failClosed: true });
+        const p = getPeriod(period);
+        const tx = {
+          getGlobal: async () => (p.global ? { ...p.global } : null),
+          putGlobal: async val => { p.global = { ...val }; },
+          getAccount: async actor => (p.accounts.has(actor) ? { ...p.accounts.get(actor) } : null),
+          putAccount: async (actor, val) => { p.accounts.set(actor, { ...val }); },
+          getReservation: async (actor, op) => (p.reservations.get(`${actor}:${op}`) ? { ...p.reservations.get(`${actor}:${op}`) } : null),
+          putReservation: async (actor, op, val) => { p.reservations.set(`${actor}:${op}`, { ...val }); },
+        };
+        const result = await fn(tx);
+        saveDisk();
+        return result;
+      } finally {
+        releaseDiskLock(fd);
+      }
     });
     queue = run.catch(() => {});
     return run;
   }
 
   function snapshot(period) {
-    loadDisk();
+    try { loadDisk({ failClosed: true }); } catch {
+      return { period, heldMicros: 0, settledMicros: 0, totalMicros: 0, totalUsd: 0, paused: true, unreadable: true, accountCount: 0 };
+    }
     const p = periods.get(period);
     const g = p?.global || { held: 0, settled: 0, paused: false };
     return {

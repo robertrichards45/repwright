@@ -337,6 +337,8 @@
     limitations = [],
     unavailableEquipment = [],
     avoidExercises = [],
+    rejectedExercises = [],
+    scope = "today",
     memoryNotes = [],
     catalog = [],
     missedWorkouts = [],
@@ -344,9 +346,13 @@
     if (!day || !Array.isArray(day.items) || !day.items.length) {
       return { ok: false, error: "No planned or active workout day provided to adapt." };
     }
+    const cleanScope = scope === "program" ? "program" : "today";
     const lims = (Array.isArray(limitations) ? limitations : [limitations]).filter(Boolean).map(String);
     const unavail = new Set((Array.isArray(unavailableEquipment) ? unavailableEquipment : [unavailableEquipment]).filter(Boolean).map(normalizeText));
-    const avoidSet = new Set((Array.isArray(avoidExercises) ? avoidExercises : []).map(normalizeText));
+    const avoidSet = new Set([
+      ...(Array.isArray(avoidExercises) ? avoidExercises : []),
+      ...(Array.isArray(rejectedExercises) ? rejectedExercises : []),
+    ].map(normalizeText).filter(Boolean));
     const memoryRestrictionText = (Array.isArray(memoryNotes) ? memoryNotes : [])
       .filter(n => n && ["restriction", "exercise_dislike", "injury", "limitation"].includes(String(n.category || n.kind || "restriction")))
       .map(n => normalizeText(n.text || n))
@@ -374,13 +380,13 @@
 
       if (replacement) {
         const repName = replacement.n || replacement.name;
-        substitutions.push({ from: it.name, to: repName, reason: check.reason });
-        operations.push({ op: "replace", from: it.name, to: repName, reason: check.reason });
+        substitutions.push({ from: it.name, to: repName, scope: cleanScope, reason: check.reason });
+        operations.push({ op: "replace", from: it.name, to: repName, scope: cleanScope, reason: check.reason });
         usedNames.add(normalizeText(repName));
         working[i] = { ...it, name: repName, ex: repName, exId: replacement.id || it.exId };
       } else {
-        substitutions.push({ from: it.name, to: null, reason: `${check.reason} (removed; no safe catalog match)` });
-        operations.push({ op: "remove", exercise: it.name, reason: check.reason });
+        substitutions.push({ from: it.name, to: null, scope: cleanScope, reason: `${check.reason} (removed; no safe catalog match)` });
+        operations.push({ op: "remove", exercise: it.name, scope: cleanScope, reason: check.reason });
         working[i] = null;
       }
     }
