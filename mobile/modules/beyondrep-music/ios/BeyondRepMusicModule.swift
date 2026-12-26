@@ -9,6 +9,8 @@ import UIKit
 public class BeyondRepMusicModule: Module {
   private var player: MPMusicPlayerController { MPMusicPlayerController.systemMusicPlayer }
   private var otherAudioObserver: NSObjectProtocol?
+  private var routeChangeObserver: NSObjectProtocol?
+  private var interruptionObserver: NSObjectProtocol?
 
   // The best installed voice for the phone's English (an enhanced or premium voice if the person downloaded one).
   private static func coachVoice() -> AVSpeechSynthesisVoice? {
@@ -86,23 +88,62 @@ public class BeyondRepMusicModule: Module {
       job.queue.asyncAfter(deadline: .now() + 6) { job.finish(false) }
     }.runOnQueue(.main)
 
-    Events("onOtherAudio")
+    Events("onOtherAudio", "onAudioRouteChange", "onAudioInterruption")
     OnStartObserving {
-      guard self.otherAudioObserver == nil else { return }
-      self.otherAudioObserver = NotificationCenter.default.addObserver(
-        forName: AVAudioSession.silenceSecondaryAudioHintNotification, object: nil, queue: .main
-      ) { [weak self] note in
-        var other = AVAudioSession.sharedInstance().isOtherAudioPlaying
-        if let raw = note.userInfo?[AVAudioSessionSilenceSecondaryAudioHintTypeKey] as? UInt,
-           let type = AVAudioSession.SilenceSecondaryAudioHintType(rawValue: raw) {
-          other = type == .begin
+      if self.otherAudioObserver == nil {
+        self.otherAudioObserver = NotificationCenter.default.addObserver(
+          forName: AVAudioSession.silenceSecondaryAudioHintNotification, object: nil, queue: .main
+        ) { [weak self] note in
+          var other = AVAudioSession.sharedInstance().isOtherAudioPlaying
+          if let raw = note.userInfo?[AVAudioSessionSilenceSecondaryAudioHintTypeKey] as? UInt,
+             let type = AVAudioSession.SilenceSecondaryAudioHintType(rawValue: raw) {
+            other = type == .begin
+          }
+          self?.sendEvent("onOtherAudio", ["other": other])
         }
-        self?.sendEvent("onOtherAudio", ["other": other])
+      }
+      if self.routeChangeObserver == nil {
+        self.routeChangeObserver = NotificationCenter.default.addObserver(
+          forName: AVAudioSession.routeChangeNotification, object: nil, queue: .main
+        ) { [weak self] note in
+          let rawReason = note.userInfo?[AVAudioSessionRouteChangeReasonKey] as? UInt ?? 0
+          let reason = AVAudioSession.RouteChangeReason(rawValue: rawReason)
+          let outputs = AVAudioSession.sharedInstance().currentRoute.outputs
+          let hasBluetooth = outputs.contains { [.bluetoothA2DP, .bluetoothHFP, .bluetoothLE].contains($0.portType) }
+          let port = outputs.first?.portType.rawValue ?? "unknown"
+          let reasonLabel: String
+          switch reason {
+          case .newDeviceAvailable: reasonLabel = "new_device"
+          case .oldDeviceUnavailable: reasonLabel = "device_unavailable"
+          case .categoryChange: reasonLabel = "category_change"
+          case .override: reasonLabel = "override"
+          default: reasonLabel = "other"
+          }
+          self?.sendEvent("onAudioRouteChange", ["reason": reasonLabel, "hasBluetooth": hasBluetooth, "outputPort": port])
+        }
+      }
+      if self.interruptionObserver == nil {
+        self.interruptionObserver = NotificationCenter.default.addObserver(
+          forName: AVAudioSession.interruptionNotification, object: nil, queue: .main
+        ) { [weak self] note in
+          guard let rawType = note.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt,
+                let type = AVAudioSession.InterruptionType(rawValue: rawType) else { return }
+          let rawOpts = note.userInfo?[AVAudioSessionInterruptionOptionKey] as? UInt ?? 0
+          let shouldResume = AVAudioSession.InterruptionOptions(rawValue: rawOpts).contains(.shouldResume)
+          self?.sendEvent("onAudioInterruption", [
+            "type": type == .began ? "began" : "ended",
+            "shouldResume": type == .ended ? shouldResume : false,
+          ])
+        }
       }
     }
     OnStopObserving {
       if let observer = self.otherAudioObserver { NotificationCenter.default.removeObserver(observer) }
+      if let observer = self.routeChangeObserver { NotificationCenter.default.removeObserver(observer) }
+      if let observer = self.interruptionObserver { NotificationCenter.default.removeObserver(observer) }
       self.otherAudioObserver = nil
+      self.routeChangeObserver = nil
+      self.interruptionObserver = nil
     }
 
     AsyncFunction("command") { (action: String, kind: String, term: String) -> [String: Any] in

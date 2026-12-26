@@ -6,20 +6,30 @@
   "use strict";
 
   const STATES = Object.freeze({
+    DISABLED: "disabled",
     IDLE: "idle",
     WAKE_LISTENING: "wake_listening",
     DICTATING: "dictating",
+    PROCESSING: "processing",
     LIVE_VOICE: "live_voice",
     SPEAKING_CUE: "speaking_cue",
+    RECONNECTING: "reconnecting",
+    RECOVERING: "recovering",
     INTERRUPTED: "interrupted",
     SUSPENDED: "suspended",
+    FAILED: "failed",
   });
 
   const PRIORITY = Object.freeze({
+    disabled: 0,
     idle: 0,
+    failed: 0,
     wake_listening: 1,
     speaking_cue: 2,
+    processing: 3,
     dictating: 3,
+    reconnecting: 4,
+    recovering: 4,
     live_voice: 4,
     interrupted: 5,
     suspended: 5,
@@ -34,6 +44,12 @@
 
     let state = STATES.IDLE;
     let owner = null;
+    let sessionSeq = 0;
+    let activeSessionId = 0;
+    let isSpeaking = false;
+    let lastRouteAt = 0;
+    let lastRecoverAt = 0;
+    const recentTransitions = [];
     let previousStateBeforeInterrupt = null;
     let musicDucked = false;
     let musicAdapter = options.musicAdapter || null;
@@ -46,6 +62,13 @@
     let speakingWatchdog = null;
     const dictatingTimeoutMs = Number.isFinite(options.dictatingTimeoutMs) ? options.dictatingTimeoutMs : 30000;
     const speakingTimeoutMs = Number.isFinite(options.speakingTimeoutMs) ? options.speakingTimeoutMs : 45000;
+    const routeDebounceMs = Number.isFinite(options.routeDebounceMs) ? options.routeDebounceMs : 500;
+    const recoverCooldownMs = Number.isFinite(options.recoverCooldownMs) ? options.recoverCooldownMs : 400;
+
+    function recordTransition(event, from, to, extra = {}) {
+      recentTransitions.push({ at: now(), event, from, to, sessionId: activeSessionId, owner, ...extra });
+      if (recentTransitions.length > 30) recentTransitions.shift();
+    }
 
     function clearWatchdogs() {
       if (stateWatchdog) { clearTimeout(stateWatchdog); stateWatchdog = null; }
@@ -61,17 +84,23 @@
       interruptions: 0,
       recoveries: 0,
       conflictsPrevented: 0,
+      staleCallbacksBlocked: 0,
+      duplicateRoutesCoalesced: 0,
     };
 
     function snapshot() {
       return {
         state,
         owner,
+        sessionId: activeSessionId,
+        isSpeaking,
+        canTriggerWake: !isSpeaking && (state === STATES.IDLE || state === STATES.WAKE_LISTENING),
         musicDucked,
         savedVolume,
         route: { ...route },
         interruptionReason,
         retryAttempt,
+        recentTransitions: recentTransitions.slice(-10),
         metrics: {
           ...metrics,
           avgWakeToMicMs: metrics.wakeToMicMs.length
@@ -155,11 +184,19 @@
         }
       }
 
+      if (nextState === STATES.WAKE_LISTENING && isSpeaking && !force) {
+        metrics.conflictsPrevented++;
+        return { ok: false, reason: "self_speech_active", currentOwner: owner, currentState: state };
+      }
+
       const prevState = state;
       const prevOwner = owner;
+      const nextSessionId = ++sessionSeq;
+      activeSessionId = nextSessionId;
       state = nextState;
       owner = nextOwner;
       metrics.transitions++;
+      recordTransition("acquired", prevState, nextState, { prevOwner });
 
       if (duck || nextState === STATES.SPEAKING_CUE || nextState === STATES.LIVE_VOICE) {
         duckMusic(nextState);
@@ -168,61 +205,79 @@
         restoreMusic("wake_listening");
       }
 
-      emit("acquired", { prevState, prevOwner, state, owner });
+      emit("acquired", { prevState, prevOwner, state, owner, sessionId: nextSessionId });
       if (stateWatchdog) { clearTimeout(stateWatchdog); stateWatchdog = null; }
       if ((state === STATES.DICTATING || state === STATES.SPEAKING_CUE) && dictatingTimeoutMs > 0) {
         const expectedOwner = owner;
+        const expectedSessionId = nextSessionId;
         stateWatchdog = setTimeout(() => {
           stateWatchdog = null;
-          if (owner === expectedOwner && (state === STATES.DICTATING || state === STATES.SPEAKING_CUE)) {
-            release(expectedOwner, { restore: true });
-            emit("state_watchdog_recovered", { owner: expectedOwner });
+          if (owner === expectedOwner && activeSessionId === expectedSessionId && (state === STATES.DICTATING || state === STATES.SPEAKING_CUE)) {
+            release(expectedOwner, { restore: true, sessionId: expectedSessionId });
+            emit("state_watchdog_recovered", { owner: expectedOwner, sessionId: expectedSessionId });
           }
         }, dictatingTimeoutMs);
         stateWatchdog.unref?.();
       }
-      return { ok: true, state, owner, prevState, prevOwner };
+      return { ok: true, state, owner, sessionId: nextSessionId, prevState, prevOwner };
     }
 
-    function release(releasingOwner, { restore = true } = {}) {
+    function release(releasingOwner, { restore = true, sessionId = null } = {}) {
+      if (sessionId != null && sessionId !== activeSessionId) {
+        metrics.staleCallbacksBlocked++;
+        return { ok: false, reason: "stale_session", activeSessionId };
+      }
       if (owner && releasingOwner && owner !== releasingOwner) {
         return { ok: false, reason: "not_owner", currentOwner: owner };
       }
       clearWatchdogs();
       const prevState = state;
       const prevOwner = owner;
+      isSpeaking = false;
       state = STATES.IDLE;
       owner = null;
       metrics.transitions++;
+      recordTransition("released", prevState, STATES.IDLE, { prevOwner });
       if (restore && musicDucked) restoreMusic("released");
       emit("released", { prevState, prevOwner, state });
       return { ok: true, prevState, prevOwner };
     }
 
-    function beginSpeaking(speakingOwner) {
+    function beginSpeaking(speakingOwner, { sessionId = null } = {}) {
+      if (sessionId != null && sessionId !== activeSessionId) {
+        metrics.staleCallbacksBlocked++;
+        return false;
+      }
       if (owner && speakingOwner && owner !== speakingOwner) return false;
+      isSpeaking = true;
       duckMusic("speaking");
       if (speakingWatchdog) { clearTimeout(speakingWatchdog); speakingWatchdog = null; }
       if (speakingTimeoutMs > 0) {
         const expectedOwner = speakingOwner || owner;
+        const expectedSessionId = activeSessionId;
         speakingWatchdog = setTimeout(() => {
           speakingWatchdog = null;
-          if (musicDucked) {
-            endSpeaking(expectedOwner);
-            emit("speaking_watchdog_recovered", { owner: expectedOwner });
+          if (musicDucked && activeSessionId === expectedSessionId) {
+            endSpeaking(expectedOwner, { sessionId: expectedSessionId });
+            emit("speaking_watchdog_recovered", { owner: expectedOwner, sessionId: expectedSessionId });
           }
         }, speakingTimeoutMs);
         speakingWatchdog.unref?.();
       }
-      emit("speaking_started", { owner: speakingOwner || owner });
+      emit("speaking_started", { owner: speakingOwner || owner, sessionId: activeSessionId });
       return true;
     }
 
-    function endSpeaking(speakingOwner, { keepDucked = false } = {}) {
+    function endSpeaking(speakingOwner, { keepDucked = false, sessionId = null } = {}) {
+      if (sessionId != null && sessionId !== activeSessionId) {
+        metrics.staleCallbacksBlocked++;
+        return false;
+      }
       if (owner && speakingOwner && owner !== speakingOwner) return false;
+      isSpeaking = false;
       if (speakingWatchdog) { clearTimeout(speakingWatchdog); speakingWatchdog = null; }
       if (!keepDucked) restoreMusic("speaking_ended");
-      emit("speaking_ended", { owner: speakingOwner || owner });
+      emit("speaking_ended", { owner: speakingOwner || owner, sessionId: activeSessionId });
       return true;
     }
 
@@ -242,15 +297,23 @@
       return snapshot();
     }
 
-    function recover({ resumeState = null, nextOwner = null } = {}) {
+    function recover({ resumeState = null, nextOwner = null, force = false } = {}) {
       clearTimeout(retryTimer);
       retryTimer = null;
-      if (state !== STATES.INTERRUPTED && state !== STATES.SUSPENDED) {
+      if (state !== STATES.INTERRUPTED && state !== STATES.SUSPENDED && state !== STATES.FAILED) {
         return { ok: true, state, recovered: false };
       }
+      const t = now();
+      if (!force && lastRecoverAt > 0 && (t - lastRecoverAt) < recoverCooldownMs) {
+        return { ok: true, state, recovered: false, coalesced: true };
+      }
+      lastRecoverAt = t;
+      const prevState = state;
       const target = resumeState && VALID_STATES.has(resumeState)
         ? resumeState
         : (previousStateBeforeInterrupt === STATES.WAKE_LISTENING ? STATES.WAKE_LISTENING : STATES.IDLE);
+      activeSessionId = ++sessionSeq;
+      isSpeaking = false;
       state = target;
       owner = target === STATES.IDLE ? null : (nextOwner || owner);
       interruptionReason = null;
@@ -258,8 +321,9 @@
       retryAttempt = 0;
       metrics.recoveries++;
       metrics.transitions++;
-      emit("recovered", { state, owner });
-      return { ok: true, state, recovered: true };
+      recordTransition("recovered", prevState, target);
+      emit("recovered", { state, owner, sessionId: activeSessionId });
+      return { ok: true, state, owner, sessionId: activeSessionId, recovered: true };
     }
 
     function scheduleRetry(fn, { baseMs = 600, maxMs = 15000, maxAttempts = 5 } = {}) {
@@ -286,11 +350,25 @@
 
     function setRoute(nextRoute = {}) {
       const prev = { ...route };
-      route = {
+      const normalized = {
         kind: String(nextRoute.kind || "speaker"),
         bluetooth: nextRoute.bluetooth === true,
         label: String(nextRoute.label || nextRoute.kind || "default"),
       };
+      const t = now();
+      if (
+        prev.kind === normalized.kind &&
+        prev.bluetooth === normalized.bluetooth &&
+        prev.label === normalized.label &&
+        lastRouteAt > 0 &&
+        (t - lastRouteAt) < routeDebounceMs
+      ) {
+        metrics.duplicateRoutesCoalesced++;
+        return { ...route, coalesced: true };
+      }
+      lastRouteAt = t;
+      route = normalized;
+      recordTransition("route_changed", state, state, { route: normalized });
       emit("route_changed", { prev, route: { ...route } });
       return { ...route };
     }
