@@ -1,7 +1,6 @@
 # BeyondRep requirements reconciliation
 
-Baseline: local `main` at `cee9b1c8` plus the batch described below; last hosted-verified commit on `main` is `1bf45a20`
-(`BeyondRep full browser acceptance` 50706121694: success). Each row names the **strongest evidence that actually exists**.
+Baseline: `origin/main` at `d732ccad` (live on Railway) plus open PRs `#1215`, `#1216`, `#1218`, `#1219` and branch `antigravity/p0-nutrition-gym-watch-fixes`. Each row names the **strongest evidence that actually exists**.
 Layers are kept apart on purpose: a row is only "done" at the layer its evidence covers.
 
 Legend: **SW** software implemented + local tests · **HOSTED** hosted browser/WebKit run passed · **DEVICE** physical iPhone/Watch ·

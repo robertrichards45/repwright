@@ -11,10 +11,11 @@ const CAPABILITIES = Object.freeze([
 const STYLES = Object.freeze(["terse", "verbose", "hesitant", "indirect", "frustrated", "curious", "colloquial", "corrective"]);
 const PROFILE_FORMAT = Object.freeze({type:"json_schema", name:"virtual_customer_profile", strict:true, schema:{type:"object", additionalProperties:false, properties:{capability:{type:"string"}, style:{type:"string"}, goal:{type:"string"}, firstMessage:{type:"string"}}, required:["capability","style","goal","firstMessage"]}});
 const FOLLOW_UP_FORMAT = Object.freeze({type:"json_schema", name:"virtual_customer_follow_up", strict:true, schema:{type:"object", additionalProperties:false, properties:{done:{type:"boolean"}, nextMessage:{type:"string"}, style:{type:"string"}}, required:["done","nextMessage","style"]}});
-const SCORE_SCHEMA = Object.freeze({type:"number", minimum:0, maximum:1});
+const SCORE_SCHEMA = Object.freeze({anyOf:[{type:"number", minimum:0, maximum:1}, {type:"null"}]});
 const EVALUATION_FORMAT = Object.freeze({type:"json_schema", name:"virtual_customer_evaluation", strict:true, schema:{type:"object", additionalProperties:false, properties:{pass:{type:"boolean"}, done:{type:"boolean"}, frustrated:{type:"boolean"}, scores:{type:"object", additionalProperties:false, properties:{understanding:SCORE_SCHEMA, execution:SCORE_SCHEMA, complexity:SCORE_SCHEMA, context:SCORE_SCHEMA, memory:SCORE_SCHEMA, coaching:SCORE_SCHEMA, nutrition:SCORE_SCHEMA, personality:SCORE_SCHEMA, proactive:SCORE_SCHEMA, customerExperience:SCORE_SCHEMA}, required:["understanding","execution","complexity","context","memory","coaching","nutrition","personality","proactive","customerExperience"]}, defect:{anyOf:[{type:"object", additionalProperties:false, properties:{verified:{type:"boolean"}, rootCause:{type:"string"}, code:{type:"string"}, feature:{type:"string"}, severity:{type:"string"}, scenario:{type:"string"}, expectedBehavior:{type:"string"}, actualClass:{type:"string"}, evidence:{type:"string"}, regressionTest:{type:"string"}}, required:["verified","rootCause","code","feature","severity","scenario","expectedBehavior","actualClass","evidence","regressionTest"]},{type:"null"}]}}, required:["pass","done","frustrated","scores","defect"]}});
 
 function bounded(value, min = 0, max = 1) {
+  if (value === null || value === undefined || value === "" || typeof value === "boolean") return null;
   const n = Number(value);
   return Number.isFinite(n) ? Math.max(min, Math.min(max, n)) : null;
 }
@@ -42,7 +43,7 @@ function validEvaluation(value) {
   return value && typeof value === "object" && !Array.isArray(value)
     && typeof value.pass === "boolean" && typeof value.done === "boolean"
     && value.scores && typeof value.scores === "object" && !Array.isArray(value.scores)
-    && scoreKeys.every(key => Number.isFinite(Number(value.scores[key])) && Number(value.scores[key]) >= 0 && Number(value.scores[key]) <= 1);
+    && scoreKeys.every(key => value.scores[key] === null || (typeof value.scores[key] === "number" && Number.isFinite(value.scores[key]) && value.scores[key] >= 0 && value.scores[key] <= 1));
 }
 
 function invalidEvaluationReason(value) {
@@ -51,7 +52,9 @@ function invalidEvaluationReason(value) {
   if (!value.scores || typeof value.scores !== "object" || Array.isArray(value.scores)) return "missing_scores";
   const scoreKeys = ["understanding", "execution", "complexity", "context", "memory", "coaching", "nutrition", "personality", "proactive", "customerExperience"];
   for (const key of scoreKeys) {
-    const n = Number(value.scores[key]);
+    const raw = value.scores[key];
+    if (raw === null) continue;
+    const n = typeof raw === "number" ? raw : Number(raw);
     if (!Number.isFinite(n)) return `invalid_score_${key}`;
     if (n < 0 || n > 1) return `score_out_of_range_${key}`;
   }
@@ -95,7 +98,7 @@ function defaultEvaluatorSystem() {
     "You are an independent evaluator, not the Coach and not the virtual customer.",
     "Judge the entire exchange against the customer's goal and the application-state verification result.",
     "A fluent answer can still fail if it is generic, asks unnecessary clarification, gives unsafe nutrition/training guidance, misses context, fails to execute, or breaks the requested personality.",
-    "Return JSON only. Every score must be a number from 0.0 to 1.0 (never 1-10 or a percentage): {pass:boolean,done:boolean,scores:{understanding,execution,complexity,context,memory,coaching,nutrition,personality,proactive,customerExperience},frustrated:boolean,defect:{verified:boolean,rootCause:natural_language|reasoning|missing_capability|tooling|tool_execution|context|memory|coaching_intelligence|personality,code,feature,severity,scenario,expectedBehavior,actualClass,evidence,regressionTest} | null}.",
+    "Return JSON only. Every score must be a number from 0.0 to 1.0 (never 1-10 or a percentage) or null when that dimension is not applicable to the conversation (for example, score nutrition as null when food, diet, macros, or hydration were not part of the request; never score an unrequested dimension as 0): {pass:boolean,done:boolean,scores:{understanding,execution,complexity,context,memory,coaching,nutrition,personality,proactive,customerExperience},frustrated:boolean,defect:{verified:boolean,rootCause:natural_language|reasoning|missing_capability|tooling|tool_execution|context|memory|coaching_intelligence|personality,code,feature,severity,scenario,expectedBehavior,actualClass,evidence,regressionTest} | null}.",
   ].join(" ");
 }
 

@@ -1512,7 +1512,14 @@ window.RWLiveCoach = (() => {
             return;
           }
           if (data.type === "response.done") {
-            if (current.activeResponseId === data.response?.id) current.activeResponseId = null;
+            const resp = data.response || {};
+            const termStatus = resp.status || "completed";
+            const termReason = resp.status_details?.reason || resp.status_details?.error?.code || null;
+            current.lastResponseTermination = { responseId: resp.id || null, status: termStatus, reason: termReason, at: Date.now() };
+            if ((termStatus === "incomplete" || termStatus === "failed") && typeof window?.diagRecord === "function") {
+              try { window.diagRecord("live_coach.response_terminated", { op: "live-coach.response", outcome: termStatus, cause: termReason || "unknown", class: "confirmed" }); } catch {}
+            }
+            if (current.activeResponseId === resp.id) current.activeResponseId = null;
             return;
           }
           if (data.type === "response.function_call_arguments.done") {
