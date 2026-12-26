@@ -20,7 +20,7 @@ test("Unified Coach Tool Registry validates all user-facing domains and blocks u
       "beyondrep_music", "beyondrep_memory", "beyondrep_hydration", "beyondrep_reminders",
       "beyondrep_gym", "beyondrep_autonomy", "beyondrep_body", "beyondrep_workout_edit", "beyondrep_program_build",
       "beyondrep_schedule", "beyondrep_plan_edit", "beyondrep_set", "beyondrep_nutrition", "beyondrep_profile", "beyondrep_owner_dev", "beyondrep_problem_report", "beyondrep_batch",
-      "beyondrep_settings", "beyondrep_history_edit", "beyondrep_plan_create", "beyondrep_food_edit",
+      "beyondrep_settings", "beyondrep_history_edit", "beyondrep_plan_create", "beyondrep_food_edit", "beyondrep_coach_analyze",
     ]
   );
 

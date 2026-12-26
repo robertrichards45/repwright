@@ -22444,7 +22444,7 @@ const COACH_TOOLS_RE=/```beyondrep-tools\s*([\s\S]*?)```/i;
 let coachToolRun=null;
 // Typed chat reads every tool in the shared registry (the same one Live Voice uses), plus the typed-only fences.
 // A hand-kept list once silently dropped a new tool's calls; the registry is the single source now.
-const COACH_TOOL_NAMES=new Set(["read","command","food_log","setting","nutrition_target","timer","workout","navigate","music","memory","hydration","reminders","gym","autonomy","body","workout_edit","program_build","schedule","set","nutrition","profile","owner_dev","problem_report","batch",
+const COACH_TOOL_NAMES=new Set(["read","command","food_log","setting","nutrition_target","timer","workout","navigate","music","memory","hydration","reminders","gym","autonomy","body","workout_edit","program_build","schedule","set","nutrition","profile","owner_dev","problem_report","coach_analyze","batch",
   ...(window.RWCoachUnifiedTools?.UNIFIED_REALTIME_TOOLS||[]).map(t=>String(t.name||"").replace(/^beyondrep_/,"")).filter(Boolean)]);
 let coachFocusState = window.RWCoachUnifiedTools?.createFocusTracker?.() || { exerciseName: null };
 async function coachExecuteUnifiedTool(name, rawArgs = {}) {
@@ -23436,6 +23436,67 @@ async function coachExecuteUnifiedTool(name, rawArgs = {}) {
     // How much Coach may change on its own is the person's call: the same reviewed settings change as "set my coaching
     // autonomy" in Settings (autonomy and auto-apply together, stale-checked, undoable), never a silent write.
     return coachSettingsChange({ changes: [{ key: "coachAutonomy", value: c.level }], summary: "How much Coach may change on its own." });
+  }
+
+  if (c.tool === "coach_analyze") {
+    const CI = window.RWCoachIntelligence;
+    if (!CI) return { ok: false, saved: false, text: "Coaching intelligence engine is unavailable." };
+    if (c.mode === "performance_review") {
+      const recs = Array.isArray(S?.coachRecommendations) ? S.coachRecommendations : [];
+      const analysis = CI.analyzePerformance({
+        sessions: Array.isArray(SESS) ? SESS : [],
+        units: S?.settings?.units || "lb",
+        plates: S?.settings?.plates || null,
+        recommendations: recs,
+      });
+      return { ok: true, saved: false, data: analysis, text: analysis.summary };
+    }
+    if (c.mode === "adapt_session") {
+      const p = typeof prog === "function" ? prog() : null;
+      const planned = p && typeof coachPlannedOn === "function" ? coachPlannedOn(p, typeof trainingDate === "function" ? trainingDate() : new Date())?.day : null;
+      const day = ACTIVE ? { name: ACTIVE.name || "Today's workout", items: (ACTIVE.exercises || []).filter(e => !e.skipped).map(e => ({ name: e.name, exId: e.exId, kind: e.kind, sets: (e.sets || []).length || 3, reps: e.reps || "8-10", rest: e.rest || 90 })) } : planned;
+      const mc = window.RWMemoryClient?.getState?.();
+      const memoryNotes = Array.isArray(mc?.memories) ? mc.memories.filter(m => m && m.status === "active") : [];
+      const aw = typeof coachWorkoutAwareness === "function" ? coachWorkoutAwareness(14) : null;
+      const catalog = typeof coachKnownExercises === "function" ? coachKnownExercises() : (Array.isArray(EX) ? EX : []);
+      const adapted = CI.adaptWorkoutForConstraints({
+        day,
+        availableMinutes: c.availableMinutes,
+        limitations: c.limitations || [],
+        unavailableEquipment: c.unavailableEquipment || [],
+        avoidExercises: S?.avoidExercises || [],
+        memoryNotes,
+        catalog,
+        missedWorkouts: aw?.summaryForCoach?.outstanding || [],
+      });
+      if (!adapted.ok) return { ok: false, saved: false, text: adapted.error || "Could not adapt workout." };
+      return { ok: true, saved: false, data: adapted, text: adapted.explanation };
+    }
+    if (c.mode === "plan_cardio") {
+      const watchHrHistory = (Array.isArray(SESS) ? SESS : []).slice(0, 15).flatMap(s =>
+        (s?.exercises || []).filter(e => e?.kind === "cardio").flatMap(e => (e.sets || []).map(z => Number(z?.hr)).filter(n => Number.isFinite(n) && n > 40))
+      );
+      const plan = CI.planCardioSession({
+        blocks: c.blocks || [],
+        maxMinutes: c.maxMinutes,
+        watchHrHistory,
+        targetDate: c.targetDate || "today",
+      });
+      if (!plan.ok) return { ok: false, saved: false, text: plan.error || "Could not plan cardio session." };
+      return { ok: true, saved: false, data: plan, text: plan.summary };
+    }
+    if (c.mode === "nutrition_review") {
+      const rev = CI.analyzeNutritionAndRecovery({
+        foodByDay: typeof FOOD === "object" && FOOD ? FOOD : {},
+        targets: typeof setTargets === "function" ? setTargets() : {},
+        waterState: typeof WATER !== "undefined" ? WATER : null,
+        sessions: Array.isArray(SESS) ? SESS : [],
+        days: c.days || 7,
+        todayYmd: typeof ymd === "function" ? ymd() : "",
+      });
+      return { ok: true, saved: false, data: rev, text: `${rev.summary}${rev.recommendations?.length ? " " + rev.recommendations.join(" ") : ""}`.trim() };
+    }
+    return { ok: false, saved: false, text: "Unsupported coaching analysis mode." };
   }
 
   if (c.tool === "batch") {

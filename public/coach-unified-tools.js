@@ -661,6 +661,43 @@
         additionalProperties: false,
       },
     },
+    {
+      type: "function",
+      name: "beyondrep_coach_analyze",
+      description: "Run BeyondRep's Personal Trainer Intelligence Engine on verified athlete history: (1) performance_review — multi-week strength progression, plateaus, fatigue dips, cardio HR, and outcome tracking of prior Coach recommendations; (2) adapt_session — redesign today's or a planned workout for time limits, injuries/limitations, unavailable equipment, remembered restrictions, and missed workouts, returning ready-to-apply operations; (3) plan_cardio — design multi-block steady + interval cardio sessions with duration budget math and Watch HR calibration; (4) nutrition_review — analyze verified multi-day food diary, macro targets, hydration, and training-day recovery trends.",
+      parameters: {
+        type: "object",
+        properties: {
+          mode: { type: "string", enum: ["performance_review", "adapt_session", "plan_cardio", "nutrition_review"] },
+          availableMinutes: { type: "number", description: "For adapt_session: time budget in minutes (10-180)." },
+          limitations: { type: "array", items: { type: "string" }, description: "For adapt_session: affected joints/areas (e.g. back, knee, shoulder)." },
+          unavailableEquipment: { type: "array", items: { type: "string" }, description: "For adapt_session: equipment not available today." },
+          blocks: {
+            type: "array",
+            description: "For plan_cardio: ordered cardio blocks.",
+            items: {
+              type: "object",
+              properties: {
+                mode: { type: "string", enum: ["warmup", "steady", "intervals", "cooldown"] },
+                machine: { type: "string" },
+                minutes: { type: "number" },
+                count: { type: "number" },
+                workSec: { type: "number" },
+                restSec: { type: "number" },
+                targetHrZone: { type: "string" },
+              },
+              required: ["minutes"],
+              additionalProperties: false,
+            },
+          },
+          maxMinutes: { type: "number", description: "For plan_cardio: maximum total session duration in minutes." },
+          targetDate: { type: "string", description: "For plan_cardio: today, tomorrow, or weekday." },
+          days: { type: "number", description: "For nutrition_review: lookback window in days (1-30)." },
+        },
+        required: ["mode"],
+        additionalProperties: false,
+      },
+    },
   ];
 
   const cleanStr = (v, max = 200) => String(v ?? "").replace(/[\u0000-\u001f\u007f<>`]/g, " ").replace(/\s+/g, " ").trim().slice(0, max);
@@ -1192,6 +1229,44 @@
       if (!categories.has(category) || !summary) return { ok: false, error: "A report category and concise summary are required." };
       return {ok:true, tool:"problem_report", call:{tool:"problem_report", category, summary,
         includeTechnical:args.includeTechnical === true, requestPrivateReview:args.requestPrivateReview === true}};
+    }
+
+    if (shortName === "coach_analyze") {
+      const mode = cleanStr(args.mode, 32);
+      if (!["performance_review", "adapt_session", "plan_cardio", "nutrition_review"].includes(mode)) {
+        return { ok: false, error: "coach_analyze mode must be performance_review, adapt_session, plan_cardio, or nutrition_review." };
+      }
+      const availableMinutes = args.availableMinutes != null ? Number(args.availableMinutes) : undefined;
+      if (availableMinutes !== undefined && (!Number.isFinite(availableMinutes) || availableMinutes < 10 || availableMinutes > 180)) {
+        return { ok: false, error: "availableMinutes must be between 10 and 180." };
+      }
+      const maxMinutes = args.maxMinutes != null ? Number(args.maxMinutes) : undefined;
+      if (maxMinutes !== undefined && (!Number.isFinite(maxMinutes) || maxMinutes < 5 || maxMinutes > 240)) {
+        return { ok: false, error: "maxMinutes must be between 5 and 240." };
+      }
+      const days = args.days != null ? Number(args.days) : undefined;
+      if (days !== undefined && (!Number.isFinite(days) || days < 1 || days > 30)) {
+        return { ok: false, error: "days must be between 1 and 30." };
+      }
+      const limitations = Array.isArray(args.limitations) ? args.limitations.map(x => cleanStr(x, 40)).filter(Boolean).slice(0, 8) : [];
+      const unavailableEquipment = Array.isArray(args.unavailableEquipment) ? args.unavailableEquipment.map(x => cleanStr(x, 40)).filter(Boolean).slice(0, 12) : [];
+      const blocks = Array.isArray(args.blocks) ? args.blocks.slice(0, 10) : [];
+      const targetDate = cleanStr(args.targetDate || "today", 32);
+      return {
+        ok: true,
+        tool: "coach_analyze",
+        call: {
+          tool: "coach_analyze",
+          mode,
+          ...(availableMinutes !== undefined ? { availableMinutes } : {}),
+          ...(maxMinutes !== undefined ? { maxMinutes } : {}),
+          ...(days !== undefined ? { days } : {}),
+          ...(limitations.length ? { limitations } : {}),
+          ...(unavailableEquipment.length ? { unavailableEquipment } : {}),
+          ...(blocks.length ? { blocks } : {}),
+          targetDate,
+        },
+      };
     }
 
     return { ok: false, error: "Unknown tool." };
