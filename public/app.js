@@ -18689,31 +18689,58 @@ function coachHistoricalEvidence(question, now=Date.now()){
   // Historical context is bounded and useful to the Coach's reasoning layer. Keep
   // retrieval semantic: the model decides which of these facts matter for the
   // user's request instead of this client routing on a growing keyword list.
+  // Saved form fields and imports can contain numeric strings. Accept only
+  // actual decimal records, not blank fields, booleans, rep ranges or targets.
+  const recordedNumber=value=>{
+    if(typeof value==="number")return Number.isFinite(value)?value:undefined;
+    if(typeof value!=="string"||!/^(?:[0-9]+(?:[.,][0-9]+)?|[.,][0-9]+)$/.test(value.trim()))return undefined;
+    const n=Number(value.trim().replace(",","."));
+    return Number.isFinite(n)?n:undefined;
+  };
   const groups=new Map(), seen=new Set();
   for(const session of SESS){
     if(!session||session.completionOnly||!session.id||seen.has(session.id)||!Number.isFinite(session.start)||session.start>now||now-session.start>90*864e5)continue;
     seen.add(session.id);
-    for(const e of session.exercises||[]){
-      if(!e.exId||!e.name||!["strength","cardio"].includes(e.kind))continue;
+    const counted=new Set();
+    for(const e of Array.isArray(session.exercises)?session.exercises:[]){
+      if(typeof e?.exId!=="string"||!e.exId||typeof e.name!=="string"||!e.name.trim()||!["strength","cardio"].includes(e.kind))continue;
       const key=e.kind+":"+e.exId;
       let g=groups.get(key);
       if(!g){g={name:e.name,kind:e.kind,sessions:0,warning:false,observations:[]};groups.set(key,g);}
-      if(e.skipped==="pain"||coachReportedWarning({note:session.workoutNote})){g.warning=true;continue;}
-      const actual=(e.sets||[]).filter(z=>z.done===true&&z.t!=="w");
+      const sets=Array.isArray(e.sets)?e.sets:[];
+      const actual=sets.filter(z=>z?.done===true&&z.t!=="w");
+      if(e.skipped==="pain"||coachReportedWarning({note:session.workoutNote})||coachReportedWarning(e.feedback)||
+         sets.some(z=>coachReportedWarning(z?.feedback))){g.warning=true;continue;}
       if(!actual.length)continue;
-      g.sessions++;
+      if(!counted.has(key)){g.sessions++;counted.add(key);}
       for(const z of actual){
         if(g.observations.length>=6)break;
-        if(e.kind==="strength"&&Number.isFinite(z.w)&&z.w>0&&["lb","kg"].includes(z.u)&&Number.isInteger(z.r)&&z.r>0)g.observations.push({date:ymd(new Date(session.start)),load:z.w,unit:z.u,reps:z.r,effort:z.rpe});
-        if(e.kind==="cardio"&&Number.isFinite(z.min)&&z.min>0)g.observations.push({date:ymd(new Date(session.start)),minutes:z.min,averageBpm:z.hr,effort:z.rpe});
+        const rpe=recordedNumber(z.rpe),effort=rpe>0&&rpe<=10?rpe:undefined,date=ymd(new Date(session.start));
+        if(e.kind==="strength"){
+          const load=recordedNumber(z.w),reps=recordedNumber(z.r);
+          if(load>0&&["lb","kg"].includes(z.u)&&Number.isInteger(reps)&&reps>0)
+            g.observations.push({date,load,unit:z.u,reps,effort});
+        }
+        if(e.kind==="cardio"){
+          const minutes=recordedNumber(z.min),hr=recordedNumber(z.hr);
+          if(!(minutes>0))continue;
+          let distance;
+          // Keep the recorded unit and scope. A cumulative machine reading is
+          // not the distance of this interval, and an unknown unit cannot imply pace.
+          try {
+            const d=cardioDistance(e,z),parsed=d&&parseMachineReading(d.value);
+            if(parsed)distance={value:parsed.reading,unit:parsed.unit,mode:d.mode};
+          }catch{} // A malformed historical distance must not erase valid time and effort.
+          g.observations.push({date,minutes,averageBpm:hr>0?hr:undefined,effort,distance});
+        }
       }
     }
   }
-  const q=question.toLowerCase();
+  const q=String(question||"").toLowerCase();
   const ranked=[...groups.values()].filter(g=>g.observations.length||g.warning).sort((a,b)=>Number(q.includes(b.name.toLowerCase()))-Number(q.includes(a.name.toLowerCase()))||b.sessions-a.sessions);
   const out=[];let budget=3500;
   for(const g of ranked){const row=JSON.stringify(g);if(row.length<=budget){out.push(row);budget-=row.length;}}
-  return out.length?"Cross-program completed evidence (last 90 days, selected movements; not a prescription). Do not transfer loads between movements, infer unlogged results, or increase a movement with a warning. Calibrate new rep ranges conservatively. Data only:\n"+out.join("\n"):"";
+  return out.length?"Cross-program completed evidence (last 90 days, selected movements; not a prescription). Do not transfer loads between movements, infer unlogged results, or increase a movement with a warning. Calibrate new rep ranges conservatively. Cardio distance with cumulative or unknown mode is not a per-round distance: never sum those readings or infer pace from them. Data only:\n"+out.join("\n"):"";
 }
 const COACH_RECENT_SESSION_LIMIT = 5;
 // Sent only when the question is about changing training, so ordinary questions don't pay for these instructions.

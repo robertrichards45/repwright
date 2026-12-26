@@ -150,3 +150,78 @@ test("compact Coach context preserves all five small recent workouts before opti
     assert.equal(system.includes('"name":"Synthetic context workout '+i+'"'),i<=5,"wrong recent workout coverage: "+i);
   }
 });
+
+function historyEvidenceFixture(sessions,now){
+  const vm=require("node:vm");
+  const app=fs.readFileSync(path.join(__dirname,"..","public","app.js"),"utf8");
+  const ctx=vm.createContext({SESS:sessions,Date,ymd:d=>d.toISOString().slice(0,10),
+    coachReportedWarning:require("../public/coach-actions").hasWorkoutFeedbackWarning,cardioInterval:()=>null});
+  const distance=app.slice(app.indexOf("function cardioDistanceMode("),app.indexOf("function cardioDistanceLog("));
+  const source=app.slice(app.indexOf("function coachHistoricalEvidence("),app.indexOf("const COACH_RECENT_SESSION_LIMIT"));
+  vm.runInContext(distance+"\n"+source,ctx);
+  const text=ctx.coachHistoricalEvidence("Compare my progress on the bench and outdoor run",now);
+  const separator="Data only:\n";
+  return {text,rows:text.includes(separator)?text.split(separator)[1].split("\n").map(JSON.parse):[]};
+}
+test("cross-program evidence includes actual numeric strings, distinguishes units and rejects incomplete/malformed sets",()=>{
+  const now=Date.UTC(2026,11,26,12),start=now-21*86400000;
+  const {rows}=historyEvidenceFixture([{id:"old-session",start,exercises:[
+    {exId:"bench",name:"Bench press",kind:"strength",sets:[
+      {t:"n",done:true,w:"185.5",u:"lb",r:"8",rpe:"8"},
+      {t:"n",done:true,w:85,u:"kg",r:6,rpe:7},
+      {t:"n",done:true,w:true,u:"lb",r:8},
+      {t:"n",done:true,w:"0x90",u:"lb",r:"6"},
+      {t:"n",done:true,w:"90",u:"kg",r:"6-8"},
+      {t:"n",done:false,w:"205",u:"lb",r:"8"},
+      {t:"w",done:true,w:"45",u:"lb",r:"10"}]},
+    {exId:"bench",name:"Bench press",kind:"strength",sets:[{t:"n",done:true,w:"190",u:"lb",r:"6"}]}
+  ]}],now);
+  const bench=rows.find(x=>x.name==="Bench press");
+  assert(bench,"actual string-encoded working sets must not disappear");
+  assert.equal(bench.sessions,1,"repeated movements within a workout are not multiple sessions");
+  assert.deepEqual(bench.observations.map(z=>[z.load,z.unit,z.reps,z.effort]),[[185.5,"lb",8,8],[85,"kg",6,7],[190,"lb",6,undefined]]);
+});
+test("historical Coach evidence carries exercise-specific warnings without sending private notes",()=>{
+  const now=Date.UTC(2026,11,26,12),start=now-10*86400000;
+  const {text,rows}=historyEvidenceFixture([{id:"pain",start,exercises:[
+    {exId:"row",name:"Row",kind:"strength",feedback:{effort:"pain",note:"PRIVATE_ROW_NOTE"},sets:[{done:true,t:"n",w:100,u:"lb",r:8}]},
+    {exId:"squat",name:"Squat",kind:"strength",sets:[{done:true,t:"n",w:135,u:"lb",r:8,feedback:{effort:"pain",note:"PRIVATE_SQUAT_NOTE"}}]},
+    {exId:"press",name:"Press",kind:"strength",sets:[{done:false,t:"w",feedback:{effort:"pain",note:"PRIVATE_PRESS_NOTE"}}]}
+  ]}],now);
+  for(const name of ["Row","Squat","Press"]){
+    const row=rows.find(x=>x.name===name);
+    assert(row?.warning===true,"Coach must see the warning for "+name);
+    assert.equal(row.observations.length,0,"warning session is not progression evidence");
+  }
+  assert(!text.includes("PRIVATE_"));
+});
+test("historical cardio evidence keeps recorded duration, BPM, effort and distance scope without inventing pace",()=>{
+  const now=Date.UTC(2026,11,26,12),start=now-28*86400000;
+  const {rows}=historyEvidenceFixture([{id:"cardio",start,exercises:[
+    {exId:"outdoor-run",name:"Outdoor run",kind:"cardio",distanceUnit:"km",sets:[
+      {t:"n",done:true,min:"24.5",hr:"140",rpe:"7",dist:"5.2",run:true},
+      {t:"n",done:false,min:"99",hr:"180",dist:"99"}]},
+    {exId:"elliptical",name:"Elliptical",kind:"cardio",distanceMode:"cumulative",distanceUnit:"mi",
+      sets:[{t:"n",done:true,min:"5",dist:"0.7"},{t:"n",done:true,min:"5",dist:"1.4"}]},
+    {exId:"bike",name:"Bike",kind:"cardio",sets:[{t:"n",done:true,min:"10",dist:"5"}]}
+  ]}],now);
+  const run=rows.find(r=>r.name==="Outdoor run");
+  assert.equal(run.observations.length,1);
+  assert.deepEqual(run.observations[0],{date:"2026-11-28",minutes:24.5,averageBpm:140,effort:7,distance:{value:5.2,unit:"km",mode:"round"}});
+  const elliptical=rows.find(r=>r.name==="Elliptical");
+  assert(elliptical.observations.every(r=>r.distance.mode==="cumulative"));
+  assert.equal(rows.find(r=>r.name==="Bike").observations[0].distance,undefined,"unrecorded units cannot imply speed");
+});
+
+
+test("damaged historical distance or exercise rows do not break Coach context or invent a record",()=>{
+  const now=Date.UTC(2026,11,26,12);
+  const {rows}=historyEvidenceFixture([{id:"damaged",start:now-86400000,exercises:[
+    null,{exId:"wrong-name",name:42,kind:"strength",sets:[]},
+    {exId:"cycle",name:"Cycle",kind:"cardio",sets:[null,{done:true,t:"n",min:"12",dist:"2.5"}]}
+  ]}],now);
+  assert.equal(rows.length,1);
+  assert.equal(rows[0].name,"Cycle");
+  assert.equal(rows[0].observations[0].minutes,12);
+  assert.equal(rows[0].observations[0].distance,undefined);
+});
