@@ -8,6 +8,8 @@ type MusicModule = {
   command(action: string, kind: string, term: string): Promise<MusicResult>;
   otherAudioPlaying?(): boolean;
   addListener?(event: 'onOtherAudio', listener: (e: { other?: boolean }) => void): { remove(): void };
+  addListener?(event: 'onAudioRouteChange', listener: (e: { reason?: string; hasBluetooth?: boolean; outputPort?: string }) => void): { remove(): void };
+  addListener?(event: 'onAudioInterruption', listener: (e: { type?: string; shouldResume?: boolean }) => void): { remove(): void };
   renderSpeechSound?(text: string, name: string): Promise<string | null>;
 };
 
@@ -47,6 +49,33 @@ export function otherAudioPlaying(): boolean | null {
 export function onOtherAudio(listener: (other: boolean) => void): () => void {
   try {
     const sub = typeof music?.addListener === 'function' ? music.addListener('onOtherAudio', e => listener(e?.other === true)) : null;
+    return () => { try { sub?.remove(); } catch {} };
+  } catch { return () => {}; }
+}
+
+// Pushed on Bluetooth headphone connect/disconnect or audio route changes (read-only; never touches AVAudioSession).
+export function onAudioRouteChange(listener: (ev: { reason: string; hasBluetooth: boolean; outputPort: string }) => void): () => void {
+  try {
+    const sub = typeof music?.addListener === 'function'
+      ? music.addListener('onAudioRouteChange', e => listener({
+          reason: String(e?.reason || 'other'),
+          hasBluetooth: e?.hasBluetooth === true,
+          outputPort: String(e?.outputPort || 'unknown'),
+        }))
+      : null;
+    return () => { try { sub?.remove(); } catch {} };
+  } catch { return () => {}; }
+}
+
+// Pushed when an OS audio interruption (call, Siri, alarm) begins or ends (read-only).
+export function onAudioInterruption(listener: (ev: { type: 'began' | 'ended'; shouldResume: boolean }) => void): () => void {
+  try {
+    const sub = typeof music?.addListener === 'function'
+      ? music.addListener('onAudioInterruption', e => listener({
+          type: e?.type === 'began' ? 'began' : 'ended',
+          shouldResume: e?.shouldResume === true,
+        }))
+      : null;
     return () => { try { sub?.remove(); } catch {} };
   } catch { return () => {}; }
 }
