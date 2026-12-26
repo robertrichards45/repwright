@@ -180,3 +180,109 @@ test("Scenarios A, C, J, K: Unified tool parity (Typed + Live Voice) exposes bey
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("Scenarios B, C, F, G, I & Decision History: Program manager, recovery-aware weekly planner, cardio progression, weekly PT review, and ineffective-recommendation avoidance", async () => {
+  const now = Date.now();
+  const DAY = 86400000;
+
+  // B: 6-day program with push-heavy imbalance vs 2.5 days/wk actual attendance
+  const program = {
+    name: "6-Day PPL",
+    blocks: [{
+      days: [
+        { dow: 1, name: "Push A", items: [{ exId: "bench", name: "Barbell bench press", p: "push", sets: 12 }, { exId: "ohp", name: "Overhead press", p: "push", sets: 8 }] },
+        { dow: 2, name: "Pull A", items: [{ exId: "row", name: "Seated row", p: "pull", sets: 8 }] },
+        { dow: 3, name: "Legs A", items: [{ exId: "squat", name: "Back squat", p: "squat", sets: 8 }] },
+        { dow: 4, name: "Push B", items: [{ exId: "incline", name: "Incline press", p: "push", sets: 6 }] },
+        { dow: 5, name: "Pull B", items: [{ exId: "lat", name: "Lat pulldown", p: "pull", sets: 4 }] },
+        { dow: 6, name: "Legs B", items: [{ exId: "rdl", name: "Romanian deadlift", p: "hinge", sets: 6 }] },
+      ],
+    }],
+  };
+  const sessions = [
+    { end: now - 25 * DAY, exercises: [{ exId: "bench", name: "Barbell bench press", kind: "strength", sets: [{ done: true, w: 185, u: "lb", r: 6, rpe: 8 }] }, { exId: "bike", name: "Spin bike", kind: "cardio", sets: [{ done: true, min: 30, hr: 144 }] }] },
+    { end: now - 18 * DAY, exercises: [{ exId: "bench", name: "Barbell bench press", kind: "strength", sets: [{ done: true, w: 195, u: "lb", r: 3, rpe: 9.8 }] }, { exId: "bike", name: "Spin bike", kind: "cardio", sets: [{ done: true, min: 30, hr: 146 }] }] },
+    { end: now - 10 * DAY, exercises: [{ exId: "bench", name: "Barbell bench press", kind: "strength", sets: [{ done: true, w: 185, u: "lb", r: 8, rpe: 8 }] }, { exId: "bike", name: "Spin bike", kind: "cardio", sets: [{ done: true, min: 35, hr: 142 }] }] },
+    { end: now - 3 * DAY, exercises: [{ exId: "bench", name: "Barbell bench press", kind: "strength", sets: [{ done: true, w: 190, u: "lb", r: 8, rpe: 8 }] }, { exId: "bike", name: "Spin bike", kind: "cardio", sets: [{ done: true, min: 40, hr: 140 }] }] },
+  ];
+
+  // F: Prior aggressive 195 lb recommendation resulted in 3 reps at RPE 9.8 -> marked ineffective & placed in avoidRepeating
+  const recs = [{ id: "rec-bad", exId: "bench", kind: "increase_load", recommendedLoad: 195, unit: "lb", minReps: 6, at: now - 20 * DAY }];
+  const progEval = CI.evaluateProgram({ program, sessions, profile: { goals: ["strength"] }, units: "lb", recommendations: recs, now });
+  assert.equal(progEval.ok, true);
+  assert.ok(progEval.actions.some(a => a.kind === "adjust_frequency"));
+  assert.ok(progEval.actions.some(a => a.kind === "balance_volume"));
+  assert.equal(progEval.performance.avoidRepeating.length, 1);
+  assert.equal(progEval.performance.avoidRepeating[0].recommendedLoad, 195);
+
+  // C: Recovery-aware weekly planner avoids stacking consecutive Lower Body days
+  const weekly = CI.planWeeklyRecovery({
+    plannedDays: [
+      { dow: 1, name: "Upper Push", items: [{ name: "Bench press", p: "push" }] },
+      { dow: 3, name: "Lower Body", items: [{ name: "Back squat", p: "squat" }] },
+      { dow: 5, name: "Upper Pull", items: [{ name: "Seated row", p: "pull" }] },
+    ],
+    missedWorkouts: [{ day: "tuesday", name: "Lower Accessory", items: [{ name: "Leg press", p: "squat" }] }],
+    fatigueLevel: "normal",
+    todayDow: 2,
+  });
+  assert.equal(weekly.ok, true);
+  assert.equal(weekly.strategy, "shift_to_open_rest_day");
+  assert.equal(weekly.targetDay, "Saturday"); // Skips Tue/Thu adjacent to Wed Lower Body!
+  const tired = CI.planWeeklyRecovery({
+    plannedDays: [{ dow: 1, name: "Push", items: [] }],
+    missedWorkouts: [{ day: "tuesday", name: "Legs", items: [] }],
+    fatigueLevel: "high",
+    todayDow: 2,
+  });
+  assert.equal(tired.strategy, "drop_and_preserve_rhythm");
+
+  // I: Multi-week cardio progression with observed Watch HR
+  const cardio = CI.analyzeCardioProgression({ sessions, now });
+  assert.equal(cardio.hasData, true);
+  assert.equal(cardio.recent14dMinutes, 75);
+  assert.equal(cardio.prior14dMinutes, 60);
+  assert.equal(cardio.observedAvgHr, 141);
+  assert.equal(cardio.hrSource, "observed_watch_or_logged");
+
+  // G: Weekly Personal Trainer Review synthesizes all domains
+  const review = CI.generateWeeklyReview({
+    program,
+    sessions,
+    missedWorkouts: [{ day: "Thursday", name: "Push B" }],
+    foodByDay: { "2026-12-24": [{ name: "Bowl", cal: 2100, protein: 140 }] },
+    targets: { calories: 2400, protein: 185 },
+    profile: { goals: ["strength", "endurance"] },
+    units: "lb",
+    recommendations: recs,
+    todayYmd: "2026-12-25",
+    now,
+  });
+  assert.equal(review.ok, true);
+  assert.equal(review.completedThisWeek, 1);
+  assert.equal(review.missedThisWeek, 1);
+  assert.ok(review.nextWeekPriorities.length >= 2);
+  assert.match(review.summary, /Weekly PT Review/);
+
+  // Decision History: record & read back through real coachExecuteUnifiedTool
+  const S = { settings: { units: "lb" }, coachDecisions: [] };
+  const ctx = vm.createContext({
+    Date, Math, Number, String, Array, Object, JSON, Promise, Set, Map, RegExp, Error,
+    window: { RWCoachUnifiedTools: U, RWCoachIntelligence: CI },
+    RWCoachActions: require("../public/coach-actions.js"),
+    S, SESS: sessions, ACTIVE: null, CHAT: [], FOOD: {}, WATER: null,
+    saveState: async () => {},
+    render: () => {}, pendingCoachChange: () => null, setTargets: () => ({}), ymd: () => "2026-12-25",
+  });
+  vm.runInContext(appJs.slice(appJs.indexOf("async function coachExecuteUnifiedTool("), appJs.indexOf("const COACH_READS")), ctx);
+  const recRes = await ctx.coachExecuteUnifiedTool("coach_analyze", {
+    mode: "decision_history",
+    decision: { topic: "bench_progression", exId: "bench", kind: "increase_load", recommendation: "Move bench to 195 lb", evidence: "Hit 190x8 @ RPE 8", recommendedLoad: 195, unit: "lb", authorized: true, verified: true },
+  });
+  assert.equal(recRes.ok, true);
+  assert.equal(recRes.saved, true);
+  const histRes = await ctx.coachExecuteUnifiedTool("coach_analyze", { mode: "decision_history" });
+  assert.equal(histRes.ok, true);
+  assert.equal(histRes.data.length, 1);
+  assert.match(histRes.text, /bench_progression/);
+});

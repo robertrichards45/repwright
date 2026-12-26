@@ -23496,6 +23496,69 @@ async function coachExecuteUnifiedTool(name, rawArgs = {}) {
       });
       return { ok: true, saved: false, data: rev, text: `${rev.summary}${rev.recommendations?.length ? " " + rev.recommendations.join(" ") : ""}`.trim() };
     }
+    if (c.mode === "program_review") {
+      const p = typeof prog === "function" ? prog() : null;
+      const recs = Array.isArray(S?.coachDecisions) ? S.coachDecisions : (Array.isArray(S?.coachRecommendations) ? S.coachRecommendations : []);
+      const ev = CI.evaluateProgram({
+        program: p,
+        sessions: Array.isArray(SESS) ? SESS : [],
+        profile: S?.profile || {},
+        units: S?.settings?.units || "lb",
+        plates: S?.settings?.plates || null,
+        recommendations: recs,
+      });
+      if (!ev.ok) return { ok: false, saved: false, text: ev.error || "No active program to review." };
+      return { ok: true, saved: false, data: ev, text: ev.summary };
+    }
+    if (c.mode === "weekly_plan") {
+      const p = typeof prog === "function" ? prog() : null;
+      const block = p?.blocks?.[0] || null;
+      const aw = typeof coachWorkoutAwareness === "function" ? coachWorkoutAwareness(7) : null;
+      const todayD = typeof trainingDate === "function" ? trainingDate() : new Date();
+      const plan = CI.planWeeklyRecovery({
+        plannedDays: Array.isArray(block?.days) ? block.days : [],
+        missedWorkouts: aw?.summaryForCoach?.outstanding || [],
+        fatigueLevel: c.fatigueLevel || "normal",
+        todayDow: todayD.getDay(),
+      });
+      return { ok: true, saved: false, data: plan, text: plan.explanation };
+    }
+    if (c.mode === "weekly_review") {
+      const p = typeof prog === "function" ? prog() : null;
+      const aw = typeof coachWorkoutAwareness === "function" ? coachWorkoutAwareness(7) : null;
+      const recs = Array.isArray(S?.coachDecisions) ? S.coachDecisions : (Array.isArray(S?.coachRecommendations) ? S.coachRecommendations : []);
+      const review = CI.generateWeeklyReview({
+        program: p,
+        sessions: Array.isArray(SESS) ? SESS : [],
+        missedWorkouts: aw?.summaryForCoach?.outstanding || [],
+        foodByDay: typeof FOOD === "object" && FOOD ? FOOD : {},
+        targets: typeof setTargets === "function" ? setTargets() : {},
+        waterState: typeof WATER !== "undefined" ? WATER : null,
+        profile: S?.profile || {},
+        units: S?.settings?.units || "lb",
+        plates: S?.settings?.plates || null,
+        recommendations: recs,
+        todayYmd: typeof ymd === "function" ? ymd() : "",
+      });
+      return { ok: true, saved: false, data: review, text: review.summary };
+    }
+    if (c.mode === "decision_history") {
+      if (c.decision) {
+        S.coachDecisions = CI.recordDecision(S.coachDecisions, c.decision);
+        if (typeof saveState === "function") await saveState(true).catch(() => {});
+        const latest = S.coachDecisions.at(-1);
+        return { ok: true, saved: true, data: latest, text: `Recorded coaching decision (${latest.topic}): ${latest.recommendation}.` };
+      }
+      const list = Array.isArray(S?.coachDecisions) ? S.coachDecisions : [];
+      return {
+        ok: true,
+        saved: false,
+        data: list.slice(-15),
+        text: list.length
+          ? `Recent coaching decisions (${list.length} on record): ${list.slice(-5).map(d => `${d.topic}: ${d.recommendation} [${d.outcome}]`).join(" | ")}`
+          : "No coaching decisions recorded yet.",
+      };
+    }
     return { ok: false, saved: false, text: "Unsupported coaching analysis mode." };
   }
 
