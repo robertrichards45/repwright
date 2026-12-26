@@ -19325,10 +19325,21 @@ function liveCoach(previewOnly = false, wakeStart = false, recoveredRestFeedback
     // A spoken set is checked against what was heard; without a transcript nothing is logged.
     onUnifiedTool: async (name, args, meta) => {
       if (meta?.voice && name === "beyondrep_set" && !String(meta.heard || "").trim())
-        return {ok:false, saved:false, text:"I couldn’t hear that clearly, so nothing was logged. Say the set again."};
+        return {ok:false, saved:false, recovery:"needs_user_input", text:"I couldn’t hear that clearly, so nothing was logged. Say the set again."};
       coachSetWords = meta?.voice ? String(meta.heard || "") : null;
       realtimeToolHistoryDepth++;
-      try { return await coachExecuteUnifiedTool(name, args); } finally { coachSetWords = null; realtimeToolHistoryDepth--; }
+      try {
+        return await coachExecuteUnifiedTool(name, args).then(res => {
+          if (res && res.ok === false && !res.recovery) {
+            const recovery = res.refused === "safety" ? "safety_refusal"
+              : res.needsInput || res.question ? "needs_user_input"
+                : res.reason === "unverified" ? "unverified_write"
+                  : "recoverable_tool_error";
+            return { ...res, recovery };
+          }
+          return res;
+        });
+      } finally { coachSetWords = null; realtimeToolHistoryDepth--; }
     },
     sheet, closeSheet, context:previewOnly ? undefined : coachSystem, onDispose:releaseGuidance, onAudioReleased:releaseIdleWorkoutAudio,
     onVoiceStarting:()=>premiumBridge.holdMusicForCoach?.(), style:S.voiceStyle, intensity:S.settings.coachIntensity, adult:S.settings.coachAdultLanguage === true, voice:RWGuided.preferredVoice(S),
@@ -23379,10 +23390,19 @@ async function coachExecuteUnifiedTool(name, rawArgs = {}) {
     if (JSON.stringify(next.settings) === JSON.stringify(cur)) return { ok: true, saved: false, text: `Workout reminders are already ${describe(cur)}. Nothing changed.` };
     const ok = await RWDB.compareAndPutWorkoutReminders(JSON.stringify(workoutReminders), next);
     if (!ok) return { ok: false, saved: false, text: "Reminder settings changed elsewhere or couldn't save. Nothing changed." };
-    workoutReminders = next;
+    if (typeof RWDB.get === "function") {
+      const stored = await RWDB.get("kv", "workoutReminders").catch(() => null);
+      if (!stored || JSON.stringify(stored.settings) !== JSON.stringify(next.settings)) {
+        try { diagRecord("coach.action_unverified", { op: "workout-reminders", outcome: "readback-mismatch", class: "confirmed", stage: "persisted" }); } catch {}
+        return { ok: false, saved: false, reason: "unverified", text: "I couldn’t confirm the reminder settings saved on this device. Check Settings before trying again." };
+      }
+      workoutReminders = stored;
+    } else {
+      workoutReminders = next;
+    }
     syncNativeWorkoutReminders?.();
     render();
-    return { ok: true, saved: true, text: `Saved workout reminders: ${describe(next.settings)}.` };
+    return { ok: true, saved: true, text: `Saved workout reminders: ${describe(workoutReminders.settings)}.` };
   }
 
   if (c.tool === "gym" && c.action === "equipment_limit") {
@@ -23439,17 +23459,31 @@ async function coachExecuteUnifiedTool(name, rawArgs = {}) {
   }
 
   if (c.tool === "batch") {
-    // Steps run in order. Coach holds one review or one question at a time, so once a step leaves one waiting, the
-    // steps after it are not run (a second review would replace the first) and come back as not run, to send again
-    // once the person has answered. The summary says what was saved, what waits for review and what failed.
+    // Steps run in order. Coach holds one review or one question at a time, so once a step leaves one waiting (or fails),
+    // the steps after it are not run. In typed Coach, remaining steps after a review are automatically queued on
+    // coachToolQueue so confirming the review resumes them in order (and cancelling the review clears them).
     const results = [];
+    const deferred = [];
     let waiting = null;
     for (const sub of c.calls) {
-      if (waiting) { results.push({ tool: sub.tool, ok: false, saved: false, skipped: true, text: `Not run: waiting on the ${waiting} above.` }); continue; }
+      if (waiting) {
+        results.push({ tool: sub.tool, ok: false, saved: false, skipped: true, text: `Not run: waiting on the ${waiting} above.` });
+        if (waiting === "review") deferred.push(sub);
+        continue;
+      }
       const r = await coachExecuteUnifiedTool(sub.tool, sub);
       results.push({ tool: sub.tool, ok: !!r.ok, saved: !!r.saved, pending: !!r.pending, question: !!r.question || !!r.needsInput, text: r.text });
       if (r.ok && r.pending) waiting = "review";
       else if (r.question || r.needsInput) waiting = "question";
+      else if (!r.ok) waiting = "failed step";
+    }
+    if (deferred.length && typeof coachToolQueue !== "undefined" && !(typeof realtimeToolHistoryDepth !== "undefined" && realtimeToolHistoryDepth > 0)) {
+      if (coachToolQueue && Array.isArray(coachToolQueue.rest)) {
+        const room = Math.max(0, (typeof COACH_ACTION_QUEUE_MAX === "number" ? COACH_ACTION_QUEUE_MAX : 128) - coachToolQueue.rest.length);
+        coachToolQueue.rest.unshift(...deferred.slice(0, room));
+      } else {
+        coachToolQueue = { rest: deferred.slice(0, typeof COACH_ACTION_QUEUE_MAX === "number" ? COACH_ACTION_QUEUE_MAX : 128), at: Date.now(), draining: false, rejected: 0 };
+      }
     }
     const count = f => results.filter(f).length;
     const saved = count(r => r.ok && r.saved), reviews = count(r => r.ok && r.pending), questions = count(r => r.question);
@@ -23461,7 +23495,8 @@ async function coachExecuteUnifiedTool(name, rawArgs = {}) {
       ok: failed === 0,
       saved: saved > 0,
       ...(reviews ? { pending: true } : {}),
-      ...(skipped ? { partial: true } : {}),
+      ...(skipped || (failed > 0 && saved > 0) ? { partial: true } : {}),
+      ...(deferred.length ? { queued: deferred.length } : {}),
       results,
       text: `${results.length} step${results.length === 1 ? "" : "s"}: ${parts}. ${results.map((r, i) => `${i + 1}. ${r.skipped ? "NOT RUN" : r.question ? "QUESTION" : !r.ok ? "FAILED" : r.pending ? "REVIEW" : r.saved ? "SAVED" : "OK"}: ${r.text}`).join(" | ")}`,
     };
@@ -31869,7 +31904,7 @@ async function askUnwatched(q,{typedHere=false}={}) {
     }
     if(coachOverallFeedbackRequested(q)){await openCoachOverallFeedback();return;}
     // "Delete everything I logged today" or "clear my food log": Coach removes one entry at a time, so it says so and removes nothing.
-    const bulk=RWCoachActions.parseBulkRemoval(q);
+    const bulk=!cloudCoachUsable()&&RWCoachActions.parseBulkRemoval(q);
     if(bulk){await coachBulkRemovalAnswer(q,bulk);return;}
     // A diary edit ("I only ate half of the protein bar") changes an entry already logged, before it reads as a new intake.
     // A supported saved-portion intake ("two saved portions of Oatmeal for lunch") always wins over an edit.
