@@ -109,6 +109,25 @@ test("independent virtual customer adapts its follow-up and evaluator classifies
   assert.equal(Object.hasOwn(result, "transcript"), false);
 });
 
+test("the simulated Coach gets production coaching principles without evaluator labels or hidden goals",async()=>{
+  const rules=require("../public/coach-proactive").responseContract().domainRules;
+  const firstMessage="My usual loop takes just as long despite a month of trying. How do I compare my runs?";
+  let coachInput,verdictInput;
+  const result=await runVirtualCustomerBatch({
+    customerModel:{name:"customer",complete:async()=>({capability:"private-evaluator-tag",style:"private-style",goal:"hidden-marking-goal",firstMessage})},
+    coachModel:{name:"coach",complete:async input=>{coachInput={system:input.system,first:input.messages[0].content};return "Compare your pace at a similar effort on the same route.";}},
+    evaluatorModel:{name:"judge",complete:async input=>{verdictInput=input.messages[0].content;return {pass:true,done:true,
+      scores:{understanding:1,execution:1,complexity:1,context:1,memory:1,coaching:1,nutrition:1,personality:1,proactive:1,customerExperience:1}};}},
+    count:1,maxTurns:1,budgetUsd:1,applicationState:"Synthetic route data only"
+  });
+  assert.equal(result.completedConversations,1);
+  assert.equal(coachInput.first,firstMessage);
+  assert.doesNotMatch(coachInput.system,/private-evaluator-tag|private-style|hidden-marking-goal/);
+  assert.match(verdictInput,/hidden-marking-goal/);
+  assert.match(coachInput.system,/Synthetic route data only/);
+  for(const key of ["activity","effort","analysis"])assert.ok(rules[key] && coachInput.system.includes(rules[key]),key);
+});
+
 test("missing independent models fail closed as blocked, never as a successful empty run", async () => {
   const dir = temp();
   try {

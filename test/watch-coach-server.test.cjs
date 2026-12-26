@@ -208,3 +208,19 @@ test("the watch voice keeps a cushion and pauses to refill instead of stuttering
   assert.match(swift, /if self\.scheduled == 0, !self\.ended, !self\.stopped, !self\.refilling \{ self\.refilling = true; self\.node\?\.pause\(\) \}/);
   assert.match(swift, /ended = true\n\s*resumeIfRefilling\(\)\n\s*finishIfDone\(\)/);
 });
+
+test("a running comparison on Watch requests missing history from the phone without logging a set", async () => {
+  const { coachingPrinciples } = require("../public/coach-proactive");
+  let prompt;
+  const reply = await watchCoachTurn({text:"I'm stuck on my usual five K. Compare my last two times.",state:live},{
+    complete:async payload=>{
+      prompt = payload.system;
+      return JSON.stringify({action:"none",phone:true,reply:"I’ll check your running history on the phone."});
+    }
+  });
+  assert.ok(prompt.includes(coachingPrinciples.activity));
+  assert.doesNotMatch(prompt,/BeyondRep strength coach/);
+  assert.match(prompt,/140 characters/);
+  assert.equal(reply.action.type,"none");
+  assert.equal(reply.phone,true);
+});

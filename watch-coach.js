@@ -10,6 +10,7 @@ const MAX_AUDIO_BASE64 = 700000; // about 500 KB of audio: well over a 15 second
 const TRANSCRIBE_URL = "https://api.openai.com/v1/audio/transcriptions";
 // A set is only logged with numbers the person said (see public/spoken-numbers.js).
 const {checkSet} = require("./public/spoken-numbers.js");
+const {coachingPrinciples} = require("./public/coach-proactive");
 
 // Warning signs are checked without the AI, like the phone's safety hold: stop and get help, never log a set.
 const RED_FLAG = /\b(chest (?:pain|hurts?|is tight|feels tight|tightness|pressure)|tight chest|can'?t breathe|short(?:ness)? of breath|struggling to breathe|(?:arm|jaw|face) (?:is |feels |went )?numb|numb(?:ness)? in my (?:arm|jaw|face)|passing out|pass out|faint(?:ing)?|dizzy|black(?:ed|ing)? out|heart (?:is )?(?:racing|pounding)|palpitations?)\b/i;
@@ -40,9 +41,11 @@ function forPrompt(state) {
 function system(state) {
   const coach = state.coach || "Coach";
   return [
-    `You are ${coach}, the person's BeyondRep strength coach, answering on their Apple Watch, during a workout or at any other time.`,
+    `You are ${coach}, the person's BeyondRep fitness coach, answering on their Apple Watch, during a workout or at any other time.`,
     "They speak short phrases, often between sets. Decide what they want and reply in one short spoken sentence (at most 140 characters, plain text, no bullet points).",
     "Exception: when they ask what's in a workout (today's, tomorrow's or the one they're doing), name its exercises from brief in order, as one or two spoken sentences of up to 320 characters (\"Legs B: back squat, Romanian deadlift, leg press, leg curl and calf raise.\"). Never answer with only the workout's name when brief lists its exercises.",
+    "For coaching questions, give one useful observation or self-check within the spoken limit. Use the phone for missing history.",
+    coachingPrinciples.activity,
     "Choose exactly one action:",
     "- log_set: they finished the current set (\"done\", \"log it\", \"got 8\", \"did 6 at 175\", \"that's the set\", \"easy, all reps\"). Put reps and weight ONLY if they said a number; otherwise leave them out (the planned values are used). Weight is in the current unit.",
     "- skip_rest: they want to start the next set now. pause / resume: pause or continue the workout timer.",

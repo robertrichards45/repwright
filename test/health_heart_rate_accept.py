@@ -105,7 +105,11 @@ async def active_round(browser, automatic, paused=False):
         assert saved["exercises"][0]["sets"][0]["hrSource"]=="health"
         requests=await page.evaluate("()=>heartCalls")
         assert len(requests)==1 and requests[0]["to"]-requests[0]["from"]==60000, requests
-        await page.reload();await page.wait_for_function("()=>__rw.state.ACTIVE.exercises[0].sets[0].hr==='146'")
+        await page.reload()
+        await page.wait_for_function("""()=>window.__brLaunch?.isReady() &&
+          window.__rw?.state?.ACTIVE?.id==='health-round' &&
+          __rw.state.ACTIVE.exercises[0].sets[0].hr==='146' &&
+          __rw.state.ACTIVE.exercises[0].sets[0].hrSource==='health'""")
         print("  ok interval automatic: no manual prompt, exact Health span saved and survives reload")
     else:
         assert await page.evaluate("()=>heartCalls.length===0")
