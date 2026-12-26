@@ -23049,17 +23049,25 @@ async function coachExecuteUnifiedTool(name, rawArgs = {}) {
       ? [...(dEx.sets || [])].filter(s => s.done).sort((a, b) => (Number(a.at) || 0) - (Number(b.at) || 0)).at(-1)
       : (dEx.sets || []).find(s => !s.done);
     if (!targetSet) return { ok: false, saved: false, text: `No matching set found on ${ex.name}.` };
+    const expectedRpe = c.rir != null ? String(Math.max(5, Math.min(10, 10 - Number(c.rir)))) : null;
     if (c.reps != null) targetSet.r = String(c.reps);
     if (c.weight != null) targetSet.w = String(c.weight);
     if (c.unit) targetSet.u = c.unit;
-    if (c.rir != null) targetSet.rpe = String(Math.max(5, Math.min(10, 10 - Number(c.rir))));
+    if (expectedRpe != null) targetSet.rpe = expectedRpe;
     targetSet.done = true;
     targetSet.at = Date.now();
     const ok = await RWDB.compareAndPutActive(expected, draft);   // guidedSwapGuard belonged to another function; it threw here
     if (!ok) return { ok: false, saved: false, text: "Workout changed before saving set. Try again." };
     const stored = await RWDB.get("kv", "active").catch(() => null);
     const savedSet = stored?.exercises?.find(e => e.uid === ex.uid)?.sets?.find(s => s.id === targetSet.id);
-    if (!stored || !savedSet?.done) {
+    const valuesMatch = Boolean(
+      stored && savedSet?.done === true &&
+      (c.reps == null || String(savedSet.r) === String(c.reps)) &&
+      (c.weight == null || String(savedSet.w) === String(c.weight)) &&
+      (!c.unit || savedSet.u === c.unit) &&
+      (expectedRpe == null || String(savedSet.rpe) === expectedRpe)
+    );
+    if (!valuesMatch) {
       try { diagRecord("coach.action_unverified", { op: "set-log", outcome: "readback-mismatch", class: "confirmed", stage: "persisted" }); } catch {}
       return { ok: false, saved: false, reason: "unverified", text: `I couldn’t confirm ${ex.name} was saved on this device. Check Train before logging it again.` };
     }
@@ -23327,6 +23335,7 @@ async function coachExecuteUnifiedTool(name, rawArgs = {}) {
     // No unit said: the person's own water unit, the same one the Water card shows.
     if (!c.unit) c.unit = typeof waterMetric === "function" && waterMetric() ? "ml" : "oz";
     const day = trainingDay();
+    const readWaterState = async () => (typeof RWDB !== "undefined" && typeof RWDB?.get === "function" ? await RWDB.get("kv", "hydration").catch(() => null) : WATER);
     if (c.action === "status") {
       const totalMl = H.total(WATER, day);
       const target = H.targetOf ? ` of ${H.fmt(H.targetOf(WATER), waterMetric())} target` : "";
@@ -23342,8 +23351,9 @@ async function coachExecuteUnifiedTool(name, rawArgs = {}) {
       const amount = Math.round(ml);
       if (before.ml === amount) return { ok: true, saved: false, text: `Your last water entry is already ${H.fmt(amount, shown)}. Nothing changed.` };
       await changeWater(current => { const r = H.changeLast(H.clean(current), day, ml); return r.before?.id === before.id ? r.state : H.clean(current); });
-      const row = Array.isArray(WATER?.days?.[day]) ? WATER.days[day].find(e => e?.id === before.id) : null;
-      if (!row || row.ml !== amount) return { ok: false, saved: false, text: "Couldn't verify the water correction in storage. Nothing changed." };
+      const storedW = await readWaterState();
+      const row = Array.isArray(storedW?.days?.[day]) ? storedW.days[day].find(e => e?.id === before.id) : null;
+      if (!row || row.ml !== amount) return { ok: false, saved: false, reason: "unverified", text: "Couldn't verify the water correction in storage. Nothing changed." };
       render();
       return { ok: true, saved: true, text: `Changed your last water entry from ${H.fmt(before.ml, shown)} to ${H.fmt(amount, shown)}.` };
     }
@@ -23359,7 +23369,8 @@ async function coachExecuteUnifiedTool(name, rawArgs = {}) {
         return { ok: true, saved: false, text: `Your daily water target is already ${H.fmt(H.targetOf(WATER), metricShown)}. Nothing changed.` };
       }
       await changeWater(current => H.setTarget(H.clean(current), ml));
-      if ((H.clean(WATER).targetMl ?? null) !== expected) return { ok: false, saved: false, text: "Couldn't verify the water target in storage. Nothing changed." };
+      const storedW = await readWaterState();
+      if (!storedW || (H.clean(storedW).targetMl ?? null) !== expected) return { ok: false, saved: false, reason: "unverified", text: "Couldn't verify the water target in storage. Nothing changed." };
       render();
       return { ok: true, saved: true, text: expected == null
         ? `Your daily water target is back to the default, ${H.fmt(H.targetOf(WATER), metricShown)}.`
@@ -23371,16 +23382,18 @@ async function coachExecuteUnifiedTool(name, rawArgs = {}) {
       let removed = null;
       await changeWater(current => { const r = H.undoLast(H.clean(current), day); removed = r.removed; return r.state; });
       if (!removed) return { ok: false, saved: false, text: "There’s no water logged today to undo. Nothing changed." };
-      const still = Array.isArray(WATER?.days?.[day]) && WATER.days[day].some(e => e?.id === removed.id);
-      if (still) return { ok: false, saved: false, text: "Couldn't verify the undo in storage. Nothing changed." };
+      const storedW = await readWaterState();
+      const still = !storedW || (Array.isArray(storedW?.days?.[day]) && storedW.days[day].some(e => e?.id === removed.id));
+      if (still) return { ok: false, saved: false, reason: "unverified", text: "Couldn't verify the undo in storage. Nothing changed." };
       render();
       return { ok: true, saved: true, text: `Undid the last water entry for today (${H.fmt ? H.fmt(removed.ml, waterMetric()) : `${removed.ml} ml`}).` };
     }
     const ml = c.unit === "ml" ? Math.round(c.amount) : Math.round(c.amount * 29.5735);
     const id = uid();
     await changeWater(current => H.add(current, day, ml, id, Date.now()));
-    const verified = Array.isArray(WATER?.days?.[day]) && WATER.days[day].some(e => e?.id === id);
-    if (!verified) return { ok: false, saved: false, text: "Couldn't verify the hydration entry in storage." };
+    const storedW = await readWaterState();
+    const verified = Array.isArray(storedW?.days?.[day]) && storedW.days[day].some(e => e?.id === id && e?.ml === ml);
+    if (!verified) return { ok: false, saved: false, reason: "unverified", text: "Couldn't verify the hydration entry in storage." };
     render();
     return { ok: true, saved: true, text: `Logged ${H.fmt ? H.fmt(ml, c.unit === "ml") : `${c.amount} ${c.unit}`} of water.` };
   }
@@ -23795,21 +23808,55 @@ async function coachWriteNutritionTargets(expected,next){
 // Runs the AI's action calls in order after its reply is saved. Each call's own messages are the only success claims.
 // An action that waits for a yes holds the rest until it's confirmed or cancelled, so each "yes" answers one review.
 const COACH_QUEUE_STORAGE_KEY="rw_coach_tool_queue_v1";
+let coachInterruptedQueueCache=null;
 function persistCoachToolQueue(){
   try{
-    if(!coachToolQueue||!Array.isArray(coachToolQueue.rest)||!coachToolQueue.rest.length){sessionStorage.removeItem(COACH_QUEUE_STORAGE_KEY);return;}
-    sessionStorage.setItem(COACH_QUEUE_STORAGE_KEY,JSON.stringify({originQ:String(coachAskingQ||"").slice(0,300),rest:coachToolQueue.rest.slice(0,COACH_ACTION_QUEUE_MAX),at:coachToolQueue.at||Date.now()}));
+    if(!coachToolQueue||!Array.isArray(coachToolQueue.rest)||!coachToolQueue.rest.length){
+      coachInterruptedQueueCache=null;
+      try{sessionStorage.removeItem(COACH_QUEUE_STORAGE_KEY);}catch{}
+      try{if(typeof RWDB!=="undefined")void RWDB?.del?.("kv",COACH_QUEUE_STORAGE_KEY)?.catch?.(()=>{});}catch{}
+      return;
+    }
+    const snap={
+      opId:coachToolQueue.opId||(coachToolQueue.opId=`ctq-${Date.now()}-${Math.random().toString(36).slice(2,6)}`),
+      originQ:String(coachAskingQ||"").slice(0,300),
+      completedSteps:Array.isArray(coachToolQueue.completed)?coachToolQueue.completed.slice(-20):[],
+      failedSteps:Array.isArray(coachToolQueue.failed)?coachToolQueue.failed.slice(-10):[],
+      rest:coachToolQueue.rest.slice(0,COACH_ACTION_QUEUE_MAX),
+      at:coachToolQueue.at||Date.now(),
+    };
+    coachInterruptedQueueCache=snap;
+    try{sessionStorage.setItem(COACH_QUEUE_STORAGE_KEY,JSON.stringify(snap));}catch{}
+    try{if(typeof RWDB!=="undefined")void RWDB?.put?.("kv",COACH_QUEUE_STORAGE_KEY,snap)?.catch?.(()=>{});}catch{}
   }catch{}
 }
 function readInterruptedCoachQueue(){
   try{
-    const raw=sessionStorage.getItem(COACH_QUEUE_STORAGE_KEY);
-    if(!raw)return null;
-    const parsed=JSON.parse(raw);
+    let parsed=null;
+    try{
+      const raw=sessionStorage.getItem(COACH_QUEUE_STORAGE_KEY);
+      if(raw)parsed=JSON.parse(raw);
+    }catch{}
+    if(!parsed&&coachInterruptedQueueCache)parsed=coachInterruptedQueueCache;
     if(!parsed||!Array.isArray(parsed.rest)||!parsed.rest.length||!Number.isFinite(parsed.at)||Date.now()-parsed.at>=10*60e3){
-      sessionStorage.removeItem(COACH_QUEUE_STORAGE_KEY);return null;
+      coachInterruptedQueueCache=null;
+      try{sessionStorage.removeItem(COACH_QUEUE_STORAGE_KEY);}catch{}
+      try{if(typeof RWDB!=="undefined")void RWDB?.del?.("kv",COACH_QUEUE_STORAGE_KEY)?.catch?.(()=>{});}catch{}
+      return null;
     }
     return parsed;
+  }catch{return null;}
+}
+async function hydrateInterruptedCoachQueue(){
+  try{
+    const stored=typeof RWDB!=="undefined"?await RWDB?.get?.("kv",COACH_QUEUE_STORAGE_KEY)?.catch?.(()=>null):null;
+    if(!stored||!Array.isArray(stored.rest)||!stored.rest.length||!Number.isFinite(stored.at)||Date.now()-stored.at>=10*60e3){
+      coachInterruptedQueueCache=null;
+      try{if(typeof RWDB!=="undefined")await RWDB?.del?.("kv",COACH_QUEUE_STORAGE_KEY)?.catch?.(()=>{});}catch{}
+      return null;
+    }
+    coachInterruptedQueueCache=stored;
+    return stored;
   }catch{return null;}
 }
 let coachConfirmInFlight=null;
@@ -31982,8 +32029,8 @@ async function askUnwatched(q,{typedHere=false}={}) {
     if(bulk){await coachBulkRemovalAnswer(q,bulk);return;}
     // A diary edit ("I only ate half of the protein bar") changes an entry already logged, before it reads as a new intake.
     // A supported saved-portion intake ("two saved portions of Oatmeal for lunch") always wins over an edit.
-    const intakeFirst=readCoachIntake(q);
-    const foodEdit=!pendingCoachChange()&&(!intakeFirst||intakeFirst.unsupported)&&!RWCoachActions.parseNutrition(q,RW.FOOD_EXCLUSIONS||[])&&!RWCoachActions.parseAddTrainingDay(q)&&!planRenameTarget(RWCoachActions.parseDayRename(q))&&RWCoachActions.parseFoodLogEdit(q);
+    const intakeFirst=!cloudCoachUsable()&&readCoachIntake(q);
+    const foodEdit=!cloudCoachUsable()&&!pendingCoachChange()&&(!intakeFirst||intakeFirst.unsupported)&&!RWCoachActions.parseNutrition(q,RW.FOOD_EXCLUSIONS||[])&&!RWCoachActions.parseAddTrainingDay(q)&&!planRenameTarget(RWCoachActions.parseDayRename(q))&&RWCoachActions.parseFoodLogEdit(q);
     if(foodEdit){
       coachBusy=true;let done=false;
       const before=CHAT.length;
@@ -31991,7 +32038,7 @@ async function askUnwatched(q,{typedHere=false}={}) {
       finally {coachBusy=false;if(route()==="coach")render();}
       if(done){await coachRefusalToAI(q,before);return;}
     }
-    const intake=readCoachIntake(q);
+    const intake=!cloudCoachUsable()&&readCoachIntake(q);
     if(intake){
       coachBusy=true;
       try {await coachSavedPortionIntake(q,intake);}

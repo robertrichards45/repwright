@@ -1243,7 +1243,8 @@ window.RWLiveCoach = (() => {
         current.toolRecoveryStreak = 0;
       } else if (recoveryMode === "recoverable_tool_error") {
         current.toolRecoveryStreak = (current.toolRecoveryStreak || 0) + 1;
-        if (current.toolRecoveryStreak <= 2) {
+        current.turnRecoveryTotal = (current.turnRecoveryTotal || 0) + 1;
+        if (current.toolRecoveryStreak <= 2 && current.turnRecoveryTotal <= 3) {
           recoveryInstruction = "Tool failed with a recoverable error. Fix the arguments or call a different beyondrep_* tool once; do not claim anything was saved.";
         } else {
           recoveryMode = "recovery_budget_exhausted";
@@ -1557,6 +1558,7 @@ window.RWLiveCoach = (() => {
             if(current.muted && (data.type === "input_audio_buffer.speech_started" || data.type === "input_audio_buffer.speech_stopped")) return;
             if(data.type === "input_audio_buffer.committed") {
               current.toolRecoveryStreak = 0;
+              current.turnRecoveryTotal = 0;
               if(recovery?.item && data.item_id === recovery.item) recovery.committed = true;
               // Reserve the athlete's turn now, so a transcript that arrives after Coach's reply still sits before it.
               if(typeof data.item_id === "string" && data.item_id.length <= 128 && !history.some(t => t.itemId === data.item_id)) {
