@@ -60,7 +60,7 @@ export function parseCoachWake(
   if (!phrase) return { matched: false, reason: 'invalid_name' };
   const allowInterim = options.allowInterim !== false;
   if (!isFinal && !allowInterim) return { matched: false, reason: 'not_final' };
-  if (typeof transcript !== 'string' || !transcript.trim() || transcript.length > 160) {
+  if (typeof transcript !== 'string' || !transcript.trim() || transcript.length > 400) {
     return { matched: false, reason: 'invalid_transcript' };
   }
   const now = typeof options.now === 'number' ? options.now : Date.now();
@@ -90,7 +90,7 @@ export function parseCoachWake(
   if (isFinal && norm.startsWith(phrase + ' ')) {
     const trailing = norm.slice(phrase.length + 1).trim();
     const words = trailing.split(/\s+/).filter(Boolean);
-    if (words.length >= 2 && trailing.length <= 120) {
+    if (words.length >= 2 && trailing.length <= 360) {
       return {
         matched: true,
         phrase,
