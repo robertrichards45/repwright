@@ -22544,7 +22544,8 @@ async function coachExecuteUnifiedTool(name, rawArgs = {}) {
     if (!fn) return { ok: false, saved: false, text: "Read source unavailable." };
     try {
       const data = await fn(c.args || {});
-      const summary = JSON.stringify(data).slice(0, 1800);
+      const summary = coachFormatReadData(data,1800);
+      if(data?.error)return { ok:false, saved:false, data, text:summary, recovery:"needs_user_input" };
       return { ok: true, saved: false, data, text: summary };
     } catch {
       return { ok: false, saved: false, text: "Could not read that right now." };
@@ -23821,9 +23822,9 @@ const COACH_READS={
     // No date means today (a read for "what have I eaten" used to return an error instead of the diary).
     const day=coachToolDay(a?.date||"today");if(!day)return {error:"date must be today, yesterday or YYYY-MM-DD"};
     if(!S.settings.nutritionOn)return {error:"nutrition is turned off in Settings"};
-    const items=(FOOD[day]||[]).slice(0,60), tot={cal:0,protein:0,carbs:0,fat:0};
-    for(const f of items)for(const k of Object.keys(tot))if(Number.isFinite(Number(f[k])))tot[k]+=Number(f[k]);
-    return {date:day,entries:items.map(f=>({name:f.name,cal:f.cal,protein:f.protein,carbs:f.carbs,fat:f.fat})),totals:Object.fromEntries(Object.entries(tot).map(([k,v])=>[k,Math.round(v)])),
+    const all=Array.isArray(FOOD[day])?FOOD[day]:[], items=all.slice(0,60), tot={cal:0,protein:0,carbs:0,fat:0};
+    for(const f of all)for(const k of Object.keys(tot))if(Number.isFinite(Number(f?.[k])))tot[k]+=Number(f[k]);
+    return {date:day,entryCount:all.length,omittedEntries:all.length-items.length,entries:items.map(f=>({name:f.name,cal:f.cal,protein:f.protein,carbs:f.carbs,fat:f.fat})),totals:Object.fromEntries(Object.entries(tot).map(([k,v])=>[k,Math.round(v)])),
       dailyTargets:setTargets()};
   },
   restaurant(a){
@@ -23873,10 +23874,44 @@ async function coachReadTools(calls){
   // preserve the requested output order even if storage responds differently.
   const out=await Promise.all(reads.map(async c=>{
     const args=c.args||{};let v;
-    try{v=await COACH_READS[c.name](args);}catch{v={error:"couldn't read that"};}
-    return `${c.name}(${JSON.stringify(args)}): ${String(JSON.stringify(v)??"null").slice(0,5000)}`;
+    try{
+      v=await COACH_READS[c.name](args);
+      return `${c.name}(${JSON.stringify(args)}): ${coachFormatReadData(v,5000)}`;
+    }catch{return `${c.name}(${JSON.stringify(args)}): ${JSON.stringify({error:"couldn't read that"})}`;}
   }));
   return out.join("\n");
+}
+// Tool data is evidence. Never send an unterminated JSON fragment or imply
+// the displayed sample contains every record. Keep summary fields (including
+// full-source nutrition totals) before adding whole list entries.
+function coachFormatReadData(value,limit){
+  const json=JSON.stringify(value)??"null";
+  if(json.length<=limit)return json;
+  const list=Array.isArray(value);
+  const data=list?[]:Object.create(null);
+  const envelope={partialRead:true,data,omitted:0};
+  const fits=()=>JSON.stringify(envelope).length<=limit;
+  function add(array,row){
+    array.push(row);
+    if(!fits()){array.pop();envelope.omitted++;}
+  }
+  if(list){
+    for(const row of value)add(data,row);
+  }else if(value && typeof value==="object"){
+    const fields=Object.entries(value);
+    for(const [key,field] of fields.filter(([,field])=>!Array.isArray(field))){
+      data[key]=field;
+      if(!fits()){delete data[key];envelope.omitted++;}
+    }
+    for(const [key,rows] of fields.filter(([,field])=>Array.isArray(field))){
+      data[key]=[];
+      if(!fits()){delete data[key];envelope.omitted+=rows.length;continue;}
+      for(const row of rows)add(data[key],row);
+    }
+  }else envelope.omitted=1;
+  // Growing the omission count can add a few digits after the final record.
+  if(!fits())return JSON.stringify({partialRead:true,error:"Too much data for this read. Request a narrower date or exercise."});
+  return JSON.stringify(envelope);
 }
 // One exact on-device command, executed as if typed but never sent back to the AI; returns what the app reported.
 async function coachRunCommand(text){
