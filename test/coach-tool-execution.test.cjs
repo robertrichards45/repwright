@@ -1260,3 +1260,34 @@ test('long typed and voice read results keep full-source totals and only whole d
   assert.equal(refused.saved,false);
   assert.match(refused.text,/turned off/);
 });
+
+test('native reminders retry after a failed bridge post, without reposting an identical successful request',()=>{
+  const sent=[];
+  let available=false,fail=false,items=[{id:'workout-reminder-2026-12-28',at:1798480800000}];
+  const bridge={postMessage(raw){if(fail)throw Error('bridge busy');sent.push(JSON.parse(raw));}};
+  const w={RW_NATIVE:{workoutReminders:true},get ReactNativeWebView(){return available?bridge:null;}};
+  const ctx=vm.createContext({window:w,appLoaded:true,S:{settings:{}},JSON,nativeWorkoutReminders:()=>items});
+  const nativeStart=app.indexOf('function native(msg)');
+  const nativeEnd=app.indexOf('window.addEventListener("rw-guided-result"',nativeStart);
+  const syncStart=app.indexOf('function syncNativeWorkoutReminders()');
+  const syncEnd=app.indexOf('function workoutReminderCard(',syncStart);
+  vm.runInContext('let lastNativeReminders="";'+app.slice(nativeStart,nativeEnd)+app.slice(syncStart,syncEnd),ctx);
+  ctx.syncNativeWorkoutReminders();
+  assert.equal(sent.length,0);
+  available=true;fail=true;
+  ctx.syncNativeWorkoutReminders();
+  assert.equal(sent.length,0);
+  fail=false;
+  ctx.syncNativeWorkoutReminders();
+  assert.equal(sent.length,1,'same schedule must retry after bridge delivery fails');
+  assert.deepEqual(sent[0].items,items);
+  ctx.syncNativeWorkoutReminders();
+  assert.equal(sent.length,1,'successful duplicate is suppressed');
+  items=[];
+  fail=true;
+  ctx.syncNativeWorkoutReminders();
+  fail=false;
+  ctx.syncNativeWorkoutReminders();
+  assert.equal(sent.length,2,'failed reminder cancellation must also retry');
+  assert.deepEqual(sent[1].items,[]);
+});

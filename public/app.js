@@ -2377,8 +2377,9 @@ function syncNativeWorkoutReminders() {
   try {
     const items = nativeWorkoutReminders(), text = JSON.stringify(items);
     if (text === lastNativeReminders) return;
-    lastNativeReminders = text;
-    native({type:"workoutReminders", items});
+    // Cache only a successful bridge dispatch, not a failed attempt. The OS scheduling
+    // result is reported separately through rw-native-result and foreground resync.
+    if (native({type:"workoutReminders", items})) lastNativeReminders = text;
   } catch {}
 }
 function workoutReminderCard(due){
