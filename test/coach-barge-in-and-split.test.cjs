@@ -26,3 +26,98 @@ test("coachSystem instructs Coach not to re-ask profile/equipment or interrogate
   assert.match(app, /Never ask unnecessary clarifying questions or re-ask for profile/);
   assert.match(app, /Distinguish temporary constraints/);
 });
+
+function promptHarness({memory="", sessions=[], active=null}={}){
+  const vm=require("node:vm");
+  const app=fs.readFileSync(path.join(__dirname,"..","public","app.js"),"utf8");
+  const plan={name:"Strength base",blocks:[{name:"Build",weeks:[1],days:[{dow:1,name:"Lower A",items:[{ex:"Leg press — standard stance",exId:"leg-press",kind:"main",sets:3,reps:"6"}]}]}]};
+  const library=[{id:"hack",n:"Hack squat (machine)"},...Array.from({length:259},(_,i)=>({id:"ex"+i,n:"Eligible library exercise "+i}))];
+  const window={RWCapabilities:require("../public/coach-capabilities"),RWProactive:require("../public/coach-proactive"),
+    RWMemoryClient:{buildPromptBlock:()=>memory}};
+  const ctx=vm.createContext({window,RWMemory:require("../public/coach-memory"),RW:{FITNESS_GOALS:{strength:"Strength"},EQUIP:{lp:"Leg press"},ACTIVITY_TYPES:{}},
+    S:{profile:{goals:["strength"],equipment:["lp"],limits:["back restriction"]},settings:{units:"lb"},coachMemory:[]},
+    SESS:sessions,ACTIVE:active,FOOD:{},WATER:{},CHAT:[],workoutReminders:null,
+    prog:()=>plan,curWeek:()=>1,blockFor:p=>p.blocks[0],plannedDays:b=>b.days,
+    weekData:()=>({done:[],rows:[]}),DOW:["Sun","Mon"],DOWL:["Sunday","Monday"],trainingDate:()=>new Date(2026,11,21),trainingDay:()=>"2026-12-21",
+    RWDB:{workoutDayStart:()=>4},ymd:()=> "2026-12-21",cnameOf:()=>"Coach",
+    coachWorkoutContext:()=> "Workout in progress: Lower A; current leg press maximum 250 lb",
+    coachProjectedExercise:i=>i.ex,coachProjectedTarget:t=>t,coachProjectedFeedback:()=>undefined,coachReportedWarning:()=>false,
+    cardioDistance:()=>null,machineDistanceFacts:()=>null,coachWorkoutAwareness:()=>({summaryForCoach:{outstanding:[]}}),
+    coachAppSnapshot:()=> "Settings: active gym Home",
+    coachConversationState:()=> JSON.stringify({pendingReview:{title:"Change leg press",scope:"today"},warningSignReported:{said:"pain"}}),
+    coachChangeHistory:()=> "Changes on record: leg press (saved)",coachStatedTargets:()=> "",coachHistoricalEvidence:()=> "Historical evidence "+ "x".repeat(3500),
+    coachForceChangeProtocol:false,COACH_RECENT_SESSION_LIMIT:5,COACH_APPLY_FOLLOWUP:{test:()=>false},
+    coachRecentPlanTalk:()=>true,exOf:()=>null,trainingProfile:()=>({equipment:["lp"]}),coachKnownExercises:()=>library,allowed:()=>true,premiumBridge:null
+  });
+  vm.runInContext(app.slice(app.indexOf("function coachChangeProtocol("),app.indexOf("// A small, always-present picture")),ctx);
+  const start=app.includes("function coachWireSize(")?app.indexOf("function coachWireSize("):app.indexOf("function coachSystem(");
+  vm.runInContext(app.slice(start,app.indexOf("// RW-31.03")),ctx);
+  return ctx;
+}
+
+test("large Coach conversations preserve the current decision and complete tool protocol under the original wire budget",()=>{
+  const c=promptHarness({memory:"Persistent Coach memory (account-scoped restriction): avoid exercise that hurts"});
+  const messages=Array.from({length:24},(_,i)=>({role:i%2?"assistant":"user",content:"Earlier discussion "+i+" "+ "é".repeat(550)}));
+  messages.push({role:"user",content:"Apply your recommended changes to the lower day."});
+  const system=c.coachSystem(messages.at(-1).content);
+  const body={task:"coach",system,messages,unifiedTools:true,tier:"strong"};
+  const bounded=typeof c.coachBoundRequest==="function"?c.coachBoundRequest(body):body;
+  // Python's acceptance harness uses ensure_ascii=True and spaces between fields.
+  const wire=JSON.stringify(bounded).replace(/[^\x00-\x7f]/g,()=> "123456").length;
+  assert(wire<38000,"large request must stay within the existing 40k ceiling");
+  assert(system.includes("beyondrep-change"));
+  assert(system.includes("beyondrep_history_edit"));
+  assert(system.includes("Leg press — standard stance"));
+  assert(system.includes("Hack squat (machine)"));
+  assert(system.includes("avoid exercise that hurts"));
+  assert(system.includes("warningSignReported"));
+  assert(system.includes("Change leg press"));
+  assert.equal(bounded.messages.at(-1).content,messages.at(-1).content);
+  assert.equal(bounded.messages.at(-2).content,messages.at(-2).content);
+  assert.equal(bounded.messages.at(-3).content,messages.at(-3).content);
+  assert.equal(bounded.messages[0].role,"user");
+  assert(messages.length>bounded.messages.length);
+});
+
+test("context packing never cuts mandatory instructions or partially includes oversized data records",()=>{
+  const c=promptHarness();
+  const required="required "+ "x".repeat(24000);
+  const result=c.coachPackContext(required,["large record "+ "y".repeat(4000),"small complete record"]);
+  assert(result.startsWith(required));
+  assert(result.includes("small complete record"));
+  assert(!result.includes("large record"));
+  assert(c.coachWireSize(result)<=26000);
+  const short={task:"coach",system:"system",messages:[{role:"user",content:"Review my workout"}]};
+  assert.equal(c.coachBoundRequest(short).messages[0].content,"Review my workout");
+  assert.throws(()=>c.coachBoundRequest({...short,system:"x".repeat(38000)}),/too large/);
+});
+
+test("typed provider receives the intact Coach contract and a long read response, while over-budget input is refused before billing",async()=>{
+  const vm=require("node:vm");
+  const source=fs.readFileSync(path.join(__dirname,"..","server.js"),"utf8");
+  const calls=[];
+  const ctx=vm.createContext({ProviderError:require("../ai-provider").ProviderError,UNIFIED_REALTIME_TOOLS:[],
+    computeDialogueMaxTokens:()=>500,completeAi:async(_feature,options)=>{calls.push(options);return "verified";}});
+  vm.runInContext(source.slice(source.indexOf("async function aiTask("),source.indexOf("const server = http.createServer")),ctx);
+  const system="x".repeat(22000)+"\nRequired tool and safety instruction";
+  const content="read data "+"y".repeat(7000)+" complete record";
+  await ctx.aiTask({task:"coach",system,messages:[{role:"user",content}],unifiedTools:true});
+  assert.equal(calls[0].system,system);
+  assert.equal(calls[0].messages[0].content,content);
+  await assert.rejects(ctx.aiTask({task:"coach",system:"z".repeat(45000),messages:[{role:"user",content:"Hello"}]}),/too large/i);
+  assert.equal(calls.length,1);
+});
+
+test("server memory enrichment retains a complete prompt and the correct account's evidence",()=>{
+  const {createCoachMemoryRoutes}=require("../coach-memory-routes");
+  const block="Persistent Coach memory (account-scoped athlete facts & preferences): avoid lunges";
+  const routes=createCoachMemoryRoutes({enabled:true,getSessionAccount:()=>({owner:"fixture-a",id:"a"}),
+    retrieveForPrompt:owner=>{assert.equal(owner,"fixture-a");return {promptBlock:block};}});
+  const base="x".repeat(22000)+"\nRequired tool contract";
+  const req={headers:{}};
+  const body={task:"coach",system:base,messages:[{role:"user",content:"adjust training"}]};
+  assert.equal(routes.enrichCoachBody(req,body).system,base+"\n"+block);
+  assert.equal(routes.enrichLiveContext(req,base),base+"\n"+block);
+  const enriched=routes.enrichCoachBody(req,body);
+  assert.equal(routes.enrichCoachBody(req,enriched).system,enriched.system);
+});
