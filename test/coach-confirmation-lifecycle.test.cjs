@@ -45,7 +45,7 @@ function buildConfirmationHarness() {
     coachWorkoutTraceText: () => false,
     coachRecentRedFlag: () => null,
     coachRedFlagHoldText: () => "",
-    pendingCoachChange: () => ctx.CHAT.find(m => m.change?.status === "pending")?.change || null,
+    pendingCoachChange: () => ctx.CHAT.findLast(m => m.change?.status === "pending")?.change || null,
     coachPost: async (_q, text, extra = {}) => {
       const msg = { role: "assistant", content: text, ...extra };
       ctx.CHAT.push(msg);
@@ -101,7 +101,7 @@ test("confirmation lifecycle records correlationId, stage timings, handles dupli
   assert.equal(ctx.ctxGetQueue(), null);
   assert.equal(ctx.CHAT.find(m => m.change?.id === id2).change.status, "cancelled");
 
-  // 4. Stalled apply hits bounded timeout, aborts signal, fences concurrent confirmations, and reconciles on late settle
+  // 4. Stalled apply hits bounded timeout, aborts signal, fences concurrent confirmations, and never claims success on late settle
   let releaseLate, capturedSignal;
   await ctx.offerCoachChange("stall", { title: "Stalled write", scopeLabel: "Plan", rows: [] }, (_id, opts) => {
     capturedSignal = opts?.signal;
@@ -127,10 +127,10 @@ test("confirmation lifecycle records correlationId, stage timings, handles dupli
   assert.equal(blocked.ok, false);
   assert.equal(blocked.reason, "reconciling");
 
-  // Late settlement reconciles cleanly and unblocks subsequent confirmations
+  // Late settlement stays unverified and unblocks subsequent confirmations
   releaseLate({ ok: true, message: "Late finish" });
   await new Promise(resolve => setTimeout(resolve, 15));
-  assert.equal(ctx.CHAT.find(m => m.change?.id === id3).change.status, "reconciled");
+  assert.equal(ctx.CHAT.find(m => m.change?.id === id3).change.status, "unverified");
   assert.ok(diags.some(d => d.code === "coach.confirm_late_settle" && d.detail.lateOk === true));
 
   const r4 = await ctx.confirmCoachChange(id4);
@@ -209,4 +209,37 @@ test("never-returning independent readback stops the batch and releases a comple
   assert.equal(ctx.CHAT.find(m=>m.change?.id===first).change.status,"unverified");
   await ctx.offerCoachChange("next",{title:"Next"},async()=>({ok:true,message:"Saved next."}));
   assert.equal((await ctx.confirmCoachChange(ctx.CHAT.at(-1).change.id)).ok,true);
+});
+
+test("a delayed automatic receipt never confirms a newer plan review",async()=>{
+  const {ctx}=buildConfirmationHarness();
+  const actions=[];let resume;
+  const post=ctx.coachPost;
+  ctx.coachPost=async(q,text,extra)=>{
+    const msg=await post(q,text,extra);
+    if(q==="routine")await new Promise(r=>{resume=r;});
+    return msg;
+  };
+  ctx.coachAutoApplies=p=>!!p.routine;
+  const routine=ctx.offerCoachChange("routine",{title:"Rest",routine:true},async()=>{actions.push("routine");return {ok:true};});
+  await new Promise(setImmediate);
+  await ctx.offerCoachChange("plan",{title:"Replace plan"},async()=>{actions.push("plan");return {ok:true};});
+  resume();await routine;
+  assert.deepEqual(actions,[]);
+  assert.equal(ctx.CHAT.at(-1).change.status,"pending");
+});
+
+test("a delayed write cannot report into a different chat or trigger navigation",async()=>{
+  const {ctx,posts}=buildConfirmationHarness();
+  let release,after=0;
+  await ctx.offerCoachChange("plan",{title:"Original plan"},()=>new Promise(r=>{release=r;}));
+  const request=ctx.confirmCoachChange(ctx.CHAT.at(-1).change.id);
+  await new Promise(setImmediate);
+  ctx.CHAT=[];
+  release({ok:true,message:"This belongs to another chat",after:()=>after++});
+  assert.equal((await request).ok,false);
+  assert.equal(ctx.CHAT.length,0);
+  assert.equal(posts.length,1);
+  assert.equal(after,0);
+  assert.equal(ctx.ctxInFlight(),null);
 });

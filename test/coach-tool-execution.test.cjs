@@ -1,7 +1,7 @@
 const test=require('node:test'), assert=require('node:assert/strict'), fs=require('node:fs'), vm=require('node:vm');
 const app=fs.readFileSync(require('node:path').join(__dirname,'../public/app.js'),'utf8').replace(/\r\n/g,'\n');
 function harness(perform){
-  const source=app.slice(app.indexOf('let coachToolQueue=null;'), app.indexOf('// Hybrid model routing'));
+  const source=app.slice(app.indexOf('let coachConfirmInFlight=null;'), app.indexOf('// Hybrid model routing'));
   const ctx=vm.createContext({Date,Set,COACH_TOOL_NAMES:new Set(['timer']),pendingCoachChange:()=>ctx.review,coachChangeQuestion:null,
     coachPost:async()=>{},
     coachExecuteUnifiedTool:async(_tool,c)=>{await perform(c.action||c.text,ctx);return {ok:true};}});
@@ -289,7 +289,7 @@ test('coachRunToolNext clears queue and posts safe error if an action throws',as
       return {ok:true};
     },
   });
-  const source=app.slice(app.indexOf('let coachToolQueue=null;'), app.indexOf('// Hybrid model routing'));
+  const source=app.slice(app.indexOf('let coachConfirmInFlight=null;'), app.indexOf('// Hybrid model routing'));
   vm.runInContext(source+'\nfunction getQueue(){return coachToolQueue;}',ctx);
   await ctx.coachRunToolActions([{tool:'timer',action:'boom'},{tool:'timer',action:'status'}]);
   assert.equal(ctx.getQueue(),null);

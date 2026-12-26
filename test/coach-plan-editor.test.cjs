@@ -208,3 +208,19 @@ test("typed chat reads every tool in the shared registry, so a new tool's calls 
   const decl = src.slice(src.indexOf("const COACH_TOOL_NAMES=new Set("), src.indexOf("let coachFocusState"));
   assert.match(decl, /\.\.\.\(window\.RWCoachUnifiedTools\?\.UNIFIED_REALTIME_TOOLS\|\|\[\]\)\.map\(t=>String\(t\.name\|\|""\)\.replace\(\/\^beyondrep_\/,""\)\)/);
 });
+
+test("an expired scheduled Coach edit loses write permission before commit",async()=>{
+  const {ctx}=executor();
+  const control=new AbortController();
+  let checked=false;
+  ctx.offerCoachChange=async(q,meta,apply)=>apply("review",{signal:control.signal});
+  ctx.coachProgramWrite=async(id,expected,blocks,label,guard)=>{
+    assert.equal(guard.lease(),true);
+    control.abort();
+    assert.equal(guard.lease(),false);
+    checked=true;
+    return {ok:false};
+  };
+  await ctx.coachPlanEdit(T.validateToolCall("beyondrep_plan_edit",CARDIO_DAY).call);
+  assert.equal(checked,true);
+});

@@ -83,5 +83,40 @@ test("home gym profile scope resolves location-specific equipment and machineSpe
 
   assert.equal(ctx.activeGymCalcScope(null), "home-gym");
   assert.equal(ctx.activeGymCalcScope({ gymId: "default" }), "default");
+  assert.equal(ctx.activeGymCalcScope({gymId:"old",equipmentToday:{version:1,gym:{id:"Garage"}}}),"garage");
   assert.equal(ctx.PROGS.p1.blocks[0].days[0].items[0].exId, "bench-press");
+});
+
+test("typed and spoken gym tools use the same confirmed inventory and offer a workout-only review",async()=>{
+  const rows=[{id:"g1",label:"Home Gym",equipment:["db","bn"],maxLoads:{db:45,unit:"lb"},photo:"private-photo"},
+    {id:"g2",label:"Home Studio",equipment:["bb"],maxLoads:{bb:400,unit:"lb"}}];
+  const ctx={window:{RWNamedGyms:require("../public/gym-profiles.js"),RWCoachUnifiedTools:require("../public/coach-unified-tools.js")},
+    RW:{EQUIP:{db:"Dumbbell",bn:"Bench",bb:"Barbell"}},CHAT:[],S:{settings:{activeGymId:"commercial"}},ACTIVE:null,
+    RWDB:{get:async(s,k)=>{assert.equal(s,"kv");assert.equal(k,"gymProfiles");return rows;}},
+    guidedWorkoutKey:w=>JSON.stringify(w),pendingCoachChange:()=>ctx.pending,COACH_READS:{}};
+  vm.createContext(ctx);
+  vm.runInContext(extractRange(appJs,"async function coachExecuteUnifiedTool(","const COACH_READS")+
+    extractRange(appJs,"async function coachReadTools(","async function coachRunCommand("),ctx);
+  const call=async(action,gymName)=>ctx.coachExecuteUnifiedTool("beyondrep_gym",{action,gymName});
+  const inventory=await call("status","home gym");
+  assert.match(inventory.text,/Dumbbell/);assert.match(inventory.text,/Bench/);assert.match(inventory.text,/45 lb/);
+  assert.doesNotMatch(inventory.text,/private-photo|Barbell|400 lb/);
+  const data=await ctx.coachReadTools([{tool:"gym",action:"status",gymName:"Home Gym"}]);
+  assert.match(data,/45 lb/);assert.doesNotMatch(data,/private-photo/);
+  assert.equal((await call("switch","Home")).ok,false);
+  assert.equal((await call("switch","Home Gym")).saved,false);
+  ctx.ACTIVE={id:"session",equipmentToday:{version:1,gym:{id:"g2"}}};
+  let offered=0;
+  ctx.coachSwitchGym=async(q,where,gyms,expected)=>{
+    assert.equal(where.gym.id,"g1");assert.equal(gyms.length,2);assert.equal(expected,JSON.stringify(rows));
+    offered++;ctx.pending={title:"Use Home Gym for this workout"};ctx.CHAT.push({content:"Swap to dumbbells for today?"});
+  };
+  const proposal=await call("switch","home gym");
+  assert.equal(proposal.pending,true);assert.equal(proposal.saved,false);assert.match(proposal.text,/dumbbells/);
+  assert.equal(ctx.S.settings.activeGymId,"commercial");
+  ctx.RWDB.get=async()=>{ctx.ACTIVE={id:"other"};return rows;};
+  assert.equal((await call("switch","g1")).ok,false);
+  assert.equal(offered,1);
+  ctx.RWDB.get=async()=>{throw Error("storage unavailable");};
+  assert.equal((await call("status","home gym")).ok,false);
 });
