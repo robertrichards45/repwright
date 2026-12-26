@@ -234,6 +234,25 @@ window.RWLiveCoach = (() => {
       if(!real){candidate.suppressed="background";return false;}
       return cancelForBarge(current,"validated-speech");
     }
+    function acceptInputTranscript(current,data,text){
+      const VG = window.RWCoachVoiceGuard;
+      // Transcription may finish after the reply begins. Only the utterance
+      // that overlapped this exact playback may stop it, even without response IDs.
+      const candidate=current.bargeCandidate;
+      if(candidate && candidate.itemId===data.item_id){
+        if(data.item_id)endSpeech(current,data.item_id);
+        if(text && current.outputSpeech && candidate.playback===current.playbackEpoch)
+          reviewBargeTranscript(current,text);
+        current.bargeCandidate=null;
+        clearTimeout(current.bargeInTimer);current.bargeInTimer=null;
+      }
+      const filtered=text && VG && (!VG.usableVoiceTranscript(text)||VG.isPlaybackEcho(text,outputText(current)));
+      if(data.item_id && data.item_id===current.lastInputItem){
+        current.answerTranscript={id:data.item_id,text:filtered?"":text};
+        current.waitForAnswer?.(current.answerTranscript.text);
+      }
+      return !filtered;
+    }
     function remember(role, content) {
       if (typeof content !== "string" || !content.trim()) return;
       const trimmed = content.trim().slice(0,1200);
@@ -1701,23 +1720,11 @@ window.RWLiveCoach = (() => {
               if (typeof data.item_id === "string") current.seenTranscripts?.add(data.item_id);
               const slot = history.find(t => t.itemId && t.itemId === data.item_id);
               const text = typeof data.transcript === "string" ? data.transcript.trim().slice(0,1200) : "";
-              const VG = window.RWCoachVoiceGuard;
-              // Transcription may finish after the reply begins. Only the utterance
-              // that overlapped this exact playback may stop it, even without response IDs.
-              const candidate=current.bargeCandidate;
-              if(candidate && candidate.itemId===data.item_id){
-                if(data.item_id)endSpeech(current,data.item_id);
-                if(text && current.outputSpeech && candidate.playback===current.playbackEpoch)
-                  reviewBargeTranscript(current,text);
-                current.bargeCandidate=null;
-                clearTimeout(current.bargeInTimer);current.bargeInTimer=null;
+              if(!acceptInputTranscript(current,data,text)){
+                // A discarded echo must not leave a placeholder that delays the next set.
+                if(slot)history.splice(history.indexOf(slot),1);
+                break;
               }
-              const filtered=text && VG && (!VG.usableVoiceTranscript(text)||VG.isPlaybackEcho(text,outputText(current)));
-              if(data.item_id && data.item_id===current.lastInputItem){
-                current.answerTranscript={id:data.item_id,text:filtered?"":text};
-                current.waitForAnswer?.(current.answerTranscript.text);
-              }
-              if(filtered)break;
               if (text) {
                 startIdleCountdown(current);
                 actualRealtimeTurn("user",data.transcript);

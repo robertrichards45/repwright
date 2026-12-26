@@ -550,3 +550,15 @@ test("a full action queue still admits a real cancellation and reports each skip
   assert.equal(offered,1);
   for(let i=0;i<128;i++)assert.match(output("q"+i).say,/Skipped/);
 });
+
+test("only usable speech extends the idle timer and a duplicate transcript cannot renew it",async()=>{
+  const {h,speak,emit,transcript}=await liveSequence();
+  const idle=()=>[...h.durations.entries()].find(([,ms])=>ms===60000)?.[0];
+  speak("valid");transcript("valid","what is my next exercise");
+  const first=idle();assert.ok(first);
+  speak("noise");emit("input_audio_buffer.committed",{item_id:"noise"});
+  transcript("noise","[music]");assert.equal(idle(),first);
+  transcript("valid","what is my next exercise");assert.equal(idle(),first);
+  speak("follow");transcript("follow","how many sets remain");
+  assert.ok(idle());assert.notEqual(idle(),first);
+});
