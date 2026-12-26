@@ -32168,15 +32168,7 @@ async function askUnwatched(q,{typedHere=false}={}) {
     // plan, schedule and workout engines. The phrase handlers are the offline fallback (and answer follow-ups to a
     // question they asked); they never get first say, so they can't turn a request they only half-understand into a
     // refusal or a narrower action (e.g. "add a cardio day" offered only as repeating a lifting day).
-    // Instant active-workout controls (undo, rest timer controls) never wait on a cloud round-trip.
-    if(ACTIVE&&coachUndoLastSetWords(q)){await coachUndoLastSet(q);return;}
-    if(coachUndoWords(q)){await coachUndoTurn(q);return;}
-    if(["skip_rest_timer","pause_rest_timer","resume_rest_timer"].includes(command.type)&&ACTIVE&&!ACTIVE.interval&&!ACTIVE.outdoorRun&&!ACTIVE.phaseTimer){await coachRestTimer(q,command.type);return;}
-    const instantRestAlias=!coachCapture&&coachRestTimerAlias(q);
-    if(instantRestAlias==="already_paused"){await coachPost(q,"The rest timer is already paused. "+await liftingRestReadback(),{restNoWriteAt:Date.now()});return;}
-    if(instantRestAlias==="already_running"){await coachPost(q,"The rest timer is already running. "+await liftingRestReadback(),{restNoWriteAt:Date.now()});return;}
-    if(instantRestAlias){await coachRestTimer(q,instantRestAlias);return;}
-    if((allowLegacyLocalEdit||!!coachChangeQuestion)&&await coachChangeTurn(q,"requests"))return;
+    if(await coachChangeTurn(q,"requests"))return;
   }
   // Words no exact handler knew: the intent layer recognizes the workout action behind them ("give me a minute",
   // "throw another 10 on", "got eight at one thirty five") and runs the same command, before any AI call. With the AI
