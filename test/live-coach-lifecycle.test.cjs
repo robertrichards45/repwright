@@ -7,7 +7,7 @@ const {runInNewContext} = require("node:vm");
 const offer = "v=0\r\nm=audio 9 UDP/TLS/RTP/SAVPF 111\r\n";
 const answer = "v=0\r\nm=audio 10000 UDP/TLS/RTP/SAVPF 111\r\n";
 
-function harness({micDenied = false, captureMissing = false, initiallyOffline = false, changeTurn, setCapture, onUnifiedTool} = {}) {
+function harness({micDenied = false, captureMissing = false, initiallyOffline = false, changeTurn, setCapture, onUnifiedTool, getReviewId, pendingCommand} = {}) {
   const nodes = new Map(), timers = new Map(), durations = new Map(), peers = [], tracks = [], endings = [], transcripts = [];
   let nextTimer = 0, fetches = 0, lastBody = null;
   const dialog = {isConnected:true, querySelector(sel) {
@@ -43,7 +43,7 @@ function harness({micDenied = false, captureMissing = false, initiallyOffline = 
     }}}),
     fetch:async (url, req) => { fetches++; lastBody = JSON.parse(req.body); return new Response(answer); },
   });
-  const openArgs = {sheet:() => dialog, passcode:"p", voice:"marin", context:() => "ctx",onEnd:event=>endings.push(event.reason),onTranscript:turn=>transcripts.push(turn),changeTurn,setCapture,onUnifiedTool};
+  const openArgs = {sheet:() => dialog, passcode:"p", voice:"marin", context:() => "ctx",onEnd:event=>endings.push(event.reason),onTranscript:turn=>transcripts.push(turn),changeTurn,setCapture,onUnifiedTool,getReviewId,pendingCommand};
   window.RWLiveCoach.open(openArgs);
   return {reopen:() => window.RWLiveCoach.open(openArgs), forget:() => window.RWLiveCoach.forgetRecent(), nodes, timers, durations, peers, tracks, endings, transcripts, start:() => nodes.get("#liveCoachStart").onclick(),
     status:() => nodes.get("#liveCoachStatus").textContent, fetches:() => fetches, lastBody:() => lastBody, network(online) {
@@ -561,4 +561,32 @@ test("only usable speech extends the idle timer and a duplicate transcript canno
   transcript("valid","what is my next exercise");assert.equal(idle(),first);
   speak("follow");transcript("follow","how many sets remain");
   assert.ok(idle());assert.notEqual(idle(),first);
+});
+
+for(const mode of ["transcript","tap"])test("a "+mode+" cannot confirm a replacement review",async()=>{
+  let pending=null,writes=0,offers=0;
+  const s=await liveSequence({
+    getReviewId:()=>pending,
+    pendingCommand:()=>pending?"Change the next set":null,
+    onUnifiedTool:async()=>{offers++;pending="original";return {pending:true,text:"Review this change"};},
+    changeTurn:async()=>{writes++;return {saved:true,text:"Changed"};}
+  });
+  s.speak("ask");
+  await s.tool("beyondrep_workout_edit","edit","reply");
+  await s.tool("beyondrep_schedule","dependent","reply");
+  if(mode==="transcript"){
+    s.speak("answer");
+    await s.tool("beyondrep_confirm","approve","response",{heard:"yes"});
+    pending="replacement";
+    s.transcript("answer","yes");
+    await new Promise(setImmediate);
+    assert.equal(s.output("approve").saved,false);
+  }else{
+    pending="replacement";
+    await s.h.nodes.get("#liveCoachConfirm").onclick({isTrusted:true});
+  }
+  assert.equal(writes,0);
+  assert.equal(offers,1);
+  assert.equal(s.output("dependent").saved,false);
+  assert.equal(pending,"replacement");
 });

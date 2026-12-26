@@ -42,6 +42,21 @@ function get(url, redirects = 3) {
   });
 }
 
+// raw.githubusercontent.com answers bursts with 503/429 (CI runs saw over half of 195 fail at once), so a busy or
+// throttled answer, a timeout or a dropped connection is tried again a few times with a growing pause. A 404 is not.
+const pause = ms => new Promise(r => setTimeout(r, ms));
+async function getWithRetry(url, tries = 5) {
+  for (let attempt = 1; ; attempt++) {
+    try { return await get(url); }
+    catch (e) {
+      const status = Number((/HTTP (\d{3})/.exec(e.message) || [])[1]);
+      const retryable = !status || status === 429 || status >= 500;
+      if (!retryable || attempt >= tries) throw e;
+      await pause(1000 * 2 ** (attempt - 1) + Math.floor(Math.random() * 500));
+    }
+  }
+}
+
 const isWebp = b => b.length > 12 && b.subarray(0, 4).toString("latin1") === "RIFF" && b.subarray(8, 12).toString("latin1") === "WEBP";
 
 async function main() {
@@ -66,7 +81,7 @@ async function main() {
         if (done) { kept++; continue; }
         const bodies = {};
         for (const [pose] of frames) if (!bodies[pose]) {
-          const b = await get(`${base}${id}-${pose}.webp`);
+          const b = await getWithRetry(`${base}${id}-${pose}.webp`);
           if (!isWebp(b)) throw new Error(`${id}-${pose}.webp is not WebP`);
           bodies[pose] = b;
         }

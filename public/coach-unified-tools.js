@@ -25,7 +25,7 @@
     "today", "train", "fuel", "progress", "library", "more", "learn", "settings", "coach",
   ];
   const MUSIC_ACTIONS = ["play", "pause", "next", "previous", "status"];
-  const MEMORY_ACTIONS = ["remember", "forget", "temporary"];
+  const MEMORY_ACTIONS = ["remember", "forget", "temporary", "change"];
   const MEMORY_KINDS = ["note", "like", "dislike"];
   const HYDRATION_ACTIONS = ["log", "undo", "edit_last", "status", "set_target", "reset_target"];
   const REMINDER_ACTIONS = ["enable", "disable", "set_window", "set_days", "status"];
@@ -199,12 +199,13 @@
     {
       type: "function",
       name: "beyondrep_memory",
-      description: "Remember, forget, or save a temporary preference, physical restriction, equipment note, or goal.",
+      description: "Remember, forget, change, or save a temporary preference, physical restriction, equipment note, or goal. To correct a saved note, use change with text naming the note and newText as it should read now.",
       parameters: {
         type: "object",
         properties: {
           action: { type: "string", enum: MEMORY_ACTIONS, description: "Memory operation." },
           text: { type: "string", description: "Clear preference, restriction, or note to remember/forget (under 240 chars)." },
+          newText: { type: "string", description: "For change: the note as it should read now (under 240 chars)." },
           until: { type: "string", description: "YYYY-MM-DD end date, today or later. Required for temporary notes." },
           kind: { type: "string", enum: MEMORY_KINDS, description: "note (default), like (something they enjoy), or dislike (something they want to avoid; Coach keeps these in view in every answer)." },
           category: { type: "string", description: "Optional category (preference, restriction, equipment, goal, schedule)." },
@@ -223,6 +224,7 @@
           action: { type: "string", enum: HYDRATION_ACTIONS, description: "Hydration action. edit_last corrects the amount of today's most recent water entry to amount; set_target changes the daily water target to amount; reset_target goes back to the default target." },
           amount: { type: "number", description: "Amount of water (1 to 5000), or for set_target the new daily target." },
           unit: { type: "string", enum: ["oz", "ml"], description: "Unit (oz or ml)." },
+          date: { type: "string", description: "YYYY-MM-DD for another day's water (log, undo, edit_last or status); leave out for today. Never a future day." },
         },
         required: ["action"],
         additionalProperties: false,
@@ -661,6 +663,60 @@
         additionalProperties: false,
       },
     },
+    {
+      type: "function",
+      name: "beyondrep_coach_analyze",
+      description: "Run BeyondRep's Personal Trainer Intelligence Engine on verified athlete history across 8 modes: (1) performance_review — multi-week strength progression, plateaus, fatigue dips, cardio HR, confidence levels, and prior recommendation outcomes (avoidRepeating); (2) adapt_session — redesign today's or a planned workout for time limits, injuries/limitations, unavailable equipment, remembered restrictions, and missed workouts; (3) plan_cardio — design multi-block steady + interval cardio sessions with duration budget math and Watch HR calibration; (4) nutrition_review — verified multi-day food diary, macro targets, hydration, and training-day recovery trends; (5) program_review — full multi-week program volume, push/pull balance, adherence vs frequency, and deload/phase evaluation; (6) weekly_plan — recovery-aware missed-workout weekly schedule reorganizer preventing back-to-back muscle stacking; (7) weekly_review — interactive weekly Personal Trainer review combining strength, cardio progression, nutrition, goals, and next-week priorities; (8) decision_history — read or record account-scoped Coach decision history and outcomes.",
+      parameters: {
+        type: "object",
+        properties: {
+          mode: { type: "string", enum: ["performance_review", "adapt_session", "plan_cardio", "nutrition_review", "program_review", "weekly_plan", "weekly_review", "decision_history"] },
+          availableMinutes: { type: "number", description: "For adapt_session: time budget in minutes (10-180)." },
+          limitations: { type: "array", items: { type: "string" }, description: "For adapt_session: affected joints/areas (e.g. back, knee, shoulder)." },
+          unavailableEquipment: { type: "array", items: { type: "string" }, description: "For adapt_session: equipment not available today." },
+          fatigueLevel: { type: "string", enum: ["low", "normal", "high"], description: "For weekly_plan: athlete's current fatigue level." },
+          decision: {
+            type: "object",
+            description: "For decision_history: optional new decision entry to record.",
+            properties: {
+              topic: { type: "string" },
+              exId: { type: "string" },
+              kind: { type: "string" },
+              recommendation: { type: "string" },
+              evidence: { type: "string" },
+              recommendedLoad: { type: "number" },
+              unit: { type: "string" },
+              authorized: { type: "boolean" },
+              verified: { type: "boolean" },
+            },
+            additionalProperties: false,
+          },
+          blocks: {
+            type: "array",
+            description: "For plan_cardio: ordered cardio blocks.",
+            items: {
+              type: "object",
+              properties: {
+                mode: { type: "string", enum: ["warmup", "steady", "intervals", "cooldown"] },
+                machine: { type: "string" },
+                minutes: { type: "number" },
+                count: { type: "number" },
+                workSec: { type: "number" },
+                restSec: { type: "number" },
+                targetHrZone: { type: "string" },
+              },
+              required: ["minutes"],
+              additionalProperties: false,
+            },
+          },
+          maxMinutes: { type: "number", description: "For plan_cardio: maximum total session duration in minutes." },
+          targetDate: { type: "string", description: "For plan_cardio: today, tomorrow, or weekday." },
+          days: { type: "number", description: "For nutrition_review: lookback window in days (1-30)." },
+        },
+        required: ["mode"],
+        additionalProperties: false,
+      },
+    },
   ];
 
   const cleanStr = (v, max = 200) => String(v ?? "").replace(/[\u0000-\u001f\u007f<>`]/g, " ").replace(/\s+/g, " ").trim().slice(0, max);
@@ -715,13 +771,23 @@
       const action = String(args.action || "").trim().toLowerCase();
       const text = cleanStr(args.text, 240);
       if (!MEMORY_ACTIONS.includes(action) || !text) return { ok: false, error: "Memory action and text required." };
-      const until = typeof args.until === "string" && /^\d{4}-\d{2}-\d{2}$/.test(args.until.trim()) ? args.until.trim() : null;
+      // An end date that isn't YYYY-MM-DD is refused, not dropped: dropped, "until Friday" saved a note that never ends.
+      const untilRaw = args.until == null ? "" : String(args.until).trim();
+      if (untilRaw && !/^\d{4}-\d{2}-\d{2}$/.test(untilRaw)) return { ok: false, error: `until must be a date as YYYY-MM-DD, not ${cleanStr(args.until, 24)}.` };
+      const until = untilRaw || null;
       const now = new Date(), today = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`;
       // A temporary note needs its end date, and an end date already past would save a note Coach never uses.
       if (action === "temporary" && !until) return { ok: false, error: "A temporary note needs until (YYYY-MM-DD)." };
       if (action !== "forget" && until && until < today) return { ok: false, error: `until ${until} is already past; use today or a later date.` };
       const category = cleanStr(args.category, 32).toLowerCase() || "preference";
       const rawKind = String(args.kind || "").trim().toLowerCase();
+      if (rawKind && !MEMORY_KINDS.includes(rawKind)) return { ok: false, error: `kind must be one of: ${MEMORY_KINDS.join(", ")}.` };
+      if (action === "change") {
+        // Correcting a saved note: text finds it, newText is how it reads now. kind changes only when given.
+        const newText = cleanStr(args.newText, 240);
+        if (!newText) return { ok: false, error: "change needs newText: the note as it should read now." };
+        return { ok: true, tool: "memory", call: { tool: "memory", action, text, newText, ...(rawKind ? { kind: rawKind } : {}) } };
+      }
       const kind = MEMORY_KINDS.includes(rawKind) ? rawKind : MEMORY_KINDS.includes(category) ? category : "note";
       return { ok: true, tool: "memory", call: { tool: "memory", action, text, until, category, kind } };
     }
@@ -744,7 +810,14 @@
         amount = Math.round(amount * 10) / 10;
       }
       if (action === "reset_target") amount = null;
-      return { ok: true, tool: "hydration", call: { tool: "hydration", action, amount, ...(unit ? { unit } : {}) } };
+      // Another day's water ("I forgot to log 40 oz yesterday"): a calendar date, refused when it isn't one, so the
+      // entry never lands on today by mistake. The target is not per day, so a date there is refused too.
+      const dateRaw = args.date == null ? "" : String(args.date).trim();
+      if (dateRaw) {
+        if (!/^\d{4}-\d{2}-\d{2}$/.test(dateRaw) || Number.isNaN(Date.parse(dateRaw + "T00:00:00Z"))) return { ok: false, error: `date must be YYYY-MM-DD, not ${cleanStr(args.date, 24)}.` };
+        if (action === "set_target" || action === "reset_target") return { ok: false, error: "The water target is the same every day; leave date out." };
+      }
+      return { ok: true, tool: "hydration", call: { tool: "hydration", action, amount, ...(unit ? { unit } : {}), ...(dateRaw ? { date: dateRaw } : {}) } };
     }
 
     if (shortName === "reminders") {
@@ -1192,6 +1265,51 @@
       if (!categories.has(category) || !summary) return { ok: false, error: "A report category and concise summary are required." };
       return {ok:true, tool:"problem_report", call:{tool:"problem_report", category, summary,
         includeTechnical:args.includeTechnical === true, requestPrivateReview:args.requestPrivateReview === true}};
+    }
+
+    if (shortName === "coach_analyze") {
+      const mode = cleanStr(args.mode, 32);
+      if (!["performance_review", "adapt_session", "plan_cardio", "nutrition_review", "program_review", "weekly_plan", "weekly_review", "decision_history"].includes(mode)) {
+        return { ok: false, error: "coach_analyze mode must be performance_review, adapt_session, plan_cardio, nutrition_review, program_review, weekly_plan, weekly_review, or decision_history." };
+      }
+      const availableMinutes = args.availableMinutes != null ? Number(args.availableMinutes) : undefined;
+      if (availableMinutes !== undefined && (!Number.isFinite(availableMinutes) || availableMinutes < 10 || availableMinutes > 180)) {
+        return { ok: false, error: "availableMinutes must be between 10 and 180." };
+      }
+      const maxMinutes = args.maxMinutes != null ? Number(args.maxMinutes) : undefined;
+      if (maxMinutes !== undefined && (!Number.isFinite(maxMinutes) || maxMinutes < 5 || maxMinutes > 240)) {
+        return { ok: false, error: "maxMinutes must be between 5 and 240." };
+      }
+      const days = args.days != null ? Number(args.days) : undefined;
+      if (days !== undefined && (!Number.isFinite(days) || days < 1 || days > 30)) {
+        return { ok: false, error: "days must be between 1 and 30." };
+      }
+      const fatigueLevel = args.fatigueLevel ? cleanStr(args.fatigueLevel, 16).toLowerCase() : undefined;
+      if (fatigueLevel && !["low", "normal", "high"].includes(fatigueLevel)) {
+        return { ok: false, error: "fatigueLevel must be low, normal, or high." };
+      }
+      const limitations = Array.isArray(args.limitations) ? args.limitations.map(x => cleanStr(x, 40)).filter(Boolean).slice(0, 8) : [];
+      const unavailableEquipment = Array.isArray(args.unavailableEquipment) ? args.unavailableEquipment.map(x => cleanStr(x, 40)).filter(Boolean).slice(0, 12) : [];
+      const blocks = Array.isArray(args.blocks) ? args.blocks.slice(0, 10) : [];
+      const targetDate = cleanStr(args.targetDate || "today", 32);
+      const decision = args.decision && typeof args.decision === "object" && !Array.isArray(args.decision) ? args.decision : undefined;
+      return {
+        ok: true,
+        tool: "coach_analyze",
+        call: {
+          tool: "coach_analyze",
+          mode,
+          ...(availableMinutes !== undefined ? { availableMinutes } : {}),
+          ...(maxMinutes !== undefined ? { maxMinutes } : {}),
+          ...(days !== undefined ? { days } : {}),
+          ...(fatigueLevel ? { fatigueLevel } : {}),
+          ...(limitations.length ? { limitations } : {}),
+          ...(unavailableEquipment.length ? { unavailableEquipment } : {}),
+          ...(blocks.length ? { blocks } : {}),
+          ...(decision ? { decision } : {}),
+          targetDate,
+        },
+      };
     }
 
     return { ok: false, error: "Unknown tool." };

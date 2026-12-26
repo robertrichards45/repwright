@@ -18,7 +18,7 @@ window.RWLiveCoach = (() => {
   const carried = {turns:[], at:0};
 
   function open({sheet, closeSheet, context, style, voice, intensity, adult, voiceSetting, passcode, unavailable, deviceAccessEnabled=false, deviceAccessRequired=false, getLiveStartBlock = null, refreshForegroundHealth = null, emergencyPaused = null, refreshEmergencyPause = null, explicitStartOnly = false, previewOnly = false,
-    previewAvailable = true, replyAudioAvailable = previewAvailable, changeTurn = null, onUnifiedTool = null, onEnd = null, deviceRoutineReadback = false, allowDeviceFallback = false, speechTurn, commandTurn, pairedReadback, savedPortionForm, typedAssistanceForm, typedRestFollowing, typedTimedSet, typedNumberedSide, typedSetRest, typedNamedSwap, pendingCommand, feedback, lastSetFeedback, setCapture, onTranscript = null, traceEvent, onRealtimeTurn, onDeviceCheckIn = !!speechTurn, native, onSelection, onDispose, onAudioReleased, onVoiceStarting, autoStart = false, wakeStart = false, trailingCommand = null, wakeOrdinarySet, wakeShortcutAllowed, scopedFeedbackPeerMute, mayStart = () => true, onVoiceConsent, useText, planReview, coachName = "Coach"}) {
+    previewAvailable = true, replyAudioAvailable = previewAvailable, changeTurn = null, onUnifiedTool = null, onEnd = null, deviceRoutineReadback = false, allowDeviceFallback = false, speechTurn, commandTurn, pairedReadback, savedPortionForm, typedAssistanceForm, typedRestFollowing, typedTimedSet, typedNumberedSide, typedSetRest, typedNamedSwap, pendingCommand, getReviewId, feedback, lastSetFeedback, setCapture, onTranscript = null, traceEvent, onRealtimeTurn, onDeviceCheckIn = !!speechTurn, native, onSelection, onDispose, onAudioReleased, onVoiceStarting, autoStart = false, wakeStart = false, trailingCommand = null, wakeOrdinarySet, wakeShortcutAllowed, scopedFeedbackPeerMute, mayStart = () => true, onVoiceConsent, useText, planReview, coachName = "Coach"}) {
     const catalog = window.RWGuided;
     const styles = catalog?.styleLabels || window.RWPersonalities?.labels || {motivational:"Motivational"};
     const voices = catalog?.voices || ["marin","cedar","coral","verse","sage"];
@@ -125,6 +125,7 @@ window.RWLiveCoach = (() => {
     const feedbackSpeak = feedbackCard && dialog.querySelector("#liveCoachFeedbackSpeak");
     const feedbackStop = feedbackCard && dialog.querySelector("#liveCoachFeedbackStop");
     const feedbackSkip = feedbackCard && dialog.querySelector("#liveCoachFeedbackSkip");
+    let displayedReviewId = null;
     let shownFeedback = null, readingFeedback = null, attemptedFeedback, shownNotice = "";
     let locallyMuted = false;
     if(previewOnly){styleSelect.value=savedStyle;voiceSelect.value=savedVoice;}
@@ -306,6 +307,7 @@ window.RWLiveCoach = (() => {
       }
       if (pending) {
         const description = plan ? null : pendingCommand();
+        displayedReviewId = description ? getReviewId?.() ?? null : null;
         pending.hidden = !description;
         pendingText.textContent = description && status.textContent !== description ? description : "";
         pendingText.hidden = !pendingText.textContent;
@@ -926,13 +928,21 @@ window.RWLiveCoach = (() => {
       }
       await runTurn(current,event.detail.text,true,assistanceLease);
     }
+    // The answer belongs to the card the athlete actually heard or saw.
+    // Never let a later card inherit it, including while a transcript is in flight.
+    function decideReview(words,reviewId){
+      if(getReviewId && (getReviewId()??null)!==(reviewId??null))
+        return {saved:false,text:"The review changed. Check the current proposal before confirming it."};
+      return changeTurn(words,{confirm:true,...(getReviewId?{reviewId:reviewId??null}:{})});
+    }
     let deciding = false;
     async function decideDuringCall(event, yes) {
       const current = call;
       if (!event?.isTrusted || !current || !changeTurn || deciding || speech || document.hidden) return;
+      const reviewId=displayedReviewId;
       deciding = true; current.waitForAnswer?.(""); controls();
       let result = null;
-      try { result = await changeTurn(yes ? "yes" : "no", {confirm:true}); } catch { result = null; }
+      try { result = await decideReview(yes ? "yes" : "no",reviewId); } catch { result = null; }
       deciding = false;
       if (call === current) {
         status.textContent = result?.text || "I couldn’t apply that. Nothing changed.";
@@ -1290,9 +1300,9 @@ window.RWLiveCoach = (() => {
             const answer=await reviewAnswer(current,source);
             if(!valid())return false;
             result=answer && source.turn===current.inputTurn && current.proposalSource===proposal
-              ? await changeTurn(answer,{confirm:true})
+              ? await decideReview(answer,proposal.reviewId)
               : {text:"I couldn’t verify your answer. Please repeat it or use the review buttons.",pending:true};
-          }else result=await changeTurn(words,{confirm:confirming});
+          }else result=confirming?await decideReview(words,null):await changeTurn(words,{confirm:false});
         }
       } catch { result = null; }
       if (!valid()) return false;
@@ -1302,7 +1312,7 @@ window.RWLiveCoach = (() => {
         if(current.pendingToolReview)settleVoiceReview(current,result);
       }else if(result?.pending===true){
         current.pendingToolReview=true;
-        current.proposalSource={...source,turn:current.inputTurn||0};
+        current.proposalSource={...source,turn:current.inputTurn||0,reviewId:result.reviewId??getReviewId?.()??null};
       }
       if(["beyondrep_workout","beyondrep_workout_edit","beyondrep_timer","beyondrep_set","beyondrep_schedule","beyondrep_plan_edit","beyondrep_batch"].includes(data.name)){
         const request=data.name+" "+(typeof data.arguments==="string"?data.arguments:"");

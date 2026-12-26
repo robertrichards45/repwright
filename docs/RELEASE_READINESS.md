@@ -28,10 +28,12 @@ Autonomous lifecycle follow-up (2026-12-24): commits `38aac88b` and `eb3d8fbe` a
 
 ### Coach reliability review, December 25, 2026 · draft PR #1223
 
-This candidate depends on #1220. Keep the release hold until integration, hosted verification and physical acceptance are complete.
+PR #1220 merged. The December 26 refresh includes current main through 6add238e. Verify the combined changes on the exact release candidate before release.
 
 - Coach chooses recommendations and requests tools. The app checks the selected workout, applies approved changes and reports what it can verify. A late callback alone cannot establish a saved change.
 - Voice tests cover a delayed transcript arriving during a new response, intentional interruption, a missing speech end, stale events, a conflicting model interpretation of an answer, 26 sequential approvals and cancellation behind 128 queued changes.
 - Named gym status uses validated equipment and weight limits. Check a home workout with a confirmed preset on iPhone. Verify that Coach proposes specific substitutions before asking the athlete to design the workout. Verify the equipment, completed sets, other gyms and long-term plan after acceptance and after reopening.
 - The focused local run passed 155 tests across 15 files. These include simulated voice events and isolated tool tests. They do not establish live reasoning quality, iPhone microphone behavior, Bluetooth playback, locked-screen recovery or Watch synchronization.
 - Run the browser persistence test and full CI against the integrated commit. Verify on device with music playing, interrupt deliberately, and compare the spoken receipt with the displayed workout and the reopened saved plan. An unresolved legacy write remains blocked until it settles or the app restarts. Check the saved result before retrying.
+
+December 26 follow-up · #1223. Spoken approvals and taps carry the reviewed card identity through the voice queue. A replacement invalidates the answer and stops the remaining dependent edits. The browser fixture checks that a model-only approval leaves storage unchanged before simulating a fresh spoken answer. It also sends a contradictory model interpretation of a spoken refusal. Physical Bluetooth and live-model behavior still require device verification.
