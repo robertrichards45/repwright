@@ -25013,15 +25013,8 @@ function offerCoachChangeCard(q, proposal, apply, say = null, id = coachChangeId
   return coachPost(q, say || proposal.confirm || `${proposal.title}. Should I make this change?`, {change,...(proposal.rankedSubstitute?{rankedReviewId:id}:{})});
 }
 async function confirmCoachChange(id, trusted=false) {
-  const queue=coachToolQueue, compound=typeof coachCompound!=="undefined" ? coachCompound : null;
   const result=await confirmCoachChangeOnce(id,trusted);
   if(result?.ok)await coachRunCompoundNext();
-  else if(result?.reason!=="reconciling" && (result?.stale || result?.refused || result?.reason)){
-    // A failed prerequisite invalidates dependent actions. A duplicate tap
-    // while another save owns the review must leave its queue alone.
-    if(queue && coachToolQueue===queue)coachToolQueue=null;
-    if(compound && coachCompound===compound)coachCompound=null;
-  }
   return result;
 }
 async function confirmCoachChangeOnce(id, trusted=false) {
@@ -25037,6 +25030,8 @@ async function confirmCoachChangeOnce(id, trusted=false) {
   const heldFlag = typeof coachRedFlagHoldText === "function" ? coachRecentRedFlag() : null;
   if (heldFlag) {
     message.change.status = "cancelled"; coachChangeHandlers.delete(id);
+    coachToolQueue=null;
+    if(typeof coachCompound!=="undefined")coachCompound=null;
     await coachPost(null, coachRedFlagHoldText(heldFlag));
     return {ok:false, refused:"safety"};
   }
@@ -25056,6 +25051,8 @@ async function confirmCoachChangeOnce(id, trusted=false) {
   const inFlight = { id, correlationId, settled: false, timedOut: false, at: approvedAt };
   coachConfirmInFlight = inFlight;
   coachWriteOwner=inFlight;
+  if(coachToolQueue)coachToolQueue.waitingFor=inFlight;
+  const compound=typeof coachCompound!=="undefined" ? coachCompound : null;
   coachChangeBusy = true;
   message.change.status = "saving";
   if (route() === "coach") render();
@@ -25134,6 +25131,7 @@ async function confirmCoachChangeOnce(id, trusted=false) {
     }
   } finally {
     waiting=finishWaitingCoachQueue(inFlight,result?.ok===true);
+    if(!result?.ok && compound && coachCompound===compound)coachCompound=null;
     coachWriteOwner=null;
     coachChangeBusy=false;
   }

@@ -94,3 +94,8 @@ The consolidated status is maintained in [`BEYONDREP_MASTER_CONTEXT.md`](BEYONDR
 - New queued requests wait for the save or Undo that received them. Successful completion releases them in order. Failed verification removes waiting requests with a notice so they cannot run on a later turn.
 - While a timed-out write is still settling, Coach declines new queued actions and Undo without storing them for replay. Queue ownership is set before asynchronous capacity warnings.
 - Five lifecycle tests cover these paths. An additional local simulation covered 500 overlapping batches with 30,800 requested steps, including failed saves, failed undos and requests over the 128-action limit. The simulation used stubbed tools and storage.
+
+### 2026-12-27 — Failed review dependencies and direct confirmation (PR #1262)
+
+- Bind existing queued actions to the confirmation before starting the write. A generic failure, safety refusal or failed verification clears dependent online and offline actions even on direct confirmation. Successful direct confirmation resumes the waiting tool queue.
+- Two new lifecycle regression tests reproduced both failures before the repair. Focused lifecycle, tool execution, plan editor and architecture tests passed 113/113. Natural-language architecture compliance passed. Live-model and physical-device acceptance remain open.

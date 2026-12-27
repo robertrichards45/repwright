@@ -388,3 +388,30 @@ test("direct confirmation drains new requests once, in order, only after save",a
   assert.deepEqual(executed,["first","second"]);
   assert.equal(ctx.ctxGetQueue(),null);
 });
+
+test("failed confirmation discards previously queued and offline follow-ups even without an error code",async()=>{
+  for(const direct of [false,true]){
+    const {ctx,executed}=queuedReviewHarness();
+    let result={ok:false,message:"Storage unavailable"};
+    await ctx.offerCoachChange(null,{title:"Move workout"},async()=>result);
+    const id=ctx.CHAT[0].change.id;
+    await ctx.coachRunToolActions([{tool:"timer",step:"dependent"}]);
+    ctx.coachCompound={rest:["offline"],at:Date.now()};
+    const confirm=direct?ctx.confirmCoachChangeOnce:ctx.confirmCoachChange;
+    assert.equal((await confirm(id,true)).ok,false);
+    assert.equal(ctx.ctxGetQueue(),null);
+    assert.equal(ctx.coachCompound,null);
+    result={ok:true,message:"Saved on retry"};
+    await confirm(id,true);
+    assert.deepEqual(executed,[]);
+  }
+});
+
+test("direct confirmation releases the pre-existing queue only after verified success",async()=>{
+  const {ctx,executed}=queuedReviewHarness();
+  await ctx.offerCoachChange(null,{title:"Move workout"},async()=>({ok:true,message:"Saved"}));
+  await ctx.coachRunToolActions([{tool:"timer",step:"dependent"}]);
+  await ctx.confirmCoachChangeOnce(ctx.CHAT[0].change.id,true);
+  assert.deepEqual(executed,["dependent"]);
+  assert.equal(ctx.ctxGetQueue(),null);
+});
