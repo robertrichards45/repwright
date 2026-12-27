@@ -411,7 +411,7 @@
 
     const estimatedMinutes = estimateDayMinutes(activeItems);
     const missedNote = Array.isArray(missedWorkouts) && missedWorkouts.length
-      ? `Missed workout awareness: ${missedWorkouts.map(m => m.name || m.day || m).slice(0, 2).join(", ")} can shift later in the week without stacking heavy back-to-back fatigue.`
+      ? `Missed workout awareness: ${missedWorkouts.map(m => m.name || m.missedWorkout || m.day || m.weekday || m).slice(0, 2).join(", ")} can shift later in the week without stacking heavy back-to-back fatigue.`
       : "";
 
     const parts = [
@@ -667,11 +667,13 @@
       if (counts.lower > counts.upper && counts.lower >= counts.cardio) return "lower";
       if (counts.upper > counts.lower && counts.upper >= counts.cardio) return "upper";
       if (counts.cardio > 0) return "cardio";
-      const nm = normalizeText(d?.name || "");
+      const nm = normalizeText(d?.name || d?.missedWorkout || "");
       return nm.includes("leg") || nm.includes("lower") ? "lower" : nm.includes("cardio") ? "cardio" : "upper";
     };
 
     const missed = missedWorkouts[0];
+    const missedName = missed.name || missed.missedWorkout || missed.day || missed.weekday || "the missed session";
+    const missedDay = missed.day || missed.weekday || missed.name || missed.missedWorkout;
     const missedFocus = primaryFocus(missed);
 
     if (normalizeText(fatigueLevel) === "high") {
@@ -679,7 +681,7 @@
         ok: true,
         strategy: "drop_and_preserve_rhythm",
         operations: [],
-        explanation: `Because fatigue is elevated, skip making up "${missed.name || "the missed session"}" this week and resume your normal schedule so recovery stays ahead of volume.`,
+        explanation: `Because fatigue is elevated, skip making up "${missedName}" this week and resume your normal schedule so recovery stays ahead of volume.`,
       };
     }
 
@@ -704,8 +706,8 @@
         ok: true,
         strategy: "shift_to_open_rest_day",
         targetDay: best.dayName,
-        operations: [{ op: "move_day", from: missed.day || missed.name, to: best.dayName.toLowerCase(), mode: "move", scope: "week" }],
-        explanation: `Move "${missed.name || missed.day}" (${missedFocus}) to ${best.dayName}: it is an open rest day that keeps ${missedFocus} muscle groups separated from adjacent training days (${best.streak}-day streak).`,
+        operations: [{ op: "move_day", from: missedDay, to: best.dayName.toLowerCase(), mode: "move", scope: "week" }],
+        explanation: `Move "${missedName}" (${missedFocus}) to ${best.dayName}: it is an open rest day that keeps ${missedFocus} muscle groups separated from adjacent training days (${best.streak}-day streak).`,
       };
     }
 
@@ -713,7 +715,7 @@
       ok: true,
       strategy: "drop_and_preserve_rhythm",
       operations: [],
-      explanation: `No open rest day remains this week without stacking consecutive ${missedFocus} sessions or exceeding 4 training days in a row. Keep the remaining planned days intact and pick up "${missed.name || "the missed session"}" cleanly next week.`,
+      explanation: `No open rest day remains this week without stacking consecutive ${missedFocus} sessions or exceeding 4 training days in a row. Keep the remaining planned days intact and pick up "${missedName}" cleanly next week.`,
     };
   }
 

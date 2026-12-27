@@ -95,8 +95,8 @@ test("summaryForCoach.outstanding feeds planWeeklyRecovery directly with valid n
   });
   assert.equal(aw.summaryForCoach.outstanding.length, 1);
   const missed = aw.summaryForCoach.outstanding[0];
-  assert.equal(missed.name, "Lower A");
-  assert.equal(missed.day, "Tuesday");
+  assert.equal(missed.missedWorkout, "Lower A");
+  assert.equal(missed.weekday, "Tuesday");
   assert.equal(missed.dow, 2);
 
   // Feeds planWeeklyRecovery cleanly without "undefined" or misclassifying Lower A as upper!

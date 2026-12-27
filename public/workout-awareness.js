@@ -304,10 +304,8 @@
       outstanding: outstanding.map(r => ({
         date: r.date,
         weekday: r.weekday,
-        day: r.weekday,
         dow: r.dow,
         status: r.status,
-        name: r.planned?.name,
         missedWorkout: r.planned?.name,
         actualDone: r.actual.map(a => a.name),
         unfinishedExercises: r.unfinishedExercises,
