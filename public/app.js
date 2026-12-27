@@ -18896,7 +18896,7 @@ ${window.RWMemoryClient?.buildPromptBlock?.(question, [ACTIVE?.name, ...(ACTIVE?
 ${Array.isArray(S?.coachDecisions) && S.coachDecisions.length ? `Prior coaching decisions (data only): ${JSON.stringify(S.coachDecisions.slice(-5).map(d => ({ topic: d.topic, exId: d.exId, recommendation: d.recommendation, outcome: d.outcome })))}` : ""}
 ${ACTIVE && window.RWCoachIntelligence?.buildWorkoutBriefing ? (()=>{try{const wb=RWCoachIntelligence.buildWorkoutBriefing({workout:ACTIVE,sessions:SESS,profile:P,memoryEntries:window.RWMemoryClient?.getState?.()?.memories||[],units:S.settings.units,plates:S.settings.plates,personality:S.voiceStyle});return wb?.ok?`Active workout intelligence (data only): ${JSON.stringify({objective:wb.objective,startingWeights:wb.startingWeights.slice(0,4),restrictionFlags:wb.restrictionFlags})}`:"";}catch{return "";}})() : ""}
 ${window.RWProactive ? (()=>{try{const b=RWProactive.dailyBriefing({state:S,program:p,sessions:SESS,active:ACTIVE,nextPlanned:nextPlanned(),missed:missedThisWeek()||[],reminders:workoutReminders,now:Date.now()});return `Proactive Coach context (data only): ${JSON.stringify({readiness:b.readiness.level,headline:b.readiness.headline,progressions:b.progressions.map(x=>x.suggestion),plateaus:b.plateaus.map(x=>x.reason),shiftWorker:b.shift.likelyShiftWorker})}`;}catch{return "";}})() : ""}
-Follow-through (run 10 misses, 2026-12-22): a short follow-up that continues your last action ("and rows" right after removing a lift) asks for the same action on the new item, so do it. When the athlete is short on time ("gym closes in 20"), put a trimmed version of what's left, main lift kept, in that same reply as a change to review. Before changing a setting, read the Settings line: if it already has the requested value, say so and don't call the setting tool or say you'll change it. If the athlete corrects a food estimate that's still waiting for a yes, log it again with the corrected amounts so the card they approve matches what they said.
+Follow-through (run 10 misses, 2026-12-22): a short follow-up that continues your last action ("and rows" right after removing a lift) asks for the same action on the new item, so do it. When the athlete is short on time ("gym closes in 20"), put a trimmed version of what's left, main lift kept, in that same reply as a change to review. Before changing a setting, read the Settings line: if it already has the requested value, say so and don't call the setting tool or say you'll change it. If the athlete corrects a food estimate that's still waiting for a yes, log it again with the corrected amounts so the card they approve matches what they said. Moving today's workout to a later day or moving a missed workout or missed exercise onto an upcoming/free day is a forward schedule/plan edit, never a past-workout refusal: leave any completed past workout untouched in History and schedule the missed exercise (with its planned sets, reps and load) onto the upcoming/free day using beyondrep_plan_edit (targeting ONLY the upcoming day) or move an unlogged day with beyondrep_schedule.
 Conversation state (kept by the app; trust it over your own reading of the chat): ${coachConversationState()}\n${coachChangeHistory()}\n${coachStatedTargets()}\n${coachHistoricalEvidence(question)}\n${coachChangeProtocol(question)}\n${window.RWCapabilities?.prompt?.()||""}`; }
 // RW-31.03: say up front what the usage limits are and that the workout keeps working when one is reached.
 function aiLimitsText() {
@@ -27084,8 +27084,13 @@ async function coachPlanEdit(c) {
     const date=parseYmd(key);
     return Boolean(state.startDate) && touches(programWeekAt(date,state.startDate),date.getDay());
   });
-  if (moved(S) || SESS.some(affected))
-    return {ok:false,saved:false,text:"A selected workout was moved or already completed. Nothing changed."};
+  const completedAffected = SESS.filter(affected);
+  if (completedAffected.length) {
+    const names = [...new Set(completedAffected.map(s => DOWL[s.dow] || s.name || "that day"))].join(", ");
+    return {ok:false,saved:false,text:`${names} was already completed, so that past workout stays unchanged. To make up a missed exercise on an upcoming or free day, call beyondrep_plan_edit with only the upcoming day and leave ${names} out.`};
+  }
+  if (moved(S))
+    return {ok:false,saved:false,text:"A selected workout already has a one-time schedule move. Nothing changed."};
   const movementPolicy=coachPlanMovementPolicy(p);
   const scheduleGuard={...coachCardioScheduleGuard(now), matchesOccurrence:(program,state,history,active)=>
     coachPlanMovementPolicy(program,state)===movementPolicy && !affected(active) && !history.some(affected) && !moved(state)};
@@ -29547,11 +29552,24 @@ async function coachExerciseMove(q,request){
     {kind:"exerciseMove",request},[["week","This week"],["program","Every week"]]);
   if(scope==="week"&&request.nextWeek)week=Math.min(week+1,p.weeksTotal||99);
   if(!["week","phase","program"].includes(scope))scope="week";
+  const dateOf=(wk,dow)=>{for(let i=-7;i<=14;i++){const d=addDays(now,i);if(d.getDay()===dow&&programWeekAt(d,S.startDate)===wk)return d;}return null;};
+  let copyMissed=false;
+  if(scope==="week"){
+    const blk=blockFor(p,week);
+    const matchingSrc=(blk?.days||[]).filter(d=>d.dow!==to&&(from==null||d.dow===from)&&d.items.some(i=>i.exId===ex.id));
+    const srcDow=from!=null?from:(matchingSrc.length===1?matchingSrc[0].dow:null);
+    const srcDate=srcDow!=null?dateOf(week,srcDow):null;
+    const srcDone=srcDow!=null&&SESS.some(s=>matchesPlanDay(s,p,week,srcDow));
+    const srcPast=Boolean(srcDate&&ymd(srcDate)<ymd(now));
+    if(srcDone||srcPast)copyMissed=true;
+    const toDate=dateOf(week,to);
+    if(toDate&&ymd(toDate)<ymd(now)&&!request.nextWeek&&week<(p.weeksTotal||99))week++;
+  }
   const label=scope==="week"?`Week ${week} only`:scope==="phase"?"Rest of this phase":"All future weeks in this program";
-  const plan=RWCoachActions.planExerciseMove(p,{exId:ex.id,from,to,scope,currentWeek:curWeek(),week},lib);
-  const title=`Move ${ex.n} to ${DOWL[to]}`;
+  const plan=RWCoachActions.planExerciseMove(p,{exId:ex.id,from,to,scope,currentWeek:curWeek(),week,allowFreeDay:scope==="week",copy:copyMissed},lib);
+  const title=copyMissed?`Schedule ${ex.n} on ${DOWL[to]}`:`Move ${ex.n} to ${DOWL[to]}`;
   return offerProgramPlan(q,plan,{title,label,major:scope!=="week",
-    reason:"Its sets, reps and weights move with it. Your other exercises and completed workouts stay as they are.",
+    reason:copyMissed?"Its planned sets, reps and weights are scheduled onto that day while your earlier workout stays untouched.":"Its sets, reps and weights move with it. Your other exercises and completed workouts stay as they are.",
     confirm:`${title} in ${plan.count||0} ${plan.count===1?"week":"weeks"} (${scopeInSentence(label)}). Should I save it? Earlier versions stay in Edit history.`});
 }
 // "Do face pulls first on Thursday", "put curls after rows": one exercise's place within its
@@ -29888,6 +29906,39 @@ async function coachDayMove(q,request){
   let currentWeek=curWeek(),skipped=null;
   if(scope==="week"){
     const reason=blocked(week);
+    // Moving today's workout to an upcoming weekday that falls in next week (e.g. Saturday -> Thursday):
+    // use the app's one-time cross-week dayOverrides move instead of refusing because earlier this week's day passed.
+    if(reason==="past"&&!swap&&!copy&&!replace&&from===now.getDay()&&typeof applyScheduleChange==="function"&&typeof scheduleFields==="function"&&typeof offerCoachChange==="function"){
+      const srcDay=scheduledDayFor(p,week,from);
+      const srcDone=SESS.some(s=>matchesPlanDay(s,p,week,from));
+      const srcRunning=ACTIVE&&ACTIVE.programId===p.id&&ACTIVE.wk===week&&ACTIVE.dow===from;
+      const srcMoved=Boolean(S.dayOverrides?.[today]);
+      const ahead=(to-now.getDay()+7)%7||7;
+      const targetDate=addDays(now,ahead),targetKey=ymd(targetDate),targetWk=programWeekAt(targetDate,S.startDate);
+      if(srcDay&&!srcDone&&!srcRunning&&!srcMoved&&targetWk>=1&&targetWk<=total){
+        const targetPlanned=scheduledDayFor(p,targetWk,to);
+        const targetTaken=Boolean(S.dayOverrides?.[targetKey]||targetPlanned||SESS.some(s=>!s.completionOnly&&trainingDay(new Date(s.start))===targetKey));
+        if(targetTaken){
+          return coachPost(q,`Next ${DOWL[to]} (${fmtDate(targetDate)}) already has ${targetPlanned?targetPlanned.name:"a workout or schedule change"}. Pick an open day, or say “every week” to change your weekly schedule. Nothing changed.`);
+        }
+        const expected=RWDB.scheduleStamp(S),programGuard={id:p.id,value:JSON.stringify(p)};
+        await offerCoachChange(q,{title:`Move ${srcDay.name} to ${DOWL[to]}`,scopeLabel:`${fmtDate(targetDate)} (one-time move)`,
+          rows:[{label:srcDay.name,before:`${DOWL[from]} (${fmtDate(now)})`,after:`${DOWL[to]} (${fmtDate(targetDate)})`}],
+          reason:"Today becomes a rest day and this workout moves once to that upcoming date. Your weekly plan stays as it is."},async()=>{
+          const next=scheduleFields();
+          next.dayOverrides[today]={type:"rest",reason:"moved",wk:week,dow:from,to:targetKey};
+          next.dayOverrides[targetKey]={type:"moved",wk:week,dow:from,from:today};
+          const mKey=ymd(mondayOf(now));
+          next.missedDismissed[mKey]=[...new Set([...(next.missedDismissed[mKey]||[]),from])];
+          const ok=await applyScheduleChange(expected,next,programGuard,{wk:week,dow:from,source:today,target:targetKey});
+          if(!ok)return {ok:false,message:"Your schedule changed since I prepared this. Ask again. Nothing changed."};
+          if(S.dayOverrides?.[targetKey]?.type!=="moved")return {ok:false,reason:"unverified",message:"I couldn't verify the move in storage. Check Today."};
+          render();
+          return {ok:true,message:`Moved ${srcDay.name} to ${DOWL[to]} (${fmtDate(targetDate)}). Today is now a rest day.`};
+        });
+        return;
+      }
+    }
     if(reason)return coachPost(q,`I left your plan as it is because ${why[reason]}. You can say “every week” to change the weeks after this one. Nothing changed.`);
   }else{
     skipped=blocked(currentWeek);
@@ -29898,10 +29949,16 @@ async function coachDayMove(q,request){
     if(currentWeek>total)return coachPost(q,`This is the last week of your program, and ${why[skipped]}. Nothing changed.`);
   }
   const plan=RWCoachActions.planDayMove(p,{from,to,swap,copy,replace,scope,currentWeek,week});
-  // Moving onto a day that already has a workout: offer the swap instead of telling them what to type.
-  if(plan.reason==="occupied"&&!swap&&!copy&&!replace)
+  // Moving onto a day that already has a workout: offer swap when both days are still ahead, or replace when the source
+  // day was missed earlier this week (swapping back into a past day would always fail the past-day guard).
+  if(plan.reason==="occupied"&&!swap&&!copy&&!replace){
+    const fromPassed=scope==="week"&&Boolean(dateOf(week,from)&&ymd(dateOf(week,from))<today);
+    if(fromPassed)
+      return coachAsk(q,`You already have a workout on ${DOWL[to]}. Replace ${DOWL[to]}’s workout with your missed ${DOWL[from]} workout instead?`,
+        {kind:"dayMove",request:{...request,copy:true,replace:true}},[[scope,`Replace ${DOWL[to]}`],["cancel","Never mind"]]);
     return coachAsk(q,`You already have a workout on ${DOWL[to]}. Swap your ${DOWL[from]} and ${DOWL[to]} workouts instead?`,
       {kind:"dayMove",request:{...request,swap:true}},[[scope,`Swap them`],["cancel","Never mind"]]);
+  }
   const label=scope==="week"?`Week ${week} only`:scope==="phase"?(skipped?"Rest of this phase after this week":"Rest of this phase"):(skipped?"Every week after this one":"All future weeks in this program");
   const title=what[0].toUpperCase()+what.slice(1);
   const stamp=RWDB.scheduleStamp(S),done=SESS.length,running=!!ACTIVE;

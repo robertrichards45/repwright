@@ -348,7 +348,7 @@
     {
       type: "function",
       name: "beyondrep_schedule",
-      description: "Move, skip, swap, add, rename, or reschedule planned workout days, shift every workout by a day or two, name the rest days, plan a deload week (one week or every Nth week), handle a missed workout, plan around travel, or make today easier, with persisted verification.",
+      description: "Move, skip, swap, add, rename, or reschedule planned workout days (including moving today's workout to an upcoming weekday or moving a missed earlier workout to today/a free day), shift every workout by a day or two, name the rest days, plan a deload week (one week or every Nth week), handle a missed workout, plan around travel, or make today easier, with persisted verification.",
       parameters: {
         type: "object",
         properties: {
@@ -382,7 +382,7 @@
     {
       type: "function",
       name: "beyondrep_plan_edit",
-      description: "The general plan editor: change what is on any planned day in one confirmed edit. Add a day (e.g. a cardio day on top of a five-day week), replace a day's exercises, append exercises or cardio blocks to a day, make days rest days, rename days or the plan, this week only or every week from now on. Days not listed are never touched and past weeks are never rewritten. Use it whenever no more specific operation fits; never tell the user the app can't make a plan change.",
+      description: "The general plan editor: change what is on any planned day in one confirmed edit. Add a day (e.g. a cardio day or a make-up day on a free/rest day), replace a day's exercises, append exercises or cardio blocks to a day, make days rest days, rename days or the plan, this week only or every week from now on. Days not listed are never touched and past weeks are never rewritten. To schedule a missed exercise from an earlier/completed workout onto a free or upcoming day, target ONLY that upcoming/free day (leave the completed past day out so History stays untouched). Use it whenever no more specific operation fits; never tell the user the app can't make a plan change.",
       parameters: {
         type: "object",
         properties: {
