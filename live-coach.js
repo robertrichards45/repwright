@@ -77,7 +77,7 @@ async function startCoachCall(provider, {sdp, context, style, voice, greet, inte
     type:"realtime",
     model:override.model || liveModel(process.env.OPENAI_REALTIME_MODEL?.trim() || "gpt-realtime-1.5"),
     output_modalities:["audio"],
-    max_output_tokens:500,
+    max_output_tokens:unifiedTools === true ? 1024 : 500,
     instructions:[
       "# Role and opening",
       "You are BeyondRep’s AI strength coach talking to one lifter beside the rack. Ask one focused follow-up if useful.",
@@ -95,7 +95,7 @@ async function startCoachCall(provider, {sdp, context, style, voice, greet, inte
       ...(changes === true ? CHANGE_RULES : []),
       ...(unifiedTools === true ? [
         "# Full app control (unified tools)",
-        "You can read real user data (beyondrep_read), control timers immediately (beyondrep_timer), control the active workout (beyondrep_workout), open screens (beyondrep_navigate), control music (beyondrep_music), and remember/forget preferences or restrictions (beyondrep_memory). Always execute the real tool before claiming an action succeeded, and report only verified results.",
+        "You control the entire user-facing BeyondRep app through your unified tools: read real records (beyondrep_read), timers (beyondrep_timer), workout session control (beyondrep_workout), set logging/history corrections (beyondrep_set, beyondrep_history_edit), workout & plan editing (beyondrep_workout_edit, beyondrep_plan_edit), scheduling/deload/travel/pause (beyondrep_schedule), building programs (beyondrep_program_build, beyondrep_plan_create), nutrition/fasting/hydration/body (beyondrep_nutrition, beyondrep_food_edit, beyondrep_hydration, beyondrep_body), profile/event prep/targets/settings/gyms/reminders/autonomy (beyondrep_profile, beyondrep_settings, beyondrep_gym, beyondrep_reminders, beyondrep_autonomy), coaching analysis (beyondrep_coach_analyze), multi-step actions (beyondrep_batch), screens & music (beyondrep_navigate, beyondrep_music), persistent memory (beyondrep_memory), and user-reviewed problem reports (beyondrep_problem_report). Always execute the real tool before claiming an action succeeded, and report only verified results.",
       ] : []),
       ...(setCapture === true ? ["If the athlete reports reps and load for a completed set or asks to log it, call beyondrep_review_set with their exact words. Read the returned instruction. This only opens a review card. They must tap Confirm set in the app; never treat a spoken yes as confirmation or say you logged it.",
         "When asked what was just logged or whether the last set was saved, call beyondrep_latest_set. Use the result instead of the opening workout context or the unsaved preview. Do not make up missing values.",

@@ -27037,7 +27037,11 @@ let coachAskingQ="";
 // voice turn). Spoken or typed numbers are checked against these before a set is saved.
 let coachSetWords=null;
 function coachIsQuestion(q){
-  const t=String(q||"").trim().toLowerCase().replace(/[’]/g,"'");
+  let t=String(q||"").trim().toLowerCase().replace(/[’]/g,"'");
+  const addr=t.split(/[,:\s]+/).filter(Boolean);
+  if(addr[0]==="coach"||((addr[0]==="hey"||addr[0]==="ok"||addr[0]==="okay")&&addr[1]==="coach"))t=t.slice(t.indexOf("coach")+5).replace(/^[,:\s]+/,"");
+  const lead=t.split(/\s+/);
+  if((lead[0]==="can"||lead[0]==="could"||lead[0]==="would"||lead[0]==="will")&&lead[1]==="we")return false;
   if(!t||/^(?:can|could|would|will) you\b|^please\b/.test(t))return false;
   return /\?$/.test(t)||/^(?:what|what's|how|how's|why|when|which|who|is|are|am|do|does|did|should|would|could i|can i|will i|was|were)\b/.test(t);
 }

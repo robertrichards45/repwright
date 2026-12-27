@@ -81,6 +81,13 @@ async function requestCompletion(provider, {system, messages, maxTokens, json = 
     headers["x-api-key"] = provider.key;
     headers["anthropic-version"] = "2023-06-01";
     body = {model:liveModel(provider.model), max_tokens:maxTokens, system, messages};
+    if (Array.isArray(tools) && tools.length) {
+      body.tools = tools.map(t => ({
+        name: t.name,
+        description: t.description || "",
+        input_schema: t.parameters || {type:"object", properties:{}},
+      }));
+    }
   }
   const started = Date.now();
   let status = "failed", result;
@@ -123,6 +130,15 @@ async function requestCompletion(provider, {system, messages, maxTokens, json = 
     } else if (provider.name === "anthropic" && Array.isArray(result?.content)) {
       if (result.stop_reason !== "max_tokens") {
         text = result.content.filter(part => part.type === "text" && typeof part.text === "string").map(part => part.text).join("\n");
+        const nativeCalls = result.content
+          .filter(part => part && part.type === "tool_use" && typeof part.name === "string")
+          .map(part => ({
+            tool: part.name.replace(/^beyondrep_/, ""),
+            ...(part.input && typeof part.input === "object" && !Array.isArray(part.input) ? part.input : {}),
+          }));
+        if (nativeCalls.length && !/```beyondrep-tools/i.test(text)) {
+          text = `${text ? text + "\n" : ""}\`\`\`beyondrep-tools\n${JSON.stringify(nativeCalls)}\n\`\`\``;
+        }
       }
     }
     status = text.trim() ? "completed" : "incomplete";

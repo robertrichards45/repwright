@@ -268,6 +268,7 @@
       plateaus.length ? `Plateaued: ${plateaus.map(x => x.name).slice(0, 3).join(", ")}.` : "",
       avoidRepeating.length ? `Prior ineffective approaches to avoid repeating: ${avoidRepeating.length}.` : "",
     ].filter(Boolean);
+    const effortRecovery = evaluateEffortAndRecovery({ sessions: list, declining, progressionReady, plateaus, now });
 
     return {
       hasData: true,
@@ -279,7 +280,83 @@
       cardioSummary,
       recommendationOutcomes,
       avoidRepeating,
+      effortAssessment: effortRecovery.assessment,
+      recoveryGuidance: effortRecovery.recoveryActions,
       summary: summaryParts.join(" "),
+    };
+  }
+
+  function evaluateEffortAndRecovery({ sessions = [], checkIn = null, declining = [], progressionReady = [], plateaus = [], now = Date.now() } = {}) {
+    const recent = (Array.isArray(sessions) ? sessions : []).filter(s => s && Number.isFinite(s.end || s.start) && now - (s.end || s.start) <= 14 * DAY_MS);
+    const rpes = [];
+    let hardSets = 0, totalSets = 0;
+    for (const s of recent) {
+      for (const ex of s.exercises || []) {
+        if (!ex || ex.skipped) continue;
+        for (const z of ex.sets || []) {
+          if (!z || z.t === "w" || !z.done) continue;
+          totalSets++;
+          const rpe = Number(z.rpe);
+          const rir = Number(z.rir);
+          if (Number.isFinite(rpe) && rpe >= 1 && rpe <= 10) {
+            rpes.push(rpe);
+            if (rpe >= 9) hardSets++;
+          } else if (Number.isFinite(rir) && rir >= 0 && rir <= 10) {
+            const eqRpe = 10 - rir;
+            rpes.push(eqRpe);
+            if (eqRpe >= 9) hardSets++;
+          }
+        }
+      }
+    }
+    const avgRpe = rpes.length ? Math.round((rpes.reduce((a, b) => a + b, 0) / rpes.length) * 10) / 10 : null;
+    const hardShare = rpes.length ? Math.round((hardSets / rpes.length) * 100) / 100 : null;
+    const poorRecovery = Boolean(checkIn && (checkIn.sleep === "poor" || checkIn.energy === "low" || checkIn.soreness === "high" || checkIn.stress === "high"));
+    const overSigns = (avgRpe != null && avgRpe >= 9.0) || (hardShare != null && hardShare >= 0.5 && rpes.length >= 4) || declining.length >= 2 || (poorRecovery && recent.length >= 4);
+    const underSigns = !overSigns && ((avgRpe != null && avgRpe <= 6.2 && rpes.length >= 3) || (recent.length <= 1 && totalSets < 10 && !poorRecovery));
+    const assessment = !recent.length && !checkIn
+      ? "insufficient_data"
+      : overSigns ? "overdoing" : underSigns ? "underdoing" : "on_point";
+
+    const effortCriteria = [
+      "Target working sets around RPE 7–8.5 (1–3 reps in reserve) on main lifts so form stays crisp while driving adaptation.",
+      "Overdoing signals: repeated RPE 9.5–10 grinding, declining reps/loads across 2+ sessions, poor sleep, or lingering joint soreness.",
+      "Underdoing signals: consistently finishing sets below RPE 6.5 with 4+ reps left in reserve and no progression in load or reps.",
+    ];
+    const recoveryActions = assessment === "overdoing"
+      ? [
+          "Trim working volume by 25–35% or take 1–2 extra reps in reserve for the next 2–3 sessions to let fatigue clear.",
+          "Prioritize 7.5–9 hours of sleep, hit your daily protein target across 3–4 meals, and include 15–20 min of easy Zone 1–2 walking or mobility.",
+          "If performance still dips after a lighter week, schedule a full deload week before pushing load again.",
+        ]
+      : assessment === "underdoing"
+        ? [
+            "Gradually bring top working sets into the RPE 7.5–8.5 range (leaving 1–2 clean reps in reserve) or add 1 working set on primary compounds.",
+            "Keep 48 hours between hard sessions for the same muscle group and support progression with steady sleep (7–9 h) and protein intake.",
+          ]
+        : [
+            "Maintain your current working effort (RPE 7–8.5 / 1–3 RIR) and add small load or rep increments only when technique stays sharp.",
+            "Protect recovery with 7–9 hours of sleep, consistent hydration, and 20–30 min easy aerobic/mobility work on rest days.",
+          ];
+
+    const summary = assessment === "overdoing"
+      ? `Effort assessment: likely overdoing it (${avgRpe != null ? `avg RPE ${avgRpe}` : `${declining.length} declining lifts`}${poorRecovery ? ", elevated recovery strain" : ""}). Scale back volume or intensity briefly and prioritize recovery.`
+      : assessment === "underdoing"
+        ? `Effort assessment: room to push harder (${avgRpe != null ? `avg RPE ${avgRpe}` : `${recent.length} session in 14d`}). Nudge working sets toward RPE 7.5–8.5 with solid technique.`
+        : assessment === "on_point"
+          ? `Effort assessment: on point (${recent.length} sessions in 14d${avgRpe != null ? `, avg RPE ${avgRpe}` : ""}). Keep progressing gradually while maintaining sleep and fueling.`
+          : "No recent RPE/session records logged yet — use RPE 7–8.5 (1–3 reps in reserve) as your baseline effort target and anchor recovery with 7–9 h sleep, hydration, and protein across 3–4 meals.";
+
+    return {
+      ok: true,
+      hasData: recent.length > 0 || Boolean(checkIn),
+      assessment,
+      avgRpe,
+      hardSetShare: hardShare,
+      sessionsLast14d: recent.length,
+      effortCriteria,
+      recoveryActions,
+      summary,
     };
   }
 
@@ -522,21 +599,32 @@
       if (trainingDays.has(d)) { trainLogged++; trainProSum += dPro; }
     }
 
+    const calTarget = Number(targets?.calories || targets?.cal) || null;
+    const proTarget = Number(targets?.protein) || null;
+    const perMealProtein = proTarget ? Math.max(20, Math.min(55, Math.round(proTarget / 4))) : 30;
+    const mealTimingPlan = [
+      `Anchor 3–4 meals around ~${perMealProtein} g protein each (lean poultry, fish, eggs, Greek yogurt, tofu/tempeh, or whey) to support muscle repair.`,
+      "Pre-workout (60–120 min prior): easily digested carbs + moderate protein (e.g., oats with berries/yogurt, banana + toast, or rice + chicken) for steady session energy.",
+      "Post-workout (within ~2 hours): a protein + carbohydrate meal plus fluids/electrolytes to replenish glycogen and accelerate recovery.",
+    ];
+
     if (!loggedDays) {
       return {
         hasData: false,
         loggedDays: 0,
-        targets,
-        recommendations: ["No verified food diary entries in this window. Log a day of meals or share your goal weight and activity level for personalized macro targets."],
-        summary: "No verified food diary entries found in this window (no values fabricated).",
+        targets: { calories: calTarget, protein: proTarget },
+        mealTimingPlan,
+        recommendations: [
+          "No verified food diary entries in this window (no intake values fabricated). Start with this practical fueling framework while logging 2–3 typical days:",
+          ...mealTimingPlan,
+        ],
+        summary: `No verified food diary entries found in this window (no values fabricated). First-pass fueling plan: ${mealTimingPlan[0]} ${mealTimingPlan[1]}`,
       };
     }
 
     const avgCal = Math.round(calSum / loggedDays);
     const avgProtein = Math.round(proSum / loggedDays);
     const avgTrainProtein = trainLogged ? Math.round(trainProSum / trainLogged) : null;
-    const calTarget = Number(targets?.calories || targets?.cal) || null;
-    const proTarget = Number(targets?.protein) || null;
 
     const recommendations = [];
     if (proTarget && avgProtein < proTarget - 15) {
@@ -565,6 +653,7 @@
       avgProtein,
       avgTrainProtein,
       targets: { calories: calTarget, protein: proTarget },
+      mealTimingPlan,
       recommendations,
       summary: `Verified ${loggedDays}-day nutrition average: ${avgCal} kcal, ${avgProtein} g protein${calTarget ? ` (target ${calTarget} kcal)` : ""}${proTarget ? ` (protein target ${proTarget} g)` : ""}.`,
     };
@@ -1160,6 +1249,7 @@
 
   return {
     analyzePerformance,
+    evaluateEffortAndRecovery,
     adaptWorkoutForConstraints,
     planCardioSession,
     analyzeNutritionAndRecovery,
