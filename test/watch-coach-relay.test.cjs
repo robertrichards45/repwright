@@ -242,3 +242,72 @@ test("a change the full Coach prepares from a watch request can be confirmed on 
   assert.equal(saved.status, "saved");
   assert.equal(h.replies.at(-1).ok, true);
 });
+
+function watchActions(overrides={}) {
+  return harness({coachVoiceChange:async()=>null,coachIsQuestion:()=>false,aiReady:()=>true,hasAiConsent:()=>true,
+    coachSystem:()=>"",diagRecord:()=>{},aiCall:async()=>({text:"tools"}),
+    coachExtractTools:()=>({text:"Everything saved.",calls:[{tool:"timer"}]}),...overrides});
+}
+
+test("a failed or missing Watch receipt cannot become a success or reuse the model's claim",async()=>{
+  for (const receipt of [undefined,{ok:false,saved:false,text:"Timer unavailable."},{ok:true,question:true,text:"Which timer?"}]) {
+    const h=watchActions({coachExecuteUnifiedTool:async()=>receipt});
+    await h.run();
+    assert.equal(h.replies.length,1);
+    assert.equal(h.replies[0].ok,false);
+    assert.doesNotMatch(h.replies[0].text,/Everything saved/);
+    assert.doesNotMatch(JSON.stringify(h.ctx.CHAT),/Everything saved/);
+  }
+});
+
+test("Watch stops on an unverified step and identifies any unattempted actions",async()=>{
+  for(const failAt of [1,2,4]){
+    const ids=[];
+    const h=watchActions({coachExtractTools:()=>({text:"Done.",calls:[1,2,3,4].map(id=>({tool:"timer",id}))}),
+      coachExecuteUnifiedTool:async(_,call)=>{
+        ids.push(call.id);
+        return call.id===failAt ? {ok:false,text:"Could not verify."} : {ok:true,saved:true,text:"Verified "+call.id};
+      }});
+    await h.run();
+    assert.deepEqual(ids,[1,2,3].slice(0,failAt));
+    assert.equal(h.replies[0].ok,false);
+    assert.match(h.replies[0].text,/not attempted/i);
+    assert.match(h.ctx.CHAT.at(-1).content,/not attempted/i);
+  }
+});
+
+test("Watch discards a stale read before another model request or answer reaches a different account",async()=>{
+  for (const phase of ["read","reply","action","saving"]) {
+    let account="chat:owner",requests=0;
+    const h=watchActions({coachChatKey:()=>account,aiCall:async()=>{
+      if (++requests===2 && phase==="reply") account="chat:other";
+      return {text:requests===1?"lookup":"Sensitive reply"};
+    },coachExtractTools:text=>text==="lookup"?{text:"",calls:[{tool:"read"}]}:
+      {text,calls:phase==="action"?[{tool:"timer"}]:[]},
+      coachReadTools:async()=>{if(phase==="read")account="chat:other";return "Original data";},
+      coachExecuteUnifiedTool:async()=>{account="chat:other";return {ok:true,text:"Sensitive receipt"};},
+      chatAppend:async()=>{if(phase==="saving")account="chat:other";}});
+    await h.run();
+    assert.equal(requests,phase==="read"?1:2,phase);
+    assert.equal(h.replies[0].ok,false,phase);
+    assert.doesNotMatch(h.replies[0].text,/Sensitive/,phase);
+  }
+});
+
+test("a Watch read and edit must produce an action after reading, then execute exactly once",async()=>{
+  for(const keep of [true,false]) {
+    let count=0,calls=0;
+    const action={tool:"timer",action:"extend",seconds:30};
+    const h=watchActions({
+      aiCall:async()=>({text:++count===1?"read":"after"}),
+      coachExtractTools:text=>({text:"Saved it.",calls:text==="read"?[{tool:"read"},action]:keep?[action]:[]}),
+      coachReadTools:async()=>"Resting now",
+      coachExecuteUnifiedTool:async()=>{calls++;return {ok:true,saved:true,text:"Added 30 seconds."};}
+    });
+    await h.run();
+    assert.equal(calls,keep?1:0);
+    assert.equal(h.replies[0].ok,keep);
+    assert.doesNotMatch(h.replies[0].text,/Saved it/);
+    assert.match(h.replies[0].text,keep?/Added 30 seconds/:/Nothing was applied/);
+  }
+});

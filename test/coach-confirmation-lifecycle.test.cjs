@@ -192,6 +192,16 @@ test("the same timer extension echoed after a read runs once even when argument 
   assert.equal(r.alerts.length,1);
 });
 
+test("when Coach asks for information it just read, the recovery request retains the actual device evidence",async()=>{
+  const r=await exerciseTimerReply([
+    '```beyondrep-tools\n[{"tool":"read","name":"today"}]\n```',
+    "What lift is your rest timer for?", "Your rest is for rows."],
+    "Use my workout to tell me what this break is for.");
+  assert.equal(r.sent.length,3);
+  assert.ok(r.sent[2].messages.some(m=>m.content.includes('"restFor":"Row"')));
+  assert.equal(r.writes.length,0);
+});
+
 test("a read follow-up preserves additional and intentionally repeated actions in the same response",async()=>{
   const r=await exerciseTimerReply([
     '```beyondrep-tools\n[{"tool":"read","name":"today"},{"tool":"timer","action":"extend","seconds":30}]\n```',
