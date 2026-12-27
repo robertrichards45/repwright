@@ -22626,6 +22626,7 @@ async function coachExecuteUnifiedTool(name, rawArgs = {}) {
       const stored = await RWDB.get("kv", "state").catch(() => null);
       if (stored?.activeProgram !== match.id) return { ok: false, saved: false, text: "Couldn't verify the program switch in storage." };
       render();
+      if (typeof pushWatchSummary === "function") { lastWatchSummary = ""; pushWatchSummary(); }
       return { ok: true, saved: true, text: `Switched active program to "${match.name}".` };
     }
     if (c.action === "start") {
@@ -22641,6 +22642,7 @@ async function coachExecuteUnifiedTool(name, rawArgs = {}) {
       const result = c.action.startsWith("start_")
         ? await saveWorkoutPhase(phase, "timer", "start", Math.max(1, Math.min(180, Number(c.minutes) || 5)))
         : await saveWorkoutPhase(phase, "skipped");
+      if (result.ok && typeof pushWatchSummary === "function") { lastWatchSummary = ""; pushWatchSummary(); }
       return result.ok
         ? { ok: true, saved: true, text: result.message }
         : { ok: false, saved: false, text: result.message || `Couldn't change the ${label}. Nothing changed.` };
@@ -22651,6 +22653,7 @@ async function coachExecuteUnifiedTool(name, rawArgs = {}) {
       const stored = await RWDB.get("kv", "active").catch(() => null);
       if (!stored?.pausedAt) return { ok: false, saved: false, text: "Couldn't verify workout pause in storage." };
       render();
+      if (typeof pushWatchSummary === "function") { lastWatchSummary = ""; pushWatchSummary(); }
       return { ok: true, saved: true, text: "Workout paused." };
     }
     if (c.action === "resume") {
@@ -22659,6 +22662,7 @@ async function coachExecuteUnifiedTool(name, rawArgs = {}) {
       const stored = await RWDB.get("kv", "active").catch(() => null);
       if (stored?.pausedAt) return { ok: false, saved: false, text: "Couldn't verify workout resume in storage." };
       render();
+      if (typeof pushWatchSummary === "function") { lastWatchSummary = ""; pushWatchSummary(); }
       return { ok: true, saved: true, text: "Workout resumed." };
     }
     if (c.action === "skip_exercise") {
@@ -23524,6 +23528,7 @@ async function coachExecuteUnifiedTool(name, rawArgs = {}) {
         memoryNotes,
         catalog,
         missedWorkouts: aw?.summaryForCoach?.outstanding || [],
+        recoveryCheckIn: S?.recoveryCheckIn || null,
       });
       if (!adapted.ok) return { ok: false, saved: false, text: adapted.error || "Could not adapt workout." };
       return { ok: true, saved: false, data: adapted, text: adapted.explanation };
@@ -23562,19 +23567,22 @@ async function coachExecuteUnifiedTool(name, rawArgs = {}) {
         units: S?.settings?.units || "lb",
         plates: S?.settings?.plates || null,
         recommendations: recs,
+        currentWeek: typeof curWeek === "function" ? curWeek() : null,
       });
       if (!ev.ok) return { ok: false, saved: false, text: ev.error || "No active program to review." };
       return { ok: true, saved: false, data: ev, text: ev.summary };
     }
     if (c.mode === "weekly_plan") {
       const p = typeof prog === "function" ? prog() : null;
-      const block = p?.blocks?.[0] || null;
+      const wk = typeof curWeek === "function" ? curWeek() : null;
+      const block = (p && wk != null && typeof blockFor === "function" ? blockFor(p, wk) : null) || p?.blocks?.[0] || null;
       const aw = typeof coachWorkoutAwareness === "function" ? coachWorkoutAwareness(7) : null;
       const todayD = typeof trainingDate === "function" ? trainingDate() : new Date();
       const plan = CI.planWeeklyRecovery({
         plannedDays: Array.isArray(block?.days) ? block.days : [],
         missedWorkouts: aw?.summaryForCoach?.outstanding || [],
-        fatigueLevel: c.fatigueLevel || "normal",
+        fatigueLevel: c.fatigueLevel || "",
+        recoveryCheckIn: S?.recoveryCheckIn || null,
         todayDow: todayD.getDay(),
       });
       return { ok: true, saved: false, data: plan, text: plan.explanation };
@@ -23594,9 +23602,33 @@ async function coachExecuteUnifiedTool(name, rawArgs = {}) {
         units: S?.settings?.units || "lb",
         plates: S?.settings?.plates || null,
         recommendations: recs,
+        recoveryCheckIn: S?.recoveryCheckIn || null,
+        currentWeek: typeof curWeek === "function" ? curWeek() : null,
         todayYmd: typeof ymd === "function" ? ymd() : "",
       });
       return { ok: true, saved: false, data: review, text: review.summary };
+    }
+    if (c.mode === "running_coaching") {
+      const aw = typeof coachWorkoutAwareness === "function" ? coachWorkoutAwareness(7) : null;
+      const runAdvice = CI.analyzeRunningAndForm({
+        sessions: Array.isArray(SESS) ? SESS : [],
+        runningGoal: c.runningGoal || S?.profile?.outcome || "",
+        daysPerWeek: c.daysPerWeek || S?.profile?.daysPerWeek || null,
+        targetDistance: c.targetDistance || "",
+        missedThisWeek: aw?.summaryForCoach?.outstanding?.length || 0,
+        recoveryCheckIn: S?.recoveryCheckIn || null,
+      });
+      return { ok: true, saved: false, data: runAdvice, text: runAdvice.summary };
+    }
+    if (c.mode === "consistency_review") {
+      const p = typeof prog === "function" ? prog() : null;
+      const cons = CI.analyzeConsistencyAndStreaks({
+        sessions: Array.isArray(SESS) ? SESS : [],
+        program: p,
+        reminders: typeof workoutReminders !== "undefined" ? workoutReminders : null,
+        currentWeek: typeof curWeek === "function" ? curWeek() : null,
+      });
+      return { ok: true, saved: false, data: cons, text: cons.summary };
     }
     if (c.mode === "decision_history") {
       if (c.decision) {

@@ -340,10 +340,14 @@
     memoryNotes = [],
     catalog = [],
     missedWorkouts = [],
+    recoveryCheckIn = null,
+    now = Date.now(),
   } = {}) {
     if (!day || !Array.isArray(day.items) || !day.items.length) {
       return { ok: false, error: "No planned or active workout day provided to adapt." };
     }
+    const recentCheckIn = recoveryCheckIn && (!Number.isFinite(recoveryCheckIn.updatedAt) || now - recoveryCheckIn.updatedAt <= 48 * 3600000) ? recoveryCheckIn : null;
+    const highRecoveryStress = Boolean(recentCheckIn && (recentCheckIn.pain || Number(recentCheckIn.fatigue) >= 4 || Number(recentCheckIn.soreness) >= 4 || (Number.isFinite(Number(recentCheckIn.sleepHours)) && Number(recentCheckIn.sleepHours) < 6)));
     const lims = (Array.isArray(limitations) ? limitations : [limitations]).filter(Boolean).map(String);
     const unavail = new Set((Array.isArray(unavailableEquipment) ? unavailableEquipment : [unavailableEquipment]).filter(Boolean).map(normalizeText));
     const avoidSet = new Set((Array.isArray(avoidExercises) ? avoidExercises : []).map(normalizeText));
@@ -389,6 +393,19 @@
     const volumeAdjustments = [];
     const capMin = Number(availableMinutes) > 0 ? Number(availableMinutes) : null;
 
+    if (highRecoveryStress) {
+      for (let i = activeItems.length - 1; i >= 0; i--) {
+        const it = activeItems[i];
+        if (it.kind === "cardio") continue;
+        const floorSets = i <= 1 ? 2 : 1;
+        if (it.sets > floorSets) {
+          it.sets--;
+          volumeAdjustments.push({ exercise: it.name, sets: it.sets, reason: "elevated recovery fatigue/soreness" });
+          operations.push({ op: "prescribe", exercise: it.name, sets: it.sets, reps: it.reps || "8-10" });
+        }
+      }
+    }
+
     if (capMin && estimateDayMinutes(activeItems) > capMin) {
       // Trim accessory sets from the end first while preserving primary compound movements (index 0..1)
       for (let i = activeItems.length - 1; i >= 0 && estimateDayMinutes(activeItems) > capMin; i--) {
@@ -414,10 +431,17 @@
       ? `Missed workout awareness: ${missedWorkouts.map(m => m.name || m.day || m).slice(0, 2).join(", ")} can shift later in the week without stacking heavy back-to-back fatigue.`
       : "";
 
+    const recoveryNote = recentCheckIn?.pain
+      ? "Recorded pain flag: stop any movement that causes sharp or joint pain and check with a clinician before loading it."
+      : highRecoveryStress
+        ? `Recovery check-in noted elevated fatigue/soreness or short sleep${Number.isFinite(Number(recentCheckIn.sleepHours)) ? ` (${recentCheckIn.sleepHours}h sleep)` : ""} — trimmed volume to protect recovery.`
+        : "";
+
     const parts = [
       `Adapted "${day.name || "Today's workout"}" (~${estimatedMinutes} min${capMin ? ` vs ${capMin} min budget` : ""}).`,
       substitutions.length ? `Swaps: ${substitutions.map(s => s.to ? `${s.from} -> ${s.to} (${s.reason})` : `removed ${s.from} (${s.reason})`).join("; ")}.` : "",
-      volumeAdjustments.length ? `Time adjustments: ${volumeAdjustments.map(v => v.sets > 0 ? `${v.exercise} to ${v.sets} sets` : `dropped ${v.exercise}`).join("; ")}.` : "",
+      volumeAdjustments.length ? `Adjustments: ${volumeAdjustments.map(v => v.sets > 0 ? `${v.exercise} to ${v.sets} sets` : `dropped ${v.exercise}`).join("; ")}.` : "",
+      recoveryNote,
       missedNote,
     ].filter(Boolean);
 
@@ -585,11 +609,12 @@
     return "accessory";
   }
 
-  function evaluateProgram({ program = null, sessions = [], profile = {}, units = "lb", plates = null, recommendations = [], now = Date.now() } = {}) {
+  function evaluateProgram({ program = null, sessions = [], profile = {}, units = "lb", plates = null, recommendations = [], currentWeek = null, now = Date.now() } = {}) {
     if (!program || !Array.isArray(program.blocks) || !program.blocks.length) {
       return { ok: false, error: "No active training program to evaluate." };
     }
-    const block = program.blocks[0];
+    const wk = Number.isInteger(Number(currentWeek)) ? Number(currentWeek) : null;
+    const block = (wk != null ? program.blocks.find(b => Array.isArray(b?.weeks) && b.weeks.includes(wk)) : null) || program.blocks[0];
     const days = (Array.isArray(block.days) ? block.days : []).filter(d => d && Array.isArray(d.items) && d.items.length);
     const weeklySets = { push: 0, pull: 0, quad: 0, hinge: 0, cardio: 0, accessory: 0 };
     for (const d of days) {
@@ -645,11 +670,14 @@
     };
   }
 
-  function planWeeklyRecovery({ plannedDays = [], missedWorkouts = [], completedDows = [], fatigueLevel = "normal", todayDow = 0 } = {}) {
+  function planWeeklyRecovery({ plannedDays = [], missedWorkouts = [], completedDows = [], fatigueLevel = "", recoveryCheckIn = null, todayDow = 0, now = Date.now() } = {}) {
     const DOW_NAMES = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
     if (!Array.isArray(missedWorkouts) || !missedWorkouts.length) {
       return { ok: true, strategy: "on_track", operations: [], explanation: "No missed workouts to reorganize this week." };
     }
+    const recentCheckIn = recoveryCheckIn && (!Number.isFinite(recoveryCheckIn.updatedAt) || now - recoveryCheckIn.updatedAt <= 48 * 3600000) ? recoveryCheckIn : null;
+    const inferredHighFatigue = Boolean(recentCheckIn && (recentCheckIn.pain || Number(recentCheckIn.fatigue) >= 4 || (Number.isFinite(Number(recentCheckIn.sleepHours)) && Number(recentCheckIn.sleepHours) < 6)));
+    const effectiveFatigue = fatigueLevel ? normalizeText(fatigueLevel) : (inferredHighFatigue ? "high" : "normal");
     const occupied = new Set([
       ...(Array.isArray(plannedDays) ? plannedDays.map(d => Number(d.dow)) : []),
       ...(Array.isArray(completedDows) ? completedDows.map(Number) : []),
@@ -674,7 +702,7 @@
     const missed = missedWorkouts[0];
     const missedFocus = primaryFocus(missed);
 
-    if (normalizeText(fatigueLevel) === "high") {
+    if (effectiveFatigue === "high") {
       return {
         ok: true,
         strategy: "drop_and_preserve_rhythm",
@@ -762,6 +790,198 @@
     };
   }
 
+  function analyzeRunningAndForm({
+    sessions = [],
+    runningGoal = "",
+    daysPerWeek = null,
+    targetDistance = "",
+    missedThisWeek = 0,
+    recoveryCheckIn = null,
+    now = Date.now(),
+  } = {}) {
+    const runs = [];
+    const painFlags = [];
+    for (const s of (Array.isArray(sessions) ? sessions : [])) {
+      const at = s?.end || s?.start;
+      if (!Number.isFinite(at) || now - at > 42 * DAY_MS) continue;
+      const warn = String(s.reportedWarning || s.workoutNote || "").trim();
+      for (const ex of s.exercises || []) {
+        if (!ex || ex.skipped) continue;
+        const n = normalizeText(ex.name || ex.exId || "");
+        const isRun = ex.kind === "cardio" && (n.includes("run") || n.includes("jog") || n.includes("treadmill") || n.includes("sprint") || n.includes("stride") || n.includes("tempo"));
+        if (!isRun) continue;
+        const exWarn = String(ex.feedback?.note || "").trim();
+        for (const z of ex.sets || []) {
+          if (!z || z.done === false) continue;
+          const min = Number(z.min) || 0;
+          const rawDist = typeof z.dist === "number" ? z.dist : parseFloat(String(z.dist || ""));
+          const distUnit = normalizeText(z.distUnit || ex.distanceUnit || (String(z.dist || "").includes("km") ? "km" : "mi"));
+          const miles = Number.isFinite(rawDist) && rawDist > 0
+            ? (distUnit === "km" ? rawDist * 0.621371 : distUnit === "m" ? rawDist / 1609.344 : distUnit === "yd" ? rawDist / 1760 : rawDist)
+            : 0;
+          const hr = Number(z.hr) > 40 && Number(z.hr) < 220 ? Number(z.hr) : null;
+          const rpe = Number(z.rpe) >= 1 && Number(z.rpe) <= 10 ? Number(z.rpe) : null;
+          if (min > 0 || miles > 0) {
+            const paceMinPerMi = miles > 0.1 && min > 0 ? Math.round((min / miles) * 100) / 100 : null;
+            runs.push({ at, date: new Date(at).toISOString().slice(0, 10), name: ex.name || "Run", min, miles: Math.round(miles * 100) / 100, paceMinPerMi, hr, rpe });
+          }
+        }
+        const combinedWarn = `${warn} ${exWarn}`.trim();
+        if (combinedWarn && (normalizeText(combinedWarn).includes("pain") || normalizeText(combinedWarn).includes("knee") || normalizeText(combinedWarn).includes("shin") || normalizeText(combinedWarn).includes("ankle") || normalizeText(combinedWarn).includes("sore"))) {
+          painFlags.push({ date: new Date(at).toISOString().slice(0, 10), detail: combinedWarn.slice(0, 140) });
+        }
+      }
+    }
+    runs.sort((a, b) => a.at - b.at);
+    const recent14 = runs.filter(r => now - r.at <= 14 * DAY_MS);
+    const prior14 = runs.filter(r => now - r.at > 14 * DAY_MS && now - r.at <= 28 * DAY_MS);
+    const recentMi = Math.round(recent14.reduce((a, r) => a + r.miles, 0) * 10) / 10;
+    const priorMi = Math.round(prior14.reduce((a, r) => a + r.miles, 0) * 10) / 10;
+    const recentMin = Math.round(recent14.reduce((a, r) => a + r.min, 0));
+    const priorMin = Math.round(prior14.reduce((a, r) => a + r.min, 0));
+    const paces = recent14.filter(r => r.paceMinPerMi != null).map(r => r.paceMinPerMi);
+    const avgPaceMinPerMi = paces.length ? Math.round((paces.reduce((a, b) => a + b, 0) / paces.length) * 100) / 100 : null;
+    const volumeSpikePct = priorMi >= 2 && recentMi > priorMi * 1.2
+      ? Math.round(((recentMi - priorMi) / priorMi) * 100)
+      : (priorMin >= 30 && recentMin > priorMin * 1.2 ? Math.round(((recentMin - priorMin) / priorMin) * 100) : 0);
+
+    const hasPain = painFlags.length > 0 || Boolean(recoveryCheckIn?.pain);
+    const formCues = [
+      { focus: "Cadence & impact", cue: "Shorten stride slightly and aim for quick, light steps (~170–180 spm or +5% above your current cadence) to reduce braking forces on knees and shins." },
+      { focus: "Posture & lean", cue: "Run tall with ribs stacked over hips and a slight forward lean from the ankles (not hinging at the waist)." },
+      { focus: "Foot strike", cue: "Land softly with your foot underneath your center of mass instead of reaching out with a locked front knee." },
+      { focus: "Upper body", cue: "Keep shoulders down and relaxed, elbows bent ~90°, driving arms straight front-to-back without crossing the midline." },
+    ];
+    if (hasPain) {
+      formCues.unshift({ focus: "Safety first", cue: "Stop running through sharp joint/knee/shin pain; switch to low-impact cross-training or rest and check with a doctor or physical therapist if pain persists." });
+    }
+
+    const freq = Math.max(2, Math.min(6, Math.round(Number(daysPerWeek) || (recent14.length >= 6 ? 4 : 3))));
+    const baseWeeklyMin = recentMin > 0 ? Math.max(45, Math.round((recentMin / 2) * (volumeSpikePct > 20 || hasPain ? 0.9 : 1.08))) : freq * 25;
+    const sessionsTemplate = [];
+    if (freq >= 3) {
+      const longMin = Math.min(Math.round(baseWeeklyMin * 0.35), 75);
+      const qualityMin = hasPain ? Math.round(baseWeeklyMin * 0.25) : Math.round(baseWeeklyMin * 0.25);
+      const easyCount = freq - 2;
+      const easyMin = Math.max(15, Math.round((baseWeeklyMin - longMin - qualityMin) / easyCount));
+      for (let i = 0; i < easyCount; i++) {
+        sessionsTemplate.push({ type: "Easy Zone 2", minutes: easyMin, guidance: "Conversational effort (RPE 4–5); focus on relaxed posture and quick, light steps." });
+      }
+      sessionsTemplate.push({
+        type: hasPain ? "Easy + cadence focus" : "Speed / threshold",
+        minutes: qualityMin,
+        guidance: hasPain
+          ? "Hold speed work while pain/soreness is flagged; keep effort easy and stop if discomfort rises."
+          : "10 min easy warm-up, 4–6 × 20 s smooth strides or 10–15 min comfortably hard tempo (RPE 7–8), 5–10 min easy cool-down.",
+      });
+      sessionsTemplate.push({ type: "Long aerobic run", minutes: longMin, guidance: "Steady easy pace (≤35% of weekly volume) to build endurance without spiking injury risk." });
+    } else {
+      sessionsTemplate.push({ type: "Easy + 4 × 20 s strides", minutes: Math.round(baseWeeklyMin * 0.45), guidance: "Mostly easy Zone 2 with short relaxed form strides at the end." });
+      sessionsTemplate.push({ type: "Long steady run", minutes: Math.round(baseWeeklyMin * 0.55), guidance: "Conversational endurance pace." });
+    }
+
+    const missedSessionRule = missedThisWeek > 0
+      ? `You missed ${missedThisWeek} session${missedThisWeek === 1 ? "" : "s"} this week — drop the shortest easy run and protect your remaining easy/long spacing rather than cramming back-to-back runs.`
+      : "Adaptive work-schedule rule: if work forces you to miss a run, drop the shortest easy run first, never double up two missed runs back-to-back, and keep at least 1 easy or rest day between quality and long runs.";
+
+    const injuryRisks = [];
+    if (volumeSpikePct > 20) injuryRisks.push(`14-day running load jumped +${volumeSpikePct}% vs the prior 14 days (>20% increases overuse risk); hold or trim volume 10% this week.`);
+    if (hasPain) injuryRisks.push(`Recorded pain/soreness watchout (${painFlags[0]?.detail || "recovery check-in pain flag"}) — prioritize recovery and clinician guidance if sharp or persistent.`);
+
+    const summary = [
+      runs.length
+        ? `Analyzed ${runs.length} logged run${runs.length === 1 ? "" : "s"} (${recent14.length} in last 14d: ${recentMi > 0 ? `${recentMi} mi / ` : ""}${recentMin} min${avgPaceMinPerMi ? `, avg ${avgPaceMinPerMi} min/mi` : ""}).`
+        : `No logged running sessions found on this device yet (conservative starter ${freq}-day/wk framework; assumptions: ~${baseWeeklyMin} min/wk baseline${runningGoal ? `, goal: ${runningGoal}` : ""}${targetDistance ? `, target: ${targetDistance}` : ""}).`,
+      injuryRisks.length ? `Injury-risk check: ${injuryRisks.join(" ")}` : "No >20% volume spike or pain flags recorded.",
+      `Top form cue: ${formCues[0].cue}`,
+      `Adaptive ${freq}-day structure (~${baseWeeklyMin} min/wk): ${sessionsTemplate.map(s => `${s.type} (${s.minutes} min)`).join(" · ")}. ${missedSessionRule}`,
+    ].join(" ");
+
+    return {
+      ok: true,
+      hasData: runs.length > 0,
+      loggedRuns: runs.length,
+      recent14d: { runs: recent14.length, miles: recentMi, minutes: recentMin, avgPaceMinPerMi },
+      prior14d: { runs: prior14.length, miles: priorMi, minutes: priorMin },
+      volumeSpikePct,
+      painFlags,
+      injuryRisks,
+      formCues,
+      adaptivePlan: { daysPerWeek: freq, targetWeeklyMinutes: baseWeeklyMin, sessions: sessionsTemplate, missedSessionRule },
+      summary,
+    };
+  }
+
+  function analyzeConsistencyAndStreaks({ sessions = [], program = null, reminders = null, currentWeek = null, now = Date.now() } = {}) {
+    const DOW_NAMES = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
+    const list = (Array.isArray(sessions) ? sessions : []).filter(s => s && Number.isFinite(s.end || s.start));
+    const last7d = list.filter(s => now - (s.end || s.start) <= 7 * DAY_MS).length;
+    const last14d = list.filter(s => now - (s.end || s.start) <= 14 * DAY_MS).length;
+    const last28d = list.filter(s => now - (s.end || s.start) <= 28 * DAY_MS).length;
+
+    // Weekly streak: consecutive 7-day calendar weeks (Mon..Sun) with >=1 completed workout
+    const weekStartKey = ms => {
+      const d = new Date(ms);
+      const utc = new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate()));
+      const offset = (utc.getUTCDay() + 6) % 7;
+      utc.setUTCDate(utc.getUTCDate() - offset);
+      return utc.toISOString().slice(0, 10);
+    };
+    const weeksWithSessions = new Set(list.map(s => weekStartKey(s.end || s.start)));
+    let weeklyStreak = 0;
+    const curWkStart = new Date(`${weekStartKey(now)}T00:00:00Z`).getTime();
+    const startOffset = weeksWithSessions.has(weekStartKey(now)) ? 0 : 1;
+    for (let i = startOffset; i < 52; i++) {
+      const key = new Date(curWkStart - i * 7 * DAY_MS).toISOString().slice(0, 10);
+      if (weeksWithSessions.has(key)) weeklyStreak++;
+      else break;
+    }
+
+    const dowCounts = [0, 0, 0, 0, 0, 0, 0];
+    for (const s of list.filter(x => now - (x.end || x.start) <= 28 * DAY_MS)) {
+      dowCounts[new Date(s.end || s.start).getDay()]++;
+    }
+    const maxDowCount = Math.max(...dowCounts);
+    const strongestDays = maxDowCount > 0 ? dowCounts.map((c, i) => ({ c, name: DOW_NAMES[i] })).filter(x => x.c === maxDowCount).map(x => x.name) : [];
+
+    const wk = Number.isInteger(Number(currentWeek)) ? Number(currentWeek) : null;
+    const activeBlock = program?.blocks?.length ? ((wk != null ? program.blocks.find(b => Array.isArray(b?.weeks) && b.weeks.includes(wk)) : null) || program.blocks[0]) : null;
+    const plannedDows = (activeBlock?.days || []).filter(d => d && Array.isArray(d.items) && d.items.length).map(d => Number(d.dow));
+    const plannedPerWeek = plannedDows.length || null;
+    const actualPerWeek = Math.round((last28d / 4) * 10) / 10;
+    const adherencePct = plannedPerWeek ? Math.min(100, Math.round((actualPerWeek / plannedPerWeek) * 100)) : null;
+
+    const remSettings = reminders?.settings || reminders || null;
+    const remindersEnabled = Boolean(remSettings?.enabled);
+    const reminderAdvice = remindersEnabled
+      ? `Workout reminders are on (${remSettings.start || "06:00"}–${remSettings.end || "20:00"}).`
+      : `Workout reminders are currently off — enable reminders via beyondrep_reminders${plannedDows.length ? ` on ${plannedDows.map(d => DOW_NAMES[d]).join(", ")}` : ""} to protect your consistency streak.`;
+
+    const summary = [
+      list.length
+        ? `Consistency: ${weeklyStreak}-week active streak (${last7d} workouts in 7d, ${last28d} in 28d; ${actualPerWeek}/wk${plannedPerWeek ? ` vs ${plannedPerWeek}/wk planned, ${adherencePct}% adherence` : ""}).`
+        : "No completed workouts logged yet — completing your first workout this week starts your streak.",
+      strongestDays.length ? `Most consistent day${strongestDays.length > 1 ? "s" : ""}: ${strongestDays.join(", ")}.` : "",
+      reminderAdvice,
+    ].filter(Boolean).join(" ");
+
+    return {
+      ok: true,
+      hasData: list.length > 0,
+      weeklyStreak,
+      last7d,
+      last14d,
+      last28d,
+      actualPerWeek,
+      plannedPerWeek,
+      adherencePct,
+      strongestDays,
+      remindersEnabled,
+      reminderAdvice,
+      summary,
+    };
+  }
+
   function generateWeeklyReview({
     program = null,
     sessions = [],
@@ -773,6 +993,8 @@
     units = "lb",
     plates = null,
     recommendations = [],
+    recoveryCheckIn = null,
+    currentWeek = null,
     todayYmd = "",
     now = Date.now(),
   } = {}) {
@@ -780,10 +1002,15 @@
     const perf = analyzePerformance({ sessions, units, plates, recommendations, now });
     const cardio = analyzeCardioProgression({ sessions, now });
     const nutrition = analyzeNutritionAndRecovery({ foodByDay, targets, waterState, sessions, days: 7, todayYmd });
-    const programEval = program ? evaluateProgram({ program, sessions, profile, units, plates, recommendations, now }) : null;
+    const programEval = program ? evaluateProgram({ program, sessions, profile, units, plates, recommendations, currentWeek, now }) : null;
+    const recentCheckIn = recoveryCheckIn && (!Number.isFinite(recoveryCheckIn.updatedAt) || now - recoveryCheckIn.updatedAt <= 48 * 3600000) ? recoveryCheckIn : null;
 
     const goals = Array.isArray(profile?.goals) ? profile.goals : (profile?.goal ? [profile.goal] : ["general"]);
     const nextWeekPriorities = [];
+    if (recentCheckIn?.pain) nextWeekPriorities.push("Pain flag recorded in recovery check-in — avoid aggravating lifts and check with a clinician if persistent.");
+    else if (recentCheckIn && (Number(recentCheckIn.fatigue) >= 4 || Number(recentCheckIn.soreness) >= 4 || (Number.isFinite(Number(recentCheckIn.sleepHours)) && Number(recentCheckIn.sleepHours) < 6))) {
+      nextWeekPriorities.push(`Recovery check-in shows elevated fatigue/soreness${Number.isFinite(Number(recentCheckIn.sleepHours)) ? ` (${recentCheckIn.sleepHours}h sleep)` : ""} — start next week conservatively.`);
+    }
     if (perf.declining.length) nextWeekPriorities.push(`Address fatigue on ${perf.declining[0].name}: ${perf.declining[0].explanation}`);
     if (perf.progressionReady.length) nextWeekPriorities.push(`Progress ${perf.progressionReady[0].name} to ${perf.progressionReady[0].recommendedLoad} ${perf.progressionReady[0].unit}.`);
     if (nutrition.hasData && nutrition.recommendations.length) nextWeekPriorities.push(nutrition.recommendations[0]);
@@ -1096,11 +1323,14 @@
 
     if (declining.length && !isCooled("fatigue_dip")) {
       const d = declining[0];
+      const dipPct = Number.isFinite(Number(d.dropPct)) ? Math.abs(Math.round(Number(d.dropPct))) : 0;
       opportunities.push({
         id: "fatigue_dip",
         priority: 2,
         title: `Recovery check on ${d.name}`,
-        message: `${d.name} performance dipped ${Math.abs(d.deltaPct)}% recently. Want to schedule a lighter session or deload?`,
+        message: dipPct > 0
+          ? `${d.name} performance dipped ${dipPct}% recently. Want to schedule a lighter session or deload?`
+          : `${d.name} effort spiked recently. Want to schedule a lighter session or deload?`,
         actionPrompt: `My ${d.name} dipped recently — should we adjust load or recovery?`,
       });
     } else if (plateaus.length && !isCooled("plateau")) {
@@ -1167,6 +1397,8 @@
     evaluateProgram,
     planWeeklyRecovery,
     analyzeCardioProgression,
+    analyzeRunningAndForm,
+    analyzeConsistencyAndStreaks,
     generateWeeklyReview,
     recordDecision,
     buildWorkoutBriefing,

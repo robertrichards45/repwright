@@ -666,15 +666,18 @@
     {
       type: "function",
       name: "beyondrep_coach_analyze",
-      description: "Run BeyondRep's Personal Trainer Intelligence Engine on verified athlete history across 8 modes: (1) performance_review — multi-week strength progression, plateaus, fatigue dips, cardio HR, confidence levels, and prior recommendation outcomes (avoidRepeating); (2) adapt_session — redesign today's or a planned workout for time limits, injuries/limitations, unavailable equipment, remembered restrictions, and missed workouts; (3) plan_cardio — design multi-block steady + interval cardio sessions with duration budget math and Watch HR calibration; (4) nutrition_review — verified multi-day food diary, macro targets, hydration, and training-day recovery trends; (5) program_review — full multi-week program volume, push/pull balance, adherence vs frequency, and deload/phase evaluation; (6) weekly_plan — recovery-aware missed-workout weekly schedule reorganizer preventing back-to-back muscle stacking; (7) weekly_review — interactive weekly Personal Trainer review combining strength, cardio progression, nutrition, goals, and next-week priorities; (8) decision_history — read or record account-scoped Coach decision history and outcomes.",
+      description: "Run BeyondRep's Personal Trainer Intelligence Engine on verified athlete history across 10 modes: (1) performance_review — multi-week strength progression, plateaus, fatigue dips, cardio HR, confidence levels, and prior recommendation outcomes; (2) adapt_session — redesign today's or a planned workout for time limits, injuries/limitations, unavailable equipment, recovery check-in fatigue, remembered restrictions, and missed workouts; (3) plan_cardio — design multi-block steady + interval cardio sessions with duration budget math and Watch HR calibration; (4) nutrition_review — verified multi-day food diary, macro targets, hydration, and training-day recovery trends; (5) program_review — active-phase multi-week program volume, push/pull balance, adherence vs frequency, and deload/phase evaluation; (6) weekly_plan — recovery-aware missed-workout weekly schedule reorganizer preventing back-to-back muscle stacking; (7) weekly_review — interactive weekly Personal Trainer review combining strength, cardio progression, nutrition, recovery check-in, goals, and next-week priorities; (8) running_coaching — running form/posture cueing, pace & >20% volume-spike injury-risk analysis, and adaptive weekly running plans with missed-session rules; (9) consistency_review — verified weekly workout streak, adherence vs plan, strongest days, and reminder recommendations; (10) decision_history — read or record account-scoped Coach decision history and outcomes.",
       parameters: {
         type: "object",
         properties: {
-          mode: { type: "string", enum: ["performance_review", "adapt_session", "plan_cardio", "nutrition_review", "program_review", "weekly_plan", "weekly_review", "decision_history"] },
+          mode: { type: "string", enum: ["performance_review", "adapt_session", "plan_cardio", "nutrition_review", "program_review", "weekly_plan", "weekly_review", "running_coaching", "consistency_review", "decision_history"] },
           availableMinutes: { type: "number", description: "For adapt_session: time budget in minutes (10-180)." },
           limitations: { type: "array", items: { type: "string" }, description: "For adapt_session: affected joints/areas (e.g. back, knee, shoulder)." },
           unavailableEquipment: { type: "array", items: { type: "string" }, description: "For adapt_session: equipment not available today." },
           fatigueLevel: { type: "string", enum: ["low", "normal", "high"], description: "For weekly_plan: athlete's current fatigue level." },
+          runningGoal: { type: "string", description: "For running_coaching: optional goal (e.g. 5K speed, half marathon endurance, injury prevention)." },
+          daysPerWeek: { type: "number", description: "For running_coaching: target running days per week (2-6)." },
+          targetDistance: { type: "string", description: "For running_coaching: optional target race/distance (e.g. 5K, 10K, half marathon)." },
           decision: {
             type: "object",
             description: "For decision_history: optional new decision entry to record.",
@@ -1269,8 +1272,8 @@
 
     if (shortName === "coach_analyze") {
       const mode = cleanStr(args.mode, 32);
-      if (!["performance_review", "adapt_session", "plan_cardio", "nutrition_review", "program_review", "weekly_plan", "weekly_review", "decision_history"].includes(mode)) {
-        return { ok: false, error: "coach_analyze mode must be performance_review, adapt_session, plan_cardio, nutrition_review, program_review, weekly_plan, weekly_review, or decision_history." };
+      if (!["performance_review", "adapt_session", "plan_cardio", "nutrition_review", "program_review", "weekly_plan", "weekly_review", "running_coaching", "consistency_review", "decision_history"].includes(mode)) {
+        return { ok: false, error: "coach_analyze mode must be performance_review, adapt_session, plan_cardio, nutrition_review, program_review, weekly_plan, weekly_review, running_coaching, consistency_review, or decision_history." };
       }
       const availableMinutes = args.availableMinutes != null ? Number(args.availableMinutes) : undefined;
       if (availableMinutes !== undefined && (!Number.isFinite(availableMinutes) || availableMinutes < 10 || availableMinutes > 180)) {
@@ -1284,6 +1287,12 @@
       if (days !== undefined && (!Number.isFinite(days) || days < 1 || days > 30)) {
         return { ok: false, error: "days must be between 1 and 30." };
       }
+      const daysPerWeek = args.daysPerWeek != null ? Math.round(Number(args.daysPerWeek)) : undefined;
+      if (daysPerWeek !== undefined && (!Number.isFinite(daysPerWeek) || daysPerWeek < 2 || daysPerWeek > 6)) {
+        return { ok: false, error: "daysPerWeek must be between 2 and 6." };
+      }
+      const runningGoal = args.runningGoal ? cleanStr(args.runningGoal, 80) : undefined;
+      const targetDistance = args.targetDistance ? cleanStr(args.targetDistance, 40) : undefined;
       const fatigueLevel = args.fatigueLevel ? cleanStr(args.fatigueLevel, 16).toLowerCase() : undefined;
       if (fatigueLevel && !["low", "normal", "high"].includes(fatigueLevel)) {
         return { ok: false, error: "fatigueLevel must be low, normal, or high." };
@@ -1302,6 +1311,9 @@
           ...(availableMinutes !== undefined ? { availableMinutes } : {}),
           ...(maxMinutes !== undefined ? { maxMinutes } : {}),
           ...(days !== undefined ? { days } : {}),
+          ...(daysPerWeek !== undefined ? { daysPerWeek } : {}),
+          ...(runningGoal ? { runningGoal } : {}),
+          ...(targetDistance ? { targetDistance } : {}),
           ...(fatigueLevel ? { fatigueLevel } : {}),
           ...(limitations.length ? { limitations } : {}),
           ...(unavailableEquipment.length ? { unavailableEquipment } : {}),
