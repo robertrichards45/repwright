@@ -19,7 +19,8 @@
   ];
   const WORKOUT_ACTIONS = [
     "start", "pause", "resume", "complete", "skip_exercise", "next_exercise", "previous_exercise",
-    "start_warmup", "skip_warmup", "start_cooldown", "skip_cooldown", "undo", "switch_program", "status",
+    "start_warmup", "skip_warmup", "start_cooldown", "skip_cooldown", "undo", "switch_program",
+    "list_library", "start_library", "status",
   ];
   const NAV_SCREENS = [
     "today", "train", "fuel", "progress", "library", "more", "learn", "settings", "coach",
@@ -157,7 +158,7 @@
     {
       type: "function",
       name: "beyondrep_workout",
-      description: "Control the active workout session (start, pause, resume, skip current exercise, advance to next/previous exercise, or check status). Never discards workouts.",
+      description: "Control the active workout session (start, pause, resume, skip current exercise, advance to next/previous exercise, switch saved program, list or start a standalone library workout, or check status). Never discards workouts.",
       parameters: {
         type: "object",
         properties: {
@@ -749,9 +750,11 @@
     if (shortName === "workout") {
       const action = String(args.action || "").trim();
       if (!WORKOUT_ACTIONS.includes(action)) return { ok: false, error: "Unsupported workout action." };
+      const reason = cleanStr(args.reason, 120);
+      if (action === "start_library" && !reason) return { ok: false, error: "start_library requires reason with the standalone library workout name or id." };
       const minutes = args.minutes == null ? null : Number(args.minutes);
       if (minutes != null && (!Number.isFinite(minutes) || minutes < 1 || minutes > 180)) return { ok: false, error: "Phase timer length must be between 1 and 180 minutes." };
-      return { ok: true, tool: "workout", call: { tool: "workout", action, reason: cleanStr(args.reason, 120), minutes } };
+      return { ok: true, tool: "workout", call: { tool: "workout", action, reason, minutes } };
     }
 
     if (shortName === "navigate") {

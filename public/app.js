@@ -12330,6 +12330,7 @@ async function addLibraryWorkoutToActiveProgram(tplOrCustom) {
   if (!added?.program) return { ok: false, error: "Could not add workout to your active program." };
   PROGS[p.id] = added.program;
   await saveProgram(added.program);
+  if (typeof pushWatchSummary === "function") { lastWatchSummary = ""; pushWatchSummary(); }
   return { ok: true, program: added.program, dow: added.dow, day: added.day };
 }
 function activateSavedProgramId(pid) {
@@ -22627,6 +22628,50 @@ async function coachExecuteUnifiedTool(name, rawArgs = {}) {
       if (stored?.activeProgram !== match.id) return { ok: false, saved: false, text: "Couldn't verify the program switch in storage." };
       render();
       return { ok: true, saved: true, text: `Switched active program to "${match.name}".` };
+    }
+    if (c.action === "list_library") {
+      const WL = window.RWWorkoutLibrary;
+      if (!WL?.listWorkouts) return { ok: false, saved: false, text: "Workout library is unavailable." };
+      const custom = Array.isArray(S?.settings?.customWorkouts) ? S.settings.customWorkouts : [];
+      const all = WL.listWorkouts(custom);
+      const q = String(c.reason || "").trim().toLowerCase();
+      const filtered = q
+        ? all.filter(w => [w.name, w.id, w.category, w.equipment, w.summary].some(v => String(v || "").toLowerCase().includes(q)))
+        : all;
+      const shown = filtered.slice(0, 12);
+      return {
+        ok: true,
+        saved: false,
+        data: shown.map(w => ({ id: w.id, name: w.name, category: w.category, minutes: w.est || w.minutes || null })),
+        text: shown.length
+          ? `Library workouts (${filtered.length} match${filtered.length === 1 ? "" : "es"}): ${shown.map(w => `${w.name}${w.est || w.minutes ? ` (~${w.est || w.minutes} min)` : ""}`).join(", ")}.`
+          : `No library workouts matched "${c.reason}".`,
+      };
+    }
+    if (c.action === "start_library") {
+      if (ACTIVE) return { ok: false, saved: false, text: `Finish or pause "${ACTIVE.name || "your current workout"}" before starting a library workout.` };
+      const WL = window.RWWorkoutLibrary;
+      if (!WL?.listWorkouts || typeof startStandaloneWorkout !== "function") return { ok: false, saved: false, text: "Standalone workout library is unavailable." };
+      const custom = Array.isArray(S?.settings?.customWorkouts) ? S.settings.customWorkouts : [];
+      const all = WL.listWorkouts(custom);
+      const q = String(c.reason || "").trim().toLowerCase();
+      const exact = all.filter(w => String(w.id || "").toLowerCase() === q || String(w.name || "").toLowerCase() === q);
+      const matches = exact.length ? exact : all.filter(w => String(w.name || "").toLowerCase().includes(q));
+      if (!matches.length) return { ok: false, saved: false, text: `Couldn't find a library workout named "${c.reason}".` };
+      if (matches.length > 1) return { ok: false, saved: false, text: `"${c.reason}" matches ${matches.slice(0, 5).map(w => w.name).join(", ")}. Which one? Nothing was started.` };
+      const target = matches[0];
+      const started = await startStandaloneWorkout(target);
+      const activeNow = Boolean(ACTIVE && ACTIVE.sourceWorkoutId === target.id);
+      if (activeNow && typeof pushWatchSummary === "function") { lastWatchSummary = ""; pushWatchSummary(); }
+      return {
+        ok: Boolean(started || activeNow),
+        saved: activeNow,
+        text: activeNow
+          ? `Started "${target.name}" as a standalone workout. Your active training program is unchanged.`
+          : started
+            ? `Opened "${target.name}" check-in before starting.`
+            : `Couldn't start "${target.name}".`,
+      };
     }
     if (c.action === "start") {
       if (ACTIVE) return { ok: true, saved: false, text: `Workout "${ACTIVE.name}" is already in progress.` };
