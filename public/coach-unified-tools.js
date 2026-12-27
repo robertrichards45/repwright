@@ -454,6 +454,11 @@
           weight: { type: "number", description: "Weight used (0 to 2500)." },
           unit: { type: "string", enum: ["lb", "kg"], description: "Weight unit." },
           rir: { type: "number", description: "Optional reps in reserve (0 to 10). ONLY include if the user explicitly stated RIR or failure; never default to 0." },
+          rpe: { type: "number", description: "Optional effort rating RPE (1 to 10). ONLY include if the user explicitly stated RPE." },
+          minutes: { type: "number", description: "Optional cardio duration in minutes (0.25 to 600)." },
+          distance: { type: "number", description: "Optional cardio distance (0.01 to 200)." },
+          distanceUnit: { type: "string", enum: ["mi", "km", "m", "yd"], description: "Optional cardio distance unit." },
+          hr: { type: "number", description: "Optional average heart rate in BPM (40 to 220)." },
         },
         required: ["action"],
         additionalProperties: false,
@@ -1148,10 +1153,21 @@
       const reps = args.reps != null ? Math.round(Number(args.reps)) : undefined;
       const weight = args.weight != null ? Number(args.weight) : undefined;
       const rir = args.rir != null ? Number(args.rir) : undefined;
+      const rpe = args.rpe != null ? Number(args.rpe) : undefined;
+      const minutes = args.minutes != null ? Number(args.minutes) : undefined;
+      const distance = args.distance != null ? Number(args.distance) : undefined;
+      const hr = args.hr != null ? Math.round(Number(args.hr)) : undefined;
+      const distUnitRaw = args.distanceUnit == null || args.distanceUnit === "" ? "" : String(args.distanceUnit).trim().toLowerCase();
       const setIndex = args.setIndex != null ? Math.round(Number(args.setIndex)) : undefined;
       if (reps !== undefined && (!Number.isFinite(reps) || reps < 1 || reps > 500)) return { ok: false, error: "Reps must be between 1 and 500." };
       if (weight !== undefined && (!Number.isFinite(weight) || weight < 0 || weight > 2500)) return { ok: false, error: "Weight must be between 0 and 2500." };
       if (rir !== undefined && (!Number.isFinite(rir) || rir < 0 || rir > 10)) return { ok: false, error: "RIR must be between 0 and 10." };
+      if (rpe !== undefined && (!Number.isFinite(rpe) || rpe < 1 || rpe > 10)) return { ok: false, error: "RPE must be between 1 and 10." };
+      if (minutes !== undefined && (!Number.isFinite(minutes) || minutes < 0.25 || minutes > 600)) return { ok: false, error: "Cardio minutes must be between 0.25 and 600." };
+      if (distance !== undefined && (!Number.isFinite(distance) || distance < 0.01 || distance > 200)) return { ok: false, error: "Cardio distance must be between 0.01 and 200." };
+      if (distUnitRaw && !["mi", "km", "m", "yd"].includes(distUnitRaw)) return { ok: false, error: `Distance unit must be mi, km, m, or yd, not ${cleanStr(args.distanceUnit, 16)}.` };
+      if (hr !== undefined && (!Number.isFinite(hr) || hr < 40 || hr > 220)) return { ok: false, error: "Heart rate must be between 40 and 220 BPM." };
+      const distanceUnit = distUnitRaw || undefined;
       if (setIndex !== undefined && (!Number.isFinite(setIndex) || setIndex < 1 || setIndex > 50)) return { ok: false, error: "setIndex must be between 1 and 50." };
       // A set keeps its own unit unless one is said: defaulting to lb saved a kg lifter's 100 as 100 lb. "KG" is kg;
       // a unit that isn't lb or kg is refused.
@@ -1172,7 +1188,7 @@
         const histUnit = unit;
         return { ok: true, tool: "set", call: { tool: "set", action, date: day, ...(renameTo ? { renameTo } : { exercise, ...(removeExercise ? { removeExercise } : { setIndex, lastSet, reps, weight, unit: histUnit }) }) } };
       }
-      return { ok: true, tool: "set", call: { tool: "set", action, exercise, date, setIndex, reps, weight, ...(unit ? { unit } : {}), rir } };
+      return { ok: true, tool: "set", call: { tool: "set", action, exercise, date, setIndex, reps, weight, ...(unit ? { unit } : {}), rir, ...(rpe !== undefined ? { rpe } : {}), ...(minutes !== undefined ? { minutes } : {}), ...(distance !== undefined ? { distance } : {}), ...(distanceUnit ? { distanceUnit } : {}), ...(hr !== undefined ? { hr } : {}) } };
     }
 
     if (shortName === "nutrition") {

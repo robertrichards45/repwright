@@ -23034,12 +23034,23 @@ async function coachExecuteUnifiedTool(name, rawArgs = {}) {
     if (c.reps != null) targetSet.r = String(c.reps);
     if (c.weight != null) targetSet.w = String(c.weight);
     if (c.unit) targetSet.u = c.unit;
-    if (c.rir != null) targetSet.rpe = String(Math.max(5, Math.min(10, 10 - Number(c.rir))));
+    if (c.rpe != null) targetSet.rpe = String(Math.max(1, Math.min(10, Math.round(Number(c.rpe) * 2) / 2)));
+    else if (c.rir != null) targetSet.rpe = String(Math.max(5, Math.min(10, 10 - Number(c.rir))));
+    if (c.minutes != null) targetSet.min = String(Math.round(Number(c.minutes) * 100) / 100);
+    if (c.distance != null) targetSet.dist = String(Math.round(Number(c.distance) * 100) / 100);
+    if (c.distanceUnit) targetSet.distUnit = c.distanceUnit;
+    if (c.hr != null) targetSet.hr = String(Math.round(Number(c.hr)));
     targetSet.done = true;
     targetSet.at = Date.now();
-    const ok = await RWDB.compareAndPutActive(expected, draft);   // guidedSwapGuard belonged to another function; it threw here
+    const ok = await RWDB.compareAndPutActive(expected, draft);
     if (!ok) return { ok: false, saved: false, text: "Workout changed before saving set. Try again." };
-    ACTIVE = await RWDB.get("kv", "active").catch(() => draft);
+    const stored = await RWDB.get("kv", "active").catch(() => null);
+    const verifiedEx = stored?.exercises?.find(e => e.uid === ex.uid);
+    const verifiedSet = verifiedEx?.sets?.find(z => (targetSet.id != null ? z.id === targetSet.id : z.at === targetSet.at));
+    if (!verifiedSet || verifiedSet.done !== true) {
+      return { ok: false, saved: false, text: "Couldn't verify the logged set in storage. Check Train before retrying." };
+    }
+    ACTIVE = stored;
     // A set logged by Coach starts the rest clock exactly as a tap on its checkmark does (planned rest, the
     // short warm-up rest, none mid-superset). Corrections never touch the clock.
     let restNote = "";
@@ -23056,7 +23067,11 @@ async function coachExecuteUnifiedTool(name, rawArgs = {}) {
     }
     render();
     if (typeof pushWatchSummary === "function") { lastWatchSummary = ""; pushWatchSummary(); }
-    return { ok: true, saved: true, text: `${c.action === "correct" ? "Corrected" : "Logged"} ${ex.name}: ${targetSet.w || "BW"} ${targetSet.u || "lb"} × ${targetSet.r || "—"}.${restNote}` };
+    const isCardioSet = ex.kind === "cardio" || (c.minutes != null || c.distance != null) && c.reps == null && c.weight == null;
+    const summary = isCardioSet
+      ? [targetSet.min ? `${targetSet.min} min` : "", targetSet.dist ? `${targetSet.dist}${targetSet.distUnit ? ` ${targetSet.distUnit}` : ""}` : "", targetSet.hr ? `${targetSet.hr} bpm` : "", targetSet.rpe ? `RPE ${targetSet.rpe}` : ""].filter(Boolean).join(" · ") || "completed"
+      : `${targetSet.w || "BW"} ${targetSet.u || "lb"} × ${targetSet.r || "—"}${targetSet.rpe ? ` (RPE ${targetSet.rpe})` : ""}`;
+    return { ok: true, saved: true, text: `${c.action === "correct" ? "Corrected" : "Logged"} ${ex.name}: ${summary}.${restNote}` };
   }
 
   if (c.tool === "nutrition") {
