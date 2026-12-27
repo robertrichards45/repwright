@@ -23,6 +23,7 @@
   ];
   const NAV_SCREENS = [
     "today", "train", "fuel", "progress", "library", "more", "learn", "settings", "coach",
+    "plan", "history", "body", "event",
   ];
   const MUSIC_ACTIONS = ["play", "pause", "next", "previous", "status"];
   const MEMORY_ACTIONS = ["remember", "forget", "temporary", "change"];
@@ -43,6 +44,18 @@
   };
   const PROFILE_EQUIPMENT = ["bb", "rk", "bn", "db", "cb", "lp", "mc", "sm", "kb", "bd", "pb", "dp", "ez", "tb", "lm", "sl", "mb", "bs", "bk", "el", "rw", "tm", "cy", "ab", "sk", "st", "tr", "br", "bw"];
   const PROFILE_LIMITS = ["spine", "knee", "shoulder", "wrist", "impact"];
+  const EVENT_GOAL_TYPES = [
+    "usmc-pft", "usmc-cft", "army-aft", "police-fitness",
+    "5k", "10k", "half-marathon", "marathon",
+    "cycling-century", "cycling-event", "ocr",
+    "strength-milestone", "personal-goal",
+  ];
+  const validIsoDate = raw => {
+    const v = String(raw ?? "").trim();
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(v)) return null;
+    const t = Date.parse(v + "T00:00:00Z");
+    return Number.isFinite(t) && new Date(t).toISOString().slice(0, 10) === v ? v : null;
+  };
 
   // Every user-facing preference Coach may change, in one place. Consent, credentials, OS permissions, purchases and
   // internal bookkeeping are deliberately absent: those stay the user's own taps (see docs/COACH_ARCHITECTURAL_CONTRACT.md).
@@ -502,6 +515,35 @@
           limitations: { type: "array", items: { type: "string", enum: PROFILE_LIMITS }, description: "The complete list of movement limitations to protect (replaces the saved list): spine loading, knee stress, shoulder stress, wrist stress, high impact." },
           avoidAdd: { type: "string", description: "Exercise or movement to avoid." },
           avoidRemove: { type: "string", description: "Exercise or movement to stop avoiding." },
+          eventGoal: {
+            type: "object",
+            description: "Set or update an upcoming event prep goal (race, military/tactical fitness test, cycling event, OCR, strength milestone, or personal goal).",
+            properties: {
+              event: { type: "string", enum: EVENT_GOAL_TYPES, description: "Event type." },
+              date: { type: "string", description: "Target event date (YYYY-MM-DD)." },
+              recentKm: { type: "number", description: "Optional recent baseline distance in km (1 to 500)." },
+              recentMin: { type: "number", description: "Optional recent baseline time in minutes (1 to 3000)." },
+              lift: { type: "string", description: "For strength-milestone: exercise name." },
+              targetWeight: { type: "number", description: "For strength-milestone: goal weight (1 to 2000)." },
+              targetUnit: { type: "string", enum: ["lb", "kg"], description: "Unit for targetWeight." },
+            },
+            required: ["event", "date"],
+            additionalProperties: false,
+          },
+          clearEventGoal: { type: "boolean", description: "True to clear the saved event prep goal." },
+          workoutTarget: {
+            type: "object",
+            description: "List, add, or remove a local workout-count target (e.g. 12 workouts before June 1).",
+            properties: {
+              action: { type: "string", enum: ["list", "add", "remove"], description: "Workout target action." },
+              name: { type: "string", description: "Target name (1 to 60 chars, required for add/remove)." },
+              start: { type: "string", description: "Start date YYYY-MM-DD (defaults to today for add)." },
+              end: { type: "string", description: "Deadline date YYYY-MM-DD (required for add)." },
+              count: { type: "integer", description: "Number of workouts to log (1 to 366, required for add)." },
+            },
+            required: ["action"],
+            additionalProperties: false,
+          },
         },
         additionalProperties: false,
       },
@@ -1230,10 +1272,66 @@
       const experience = level || undefined;
       const equipment = Array.isArray(args.equipment) ? [...new Set(args.equipment.map(String))].slice(0, 30) : undefined;
       const limitations = Array.isArray(args.limitations) ? [...new Set(args.limitations.map(String))] : undefined;
-      if (!goal && !avoidAdd && !avoidRemove && daysPerWeek === undefined && sessionMin === undefined && !units && goalWeightLb === undefined && !experience && !equipment?.length && !limitations?.length) {
+      const clearEventGoal = args.clearEventGoal === true ? true : undefined;
+      let eventGoal;
+      if (args.eventGoal != null) {
+        if (typeof args.eventGoal !== "object" || Array.isArray(args.eventGoal)) return { ok: false, error: "eventGoal must be an object with event and date." };
+        const evNorm = String(args.eventGoal.event || "").trim().toLowerCase().replace(/[\s_]+/g, "-");
+        const ev = EVENT_GOAL_TYPES.find(k => k === evNorm);
+        if (!ev) return { ok: false, error: `Unsupported event "${cleanStr(args.eventGoal.event, 40)}". Use one of: ${EVENT_GOAL_TYPES.join(", ")}.` };
+        const evDate = validIsoDate(args.eventGoal.date);
+        if (!evDate) return { ok: false, error: "eventGoal.date must be a valid YYYY-MM-DD date." };
+        const recentKm = args.eventGoal.recentKm != null && args.eventGoal.recentKm !== "" ? Number(args.eventGoal.recentKm) : undefined;
+        if (recentKm !== undefined && (!Number.isFinite(recentKm) || recentKm <= 0 || recentKm > 500)) return { ok: false, error: "eventGoal.recentKm must be between 0.1 and 500." };
+        const recentMin = args.eventGoal.recentMin != null && args.eventGoal.recentMin !== "" ? Number(args.eventGoal.recentMin) : undefined;
+        if (recentMin !== undefined && (!Number.isFinite(recentMin) || recentMin <= 0 || recentMin > 3000)) return { ok: false, error: "eventGoal.recentMin must be between 0.1 and 3000." };
+        const lift = args.eventGoal.lift ? cleanStr(args.eventGoal.lift, 80) : undefined;
+        const targetWeight = args.eventGoal.targetWeight != null && args.eventGoal.targetWeight !== "" ? Number(args.eventGoal.targetWeight) : undefined;
+        if (targetWeight !== undefined && (!Number.isFinite(targetWeight) || targetWeight <= 0 || targetWeight > 2000)) return { ok: false, error: "eventGoal.targetWeight must be between 1 and 2000." };
+        const targetUnitRaw = args.eventGoal.targetUnit != null && args.eventGoal.targetUnit !== "" ? String(args.eventGoal.targetUnit).trim().toLowerCase() : "";
+        if (targetUnitRaw && !["lb", "kg"].includes(targetUnitRaw)) return { ok: false, error: "eventGoal.targetUnit must be lb or kg." };
+        if (ev === "strength-milestone" && (!lift || targetWeight === undefined)) return { ok: false, error: "strength-milestone requires lift and targetWeight." };
+        eventGoal = {
+          event: ev,
+          date: evDate,
+          ...(recentKm !== undefined ? { recentKm: Math.round(recentKm * 1000) / 1000 } : {}),
+          ...(recentMin !== undefined ? { recentMin: Math.round(recentMin * 10) / 10 } : {}),
+          ...(lift ? { lift } : {}),
+          ...(targetWeight !== undefined ? { targetWeight: Math.round(targetWeight * 10) / 10 } : {}),
+          ...(targetUnitRaw ? { targetUnit: targetUnitRaw } : {}),
+        };
+      }
+      let workoutTarget;
+      if (args.workoutTarget != null) {
+        if (typeof args.workoutTarget !== "object" || Array.isArray(args.workoutTarget)) return { ok: false, error: "workoutTarget must be an object with action." };
+        const wtAct = String(args.workoutTarget.action || "").trim().toLowerCase();
+        if (!["list", "add", "remove"].includes(wtAct)) return { ok: false, error: "workoutTarget.action must be list, add, or remove." };
+        if (wtAct === "list") {
+          workoutTarget = { action: "list" };
+        } else {
+          const wtName = cleanStr(args.workoutTarget.name, 60);
+          if (!wtName || /[\u0000-\u001f\u007f]/.test(wtName)) return { ok: false, error: `workoutTarget ${wtAct} requires a target name (1–60 chars).` };
+          if (wtAct === "remove") {
+            workoutTarget = { action: "remove", name: wtName };
+          } else {
+            const wtCount = Number(args.workoutTarget.count);
+            if (!Number.isInteger(wtCount) || wtCount < 1 || wtCount > 366) return { ok: false, error: "workoutTarget.count must be a whole number from 1 to 366." };
+            const wtEnd = validIsoDate(args.workoutTarget.end);
+            if (!wtEnd) return { ok: false, error: "workoutTarget.end must be a valid YYYY-MM-DD deadline." };
+            const wtStart = args.workoutTarget.start != null && args.workoutTarget.start !== "" ? validIsoDate(args.workoutTarget.start) : undefined;
+            if (args.workoutTarget.start != null && args.workoutTarget.start !== "" && !wtStart) return { ok: false, error: "workoutTarget.start must be a valid YYYY-MM-DD date." };
+            if (wtStart) {
+              const span = (Date.parse(wtEnd + "T00:00:00Z") - Date.parse(wtStart + "T00:00:00Z")) / 86400000;
+              if (span < 0 || span > 365) return { ok: false, error: "workoutTarget start and end must be in order and no more than 365 days apart." };
+            }
+            workoutTarget = { action: "add", name: wtName, count: wtCount, end: wtEnd, ...(wtStart ? { start: wtStart } : {}) };
+          }
+        }
+      }
+      if (!goal && !avoidAdd && !avoidRemove && daysPerWeek === undefined && sessionMin === undefined && !units && goalWeightLb === undefined && !experience && !equipment?.length && !limitations?.length && !eventGoal && !clearEventGoal && !workoutTarget) {
         return { ok: false, error: "Provide at least one profile field to update." };
       }
-      return { ok: true, tool: "profile", call: { tool: "profile", goal, avoidAdd, avoidRemove, ...(daysPerWeek !== undefined ? { daysPerWeek } : {}), ...(sessionMin !== undefined ? { sessionMin } : {}), ...(units ? { units } : {}), ...(goalWeightLb !== undefined ? { goalWeightLb } : {}), ...(experience ? { experience } : {}), ...(equipment?.length ? { equipment } : {}), ...(limitations?.length ? { limitations } : {}) } };
+      return { ok: true, tool: "profile", call: { tool: "profile", goal, avoidAdd, avoidRemove, ...(daysPerWeek !== undefined ? { daysPerWeek } : {}), ...(sessionMin !== undefined ? { sessionMin } : {}), ...(units ? { units } : {}), ...(goalWeightLb !== undefined ? { goalWeightLb } : {}), ...(experience ? { experience } : {}), ...(equipment?.length ? { equipment } : {}), ...(limitations?.length ? { limitations } : {}), ...(eventGoal ? { eventGoal } : {}), ...(clearEventGoal ? { clearEventGoal } : {}), ...(workoutTarget ? { workoutTarget } : {}) } };
     }
 
     if (shortName === "owner_dev") {

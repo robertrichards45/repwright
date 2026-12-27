@@ -23128,17 +23128,173 @@ async function coachExecuteUnifiedTool(name, rawArgs = {}) {
   }
 
   if (c.tool === "profile") {
+    const PROFILE_PARTS = { goal: "goal", avoidAdd: "avoidAdd", avoidRemove: "avoidRemove", daysPerWeek: "daysPerWeek", sessionMin: "sessionMin", goalWeightLb: "goalWeight", units: "units", experience: "experience", equipment: "equipment", limitations: "limitations", eventGoal: "eventGoal", clearEventGoal: "clearEventGoal", workoutTarget: "workoutTarget" };
+    const sentParts = Object.keys(PROFILE_PARTS).filter(k => c[k] != null && c[k] !== "" && !(Array.isArray(c[k]) && !c[k].length));
+    const onlyThis = (done, result) => {
+      const left = sentParts.filter(k => k !== done).map(k => PROFILE_PARTS[k]);
+      if (!left.length) return result;
+      const note = ` Not changed yet: ${left.join(", ")}. Send ${left.length === 1 ? "it" : "them"} in another call once this review is answered.`;
+      return { ...result, partial: true, notChanged: left, text: `${result.text}${note}` };
+    };
+    if (c.workoutTarget) {
+      const WT = window.RWWorkoutTargets;
+      if (!WT) return { ok: false, saved: false, text: "Workout targets are unavailable on this device." };
+      const wt = c.workoutTarget, now = new Date();
+      if (wt.action === "list") {
+        const list = WT.list(workoutTargets).map(t => WT.progress(t, SESS, now));
+        const text = list.length
+          ? `Workout targets (${list.length}): ${list.map(t => `${t.name} — ${t.logged}/${t.count} by ${t.end} (${t.status.toLowerCase()})`).join("; ")}.`
+          : "No workout targets are saved on this device.";
+        return onlyThis("workoutTarget", { ok: true, saved: false, data: list, text });
+      }
+      if (wt.action === "add") {
+        const start = wt.start || (typeof ymd === "function" ? ymd(typeof trainingDate === "function" ? trainingDate(now) : now) : now.toISOString().slice(0, 10));
+        const draft = { id: typeof uid === "function" ? uid() : `wt_${Date.now()}`, name: wt.name, start, end: wt.end, count: wt.count };
+        try { WT.add(workoutTargets, draft, SESS, now); }
+        catch (err) { return { ok: false, saved: false, text: err?.message || "Couldn't validate that workout target. Nothing changed." }; }
+        await offerCoachChange(null, {
+          title: `Add workout target: ${draft.name}`,
+          scopeLabel: "Workout targets",
+          rows: [{ label: draft.name, before: "Not set", after: `${draft.count} workout${draft.count === 1 ? "" : "s"} (${draft.start} to ${draft.end})` }],
+        }, async () => {
+          const before = workoutTargets, expectedStr = JSON.stringify(before);
+          let next;
+          try { next = WT.add(before, draft, SESS, new Date()); }
+          catch (err) { return { ok: false, message: err?.message || "Couldn't add the workout target." }; }
+          const okWrite = typeof RWDB?.compareAndPutWorkoutTargets === "function"
+            ? await RWDB.compareAndPutWorkoutTargets(expectedStr, next)
+            : (await RWDB.put("kv", "workoutTargets", next), true);
+          if (!okWrite) return { ok: false, stale: true, message: "Workout targets changed before saving. Ask again." };
+          const stored = await RWDB.get("kv", "workoutTargets").catch(() => null);
+          if (JSON.stringify(stored) !== JSON.stringify(next)) {
+            workoutTargets = before;
+            return { ok: false, reason: "unverified", message: "Couldn't confirm the workout target saved. Check Progress." };
+          }
+          workoutTargets = next;
+          render();
+          return {
+            ok: true,
+            message: `Saved workout target "${draft.name}": ${draft.count} workout${draft.count === 1 ? "" : "s"} from ${draft.start} to ${draft.end}.`,
+            undo: { type: "workoutTargets", before: expectedStr, after: JSON.stringify(next) },
+          };
+        });
+        return onlyThis("workoutTarget", reviewed(`Prepared workout target "${draft.name}" (${draft.count} workouts by ${draft.end}) for review.`));
+      }
+      if (wt.action === "remove") {
+        const current = WT.list(workoutTargets);
+        const q = wt.name.toLowerCase();
+        const exact = current.filter(t => t.name.toLowerCase() === q);
+        const matches = exact.length ? exact : current.filter(t => t.name.toLowerCase().includes(q));
+        if (!matches.length) return { ok: false, saved: false, text: `No saved workout target matches "${wt.name}". Nothing changed.` };
+        if (matches.length > 1) return { ok: false, saved: false, text: `"${wt.name}" matches ${matches.map(m => m.name).join(" and ")}. Name one exact target to remove.` };
+        const target = matches[0];
+        await offerCoachChange(null, {
+          title: `Remove workout target: ${target.name}`,
+          scopeLabel: "Workout targets",
+          rows: [{ label: target.name, before: `${target.count} workouts by ${target.end}`, after: "Removed (workout history unchanged)" }],
+        }, async () => {
+          const before = workoutTargets, expectedStr = JSON.stringify(before);
+          let next;
+          try { next = WT.remove(before, target.id); }
+          catch (err) { return { ok: false, message: err?.message || "Couldn't remove the workout target." }; }
+          const okWrite = typeof RWDB?.compareAndPutWorkoutTargets === "function"
+            ? await RWDB.compareAndPutWorkoutTargets(expectedStr, next)
+            : (await RWDB.put("kv", "workoutTargets", next), true);
+          if (!okWrite) return { ok: false, stale: true, message: "Workout targets changed before removing. Ask again." };
+          const stored = await RWDB.get("kv", "workoutTargets").catch(() => null);
+          if (JSON.stringify(stored) !== JSON.stringify(next)) {
+            workoutTargets = before;
+            return { ok: false, reason: "unverified", message: "Couldn't confirm the workout target was removed. Check Progress." };
+          }
+          workoutTargets = next;
+          render();
+          return {
+            ok: true,
+            message: `Removed workout target "${target.name}". Your logged workouts are unchanged.`,
+            undo: { type: "workoutTargets", before: expectedStr, after: JSON.stringify(next) },
+          };
+        });
+        return onlyThis("workoutTarget", reviewed(`Prepared removal of workout target "${target.name}" for review.`));
+      }
+    }
+    if (c.clearEventGoal === true) {
+      if (!S?.eventGoal) return onlyThis("clearEventGoal", { ok: true, saved: false, text: "You don't have an event prep goal set. Nothing changed." });
+      const prevGoal = JSON.parse(JSON.stringify(S.eventGoal));
+      const label = window.RWEventPrep?.EVENTS?.[prevGoal.event]?.label || prevGoal.event;
+      await offerCoachChange(null, {
+        title: "Clear event prep goal",
+        scopeLabel: "Event prep",
+        rows: [{ label: "Event goal", before: `${label} (${prevGoal.date})`, after: "None" }],
+      }, async () => {
+        const beforeGoal = S.eventGoal ? JSON.parse(JSON.stringify(S.eventGoal)) : null;
+        delete S.eventGoal;
+        await saveState(true);
+        const stored = await RWDB.get("kv", "state").catch(() => null);
+        if (!stored || stored.eventGoal != null) {
+          if (beforeGoal) S.eventGoal = beforeGoal;
+          return { ok: false, reason: "unverified", message: "Couldn't confirm the event goal was cleared. Check Event prep." };
+        }
+        render();
+        if (typeof pushWatchSummary === "function") { lastWatchSummary = ""; pushWatchSummary(); }
+        return {
+          ok: true,
+          message: `Cleared event prep goal (${label}).`,
+          undo: { type: "eventGoal", before: JSON.stringify(beforeGoal), after: JSON.stringify(null) },
+        };
+      });
+      return onlyThis("clearEventGoal", reviewed(`Prepared clearing event prep goal (${label}) for review.`));
+    }
+    if (c.eventGoal) {
+      const eg = c.eventGoal, E = window.RWEventPrep;
+      const evMeta = E?.EVENTS?.[eg.event];
+      const label = evMeta?.label || eg.event;
+      let liftId, liftName, targetLb;
+      if (eg.event === "strength-milestone") {
+        const lib = typeof coachKnownExercises === "function" ? coachKnownExercises() : (typeof EX !== "undefined" ? EX : []);
+        const matched = RWCoachActions?.matchExercise?.(eg.lift, lib) || lib.find(x => String(x?.n || "").toLowerCase() === String(eg.lift || "").toLowerCase());
+        if (!matched?.id) return { ok: false, saved: false, text: `I couldn't find lift "${eg.lift}" in the exercise library for your strength milestone. Nothing changed.` };
+        liftId = matched.id;
+        liftName = matched.n;
+        const unit = eg.targetUnit || S?.settings?.units || "lb";
+        targetLb = Math.round((unit === "kg" ? eg.targetWeight * 2.20462 : eg.targetWeight) * 10) / 10;
+      }
+      const nextGoal = {
+        event: eg.event,
+        date: eg.date,
+        recentKm: eg.recentKm != null ? eg.recentKm : "",
+        recentMin: eg.recentMin != null ? String(eg.recentMin) : "",
+        saved: Date.now(),
+        ...(liftId ? { liftId, targetLb } : {}),
+      };
+      const prev = S?.eventGoal;
+      const prevLabel = prev ? `${E?.EVENTS?.[prev.event]?.label || prev.event} (${prev.date})` : "None";
+      const afterLabel = `${label} (${eg.date})${liftName && targetLb ? ` · ${liftName} ${eg.targetWeight} ${eg.targetUnit || S?.settings?.units || "lb"}` : ""}`;
+      await offerCoachChange(null, {
+        title: `Set event prep goal: ${label}`,
+        scopeLabel: "Event prep",
+        rows: [{ label: "Event goal", before: prevLabel, after: afterLabel }],
+      }, async () => {
+        const beforeGoal = S.eventGoal ? JSON.parse(JSON.stringify(S.eventGoal)) : null;
+        S.eventGoal = nextGoal;
+        await saveState(true);
+        const stored = await RWDB.get("kv", "state").catch(() => null);
+        if (!stored?.eventGoal || stored.eventGoal.event !== nextGoal.event || stored.eventGoal.date !== nextGoal.date) {
+          if (beforeGoal) S.eventGoal = beforeGoal; else delete S.eventGoal;
+          return { ok: false, reason: "unverified", message: "Couldn't confirm the event prep goal saved. Check Event prep." };
+        }
+        render();
+        if (typeof pushWatchSummary === "function") { lastWatchSummary = ""; pushWatchSummary(); }
+        return {
+          ok: true,
+          message: `Saved event prep goal: ${afterLabel}.`,
+          undo: { type: "eventGoal", before: JSON.stringify(beforeGoal), after: JSON.stringify(nextGoal) },
+        };
+      });
+      return onlyThis("eventGoal", reviewed(`Prepared event prep goal (${afterLabel}) for review.`));
+    }
     if (typeof coachProfileFields === "function" && typeof RWCoachActions?.planProfileChange === "function" && S?.profile) {
       // One review at a time: a goal or avoid-list change prepares its own review, so any other field sent in the same
       // call is named back as not changed, for the AI to send next, instead of being dropped without a word.
-      const PROFILE_PARTS = { goal: "goal", avoidAdd: "avoidAdd", avoidRemove: "avoidRemove", daysPerWeek: "daysPerWeek", sessionMin: "sessionMin", goalWeightLb: "goalWeight", units: "units", experience: "experience", equipment: "equipment", limitations: "limitations" };
-      const sentParts = Object.keys(PROFILE_PARTS).filter(k => c[k] != null && c[k] !== "" && !(Array.isArray(c[k]) && !c[k].length));
-      const onlyThis = (done, result) => {
-        const left = sentParts.filter(k => k !== done).map(k => PROFILE_PARTS[k]);
-        if (!left.length) return result;
-        const note = ` Not changed yet: ${left.join(", ")}. Send ${left.length === 1 ? "it" : "them"} in another call once this review is answered.`;
-        return { ...result, partial: true, notChanged: left, text: `${result.text}${note}` };
-      };
       if (c.goal) {
         const goalKey = Object.keys(RW?.FITNESS_GOALS || {}).find(k => k === c.goal || String(RW.FITNESS_GOALS[k] || "").toLowerCase().includes(String(c.goal).toLowerCase()));
         if (goalKey) {
@@ -24920,6 +25076,7 @@ async function confirmCoachChangeOnce(id, trusted=false) {
     record(["program","active","activeGym"].includes(result.undo?.type)?"saved and verified":"heard",result.message);
     result.after?.();
     render();
+    if (typeof pushWatchSummary === "function") { lastWatchSummary = ""; pushWatchSummary(); }
   } else {
     if(result?.reason==="unverified"||result?.reason==="timeout"){
       timing.verifyEndAt = Date.now();
@@ -25661,6 +25818,36 @@ const COACH_UNDO = {
     if (JSON.stringify(raw) !== u.after) return {ok:false, message:"Your saved gyms changed after that. Edit the limit in Settings → Gyms."};
     if (!await RWDB.compareAndPutGymProfiles(u.after, JSON.parse(u.before))) return {ok:false, message:"Your saved gyms changed in another window."};
     return {ok:true, message:"The saved gym limit was removed."};
+  },
+  async eventGoal(u) {
+    const cur = JSON.stringify(S.eventGoal ?? null);
+    if (cur !== u.after) return {ok:false, message:"Your event prep goal changed after that. Edit it in Event prep."};
+    const prev = JSON.parse(u.before);
+    const snapshot = S.eventGoal ? JSON.parse(JSON.stringify(S.eventGoal)) : null;
+    if (prev) S.eventGoal = prev; else delete S.eventGoal;
+    await saveState(true);
+    const stored = await RWDB.get("kv", "state").catch(() => null);
+    if (!stored || JSON.stringify(stored.eventGoal ?? null) !== u.before) {
+      if (snapshot) S.eventGoal = snapshot; else delete S.eventGoal;
+      return {ok:false, reason:"unverified", message:"I couldn’t verify the Undo. Check Event prep before trying again."};
+    }
+    render();
+    if (typeof pushWatchSummary === "function") { lastWatchSummary = ""; pushWatchSummary(); }
+    return {ok:true, message:prev ? "Your previous event prep goal is back." : "The event prep goal was removed."};
+  },
+  async workoutTargets(u) {
+    const raw = (await RWDB.get("kv", "workoutTargets")) ?? null;
+    if (JSON.stringify(raw) !== u.after) return {ok:false, message:"Your workout targets changed after that. Edit them in Progress."};
+    const prev = JSON.parse(u.before);
+    const okWrite = typeof RWDB.compareAndPutWorkoutTargets === "function"
+      ? await RWDB.compareAndPutWorkoutTargets(u.after, prev)
+      : (await RWDB.put("kv", "workoutTargets", prev), true);
+    if (!okWrite) return {ok:false, message:"Your workout targets changed in another window."};
+    const stored = (await RWDB.get("kv", "workoutTargets").catch(() => undefined));
+    if (JSON.stringify(stored ?? null) !== u.before) return {ok:false, reason:"unverified", message:"I couldn’t verify the Undo. Check Progress before trying again."};
+    workoutTargets = prev;
+    render();
+    return {ok:true, message:"Your previous workout targets are back."};
   },
 };
 
