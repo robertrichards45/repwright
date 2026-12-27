@@ -157,11 +157,12 @@
     {
       type: "function",
       name: "beyondrep_workout",
-      description: "Control the active workout session (start, pause, resume, skip current exercise, advance to next/previous exercise, or check status). Never discards workouts.",
+      description: "Control the active workout session (start today's scheduled workout, pause, resume, skip current or named exercise, advance to next/previous exercise, start/skip warm-up or cool-down, undo, switch program, complete, or check status). Never discards workouts.",
       parameters: {
         type: "object",
         properties: {
           action: { type: "string", enum: WORKOUT_ACTIONS, description: "Workout session or program control action." },
+          exercise: { type: "string", description: "Optional exercise name for skip_exercise (skips that exact exercise instead of the current one)." },
           reason: { type: "string", description: "Optional short reason or program name (under 120 chars)." },
           minutes: { type: "number", description: "Warm-up or cool-down timer length in minutes (1 to 180)." },
         },
@@ -751,7 +752,8 @@
       if (!WORKOUT_ACTIONS.includes(action)) return { ok: false, error: "Unsupported workout action." };
       const minutes = args.minutes == null ? null : Number(args.minutes);
       if (minutes != null && (!Number.isFinite(minutes) || minutes < 1 || minutes > 180)) return { ok: false, error: "Phase timer length must be between 1 and 180 minutes." };
-      return { ok: true, tool: "workout", call: { tool: "workout", action, reason: cleanStr(args.reason, 120), minutes } };
+      const exercise = cleanStr(args.exercise, 80);
+      return { ok: true, tool: "workout", call: { tool: "workout", action, ...(exercise ? { exercise } : {}), reason: cleanStr(args.reason, 120), minutes } };
     }
 
     if (shortName === "navigate") {

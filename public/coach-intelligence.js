@@ -230,24 +230,14 @@
       }
     }
 
-    // Cardio summary across recent 28 days
-    const recentCardio = [];
-    for (const s of list.filter(x => now - (x.end || x.start) <= 28 * DAY_MS)) {
-      for (const ex of s.exercises || []) {
-        if (ex?.kind !== "cardio" || ex.skipped) continue;
-        for (const z of ex.sets || []) {
-          if (!z?.done) continue;
-          const min = Number(z.min) || 0;
-          const hr = Number(z.hr) || 0;
-          if (min > 0 || hr > 0) recentCardio.push({ name: ex.name, min, hr: hr > 0 ? hr : null, at: s.end || s.start });
-        }
-      }
-    }
-    const cardioHrs = recentCardio.filter(c => c.hr != null).map(c => c.hr);
-    const cardioSummary = recentCardio.length ? {
-      sessions28d: recentCardio.length,
-      totalMinutes28d: Math.round(recentCardio.reduce((sum, c) => sum + c.min, 0)),
-      avgHr: cardioHrs.length ? Math.round(cardioHrs.reduce((a, b) => a + b, 0) / cardioHrs.length) : null,
+    const cardioProgression = analyzeCardioProgression({ sessions: list, now });
+    const cardioSummary = cardioProgression.hasData ? {
+      sessions28d: cardioProgression.sessions28d,
+      totalMinutes28d: cardioProgression.totalMinutes28d,
+      totalDistance28d: cardioProgression.totalDistance28d,
+      avgHr: cardioProgression.observedAvgHr,
+      recentSessions: cardioProgression.recentSessions,
+      injuryRiskSignals: cardioProgression.injuryRiskSignals,
     } : null;
 
     const recommendationOutcomes = evaluateRecommendationOutcomes(recommendations, byLift, units);
@@ -266,6 +256,8 @@
       progressionReady.length ? `Ready to progress: ${progressionReady.map(x => `${x.name} -> ${x.recommendedLoad} ${x.unit}`).slice(0, 3).join("; ")}.` : "",
       declining.length ? `Fatigue/dip detected: ${declining.map(x => x.name).slice(0, 3).join(", ")}.` : "",
       plateaus.length ? `Plateaued: ${plateaus.map(x => x.name).slice(0, 3).join(", ")}.` : "",
+      cardioProgression.hasData ? `Cardio/Running: ${cardioProgression.summary} ${cardioProgression.recommendation}` : "",
+      cardioProgression.injuryRiskSignals?.length ? `Injury/load watchouts: ${cardioProgression.injuryRiskSignals.join(" ")}` : "",
       avoidRepeating.length ? `Prior ineffective approaches to avoid repeating: ${avoidRepeating.length}.` : "",
     ].filter(Boolean);
 
@@ -277,6 +269,7 @@
       plateaus,
       declining,
       cardioSummary,
+      cardioProgression,
       recommendationOutcomes,
       avoidRepeating,
       summary: summaryParts.join(" "),
@@ -719,46 +712,127 @@
 
   function analyzeCardioProgression({ sessions = [], now = Date.now() } = {}) {
     const cardioEntries = [];
-    for (const s of (Array.isArray(sessions) ? sessions : [])) {
-      const at = s?.end || s?.start;
-      if (!Number.isFinite(at) || now - at > 28 * DAY_MS) continue;
+    const fmtPace = (min, dist, unit) => {
+      if (!(min > 0) || !(dist > 0)) return null;
+      const p = min / dist;
+      if (!Number.isFinite(p) || p <= 0 || p > 60) return null;
+      const whole = Math.floor(p);
+      let secs = Math.round((p - whole) * 60);
+      const mins = secs === 60 ? whole + 1 : whole;
+      if (secs === 60) secs = 0;
+      return `${mins}:${String(secs).padStart(2, "0")}/${unit || "mi"}`;
+    };
+    const painTerms = ["pain", "sore", "ache", "knee", "shin", "ankle", "achilles", "tight", "strain"];
+    const hasPainCue = text => {
+      const low = normalizeText(text);
+      return Boolean(low && painTerms.some(tok => low.includes(tok)));
+    };
+    const sorted = (Array.isArray(sessions) ? sessions : [])
+      .filter(s => s && Number.isFinite(s.end || s.start) && now - (s.end || s.start) <= 28 * DAY_MS)
+      .sort((a, b) => (a.end || a.start) - (b.end || b.start));
+    for (const s of sorted) {
+      const at = s.end || s.start;
+      const sessionNote = String(s.workoutNote || s.note || "");
       for (const ex of s.exercises || []) {
         if (ex?.kind !== "cardio" || ex.skipped) continue;
+        const exFb = typeof ex.feedback === "string" ? ex.feedback : String(ex.feedback?.text || ex.feedback?.note || "");
         for (const z of ex.sets || []) {
           if (!z?.done) continue;
           const min = Number(z.min) || 0;
           const hr = Number(z.hr) || 0;
-          const dist = Number(z.dist) || 0;
-          if (min > 0 || dist > 0) {
-            cardioEntries.push({ at, min, hr: hr > 40 && hr < 220 ? hr : null, dist, name: ex.name || "Cardio" });
+          const dist = Number(z.dist ?? z.distance) || 0;
+          const distUnit = String(z.distUnit || z.distanceUnit || ex.distUnit || "mi").trim() || "mi";
+          const rpe = Number(z.rpe);
+          const setFb = typeof z.feedback === "string" ? z.feedback : String(z.feedback?.text || z.feedback?.note || "");
+          const caution = hasPainCue(`${sessionNote} ${exFb} ${setFb}`);
+          if (min > 0 || dist > 0 || hr > 40) {
+            cardioEntries.push({
+              at,
+              date: new Date(at).toISOString().slice(0, 10),
+              min,
+              hr: hr > 40 && hr < 220 ? hr : null,
+              dist: dist > 0 ? Math.round(dist * 100) / 100 : null,
+              distUnit: dist > 0 ? distUnit : null,
+              pace: fmtPace(min, dist, distUnit),
+              rpe: Number.isFinite(rpe) && rpe >= 1 && rpe <= 10 ? rpe : null,
+              caution,
+              name: ex.name || "Cardio",
+            });
           }
         }
       }
     }
     if (!cardioEntries.length) {
-      return { hasData: false, summary: "No completed cardio sessions logged in the last 28 days.", recommendation: "Add 2–3 Zone 2 steady sessions (20–30 min) to build an aerobic base." };
+      return {
+        hasData: false,
+        injuryRiskSignals: [],
+        recentSessions: [],
+        summary: "No completed cardio sessions logged in the last 28 days.",
+        recommendation: "Add 2–3 Zone 2 steady sessions (20–30 min) to build an aerobic base.",
+      };
     }
     const recent14 = cardioEntries.filter(c => now - c.at <= 14 * DAY_MS);
     const prior14 = cardioEntries.filter(c => now - c.at > 14 * DAY_MS);
     const recentMin = Math.round(recent14.reduce((a, c) => a + c.min, 0));
     const priorMin = Math.round(prior14.reduce((a, c) => a + c.min, 0));
+    const totalMinutes28d = Math.round(cardioEntries.reduce((a, c) => a + c.min, 0));
+    const distEntries = cardioEntries.filter(c => c.dist != null);
+    const totalDistance28d = distEntries.length ? Math.round(distEntries.reduce((a, c) => a + c.dist, 0) * 100) / 100 : null;
     const hrs = recent14.filter(c => c.hr != null).map(c => c.hr);
     const observedAvgHr = hrs.length ? Math.round(hrs.reduce((a, b) => a + b, 0) / hrs.length) : null;
-    const nextWeekTargetMin = Math.max(20, Math.round((recentMin / 2) * 1.1));
-    const recommendation = priorMin > 0 && recentMin < priorMin * 0.7
-      ? `Cardio volume dipped from ${priorMin} min to ${recentMin} min over the last 14 days — rebuild steadily toward ~${Math.round(priorMin / 2)} min/wk before adding intervals.`
-      : `Progress next week's aerobic volume by ~10% (target ~${nextWeekTargetMin} min/wk) while keeping steady work conversational.`;
+    const rpes = recent14.filter(c => c.rpe != null).map(c => c.rpe);
+    const avgRpe = rpes.length ? Math.round((rpes.reduce((a, b) => a + b, 0) / rpes.length) * 10) / 10 : null;
+    const volumeSpikePct = priorMin >= 30 && recentMin > priorMin ? Math.round(((recentMin - priorMin) / priorMin) * 100) : 0;
+
+    const injuryRiskSignals = [];
+    if (volumeSpikePct > 20) {
+      injuryRiskSignals.push(`14-day cardio volume jumped +${volumeSpikePct}% (${priorMin} -> ${recentMin} min); hold or trim volume by 10–15% to reduce overuse risk.`);
+    }
+    if (recent14.some(c => c.caution)) {
+      injuryRiskSignals.push("Recent cardio log notes pain or soreness; prioritize easy recovery effort and avoid adding speed or volume until symptoms clear.");
+    }
+    if (rpes.length >= 2 && avgRpe != null && avgRpe >= 8.5) {
+      injuryRiskSignals.push(`Recent cardio effort is consistently high (avg RPE ${avgRpe}); make at least 1–2 sessions easy conversational Zone 2.`);
+    }
+
+    const nextWeekTargetMin = injuryRiskSignals.length
+      ? Math.max(15, Math.round((recentMin / 2) * 0.9))
+      : Math.max(20, Math.round((recentMin / 2) * 1.1));
+    const recommendation = injuryRiskSignals.length
+      ? `Hold intensity back next week (~${nextWeekTargetMin} min/wk easy aerobic focus) until load and recovery stabilize.`
+      : priorMin > 0 && recentMin < priorMin * 0.7
+        ? `Cardio volume dipped from ${priorMin} min to ${recentMin} min over the last 14 days — rebuild steadily toward ~${Math.round(priorMin / 2)} min/wk before adding intervals.`
+        : `Progress next week's aerobic volume by ~10% (target ~${nextWeekTargetMin} min/wk) while keeping steady work conversational.`;
+
+    const recentSessions = cardioEntries.slice(-5).map(c => ({
+      date: c.date,
+      name: c.name,
+      min: Math.round(c.min * 10) / 10,
+      dist: c.dist,
+      distUnit: c.distUnit,
+      pace: c.pace,
+      hr: c.hr,
+      rpe: c.rpe,
+      caution: c.caution,
+    }));
+    const latestWithPace = [...cardioEntries].reverse().find(c => c.pace);
 
     return {
       hasData: true,
       recent14dMinutes: recentMin,
       prior14dMinutes: priorMin,
+      totalMinutes28d,
+      totalDistance28d,
       sessions28d: cardioEntries.length,
       observedAvgHr,
+      avgRpe,
+      volumeSpikePct,
+      injuryRiskSignals,
+      recentSessions,
       hrSource: observedAvgHr != null ? "observed_watch_or_logged" : "none_observed",
       nextWeekTargetMin,
       recommendation,
-      summary: `${cardioEntries.length} cardio sessions in 28 days (${recentMin} min in last 14d${priorMin ? ` vs ${priorMin} min prior 14d` : ""}${observedAvgHr != null ? `; observed avg HR ${observedAvgHr} bpm` : ""}).`,
+      summary: `${cardioEntries.length} cardio sessions in 28 days (${recentMin} min in last 14d${priorMin ? ` vs ${priorMin} min prior 14d` : ""}${totalDistance28d != null ? `; ${totalDistance28d} ${distEntries[0].distUnit} logged` : ""}${latestWithPace ? `; latest pace ${latestWithPace.pace}` : ""}${observedAvgHr != null ? `; observed avg HR ${observedAvgHr} bpm` : ""}).`,
     };
   }
 
