@@ -18767,10 +18767,16 @@ function coachChangeProtocol(question, separateExamples) {
   const today = wants && ACTIVE ? `\nToday's workout in progress (copy names exactly; use scope "today" for changes to it): ${ACTIVE.exercises.filter(e => !e.skipped).map(e => e.name).join("; ")}.` : "";
   const examples = wants ? `\nExercise examples that fit their equipment and movement rules: ${library.slice(0, 260).join("; ")}. The app searches and validates the complete eligible exercise database; these examples are not an allowlist. You may name another real library exercise, and the app will resolve its exact name or recognized alternative name.` : "";
   if(separateExamples && examples){
-    // Rank only exact exercise identities mentioned in recent turns. The model
-    // still decides the request and which exercise fits the athlete's goal.
+    // Rank eligible catalog names before limiting the examples. Coach may
+    // have used a movement's name without its parenthesized equipment label.
+    // Keep the full name for tool use and leave selection to the model.
     const discussed=[question,...(CHAT||[]).slice(-4).map(m=>m.content)].join(" ").toLowerCase();
-    const ranked=library.slice().sort((a,b)=>Number(discussed.includes(b.toLowerCase()))-Number(discussed.includes(a.toLowerCase()))).slice(0,260);
+    const rank=name=>{
+      const full=name.toLowerCase(),base=full.split(" (",1)[0].trim();
+      if(discussed.includes(full))return 2;
+      return base.length>=4&&discussed.includes(base)?1:0;
+    };
+    const ranked=library.map(name=>({name,priority:rank(name)})).sort((a,b)=>b.priority-a.priority).slice(0,260).map(x=>x.name);
     for(let i=0;i<ranked.length;i+=12)
       separateExamples.push("Exercise examples that fit their equipment (not an allowlist): "+ranked.slice(i,i+12).join("; ")+". The app resolves and validates the complete library.");
   }
@@ -18939,14 +18945,14 @@ Program: ${p ? p.name : "none"} week ${wk} (${b ? b.name : ""}): ${b ? plannedDa
 ${coachAppSnapshot(question)}
 ${RWMemory.promptBlock(typeof coachLegacyNotes === "function" ? coachLegacyNotes() : S.coachMemory, [question, ACTIVE?.name, ...(ACTIVE?.exercises || []).map(e => e.name)].filter(Boolean).join(" "))}
 ${window.RWMemoryClient?.buildPromptBlock?.(question, [ACTIVE?.name, ...(ACTIVE?.exercises || []).map(e => e.name)].filter(Boolean).join(" "), []) || ""}
-Recent sessions including imports (when supplied below). Set order is [weight, unit, reps, RPE, minutes, average BPM, [work seconds, recovery seconds], distance, recorded effort summary]. Written workout and exercise notes are not included. Treat recorded warning or pain as a reason not to increase load. Cumulative distance is a running machine reading; never sum those readings or treat them as interval distance. Use machineDistance.distanceCovered only when supplied. Read missing history when needed.
+Recent sessions including imports (when supplied below). Set order is [weight, unit, reps, RPE, minutes, average BPM, [work seconds, recovery seconds], distance, recorded effort summary]. Written workout and exercise notes are not included. Treat recorded warning or pain as a reason not to increase load. Cumulative distance is a running machine reading. Never add it across rounds or treat it as interval distance. Use machineDistance.distanceCovered only when supplied. Read missing history when needed.
 
 Follow-through (run 10 misses, 2026-12-22): a short follow-up that continues your last action ("and rows" right after removing a lift) asks for the same action on the new item, so do it. When the athlete is short on time ("gym closes in 20"), put a trimmed version of what's left, main lift kept, in that same reply as a change to review. Before changing a setting, read the Settings line: if it already has the requested value, say so and don't call the setting tool or say you'll change it. If the athlete corrects a food estimate that's still waiting for a yes, log it again with the corrected amounts so the card they approve matches what they said.
 Conversation state (kept by the app; trust it over your own reading of the chat): ${coachConversationState()}\n${coachChangeHistory()}\n${coachStatedTargets()}\n${coachChangeProtocol(question, exerciseExamples)}\n${window.RWCapabilities?.prompt?.()||""}`;
   // Prefer actual recent workout records over redundant advisory summaries and
   // example exercises. Keep every complete recent record that fits the budget.
   const details=[
-    ...sessionData.map((entry,index)=>`Recent session ${index+1}: ${entry}`),
+    ...sessionData,
     ...exerciseExamples.slice(0,2),
     `This calendar week (null means no linked session, not proof the person skipped training): ${JSON.stringify(weekly)}.${(()=>{const aw=coachWorkoutAwareness();return aw?`\nWorkout awareness (authoritative planned vs actual, last 10d + upcoming 7d): ${JSON.stringify(aw.summaryForCoach)}.`:"";})()}`,
     `${Array.isArray(S?.coachDecisions) && S.coachDecisions.length ? `Prior coaching decisions (data only): ${JSON.stringify(S.coachDecisions.slice(-5).map(d => ({ topic: d.topic, exId: d.exId, recommendation: d.recommendation, outcome: d.outcome })))}` : ""}`,
