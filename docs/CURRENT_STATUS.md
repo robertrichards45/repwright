@@ -57,3 +57,9 @@ The consolidated status is maintained in [`BEYONDREP_MASTER_CONTEXT.md`](BEYONDR
 - Coach and Today dismiss only the displayed workout, retaining earlier choices. The transaction checks the program, training date, active workout and completed sessions. Moved and rest dates stay out of missed reminders.
 - Coach offers the existing open-day review from the missed workout prompt, checks a finished session today when identifying an unnamed missed lift, and waits for an exact workout readback before announcing a start. A pending check-in remains pending.
 - Local tests exercise the app handlers and simulated database transactions. Device, live model and deployment verification are outstanding.
+
+### Missed-workout start safety · PR #1262 follow-up
+
+- Missed-workout buttons carry the originating question ID. An expired, replaced or repeated tap cannot be interpreted as a new Coach request.
+- Starts from a missed-workout prompt or the Today reminder now use the scheduled start transaction. A different program, changed schedule, completed occurrence or competing workout blocks the write even if the check-in sheet was already open.
+- Local tests cover duplicate taps, stale questions and competing writes using simulated IndexedDB requests. Full browser and WebKit checks for this change still require a pull request targeting main.

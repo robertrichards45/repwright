@@ -2773,7 +2773,7 @@ VIEWS.today = () => {
   const missedHtml = missed.length ? `<section class="fp-card fp-missed" aria-label="Missed workouts"><div class="fp-card-hd"><h3>${ic("cal",18)} ${missed.length} missed this week</h3></div>
     <ul class="fp-missed-list">${missed.map(r => `<li><b>${esc(r.d.name)}</b><span>${DOW[r.d.dow]}</span></li>`).join("")}</ul>
     <p class="fp-sub">No need to make it all up. ${esc(cnameOf())} suggests doing one, then keeping the plan.</p>
-    ${missed.slice(0, 1).map(r => `<div class="fp-row"><button class="fp-btn sm" data-act="startDay" data-wk="${r.wk}" data-dow="${r.d.dow}">Do ${esc(r.d.name)} today</button><button class="fp-btn sm ghost" data-act="adaptiveReschedule">Re-balance week</button><button class="fp-btn sm ghost" data-act="missedSkip" data-key="${r.key}" data-dow="${r.d.dow}" data-wk="${r.wk}" data-program="${esc(p.id)}">Skip ${esc(DOWL[r.d.dow])} only</button></div>`).join("")}</section>` : "";
+    ${missed.slice(0, 1).map(r => `<div class="fp-row"><button class="fp-btn sm" data-act="missedStart" data-key="${r.key}" data-program="${esc(p.id)}" data-date="${trainingDay()}" data-wk="${r.wk}" data-dow="${r.d.dow}">Do ${esc(r.d.name)} today</button><button class="fp-btn sm ghost" data-act="adaptiveReschedule">Re-balance week</button><button class="fp-btn sm ghost" data-act="missedSkip" data-key="${r.key}" data-dow="${r.d.dow}" data-wk="${r.wk}" data-program="${esc(p.id)}">Skip ${esc(DOWL[r.d.dow])} only</button></div>`).join("")}</section>` : "";
   const setupChecklistHtml = (!SESS.length && !S.settings.onboardingChecklistDismissed) ? (() => {
     const steps = [
       // Done once the person saved their profile; the starter profile's default goal doesn't count.
@@ -4157,7 +4157,14 @@ function publishNewWorkout(draft,view,requestedGuide=false) {
 }
 let manualWorkoutStarting=false;
 async function persistManualWorkoutStart(draft,view=null,planGuard=null,canStart=()=>true) {
-  if(manualWorkoutStarting||ACTIVE||document.hidden||(view&&!view.isConnected)||!canStart())return false;
+  if(manualWorkoutStarting||ACTIVE||document.hidden||(view&&!view.isConnected))return false;
+  if(!canStart()){
+    if(planGuard?.occurrence){
+      if(view?.isConnected)closeSheet();
+      toast("That missed workout changed. Check Today before starting.");
+    }
+    return false;
+  }
   const hash=location.hash;
   manualWorkoutStarting=true;
   if(view)for(const button of view.querySelectorAll("button"))button.disabled=true;
@@ -4173,10 +4180,13 @@ async function persistManualWorkoutStart(draft,view=null,planGuard=null,canStart
     // Do not overwrite a start from another tab while this check-in is open.
     const existing=await RWDB.get("kv","active");
     const current=()=>!ACTIVE&&!document.hidden&&location.hash===hash&&(!view||view.isConnected)&&canStart();
-    if(existing!=null||!current()||
-       !await RWDB.compareAndPutActive(JSON.stringify(existing),start.workout,{expectedGymProfiles:start.expectedGymProfiles,lease:current})){
+    const occurrence=planGuard?.occurrence;
+    const saved=existing==null && current() && (occurrence
+      ? (await RWDB.compareAndStartScheduledWorkout({...occurrence,expectedGymProfiles:start.expectedGymProfiles},start.workout,current))?.saved===true
+      : await RWDB.compareAndPutActive(JSON.stringify(existing),start.workout,{expectedGymProfiles:start.expectedGymProfiles,lease:current}));
+    if(!saved){
       if(view?.isConnected)closeSheet();
-      toast(start.expectedGymProfiles!==undefined?"Your workout or saved equipment changed. Reopen the workout to check it.":
+      toast(occurrence?"That missed workout is no longer available to start. Refresh Today to review it.":start.expectedGymProfiles!==undefined?"Your workout or saved equipment changed. Reopen the workout to check it.":
         "Another workout is already in progress or the start was canceled.");
       queueOtherWindowRefresh();return false;
     }
@@ -4188,7 +4198,7 @@ async function persistManualWorkoutStart(draft,view=null,planGuard=null,canStart
     toast("I couldn’t save the workout on this device. Nothing was started.");return false;
   }finally{manualWorkoutStarting=false;}
 }
-async function startDay(wk, dow, canPresent = () => true) {
+async function startDay(wk, dow, canPresent = () => true, missed = null) {
   const p = prog(), d = p && dayFor(p, wk, dow); if (!d) return;
   const expected=JSON.stringify(p);
   const saved=await RWDB.get("programs",p.id).catch(()=>null);
@@ -4197,7 +4207,12 @@ async function startDay(wk, dow, canPresent = () => true) {
   }
   if(!canPresent())return false;
   const draft=buildScheduledWorkout(p,d,wk,dow);
-  const commit=view=>persistManualWorkoutStart(draft,view,{id:p.id,expected},view?undefined:canPresent);
+  // A missed day can be completed in another tab during the optional check-in.
+  // Use the scheduled-start transaction so the history check and start are atomic.
+  const occurrence=missed ? {programId:p.id,programExpected:expected,wk,dow,
+    scheduleExpected:RWDB.scheduleStamp(S),localDay:trainingDay(),dayStart:RWDB.workoutDayStart(S),
+    validUntil:Math.min((missed.at||Date.now())+15*60000,+RWDB.workoutBoundary(trainingDate(),S,1))} : null;
+  const commit=view=>persistManualWorkoutStart(draft,view,{id:p.id,expected,occurrence},view&&!missed?undefined:canPresent);
   if(S.settings.readinessCheckIn!==false)return readinessCheckIn(draft,{commit});
   return commit(null);
 }
@@ -19782,7 +19797,7 @@ VIEWS.coach = () => {
   <section class="card coach-conversation" aria-labelledby="coachConversationTitle">
     <div class="row between"><h2 id="coachConversationTitle">Conversation</h2>
       ${CHAT.length ? '<button class="btn sm ghost" data-act="clearChat">New chat</button>' : ""}</div>
-  <div class="chatlog" id="chat" aria-label="Coach conversation" ${CHAT.length ? 'tabindex="0"' : ""}>${CHAT.length ? "" : '<p class="small mute coach-empty">Ask about your training, plan, or recent workouts.</p>'}${CHAT.map((m, i) => `<div class="msg ${m.role === "user" ? "u" : "a"}">${m.local === true && m.role === "assistant" ? '<span class="small mute">On-device answer</span><br>' : ""}${m.via === "watch" && m.role === "user" ? '<span class="small mute">From your watch</span><br>' : m.via==="voice"?'<span class="small mute">Voice transcript</span><br>':""}${esc(m.content)}${m.transcriptTruncated?'<small> (Transcript shortened to fit local history.)</small>':""}${m.local&&m.programScience?.id&&Number.isInteger(m.programScience.week) ? `<div><a class="fp-link" href="#programscience/${m.programScience.week}/${encodeURIComponent(m.programScience.id)}">Scientific program review</a></div>` : ""}${m.local&&m.learn?.id ? (window.RWLearn?.chatLinks?.(m.learn) || "") : ""}${m.change ? coachChangeCard(m.change) : ""}${m.choices && i === CHAT.length - 1 && coachChangeQuestion ? `<div class="cc-choices">${m.choices.map(c => `<button type="button" class="btn sm" data-act="coachChoice" data-q="${esc(c.label)}">${esc(c.label)}</button>`).join("")}</div>` : ""}</div>`).join("")}</div>
+  <div class="chatlog" id="chat" aria-label="Coach conversation" ${CHAT.length ? 'tabindex="0"' : ""}>${CHAT.length ? "" : '<p class="small mute coach-empty">Ask about your training, plan, or recent workouts.</p>'}${CHAT.map((m, i) => `<div class="msg ${m.role === "user" ? "u" : "a"}">${m.local === true && m.role === "assistant" ? '<span class="small mute">On-device answer</span><br>' : ""}${m.via === "watch" && m.role === "user" ? '<span class="small mute">From your watch</span><br>' : m.via==="voice"?'<span class="small mute">Voice transcript</span><br>':""}${esc(m.content)}${m.transcriptTruncated?'<small> (Transcript shortened to fit local history.)</small>':""}${m.local&&m.programScience?.id&&Number.isInteger(m.programScience.week) ? `<div><a class="fp-link" href="#programscience/${m.programScience.week}/${encodeURIComponent(m.programScience.id)}">Scientific program review</a></div>` : ""}${m.local&&m.learn?.id ? (window.RWLearn?.chatLinks?.(m.learn) || "") : ""}${m.change ? coachChangeCard(m.change) : ""}${m.choices && i === CHAT.length - 1 && coachChangeQuestion ? `<div class="cc-choices">${m.choices.map(c => `<button type="button" class="btn sm" data-act="coachChoice" data-q="${esc(c.label)}" ${m.missedId ? `data-missed-id="${esc(m.missedId)}" data-value="${esc(c.value)}"` : ""}>${esc(c.label)}</button>`).join("")}</div>` : ""}</div>`).join("")}</div>
   ${coachFailure && Date.now() - coachFailure.at < 15 * 60000 ? `<div class="coach-fail" role="alert"><span><b>Coach couldn’t answer.</b> ${esc(coachFailure.message)}</span><button type="button" class="btn sm" data-act="coachRetry">Try again</button></div>` : ""}
   <form id="coachForm" class="row composer"><input type="text" id="coachIn" placeholder="Ask ${cname}" autocomplete="off" aria-label="Message"><button class="btn pri" ${coachBusy ? "aria-busy=\"true\"" : ""}>Send</button><button class="btn" type="button" data-act="liveCoach" aria-label="Talk to Coach">${ic("mic",18)}</button></form>
   </section>
@@ -24753,6 +24768,7 @@ async function coachMissedWorkout(q){
   return true;
 }
 function currentMissedPick(asked) {
+  if (asked.at && Date.now()-asked.at>=15*60000) return null;
   if (S.pause || ACTIVE || prog()?.id!==asked.programId || (asked.date && asked.date!==trainingDay())) return null;
   return missedThisWeek()?.find(r=>r.wk===asked.wk && r.key===asked.key && r.d.dow===asked.dow &&
     (!asked.day || asked.day===JSON.stringify(r.d)));
@@ -24773,6 +24789,18 @@ async function dismissOneMissed(asked) {
     return "Skipped only "+DOWL[dow]+"’s "+row.d.name+". Your plan stays as it is.";
   } catch { return "I couldn’t confirm the skip. Check Today before retrying."; }
 }
+async function takeMissedChoice({missedId,value,q}) {
+  const asked=coachChangeQuestion;
+  if (!missedId || asked?.kind!=="missedPick" || asked.missedId!==missedId ||
+      CHAT.at(-1)?.missedId!==missedId || !asked.choices?.some(([id,label])=>id===value && label===q))
+    return toast("That choice is no longer current. Check the latest Coach message.");
+  if (coachBusy || coachChangeBusy || pendingCoachChange())
+    return toast("Finish the current Coach review first.");
+  // Consume the original choice before the first await. A second tap must
+  // never become an unrelated prompt or act on a newer question.
+  coachChangeQuestion=null;
+  return resumeMissedPick(q,asked,value);
+}
 async function resumeMissedPick(q,asked,scope) {
   const row=currentMissedPick(asked);
   if (!row || !["today","skip","next_free"].includes(scope))
@@ -24788,7 +24816,7 @@ async function resumeMissedPick(q,asked,scope) {
   if (warning) return coachPost(q,coachRedFlagHoldText(warning));
   let message="I couldn’t confirm the workout started. Check Train before retrying.";
   try {
-    const result=await startDay(row.wk,row.d.dow,()=>!!currentMissedPick(asked));
+    const result=await startDay(row.wk,row.d.dow,()=>!!currentMissedPick(asked),asked);
     if (result && result!==true) message="Complete the check-in to start "+row.d.name+".";
     else if (result===true) {
       const active=ACTIVE, saved=await RWDB.get("kv","active");
@@ -24902,8 +24930,9 @@ async function coachPost(q, content, extra = null) {
   window.dispatchEvent(new CustomEvent("rw-coach-change", {detail:{content, change:extra?.change || null}}));
 }
 function coachAsk(q, question, state, choices = null, extra = null) {
-  coachChangeQuestion = {...state, choices, at:Date.now()};
-  return coachPost(q, question, choices ? {...extra,choices:choices.map(([value, label]) => ({value, label}))} : extra);
+  const binding=state.kind==="missedPick" ? {missedId:coachChangeId()} : {};
+  coachChangeQuestion = {...state, ...binding, choices, at:Date.now()};
+  return coachPost(q, question, choices ? {...extra,...binding,choices:choices.map(([value, label]) => ({value, label}))} : extra);
 }
 // Routine, undoable workout changes (rest timer, a stated set, small weight steps) apply at once when the athlete
 // has "Do routine workout changes without asking" on (default). Everything else waits for a yes.
@@ -34481,6 +34510,12 @@ document.addEventListener("click", async e => {
     case "noteAdd": { const t = $("#noteIn").value.trim(); if (!t) break; await addNote(b.dataset.ex, t); notesSheet(b.dataset.ex); render(); break; }
     case "notePin": { const n = notesFor(b.dataset.ex).find(x => x.id === b.dataset.id); n.pinned = !n.pinned; await saveState(); notesSheet(b.dataset.ex); render(); break; }
     case "noteDel": { S.notes[b.dataset.ex] = notesFor(b.dataset.ex).filter(x => x.id !== b.dataset.id); await saveState(); notesSheet(b.dataset.ex); render(); break; }
+    case "missedStart": {
+      const asked={programId:b.dataset.program,key:b.dataset.key,date:b.dataset.date,wk:Number(b.dataset.wk),dow:Number(b.dataset.dow)};
+      if (!currentMissedPick(asked)) { toast("That missed workout changed. Check Today before starting.");break; }
+      await startDay(asked.wk,asked.dow,()=>!!currentMissedPick(asked),asked);
+      break;
+    }
     case "missedSkip": {
       const message=await dismissOneMissed({programId:b.dataset.program,key:b.dataset.key,wk:Number(b.dataset.wk),dow:Number(b.dataset.dow)});
       render();toast(message);break;
@@ -35633,7 +35668,10 @@ document.addEventListener("click", async e => {
     }
     case "guideForget": if (A?.exercises[ei]) guide.forgetLoad(A.exercises[ei]); closeSheet(); break;
     case "ask": ask(b.dataset.q); break;
-    case "coachChoice": ask(b.dataset.q); break;
+    case "coachChoice":
+      if (b.dataset.missedId || coachChangeQuestion?.kind==="missedPick") await takeMissedChoice(b.dataset);
+      else ask(b.dataset.q);
+      break;
     case "coachTroubleshoot": if(e.isTrusted)await openCoachTroubleshooting();break;
     case "diagCopy": await diagnosticsExport("copy"); break;
     case "diagShare": await diagnosticsExport("share"); break;

@@ -497,3 +497,75 @@ test("the schedule transaction refuses a dismissal after another tab logs or sta
     else assert.equal(written,null);
   }
 });
+
+test("missed buttons are tied to their own question, expire and can be claimed only once",async()=>{
+  const {ctx,src}=missedReviewFixture();
+  let calls=0,seq=0;
+  Object.assign(ctx,{coachChangeQuestion:null,coachChangeId:()=>"pick-"+(++seq),CHAT:[],toast:()=>{},
+    coachPost:async(q,text,extra)=>ctx.CHAT.push({text,...extra}),coachBusy:false,coachChangeBusy:false,
+    pendingCoachChange:()=>null,startDay:async()=>{calls++;return false;}});
+  vm.runInContext(src.slice(src.indexOf("function coachAsk(q, question,"),src.indexOf("// Routine, undoable workout changes")),ctx);
+  const open=async()=>{
+    await ctx.coachMissedWorkout(null);
+    const m=ctx.CHAT.at(-1), choice=m.choices.find(c=>c.value==="today");
+    return {q:choice.label,missedId:m.missedId,value:choice.value};
+  };
+  const old=await open(), fresh=await open();
+  assert.ok(fresh.missedId);
+  await ctx.takeMissedChoice(old);
+  await ctx.takeMissedChoice({...fresh,value:"skip"});
+  assert.equal(calls,0);
+  ctx.coachChangeQuestion.at-=16*60000;
+  await ctx.takeMissedChoice(fresh);
+  assert.equal(calls,0);
+  const live=await open();
+  ctx.coachBusy=true;
+  await ctx.takeMissedChoice(live);
+  assert.equal(calls,0);
+  ctx.coachBusy=false;
+  await Promise.all([ctx.takeMissedChoice(live),ctx.takeMissedChoice(live)]);
+  assert.equal(calls,1);
+});
+
+test("missed check-in cannot start after schedule, history or active workout changes in another tab",async()=>{
+  const dbSrc=fs.readFileSync(require.resolve("../public/db.js"),"utf8");
+  for(const conflict of ["none","schedule","history","active","expired"]){
+    const {ctx,store,src,choose,posts}=missedReviewFixture();
+    const stamp=+new Date(2026,11,26,12);
+    class Clock extends Date {static now(){return stamp;}}
+    let active,commit;
+    const history=[], state=plain(ctx.S);
+    const request=result=>{const r={result};queueMicrotask(()=>r.onsuccess?.());return r;};
+    const db={transaction:()=>{
+      const tx={objectStore:name=>({
+        get:key=>request(name==="programs"?store.mine:key==="state"?state:active),
+        getAll:()=>request(history),
+        put:(value,key)=>{if(key==="active")active=value;return request(key);}
+      })};
+      setImmediate(()=>tx.oncomplete?.());return tx;
+    }};
+    const storage=vm.createContext({window:{},Date:Clock,structuredClone,indexedDB:{open:()=>request(db)}});
+    vm.runInContext(dbSrc,storage);
+    const api=storage.window.RWDB;
+    Object.assign(ctx,{Date:Clock,document:{hidden:false},location:{hash:"#coach"},toast:()=>{},
+      queueOtherWindowRefresh:()=>{},closeSheet:()=>{},RWDB:{...api,get:async s=>s==="programs"?store.mine:active},
+      buildScheduledWorkout:(p,d,wk,dow)=>({id:"new",programId:p.id,wk,dow,exercises:[]}),
+      readinessCheckIn:(_,options)=>{commit=options.commit;return {};},
+      prepareStartingWorkout:async workout=>({workout}),publishNewWorkout:w=>{ctx.ACTIVE=w;return true;}});
+    ctx.S.settings={};
+    vm.runInContext(src.slice(src.indexOf("let manualWorkoutStarting=false;"),src.indexOf("function coachResumeActiveWorkout(")),ctx);
+    await ctx.coachMissedWorkout(null);
+    ctx.pick.at=stamp;
+    await choose("today");
+    assert.match(posts.at(-1),/check-in/);
+    assert.equal(active,undefined);
+    if(conflict==="schedule")state.dayOverrides={"2026-12-24":{type:"rest"}};
+    if(conflict==="history")history.push(loggedThursday());
+    if(conflict==="active")active={id:"another"};
+    if(conflict==="expired")ctx.pick.at-=16*60000;
+    const ok=await commit({isConnected:true,querySelectorAll:()=>[]});
+    assert.equal(ok,conflict==="none",conflict);
+    assert.equal(active?.id,conflict==="none"?"new":conflict==="active"?"another":undefined);
+    if(ok)assert.equal(active.dow,4);
+  }
+});
