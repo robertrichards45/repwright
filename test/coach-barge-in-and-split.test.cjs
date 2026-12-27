@@ -122,6 +122,38 @@ test("server memory enrichment retains a complete prompt and the correct account
   assert.equal(routes.enrichCoachBody(req,enriched).system,enriched.system);
 });
 
+test("a follow-up can use the last recommendation even with room for less than one catalog page",()=>{
+  const request="That's the swap I want. Go ahead with both.";
+  const sessions=Array.from({length:5},(_,i)=>({
+    id:"s"+i,start:Date.now()-(i+1)*86400000,name:"Long workout "+i,exercises:[
+      {name:"Press",kind:"strength",sets:[{t:"n",done:true,w:"185",u:"lb",r:"8"}]}]}));
+  function make(memory){
+    const c=promptHarness({sessions,memory});
+    c.CHAT=[{role:"assistant",content:"Another day included "+Array.from({length:22},(_,i)=>"Accessory "+i).join(", ")},
+      {role:"user",content:"I need a different lower session."},
+      {role:"assistant",content:"I'd use a hack squat and barbell hip thrusts on Lower A."},
+      {role:"user",content:request}];
+    c.coachKnownExercises=()=>[...Array.from({length:260},(_,i)=>({id:"old"+i,n:"Accessory "+i})),
+      {id:"hack",n:"Hack squat (machine)"},{id:"hip",n:"Barbell hip thrust"}];
+    return c;
+  }
+  const probe=make("");
+  let minSize;
+  const pack=probe.coachPackContext;
+  probe.coachPackContext=(r,d,...rest)=>{minSize=probe.coachWireSize(pack(r,[]));return pack(r,d,...rest);};
+  probe.coachSystem(request);
+  const ctx=make("m".repeat(26000-minSize-160));
+  const system=ctx.coachSystem(request);
+  assert(ctx.coachWireSize(system)<=26000);
+  for(const part of ["Hack squat (machine)","Barbell hip thrust","Leg press — standard stance","Lower A","beyondrep-change"]){
+    assert(system.includes(part),part);
+  }
+  ctx.S.avoidExercises=["hack"];
+  assert(!ctx.coachSystem(request).includes("Hack squat (machine)"));
+  ctx.allowed=x=>x.id!=="hip";
+  assert(!ctx.coachSystem(request).includes("Barbell hip thrust"));
+});
+
 test("compact Coach context preserves all five small recent workouts before optional examples and advisory summaries",()=>{
   const sessions=Array.from({length:8},(_,i)=>{
     const start=Date.UTC(2026,11,20-i);
