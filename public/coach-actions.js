@@ -103,10 +103,21 @@
   // Asking for advice ("should I change it if my knee hurts?") is a question for Coach, not an instruction to edit.
   const ADVICE = /^(?:what|what's|whats|why|how|when|where|who|which|is|are|does|do|did|should|shall|would it|will it)\b|\bshould i\b|\bis it (?:ok|okay|safe|better)\b/;
   const RECORD_NOUN = /\b(?:plan|program|routine|split|schedule|workout|workouts|session|exercise|exercises|set|sets|reps|weight|day|days|week|phase|training)\b/;
-  function intent(text) {
+  /**
+ * Returns the intent of a user request; attaches `.customPlan` with a generated plan if the request is a customization.
+ * If the request contains sufficient info, the intent object has a `.customPlan` property (see customizedWorkoutPlan()).
+ */
+function intent(text) {
     const t = normalize(text);
     if (!t) return null;
-    if (/^(?:can|could|would|will) (?:you|coach)(?: please)? (?:make )?(?:any )?(?:changes?|edits?|adjustments?) (?:to )?(?:my )?/.test(t) ||
+    if (/^(?:can|could|would|will) (?:you|coach)(?: please)? (?:make )?(?:a )?(?:custom(ized)?|personal(ized)?|bespoke|tailored|individual(ized)?)(?: )?(workout |program |plan )?(plan|program)?/.test(t)
+    || /(?:custom(ized)?|personal(ized)?|bespoke|tailored|individual(ized)?)(?: )?(plan|program|routine|split|schedule|workout)/.test(t)) {
+    // Basic extraction for demo; expand as needed
+    const planOptions = { days:(/([2-6])[- ]?day/.exec(t)||[])[1], focus:(/focus(?: on|ed on|:)?\s*([a-z]+)/.exec(t)||[])[1], level:(/(beginner|intermediate|advanced)/.exec(t)||[])[1]};
+    const customPlan = customizedWorkoutPlan(planOptions);
+    return { type: "customize", scope: "program", customPlan };
+  }
+  if (/^(?:can|could|would|will) (?:you|coach)(?: please)? (?:make )?(?:any )?(?:changes?|edits?|adjustments?) (?:to )?(?:my )?/.test(t) ||
         /^(?:can|could|would|will) (?:you|coach)(?: please)? (?:change|edit|modify|adjust|update|fix|redo|rework|tweak) (?:my|the|this|today's|tomorrow's|yesterday's)\b/.test(t))
       return {type:"modify", scope:scopeOf(t), general:true};
     if (/\bi (?:don't|do not|dont) like (?:this|that|the|my)\b.*\b(?:exercise|movement|lift|machine|one)\b|\bi (?:don't|do not|dont) like (?:this|that) (?:exercise|one)\b/.test(t))
@@ -123,7 +134,48 @@
     return null;
   }
 
-  // -------- exercise names --------
+
+  // -------- custom workout plan generation --------
+/**
+ * Try to generate a basic customized plan from minimal user parameters.
+ * This is a placeholder: a real engine would take user schedule, preferences, and recent history.
+ * For now it creates a generic 3-day split if customization is requested.
+ * @param {object} opts { days, focus, level } parsed from user conversation or intent
+ * @returns {object|null} Proposed plan, or null if insufficient info.
+ */
+function customizedWorkoutPlan(opts = {}) {
+  const days = Number(opts.days) >= 2 && Number(opts.days) <= 6 ? Number(opts.days) : 3;
+  const focus = opts.focus ? String(opts.focus).toLowerCase() : "general";
+  const level = opts.level ? String(opts.level).toLowerCase() : "beginner";
+  // Simplest literal mappings.
+  // You can expand this stub: for now it's just a template
+  let split;
+  if (days === 3) {
+    split = [
+      { name: "Push (Chest/Shoulders/Triceps)",   exercises: ["Barbell bench press", "Overhead press", "Triceps pushdown"] },
+      { name: "Pull (Back/Biceps)",               exercises: ["Pull-up", "Barbell bent-over row", "Hammer curl"] },
+      { name: "Legs",                             exercises: ["Back squat", "Romanian deadlift", "Leg press"] }
+    ];
+  } else if (days === 4) {
+    split = [
+      { name: "Upper 1", exercises: ["Barbell bench press", "Barbell bent-over row", "Overhead press"] },
+      { name: "Lower 1", exercises: ["Back squat", "Romanian deadlift", "Leg press"] },
+      { name: "Upper 2", exercises: ["Pull-up", "Dumbbell bench press", "Hammer curl"] },
+      { name: "Lower 2", exercises: ["Deadlift", "Leg press", "Lunges"] }
+    ];
+  } else {
+    // fallback: generic full body
+    split = Array.from({length:days}, (_, i) => ({ name: `Workout ${i+1}`, exercises: ["Push-up", "Squat", "Row"] }));
+  }
+  return {
+    days,
+    focus,
+    level,
+    split
+  };
+}
+
+// -------- exercise names --------
   const ALIASES = [
     [/^(?:barbell |back )?squats?$/, "back-squat"], [/^barbell back squats?$/, "back-squat"],
     [/^(?:the )?leg press(?:es)?$/, "leg-press-standard-stance"], [/^(?:barbell )?bench(?: press(?:es)?)?$/, "barbell-bench-press"],
@@ -171,6 +223,9 @@
     }
     return best;
   }
+
+  // Export custom plan generator for other modules or tests.
+  if(typeof module!=="undefined") module.exports = { customizedWorkoutPlan, intent, /* and original exports as needed */ };
 
   // -------- past workout corrections --------
   // Opt-in typed command; general History language deliberately remains separate.
