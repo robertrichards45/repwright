@@ -225,23 +225,37 @@ test("beyondrep_schedule add_day resolves today/tomorrow and weekdays, and capab
   assert.match(tomorrowRes.text, /monday.*Upper/i);
 });
 
-test("coachEasierTodayPick persists recovery check-in signals once the athlete confirms", async () => {
+test("coachEasierTodayPick keeps rest read-only and persists recovery check-in signals when starting a short easier workout", async () => {
   let saved = 0;
+  let opened = 0;
   const pickSlice = sliceBetween(appJs, "async function coachEasierTodayPick(", "async function coachResume(");
   const ctx = vm.createContext({
     Date, Math, Number, String, Array, Object, JSON, Promise, Boolean,
     S: { settings: { units: "lb" } },
     ACTIVE: null,
+    todayPick: { minutes: 45 },
+    todayDraft: { old: true },
     saveState: async () => { saved++; },
+    openTodayWorkout: () => { opened++; return "opened"; },
     coachPost: async (_q, msg) => msg,
   });
   vm.runInContext(pickSlice, ctx);
 
-  const msg = await ctx.coachEasierTodayPick(null, { feel: { sleep: "poor", soreness: "some" } }, "rest");
+  // "rest" leaves state untouched and preserves exact "Nothing changed" guarantee
+  const restMsg = await ctx.coachEasierTodayPick(null, { feel: { sleep: "poor", soreness: "some" } }, "rest");
+  assert.equal(saved, 0);
+  assert.equal(ctx.S.recoveryCheckIn, undefined);
+  assert.match(restMsg, /Nothing changed/);
+
+  // "short" persists recovery check-in signals and opens the shorter easier workout builder
+  const shortRes = await ctx.coachEasierTodayPick(null, { feel: { sleep: "poor", soreness: "some" } }, "short");
+  assert.equal(shortRes, "opened");
+  assert.equal(opened, 1);
   assert.equal(saved, 1);
   assert.ok(ctx.S.recoveryCheckIn);
   assert.equal(ctx.S.recoveryCheckIn.sleepHours, 5);
   assert.equal(ctx.S.recoveryCheckIn.fatigue, 4);
   assert.equal(ctx.S.recoveryCheckIn.soreness, 4);
-  assert.match(msg, /recovery check-in/i);
+  assert.equal(ctx.todayPick.feeling, "tired");
+  assert.equal(ctx.todayPick.minutes, 30);
 });

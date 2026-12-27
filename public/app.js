@@ -28933,8 +28933,7 @@ async function coachEasierTodayPick(q, asked, pick) {
     await saveState();
   };
   if (pick === "rest") {
-    await persistCheckInFromFeel();
-    return coachPost(q, "Rest is a good call. I logged your recovery check-in; your plan stays as it is and is ready when you are.");
+    return coachPost(q, "Rest is a good call. Nothing changed, and your plan is ready when you are.");
   }
   if (pick === "short") {
     await persistCheckInFromFeel();
