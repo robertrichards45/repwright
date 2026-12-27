@@ -22487,7 +22487,7 @@ async function coachExecuteUnifiedTool(name, rawArgs = {}) {
     if (!fn) return { ok: false, saved: false, text: "Read source unavailable." };
     try {
       const data = await fn(c.args || {});
-      const summary = JSON.stringify(data).slice(0, 1800);
+      const summary = JSON.stringify(data).slice(0, 4500);
       return { ok: true, saved: false, data, text: summary };
     } catch {
       return { ok: false, saved: false, text: "Could not read that right now." };
@@ -22502,7 +22502,8 @@ async function coachExecuteUnifiedTool(name, rawArgs = {}) {
     };
     if (act === "status") {
       const rem = activeLeftSec();
-      const pausedSec = ACTIVE?.restPausedMs > 0 ? Math.ceil(ACTIVE.restPausedMs / 1000) : 0;
+      const pausedMs = ACTIVE?.phaseTimer?.pausedMs > 0 ? ACTIVE.phaseTimer.pausedMs : (ACTIVE?.restPausedMs > 0 ? ACTIVE.restPausedMs : 0);
+      const pausedSec = pausedMs > 0 ? Math.ceil(pausedMs / 1000) : 0;
       return {
         ok: true,
         saved: false,
@@ -22519,7 +22520,7 @@ async function coachExecuteUnifiedTool(name, rawArgs = {}) {
       return unavailable("The workout or timer changed. Check Train before trying again.");
     if(workout.phaseTimer?.itemId)return unavailable("Use the exact cardio warm-up row’s pause, resume, review or discard controls in Train.");
     const draft = JSON.parse(expected), now = Date.now();
-    let text;
+    let text, touchedPhaseTimer = false;
     if (act === "start_rest") {
       const sec = Math.max(5, Math.min(600, Number(c.seconds) || 90));
       delete draft.restPausedMs;
@@ -22532,24 +22533,51 @@ async function coachExecuteUnifiedTool(name, rawArgs = {}) {
         return unavailable("Start a timed cardio warm-up from its exact row in Train. Complete strength and mobility warm-ups by their prescribed sets or reps.");
       const sec = Math.max(5, Math.min(1800, Number(c.seconds) || 45));
       draft.phaseTimer = { label: c.label || "Timed exercise", durationSec: sec, end: now + sec * 1000, startedAt: now };
+      touchedPhaseTimer = true;
       text = `Started a ${sec}-second timed-exercise countdown.`;
     } else if (act === "extend") {
       const add = Math.max(5, Math.min(300, Number(c.seconds) || 30));
-      draft.restEnd = Math.max(now, draft.restEnd || 0) + add * 1000;
-      delete draft.restPausedMs;
-      text = `Added ${add} seconds to the rest timer.`;
+      if (draft.phaseTimer && !draft.phaseTimer.itemId && ((draft.phaseTimer.end || 0) > now || (draft.phaseTimer.pausedMs || 0) > 0) && !(draft.restEnd > now)) {
+        if (draft.phaseTimer.pausedMs > 0) draft.phaseTimer.pausedMs += add * 1000;
+        else draft.phaseTimer.end = Math.max(now, draft.phaseTimer.end || 0) + add * 1000;
+        draft.phaseTimer.durationSec = (Number(draft.phaseTimer.durationSec) || 0) + add;
+        touchedPhaseTimer = true;
+        text = `Added ${add} seconds to ${draft.phaseTimer.label || "the timed exercise"}.`;
+      } else {
+        draft.restEnd = Math.max(now, draft.restEnd || 0) + add * 1000;
+        delete draft.restPausedMs;
+        text = `Added ${add} seconds to the rest timer.`;
+      }
     } else if (act === "pause") {
-      const remaining = Math.max(0, (draft.restEnd || 0) - now);
-      if (!remaining) return unavailable("No running rest timer to pause.");
-      draft.restPausedMs = remaining;
-      draft.restEnd = 0;
-      text = `Timer paused (${Math.ceil(remaining / 1000)}s remaining).`;
+      const phaseRemaining = draft.phaseTimer && !draft.phaseTimer.itemId ? Math.max(0, (draft.phaseTimer.end || 0) - now) : 0;
+      const restRemaining = Math.max(0, (draft.restEnd || 0) - now);
+      if (phaseRemaining > 0 && !restRemaining) {
+        draft.phaseTimer.pausedMs = phaseRemaining;
+        draft.phaseTimer.end = 0;
+        touchedPhaseTimer = true;
+        text = `${draft.phaseTimer.label || "Timed exercise"} paused (${Math.ceil(phaseRemaining / 1000)}s remaining).`;
+      } else if (restRemaining > 0) {
+        draft.restPausedMs = restRemaining;
+        draft.restEnd = 0;
+        text = `Timer paused (${Math.ceil(restRemaining / 1000)}s remaining).`;
+      } else {
+        return unavailable("No running timer to pause.");
+      }
     } else if (act === "resume") {
-      const remaining = Number(draft.restPausedMs) || 0;
-      if (!remaining) return unavailable("No paused timer could be resumed.");
-      delete draft.restPausedMs;
-      draft.restEnd = now + remaining;
-      text = `Timer resumed (${Math.ceil(remaining / 1000)}s remaining).`;
+      const phasePaused = draft.phaseTimer && !draft.phaseTimer.itemId ? Number(draft.phaseTimer.pausedMs) || 0 : 0;
+      const restPaused = Number(draft.restPausedMs) || 0;
+      if (phasePaused > 0 && !restPaused) {
+        delete draft.phaseTimer.pausedMs;
+        draft.phaseTimer.end = now + phasePaused;
+        touchedPhaseTimer = true;
+        text = `${draft.phaseTimer.label || "Timed exercise"} resumed (${Math.ceil(phasePaused / 1000)}s remaining).`;
+      } else if (restPaused > 0) {
+        delete draft.restPausedMs;
+        draft.restEnd = now + restPaused;
+        text = `Timer resumed (${Math.ceil(restPaused / 1000)}s remaining).`;
+      } else {
+        return unavailable("No paused timer could be resumed.");
+      }
     } else if (act === "reset") {
       delete draft.restPausedMs;
       delete draft.phaseTimer;
@@ -22560,8 +22588,8 @@ async function coachExecuteUnifiedTool(name, rawArgs = {}) {
     } else return unavailable("Timer control isn't active right now.");
 
     const transaction = {lease:exact};
-    if (act === "pause") Object.assign(transaction, {restDeadline:workout.restEnd,restTransition:"pause"});
-    if (act === "resume") transaction.restTransition = "resume";
+    if (act === "pause" && !touchedPhaseTimer) Object.assign(transaction, {restDeadline:workout.restEnd,restTransition:"pause"});
+    if (act === "resume" && !touchedPhaseTimer) transaction.restTransition = "resume";
     guidedWrite = restControlWrite = true;
     let verified = false;
     try {
@@ -22577,7 +22605,7 @@ async function coachExecuteUnifiedTool(name, rawArgs = {}) {
       if (Object.hasOwn(draft, field)) workout[field] = draft[field];
       else delete workout[field];
     }
-    if (act !== "start_timed_exercise") {
+    if (act !== "start_timed_exercise" && !touchedPhaseTimer) {
       invalidateRestCompletion();
       restEnd = workout.restEnd || 0;
       restFor = workout.restFor || "";
@@ -22585,8 +22613,8 @@ async function coachExecuteUnifiedTool(name, rawArgs = {}) {
       if (seconds > 0) native({ type: "restStart", seconds, title: restFor });
       else native({ type: "restCancel" });
     }
-    if (act === "pause") text = `Timer paused (${Math.ceil(workout.restPausedMs / 1000)}s remaining).`;
-    if (act === "resume") text = `Timer resumed (${Math.max(0,Math.ceil((workout.restEnd - Date.now()) / 1000))}s remaining).`;
+    if (act === "pause" && !touchedPhaseTimer) text = `Timer paused (${Math.ceil(workout.restPausedMs / 1000)}s remaining).`;
+    if (act === "resume" && !touchedPhaseTimer) text = `Timer resumed (${Math.max(0,Math.ceil((workout.restEnd - Date.now()) / 1000))}s remaining).`;
     render();
     return { ok: true, saved: true, text };
 
@@ -23435,6 +23463,12 @@ async function coachExecuteUnifiedTool(name, rawArgs = {}) {
     if (JSON.stringify(next.settings) === JSON.stringify(cur)) return { ok: true, saved: false, text: `Workout reminders are already ${describe(cur)}. Nothing changed.` };
     const ok = await RWDB.compareAndPutWorkoutReminders(JSON.stringify(workoutReminders), next);
     if (!ok) return { ok: false, saved: false, text: "Reminder settings changed elsewhere or couldn't save. Nothing changed." };
+    if (typeof RWDB.get === "function") {
+      const back = await RWDB.get("kv", "workoutReminders").catch(() => null);
+      if (back && JSON.stringify(back.settings) !== JSON.stringify(next.settings)) {
+        return { ok: false, saved: false, text: "Couldn't verify reminder settings in storage. Check Settings." };
+      }
+    }
     workoutReminders = next;
     syncNativeWorkoutReminders?.();
     render();
@@ -23734,7 +23768,8 @@ const COACH_READS={
       return [z.w,z.u,z.r,z.rpe||undefined].filter(v=>v!==undefined&&v!=="");
     };
     return SESS.filter(s=>s.start>=since).slice(0,25).map(s=>({date:ymd(new Date(s.start)),name:s.name,minutes:s.end>s.start?Math.round((s.end-s.start)/6e4):undefined,
-      exercises:s.exercises.filter(e=>!named||e.exId===named.id).slice(0,12).map(e=>({name:e.name,kind:e.kind||undefined,skipped:e.skipped||undefined,sets:e.sets.filter(z=>z.t!=="w"&&(z.done||z.r||z.min||z.dist||z.hr)).map(z=>formatSet(e,z))}))
+      reportedWarning:(typeof coachReportedWarning==="function"?coachReportedWarning({note:s.workoutNote}):null)||undefined,
+      exercises:s.exercises.filter(e=>!named||e.exId===named.id).slice(0,12).map(e=>({name:e.name,kind:e.kind||undefined,skipped:e.skipped||undefined,feedback:(typeof coachProjectedFeedback==="function"?coachProjectedFeedback(e.feedback):null)||undefined,sets:e.sets.filter(z=>z.t!=="w"&&(z.done||z.r||z.min||z.dist||z.hr)).map(z=>formatSet(e,z))}))
     })).filter(s=>s.exercises.length);
   },
   exercise(a){
@@ -23766,8 +23801,23 @@ const COACH_READS={
     if(!S.settings.nutritionOn)return {error:"nutrition is turned off in Settings"};
     const items=(FOOD[day]||[]).slice(0,60), tot={cal:0,protein:0,carbs:0,fat:0};
     for(const f of items)for(const k of Object.keys(tot))if(Number.isFinite(Number(f[k])))tot[k]+=Number(f[k]);
+    const H=window.RWHydration;
+    const hydration=H&&typeof WATER!=="undefined"&&WATER?{totalMl:H.total(WATER,day),targetMl:H.targetOf?H.targetOf(WATER):null}:undefined;
+    // Verified 7-day rolling intake summary across logged days only (never fabricates unlogged days).
+    const baseMs=Date.parse(`${day}T12:00:00Z`);
+    let loggedDays=0,cal7=0,pro7=0;
+    if(Number.isFinite(baseMs)){
+      for(let i=0;i<7;i++){
+        const d=new Date(baseMs-i*86400e3).toISOString().slice(0,10);
+        const rows=Array.isArray(FOOD[d])?FOOD[d]:[];
+        if(!rows.length)continue;
+        loggedDays++;
+        for(const f of rows){if(Number.isFinite(Number(f?.cal)))cal7+=Number(f.cal);if(Number.isFinite(Number(f?.protein)))pro7+=Number(f.protein);}
+      }
+    }
+    const recent7d=loggedDays?{loggedDays,avgCal:Math.round(cal7/loggedDays),avgProtein:Math.round(pro7/loggedDays)}:undefined;
     return {date:day,entries:items.map(f=>({name:f.name,cal:f.cal,protein:f.protein,carbs:f.carbs,fat:f.fat})),totals:Object.fromEntries(Object.entries(tot).map(([k,v])=>[k,Math.round(v)])),
-      dailyTargets:setTargets()};
+      dailyTargets:setTargets(),...(hydration?{hydration}:{}),...(recent7d?{recent7d}:{})};
   },
   restaurant(a){
     const R=window.RWRestaurants;if(!R)return {error:"restaurant data unavailable"};
@@ -23785,7 +23835,8 @@ const COACH_READS={
       out.push({date:ymd(d),weekday:DOWL[d.getDay()],workout:o?.day?o.day.name:"rest",done:o?.done||undefined,moved:o?.moved||undefined,
         exercises:o?.day?o.day.items.filter(it=>it.kind!=="warmup").map(it=>exOf(it.exId)?.n||it.ex).slice(0,12):undefined});}
     const aw=coachWorkoutAwareness(n);
-    return {plan:p.name,outstanding:aw?.summaryForCoach?.outstanding||[],days:out};
+    const freeDays=out.filter(d=>d.workout==="rest"&&!d.done&&!d.moved).map(d=>`${d.weekday} (${d.date})`);
+    return {plan:p.name,currentWeek:typeof curWeek==="function"?curWeek():undefined,weeksTotal:p.weeksTotal||undefined,freeDays,outstanding:aw?.summaryForCoach?.outstanding||[],days:out};
   },
   memory(){
     const legacy = RWMemory.normalize(coachLegacyNotes()).map(e=>({text:e.text,kind:e.kind,...(e.until?{until:e.until,ended:e.until<ymd()||undefined}:{})}));
@@ -23798,7 +23849,13 @@ const COACH_READS={
     };
   },
   help(a){return window.RWLearnKB?window.RWLearnKB.forCoach(String(a?.query||"").slice(0,200)):{error:"guides unavailable"};},
-  settings(){return Object.fromEntries(Object.keys(COACH_SETTING_KEYS).map(k=>[k,k==="workoutDayStart"?RWDB.workoutDayStart(S):S.settings[k]]));},
+  settings(){
+    const schema=window.RWCoachUnifiedTools?.SETTINGS_SCHEMA;
+    if(schema){
+      return Object.fromEntries(Object.entries(schema).map(([k,spec])=>[k,k==="workoutDayStart"?RWDB.workoutDayStart(S):spec?.top?S[k]:S.settings[k]]));
+    }
+    return Object.fromEntries(Object.keys(COACH_SETTING_KEYS).map(k=>[k,k==="workoutDayStart"?RWDB.workoutDayStart(S):S.settings[k]]));
+  },
   async tests(){
     const st=await RWDB.get("kv","fitnessTests").catch(()=>null);
     if(!st||!Array.isArray(st.results))return {results:[]};
