@@ -712,3 +712,106 @@ test("a saved unfinished name alone can identify the lift when no sets were reta
   assert.match(result.text,/Leg press/);
   assert.equal(offered.length,1);
 });
+
+async function missedAgain(){
+  const f=missedReviewFixture(), {ctx,ask,store,offered}=f;
+  assert.equal((await ask({})).pending,true);
+  assert.equal((await offered[0].apply()).ok,true);
+  ctx.trainingDate=()=>new Date(2026,11,27);
+  ctx.trainingDay=()=>"2026-12-27";
+  ctx.weekData=()=>({ws:new Date(2026,11,21),wkNum:3,rows:[4,6].map(dow=>({d:dayAt(store.mine,3,dow)}))});
+  return f;
+}
+
+test("Find an open day works again when Saturday's Thursday makeup was also missed",async()=>{
+  const {ctx,choose,offered,writes,store,ask}=await missedAgain();
+  const original=plain(store.mine);
+  await ctx.coachMissedWorkout(null);
+  assert.equal(ctx.pick.dow,6);
+  await choose("next_free");
+  assert.equal(offered.length,2);
+  assert.equal(writes.length,1);
+  assert.match(offered[1].reason,/Saturday 2026-12-26/);
+  assert.equal((await offered[1].apply()).ok,true);
+  assert.deepEqual(dayAt(store.mine,3,0).items,dayAt(original,3,4).items);
+  assert.deepEqual(dayAt(store.mine,3,0).makeupOf,{date:"2026-12-26",exerciseId:null});
+  for(const dow of [4,6])assert.deepEqual(dayAt(store.mine,3,dow),dayAt(original,3,dow));
+  assert.deepEqual(plain(ctx.missedThisWeek()),[]);
+  for(const fromDay of ["Saturday","Thursday"])assert.equal((await ask({fromDay})).ok,false);
+  assert.equal(writes.length,2);
+});
+
+test("a partial Saturday makeup offers only the missed lift and rechecks its history",async()=>{
+  for(const late of [false,true]){
+    const {ctx,ask,offered,store,writes}=await missedAgain();
+    const session={...loggedThursday(),dow:6,makeupOf:{date:"2026-12-24",exerciseId:null}};
+    ctx.SESS=[session];
+    const review=await ask({fromDay:"yesterday",exercise:"only_missed"});
+    assert.equal(review.pending,true,review.text);
+    assert.match(review.text,/Leg press/);
+    assert.doesNotMatch(review.text,/deadlift/);
+    if(late)session.exercises[1]={exId:slug(press),sets:[{done:true}]};
+    const saved=await offered[1].apply();
+    if(late){assert.equal(saved.stale,true);assert.equal(writes.length,1);}
+    else {
+      assert.equal(saved.ok,true);
+      assert.deepEqual(dayAt(store.mine,3,0).items,[dayAt(store.mine,3,4).items[2]]);
+      assert.deepEqual(dayAt(store.mine,3,0).makeupOf,{date:"2026-12-26",exerciseId:slug(press)});
+    }
+  }
+});
+
+test("Coach refuses a false success if readback drops the source of a makeup",async()=>{
+  const {ctx,ask,offered}=makeupFixture();
+  const save=ctx.coachProgramWrite;
+  ctx.coachProgramWrite=async(...args)=>{
+    const result=await save(...args);
+    delete dayAt(result.stored,3,6).makeupOf;
+    return result;
+  };
+  assert.equal((await ask({})).pending,true);
+  const saved=await offered[0].apply();
+  assert.equal(saved.ok,false);
+  assert.equal(saved.reason,"unverified");
+});
+
+test("a late entry for the original Thursday stops a repeated makeup before or during approval",async()=>{
+  for(const late of [false,true]){
+    const {ctx,ask,offered,writes}=await missedAgain();
+    if(!late)ctx.SESS=[loggedThursday()];
+    const review=await ask({fromDay:"Saturday"});
+    if(!late)assert.equal(review.ok,false);
+    else {
+      assert.equal(review.pending,true);
+      ctx.SESS=[loggedThursday()];
+      assert.equal((await offered[1].apply()).stale,true);
+    }
+    assert.equal(writes.length,1);
+  }
+});
+
+test("a single missed makeup can be inferred from its date but not from an ambiguous full workout",async()=>{
+  const {ctx,ask,offered,store}=makeupFixture();
+  assert.equal((await ask({exercise:"only_missed"})).ok,false);
+  ctx.SESS=[loggedThursday()];
+  assert.equal((await ask({exercise:press})).pending,true);
+  assert.equal((await offered[0].apply()).ok,true);
+  ctx.trainingDate=()=>new Date(2026,11,27);
+  const result=await ask({fromDay:"Saturday",exercise:"only_missed"});
+  assert.equal(result.pending,true,result.text);
+  assert.equal((await offered[1].apply()).ok,true);
+  assert.deepEqual(dayAt(store.mine,3,0).items,[dayAt(store.mine,3,4).items[2]]);
+});
+
+test("a later completion or pain record for the original single lift blocks a repeat",async()=>{
+  for(const change of [{sets:[{done:true}]},{sets:[],skipped:"pain"}]){
+    const {ctx,ask,offered}=makeupFixture();
+    ctx.SESS=[loggedThursday()];
+    assert.equal((await ask({exercise:press})).pending,true);
+    assert.equal((await offered[0].apply()).ok,true);
+    ctx.trainingDate=()=>new Date(2026,11,27);
+    ctx.SESS[0].exercises[1]={exId:slug(press),...change};
+    assert.equal((await ask({fromDay:"Saturday"})).ok,false);
+    assert.equal(offered.length,1);
+  }
+});

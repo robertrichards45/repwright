@@ -144,3 +144,30 @@ test("coachToolQueue executes 26 consecutive modifications without dropping or s
   const executed = posts.filter(p => /^Executed \d+$/.test(p.content));
   assert.equal(executed.length, 26);
 });
+
+test("a routine action can never auto-confirm a later plan review while chat is persisting",async()=>{
+  for(const cancelled of [false,true]){
+    const {ctx}=buildConfirmationHarness(), applied=[];
+    ctx.coachAutoApplies=p=>p.routine===true;
+    const post=ctx.coachPost;
+    let release;
+    const wait=new Promise(resolve=>{release=resolve;});
+    ctx.coachPost=async(q,text,extra)=>{
+      await post(q,text,extra);
+      if(extra?.change?.title==="Rest timer")await wait;
+    };
+    const run=label=>async()=>{applied.push(label);return {ok:true,message:"Saved "+label};};
+    const pending=ctx.offerCoachChange("timer",{title:"Rest timer",routine:true},run("timer"));
+    const timer=ctx.CHAT[0].change;
+    await ctx.offerCoachChange("makeup",{title:"Move workout",major:true},run("plan"));
+    const plan=ctx.CHAT[1].change;
+    if(cancelled)await ctx.cancelCoachChange(timer.id);
+    release();
+    await pending;
+    assert.deepEqual(applied,cancelled?[]:["timer"]);
+    assert.equal(timer.status,cancelled?"cancelled":"saved");
+    assert.equal(plan.status,"pending");
+    assert.equal((await ctx.confirmCoachChange(plan.id)).ok,true);
+    assert.deepEqual(applied,cancelled?["plan"]:["timer","plan"]);
+  }
+});

@@ -75,3 +75,9 @@ The consolidated status is maintained in [`BEYONDREP_MASTER_CONTEXT.md`](BEYONDR
 - Scheduled starts copy the original date and exercise ID into the workout. Coach checks same-program records during review and again at write time, even after a calendar edit. A saved full makeup also suppresses the original missed-day reminder. Existing history without this link is left unchanged.
 - When the workout saved unfinished exercise names, Coach uses those names and explicit skips to identify the remaining movement. Conflicting records require clarification.
 - All 39 plan-editor tests passed separately in America/New_York, America/Los_Angeles and Pacific/Auckland. These are local checks with simulated storage and UI.
+
+### 2026-12-27 — Retry missed makeups and isolate automatic approvals (PR #1262)
+
+- Coach can propose a new free date for a missed makeup, including just the remaining lift after a partial workout. The review keeps the earlier days intact, rechecks their history during approval and verifies the saved source date and exercise. A conflicting late log blocks the retry.
+- An automatic routine change now confirms only its own review ID and handler. A pending plan review cannot inherit the automatic confirmation while chat persistence yields. Cancellation is covered.
+- Local simulations include 45 plan-editor tests in three time zones and 500 interleaved routine/review scenarios. No physical device, live model or deployment verification is implied.
