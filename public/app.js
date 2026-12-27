@@ -24591,8 +24591,12 @@ function coachWorkoutAwareness(lookaheadDays=7){
     return W.buildAwareness({
       program:p, sessions:SESS, active:ACTIVE, todayDate:trainingDate(),
       ymdFn:ymd, addDaysFn:addDays, plannedOnFn:coachPlannedOn,
+      sessionDayFn:typeof workoutRecordDay==="function"?workoutRecordDay:null,
       resolveName:it=>exOf(it.exId)?.n||it.n||it.ex||"Exercise",
-      dismissedDates:S.dismissedWorkoutDates||{}, lookbackDays:10, lookaheadDays
+      dismissedDates:S.dismissedWorkoutDates||{},
+      missedDismissed:S.missedDismissed||{},
+      planActivatedOn:S.planActivatedOn?.[p.id]||"",
+      lookbackDays:10, lookaheadDays
     });
   }catch{return null;}
 }

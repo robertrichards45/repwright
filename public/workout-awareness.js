@@ -237,16 +237,24 @@
     ymdFn,
     addDaysFn,
     plannedOnFn,
+    sessionDayFn = null,
     resolveName = null,
     dismissedDates = {},
+    missedDismissed = null,
+    planActivatedOn = "",
     lookbackDays = 10,
     lookaheadDays = 7,
   } = {}) {
     const toYmd = typeof ymdFn === "function" ? ymdFn : (d => d.toISOString().slice(0, 10));
     const plusDays = typeof addDaysFn === "function" ? addDaysFn : ((d, n) => new Date(d.getTime() + n * 86400000));
     const todayYmd = toYmd(todayDate);
+    const mondayKeyOf = d => {
+      const offset = (d.getDay() + 6) % 7;
+      return toYmd(plusDays(d, -offset));
+    };
 
-    // Index unique sessions by workout date so duplicate completion never occurs.
+    // Index unique sessions by logical workout date (respecting shift rollover when sessionDayFn is provided)
+    // so duplicate completion never occurs and post-midnight sessions land on the right training day.
     const byDate = new Map();
     const seenIds = new Set();
     for (const s of (Array.isArray(sessions) ? sessions : [])) {
@@ -255,7 +263,8 @@
         if (seenIds.has(s.id)) continue;
         seenIds.add(s.id);
       }
-      const key = toYmd(new Date(s.start));
+      const key = typeof sessionDayFn === "function" ? sessionDayFn(s) : toYmd(new Date(s.start));
+      if (!key) continue;
       if (!byDate.has(key)) byDate.set(key, []);
       byDate.get(key).push(s);
     }
@@ -268,6 +277,9 @@
       const weekday = DOW[dow];
       const o = program && typeof plannedOnFn === "function" ? plannedOnFn(program, d) : null;
       const plannedDay = o?.day ? { ...o.day, programId: program?.id } : null;
+      const weekDismissed = missedDismissed && typeof missedDismissed === "object" ? missedDismissed[mondayKeyOf(d)] : null;
+      const dismissedByWeek = Array.isArray(weekDismissed) && weekDismissed.includes(dow);
+      const beforeActivation = Boolean(planActivatedOn && dateStr < planActivatedOn);
       const rec = reconcileDay({
         date: dateStr,
         weekday,
@@ -277,7 +289,7 @@
         sessionsOnDay: byDate.get(dateStr) || [],
         activeWorkout: offset === 0 ? active : null,
         todayYmd,
-        isDismissed: !!dismissedDates?.[dateStr],
+        isDismissed: Boolean(dismissedDates?.[dateStr] || dismissedByWeek || beforeActivation),
         resolveName,
       });
       days.push(rec);
@@ -292,7 +304,10 @@
       outstanding: outstanding.map(r => ({
         date: r.date,
         weekday: r.weekday,
+        day: r.weekday,
+        dow: r.dow,
         status: r.status,
+        name: r.planned?.name,
         missedWorkout: r.planned?.name,
         actualDone: r.actual.map(a => a.name),
         unfinishedExercises: r.unfinishedExercises,
