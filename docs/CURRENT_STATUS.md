@@ -88,3 +88,9 @@ The consolidated status is maintained in [`BEYONDREP_MASTER_CONTEXT.md`](BEYONDR
 - Program readback uses the time left in the confirmation deadline. Another confirmation cannot start while verification is outstanding. A timed-out readback stays unverified, even if the database later returns the expected plan.
 - When an old batch expires, new requests keep their place behind an active write and stale queued steps are discarded with a notice.
 - Local checks include seven new lifecycle tests and a separate simulated run of 500 batches with 14,550 requested steps, including deliberate cancellations, readback failures and duplicate confirmations. This exercised the queue with stubbed tool outcomes, without real user data or paid models.
+
+### 2026-12-27 — Requests received during a Coach save or Undo (PR #1262)
+
+- New queued requests wait for the save or Undo that received them. Successful completion releases them in order. Failed verification removes waiting requests with a notice so they cannot run on a later turn.
+- While a timed-out write is still settling, Coach declines new queued actions and Undo without storing them for replay. Queue ownership is set before asynchronous capacity warnings.
+- Five lifecycle tests cover these paths. An additional local simulation covered 500 overlapping batches with 30,800 requested steps, including failed saves, failed undos and requests over the 128-action limit. The simulation used stubbed tools and storage.

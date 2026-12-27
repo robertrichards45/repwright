@@ -24025,6 +24025,20 @@ async function coachWriteNutritionTargets(expected,next){
 // An action that waits for a yes holds the rest until it's confirmed or cancelled, so each "yes" answers one review.
 let coachConfirmInFlight=null;
 let coachToolQueue=null;
+function coachWriteReconciling(){
+  return typeof coachConfirmInFlight!=="undefined" && coachConfirmInFlight?.timedOut && !coachConfirmInFlight.settled;
+}
+// Only the operation that held up these new requests may release them.
+// A failed prerequisite must not leave work for an unrelated later turn.
+function finishWaitingCoachQueue(owner,ok){
+  if(!coachToolQueue || coachToolQueue.waitingFor!==owner || !owner)return null;
+  const waiting=coachToolQueue;
+  delete waiting.waitingFor;
+  if(!ok)coachToolQueue=null;
+  return waiting;
+}
+let coachWriteOwner=null;
+const coachWaitingStopped="I stopped the waiting requests. Please repeat any changes you still want.";
 async function coachRunToolAction(c){
   if(c.tool==="food_log")await coachToolFoodLog(c);
   else if(c.tool==="setting")await coachToolSetting(c);
@@ -24050,6 +24064,10 @@ const coachQueueExpiryNotice="The earlier request expired. Its remaining steps w
 async function coachRunToolActions(calls){
   const incoming=calls.filter(c=>c.tool!=="read");
   if(!incoming.length)return;
+  if(coachWriteReconciling()){
+    await coachPost(null,"The previous change is still finishing. I didn’t run or queue this request. Check the workout before asking again.");
+    return;
+  }
   let expired=false;
   if(coachToolQueue && coachQueueExpired(coachToolQueue)){
     // Preserve the current drain owner. Retire only the unstarted tail so a
@@ -24059,23 +24077,19 @@ async function coachRunToolActions(calls){
     coachToolQueue.at=Date.now();
     coachToolQueue.rejected=0;
   }
-  if(coachToolQueue){
-    const room=Math.max(0,COACH_ACTION_QUEUE_MAX-coachToolQueue.rest.length);
-    coachToolQueue.rest.push(...incoming.slice(0,room));
-    if(incoming.length>room){
-      coachToolQueue.rejected=(coachToolQueue.rejected||0)+(incoming.length-room);
-      try{noteIncident("coach.action_queue_full",{op:"coach.tool.queue",outcome:"rejected",cause:"capacity",class:"confirmed",detail:`${incoming.length-room} action(s) were not accepted`});}catch{}
-      await coachPost(null,"I’m still processing the earlier changes. Some later requests were not saved; please repeat them after the pending changes finish.");
-    }
-  }else{
-    coachToolQueue={rest:incoming.slice(0,COACH_ACTION_QUEUE_MAX),at:Date.now(),draining:false,rejected:Math.max(0,incoming.length-COACH_ACTION_QUEUE_MAX)};
-    if(incoming.length>COACH_ACTION_QUEUE_MAX){
-      try{noteIncident("coach.action_queue_full",{op:"coach.tool.queue",outcome:"rejected",cause:"capacity",class:"confirmed",detail:`${incoming.length-COACH_ACTION_QUEUE_MAX} action(s) were not accepted`});}catch{}
-      await coachPost(null,"I’m still processing the earlier changes. Some later requests were not saved; please repeat them after the pending changes finish.");
-    }
+  const queue=coachToolQueue ||= {rest:[],at:Date.now(),draining:false,rejected:0};
+  const room=Math.max(0,COACH_ACTION_QUEUE_MAX-queue.rest.length);
+  queue.rest.push(...incoming.slice(0,room));
+  // Bind the batch before posting any asynchronous warning. A save can
+  // finish while chat is persisting, including a failed or cancelled save.
+  if(coachWriteOwner)queue.waitingFor=coachWriteOwner;
+  if(incoming.length>room){
+    queue.rejected=(queue.rejected||0)+(incoming.length-room);
+    try{noteIncident("coach.action_queue_full",{op:"coach.tool.queue",outcome:"rejected",cause:"capacity",class:"confirmed",detail:`${incoming.length-room} action(s) were not accepted`});}catch{}
+    await coachPost(null,"I’m still processing the earlier changes. Some later requests were not saved. Please repeat them after the pending changes finish.");
   }
   if(expired)await coachPost(null,coachQueueExpiryNotice);
-  await coachRunToolNext();
+  if(coachToolQueue===queue)await coachRunToolNext();
 }
 async function coachRunToolNext(){
   const q=coachToolQueue;
@@ -24090,7 +24104,7 @@ async function coachRunToolNext(){
         await coachPost(null,coachQueueExpiryNotice);
         return;
       }
-      if(typeof coachChangeBusy!=="undefined" && coachChangeBusy)return;
+      if(q.waitingFor || coachWriteReconciling() || (typeof coachChangeBusy!=="undefined" && coachChangeBusy))return;
       if(pendingCoachChange()||coachChangeQuestion)return;
       const step=q.rest.shift();
       try{
@@ -25041,10 +25055,11 @@ async function confirmCoachChangeOnce(id, trusted=false) {
   const abortController = typeof AbortController === "function" ? new AbortController() : null;
   const inFlight = { id, correlationId, settled: false, timedOut: false, at: approvedAt };
   coachConfirmInFlight = inFlight;
+  coachWriteOwner=inFlight;
   coachChangeBusy = true;
   message.change.status = "saving";
   if (route() === "coach") render();
-  let result, timeoutId;
+  let result, timeoutId, waiting;
   const applyPromise = Promise.resolve().then(() => handler.apply(id, { correlationId, signal: abortController?.signal }));
   applyPromise.then(
     lateResult => {
@@ -25118,8 +25133,12 @@ async function confirmCoachChangeOnce(id, trusted=false) {
       }
     }
   } finally {
+    waiting=finishWaitingCoachQueue(inFlight,result?.ok===true);
+    coachWriteOwner=null;
     coachChangeBusy=false;
   }
+  if(waiting && !result?.ok && waiting.rest.length)
+    result={...result,message:(result?.message||"I couldn’t verify the change.")+" "+coachWaitingStopped};
   if (result?.ok) {
     timing.verifyEndAt = Date.now();
     timing.totalMs = timing.verifyEndAt - timing.approvedAt;
@@ -25136,6 +25155,8 @@ async function confirmCoachChangeOnce(id, trusted=false) {
     record(["program","active","activeGym"].includes(result.undo?.type)?"saved and verified":"heard",result.message);
     result.after?.();
     render();
+    // Watch approvals can call this function directly, without the chat wrapper.
+    if(waiting && coachToolQueue===waiting)await coachRunToolNext();
   } else {
     if(result?.reason==="unverified"||result?.reason==="timeout"){
       timing.verifyEndAt = Date.now();
@@ -25198,11 +25219,20 @@ async function cancelCoachChangeOnce(id) {
 async function undoCoachChange(id) {
   const message = CHAT.find(m => m.change?.id === id), undo = message?.change?.undo;
   if (!undo || message.change.status !== "saved" || coachChangeBusy) return;
+  if(coachWriteReconciling())return coachPost(null,"The previous change is still finishing. I didn’t undo anything. Check the workout before trying again.");
+  const owner={};
+  coachWriteOwner=owner;
   coachChangeBusy = true;
-  let result;
+  let result,waiting;
   try { result = await COACH_UNDO[undo.type]?.(undo) ?? {ok:false, message:"This change can’t be undone from Coach."}; }
   catch { result = {ok:false, message:"The undo couldn’t be written on this device."}; }
-  finally { coachChangeBusy = false; }
+  finally {
+    waiting=finishWaitingCoachQueue(owner,result?.ok===true);
+    coachWriteOwner=null;
+    coachChangeBusy=false;
+  }
+  if(waiting && !result.ok && waiting.rest.length)
+    result={...result,message:(result.message||"I couldn’t verify Undo.")+" "+coachWaitingStopped};
   if(result.reason==="unverified"){
     message.change.status="unverified";
     delete message.change.undo;
@@ -25211,6 +25241,7 @@ async function undoCoachChange(id) {
   }
   if (result.ok) { message.change.status = "undone"; delete message.change.undo; }
   await coachPost(null, result.ok ? "Undone. " + (result.message || "Everything is back the way it was.") : "Nothing was undone. " + result.message);
+  if(result.ok && waiting && coachToolQueue===waiting)await coachRunToolNext();
 }
 
 // ---- validated writers (existing functions underneath) ----

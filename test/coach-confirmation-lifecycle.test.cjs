@@ -292,3 +292,99 @@ test("duplicate taps during a successful save cannot run the second action early
   await first;
   assert.deepEqual(executed,["start","finish","next"]);
 });
+
+function overlappingSaveHarness(){
+  const h=queuedReviewHarness(), {ctx}=h;
+  vm.runInContext(extractRange(appJs,"async function undoCoachChange(id)","// ---- validated writers"),ctx);
+  let finish;
+  const writing=new Promise(resolve=>{finish=resolve;});
+  ctx.COACH_UNDO={active:async()=>writing};
+  const send=step=>ctx.coachRunToolActions([{tool:"timer",step}]);
+  return {...h,finish,writing,send};
+}
+
+test("an instruction arriving during a failed save never replays with the next request",async()=>{
+  for(const result of [{ok:false,reason:"unverified"},{ok:false,stale:true},{ok:true,message:"Saved"}]){
+    const {ctx,finish,writing,send,executed,posts}=overlappingSaveHarness();
+    await ctx.offerCoachChange(null,{title:"Swap lift"},async()=>writing);
+    const saving=ctx.confirmCoachChange(ctx.CHAT[0].change.id);
+    await send("during");
+    assert.deepEqual(executed,[]);
+    finish(result);
+    await saving;
+    assert.equal(ctx.ctxGetQueue(),null);
+    if(!result.ok)assert.ok(posts.some(p=>/waiting|queued/i.test(p.content)));
+    await send("fresh");
+    assert.deepEqual(executed,result.ok?["during","fresh"]:["fresh"]);
+  }
+});
+
+test("a timed-out write bars tool mutations and undo until settlement, without replay",async()=>{
+  const {ctx,finish,writing,send,executed,posts}=overlappingSaveHarness();
+  ctx.COACH_UNDO.active=async()=>{executed.push("undo");return {ok:true};};
+  ctx.CHAT.push({change:{id:"old",status:"saved",undo:{type:"active"}}});
+  await ctx.offerCoachChange(null,{title:"Swap lift"},async()=>writing);
+  const saving=ctx.confirmCoachChange(ctx.CHAT.at(-1).change.id);
+  await send("during");
+  assert.equal((await saving).reason,"timeout");
+  await send("blocked");
+  await ctx.undoCoachChange("old");
+  assert.deepEqual(executed,[]);
+  assert.equal(ctx.ctxGetQueue(),null);
+  assert.ok(posts.some(p=>/still finishing|still saving/i.test(p.content)));
+  finish({ok:true});
+  await new Promise(resolve=>setImmediate(resolve));
+  await send("fresh");
+  await ctx.undoCoachChange("old");
+  assert.deepEqual(executed,["fresh","undo"]);
+});
+
+test("a request during Undo resumes once on success or stops with notice on failure",async()=>{
+  for(const result of [{ok:true},{ok:false},{ok:false,reason:"unverified"}]){
+    const {ctx,finish,send,executed,posts}=overlappingSaveHarness();
+    ctx.CHAT.push({change:{id:"old",status:"saved",undo:{type:"active"}}});
+    const undoing=ctx.undoCoachChange("old");
+    await send("during");
+    assert.deepEqual(executed,[]);
+    finish(result);
+    await undoing;
+    assert.equal(ctx.ctxGetQueue(),null);
+    assert.deepEqual(executed,result.ok?["during"]:[]);
+    if(!result.ok)assert.ok(posts.some(p=>/waiting|queued/i.test(p.content)));
+    await send("fresh");
+    assert.deepEqual(executed,result.ok?["during","fresh"]:["fresh"]);
+  }
+});
+
+test("a delayed capacity warning cannot release a batch after its prerequisite failed",async()=>{
+  const {ctx,finish,writing,executed}=overlappingSaveHarness();
+  let release;
+  const warning=new Promise(resolve=>{release=resolve;});
+  const post=ctx.coachPost;
+  ctx.coachPost=async(q,text,extra)=>{
+    if(text?.includes("Some later requests"))await warning;
+    return post(q,text,extra);
+  };
+  await ctx.offerCoachChange(null,{title:"Move workout"},async()=>writing);
+  const saving=ctx.confirmCoachChange(ctx.CHAT[0].change.id);
+  const batch=ctx.coachRunToolActions(Array.from({length:129},(_,step)=>({tool:"timer",step})));
+  finish({ok:false,reason:"unverified"});
+  await saving;
+  release();
+  await batch;
+  assert.equal(executed.length,0);
+  assert.equal(ctx.ctxGetQueue(),null);
+});
+
+test("direct confirmation drains new requests once, in order, only after save",async()=>{
+  const {ctx,finish,writing,send,executed}=overlappingSaveHarness();
+  await ctx.offerCoachChange(null,{title:"Move workout"},async()=>writing);
+  const saving=ctx.confirmCoachChangeOnce(ctx.CHAT[0].change.id,true);
+  await send("first");
+  await send("second");
+  assert.deepEqual(executed,[]);
+  finish({ok:true,message:"Saved"});
+  await saving;
+  assert.deepEqual(executed,["first","second"]);
+  assert.equal(ctx.ctxGetQueue(),null);
+});
