@@ -208,3 +208,132 @@ test("typed chat reads every tool in the shared registry, so a new tool's calls 
   const decl = src.slice(src.indexOf("const COACH_TOOL_NAMES=new Set("), src.indexOf("let coachFocusState"));
   assert.match(decl, /\.\.\.\(window\.RWCoachUnifiedTools\?\.UNIFIED_REALTIME_TOOLS\|\|\[\]\)\.map\(t=>String\(t\.name\|\|""\)\.replace\(\/\^beyondrep_\/,""\)\)/);
 });
+
+function makeupFixture() {
+  const fixture=executor(), {ctx,src,offered}=fixture;
+  const part=(a,b)=>src.slice(src.indexOf(a),src.indexOf(b,src.indexOf(a)));
+  Object.assign(ctx,{S:{startDate:"2026-12-07"},trainingDate:()=>new Date(2026,11,26),
+    window:{RWCoachUnifiedTools:T},trainingDay:d=>d.toISOString().slice(0,10),
+    offerCoachChange:async(_,meta,apply)=>offered.push({...meta,apply})});
+  vm.runInContext([part("const pad = n =>","const trainingDate="),part("const parseYmd =","const DOW ="),
+    part("const calendarDay =","const isLift ="),part("function coachMakeupPlan(","async function coachPlanEdit("),
+    part("async function coachExecuteUnifiedTool(","const COACH_READS")].join("\n"),ctx);
+  const save=ctx.coachProgramWrite;
+  ctx.coachProgramWrite=(...args)=>args[4].matchesOccurrence(ctx.prog(),ctx.S,ctx.SESS,ctx.ACTIVE)
+    ? save(...args) : {ok:false,stale:true};
+  fixture.ask=opts=>ctx.coachExecuteUnifiedTool("beyondrep_schedule",{action:"missed",fromDay:"Thursday",toDay:"next_free",...opts});
+  return fixture;
+}
+const press="Leg press — standard stance";
+const loggedThursday=()=>({programId:"mine",wk:3,dow:4,exercises:[
+  {exId:slug("Conventional deadlift"),sets:[{done:true}]},{exId:slug(press),skipped:true,sets:[]}]});
+
+test("make up the lift left out on Thursday on the first free day, with review, readback and no change to logged work",async()=>{
+  const {ctx,store,offered,ask,writes}=makeupFixture();
+  ctx.SESS.push(loggedThursday());
+  const original=plain(store.mine);
+  const out=await ask({exercise:press});
+  assert.equal(out.pending,true,out.text);
+  assert.match(out.text,/Saturday 2026-12-26/);
+  assert.equal(writes.length,0);
+  assert.deepEqual(store.mine,original);
+  assert.match(offered[0].reason,/Thursday 2026-12-24/);
+  const saved=await offered[0].apply();
+  assert.equal(saved.ok,true,saved.message);
+  assert.equal(saved.undo.type,"program");
+  assert.deepEqual(dayAt(store.mine,3,6).items,[dayAt(original,3,4).items[2]]);
+  assert.deepEqual(ctx.SESS,[loggedThursday()]);
+  for (let w=1;w<=8;w++) for(let d=0;d<7;d++) if(w!==3 || d!==6)
+    assert.deepEqual(dayAt(store.mine,w,d),dayAt(original,w,d));
+  assert.equal((await ask({exercise:press,toDay:"Sunday"})).ok,false);
+  assert.equal(writes.length,1);
+});
+
+test("whole unlogged workout crosses calendar week to an explicitly free Thursday, once",async()=>{
+  const {store,offered,ask}=makeupFixture();
+  blockAt(store.mine,4).days=blockAt(store.mine,4).days.filter(d=>d.dow!==4);
+  const out=await ask({fromDay:"Friday",toDay:"Thursday",scope:"week"});
+  assert.equal(out.pending,true,out.text);
+  assert.match(out.text,/Thursday 2026-12-31/);
+  assert.equal((await offered[0].apply()).ok,true);
+  assert.deepEqual(dayAt(store.mine,4,4).items,dayAt(fiveDay(),3,5).items);
+  assert.equal(dayAt(store.mine,3,4),null);
+  assert.equal((await ask({fromDay:"Friday",toDay:"Sunday"})).ok,false);
+});
+
+test("makeups reject invalid scope, past or occupied dates, unavailable equipment, completed work and pain",async()=>{
+  for(const args of [{scope:"program"},{exercise:"Unknown lift"},{exercise:" "},{exercise:"<>"},{exerciseName:"Unknown"},{exercise:press,action:"move_day"},
+    {exercise:press,choice:"skip"},{toDay:"Monday"},{toDay:"2026-12-25"},{toDay:"Thursdayish"}]){
+    const {ask,offered}=makeupFixture();
+    assert.equal((await ask(args)).ok,false,JSON.stringify(args));assert.equal(offered.length,0);
+  }
+  const {ctx,ask,offered}=makeupFixture();
+  const log=loggedThursday();ctx.SESS.push(log);
+  assert.equal((await ask({})).ok,false);
+  assert.equal((await ask({exercise:"Conventional deadlift"})).ok,false);
+  log.exercises[1].skipped="pain";
+  assert.equal((await ask({exercise:press})).ok,false);
+  ctx.SESS=[];ctx.coachPlanMovementIssue=()=>"Equipment unavailable";
+  assert.equal((await ask({exercise:press})).ok,false);
+  assert.equal(offered.length,0);
+});
+
+test("stale makeup approval cannot bypass changes to the log, active workout or calendar",async()=>{
+  for(const change of [ctx=>ctx.SESS.push(loggedThursday()),ctx=>ctx.ACTIVE={programId:"mine",wk:3,dow:6},
+    ctx=>ctx.S.dayOverrides={"2026-12-26":{type:"rest"}},ctx=>ctx.SESS.push({start:Date.UTC(2026,11,26,12)})]){
+    const {ctx,ask,offered,writes}=makeupFixture();
+    assert.equal((await ask({exercise:press})).pending,true);
+    change(ctx);
+    assert.equal((await offered[0].apply()).stale,true);
+    assert.equal(writes.length,0);
+  }
+});
+
+test("Saturday to Thursday uses the next dated move review and refuses an occupied Thursday",async()=>{
+  const {ctx,src,store}=makeupFixture();
+  const reviews=[];
+  const block=blockAt(store.mine,3);
+  block.days.push({...plain(dayAt(store.mine,3,5)),dow:6});
+  const before=plain(store.mine);
+  Object.assign(ctx,{coachRunScheduleRoute:()=>assert.fail("should not move inside the old week"),
+    openMoveToday:date=>reviews.push(date)});
+  vm.runInContext(src.slice(src.indexOf("function nextPlanned("),src.indexOf("let scheduleWrite="))+
+    src.slice(src.indexOf("function eligibleMoveDates("),src.indexOf("async function changeToday(")),ctx);
+  const ask=()=>ctx.coachExecuteUnifiedTool("schedule",{action:"move_day",fromDay:"today",toDay:"Thursday"});
+  assert.equal((await ask()).ok,false);
+  assert.deepEqual(reviews,[]);
+  assert.deepEqual(store.mine,before);
+  block.days=block.days.filter(d=>d.dow!==4);
+  const out=await ask();
+  assert.equal(out.needsInput,true,out.text);
+  assert.equal(out.saved,false);
+  assert.deepEqual(reviews,["2026-12-31"]);
+});
+
+test("Coach can identify a single unlogged movement from Thursday but cannot guess between two",async()=>{
+  const {ctx,ask,offered,store}=makeupFixture();
+  const log=loggedThursday();
+  ctx.SESS=[log];
+  blockAt(store.mine,3).days.push({dow:6,name:"Rest",items:[]});
+  log.exercises.pop(); // finishing a workout omits untouched items from history
+  const done=log.exercises.pop();
+  assert.equal((await ask({exercise:"only_missed"})).ok,false);
+  assert.equal(offered.length,0);
+  log.exercises.push(done);
+  const review=await ask({exercise:"only_missed"});
+  assert.equal(review.pending,true,review.text);
+  assert.match(review.text,/Leg press/);
+  assert.doesNotMatch(review.text,/deadlift/);
+  assert.equal((await offered[0].apply()).ok,true);
+  assert.deepEqual(dayAt(store.mine,3,6).items,[dayAt(fiveDay(),3,4).items[2]]);
+});
+
+test("a short movement name can target a unique variant, and a blocked Saturday moves the proposal to Sunday",async()=>{
+  const {ctx,ask,offered}=makeupFixture();
+  ctx.S.dayOverrides={"2026-12-26":{type:"rest"}};
+  ctx.SESS=[loggedThursday()];
+  const review=await ask({exercise:"Leg press"});
+  assert.equal(review.pending,true,review.text);
+  assert.match(review.text,/Sunday 2026-12-27/);
+  assert.equal(offered.length,1);
+});

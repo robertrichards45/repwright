@@ -1318,7 +1318,10 @@ function createRepairPipeline(dir, {
         }
       }
     }
-    save();
+    if (!save() && !autoDispatch && !duplicate) {
+      delete s.jobs[id];
+      return {ok:false,status:503,error:"Could not save the repair queue. Retry after storage recovers."};
+    }
     return {
       ok: true,
       duplicate,

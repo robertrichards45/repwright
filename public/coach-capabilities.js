@@ -49,7 +49,7 @@
     C("program.deload_week", "Program", "Make one week of the program a lighter deload week", {read:true, write:true, verify:true, undo:true, via:"tool:schedule", risk:"confirm", example:"make next week a deload"}),
     C("program.rest_days", "Program", "Name the rest weekdays; the other weekdays become the training days from next week", {read:true, write:true, verify:true, undo:true, via:"tool:schedule", risk:"confirm", example:"make Wednesday and Sunday my rest days"}),
     C("program.shift_days", "Program", "Move every planned workout one or two days later or earlier from next week", {read:true, write:true, verify:true, undo:true, via:"tool:schedule", risk:"confirm", example:"move all my workouts one day later"}),
-    C("program.missed", "Program", "Handle a missed workout (do it today or skip)", {read:true, write:true, verify:true, via:"tool:schedule", risk:"confirm", status:"supported", example:"I missed yesterday's workout"}),
+    C("program.missed", "Program", "Review a missed workout or schedule a missed exercise or session on an open day", {read:true, write:true, verify:true, via:"tool:schedule", risk:"confirm", status:"supported", example:"I missed yesterday's workout"}),
     // History and progress
     C("history.view", "History", "Past workouts by date or exercise", {read:true, via:"read:history"}),
     C("history.progress", "History", "Progress and bests for an exercise", {read:true, via:"read:exercise"}),

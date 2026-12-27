@@ -37,3 +37,10 @@ The consolidated status is maintained in [`BEYONDREP_MASTER_CONTEXT.md`](BEYONDR
     2. Fixed Watch HealthKit ownership (`watchOwned: true` persisted on `ACTIVE` in `startWorkoutFromWatch` and `applyWatchAction`, checked in `saveWorkoutToHealth`) so Watch-started/controlled workouts defer HealthKit save even when the iPhone was locked without `watchHr` (10/10 `test/watch-architecture-e2e.test.cjs` pass).
     3. Verified local `npm test`: **12/12 autonomous + 1,707/1,708 product** (only Windows failure is CRLF `docs/EXERCISE_DEMO_COVERAGE.md` check already fixed in `#1215`), `release-gate.cjs` (`ok: true`), `check-ios-bridge.cjs` (`95/95`), and `nl-architecture/check.cjs` (`1,474 legacy, 0 new`).
   - **Remaining external/owner blockers:** `#1187` (`GH_REPAIR_TOKEN` secret in GitHub Actions), `#1019` (physical iPhone/Watch/StoreKit acceptance + Railway/ASC env/agreement config), and merging `#1215`/`#1216`/`#1218`/`#1219` past the `webkit` path-filter branch-protection rule.
+
+## 2026-12-27 · Coach scheduling and Support triage candidate
+
+- A one-time move from today to a weekday across a week boundary now opens the existing dated review for the upcoming day. Occupied destinations remain protected.
+- The shared schedule tool can propose a makeup for a missed session or one missed exercise. A named source uses the previous weekday or an explicit date. Without a source it searches the previous seven training days. Automatic scheduling checks today and the following six days. A single unnamed exercise requires unambiguous evidence from a partially logged session. The original log stays intact.
+- Auto Repair shows recent reports awaiting owner review. In Support, choose Review for repair and write a separate reproduction. Confirming queues a job for normal triage and dispatch. Support text and diagnostics stay private. Keep the ticket open until independently verified.
+- Local tests cover the tool executor with simulated storage, owner HTTP authorization, queue persistence and mock dispatch. Live model choice, device behavior, remote dispatch and deployment remain unverified.

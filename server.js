@@ -679,6 +679,31 @@ const server = http.createServer(async (req, res) => {
       if (p === "/api/owner/feedback" && req.method === "GET") {
         return send(res, 200, {enabled:FEEDBACK.enabled, items:FEEDBACK.list(q)}, undefined, noStore);
       }
+      // A support ticket is private evidence, never an agent instruction. Only a
+      // separately authored owner reproduction can enter the normal dispatch queue.
+      if (p === "/api/owner/feedback/repair" && req.method === "POST") {
+        let body;
+        try { body = await readBody(req, 6000); } catch { return send(res, 400, {error:"Invalid repair request."}); }
+        const ticket = FEEDBACK.list({limit:500}).find(t=>t.receivedId && t.receivedId===body?.receipt);
+        if (!ticket) return send(res, 404, {error:"Report unavailable. Refresh Support."});
+        if (!["open","triaged"].includes(ticket.status) || ["idea","subscription"].includes(ticket.category))
+          return send(res, 409, {error:"This ticket is not open for software repair."});
+        const summary = typeof body.summary==="string" ? body.summary.trim() : "";
+        const privacy = require("./public/problem-report");
+        if (body.confirmed!==true || summary.length<12 || summary.length>800 || privacy.hasCredentialLikeText(summary) ||
+            privacy.redact(summary)!==summary || (ticket.description && summary.includes(ticket.description)))
+          return send(res, 400, {error:"Write a separate reproduction without customer text, contact details or credentials, then confirm."});
+        const jobId = "support."+ticket.receivedId;
+        const existing = REPAIR_PIPELINE.summary().jobs.find(j=>j.id===jobId);
+        if (existing) return send(res, 200, {ok:true, duplicate:true, jobId, state:existing.state}, undefined, noStore);
+        const category = {command:"coach",guidance:"coach",wake:"coach",audio:"music",data:"workout"}[ticket.category] || "other";
+        // Enqueue synchronously before any dispatch. Retrying this receipt must not
+        // dispatch twice, mark the ticket resolved or bypass the existing limits.
+        const r = await REPAIR_PIPELINE.submitDeveloperIssue({jobId, category, confirmed:true,
+          title:"Support defect in "+category+" · "+ticket.receivedId.slice(0,8), description:summary}, {autoDispatch:false});
+        if (!r.ok) return send(res, r.status || 500, {error:r.error}, undefined, noStore);
+        return send(res, 200, {ok:true, jobId, state:r.state, duplicate:r.duplicate}, undefined, noStore);
+      }
       if (p === "/api/owner/feedback/status" && req.method === "POST") {
         let body; try { body = await readBody(req, 4000); } catch { return send(res, 400, {error:"Invalid request."}); }
         const r = await FEEDBACK.setStatus(body?.id, body?.status, body?.note || "");

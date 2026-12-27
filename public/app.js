@@ -14210,9 +14210,9 @@ async function sendReport(id, retry = false) {
   } catch { outcome = "failed"; }
   delete item.sending;
   item.status = outcome; item.tried = Date.now();
-  if (outcome === "sent") item.sentAt = Date.now();
+  if (outcome === "sent") { item.sentAt = Date.now(); ownerOpsExtra.feedback = ownerOpsExtra.commandCenter = null; }
   await saveState();
-  toast(outcome === "sent" ? "Report sent. Thank you." : outcome === "not_collected" ? "This server isn’t collecting reports yet. Your report is saved; you can share it from Help & status."
+  toast(outcome === "sent" ? "Report sent to Support for review. Thank you." : outcome === "not_collected" ? "This server isn’t collecting reports yet. Your report is saved; you can share it from Help & status."
     : outcome === "invalid" ? "The report couldn’t be accepted. Edit it and try again." : retry ? "Still couldn’t send. It will retry when you’re online." : "Saved. BeyondRep will send it when you’re back online.");
 }
 async function retryReports() {
@@ -15697,9 +15697,10 @@ VIEWS.owner.after = () => {
     runRepBtn.disabled = true;
     try {
       const res = await ownerFetch("api/owner/repairs/run", { method: "POST", body: "{}" });
-      ownerOpsExtra.repairs = null; ownerOpsExtra.automation = null;
+      ownerOpsExtra.commandCenter = ownerOpsExtra.repairs = ownerOpsExtra.automation = null;
       render();
-      toast(res.message ? `Triage complete. ${res.message}` : `Triage complete: ${res.dispatchedCount || 0} dispatched, ${res.reopenedCount || 0} reopened.`);
+      const sent=(res.dispatchedCount || 0)+(res.pending?.dispatchedCount || 0);
+      toast(`Triage complete. ${sent} dispatched, ${res.reopenedCount || 0} reopened. ${res.message || ""}`);
     } catch (e) { toast(`Repair run failed: ${e.message}`); }
     finally { runRepBtn.disabled = false; }
   };
@@ -15747,8 +15748,31 @@ VIEWS.owner.after = () => {
     try { await ownerFetch("api/owner/approvals/decide", {method:"POST", body:JSON.stringify({id:btn.dataset.ownerApr, decision:btn.dataset.dec})}); ownerOpsExtra.automation = null; render(); toast(`Recorded: ${btn.dataset.dec}.`); }
     catch (e) { toast(`Failed: ${e.message}`); }
   });
+  $$("[data-owner-fb-repair]").forEach(btn => btn.onclick = () => {
+    const receipt=btn.dataset.ownerFbRepair;
+    const dialog=sheet(`<h3>Queue a verified defect</h3>
+      <p>Only your new summary goes to repair agents and may appear on GitHub. Leave out personal data and the customer’s words.</p>
+      <form class="stack"><label class="f">Steps to reproduce and expected result<textarea required minlength="12" maxlength="800" rows="5"></textarea></label>
+      <label><input type="checkbox" required> I confirmed this defect and approve sending my summary for repair.</label>
+      <p role="status" class="small"></p><div class="row"><button type="submit" class="btn pri">Queue repair</button>
+      <button type="button" data-act="close" class="btn">Cancel</button></div></form>`);
+    const form=dialog.querySelector("form"), submit=form.querySelector('[type="submit"]');
+    form.onsubmit=async event=>{
+      event.preventDefault();
+      if (submit.disabled || !form.reportValidity()) return;
+      submit.disabled=true;
+      try {
+        const r=await ownerFetch("api/owner/feedback/repair",{method:"POST",body:JSON.stringify({
+          receipt,summary:form.querySelector("textarea").value.trim(),confirmed:form.querySelector("input").checked})});
+        if (dialog.isConnected) closeSheet();
+        ownerOpsExtra.commandCenter=ownerOpsExtra.repairs=ownerOpsExtra.automation=null;
+        render();
+        toast(r.duplicate ? "Already tracked in Auto Repair." : "Queued for repair. The support ticket remains open.");
+      } catch (e) { form.querySelector('[role="status"]').textContent=e.message; submit.disabled=false; }
+    };
+  });
   $$("[data-owner-fb-resolve]").forEach(btn => btn.onclick = async () => {
-    try { await ownerFetch("api/owner/feedback/status", {method:"POST", body:JSON.stringify({id:btn.dataset.ownerFbResolve, status:"resolved"})}); ownerOpsExtra.feedback = null; render(); toast("Ticket resolved."); }
+    try { await ownerFetch("api/owner/feedback/status", {method:"POST", body:JSON.stringify({id:btn.dataset.ownerFbResolve, status:"resolved"})}); ownerOpsExtra.commandCenter = ownerOpsExtra.feedback = null; render(); toast("Ticket resolved."); }
     catch (e) { toast(`Not saved: ${e.message}`); }
   });
   $$("[data-owner-dev-act]").forEach(btn => btn.onclick = async () => {
@@ -18775,7 +18799,7 @@ To move, swap or copy a WHOLE planned workout to another day, never rebuild it w
 To take a WHOLE workout off the schedule (make that day a rest day), use one operation on its own: {"op":"remove_day","day":"friday","scope":"week"}. "day" is a weekday, "today", "tomorrow" or a plan day name. Never do it by removing its exercises one by one. Removing the last working exercise of a day also makes it a rest day, with its warm-up.
 For a brand-new multi-week personalized program (new goals, frequency, duration, equipment, limitations, deloads, cardio, or starting over), call beyondrep_program_build (or use {"op":"new_plan","goal":"one goal id","weeks":4,"days":4,"minutes":60,"split":"auto","outcome":"their goals in their words"}). The app's Builder makes the full multi-week plan, shows a preview, and they save it for later or start it. Pass only what they actually told you; anything unsaid comes from their profile. For a plan for someone else (a spouse, a friend), set "forOther":true and ask that person's goal, experience, equipment and limitations in a natural conversation, one short question at a time, before calling it.
 \`\`\`
-Act like a real coach: if something important is unclear, ask one short question; once you know what they want, execute or propose it immediately via your \`beyondrep_*\` tools or a change block. Never tell them to rephrase, use exact names or make the change themselves; you have the names below and the app does the saving after they confirm. Goal ids: ${Object.keys(RW.FITNESS_GOALS).join(", ")}. Splits: ${premiumBridge?.programSplitOptions?.().map(([id,label])=>`${id} (${label})`).join(", ")||"auto, full, upperLower, ppl"}. Honor a requested or rejected split in new_plan / beyondrep_program_build. To add a new training or cardio day (e.g. a 6th day on Saturday with 20m elliptical and 15m bike) while keeping existing days intact, call \`beyondrep_schedule\` with \`action:"add_day"\`, \`toDay\`, \`scope\`, and \`exercises:[...]\`. Exercise names must be copied from the lists below or resolved from the exercise database. Don't copy a load to a different exercise. For a change to today's workout (open or not), use "scope":"today"; with no workout open it changes only today's planned workout. Changes to the plan never need a workout open. For the workout in progress, use "scope":"today" with replace, remove, add, order, move or prescribe (sets, reps, load, rest) operations, naming exercises exactly as in today's workout. If pain or warning symptoms are mentioned, give safety guidance and don't add load.${names}` : "You have full authorized control over BeyondRep through your native `beyondrep_*` tools. Use them directly when the athlete asks to create, edit, schedule, log, or configure anything in the app; the app confirms and verifies every change before saving.";
+Act like a real coach: if something important is unclear, ask one short question; once you know what they want, execute or propose it immediately via your \`beyondrep_*\` tools or a change block. Never tell them to rephrase, use exact names or make the change themselves; you have the names below and the app does the saving after they confirm. Goal ids: ${Object.keys(RW.FITNESS_GOALS).join(", ")}. Splits: ${premiumBridge?.programSplitOptions?.().map(([id,label])=>`${id} (${label})`).join(", ")||"auto, full, upperLower, ppl"}. Honor a requested or rejected split in new_plan / beyondrep_program_build. To add a new training or cardio day (e.g. a 6th day on Saturday with 20m elliptical and 15m bike) while keeping existing days intact, call \`beyondrep_schedule\` with \`action:"add_day"\`, \`toDay\`, \`scope\`, and \`exercises:[...]\`. For missed work, use beyondrep_schedule with action missed, fromDay and toDay. For one missed exercise, set exercise to its exact planned name or only_missed if unnamed. Use next_free as toDay when any open day works. Keep the original log intact. Exercise names must be copied from the lists below or resolved from the exercise database. Don't copy a load to a different exercise. For a change to today's workout (open or not), use "scope":"today"; with no workout open it changes only today's planned workout. Changes to the plan never need a workout open. For the workout in progress, use "scope":"today" with replace, remove, add, order, move or prescribe (sets, reps, load, rest) operations, naming exercises exactly as in today's workout. If pain or warning symptoms are mentioned, give safety guidance and don't add load.${names}` : "You have full authorized control over BeyondRep through your native `beyondrep_*` tools. Use them directly when the athlete asks to create, edit, schedule, log, or configure anything in the app; the app confirms and verifies every change before saving.";
 }
 // A small, always-present picture of the rest of the app, so everyday questions don't need a read tool.
 // Food names go out only when the question is about eating; otherwise only the day's totals do.
@@ -18829,7 +18853,7 @@ function coachRedFlagHoldText(flag){
   return `You mentioned ${String(flag).toLowerCase()} earlier in this conversation, so I won't add to your workout. Please stop training for today. If it comes back, gets worse, or comes with chest pain, trouble breathing, fainting or numbness, call emergency services. You can end the workout with Finish on Train.`;
 }
 const COACH_LOAD_TOOLS=new Set(["workout_edit","plan_edit","plan_create","program_build","batch"]);
-const COACH_LOAD_ACTIONS={workout:["start","resume","next_exercise","previous_exercise","start_warmup","start_cooldown","switch_program"],timer:["start_timed_exercise"],schedule:["add_day"]};
+const COACH_LOAD_ACTIONS={workout:["start","resume","next_exercise","previous_exercise","start_warmup","start_cooldown","switch_program"],timer:["start_timed_exercise"],schedule:["add_day","missed"]};
 function coachToolAddsLoad(c){return COACH_LOAD_TOOLS.has(c?.tool)||(COACH_LOAD_ACTIONS[c?.tool]||[]).includes(String(c?.action||""));}
 async function coachSafetyHold(q){
   const flag=coachRecentRedFlag();
@@ -22898,6 +22922,18 @@ async function coachExecuteUnifiedTool(name, rawArgs = {}) {
         to: c.toDay,
         scope: c.scope || ([c.fromDay, c.toDay].some(day=>/^(?:today|tonight|now|tomorrow)$/i.test(day)) ? "week" : undefined),
       }, { todayDow: trainingDate().getDay(), currentWeek: curWeek() });
+      // One-time moves out of this training week use the same dated, transaction-
+      // checked review as Today. A Thursday next week is not last Thursday.
+      const move=route.request;
+      if (c.action==="move_day" && move?.scope==="week" && move.from===trainingDate().getDay() &&
+          (move.to+6)%7 < (move.from+6)%7) {
+        const next=nextPlanned(p);
+        const target=eligibleMoveDates(p).find(d=>d.getDay()===move.to);
+        if (p.id!==prog()?.id || ACTIVE || S.pause || next?.inDays!==0 || next.moved || !target)
+          return {ok:false,saved:false,text:"I need an unstarted workout today and an open destination. Nothing changed."};
+        openMoveToday(ymd(target));
+        return {ok:true,saved:false,needsInput:true,text:"Review the move to "+DOWL[move.to]+" "+ymd(target)+" and tap Move this workout to save."};
+      }
       await coachRunScheduleRoute(route);
       render();
       if (route?.invalid) return { ok: false, saved: false, text: route.invalid };
@@ -22955,6 +22991,10 @@ async function coachExecuteUnifiedTool(name, rawArgs = {}) {
       if (pending && pending !== before) return { ok: true, saved: false, pending: true, text: `Prepared ${c.action.replace("_", " ")} review.` };
       const said = typeof CHAT !== "undefined" && Array.isArray(CHAT) ? String(CHAT.at(-1)?.content || "").slice(0, 300) : "";
       return { ok: false, saved: false, text: said || "Nothing changed." };
+    }
+    if (c.action === "missed" && (c.fromDay || c.toDay || c.exercise || c.choice === "today")) {
+      if (!p || p.id !== prog()?.id) return {ok:false,saved:false,text:"A makeup needs the active program’s calendar."};
+      return coachPlanEdit(c);
     }
     if (c.action === "missed" && typeof coachMissedWorkout === "function") {
       await coachMissedWorkout(null);
@@ -27063,13 +27103,94 @@ function coachPlanMovementPolicy(program,state=S){
 // The plan engine (RWCoachActions.planEdit) builds the whole edit or rejects it with exact reasons; Coach shows every
 // changed day; the confirmed edit is saved through coachProgramWrite (revision snapshot for undo, edit locks,
 // compare-and-put, read-back) and every screen and the Watch refresh from the saved plan.
+// Resolve structured calendar fields on the athlete's training clock. A past occurrence
+// supplies a prescription only. No session or past plan day is edited.
+function coachMakeupPlan(p,c,today) {
+  if (!S.startDate || S.pause) return {invalid:"Resume your active plan first"};
+  const dateFor=(value,dir)=>{
+    const key=value.toLowerCase();
+    if (key==="today") return today;
+    if (dir<0 && key==="yesterday") return addDays(today,-1);
+    if (dir>0 && key==="tomorrow") return addDays(today,1);
+    if (/^\d{4}-\d{2}-\d{2}$/.test(key) && ymd(parseYmd(key))===key) return parseYmd(key);
+    const dow=DOWL.findIndex(d=>d.toLowerCase()===key || d.slice(0,3).toLowerCase()===key);
+    if (dow<0) return null;
+    const diff=((dow-today.getDay())*dir+7)%7;
+    return addDays(today,dir*(diff || (dir<0 ? 7 : 0)));
+  };
+  const slot=d=>({date:ymd(d),week:programWeekAt(d),dow:d.getDay()});
+  const on=(r,x)=>r && matchesPlanDay(r,p,x.week,x.dow);
+  const occupied=(r,x,state)=>on(r,x) || (r?.start && trainingDay(new Date(r.start),state)===x.date);
+  const allowed=(x,state)=>x.week>=1 && x.week<=p.weeksTotal && x.date>=state.startDate &&
+    !(state.planActivatedOn?.[p.id]>x.date) && !state.dayOverrides?.[x.date] &&
+    !Object.values(state.dayOverrides||{}).some(o=>o?.type==="moved" && o.wk===x.week && o.dow===x.dow);
+  const sourceDate=c.fromDay && dateFor(c.fromDay,-1);
+  if (c.fromDay && (!sourceDate || ymd(sourceDate)>ymd(today))) return {invalid:"Use a source date through today"};
+  const key=c.exercise?.toLowerCase();
+  let source, items;
+  for (let i=1;i<=(sourceDate?1:7);i++) {
+    const x=slot(sourceDate || addDays(today,-i));
+    if (!allowed(x,S) || on(ACTIVE,x)) continue;
+    const day=scheduledDayFor(p,x.week,x.dow);
+    if (!day?.items?.length || day.makeupOf || (!sourceDate && S.missedDismissed?.[ymd(mondayOf(parseYmd(x.date)))]?.includes(x.dow))) continue;
+    const logs=SESS.filter(r=>on(r,x));
+    if (!key && logs.length) continue;
+    if (x.date===ymd(today) && !logs.length)
+      return {invalid:"Use move_day for an unstarted workout today"};
+    if (key==="only_missed" && !logs.length) continue;
+    if (logs.some(r=>r.completionOnly || !Array.isArray(r.exercises) || r.exercises.some(e=>
+        e.skipped==="pain" || e.feedback?.effort==="pain" || e.sets?.some(z=>z.feedback?.effort==="pain"))))
+      return {invalid:"I can’t verify that exercise was missed safely. Check the original workout"};
+    const logged=item=>logs.some(r=>r.exercises.some(e=>
+      ((item.exId && e.exId===item.exId) || (item.ex && e.name?.toLowerCase()===item.ex.toLowerCase())) &&
+      (!Array.isArray(e.sets) || e.sets.length || e.feedback)));
+    const planned=day.items.filter(i=>!["warmup","cooldown","rest"].includes(i.kind));
+    let selected=day.items;
+    if (key==="only_missed") {
+      selected=planned.filter(i=>!logged(i));
+      if (selected.length>1) return {invalid:"More than one exercise is unlogged. Which one should I make up?"};
+    } else if (key) {
+      selected=planned.filter(it=>it.exId?.toLowerCase()===key || it.ex?.toLowerCase()===key);
+      if (!selected.length) selected=planned.filter(it=>it.ex?.toLowerCase().startsWith(key+" — "));
+    }
+    if (!selected.length) continue;
+    if (key && (selected.length!==1 || !selected[0].exId))
+      return {invalid:"I need one unique planned exercise for that day"};
+    if (key && logged(selected[0])) return {invalid:"That exercise already has a workout record"};
+    source={...x,day}; items=selected; break;
+  }
+  if (!source) return {invalid:"I couldn't match unlogged work on that day. Check the original date and exercise name"};
+  const work=items.filter(i=>!["warmup","cooldown","rest"].includes(i.kind));
+  if (!work.length) return {invalid:"Select a planned exercise"};
+  for (const item of work) {
+    const ex=EX.find(e=>e.id===item.exId);
+    if (!ex) return {invalid:"I couldn't verify the planned exercise"};
+    const issue=coachPlanMovementIssue(ex,p);
+    if (issue) return {invalid:issue};
+  }
+  const to=c.toDay || (c.choice==="today" ? "today" : "next_free");
+  const automatic=to.toLowerCase()==="next_free";
+  const dates=automatic ? Array.from({length:7},(_,i)=>addDays(today,i)) : [dateFor(to,1)];
+  const free=(x,state,history,active)=>allowed(x,state) && !occupied(active,x,state) &&
+    !history.some(r=>occupied(r,x,state)) && !scheduledDayFor(p,x.week,x.dow) && !dayFor(p,x.week,x.dow)?.items?.length;
+  const target=dates.filter(Boolean).map(slot).find(x=>x.date>=ymd(today) && x.date>source.date && free(x,S,SESS,ACTIVE));
+  if (!target) return {invalid:automatic ? "No open day in the next seven days" : "That date isn't open. Choose an upcoming rest day"};
+  const evidence=history=>JSON.stringify(history.filter(r=>on(r,source)).map(r=>JSON.stringify(r)).sort());
+  const before=evidence(SESS);
+  const plan=RWCoachActions.planMakeup(p,source,target,items,!!key);
+  return {...plan,reason:"Make up work from "+DOWL[source.dow]+" "+source.date+". Your original workout and history stay unchanged.",
+    stillValid:(state,history,active)=>allowed(source,state) && !on(active,source) &&
+      evidence(history)===before && free(target,state,history,active)};
+}
 async function coachPlanEdit(c) {
   const p = prog();
   if (!p) return {ok:false, saved:false, text:"There's no saved plan to edit yet. Build one first with beyondrep_program_build."};
   const now = new Date(), cw = curWeek(), todayDow = trainingDate(now).getDay();
-  const week = c.scope === "week" ? (c.week === "next" ? cw + 1 : /^\d+$/.test(String(c.week || "")) ? Number(c.week) : cw) : cw;
+  const makeup = c.tool==="schedule" && c.action==="missed" ? coachMakeupPlan(p,c,trainingDate(now)) : null;
+  if (makeup?.invalid) return {ok:false,saved:false,text:makeup.invalid+". Nothing changed."};
+  const week = makeup ? makeup.weeks[0] : c.scope === "week" ? (c.week === "next" ? cw + 1 : /^\d+$/.test(String(c.week || "")) ? Number(c.week) : cw) : cw;
   if (week < 1 || week > (p.weeksTotal || week)) return {ok:false, saved:false, text:`Week ${week} isn't part of this plan.`};
-  const plan = RWCoachActions.planEdit(p, c, {currentWeek:cw, week, todayDow,
+  const plan = makeup || RWCoachActions.planEdit(p, c, {currentWeek:cw, week, todayDow,
     validateMovement:ex=>coachPlanMovementIssue(ex,p)}, coachKnownExercises());
   if (plan.invalid) return {ok:false, saved:false, text:`That edit can't be applied yet: ${plan.invalid}.`};
   if (ACTIVE && ACTIVE.programId === p.id && plan.days.includes(ACTIVE.dow) && plan.weeks[0] <= ACTIVE.wk && ACTIVE.wk <= plan.weeks[1])
@@ -27088,11 +27209,11 @@ async function coachPlanEdit(c) {
     return {ok:false,saved:false,text:"A selected workout was moved or already completed. Nothing changed."};
   const movementPolicy=coachPlanMovementPolicy(p);
   const scheduleGuard={...coachCardioScheduleGuard(now), matchesOccurrence:(program,state,history,active)=>
-    coachPlanMovementPolicy(program,state)===movementPolicy && !affected(active) && !history.some(affected) && !moved(state)};
+    (!makeup || makeup.stillValid(state,history,active)) && coachPlanMovementPolicy(program,state)===movementPolicy && !affected(active) && !history.some(affected) && !moved(state)};
   const expected = JSON.stringify(p);
   const scopeLabel = plan.scope === "week" ? `Week ${week} only` : plan.scope === "phase" ? "This phase" : "Every week from now on";
-  const title = plan.rows.length === 1 && plan.rows[0].before === "Rest day" ? `Add ${plan.rows[0].label.split(" · ")[0]} workout` : "Edit your plan";
-  await offerCoachChange(null, {title, scopeLabel, rows:plan.rows, showAllRows:true, reason:c.summary || ""}, async () => {
+  const title = makeup ? "Make up missed work on "+plan.rows[0].label : plan.rows.length === 1 && plan.rows[0].before === "Rest day" ? `Add ${plan.rows[0].label.split(" · ")[0]} workout` : "Edit your plan";
+  await offerCoachChange(null, {title, scopeLabel, rows:plan.rows, showAllRows:true, ...(makeup ? {major:true,reason:makeup.reason} : {reason:c.summary || ""})}, async () => {
     const madeEx = await coachSaveCustomExercises(plan.newExercises);
     if (!madeEx.ok) return madeEx;
     const result = await coachProgramWrite(p.id, expected, plan.next.blocks, `Coach: ${title}`, scheduleGuard, null, plan.next.name !== p.name ? {name:plan.next.name} : null);
@@ -27110,7 +27231,7 @@ async function coachPlanEdit(c) {
     return {ok:true, message:`Saved and checked: ${plan.rows.map(r => `${r.label.split(" · ")[0]} → ${r.after}`).join("; ")}. Everything else in your plan is unchanged.`,
       undo:{type:"program", programId:p.id, after:JSON.stringify(result.stored), at:result.stored.revisions[0].at}};
   });
-  return {ok:true, saved:false, pending:true, text:`Prepared for review (${scopeLabel}): ${plan.rows.map(r => `${r.label}: ${r.before} → ${r.after}`).join("; ")}. Nothing is saved until they confirm.`};
+  return {ok:true, saved:false, pending:true, text:`${makeup ? makeup.reason+" " : ""}Prepared for review (${scopeLabel}): ${plan.rows.map(r => `${r.label}: ${r.before} → ${r.after}`).join("; ")}. Nothing is saved until they confirm.`};
 }
 // ---- Coach's general editors beyond the plan: settings, History and new plans (owner, 2026-12-21: "Coach can do
 // anything inside the app"). Each one validates the whole change first, shows it for confirmation, writes it in one
@@ -34092,7 +34213,8 @@ function missedThisWeek() {
   const key = ymd(W.ws); const dismissed = (S.missedDismissed || {})[key] || [];
   // Days before the plan became active don't count as missed.
   const activated = S.planActivatedOn?.[p.id], activatedIdx = activated && activated > key ? Math.round((new Date(activated + "T12:00") - new Date(key + "T12:00")) / 864e5) : 0;
-  return W.rows.filter(r => !r.s && isLift(r.d) && ((r.d.dow + 6) % 7) < todayIdx && ((r.d.dow + 6) % 7) >= activatedIdx && !dismissed.includes(r.d.dow)).map(r => ({...r, wk:W.wkNum, key}));
+  const madeUp = new Set((p.blocks || []).flatMap(b=>b.days.map(d=>d.makeupOf).filter(o=>o && !o.exerciseId).map(o=>o.date)));
+  return W.rows.filter(r => !r.s && isLift(r.d) && !madeUp.has(ymd(addDays(W.ws,(r.d.dow+6)%7))) && ((r.d.dow + 6) % 7) < todayIdx && ((r.d.dow + 6) % 7) >= activatedIdx && !dismissed.includes(r.d.dow)).map(r => ({...r, wk:W.wkNum, key}));
 }
 /* ---- notebook ---- */
 // RW-P54.04: per-exercise setup (seat/position, grip, attachment, note) and the smallest weight jump the
@@ -34310,7 +34432,7 @@ document.addEventListener("click", async e => {
     case "reportProblem": if (b.dataset.closeSheet) closeSheet(); openReport(b.dataset.screen || routeName(), b.dataset.cat); break;
     case "quickIssue": quickIssueSheet(); break;
     case "nextTimePlan": await reviewNextTimeLoad(b.dataset.session,b.dataset.ex,b.dataset.load); break;
-    case "ownerRefresh": ownerOpsExtra.automation = null; ownerOpsExtra.repairs = null; resetOwnerRoster(); await ownerLoad(); void checkOwnerLaunchPriority(true); toast("Refreshed."); break;
+    case "ownerRefresh": ownerOpsExtra.commandCenter = ownerOpsExtra.feedback = ownerOpsExtra.automation = null; ownerOpsExtra.repairs = null; resetOwnerRoster(); await ownerLoad(); void checkOwnerLaunchPriority(true); toast("Refreshed."); break;
     case "deferOwnerLaunch": ownerOpsExtra.launchDeferred = true; render(); toast("Deferred to workout."); break;
     case "deviceChecksRun": await runDeviceChecks(); break;
     case "healthImportNow": await importHealthWorkouts(true); break;
