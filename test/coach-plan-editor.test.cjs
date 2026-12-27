@@ -382,3 +382,118 @@ test("review, queue and safety context precede variable workout data and dialogu
   const result=ctx.coachRequestWindow({task:"coach",messages});
   assert.deepEqual(result.messages,messages.slice(12));
 });
+
+function missedReviewFixture(){
+  const f=makeupFixture(), {ctx,src,store}=f;
+  const take=(a,b)=>src.slice(src.indexOf(a),src.indexOf(b,src.indexOf(a)));
+  const posts=[];
+  Object.assign(ctx,{
+    weekData:()=>({ws:new Date(2026,11,21),wkNum:3,rows:[1,2,3,4].map(dow=>({d:dayAt(store.mine,3,dow)}))}),
+    isLift:()=>true,trainingDay:()=>"2026-12-26",
+    coachAsk:async(_q,_question,state,choices)=>{ctx.pick=state;ctx.options=choices;},
+    coachPost:async(_q,msg)=>posts.push(msg),coachRecentRedFlag:()=>null,
+    guidedWorkoutKey:JSON.stringify,
+    RWDB:{scheduleStamp:s=>JSON.stringify(s),get:async(_store,key)=>key==="active"?ctx.saved:ctx.S,
+      compareAndPutSchedule:async(_stamp,_next,guard,occ)=>guard.id==="mine"&&occ.dismiss&&occ.dow===4}
+  });
+  ctx.S.activeProgramId="mine";
+  ctx.S.missedDismissed={"2026-12-21":[1]};
+  vm.runInContext([take("let scheduleWrite=false;","function openMoveToday("),
+    take("function missedThisWeek()","/* ---- notebook ---- */"),
+    take("async function coachMissedWorkout(","async function coachIntentTyped(")].join("\n"),ctx);
+  return {...f,posts,choose:scope=>ctx.resumeMissedPick(null,ctx.pick,scope)};
+}
+
+test("skipping the selected Thursday preserves Monday's dismissal and leaves other missed days available",async()=>{
+  const {ctx,choose,posts}=missedReviewFixture();
+  await ctx.coachMissedWorkout(null);
+  assert.equal(ctx.pick.dow,4);
+  await choose("skip");
+  assert.match(posts.at(-1),/Skipped only Thursday/);
+  assert.deepEqual(plain(ctx.S.missedDismissed),{"2026-12-21":[1,4]});
+  assert.deepEqual(plain(ctx.missedThisWeek().map(r=>r.d.dow)),[2,3]);
+  await choose("skip");
+  assert.match(posts.at(-1),/Nothing changed/);
+});
+
+test("a missed choice cannot dismiss a changed workout or claim a failed write succeeded",async()=>{
+  for (const change of [f=>f.store.mine.id="another",f=>dayAt(f.store.mine,3,4).name="Revised",
+    f=>f.ctx.S.dayOverrides={"2026-12-24":{type:"rest"}},f=>f.ctx.RWDB.compareAndPutSchedule=async()=>false,
+    f=>f.ctx.RWDB.compareAndPutSchedule=async()=>{throw Error("unavailable");}]){
+    const f=missedReviewFixture();
+    await f.ctx.coachMissedWorkout(null);
+    change(f);
+    await f.choose("skip");
+    assert.doesNotMatch(f.posts.at(-1),/Skipped only/);
+    assert.deepEqual(plain(f.ctx.S.missedDismissed),{"2026-12-21":[1]});
+  }
+});
+
+test("the open-day choice prepares a review from the offered date and writes only on confirmation",async()=>{
+  const {ctx,choose,offered,writes,store}=missedReviewFixture();
+  await ctx.coachMissedWorkout(null);
+  assert.ok(ctx.options.some(([value])=>value==="next_free"));
+  await choose("next_free");
+  assert.equal(writes.length,0);
+  assert.equal(offered.length,1);
+  assert.equal((await offered[0].apply()).ok,true);
+  assert.deepEqual(dayAt(store.mine,3,6).items,dayAt(store.mine,3,4).items);
+  assert.deepEqual(plain(ctx.missedThisWeek().map(r=>r.d.dow)),[2,3]);
+});
+
+test("a missed workout is announced as started only after the exact active workout reads back",async()=>{
+  for(const result of [false,{},true]){
+    const {ctx,posts,choose}=missedReviewFixture();
+    await ctx.coachMissedWorkout(null);
+    ctx.startDay=async()=>result;
+    await choose("today");
+    assert.doesNotMatch(posts.at(-1),/^Started/);
+    if (typeof result==="object") assert.match(posts.at(-1),/check-in/);
+  }
+  const {ctx,posts,choose}=missedReviewFixture();
+  await ctx.coachMissedWorkout(null);
+  ctx.startDay=async(wk,dow)=>{ctx.ACTIVE={id:"active",programId:"mine",wk,dow};ctx.saved=plain(ctx.ACTIVE);return true;};
+  await choose("today");
+  assert.match(posts.at(-1),/^Started Lower B/);
+});
+
+test("without a source day, the lift missed in today's finished workout takes priority",async()=>{
+  const {ctx,ask,offered}=makeupFixture();
+  ctx.trainingDate=()=>new Date(2026,11,25);
+  ctx.SESS.push(loggedThursday(),{programId:"mine",wk:3,dow:5,exercises:[{exId:slug("Barbell curl"),sets:[{done:true}]}]});
+  const result=await ask({fromDay:undefined,exercise:"only_missed"});
+  assert.equal(result.pending,true,result.text);
+  assert.match(offered[0].reason,/Friday 2026-12-25/);
+  assert.match(result.text,/Cable triceps pressdown/);
+});
+
+test("the schedule transaction refuses a dismissal after another tab logs or starts the workout",async()=>{
+  const code=fs.readFileSync(require.resolve("../public/db.js"),"utf8");
+  for(const conflict of ["none","started","logged","rolled","switched","paused"]){
+    const program=fiveDay(), state={activeProgramId:conflict==="switched"?"other":"mine",pause:conflict==="paused",other:"keep"};
+    const session={programId:"mine",wk:3,dow:4};
+    const request=result=>{
+      const req={result};queueMicrotask(()=>req.onsuccess?.());return req;
+    };
+    let written=null;
+    const db={transaction:()=>{
+      const tx={objectStore:name=>({
+        get:key=>request(name==="programs"?program:key==="state"?state:conflict==="started"?session:null),
+        getAll:()=>request(conflict==="logged"?[session]:[]),
+        put:value=>{written=value;}
+      })};
+      setImmediate(()=>tx.oncomplete?.());
+      return tx;
+    }};
+    const ctx=vm.createContext({window:{},indexedDB:{open:()=>request(db)}});
+    vm.runInContext(code,ctx);
+    const api=ctx.window.RWDB, now=api.workoutDate(new Date(),state);
+    const source=[now.getFullYear(),now.getMonth()+1,now.getDate()].map(n=>String(n).padStart(2,"0")).join("-");
+    const result=await api.compareAndPutSchedule(api.scheduleStamp(state),
+      {dayOverrides:{},missedDismissed:{week:[1,4]}},{id:program.id,value:JSON.stringify(program)},
+      {wk:3,dow:4,dismiss:true,source:conflict==="rolled"?"2000-01-01":source});
+    assert.equal(result,conflict==="none",conflict);
+    if(result){assert.equal(written.other,"keep");assert.deepEqual(written.missedDismissed.week,[1,4]);}
+    else assert.equal(written,null);
+  }
+});

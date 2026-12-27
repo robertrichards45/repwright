@@ -2773,7 +2773,7 @@ VIEWS.today = () => {
   const missedHtml = missed.length ? `<section class="fp-card fp-missed" aria-label="Missed workouts"><div class="fp-card-hd"><h3>${ic("cal",18)} ${missed.length} missed this week</h3></div>
     <ul class="fp-missed-list">${missed.map(r => `<li><b>${esc(r.d.name)}</b><span>${DOW[r.d.dow]}</span></li>`).join("")}</ul>
     <p class="fp-sub">No need to make it all up. ${esc(cnameOf())} suggests doing one, then keeping the plan.</p>
-    ${missed.slice(0, 1).map(r => `<div class="fp-row"><button class="fp-btn sm" data-act="startDay" data-wk="${r.wk}" data-dow="${r.d.dow}">Do ${esc(r.d.name)} today</button><button class="fp-btn sm ghost" data-act="adaptiveReschedule">Re-balance week</button><button class="fp-btn sm ghost" data-act="missedSkip" data-key="${r.key}" data-dow="${missed.map(m => m.d.dow).join(",")}">Skip, keep the plan</button></div>`).join("")}</section>` : "";
+    ${missed.slice(0, 1).map(r => `<div class="fp-row"><button class="fp-btn sm" data-act="startDay" data-wk="${r.wk}" data-dow="${r.d.dow}">Do ${esc(r.d.name)} today</button><button class="fp-btn sm ghost" data-act="adaptiveReschedule">Re-balance week</button><button class="fp-btn sm ghost" data-act="missedSkip" data-key="${r.key}" data-dow="${r.d.dow}" data-wk="${r.wk}" data-program="${esc(p.id)}">Skip ${esc(DOWL[r.d.dow])} only</button></div>`).join("")}</section>` : "";
   const setupChecklistHtml = (!SESS.length && !S.settings.onboardingChecklistDismissed) ? (() => {
     const steps = [
       // Done once the person saved their profile; the starter profile's default goal doesn't count.
@@ -24742,13 +24742,62 @@ async function coachDayTurnCanonical(q,canonical){
 // "I missed yesterday's workout, reschedule it": the most recent unfinished planned workout in the last 6 days
 // goes to the next open day (the same one-time move the Today screen offers), reviewed.
 async function coachMissedWorkout(q){
-  // The same choice as the Today card: do the missed workout today, or skip it and keep the plan.
+  // Bind the review to one occurrence. Never dismiss the rest of the week.
   if(ACTIVE)return coachPost(q,"Finish this workout first; then ask me about the one you missed.",{movementNoWriteAt:Date.now()}),true;
   const missed=missedThisWeek();
   if(!missed?.length)return coachPost(q,"I don’t see a missed workout earlier this week. Nothing changed.",{movementNoWriteAt:Date.now()}),true;
   const r=missed[missed.length-1];
-  return coachAsk(q,`Your ${DOWL[r.d.dow]} workout (${r.d.name}) wasn’t logged. Do it today, or skip it and keep the plan as is?`,
-    {kind:"missedPick",wk:r.wk,dow:r.d.dow,key:r.key,all:missed.map(m=>m.d.dow)},[["today",`Do ${r.d.name} today`],["skip","Skip it, keep the plan"]]),true;
+  await coachAsk(q,`Your ${DOWL[r.d.dow]} workout (${r.d.name}) wasn’t logged. I can find an open day, start it today, or skip just that workout.`,
+    {kind:"missedPick",wk:r.wk,dow:r.d.dow,key:r.key,programId:prog().id,day:JSON.stringify(r.d),date:trainingDay()},
+    [["next_free","Find an open day"],["today",`Do ${r.d.name} today`],["skip","Skip it, keep the plan"]]);
+  return true;
+}
+function currentMissedPick(asked) {
+  if (S.pause || ACTIVE || prog()?.id!==asked.programId || (asked.date && asked.date!==trainingDay())) return null;
+  return missedThisWeek()?.find(r=>r.wk===asked.wk && r.key===asked.key && r.d.dow===asked.dow &&
+    (!asked.day || asked.day===JSON.stringify(r.d)));
+}
+async function dismissOneMissed(asked) {
+  const row=currentMissedPick(asked);
+  const stale="That workout or calendar changed. Check Today before skipping it.";
+  if (!row) return stale;
+  const {key,wk,dow}=asked, next=scheduleFields();
+  next.missedDismissed[key]=[...new Set([...(next.missedDismissed[key]||[]),dow])];
+  try {
+    const saved=await applyScheduleChange(RWDB.scheduleStamp(S),next,{id:asked.programId,value:JSON.stringify(prog())},
+      {wk,dow,dismiss:true,source:trainingDay()});
+    if (!saved) return stale;
+    const stored=await RWDB.get("kv","state");
+    if (stored?.activeProgramId!==asked.programId || !stored.missedDismissed?.[key]?.includes(dow))
+      return "I couldn’t confirm the skip. Check Today before retrying.";
+    return "Skipped only "+DOWL[dow]+"’s "+row.d.name+". Your plan stays as it is.";
+  } catch { return "I couldn’t confirm the skip. Check Today before retrying."; }
+}
+async function resumeMissedPick(q,asked,scope) {
+  const row=currentMissedPick(asked);
+  if (!row || !["today","skip","next_free"].includes(scope))
+    return coachPost(q,"That choice is no longer current. Nothing changed.");
+  if (scope==="skip") return coachPost(q,await dismissOneMissed(asked));
+  if (scope==="next_free") {
+    const fromDay=ymd(addDays(parseYmd(row.key),(row.d.dow+6)%7));
+    const result=await coachExecuteUnifiedTool("schedule",{action:"missed",programId:asked.programId,fromDay,toDay:"next_free"});
+    if (!result.pending) return coachPost(q,result.text);
+    return true;
+  }
+  const warning=coachRecentRedFlag();
+  if (warning) return coachPost(q,coachRedFlagHoldText(warning));
+  let message="I couldn’t confirm the workout started. Check Train before retrying.";
+  try {
+    const result=await startDay(row.wk,row.d.dow,()=>!!currentMissedPick(asked));
+    if (result && result!==true) message="Complete the check-in to start "+row.d.name+".";
+    else if (result===true) {
+      const active=ACTIVE, saved=await RWDB.get("kv","active");
+      if (active?.id && ACTIVE===active && matchesPlanDay(active,prog(),row.wk,row.d.dow) &&
+          active.programId===asked.programId && guidedWorkoutKey(saved)===guidedWorkoutKey(active))
+        message="Started "+row.d.name+".";
+    }
+  } catch {}
+  return coachPost(q,message);
 }
 async function coachIntentTyped(q){
   if(await coachCompoundRead(q))return true;
@@ -27177,13 +27226,14 @@ function coachMakeupPlan(p,c,today) {
   if (c.fromDay && (!sourceDate || ymd(sourceDate)>ymd(today))) return {invalid:"Use a source date through today"};
   const key=c.exercise?.toLowerCase();
   let source, items;
-  for (let i=1;i<=(sourceDate?1:7);i++) {
+  for (let i=key && !sourceDate ? 0 : 1;i<=(sourceDate?1:7);i++) {
     const x=slot(sourceDate || addDays(today,-i));
     if (!allowed(x,S) || on(ACTIVE,x)) continue;
     const day=scheduledDayFor(p,x.week,x.dow);
     if (!day?.items?.length || day.makeupOf || (!sourceDate && S.missedDismissed?.[ymd(mondayOf(parseYmd(x.date)))]?.includes(x.dow))) continue;
     const logs=SESS.filter(r=>on(r,x));
     if (!key && logs.length) continue;
+    if (!sourceDate && i===0 && !logs.length) continue;
     if (x.date===ymd(today) && !logs.length)
       return {invalid:"Use move_day for an unstarted workout today"};
     if (key==="only_missed" && !logs.length) continue;
@@ -29070,11 +29120,7 @@ async function coachResume(q, asked, scope) {
   if (asked.kind === "addTrainingDay") return coachDayMove(q, {from:Number(String(scope).slice(3)), to:asked.request.dow, copy:true, scope:asked.request.scope || null, ...(asked.request.nextWeek ? {nextWeek:true} : {})});
   if (asked.kind === "dayMove") return scope === "cancel" ? coachPost(q, "OK, nothing changed.") : coachDayMove(q, {...asked.request, scope});
   if (asked.kind === "skipDayPick") return coachDayTurnCanonical(q, `skip ${scope}'s workout this week`);
-  if (asked.kind === "missedPick") {
-    if (scope === "today") { if (ACTIVE) return coachPost(q, "Finish or discard your current workout first."); await coachPost(q, "Starting it now."); await startDay(asked.wk, asked.dow); return true; }
-    S.missedDismissed = S.missedDismissed || {}; S.missedDismissed[asked.key] = asked.all; await saveState(); render();
-    return coachPost(q, "Skipped. Your plan stays as it is.");
-  }
+  if (asked.kind === "missedPick") return resumeMissedPick(q,asked,scope);
   if (asked.kind === "dayRemove") return coachDayRemove(q, {...asked.request, scope});
   if (asked.kind === "intensity") return coachIntensity(q, {...asked.request, scope:scope === "phase" ? "phase" : "program"});
   if (asked.kind === "exerciseOrder") return coachExerciseOrder(q, {...asked.request, scope});
@@ -34263,7 +34309,12 @@ function missedThisWeek() {
   // Days before the plan became active don't count as missed.
   const activated = S.planActivatedOn?.[p.id], activatedIdx = activated && activated > key ? Math.round((new Date(activated + "T12:00") - new Date(key + "T12:00")) / 864e5) : 0;
   const madeUp = new Set((p.blocks || []).flatMap(b=>b.days.map(d=>d.makeupOf).filter(o=>o && !o.exerciseId).map(o=>o.date)));
-  return W.rows.filter(r => !r.s && isLift(r.d) && !madeUp.has(ymd(addDays(W.ws,(r.d.dow+6)%7))) && ((r.d.dow + 6) % 7) < todayIdx && ((r.d.dow + 6) % 7) >= activatedIdx && !dismissed.includes(r.d.dow)).map(r => ({...r, wk:W.wkNum, key}));
+  return W.rows.filter(r=>{
+    const index=(r.d.dow+6)%7, date=ymd(addDays(W.ws,index));
+    return !r.s && isLift(r.d) && index<todayIdx && index>=activatedIdx && !dismissed.includes(r.d.dow) &&
+      !madeUp.has(date) && !S.dayOverrides?.[date] &&
+      !Object.values(S.dayOverrides||{}).some(o=>o?.type==="moved" && o.wk===W.wkNum && o.dow===r.d.dow);
+  }).map(r=>({...r,wk:W.wkNum,key}));
 }
 /* ---- notebook ---- */
 // RW-P54.04: per-exercise setup (seat/position, grip, attachment, note) and the smallest weight jump the
@@ -34430,7 +34481,10 @@ document.addEventListener("click", async e => {
     case "noteAdd": { const t = $("#noteIn").value.trim(); if (!t) break; await addNote(b.dataset.ex, t); notesSheet(b.dataset.ex); render(); break; }
     case "notePin": { const n = notesFor(b.dataset.ex).find(x => x.id === b.dataset.id); n.pinned = !n.pinned; await saveState(); notesSheet(b.dataset.ex); render(); break; }
     case "noteDel": { S.notes[b.dataset.ex] = notesFor(b.dataset.ex).filter(x => x.id !== b.dataset.id); await saveState(); notesSheet(b.dataset.ex); render(); break; }
-    case "missedSkip": { S.missedDismissed = S.missedDismissed || {}; S.missedDismissed[b.dataset.key] = b.dataset.dow.split(",").map(Number); await saveState(); render(); toast("Kept the plan as is"); break; }
+    case "missedSkip": {
+      const message=await dismissOneMissed({programId:b.dataset.program,key:b.dataset.key,wk:Number(b.dataset.wk),dow:Number(b.dataset.dow)});
+      render();toast(message);break;
+    }
     case "dismissOnboardingChecklist": { S.settings.onboardingChecklistDismissed = true; await saveState(); render(); break; }
     // Re-balance week: each workout missed earlier this week moves to the next open day of this week only. It called
     // an undefined function (so it threw), and its old version moved the days for the whole block, not this week.

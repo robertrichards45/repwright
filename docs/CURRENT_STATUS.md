@@ -50,3 +50,10 @@ The consolidated status is maintained in [`BEYONDREP_MASTER_CONTEXT.md`](BEYONDR
 - The first full browser run reported an oversized Coach request and a 16-week phase list on the second, 24-week build. Four other workflows passed.
 - Prioritize pending approvals, queue status and warning context before large workout records. Limit optional example names and older turns while retaining the current question and latest tool exchange. Server limits remain unchanged.
 - Validate generated week coverage before saving. Verify preview length and the newly activated ID before asserting saved weeks, phase labels and exercise identity. Browser confirmation pending.
+
+### Missed workout review follow-up · 2026-12-27
+
+- All five GitHub workflows passed on #1256 at 4604a0c1. This follow-up builds on that branch.
+- Coach and Today dismiss only the displayed workout, retaining earlier choices. The transaction checks the program, training date, active workout and completed sessions. Moved and rest dates stay out of missed reminders.
+- Coach offers the existing open-day review from the missed workout prompt, checks a finished session today when identifying an unnamed missed lift, and waits for an exact workout readback before announcing a start. A pending check-in remains pending.
+- Local tests exercise the app handlers and simulated database transactions. Device, live model and deployment verification are outstanding.
