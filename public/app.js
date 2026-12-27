@@ -4117,6 +4117,8 @@ const heldStartLoadNotice="Some scheduled weights were left blank. Check the equ
 function buildScheduledWorkout(p, d, wk, dow) {
   const items=d.items.filter(item=>item.kind!=="warmup");
   const draft = {id:uid(), name:d.name, start:Date.now(), programId:p.id, wk, dow, exercises:items.map(makeExercise), warmupNote:window.RWWorkoutPhases?.listedWarmup?.(d) ?? ((d.items.find(i => i.kind === "warmup") || {}).note || ""), swaps:[]};
+  // Keep the source after finish even if a later calendar edit removes this day.
+  if (d.makeupOf?.date) draft.makeupOf={date:d.makeupOf.date,exerciseId:d.makeupOf.exerciseId ?? null};
   const authoredWarmup=window.RWWorkoutPhases?.scheduledWarmup?.(d);
   if(authoredWarmup)draft.authoredWarmup=authoredWarmup;
   const planned=window.RWWorkoutPhases?.scheduledTargets(d);
@@ -27251,6 +27253,8 @@ function coachMakeupPlan(p,c,today) {
   const allowed=(x,state)=>x.week>=1 && x.week<=p.weeksTotal && x.date>=state.startDate &&
     !(state.planActivatedOn?.[p.id]>x.date) && !state.dayOverrides?.[x.date] &&
     !Object.values(state.dayOverrides||{}).some(o=>o?.type==="moved" && o.wk===x.week && o.dow===x.dow);
+  const linked=(r,x)=>r?.programId===p.id && r.makeupOf?.date===x.date;
+  const overlaps=(d,item)=>!item || !d.makeupOf.exerciseId || d.makeupOf.exerciseId===item.exId;
   const sourceDate=c.fromDay && dateFor(c.fromDay,-1);
   if (c.fromDay && (!sourceDate || ymd(sourceDate)>ymd(today))) return {invalid:"Use a source date through today"};
   const key=c.exercise?.toLowerCase();
@@ -27279,10 +27283,14 @@ function coachMakeupPlan(p,c,today) {
       (!Array.isArray(e.sets) || e.sets.length || e.feedback)));
     const planned=day.items.filter(i=>!["warmup","cooldown","rest"].includes(i.kind));
     const scheduled=p.blocks.flatMap(b=>b.days).filter(d=>d.makeupOf?.date===x.date);
+    const records=SESS.filter(r=>linked(r,x));
     // A swap may survive even if the replacement was never started and was removed on finish.
     // Never put the original movement back merely because its ID is absent from history.
     const unavailable=item=>{
-      if (scheduled.some(d=>!item || !d.makeupOf.exerciseId || d.makeupOf.exerciseId===item.exId))
+      const covers=d=>overlaps(d,item);
+      if (records.some(covers)) return "There’s already a makeup workout record for that work";
+      if (linked(ACTIVE,x) && covers(ACTIVE)) return "A makeup for that work is already in progress";
+      if (scheduled.some(covers))
         return "That work already has a makeup on the calendar";
       if (!item) return null;
       if (logged(item)) return "That exercise already has a workout record";
@@ -27308,7 +27316,14 @@ function coachMakeupPlan(p,c,today) {
         const swaps=swapsFor(r,item);
         return r.exercises.some(e=>matchesItem(item,e) || replacement(item,e,swaps));
       }));
-      if (selected.length && !related)
+      // Older workouts may omit untouched exercises. Prefer the saved names and
+      // explicit skips over inferring omissions from a subsequently edited plan.
+      const unfinished=logs.flatMap(r=>Array.isArray(r.unloggedExercises) ? r.unloggedExercises : []);
+      if (selected.length && unfinished.length) {
+        selected=selected.filter(item=>unfinished.some(name=>typeof name==="string" && matchesItem(item,{name})) ||
+          logs.some(r=>r.exercises.some(e=>e.skipped && matchesItem(item,e))));
+        if (!selected.length) return {invalid:"The saved unfinished exercises don’t match the current plan. Which movement did you miss?"};
+      } else if (selected.length && !related)
         return {invalid:"The workout record doesn’t match the current plan. Which exercise did you miss?"};
       if (selected.length>1) return {invalid:"More than one exercise is unlogged. Which one should I make up?"};
     } else if (key) {
@@ -27338,11 +27353,12 @@ function coachMakeupPlan(p,c,today) {
     !history.some(r=>occupied(r,x,state)) && !scheduledDayFor(p,x.week,x.dow) && !dayFor(p,x.week,x.dow)?.items?.length;
   const target=dates.filter(Boolean).map(slot).find(x=>x.date>=ymd(today) && x.date>source.date && free(x,S,SESS,ACTIVE));
   if (!target) return {invalid:automatic ? "No open day in the next seven days" : "That date isn't open. Choose an upcoming rest day"};
-  const evidence=history=>JSON.stringify(history.filter(r=>on(r,source)).map(r=>JSON.stringify(r)).sort());
+  const evidence=history=>JSON.stringify(history.filter(r=>on(r,source) || linked(r,source)).map(r=>JSON.stringify(r)).sort());
   const before=evidence(SESS);
   const plan=RWCoachActions.planMakeup(p,source,target,items,!!key);
   return {...plan,reason:"Make up work from "+DOWL[source.dow]+" "+source.date+". Your original workout and history stay unchanged.",
     stillValid:(state,history,active)=>allowed(source,state) && !on(active,source) &&
+      !(linked(active,source) && overlaps(active,key ? items[0] : null)) &&
       evidence(history)===before && free(target,state,history,active)};
 }
 async function coachPlanEdit(c) {
@@ -34373,6 +34389,9 @@ function missedThisWeek() {
   // Days before the plan became active don't count as missed.
   const activated = S.planActivatedOn?.[p.id], activatedIdx = activated && activated > key ? Math.round((new Date(activated + "T12:00") - new Date(key + "T12:00")) / 864e5) : 0;
   const madeUp = new Set((p.blocks || []).flatMap(b=>b.days.map(d=>d.makeupOf).filter(o=>o && !o.exerciseId).map(o=>o.date)));
+  for (const r of SESS) {
+    if (r.programId===p.id && r.makeupOf?.date && !r.makeupOf.exerciseId) madeUp.add(r.makeupOf.date);
+  }
   return W.rows.filter(r=>{
     const index=(r.d.dow+6)%7, date=ymd(addDays(W.ws,index));
     return !r.s && isLift(r.d) && index<todayIdx && index>=activatedIdx && !dismissed.includes(r.d.dow) &&

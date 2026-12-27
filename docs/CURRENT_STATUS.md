@@ -69,3 +69,9 @@ The consolidated status is maintained in [`BEYONDREP_MASTER_CONTEXT.md`](BEYONDR
 - The scheduling tool checks saved replacement exercises and session swap records before proposing a makeup. An unverified swap keeps the original out of the proposal without claiming the replacement was completed.
 - Coach excludes makeups already scheduled for that source date when selecting the remaining lift. If the saved exercises have no identifiable link to the current prescription, Coach asks which movement was missed.
 - The 34 plan-editor tests passed in America/New_York, America/Los_Angeles and Pacific/Auckland. Coverage includes late replacement records during review. Live-model and physical device behavior remain unverified.
+
+### 2026-12-27 — Preserve makeup history (PR #1262)
+
+- Scheduled starts copy the original date and exercise ID into the workout. Coach checks same-program records during review and again at write time, even after a calendar edit. A saved full makeup also suppresses the original missed-day reminder. Existing history without this link is left unchanged.
+- When the workout saved unfinished exercise names, Coach uses those names and explicit skips to identify the remaining movement. Conflicting records require clarification.
+- All 39 plan-editor tests passed separately in America/New_York, America/Los_Angeles and Pacific/Auckland. These are local checks with simulated storage and UI.

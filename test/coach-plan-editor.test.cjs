@@ -647,3 +647,68 @@ test("a replacement saved while reviewing a makeup invalidates approval",async()
   assert.equal(saved.stale,true);
   assert.equal(writes.length,0);
 });
+
+function startMakeupFixture(f, dow) {
+  const {ctx,src,store}=f;
+  Object.assign(ctx,{uid:()=>"makeup",guide:{applySaved(){}},makeExercise:i=>({
+    exId:i.exId,planned:i.exId,name:i.ex,sets:[{done:true}]
+  })});
+  ctx.S.settings={units:"lb"};
+  vm.runInContext(src.slice(src.indexOf("function buildScheduledWorkout("),src.indexOf("function publishNewWorkout(")),ctx);
+  return ctx.buildScheduledWorkout(store.mine,dayAt(store.mine,3,dow),3,dow);
+}
+
+test("after calendar changes, saved makeup sessions still protect only their own exercise and program",async()=>{
+  const f=makeupFixture(), {ctx,ask,offered,store}=f;
+  ctx.SESS=[loggedThursday()];
+  assert.equal((await ask({exercise:press})).pending,true);
+  assert.equal((await offered[0].apply()).ok,true);
+  const draft=startMakeupFixture(f,6);
+  assert.deepEqual(plain(draft.makeupOf),{date:"2026-12-24",exerciseId:slug(press)});
+  assert.notEqual(draft.makeupOf,dayAt(store.mine,3,6).makeupOf);
+  blockAt(store.mine,3).days=blockAt(store.mine,3).days.filter(d=>d.dow!==6);
+  ctx.SESS.push({...draft,start:Date.UTC(2026,11,26,12),end:Date.UTC(2026,11,26,13)});
+  const retry=await ask({exercise:"only_missed",toDay:"Sunday"});
+  assert.equal(retry.ok,false);
+  assert.match(retry.text,/makeup.*record/i);
+  ctx.SESS[1].programId="another";
+  assert.equal((await ask({exercise:press,toDay:"Sunday"})).pending,true);
+});
+
+test("a separate makeup record arriving during approval cancels the proposed duplicate",async()=>{
+  const {ctx,ask,offered,writes}=makeupFixture();
+  ctx.SESS=[loggedThursday()];
+  assert.equal((await ask({exercise:press})).pending,true);
+  ctx.SESS.push({programId:"mine",wk:2,dow:1,makeupOf:{date:"2026-12-24",exerciseId:slug(press)},exercises:[]});
+  assert.equal((await offered[0].apply()).stale,true);
+  assert.equal(writes.length,0);
+});
+
+test("a saved full makeup keeps the original day out of reminders after the calendar changes",async()=>{
+  const {ctx,ask,offered}=missedReviewFixture();
+  ctx.SESS=[{programId:"mine",wk:3,dow:6,makeupOf:{date:"2026-12-24",exerciseId:null},exercises:[]}];
+  assert.deepEqual(plain(ctx.missedThisWeek().map(r=>r.d.dow)),[2,3]);
+  assert.equal((await ask({toDay:"Sunday"})).ok,false);
+  assert.equal(offered.length,0);
+});
+
+test("a changed prescription cannot turn a newly added movement into the reported missing exercise",async()=>{
+  const {ctx,ask,offered}=makeupFixture();
+  const log=loggedThursday();
+  log.exercises.pop();
+  log.unloggedExercises=["Barbell curl"];
+  ctx.SESS=[log];
+  assert.equal((await ask({exercise:"only_missed"})).ok,false);
+  assert.equal(offered.length,0);
+  log.unloggedExercises=[press];
+  assert.equal((await ask({exercise:"only_missed"})).pending,true);
+});
+
+test("a saved unfinished name alone can identify the lift when no sets were retained",async()=>{
+  const {ctx,ask,offered}=makeupFixture();
+  ctx.SESS=[{...loggedThursday(),exercises:[],unloggedExercises:[press]}];
+  const result=await ask({exercise:"only_missed"});
+  assert.equal(result.pending,true,result.text);
+  assert.match(result.text,/Leg press/);
+  assert.equal(offered.length,1);
+});
