@@ -1378,3 +1378,44 @@ test('estimated maximum covers older records but never compares assisted or inco
   assert.equal(mixed.sessions[0].loadBasis,"each");
   assert.equal(mixed.sessions[1].loadBasis,"total");
 });
+
+test("a combined history, plan and nutrition read fits a full Coach request with complete non-ASCII records",async()=>{
+  const getRecords=source=>({source,total:150,reportedWarning:true,rows:Array.from({length:150},(_,i)=>({
+    id:i,name:"Session 🏋🏽 · 早上 "+i+" — "+'é'.repeat(24),amount:10+i
+  }))});
+  const names=["history","plan","nutrition"];
+  const ctx=readHarness({COACH_READS:Object.fromEntries(names.map(k=>[k,()=>getRecords(k)]))});
+  vm.runInContext(app.slice(app.indexOf("function coachWireSize("),app.indexOf("function coachSystem(")),ctx);
+  vm.runInContext(app.slice(app.indexOf("async function coachReadTools("),app.indexOf("async function coachToolFoodLog(")),ctx);
+  const data=await ctx.coachReadTools(names.map(kind=>({tool:"read",kind})));
+  const question="Use all three records to adjust my training on my work days.";
+  const body={task:"coach",unifiedTools:true,system:"s".repeat(25998),messages:[
+    {role:"user",content:question},{role:"assistant",content:"Tool calls "+ "t".repeat(800)},
+    {role:"user",content:"APP DATA\n"+data}]};
+  const bounded=ctx.coachBoundRequest(body);
+  assert(ctx.coachWireSize(bounded)<=38000);
+  assert.equal(bounded.messages[0].content,question);
+  const lines=data.split("\n");
+  assert.equal(lines.length,3);
+  for(const [i,line] of lines.entries()){
+    const parsed=JSON.parse(line.slice(line.indexOf(": ")+2));
+    assert.equal(parsed.partialRead,true);
+    assert.equal(parsed.data.source,names[i]);
+    assert.equal(parsed.data.total,150);
+    assert.equal(parsed.data.reportedWarning,true);
+    assert(parsed.data.rows.length>0);
+    assert.deepEqual(parsed.data.rows,getRecords(names[i]).rows.slice(0,parsed.data.rows.length));
+    assert.equal(parsed.data.rows.length+parsed.omitted,150);
+  }
+});
+
+test("a partial history cannot present nonconsecutive sessions as the most recent pair",()=>{
+  const ctx=readHarness({});
+  vm.runInContext(app.slice(app.indexOf("async function coachReadTools("),app.indexOf("async function coachToolFoodLog(")),ctx);
+  const input={sessions:[{id:"latest"},{id:"middle",sets:"9x10 ".repeat(1000)},{id:"oldest"}],bestEstMax:245};
+  const r=JSON.parse(ctx.coachFormatReadData(input,500));
+  assert.equal(r.partialRead,true);
+  assert.equal(r.omitted,2);
+  assert.deepEqual(r.data.sessions,[{id:"latest"}]);
+  assert.equal(r.data.bestEstMax,245);
+});

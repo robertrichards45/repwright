@@ -2354,8 +2354,10 @@ async def main():
         n = len(ai)
         r = await say("ok do it")
         sysmsg = ai[-1]["body"]["system"]
-        check(len(ai) == n + 1 and "beyondrep-change" in sysmsg and "Leg press — standard stance" in sysmsg and "Hack squat (machine)" in sysmsg and "Lower A" in sysmsg,
-              "'ok do it' after Coach's advice sends the change protocol with exact plan and library names")
+        expected_names = ("beyondrep-change", "Leg press — standard stance", "Hack squat (machine)", "Lower A")
+        missing = [name for name in expected_names if name not in sysmsg]
+        check(len(ai) == n + 1 and not missing,
+              f"'ok do it' after Coach's advice sends the change protocol with exact plan and library names (calls={len(ai)-n}, missing={missing}, system_size={len(json.dumps(sysmsg))})")
         check("asking you to make the change you just recommended" in sysmsg, "the follow-up tells Coach to propose its own advice now")
         check(await page.locator("[data-act=coachChangeConfirm]").count() > 0 and "couldn" not in r.lower(), f"the proposal is shown for review: {r[:160]}")
         await tap("coachChangeConfirm")
