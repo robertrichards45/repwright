@@ -140,6 +140,69 @@ test("a temporary device-storage error can recover on the next question without 
   assert.deepEqual(drafts,[]);
 });
 
+async function exerciseTimerReply(rounds,question="Give me thirty more seconds on the current rest period."){
+  const {ctx,release}=pausedChat();release();
+  const {drafts}=includeTypedCoach(ctx);
+  const before=Date.now()+120000;
+  const sent=[],alerts=[],writes=[];
+  let workout={id:"timer-test",restEnd:before,restFor:"Row"};
+  const get=ctx.RWDB.get;
+  Object.assign(ctx.RWDB,{
+    guardsActiveWriteLease:true,
+    get:(store,key)=>key==="active"?structuredClone(workout):get(store,key),
+    compareAndPutActive:async(expected,draft,tx)=>{
+      if(!tx.lease()||JSON.stringify(workout)!==expected)return false;
+      workout=structuredClone(draft);writes.push(workout.restEnd);return true;
+    },
+  });
+  Object.assign(ctx,{ACTIVE:structuredClone(workout),COACH_TOOL_NAMES:new Set(["timer","read"]),
+    COACH_READS:{today:()=>({restFor:"Row"})},guidedWrite:false,workoutPhaseWrite:false,equipmentTodayWrite:false,
+    finishingWorkout:false,intervalClockWrite:false,coachChangeQuestion:null,coachRecentRedFlag:()=>null,
+    guidedWorkoutKey:JSON.stringify,waitForLocalActiveWrites:async()=>{},invalidateRestCompletion:()=>{},
+    native:event=>alerts.push(event),coachPost:async(_,content)=>ctx.chatAppend({role:"assistant",content}),
+    COACH_CLAIMED_CHANGE_SENTENCES:/never matches this fixture/g,
+    aiCall:async request=>{sent.push(request);return {text:rounds[sent.length-1]};}});
+  ctx.window.RWCoachUnifiedTools=require("../public/coach-unified-tools");
+  ctx.window.RWProactive=require("../public/coach-proactive");
+  const code=extractRange(appJs,"async function coachExecuteUnifiedTool(","const COACH_READS={")+
+    extractRange(appJs,"async function coachReadTools(","// Hybrid model routing")+
+    extractRange(appJs,"async function coachFirstPassRecovery(","// The schedule tool call");
+  vm.runInContext(code,ctx);
+  await ctx.askCloudCoach(question);
+  assert.deepEqual(drafts,[]);
+  return {sent,alerts,writes,added:workout.restEnd-before};
+}
+
+test("a question alongside a structured timer edit cannot trigger a second edit through intake recovery",async()=>{
+  const change='\n```beyondrep-tools\n[{"tool":"timer","action":"extend","seconds":30}]\n```';
+  const r=await exerciseTimerReply(["Anything else?"+change,"Here you go."+change]);
+  assert.equal(r.added,30000);
+  assert.equal(r.writes.length,1);
+  assert.equal(r.alerts.length,1);
+  assert.equal(r.sent.length,1);
+});
+
+test("the same timer extension echoed after a read runs once even when argument order changes",async()=>{
+  const r=await exerciseTimerReply([
+    '```beyondrep-tools\n[{"tool":"read","name":"today"},{"tool":"timer","action":"extend","seconds":30}]\n```',
+    '```beyondrep-tools\n[{"seconds":30,"action":"extend","tool":"timer"}]\n```']);
+  assert.equal(r.sent.length,2);
+  assert.equal(r.added,30000);
+  assert.equal(r.writes.length,1);
+  assert.equal(r.alerts.length,1);
+});
+
+test("a read follow-up preserves additional and intentionally repeated actions in the same response",async()=>{
+  const r=await exerciseTimerReply([
+    '```beyondrep-tools\n[{"tool":"read","name":"today"},{"tool":"timer","action":"extend","seconds":30}]\n```',
+    '```beyondrep-tools\n[{"tool":"timer","action":"extend","seconds":30},{"tool":"timer","action":"extend","seconds":30},{"tool":"timer","action":"extend","seconds":10}]\n```'],
+    "Check my timer, give me two thirty-second extensions and then add ten more seconds.");
+  assert.equal(r.sent.length,2);
+  assert.equal(r.added,70000);
+  assert.equal(r.writes.length,3);
+  assert.equal(r.alerts.length,3);
+});
+
 function buildConfirmationHarness() {
   const queueSlice = extractRange(appJs, "let coachConfirmInFlight=null;", "// Hybrid model routing");
   const confirmSlice = extractRange(appJs, "async function offerCoachChange(q, proposal, apply, say = null)", "async function undoCoachChange(id)");
