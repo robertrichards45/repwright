@@ -15117,10 +15117,12 @@ VIEWS.recovery.after = () => {
     }
     await saveActive();
     render();
+    if (typeof pushWatchSummary === "function") { lastWatchSummary = ""; pushWatchSummary(); }
     toast(removed ? `Trimmed ${removed} working set${removed === 1 ? "" : "s"} for recovery.` : "Active workout already at minimum volume.", async () => {
       ACTIVE = prior;
       await saveActive();
       render();
+      if (typeof pushWatchSummary === "function") { lastWatchSummary = ""; pushWatchSummary(); }
     });
   };
 };
@@ -22740,6 +22742,57 @@ async function coachExecuteUnifiedTool(name, rawArgs = {}) {
       const b = await COACH_READS.body();
       return { ok: true, saved: false, text: `Body metrics: ${JSON.stringify(b)}` };
     }
+    if (c.action === "recovery_status") {
+      const R = window.RWReadiness;
+      if (!R?.assessReadiness) return { ok: false, saved: false, text: "Readiness engine is unavailable on this device." };
+      const todayKey = typeof ymd === "function" ? ymd() : new Date().toISOString().slice(0, 10);
+      const checkIn = S?.recoveryCheckIn || (S?.readinessToday?.date === todayKey ? S.readinessToday.answers : null);
+      const assess = R.assessReadiness({ sessions: Array.isArray(SESS) ? SESS : [], checkIn, exLookup: typeof exOf === "function" ? exOf : null });
+      const muscles = (assess.muscleRecovery || []).slice(0, 5).map(m => `${m.muscle}: ${m.status} (${m.recentSets96h} sets, ${m.hoursSinceLast}h ago)`).join("; ");
+      const scoreText = assess.score != null ? `Readiness ${assess.score}/100 (${assess.band}, ${assess.confidence} confidence)` : "Readiness unmeasured";
+      return {
+        ok: true,
+        saved: false,
+        data: assess,
+        text: `${scoreText}. ${assess.recommendation?.summary || ""}${muscles ? ` 96h muscle recovery: ${muscles}.` : ""}`.trim(),
+      };
+    }
+    if (c.action === "recovery_checkin") {
+      const prev = S?.recoveryCheckIn ? JSON.parse(JSON.stringify(S.recoveryCheckIn)) : null;
+      const base = prev || { fatigue: 2, soreness: 2, stress: 2, sleepHours: 7, pain: false };
+      const next = {
+        fatigue: c.fatigue !== undefined ? c.fatigue : base.fatigue,
+        soreness: c.soreness !== undefined ? c.soreness : base.soreness,
+        stress: c.stress !== undefined ? c.stress : base.stress,
+        sleepHours: c.sleepHours !== undefined ? c.sleepHours : base.sleepHours,
+        pain: c.pain !== undefined ? c.pain : Boolean(base.pain),
+        updatedAt: Date.now(),
+      };
+      const fmt = r => r ? `Fatigue ${r.fatigue}/5, Soreness ${r.soreness}/5, Stress ${r.stress}/5, Sleep ${r.sleepHours}h${r.pain ? ", Pain: yes" : ""}` : "Not set";
+      await offerCoachChange(null, {
+        title: "Save daily recovery check-in",
+        scopeLabel: "Recovery & readiness",
+        rows: [{ label: "Daily check-in", before: fmt(prev), after: fmt(next) }],
+      }, async () => {
+        const beforeSnap = S.recoveryCheckIn ? JSON.parse(JSON.stringify(S.recoveryCheckIn)) : null;
+        S.recoveryCheckIn = next;
+        await saveState(true);
+        const stored = await RWDB.get("kv", "state").catch(() => null);
+        const savedCi = stored?.recoveryCheckIn;
+        if (!savedCi || savedCi.fatigue !== next.fatigue || savedCi.soreness !== next.soreness || savedCi.stress !== next.stress || savedCi.sleepHours !== next.sleepHours || Boolean(savedCi.pain) !== Boolean(next.pain)) {
+          if (beforeSnap) S.recoveryCheckIn = beforeSnap; else delete S.recoveryCheckIn;
+          return { ok: false, reason: "unverified", message: "Couldn't confirm the recovery check-in saved. Check Recovery & readiness." };
+        }
+        render();
+        if (typeof pushWatchSummary === "function") { lastWatchSummary = ""; pushWatchSummary(); }
+        return {
+          ok: true,
+          message: `Saved recovery check-in (${fmt(next)}).`,
+          undo: { type: "recoveryCheckIn", before: JSON.stringify(beforeSnap), after: JSON.stringify(next) },
+        };
+      });
+      return reviewed(`Prepared daily recovery check-in (${fmt(next)}) for review.`);
+    }
     const key = c.metric;
     // No unit said: the person's own body units from Settings, the same ones the Body screen shows.
     if (!c.unit && RWBody?.fields?.[key] && typeof RWBody.displayUnit === "function") c.unit = RWBody.displayUnit(key, S.settings || {});
@@ -25661,6 +25714,22 @@ const COACH_UNDO = {
     if (JSON.stringify(raw) !== u.after) return {ok:false, message:"Your saved gyms changed after that. Edit the limit in Settings → Gyms."};
     if (!await RWDB.compareAndPutGymProfiles(u.after, JSON.parse(u.before))) return {ok:false, message:"Your saved gyms changed in another window."};
     return {ok:true, message:"The saved gym limit was removed."};
+  },
+  async recoveryCheckIn(u) {
+    const cur = JSON.stringify(S.recoveryCheckIn ?? null);
+    if (cur !== u.after) return {ok:false, message:"Your recovery check-in changed after that. Edit it in Recovery & readiness."};
+    const prev = JSON.parse(u.before);
+    const snap = S.recoveryCheckIn ? JSON.parse(JSON.stringify(S.recoveryCheckIn)) : null;
+    if (prev) S.recoveryCheckIn = prev; else delete S.recoveryCheckIn;
+    await saveState(true);
+    const stored = await RWDB.get("kv", "state").catch(() => null);
+    if (!stored || JSON.stringify(stored.recoveryCheckIn ?? null) !== u.before) {
+      if (snap) S.recoveryCheckIn = snap; else delete S.recoveryCheckIn;
+      return {ok:false, reason:"unverified", message:"I couldn’t verify the Undo. Check Recovery & readiness before trying again."};
+    }
+    render();
+    if (typeof pushWatchSummary === "function") { lastWatchSummary = ""; pushWatchSummary(); }
+    return {ok:true, message:prev ? "Your previous recovery check-in is back." : "The recovery check-in was removed."};
   },
 };
 

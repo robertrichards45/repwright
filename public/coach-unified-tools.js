@@ -282,15 +282,20 @@
     {
       type: "function",
       name: "beyondrep_body",
-      description: "Log, correct, delete or check body measurements on any day: weight, body fat, waist, chest, arms, neck, hips, thighs, calves. log/edit set a value for a date (default today); delete removes that measurement from that date. Reviewed, verified, undoable.",
+      description: "Log, correct, delete or check body measurements on any day (weight, body fat, waist, chest, arms, neck, hips, thighs, calves), or read/log the daily recovery & readiness check-in (fatigue, soreness, stress, sleep hours, pain). Reviewed, verified, undoable.",
       parameters: {
         type: "object",
         properties: {
-          action: { type: "string", enum: ["log", "edit", "delete", "status"], description: "Body measurement action." },
+          action: { type: "string", enum: ["log", "edit", "delete", "status", "recovery_status", "recovery_checkin"], description: "Body measurement or daily recovery check-in action." },
           metric: { type: "string", enum: BODY_METRICS, description: "Measurement type (bodyfat = bodyFatPct)." },
           value: { type: "number", description: "Numeric measurement value." },
           unit: { type: "string", enum: ["lb", "kg", "in", "cm", "%"], description: "Measurement unit." },
           date: { type: "string", description: "today, yesterday or YYYY-MM-DD (default today)." },
+          fatigue: { type: "integer", description: "For recovery_checkin: fatigue 1 (low) to 5 (high)." },
+          soreness: { type: "integer", description: "For recovery_checkin: soreness 1 (low) to 5 (high)." },
+          stress: { type: "integer", description: "For recovery_checkin: stress 1 (low) to 5 (high)." },
+          sleepHours: { type: "number", description: "For recovery_checkin: hours of sleep (0 to 16)." },
+          pain: { type: "boolean", description: "For recovery_checkin: true if experiencing joint or sharp pain." },
         },
         required: ["action"],
         additionalProperties: false,
@@ -941,8 +946,29 @@
 
     if (shortName === "body") {
       const action = String(args.action || "status").trim();
-      if (!["log", "edit", "delete", "status"].includes(action)) return { ok: false, error: "Unsupported body action." };
-      if (action === "status") return { ok: true, tool: "body", call: { tool: "body", action } };
+      if (!["log", "edit", "delete", "status", "recovery_status", "recovery_checkin"].includes(action)) return { ok: false, error: "Unsupported body action." };
+      if (action === "status" || action === "recovery_status") return { ok: true, tool: "body", call: { tool: "body", action } };
+      if (action === "recovery_checkin") {
+        const out = { tool: "body", action };
+        let provided = 0;
+        for (const k of ["fatigue", "soreness", "stress"]) {
+          if (args[k] == null || args[k] === "") continue;
+          const n = Number(args[k]);
+          if (!Number.isInteger(n) || n < 1 || n > 5) return { ok: false, error: `${k} must be a whole number from 1 to 5.` };
+          out[k] = n; provided++;
+        }
+        if (args.sleepHours != null && args.sleepHours !== "") {
+          const sh = Number(args.sleepHours);
+          if (!Number.isFinite(sh) || sh < 0 || sh > 16) return { ok: false, error: "sleepHours must be between 0 and 16." };
+          out.sleepHours = Math.round(sh * 2) / 2; provided++;
+        }
+        if (args.pain !== undefined) {
+          if (typeof args.pain !== "boolean") return { ok: false, error: "pain must be true or false." };
+          out.pain = args.pain; provided++;
+        }
+        if (!provided) return { ok: false, error: "recovery_checkin requires at least one of fatigue, soreness, stress, sleepHours, or pain." };
+        return { ok: true, tool: "body", call: out };
+      }
       const raw = String(args.metric || "weight").trim(), metric = raw === "bodyfat" ? "bodyFatPct" : raw;
       if (!BODY_METRICS.includes(metric)) return { ok: false, error: `Body metric is one of ${BODY_METRICS.join(", ")}.` };
       const date = args.date == null ? "today" : cleanStr(args.date, 20);
