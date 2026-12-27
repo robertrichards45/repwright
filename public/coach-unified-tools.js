@@ -29,7 +29,7 @@
   const MEMORY_KINDS = ["note", "like", "dislike"];
   const HYDRATION_ACTIONS = ["log", "undo", "edit_last", "status", "set_target", "reset_target"];
   const REMINDER_ACTIONS = ["enable", "disable", "set_window", "set_days", "status"];
-  const GYM_ACTIONS = ["list", "switch", "today_equipment", "status", "equipment_limit"];
+  const GYM_ACTIONS = ["list", "switch", "today_equipment", "set_today_equipment", "status", "equipment_limit"];
   const AUTONOMY_LEVELS = ["recommend", "adaptive", "advanced"];
   // The profile's own vocabularies (RW.FITNESS_GOALS, RW.TRAINING_LEVELS, RW.EQUIP, FITNESS_LIMITS): a profile save
   // only stores these keys, so a free-text "hypertrophy" or "dumbbells" can never land in the saved profile.
@@ -249,12 +249,13 @@
     {
       type: "function",
       name: "beyondrep_gym",
-      description: "List saved gym environments, switch the active gym profile, or record an equipment weight limit (e.g. the leg press only goes up to 300 lb) so workouts fit it.",
+      description: "List saved gym environments, switch the active gym profile, set available equipment for today's workout only, or record an equipment weight limit (e.g. the leg press only goes up to 300 lb) so workouts fit it.",
       parameters: {
         type: "object",
         properties: {
-          action: { type: "string", enum: GYM_ACTIONS, description: "Gym environment action. switch needs gymName. today_equipment reads the equipment confirmed for the running workout (it changes nothing)." },
+          action: { type: "string", enum: GYM_ACTIONS, description: "Gym environment action. switch needs gymName. today_equipment reads the equipment confirmed for the running workout (it changes nothing). set_today_equipment adapts today's workout to the equipment keys provided (never changes the saved program)." },
           gymName: { type: "string", description: "Name or id of the saved gym (e.g. Home Gym, Commercial Gym, Travel). Required for switch." },
+          equipment: { type: "array", items: { type: "string", enum: PROFILE_EQUIPMENT }, description: "For set_today_equipment: equipment keys available today (e.g. ['db','pb','bw'])." },
           exercise: { type: "string", description: "For equipment_limit: the exercise or machine the limit is for (e.g. leg press, dumbbells)." },
           limit: { type: "number", description: "For equipment_limit: the heaviest weight the equipment goes up to." },
           unit: { type: "string", enum: ["lb", "kg"], description: "For equipment_limit: unit of the limit." },
@@ -348,11 +349,11 @@
     {
       type: "function",
       name: "beyondrep_schedule",
-      description: "Move, skip, swap, add, rename, or reschedule planned workout days, shift every workout by a day or two, name the rest days, plan a deload week (one week or every Nth week), handle a missed workout, plan around travel, or make today easier, with persisted verification.",
+      description: "Move, skip, swap, add, rename, or reschedule planned workout days, shift every workout by a day or two, name the rest days, plan a deload week (one week or every Nth week), handle a missed workout, plan around travel, make today easier, or pause/resume the training program, with persisted verification.",
       parameters: {
         type: "object",
         properties: {
-          action: { type: "string", enum: ["move_day", "skip_day", "swap_days", "add_day", "rename_day", "training_days", "rest_days", "shift_days", "deload", "missed", "travel", "easier_today"], description: "travel = the user is traveling (hotel versions of planned workouts, a pause, or keep the plan; the app asks). easier_today = make today easier because of poor sleep, low energy or soreness, today only and never the program (the app offers an easier planned workout, a short easy one, or rest). For a request to remove, cancel, or skip a whole workout on today or tomorrow, use skip_day with fromDay today or tomorrow. Do not remove its exercises individually; the calendar workout and its warm-up and cooldown must go together." },
+          action: { type: "string", enum: ["move_day", "skip_day", "swap_days", "add_day", "rename_day", "training_days", "rest_days", "shift_days", "deload", "missed", "travel", "easier_today", "pause_program", "resume_program"], description: "travel = the user is traveling (hotel versions of planned workouts, a pause, or keep the plan; the app asks). easier_today = make today easier because of poor sleep, low energy or soreness, today only and never the program (the app offers an easier planned workout, a short easy one, or rest). pause_program freezes the active program (optional notes reason); resume_program unpauses it (optional week number). For a request to remove, cancel, or skip a whole workout on today or tomorrow, use skip_day with fromDay today or tomorrow. Do not remove its exercises individually; the calendar workout and its warm-up and cooldown must go together." },
           programName: { type: "string", description: "Optional saved program title or participant name (e.g. \"Wife's 12-Week Strength\")." },
           programId: { type: "string", description: "Optional saved program id." },
           fromDay: { type: "string", description: "Source weekday or workout day name, or today/tomorrow for one-time skip_day." },
@@ -462,11 +463,11 @@
     {
       type: "function",
       name: "beyondrep_nutrition",
-      description: "Log a previously saved meal portion, edit/remove/move an existing food diary entry, copy yesterday's diary into today, or clear a whole day's diary.",
+      description: "Log a previously saved meal portion, edit/remove/move an existing food diary entry, copy yesterday's diary into today, clear a whole day's diary, set daily calorie/macro targets, or check/start/stop the optional fasting timer.",
       parameters: {
         type: "object",
         properties: {
-          action: { type: "string", enum: ["log_saved", "log_entry", "edit", "remove", "move", "set_targets", "copy_day", "clear_day"], description: "Nutrition diary action. copy_day copies all of yesterday's entries into today; clear_day removes every entry from today's or yesterday's diary (date today or yesterday)." },
+          action: { type: "string", enum: ["log_saved", "log_entry", "edit", "remove", "move", "set_targets", "copy_day", "clear_day", "fast_status", "fast_start", "fast_stop"], description: "Nutrition diary or fasting timer action. copy_day copies all of yesterday's entries into today; clear_day removes every entry from today's or yesterday's diary (date today or yesterday); fast_status/fast_start/fast_stop control the optional fasting timer (requires fastingOn enabled and age 18+)." },
           foodName: { type: "string", description: "Food item name." },
           meal: { type: "string", enum: ["breakfast", "lunch", "dinner", "snack"], description: "Meal slot." },
           quantity: { type: "number", description: "Portion multiplier (0.1 to 10)." },
@@ -479,6 +480,8 @@
           carbsGoal: { type: "number", description: "Daily carbohydrate target (g) for set_targets." },
           fatGoal: { type: "number", description: "Daily fat target (g) for set_targets." },
           date: { type: "string", description: "Day (today, yesterday, or YYYY-MM-DD)." },
+          hours: { type: "number", description: "For fast_start: fasting goal in hours (1 to 36; over 24 hours asks for confirmation)." },
+          protocol: { type: "string", description: "For fast_start: optional protocol label (e.g. 12:12, 14:10, 16:8, 18:6)." },
         },
         required: ["action"],
         additionalProperties: false,
@@ -857,6 +860,13 @@
         if (scope !== undefined && !["workout", "gym"].includes(scope)) return { ok: false, error: "equipment_limit scope must be workout or gym." };
         return { ok: true, tool: "gym", call: { tool: "gym", action, exercise, limit, unit, scope, gymName: cleanStr(args.gymName, 60), home: args.home === true } };
       }
+      if (action === "set_today_equipment") {
+        const rawEquip = Array.isArray(args.equipment) ? [...new Set(args.equipment.map(x => cleanStr(x, 16).toLowerCase()).filter(Boolean))] : [];
+        if (!rawEquip.length) return { ok: false, error: "set_today_equipment requires at least one equipment key (e.g. ['db','bw'])." };
+        const bad = rawEquip.filter(k => !PROFILE_EQUIPMENT.includes(k));
+        if (bad.length) return { ok: false, error: `Unknown equipment key(s): ${bad.slice(0, 5).join(", ")}.` };
+        return { ok: true, tool: "gym", call: { tool: "gym", action, equipment: rawEquip } };
+      }
       const gymName = cleanStr(args.gymName ?? args.name, 60);
       if (action === "switch" && !gymName) return { ok: false, error: "switch needs gymName: the saved gym to switch to." };
       return { ok: true, tool: "gym", call: { tool: "gym", action, gymName, equipment } };
@@ -1072,8 +1082,19 @@
 
     if (shortName === "schedule") {
       const action = String(args.action || "").trim();
-      if (!["move_day", "skip_day", "swap_days", "add_day", "rename_day", "training_days", "rest_days", "shift_days", "deload", "missed", "travel", "easier_today"].includes(action)) {
+      if (!["move_day", "skip_day", "swap_days", "add_day", "rename_day", "training_days", "rest_days", "shift_days", "deload", "missed", "travel", "easier_today", "pause_program", "resume_program"].includes(action)) {
         return { ok: false, error: "Unsupported schedule action." };
+      }
+      if (action === "pause_program") {
+        const notes = args.notes ? cleanStr(args.notes, 160) : "";
+        return { ok: true, tool: "schedule", call: { tool: "schedule", action, ...(notes ? { notes } : {}) } };
+      }
+      if (action === "resume_program") {
+        const rawWk = args.week == null || args.week === "" ? null : Number(args.week);
+        if (rawWk !== null && (!Number.isInteger(rawWk) || rawWk < 1 || rawWk > 52)) {
+          return { ok: false, error: "resume_program week must be a whole number from 1 to 52." };
+        }
+        return { ok: true, tool: "schedule", call: { tool: "schedule", action, ...(rawWk !== null ? { week: rawWk } : {}) } };
       }
       const fromDay = args.fromDay ? cleanStr(args.fromDay, 40) : undefined;
       const toDay = args.toDay ? cleanStr(args.toDay, 40) : undefined;
@@ -1177,7 +1198,19 @@
 
     if (shortName === "nutrition") {
       const action = String(args.action || "").trim();
-      if (!["log_saved", "log_entry", "edit", "remove", "move", "set_targets", "copy_day", "clear_day"].includes(action)) return { ok: false, error: "Unsupported nutrition action." };
+      if (!["log_saved", "log_entry", "edit", "remove", "move", "set_targets", "copy_day", "clear_day", "fast_status", "fast_start", "fast_stop"].includes(action)) return { ok: false, error: "Unsupported nutrition action." };
+      if (action === "fast_status" || action === "fast_stop") {
+        return { ok: true, tool: "nutrition", call: { tool: "nutrition", action } };
+      }
+      if (action === "fast_start") {
+        const protocol = args.protocol ? cleanStr(args.protocol, 12) : "";
+        const protoHours = { "12:12": 12, "14:10": 14, "16:8": 16, "18:6": 18 }[protocol];
+        const hours = args.hours != null && args.hours !== "" ? Number(args.hours) : protoHours;
+        if (!Number.isFinite(hours) || hours < 1 || hours > 36) {
+          return { ok: false, error: "fast_start requires hours between 1 and 36 (or protocol 12:12, 14:10, 16:8, 18:6)." };
+        }
+        return { ok: true, tool: "nutrition", call: { tool: "nutrition", action, hours: Math.round(hours * 4) / 4, ...(protocol ? { protocol } : {}) } };
+      }
       const foodName = args.foodName ? cleanStr(args.foodName, 100) : undefined;
       // A meal, a food's numbers or a target outside its range is refused with the reason, never dropped: a dropped
       // number would put a different change up for review than the one asked for.

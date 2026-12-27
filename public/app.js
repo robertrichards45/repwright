@@ -18810,6 +18810,11 @@ function coachAppSnapshot(question=""){
     const days=preview.blocks.flatMap(block=>(block.days||[]).map(day=>`${DOWL[day.dow]||"Day"}: ${day.name} (${(day.items||[]).length} prescribed items)`));
     lines.push(`Unactivated program preview is open: "${String(preview.name||"Program draft").slice(0,100)}", ${preview.weeksTotal||0} weeks, ${days.slice(0,14).join("; ")}. It is a draft only; do not claim it changed the active program. Coach may discuss or revise this preview, and activation requires the athlete's explicit approval.`);
   }
+  if(S.pause){lines.push(`Program is currently paused${S.pause.why?` (${String(S.pause.why).slice(0,80)})`:""}.`);}
+  if(typeof fastingShown==="function"&&fastingShown()&&FAST?.active&&window.RWFasting){
+    const fst=window.RWFasting.status(FAST,Date.now());
+    if(fst.active)lines.push(`Fasting timer running: ${window.RWFasting.clock(fst.elapsedMs)} of ${fst.hours} h (${fst.reached?"goal reached":"in progress"}).`);
+  }
   return lines.join("\n");
 }
 // Warning signs reported in this conversation. Kept by the app, not left to the model: a later "it's probably nothing"
@@ -22956,6 +22961,63 @@ async function coachExecuteUnifiedTool(name, rawArgs = {}) {
       const said = typeof CHAT !== "undefined" && Array.isArray(CHAT) ? String(CHAT.at(-1)?.content || "").slice(0, 300) : "";
       return { ok: false, saved: false, text: said || "Nothing changed." };
     }
+    if (c.action === "pause_program") {
+      if (!p) return { ok: false, saved: false, text: "There's no active program to pause." };
+      if (S.pause) return { ok: true, saved: false, text: `Your program is already paused${S.pause.why ? ` (${S.pause.why})` : ""}.` };
+      const why = String(c.notes || "").trim().slice(0, 160);
+      await offerCoachChange(null, {
+        title: `Pause ${p.name}`,
+        scopeLabel: "Program schedule",
+        rows: [{ label: "Program status", before: "Active", after: `Paused${why ? ` (${why})` : ""}` }],
+        reason: "Freezes your program where it is so nothing counts as missed while paused. You can resume whenever you're ready.",
+      }, async () => {
+        const prevPause = S.pause ? JSON.parse(JSON.stringify(S.pause)) : null;
+        const prevStartDate = S.startDate || null;
+        const nextPause = { from: Date.now(), why };
+        S.pause = nextPause;
+        try { await saveState(true); } catch { S.pause = prevPause; return { ok: false, message: "Couldn't save the program pause on this device. Nothing changed." }; }
+        const stored = await RWDB.get("kv", "state").catch(() => null);
+        if (!stored?.pause || stored.pause.from !== nextPause.from) {
+          S.pause = prevPause;
+          return { ok: false, reason: "unverified", message: "I couldn't verify the program pause in storage. Check Today before retrying." };
+        }
+        render();
+        if (typeof pushWatchSummary === "function") { lastWatchSummary = ""; pushWatchSummary(); }
+        return { ok: true, message: `Paused "${p.name}"${why ? ` (${why})` : ""}. Nothing will count as missed while paused.`, undo: { type: "programPause", beforePause: prevPause, beforeStartDate: prevStartDate } };
+      });
+      return { ok: true, saved: false, pending: true, text: `Prepared for review: pause "${p.name}". Nothing is saved until confirmed.` };
+    }
+    if (c.action === "resume_program") {
+      if (!p) return { ok: false, saved: false, text: "There's no saved program to resume." };
+      if (!S.pause) return { ok: true, saved: false, text: `"${p.name}" is already active (not paused).` };
+      const maxW = Number(p.weeksTotal) || 52;
+      const targetWk = c.week ? Math.max(1, Math.min(maxW, Number(c.week))) : (typeof curWeek === "function" ? curWeek(p) : 1);
+      await offerCoachChange(null, {
+        title: `Resume ${p.name} at week ${targetWk}`,
+        scopeLabel: "Program schedule",
+        rows: [{ label: "Program status", before: "Paused", after: `Active · Week ${targetWk}` }],
+        reason: "Unpauses your program and resumes your training schedule.",
+      }, async () => {
+        const prevPause = S.pause ? JSON.parse(JSON.stringify(S.pause)) : null;
+        const prevStartDate = S.startDate || null;
+        if (c.week && typeof mondayOf === "function" && typeof ymd === "function") {
+          const mon = mondayOf(typeof trainingDate === "function" ? trainingDate() : new Date());
+          mon.setDate(mon.getDate() - (targetWk - 1) * 7);
+          S.startDate = ymd(mon);
+        }
+        S.pause = null;
+        try { await saveState(true); } catch { S.pause = prevPause; S.startDate = prevStartDate; return { ok: false, message: "Couldn't resume the program on this device. Nothing changed." }; }
+        const stored = await RWDB.get("kv", "state").catch(() => null);
+        if (stored?.pause) {
+          S.pause = prevPause; S.startDate = prevStartDate;
+          return { ok: false, reason: "unverified", message: "I couldn't verify the program resumed in storage. Check Today before retrying." };
+        }
+        render();
+        if (typeof pushWatchSummary === "function") { lastWatchSummary = ""; pushWatchSummary(); }
+        return { ok: true, message: `Resumed "${p.name}" at week ${targetWk}.`, undo: { type: "programPause", beforePause: prevPause, beforeStartDate: prevStartDate } };
+      });
+      return { ok: true, saved: false, pending: true, text: `Prepared for review: resume "${p.name}" at week ${targetWk}. Nothing is saved until confirmed.` };
+    }
     if (c.action === "missed" && typeof coachMissedWorkout === "function") {
       await coachMissedWorkout(null);
       render();
@@ -23060,6 +23122,75 @@ async function coachExecuteUnifiedTool(name, rawArgs = {}) {
   }
 
   if (c.tool === "nutrition") {
+    if (c.action === "fast_status" || c.action === "fast_start" || c.action === "fast_stop") {
+      const F = window.RWFasting;
+      if (!F) return { ok: false, saved: false, text: "Fasting timer is unavailable on this device." };
+      if (typeof fastingAllowed === "function" && !fastingAllowed()) {
+        return { ok: false, saved: false, text: "The fasting timer isn't available for people under 18. Nothing changed." };
+      }
+      if (c.action === "fast_status") {
+        const st = F.status(FAST, Date.now());
+        if (st.active) {
+          const remMs = Math.max(0, st.targetMs - st.elapsedMs);
+          return { ok: true, saved: false, text: `Fast in progress (${st.protocol || `${st.hours} h`}): ${F.clock(st.elapsedMs)} elapsed of ${st.hours} h${st.reached ? " — goal reached." : ` (${F.clock(remMs)} remaining).`}` };
+        }
+        return { ok: true, saved: false, text: st.sinceLastMs != null ? `No fast running. Eating window: ${F.clock(st.sinceLastMs)} since your last fast ended.` : "No fast is currently running." };
+      }
+      if (S?.settings?.fastingOn !== true) {
+        return { ok: false, saved: false, text: "The fasting timer is turned off in Settings. Turn on fastingOn (beyondrep_settings) first. Nothing changed." };
+      }
+      if (c.action === "fast_start") {
+        if (F.status(FAST, Date.now()).active) return { ok: false, saved: false, text: "A fast is already running. End it first before starting another." };
+        const label = c.protocol || `${c.hours} h`;
+        const runStart = async () => {
+          let next;
+          try {
+            next = typeof RWDB.updateFasting === "function"
+              ? await RWDB.updateFasting(cur => F.start(cur, Date.now(), c.hours, label))
+              : await (async () => { const s = F.start(FAST, Date.now(), c.hours, label); await RWDB.put("kv", "fasting", s); return s; })();
+          } catch (err) {
+            return { ok: false, saved: false, message: err?.message || "Couldn't start the fast. Nothing changed." };
+          }
+          const stored = await RWDB.get("kv", "fasting").catch(() => null);
+          if (!stored?.active || Number(stored.active.hours) !== Number(c.hours)) {
+            return { ok: false, saved: false, reason: "unverified", message: "Couldn't verify the fast started in storage. Check Nutrition." };
+          }
+          FAST = stored;
+          render();
+          return { ok: true, saved: true, message: `Started a ${label} fast (${c.hours} h goal).` };
+        };
+        if (c.hours > F.CONFIRM_ABOVE && typeof offerCoachChange === "function") {
+          await offerCoachChange(null, {
+            title: `Start ${c.hours}-hour fast`,
+            scopeLabel: "Fasting timer",
+            rows: [{ label: "Fast goal", before: "Not fasting", after: `${c.hours} h (${label})` }],
+            reason: "Fasts over 24 hours require explicit confirmation and aren't right for everyone. You can end a fast at any time.",
+          }, runStart);
+          return { ok: true, saved: false, pending: true, text: `Prepared confirmation for a ${c.hours}-hour fast. Nothing started until confirmed.` };
+        }
+        const r = await runStart();
+        return { ok: !!r.ok, saved: !!r.saved, text: r.message };
+      }
+      if (c.action === "fast_stop") {
+        if (!F.status(FAST, Date.now()).active) return { ok: false, saved: false, text: "No fast is currently running. Nothing changed." };
+        let ended = null;
+        try {
+          if (typeof RWDB.updateFasting === "function") {
+            await RWDB.updateFasting(cur => { const res = F.stop(cur, Date.now()); ended = res.ended; return res.state; });
+          } else {
+            const res = F.stop(FAST, Date.now()); ended = res.ended;
+            await RWDB.put("kv", "fasting", res.state);
+          }
+        } catch (err) {
+          return { ok: false, saved: false, text: err?.message || "Couldn't end the fast. Check Nutrition." };
+        }
+        const stored = await RWDB.get("kv", "fasting").catch(() => null);
+        if (stored?.active) return { ok: false, saved: false, text: "Couldn't verify the fast ended in storage. Check Nutrition." };
+        FAST = stored;
+        render();
+        return { ok: true, saved: true, text: ended ? `Ended your fast after ${F.clock(ended.end - ended.start)}.` : "Ended your fast." };
+      }
+    }
     if (c.action === "set_targets" && typeof coachNutrition === "function") {
       // The Nutrition screen's targets: calories and protein (the old call passed field names the planner never reads).
       const req = {};
@@ -23463,6 +23594,12 @@ async function coachExecuteUnifiedTool(name, rawArgs = {}) {
     }
     // Read only: what's confirmed for the running workout. It used to fall through to switch and change the gym.
     if (c.action === "today_equipment") return { ok: true, saved: false, text: coachEquipmentReadback("workout", ACTIVE) };
+    if (c.action === "set_today_equipment" && typeof coachGearToday === "function") {
+      await coachGearToday(null, { gear: c.equipment });
+      render();
+      if (ACTIVE) return { ok: true, saved: false, pending: true, text: `Prepared today's workout adjustment for available equipment (${c.equipment.join(", ")}). Review before accepting.` };
+      return reviewed(`Prepared today's equipment options (${c.equipment.join(", ")}).`);
+    }
     // Switch: an exact id or name first, then a name that contains the words; two or more partial matches are asked
     // about, never guessed, and an empty name never matches.
     const qName = String(c.gymName || "").trim().toLowerCase();
@@ -25305,6 +25442,22 @@ const COACH_UNDO = {
     if (!now || JSON.stringify(now) !== u.after) return {ok:false, message:"That workout changed after Coach logged it. Check History."};
     await RWDB.del("sessions", u.id); SESS = SESS.filter(x => x.id !== u.id);
     render(); return {ok:true, message:"The workout Coach logged was removed."};
+  },
+  async programPause(u) {
+    const prevPause = S.pause ? JSON.parse(JSON.stringify(S.pause)) : null;
+    const prevStart = S.startDate || null;
+    S.pause = u.beforePause ? JSON.parse(JSON.stringify(u.beforePause)) : null;
+    if (u.beforeStartDate) S.startDate = u.beforeStartDate;
+    try { await saveState(true); } catch { S.pause = prevPause; S.startDate = prevStart; return { ok: false, message: "Couldn't undo the program pause change." }; }
+    const stored = await RWDB.get("kv", "state").catch(() => null);
+    const matches = Boolean(stored?.pause) === Boolean(S.pause) && (!u.beforeStartDate || stored?.startDate === u.beforeStartDate);
+    if (!matches) {
+      S.pause = prevPause; S.startDate = prevStart;
+      return { ok: false, reason: "unverified", message: "I couldn't verify the pause undo in storage. Check Today." };
+    }
+    render();
+    if (typeof pushWatchSummary === "function") { lastWatchSummary = ""; pushWatchSummary(); }
+    return { ok: true, message: S.pause ? "Your program is paused again." : "Your program is active again." };
   },
   async coachPlanCreate(u) {
     if (ACTIVE) return {ok:false, message:"Finish or end the workout in progress first."};
