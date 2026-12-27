@@ -45,7 +45,7 @@ function openAIInput(messages) {
 }
 
 // Context-sensitive dialogue response budgeting: keeps routine turns lean (950 tokens) while giving
-// complex planning, weekly reviews, and multi-step tool turns sufficient headroom (2200 tokens)
+// complex planning, weekly reviews, and multi-step tool turns sufficient headroom (2200–2800 tokens)
 // without blindly inflating token limits across every request.
 function computeDialogueMaxTokens(messages, { strong = false, unifiedTools = false } = {}) {
   const list = Array.isArray(messages) ? messages : [];
@@ -56,8 +56,11 @@ function computeDialogueMaxTokens(messages, { strong = false, unifiedTools = fal
   const isComplexTopic = strong || len >= 240 ||
     lower.includes("program") || lower.includes("weekly review") || lower.includes("plan") ||
     lower.includes("reorganize") || lower.includes("progression") || lower.includes("nutrition") ||
-    lower.includes("analyze") || lower.includes("analysis");
-  if (isComplexTopic) return 2200;
+    lower.includes("analyze") || lower.includes("analysis") || lower.includes("running") ||
+    lower.includes("marathon") || lower.includes("5k") || lower.includes("10k") ||
+    lower.includes("recovery") || lower.includes("macros") || lower.includes("consistency") ||
+    lower.includes("missed") || lower.includes("schedule") || lower.includes("posture");
+  if (isComplexTopic) return unifiedTools ? 2800 : 2200;
   if (len <= 120 && !unifiedTools && list.length <= 4) return 950;
   if (len <= 100 && !lower.includes("and") && !lower.includes("also")) return 950;
   return 1500;

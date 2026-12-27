@@ -18872,12 +18872,16 @@ function coachSystem(question = "") {
     hydrationOz: WATER?.[trainingDay()]?.oz ?? null, checkIn: S.recoveryCheckIn || null, profile: P,
   });
   const proactiveCoachRule = "\nProactive coaching rule: when a request asks for analysis, a plan, recovery help, nutrition guidance, constructive criticism, or performance advice and the record is incomplete, give the safest useful first-pass guidance from the facts available, clearly label what is not recorded, then ask only for the smallest missing detail that would materially change the advice. Do not respond with questions alone when a bounded actionable first step is possible. For historical or plateau questions, use saved evidence and read tools before asking the athlete to repeat data; distinguish observations from hypotheses and give one practical next action. For a new personalized plan, provide a conservative draft or route to the Builder once the goal and basic constraints are known, stating assumptions instead of waiting for a perfect intake.";
+  const recentFoodCutoff = ymd(addDays(trainingDate(), -6));
+  const recentNutritionEvidence = Object.fromEntries(
+    Object.entries(FOOD || {}).filter(([d, arr]) => d >= recentFoodCutoff && Array.isArray(arr) && arr.length > 0)
+  );
   const proactiveContract = window.RWProactive?.responseContract?.({
     sessions: SESS,
     program: p,
     active: ACTIVE,
     reminders: workoutReminders,
-    nutrition: FOOD?.[trainingDay()] || null,
+    nutrition: Object.keys(recentNutritionEvidence).length ? recentNutritionEvidence : null,
   });
   const unifiedLine = proactiveCoachRule +
     (proactiveContract ? `\nEvidence-first response contract (mandatory): ${JSON.stringify(proactiveContract)}` : "") +
