@@ -27269,13 +27269,47 @@ function coachMakeupPlan(p,c,today) {
     if (logs.some(r=>r.completionOnly || !Array.isArray(r.exercises) || r.exercises.some(e=>
         e.skipped==="pain" || e.feedback?.effort==="pain" || e.sets?.some(z=>z.feedback?.effort==="pain"))))
       return {invalid:"I can’t verify that exercise was missed safely. Check the original workout"};
-    const logged=item=>logs.some(r=>r.exercises.some(e=>
-      ((item.exId && e.exId===item.exId) || (item.ex && e.name?.toLowerCase()===item.ex.toLowerCase())) &&
+    const matchesItem=(item,e)=>(item.exId && e.exId===item.exId) ||
+      (item.ex && e.name?.toLowerCase()===item.ex.toLowerCase());
+    const swapsFor=(r,item)=>Array.isArray(r.swaps) && item.exId
+      ? r.swaps.filter(s=>s?.from===item.exId && s.to && s.to!==item.exId) : [];
+    const replacement=(item,e,swaps)=>item.exId && e.exId && e.exId!==item.exId &&
+      (e.planned===item.exId || (!e.planned && swaps.some(s=>s.to===e.exId)));
+    const logged=item=>logs.some(r=>r.exercises.some(e=>matchesItem(item,e) &&
       (!Array.isArray(e.sets) || e.sets.length || e.feedback)));
     const planned=day.items.filter(i=>!["warmup","cooldown","rest"].includes(i.kind));
+    const scheduled=p.blocks.flatMap(b=>b.days).filter(d=>d.makeupOf?.date===x.date);
+    // A swap may survive even if the replacement was never started and was removed on finish.
+    // Never put the original movement back merely because its ID is absent from history.
+    const unavailable=item=>{
+      if (scheduled.some(d=>!item || !d.makeupOf.exerciseId || d.makeupOf.exerciseId===item.exId))
+        return "That work already has a makeup on the calendar";
+      if (!item) return null;
+      if (logged(item)) return "That exercise already has a workout record";
+      if (!item.exId) return null;
+      let swapped=false;
+      for (const r of logs) {
+        const swaps=swapsFor(r,item);
+        if (swaps.length) swapped=true;
+        for (const e of r.exercises) {
+          if (!replacement(item,e,swaps)) continue;
+          swapped=true;
+          if (Array.isArray(e.sets) && e.sets.length) return "The workout has a replacement logged for that exercise";
+        }
+      }
+      return swapped ? "I can’t verify the replacement. Check the original workout before adding that movement back" : null;
+    };
     let selected=day.items;
     if (key==="only_missed") {
-      selected=planned.filter(i=>!logged(i));
+      const missing=planned.filter(item=>!logged(item));
+      selected=missing.filter(item=>!unavailable(item));
+      if (!selected.length && missing.length) return {invalid:unavailable(missing[0])};
+      const related=logs.some(r=>planned.some(item=>{
+        const swaps=swapsFor(r,item);
+        return r.exercises.some(e=>matchesItem(item,e) || replacement(item,e,swaps));
+      }));
+      if (selected.length && !related)
+        return {invalid:"The workout record doesn’t match the current plan. Which exercise did you miss?"};
       if (selected.length>1) return {invalid:"More than one exercise is unlogged. Which one should I make up?"};
     } else if (key) {
       selected=planned.filter(it=>it.exId?.toLowerCase()===key || it.ex?.toLowerCase()===key);
@@ -27284,7 +27318,8 @@ function coachMakeupPlan(p,c,today) {
     if (!selected.length) continue;
     if (key && (selected.length!==1 || !selected[0].exId))
       return {invalid:"I need one unique planned exercise for that day"};
-    if (key && logged(selected[0])) return {invalid:"That exercise already has a workout record"};
+    const invalid=unavailable(key ? selected[0] : null);
+    if (invalid) return {invalid};
     source={...x,day}; items=selected; break;
   }
   if (!source) return {invalid:"I couldn't match unlogged work on that day. Check the original date and exercise name"};

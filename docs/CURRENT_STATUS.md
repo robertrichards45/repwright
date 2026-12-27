@@ -63,3 +63,9 @@ The consolidated status is maintained in [`BEYONDREP_MASTER_CONTEXT.md`](BEYONDR
 - Missed-workout buttons carry the originating question ID. An expired, replaced or repeated tap cannot be interpreted as a new Coach request.
 - Starts from a missed-workout prompt or the Today reminder now use the scheduled start transaction. A different program, changed schedule, completed occurrence or competing workout blocks the write even if the check-in sheet was already open.
 - Local tests cover duplicate taps, stale questions and competing writes using simulated IndexedDB requests. Full browser and WebKit checks for this change still require a pull request targeting main.
+
+### 2026-12-27 — Coach missed exercise review (PR #1262)
+
+- The scheduling tool checks saved replacement exercises and session swap records before proposing a makeup. An unverified swap keeps the original out of the proposal without claiming the replacement was completed.
+- Coach excludes makeups already scheduled for that source date when selecting the remaining lift. If the saved exercises have no identifiable link to the current prescription, Coach asks which movement was missed.
+- The 34 plan-editor tests passed in America/New_York, America/Los_Angeles and Pacific/Auckland. Coverage includes late replacement records during review. Live-model and physical device behavior remain unverified.

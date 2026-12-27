@@ -569,3 +569,81 @@ test("missed check-in cannot start after schedule, history or active workout cha
     if(ok)assert.equal(active.dow,4);
   }
 });
+
+test("a substitution accounts for the original lift and leaves only the real Thursday skip",async()=>{
+  for(const legacy of [false,true]){
+    const {ctx,ask,offered,store}=makeupFixture();
+    const log=loggedThursday(), from=log.exercises[0].exId, to=slug("Barbell curl");
+    log.exercises[0].exId=to;
+    if(legacy) log.swaps=[{from,to}];
+    else log.exercises[0].planned=from;
+    ctx.SESS=[log];
+    const before=plain(log);
+    const original=await ask({exercise:from});
+    assert.equal(original.ok,false);
+    assert.match(original.text,/replacement/i);
+    assert.equal(offered.length,0);
+    const review=await ask({exercise:"only_missed"});
+    assert.equal(review.pending,true,review.text);
+    assert.match(review.text,/Leg press/);
+    assert.equal((await offered[0].apply()).ok,true);
+    assert.deepEqual(dayAt(store.mine,3,6).items,[dayAt(store.mine,3,4).items[2]]);
+    assert.deepEqual(log,before);
+  }
+});
+
+test("a swap alone cannot prove completion or authorize restoring the original",async()=>{
+  const {ctx,ask,offered}=makeupFixture();
+  const log=loggedThursday(), from=log.exercises[0].exId, to=slug("Barbell curl");
+  log.swaps=[{from,to}];
+  log.exercises=[{exId:slug(press),sets:[{done:true}]}];
+  ctx.SESS=[log];
+  for(const exercise of ["only_missed",from]){
+    const result=await ask({exercise});
+    assert.equal(result.ok,false);
+    assert.match(result.text,/can’t verify.*replacement/i);
+  }
+  assert.equal(offered.length,0);
+});
+
+test("two skips can be made up separately without scheduling the same lift twice",async()=>{
+  const {ctx,ask,offered,store,writes}=makeupFixture();
+  const log=loggedThursday();
+  Object.assign(log.exercises[0],{sets:[],skipped:true});
+  ctx.SESS=[log];
+  assert.equal((await ask({exercise:press})).pending,true);
+  assert.equal((await offered[0].apply()).ok,true);
+  const review=await ask({exercise:"only_missed"});
+  assert.equal(review.pending,true,review.text);
+  assert.match(review.text,/Sunday 2026-12-27/);
+  assert.equal((await offered[1].apply()).ok,true);
+  assert.deepEqual(dayAt(store.mine,3,0).items,[dayAt(store.mine,3,4).items[1]]);
+  for(const exercise of [press,"only_missed"]){
+    const again=await ask({exercise});
+    assert.equal(again.ok,false);
+    assert.match(again.text,/already.*makeup/i);
+  }
+  assert.equal(writes.length,2);
+});
+
+test("Coach cannot infer an omission from a log unrelated to the current prescription",async()=>{
+  const {ctx,ask,offered,store}=makeupFixture();
+  const log=loggedThursday();
+  log.exercises=[{exId:slug("Barbell curl"),sets:[{done:true}]}];
+  ctx.SESS=[log];
+  dayAt(store.mine,3,4).items.splice(1,1);
+  const review=await ask({exercise:"only_missed"});
+  assert.equal(review.ok,false);
+  assert.equal(offered.length,0);
+});
+
+test("a replacement saved while reviewing a makeup invalidates approval",async()=>{
+  const {ctx,ask,offered,writes}=makeupFixture();
+  const log=loggedThursday();
+  ctx.SESS=[log];
+  assert.equal((await ask({exercise:"only_missed"})).pending,true);
+  log.exercises[1]={exId:slug("Barbell curl"),planned:slug(press),sets:[{done:true}]};
+  const saved=await offered[0].apply();
+  assert.equal(saved.stale,true);
+  assert.equal(writes.length,0);
+});
