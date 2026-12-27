@@ -20520,22 +20520,29 @@ async function coachMemoryTurn(q,text,parsed){
   const t=String(text||"").replace(/[’‘]/g,"'").replace(/[?.!]+$/,"").replace(/^(?:ok |okay |hey )?(?:coach[,:]? )?(?:please )?/,"");
   if(parsed.type==="remember"&&parsed.text){
     const entries=RWMemory.normalize(coachLegacyNotes());
+    const maxNotes=RWMemory.MAX_ENTRIES||120;
     if(entries.some(e=>e.text.toLowerCase()===parsed.text.toLowerCase())){await coachPost(q,`I already have “${parsed.text}” in Coach memory.`);return true;}
-    if(entries.length>=40){await coachPost(q,"Coach memory is full (40 notes). Delete one in Settings → Coach memory first. Nothing was saved.");return true;}
+    if(entries.length>=maxNotes){await coachPost(q,`Coach memory is full (${maxNotes} notes). Delete one in Settings → Coach memory first. Nothing was saved.`);return true;}
     const untilLabel=parsed.until?` (until ${parseYmd(parsed.until).toLocaleDateString(undefined,{month:"short",day:"numeric"})})`:"";
+    const catField=parsed.category?{category:parsed.category}:{};
     await offerCoachChange(q,{title:parsed.until?"Save to Coach memory until "+parseYmd(parsed.until).toLocaleDateString(undefined,{month:"short",day:"numeric"}):"Save to Coach memory",scopeLabel:parsed.until?"Coach memory · temporary":"Coach memory",rows:[{label:RWMemory.KINDS[parsed.kind]||"Note",before:"",after:parsed.text+untilLabel}],
       reason:"Kept on this device. Coach uses it to tailor advice; you can edit or delete it in Settings → Coach memory.",
       confirm:`Save “${parsed.text}” to Coach memory?`},
       async()=>{
         if(coachChatKey()!=="chat"){
-          const r=await window.RWMemoryClient?.addMemory?.({text:parsed.text,kind:parsed.kind,source:"coach",channel:coachCapture?"voice":"text",...(parsed.until?{until:parsed.until,scope:"temporary"}:{})});
+          const r=await window.RWMemoryClient?.addMemory?.({text:parsed.text,kind:parsed.kind,...catField,source:"coach",channel:coachCapture?"voice":"text",...(parsed.until?{until:parsed.until,scope:"temporary"}:{})});
           return r?.ok?{ok:true,message:r.synced?"Saved to Coach memory.":"Saved in this account’s cache on this device; sync not verified.",...(r.entry?.id&&r.action==="added"?{undo:{type:"coachMemoryAdd",id:r.entry.id,v:2}}:{})}:{ok:false,message:"That note couldn’t be saved."};
         }
         const r=RWMemory.add(S.coachMemory,{text:parsed.text,kind:parsed.kind,source:"coach",until:parsed.until});
         if(!r.ok)return {ok:false,message:r.reason==="duplicate"?"That note is already saved.":"Coach memory couldn’t take that note."};
         const before=S.coachMemory;S.coachMemory=r.list;
         try{await saveState(true);}catch(error){S.coachMemory=before;warnSave(error);return {ok:false,message:"That note couldn’t be saved."};}
-        try{await window.RWMemoryClient?.addMemory?.({id:r.entry.id,text:r.entry.text,kind:r.entry.kind,source:"coach",channel:coachCapture?"voice":"text",scope:parsed.until?"temporary":"permanent",...(parsed.until?{until:parsed.until}:{})});}catch{}
+        const stored=await RWDB.get("kv","state").catch(()=>null);
+        if(!(stored?.coachMemory||[]).some(e=>e?.id===r.entry.id)){
+          S.coachMemory=before;
+          return {ok:false,reason:"unverified",message:"I couldn’t verify that Coach memory saved. Check Settings → Coach memory before retrying."};
+        }
+        try{await window.RWMemoryClient?.addMemory?.({id:r.entry.id,text:r.entry.text,kind:r.entry.kind,...catField,source:"coach",channel:coachCapture?"voice":"text",scope:parsed.until?"temporary":"permanent",...(parsed.until?{until:parsed.until}:{})});}catch{}
         return {ok:true,message:`Saved to Coach memory: “${r.entry.text}”${untilLabel?`. Coach will stop using it after ${untilLabel.slice(8,-1)}`:""}.`,undo:{type:"coachMemoryAdd",id:r.entry.id,v:1}};
       });
     return true;
@@ -23331,7 +23338,7 @@ async function coachExecuteUnifiedTool(name, rawArgs = {}) {
       return { ok: true, saved: false, pending: true, text: `Prepared for review: delete "${note.text}" from Coach memory.` };
     }
     if (typeof coachMemoryTurn === "function") {
-      await coachMemoryTurn(null, c.text, { type: "remember", text: c.text, until: c.until || null, kind: c.kind || "note" });
+      await coachMemoryTurn(null, c.text, { type: "remember", text: c.text, until: c.until || null, kind: c.kind || "note", category: c.category || undefined });
       render();
       return reviewed(`Prepared Coach memory update ("${c.text}") for review.`);
     }
@@ -25262,8 +25269,9 @@ const COACH_UNDO = {
       return r?.ok ? {ok:true, message:`“${entry.text}” is back in Coach memory.`} : {ok:false, message:"I couldn't put that note back. Check Settings → Coach memory."};
     }
     const list = RWMemory.normalize(S.coachMemory);
+    const maxNotes = RWMemory.MAX_ENTRIES || 120;
     if (list.some(e => e.id === entry.id || e.text.toLowerCase() === String(entry.text || "").toLowerCase())) return {ok:false, message:"That note is already in Coach memory."};
-    if (list.length >= 40) return {ok:false, message:"Coach memory is full (40 notes). Delete one in Settings → Coach memory first."};
+    if (list.length >= maxNotes) return {ok:false, message:`Coach memory is full (${maxNotes} notes). Delete one in Settings → Coach memory first.`};
     const before = S.coachMemory; S.coachMemory = RWMemory.normalize([...list, entry]);
     try { await saveState(true); } catch { S.coachMemory = before; return {ok:false, message:"That note couldn't be put back."}; }
     const stored = await RWDB.get("kv", "state").catch(() => null);
@@ -25314,7 +25322,9 @@ const COACH_UNDO = {
     }
     await RWDB.del("programs", u.id); delete PROGS[u.id];
     if (await RWDB.get("programs", u.id)) return {ok:false, message:"I couldn't remove the new plan. Check Plan."};
-    render(); return {ok:true, message:u.prevId ? `The new plan is removed and ${PROGS[u.prevId]?.name || "your previous plan"} is active again.` : "The new plan is removed."};
+    render();
+    if (typeof pushWatchSummary === "function") { lastWatchSummary = ""; pushWatchSummary(); }
+    return {ok:true, message:u.prevId ? `The new plan is removed and ${PROGS[u.prevId]?.name || "your previous plan"} is active again.` : "The new plan is removed."};
   },
   async coachFood(u) {
     const {meals, removed} = await RWDB.removeFoodEntries(u.day, u.entries);
@@ -25332,24 +25342,41 @@ const COACH_UNDO = {
   async phase(u) {
     if(!ACTIVE||ACTIVE.id!==u.workout)return {ok:false,message:"That workout isn’t open anymore."};
     const r=await saveWorkoutPhase(u.phase,"undo");
+    if(r.ok&&typeof pushWatchSummary==="function"){lastWatchSummary="";pushWatchSummary();}
     return r.ok?{ok:true,message:`The ${u.phase==="warmup"?"warm-up":"cool-down"} record is removed.`}:{ok:false,message:r.message};
   },
   // A corrected logged set ("that set was 6 reps not 8") goes back to what it was, if nothing changed it since.
   async setValues(u) {
     const e=ACTIVE&&ACTIVE.id===u.workout?ACTIVE.exercises.find(x=>x.uid===u.exercise):null, z=e?.sets.find(r=>r.id===u.set);
     if(!z||!z.done||String(z.r)!==String(u.after.r)||String(z.w)!==String(u.after.w))return {ok:false,message:"That set changed after the correction. Check Train."};
+    const prev={r:z.r,w:z.w,u:z.u};
     Object.assign(z,{r:u.prior.r,w:u.prior.w,u:u.prior.u});
-    try{await saveActive();}catch(error){warnSave(error);return {ok:false,message:"The undo couldn’t be saved. Check Train."};}
+    try{await saveActive();}catch(error){Object.assign(z,prev);warnSave(error);return {ok:false,message:"The undo couldn’t be saved. Check Train."};}
+    const stored=await RWDB.get("kv","active").catch(()=>null);
+    const back=stored?.exercises?.find(x=>x.uid===u.exercise)?.sets?.find(r=>r.id===u.set);
+    if(!back||String(back.r)!==String(u.prior.r)||String(back.w)!==String(u.prior.w)){
+      Object.assign(z,prev);
+      return {ok:false,reason:"unverified",message:"I couldn’t verify the set undo in storage. Check Train."};
+    }
     render();
+    if(typeof pushWatchSummary==="function"){lastWatchSummary="";pushWatchSummary();}
     return {ok:true,message:`${e.name}: that set is back to ${u.prior.r} reps at ${u.prior.w} ${u.prior.u||S.settings.units}.`};
   },
   async openLoad(u) {
     const e=ACTIVE&&ACTIVE.id===u.workout?ACTIVE.exercises.find(x=>x.uid===u.exercise):null;
     const rows=(u.sets||[]).map(b=>({b,z:e?.sets.find(z=>z.id===b.id)}));
     if(!e||!rows.length||rows.some(({z})=>!z||z.done||String(z.w)!==String(u.after)))return {ok:false,message:"Those sets changed after the weight change. Check Train."};
+    const prev=rows.map(({z})=>({z,w:z.w}));
     for(const {b,z} of rows)z.w=b.w;
-    try{await saveActive();}catch(error){warnSave(error);return {ok:false,message:"The undo couldn’t be saved. Check Train."};}
+    try{await saveActive();}catch(error){for(const p of prev)p.z.w=p.w;warnSave(error);return {ok:false,message:"The undo couldn’t be saved. Check Train."};}
+    const stored=await RWDB.get("kv","active").catch(()=>null);
+    const storedEx=stored?.exercises?.find(x=>x.uid===u.exercise);
+    if(!storedEx||rows.some(({b})=>{const r=storedEx.sets?.find(z=>z.id===b.id);return !r||String(r.w)!==String(b.w);})){
+      for(const p of prev)p.z.w=p.w;
+      return {ok:false,reason:"unverified",message:"I couldn’t verify the weight undo in storage. Check Train."};
+    }
     render();
+    if(typeof pushWatchSummary==="function"){lastWatchSummary="";pushWatchSummary();}
     return {ok:true,message:`${e.name}: the weight is back to ${rows[0].b.w||"empty"}${rows[0].b.w?` ${S.settings.units}`:""}.`};
   },
   async body(u) {
@@ -25419,7 +25446,10 @@ const COACH_UNDO = {
     if(u.recurringCardioScope&&!guard?.matchesOccurrence(p,S,SESS,ACTIVE))
       return {ok:false,message:"One of those workouts is no longer unstarted on its original future date. The cardio change wasn’t undone."};
     const r = await coachProgramWrite(u.programId, u.after, revision.blocks, "undo a Coach change",guard);
-    if (r.ok && route() === "plan") render();
+    if (r.ok) {
+      if (route() === "plan") render();
+      if (typeof pushWatchSummary === "function") { lastWatchSummary = ""; pushWatchSummary(); }
+    }
     return r.ok ? {ok:true, message:"Your plan is back to the previous version."} : r;
   },
   async history_strength(u) {

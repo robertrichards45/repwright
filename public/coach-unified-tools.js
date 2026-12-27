@@ -208,7 +208,7 @@
           newText: { type: "string", description: "For change: the note as it should read now (under 240 chars)." },
           until: { type: "string", description: "YYYY-MM-DD end date, today or later. Required for temporary notes." },
           kind: { type: "string", enum: MEMORY_KINDS, description: "note (default), like (something they enjoy), or dislike (something they want to avoid; Coach keeps these in view in every answer)." },
-          category: { type: "string", description: "Optional category (preference, restriction, equipment, goal, schedule)." },
+          category: { type: "string", description: "Optional category (preference, restriction, dietary, equipment, goal, schedule)." },
         },
         required: ["action", "text"],
         additionalProperties: false,
@@ -779,7 +779,8 @@
       // A temporary note needs its end date, and an end date already past would save a note Coach never uses.
       if (action === "temporary" && !until) return { ok: false, error: "A temporary note needs until (YYYY-MM-DD)." };
       if (action !== "forget" && until && until < today) return { ok: false, error: `until ${until} is already past; use today or a later date.` };
-      const category = cleanStr(args.category, 32).toLowerCase() || "preference";
+      const rawCat = cleanStr(args.category, 32).toLowerCase() || "preference";
+      const category = rawCat === "dietary" ? "restriction" : rawCat;
       const rawKind = String(args.kind || "").trim().toLowerCase();
       if (rawKind && !MEMORY_KINDS.includes(rawKind)) return { ok: false, error: `kind must be one of: ${MEMORY_KINDS.join(", ")}.` };
       if (action === "change") {
@@ -788,7 +789,7 @@
         if (!newText) return { ok: false, error: "change needs newText: the note as it should read now." };
         return { ok: true, tool: "memory", call: { tool: "memory", action, text, newText, ...(rawKind ? { kind: rawKind } : {}) } };
       }
-      const kind = MEMORY_KINDS.includes(rawKind) ? rawKind : MEMORY_KINDS.includes(category) ? category : "note";
+      const kind = MEMORY_KINDS.includes(rawKind) ? rawKind : category === "restriction" ? "dislike" : MEMORY_KINDS.includes(category) ? category : "note";
       return { ok: true, tool: "memory", call: { tool: "memory", action, text, until, category, kind } };
     }
 
