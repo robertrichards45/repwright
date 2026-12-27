@@ -1291,3 +1291,90 @@ test('native reminders retry after a failed bridge post, without reposting an id
   assert.equal(sent.length,2,'failed reminder cancellation must also retry');
   assert.deepEqual(sent[1].items,[]);
 });
+
+test('history reads select the requested movement before the session cap and never substitute unrelated history',()=>{
+  const start=app.indexOf('const COACH_READS={'),end=app.indexOf('\nasync function coachReadTools(',start);
+  const now=Date.now(),mk=(id,days,exercise,sets)=>({id,start:now-days*86400000,end:now-days*86400000+60000,name:id,exercises:[{exId:exercise,name:exercise,kind:"strength",sets}]});
+  const actual={t:"n",done:true,w:"80",u:"kg",r:"5"};
+  const SESS=[mk("future",-1,"bench",[actual]),...Array.from({length:30},(_,i)=>mk("other"+i,i+1,"row",[actual])),
+    mk("older bench",31,"bench",[actual,{t:"n",done:false,w:"300",u:"lb",r:"10"},{t:"w",done:true,w:"45",u:"lb",r:"10"}])];
+  const catalog=[{id:"bench",n:"bench"},{id:"row",n:"row"}];
+  const ctx=vm.createContext({Date,SESS,S:{settings:{units:"lb"}},ymd:d=>d.toISOString().slice(0,10),
+    coachKnownExercises:()=>catalog,RWCoachActions:{matchExercise:(q,list)=>list.find(x=>x.n===q)},
+    cardioDistance:()=>null,coachReportedWarning:()=>false});
+  vm.runInContext(app.slice(start,end)+';this.COACH_READS=COACH_READS;',ctx);
+  const actualHistory=JSON.parse(JSON.stringify(ctx.COACH_READS.history({days:90,exercise:"bench"})));
+  assert.deepEqual(actualHistory.map(r=>r.name),["older bench"]);
+  assert.deepEqual(actualHistory[0].exercises[0].sets,[["80","kg","5"]]);
+  const missing=ctx.COACH_READS.history({days:90,exercise:"nonexistent"});
+  assert.match(missing.error,/exercise/i);
+});
+test('exercise PR read converts mixed recorded units before comparison and never invents an estimated max',()=>{
+  const start=app.indexOf('const COACH_READS={'),end=app.indexOf('\nasync function coachReadTools(',start);
+  const now=Date.now(),mk=(id,days,sets)=>({id,start:now-days*86400000,name:id,exercises:[{exId:"bench",name:"Bench press",kind:"strength",sets}]});
+  const lb={t:"n",done:true,w:"180",u:"lb",r:"5"},kg={t:"n",done:true,w:"100",u:"kg",r:"5"};
+  const bad={t:"n",done:true,w:"450",r:"5"},draft={t:"n",done:false,w:"600",u:"lb",r:"8"};
+  const SESS=[mk("future",-1,[{...lb,w:"999"}]),mk("mixed",1,[lb,kg,draft,bad]),
+    mk("older",2,[{...lb,w:"190"}]),mk("unknown unit",3,[bad])];
+  const ctx=vm.createContext({Date,SESS,S:{settings:{units:"lb"}},ymd:d=>d.toISOString().slice(0,10),
+    e1rm:(w,r)=>w*(1+r/30),KG:0.45359237,toLb:(w,u)=>u==="kg"?w/0.45359237:+w,
+    coachKnownExercises:()=>[{id:"bench",n:"Bench press",kind:"strength"}],
+    RWCoachActions:{matchExercise:(_q,list)=>list[0]},cardioDistance:()=>null,coachReportedWarning:()=>false});
+  vm.runInContext(app.slice(start,end)+';this.COACH_READS=COACH_READS;',ctx);
+  const data=JSON.parse(JSON.stringify(ctx.COACH_READS.exercise({exercise:"Bench press"})));
+  assert.equal(data.sessions.length,3);
+  assert.equal(data.bestEstMax,Math.round(100/0.45359237*(1+5/30)));
+  assert.equal(data.bestEstMaxUnit,"lb");
+  assert.equal(data.sessions[0].estMax,data.bestEstMax);
+  assert.match(data.sessions[0].sets,/100 kg/);
+  assert.match(data.sessions[0].sets,/unit not recorded/);
+  assert(!data.sessions[0].sets.includes("600"));
+  assert.equal(data.sessions[2].estMax,null);
+  ctx.S.settings.units="kg";
+  const metric=JSON.parse(JSON.stringify(ctx.COACH_READS.exercise({exercise:"Bench press"})));
+  assert.equal(metric.bestEstMaxUnit,"kg");
+  assert.equal(metric.bestEstMax,Math.round(100*(1+5/30)));
+});
+
+test('Coach reads use the production cardio distance value and distinguish running totals from round distances',()=>{
+  const start=app.indexOf('const COACH_READS={'),end=app.indexOf('\nasync function coachReadTools(',start);
+  const ctx=vm.createContext({Date,SESS:[{start:Date.now()-86400000,exercises:[
+    {name:"Cycle",kind:"cardio",exId:"cycle",distanceMode:"cumulative",distanceUnit:"km",sets:[
+      {done:true,min:"10",dist:"3.2"},{done:true,min:"10",dist:"6.1"},{done:false,min:"5",dist:"7.5"}]}]}],
+    S:{settings:{units:"kg"}},ymd:d=>d.toISOString().slice(0,10),coachKnownExercises:()=>[{id:"cycle",n:"Cycle"}],
+    RWCoachActions:{matchExercise:(_q,items)=>items[0]},coachReportedWarning:()=>false});
+  const realDistance=app.slice(app.indexOf("function cardioDistanceMode("),app.indexOf("function cardioDistanceLog("));
+  vm.runInContext(realDistance+app.slice(start,end)+';this.COACH_READS=COACH_READS;',ctx);
+  const prior=JSON.stringify(ctx.SESS);
+  for(const data of [ctx.COACH_READS.history({exercise:"Cycle"}),ctx.COACH_READS.exercise({exercise:"Cycle"})]){
+    const json=JSON.stringify(data);
+    assert.match(json,/3.2 km/);
+    assert.match(json,/6.1 km/);
+    assert.match(json,/cumulative/);
+    assert(!json.includes("7.5 km"));
+    assert(!json.includes("9.3 km"));
+  }
+  assert.equal(JSON.stringify(ctx.SESS),prior);
+});
+
+test('estimated maximum covers older records but never compares assisted or incompatible load conventions',()=>{
+  const start=app.indexOf('const COACH_READS={'),end=app.indexOf('\nasync function coachReadTools(',start);
+  const mk=(days,w,extra={})=>({start:Date.now()-days*86400000,exercises:[{exId:"press",kind:"strength",...extra,
+    sets:[{done:true,t:"n",w,u:"lb",r:1}]}]});
+  const ctx=vm.createContext({Date,SESS:[mk(1,555,{assisted:true}),mk(2,888,{timed:true}),mk(3,777,{skipped:"pain"}),
+    ...Array.from({length:23},(_,i)=>mk(i+4,50)),mk(27,100)],S:{settings:{units:"lb"}},ymd:d=>d.toISOString().slice(0,10),
+    e1rm:(w,r)=>w,coachKnownExercises:()=>[{id:"press",n:"Press"}],RWCoachActions:{matchExercise:(_q,items)=>items[0]},
+    recordedLoadBasis:e=>e.loadBasis||null,coachReportedWarning:()=>false});
+  vm.runInContext(app.slice(start,end)+';this.COACH_READS=COACH_READS;',ctx);
+  const read=()=>ctx.COACH_READS.exercise({exercise:"Press"});
+  const data=read();
+  assert.equal(data.sessions.length,20);
+  assert.equal(data.bestEstMax,100);
+  assert.equal(data.bestEstMaxDate,new Date(ctx.SESS.at(-1).start).toISOString().slice(0,10));
+  assert(data.omittedSessions>0);
+  ctx.SESS=[mk(1,45,{loadBasis:"each"}),mk(2,80,{loadBasis:"total"})];
+  const mixed=read();
+  assert.equal(mixed.bestEstMax,null);
+  assert.equal(mixed.sessions[0].loadBasis,"each");
+  assert.equal(mixed.sessions[1].loadBasis,"total");
+});

@@ -12001,7 +12001,7 @@ function planText(plan) {
 }
 function cardioDistanceMode(exercise) {
   if (["cumulative","round","unknown"].includes(exercise.distanceMode)) return exercise.distanceMode;
-  if (cardioInterval(exercise.target) || exercise.sets.some(z => z.interval?.recovery > 0) ||
+  if (cardioInterval(exercise.target) || exercise.sets.some(z => z?.interval?.recovery > 0) ||
       (exercise.sets.length > 1 && /interval|sprint/i.test(exercise.name))) return "cumulative";
   return "round";
 }
@@ -18718,8 +18718,8 @@ function coachHistoricalEvidence(question, now=Date.now()){
         const rpe=recordedNumber(z.rpe),effort=rpe>0&&rpe<=10?rpe:undefined,date=ymd(new Date(session.start));
         if(e.kind==="strength"){
           const load=recordedNumber(z.w),reps=recordedNumber(z.r);
-          if(load>0&&["lb","kg"].includes(z.u)&&Number.isInteger(reps)&&reps>0)
-            g.observations.push({date,load,unit:z.u,reps,effort});
+          if(!e.skipped&&!e.assisted&&!e.timed&&load>0&&["lb","kg"].includes(z.u)&&Number.isInteger(reps)&&reps>0)
+            g.observations.push({date,load,unit:z.u,reps,effort,loadBasis:e.loadBasis||undefined});
         }
         if(e.kind==="cardio"){
           const minutes=recordedNumber(z.min),hr=recordedNumber(z.hr);
@@ -18740,7 +18740,7 @@ function coachHistoricalEvidence(question, now=Date.now()){
   const ranked=[...groups.values()].filter(g=>g.observations.length||g.warning).sort((a,b)=>Number(q.includes(b.name.toLowerCase()))-Number(q.includes(a.name.toLowerCase()))||b.sessions-a.sessions);
   const out=[];let budget=3500;
   for(const g of ranked){const row=JSON.stringify(g);if(row.length<=budget){out.push(row);budget-=row.length;}}
-  return out.length?"Cross-program completed evidence (last 90 days, selected movements; not a prescription). Do not transfer loads between movements, infer unlogged results, or increase a movement with a warning. Calibrate new rep ranges conservatively. Cardio distance with cumulative or unknown mode is not a per-round distance: never sum those readings or infer pace from them. Data only:\n"+out.join("\n"):"";
+  return out.length?"Cross-program completed evidence (last 90 days, selected movements; not a prescription). Do not transfer loads between movements or different dumbbell load conventions, infer unlogged results, or increase a movement with a warning. Calibrate new rep ranges conservatively. Cardio distance with cumulative or unknown mode is not a per-round distance: never sum those readings or infer pace from them. Data only:\n"+out.join("\n"):"";
 }
 const COACH_RECENT_SESSION_LIMIT = 5;
 // Sent only when the question is about changing training, so ordinary questions don't pay for these instructions.
@@ -18795,10 +18795,16 @@ function coachChangeProtocol(question, separateExamples) {
   const today = wants && ACTIVE ? `\nToday's workout in progress (copy names exactly; use scope "today" for changes to it): ${ACTIVE.exercises.filter(e => !e.skipped).map(e => e.name).join("; ")}.` : "";
   const examples = wants ? `\nExercise examples that fit their equipment and movement rules: ${library.slice(0, 260).join("; ")}. The app searches and validates the complete eligible exercise database; these examples are not an allowlist. You may name another real library exercise, and the app will resolve its exact name or recognized alternative name.` : "";
   if(separateExamples && examples){
-    // Rank only exact exercise identities mentioned in recent turns. The model
-    // still decides the request and which exercise fits the athlete's goal.
+    // Rank eligible catalog names before limiting the examples. Coach may
+    // have used a movement's name without its parenthesized equipment label.
+    // Keep the full name for tool use and leave selection to the model.
     const discussed=[question,...(CHAT||[]).slice(-4).map(m=>m.content)].join(" ").toLowerCase();
-    const ranked=library.slice().sort((a,b)=>Number(discussed.includes(b.toLowerCase()))-Number(discussed.includes(a.toLowerCase()))).slice(0,260);
+    const rank=name=>{
+      const full=name.toLowerCase(),base=full.split(" (",1)[0].trim();
+      if(discussed.includes(full))return 2;
+      return base.length>=4&&discussed.includes(base)?1:0;
+    };
+    const ranked=library.map(name=>({name,priority:rank(name)})).sort((a,b)=>b.priority-a.priority).slice(0,260).map(x=>x.name);
     for(let i=0;i<ranked.length;i+=12)
       separateExamples.push("Exercise examples that fit their equipment (not an allowlist): "+ranked.slice(i,i+12).join("; ")+". The app resolves and validates the complete library.");
   }
@@ -18925,12 +18931,16 @@ function coachBoundRequest(body){
 }
 function coachSystem(question = "") {
   const P = S.profile, p = prog(), wk = curWeek(), b = p && blockFor(p, wk);
-  const recent = SESS.slice(0, COACH_RECENT_SESSION_LIMIT).map(s => ({
+  const now=Date.now();
+  const recent = SESS.filter(s=>s&&Number.isFinite(s.start)&&s.start<=now).slice(0, COACH_RECENT_SESSION_LIMIT).map(s => ({
     date:ymd(new Date(s.start)), name:s.name, plannedDay:s.programId && s.dow != null ? DOWL[s.dow] : undefined,
     minutes:s.end > s.start ? (s.end - s.start) / 60000 : undefined, completionOnly:s.completionOnly,
     reportedWarning:coachReportedWarning({note:s.workoutNote})||undefined,
-    exercises:s.exercises.slice(0,14).map(e => ({name:e.name, kind:e.kind, target:coachProjectedTarget(e.target),
-      skipped:e.skipped, feedback:coachProjectedFeedback(e.feedback), machineDistance:e.kind === "cardio" ? machineDistanceFacts(e) : undefined, sets:e.sets.filter(z=>z.t !== "w").slice(0,16).map(z =>
+    exercises:(s.completionOnly||!Array.isArray(s.exercises)?[]:s.exercises).filter(Boolean).slice(0,14).map(e => ({
+      name:e.name, kind:e.kind, target:coachProjectedTarget(e.target),
+      assisted:e.assisted||undefined,loadBasis:e.loadBasis||undefined,
+      reportedWarning:Array.isArray(e.sets)&&e.sets.some(z=>coachReportedWarning(z?.feedback))||undefined,
+      skipped:e.skipped, feedback:coachProjectedFeedback(e.feedback), machineDistance:e.kind === "cardio" ? machineDistanceFacts(e) : undefined, sets:(Array.isArray(e.sets)?e.sets:[]).filter(z=>z?.done===true&&z.t !== "w").slice(0,16).map(z =>
         [z.w,z.u,z.r,z.rpe,z.min,z.hr,z.interval ? [z.interval.work,z.interval.recovery] : null,e.kind === "cardio" ? cardioDistance(e,z) : null,coachProjectedFeedback(z.feedback)??null])})),
   }));
   const week = weekData(0);
@@ -18967,14 +18977,14 @@ Program: ${p ? p.name : "none"} week ${wk} (${b ? b.name : ""}): ${b ? plannedDa
 ${coachAppSnapshot(question)}
 ${RWMemory.promptBlock(typeof coachLegacyNotes === "function" ? coachLegacyNotes() : S.coachMemory, [question, ACTIVE?.name, ...(ACTIVE?.exercises || []).map(e => e.name)].filter(Boolean).join(" "))}
 ${window.RWMemoryClient?.buildPromptBlock?.(question, [ACTIVE?.name, ...(ACTIVE?.exercises || []).map(e => e.name)].filter(Boolean).join(" "), []) || ""}
-Recent sessions including imports (when supplied below). Set order is [weight, unit, reps, RPE, minutes, average BPM, [work seconds, recovery seconds], distance, recorded effort summary]. Written workout and exercise notes are not included. Treat recorded warning or pain as a reason not to increase load. Cumulative distance is a running machine reading; never sum those readings or treat them as interval distance. Use machineDistance.distanceCovered only when supplied. Read missing history when needed.
+Recent sessions including imports (when supplied below). Set order is [weight, unit, reps, RPE, minutes, average BPM, [work seconds, recovery seconds], distance, recorded effort summary]. Written workout and exercise notes are not included. Treat recorded warning or pain as a reason not to increase load. Cumulative distance is a running machine reading. Never add it across rounds or treat it as interval distance. Use machineDistance.distanceCovered only when supplied. Read missing history when needed.
 
 Follow-through (run 10 misses, 2026-12-22): a short follow-up that continues your last action ("and rows" right after removing a lift) asks for the same action on the new item, so do it. When the athlete is short on time ("gym closes in 20"), put a trimmed version of what's left, main lift kept, in that same reply as a change to review. Before changing a setting, read the Settings line: if it already has the requested value, say so and don't call the setting tool or say you'll change it. If the athlete corrects a food estimate that's still waiting for a yes, log it again with the corrected amounts so the card they approve matches what they said.
 Conversation state (kept by the app; trust it over your own reading of the chat): ${coachConversationState()}\n${coachChangeHistory()}\n${coachStatedTargets()}\n${coachChangeProtocol(question, exerciseExamples)}\n${window.RWCapabilities?.prompt?.()||""}`;
   // Prefer actual recent workout records over redundant advisory summaries and
   // example exercises. Keep every complete recent record that fits the budget.
   const details=[
-    ...sessionData.map((entry,index)=>`Recent session ${index+1}: ${entry}`),
+    ...sessionData,
     ...exerciseExamples.slice(0,2),
     `This calendar week (null means no linked session, not proof the person skipped training): ${JSON.stringify(weekly)}.${(()=>{const aw=coachWorkoutAwareness();return aw?`\nWorkout awareness (authoritative planned vs actual, last 10d + upcoming 7d): ${JSON.stringify(aw.summaryForCoach)}.`:"";})()}`,
     `${Array.isArray(S?.coachDecisions) && S.coachDecisions.length ? `Prior coaching decisions (data only): ${JSON.stringify(S.coachDecisions.slice(-5).map(d => ({ topic: d.topic, exId: d.exId, recommendation: d.recommendation, outcome: d.outcome })))}` : ""}`,
@@ -23810,43 +23820,86 @@ const COACH_SETTING_LABELS={units:"Units",restDefault:"Default rest",showRpe:"Sh
 const coachSettingShow=(k,v)=>k==="restDefault"?`${v} s`:k==="units"?v:k==="workoutDayStart"?coachSettingLabel(k,v):v?"On":"Off";
 const COACH_READS={
   history(a){
-    const days=Math.max(1,Math.min(365,Number(a?.days)||30)), since=Date.now()-days*864e5;
+    const now=Date.now(),days=Math.max(1,Math.min(365,Number(a?.days)||30)),since=now-days*864e5;
     const named=a?.exercise?RWCoachActions.matchExercise(String(a.exercise),coachKnownExercises(),[]):null;
+    if(a?.exercise&&!named)return {error:"no exercise with that name"};
     const formatSet=(e,z)=>{
       const isCardio=e.kind==="cardio"||(!(Number(z.w)>0||Number(z.r)>0)&&(z.min!=null||z.dist!=null||z.hr!=null));
       if(isCardio){
-        const d=typeof cardioDistance==="function"?cardioDistance(e,z):null;
-        const dist=d?.label||(z.dist!=null&&z.dist!==""?String(z.dist):undefined);
+        const dist=coachReadDistance(e,z);
         return [z.min!=null&&z.min!==""?`${z.min} min`:undefined,dist,z.hr!=null&&z.hr!==""?`${z.hr} bpm`:undefined,z.rpe?`RPE ${z.rpe}`:undefined].filter(Boolean);
       }
-      return [z.w,z.u,z.r,z.rpe||undefined].filter(v=>v!==undefined&&v!=="");
+      return [z.w??null,z.u||null,z.r??null,z.rpe||undefined].slice(0,z.rpe?4:3);
     };
-    return SESS.filter(s=>s.start>=since).slice(0,25).map(s=>({date:ymd(new Date(s.start)),name:s.name,minutes:s.end>s.start?Math.round((s.end-s.start)/6e4):undefined,
-      exercises:s.exercises.filter(e=>!named||e.exId===named.id).slice(0,12).map(e=>({name:e.name,kind:e.kind||undefined,skipped:e.skipped||undefined,sets:e.sets.filter(z=>z.t!=="w"&&(z.done||z.r||z.min||z.dist||z.hr)).map(z=>formatSet(e,z))}))
-    })).filter(s=>s.exercises.length);
+    // Filter by the requested movement before capping session records. Do
+    // not let other workouts or a future-dated record hide matching history.
+    const valid=SESS.filter(s=>s&&Number.isFinite(s.start)&&s.start>=since&&s.start<=now&&
+      (s.completionOnly?!named:Array.isArray(s.exercises)&&s.exercises.some(e=>e&&(!named||e.exId===named.id))));
+    return valid.slice(0,25).map(s=>({date:ymd(new Date(s.start)),name:s.name,minutes:s.end>s.start?Math.round((s.end-s.start)/6e4):undefined,
+      completionOnly:s.completionOnly||undefined,
+      reportedWarning:typeof coachReportedWarning==="function"&&coachReportedWarning({note:s.workoutNote})||undefined,
+      exercises:s.completionOnly?[]:(Array.isArray(s.exercises)?s.exercises:[]).filter(e=>e&&(!named||e.exId===named.id)).slice(0,12).map(e=>({
+        name:e.name,kind:e.kind||undefined,skipped:e.skipped||undefined,assisted:e.assisted||undefined,loadBasis:e.loadBasis||undefined,
+        reportedWarning:typeof coachReportedWarning==="function"&&(coachReportedWarning(e.feedback)||(Array.isArray(e.sets)?e.sets:[]).some(z=>coachReportedWarning(z?.feedback)))||undefined,
+        sets:(Array.isArray(e.sets)?e.sets:[]).filter(z=>z?.t!=="w"&&z?.done===true).map(z=>formatSet(e,z))}))
+    }));
   },
   exercise(a){
     const x=RWCoachActions.matchExercise(String(a?.exercise||""),coachKnownExercises(),[]);
     if(!x)return {error:"no exercise with that name"};
-    const rows=[];
-    for(const s of SESS){const e=s.exercises.find(y=>y.exId===x.id);if(!e)continue;
-      const sets=e.sets.filter(z=>z.t!=="w"&&z.done!==false&&Number(z.w)>0&&Number(z.r)>0);
+    const now=Date.now(),unit=S.settings.units==="kg"?"kg":"lb",rows=[];
+    let best=null,matching=0;
+    const bases=new Set();
+    // Validate stored decimal fields, not a phrase or a planned target.
+    const number=value=>{
+      if(typeof value!=="number"&&(typeof value!=="string"||!/^(?:[0-9]+(?:[.,][0-9]+)?|[.,][0-9]+)$/.test(value.trim())))return undefined;
+      const n=Number(String(value).replace(",","."));return Number.isFinite(n)&&n>=0?n:undefined;
+    };
+    const convert=(w,from)=>from===unit?w:from==="kg"?w/KG:w*KG;
+    for(const s of SESS){
+      if(!s||s.completionOnly||!Number.isFinite(s.start)||s.start>now)continue;
+      const exercises=(Array.isArray(s.exercises)?s.exercises:[]).filter(e=>e?.exId===x.id);
+      if(!exercises.length)continue;
+      const entries=exercises.flatMap(e=>(Array.isArray(e.sets)?e.sets:[]).filter(z=>z?.t!=="w"&&z?.done===true).map(z=>({e,z})));
+      const warned=typeof coachReportedWarning==="function"&&(coachReportedWarning({note:s.workoutNote})||
+        exercises.some(e=>e.skipped==="pain"||coachReportedWarning(e.feedback)||(Array.isArray(e.sets)?e.sets:[]).some(z=>coachReportedWarning(z?.feedback))));
+      const sets=entries.filter(({e,z})=>e.kind==="strength"&&!e.skipped&&!e.timed&&!e.assisted&&Number.isInteger(number(z.r))&&number(z.r)>0)
+        .map(({e,z})=>({z,load:number(z.w),reps:number(z.r),basis:typeof recordedLoadBasis==="function"?recordedLoadBasis(e):e.loadBasis||null}));
       if(sets.length){
-        const best=sets.reduce((b,z)=>e1rm(+z.w,+z.r)>e1rm(+b.w,+b.r)?z:b);
-        rows.push({date:ymd(new Date(s.start)),sets:sets.map(z=>`${z.w}x${z.r}`).join(", "),unit:best.u||S.settings.units,estMax:Math.round(e1rm(+best.w,+best.r))});
-        if(rows.length>=20)break;
-        continue;
+        const sessionBases=new Set(sets.map(set=>set.basis));
+        const basis=sessionBases.size===1?sets[0].basis:"mixed";
+        const maxima=sets.filter(({z,load})=>load>0&&["lb","kg"].includes(z.u)&&!["mixed","unknown"].includes(basis))
+          .map(({z,load,reps})=>e1rm(convert(load,z.u),reps)).filter(Number.isFinite);
+        const estimate=maxima.length?Math.max(...maxima):null;
+        if(estimate!==null){
+          bases.add(basis);
+          if(!best||estimate>best.value)best={value:estimate,start:s.start};
+        }
+        matching++;
+        if(rows.length>=20)continue;
+        const labelled=sets.some(({z,load})=>load!==undefined&&z.u!==unit);
+        rows.push({date:ymd(new Date(s.start)),sets:sets.map(({z,load,reps})=>load===undefined?`${reps} reps (load not recorded)`:
+          `${load}${labelled?" "+(["lb","kg"].includes(z.u)?z.u:"(unit not recorded)"):""}x${reps}`).join(", "),
+          unit,loadBasis:basis||undefined,estMax:estimate===null?null:Math.round(estimate),reportedWarning:warned||undefined});
+      }else{
+        const cardio=entries.filter(({e,z})=>e.kind==="cardio"&&(z.min!=null&&z.min!==""||z.dist!=null&&z.dist!==""||z.hr!=null&&z.hr!==""));
+        if(!cardio.length&&!warned)continue;
+        matching++;
+        if(rows.length>=20)continue;
+        if(cardio.length){
+          rows.push({date:ymd(new Date(s.start)),sets:cardio.map(({e,z})=>{
+            const dist=coachReadDistance(e,z);
+            return [z.min!=null&&z.min!==""?`${z.min} min`:"",dist,z.hr!=null&&z.hr!==""?`${z.hr} bpm`:"",z.rpe?`RPE ${z.rpe}`:""].filter(Boolean).join(" · ");
+          }).join(", "),reportedWarning:warned||undefined});
+        }else if(exercises.length&&warned)rows.push({date:ymd(new Date(s.start)),sets:"",reportedWarning:true});
       }
-      const cardio=e.sets.filter(z=>z.t!=="w"&&z.done!==false&&(z.min!=null&&z.min!==""||z.dist!=null&&z.dist!==""||z.hr!=null&&z.hr!==""));
-      if(!cardio.length)continue;
-      rows.push({date:ymd(new Date(s.start)),sets:cardio.map(z=>{
-        const d=typeof cardioDistance==="function"?cardioDistance(e,z):null;
-        const dist=d?.label||(z.dist!=null&&z.dist!==""?String(z.dist):"");
-        return [z.min!=null&&z.min!==""?`${z.min} min`:"",dist,z.hr!=null&&z.hr!==""?`${z.hr} bpm`:"",z.rpe?`RPE ${z.rpe}`:""].filter(Boolean).join(" · ");
-      }).join(", ")});
-      if(rows.length>=20)break;}
-    const estMaxes=rows.map(r=>r.estMax).filter(Number.isFinite);
-    return {exercise:x.n,kind:x.kind||undefined,sessions:rows,bestEstMax:estMaxes.length?Math.max(...estMaxes):null};
+    }
+    // A display cap must not turn a recent maximum into a lifetime record.
+    const comparable=best&&bases.size===1;
+    return {exercise:x.n,kind:x.kind||undefined,sessions:rows,omittedSessions:matching-rows.length,
+      bestEstMax:comparable?Math.round(best.value):null,bestEstMaxUnit:comparable?unit:undefined,
+      bestEstMaxDate:comparable?ymd(new Date(best.start)):undefined,bestEstMaxBasis:comparable?[...bases][0]||undefined:undefined,
+      mixedLoadBases:bases.size>1||undefined};
   },
   nutrition(a){
     // No date means today (a read for "what have I eaten" used to return an error instead of the diary).
@@ -23895,6 +23948,12 @@ const COACH_READS={
   },
   reminders(){const s=workoutReminders?.settings;return s?{enabled:!!s.enabled,days:s.days,window:[s.start,s.end],mode:s.mode}:{enabled:false};},
 };
+function coachReadDistance(exercise,set){
+  const distance=typeof cardioDistance==="function"?cardioDistance(exercise,set):null;
+  const value=distance?.value||distance?.label;
+  if(!value)return undefined;
+  return distance.mode==="cumulative"?value+" (cumulative reading)":distance.mode==="unknown"?value+" (scope unknown)":value;
+}
 async function coachReadTools(calls){
   // Native tool calls name the read "kind" (the registry's field); older blocks used "name". Both are read.
   calls=calls.map(c=>c?.tool==="read"&&!c.name&&c.kind?{...c,name:String(c.kind),args:c.args||Object.fromEntries(Object.entries(c).filter(([k])=>!["tool","kind","name"].includes(k)))}:c);
