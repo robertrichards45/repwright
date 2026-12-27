@@ -1863,6 +1863,13 @@ window.RWPremium = (() => {
     }
     // Shared generated-plan contract: reject malformed scheduling and incomplete phases
     // before publishing a preview. These are product constraints, not medical thresholds.
+    function assertBuilderLength(draft,selected) {
+      const count=Number(selected);
+      const covered=draft.blocks.flatMap(block=>block.weeks);
+      if (!Number.isInteger(count) || count<1 || draft.weeksTotal!==count ||
+          covered.length!==count || covered.some((week,index)=>week!==index+1))
+        throw new Error("The preview does not cover the selected weeks exactly once. Rebuild before saving.");
+    }
     function auditGeneratedPlan(blocks,cfg,candidates,phases) {
       const fail = ()=>{throw new Error("A phase failed the independent schedule, eligibility or session-time check. Review your settings and rebuild.");};
       const eligible = new Set(candidates.map(x=>x.id));
@@ -4073,6 +4080,7 @@ window.RWPremium = (() => {
             while (existingNames.has(`${rawName} (${n})`.toLowerCase())) n++;
             uniqueName = `${rawName} (${n})`;
           }
+          if (generated) assertBuilderLength(draft,readBuilder().weeks);
           const next = {...draft, blocks, original:targets?copy(blocks):draft.original, name:uniqueName, ...(action === "savePlanLater" ? {draftOnly:true} : {draftOnly:false})};
           const draftId=draft.id;
           planDraft = null;

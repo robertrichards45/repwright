@@ -337,3 +337,48 @@ test("a short movement name can target a unique variant, and a blocked Saturday 
   assert.match(review.text,/Sunday 2026-12-27/);
   assert.equal(offered.length,1);
 });
+
+test("oversized Coach history drops old turns together, keeping the instruction and tool reply intact",()=>{
+  const app=fs.readFileSync(require.resolve("../public/app.js"),"utf8");
+  const ctx=vm.createContext({});
+  vm.runInContext(app.slice(app.indexOf("function coachRequestWindow("),app.indexOf("async function aiCall(")),ctx);
+  const messages=Array.from({length:20},(_,i)=>({role:i%2?"assistant":"user",content:"🏋".repeat(180)}));
+  const latest=[{role:"user",content:"Put the one I didn't finish on a lighter day."},
+    {role:"assistant",content:"Checking the schedule."},{role:"user",content:"APP DATA: Saturday open"}];
+  const request={task:"coach",system:"guard".repeat(5000),messages:[...messages,...latest],unifiedTools:true};
+  const trimmed=ctx.coachRequestWindow(request);
+  assert.ok(trimmed.messages.length<request.messages.length);
+  assert.equal(trimmed.messages[0].role,"user");
+  assert.equal(trimmed.system,request.system);
+  assert.deepEqual(trimmed.messages.slice(-3),latest);
+  assert.ok(JSON.stringify(trimmed).replace(/[^\x00-\x7f]/g,"xxxxxx").length<40000);
+  assert.equal(request.messages.length,23);
+  assert.equal(ctx.coachRequestWindow(trimmed),trimmed);
+  const other={...request,task:"plan"};
+  assert.equal(ctx.coachRequestWindow(other),other);
+});
+
+test("builder refuses 16 weeks under a 24-week label, duplicate weeks and changed selection",()=>{
+  const src=fs.readFileSync(require.resolve("../public/premium.js"),"utf8");
+  const ctx=vm.createContext({});
+  vm.runInContext(src.slice(src.indexOf("    function assertBuilderLength("),src.indexOf("    function auditGeneratedPlan(")),ctx);
+  const make=n=>({weeksTotal:n,blocks:[{weeks:Array.from({length:n},(_,i)=>i+1)}]});
+  for(const weeks of [16,24])ctx.assertBuilderLength(make(weeks),String(weeks));
+  const partial=make(16);
+  partial.weeksTotal=24;
+  assert.throws(()=>ctx.assertBuilderLength(partial,24),/preview/);
+  assert.throws(()=>ctx.assertBuilderLength(make(16),24),/preview/);
+  const duplicate=make(24);duplicate.blocks[0].weeks[23]=23;
+  assert.throws(()=>ctx.assertBuilderLength(duplicate,24),/preview/);
+});
+
+test("review, queue and safety context precede variable workout data and dialogue starts on a user turn",()=>{
+  const app=fs.readFileSync(require.resolve("../public/app.js"),"utf8");
+  const system=app.slice(app.indexOf("function coachSystem("),app.indexOf("function aiLimitsText("));
+  assert.ok(system.includes("coachConversationState()") && system.indexOf("coachConversationState()")<system.indexOf("coachWorkoutContext(p)"));
+  const ctx=vm.createContext({});
+  vm.runInContext(app.slice(app.indexOf("function coachRequestWindow("),app.indexOf("async function aiCall(")),ctx);
+  const messages=Array.from({length:25},(_,i)=>({role:i%2?"assistant":"user",content:String(i)}));
+  const result=ctx.coachRequestWindow({task:"coach",messages});
+  assert.deepEqual(result.messages,messages.slice(12));
+});

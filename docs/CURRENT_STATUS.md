@@ -44,3 +44,9 @@ The consolidated status is maintained in [`BEYONDREP_MASTER_CONTEXT.md`](BEYONDR
 - The shared schedule tool can propose a makeup for a missed session or one missed exercise. A named source uses the previous weekday or an explicit date. Without a source it searches the previous seven training days. Automatic scheduling checks today and the following six days. A single unnamed exercise requires unambiguous evidence from a partially logged session. The original log stays intact.
 - Auto Repair shows recent reports awaiting owner review. In Support, choose Review for repair and write a separate reproduction. Confirming queues a job for normal triage and dispatch. Support text and diagnostics stay private. Keep the ticket open until independently verified.
 - Local tests cover the tool executor with simulated storage, owner HTTP authorization, queue persistence and mock dispatch. Live model choice, device behavior, remote dispatch and deployment remain unverified.
+
+### PR #1256 browser follow-up
+
+- The first full browser run reported an oversized Coach request and a 16-week phase list on the second, 24-week build. Four other workflows passed.
+- Prioritize pending approvals, queue status and warning context before large workout records. Limit optional example names and older turns while retaining the current question and latest tool exchange. Server limits remain unchanged.
+- Validate generated week coverage before saving. Verify preview length and the newly activated ID before asserting saved weeks, phase labels and exercise identity. Browser confirmation pending.

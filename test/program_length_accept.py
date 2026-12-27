@@ -24,9 +24,25 @@ async def main():
             await page.locator("#rwBuildWeeks").select_option(str(weeks))
             await page.get_by_role("button", name="Build my program", exact=True).click()
             await expect(page.get_by_role("heading", name="Review your plan")).to_be_visible()
+            await expect(page.locator(".builder-preview .builder-metrics dd").first).to_have_text(str(weeks))
+            previous = await page.evaluate("()=>window.__rw.state.S.activeProgramId || null")
             await page.get_by_role("button", name="Save & start plan").click()
-            await page.wait_for_function("async()=>{const st=await RWDB.get('kv','state');if(!st.activeProgramId)return false;const p=await RWDB.get('programs',st.activeProgramId);return p&&p.weeksTotal===%d}" % weeks)
-            saved = await page.evaluate("async()=>{const st=await RWDB.get('kv','state');const p=await RWDB.get('programs',st.activeProgramId);return {blocks:p.blocks.map(b=>[b.name,b.weeks]),ids:p.blocks.map(b=>b.days.map(d=>d.items.map(i=>i.exId).join()).join('|'))}}")
+            # Wait for the actual handoff to Today before starting the next build.
+            # Read the active ID and its saved blocks from a single snapshot.
+            await page.wait_for_function("""previous=>{
+                const {S,PROGS}=window.__rw.state;
+                return location.hash==="#today" && S.activeProgramId && S.activeProgramId!==previous && !!PROGS[S.activeProgramId];
+            }""", arg=previous)
+            saved = await page.evaluate("""async()=>{
+                const {S}=window.__rw.state, active=S.activeProgramId;
+                const st=await RWDB.get('kv','state');
+                const p=await RWDB.get('programs',st.activeProgramId);
+                return {active,storedId:st.activeProgramId,id:p.id,weeks:p.weeksTotal,
+                    blocks:p.blocks.map(b=>[b.name,b.weeks]),
+                    ids:p.blocks.map(b=>b.days.map(d=>d.items.map(i=>i.exId).join()).join('|'))};
+            }""")
+            assert saved["id"] == saved["storedId"] == saved["active"] != previous
+            assert saved["weeks"] == weeks, (weeks, saved["weeks"])
             got = [(n, w) for n, w in saved["blocks"]]
             assert got == [(n, w) for n, w in phases], (weeks, got)
             assert len(set(saved["ids"])) == 1, "phases should keep the same exercises"
