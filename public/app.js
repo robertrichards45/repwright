@@ -24037,13 +24037,28 @@ async function coachRunToolAction(c){
     // A change waiting for confirmation is already on screen as its review card; the text is for the AI.
     if(r?.text&&!r.pending)await coachPost(null,r.text);
     else if(r&&!r.ok)await coachPost(null,"That action couldn’t be verified, so nothing changed.");
+    return r?.ok===true;
   }
-  else await coachPost(null,"Coach asked for an action the app doesn’t have. Nothing changed for it.");
+  else {
+    await coachPost(null,"Coach asked for an action the app doesn’t have. Nothing changed for it.");
+    return false;
+  }
 }
 const COACH_ACTION_QUEUE_MAX=128;
+const coachQueueExpired=q=>Date.now()-q.at>=10*60e3;
+const coachQueueExpiryNotice="The earlier request expired. Its remaining steps were not run.";
 async function coachRunToolActions(calls){
   const incoming=calls.filter(c=>c.tool!=="read");
   if(!incoming.length)return;
+  let expired=false;
+  if(coachToolQueue && coachQueueExpired(coachToolQueue)){
+    // Preserve the current drain owner. Retire only the unstarted tail so a
+    // fresh request is neither discarded nor started alongside an active write.
+    expired=coachToolQueue.rest.length>0;
+    coachToolQueue.rest.length=0;
+    coachToolQueue.at=Date.now();
+    coachToolQueue.rejected=0;
+  }
   if(coachToolQueue){
     const room=Math.max(0,COACH_ACTION_QUEUE_MAX-coachToolQueue.rest.length);
     coachToolQueue.rest.push(...incoming.slice(0,room));
@@ -24059,6 +24074,7 @@ async function coachRunToolActions(calls){
       await coachPost(null,"I’m still processing the earlier changes. Some later requests were not saved; please repeat them after the pending changes finish.");
     }
   }
+  if(expired)await coachPost(null,coachQueueExpiryNotice);
   await coachRunToolNext();
 }
 async function coachRunToolNext(){
@@ -24068,11 +24084,22 @@ async function coachRunToolNext(){
   if(!q||q.draining)return;
   q.draining=true;
   try{
-    while(coachToolQueue===q&&q.rest.length&&Date.now()-q.at<10*60e3){
+    while(coachToolQueue===q&&q.rest.length){
+      if(coachQueueExpired(q)){
+        coachToolQueue=null;
+        await coachPost(null,coachQueueExpiryNotice);
+        return;
+      }
+      if(typeof coachChangeBusy!=="undefined" && coachChangeBusy)return;
       if(pendingCoachChange()||coachChangeQuestion)return;
       const step=q.rest.shift();
       try{
-        await coachRunToolAction(step);
+        const accepted=await coachRunToolAction(step);
+        if(accepted===false && coachToolQueue===q){
+          coachToolQueue=null;
+          if(q.rest.length)await coachPost(null,"I stopped the remaining steps because this action wasn’t confirmed.");
+          break;
+        }
       }catch(error){
         // Recorded (tool and error kind only) so a failing step can be found and fixed instead of only "an error".
         console.warn("Coach tool step failed", step?.tool, step?.action||"", error?.name||"", error?.message||"");
@@ -24972,8 +24999,15 @@ function offerCoachChangeCard(q, proposal, apply, say = null, id = coachChangeId
   return coachPost(q, say || proposal.confirm || `${proposal.title}. Should I make this change?`, {change,...(proposal.rankedSubstitute?{rankedReviewId:id}:{})});
 }
 async function confirmCoachChange(id, trusted=false) {
+  const queue=coachToolQueue, compound=typeof coachCompound!=="undefined" ? coachCompound : null;
   const result=await confirmCoachChangeOnce(id,trusted);
-  await coachRunCompoundNext();
+  if(result?.ok)await coachRunCompoundNext();
+  else if(result?.reason!=="reconciling" && (result?.stale || result?.refused || result?.reason)){
+    // A failed prerequisite invalidates dependent actions. A duplicate tap
+    // while another save owns the review must leave its queue alone.
+    if(queue && coachToolQueue===queue)coachToolQueue=null;
+    if(compound && coachCompound===compound)coachCompound=null;
+  }
   return result;
 }
 async function confirmCoachChangeOnce(id, trusted=false) {
@@ -25059,22 +25093,32 @@ async function confirmCoachChangeOnce(id, trusted=false) {
   finally {
     clearTimeout(timeoutId);
     if (!inFlight.timedOut && coachConfirmInFlight === inFlight) coachConfirmInFlight = null;
-    coachChangeBusy = false;
     timing.persistEndAt = Date.now();
   }
-  // Verified action execution: a program change is read back from storage independently before Coach says "Saved".
-  if (result?.ok && result.undo?.type === "program" && result.undo.programId) {
-    let stored = null;
-    try { stored = await RWDB.get("programs", result.undo.programId); } catch {}
-    // Compare what the change is about (the plan's workouts and this edit's history entry), key order ignored, so
-    // an unrelated field written later (a display setting, a normalized date) doesn't read as a failed save.
-    const canon = v => JSON.stringify(v, (k, x) => x && typeof x === "object" && !Array.isArray(x) ? Object.fromEntries(Object.keys(x).sort().map(key => [key, x[key]])) : x);
-    let expected = null; try { expected = JSON.parse(result.undo.after); } catch {}
-    const same = stored && expected && canon(stored.blocks) === canon(expected.blocks) && (stored.revisions?.[0]?.at ?? null) === (expected.revisions?.[0]?.at ?? null);
-    if (!same) {
-      diagRecord("coach.action_unverified", {op:"program-change", outcome:"readback-mismatch", class:"confirmed", stage:"persisted"});
-      result = {ok:false, reason:"unverified", message:"I couldn’t confirm that change was saved. Open Plan to check it before trying again."};
+  try {
+    // Verified action execution: a program change is read back from storage independently before Coach says "Saved".
+    if (result?.ok && result.undo?.type === "program" && result.undo.programId) {
+      let stored = null;
+      let verifyTimer;
+      try {
+        const remaining=Math.max(0,timeoutMs-(Date.now()-approvedAt));
+        stored=await Promise.race([
+          RWDB.get("programs",result.undo.programId),
+          new Promise(resolve=>{verifyTimer=setTimeout(()=>resolve(null),remaining);})
+        ]);
+      } catch {} finally { clearTimeout(verifyTimer); }
+      // Compare what the change is about (the plan's workouts and this edit's history entry), key order ignored, so
+      // an unrelated field written later (a display setting, a normalized date) doesn't read as a failed save.
+      const canon = v => JSON.stringify(v, (k, x) => x && typeof x === "object" && !Array.isArray(x) ? Object.fromEntries(Object.keys(x).sort().map(key => [key, x[key]])) : x);
+      let expected = null; try { expected = JSON.parse(result.undo.after); } catch {}
+      const same = stored && expected && canon(stored.blocks) === canon(expected.blocks) && (stored.revisions?.[0]?.at ?? null) === (expected.revisions?.[0]?.at ?? null);
+      if (!same) {
+        diagRecord("coach.action_unverified", {op:"program-change", outcome:"readback-mismatch", class:"confirmed", stage:"persisted"});
+        result = {ok:false, reason:"unverified", message:"I couldn’t confirm that change was saved. Open Plan to check it before trying again."};
+      }
     }
+  } finally {
+    coachChangeBusy=false;
   }
   if (result?.ok) {
     timing.verifyEndAt = Date.now();
@@ -25135,13 +25179,15 @@ async function confirmCoachChangeOnce(id, trusted=false) {
 async function cancelCoachChange(id) {
   // A user cancellation must not silently run other model-suggested actions.
   // One approved action may already be saved, but queued actions do not run.
-  if(pendingCoachChange()?.id===id)coachToolQueue=null;
   await cancelCoachChangeOnce(id);
-  await coachRunCompoundNext();
 }
 async function cancelCoachChangeOnce(id) {
   const message = CHAT.find(m => m.change?.id === id);
   if (!message || message.change.status !== "pending") return;
+  if(pendingCoachChange()?.id===id){
+    coachToolQueue=null;
+    if(typeof coachCompound!=="undefined")coachCompound=null;
+  }
   message.change.status = "cancelled";
   coachChangeHandlers.delete(id);
   if(message.change.singleWorkingSetSkip)await workingSetSkipNoWrite(null,"The set-skip review was canceled. Nothing was skipped.");

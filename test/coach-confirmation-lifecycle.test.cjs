@@ -171,3 +171,124 @@ test("a routine action can never auto-confirm a later plan review while chat is 
     assert.deepEqual(applied,cancelled?["plan"]:["timer","plan"]);
   }
 });
+
+function queuedReviewHarness(){
+  const h=buildConfirmationHarness(), {ctx}=h;
+  const executed=[];
+  ctx.coachCompound=null;
+  ctx.coachRunCompoundClause=async clause=>executed.push(clause);
+  ctx.coachExecuteUnifiedTool=async(_,c)=>{executed.push(c.step);return {ok:true,saved:true};};
+  vm.runInContext(extractRange(appJs,"async function coachRunCompoundNext()","// \"Should I add an extra set"),ctx);
+  return {...h,executed};
+}
+
+test("canceling a multi-step review stops offline and online follow-ups, including a second tap",async()=>{
+  const {ctx,executed}=queuedReviewHarness();
+  await ctx.offerCoachChange(null,{title:"Move Thursday"},async()=>assert.fail("canceled"));
+  const id=ctx.CHAT[0].change.id;
+  ctx.coachCompound={rest:["offline"],at:Date.now()};
+  ctx.ctxSetQueue({rest:[{tool:"timer",step:"online"}],at:Date.now()});
+  await ctx.cancelCoachChange(id);
+  assert.deepEqual(executed,[]);
+  assert.equal(ctx.coachCompound,null);
+  assert.equal(ctx.ctxGetQueue(),null);
+  ctx.coachCompound={rest:["unrelated"],at:Date.now()};
+  await ctx.cancelCoachChange(id);
+  assert.deepEqual(executed,[]);
+  assert.deepEqual(ctx.coachCompound.rest,["unrelated"]);
+});
+
+test("dependent actions run only after a verified save, never after a failure or duplicate confirmation",async()=>{
+  for(const result of [{ok:false,stale:true},{ok:false,reason:"unverified"},{ok:false,reason:"timeout"},{ok:true,message:"Saved"}]){
+    const {ctx,executed}=queuedReviewHarness();
+    await ctx.offerCoachChange(null,{title:"First"},async()=>result);
+    const id=ctx.CHAT[0].change.id;
+    await ctx.coachRunToolActions([{tool:"timer",step:"dependent"}]);
+    assert.deepEqual(executed,[]);
+    await ctx.confirmCoachChange(id);
+    assert.deepEqual(executed,result.ok?["dependent"]:[]);
+    assert.equal(ctx.ctxGetQueue(),null);
+    ctx.coachCompound={rest:["unrelated"],at:Date.now()};
+    await ctx.confirmCoachChange(id);
+    assert.deepEqual(ctx.coachCompound.rest,["unrelated"]);
+  }
+});
+
+test("new requests survive an expired review queue without reviving old steps",async()=>{
+  const {ctx,executed,posts}=queuedReviewHarness();
+  ctx.ctxSetQueue({rest:[{tool:"timer",step:"expired"}],at:Date.now()-610000});
+  await ctx.coachRunToolActions([{tool:"timer",step:"fresh"}]);
+  assert.deepEqual(executed,["fresh"]);
+  assert.ok(posts.some(p=>/expired/i.test(p.content)));
+});
+
+test("a refused tool stops later steps even if it returns an error instead of throwing",async()=>{
+  const {ctx,executed}=queuedReviewHarness();
+  ctx.coachExecuteUnifiedTool=async(_,c)=>{executed.push(c.step);return {ok:false,text:"Workout unavailable"};};
+  await ctx.coachRunToolActions([{tool:"timer",step:"first"},{tool:"timer",step:"second"}]);
+  assert.deepEqual(executed,["first"]);
+  assert.equal(ctx.ctxGetQueue(),null);
+});
+
+test("a blocked plan readback is bounded and cannot trigger a second save or dependent action",async()=>{
+  const {ctx,executed,programs}=queuedReviewHarness();
+  let release,started;
+  const reading=new Promise(resolve=>{started=resolve});
+  ctx.RWDB.get=async()=>{started();return new Promise(resolve=>{release=resolve;});};
+  await ctx.offerCoachChange(null,{title:"First"},async()=>({ok:true,undo:{type:"program",programId:"p1",after:JSON.stringify(programs.p1)}}));
+  const first=ctx.CHAT[0].change;
+  await ctx.coachRunToolActions([{tool:"timer",step:"dependent"}]);
+  const pending=ctx.confirmCoachChange(first.id);
+  await reading;
+  await ctx.offerCoachChange(null,{title:"Second"},async()=>{executed.push("second");return {ok:true};});
+  const second=ctx.CHAT.at(-1).change;
+  assert.equal((await ctx.confirmCoachChange(second.id)).ok,false);
+  const out=await Promise.race([pending,new Promise(resolve=>setTimeout(()=>resolve({reason:"hung"}),250))]);
+  assert.equal(out.reason,"unverified");
+  assert.equal(first.status,"unverified");
+  assert.equal(ctx.coachChangeBusy,false);
+  assert.equal(ctx.ctxGetQueue(),null);
+  release(programs.p1);
+  await new Promise(resolve=>setImmediate(resolve));
+  assert.deepEqual(executed,[]);
+  assert.equal(first.status,"unverified");
+  assert.equal((await ctx.confirmCoachChange(second.id)).ok,true);
+});
+
+test("a new request arriving during an expired in-flight batch runs after the active step only",async()=>{
+  const {ctx,executed}=queuedReviewHarness();
+  let release;
+  const gate=new Promise(resolve=>{release=resolve;});
+  ctx.coachExecuteUnifiedTool=async(_,c)=>{
+    executed.push(c.step);
+    if(c.step==="running")await gate;
+    return {ok:true,saved:true};
+  };
+  const first=ctx.coachRunToolActions([{tool:"timer",step:"running"},{tool:"timer",step:"expired"}]);
+  ctx.ctxGetQueue().at=Date.now()-610000;
+  await ctx.coachRunToolActions([{tool:"timer",step:"fresh"}]);
+  assert.deepEqual(executed,["running"]);
+  release();
+  await first;
+  assert.deepEqual(executed,["running","fresh"]);
+  assert.equal(ctx.ctxGetQueue(),null);
+});
+
+test("duplicate taps during a successful save cannot run the second action early or twice",async()=>{
+  const {ctx,executed}=queuedReviewHarness();
+  let release;
+  const gate=new Promise(resolve=>{release=resolve;});
+  await ctx.offerCoachChange(null,{title:"Move workout"},async()=>{
+    executed.push("start");await gate;executed.push("finish");return {ok:true,message:"Saved"};
+  });
+  const id=ctx.CHAT[0].change.id;
+  await ctx.coachRunToolActions([{tool:"timer",step:"next"}]);
+  const first=ctx.confirmCoachChange(id);
+  await Promise.resolve();
+  await ctx.confirmCoachChange(id);
+  await ctx.cancelCoachChange(id);
+  assert.deepEqual(executed,["start"]);
+  release();
+  await first;
+  assert.deepEqual(executed,["start","finish","next"]);
+});

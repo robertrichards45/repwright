@@ -81,3 +81,10 @@ The consolidated status is maintained in [`BEYONDREP_MASTER_CONTEXT.md`](BEYONDR
 - Coach can propose a new free date for a missed makeup, including just the remaining lift after a partial workout. The review keeps the earlier days intact, rechecks their history during approval and verifies the saved source date and exercise. A conflicting late log blocks the retry.
 - An automatic routine change now confirms only its own review ID and handler. A pending plan review cannot inherit the automatic confirmation while chat persistence yields. Cancellation is covered.
 - Local simulations include 45 plan-editor tests in three time zones and 500 interleaved routine/review scenarios. No physical device, live model or deployment verification is implied.
+
+### 2026-12-27 — Multi-step Coach confirmations (PR #1262)
+
+- Canceling the current review clears queued tool actions and offline follow-ups. Duplicate taps no longer advance the sequence. Refused unified actions and unverified confirmations stop dependent steps.
+- Program readback uses the time left in the confirmation deadline. Another confirmation cannot start while verification is outstanding. A timed-out readback stays unverified, even if the database later returns the expected plan.
+- When an old batch expires, new requests keep their place behind an active write and stale queued steps are discarded with a notice.
+- Local checks include seven new lifecycle tests and a separate simulated run of 500 batches with 14,550 requested steps, including deliberate cancellations, readback failures and duplicate confirmations. This exercised the queue with stubbed tool outcomes, without real user data or paid models.
