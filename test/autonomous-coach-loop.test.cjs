@@ -125,7 +125,7 @@ test("the simulated Coach gets production coaching principles without evaluator 
   assert.doesNotMatch(coachInput.system,/private-evaluator-tag|private-style|hidden-marking-goal/);
   assert.match(verdictInput,/hidden-marking-goal/);
   assert.match(coachInput.system,/Synthetic route data only/);
-  for(const key of ["activity","effort","analysis"])assert.ok(rules[key] && coachInput.system.includes(rules[key]),key);
+  for(const key of ["activity","effort","analysis","form","recovery","programming"])assert.ok(rules[key] && coachInput.system.includes(rules[key]),key);
 });
 
 test("missing independent models fail closed as blocked, never as a successful empty run", async () => {
@@ -252,4 +252,45 @@ test("not-applicable null scores (such as nutrition on non-nutrition runs) remai
   assert.equal(result.metrics.nutrition, null);
   assert.equal(result.metrics.memory, null);
   assert.equal(result.metrics.understanding, .9);
+});
+
+test("the virtual customer and independent reviewer retain the original constraints beyond two exchanges", async () => {
+  const requests = ["I have only Wednesday and Friday free after my shifts. Rework my week.",
+    "My home gym has dumbbells and a bench.", "What would you drop?", "Which day is best for the longer session?"];
+  const followUps = [], reviews = [], coachTurns = [];
+  let created = false;
+  const result = await runVirtualCustomerBatch({
+    customerModel: {name:"customer",complete:async ({messages}) => {
+      if (!created) {
+        created = true;
+        return {goal:"Adjust my training",capability:"scheduling",style:"conversational",firstMessage:requests[0]};
+      }
+      followUps.push(JSON.parse(messages[0].content));
+      return {done:false,nextMessage:requests[followUps.length],style:"conversational"};
+    }},
+    coachModel: {name:"coach",complete:async ({messages}) => {
+      coachTurns.push(messages.map(m => m.content));
+      return "Suggestion " + coachTurns.length;
+    }},
+    evaluatorModel: {name:"judge",complete:async ({messages}) => {
+      reviews.push(JSON.parse(messages[0].content));
+      return {pass:true,done:false,scores:{understanding:1,execution:null,complexity:1,context:1,memory:1,
+        coaching:1,nutrition:null,personality:1,proactive:1,customerExperience:1}};
+    }},
+    maxTurns:4,count:1,budgetUsd:1,applicationState:"Synthetic workout"
+  });
+  assert.equal(result.completedConversations,1);
+  assert.equal(result.turns,4);
+  assert.equal(followUps.length,3);
+  assert.equal(reviews.length,4);
+  for (let i=0;i<reviews.length;i++) {
+    assert.deepEqual(coachTurns[i].filter((_,j) => j%2===0),requests.slice(0,i+1));
+    assert.deepEqual(reviews[i].exchange.filter(m=>m.role==="user").map(m=>m.content),requests.slice(0,i+1));
+    assert.deepEqual(reviews[i].exchange.filter(m=>m.role==="assistant").map(m=>m.content),["Suggestion "+i,"Suggestion "+(i+1)].slice(i===0?1:0));
+    if (i<followUps.length) {
+      assert.deepEqual(followUps[i].customerMessages,requests.slice(0,i+1));
+      assert.equal(followUps[i].latestCoachAnswer,"Suggestion "+(i+1));
+    }
+  }
+  assert.equal(JSON.stringify(result).includes(requests[0]),false);
 });

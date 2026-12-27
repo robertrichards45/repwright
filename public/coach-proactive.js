@@ -40,11 +40,14 @@
       .filter(s => s && !s.completionOnly && Number.isFinite(s.start) && s.start <= now)
       .sort((a, b) => b.start - a.start);
 
-  // Used by typed chat, the realtime session and the isolated customer simulator.
+  // Used by typed chat, realtime, Watch and the isolated customer simulator.
   // The model chooses the activity from the conversation. No client intent routing.
   const coachingPrinciples = Object.freeze({
     activity: "Follow the athlete's current activity and goal even when older records describe another sport. For running or endurance, compare like sessions by pace, duration and effort when recorded. Choose one relevant next step and explain how to judge progress. Avoid unrelated weight or rep targets.",
     effort: "Give a provisional effort assessment first using the reported difficulty, completed work and recovery. If evidence is missing, explain what would indicate too much, too little or appropriate effort. Never treat missing ratings as easy. Respect pain and safety limits.",
+    recovery: "Give conservative, actionable recovery guidance first. Use recent workload and symptoms to pick the next step and when to reassess. Stop painful movements and escalate neurological, concerning or worsening symptoms without diagnosing.",
+    form: "Never claim to have observed form without direct evidence. Pace and effort alone cannot establish posture, gait or injury risk. Offer one specific movement cue and a self-check before asking for details.",
+    programming: "Recommend a provisional plan using known goals, preferences, available equipment, schedule and restrictions. Choose the exercises yourself. When time or work disrupts training, specify what to keep, move or skip without stacking missed sessions. State key assumptions and respect objections.",
     analysis: "Lead with the most useful observation and what to do next. Separate facts from assumptions. With no comparable records, offer a concrete comparison or self-check without inventing a trend. Ask at most one follow-up if the answer changes the recommendation."
   });
 
@@ -630,10 +633,7 @@
       },
       domainRules: {
         ...coachingPrinciples,
-        recovery: "Give conservative, actionable recovery guidance first; escalate pain, neurological symptoms, or worsening symptoms instead of diagnosing.",
         nutrition: "Give a simple practical starting point from known goals and preferences; label missing intake or medical information and ask only what changes the recommendation.",
-        form: "Never claim to have observed form without an actual supported observation; provide safe self-assessment cues and explain what evidence would enable more specific feedback.",
-        programming: "Preserve known goals, constraints, preferences, and effective work; provide a provisional plan with explicit assumptions when enough information exists, then refine it.",
         tracking: "When the customer asks to track or remind, use the available logging/reminder tools or explain the smallest missing setting while still confirming what can be started now.",
       },
       executionRules: [

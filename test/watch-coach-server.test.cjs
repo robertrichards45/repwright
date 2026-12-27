@@ -218,7 +218,7 @@ test("a running comparison on Watch requests missing history from the phone with
       return JSON.stringify({action:"none",phone:true,reply:"I’ll check your running history on the phone."});
     }
   });
-  assert.ok(prompt.includes(coachingPrinciples.activity));
+  for (const rule of Object.values(coachingPrinciples)) assert.ok(prompt.includes(rule),rule);
   assert.doesNotMatch(prompt,/BeyondRep strength coach/);
   assert.match(prompt,/140 characters/);
   assert.equal(reply.action.type,"none");

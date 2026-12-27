@@ -127,7 +127,7 @@ test("voice gives activity-specific guidance before asking for details, with lon
   const rules=require("../public/coach-proactive").responseContract().domainRules;
   const live=await sessionFor({context:"x".repeat(21000),changes:true,unifiedTools:true});
   assert.doesNotMatch(live.instructions,/strength coach talking to one lifter/);
-  for(const key of ["activity","effort","analysis"]){
+  for(const key of ["activity","effort","analysis","form","recovery","programming"]){
     assert.ok(rules[key] && live.instructions.includes(rules[key]),key);
     assert.ok(live.instructions.indexOf(rules[key])<live.instructions.indexOf("# Workout context"));
   }
