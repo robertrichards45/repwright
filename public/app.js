@@ -24043,7 +24043,7 @@ let coachFailure = null;
 async function askCloudCoach(q) {
   if (coachToolRun) { coachToolRun.cloud = true; return; }   // an app tool command never goes back to the AI
   coachFailure = null;
-  const initial = CHAT, expected = JSON.stringify(initial), key=coachChatKey();
+  const initial = CHAT, key=coachChatKey();
   let pending = null, restoreDraft = false;
   const shown=typeof coachShown==="function"?coachShown(q):q;
   const synthetic=typeof realtimeToolHistoryDepth!=="undefined"&&realtimeToolHistoryDepth>0;
@@ -24051,8 +24051,39 @@ async function askCloudCoach(q) {
   if(trace&&!synthetic)void coachFullTrace(trace,"Typed Coach request","heard",shown);
   coachBusy = true;
   const run = async () => {
-    const saved = await RWDB.get("kv",key), current = Array.isArray(saved) ? saved : [];
-    if (CHAT !== initial) return;
+    // Finish this phone's pending transcript writes before checking for a
+    // competing window. A stalled local read must leave the draft recoverable.
+    const ownsChat=()=>CHAT===initial&&key===coachChatKey()&&key!=="chat:locked";
+    let timer;
+    const beforeSend=async()=>{
+      // A second append can join the chain while the first receipt is saving.
+      let writes,retried=false;
+      do {
+        writes=typeof chatSaving==="undefined"?null:chatSaving;
+        const saved=writes?await writes:true;
+        if(!ownsChat())return null;
+        if(!retried&&saved===false&&writes===chatSaving&&chatUnsaved.length){
+          retried=true;
+          persistCoachChat();
+        }
+      } while(writes&&writes!==chatSaving);
+      if(typeof chatUnsaved!=="undefined"&&chatUnsaved.length)
+        throw new Error("An earlier Coach message hasn’t saved yet. Your question is still here.");
+      const expected=JSON.stringify(initial);
+      const saved=await RWDB.get("kv",key);
+      if(!ownsChat())return null;
+      if((writes&&writes!==chatSaving)||JSON.stringify(initial)!==expected)
+        throw new Error("A new Coach message arrived. Review it before sending your question.");
+      return {expected,current:Array.isArray(saved)?saved:[]};
+    };
+    let snapshot;
+    try{
+      snapshot=await Promise.race([beforeSend(),new Promise((_,reject)=>{
+        timer=setTimeout(()=>reject(new Error("Coach chat storage is taking too long. Your question is still here.")),5000);
+      })]);
+    }finally{clearTimeout(timer);}
+    if(!snapshot||!ownsChat())return;
+    const {expected,current}=snapshot;
     if (JSON.stringify(current) !== expected) {
       CHAT = current;
       const alreadyAnswered = current.length === initial.length + 2 &&
@@ -24161,6 +24192,7 @@ async function askCloudCoach(q) {
       });
     } else await run();
   } catch (error) {
+    if(key!==coachChatKey()||(!pending&&CHAT!==initial))return;
     if (CHAT === pending) CHAT = initial;
     // The question goes back in the box so nothing typed is lost when Coach can't be reached, and the reason stays
     // on screen with Try again. Logging sets, timers and other on-device commands keep working meanwhile.
@@ -24322,6 +24354,7 @@ function pendingCoachChange() {
 // each other's messages. Only this window's unsaved messages are added; card status changes carry over; a chat
 // cleared elsewhere isn't resurrected.
 let chatUnsaved = [], chatSaving = Promise.resolve();
+let chatWriteTicket=0,chatFlushedTicket=0;
 function chatAppend(...messages) {
   for (const m of messages) {
     if(m.role==="user"&&typeof realtimeToolHistoryDepth!=="undefined"&&realtimeToolHistoryDepth>0&&!m.via)continue;
@@ -24331,21 +24364,37 @@ function chatAppend(...messages) {
   return persistCoachChat();
 }
 function persistCoachChat() {
-  const key=coachChatKey(), owner=CHAT;
+  const key=coachChatKey(), owner=CHAT, ticket=++chatWriteTicket;
   chatSaving = chatSaving.then(async () => {
     for (let attempt = 0; attempt < 4; attempt++) {
       if(key!==coachChatKey()||CHAT!==owner||key==="chat:locked")return false;
+      // One successful snapshot can cover a burst of queued transcript saves.
+      if(ticket<=chatFlushedTicket)return true;
       const raw = await RWDB.get("kv", key), stored = Array.isArray(raw) ? raw : [];
       if(key!==coachChatKey()||CHAT!==owner)return false;
       const local = new Map(CHAT.filter(m => m.change?.id).map(m => [m.change.id, m.change]));
       const merged = stored.map(m => m.change?.id && local.has(m.change.id) ? {...m, change:local.get(m.change.id)} : m);
       // Identity, not text: the same question can rightly get the same answer twice.
       const has = new Set(merged.map(m => m.mid).filter(Boolean));
-      for (const m of chatUnsaved) if (!has.has(m.mid)) merged.push(m);
+      // New transcripts and review cards may arrive while IndexedDB commits.
+      // Acknowledge only the entries captured for this attempt.
+      const batchSize=chatUnsaved.length, capturedTicket=chatWriteTicket;
+      for (const m of chatUnsaved) {
+        if (has.has(m.mid)) continue;
+        merged.push(m);
+        has.add(m.mid);
+      }
       const next = merged.slice(-200);
       const result = await RWDB.compareAndPutCoachChat(JSON.stringify(stored), next,key);
       if(key!==coachChatKey()||CHAT!==owner)return false;
-      if (result.saved) { chatUnsaved = []; CHAT.splice(0, CHAT.length, ...next); return true; }
+      if (result.saved) {
+        chatFlushedTicket=capturedTicket;
+        chatUnsaved=chatUnsaved.slice(batchSize);
+        // Keep the pending tail visible until its own queued persistence runs.
+        const visible=next.concat(chatUnsaved.filter(m=>!has.has(m.mid))).slice(-200);
+        CHAT.splice(0,CHAT.length,...visible);
+        return true;
+      }
     }
     return false;
   }).catch(error => { warnSave(error); return false; });
