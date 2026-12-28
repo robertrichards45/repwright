@@ -3747,7 +3747,22 @@ function previousExerciseActuals(exId, sessions, accepts=()=>true, active=ACTIVE
   return null;
 }
 // The same load-increase evidence Train shows: two recent sessions at the top of the rep range, RPE 7 or below.
+function recentCoachLimits(history,now=Date.now()){
+  const pain=new Set(),hard=new Set();
+  for(const s of history || []){
+    const age=now-s.start;
+    if(!(age>=0&&age<=7*86400000))continue;
+    for(const e of s.exercises||[]){
+      if(e.feedback?.effort==="pain"||e.sets?.some(z=>z.feedback?.effort==="pain"))pain.add(e.exId);
+      if(age<48*36e5&&e.sets?.some(z=>z.done&&Number(z.rpe)>=9))hard.add(e.exId);
+    }
+  }
+  return {pain,hard};
+}
 function workoutProgressionFor(A,exercise){
+  if(A.adaptive?.feeling==="tired" || exercise.sets?.some(z=>z.done&&Number(z.rpe)>=9))return null;
+  const limits=recentCoachLimits(SESS);
+  if(limits.pain.has(exercise.exId)||limits.hard.has(exercise.exId))return null;
   if (A.readiness?.level && A.readiness.level !== "keep") return null;
   if (exercise.kind !== "strength" || exercise.assisted || exercise.timed || exerciseReportedPain(exercise)) return null;
   const evidence = RWProgression.suggest(SESS, exercise.exId, exercise.target, A.programId);
@@ -24561,10 +24576,13 @@ async function coachRedesignToday(q,hit){
   const list=ACTIVE.exercises.filter(e=>!e.skipped), keepN=Number(hit.keep)||0;
   const kept=list.filter((e,i)=>started(e)||i<keepN), replace=hit.action==="add_focus"?[]:list.filter(e=>!kept.includes(e));
   const gear=ACTIVE.equipmentToday?workoutEquipment(ACTIVE.exercises):equipFor(S.activeEquip||"home");
-  const usedMin=Math.round(sessionMinutes(kept.filter(e=>e.sets.some(z=>!z.done))));
-  const minutes=hit.action==="add_focus"?15:Math.max(15,Math.min(60,Math.round(sessionMinutes(list.filter(e=>e.sets.some(z=>!z.done)))-usedMin)||30));
+  const usedMin=Math.ceil(sessionMinutes(kept));
+  const available=Number.isFinite(hit.minutes)&&hit.minutes>0 ? hit.minutes : sessionMinutes(list);
+  const minutes=hit.action==="add_focus"?Math.min(15,hit.minutes||15):Math.min(60,Math.floor(available-usedMin));
+  if(minutes<10)return coachPost(q,"There isn’t room for a new block after the work you’re keeping. Nothing changed.",{movementNoWriteAt:Date.now()}),true;
+  const excludeIds=ACTIVE.exercises.filter(e=>e.skipped||exerciseReportedPain(e)||kept.includes(e)||hit.action==="add_focus").map(e=>e.exId);
   let draft;
-  try{draft=premiumBridge.todayWorkout({minutes,focus:hit.focus||"auto",groups:hit.group?[hit.group]:[],feeling:hit.feeling||"normal",gear:gear.filter(k=>k!=="bw")});}
+  try{draft=premiumBridge.todayWorkout({minutes,excludeIds,focus:hit.focus||"auto",groups:hit.group?[hit.group]:[],feeling:hit.feeling||(hit.recovery?"tired":ACTIVE.adaptive?.feeling)||"normal",gear:gear.filter(k=>k!=="bw")});}
   catch(error){return coachPost(q,`${error.message||"I couldn’t build that with today’s equipment."} Nothing changed.`,{movementNoWriteAt:Date.now()}),true;}
   const have=new Set(kept.map(e=>e.exId)), items=(draft.items||[]).filter(it=>!have.has(it.exId)).slice(0,hit.action==="add_focus"?2:6);
   if(!items.length)return coachPost(q,"The builder didn’t find anything new that fits today’s equipment and your rules. Nothing changed.",{movementNoWriteAt:Date.now()}),true;
@@ -32930,7 +32948,8 @@ function swapRank(candidate, original, profile, replacement) {
 }
 function rankSwaps(e, eq, exs, profile = {...trainingProfile(), equipment:eq}) {
   const x = exOf(e.exId);
-  return EX.filter(y => y.p === x.p && y.id !== x.id && !validateSwap(y.id,eq,exs,e.uid,profile,e))
+  const {pain}=recentCoachLimits(SESS);
+  return EX.filter(y => !pain.has(y.id) && y.p === x.p && y.id !== x.id && !validateSwap(y.id,eq,exs,e.uid,profile,e))
     .map(y => ({x:y, ...swapRank(y, x, profile, e)}))
     .sort((a,b) => b.score - a.score || (a.x.r ?? 9) - (b.x.r ?? 9) || a.x.n.localeCompare(b.x.n));
 }
