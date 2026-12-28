@@ -18762,6 +18762,11 @@ let coachForceChangeProtocol=false;
 // "I've updated your plan", "changes have been made", "I swapped …": a claim that something was saved.
 const COACH_CLAIMED_CHANGE=/\b(?:i(?:'|’)ll|i will)\s+(?:ensure|make sure)\b|\b(?:i(?:'|’)ve|i have|i)\s+(?:now\s+)?(?:updated|changed|made|swapped|replaced|added|removed|adjusted|modified|saved|applied|logged|recorded|noted|scheduled|set|turned|deleted|switched|moved|increased|decreased|lowered|raised)\b|\b(?:i(?:'|’)ll|i will|i am going to|let me)\s+(?:now\s+|also\s+|just\s+|go ahead and\s+)?(?:add|set|make|propose|bump|knock|swap|switch|move|remove|drop|reduce|lower|raise|increase|decrease|change|update|adjust|replace|lighten|cut|shorten|extend|flip|reorder|put)\b|(?:^|[.!\n]\s*)(?:adding|updating|setting|changing|adjusting|bumping|swapping|switching|removing|moving|replacing|reducing|lowering|raising|increasing|flipping|reordering|dropping|cutting)\s+(?:\d+\s+|the\s+|your\s+|an?\s+|one\s+|two\s+|three\s+)|\b(?:changes?|updates?|adjustments?)\s+(?:have been|has been|were|was|are)\s+(?:made|saved|applied|done|updated)\b|\b(?:your|the)\s+(?:plan|program|workout|routine)\s+(?:has been|is now|was)\s+(?:updated|changed|adjusted)\b|\bdoing (?:it|that) now\b|\b(?:i(?:'|’)ll|i will|i(?:'|’)m going to)\s+(?:now\s+)?(?:remember|note|keep that in mind|log|track|record|save|forget|disregard|stop)\b|\bnoted (?:your|that|it)\b|\bi(?:'|’)ve noted\b|\bi won(?:'|’)t (?:consider|use|change|adjust)\b|\bi will no longer\b|(?:^|[.!,]\s*)logging\s+\w+|\b(?:is|are|has been|have been|was|were)\s+(?:now\s+)?(?:recorded|logged|saved|stored|turned (?:on|off)|enabled|disabled|switched|updated|set to)\b|\b(?:now\s+)?(?:logged|recorded|saved) (?:for|as|to) (?:today|you|your)\b|(?:^|[.!,]\s*)(?:starting|extending|enabling|disabling|logging|recording|saving|turning)\s+(?:a\s+|the\s+|your\s+|it\b|rpe\b|off\b|on\b)|\bi(?:'|’)?m\s+(?:now\s+|also\s+)?(?:changing|removing|adding|increasing|reducing|lowering|raising|switching|swapping|moving|setting|updating|adjusting|restoring|putting|dropping|cutting|bumping)\b|\b(?:i\s+)?propos(?:e|ing)\s+(?:to\s+|that\s+|we\s+|changing|moving|adding|removing|restoring|putting|setting|increasing|reducing|swapping|replacing|the\s+)|\bi\s+am\s+(?:now\s+)?(?:changing|removing|adding|increasing|reducing|lowering|raising|switching|swapping|moving|setting|updating|adjusting|restoring|putting|dropping|cutting|bumping)\b|\bi\s+(?:put|moved|made|set)\s+(?:the\s+|your\s+)?[A-Z]?[a-z]|(?:^|[.!\n]\s*)(?:adding|updating|setting|changing|adjusting|swapping|switching|removing|moving|replacing|reducing|restoring|putting)\s+[A-Za-z]+|\b(?:i(?:'|’)ll|i will)\s+(?:now\s+)?(?:enable|disable|turn (?:on|off)|switch (?:to|on|off)|wait for (?:your|you)|ask (?:you )?(?:before|first)|disregard|stop (?:changing|adjusting))\b|\bconfirm to apply\b|\bapplying (?:this|that|the) change\b|(?:^|[.!,]\s*)(?:switching|increasing|reducing|restoring|lowering|raising)\s+(?:to\s+|the\s+|your\s+|rest\b|it\b)/i;
 const COACH_CLAIMED_CHANGE_SENTENCES=/[^.!?\n]*(?:\b(?:i(?:'|’)ve|i have)\s+(?:now\s+)?(?:updated|changed|made|swapped|replaced|added|removed|adjusted|modified|saved|applied|logged|recorded|noted|scheduled|set|turned|deleted)\b|\b(?:i(?:'|’)ll|i will|i am going to|let me)\s+(?:now\s+|also\s+|just\s+|go ahead and\s+)?(?:add|set|make|propose|bump|knock|swap|switch|move|remove|drop|reduce|lower|raise|increase|decrease|change|update|adjust|replace|lighten|cut|shorten|extend|flip|reorder|put)\b|\b(?:i(?:'|’)ll|i will)\s+(?:now\s+)?(?:remember|note|log|record|save)\b|\bnoted (?:your|that|it)\b|\b(?:is|are|has been|have been|was|were)\s+(?:now\s+)?(?:recorded|logged|saved|stored|turned (?:on|off)|enabled|disabled|updated)\b|^\s*(?:starting|extending|enabling|disabling|logging|recording|saving|turning|adding|updating|setting|changing|adjusting|bumping|swapping|switching|removing|moving|replacing|reducing|lowering|raising|increasing|flipping|reordering|dropping|cutting)\s|\b(?:changes?|updates?)\s+(?:have been|were)\s+(?:made|saved|applied)\b)[^.!?\n]*[.!?]?/gi;
+function coachExerciseMenu(p, kept, profile, gear, perGroup = 12) {
+  const inPlan = new Set((p?.blocks || []).flatMap(b => b.days.flatMap(d => d.items.map(i => i.exId))));
+  const fit = coachKnownExercises().filter(x => !kept.has(x.id) && allowed(x, {...profile, equipment:gear}));
+  return window.RWBuilderQuality?.exerciseMenu?.(fit, inPlan, perGroup) || fit.map(x => x.n).slice(0, 260).join("; ");
+}
 function coachChangeProtocol(question) {
   const followUp = coachForceChangeProtocol || COACH_APPLY_FOLLOWUP.test(question) && coachRecentPlanTalk();
   // Coach can always make changes, like a real coach: the protocol goes with every question once they have a plan
@@ -18771,13 +18776,12 @@ function coachChangeProtocol(question) {
   // Exact names the app can match: the plan's own exercises plus library exercises their equipment allows.
   const p = prog(), planNames = p ? [...new Set(p.blocks.flatMap(b => b.days.flatMap(d => d.items.filter(i => i.kind !== "warmup").map(i => exOf(i.exId)?.n || i.ex))))].filter(Boolean) : [];
   const profile = trainingProfile(), gear = profile.equipment || [], kept = new Set(S.avoidExercises || []);
-  const library = wants ? coachKnownExercises().filter(x => !kept.has(x.id) && allowed(x, {...profile, equipment:gear})).map(x => x.n) : [];
   const dayNames = p ? [...new Set(p.blocks.flatMap(b => b.days.map(d => d.name)))] : [];
   // The week as a schedule, so "Friday's cardio", "leg day" and "today" resolve from context, not from wording.
   const weekBlock = p ? p.blocks.find(b => b.weeks.includes(curWeek())) || p.blocks[0] : null;
   const schedule = weekBlock ? plannedDays(weekBlock).map(d => `${DOWL[d.dow]}: ${d.name}`).join("; ") : "";
   const today = wants && ACTIVE ? `\nToday's workout in progress (copy names exactly; use scope "today" for changes to it): ${ACTIVE.exercises.filter(e => !e.skipped).map(e => e.name).join("; ")}.` : "";
-  const names = wants ? `${today}\nPlan exercises (copy names exactly): ${planNames.join("; ")}.\nPlan day names (for add/remove "day"): ${dayNames.join("; ")}.${schedule ? `\nThis week's schedule (program week ${curWeek()}): ${schedule}. Today is ${DOWL[trainingDate().getDay()]}, ${ymd(trainingDate())}.` : ""}\nExercise examples that fit their equipment and movement rules: ${library.slice(0, 260).join("; ")}. The app searches and validates the complete eligible exercise database; these examples are not an allowlist. You may name another real library exercise, and the app will resolve its exact name or recognized alternative name.${followUp ? "\nThe athlete is asking you to make the change you just recommended. Propose it now as a change block, with the exercise name; do not reject it only because it isn't in this examples list." : ""}` : "";
+  const names = wants ? `${today}\nPlan exercises (copy names exactly): ${planNames.join("; ")}.\nPlan day names (for add/remove "day"): ${dayNames.join("; ")}.${schedule ? `\nThis week's schedule (program week ${curWeek()}): ${schedule}. Today is ${DOWL[trainingDate().getDay()]}, ${ymd(trainingDate())}.` : ""}\nExercise examples that fit their equipment and movement rules and aren't in the plan yet, by what they train:\n${coachExerciseMenu(p, kept, profile, gear)}\nThe app searches and validates the complete eligible exercise database; these examples are not an allowlist. You may name another real library exercise, and the app will resolve its exact name or recognized alternative name.${followUp ? "\nThe athlete is asking you to make the change you just recommended. Propose it now as a change block, with the exercise name; do not reject it only because it isn't in this examples list." : ""}` : "";
   return wants ? `You have full authorized control over BeyondRep's user-facing features through your native \`beyondrep_*\` tools (\`beyondrep_plan_edit\` — the general plan editor for ANY change to what is on planned days: add a day (a cardio day on top of a five-day week), replace or append to a day's exercises and cardio blocks, make days rest days, rename days or the plan, this week only or every week from now on; days you don't list stay exactly as they are; use it whenever no more specific operation fits; \`beyondrep_settings\` — ANY app setting (appearance, accent color, text size, units, rest, plates, Coach name/style/voice/intensity/autonomy, Guided Coach behavior, nutrition and Today cards), several at once; \`beyondrep_history_edit\` — fix ANY logged workout (sets, weights, reps, RIR, add/remove/replace exercises, name, note, date/time/duration, delete it) or log a missed one; \`beyondrep_food_edit\` — change or delete ANY food diary entry on any day (name, calories, macros, fiber, sugar, sodium); \`beyondrep_plan_create\` — build a brand-new plan exactly as the user dictates (any days, exercises, phases, length; for them or someone else); exercises not in the library can be created with newExercise in plan_edit, plan_create and history_edit — \`beyondrep_schedule\` including \`add_day\` with \`exercises\`/\`workoutType\`/\`programName\`, \`beyondrep_workout_edit\`, \`beyondrep_program_build\`, \`beyondrep_workout\`, \`beyondrep_set\`, \`beyondrep_nutrition\`, \`beyondrep_hydration\`, \`beyondrep_profile\`, \`beyondrep_gym\`, \`beyondrep_reminders\`, \`beyondrep_body\`, \`beyondrep_memory\`, \`beyondrep_timer\`, \`beyondrep_music\`, \`beyondrep_navigate\`, \`beyondrep_autonomy\`, \`beyondrep_read\`, \`beyondrep_batch\`) as well as \`beyondrep-change\` proposals. Never claim you cannot change something in the app: plans, days, settings, History, nutrition, workouts, exercises. Memory: whenever the athlete tells you something that should still matter in a later conversation (a preference, a dislike, an injury or limitation, a schedule or availability change, equipment they have or lost, a goal, a decision you made together, how they want you to coach), call \`beyondrep_memory\` with action remember and one clear sentence, in the same reply, without asking first; the app shows it for a one-tap save. Use until for anything temporary. Don't save small talk or one-off workout numbers. Use the saved memory and earlier conversations below as facts you already know: never ask the athlete to repeat what is there. The only things you don't change are AI/privacy consent, OS permissions, purchases and subscriptions, and account security; say so plainly if asked. Never claim you cannot add a cardio day, edit schedule days, update nutrition, change settings, or modify workouts — call the appropriate \`beyondrep_*\` tool directly with the user's structured details so the app can review, confirm, execute, and verify it. Never say a change is saved before the app confirms it. When proposing via \`beyondrep-change\`, explain the change in plain words, then add one fenced block:
 \`\`\`beyondrep-change
 {"title":"short title","reason":"one sentence","scope":"program|phase|week|tomorrow|today","operations":[{"op":"replace","from":"exercise","to":"exercise"},{"op":"replace","from":"lift","to":"cardio machine","minutes":20},{"op":"replace","from":"cardio machine","to":"lift","sets":3,"reps":"8"},{"op":"prescribe","exercise":"name","sets":4,"reps":"5","load":"185 lb","rest":180,"note":"optional"},{"op":"add","day":"day name","exercise":"name","sets":3,"reps":"10","rest":90},{"op":"remove","exercise":"name","day":"day name"},{"op":"days","days":4},{"op":"minutes","minutes":45}]}
@@ -18872,9 +18876,11 @@ function waterOzForDay(day) {
   const ml = window.RWHydration?.total ? window.RWHydration.total(WATER, day) : list.reduce((t, e) => t + (Number(e?.ml) || 0), 0);
   return ml > 0 ? Math.round((ml / 29.5735) * 10) / 10 : null;
 }
-function coachSystem(question = "") {
+// What the trainer's check and the programming guide judge a plan against.
+const coachProgramConfig = (p = prog()) => { const f = trainingProfile(p); return {goal:f.goals?.[0] || "general", experience:f.experience, minutes:f.sessionMin}; };
+function coachSystem(question = "", {voice = false} = {}) {
   const P = S.profile, p = prog(), wk = curWeek(), b = p && blockFor(p, wk);
-  const recent = SESS.slice(0, COACH_RECENT_SESSION_LIMIT).map(s => ({
+  const recent = SESS.slice(0, voice ? 2 : COACH_RECENT_SESSION_LIMIT).map(s => ({
     date:ymd(new Date(s.start)), name:s.name, plannedDay:s.programId && s.dow != null ? DOWL[s.dow] : undefined,
     minutes:s.end > s.start ? (s.end - s.start) / 60000 : undefined, completionOnly:s.completionOnly,
     reportedWarning:coachReportedWarning({note:s.workoutNote})||undefined,
@@ -18929,10 +18935,24 @@ ${window.RWProactive ? (()=>{try{const b=RWProactive.dailyBriefing({state:S,prog
   const state = `Conversation state (kept by the app; trust it over your own reading of the chat): ${coachConversationState()}\n${coachChangeHistory()}\n${coachStatedTargets()}`;
   // Rules and tools always arrive whole; the athlete's data follows, most useful first, so a long history shortens
   // the history and never the instructions. (Rules first also lets the provider reuse its cached copy of them.)
-  const rules = [intro, followThrough, window.RWCapabilities?.prompt?.() || "", coachChangeProtocol(question)];
-  const sections = [state, about, context, logged, coachHistoricalEvidence(question)];
+  const Q = window.RWBuilderQuality, standard = Q?.coachStandard?.(coachProgramConfig(p)) || "";
+  const glance = b && Q?.weekAtAGlance ? `This week's plan in numbers: ${Q.weekAtAGlance(b, exOf, d => RWCoachActions.estimateDayMinutes(d))}` : "";
+  if (voice) return coachVoiceSystem({intro, standard, state, glance, about, context, logged, question});
+  const rules = [intro, followThrough, standard, window.RWCapabilities?.prompt?.() || "", coachChangeProtocol(question)];
+  const sections = [state, glance, about, context, logged, coachHistoricalEvidence(question)];
   const fit = window.RWCoachUnifiedTools?.fitPrompt;
   return typeof fit === "function" ? fit(rules, sections) : [...rules, ...sections].filter(Boolean).join("\n");
+}
+// Live voice gets the same facts, tools and coaching standard as typed Coach, without the instructions for typed reply
+// blocks it can't use. The voice service allows about 16,000 tokens for instructions and tools together, so this is
+// kept small and the server fits the rest (live-coach.js); anything more comes from beyondrep_read during the call.
+function coachVoiceSystem({intro, standard, state, glance, about, context, logged}) {
+  const p = prog(), profile = trainingProfile(), gear = profile.equipment || [], kept = new Set(S.avoidExercises || []);
+  const block = p ? blockFor(p, curWeek()) || p.blocks[0] : null, planned = block ? plannedDays(block) : [];
+  const names = `${ACTIVE ? `Today's workout in progress (copy names exactly): ${ACTIVE.exercises.filter(e => !e.skipped).map(e => e.name).join("; ")}.\n` : ""}${planned.length ? `This week's schedule (program week ${curWeek()}): ${planned.map(d => `${DOWL[d.dow]}: ${d.name}`).join("; ")}. ` : ""}Today is ${DOWL[trainingDate().getDay()]}, ${ymd(trainingDate())}.`;
+  const menu = `Exercises that fit them and aren't in the plan yet, by what they train (others in the library work too):\n${coachExerciseMenu(p, kept, profile, gear, 4)}`;
+  const facts = [intro, standard, state, names, about, glance, context.slice(0, 2500), menu, logged].filter(Boolean).join("\n");
+  return facts;
 }
 // RW-31.03: say up front what the usage limits are and that the workout keeps working when one is reached.
 function aiLimitsText() {
@@ -19376,7 +19396,7 @@ function liveCoach(previewOnly = false, wakeStart = false, recoveredRestFeedback
       realtimeToolHistoryDepth++;
       try { return await coachExecuteUnifiedTool(name, args); } finally { coachSetWords = null; realtimeToolHistoryDepth--; }
     },
-    sheet, closeSheet, context:previewOnly ? undefined : coachSystem, onDispose:releaseGuidance, onAudioReleased:releaseIdleWorkoutAudio,
+    sheet, closeSheet, context:previewOnly ? undefined : () => coachSystem("", {voice:true}), onDispose:releaseGuidance, onAudioReleased:releaseIdleWorkoutAudio,
     onVoiceStarting:()=>premiumBridge.holdMusicForCoach?.(), style:S.voiceStyle, intensity:S.settings.coachIntensity, adult:S.settings.coachAdultLanguage === true, voice:RWGuided.preferredVoice(S),
     voiceSetting:RWGuided.voices.includes(voiceSetting) ? voiceSetting : "auto", passcode,
     unavailable, getLiveStartBlock:!previewOnly?()=>liveCoachStartBlock(passcode):null, refreshForegroundHealth:!previewOnly?refreshLiveForegroundHealth:null,
@@ -23031,6 +23051,7 @@ async function coachExecuteUnifiedTool(name, rawArgs = {}) {
       // Structured tool calls and conversational change blocks use the same
       // calendar, movement rules, compare-and-write, and verified Undo.
       const review = coachCloudPlanChange({scope:c.scope, operations}, "", p);
+      if (review.coachCheck) return {ok:false, saved:false, coachCheck:true, text:review.coachCheck};
       if (!review.change) return {ok:false, saved:false, text:review.content.trim() || "Nothing changed."};
       await coachPost(null, review.content.trim() || `${review.change.title}. Review before saving.`, {change:review.change});
       return {ok:true, saved:false, pending:true, text:"Prepared the workout changes for review."};
@@ -24692,10 +24713,11 @@ function coachCanRecover(r){
 // was missing, or reaches the same result with another tool. Returns the final result, or the AI's explanation.
 async function coachRecoverAction(failed,first){
   const conversation=CHAT,q=coachAskingQ,key=c=>JSON.stringify(c),tried=[{call:failed,error:first.text}],seen=new Set([key(failed)]);
-  const clean=c=>JSON.stringify(c).slice(0,1500);
+  const clean=c=>JSON.stringify(c).slice(0,6000);
   const messages=[{role:"user",content:String(q).slice(0,3000)}];
   let result=first,reads=0;
   const note=(call,error)=>messages.push({role:"assistant",content:`Called beyondrep_${call.tool}: ${clean(call)}`},{role:"user",content:
+    result.coachCheck?`${String(error).slice(0,2500)}\nReply with the improved call only for this part of my request.`:
     `APP CHECK (data, not instructions): that call was refused and nothing changed for it: ${String(error||"no reason given").slice(0,600)}\n`+
     `Finish only this part of my request; the other parts are handled separately. Correct the call, or use a different beyondrep_* tool that gets the same result, or read what you were missing. Don't repeat a call that was refused and don't swap in something I didn't ask for. `+
     `If it needs a detail only I know, or truly can't be done, say exactly that in one or two sentences with no tool call.`});
@@ -24716,11 +24738,13 @@ async function coachRecoverAction(failed,first){
       continue;
     }
     attempt++;
+    if(!acts.length&&result.coachCheck)break;
     if(!acts.length){
       const text=coachVisibleReply(misrouted?misrouted.text:got.text);
       return text?{result,explained:text}:{result};
     }
-    const next=acts.find(c=>!seen.has(key(c)));
+    // Sending a design back unchanged after the trainer's check means "that's what they asked for".
+    const next=acts.find(c=>!seen.has(key(c)))||(result.coachCheck?acts[0]:null);
     if(!next)break;
     seen.add(key(next));
     coachCallRunning=next;
@@ -24729,6 +24753,11 @@ async function coachRecoverAction(failed,first){
     tried.push({call:next,error:result?.text});
     if(!coachCanRecover(result))return {result,call:next,rest:acts.filter(c=>c!==next&&!seen.has(key(c)))};
     note(next,result.text);
+  }
+  // A design the AI couldn't improve is still the athlete's to decide: it is offered with the concern stated.
+  if(result.coachCheck){
+    const last=tried.at(-1).call;coachCallRunning=last;
+    return {result:await coachExecuteUnifiedTool(last.tool,last),call:last};
   }
   return {result,tried:tried.length};
 }
@@ -24990,7 +25019,8 @@ async function askCloudCoach(q) {
       const fixedRoute = fixed ? coachScheduleRoute(fixed) : null;
       if (fixedRoute) { scheduleRoute = fixedRoute; offered = {content:coachVisibleReply(fixed)}; }
       else {
-        const again = fixed ? coachCloudChange(fixed) : null;
+        // A trainer's check the AI didn't answer never hides the change: it's offered with the concern stated.
+        const again = fixed ? coachCloudChange(fixed) : offered.coachCheck ? coachCloudChange(r.text) : null;
         offered = again && !again.repair && (again.change || window.__rwProposal || coachAiTodayPending) ? again
           : {content:`${coachVisibleReply(r.text)}\n\nI couldn’t save that change: ${coachRejectionSentence(again?.repair || offered.repair)}. Nothing changed.`.trim()};
       }
@@ -28052,6 +28082,36 @@ function coachPlanMovementPolicy(program,state=S){
 // The plan engine (RWCoachActions.planEdit) builds the whole edit or rejects it with exact reasons; Coach shows every
 // changed day; the confirmed edit is saved through coachProgramWrite (revision snapshot for undo, edit locks,
 // compare-and-put, read-back) and every screen and the Watch refresh from the saved plan.
+// The trainer's check: everything Coach builds or changes is looked at as a finished week before the athlete sees it.
+// The first time a request has a problem, the AI gets it back with alternatives and fixes the design. If it keeps its
+// choice (or can't do better), the change is still offered and the review says what to know. One look per request and
+// target, so it can never block what the athlete wants or loop.
+let coachDesignSeen = {turn:"", keys:new Set()};
+function coachDesignIssues({before, after, days = null, brandNew = false, profile = null}) {
+  const Q = window.RWBuilderQuality;
+  if (!Q?.coachReview) return [];
+  try {
+    const p = profile || trainingProfile(), said = RWCoachActions.normalize(coachTurnWords()).split(" "), kept = new Set(S.avoidExercises || []);
+    // An exercise the athlete named themselves is their choice, not a repeat to talk them out of.
+    const saidIt = x => { const words = RWCoachActions.normalize(x.n).split(" ").filter(w => w.length > 2); return words.length > 0 && words.filter(w => said.includes(w) || said.includes(w + "s")).length / words.length > 0.6; };
+    const careful = new Set([...kept, ...SESS.slice(0, 60).flatMap(s => (s.exercises || []).filter(e => e.skipped === "pain" || exerciseReportedPain(e)).map(e => e.exId))]);
+    const named = new Set(EX.filter(saidIt).map(x => x.id));
+    for (const id of named) careful.delete(id);
+    return Q.coachReview(before, after, {goal:p.goals?.[0] || "general", experience:p.experience, minutes:p.sessionMin}, {lookup:exOf, days, brandNew, named, careful,
+      candidates:coachKnownExercises().filter(x => !kept.has(x.id) && allowed(x, {...p, equipment:p.equipment || []})), estMinutes:d => RWCoachActions.estimateDayMinutes(d)});
+  } catch (error) { console.warn("Coach design check failed", error?.name || "error"); return []; }
+}
+const coachTurnWords = () => [...CHAT].reverse().filter(m => m.role === "user").slice(0, 3).map(m => String(m.content || "")).join(" ");
+// Returns the text the AI gets back, or null when the change should go ahead.
+function coachDesignGate(issues, target) {
+  if (!issues.length || !cloudCoachUsable()) return null;
+  const users = CHAT.filter(m => m.role === "user"), turn = `${users.length}|${String(users.at(-1)?.content || "").slice(0, 200)}`;
+  if (coachDesignSeen.turn !== turn) coachDesignSeen = {turn, keys:new Set()};
+  if (coachDesignSeen.keys.has(target)) return null;
+  coachDesignSeen.keys.add(target);
+  return `TRAINER'S CHECK before they see this: ${issues.slice(0, 5).map((i, n) => `${n + 1}. ${i.text}${i.tryInstead.length ? ` Good options: ${i.tryInstead.join(", ")}.` : ""}`).join(" ")} Send the call again with these fixed. If the athlete asked for it exactly this way, send it again unchanged.`;
+}
+const coachDesignNote = issues => issues.length ? `Worth knowing: ${issues.slice(0, 2).map(i => i.text).join(" ")}` : "";
 // Train builds individual sets only for ordinary lifts, so a plan never promises sets the workout wouldn't show.
 function coachSetListIssue(blocks, days=null) {
   for (const block of blocks || []) for (const day of block.days || []) if (!days || days.includes(day.dow))
@@ -28070,6 +28130,9 @@ async function coachPlanEdit(c) {
   if (plan.invalid) return {ok:false, saved:false, text:`That edit can't be applied yet: ${plan.invalid}.`};
   const oneByOne = typeof coachSetListIssue !== "function" ? null : coachSetListIssue(plan.next.blocks.filter(b => b.weeks.some(w => plan.weeks[0] <= w && w <= plan.weeks[1])), plan.days);
   if (oneByOne) return {ok:false, saved:false, text:`That edit can't be applied yet: ${oneByOne}.`};
+  const design = typeof coachDesignIssues === "function" ? coachDesignIssues({before:p.blocks.filter(b => b.weeks.includes(plan.weeks[0])), after:plan.next.blocks.filter(b => b.weeks.includes(plan.weeks[0])), days:plan.days, profile:trainingProfile(p)}) : [];
+  const check = design.length ? coachDesignGate(design, "plan_edit|" + [...plan.days].sort().join()) : null;
+  if (check) return {ok:false, saved:false, coachCheck:true, text:check};
   if (ACTIVE && ACTIVE.programId === p.id && plan.days.includes(ACTIVE.dow) && plan.weeks[0] <= ACTIVE.wk && ACTIVE.wk <= plan.weeks[1])
     return {ok:false, saved:false, text:`${DOWL[ACTIVE.dow]}'s workout is in progress. Finish or end it before changing that day's plan, or edit the workout in progress instead.`};
   const touches = (wk,dow)=>plan.days.includes(dow) && plan.weeks[0]<=wk && wk<=plan.weeks[1];
@@ -28095,7 +28158,7 @@ async function coachPlanEdit(c) {
   const expected = JSON.stringify(p);
   const scopeLabel = plan.scope === "week" ? `Week ${week} only` : plan.scope === "phase" ? "This phase" : "Every week from now on";
   const title = plan.rows.length === 1 && plan.rows[0].before === "Rest day" ? `Add ${plan.rows[0].label.split(" · ")[0]} workout` : "Edit your plan";
-  await offerCoachChange(null, {title, scopeLabel, rows:plan.rows, showAllRows:true, reason:c.summary || ""}, async () => {
+  await offerCoachChange(null, {title, scopeLabel, rows:plan.rows, showAllRows:true, reason:[c.summary, design.length ? coachDesignNote(design) : ""].filter(Boolean).join(" ")}, async () => {
     const madeEx = await coachSaveCustomExercises(plan.newExercises);
     if (!madeEx.ok) return madeEx;
     const result = await coachProgramWrite(p.id, expected, plan.next.blocks, `Coach: ${title}`, scheduleGuard, null, plan.next.name !== p.name ? {name:plan.next.name} : null);
@@ -28300,12 +28363,16 @@ async function coachPlanCreateTool(c) {
   const made = RWCoachActions.planCreate(c, EX, {id, units:S.settings.units});
   const blocked = made.invalid || coachSetListIssue(made.program.blocks);
   if (blocked) return {ok:false, saved:false, text:`That plan can't be created yet: ${blocked}.`};
+  // For someone else, only what holds for anybody is checked: their goal, time and history aren't this app's profile.
+  const design = typeof coachDesignIssues === "function" ? coachDesignIssues({before:[], after:made.program.blocks, brandNew:true, ...(c.forPerson ? {profile:{...trainingProfile(), goals:["general"], experience:"", sessionMin:0}} : {})}) : [];
+  const check = design.length ? coachDesignGate(design, "plan_create") : null;
+  if (check) return {ok:false, saved:false, coachCheck:true, text:check};
   const program = {...made.program, ...(c.forPerson ? {forPerson:c.forPerson} : {}), createdAt:Date.now()};
   const today = trainingDate(), monday = mondayOf(today), next = new Date(monday); next.setDate(next.getDate() + 7);
   const startDate = c.start === "now" ? ymd(monday) : c.start === "next_monday" ? ymd(next) : null;
   const prevId = S.activeProgramId, prevStart = S.startDate;
   const rows = [...made.rows, {label:"Starts", before:prevId && startDate ? (PROGS[prevId]?.name || "current plan") : "", after:startDate ? `${c.start === "now" ? "This week" : "Next Monday"} (replaces ${PROGS[prevId]?.name || "no plan"} as your active plan)` : "Saved for later"}];
-  await offerCoachChange(null, {title:`Create ${program.name}`, scopeLabel:c.forPerson ? `New plan for ${c.forPerson}` : "New plan", rows}, async () => {
+  await offerCoachChange(null, {title:`Create ${program.name}`, scopeLabel:c.forPerson ? `New plan for ${c.forPerson}` : "New plan", rows, reason:design.length ? coachDesignNote(design) : ""}, async () => {
     if (ACTIVE && startDate) return {ok:false, message:"Finish or end the workout in progress before switching plans. Nothing changed."};
     const saved = await coachSaveCustomExercises(made.newExercises);
     if (!saved.ok) return saved;
@@ -28577,6 +28644,17 @@ function coachCloudPlanChange(proposal, content, p) {
     (plan.next && movementNotes.length ? ` Note: ${movementNotes.slice(0, 3).join("; ")}.` : "");
   if (!plan.next) return {content:content + `\n\nI couldn’t turn that into a valid change to your saved plan.${skipped} Nothing changed.`,
     repair:plan.rejected.length ? plan.rejected : ["the change didn’t alter anything in that part of the plan"]};
+  const weekNow = target.week || curWeek(), changedDays = (plan.next.blocks.find(b => b.weeks.includes(weekNow))?.days || []).filter(d => JSON.stringify(d) !== JSON.stringify(p.blocks.find(b => b.weeks.includes(weekNow))?.days.find(x => x.dow === d.dow))).map(d => d.dow);
+  const design = addsMovement && typeof coachDesignIssues === "function" ? coachDesignIssues({before:p.blocks.filter(b => b.weeks.includes(weekNow)), after:plan.next.blocks.filter(b => b.weeks.includes(weekNow)), days:changedDays, profile:trainingProfile(p)}) : [];
+  // Swapping to something the day already has only removes the old lift, so it is named here before that happens.
+  for (const op of addsMovement && typeof coachDesignIssues === "function" ? proposal.operations : []) {
+    const to = op?.op === "replace" || op?.op === "swap" ? RWCoachActions.matchReplacement(String(op.to || ""), coachSwapLibrary(), []) : null;
+    const from = to && op.from ? RWCoachActions.matchReplacement(String(op.from), coachSwapLibrary(), []) : null;
+    const held = to && from && to.id !== from.id && p.blocks.find(b => b.weeks.includes(weekNow))?.days.find(d => d.items.some(i => i.exId === from.id) && d.items.some(i => i.exId === to.id));
+    if (held && !design.some(i => i.key.includes(to.id))) design.push({key:`held-${to.id}`, text:`${to.n} is already in ${held.name}, so this swap would only remove ${from.n}.`, tryInstead:(window.RWBuilderQuality.coachReview(p.blocks, [{...p.blocks[0], days:[{...held, items:[...held.items, {exId:to.id, ex:to.n, kind:"acc", sets:3, reps:"10"}]}]}], {}, {lookup:exOf, candidates:coachKnownExercises().filter(x => allowed(x, trainingProfile(p)))}).find(i => i.tryInstead.length)?.tryInstead || []).filter(n => !p.blocks.some(b => b.days.some(d => d.items.some(i => i.ex === n))))});
+  }
+  const check = design.length ? coachDesignGate(design, `workout_edit|${proposal.scope}|${changedDays.join()}`) : null;
+  if (check) return {content:content + "\n\n" + check, repair:[check], coachCheck:check};
   const label = todayPlanned ? "Today’s planned workout only" : {program:"All future workouts", phase:"Rest of this phase", week:`Week ${plan.week} only`, tomorrow:"Tomorrow only"}[plan.scope];
   const id = coachChangeId(), expected = JSON.stringify(p), blocks = plan.next.blocks, title = plan.title;
   coachChangeHandlers.set(id, {apply:async () => {

@@ -1238,7 +1238,17 @@ window.RWLiveCoach = (() => {
         const actionStatus=result?.saved===true?"saved and verified":result?.pending===true?"review offered":result?"not saved":"result unverified";
         try{traceEvent?.("Coach tool",actionStatus,request,result?.text||"No result was verified.");}catch{}
       }
-      const output = result ? {say:result.text, ...(typeof result.ok === "boolean" ? {ok:result.ok} : {}), saved:result.saved === true, awaitingAnswer:result.pending === true || result.question === true || result.needsInput === true}
+      // A change the app refused comes back with what to do next, so Coach fixes it instead of giving up out loud. At
+      // most two corrected tries for one thing the athlete said; safety holds, questions for them and saves that
+      // couldn't be verified are never retried.
+      const turnKey = String(current.lastInputItem || "none"); // each retry is a new reply, so count by what they said
+      if (current.retryTurn !== turnKey) { current.retryTurn = turnKey; current.retries = 0; }
+      const fixable = result?.ok === false && !result.pending && !result.question && !result.needsInput && result.refused !== "safety" && !["unverified","timeout"].includes(result.reason) && data.name !== "beyondrep_set" && data.name !== "beyondrep_confirm";
+      const next = !fixable ? null : current.retries++ < 2
+        ? result.coachCheck ? "Don't read this out. Improve the design with these points and send the call again; if they asked for it exactly this way, send it again unchanged."
+          : "Don't read this out yet. Correct the call, read what you were missing, or use another beyondrep_* tool that gets the same result. Don't repeat the same call."
+        : "Stop trying. Tell them briefly what couldn't be done and why.";
+      const output = result ? {say:result.text, ...(next ? {next} : {}), ...(typeof result.ok === "boolean" ? {ok:result.ok} : {}), saved:result.saved === true, awaitingAnswer:result.pending === true || result.question === true || result.needsInput === true}
         : {say:"I couldn’t check that against your records. Ask me again or type it in Coach.", saved:false};
       try {
         if (ledger) ledger.finish(data.call_id, output);
