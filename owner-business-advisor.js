@@ -127,7 +127,7 @@ function buildCommandCenterData({
   const cancelledCount = subs.filter(s => s.status === "revoked" || s.status === "cancelled").length;
   const activeLifetime = grants.filter(g => g.status === "active").length;
 
-  const grossMrrUsd = round2(proCount * 9.99 + eliteCount * 19.99);
+  const grossMrrUsd = round2(proCount * 9.99 + eliteCount * 24.99);
   const grossPeriodRevenueUsd = round2(grossMrrUsd * scale);
   const appleCommissionsUsd = round2(grossPeriodRevenueUsd * 0.15);
   const refundsUsd = 0;
@@ -219,7 +219,7 @@ function buildCommandCenterData({
         costPerActiveCustomerUsd: totalActiveUsers > 0 ? round2((aiMonthlyUsd + hostingMonthlyUsd) / totalActiveUsers) : null,
         tierEconomics: [
           { tier: "Pro", priceUsd: 9.99, netAfterAppleUsd: round2(9.99 * 0.85), subscribers: proCount },
-          { tier: "Elite", priceUsd: 19.99, netAfterAppleUsd: round2(19.99 * 0.85), subscribers: eliteCount },
+          { tier: "Elite", priceUsd: 24.99, netAfterAppleUsd: round2(24.99 * 0.85), subscribers: eliteCount },
         ],
         cashFlowForecast30dUsd: round2(grossMrrUsd * 0.85 - aiMonthlyUsd - hostingMonthlyUsd),
       },

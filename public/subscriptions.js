@@ -4,7 +4,7 @@
 (function (root) {
   "use strict";
 
-  // Prices and what each plan includes. Yearly plans are about half the monthly price; Pro starts with a 7-day free
+  // Prices and what each plan includes. Pro yearly is about half the monthly price, Elite yearly about 40% off; Pro starts with a 7-day free
   // trial (configured on the App Store product). AI allowances match plan-limits.js on the server.
   const TIERS = Object.freeze([
     {
@@ -41,11 +41,11 @@
     {
       id: "elite",
       name: "Elite",
-      priceLabel: "$19.99/month",
+      priceLabel: "$24.99/month",
       productId: "com.beyondrep.elite.monthly",
-      annualPriceLabel: "$119.99/year",
+      annualPriceLabel: "$179.99/year",
       annualProductId: "com.beyondrep.elite.annual",
-      annualSavingsLabel: "Save 50%",
+      annualSavingsLabel: "Save 40%",
       summary: "Talk to your Coach hands-free while you train: a live voice coach in your ear, plus everything in Pro.",
       features: [
         "Hands-free live voice Coach during workouts",
