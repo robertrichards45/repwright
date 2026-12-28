@@ -16,7 +16,7 @@ import { outdoorRunCommand } from './run-native';
 import { nativeMusicAvailable, otherAudioPlaying, onOtherAudio, onAudioRouteChange, onAudioInterruption, nativeMusicCommand, renderCoachSound } from './music-native';
 import { nativeLiveActivityAvailable, syncLiveActivity, liveActivityEnabled } from './live-activity-native';
 import { nativeWatchAvailable, sendToWatch, sendWatchVoiceConfig, watchVoiceAvailable, onWatchAction, watchStatus, watchSendCause, takePendingWatchActions, watchQueueAvailable, onWatchActionsPending, onWatchHeartRate, startWatchWorkout, watchCoachAvailable, onWatchCoachRequest, completeWatchCoach, watchCoachVoiceAvailable, onWatchCoachVoice, completeWatchCoachVoice, clearWatchCoachVoice } from './watch-native';
-import { isHealthDataAvailable, requestAuthorization, queryQuantitySamples, saveWorkoutSample, WorkoutActivityType, authorizationStatusFor, deleteObjects, queryWorkoutSamples } from '@kingstinct/react-native-healthkit';
+import { isHealthDataAvailable, requestAuthorization, queryStatisticsCollectionForQuantity, queryQuantitySamples, saveWorkoutSample, WorkoutActivityType, authorizationStatusFor, deleteObjects, queryWorkoutSamples } from '@kingstinct/react-native-healthkit';
 import { listenOnce, playGuidedCue, playCoachSoundFile, stopGuidedNative, stopGuidedPlayback, listenForCoachWake, stopCoachWake, requestCoachWakePermission, resetWakeBackoff } from './guided-native';
 import { nativeStoreKitAvailable, purchaseSubscription, restoreSubscriptions } from './storekit-native';
 
@@ -200,7 +200,7 @@ async function cancelRest() {
 // react-native-webview's class typings don't line up with React 19.3's; runtime is unaffected.
 const WV: any = WebView;
 
-const BRIDGE = `window.RW_NATIVE = { platform: 'ios', alice: true, guidedCoach: true, coachWake: true, heartRateImport: true, healthWorkoutSave: true, widget: ${JSON.stringify(WIDGET)}, watch: ${JSON.stringify(WATCH)}, heartRateAuto: true, workoutReminders: true, deviceChecks: true, watchKeyV2: true, watchControlV1: ${JSON.stringify(WATCH && watchQueueAvailable)}, watchCoach: ${JSON.stringify(WATCH && watchCoachAvailable)}, watchCoachVoice: ${JSON.stringify(WATCH && watchCoachVoiceAvailable)}, healthWorkoutDelete: true, healthWorkoutImport: true, watchHealth: ${JSON.stringify(WATCH_HEALTH)}, watchVoice: ${JSON.stringify(WATCH && watchVoiceAvailable)}, liveActivity: ${JSON.stringify(LIVE_ACTIVITY)}, textShare: true, outdoorRun: true, appleMusic: ${JSON.stringify(nativeMusicAvailable)}, storeKit: ${JSON.stringify(nativeStoreKitAvailable)}, openSettings: true, appleSignIn: ${JSON.stringify(APPLE_SIGN_IN)}, version: ${JSON.stringify(VERSION)}, build: ${JSON.stringify(BUILD)} }; if (location.origin === ${JSON.stringify(APP_ORIGIN)} && ${JSON.stringify(APP_PASS)}) window.RW_NATIVE.appPass = ${JSON.stringify(APP_PASS)}; window.dispatchEvent(new Event('rw-native')); true;`;
+const BRIDGE = `window.RW_NATIVE = { platform: 'ios', alice: true, guidedCoach: true, coachWake: true, stepImport: true, heartRateImport: true, healthWorkoutSave: true, widget: ${JSON.stringify(WIDGET)}, watch: ${JSON.stringify(WATCH)}, heartRateAuto: true, workoutReminders: true, deviceChecks: true, watchKeyV2: true, watchControlV1: ${JSON.stringify(WATCH && watchQueueAvailable)}, watchCoach: ${JSON.stringify(WATCH && watchCoachAvailable)}, watchCoachVoice: ${JSON.stringify(WATCH && watchCoachVoiceAvailable)}, healthWorkoutDelete: true, healthWorkoutImport: true, watchHealth: ${JSON.stringify(WATCH_HEALTH)}, watchVoice: ${JSON.stringify(WATCH && watchVoiceAvailable)}, liveActivity: ${JSON.stringify(LIVE_ACTIVITY)}, textShare: true, outdoorRun: true, appleMusic: ${JSON.stringify(nativeMusicAvailable)}, storeKit: ${JSON.stringify(nativeStoreKitAvailable)}, openSettings: true, appleSignIn: ${JSON.stringify(APPLE_SIGN_IN)}, version: ${JSON.stringify(VERSION)}, build: ${JSON.stringify(BUILD)} }; if (location.origin === ${JSON.stringify(APP_ORIGIN)} && ${JSON.stringify(APP_PASS)}) window.RW_NATIVE.appPass = ${JSON.stringify(APP_PASS)}; window.dispatchEvent(new Event('rw-native')); true;`;
 
 export default function App() {
   const ref = useRef<any>(null);
@@ -512,6 +512,42 @@ export default function App() {
           let denied = false;
           try { denied = (authorizationStatusFor('HKWorkoutTypeIdentifier') as unknown as number) === 1; } catch {}
           send({ error: 'BeyondRep could not save this workout to Apple Health. Check its Health permissions.', cause: denied ? 'denied' : 'failed' });
+        }
+        return;
+      }
+      if (m.type === 'healthSteps') {
+        if (e.nativeEvent.url?.split('#')[0] !== APP_URL || AppState.currentState !== 'active' ||
+            typeof m.id !== 'string' || !/^steps-\d+-\d+$/.test(m.id)) return;
+        const reply = (value: object) => emitGuided('rw-step-result', { ...value, id: m.id });
+        try {
+          if (!(await isHealthDataAvailable())) return reply({ error: true });
+          const type = 'HKQuantityTypeIdentifierStepCount';
+          if (m.connect === true) await requestAuthorization({ toRead: [type] });
+          const endDate = new Date();
+          const startDate = new Date(endDate);
+          startDate.setHours(0, 0, 0, 0);
+          startDate.setDate(startDate.getDate() - 29);
+          // HealthKit combines sources. Never add raw phone and Watch samples.
+          const stats = await queryStatisticsCollectionForQuantity(type, ['cumulativeSum'],
+            startDate, { day: 1 }, { unit: 'count', filter: { date: { startDate, endDate } } });
+          const days: Record<string, number> = {};
+          for (const row of stats) {
+            const date = row.startDate, count = row.sumQuantity?.quantity;
+            if (!date || date < startDate || date > endDate || typeof count !== 'number' || !Number.isFinite(count) || count < 0) continue;
+            const key = [date.getFullYear(), String(date.getMonth()+1).padStart(2,'0'), String(date.getDate()).padStart(2,'0')].join('-');
+            days[key] = Math.round(count);
+          }
+          reply({ days });
+        } catch { reply({ error: true }); }
+        return;
+      }
+      if (m.type === 'stepGoalNotice') {
+        if (e.nativeEvent.url?.split('#')[0] !== APP_URL || AppState.currentState !== 'active') return;
+        if (m.enable === true) {
+          const granted = (await Notifications.requestPermissionsAsync()).granted;
+          emitGuided('rw-step-notices', { granted, id: m.id });
+        } else if ((await Notifications.getPermissionsAsync()).granted) {
+          await Notifications.scheduleNotificationAsync({ content: { title: 'BeyondRep', body: 'You reached your daily goal!', sound: false }, trigger: null });
         }
         return;
       }
