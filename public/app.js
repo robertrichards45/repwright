@@ -4378,7 +4378,7 @@ function todayWorkoutSheet(generate = false) {
   const d = todayDraft;
   sheet(`<div class="today-builder stack"><header><span class="lib-kicker">Adaptive workout</span><h3>Workout for today</h3>
       <p class="small mute">Built from your fitness profile's equipment and exclusions. Nothing changes in your plan.</p></header>
-    <fieldset class="fs"><legend>Time</legend>${seg("minutes", [10, 15, 20, 30, 45, 60].map(n => [n, `${n} min`]), "Time available")}</fieldset>
+    <fieldset class="fs"><legend>Time</legend>${seg("minutes", [...new Set([10, 15, 20, 30, 45, 60, todayPick.minutes])].sort((a,b)=>a-b).map(n => [n, `${n} min`]), "Time available")}</fieldset>
     <fieldset class="fs"><legend>Focus</legend>${(todayPick.groups || []).length ? seg("focusShown", [["auto","Auto"],["full","Full body"],["upper","Upper"],["lower","Lower"],["conditioning","Conditioning"]], "Focus").replace(/data-key="focusShown"/g, 'data-key="focus"') : seg("focus", [["auto","Auto"],["full","Full body"],["upper","Upper"],["lower","Lower"],["conditioning","Conditioning"]], "Focus")}
       <p class="small mute" style="margin:8px 0 4px">Or pick muscles</p>
       <div class="chips today-muscles" role="group" aria-label="Muscles">${["chest","back","shoulders","biceps","triceps","arms","legs","glutes","core"].map(g => { const on = (todayPick.groups || []).includes(g); return `<button type="button" class="chip${on ? " on" : ""}" data-act="todayMuscle" data-val="${g}" aria-pressed="${on}">${esc(window.RWIntent?.GROUP_LABEL[g] || g)}</button>`; }).join("")}</div></fieldset>
@@ -28715,7 +28715,8 @@ async function coachChangeTurnInner(q, stage = "all") {
 // With an empty blank workout running, the exercises are added to it.
 async function coachBuildToday(q, {focus, groups = [], minutes}) {
   if (ACTIVE && !blankFillable()) return coachPost(q, "You already have a workout in progress. Finish or discard it first, or ask me to swap or add an exercise.");
-  const sizes = [10, 15, 20, 30, 45, 60], fit = minutes ? sizes.reduce((a, b) => Math.abs(b - minutes) < Math.abs(a - minutes) ? b : a) : null;
+  const fit = Math.min(120, Math.floor(Number(minutes))) || null;
+  if (fit != null && fit < 10) return coachPost(q, "I need at least 10 minutes for this workout builder. Nothing changed.");
   todayPick = {...todayPick, focus:focus === "muscles" ? "auto" : focus, groups:focus === "muscles" ? groups : [], ...(fit ? {minutes:fit} : {})}; todayDraft = null;
   const what = focus === "muscles" ? (window.RWIntent?.fromGroups(groups)?.label || "those muscles").toLowerCase() : focus === "auto" ? "today" : ({upper:"upper body", lower:"lower body", full:"full body", conditioning:"conditioning"}[focus]);
   await coachPost(q, `Here’s a ${what === "today" ? "" : what + " "}workout for today. Every exercise is checked against what you asked for. Review it and tap ${ACTIVE ? "Add to this workout" : "Start this workout"}; nothing starts until you do.`);
