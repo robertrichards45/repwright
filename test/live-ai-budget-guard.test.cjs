@@ -128,7 +128,10 @@ test('a spending reservation exception releases the actual request gate and repo
     MEMORY_STORE:{getSessionAccount:()=>null},req:{headers:{}},deviceAuthorized:false,tester:null,passHeader:'test',ip:'local',
     budgetGuard:{budgetActorId:()=>'actor',begin:async()=>{attempts++;throw Error('private filesystem path');}},
     buildKeyMatches:()=>false,randomUUID:()=>'operation',p:'/api/ai',body:{},
-    send:(_res,status,body)=>({status,body}),res:{},console:{warn(){}}
+    send:(_res,status,body)=>({status,body}),res:{},console:{warn(){}},
+    // Main's voice-minute meter and plan cap run in this part of the handler too (not a voice call here).
+    voiceMicrosPerMinute:()=>0,LIVE_MODEL:()=>'model',VOICE_METER:{open:async()=>({ok:true}),cancel(){}},voiceCost:()=>0,
+    PLAN_LIMITS_MOD:{policyFor:()=>({coachMessagesPerMonth:0,liveVoiceMinutesPerMonth:0})},planTier:'free',planEnforced:false,aiSubject:'subject',process:{env:{}}
   });
   for(let i=0;i<2;i++){
     const result=await run();
