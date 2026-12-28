@@ -681,6 +681,9 @@ function needConsent(what, provider) {
     $("#cNo").onclick = () => { closeSheet(); res(false); };
   });
 }
+// One question to Coach can take several requests; they share a turn ID so the plan counts it once.
+let coachTurn = "";
+globalThis.RWNewCoachTurn = () => { coachTurn = globalThis.crypto?.randomUUID?.() || `${Date.now()}-${Math.random()}`; };
 async function aiCall(body, what, {interactive = true, signal} = {}) {
   // BR-QA-006: a load that started offline can be online again with no "online" event, so ask the server once
   // before refusing the request; a refused or failed check keeps the offline answer. Tests that stub the network
@@ -691,7 +694,7 @@ async function aiCall(body, what, {interactive = true, signal} = {}) {
   if (SERVER.paused) throw new Error("AI is paused. Manual workouts and logging still work.");
   if (!SERVER.ai || !provider) throw new Error("AI isn't set up on the server yet.");
   if (!hasAiConsent(provider) && (!interactive || !(await needConsent(what, provider)))) throw new Error("AI not allowed.");
-  return requestAi(body,provider,signal);
+  return requestAi(body?.task === "coach" && coachTurn ? {...body, turn:coachTurn} : body,provider,signal);
 }
 // RW-38.01/.03: a weak or failing connection never leaves an AI request hanging or shows a raw error.
 // Nothing is invented: the caller gets a plain failure it can show, with a retry flag, and the workout is untouched.
@@ -2029,6 +2032,7 @@ async function handleWatchCoachRequest(detail) {
     // the exchange is saved to the chat, so Coach remembers what was said on the watch.
     const history = window.RWMemory?.outboundChat?.([...CHAT, {role:"user",content:words}]) ?? [{role:"user",content:words}];
     try {
+      globalThis.RWNewCoachTurn?.();
       const response = await aiCall({task:"coach",unifiedTools:!readQuestion,system:coachSystem(words)+(readQuestion ? "\nWatch read-only answer: respond in at most 450 characters, plain text. Do not propose or execute tools, write changes or say anything was saved." : "\nWatch Coach: keep spoken/display replies concise (under 450 characters) and invoke beyondrep_* tools directly for supported actions."),messages:history}, "Watch Coach", {interactive:false,signal:controller.signal});
       if (!(current() || canRead()) || controller.signal.aborted) return reply("Coach did not confirm a current answer. Ask again.");
       if (readQuestion) {
@@ -14962,33 +14966,68 @@ VIEWS.guide.after = () => {
   if (btn) btn.onclick = async () => { S.settings.guideDismissed = !S.settings.guideDismissed; await saveState(); render(); };
 };
 
+// The App Store side of plans (public/subscriptions.js). Created once; answers arrive as rw-storekit-result.
+let purchaseClient = null;
+function purchases() {
+  if (purchaseClient || !window.RWSubscriptions?.createPurchaseClient) return purchaseClient;
+  purchaseClient = window.RWSubscriptions.createPurchaseClient({
+    native, notify: toast, changed: () => { if (route() === "subscriptions") render(); },
+    request: async (url, body) => {
+      const r = await fetch(url, { method: body ? "POST" : "GET", cache: "no-store",
+        headers: { ...(body ? { "content-type": "application/json" } : {}), "x-rw-pass": S.settings.aiPass || "" },
+        ...(body ? { body: JSON.stringify(body) } : {}) });
+      return { ok: r.ok, status: r.status, body: await r.json().catch(() => null) };
+    },
+  });
+  return purchaseClient;
+}
+window.addEventListener("rw-storekit-result", ev => { void purchases()?.handle(ev?.detail); });
+// Prices come from Apple in the person's own currency, so a button only appears once Apple has answered.
+function planButton(id, plan, first) {
+  const p = purchases()?.state.products[id];
+  return p ? `<div class="stack" style="gap:2px"><button type="button" class="btn${first ? " pri" : ""}" data-storekit-buy="${id}" ${purchases().state.busy ? "disabled" : ""}>${esc(plan)} · ${esc(p.price)}</button>
+    <span class="small mute">${p.trial ? `${esc(p.trial)} free, then ${esc(p.price)}. ` : ""}Renews automatically until you cancel.</span></div>` : "";
+}
+
+function planUsageCard() {
+  const u = purchases()?.state.entitlement?.planUsage;
+  if (!u?.enforced) return "";
+  const line = (label, x) => `<p style="margin:0">${label}: <b>${Math.min(x.used, x.cap)} of ${x.cap}</b> <span class="small mute">this ${x.per}</span></p>`;
+  return `<div class="card stack" id="planUsage"><h3>Your usage</h3>${line("Coach messages", u.coachMessages)}${u.liveVoiceMinutes.cap ? line("Live voice minutes", u.liveVoiceMinutes) : ""}
+    <p class="small mute" style="margin:0">Workout logging, plans and timers never run out.</p></div>`;
+}
+
 VIEWS.subscriptions = () => {
   const Sub = window.RWSubscriptions;
   const plans = Sub?.TIERS || (Sub?.PLANS ? Object.values(Sub.PLANS) : []);
-  const statusInfo = Sub?.formatEntitlementStatus ? Sub.formatEntitlementStatus(S.entitlement || S.settings?.entitlement || {}) : null;
-  const familyNote = Sub?.FAMILY_SHARING_PRIVACY?.note || Sub?.familySharingPolicy?.()?.summary || "Family Sharing shares subscription access only — never your workouts, nutrition, health data, or Coach memory.";
+  const statusInfo = Sub?.formatEntitlementStatus ? Sub.formatEntitlementStatus(purchases()?.state.entitlement || {}) : null;
   // Owner decision 2026-12-22: until purchases are certified the server keeps them closed (health.purchasesOpen), and
   // testers see that the beta is free. Nothing is gated by tier, so every feature is already included.
   const purchasesOpen = SERVER.health?.purchasesOpen === true;
   return `<div class="stack"><h1>Subscription & Account</h1>
     <div class="card stack" id="subscriptionAccess"><h3>Current Access</h3>
       ${purchasesOpen ? `<p style="margin:0"><b>${esc(statusInfo?.badge || "Essential (Free)")}</b></p>
-      <p class="small mute" style="margin:0">${esc(statusInfo?.renewalDisclosure || "Essential is free. Upgrade to Pro ($9.99/month or $59.99/year) or Elite ($19.99/month or $119.99/year) through the App Store.")}</p>`
+      <p class="small mute" style="margin:0">${esc(statusInfo?.renewalDisclosure || "Essential is free. Upgrade to Pro or Elite through the App Store.")}</p>`
       : `<p style="margin:0"><b>Free during the beta</b></p>
       <p class="small mute" style="margin:0">Every feature is included while BeyondRep is in testing. Nothing is charged, and there's nothing to buy or restore. Paid plans start after the App Store release.</p>`}
     </div>
+    ${purchasesOpen ? planUsageCard() : ""}
     <div class="card stack"><h3>${purchasesOpen ? "Plans" : "Plans after the beta"}</h3>
-      ${plans.length ? `<div class="list">${plans.map(p => `<div class="li" data-plan="${esc(p.id || "")}"><span class="grow"><b>${esc(p.name)} · <span class="tag">${esc(p.priceLabel || "Included")}</span>${p.annualPriceLabel ? ` <span class="tag">${esc(p.annualPriceLabel)}${p.annualSavingsLabel ? ` · ${esc(p.annualSavingsLabel)}` : ""}</span>` : ""}</b>${Array.isArray(p.features) && p.features.length ? p.features.map(f => `<span class="small plan-feature" style="display:block">✓ ${esc(f)}</span>`).join("") : `<span class="small mute">${esc(p.summary || "")}</span>`}</span></div>`).join("")}</div>`
-        : `<p class="small mute" style="margin:0">Essential (Free), Pro ($9.99/month or $59.99/year), and Elite ($19.99/month or $119.99/year) are managed through App Store in-app purchases on iOS. Founding tester Lifetime Elite grants remain account-bound and free.</p>`}
-      <p class="small mute" style="margin:0">${esc(familyNote)}</p>
+      ${plans.length ? `<div class="list">${plans.map(p => `<div class="li" data-plan="${esc(p.id || "")}"><span class="grow"><b>${esc(p.name)} · <span class="tag">${esc(purchases()?.state.products[p.productId]?.price || p.priceLabel || "Included")}</span>${p.annualPriceLabel ? ` <span class="tag">${esc(purchases()?.state.products[p.annualProductId]?.price || p.annualPriceLabel)}${p.annualSavingsLabel ? ` · ${esc(p.annualSavingsLabel)}` : ""}</span>` : ""}</b>${Array.isArray(p.features) && p.features.length ? p.features.map(f => `<span class="small plan-feature" style="display:block">✓ ${esc(f)}</span>`).join("") : `<span class="small mute">${esc(p.summary || "")}</span>`}</span></div>`).join("")}</div>`
+        : `<p class="small mute" style="margin:0">Essential (Free), Pro ($9.99/month or $59.99/year), and Elite ($24.99/month or $179.99/year) are managed through App Store in-app purchases on iOS. Founding tester Lifetime Elite grants remain account-bound and free.</p>`}
       <div class="row wrap" style="gap:6px">
         ${!purchasesOpen ? `<span class="small mute">Subscriptions open after the beta.</span>`
-          : window.RW_NATIVE?.platform === "ios"
-          ? `<button type="button" class="btn sm pri" data-storekit-buy="com.beyondrep.pro.annual">Pro yearly ($59.99/yr)</button>
-             <button type="button" class="btn sm" data-storekit-buy="com.beyondrep.pro.monthly">Pro monthly ($9.99/mo)</button>
-             <button type="button" class="btn sm pri" data-storekit-buy="com.beyondrep.elite.annual">Elite yearly ($119.99/yr)</button>
-             <button type="button" class="btn sm" data-storekit-buy="com.beyondrep.elite.monthly">Elite monthly ($19.99/mo)</button>
-             <button type="button" class="btn sm" id="storekitRestoreBtn">Restore Purchases</button>`
+          : window.RW_NATIVE?.storeKitV2 ? `<div class="stack" style="width:100%">
+             ${purchases()?.state.productsLoaded && !Object.keys(purchases().state.products).length ? `<p class="small mute" style="margin:0">The App Store isn't offering plans right now. Try again in a moment.</p>` : !purchases()?.state.productsLoaded ? `<p class="small mute" style="margin:0">Getting prices from the App Store…</p>` : ""}
+             ${planButton("com.beyondrep.pro.annual", "Pro yearly", true)}
+             ${planButton("com.beyondrep.pro.monthly", "Pro monthly", false)}
+             ${planButton("com.beyondrep.elite.annual", "Elite yearly", true)}
+             ${planButton("com.beyondrep.elite.monthly", "Elite monthly", false)}
+             <p class="small mute" style="margin:0">Payment is charged to your Apple Account. Plans renew automatically at the same price unless you cancel at least 24 hours before the period ends. Cancel any time in your Apple Account.</p>
+             <div class="row wrap" style="gap:6px"><button type="button" class="btn sm" id="storekitRestoreBtn" ${purchases()?.state.busy ? "disabled" : ""}>Restore Purchases</button>
+             <button type="button" class="btn sm" id="storekitManageBtn">Manage subscription</button></div>
+             <p class="small" style="margin:0"><a href="/terms">Terms of Use</a> · <a href="/privacy">Privacy Policy</a></p></div>`
+          : window.RW_NATIVE?.platform === "ios" ? `<span class="small mute">Update BeyondRep from the App Store or TestFlight to subscribe.</span>`
           : `<span class="small mute">In-app purchases &amp; restoration unlock on the installed iOS app.</span>`}
       </div>
     </div>
@@ -15006,46 +15045,19 @@ VIEWS.subscriptions.after = () => {
   if (!SERVER.health || Date.now() - (SERVER.healthAt || 0) > 60000) {
     void refreshHealth().then(() => { if (route() === "subscriptions" && (SERVER.health?.purchasesOpen === true) !== shownOpen) render(); });
   }
+  const store = purchases();
+  if (shownOpen && store) {
+    // Asked again on each visit, because the person may have signed in to another account since.
+    if (Date.now() - (store.state.checkedAt || 0) > 30000) { store.state.checkedAt = Date.now(); void store.refresh(); if (window.RW_NATIVE?.storeKitV2) store.sync(); }
+    if (!store.state.productsLoaded && window.RW_NATIVE?.storeKitV2) store.loadProducts();
+  }
   for (const b of document.querySelectorAll("[data-storekit-buy]")) {
-    b.onclick = () => native({ type: "storekitPurchase", productId: b.dataset.storekitBuy });
+    b.onclick = async () => { if (await store.buy(b.dataset.storekitBuy) === "signin") location.hash = "#coachmemory"; };
   }
   const restoreBtn = $("#storekitRestoreBtn");
-  if (restoreBtn) restoreBtn.onclick = () => native({ type: "storekitRestore" });
-  if (!window._rwStorekitListenerBound) {
-    window._rwStorekitListenerBound = true;
-    window.addEventListener("rw-storekit-result", async ev => {
-      const raw = ev?.detail || {};
-      // Native shells before the unified event contract nested purchase results. Accept both shapes and always
-      // verify the signed payload before changing the displayed entitlement.
-      const detail = raw.result && typeof raw.result === "object" ? { ...raw.result, op: raw.op } : raw;
-      if (!detail.ok) {
-        if (detail.error && !/cancel/i.test(String(detail.error))) toast(String(detail.error));
-        return;
-      }
-      if (!detail.signedTransactionInfo) return;
-      try {
-        const vr = await fetch("/api/subscriptions/verify", {
-          method: "POST",
-          headers: { "content-type": "application/json", "x-rw-pass": S.settings.aiPass || "" },
-          body: JSON.stringify({ signedTransactionInfo: detail.signedTransactionInfo }),
-        });
-        const vb = await vr.json().catch(() => null);
-        if (!vr.ok || !vb?.ok) {
-          toast(vb?.error || "Could not verify App Store purchase with server.");
-          return;
-        }
-        const er = await fetch("/api/entitlements", { headers: { "x-rw-pass": S.settings.aiPass || "" } });
-        const eb = await er.json().catch(() => null);
-        if (er.ok && eb?.ok && S?.settings) {
-          S.settings.serverTier = eb.tier || vb.tier || "free";
-        }
-        toast(vb.active ? `Subscription active (${vb.tier || "verified"}).` : "Subscription status updated.");
-        render();
-      } catch {
-        toast("Network error verifying purchase. Tap Restore Purchases once back online.");
-      }
-    });
-  }
+  if (restoreBtn) restoreBtn.onclick = () => store.restore();
+  const manageBtn = $("#storekitManageBtn");
+  if (manageBtn) manageBtn.onclick = () => store.manage();
   const btn = $("#deleteAccountBtn"), statusEl = $("#deleteAccountStatus");
   if (!btn) return;
   btn.onclick = async () => {
@@ -19381,6 +19393,7 @@ function liveCoach(previewOnly = false, wakeStart = false, recoveredRestFeedback
     if(!current())throw new Error("Conversation closed or changed.");
     const pending=[...stored,{role:"user",content:question,mid:coachChangeId()}];
     const outgoing=RWMemory.outboundChat(pending);
+    globalThis.RWNewCoachTurn?.();
     const response=await aiCall({task:"coach",system:coachSystem(question)+"\nReply in one to three short conversational sentences, no markdown, at most 500 characters. Start with the answer and refer to the current workout when relevant.",messages:outgoing},
       "Coach questions",{interactive:false,signal});
     if(!current())throw new Error("Conversation closed or changed.");
@@ -24916,6 +24929,7 @@ async function askCloudCoach(q) {
     const outgoing = window.RWMemory?.outboundChat?.(requestChat) ?? [{role:"user",content:shown}];
     coachAiTodayPending = null; coachAskingQ = q;
     const tier = coachModelTier(q);
+    globalThis.RWNewCoachTurn?.();
     let r = await aiCall({task:"coach",system:coachSystem(q),messages:outgoing,tier,unifiedTools:true},"the AI coach");
     // An empty or unreadable reply is a failure, not a silent blank bubble: the question goes back with Try again.
     if (typeof r?.text !== "string" || !r.text.trim())
@@ -36881,7 +36895,11 @@ function coachWakeBackend(){
 function coachWakeSupported(){return coachWakeBackend()!==null;}
 function coachWakeCanSet(){return coachWakeSupported()||nativeCoachWakeSeen||!!window.ReactNativeWebView;}
 function postGuidedReady(){
-  if(!guidedReadyPosted)guidedReadyPosted=native({type:"guidedReady"});
+  if(!guidedReadyPosted){
+    guidedReadyPosted=native({type:"guidedReady"});
+    // Renewals, approvals and any purchase the server hasn't confirmed yet, picked up quietly on every start.
+    if(guidedReadyPosted&&window.RW_NATIVE?.storeKitV2)purchases()?.sync();
+  }
   return guidedReadyPosted;
 }
 function startCoachWakePolling(){

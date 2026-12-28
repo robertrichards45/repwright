@@ -1,18 +1,20 @@
 "use strict";
-// What each paid plan includes in AI use, enforced only once paid plans are open (RW_PURCHASES_OPEN=1).
-// While the beta is free (owner decision 2026-12-22) nothing here limits anyone.
-//   Essential (free): a taste of the AI Coach — a few messages a week — and no live voice.
-//   Pro: unlimited Coach messages (the monthly AI spending cap per person still applies); no live voice.
-//   Elite: everything in Pro plus hands-free live voice sessions, up to a monthly fair-use number.
-// Live voice runs as a direct call between the phone and OpenAI, so the server counts sessions started, not minutes.
+// What each paid plan includes in AI use, enforced only once paid plans are open (RW_PURCHASES_OPEN=1), or for the
+// review accounts in RW_PURCHASES_PREVIEW_EMAILS. While the beta is free (owner decision 2026-12-22) nothing here
+// limits anyone. Allowances: owner decision 2026-12-28.
+//   Essential (free): a taste of the AI Coach, a few messages a week; no photo analysis, no live voice.
+//   Pro: 400 Coach messages a month and AI photo analysis; no live voice.
+//   Elite: everything in Pro plus 150 minutes of hands-free live voice a month (counted by live-voice-meter.js).
 const fs = require("fs");
 const path = require("path");
 
 const POLICY = Object.freeze({
-  free: Object.freeze({ coachMessagesPerWeek: 5, liveVoiceSessionsPerMonth: 0 }),
-  pro: Object.freeze({ coachMessagesPerWeek: Infinity, liveVoiceSessionsPerMonth: 0 }),
-  elite: Object.freeze({ coachMessagesPerWeek: Infinity, liveVoiceSessionsPerMonth: 60 }),
+  free: Object.freeze({ coachMessagesPerWeek: 5, coachMessagesPerMonth: Infinity, photos: false, liveVoiceMinutesPerMonth: 0 }),
+  pro: Object.freeze({ coachMessagesPerWeek: Infinity, coachMessagesPerMonth: 400, photos: true, liveVoiceMinutesPerMonth: 0 }),
+  elite: Object.freeze({ coachMessagesPerWeek: Infinity, coachMessagesPerMonth: 400, photos: true, liveVoiceMinutesPerMonth: 150 }),
 });
+const MIN_CALL_SECONDS = 60;
+const TURN_MS = 3 * 60_000, TURN_CALLS = 6;
 
 // ISO week key (UTC), e.g. 2026-W52: weekly allowances reset on Monday.
 function weekKey(now = new Date()) {
@@ -34,10 +36,11 @@ function nextMonday(now = new Date()) {
 function policyFor(tier) { return POLICY[tier] || POLICY.free; }
 
 function createPlanLimits({ filePath = "", enforced = false, now = () => new Date() } = {}) {
-  let state = { coach: {}, live: {} };
+  let state = { coach: {}, coachMonth: {}, voice: {}, calls: {} };
+  const turns = new Map();
   const durable = !!filePath && path.isAbsolute(filePath);
   if (durable) {
-    try { const raw = JSON.parse(fs.readFileSync(filePath, "utf8")); if (raw && typeof raw === "object") state = { coach: raw.coach || {}, live: raw.live || {} }; }
+    try { const raw = JSON.parse(fs.readFileSync(filePath, "utf8")); if (raw && typeof raw === "object") for (const k of Object.keys(state)) state[k] = raw[k] || {}; }
     catch {}
   }
   function save() {
@@ -45,7 +48,7 @@ function createPlanLimits({ filePath = "", enforced = false, now = () => new Dat
     // Keep only the current week and month so the file stays small.
     const wk = weekKey(now()), mo = monthKey(now());
     for (const key of Object.keys(state.coach)) if (!key.endsWith(`|${wk}`)) delete state.coach[key];
-    for (const key of Object.keys(state.live)) if (!key.endsWith(`|${mo}`)) delete state.live[key];
+    for (const kind of ["coachMonth", "voice"]) for (const key of Object.keys(state[kind])) if (!key.endsWith(`|${mo}`)) delete state[kind][key];
     try {
       fs.mkdirSync(path.dirname(filePath), { recursive: true, mode: 0o700 });
       const tmp = `${filePath}.${process.pid}.tmp`;
@@ -54,48 +57,95 @@ function createPlanLimits({ filePath = "", enforced = false, now = () => new Dat
     } catch (e) { console.warn("plan limits not saved", String(e?.message || "").slice(0, 120)); }
   }
 
-  // kind: "coach" (a Coach message, typed, voice-to-text or watch) or "live" (starting a hands-free live voice session).
-  function check({ subject, tier = "free", kind }) {
-    if (!enforced) return { ok: true, enforced: false };
+  const weekly = subject => `${subject}|${weekKey(now())}`, monthly = subject => `${subject}|${monthKey(now())}`;
+
+  // One question can take several AI requests (reading history, then answering). They carry the same turn ID and count
+  // once, within limits, so reusing an ID forever doesn't make messages free.
+  function sameTurn(subject, turn) {
+    const t = typeof turn === "string" && turn ? turns.get(`${subject}|${turn}`) : null;
+    return !!t && now().getTime() - t.at < TURN_MS && t.calls < TURN_CALLS;
+  }
+
+  // kind: "coach" (a Coach message, typed, voice-to-text or watch), "photo" (AI reads a picture) or "live" (a live voice
+  // call). `enforced` turns the limits on for one request, for a review account while the beta is still free.
+  function check({ subject, tier = "free", kind, turn, enforced: only = false }) {
+    if (!enforced && !only) return { ok: true, enforced: false };
     const plan = policyFor(tier);
+    if (kind === "photo") return plan.photos ? { ok: true, enforced: true }
+      : { ok: false, code: "plan_photos", tier, error: "AI photo analysis is part of Pro. You can still enter this yourself." };
     if (kind === "live") {
-      const cap = plan.liveVoiceSessionsPerMonth;
-      const used = state.live[`${subject}|${monthKey(now())}`] || 0;
+      const cap = plan.liveVoiceMinutesPerMonth;
       if (cap <= 0) return { ok: false, code: "plan_live_voice", tier,
         error: "Hands-free live voice coaching is part of Elite. You can keep talking to Coach by typing or with voice messages." };
-      if (used >= cap) return { ok: false, code: "plan_live_voice_used", tier, used, cap,
-        error: `You've used this month's ${cap} live voice sessions. They reset on the 1st; Coach chat still works.` };
-      return { ok: true, enforced: true, used, cap, remaining: cap - used };
+      const used = state.voice[monthly(subject)] || 0, remainingSeconds = cap * 60 - used;
+      if (remainingSeconds < MIN_CALL_SECONDS) return { ok: false, code: "plan_live_voice_used", tier, used: Math.ceil(used / 60), cap,
+        error: `You've used this month's ${cap} minutes of live voice. They reset on the 1st; Coach chat still works.` };
+      return { ok: true, enforced: true, cap, remainingSeconds };
     }
-    const cap = plan.coachMessagesPerWeek;
-    if (cap === Infinity) return { ok: true, enforced: true };
-    const used = state.coach[`${subject}|${weekKey(now())}`] || 0;
+    if (sameTurn(subject, turn)) return { ok: true, enforced: true, sameTurn: true };
+    const free = Number.isFinite(plan.coachMessagesPerWeek);
+    const cap = free ? plan.coachMessagesPerWeek : plan.coachMessagesPerMonth;
+    const used = (free ? state.coach[weekly(subject)] : state.coachMonth[monthly(subject)]) || 0;
     if (used >= cap) {
       const resets = nextMonday(now()).toISOString().slice(0, 10);
-      return { ok: false, code: "plan_coach_messages", tier, used, cap, resets,
-        error: `You've used this week's ${cap} free Coach messages. They reset Monday (${resets}), or upgrade to Pro for unlimited Coach. Logging and your plan keep working.` };
+      return free ? { ok: false, code: "plan_coach_messages", tier, used, cap, resets,
+        error: `You've used this week's ${cap} free Coach messages. They reset Monday (${resets}), or upgrade to Pro for ${POLICY.pro.coachMessagesPerMonth} a month. Logging and your plan keep working.` }
+        : { ok: false, code: "plan_coach_messages", tier, used, cap,
+        error: `You've used this month's ${cap} Coach messages. They reset on the 1st. Logging and your plan keep working.` };
     }
     return { ok: true, enforced: true, used, cap, remaining: cap - used };
   }
 
   // Counted only after the AI actually answered, so a failed request doesn't use up an allowance.
-  function record({ subject, kind }) {
-    if (!enforced || !subject) return;
-    if (kind === "live") { const key = `${subject}|${monthKey(now())}`; state.live[key] = (state.live[key] || 0) + 1; }
-    else { const key = `${subject}|${weekKey(now())}`; state.coach[key] = (state.coach[key] || 0) + 1; }
+  function record({ subject, kind, turn, enforced: only = false }) {
+    if (!enforced && !only || !subject || kind !== "coach") return;
+    const key = typeof turn === "string" && turn && turn.length <= 80 ? `${subject}|${turn}` : null;
+    if (key && sameTurn(subject, turn)) { turns.get(key).calls++; return; }
+    if (key) {
+      for (const [k, t] of turns) if (now().getTime() - t.at >= TURN_MS) turns.delete(k);
+      turns.set(key, { at: now().getTime(), calls: 1 });
+    }
+    state.coach[weekly(subject)] = (state.coach[weekly(subject)] || 0) + 1;
+    state.coachMonth[monthly(subject)] = (state.coachMonth[monthly(subject)] || 0) + 1;
     save();
   }
 
-  function usage({ subject, tier = "free" }) {
-    const plan = policyFor(tier);
+  // Live voice calls in progress. The whole reservation counts as used until the call is settled.
+  function holdVoice(id, { subject, seconds, startedAt, counted }) {
+    const key = counted ? monthly(subject) : null;
+    state.calls[id] = { subject, seconds, startedAt, key };
+    if (key) state.voice[key] = (state.voice[key] || 0) + seconds;
+    save();
+  }
+  function updateVoice(id, fields) {
+    if (!state.calls[id]) return null;
+    Object.assign(state.calls[id], fields);
+    save();
+    return { ...state.calls[id] };
+  }
+  function settleVoice(id, seconds) {
+    const call = state.calls[id];
+    if (!call) return null;
+    delete state.calls[id];
+    const used = Math.max(0, Math.min(call.seconds, Math.ceil(seconds)));
+    if (call.key && state.voice[call.key]) state.voice[call.key] -= call.seconds - used;
+    save();
+    return { ...call, used };
+  }
+  const voiceCall = id => state.calls[id] ? { ...state.calls[id] } : null;
+  const openVoiceCalls = subject => Object.keys(state.calls).filter(id => subject === undefined || state.calls[id].subject === subject);
+
+  function usage({ subject, tier = "free", enforced: only = false }) {
+    const plan = policyFor(tier), free = Number.isFinite(plan.coachMessagesPerWeek);
     return {
-      enforced, tier,
-      coachMessages: { used: state.coach[`${subject}|${weekKey(now())}`] || 0, perWeek: Number.isFinite(plan.coachMessagesPerWeek) ? plan.coachMessagesPerWeek : null },
-      liveVoiceSessions: { used: state.live[`${subject}|${monthKey(now())}`] || 0, perMonth: plan.liveVoiceSessionsPerMonth },
+      enforced: enforced || only, tier,
+      coachMessages: free ? { used: state.coach[weekly(subject)] || 0, cap: plan.coachMessagesPerWeek, per: "week" }
+        : { used: state.coachMonth[monthly(subject)] || 0, cap: plan.coachMessagesPerMonth, per: "month" },
+      liveVoiceMinutes: { used: Math.ceil((state.voice[monthly(subject)] || 0) / 60), cap: plan.liveVoiceMinutesPerMonth, per: "month" },
     };
   }
 
-  return { check, record, usage, enforced };
+  return { check, record, usage, enforced, holdVoice, updateVoice, settleVoice, voiceCall, openVoiceCalls };
 }
 
 // Which requests are a Coach message and which start live voice. Everything else (guided cue audio, model checks,
@@ -104,6 +154,7 @@ function kindForRequest(p, body = {}) {
   if (p === "/api/live-coach") return "live";
   if (p === "/api/watch-coach") return "coach";
   if (p === "/api/ai" && body && body.task === "coach") return "coach";
+  if (p === "/api/ai" && body && body.task === "json" && Array.isArray(body.images) && body.images.length) return "photo";
   return null;
 }
 

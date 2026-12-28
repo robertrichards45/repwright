@@ -362,7 +362,7 @@
 
     // ---- Account, privacy, data
     A("subscription", "account", "Subscription and purchases", {
-      summary:"BeyondRep is free during the beta, with every feature included. After the App Store release, Essential stays free (with 5 AI Coach messages a week) and Pro and Elite become monthly or yearly subscriptions bought through Apple. Pro adds unlimited Coach messages; Elite adds hands-free live voice coaching.",
+      summary:"BeyondRep is free during the beta, with every feature included. After the App Store release, Essential stays free (with 5 AI Coach messages a week) and Pro and Elite become monthly or yearly subscriptions bought through Apple. Pro includes up to 400 Coach messages a month and AI photo analysis; Elite adds 150 minutes of hands-free live voice coaching a month.",
       steps:[
         "Open More → Subscription & account deletion to see your current access and the plans.",
         "After the beta, in the installed iPhone app, tap a Pro or Elite plan (yearly or monthly). Apple shows the price and terms before you confirm.",
