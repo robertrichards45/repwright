@@ -1942,6 +1942,22 @@
 
   // -------- program changes --------
   // Weeks a scope touches. Splits phases so weeks outside the range keep their exact templates.
+  /* Did the athlete really agree to this change? The model copies their words; the app checks that those words are in
+     their latest message, aren't a question, and that Coach had already talked about these exercises (or days) before
+     it. Otherwise the change is still offered, with its review card. talk: [{role, content}], oldest first. */
+  function agreementHolds(words, call, talk) {
+    const flat = t => normalize(String(t || "").replace(/[’‘]/g, "'")).replace(/[^\p{L}\p{N}' ]/gu, " ").replace(/\s+/g, " ").trim();
+    const said = flat(words), list = (talk || []).filter(m => m?.content), at = list.findLastIndex(m => m.role === "user");
+    if (said.length < 2 || String(words).includes("?") || at < 1 || !` ${flat(list[at].content)} `.includes(` ${said} `)) return false;
+    const coachSaid = new Set(list.slice(Math.max(0, at - 8), at).filter(m => m.role === "assistant").flatMap(m => flat(m.content).split(" ")).map(w => w.replace(/s$/, "")));
+    if (!coachSaid.size) return false;
+    const discussed = name => { const parts = flat(name).split(" ").filter(w => w.length > 2); return parts.length > 0 && parts.filter(w => coachSaid.has(w.replace(/s$/, ""))).length * 2 >= parts.length; };
+    const moves = [...(call?.operations || []), ...(call?.days || []).flatMap(d => d?.items || []), ...(call?.exercises || [])].filter(x => x && typeof x === "object");
+    const fresh = moves.filter(x => x.to || !["remove", "prescribe", "order", "move", "update"].includes(x.op)).map(x => x.to || x.exercise || x.name).filter(n => typeof n === "string");
+    if (fresh.length) return fresh.every(discussed);
+    const about = [...moves.map(x => x.exercise || x.name || x.from), ...(call?.days || []).map(d => typeof d === "string" ? d : d?.day), call?.fromDay, call?.toDay, String(call?.action || "").split("_")[0]].filter(n => typeof n === "string" && n);
+    return call ? about.some(discussed) : true;
+  }
   function weekRange(program, scope, currentWeek, week) {
     const total = program.weeksTotal || Math.max(...program.blocks.flatMap(b => b.weeks));
     if (scope === "week" || scope === "tomorrow" || scope === "date") return [week, week];
@@ -6841,7 +6857,7 @@
   }
 
 
-  const api = {planEdit, planCreate, historyEdit, customExercise, matchReplacement, dayHasWork, scheduleOperations, resolveScheduleOp, resolvePlanDay, addPrescription, normalize, scopeOf, intent, parseRelativeLoad, parseStartTodayWorkout, parseResumeActiveWorkout, isUnsupportedWorkoutStart, matchExercise, parseHistoryCorrection, planHistoryCorrection, parseExactSidedHistoryCorrection, isExactSidedHistoryLead, planReplace,parseFuturePhaseTarget,parseFuturePhaseActivity,parseFuturePhaseRoutine,parseFuturePhaseRoutineBundle,planFuturePhaseTarget,planFuturePhaseRoutineBundle,
+  const api = {agreementHolds, planEdit, planCreate, historyEdit, customExercise, matchReplacement, dayHasWork, scheduleOperations, resolveScheduleOp, resolvePlanDay, addPrescription, normalize, scopeOf, intent, parseRelativeLoad, parseStartTodayWorkout, parseResumeActiveWorkout, isUnsupportedWorkoutStart, matchExercise, parseHistoryCorrection, planHistoryCorrection, parseExactSidedHistoryCorrection, isExactSidedHistoryLead, planReplace,parseFuturePhaseTarget,parseFuturePhaseActivity,parseFuturePhaseRoutine,parseFuturePhaseRoutineBundle,planFuturePhaseTarget,planFuturePhaseRoutineBundle,
     planEquipmentCap, planShorten, cardioSeconds, cardioInterval, planDays, parseAddTrainingDay, planPrescription, planSetTarget, parseSetTargetChange, parseExerciseListChange, planExerciseListChange, parseExerciseMove, planExerciseMove, parseExerciseOrder, planExerciseOrder, parseSuperset, planSuperset, parseTrainingDays, planTrainingDays, parseScheduleShift, parseDayMove, parseDayCopy, planDayMove, namedPlanDay, parseDayRemove, planDayRemove, parseDayRename, planDayRename, parseBulkLoad, planBulkLoad, parseDeload, planDeload, parseDeloadEvery, planDeloadEvery, parseBuildToday, parseNoOutdoor, parseGearToday, parseRebuild, parseEmphasis, planEmphasis, parseNeverExercise, parseTravel, travelWindow, parseEasierToday, parseIntensity, planIntensity, parseScopedPrescription, activeSetTargets, materializeSetTargets, storeSetTargets, setTargetsSummary, normalizeSetRows, startingSetRows, planComparableFeedbackIncrease, parseRemaining, singleSetTargetEdit, parseSkipWorkingSet, extractProposal, canonicalOperation, applyOperations, estimateDayMinutes, feedbackSignals, feedbackProposal, hasWorkoutFeedbackWarning, explicitEffortOwner, automaticEffortReply, automaticCardioEarlyReply, parseReplace, matchReplacement,
     parseEquipmentCap, parseDays, parseTime, parseCardioSection, parseCardioSplit, parseActivePhaseActivity, parseActivePhaseRoutine, parseActivePhaseRoutineBundle, parseUnscopedPhaseRoutineBundle, allocateCardioSplit, cardioSectionTiming, cardioMachine, parseGym, parseNamedSetCorrection, parseCurrentNamedSetStatus, parseNextSetTargets, parseNamedSavedSetNote, isNamedSetNoteReadRequest, parseCurrentNamedRoundStatus, parseSavedPortionIntake, parseBodyMeasurementReport, coachWorkoutRemainingRequested, parseGuidedPortionSnapshot, parseNutrition, planNutrition, scopeQuestion, weekRange, isolateWeeks};
   api.cardioExercise = cardioExercise;

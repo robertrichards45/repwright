@@ -177,7 +177,15 @@ test("executor: review first, then the confirmed edit is saved, read back and un
 
 test("executor: a workout in progress on that day is not rewritten; a bad edit explains why; add_day routes here", async () => {
   const busy = executor({active:{programId:"mine", wk:3, dow:6}});
-  const blocked = await busy.ctx.coachPlanEdit({tool:"plan_edit", ...CARDIO_DAY});
+  // A lasting change isn't refused any more: it starts next week and says so. This week's running workout is untouched.
+  const before = JSON.stringify(dayAt(busy.store.mine, 3, 6)), later = await busy.ctx.coachPlanEdit({tool:"plan_edit", ...CARDIO_DAY});
+  assert.equal(later.pending, true, later.text);
+  assert.match(busy.offered[0].reason, /Starts next week, because this week's Saturday workout is already running/);
+  assert.equal(busy.offered[0].scopeLabel, "Every week, starting next week");
+  assert.equal(busy.offered[0].result.ok, true, busy.offered[0].result.message);
+  assert.equal(JSON.stringify(dayAt(busy.store.mine, 3, 6)), before);
+  assert.equal(dayAt(busy.store.mine, 4, 6).items.length, 2);
+  const blocked = await executor({active:{programId:"mine", wk:3, dow:6}}).ctx.coachPlanEdit({tool:"plan_edit", ...CARDIO_DAY, scope:"week"});
   assert.equal(blocked.ok, false);
   assert.match(blocked.text, /Saturday's workout is in progress/);
   const {ctx, offered, src} = executor();

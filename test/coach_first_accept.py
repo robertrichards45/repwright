@@ -121,4 +121,4 @@ async def main():
         await expect(chat).to_contain_text("at most 10 planned sets", timeout=10000); await expect(chat).to_contain_text("Nothing changed for that part")
         assert await program() == before and len(sent) == n + 2 and not script and not errors, (errors, len(sent)-n)
         await browser.close(); print("coach_first_accept OK")
-asyncio.run(main())
+if __name__ == "__main__": asyncio.run(main())

@@ -142,7 +142,8 @@ test("Client unified tool executor is wired in app.js, live-coach.js, and index.
 
   assert.match(html, /coach-unified-tools\.js/);
   assert.match(appJs, /function coachExecuteUnifiedTool/);
-  assert.match(appJs, /onUnifiedTool:\s*async \(name, args, meta\) => \{[\s\S]{0,500}?return await coachExecuteUnifiedTool\(name, args\)/);
+  assert.match(appJs, /onUnifiedTool:\s*async \(name, args, meta\) => \{[\s\S]{0,500}?return await coachExecuteAgreed\(name, args, meta\?\.talk\)/);
+  assert.match(appJs, /async function coachExecuteAgreed\([\s\S]{0,500}?await coachExecuteUnifiedTool\(name,args\)/);
   assert.match(liveJs, /onUnifiedTool\s*&&\s*\/\^beyondrep_/);
 });
 
