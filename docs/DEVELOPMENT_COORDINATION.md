@@ -629,3 +629,8 @@ Owner decision: no new phrase-dependent conversational routing. Read [NATURAL_LA
 - Creating an email account shows a one-time recovery code. "Forgot your password?" takes email + code + new password, signs out every device and issues a new code. Settings-side: What Coach knows about me → Account sync → Recovery code (asks for the password).
 - `recovery_codes` table (hash only, removed with the account). Eight wrong tries per email in 15 minutes; guessing codes never blocks normal sign-in.
 - Accounts made before this have no code until the person makes one. Apple-only accounts don't need one.
+
+## 2026-12-28 — Claude: automated customer test now has data; fixed test port moved
+- `autonomous-virtual-customers.js` gave the Coach under test no workouts, runs, food or memory, so it could only ask, and each question was filed as a "Coach capability gap" issue. It now gets one made-up athlete's records, and the evaluator sees the same records.
+- This test still uses a stand-in prompt, not the app's real Coach instructions or tools. Treat its reports as hints.
+- `durable-entitlement-failure-recovery` used ports 36210-36212, which Linux also hands out to outgoing connections, so it could randomly fail to start its server. Moved to 21210-21212.
