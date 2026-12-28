@@ -1,6 +1,6 @@
 """REAL-AI check of the Coach-first abilities (paid; never automatic). New wording, a real model, and judgement by what
 is in the app's storage afterwards, not by what Coach says. Uses synthetic data in a fresh browser.
-REPWRIGHT_LIVE_URL must be a server running this branch; sign-in is the workflow's short-lived GitHub token.
+REPWRIGHT_LIVE_URL must be a server running this branch; sign-in as in real_ai_coach_conversation.py.
 REAL_AI_REPEAT runs every scenario that many times; REPWRIGHT_LIVE_AI_CAP is the most AI requests in the run."""
 import asyncio, json, os, sys, time, traceback
 from playwright.async_api import async_playwright, expect
@@ -92,7 +92,7 @@ async def main():
             if u.endswith("/api/ai"):
                 if len(calls) >= CAP: return await r.abort()
                 body = req.post_data_json; entry = {"system":len(body.get("system") or ""), "messages":len(body.get("messages") or []), "tier":body.get("tier")}; calls.append(entry); started = time.time()
-                res = await r.fetch(headers={**req.headers, "x-rw-pass":base.oidc_token()}, timeout=90000)
+                res = await r.fetch(headers={**req.headers, "x-rw-pass":base.oidc_token() or base.PASS}, timeout=90000)
                 try: entry["reply"] = (await res.json()).get("text", "")[:3500] or (await res.text())[:300]
                 except Exception: entry["reply"] = f"HTTP {res.status}"
                 entry.update(status=res.status, seconds=round(time.time() - started, 1)); return await r.fulfill(response=res)
