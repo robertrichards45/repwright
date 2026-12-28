@@ -7485,7 +7485,7 @@ async function playWorkoutPrompt(blob, signal, stillValid=()=>true) {
       source=context.createBufferSource();
       source.buffer=buffer;
       source.connect(context.destination);
-      source.onended=()=>finish(valid());
+      source.onended=event=>finish(valid()&&event?.rwFailed!==true);
       signal.addEventListener("abort",abort,{once:true});
       if(!valid()){abort();return;}
       timer=setTimeout(abort,Math.ceil(buffer.duration*1000)+2500);

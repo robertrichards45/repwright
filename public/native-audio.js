@@ -52,10 +52,11 @@
     for (let i = 0; i < bytes.length; i += 0x8000) text += String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000));
     return btoa(text);
   }
-  const clip = async (data, { duck = true } = {}) => {
+  // alive: a clip stopped while it was still being read is never sent to the app (it would play after its stop).
+  const clip = async (data, { duck = true, alive = () => true } = {}) => {
     try {
       const buffer = data instanceof ArrayBuffer ? data : await data.arrayBuffer();
-      if (!buffer.byteLength || buffer.byteLength > 2900000) return false;
+      if (!alive() || !buffer.byteLength || buffer.byteLength > 2900000) return false;
       return await request({ type: "audioClip", audio: toBase64(buffer), duck }, 70000);
     } catch { return false; }
   };
@@ -101,10 +102,13 @@
     start() {
       if (this._started || !this.buffer?._bytes) return;
       this._started = true; this._live = true;
-      void clip(this.buffer._bytes, { duck: true }).then(() => {
+      void clip(this.buffer._bytes, { duck: true, alive: () => this._live }).then(ok => {
         if (!this._live) return;
         this._live = false;
-        try { this.onended?.(new Event("ended")); } catch {}
+        // A clip the app couldn't play is marked, so Coach never treats an unheard question as asked.
+        const ended = new Event("ended");
+        if (!ok) ended.rwFailed = true;
+        try { this.onended?.(ended); } catch {}
       });
     }
     stop() {
@@ -192,9 +196,11 @@
       try { Object.defineProperty(el, "paused", { configurable: true, get: () => el.__rwNative !== turn || el.__rwNativeDone === turn }); } catch {}
       el.__rwNativeDone = 0;
       el.dispatchEvent(new Event("play"));
+      const alive = () => el.__rwNative === turn;
       return fetch(el.currentSrc || el.src).then(r => r.blob()).then(blob => {
+        if (!alive()) return;
         el.dispatchEvent(new Event("playing"));
-        void clip(blob, { duck: el.__rwNoDuck !== true }).then(ok => {
+        void clip(blob, { duck: el.__rwNoDuck !== true, alive }).then(ok => {
           if (el.__rwNative !== turn) return;
           el.__rwNativeDone = turn;
           el.dispatchEvent(new Event(ok ? "ended" : "error"));

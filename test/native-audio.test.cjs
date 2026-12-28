@@ -35,6 +35,20 @@ function page({ owner = true } = {}) {
 }
 const tick = () => new Promise(r => setTimeout(r, 5));
 
+test("a clip stopped while it is still loading never starts, and a clip the app couldn't play is reported as unheard", async () => {
+  const { win, posted, reply, Media } = page();
+  const clip = new Media("blob:https://app/late");
+  const playing = clip.play(); clip.pause(); await playing; await tick();
+  assert.ok(!posted.some(m => m.type === "audioClip"), "no clip after its stop");
+  const ctx = new win.RWNativeAudio.AudioContext();
+  const source = ctx.createBufferSource(); source.buffer = await ctx.decodeAudioData(new Uint8Array([7]).buffer);
+  let ended; source.onended = e => { ended = e; };
+  source.start(); await tick(); reply(false); await tick();
+  assert.equal(ended.rwFailed, true);
+  assert.match(fs.readFileSync(path.join(__dirname, "..", "public", "app.js"), "utf8"), /source\.onended=event=>finish\(valid\(\)&&event\?\.rwFailed!==true\);/,
+    "the workout prompt treats a failed clip as not played");
+});
+
 test("without the app's audio owner the page is untouched", () => {
   const { win } = page({ owner: false });
   assert.equal(win.RWNativeAudio.active, false);
@@ -95,7 +109,7 @@ test("<audio> Coach clips go to the app; music files, visible players and live s
   assert.equal(clip.paused, false);
   reply(); await tick(); assert.equal(done, true); assert.equal(clip.paused, true);
   const tone = new Media("blob:https://app/tone"); tone.__rwNoDuck = true; await tone.play(); await tick();
-  assert.equal(posted.at(-1).duck, false, "a timer tone never lowers the music");
+  assert.equal(posted.at(-1).duck, false, "a timer tone never lowers the music"); reply();
   const music = new Media("blob:https://app/song"); music.__rwMusic = true; await music.play();
   assert.equal(posted.at(-1).type, "pagePlay", "the in-app music player isn't touched");
   const studio = new Media("blob:https://app/preview"); studio.controls = true; await studio.play();
