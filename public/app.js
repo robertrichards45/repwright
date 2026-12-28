@@ -7349,6 +7349,9 @@ function tickFn() {
 // during a workout or with the music sheet open; no audio session is changed from here otherwise.
 let otherAppAudio=null, audioProbeSeq=0, appleMusicConfirmedPlaying=false, appleMusicProtectUntil=0, appleMusicStartUntil=0, appleMusicProtectTimer=null;
 function applyMusicSafeAudioSession(){
+  // When the app owns audio, the page must never set its audio session: "ambient" switched the app's shared session
+  // away from the microphone setup, which restarted the wake mic and cut the music (owner report 2026-12-28).
+  if(window.RWNativeAudio?.active)return;
   const session=navigator.audioSession;
   if(!session||typeof session.type!=="string")return;
   const want=otherAppAudio===true||appleMusicConfirmedPlaying||Date.now()<appleMusicProtectUntil?"ambient":"auto";
@@ -7399,7 +7402,8 @@ let actx = null;
 function armWorkoutAudio(allowCreate=false){
   if(document.hidden)return Promise.resolve(null);
   try{
-    const Audio=window.AudioContext||window.webkitAudioContext;
+    // In the iPhone app the app itself plays these sounds (native-audio.js): the page never touches the audio session.
+    const Audio=window.RWNativeAudio?.active?window.RWNativeAudio.AudioContext:(window.AudioContext||window.webkitAudioContext);
     if(allowCreate&&Audio&&(!actx||actx.state==="closed"))actx=new Audio();
     const context=actx;
     if(!context||context.state==="closed")return Promise.resolve(null);
@@ -7632,6 +7636,7 @@ function playTimerMedia(frequency,signal,diagnostic=false,stillOwned,shortTick=f
     try{
       url=URL.createObjectURL(localTimerWave(frequency,shortTick));
       player=new window.Audio(url);
+      player.__rwNoDuck=true;   // a timer tone plays over the music without lowering it
       timerMedia={diagnostic,dispose};
       player.addEventListener("ended",()=>{
         const completed=!disposed&&!signal?.aborted&&stillOwned?.()!==false&&S.settings.sound&&!document.hidden;
@@ -14430,7 +14435,7 @@ window.addEventListener("pagehide",()=>stopDeviceToneCheck());
 document.addEventListener("visibilitychange",()=>{if(document.hidden)stopDeviceToneCheck();});
 async function playDeviceToneCheck(){
   if(route()!=="help"||document.hidden||deviceVoiceTestActive())return;
-  const out=$("#deviceToneStatus"),button=$('[data-act="deviceToneCheck"]'),Audio=window.AudioContext||window.webkitAudioContext;
+  const out=$("#deviceToneStatus"),button=$('[data-act="deviceToneCheck"]'),Audio=window.RWNativeAudio?.active?window.RWNativeAudio.AudioContext:(window.AudioContext||window.webkitAudioContext);
   if(!out||!button||button.disabled)return;
   if(!Audio){out.textContent="This browser can’t play the local test tone.";return;}
   if(deviceToneCheck)stopDeviceToneCheck();

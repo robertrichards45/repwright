@@ -1099,6 +1099,8 @@ window.RWLiveCoach = (() => {
         previous.stream?.getTracks().forEach(track => {try{track.stop();}catch{}});
         try{previous.events?.close();}catch{}
         try{previous.peer?.close();}catch{}
+        // WebKit's microphone left the app's audio in a video-chat setup; the app puts its own back once it's released.
+        if(window.RWNativeAudio?.active)setTimeout(()=>{try{window.RWNativeAudio.reset();}catch{}},700);
         try{previous.releaseLocalMusic?.(musicReleaseReason);}catch{}
         try{window.RWCoachAudioSession?.shared?.release?.("live_voice");}catch{}
       }

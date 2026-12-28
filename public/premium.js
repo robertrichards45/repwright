@@ -3282,6 +3282,7 @@ window.RWPremium = (() => {
       if(!file)return false;
       clearWorkoutTrack();
       const player=musicPlayer=new Audio();
+      player.__rwMusic=true;   // the in-app music player stays a page player (native-audio.js leaves it alone)
       musicIndex=index;
       musicName=file.name;
       musicSource=URL.createObjectURL(file);
