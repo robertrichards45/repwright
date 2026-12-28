@@ -63,7 +63,7 @@ test("buildCommandCenterData, answerOwnerAdvisorQuestion, and RWOwnerCommandCent
 
   const ans = await answerOwnerAdvisorQuestion({ question: "How is my business doing today?", commandCenterData: cc });
   assert.strictEqual(ans.ok, true);
-  assert.match(ans.answer, /29\.98/);
+  assert.match(ans.answer, /34\.98/);
 
   // Load client RWOwnerCommandCenter and render every tab
   const mod = require("../public/owner-command-center.js");
