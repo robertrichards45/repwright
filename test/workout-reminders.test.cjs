@@ -248,3 +248,109 @@ test('upcoming reminder times for phone notifications follow the schedule, quiet
   assert.deepEqual(R.upcoming({settings:{...base,enabled:false}}, mon), []);
   assert.deepEqual(R.upcoming({settings:base}, mon, {paused:true}), []);
 });
+
+// Run the actual iPhone bridge implementation against controlled notification APIs.
+const nativeRemindersSource=require('node:fs').readFileSync(require('node:path').join(__dirname,'../mobile/App.tsx'),'utf8');
+function nativeReminderFixture(options={}){
+  const now=Date.UTC(2026,11,26,12),pending=new Map([['rest-unrelated',{id:'rest-unrelated'}]]);
+  const scheduleCalls=[],cancelCalls=[],blocked=[],receipts=[];
+  const api={
+    SchedulableTriggerInputTypes:{DATE:'date'},
+    async getAllScheduledNotificationsAsync(){
+      if(options.failRead)throw Error('read failed');
+      return [...pending.keys()].map(identifier=>({identifier}));
+    },
+    async cancelScheduledNotificationAsync(id){
+      cancelCalls.push(id);
+      if(options.failCancel)throw Error('cancel failed');
+      pending.delete(id);
+    },
+    async getPermissionsAsync(){
+      if(options.failPermission)throw Error('permission failed');
+      return {granted:!options.denied,canAskAgain:false};
+    },
+    async scheduleNotificationAsync(item){
+      scheduleCalls.push(item);
+      if(options.blockFirst&&scheduleCalls.length===1)await new Promise(resolve=>blocked.push(resolve));
+      if(options.failSchedule===item.identifier)throw Error('schedule failed');
+      pending.set(item.identifier,item);
+      return item.identifier;
+    }
+  };
+  const start=nativeRemindersSource.indexOf('// Workout reminders as phone notifications');
+  const end=nativeRemindersSource.indexOf('// Owner device checks:',start);
+  const bridgeStart=nativeRemindersSource.indexOf("case 'workoutReminders':");
+  const bridge=nativeRemindersSource.slice(bridgeStart,nativeRemindersSource.indexOf("case 'watchCoachVoiceClear':",bridgeStart));
+  const script=require('node:module').stripTypeScriptTypes(nativeRemindersSource.slice(start,end)+'\nasync function dispatch(m){const e={nativeEvent:{url:APP_URL}};switch(m.type){'+bridge+'}}');
+  const DateFake=class extends Date{static now(){return now;}};
+  const fixture=require('node:vm').runInNewContext(script+'\n({scheduleWorkoutReminders,dispatch})',{
+    Date:DateFake,Notifications:api,APP_URL:'https://fixture.invalid/',ready:{current:true},
+    emitGuided:(name,value)=>receipts.push({name,value}),
+  });
+  const item=(date,title)=>({id:'workout-reminder-'+date,at:Date.parse(date+'T12:00:00.000Z'),title,body:'Training window'});
+  return {...fixture,pending,scheduleCalls,cancelCalls,blocked,receipts,item};
+}
+const drainReminders=()=>new Promise(resolve=>setImmediate(resolve));
+test('overlapping native reminder changes cannot restore the earlier schedule after the later one',async()=>{
+  const f=nativeReminderFixture({blockFirst:true});
+  const first=f.scheduleWorkoutReminders([f.item('2026-12-27','Old')]);
+  await drainReminders();
+  assert.equal(f.blocked.length,1);
+  const second=f.scheduleWorkoutReminders([f.item('2026-12-28','New')]);
+  await drainReminders();
+  f.blocked[0]();
+  await Promise.all([first,second]);
+  assert.deepEqual([...f.pending.keys()],['rest-unrelated','workout-reminder-2026-12-28']);
+});
+test('failed OS reminder deletion never claims reminders are disabled; a subsequent sync retries',async()=>{
+  const opts={};const f=nativeReminderFixture(opts);
+  assert.equal((await f.scheduleWorkoutReminders([f.item('2026-12-27','Old')])).ok,true);
+  opts.failCancel=true;
+  const failed=await f.scheduleWorkoutReminders([]);
+  assert.equal(failed.ok,false);
+  assert.equal(f.pending.size,2);
+  opts.failCancel=false;
+  const retried=await f.scheduleWorkoutReminders([]);
+  assert.equal(retried.ok,true);
+  assert.deepEqual([...f.pending.keys()],['rest-unrelated']);
+});
+test('unable to read OS notification inventory refuses a new schedule without claiming success',async()=>{
+  const f=nativeReminderFixture({failRead:true});
+  const failed=await f.scheduleWorkoutReminders([f.item('2026-12-27','New')]);
+  assert.equal(failed.ok,false);
+  assert.equal(f.scheduleCalls.length,0);
+});
+test('an OS permission-check exception returns a failed reminder receipt instead of leaving the bridge waiting',async()=>{
+  const f=nativeReminderFixture({failPermission:true});
+  const failed=await f.scheduleWorkoutReminders([f.item('2026-12-27','New')]);
+  assert.equal(failed.ok,false);
+  assert.equal(f.scheduleCalls.length,0);
+});
+
+
+test('the latest of 25 rapid native reminder edits wins and only its receipt is emitted',async()=>{
+  const f=nativeReminderFixture({blockFirst:true});
+  const work=[f.dispatch({type:'workoutReminders',items:[f.item('2026-12-27','first')]})];
+  await drainReminders();
+  for(let i=1;i<25;i++)work.push(f.dispatch({type:'workoutReminders',items:[f.item('2026-12-28','revision '+i)]}));
+  f.blocked[0]();
+  await Promise.all(work);
+  assert.equal(f.scheduleCalls.length,2,'skip the obsolete queued schedules');
+  assert.equal(f.pending.get('workout-reminder-2026-12-28').content.title,'revision 24');
+  assert.deepEqual([...f.pending.keys()],['rest-unrelated','workout-reminder-2026-12-28']);
+  assert.equal(f.receipts.length,1);
+  assert.equal(f.receipts[0].value.ok,true);
+  assert.equal(f.receipts[0].value.count,1);
+});
+test('native notification permission denial and partial scheduling are accurately reported',async()=>{
+  const denied=nativeReminderFixture({denied:true});
+  const result=await denied.scheduleWorkoutReminders([denied.item('2026-12-27','Routine')]);
+  assert.equal(result.ok,false);
+  assert.equal(result.cause,'notifications-denied');
+  const partial=nativeReminderFixture({failSchedule:'workout-reminder-2026-12-28'});
+  const other=await partial.scheduleWorkoutReminders([partial.item('2026-12-27','One'),partial.item('2026-12-28','Two')]);
+  assert.equal(other.ok,false);
+  assert.equal(other.count,1);
+  assert.equal(other.cause,'some-not-scheduled');
+  assert.equal(partial.pending.size,2);
+});
