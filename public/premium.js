@@ -1915,6 +1915,17 @@ window.RWPremium = (() => {
       if (logged?.returning && !foundational(cfg)) cfg.returningFromBreak = true;
       const candidates = buildCandidates(cfg, new Set(logged?.familiar || []), {automatic:true});
       if (!candidates.length) throw new Error("No exercises match your equipment and exclusions. Check your fitness profile.");
+      // Tired-day preference only. Never relax equipment or focus constraints.
+      const recent = new Set();
+      if (feeling === "tired") {
+        for (const session of state().SESS || []) {
+          const age = now - session.start;
+          if (!(age >= 0 && age < 48 * 36e5)) continue;
+          for (const e of session.exercises || []) {
+            if (e.exId != null && e.sets?.some(set => set.done)) recent.add(e.exId);
+          }
+        }
+      }
       for (const reserve of [recommendedPhases(cfg), {warmup:0,cooldown:0}]) {
         let best = null;
         const budget = {...cfg, minutes:String(Math.max(5, m - reserve.warmup - reserve.cooldown))};
@@ -1922,10 +1933,11 @@ window.RWPremium = (() => {
           const day = splitCardioDay(offlineDay(candidates,budget,cfg.weekdays[0],0,0,v),candidates,budget);
           const withTargets = reserve.warmup || reserve.cooldown ? {...day, phaseTargets:phaseTargetsOf(reserve)} : day;
           if (day.items.length && estMinutes(withTargets) <= m) {
-            // Prefer fuller coverage within the same phase budget, preserving ties.
-            if (best && (best.day.missing || []).length <= (day.missing || []).length) continue;
-            best = {day, withTargets, v};
-            if (!day.missing?.length) break;
+            const missed = day.missing?.length || 0;
+            const repeats = day.items.filter(item => recent.has(item.exId)).length;
+            if (best && (best.missed < missed || (best.missed === missed && best.repeats <= repeats))) continue;
+            best = {day, withTargets, v, missed, repeats};
+            if (!missed && !repeats) break;
           }
         }
         if (best) {
@@ -1933,7 +1945,7 @@ window.RWPremium = (() => {
             offlineVariation = v + 1;
             const missing = (day.missing || []).map(g => window.RWIntent.GROUP_LABEL[g].toLowerCase());
             const note = missing.length ? `No ${missing.join(" or ")} exercises fit this time, equipment and exercise selection, so ${missing.length === 1 ? "it isn't" : "they aren't"} included. Add equipment in your fitness profile or pick “Where are you training?”.` : "";
-            return {...withTargets, focus:chosen.focus, groups:muscleGroups, reason:[chosen.reason, note].filter(Boolean).join(" "), minutes:m, feeling};
+            return {...withTargets, focus:chosen.focus, groups:muscleGroups, reason:[chosen.reason, recent.size && !best.repeats ? "This option avoids repeating exercises you logged in the last 48 hours." : "", note].filter(Boolean).join(" "), minutes:m, feeling};
         }
       }
       throw new Error(`Nothing fits in ${m} minutes with your equipment. Try a little more time.`);
