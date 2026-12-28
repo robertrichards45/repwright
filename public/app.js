@@ -25254,11 +25254,18 @@ function persistCoachChat() {
       const merged = stored.map(m => m.change?.id && local.has(m.change.id) ? {...m, change:local.get(m.change.id)} : m);
       // Identity, not text: the same question can rightly get the same answer twice.
       const has = new Set(merged.map(m => m.mid).filter(Boolean));
-      for (const m of chatUnsaved) if (!has.has(m.mid)) merged.push(m);
+      const snapshot = [...chatUnsaved];
+      for (const m of snapshot) if (!has.has(m.mid)) merged.push(m);
       const next = merged.slice(-200);
       const result = await RWDB.compareAndPutCoachChat(JSON.stringify(stored), next,key);
       if(key!==coachChatKey()||CHAT!==owner)return false;
-      if (result.saved) { chatUnsaved = []; CHAT.splice(0, CHAT.length, ...next); return true; }
+      if (result.saved) {
+        // Messages added while this was being written (a review card arriving with the words before it) are still
+        // unsaved; clearing them here lost the card, and the yes that followed found nothing waiting.
+        const written = new Set(next.map(m => m.mid).filter(Boolean));
+        chatUnsaved = chatUnsaved.filter(m => !snapshot.includes(m) && !written.has(m.mid));
+        CHAT.splice(0, CHAT.length, ...next, ...chatUnsaved); return true;
+      }
     }
     return false;
   }).catch(error => { warnSave(error); return false; });
@@ -33164,8 +33171,10 @@ async function askUnwatched(q,{typedHere=false}={}) {
     return;
   }
   // A detailed message is for the AI. The on-device shortcuts each read one short command, so with several sentences
-  // they catch one phrase and miss the request (or answer a different question).
-  if(!waiting&&!coachChangeQuestion&&!coachToolRun&&!coachIntentDepth&&!coachReplay&&cloudCoachUsable()&&String(q).trim().split(/\s+/).length>=COACH_AI_FIRST_WORDS){
+  // they catch one phrase and miss the request (or answer a different question). A set reported during a workout keeps
+  // its exact on-device check, however long the sentence.
+  if(!waiting&&!coachChangeQuestion&&!coachToolRun&&!coachIntentDepth&&!coachReplay&&cloudCoachUsable()&&String(q).trim().split(/\s+/).length>=COACH_AI_FIRST_WORDS&&
+     !(ACTIVE&&["set","invalid_set_effort_rir"].includes(RWGuided.parse(q).type))){
     await askCloudCoach(q);return;
   }
   if(!waiting&&!coachIntentDepth&&window.RWCoachUnifiedTools?.resolveFollowUp){
