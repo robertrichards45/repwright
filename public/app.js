@@ -283,7 +283,8 @@ async function load() {
   CHAT = (await RWDB.get("kv", coachChatKey())) || [];
   coachChatBooted=true;
   // Requests left unfinished by a restart: Coach is told about them and asks again; they never run on their own.
-  try { if(!coachToolQueue)await hydrateInterruptedCoachQueue(); } catch {}
+  // Loaded in the background so start-up isn't held up.
+  void hydrateInterruptedCoachQueue();
   bodyReminder = (await RWDB.get("kv", "bodyReminder")) ?? null;
   workoutReminders=(await RWDB.get("kv","workoutReminders"))??null;
   workoutReminderPresets=(await RWDB.get("kv","workoutReminderPresets"))??null;
@@ -25449,17 +25450,18 @@ function readInterruptedCoachQueue(){
   }catch{return null;}
 }
 async function hydrateInterruptedCoachQueue(){
-  coachInterruptedQueueHydrated=true;
   try{
     const stored=typeof RWDB!=="undefined"?await RWDB?.get?.("kv",COACH_QUEUE_STORAGE_KEY)?.catch?.(()=>null):null;
-    if(!stored||!Array.isArray(stored.rest)||!stored.rest.length||!Number.isFinite(stored.at)||Date.now()-stored.at>=10*60e3){
+    coachInterruptedQueueHydrated=true;
+    if(!stored)return null; // nothing saved: no write, so other windows see no change
+    if(!Array.isArray(stored.rest)||!stored.rest.length||!Number.isFinite(stored.at)||Date.now()-stored.at>=10*60e3){
       coachInterruptedQueueCache=null;
       try{if(typeof RWDB!=="undefined")await RWDB?.del?.("kv",COACH_QUEUE_STORAGE_KEY)?.catch?.(()=>{});}catch{}
       return null;
     }
     coachInterruptedQueueCache=stored;
     return stored;
-  }catch{return null;}
+  }catch{coachInterruptedQueueHydrated=true;return null;}
 }
 let coachConfirmInFlight=null;
 let coachToolQueue=null;
