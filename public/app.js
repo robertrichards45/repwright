@@ -26716,7 +26716,7 @@ function offerCoachChangeCard(q, proposal, apply, say = null, id = coachChangeId
 }
 async function confirmCoachChange(id, trusted=false) {
   const result=await confirmCoachChangeOnce(id,trusted);
-  if(result?.ok)await coachRunCompoundNext();
+  if(result?.ok||result?.rebuilt)await coachRunCompoundNext();
   return result;
 }
 async function confirmCoachChangeOnce(id, trusted=false) {
@@ -26901,7 +26901,7 @@ async function confirmCoachChangeOnce(id, trusted=false) {
       const again = {...handler.call, _again:true};
       if (coachToolQueue) coachToolQueue.rest.unshift(again);
       else coachToolQueue = {rest:[again], at:Date.now(), draining:false, rejected:0};
-      return result;
+      return {...result, rebuilt:true}; // the queue continues with the fresh review (#1251 stops it only after a real failure)
     }
     const failure="Nothing was saved. "+(result?.message||"Try again.");
     if(message.change.rankedSubstitute&&needsReview)await rankedSubstituteNoWrite(null,failure);
