@@ -71,6 +71,10 @@ Do not paste private credentials into chat, code, commit messages, GitHub issues
 4. After GitHub reports that upload was accepted, wait for Apple processing. In App Store Connect, check the build’s processing and compliance status. Answer any questions Apple shows using the app’s actual behavior. If the build is eligible but not in your internal group, add it there and confirm automatic distribution is enabled. [Upload and processing help](https://developer.apple.com/help/app-store-connect/manage-builds/upload-builds/)
 5. On your iPhone, install **TestFlight** from the App Store, sign in with the tester Apple Account, open the invitation, then install **BeyondRep**. Verify the version/build and exercise the [device acceptance checklist](testflight-device-acceptance.md). Check your old data before removing the sideloaded copy. Run a second build and update in place to verify history, settings and permissions persist.
 
+## Founding testers get each build automatically
+
+The [TestFlight founding testers workflow](../.github/workflows/testflight-external-group.yml) runs every 4 hours. It adds the newest processed build to the existing external group **BeyondRep – Founding Testers** and submits it to Apple's beta review. It fills in blank test information only and never changes the group's settings or text written in App Store Connect. It needs an API key with **App Manager** access in `ASC_KEY_ID` and `ASC_PRIVATE_KEY_BASE64`; the Developer key in step 4 can upload but can't manage external groups, and a key's access can't be changed after it is created. If the group is renamed, update `TESTFLIGHT_GROUP` in the workflow. `BEYONDREP_TESTFLIGHT_ENABLED=0` pauses this and uploads.
+
 ## 6. Enable daily native updates and control costs
 
 When both manual device checks pass, set repository variable `BEYONDREP_TESTFLIGHT_AUTO=1`. Future changes under `mobile/` on `main` trigger testing and an internal upload. Web or backend changes keep shipping through Railway independently. Confirm the first automatic build completes processing and reaches the iPhone. Enable automatic updates for BeyondRep in TestFlight if desired.
