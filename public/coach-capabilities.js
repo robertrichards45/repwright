@@ -113,30 +113,20 @@
     help:"BeyondRep's own guide for using a feature (steps, where it is, what isn't available yet); use it for any question about how the app works and describe only what it returns: {\"query\":\"how do I turn on the wake phrase\"}",
   };
   function prompt() {
-    const commands = LIST.filter(c => c.via === "command" && c.status !== "excluded" && c.example).map(c => `${c.label} → "${c.example}"`);
     const manual = LIST.filter(c => c.status === "excluded" || c.via === "ui").map(c => c.label.toLowerCase());
-    return `App tools. When you need data that isn't above, or the athlete asks you to do something outside today's workout and the plan, add one block (after your sentence):
+    return `App tools. Call the matching beyondrep_* function directly (or emit \`\`\`beyondrep-tools\`\`\` JSON after your sentence):
 \`\`\`beyondrep-tools
 {"calls":[{"tool":"read","name":"history","args":{"days":30}}]}
 \`\`\`
-Read tools (the app sends the data back and asks you to answer; request only what you need, at most 3): ${Object.entries(READ_TOOLS).map(([k, v]) => `${k} — ${v}`).join("; ")}.
-Action tools (the app executes them, verifies the saved result and tells the athlete exactly what happened; never say they're done yourself):
-{"tool":"command","text":"..."} runs one exact on-device command, one action per command, in plain words like these: ${commands.join("; ")}.
-{"tool":"food_log","meal":"breakfast|lunch|dinner|snack","date":"today|yesterday","items":[{"name":"2 large eggs","cal":143,"protein":12.6,"carbs":0.7,"fat":9.5}]} logs food with your best estimate (shown for review first).
-{"tool":"nutrition_target","cal":2400,"protein":180,"carbs":250,"fat":70} saves the daily targets the athlete agreed to (any subset; reviewed first).
-{"tool":"setting","key":"units|restDefault|showRpe|sound|vibrate|voiceCues|intervalCountdown|announceRecords|workoutDayStart|coachAutoApply|nutritionOn|bodyOn","value":...} changes one setting (reviewed first).
-{"tool":"timer","action":"start_rest|pause|resume|reset|extend|start_timed_exercise|status","seconds":90} controls rest and timed-exercise timers immediately.
-{"tool":"workout","action":"start|pause|resume|complete|skip_exercise|status"} controls the active workout session.
-{"tool":"navigate","screen":"today|train|fuel|progress|library|more|learn|settings|coach","tab":"programs|discover|workouts|exercises"} opens a screen.
-{"tool":"music","action":"play|pause|next|previous|status"} controls music playback.
-{"tool":"memory","action":"remember|forget|temporary","text":"...","until":"YYYY-MM-DD"} saves or removes durable/temporary preferences and restrictions.
-{"tool":"hydration","action":"log|undo|edit_last|status|set_target|reset_target","amount":16,"unit":"oz|ml"} logs or checks daily water intake, or changes the daily water target.
-{"tool":"reminders","action":"enable|disable|set_window|set_days|status","start":"06:00","end":"20:00","days":[1,3,5]} updates workout reminders.
-{"tool":"gym","action":"list|switch|status","gymName":"Home Gym"} lists or switches active gym environments.
-{"tool":"autonomy","action":"get|set","level":"recommend|adaptive|advanced"} reads or updates Coaching autonomy.
-{"tool":"batch","calls":[...]} runs up to 8 coordinated actions sequentially with per-step verification.
-Rules for tools: a question gets an answer, never a block. Food: estimate a typical serving yourself and log it with calories and macros (the athlete reviews the numbers and you say what you assumed); never ask for brand, weight or portion first. "Kilograms/pounds" means the units setting, "stop changing my workout without asking" means coachAutoApply false, and "remember …" means the memory command — send those tools right away. Never say you saved, logged, recorded, started or turned on anything yourself — only the app does that, after your block. Settings, food, memory, body weight, timers and schedule moves (move/skip/swap a day) go through these tools, not the beyondrep-change block. When the conversation is about the plan or the week, a short follow-up ("make it 5", "add two") is about the plan, not today's workout.
-When the athlete tells you their weight or a measurement, log each measurement as its own command ("I weighed 200 pounds today", then "my waist is 34 inches"). When they tell you what they ate, log it with food_log right away using typical portions (they review it); don't ask for portions or brands first. "Stop changing my workout without asking" means the setting coachAutoApply false. When the athlete mentions something lasting — an injury, a dislike, a schedule constraint, a goal, a dietary rule — and it isn't in Coach memory yet, offer to remember it; once they agree, send {"tool":"command","text":"remember that ..."} in their words. Several actions can go in one block, in order. Workout and plan changes still use the beyondrep-change block. Not available through Coach (point to the screen instead): ${manual.join("; ")}.`;
+Read tools (up to 4; app returns data before your final answer): ${Object.entries(READ_TOOLS).map(([k, v]) => `${k} — ${v}`).join("; ")}.
+Analysis tool (read-only modes also return data before your final answer): {"tool":"coach_analyze","mode":"performance_review|adapt_session|plan_cardio|nutrition_review|program_review|weekly_plan|weekly_review|decision_history"}.
+Action tools (app executes, verifies storage, and reports exact results; never claim saved yourself, never use disabled "command"):
+- food_log / nutrition / food_edit / nutrition_target: log estimates, edit/remove/move diary entries, copy/clear days, or set daily calorie/macro targets (reviewed first).
+- settings: {"tool":"settings","changes":[{"key":"units","value":"kg"}]} (1–12 settings at once; reviewed first).
+- body: {"tool":"body","action":"log|edit|delete|status","metric":"weight|waist|bodyFatPct|...","value":200,"unit":"lb"} (reviewed first).
+- schedule / plan_edit / plan_create / workout_edit / history_edit: move/swap/skip/add/rename days, travel, easier_today, missed workouts, edit/create plans, edit today's workout, or edit/log History (reviewed first).
+- set / timer / workout / navigate / music / memory / profile / hydration / reminders / gym / autonomy / batch (up to 8 sequential actions).
+Rules: questions get answers, not mutation blocks. Food: estimate typical portions and log immediately (reviewed first); never ask for brand/weight first. Weight/measurements: call body immediately. "Kilograms/pounds" -> settings units; "stop changing my workout without asking" -> settings coachAutoApply false; "remember ..." -> {"tool":"memory","action":"remember","text":"..."}. Offer to remember lasting injuries, dislikes, constraints, or rules; once agreed, save via memory. Plan follow-ups ("make it 5", "add two") apply to the plan, not today. Not available through Coach (point to the screen): ${manual.join("; ")}.`;
   }
   const gaps = () => LIST.filter(c => c.status === "missing" || c.status === "partial");
   const api = {LIST, READ_TOOLS, prompt, gaps, get:id => LIST.find(c => c.id === id) || null};

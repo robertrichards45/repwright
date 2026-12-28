@@ -386,3 +386,25 @@ test("SQLite opens only private files and refuses a broadly readable location", 
   fs.chmodSync(path.dirname(file),0o755);
   assert.equal(createCoachMemoryStore(file).enabled,false);
 });
+
+test("login route throttles repeated failed attempts per account email", async t => {
+  const { file, onCleanup } = tempDb(t);
+  const store = createCoachMemoryStore(file);
+  onCleanup(() => store.close());
+  const acct = store.registerAccount({ email: "lockout@example.com", password: "correct-password-123" });
+  assert.equal(acct.ok, true);
+  let lastStatus = 0, lastBody = null;
+  const routes = createCoachMemoryRoutes(store, {
+    send: (_res, status, data) => { lastStatus = status; lastBody = data; },
+    readBody: async req => req._body,
+    sameOrigin: () => true,
+    allowRate: () => true,
+  });
+  for (let i = 0; i < 8; i++) {
+    await routes.handle({ url: "/api/coach-memory/auth/login", method: "POST", headers: {}, _body: { email: "Lockout@Example.com", password: "wrong" } }, {}, "/api/coach-memory/auth/login");
+    assert.equal(lastStatus, 401);
+  }
+  await routes.handle({ url: "/api/coach-memory/auth/login", method: "POST", headers: {}, _body: { email: "lockout@example.com", password: "correct-password-123" } }, {}, "/api/coach-memory/auth/login");
+  assert.equal(lastStatus, 429);
+  assert.match(lastBody.error, /Too many failed sign-in attempts/);
+});

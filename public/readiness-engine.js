@@ -19,9 +19,14 @@
         const doneSets = (e.sets || []).filter(z => z && z.done === true && z.t !== "w").length;
         if (!doneSets) continue;
         const ex = typeof exLookup === "function" ? exLookup(e.exId) : null;
+        const rawMuscle = ex?.muscle || ex?.m || e.muscle || e.m || "General";
+        const fmtMuscle = m => {
+          const s = String(m || "General").trim();
+          return s ? (s[0] === s[0].toLowerCase() ? s[0].toUpperCase() + s.slice(1) : s) : "General";
+        };
         const muscles = Array.isArray(ex?.primaryMuscles) && ex.primaryMuscles.length
           ? ex.primaryMuscles
-          : [ex?.muscle || e.muscle || "General"];
+          : [fmtMuscle(rawMuscle)];
         for (const m of muscles) {
           const key = String(m || "General");
           setsMap[key] = (setsMap[key] || 0) + doneSets;
@@ -50,12 +55,27 @@
       : root.RWTrainingLoad;
     const load = loadLib?.trainingLoad ? loadLib.trainingLoad(sessions, { now }) : { status: "ok", acute: 0, usual: null, pain: 0, reasons: [] };
 
+    const qualScale = (v, map) => {
+      if (v != null && v !== "" && Number.isFinite(Number(v))) return Number(v);
+      const k = typeof v === "string" ? v.trim().toLowerCase() : "";
+      return Object.hasOwn(map, k) ? map[k] : NaN;
+    };
+    const normFatigue = checkIn ? (Number.isFinite(Number(checkIn.fatigue)) && checkIn.fatigue !== "" && checkIn.fatigue != null
+      ? Number(checkIn.fatigue)
+      : qualScale(checkIn.energy, { low: 4, ok: 2, normal: 2, moderate: 2, high: 1 })) : NaN;
+    const normSoreness = checkIn ? qualScale(checkIn.soreness, { none: 1, low: 1, some: 3, moderate: 3, high: 5, severe: 5 }) : NaN;
+    const normStress = checkIn ? qualScale(checkIn.stress, { low: 1, none: 1, normal: 2, moderate: 3, high: 4, severe: 5 }) : NaN;
+    const normSleep = checkIn ? (checkIn.sleepHours != null && checkIn.sleepHours !== "" && Number.isFinite(Number(checkIn.sleepHours))
+      ? Number(checkIn.sleepHours)
+      : qualScale(checkIn.sleep, { poor: 5, bad: 5, ok: 6.5, fair: 6.5, good: 8, great: 8 })) : NaN;
+    const normPain = Boolean(checkIn && (checkIn.pain === true || checkIn.pain?.reported === true));
+
     const hasCheckIn = !!(checkIn && (
-      Number.isFinite(Number(checkIn.fatigue)) ||
-      Number.isFinite(Number(checkIn.soreness)) ||
-      Number.isFinite(Number(checkIn.stress)) ||
-      Number.isFinite(Number(checkIn.sleepHours)) ||
-      checkIn.pain === true
+      Number.isFinite(normFatigue) ||
+      Number.isFinite(normSoreness) ||
+      Number.isFinite(normStress) ||
+      Number.isFinite(normSleep) ||
+      normPain
     ));
     const hasWearable = !!(wearable && (
       Number.isFinite(Number(wearable.sleepHours)) ||
@@ -89,18 +109,18 @@
     else if (load.status === "watch") score -= 10;
 
     if (hasCheckIn) {
-      const fatigue = clamp(Number(checkIn.fatigue || 2), 1, 5);
-      const soreness = clamp(Number(checkIn.soreness || 2), 1, 5);
-      const stress = clamp(Number(checkIn.stress || 2), 1, 5);
+      const fatigue = clamp(Number.isFinite(normFatigue) ? normFatigue : 2, 1, 5);
+      const soreness = clamp(Number.isFinite(normSoreness) ? normSoreness : 2, 1, 5);
+      const stress = clamp(Number.isFinite(normStress) ? normStress : 2, 1, 5);
       score -= (fatigue - 2) * 6;
       score -= (soreness - 2) * 5;
       score -= (stress - 2) * 4;
-      if (Number.isFinite(Number(checkIn.sleepHours))) {
-        const sh = Number(checkIn.sleepHours);
+      if (Number.isFinite(normSleep)) {
+        const sh = normSleep;
         if (sh < 6) { score -= 14; reasons.push(`Short self-reported sleep (${sh} h).`); }
         else if (sh >= 7.5) { score += 5; }
       }
-      if (checkIn.pain === true) {
+      if (normPain) {
         score -= 25;
         reasons.push("Pain reported in check-in: prioritize rest or pain-free movements.");
       }
@@ -129,7 +149,7 @@
     const confidence = signals === 3 ? "high" : signals === 2 ? "medium" : "low";
 
     let recommendation;
-    if (checkIn?.pain === true || load.pain >= 3 || score < 35) {
+    if (normPain || load.pain >= 3 || score < 35) {
       recommendation = {
         action: "recovery_day",
         volumeMultiplier: 0,
