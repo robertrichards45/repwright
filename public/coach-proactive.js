@@ -216,6 +216,8 @@
 
     let level = "ready"; // "ready" | "moderate" | "ease"
     const signals = [...(L.reasons || [])];
+    const checkIn = state?.recoveryCheckIn;
+    const recentCheckIn = checkIn && typeof checkIn === "object" && (!Number.isFinite(checkIn.updatedAt) || now - checkIn.updatedAt <= 48 * 3600000) ? checkIn : null;
 
     if (L.status === "recover" || lastStats.pain >= 1) {
       level = "ease";
@@ -223,6 +225,24 @@
     } else if (L.status === "watch" || (hoursSinceLast !== null && hoursSinceLast < 16)) {
       level = "moderate";
       if (hoursSinceLast !== null && hoursSinceLast < 16) signals.push(`Your last session was ${hoursSinceLast}h ago.`);
+    }
+
+    if (recentCheckIn) {
+      const sleep = Number(recentCheckIn.sleepHours);
+      const fatigue = Number(recentCheckIn.fatigue);
+      const soreness = Number(recentCheckIn.soreness);
+      if (recentCheckIn.pain === true) {
+        level = "ease";
+        signals.push("Joint or sharp pain was logged in your recovery check-in.");
+      } else if ((Number.isFinite(fatigue) && fatigue >= 4) || (Number.isFinite(sleep) && sleep > 0 && sleep < 5.5)) {
+        level = "ease";
+        signals.push(Number.isFinite(sleep) && sleep > 0 && sleep < 5.5
+          ? `Short sleep (${sleep}h) was logged in your recovery check-in.`
+          : `High fatigue (${fatigue}/5) was logged in your recovery check-in.`);
+      } else if (level === "ready" && ((Number.isFinite(soreness) && soreness >= 4) || (Number.isFinite(fatigue) && fatigue >= 3.5) || (Number.isFinite(sleep) && sleep > 0 && sleep < 6.5))) {
+        level = "moderate";
+        signals.push("Elevated soreness or lower sleep was logged in your recovery check-in.");
+      }
     }
 
     const headline =
@@ -289,7 +309,7 @@
   }
 
   // 5. Weekly & Monthly Progress Reviews
-  function periodReview({ sessions = [], program = null, state = {}, period = "weekly", now = Date.now() } = {}) {
+  function periodReview({ sessions = [], program = null, state = {}, period = "weekly", currentWeek = null, now = Date.now() } = {}) {
     const days = period === "monthly" ? 28 : 7;
     const spanMs = days * DAY;
     const all = validSessions(sessions, now);
@@ -302,7 +322,9 @@
     const prevSets = previous.reduce((a, s) => a + sessionHardSets(s).sets, 0);
     const prs = current.reduce((a, s) => a + (Array.isArray(s.prs) ? s.prs.length : 0), 0);
 
-    const plannedPerWeek = program?.blocks?.[0]?.days?.filter(d => Array.isArray(d.items) && d.items.length > 0).length ||
+    const wk = Number.isInteger(Number(currentWeek)) ? Number(currentWeek) : null;
+    const activeBlock = program?.blocks?.length ? ((wk != null ? program.blocks.find(b => Array.isArray(b?.weeks) && b.weeks.includes(wk)) : null) || program.blocks[0]) : null;
+    const plannedPerWeek = activeBlock?.days?.filter(d => Array.isArray(d.items) && d.items.length > 0).length ||
       Number(state?.profile?.daysPerWeek) || 0;
     const expectedWorkouts = plannedPerWeek ? Math.round((plannedPerWeek * days) / 7) : null;
     const adherencePct = expectedWorkouts ? Math.min(100, Math.round((current.length / expectedWorkouts) * 100)) : null;
@@ -563,8 +585,10 @@
     const completed = validSessions(sessions).length;
     const hasReminderState = !!(reminders && typeof reminders === "object" &&
       (reminders.settings || Object.hasOwn(reminders, "enabled")));
-    const hasNutritionEvidence = !!(nutrition && typeof nutrition === "object" &&
-      Object.keys(nutrition).some(k => nutrition[k] !== null && nutrition[k] !== undefined));
+    const hasNutritionEvidence = Array.isArray(nutrition)
+      ? nutrition.length > 0
+      : !!(nutrition && typeof nutrition === "object" &&
+          Object.values(nutrition).some(v => Array.isArray(v) ? v.length > 0 : v !== null && v !== undefined));
     return {
       responseOrder: ["use_available_evidence", "give_useful_first_pass", "state_limits_or_assumptions", "offer_one_next_step", "ask_at_most_one_material_question"],
       maxClarifyingQuestions: 1,
@@ -602,7 +626,7 @@
   function needsFirstPassRecovery(question, reply) {
     const q = String(question || "").trim();
     const text = String(reply || "").trim();
-    if (!q || q.length < 20 || !text || text.length > 420) return false;
+    if (!q || q.length < 20 || !text || text.length > 500) return false;
 
     // Keep this detector structural rather than phrase-dependent. A question
     // mark in a short model reply tells us it is asking for intake; the model
@@ -623,9 +647,11 @@
     flush();
     if (!questionParts) return false;
     const nonQuestionWords = nonQuestion.trim() ? nonQuestion.trim().split(" ").filter(Boolean).length : 0;
-    // A short acknowledgement plus intake questions is still question-only.
-    // Substantive guidance or a bounded assumption makes the reply stand.
-    return nonQuestion.length < 40 && nonQuestionWords < 8;
+    // A short acknowledgement plus intake questions is still question-only,
+    // and multiple intake questions with only a brief filler lead also violate
+    // the max-1-question evidence-first contract.
+    if (questionParts >= 2 && nonQuestionWords < 22) return true;
+    return text.length <= 420 && nonQuestion.length < 40 && nonQuestionWords < 8;
   }
 
   const api = Object.freeze({

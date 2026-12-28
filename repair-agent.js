@@ -260,7 +260,7 @@ function createOpenAIPatchStrategy({ apiKey = "", fetchFn = typeof fetch === "fu
     const response = await fetchFn("https://api.openai.com/v1/responses", {
       method: "POST", headers: { authorization: `Bearer ${apiKey}`, "content-type": "application/json" },
       body: JSON.stringify({ model, store: false, max_output_tokens: 5000,
-        instructions: "You are an authorized BeyondRep routine repair agent. Find the underlying cause, not a phrase-specific workaround. Work only on low-risk application code. Return one complete JSON object. Represent the repair as at most 8 exact search-and-replace operations; each search must match exactly once in the current file. regressionTest must be only a repository-relative path beginning with test/ (for example test/coach-memory.test.cjs), never test source code. If a preferred regression test is supplied and that file does not exist, use that exact path, set its operation search to an empty string, and provide a real test body that imports the repaired module and fails against the current code. If the file exists, update it with an assertion that fails against the current defective behavior. Use only Node's built-in node:test, node:assert/strict, node:fs and node:path APIs; do not use unimported Mocha/Jest globals. In a .cjs test use require(), never top-level import syntax. For UI repairs, read HTML/CSS with fs.readFileSync in the regression test; never require() or import a .css or .html file as JavaScript. The regressionTest file must be included in operations. The test must exercise the repaired behavior, not assert a constant, skip, weaken an existing requirement, or alter the test runner. Do not touch secrets, credentials, deployment config, native files, billing, privacy, auth, destructive data, package/test-runner configuration, or unrelated files. Preserve all unrelated existing tests. If the evidence is insufficient, set apply=false and return an empty operations array.",
+        instructions: "You are an authorized BeyondRep routine repair agent. Find the underlying cause, not a phrase-specific workaround. Never add hardcoded phrase-matching regexes to public/coach-actions.js or public/coach-intent.js (Natural Language Architecture Compliance must pass with zero new findings); fix the underlying structured tool, planner, validation, or AI guidance instead. Work only on low-risk application code. Return one complete JSON object. Represent the repair as at most 8 exact search-and-replace operations; each search must match exactly once in the current file. regressionTest must be only a repository-relative path beginning with test/ (for example test/coach-memory.test.cjs), never test source code. If a preferred regression test is supplied and that file does not exist, use that exact path, set its operation search to an empty string, and provide a real test body that imports the repaired module and fails against the current code. If the file exists, update it with an assertion that fails against the current defective behavior. Use only Node's built-in node:test, node:assert/strict, node:fs and node:path APIs; do not use unimported Mocha/Jest globals. In a .cjs test use require(), never top-level import syntax. For UI repairs, read HTML/CSS with fs.readFileSync in the regression test; never require() or import a .css or .html file as JavaScript. The regressionTest file must be included in operations. The test must exercise the repaired behavior, not assert a constant, skip, weaken an existing requirement, or alter the test runner. Do not touch secrets, credentials, deployment config, native files, billing, privacy, auth, destructive data, package/test-runner configuration, or unrelated files. Preserve all unrelated existing tests. If the evidence is insufficient, set apply=false and return an empty operations array.",
         input: `SANITIZED REPAIR JOB\ncode: ${String(job.code || "app.error")}\nfeature: ${String(job.feature || "app")}\nlabel: ${String(job.label || "") }\nroot cause evidence: ${String(job.rootCause || "") }\npreferred regression test: ${String(job.regressionTest || "none")}\n\nREPOSITORY CONTEXT\n${context.join("\n\n")}`,
         text: { format: schema },
       }),
@@ -487,10 +487,35 @@ async function runAutomatedRepairAgent({
     }
     verification = runNodeTest(repoRoot, regTarget.rel);
     auditLog.push({ step: "run_verification", file: regTarget.rel, ok: verification.ok });
+    // Catch NL-architecture and Coach architecture-guard violations locally before pushing a branch that would fail the full regression gate.
+    // Run unconditionally whenever the checker exists so backend Coach modules (coach-memory-store.js, coach-memory-routes.js, coach-voice.js, live-coach.js, etc.) are never skipped.
+    const nlCheckerPath = path.join(repoRoot, "tools", "nl-architecture", "check.cjs");
+    const coachGuardPath = path.join(repoRoot, "test", "coach-architecture-guard.test.cjs");
+    const runNlCheck = () => {
+      if (fs.existsSync(nlCheckerPath)) {
+        try {
+          execFileSync(process.execPath, [nlCheckerPath], { cwd: repoRoot, encoding: "utf8", timeout: 20000, stdio: ["ignore", "pipe", "pipe"] });
+        } catch (err) {
+          return { ok: false, error: "Natural Language Architecture check failed", output: `${err.stdout || ""}\n${err.stderr || ""}`.slice(-1500) };
+        }
+      }
+      if (fs.existsSync(coachGuardPath)) {
+        const guardRes = runNodeTest(repoRoot, "test/coach-architecture-guard.test.cjs");
+        if (!guardRes.ok) return { ok: false, error: "Coach architecture guard failed", output: guardRes.output };
+      }
+      return { ok: true, output: "" };
+    };
+    if (verification.ok) {
+      const nlCheck = runNlCheck();
+      if (!nlCheck.ok) {
+        verification = nlCheck;
+        auditLog.push({ step: "run_nl_architecture_check", ok: false });
+      }
+    }
     if (!verification.ok) {
       let retryVerification = null;
       if (typeof patchStrategy === "function" && !auditLog.some(step => step.step === "repair_retry")) {
-        const retryJob = { ...job, regressionTest: regTarget.rel, rootCause: `${rootCause} Previous repair attempt failed its regression test. Correct the implementation without weakening the test. Failure: ${String(verification.output || verification.error || "test failed").slice(-1400)}` };
+        const retryJob = { ...job, regressionTest: regTarget.rel, rootCause: `${rootCause} Previous repair attempt failed its regression or NL architecture gate. Correct the implementation without weakening the test or adding phrase-matching regexes. Failure: ${String(verification.output || verification.error || "test failed").slice(-1400)}` };
         const retry = await patchStrategy({ repoRoot, job: retryJob, safeRepoPath });
         auditLog.push({ step: "repair_retry", ok: !!retry?.ok });
         if (retry?.ok) {
@@ -506,6 +531,10 @@ async function runAutomatedRepairAgent({
             auditLog.push({ step: "run_baseline_verification_retry", file: regTarget.rel, ok: baselineRetry.ok });
             if (!baselineRetry.ok) {
               retryVerification = runNodeTest(repoRoot, regTarget.rel);
+              if (retryVerification.ok) {
+                const retryNl = runNlCheck();
+                if (!retryNl.ok) retryVerification = retryNl;
+              }
               auditLog.push({ step: "run_verification_retry", file: regTarget.rel, ok: retryVerification.ok });
             }
           }
