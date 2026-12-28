@@ -135,6 +135,7 @@ export async function listenForCoachWake(
       return;
     }
     const permission = await recognition.getPermissionsAsync();
+    await modeQueue; // Finish restoring playback before opening the microphone.
     if (finished) return;
     if (!permission.granted || stopListening || stopPlayer || AppState.currentState !== 'active') {
       finish();
@@ -272,6 +273,7 @@ export async function listenOnce(dispatch: (result: ListenResult) => void, prese
       return;
     }
     const permission = await recognition.requestPermissionsAsync();
+    await modeQueue; // Finish restoring playback before opening the microphone.
     if (finished) return;
     if (!permission.granted || AppState.currentState !== 'active') {
       finish({ notice: 'Allow microphone and speech recognition access, or type your check-in.' });
@@ -315,7 +317,12 @@ export async function listenOnce(dispatch: (result: ListenResult) => void, prese
 // lowered while it plays and comes back after. Ignores the silent switch, unlike a notification sound.
 let modeQueue = Promise.resolve();
 function queueCueMode(mode: Parameters<typeof setAudioModeAsync>[0]) {
-  const pending = modeQueue.then(() => setAudioModeAsync(mode));
+  const owner = playbackId;
+  const pending = modeQueue.then(async () => {
+    // A queued duck may outlive its player while the previous session restores.
+    if (mode.interruptionMode === 'duckOthers' && (owner !== playbackId || !stopPlayer)) return;
+    await setAudioModeAsync(mode);
+  });
   modeQueue = pending.catch(() => {});
   return pending;
 }
