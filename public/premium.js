@@ -1906,7 +1906,7 @@ window.RWPremium = (() => {
       return {focus:"full", reason:r.upper === Infinity && r.lower === Infinity ? "No recent sessions are logged, so today is full body." : "Both upper and lower body have had at least two days to recover, so today is full body."};
     }
     function todayWorkout({minutes = 30, focus = "auto", groups = [], feeling = "normal", gear = null, now = Date.now()} = {}) {
-      const m = Math.max(10, Math.min(120, Math.round(Number(minutes) / 5) * 5 || 30));
+      const m = Math.max(10, Math.min(120, Math.floor(Number(minutes)) || 30));
       const muscleGroups = (Array.isArray(groups) ? groups : []).filter(g => window.RWIntent?.GROUPS[g]);
       const chosen = muscleGroups.length ? {focus:"muscles", reason:""} : focus === "auto" ? autoFocus(feeling, now) : {focus, reason:""};
       const cfg = withActivityPreferences({...builderDefaults(), days:"1", minutes:String(m), weekdays:[new Date(now).getDay()],
@@ -1916,16 +1916,24 @@ window.RWPremium = (() => {
       const candidates = buildCandidates(cfg, new Set(logged?.familiar || []), {automatic:true});
       if (!candidates.length) throw new Error("No exercises match your equipment and exclusions. Check your fitness profile.");
       for (const reserve of [recommendedPhases(cfg), {warmup:0,cooldown:0}]) {
+        let best = null;
         const budget = {...cfg, minutes:String(Math.max(5, m - reserve.warmup - reserve.cooldown))};
         for (let v = offlineVariation; v < offlineVariation + 3; v++) {
           const day = splitCardioDay(offlineDay(candidates,budget,cfg.weekdays[0],0,0,v),candidates,budget);
           const withTargets = reserve.warmup || reserve.cooldown ? {...day, phaseTargets:phaseTargetsOf(reserve)} : day;
           if (day.items.length && estMinutes(withTargets) <= m) {
-            offlineVariation += 1;
-            const missing = (day.missing || []).map(g => window.RWIntent.GROUP_LABEL[g].toLowerCase());
-            const note = missing.length ? `No ${missing.join(" or ")} exercises fit your equipment and rules, so ${missing.length === 1 ? "it isn't" : "they aren't"} included. Add equipment in your fitness profile or pick “Where are you training?”.` : "";
-            return {...withTargets, focus:chosen.focus, groups:muscleGroups, reason:[chosen.reason, note].filter(Boolean).join(" "), minutes:m, feeling};
+            // Prefer fuller coverage within the same phase budget, preserving ties.
+            if (best && (best.day.missing || []).length <= (day.missing || []).length) continue;
+            best = {day, withTargets, v};
+            if (!day.missing?.length) break;
           }
+        }
+        if (best) {
+            const {day, withTargets, v} = best;
+            offlineVariation = v + 1;
+            const missing = (day.missing || []).map(g => window.RWIntent.GROUP_LABEL[g].toLowerCase());
+            const note = missing.length ? `No ${missing.join(" or ")} exercises fit this time, equipment and exercise selection, so ${missing.length === 1 ? "it isn't" : "they aren't"} included. Add equipment in your fitness profile or pick “Where are you training?”.` : "";
+            return {...withTargets, focus:chosen.focus, groups:muscleGroups, reason:[chosen.reason, note].filter(Boolean).join(" "), minutes:m, feeling};
         }
       }
       throw new Error(`Nothing fits in ${m} minutes with your equipment. Try a little more time.`);
