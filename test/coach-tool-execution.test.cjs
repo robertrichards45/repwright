@@ -962,8 +962,7 @@ test('nutrition numbers and targets out of range are refused with the reason, ne
   assert.equal(v({action:'set_targets',calGoal:2200,proteinGoal:150}).call.calGoal,2200);
   assert.equal(v({action:'log_entry',foodName:'Shake',calories:'lots'}).ok,false);
   assert.equal(v({action:'log_entry',foodName:'Shake',calories:300,meal:'Breakfast'}).call.meal,'breakfast');
-  // People name their own meals now, so the name reaches the app, which refuses one that isn't in their list (coach_custom_meals_accept.py).
-  assert.equal(v({action:'log_entry',foodName:'Shake',calories:300,meal:'brunch'}).call.meal,'brunch');
+  assert.match(v({action:'log_entry',foodName:'Shake',calories:300,meal:'brunch'}).error,/brunch/);
 });
 
 test('profile days, session length and units outside their range are refused, never dropped',()=>{
