@@ -36,7 +36,7 @@ async def main():
         await page.clock.install(time=f"{TODAY}T07:30:00-05:00")
         await page.goto(BASE + "/#fuel"); await page.wait_for_timeout(400)
         journal = page.locator(".fuel-journal")
-        await journal.get_by_role("button", name="Add, rename or reorder meals").click()
+        await journal.get_by_role("button", name="Edit meals: add, rename, reorder or remove").click()
         sh = page.locator("#sheet")
         await sh.get_by_label("New meal name").fill("Pre-breakfast")
         await sh.get_by_label("Goes").select_option("")
@@ -61,13 +61,17 @@ async def main():
         await sh.locator("#mf_name").fill("Black coffee"); await sh.locator("#mf_cal").fill("5")
         await sh.locator("#mf_protein").fill("0.3"); await sh.locator("#mf_carbs").fill("0"); await sh.locator("#mf_fat").fill("0")
         await sh.get_by_role("button", name="Save").click()
-        await page.wait_for_function("async () => Object.values((await RWDB.get('kv','foodMeals'))?.days?.['%s']||{}).some(v => v.startsWith('c_'))" % TODAY)
+        pre = journal.locator(".fuel-meal").filter(has=page.get_by_role("heading", name="Pre-breakfast", exact=True))
+        await expect(pre).to_contain_text("Black coffee")
+        for _ in range(40):
+            if await page.evaluate("async () => Object.values((await RWDB.get('kv','foodMeals'))?.days?.['%s']||{}).some(v => v.startsWith('c_'))" % TODAY): break
+            await page.wait_for_timeout(100)
         await page.reload(); await page.wait_for_timeout(500)
         pre = journal.locator(".fuel-meal").filter(has=page.get_by_role("heading", name="Pre-breakfast", exact=True))
         await expect(pre).to_contain_text("Black coffee")
         ok("food logged while adding to Pre-breakfast lands there and survives a reload")
 
-        await journal.get_by_role("button", name="Add, rename or reorder meals").click()
+        await journal.get_by_role("button", name="Edit meals: add, rename, reorder or remove").click()
         await page.locator("#sheet").get_by_role("button", name="Remove Pre-breakfast").click()
         await expect(journal.get_by_role("heading", name="Pre-breakfast", exact=True)).to_have_count(0)
         await expect(journal.locator('.fuel-meal[data-meal="none"]')).to_contain_text("Black coffee")
