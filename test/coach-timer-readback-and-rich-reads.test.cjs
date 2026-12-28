@@ -92,7 +92,7 @@ test("beyondrep_reminders verifies readback and fails closed when storage disagr
   const bad = await ctx.coachExecuteUnifiedTool("beyondrep_reminders", { action: "enable" });
   assert.equal(bad.ok, false);
   assert.equal(bad.saved, false);
-  assert.match(bad.text, /Couldn't verify reminder settings/);
+  assert.match(bad.text, /I couldn’t confirm the reminder settings saved/);
 
   storageMismatch = false;
   const good = await ctx.coachExecuteUnifiedTool("beyondrep_reminders", { action: "enable" });
@@ -181,7 +181,7 @@ test("beyondrep_read in coachExecuteUnifiedTool allows rich read payloads beyond
 
 test("Live Voice unified tool runner sets pendingToolReview on pending reviews and reports ok/awaitingAnswer to Realtime", () => {
   const liveSrc = fs.readFileSync(path.join(ROOT, "public", "live-coach.js"), "utf8");
-  assert.match(liveSrc, /result\?\.pending&&data\.name!=="beyondrep_problem_report"&&result\?\.screenOwned!==true\)\{current\.proposalSource=source;current\.pendingToolReview=true;\}/);
-  assert.match(liveSrc, /typeof result\.ok === "boolean" \? \{ok:result\.ok\} : \{\}/);
-  assert.match(liveSrc, /awaitingAnswer:result\.pending === true \|\| result\.question === true \|\| result\.needsInput === true/);
+  assert.match(liveSrc, /result\?\.pending===true&&data\.name!=="beyondrep_problem_report"&&result\?\.screenOwned!==true\)\{current\.pendingToolReview=true;if\(source\)current\.proposalSource=source;\}/);
+  assert.match(liveSrc, /typeof result\.ok === "boolean" \? \{ ?ok: ?result\.ok ?\} : \{\}/);
+  assert.match(liveSrc, /awaitingAnswer: ?result\.pending === true \|\| result\.question === true \|\| result\.needsInput === true/);
 });

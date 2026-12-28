@@ -25275,9 +25275,11 @@ async function askCloudCoach(q) {
       tools = {text:recovered.text, calls:dedupeActionCalls([...tools.calls, ...recovered.calls])};
     }
     const misrouted = coachToolsFromChangeBlock(tools.text);
-    if (misrouted) tools = {text:misrouted.text, calls:dedupeActionCalls([...tools.calls, ...misrouted.calls])};
+    // A change block repeating a call already made isn't added twice; repeats the AI asked for in one response stay
+    // (two separate 30-second extensions are two actions), as #1251 matched across rounds above.
+    if (misrouted) tools = {text:misrouted.text, calls:[...tools.calls, ...misrouted.calls.filter(m => !tools.calls.some(c => JSON.stringify(c) === JSON.stringify(m)))]};
     r = {...r, text:tools.text};
-    let toolActs = dedupeActionCalls(tools.calls);
+    let toolActs = tools.calls.filter(c => !isReadOnlyCall(c));
     window.__rwProposal = null;
     // A whole-workout schedule change chosen by the AI goes to the app's scheduling handler (dates, done and running
     // days, review, undo), never through exercise-by-exercise plan edits.
