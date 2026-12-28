@@ -14989,7 +14989,6 @@ VIEWS.subscriptions = () => {
   const Sub = window.RWSubscriptions;
   const plans = Sub?.TIERS || (Sub?.PLANS ? Object.values(Sub.PLANS) : []);
   const statusInfo = Sub?.formatEntitlementStatus ? Sub.formatEntitlementStatus(purchases()?.state.entitlement || {}) : null;
-  const familyNote = Sub?.FAMILY_SHARING_PRIVACY?.note || Sub?.familySharingPolicy?.()?.summary || "Family Sharing shares subscription access only — never your workouts, nutrition, health data, or Coach memory.";
   // Owner decision 2026-12-22: until purchases are certified the server keeps them closed (health.purchasesOpen), and
   // testers see that the beta is free. Nothing is gated by tier, so every feature is already included.
   const purchasesOpen = SERVER.health?.purchasesOpen === true;
@@ -15004,7 +15003,6 @@ VIEWS.subscriptions = () => {
     <div class="card stack"><h3>${purchasesOpen ? "Plans" : "Plans after the beta"}</h3>
       ${plans.length ? `<div class="list">${plans.map(p => `<div class="li" data-plan="${esc(p.id || "")}"><span class="grow"><b>${esc(p.name)} · <span class="tag">${esc(purchases()?.state.products[p.productId]?.price || p.priceLabel || "Included")}</span>${p.annualPriceLabel ? ` <span class="tag">${esc(purchases()?.state.products[p.annualProductId]?.price || p.annualPriceLabel)}${p.annualSavingsLabel ? ` · ${esc(p.annualSavingsLabel)}` : ""}</span>` : ""}</b>${Array.isArray(p.features) && p.features.length ? p.features.map(f => `<span class="small plan-feature" style="display:block">✓ ${esc(f)}</span>`).join("") : `<span class="small mute">${esc(p.summary || "")}</span>`}</span></div>`).join("")}</div>`
         : `<p class="small mute" style="margin:0">Essential (Free), Pro ($9.99/month or $59.99/year), and Elite ($24.99/month or $179.99/year) are managed through App Store in-app purchases on iOS. Founding tester Lifetime Elite grants remain account-bound and free.</p>`}
-      <p class="small mute" style="margin:0">${esc(familyNote)}</p>
       <div class="row wrap" style="gap:6px">
         ${!purchasesOpen ? `<span class="small mute">Subscriptions open after the beta.</span>`
           : window.RW_NATIVE?.storeKitV2 ? `<div class="stack" style="width:100%">
