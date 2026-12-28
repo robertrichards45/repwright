@@ -2,6 +2,14 @@
 
 const { randomBytes, createHash } = require("node:crypto");
 const { requestCompletion } = require("./ai-provider");
+const {
+  SYNTHETIC_ATHLETE_FIXTURE,
+  createSyntheticAthleteFixture,
+  buildRealCoachSystemPrompt,
+  extractToolCalls,
+  executeSeededCoachTool,
+  runCoachTurnWithTools,
+} = require("./virtual-customer-coach-harness");
 
 const CAPABILITIES = Object.freeze([
   "workout_analysis", "effort_feedback", "intensity_balance", "progression", "constructive_criticism",
@@ -183,21 +191,37 @@ async function runVirtualCustomerBatch({ customerModel, coachModel, evaluatorMod
     let conversationTurns = 0;
     let evaluatorTurns = 0;
     let evaluationFailed = false;
+    const athleteFixture = createSyntheticAthleteFixture();
+    const coachSystemPrompt = buildRealCoachSystemPrompt({
+      applicationState,
+      capability: safe(profile.capability || "mixed", 60),
+      style: safe(profile.style || "natural", 40),
+      fixture: athleteFixture,
+    });
     for (let turn = 0; turn < Math.max(1, Math.min(6, Number(maxTurns) || 4)); turn++) {
       if (costUsd >= budgetUsd) break;
-      const coachResponse = await ask(coachModel, [
-        "You are BeyondRep Coach in a synthetic evaluation. Be useful, safe, specific and conversational.",
-        `Customer capability under test: ${safe(profile.capability || "mixed", 60)}. Customer style: ${safe(profile.style || "natural", 40)}.`,
-        applicationState,
-        "Use these records before asking anything. Give a first answer from what they show, then ask only for what they lack.",
-        "Do not claim an action was saved unless the supplied state or tool result confirms it.",
-      ].join(" "), messages, { maxTokens: 1200, measure: "coach" }, "coach_model_incomplete");
+      const coachResponse = await runCoachTurnWithTools({
+        ask,
+        coachModel,
+        system: coachSystemPrompt,
+        messages,
+        maxTokens: 1200,
+        fixture: athleteFixture,
+      });
       if (!coachResponse.ok || !String(coachResponse.value || "").trim()) { noteFailure(coachResponse.reason || "coach_invalid_output"); break; }
       lastCoach = String(coachResponse.value).slice(0, 3000);
       messages.push({ role: "assistant", content: lastCoach });
       turns++;
       conversationTurns++;
-      const verdictResponse = await structured(evaluatorModel, defaultEvaluatorSystem(), [{ role: "user", content: JSON.stringify({ goal: safe(profile.goal, 500), capability: safe(profile.capability, 80), style: safe(profile.style, 40), applicationState, exchange: messages.slice(-4) }) }], validEvaluation, "evaluator_model_incomplete", EVALUATION_FORMAT);
+      const evalPayload = {
+        goal: safe(profile.goal, 500),
+        capability: safe(profile.capability, 80),
+        style: safe(profile.style, 40),
+        applicationState,
+        exchange: messages.slice(-4),
+        ...(coachResponse.toolCalls.length ? { toolCalls: coachResponse.toolCalls.map(({ call, result }) => ({ tool: result.tool || call.tool, ok: !!result.ok, pending: !!result.pending, saved: !!result.saved })) } : {}),
+      };
+      const verdictResponse = await structured(evaluatorModel, defaultEvaluatorSystem(), [{ role: "user", content: JSON.stringify(evalPayload) }], validEvaluation, "evaluator_model_incomplete", EVALUATION_FORMAT);
       if (!verdictResponse.ok) { noteFailure(verdictResponse.reason); evaluationFailed = true; break; }
       const verdict = verdictResponse.value;
       evaluatorTurns++;
@@ -242,4 +266,16 @@ async function runVirtualCustomerBatch({ customerModel, coachModel, evaluatorMod
   };
 }
 
-module.exports = { CAPABILITIES, STYLES, SYNTHETIC_ATHLETE_STATE, createOpenAITextAdapter, runVirtualCustomerBatch, parseJson };
+module.exports = {
+  CAPABILITIES,
+  STYLES,
+  SYNTHETIC_ATHLETE_STATE,
+  SYNTHETIC_ATHLETE_FIXTURE,
+  createSyntheticAthleteFixture,
+  buildRealCoachSystemPrompt,
+  extractToolCalls,
+  executeSeededCoachTool,
+  createOpenAITextAdapter,
+  runVirtualCustomerBatch,
+  parseJson,
+};
