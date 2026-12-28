@@ -17962,7 +17962,7 @@ VIEWS.fuel = () => { if (!S.settings.nutritionOn) return `<div class="card empty
     ${fuelCardHidden("extras")?"":fiberLine}
     ${incomplete ? '<p class="small mute">Some foods are missing nutrition values. Totals include only recorded amounts.</p>' : ""}
   </section>
-  <section class="card stack fuel-entry" aria-label="Add food"><div class="row between fuel-entry-head"><h2>Add food</h2>${fuelAddMeal&&fuelDate===ymd()?`<span class="fuel-adding" role="status">Adding to ${esc(window.RWNutrition?.MEAL_SLOTS?.find(([k])=>k===fuelAddMeal)?.[1]||"")} <button type="button" class="btn sm ghost" data-act="clearAddMeal" aria-label="Stop adding to ${esc(window.RWNutrition?.MEAL_SLOTS?.find(([k])=>k===fuelAddMeal)?.[1]||"this meal")}">✕</button></span>`:""}<span class="row fuel-entry-opts"><button class="btn sm ghost" id="chooseFuelDate" data-act="chooseFuelDate" type="button">Choose journal date</button><button class="btn sm ghost" data-act="customizeFuel" type="button">Customize</button></span></div>
+  <section class="card stack fuel-entry" aria-label="Add food"><div class="row between fuel-entry-head"><h2>Add food</h2>${fuelAddMeal&&fuelDate===ymd()?`<span class="fuel-adding" role="status">Adding to ${esc(window.RWNutrition?.slotLabel?.(FMEALS,fuelAddMeal)||"")} <button type="button" class="btn sm ghost" data-act="clearAddMeal" aria-label="Stop adding to ${esc(window.RWNutrition?.slotLabel?.(FMEALS,fuelAddMeal)||"this meal")}">✕</button></span>`:""}<span class="row fuel-entry-opts"><button class="btn sm ghost" id="chooseFuelDate" data-act="chooseFuelDate" type="button">Choose journal date</button><button class="btn sm ghost" data-act="customizeFuel" type="button">Customize</button></span></div>
   <div class="row fuel-estimate"><input type="text" id="mealText" aria-label="Describe a meal" placeholder="Search or describe: 2 eggs, toast, coffee" autocomplete="off" aria-controls="mealSuggest"><button class="btn pri" data-act="mealText">Estimate</button></div>
   <div id="mealSuggest" class="fuel-suggest" role="group" aria-label="Matching foods" hidden></div>
   ${favs.length&&!fuelCardHidden("recent")?`<div class="fuel-recent" aria-label="Log a favorite"><span class="small mute">Favorites</span><div class="fuel-recent-list">${favs.map(f=>
@@ -17974,7 +17974,7 @@ VIEWS.fuel = () => { if (!S.settings.nutritionOn) return `<div class="card empty
   ${RWNutritionReview.mealClipFrame?'<button type="button" class="btn sm ghost" data-act="mealClipFrame">Choose meal clip</button>':""}</div>
   <p class="small mute fuel-ai-note">Preview a meal photo on this device before deciding whether to estimate it. Estimates use AI with your consent. If you continue, the photo goes to ${providerLabel()} for this estimate and BeyondRep does not keep it on its server. Review and edit the estimate before saving. Manual entry works offline.</p></section>
   <div id="foodAI"></div>
-  <section class="card list fuel-journal"><div class="row between"><h2>Food journal</h2><span class="small mute">${journalCal}${items.length} ${items.length === 1 ? "item" : "items"}</span></div>${items.length?"":`<div class="empty">Nothing logged.${fuelDate===ymd()&&(FOOD[ymd(addDays(parseYmd(fuelDate),-1))]||[]).length?` <button type="button" class="btn sm" data-act="copyYesterdayFood">Copy yesterday’s ${((n)=>n===1?"food":n+" foods")((FOOD[ymd(addDays(parseYmd(fuelDate),-1))]||[]).length)}</button>`:""}</div>`}${journalGroups.map(g=>`<div class="fuel-meal" data-meal="${g.key||"none"}"><div class="fuel-meal-head"><h3>${esc(g.label)}</h3>${g.rows.length?`<span class="small mute">${g.cal.toLocaleString()} kcal · ${g.protein} g protein</span>`:'<span class="small mute">Nothing yet</span>'}${g.key&&fuelDate===ymd()?`<button type="button" class="btn sm ghost fuel-meal-add" data-act="fuelAddTo" data-meal="${g.key}" aria-label="Add food to ${esc(g.label)}">+ Add</button>`:g.rows.length&&fuelDate<ymd()?`<button type="button" class="btn sm ghost fuel-meal-add" data-act="copyMealToday" data-day="${esc(fuelDate)}" data-meal="${g.key||"none"}" aria-label="Copy ${esc(g.label||"these foods")} to today">Copy to today</button>`:""}</div>${g.rows.map(({f,i})=>foodRow(f,i)).join("")}</div>`).join("")}</section>
+  <section class="card list fuel-journal"><div class="row between"><h2>Food journal</h2><span class="row fuel-journal-meta"><span class="small mute">${journalCal}${items.length} ${items.length === 1 ? "item" : "items"}</span>${window.RWNutrition?.addMealSlot?`<button type="button" class="btn sm ghost" data-act="editMeals" aria-label="Edit meals: add, rename, reorder or remove">Edit meals</button>`:""}</span></div>${items.length?"":`<div class="empty">Nothing logged.${fuelDate===ymd()&&(FOOD[ymd(addDays(parseYmd(fuelDate),-1))]||[]).length?` <button type="button" class="btn sm" data-act="copyYesterdayFood">Copy yesterday’s ${((n)=>n===1?"food":n+" foods")((FOOD[ymd(addDays(parseYmd(fuelDate),-1))]||[]).length)}</button>`:""}</div>`}${journalGroups.map(g=>`<div class="fuel-meal" data-meal="${g.key||"none"}"><div class="fuel-meal-head"><h3>${esc(g.label)}</h3>${g.rows.length?`<span class="small mute">${g.cal.toLocaleString()} kcal · ${g.protein} g protein</span>`:'<span class="small mute">Nothing yet</span>'}${g.key&&fuelDate===ymd()?`<button type="button" class="btn sm ghost fuel-meal-add" data-act="fuelAddTo" data-meal="${g.key}" aria-label="Add food to ${esc(g.label)}">+ Add</button>`:g.rows.length&&fuelDate<ymd()?`<button type="button" class="btn sm ghost fuel-meal-add" data-act="copyMealToday" data-day="${esc(fuelDate)}" data-meal="${g.key||"none"}" aria-label="Copy ${esc(g.label||"these foods")} to today">Copy to today</button>`:""}</div>${g.rows.map(({f,i})=>foodRow(f,i)).join("")}</div>`).join("")}</section>
   ${fuelCardHidden("water")?"":hydrationCard()}
   ${fastingCard()}
   ${fuelCardHidden("week")?"":nutritionWeekCard()}
@@ -18011,7 +18011,7 @@ function foodDetailSheet(day,id){
   const fmt=(k,n)=>k==="cal"||k==="sodium"?Math.round(n).toLocaleString():(Math.round(n*10)/10).toLocaleString();
   const table=f=>rows.map(([k,label,unit])=>`<div class="fuel-nf-row${k==="cal"?" big":""}"><span>${label}</span><b>${has(k)?fmt(k,Number(entry[k])*f)+unit:'<span class="mute">not recorded</span>'}</b>${has(k)&&((k==="cal"&&t.cal)||(k==="protein"&&t.protein))?`<small>${Math.round(Number(entry[k])*f/(k==="cal"?t.cal:t.protein)*100)}% of goal</small>`:""}</div>`).join("");
   const split=window.RWNutrition?.macroSplit?.({protein:Number(entry.protein)||0,carbs:Number(entry.carbs)||0,fat:Number(entry.fat)||0});
-  const slot=FMEALS?.days?.[day]?.[id], slotLabel=window.RWNutrition?.MEAL_SLOTS?.find(([k])=>k===slot)?.[1];
+  const slot=FMEALS?.days?.[day]?.[id], slotLabel=window.RWNutrition?.slotLabel?.(FMEALS,slot);
   const ui=sheet(`<h3>${esc(entry.name)}</h3><p class="small mute">${[slotLabel,entry.src?`Source: ${esc(entry.src)}`:"",coachIntakeLabel(entry)?esc(coachIntakeLabel(entry)):""].filter(Boolean).join(" · ")||"Logged food"}</p>
     ${split?`<div class="fuel-split" role="img" aria-label="Calories from protein ${split.protein}%, carbs ${split.carbs}%, fat ${split.fat}%"><div class="fuel-split-bar"><i class="p" style="width:${split.protein}%"></i><i class="c" style="width:${split.carbs}%"></i><i class="f" style="width:${split.fat}%"></i></div><div class="fuel-split-key"><span><i class="p"></i>Protein ${split.protein}%</span><span><i class="c"></i>Carbs ${split.carbs}%</span><span><i class="f"></i>Fat ${split.fat}%</span></div></div>`:""}
     <div class="fuel-servings" role="group" aria-label="Servings"><span>Servings</span><button type="button" class="btn" data-step="-0.25" aria-label="Fewer servings">−</button><output aria-live="polite">1</output><button type="button" class="btn" data-step="0.25" aria-label="More servings">+</button></div>
@@ -18044,8 +18044,46 @@ function moveFoodMealSheet(day,id){
   const N=window.RWNutrition, f=(FOOD[day]||[]).find(x=>x?.id===id);
   if(!N?.setMeal||!f)return;
   const now=FMEALS?.days?.[day]?.[id];
-  sheet(`<h3>Move to a meal</h3><p class="small mute">${esc(f.name)}</p><div class="stack fuel-move">${N.MEAL_SLOTS.map(([k,label])=>
+  sheet(`<h3>Move to a meal</h3><p class="small mute">${esc(f.name)}</p><div class="stack fuel-move">${N.mealSlots(FMEALS).map(([k,label])=>
     `<button type="button" class="btn${now===k?" pri":""}" data-act="setFoodMeal" data-day="${esc(day)}" data-id="${esc(id)}" data-meal="${k}" aria-pressed="${now===k}">${esc(label)}</button>`).join("")}</div>`);
+}
+function editMealsSheet(){
+  const N=window.RWNutrition;
+  if(!N?.mealSlots)return;
+  const list=N.mealSlots(FMEALS), last=list.length-1;
+  sheet(`<h3>Your meals</h3><p class="small mute">Set up the meals you log by: add one like “Protein shakes” or “Pre-workout”, rename or remove any meal, or change the order. Removing a meal keeps its foods under “Not sorted”.</p>
+    <div class="stack fuel-meal-edit">${list.map(([k,label],i)=>`<div class="row fuel-meal-edit-row" data-key="${esc(k)}">
+      <input type="text" maxlength="30" value="${esc(label)}" aria-label="Name of ${esc(label)}" data-meal-name="${esc(k)}" autocomplete="off">
+      <button type="button" class="btn sm" data-act="mealMove" data-key="${esc(k)}" data-step="-1" aria-label="Move ${esc(label)} earlier" ${i===0?"disabled":""}>↑</button>
+      <button type="button" class="btn sm" data-act="mealMove" data-key="${esc(k)}" data-step="1" aria-label="Move ${esc(label)} later" ${i===last?"disabled":""}>↓</button>
+      ${list.length>1?`<button type="button" class="btn sm ghost" data-act="mealRemove" data-key="${esc(k)}" aria-label="Remove ${esc(label)}"><span aria-hidden="true">✕</span></button>`:""}
+    </div>`).join("")}</div>
+    <form class="stack fuel-meal-new" data-meal-add><label class="f">New meal name<input type="text" id="newMealName" maxlength="30" placeholder="Pre-breakfast" autocomplete="off" required></label>
+      <label class="f">Goes<select id="newMealAfter"><option value="">First in the day</option>${list.map(([k,label],i)=>`<option value="${esc(k)}" ${i===last?"selected":""}>After ${esc(label)}</option>`).join("")}</select></label>
+      <button type="submit" class="btn pri">Add meal</button></form>
+    <button type="button" class="btn ghost" data-act="close">Done</button>`,{focusFirst:false});
+  const ui=$("#sheet");
+  const save=async(change,msg)=>{
+    let result=null;
+    try{FMEALS=await RWDB.updateFoodMeals(cur=>{result=change(cur);return result.map;});}
+    catch{toast("Couldn’t save your meals. Try again.");return false;}
+    if(!result?.ok){toast({name:"Give the meal a name.",duplicate:"You already have a meal with that name.",full:"That’s the most meals you can have.",last:"Keep at least one meal."}[result?.reason]||"Nothing changed.");return false;}
+    if(msg)toast(msg);
+    return true;
+  };
+  for(const inp of $$("[data-meal-name]",ui)){
+    const commit=async()=>{const key=inp.dataset.mealName, was=N.slotLabel(FMEALS,key), name=inp.value.trim();
+      if(name===was)return;
+      if(await save(cur=>N.renameMealSlot(cur,key,name,ymd()),`Renamed to ${name}`)){if(route()==="fuel")render();}else inp.value=was;};
+    inp.addEventListener("change",commit);
+    inp.addEventListener("keydown",e=>{if(e.key==="Enter"){e.preventDefault();inp.blur();}});
+  }
+  $("[data-meal-add]",ui)?.addEventListener("submit",async e=>{
+    e.preventDefault();
+    const name=$("#newMealName",ui).value, after=$("#newMealAfter",ui).value;
+    if(await save(cur=>N.addMealSlot(cur,name,{after,today:ymd()}),`Added ${name.trim()}`)){if(route()==="fuel")render();editMealsSheet();}
+  });
+  ui._mealSave=save;
 }
 VIEWS.fuel.after = () => {
   if (!S.settings.nutritionOn) { clearFoodDraft();return; }
@@ -36162,13 +36200,22 @@ document.addEventListener("click", async e => {
     }
     case "fuelAddTo": {
       if(route()!=="fuel"||fuelDate!==ymd())break;
-      fuelAddMeal=window.RWNutrition?.MEAL_SLOTS?.some(([k])=>k===b.dataset.meal)?b.dataset.meal:"";
+      fuelAddMeal=window.RWNutrition?.mealSlots?.(FMEALS).some(([k])=>k===b.dataset.meal)?b.dataset.meal:"";
       render();
       const entry=$(".fuel-entry");entry?.scrollIntoView({block:"start",behavior:matchMedia("(prefers-reduced-motion: reduce)").matches?"auto":"smooth"});
       $("#mealText")?.focus({preventScroll:true});
       break;
     }
     case "clearAddMeal": fuelAddMeal="";render();break;
+    case "editMeals": editMealsSheet();break;
+    case "mealMove": case "mealRemove": {
+      const N=window.RWNutrition, key=b.dataset.key, save=$("#sheet")?._mealSave;
+      if(!N||!save)break;
+      const label=N.slotLabel(FMEALS,key);
+      const ok=b.dataset.act==="mealMove"?await save(cur=>N.moveMealSlot(cur,key,Number(b.dataset.step),ymd())):await save(cur=>N.removeMealSlot(cur,key,ymd()),`Removed ${label}`);
+      if(ok){if(b.dataset.act==="mealRemove"&&fuelAddMeal===key)fuelAddMeal="";render();editMealsSheet();}
+      break;
+    }
     case "moveFoodMeal": moveFoodMealSheet(b.dataset.day,b.dataset.id);break;
     case "copyMealToday": {
       // Copy one meal from a past day to today as new entries with the same recorded values, in the same meal.
@@ -36208,7 +36255,7 @@ document.addEventListener("click", async e => {
       const N=window.RWNutrition, {day,id,meal}=b.dataset;
       if(!N?.setMeal||!(FOOD[day]||[]).some(f=>f?.id===id))break;
       try{FMEALS=await RWDB.updateFoodMeals(current=>N.setMeal(current,day,id,meal,ymd()));closeSheet?.();render();
-        toast(`Moved to ${N.MEAL_SLOTS.find(([k])=>k===meal)?.[1]||"meal"}`);}
+        toast(`Moved to ${N.slotLabel(FMEALS,meal)||"meal"}`);}
       catch{toast("Couldn’t move that food. Try again.");}
       break;
     }

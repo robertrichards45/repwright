@@ -504,3 +504,158 @@ test('silent manual final-set exception is limited to installed iOS, Coach off, 
   workout.guidanceOff=true; first.done=false; assert.equal(quiet(0,1),false);
   first.done=true; window.RW_NATIVE=null; assert.equal(quiet(0,1),false);
 });
+
+// Execute the TypeScript in App.tsx rather than a duplicate timer algorithm.
+const {stripTypeScriptTypes}=require('node:module');
+const nativeApp=readFileSync(require('node:path').join(__dirname,'../mobile/App.tsx'),'utf8');
+function nativeRestFixture(options={}){
+  let now=100000, nextId=0;
+  const pending=new Map(), events=[], schedules=[], cancellations=[], permissions=[], voices=[], voiceNames=[], voiceBudgets=[], receipts=[];
+  function deferred(list){return new Promise((resolve,reject)=>list.push({resolve,reject}));}
+  const Notifications={
+    SchedulableTriggerInputTypes:{TIME_INTERVAL:'interval'},
+    getPermissionsAsync:()=>options.deferPermission?deferred(permissions):Promise.resolve({granted:true,canAskAgain:false}),
+    requestPermissionsAsync:()=>Promise.resolve({granted:true}),
+    async scheduleNotificationAsync(spec){
+      const id='rest-'+(++nextId);
+      schedules.push({id,spec,at:now});
+      if(options.deferSchedule)await deferred(events);
+      pending.set(id,spec);return id;
+    },
+    async cancelScheduledNotificationAsync(id){
+      cancellations.push(id);
+      if(options.failCancel)throw Error('cancel failed');
+      pending.delete(id);
+    }
+  };
+  const schedule=nativeApp.slice(nativeApp.indexOf('function restLine('),nativeApp.indexOf('// Workout reminders as phone notifications'));
+  const cancel=nativeApp.slice(nativeApp.indexOf('async function cancelRest('),nativeApp.indexOf('\n}',nativeApp.indexOf('async function cancelRest('))+2);
+  const bridge=nativeApp.slice(nativeApp.indexOf("case 'restStart':"),nativeApp.indexOf("case 'workoutReminders':"));
+  const functions=runInNewContext(stripTypeScriptTypes(schedule+'\n'+cancel+'\nasync function dispatch(m){switch(m.type){'+bridge+'}}')+'\n({scheduleRest,cancelRest,dispatch})',{
+    Date:{now:()=>now},Notifications,ready:{current:true},emitGuided:(name,value)=>receipts.push({name,value}),
+    renderCoachSound:(_text,name,budget)=>{voiceNames.push(name);voiceBudgets.push(budget);return options.deferVoice?deferred(voices):Promise.resolve('/Sounds/coach-test.caf');},
+  });
+  return {...functions,pending,events,schedules,cancellations,permissions,voices,voiceNames,voiceBudgets,receipts,advance(ms){now+=ms;},now:()=>now};
+}
+const drainNative=()=>new Promise(resolve=>setImmediate(resolve));
+test('native rest cancellation while notification permission is unresolved cannot resurrect the rest',async()=>{
+  const f=nativeRestFixture({deferPermission:true});
+  const first=f.scheduleRest(60,'first',false);
+  await drainNative();
+  assert.equal(f.permissions.length,1);
+  await f.cancelRest();
+  f.permissions[0].resolve({granted:true});
+  assert.equal(await first,null);
+  assert.equal(f.pending.size,0);
+});
+test('a later rest owns the only notification even when the earlier voice render finishes last',async()=>{
+  const f=nativeRestFixture({deferVoice:true});
+  const first=f.scheduleRest(60,'first',true);
+  await drainNative();
+  assert.equal(f.voices.length,1);
+  const second=f.scheduleRest(90,'second',true);
+  await drainNative();
+  assert.equal(f.voices.length,2);
+  f.voices[1].resolve('/Sounds/second.caf');
+  assert.ok(await second);
+  f.voices[0].resolve('/Sounds/first.caf');
+  assert.equal(await first,null);
+  assert.equal(f.pending.size,1);
+  assert.equal([...f.pending.values()][0].content.body,'Next set: second');
+});
+test('cancel during native scheduling removes the late notification, not just its cached id',async()=>{
+  const f=nativeRestFixture({deferSchedule:true});
+  const first=f.scheduleRest(60,'first',false);
+  await drainNative();
+  assert.equal(f.events.length,1);
+  const cancel=f.cancelRest();
+  f.events[0].resolve();
+  await cancel;
+  assert.equal(await first,null);
+  assert.equal(f.pending.size,0);
+});
+test('permission and voice preparation do not extend the rest deadline or notify after expiry',async()=>{
+  const f=nativeRestFixture({deferPermission:true,deferVoice:true});
+  const first=f.scheduleRest(10,'first',true);
+  await drainNative();f.advance(3000);f.permissions[0].resolve({granted:true});
+  await drainNative();f.advance(2000);f.voices[0].resolve('/Sounds/first.caf');
+  const receipt=await first;
+  assert.equal(receipt.at,110000);
+  assert.equal(f.schedules[0].spec.trigger.seconds,5);
+  const second=f.scheduleRest(10,'second',true);
+  await drainNative();f.advance(11000);f.permissions[1].resolve({granted:true});
+  await drainNative();
+  if(f.voices.length>1)f.voices[1].resolve('/Sounds/second.caf');
+  assert.equal(await second,null);
+  assert.equal(f.pending.size,0);
+});
+test('a failed native cancellation blocks a competing rest and retains the original id for retry',async()=>{
+  const opts={};
+  const f=nativeRestFixture(opts);
+  assert.ok(await f.scheduleRest(60,'first',false));
+  opts.failCancel=true;
+  assert.equal(await f.scheduleRest(90,'second',false),null);
+  assert.equal(f.pending.size,1);
+  opts.failCancel=false;
+  await f.cancelRest();
+  assert.equal(f.pending.size,0);
+  assert.equal(f.cancellations.length,2);
+});
+
+
+test('the native bridge never reports an older rest as voiced after a same-deadline replacement',async()=>{
+  const f=nativeRestFixture({deferVoice:true});
+  const first=f.dispatch({type:'restStart',seconds:60,title:'first',voice:true});
+  await drainNative();
+  const second=f.dispatch({type:'restStart',seconds:60,title:'second',voice:true});
+  await drainNative();
+  assert.equal(new Set(f.voiceNames).size,2,'same deadline must use distinct rendered audio files');
+  f.voices[1].resolve('/Sounds/second.caf');
+  await second;
+  f.voices[0].resolve('/Sounds/first.caf');
+  await first;
+  assert.equal(f.receipts.length,1);
+  assert.equal(f.receipts[0].name,'rw-rest-voice');
+  assert.equal(f.receipts[0].value.voice,true);
+  assert.equal(f.pending.size,1);
+  assert.equal([...f.pending.values()][0].content.sound,'second.caf');
+});
+test('100 rapid starts and cancels leave no obsolete native notification or voiced receipt',async()=>{
+  const f=nativeRestFixture({deferVoice:true});
+  const work=[];
+  for(let i=0;i<100;i++){
+    work.push(f.dispatch({type:'restStart',seconds:60,title:'set '+i,voice:true}));
+    await drainNative();
+    await f.dispatch({type:'restCancel'});
+  }
+  assert.equal(f.voices.length,100);
+  for(const [i,voice] of [...f.voices.entries()].reverse())voice.resolve('/Sounds/set-'+i+'.caf');
+  await Promise.all(work);
+  assert.equal(f.receipts.length,0);
+  assert.equal(f.pending.size,0);
+  assert.equal(f.schedules.length,0);
+});
+
+
+test('a nearly elapsed short rest schedules an ordinary alert without waiting for speech',async()=>{
+  const f=nativeRestFixture({deferPermission:true,deferVoice:true});
+  const first=f.scheduleRest(3,'Short',true);
+  await drainNative();
+  f.advance(1600);
+  f.permissions[0].resolve({granted:true});
+  const result=await first;
+  assert.equal(result.at,103000);
+  assert.equal(result.voice,false);
+  assert.equal(f.voices.length,0);
+  assert.equal(f.schedules[0].spec.content.sound,true);
+});
+
+test('voice rendering is bounded by the remaining rest time',async()=>{
+  const f=nativeRestFixture({deferVoice:true});
+  const first=f.scheduleRest(3,'Short',true);
+  await drainNative();
+  assert.equal(f.voiceBudgets[0],1500);
+  f.advance(1500);f.voices[0].resolve(null);
+  assert.equal((await first).voice,false);
+  assert.equal(f.schedules.length,1);
+});
