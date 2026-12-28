@@ -4620,6 +4620,7 @@
     let targets = 0;
     for (const block of blocks.filter(x => x._target)) {
       targets++;
+      const start = new Map(plans.map(p => [p.dow, clone(block.days.find(d => d.dow === p.dow) || null)]));
       const label = `weeks ${block.weeks[0]}–${block.weeks.at(-1)}`;
       for (const p of plans) {
         const i = block.days.findIndex(d => d.dow === p.dow), current = i >= 0 ? block.days[i] : null;
@@ -4673,6 +4674,9 @@
           after = (p.name && p.name !== current?.name ? `${name}: ` : "") + itemSummary(items);
           if (after === before && JSON.stringify(items) !== JSON.stringify(current?.items)) { before = itemDetail(current?.items); after = itemDetail(items); }
         }
+        // A day changed in two steps is one row, from how it was to how it ends up.
+        if (plans.findLastIndex(x => x.dow === p.dow) !== plans.indexOf(p)) continue;
+        if (plans.findIndex(x => x.dow === p.dow) !== plans.indexOf(p)) before = start.get(p.dow) && dayHasWork(start.get(p.dow)) ? itemSummary(start.get(p.dow).items) : "Rest day";
         // The same change across several phases is one row covering all of their weeks.
         const key = `${p.dow}|${before}|${after}`, dayName = DAYS[p.dow].replace(/^./, c => c.toUpperCase());
         if (before === after) continue;
@@ -4757,8 +4761,11 @@
   const SAME_OP = {sets:"prescribe", reps:"prescribe", load:"prescribe", weight:"prescribe", rest:"prescribe", update:"prescribe", modify:"prescribe", change:"prescribe", adjust:"prescribe", edit:"prescribe",
     swap:"replace", substitute:"replace", replace_exercise:"replace", swap_exercise:"replace", delete:"remove", drop:"remove", remove_exercise:"remove", insert:"add", append:"add", add_exercise:"add", pair:"superset", unpair:"superset"};
   function canonicalOperation(op) {
-    if (!op || typeof op !== "object" || OPS.has(op.op) || !Object.hasOwn(SAME_OP, op.op)) return op;
-    const as = SAME_OP[op.op], out = {...op, op:as};
+    if (!op || typeof op !== "object") return op;
+    // A change that names another exercise to use is a swap, whatever verb came with it.
+    const swap = typeof op.to === "string" && op.to.trim() && op.exercise && ["prescribe", "update", "modify", "change", "edit"].includes(op.op);
+    if (!swap && (OPS.has(op.op) || !Object.hasOwn(SAME_OP, op.op))) return op;
+    const as = swap ? "replace" : SAME_OP[op.op], out = {...op, op:as};
     if (as === "superset") Object.assign(out, {action:op.op, other:op.other || op.to || op.with});
     if (as === "replace") Object.assign(out, {from:op.from || op.exercise || op.target, to:op.to || op.replacement});
     if (op.load == null && op.weight != null) out.load = `${op.weight}${op.unit ? ` ${op.unit}` : ""}`;

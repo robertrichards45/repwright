@@ -185,6 +185,8 @@ test("everyday operation names and note categories work, so nothing is left out 
   assert.deepEqual([day(r.next).items[3].sets, day(r.next).items[2].reps, day(r.next, 2, 3).items[0].ex], [4, "8-12", "Front squat"]);
   const pair = C.applyOperations(plan(), {scope:"program", operations:[{op:"pair", exercise:"Barbell bent-over row", to:"Barbell curl", day:"Monday"}, {op:"replace_exercise", exercise:"Back squat", to:"Front squat"}]}, {currentWeek:2, week:2}, LIB);
   assert.deepEqual([pair.rejected, day(pair.next).items.filter(i => i.group).length], [[], 2]);
+  const said = C.applyOperations(plan(), {scope:"program", operations:[{op:"update", exercise:"Barbell curl", to:"Hammer curl", day:"Monday"}]}, {currentWeek:2, week:2}, LIB);
+  assert.ok(names(day(said.next)).includes("Hammer curl"));
   const note = U.validateToolCall("memory", {action:"remember", text:"Likes rows and curls paired on Thursdays", kind:"preference"});
   assert.deepEqual([note.ok, note.call.kind, note.call.category], [true, "note", "preference"]);
 });
@@ -204,6 +206,7 @@ test("one day can be changed and added to in the same edit, but not contradict i
   const r = always([swap, add]), list = names(day(r.next));
   assert.equal(r.invalid, undefined, r.invalid);
   assert.ok(list.includes("Hammer curl") && !list.includes("Barbell curl") && list.includes("Seated cable row") && list.includes("Barbell bench press"), String(list));
+  assert.equal(r.rows.length, 1); assert.match(r.rows[0].before, /Barbell curl/); assert.match(r.rows[0].after, /Hammer curl.*Seated cable row/);
   assert.match(always([swap, {day:"monday", mode:"replace", items:[{exercise:"Back squat", sets:3, reps:"5"}]}]).invalid, /listed twice/);
   assert.match(always([add, {day:"monday", rest:true, items:[]}]).invalid, /listed twice/);
 });
