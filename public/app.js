@@ -2283,7 +2283,7 @@ function render() {
     if(cardioCompletion&&!ownsCardioCompletion(cardioCompletion,ACTIVE))cardioCompletion=null;
   }
   if (appLoaded && !ACTIVE) guide.pruneSetFeedbackDrafts?.();
-  const r = route(); const tabMap = {fitnesstests:"train",body:"progress", pause:"more", owner:"more", share:"more", train:"train", history:"progress", session:"progress", checkin:"progress", verdict:"progress", photos:"progress", review:"progress", plan:"train", planstudio:"train", planimport:"train", build:"train", myworkout:"train", balance:"train", edit:"train", camera:"train", tools:"train"};
+  const r = route(); const tabMap = {fitnesstests:"train",body:"progress", pause:"more", owner:"more", share:"more", train:"train", history:"progress", session:"progress", checkin:"progress", verdict:"progress", photos:"progress", review:"progress", plan:"train", planstudio:"train", planimport:"train", build:"train", myworkout:"train", myplan:"train", balance:"train", edit:"train", camera:"train", tools:"train"};
   const TABS = tabList();
   // Coach isn't one of the tabs (it opens from anywhere), so no tab claims it.
   const active = TABS.some(t => t[0] === r) ? r : r === "coach" ? "" : tabMap[r] || "more";
@@ -5216,11 +5216,13 @@ VIEWS.train = () => {
       <a class="train-tab ${mine?"on":""}" href="#train/mine" ${mine?'aria-current="page"':""}>My workouts</a></nav>` : "";
     if (mine) return `<div class="stack train-ready"><h1>Train</h1>${tabs}
     ${myWorkoutsSection()}
+    <section class="card stack myw-plan-card"><h2>Your own plan</h2><p class="small mute" style="margin:0">Put your saved workouts on the days you train and repeat them for as many weeks as you like. No questionnaire, nothing chosen for you.</p>
+      <a class="btn ${mywList().length?"pri":""}" href="#myplan/new">Build my own plan</a></section>
     <div class="row train-tools"><button class="btn" data-act="startEmpty">${ic("plus",18)} Blank workout</button>${SESS.length ? '<a class="btn" href="#history">Repeat a past session</a>' : ""}<a class="btn" href="#tools">${ic("calc",18)} Plates</a></div></div>`;
     return `<div class="stack train-ready"><h1>Train</h1>${tabs}
     ${b ? `<section class="card train-schedule" aria-label="Workout schedule"><div class="row between"><h2>Week ${wk} sessions</h2><a class="btn sm ghost" href="#plan">Full plan & switch</a></div><div class="list">${b.days.slice().sort((a,c) => (a.dow+6)%7 - (c.dow+6)%7).map(d => `<button class="li train-session" data-act="startDay" data-dow="${d.dow}" data-wk="${wk}"><span class="tag">${DOW[d.dow]}</span><span class="grow"><b>${esc(d.name)}</b><span class="small mute">${(n => `${n} exercise${n === 1 ? "" : "s"}`)(d.items.filter(i => i.kind !== "warmup").length)} · about ${estMinutes(d)} min</span></span>${ic("play",18)}</button>`).join("")}</div></section>`
     : `<section class="card train-schedule"><h2>No active plan</h2><p class="mute">Start a workout or choose a plan.</p><a class="btn" href="#plan">View plans</a></section>`}
-    <div class="row train-tools"><button class="btn pri" data-act="startEmpty">${ic("plus",18)} Blank workout</button><button class="btn" data-act="todayWorkout">Workout for today</button><a class="btn" href="#build">New plan</a>${SESS.length ? '<a class="btn" href="#history">Repeat a past session</a>' : ""}<a class="btn" href="#tools">${ic("calc",18)} Plates</a></div></div>`;
+    <div class="row train-tools"><button class="btn pri" data-act="startEmpty">${ic("plus",18)} Blank workout</button><button class="btn" data-act="todayWorkout">Workout for today</button><a class="btn" href="#build">New plan</a>${window.RWMyWorkouts?'<a class="btn" href="#myplan/new">Build my own plan</a>':""}${SESS.length ? '<a class="btn" href="#history">Repeat a past session</a>' : ""}<a class="btn" href="#tools">${ic("calc",18)} Plates</a></div></div>`;
   }
   const busy = A.exercises.filter(e => !e.skipped);
   const next = guide.enabled()?guidedNextOpenSet():nextOpenSet();
@@ -11845,6 +11847,75 @@ VIEWS.myworkout.after = () => {
       return;
     }
   });
+};
+// ---- Build my own plan: saved workouts placed on weekdays, repeated for N weeks, saved as a real plan ----
+let myPlanDraft=null;
+const MYPLAN_DAYS=[1,2,3,4,5,6,0];
+function myPlanItems(w){
+  const units=S.settings.units;
+  return w.exercises.map(e=>{
+    const x=exOf(e.exId), kind=kindOf(x)==="cardio"?"cardio":"";
+    const work=e.rows.filter(r=>r.t!=="w"), reps=(work.find(r=>r.r)||e.rows.find(r=>r.r))?.r||(kind?"":"8-12");
+    const item={uid:uid(), ex:x.n, exId:x.id, ...(kind?{kind}:{}), sets:Math.max(1,e.rows.length), reps:String(reps), rest:Number(e.rest)||0};
+    if(e.note)item.n=e.note;
+    if(!kind&&e.rows.some(r=>r.w||r.t==="w")&&window.RWCoachActions?.storeSetTargets)
+      RWCoachActions.storeSetTargets(item,e.rows.map(r=>({t:r.t,w:r.w,u:r.w?units:"",r:r.r})),units);
+    return item;
+  });
+}
+VIEWS.myplan = () => {
+  const list=mywList();
+  if(!myPlanDraft)myPlanDraft={name:"",weeks:8,start:"this",activate:true,days:{}};
+  const d=myPlanDraft;
+  if(!list.length)return `<div class="stack myplan"><a class="btn sm ghost" href="#train/mine">${ic("chev",16)} My workouts</a><h1>Build my own plan</h1>
+    <div class="card stack"><p>A plan here is your own workouts on the days you train. Build at least one workout first.</p><a class="btn pri" href="#myworkout/new">New workout</a></div></div>`;
+  const opt=(v,label,cur)=>`<option value="${esc(v)}" ${cur===v?"selected":""}>${esc(label)}</option>`;
+  const chosen=MYPLAN_DAYS.filter(dow=>d.days[dow]&&list.some(w=>w.id===d.days[dow]));
+  return `<div class="stack myplan">
+    <a class="btn sm ghost" href="#train/mine">${ic("chev",16)} My workouts</a>
+    <h1>Build my own plan</h1>
+    <p class="small mute">Pick which of your workouts happens on each day. Every week repeats the same schedule; Coach can still review your progress and suggest heavier targets when you want.</p>
+    <label class="f">Plan name<input id="mpName" maxlength="60" value="${esc(d.name)}" placeholder="PPL, Upper/Lower, 5/3/1…" autocomplete="off"></label>
+    <div class="grid2"><label class="f">How many weeks<select id="mpWeeks">${[1,2,3,4,5,6,8,10,12,16,20,24,52].map(n=>opt(String(n),`${n} ${n===1?"week":"weeks"}`,String(d.weeks))).join("")}</select></label>
+      <label class="f">Starts<select id="mpStart">${opt("this","This week",d.start)}${opt("next","Next week",d.start)}</select></label></div>
+    <section class="card stack myplan-days" aria-label="Weekly schedule"><h2>Each week</h2>
+      ${MYPLAN_DAYS.map(dow=>`<label class="row between myplan-day"><span class="myplan-dow">${esc(DOWL[dow])}</span>
+        <select data-mp-day="${dow}" aria-label="Workout on ${esc(DOWL[dow])}">${opt("","Rest",d.days[dow]||"")}${list.map(w=>opt(w.id,w.name,d.days[dow]||"")).join("")}</select></label>`).join("")}
+      <p class="small mute" style="margin:0">${chosen.length?`${chosen.length} training ${chosen.length===1?"day":"days"} a week.`:"Choose a workout for at least one day."} Need a different workout? <a href="#myworkout/new">Build one</a>, then come back.</p>
+    </section>
+    <label class="row myplan-activate"><input type="checkbox" id="mpActivate" ${d.activate?"checked":""}> Make it my active plan</label>
+    <div class="row wrap"><button type="button" class="btn pri" id="mpSave">Save plan</button><a class="btn ghost" href="#train/mine">Cancel</a></div>
+  </div>`;
+};
+VIEWS.myplan.after = () => {
+  const root=$(".myplan"), d=myPlanDraft; if(!root||!d)return;
+  const read=()=>{d.name=$("#mpName",root)?.value||"";d.weeks=Number($("#mpWeeks",root)?.value||d.weeks);d.start=$("#mpStart",root)?.value||d.start;d.activate=!!$("#mpActivate",root)?.checked;
+    for(const sel of root.querySelectorAll("[data-mp-day]"))d.days[sel.dataset.mpDay]=sel.value;};
+  root.addEventListener("change",e=>{read();if(e.target.matches("[data-mp-day]"))render();});
+  const save=$("#mpSave",root); if(!save)return;
+  save.onclick=async()=>{
+    read();
+    const name=d.name.replace(/\s+/g," ").trim();
+    if(!name)return toast("Give the plan a name.");
+    if(Object.values(PROGS).some(p=>!p.archived&&p.name?.toLowerCase()===name.toLowerCase()))return toast("You already have a plan with that name.");
+    const list=mywList(), days=[];
+    for(const dow of MYPLAN_DAYS){const w=list.find(x=>x.id===d.days[dow]);if(w&&w.exercises.length)days.push({dow,name:w.name,items:myPlanItems(w)});}
+    if(!days.length)return toast("Choose a workout for at least one day.");
+    const weeks=Math.max(1,Math.min(52,d.weeks||8)), id=uid();
+    const blocks=[{name,note:"",weeks:Array.from({length:weeks},(_,i)=>i+1),days}];
+    const program={id,name,weeksTotal:weeks,source:"Built by you",desc:`${days.length} ${days.length===1?"session":"sessions"} per week`,blocks,original:JSON.parse(JSON.stringify(blocks)),revisions:[],createdAt:Date.now()};
+    save.disabled=true;
+    try{
+      await RWDB.put("programs",id,program);
+      const saved=await RWDB.get("programs",id);
+      if(!saved)throw Error("not saved");
+      PROGS[id]=saved;
+      if(d.activate){const monday=mondayOf(new Date());if(d.start==="next")monday.setDate(monday.getDate()+7);await activateProgram(id,ymd(monday));}
+      myPlanDraft=null;
+      toast(d.activate?`${name} is your plan now. Your previous plan and history are kept.`:`Saved ${name}. Activate it from Plans when you’re ready.`);
+      location.hash=d.activate?"#train":"#plan";
+    }catch{save.disabled=false;toast("Couldn’t save the plan. Try again.");}
+  };
 };
 VIEWS.session = () => {
   const s = SESS.find(x => x.id === routeArg()); if (!s) return `<div class="stack"><h1>Workout</h1><div class="card empty"><p>This workout isn’t here. It may have been deleted or moved in another window.</p><a class="btn" href="#history">Back to history</a></div></div>`;

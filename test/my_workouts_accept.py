@@ -105,6 +105,37 @@ async def main():
         await page.get_by_role("button", name="Save workout").click()
         await expect(mine).to_contain_text("Leg day")
         ok("a finished session saved as a workout")
+
+        # Build my own plan from the saved workouts: Push A on Monday and Thursday, Leg day on Tuesday, 6 weeks.
+        await page.locator(".myw-plan-card").get_by_role("link", name="Build my own plan").click()
+        await expect(page.get_by_role("heading", name="Build my own plan")).to_be_visible()
+        await page.get_by_label("Plan name").fill("My PPL")
+        await page.get_by_label("How many weeks").select_option("6")
+        await page.get_by_label("Workout on Monday").select_option(label="Push A")
+        await page.get_by_label("Workout on Tuesday").select_option(label="Leg day")
+        await page.get_by_label("Workout on Thursday").select_option(label="Push A")
+        await expect(page.locator(".myplan-days")).to_contain_text("3 training days a week")
+        await page.get_by_role("button", name="Save plan").click()
+        await expect(page).to_have_url(BASE + "/#train")
+        plan = json.loads(await page.evaluate("()=>JSON.stringify(window.__rw.state.PROGS?.[window.__rw.state.S.activeProgramId]||null)"))
+        assert plan and plan["name"] == "My PPL" and plan["weeksTotal"] == 6, plan and plan.get("name")
+        days = plan["blocks"][0]["days"]
+        assert [(d["dow"], d["name"]) for d in days] == [(1, "Push A"), (2, "Leg day"), (4, "Push A")], days
+        b = days[0]["items"][0]
+        assert b["exId"] == "barbell-bench-press" and b["sets"] == 4 and b["rest"] == 180, b
+        assert [r["w"] for r in b["setTargets"]["rows"]] == ["135", "185", "", "185"], b.get("setTargets")
+        sched = page.locator(".train-schedule")
+        await expect(sched).to_contain_text("Push A"); await expect(sched).to_contain_text("Leg day")
+        ok("built my own 6-week plan from saved workouts; it's the active plan with the sets and weights carried over")
+        await sched.locator('[data-act="startDay"][data-dow="1"]').click()
+        sh = page.locator("#sheet")
+        await expect(sh).to_contain_text("Quick check-in")
+        await sh.locator("#rcSkip").click()
+        await page.wait_for_function("()=>!!window.__rw?.state.ACTIVE")
+        act = json.loads(await page.evaluate("()=>JSON.stringify(window.__rw.state.ACTIVE)"))
+        b = act["exercises"][0]
+        assert [(x["t"], x["w"], x["r"]) for x in b["sets"]] == [("w","135","10"),("n","185","8"),("n","",""),("n","185","8")], b["sets"]
+        ok("starting Monday from the plan fills in the same sets and weights")
         assert not errors, errors
         await browser.close()
 
