@@ -371,7 +371,114 @@
     return Array.from({length: count}, (_, i) => ({machine: machines[i], minutes: base + (i < extra ? 1 : 0)}));
   }
 
-  const api = {review, programIssues, progressionNote, progressionSummary, AREA_GROUPS, score, explainItem, explainPlan, doseNote, splitCardio, minutesOf, isSteady, isInterval};
+  /* ---- The trainer's check on anything Coach builds or changes (owner, 2026-12-28) ----
+     coachReview(before, after, cfg, ctx) → [{key, text, tryInstead:[names]}]: what this change made worse, judged the way
+     a trainer would look at the finished week. Problems the plan already had aren't blamed on the change.
+     ctx: {lookup, candidates:[library exercises the person can do], days:[weekdays changed], named:Set(ids they asked
+     for by name), careful:Set(ids that hurt or are kept out), estMinutes, brandNew}. Volume figures follow the 2026 ACSM
+     position stand (hypertrophy: about 10 or more weekly sets a muscle; strength: heavy work, each lift twice a week). */
+  const working = blocks => (blocks || []).map(b => ({...b, days: (b.days || []).map(d => ({...d, items: (d.items || []).map(i => i.kind === "main" || i.kind === "acc" || i.kind === "accessory" ? {...i, kind: "strength", main: i.kind === "main"} : i)}))}));
+  const heavy = reps => { const n = String(reps || "").match(/\d+/); return !!n && !/s\b|min/.test(String(reps)) && Number(n[0]) <= 6; };
+  // The library files a dip with flat presses and every fly together; on the floor they are different work.
+  const ANGLE = {"chest-dip":"dip", "weighted-dip":"dip", "low-to-high-cable-fly":"fly-up", "incline-dumbbell-fly":"fly-up", "high-to-low-cable-fly":"fly-down"};
+  const angleOf = x => x ? ANGLE[x.id] || x.p : null;
+  function coachReview(before, after, cfg = {}, ctx = {}) {
+    const lookup = ctx.lookup || (() => null), named = ctx.named || new Set(), careful = ctx.careful || new Set();
+    const was = working(before), now = working(after), out = [], had = new Set();
+    const lifts = d => (d?.items || []).filter(i => i.kind === "strength");
+    const block = now.find(b => (b.days || []).length) || {days: []}, days = (block.days || []);
+    const oldDays = (was.find(b => (b.weeks || []).some(w => (block.weeks || []).includes(w))) || was[0] || {days: []}).days || [];
+    const inWeek = new Set(days.flatMap(d => lifts(d).map(i => i.exId)));
+    const instead = (x, day) => {
+      if (!x) return [];
+      const others = lifts(day).filter(i => i.exId !== x.id).map(i => lookup(i.exId)), used = new Set(others.map(y => FAMILY(y?.p))), angles = new Set(others.map(angleOf));
+      const open = (ctx.candidates || []).filter(y => y.id !== x.id && !inWeek.has(y.id) && !careful.has(y.id) && (y.p !== "plyo" || x.p === "plyo")), same = open.filter(y => y.m === x.m);
+      const pool = same.length >= 3 ? same : open.filter(y => y.m === x.m || AREA_OF[y.p] && AREA_OF[y.p] === AREA_OF[x.p]);
+      // Compounds stay compounds where possible, and a movement the day doesn't have yet comes first.
+      const rank = y => (angles.has(angleOf(y)) ? 4 : used.has(FAMILY(y.p)) && angleOf(y) === y.p ? 2 : 0) + (COMPOUND.includes(y.p) === COMPOUND.includes(x.p) ? 0 : 1);
+      return [...pool].sort((a, b) => rank(a) - rank(b)).filter((y, i, all) => all.slice(0, i).filter(z => angleOf(z) === angleOf(y)).length < 2).slice(0, 5).map(y => y.n);
+    };
+    const add = (key, text, tryInstead = []) => { if (!had.has(key) && out.length < 8) { had.add(key); out.push({key, text, tryInstead}); } };
+    for (const day of days) {
+      if (ctx.days && !ctx.days.includes(day.dow)) continue;
+      const name = day.name || "That day", old = oldDays.find(d => d.dow === day.dow), oldIds = lifts(old).map(i => i.exId), mine = lifts(day);
+      const fresh = mine.filter((i, k) => !oldIds.includes(i.exId) || mine.findIndex(j => j.exId === i.exId) !== k);
+      const elsewhere = id => days.filter(d => d !== day && lifts(d).some(i => i.exId === id));
+      for (const item of fresh) {
+        const x = lookup(item.exId); if (!x) continue;
+        if (careful.has(item.exId)) add(`careful-${item.exId}`, `${x.n} has hurt or been kept out before. Choose something that trains the same muscle without it.`, instead(x, day));
+        if (mine.filter(i => i.exId === item.exId).length > 1) { add(`twice-${day.dow}-${item.exId}`, `${x.n} is already in ${name}. Adding it again isn't a new exercise; pick a different one or change its sets.`, instead(x, day)); continue; }
+        const other = elsewhere(item.exId);
+        if (other.length && !ctx.brandNew && !named.has(item.exId)) add(`again-${item.exId}`, `${x.n} is already in this plan on ${other.map(d => d.name || "another day").join(" and ")}. Unless repeating it is the point, choose one the plan doesn't have.`, instead(x, day));
+        const twins = mine.filter(i => i !== item && angleOf(lookup(i.exId)) === angleOf(x) && lookup(i.exId)?.m === x.m);
+        // A day for one muscle: an addition for something else is probably not the "more" they meant.
+        const dayFor = lifts(old).length >= 3 && new Set(lifts(old).map(i => lookup(i.exId)?.m)).size === 1 ? lookup(lifts(old)[0].exId) : null;
+        if (dayFor && x.m !== dayFor.m && mine.length > lifts(old).length && !named.has(item.exId)) add(`other-${day.dow}-${x.id}`, `${name} is a ${dayFor.m} day and ${x.n} trains ${x.m}. If they wanted more ${dayFor.m} work, choose a ${dayFor.m} exercise.`, instead(dayFor, day));
+        if (twins.length && !REPEAT_OK.includes(x.p) && !named.has(item.exId) && (twins.length > 1 || instead(x, day).some(n => (ctx.candidates || []).find(y => y.n === n)?.p !== x.p)))
+          add(`twin-${day.dow}-${x.id}`, `${x.n} is nearly the same movement as ${list(twins.map(i => lookup(i.exId).n))} in ${name}. A different angle or movement for the same muscle does more.`, instead(x, day));
+      }
+      const byMuscle = new Map(); for (const i of mine) { const m = lookup(i.exId)?.m; if (m) byMuscle.set(m, (byMuscle.get(m) || 0) + (Number(i.sets) || 0)); }
+      const oldSets = m => lifts(old).filter(i => lookup(i.exId)?.m === m).reduce((t, i) => t + (Number(i.sets) || 0), 0);
+      for (const [m, n] of byMuscle) if (n > 14 && n > oldSets(m)) add(`session-${day.dow}-${m}`, `${name} has ${n} hard sets for ${m}. Past about 11 in one workout, extra sets add little; move some to another day or trim them.`);
+      const firstSmall = mine.findIndex(i => !COMPOUND.includes(lookup(i.exId)?.p) && !REPEAT_OK.includes(lookup(i.exId)?.p)), lastBig = mine.map(i => i.main && COMPOUND.includes(lookup(i.exId)?.p)).lastIndexOf(true);
+      if (firstSmall >= 0 && firstSmall < lastBig && !mine[firstSmall].group && (fresh.includes(mine[firstSmall]) || fresh.includes(mine[lastBig]))) add(`order-${day.dow}`, `${name} puts ${lookup(mine[firstSmall].exId).n} before the main lift ${lookup(mine[lastBig].exId).n}. Main lifts go first, while they're fresh.`);
+      const limit = Number(cfg.minutes) || 0, took = ctx.estMinutes?.(day) || 0, before_ = old ? ctx.estMinutes?.(old) || 0 : 0;
+      if (limit && took > limit * 1.15 && took > before_) add(`time-${day.dow}`, `${name} would take about ${Math.round(took)} minutes; they have ${limit}.`);
+    }
+    // The finished week, for a new plan or whatever this change newly caused.
+    const ctx2 = {lookup, eligible: new Set((ctx.candidates || []).map(x => x.id))}, prior = new Set(was.length ? programIssues(was, cfg, ctx2).map(i => i.key) : []);
+    for (const i of programIssues([block], cfg, ctx2)) if (!prior.has(i.key) && (i.level === "hard" || ctx.brandNew) && !/^(?:repeat-|name-|low-volume)/.test(i.key)) add(i.key, i.text);
+    // A plan they dictated is theirs; the week is judged only when Coach chose what goes in it.
+    const chosen = days.flatMap(lifts), dictated = chosen.length > 0 && chosen.filter(i => named.has(i.exId)).length >= chosen.length / 2;
+    if (ctx.brandNew && !dictated) {
+      const liftDays = days.filter(d => lifts(d).length >= 2), all = days.flatMap(lifts);
+      const {sets} = weekTotals(block, lookup);
+      if (liftDays.length >= 3 && ["strength", "powerlifting"].includes(cfg.goal) && !all.some(i => i.main && heavy(i.reps)))
+        add("goal-heavy", "The goal is strength, but no main lift is heavy. Strength comes mostly from sets at about 80% of max or more, roughly 1 to 8 reps, on the big lifts.");
+      const target = ["new", "returning"].includes(cfg.experience) ? 6 : 10;
+      if (liftDays.length >= 3 && ["muscle", "bodybuilding"].includes(cfg.goal)) for (const [area, label] of Object.entries(AREA_LABEL)) {
+        const n = all.filter(i => AREA_OF[lookup(i.exId)?.p] === area).reduce((t, i) => t + (Number(i.sets) || 0), 0);
+        if (n < target) add(`goal-volume-${area}`, `The goal is muscle, and ${label.toLowerCase()} would get ${n} hard sets a week. Aim for about ${target} or more.`);
+      }
+      if (liftDays.length >= 2 && ["strength", "muscle", "bodybuilding", "powerlifting", "general"].includes(cfg.goal)) {
+        if (sets.push >= 6 && sets.pull < sets.push * 0.6) add("balance", `Pressing gets ${sets.push} sets and pulling ${sets.pull}. Bring rows and pulldowns close to the pressing.`);
+        if (sets.strength >= 12 && !sets.lower) add("lower", "There's no lower-body work in this plan. Leave it out only if they asked for that.");
+      }
+    }
+    return out;
+  }
+  /* What Coach should know about programming, kept short enough to send every time. Goal lines come from the person's goal. */
+  const GOAL_DOSE = {
+    strength: "Goal is strength: main lifts at about 80% of max or more (RPE 7–9, roughly 1–6 reps), 2–4 hard sets each, each main lift or its close variation about twice a week, 2–4 minutes of rest; accessories 6–12 reps for the muscles that limit those lifts.",
+    muscle: "Goal is muscle: about 10 or more hard sets per muscle a week (6 or so is plenty for a beginner), usually split over two days, mostly 6–15 reps finished 1–3 reps short of failure. Load matters less than hard sets; use 60–120 seconds on small lifts and longer on big ones.",
+    fatloss: "Goal is fat loss: food does most of it. Keep lifting heavy enough to hold muscle (each muscle twice a week, 6–12 reps) and add cardio they can repeat week after week.",
+    conditioning: "Goal is endurance: mostly easy, conversational cardio, one or two hard sessions a week, small weekly increases, and two short full-body lifting days.",
+    general: "Goal is general fitness: two or three full-body or upper/lower days covering squat, hinge, push, pull and core, plus regular moderate cardio.",
+  };
+  function coachStandard(cfg = {}) {
+    const goal = GOAL_DOSE[{powerlifting: "strength", bodybuilding: "muscle", consistency: "general"}[cfg.goal] || cfg.goal] || GOAL_DOSE.general;
+    return `How you program (work like an experienced, certified strength coach, never fill slots): decide what the session or week is for, then give every exercise a job toward that goal that no other exercise there already does. Before choosing one, look at what the plan already has: a replacement is a new exercise for the same muscle and purpose, never one already in the plan unless they ask for it.
+${goal}
+Selection: start with one or two big lifts that suit their equipment and history, then cover angles the big lifts miss (for chest: a flat press, an incline press, then a fly, not three flat presses), then small muscles. Match rows and pulldowns to pressing. Balance knee and hip work. Swap out what stalled for months or hurt; keep what is progressing. Prefer lifts they can load in small steps and repeat well.
+Order and recovery: warm-up, main lift, second compound, isolation, then cardio. Leave about 48 hours before training a muscle hard again. Past roughly 11 hard sets for a muscle in one workout, move work to another day.
+Progress: give accessories a rep range (such as 8–12): the app raises the load once they reach the top of it with reps to spare. Change exercises when there's a reason, not every week. A lighter week helps when fatigue builds, about every 4 to 8 weeks for experienced lifters. Training to failure and fancy set styles are optional tools for time or variety, not magic.
+Fit the plan to the days and minutes they really train. Say in one or two sentences why the plan suits them.`;
+  }
+  /* The week in numbers, so Coach sees gaps and excess before changing anything. */
+  function weekAtAGlance(block, lookup, estMinutes) {
+    const [b] = working([block || {}]); if (!b?.days?.length) return "";
+    const {muscles, sets} = weekTotals(b, lookup);
+    return `Weekly hard sets: ${[...muscles].sort((x, y) => y[1] - x[1]).map(([m, n]) => `${m} ${n}`).join(", ") || "none"}. Pressing ${sets.push}, pulling ${sets.pull}, lower body ${sets.lower}.${estMinutes ? ` Estimated minutes: ${b.days.map(d => `${d.name} ${Math.round(estMinutes(d))}`).join(", ")}.` : ""}`;
+  }
+  /* Library names grouped by what they train, so a choice is made by purpose and not from a flat list of names. */
+  const MENU = {hpush: "Chest, flat press", ipush: "Chest, incline press", fly: "Chest, fly", hpull: "Back, row", vpull: "Back, pulldown or pull-up", vpush: "Shoulders, overhead press", latraise: "Side delts", reardelt: "Rear delts", shrug: "Traps",
+    squat: "Quads, squat", legpress: "Quads, leg press", lunge: "Legs, lunge or split squat", legext: "Quads, isolation", hinge: "Hamstrings and glutes, hinge", hamcurl: "Hamstrings, curl", glute: "Glutes", calf: "Calves", biceps: "Biceps", triceps: "Triceps", forearm: "Forearms", core: "Core, bracing", flexion: "Core, crunch", carry: "Carries", cardio: "Cardio", plyo: "Power and jumps", olympic: "Olympic lifts", mobility: "Mobility"};
+  function exerciseMenu(candidates, inPlan = new Set(), perGroup = 12) {
+    const groups = new Map(); for (const x of candidates || []) if (!inPlan.has(x.id)) groups.set(x.p || "other", [...(groups.get(x.p || "other") || []), x.n]);
+    return Object.keys(MENU).filter(p => groups.has(p)).map(p => `${MENU[p]}: ${groups.get(p).slice(0, perGroup).join("; ")}`).join("\n");
+  }
+
+  const api = {angleOf, review, coachReview, coachStandard, weekAtAGlance, exerciseMenu, programIssues, progressionNote, progressionSummary, AREA_GROUPS, score, explainItem, explainPlan, doseNote, splitCardio, minutesOf, isSteady, isInterval};
   if (typeof module === "object" && module.exports) module.exports = api;
   else root.RWBuilderQuality = api;
 }(typeof window !== "undefined" ? window : globalThis));

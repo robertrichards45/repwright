@@ -7,6 +7,10 @@ export type StoreKitProduct = {
   displayName: string;
   displayPrice: string;
   description: string;
+  periodUnit?: string;
+  periodValue?: number;
+  trialUnit?: string;
+  trialValue?: number;
 };
 
 export type StoreKitPurchaseResult = {
@@ -22,16 +26,19 @@ export type StoreKitPurchaseResult = {
 
 type StoreKitModule = {
   loadProducts(ids: string[]): Promise<StoreKitProduct[]>;
-  purchase(productId: string): Promise<StoreKitPurchaseResult>;
+  purchase(productId: string, accountToken: string): Promise<StoreKitPurchaseResult>;
+  finishTransaction(transactionId: string): Promise<boolean>;
   restorePurchases(): Promise<StoreKitPurchaseResult[]>;
+  pendingTransactions(): Promise<StoreKitPurchaseResult[]>;
   currentEntitlements(): Promise<StoreKitPurchaseResult[]>;
+  addListener(name: 'onTransactionUpdate', listener: (event: StoreKitPurchaseResult) => void): { remove(): void };
 };
 
 const storeKit = requireOptionalNativeModule<StoreKitModule>('BeyondRepStoreKit');
 export const nativeStoreKitAvailable = !!storeKit;
 
+// Essential is free and has no App Store product.
 export const DEFAULT_PRODUCT_IDS = [
-  'com.beyondrep.essential.monthly',
   'com.beyondrep.pro.monthly',
   'com.beyondrep.pro.annual',
   'com.beyondrep.elite.monthly',
@@ -39,7 +46,7 @@ export const DEFAULT_PRODUCT_IDS = [
 ];
 
 export async function loadSubscriptionProducts(ids: string[] = DEFAULT_PRODUCT_IDS): Promise<StoreKitProduct[]> {
-  if (!storeKit?.loadProducts) return [];
+  if (!storeKit) return [];
   try {
     return await storeKit.loadProducts(ids);
   } catch {
@@ -47,20 +54,35 @@ export async function loadSubscriptionProducts(ids: string[] = DEFAULT_PRODUCT_I
   }
 }
 
-export async function purchaseSubscription(productId: string): Promise<StoreKitPurchaseResult> {
-  if (!storeKit?.purchase) return { status: 'failed', error: 'Native StoreKit is unavailable in this build.' };
+export async function purchaseSubscription(productId: string, accountToken: string): Promise<StoreKitPurchaseResult> {
+  if (!storeKit) return { status: 'failed', error: 'Native StoreKit is unavailable in this build.' };
   try {
-    return await storeKit.purchase(productId);
+    return await storeKit.purchase(productId, accountToken);
   } catch (e: any) {
     return { status: 'failed', error: String(e?.message || 'Purchase failed.') };
   }
 }
 
-export async function restoreSubscriptions(): Promise<StoreKitPurchaseResult[]> {
-  if (!storeKit?.restorePurchases) return [];
+// Only after the server has saved the access this transaction pays for.
+export async function finishSubscription(transactionId: string): Promise<boolean> {
+  try { return (await storeKit?.finishTransaction(transactionId)) === true; } catch { return false; }
+}
+
+export async function restoreSubscriptions(): Promise<{ ok: boolean; transactions: StoreKitPurchaseResult[] }> {
+  if (!storeKit) return { ok: false, transactions: [] };
   try {
-    return await storeKit.restorePurchases();
+    return { ok: true, transactions: await storeKit.restorePurchases() };
   } catch {
-    return [];
+    return { ok: false, transactions: [] };
   }
+}
+
+export async function pendingSubscriptions(): Promise<StoreKitPurchaseResult[]> {
+  try { return (await storeKit?.pendingTransactions()) ?? []; } catch { return []; }
+}
+
+export function onSubscriptionUpdate(listener: (result: StoreKitPurchaseResult) => void): () => void {
+  if (!storeKit) return () => {};
+  const sub = storeKit.addListener('onTransactionUpdate', listener);
+  return () => sub.remove();
 }

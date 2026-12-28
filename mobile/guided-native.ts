@@ -4,6 +4,7 @@ import { File, Paths } from 'expo-file-system';
 import { ExpoSpeechRecognitionModule as recognition } from 'expo-speech-recognition';
 
 import { coachWakePhrase, matchesCoachWake, parseCoachWake, WAKE_COOLDOWN_MS } from './coach-wake';
+import { nativeAudioAvailable, audioPlay, audioPlayFile, audioSpeak, audioStop, audioTone, audioBusy } from './music-native';
 
 type ListenResult = { text: string } | { notice: string };
 type NativeAudioState = 'idle' | 'wake' | 'listen' | 'cue' | 'interrupted';
@@ -148,6 +149,8 @@ export async function listenForCoachWake(
       recognition.addListener('result', event => {
         const result = event?.results?.[0];
         if (!result || finished) return;
+        // Coach's own voice or a timer tone isn't the person saying the wake phrase.
+        if (nativeAudioAvailable && audioBusy()) return;
         clearTimeout(interimWake);
         const isFinal = event.isFinal === true;
         if (typeof parseCoachWake === 'function') {
@@ -315,6 +318,10 @@ export async function listenOnce(dispatch: (result: ListenResult) => void, prese
 // lowered while it plays and comes back after. Ignores the silent switch, unlike a notification sound.
 export async function playCoachSoundFile(path: string) {
   if (stopListening || typeof path !== 'string' || !/\/Library\/Sounds\/coach-[A-Za-z0-9-]{1,60}\.caf$/.test(path)) return false;
+  if (nativeAudioAvailable) {
+    void playNativeClip(() => audioPlayFile(path, true), true);
+    return true;
+  }
   stopCoachWake();
   wakeNextAt = Date.now() + 1800;
   stopGuidedPlayback();
@@ -353,6 +360,10 @@ export async function playGuidedCue(base64: string, format: 'mp3' | 'wav' = 'mp3
     !/^[A-Za-z0-9+/]+={0,2}$/.test(base64) ||
     base64.length > (format === 'wav' ? 3000000 : 1400000)
   ) {
+    return;
+  }
+  if (nativeAudioAvailable) {
+    await playNativeClip(() => audioPlay(base64, true), true);
     return;
   }
   stopCoachWake();
@@ -408,4 +419,46 @@ export async function playGuidedCue(base64: string, format: 'mp3' | 'wav' = 'mp3
   } catch {
     cleanup();
   }
+}
+
+// Native playback in the app's one audio session (owner report 2026-12-28: music still cutting out). No audio
+// session category change. While other music is lowered for Coach's voice, the wake microphone pauses (lowering and
+// restoring the music needs the session briefly to itself); tones play over everything without lowering it.
+async function playNativeClip(play: () => Promise<boolean>, duck: boolean): Promise<boolean> {
+  if (stopListening) return false;
+  if (duck) {
+    stopCoachWake();
+    wakeNextAt = Date.now() + 1800;
+  }
+  stopGuidedPlayback();
+  const id = playbackId;
+  let stopped = false;
+  const cleanup = () => {
+    if (stopPlayer === mine) stopPlayer = undefined;
+    if (audioState === 'cue') audioState = 'idle';
+  };
+  const mine = () => { stopped = true; void audioStop(); cleanup(); };
+  stopPlayer = mine;
+  if (duck) audioState = 'cue';
+  try {
+    const ok = await play();
+    return ok && !stopped && id === playbackId;
+  } finally {
+    if (stopPlayer === mine) cleanup();
+    if (duck) wakeNextAt = Math.max(wakeNextAt, Date.now() + 400);
+  }
+}
+
+export function playCoachClip(base64: string, duck = true) {
+  return playNativeClip(() => audioPlay(base64, duck), duck);
+}
+
+export function playCoachTone(frequency: unknown, seconds: unknown, volume: unknown) {
+  // A tone never takes the microphone or another sound away.
+  if (stopListening || stopPlayer) return Promise.resolve(false);
+  return audioTone(frequency, seconds, volume);
+}
+
+export function speakCoachText(text: unknown, voice: unknown, rate: unknown, pitch: unknown, volume: unknown, duck = true) {
+  return playNativeClip(() => audioSpeak(text, voice, rate, pitch, volume, duck), duck);
 }

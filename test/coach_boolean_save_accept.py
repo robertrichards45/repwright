@@ -8,7 +8,8 @@ BASE = os.environ.get("RW_BASE", os.environ.get("REPWRIGHT_TEST_URL", "http://12
 REQUEST = "Add three 10-minute steady ride blocks plus 15 minutes of intervals to tomorrow's cardio session"
 OPS = [
     {"op":"add","exercise":"Spin bike — steady","minutes":10,"count":3},
-    {"op":"add","exercise":"Spin bike — intervals","minutes":15},
+    # Interval times are never filled in by the app (owner, 2026-12-24); Coach sends the times it was given or asked for.
+    {"op":"add","exercise":"Spin bike — intervals","minutes":15,"workSeconds":30,"recoverySeconds":60},
 ]
 SEED = """async()=>{
  const s=await RWDB.get('kv','state')||window.__rw.state.S;

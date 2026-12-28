@@ -618,3 +618,24 @@ Owner decision: no new phrase-dependent conversational routing. Read [NATURAL_LA
 ## 2026-12-23 — Claude: plan changes (yearly plans, free Coach taste, Elite = live voice, live voice cap)
 - Owner-approved plans: Pro $9.99/mo or $59.99/yr (7-day trial set on the App Store product), Elite $19.99/mo or $119.99/yr. `public/subscriptions.js` copy and the Subscription screen (yearly buttons first) updated; product IDs already existed in `subscription-verifier.js` and `mobile/storekit-native.ts`.
 - New `plan-limits.js` (server): Essential gets 5 Coach messages a week (`/api/ai` task coach, `/api/watch-coach`); live voice (`/api/live-coach`) is Elite only, 60 sessions a month. Checked before the AI request is admitted (HTTP 402 with a plain message), counted only when the request was billed. **Enforced only with `RW_PURCHASES_OPEN=1`** — the free beta stays unlimited (owner decision 2026-12-22). The per-person monthly AI spending cap still applies on top. Usage file: `RW_PLAN_USAGE_FILE` or `plan-usage.json` in the diagnostics dir. Codex (backend): FYI; Dot (live voice): sessions are counted at start, the call itself is unchanged.
+
+## 2026-12-28 — Claude: Coach progress questions and the strip past the page end (owner screenshots)
+- `coach_analyze`: the model sends every optional field blank (0, "", empty `decision`). Blank numbers failed validation, and the empty decision made a read count as an action ("On it." + "availableMinutes must be…"). `cleanAnalyzeArgs` drops fields that weren't given or belong to another mode. Coach PRs #1231, #1283, #1284: please keep it when merging.
+- Tool refusals that name code fields are no longer shown to the athlete (`coachPlainToolError`).
+- "How am I doing so far?" with no workout open goes to the AI. During a workout it still gives the on-device count.
+- `public/viewport-settle.js`: after the iPhone keyboard closes, a page left scrolled past its end returns to it. The grain layer no longer uses opacity/blend, which iOS dropped in that strip (solid gray static). Not reproducible in Chromium; needs a check on the owner's iPhone Duo.
+
+## 2026-12-28 — Claude: password reset for email accounts (recovery code, no email service)
+- Creating an email account shows a one-time recovery code. "Forgot your password?" takes email + code + new password, signs out every device and issues a new code. Settings-side: What Coach knows about me → Account sync → Recovery code (asks for the password).
+- `recovery_codes` table (hash only, removed with the account). Eight wrong tries per email in 15 minutes; guessing codes never blocks normal sign-in.
+- Accounts made before this have no code until the person makes one. Apple-only accounts don't need one.
+
+## 2026-12-28 — Claude: automated customer test now has data; fixed test port moved
+- `autonomous-virtual-customers.js` gave the Coach under test no workouts, runs, food or memory, so it could only ask, and each question was filed as a "Coach capability gap" issue. It now gets one made-up athlete's records, and the evaluator sees the same records.
+- This test still uses a stand-in prompt, not the app's real Coach instructions or tools. Treat its reports as hints.
+- `durable-entitlement-failure-recovery` used ports 36210-36212, which Linux also hands out to outgoing connections, so it could randomly fail to start its server. Moved to 21210-21212.
+
+## 2026-12-28 — Claude: last push to #1294 before merge (owner approved)
+- Brought in main (#1286). App Store receipts now also need a P-256 (ES256) signing key.
+- A failed Coach step no longer asks the athlete to reword; it says nothing changed. AI recovery of failed tool calls is #1283's work.
+- Known gap for later: Coach can't yet create, rename or remove custom meals (#1287).

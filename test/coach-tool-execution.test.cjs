@@ -961,8 +961,11 @@ test('nutrition numbers and targets out of range are refused with the reason, ne
   assert.equal(t.ok,false);assert.match(t.error,/calGoal must be a number from 500 to 10000/);
   assert.equal(v({action:'set_targets',calGoal:2200,proteinGoal:150}).call.calGoal,2200);
   assert.equal(v({action:'log_entry',foodName:'Shake',calories:'lots'}).ok,false);
-  assert.equal(v({action:'log_entry',foodName:'Shake',calories:300,meal:'Breakfast'}).call.meal,'breakfast');
-  assert.match(v({action:'log_entry',foodName:'Shake',calories:300,meal:'brunch'}).error,/brunch/);
+  // Meals can be the person's own (#1287, e.g. "Brunch"), so the meal name is passed through as said and checked by
+  // the app against their meal list, which refuses an unknown one with the list (test/coach-custom-meals-and-tool-repair).
+  assert.equal(v({action:'log_entry',foodName:'Shake',calories:300,meal:'Breakfast'}).call.meal,'Breakfast');
+  assert.equal(v({action:'log_entry',foodName:'Shake',calories:300,meal:'Brunch'}).call.meal,'Brunch');
+  assert.equal(v({action:'log_entry',foodName:'Shake',calories:300,meal:'x'.repeat(80)}).call.meal.length<=30,true);
 });
 
 test('profile days, session length and units outside their range are refused, never dropped',()=>{

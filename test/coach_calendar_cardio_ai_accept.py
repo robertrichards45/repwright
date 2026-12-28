@@ -8,7 +8,9 @@ BASE = os.environ.get("RW_BASE", os.environ.get("REPWRIGHT_TEST_URL", "http://12
 REQUEST = "Add three 10-minute steady ride blocks plus 15 minutes of intervals to tomorrow's cardio session"
 OPS = [
     {"op":"add","exercise":"Spin bike — steady","minutes":10,"count":3},
-    {"op":"add","exercise":"Spin bike — intervals","minutes":15},
+    # Owner direction 2026-12-24: interval times are never filled in by the app. Coach asks for the hard and easy
+    # times when they weren't said; this is the call it makes once they're known (15 min of 30 s hard / 60 s easy).
+    {"op":"add","exercise":"Spin bike — intervals","minutes":15,"workSeconds":30,"recoverySeconds":60},
 ]
 SEED = """async()=>{
  const s=await RWDB.get('kv','state')||window.__rw.state.S;
@@ -68,7 +70,7 @@ async def run_case(structured):
         state["ops"]=OPS
         review=await send()
         await expect(review).to_contain_text("Tomorrow only",ignore_case=True)
-        await expect(review).to_contain_text("intervals 15 min")
+        await expect(review).to_contain_text("intervals 10 × 30 s hard")
         assert await read()==before
         await review.locator("[data-act=coachChangeConfirm]").click()
         undo=page.locator("[data-act=coachChangeUndo]")

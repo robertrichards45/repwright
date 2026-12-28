@@ -5,7 +5,15 @@ import MusicKit
 import UIKit
 
 // Like Alice, use the system player; no streaming API key and no external navigation.
-// Do not activate or reconfigure AVAudioSession here. Coach owns microphone routing.
+//
+// Audio session ownership (owner report 2026-12-28: music still cutting out). The phone has ONE audio session for the
+// whole app. Before this, four parts of BeyondRep set it in turn: the wake/dictation microphone (playAndRecord), the
+// Coach cue player (playback), the web page's own sounds (WebKit: ambient, media playback, or a video-chat mode) and
+// the rest sound. Every switch between them made iOS reconfigure the audio hardware, which is the skip or drop you
+// hear in Apple Music or Spotify, and each switch also looked like a "route change" that restarted the microphone,
+// which switched again. CoachAudio below now owns the session: one configuration (play and record, mixed with other
+// apps, AirPods kept in music quality) that never changes category. Coach's voice, timer tones and the phone voice
+// all play here; the web page plays nothing itself in this app.
 public class BeyondRepMusicModule: Module {
   private var player: MPMusicPlayerController { MPMusicPlayerController.systemMusicPlayer }
   private var otherAudioObserver: NSObjectProtocol?
@@ -88,6 +96,40 @@ public class BeyondRepMusicModule: Module {
       job.queue.asyncAfter(deadline: .now() + 6) { job.finish(false) }
     }.runOnQueue(.main)
 
+    // CoachAudio: the one place the audio session is set (see the note at the top of this file).
+    Function("audioAvailable") { () -> Bool in true }
+    AsyncFunction("audioPrepare") { () -> Bool in CoachAudio.shared.ensure() }.runOnQueue(.main)
+    Function("audioBusy") { () -> Bool in CoachAudio.shared.busy }
+    AsyncFunction("audioStop") { () in CoachAudio.shared.stop() }.runOnQueue(.main)
+    // A Coach clip (base64 mp3 or wav). duck: other apps' music is lowered while it plays and comes back after.
+    // Resolves when it finishes (true) or is stopped or fails (false).
+    AsyncFunction("audioPlay") { (base64: String, duck: Bool, promise: Promise) in
+      guard base64.count <= 4_000_000, let data = Data(base64Encoded: base64) else { promise.resolve(false); return }
+      CoachAudio.shared.play(data: data, duck: duck) { promise.resolve($0) }
+    }.runOnQueue(.main)
+    // A sound file already on the phone (Coach's rest-over line in Library/Sounds).
+    AsyncFunction("audioPlayFile") { (path: String, duck: Bool, promise: Promise) in
+      guard path.range(of: "/Library/Sounds/coach-[A-Za-z0-9-]{1,60}\\.caf$", options: .regularExpression) != nil,
+            let data = FileManager.default.contents(atPath: path.hasPrefix("file://") ? String(path.dropFirst(7)) : path) else {
+        promise.resolve(false); return
+      }
+      CoachAudio.shared.play(data: data, duck: duck) { promise.resolve($0) }
+    }.runOnQueue(.main)
+    // A short timer tone, mixed with the music (never lowers or stops it).
+    AsyncFunction("audioTone") { (frequency: Double, seconds: Double, volume: Double, promise: Promise) in
+      CoachAudio.shared.tone(frequency: frequency, seconds: seconds, volume: volume) { promise.resolve($0) }
+    }.runOnQueue(.main)
+    // The phone voice (what the web page's speech used to do), in the same session.
+    AsyncFunction("audioSpeak") { (text: String, voice: String, rate: Double, pitch: Double, volume: Double, duck: Bool, promise: Promise) in
+      CoachAudio.shared.speak(text: text, voice: voice, rate: rate, pitch: pitch, volume: volume, duck: duck) { promise.resolve($0) }
+    }.runOnQueue(.main)
+
+    OnCreate {
+      NotificationCenter.default.addObserver(forName: AVAudioSession.mediaServicesWereResetNotification, object: nil, queue: .main) { _ in
+        CoachAudio.shared.ensure()
+      }
+    }
+
     Events("onOtherAudio", "onAudioRouteChange", "onAudioInterruption")
     OnStartObserving {
       if self.otherAudioObserver == nil {
@@ -119,6 +161,11 @@ public class BeyondRepMusicModule: Module {
           case .override: reasonLabel = "override"
           default: reasonLabel = "other"
           }
+          // Our own session changes (ducking for Coach's voice, the microphone starting) post "category change" and
+          // "override". They're not a headphone change; telling the web app made it restart the wake microphone,
+          // which changed the session again (a loop that cut the music). Only real device changes go on.
+          if reason == .categoryChange || reason == .override || reason == .routeConfigurationChange { return }
+          if reason == .newDeviceAvailable || reason == .oldDeviceUnavailable { CoachAudio.shared.ensure() }
           self?.sendEvent("onAudioRouteChange", ["reason": reasonLabel, "hasBluetooth": hasBluetooth, "outputPort": port])
         }
       }
@@ -130,6 +177,7 @@ public class BeyondRepMusicModule: Module {
                 let type = AVAudioSession.InterruptionType(rawValue: rawType) else { return }
           let rawOpts = note.userInfo?[AVAudioSessionInterruptionOptionKey] as? UInt ?? 0
           let shouldResume = AVAudioSession.InterruptionOptions(rawValue: rawOpts).contains(.shouldResume)
+          if type == .ended { CoachAudio.shared.ensure() }
           self?.sendEvent("onAudioInterruption", [
             "type": type == .began ? "began" : "ended",
             "shouldResume": type == .ended ? shouldResume : false,
@@ -284,5 +332,152 @@ private final class CoachSoundJob: @unchecked Sendable {
     file = nil   // closes and flushes the file before anyone reads it
     let path = url.path
     promise.resolve(ok && wrote && FileManager.default.fileExists(atPath: path) ? path : nil)
+  }
+}
+
+// The app's one audio configuration and player. Everything runs on the main queue.
+//
+// Session: playAndRecord (the wake phrase and dictation need the microphone) + mixWithOthers (other apps' music keeps
+// playing) + allowBluetoothA2DP (AirPods stay in music quality; never the call profile, which drops music) +
+// defaultToSpeaker. The category never changes. To lower other music while Coach talks, duckOthers is added for that
+// clip only; afterwards it's removed and the session is briefly deactivated with notifyOthersOnDeactivation, the way
+// iPhone expects, so the music comes back to full volume.
+final class CoachAudio: NSObject, AVAudioPlayerDelegate, AVSpeechSynthesizerDelegate, @unchecked Sendable {
+  static let shared = CoachAudio()
+  static let baseOptions: AVAudioSession.CategoryOptions = [.mixWithOthers, .allowBluetoothA2DP, .defaultToSpeaker]
+
+  private var player: AVAudioPlayer?
+  private var done: ((Bool) -> Void)?
+  private var ducked = false
+  private var watchdog: DispatchWorkItem?
+  private lazy var synth: AVSpeechSynthesizer = {
+    let synth = AVSpeechSynthesizer()
+    synth.usesApplicationAudioSession = true
+    synth.delegate = self
+    return synth
+  }()
+
+  var busy: Bool { (player?.isPlaying ?? false) || synth.isSpeaking }
+
+  // Sets the one configuration if anything changed it (Live Coach's video-chat mode, an interruption, a reset).
+  // Setting the same values again does nothing, so this is safe to call often.
+  @discardableResult func ensure(duck: Bool = false) -> Bool {
+    let session = AVAudioSession.sharedInstance()
+    var options = CoachAudio.baseOptions
+    if duck { options.insert(.duckOthers) }
+    do {
+      if session.category != .playAndRecord || session.mode != .default || session.categoryOptions != options {
+        try session.setCategory(.playAndRecord, mode: .default, options: options)
+      }
+      try session.setActive(true)
+      return true
+    } catch {
+      return false
+    }
+  }
+
+  func stop() {
+    watchdog?.cancel(); watchdog = nil
+    player?.stop(); player = nil
+    if synth.isSpeaking { synth.stopSpeaking(at: .immediate) }
+    finish(false)
+  }
+
+  func play(data: Data, duck: Bool, completion: @escaping (Bool) -> Void) {
+    stop()
+    guard let next = try? AVAudioPlayer(data: data) else { completion(false); return }
+    begin(duck: duck, completion: completion)
+    next.delegate = self
+    player = next
+    guard next.play() else { player = nil; finish(false); return }
+    arm(seconds: min(60, max(2, next.duration + 3)))
+  }
+
+  func tone(frequency: Double, seconds: Double, volume: Double, completion: @escaping (Bool) -> Void) {
+    let f = min(2000, max(100, frequency)), length = min(1.5, max(0.03, seconds)), level = min(1, max(0, volume))
+    play(data: CoachAudio.toneWave(frequency: f, seconds: length, volume: level), duck: false, completion: completion)
+  }
+
+  func speak(text: String, voice: String, rate: Double, pitch: Double, volume: Double, duck: Bool, completion: @escaping (Bool) -> Void) {
+    stop()
+    let clean = String(text.prefix(1200))
+    guard !clean.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { completion(false); return }
+    let utterance = AVSpeechUtterance(string: clean)
+    utterance.voice = (voice.isEmpty ? nil : AVSpeechSynthesisVoice(identifier: voice)) ?? AVSpeechSynthesisVoice(language: AVSpeechSynthesisVoice.currentLanguageCode())
+    // Web speech rate 1 = normal; iPhone's normal is AVSpeechUtteranceDefaultSpeechRate.
+    let r = Float(min(2.5, max(0.3, rate))) * AVSpeechUtteranceDefaultSpeechRate
+    utterance.rate = min(AVSpeechUtteranceMaximumSpeechRate, max(AVSpeechUtteranceMinimumSpeechRate, r))
+    utterance.pitchMultiplier = Float(min(2, max(0.5, pitch)))
+    utterance.volume = Float(min(1, max(0, volume)))
+    begin(duck: duck, completion: completion)
+    synth.speak(utterance)
+    arm(seconds: min(90, 4 + Double(clean.count) / 8))
+  }
+
+  private func begin(duck: Bool, completion: @escaping (Bool) -> Void) {
+    done = completion
+    if duck {
+      // Ducking starts when the session is activated with duckOthers.
+      try? AVAudioSession.sharedInstance().setActive(false)
+      ducked = ensure(duck: true)
+    } else {
+      ensure()
+    }
+  }
+
+  private func arm(seconds: Double) {
+    let item = DispatchWorkItem { [weak self] in self?.stop() }
+    watchdog = item
+    DispatchQueue.main.asyncAfter(deadline: .now() + seconds, execute: item)
+  }
+
+  private func finish(_ ok: Bool) {
+    watchdog?.cancel(); watchdog = nil
+    if ducked {
+      ducked = false
+      // Bring the music back: drop duckOthers, let other apps know (notifyOthersOnDeactivation), then reactivate the
+      // same configuration for the microphone. If something still holds the session, removing duckOthers is enough.
+      ensure()
+      try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
+      ensure()
+    }
+    let callback = done
+    done = nil
+    callback?(ok)
+  }
+
+  func audioPlayerDidFinishPlaying(_ p: AVAudioPlayer, successfully flag: Bool) {
+    guard p === player else { return }
+    player = nil
+    finish(flag)
+  }
+
+  func audioPlayerDecodeErrorDidOccur(_ p: AVAudioPlayer, error: Error?) {
+    guard p === player else { return }
+    player = nil
+    finish(false)
+  }
+
+  func speechSynthesizer(_ s: AVSpeechSynthesizer, didFinish utterance: AVSpeechUtterance) { finish(true) }
+  func speechSynthesizer(_ s: AVSpeechSynthesizer, didCancel utterance: AVSpeechUtterance) { finish(false) }
+
+  // A sine tone with a soft attack and an exponential fade, as 16-bit mono WAV.
+  static func toneWave(frequency: Double, seconds: Double, volume: Double) -> Data {
+    let rate = 44100.0, count = Int(rate * seconds)
+    var samples = [Int16](repeating: 0, count: count)
+    for i in 0..<count {
+      let t = Double(i) / rate
+      let attack = min(1, t / 0.005), fade = exp(-5 * t / seconds)
+      samples[i] = Int16(max(-1, min(1, sin(2 * .pi * frequency * t) * volume * attack * fade)) * 32767)
+    }
+    var data = Data()
+    func put<T>(_ value: T) { var v = value; withUnsafeBytes(of: &v) { data.append(contentsOf: $0) } }
+    let bytes = count * 2
+    data.append(contentsOf: Array("RIFF".utf8)); put(UInt32(36 + bytes).littleEndian)
+    data.append(contentsOf: Array("WAVEfmt ".utf8)); put(UInt32(16).littleEndian); put(UInt16(1).littleEndian); put(UInt16(1).littleEndian)
+    put(UInt32(rate).littleEndian); put(UInt32(rate * 2).littleEndian); put(UInt16(2).littleEndian); put(UInt16(16).littleEndian)
+    data.append(contentsOf: Array("data".utf8)); put(UInt32(bytes).littleEndian)
+    samples.withUnsafeBytes { data.append(contentsOf: $0) }
+    return data
   }
 }

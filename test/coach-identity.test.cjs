@@ -91,7 +91,7 @@ test('settings and native wake matching agree, including the explicit fallback',
   assert.match(src, /const name=coachWakeName\(\);\s*if\(coachWakeArmed!==name\)/);
 });
 
-function nativeWakeHarness() {
+function nativeWakeHarness({nativeAudio=false}={}) {
   // Exercise the real native module's control flow without an iPhone or network.
   const source = require('node:module').stripTypeScriptTypes(
     fs.readFileSync(path.join(__dirname,'..','mobile','guided-native.ts'),'utf8').replace(/\r\n/g,'\n')
@@ -110,9 +110,14 @@ function nativeWakeHarness() {
   const sandbox = {AppState:state,recognition,Date:{now:()=>now},setTimeout:schedule,clearTimeout:id=>timers.delete(id),
     coachWakePhrase:W.coachWakePhrase,matchesCoachWake:W.matchesCoachWake,parseCoachWake:W.parseCoachWake,WAKE_COOLDOWN_MS:W.WAKE_COOLDOWN_MS,File:FakeFile,Paths:{cache:'fixture'},
     setAudioModeAsync:()=>new Promise(resolve=>{audioMode=resolve;}),
-    createAudioPlayer:()=>({addListener:()=>({remove(){}}),remove(){},play(){}})};
-  const api = require('node:vm').runInNewContext(source+';({listenForCoachWake,stopCoachWake,requestCoachWakePermission,listenOnce,playGuidedCue,stopGuidedNative,resetWakeBackoff})',sandbox);
-  return {api,events,timers,starts,state,get aborts(){return aborts;},advance:ms=>{now+=ms;},
+    createAudioPlayer:()=>({addListener:()=>({remove(){}}),remove(){},play(){}}),
+    // The app's one audio session (owner report 2026-12-28). Off by default: older builds use the fallback player.
+    nativeAudioAvailable:nativeAudio,audioBusy:()=>!!nativeFinish,audioStop:async()=>{nativeFinish?.(false);},
+    audioPlay:(base64,duck)=>{nativeCalls.push({base64,duck});return new Promise(resolve=>{nativeFinish=ok=>{nativeFinish=undefined;resolve(ok);};});},
+    audioTone:async(...args)=>{nativeCalls.push({tone:args});return true;},audioPlayFile:async()=>true,audioSpeak:async()=>true};
+  let nativeFinish; const nativeCalls=[];
+  const api = require('node:vm').runInNewContext(source+';({listenForCoachWake,stopCoachWake,requestCoachWakePermission,listenOnce,playGuidedCue,stopGuidedNative,resetWakeBackoff,playCoachTone})',sandbox);
+  return {api,events,timers,starts,state,nativeCalls,finishNative:ok=>nativeFinish?.(ok),get aborts(){return aborts;},get audioModeRequested(){return !!audioMode;},advance:ms=>{now+=ms;},
     deny:()=>{granted=false;},unsupported:()=>{supported=false;},audioReady:()=>audioMode?.(),
     result:(transcript,confidence=0.98,isFinal=true)=>events.get('result')?.({results:[{transcript,confidence}],isFinal})};
 }
@@ -187,6 +192,24 @@ test('native audio preparation reserves the microphone even before the player ex
   assert.equal(h.starts.length,1);
   h.api.stopGuidedNative();
   assert.equal(h.events.size,0);assert.equal(h.timers.size,0);
+});
+
+test('music stays on: with the app\'s one audio session a Coach cue never switches the audio setup (owner report 2026-12-28)',async()=>{
+  const h=nativeWakeHarness({nativeAudio:true});
+  await h.api.listenForCoachWake('Coach',()=>{});
+  assert.equal(h.starts.length,1);
+  const cue=h.api.playGuidedCue('YQ==');
+  await Promise.resolve();
+  assert.deepEqual(h.nativeCalls,[{base64:'YQ==',duck:true}],'the cue is played by the app, lowering the music');
+  assert.equal(h.audioModeRequested,false,'the old player never reconfigures the audio');
+  assert.ok(h.aborts>=1,'the wake microphone pauses while the music is lowered');
+  assert.equal(await h.api.playCoachTone(660,0.2,0.3),false,'no tone over Coach talking');
+  h.finishNative(true);await cue;
+  assert.equal(await h.api.playCoachTone(660,0.2,0.3),true,'after the cue, timer tones play again');
+  h.advance(3000);
+  await h.api.listenForCoachWake('Coach',()=>{});
+  assert.equal(h.starts.length,2,'the microphone comes back after the cue');
+  h.api.stopGuidedNative();
 });
 
 test('browser wake bounds failures, restores audio routing and serializes handoff',()=>{

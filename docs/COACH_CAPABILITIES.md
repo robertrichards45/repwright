@@ -2,7 +2,7 @@
 
 Generated from `public/coach-capabilities.js` by `node test/coach-capabilities.test.cjs --write`. Do not edit by hand.
 
-73 application functions: 68 supported, 3 partial, 0 missing, 2 excluded on purpose.
+75 application functions: 70 supported, 3 partial, 0 missing, 2 excluded on purpose.
 
 | Domain | Function | Read | Write | Verify | Undo | How Coach reaches it | Risk | Status |
 |---|---|---|---|---|---|---|---|---|
@@ -32,6 +32,7 @@ Generated from `public/coach-capabilities.js` by `node test/coach-capabilities.t
 | Program | Rename a planned workout in every week | yes | yes | yes | yes | tool:schedule | confirm | supported |
 | Program | Move a planned lift first, last, or before or after another, or trade two lifts' places | yes | yes | yes | yes | tool:workout_edit | confirm | supported |
 | Program | Pair two planned lifts as a superset, or take them apart | yes | yes | yes | yes | tool:workout_edit | confirm | supported |
+| Program | Supersets, circuits, ramps, pyramids, drop sets, AMRAP sets, tempo and intervals, in a new plan or on one exercise, section or day of the current one | yes | yes | yes | yes | tool:plan_edit | confirm | supported |
 | Program | Move every planned workout onto the weekdays named, in order, from next week | yes | yes | yes | yes | tool:schedule | confirm | supported |
 | Program | Make every Nth week of the program a lighter deload week, from this week on | yes | yes | yes | yes | tool:schedule | confirm | supported |
 | Program | Make one week of the program a lighter deload week | yes | yes | yes | yes | tool:schedule | confirm | supported |
@@ -40,6 +41,7 @@ Generated from `public/coach-capabilities.js` by `node test/coach-capabilities.t
 | Program | Handle a missed workout (do it today or skip) | yes | yes | yes | — | tool:schedule | confirm | supported |
 | History | Past workouts by date or exercise | yes | — | — | — | read:history | routine | supported |
 | History | Progress and bests for an exercise | yes | — | — | — | read:exercise | routine | supported |
+| History | Whole training history summarized for a personal strategy | yes | — | — | — | read:athlete_history | routine | supported |
 | History | Correct a past set or add a missed set | yes | yes | yes | yes | tool:set | confirm | supported |
 | History | Fix anything in a logged workout: sets, weights, reps, RIR, add/remove/replace exercises, name, note, date, time, duration | yes | yes | yes | yes | tool:history_edit | confirm | supported (whole edit or nothing; records recalculated; one guarded write) |
 | History | Delete a past workout | yes | yes | yes | yes | tool:history_edit | confirm | supported (Undo restores it) |

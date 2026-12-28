@@ -181,7 +181,7 @@ function createEntitlementStore(filePath = "", { now = () => new Date() } = {}) 
     });
   }
 
-  function recordPurchase({ subject, tier, transactionId, expiresAtMs, familyShared = false } = {}) {
+  function recordPurchase({ subject, tier, transactionId, originalTransactionId, purchaseDateMs = null, environment = "Production", expiresAtMs, familyShared = false } = {}) {
     return runLockedMutation(() => {
     const id = String(subject || "").trim();
     const tx = String(transactionId || "").trim();
@@ -195,12 +195,23 @@ function createEntitlementStore(filePath = "", { now = () => new Date() } = {}) 
     if (txOwner && txOwner !== id) {
       return { ok: false, conflict: true, error: "Transaction already bound to another account." };
     }
+    // Every period of one subscription shares its original transaction, which is how Apple's renewals find the account.
+    const orig = String(originalTransactionId || tx).trim();
+    const origOwner = state.transactions[orig];
+    if (origOwner && origOwner !== id) {
+      return { ok: false, conflict: true, error: "Transaction already bound to another account." };
+    }
+    const chain = state.grants.find(g => g.kind === "store" && g.subject === id && g.status === "active" &&
+      (g.originalTransactionId || g.transactionId) === orig);
+    if (chain && chain.transactionId !== tx && Number.isSafeInteger(purchaseDateMs) && chain.purchaseDateMs > purchaseDateMs) {
+      return { ok: true, superseded: true, entitlements: resolveForAccount(id) };
+    }
     const ts = now().getTime();
     const exp = Number.isSafeInteger(expiresAtMs) && expiresAtMs > ts ? expiresAtMs : ts + 30 * 86400_000;
-    const existing = state.grants.find(
+    const existing = chain || state.grants.find(
       g => g.kind === "store" && g.subject === id && g.transactionId === tx && g.status === "active"
     );
-    if (existing && existing.tier === tier && existing.expiresAt === exp && existing.familyShared === (familyShared === true)) {
+    if (existing && existing.transactionId === tx && existing.tier === tier && existing.expiresAt === exp && existing.familyShared === (familyShared === true)) {
       return { ok: true, duplicate: true, entitlements: resolveForAccount(id) };
     }
     const hadAccount = Boolean(state.accounts[id]);
@@ -209,9 +220,12 @@ function createEntitlementStore(filePath = "", { now = () => new Date() } = {}) 
     const prevGrantsLen = state.grants.length;
     const prevAuditLen = state.audit.length;
     const prevExisting = existing ? { ...existing } : null;
+    const chainFields = { originalTransactionId: orig, environment, ...(Number.isSafeInteger(purchaseDateMs) ? { purchaseDateMs } : {}) };
     ensureAccount(id);
+    state.transactions[orig] = id;
     state.transactions[tx] = id;
     if (existing) {
+      Object.assign(existing, chainFields, { transactionId: tx });
       existing.tier = tier;
       existing.familyShared = familyShared === true;
       existing.expiresAt = exp;
@@ -222,7 +236,8 @@ function createEntitlementStore(filePath = "", { now = () => new Date() } = {}) 
         kind: "store",
         tier,
         verifiedTransaction: true,
-        transactionId: String(transactionId),
+        transactionId: tx,
+        ...chainFields,
         familyShared: familyShared === true,
         status: "active",
         startsAt: ts,
@@ -235,6 +250,7 @@ function createEntitlementStore(filePath = "", { now = () => new Date() } = {}) 
       if (existing && prevExisting) Object.assign(existing, prevExisting);
       state.grants.length = prevGrantsLen;
       state.audit.length = prevAuditLen;
+      if (!origOwner) delete state.transactions[orig];
       if (hadTx) state.transactions[tx] = prevTxOwner; else delete state.transactions[tx];
       if (!hadAccount) delete state.accounts[id];
       return { ok: false, error: "Durable purchase write failed." };
@@ -320,14 +336,56 @@ function createEntitlementStore(filePath = "", { now = () => new Date() } = {}) 
     });
   }
 
-  function applyRenewal({ transactionId, originalTransactionId, tier, expiresAtMs, notificationType = "DID_RENEW" } = {}) {
+  // A paid period ended without a refund. Access stops, but nothing is blocked: the person can renew or resubscribe.
+  function expireByTransaction(transactionId, expiresAtMs, reason = "EXPIRED") {
+    return runLockedMutation(() => {
+      const tx = String(transactionId || "").trim();
+      if (!tx) return { ok: false, changed: false, error: "Transaction ID is required." };
+      const end = Math.min(now().getTime(), Number.isSafeInteger(expiresAtMs) ? expiresAtMs : Infinity);
+      const g = state.grants.find(x => x.kind === "store" && x.transactionId === tx && x.status === "active" && x.expiresAt > end);
+      if (!g) return { ok: true, changed: false };
+      const prevExpiry = g.expiresAt, prevAuditLen = state.audit.length;
+      g.expiresAt = end;
+      auditEntry("apple_expired", g.subject, `${reason}:${tx}`);
+      if (!saveToDisk()) {
+        g.expiresAt = prevExpiry;
+        state.audit.length = prevAuditLen;
+        return { ok: false, changed: false, error: "Durable expiration write failed." };
+      }
+      return { ok: true, changed: true };
+    });
+  }
+
+  // Apple reversed a refund, so the same transaction is valid again.
+  function reinstateTransaction(transactionId) {
+    return runLockedMutation(() => {
+      const tx = String(transactionId || "").trim();
+      const prior = state.revokedTransactions[tx];
+      if (!prior) return { ok: true, changed: false };
+      const prevAuditLen = state.audit.length;
+      delete state.revokedTransactions[tx];
+      auditEntry("apple_refund_reversed", state.transactions[tx] || "unknown", tx);
+      if (!saveToDisk()) {
+        state.revokedTransactions[tx] = prior;
+        state.audit.length = prevAuditLen;
+        return { ok: false, changed: false, error: "Durable refund reversal write failed." };
+      }
+      return { ok: true, changed: true };
+    });
+  }
+
+  function applyRenewal({ transactionId, originalTransactionId, tier, expiresAtMs, purchaseDateMs = null, environment = "Production", notificationType = "DID_RENEW" } = {}) {
     return runLockedMutation(() => {
     const tx = String(transactionId || "").trim();
     const orig = String(originalTransactionId || tx).trim();
     if (!tx || !VALID_TIERS.has(tier) || !Number.isSafeInteger(expiresAtMs)) {
       return { ok: false, error: "Valid renewal payload required." };
     }
-    if (state.revokedTransactions[tx] || state.revokedTransactions[orig]) {
+    // Someone refunded once may subscribe again later. Apple keeps the original transaction, so only a purchase made
+    // after the refund gets past it.
+    const origRevoked = state.revokedTransactions[orig];
+    const boughtAfterRefund = tx !== orig && Number.isSafeInteger(purchaseDateMs) && purchaseDateMs > Date.parse(origRevoked?.revokedAt);
+    if (state.revokedTransactions[tx] || (origRevoked && !boughtAfterRefund)) {
       return { ok: false, revoked: true, error: "Revoked transaction cannot be renewed." };
     }
     const existing = state.grants.find(
@@ -336,6 +394,10 @@ function createEntitlementStore(filePath = "", { now = () => new Date() } = {}) 
     const subject = existing?.subject || state.transactions[orig] || state.transactions[tx];
     if (!subject) {
       return { ok: false, error: "No account bound to originalTransactionId." };
+    }
+    // Notices can arrive late or out of order; an older period never replaces a newer one.
+    if (existing && existing.transactionId !== tx && Number.isSafeInteger(purchaseDateMs) && existing.purchaseDateMs > purchaseDateMs) {
+      return { ok: true, superseded: true, subject, entitlements: resolveForAccount(subject) };
     }
     const hadAccount = Boolean(state.accounts[subject]);
     const hadTx = Object.prototype.hasOwnProperty.call(state.transactions, tx);
@@ -350,6 +412,8 @@ function createEntitlementStore(filePath = "", { now = () => new Date() } = {}) 
       existing.transactionId = tx;
       existing.originalTransactionId = orig;
       existing.expiresAt = expiresAtMs;
+      existing.environment = environment;
+      if (Number.isSafeInteger(purchaseDateMs)) existing.purchaseDateMs = purchaseDateMs;
       existing.status = "active";
       existing.lastNotification = notificationType;
     } else {
@@ -361,6 +425,8 @@ function createEntitlementStore(filePath = "", { now = () => new Date() } = {}) 
         verifiedTransaction: true,
         transactionId: tx,
         originalTransactionId: orig,
+        environment,
+        ...(Number.isSafeInteger(purchaseDateMs) ? { purchaseDateMs } : {}),
         status: "active",
         startsAt: now().getTime(),
         expiresAt: expiresAtMs,
@@ -417,7 +483,8 @@ function createEntitlementStore(filePath = "", { now = () => new Date() } = {}) 
   function listSummary() {
     loadFromDisk();
     const activeLifetime = state.grants.filter(g => g.kind === "complimentary" && g.lifetime === true && g.status === "active");
-    const activeStore = state.grants.filter(g => g.kind === "store" && g.status === "active");
+    const current = now().getTime();
+    const activeStore = state.grants.filter(g => g.kind === "store" && g.status === "active" && g.expiresAt > current && g.environment !== "Sandbox");
     return {
       activeLifetimeCount: activeLifetime.length,
       activeSubscriptionCount: activeStore.length,
@@ -431,7 +498,10 @@ function createEntitlementStore(filePath = "", { now = () => new Date() } = {}) 
     revokeGrant,
     recordPurchase,
     claimTransaction,
+    transactionOwner: tx => { loadFromDisk(); return state.transactions[String(tx || "")] || null; },
     revokeByTransaction,
+    expireByTransaction,
+    reinstateTransaction,
     applyRenewal,
     purgeSubject,
     resolveForAccount,
