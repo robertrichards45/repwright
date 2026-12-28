@@ -224,7 +224,8 @@ const coachLegacyNotes=()=>coachChatKey()==="chat" ? S.coachMemory : [];
 window.addEventListener("rw-coach-memory-scope",()=>{
   if(!coachChatBooted)return;
   const key=coachChatKey();
-  CHAT=[];chatUnsaved=[];coachToolQueue=null;coachCompound=null;coachChangeQuestion=null;coachChangeHandlers.clear();
+  CHAT=[];chatUnsaved=[];coachToolQueue=null;coachConfirmInFlight=null;coachCompound=null;coachChangeQuestion=null;coachChangeHandlers.clear();
+  if(typeof persistCoachToolQueue==="function")persistCoachToolQueue();
   window.RWLiveCoach?.forgetRecent?.();
   const empty=CHAT;
   if(key!=="chat:locked")void RWDB.get("kv",key).then(rows=>{
@@ -18893,7 +18894,7 @@ function coachChangeProtocol(question) {
   const schedule = weekBlock ? plannedDays(weekBlock).map(d => `${DOWL[d.dow]}: ${d.name}`).join("; ") : "";
   const today = wants && ACTIVE ? `\nToday's workout in progress (copy names exactly; use scope "today" for changes to it): ${ACTIVE.exercises.filter(e => !e.skipped).map(e => e.name).join("; ")}.` : "";
   const names = wants ? `${today}\nPlan exercises (copy names exactly): ${planNames.join("; ")}.\nPlan day names (for add/remove "day"): ${dayNames.join("; ")}.${schedule ? `\nThis week's schedule (program week ${curWeek()}): ${schedule}. Today is ${DOWL[trainingDate().getDay()]}, ${ymd(trainingDate())}.` : ""}\nExercise examples that fit their equipment and movement rules: ${library.slice(0, 260).join("; ")}. The app searches and validates the complete eligible exercise database; these examples are not an allowlist. You may name another real library exercise, and the app will resolve its exact name or recognized alternative name.${followUp ? "\nThe athlete is asking you to make the change you just recommended. Propose it now as a change block, with the exercise name; do not reject it only because it isn't in this examples list." : ""}` : "";
-  return wants ? `You have full authorized control over BeyondRep's user-facing features through your native \`beyondrep_*\` tools (\`beyondrep_plan_edit\` — the general plan editor for ANY change to what is on planned days: add a day (a cardio day on top of a five-day week), replace or append to a day's exercises and cardio blocks, make days rest days, rename days or the plan, this week only or every week from now on; days you don't list stay exactly as they are; use it whenever no more specific operation fits; \`beyondrep_settings\` — ANY app setting (appearance, accent color, text size, units, rest, plates, Coach name/style/voice/intensity/autonomy, Guided Coach behavior, nutrition and Today cards), several at once; \`beyondrep_history_edit\` — fix ANY logged workout (sets, weights, reps, RIR, add/remove/replace exercises, name, note, date/time/duration, delete it) or log a missed one; \`beyondrep_food_edit\` — change or delete ANY food diary entry on any day (name, calories, macros, fiber, sugar, sodium); \`beyondrep_plan_create\` — build a brand-new plan exactly as the user dictates (any days, exercises, phases, length; for them or someone else); exercises not in the library can be created with newExercise in plan_edit, plan_create and history_edit — \`beyondrep_schedule\` including \`add_day\` with \`exercises\`/\`workoutType\`/\`programName\`, \`beyondrep_workout_edit\`, \`beyondrep_program_build\`, \`beyondrep_workout\`, \`beyondrep_set\`, \`beyondrep_nutrition\`, \`beyondrep_hydration\`, \`beyondrep_profile\`, \`beyondrep_gym\`, \`beyondrep_reminders\`, \`beyondrep_body\`, \`beyondrep_memory\`, \`beyondrep_timer\`, \`beyondrep_music\`, \`beyondrep_navigate\`, \`beyondrep_autonomy\`, \`beyondrep_read\`, \`beyondrep_batch\`) as well as \`beyondrep-change\` proposals. Never claim you cannot change something in the app: plans, days, settings, History, nutrition, workouts, exercises. Memory: whenever the athlete tells you something that should still matter in a later conversation (a preference, a dislike, an injury or limitation, a schedule or availability change, equipment they have or lost, a goal, a decision you made together, how they want you to coach), call \`beyondrep_memory\` with action remember and one clear sentence, in the same reply, without asking first; the app shows it for a one-tap save. Use until for anything temporary. Don't save small talk or one-off workout numbers. Use the saved memory and earlier conversations below as facts you already know: never ask the athlete to repeat what is there. The only things you don't change are AI/privacy consent, OS permissions, purchases and subscriptions, and account security; say so plainly if asked. Never claim you cannot add a cardio day, edit schedule days, update nutrition, change settings, or modify workouts — call the appropriate \`beyondrep_*\` tool directly with the user's structured details so the app can review, confirm, execute, and verify it. Never say a change is saved before the app confirms it. When proposing via \`beyondrep-change\`, explain the change in plain words, then add one fenced block:
+  return wants ? `You have full authorized control over BeyondRep via your native \`beyondrep_*\` tools (\`beyondrep_plan_edit\` for any day/exercise/cardio/rest/rename edit; \`beyondrep_settings\` for any app setting; \`beyondrep_history_edit\` for any logged workout; \`beyondrep_food_edit\` for any food entry; \`beyondrep_plan_create\` for custom plans; \`beyondrep_schedule\` incl. \`add_day\`, plus all tools listed in Capabilities below) and \`beyondrep-change\` proposals. Never claim you cannot change plans, days, settings, history, nutrition, workouts, or exercises; only AI/privacy consent, OS permissions, purchases/subscriptions, and account security are off-limits (say so plainly if asked). Memory: when the athlete shares a durable preference, dislike, injury/limitation, schedule/equipment change, goal, or coaching decision, call \`beyondrep_memory\` (action remember, one clear sentence, \`until\` if temporary) without asking first; never re-ask facts already in memory. Never say a change is saved before the app confirms it. When proposing via \`beyondrep-change\`, explain briefly then add one fenced block:
 \`\`\`beyondrep-change
 {"title":"short title","reason":"one sentence","scope":"program|phase|week|tomorrow|today","operations":[{"op":"replace","from":"exercise","to":"exercise"},{"op":"replace","from":"lift","to":"cardio machine","minutes":20},{"op":"replace","from":"cardio machine","to":"lift","sets":3,"reps":"8"},{"op":"prescribe","exercise":"name","sets":4,"reps":"5","load":"185 lb","rest":180,"note":"optional"},{"op":"add","day":"day name","exercise":"name","sets":3,"reps":"10","rest":90},{"op":"remove","exercise":"name","day":"day name"},{"op":"days","days":4},{"op":"minutes","minutes":45}]}
 For the workout in progress use scope "today" (a change with no time named during a running workout is for today). Today also accepts {"op":"add","exercise":"name","sets":3,"reps":"10"} (cardio: "minutes":10), {"op":"order","exercise":"name","before":"other name"}, {"op":"move","exercise":"name","position":"next|last"}, and prescribe with any of sets, reps, load ("185 lb") and rest (seconds). Small changes to today are applied at once by the app when the athlete allows it, and the app reports exactly what changed, so say what you're changing and why, never that it's done. "Do that for tomorrow too" means the same operations with scope "tomorrow"; "go back to what we had" means they want the last change undone — tell them to say "undo that".
@@ -18918,6 +18919,46 @@ function coachEventLine(now=Date.now()){
   const lift=g.liftId&&g.targetLb?` Goal: ${exOf(g.liftId)?.n||g.liftId} ${g.targetLb} lb one-rep max.`:"";
   return `Event goal: ${sm.label} on ${g.date}, ${sm.daysLeft} days away, week ${sm.week} of ${sm.weeks} (${sm.phase}${sm.recovery?", recovery week":""}${sm.checkpoint?", test week":""}). Focus: ${sm.focus}${wk}${lift}${sm.predictedSeconds?` Predicted finish from their result: ${E.formatTime(sm.predictedSeconds)} (estimate).`:""}${sm.warnings?.length?` Notes: ${sm.warnings.join(" ")}`:""}${sm.standardNote?` ${sm.standardNote}`:""} The full plan is on the Train for an event page.`.slice(0,900);
 }
+function coachTrainingIntelligenceSnapshot(now=Date.now()){
+  const recent=(Array.isArray(SESS)?SESS:[]).filter(s=>s&&Number.isFinite(s.end||s.start)&&(now-(s.end||s.start))<=14*864e5);
+  const parts=[];
+  if(recent.length){
+    parts.push(`${recent.length} workout${recent.length===1?"":"s"} in last 14 days`);
+    const byLift=new Map();
+    for(const s of recent){
+      for(const e of s.exercises||[]){
+        if(e.kind!=="strength"||!e.exId)continue;
+        let best=0;
+        for(const z of e.sets||[]){
+          if(!z?.done||z.t==="w")continue;
+          const lb=toLb(+z.w||0,z.u), r=+z.r||0;
+          if(lb>0&&r>0)best=Math.max(best,e1rm(lb,r));
+        }
+        if(best>0){
+          const arr=byLift.get(e.exId)||[];
+          arr.push({name:e.name||e.exId,best,at:s.end||s.start});
+          byLift.set(e.exId,arr);
+        }
+      }
+    }
+    const rising=[], declining=[];
+    for(const [,arr] of byLift){
+      if(arr.length<2)continue;
+      arr.sort((a,b)=>b.at-a.at);
+      const ratio=arr[0].best/arr[1].best;
+      if(ratio>=1.03)rising.push(arr[0].name);
+      else if(ratio<=0.95)declining.push(arr[0].name);
+    }
+    if(rising.length)parts.push(`trending up: ${rising.slice(0,3).join(", ")}`);
+    if(declining.length)parts.push(`recent dip/fatigue: ${declining.slice(0,3).join(", ")}`);
+  }
+  try{
+    const aw=typeof coachWorkoutAwareness==="function"?coachWorkoutAwareness(14):null;
+    const missed=aw?.summaryForCoach?.outstanding?.length||0;
+    if(missed)parts.push(`${missed} missed scheduled workout${missed===1?"":"s"} available to reschedule`);
+  }catch{}
+  return parts.length?`Training intelligence (verified history, never fabricate): ${parts.join("; ")}.`.slice(0,320):"";
+}
 function coachAppSnapshot(question=""){
   const lines=[], foodTalk=/\b(?:eat|ate|eating|food|meal|breakfast|lunch|dinner|snack|diet|calorie|calories|kcal|protein|carb|carbs|fat|macro|macros|nutrition|diary|log|logged|drink|drank)\b/i.test(String(question||""));
   if(S.settings.nutritionOn){
@@ -18929,6 +18970,7 @@ function coachAppSnapshot(question=""){
   if(S.settings.bodyOn)lines.push(`Body: ${S.profile?.weightLb?`profile weight ${S.profile.weightLb} lb`:"no profile weight"}; ${rows.length?`${rows.length} measurement days, latest ${last.date}`:"no measurements logged"} (read tool "body" for details).`);
   // The athlete's saved event (Train for an event), read-only, so Coach can talk about their preparation.
   try{const ev=coachEventLine();if(ev)lines.push(ev);}catch{}
+  try{const ti=coachTrainingIntelligenceSnapshot();if(ti)lines.push(ti);}catch{}
   const gymScope = activeGymCalcScope(ACTIVE);
   const gymSpecs = S.settings?.machineSpecs?.[gymScope];
   const savedPlans = Object.values(PROGS || {}).filter(x => !RWDB.isArchivedPlan(x) || x.id === prog()?.id).map(x => `${x.name}${x.id === prog()?.id ? " (active)" : ""}`);
@@ -18976,9 +19018,11 @@ function coachConversationState(){
   const focus=currentCoachFocus(), pending=pendingCoachChange();
   const changes=CHAT.filter(m=>m.change).slice(-4).map(m=>({title:m.change.title,status:m.change.status,scope:m.change.scope||undefined}));
   const flag=coachRecentRedFlag();
+  const interrupted=!coachToolQueue&&typeof readInterruptedCoachQueue==="function"?readInterruptedCoachQueue():null;
   return JSON.stringify({workoutOpen:!!ACTIVE,liftBeingDone:nextOpenSet()?.e?.name||undefined,liftInConversation:focus?.name||undefined,
     pendingReview:pending?{title:pending.title,scope:pending.scope||undefined,note:"waiting for the athlete's yes or no; don't send it again"}:undefined,
     recentChanges:changes.length?changes:undefined,queuedActions:coachToolQueue?.rest?.length||undefined,
+    interruptedSteps:interrupted?{originRequest:interrupted.originQ||undefined,remainingTools:interrupted.rest.map(x=>x.tool).slice(0,8),note:"interrupted by reload/restart; never execute without fresh confirmation"}:undefined,
     warningSignReported:flag?{said:flag,rule:"keep advising them to stop and get checked, even if they later minimise it"}:undefined});
 }
 function waterOzForDay(day) {
@@ -19008,7 +19052,7 @@ function coachSystem(question = "") {
   const week = weekData(0);
   const weekly = {logged:week.done.length, plan:week.rows.map(({d,s}) => [DOWL[d.dow],d.name,s ? ymd(new Date(s.start)) : null])};
   const sessionData = [];
-  let remaining = 9000;
+  let remaining = 4500;
   for (const entry of recent) {
     const serialized = JSON.stringify(entry);
     if (serialized.length <= remaining) { sessionData.push(serialized); remaining -= serialized.length; }
@@ -19488,10 +19532,21 @@ function liveCoach(previewOnly = false, wakeStart = false, recoveredRestFeedback
     // A spoken set is checked against what was heard; without a transcript nothing is logged.
     onUnifiedTool: async (name, args, meta) => {
       if (meta?.voice && name === "beyondrep_set" && !String(meta.heard || "").trim())
-        return {ok:false, saved:false, text:"I couldn’t hear that clearly, so nothing was logged. Say the set again."};
+        return {ok:false, saved:false, recovery:"needs_user_input", text:"I couldn’t hear that clearly, so nothing was logged. Say the set again."};
       coachSetWords = meta?.voice ? String(meta.heard || "") : null;
       realtimeToolHistoryDepth++;
-      try { return await coachExecuteUnifiedTool(name, args); } finally { coachSetWords = null; realtimeToolHistoryDepth--; }
+      try {
+        return await coachExecuteUnifiedTool(name, args).then(res => {
+          if (res && res.ok === false && !res.recovery) {
+            const recovery = res.refused === "safety" ? "safety_refusal"
+              : res.needsInput || res.question ? "needs_user_input"
+                : res.reason === "unverified" ? "unverified_write"
+                  : "recoverable_tool_error";
+            return { ...res, recovery };
+          }
+          return res;
+        });
+      } finally { coachSetWords = null; realtimeToolHistoryDepth--; }
     },
     sheet, closeSheet, context:previewOnly ? undefined : coachSystem, onDispose:releaseGuidance, onAudioReleased:releaseIdleWorkoutAudio,
     onVoiceStarting:()=>premiumBridge.holdMusicForCoach?.(), style:S.voiceStyle, intensity:S.settings.coachIntensity, adult:S.settings.coachAdultLanguage === true, voice:RWGuided.preferredVoice(S),
@@ -22956,7 +23011,10 @@ async function coachExecuteUnifiedTool(name, rawArgs = {}) {
       const ok = await RWDB.compareAndPutActive(expected, draft);
       if (!ok) return { ok: false, saved: false, text: "Workout changed before saving. Try skipping again." };
       const stored = await RWDB.get("kv", "active").catch(() => null);
-      if (!stored?.exercises?.[targetIdx]?.skipped) return { ok: false, saved: false, text: "Couldn't verify skipping that exercise in storage. Check Train." };
+      if (!stored?.exercises?.[targetIdx]?.skipped) {
+        try { diagRecord("coach.action_unverified", { op: "skip-exercise", outcome: "readback-mismatch", class: "confirmed", stage: "persisted" }); } catch {}
+        return { ok: false, saved: false, reason: "unverified", text: `I couldn’t confirm skipping ${targetEx.name} was saved. Check Train before trying again.` };
+      }
       ACTIVE = stored;
       render();
       if (typeof pushWatchSummary === "function") { lastWatchSummary = ""; pushWatchSummary(); }
@@ -22969,7 +23027,10 @@ async function coachExecuteUnifiedTool(name, rawArgs = {}) {
       draft.exercises[next.ei].skipped = "coach_next";
       if (!await RWDB.compareAndPutActive(expected, draft)) return { ok: false, saved: false, text: "The workout changed before moving on. Nothing changed." };
       const stored = await RWDB.get("kv", "active").catch(() => null);
-      if (stored?.exercises?.[next.ei]?.skipped !== "coach_next") return { ok: false, saved: false, text: "Couldn't verify moving to the next exercise in storage. Check Train." };
+      if (!stored || stored.exercises?.[next.ei]?.skipped !== "coach_next") {
+        try { diagRecord("coach.action_unverified", { op: "next-exercise", outcome: "readback-mismatch", class: "confirmed", stage: "persisted" }); } catch {}
+        return { ok: false, saved: false, reason: "unverified", text: `I couldn’t confirm moving on from ${next.e.name} was saved. Check Train before trying again.` };
+      }
       ACTIVE = stored;
       render();
       if (typeof pushWatchSummary === "function") { lastWatchSummary = ""; pushWatchSummary(); }
@@ -22985,7 +23046,10 @@ async function coachExecuteUnifiedTool(name, rawArgs = {}) {
       delete draft.exercises[index.i].skipped;
       if (!await RWDB.compareAndPutActive(expected, draft)) return { ok: false, saved: false, text: "The workout changed before moving back. Nothing changed." };
       const stored = await RWDB.get("kv", "active").catch(() => null);
-      if (!stored || stored.exercises?.[index.i]?.skipped) return { ok: false, saved: false, text: "Couldn't verify returning to the previous exercise in storage. Check Train." };
+      if (!stored || stored.exercises?.[index.i]?.skipped) {
+        try { diagRecord("coach.action_unverified", { op: "previous-exercise", outcome: "readback-mismatch", class: "confirmed", stage: "persisted" }); } catch {}
+        return { ok: false, saved: false, reason: "unverified", text: `I couldn’t confirm returning to ${index.e.name} was saved. Check Train before trying again.` };
+      }
       ACTIVE = stored;
       render();
       if (typeof pushWatchSummary === "function") { lastWatchSummary = ""; pushWatchSummary(); }
@@ -23495,11 +23559,12 @@ async function coachExecuteUnifiedTool(name, rawArgs = {}) {
       ? [...(dEx.sets || [])].filter(s => s.done).sort((a, b) => (Number(a.at) || 0) - (Number(b.at) || 0)).at(-1)
       : (dEx.sets || []).find(s => !s.done);
     if (!targetSet) return { ok: false, saved: false, text: `No matching set found on ${ex.name}.` };
+    const expectedRpe = c.rpe != null ? String(Math.max(1, Math.min(10, Math.round(Number(c.rpe) * 2) / 2)))
+      : c.rir != null ? String(Math.max(5, Math.min(10, 10 - Number(c.rir)))) : null;
     if (c.reps != null) targetSet.r = String(c.reps);
     if (c.weight != null) targetSet.w = String(c.weight);
     if (c.unit) targetSet.u = c.unit;
-    if (c.rpe != null) targetSet.rpe = String(Math.max(1, Math.min(10, Math.round(Number(c.rpe) * 2) / 2)));
-    else if (c.rir != null) targetSet.rpe = String(Math.max(5, Math.min(10, 10 - Number(c.rir))));
+    if (expectedRpe != null) targetSet.rpe = expectedRpe;
     if (c.minutes != null) targetSet.min = String(Math.round(Number(c.minutes) * 100) / 100);
     if (c.distance != null) {
       const distVal = String(Math.round(Number(c.distance) * 100) / 100);
@@ -23516,10 +23581,17 @@ async function coachExecuteUnifiedTool(name, rawArgs = {}) {
     const ok = await RWDB.compareAndPutActive(expected, draft);
     if (!ok) return { ok: false, saved: false, text: "Workout changed before saving set. Try again." };
     const stored = await RWDB.get("kv", "active").catch(() => null);
-    const verifiedEx = stored?.exercises?.find(e => e.uid === ex.uid);
-    const verifiedSet = verifiedEx?.sets?.find(z => (targetSet.id != null ? z.id === targetSet.id : z.at === targetSet.at));
-    if (!verifiedSet || verifiedSet.done !== true) {
-      return { ok: false, saved: false, text: "Couldn't verify the logged set in storage. Check Train before retrying." };
+    const savedSet = stored?.exercises?.find(e => e.uid === ex.uid)?.sets?.find(z => (targetSet.id != null ? z.id === targetSet.id : z.at === targetSet.at));
+    const valuesMatch = Boolean(
+      stored && savedSet?.done === true &&
+      (c.reps == null || String(savedSet.r) === String(c.reps)) &&
+      (c.weight == null || String(savedSet.w) === String(c.weight)) &&
+      (!c.unit || savedSet.u === c.unit) &&
+      (expectedRpe == null || String(savedSet.rpe) === expectedRpe)
+    );
+    if (!valuesMatch) {
+      try { diagRecord("coach.action_unverified", { op: "set-log", outcome: "readback-mismatch", class: "confirmed", stage: "persisted" }); } catch {}
+      return { ok: false, saved: false, reason: "unverified", text: `I couldn’t confirm ${ex.name} was saved on this device. Check Train before logging it again.` };
     }
     ACTIVE = stored;
     // A set logged by Coach starts the rest clock exactly as a tap on its checkmark does (planned rest, the
@@ -24090,6 +24162,7 @@ async function coachExecuteUnifiedTool(name, rawArgs = {}) {
     if (day > today) return { ok: false, saved: false, text: `${fmtDate(+parseYmd(day))} hasn't happened yet. Nothing changed.` };
     if ((Date.parse(today + "T00:00:00Z") - Date.parse(day + "T00:00:00Z")) / 86400e3 > 365) return { ok: false, saved: false, text: "Water history goes back one year. Nothing changed." };
     const dayLabel = day === today ? "today" : fmtDate(+parseYmd(day));
+    const readWaterState = async () => (typeof RWDB !== "undefined" && typeof RWDB?.get === "function" ? await RWDB.get("kv", "hydration").catch(() => null) : WATER);
     if (c.action === "status") {
       const totalMl = H.total(WATER, day);
       const target = H.targetOf ? ` of ${H.fmt(H.targetOf(WATER), waterMetric())} target` : "";
@@ -24105,8 +24178,9 @@ async function coachExecuteUnifiedTool(name, rawArgs = {}) {
       const amount = Math.round(ml);
       if (before.ml === amount) return { ok: true, saved: false, text: `Your last water entry is already ${H.fmt(amount, shown)}. Nothing changed.` };
       await changeWater(current => { const r = H.changeLast(H.clean(current), day, ml); return r.before?.id === before.id ? r.state : H.clean(current); });
-      const row = Array.isArray(WATER?.days?.[day]) ? WATER.days[day].find(e => e?.id === before.id) : null;
-      if (!row || row.ml !== amount) return { ok: false, saved: false, text: "Couldn't verify the water correction in storage. Nothing changed." };
+      const storedW = await readWaterState();
+      const row = Array.isArray(storedW?.days?.[day]) ? storedW.days[day].find(e => e?.id === before.id) : null;
+      if (!row || row.ml !== amount) return { ok: false, saved: false, reason: "unverified", text: "Couldn't verify the water correction in storage. Nothing changed." };
       render();
       return { ok: true, saved: true, text: `Changed your last water entry${day === today ? "" : ` on ${dayLabel}`} from ${H.fmt(before.ml, shown)} to ${H.fmt(amount, shown)}.` };
     }
@@ -24122,7 +24196,8 @@ async function coachExecuteUnifiedTool(name, rawArgs = {}) {
         return { ok: true, saved: false, text: `Your daily water target is already ${H.fmt(H.targetOf(WATER), metricShown)}. Nothing changed.` };
       }
       await changeWater(current => H.setTarget(H.clean(current), ml));
-      if ((H.clean(WATER).targetMl ?? null) !== expected) return { ok: false, saved: false, text: "Couldn't verify the water target in storage. Nothing changed." };
+      const storedW = await readWaterState();
+      if (!storedW || (H.clean(storedW).targetMl ?? null) !== expected) return { ok: false, saved: false, reason: "unverified", text: "Couldn't verify the water target in storage. Nothing changed." };
       render();
       return { ok: true, saved: true, text: expected == null
         ? `Your daily water target is back to the default, ${H.fmt(H.targetOf(WATER), metricShown)}.`
@@ -24134,8 +24209,9 @@ async function coachExecuteUnifiedTool(name, rawArgs = {}) {
       let removed = null;
       await changeWater(current => { const r = H.undoLast(H.clean(current), day); removed = r.removed; return r.state; });
       if (!removed) return { ok: false, saved: false, text: `There’s no water logged ${day === today ? "today" : `on ${dayLabel}`} to undo. Nothing changed.` };
-      const still = Array.isArray(WATER?.days?.[day]) && WATER.days[day].some(e => e?.id === removed.id);
-      if (still) return { ok: false, saved: false, text: "Couldn't verify the undo in storage. Nothing changed." };
+      const storedW = await readWaterState();
+      const still = !storedW || (Array.isArray(storedW?.days?.[day]) && storedW.days[day].some(e => e?.id === removed.id));
+      if (still) return { ok: false, saved: false, reason: "unverified", text: "Couldn't verify the undo in storage. Nothing changed." };
       render();
       return { ok: true, saved: true, text: `Undid the last water entry for ${dayLabel} (${H.fmt ? H.fmt(removed.ml, waterMetric()) : `${removed.ml} ml`}).` };
     }
@@ -24143,8 +24219,9 @@ async function coachExecuteUnifiedTool(name, rawArgs = {}) {
     const id = uid();
     // A past day's entry is stamped at that day's noon, so it sorts inside that day and never looks like today's.
     await changeWater(current => H.add(current, day, ml, id, day === today ? Date.now() : +parseYmd(day) + 12 * 3600e3));
-    const verified = Array.isArray(WATER?.days?.[day]) && WATER.days[day].some(e => e?.id === id);
-    if (!verified) return { ok: false, saved: false, text: "Couldn't verify the hydration entry in storage." };
+    const storedW = await readWaterState();
+    const verified = Array.isArray(storedW?.days?.[day]) && storedW.days[day].some(e => e?.id === id && e?.ml === ml);
+    if (!verified) return { ok: false, saved: false, reason: "unverified", text: "Couldn't verify the hydration entry in storage." };
     render();
     return { ok: true, saved: true, text: `Logged ${H.fmt ? H.fmt(ml, c.unit === "ml") : `${c.amount} ${c.unit}`} of water${day === today ? "" : ` on ${dayLabel}`}.` };
   }
@@ -24229,12 +24306,17 @@ async function coachExecuteUnifiedTool(name, rawArgs = {}) {
     if (!ok) return { ok: false, saved: false, text: "Reminder settings changed elsewhere or couldn't save. Nothing changed." };
     if (typeof RWDB.get === "function") {
       const stored = await RWDB.get("kv", "workoutReminders").catch(() => null);
-      if (JSON.stringify(stored) !== JSON.stringify(next)) return { ok: false, saved: false, text: "Couldn't verify reminder settings in storage. Check Settings." };
+      if (!stored || JSON.stringify(stored.settings) !== JSON.stringify(next.settings)) {
+        try { diagRecord("coach.action_unverified", { op: "workout-reminders", outcome: "readback-mismatch", class: "confirmed", stage: "persisted" }); } catch {}
+        return { ok: false, saved: false, reason: "unverified", text: "I couldn’t confirm the reminder settings saved on this device. Check Settings before trying again." };
+      }
+      workoutReminders = stored;
+    } else {
+      workoutReminders = next;
     }
-    workoutReminders = next;
     syncNativeWorkoutReminders?.();
     render();
-    return { ok: true, saved: true, text: `Saved workout reminders: ${describe(next.settings)}.` };
+    return { ok: true, saved: true, text: `Saved workout reminders: ${describe(workoutReminders.settings)}.` };
   }
 
   if (c.tool === "gym" && c.action === "equipment_limit") {
@@ -24454,17 +24536,31 @@ async function coachExecuteUnifiedTool(name, rawArgs = {}) {
   }
 
   if (c.tool === "batch") {
-    // Steps run in order. Coach holds one review or one question at a time, so once a step leaves one waiting, the
-    // steps after it are not run (a second review would replace the first) and come back as not run, to send again
-    // once the person has answered. The summary says what was saved, what waits for review and what failed.
+    // Steps run in order. Coach holds one review or one question at a time, so once a step leaves one waiting (or fails),
+    // the steps after it are not run. In typed Coach, remaining steps after a review are automatically queued on
+    // coachToolQueue so confirming the review resumes them in order (and cancelling the review clears them).
     const results = [];
+    const deferred = [];
     let waiting = null;
     for (const sub of c.calls) {
-      if (waiting) { results.push({ tool: sub.tool, ok: false, saved: false, skipped: true, text: `Not run: waiting on the ${waiting} above.` }); continue; }
+      if (waiting) {
+        results.push({ tool: sub.tool, ok: false, saved: false, skipped: true, text: `Not run: waiting on the ${waiting} above.` });
+        if (waiting === "review") deferred.push(sub);
+        continue;
+      }
       const r = await coachExecuteUnifiedTool(sub.tool, sub);
       results.push({ tool: sub.tool, ok: !!r.ok, saved: !!r.saved, pending: !!r.pending, question: !!r.question || !!r.needsInput, text: r.text });
       if (r.ok && r.pending) waiting = "review";
       else if (r.question || r.needsInput) waiting = "question";
+      else if (!r.ok) waiting = "failed step";
+    }
+    if (deferred.length && typeof coachToolQueue !== "undefined" && !(typeof realtimeToolHistoryDepth !== "undefined" && realtimeToolHistoryDepth > 0)) {
+      if (coachToolQueue && Array.isArray(coachToolQueue.rest)) {
+        const room = Math.max(0, (typeof COACH_ACTION_QUEUE_MAX === "number" ? COACH_ACTION_QUEUE_MAX : 128) - coachToolQueue.rest.length);
+        coachToolQueue.rest.unshift(...deferred.slice(0, room));
+      } else {
+        coachToolQueue = { rest: deferred.slice(0, typeof COACH_ACTION_QUEUE_MAX === "number" ? COACH_ACTION_QUEUE_MAX : 128), at: Date.now(), draining: false, rejected: 0 };
+      }
     }
     const count = f => results.filter(f).length;
     const saved = count(r => r.ok && r.saved), reviews = count(r => r.ok && r.pending), questions = count(r => r.question);
@@ -24476,7 +24572,8 @@ async function coachExecuteUnifiedTool(name, rawArgs = {}) {
       ok: failed === 0,
       saved: saved > 0,
       ...(reviews ? { pending: true } : {}),
-      ...(skipped ? { partial: true } : {}),
+      ...(skipped || (failed > 0 && saved > 0) ? { partial: true } : {}),
+      ...(deferred.length ? { queued: deferred.length } : {}),
       results,
       text: `${results.length} step${results.length === 1 ? "" : "s"}: ${parts}. ${results.map((r, i) => `${i + 1}. ${r.skipped ? "NOT RUN" : r.question ? "QUESTION" : !r.ok ? "FAILED" : r.pending ? "REVIEW" : r.saved ? "SAVED" : "OK"}: ${r.text}`).join(" | ")}`,
     };
@@ -24846,6 +24943,58 @@ async function coachWriteNutritionTargets(expected,next){
 }
 // Runs the AI's action calls in order after its reply is saved. Each call's own messages are the only success claims.
 // An action that waits for a yes holds the rest until it's confirmed or cancelled, so each "yes" answers one review.
+const COACH_QUEUE_STORAGE_KEY="rw_coach_tool_queue_v1";
+let coachInterruptedQueueCache=null;
+function persistCoachToolQueue(){
+  try{
+    if(!coachToolQueue||!Array.isArray(coachToolQueue.rest)||!coachToolQueue.rest.length){
+      coachInterruptedQueueCache=null;
+      try{sessionStorage.removeItem(COACH_QUEUE_STORAGE_KEY);}catch{}
+      try{if(typeof RWDB!=="undefined")void RWDB?.del?.("kv",COACH_QUEUE_STORAGE_KEY)?.catch?.(()=>{});}catch{}
+      return;
+    }
+    const snap={
+      opId:coachToolQueue.opId||(coachToolQueue.opId=`ctq-${Date.now()}-${Math.random().toString(36).slice(2,6)}`),
+      originQ:String(coachAskingQ||"").slice(0,300),
+      completedSteps:Array.isArray(coachToolQueue.completed)?coachToolQueue.completed.slice(-20):[],
+      failedSteps:Array.isArray(coachToolQueue.failed)?coachToolQueue.failed.slice(-10):[],
+      rest:coachToolQueue.rest.slice(0,COACH_ACTION_QUEUE_MAX),
+      at:coachToolQueue.at||Date.now(),
+    };
+    coachInterruptedQueueCache=snap;
+    try{sessionStorage.setItem(COACH_QUEUE_STORAGE_KEY,JSON.stringify(snap));}catch{}
+    try{if(typeof RWDB!=="undefined")void RWDB?.put?.("kv",COACH_QUEUE_STORAGE_KEY,snap)?.catch?.(()=>{});}catch{}
+  }catch{}
+}
+function readInterruptedCoachQueue(){
+  try{
+    let parsed=null;
+    try{
+      const raw=sessionStorage.getItem(COACH_QUEUE_STORAGE_KEY);
+      if(raw)parsed=JSON.parse(raw);
+    }catch{}
+    if(!parsed&&coachInterruptedQueueCache)parsed=coachInterruptedQueueCache;
+    if(!parsed||!Array.isArray(parsed.rest)||!parsed.rest.length||!Number.isFinite(parsed.at)||Date.now()-parsed.at>=10*60e3){
+      coachInterruptedQueueCache=null;
+      try{sessionStorage.removeItem(COACH_QUEUE_STORAGE_KEY);}catch{}
+      try{if(typeof RWDB!=="undefined")void RWDB?.del?.("kv",COACH_QUEUE_STORAGE_KEY)?.catch?.(()=>{});}catch{}
+      return null;
+    }
+    return parsed;
+  }catch{return null;}
+}
+async function hydrateInterruptedCoachQueue(){
+  try{
+    const stored=typeof RWDB!=="undefined"?await RWDB?.get?.("kv",COACH_QUEUE_STORAGE_KEY)?.catch?.(()=>null):null;
+    if(!stored||!Array.isArray(stored.rest)||!stored.rest.length||!Number.isFinite(stored.at)||Date.now()-stored.at>=10*60e3){
+      coachInterruptedQueueCache=null;
+      try{if(typeof RWDB!=="undefined")await RWDB?.del?.("kv",COACH_QUEUE_STORAGE_KEY)?.catch?.(()=>{});}catch{}
+      return null;
+    }
+    coachInterruptedQueueCache=stored;
+    return stored;
+  }catch{return null;}
+}
 let coachConfirmInFlight=null;
 let coachToolQueue=null;
 // Tool refusals are written for the AI and can name its fields ("setIndex must be…"). Those never reach the athlete.
@@ -24890,7 +25039,8 @@ async function coachRunToolAction(c){
       c.tool+" "+JSON.stringify(c),r?.text||"No result was verified.");
     // A change waiting for confirmation is already on screen as its review card; the text is for the AI.
     // A refusal goes back to the AI once, so it corrects its own call or explains plainly (Codex P1 on #1294).
-    if(r&&!r.ok&&!r.pending&&r.text&&await coachRepairToolCall(c,r.text))return;
+    // Not for a safety refusal or a question for the athlete (from #1231).
+    if(r&&!r.ok&&!r.pending&&!r.needsInput&&r.refused!=="safety"&&r.text&&await coachRepairToolCall(c,r.text))return;
     if(r?.text&&!r.pending)await coachPost(null,r.ok?r.text:coachPlainToolError(r.text));
     else if(r&&!r.ok)await coachPost(null,"That action couldn’t be verified, so nothing changed.");
   }
@@ -24915,6 +25065,7 @@ async function coachRunToolActions(calls){
       await coachPost(null,"I’m still processing the earlier changes. Some later requests were not saved; please repeat them after the pending changes finish.");
     }
   }
+  if(typeof persistCoachToolQueue==="function")persistCoachToolQueue();
   await coachRunToolNext();
 }
 async function coachRunToolNext(){
@@ -24927,18 +25078,19 @@ async function coachRunToolNext(){
     while(coachToolQueue===q&&q.rest.length&&Date.now()-q.at<10*60e3){
       if(pendingCoachChange()||coachChangeQuestion)return;
       const step=q.rest.shift();
+      if(typeof persistCoachToolQueue==="function")persistCoachToolQueue();
       try{
         await coachRunToolAction(step);
       }catch(error){
         // Recorded (tool and error kind only) so a failing step can be found and fixed instead of only "an error".
         console.warn("Coach tool step failed", step?.tool, step?.action||"", error?.name||"", error?.message||"");
         try{noteIncident("coach.tool_failed",{op:String(step?.tool||"tool").slice(0,30),outcome:"error",cause:"code",confidence:"medium",detail:String(error?.name||"Error").slice(0,40)});}catch{}
-        if(coachToolQueue===q)coachToolQueue=null;
+        if(coachToolQueue===q){coachToolQueue=null;if(typeof persistCoachToolQueue==="function")persistCoachToolQueue();}
         await coachPost(null,"Coach hit an error running that step, so remaining steps were stopped.");
         break;
       }
     }
-    if(coachToolQueue===q)coachToolQueue=null;
+    if(coachToolQueue===q){coachToolQueue=null;if(typeof persistCoachToolQueue==="function")persistCoachToolQueue();}
   }finally{q.draining=false;}
 }
 // Hybrid model routing (2026-12-19): simple, unambiguous actions never reach the AI (on-device); everyday chat uses
@@ -25716,10 +25868,10 @@ async function coachIntentTyped(q){
   if(!hit)return false;
   if(hit.action==="skip_after"&&ACTIVE)return coachSkipAfter(q,hit);
   if(hit.action==="volume_today"&&ACTIVE)return coachVolumeToday(q);
-  if(hit.action==="schedule_read")return coachScheduleRead(q,hit);
-  if(hit.action==="skip_day")return coachSkipDay(q,hit);
-  if(hit.action==="missed")return coachMissedWorkout(q);
-  if(hit.action==="new_split")return coachAsk(q,`A ${hit.split} split is a new plan, so the Workout Builder makes it from your goals and equipment. Your current plan stays until you save the new one. Open the Builder?`,{kind:"rebuild"},[["build","Open the Builder"],["cancel","Not now"]]),true;
+  if(hit.action==="schedule_read"&&!cloudCoachUsable())return coachScheduleRead(q,hit);
+  if(hit.action==="skip_day"&&!cloudCoachUsable())return coachSkipDay(q,hit);
+  if(hit.action==="missed"&&!cloudCoachUsable())return coachMissedWorkout(q);
+  if(hit.action==="new_split"&&!cloudCoachUsable())return coachAsk(q,`A ${hit.split} split is a new plan, so the Workout Builder makes it from your goals and equipment. Your current plan stays until you save the new one. Open the Builder?`,{kind:"rebuild"},[["build","Open the Builder"],["cancel","Not now"]]),true;
   if((hit.action==="redesign"||hit.action==="add_focus")&&ACTIVE)return coachRedesignToday(q,hit);
   if(hit.action==="harder"&&ACTIVE)return coachHarderToday(q);
   if(hit.action==="phase"&&ACTIVE)return coachPhaseTurn(q,hit);
@@ -33391,12 +33543,12 @@ async function askUnwatched(q,{typedHere=false}={}) {
     }
     if(coachOverallFeedbackRequested(q)){await openCoachOverallFeedback();return;}
     // "Delete everything I logged today" or "clear my food log": Coach removes one entry at a time, so it says so and removes nothing.
-    const bulk=RWCoachActions.parseBulkRemoval(q);
+    const bulk=!cloudCoachUsable()&&RWCoachActions.parseBulkRemoval(q);
     if(bulk){await coachBulkRemovalAnswer(q,bulk);return;}
     // A diary edit ("I only ate half of the protein bar") changes an entry already logged, before it reads as a new intake.
     // A supported saved-portion intake ("two saved portions of Oatmeal for lunch") always wins over an edit.
     const intakeFirst=readCoachIntake(q);
-    const foodEdit=!pendingCoachChange()&&(!intakeFirst||intakeFirst.unsupported)&&!RWCoachActions.parseNutrition(q,RW.FOOD_EXCLUSIONS||[])&&!RWCoachActions.parseAddTrainingDay(q)&&!planRenameTarget(RWCoachActions.parseDayRename(q))&&RWCoachActions.parseFoodLogEdit(q);
+    const foodEdit=!cloudCoachUsable()&&!pendingCoachChange()&&(!intakeFirst||intakeFirst.unsupported)&&!RWCoachActions.parseNutrition(q,RW.FOOD_EXCLUSIONS||[])&&!RWCoachActions.parseAddTrainingDay(q)&&!planRenameTarget(RWCoachActions.parseDayRename(q))&&RWCoachActions.parseFoodLogEdit(q);
     if(foodEdit){
       coachBusy=true;let done=false;
       const before=CHAT.length;
