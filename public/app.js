@@ -27956,8 +27956,9 @@ async function coachPlanEdit(c) {
       const date = parseYmd(key), source = occurrence(o.wk, o.dow);
       const arrived = key <= todayKey || (source && source <= todayKey);
       if (arrived && dows.includes(o.dow)) out.add(o.wk);
-      // The moved workout took the place of that date's own planned day.
-      if (arrived && S.startDate && dows.includes(date.getDay())) out.add(programWeekAt(date, S.startDate));
+      // The moved workout takes the place of that date's own planned day, now or later, so that week's edit would
+      // never be seen: it starts the week after instead.
+      if (S.startDate && dows.includes(date.getDay())) out.add(programWeekAt(date, S.startDate));
     }
     return out;
   };
