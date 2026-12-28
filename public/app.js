@@ -18880,7 +18880,7 @@ function waterOzForDay(day) {
 const coachProgramConfig = (p = prog()) => { const f = trainingProfile(p); return {goal:f.goals?.[0] || "general", experience:f.experience, minutes:f.sessionMin}; };
 function coachSystem(question = "", {voice = false} = {}) {
   const P = S.profile, p = prog(), wk = curWeek(), b = p && blockFor(p, wk);
-  const recent = SESS.slice(0, voice ? 2 : COACH_RECENT_SESSION_LIMIT).map(s => ({
+  const recent = SESS.slice(0, COACH_RECENT_SESSION_LIMIT).map(s => ({
     date:ymd(new Date(s.start)), name:s.name, plannedDay:s.programId && s.dow != null ? DOWL[s.dow] : undefined,
     minutes:s.end > s.start ? (s.end - s.start) / 60000 : undefined, completionOnly:s.completionOnly,
     reportedWarning:coachReportedWarning({note:s.workoutNote})||undefined,
