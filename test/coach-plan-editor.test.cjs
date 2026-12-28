@@ -135,7 +135,7 @@ test("native tool: plan_edit validates structure and reports unknown fields inst
 });
 
 // The executor as it runs in the app: review, confirmed write through coachProgramWrite, read-back, undo.
-function executor({active = null, sessions = [], state = {}} = {}) {
+function executor({active = null, sessions = [], state = {}, dates = true} = {}) {
   const src = fs.readFileSync(path.join(__dirname, "../public/app.js"), "utf8");
   const take = (from, to) => { const a = src.indexOf(from), b = src.indexOf(to, a); assert.ok(a >= 0 && b > a, from); return src.slice(a, b); };
   const store = {mine:fiveDay()}, offered = [], writes = [];
@@ -154,8 +154,9 @@ function executor({active = null, sessions = [], state = {}} = {}) {
     JSON, Math, Number, String, Object, Array, Set, Date,
   };
   vm.createContext(ctx);
-  vm.runInContext([take("const ymd = (d = new Date()) =>", "\n"), take("const parseYmd = s =>", "\n"), take("const addDays = (d, n) =>", "\n"),
-    take("const mondayOf = d =>", "\n"), take("const calendarDay = d =>", "\n"), take("const programWeekAt = (date, startDate = S.startDate) =>", "\n"),
+  // The makeup fixture (#1262) adds these date helpers itself.
+  vm.runInContext([...(dates ? [take("const ymd = (d = new Date()) =>", "\n"), take("const parseYmd = s =>", "\n"), take("const addDays = (d, n) =>", "\n"),
+    take("const mondayOf = d =>", "\n"), take("const calendarDay = d =>", "\n"), take("const programWeekAt = (date, startDate = S.startDate) =>", "\n")] : []),
     take("const dayFor = (p, wk, dow) =>", "\n"), take("const dayHasWork = d =>", "\n"), take("const scheduledDayFor = (p, wk, dow) =>", "\n"),
     take("async function coachPlanEdit(c) {", "// ---- one path for a new program")].join("\n"), ctx);
   return {ctx, store, offered, writes, src};
@@ -238,7 +239,7 @@ test("executor: a Saturday moved to Wednesday and done there doesn't block chang
 });
 
 function makeupFixture() {
-  const fixture=executor(), {ctx,src,offered}=fixture;
+  const fixture=executor({dates:false}), {ctx,src,offered}=fixture;
   const part=(a,b)=>src.slice(src.indexOf(a),src.indexOf(b,src.indexOf(a)));
   Object.assign(ctx,{S:{startDate:"2026-12-07"},trainingDate:()=>new Date(2026,11,26),
     window:{RWCoachUnifiedTools:T},trainingDay:d=>d.toISOString().slice(0,10),

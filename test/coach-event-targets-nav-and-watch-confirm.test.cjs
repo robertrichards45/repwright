@@ -201,6 +201,8 @@ test("confirmCoachChangeOnce pushes updated summary to Apple Watch after saving 
     coachConfirmInFlight: null,
     coachChangeBusy: false,
     coachCapture: null,
+    // Coach action queue ownership (#1262).
+    coachToolQueue: null, coachWriteOwner: null, finishWaitingCoachQueue: () => null, coachRunToolNext: async () => {},
     lastWatchSummary: "old-summary",
     pushWatchSummary: () => { watchPushes++; },
     route: () => "coach",
