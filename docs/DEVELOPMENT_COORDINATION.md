@@ -618,3 +618,8 @@ Owner decision: no new phrase-dependent conversational routing. Read [NATURAL_LA
 ## 2026-12-23 — Claude: plan changes (yearly plans, free Coach taste, Elite = live voice, live voice cap)
 - Owner-approved plans: Pro $9.99/mo or $59.99/yr (7-day trial set on the App Store product), Elite $19.99/mo or $119.99/yr. `public/subscriptions.js` copy and the Subscription screen (yearly buttons first) updated; product IDs already existed in `subscription-verifier.js` and `mobile/storekit-native.ts`.
 - New `plan-limits.js` (server): Essential gets 5 Coach messages a week (`/api/ai` task coach, `/api/watch-coach`); live voice (`/api/live-coach`) is Elite only, 60 sessions a month. Checked before the AI request is admitted (HTTP 402 with a plain message), counted only when the request was billed. **Enforced only with `RW_PURCHASES_OPEN=1`** — the free beta stays unlimited (owner decision 2026-12-22). The per-person monthly AI spending cap still applies on top. Usage file: `RW_PLAN_USAGE_FILE` or `plan-usage.json` in the diagnostics dir. Codex (backend): FYI; Dot (live voice): sessions are counted at start, the call itself is unchanged.
+
+## 2026-12-28 — Claude: App Store receipt signing checks added to #1289 (owner approved)
+- Ported from #1288: Apple Root CA - G3 is pinned, so no certificate has to be configured, and a chain must carry the App Store signing markers. Before this, any certificate under Apple's root, such as a developer's, was accepted.
+- New: the signing key must be P-256 (ES256).
+- Owner chose #1289 as the base. Don't merge #1288 as well; both change the same files.

@@ -89,6 +89,16 @@ function defaultAllowedEnvironments(env = process.env) {
   return new Set(raw.split(",").map(s => normalizeEnvironment(s)).filter(Boolean));
 }
 
+// Apple Root CA - G3 (https://www.apple.com/certificateauthority/), the root of every StoreKit signature. Pinned by
+// SHA-256 fingerprint so no certificate has to be configured; RW_APPLE_ROOT_CA_PEM still overrides it.
+const APPLE_ROOT_G3_SHA256 = "63:34:3A:BF:B8:9A:6A:03:EB:B5:7E:9B:3F:5F:A7:BE:7C:4F:5C:75:6F:30:17:B3:A8:C4:88:C3:65:3E:91:79";
+// Developer certificates chain to Apple too. Only these marker extensions show that a chain belongs to App Store
+// signing, as Apple's own server library checks (DER-encoded):
+// leaf 1.2.840.113635.100.6.11.1, intermediate 1.2.840.113635.100.6.2.1.
+const LEAF_OID = Buffer.from("060a2a864886f76364060b01", "hex");
+const INTERMEDIATE_OID = Buffer.from("060a2a864886f76364060201", "hex");
+const isAppleCert = cert => /^O=Apple Inc\.$/m.test(cert.subject);
+
 function parseRootCaCertificates(trustedRootCaPem) {
   if (!trustedRootCaPem) return [];
   const normalized = String(trustedRootCaPem).replace(/\\n/g, "\n").trim();
@@ -103,12 +113,9 @@ function verifyX5cChain(x5c, trustedRootCaPem, nowMs = Date.now()) {
   if (!Array.isArray(x5c) || x5c.length < 1 || x5c.length > 5) {
     return { ok: false, error: "Invalid Apple x5c certificate chain." };
   }
-  if (!trustedRootCaPem) {
-    return { ok: false, error: "Apple Root CA trust anchor (RW_APPLE_ROOT_CA_PEM) is required." };
-  }
   try {
     const rootCerts = parseRootCaCertificates(trustedRootCaPem);
-    if (!rootCerts.length) {
+    if (trustedRootCaPem && !rootCerts.length) {
       return { ok: false, error: "Apple Root CA trust anchor (RW_APPLE_ROOT_CA_PEM) is invalid." };
     }
     const certs = x5c.map(b64 => new X509Certificate(Buffer.from(String(b64), "base64")));
@@ -123,13 +130,21 @@ function verifyX5cChain(x5c, trustedRootCaPem, nowMs = Date.now()) {
       }
     }
     const top = certs[certs.length - 1];
-    const anchored = rootCerts.some(
-      rootCert => top.fingerprint256 === rootCert.fingerprint256 || top.verify(rootCert.publicKey)
-    );
-    if (!anchored) {
+    const anchor = rootCerts.length
+      ? rootCerts.find(rootCert => top.fingerprint256 === rootCert.fingerprint256 || top.verify(rootCert.publicKey))
+      : top.fingerprint256 === APPLE_ROOT_G3_SHA256 ? top : null;
+    if (!anchor) {
       return { ok: false, error: "Apple x5c chain is not anchored to trusted Apple Root CA." };
     }
-    return { ok: true, publicKey: certs[0].publicKey };
+    // ES256 means a P-256 key. An RSA key could also be made to contain the marker bytes checked below.
+    const leafKey = certs[0].publicKey;
+    if (leafKey.asymmetricKeyType !== "ec" || leafKey.asymmetricKeyDetails?.namedCurve !== "prime256v1") {
+      return { ok: false, error: "Apple signing certificate must use an ES256 key." };
+    }
+    if (isAppleCert(anchor) && (certs.length < 2 || !certs[0].raw.includes(LEAF_OID) || !certs[1].raw.includes(INTERMEDIATE_OID))) {
+      return { ok: false, error: "Certificate chain is not an App Store signing chain." };
+    }
+    return { ok: true, publicKey: leafKey };
   } catch {
     return { ok: false, error: "Invalid x5c certificate chain in JWS header." };
   }
@@ -159,7 +174,7 @@ function verifyAppleJws(jws, { trustedPublicKeyPem = null, trustedRootCaPem = nu
   } else if (allowPublicKeyOverride && trustedPublicKeyPem) {
     verifyKey = trustedPublicKeyPem;
   } else {
-    return { ok: false, error: "Apple x5c certificate chain anchored to RW_APPLE_ROOT_CA_PEM is required." };
+    return { ok: false, error: "Apple x5c certificate chain anchored to Apple Root CA is required." };
   }
 
   try {
