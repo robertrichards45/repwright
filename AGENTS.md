@@ -10,6 +10,17 @@ Applies to every agent (Claude, Codex, Antigravity, Copilot, automated repair ag
 - The **Natural Language Architecture Compliance** check (`tools/nl-architecture/check.cjs`, `.github/workflows/nl-architecture.yml`) must pass. Never weaken the scanner, raise thresholds, grow the legacy baseline, add exceptions without approval, or disable the workflow. When you migrate legacy parsing to a tool, delete the old parser and run `node tools/nl-architecture/check.cjs --shrink-baseline` in the same change.
 - Behavioural tests must verify saved application state, not plausible replies, and must include wording that isn't in your examples.
 
+## One change at a time into main (owner request, 2026-12-28)
+
+Several agents work here at once. Overlapping pull requests and repeated re-testing slowed every release down.
+
+- **Look before you build.** List the open pull requests first. If one already covers the job or edits the same part of the same file, add to that one or wait for it; don't open a second.
+- **Merge in a line, not all at once.** `main` requires branches to be up to date, so each merge restarts the checks of every branch that follows. Bring `main` into a branch only when it is next to merge, not after every merge.
+- **Keep work in draft until it is finished.** The long browser checks skip drafts. Mark it ready once, when it should merge.
+- **Push finished work, not every step.** Run `npm test` locally first.
+- **Close what you replace,** with a note naming the pull request that has the work. Never close another agent's pull request without the owner's yes.
+- **A new test is just a new file in `test/`.** `scripts/run-unit-tests.cjs` finds it. Never put test names back in `package.json`.
+
 ## Shared project memory
 
 Read `docs/PROJECT_MEMORY.md`, `docs/MASTER_REQUIREMENTS.md`, `docs/CURRENT_STATUS.md` and the relevant release/audit docs before starting work. Preserve active assignments and untracked owner work. Update the memory/status/backlog documents after meaningful changes. Never store credentials, API keys or tokens in project documentation.

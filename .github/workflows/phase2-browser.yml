@@ -2,6 +2,7 @@ name: BeyondRep Phase 2 browser checks
 on:
   pull_request:
     branches: [main]
+    types: [opened, synchronize, reopened, ready_for_review]
     paths:
       - 'public/**'
       - 'test/**'
@@ -12,8 +13,14 @@ on:
   workflow_dispatch:
 permissions:
   contents: read
+concurrency:
+  # A newer push to the same branch replaces the run in progress.
+  group: phase2-browser-${{ github.ref }}
+  cancel-in-progress: true
 jobs:
   regression:
+    # Drafts are still changing; the full checks run when one is marked ready.
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
     runs-on: ubuntu-latest
     timeout-minutes: 25
     steps:

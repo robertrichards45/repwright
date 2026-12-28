@@ -5,6 +5,7 @@ name: BeyondRep control audit
 on:
   pull_request:
     branches: [main]
+    types: [opened, synchronize, reopened, ready_for_review]
     paths: ['public/**', 'test/control_*.py', 'test/coach_feature_matrix_ai_accept.py', '.github/workflows/control-audit.yml']
   workflow_dispatch:
 permissions:
@@ -14,10 +15,14 @@ concurrency:
   cancel-in-progress: true
 jobs:
   audit:
+    # Drafts are still changing; the full checks run when one is marked ready.
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
     runs-on: ubuntu-latest
     timeout-minutes: 90
     strategy:
       fail-fast: false
+      # Twelve at once filled the shared runners and held up the required checks of every other pull request.
+      max-parallel: 4
       matrix:
         include:
           - {name: today-train, script: control_audit_accept.py, routes: "today train"}
