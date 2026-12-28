@@ -1213,7 +1213,12 @@ window.RWLiveCoach = (() => {
         }
         else if(data.name==="beyondrep_review_feedback"&&setCapture?.feedback&&words.trim())result=reviewSet(words,"feedback");
         else if(data.name==="beyondrep_latest_set"&&setCapture?.latest&&args&&typeof args==="object"&&!Array.isArray(args)&&Object.keys(args).length===0)result=await setCapture.latest();
-        else if(onUnifiedTool&&/^beyondrep_[a-z_]+$/.test(data.name)&&!["beyondrep_change","beyondrep_confirm","beyondrep_command"].includes(data.name))result=await onUnifiedTool(data.name,args||{},{voice:true,heard:data.name==="beyondrep_set"?await heardWords():""});
+        else if(onUnifiedTool&&/^beyondrep_[a-z_]+$/.test(data.name)&&!["beyondrep_change","beyondrep_confirm","beyondrep_command"].includes(data.name)){
+          result=await onUnifiedTool(data.name,args||{},{voice:true,heard:data.name==="beyondrep_set"?await heardWords():""});
+          // Screen-owned flows like beyondrep_problem_report are submitted/closed in the report sheet rather than via beyondrep_confirm, so never lock the voice tool queue on them.
+          if(valid()&&result?.pending&&data.name!=="beyondrep_problem_report"&&result?.screenOwned!==true){current.proposalSource=source;current.pendingToolReview=true;}
+          else if(valid()&&result?.saved===true)current.pendingToolReview=false;
+        }
         else if(changeTurn&&["beyondrep_change","beyondrep_confirm"].includes(data.name)&&words.trim()){
           const confirming=data.name==="beyondrep_confirm";
           const sameProposal=source&&current.proposalSource?.[0]===source[0]&&current.proposalSource?.[1]===source[1];
@@ -1231,7 +1236,7 @@ window.RWLiveCoach = (() => {
         const actionStatus=result?.saved===true?"saved and verified":result?.pending===true?"review offered":result?"not saved":"result unverified";
         try{traceEvent?.("Coach tool",actionStatus,request,result?.text||"No result was verified.");}catch{}
       }
-      const output = result ? {say:result.text, saved:result.saved === true, awaitingAnswer:result.pending === true}
+      const output = result ? {say:result.text, ...(typeof result.ok === "boolean" ? {ok:result.ok} : {}), saved:result.saved === true, awaitingAnswer:result.pending === true || result.question === true || result.needsInput === true}
         : {say:"I couldn’t check that against your records. Ask me again or type it in Coach.", saved:false};
       try {
         if (ledger) ledger.finish(data.call_id, output);

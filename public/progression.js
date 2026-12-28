@@ -1,5 +1,17 @@
 (function(root) {
   const blockedByFeedback = feedback => feedback?.stoppedEarly || ["hard","pain"].includes(feedback?.effort);
+  const effortRpe = z => {
+    if (!z || typeof z !== "object") return NaN;
+    if (z.rpe !== undefined && z.rpe !== null && z.rpe !== "") {
+      const rpe = Number(z.rpe);
+      if (Number.isFinite(rpe) && rpe >= 1 && rpe <= 10) return rpe;
+    }
+    if (z.rir !== undefined && z.rir !== null && z.rir !== "") {
+      const rir = Number(z.rir);
+      if (Number.isFinite(rir) && rir >= 0 && rir <= 10) return Math.max(1, Math.min(10, 10 - rir));
+    }
+    return NaN;
+  };
   const DAY = 86400000;
   // RW-P51.01/06: no increase after a layoff (latest qualifying session older than 21 days, or the
   // two sessions more than 28 days apart), and none from a workout the readiness check-in eased.
@@ -36,9 +48,11 @@
       if (sets.some(z => z.side) && (sets.some(z => z.side !== "L" && z.side !== "R") ||
           sets.filter(z => z.side === "L").length !== sets.filter(z => z.side === "R").length)) return null;
       const weight = Number(sets[0].w), unit = sets[0].u;
-      if (!Number.isFinite(weight) || !(weight > 0) || !["kg","lb"].includes(unit) || sets.some(z =>
-        Number(z.w) !== weight || z.u !== unit || !Number.isInteger(Number(z.r)) || Number(z.r) < ceiling || Number(z.r)>100 ||
-        !(Number(z.rpe) >= 1 && Number(z.rpe) <= 7))) return null;
+      if (!Number.isFinite(weight) || !(weight > 0) || !["kg","lb"].includes(unit) || sets.some(z => {
+        const eff = effortRpe(z);
+        return Number(z.w) !== weight || z.u !== unit || !Number.isInteger(Number(z.r)) || Number(z.r) < ceiling || Number(z.r)>100 ||
+          !(eff >= 1 && eff <= 7);
+      })) return null;
       const gear=Array.isArray(session.equipmentToday?.available)?[...new Set(session.equipmentToday.available.filter(x=>typeof x==='string'))].sort():null;
       contexts.push(JSON.stringify([session.gymProfileId??null,gear]));
       sessionIds.push(typeof session.id==='string'&&session.id?session.id:null);
@@ -169,7 +183,7 @@
     if (!done.length) return null;
     const pain = exercise.feedback?.effort === "pain" || working.some(z => z.feedback?.effort === "pain");
     const hard = exercise.feedback?.effort === "hard" || done.filter(z => z.feedback?.effort === "hard").length >= 2;
-    const rpe = done.map(z => Number(z.rpe)).filter(n => Number.isFinite(n) && n >= 1 && n <= 10);
+    const rpe = done.map(effortRpe).filter(n => Number.isFinite(n) && n >= 1 && n <= 10);
     const avgRpe = rpe.length ? rpe.reduce((a, b) => a + b, 0) / rpe.length : null;
     const m = /^\s*(\d{1,3})(?:\s*[-–]\s*(\d{1,3}))?\s*$/.exec(String(exercise.target?.reps ?? ""));
     const lo = m ? Number(m[1]) : null, hi = m ? Number(m[2] || m[1]) : null;

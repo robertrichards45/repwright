@@ -15,7 +15,15 @@
         if (!z || z.done !== true || z.t === "w") continue;
         n++;
         const rir = Number(z.rir);
-        if (z.rir !== undefined && z.rir !== null && z.rir !== "" && Number.isFinite(rir)) { rirKnown++; if (rir <= 0) nearFailure++; }
+        if (z.rir !== undefined && z.rir !== null && z.rir !== "" && Number.isFinite(rir)) {
+          rirKnown++; if (rir <= 0) nearFailure++;
+        } else if (z.rpe !== undefined && z.rpe !== null && z.rpe !== "") {
+          const rpe = Number(z.rpe);
+          if (Number.isFinite(rpe) && rpe >= 1 && rpe <= 10) {
+            rirKnown++;
+            if (rpe >= 10) nearFailure++;
+          }
+        }
         if (z.feedback?.effort === "pain") pain++;
       }
     }
