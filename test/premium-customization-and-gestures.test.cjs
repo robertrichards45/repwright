@@ -234,7 +234,7 @@ test("Per-gym machine specs stay isolated across gyms and equipment-specific cal
   assert.equal(ctx.activeGymCalcScope({ gymName: "Commercial" }), "commercial");
 });
 
-test("Pro $9.99 / Elite $19.99 tiers and interactive equipment calculator modes compute accurately", () => {
+test("Pro $9.99 / Elite $24.99 tiers and interactive equipment calculator modes compute accurately", () => {
   assert.match(subSrc, /id:\s*"essential"/);
   assert.match(subSrc, /id:\s*"pro"/);
   assert.match(subSrc, /id:\s*"elite"/);

@@ -169,7 +169,7 @@ test("plan copy matches the allowances: yearly prices, free Coach taste, Elite l
   assert.ok(ess.features.some(f => /5 messages a week/.test(f)));
   assert.equal(pro.annualPriceLabel, "$59.99/year");
   assert.equal(pro.annualProductId, "com.beyondrep.pro.annual");
-  assert.equal(elite.annualPriceLabel, "$149.99/year");
+  assert.equal(elite.annualPriceLabel, "$179.99/year");
   assert.equal(elite.annualProductId, "com.beyondrep.elite.annual");
   assert.match(elite.features[0], /live voice/i);
   assert.ok(elite.features.some(f => f.includes(`${POLICY.elite.liveVoiceMinutesPerMonth} minutes`)));

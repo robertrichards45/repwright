@@ -58,7 +58,7 @@ test("buildCommandCenterData, answerOwnerAdvisorQuestion, and RWOwnerCommandCent
   assert.strictEqual(cc.executive.proSubscribers, 1);
   assert.strictEqual(cc.executive.eliteSubscribers, 1);
   assert.strictEqual(cc.executive.lifetimeEliteAccounts, 1);
-  assert.strictEqual(cc.financials.estimates.mrrUsd, 29.98);
+  assert.strictEqual(cc.financials.estimates.mrrUsd, 34.98);
   assert.strictEqual(cc.subscribers.family, 1);
 
   const ans = await answerOwnerAdvisorQuestion({ question: "How is my business doing today?", commandCenterData: cc });
