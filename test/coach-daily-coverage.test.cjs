@@ -5,7 +5,8 @@ const start = source.indexOf('function todayWorkout(');
 const fn = source.slice(start,source.indexOf('\n    }',start)+6);
 const window = {RWIntent:{GROUPS:{back:['back'],arms:['arms']},GROUP_LABEL:{arms:'Arms'}}};
 let offlineVariation=0;
-const state=()=>({}), builderDefaults=()=>({}), withActivityPreferences=x=>x;
+const sessions=[];
+const state=()=>({SESS:sessions}), builderDefaults=()=>({}), withActivityPreferences=x=>x;
 const buildCandidates=()=>[1], recommendedPhases=()=>({warmup:3,cooldown:2});
 const phaseTargetsOf=x=>x,splitCardioDay=x=>x,estMinutes=x=>x.duration;
 const offlineDay=(pool,budget,d,i,j,v)=>({
@@ -21,3 +22,18 @@ offlineVariation=0;
 const partial=makeBuilder()({groups:['back','arms'],minutes:37});
 assert.deepEqual(partial.missing,['arms']);
 assert.match(partial.reason,/arms/);
+
+const now=Date.now();
+const recent={start:now-3600000,exercises:[{exId:1,sets:[{done:true}]}]};
+sessions.push(recent);
+const pick=(feeling,minutes=40)=>makeBuilder()({groups:['back','arms'],minutes,feeling,now}).items[0].exId;
+assert.equal(pick('normal'),1);
+assert.equal(pick('tired'),2);
+recent.exercises[0].sets[0].done=false;
+assert.equal(pick('tired'),1);
+recent.exercises[0].sets[0].done=true;
+recent.start=now-48*3600000;
+assert.equal(pick('tired'),1);
+recent.start=now-3600000;
+recent.exercises[0].exId=2;
+assert.equal(pick('tired',38),2); // Full coverage wins over novelty.
