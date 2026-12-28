@@ -24534,6 +24534,8 @@ const COACH_READS={
     return {goals:(P.goals||[]).map(g=>RW.FITNESS_GOALS?.[g]||g),specificGoal:P.outcome||undefined,experience:P.experience||undefined,daysPerWeek:P.daysPerWeek,minutesPerWorkout:P.sessionMin,
       limits:P.limits||[],avoid:P.avoid||undefined,equipment:(P.equipment||[]).map(k=>RW.EQUIP[k]).filter(Boolean),
       currentPlan:p?{name:p.name,week:curWeek(),of:p.weeksTotal}:null,
+      planCheck:p?{use:"What a trainer would fix in the current plan. Asked to fix or improve it: change these exercises, plus any lift below that stalled for months or hurt, and say why. Moving days fixes none of them.",
+        issues:coachDesignIssues({before:[],after:p.blocks.filter(b=>b.weeks.includes(curWeek())),brandNew:true,profile:trainingProfile(p)}).map(i=>({problem:i.text,...(i.tryInstead.length?{options:i.tryInstead}:{})}))}:undefined,
       bodyWeight:weights.length?{first:weights[0],latest:weights.at(-1),entries:weights.length}:undefined,
       pastDecisions:(Array.isArray(S.coachDecisions)?S.coachDecisions:[]).slice(-6).map(d=>({topic:d.topic,recommendation:d.recommendation,outcome:d.outcome})),...digest};
   },
@@ -28136,6 +28138,11 @@ async function coachPlanEdit(c) {
   const design = typeof coachDesignIssues === "function" ? coachDesignIssues({before:p.blocks.filter(b => b.weeks.includes(plan.weeks[0])), after:plan.next.blocks.filter(b => b.weeks.includes(plan.weeks[0])), days:plan.days, profile:trainingProfile(p)}) : [];
   const check = design.length ? coachDesignGate(design, "plan_edit|" + [...plan.days].sort().join()) : null;
   if (check) return {ok:false, saved:false, coachCheck:true, text:check};
+  // "Add one more" sent as a replacement that leaves an exercise off the list would quietly delete it.
+  const listed = (blocks, dow) => (blocks.find(b => b.weeks.includes(plan.weeks[0]))?.days.find(d => d.dow === dow)?.items || []).filter(i => i.exId);
+  const dropped = c.days.some(d => d.rest !== true && !d.mode) ? plan.days.flatMap(dow => { const now = listed(plan.next.blocks, dow); return now.length ? listed(p.blocks, dow).filter(i => !now.some(j => j.exId === i.exId)).map(i => `${i.ex} (${DOWL[dow]})`) : []; }) : [];
+  const losing = dropped.length && typeof coachDesignGate === "function" ? coachDesignGate([{key:"dropped", text:`This takes out ${dropped.join(", ")}, which they'd lose. If they didn't ask for that, keep it: use mode append to add, or update to change one exercise.`, tryInstead:[]}], "dropped|" + [...plan.days].sort().join()) : null;
+  if (losing) return {ok:false, saved:false, coachCheck:true, text:losing};
   if (ACTIVE && ACTIVE.programId === p.id && plan.days.includes(ACTIVE.dow) && plan.weeks[0] <= ACTIVE.wk && ACTIVE.wk <= plan.weeks[1])
     return {ok:false, saved:false, text:`${DOWL[ACTIVE.dow]}'s workout is in progress. Finish or end it before changing that day's plan, or edit the workout in progress instead.`};
   const touches = (wk,dow)=>plan.days.includes(dow) && plan.weeks[0]<=wk && wk<=plan.weeks[1];
@@ -28654,11 +28661,15 @@ function coachCloudPlanChange(proposal, content, p) {
     const to = op?.op === "replace" || op?.op === "swap" ? RWCoachActions.matchReplacement(String(op.to || ""), coachSwapLibrary(), []) : null;
     const from = to && op.from ? RWCoachActions.matchReplacement(String(op.from), coachSwapLibrary(), []) : null;
     const held = to && from && to.id !== from.id && p.blocks.find(b => b.weeks.includes(weekNow))?.days.find(d => d.items.some(i => i.exId === from.id) && d.items.some(i => i.exId === to.id));
+    const near = to && from && to.id !== from.id && to.p === from.p && to.m === from.m;
+    if (near && !RWCoachActions.normalize(coachTurnWords()).includes(RWCoachActions.normalize(to.n))) design.push({key:`same-${to.id}`, text:`${to.n} is nearly the same movement as ${from.n}. If they're bored of it or want something different, pick another movement for the same muscle.`, tryInstead:[...new Set(coachKnownExercises().filter(x => x.m === from.m && x.p !== from.p && allowed(x, trainingProfile(p)) && !(S.avoidExercises || []).includes(x.id) && !p.blocks.some(b => b.days.some(d => d.items.some(i => i.exId === x.id)))).map(x => x.n))].slice(0, 5)});
     if (held && !design.some(i => i.key.includes(to.id))) design.push({key:`held-${to.id}`, text:`${to.n} is already in ${held.name}, so this swap would only remove ${from.n}.`, tryInstead:(window.RWBuilderQuality.coachReview(p.blocks, [{...p.blocks[0], days:[{...held, items:[...held.items, {exId:to.id, ex:to.n, kind:"acc", sets:3, reps:"10"}]}]}], {}, {lookup:exOf, candidates:coachKnownExercises().filter(x => allowed(x, trainingProfile(p)))}).find(i => i.tryInstead.length)?.tryInstead || []).filter(n => !p.blocks.some(b => b.days.some(d => d.items.some(i => i.ex === n))))});
   }
   // "Superset them on Thursdays" sent without its day would change every day that has both lifts.
-  const wide = !todayPlanned && changedDays.length > 1 && proposal.operations.some(op => op && !op.day && ["prescribe","replace","remove","superset","reorder","set"].includes(op.op))
-    ? [{key:"every-day", text:`This changes ${changedDays.map(d => DOWL[d]).join(", ")}. If they named one day, add "day" to that operation; if they meant all of them, send it again unchanged.`, tryInstead:[]}] : [];
+  const words = ` ${RWCoachActions.normalize([...CHAT].reverse().find(m => m.role === "user")?.content || "")} `;
+  const dayNamed = [...DOWL, ...new Set(p.blocks.flatMap(b => b.days.map(d => d.name)))].some(n => { const w = RWCoachActions.normalize(n || "").trim(); return w && (words.includes(` ${w} `) || words.includes(` ${w}s `)); });
+  const wide = dayNamed && !todayPlanned && changedDays.length > 1 && proposal.operations.some(op => op && !op.day && ["prescribe","replace","remove","superset","reorder","set"].includes(op.op))
+    ? [{key:"every-day", text:`This changes ${changedDays.map(d => DOWL[d]).join(", ")}. They named a day: add "day" to that operation. If they meant all of these, send it again unchanged.`, tryInstead:[]}] : [];
   const check = design.length || wide.length ? typeof coachDesignGate === "function" ? coachDesignGate([...wide, ...design], `workout_edit|${proposal.scope}|${changedDays.join()}`) : null : null;
   if (check) return {content:content + "\n\n" + check, repair:[check], coachCheck:check};
   const label = todayPlanned ? "Today’s planned workout only" : {program:"All future workouts", phase:"Rest of this phase", week:`Week ${plan.week} only`, tomorrow:"Tomorrow only"}[plan.scope];
@@ -32879,6 +32890,8 @@ async function coachFromFeedback(q, want) {
   if(safety){await coachPost(q,safety.verdict.safety);return true;}
   const up=findings.filter(f=>f.anchor);
   if(!up.length){
+    // No weight is due, which isn't an answer to "fix what isn't working": Coach looks at the whole plan and history.
+    if(typeof cloudCoachUsable==="function"&&cloudCoachUsable()&&!coachCapture)return false;
     const lines=findings.map(f=>f.verdict.wait||f.verdict.hold||(f.verdict.decrease?`${f.name}: ${f.verdict.why} Consider holding the weight.`:"")).filter(Boolean);
     await coachPost(q,(lines.length?lines.slice(0,3).join(" "):"I don’t have enough recorded feedback yet.")+" I’ll keep watching your sets and feedback before changing loads.");
     return true;
@@ -33095,7 +33108,7 @@ async function handleCoachLibraryRequest(q) {
 // Intents that older, narrower handlers would misread during a workout ("that set was 6 reps not 8" is today's set,
 // not a History correction; "what's my target weight" is the next set, not a profile goal) run first.
 const COACH_EARLY_INTENTS=new Set(["correct_last","weight_step","rest_target","finish_workout","volume_today","phase","redesign","add_focus","harder"]);
-const COACH_AI_FIRST_WORDS=16;
+const COACH_AI_FIRST_WORDS=22;
 async function askUnwatched(q,{typedHere=false}={}) {
   if (coachBusy) return;
   // "Hm no, I'll stick with upper" / "nah, leave it as it is": a no with more words still declines the waiting review

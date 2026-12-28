@@ -111,8 +111,8 @@ async def main():
 
         # A long request goes to the AI whole. The on-device readers used to crash on it and the message vanished.
         n = len(sent)
-        await ask("make me a brand new 6 week plan called winter block that starts next monday, mondays bench and rows, wednesdays a circuit of push-ups and goblet squats", "Which days suit you?")
-        await expect(chat).to_contain_text("Which days suit you?", timeout=10000); assert len(sent) == n + 1
+        await ask("make me a brand new 6 week plan called winter block that starts next monday, mondays bench and rows, wednesdays a circuit of push-ups and goblet squats", "Here is how I would lay out that block.")
+        await expect(chat).to_contain_text("Here is how I would lay out that block.", timeout=10000); assert len(sent) == n + 1
 
         # 7: nothing works. The reason is given, nothing is saved, and it stops asking the AI.
         before, n = await program(), len(sent)

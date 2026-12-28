@@ -1318,6 +1318,8 @@
       // Taking a whole workout off the schedule needs to know which one; it never defaults to today.
       if (action === "skip_day" && !fromDay) return {ok:false, error:"skip_day requires fromDay (the workout day to take off the schedule)."};
       if (changesSchedule && (!fromDay || !toDay)) return {ok:false, error:"Both schedule days are required."};
+      const shapedDay = action === "add_day" && Array.isArray(args.exercises) && args.exercises.some(x => x && ["setList", "tempo", "group"].some(k => x[k] != null && x[k] !== "" && !(Array.isArray(x[k]) && !x[k].length)));
+      if (shapedDay) return { ok: false, error: "add_day can't build supersets, circuits, setList or tempo. Use beyondrep_plan_edit with that weekday, mode append and these items (cardio can't share a group)." };
       if (action === "training_days" && (!days || !days.length)) return { ok: false, error: "training_days requires at least one weekday." };
       if (action === "rename_day" && (!fromDay || !name)) return { ok: false, error: "rename_day requires fromDay and name." };
       const weekdays = ["sunday", "monday", "tuesday", "wednesday", "thursday", "friday", "saturday"];

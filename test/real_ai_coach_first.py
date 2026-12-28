@@ -185,7 +185,7 @@ async def main():
     out, calls = [], []; only = [x for x in os.environ.get("REAL_AI_ONLY", "").split(",") if x]
     async with async_playwright() as p:
         browser = await p.chromium.launch(executable_path=os.environ.get("REPWRIGHT_CHROMIUM"))
-        ctx = await browser.new_context(viewport={"width":390,"height":844}, service_workers="block", timezone_id="America/New_York")
+        ctx = await browser.new_context(viewport={"width":390,"height":844}, service_workers="block", bypass_csp=True, timezone_id="America/New_York")
         async def route(r):
             u, req = r.request.url, r.request
             if not u.startswith(BASE + "/"): return await r.abort()

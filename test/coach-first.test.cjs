@@ -154,6 +154,7 @@ test("adding to a part of the day puts it there and keeps the rest", () => {
 test("an edit is applied whole and only on the day it names", () => {
   assert.match(U.validateToolCall("workout_edit", {scope:"program", operations:[{op:"prescribe", exercise:"Barbell curl", setList:[{type:"amrap"}]}]}).error, /beyondrep_plan_edit/);
   assert.equal(U.validateToolCall("workout_edit", {scope:"program", operations:[{op:"prescribe", exercise:"Barbell curl", rest:45, tempo:"", setList:[]}]}).ok, true);
+  assert.match(U.validateToolCall("schedule", {action:"add_day", toDay:"saturday", scope:"program", exercises:[{exercise:"Push-up", sets:4, reps:"15", group:"A"}]}).error, /plan_edit/);
   const p = plan(); day(p, 2, 3).items.push(lift("Barbell curl"), lift("Barbell bent-over row"));
   const run = op => { const r = C.applyOperations(p, {scope:"program", operations:[op]}, {currentWeek:2, week:2}, LIB); assert.deepEqual(r.rejected, []); return r.next; };
   for (const d of ["Wednesday", "Lower"]) {

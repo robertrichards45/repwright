@@ -2354,7 +2354,8 @@ async def main():
         n = len(ai)
         r = await say("ok do it")
         sysmsg = ai[-1]["body"]["system"]
-        check(len(ai) == n + 1 and "beyondrep-change" in sysmsg and "Leg press — standard stance" in sysmsg and "Hack squat (machine)" in sysmsg and "Lower A" in sysmsg,
+        # A change that brings in new exercises may be looked at once by the trainer's check before it is offered.
+        check((len(ai) == n + 1 or len(ai) == n + 2 and "TRAINER'S CHECK" in json.dumps(ai[-1]["body"]["messages"])) and "beyondrep-change" in sysmsg and "Leg press — standard stance" in sysmsg and "Hack squat (machine)" in sysmsg and "Lower A" in sysmsg,
               "'ok do it' after Coach's advice sends the change protocol with exact plan and library names")
         check("asking you to make the change you just recommended" in sysmsg, "the follow-up tells Coach to propose its own advice now")
         check(await page.locator("[data-act=coachChangeConfirm]").count() > 0 and "couldn" not in r.lower(), f"the proposal is shown for review: {r[:160]}")
