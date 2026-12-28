@@ -1145,6 +1145,7 @@ window.RWLiveCoach = (() => {
       current.maxActionQueue=Math.max(current.maxActionQueue||0,queue.length);
       if(!current.actionsDraining&&!current.inputSpeech)void drainChangeTools(current);
     }
+    const isReadOnlyVoiceTool = name => name === "beyondrep_read" || name === "beyondrep_coach_analyze" || name === "beyondrep_latest_set";
     async function drainChangeTools(current){
       current.actionsDraining=true;
       let response=null;
@@ -1153,7 +1154,7 @@ window.RWLiveCoach = (() => {
           if(current.inputSpeech||current.awaitingSpeech)break;
           const job=current.actionQueue.peek?.()||current.actionQueue[0];
           if(!job)break;
-          if(current.pendingToolReview&&job.data.name!=="beyondrep_confirm")break;
+          if(current.pendingToolReview&&job.data.name!=="beyondrep_confirm"&&!isReadOnlyVoiceTool(job.data.name))break;
           current.actionQueue.shift();
           if(!job.valid()){
             if(typeof current.actionQueue.invalidated==="number")current.actionQueue.invalidated++;
@@ -1163,19 +1164,20 @@ window.RWLiveCoach = (() => {
             response=job;
             if(typeof current.actionQueue.completed==="number")current.actionQueue.completed++;
             // A proposed change is a deliberate pause point. Keep later mutations
-            // ordered behind it, but allow a confirmation to jump ahead so a
-            // rapid follow-up cannot strand the review at the head of the queue.
+            // ordered behind it, but allow confirmations and read-only tools to jump
+            // ahead so users can clarify or confirm a proposed change without stalling.
             if(current.pendingToolReview&&job.data.name!=="beyondrep_confirm"){
               const waiting=Array.isArray(current.actionQueue.items)?current.actionQueue.items:current.actionQueue;
               if(Array.isArray(waiting)&&waiting.length>1){
-                const confirmations=waiting.filter(item=>item?.data?.name==="beyondrep_confirm");
-                if(confirmations.length){
-                  const remainder=waiting.filter(item=>item?.data?.name!=="beyondrep_confirm");
-                  if(Array.isArray(current.actionQueue.items)) current.actionQueue.items=[...confirmations,...remainder];
-                  else current.actionQueue.splice(0,waiting.length,...confirmations,...remainder);
+                const priority=waiting.filter(item=>item?.data?.name==="beyondrep_confirm"||isReadOnlyVoiceTool(item?.data?.name));
+                if(priority.length){
+                  const remainder=waiting.filter(item=>item?.data?.name!=="beyondrep_confirm"&&!isReadOnlyVoiceTool(item?.data?.name));
+                  if(Array.isArray(current.actionQueue.items)) current.actionQueue.items=[...priority,...remainder];
+                  else current.actionQueue.splice(0,waiting.length,...priority,...remainder);
                 }
               }
-              break;
+              const nextQueued=current.actionQueue.peek?.()||current.actionQueue[0];
+              if(!nextQueued||(nextQueued.data.name!=="beyondrep_confirm"&&!isReadOnlyVoiceTool(nextQueued.data.name)))break;
             }
           }
         }
@@ -1184,7 +1186,7 @@ window.RWLiveCoach = (() => {
       }catch{}finally{
         current.actionsDraining=false;
         const next=current.actionQueue?.peek?.()||current.actionQueue?.[0];
-        if(call===current&&!current.inputSpeech&&!current.awaitingSpeech&&next?.data?.name==="beyondrep_confirm")
+        if(call===current&&!current.inputSpeech&&!current.awaitingSpeech&&(next?.data?.name==="beyondrep_confirm"||isReadOnlyVoiceTool(next?.data?.name)))
           void drainChangeTools(current);
       }
     }

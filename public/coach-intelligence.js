@@ -1113,14 +1113,32 @@
     }
 
     const requestedFreq = Math.max(2, Math.min(6, Math.round(Number(daysPerWeek) || (recent14.length >= 6 ? 4 : 3))));
-    const baseWeeklyMin = recentMin > 0 ? Math.max(45, Math.round((recentMin / 2) * (volumeSpikePct > 20 || hasPain ? 0.9 : 1.08))) : requestedFreq * 25;
-    // Cap frequency so every scheduled run can be at least 10 minutes without exceeding baseWeeklyMin.
-    const freq = Math.max(2, Math.min(requestedFreq, Math.floor(baseWeeklyMin / 10)));
+    const baseWeeklyMin = recentMin > 0
+      ? Math.max(1, Math.round((recentMin / 2) * (volumeSpikePct > 20 || hasPain ? 0.9 : 1.08)))
+      : requestedFreq * 25;
+    // Scale session frequency to fit the recorded volume budget rather than inflating a low-volume baseline.
+    const freq = recentMin > 0
+      ? Math.max(1, Math.min(requestedFreq, Math.floor(baseWeeklyMin / 5) || 1))
+      : requestedFreq;
     const sessionsTemplate = [];
-    if (freq >= 3) {
-      const longMin = Math.min(Math.round(baseWeeklyMin * 0.35), 75);
-      const qualityMin = Math.round(baseWeeklyMin * 0.25);
+    if (freq === 1) {
+      sessionsTemplate.push({
+        type: hasPain ? "Easy recovery jog / walk" : "Easy Zone 2",
+        minutes: baseWeeklyMin,
+        guidance: hasPain
+          ? "Hold volume conservative while pain/soreness is flagged; stop if discomfort rises."
+          : "Conversational aerobic effort (RPE 4–5) matched to your recent baseline.",
+      });
+    } else if (freq >= 3) {
+      let longMin = Math.min(Math.max(1, Math.round(baseWeeklyMin * 0.35)), 75);
+      let qualityMin = Math.max(1, Math.round(baseWeeklyMin * 0.25));
       const easyCount = freq - 2;
+      if (longMin + qualityMin + easyCount > baseWeeklyMin) {
+        const base = Math.floor(baseWeeklyMin / freq);
+        let rem = baseWeeklyMin - base * freq;
+        longMin = base + (rem > 0 ? 1 : 0); if (rem > 0) rem--;
+        qualityMin = base + (rem > 0 ? 1 : 0); if (rem > 0) rem--;
+      }
       const remaining = Math.max(0, baseWeeklyMin - longMin - qualityMin);
       const easyBase = Math.floor(remaining / easyCount);
       let easyRem = remaining - easyBase * easyCount;
@@ -1138,8 +1156,8 @@
       });
       sessionsTemplate.push({ type: "Long aerobic run", minutes: longMin, guidance: "Steady easy pace (≤35% of weekly volume) to build endurance without spiking injury risk." });
     } else {
-      const firstMin = Math.round(baseWeeklyMin * 0.45);
-      const longMin = baseWeeklyMin - firstMin;
+      const firstMin = Math.max(1, Math.round(baseWeeklyMin * 0.45));
+      const longMin = Math.max(1, baseWeeklyMin - firstMin);
       sessionsTemplate.push({
         type: hasPain ? "Easy + cadence focus" : "Easy + 4 × 20 s strides",
         minutes: firstMin,

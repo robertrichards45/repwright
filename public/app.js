@@ -22801,14 +22801,20 @@ async function coachExecuteUnifiedTool(name, rawArgs = {}) {
       let targetIdx = -1, targetEx = null;
       const wantName = String(c.exercise || "").trim().toLowerCase();
       if (wantName) {
-        const open = (ACTIVE.exercises || []).map((e, idx) => ({ e, idx })).filter(({ e }) => e && !e.skipped);
+        const hasRemainingSets = e => !Array.isArray(e.sets) || !e.sets.length || e.sets.some(z => !z?.done);
+        const allUnskipped = (ACTIVE.exercises || []).map((e, idx) => ({ e, idx })).filter(({ e }) => e && !e.skipped);
+        const open = allUnskipped.filter(({ e }) => hasRemainingSets(e));
         const exact = open.find(({ e }) => String(e.name || "").toLowerCase() === wantName);
         if (exact) { targetIdx = exact.idx; targetEx = exact.e; }
         else {
           const hits = open.filter(({ e }) => String(e.name || "").toLowerCase().includes(wantName));
           if (hits.length > 1) return { ok: false, saved: false, needsInput: true, text: `More than one exercise matches "${c.exercise}": ${hits.map(h => h.e.name).join(", ")}. Which one should I skip?` };
           if (hits.length === 1) { targetIdx = hits[0].idx; targetEx = hits[0].e; }
-          else return { ok: false, saved: false, text: `Couldn't find an unskipped "${c.exercise}" in today's workout. Nothing changed.` };
+          else {
+            const doneMatch = allUnskipped.find(({ e }) => String(e.name || "").toLowerCase() === wantName || String(e.name || "").toLowerCase().includes(wantName));
+            if (doneMatch) return { ok: false, saved: false, text: `${doneMatch.e.name} is already completed in today's workout, so it stays in your log. Nothing changed.` };
+            return { ok: false, saved: false, text: `Couldn't find an unskipped "${c.exercise}" in today's workout. Nothing changed.` };
+          }
         }
       } else {
         const next = typeof nextOpenSet === "function" ? nextOpenSet() : null;

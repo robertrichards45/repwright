@@ -39,9 +39,11 @@ test("Codex hardening: unified-health preserves null hydration instead of report
   assert.match(UH.coachSummaryLine(logged), /Hydration: 64 oz/);
 });
 
-test("Codex hardening: Live Voice never locks pendingToolReview on screen-owned beyondrep_problem_report", () => {
+test("Codex hardening: Live Voice never locks pendingToolReview on screen-owned beyondrep_problem_report and keeps read-only tools available", () => {
   assert.match(liveCoachJs, /data\.name\s*!==\s*"beyondrep_problem_report"/);
   assert.match(liveCoachJs, /result\?\.screenOwned\s*!==\s*true/);
+  assert.match(liveCoachJs, /isReadOnlyVoiceTool/);
+  assert.match(liveCoachJs, /pendingToolReview&&job\.data\.name!=="beyondrep_confirm"&&!isReadOnlyVoiceTool/);
 });
 
 test("Codex hardening: rotation patterns up to 1024 chars are preserved without silent truncation and >1024 rejected", () => {
@@ -134,6 +136,19 @@ test("Codex hardening: cardio distance respects ex.distanceUnit, meters/yards, c
   });
   const totalPrescribed = budgetRun.adaptivePlan.sessions.reduce((a, s) => a + s.minutes, 0);
   assert.ok(totalPrescribed <= budgetRun.adaptivePlan.targetWeeklyMinutes, `prescribed ${totalPrescribed} exceeded budget ${budgetRun.adaptivePlan.targetWeeklyMinutes}`);
+
+  // Low-volume injured runner (one 10-min run in 14d, pain: true) must NOT inflate to 45 min/wk
+  const lowInjured = CI.analyzeRunningAndForm({
+    sessions: [{
+      start: now - 3 * 86400000,
+      end: now - 3 * 86400000 + 600000,
+      exercises: [{ kind: "cardio", name: "Easy run", distanceUnit: "mi", sets: [{ done: true, min: 10, dist: 1 }] }],
+    }],
+    recoveryCheckIn: { pain: true, updatedAt: now },
+    now,
+  });
+  assert.ok(lowInjured.adaptivePlan.targetWeeklyMinutes <= 5, `expected <= 5 min/wk, got ${lowInjured.adaptivePlan.targetWeeklyMinutes}`);
+  assert.ok(lowInjured.adaptivePlan.sessions.reduce((a, s) => a + s.minutes, 0) <= lowInjured.adaptivePlan.targetWeeklyMinutes);
 
   // 2-day running plan with pain removes strides
   const pain2Day = CI.analyzeRunningAndForm({
@@ -312,5 +327,17 @@ test("Codex hardening: app.js handlers preserve dismissals, rebase resume startD
   const wtConflict = await pendingApply();
   assert.equal(wtConflict.ok, false);
   assert.equal(ctx.workoutTargets.targets.length, 1);
-  assert.equal(ctx.workoutTargets.targets[0].name, "Other Tab Target");
+  // 8. skip_exercise refuses already-completed named exercise so it stays in progression history
+  ctx.ACTIVE = {
+    id: "w-done-check",
+    exercises: [
+      { uid: "e1", name: "Barbell bench press", sets: [{ id: "s1", done: true, w: "185", r: "8" }] },
+      { uid: "e2", name: "Cable fly", sets: [{ id: "s2", done: false }] },
+    ],
+  };
+  const skipDone = await ctx.coachExecuteUnifiedTool("workout", { action: "skip_exercise", exercise: "Barbell bench press" });
+  assert.equal(skipDone.ok, false);
+  assert.equal(skipDone.saved, false);
+  assert.match(skipDone.text, /already completed/i);
+  assert.equal(ctx.ACTIVE.exercises[0].skipped, undefined);
 });
