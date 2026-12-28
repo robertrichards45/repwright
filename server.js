@@ -27,7 +27,7 @@ const { CODEX_AUDIT_FINDINGS } = require("./repair-agent");
 const { createAutonomousCoachLoop } = require("./autonomous-coach-loop");
 const { createOpenAITextAdapter, runVirtualCustomerBatch } = require("./autonomous-virtual-customers");
 const { createAutonomousUxLedger } = require("./autonomous-ux-ledger");
-const { UNIFIED_REALTIME_TOOLS } = require("./public/coach-unified-tools");
+const { UNIFIED_REALTIME_TOOLS, COACH_LIMITS} = require("./public/coach-unified-tools");
 const LEGAL_PAGES = require("./legal-pages");
 const requestGate = createRequestGate(process.env);
 if (requestGate.invalid.length) console.warn("AI paused: invalid limit settings:", requestGate.invalid.join(", "));
@@ -467,12 +467,13 @@ function extractJson(t) {
 }
 // Each task sends only what that feature needs.
 async function aiTask(b) {
-  const sys = String(b.system || "").slice(0, 20000);
+  // Coach's own request is fitted to COACH_LIMITS by the app, rules first; other tasks keep the smaller cap.
+  const sys = String(b.system || "").slice(0, b.task === "coach" ? COACH_LIMITS.system : 20000);
   switch (b.task) {
     case "coach": {
       if (!Array.isArray(b.messages)) throw new ProviderError("Send at least one coach message.", 400);
       const messages = b.messages.slice(-14).filter(m => m && typeof m.content === "string")
-        .map(m => ({role:m.role === "assistant" ? "assistant" : "user", content:m.content.slice(0, 6000)}));
+        .map(m => ({role:m.role === "assistant" ? "assistant" : "user", content:m.content.slice(0, COACH_LIMITS.message)}));
       if (!messages.length) throw new ProviderError("Send at least one coach message.", 400);
       // Hybrid routing: the app marks complex or ambiguous turns "strong"; usage is still recorded as dialogue.
       const strong = b.tier === "strong";

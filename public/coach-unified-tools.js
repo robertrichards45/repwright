@@ -12,8 +12,51 @@
 
   const READ_KINDS = [
     "history", "exercise", "nutrition", "restaurant", "body",
-    "plan", "memory", "help", "settings", "tests", "reminders",
+    "plan", "memory", "help", "settings", "tests", "reminders", "athlete_history",
   ];
+  // What one Coach request may carry. The app fits its own request to these and the server enforces the same numbers.
+  // Until 2026-12-28 the server cut instructions at 20,000 characters while the app sent about 34,000 for an athlete
+  // with a normal history, which silently removed the tool rules, plan names and schedule at the end.
+  const COACH_LIMITS = Object.freeze({ system: 36000, message: 12000 });
+  // Rules are kept whole; data sections are taken in order of importance and cut at a line, with the cut stated.
+  function fitPrompt(rules, sections, limit = COACH_LIMITS.system) {
+    const NOTE = "\n[Shortened to fit: use beyondrep_read for the rest.]";
+    let out = rules.filter(Boolean).join("\n").slice(0, limit), short = false;
+    for (const section of sections) {
+      const text = String(section || "").trim();
+      if (!text) continue;
+      const room = limit - NOTE.length - out.length - 1;
+      if (text.length <= room) { out += "\n" + text; continue; }
+      short = true;
+      let part = "";
+      for (const line of text.split("\n")) { if (part.length + line.length + 1 > room) break; part += (part ? "\n" : "") + line; }
+      if (part) out += "\n" + part;
+    }
+    return short ? out + NOTE : out;
+  }
+  // JSON that fits and still parses: the longest list loses its last (oldest) entries, and "omitted" says how many.
+  function fitJson(value, max) {
+    let text = JSON.stringify(value) ?? "null";
+    if (text.length <= max) return text;
+    const root = Array.isArray(value) ? { items: value } : value;
+    if (!root || typeof root !== "object") return JSON.stringify(text.slice(0, Math.max(0, max - 20)));
+    const copy = JSON.parse(JSON.stringify(root)); let omitted = 0;
+    for (let i = 0; i < 2000; i++) {
+      text = JSON.stringify(omitted ? { ...copy, omitted } : copy);
+      if (text.length <= max) return text;
+      let worst = null, size = 0;
+      const walk = v => { if (!v || typeof v !== "object") return; if (Array.isArray(v) && v.length) { const n = JSON.stringify(v).length; if (n > size) { size = n; worst = v; } } Object.values(v).forEach(walk); };
+      Object.values(copy).forEach(walk);
+      if (!worst) break;
+      worst.pop(); omitted++;
+    }
+    return JSON.stringify({ error: "too much data for one read; ask for a narrower one" });
+  }
+  const SET_LIST = { type: "array", maxItems: 10, description: "Individually planned sets, in order, when they differ: ramps, pyramids, top set plus back-off, warm-up sets, drop sets, AMRAP. Leave sets out or make it the same number. A drop set follows a working set.", items: { type: "object", properties: {
+    type: { type: "string", enum: ["warmup", "working", "drop", "amrap"] }, reps: { type: "integer", description: "For amrap: the minimum." }, weight: { type: "number" }, unit: { type: "string", enum: ["lb", "kg"] },
+  }, additionalProperties: false } };
+  const GROUP = { type: "string", description: "Superset or circuit letter. Give 2 to 6 strength or bodyweight lifts on the same day the same letter and the same number of sets (rounds): 2 = superset, 3 or more = circuit or giant set. Rest is taken once, after the last one; put it in rest there. \"\" takes the exercise out of its group." };
+  const TEMPO = { type: "string", description: "Seconds down-pause-up-pause, e.g. 3-1-1-0; X = explosive." };
   const TIMER_ACTIONS = [
     "start_rest", "pause", "resume", "reset", "extend", "start_timed_exercise", "status",
   ];
@@ -421,13 +464,14 @@
           week: { type: "string", description: "For scope week: \"this\" (default), \"next\" or a program week number." },
           days: {
             type: "array",
-            maxItems: 7,
-            description: "One entry per day to change.",
+            maxItems: 14,
+            description: "One entry per day to change (or per section of a day).",
             items: {
               type: "object",
               properties: {
                 day: { type: "string", description: "Weekday, today, tomorrow or a plan day's name." },
-                mode: { type: "string", enum: ["replace", "append"], description: "replace = these items are the day's complete new contents (default); append = add them after what is already there." },
+                mode: { type: "string", enum: ["replace", "append", "update"], description: "replace = these items are the day's complete new contents (default), or the section's when section is given; append = add them after what is already there; update = change only the listed exercises already on that day (sets, reps, load, rest, tempo, setList, group) and leave everything else alone." },
+                section: { type: "string", enum: ["warmup", "main", "accessory", "cardio", "cooldown"], description: "Replace only this part of the day and keep the rest. An empty items list removes the section. A day may appear once per section." },
                 rest: { type: "boolean", description: "true = make this day a rest day (removes its workout, warm-up included)." },
                 name: { type: "string", description: "Optional day name, e.g. Cardio or Lower B." },
                 items: {
@@ -447,6 +491,7 @@
                       unit: { type: "string", enum: ["lb", "kg"] },
                       rest: { type: "integer", description: "Rest seconds between sets." },
                       note: { type: "string" },
+                      group: GROUP, tempo: TEMPO, setList: SET_LIST,
                       newExercise: { type: "object", description: "Create this exercise if it isn't in the library (the user's own custom exercise).", properties: {
                         type: { type: "string", enum: ["strength", "cardio", "mobility"] }, muscle: { type: "string" }, equipment: { type: "string" },
                       }, required: ["type"], additionalProperties: false },
@@ -697,7 +742,7 @@
             items: { type: "array", maxItems: 16, items: { type: "object", properties: {
               exercise: { type: "string" }, kind: { type: "string", enum: ["warmup", "main", "acc", "cardio", "cooldown"] },
               sets: { type: "number" }, reps: { type: "string" }, minutes: { type: "number" }, count: { type: "number" },
-              load: { type: "string" }, weight: { type: "number" }, unit: { type: "string", enum: ["lb", "kg"] }, rest: { type: "number" }, note: { type: "string" },
+              load: { type: "string" }, weight: { type: "number" }, unit: { type: "string", enum: ["lb", "kg"] }, rest: { type: "number" }, note: { type: "string" }, group: GROUP, tempo: TEMPO, setList: SET_LIST,
               newExercise: { type: "object", description: "Create this exercise if it isn't in the library.", properties: {
                 type: { type: "string", enum: ["strength", "cardio", "mobility"] }, muscle: { type: "string" }, equipment: { type: "string" },
               }, required: ["type"], additionalProperties: false },
@@ -1134,9 +1179,9 @@
       // reported back to the AI instead of being silently dropped.
       const scope = typeof args.scope === "string" ? args.scope.trim() : "";
       if (!["week", "phase", "program"].includes(scope)) return {ok:false, error:"plan_edit needs scope: week (this week only), phase or program (every week from now on). Ask the user if unclear."};
-      const DAY_KEYS = new Set(["day", "mode", "rest", "name", "items"]), ITEM_KEYS = new Set(["exercise", "name", "kind", "sets", "reps", "minutes", "count", "load", "weight", "unit", "rest", "note", "newExercise"]);
+      const DAY_KEYS = new Set(["day", "mode", "rest", "name", "items", "section"]), ITEM_KEYS = new Set(["exercise", "name", "kind", "sets", "reps", "minutes", "count", "load", "weight", "unit", "rest", "note", "newExercise", "group", "tempo", "setList"]);
       const days = Array.isArray(args.days) ? args.days : [];
-      if (days.length > 7) return {ok:false, error:"plan_edit: at most seven days."};
+      if (days.length > 14 || new Set(days.map(d => String(d?.day || "").trim().toLowerCase())).size > 7) return {ok:false, error:"plan_edit: at most seven days."};
       const cleanDays = [];
       for (const d of days) {
         if (!d || typeof d !== "object" || typeof d.day !== "string" || !d.day.trim()) return {ok:false, error:"plan_edit: every day needs a day (weekday, today, tomorrow or a plan day name)."};
@@ -1145,14 +1190,17 @@
         // "Append" written any other way than lowercase used to fall through to replace, which wipes the day's planned
         // exercises; a mode that isn't append or replace is refused instead.
         const mode = d.mode == null || d.mode === "" ? "" : String(d.mode).trim().toLowerCase();
-        if (mode && !["append", "replace"].includes(mode)) return {ok:false, error:`plan_edit: mode is append or replace, not ${cleanStr(d.mode, 20)}.`};
+        if (mode && !["append", "replace", "update"].includes(mode)) return {ok:false, error:`plan_edit: mode is update, append or replace, not ${cleanStr(d.mode, 20)}.`};
+        const section = d.section == null || d.section === "" ? "" : String(d.section).trim().toLowerCase();
+        if (section && !["warmup", "main", "accessory", "cardio", "cooldown"].includes(section)) return {ok:false, error:"plan_edit: section is warmup, main, accessory, cardio or cooldown."};
+        if (section && !Array.isArray(d.items)) return {ok:false, error:`plan_edit: give items for the ${section} section (an empty list removes it).`};
         const items = Array.isArray(d.items) ? d.items : [];
         if (items.length > 16) return {ok:false, error:"plan_edit: at most 16 items per day."};
         for (const it of items) {
           const bad = it && typeof it === "object" ? Object.keys(it).filter(k => !ITEM_KEYS.has(k)) : ["(not an object)"];
           if (bad.length) return {ok:false, error:`plan_edit: unknown item fields ${bad.join(", ")}.`};
         }
-        cleanDays.push({day:cleanStr(d.day, 40), ...(mode === "append" ? {mode:"append"} : {}), ...(d.rest === true ? {rest:true} : {}),
+        cleanDays.push({day:cleanStr(d.day, 40), ...(mode === "append" || mode === "update" ? {mode} : {}), ...(section ? {section} : {}), ...(d.rest === true ? {rest:true} : {}),
           ...(typeof d.name === "string" && d.name.trim() ? {name:cleanStr(d.name, 40)} : {}),
           items:items.map(it => Object.fromEntries(Object.entries(it).map(([k, v]) => [k, typeof v === "string" ? cleanStr(v, k === "note" ? 200 : 80) : v])))});
       }
@@ -1653,7 +1701,7 @@
   }
 
   return {
-    READ_KINDS,
+    READ_KINDS, COACH_LIMITS, fitPrompt, fitJson,
     TIMER_ACTIONS,
     WORKOUT_ACTIONS,
     NAV_SCREENS,

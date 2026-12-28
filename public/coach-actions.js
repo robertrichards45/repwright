@@ -2410,7 +2410,8 @@
     return {next:{...clone(program), blocks:finish(blocks)}, rows, count, skipped, weeks:[a, b]};
   }
   // A planned exercise can carry one target per set, so set 2 can differ from set 1:
-  // setTargets = {version:1, base:{exId, reps, load}, rows:[{t:"w"|"n", r, w, u}]}.
+  // setTargets = {version:1, base:{exId, reps, load}, rows:[{t:"w"|"n"|"d"|"a", r, w, u}]}: warm-up, working, drop set
+  // and AMRAP, the same four types Train logs. A drop set follows a heavier set, so it is never first.
   // An empty r or w follows the exercise's own target. "base" records the exercise target the rows were written
   // against: any later change to the exercise, its reps or its load by another editor makes the rows stale, so a
   // uniform change ("bench to 10 reps from now on") is never silently overridden by older per-set rows.
@@ -2420,13 +2421,14 @@
     const m = /^\s*(\d{1,4}(?:\.\d{1,2})?)\s*(lb|kg)\s*$/i.exec(String(load ?? ""));
     return m && Number(m[1]) <= 2000 ? {w:String(Number(m[1])), u:m[2].toLowerCase()} : null;
   }
+  const isWorkingRow = row => row.t === "n" || row.t === "a";
   function normalizeSetRows(raw, units = "lb") {
     if (!Array.isArray(raw) || !raw.length || raw.length > MAX_PLANNED_SETS) return null;
     const out = [];
     for (const row of raw) {
       if (!row || typeof row !== "object" || Array.isArray(row)) return null;
       const t = row.t == null ? "n" : row.t;
-      if (t !== "w" && t !== "n") return null;
+      if (!["w", "n", "d", "a"].includes(t) || (t === "d" && !out.some(isWorkingRow))) return null;
       const r = String(row.r ?? "").trim(), w = String(row.w ?? "").trim();
       if (r && !(/^\d{1,3}$/.test(r) && Number(r) >= 1 && Number(r) <= 100)) return null;
       if (w && !(/^\d{1,4}(?:\.\d{1,2})?$/.test(w) && Number(w) <= 2000)) return null;
@@ -2434,7 +2436,14 @@
       if (u !== "lb" && u !== "kg") return null;
       out.push({t, r:r ? String(Number(r)) : "", w:w ? String(Number(w)) : "", u});
     }
-    return out.some(row => row.t === "n") ? out : null;
+    return out.some(isWorkingRow) ? out : null;
+  }
+  // Fewer or more ordinary working sets, leaving warm-ups, drop sets and AMRAP sets as planned.
+  function resizeSetRows(rows, keep) {
+    const next = rows.map(row => ({...row})), count = () => next.filter(row => row.t === "n").length;
+    while (count() > keep) next.splice(next.findLastIndex(row => row.t === "n"), 1);
+    while (count() && count() < keep) { const at = next.findLastIndex(row => row.t === "n"); next.splice(at + 1, 0, {...next[at]}); }
+    return next;
   }
   // The rows that apply to this planned exercise now, or null. A different set count from another editor keeps
   // the rows it can (trimmed from the end, or extended by repeating the last working set).
@@ -2449,10 +2458,10 @@
     if (!Number.isInteger(n) || n < 1 || n > MAX_PLANNED_SETS || n === rows.length) return rows;
     if (n < rows.length) {
       const kept = rows.slice(0, n);
-      if (!kept.some(row => row.t === "n")) kept[kept.length - 1] = {...rows.filter(row => row.t === "n").at(-1)};
+      if (!kept.some(isWorkingRow)) kept[kept.length - 1] = {...rows.filter(isWorkingRow).at(-1)};
       return kept;
     }
-    const last = rows.filter(row => row.t === "n").at(-1);
+    const last = rows.filter(row => row.t === "n").at(-1) || rows.filter(isWorkingRow).at(-1);
     return [...rows, ...Array.from({length:n - rows.length}, () => ({...last}))];
   }
   // Rows for an exercise that has none yet: the uniform target, one row per set.
@@ -2489,7 +2498,7 @@
   }
   function setLabels(rows) {
     let warm = 0, work = 0;
-    return rows.map(row => row.t === "w" ? `Warm-up ${++warm}` : `Set ${++work}`);
+    return rows.map(row => row.t === "w" ? `Warm-up ${++warm}` : `Set ${++work}${row.t === "d" ? " (drop)" : row.t === "a" ? " (AMRAP)" : ""}`);
   }
   function setTargetsSummary(item, units = "lb") {
     const rows = activeSetTargets(item, units);
@@ -2535,17 +2544,17 @@
         if (action === "edit") {
           before = `${labelsBefore[index]}: ${setRowText(current[index], item)}`;
           Object.assign(next[index], want);
-          if (!next.some(row => row.t === "n")) { lastWorking++; continue; }
+          if (!normalizeSetRows(next, units)) { lastWorking++; continue; }
           after = `${setLabels(next)[index]}: ${setRowText(next[index], item)}`;
         } else if (action === "remove") {
-          if (next.length === 1 || (current[index].t === "n" && current.filter(row => row.t === "n").length === 1)) { lastWorking++; continue; }
+          if (!normalizeSetRows(next.filter((_, i) => i !== index), units)) { lastWorking++; continue; }
           before = `${labelsBefore[index]}: ${setRowText(current[index], item)}`;
           next.splice(index, 1);
           after = "removed";
         } else {
           if (next.length >= MAX_PLANNED_SETS) { full++; continue; }
           const warm = (want.t ?? (warmup ? "w" : "n")) === "w";
-          const template = warm ? {t:"w", r:"", w:"", u:current[0]?.u || units} : {...current.filter(row => row.t === "n").at(-1)};
+          const template = warm ? {t:"w", r:"", w:"", u:current[0]?.u || units} : {...(current.filter(row => row.t === "n").at(-1) || current.filter(isWorkingRow).at(-1))};
           const added = {...template, ...want, t:warm ? "w" : "n"};
           const at = warm ? next.filter(row => row.t === "w").length : next.length;
           next.splice(at, 0, added);
@@ -2926,8 +2935,7 @@
         if (load !== String(item.load ?? "").trim() || rowsNow?.some(r => r.w && r.t === "n")) lightened = true;
         if (keep === n && load === String(item.load ?? "").trim() && !rowsNow?.some(r => r.w && r.t === "n")) continue;
         if (rowsNow) {
-          let left = keep;
-          const next = rowsNow.filter(r => r.t === "w" || left-- > 0).map(r => r.w && r.t === "n" ? {...r, w:lighter(`${r.w} ${r.u}`).split(" ")[0]} : r);
+          const next = resizeSetRows(rowsNow, keep).map(r => r.w && r.t === "n" ? {...r, w:lighter(`${r.w} ${r.u}`).split(" ")[0]} : r);
           if (item.load) item.load = load;
           delete item.setTargets;
           storeSetTargets(item, next, units);
@@ -2996,9 +3004,7 @@
     const change = (item, delta) => {
       const {now, n} = setsOf(item), next = n + delta;
       if (!now) { item.sets = next; return true; }
-      const working = now.filter(r => r.t === "n"), last = working[working.length - 1];
-      let left = next;
-      const rowsNext = delta > 0 ? [...now, {...last}] : now.filter(r => r.t === "w" || left-- > 0);
+      const rowsNext = resizeSetRows(now, next);
       const kept = item.setTargets, keptSets = item.sets;
       delete item.setTargets;
       if (!storeSetTargets(item, rowsNext, units)) { item.setTargets = kept; item.sets = keptSets; return false; }
@@ -3202,9 +3208,7 @@
           before += n; after += next;
           if (next === n) continue;
           if (now) {
-            const working = now.filter(r => r.t === "n"), last = working[working.length - 1];
-            let left = next;
-            const rowsNext = harder ? [...now, {...last}] : now.filter(r => r.t === "w" || left-- > 0);
+            const rowsNext = resizeSetRows(now, next);
             const kept = item.setTargets, keptSets = item.sets;
             delete item.setTargets;
             if (!storeSetTargets(item, rowsNext, units)) { item.setTargets = kept; item.sets = keptSets; after += n - next; continue; }
@@ -4196,7 +4200,7 @@
       }
     }
     const sets = Number(op.sets), reps = normalizeMinuteReps(String(op.reps ?? "").trim());
-    if (!(Number.isInteger(sets) && sets >= 1 && sets <= 10) || !/^\d{1,4}(?:\s*[-–]\s*\d{1,4})?(?: min| s(?: hard)?| sec| m| yd| ft| km| mi| steps| each side| per side)?$/.test(reps))
+    if (!(Number.isInteger(sets) && sets >= 1 && sets <= (cardio ? 60 : 10)) || !/^\d{1,4}(?:\s*[-–]\s*\d{1,4})?(?: min| s(?: hard)?| sec| m| yd| ft| km| mi| steps| each side| per side)?$/.test(reps))
       return {invalid:cardio ? `${ex.n} needs a time, like 10 minutes` : `${ex.n} needs sets and reps, like 3 × 10`};
     const item = {exId:ex.id, ex:ex.n, kind:cardio ? "cardio" : op.kind === "warmup" ? "warmup" : "acc", sets, reps,
       rest:rest >= 0 && rest <= 600 ? rest : cardio ? 0 : 90, load:""};
@@ -4272,7 +4276,7 @@
   const createdIn = library => library.filter(x => x._new).map(({_new, ...x}) => x);
   // A brand-new plan exactly as dictated: name, weeks, optional phases (each may have its own days), every day's items.
   // Everything is validated before anything is built; lifts need sets and reps (there is no earlier version to keep).
-  function planCreate(spec, library, {id} = {}) {
+  function planCreate(spec, library, {id, units = "lb"} = {}) {
     const name = String(spec?.name || "").replace(/[\p{Cc}<>]/gu, "").trim().slice(0, 60);
     const weeks = Math.round(Number(spec?.weeks));
     if (!name) return {invalid:"the plan needs a name"};
@@ -4291,11 +4295,14 @@
         for (const it of Array.isArray(d.items) ? d.items : []) {
           const made = editItemSpec(it, {blocks:[]}, lib, []);
           if (made.invalid) { rejected.push(`${where} ${DAYS[dow]}: ${made.invalid}`); continue; }
-          for (const {_given, ...x} of made.items) {
+          for (const x of made.items) {
             if (x.sets == null || x.reps == null) rejected.push(`${where} ${DAYS[dow]}: ${x.ex} needs sets and reps, like 3 × 10`);
             items.push(x);
           }
         }
+        const settled = settleItems(items, units);
+        if (settled.invalid) { rejected.push(`${where} ${DAYS[dow]}: ${settled.invalid}`); continue; }
+        items.splice(0, items.length, ...settled.items);
         if (!items.some(x => !NON_WORK_KINDS.has(x.kind))) { rejected.push(`${where} ${DAYS[dow]}: needs at least one exercise besides warm-ups`); continue; }
         if (items.length > 16) rejected.push(`${where} ${DAYS[dow]}: more than 16 items`);
         const dayName = typeof d.name === "string" && d.name.trim() ? d.name.replace(/[\p{Cc}<>]/gu, "").trim().slice(0, 40)
@@ -4412,12 +4419,91 @@
     if (JSON.stringify(next) === JSON.stringify(session)) return {invalid:"the workout already looks like that"};
     return {next, rows, rebuild:[...rebuild.values()], newExercises:createdIn(lib)};
   }
+  // ---- workout structures: supersets and circuits, individual sets, tempo ----
+  const SET_TYPES = {warmup:"w", working:"n", drop:"d", amrap:"a"};
+  // "3-1-1-0": seconds down, pause, up, pause, X for as fast as possible; the same rule the day editor uses.
+  function tempoOf(raw) {
+    const text = String(raw ?? "").trim().toUpperCase();
+    if (!text) return "";
+    const split = text.split(/[-–—/ ]+/).filter(Boolean), parts = split.length === 1 ? [...text] : split;
+    const second = p => p === "X" || p.length <= 2 && [...p].every(ch => ch >= "0" && ch <= "9");
+    return text.length > 24 || parts.length < 3 || parts.length > 4 || !parts.every(second) ? null : parts.join("-");
+  }
+  // The structure fields of one item, checked before anything is built. Nothing asked for is silently dropped.
+  function itemStructure(spec, name, plain) {
+    const out = {};
+    if (spec.tempo != null) {
+      const tempo = tempoOf(spec.tempo);
+      if (tempo == null) return {invalid:`${name}: tempo is three or four numbers or X, like 3-1-1-0`};
+      out.tempo = tempo;
+    }
+    if (spec.group != null) {
+      const group = String(spec.group).trim().toUpperCase();
+      if (group && !(group.length === 1 && group >= "A" && group <= "Z")) return {invalid:`${name}: group is one letter, like A`};
+      if (group && !plain) return {invalid:`${name}: only strength and bodyweight lifts can share a superset or circuit; plan cardio as its own timed or interval block`};
+      out.group = group;
+    }
+    if (spec.setList != null) {
+      if (!plain) return {invalid:`${name}: individual sets are for strength lifts; cardio uses sets as rounds, reps as work time and rest as recovery`};
+      if (!Array.isArray(spec.setList) || !spec.setList.length || spec.setList.length > MAX_PLANNED_SETS) return {invalid:`${name}: setList needs 1 to ${MAX_PLANNED_SETS} sets`};
+      const rows = spec.setList.map(x => ({t:SET_TYPES[String(x?.type || "working").toLowerCase()], r:x?.reps ?? "", w:Number(x?.weight) > 0 ? x.weight : "", u:x?.unit ?? spec.unit ?? ""}));
+      if (rows.some(row => !row.t)) return {invalid:`${name}: set types are ${Object.keys(SET_TYPES).join(", ")}`};
+      if (!normalizeSetRows(rows)) return {invalid:`${name}: each set needs whole reps 1–100 and a weight up to 2000, with at least one working or AMRAP set and any drop set after a working set`};
+      if (spec.sets != null && Number(spec.sets) !== rows.length) return {invalid:`${name}: sets says ${spec.sets} but setList has ${rows.length}`};
+      if (spec.reps == null && !rows.some(row => row.r !== "")) return {invalid:`${name}: give reps, or reps on its individual sets`};
+      out.rows = rows;
+    }
+    return {out};
+  }
+  // Applies structure once a day's items are final: per-set rows are stored against the finished target, and each
+  // superset or circuit ends up together, with equal rounds and one rest after its last exercise. Labels the edit
+  // didn't name are only cleaned up when their partner is gone.
+  function settleItems(items, units = "lb") {
+    let list = items.map(x => ({...x}));
+    for (const item of list) {
+      if (!item._rows) continue;
+      delete item.setTargets;
+      if (!storeSetTargets(item, item._rows, units)) return {invalid:`${item.ex}: those individual sets can't be saved`};
+    }
+    for (const item of list) if (item._given?.group && !item.group && !(Number(item.rest) > 0)) item.rest = 90;
+    for (const letter of [...new Set(list.map(x => x.group).filter(Boolean))]) {
+      const members = list.filter(x => x.group === letter), named = members.some(x => x._given?.group);
+      if (members.length < 2) {
+        if (named) return {invalid:`superset ${letter} has only ${members[0].ex}; give at least two exercises the same group letter`};
+        delete members[0].group;
+        if (!(Number(members[0].rest) > 0)) members[0].rest = 90;
+        continue;
+      }
+      if (!named) continue;
+      if (members.length > 6) return {invalid:`circuit ${letter} has ${members.length} exercises; six is the most`};
+      if (new Set(members.map(x => Number(x.sets))).size > 1) return {invalid:`every exercise in superset or circuit ${letter} needs the same number of sets (one per round): ${members.map(x => `${x.ex} ${x.sets}`).join(", ")}`};
+      const asked = members.filter(x => x._given?.rest).map(x => Number(x.rest) || 0);
+      const rest = (asked.length ? Math.max(...asked) : Math.max(...members.map(x => Number(x.rest) || 0))) || (asked.length ? 0 : 90);
+      members.forEach((x, i) => { x.rest = i === members.length - 1 ? rest : 0; });
+      const at = list.indexOf(members[0]);
+      list = [...list.slice(0, at).filter(x => !members.includes(x)), ...members, ...list.slice(at).filter(x => !members.includes(x))];
+    }
+    return {items:list.map(({_given, _rows, ...x}) => { if (!x.group) delete x.group; if (!x.tempo) delete x.tempo; return x; })};
+  }
+  // Which part of the workout an item is in. Warm-ups and cool-downs share a kind; a cool-down comes after the work.
+  const SECTIONS = ["warmup", "main", "accessory", "cardio", "cooldown"];
+  const sectionOf = (item, i, items) => item.kind === "warmup" ? items.slice(0, i).some(x => !NON_WORK_KINDS.has(x.kind)) ? "cooldown" : "warmup"
+    : item.kind === "cardio" ? "cardio" : item.kind === "main" ? "main" : "accessory";
+  function placeSection(current, section, fresh) {
+    const tags = current.map(sectionOf), first = tags.indexOf(section);
+    const kept = current.filter((_, i) => tags[i] !== section), keptTags = tags.filter(t => t !== section);
+    const at = first >= 0 ? tags.slice(0, first).filter(t => t !== section).length
+      : keptTags.filter(t => SECTIONS.indexOf(t) < SECTIONS.indexOf(section)).length;
+    return [...kept.slice(0, at), ...fresh, ...kept.slice(at)];
+  }
   function editItemSpec(spec, program, library, context, validateMovement) {
     if (!spec || typeof spec !== "object") return {invalid:"each item needs an exercise"};
     const name = String(spec.exercise ?? spec.name ?? "").trim().slice(0, 80);
     const kindAsked = String(spec.kind || "").toLowerCase();
     const note = typeof spec.note === "string" && spec.note.trim() ? {note:spec.note.trim().slice(0, 200)} : {};
     if (kindAsked === "warmup" || kindAsked === "cooldown") {
+      const extra = itemStructure(spec, name || "That phase", false);
+      if (extra.invalid) return extra;
       const resolved = name && matchReplacement(name, library, context);
       if (validateMovement && name && !resolved) return {invalid:"choose a library movement for that phase"};
       const issue = resolved && validateMovement?.(resolved);
@@ -4433,46 +4519,66 @@
     if (issue) return {invalid:issue};
     const cardio = kindAsked === "cardio" || ex.p === "cardio";
     // A lift listed without sets and reps keeps them from the same exercise already on that day (checked when applied).
+    const structure = itemStructure(spec, ex.n, !cardio);
+    if (structure.invalid) return structure;
+    const {rows, tempo, group} = structure.out;
+    if (rows) {
+      const lead = rows.find(row => row.t !== "w" && row.r !== "") || rows.find(row => row.r !== "");
+      const top = rows.find(row => row.t !== "w" && row.w !== "");
+      spec = {...spec, sets:rows.length, reps:spec.reps ?? String(lead.r), ...(spec.load == null && spec.weight == null && top ? {weight:top.w, unit:top.u || spec.unit} : {})};
+    }
     const unprescribed = !cardio && spec.sets == null && spec.reps == null && spec.count == null;
-    const made = unprescribed ? {items:[{exId:ex.id, ex:ex.n, kind:"acc", sets:null, reps:null, rest:90, load:""}], label:ex.n}
+    const restAsked = spec.rest == null ? null : Number(spec.rest);
+    if (restAsked != null && !(restAsked >= 0 && restAsked <= 600)) return {invalid:`${ex.n}: rest is 0 to 600 seconds`};
+    const made = unprescribed ? {items:[{exId:ex.id, ex:ex.n, kind:"acc", sets:null, reps:null, rest:restAsked ?? 90, load:""}], label:ex.n}
       : addPrescription({...spec, kind:cardio ? "cardio" : "acc"}, ex, program);
     if (made.invalid) return made;
     const weight = Number(spec.weight);
     const load = typeof spec.load === "string" && spec.load.trim() ? spec.load.trim().slice(0, 60)
       : Number.isFinite(weight) && weight > 0 ? `${Math.round(weight * 10) / 10} ${spec.unit === "kg" ? "kg" : "lb"}` : null;
     // Which fields the edit actually set: anything else is kept from the same exercise already on that day.
-    const given = {sets:spec.sets != null || spec.count != null, reps:spec.reps != null || spec.minutes != null, load:!!load, rest:spec.rest != null, note:!!note.note, kind:!!kindAsked};
-    const items = made.items.map(it => ({...it, ...(kindAsked === "main" && !cardio ? {kind:"main"} : {}), ...(load ? {load} : {}), ...note, _given:given}));
+    const given = {sets:spec.sets != null || spec.count != null, reps:spec.reps != null || spec.minutes != null, load:!!load, rest:spec.rest != null, note:!!note.note, kind:!!kindAsked,
+      tempo:tempo !== undefined, group:group !== undefined, rows:!!rows};
+    const items = made.items.map(it => ({...it, ...(kindAsked === "main" && !cardio ? {kind:"main"} : {}), ...(load ? {load} : {}), ...note,
+      ...(tempo !== undefined ? {tempo} : {}), ...(group !== undefined ? {group} : {}), ...(rows ? {_rows:rows} : {}), _given:given}));
     return {items, label:made.label + (load ? ` @ ${load}` : "")};
   }
-  const itemSummary = items => !items?.length ? "Rest day" : items.map(i => i.kind === "cardio" || i.kind === "warmup" ? `${i.ex} ${i.sets > 1 ? `${i.sets}×` : ""}${i.reps}` : `${i.ex} ${i.sets}×${i.reps}${i.load ? ` @ ${i.load}` : ""}`).join(", ");
-  function planEdit(program, edit, {currentWeek, week = currentWeek, todayDow = new Date().getDay(), context = [], validateMovement} = {}, library) {
+  const itemSummary = items => !items?.length ? "Rest day" : items.map(i => i.kind === "cardio" || i.kind === "warmup" ? `${i.ex} ${i.sets > 1 ? `${i.sets}×` : ""}${i.reps}` : `${i.group ? `[${i.group}] ` : ""}${i.ex} ${i.sets}×${i.reps}${i.load ? ` @ ${i.load}` : ""}${i.tempo ? ` tempo ${i.tempo}` : ""}${activeSetTargets(i) ? ` (${setTargetsSummary(i)})` : ""}`).join(", ");
+  // Used when an edit changes only what the short summary leaves out.
+  const itemDetail = items => (items || []).map(i => `${itemSummary([i])}${Number(i.rest) > 0 ? `, rest ${i.rest} s` : ""}${i.note ? `, “${i.note}”` : ""}`).join("; ");
+  function planEdit(program, edit, {currentWeek, week = currentWeek, todayDow = new Date().getDay(), context = [], validateMovement, units = "lb"} = {}, library) {
     if (!program?.blocks?.length) return {invalid:"there's no saved plan to edit"};
     const scope = ["week", "phase", "program"].includes(edit?.scope) ? edit.scope : null;
     if (!scope) return {invalid:"say whether this is for this week only (week), this phase (phase) or every week from now on (program)"};
     const specs = Array.isArray(edit.days) ? edit.days : [];
     const rename = typeof edit.programName === "string" && edit.programName.trim() ? edit.programName.trim().replace(/[\p{Cc}<>]/gu, "").slice(0, 80) : null;
     if (!specs.length && !rename) return {invalid:"the edit names no days to change"};
-    if (specs.length > 7) return {invalid:"a week has only seven days"};
+    if (new Set(specs.map(d => normalize(String(d?.day ?? "")).trim())).size > 7) return {invalid:"a week has only seven days"};
     const rejected = [], plans = [], lib = [...library];
     for (const spec of specs) {
       const where = resolvePlanDay(program, spec?.day, {todayDow, currentWeek});
       if (where.invalid || where.ambiguous) { rejected.push(where.invalid || `“${String(spec?.day).slice(0, 30)}” matches more than one day: ${where.ambiguous.map(d => d.name).join(", ")}`); continue; }
-      if (plans.some(p => p.dow === where.dow)) { rejected.push(`${DAYS[where.dow]} is listed twice`); continue; }
-      const mode = spec.rest === true ? "rest" : spec.mode === "append" ? "append" : "replace";
+      const section = spec.section ? String(spec.section) : null;
+      if (section && !SECTIONS.includes(section)) { rejected.push(`section is ${SECTIONS.join(", ")}`); continue; }
+      // One entry per day, or one per section of a day.
+      if (plans.some(p => p.dow === where.dow && (!section || !p.section || p.section === section))) { rejected.push(`${DAYS[where.dow]} is listed twice`); continue; }
+      const mode = spec.rest === true ? "rest" : spec.mode === "append" ? "append" : spec.mode === "update" ? "update" : "replace";
+      if (section && mode !== "replace") { rejected.push(`${DAYS[where.dow]}: section goes with replace`); continue; }
       const built = [];
       if (mode !== "rest") {
         const list = Array.isArray(spec.items) ? spec.items : [];
-        if (!list.length) { rejected.push(`${DAYS[where.dow]}: no exercises given (set rest to make it a rest day)`); continue; }
+        if (!list.length && !section) { rejected.push(`${DAYS[where.dow]}: no exercises given (set rest to make it a rest day)`); continue; }
         for (const item of list) {
-          const made = editItemSpec(item, program, lib, context, validateMovement);
-          if (made.invalid) rejected.push(`${DAYS[where.dow]}: ${made.invalid}`); else built.push(...made.items);
+          const made = editItemSpec(section && !item?.kind ? {...item, kind:section === "accessory" ? "acc" : section} : item, program, lib, context, validateMovement);
+          if (!made.invalid && section && made.items.some(x => !(x.kind === "warmup" ? ["warmup", "cooldown"] : [x.kind === "cardio" ? "cardio" : x.kind === "main" ? "main" : "accessory"]).includes(section)))
+            rejected.push(`${DAYS[where.dow]}: ${made.items[0].ex} doesn't belong in the ${section} section`);
+          else if (made.invalid) rejected.push(`${DAYS[where.dow]}: ${made.invalid}`); else built.push(...made.items);
         }
         if (built.length > 16) rejected.push(`${DAYS[where.dow]}: more than 16 items`);
-        if (mode === "replace" && built.length && !built.some(i => !NON_WORK_KINDS.has(i.kind))) rejected.push(`${DAYS[where.dow]}: a workout needs at least one exercise besides warm-ups (set rest to make it a rest day)`);
+        if (mode === "replace" && !section && built.length && !built.some(i => !NON_WORK_KINDS.has(i.kind))) rejected.push(`${DAYS[where.dow]}: a workout needs at least one exercise besides warm-ups (set rest to make it a rest day)`);
       }
       const name = typeof spec.name === "string" && spec.name.trim() ? spec.name.trim().replace(/[\p{Cc}<>]/gu, "").slice(0, 40) : null;
-      plans.push({dow:where.dow, mode, items:built, name});
+      plans.push({dow:where.dow, mode, items:built, name, section});
     }
     if (rejected.length) return {invalid:rejected.slice(0, 4).join("; "), rejected};
     const [a, b] = weekRange(program, scope, currentWeek, week), blocks = isolateWeeks(program, a, b), rows = [], seen = new Map(), missing = new Set();
@@ -4482,31 +4588,49 @@
       const label = `weeks ${block.weeks[0]}–${block.weeks.at(-1)}`;
       for (const p of plans) {
         const i = block.days.findIndex(d => d.dow === p.dow), current = i >= 0 ? block.days[i] : null;
-        const before = current && dayHasWork(current) ? itemSummary(current.items) : "Rest day";
-        let after;
+        let before = current && dayHasWork(current) ? itemSummary(current.items) : "Rest day", after;
         if (p.mode === "rest") { if (i >= 0) block.days.splice(i, 1); after = "Rest day"; }
         else {
           // Replacing a day keeps everything the edit didn't change on exercises that stay (loads, rest, notes, per-set
           // targets, progression), matched one-to-one by exercise.
-          const pool = p.mode === "replace" && current ? [...current.items] : [];
+          const pool = !current || p.mode === "append" ? [] : p.section ? current.items.filter((x, i, all) => sectionOf(x, i, all) === p.section) : [...current.items];
+          const regrouped = p.items.some(x => x._given?.group), touched = new Map();
           const fresh = p.items.map(x => {
-            const {_given, ...item} = x;
+            const {_given, _rows, ...item} = x;
             const k = item.exId ? pool.findIndex(y => y.exId === item.exId) : -1;
             if (k < 0) {
+              if (p.mode === "update") missing.add(`${DAYS[p.dow]}: ${item.ex} isn't in that workout (use append to add it)`);
               if (item.sets == null || item.reps == null) missing.add(`${DAYS[p.dow]}: ${item.ex} needs sets and reps, like 3 × 10`);
-              return {...item};
+              return {...item, ...(_rows ? {_rows} : {}), _given};
             }
-            const base = pool.splice(k, 1)[0], merged = {...base, exId:item.exId, ex:item.ex};
-            for (const f of ["sets", "reps", "load", "rest", "note", "kind"]) if (_given?.[f] || base[f] == null) { if (item[f] !== undefined) merged[f] = item[f]; }
+            const base = pool.splice(k, 1)[0], merged = {...base, exId:item.exId, ex:item.ex, ...(_rows ? {_rows} : {}), _given};
+            touched.set(base, merged);
+            // An edit that names supersets is the day's whole grouping, so an old letter never joins a new one.
+            if (regrouped && p.mode === "replace" && !_given?.group) delete merged.group;
+            for (const f of ["sets", "reps", "load", "rest", "note", "kind", "tempo", "group"]) if (_given?.[f] || base[f] == null) { if (item[f] !== undefined) merged[f] = item[f]; }
             return merged;
           });
-          const items = p.mode === "append" && current ? [...current.items, ...fresh] : fresh;
-          const name = p.name || (current && p.mode === "append" ? current.name : null) || (items.every(x => x.kind === "cardio" || x.kind === "warmup") ? "Cardio" : current?.name || "Workout");
+          // Added supersets get letters the day isn't using yet.
+          const used = new Set((p.mode === "append" || p.mode === "update" ? current?.items || [] : p.section ? (current?.items || []).filter(x => !touched.has(x)) : []).map(x => x.group).filter(Boolean)), renamed = new Map();
+          for (const x of fresh) {
+            if (!x._given?.group || !x.group || !used.has(x.group) && !renamed.has(x.group)) continue;
+            if (!renamed.has(x.group)) renamed.set(x.group, [..."ABCDEFGHIJKLMNOPQRSTUVWXYZ"].find(l => !used.has(l) && !fresh.some(y => y.group === l) && ![...renamed.values()].includes(l)) || x.group);
+          }
+          for (const x of fresh) if (x._given?.group && renamed.has(x.group)) x.group = renamed.get(x.group);
+          const joined = p.mode === "update" ? (current?.items || []).map(x => touched.get(x) || x)
+            : p.mode === "append" && current ? [...current.items, ...fresh] : p.section ? placeSection(current?.items || [], p.section, fresh) : fresh;
+          const settled = settleItems(joined, units);
+          if (settled.invalid) { missing.add(`${DAYS[p.dow]}: ${settled.invalid}`); continue; }
+          const items = settled.items;
+          if (!items.some(x => !NON_WORK_KINDS.has(x.kind))) missing.add(`${DAYS[p.dow]}: a workout needs at least one exercise besides warm-ups (set rest to make it a rest day)`);
+          if (items.length > 16) missing.add(`${DAYS[p.dow]}: that would be ${items.length} items; 16 is the most`);
+          const name = p.name || (current && (p.mode !== "replace" || p.section) ? current.name : null) || (items.every(x => x.kind === "cardio" || x.kind === "warmup") ? "Cardio" : current?.name || "Workout");
           // The day keeps its own settings (phases, notes); only its name and exercises change.
           const day = {...(current || {}), dow:p.dow, name, items};
           if (i >= 0) block.days[i] = day; else block.days.push(day);
           block.days.sort((x, y) => (x.dow + 6) % 7 - (y.dow + 6) % 7);
           after = (p.name && p.name !== current?.name ? `${name}: ` : "") + itemSummary(items);
+          if (after === before && JSON.stringify(items) !== JSON.stringify(current?.items)) { before = itemDetail(current?.items); after = itemDetail(items); }
         }
         // The same change across several phases is one row covering all of their weeks.
         const key = `${p.dow}|${before}|${after}`, dayName = DAYS[p.dow].replace(/^./, c => c.toUpperCase());
@@ -4521,7 +4645,7 @@
     const next = {...clone(program), blocks:finish(blocks)};
     if (rename && rename !== program.name) { next.name = rename; rows.unshift({label:"Plan name", before:program.name || "", after:rename}); }
     if (JSON.stringify(next) === JSON.stringify(program)) return {invalid:"the plan already looks like that"};
-    return {next, rows, scope, weeks:[a, b], days:plans.map(p => p.dow), newExercises:createdIn(lib)};
+    return {next, rows, scope, weeks:[a, b], days:[...new Set(plans.map(p => p.dow))], newExercises:createdIn(lib)};
   }
   // A whole-day schedule change asked of the AI as a tool call: {"op":"move_day","from":"friday"|"today"|"tomorrow"|
   // a plan day's name,"to":...,"mode":"move|swap|copy|replace","scope":"week|program|phase"}. Resolved here to the
