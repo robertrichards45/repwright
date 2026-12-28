@@ -12,7 +12,19 @@ money, so it never runs by itself. Data is synthetic and the browser profile is 
 
 ## Results
 
-| Run (2026-12-28) | Typed | What it found |
-|---|---|---|
-| 3 | 5 of 14 | Three long requests never reached the AI (two crashed an on-device reader). Blank optional fields refused correct calls. "Append to the warm-up" was refused. |
-| 4 | 12 of 14 | After those fixes. Left: "add one more" dropped an exercise; "fix my plan" only moved a day. |
+| Run (2026-12-28) | Typed | Voice | What it found |
+|---|---|---|---|
+| 3 | 5 of 14 | not reached | Three long requests never reached the AI (two crashed an on-device reader). Blank optional fields refused correct calls. "Append to the warm-up" was refused. |
+| 4 | 12 of 14 | not reached | After those fixes. Left: "add one more" dropped an exercise; "fix my plan" only moved a day. |
+| 5 | 11 of 14 | not reached | The trainer's check itself talked the AI out of good choices (chest dip). |
+| 6 | 13 of 14 | 8 of 10 | Two weak passes found by reading: AMRAP saved 3 x 1, and a shoulder exercise added to a chest day. A setting could not be confirmed by voice. |
+| 7 (twice) | see note | about 3 in 4 | Voice dropped the later parts of a request while saying all were saved. Synonyms ("append") skipped the trainer's check. |
+| 8 | 14 of 14 | 9 of 10 | Voice proposed a dumbbell fly in words instead of preparing the change; nothing was saved or claimed. |
+
+Note: run 7's typed scenarios passed 13 of 14 in the first round; the second round was not fully read.
+Run 8 is one pass of each request. The model varies, so treat this as strong evidence, not a guarantee.
+
+Cost: these typed requests averaged about $0.001 each (GPT-6 Luna); a designed multi-week plan about $0.002. The voice
+runs used the default gpt-realtime-1.5 and cost an estimated $0.03 to $0.12 per request.
+
+Not covered: real microphone and speaker, phone and Watch hardware, and any change made during a running workout.

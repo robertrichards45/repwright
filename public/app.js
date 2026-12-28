@@ -28147,8 +28147,9 @@ async function coachPlanEdit(c) {
   const oneByOne = typeof coachSetListIssue !== "function" ? null : coachSetListIssue(plan.next.blocks.filter(b => b.weeks.some(w => plan.weeks[0] <= w && w <= plan.weeks[1])), plan.days);
   if (oneByOne) return {ok:false, saved:false, text:`That edit can't be applied yet: ${oneByOne}.`};
   const design = typeof coachDesignIssues === "function" ? coachDesignIssues({before:p.blocks.filter(b => b.weeks.includes(plan.weeks[0])), after:plan.next.blocks.filter(b => b.weeks.includes(plan.weeks[0])), days:plan.days, profile:trainingProfile(p)}) : [];
-  const swaps = c.days.flatMap(d => (d.items || []).filter(i => i?.to));
-  if (swaps.length === 1 && typeof coachNearCopy === "function") {
+  // Only when the swap is the whole request; inside a bigger repair a close variation is often the right answer.
+  const items = c.days.flatMap(d => d.items || []), swaps = items.filter(i => i?.to);
+  if (swaps.length === 1 && items.length === 1 && typeof coachNearCopy === "function") {
     const [from, to] = [swaps[0].exercise || swaps[0].name, swaps[0].to].map(n => RWCoachActions.matchReplacement(String(n || ""), coachSwapLibrary(), [])), near = from && to && coachNearCopy(p, from, to);
     if (near && !design.some(i => i.key.includes(to.id))) design.push(near);
   }
