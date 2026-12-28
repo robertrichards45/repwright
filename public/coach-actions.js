@@ -2681,7 +2681,8 @@
     const blocks = isolateWeeks(program, a, b), rows = [];
     let count = 0, noTarget = 0, ambiguous = 0, present = 0, mainOnly = 0, full = 0, seen = 0;
     for (const block of blocks.filter(x => x._target)) {
-      const target = block.days.find(d => d.dow === to);
+      const existing = block.days.find(d => d.dow === to);
+      const target = existing || (scope === "week" ? {dow:to, name:ex.n, items:[]} : null);
       if (!target) { noTarget++; continue; }
       if (target.items.some(x => x.exId === exId)) { present++; continue; }
       const sources = block.days.filter(d => d !== target && (from == null || d.dow === from) && d.items.some(x => x.exId === exId));
@@ -2691,6 +2692,10 @@
       const source = sources[0], i = source.items.findIndex(x => x.exId === exId), item = source.items[i];
       if (!source.items.some(x => x !== item && !NON_WORK_KINDS.has(x.kind)) || (item.kind === "main" && source.items.filter(x => x.kind === "main").length === 1)) { mainOnly++; continue; }
       if (target.items.length >= 14) { full++; continue; }
+      if (!existing) {
+        block.days.push(target);
+        block.days.sort((left, right) => left.dow - right.dow);
+      }
       source.items.splice(i, 1);
       const cool = target.items.findIndex(x => x.kind === "cardio" && /cool|finish/i.test(itemName(x, library)));
       target.items.splice(cool >= 0 && item.kind !== "cardio" ? cool : target.items.length, 0, item);
