@@ -19,6 +19,8 @@ test("Owner feedback triage and Lifetime Elite grant/revoke lifecycle", async ()
       PORT: String(port),
       RW_DIAGNOSTICS_DIR: tmpDir,
       RW_FEEDBACK_FILE: feedbackFile,
+      GITHUB_TOKEN:"", RW_REPAIR_DISPATCH_TOKEN:"", RW_BEYONDREP_REPAIR_DISPATCH_TOKEN:"",
+      RW_AUTONOMOUS_PROJECT_ID:"beyondrep", RW_AUTONOMOUS_REPAIR_DISPATCH:"0",
       RW_OWNER_KEY: ownerKey,
       APP_PASSCODE: pass,
     },
@@ -65,6 +67,37 @@ test("Owner feedback triage and Lifetime Elite grant/revoke lifecycle", async ()
     assert.strictEqual(listBody.items[0].id, report.id);
     assert.strictEqual(listBody.items[0].status, "open");
 
+    // A private support report needs an independently written, owner-approved
+    // reproduction. Posting the report itself must never launch an agent.
+    const receipt=listBody.items[0].receivedId;
+    const summary="Start a timer, interrupt playback and check that the cue resumes.";
+    const queue=async (extra={},auth=true)=>{
+      const res=await fetch(base+"/api/owner/feedback/repair", {method:"POST",
+        headers:{"content-type":"application/json",...(auth?{"x-owner-key":ownerKey}:{})},
+        body:JSON.stringify({receipt,summary,confirmed:true,...extra})});
+      return {status:res.status,body:await res.json()};
+    };
+    const panel=async()=> (await fetch(base+"/api/owner/command-center",{headers:{"x-owner-key":ownerKey}})).json();
+    const first=await panel();
+    assert.equal(first.repairs.jobs.some(j=>j.id==="support."+receipt),false);
+    assert.equal((await queue({},false)).status,401);
+    assert.equal((await queue({receipt:report.id})).status,404);
+    assert.equal((await queue({confirmed:false})).status,400);
+    assert.equal((await queue({summary:report.description})).status,400);
+    assert.equal((await queue({summary:"Contact tester@example.org about the timer"})).status,400);
+    const requests=await Promise.all([queue(),queue()]);
+    assert.deepEqual(requests.map(r=>r.status),[200,200]);
+    assert.deepEqual(requests.map(r=>r.body.duplicate).sort(),[false,true]);
+    const after=await panel();
+    const jobs=after.repairs.jobs.filter(j=>j.id==="support."+receipt);
+    assert.equal(jobs.length,1);
+    assert.ok(jobs[0].confirmedAt);
+    assert.equal(jobs[0].rootCause,summary);
+    assert.equal(jobs[0].occurrences,1);
+    assert.equal(jobs[0].state,"investigating");
+    assert.equal(jobs[0].issueNumber,null);
+    assert.ok(!JSON.stringify(jobs).includes(report.description));
+    assert.equal(after.support.items[0].status,"open");
     const updFb = await fetch(base + "/api/owner/feedback/status", {
       method: "POST",
       headers: { "content-type": "application/json", "x-owner-key": ownerKey },
@@ -72,6 +105,7 @@ test("Owner feedback triage and Lifetime Elite grant/revoke lifecycle", async ()
     });
     assert.strictEqual(updFb.status, 200);
     await updFb.arrayBuffer();
+    assert.equal((await queue()).status,409);
 
     const listFb2 = await fetch(base + "/api/owner/feedback?status=resolved", { headers: { "x-owner-key": ownerKey } });
     const listBody2 = await listFb2.json();
@@ -134,4 +168,42 @@ test("Owner feedback triage and Lifetime Elite grant/revoke lifecycle", async ()
     await exited;
     try { fs.rmSync(tmpDir, { recursive: true, force: true }); } catch {}
   }
+});
+
+test("Support shows the linked repair state, while Auto Repair only shows a private review count",()=>{
+  const context={window:{RWReport:R}};
+  require("node:vm").runInNewContext(fs.readFileSync(require.resolve("../public/owner-command-center.js"),"utf8"),context);
+  const ticket={status:"open",category:"command",description:"Customer text <details>",receivedId:"receipt",id:"r-private"};
+  const commandCenter={support:{items:[ticket,{...ticket,category:"idea",receivedId:"idea"},{...ticket,category:"subscription",receivedId:"billing"}]},
+    repairs:{jobs:[],summary:{}}};
+  const render=tab=>context.window.RWOwnerCommandCenter.render({ownerOpsExtra:{commandCenter},state:{tab}});
+  assert.match(render("repairs"),/1 recent support report/);
+  assert.doesNotMatch(render("repairs"),/Customer text/);
+  assert.match(render("support"),/Customer text &lt;details&gt;/);
+  assert.match(render("support"),/data-owner-fb-repair="receipt"/);
+  assert.doesNotMatch(render("support"),/data-owner-fb-repair="(idea|billing)"/);
+  commandCenter.repairs.jobs.push({id:"support.receipt",state:"investigating",issueNumber:123});
+  assert.match(render("support"),/investigating #123/);
+  assert.doesNotMatch(render("support"),/data-owner-fb-repair/);
+  assert.doesNotMatch(render("repairs"),/recent support report/);
+});
+
+test("a confirmed support job survives a restart and dispatches once through ordinary triage",async t=>{
+  const dir=fs.mkdtempSync(path.join(os.tmpdir(),"br-support-queue-"));
+  t.after(()=>fs.rmSync(dir,{recursive:true,force:true}));
+  const {createRepairPipeline}=require("../repair-manager");
+  const calls=[],github={configured:true,createIssue:async()=>({ok:true,issueNumber:987}),
+    dispatchWorkflow:async input=>{calls.push(input);return {ok:true,runId:"mock-987"};}};
+  const jobId="support.03d85f2e-d649-47fe-a639-6f107ddd4dda";
+  const description="Select a weekday across a calendar boundary and verify its date.";
+  const queue=createRepairPipeline(dir,{github});
+  const initial=await queue.submitDeveloperIssue({jobId,title:"Schedule review",category:"coach",description,confirmed:true},{autoDispatch:false});
+  assert.equal(initial.dispatched,false);
+  assert.equal(calls.length,0);
+  const next=createRepairPipeline(dir,{github});
+  assert.equal((await next.dispatchPendingRepairs()).dispatchedCount,1);
+  assert.equal((await next.dispatchPendingRepairs()).dispatchedCount,0);
+  assert.equal(calls.length,1);
+  assert.equal(calls[0].inputs.job_id,jobId);
+  assert.equal(calls[0].inputs.root_cause,description);
 });

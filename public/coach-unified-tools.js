@@ -387,12 +387,13 @@
       parameters: {
         type: "object",
         properties: {
-          action: { type: "string", enum: ["move_day", "skip_day", "swap_days", "add_day", "rename_day", "training_days", "rest_days", "shift_days", "deload", "missed", "travel", "easier_today", "pause_program", "resume_program"], description: "travel = the user is traveling (hotel versions of planned workouts, a pause, or keep the plan; the app asks). easier_today = make today easier because of poor sleep, low energy or soreness, today only and never the program (the app offers an easier planned workout, a short easy one, or rest). pause_program freezes the active program (optional notes reason); resume_program unpauses it (optional week number). For a request to remove, cancel, or skip a whole workout on today or tomorrow, use skip_day with fromDay today or tomorrow. Do not remove its exercises individually; the calendar workout and its warm-up and cooldown must go together." },
+          action: { type: "string", enum: ["move_day", "skip_day", "swap_days", "add_day", "rename_day", "training_days", "rest_days", "shift_days", "deload", "missed", "travel", "easier_today", "pause_program", "resume_program"], description: "For a missed exercise or missed session, use missed to copy the planned work once without editing history. Set fromDay to the original weekday or YYYY-MM-DD, toDay to the requested upcoming weekday, today, tomorrow, YYYY-MM-DD or next_free. Include exercise for just one movement. Use move_day or swap_days for normal schedule changes. travel = the user is traveling (hotel versions of planned workouts, a pause, or keep the plan; the app asks). easier_today = make today easier because of poor sleep, low energy or soreness, today only and never the program (the app offers an easier planned workout, a short easy one, or rest). pause_program freezes the active program (optional notes reason); resume_program unpauses it (optional week number). For a request to remove, cancel, or skip a whole workout on today or tomorrow, use skip_day with fromDay today or tomorrow. Do not remove its exercises individually; the calendar workout and its warm-up and cooldown must go together." },
           programName: { type: "string", description: "Optional saved program title or participant name (e.g. \"Wife's 12-Week Strength\")." },
           programId: { type: "string", description: "Optional saved program id." },
           fromDay: { type: "string", description: "Source weekday or workout day name, or today/tomorrow for one-time skip_day." },
-          toDay: { type: "string", description: "Target weekday or workout day name." },
+          toDay: { type: "string", description: "Target weekday or workout day name. For missed, next_free chooses the first open date from today through the following six days." },
           scope: { type: "string", enum: ["week", "phase", "program"], description: "Move, swap, add_day or skip_day: week for a one-time change; phase or program only when requested. Omit when unclear (the app asks)." },
+          exercise: { type: "string", description: "For missed only, the single planned exercise name or ID. Use only_missed for an unnamed missed movement in a partially logged session. Omit only for an entire unlogged workout." },
           name: { type: "string", description: "New workout day name for add_day or rename_day." },
           workoutType: { type: "string", enum: ["lifting", "cardio", "recovery", "mobility", "rest"], description: "Workout category for add_day." },
           exercises: {
@@ -1283,10 +1284,22 @@
       const name = args.name ? cleanStr(args.name, 60) : undefined;
       const days = Array.isArray(args.days) ? args.days.slice(0, 7).map(d => cleanStr(d, 20)).filter(Boolean) : undefined;
       const choice = args.choice && ["today", "skip"].includes(String(args.choice)) ? String(args.choice) : undefined;
+      if (args.exercise != null && (action !== "missed" || typeof args.exercise !== "string" || !cleanStr(args.exercise,120) || args.exercise.length > 120))
+        return {ok:false, error:"For one missed exercise use missed with its exact planned exercise name or ID."};
+      if (action === "missed") {
+        if (args.exerciseName != null || args.exerciseId != null || args.items != null || args.workoutType != null ||
+            (args.scope != null && args.scope !== "week") || args.week != null || args.days != null ||
+            args.exercises != null || args.name != null || (args.choice != null && !choice) ||
+            (choice === "skip" && (args.exercise || args.fromDay || args.toDay)) ||
+            (choice === "today" && toDay && toDay.toLowerCase() !== "today"))
+          return {ok:false,error:"A makeup is one occurrence. Specify its original day, one optional exercise and one open date."};
+        for (const key of ["fromDay","toDay"]) if (args[key] != null && (typeof args[key] !== "string" || !cleanStr(args[key],40) || args[key].length > 40))
+          return {ok:false,error:"Use one weekday or calendar date."};
+      }
       const changesSchedule = action === "move_day" || action === "swap_days";
       const scope = args.scope == null ? undefined : String(args.scope).trim();
       // A day's name is the same in every week, so a scope on rename_day is accepted and has no effect.
-      if (scope !== undefined && (!(changesSchedule || action === "skip_day" || action === "add_day" || action === "rename_day") || !["week", "phase", "program"].includes(scope))) return {ok:false, error:"Unsupported schedule scope."};
+      if (scope !== undefined && (!(changesSchedule || action === "missed" || action === "skip_day" || action === "add_day" || action === "rename_day") || !["week", "phase", "program"].includes(scope))) return {ok:false, error:"Unsupported schedule scope."};
       // Taking a whole workout off the schedule needs to know which one; it never defaults to today.
       if (action === "skip_day" && !fromDay) return {ok:false, error:"skip_day requires fromDay (the workout day to take off the schedule)."};
       if (changesSchedule && (!fromDay || !toDay)) return {ok:false, error:"Both schedule days are required."};
@@ -1342,7 +1355,7 @@
       if (badEx >= 0) return { ok: false, error: `exercises entry ${badEx + 1} isn't an exercise object. Nothing changed.` };
       const exercises = Array.isArray(args.exercises) ? args.exercises : undefined;
       const notes = args.notes ? cleanStr(args.notes, 240) : undefined;
-      return { ok: true, tool: "schedule", call: { tool: "schedule", action, fromDay, toDay, name, days, choice, scope, ...(programName ? { programName } : {}), ...(programId ? { programId } : {}), ...(workoutType ? { workoutType } : {}), ...(exercises?.length ? { exercises } : {}), ...(notes ? { notes } : {}) } };
+      return { ok: true, tool: "schedule", call: { tool: "schedule", action, fromDay, toDay, name, days, choice, scope, ...(args.exercise ? {exercise:cleanStr(args.exercise,120)} : {}), ...(programName ? { programName } : {}), ...(programId ? { programId } : {}), ...(workoutType ? { workoutType } : {}), ...(exercises?.length ? { exercises } : {}), ...(notes ? { notes } : {}) } };
     }
 
     if (shortName === "set") {

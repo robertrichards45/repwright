@@ -236,3 +236,610 @@ test("executor: a Saturday moved to Wednesday and done there doesn't block chang
   const today = await t.ctx.coachPlanEdit({tool:"plan_edit", scope:"program", days:[{day:"today", items:[{exercise:"Spin bike — steady", minutes:10}]}]});
   assert.match(today.text, /Saturday · weeks 4–8:/, today.text);
 });
+
+function makeupFixture() {
+  const fixture=executor(), {ctx,src,offered}=fixture;
+  const part=(a,b)=>src.slice(src.indexOf(a),src.indexOf(b,src.indexOf(a)));
+  Object.assign(ctx,{S:{startDate:"2026-12-07"},trainingDate:()=>new Date(2026,11,26),
+    window:{RWCoachUnifiedTools:T},trainingDay:d=>d.toISOString().slice(0,10),
+    offerCoachChange:async(_,meta,apply)=>offered.push({...meta,apply})});
+  vm.runInContext([part("const pad = n =>","const trainingDate="),part("const parseYmd =","const DOW ="),
+    part("const calendarDay =","const isLift ="),part("function coachMakeupPlan(","async function coachPlanEdit("),
+    part("async function coachExecuteUnifiedTool(","const COACH_READS")].join("\n"),ctx);
+  const save=ctx.coachProgramWrite;
+  ctx.coachProgramWrite=(...args)=>args[4].matchesOccurrence(ctx.prog(),ctx.S,ctx.SESS,ctx.ACTIVE)
+    ? save(...args) : {ok:false,stale:true};
+  fixture.ask=opts=>ctx.coachExecuteUnifiedTool("beyondrep_schedule",{action:"missed",fromDay:"Thursday",toDay:"next_free",...opts});
+  return fixture;
+}
+const press="Leg press — standard stance";
+const loggedThursday=()=>({programId:"mine",wk:3,dow:4,exercises:[
+  {exId:slug("Conventional deadlift"),sets:[{done:true}]},{exId:slug(press),skipped:true,sets:[]}]});
+
+test("make up the lift left out on Thursday on the first free day, with review, readback and no change to logged work",async()=>{
+  const {ctx,store,offered,ask,writes}=makeupFixture();
+  ctx.SESS.push(loggedThursday());
+  const original=plain(store.mine);
+  const out=await ask({exercise:press});
+  assert.equal(out.pending,true,out.text);
+  assert.match(out.text,/Saturday 2026-12-26/);
+  assert.equal(writes.length,0);
+  assert.deepEqual(store.mine,original);
+  assert.match(offered[0].reason,/Thursday 2026-12-24/);
+  const saved=await offered[0].apply();
+  assert.equal(saved.ok,true,saved.message);
+  assert.equal(saved.undo.type,"program");
+  assert.deepEqual(dayAt(store.mine,3,6).items,[dayAt(original,3,4).items[2]]);
+  assert.deepEqual(ctx.SESS,[loggedThursday()]);
+  for (let w=1;w<=8;w++) for(let d=0;d<7;d++) if(w!==3 || d!==6)
+    assert.deepEqual(dayAt(store.mine,w,d),dayAt(original,w,d));
+  assert.equal((await ask({exercise:press,toDay:"Sunday"})).ok,false);
+  assert.equal(writes.length,1);
+});
+
+test("whole unlogged workout crosses calendar week to an explicitly free Thursday, once",async()=>{
+  const {store,offered,ask}=makeupFixture();
+  blockAt(store.mine,4).days=blockAt(store.mine,4).days.filter(d=>d.dow!==4);
+  const out=await ask({fromDay:"Friday",toDay:"Thursday",scope:"week"});
+  assert.equal(out.pending,true,out.text);
+  assert.match(out.text,/Thursday 2026-12-31/);
+  assert.equal((await offered[0].apply()).ok,true);
+  assert.deepEqual(dayAt(store.mine,4,4).items,dayAt(fiveDay(),3,5).items);
+  assert.equal(dayAt(store.mine,3,4),null);
+  assert.equal((await ask({fromDay:"Friday",toDay:"Sunday"})).ok,false);
+});
+
+test("makeups reject invalid scope, past or occupied dates, unavailable equipment, completed work and pain",async()=>{
+  for(const args of [{scope:"program"},{exercise:"Unknown lift"},{exercise:" "},{exercise:"<>"},{exerciseName:"Unknown"},{exercise:press,action:"move_day"},
+    {exercise:press,choice:"skip"},{toDay:"Monday"},{toDay:"2026-12-25"},{toDay:"Thursdayish"}]){
+    const {ask,offered}=makeupFixture();
+    assert.equal((await ask(args)).ok,false,JSON.stringify(args));assert.equal(offered.length,0);
+  }
+  const {ctx,ask,offered}=makeupFixture();
+  const log=loggedThursday();ctx.SESS.push(log);
+  assert.equal((await ask({})).ok,false);
+  assert.equal((await ask({exercise:"Conventional deadlift"})).ok,false);
+  log.exercises[1].skipped="pain";
+  assert.equal((await ask({exercise:press})).ok,false);
+  ctx.SESS=[];ctx.coachPlanMovementIssue=()=>"Equipment unavailable";
+  assert.equal((await ask({exercise:press})).ok,false);
+  assert.equal(offered.length,0);
+});
+
+test("stale makeup approval cannot bypass changes to the log, active workout or calendar",async()=>{
+  for(const change of [ctx=>ctx.SESS.push(loggedThursday()),ctx=>ctx.ACTIVE={programId:"mine",wk:3,dow:6},
+    ctx=>ctx.S.dayOverrides={"2026-12-26":{type:"rest"}},ctx=>ctx.SESS.push({start:Date.UTC(2026,11,26,12)})]){
+    const {ctx,ask,offered,writes}=makeupFixture();
+    assert.equal((await ask({exercise:press})).pending,true);
+    change(ctx);
+    assert.equal((await offered[0].apply()).stale,true);
+    assert.equal(writes.length,0);
+  }
+});
+
+test("Saturday to Thursday uses the next dated move review and refuses an occupied Thursday",async()=>{
+  const {ctx,src,store}=makeupFixture();
+  const reviews=[];
+  const block=blockAt(store.mine,3);
+  block.days.push({...plain(dayAt(store.mine,3,5)),dow:6});
+  const before=plain(store.mine);
+  Object.assign(ctx,{coachRunScheduleRoute:()=>assert.fail("should not move inside the old week"),
+    openMoveToday:date=>reviews.push(date)});
+  vm.runInContext(src.slice(src.indexOf("function nextPlanned("),src.indexOf("let scheduleWrite="))+
+    src.slice(src.indexOf("function eligibleMoveDates("),src.indexOf("async function changeToday(")),ctx);
+  const ask=()=>ctx.coachExecuteUnifiedTool("schedule",{action:"move_day",fromDay:"today",toDay:"Thursday"});
+  assert.equal((await ask()).ok,false);
+  assert.deepEqual(reviews,[]);
+  assert.deepEqual(store.mine,before);
+  block.days=block.days.filter(d=>d.dow!==4);
+  const out=await ask();
+  assert.equal(out.needsInput,true,out.text);
+  assert.equal(out.saved,false);
+  assert.deepEqual(reviews,["2026-12-31"]);
+});
+
+test("Coach can identify a single unlogged movement from Thursday but cannot guess between two",async()=>{
+  const {ctx,ask,offered,store}=makeupFixture();
+  const log=loggedThursday();
+  ctx.SESS=[log];
+  blockAt(store.mine,3).days.push({dow:6,name:"Rest",items:[]});
+  log.exercises.pop(); // finishing a workout omits untouched items from history
+  const done=log.exercises.pop();
+  assert.equal((await ask({exercise:"only_missed"})).ok,false);
+  assert.equal(offered.length,0);
+  log.exercises.push(done);
+  const review=await ask({exercise:"only_missed"});
+  assert.equal(review.pending,true,review.text);
+  assert.match(review.text,/Leg press/);
+  assert.doesNotMatch(review.text,/deadlift/);
+  assert.equal((await offered[0].apply()).ok,true);
+  assert.deepEqual(dayAt(store.mine,3,6).items,[dayAt(fiveDay(),3,4).items[2]]);
+});
+
+test("a short movement name can target a unique variant, and a blocked Saturday moves the proposal to Sunday",async()=>{
+  const {ctx,ask,offered}=makeupFixture();
+  ctx.S.dayOverrides={"2026-12-26":{type:"rest"}};
+  ctx.SESS=[loggedThursday()];
+  const review=await ask({exercise:"Leg press"});
+  assert.equal(review.pending,true,review.text);
+  assert.match(review.text,/Sunday 2026-12-27/);
+  assert.equal(offered.length,1);
+});
+
+test("oversized Coach history drops old turns together, keeping the instruction and tool reply intact",()=>{
+  const app=fs.readFileSync(require.resolve("../public/app.js"),"utf8");
+  const ctx=vm.createContext({});
+  vm.runInContext(app.slice(app.indexOf("function coachRequestWindow("),app.indexOf("async function aiCall(")),ctx);
+  const messages=Array.from({length:20},(_,i)=>({role:i%2?"assistant":"user",content:"🏋".repeat(180)}));
+  const latest=[{role:"user",content:"Put the one I didn't finish on a lighter day."},
+    {role:"assistant",content:"Checking the schedule."},{role:"user",content:"APP DATA: Saturday open"}];
+  const request={task:"coach",system:"guard".repeat(5000),messages:[...messages,...latest],unifiedTools:true};
+  const trimmed=ctx.coachRequestWindow(request);
+  assert.ok(trimmed.messages.length<request.messages.length);
+  assert.equal(trimmed.messages[0].role,"user");
+  assert.equal(trimmed.system,request.system);
+  assert.deepEqual(trimmed.messages.slice(-3),latest);
+  assert.ok(JSON.stringify(trimmed).replace(/[^\x00-\x7f]/g,"xxxxxx").length<40000);
+  assert.equal(request.messages.length,23);
+  assert.equal(ctx.coachRequestWindow(trimmed),trimmed);
+  const other={...request,task:"plan"};
+  assert.equal(ctx.coachRequestWindow(other),other);
+});
+
+test("builder refuses 16 weeks under a 24-week label, duplicate weeks and changed selection",()=>{
+  const src=fs.readFileSync(require.resolve("../public/premium.js"),"utf8");
+  const ctx=vm.createContext({});
+  vm.runInContext(src.slice(src.indexOf("    function assertBuilderLength("),src.indexOf("    function auditGeneratedPlan(")),ctx);
+  const make=n=>({weeksTotal:n,blocks:[{weeks:Array.from({length:n},(_,i)=>i+1)}]});
+  for(const weeks of [16,24])ctx.assertBuilderLength(make(weeks),String(weeks));
+  const partial=make(16);
+  partial.weeksTotal=24;
+  assert.throws(()=>ctx.assertBuilderLength(partial,24),/preview/);
+  assert.throws(()=>ctx.assertBuilderLength(make(16),24),/preview/);
+  const duplicate=make(24);duplicate.blocks[0].weeks[23]=23;
+  assert.throws(()=>ctx.assertBuilderLength(duplicate,24),/preview/);
+});
+
+test("review, queue and safety context precede variable workout data and dialogue starts on a user turn",()=>{
+  const app=fs.readFileSync(require.resolve("../public/app.js"),"utf8");
+  const system=app.slice(app.indexOf("function coachSystem("),app.indexOf("function aiLimitsText("));
+  assert.ok(system.includes("coachConversationState()") && system.indexOf("coachConversationState()")<system.indexOf("coachWorkoutContext(p)"));
+  const ctx=vm.createContext({});
+  vm.runInContext(app.slice(app.indexOf("function coachRequestWindow("),app.indexOf("async function aiCall(")),ctx);
+  const messages=Array.from({length:25},(_,i)=>({role:i%2?"assistant":"user",content:String(i)}));
+  const result=ctx.coachRequestWindow({task:"coach",messages});
+  assert.deepEqual(result.messages,messages.slice(12));
+});
+
+function missedReviewFixture(){
+  const f=makeupFixture(), {ctx,src,store}=f;
+  const take=(a,b)=>src.slice(src.indexOf(a),src.indexOf(b,src.indexOf(a)));
+  const posts=[];
+  Object.assign(ctx,{
+    weekData:()=>({ws:new Date(2026,11,21),wkNum:3,rows:[1,2,3,4].map(dow=>({d:dayAt(store.mine,3,dow)}))}),
+    isLift:()=>true,trainingDay:()=>"2026-12-26",
+    coachAsk:async(_q,_question,state,choices)=>{ctx.pick=state;ctx.options=choices;},
+    coachPost:async(_q,msg)=>posts.push(msg),coachRecentRedFlag:()=>null,
+    guidedWorkoutKey:JSON.stringify,
+    RWDB:{scheduleStamp:s=>JSON.stringify(s),get:async(_store,key)=>key==="active"?ctx.saved:ctx.S,
+      compareAndPutSchedule:async(_stamp,_next,guard,occ)=>guard.id==="mine"&&occ.dismiss&&occ.dow===4}
+  });
+  ctx.S.activeProgramId="mine";
+  ctx.S.missedDismissed={"2026-12-21":[1]};
+  vm.runInContext([take("let scheduleWrite=false;","function openMoveToday("),
+    take("function missedThisWeek()","/* ---- notebook ---- */"),
+    take("async function coachMissedWorkout(","async function coachIntentTyped(")].join("\n"),ctx);
+  return {...f,posts,choose:scope=>ctx.resumeMissedPick(null,ctx.pick,scope)};
+}
+
+test("skipping the selected Thursday preserves Monday's dismissal and leaves other missed days available",async()=>{
+  const {ctx,choose,posts}=missedReviewFixture();
+  await ctx.coachMissedWorkout(null);
+  assert.equal(ctx.pick.dow,4);
+  await choose("skip");
+  assert.match(posts.at(-1),/Skipped only Thursday/);
+  assert.deepEqual(plain(ctx.S.missedDismissed),{"2026-12-21":[1,4]});
+  assert.deepEqual(plain(ctx.missedThisWeek().map(r=>r.d.dow)),[2,3]);
+  await choose("skip");
+  assert.match(posts.at(-1),/Nothing changed/);
+});
+
+test("a missed choice cannot dismiss a changed workout or claim a failed write succeeded",async()=>{
+  for (const change of [f=>f.store.mine.id="another",f=>dayAt(f.store.mine,3,4).name="Revised",
+    f=>f.ctx.S.dayOverrides={"2026-12-24":{type:"rest"}},f=>f.ctx.RWDB.compareAndPutSchedule=async()=>false,
+    f=>f.ctx.RWDB.compareAndPutSchedule=async()=>{throw Error("unavailable");}]){
+    const f=missedReviewFixture();
+    await f.ctx.coachMissedWorkout(null);
+    change(f);
+    await f.choose("skip");
+    assert.doesNotMatch(f.posts.at(-1),/Skipped only/);
+    assert.deepEqual(plain(f.ctx.S.missedDismissed),{"2026-12-21":[1]});
+  }
+});
+
+test("the open-day choice prepares a review from the offered date and writes only on confirmation",async()=>{
+  const {ctx,choose,offered,writes,store}=missedReviewFixture();
+  await ctx.coachMissedWorkout(null);
+  assert.ok(ctx.options.some(([value])=>value==="next_free"));
+  await choose("next_free");
+  assert.equal(writes.length,0);
+  assert.equal(offered.length,1);
+  assert.equal((await offered[0].apply()).ok,true);
+  assert.deepEqual(dayAt(store.mine,3,6).items,dayAt(store.mine,3,4).items);
+  assert.deepEqual(plain(ctx.missedThisWeek().map(r=>r.d.dow)),[2,3]);
+});
+
+test("a missed workout is announced as started only after the exact active workout reads back",async()=>{
+  for(const result of [false,{},true]){
+    const {ctx,posts,choose}=missedReviewFixture();
+    await ctx.coachMissedWorkout(null);
+    ctx.startDay=async()=>result;
+    await choose("today");
+    assert.doesNotMatch(posts.at(-1),/^Started/);
+    if (typeof result==="object") assert.match(posts.at(-1),/check-in/);
+  }
+  const {ctx,posts,choose}=missedReviewFixture();
+  await ctx.coachMissedWorkout(null);
+  ctx.startDay=async(wk,dow)=>{ctx.ACTIVE={id:"active",programId:"mine",wk,dow};ctx.saved=plain(ctx.ACTIVE);return true;};
+  await choose("today");
+  assert.match(posts.at(-1),/^Started Lower B/);
+});
+
+test("without a source day, the lift missed in today's finished workout takes priority",async()=>{
+  const {ctx,ask,offered}=makeupFixture();
+  ctx.trainingDate=()=>new Date(2026,11,25);
+  ctx.SESS.push(loggedThursday(),{programId:"mine",wk:3,dow:5,exercises:[{exId:slug("Barbell curl"),sets:[{done:true}]}]});
+  const result=await ask({fromDay:undefined,exercise:"only_missed"});
+  assert.equal(result.pending,true,result.text);
+  assert.match(offered[0].reason,/Friday 2026-12-25/);
+  assert.match(result.text,/Cable triceps pressdown/);
+});
+
+test("the schedule transaction refuses a dismissal after another tab logs or starts the workout",async()=>{
+  const code=fs.readFileSync(require.resolve("../public/db.js"),"utf8");
+  for(const conflict of ["none","started","logged","rolled","switched","paused"]){
+    const program=fiveDay(), state={activeProgramId:conflict==="switched"?"other":"mine",pause:conflict==="paused",other:"keep"};
+    const session={programId:"mine",wk:3,dow:4};
+    const request=result=>{
+      const req={result};queueMicrotask(()=>req.onsuccess?.());return req;
+    };
+    let written=null;
+    const db={transaction:()=>{
+      const tx={objectStore:name=>({
+        get:key=>request(name==="programs"?program:key==="state"?state:conflict==="started"?session:null),
+        getAll:()=>request(conflict==="logged"?[session]:[]),
+        put:value=>{written=value;}
+      })};
+      setImmediate(()=>tx.oncomplete?.());
+      return tx;
+    }};
+    const ctx=vm.createContext({window:{},indexedDB:{open:()=>request(db)}});
+    vm.runInContext(code,ctx);
+    const api=ctx.window.RWDB, now=api.workoutDate(new Date(),state);
+    const source=[now.getFullYear(),now.getMonth()+1,now.getDate()].map(n=>String(n).padStart(2,"0")).join("-");
+    const result=await api.compareAndPutSchedule(api.scheduleStamp(state),
+      {dayOverrides:{},missedDismissed:{week:[1,4]}},{id:program.id,value:JSON.stringify(program)},
+      {wk:3,dow:4,dismiss:true,source:conflict==="rolled"?"2000-01-01":source});
+    assert.equal(result,conflict==="none",conflict);
+    if(result){assert.equal(written.other,"keep");assert.deepEqual(written.missedDismissed.week,[1,4]);}
+    else assert.equal(written,null);
+  }
+});
+
+test("missed buttons are tied to their own question, expire and can be claimed only once",async()=>{
+  const {ctx,src}=missedReviewFixture();
+  let calls=0,seq=0;
+  Object.assign(ctx,{coachChangeQuestion:null,coachChangeId:()=>"pick-"+(++seq),CHAT:[],toast:()=>{},
+    coachPost:async(q,text,extra)=>ctx.CHAT.push({text,...extra}),coachBusy:false,coachChangeBusy:false,
+    pendingCoachChange:()=>null,startDay:async()=>{calls++;return false;}});
+  vm.runInContext(src.slice(src.indexOf("function coachAsk(q, question,"),src.indexOf("// Routine, undoable workout changes")),ctx);
+  const open=async()=>{
+    await ctx.coachMissedWorkout(null);
+    const m=ctx.CHAT.at(-1), choice=m.choices.find(c=>c.value==="today");
+    return {q:choice.label,missedId:m.missedId,value:choice.value};
+  };
+  const old=await open(), fresh=await open();
+  assert.ok(fresh.missedId);
+  await ctx.takeMissedChoice(old);
+  await ctx.takeMissedChoice({...fresh,value:"skip"});
+  assert.equal(calls,0);
+  ctx.coachChangeQuestion.at-=16*60000;
+  await ctx.takeMissedChoice(fresh);
+  assert.equal(calls,0);
+  const live=await open();
+  ctx.coachBusy=true;
+  await ctx.takeMissedChoice(live);
+  assert.equal(calls,0);
+  ctx.coachBusy=false;
+  await Promise.all([ctx.takeMissedChoice(live),ctx.takeMissedChoice(live)]);
+  assert.equal(calls,1);
+});
+
+test("missed check-in cannot start after schedule, history or active workout changes in another tab",async()=>{
+  const dbSrc=fs.readFileSync(require.resolve("../public/db.js"),"utf8");
+  for(const conflict of ["none","schedule","history","active","expired"]){
+    const {ctx,store,src,choose,posts}=missedReviewFixture();
+    const stamp=+new Date(2026,11,26,12);
+    class Clock extends Date {static now(){return stamp;}}
+    let active,commit;
+    const history=[], state=plain(ctx.S);
+    const request=result=>{const r={result};queueMicrotask(()=>r.onsuccess?.());return r;};
+    const db={transaction:()=>{
+      const tx={objectStore:name=>({
+        get:key=>request(name==="programs"?store.mine:key==="state"?state:active),
+        getAll:()=>request(history),
+        put:(value,key)=>{if(key==="active")active=value;return request(key);}
+      })};
+      setImmediate(()=>tx.oncomplete?.());return tx;
+    }};
+    const storage=vm.createContext({window:{},Date:Clock,structuredClone,indexedDB:{open:()=>request(db)}});
+    vm.runInContext(dbSrc,storage);
+    const api=storage.window.RWDB;
+    Object.assign(ctx,{Date:Clock,document:{hidden:false},location:{hash:"#coach"},toast:()=>{},
+      queueOtherWindowRefresh:()=>{},closeSheet:()=>{},RWDB:{...api,get:async s=>s==="programs"?store.mine:active},
+      buildScheduledWorkout:(p,d,wk,dow)=>({id:"new",programId:p.id,wk,dow,exercises:[]}),
+      readinessCheckIn:(_,options)=>{commit=options.commit;return {};},
+      prepareStartingWorkout:async workout=>({workout}),publishNewWorkout:w=>{ctx.ACTIVE=w;return true;}});
+    ctx.S.settings={};
+    vm.runInContext(src.slice(src.indexOf("let manualWorkoutStarting=false;"),src.indexOf("function coachResumeActiveWorkout(")),ctx);
+    await ctx.coachMissedWorkout(null);
+    ctx.pick.at=stamp;
+    await choose("today");
+    assert.match(posts.at(-1),/check-in/);
+    assert.equal(active,undefined);
+    if(conflict==="schedule")state.dayOverrides={"2026-12-24":{type:"rest"}};
+    if(conflict==="history")history.push(loggedThursday());
+    if(conflict==="active")active={id:"another"};
+    if(conflict==="expired")ctx.pick.at-=16*60000;
+    const ok=await commit({isConnected:true,querySelectorAll:()=>[]});
+    assert.equal(ok,conflict==="none",conflict);
+    assert.equal(active?.id,conflict==="none"?"new":conflict==="active"?"another":undefined);
+    if(ok)assert.equal(active.dow,4);
+  }
+});
+
+test("a substitution accounts for the original lift and leaves only the real Thursday skip",async()=>{
+  for(const legacy of [false,true]){
+    const {ctx,ask,offered,store}=makeupFixture();
+    const log=loggedThursday(), from=log.exercises[0].exId, to=slug("Barbell curl");
+    log.exercises[0].exId=to;
+    if(legacy) log.swaps=[{from,to}];
+    else log.exercises[0].planned=from;
+    ctx.SESS=[log];
+    const before=plain(log);
+    const original=await ask({exercise:from});
+    assert.equal(original.ok,false);
+    assert.match(original.text,/replacement/i);
+    assert.equal(offered.length,0);
+    const review=await ask({exercise:"only_missed"});
+    assert.equal(review.pending,true,review.text);
+    assert.match(review.text,/Leg press/);
+    assert.equal((await offered[0].apply()).ok,true);
+    assert.deepEqual(dayAt(store.mine,3,6).items,[dayAt(store.mine,3,4).items[2]]);
+    assert.deepEqual(log,before);
+  }
+});
+
+test("a swap alone cannot prove completion or authorize restoring the original",async()=>{
+  const {ctx,ask,offered}=makeupFixture();
+  const log=loggedThursday(), from=log.exercises[0].exId, to=slug("Barbell curl");
+  log.swaps=[{from,to}];
+  log.exercises=[{exId:slug(press),sets:[{done:true}]}];
+  ctx.SESS=[log];
+  for(const exercise of ["only_missed",from]){
+    const result=await ask({exercise});
+    assert.equal(result.ok,false);
+    assert.match(result.text,/can’t verify.*replacement/i);
+  }
+  assert.equal(offered.length,0);
+});
+
+test("two skips can be made up separately without scheduling the same lift twice",async()=>{
+  const {ctx,ask,offered,store,writes}=makeupFixture();
+  const log=loggedThursday();
+  Object.assign(log.exercises[0],{sets:[],skipped:true});
+  ctx.SESS=[log];
+  assert.equal((await ask({exercise:press})).pending,true);
+  assert.equal((await offered[0].apply()).ok,true);
+  const review=await ask({exercise:"only_missed"});
+  assert.equal(review.pending,true,review.text);
+  assert.match(review.text,/Sunday 2026-12-27/);
+  assert.equal((await offered[1].apply()).ok,true);
+  assert.deepEqual(dayAt(store.mine,3,0).items,[dayAt(store.mine,3,4).items[1]]);
+  for(const exercise of [press,"only_missed"]){
+    const again=await ask({exercise});
+    assert.equal(again.ok,false);
+    assert.match(again.text,/already.*makeup/i);
+  }
+  assert.equal(writes.length,2);
+});
+
+test("Coach cannot infer an omission from a log unrelated to the current prescription",async()=>{
+  const {ctx,ask,offered,store}=makeupFixture();
+  const log=loggedThursday();
+  log.exercises=[{exId:slug("Barbell curl"),sets:[{done:true}]}];
+  ctx.SESS=[log];
+  dayAt(store.mine,3,4).items.splice(1,1);
+  const review=await ask({exercise:"only_missed"});
+  assert.equal(review.ok,false);
+  assert.equal(offered.length,0);
+});
+
+test("a replacement saved while reviewing a makeup invalidates approval",async()=>{
+  const {ctx,ask,offered,writes}=makeupFixture();
+  const log=loggedThursday();
+  ctx.SESS=[log];
+  assert.equal((await ask({exercise:"only_missed"})).pending,true);
+  log.exercises[1]={exId:slug("Barbell curl"),planned:slug(press),sets:[{done:true}]};
+  const saved=await offered[0].apply();
+  assert.equal(saved.stale,true);
+  assert.equal(writes.length,0);
+});
+
+function startMakeupFixture(f, dow) {
+  const {ctx,src,store}=f;
+  Object.assign(ctx,{uid:()=>"makeup",guide:{applySaved(){}},makeExercise:i=>({
+    exId:i.exId,planned:i.exId,name:i.ex,sets:[{done:true}]
+  })});
+  ctx.S.settings={units:"lb"};
+  vm.runInContext(src.slice(src.indexOf("function buildScheduledWorkout("),src.indexOf("function publishNewWorkout(")),ctx);
+  return ctx.buildScheduledWorkout(store.mine,dayAt(store.mine,3,dow),3,dow);
+}
+
+test("after calendar changes, saved makeup sessions still protect only their own exercise and program",async()=>{
+  const f=makeupFixture(), {ctx,ask,offered,store}=f;
+  ctx.SESS=[loggedThursday()];
+  assert.equal((await ask({exercise:press})).pending,true);
+  assert.equal((await offered[0].apply()).ok,true);
+  const draft=startMakeupFixture(f,6);
+  assert.deepEqual(plain(draft.makeupOf),{date:"2026-12-24",exerciseId:slug(press)});
+  assert.notEqual(draft.makeupOf,dayAt(store.mine,3,6).makeupOf);
+  blockAt(store.mine,3).days=blockAt(store.mine,3).days.filter(d=>d.dow!==6);
+  ctx.SESS.push({...draft,start:Date.UTC(2026,11,26,12),end:Date.UTC(2026,11,26,13)});
+  const retry=await ask({exercise:"only_missed",toDay:"Sunday"});
+  assert.equal(retry.ok,false);
+  assert.match(retry.text,/makeup.*record/i);
+  ctx.SESS[1].programId="another";
+  assert.equal((await ask({exercise:press,toDay:"Sunday"})).pending,true);
+});
+
+test("a separate makeup record arriving during approval cancels the proposed duplicate",async()=>{
+  const {ctx,ask,offered,writes}=makeupFixture();
+  ctx.SESS=[loggedThursday()];
+  assert.equal((await ask({exercise:press})).pending,true);
+  ctx.SESS.push({programId:"mine",wk:2,dow:1,makeupOf:{date:"2026-12-24",exerciseId:slug(press)},exercises:[]});
+  assert.equal((await offered[0].apply()).stale,true);
+  assert.equal(writes.length,0);
+});
+
+test("a saved full makeup keeps the original day out of reminders after the calendar changes",async()=>{
+  const {ctx,ask,offered}=missedReviewFixture();
+  ctx.SESS=[{programId:"mine",wk:3,dow:6,makeupOf:{date:"2026-12-24",exerciseId:null},exercises:[]}];
+  assert.deepEqual(plain(ctx.missedThisWeek().map(r=>r.d.dow)),[2,3]);
+  assert.equal((await ask({toDay:"Sunday"})).ok,false);
+  assert.equal(offered.length,0);
+});
+
+test("a changed prescription cannot turn a newly added movement into the reported missing exercise",async()=>{
+  const {ctx,ask,offered}=makeupFixture();
+  const log=loggedThursday();
+  log.exercises.pop();
+  log.unloggedExercises=["Barbell curl"];
+  ctx.SESS=[log];
+  assert.equal((await ask({exercise:"only_missed"})).ok,false);
+  assert.equal(offered.length,0);
+  log.unloggedExercises=[press];
+  assert.equal((await ask({exercise:"only_missed"})).pending,true);
+});
+
+test("a saved unfinished name alone can identify the lift when no sets were retained",async()=>{
+  const {ctx,ask,offered}=makeupFixture();
+  ctx.SESS=[{...loggedThursday(),exercises:[],unloggedExercises:[press]}];
+  const result=await ask({exercise:"only_missed"});
+  assert.equal(result.pending,true,result.text);
+  assert.match(result.text,/Leg press/);
+  assert.equal(offered.length,1);
+});
+
+async function missedAgain(){
+  const f=missedReviewFixture(), {ctx,ask,store,offered}=f;
+  assert.equal((await ask({})).pending,true);
+  assert.equal((await offered[0].apply()).ok,true);
+  ctx.trainingDate=()=>new Date(2026,11,27);
+  ctx.trainingDay=()=>"2026-12-27";
+  ctx.weekData=()=>({ws:new Date(2026,11,21),wkNum:3,rows:[4,6].map(dow=>({d:dayAt(store.mine,3,dow)}))});
+  return f;
+}
+
+test("Find an open day works again when Saturday's Thursday makeup was also missed",async()=>{
+  const {ctx,choose,offered,writes,store,ask}=await missedAgain();
+  const original=plain(store.mine);
+  await ctx.coachMissedWorkout(null);
+  assert.equal(ctx.pick.dow,6);
+  await choose("next_free");
+  assert.equal(offered.length,2);
+  assert.equal(writes.length,1);
+  assert.match(offered[1].reason,/Saturday 2026-12-26/);
+  assert.equal((await offered[1].apply()).ok,true);
+  assert.deepEqual(dayAt(store.mine,3,0).items,dayAt(original,3,4).items);
+  assert.deepEqual(dayAt(store.mine,3,0).makeupOf,{date:"2026-12-26",exerciseId:null});
+  for(const dow of [4,6])assert.deepEqual(dayAt(store.mine,3,dow),dayAt(original,3,dow));
+  assert.deepEqual(plain(ctx.missedThisWeek()),[]);
+  for(const fromDay of ["Saturday","Thursday"])assert.equal((await ask({fromDay})).ok,false);
+  assert.equal(writes.length,2);
+});
+
+test("a partial Saturday makeup offers only the missed lift and rechecks its history",async()=>{
+  for(const late of [false,true]){
+    const {ctx,ask,offered,store,writes}=await missedAgain();
+    const session={...loggedThursday(),dow:6,makeupOf:{date:"2026-12-24",exerciseId:null}};
+    ctx.SESS=[session];
+    const review=await ask({fromDay:"yesterday",exercise:"only_missed"});
+    assert.equal(review.pending,true,review.text);
+    assert.match(review.text,/Leg press/);
+    assert.doesNotMatch(review.text,/deadlift/);
+    if(late)session.exercises[1]={exId:slug(press),sets:[{done:true}]};
+    const saved=await offered[1].apply();
+    if(late){assert.equal(saved.stale,true);assert.equal(writes.length,1);}
+    else {
+      assert.equal(saved.ok,true);
+      assert.deepEqual(dayAt(store.mine,3,0).items,[dayAt(store.mine,3,4).items[2]]);
+      assert.deepEqual(dayAt(store.mine,3,0).makeupOf,{date:"2026-12-26",exerciseId:slug(press)});
+    }
+  }
+});
+
+test("Coach refuses a false success if readback drops the source of a makeup",async()=>{
+  const {ctx,ask,offered}=makeupFixture();
+  const save=ctx.coachProgramWrite;
+  ctx.coachProgramWrite=async(...args)=>{
+    const result=await save(...args);
+    delete dayAt(result.stored,3,6).makeupOf;
+    return result;
+  };
+  assert.equal((await ask({})).pending,true);
+  const saved=await offered[0].apply();
+  assert.equal(saved.ok,false);
+  assert.equal(saved.reason,"unverified");
+});
+
+test("a late entry for the original Thursday stops a repeated makeup before or during approval",async()=>{
+  for(const late of [false,true]){
+    const {ctx,ask,offered,writes}=await missedAgain();
+    if(!late)ctx.SESS=[loggedThursday()];
+    const review=await ask({fromDay:"Saturday"});
+    if(!late)assert.equal(review.ok,false);
+    else {
+      assert.equal(review.pending,true);
+      ctx.SESS=[loggedThursday()];
+      assert.equal((await offered[1].apply()).stale,true);
+    }
+    assert.equal(writes.length,1);
+  }
+});
+
+test("a single missed makeup can be inferred from its date but not from an ambiguous full workout",async()=>{
+  const {ctx,ask,offered,store}=makeupFixture();
+  assert.equal((await ask({exercise:"only_missed"})).ok,false);
+  ctx.SESS=[loggedThursday()];
+  assert.equal((await ask({exercise:press})).pending,true);
+  assert.equal((await offered[0].apply()).ok,true);
+  ctx.trainingDate=()=>new Date(2026,11,27);
+  const result=await ask({fromDay:"Saturday",exercise:"only_missed"});
+  assert.equal(result.pending,true,result.text);
+  assert.equal((await offered[1].apply()).ok,true);
+  assert.deepEqual(dayAt(store.mine,3,0).items,[dayAt(store.mine,3,4).items[2]]);
+});
+
+test("a later completion or pain record for the original single lift blocks a repeat",async()=>{
+  for(const change of [{sets:[{done:true}]},{sets:[],skipped:"pain"}]){
+    const {ctx,ask,offered}=makeupFixture();
+    ctx.SESS=[loggedThursday()];
+    assert.equal((await ask({exercise:press})).pending,true);
+    assert.equal((await offered[0].apply()).ok,true);
+    ctx.trainingDate=()=>new Date(2026,11,27);
+    ctx.SESS[0].exercises[1]={exId:slug(press),...change};
+    assert.equal((await ask({fromDay:"Saturday"})).ok,false);
+    assert.equal(offered.length,1);
+  }
+});

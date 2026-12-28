@@ -42,3 +42,64 @@ The consolidated status is maintained in [`BEYONDREP_MASTER_CONTEXT.md`](BEYONDR
 - 2026-12-26 Coach chat persistence follow-up. A delayed device write could erase a newer transcript or approval card. In a controlled overlap, only 1 of 32 messages survived on the original code. The repair preserves all 32 in order with two storage commits, verifies account ownership, and keeps later status updates queued separately. Typed follow-ups wait for the local receipt before comparing against other windows. A five-second storage preflight deadline restores the draft without calling the AI provider. Synthetic local coverage only. Hosted CI, deployment and physical-device acceptance remain separate.
 
 - 2026-12-26 Coach follow-up verification. Typed corrections now carry the current turn's device read forward. Watch relays stop at failed or missing receipts, report unattempted steps within the existing three-action limit and recheck account scope after asynchronous reads and saves. A new watch request and a follow-up after a read cannot claim a dropped change succeeded using the model's own text in place of a tool receipt. All 88 focused local checks passed. Physical Watch and real-provider behavior remain open.
+## 2026-12-27 · Coach scheduling and Support triage candidate
+
+- A one-time move from today to a weekday across a week boundary now opens the existing dated review for the upcoming day. Occupied destinations remain protected.
+- The shared schedule tool can propose a makeup for a missed session or one missed exercise. A named source uses the previous weekday or an explicit date. Without a source it searches the previous seven training days. Automatic scheduling checks today and the following six days. A single unnamed exercise requires unambiguous evidence from a partially logged session. The original log stays intact.
+- Auto Repair shows recent reports awaiting owner review. In Support, choose Review for repair and write a separate reproduction. Confirming queues a job for normal triage and dispatch. Support text and diagnostics stay private. Keep the ticket open until independently verified.
+- Local tests cover the tool executor with simulated storage, owner HTTP authorization, queue persistence and mock dispatch. Live model choice, device behavior, remote dispatch and deployment remain unverified.
+
+### PR #1256 browser follow-up
+
+- The first full browser run reported an oversized Coach request and a 16-week phase list on the second, 24-week build. Four other workflows passed.
+- Prioritize pending approvals, queue status and warning context before large workout records. Limit optional example names and older turns while retaining the current question and latest tool exchange. Server limits remain unchanged.
+- Validate generated week coverage before saving. Verify preview length and the newly activated ID before asserting saved weeks, phase labels and exercise identity. Browser confirmation pending.
+
+### Missed workout review follow-up · 2026-12-27
+
+- All five GitHub workflows passed on #1256 at 4604a0c1. This follow-up builds on that branch.
+- Coach and Today dismiss only the displayed workout, retaining earlier choices. The transaction checks the program, training date, active workout and completed sessions. Moved and rest dates stay out of missed reminders.
+- Coach offers the existing open-day review from the missed workout prompt, checks a finished session today when identifying an unnamed missed lift, and waits for an exact workout readback before announcing a start. A pending check-in remains pending.
+- Local tests exercise the app handlers and simulated database transactions. Device, live model and deployment verification are outstanding.
+
+### Missed-workout start safety · PR #1262 follow-up
+
+- Missed-workout buttons carry the originating question ID. An expired, replaced or repeated tap cannot be interpreted as a new Coach request.
+- Starts from a missed-workout prompt or the Today reminder now use the scheduled start transaction. A different program, changed schedule, completed occurrence or competing workout blocks the write even if the check-in sheet was already open.
+- Local tests cover duplicate taps, stale questions and competing writes using simulated IndexedDB requests. Full browser and WebKit checks for this change still require a pull request targeting main.
+
+### 2026-12-27 — Coach missed exercise review (PR #1262)
+
+- The scheduling tool checks saved replacement exercises and session swap records before proposing a makeup. An unverified swap keeps the original out of the proposal without claiming the replacement was completed.
+- Coach excludes makeups already scheduled for that source date when selecting the remaining lift. If the saved exercises have no identifiable link to the current prescription, Coach asks which movement was missed.
+- The 34 plan-editor tests passed in America/New_York, America/Los_Angeles and Pacific/Auckland. Coverage includes late replacement records during review. Live-model and physical device behavior remain unverified.
+
+### 2026-12-27 — Preserve makeup history (PR #1262)
+
+- Scheduled starts copy the original date and exercise ID into the workout. Coach checks same-program records during review and again at write time, even after a calendar edit. A saved full makeup also suppresses the original missed-day reminder. Existing history without this link is left unchanged.
+- When the workout saved unfinished exercise names, Coach uses those names and explicit skips to identify the remaining movement. Conflicting records require clarification.
+- All 39 plan-editor tests passed separately in America/New_York, America/Los_Angeles and Pacific/Auckland. These are local checks with simulated storage and UI.
+
+### 2026-12-27 — Retry missed makeups and isolate automatic approvals (PR #1262)
+
+- Coach can propose a new free date for a missed makeup, including just the remaining lift after a partial workout. The review keeps the earlier days intact, rechecks their history during approval and verifies the saved source date and exercise. A conflicting late log blocks the retry.
+- An automatic routine change now confirms only its own review ID and handler. A pending plan review cannot inherit the automatic confirmation while chat persistence yields. Cancellation is covered.
+- Local simulations include 45 plan-editor tests in three time zones and 500 interleaved routine/review scenarios. No physical device, live model or deployment verification is implied.
+
+### 2026-12-27 — Multi-step Coach confirmations (PR #1262)
+
+- Canceling the current review clears queued tool actions and offline follow-ups. Duplicate taps no longer advance the sequence. Refused unified actions and unverified confirmations stop dependent steps.
+- Program readback uses the time left in the confirmation deadline. Another confirmation cannot start while verification is outstanding. A timed-out readback stays unverified, even if the database later returns the expected plan.
+- When an old batch expires, new requests keep their place behind an active write and stale queued steps are discarded with a notice.
+- Local checks include seven new lifecycle tests and a separate simulated run of 500 batches with 14,550 requested steps, including deliberate cancellations, readback failures and duplicate confirmations. This exercised the queue with stubbed tool outcomes, without real user data or paid models.
+
+### 2026-12-27 — Requests received during a Coach save or Undo (PR #1262)
+
+- New queued requests wait for the save or Undo that received them. Successful completion releases them in order. Failed verification removes waiting requests with a notice so they cannot run on a later turn.
+- While a timed-out write is still settling, Coach declines new queued actions and Undo without storing them for replay. Queue ownership is set before asynchronous capacity warnings.
+- Five lifecycle tests cover these paths. An additional local simulation covered 500 overlapping batches with 30,800 requested steps, including failed saves, failed undos and requests over the 128-action limit. The simulation used stubbed tools and storage.
+
+### 2026-12-27 — Failed review dependencies and direct confirmation (PR #1262)
+
+- Bind existing queued actions to the confirmation before starting the write. A generic failure, safety refusal or failed verification clears dependent online and offline actions even on direct confirmation. Successful direct confirmation resumes the waiting tool queue.
+- Two new lifecycle regression tests reproduced both failures before the repair. Focused lifecycle, tool execution, plan editor and architecture tests passed 113/113. Natural-language architecture compliance passed. Live-model and physical-device acceptance remain open.
