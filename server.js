@@ -679,6 +679,7 @@ const server = http.createServer(async (req, res) => {
           dailyLimit: requests.dailyLimit,
           providerConfigured: !!PROVIDER,
           aiPaused: requests.paused,
+          budgetStorageAvailable: budget.storageAvailable !== false,
           openSupportTickets,
           coverageLimited: true,
         });
@@ -819,18 +820,19 @@ const server = http.createServer(async (req, res) => {
       if (p === "/api/owner/automation" && req.method === "GET") {
         const requests = requestGate.status();
         const openSupportTickets = FEEDBACK.enabled ? FEEDBACK.list({ status: "open", limit: 500 }).length : 0;
+        const budget = budgetGuard.status();
         const opsStatus = evaluateOperations({
           dailyRequests: requests.dailyRequests,
           dailyLimit: requests.dailyLimit,
           providerConfigured: !!PROVIDER,
           aiPaused: requests.paused,
+          budgetStorageAvailable: budget.storageAvailable !== false,
           openSupportTickets,
           coverageLimited: true,
         });
         const pipe = REPAIR_PIPELINE.summary();
         const repairQueue = DIAG.repairQueue({ regressionRegistry: OWNER_AUTOMATION.getRegressionRegistry(), dispatchConfigured: pipe.dispatchConfigured });
         const summary = OWNER_AUTOMATION.buildPrioritySummary({ opsStatus, repairQueue, openSupportTickets });
-        const budget = budgetGuard.status();
         const c = pipe.counts || {};
         const executiveHealth = {
           overallHealth: (summary.launchStatus === "action_required" || (c.criticalActive || 0) > 0 || (c.reopened || 0) > 0 || (c.failed || 0) > 0)
@@ -848,7 +850,7 @@ const server = http.createServer(async (req, res) => {
           currentProductionVersion: CURRENT_REVISION ? `main+${CURRENT_REVISION}` : "local-dev",
           latestTestFlightBuild: process.env.RW_LATEST_TESTFLIGHT_BUILD || "1.5.1 (1001.24.1) — ASC",
           deploymentStatus: process.env.RAILWAY_ENVIRONMENT_NAME ? `railway:${process.env.RAILWAY_ENVIRONMENT_NAME}` : "local",
-          aiSpend: { monthlyUsd: budget.totalUsd || 0, globalCapUsd: budget.globalCapUsd || 0, paused: !!budget.paused },
+          aiSpend: { monthlyUsd: budget.totalUsd || 0, globalCapUsd: budget.globalCapUsd || 0, paused: !!budget.paused, storageAvailable: budget.storageAvailable !== false },
           repairSpend: { dailyUsd: pipe.dailyCostUsd || 0, monthlyUsd: pipe.monthlyCostUsd || 0, dailyCapUsd: pipe.limits?.dailyCostCeilingUsd || 5 },
           backupStatus: { exportEndpointReady: true, scheduledRailwayBackup: Boolean(process.env.RW_BACKUP_SCHEDULED === "1") },
           monitoringStatus: { blackBoxActive: true, diagnosticsActive: !!DIAG.enabled, autoTriageActive: !!DIAG.enabled },
@@ -914,11 +916,13 @@ const server = http.createServer(async (req, res) => {
         const requests = requestGate.status();
         const feedbackItems = FEEDBACK.enabled ? FEEDBACK.list({ limit: 200 }) : [];
         const openSupportTickets = feedbackItems.filter(f => f.status !== "resolved").length;
+        const budget = budgetGuard.status();
         const opsStatus = evaluateOperations({
           dailyRequests: requests.dailyRequests,
           dailyLimit: requests.dailyLimit,
           providerConfigured: !!PROVIDER,
           aiPaused: requests.paused,
+          budgetStorageAvailable: budget.storageAvailable !== false,
           openSupportTickets,
           coverageLimited: true,
         });
@@ -932,7 +936,7 @@ const server = http.createServer(async (req, res) => {
           customStart: q.start || null,
           customEnd: q.end || null,
           entitlementsSummary,
-          budgetStatus: budgetGuard.status(),
+          budgetStatus: budget,
           requestStatus: requests,
           opsStatus,
           repairPipeline: pipe,
@@ -952,14 +956,15 @@ const server = http.createServer(async (req, res) => {
         const requests = requestGate.status();
         const feedbackItems = FEEDBACK.enabled ? FEEDBACK.list({ limit: 200 }) : [];
         const openSupportTickets = feedbackItems.filter(f => f.status !== "resolved").length;
-        const opsStatus = evaluateOperations({ dailyRequests: requests.dailyRequests, dailyLimit: requests.dailyLimit, providerConfigured: !!PROVIDER, aiPaused: requests.paused, openSupportTickets, coverageLimited: true });
+        const budget = budgetGuard.status();
+        const opsStatus = evaluateOperations({ dailyRequests: requests.dailyRequests, dailyLimit: requests.dailyLimit, providerConfigured: !!PROVIDER, aiPaused: requests.paused, budgetStorageAvailable: budget.storageAvailable !== false, openSupportTickets, coverageLimited: true });
         const pipe = REPAIR_PIPELINE.summary();
         const repairQueue = DIAG.repairQueue({ regressionRegistry: OWNER_AUTOMATION.getRegressionRegistry(), dispatchConfigured: pipe.dispatchConfigured });
         const automationSummary = OWNER_AUTOMATION.buildPrioritySummary({ opsStatus, repairQueue, openSupportTickets });
         const cc = buildCommandCenterData({
           period: body?.period || "30d",
           entitlementsSummary: ENTITLEMENTS.listSummary(),
-          budgetStatus: budgetGuard.status(),
+          budgetStatus: budget,
           requestStatus: requests,
           opsStatus,
           repairPipeline: pipe,
@@ -1261,11 +1266,7 @@ const server = http.createServer(async (req, res) => {
         if (lease.code === "paused") return send(res, 503, {error:"AI is paused. Manual workouts and logging still work."});
         return send(res, 429, {error:lease.code === "daily" ? "This server has reached today's AI request limit. Manual workouts and logging still work." : "AI is busy on this server. Try again in a moment.",reason:lease.code === "daily" ? "server_daily_limit" : "server_concurrency"}, undefined, {"Retry-After":String(lease.retryAfter)});
       }
-      const budgetAccount = typeof MEMORY_STORE.getSessionAccount === "function" ? MEMORY_STORE.getSessionAccount(req.headers) : null;
-      const deviceSession = deviceAuthorized ? (/(?:^|;\s*)__Host-rw-ai-session=([^;]+)/.exec(String(req.headers.cookie || ""))?.[1] || "") : "";
-      const actor = budgetGuard.budgetActorId({accountId:budgetAccount?.id || tester?.accountId || "", testerId:tester?.id || "", deviceSession, passHeader, sharedKey:buildKeyMatches(passHeader), ip});
-      const operation = randomUUID();
-      // A spoken watch answer costs about two ordinary requests (see the watch-coach charge below): hold that much.
+      let actor, operation, reservation;
       const spokenWatch = p === "/api/watch-coach" && body?.speak === true;
       const perMinute = voiceMicrosPerMinute(process.env, LIVE_MODEL());
       let voiceCall = null;
@@ -1276,13 +1277,25 @@ const server = http.createServer(async (req, res) => {
           return send(res, 402, { error: voiceCall.error, reason: voiceCall.code, tier: voiceCall.tier, upgrade: true }, undefined, {"Cache-Control":"no-store"});
         }
       }
-      // What a paid plan promises, at the cost it is counted at, plus $5 for photos and spoken cues.
-      const plan = PLAN_LIMITS_MOD.policyFor(planTier);
-      const minAccountCap = planEnforced && planTier !== "free"
-        ? plan.coachMessagesPerMonth * budgetGuard.defaultEstimate + voiceCost(plan.liveVoiceMinutesPerMonth * 60, perMinute) + 5_000_000 : 0;
-      const reservation = await budgetGuard.begin({ actor, operation, minAccountCap,
-        ...(spokenWatch ? {estimate:budgetGuard.defaultEstimate * 2} : voiceCall ? {estimate:voiceCost(voiceCall.seconds, perMinute)} : {}) })
-        .catch(error => { if (voiceCall) VOICE_METER.cancel(voiceCall.id); lease.release(); throw error; });
+      try {
+        const budgetAccount = typeof MEMORY_STORE.getSessionAccount === "function" ? MEMORY_STORE.getSessionAccount(req.headers) : null;
+        const deviceSession = deviceAuthorized ? (/(?:^|;\s*)__Host-rw-ai-session=([^;]+)/.exec(String(req.headers.cookie || ""))?.[1] || "") : "";
+        actor = budgetGuard.budgetActorId({accountId:budgetAccount?.id || tester?.accountId || "", testerId:tester?.id || "", deviceSession, passHeader, sharedKey:buildKeyMatches(passHeader), ip});
+        operation = randomUUID();
+        // What a paid plan promises, at the cost it is counted at, plus $5 for photos and spoken cues.
+        const plan = PLAN_LIMITS_MOD.policyFor(planTier);
+        const minAccountCap = planEnforced && planTier !== "free"
+          ? plan.coachMessagesPerMonth * budgetGuard.defaultEstimate + voiceCost(plan.liveVoiceMinutesPerMonth * 60, perMinute) + 5_000_000 : 0;
+        // A spoken watch answer costs about two ordinary requests: hold that much.
+        reservation = await budgetGuard.begin({ actor, operation, minAccountCap,
+          ...(spokenWatch ? {estimate:budgetGuard.defaultEstimate * 2} : voiceCall ? {estimate:voiceCost(voiceCall.seconds, perMinute)} : {}) });
+      } catch {
+        // Damaged or unreachable spending storage refuses AI instead of resetting allowances (#1244).
+        if (voiceCall) VOICE_METER.cancel(voiceCall.id);
+        lease.release();
+        console.warn("AI request refused: budget storage unavailable.");
+        return send(res,503,{error:"AI spending protection is temporarily unavailable. Manual workouts and logging still work.",reason:"budget_storage_unavailable"},undefined,{"Retry-After":"60","Cache-Control":"no-store"});
+      }
       if (reservation.status !== "admitted") {
         if (voiceCall) VOICE_METER.cancel(voiceCall.id);
         lease.release();
