@@ -136,6 +136,7 @@ export async function listenForCoachWake(
       return;
     }
     const permission = await recognition.getPermissionsAsync();
+    await modeQueue; // Finish restoring playback before opening the microphone.
     if (finished) return;
     if (!permission.granted || stopListening || stopPlayer || AppState.currentState !== 'active') {
       finish();
@@ -275,6 +276,7 @@ export async function listenOnce(dispatch: (result: ListenResult) => void, prese
       return;
     }
     const permission = await recognition.requestPermissionsAsync();
+    await modeQueue; // Finish restoring playback before opening the microphone.
     if (finished) return;
     if (!permission.granted || AppState.currentState !== 'active') {
       finish({ notice: 'Allow microphone and speech recognition access, or type your check-in.' });
@@ -316,6 +318,18 @@ export async function listenOnce(dispatch: (result: ListenResult) => void, prese
 
 // Plays a sound file already on the phone (Coach's rest-over line) the same way as a Coach cue: other music is
 // lowered while it plays and comes back after. Ignores the silent switch, unlike a notification sound.
+let modeQueue = Promise.resolve();
+function queueCueMode(mode: Parameters<typeof setAudioModeAsync>[0]) {
+  const owner = playbackId;
+  const pending = modeQueue.then(async () => {
+    // A queued duck may outlive its player while the previous session restores.
+    if (mode.interruptionMode === 'duckOthers' && (owner !== playbackId || !stopPlayer)) return;
+    await setAudioModeAsync(mode);
+  });
+  modeQueue = pending.catch(() => {});
+  return pending;
+}
+
 export async function playCoachSoundFile(path: string) {
   if (stopListening || typeof path !== 'string' || !/\/Library\/Sounds\/coach-[A-Za-z0-9-]{1,60}\.caf$/.test(path)) return false;
   if (nativeAudioAvailable) {
@@ -334,14 +348,15 @@ export async function playCoachSoundFile(path: string) {
     subscription?.remove();
     player?.remove();
     player = undefined;
-    if (stopPlayer === cleanup) stopPlayer = undefined;
+    if (stopPlayer !== cleanup) return;
+    stopPlayer = undefined;
     if (audioState === 'cue') audioState = 'idle';
-    void setAudioModeAsync({ playsInSilentMode: true, interruptionMode: 'mixWithOthers', allowsRecording: false, shouldPlayInBackground: true }).catch(() => {});
+    void queueCueMode({ playsInSilentMode: true, interruptionMode: 'mixWithOthers', allowsRecording: false, shouldPlayInBackground: true }).catch(() => {});
   };
   stopPlayer = cleanup;
   audioState = 'cue';
   try {
-    await setAudioModeAsync({ playsInSilentMode: true, interruptionMode: 'duckOthers', allowsRecording: false, shouldPlayInBackground: true });
+    await queueCueMode({ playsInSilentMode: true, interruptionMode: 'duckOthers', allowsRecording: false, shouldPlayInBackground: true });
     if (id !== playbackId || stopListening) { cleanup(); return false; }
     player = createAudioPlayer(path.startsWith('file://') ? path : `file://${path}`);
     subscription = player.addListener('playbackStatusUpdate', status => { if (status.didJustFinish) cleanup(); });
@@ -380,10 +395,11 @@ export async function playGuidedCue(base64: string, format: 'mp3' | 'wav' = 'mp3
     subscription?.remove();
     player?.remove();
     player = undefined;
-    if (stopPlayer === cleanup) stopPlayer = undefined;
+    if (stopPlayer !== cleanup) return;
+    stopPlayer = undefined;
     if (audioState === 'cue') audioState = 'idle';
     // Restore mixWithOthers mode so iOS promptly unducks external music (Apple Music / Spotify).
-    void setAudioModeAsync({
+    void queueCueMode({
       playsInSilentMode: true,
       interruptionMode: 'mixWithOthers',
       allowsRecording: false,
@@ -399,8 +415,13 @@ export async function playGuidedCue(base64: string, format: 'mp3' | 'wav' = 'mp3
   try {
     file.create();
     await file.write(base64, { encoding: 'base64' });
+    if (id !== playbackId || stopListening) {
+      try { if (file.exists) file.delete(); } catch {}
+      cleanup();
+      return;
+    }
     // Duck external music while Coach speaks, then restore on cleanup.
-    await setAudioModeAsync({
+    await queueCueMode({
       playsInSilentMode: true,
       interruptionMode: 'duckOthers',
       allowsRecording: false,
