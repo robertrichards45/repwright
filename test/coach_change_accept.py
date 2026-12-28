@@ -2525,6 +2525,7 @@ async def main():
         weekday=["Sunday","Monday","Tuesday","Wednesday","Thursday","Friday","Saturday"][plan_original["blocks"][0]["days"][0]["dow"]]
         approval=page.locator("[data-act=coachChangeConfirm]")
         request=f"Set {weekday}'s elliptical block to 12 minutes going forward"
+        await device_only(True)  # with AI on, a request without a weekday goes to Coach instead of asking for rewording
         unnamed=await say("Set the elliptical block to 12 minutes for future workouts only")
         check("Name one weekday" in unnamed and "Today’s workout stays unchanged" in unnamed and await approval.count()==0,
               f"unnamed future edit does not accidentally target today: {unnamed}")

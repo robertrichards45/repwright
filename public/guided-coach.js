@@ -998,7 +998,9 @@
     const matchingId=(collection,key,value)=>collection.filter(item=>item?.[key]===value).length===1;
     const allSets=exercises.flatMap(e=>Array.isArray(e?.sets)?e.sets:[]);
     const members=pair.map(ei=>exercises[ei]);
-    if(members.some(e=>!idOK(e.uid)||!matchingId(exercises,"uid",e.uid)||e.kind!=="strength"||e.skipped||
+    // Cardio stations take their turn like any other exercise in the round; a circuit needs at least one lift.
+    if(!members.some(e=>e?.kind==="strength"))return null;
+    if(members.some(e=>!idOK(e.uid)||!matchingId(exercises,"uid",e.uid)||(e.kind!=="strength"&&e.kind!=="cardio")||e.skipped||
       e.timed||e.assisted||e.sides||e.feedback?.effort==="pain"||!Array.isArray(e.sets)||!e.sets.length||
       e.sets.some(row=>!idOK(row?.id)||!matchingId(allSets,"id",row.id)||row.t!=="n"||row.side||
         row.excludeFromWorkout||row.interval||row.run||(row.sec!=null&&row.sec!=="")||row.feedback?.effort==="pain"||

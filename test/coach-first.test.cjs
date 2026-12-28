@@ -41,7 +41,8 @@ test("structures that can't run are refused with a reason the AI can act on, nev
   assert.match(bad([{exercise:"Barbell curl", setList:[{type:"drop", reps:8}, {reps:8}]}]), /drop set after a working set/);
   assert.match(bad([{exercise:"Barbell curl", sets:4, setList:[{reps:8}, {reps:8}]}]), /setList has 2/);
   assert.match(bad([{exercise:"Barbell curl", sets:3, reps:"8", tempo:"slow"}]), /tempo/);
-  assert.match(bad([{exercise:"Push-up", sets:3, reps:"8", group:"A"}, {exercise:"Jump rope", sets:3, reps:"30 s", group:"A"}]), /only strength/);
+  // Cardio can be a station since 2026-12-28 (coach-circuit-cardio.test.cjs); a circuit of only cardio is still refused.
+  assert.match(bad([{exercise:"Jump rope", sets:3, reps:"30 s", group:"A"}, {exercise:"Jump rope", sets:3, reps:"45 s", group:"A"}]), /all cardio/);
   assert.match(bad([{exercise:"Barbell curl", sets:3, reps:"8", superset:"A"}]), /unknown item fields superset/);
 });
 

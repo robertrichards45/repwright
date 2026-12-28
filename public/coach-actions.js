@@ -2199,6 +2199,8 @@
     return Number.isSafeInteger(seconds) && seconds > 0 ? seconds : 0;
   }
   function cardioInterval(target) {
+    // A cardio station in a circuit is one round at a time: its rest is the circuit's, not recovery between intervals.
+    if (target?.group || target?.station) return null;
     const work = cardioSeconds(target?.reps);
     const recovery = Number(target?.rest);
     if (work && Number.isSafeInteger(recovery) && recovery > 0) {
@@ -2232,7 +2234,7 @@
       if(item.kind==="cardio"){
         const seconds=cardioSeconds(item.reps);
         const interval=cardioInterval(item);
-        total+=sets*(seconds?(seconds+(interval?.recovery||0))/60:1.5);
+        total+=sets*(seconds?(seconds+(interval?.recovery||(item.group?Number(item.rest)||0:0)))/60:1.5);
       }else{
         lastRest=(item.rest==null||item.rest===""?90:Math.max(0,Number(item.rest)||0))/60;
         total+=sets*(.75+lastRest);
@@ -4345,7 +4347,7 @@
           const made = editItemSpec(it, {blocks:[]}, lib, []);
           if (made.invalid) { rejected.push(`${where} ${DAYS[dow]}: ${made.invalid}`); continue; }
           for (const x of made.items) {
-            if (x.sets == null || x.reps == null) rejected.push(`${where} ${DAYS[dow]}: ${x.ex} needs sets and reps, like 3 × 10`);
+            if (x.sets == null && !(x.kind === "cardio" && x.group) || x.reps == null) rejected.push(`${where} ${DAYS[dow]}: ${x.ex} needs sets and reps, like 3 × 10`);
             items.push(x);
           }
         }
@@ -4489,7 +4491,6 @@
     if (spec.group != null) {
       const group = String(spec.group).trim().toUpperCase();
       if (group && !(group.length === 1 && group >= "A" && group <= "Z")) return {invalid:`${name}: group is one letter, like A`};
-      if (group && !plain) return {invalid:`${name}: only strength and bodyweight lifts can share a superset or circuit; plan cardio as its own timed or interval block`};
       out.group = group;
     }
     if (spec.setList != null) {
@@ -4523,6 +4524,9 @@
         continue;
       }
       if (!named) continue;
+      const rounds = members.find(x => x.sets != null)?.sets;
+      for (const x of members) if (x.kind === "cardio" && x.sets == null) x.sets = rounds;
+      if (members.every(x => x.kind === "cardio")) return {invalid:`circuit ${letter} is all cardio; plan it as intervals, or add a strength or bodyweight exercise`};
       if (members.length > 6) return {invalid:`circuit ${letter} has ${members.length} exercises; six is the most`};
       if (new Set(members.map(x => Number(x.sets))).size > 1) return {invalid:`every exercise in superset or circuit ${letter} needs the same number of sets (one per round): ${members.map(x => `${x.ex} ${x.sets}`).join(", ")}`};
       const asked = members.filter(x => x._given?.rest).map(x => Number(x.rest) || 0);
@@ -4603,6 +4607,22 @@
       const top = rows.find(row => row.t !== "w" && row.w !== "");
       spec = {...spec, sets:rows.length, reps:spec.reps ?? (lead ? String(lead.r) : undefined), ...(spec.load == null && spec.weight == null && top ? {weight:top.w, unit:top.u || spec.unit} : {})};
     }
+    // Cardio inside a circuit (owner, 2026-12-28: "a minute of jump rope, then push-ups"): one timed or measured station
+    // per round, so sets is the number of rounds like every other exercise in the group.
+    if (cardio && group && !to) {
+      let named = String(spec.reps ?? "").trim();
+      // "200 m" is a distance here; only a number that could be minutes reads as time.
+      if (cardioSeconds(named) > 3600 && named.toLowerCase().endsWith("m")) named = `${Number.parseFloat(named)} meters`;
+      const typed = cardioSeconds(named), rounds = spec.sets ?? spec.rounds ?? spec.count;
+      const secs = spec.workSeconds != null ? Number(spec.workSeconds) : spec.minutes != null ? Math.round(Number(spec.minutes) * 60) : typed;
+      const given = {sets:rounds != null, reps:spec.workSeconds != null || spec.minutes != null || !!named, load:spec.load != null, rest:spec.rest != null, note:!!note.note, group:true};
+      if (given.reps && !(secs >= 5 && secs <= 3600) && !(named && !typed && spec.minutes == null && spec.workSeconds == null && named.length <= 20 && Number.parseFloat(named) > 0)) return {invalid:`${ex.n}: give each round of the station a time (5 seconds to 60 minutes), a distance like 200 m, or a count`};
+      if (rounds != null && !(Number.isInteger(Number(rounds)) && Number(rounds) >= 1 && Number(rounds) <= 20)) return {invalid:`${ex.n}: a circuit has 1 to 20 rounds`};
+      const rest = spec.rest == null ? 0 : Number(spec.rest);
+      if (!(rest >= 0 && rest <= 600)) return {invalid:`${ex.n}: rest is 0 to 600 seconds`};
+      const reps = !given.reps ? null : secs ? secs % 60 ? `${secs} s` : `${secs / 60} min` : named;
+      return {items:[{exId:ex.id, ex:ex.n, kind:"cardio", sets:rounds == null ? null : Number(rounds), reps, rest, load:typeof spec.load === "string" ? spec.load.slice(0, 60) : "", group, ...note, _given:given}], label:`${ex.n} ${reps || ""}`.trim()};
+    }
     const unprescribed = !cardio && spec.sets == null && spec.reps == null && spec.count == null;
     // Only the reps or only the sets: the other one stays as planned (or is asked for when the exercise is new there).
     const half = !cardio && spec.count == null && (spec.sets == null) !== (spec.reps == null);
@@ -4622,7 +4642,7 @@
       ...(tempo !== undefined ? {tempo} : {}), ...(group !== undefined ? {group} : {}), ...(rows ? {_rows:rows} : {}), ...(to ? {_to:{id:to.id, n:to.n}} : {}), _given:given}));
     return {items, label:made.label + (load ? ` @ ${load}` : "")};
   }
-  const itemSummary = items => !items?.length ? "Rest day" : items.map(i => i.kind === "cardio" || i.kind === "warmup" ? `${i.ex} ${i.sets > 1 ? `${i.sets}×` : ""}${i.reps}` : `${i.group ? `[${i.group}] ` : ""}${i.ex} ${i.sets}×${i.reps}${i.load ? ` @ ${i.load}` : ""}${i.tempo ? ` tempo ${i.tempo}` : ""}${activeSetTargets(i) ? ` (${setTargetsSummary(i)})` : ""}`).join(", ");
+  const itemSummary = items => !items?.length ? "Rest day" : items.map(i => i.kind === "cardio" || i.kind === "warmup" ? `${i.group ? `[${i.group}] ` : ""}${i.ex} ${i.sets > 1 ? `${i.sets}×` : ""}${i.reps}` : `${i.group ? `[${i.group}] ` : ""}${i.ex} ${i.sets}×${i.reps}${i.load ? ` @ ${i.load}` : ""}${i.tempo ? ` tempo ${i.tempo}` : ""}${activeSetTargets(i) ? ` (${setTargetsSummary(i)})` : ""}`).join(", ");
   // Used when an edit changes only what the short summary leaves out.
   const itemDetail = items => (items || []).map(i => `${itemSummary([i])}${Number(i.rest) > 0 ? `, rest ${i.rest} s` : ""}${i.note ? `, “${i.note}”` : ""}`).join("; ");
   function planEdit(program, edit, {currentWeek, week = currentWeek, todayDow = new Date().getDay(), todayPlanDow = todayDow, context = [], validateMovement, units = "lb"} = {}, library) {
@@ -4685,7 +4705,7 @@
             const k = item.exId ? pool.findIndex(y => y.exId === item.exId) : -1;
             if (k < 0) {
               if (p.mode === "update") missing.add(`${DAYS[p.dow]}: ${item.ex} isn't in that workout (use append to add it)`);
-              if (item.sets == null || item.reps == null) missing.add(`${DAYS[p.dow]}: ${item.ex} needs sets and reps, like 3 × 10`);
+              if (item.sets == null && !(item.kind === "cardio" && item.group) || item.reps == null) missing.add(`${DAYS[p.dow]}: ${item.ex} needs sets and reps, like 3 × 10`);
               return {...item, ...(_to ? {exId:_to.id, ex:_to.n} : {}), ...(_rows ? {_rows} : {}), _given};
             }
             const base = pool.splice(k, 1)[0], merged = {...base, exId:item.exId, ex:item.ex, ...(_rows ? {_rows} : {}), _given};

@@ -1843,7 +1843,7 @@ test("Guided paired set fails closed for legacy ambiguity or unsupported pair st
     x=>x[2].timed=true,
     x=>x[2].assisted=true,
     x=>x[2].sides=true,
-    x=>x[2].kind="cardio",
+    x=>x[2].kind="carry", // cardio is a circuit station since 2026-12-28
     x=>x[3].group="A",
     x=>[x[2],x[3]]=[x[3],x[2]],
   ]){

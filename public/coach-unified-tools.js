@@ -55,7 +55,7 @@
   const SET_LIST = { type: "array", maxItems: 10, description: "Individually planned sets, in order, when they differ: ramps, pyramids, top set plus back-off, warm-up sets, drop sets, AMRAP. Leave sets out or make it the same number. A drop set follows a working set.", items: { type: "object", properties: {
     type: { type: "string", enum: ["warmup", "working", "drop", "amrap"] }, reps: { type: "integer", description: "For amrap: the minimum." }, weight: { type: "number" }, unit: { type: "string", enum: ["lb", "kg"] },
   }, additionalProperties: false } };
-  const GROUP = { type: "string", description: "Superset or circuit letter. Give 2 to 6 strength or bodyweight lifts on the same day the same letter and the same number of sets (rounds): 2 = superset, 3 or more = circuit or giant set. Rest is taken once, after the last one; put it in rest there. \"none\" takes the exercise out of its group." };
+  const GROUP = { type: "string", description: "Superset or circuit letter. Give 2 to 6 exercises on the same day the same letter and the same number of sets (rounds): 2 = superset, 3 or more = circuit or giant set. Cardio can be a station too: sets = rounds, with minutes or workSeconds for each round (jump rope, 60 s). Rest is taken once, after the last one; put it in rest there. \"none\" takes the exercise out of its group." };
   const TEMPO = { type: "string", description: "Seconds down-pause-up-pause, e.g. 3-1-1-0; X = explosive." };
   const TIMER_ACTIONS = [
     "start_rest", "pause", "resume", "reset", "extend", "start_timed_exercise", "status",
@@ -550,13 +550,16 @@
     {
       type: "function",
       name: "beyondrep_nutrition",
-      description: "Log a previously saved meal portion, edit/remove/move an existing food diary entry, copy yesterday's diary into today, clear a whole day's diary, set daily calorie/macro targets, or check/start/stop the optional fasting timer.",
+      description: "Log a previously saved meal portion, edit/remove/move an existing food diary entry, copy yesterday's diary into today, clear a whole day's diary, set daily calorie/macro targets, manage the person's own list of meals (add one like Pre-workout, rename, reorder or remove it; beyondrep_read nutrition lists them), or check/start/stop the optional fasting timer.",
       parameters: {
         type: "object",
         properties: {
-          action: { type: "string", enum: ["log_saved", "log_entry", "edit", "remove", "move", "set_targets", "copy_day", "clear_day", "fast_status", "fast_start", "fast_stop"], description: "Nutrition diary or fasting timer action. copy_day copies all of yesterday's entries into today; clear_day removes every entry from today's or yesterday's diary (date today or yesterday); fast_status/fast_start/fast_stop control the optional fasting timer (requires fastingOn enabled and age 18+)." },
+          action: { type: "string", enum: ["log_saved", "log_entry", "edit", "remove", "move", "set_targets", "copy_day", "clear_day", "meal_add", "meal_rename", "meal_reorder", "meal_remove", "fast_status", "fast_start", "fast_stop"], description: "Nutrition diary or fasting timer action. copy_day copies all of yesterday's entries into today; clear_day removes every entry from today's or yesterday's diary (date today or yesterday); fast_status/fast_start/fast_stop control the optional fasting timer (requires fastingOn enabled and age 18+)." },
           foodName: { type: "string", description: "Food item name." },
-          meal: { type: "string", enum: ["breakfast", "lunch", "dinner", "snack"], description: "Meal slot." },
+          meal: { type: "string", description: "Meal: breakfast, lunch, dinner, snack or the name of one of the person's own meals." },
+          newName: { type: "string", description: "meal_rename: the new name (up to 30 characters)." },
+          place: { type: "string", enum: ["first", "last", "before", "after"], description: "meal_add or meal_reorder: where it goes." },
+          otherMeal: { type: "string", description: "The meal that place before or after refers to." },
           quantity: { type: "number", description: "Portion multiplier (0.1 to 10)." },
           calories: { type: "number", description: "Calories for log_entry." },
           protein: { type: "number", description: "Protein grams for log_entry." },
@@ -1347,7 +1350,7 @@
       if (action === "skip_day" && !fromDay) return {ok:false, error:"skip_day requires fromDay (the workout day to take off the schedule)."};
       if (changesSchedule && (!fromDay || !toDay)) return {ok:false, error:"Both schedule days are required."};
       const shapedDay = action === "add_day" && Array.isArray(args.exercises) && args.exercises.some(x => x && ["setList", "tempo", "group"].some(k => x[k] != null && x[k] !== "" && !(Array.isArray(x[k]) && !x[k].length)));
-      if (shapedDay) return { ok: false, error: "add_day can't build supersets, circuits, setList or tempo. Use beyondrep_plan_edit with that weekday, mode append and these items (cardio can't share a group)." };
+      if (shapedDay) return { ok: false, error: "add_day can't build supersets, circuits, setList or tempo. Use beyondrep_plan_edit with that weekday, mode append and these items." };
       if (action === "training_days" && (!days || !days.length)) return { ok: false, error: "training_days requires at least one weekday." };
       if (action === "rename_day" && (!fromDay || !name)) return { ok: false, error: "rename_day requires fromDay and name." };
       const weekdays = ["sunday", "monday", "tuesday", "wednesday", "thursday", "friday", "saturday"];
@@ -1449,7 +1452,7 @@
 
     if (shortName === "nutrition") {
       const action = String(args.action || "").trim();
-      if (!["log_saved", "log_entry", "edit", "remove", "move", "set_targets", "copy_day", "clear_day", "fast_status", "fast_start", "fast_stop"].includes(action)) return { ok: false, error: "Unsupported nutrition action." };
+      if (!["log_saved", "log_entry", "edit", "remove", "move", "set_targets", "copy_day", "clear_day", "meal_add", "meal_rename", "meal_reorder", "meal_remove", "fast_status", "fast_start", "fast_stop"].includes(action)) return { ok: false, error: "Unsupported nutrition action." };
       if (action === "fast_status" || action === "fast_stop") {
         return { ok: true, tool: "nutrition", call: { tool: "nutrition", action } };
       }
@@ -1465,9 +1468,20 @@
       const foodName = args.foodName ? cleanStr(args.foodName, 100) : undefined;
       // A meal, a food's numbers or a target outside its range is refused with the reason, never dropped: a dropped
       // number would put a different change up for review than the one asked for.
-      const mealRaw = args.meal == null || args.meal === "" ? "" : String(args.meal).trim().toLowerCase();
-      if (mealRaw && !["breakfast", "lunch", "dinner", "snack"].includes(mealRaw)) return { ok: false, error: `meal is breakfast, lunch, dinner or snack, not ${cleanStr(args.meal, 24)}.` };
-      const meal = mealRaw || undefined;
+      // The person can name their own meals, so the app matches the name against their list when the call runs.
+      const mealText = v => v == null ? "" : String(v).replace(/[<>`{}]/g, "").replace(/\s+/g, " ").trim();
+      const mealRaw = mealText(args.meal), newName = mealText(args.newName), otherMeal = mealText(args.otherMeal);
+      if ([mealRaw, newName, otherMeal].some(v => v.length > 30)) return { ok: false, error: "A meal name is up to 30 characters." };
+      if (action.startsWith("meal_")) {
+        if (!mealRaw) return { ok: false, error: `${action} needs meal, the meal's name.` };
+        if (action === "meal_rename" && !newName) return { ok: false, error: "meal_rename needs newName." };
+        const place = args.place ? String(args.place) : "";
+        if (place && !["first", "last", "before", "after"].includes(place)) return { ok: false, error: "place is first, last, before or after." };
+        if (action === "meal_reorder" && !place) return { ok: false, error: "meal_reorder needs place." };
+        if (["before", "after"].includes(place) && !otherMeal) return { ok: false, error: `place ${place} needs otherMeal.` };
+        return { ok: true, tool: "nutrition", call: { tool: "nutrition", action, meal: mealRaw, ...(action === "meal_rename" ? { newName } : {}), ...(place && ["meal_add", "meal_reorder"].includes(action) ? { place, ...(["before", "after"].includes(place) ? { otherMeal } : {}) } : {}) } };
+      }
+      const meal = ["breakfast", "lunch", "dinner", "snack"].find(k => k === mealRaw.toLowerCase()) || mealRaw || undefined;
       const outOfRange = [["calories", 0, 10000], ["protein", 0, 1000], ["carbs", 0, 1500], ["fat", 0, 1000], ["calGoal", 500, 10000], ["proteinGoal", 20, 600], ["carbsGoal", 0, 1200], ["fatGoal", 10, 400]]
         .filter(([k, min, max]) => args[k] != null && args[k] !== "" && !(Number.isFinite(Number(args[k])) && Number(args[k]) >= min && Number(args[k]) <= max));
       if (outOfRange.length) return { ok: false, error: `${outOfRange.map(([k, min, max]) => `${k} must be a number from ${min} to ${max}`).join("; ")}. Nothing changed.` };

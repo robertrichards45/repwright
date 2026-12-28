@@ -3943,7 +3943,8 @@ function timedHoldLogLabel(exercise,set,unit="s"){
 function makeExercise(item) {
   const x = exOf(item.exId || item.ex); const k = item.kind === "cardio" ? "cardio" : kindOf(x);
   const n = typeof item.sets === "number" ? item.sets : 3;
-  const out = {uid:uid(), exId:x.id, name:x.n, kind:k, role:item.kind === "main" ? "main" : "", group:item.group || "", target:{sets:item.sets, reps:item.reps, load:item.load, rest:typeof item.rest === "number" ? item.rest : S.settings.restDefault, note:item.note || "", ...(item.tempo ? {tempo:item.tempo} : {})}, planned:item.exId || x.id, loadBasis:k === "strength" ? loadBasisFor(x) || undefined : undefined,
+  const station = k === "cardio" && !!item.group;
+  const out = {uid:uid(), exId:x.id, name:x.n, kind:k, role:item.kind === "main" ? "main" : "", group:item.group || "", target:{sets:item.sets, reps:item.reps, load:item.load, rest:typeof item.rest === "number" ? item.rest : S.settings.restDefault, note:item.note || "", ...(item.tempo ? {tempo:item.tempo} : {}), ...(station ? {station:true} : {})}, planned:item.exId || x.id, loadBasis:k === "strength" ? loadBasisFor(x) || undefined : undefined,
     sets:Array.from({length:Math.max(1, n)}, () => ({id:uid(), t:"n", w:"", u:S.settings.units, r:"", rpe:"", min:"", dist:"", done:false}))};
   if(k==="cardio"){
     const unit=newMachineDistanceUnit(x,S.settings.cardioDistanceDefault);
@@ -5847,7 +5848,7 @@ function exCard(e, ei) {
   const openAt = nextOpenSet(), current = openAt?.e === e, doneSets = e.sets.filter(z => z.done).length, allDone = e.sets.length > 0 && doneSets === e.sets.length;
   return `<div class="card exc${current ? " exc-current" : ""}${allDone ? " exc-done" : ""}" id="ex-${e.uid}">
     ${current || allDone ? `<p class="exc-status" data-exc-status>${allDone ? `${ic("check",14)} All ${e.sets.length} set${e.sets.length === 1 ? "" : "s"} logged` : `Now · set ${openAt.si + 1} of ${e.sets.length}${e.sets.length - doneSets > 1 ? ` · ${e.sets.length - doneSets - 1} more after this` : " · last set"}`}</p>` : ""}
-    ${e.group ? `<span class="tag">Superset ${esc(e.group)}</span>` : ""}
+    ${e.group ? `<span class="tag">${ACTIVE.exercises.filter(x => x.group === e.group && !x.skipped).length > 2 ? "Circuit" : "Superset"} ${esc(e.group)}</span>` : ""}
     <div class="hd"><div class="grow"><button class="nm${exerciseArt(exOf(e.exId)) ? " nm-has-art" : ""}" data-act="exDetail" data-ex="${esc(e.exId)}" data-guide-from="${esc(e.uid)}" title="Open written form guide">${exerciseArt(exOf(e.exId)) ? `<img class="nm-art" src="exercise-art/${exerciseArt(exOf(e.exId))}/1.webp" alt="" width="44" height="44" loading="lazy" decoding="async">` : ""}<span>${esc(e.name)}</span></button>
     <div class="tgt">${e.target ? `Target ${[`${esc(e.target.sets)} × ${esc(e.target.reps)}`, esc(e.target.load || ""), e.target.rest ? `rest ${restLabel(e.target.rest)}` : ""].filter(Boolean).join(" · ")}` : "No target — log what you do"}${e.target?.tempo ? ` · tempo ${esc(e.target.tempo)}` : ""}${e.target && e.target.note ? `<br>${esc(e.target.note)}` : ""}${swapped ? `<br><span class="tag warn">Swapped today only</span>` : ""}</div></div>
     <button class="iconbtn" data-act="exMenu" data-ei="${ei}" aria-label="Options for ${esc(e.name)}"><svg viewBox="0 0 24 24" fill="currentColor"><circle cx="5" cy="12" r="2"/><circle cx="12" cy="12" r="2"/><circle cx="19" cy="12" r="2"/></svg></button></div>
@@ -5865,6 +5866,7 @@ function exCard(e, ei) {
     ${x.r != null && riskFor(x) !== "ok" ? `<p class="small" style="color:var(--warn);margin:6px 0 0">This exercise conflicts with your avoidance rules (${esc((S.profile.limits || []).join(", "))}). Consider swapping it.</p>` : ""}
     ${["outdoor-run","brisk-walk-outdoors"].includes(e.exId) && e.sets.some(z => !z.done) ? `<button class="btn sm" data-act="trackRun" data-ei="${ei}">Track outdoor distance</button>` : ""}
     ${interval ? `<div class="row">${!ACTIVE.interval && e.sets.some(z => !z.done) ? `<button class="btn sm" data-act="startIntervals" data-ei="${ei}" data-workout="${esc(ACTIVE.id)}" data-start="${esc(ACTIVE.start)}" data-exercise="${esc(e.uid)}">${interval.steady ? "Start cardio" : "Start intervals"}</button>` : ""}${interval.steady ? "" : `<span class="small mute">${runClock(interval.work)} ${/\bbrisk\b/i.test(e.target?.reps) ? "brisk" : "hard"} + ${runClock(interval.recovery)} recovery = ${runClock(interval.work + interval.recovery)} per round</span>`}</div>` : ""}
+    ${e.kind === "cardio" && e.group && e.sets.some(z => !z.done) && RWCoachActions.cardioSeconds(e.target?.reps) >= 5 && !ACTIVE.phaseTimer && !ACTIVE.interval ? `<button class="btn sm" data-act="stationTimer" data-ei="${ei}">Start ${runClock(RWCoachActions.cardioSeconds(e.target.reps))} timer</button>` : ""}
     ${e.kind === "cardio" && !["outdoor-run","brisk-walk-outdoors"].includes(e.exId) ? cardioDistanceFields(e,ei) : ""}
     ${e.kind === "strength" && (e.sides || e.timed || e.assisted || e.sets.some(z => z.t === "a")) ? `<div class="row" style="gap:6px">${e.sides ? '<span class="tag">Per side · L/R</span>' : ""}${e.timed ? '<span class="tag">Timed · seconds</span>' : ""}${e.assisted ? '<span class="tag">Assisted · not in volume</span>' : ""}${e.sets.some(z => z.t === "a") ? '<span class="tag">A = as many reps as possible</span>' : ""}</div>` : ""}
     <table class="sets"><thead><tr><th>SET</th><th>PREVIOUS</th><th>${e.loadBasis ? `<button class="chip" style="padding:2px 6px;font-size:calc(11px * var(--ts,1))" data-act="loadBasis" data-ei="${ei}" aria-label="Weight is ${e.loadBasis === "each" ? "per dumbbell" : "total"}. Tap to change.">${cols[0]} ${e.loadBasis === "each" ? "EACH" : "TOTAL"}</button>` : cols[0]}</th><th>${cols[1]}</th>${rpe ? "<th>RPE</th>" : ""}<th><span class="sr">Done</span></th></tr></thead><tbody>
@@ -22724,7 +22726,9 @@ async function coachExecuteUnifiedTool(name, rawArgs = {}) {
       draft.restFor = c.label || draft.restFor || "Rest";
       text = `Started a ${sec}-second rest timer.`;
     } else if (act === "start_timed_exercise") {
-      if(workout.phaseTimer?.itemId||window.RWWorkoutPhases?.canChange(workout,"warmup")&&!window.RWWorkoutPhases?.records(workout).warmup)
+      // A cardio station of a circuit is part of the workout itself, so an unlogged warm-up doesn't hold its timer.
+      const station=(workout.exercises||[]).some(e=>e?.group&&e.kind==="cardio"&&!e.skipped&&e.name===c.label);
+      if(workout.phaseTimer?.itemId||!station&&window.RWWorkoutPhases?.canChange(workout,"warmup")&&!window.RWWorkoutPhases?.records(workout).warmup)
         return unavailable("Start a timed cardio warm-up from its exact row in Train. Complete strength and mobility warm-ups by their prescribed sets or reps.");
       const sec = Math.max(5, Math.min(1800, Number(c.seconds) || 45));
       draft.phaseTimer = { label: c.label || "Timed exercise", durationSec: sec, end: now + sec * 1000, startedAt: now };
@@ -23653,6 +23657,9 @@ async function coachExecuteUnifiedTool(name, rawArgs = {}) {
       render();
       return reviewed("Prepared nutrition target update for review.");
     }
+    if (c.action.startsWith("meal_")) return coachMealList(c);
+    if (c.meal && !["breakfast", "lunch", "dinner", "snack"].includes(c.meal) && !window.RWNutrition?.findMealSlot?.(FMEALS, c.meal))
+      return { ok: false, saved: false, text: `There's no meal called “${c.meal}”. Their meals are ${window.RWNutrition?.mealSlots?.(FMEALS).map(([, l]) => l).join(", ") || "breakfast, lunch, dinner, snack"}. Use one of them, or add it first with meal_add.` };
     if (c.action === "log_entry" && typeof coachToolFoodLog === "function") {
       // The diary logger takes a list of items; one item with this food's numbers (times the portion).
       const q = Number(c.quantity) > 0 ? Number(c.quantity) : 1, times = v => v == null ? undefined : Math.round(Number(v) * q * 10) / 10;
@@ -23673,15 +23680,16 @@ async function coachExecuteUnifiedTool(name, rawArgs = {}) {
       const hits = list.filter(e => e && typeof e.id === "string" && key && RWCoachActions.normalize(e.name || "").includes(key));
       if (!hits.length) return { ok: false, saved: false, text: `There's no “${c.foodName}” in that day's diary.` };
       if (hits.length > 1) return { ok: false, saved: false, needsInput: true, text: `${hits.length} entries match “${c.foodName}”: ${hits.map(e => e.name).join("; ")}. Which one?` };
-      const entry = hits[0], before = FMEALS?.days?.[day]?.[entry.id] || "auto";
-      await offerCoachChange(null, {title:`Move ${entry.name} to ${c.meal}`, scopeLabel:`Food diary · ${day === ymd() ? "today" : day}`, rows:[{label:entry.name, before, after:c.meal}]}, async () => {
-        try { FMEALS = await RWDB.updateFoodMeals(cur => RWNutrition.setMeal(cur, day, entry.id, c.meal, ymd())); } catch { return {ok:false, message:"The meal couldn't be saved. Nothing changed."}; }
+      const entry = hits[0], N = RWNutrition, was = FMEALS?.days?.[day]?.[entry.id], before = N.slotLabel(FMEALS, was) || "Not sorted", slot = N.findMealSlot(FMEALS, c.meal), label = N.slotLabel(FMEALS, slot);
+      if (!slot) return { ok: false, saved: false, text: `They removed the ${c.meal} meal from their list. Their meals are ${N.mealSlots(FMEALS).map(([, l]) => l).join(", ")}.` };
+      await offerCoachChange(null, {title:`Move ${entry.name} to ${label}`, scopeLabel:`Food diary · ${day === ymd() ? "today" : day}`, rows:[{label:entry.name, before, after:label}]}, async () => {
+        try { FMEALS = await RWDB.updateFoodMeals(cur => RWNutrition.setMeal(cur, day, entry.id, slot, ymd())); } catch { return {ok:false, message:"The meal couldn't be saved. Nothing changed."}; }
         const back = await RWDB.get("kv", "foodMeals").catch(() => null);
-        if (back?.days?.[day]?.[entry.id] !== c.meal) return {ok:false, reason:"unverified", message:"I couldn't verify the meal changed. Check Nutrition."};
+        if (back?.days?.[day]?.[entry.id] !== slot) return {ok:false, reason:"unverified", message:"I couldn't verify the meal changed. Check Nutrition."};
         if (route() === "fuel") render();
-        return {ok:true, message:`${entry.name} is now under ${c.meal}.`};
+        return {ok:true, message:`${entry.name} is now under ${label}.`, undo:{type:"foodMeals", food:{day, id:entry.id, from:was || "", to:slot}}};
       });
-      return { ok: true, saved: false, pending: true, text: `Prepared for review: move ${entry.name} to ${c.meal}.` };
+      return { ok: true, saved: false, pending: true, text: `Prepared for review: move ${entry.name} to ${label}.` };
     }
     if (["edit", "remove", "move"].includes(c.action) && typeof coachFoodLogEdit === "function") {
       await coachFoodLogEdit(null, { action: c.action === "remove" ? "remove" : c.action === "move" ? "move" : "scale", target: { name: c.foodName || "", day: c.date || "today", last: !c.foodName }, servings: c.quantity, meal: c.meal });
@@ -24631,6 +24639,7 @@ const COACH_READS={
     // No date means today (a read for "what have I eaten" used to return an error instead of the diary).
     const day=coachToolDay(a?.date||"today");if(!day)return {error:"date must be today, yesterday or YYYY-MM-DD"};
     if(!S.settings.nutritionOn)return {error:"nutrition is turned off in Settings"};
+    const NM=window.RWNutrition, meals=NM?.mealSlots?.(typeof FMEALS==="undefined"?null:FMEALS).map(([,l])=>l);
     const items=(FOOD[day]||[]).slice(0,60), tot={cal:0,protein:0,carbs:0,fat:0};
     for(const f of items)for(const k of Object.keys(tot))if(Number.isFinite(Number(f[k])))tot[k]+=Number(f[k]);
     const H=window.RWHydration;
@@ -24648,7 +24657,8 @@ const COACH_READS={
       }
     }
     const recent7d=loggedDays?{loggedDays,avgCal:Math.round(cal7/loggedDays),avgProtein:Math.round(pro7/loggedDays)}:undefined;
-    return {date:day,entries:items.map(f=>({name:f.name,cal:f.cal,protein:f.protein,carbs:f.carbs,fat:f.fat})),totals:Object.fromEntries(Object.entries(tot).map(([k,v])=>[k,Math.round(v)])),
+    const under=f=>NM?.slotLabel?.(FMEALS,FMEALS?.days?.[day]?.[f?.id])||undefined;
+    return {date:day,...(meals?{meals}:{}),entries:items.map(f=>({name:f.name,cal:f.cal,protein:f.protein,carbs:f.carbs,fat:f.fat,meal:under(f)})),totals:Object.fromEntries(Object.entries(tot).map(([k,v])=>[k,Math.round(v)])),
       dailyTargets:setTargets(),...(hydration?{hydration}:{}),...(recent7d?{recent7d}:{})};
   },
   restaurant(a){
@@ -24761,10 +24771,49 @@ async function coachRunCommand(text){
   const sheetNow=document.querySelector("#sheet .sheet");
   return {ok:posted.length>0||!!sheetNow&&sheetNow!==initialSheet,posted};
 }
+// The person's own list of meals (add, rename, reorder, remove): the same helpers as "Your meals" in Nutrition, reviewed,
+// saved in one write, read back and undoable. Removing a meal never deletes its foods.
+async function coachMealList(c){
+  const N=window.RWNutrition, no=text=>({ok:false,saved:false,text});
+  if(!N?.findMealSlot)return no("Meals can't be edited on this device.");
+  const names=v=>N.mealSlots(v).map(([,l])=>l).join(", ");
+  const change=cur=>{
+    const today=ymd(), keyOf=n=>N.findMealSlot(cur,n), list=N.mealSlots(cur).map(([k])=>k);
+    const other=c.otherMeal?keyOf(c.otherMeal):"";
+    if(c.otherMeal&&!other)return {ok:false,reason:`There's no meal called “${c.otherMeal}”`};
+    const spot=keys=>c.place==="first"?0:c.place==="before"?keys.indexOf(other):c.place==="after"?keys.indexOf(other)+1:keys.length;
+    if(c.action==="meal_add"){const at=spot(list);return N.addMealSlot(cur,c.meal,{after:at===0?"":list[at-1],today});}
+    const key=keyOf(c.meal);
+    if(!key)return {ok:false,reason:`There's no meal called “${c.meal}”`};
+    if(c.action==="meal_rename")return N.renameMealSlot(cur,key,c.newName,today);
+    if(c.action==="meal_remove")return N.removeMealSlot(cur,key,today);
+    if(other===key)return {ok:false,reason:"A meal can't go next to itself"};
+    return N.placeMealSlot(cur,key,spot(list.filter(k=>k!==key)),today);
+  };
+  const why=r=>`${{name:"The meal needs a name",duplicate:"There's already a meal with that name",full:"That's the most meals the list can hold",last:"One meal has to stay",missing:"That meal isn't in the list",same:"It's already there"}[r.reason]||r.reason||"That couldn't be done"}. Nothing changed. Their meals are ${names(FMEALS)}.`;
+  const preview=change(FMEALS);
+  if(!preview.ok)return no(why(preview));
+  const before=names(FMEALS), after=names(preview.map);
+  const title={meal_add:`Add a meal: ${c.meal}`,meal_rename:`Rename ${c.meal} to ${c.newName}`,meal_reorder:`Move the ${c.meal} meal`,meal_remove:`Remove the ${c.meal} meal`}[c.action];
+  await offerCoachChange(null,{title,scopeLabel:"Your meals in Nutrition",rows:[{label:"Meals, in order",before,after}],reason:c.action==="meal_remove"?"Foods logged under it stay in the diary, under “Not sorted”.":""},async()=>{
+    let done=null,prior=null;
+    try{FMEALS=await RWDB.updateFoodMeals(cur=>{prior=cur;done=change(cur);return done.ok?done.map:cur;});}catch{return {ok:false,message:"Your meals couldn’t be saved. Nothing changed."};}
+    if(!done?.ok)return {ok:false,stale:true,message:why(done||{})};
+    const back=await RWDB.get("kv","foodMeals").catch(()=>null), want=JSON.stringify(N.mealSlots(done.map));
+    if(JSON.stringify(N.mealSlots(back))!==want)return {ok:false,reason:"unverified",message:"I couldn’t verify your meals saved. Check Nutrition."};
+    const foods=c.action!=="meal_remove"?[]:Object.entries(prior?.days||{}).flatMap(([day,m])=>Object.entries(m).filter(([,k])=>k===done.key).map(([id])=>[day,id]));
+    if(route()==="fuel")render();
+    return {ok:true,message:`Saved. Your meals are now ${names(back)}.`,undo:{type:"foodMeals",list:{before:N.mealSlots(prior),after:N.mealSlots(done.map),key:done.key,foods}}};
+  });
+  const saved=pendingCoachChange();
+  return saved?{ok:true,saved:false,pending:true,text:`Prepared for review: ${title}. Meals would be ${after}. Nothing is saved until they confirm.`}:{ok:true,saved:true,text:`${title}: done. Meals are ${names(FMEALS)}.`};
+}
 async function coachToolFoodLog(call){
   if(!S.settings.nutritionOn)return coachPost(null,"Nutrition is turned off in Settings, so nothing was logged.");
   const day=coachToolDay(call.date);
-  const meal=["breakfast","lunch","dinner","snack"].includes(String(call.meal).toLowerCase())?String(call.meal).toLowerCase():"snack";
+  const builtIn=["breakfast","lunch","dinner","snack"].find(k=>k===String(call.meal||"").toLowerCase());
+  const slot=call.meal&&window.RWNutrition?.findMealSlot?.(FMEALS,call.meal)||"";
+  const meal=slot&&!builtIn?RWNutrition.slotLabel(FMEALS,slot):builtIn||"snack";
   const num=(v,max)=>{const n=Number(v);return Number.isFinite(n)&&n>=0&&n<=max?Math.round(n*10)/10:undefined;};
   // "Same breakfast as yesterday": an item named without numbers takes them from the latest diary entry of that name.
   const recent=name=>{const n=String(name||"").trim().toLowerCase();if(!n)return null;
@@ -24784,7 +24833,10 @@ async function coachToolFoodLog(call){
       const back=await RWDB.get("meals",day).catch(()=>null);
       const saved=Array.isArray(back)?items.map(x=>back.find(r=>r?.id===x.id)).filter(Boolean):[];
       if(saved.length!==items.length)return {ok:false,reason:"unverified",message:"I couldn’t verify the diary entries. Check Nutrition."};
-      FOOD[day]=back;if(route()==="fuel")render();void prior;void stored;
+      FOOD[day]=back;
+      // The foods go under the meal that was named, not the one for the time of day.
+      if(slot)try{FMEALS=await RWDB.updateFoodMeals(cur=>items.reduce((m,x)=>RWNutrition.setMeal(m,day,x.id,slot,ymd()),cur));}catch{}
+      if(route()==="fuel")render();void prior;void stored;
       return {ok:true,message:`Logged ${meal}: ${items.map(x=>x.name).join(", ")} (about ${total} kcal).`,undo:{type:"coachFood",day,entries:saved}};
     });
 }
@@ -26841,6 +26893,28 @@ const COACH_UNDO = {
     render();
     if (typeof pushWatchSummary === "function") { lastWatchSummary = ""; pushWatchSummary(); }
     return {ok:true, message:prev ? "Your previous event prep goal is back." : "The event prep goal was removed."};
+  },
+  // The meal list, or the meal one food sits under. Foods logged since stay as they are.
+  async foodMeals(u) {
+    const N = window.RWNutrition; let ok = false;
+    const same = (v, pairs) => JSON.stringify(N.mealSlots(v)) === JSON.stringify(pairs);
+    const next = cur => {
+      if (u.food) { if ((cur?.days?.[u.food.day]?.[u.food.id] || "") !== u.food.to) return cur; ok = true; return N.setMeal(cur, u.food.day, u.food.id, u.food.from, ymd()); }
+      if (!same(cur, u.list.after)) return cur;
+      ok = true;
+      const map = N.cleanMealMap({...cur, slots:u.list.before.map(([key, label]) => ({key, label}))}, ymd());
+      // Foods go back under a restored meal unless the person has moved them somewhere else since.
+      for (const [day, id] of u.list.foods || []) if (map.days[day]?.[id] === "") map.days[day][id] = u.list.key;
+      // Taking back an added meal leaves its foods in the diary, under "Not sorted".
+      for (const day of Object.values(map.days)) for (const [id, key] of Object.entries(day)) if (key && !map.slots.some(x => x.key === key)) day[id] = "";
+      return map;
+    };
+    FMEALS = await RWDB.updateFoodMeals(next);
+    if (!ok) return {ok:false, message:"Your meals changed after that. Edit them in Nutrition."};
+    const back = await RWDB.get("kv", "foodMeals").catch(() => null);
+    if (u.food ? (back?.days?.[u.food.day]?.[u.food.id] || "") !== u.food.from : !same(back, u.list.before)) return {ok:false, reason:"unverified", message:"I couldn’t verify the Undo. Check Nutrition before trying again."};
+    if (route() === "fuel") render();
+    return {ok:true, message:u.food ? "That food is back where it was." : `Your meals are ${N.mealSlots(back).map(([, l]) => l).join(", ")} again.`};
   },
   async workoutTargets(u) {
     const raw = (await RWDB.get("kv", "workoutTargets")) ?? null;
@@ -29991,7 +30065,8 @@ async function coachChangeTurnInner(q, stage = "all") {
   const addDay = cloudCoachUsable() ? null : C.parseAddTrainingDay(q);
   if (addDay) { await coachAddTrainingDay(q, addDay); return true; }
   const foodEdit = C.parseFoodLogEdit(q);
-  if (foodEdit && await coachFoodLogEdit(q, foodEdit)) return true;
+  // "Get rid of that meal" names no food: it could be the last entry or the meal itself, so Coach reads the conversation.
+  if (foodEdit && !(foodEdit.target?.last && !foodEdit.target?.name && coachTalkItOver()) && await coachFoodLogEdit(q, foodEdit)) return true;
   const bodyReading = C.parseBodyMeasurementReport(q);
   if (bodyReading) { await coachBodyMeasurement(q, bodyReading); return true; }
   const bulkLift=coachBulkLiftRequest(q);
@@ -32264,7 +32339,9 @@ function recurringCardioGuard(scope,now=new Date()){
   return {...coachCardioScheduleGuard(now),matchesOccurrence};
 }
 function coachRecurringCardioTiming(q,request,reviewOnly=false){
-  const refuse=message=>reviewOnly?{error:message}:futureCardioNoWrite(q,message);
+  // This reader handles one cardio block. When the words don't fit it (a whole circuit, no weekday), Coach takes them
+  // instead of the athlete being told how to rephrase.
+  const refuse=message=>reviewOnly?{error:message}:q!=null&&coachTalkItOver()?coachCloudInstead(q):futureCardioNoWrite(q,message);
   const dow=request.workoutWeekday;
   if(request.invalidScope||!Number.isInteger(dow)||dow<0||dow>6)
     return refuse("Name one weekday for the future cardio change. Today’s workout stays unchanged.");
@@ -33560,7 +33637,8 @@ async function askUnwatched(q,{typedHere=false}={}) {
     // A supported saved-portion intake ("two saved portions of Oatmeal for lunch") always wins over an edit.
     const intakeFirst=readCoachIntake(q);
     const foodEdit=!pendingCoachChange()&&(!intakeFirst||intakeFirst.unsupported)&&!RWCoachActions.parseNutrition(q,RW.FOOD_EXCLUSIONS||[])&&!RWCoachActions.parseAddTrainingDay(q)&&!planRenameTarget(RWCoachActions.parseDayRename(q))&&RWCoachActions.parseFoodLogEdit(q);
-    if(foodEdit){
+    // "Get rid of that meal" names no food: it could be the last entry or the meal itself, so Coach reads the conversation.
+    if(foodEdit&&!(foodEdit.target?.last&&!foodEdit.target?.name&&coachTalkItOver())){
       coachBusy=true;let done=false;
       const before=CHAT.length;
       try {done=await coachFoodLogEdit(q,foodEdit);}
@@ -36174,6 +36252,13 @@ document.addEventListener("click", async e => {
       break;
     }
     case "stopIntervals": await tickIntervals(Date.now(), true); break;
+    case "stationTimer": {
+      const station=ACTIVE?.exercises?.[ei],seconds=RWCoachActions.cardioSeconds(station?.target?.reps);
+      if(!station||!(seconds>=5))break;
+      const r=await coachExecuteUnifiedTool("beyondrep_timer",{action:"start_timed_exercise",seconds:Math.min(1800,seconds),label:station.name});
+      toast(r?.text||"The timer couldn’t start.");
+      break;
+    }
     case "doneSet": await completeManualSet(ei,si,{suppressZeroRestCue:quietManualFinalSet(ei,si)}); break;
     case "startEventSession": await startEventSession(); break;
     case "addSet": {

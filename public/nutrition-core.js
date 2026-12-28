@@ -681,6 +681,20 @@
     [list[i], list[j]] = [list[j], list[i]]; map.slots = list;
     return {map, ok:true, key};
   }
+  // Put a meal at an exact position (0 is first), counted without the meal being moved.
+  function placeMealSlot(value, key, index, today) {
+    const map = cleanMealMap(value, today), list = slotsOf(map), from = list.findIndex(x => x.key === key);
+    if (from < 0) return {map, ok:false, reason:"missing"};
+    const [slot] = list.splice(from, 1), at = Math.max(0, Math.min(list.length, index));
+    if (at === from) return {map, ok:false, reason:"same"};
+    list.splice(at, 0, slot); map.slots = list;
+    return {map, ok:true, key};
+  }
+  // The meal a name means: its exact name, or a built-in meal by its usual name ("snack" for Snacks).
+  function findMealSlot(value, name) {
+    const want = cleanLabel(name).toLowerCase(), list = mealSlots(value);
+    return want ? list.find(([, l]) => l.toLowerCase() === want)?.[0] || list.find(([k]) => k === want)?.[0] || list.find(([, l]) => l.toLowerCase().replace(/s$/, "") === want.replace(/s$/, ""))?.[0] || "" : "";
+  }
   // Removing a meal keeps its foods; they show under "Not sorted" so nothing logged disappears. One meal always stays.
   function removeMealSlot(value, key, today) {
     const map = cleanMealMap(value, today);
@@ -703,7 +717,7 @@
       .map(g => ({...g, cal:total(g.rows, "cal"), protein:total(g.rows, "protein")}));
   }
 
-  const api = {mealSwaps, prepPlan, MEAL_SLOTS, mealSlots, slotLabel, autoSlot, addMealSlot, renameMealSlot, moveMealSlot, removeMealSlot, mealForHour, cleanMealMap, assignMeals, setMeal, groupByMeal, scaleDay, mealEstimate, cleanFavorites, toggleFavorite, isFavorite, parseMeal, segments, ring, macroSplit, recentFoods, parseNutritionQuestion, weekTrend, searchFoods, labelFromAi, scaleLabel, groceryList, groceryText, mealIdeas, parseMealTimingQuestion, table:T, key};
+  const api = {mealSwaps, prepPlan, MEAL_SLOTS, mealSlots, slotLabel, autoSlot, addMealSlot, renameMealSlot, moveMealSlot, placeMealSlot, findMealSlot, removeMealSlot, mealForHour, cleanMealMap, assignMeals, setMeal, groupByMeal, scaleDay, mealEstimate, cleanFavorites, toggleFavorite, isFavorite, parseMeal, segments, ring, macroSplit, recentFoods, parseNutritionQuestion, weekTrend, searchFoods, labelFromAi, scaleLabel, groceryList, groceryText, mealIdeas, parseMealTimingQuestion, table:T, key};
   // Swap options for one planned meal: the allowed meals closest in calories and protein (the caller passes only
   // meals that already pass the person's diet, allergen and avoid filters). Meals without an estimate are skipped.
   function mealSwaps(current, options, limit = 2) {
