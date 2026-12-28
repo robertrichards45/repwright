@@ -55,7 +55,7 @@
   const SET_LIST = { type: "array", maxItems: 10, description: "Individually planned sets, in order, when they differ: ramps, pyramids, top set plus back-off, warm-up sets, drop sets, AMRAP. Leave sets out or make it the same number. A drop set follows a working set.", items: { type: "object", properties: {
     type: { type: "string", enum: ["warmup", "working", "drop", "amrap"] }, reps: { type: "integer", description: "For amrap: the minimum." }, weight: { type: "number" }, unit: { type: "string", enum: ["lb", "kg"] },
   }, additionalProperties: false } };
-  const GROUP = { type: "string", description: "Superset or circuit letter. Give 2 to 6 strength or bodyweight lifts on the same day the same letter and the same number of sets (rounds): 2 = superset, 3 or more = circuit or giant set. Rest is taken once, after the last one; put it in rest there. \"\" takes the exercise out of its group." };
+  const GROUP = { type: "string", description: "Superset or circuit letter. Give 2 to 6 strength or bodyweight lifts on the same day the same letter and the same number of sets (rounds): 2 = superset, 3 or more = circuit or giant set. Rest is taken once, after the last one; put it in rest there. \"none\" takes the exercise out of its group." };
   const TEMPO = { type: "string", description: "Seconds down-pause-up-pause, e.g. 3-1-1-0; X = explosive." };
   const TIMER_ACTIONS = [
     "start_rest", "pause", "resume", "reset", "extend", "start_timed_exercise", "status",
@@ -382,7 +382,7 @@
           programId: { type: "string", description: "Optional saved program id when targeting a specific saved program." },
           operations: {
             type: "array",
-            description: "Structured exercise/cardio operations ({op, exercise, to, sets, reps, weight, unit, rest, minutes, count, day, why}). For explicit cardio intervals, sets is the exact number of rounds, reps is the work duration (e.g. 25 s hard), rest is the recovery seconds, count is the number of separate blocks (usually one). Do not multiply a requested round count into repeated blocks. For a total duration alone supply minutes without an invented round count or work/recovery pattern. Preserve completed rows. Reorder: {op:\"reorder\", exercise, where:\"first\"|\"last\"|\"before\"|\"after\"|\"swap\", other} (a running workout takes last, before or swap). Superset: {op:\"superset\", exercise, other, action:\"pair\"|\"unpair\"}. Every planned weight: {op:\"bulk_load\", delta (+ or -), unit, percent:true|false, kind:\"main\"|\"acc\"}. Harder or easier: {op:\"intensity\", direction:\"harder\"|\"easier\"} (one working set more or fewer per lift). Move a lift to another weekday: {op:\"move_to_day\", exercise, to:weekday, from:weekday} (from only when it is on several days; scope week, phase or program). More work for a muscle group: {op:\"emphasis\", group:\"shoulders\"|\"arms\"|\"biceps\"|\"triceps\"|\"chest\"|\"back\"|\"legs\"|\"glutes\"|\"hamstrings\"|\"quads\"|\"calves\"|\"core\", keep_length:true|false} (scope program; one more set on that group's exercises).",
+            description: "Structured exercise/cardio operations ({op, exercise, to, sets, reps, weight, unit, rest, minutes, count, day, why}). When the athlete names a day, day is required: without it the change applies to every day that has the exercise. For explicit cardio intervals, sets is the exact number of rounds, reps is the work duration (e.g. 25 s hard), rest is the recovery seconds, count is the number of separate blocks (usually one). Do not multiply a requested round count into repeated blocks. For a total duration alone supply minutes without an invented round count or work/recovery pattern. Preserve completed rows. Reorder: {op:\"reorder\", exercise, where:\"first\"|\"last\"|\"before\"|\"after\"|\"swap\", other} (a running workout takes last, before or swap). Superset: {op:\"superset\", exercise, other, action:\"pair\"|\"unpair\"}. Every planned weight: {op:\"bulk_load\", delta (+ or -), unit, percent:true|false, kind:\"main\"|\"acc\"}. Harder or easier: {op:\"intensity\", direction:\"harder\"|\"easier\"} (one working set more or fewer per lift). Move a lift to another weekday: {op:\"move_to_day\", exercise, to:weekday, from:weekday} (from only when it is on several days; scope week, phase or program). More work for a muscle group: {op:\"emphasis\", group:\"shoulders\"|\"arms\"|\"biceps\"|\"triceps\"|\"chest\"|\"back\"|\"legs\"|\"glutes\"|\"hamstrings\"|\"quads\"|\"calves\"|\"core\", keep_length:true|false} (scope program; one more set on that group's exercises).",
             items: { type: "object" },
           },
         },
@@ -470,8 +470,8 @@
               type: "object",
               properties: {
                 day: { type: "string", description: "Weekday, today, tomorrow or a plan day's name." },
-                mode: { type: "string", enum: ["replace", "append", "update"], description: "replace = these items are the day's complete new contents (default), or the section's when section is given; append = add them after what is already there; update = change only the listed exercises already on that day (sets, reps, load, rest, tempo, setList, group) and leave everything else alone." },
-                section: { type: "string", enum: ["warmup", "main", "accessory", "cardio", "cooldown"], description: "Replace only this part of the day and keep the rest. An empty items list removes the section. A day may appear once per section." },
+                mode: { type: "string", enum: ["replace", "append", "update"], description: "replace = these items are the day's complete new contents (default), or the section's when section is given; append = add them and keep everything that is there (with section: at the end of that part, so a warm-up goes first); update = change only the listed exercises already on that day (sets, reps, load, rest, tempo, setList, group) and leave everything else alone." },
+                section: { type: "string", enum: ["warmup", "main", "accessory", "cardio", "cooldown"], description: "With replace: swap only this part of the day and keep the rest (an empty items list removes it). With append: where the new items go. A day may appear once per section." },
                 rest: { type: "boolean", description: "true = make this day a rest day (removes its workout, warm-up included)." },
                 name: { type: "string", description: "Optional day name, e.g. Cardio or Lower B." },
                 items: {
@@ -836,8 +836,10 @@
 
   const cleanStr = (v, max = 200) => String(v ?? "").replace(/[\u0000-\u001f\u007f<>`]/g, " ").replace(/\s+/g, " ").trim().slice(0, max);
 
+  // A coach_analyze call records a decision only when it carries one; an empty form is a plain read.
+  const analyzeWrites = c => !!(c?.decision && typeof c.decision === "object" && (c.decision.topic || c.decision.recommendation));
   function validateToolCall(name, rawArgs = {}) {
-    const args = rawArgs && typeof rawArgs === "object" && !Array.isArray(rawArgs) ? rawArgs : {};
+    let args = rawArgs && typeof rawArgs === "object" && !Array.isArray(rawArgs) ? rawArgs : {};
     const shortName = String(name || "").replace(/^beyondrep_/, "");
 
     if (shortName === "read") {
@@ -1206,7 +1208,7 @@
       }
       const programName = typeof args.programName === "string" && args.programName.trim() ? cleanStr(args.programName, 80) : undefined;
       if (!cleanDays.length && !programName) return {ok:false, error:"plan_edit: list the days to change."};
-      const week = args.week == null ? undefined : String(args.week).trim();
+      const week = args.week == null || String(args.week).trim() === "" ? undefined : String(args.week).trim();
       if (week !== undefined && !/^(?:this|next|\d{1,2})$/.test(week)) return {ok:false, error:"plan_edit: week is this, next or a week number."};
       return {ok:true, tool:"plan_edit", call:{tool:"plan_edit", scope, days:cleanDays, ...(week ? {week} : {}), ...(programName ? {programName} : {}),
         ...(typeof args.summary === "string" && args.summary.trim() ? {summary:cleanStr(args.summary, 200)} : {})}};
@@ -1270,6 +1272,9 @@
       if (badOp >= 0) return { ok: false, error: `workout_edit operation ${badOp + 1} isn't an operation object. Nothing changed.` };
       const ops = rawOps;
       if (!ops.length) return { ok: false, error: "workout_edit requires at least one structured operation." };
+      // Structure lives in plan_edit. Accepting it here used to save the note and drop the drop set.
+      const shaped = ops.find(o => o.op !== "new_plan" && ["setList", "tempo", "group"].some(k => o[k] != null && o[k] !== "" && !(Array.isArray(o[k]) && !o[k].length)));
+      if (shaped) return { ok: false, error: "workout_edit can't set setList, tempo or group. Use beyondrep_plan_edit with that day, mode update and only this exercise." };
       const fresh = ops.find(o => o.op === "new_plan");
       if (fresh) {
         return validateToolCall("beyondrep_program_build", {
@@ -1573,6 +1578,9 @@
     }
 
     if (shortName === "coach_analyze") {
+      // Blank and zero mean "not given" here; none of these fields has a meaningful zero.
+      args = Object.fromEntries(Object.entries(args).filter(([, v]) => v !== 0 && v !== "" && v != null));
+      if (!analyzeWrites(args)) delete args.decision;
       const mode = cleanStr(args.mode, 32);
       if (!["performance_review", "adapt_session", "plan_cardio", "nutrition_review", "program_review", "weekly_plan", "weekly_review", "running_coaching", "consistency_review", "decision_history"].includes(mode)) {
         return { ok: false, error: "coach_analyze mode must be performance_review, adapt_session, plan_cardio, nutrition_review, program_review, weekly_plan, weekly_review, running_coaching, consistency_review, or decision_history." };
@@ -1715,7 +1723,7 @@
     HISTORY_OPS,
     checkSetting,
     UNIFIED_REALTIME_TOOLS,
-    validateToolCall,
+    validateToolCall, analyzeWrites,
     createFocusTracker,
     updateFocus,
     resolveFollowUp,

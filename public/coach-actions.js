@@ -3094,7 +3094,7 @@
   // "Build me a chest workout for today", "make me a 30 minute leg workout", "give me a workout for today":
   // one workout for today through Workout for today. focus is auto, upper, lower, full or conditioning.
   function parseBuildToday(text) {
-    const t = listWords(text).replace(/[.!]+$/, "");
+    const t = (listWords(text) || "").replace(/[.!]+$/, ""); // no words back for a long message
     if (!t || String(text).includes("?")) return null;
     const AREA = "full[- ]body|upper[- ]body|upper|lower[- ]body|lower|legs?|chest|back|shoulders?|arms?|biceps?|triceps?|push|pull|glutes?|cardio|conditioning|core|abs|hamstrings?|quads?|calves";
     const m = new RegExp(`^(?:(?:can you|could you|please|coach|hey coach|i (?:want|need)(?: you)? to|let'?s) )?(?:build|make|give|create|plan|put together|design)(?: me| us)? (?:a |an |my )?(?:quick |short |good |solid |hard |easy )?(?:(\\d{1,3}) ?(?:min(?:ute)?s?|-minute) )?((?:(?:${AREA})(?:,? (?:and|&|plus) |, | ))*?(?:${AREA}) )?(?:workout|session|training session|day)(?: for)?(?: (?:today|right now|now|this morning|this afternoon|this evening|tonight))?(?: please)?$`).exec(t);
@@ -4496,8 +4496,26 @@
       : keptTags.filter(t => SECTIONS.indexOf(t) < SECTIONS.indexOf(section)).length;
     return [...kept.slice(0, at), ...fresh, ...kept.slice(at)];
   }
+  // A model may send every field of the form, blank where it has nothing to say. A blank is "not given", never an
+  // instruction: a filled-in form with rest 0 and group "" must not clear the rest or take a superset apart. A lone
+  // rest:0, group:"" or tempo:"" still means that; "none" always does.
+  function givenFields(spec) {
+    const blank = v => v == null || v === "" || v === 0 || Array.isArray(v) && !v.length;
+    const FORM = ["sets", "reps", "minutes", "count", "load", "weight", "note", "setList", "tempo", "group"];
+    const filled = FORM.filter(k => k in spec && blank(spec[k])).length >= 3;
+    const out = {};
+    for (const [k, v] of Object.entries(spec)) {
+      // Rest 0 beside a group letter is the superset's own "no rest between them".
+      const meant = v != null && ["rest", "group", "tempo"].includes(k) && (!filled || k === "rest" && !blank(spec.group));
+      if (blank(v) && !meant) continue;
+      out[k] = (k === "group" || k === "tempo") && String(v).trim().toLowerCase() === "none" ? "" : v;
+    }
+    if (Array.isArray(out.setList)) out.setList = out.setList.map(x => x && typeof x === "object" ? Object.fromEntries(Object.entries(x).filter(([, v]) => !blank(v))) : x);
+    return out;
+  }
   function editItemSpec(spec, program, library, context, validateMovement) {
     if (!spec || typeof spec !== "object") return {invalid:"each item needs an exercise"};
+    spec = givenFields(spec);
     const name = String(spec.exercise ?? spec.name ?? "").trim().slice(0, 80);
     const kindAsked = String(spec.kind || "").toLowerCase();
     const note = typeof spec.note === "string" && spec.note.trim() ? {note:spec.note.trim().slice(0, 200)} : {};
@@ -4528,11 +4546,14 @@
       spec = {...spec, sets:rows.length, reps:spec.reps ?? String(lead.r), ...(spec.load == null && spec.weight == null && top ? {weight:top.w, unit:top.u || spec.unit} : {})};
     }
     const unprescribed = !cardio && spec.sets == null && spec.reps == null && spec.count == null;
+    // Only the reps or only the sets: the other one stays as planned (or is asked for when the exercise is new there).
+    const half = !cardio && spec.count == null && (spec.sets == null) !== (spec.reps == null);
     const restAsked = spec.rest == null ? null : Number(spec.rest);
     if (restAsked != null && !(restAsked >= 0 && restAsked <= 600)) return {invalid:`${ex.n}: rest is 0 to 600 seconds`};
     const made = unprescribed ? {items:[{exId:ex.id, ex:ex.n, kind:"acc", sets:null, reps:null, rest:restAsked ?? 90, load:""}], label:ex.n}
-      : addPrescription({...spec, kind:cardio ? "cardio" : "acc"}, ex, program);
+      : addPrescription({...spec, ...(half ? {sets:spec.sets ?? 3, reps:spec.reps ?? "10"} : {}), kind:cardio ? "cardio" : "acc"}, ex, program);
     if (made.invalid) return made;
+    if (half) for (const it of made.items) it[spec.sets == null ? "sets" : "reps"] = null;
     const weight = Number(spec.weight);
     const load = typeof spec.load === "string" && spec.load.trim() ? spec.load.trim().slice(0, 60)
       : Number.isFinite(weight) && weight > 0 ? `${Math.round(weight * 10) / 10} ${spec.unit === "kg" ? "kg" : "lb"}` : null;
@@ -4558,18 +4579,20 @@
     for (const spec of specs) {
       const where = resolvePlanDay(program, spec?.day, {todayDow, currentWeek});
       if (where.invalid || where.ambiguous) { rejected.push(where.invalid || `“${String(spec?.day).slice(0, 30)}” matches more than one day: ${where.ambiguous.map(d => d.name).join(", ")}`); continue; }
-      const section = spec.section ? String(spec.section) : null;
-      if (section && !SECTIONS.includes(section)) { rejected.push(`section is ${SECTIONS.join(", ")}`); continue; }
+      if (spec.section && !SECTIONS.includes(String(spec.section))) { rejected.push(`section is ${SECTIONS.join(", ")}`); continue; }
+      const mode = spec.rest === true ? "rest" : spec.mode === "append" ? "append" : spec.mode === "update" ? "update" : "replace";
+      // The section replaced. With append it is only where the new items go; with update the exercises say where they are.
+      const section = mode === "replace" && spec.section ? String(spec.section) : null;
+      const phases = (Array.isArray(spec.items) ? spec.items : []).map(x => String(x?.kind || "").toLowerCase());
+      const place = mode !== "append" ? null : spec.section ? String(spec.section) : phases.length && phases.every(k => k === "warmup") ? "warmup" : null;
       // One entry per day, or one per section of a day.
       if (plans.some(p => p.dow === where.dow && (!section || !p.section || p.section === section))) { rejected.push(`${DAYS[where.dow]} is listed twice`); continue; }
-      const mode = spec.rest === true ? "rest" : spec.mode === "append" ? "append" : spec.mode === "update" ? "update" : "replace";
-      if (section && mode !== "replace") { rejected.push(`${DAYS[where.dow]}: section goes with replace`); continue; }
       const built = [];
       if (mode !== "rest") {
         const list = Array.isArray(spec.items) ? spec.items : [];
         if (!list.length && !section) { rejected.push(`${DAYS[where.dow]}: no exercises given (set rest to make it a rest day)`); continue; }
         for (const item of list) {
-          const made = editItemSpec(section && !item?.kind ? {...item, kind:section === "accessory" ? "acc" : section} : item, program, lib, context, validateMovement);
+          const made = editItemSpec((section || place) && !item?.kind ? {...item, kind:(section || place) === "accessory" ? "acc" : section || place} : item, program, lib, context, validateMovement);
           if (!made.invalid && section && made.items.some(x => !(x.kind === "warmup" ? ["warmup", "cooldown"] : [x.kind === "cardio" ? "cardio" : x.kind === "main" ? "main" : "accessory"]).includes(section)))
             rejected.push(`${DAYS[where.dow]}: ${made.items[0].ex} doesn't belong in the ${section} section`);
           else if (made.invalid) rejected.push(`${DAYS[where.dow]}: ${made.invalid}`); else built.push(...made.items);
@@ -4578,7 +4601,8 @@
         if (mode === "replace" && !section && built.length && !built.some(i => !NON_WORK_KINDS.has(i.kind))) rejected.push(`${DAYS[where.dow]}: a workout needs at least one exercise besides warm-ups (set rest to make it a rest day)`);
       }
       const name = typeof spec.name === "string" && spec.name.trim() ? spec.name.trim().replace(/[\p{Cc}<>]/gu, "").slice(0, 40) : null;
-      plans.push({dow:where.dow, mode, items:built, name, section});
+      const fits = place && built.every(x => x.kind === "warmup" ? place === "warmup" || place === "cooldown" : place === (x.kind === "cardio" ? "cardio" : x.kind === "main" ? "main" : "accessory"));
+      plans.push({dow:where.dow, mode, items:built, name, section, place:fits ? place : null});
     }
     if (rejected.length) return {invalid:rejected.slice(0, 4).join("; "), rejected};
     const [a, b] = weekRange(program, scope, currentWeek, week), blocks = isolateWeeks(program, a, b), rows = [], seen = new Map(), missing = new Set();
@@ -4607,7 +4631,7 @@
             touched.set(base, merged);
             // An edit that names supersets is the day's whole grouping, so an old letter never joins a new one.
             if (regrouped && p.mode === "replace" && !_given?.group) delete merged.group;
-            for (const f of ["sets", "reps", "load", "rest", "note", "kind", "tempo", "group"]) if (_given?.[f] || base[f] == null) { if (item[f] !== undefined) merged[f] = item[f]; }
+            for (const f of ["sets", "reps", "load", "rest", "note", "kind", "tempo", "group"]) if (f === "kind" && p.mode === "update") continue; else if (_given?.[f] || base[f] == null) { if (item[f] !== undefined) merged[f] = item[f]; }
             return merged;
           });
           // Added supersets get letters the day isn't using yet.
@@ -4618,7 +4642,7 @@
           }
           for (const x of fresh) if (x._given?.group && renamed.has(x.group)) x.group = renamed.get(x.group);
           const joined = p.mode === "update" ? (current?.items || []).map(x => touched.get(x) || x)
-            : p.mode === "append" && current ? [...current.items, ...fresh] : p.section ? placeSection(current?.items || [], p.section, fresh) : fresh;
+            : p.mode === "append" && current ? p.place ? placeSection(current.items, p.place, [...current.items.filter((x, i, all) => sectionOf(x, i, all) === p.place), ...fresh]) : [...current.items, ...fresh] : p.section ? placeSection(current?.items || [], p.section, fresh) : fresh;
           const settled = settleItems(joined, units);
           if (settled.invalid) { missing.add(`${DAYS[p.dow]}: ${settled.invalid}`); continue; }
           const items = settled.items;
@@ -4729,6 +4753,12 @@
     const copied = rebuildsAnotherDay(program, ops, {week:targetWeek, dow}, library, context);
     if (copied) return {next:null, rows:[], rejected:[`those additions rebuild your ${copied.name} workout (${DAYS[copied.dow]}) one exercise at a time, which would duplicate it; a whole workout moves or copies with move_day`],
       scope, week:targetWeek, rebuiltDay:{dow:copied.dow, name:copied.name}, title:String(proposal?.title || "Coach’s plan change").replace(/[\p{Cc}<>]/gu, "").slice(0, 90), reason:""};
+    // The day an operation names, for the planners that take a weekday. An exact calendar day from the app wins.
+    const dayOf = op => {
+      if (exactCalendarDay || typeof op.day !== "string" || !op.day.trim()) return {dow};
+      const found = resolvePlanDay(next, op.day, {todayDow:dow ?? new Date().getDay(), currentWeek:targetWeek});
+      return found.ambiguous ? {invalid:`“${op.day}” is on ${found.ambiguous.map(d => DAYS[d.dow]).join(" and ")}; name the weekday`} : found;
+    };
     for (const op of ops) {
       if (op && SCHEDULE_OPS.has(op.op)) { rejected.push("a whole-workout move goes through the schedule, not in the same change as exercise edits"); continue; }
       if (!op || !OPS.has(op.op)) { rejected.push(`unknown change “${String(op?.op || "?").slice(0, 20)}”`); continue; }
@@ -4736,7 +4766,8 @@
       if (op.op === "replace") {
         const from = find(op.from), to = matchReplacement(op.to, library, context);
         const conversion = {minutes:Number(op.minutes), sets:Number(op.sets), reps:op.reps, rest:Number(op.rest)};
-        r = from && to ? planReplace(next, {fromId:from.id, toId:to.id, scope, currentWeek, week:targetWeek, dow, validateMovement, conversion}, library) : {invalid:`couldn’t match ${!from ? op.from : op.to}`};
+        const on = dayOf(op);
+        r = on.invalid ? on : from && to ? planReplace(next, {fromId:from.id, toId:to.id, scope, currentWeek, week:targetWeek, dow:on.dow, validateMovement, conversion}, library) : {invalid:`couldn’t match ${!from ? op.from : op.to}`};
       } else if (op.op === "prescribe") {
         const ex = find(op.exercise);
         const minutes = cardioMinutesOf(op);
@@ -4747,7 +4778,8 @@
         const ex = find(op.exercise);
         const changes = {};
         for (const [from, to] of [["reps", "reps"], ["weight", "weight"], ["unit", "unit"], ["type", "type"]]) if (op[from] != null) changes[to] = op[from];
-        r = ex ? planSetTarget(next, {exId:ex.id, action:op.action || "edit", set:op.set, warmup:op.warmup === true, changes, scope, currentWeek, week:targetWeek, dow, units}, library) : {invalid:`couldn’t match ${op.exercise}`};
+        const on = dayOf(op);
+        r = on.invalid ? on : ex ? planSetTarget(next, {exId:ex.id, action:op.action || "edit", set:op.set, warmup:op.warmup === true, changes, scope, currentWeek, week:targetWeek, dow:on.dow, units}, library) : {invalid:`couldn’t match ${op.exercise}`};
       } else if (op.op === "remove") {
         const ex = find(op.exercise);
         if (!ex) { rejected.push(`couldn’t match ${String(op.exercise).slice(0, 40)}`); atomicAbort = true; continue; }
@@ -4781,9 +4813,11 @@
         // other} and {op:"superset", exercise, other, action:pair|unpair}. A weekday in "day" narrows it to that day.
         // An exact calendar day resolved by the app wins: a weekday in the operation can't redirect a one-off change.
         const named = typeof op.day === "string" ? DAYS.indexOf(normalize(op.day).replace(/s$/, "")) : -1;
-        const opDow = exactCalendarDay ? dow : named >= 0 ? named : scope === "today" || scope === "tomorrow" ? dow : null;
+        const on = named < 0 ? dayOf(op) : {};
+        const opDow = exactCalendarDay ? dow : named >= 0 ? named : op.day && Number.isInteger(on.dow) ? on.dow : scope === "today" || scope === "tomorrow" ? dow : null;
         const ex = find(op.exercise), otherName = op.other || op.with || op.anchor, other = otherName ? find(otherName) : null;
         if (exactCalendarDay && named >= 0 && named !== dow) r = {invalid:`that change names ${DAYS[named]}, but this review is for ${DAYS[dow]}`};
+        else if (on.invalid) r = on;
         else if (!ex || (otherName && !other)) r = {invalid:`couldn’t match ${String(!ex ? op.exercise : otherName).slice(0, 40)}`};
         else if (op.op === "reorder") r = planExerciseOrder(next, {exId:ex.id, where:String(op.where || "").toLowerCase(), otherId:other?.id || null, dow:opDow, scope, currentWeek, week:targetWeek}, library);
         else r = other ? planSuperset(next, {action:op.action === "unpair" ? "unpair" : "pair", exId:ex.id, otherId:other.id, dow:opDow, scope, currentWeek, week:targetWeek}, library)

@@ -125,3 +125,51 @@ test("the history summary uses every workout and only what was recorded", () => 
   assert.equal(h.plansFollowed[0].name, "Old plan"); assert.ok(!JSON.stringify(h).includes("private words"));
   assert.deepEqual(I.buildAthleteHistory({sessions:[], now}), {recorded:false, note:"no workouts are saved yet"});
 });
+
+// The exact calls GPT-6 Luna sent on 2026-12-28 (real-AI run 3), every optional field filled with a blank.
+const form = x => ({kind:"main", sets:0, reps:"", minutes:0, count:0, load:"", weight:0, unit:"lb", rest:0, note:"", group:"", tempo:"", setList:[], newExercise:{type:"strength", muscle:"", equipment:""}, ...x});
+const always = days => edit(plan(), {scope:"program", week:"", programName:"", days});
+test("a form with blanks changes only what it says", () => {
+  const amrap = always([{day:"monday", mode:"update", section:"main", rest:false, name:"", items:[form({exercise:"Barbell bench press", sets:3, setList:[{type:"working", reps:8, weight:0, unit:"lb"}, {type:"working", reps:8, weight:0, unit:"lb"}, {type:"amrap", reps:8, weight:0, unit:"lb"}]})]}]);
+  assert.equal(amrap.invalid, undefined, amrap.invalid);
+  const bench = day(amrap.next).items[1];
+  assert.deepEqual([bench.setTargets.rows.map(r => r.t).join(""), bench.rest, bench.load, bench.note], ["nna", 180, "185 lb", "Pause"]);
+  const tempo = always([{day:"wednesday", mode:"update", section:"main", items:[form({exercise:"Back squat", sets:3, reps:"8", tempo:"3-1-X-0"})]}]);
+  assert.deepEqual([day(tempo.next, 2, 3).items[0].tempo, day(tempo.next, 2, 3).items[0].rest], ["3-1-X-0", 90]);
+  const curl = day(always([{day:"monday", mode:"update", items:[form({exercise:"Barbell curl", rest:45})]}]).next).items[3];
+  assert.deepEqual([curl.rest, curl.kind, curl.sets], [45, "acc", 3], "an update never turns an accessory into a main lift");
+  const paired = always([{day:"monday", mode:"update", items:[{exercise:"Barbell bent-over row", group:"A"}, {exercise:"Barbell curl", group:"A"}]}]).next, again = args => day(edit(paired, {scope:"program", days:[{day:"monday", mode:"update", items:[args]}]}).next).items[2];
+  assert.equal(again(form({exercise:"Barbell bent-over row", reps:"12"})).group, "A", "a blank group keeps the superset");
+  assert.equal(again({exercise:"Barbell bent-over row", group:"none"}).group, undefined); assert.equal(again({exercise:"Barbell bent-over row", group:""}).group, undefined);
+});
+test("adding to a part of the day puts it there and keeps the rest", () => {
+  const before = names(day(plan())), warm = always([{day:"wednesday", mode:"append", section:"warmup", items:[form({exercise:"Rowing machine — steady", kind:"warmup", minutes:10, count:1, load:"easy"})]}]);
+  assert.deepEqual([day(warm.next, 2, 3).items.map(i => i.kind), day(warm.next, 2, 3).items[0].reps], [["warmup", "main"], "10 min"]);
+  const noSection = always([{day:"wednesday", mode:"append", items:[{exercise:"Rowing machine — steady", kind:"warmup", minutes:10}]}]);
+  assert.equal(day(noSection.next, 2, 3).items[0].kind, "warmup");
+  const spin = always([{day:"monday", mode:"append", section:"cardio", items:[form({exercise:"Spin bike — intervals", kind:"cardio", sets:12, reps:"30 s hard", count:1, rest:30})]}]);
+  assert.equal(spin.invalid, undefined, spin.invalid);
+  assert.deepEqual(names(day(spin.next)), [...before.slice(0, 5), "Spin bike — intervals", "Cool-down"]);
+});
+test("an edit is applied whole and only on the day it names", () => {
+  assert.match(U.validateToolCall("workout_edit", {scope:"program", operations:[{op:"prescribe", exercise:"Barbell curl", setList:[{type:"amrap"}]}]}).error, /beyondrep_plan_edit/);
+  assert.equal(U.validateToolCall("workout_edit", {scope:"program", operations:[{op:"prescribe", exercise:"Barbell curl", rest:45, tempo:"", setList:[]}]}).ok, true);
+  const p = plan(); day(p, 2, 3).items.push(lift("Barbell curl"), lift("Barbell bent-over row"));
+  const run = op => { const r = C.applyOperations(p, {scope:"program", operations:[op]}, {currentWeek:2, week:2}, LIB); assert.deepEqual(r.rejected, []); return r.next; };
+  for (const d of ["Wednesday", "Lower"]) {
+    const swap = run({op:"replace", from:"Barbell curl", to:"Hammer curl", day:d});
+    assert.ok(names(day(swap)).includes("Barbell curl") && !names(day(swap, 2, 3)).includes("Barbell curl"), d);
+    const pair = run({op:"superset", exercise:"Barbell bent-over row", other:"Barbell curl", action:"pair", day:d});
+    assert.deepEqual([day(pair).items.some(i => i.group), day(pair, 2, 3).items.filter(i => i.group).length], [false, 2]);
+  }
+});
+test("tools reach the AI as optional forms, and an empty decision is a read", async () => {
+  const {requestCompletion} = require("../ai-provider.js"); let sent;
+  await requestCompletion({name:"openai", key:"k", model:"gpt-6-luna"}, {system:"s", messages:[{role:"user", content:"hi"}], maxTokens:10, tools:U.UNIFIED_REALTIME_TOOLS}, async (_url, o) => { sent = JSON.parse(o.body); return new Response(JSON.stringify({status:"completed", output:[{type:"message", content:[{type:"output_text", text:"ok"}]}]}), {status:200}); });
+  assert.ok(sent.tools.length && sent.tools.every(t => t.strict === false));
+  const v = U.validateToolCall("coach_analyze", {mode:"program_review", availableMinutes:0, maxMinutes:0, days:0, daysPerWeek:0, targetDate:"", decision:{topic:"", recommendation:""}});
+  assert.equal(v.ok, true, v.error); assert.equal(U.analyzeWrites(v.call), false);
+});
+test("a long request for a new plan never crashes the on-device reader", () => {
+  assert.equal(C.parseBuildToday("Make me a brand new 6 week plan called Winter Block that starts next Monday. " + "Mondays: barbell bench, two warm-up sets, then 185 for 5. ".repeat(6)), null);
+});

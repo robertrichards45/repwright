@@ -131,7 +131,7 @@ class Voice:
         import websockets, urllib.request
         await self.page.get_by_role("button", name="Talk to Coach", exact=True).first.click(); await self.page.wait_for_timeout(800)
         start = self.page.get_by_role("button", name="Start live voice", exact=True)
-        if await start.count() and await start.first.is_visible(): await start.first.click()
+        if await start.count() and await start.first.is_visible() and await start.first.is_enabled(): await start.first.click()
         await self.page.wait_for_function("()=>window.cfPeers.length>0&&window.cfPeers.at(-1).localDescription", timeout=15000); await self.page.wait_for_timeout(1200)
         session = json.load(urllib.request.urlopen(BASE + "/coach-first-session", timeout=10)); model = session.pop("model"); self.model = model
         self.size = {"instructions":len(session["instructions"]), "tools":len(json.dumps(session["tools"]))}
@@ -174,6 +174,13 @@ async def voice_run(page, words, limit=150):
     finally: await v.close()
     return v, yes
 
+def show(r):
+    print("\n=== " + r["scenario"], r["run"], "PASS" if r["ok"] else f"FAIL {r['problem']}")
+    [print(f"  [{m['role']}] {m['text'][:700]}" + (f" <{m['change']['status']}: {m['change']['title']}>" if m.get("change") else "")) for m in r.get("chat", [])]
+    [print("   PLAN", *d) for d in (r.get("weeks") or [])]
+    print("   VOICE $", r["voiceUsd"], r["voiceSize"], r["voiceModel"], *("\n" + x for x in r["log"])) if r.get("log") else [print("   AI>", c.get("system"), c.get("tier"), c.get("seconds"), json.dumps(c.get("reply"))[:1100]) for c in r.get("calls", [])]
+    sys.stdout.flush()
+
 async def main():
     out, calls = [], []; only = [x for x in os.environ.get("REAL_AI_ONLY", "").split(",") if x]
     async with async_playwright() as p:
@@ -189,6 +196,7 @@ async def main():
                 try: entry["reply"] = (await res.json()).get("text", "")[:3500] or (await res.text())[:300]
                 except Exception: entry["reply"] = f"HTTP {res.status}"
                 entry.update(status=res.status, seconds=round(time.time() - started, 1)); return await r.fulfill(response=res)
+            if u.endswith("/api/live-coach"): return await r.continue_(headers={**req.headers, "x-rw-pass":base.oidc_token() or base.PASS})
             if req.method != "GET": return await r.abort()
             return await r.continue_()
         await ctx.route("**/*", route)
@@ -228,10 +236,9 @@ async def main():
                     if any(c.get("status") != 200 for c in mine): problem = f"AI request failed: {[c.get('reply') for c in mine if c.get('status') != 200][:1]}"
                     row.update(ok=not problem, problem=problem, confirmed=yes, requests=len(mine), seconds=round(time.time() - started), chat=chat, calls=mine)
                 except Exception as e: row.update(ok=False, problem="harness: " + repr(e)[:400])
-                out.append(row); print(("PASS " if row["ok"] else "FAIL ") + f"{name} (run {turn+1}, {row.get('requests')} AI requests, {row.get('confirmed')} confirmed) {row.get('problem') or ''}", flush=True)
+                out.append(row); print(("PASS " if row["ok"] else "FAIL ") + f"{name} (run {turn+1}, {row.get('requests')} AI requests, {row.get('confirmed')} confirmed) {row.get('problem') or ''}", flush=True); show(row)
         await browser.close()
     os.makedirs("report", exist_ok=True); json.dump({"results":out, "requests":len(calls), "pageErrors":errors}, open("report/coach-first.json", "w"), indent=1)
     print(f"{sum(r['ok'] for r in out)}/{len(out)} passed, {len(calls)} AI requests, page errors {errors}")
-    for r in out: print("\n=== " + r["scenario"], r["run"], "PASS" if r["ok"] else f"FAIL {r['problem']}"); [print(f"  [{m['role']}] {m['text'][:700]}" + (f" <{m['change']['status']}: {m['change']['title']}>" if m.get("change") else "")) for m in r.get("chat", [])]; [print("   PLAN", *d) for d in (r.get("weeks") or [])]; print("   VOICE $", r["voiceUsd"], r["voiceSize"], r["voiceModel"], *("\n" + x for x in r["log"])) if r.get("log") else [print("   AI>", c.get("system"), c.get("tier"), c.get("seconds"), json.dumps(c.get("reply"))[:1100]) for c in r.get("calls", [])]
     sys.exit(0 if all(r["ok"] for r in out) else 1)
 if __name__ == "__main__": asyncio.run(main())

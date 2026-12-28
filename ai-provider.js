@@ -45,7 +45,7 @@ function openAIInput(messages) {
 }
 
 // Context-sensitive dialogue response budgeting: keeps routine turns lean (950 tokens) while giving
-// complex planning, weekly reviews, and multi-step tool turns sufficient headroom (2200–2800 tokens)
+// complex planning, weekly reviews, and multi-step tool turns sufficient headroom (2200–6000 tokens)
 // without blindly inflating token limits across every request.
 function computeDialogueMaxTokens(messages, { strong = false, unifiedTools = false } = {}) {
   const list = Array.isArray(messages) ? messages : [];
@@ -60,7 +60,7 @@ function computeDialogueMaxTokens(messages, { strong = false, unifiedTools = fal
     lower.includes("marathon") || lower.includes("5k") || lower.includes("10k") ||
     lower.includes("recovery") || lower.includes("macros") || lower.includes("consistency") ||
     lower.includes("missed") || lower.includes("schedule") || lower.includes("posture");
-  if (isComplexTopic) return unifiedTools ? 2800 : 2200;
+  if (isComplexTopic) return unifiedTools ? 6000 : 2200; // a whole dictated or designed week is one tool call; only what is written is billed
   if (len <= 120 && !unifiedTools && list.length <= 4) return 950;
   if (len <= 100 && !lower.includes("and") && !lower.includes("also")) return 950;
   return 1500;
@@ -79,7 +79,9 @@ async function requestCompletion(provider, {system, messages, maxTokens, json = 
       store:false
     };
     if (json) body.text = {format: typeof json === "object" ? json : {type:"json_object"}};
-    if (Array.isArray(tools) && tools.length) body.tools = tools;
+    // Responses treats a tool that doesn't say otherwise as strict, which makes the model fill in every optional field:
+    // "slow my squats down" arrived with an empty set list, zero minutes and rest 0, and was refused (2026-12-28).
+    if (Array.isArray(tools) && tools.length) body.tools = tools.map(t => t.type === "function" && t.strict === undefined ? {...t, strict:false} : t);
   } else {
     headers["x-api-key"] = provider.key;
     headers["anthropic-version"] = "2023-06-01";

@@ -2038,7 +2038,7 @@ async function handleWatchCoachRequest(detail) {
         return reply(answer, true);
       }
       let extracted = typeof coachExtractTools === "function" ? coachExtractTools(response?.text || "") : {text:response?.text || "", calls:[]};
-      const isWatchReadOnly = c => c?.tool === "read" || (c?.tool === "coach_analyze" && !c.decision);
+      const isWatchReadOnly = c => c?.tool === "read" || (c?.tool === "coach_analyze" && !coachAnalyzeWrites(c));
       if (extracted.calls?.length && typeof coachReadTools === "function") {
         const readData = await coachReadTools(extracted.calls);
         if (readData) {
@@ -18781,7 +18781,7 @@ function coachChangeProtocol(question) {
   const weekBlock = p ? p.blocks.find(b => b.weeks.includes(curWeek())) || p.blocks[0] : null;
   const schedule = weekBlock ? plannedDays(weekBlock).map(d => `${DOWL[d.dow]}: ${d.name}`).join("; ") : "";
   const today = wants && ACTIVE ? `\nToday's workout in progress (copy names exactly; use scope "today" for changes to it): ${ACTIVE.exercises.filter(e => !e.skipped).map(e => e.name).join("; ")}.` : "";
-  const names = wants ? `${today}\nPlan exercises (copy names exactly): ${planNames.join("; ")}.\nPlan day names (for add/remove "day"): ${dayNames.join("; ")}.${schedule ? `\nThis week's schedule (program week ${curWeek()}): ${schedule}. Today is ${DOWL[trainingDate().getDay()]}, ${ymd(trainingDate())}.` : ""}\nExercise examples that fit their equipment and movement rules and aren't in the plan yet, by what they train:\n${coachExerciseMenu(p, kept, profile, gear)}\nThe app searches and validates the complete eligible exercise database; these examples are not an allowlist. You may name another real library exercise, and the app will resolve its exact name or recognized alternative name.${followUp ? "\nThe athlete is asking you to make the change you just recommended. Propose it now as a change block, with the exercise name; do not reject it only because it isn't in this examples list." : ""}` : "";
+  const names = wants ? `${today}\nPlan exercises (copy names exactly): ${planNames.join("; ")}.\nPlan day names (for add/remove "day"): ${dayNames.join("; ")}.${schedule ? `\nThis week's schedule (program week ${curWeek()}): ${schedule}. Today is ${DOWL[trainingDate().getDay()]}, ${ymd(trainingDate())}.` : ""}\nExercise examples that fit their equipment and movement rules and aren't in the plan yet, by what they train:\n${coachExerciseMenu(p, kept, profile, gear, 40)}\nThe app searches and validates the complete eligible exercise database; these examples are not an allowlist. You may name another real library exercise, and the app will resolve its exact name or recognized alternative name.${followUp ? "\nThe athlete is asking you to make the change you just recommended. Propose it now as a change block, with the exercise name; do not reject it only because it isn't in this examples list." : ""}` : "";
   return wants ? `You have full authorized control over BeyondRep's user-facing features through your native \`beyondrep_*\` tools (\`beyondrep_plan_edit\` — the general plan editor for ANY change to what is on planned days: add a day (a cardio day on top of a five-day week), replace or append to a day's exercises and cardio blocks, make days rest days, rename days or the plan, this week only or every week from now on; days you don't list stay exactly as they are; use it whenever no more specific operation fits; \`beyondrep_settings\` — ANY app setting (appearance, accent color, text size, units, rest, plates, Coach name/style/voice/intensity/autonomy, Guided Coach behavior, nutrition and Today cards), several at once; \`beyondrep_history_edit\` — fix ANY logged workout (sets, weights, reps, RIR, add/remove/replace exercises, name, note, date/time/duration, delete it) or log a missed one; \`beyondrep_food_edit\` — change or delete ANY food diary entry on any day (name, calories, macros, fiber, sugar, sodium); \`beyondrep_plan_create\` — build a brand-new plan exactly as the user dictates (any days, exercises, phases, length; for them or someone else); exercises not in the library can be created with newExercise in plan_edit, plan_create and history_edit — \`beyondrep_schedule\` including \`add_day\` with \`exercises\`/\`workoutType\`/\`programName\`, \`beyondrep_workout_edit\`, \`beyondrep_program_build\`, \`beyondrep_workout\`, \`beyondrep_set\`, \`beyondrep_nutrition\`, \`beyondrep_hydration\`, \`beyondrep_profile\`, \`beyondrep_gym\`, \`beyondrep_reminders\`, \`beyondrep_body\`, \`beyondrep_memory\`, \`beyondrep_timer\`, \`beyondrep_music\`, \`beyondrep_navigate\`, \`beyondrep_autonomy\`, \`beyondrep_read\`, \`beyondrep_batch\`) as well as \`beyondrep-change\` proposals. Never claim you cannot change something in the app: plans, days, settings, History, nutrition, workouts, exercises. Memory: whenever the athlete tells you something that should still matter in a later conversation (a preference, a dislike, an injury or limitation, a schedule or availability change, equipment they have or lost, a goal, a decision you made together, how they want you to coach), call \`beyondrep_memory\` with action remember and one clear sentence, in the same reply, without asking first; the app shows it for a one-tap save. Use until for anything temporary. Don't save small talk or one-off workout numbers. Use the saved memory and earlier conversations below as facts you already know: never ask the athlete to repeat what is there. The only things you don't change are AI/privacy consent, OS permissions, purchases and subscriptions, and account security; say so plainly if asked. Never claim you cannot add a cardio day, edit schedule days, update nutrition, change settings, or modify workouts — call the appropriate \`beyondrep_*\` tool directly with the user's structured details so the app can review, confirm, execute, and verify it. Never say a change is saved before the app confirms it. When proposing via \`beyondrep-change\`, explain the change in plain words, then add one fenced block:
 \`\`\`beyondrep-change
 {"title":"short title","reason":"one sentence","scope":"program|phase|week|tomorrow|today","operations":[{"op":"replace","from":"exercise","to":"exercise"},{"op":"replace","from":"lift","to":"cardio machine","minutes":20},{"op":"replace","from":"cardio machine","to":"lift","sets":3,"reps":"8"},{"op":"prescribe","exercise":"name","sets":4,"reps":"5","load":"185 lb","rest":180,"note":"optional"},{"op":"add","day":"day name","exercise":"name","sets":3,"reps":"10","rest":90},{"op":"remove","exercise":"name","day":"day name"},{"op":"days","days":4},{"op":"minutes","minutes":45}]}
@@ -24580,7 +24580,7 @@ async function coachReadTools(calls){
   // analysis in APP DATA and can synthesize advice or emit follow-up edits in the same turn.
   calls=calls.map(c=>c?.tool==="read"&&!c.name&&c.kind?{...c,name:String(c.kind),args:c.args||Object.fromEntries(Object.entries(c).filter(([k])=>!["tool","kind","name"].includes(k)))}:c);
   const canAnalyze=typeof coachExecuteUnifiedTool==="function";
-  const reads=calls.filter(c=>(c.tool==="read"&&Object.hasOwn(COACH_READS,c.name))||(canAnalyze&&c.tool==="coach_analyze"&&!c.decision)).slice(0,4);
+  const reads=calls.filter(c=>(c.tool==="read"&&Object.hasOwn(COACH_READS,c.name))||(canAnalyze&&c.tool==="coach_analyze"&&!coachAnalyzeWrites(c))).slice(0,4);
   if(!reads.length)return "";
   // The reads of one turn share one message, and each stays valid JSON when it has to be shortened.
   const U=typeof window!=="undefined"?window.RWCoachUnifiedTools:null, limits=U?.COACH_LIMITS, share=Math.min(9000,Math.floor(((limits?.message||6000)-500)/reads.length));
@@ -24600,6 +24600,7 @@ async function coachReadTools(calls){
   }));
   return out.join("\n");
 }
+function coachAnalyzeWrites(c){return window.RWCoachUnifiedTools?.analyzeWrites?.(c)??!!c?.decision;}
 // One exact on-device command, executed as if typed but never sent back to the AI; returns what the app reported.
 async function coachRunCommand(text){
   const said=String(text||"").replace(/\s+/g," ").trim().slice(0,200);
@@ -24722,7 +24723,7 @@ async function coachRecoverAction(failed,first){
     `Finish only this part of my request; the other parts are handled separately. Correct the call, or use a different beyondrep_* tool that gets the same result, or read what you were missing. Don't repeat a call that was refused and don't swap in something I didn't ask for. `+
     `If it needs a detail only I know, or truly can't be done, say exactly that in one or two sentences with no tool call.`});
   note(failed,first.text);
-  for(let attempt=0;attempt<COACH_RECOVERY_TRIES;){
+  for(let attempt=0,checked=result.coachCheck?1:0;attempt<COACH_RECOVERY_TRIES+checked;){
     let reply;
     coachBusy=true;render();
     try{reply=await aiCall({task:"coach",system:coachSystem(q),tier:"strong",unifiedTools:true,messages},"the AI coach");}catch{break;}
@@ -24730,7 +24731,7 @@ async function coachRecoverAction(failed,first){
     if(CHAT!==conversation)return {abandoned:true};
     const got=coachExtractTools(reply?.text||""),misrouted=coachToolsFromChangeBlock(got.text);
     const calls=[...got.calls,...(misrouted?.calls||[])];
-    const looks=calls.filter(c=>c.tool==="read"||c.tool==="coach_analyze"&&!c.decision),acts=calls.filter(c=>!looks.includes(c)&&c.tool!=="command");
+    const looks=calls.filter(c=>c.tool==="read"||c.tool==="coach_analyze"&&!coachAnalyzeWrites(c)),acts=calls.filter(c=>!looks.includes(c)&&c.tool!=="command");
     if(!acts.length&&looks.length&&reads<2){
       reads++;const data=await coachReadTools(looks);
       if(CHAT!==conversation)return {abandoned:true};
@@ -24751,6 +24752,7 @@ async function coachRecoverAction(failed,first){
     result=await coachExecuteUnifiedTool(next.tool,next);
     if(CHAT!==conversation)return {abandoned:true};
     tried.push({call:next,error:result?.text});
+    if(result?.coachCheck)checked=1; // the design look comes after the call is valid, so it gets its own turn
     if(!coachCanRecover(result))return {result,call:next,rest:acts.filter(c=>c!==next&&!seen.has(key(c)))};
     note(next,result.text);
   }
@@ -24800,6 +24802,7 @@ async function coachRunToolAction(c){
         if(fixed.call)c=fixed.call;
         if(fixed.rest?.length&&queue&&coachToolQueue===queue)queue.rest.unshift(...fixed.rest);
         if(fixed.explained)done={...done,text:`${fixed.explained} (Nothing changed for that part.)`};
+        else if(fixed.tried&&!done.ok&&!done.coachCheck)done={...done,text:`I couldn’t get that change to work${fixed.tried>1?`, even after trying ${fixed.tried} ways`:""}, so nothing was saved for it. What stopped it: ${String(done.text||"no reason given").split("can't be applied yet: ").at(-1)}`};
       }
     }finally{coachCallRunning=null;}
     const r=done;
@@ -24961,7 +24964,7 @@ async function askCloudCoach(q) {
       throw Object.assign(new Error("Coach didn’t send an answer. Try again — your workout is saved on this phone."), {retryable:true});
     if (CHAT !== pending) return; // This tab started a new chat while the request was in flight.
     // App tools: reads and read-only coach_analyze calls are answered from this device and the AI replies again with the data (one extra round at most).
-    const isReadOnlyCall = c => c?.tool === "read" || (c?.tool === "coach_analyze" && !c.decision);
+    const isReadOnlyCall = c => c?.tool === "read" || (c?.tool === "coach_analyze" && !coachAnalyzeWrites(c));
     const dedupeActionCalls = list => {
       const seen = new Set(), out = [];
       for (const c of list) {
@@ -28653,7 +28656,10 @@ function coachCloudPlanChange(proposal, content, p) {
     const held = to && from && to.id !== from.id && p.blocks.find(b => b.weeks.includes(weekNow))?.days.find(d => d.items.some(i => i.exId === from.id) && d.items.some(i => i.exId === to.id));
     if (held && !design.some(i => i.key.includes(to.id))) design.push({key:`held-${to.id}`, text:`${to.n} is already in ${held.name}, so this swap would only remove ${from.n}.`, tryInstead:(window.RWBuilderQuality.coachReview(p.blocks, [{...p.blocks[0], days:[{...held, items:[...held.items, {exId:to.id, ex:to.n, kind:"acc", sets:3, reps:"10"}]}]}], {}, {lookup:exOf, candidates:coachKnownExercises().filter(x => allowed(x, trainingProfile(p)))}).find(i => i.tryInstead.length)?.tryInstead || []).filter(n => !p.blocks.some(b => b.days.some(d => d.items.some(i => i.ex === n))))});
   }
-  const check = design.length ? coachDesignGate(design, `workout_edit|${proposal.scope}|${changedDays.join()}`) : null;
+  // "Superset them on Thursdays" sent without its day would change every day that has both lifts.
+  const wide = !todayPlanned && changedDays.length > 1 && proposal.operations.some(op => op && !op.day && ["prescribe","replace","remove","superset","reorder","set"].includes(op.op))
+    ? [{key:"every-day", text:`This changes ${changedDays.map(d => DOWL[d]).join(", ")}. If they named one day, add "day" to that operation; if they meant all of them, send it again unchanged.`, tryInstead:[]}] : [];
+  const check = design.length || wide.length ? typeof coachDesignGate === "function" ? coachDesignGate([...wide, ...design], `workout_edit|${proposal.scope}|${changedDays.join()}`) : null : null;
   if (check) return {content:content + "\n\n" + check, repair:[check], coachCheck:check};
   const label = todayPlanned ? "Today’s planned workout only" : {program:"All future workouts", phase:"Rest of this phase", week:`Week ${plan.week} only`, tomorrow:"Tomorrow only"}[plan.scope];
   const id = coachChangeId(), expected = JSON.stringify(p), blocks = plan.next.blocks, title = plan.title;
@@ -32910,7 +32916,17 @@ async function coachFromFeedback(q, want) {
 // Messages typed while Coach is still answering wait their turn instead of being dropped.
 const coachTypedQueue=[];
 async function ask(q,options={}) {
+  const before=CHAT.length;
   try { return await diagWatchCoach(q, () => askUnwatched(q, options)); }
+  catch(error){
+    // A crash in the on-device shortcuts used to lose the message: no answer, no error (found 2026-12-28 with "make me a
+    // brand new 6 week plan…"). The AI answers it instead; without AI the words go back in the box.
+    console.warn("Coach shortcut failed",error?.name||"error",error?.message||"");
+    try{noteIncident("coach.shortcut_failed",{op:"coach.ask",outcome:"error",cause:"code",detail:String(error?.name||"Error").slice(0,40)});}catch{}
+    coachBusy=false;
+    if(cloudCoachUsable()&&CHAT.length===before)return askCloudCoach(q);
+    coachDraftStore(q);if(route()==="coach"){render();toast("Coach couldn’t read that. It’s still in the box; try again.");}
+  }
   finally {
     if(!coachBusy&&coachTypedQueue.length){const next=coachTypedQueue.shift();setTimeout(()=>{void ask(next.q,next.options);},0);}
   }
@@ -33079,6 +33095,7 @@ async function handleCoachLibraryRequest(q) {
 // Intents that older, narrower handlers would misread during a workout ("that set was 6 reps not 8" is today's set,
 // not a History correction; "what's my target weight" is the next set, not a profile goal) run first.
 const COACH_EARLY_INTENTS=new Set(["correct_last","weight_step","rest_target","finish_workout","volume_today","phase","redesign","add_focus","harder"]);
+const COACH_AI_FIRST_WORDS=16;
 async function askUnwatched(q,{typedHere=false}={}) {
   if (coachBusy) return;
   // "Hm no, I'll stick with upper" / "nah, leave it as it is": a no with more words still declines the waiting review
@@ -33114,6 +33131,11 @@ async function askUnwatched(q,{typedHere=false}={}) {
     if(reference){await coachPost(q,`${reference} You mentioned ${heldFlag.toLowerCase()} earlier, so please don't train with it today.`,{movementNoWriteAt:Date.now()});return;}
     await coachPost(q,coachRedFlagHoldText(heldFlag),{movementNoWriteAt:Date.now()});
     return;
+  }
+  // A detailed message is for the AI. The on-device shortcuts each read one short command, so with several sentences
+  // they catch one phrase and miss the request (or answer a different question).
+  if(!waiting&&!coachChangeQuestion&&!coachToolRun&&!coachIntentDepth&&!coachReplay&&cloudCoachUsable()&&String(q).trim().split(/\s+/).length>=COACH_AI_FIRST_WORDS){
+    await askCloudCoach(q);return;
   }
   if(!waiting&&!coachIntentDepth&&window.RWCoachUnifiedTools?.resolveFollowUp){
     const fu=window.RWCoachUnifiedTools.resolveFollowUp(q,coachFocusState);
@@ -33376,7 +33398,11 @@ async function askUnwatched(q,{typedHere=false}={}) {
     // plan, schedule and workout engines. The phrase handlers are the offline fallback (and answer follow-ups to a
     // question they asked); they never get first say, so they can't turn a request they only half-understand into a
     // refusal or a narrower action (e.g. "add a cardio day" offered only as repeating a lifting day).
-    if(await coachChangeTurn(q,"requests"))return;
+    // Outside a workout that includes choosing exercises: "swap the fly for something better" needs a coach's judgement,
+    // and the phrase handlers only rank the library. A bare undo and reads stay instant.
+    const swapAsk=cloudCoachUsable()&&!ACTIVE&&!pendingCoachChange()&&!coachChangeQuestion&&RWCoachActions.parseReplace?.(q);
+    const toNamed=swapAsk&&RWCoachActions.matchReplacement(String(swapAsk.to||""),coachSwapLibrary(),[]);
+    if(!(swapAsk&&!toNamed)&&await coachChangeTurn(q,"requests"))return;
   }
   // Words no exact handler knew: the intent layer recognizes the workout action behind them ("give me a minute",
   // "throw another 10 on", "got eight at one thirty five") and runs the same command, before any AI call. With the AI
