@@ -377,6 +377,7 @@
       parameters: {
         type: "object",
         properties: {
+          agreed: { type: "string", description: "Their agreeing words, as in beyondrep_plan_edit." },
           scope: { type: "string", enum: ["today", "tomorrow", "week", "next_week", "phase", "program"], description: "Target scope: week means this week only; next_week means the following training week only. Use next_week for requests that specifically name next week." },
           programName: { type: "string", description: "Optional saved program title or participant name (e.g. \"Wife's 12-Week Strength\") when modifying a non-active saved program instead of the user's active plan." },
           programId: { type: "string", description: "Optional saved program id when targeting a specific saved program." },
@@ -426,6 +427,7 @@
       parameters: {
         type: "object",
         properties: {
+          agreed: { type: "string", description: "Their agreeing words, as in beyondrep_plan_edit." },
           action: { type: "string", enum: ["move_day", "skip_day", "swap_days", "add_day", "rename_day", "training_days", "rest_days", "shift_days", "deload", "missed", "travel", "easier_today", "pause_program", "resume_program"], description: "travel = the user is traveling (hotel versions of planned workouts, a pause, or keep the plan; the app asks). easier_today = make today easier because of poor sleep, low energy or soreness, today only and never the program (the app offers an easier planned workout, a short easy one, or rest). pause_program freezes the active program (optional notes reason); resume_program unpauses it (optional week number). For a request to remove, cancel, or skip a whole workout on today or tomorrow, use skip_day with fromDay today or tomorrow. Do not remove its exercises individually; the calendar workout and its warm-up and cooldown must go together." },
           programName: { type: "string", description: "Optional saved program title or participant name (e.g. \"Wife's 12-Week Strength\")." },
           programId: { type: "string", description: "Optional saved program id." },
@@ -460,6 +462,7 @@
       parameters: {
         type: "object",
         properties: {
+          agreed: { type: "string", description: "Only when they agreed to this exact change after you discussed it: their agreeing words, copied from their latest message. The app then saves at once with Undo. Leave out for a first request or a question." },
           scope: { type: "string", enum: ["week", "phase", "program"], description: "week = this week only (one-time), phase = the current phase, program = every week from now on. Ask the user if they didn't say." },
           week: { type: "string", description: "For scope week: \"this\" (default), \"next\" or a program week number." },
           days: {
@@ -736,6 +739,7 @@
       parameters: {
         type: "object",
         properties: {
+          agreed: { type: "string", description: "When they accept the plan waiting for their yes: their words." },
           name: { type: "string" },
           weeks: { type: "number", description: "Total weeks, 1–52." },
           phases: { type: "array", maxItems: 8, description: "Optional named phases covering the weeks in order; days apply to every phase unless a phase lists its own days.", items: { type: "object", properties: {

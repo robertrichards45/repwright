@@ -462,7 +462,7 @@ ${goal}
 Selection: start with one or two big lifts that suit their equipment and history, then cover angles the big lifts miss (for chest: a flat press, an incline press, then a fly, not three flat presses), then small muscles. Match rows and pulldowns to pressing. Balance knee and hip work. Swap out what stalled for months or hurt; keep what is progressing. Prefer lifts they can load in small steps and repeat well.
 Order and recovery: warm-up, main lift, second compound, isolation, then cardio. Leave about 48 hours before training a muscle hard again. Past roughly 11 hard sets for a muscle in one workout, move work to another day.
 Progress: give accessories a rep range (such as 8–12): the app raises the load once they reach the top of it with reps to spare. Change exercises when there's a reason, not every week. A lighter week helps when fatigue builds, about every 4 to 8 weeks for experienced lifters. Training to failure and fancy set styles are optional tools for time or variety, not magic.
-Fit the plan to the days and minutes they really train. Say in one or two sentences why the plan suits them. If what they ask for would work against their goal, say so briefly, offer the better option, and do it their way if they still want it.`;
+Fit the plan to the days and minutes they really train. Say in one or two sentences why the plan suits them.`;
   }
   /* The week in numbers, so Coach sees gaps and excess before changing anything. */
   function weekAtAGlance(block, lookup, estMinutes) {

@@ -1997,6 +1997,10 @@ async def main():
         db = lambda expr: page.evaluate(f"async()=>{{{expr}}}")
         prog = lambda: db("return (await RWDB.get('programs','cp'))")
 
+        async def device_only(on):  # with AI on, plan changes are talked over with Coach (coach_talk_it_over_accept.py)
+            await db(f"const s=await RWDB.get('kv','state');s.settings.aiConsent={'false' if on else 'true'};await RWDB.put('kv','state',s);")
+            await page.reload(); await expect(page.locator("#coachIn")).to_be_visible()
+
         print("Understanding (1–3)")
         r = await say("Can you make changes to my exercise plan?")
         check("Yes, I can change it" in r and "Replace barbell squats" in r, "1 understands 'Can you make changes to my exercise plan?'")
@@ -2035,6 +2039,7 @@ async def main():
         await page.goto(BASE + "/#coach"); await page.wait_for_timeout(500)
 
         print("Future plan (3, 12–15, 19, 21, 24)")
+        await device_only(True)
         r = await say("replace barbell squats with leg press")
         check("today’s workout only, tomorrow, one week, or all future workouts" in r, "3 asks today, tomorrow, a week or all future")
         before = json.dumps(await prog())
@@ -2174,6 +2179,7 @@ async def main():
         check(len(ai)==progression_calls,"16 positive, negative and stale reviews stayed on device")
 
         print("Workout in progress (7–11, 18, 23, 26)")
+        await device_only(False)
         await page.evaluate(ACTIVE); await page.reload(); await page.wait_for_timeout(800)
         # Owner report: Coach couldn't edit the workout in progress from its own advice. A "today" proposal opens the
         # same review sheet as Adjust today; Accept changes the open workout and never the saved plan.

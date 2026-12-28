@@ -281,7 +281,7 @@ let CLOUD_BACKUPS = {enabled:false};
 try { if (MEMORY_STORE.enabled) CLOUD_BACKUPS = createCloudBackupStore(path.join(path.dirname(MEMORY_DB_FILE), "cloud-backups.sqlite"), {publicDir:PUB, warn:console.warn}); }
 catch { console.warn("Cloud backup unavailable; backups to Files still work."); }
 const CLOUD_BACKUP_ROUTES = createCloudBackupRoutes(CLOUD_BACKUPS, {
-  send, readBody, sameOrigin:sameDeviceOrigin, allowRate:createRouteWindow({requests:30}),
+  send, readBody, sameOrigin:sameDeviceOrigin, allowRate:createRouteWindow({requests:60}), // same as account memory: two phones on one Wi-Fi share this
   resolveOwner:req => MEMORY_ROUTES.resolveOwner(req), isDeleted:owner => ACCOUNT_PURGE.isDeleted(owner),
 });
 const PLAN_LIMITS_MOD = require("./plan-limits");

@@ -4,6 +4,9 @@
   "use strict";
   const KEY = "cloudBackup", URL_BASE = "/api/cloud-backup", DAY = 864e5;
   let deps = null, timer = 0, busy = null;
+  // Counts the person's own on, off and delete choices. Anything that started before the latest choice (a refresh that had
+  // already read "on", an upload) must not put the old state back or send a copy after it.
+  let choice = 0, removing = false;
   let state = {loaded:false, enabled:false, signedIn:false, scope:null, backups:[], on:false, at:0, sessions:0, print:"", error:""};
   const get = () => ({...state, backups:[...state.backups], busy:!!busy});
   const scopeNow = () => { const m = root.RWMemoryClient?.getState?.(); return m?.account && m.ownerScope?.startsWith("acct:") ? m.ownerScope : null; };
@@ -21,7 +24,8 @@
   }
   // The choice belongs to one account on this device: signing in to another account starts off again.
   async function loadChoice() {
-    const scope = scopeNow(), saved = await root.RWDB.get("kv", "cloudBackup");
+    const scope = scopeNow(), before = choice, saved = await root.RWDB.get("kv", "cloudBackup");
+    if (before !== choice && state.scope === scope) return;
     const mine = scope && saved?.scope === scope ? saved : null;
     state = {...state, scope, on:mine?.on === true, at:mine?.at || 0, sessions:mine?.sessions || 0, print:mine?.print || ""};
   }
@@ -31,8 +35,10 @@
   async function refresh() {
     await loadChoice();
     if (!root.RWMemoryClient?.getState?.().serverEnabled && !state.on) return get();
+    const before = choice;
     try {
       const data = await call();
+      if (before !== choice) return get();
       state = {...state, loaded:true, enabled:data.enabled === true, signedIn:data.signedIn === true && !!scopeNow(), backups:data.backups || [], error:""};
     } catch (e) { state = {...state, loaded:true, signedIn:!!scopeNow(), error:root.navigator?.onLine === false ? "You’re offline." : e.message}; }
     changed();
@@ -44,8 +50,8 @@
     return (await root.RWBackupIntegrity.add(rest)).integrity.value;
   }
   async function run({force = false} = {}) {
-    const scope = scopeNow();
-    if (!scope || !state.on || state.scope !== scope) return {ok:false, reason:"off"};
+    const scope = scopeNow(), before = choice;
+    if (!scope || !state.on || removing || state.scope !== scope) return {ok:false, reason:"off"};
     try {
       const backup = await deps.build();
       if (!backup.integrity) throw new Error("This device can’t verify a backup. Save it to Files instead.");
@@ -53,6 +59,7 @@
       if (!force && print === state.print) { state.error = ""; return {ok:true, unchanged:true}; }
       if (!backup.sessions.length && !backup.programs.length) { if (force) throw new Error("There’s nothing to back up yet."); return {ok:true, unchanged:true}; }
       if (scopeNow() !== scope) return {ok:false, reason:"account"};
+      if (before !== choice || removing) return {ok:false, reason:"off"};
       const data = await call("", {method:"POST", body:JSON.stringify({backup, device:deviceName()})});
       if (scopeNow() !== scope) return {ok:false, reason:"account"};
       state = {...state, backups:data.backups || [], at:data.saved.at, sessions:data.saved.sessions, print, error:""};
@@ -69,12 +76,16 @@
     changed();
     return busy;
   }
-  async function turnOn() { await loadChoice(); if (!state.scope) return {ok:false, error:"Sign in first."}; state.on = true; await saveChoice(); return backupNow({force:true}); }
-  async function turnOff() { clearTimeout(timer); state.on = false; await saveChoice(); changed(); }
+  async function turnOn() { await loadChoice(); if (!state.scope) return {ok:false, error:"Sign in first."}; choice++; state.on = true; await saveChoice(); return backupNow({force:true}); }
+  async function turnOff() { clearTimeout(timer); choice++; state.on = false; await saveChoice(); changed(); }
   async function removeAll() {
-    if (busy) await busy;
-    clearTimeout(timer);
-    await call("", {method:"DELETE"});
+    removing = true;
+    try {
+      if (busy) await busy;
+      clearTimeout(timer);
+      await call("", {method:"DELETE"});
+    } finally { removing = false; }
+    choice++;
     state = {...state, on:false, backups:[], at:0, sessions:0, print:"", error:""};
     await saveChoice(); changed();
   }

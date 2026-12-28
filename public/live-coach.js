@@ -524,6 +524,14 @@ window.RWLiveCoach = (() => {
         await new Promise(r => setTimeout(r, 120));
       }
     }
+    // What was said, for checking that a change was agreed to: the words come from the transcript, not from the model.
+    async function agreedTalk(args) {
+      if (!args?.agreed && !args?.calls?.some?.(c => c?.agreed)) return {};
+      const heard = await heardWords();
+      if (!heard) return {talk:[]};
+      const said = history.filter(t => t.content), at = said.findLastIndex(t => t.role === "user");
+      return {talk:said.slice(0, at + 1).map(({role, content}) => ({role, content})).slice(-14)};
+    }
     function reviewSet(words, kind="set") {
       if(!setCapture||setSaving||document.hidden||!dialog.isConnected)return null;
       const result=kind==="feedback"?(reviewWorkoutCheckIn(words)||setCapture.feedback?.(words)):setCapture.review(words);
@@ -1226,7 +1234,7 @@ window.RWLiveCoach = (() => {
         else if(data.name==="beyondrep_review_feedback"&&setCapture?.feedback&&words.trim())result=reviewSet(words,"feedback");
         else if(data.name==="beyondrep_latest_set"&&setCapture?.latest&&args&&typeof args==="object"&&!Array.isArray(args)&&Object.keys(args).length===0)result=await setCapture.latest();
         else if(onUnifiedTool&&/^beyondrep_[a-z_]+$/.test(data.name)&&!["beyondrep_change","beyondrep_confirm","beyondrep_command"].includes(data.name)){
-          result=await onUnifiedTool(data.name,args||{},{voice:true,heard:data.name==="beyondrep_set"?await heardWords():""});
+          result=await onUnifiedTool(data.name,args||{},{voice:true,...await agreedTalk(args),heard:data.name==="beyondrep_set"?await heardWords():""});
           // Screen-owned flows like beyondrep_problem_report are submitted/closed in the report sheet rather than via beyondrep_confirm, so never lock the voice tool queue on them.
           if(valid()&&result?.pending&&data.name!=="beyondrep_problem_report"&&result?.screenOwned!==true){current.proposalSource=source;current.pendingToolReview=true;}
           else if(valid()&&result?.saved===true)current.pendingToolReview=false;
