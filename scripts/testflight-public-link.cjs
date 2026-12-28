@@ -1,14 +1,14 @@
 #!/usr/bin/env node
 "use strict";
-// Keeps BeyondRep's TestFlight public link working with no codes to send: one external "Beta testers" group with a
-// public link, the newest processed build added to it, the beta test information filled in, and the build sent to
+// Keeps BeyondRep's TestFlight public link working with no codes to send: turns on the public link of the owner's
+// EXISTING external tester group (never creates a group, never renames one), the newest processed build added to it, the beta test information filled in, and the build sent to
 // Apple's beta review. Safe to run again (each step checks what's already there). The public link itself is never
 // printed: the repository and its Actions logs are public. Copy it from App Store Connect → TestFlight → Beta testers.
 const crypto = require("node:crypto");
 
 const API = "https://api.appstoreconnect.apple.com";
 const BUNDLE_ID = process.env.ASC_BUNDLE_ID || "com.robert.repwright";
-const GROUP_NAME = process.env.TESTFLIGHT_GROUP || "Beta testers";
+const GROUP_NAME = process.env.TESTFLIGHT_GROUP || ""; // optional: which existing external group to use
 const LINK_LIMIT = Number(process.env.TESTFLIGHT_LINK_LIMIT || 100);
 const CONTACT = {
   contactFirstName: "Robert", contactLastName: "Richards",
@@ -63,18 +63,21 @@ async function ensure({ call, log = console.log }) {
   await call("PATCH", `/v1/betaAppReviewDetails/${detail.data.id}`, { data: { type: "betaAppReviewDetails", id: detail.data.id, attributes: detailAttrs } });
   log("Beta review contact: set");
 
-  // One external group with a public link (capped so it can't spread without limit).
-  const groups = await call("GET", `/v1/betaGroups?filter[app]=${app.id}&filter[name]=${encodeURIComponent(GROUP_NAME)}&limit=5`);
-  let group = (groups.data || []).find(g => g.attributes?.name === GROUP_NAME && !g.attributes?.isInternalGroup);
-  const groupAttrs = { publicLinkEnabled: true, publicLinkLimitEnabled: true, publicLinkLimit: LINK_LIMIT, feedbackEnabled: true };
+  // The owner's existing external group gets a public link. No group is created and no name is changed.
+  const groups = await call("GET", `/v1/betaGroups?filter[app]=${app.id}&limit=50`);
+  const external = (groups.data || []).filter(g => !g.attributes?.isInternalGroup);
+  let group = GROUP_NAME ? external.find(g => g.attributes?.name === GROUP_NAME)
+    : external.length === 1 ? external[0] : external.find(g => g.attributes?.publicLinkEnabled);
   if (!group) {
-    group = (await call("POST", "/v1/betaGroups", { data: { type: "betaGroups", attributes: { name: GROUP_NAME, ...groupAttrs },
-      relationships: { app: { data: { type: "apps", id: app.id } } } } })).data;
-    log(`Created external group "${GROUP_NAME}"`);
-  } else {
-    group = (await call("PATCH", `/v1/betaGroups/${group.id}`, { data: { type: "betaGroups", id: group.id, attributes: groupAttrs } })).data;
-    log(`External group "${GROUP_NAME}": up to date`);
+    const names = external.map(g => `"${g.attributes?.name}"`).join(", ") || "none";
+    throw new Error(GROUP_NAME ? `No existing external TestFlight group named "${GROUP_NAME}" (external groups: ${names}). Nothing was created.`
+      : external.length ? `Several external TestFlight groups (${names}); set TESTFLIGHT_GROUP to the one to use. Nothing was changed.`
+      : "No external TestFlight group exists yet, and this never creates one. Add one in App Store Connect → TestFlight, then run again.");
   }
+  const groupAttrs = { publicLinkEnabled: true, feedbackEnabled: true };
+  if (!group.attributes?.publicLinkLimitEnabled) Object.assign(groupAttrs, { publicLinkLimitEnabled: true, publicLinkLimit: LINK_LIMIT });
+  group = (await call("PATCH", `/v1/betaGroups/${group.id}`, { data: { type: "betaGroups", id: group.id, attributes: groupAttrs } })).data;
+  log(`Using your existing group "${group.attributes?.name}" (name unchanged)`);
   log(group.attributes?.publicLink ? "Public link: ON (copy it from App Store Connect → TestFlight; not printed here because logs are public)"
     : "Public link: turned on (Apple shows the link once the first build passes beta review)");
 

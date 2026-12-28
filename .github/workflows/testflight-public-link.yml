@@ -1,6 +1,6 @@
 name: TestFlight public link
-# Keeps the TestFlight public link working so testers never need an invite code: one external "Beta testers" group
-# with a public link, the newest build added and sent to Apple's beta review. Runs after each TestFlight upload, or by hand.
+# Keeps the TestFlight public link working so testers never need an invite code: turns on the public link of your EXISTING
+# external group (never creates or renames a group), the newest build added and sent to Apple's beta review. Runs after each TestFlight upload, or by hand.
 on:
   workflow_dispatch:
   workflow_run:
