@@ -681,6 +681,9 @@ function needConsent(what, provider) {
     $("#cNo").onclick = () => { closeSheet(); res(false); };
   });
 }
+// One question to Coach can take several requests; they share a turn ID so the plan counts it once.
+let coachTurn = "";
+globalThis.RWNewCoachTurn = () => { coachTurn = globalThis.crypto?.randomUUID?.() || `${Date.now()}-${Math.random()}`; };
 async function aiCall(body, what, {interactive = true, signal} = {}) {
   // BR-QA-006: a load that started offline can be online again with no "online" event, so ask the server once
   // before refusing the request; a refused or failed check keeps the offline answer. Tests that stub the network
@@ -691,7 +694,7 @@ async function aiCall(body, what, {interactive = true, signal} = {}) {
   if (SERVER.paused) throw new Error("AI is paused. Manual workouts and logging still work.");
   if (!SERVER.ai || !provider) throw new Error("AI isn't set up on the server yet.");
   if (!hasAiConsent(provider) && (!interactive || !(await needConsent(what, provider)))) throw new Error("AI not allowed.");
-  return requestAi(body,provider,signal);
+  return requestAi(body?.task === "coach" && coachTurn ? {...body, turn:coachTurn} : body,provider,signal);
 }
 // RW-38.01/.03: a weak or failing connection never leaves an AI request hanging or shows a raw error.
 // Nothing is invented: the caller gets a plain failure it can show, with a retry flag, and the workout is untouched.
@@ -2029,6 +2032,7 @@ async function handleWatchCoachRequest(detail) {
     // the exchange is saved to the chat, so Coach remembers what was said on the watch.
     const history = window.RWMemory?.outboundChat?.([...CHAT, {role:"user",content:words}]) ?? [{role:"user",content:words}];
     try {
+      globalThis.RWNewCoachTurn?.();
       const response = await aiCall({task:"coach",unifiedTools:!readQuestion,system:coachSystem(words)+(readQuestion ? "\nWatch read-only answer: respond in at most 450 characters, plain text. Do not propose or execute tools, write changes or say anything was saved." : "\nWatch Coach: keep spoken/display replies concise (under 450 characters) and invoke beyondrep_* tools directly for supported actions."),messages:history}, "Watch Coach", {interactive:false,signal:controller.signal});
       if (!(current() || canRead()) || controller.signal.aborted) return reply("Coach did not confirm a current answer. Ask again.");
       if (readQuestion) {
@@ -14973,6 +14977,14 @@ function planButton(id, plan, first) {
     <span class="small mute">${p.trial ? `${esc(p.trial)} free, then ${esc(p.price)}. ` : ""}Renews automatically until you cancel.</span></div>` : "";
 }
 
+function planUsageCard() {
+  const u = purchases()?.state.entitlement?.planUsage;
+  if (!u?.enforced) return "";
+  const line = (label, x) => `<p style="margin:0">${label}: <b>${Math.min(x.used, x.cap)} of ${x.cap}</b> <span class="small mute">this ${x.per}</span></p>`;
+  return `<div class="card stack" id="planUsage"><h3>Your usage</h3>${line("Coach messages", u.coachMessages)}${u.liveVoiceMinutes.cap ? line("Live voice minutes", u.liveVoiceMinutes) : ""}
+    <p class="small mute" style="margin:0">Workout logging, plans and timers never run out.</p></div>`;
+}
+
 VIEWS.subscriptions = () => {
   const Sub = window.RWSubscriptions;
   const plans = Sub?.TIERS || (Sub?.PLANS ? Object.values(Sub.PLANS) : []);
@@ -14988,9 +15000,10 @@ VIEWS.subscriptions = () => {
       : `<p style="margin:0"><b>Free during the beta</b></p>
       <p class="small mute" style="margin:0">Every feature is included while BeyondRep is in testing. Nothing is charged, and there's nothing to buy or restore. Paid plans start after the App Store release.</p>`}
     </div>
+    ${purchasesOpen ? planUsageCard() : ""}
     <div class="card stack"><h3>${purchasesOpen ? "Plans" : "Plans after the beta"}</h3>
       ${plans.length ? `<div class="list">${plans.map(p => `<div class="li" data-plan="${esc(p.id || "")}"><span class="grow"><b>${esc(p.name)} · <span class="tag">${esc(purchases()?.state.products[p.productId]?.price || p.priceLabel || "Included")}</span>${p.annualPriceLabel ? ` <span class="tag">${esc(purchases()?.state.products[p.annualProductId]?.price || p.annualPriceLabel)}${p.annualSavingsLabel ? ` · ${esc(p.annualSavingsLabel)}` : ""}</span>` : ""}</b>${Array.isArray(p.features) && p.features.length ? p.features.map(f => `<span class="small plan-feature" style="display:block">✓ ${esc(f)}</span>`).join("") : `<span class="small mute">${esc(p.summary || "")}</span>`}</span></div>`).join("")}</div>`
-        : `<p class="small mute" style="margin:0">Essential (Free), Pro ($9.99/month or $59.99/year), and Elite ($19.99/month or $119.99/year) are managed through App Store in-app purchases on iOS. Founding tester Lifetime Elite grants remain account-bound and free.</p>`}
+        : `<p class="small mute" style="margin:0">Essential (Free), Pro ($9.99/month or $59.99/year), and Elite ($19.99/month or $149.99/year) are managed through App Store in-app purchases on iOS. Founding tester Lifetime Elite grants remain account-bound and free.</p>`}
       <p class="small mute" style="margin:0">${esc(familyNote)}</p>
       <div class="row wrap" style="gap:6px">
         ${!purchasesOpen ? `<span class="small mute">Subscriptions open after the beta.</span>`
@@ -19285,6 +19298,7 @@ function liveCoach(previewOnly = false, wakeStart = false, recoveredRestFeedback
     if(!current())throw new Error("Conversation closed or changed.");
     const pending=[...stored,{role:"user",content:question,mid:coachChangeId()}];
     const outgoing=RWMemory.outboundChat(pending);
+    globalThis.RWNewCoachTurn?.();
     const response=await aiCall({task:"coach",system:coachSystem(question)+"\nReply in one to three short conversational sentences, no markdown, at most 500 characters. Start with the answer and refer to the current workout when relevant.",messages:outgoing},
       "Coach questions",{interactive:false,signal});
     if(!current())throw new Error("Conversation closed or changed.");
@@ -24808,6 +24822,7 @@ async function askCloudCoach(q) {
     const outgoing = window.RWMemory?.outboundChat?.(requestChat) ?? [{role:"user",content:shown}];
     coachAiTodayPending = null; coachAskingQ = q;
     const tier = coachModelTier(q);
+    globalThis.RWNewCoachTurn?.();
     let r = await aiCall({task:"coach",system:coachSystem(q),messages:outgoing,tier,unifiedTools:true},"the AI coach");
     // An empty or unreadable reply is a failure, not a silent blank bubble: the question goes back with Try again.
     if (typeof r?.text !== "string" || !r.text.trim())

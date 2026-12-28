@@ -1054,6 +1054,13 @@ window.RWLiveCoach = (() => {
     }
 
     // BR3-20: why the call ended goes to the incident journal; deliberate endings are classified as such there.
+    // Tells the server the call is over so unused minutes are given back. keepalive lets it finish while the app closes.
+    function endServerCall(ended) {
+      const id = ended.callId;
+      if (!id) return;
+      ended.callId = null;
+      try { void fetch("/api/live-coach/end", {method:"POST", keepalive:true, headers:{"content-type":"application/json", "x-rw-pass":passcode}, body:JSON.stringify({call:id})}).catch(() => {}); } catch {}
+    }
     function stop(message, reason = "user-end", evidence = {}, musicReleaseReason = reason) {
       const previous = call;
       const checkIn = previous && feedback?.get();
@@ -1095,6 +1102,7 @@ window.RWLiveCoach = (() => {
         clearTimeout(previous.policyTimer);
         clearTimeout(previous.bargeInTimer);
         clearTimeout(previous.audioRecoveryTimer);
+        endServerCall(previous);
         previous.abort.abort();
         previous.stream?.getTracks().forEach(track => {try{track.stop();}catch{}});
         try{previous.events?.close();}catch{}
@@ -1486,14 +1494,15 @@ window.RWLiveCoach = (() => {
             stop("Continuing live voice session for your workout…", "rollover");
             void connect(true, nextRoll);
           };
-          const sessionLimitMin = LIVE_LIMIT_MINUTES;
+          // The server ends the call when the plan's minutes run out; stop here first, with a reason.
+          const sessionLimitMin = Math.min(LIVE_LIMIT_MINUTES, current.allowedSeconds > 0 ? current.allowedSeconds / 60 : LIVE_LIMIT_MINUTES);
           if (limitNotice) current.limitWarning = setTimeout(() => {
             if (call !== current) return;
             limitNotice.hidden = false;
             limitNotice.textContent = commandTurn && wakeStart && rolloverCount < MAX_WORKOUT_ROLLOVERS
               ? "Live voice will refresh seamlessly in about a minute to keep your workout connected."
               : "Live voice reaches its call limit in about a minute.";
-          }, (sessionLimitMin - 1) * 60000);
+          }, Math.max(0, sessionLimitMin - 1) * 60000);
           current.limitTimer = setTimeout(() => tryRollover(false), sessionLimitMin * 60000);
           mute.hidden = false;
           updateCallMic(current);
@@ -1698,6 +1707,9 @@ window.RWLiveCoach = (() => {
           if (call === current) stop(failure.error || "Live Coach is unavailable. Try again.", "provider-error", {providerStatus:response.status});
           return;
         }
+        current.callId = response.headers?.get?.("x-rw-voice-call") || null;
+        current.allowedSeconds = Number(response.headers?.get?.("x-rw-voice-seconds")) || 0;
+        if (call !== current) { endServerCall(current); return; }
         const sdp = await response.text();
         if (call === current) await peer.setRemoteDescription({type:"answer", sdp});
       } catch (error) {

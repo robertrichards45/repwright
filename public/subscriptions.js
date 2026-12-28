@@ -4,7 +4,7 @@
 (function (root) {
   "use strict";
 
-  // Prices and what each plan includes. Yearly plans are about half the monthly price; Pro starts with a 7-day free
+  // Prices and what each plan includes. Pro starts with a 7-day free
   // trial (configured on the App Store product). AI allowances match plan-limits.js on the server.
   const TIERS = Object.freeze([
     {
@@ -18,6 +18,8 @@
         "Saved training programs & exercise library",
         "Offline-first storage & manual backups",
         "Apple Watch workout companion",
+        "Daily & weekly training briefings",
+        "Shift-friendly scheduling",
         "Try the AI Coach: 5 messages a week",
       ],
     },
@@ -30,12 +32,11 @@
       annualProductId: "com.beyondrep.pro.annual",
       annualSavingsLabel: "Save 50%",
       trialLabel: "7-day free trial",
-      summary: "Unlimited AI Coach by text and voice messages, proactive briefings, adaptive scheduling, and nutrition insights.",
+      summary: "Your AI Coach by text or voice message, plus AI that reads your meals, equipment and workout screenshots.",
       features: [
         "Everything in Essential",
-        "Unlimited AI Coach — typed & voice messages",
-        "Proactive daily & weekly briefings",
-        "Adaptive shift-friendly scheduling",
+        "Up to 400 AI Coach messages a month, typed or by voice message",
+        "AI photo analysis: meals, gym equipment & workout screenshots",
       ],
     },
     {
@@ -43,13 +44,13 @@
       name: "Elite",
       priceLabel: "$19.99/month",
       productId: "com.beyondrep.elite.monthly",
-      annualPriceLabel: "$119.99/year",
+      annualPriceLabel: "$149.99/year",
       annualProductId: "com.beyondrep.elite.annual",
-      annualSavingsLabel: "Save 50%",
+      annualSavingsLabel: "Save 37%",
       summary: "Talk to your Coach hands-free while you train: a live voice coach in your ear, plus everything in Pro.",
       features: [
         "Hands-free live voice Coach during workouts",
-        "Up to 60 live voice sessions a month",
+        "150 minutes of live voice a month",
         "Everything in Pro",
       ],
     },

@@ -65,7 +65,7 @@ const LATEST_SET_TOOL={type:"function",name:"beyondrep_latest_set",
 const SET_FEEDBACK_TOOL={type:"function",name:"beyondrep_review_feedback",
   description:"Stage feedback only when the athlete explicitly asks to save their last lifting set feedback or to answer a waiting workout effort check-in. It is not saved until the athlete taps Save feedback.",
   parameters:{type:"object",properties:{request:{type:"string",description:"The athlete’s exact request and answer, such as ‘Save my last set feedback: too hard near the end’ or ‘Answer my workout check-in: that felt hard.’"}},required:["request"],additionalProperties:false}};
-async function startCoachCall(provider, {sdp, context, style, voice, greet, intensity, adult, recent, changes, setCapture, unifiedTools}, request = fetch, override = {}) {
+async function startCoachCall(provider, {sdp, context, style, voice, greet, intensity, adult, recent, changes, setCapture, unifiedTools, onCallId = null}, request = fetch, override = {}) {
   if (provider.name !== "openai") throw new ProviderError("Live Coach requires an OpenAI connection.", 503);
   if (typeof sdp !== "string" || sdp.length > 24000 || !/^v=0\r?\n/.test(sdp) || !/^m=audio /m.test(sdp)) {
     throw new ProviderError("Invalid voice connection offer.", 400);
@@ -139,8 +139,18 @@ async function startCoachCall(provider, {sdp, context, style, voice, greet, inte
   if (reply.status === 429) throw await realtimeLimit(reply);
   if (!reply.ok) throw new ProviderError("OpenAI could not start Live Coach. Check Realtime model access and API billing.");
   const answer = await reply.text();
+  // OpenAI names the call here; the server needs it to end the call itself.
+  onCallId?.(/\/(rtc_[\w-]+)$/.exec(reply.headers?.get?.("location") || "")?.[1] || null);
   if (!/^v=0\r?\n/.test(answer)) throw new ProviderError("The voice service returned an invalid connection answer.");
   return answer;
 }
 
-module.exports = {startCoachCall, recentTurns, CHANGE_TOOLS};
+// True once the call is over, including when it had already ended.
+async function hangUpCall(provider, callId, request = fetch) {
+  const reply = await request(`https://api.openai.com/v1/realtime/calls/${encodeURIComponent(callId)}/hangup`, {
+    method:"POST", headers:{Authorization:`Bearer ${provider.key}`}, signal:AbortSignal.timeout(8000),
+  });
+  return reply.ok || reply.status === 404;
+}
+
+module.exports = {hangUpCall, startCoachCall, recentTurns, CHANGE_TOOLS};
