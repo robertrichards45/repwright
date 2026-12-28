@@ -7,7 +7,7 @@ const dir = path.join(__dirname, "..", "public");
 const src = fs.readdirSync(dir).filter(f => f.endsWith(".js")).map(f => fs.readFileSync(path.join(dir, f), "utf8")).join("\n");
 const app = fs.readFileSync(path.join(dir, "app.js"), "utf8"), db = fs.readFileSync(path.join(dir, "db.js"), "utf8");
 
-const IN_BACKUP = new Set(["state", "active", "fitnessTests", "gymProfiles", "workoutTargets", "workoutReminderPresets", "chat", "workoutReminders", "bodyReminder", "hydration", "fasting", "foodFavorites", "foodMeals"]);
+const IN_BACKUP = new Set(["state", "active", "fitnessTests", "gymProfiles", "workoutTargets", "workoutReminderPresets", "chat", "workoutReminders", "bodyReminder", "hydration", "fasting", "foodFavorites", "foodMeals", "myWorkouts"]);
 const DEVICE_ONLY = {
   cloudBackup: "whether this device backs up to which account, and when it last did; each device chooses for itself",
   diagQueue: "diagnostics waiting to upload; technical, not personal data",

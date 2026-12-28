@@ -93,7 +93,7 @@ const RELEASE_NOTES=Object.freeze({
 const RELEASE_SEEN_KEY="whatsNewSeen:"+RELEASE_NOTES.id;
 let releaseNoticeSeen=false, releaseNoticeSaving=false, nativeUpdateSeen="";
 let S = {settings:{...SETTINGS0}, profile:JSON.parse(JSON.stringify(RW.DEFAULT_PROFILE || {})), activeProgramId:null, startDate:ymd(mondayOf(new Date())), body:[], customEx:[], favorites:[], avoidExercises:[], recent:[], imported:false, coachNotes:[]};
-let PROGS = {}, SESS = [], ACTIVE = null, FOOD = {}, WATER = null, FAST = null, FAVS = null, FMEALS = null, CHAT = [], bodyReminder = null, workoutReminders = null, workoutReminderPresets = null, workoutTargets=null;
+let PROGS = {}, SESS = [], ACTIVE = null, FOOD = {}, WATER = null, FAST = null, FAVS = null, FMEALS = null, MYW = null, CHAT = [], bodyReminder = null, workoutReminders = null, workoutReminderPresets = null, workoutTargets=null;
 let SERVER = {ai:false, checked:false, online:navigator.onLine};
 // Header buttons (no inline handlers, so the strict Content-Security-Policy can block inline script).
 // Header buttons go to their screen; on that screen already, they scroll back to its top instead of doing nothing.
@@ -278,6 +278,7 @@ async function load() {
   FAST = (await RWDB.get("kv", "fasting").catch(() => null)) ?? null;
   FAVS = (await RWDB.get("kv", "foodFavorites").catch(() => null)) ?? null;
   FMEALS = (await RWDB.get("kv", "foodMeals").catch(() => null)) ?? null;
+  MYW = (await RWDB.get("kv", "myWorkouts").catch(() => null)) ?? null;
   try { if(!coachChatBooted)await window.RWMemoryClient?.hydrate?.({localOnly:true}); } catch {}
   CHAT = (await RWDB.get("kv", coachChatKey())) || [];
   coachChatBooted=true;
@@ -2282,7 +2283,7 @@ function render() {
     if(cardioCompletion&&!ownsCardioCompletion(cardioCompletion,ACTIVE))cardioCompletion=null;
   }
   if (appLoaded && !ACTIVE) guide.pruneSetFeedbackDrafts?.();
-  const r = route(); const tabMap = {fitnesstests:"train",body:"progress", pause:"more", owner:"more", share:"more", train:"train", history:"progress", session:"progress", checkin:"progress", verdict:"progress", photos:"progress", review:"progress", plan:"train", planstudio:"train", planimport:"train", build:"train", balance:"train", edit:"train", camera:"train", tools:"train"};
+  const r = route(); const tabMap = {fitnesstests:"train",body:"progress", pause:"more", owner:"more", share:"more", train:"train", history:"progress", session:"progress", checkin:"progress", verdict:"progress", photos:"progress", review:"progress", plan:"train", planstudio:"train", planimport:"train", build:"train", myworkout:"train", balance:"train", edit:"train", camera:"train", tools:"train"};
   const TABS = tabList();
   // Coach isn't one of the tabs (it opens from anywhere), so no tab claims it.
   const active = TABS.some(t => t[0] === r) ? r : r === "coach" ? "" : tabMap[r] || "more";
@@ -5208,7 +5209,15 @@ VIEWS.train = () => {
   const A = ACTIVE;
   if (!A) {
     const p = prog(); const wk = curWeek(); const b = p && blockFor(p, wk);
-    return `<div class="stack train-ready"><h1>Train</h1>
+    // Two tabs keep the two ways to train apart: the plan (yours or Coach-built) and workouts you build yourself.
+    const mine = routeArg() === "mine" && !!window.RWMyWorkouts;
+    const tabs = window.RWMyWorkouts ? `<nav class="train-tabs" aria-label="Ways to train">
+      <a class="train-tab ${mine?"":"on"}" href="#train" ${mine?"":'aria-current="page"'}>My plan</a>
+      <a class="train-tab ${mine?"on":""}" href="#train/mine" ${mine?'aria-current="page"':""}>My workouts</a></nav>` : "";
+    if (mine) return `<div class="stack train-ready"><h1>Train</h1>${tabs}
+    ${myWorkoutsSection()}
+    <div class="row train-tools"><button class="btn" data-act="startEmpty">${ic("plus",18)} Blank workout</button>${SESS.length ? '<a class="btn" href="#history">Repeat a past session</a>' : ""}<a class="btn" href="#tools">${ic("calc",18)} Plates</a></div></div>`;
+    return `<div class="stack train-ready"><h1>Train</h1>${tabs}
     ${b ? `<section class="card train-schedule" aria-label="Workout schedule"><div class="row between"><h2>Week ${wk} sessions</h2><a class="btn sm ghost" href="#plan">Full plan & switch</a></div><div class="list">${b.days.slice().sort((a,c) => (a.dow+6)%7 - (c.dow+6)%7).map(d => `<button class="li train-session" data-act="startDay" data-dow="${d.dow}" data-wk="${wk}"><span class="tag">${DOW[d.dow]}</span><span class="grow"><b>${esc(d.name)}</b><span class="small mute">${(n => `${n} exercise${n === 1 ? "" : "s"}`)(d.items.filter(i => i.kind !== "warmup").length)} · about ${estMinutes(d)} min</span></span>${ic("play",18)}</button>`).join("")}</div></section>`
     : `<section class="card train-schedule"><h2>No active plan</h2><p class="mute">Start a workout or choose a plan.</p><a class="btn" href="#plan">View plans</a></section>`}
     <div class="row train-tools"><button class="btn pri" data-act="startEmpty">${ic("plus",18)} Blank workout</button><button class="btn" data-act="todayWorkout">Workout for today</button><a class="btn" href="#build">New plan</a>${SESS.length ? '<a class="btn" href="#history">Repeat a past session</a>' : ""}<a class="btn" href="#tools">${ic("calc",18)} Plates</a></div></div>`;
@@ -11707,11 +11716,141 @@ VIEWS.history.after = () => {
   };
   renderResults();
 };
+// ---- My workouts: build your own workout once, start it any time (like Strong's templates) ----
+const MYW_KNOWN = id => !!EX.find(x => x.id === id);
+const mywList = () => window.RWMyWorkouts ? RWMyWorkouts.ordered(MYW) : [];
+function mywUsedLabel(w){
+  if(!w.lastUsed)return "Not done yet";
+  const days=Math.floor((Date.now()-w.lastUsed)/864e5);
+  return days<=0?"Done today":days===1?"Done yesterday":`Done ${fmtDate(w.lastUsed)}`;
+}
+function myWorkoutsSection(){
+  if(!window.RWMyWorkouts)return "";
+  const list=mywList();
+  return `<section class="card my-workouts stack" aria-labelledby="mywHead">
+    <div class="row between"><h2 id="mywHead">Saved workouts</h2><a class="btn sm pri" href="#myworkout/new">${ic("plus",16)} New workout</a></div>
+    ${list.length?`<div class="list myw-list">${list.map(w=>`<div class="li myw-item">
+      <a class="grow myw-open" href="#myworkout/${esc(w.id)}" aria-label="Edit ${esc(w.name)}"><b>${esc(w.name)}</b><span class="small mute">${esc(RWMyWorkouts.summary(w))} · ${esc(mywUsedLabel(w))}</span>
+      <span class="small mute myw-names">${esc(w.exercises.slice(0,4).map(e=>exOf(e.exId).n).join(", "))}${w.exercises.length>4?"…":""}</span></a>
+      <button class="btn sm pri" data-act="myWorkoutStart" data-id="${esc(w.id)}" aria-label="Start ${esc(w.name)}">Start</button></div>`).join("")}</div>`
+    :`<p class="small mute" style="margin:0">Know what you want to do? Build your own workout once: pick the exercises, sets, reps and weights, then start it any time in one tap.</p>`}
+  </section>`;
+}
+async function saveMyWorkouts(change){
+  let result=null;
+  const next=await RWDB.updateMyWorkouts(cur=>{result=change(cur);return result.ok?result.value:cur;});
+  if(result?.ok)MYW=next;
+  return result;
+}
+// A saved workout becomes a running session: its rows are the planned sets, with weights and reps filled in.
+function myWorkoutDraft(w){
+  const units=S.settings.units;
+  return {id:uid(), name:w.name, start:Date.now(), swaps:[], fromMyWorkout:w.id, workoutNote:w.note||undefined,
+    exercises:w.exercises.map(item=>{
+      const e=makeExercise({exId:item.exId, sets:item.rows.length, reps:"", rest:item.rest});
+      if(e.kind==="strength"&&!e.timed&&!e.sides&&!e.assisted)
+        e.sets=item.rows.map(row=>({id:uid(), t:row.t, w:row.w, u:units, r:row.r, rpe:"", min:"", dist:"", done:false}));
+      if(item.note)e.note=item.note;
+      return e;
+    })};
+}
+async function startMyWorkout(id){
+  const w=mywList().find(x=>x.id===id);
+  if(!w)return toast("That workout isn’t here any more.");
+  if(ACTIVE)return toast("Finish or discard the workout in progress first.");
+  const draft=myWorkoutDraft(w);
+  if(!draft.exercises.length)return toast("Add an exercise to this workout first.");
+  const started=await persistManualWorkoutStart(draft);
+  if(started!==false){try{await saveMyWorkouts(cur=>({ok:true,value:RWMyWorkouts.markUsed(cur,id)}));}catch{}}
+}
+// Builder state lives here while the screen is open; Save writes it.
+let mywDraft=null;
+function mywLoadDraft(){
+  const id=routeArg();
+  if(mywDraft&&mywDraft.key===id)return mywDraft;
+  const saved=id&&id!=="new"?mywList().find(w=>w.id===id):null;
+  mywDraft={key:id, id:saved?.id||"", name:saved?.name||"", note:saved?.note||"", exercises:saved?JSON.parse(JSON.stringify(saved.exercises)):[], dirty:false};
+  if(id==="new"&&window.__mywSeed){Object.assign(mywDraft,window.__mywSeed);window.__mywSeed=null;}
+  return mywDraft;
+}
+VIEWS.myworkout = () => {
+  if(!window.RWMyWorkouts)return `<div class="stack"><h1>My workouts</h1><p class="mute">Reload BeyondRep to build your own workouts.</p></div>`;
+  const d=mywLoadDraft(), units=S.settings.units, exists=!!d.id, last=d.exercises.length-1;
+  const rowHtml=(ei,ri,row,kind)=>`<div class="row myw-set" data-ei="${ei}" data-ri="${ri}">
+    <button type="button" class="btn sm myw-kind ${row.t==="w"?"warm":""}" data-wb="kind" aria-label="Set ${ri+1}: ${row.t==="w"?"warm-up set, tap for a working set":"working set, tap for a warm-up set"}">${row.t==="w"?"W":ri+1-d.exercises[ei].rows.slice(0,ri).filter(r=>r.t==="w").length}</button>
+    ${kind==="strength"?`<span class="myw-field"><input inputmode="decimal" data-wb="w" value="${esc(row.w)}" placeholder="${esc(units)}" aria-label="Weight for set ${ri+1} of ${esc(exOf(d.exercises[ei].exId).n)}" autocomplete="off"></span>
+    <span class="mute" aria-hidden="true">×</span>`:""}
+    <span class="myw-field"><input inputmode="numeric" data-wb="r" value="${esc(row.r)}" placeholder="${kind==="strength"?"reps":"min"}" aria-label="${kind==="strength"?"Reps":"Minutes"} for set ${ri+1} of ${esc(exOf(d.exercises[ei].exId).n)}" autocomplete="off"></span>
+    <button type="button" class="btn sm ghost" data-wb="delSet" aria-label="Remove set ${ri+1}" ${d.exercises[ei].rows.length<2?"disabled":""}><span aria-hidden="true">✕</span></button></div>`;
+  return `<div class="stack myw-builder">
+    <a class="btn sm ghost" href="#train/mine">${ic("chev",16)} My workouts</a>
+    <h1>${exists?"Edit workout":"New workout"}</h1>
+    <label class="f">Workout name<input id="mywName" maxlength="${RWMyWorkouts.NAME_MAX}" value="${esc(d.name)}" placeholder="Push day, Upper A, Leg day…" autocomplete="off"></label>
+    <label class="f">Notes (optional)<input id="mywNote" maxlength="300" value="${esc(d.note)}" placeholder="Anything to remember for this workout" autocomplete="off"></label>
+    ${d.exercises.map((item,ei)=>{const x=exOf(item.exId), kind=kindOf(x);return `<section class="card stack myw-ex" data-ei="${ei}" aria-label="${esc(x.n)}">
+      <div class="row between"><h2 class="myw-ex-name">${esc(x.n)}</h2><div class="row">
+        <button type="button" class="btn sm" data-wb="up" aria-label="Move ${esc(x.n)} up" ${ei===0?"disabled":""}>↑</button>
+        <button type="button" class="btn sm" data-wb="down" aria-label="Move ${esc(x.n)} down" ${ei===last?"disabled":""}>↓</button>
+        <button type="button" class="btn sm ghost" data-wb="delEx" aria-label="Remove ${esc(x.n)}"><span aria-hidden="true">✕</span></button></div></div>
+      <div class="stack myw-sets">${item.rows.map((row,ri)=>rowHtml(ei,ri,row,kind)).join("")}</div>
+      <div class="row wrap"><button type="button" class="btn sm" data-wb="addSet">${ic("plus",14)} Add set</button>
+        <label class="row myw-rest">Rest<select data-wb="rest" aria-label="Rest between sets for ${esc(x.n)}">${[0,30,45,60,90,120,150,180,240,300].map(v=>`<option value="${v}" ${Number(item.rest)===v?"selected":""}>${v?v<60?v+" s":(v%60?(v/60).toFixed(1):v/60)+" min":"Off"}</option>`).join("")}</select></label></div>
+    </section>`;}).join("")}
+    <button type="button" class="btn myw-add" data-wb="addEx">${ic("plus",18)} Add exercises</button>
+    <div class="row wrap myw-actions">
+      <button type="button" class="btn pri" data-wb="save">Save workout</button>
+      ${exists?`<button type="button" class="btn" data-wb="saveStart">Save and start</button><button type="button" class="btn ghost" data-wb="dup">Duplicate</button><button type="button" class="btn ghost" data-wb="del">Delete</button>`:`<button type="button" class="btn" data-wb="saveStart">Save and start</button>`}
+    </div>
+  </div>`;
+};
+VIEWS.myworkout.after = () => {
+  const root=$(".myw-builder"); if(!root||!mywDraft)return;
+  const d=mywDraft;
+  const pullFields=()=>{
+    d.name=$("#mywName",root)?.value||""; d.note=$("#mywNote",root)?.value||"";
+    for(const inp of root.querySelectorAll(".myw-set input")){const row=inp.closest(".myw-set"), ei=+row.dataset.ei, ri=+row.dataset.ri, r=d.exercises[ei]?.rows[ri];if(r)r[inp.dataset.wb]=inp.value.trim();}
+  };
+  const redraw=()=>{pullFields();d.dirty=true;render();};
+  root.addEventListener("input",()=>{d.dirty=true;});
+  root.addEventListener("change",e=>{const t=e.target;if(t.dataset?.wb==="rest"){const ei=+t.closest(".myw-ex").dataset.ei;d.exercises[ei].rest=Number(t.value);d.dirty=true;}});
+  const persist=async()=>{
+    pullFields();
+    let r;
+    try{r=await saveMyWorkouts(cur=>RWMyWorkouts.save(cur,{id:d.id||undefined,name:d.name,note:d.note,exercises:d.exercises},{known:MYW_KNOWN}));}
+    catch{toast("Couldn’t save this workout. Try again.");return null;}
+    if(!r?.ok){toast({name:"Give the workout a name.",empty:"Add at least one exercise.",duplicate:"You already have a workout with that name.",full:"That’s the most workouts you can save.",long:"That’s the most exercises one workout can hold."}[r?.reason]||"Nothing was saved.");return null;}
+    d.id=r.id;d.key=r.id;d.dirty=false;
+    return r.id;
+  };
+  root.addEventListener("click",async e=>{
+    const b=e.target.closest("[data-wb]"); if(!b||b.tagName==="SELECT"||b.tagName==="INPUT")return;
+    const act=b.dataset.wb, exEl=b.closest(".myw-ex"), ei=exEl?+exEl.dataset.ei:-1, setEl=b.closest(".myw-set"), ri=setEl?+setEl.dataset.ri:-1;
+    if(act==="addEx"){pullFields();
+      return pickExercise("Add exercise",{},id=>{const x=exOf(id);d.exercises.push({exId:x.id,rest:S.settings.restDefault??90,note:"",rows:[{t:"n",w:"",r:""},{t:"n",w:"",r:""},{t:"n",w:"",r:""}]});d.dirty=true;closeSheet();render();
+        requestAnimationFrame(()=>$(`.myw-ex[data-ei="${d.exercises.length-1}"]`)?.scrollIntoView({block:"center"}));});}
+    if(act==="up"||act==="down"){pullFields();const j=ei+(act==="up"?-1:1);if(j<0||j>=d.exercises.length)return;[d.exercises[ei],d.exercises[j]]=[d.exercises[j],d.exercises[ei]];d.dirty=true;return render();}
+    if(act==="delEx"){pullFields();d.exercises.splice(ei,1);return redraw();}
+    if(act==="addSet"){pullFields();const rows=d.exercises[ei].rows, prev=rows.filter(r=>r.t!=="w"&&(r.w||r.r)).at(-1)||rows.filter(r=>r.w||r.r).at(-1)||{};rows.push({t:"n",w:prev.w||"",r:prev.r||""});return redraw();}
+    if(act==="delSet"){pullFields();const rows=d.exercises[ei].rows;if(rows.length>1)rows.splice(ri,1);return redraw();}
+    if(act==="kind"){pullFields();const r=d.exercises[ei].rows[ri];r.t=r.t==="w"?"n":"w";return redraw();}
+    if(act==="save"){const id=await persist();if(id){toast(`Saved ${d.name.trim()}`);mywDraft=null;location.hash="#train/mine";}return;}
+    if(act==="saveStart"){const id=await persist();if(id){mywDraft=null;await startMyWorkout(id);}return;}
+    if(act==="dup"){if(d.dirty&&!await persist())return;const r=await saveMyWorkouts(cur=>RWMyWorkouts.duplicate(cur,d.id));if(r?.ok){toast("Duplicated");mywDraft=null;location.hash=`#myworkout/${r.id}`;}return;}
+    if(act==="del"){
+      const name=d.name.trim()||"this workout";
+      const dialog=sheet(`<h3>Delete ${esc(name)}?</h3><p>Your past workouts stay in History. This only removes the saved workout.</p><div class="row"><button class="btn" data-act="close">Cancel</button><button class="btn pri" id="mywDeleteConfirm">Delete workout</button></div>`);
+      const yes=dialog.querySelector("#mywDeleteConfirm");
+      yes.onclick=async()=>{yes.disabled=true;const r=await saveMyWorkouts(cur=>RWMyWorkouts.remove(cur,d.id)).catch(()=>null);
+        if(r?.ok){closeSheet();toast(`Deleted ${name}`);mywDraft=null;location.hash="#train/mine";}else{yes.disabled=false;toast("Couldn’t delete it. Try again.");}};
+      return;
+    }
+  });
+};
 VIEWS.session = () => {
   const s = SESS.find(x => x.id === routeArg()); if (!s) return `<div class="stack"><h1>Workout</h1><div class="card empty"><p>This workout isn’t here. It may have been deleted or moved in another window.</p><a class="btn" href="#history">Back to history</a></div></div>`;
   const sc = sessionCategory(s);
   return `<div class="stack session-detail"><a class="btn sm ghost session-back" href="#history">${ic("chev",16)} Back to history</a><header class="fp-sess"${sc && !fpLowData() ? ` style="--photo:${FP_PHOTOS[sc]}"` : ""}><span class="tag">${esc(fmtDate(workoutCivilDate(s)))}</span><h1>${esc(s.name)}</h1></header>
-  <div class="session-actions"><button class="btn pri" data-act="repeat" data-id="${esc(s.id)}">Repeat this session</button><button class="btn" data-act="copyText" data-id="${esc(s.id)}">Share workout</button>${s.exercises.length ? '<button class="btn ghost" id="sessionJump">View exercise log</button>' : ""}</div>
+  <div class="session-actions"><button class="btn pri" data-act="repeat" data-id="${esc(s.id)}">Repeat this session</button>${window.RWMyWorkouts&&s.exercises.length?`<button class="btn" data-act="myWorkoutFromSession" data-id="${esc(s.id)}">Save as my workout</button>`:""}<button class="btn" data-act="copyText" data-id="${esc(s.id)}">Share workout</button>${s.exercises.length ? '<button class="btn ghost" id="sessionJump">View exercise log</button>' : ""}</div>
   ${s.completionOnly ? "" : `<div class="fp-tiles" style="margin-top:0"><div class="fp-tile">${ic("timer",20)}<b>${s.end > s.start ? workoutDuration(s.end - s.start) : "—"}</b><span>Duration</span></div>${workoutEntryTiles(s,true)}<div class="fp-tile">${ic("trend",20)}<b>${Math.round(sessionStrengthVolumeLb(s) * (S.settings.units === "kg" ? KG : 1)).toLocaleString()}<small> ${esc(S.settings.units)}</small></b><span>Volume</span></div></div>`}${s.completionOnly ? `<p class="mute" style="margin:0">${s.end > s.start ? workoutDuration(s.end - s.start) + " total · " : ""}Completion only</p>` : ""}
   ${(s.prs || []).length ? `<div class="card">${s.prs.map(x => `<div class="li"><span class="tag gold">PR</span><span class="grow"><b>${esc(x.name)}</b><span class="small mute">${esc(x.text)}</span></span></div>`).join("")}</div>` : ""}
   ${(window.RWWorkoutPhases?.historySummary(s)||[]).length ? `<div class="card"><h3>Preparation and recovery</h3>${RWWorkoutPhases.historySummary(s).map(line=>`<p class="small">${esc(line)}</p>`).join("")}</div>` : ""}
@@ -16368,7 +16507,7 @@ async function buildDeviceBackup(at=Date.now()) {
 }
 // Saved lists restored only onto a device that has none yet (a new install or another device), so a restore never
 // mixes two Coach conversations or two reminder schedules.
-const BACKUP_DEVICE_LISTS=["chat","workoutReminders","bodyReminder","hydration","fasting","foodFavorites","foodMeals"];
+const BACKUP_DEVICE_LISTS=["chat","workoutReminders","bodyReminder","hydration","fasting","foodFavorites","foodMeals","myWorkouts"];
 const emptyDeviceValue=value=>value==null||(Array.isArray(value)&&!value.length);
 async function backupDeviceLists(backup){
   const out=[];
@@ -16498,7 +16637,7 @@ async function restoreBackup(d, preferences, mealMerges=[]) {
     if(item.key==="workoutReminderPresets")workoutReminderPresets=item.next;
   }
   next.body = bodyResult.records;
-  for(const item of deviceLists){if(item.key==="chat"&&coachChatKey()==="chat")CHAT=item.value;if(item.key==="workoutReminders")workoutReminders=item.value;if(item.key==="bodyReminder")bodyReminder=item.value;if(item.key==="hydration")WATER=item.value;if(item.key==="fasting")FAST=item.value;if(item.key==="foodFavorites")FAVS=item.value;if(item.key==="foodMeals")FMEALS=item.value;}
+  for(const item of deviceLists){if(item.key==="chat"&&coachChatKey()==="chat")CHAT=item.value;if(item.key==="workoutReminders")workoutReminders=item.value;if(item.key==="bodyReminder")bodyReminder=item.value;if(item.key==="hydration")WATER=item.value;if(item.key==="fasting")FAST=item.value;if(item.key==="foodFavorites")FAVS=item.value;if(item.key==="foodMeals")FMEALS=item.value;if(item.key==="myWorkouts")MYW=item.value;}
   Object.assign(S,next);
   for (const [id,program] of programs) PROGS[id] = program;
   for (const exercise of S.customEx) registerEx(exercise);
@@ -35758,6 +35897,10 @@ document.addEventListener("click", async e => {
     case "moveEx": { const j = ei + +b.dataset.d; if (j >= 0 && j < A.exercises.length) [A.exercises[ei], A.exercises[j]] = [A.exercises[j], A.exercises[ei]]; await saveActive(); closeSheet(); render(); break; }
     case "superset": { const e2 = A.exercises[ei]; if (e2.group) { const g = e2.group; A.exercises.forEach(x => { if (x.group === g) x.group = ""; }); } else { const nx = A.exercises[ei + 1]; if (!nx) { toast("No exercise after this one"); break; } const used = new Set(A.exercises.map(x => x.group).filter(Boolean)); const g = nx.group || ["A","B","C","D","E"].find(l => !used.has(l)); e2.group = g; nx.group = g; } await saveActive(); closeSheet(); render(); break; }
     case "rmEx": { const [rm] = A.exercises.splice(ei, 1); await saveActive(); closeSheet(); render(); toast(`Removed ${rm.name}`, async () => { A.exercises.splice(ei, 0, rm); await saveActive(); render(); }); break; }
+    case "myWorkoutStart": await startMyWorkout(b.dataset.id); break;
+    case "myWorkoutFromSession": { const sess=SESS.find(x=>x.id===b.dataset.id); if(!sess||!window.RWMyWorkouts)break;
+      const seed=RWMyWorkouts.fromSession(sess); if(!seed.exercises.length){toast("Nothing was logged in this session to save.");break;}
+      window.__mywSeed=seed; mywDraft=null; location.hash="#myworkout/new"; break; }
     case "addEx": pickExercise("Add exercise", {}, async id => { const e=newManualExercise(id); A.exercises.push(e); await saveActive(); render(); }); break;
     case "addToActive": { const profile = trainingProfile();
       if (profile.activityRules.some(rule=>rule.onlyActivities || rule.excludedActivities.length) &&
