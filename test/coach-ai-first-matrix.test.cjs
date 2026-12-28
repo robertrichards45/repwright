@@ -17,7 +17,8 @@ test("AI-first fallback: deterministic parsers never block unrecognized natural 
   // Ensure compound clauses fall through to coachCloudInstead when local parsers cannot handle them
   assert.match(appJs, /if\(!handled&&cloudCoachUsable\(\)&&!coachCapture\)handled=await coachCloudInstead\(clause\)/);
   // Ensure typed and voice Coach share coachExecuteUnifiedTool
-  assert.match(appJs, /onUnifiedTool:\s*async \(name, args, meta\) => \{[\s\S]{0,500}?return await coachExecuteUnifiedTool\(name, args\)/);
+  assert.match(appJs, /onUnifiedTool:\s*async \(name, args, meta\) => \{[\s\S]{0,500}?return await coachExecuteAgreed\(name, args, meta\?\.talk\)/);
+  assert.match(appJs, /async function coachExecuteAgreed\([\s\S]{0,500}?await coachExecuteUnifiedTool\(name,args\)/);
   assert.match(appJs, /const r=await coachExecuteUnifiedTool\(c\.tool,c\)/);
 });
 

@@ -96,7 +96,7 @@ test("beyondrep_reminders refuses false success when IndexedDB readback fails or
 
 test("online bulk removal reaches AI Coach and Live Voice onUnifiedTool classifies recovery modes", () => {
   assert.match(appJs, /const bulk=!cloudCoachUsable\(\)&&RWCoachActions\.parseBulkRemoval\(q\);/);
-  assert.match(appJs, /recovery:\s*"needs_user_input"/);
-  assert.match(appJs, /"safety_refusal"/);
-  assert.match(appJs, /"recoverable_tool_error"/);
+  // The release decides recovery with coachCanRecover (replacing #1231's recovery labels): safety holds and questions
+  // for the athlete are final, everything else Coach may correct.
+  assert.match(appJs, /function coachCanRecover\(r\)\{\s*return !!r&&r\.ok===false&&!r\.pending&&!r\.question&&!r\.needsInput&&!r\.saved&&!r\.partial&&r\.refused!=="safety"/);
 });

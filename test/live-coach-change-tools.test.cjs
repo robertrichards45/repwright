@@ -139,7 +139,14 @@ test("Live Coach sends the complete bounded context including late safety and re
   const context="x".repeat(23000)+"\nRestriction and pending review: do not apply until approved.";
   const session=await sessionFor({context,unifiedTools:true});
   assert(session.instructions.includes(context));
-  let called=false;
-  await assert.rejects(startCoachCall({name:"openai",key:"fixture"},{sdp:offer,context:"x".repeat(45000)},async()=>{called=true;return new Response(answer);}),/too large/i);
-  assert.equal(called,false);
+  // A very long history no longer refuses the call (owner bug: a long history couldn't start Live Coach). The app sends
+  // safety, pending reviews and conversation state first, so fitting keeps the start and points Coach to beyondrep_read.
+  const long="Restriction and pending review: do not apply until approved.\n"+Array.from({length:3000},(_,i)=>"session "+i+" "+"x".repeat(20)).join("\n");
+  const fitted=await sessionFor({context:long,unifiedTools:true});
+  assert(fitted.instructions.includes("Restriction and pending review: do not apply until approved."));
+  assert.match(fitted.instructions,/Shortened to fit: use beyondrep_read/);
+  const app=require("node:fs").readFileSync(require.resolve("../public/app.js"),"utf8");
+  const voice=app.slice(app.indexOf("function coachVoiceSystem("),app.indexOf("\n}\n",app.indexOf("function coachVoiceSystem(")));
+  const facts=voice.match(/const facts = \[([^\]]*)\]/)[1].split(",").map(x=>x.trim());
+  assert.ok(facts.indexOf("state")<facts.indexOf("logged") && facts.indexOf("state")<facts.indexOf("context.slice(0"), facts.join(","));
 });

@@ -1247,7 +1247,7 @@ test('coachRunToolAction performs one bounded AI self-repair on recoverable tool
     coachSystem: () => 'system',
     aiCall: async ({ messages }) => {
       aiCalls++;
-      assert.match(messages.at(-1).content, /was refused: No active workout/);
+      assert.match(messages.at(-1).content, /refused[^]*No active workout/); // release wording: "that call was refused and nothing changed for it: …"
       return { text: '```beyondrep-tools\n[{"tool":"plan_edit","scope":"week","days":[{"day":"Saturday","name":"Cardio"}]}]\n```' };
     },
     coachExtractTools: text => {
@@ -1261,6 +1261,8 @@ test('coachRunToolAction performs one bounded AI self-repair on recoverable tool
       return { ok: true, saved: false, pending: true, text: 'Prepared plan edit review.' };
     },
     coachPost: async (_q, text) => posted.push(text),
+    // Queue and request-log state the release's runner reads (no queue is running in this test).
+    coachToolQueue: null, coachRequestLog: null, COACH_STEP_LABELS: {}, coachCallRunning: null, render: () => {}, route: () => 'coach', coachToolsFromChangeBlock: () => null, coachReadTools: async () => '', coachAnalyzeWrites: () => false, coachBusy: false,
   });
   vm.runInContext(app.slice(start, end), ctx);
 
@@ -1306,13 +1308,13 @@ test('long typed and voice read results keep full-source totals and only whole d
   vm.runInContext(source,ctx);
   const typed=await ctx.coachReadTools([{tool:"read",name:"nutrition"}]);
   const result=JSON.parse(typed.slice(typed.indexOf(": ")+2));
-  assert.equal(result.partialRead,true);
-  assert.equal(result.data.totals.cal,6750);
-  assert.equal(result.data.entryCount,75);
-  assert.equal(result.data.omittedEntries,15);
+  // The release's fitJson keeps summary fields and whole entries and says how many were left out.
   assert(result.omitted>0);
-  assert.deepEqual(result.data.entries,records.slice(0,result.data.entries.length));
-  assert(typed.length<5050);
+  assert.equal(result.totals.cal,6750);
+  assert.equal(result.entryCount,75);
+  assert.equal(result.omittedEntries,15);
+  assert.deepEqual(result.entries,records.slice(0,result.entries.length));
+  assert(typed.length<9100); // one read may use up to 9,000 characters of the release's 12,000-character message (COACH_LIMITS)
   vm.runInContext(app.slice(app.indexOf("async function coachExecuteUnifiedTool("),app.indexOf("const COACH_READS")),ctx);
   const receipt=await ctx.coachExecuteUnifiedTool("beyondrep_read",{kind:"nutrition",date:"today"});
   assert.equal(receipt.ok,true);
@@ -1320,13 +1322,13 @@ test('long typed and voice read results keep full-source totals and only whole d
   const voiceText=receipt.text;
   const voice=JSON.parse(voiceText);
   assert(voiceText.length<=4500); // whole records up to the rich-read size (#1280)
-  assert.equal(voice.data.totals.protein,750);
-  assert.equal(voice.data.dailyTargets.cal,2300);
-  assert(voice.data.entries.length>0);
-  const history=JSON.parse(ctx.coachFormatReadData(records,1800));
-  assert(history.partialRead);
-  assert.equal(history.data.length+history.omitted,60);
-  assert.equal(ctx.coachFormatReadData({count:2},1800),'{"count":2}');
+  assert.equal(voice.totals.protein,750);
+  assert.equal(voice.dailyTargets.cal,2300);
+  assert(voice.entries.length>0);
+  const U=require("../public/coach-unified-tools");
+  const history=JSON.parse(U.fitJson({sessions:records},1800));
+  assert.equal(history.sessions.length+history.omitted,60);
+  assert.equal(U.fitJson({count:2},1800),'{"count":2}');
   ctx.COACH_READS.nutrition=()=>({error:"Nutrition is turned off in Settings"});
   const refused=await ctx.coachExecuteUnifiedTool("beyondrep_read",{kind:"nutrition",date:"today"});
   assert.equal(refused.ok,false);
@@ -1453,42 +1455,35 @@ test('estimated maximum covers older records but never compares assisted or inco
 });
 
 test("a combined history, plan and nutrition read fits a full Coach request with complete non-ASCII records",async()=>{
+  // Release sizing (COACH_LIMITS): the reads of one turn share one message, each a whole JSON record with a count of
+  // what was left out. (#1242 checked the same with its own request packer, which the release replaced.)
+  const U=require("../public/coach-unified-tools");
   const getRecords=source=>({source,total:150,reportedWarning:true,rows:Array.from({length:150},(_,i)=>({
     id:i,name:"Session 🏋🏽 · 早上 "+i+" — "+'é'.repeat(24),amount:10+i
   }))});
   const names=["history","plan","nutrition"];
-  const ctx=readHarness({COACH_READS:Object.fromEntries(names.map(k=>[k,()=>getRecords(k)]))});
-  vm.runInContext(app.slice(app.indexOf("function coachWireSize("),app.indexOf("function coachSystem(")),ctx);
+  const ctx=readHarness({window:{RWCoachUnifiedTools:U},COACH_READS:Object.fromEntries(names.map(k=>[k,()=>getRecords(k)]))});
   vm.runInContext(app.slice(app.indexOf("async function coachReadTools("),app.indexOf("async function coachToolFoodLog(")),ctx);
   const data=await ctx.coachReadTools(names.map(kind=>({tool:"read",kind})));
-  const question="Use all three records to adjust my training on my work days.";
-  const body={task:"coach",unifiedTools:true,system:"s".repeat(25998),messages:[
-    {role:"user",content:question},{role:"assistant",content:"Tool calls "+ "t".repeat(800)},
-    {role:"user",content:"APP DATA\n"+data}]};
-  const bounded=ctx.coachBoundRequest(body);
-  assert(ctx.coachWireSize(bounded)<=38000);
-  assert.equal(bounded.messages[0].content,question);
+  assert(data.length<=U.COACH_LIMITS.message, "fits one message the server accepts whole");
   const lines=data.split("\n");
   assert.equal(lines.length,3);
   for(const [i,line] of lines.entries()){
     const parsed=JSON.parse(line.slice(line.indexOf(": ")+2));
-    assert.equal(parsed.partialRead,true);
-    assert.equal(parsed.data.source,names[i]);
-    assert.equal(parsed.data.total,150);
-    assert.equal(parsed.data.reportedWarning,true);
-    assert(parsed.data.rows.length>0);
-    assert.deepEqual(parsed.data.rows,getRecords(names[i]).rows.slice(0,parsed.data.rows.length));
-    assert.equal(parsed.data.rows.length+parsed.omitted,150);
+    assert.equal(parsed.source,names[i]);
+    assert.equal(parsed.total,150);
+    assert.equal(parsed.reportedWarning,true);
+    assert(parsed.rows.length>0);
+    assert.deepEqual(parsed.rows,getRecords(names[i]).rows.slice(0,parsed.rows.length));
+    assert.equal(parsed.rows.length+parsed.omitted,150);
   }
 });
 
 test("a partial history cannot present nonconsecutive sessions as the most recent pair",()=>{
-  const ctx=readHarness({});
-  vm.runInContext(app.slice(app.indexOf("async function coachReadTools("),app.indexOf("async function coachToolFoodLog(")),ctx);
+  const U=require("../public/coach-unified-tools");
   const input={sessions:[{id:"latest"},{id:"middle",sets:"9x10 ".repeat(1000)},{id:"oldest"}],bestEstMax:245};
-  const r=JSON.parse(ctx.coachFormatReadData(input,500));
-  assert.equal(r.partialRead,true);
+  const r=JSON.parse(U.fitJson(input,500));
   assert.equal(r.omitted,2);
-  assert.deepEqual(r.data.sessions,[{id:"latest"}]);
-  assert.equal(r.data.bestEstMax,245);
+  assert.deepEqual(r.sessions,[{id:"latest"}]);
+  assert.equal(r.bestEstMax,245);
 });

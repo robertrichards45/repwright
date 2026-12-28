@@ -87,7 +87,7 @@ test("logging and moving food use the person's meals: the logged food is filed u
 
 function repairHarness(aiReply, {cloud = true} = {}) {
   const posts = [], ran = [], prompts = [];
-  const ctx = {CHAT:[{role:"user", content:"Make my second bench set 5 reps"}, {role:"assistant", content:"On it."}], coachToolRun:null,
+  const ctx = {CHAT:[{role:"user", content:"Make my second bench set 5 reps"}, {role:"assistant", content:"On it."}], coachToolRun:null, coachCapture:null, coachAskingQ:null, pendingCoachChange:() => null,
     cloudCoachUsable:() => cloud, coachSystem:() => "SYSTEM", coachPost:async (_, t) => { posts.push(t); },
     aiCall:async req => { prompts.push(req.messages.at(-1).content); return {text:aiReply}; },
     coachVisibleReply:t => String(t).replace(/```[\s\S]*?```/g, "").trim(),

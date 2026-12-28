@@ -66,13 +66,17 @@ test("durable coachToolQueue persists unfinished steps, drops expired queues, an
   assert.equal(store.has("rw_coach_tool_queue_v1"), false);
 });
 
-test("Live Voice Coach runChangeTool enforces both consecutive (2) and per-turn (3) recovery budgets and tracks unified pendingToolReview", () => {
+test("Live Voice Coach runChangeTool bounds tool recovery per thing said and tracks unified pendingToolReview", () => {
+  // #1231's consecutive/per-turn budgets became the release's single per-utterance budget: at most two corrected
+  // tries for one thing the athlete said, then Coach stops and explains. Safety holds, questions for the athlete and
+  // unverified saves are never retried.
   assert.match(liveJs, /if\(result\?\.pending===true&&data\.name!=="beyondrep_problem_report"&&result\?\.screenOwned!==true\)\{current\.pendingToolReview=true;/);
-  assert.match(liveJs, /current\.toolRecoveryStreak\s*=\s*\(current\.toolRecoveryStreak\s*\|\|\s*0\)\s*\+\s*1/);
-  assert.match(liveJs, /current\.turnRecoveryTotal\s*=\s*\(current\.turnRecoveryTotal\s*\|\|\s*0\)\s*\+\s*1/);
-  assert.match(liveJs, /if \(current\.toolRecoveryStreak <= 2 && current\.turnRecoveryTotal <= 3\)/);
-  assert.match(liveJs, /recovery_budget_exhausted/);
-  assert.match(liveJs, /if\(data\.type === "input_audio_buffer\.committed"\) \{\s*current\.toolRecoveryStreak = 0;\s*current\.turnRecoveryTotal = 0;/);
+  assert.match(liveJs, /if \(current\.retryTurn !== turnKey\) \{ current\.retryTurn = turnKey; current\.retries = 0; \}/);
+  assert.match(liveJs, /current\.retries\+\+ < 2/);
+  assert.match(liveJs, /result\.refused !== "safety"/);
+  assert.match(liveJs, /!result\.needsInput/);
+  assert.match(liveJs, /\["unverified","timeout"\]\.includes\(result\.reason\)/);
+  assert.match(liveJs, /Stop trying\. Tell them briefly what couldn.t be done and why\./);
 });
 
 test("failure injection: beyondrep_set and beyondrep_hydration refuse false success when RWDB readback mismatches requested values", async () => {
@@ -125,7 +129,8 @@ test("online nutrition/planning parsers are gated behind !cloudCoachUsable() whi
   assert.match(appJs, /if\(hit\.action==="skip_day"&&!cloudCoachUsable\(\)\)return coachSkipDay\(q,hit\);/);
   assert.match(appJs, /if\(hit\.action==="missed"&&!cloudCoachUsable\(\)\)return coachMissedWorkout\(q\);/);
   assert.match(appJs, /if\(hit\.action==="new_split"&&!cloudCoachUsable\(\)\)return coachAsk/);
-  assert.match(appJs, /if\(await coachChangeTurn\(q,"requests"\)\)return;/);
+  // Coach-first (#1283) puts conditions before this on-device change turn; it still returns once handled.
+  assert.match(appJs, /&&await coachChangeTurn\(q,"requests"\)\)return;/);
   assert.match(appJs, /coachToolQueue=null;coachConfirmInFlight=null;[\s\S]{0,200}persistCoachToolQueue\(\);/);
 });
 

@@ -243,6 +243,9 @@ function makeupFixture() {
   const part=(a,b)=>src.slice(src.indexOf(a),src.indexOf(b,src.indexOf(a)));
   Object.assign(ctx,{S:{startDate:"2026-12-07"},trainingDate:()=>new Date(2026,11,26),
     window:{RWCoachUnifiedTools:T},trainingDay:d=>d.toISOString().slice(0,10),
+    // The release's trainer's check sits between the makeup planner and coachPlanEdit; without the builder
+    // quality module it reports nothing, but it reads the athlete's profile.
+    trainingProfile:()=>({goals:["general"],equipment:[]}),
     offerCoachChange:async(_,meta,apply)=>offered.push({...meta,apply})});
   vm.runInContext([part("const pad = n =>","const trainingDate="),part("const parseYmd =","const DOW ="),
     part("const calendarDay =","const isLift ="),part("function coachMakeupPlan(","async function coachPlanEdit("),
@@ -404,7 +407,14 @@ test("builder refuses 16 weeks under a 24-week label, duplicate weeks and change
 test("review, queue and safety context precede variable workout data and dialogue starts on a user turn",()=>{
   const app=fs.readFileSync(require.resolve("../public/app.js"),"utf8");
   const system=app.slice(app.indexOf("function coachSystem("),app.indexOf("function aiLimitsText("));
-  assert.ok(system.includes("coachConversationState()") && system.indexOf("coachConversationState()")<system.indexOf("coachWorkoutContext(p)"));
+  // The release builds the prompt from named parts and joins them in a fixed order, so check that order: conversation
+  // state (pending reviews, queue, missed-work rule) is sent before the workout day and the rest of the athlete's data.
+  assert.ok(system.includes("coachConversationState()"));
+  const order=system.match(/const sections = \[([^\]]*)\]/);
+  assert.ok(order, "coachSystem joins its data sections in a fixed order");
+  const parts=order[1].split(",").map(x=>x.trim());
+  assert.ok(parts.indexOf("state")>=0 && parts.indexOf("state")<parts.indexOf("about") && parts.indexOf("about")<parts.indexOf("logged"), parts.join(","));
+  assert.match(system, /const state = `Conversation state[^`]*coachConversationState\(\)[^`]*For missed work, use beyondrep_schedule/);
   const ctx=vm.createContext({});
   vm.runInContext(app.slice(app.indexOf("function coachRequestWindow("),app.indexOf("async function aiCall(")),ctx);
   const messages=Array.from({length:25},(_,i)=>({role:i%2?"assistant":"user",content:String(i)}));

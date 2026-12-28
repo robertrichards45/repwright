@@ -12,8 +12,51 @@
 
   const READ_KINDS = [
     "history", "exercise", "nutrition", "restaurant", "body",
-    "plan", "memory", "help", "settings", "tests", "reminders",
+    "plan", "memory", "help", "settings", "tests", "reminders", "athlete_history",
   ];
+  // What one Coach request may carry. The app fits its own request to these and the server enforces the same numbers.
+  // Until 2026-12-28 the server cut instructions at 20,000 characters while the app sent about 34,000 for an athlete
+  // with a normal history, which silently removed the tool rules, plan names and schedule at the end.
+  const COACH_LIMITS = Object.freeze({ system: 36000, message: 12000 });
+  // Rules are kept whole; data sections are taken in order of importance and cut at a line, with the cut stated.
+  function fitPrompt(rules, sections, limit = COACH_LIMITS.system) {
+    const NOTE = "\n[Shortened to fit: use beyondrep_read for the rest.]";
+    let out = rules.filter(Boolean).join("\n").slice(0, limit), short = false;
+    for (const section of sections) {
+      const text = String(section || "").trim();
+      if (!text) continue;
+      const room = limit - NOTE.length - out.length - 1;
+      if (text.length <= room) { out += "\n" + text; continue; }
+      short = true;
+      let part = "";
+      for (const line of text.split("\n")) { if (part.length + line.length + 1 > room) break; part += (part ? "\n" : "") + line; }
+      if (part) out += "\n" + part;
+    }
+    return short ? out + NOTE : out;
+  }
+  // JSON that fits and still parses: the longest list loses its last (oldest) entries, and "omitted" says how many.
+  function fitJson(value, max) {
+    let text = JSON.stringify(value) ?? "null";
+    if (text.length <= max) return text;
+    const root = Array.isArray(value) ? { items: value } : value;
+    if (!root || typeof root !== "object") return JSON.stringify(text.slice(0, Math.max(0, max - 20)));
+    const copy = JSON.parse(JSON.stringify(root)); let omitted = 0;
+    for (let i = 0; i < 2000; i++) {
+      text = JSON.stringify(omitted ? { ...copy, omitted } : copy);
+      if (text.length <= max) return text;
+      let worst = null, size = 0;
+      const walk = v => { if (!v || typeof v !== "object") return; if (Array.isArray(v) && v.length) { const n = JSON.stringify(v).length; if (n > size) { size = n; worst = v; } } Object.values(v).forEach(walk); };
+      Object.values(copy).forEach(walk);
+      if (!worst) break;
+      worst.pop(); omitted++;
+    }
+    return JSON.stringify({ error: "too much data for one read; ask for a narrower one" });
+  }
+  const SET_LIST = { type: "array", maxItems: 10, description: "Individually planned sets, in order, when they differ: ramps, pyramids, top set plus back-off, warm-up sets, drop sets, AMRAP. Leave sets out or make it the same number. A drop set follows a working set.", items: { type: "object", properties: {
+    type: { type: "string", enum: ["warmup", "working", "drop", "amrap"] }, reps: { type: "integer", description: "For amrap: the minimum." }, weight: { type: "number" }, unit: { type: "string", enum: ["lb", "kg"] },
+  }, additionalProperties: false } };
+  const GROUP = { type: "string", description: "Superset or circuit letter. Give 2 to 6 exercises on the same day the same letter and the same number of sets (rounds): 2 = superset, 3 or more = circuit or giant set. Cardio can be a station too: sets = rounds, with minutes or workSeconds for each round (jump rope, 60 s). Rest is taken once, after the last one; put it in rest there. \"none\" takes the exercise out of its group." };
+  const TEMPO = { type: "string", description: "Seconds down-pause-up-pause, e.g. 3-1-1-0; X = explosive." };
   const TIMER_ACTIONS = [
     "start_rest", "pause", "resume", "reset", "extend", "start_timed_exercise", "status",
   ];
@@ -338,12 +381,13 @@
       parameters: {
         type: "object",
         properties: {
+          agreed: { type: "string", description: "Their agreeing words, as in beyondrep_plan_edit." },
           scope: { type: "string", enum: ["today", "tomorrow", "week", "next_week", "phase", "program"], description: "Target scope: week means this week only; next_week means the following training week only. Use next_week for requests that specifically name next week." },
           programName: { type: "string", description: "Optional saved program title or participant name (e.g. \"Wife's 12-Week Strength\") when modifying a non-active saved program instead of the user's active plan." },
           programId: { type: "string", description: "Optional saved program id when targeting a specific saved program." },
           operations: {
             type: "array",
-            description: "Structured exercise/cardio operations ({op, exercise, to, sets, reps, weight, unit, rest, minutes, count, day, why}). Interval cardio goes in exactly as the person said it: rounds, workSeconds and recoverySeconds (6 rounds of 30 s hard with a 1 min break = rounds 6, workSeconds 30, recoverySeconds 60); never ask them for a total time and never substitute a default; if they didn't say the hard time, the easy time or how many rounds, ask for just what's missing. Equivalently, for explicit cardio intervals, sets is the exact number of rounds, reps is the work duration (e.g. 25 s hard), rest is the recovery seconds, count is the number of separate blocks (usually one). Do not multiply a requested round count into repeated blocks. For a total duration alone supply minutes without an invented round count or work/recovery pattern. Preserve completed rows. Reorder: {op:\"reorder\", exercise, where:\"first\"|\"last\"|\"before\"|\"after\"|\"swap\", other} (a running workout takes last, before or swap). Superset: {op:\"superset\", exercise, other, action:\"pair\"|\"unpair\"}. Every planned weight: {op:\"bulk_load\", delta (+ or -), unit, percent:true|false, kind:\"main\"|\"acc\"}. Harder or easier: {op:\"intensity\", direction:\"harder\"|\"easier\"} (one working set more or fewer per lift). Move a lift to another weekday: {op:\"move_to_day\", exercise, to:weekday, from:weekday} (from only when it is on several days; scope week, phase or program). More work for a muscle group: {op:\"emphasis\", group:\"shoulders\"|\"arms\"|\"biceps\"|\"triceps\"|\"chest\"|\"back\"|\"legs\"|\"glutes\"|\"hamstrings\"|\"quads\"|\"calves\"|\"core\", keep_length:true|false} (scope program; one more set on that group's exercises).",
+            description: "Structured exercise/cardio operations ({op, exercise, to, sets, reps, weight, unit, rest, minutes, count, day, why}). When the athlete names a day, day is required: without it the change applies to every day that has the exercise. Interval cardio goes in exactly as the person said it: rounds, workSeconds and recoverySeconds (6 rounds of 30 s hard with a 1 min break = rounds 6, workSeconds 30, recoverySeconds 60); never ask them for a total time and never substitute a default; if they didn't say the hard time, the easy time or how many rounds, ask for just what's missing. Equivalently, for explicit cardio intervals, sets is the exact number of rounds, reps is the work duration (e.g. 25 s hard), rest is the recovery seconds, count is the number of separate blocks (usually one). Do not multiply a requested round count into repeated blocks. For a total duration alone supply minutes without an invented round count or work/recovery pattern. Preserve completed rows. Reorder: {op:\"reorder\", exercise, where:\"first\"|\"last\"|\"before\"|\"after\"|\"swap\", other} (a running workout takes last, before or swap). Superset: {op:\"superset\", exercise, other, action:\"pair\"|\"unpair\"}. Every planned weight: {op:\"bulk_load\", delta (+ or -), unit, percent:true|false, kind:\"main\"|\"acc\"}. Harder or easier: {op:\"intensity\", direction:\"harder\"|\"easier\"} (one working set more or fewer per lift). Move a lift to another weekday: {op:\"move_to_day\", exercise, to:weekday, from:weekday} (from only when it is on several days; scope week, phase or program). More work for a muscle group: {op:\"emphasis\", group:\"shoulders\"|\"arms\"|\"biceps\"|\"triceps\"|\"chest\"|\"back\"|\"legs\"|\"glutes\"|\"hamstrings\"|\"quads\"|\"calves\"|\"core\", keep_length:true|false} (scope program; one more set on that group's exercises).",
             items: { type: "object" },
           },
         },
@@ -387,6 +431,7 @@
       parameters: {
         type: "object",
         properties: {
+          agreed: { type: "string", description: "Their agreeing words, as in beyondrep_plan_edit." },
           action: { type: "string", enum: ["move_day", "skip_day", "swap_days", "add_day", "rename_day", "training_days", "rest_days", "shift_days", "deload", "missed", "travel", "easier_today", "pause_program", "resume_program"], description: "missed + fromDay (the missed weekday or date) copies that work once to toDay (a day, YYYY-MM-DD or next_free), log untouched; add exercise for one movement. travel = the user is traveling (hotel versions of planned workouts, a pause, or keep the plan; the app asks). easier_today = make today easier because of poor sleep, low energy or soreness, today only and never the program (the app offers an easier planned workout, a short easy one, or rest). pause_program freezes the active program (optional notes reason); resume_program unpauses it (optional week number). For a request to remove, cancel, or skip a whole workout on today or tomorrow, use skip_day with fromDay today or tomorrow. Do not remove its exercises individually; the calendar workout and its warm-up and cooldown must go together." },
           programName: { type: "string", description: "Optional saved program title or participant name (e.g. \"Wife's 12-Week Strength\")." },
           programId: { type: "string", description: "Optional saved program id." },
@@ -422,17 +467,19 @@
       parameters: {
         type: "object",
         properties: {
+          agreed: { type: "string", description: "Only when they agreed to this exact change after you discussed it: their agreeing words, copied from their latest message. The app then saves at once with Undo. Leave out for a first request or a question." },
           scope: { type: "string", enum: ["week", "phase", "program"], description: "week = this week only (one-time), phase = the current phase, program = every week from now on. Ask the user if they didn't say." },
           week: { type: "string", description: "For scope week: \"this\" (default), \"next\" or a program week number." },
           days: {
             type: "array",
-            maxItems: 7,
-            description: "One entry per day to change.",
+            maxItems: 14,
+            description: "One entry per day to change (or per section of a day).",
             items: {
               type: "object",
               properties: {
                 day: { type: "string", description: "Weekday, today, tomorrow or a plan day's name." },
-                mode: { type: "string", enum: ["replace", "append"], description: "replace = these items are the day's complete new contents (default); append = add them after what is already there." },
+                mode: { type: "string", enum: ["replace", "append", "update"], description: "replace = these items are the day's complete new contents (default), or the section's when section is given; append = add them and keep everything that is there (with section: at the end of that part, so a warm-up goes first); update = change only the listed exercises already on that day (sets, reps, load, rest, tempo, setList, group, or to = the exercise to swap it for) and leave everything else alone." },
+                section: { type: "string", enum: ["warmup", "main", "accessory", "cardio", "cooldown"], description: "With replace: swap only this part of the day and keep the rest (an empty items list removes it). With append: where the new items go. A day may appear again for another section, or once with update and once with append." },
                 rest: { type: "boolean", description: "true = make this day a rest day (removes its workout, warm-up included)." },
                 name: { type: "string", description: "Optional day name, e.g. Cardio or Lower B." },
                 items: {
@@ -455,6 +502,8 @@
                       unit: { type: "string", enum: ["lb", "kg"] },
                       rest: { type: "integer", description: "Rest seconds between sets." },
                       note: { type: "string" },
+                      to: { type: "string", description: "Only with update: swap this exercise for another, keeping its sets, reps and rest." },
+                      group: GROUP, tempo: TEMPO, setList: SET_LIST,
                       newExercise: { type: "object", description: "Create this exercise if it isn't in the library (the user's own custom exercise).", properties: {
                         type: { type: "string", enum: ["strength", "cardio", "mobility"] }, muscle: { type: "string" }, equipment: { type: "string" },
                       }, required: ["type"], additionalProperties: false },
@@ -698,6 +747,7 @@
       parameters: {
         type: "object",
         properties: {
+          agreed: { type: "string", description: "When they accept the plan waiting for their yes: their words." },
           name: { type: "string" },
           weeks: { type: "number", description: "Total weeks, 1–52." },
           phases: { type: "array", maxItems: 8, description: "Optional named phases covering the weeks in order; days apply to every phase unless a phase lists its own days.", items: { type: "object", properties: {
@@ -708,7 +758,7 @@
             items: { type: "array", maxItems: 16, items: { type: "object", properties: {
               exercise: { type: "string" }, kind: { type: "string", enum: ["warmup", "main", "acc", "cardio", "cooldown"] },
               sets: { type: "number" }, reps: { type: "string" }, minutes: { type: "number" }, count: { type: "number" },
-              load: { type: "string" }, weight: { type: "number" }, unit: { type: "string", enum: ["lb", "kg"] }, rest: { type: "number" }, note: { type: "string" },
+              load: { type: "string" }, weight: { type: "number" }, unit: { type: "string", enum: ["lb", "kg"] }, rest: { type: "number" }, note: { type: "string" }, group: GROUP, tempo: TEMPO, setList: SET_LIST,
               newExercise: { type: "object", description: "Create this exercise if it isn't in the library.", properties: {
                 type: { type: "string", enum: ["strength", "cardio", "mobility"] }, muscle: { type: "string" }, equipment: { type: "string" },
               }, required: ["type"], additionalProperties: false },
@@ -817,6 +867,8 @@
     return args;
   }
 
+  // A coach_analyze call records a decision only when it carries one; an empty form is a plain read.
+  const analyzeWrites = c => !!(c?.decision && typeof c.decision === "object" && (c.decision.topic || c.decision.recommendation));
   function validateToolCall(name, rawArgs = {}) {
     let args = rawArgs && typeof rawArgs === "object" && !Array.isArray(rawArgs) ? rawArgs : {};
     const shortName = String(name || "").replace(/^beyondrep_/, "");
@@ -879,8 +931,10 @@
       if (action === "temporary" && !until) return { ok: false, error: "A temporary note needs until (YYYY-MM-DD)." };
       if (action !== "forget" && until && until < today) return { ok: false, error: `until ${until} is already past; use today or a later date.` };
       const rawCat = cleanStr(args.category, 32).toLowerCase();
-      const category = rawCat ? (rawCat === "dietary" ? "restriction" : rawCat) : undefined;
-      const rawKind = String(args.kind || "").trim().toLowerCase();
+      // "preference" or "goal" given as the kind is the note's category, not a reason to lose the note.
+      const kindAsked = String(args.kind || "").trim().toLowerCase(), isCategory = ["preference", "restriction", "dietary", "equipment", "goal", "schedule"].includes(kindAsked);
+      const catAsked = rawCat || (isCategory ? kindAsked : ""), category = catAsked ? (catAsked === "dietary" ? "restriction" : catAsked) : undefined;
+      const rawKind = isCategory ? "" : kindAsked;
       if (rawKind && !MEMORY_KINDS.includes(rawKind)) return { ok: false, error: `kind must be one of: ${MEMORY_KINDS.join(", ")}.` };
       if (action === "change") {
         // Correcting a saved note: text finds it, newText is how it reads now. kind changes only when given.
@@ -1106,7 +1160,10 @@
         }
         const sub = validateToolCall(item.tool, item);
         if (!sub.ok) return { ok: false, error: `Batch item invalid (${item.tool}): ${sub.error}` };
-        validated.push(sub.call);
+        // Neighbouring edits of the same scope are one change with one yes, not several reviews.
+        const last = validated.at(-1), c = sub.call;
+        if (last?.tool === "workout_edit" && c.tool === "workout_edit" && last.scope === c.scope && last.programId === c.programId && last.programName === c.programName && last.operations.length + c.operations.length <= 24) last.operations = [...last.operations, ...c.operations];
+        else validated.push(c);
       }
       return { ok: true, tool: "batch", call: { tool: "batch", calls: validated } };
     }
@@ -1160,9 +1217,9 @@
       // reported back to the AI instead of being silently dropped.
       const scope = typeof args.scope === "string" ? args.scope.trim() : "";
       if (!["week", "phase", "program"].includes(scope)) return {ok:false, error:"plan_edit needs scope: week (this week only), phase or program (every week from now on). Ask the user if unclear."};
-      const DAY_KEYS = new Set(["day", "mode", "rest", "name", "items"]), ITEM_KEYS = new Set(["exercise", "name", "kind", "sets", "reps", "minutes", "count", "load", "weight", "unit", "rest", "note", "newExercise", "rounds", "workSeconds", "recoverySeconds"]);
+      const DAY_KEYS = new Set(["day", "mode", "rest", "name", "items", "section"]), ITEM_KEYS = new Set(["exercise", "name", "kind", "sets", "reps", "minutes", "count", "load", "weight", "unit", "rest", "note", "newExercise", "group", "tempo", "setList", "to", "rounds", "workSeconds", "recoverySeconds"]);
       const days = Array.isArray(args.days) ? args.days : [];
-      if (days.length > 7) return {ok:false, error:"plan_edit: at most seven days."};
+      if (days.length > 14 || new Set(days.map(d => String(d?.day || "").trim().toLowerCase())).size > 7) return {ok:false, error:"plan_edit: at most seven days."};
       const cleanDays = [];
       for (const d of days) {
         if (!d || typeof d !== "object" || typeof d.day !== "string" || !d.day.trim()) return {ok:false, error:"plan_edit: every day needs a day (weekday, today, tomorrow or a plan day name)."};
@@ -1171,20 +1228,23 @@
         // "Append" written any other way than lowercase used to fall through to replace, which wipes the day's planned
         // exercises; a mode that isn't append or replace is refused instead.
         const mode = d.mode == null || d.mode === "" ? "" : String(d.mode).trim().toLowerCase();
-        if (mode && !["append", "replace"].includes(mode)) return {ok:false, error:`plan_edit: mode is append or replace, not ${cleanStr(d.mode, 20)}.`};
+        if (mode && !["append", "replace", "update"].includes(mode)) return {ok:false, error:`plan_edit: mode is update, append or replace, not ${cleanStr(d.mode, 20)}.`};
+        const section = d.section == null || d.section === "" ? "" : String(d.section).trim().toLowerCase();
+        if (section && !["warmup", "main", "accessory", "cardio", "cooldown"].includes(section)) return {ok:false, error:"plan_edit: section is warmup, main, accessory, cardio or cooldown."};
+        if (section && !Array.isArray(d.items)) return {ok:false, error:`plan_edit: give items for the ${section} section (an empty list removes it).`};
         const items = Array.isArray(d.items) ? d.items : [];
         if (items.length > 16) return {ok:false, error:"plan_edit: at most 16 items per day."};
         for (const it of items) {
           const bad = it && typeof it === "object" ? Object.keys(it).filter(k => !ITEM_KEYS.has(k)) : ["(not an object)"];
           if (bad.length) return {ok:false, error:`plan_edit: unknown item fields ${bad.join(", ")}.`};
         }
-        cleanDays.push({day:cleanStr(d.day, 40), ...(mode === "append" ? {mode:"append"} : {}), ...(d.rest === true ? {rest:true} : {}),
+        cleanDays.push({day:cleanStr(d.day, 40), ...(mode === "append" || mode === "update" ? {mode} : {}), ...(section ? {section} : {}), ...(d.rest === true ? {rest:true} : {}),
           ...(typeof d.name === "string" && d.name.trim() ? {name:cleanStr(d.name, 40)} : {}),
           items:items.map(it => Object.fromEntries(Object.entries(it).map(([k, v]) => [k, typeof v === "string" ? cleanStr(v, k === "note" ? 200 : 80) : v])))});
       }
       const programName = typeof args.programName === "string" && args.programName.trim() ? cleanStr(args.programName, 80) : undefined;
       if (!cleanDays.length && !programName) return {ok:false, error:"plan_edit: list the days to change."};
-      const week = args.week == null ? undefined : String(args.week).trim();
+      const week = args.week == null || String(args.week).trim() === "" ? undefined : String(args.week).trim();
       if (week !== undefined && !/^(?:this|next|\d{1,2})$/.test(week)) return {ok:false, error:"plan_edit: week is this, next or a week number."};
       return {ok:true, tool:"plan_edit", call:{tool:"plan_edit", scope, days:cleanDays, ...(week ? {week} : {}), ...(programName ? {programName} : {}),
         ...(typeof args.summary === "string" && args.summary.trim() ? {summary:cleanStr(args.summary, 200)} : {})}};
@@ -1248,6 +1308,9 @@
       if (badOp >= 0) return { ok: false, error: `workout_edit operation ${badOp + 1} isn't an operation object. Nothing changed.` };
       const ops = rawOps;
       if (!ops.length) return { ok: false, error: "workout_edit requires at least one structured operation." };
+      // Structure lives in plan_edit. Accepting it here used to save the note and drop the drop set.
+      const shaped = ops.find(o => o.op !== "new_plan" && ["setList", "tempo", "group"].some(k => o[k] != null && o[k] !== "" && !(Array.isArray(o[k]) && !o[k].length)));
+      if (shaped) return { ok: false, error: "workout_edit can't set setList, tempo or group. Use beyondrep_plan_edit with that day, mode update and only this exercise." };
       const fresh = ops.find(o => o.op === "new_plan");
       if (fresh) {
         return validateToolCall("beyondrep_program_build", {
@@ -1303,6 +1366,8 @@
       // Taking a whole workout off the schedule needs to know which one; it never defaults to today.
       if (action === "skip_day" && !fromDay) return {ok:false, error:"skip_day requires fromDay (the workout day to take off the schedule)."};
       if (changesSchedule && (!fromDay || !toDay)) return {ok:false, error:"Both schedule days are required."};
+      const shapedDay = action === "add_day" && Array.isArray(args.exercises) && args.exercises.some(x => x && ["setList", "tempo", "group"].some(k => x[k] != null && x[k] !== "" && !(Array.isArray(x[k]) && !x[k].length)));
+      if (shapedDay) return { ok: false, error: "add_day can't build supersets, circuits, setList or tempo. Use beyondrep_plan_edit with that weekday, mode append and these items." };
       if (action === "training_days" && (!days || !days.length)) return { ok: false, error: "training_days requires at least one weekday." };
       if (action === "rename_day" && (!fromDay || !name)) return { ok: false, error: "rename_day requires fromDay and name." };
       const weekdays = ["sunday", "monday", "tuesday", "wednesday", "thursday", "friday", "saturday"];
@@ -1571,6 +1636,7 @@
 
     if (shortName === "coach_analyze") {
       args = cleanAnalyzeArgs(args);
+      if (!analyzeWrites(args)) delete args.decision;
       const mode = cleanStr(args.mode, 32);
       if (!["performance_review", "adapt_session", "plan_cardio", "nutrition_review", "program_review", "weekly_plan", "weekly_review", "running_coaching", "consistency_review", "decision_history"].includes(mode)) {
         return { ok: false, error: "coach_analyze mode must be performance_review, adapt_session, plan_cardio, nutrition_review, program_review, weekly_plan, weekly_review, running_coaching, consistency_review, or decision_history." };
@@ -1699,7 +1765,7 @@
   }
 
   return {
-    READ_KINDS,
+    READ_KINDS, COACH_LIMITS, fitPrompt, fitJson,
     TIMER_ACTIONS,
     WORKOUT_ACTIONS,
     NAV_SCREENS,
@@ -1713,7 +1779,7 @@
     HISTORY_OPS,
     checkSetting,
     UNIFIED_REALTIME_TOOLS,
-    validateToolCall,
+    validateToolCall, analyzeWrites,
     cleanAnalyzeArgs,
     createFocusTracker,
     updateFocus,

@@ -4,6 +4,7 @@
 // Security invariant: ownerId is ALWAYS derived from verified server session identity,
 // NEVER from request body, query parameters, or untrusted headers.
 
+const { COACH_LIMITS } = require("./public/coach-unified-tools");
 const Engine = require("./public/coach-memory-engine");
 
 const NO_STORE = { "Cache-Control": "no-store" };
@@ -68,7 +69,8 @@ function createCoachMemoryRoutes(store, { send, readBody, sameOrigin, allowRate,
       const base = String(body.system || "");
       // Avoid duplicating identical block if client already appended it, while ensuring fresh server authority.
       if (base.includes("Persistent Coach memory (account-scoped")) return body;
-      const merged = base + "\n" + promptBlock; // Provider admission checks the whole context.
+      // The memory block always fits; the end of the athlete's data gives way to it, never the rules at the start.
+      const merged = base.slice(0, COACH_LIMITS.system - promptBlock.length - 1) + "\n" + promptBlock;
       return { ...body, system: merged };
     } catch {
       return body;
@@ -84,7 +86,7 @@ function createCoachMemoryRoutes(store, { send, readBody, sameOrigin, allowRate,
       if (base.includes("Persistent Coach memory (account-scoped")) return base;
       const { promptBlock } = store.retrieveForPrompt(identity.owner, { query: "current workout and recent decisions", maxChars: 2200 });
       if (!promptBlock) return base;
-      return base + "\n" + promptBlock;
+      return promptBlock + "\n" + base; // the call's setup trims the end to what the voice service accepts
     } catch {
       return context;
     }

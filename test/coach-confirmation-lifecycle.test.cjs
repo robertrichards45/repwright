@@ -88,6 +88,8 @@ function includeTypedCoach(ctx){
     coachExtractTools:text=>({text,calls:[]}),coachReadTools:async()=>"",coachFirstPassRecovery:async()=>null,
     coachToolsFromChangeBlock:()=>null,coachScheduleRoute:()=>null,coachCloudChange:content=>({content}),
     COACH_CLAIMED_CHANGE:{test:()=>false},coachDraftStore:q=>drafts.push(q),toast:s=>toasts.push(s),
+    // Defined outside the slice below in the release (how many read rounds one answer may take).
+    COACH_READ_ROUNDS:3,
     aiCall:async body=>{requests.push(body);return {text:"Your next set is ready."};}});
   vm.runInContext(extractRange(appJs,"let coachFailure = null;","function openWorkoutEditor("),ctx);
   return {requests,drafts,toasts};

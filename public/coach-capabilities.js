@@ -44,6 +44,7 @@
     C("program.rename_day", "Program", "Rename a planned workout in every week", {read:true, write:true, verify:true, undo:true, via:"tool:schedule", risk:"confirm", example:"rename my Monday workout to Push Day"}),
     C("program.exercise_order", "Program", "Move a planned lift first, last, or before or after another, or trade two lifts' places", {read:true, write:true, verify:true, undo:true, via:"tool:workout_edit", risk:"confirm", example:"make lateral raises the first exercise every week"}),
     C("program.superset", "Program", "Pair two planned lifts as a superset, or take them apart", {read:true, write:true, verify:true, undo:true, via:"tool:workout_edit", risk:"confirm", example:"superset curls with pushdowns every week"}),
+    C("program.structures", "Program", "Supersets, circuits, ramps, pyramids, drop sets, AMRAP sets, tempo and intervals, in a new plan or on one exercise, section or day of the current one", {read:true, write:true, verify:true, undo:true, via:"tool:plan_edit", risk:"confirm", example:"make Friday a four-round circuit of goblet squats, push-ups and rows"}),
     C("program.training_days", "Program", "Move every planned workout onto the weekdays named, in order, from next week", {read:true, write:true, verify:true, undo:true, via:"tool:schedule", risk:"confirm", example:"I want to train Monday, Wednesday and Friday"}),
     C("program.deload_every", "Program", "Make every Nth week of the program a lighter deload week, from this week on", {read:true, write:true, verify:true, undo:true, via:"tool:schedule", risk:"confirm", example:"add a deload every 4th week"}),
     C("program.deload_week", "Program", "Make one week of the program a lighter deload week", {read:true, write:true, verify:true, undo:true, via:"tool:schedule", risk:"confirm", example:"make next week a deload"}),
@@ -53,6 +54,7 @@
     // History and progress
     C("history.view", "History", "Past workouts by date or exercise", {read:true, via:"read:history"}),
     C("history.progress", "History", "Progress and bests for an exercise", {read:true, via:"read:exercise"}),
+    C("history.athlete", "History", "Whole training history summarized for a personal strategy", {read:true, via:"read:athlete_history", example:"look at everything I've done and tell me how to train next"}),
     C("history.correct", "History", "Correct a past set or add a missed set", {read:true, write:true, verify:true, undo:true, via:"tool:set", risk:"confirm", example:"yesterday my second bench set was 225 for 8, not 205"}),
     C("history.edit", "History", "Fix anything in a logged workout: sets, weights, reps, RIR, add/remove/replace exercises, name, note, date, time, duration", {read:true, write:true, verify:true, undo:true, via:"tool:history_edit", risk:"confirm", example:"Tuesday I actually did 4 sets of rows, and change the bench to 185", note:"whole edit or nothing; records recalculated; one guarded write"}),
     C("history.delete", "History", "Delete a past workout", {read:true, write:true, verify:true, undo:true, via:"tool:history_edit", risk:"confirm", example:"delete yesterday's workout, it was a duplicate", note:"Undo restores it"}),
@@ -109,6 +111,7 @@
     memory:"Coach memory notes: {}",
     settings:"current app settings: {}",
     reminders:"workout reminder settings: {}",
+    athlete_history:"everything saved about the athlete's training, summarized from every workout: lift trends, best training phases, volume by muscle, consistency, gaps, skipped and painful lifts, cardio, past plans, goals and limits: {}",
     tests:"fitness test attempts and readings: {}",
     help:"BeyondRep's own guide for using a feature (steps, where it is, what isn't available yet); use it for any question about how the app works and describe only what it returns: {\"query\":\"how do I turn on the wake phrase\"}",
   };
@@ -126,6 +129,9 @@ Action tools (app executes, verifies storage, and reports exact results; never c
 - body: {"tool":"body","action":"log|edit|delete|status","metric":"weight|waist|bodyFatPct|...","value":200,"unit":"lb"} (reviewed first).
 - schedule / plan_edit / plan_create / workout_edit / history_edit: move/swap/skip/add/rename days, travel, easier_today, missed workouts, edit/create plans, edit today's workout, or edit/log History (reviewed first).
 - set / timer / workout / navigate / music / memory / profile / hydration / reminders / gym / autonomy / batch (up to 8 sequential actions).
+Workout structures: plan_create and plan_edit items take group (superset or circuit letter; cardio can be a station, such as 1 minute of jump rope each round), setList (ramps, pyramids, back-offs, drop sets, AMRAP) and tempo; intervals are cardio with sets = rounds, reps = "45 s hard", rest = recovery seconds. plan_edit changes one exercise (mode update), one section (section), a day, or every week.
+Several instructions in one message: emit one call for each, in order, all in the same reply; the app runs them one after another, reviewing each. Choose the tool yourself. If the app reports that a call failed, correct it or reach the same result with another tool; only say it can't be done after that, with the exact reason.
+Personal strategy: before designing or redesigning a program, or advising on long-term progress, read athlete_history, build on what it shows (what progressed, what stalled, days actually trained, skipped or painful lifts, limits) and name the two or three facts you used. It is observation, not proof of cause; say what isn't recorded.
 Rules: questions get answers, not mutation blocks. Food: estimate typical portions and log immediately (reviewed first); never ask for brand/weight first. Weight/measurements: call body immediately. "Kilograms/pounds" -> settings units; "stop changing my workout without asking" -> settings coachAutoApply false; "remember ..." -> {"tool":"memory","action":"remember","text":"..."}. Offer to remember lasting injuries, dislikes, constraints, or rules; once agreed, save via memory. Plan follow-ups ("make it 5", "add two") apply to the plan, not today. Not available through Coach (point to the screen): ${manual.join("; ")}.`;
   }
   const gaps = () => LIST.filter(c => c.status === "missing" || c.status === "partial");

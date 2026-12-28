@@ -9,7 +9,7 @@ const CI = require("../public/coach-intelligence");
 const root = path.join(__dirname, "..");
 const appSrc = fs.readFileSync(path.join(root, "public/app.js"), "utf8");
 
-test("Live Voice Realtime session documents full unified app control and provides 1024 output tokens for tool calls", async () => {
+test("Live Voice Realtime session documents full unified app control and leaves room for a whole plan in one tool call", async () => {
   const offer = "v=0\r\nm=audio 9 UDP/TLS/RTP/SAVPF 111\r\n";
   const answer = "v=0\r\nm=audio 10000 UDP/TLS/RTP/SAVPF 111\r\n";
   let unifiedSession = null, plainSession = null;
@@ -23,7 +23,7 @@ test("Live Voice Realtime session documents full unified app control and provide
     return new Response(answer);
   });
 
-  assert.equal(unifiedSession.max_output_tokens, 1024);
+  assert.equal(unifiedSession.max_output_tokens, 4096);
   assert.equal(plainSession.max_output_tokens, 500);
   for (const toolName of [
     "beyondrep_set", "beyondrep_workout_edit", "beyondrep_plan_edit",
