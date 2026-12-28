@@ -39,7 +39,7 @@ function promptHarness({memory="", sessions=[], active=null}={}){
     SESS:sessions,ACTIVE:active,FOOD:{},WATER:{},CHAT:[],workoutReminders:null,
     prog:()=>plan,curWeek:()=>1,blockFor:p=>p.blocks[0],plannedDays:b=>b.days,
     weekData:()=>({done:[],rows:[]}),DOW:["Sun","Mon"],DOWL:["Sunday","Monday"],trainingDate:()=>new Date(2026,11,21),trainingDay:()=>"2026-12-21",
-    RWDB:{workoutDayStart:()=>4},ymd:()=> "2026-12-21",cnameOf:()=>"Coach",
+    RWDB:{workoutDayStart:()=>4},ymd:()=> "2026-12-21",addDays:(d,n)=>new Date(+d+n*864e5),cnameOf:()=>"Coach",
     coachWorkoutContext:()=> "Workout in progress: Lower A; current leg press maximum 250 lb",
     coachProjectedExercise:i=>i.ex,coachProjectedTarget:t=>t,coachProjectedFeedback:()=>undefined,coachReportedWarning:()=>false,
     cardioDistance:()=>null,machineDistanceFacts:()=>null,coachWorkoutAwareness:()=>({summaryForCoach:{outstanding:[]}}),

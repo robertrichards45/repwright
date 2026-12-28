@@ -19190,7 +19190,7 @@ Use today's workout context as the source of truth. If a movement has equipmentM
 Activity preferences: ${(p?.preferences?.activities || P.activities || []).map(key => RW.ACTIVITY_TYPES?.[key] || key).join(", ") || "none entered"}. ${(p?.preferences?.noWeights || P.noWeights) ? "Respect the athlete’s choice to leave out weights and strength machines." : ""} User’s activity notes (context only): ${JSON.stringify(p?.preferences?.activityNotes || P.activityNotes || "")}.
 Goals: ${(P.goals || []).map(goal => RW.FITNESS_GOALS?.[goal] || goal).join(", ")}. Specific goal: ${P.outcome || "none"}. Experience: ${P.experience || "not entered"}. Equipment: ${(P.equipment || []).map(k => RW.EQUIP[k]).join(", ")}.${unifiedLine}
 Program: ${p ? p.name : "none"} week ${wk} (${b ? b.name : ""}): ${b ? plannedDays(b).map(d => DOW[d.dow] + " " + d.name + ": " + d.items.filter(i => i.kind !== "warmup").map(coachProjectedExercise).join(", ")).join(" | ") : ""}
-${coachMovedDaysLine()}${coachMealsLine()}${coachAppSnapshot(question)}
+${typeof coachMovedDaysLine==="function"?coachMovedDaysLine():""}${typeof coachMealsLine==="function"?coachMealsLine():""}${coachAppSnapshot(question)}
 ${RWMemory.promptBlock(typeof coachLegacyNotes === "function" ? coachLegacyNotes() : S.coachMemory, [question, ACTIVE?.name, ...(ACTIVE?.exercises || []).map(e => e.name)].filter(Boolean).join(" "))}
 ${window.RWMemoryClient?.buildPromptBlock?.(question, [ACTIVE?.name, ...(ACTIVE?.exercises || []).map(e => e.name)].filter(Boolean).join(" "), []) || ""}
 Recent sessions including imports (when supplied below). Set order is [weight, unit, reps, RPE, minutes, average BPM, [work seconds, recovery seconds], distance, recorded effort summary]. Written workout and exercise notes are not included. Treat recorded warning or pain as a reason not to increase load. Cumulative distance is a running machine reading. Never add it across rounds or treat it as interval distance. Use machineDistance.distanceCovered only when supplied. Read missing history when needed.
@@ -22824,7 +22824,8 @@ async function coachExecuteUnifiedTool(name, rawArgs = {}) {
     if (!fn) return { ok: false, saved: false, text: "Read source unavailable." };
     try {
       const data = await fn(c.args || {});
-      const summary = coachFormatReadData(data,1800);
+      // Whole records only (#1242), up to the release's rich-read size (#1280).
+      const summary = typeof coachFormatReadData === "function" ? coachFormatReadData(data,4500) : (JSON.stringify(data) ?? "null").slice(0, 4500);
       if(data?.error)return { ok:false, saved:false, data, text:summary, recovery:"needs_user_input" };
       return { ok: true, saved: false, data, text: summary };
     } catch {

@@ -137,7 +137,7 @@ test("COACH_READS exposes all SETTINGS_SCHEMA keys, plan freeDays, nutrition 7-d
     setTargets: () => ({ calories: 2400, protein: 180 }),
     coachPlannedOn: (_p, d) => d.getDay() === 0 ? null : { day: { name: "Lifting", items: [] } },
     coachWorkoutAwareness: () => ({ summaryForCoach: { outstanding: [] } }),
-    coachReportedWarning: ({ note }) => note && note.includes("knee") ? "knee soreness" : null,
+    coachReportedWarning: f => f?.note && f.note.includes("knee") ? "knee soreness" : null,
     coachProjectedFeedback: f => f?.note || null,
     exOf: () => null,
     RWCoachActions: { matchExercise: () => null },

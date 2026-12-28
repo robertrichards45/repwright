@@ -94,7 +94,9 @@ async function startCoachCall(provider, {sdp, context, style, voice, greet, inte
 
   const tools = [...(changes === true ? CHANGE_TOOLS : []), ...(setCapture === true ? [SET_REVIEW_TOOL,LATEST_SET_TOOL,SET_FEEDBACK_TOOL] : []),
     ...(unifiedTools === true ? UNIFIED_REALTIME_TOOLS : [])];
-  const data = typeof context === "string" ? context.slice(0, 20000) : "", SLOT = "\u0000context\u0000";
+  // The whole context (refused above 44,000 characters, #1242), fitted by tokens only when the voice budget needs it,
+  // so late safety and pending-review lines aren't cut by a character limit first.
+  const data = typeof context === "string" ? context : "", SLOT = "\u0000context\u0000";
   const withContext = text => {
     const room = VOICE_TOKEN_LIMIT - Math.ceil(tokens(JSON.stringify(tools)) * 0.83) - tokens(text) - 20;
     const fitted = tokens(data) + data.split("\n").length <= room ? data : fitContext(data, room);

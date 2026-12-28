@@ -1296,6 +1296,7 @@ test('beyondrep_settings accepts case-insensitive enum values and normalizes the
   ]);
   const bad = U.validateToolCall('beyondrep_settings', { changes: [{ key: 'appearance', value: 'neon-purple' }] });
   assert.equal(bad.ok, false);
+});
 
 test('long typed and voice read results keep full-source totals and only whole data records',async()=>{
   const source=app.slice(app.indexOf('async function coachReadTools('),app.indexOf('async function coachToolFoodLog('));
@@ -1318,7 +1319,7 @@ test('long typed and voice read results keep full-source totals and only whole d
   assert.equal(receipt.saved,false);
   const voiceText=receipt.text;
   const voice=JSON.parse(voiceText);
-  assert(voiceText.length<=1800);
+  assert(voiceText.length<=4500); // whole records up to the rich-read size (#1280)
   assert.equal(voice.data.totals.protein,750);
   assert.equal(voice.data.dailyTargets.cal,2300);
   assert(voice.data.entries.length>0);
