@@ -2650,6 +2650,136 @@ async function dismissReleaseNotice(){
   finally{releaseNoticeSaving=false;}
 }
 /* ================= TODAY ================= */
+// Apple Health daily steps
+const healthSteps = (() => {
+  let scope, prefs, days, pending, seq = 0, last, error, asking;
+  function ready() {
+    if (!window.RW_NATIVE?.stepImport || !window.ReactNativeWebView) return false;
+    const key = coachChatKey();
+    if (key !== scope) {
+      scope = key;
+      days = pending = last = error = asking = null;
+      prefs = {};
+      try { prefs = JSON.parse(localStorage.getItem("rwSteps:"+scope)) || {}; } catch {}
+    }
+    return scope !== "chat:locked";
+  }
+  function save() {
+    try { localStorage.setItem("rwSteps:"+scope, JSON.stringify(prefs)); } catch {}
+  }
+  function post(data) { window.ReactNativeWebView.postMessage(JSON.stringify(data)); }
+  function average(start, end) {
+    const values = [];
+    for (let i=start; i<end; i++) {
+      const d = new Date();
+      d.setDate(d.getDate()-i);
+      const n = days?.[ymd(d)];
+      if (Number.isSafeInteger(n)) values.push(n);
+    }
+    return values.length ? Math.round(values.reduce((a,b)=>a+b,0)/values.length) : null;
+  }
+  function goal() {
+    return prefs.goal || Math.min(100000, Math.max(100, Math.round((average(1,8) ?? 5000)/100)*100));
+  }
+  function update() {
+    const el = document.getElementById("rwSteps");
+    if (el && document.activeElement?.id!=="rwStepGoal") el.innerHTML = content();
+  }
+  function sync(connect=false, force=false) {
+    if (!ready() || !prefs.on || pending || document.hidden) return;
+    if (!force && last && Date.now()-last < 300000 && ymd(new Date(last))===ymd()) return;
+    const id = pending = `steps-${Date.now()}-${++seq}`;
+    last = Date.now();
+    error = false;
+    post({type:"healthSteps", id, connect});
+    setTimeout(()=>{ if (pending===id) receive({detail:{id,error:true}}); },60000);
+  }
+  function receive({detail}) {
+    if (!ready() || !pending || detail?.id!==pending || !prefs.on) return;
+    pending = null;
+    days = {};
+    error = !!detail.error;
+    if (!error) for (const [key,n] of Object.entries(detail.days || {})) {
+      if (/^\d{4}-\d\d-\d\d$/.test(key) && Number.isSafeInteger(n) && n>=0) days[key]=n;
+    }
+    if (prefs.notify && days[ymd()]>=goal() && prefs.sent!==ymd() && !document.hidden) {
+      prefs.sent=ymd();
+      save();
+      post({type:"stepGoalNotice"});
+    }
+    update();
+  }
+  const button = (action,label)=>`<button type="button" class="btn sm" data-step="${action}">${label}</button>`;
+  const fmt = n=>n==null ? "—" : n.toLocaleString();
+  function content() {
+    if (!ready()) return "";
+    if (!prefs.on) return `<b>Daily steps</b><p class="small">Show the last 30 days from Apple Health on this device.</p>${button("connect","Connect Apple Health")}`;
+    const n = days?.[ymd()];
+    return `<div class="row between"><b>Daily steps · Apple Health</b>${button("refresh",pending?"Syncing…":"Refresh")}</div>
+      <strong>${fmt(n)} / ${fmt(goal())}</strong>
+      <progress style="width:100%" aria-label="Daily step goal" max="${goal()}" ${n==null?"":`value="${Math.min(goal(),n)}"`}></progress>
+      ${error ? "Sync failed. Unlock your iPhone and refresh." : n==null && !pending ? "No reading today. Check Steps access in Apple Health." : ""}
+      <div class="small">Daily averages · recorded days only<br>7 days ${fmt(average(0,7))} · Prior 7 ${fmt(average(7,14))} · 30 days ${fmt(average(0,30))}</div>
+      <div><label>Goal <input id="rwStepGoal" style="width:6em" type="number" min="100" max="100000" required value="${goal()}"></label> ${button("goal","Save goal")} ${prefs.goal?button("auto","Use automatic goal"):average(1,8)==null?"Starter goal":"Based on the past week"}</div>
+      <div class="small">Sharing sends today’s steps, goal and weekly average to BeyondRep and its AI provider with Coach requests.</div>
+      <div>${button("share",prefs.share?"Stop sharing with Coach":"Share with Coach")} ${button("notify",prefs.notify?"Turn off goal alerts":"Enable goal alerts")}</div>
+      <div class="small">Alerts are checked while BeyondRep is open. ${asking==="denied"?"Allow notifications in iPhone Settings.":""}</div>
+      ${button("off","Disconnect steps")}`;
+  }
+  document.addEventListener("click",e=>{
+    const action=e.target.closest?.("#rwSteps [data-step]")?.dataset.step;
+    if (!action || !ready()) return;
+    if (action==="connect") { prefs.on=true; sync(true,true); }
+    if (action==="refresh") sync(false,true);
+    if (action==="goal") {
+      const input=document.getElementById("rwStepGoal");
+      if (!input.reportValidity()) return;
+      prefs.goal=input.valueAsNumber;
+    }
+    if (action==="auto") delete prefs.goal;
+    if (action==="share") prefs.share=!prefs.share;
+    if (action==="notify") {
+      if (prefs.notify) prefs.notify=false;
+      else {
+        asking=`notice-${Date.now()}-${++seq}`;
+        post({type:"stepGoalNotice",enable:true,id:asking});
+      }
+    }
+    if (action==="off") {
+      prefs={};
+      days=pending=last=asking=null;
+    }
+    save();
+    update();
+  });
+  window.addEventListener("rw-step-notices",({detail})=>{
+    if (!ready() || !prefs.on || !asking || detail?.id!==asking) return;
+    prefs.notify=detail.granted===true;
+    asking=prefs.notify?null:"denied";
+    save();
+    update();
+  });
+  window.addEventListener("rw-step-result",receive);
+  const resume=()=>{ if (appLoaded) sync(false,true); };
+  window.addEventListener("rw-health-resume",resume);
+  document.addEventListener("visibilitychange",resume);
+  setInterval(()=>{ if (appLoaded) sync(); },60000);
+  return {
+    card() {
+      if (!ready()) return "";
+      sync();
+      return `<section id="rwSteps" class="card stack">${content()}</section>`;
+    },
+    context() {
+      if (!ready() || !prefs.on || !prefs.share || days?.[ymd()]==null) return "";
+      const plan=S.entitlement || S.settings?.entitlement;
+      const advanced=SERVER.health?.purchasesOpen===false || (plan?.active && ["pro","elite"].includes(plan.tier));
+      return `Apple Health steps so far today: ${days[ymd()]}, goal ${goal()}. ` +
+        (advanced ? `Prior week recorded-day average: ${average(1,8)??"unavailable"}. Consider activity alongside reported fatigue and recovery when adjusting training. ` : "") +
+        "Steps alone do not establish fatigue or readiness.";
+    }
+  };
+})();
 function todayNutritionShortcut() {
   if(!S.settings.nutritionOn)return "";
   return `<section class="fp-card stack" aria-label="Nutrition shortcut">
@@ -2818,7 +2948,7 @@ VIEWS.today = () => {
     <div class="today-secondary">
       <div id="workoutReminderHost">${workoutReminderCard(workoutReminderDue())}</div>
       ${S.settings.bodyOn ? RWBody.renderReminderCard(bodyReminder,ymd(),S.body) : ""}
-      ${todayNutritionShortcut()}<div id="fitnessGoalToday"></div>
+      ${healthSteps.card()}${todayNutritionShortcut()}<div id="fitnessGoalToday"></div>
       ${releaseNoticeCard()}
       <button class="btn sm ghost" data-premium="music">${ic("music",16)} Workout music</button>
     </div></div>`;
@@ -2846,6 +2976,7 @@ VIEWS.today = () => {
     </nav>
   </div>
   <div class="today-secondary">
+    ${healthSteps.card()}
     ${(() => {
       const cards = {
         recovery: !ACTIVE ? recoveryCheckCard() : "",
@@ -18964,7 +19095,7 @@ ${Array.isArray(S?.coachDecisions) && S.coachDecisions.length ? `Prior coaching 
 ${ACTIVE && window.RWCoachIntelligence?.buildWorkoutBriefing ? (()=>{try{const wb=RWCoachIntelligence.buildWorkoutBriefing({workout:ACTIVE,sessions:SESS,profile:P,memoryEntries:window.RWMemoryClient?.getState?.()?.memories||[],units:S.settings.units,plates:S.settings.plates,personality:S.voiceStyle});return wb?.ok?`Active workout intelligence (data only): ${JSON.stringify({objective:wb.objective,startingWeights:wb.startingWeights.slice(0,4),restrictionFlags:wb.restrictionFlags})}`:"";}catch{return "";}})() : ""}
 ${window.RWProactive ? (()=>{try{const b=RWProactive.dailyBriefing({state:S,program:p,sessions:SESS,active:ACTIVE,nextPlanned:nextPlanned(),missed:missedThisWeek()||[],reminders:workoutReminders,now:Date.now()});return `Proactive Coach context (data only): ${JSON.stringify({readiness:b.readiness.level,headline:b.readiness.headline,progressions:b.progressions.map(x=>x.suggestion),plateaus:b.plateaus.map(x=>x.reason),shiftWorker:b.shift.likelyShiftWorker})}`;}catch{return "";}})() : ""}
 Follow-through (run 10 misses, 2026-12-22): a short follow-up that continues your last action ("and rows" right after removing a lift) asks for the same action on the new item, so do it. When the athlete is short on time ("gym closes in 20"), put a trimmed version of what's left, main lift kept, in that same reply as a change to review. Before changing a setting, read the Settings line: if it already has the requested value, say so and don't call the setting tool or say you'll change it. If the athlete corrects a food estimate that's still waiting for a yes, log it again with the corrected amounts so the card they approve matches what they said.
-Conversation state (kept by the app; trust it over your own reading of the chat): ${coachConversationState()}\n${coachChangeHistory()}\n${coachStatedTargets()}\n${coachHistoricalEvidence(question)}\n${coachChangeProtocol(question)}\n${window.RWCapabilities?.prompt?.()||""}`; }
+Conversation state (kept by the app; trust it over your own reading of the chat): ${coachConversationState()}\n${coachChangeHistory()}\n${coachStatedTargets()}\n${coachHistoricalEvidence(question)}\n${healthSteps.context()}\n${coachChangeProtocol(question)}\n${window.RWCapabilities?.prompt?.()||""}`; }
 // RW-31.03: say up front what the usage limits are and that the workout keeps working when one is reached.
 function aiLimitsText() {
   const l = SERVER.limits || {};
