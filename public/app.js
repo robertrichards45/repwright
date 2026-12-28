@@ -18028,6 +18028,39 @@ function waterSettingsSheet(){
   };
 }
 let fuelActiveView = "daily";
+// Keep meal disclosures independent across re-renders of this journal day.
+// Meals with logged foods start expanded so entries stay visible after logging; empty meals start collapsed.
+const mealDisclosures = new Map();
+let mealDisclosureScope;
+function journalMeal(g, index, foodRow) {
+  const scope = JSON.stringify([coachChatKey(), fuelDate]);
+  if (scope !== mealDisclosureScope) {
+    mealDisclosures.clear();
+    mealDisclosureScope = scope;
+  }
+  const key = g.key || "none";
+  const rows = g.rows.map(({f,i})=>foodRow(f,i)).join("");
+  if (!g.label) return rows;
+  const open = mealDisclosures.has(key) ? mealDisclosures.get(key) : g.rows.length > 0;
+  const id = "journal-meal-" + index;
+  return `<div class="fuel-meal" data-meal="${esc(key)}">
+    <div class="fuel-meal-head">
+      <h3><button type="button" class="fuel-meal-toggle" data-act="toggleJournalMeal" aria-expanded="${open}" aria-controls="${id}">${esc(g.label)}</button></h3>
+      <span class="small mute">${g.rows.length?`${g.cal.toLocaleString()} kcal · ${g.protein} g protein`:"Nothing yet"}</span>
+      ${g.key&&fuelDate===ymd()?`<button type="button" class="btn sm ghost fuel-meal-add" data-act="fuelAddTo" data-meal="${g.key}" aria-label="Add food to ${esc(g.label)}">+ Add</button>`:g.rows.length&&fuelDate<ymd()?`<button type="button" class="btn sm ghost fuel-meal-add" data-act="copyMealToday" data-day="${esc(fuelDate)}" data-meal="${g.key||"none"}" aria-label="Copy ${esc(g.label||"these foods")} to today">Copy to today</button>`:""}
+    </div>
+    <div id="${id}"${open?"":" hidden"}>${rows||'<p class="small mute">No foods logged for this meal.</p>'}</div>
+  </div>`;
+}
+function toggleJournalMeal(button) {
+  const panel = document.getElementById(button.getAttribute("aria-controls"));
+  if (!panel) return;
+  const key = button.closest(".fuel-meal").dataset.meal;
+  panel.hidden = !panel.hidden;
+  button.setAttribute("aria-expanded", String(!panel.hidden));
+  mealDisclosures.set(key, !panel.hidden);
+}
+
 VIEWS.fuel = () => { if (!S.settings.nutritionOn) return `<div class="card empty">Nutrition is hidden. Turn it on in <a href="#settings">Settings</a>.</div>`;
   if (fuelFollowsToday) fuelDate = ymd(); // left open past midnight: keep logging to the real today
   const t = targets(), items = FOOD[fuelDate] || [], tot = foodLogSummary(items);
@@ -18119,7 +18152,7 @@ VIEWS.fuel = () => { if (!S.settings.nutritionOn) return `<div class="card empty
   ${RWNutritionReview.mealClipFrame?'<button type="button" class="btn sm ghost" data-act="mealClipFrame">Choose meal clip</button>':""}</div>
   <p class="small mute fuel-ai-note">Preview a meal photo on this device before deciding whether to estimate it. Estimates use AI with your consent. If you continue, the photo goes to ${providerLabel()} for this estimate and BeyondRep does not keep it on its server. Review and edit the estimate before saving. Manual entry works offline.</p></section>
   <div id="foodAI"></div>
-  <section class="card list fuel-journal"><div class="row between"><h2>Food journal</h2><span class="row fuel-journal-meta"><span class="small mute">${journalCal}${items.length} ${items.length === 1 ? "item" : "items"}</span>${window.RWNutrition?.addMealSlot?`<button type="button" class="btn sm ghost" data-act="editMeals" aria-label="Edit meals: add, rename, reorder or remove">Edit meals</button>`:""}</span></div>${items.length?"":`<div class="empty">Nothing logged.${fuelDate===ymd()&&(FOOD[ymd(addDays(parseYmd(fuelDate),-1))]||[]).length?` <button type="button" class="btn sm" data-act="copyYesterdayFood">Copy yesterday’s ${((n)=>n===1?"food":n+" foods")((FOOD[ymd(addDays(parseYmd(fuelDate),-1))]||[]).length)}</button>`:""}</div>`}${journalGroups.map(g=>`<div class="fuel-meal" data-meal="${g.key||"none"}"><div class="fuel-meal-head"><h3>${esc(g.label)}</h3>${g.rows.length?`<span class="small mute">${g.cal.toLocaleString()} kcal · ${g.protein} g protein</span>`:'<span class="small mute">Nothing yet</span>'}${g.key&&fuelDate===ymd()?`<button type="button" class="btn sm ghost fuel-meal-add" data-act="fuelAddTo" data-meal="${g.key}" aria-label="Add food to ${esc(g.label)}">+ Add</button>`:g.rows.length&&fuelDate<ymd()?`<button type="button" class="btn sm ghost fuel-meal-add" data-act="copyMealToday" data-day="${esc(fuelDate)}" data-meal="${g.key||"none"}" aria-label="Copy ${esc(g.label||"these foods")} to today">Copy to today</button>`:""}</div>${g.rows.map(({f,i})=>foodRow(f,i)).join("")}</div>`).join("")}</section>
+  <section class="card list fuel-journal"><div class="row between"><h2>Food journal</h2><span class="row fuel-journal-meta"><span class="small mute">${journalCal}${items.length} ${items.length === 1 ? "item" : "items"}</span>${window.RWNutrition?.addMealSlot?`<button type="button" class="btn sm ghost" data-act="editMeals" aria-label="Edit meals: add, rename, reorder or remove">Edit meals</button>`:""}</span></div>${items.length?"":`<div class="empty">Nothing logged.${fuelDate===ymd()&&(FOOD[ymd(addDays(parseYmd(fuelDate),-1))]||[]).length?` <button type="button" class="btn sm" data-act="copyYesterdayFood">Copy yesterday’s ${((n)=>n===1?"food":n+" foods")((FOOD[ymd(addDays(parseYmd(fuelDate),-1))]||[]).length)}</button>`:""}</div>`}${journalGroups.map((g,i)=>journalMeal(g,i,foodRow)).join("")}</section>
   ${fuelCardHidden("water")?"":hydrationCard()}
   ${fastingCard()}
   ${fuelCardHidden("week")?"":nutritionWeekCard()}
@@ -37448,6 +37481,7 @@ document.addEventListener("click", async e => {
       catch{toast("Couldn’t save favorites. Try again.");}
       break;
     }
+    case "toggleJournalMeal": toggleJournalMeal(b); break;
     case "fuelAddTo": {
       if(route()!=="fuel"||fuelDate!==ymd())break;
       fuelAddMeal=window.RWNutrition?.mealSlots?.(FMEALS).some(([k])=>k===b.dataset.meal)?b.dataset.meal:"";
