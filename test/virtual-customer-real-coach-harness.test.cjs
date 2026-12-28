@@ -17,7 +17,9 @@ const ALL_ONE_SCORES = Object.fromEntries(
 
 test("virtual-customer Coach prompt includes real coachSystem rules, unified tools, and seeded runs/memory/food", () => {
   const prompt = buildRealCoachSystemPrompt({ applicationState: SYNTHETIC_ATHLETE_STATE });
-  // Real Coach rules & tool registry
+  // Real Coach intro & rules extracted from public/app.js + tool registry
+  assert.match(prompt, /a practical fitness coach/);
+  assert.match(prompt, /Only cite sessions, sets and numbers/);
   assert.match(prompt, /Proactive coaching rule:/);
   assert.match(prompt, /beyondrep_read/);
   assert.match(prompt, /beyondrep_coach_analyze/);
@@ -115,10 +117,24 @@ test("virtual-customer Coach turn executes real unified read, analyze, and revie
   assert.equal(seenEvalPayload.toolCalls.find(t => t.tool === "schedule").saved, false);
 });
 
-test("executeSeededCoachTool validates arguments through the real unified-tool validator", () => {
+test("executeSeededCoachTool validates arguments and serves athlete_history, exercise, and weekly_plan reads from seeded records", () => {
   const fixture = createSyntheticAthleteFixture();
   const bad = executeSeededCoachTool({ tool: "coach_analyze", mode: "invalid_mode" }, fixture);
   assert.equal(bad.ok, false);
+
+  const athleteHist = executeSeededCoachTool({ tool: "read", kind: "athlete_history" }, fixture);
+  assert.equal(athleteHist.ok, true);
+  assert.ok(athleteHist.data.runs.length === 5 && athleteHist.data.strength.length === 2);
+
+  const exRead = executeSeededCoachTool({ tool: "read", kind: "exercise", exercise: "bench press" }, fixture);
+  assert.equal(exRead.ok, true);
+  assert.equal(exRead.data.sessions.length, 2);
+  assert.equal(exRead.data.sessions[0].exercise, "Barbell bench press");
+
+  const weeklyPlan = executeSeededCoachTool({ tool: "coach_analyze", mode: "weekly_plan", fatigueLevel: "high" }, fixture);
+  assert.equal(weeklyPlan.ok, true);
+  assert.notEqual(weeklyPlan.data.strategy, "on_track", "weekly_plan must see the seeded missed Friday workout");
+
   const rem = executeSeededCoachTool({ tool: "reminders", action: "enable" }, fixture);
   assert.equal(rem.ok, true);
   assert.equal(rem.pending, true);

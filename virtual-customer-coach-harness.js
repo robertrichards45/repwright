@@ -183,7 +183,7 @@ function createSyntheticAthleteFixture(nowMs = REFERENCE_NOW) {
     },
     sessions,
     missedWorkouts: [
-      { day: "Friday", name: "Friday Strength", reason: "late shift" },
+      { dow: 5, day: "Friday", name: "Friday Strength", reason: "late shift" },
     ],
     memories: [
       { id: "mem-1", kind: "injury", text: "Right knee ached on downhill runs last month, better now." },
@@ -222,7 +222,7 @@ function loadRealCoachRulesFromApp() {
   try {
     const appSrc = fs.readFileSync(path.join(__dirname, "public", "app.js"), "utf8");
     const ruleMatch = appSrc.match(/const proactiveCoachRule = "([\s\S]*?)";/);
-    const sysMatch = appSrc.match(/return `You are \$\{[\s\S]*?\}, (a practical fitness coach\.[\s\S]*?)The athlete logs weights/);
+    const sysMatch = appSrc.match(/(?:return|const intro\s*=)\s*`You are \$\{[\s\S]*?\}, (a practical fitness coach\.[\s\S]*?)The athlete logs weights/);
     const parts = [];
     if (sysMatch) {
       parts.push("You are BeyondRep Coach, " + sysMatch[1].replace(/\$\{[^}]+\}/g, "").replace(/\s+/g, " ").trim());
@@ -328,6 +328,40 @@ function executeSeededCoachTool(rawCall, fixture = createSyntheticAthleteFixture
         },
       };
     }
+    if (kind === "athlete_history") {
+      const digest = typeof coachIntelligence.buildAthleteHistory === "function"
+        ? coachIntelligence.buildAthleteHistory({ sessions: fixture.sessions, units: fixture.profile.units, now: fixture.nowMs })
+        : {};
+      return {
+        ok: true, saved: false, tool: "read", kind,
+        data: {
+          goals: fixture.profile.goals,
+          specificGoal: fixture.profile.outcome,
+          currentPlan: { name: fixture.program.name, weeksTotal: fixture.program.weeksTotal },
+          runs: fixture.sessions.filter(s => s.exercises.some(e => e.kind === "cardio")),
+          strength: fixture.sessions.filter(s => s.exercises.some(e => e.kind === "strength")),
+          missedWorkouts: fixture.missedWorkouts,
+          memories: fixture.memories,
+          notRecorded: fixture.notSaved,
+          ...digest,
+        },
+      };
+    }
+    if (kind === "exercise") {
+      const query = String(call.args?.exercise || rawCall.exercise || "").trim().toLowerCase();
+      const rows = [];
+      for (const s of fixture.sessions) {
+        for (const e of s.exercises) {
+          if (!query || e.name.toLowerCase().includes(query) || e.exId.toLowerCase().includes(query)) {
+            rows.push({ date: new Date(s.start).toISOString().slice(0, 10), sessionId: s.id, exercise: e.name, exId: e.exId, kind: e.kind, sets: e.sets });
+          }
+        }
+      }
+      return {
+        ok: true, saved: false, tool: "read", kind,
+        data: { query: query || null, sessions: rows, notRecorded: fixture.notSaved },
+      };
+    }
     if (kind === "nutrition") {
       return {
         ok: true, saved: false, tool: "read", kind,
@@ -381,7 +415,27 @@ function executeSeededCoachTool(rawCall, fixture = createSyntheticAthleteFixture
       } else if (mode === "weekly_review" && typeof coachIntelligence.generateWeeklyReview === "function") {
         analysis = coachIntelligence.generateWeeklyReview(baseOpts);
       } else if (mode === "weekly_plan" && typeof coachIntelligence.planWeeklyRecovery === "function") {
-        analysis = coachIntelligence.planWeeklyRecovery({ ...baseOpts, fatigueLevel: call.fatigueLevel || "normal" });
+        const plannedDays = fixture.program?.blocks?.[0]?.days || [];
+        const missedWorkouts = (fixture.missedWorkouts || []).map(m => {
+          const dow = Number.isInteger(m.dow) ? m.dow : 5;
+          const matchDay = plannedDays.find(d => d.dow === dow);
+          return {
+            dow,
+            name: m.name || matchDay?.name || "Missed workout",
+            missedWorkout: m.name || matchDay?.name || "Missed workout",
+            reason: m.reason || "",
+            items: matchDay?.items || [],
+          };
+        });
+        analysis = coachIntelligence.planWeeklyRecovery({
+          plannedDays,
+          missedWorkouts,
+          completedDows: [1, 3, 6],
+          fatigueLevel: call.fatigueLevel || "normal",
+          recoveryCheckIn: fixture.recovery?.checkIn || null,
+          todayDow: new Date(fixture.nowMs).getDay(),
+          now: fixture.nowMs,
+        });
       } else if (mode === "performance_review" && typeof coachIntelligence.analyzePerformance === "function") {
         analysis = coachIntelligence.analyzePerformance(baseOpts);
       } else if (mode === "program_review" && typeof coachIntelligence.evaluateProgram === "function") {
