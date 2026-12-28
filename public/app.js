@@ -522,6 +522,7 @@ async function checkServer() {
       }catch{/* The pending request can be resumed from Settings. */}
     }
     SERVER=serverHealthState(j);
+    if (!SERVER.deviceAuthorized && !S?.settings?.aiPass) adoptNativePass(false);
     await syncTesterAccess();
     void checkOwnerLaunchPriority();
     syncCoachMemoryCapability(j);
@@ -609,7 +610,7 @@ async function redeemTesterInvite(input){
 }
 // Settings → AI features: the invite code box, or who this phone's tester access belongs to.
 function testerAccessBlock(st){
-  if(!SERVER.testerInvites||SERVER.deviceAuthorized)return "";
+  if(!SERVER.testerInvites||SERVER.deviceAuthorized||hasNativeAppAccess())return "";
   if(st.aiAccessKind==="account"&&isTesterToken(st.aiPass))return `<div class="tester-invite stack" style="gap:.4rem"><p class="small" style="margin:0"><b>Coach is on for your account</b>${st.testerLabel?` · ${esc(st.testerLabel)}`:""}. This phone uses its private account access.</p>
     <button class="btn ghost sm" data-act="memLogout">Sign out of account</button></div>`;
   if(isTesterToken(st.aiPass))return `<div class="tester-invite stack" style="gap:.4rem"><p class="small" style="margin:0"><b>Tester access is on</b>${st.testerLabel?` for ${esc(st.testerLabel)}`:""}. Coach and the other AI features use your own access on this phone.</p>
@@ -621,9 +622,7 @@ function testerAccessBlock(st){
     <div class="row wrap"><button class="btn sm pri" data-act="memLoginApple">Sign in with Apple</button><button class="btn sm" data-act="memLogin">Sign in with email</button></div></div>
     <details class="tester-invite"><summary>Have a tester invite code?</summary><div class="stack" style="gap:.5rem;margin-top:.5rem">${form}</div></details>`;
   // While the built-in key still works, the code box is tucked away so nobody thinks they need it yet.
-  return nativeAppPass()&&S.settings.aiPass===nativeAppPass()
-    ? `<details class="tester-invite"><summary>Have a tester invite code?</summary><div class="stack" style="gap:.5rem;margin-top:.5rem">${form}</div></details>`
-    : `<div class="tester-invite stack" style="gap:.5rem">${form}</div>`;
+  return `<div class="tester-invite stack" style="gap:.5rem">${form}</div>`;
 }
 async function disconnectAIOnDevice(){
   try{
