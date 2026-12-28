@@ -37,3 +37,17 @@ assert.equal(pick('tired'),1);
 recent.start=now-3600000;
 recent.exercises[0].exId=2;
 assert.equal(pick('tired',38),2); // Full coverage wins over novelty.
+
+sessions.length=0;
+const skipped={start:now-7200000,exercises:[{exId:2,skipped:'time',sets:[]}]};
+sessions.push(skipped);
+assert.equal(pick('normal'),2);
+assert.equal(pick('tired'),1);
+sessions.push({start:now-1000,exercises:[{exId:2,sets:[{done:true}]}]});
+assert.equal(pick('normal'),1);
+sessions.length=0;
+sessions.push({start:now-1000,exercises:[{exId:1,sets:[{done:true,rpe:9}]}]});
+assert.equal(pick('normal'),2);
+sessions[0].exercises[0].sets=[{feedback:{effort:'pain'}}];
+assert.equal(pick('normal'),2);
+assert.equal(makeBuilder()({groups:['arms'],minutes:40,excludeIds:[2]}).items[0].exId,0);
