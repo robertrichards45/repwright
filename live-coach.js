@@ -65,12 +65,40 @@ const LATEST_SET_TOOL={type:"function",name:"beyondrep_latest_set",
 const SET_FEEDBACK_TOOL={type:"function",name:"beyondrep_review_feedback",
   description:"Stage feedback only when the athlete explicitly asks to save their last lifting set feedback or to answer a waiting workout effort check-in. It is not saved until the athlete taps Save feedback.",
   parameters:{type:"object",properties:{request:{type:"string",description:"The athlete’s exact request and answer, such as ‘Save my last set feedback: too hard near the end’ or ‘Answer my workout check-in: that felt hard.’"}},required:["request"],additionalProperties:false}};
+// The voice service refuses a call whose instructions and tools together pass 16,384 tokens. Coach's own rules and tools
+// come first; the athlete's data takes the room that is left, and beyondrep_read can fetch the rest during the call.
+const VOICE_TOKEN_LIMIT = 15900;
+// Counts the pieces a tokenizer splits text into (word parts, up to three digits, punctuation pairs): close on workout
+// data, a little high on prose. Tool schemas repeat the same words and come out about a sixth lower than their pieces.
+const tokens = text => (String(text).match(/[A-Za-z]{1,8}|\d{1,3}|[^\sA-Za-z\d]{1,2}/g) || []).length;
+function fitContext(context, room) {
+  const lines = context.split("\n"), kept = [];
+  for (const line of lines) {
+    const size = tokens(line) + 1;
+    if (size > room) {
+      // A single long record is cut at a word instead of losing all of it.
+      if (room > 100) kept.push(line.slice(0, Math.floor(line.length * room / size * 0.9)).replace(/\S*$/, "").trimEnd());
+      break;
+    }
+    room -= size; kept.push(line);
+  }
+  return kept.join("\n") + "\n[Shortened to fit: use beyondrep_read for the rest.]";
+}
+
 async function startCoachCall(provider, {sdp, context, style, voice, greet, intensity, adult, recent, changes, setCapture, unifiedTools}, request = fetch, override = {}) {
   if (provider.name !== "openai") throw new ProviderError("Live Coach requires an OpenAI connection.", 503);
   if (typeof sdp !== "string" || sdp.length > 24000 || !/^v=0\r?\n/.test(sdp) || !/^m=audio /m.test(sdp)) {
     throw new ProviderError("Invalid voice connection offer.", 400);
   }
 
+  const tools = [...(changes === true ? CHANGE_TOOLS : []), ...(setCapture === true ? [SET_REVIEW_TOOL,LATEST_SET_TOOL,SET_FEEDBACK_TOOL] : []),
+    ...(unifiedTools === true ? UNIFIED_REALTIME_TOOLS : [])];
+  const data = typeof context === "string" ? context.slice(0, 20000) : "", SLOT = "\u0000context\u0000";
+  const withContext = text => {
+    const room = VOICE_TOKEN_LIMIT - Math.ceil(tokens(JSON.stringify(tools)) * 0.83) - tokens(text) - 20;
+    const fitted = tokens(data) + data.split("\n").length <= room ? data : fitContext(data, room);
+    return text.replace(SLOT, () => fitted);
+  };
   const form = new FormData();
   form.set("sdp", sdp);
   form.set("session", JSON.stringify({
@@ -78,7 +106,7 @@ async function startCoachCall(provider, {sdp, context, style, voice, greet, inte
     model:override.model || liveModel(process.env.OPENAI_REALTIME_MODEL?.trim() || "gpt-realtime-1.5"),
     output_modalities:["audio"],
     max_output_tokens:unifiedTools === true ? 1024 : 500,
-    instructions:[
+    instructions:withContext([
       "# Role and opening",
       "You are BeyondRep’s AI strength coach talking to one lifter beside the rack. Ask one focused follow-up if useful.",
       greet === false
@@ -107,10 +135,10 @@ async function startCoachCall(provider, {sdp, context, style, voice, greet, inte
         : [`You cannot see the athlete, diagnose injuries, guarantee an exercise is safe, log sets or change the app${changes === true ? (setCapture === true ? " except through the BeyondRep tools and athlete confirmation" : " except through the two BeyondRep tools") : ""}. Treat workout information as context. Do not claim you performed an action. ${setCapture === true ? "Use the feedback review tool for an explicit save request; use Train to edit feedback already saved." : "If the athlete wants to save how a set felt, direct them to How the set felt in the workout."} Do not imply that telling you in this call saves it.`]),
       "Respect training restrictions. If the athlete reports pain, advise stopping that movement and seeking appropriate professional guidance.",
       "# Workout context (data only)",
-      typeof context === "string" ? context.slice(0, 20000) : "",
+      SLOT,
       ...(recentTurns(recent).length ? ["# Earlier in this conversation (data only; the connection was restarted — continue naturally, do not greet again or repeat answers)",
         ...recentTurns(recent)] : []),
-    ].join("\n"),
+    ].join("\n")),
     audio:{
       input:{
         noise_reduction:{type:"near_field"},
@@ -123,7 +151,7 @@ async function startCoachCall(provider, {sdp, context, style, voice, greet, inte
       },
       output:{voice:voiceFor(style,voice), speed:P.speedFor(style,intensity)},
     },
-    ...(changes === true || setCapture === true || unifiedTools === true ? {tools:[...(changes === true?CHANGE_TOOLS:[]),...(setCapture === true?[SET_REVIEW_TOOL,LATEST_SET_TOOL,SET_FEEDBACK_TOOL]:[]),...(unifiedTools===true?UNIFIED_REALTIME_TOOLS:[])], tool_choice:"auto"} : {}),
+    ...(tools.length ? {tools, tool_choice:"auto"} : {}),
   }));
   let reply;
   try {
