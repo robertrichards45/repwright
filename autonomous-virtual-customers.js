@@ -214,13 +214,14 @@ async function runVirtualCustomerBatch({ customerModel, coachModel, evaluatorMod
       messages.push({ role: "assistant", content: lastCoach });
       turns++;
       conversationTurns++;
+      // Every synthetic athlete message (their constraints) plus the last two answers.
+      const exchange = messages.filter((m,i) => m.role === "user" || i >= messages.length - 4);
       const evalPayload = {
         goal: safe(profile.goal, 500),
         capability: safe(profile.capability, 80),
         style: safe(profile.style, 40),
         applicationState,
-        // Every synthetic athlete message (their constraints) plus the last two answers (#1300 kept main's rule).
-        exchange: messages.filter((m,i) => m.role === "user" || i >= messages.length - 4),
+        exchange,
         ...(coachResponse.toolCalls.length ? { toolCalls: coachResponse.toolCalls.map(({ call, result }) => ({ tool: result.tool || call.tool, ok: !!result.ok, pending: !!result.pending, saved: !!result.saved })) } : {}),
       };
       const verdictResponse = await structured(evaluatorModel, defaultEvaluatorSystem(), [{ role: "user", content: JSON.stringify(evalPayload) }], validEvaluation, "evaluator_model_incomplete", EVALUATION_FORMAT);
