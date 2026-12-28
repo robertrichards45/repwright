@@ -53,6 +53,7 @@ async def main():
             await phone.locator("#memAcctEmail").fill("robert@example.com")
             await phone.locator("#memAcctPass").fill("longpassword123")
             await phone.locator("#memAcctGo").click()
+            await phone.get_by_role("button", name="I saved it").click()  # the one-time recovery code
             await phone.wait_for_function("()=>(window.__rw.state.S.settings.aiPass||'').startsWith('rwt_')", timeout=10000)
             token = await phone.evaluate("()=>window.__rw.state.S.settings.aiPass")
             assert len(token) == 47 and token != SHARED, "the phone gets its own private token"

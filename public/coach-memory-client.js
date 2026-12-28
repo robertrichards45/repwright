@@ -198,7 +198,19 @@
       body: { email, password, displayName },
     });
     if (!res.ok) return { ok: false, error: res.data?.error || "Could not create account." };
-    return await enterAccount(res.data.account);
+    return { ...await enterAccount(res.data.account), recoveryCode: res.data.recoveryCode || "" };
+  }
+
+  // Forgotten password: the recovery code from when the account was made, and a new password. Signs in on success.
+  async function resetPassword({ email, code, password }) {
+    const res = await api("/api/coach-memory/auth/reset", {method:"POST",body:{email,code,password}});
+    if (!res.ok) return {ok:false,error:res.data?.error || "Could not reset the password. Check your connection and try again."};
+    return { ...await enterAccount(res.data.account), recoveryCode: res.data.recoveryCode || "" };
+  }
+
+  async function newRecoveryCode(password) {
+    const res = await api("/api/coach-memory/auth/recovery-code", {method:"POST",body:{password}});
+    return res.ok ? {ok:true,recoveryCode:res.data.recoveryCode} : {ok:false,error:res.data?.error || "Could not make a new code. Try again."};
   }
 
   async function enterAccount(account) {
@@ -513,6 +525,8 @@
     loadLocal,
     syncNow,
     register,
+    resetPassword,
+    newRecoveryCode,
     login,
     signInWithApple,
     logout,

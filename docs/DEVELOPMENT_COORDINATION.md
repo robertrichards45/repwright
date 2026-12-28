@@ -624,3 +624,8 @@ Owner decision: no new phrase-dependent conversational routing. Read [NATURAL_LA
 - Tool refusals that name code fields are no longer shown to the athlete (`coachPlainToolError`).
 - "How am I doing so far?" with no workout open goes to the AI. During a workout it still gives the on-device count.
 - `public/viewport-settle.js`: after the iPhone keyboard closes, a page left scrolled past its end returns to it. The grain layer no longer uses opacity/blend, which iOS dropped in that strip (solid gray static). Not reproducible in Chromium; needs a check on the owner's iPhone Duo.
+
+## 2026-12-28 — Claude: password reset for email accounts (recovery code, no email service)
+- Creating an email account shows a one-time recovery code. "Forgot your password?" takes email + code + new password, signs out every device and issues a new code. Settings-side: What Coach knows about me → Account sync → Recovery code (asks for the password).
+- `recovery_codes` table (hash only, removed with the account). Eight wrong tries per email in 15 minutes; guessing codes never blocks normal sign-in.
+- Accounts made before this have no code until the person makes one. Apple-only accounts don't need one.
