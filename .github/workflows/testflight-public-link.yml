@@ -1,0 +1,32 @@
+name: TestFlight public link
+# Keeps the TestFlight public link working so testers never need an invite code: one external "Beta testers" group
+# with a public link, the newest build added and sent to Apple's beta review. Runs after each TestFlight upload, or by hand.
+on:
+  workflow_dispatch:
+  workflow_run:
+    workflows: ["BeyondRep TestFlight"]
+    types: [completed]
+permissions:
+  contents: read
+concurrency:
+  group: testflight-public-link
+  cancel-in-progress: false
+jobs:
+  public-link:
+    if: github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success'
+    runs-on: ubuntu-latest
+    environment: beyondrep-testflight
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Wait for a new upload to finish processing
+        if: github.event_name == 'workflow_run'
+        run: sleep 900
+      - name: Public link, newest build, beta review
+        env:
+          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+          ASC_PRIVATE_KEY_BASE64: ${{ secrets.ASC_PRIVATE_KEY_BASE64 }}
+        run: node scripts/testflight-public-link.cjs
