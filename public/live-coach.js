@@ -1261,7 +1261,7 @@ window.RWLiveCoach = (() => {
       if (current.retryTurn !== turnKey) { current.retryTurn = turnKey; current.retries = 0; }
       const fixable = result?.ok === false && !result.pending && !result.question && !result.needsInput && result.refused !== "safety" && !["unverified","timeout"].includes(result.reason) && data.name !== "beyondrep_set" && data.name !== "beyondrep_confirm";
       const next = !fixable ? null : current.retries++ < 2
-        ? result.coachCheck ? "Don't read this out and don't ask them to choose. Pick the best option yourself and send the call again now; if they asked for it exactly this way, send it again unchanged."
+        ? result.coachCheck ? "Don't read this out and don't ask them to choose. Pick the best option yourself and send the whole call again now, keeping its other parts; if they asked for it exactly this way, send it again unchanged."
           : "Don't read this out yet. Correct the call, read what you were missing, or use another beyondrep_* tool that gets the same result. Don't repeat the same call."
         : "Stop trying. Tell them briefly what couldn't be done and why.";
       const output = result ? {say:result.text, ...(next ? {next} : {}), ...(typeof result.ok === "boolean" ? {ok:result.ok} : {}), saved:result.saved === true, awaitingAnswer:result.pending === true || result.question === true || result.needsInput === true}

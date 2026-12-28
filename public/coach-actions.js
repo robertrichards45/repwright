@@ -4594,8 +4594,10 @@
       const section = mode === "replace" && spec.section ? String(spec.section) : null;
       const phases = (Array.isArray(spec.items) ? spec.items : []).map(x => String(x?.kind || "").toLowerCase());
       const place = mode !== "append" ? null : spec.section ? String(spec.section) : phases.length && phases.every(k => k === "warmup") ? "warmup" : null;
-      // One entry per day, or one per section of a day.
-      if (plans.some(p => p.dow === where.dow && (!section || !p.section || p.section === section))) { rejected.push(`${DAYS[where.dow]} is listed twice`); continue; }
+      // A day may be updated and added to in one edit, in order. Two replacements of the same thing, or anything beside a
+      // whole new day or a rest day, contradict each other.
+      const whole = x => x.mode === "rest" || x.mode === "replace" && !x.section;
+      if (plans.some(p => p.dow === where.dow && (whole(p) || whole({mode, section}) || p.section && p.section === section))) { rejected.push(`${DAYS[where.dow]} is listed twice`); continue; }
       const built = [];
       if (mode !== "rest") {
         const list = Array.isArray(spec.items) ? spec.items : [];

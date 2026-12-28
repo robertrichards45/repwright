@@ -471,7 +471,7 @@
               properties: {
                 day: { type: "string", description: "Weekday, today, tomorrow or a plan day's name." },
                 mode: { type: "string", enum: ["replace", "append", "update"], description: "replace = these items are the day's complete new contents (default), or the section's when section is given; append = add them and keep everything that is there (with section: at the end of that part, so a warm-up goes first); update = change only the listed exercises already on that day (sets, reps, load, rest, tempo, setList, group, or to = the exercise to swap it for) and leave everything else alone." },
-                section: { type: "string", enum: ["warmup", "main", "accessory", "cardio", "cooldown"], description: "With replace: swap only this part of the day and keep the rest (an empty items list removes it). With append: where the new items go. A day may appear once per section." },
+                section: { type: "string", enum: ["warmup", "main", "accessory", "cardio", "cooldown"], description: "With replace: swap only this part of the day and keep the rest (an empty items list removes it). With append: where the new items go. A day may appear again for another section, or once with update and once with append." },
                 rest: { type: "boolean", description: "true = make this day a rest day (removes its workout, warm-up included)." },
                 name: { type: "string", description: "Optional day name, e.g. Cardio or Lower B." },
                 items: {

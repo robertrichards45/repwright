@@ -199,3 +199,11 @@ test("a batch joins neighbouring edits of one scope, and never different scopes"
   const calls = U.validateToolCall("batch", {calls:[edit("program", 4), edit("program", 5), edit("week", 3), {tool:"settings", changes:[{key:"restDefault", value:75}]}]}).call.calls;
   assert.deepEqual(calls.map(c => [c.tool, c.scope, c.operations?.length]), [["workout_edit", "program", 2], ["workout_edit", "week", 1], ["settings", undefined, undefined]]);
 });
+test("one day can be changed and added to in the same edit, but not contradict itself", () => {
+  const swap = {day:"monday", mode:"update", items:[{exercise:"Barbell curl", to:"Hammer curl"}]}, add = {day:"monday", mode:"append", items:[{exercise:"Seated cable row", sets:3, reps:"10"}]};
+  const r = always([swap, add]), list = names(day(r.next));
+  assert.equal(r.invalid, undefined, r.invalid);
+  assert.ok(list.includes("Hammer curl") && !list.includes("Barbell curl") && list.includes("Seated cable row") && list.includes("Barbell bench press"), String(list));
+  assert.match(always([swap, {day:"monday", mode:"replace", items:[{exercise:"Back squat", sets:3, reps:"5"}]}]).invalid, /listed twice/);
+  assert.match(always([add, {day:"monday", rest:true, items:[]}]).invalid, /listed twice/);
+});

@@ -164,14 +164,16 @@ class Voice:
     async def close(self):
         if self.ws: self.task.cancel(); await self.ws.close()
 
-async def voice_run(page, words, limit=150):
-    v = Voice(page); page.cf = v; started = time.time(); yes = quiet = 0
+async def voice_run(page, words, limit=150, decide=False):
+    v = Voice(page); page.cf = v; started = time.time(); yes = quiet = asked = 0
     try:
         await v.open(); await v.say(words, 0)
         while time.time() - started < limit and quiet < 7:
             await page.wait_for_timeout(1000)
             waiting = await page.evaluate("async()=>((await RWDB.get('kv','chat'))||[]).findLast(m=>m.change)?.change.status==='pending'")
             quiet = 0 if v.busy else quiet + 1
+            # Asked to choose and offered options out loud: a person answers. Recorded in the log as an extra turn.
+            if not waiting and not yes and quiet >= 5 and not asked and decide and v.said and v.said[-1].rstrip().endswith("?"): asked = 1; quiet = 0; await v.say("you pick, whatever you think is best", 90)
             if waiting and quiet >= 2 and yes < 8: yes += 1; quiet = 0; await v.say("yes, do it", yes)
     finally: await v.close()
     return v, yes
@@ -220,7 +222,7 @@ async def main():
                     await page.evaluate(SEED, split); await page.reload(); await expect(page.locator("#coachIn")).to_be_visible(timeout=20000)
                     before = await page.evaluate(SNAP); started = time.time()
                     quiet, yes, v = 0, 0, None
-                    if how == "voice": v, yes = await voice_run(page, words)
+                    if how == "voice": v, yes = await voice_run(page, words, decide=check in (swapped, added, repaired))
                     else: await page.locator("#coachIn").fill(words); await page.locator("#coachIn").press("Enter")
                     while how == "typed" and time.time() - started < 150 and quiet < 6:
                         await page.wait_for_timeout(1000)

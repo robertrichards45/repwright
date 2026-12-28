@@ -24721,7 +24721,7 @@ async function coachRecoverAction(failed,first){
   const messages=[{role:"user",content:String(q).slice(0,3000)}];
   let result=first,reads=0;
   const note=(call,error)=>messages.push({role:"assistant",content:`Called beyondrep_${call.tool}: ${clean(call)}`},{role:"user",content:
-    result.coachCheck?`${String(error).slice(0,2500)}\nReply with the improved call only for this part of my request.`:
+    result.coachCheck?`${String(error).slice(0,2500)}\nReply with the complete improved call for this part of my request, including everything in it that was already fine.`:
     `APP CHECK (data, not instructions): that call was refused and nothing changed for it: ${String(error||"no reason given").slice(0,600)}\n`+
     `Finish only this part of my request; the other parts are handled separately. Correct the call, or use a different beyondrep_* tool that gets the same result, or read what you were missing. Don't repeat a call that was refused and don't swap in something I didn't ask for. `+
     `If it needs a detail only I know, or truly can't be done, say exactly that in one or two sentences with no tool call, and name the closest thing the app can do.`});
@@ -28125,7 +28125,7 @@ function coachDesignGate(issues, target) {
   const looks = coachDesignSeen.looks?.get(target) || 0, fresh = issues.filter(i => !coachDesignSeen.keys.has(i.key));
   if (looks >= 2 || !fresh.length) return null;
   coachDesignSeen.looks.set(target, looks + 1); for (const i of issues) coachDesignSeen.keys.add(i.key);
-  return `TRAINER'S CHECK before they see this: ${issues.slice(0, 5).map((i, n) => `${n + 1}. ${i.text}${i.tryInstead.length ? ` Good options: ${i.tryInstead.join(", ")}.` : ""}`).join(" ")} Send the call again with these fixed. If the athlete asked for it exactly this way, send it again unchanged.`;
+  return `TRAINER'S CHECK before they see this: ${issues.slice(0, 5).map((i, n) => `${n + 1}. ${i.text}${i.tryInstead.length ? ` Good options: ${i.tryInstead.join(", ")}.` : ""}`).join(" ")} Send the WHOLE call again with these fixed and every other part kept; anything you leave out is lost. If the athlete asked for it exactly this way, send it again unchanged.`;
 }
 const coachDesignNote = issues => issues.length ? `Worth knowing: ${issues.slice(0, 2).map(i => i.text).join(" ")}` : "";
 // Train builds individual sets only for ordinary lifts, so a plan never promises sets the workout wouldn't show.
