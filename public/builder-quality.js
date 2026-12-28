@@ -455,6 +455,19 @@
     conditioning: "Goal is endurance: mostly easy, conversational cardio, one or two hard sessions a week, small weekly increases, and two short full-body lifting days.",
     general: "Goal is general fitness: two or three full-body or upper/lower days covering squat, hinge, push, pull and core, plus regular moderate cardio.",
   };
+  // The part of the standard that depends on who it's for: training age, age, food and recovery.
+  function personLines({experience, about = {}} = {}) {
+    const a = about || {}, food = a.food || {}, sleep = Number(a.recoveryCheckIn?.sleepHours), out = [];
+    if (["new", "returning"].includes(experience)) out.push(`They are ${experience === "new" ? "new to lifting and may follow the plan without questioning it, so it has to be right" : "coming back after time off"}: a few stable, learnable lifts repeated every week so they get good at them, 1–3 sets, 2–4 reps short of failure, no max attempts or fancy set styles, and a plain rule for when to add weight. Later phases must add work or load; a beginner plan that never changes stops helping.`);
+    if (["advanced", "experienced", "competitive", "professional"].includes(experience)) out.push("They have trained for years and will spot a generic plan at once: specific main-lift work with clear intensity, back-off sets, variations picked for their own weak points and stalled lifts, enough weekly sets for the goal, and lighter weeks planned.");
+    if (a.age >= 60) out.push(`They are ${a.age}: keep real strength work for muscle and bone, add balance work two or three days a week, give a longer warm-up, favor stable versions, and add sets slowly.`);
+    if (a.age > 0 && a.age < 18) out.push(`They are ${a.age}: technique first, moderate loads, no max attempts.`);
+    if (food.averageCaloriesOnLoggedDays && food.daysLoggedOfLast14 >= 5 && food.targetCalories && food.averageCaloriesOnLoggedDays < food.targetCalories * 0.85 || a.goalWeightLb && a.weightLb && a.goalWeightLb < a.weightLb * 0.97)
+      out.push("They are eating low or losing weight: keep the loads heavy to hold muscle, stay at the lower end of weekly sets, and don't promise fast strength gains.");
+    if (food.averageProteinGOnLoggedDays && food.daysLoggedOfLast14 >= 5 && a.weightLb && food.averageProteinGOnLoggedDays < a.weightLb * 0.5) out.push(`Logged protein averages ${food.averageProteinGOnLoggedDays} g, low for the training they want: say so.`);
+    if (sleep > 0 && sleep < 6 || Number(a.recoveryCheckIn?.fatigueOf5) >= 4) out.push("Recovery is poor right now (short sleep or high fatigue): start with fewer hard sets and build.");
+    return out.length ? "\n" + out.join("\n") : "";
+  }
   function coachStandard(cfg = {}) {
     const goal = GOAL_DOSE[{powerlifting: "strength", bodybuilding: "muscle", consistency: "general"}[cfg.goal] || cfg.goal] || GOAL_DOSE.general;
     return `How you program (work like an experienced, certified strength coach, never fill slots): decide what the session or week is for, then give every exercise a job toward that goal that no other exercise there already does. Before choosing one, look at what the plan already has: a replacement is a new exercise for the same muscle and purpose, never one already in the plan unless they ask for it.
@@ -462,7 +475,8 @@ ${goal}
 Selection: start with one or two big lifts that suit their equipment and history, then cover angles the big lifts miss (for chest: a flat press, an incline press, then a fly, not three flat presses), then small muscles. Match rows and pulldowns to pressing. Balance knee and hip work. Swap out what stalled for months or hurt; keep what is progressing. Prefer lifts they can load in small steps and repeat well.
 Order and recovery: warm-up, main lift, second compound, isolation, then cardio. Leave about 48 hours before training a muscle hard again. Past roughly 11 hard sets for a muscle in one workout, move work to another day.
 Progress: give accessories a rep range (such as 8–12): the app raises the load once they reach the top of it with reps to spare. Change exercises when there's a reason, not every week. A lighter week helps when fatigue builds, about every 4 to 8 weeks for experienced lifters. Training to failure and fancy set styles are optional tools for time or variety, not magic.
-Fit the plan to the days and minutes they really train. Say in one or two sentences why the plan suits them.`;
+Fit the plan to the days and minutes they really train.${personLines(cfg)}
+Say in one or two sentences why the plan suits them, naming what about them shaped it.`;
   }
   /* The week in numbers, so Coach sees gaps and excess before changing anything. */
   function weekAtAGlance(block, lookup, estMinutes) {

@@ -682,8 +682,8 @@ function needConsent(what, provider) {
   });
 }
 // One question to Coach can take several requests; they share a turn ID so the plan counts it once.
-let coachTurn = "";
-globalThis.RWNewCoachTurn = () => { coachTurn = globalThis.crypto?.randomUUID?.() || `${Date.now()}-${Math.random()}`; };
+let coachTurn = "", coachDesigner = false;
+globalThis.RWNewCoachTurn = () => { coachDesigner = false; coachTurn = globalThis.crypto?.randomUUID?.() || `${Date.now()}-${Math.random()}`; };
 async function aiCall(body, what, {interactive = true, signal} = {}) {
   // BR-QA-006: a load that started offline can be online again with no "online" event, so ask the server once
   // before refusing the request; a refused or failed check keeps the offline answer. Tests that stub the network
@@ -694,11 +694,15 @@ async function aiCall(body, what, {interactive = true, signal} = {}) {
   if (SERVER.paused) throw new Error("AI is paused. Manual workouts and logging still work.");
   if (!SERVER.ai || !provider) throw new Error("AI isn't set up on the server yet.");
   if (!hasAiConsent(provider) && (!interactive || !(await needConsent(what, provider)))) throw new Error("AI not allowed.");
-  return requestAi(body?.task === "coach" && coachTurn ? {...body, turn:coachTurn} : body,provider,signal);
+  if (body?.task !== "coach") return requestAi(body,provider,signal);
+  // Once the plan designer has a question, its follow-ups (data it asked for, a correction) stay with it.
+  const turn = coachTurn, answer = await requestAi({...body, ...(turn ? {turn} : {}), ...(coachDesigner ? {designer:true} : {})},provider,signal);
+  if (answer?.designer === true && turn && turn === coachTurn) coachDesigner = true;
+  return answer;
 }
 // RW-38.01/.03: a weak or failing connection never leaves an AI request hanging or shows a raw error.
 // Nothing is invented: the caller gets a plain failure it can show, with a retry flag, and the workout is untouched.
-const AI_TIMEOUT_MS = 90000;
+const AI_TIMEOUT_MS = 90000, AI_PLAN_TIMEOUT_MS = 130000; // designing a whole plan takes longer than an answer
 const AI_TROUBLE = {
   offline:"Couldn’t reach the AI service. Check your connection and try again — your workout is saved on this phone.",
   timeout:"The AI service took too long to answer. Try again — your workout is saved on this phone.",
@@ -724,7 +728,7 @@ function aiAnySignal(signals) {
   return c.signal;
 }
 async function requestAi(body,provider,signal) {
-  const limit = aiTimeoutSignal(window.__rwAiTimeoutMs || AI_TIMEOUT_MS);
+  const limit = aiTimeoutSignal(window.__rwAiTimeoutMs || (body?.task === "trainingPlan" || body?.task === "coach" && body.unifiedTools ? AI_PLAN_TIMEOUT_MS : AI_TIMEOUT_MS));
   const both = signal ? aiAnySignal([signal, limit]) : limit;
   let r;
   const startedAt = Date.now(), task = String(body?.task || "ai").replace(/[^\w-]/g, "").slice(0, 30);
@@ -13735,6 +13739,42 @@ function fitnessProfileContext(profile = S.profile) {
   if (profile.activity) result.dailyActivity = profile.activity;
   return result;
 }
+// What a personal trainer asks before writing a plan, from what the person already saved. Food, body measurements and
+// check-ins follow their own switches in Settings, and "not recorded" is said, so nothing is guessed.
+function coachTrainerFacts(profile = S.profile, now = Date.now()) {
+  const facts = fitnessProfileContext(profile), t = targets(), units = S.settings.units;
+  if (profile.trainingSex && RW.TRAINING_SEX?.[profile.trainingSex]) facts.sex = RW.TRAINING_SEX[profile.trainingSex];
+  if (S.settings.nutritionOn) {
+    const days = [];
+    for (let i = 1; i <= 14; i++) {
+      const items = FOOD[ymd(addDays(new Date(now), -i))];
+      if (Array.isArray(items) && items.length) days.push(items.reduce((a, f) => ({cal:a.cal + (Number(f.cal) || 0), protein:a.protein + (Number(f.protein) || 0)}), {cal:0, protein:0}));
+    }
+    const avg = k => Math.round(days.reduce((a, d) => a + d[k], 0) / days.length);
+    facts.food = {...(t.cal ? {targetCalories:t.cal} : {}), ...(t.protein ? {targetProteinG:t.protein} : {}), diet:profile.foodPreferences?.diet || undefined,
+      daysLoggedOfLast14:days.length, ...(days.length ? {averageCaloriesOnLoggedDays:avg("cal"), averageProteinGOnLoggedDays:avg("protein")} : {})};
+  }
+  if (S.settings.bodyOn) {
+    const weights = (Array.isArray(S.body) ? S.body : []).filter(x => Number(x?.weight) > 0 && now - parseYmd(x.date) < 90 * 864e5);
+    if (weights.length > 1) facts.weightLast90Days = {from:weights[0].weight, to:weights.at(-1).weight, unit:units, entries:weights.length};
+  }
+  const c = S.recoveryCheckIn;
+  if (c && now - Number(c.updatedAt) < 4 * 864e5) facts.recoveryCheckIn = {sleepHours:c.sleepHours, fatigueOf5:c.fatigue, sorenessOf5:c.soreness, stressOf5:c.stress, pain:c.pain === true};
+  return facts;
+}
+// Exercises that hurt or were stopped for pain in the last 60 workouts: the count, newest first.
+function coachHurtLifts() {
+  const hurt = new Map();
+  for (const s of SESS.slice(0, 60)) for (const e of s.exercises || []) if (e.exId && (e.skipped === "pain" || exerciseReportedPain(e))) hurt.set(e.exId, (hurt.get(e.exId) || 0) + 1);
+  return hurt;
+}
+// Everything saved that should shape a new plan, for the plan builder: training record, food, body, recovery and notes.
+async function coachPlanEvidence() {
+  const {goals, equipment, planCheck, workoutsByMonth, plansFollowed, ...history} = await COACH_READS.athlete_history();
+  const query = "training plan exercises injuries equipment schedule preferences";
+  const notes = [RWMemory.promptBlock(S.coachMemory, query), window.RWMemoryClient?.buildPromptBlock?.(query, "", [])].filter(Boolean).join("\n").slice(0, 3000);
+  return {facts:coachTrainerFacts(), record:window.RWCoachUnifiedTools?.fitJson ? RWCoachUnifiedTools.fitJson(history, 8000) : JSON.stringify(history).slice(0, 8000), notes};
+}
 function profileEntryUnits(settings,metric){
   return {height:["in","cm"].includes(settings?.profileHeightUnit)?settings.profileHeightUnit:metric?"cm":"in",
     weight:["lb","kg"].includes(settings?.profileWeightUnit)?settings.profileWeightUnit:metric?"kg":"lb"};
@@ -18989,7 +19029,7 @@ function coachMovedDaysLine() {
   return rows.length ? `Moved workouts (each is still its own plan day; a plan change for that weekday applies from its next occurrence, and the one already done stays as done): ${rows.join("; ")}.\n` : "";
 }
 // What the trainer's check and the programming guide judge a plan against.
-const coachProgramConfig = (p = prog()) => { const f = trainingProfile(p); return {goal:f.goals?.[0] || "general", experience:f.experience, minutes:f.sessionMin}; };
+const coachProgramConfig = (p = prog()) => { const f = trainingProfile(p); return {goal:f.goals?.[0] || "general", experience:f.experience, minutes:f.sessionMin, days:f.daysPerWeek, about:coachTrainerFacts()}; };
 // How Coach discusses changes: his honest opinion first, then exactly what they agree on (owner, 2026-12-28).
 const COACH_TALK = `How you handle changes to their training (a real coach talking with their athlete):
 1. Opinion first. When they float or ask for a change, say in a sentence or two whether it's a good idea, a bad idea, or good with one tweak, and why, from their own plan, log and goal. Don't agree just to be agreeable, and don't invent an objection to a sound idea.
@@ -19057,9 +19097,11 @@ ${window.RWProactive ? (()=>{try{const b=RWProactive.dailyBriefing({state:S,prog
   // the history and never the instructions. (Rules first also lets the provider reuse its cached copy of them.)
   const Q = window.RWBuilderQuality, standard = Q?.coachStandard?.(coachProgramConfig(p)) || "";
   const glance = b && Q?.weekAtAGlance ? `This week's plan in numbers: ${Q.weekAtAGlance(b, exOf, d => RWCoachActions.estimateDayMinutes(d))}` : "";
-  if (voice) return coachVoiceSystem({intro:`${intro}\n${COACH_TALK}`, standard, state, glance, about, context, logged, question});
+  const hurt = coachHurtLifts(), sore = b ? plannedDays(b).flatMap(d => d.items.filter(i => hurt.has(i.exId)).map(i => `${i.ex || exOf(i.exId)?.n} on ${DOWL[d.dow]} (${hurt.get(i.exId)} report${hurt.get(i.exId) === 1 ? "" : "s"})`)) : [];
+  const person = `About them, for anything you design or advise (weigh it like a trainer would; what isn't here isn't recorded): ${JSON.stringify(coachTrainerFacts())}. They want ${P.daysPerWeek || "an unstated number of"} days a week, about ${P.sessionMin || "an unstated number of"} minutes each.${sore.length ? ` Reported as painful and STILL in their plan: ${[...new Set(sore)].slice(0, 6).join("; ")}. Any change you make to the plan should deal with these too.` : ""}`;
+  if (voice) return coachVoiceSystem({intro:`${intro}\n${COACH_TALK}`, standard, state, glance:`${person}\n${glance}`, about, context, logged, question});
   const rules = [intro, COACH_TALK, followThrough, standard, window.RWCapabilities?.prompt?.() || "", coachChangeProtocol(question)];
-  const sections = [state, glance, about, context, logged, coachHistoricalEvidence(question)];
+  const sections = [state, person, glance, about, context, logged, coachHistoricalEvidence(question)];
   const fit = window.RWCoachUnifiedTools?.fitPrompt;
   return typeof fit === "function" ? fit(rules, sections) : [...rules, ...sections].filter(Boolean).join("\n");
 }
@@ -24678,6 +24720,7 @@ const COACH_READS={
       currentPlan:p?{name:p.name,week:curWeek(),of:p.weeksTotal}:null,
       planCheck:p?{use:"What a trainer would fix in the current plan. Asked to fix or improve it: change these exercises, plus any lift below that stalled for months or hurt, and say why. Moving days fixes none of them.",
         issues:coachDesignIssues({before:[],after:p.blocks.filter(b=>b.weeks.includes(curWeek())),brandNew:true,profile:trainingProfile(p)}).map(i=>({problem:i.text,...(i.tryInstead.length?{options:i.tryInstead}:{})}))}:undefined,
+      about:coachTrainerFacts(P),sexNotes:P.sexNotes||undefined,limitNotes:P.limitNotes||undefined,
       bodyWeight:weights.length?{first:weights[0],latest:weights.at(-1),entries:weights.length}:undefined,
       pastDecisions:(Array.isArray(S.coachDecisions)?S.coachDecisions:[]).slice(-6).map(d=>({topic:d.topic,recommendation:d.recommendation,outcome:d.outcome})),...digest};
   },
@@ -28407,7 +28450,7 @@ function coachDesignIssues({before, after, days = null, brandNew = false, profil
     const p = profile || trainingProfile(), said = RWCoachActions.normalize(coachTurnWords()).split(" "), kept = new Set(S.avoidExercises || []);
     // An exercise the athlete named themselves is their choice, not a repeat to talk them out of.
     const saidIt = x => { const words = RWCoachActions.normalize(x.n).split(" ").filter(w => w.length > 2); return words.length > 0 && words.filter(w => said.includes(w) || said.includes(w + "s")).length / words.length >= 0.5; };
-    const careful = new Set([...kept, ...SESS.slice(0, 60).flatMap(s => (s.exercises || []).filter(e => e.skipped === "pain" || exerciseReportedPain(e)).map(e => e.exId))]);
+    const careful = new Set([...kept, ...coachHurtLifts().keys()]);
     const named = new Set(EX.filter(saidIt).map(x => x.id));
     for (const id of named) careful.delete(id);
     return Q.coachReview(before, after, {goal:p.goals?.[0] || "general", experience:p.experience, minutes:p.sessionMin}, {lookup:exOf, days, brandNew, named, careful,
@@ -37834,7 +37877,7 @@ const guide = RWGuidedSession.install({
 const premiumBridge=RWPremium.install({
   VIEWS, $, $$, esc, uid, ymd, parseYmd, mondayOf, fmtDate, route, routeArg, go, render,
   sheet, closeSheet, toast, download, shrink, blobToB64, aiCall, aiReady, providerLabel,
-  prog, curWeek, blockFor, estMinutes, exOf, EX, allowed, trainingProfile, equipFor, fitnessProfileContext, saveState, saveProgram, saveFood, activateProgram, weeklyCoachReview,
+  prog, curWeek, blockFor, estMinutes, exOf, EX, allowed, trainingProfile, equipFor, fitnessProfileContext, coachPlanEvidence, coachHurtLifts, saveState, saveProgram, saveFood, activateProgram, weeklyCoachReview,
   studioSeed, stageStudioChange,
   completeSet, saveActive, cardioDistance, countdownChime:playCountdownChime, setModeDefaults, state:() => ({S, PROGS, SESS, FOOD, SERVER, editBuf, fuelDate, ACTIVE})
 });

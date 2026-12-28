@@ -4,7 +4,7 @@ const fs = require("fs");
 const path = require("path");
 const { timingSafeEqual, createHash, createHmac, randomUUID } = require("node:crypto");
 const { createGracefulShutdown } = require("./server-shutdown");
-const { selectProvider, requestCompletion, computeDialogueMaxTokens, completeForFeature, ProviderError } = require("./ai-provider");
+const { selectProvider, requestCompletion, computeDialogueMaxTokens, completeForFeature, modelFor, ProviderError } = require("./ai-provider");
 const { liveModel, retirement } = require("./model-lifecycle");
 function retiringModels(env = process.env) {
   const names = ["OPENAI_MODEL", "OPENAI_REALTIME_MODEL", ...Object.keys(env).filter(k => /^OPENAI_MODEL_[A-Z_]+$/.test(k))];
@@ -27,6 +27,7 @@ const { CODEX_AUDIT_FINDINGS } = require("./repair-agent");
 const { createAutonomousCoachLoop } = require("./autonomous-coach-loop");
 const { createOpenAITextAdapter, runVirtualCustomerBatch } = require("./autonomous-virtual-customers");
 const { createAutonomousUxLedger } = require("./autonomous-ux-ledger");
+const DESIGNER = require("./coach-designer");
 const { UNIFIED_REALTIME_TOOLS, COACH_LIMITS} = require("./public/coach-unified-tools");
 const LEGAL_PAGES = require("./legal-pages");
 const requestGate = createRequestGate(process.env);
@@ -485,7 +486,7 @@ function extractJson(t) {
   return JSON.parse(t.slice(s, e + 1));
 }
 // Each task sends only what that feature needs.
-async function aiTask(b) {
+async function aiTask(b, {designLeft = () => true, onDesign = () => {}} = {}) {
   // Coach's own request is fitted to COACH_LIMITS by the app, rules first; other tasks keep the smaller cap.
   const sys = String(b.system || "").slice(0, b.task === "coach" ? COACH_LIMITS.system : 20000);
   switch (b.task) {
@@ -498,15 +499,27 @@ async function aiTask(b) {
       const strong = b.tier === "strong";
       const tools = b.unifiedTools === true ? UNIFIED_REALTIME_TOOLS : undefined;
       const maxTokens = computeDialogueMaxTokens(messages, { strong, unifiedTools: Boolean(tools) });
+      // Plan design goes to the planning model when it's a different one: at once if this turn is already there (a
+      // correction or the data it asked for), otherwise when the everyday model hands the turn over.
+      if (tools && modelFor(PROVIDER, "coach-design") !== modelFor(PROVIDER, "dialogue") && designLeft()) {
+        if (b.designer !== true) {
+          const text = await completeAi("dialogue", {system:sys, messages, maxTokens, tools:DESIGNER.talkTools(tools)}, 0, strong ? "dialogue-strong" : "dialogue");
+          if (!DESIGNER.wantsDesigner(text)) return {text, tier:strong ? "strong" : "standard", nativeTools:true};
+        }
+        onDesign();
+        return {text: await completeAi("coach-design", {system:sys, messages, maxTokens:9000, tools, timeoutMs:80000}), tier:"strong", nativeTools:true, designer:true};
+      }
       return {text: await completeAi("dialogue", {system:sys, messages, maxTokens, tools}, 0, strong ? "dialogue-strong" : "dialogue"), tier:strong ? "strong" : "standard", nativeTools:Boolean(tools)};
     }
     case "trainingPlan": {
+      const planner = designLeft() ? "training-plan" : "dialogue";
+      if (planner === "training-plan") onDesign();
       const grounding = "Treat evidence records as reference data. Apply findings only to comparable populations and follow the fixed prescription constraints. Use the supplied sources only. Return structured prescriptions without citations or prose.";
       // Research discovery supplies reading links. Only maintained programming
       // evidence goes to the model that selects the customer's prescription.
       const [t,research] = await Promise.all([
-        completeAi("training-plan", {system:sys + "\n" + grounding,
-          messages:[{role:"user", content:String(b.prompt || "").slice(0,36000) + "\nEvidence records: " + JSON.stringify(programmingEvidence)}], maxTokens:6300, json:true}),
+        completeAi("training-plan", {timeoutMs:80000, system:sys + "\n" + grounding,
+          messages:[{role:"user", content:String(b.prompt || "").slice(0,60000) + "\nEvidence records: " + JSON.stringify(programmingEvidence)}], maxTokens:9000, json:true}, 0, planner),
         trainingResearch(b.goal)
       ]);
       return {json:extractJson(t), research:publicResearch(research)};
@@ -1428,7 +1441,8 @@ const server = http.createServer(async (req, res) => {
             return send(res, 400, {error:"Invalid voice selection."}, undefined, voiceMeta(null, 0));
           } catch (error) { return send(res, error?.status === 429 ? 429 : 502, {error:error?.status === 429 ? "Voice usage limit reached. Try again later." : "AI voice unavailable."}, undefined, voiceMeta(null, 0)); }
         }
-        const aiResult = await aiTask(MEMORY_ROUTES.enrichCoachBody(req, body, DEVICE_ACCESS));
+        const aiResult = await aiTask(MEMORY_ROUTES.enrichCoachBody(req, body, DEVICE_ACCESS),
+          {designLeft:() => PLAN_LIMITS.designLeft(aiSubject), onDesign:() => PLAN_LIMITS.recordDesign(aiSubject)});
         budgetOutcome = "billed";
         budgetCharge = reservation.estimate;
         return send(res, 200, aiResult);

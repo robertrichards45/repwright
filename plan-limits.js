@@ -13,6 +13,7 @@ const POLICY = Object.freeze({
   pro: Object.freeze({ coachMessagesPerWeek: Infinity, coachMessagesPerMonth: 400, photos: true, liveVoiceMinutesPerMonth: 0 }),
   elite: Object.freeze({ coachMessagesPerWeek: Infinity, coachMessagesPerMonth: 400, photos: true, liveVoiceMinutesPerMonth: 150 }),
 });
+const DESIGN_REQUESTS_PER_MONTH = 150;
 const MIN_CALL_SECONDS = 60;
 const TURN_MS = 3 * 60_000, TURN_CALLS = 6;
 
@@ -35,8 +36,8 @@ function nextMonday(now = new Date()) {
 
 function policyFor(tier) { return POLICY[tier] || POLICY.free; }
 
-function createPlanLimits({ filePath = "", enforced = false, now = () => new Date() } = {}) {
-  let state = { coach: {}, coachMonth: {}, voice: {}, calls: {} };
+function createPlanLimits({ filePath = "", enforced = false, designCap = DESIGN_REQUESTS_PER_MONTH, now = () => new Date() } = {}) {
+  let state = { coach: {}, coachMonth: {}, voice: {}, calls: {}, design: {} };
   const turns = new Map();
   const durable = !!filePath && path.isAbsolute(filePath);
   if (durable) {
@@ -48,7 +49,7 @@ function createPlanLimits({ filePath = "", enforced = false, now = () => new Dat
     // Keep only the current week and month so the file stays small.
     const wk = weekKey(now()), mo = monthKey(now());
     for (const key of Object.keys(state.coach)) if (!key.endsWith(`|${wk}`)) delete state.coach[key];
-    for (const kind of ["coachMonth", "voice"]) for (const key of Object.keys(state[kind])) if (!key.endsWith(`|${mo}`)) delete state[kind][key];
+    for (const kind of ["coachMonth", "voice", "design"]) for (const key of Object.keys(state[kind])) if (!key.endsWith(`|${mo}`)) delete state[kind][key];
     try {
       fs.mkdirSync(path.dirname(filePath), { recursive: true, mode: 0o700 });
       const tmp = `${filePath}.${process.pid}.tmp`;
@@ -110,6 +111,15 @@ function createPlanLimits({ filePath = "", enforced = false, now = () => new Dat
     save();
   }
 
+  // Requests to the stronger plan-design model. Past the monthly number the everyday model designs instead, so nobody is
+  // ever refused; it only keeps one account from costing more than its plan brings in.
+  const designLeft = subject => (state.design[monthly(subject)] || 0) < designCap;
+  function recordDesign(subject) {
+    if (!subject) return;
+    state.design[monthly(subject)] = (state.design[monthly(subject)] || 0) + 1;
+    save();
+  }
+
   // Live voice calls in progress. The whole reservation counts as used until the call is settled.
   function holdVoice(id, { subject, seconds, startedAt, counted }) {
     const key = counted ? monthly(subject) : null;
@@ -145,7 +155,7 @@ function createPlanLimits({ filePath = "", enforced = false, now = () => new Dat
     };
   }
 
-  return { check, record, usage, enforced, holdVoice, updateVoice, settleVoice, voiceCall, openVoiceCalls };
+  return { designLeft, recordDesign, check, record, usage, enforced, holdVoice, updateVoice, settleVoice, voiceCall, openVoiceCalls };
 }
 
 // Which requests are a Coach message and which start live voice. Everything else (guided cue audio, model checks,
