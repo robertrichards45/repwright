@@ -2312,7 +2312,7 @@
   function planPrescription(program, {exId, changes, scope = "program", currentWeek, week = currentWeek, dow = null, occurrence = null, day:wantDay = null}, library) {
     const allowed = {};
     if (changes.sets != null) { const n = Number(changes.sets), top = changes.intervalRounds ? 60 : 10; if (!(Number.isInteger(n) && n >= 1 && n <= top)) return {invalid:changes.intervalRounds ? "Interval rounds must be 1–60." : "Sets must be 1–10."}; allowed.sets = n; }
-    if (changes.reps != null) { const r = String(changes.reps).trim(); if (!/^\d{1,3}(?:\s*[-–]\s*\d{1,3})?(?: each side| min| sec| s hard)?$/.test(r)) return {invalid:"Reps must look like 8, 8-10 or 20 min."}; allowed.reps = r; }
+    if (changes.reps != null) { const r = String(changes.reps).trim(); if (!(changes.intervalRounds && r === `${Number.parseInt(r, 10)} s hard`) && !/^\d{1,3}(?:\s*[-–]\s*\d{1,3})?(?: each side| min| sec)?$/.test(r)) return {invalid:"Reps must look like 8, 8-10 or 20 min."}; allowed.reps = r; }
     if (changes.rest != null) { const s = Number(changes.rest); if (!(s >= 0 && s <= 600)) return {invalid:"Rest must be 0–600 seconds."}; allowed.rest = s; }
     if (changes.load != null) {
       const l = String(changes.load).trim();
@@ -4164,9 +4164,8 @@
   // hard, a minute easy"). The total time is worked out here; nobody is asked to add it up (owner, 2026-12-24).
   // Returns null when no interval timing was given, or {invalid} naming what to ask for.
   function intervalPrescription(op, ex) {
-    // Strict exact-cardio requests keep their own rounds/reps/rest check below; only the named fields apply there.
-    const said = !op.exactCardio && /^(\d{1,3})\s*(?:s|secs?|seconds?)(?:\s+(?:hard|on|work|fast|sprint))?$/i.exec(String(op.reps ?? "").trim());
-    const work = op.workSeconds != null ? Number(op.workSeconds) : said ? Number(said[1]) : null;
+    // Only the named fields: sets/reps/rest intervals keep their own checks below.
+    const work = op.workSeconds != null ? Number(op.workSeconds) : null;
     if (work == null && op.recoverySeconds == null && op.rounds == null) return null;
     if (work == null) return {invalid:`ask how long each hard interval of ${ex.n} should be`};
     if (!(Number.isInteger(work) && work >= 5 && work <= 600)) return {invalid:"each hard interval must be 5 seconds to 10 minutes"};

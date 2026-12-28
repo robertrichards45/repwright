@@ -201,7 +201,7 @@ test("executor: a workout in progress on that day is left alone and the edit sta
 test("no narrower local handler intercepts the AI; add_day never falls back to repeating a workout", () => {
   const src = fs.readFileSync(path.join(__dirname, "../public/app.js"), "utf8");
   const turn = src.slice(src.indexOf("async function askUnwatched("), src.indexOf("const coachPainParts="));
-  assert.match(turn, /const allowLegacyLocalEdit = !!pendingCoachChange\(\) \|\| !cloudCoachUsable\(\);/);
+  assert.match(turn, /const allowLegacyLocalEdit = !cloudNewRequest && \(!!pendingCoachChange\(\) \|\| !cloudCoachUsable\(\)\);/);
   const addDayBranch = src.slice(src.indexOf("const addDay = "), src.indexOf("const addDay = ") + 120);
   assert.match(addDayBranch, /^const addDay = cloudCoachUsable\(\) \? null : C\.parseAddTrainingDay\(q\);/, "the repeat-only add-day handler never intercepts when the AI can build the day");
   assert.match(src, /if\(!handled\|\|!cloudCoachUsable\(\)\|\|coachCapture\)return handled;/, "local wording refusals are handed to the AI");

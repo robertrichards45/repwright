@@ -6170,7 +6170,14 @@ function canFillIntervalHeartRate(workout,exercise,set) {
 }
 // iPhone app with Apple Watch import on: heart rate comes from Apple Health, so Train shows no typing boxes for it.
 // The web app, and the iPhone app with import off, keep them.
-const healthHeartRate = () => !!(window.RW_NATIVE?.heartRateAuto && S.settings.autoHeartRateSince);
+// Heart rate fills itself in when Apple Health auto heart rate is on, or when the Apple Watch is streaming it for this
+// workout (each set gets its average from those samples at the finish). Then nobody is asked "what was your average
+// heart rate?" (owner, 2026-12-24).
+const watchHeartRateLive = (workout = ACTIVE, now = Date.now()) => {
+  const last = workout && watchHr?.id === String(workout.id) ? watchHr.samples?.at(-1) : null;
+  return !!last && Number.isFinite(last[0]) && now - last[0] < 120000;
+};
+const healthHeartRate = () => !!(window.RW_NATIVE?.heartRateAuto && S.settings.autoHeartRateSince) || watchHeartRateLive();
 function missedIntervalHeartRateFields(exercise,labels) {
   const workout=ACTIVE;
   const choices=exercise.sets.flatMap((set,index)=>{
@@ -6403,7 +6410,7 @@ function intervalHtml(timer) {
   const steadyRetry = steadySaveIssue?.timer === timer;
   const retry = steadyRetry || intervalSaveIssue?.timer === timer;
   const heartSet=timer.phase==="recovery"&&exercise?.sets.find(set=>set.id===timer.sets[timer.index]);
-  const showHeart=!paused&&!!heartSet&&guide.heartRateOn?.();
+  const showHeart=!paused&&!!heartSet&&guide.heartRateOn?.()&&!watchHeartRateLive();
   return `<div class="timer" id="intervalTimer" role="timer"><div class="t-wrap">
     <span class="small">${timer.steady ? "Cardio" : `${timer.phase === "work" ? (/\bbrisk\b/i.test(exercise?.target?.reps) ? "Brisk effort" : "Go hard") : "Recover"} · Round ${timer.index + 1} of ${timer.sets.length}`}</span>
     <span class="t" id="intervalLeft">${runClock(steadyRetry ? steadySaveIssue.seconds : retry ? 0 : left)}</span><span class="small">${esc(exercise?.name || "Cardio")}${paused?(frozen?" · Paused":" · Timer state unavailable; stop in Train"):
@@ -27937,15 +27944,17 @@ async function coachPlanEdit(c) {
   if (plan.invalid) return {ok:false, saved:false, text:`That edit can't be applied yet: ${plan.invalid}.`};
   // Weeks whose occurrence of an edited day is already behind the athlete: done, in progress, or moved to a date that
   // has arrived. Those stay exactly as they were done, and the edit starts with the next one instead of being refused.
-  const occurrenceDate = (wk, dow) => S.startDate ? addDays(mondayOf(parseYmd(S.startDate)), (wk - 1) * 7 + (dow + 6) % 7) : null;
   const behind = dows => {
-    const out = new Set(), todayDay = calendarDay(today);
+    const out = new Set(), todayKey = ymd(today);
     for (const row of SESS) if (row?.programId === p.id && dows.includes(row.dow) && Number.isInteger(row.wk)) out.add(row.wk);
     if (ACTIVE?.programId === p.id && dows.includes(ACTIVE.dow) && Number.isInteger(ACTIVE.wk)) out.add(ACTIVE.wk);
-    for (const [key, o] of Object.entries(S.dayOverrides || {})) {
-      if (o?.type !== "moved") continue;
-      const date = parseYmd(key), source = occurrenceDate(o.wk, o.dow);
-      const arrived = calendarDay(date) <= todayDay || (source && calendarDay(source) <= todayDay);
+    const moves = Object.entries(S.dayOverrides || {}).filter(([, o]) => o?.type === "moved");
+    if (!moves.length) return out;
+    // Calendar date of a plan occurrence (week wk, weekday dow), for moves whose source date has already come.
+    const occurrence = (wk, dow) => S.startDate ? ymd(addDays(mondayOf(parseYmd(S.startDate)), (wk - 1) * 7 + (dow + 6) % 7)) : null;
+    for (const [key, o] of moves) {
+      const date = parseYmd(key), source = occurrence(o.wk, o.dow);
+      const arrived = key <= todayKey || (source && source <= todayKey);
       if (arrived && dows.includes(o.dow)) out.add(o.wk);
       // The moved workout took the place of that date's own planned day.
       if (arrived && S.startDate && dows.includes(date.getDay())) out.add(programWeekAt(date, S.startDate));

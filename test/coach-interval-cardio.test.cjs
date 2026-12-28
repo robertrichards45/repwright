@@ -36,8 +36,8 @@ test("5 min warm-up, 6 × 45 s hard / 60 s easy, 10 min steady, another 6 × 45 
 test("rounds aren't capped at 10, the hard time isn't capped at 30 s, and times are never swapped for a default", () => {
   const r = C.addPrescription({kind:"cardio", rounds:20, workSeconds:90, recoverySeconds:30}, BIKE, plan());
   assert.deepEqual(plain(r.items[0]).sets, 20); assert.equal(r.items[0].reps, "90 s hard"); assert.equal(r.items[0].rest, 30);
-  // reps written as "45 s" with sets and rest reads the same way.
-  const s = C.addPrescription({kind:"cardio", sets:8, reps:"45 s", rest:60}, BIKE, plan());
+  // The exact sets/reps/rest form still works alongside the named fields.
+  const s = C.addPrescription({kind:"cardio", exactCardio:true, sets:8, reps:"45 s hard", rest:60}, BIKE, plan());
   assert.deepEqual([s.items[0].sets, s.items[0].reps, s.items[0].rest], [8, "45 s hard", 60]);
   // Hard and easy times with a block length: the rounds are worked out (12 min of 45 s + 60 s = 6 rounds… plus change).
   const m = C.addPrescription({kind:"cardio", minutes:12, workSeconds:45, recoverySeconds:60}, BIKE, plan());
@@ -77,4 +77,22 @@ test("with AI on, a full new request isn't read as the answer to an older on-dev
   assert.match(app, /function coachFullNewRequest\(q\)\{\n\s*return cloudCoachUsable\(\) && !coachCapture && String\(q\|\|""\)\.trim\(\)\.split\(\/\\s\+\/\)\.filter\(Boolean\)\.length > 8;/);
   assert.match(app, /const cloudNewRequest = coachFullNewRequest\(q\);\n\s*if\(cloudNewRequest\)coachChangeQuestion=null;\n\s*const allowLegacyLocalEdit = !cloudNewRequest && /);
   assert.match(app, /if\(\(!cloudNewRequest&&!!coachChangeQuestion\|\|allowLegacyLocalEdit\)&&await coachChangeTurn\(q,"answers"\)\)return;/);
+});
+
+// Owner report 2026-12-24: the interval screen asked for each round's average heart rate while the Apple Watch was
+// recording it. Live watch heart rate for this workout counts as automatic, like Apple Health auto heart rate.
+test("live watch heart rate for the workout stops the per-round heart rate question", () => {
+  const vm = require("node:vm");
+  const app = fs.readFileSync(path.join(__dirname, "../public/app.js"), "utf8");
+  const a = app.indexOf("const watchHeartRateLive = "), b = app.indexOf("\n", app.indexOf("const healthHeartRate = ", a));
+  const ctx = {ACTIVE:{id:42}, watchHr:null, window:{RW_NATIVE:{}}, S:{settings:{}}, Date, Number};
+  vm.createContext(ctx); vm.runInContext(app.slice(a, b) + "\nthis.live=watchHeartRateLive;this.auto=healthHeartRate;", ctx);
+  assert.equal(ctx.auto(), false, "no watch, no Health setting: the app may ask");
+  ctx.watchHr = {id:"42", samples:[[Date.now() - 5000, 141]]};
+  assert.equal(ctx.live(), true); assert.equal(ctx.auto(), true, "the watch is streaming it: don't ask");
+  ctx.watchHr = {id:"42", samples:[[Date.now() - 10 * 60000, 141]]};
+  assert.equal(ctx.auto(), false, "the watch stopped sending ten minutes ago");
+  ctx.watchHr = {id:"7", samples:[[Date.now(), 141]]};
+  assert.equal(ctx.auto(), false, "samples from another workout don't count");
+  assert.match(app, /const showHeart=!paused&&!!heartSet&&guide\.heartRateOn\?\.\(\)&&!watchHeartRateLive\(\);/);
 });
