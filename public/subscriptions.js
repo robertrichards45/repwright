@@ -49,6 +49,8 @@
       summary: "Talk to your Coach hands-free while you train: a live voice coach in your ear, plus everything in Pro.",
       features: [
         "Hands-free live voice Coach during workouts",
+        "Coach's strongest model on every message",
+        "Priority when the AI is busy",
         "Up to 60 live voice sessions a month",
         "Everything in Pro",
       ],

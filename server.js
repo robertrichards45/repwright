@@ -1161,6 +1161,10 @@ const server = http.createServer(async (req, res) => {
         const allowed = PLAN_LIMITS.check({ subject: aiSubject, tier: planTier, kind: planKind });
         if (!allowed.ok) return send(res, 402, { error: allowed.error, reason: allowed.code, tier: allowed.tier, upgrade: true }, undefined, {"Cache-Control":"no-store"});
       }
+      // Elite perks (only once paid plans are on): priority when the AI is busy, and the Coach's stronger model on every
+      // Coach turn. Pro and Essential keep exactly what they had (the stronger model on complex turns only).
+      const elitePerks = PLAN_LIMITS.enforced && (planKind ? planTier : (ENTITLEMENTS.resolveForAccount(aiSubject)?.tier || "free")) === "elite";
+      if (elitePerks && p === "/api/ai" && body.task === "coach") body.tier = "strong";
       const paidSmoke=p==="/api/ai" && body.task==="cappedCoachReleaseSmoke";
       if(paidSmoke){
         const sha=process.env.RAILWAY_GIT_COMMIT_SHA, expected=body.expectedCommit;
@@ -1171,7 +1175,7 @@ const server = http.createServer(async (req, res) => {
           return send(res,403,{error:"This release smoke is not authorized for the deployed commit."});
         }
       }
-      const lease = requestGate.acquire();
+      const lease = requestGate.acquire({priority: elitePerks});
       if (!lease.ok) {
         if (lease.code === "paused") return send(res, 503, {error:"AI is paused. Manual workouts and logging still work."});
         return send(res, 429, {error:lease.code === "daily" ? "This server has reached today's AI request limit. Manual workouts and logging still work." : "AI is busy on this server. Try again in a moment.",reason:lease.code === "daily" ? "server_daily_limit" : "server_concurrency"}, undefined, {"Retry-After":String(lease.retryAfter)});

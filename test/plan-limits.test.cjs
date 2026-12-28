@@ -88,7 +88,7 @@ test("which requests count: Coach chat and watch Coach are messages, live coach 
 test("server checks the plan before any AI spend and counts only answered requests", () => {
   const src = fs.readFileSync(path.join(__dirname, "..", "server.js"), "utf8");
   const check = src.indexOf("PLAN_LIMITS.check(");
-  assert.ok(check > 0 && check < src.indexOf("requestGate.acquire()", check), "plan check happens before the AI request is admitted");
+  assert.ok(check > 0 && check < src.indexOf("requestGate.acquire(", check), "plan check happens before the AI request is admitted");
   assert.match(src, /enforced: process\.env\.RW_PURCHASES_OPEN === "1"/);
   assert.match(src, /if \(planKind && budgetOutcome === "billed"\) PLAN_LIMITS\.record/);
 });
