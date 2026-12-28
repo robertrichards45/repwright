@@ -14950,35 +14950,278 @@ VIEWS.guide.after = () => {
   if (btn) btn.onclick = async () => { S.settings.guideDismissed = !S.settings.guideDismissed; await saveState(); render(); };
 };
 
+const STOREKIT_PRODUCT_IDS = [
+  "com.beyondrep.pro.monthly",
+  "com.beyondrep.pro.annual",
+  "com.beyondrep.elite.monthly",
+  "com.beyondrep.elite.annual",
+];
+const STOREKIT_UI = {
+  products: {},
+  loading: false,
+  loaded: false,
+  loadFailed: false,
+  busy: false,
+  status: "",
+  lastAccountToken: null,
+};
+
+async function refreshServerEntitlements() {
+  try {
+    const r = await fetch("/api/entitlements", {
+      headers: { "x-rw-pass": S?.settings?.aiPass || "" },
+    });
+    const body = await r.json().catch(() => null);
+    if (r.ok && body?.ok) {
+      S.entitlement = body;
+      if (S?.settings) S.settings.serverTier = body.tier || "free";
+      return body;
+    }
+  } catch {}
+  return null;
+}
+
+function requestStoreKitProducts(force = false) {
+  if (window.RW_NATIVE?.platform !== "ios") return;
+  if (STOREKIT_UI.loading) return;
+  if (STOREKIT_UI.loaded && !force) return;
+  STOREKIT_UI.loading = true;
+  STOREKIT_UI.loadFailed = false;
+  native({ type: "storekitLoadProducts", ids: STOREKIT_PRODUCT_IDS });
+}
+
+async function fetchStoreKitAccountToken() {
+  try {
+    const r = await fetch("/api/subscriptions/account-token", {
+      method: "POST",
+      headers: { "content-type": "application/json", "x-rw-pass": S?.settings?.aiPass || "" },
+      body: "{}",
+    });
+    const body = await r.json().catch(() => null);
+    if (r.ok && body?.ok && typeof body.appAccountToken === "string") {
+      STOREKIT_UI.lastAccountToken = body.appAccountToken;
+      return { ok: true, appAccountToken: body.appAccountToken };
+    }
+    return { ok: false, status: r.status, error: body?.error || "Sign in to your BeyondRep account before subscribing." };
+  } catch {
+    return { ok: false, status: 0, error: "Could not reach BeyondRep to link your account. Check your connection and try again." };
+  }
+}
+
+function setStoreKitStatus(msg, showToast = true) {
+  STOREKIT_UI.status = msg || "";
+  const el = typeof $ === "function" ? $("#storekitStatus") : null;
+  if (el) {
+    el.textContent = STOREKIT_UI.status;
+    el.hidden = !STOREKIT_UI.status;
+  }
+  if (showToast && msg) toast(msg);
+}
+
+function bindStoreKitListeners() {
+  if (window._rwStorekitListenerBound) return;
+  window._rwStorekitListenerBound = true;
+
+  window.addEventListener("rw-storekit-products", ev => {
+    const detail = ev?.detail || {};
+    const list = Array.isArray(detail.products) ? detail.products : [];
+    STOREKIT_UI.loading = false;
+    if (list.length) {
+      const map = {};
+      for (const p of list) {
+        if (p && typeof p.id === "string") map[p.id] = p;
+      }
+      STOREKIT_UI.products = map;
+      STOREKIT_UI.loaded = true;
+      STOREKIT_UI.loadFailed = false;
+    } else {
+      STOREKIT_UI.loaded = false;
+      STOREKIT_UI.loadFailed = true;
+    }
+    if (typeof route === "function" && route() === "subscriptions") render();
+  });
+
+  window.addEventListener("rw-storekit-finished", () => {
+    STOREKIT_UI.busy = false;
+    if (typeof route === "function" && route() === "subscriptions") render();
+  });
+
+  window.addEventListener("rw-storekit-result", async ev => {
+    const Sub = window.RWSubscriptions;
+    const raw = ev?.detail || {};
+    const op = raw.op || "purchase";
+    const isBackgroundOp = op === "unfinished" || op === "update";
+    const decoded = Sub?.decodeStoreKitResult
+      ? Sub.decodeStoreKitResult(raw)
+      : (() => {
+          const d = raw.result && typeof raw.result === "object" ? { ...raw.result, op: raw.op } : raw;
+          if (!d.ok) return { state: /cancel/i.test(String(d.error || "")) ? "cancelled" : "failed", receipts: [], error: d.error || "" };
+          return d.signedTransactionInfo ? { state: "verify", receipts: [d.signedTransactionInfo] } : null;
+        })();
+
+    STOREKIT_UI.busy = false;
+    if (!decoded) return;
+
+    if (decoded.state === "cancelled") {
+      if (!isBackgroundOp) setStoreKitStatus("", false);
+      if (typeof route === "function" && route() === "subscriptions") render();
+      return;
+    }
+    if (decoded.state === "pending") {
+      setStoreKitStatus("Apple approval is pending. No subscription has been activated yet.", !isBackgroundOp);
+      if (typeof route === "function" && route() === "subscriptions") render();
+      return;
+    }
+    if (decoded.state === "failed") {
+      const msg = decoded.error || (op === "restore"
+        ? "Could not restore purchases from the App Store. Please try again."
+        : "App Store purchase could not be completed. Please try again.");
+      setStoreKitStatus(msg, !isBackgroundOp);
+      if (typeof route === "function" && route() === "subscriptions") render();
+      return;
+    }
+    if (decoded.state === "empty") {
+      if (op === "restore") {
+        setStoreKitStatus("No restorable App Store purchases were returned.", true);
+      }
+      if (typeof route === "function" && route() === "subscriptions") render();
+      return;
+    }
+
+    if (decoded.state !== "verify" || !decoded.receipts.length) return;
+
+    let verifiedCount = 0;
+    let wrongAccountCount = 0;
+    let lastError = "";
+    const finishQueue = [];
+
+    try {
+      for (const signedTransactionInfo of decoded.receipts) {
+        const vr = await fetch("/api/subscriptions/verify", {
+          method: "POST",
+          headers: { "content-type": "application/json", "x-rw-pass": S?.settings?.aiPass || "" },
+          body: JSON.stringify({ signedTransactionInfo }),
+        });
+        const vb = await vr.json().catch(() => null);
+        if (vr.ok && vb?.ok) {
+          verifiedCount++;
+          if (vb.transactionId && vb.finishTicket) {
+            finishQueue.push({ transactionId: vb.transactionId, ticket: vb.finishTicket });
+          }
+        } else if (vb?.wrongAccount) {
+          wrongAccountCount++;
+          lastError = vb.error || "This App Store purchase belongs to a different BeyondRep account.";
+        } else {
+          lastError = vb?.error || "Could not verify App Store purchase with server.";
+        }
+      }
+
+      if (!verifiedCount) {
+        if (wrongAccountCount > 0 && !isBackgroundOp) {
+          setStoreKitStatus(lastError || "This App Store purchase belongs to another BeyondRep account.", true);
+        } else if (!isBackgroundOp) {
+          setStoreKitStatus(lastError || "Could not verify App Store purchase with server.", true);
+        }
+        if (typeof route === "function" && route() === "subscriptions") render();
+        return;
+      }
+
+      const confirmed = await refreshServerEntitlements();
+      if (!confirmed) {
+        setStoreKitStatus("Purchase received, but current access could not be confirmed. Try Restore Purchases.", !isBackgroundOp);
+        if (typeof route === "function" && route() === "subscriptions") render();
+        return;
+      }
+
+      // Only finish transactions with StoreKit AFTER server verification + entitlement readback succeed.
+      for (const item of finishQueue) {
+        native({
+          type: "storekitFinish",
+          transactionId: item.transactionId,
+          ticket: item.ticket,
+          ...(STOREKIT_UI.lastAccountToken ? { appAccountToken: STOREKIT_UI.lastAccountToken } : {}),
+        });
+      }
+
+      const tierName = confirmed.tier || "free";
+      if (!isBackgroundOp) {
+        setStoreKitStatus(`Subscription access confirmed (${tierName}).`, true);
+      }
+      if (typeof route === "function" && route() === "subscriptions") render();
+    } catch {
+      if (!isBackgroundOp) {
+        setStoreKitStatus("Network error verifying purchase. Tap Restore Purchases once back online.", true);
+      }
+    }
+  });
+}
+
 VIEWS.subscriptions = () => {
   const Sub = window.RWSubscriptions;
   const plans = Sub?.TIERS || (Sub?.PLANS ? Object.values(Sub.PLANS) : []);
   const statusInfo = Sub?.formatEntitlementStatus ? Sub.formatEntitlementStatus(S.entitlement || S.settings?.entitlement || {}) : null;
   const familyNote = Sub?.FAMILY_SHARING_PRIVACY?.note || Sub?.familySharingPolicy?.()?.summary || "Family Sharing shares subscription access only — never your workouts, nutrition, health data, or Coach memory.";
+  const autoRenewalNote = Sub?.AUTO_RENEWAL_DISCLOSURE || "Payment is charged to your Apple Account at confirmation of purchase. Subscriptions automatically renew unless canceled at least 24 hours before the end of the current period. Manage or cancel anytime in Apple Account Subscriptions.";
+  const aiCapNote = Sub?.AI_CAP_DISCLOSURE || "All plans include a monthly AI fair-use cap. If reached, cloud AI pauses until the 1st of next month while workouts, plans, and timers keep working.";
+  const isIos = window.RW_NATIVE?.platform === "ios";
+  const skProducts = STOREKIT_UI.products || {};
+  const btnLabel = (productId, fallbackName) => Sub?.formatStoreKitButtonLabel
+    ? Sub.formatStoreKitButtonLabel({ productId, fallbackName, storeProduct: skProducts[productId], loading: STOREKIT_UI.loading || !STOREKIT_UI.loaded && !STOREKIT_UI.loadFailed })
+    : fallbackName;
+  const planPriceTags = p => {
+    if (!p.productId) return `<span class="tag">Free</span>`;
+    if (isIos) {
+      const m = skProducts[p.productId], y = p.annualProductId ? skProducts[p.annualProductId] : null;
+      if (!m && !y) {
+        return `<span class="tag">${STOREKIT_UI.loadFailed ? "App Store price unavailable" : "Loading App Store price…"}</span>`;
+      }
+      const parts = [];
+      if (m?.displayPrice) {
+        const len = Sub?.formatPeriodLabel ? Sub.formatPeriodLabel(m.subscriptionPeriodUnit || "month", m.subscriptionPeriodValue || 1) : "1 month";
+        parts.push(`<span class="tag">${esc(m.displayPrice)} / ${esc(len)}</span>`);
+      }
+      if (y?.displayPrice) {
+        const len = Sub?.formatPeriodLabel ? Sub.formatPeriodLabel(y.subscriptionPeriodUnit || "year", y.subscriptionPeriodValue || 1) : "1 year";
+        parts.push(`<span class="tag">${esc(y.displayPrice)} / ${esc(len)}</span>`);
+      }
+      const eligibleTrial = Sub?.formatIntroTrialText ? (Sub.formatIntroTrialText(y) || Sub.formatIntroTrialText(m)) : "";
+      if (eligibleTrial) parts.push(`<span class="tag">${esc(eligibleTrial)}</span>`);
+      return parts.join(" ");
+    }
+    return `<span class="tag">${esc(p.priceLabel || "Included")}</span>${p.annualPriceLabel ? ` <span class="tag">${esc(p.annualPriceLabel)}${p.annualSavingsLabel ? ` · ${esc(p.annualSavingsLabel)}` : ""}</span>` : ""}`;
+  };
+  const buyDisabled = STOREKIT_UI.busy || (isIos && !STOREKIT_UI.loaded);
   // Owner decision 2026-12-22: until purchases are certified the server keeps them closed (health.purchasesOpen), and
   // testers see that the beta is free. Nothing is gated by tier, so every feature is already included.
   const purchasesOpen = SERVER.health?.purchasesOpen === true;
   return `<div class="stack"><h1>Subscription & Account</h1>
     <div class="card stack" id="subscriptionAccess"><h3>Current Access</h3>
       ${purchasesOpen ? `<p style="margin:0"><b>${esc(statusInfo?.badge || "Essential (Free)")}</b></p>
-      <p class="small mute" style="margin:0">${esc(statusInfo?.renewalDisclosure || "Essential is free. Upgrade to Pro ($9.99/month or $59.99/year) or Elite ($19.99/month or $119.99/year) through the App Store.")}</p>`
+      <p class="small mute" style="margin:0">${esc(statusInfo?.renewalDisclosure || "Essential is free. Upgrade to Pro or Elite through the App Store.")}</p>`
       : `<p style="margin:0"><b>Free during the beta</b></p>
       <p class="small mute" style="margin:0">Every feature is included while BeyondRep is in testing. Nothing is charged, and there's nothing to buy or restore. Paid plans start after the App Store release.</p>`}
     </div>
-    <div class="card stack"><h3>${purchasesOpen ? "Plans" : "Plans after the beta"}</h3>
-      ${plans.length ? `<div class="list">${plans.map(p => `<div class="li" data-plan="${esc(p.id || "")}"><span class="grow"><b>${esc(p.name)} · <span class="tag">${esc(p.priceLabel || "Included")}</span>${p.annualPriceLabel ? ` <span class="tag">${esc(p.annualPriceLabel)}${p.annualSavingsLabel ? ` · ${esc(p.annualSavingsLabel)}` : ""}</span>` : ""}</b>${Array.isArray(p.features) && p.features.length ? p.features.map(f => `<span class="small plan-feature" style="display:block">✓ ${esc(f)}</span>`).join("") : `<span class="small mute">${esc(p.summary || "")}</span>`}</span></div>`).join("")}</div>`
-        : `<p class="small mute" style="margin:0">Essential (Free), Pro ($9.99/month or $59.99/year), and Elite ($19.99/month or $119.99/year) are managed through App Store in-app purchases on iOS. Founding tester Lifetime Elite grants remain account-bound and free.</p>`}
+    <div class="card stack" id="subscriptionPlans"><h3>${purchasesOpen ? "Plans" : "Plans after the beta"}</h3>
+      ${plans.length ? `<div class="list">${plans.map(p => `<div class="li" data-plan="${esc(p.id || "")}"><span class="grow"><b>${esc(p.name)} · ${planPriceTags(p)}</b>${Array.isArray(p.features) && p.features.length ? p.features.map(f => `<span class="small plan-feature" style="display:block">✓ ${esc(f)}</span>`).join("") : `<span class="small mute">${esc(p.summary || "")}</span>`}</span></div>`).join("")}</div>`
+        : `<p class="small mute" style="margin:0">Essential (Free), Pro, and Elite are managed through App Store in-app purchases on iOS. Founding tester Lifetime Elite grants remain account-bound and free.</p>`}
+      <p class="small mute" style="margin:0">${esc(aiCapNote)}</p>
       <p class="small mute" style="margin:0">${esc(familyNote)}</p>
+      <p id="storekitStatus" class="small" role="status" style="margin:0;color:var(--warn)" ${STOREKIT_UI.status ? "" : "hidden"}>${esc(STOREKIT_UI.status || "")}</p>
       <div class="row wrap" style="gap:6px">
         ${!purchasesOpen ? `<span class="small mute">Subscriptions open after the beta.</span>`
-          : window.RW_NATIVE?.platform === "ios"
-          ? `<button type="button" class="btn sm pri" data-storekit-buy="com.beyondrep.pro.annual">Pro yearly ($59.99/yr)</button>
-             <button type="button" class="btn sm" data-storekit-buy="com.beyondrep.pro.monthly">Pro monthly ($9.99/mo)</button>
-             <button type="button" class="btn sm pri" data-storekit-buy="com.beyondrep.elite.annual">Elite yearly ($119.99/yr)</button>
-             <button type="button" class="btn sm" data-storekit-buy="com.beyondrep.elite.monthly">Elite monthly ($19.99/mo)</button>
-             <button type="button" class="btn sm" id="storekitRestoreBtn">Restore Purchases</button>`
-          : `<span class="small mute">In-app purchases &amp; restoration unlock on the installed iOS app.</span>`}
+          : isIos
+          ? `<button type="button" class="btn sm pri" data-storekit-buy="com.beyondrep.pro.annual" ${buyDisabled ? "disabled" : ""}>${esc(btnLabel("com.beyondrep.pro.annual", "Pro (1 year)"))}</button>
+             <button type="button" class="btn sm" data-storekit-buy="com.beyondrep.pro.monthly" ${buyDisabled ? "disabled" : ""}>${esc(btnLabel("com.beyondrep.pro.monthly", "Pro (1 month)"))}</button>
+             <button type="button" class="btn sm pri" data-storekit-buy="com.beyondrep.elite.annual" ${buyDisabled ? "disabled" : ""}>${esc(btnLabel("com.beyondrep.elite.annual", "Elite (1 year)"))}</button>
+             <button type="button" class="btn sm" data-storekit-buy="com.beyondrep.elite.monthly" ${buyDisabled ? "disabled" : ""}>${esc(btnLabel("com.beyondrep.elite.monthly", "Elite (1 month)"))}</button>
+             ${STOREKIT_UI.loadFailed ? `<button type="button" class="btn sm" id="storekitReloadProductsBtn">Reload App Store prices</button>` : ""}
+             <button type="button" class="btn sm" id="storekitRestoreBtn" ${STOREKIT_UI.busy ? "disabled" : ""}>Restore Purchases</button>
+             <button type="button" class="btn sm" id="storekitManageBtn">Manage Subscription</button>`
+          : `<span class="small mute">In-app purchases &amp; restoration unlock on the installed iOS app.</span>
+             <a class="btn sm" id="storekitManageBtn" href="https://apps.apple.com/account/subscriptions" target="_blank" rel="noopener">Manage Subscription</a>`}
       </div>
+      <p class="small mute" style="margin:0">${esc(autoRenewalNote)}</p>
+      <p class="small mute" style="margin:0"><a href="/terms">Terms of Use</a> · <a href="/privacy">Privacy Policy</a></p>
     </div>
     <div class="card stack"><h3>Delete account & all data</h3>
       <p class="small mute" style="margin:0">Permanently deletes your BeyondRep workouts, programs, nutrition logs, Coach memory, and disconnects this device session. Type <b>DELETE</b> to confirm.</p>
@@ -14989,50 +15232,50 @@ VIEWS.subscriptions = () => {
   </div>`;
 };
 VIEWS.subscriptions.after = () => {
+  bindStoreKitListeners();
   // Whether purchases are open comes from the server; redraw once it's known (or has changed).
   const shownOpen = SERVER.health?.purchasesOpen === true;
   if (!SERVER.health || Date.now() - (SERVER.healthAt || 0) > 60000) {
     void refreshHealth().then(() => { if (route() === "subscriptions" && (SERVER.health?.purchasesOpen === true) !== shownOpen) render(); });
   }
-  for (const b of document.querySelectorAll("[data-storekit-buy]")) {
-    b.onclick = () => native({ type: "storekitPurchase", productId: b.dataset.storekitBuy });
+  void refreshServerEntitlements().then(eb => { if (eb && route() === "subscriptions") render(); });
+  if (window.RW_NATIVE?.platform === "ios" && !STOREKIT_UI.loaded && !STOREKIT_UI.loading) {
+    requestStoreKitProducts(false);
   }
-  const restoreBtn = $("#storekitRestoreBtn");
-  if (restoreBtn) restoreBtn.onclick = () => native({ type: "storekitRestore" });
-  if (!window._rwStorekitListenerBound) {
-    window._rwStorekitListenerBound = true;
-    window.addEventListener("rw-storekit-result", async ev => {
-      const raw = ev?.detail || {};
-      // Native shells before the unified event contract nested purchase results. Accept both shapes and always
-      // verify the signed payload before changing the displayed entitlement.
-      const detail = raw.result && typeof raw.result === "object" ? { ...raw.result, op: raw.op } : raw;
-      if (!detail.ok) {
-        if (detail.error && !/cancel/i.test(String(detail.error))) toast(String(detail.error));
+  const reloadPricesBtn = $("#storekitReloadProductsBtn");
+  if (reloadPricesBtn) reloadPricesBtn.onclick = () => { requestStoreKitProducts(true); render(); };
+
+  for (const b of document.querySelectorAll("[data-storekit-buy]")) {
+    b.onclick = async () => {
+      if (STOREKIT_UI.busy) return;
+      const productId = b.dataset.storekitBuy;
+      if (!productId) return;
+      STOREKIT_UI.busy = true;
+      setStoreKitStatus("Linking purchase to your BeyondRep account…", false);
+      const tok = await fetchStoreKitAccountToken();
+      if (!tok.ok) {
+        STOREKIT_UI.busy = false;
+        setStoreKitStatus(tok.error || "Sign in to your BeyondRep account before subscribing.", true);
         return;
       }
-      if (!detail.signedTransactionInfo) return;
-      try {
-        const vr = await fetch("/api/subscriptions/verify", {
-          method: "POST",
-          headers: { "content-type": "application/json", "x-rw-pass": S.settings.aiPass || "" },
-          body: JSON.stringify({ signedTransactionInfo: detail.signedTransactionInfo }),
-        });
-        const vb = await vr.json().catch(() => null);
-        if (!vr.ok || !vb?.ok) {
-          toast(vb?.error || "Could not verify App Store purchase with server.");
-          return;
-        }
-        const er = await fetch("/api/entitlements", { headers: { "x-rw-pass": S.settings.aiPass || "" } });
-        const eb = await er.json().catch(() => null);
-        if (er.ok && eb?.ok && S?.settings) {
-          S.settings.serverTier = eb.tier || vb.tier || "free";
-        }
-        toast(vb.active ? `Subscription active (${vb.tier || "verified"}).` : "Subscription status updated.");
-        render();
-      } catch {
-        toast("Network error verifying purchase. Tap Restore Purchases once back online.");
-      }
-    });
+      setStoreKitStatus("Opening App Store…", false);
+      native({ type: "storekitPurchase", productId, appAccountToken: tok.appAccountToken });
+    };
+  }
+  const restoreBtn = $("#storekitRestoreBtn");
+  if (restoreBtn) {
+    restoreBtn.onclick = async () => {
+      if (STOREKIT_UI.busy) return;
+      STOREKIT_UI.busy = true;
+      setStoreKitStatus("Restoring App Store purchases…", false);
+      // Ensure the signed-in account's token is cached for account-bound finish verification if available.
+      await fetchStoreKitAccountToken();
+      native({ type: "storekitRestore" });
+    };
+  }
+  const manageBtn = $("#storekitManageBtn");
+  if (manageBtn && window.RW_NATIVE?.platform === "ios") {
+    manageBtn.onclick = () => native({ type: "storekitManage" });
   }
   const btn = $("#deleteAccountBtn"), statusEl = $("#deleteAccountStatus");
   if (!btn) return;
@@ -36595,10 +36838,12 @@ function adoptNativePass(resume=true){
   if(resume)resumeWorkoutReviews();
   return true;
 }
+bindStoreKitListeners();
 window.addEventListener("rw-native", () => {
   if (appLoaded) adoptNativePass();
-  if (["settings","help","connect"].includes(route())) render();
+  if (["settings","help","connect","subscriptions"].includes(route())) render();
   if (appLoaded && window.RW_NATIVE?.coachWake) { startCoachWakePolling(); syncCoachWake(); }
+  if (window.RW_NATIVE?.storeKit) native({ type: "storekitUnfinished" });
 });
 
 window.addEventListener("rw-guided-result",event=>{

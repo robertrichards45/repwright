@@ -2,7 +2,7 @@
 // What each paid plan includes in AI use, enforced only once paid plans are open (RW_PURCHASES_OPEN=1).
 // While the beta is free (owner decision 2026-12-22) nothing here limits anyone.
 //   Essential (free): a taste of the AI Coach — a few messages a week — and no live voice.
-//   Pro: unlimited Coach messages (the monthly AI spending cap per person still applies); no live voice.
+//   Pro: full Coach messages (subject to the monthly per-person AI fair-use cap); no live voice.
 //   Elite: everything in Pro plus hands-free live voice sessions, up to a monthly fair-use number.
 // Live voice runs as a direct call between the phone and OpenAI, so the server counts sessions started, not minutes.
 const fs = require("fs");
@@ -55,8 +55,9 @@ function createPlanLimits({ filePath = "", enforced = false, now = () => new Dat
   }
 
   // kind: "coach" (a Coach message, typed, voice-to-text or watch) or "live" (starting a hands-free live voice session).
-  function check({ subject, tier = "free", kind }) {
-    if (!enforced) return { ok: true, enforced: false };
+  function check({ subject, tier = "free", kind, enforcedOverride = false }) {
+    const activeEnforced = enforced || enforcedOverride === true;
+    if (!activeEnforced) return { ok: true, enforced: false };
     const plan = policyFor(tier);
     if (kind === "live") {
       const cap = plan.liveVoiceSessionsPerMonth;
@@ -73,14 +74,14 @@ function createPlanLimits({ filePath = "", enforced = false, now = () => new Dat
     if (used >= cap) {
       const resets = nextMonday(now()).toISOString().slice(0, 10);
       return { ok: false, code: "plan_coach_messages", tier, used, cap, resets,
-        error: `You've used this week's ${cap} free Coach messages. They reset Monday (${resets}), or upgrade to Pro for unlimited Coach. Logging and your plan keep working.` };
+        error: `You've used this week's ${cap} free Coach messages. They reset Monday (${resets}), or upgrade to Pro for full Coach access (monthly fair-use cap applies). Logging and your plan keep working.` };
     }
     return { ok: true, enforced: true, used, cap, remaining: cap - used };
   }
 
   // Counted only after the AI actually answered, so a failed request doesn't use up an allowance.
-  function record({ subject, kind }) {
-    if (!enforced || !subject) return;
+  function record({ subject, kind, enforcedOverride = false }) {
+    if ((!enforced && enforcedOverride !== true) || !subject) return;
     if (kind === "live") { const key = `${subject}|${monthKey(now())}`; state.live[key] = (state.live[key] || 0) + 1; }
     else { const key = `${subject}|${weekKey(now())}`; state.coach[key] = (state.coach[key] || 0) + 1; }
     save();

@@ -18,7 +18,18 @@ import { nativeLiveActivityAvailable, syncLiveActivity, liveActivityEnabled } fr
 import { nativeWatchAvailable, sendToWatch, sendWatchVoiceConfig, watchVoiceAvailable, onWatchAction, watchStatus, watchSendCause, takePendingWatchActions, watchQueueAvailable, onWatchActionsPending, onWatchHeartRate, startWatchWorkout, watchCoachAvailable, onWatchCoachRequest, completeWatchCoach, watchCoachVoiceAvailable, onWatchCoachVoice, completeWatchCoachVoice, clearWatchCoachVoice } from './watch-native';
 import { isHealthDataAvailable, requestAuthorization, queryQuantitySamples, saveWorkoutSample, WorkoutActivityType, authorizationStatusFor, deleteObjects, queryWorkoutSamples } from '@kingstinct/react-native-healthkit';
 import { listenOnce, playGuidedCue, playCoachSoundFile, stopGuidedNative, stopGuidedPlayback, listenForCoachWake, stopCoachWake, requestCoachWakePermission, resetWakeBackoff } from './guided-native';
-import { nativeStoreKitAvailable, purchaseSubscription, restoreSubscriptions } from './storekit-native';
+import {
+  DEFAULT_PRODUCT_IDS,
+  nativeStoreKitAvailable,
+  loadSubscriptionProducts,
+  purchaseSubscription,
+  finishSubscriptionTransaction,
+  getUnfinishedSubscriptions,
+  restoreSubscriptions,
+  showManageSubscriptions,
+  onStoreKitTransactionUpdate,
+  StoreKitPurchaseResult,
+} from './storekit-native';
 
 const APP_URL: string = (Constants.expoConfig?.extra as any)?.appUrl;
 const VERSION = Constants.expoConfig?.version ?? '';
@@ -156,10 +167,22 @@ export default function App() {
   const musicBusy = useRef(false);
   const pendingCheckIn = useRef(false);
   const pendingToday = useRef(false);
+  const pendingStoreKitUpdates = useRef<StoreKitPurchaseResult[]>([]);
   const healthAuthorization = useRef<Promise<unknown> | null>(null);
   const emitGuided = useCallback((name: string, value?: object) => {
     ref.current?.injectJavaScript(`window.dispatchEvent(new CustomEvent(${JSON.stringify(name)}, {detail:${JSON.stringify(value ?? null)}})); true;`);
   }, []);
+  const syncUnfinishedStoreKit = useCallback(async () => {
+    if (!nativeStoreKitAvailable || !ready.current) return;
+    if (pendingStoreKitUpdates.current.length) {
+      const queued = pendingStoreKitUpdates.current.splice(0, pendingStoreKitUpdates.current.length);
+      emitGuided('rw-storekit-result', { op: 'update', results: queued });
+    }
+    const unfinished = await getUnfinishedSubscriptions();
+    if (unfinished.length && ready.current) {
+      emitGuided('rw-storekit-result', { op: 'unfinished', results: unfinished });
+    }
+  }, [emitGuided]);
   // Queued watch taps, oldest first, marked so the web app can say what happened to a late one.
   // Every watch tap waits in the module (saved to disk) until the web app can act on it: only while BeyondRep is
   // in front, because a web view behind a locked screen is suspended and would lose it. "queued" tells the web app
@@ -238,6 +261,16 @@ export default function App() {
       else resetWakeBackoff();
       if (ready.current) emitGuided('rw-audio-interruption', ev);
     });
+    // StoreKit 2 Transaction.updates listener: renewals, Ask-to-Buy approvals, interrupted purchases, revocations.
+    // Transactions stay unfinished until the web app verifies them with the server and receives a finishTicket.
+    const stopStoreKitUpdates = nativeStoreKitAvailable ? onStoreKitTransactionUpdate(tx => {
+      if (ready.current && AppState.currentState === 'active') {
+        emitGuided('rw-storekit-result', { op: 'update', result: tx });
+      } else {
+        pendingStoreKitUpdates.current.push(tx);
+        if (pendingStoreKitUpdates.current.length > 20) pendingStoreKitUpdates.current.shift();
+      }
+    }) : () => {};
     // Tapping a workout reminder opens Today.
     const tapped = Notifications.addNotificationResponseReceivedListener(response => {
       const url = response.notification.request.content.data?.url;
@@ -247,15 +280,15 @@ export default function App() {
       if (state === 'active') {
         resetWakeBackoff();
         checkIn();
-        if (ready.current) { emitGuided('rw-health-resume'); deliverWatchQueue(); }
+        if (ready.current) { emitGuided('rw-health-resume'); deliverWatchQueue(); void syncUnfinishedStoreKit(); }
       } else stopGuidedNative();
       if (state !== 'active') clearWatchCoachVoice();
       // Lets the web app apply a waiting update while it's out of sight (never during a workout).
       if (state === 'background' && ready.current) emitGuided('rw-app-background');
     });
     void Linking.getInitialURL().then(link).catch(() => {});
-    return () => { mounted = false; ready.current = false; urls.remove(); tapped.remove(); stopWatch(); stopWatchQueue(); stopWatchCoach(); for (const t of watchCoachAcks.current.values()) clearTimeout(t); watchCoachAcks.current.clear(); stopWatchVoice(); clearWatchCoachVoice(); stopWatchHr(); stopOtherAudio(); stopAudioRoute(); stopAudioInterruption(); appState.remove(); stopGuidedNative(); };
-  }, [checkIn, emitGuided, deliverWatchQueue]);
+    return () => { mounted = false; ready.current = false; urls.remove(); tapped.remove(); stopWatch(); stopWatchQueue(); stopWatchCoach(); for (const t of watchCoachAcks.current.values()) clearTimeout(t); watchCoachAcks.current.clear(); stopWatchVoice(); clearWatchCoachVoice(); stopWatchHr(); stopOtherAudio(); stopAudioRoute(); stopAudioInterruption(); stopStoreKitUpdates(); appState.remove(); stopGuidedNative(); };
+  }, [checkIn, emitGuided, deliverWatchQueue, syncUnfinishedStoreKit]);
 
   const onMessage = useCallback(async (e: WebViewMessageEvent) => {
     let m: any; try { m = JSON.parse(e.nativeEvent.data); } catch { return; }
@@ -327,7 +360,7 @@ export default function App() {
       }
       if (['guidedReady', 'guidedListen', 'guidedCue', 'guidedStop', 'guidedStopCue'].includes(m.type)) {
         if (e.nativeEvent.url?.split('#')[0] !== APP_URL) return;
-        if (m.type === 'guidedReady') { ready.current = true; checkIn(); deliverWatchQueue(); }
+        if (m.type === 'guidedReady') { ready.current = true; checkIn(); deliverWatchQueue(); void syncUnfinishedStoreKit(); }
         if (m.type === 'guidedListen') {
           if (!ready.current || AppState.currentState !== 'active' || typeof m.id !== 'string' || m.id.length > 100) return;
           // Always keep music playing while Coach listens (owner report 2026-12-22: music cutting out). Voice
@@ -568,17 +601,47 @@ export default function App() {
         case 'nativeStatus':
           if (e.nativeEvent.url?.split('#')[0] === APP_URL) emitGuided('rw-native-status', await nativeStatus());
           break;
+        case 'storekitLoadProducts':
+          if (e.nativeEvent.url?.split('#')[0] === APP_URL) {
+            const ids = Array.isArray(m.ids) && m.ids.length
+              ? m.ids.filter((id: unknown) => typeof id === 'string' && /^com\.beyondrep\.[a-z0-9.]{1,64}$/.test(id)).slice(0, 10)
+              : DEFAULT_PRODUCT_IDS;
+            const products = await loadSubscriptionProducts(ids.length ? ids : DEFAULT_PRODUCT_IDS);
+            emitGuided('rw-storekit-products', { ok: products.length > 0, products });
+          }
+          break;
         case 'storekitPurchase':
           if (e.nativeEvent.url?.split('#')[0] === APP_URL && typeof m.productId === 'string') {
-            const result = await purchaseSubscription(m.productId);
-            emitGuided('rw-storekit-result', { op: 'purchase', ...result, ok: result.status === 'purchased' || result.status === 'pending' });
+            const token = typeof m.appAccountToken === 'string' && m.appAccountToken.trim() ? m.appAccountToken.trim() : null;
+            const result = await purchaseSubscription(m.productId, token);
+            emitGuided('rw-storekit-result', { op: 'purchase', result });
+          }
+          break;
+        case 'storekitFinish':
+          if (e.nativeEvent.url?.split('#')[0] === APP_URL && typeof m.transactionId === 'string' && typeof m.ticket === 'string') {
+            const token = typeof m.appAccountToken === 'string' && m.appAccountToken.trim() ? m.appAccountToken.trim() : null;
+            const done = await finishSubscriptionTransaction(m.transactionId, m.ticket, APP_ORIGIN, token);
+            emitGuided('rw-storekit-finished', { transactionId: m.transactionId, ...done });
+          }
+          break;
+        case 'storekitUnfinished':
+          if (e.nativeEvent.url?.split('#')[0] === APP_URL) {
+            await syncUnfinishedStoreKit();
           }
           break;
         case 'storekitRestore':
           if (e.nativeEvent.url?.split('#')[0] === APP_URL) {
-            const results = await restoreSubscriptions();
-            if (results.length) results.forEach(result => emitGuided('rw-storekit-result', { op: 'restore', ...result, ok: !!result.signedTransactionInfo }));
-            else emitGuided('rw-storekit-result', { op: 'restore', ok: false, error: 'No App Store purchases were found to restore.' });
+            const restored = await restoreSubscriptions();
+            emitGuided('rw-storekit-result', { op: 'restore', restoreStatus: restored.status, results: restored.results, ...(restored.error ? { error: restored.error } : {}) });
+          }
+          break;
+        case 'storekitManage':
+          if (e.nativeEvent.url?.split('#')[0] === APP_URL) {
+            const managed = await showManageSubscriptions();
+            if (!managed.ok) {
+              try { await Linking.openURL('https://apps.apple.com/account/subscriptions'); } catch {}
+            }
+            emitGuided('rw-native-result', { op: 'storekit.manage', ok: managed.ok, ...(managed.error ? { cause: managed.error } : {}) });
           }
           break;
         case 'testNotification':
@@ -653,7 +716,7 @@ export default function App() {
         onHttpError={(e: any) => { if (e.nativeEvent.statusCode >= 500) setFailed(`Server error ${e.nativeEvent.statusCode}`); }}
         onContentProcessDidTerminate={() => ref.current?.reload()}
         onShouldStartLoadWithRequest={(req: any) => {
-          if (req.url === 'https://open.spotify.com/' || req.url === 'https://music.apple.com/') {
+          if (req.url === 'https://open.spotify.com/' || req.url === 'https://music.apple.com/' || req.url === 'https://apps.apple.com/account/subscriptions') {
             void Linking.openURL(req.url).catch(() => {});
             return false;
           }

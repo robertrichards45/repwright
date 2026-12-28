@@ -170,21 +170,36 @@ function createLiveBudgetGuard(env = process.env, { filePath = "" } = {}) {
   const store = filePath && path.isAbsolute(filePath) ? createFileBudgetStore(filePath) : createMemoryBudgetStore();
   const isProd = env.NODE_ENV === "production" || !!env.RAILWAY_ENVIRONMENT;
   // Tighter fail-closed production defaults ($100 global / $15 per actor monthly) unless explicitly configured.
+  // Optional owner-approved per-tier overrides (remain at accountCap until configured by owner).
   const globalCap = parseUsdMicros(env.RW_AI_GLOBAL_BUDGET_USD, (isProd ? 100 : 10_000) * MICROS_PER_USD);
   const accountCap = parseUsdMicros(env.RW_AI_ACCOUNT_BUDGET_USD, (isProd ? 15 : 500) * MICROS_PER_USD);
+  const tierCaps = {
+    free: parseUsdMicros(env.RW_AI_CAP_FREE_USD, accountCap),
+    pro_monthly: parseUsdMicros(env.RW_AI_CAP_PRO_MONTHLY_USD, accountCap),
+    pro_annual: parseUsdMicros(env.RW_AI_CAP_PRO_ANNUAL_USD, accountCap),
+    pro: parseUsdMicros(env.RW_AI_CAP_PRO_MONTHLY_USD, accountCap),
+    elite_monthly: parseUsdMicros(env.RW_AI_CAP_ELITE_MONTHLY_USD, accountCap),
+    elite_annual: parseUsdMicros(env.RW_AI_CAP_ELITE_ANNUAL_USD, accountCap),
+    elite: parseUsdMicros(env.RW_AI_CAP_ELITE_MONTHLY_USD, accountCap),
+  };
   const defaultEstimate = Math.max(1, parseUsdMicros(env.RW_AI_ESTIMATE_USD, 25_000)); // $0.025 default hold if unset
 
-  async function begin({ actor, operation, estimate = defaultEstimate, now = new Date() }) {
+  function capForTier(tierKey) {
+    return Object.prototype.hasOwnProperty.call(tierCaps, tierKey) ? tierCaps[tierKey] : accountCap;
+  }
+
+  async function begin({ actor, operation, estimate = defaultEstimate, tierKey = null, now = new Date() }) {
     const period = currentUtcPeriod(now);
+    const effectiveAccountCap = tierKey ? capForTier(tierKey) : accountCap;
     const res = await reserve(store, {
       period,
       actor,
       operation,
       estimate,
-      accountCap,
+      accountCap: effectiveAccountCap,
       globalCap,
     });
-    return { ...res, period, estimate };
+    return { ...res, period, estimate, accountCapMicros: effectiveAccountCap };
   }
 
   async function finish({ period, actor, operation, outcome, charge }) {

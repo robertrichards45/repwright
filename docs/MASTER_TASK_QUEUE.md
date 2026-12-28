@@ -47,7 +47,7 @@ Last updated: 2026-12-21 (Branch: `antigravity/coach-ai-first-overhaul`)
 - [ ] **PR #1043 (`dot/storekit-account-rehearsal-1220`, Draft)**: Keep isolated until StoreKit sandbox rehearsal & independent review pass; do not merge prematurely.
 
 ## Blocked (Requires Owner Authentication, Visual Approval, or Physical Hardware)
-- [ ] **Railway Production Configuration (`#1019`, `AC-003`, `AC-008`)**: Requires owner `railway login` to set `RW_REPAIR_DISPATCH_TOKEN` (activating live automated repair PR/issue dispatch), `RW_AI_*_BUDGET_USD` / `RW_AI_DAILY_REQUEST_LIMIT`, `RW_APPLE_ROOT_CA_PEM`, `RW_APPLE_WEBHOOK_SECRET`, and scheduled Railway volume backups / uptime monitoring.
+- [ ] **Railway Production Configuration (`#1019`, `AC-003`, `AC-008`)**: Requires owner `railway login` to set `RW_REPAIR_DISPATCH_TOKEN` (activating live automated repair PR/issue dispatch), `RW_AI_*_BUDGET_USD` / `RW_AI_DAILY_REQUEST_LIMIT`, `RW_APPLE_ROOT_CA_PEM` (Apple Root CA - G3 PEM; Apple ASSN V2 signs `signedPayload` and does not send a custom secret header), and scheduled Railway volume backups / uptime monitoring.
 - [ ] **App Store Connect Build Reconciliation (`AC-009`)**: Confirm `50697155157` processing & internal/external tester group availability in App Store Connect.
 - [ ] **Exercise Demonstration Library Rollout**: Awaiting owner visual approval of `exercise_animation_samples.html` before generating the full 296-exercise library.
 - [ ] **Physical-Device Acceptance (`AC-005`, `AC-010`, `#1026`, `#1022`, `#1019`)**: Real iPhone/Apple Watch voice & personality output, music coexistence, wake phrase, Apple Watch Talk to Coach + HealthKit, StoreKit Sandbox purchase/restore/Family Sharing, and live production Owner Center verification.

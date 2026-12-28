@@ -87,6 +87,28 @@ has(guide, 'window.RW_NATIVE?.guidedCoach', "native microphone capability gate")
 has(guide, '"#train"||document.hidden', "foreground Train Shortcut fence sentinel");
 has(read("public/db.js"), "indexedDB.open", "shared persistent web log");
 has(web, 'fetch("/api/health"', "same-origin API assumption");
+// StoreKit 2 safety invariants: finish() only after server finish-ticket confirmation, Transaction.updates + unfinished retry, appAccountToken, localized prices & manage subscriptions.
+{ const sk = read("mobile/modules/beyondrep-storekit/ios/BeyondRepStoreKitModule.swift");
+  const skTs = read("mobile/storekit-native.ts");
+  const purchaseBlock = sk.slice(sk.indexOf('AsyncFunction("purchase")'), sk.indexOf('AsyncFunction("finishTransaction")'))
+    .replace(/\/\/[^\n]*/g, "");
+  check(purchaseBlock.length > 0 && !purchaseBlock.includes(".finish()"), "StoreKit purchase never calls transaction.finish() before server confirmation");
+  has(sk, "StoreKit.Transaction.updates", "StoreKit Transaction.updates listener");
+  has(sk, "StoreKit.Transaction.unfinished", "StoreKit unfinished transactions retry");
+  has(sk, ".appAccountToken(uuid)", "StoreKit purchase binds appAccountToken");
+  has(sk, "/api/subscriptions/finish-ticket", "StoreKit finishTransaction verifies server finish-ticket");
+  has(sk, "isEligibleForIntroOffer", "StoreKit loadProducts reports intro offer eligibility");
+  has(sk, "AppStore.showManageSubscriptions", "StoreKit native Manage Subscription sheet");
+  has(skTs, "finishSubscriptionTransaction", "TS bridge exposes finishSubscriptionTransaction");
+  has(skTs, "onStoreKitTransactionUpdate", "TS bridge exposes Transaction.updates listener");
+  for (const type of ["storekitLoadProducts","storekitPurchase","storekitFinish","storekitRestore","storekitUnfinished","storekitManage"]) {
+    check(app.includes("'" + type + "'"), "native StoreKit request " + type);
+    check(web.includes('"' + type + '"') || web.includes("'" + type + "'"), "web StoreKit producer " + type);
+  }
+  for (const event of ["rw-storekit-products","rw-storekit-result","rw-storekit-finished"]) {
+    has(app, event, "native StoreKit event " + event);
+    has(web, event, "web StoreKit listener " + event);
+  } }
 check(fs.existsSync(path.join(root, "public/index.html")), "shared Capacitor webDir entry");
 const draft = JSON.parse(read("docs/capacitor-sidecar.example.json"));
 check(draft.appId === cfg.ios.bundleIdentifier && draft.appName === cfg.name && draft.webDir === "public", "dormant sidecar identity and shared assets");

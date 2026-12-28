@@ -116,8 +116,10 @@ function buildCommandCenterData({
   const days = periodDays(safePeriod, customStart, customEnd, now);
   const scale = days / 30;
 
-  const grants = Array.isArray(entitlementsSummary.grants) ? entitlementsSummary.grants : [];
-  const subs = Array.isArray(entitlementsSummary.subscriptions) ? entitlementsSummary.subscriptions : [];
+  const grants = (Array.isArray(entitlementsSummary.grants) ? entitlementsSummary.grants : [])
+    .filter(g => g && g.environment !== "Sandbox" && g.sandbox !== true);
+  const subs = (Array.isArray(entitlementsSummary.subscriptions) ? entitlementsSummary.subscriptions : [])
+    .filter(s => s && s.environment !== "Sandbox" && s.sandbox !== true);
   const activeSubs = subs.filter(s => s.status === "active");
   const proCount = activeSubs.filter(s => s.tier === "pro").length;
   const eliteCount = activeSubs.filter(s => s.tier === "elite").length;
@@ -125,9 +127,16 @@ function buildCommandCenterData({
   const trialCount = activeSubs.filter(s => s.isTrial).length;
   const expiredCount = subs.filter(s => s.status === "expired").length;
   const cancelledCount = subs.filter(s => s.status === "revoked" || s.status === "cancelled").length;
-  const activeLifetime = grants.filter(g => g.status === "active").length;
+  const activeLifetime = grants.filter(g => g.status === "active" && g.kind !== "store").length;
+  const activeSandboxCount = Number(entitlementsSummary.activeSandboxSubscriptionCount || 0);
 
-  const grossMrrUsd = round2(proCount * 9.99 + eliteCount * 19.99);
+  const monthlyValueFor = s => {
+    const pid = String(s.productId || "");
+    if (s.tier === "elite") return pid.endsWith(".annual") ? 119.99 / 12 : 19.99;
+    if (s.tier === "pro") return pid.endsWith(".annual") ? 59.99 / 12 : 9.99;
+    return 0;
+  };
+  const grossMrrUsd = round2(activeSubs.reduce((sum, s) => sum + monthlyValueFor(s), 0));
   const grossPeriodRevenueUsd = round2(grossMrrUsd * scale);
   const appleCommissionsUsd = round2(grossPeriodRevenueUsd * 0.15);
   const refundsUsd = 0;
@@ -256,6 +265,7 @@ function buildCommandCenterData({
       family: familyCount,
       trial: trialCount,
       lifetimeElite: activeLifetime,
+      sandboxActive: activeSandboxCount,
       expired: expiredCount,
       cancelled: cancelledCount,
       testers: {

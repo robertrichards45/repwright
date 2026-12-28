@@ -264,11 +264,68 @@ const MEMORY_ROUTES = createCoachMemoryRoutes(MEMORY_STORE, {
 function signedInAccount(req) {
   return typeof MEMORY_STORE.getSessionAccount === "function" ? MEMORY_STORE.getSessionAccount(req.headers) : null;
 }
-function entitlementSubject(req) {
+function isPurchasesPreviewRequest(req) {
+  const raw = String(process.env.RW_PURCHASES_PREVIEW_EMAILS || "").trim();
+  if (!raw) return false;
+  const account = signedInAccount(req);
+  const email = String(account?.email || "").trim().toLowerCase();
+  if (!email) return false;
+  const allow = raw.split(",").map(s => s.trim().toLowerCase()).filter(Boolean);
+  return allow.includes(email);
+}
+function entitlementSubject(req, tester = null) {
   const account = signedInAccount(req);
   if (account?.id) return `acct_${account.id}`;
+  if (tester?.accountId) return `acct_${tester.accountId}`;
   const passHeader = typeof req.headers["x-rw-pass"] === "string" ? req.headers["x-rw-pass"] : "";
   return createHash("sha256").update(passHeader || String(req.headers.cookie || "device")).digest("hex").slice(0, 32);
+}
+function subjectForStoreKitToken(appAccountToken) {
+  if (!appAccountToken || typeof MEMORY_STORE.getAccountIdForStoreKitToken !== "function") return null;
+  const accountId = MEMORY_STORE.getAccountIdForStoreKitToken(appAccountToken);
+  return accountId ? `acct_${accountId}` : null;
+}
+const FINISH_TICKETS = new Map();
+const FINISH_TICKET_TTL_MS = 10 * 60 * 1000;
+function pruneFinishTickets(nowMs = Date.now()) {
+  for (const [k, v] of FINISH_TICKETS.entries()) {
+    if (!v || v.expiresAt <= nowMs) FINISH_TICKETS.delete(k);
+  }
+  while (FINISH_TICKETS.size > 2000) {
+    const firstKey = FINISH_TICKETS.keys().next().value;
+    if (!firstKey) break;
+    FINISH_TICKETS.delete(firstKey);
+  }
+}
+function issueFinishTicket({ subject, transactionId, appAccountToken = null }) {
+  pruneFinishTickets();
+  const ticket = randomUUID();
+  FINISH_TICKETS.set(ticket, {
+    subject,
+    transactionId,
+    appAccountToken: appAccountToken ? String(appAccountToken).toLowerCase() : null,
+    expiresAt: Date.now() + FINISH_TICKET_TTL_MS,
+  });
+  return ticket;
+}
+function consumeFinishTicket({ ticket, transactionId, appAccountToken = null }) {
+  const key = typeof ticket === "string" ? ticket.trim() : "";
+  const tx = typeof transactionId === "string" ? transactionId.trim() : "";
+  const token = appAccountToken ? String(appAccountToken).trim().toLowerCase() : null;
+  if (!key || !tx) return { ok: false, error: "Valid ticket and transactionId are required." };
+  pruneFinishTickets();
+  const entry = FINISH_TICKETS.get(key);
+  if (!entry) return { ok: false, error: "Finish ticket is invalid or expired." };
+  if (entry.transactionId !== tx) return { ok: false, error: "Finish ticket does not match transactionId." };
+  if (entry.appAccountToken && token !== entry.appAccountToken) {
+    return { ok: false, error: "Finish ticket does not match appAccountToken." };
+  }
+  if (!ENTITLEMENTS.hasCurrentTransaction(entry.subject, tx)) {
+    FINISH_TICKETS.delete(key);
+    return { ok: false, error: "Entitlement is not durably confirmed on disk." };
+  }
+  FINISH_TICKETS.delete(key);
+  return { ok: true, subject: entry.subject };
 }
 // Cloud backup copies live beside the account database, on the same private volume.
 const { createCloudBackupStore, createCloudBackupRoutes } = require("./cloud-backup-store");
@@ -549,7 +606,8 @@ const server = http.createServer(async (req, res) => {
         disabled:SWITCHES.disabled,
         // Owner decision 2026-12-22: testers see "Free during the beta" and no buy buttons until purchases are certified.
         // Set RW_PURCHASES_OPEN=1 in Railway to show Subscribe and Restore again; no app update needed.
-        purchasesOpen:process.env.RW_PURCHASES_OPEN === "1",
+        // Optional RW_PURCHASES_PREVIEW_EMAILS enables purchases for specific signed-in App Review / test accounts only.
+        purchasesOpen:process.env.RW_PURCHASES_OPEN === "1" || isPurchasesPreviewRequest(req),
         formCheck:process.env.RW_ENABLE_FORM_CHECK === "1",
         bundleId:process.env.RW_APPLE_BUNDLE_ID || "com.robert.repwright",
         serverVersion:require("./package.json").version,
@@ -964,66 +1022,213 @@ const server = http.createServer(async (req, res) => {
       const resolved = ENTITLEMENTS.resolveForAccount(subject);
       return send(res, 200, {ok:true, subject, ...resolved, planUsage:PLAN_LIMITS.usage({subject, tier:resolved?.tier || "free"})}, undefined, noStore);
     }
+    if (p === "/api/subscriptions/account-token" && req.method === "POST") {
+      const noStore = {"Cache-Control":"no-store"};
+      if (!sameDeviceOrigin(req)) return send(res, 400, {error:"Invalid account token request."}, undefined, noStore);
+      const account = signedInAccount(req);
+      if (!account?.id || typeof MEMORY_STORE.getOrCreateStoreKitAccountToken !== "function") {
+        return send(res, 401, {ok:false, error:"Sign in to your BeyondRep account before purchasing or restoring subscriptions."}, undefined, noStore);
+      }
+      const subject = `acct_${account.id}`;
+      if (ACCOUNT_PURGE.isDeleted(subject)) return send(res, 410, {ok:false, error:"Account has been permanently deleted."}, undefined, noStore);
+      const appAccountToken = MEMORY_STORE.getOrCreateStoreKitAccountToken(req.headers);
+      if (!appAccountToken) return send(res, 401, {ok:false, error:"Authentication required."}, undefined, noStore);
+      return send(res, 200, {ok:true, appAccountToken}, undefined, noStore);
+    }
+    if (p === "/api/subscriptions/finish-ticket" && req.method === "POST") {
+      const noStore = {"Cache-Control":"no-store"};
+      let body; try { body = await readBody(req, 4096); } catch { return send(res, 400, {ok:false, error:"Invalid payload."}, undefined, noStore); }
+      const consumed = consumeFinishTicket({
+        ticket: body?.ticket,
+        transactionId: body?.transactionId,
+        appAccountToken: body?.appAccountToken || null,
+      });
+      if (!consumed.ok) return send(res, 403, {ok:false, finish:false, error:consumed.error}, undefined, noStore);
+      return send(res, 200, {ok:true, finish:true}, undefined, noStore);
+    }
     if (p === "/api/subscriptions/verify" && req.method === "POST") {
       const noStore = {"Cache-Control":"no-store"};
       if (!sameDeviceOrigin(req)) return send(res, 400, {error:"Invalid subscription verification request."}, undefined, noStore);
       const passHeader = typeof req.headers["x-rw-pass"] === "string" ? req.headers["x-rw-pass"] : "";
       const deviceAuthorized = DEVICE_ACCESS.enabled && DEVICE_ACCESS.authorized(req.headers);
       const appPass = !!PASS && equalSecret(passHeader, PASS);
-      const accountAuthorized = !!signedInAccount(req);
+      const account = signedInAccount(req);
+      const accountAuthorized = !!account;
       if (!deviceAuthorized && !appPass && !accountAuthorized) return send(res, 401, {error:"Authentication required."}, undefined, noStore);
       const subject = entitlementSubject(req);
       if (ACCOUNT_PURGE.isDeleted(subject)) return send(res, 410, {error:"Account has been permanently deleted."}, undefined, noStore);
       let body; try { body = await readBody(req, 16384); } catch { return send(res, 400, {error:"Invalid payload."}, undefined, noStore); }
       const v = verifyTransactionPayload(body);
       if (!v.ok) return send(res, v.statusCode || 403, {error:v.error}, undefined, noStore);
-      const claim = ENTITLEMENTS.claimTransaction(v.transactionId, subject);
+
+      // Account ownership check via StoreKit appAccountToken (keeps two accounts on one iPhone strictly isolated).
+      const signedAcctToken = account && typeof MEMORY_STORE.getStoreKitAccountToken === "function"
+        ? MEMORY_STORE.getStoreKitAccountToken(req.headers)
+        : null;
+      if (v.appAccountToken) {
+        const tokenOwnerSubject = subjectForStoreKitToken(v.appAccountToken);
+        if (tokenOwnerSubject && tokenOwnerSubject !== subject) {
+          return send(res, 403, {ok:false, wrongAccount:true, error:"This App Store purchase belongs to a different BeyondRep account."}, undefined, noStore);
+        }
+        if (signedAcctToken && v.appAccountToken !== signedAcctToken && !v.familyShared) {
+          return send(res, 403, {ok:false, wrongAccount:true, error:"This App Store purchase belongs to a different BeyondRep account."}, undefined, noStore);
+        }
+      }
+
+      const claim = ENTITLEMENTS.claimTransaction(v.transactionId, subject, {
+        originalTransactionId: v.originalTransactionId,
+        environment: v.environment,
+      });
       if (!claim.ok) {
         const code = claim.conflict ? 409 : claim.revoked ? 403 : /Durable/i.test(claim.error || "") ? 500 : 400;
         return send(res, code, {ok:false, error:claim.error}, undefined, noStore);
       }
       if (v.active) {
-        const rec = ENTITLEMENTS.recordPurchase({ subject, tier: v.tier, transactionId: v.transactionId, expiresAtMs: v.expiresAtMs, familyShared: v.familyShared });
+        const rec = ENTITLEMENTS.recordPurchase({
+          subject,
+          tier: v.tier,
+          transactionId: v.transactionId,
+          originalTransactionId: v.originalTransactionId,
+          productId: v.productId,
+          environment: v.environment,
+          expiresAtMs: v.expiresAtMs,
+          purchaseDateMs: v.purchaseDateMs,
+          familyShared: v.familyShared,
+          isTrial: v.isTrial,
+          appAccountToken: v.appAccountToken,
+        });
         if (!rec.ok) {
           return send(res, rec.revoked ? 403 : rec.conflict ? 409 : 500, {ok:false, error:rec.error || "Durable purchase write failed."}, undefined, noStore);
         }
         VERIFIED_SUBS.set(subject, v);
-        return send(res, 200, {ok:true, subject, ...v, entitlements:rec.entitlements}, undefined, noStore);
+        const finishTicket = rec.superseded ? undefined : issueFinishTicket({
+          subject,
+          transactionId: v.transactionId,
+          appAccountToken: v.appAccountToken || null,
+        });
+        const { appAccountToken: _omitToken, ...publicV } = v;
+        return send(res, 200, {
+          ok:true,
+          subject,
+          ...publicV,
+          ...(rec.superseded ? {superseded:true} : {}),
+          ...(finishTicket ? {finishTicket} : {}),
+          entitlements:rec.entitlements,
+        }, undefined, noStore);
       } else {
-        const rev = ENTITLEMENTS.revokeByTransaction(v.transactionId, v.status);
-        if (!rev.ok) {
-          return send(res, 500, {ok:false, error:rev.error || "Durable transaction revocation write failed."}, undefined, noStore);
+        const settled = v.status === "expired"
+          ? ENTITLEMENTS.expireByTransaction(v.transactionId, {
+              originalTransactionId: v.originalTransactionId,
+              reason: "EXPIRED",
+              environment: v.environment,
+            })
+          : ENTITLEMENTS.revokeByTransaction(v.transactionId, v.status, { environment: v.environment });
+        if (!settled.ok) {
+          return send(res, 500, {ok:false, error:settled.error || "Durable transaction state write failed."}, undefined, noStore);
         }
         VERIFIED_SUBS.delete(subject);
-        return send(res, 200, {ok:true, subject, ...v, entitlements:ENTITLEMENTS.resolveForAccount(subject)}, undefined, noStore);
+        const finishTicket = ENTITLEMENTS.hasCurrentTransaction(subject, v.transactionId)
+          ? issueFinishTicket({ subject, transactionId: v.transactionId, appAccountToken: v.appAccountToken || null })
+          : undefined;
+        const { appAccountToken: _omitToken, ...publicV } = v;
+        return send(res, 200, {
+          ok:true,
+          subject,
+          ...publicV,
+          ...(finishTicket ? {finishTicket} : {}),
+          entitlements:ENTITLEMENTS.resolveForAccount(subject),
+        }, undefined, noStore);
       }
     }
     if (p === "/api/subscriptions/apple-webhook" && req.method === "POST") {
       const noStore = {"Cache-Control":"no-store"};
-      const hookSecret = process.env.RW_APPLE_WEBHOOK_SECRET || "";
-      if (hookSecret && !equalSecret(String(req.headers["x-apple-webhook-secret"] || ""), hookSecret)) {
-        return send(res, 401, {error:"Unauthorized webhook."}, undefined, noStore);
-      }
+      // Apple App Store Server Notifications V2 never sends custom shared-secret headers.
+      // Authenticity is verified cryptographically via Apple's ES256 signedPayload JWS + RW_APPLE_ROOT_CA_PEM.
       let body; try { body = await readBody(req, 32768); } catch { return send(res, 400, {error:"Invalid notification."}, undefined, noStore); }
       const parsed = parseAppleServerNotification(body);
       if (!parsed.ok) return send(res, parsed.statusCode || 403, {error:parsed.error}, undefined, noStore);
-      if (!parsed.active) {
-        const rev = ENTITLEMENTS.revokeByTransaction(parsed.transactionId, parsed.notificationType);
+
+      if (parsed.action === "noop" || parsed.action === "ack") {
+        const { appAccountToken: _omitToken, ...publicParsed } = parsed;
+        return send(res, 200, {ok:true, ...publicParsed}, undefined, noStore);
+      }
+
+      const tokenSubject = subjectForStoreKitToken(parsed.appAccountToken);
+      if (parsed.action === "revoke") {
+        const rev = ENTITLEMENTS.revokeByTransaction(parsed.transactionId, parsed.notificationType, {
+          environment: parsed.environment,
+          notificationUUID: parsed.notificationUUID,
+        });
         if (!rev.ok) return send(res, 500, {ok:false, error:rev.error || "Durable revocation write failed."}, undefined, noStore);
-      } else {
-        const ren = ENTITLEMENTS.applyRenewal({
+        const { appAccountToken: _omitToken, ...publicParsed } = parsed;
+        return send(res, 200, {ok:true, changed:rev.changed, duplicate:!!rev.duplicate, ...publicParsed}, undefined, noStore);
+      }
+      if (parsed.action === "expire") {
+        const exp = ENTITLEMENTS.expireByTransaction(parsed.transactionId, {
+          originalTransactionId: parsed.originalTransactionId,
+          reason: parsed.notificationType,
+          environment: parsed.environment,
+          notificationUUID: parsed.notificationUUID,
+        });
+        if (!exp.ok) return send(res, 500, {ok:false, error:exp.error || "Durable expiration write failed."}, undefined, noStore);
+        const { appAccountToken: _omitToken, ...publicParsed } = parsed;
+        return send(res, 200, {ok:true, changed:exp.changed, ...publicParsed}, undefined, noStore);
+      }
+      if (parsed.action === "refund_reversed") {
+        const unrev = ENTITLEMENTS.reverseRefundByTransaction({
           transactionId: parsed.transactionId,
           originalTransactionId: parsed.originalTransactionId,
+          subject: tokenSubject,
           tier: parsed.tier,
+          productId: parsed.productId,
           expiresAtMs: parsed.expiresAtMs,
-          notificationType: parsed.notificationType,
+          environment: parsed.environment,
+          purchaseDateMs: parsed.purchaseDateMs,
+          notificationUUID: parsed.notificationUUID,
         });
-        if (!ren.ok) {
-          const code = ren.revoked ? 403 : /Durable/i.test(ren.error || "") ? 500 : 422;
-          return send(res, code, {ok:false, error:ren.error || "Durable renewal write failed."}, undefined, noStore);
-        }
+        if (!unrev.ok) return send(res, 500, {ok:false, error:unrev.error || "Durable refund reversal write failed."}, undefined, noStore);
+        const { appAccountToken: _omitToken, ...publicParsed } = parsed;
+        return send(res, 200, {ok:true, changed:unrev.changed, ...publicParsed}, undefined, noStore);
       }
-      return send(res, 200, {ok:true, ...parsed}, undefined, noStore);
+      if (parsed.action === "renewal_status" || parsed.action === "renewal_pref") {
+        const upd = ENTITLEMENTS.updateRenewalStatus({
+          transactionId: parsed.transactionId,
+          originalTransactionId: parsed.originalTransactionId,
+          subject: tokenSubject,
+          autoRenewStatus: parsed.autoRenewStatus,
+          autoRenewProductId: parsed.autoRenewProductId,
+          notificationType: parsed.notificationType,
+          environment: parsed.environment,
+          notificationUUID: parsed.notificationUUID,
+        });
+        if (!upd.ok) return send(res, 500, {ok:false, error:upd.error || "Durable renewal status write failed."}, undefined, noStore);
+        const { appAccountToken: _omitToken, ...publicParsed } = parsed;
+        return send(res, 200, {ok:true, changed:upd.changed, ...publicParsed}, undefined, noStore);
+      }
+      // action === "activate": SUBSCRIBED, DID_RENEW, OFFER_REDEEMED, RENEWAL_EXTENDED, UPGRADE, GRACE_PERIOD
+      const ren = ENTITLEMENTS.applyRenewal({
+        transactionId: parsed.transactionId,
+        originalTransactionId: parsed.originalTransactionId,
+        subject: tokenSubject,
+        tier: parsed.tier,
+        productId: parsed.productId,
+        environment: parsed.environment,
+        expiresAtMs: parsed.expiresAtMs,
+        purchaseDateMs: parsed.purchaseDateMs,
+        familyShared: parsed.familyShared,
+        isTrial: parsed.isTrial,
+        autoRenewStatus: parsed.autoRenewStatus,
+        autoRenewProductId: parsed.autoRenewProductId,
+        appAccountToken: parsed.appAccountToken,
+        notificationType: parsed.notificationType,
+        notificationUUID: parsed.notificationUUID,
+      });
+      if (!ren.ok) {
+        const code = ren.revoked || ren.conflict ? 403 : /Durable/i.test(ren.error || "") ? 500 : 422;
+        return send(res, code, {ok:false, error:ren.error || "Durable renewal write failed."}, undefined, noStore);
+      }
+      const { appAccountToken: _omitToken, ...publicParsed } = parsed;
+      return send(res, 200, {ok:true, ...publicParsed}, undefined, noStore);
     }
     if (p === "/api/account/delete" && req.method === "POST") {
       const noStore = {"Cache-Control":"no-store"};
@@ -1129,7 +1334,7 @@ const server = http.createServer(async (req, res) => {
       if (!deviceAuthorized&&!appPass&&!testPass) {
         return send(res,401,{error:TESTERS.enabled&&TESTERS.sharedKeyRetired?"Sign in to turn on Coach: Settings → AI features (Sign in with Apple or email). Testers can enter their invite code there.":DEVICE_ACCESS.enabled?"Connect this device in Settings → AI features.":"Wrong or missing app passcode. Enter it in Settings → AI."});
       }
-      const aiSubject = createHash("sha256").update(passHeader || String(req.headers.cookie || "device")).digest("hex").slice(0, 32);
+      const aiSubject = entitlementSubject(req, tester);
       if (ACCOUNT_PURGE.isDeleted(aiSubject)) {
         return send(res, 410, {error:"This account has been deleted."});
       }
@@ -1154,11 +1359,16 @@ const server = http.createServer(async (req, res) => {
         const mime=audio.subarray(0,4).toString()==="RIFF"?"audio/wav":"audio/mpeg";
         return send(res,200,audio,mime,{"Cache-Control":"no-store"});
       }
-      // What the person's plan includes (Essential: a few Coach messages a week; live voice: Elite). No-op in the beta.
+      // What the person's plan includes (Essential: a few Coach messages a week; live voice: Elite). No-op in the beta
+      // unless RW_PURCHASES_OPEN=1 or this signed-in account is explicitly in RW_PURCHASES_PREVIEW_EMAILS.
       const planKind = PLAN_LIMITS_MOD.kindForRequest(p, body);
-      const planTier = planKind && PLAN_LIMITS.enforced ? (ENTITLEMENTS.resolveForAccount(aiSubject)?.tier || "free") : "free";
+      const previewEnforced = isPurchasesPreviewRequest(req);
+      const resolvedEntitlement = (PLAN_LIMITS.enforced || previewEnforced)
+        ? ENTITLEMENTS.resolveForAccount(aiSubject)
+        : null;
+      const planTier = resolvedEntitlement?.tier || "free";
       if (planKind) {
-        const allowed = PLAN_LIMITS.check({ subject: aiSubject, tier: planTier, kind: planKind });
+        const allowed = PLAN_LIMITS.check({ subject: aiSubject, tier: planTier, kind: planKind, enforcedOverride: previewEnforced });
         if (!allowed.ok) return send(res, 402, { error: allowed.error, reason: allowed.code, tier: allowed.tier, upgrade: true }, undefined, {"Cache-Control":"no-store"});
       }
       const paidSmoke=p==="/api/ai" && body.task==="cappedCoachReleaseSmoke";
@@ -1182,14 +1392,24 @@ const server = http.createServer(async (req, res) => {
       const operation = randomUUID();
       // A spoken watch answer costs about two ordinary requests (see the watch-coach charge below): hold that much.
       const spokenWatch = p === "/api/watch-coach" && body?.speak === true;
-      const reservation = await budgetGuard.begin({ actor, operation, ...(spokenWatch ? {estimate:budgetGuard.defaultEstimate * 2} : {}) });
+      const budgetTierKey = (() => {
+        if (!resolvedEntitlement) return null;
+        if (resolvedEntitlement.tier === "elite") {
+          return String(resolvedEntitlement.productId || "").endsWith(".annual") ? "elite_annual" : "elite_monthly";
+        }
+        if (resolvedEntitlement.tier === "pro") {
+          return String(resolvedEntitlement.productId || "").endsWith(".annual") ? "pro_annual" : "pro_monthly";
+        }
+        return "free";
+      })();
+      const reservation = await budgetGuard.begin({ actor, operation, tierKey: budgetTierKey, ...(spokenWatch ? {estimate:budgetGuard.defaultEstimate * 2} : {}) });
       if (reservation.status !== "admitted") {
         lease.release();
         const isPaused = reservation.status === "paused";
         return send(res, isPaused ? 503 : 429, {
           error: isPaused
             ? "AI spending protection paused requests. Manual workouts and logging still work."
-            : "Monthly AI budget limit reached. Manual workouts and logging still work.",
+            : "Monthly AI fair-use cap reached. Cloud AI pauses until the 1st of next month. Manual workouts and logging still work.",
           reason: reservation.status,
         }, undefined, isPaused ? undefined : {"Retry-After":"60"});
       }
@@ -1355,7 +1575,7 @@ const server = http.createServer(async (req, res) => {
         return send(res, 200, aiResult);
       } finally {
         lease.release();
-        if (planKind && budgetOutcome === "billed") PLAN_LIMITS.record({ subject: aiSubject, kind: planKind });
+        if (planKind && budgetOutcome === "billed") PLAN_LIMITS.record({ subject: aiSubject, kind: planKind, enforcedOverride: previewEnforced });
         await budgetGuard.finish({
           period: reservation.period,
           actor,
