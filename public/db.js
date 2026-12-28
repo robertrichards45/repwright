@@ -168,7 +168,8 @@ window.RWDB = (() => {
     const {overallFeedback,...reviewed}=session;
     return JSON.stringify(reviewed);
   };
-  const manualFoodAmounts={cal:20000,protein:2500,carbs:2500,fat:2500};
+  const manualFoodAmounts={cal:20000,protein:2500,carbs:2500,fat:2500,fiber:500,sugar:500,sodium:20000,potassium:20000,satFat:300,
+    cholesterol:10000,calcium:20000,iron:500,magnesium:10000,zinc:500,vitaminC:10000,vitaminD:2500};
   const canCorrectManualFoodEntry=entry=>!!entry&&typeof entry.id==="string"&&!!entry.id.trim()&&
     entry.src==="manual"&&!["coachIntake","brand","brandName","barcode","estimate","estimated","isEstimate","savedPortion","savedMeal"]
       .some(key=>entry[key]!=null);
