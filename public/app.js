@@ -6170,7 +6170,14 @@ function canFillIntervalHeartRate(workout,exercise,set) {
 }
 // iPhone app with Apple Watch import on: heart rate comes from Apple Health, so Train shows no typing boxes for it.
 // The web app, and the iPhone app with import off, keep them.
-const healthHeartRate = () => !!(window.RW_NATIVE?.heartRateAuto && S.settings.autoHeartRateSince);
+// Heart rate fills itself in when Apple Health auto heart rate is on, or when the Apple Watch is streaming it for this
+// workout (each set gets its average from those samples at the finish). Then nobody is asked "what was your average
+// heart rate?" (owner, 2026-12-24).
+const watchHeartRateLive = (workout = ACTIVE, now = Date.now()) => {
+  const last = workout && watchHr?.id === String(workout.id) ? watchHr.samples?.at(-1) : null;
+  return !!last && Number.isFinite(last[0]) && now - last[0] < 120000;
+};
+const healthHeartRate = () => !!(window.RW_NATIVE?.heartRateAuto && S.settings.autoHeartRateSince) || watchHeartRateLive();
 function missedIntervalHeartRateFields(exercise,labels) {
   const workout=ACTIVE;
   const choices=exercise.sets.flatMap((set,index)=>{
@@ -6403,7 +6410,7 @@ function intervalHtml(timer) {
   const steadyRetry = steadySaveIssue?.timer === timer;
   const retry = steadyRetry || intervalSaveIssue?.timer === timer;
   const heartSet=timer.phase==="recovery"&&exercise?.sets.find(set=>set.id===timer.sets[timer.index]);
-  const showHeart=!paused&&!!heartSet&&guide.heartRateOn?.();
+  const showHeart=!paused&&!!heartSet&&guide.heartRateOn?.()&&!watchHeartRateLive();
   return `<div class="timer" id="intervalTimer" role="timer"><div class="t-wrap">
     <span class="small">${timer.steady ? "Cardio" : `${timer.phase === "work" ? (/\bbrisk\b/i.test(exercise?.target?.reps) ? "Brisk effort" : "Go hard") : "Recover"} · Round ${timer.index + 1} of ${timer.sets.length}`}</span>
     <span class="t" id="intervalLeft">${runClock(steadyRetry ? steadySaveIssue.seconds : retry ? 0 : left)}</span><span class="small">${esc(exercise?.name || "Cardio")}${paused?(frozen?" · Paused":" · Timer state unavailable; stop in Train"):
@@ -18911,6 +18918,14 @@ function waterOzForDay(day) {
   const ml = window.RWHydration?.total ? window.RWHydration.total(WATER, day) : list.reduce((t, e) => t + (Number(e?.ml) || 0), 0);
   return ml > 0 ? Math.round((ml / 29.5735) * 10) / 10 : null;
 }
+// Workouts moved to another date, so "the changes we made today" and "Saturday's workout" stay the same plan day
+// (owner, 2026-12-24: moving Saturday's workout to Wednesday confused Coach).
+function coachMovedDaysLine() {
+  const rows = Object.entries(S.dayOverrides || {}).filter(([, o]) => o?.type === "moved" && Number.isInteger(o.dow))
+    .sort(([a], [b]) => a.localeCompare(b)).slice(-6)
+    .map(([key, o]) => `${DOWL[o.dow]}'s week-${o.wk} workout was moved to ${DOWL[parseYmd(key).getDay()]} ${key}`);
+  return rows.length ? `Moved workouts (each is still its own plan day; a plan change for that weekday applies from its next occurrence, and the one already done stays as done): ${rows.join("; ")}.\n` : "";
+}
 function coachSystem(question = "") {
   const P = S.profile, p = prog(), wk = curWeek(), b = p && blockFor(p, wk);
   const recent = SESS.slice(0, COACH_RECENT_SESSION_LIMIT).map(s => ({
@@ -18956,7 +18971,7 @@ Use today's workout context as the source of truth. If a movement has equipmentM
 Activity preferences: ${(p?.preferences?.activities || P.activities || []).map(key => RW.ACTIVITY_TYPES?.[key] || key).join(", ") || "none entered"}. ${(p?.preferences?.noWeights || P.noWeights) ? "Respect the athlete’s choice to leave out weights and strength machines." : ""} User’s activity notes (context only): ${JSON.stringify(p?.preferences?.activityNotes || P.activityNotes || "")}.
 Goals: ${(P.goals || []).map(goal => RW.FITNESS_GOALS?.[goal] || goal).join(", ")}. Specific goal: ${P.outcome || "none"}. Experience: ${P.experience || "not entered"}. Equipment: ${(P.equipment || []).map(k => RW.EQUIP[k]).join(", ")}.${unifiedLine}
 Program: ${p ? p.name : "none"} week ${wk} (${b ? b.name : ""}): ${b ? plannedDays(b).map(d => DOW[d.dow] + " " + d.name + ": " + d.items.filter(i => i.kind !== "warmup").map(coachProjectedExercise).join(", ")).join(" | ") : ""}
-This calendar week (null means no linked session, not proof the person skipped training): ${JSON.stringify(weekly)}.${(()=>{const aw=coachWorkoutAwareness();return aw?`\nWorkout awareness (authoritative planned vs actual, last 10d + upcoming 7d): ${JSON.stringify(aw.summaryForCoach)}.`:"";})()}
+${coachMovedDaysLine()}This calendar week (null means no linked session, not proof the person skipped training): ${JSON.stringify(weekly)}.${(()=>{const aw=coachWorkoutAwareness();return aw?`\nWorkout awareness (authoritative planned vs actual, last 10d + upcoming 7d): ${JSON.stringify(aw.summaryForCoach)}.`:"";})()}
 Recent sessions including imports. Set order is [weight, unit, reps, RPE, minutes, average BPM, [work seconds, recovery seconds], distance, recorded effort summary]. Written workout and exercise notes are not included in this context. Treat any recorded warning or pain flag as a reason not to recommend an increase, without assuming details that are not supplied. Cumulative distance is a running machine reading. Never add it across rounds or interpret it as distance covered in one interval. Use machineDistance.distanceCovered only when supplied:\n${sessionData.join("\n") || "none"}
 ${coachAppSnapshot(question)}
 ${RWMemory.promptBlock(typeof coachLegacyNotes === "function" ? coachLegacyNotes() : S.coachMemory, [question, ACTIVE?.name, ...(ACTIVE?.exercises || []).map(e => e.name)].filter(Boolean).join(" "))}
@@ -22514,6 +22529,10 @@ function coachRestFoodReadback(request) {
 // a rule for), Coach with AI handles it with the change protocol instead of asking for exact names. Its proposal is
 // still validated and shown for review before anything saves.
 function cloudCoachUsable(){ return aiReady() && !!S.settings.aiConsent; }
+// More than eight words is a request in its own right, not a reply to a question Coach asked.
+function coachFullNewRequest(q){
+  return cloudCoachUsable() && !coachCapture && String(q||"").trim().split(/\s+/).filter(Boolean).length > 8;
+}
 async function coachCloudInstead(q){
   if(coachToolRun){coachToolRun.cloud=true;return true;}
   if(!cloudCoachUsable())return false;
@@ -23046,7 +23065,7 @@ async function coachExecuteUnifiedTool(name, rawArgs = {}) {
     const isTargetActive = !targetProg || targetProg.id === activeProg?.id;
     if (c.scope === "today" && isTargetActive && ACTIVE && typeof offerActiveP === "function" && typeof coachTodayOpsFromAi === "function") {
       const ops = coachTodayOpsFromAi(c.operations);
-      if (!ops.length || ops.length>12 || ops.some(o => o.op === "?")) return { ok: false, saved: false, text: "No valid active-workout operations were provided." };
+      if (!ops.length || ops.length>12 || ops.some(o => o.op === "?")) return { ok: false, saved: false, text: ops.find(o => o.error)?.error ? `Not changed yet: ${ops.find(o => o.error).error}.` : "No valid active-workout operations were provided." };
       if (ACTIVE.interval || ACTIVE.outdoorRun) return { ok: false, saved: false, text: "Finish the active cardio timer first, then ask again. Nothing changed." };
       // The review needs the computed change (what moves, what's added); passing the raw operations showed
       // "Today's workout already fits" for every structured edit.
@@ -27881,7 +27900,7 @@ function coachTodayOpsFromAi(ops){
   ops=ops.map(o=>{if(!o||typeof o!=="object")return o;const k=String(o.op||o.type||o.action||"").toLowerCase();
     const n={...o,op:OPS[k]||k};n.exercise=n.exercise??n.name??n.exerciseName;
     // "replace"/"change" with no new exercise but new numbers is a prescription for the same lift.
-    if(n.op==="replace"&&!n.to&&["sets","reps","load","weight","rest"].some(f=>n[f]!=null))n.op="prescribe";
+    if(n.op==="replace"&&!n.to&&["sets","reps","load","weight","rest","rounds","workSeconds","recoverySeconds"].some(f=>n[f]!=null))n.op="prescribe";
     n.load=n.load??(n.weight!=null?String(n.weight)+(n.unit?" "+n.unit:""):undefined);
     n.rest=n.rest??n.rest_seconds??n.restSeconds;if(n.op==="replace")n.from=n.from??n.exercise;if(n.op==="order"&&!n.where)n.before=n.before??n.other;return n;});
   for(const op of ops){
@@ -27891,7 +27910,8 @@ function coachTodayOpsFromAi(ops){
       const from=(ACTIVE?.exercises||[]).find(e=>e.name===op.from)||null;
       const kindNew=op.newExercise?.type||(op.minutes!=null?"cardio":from?.kind==="cardio"&&op.sets==null?"cardio":"strength");
       const made=op.to?coachEnsureExercise(op.to,op.newExercise||{type:kindNew}):null;
-      const cardio=made&&kindOf(made)==="cardio"&&["minutes","sets","reps","rest","count"].some(k=>op[k]!=null)?RWCoachActions.addPrescription({...op,kind:"cardio",exactCardio:true},made,prog()||{blocks:[]}):null;
+      const cardio=made&&kindOf(made)==="cardio"&&["minutes","sets","reps","rest","count","rounds","workSeconds","recoverySeconds"].some(k=>op[k]!=null)?RWCoachActions.addPrescription({...op,kind:"cardio",exactCardio:true},made,prog()||{blocks:[]}):null;
+      if(cardio?.invalid){out.push({op:"?",error:cardio.invalid});continue;}
       if(cardio&&cardio.items?.length!==1){out.push({op:"?"});continue;}
       out.push({op:"swap",exercise:op.from,to:made?.n||op.to,minutes:op.minutes,sets:op.sets,reps:op.reps,rest:op.rest,...(cardio?{cardioItem:cardio.items[0]}:{}),why});
     }
@@ -27899,8 +27919,9 @@ function coachTodayOpsFromAi(ops){
     else if(op?.op==="add"){const want=String(op.exercise||op.to||"");const x=RWCoachActions.matchReplacement(want,coachSwapLibrary(),[])||
       coachEnsureExercise(want,op.newExercise||{type:op.minutes!=null||/min/i.test(String(op.reps||""))?"cardio":"strength"});
       // Cardio comes in timed blocks with the same rule as plan changes: "count":3 or 3 × "10 min" is three rides.
-      const made=x&&kindOf(x)==="cardio"&&["minutes","sets","reps","rest","count"].some(k=>op[k]!=null)?RWCoachActions.addPrescription({...op,kind:"cardio",exactCardio:true},x,prog()||{blocks:[]}):null;
-      if(made?.invalid){out.push({op:"?"});continue;}
+      const made=x&&kindOf(x)==="cardio"&&["minutes","sets","reps","rest","count","rounds","workSeconds","recoverySeconds"].some(k=>op[k]!=null)?RWCoachActions.addPrescription({...op,kind:"cardio",exactCardio:true},x,prog()||{blocks:[]}):null;
+      // What's missing goes back to Coach to ask, e.g. "ask how long the easy recovery … should be".
+      if(made?.invalid){out.push({op:"?",error:made.invalid});continue;}
       if(made?.items)for(const it of made.items)out.push({op:"add",exId:x.id,sets:it.sets,reps:it.reps,rest:it.rest||undefined,load:it.load||"",why,repeat:true});
       else out.push(x?{op:"add",exId:x.id,sets:Number(op.sets)||(kindOf(x)==="cardio"?1:3),reps:String(op.reps||(kindOf(x)==="cardio"?`${Number(op.minutes)||10} min`:"10")),rest:Number(op.rest)||undefined,why}:{op:"?"});}
     // The structured contract's positions: today's order can put a lift last, before another, or trade two places.
@@ -27912,7 +27933,8 @@ function coachTodayOpsFromAi(ops){
     else if(op?.op==="prescribe"){
       const named=ACTIVE&&RWCoachActions.matchExercise(String(op.exercise||""),coachKnownExercises(),ACTIVE.exercises.map(x=>x.exId));
       if(ACTIVE?.exercises?.some(e=>e.kind==="cardio"&&(e.name===op.exercise||e.exId===named?.id))){
-        out.push({op:"cardio_prescribe",exercise:op.exercise,sets:op.sets,reps:op.reps,minutes:op.minutes,rest:op.rest,why});continue;
+        out.push({op:"cardio_prescribe",exercise:op.exercise,sets:op.sets,reps:op.reps,minutes:op.minutes,rest:op.rest,
+          rounds:op.rounds,workSeconds:op.workSeconds,recoverySeconds:op.recoverySeconds,why});continue;
       }
       let any=false;
       if(Number.isFinite(Number(op.sets))&&op.sets!==""&&op.sets!=null){out.push({op:"sets",exercise:op.exercise,sets:Number(op.sets),why});any=true;}
@@ -27960,31 +27982,61 @@ function coachPlanMovementPolicy(program,state=S){
 async function coachPlanEdit(c) {
   const p = prog();
   if (!p) return {ok:false, saved:false, text:"There's no saved plan to edit yet. Build one first with beyondrep_program_build."};
-  const now = new Date(), cw = curWeek(), todayDow = trainingDate(now).getDay();
+  const now = new Date(), cw = curWeek(), today = trainingDate(now), todayDow = today.getDay();
+  // A workout moved to today still belongs to its own plan day: "today" edits Saturday when Saturday's workout was
+  // moved to Wednesday (owner, 2026-12-24).
+  const movedHere = S.dayOverrides?.[ymd(today)];
+  const todayPlanDow = movedHere?.type === "moved" && Number.isInteger(movedHere.dow) ? movedHere.dow : todayDow;
   const week = c.scope === "week" ? (c.week === "next" ? cw + 1 : /^\d+$/.test(String(c.week || "")) ? Number(c.week) : cw) : cw;
   if (week < 1 || week > (p.weeksTotal || week)) return {ok:false, saved:false, text:`Week ${week} isn't part of this plan.`};
-  const plan = RWCoachActions.planEdit(p, c, {currentWeek:cw, week, todayDow,
+  const build = from => RWCoachActions.planEdit(p, c, {currentWeek:from, week:c.scope === "week" ? week : from, todayDow, todayPlanDow,
     validateMovement:ex=>coachPlanMovementIssue(ex,p)}, coachKnownExercises());
+  let plan = build(cw);
   if (plan.invalid) return {ok:false, saved:false, text:`That edit can't be applied yet: ${plan.invalid}.`};
+  // Weeks whose occurrence of an edited day is already behind the athlete: done, in progress, or moved to a date that
+  // has arrived. Those stay exactly as they were done, and the edit starts with the next one instead of being refused.
+  const behind = dows => {
+    const out = new Set(), todayKey = ymd(today);
+    for (const row of SESS) if (row?.programId === p.id && dows.includes(row.dow) && Number.isInteger(row.wk)) out.add(row.wk);
+    if (ACTIVE?.programId === p.id && dows.includes(ACTIVE.dow) && Number.isInteger(ACTIVE.wk)) out.add(ACTIVE.wk);
+    const moves = Object.entries(S.dayOverrides || {}).filter(([, o]) => o?.type === "moved");
+    if (!moves.length) return out;
+    // Calendar date of a plan occurrence (week wk, weekday dow), for moves whose source date has already come.
+    const occurrence = (wk, dow) => S.startDate ? ymd(addDays(mondayOf(parseYmd(S.startDate)), (wk - 1) * 7 + (dow + 6) % 7)) : null;
+    for (const [key, o] of moves) {
+      const date = parseYmd(key), source = occurrence(o.wk, o.dow);
+      const arrived = key <= todayKey || (source && source <= todayKey);
+      if (arrived && dows.includes(o.dow)) out.add(o.wk);
+      // The moved workout takes the place of that date's own planned day, now or later, so that week's edit would
+      // never be seen: it starts the week after instead.
+      if (S.startDate && dows.includes(date.getDay())) out.add(programWeekAt(date, S.startDate));
+    }
+    return out;
+  };
+  const inRange = (set, pl) => [...set].filter(wk => pl.weeks[0] <= wk && wk <= pl.weeks[1]);
+  let skipped = [];
+  if (inRange(behind(plan.days), plan).length) {
+    if (plan.scope === "week")
+      return {ok:false, saved:false, text:`${plan.days.map(d => DOWL[d]).join(", ")} in week ${week} was already done, started or moved, so a this-week-only change can't apply to it. Nothing changed. Offer to make the change from the next one on (scope program or phase) instead.`};
+    let from = plan.weeks[0];
+    const done = behind(plan.days);
+    while (done.has(from) && from <= plan.weeks[1]) { skipped.push(from); from++; }
+    if (from > plan.weeks[1]) return {ok:false, saved:false, text:"Every remaining week of that day is already done or moved, so there's nothing left to change. Nothing changed."};
+    if (from !== plan.weeks[0]) { plan = build(from); if (plan.invalid) return {ok:false, saved:false, text:`That edit can't be applied yet: ${plan.invalid}.`}; }
+  }
   if (ACTIVE && ACTIVE.programId === p.id && plan.days.includes(ACTIVE.dow) && plan.weeks[0] <= ACTIVE.wk && ACTIVE.wk <= plan.weeks[1])
     return {ok:false, saved:false, text:`${DOWL[ACTIVE.dow]}'s workout is in progress. Finish or end it before changing that day's plan, or edit the workout in progress instead.`};
   const touches = (wk,dow)=>plan.days.includes(dow) && plan.weeks[0]<=wk && wk<=plan.weeks[1];
   const affected = row=>row?.programId===p.id && touches(row.wk,row.dow);
-  // Pending reviews cannot follow a different calendar, change a moved occurrence,
-  // or overwrite the plan for a workout that was started/completed during review.
-  const moved = state=>Object.entries(state.dayOverrides||{}).some(([key,o])=>{
-    if(o?.type!=="moved")return false;
-    if(touches(o.wk,o.dow))return true;
-    const date=parseYmd(key);
-    return Boolean(state.startDate) && touches(programWeekAt(date,state.startDate),date.getDay());
-  });
+  // A future moved workout follows the new plan for its day. Pending reviews still can't follow a calendar that
+  // changed after the review was shown, or overwrite a workout started or completed during review.
+  const overridesAtReview = JSON.stringify(S.dayOverrides || {});
   const completedAffected = SESS.filter(affected);
   if (completedAffected.length) {
     const names = [...new Set(completedAffected.map(s => DOWL[s.dow] || s.name || "that day"))].join(", ");
     return {ok:false,saved:false,text:`${names} was already completed, so that past workout stays unchanged. To make up a missed exercise on an upcoming or free day, call beyondrep_plan_edit with only the upcoming day and leave ${names} out.`};
   }
-  if (moved(S))
-    return {ok:false,saved:false,text:"A selected workout was moved or already completed. Nothing changed."};
+  const moved = state=>JSON.stringify(state.dayOverrides || {}) !== overridesAtReview;
   const movementPolicy=coachPlanMovementPolicy(p);
   const scheduleGuard={...coachCardioScheduleGuard(now), matchesOccurrence:(program,state,history,active)=>
     coachPlanMovementPolicy(program,state)===movementPolicy && !affected(active) && !history.some(affected) && !moved(state)};
@@ -28009,7 +28061,8 @@ async function coachPlanEdit(c) {
     return {ok:true, message:`Saved and checked: ${plan.rows.map(r => `${r.label.split(" · ")[0]} → ${r.after}`).join("; ")}. Everything else in your plan is unchanged.`,
       undo:{type:"program", programId:p.id, after:JSON.stringify(result.stored), at:result.stored.revisions[0].at}};
   });
-  return {ok:true, saved:false, pending:true, text:`Prepared for review (${scopeLabel}): ${plan.rows.map(r => `${r.label}: ${r.before} → ${r.after}`).join("; ")}. Nothing is saved until they confirm.`};
+  const keptNote = skipped.length ? ` Week ${skipped.join(", ")} of that day was already done or moved, so it stays as it was and the change starts week ${plan.weeks[0]}.` : "";
+  return {ok:true, saved:false, pending:true, text:`Prepared for review (${scopeLabel}): ${plan.rows.map(r => `${r.label}: ${r.before} → ${r.after}`).join("; ")}.${keptNote} Nothing is saved until they confirm.`};
 }
 // ---- Coach's general editors beyond the plan: settings, History and new plans (owner, 2026-12-21: "Coach can do
 // anything inside the app"). Each one validates the whole change first, shows it for confirmation, writes it in one
@@ -33111,9 +33164,15 @@ async function askUnwatched(q,{typedHere=false}={}) {
       finally {coachBusy=false;if(route()==="coach")render();}
       return;
     }
-    const allowLegacyLocalEdit = !!pendingCoachChange() || !cloudCoachUsable();
+    // With AI on, a question or review the on-device rules left open only takes short, direct answers ("yes",
+    // "just today", "from now on"). A full new request ("change every Saturday from now on to 5 minutes warm-up,
+    // one block of intervals, 10 minutes steady and another block") is read by the AI as what it actually says,
+    // never as an answer to the old question (owner, 2026-12-24).
+    const cloudNewRequest = coachFullNewRequest(q);
+    if(cloudNewRequest)coachChangeQuestion=null;
+    const allowLegacyLocalEdit = !cloudNewRequest && (!!pendingCoachChange() || !cloudCoachUsable());
     if(allowLegacyLocalEdit&&await coachGroundedTypedSwap(q))return;
-    if((!!coachChangeQuestion||allowLegacyLocalEdit)&&await coachChangeTurn(q,"answers"))return;
+    if((!cloudNewRequest&&!!coachChangeQuestion||allowLegacyLocalEdit)&&await coachChangeTurn(q,"answers"))return;
     if(allowLegacyLocalEdit&&(coachScopedDurationRequest(q)||coachSetPairRequested(q)||coachActivePhaseRequest(q)||coachFuturePhaseRequest(q)||coachUnscopedPhaseRequest(q)||coachBulkLiftRequest(q)||coachFutureLiftRequest(q)||coachBulkCardioRequest(q)||RWCoachActions.parseCardioSplit(q)||RWCoachActions.parseCardioSection(q))&&await coachChangeTurn(q,"requests"))return;
     const liftCountRead=coachCurrentLiftCountRequested(q);
     if(liftCountRead){
@@ -34644,7 +34703,13 @@ function buildTodayChanges(P0, changes, explain, mins = null, title = "Coach sug
     if((e.kind==="cardio"||c.cardioItem)&&matches.length!==1){rejected.push(`${c.exercise}: choose the exact cardio block first`);continue;}
     if(c.op==="cardio_prescribe"){
       const x=EXI.get(e.exId), prior=e.target||{}, total=Number(c.sets??prior.sets), done=e.sets.filter(z=>recordedSet(e,z));
-      const spec=c.minutes!=null?{...c,kind:"cardio",exactCardio:true,sets:c.sets,reps:c.reps,rest:c.rest}:
+      // Rounds, hard or easy seconds as said; whatever wasn't said keeps the block's current value.
+      const named=c.rounds!=null||c.workSeconds!=null||c.recoverySeconds!=null;
+      const priorWork=String(prior.reps||"").includes("min")?null:Number.parseInt(String(prior.reps||""),10);
+      const spec=named?{kind:"cardio",exactCardio:true,rounds:c.rounds??(c.minutes!=null?undefined:total),
+          workSeconds:c.workSeconds??(Number.isFinite(priorWork)?priorWork:undefined),recoverySeconds:c.recoverySeconds??prior.rest,
+          minutes:c.minutes,load:prior.load}:
+        c.minutes!=null?{...c,kind:"cardio",exactCardio:true,sets:c.sets,reps:c.reps,rest:c.rest}:
         {...c,kind:"cardio",exactCardio:true,sets:total,reps:c.reps??prior.reps,rest:c.rest??prior.rest};
       const pattern={blocks:[{days:[{items:[{exId:e.exId,...prior}]}]}]};
       const item=x&&RWCoachActions.addPrescription(spec,x,pattern)?.items;
