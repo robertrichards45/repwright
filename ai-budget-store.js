@@ -174,14 +174,15 @@ function createLiveBudgetGuard(env = process.env, { filePath = "" } = {}) {
   const accountCap = parseUsdMicros(env.RW_AI_ACCOUNT_BUDGET_USD, (isProd ? 15 : 500) * MICROS_PER_USD);
   const defaultEstimate = Math.max(1, parseUsdMicros(env.RW_AI_ESTIMATE_USD, 25_000)); // $0.025 default hold if unset
 
-  async function begin({ actor, operation, estimate = defaultEstimate, now = new Date() }) {
+  // minAccountCap: a paid plan's allowance must fit under the cap, or people would hit it before what they paid for.
+  async function begin({ actor, operation, estimate = defaultEstimate, minAccountCap = 0, now = new Date() }) {
     const period = currentUtcPeriod(now);
     const res = await reserve(store, {
       period,
       actor,
       operation,
       estimate,
-      accountCap,
+      accountCap: Math.max(accountCap, minAccountCap),
       globalCap,
     });
     return { ...res, period, estimate };

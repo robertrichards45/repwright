@@ -3,6 +3,7 @@ name: BeyondRep full browser acceptance
 on:
   pull_request:
     branches: [main]
+    types: [opened, synchronize, reopened, ready_for_review]
   push:
     branches: [main]
   workflow_dispatch:
@@ -13,6 +14,8 @@ concurrency:
   cancel-in-progress: true
 jobs:
   acceptance:
+    # Drafts are still changing; the full checks run when one is marked ready.
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
     runs-on: ubuntu-latest
     timeout-minutes: 60
     steps:
@@ -86,6 +89,7 @@ jobs:
             test/device_sync_accept.py \
             test/backup_active_accept.py \
             test/cloud_backup_accept.py \
+            test/coach_progress_question_accept.py \
             test/browser_gps_commit_accept.py \
             test/cardio_countdown_accept.py \
             test/checkin_outcomes_accept.py \
@@ -220,6 +224,8 @@ jobs:
             test/coach_interval_edit_accept.py \
             test/coach_plan_edit_ai_accept.py \
             test/coach_full_control_ai_accept.py \
+            test/coach_first_accept.py \
+            test/coach_voice_parts_accept.py \
             test/rebalance_week_accept.py \
             test/remove_set_accept.py \
             test/set_tap_keeps_music_accept.py \

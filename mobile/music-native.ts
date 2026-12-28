@@ -11,6 +11,15 @@ type MusicModule = {
   addListener?(event: 'onAudioRouteChange', listener: (e: { reason?: string; hasBluetooth?: boolean; outputPort?: string }) => void): { remove(): void };
   addListener?(event: 'onAudioInterruption', listener: (e: { type?: string; shouldResume?: boolean }) => void): { remove(): void };
   renderSpeechSound?(text: string, name: string): Promise<string | null>;
+  // CoachAudio: the app's one audio session and player (see BeyondRepMusicModule.swift).
+  audioAvailable?(): boolean;
+  audioPrepare?(): Promise<boolean>;
+  audioBusy?(): boolean;
+  audioStop?(): Promise<void>;
+  audioPlay?(base64: string, duck: boolean): Promise<boolean>;
+  audioPlayFile?(path: string, duck: boolean): Promise<boolean>;
+  audioTone?(frequency: number, seconds: number, volume: number): Promise<boolean>;
+  audioSpeak?(text: string, voice: string, rate: number, pitch: number, volume: number, duck: boolean): Promise<boolean>;
 };
 
 const music = requireOptionalNativeModule<MusicModule>('BeyondRepMusic');
@@ -90,4 +99,33 @@ export async function renderCoachSound(text: string, name: string, timeoutMs = 2
       new Promise<null>(resolve => setTimeout(() => resolve(null), timeoutMs)),
     ]);
   } catch { return null; }
+}
+
+// The app's one audio session and player (owner report 2026-12-28: music still cutting out). All Coach sound goes
+// through here, so the audio session is set in one place and never switches category.
+export const nativeAudioAvailable = (() => { try { return music?.audioAvailable?.() === true; } catch { return false; } })();
+const num = (v: unknown, fallback: number) => (typeof v === 'number' && Number.isFinite(v) ? v : fallback);
+export async function audioPrepare(): Promise<boolean> {
+  try { return (await music?.audioPrepare?.()) === true; } catch { return false; }
+}
+export function audioBusy(): boolean {
+  try { return music?.audioBusy?.() === true; } catch { return false; }
+}
+export async function audioStop(): Promise<void> {
+  try { await music?.audioStop?.(); } catch {}
+}
+export async function audioPlay(base64: string, duck: boolean): Promise<boolean> {
+  if (typeof base64 !== 'string' || !/^[A-Za-z0-9+/]+={0,2}$/.test(base64) || base64.length > 4000000) return false;
+  try { return (await music?.audioPlay?.(base64, duck === true)) === true; } catch { return false; }
+}
+export async function audioPlayFile(path: string, duck: boolean): Promise<boolean> {
+  try { return (await music?.audioPlayFile?.(path, duck === true)) === true; } catch { return false; }
+}
+export async function audioTone(frequency: unknown, seconds: unknown, volume: unknown): Promise<boolean> {
+  try { return (await music?.audioTone?.(num(frequency, 660), num(seconds, 0.3), num(volume, 0.3))) === true; } catch { return false; }
+}
+export async function audioSpeak(text: unknown, voice: unknown, rate: unknown, pitch: unknown, volume: unknown, duck: boolean): Promise<boolean> {
+  if (typeof text !== 'string' || !text.trim() || text.length > 1200) return false;
+  const id = typeof voice === 'string' && /^[A-Za-z0-9._-]{1,120}$/.test(voice) ? voice : '';
+  try { return (await music?.audioSpeak?.(text, id, num(rate, 1), num(pitch, 1), num(volume, 1), duck === true)) === true; } catch { return false; }
 }

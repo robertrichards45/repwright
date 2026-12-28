@@ -107,9 +107,12 @@ async def main():
           await RWDB.put('kv','state',s);}""")
         await page.reload(); await expect(field).to_be_visible()
         await field.fill(REQUEST); await field.press("Enter")
-        await expect(page.locator("#chat .msg.a").last).to_contain_text("moved or already completed")
-        assert not await confirm.count()
-        assert not any(d["dow"]==6 for b in (await read())["blocks"] for d in b["days"])
+        # Owner report 2026-12-24: a moved workout no longer blocks the whole edit. Week 1's Saturday is taken by the
+        # moved Wednesday workout, so the new Saturday starts the week after and the review says so.
+        await expect(confirm).to_have_count(1)
+        await expect(page.locator("#chat .msg.a").last).to_contain_text("Saturday")
+        await expect(page.locator("#chat .msg.a").last).to_contain_text("weeks 2–4")
+        assert not any(d["dow"]==6 for b in (await read())["blocks"] for d in b["days"]), "nothing is saved before Save"
         assert not errors, errors
         await ctx.close(); await browser.close()
     print("PASS Chromium: the AI's general plan edit adds a Saturday cardio day to a five-day plan from typed chat, reviewed, verified, Mon–Fri untouched, and undone")

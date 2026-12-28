@@ -14,6 +14,19 @@ const FOLLOW_UP_FORMAT = Object.freeze({type:"json_schema", name:"virtual_custom
 const SCORE_SCHEMA = Object.freeze({anyOf:[{type:"number", minimum:0, maximum:1}, {type:"null"}]});
 const EVALUATION_FORMAT = Object.freeze({type:"json_schema", name:"virtual_customer_evaluation", strict:true, schema:{type:"object", additionalProperties:false, properties:{pass:{type:"boolean"}, done:{type:"boolean"}, frustrated:{type:"boolean"}, scores:{type:"object", additionalProperties:false, properties:{understanding:SCORE_SCHEMA, execution:SCORE_SCHEMA, complexity:SCORE_SCHEMA, context:SCORE_SCHEMA, memory:SCORE_SCHEMA, coaching:SCORE_SCHEMA, nutrition:SCORE_SCHEMA, personality:SCORE_SCHEMA, proactive:SCORE_SCHEMA, customerExperience:SCORE_SCHEMA}, required:["understanding","execution","complexity","context","memory","coaching","nutrition","personality","proactive","customerExperience"]}, defect:{anyOf:[{type:"object", additionalProperties:false, properties:{verified:{type:"boolean"}, rootCause:{type:"string"}, code:{type:"string"}, feature:{type:"string"}, severity:{type:"string"}, scenario:{type:"string"}, expectedBehavior:{type:"string"}, actualClass:{type:"string"}, evidence:{type:"string"}, regressionTest:{type:"string"}}, required:["verified","rootCause","code","feature","severity","scenario","expectedBehavior","actualClass","evidence","regressionTest"]},{type:"null"}]}}, required:["pass","done","frustrated","scores","defect"]}});
 
+// The made-up athlete every virtual conversation is about. Without records, the Coach under test could only ask for
+// them, and each question was reported as a Coach defect. No customer data is used.
+const SYNTHETIC_ATHLETE_STATE = [
+  "Synthetic app records for one made-up athlete (no customer account is used). These are all the saved facts there are.",
+  "Profile: 38 years old, 180 lb, wants to run a faster 5K and keep strength; trains Monday, Wednesday, Friday and Saturday; pounds and miles.",
+  "Runs, newest first: 2 days ago 3.1 mi in 28:40, average heart rate 168, effort 9 of 10; 5 days ago 3.0 mi in 27:55, heart rate 166, effort 8; 9 days ago 3.1 mi in 28:35, heart rate 167, effort 8; 14 days ago 3.1 mi in 28:30, heart rate 164, effort 8; 30 days ago 3.1 mi in 28:45, heart rate 163, effort 7. No easy or long runs are saved.",
+  "Strength, newest first: 3 days ago bench press 3 sets of 8 at 155 lb, effort 9; squat 3 sets of 6 at 205 lb, effort 8. 10 days ago bench press 3 sets of 8 at 155 lb, effort 8; squat 3 sets of 6 at 200 lb, effort 8.",
+  "Missed: last Friday's strength workout, because of a late shift.",
+  "Remembered from earlier chats: right knee ached on downhill runs last month, better now; prefers short answers; starts intervals too fast.",
+  "Food: 7-day average 2,150 calories and 105 g protein a day, 5 of 7 days logged. Goal: 2,400 calories and 150 g protein.",
+  "Sleep: 6 h 10 min average over 7 days. Not saved: running video, running form, cadence, blood tests.",
+].join("\n");
+
 function bounded(value, min = 0, max = 1) {
   if (value === null || value === undefined || value === "" || typeof value === "boolean") return null;
   const n = Number(value);
@@ -98,13 +111,14 @@ function defaultEvaluatorSystem() {
     "You are an independent evaluator, not the Coach and not the virtual customer.",
     "Judge the entire exchange against the customer's goal and the application-state verification result.",
     "A fluent answer can still fail if it is generic, asks unnecessary clarification, gives unsafe nutrition/training guidance, misses context, fails to execute, or breaks the requested personality.",
+    "The application state holds everything the Coach could know. Asking for something it holds, or ignoring it, is a failure. Asking for something it does not hold, or saying so plainly, is correct and is never a defect.",
     "Return JSON only. Every score must be a number from 0.0 to 1.0 (never 1-10 or a percentage) or null when that dimension is not applicable to the conversation (for example, score nutrition as null when food, diet, macros, or hydration were not part of the request; never score an unrequested dimension as 0): {pass:boolean,done:boolean,scores:{understanding,execution,complexity,context,memory,coaching,nutrition,personality,proactive,customerExperience},frustrated:boolean,defect:{verified:boolean,rootCause:natural_language|reasoning|missing_capability|tooling|tool_execution|context|memory|coaching_intelligence|personality,code,feature,severity,scenario,expectedBehavior,actualClass,evidence,regressionTest} | null}.",
   ].join(" ");
 }
 
 function emptyScores() { return Object.fromEntries(CAPABILITIES.slice(0, 0).concat(["understanding", "execution", "complexity", "context", "memory", "coaching", "nutrition", "personality", "proactive", "customerExperience"]).map(k => [k, null])); }
 
-async function runVirtualCustomerBatch({ customerModel, coachModel, evaluatorModel, count = 1, maxTurns = 4, budgetUsd = 2, applicationState = "Synthetic workout state only; no customer account is used." } = {}) {
+async function runVirtualCustomerBatch({ customerModel, coachModel, evaluatorModel, count = 1, maxTurns = 4, budgetUsd = 2, applicationState = SYNTHETIC_ATHLETE_STATE } = {}) {
   if (!customerModel || !coachModel || !evaluatorModel) return { skipped: true, reason: "independent_models_unconfigured", generatedConversations: 0, completedConversations: 0, turns: 0, costUsd: 0, metrics: emptyScores(), evaluator: evaluatorModel?.name || "unconfigured", customerModel: customerModel?.name || "unconfigured" };
   const random = seedRandom(randomBytes(8).toString("hex"));
   const scores = emptyScores();
@@ -175,6 +189,7 @@ async function runVirtualCustomerBatch({ customerModel, coachModel, evaluatorMod
         "You are BeyondRep Coach in a synthetic evaluation. Be useful, safe, specific and conversational.",
         `Customer capability under test: ${safe(profile.capability || "mixed", 60)}. Customer style: ${safe(profile.style || "natural", 40)}.`,
         applicationState,
+        "Use these records before asking anything. Give a first answer from what they show, then ask only for what they lack.",
         "Do not claim an action was saved unless the supplied state or tool result confirms it.",
       ].join(" "), messages, { maxTokens: 1200, measure: "coach" }, "coach_model_incomplete");
       if (!coachResponse.ok || !String(coachResponse.value || "").trim()) { noteFailure(coachResponse.reason || "coach_invalid_output"); break; }
@@ -227,4 +242,4 @@ async function runVirtualCustomerBatch({ customerModel, coachModel, evaluatorMod
   };
 }
 
-module.exports = { CAPABILITIES, STYLES, createOpenAITextAdapter, runVirtualCustomerBatch, parseJson };
+module.exports = { CAPABILITIES, STYLES, SYNTHETIC_ATHLETE_STATE, createOpenAITextAdapter, runVirtualCustomerBatch, parseJson };

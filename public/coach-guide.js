@@ -19,7 +19,7 @@
     { id: "progress", title: "Understanding progress", route: "#review", summary: "Track strength trends, personal records, training volume, and weekly/monthly consistency." },
     { id: "apple_health", title: "Connecting Apple Health", route: "#connect", summary: "Import outside workouts and Watch heart rate or save finished BeyondRep sessions to Apple Health." },
     { id: "apple_watch", title: "Using Apple Watch", route: "#settings", summary: "View live sets, rest timers, heart rate, and log sets from your wrist—even offline when out of iPhone range." },
-    { id: "subscriptions", title: "Managing subscriptions", route: "#settings", summary: "View Essential, Pro, and Elite tiers, restore purchases, or manage Family Sharing in Settings." },
+    { id: "subscriptions", title: "Managing subscriptions", route: "#subscriptions", summary: "View Essential, Pro, and Elite tiers, restore purchases, or manage your subscription." },
     { id: "rollover", title: "Changing workout-day rollover", route: "#settings/reminders", summary: "Set Workout day starts (e.g. 04:00 AM) so late-night or overnight workouts stay on the right training day." },
     { id: "report_problem", title: "Reporting problems", route: "#help", summary: "Use Report a problem in Help & status; diagnostics exclude private chat and health notes." },
   ]);

@@ -4,6 +4,7 @@
 // Security invariant: ownerId is ALWAYS derived from verified server session identity,
 // NEVER from request body, query parameters, or untrusted headers.
 
+const { COACH_LIMITS } = require("./public/coach-unified-tools");
 const Engine = require("./public/coach-memory-engine");
 
 const NO_STORE = { "Cache-Control": "no-store" };
@@ -68,7 +69,8 @@ function createCoachMemoryRoutes(store, { send, readBody, sameOrigin, allowRate,
       const base = String(body.system || "");
       // Avoid duplicating identical block if client already appended it, while ensuring fresh server authority.
       if (base.includes("Persistent Coach memory (account-scoped")) return body;
-      const merged = (base + "\n" + promptBlock).slice(0, 20000);
+      // The memory block always fits; the end of the athlete's data gives way to it, never the rules at the start.
+      const merged = base.slice(0, COACH_LIMITS.system - promptBlock.length - 1) + "\n" + promptBlock;
       return { ...body, system: merged };
     } catch {
       return body;
@@ -84,7 +86,7 @@ function createCoachMemoryRoutes(store, { send, readBody, sameOrigin, allowRate,
       if (base.includes("Persistent Coach memory (account-scoped")) return base;
       const { promptBlock } = store.retrieveForPrompt(identity.owner, { query: "current workout and recent decisions", maxChars: 2200 });
       if (!promptBlock) return base;
-      return (base + "\n" + promptBlock).slice(0, 20000);
+      return promptBlock + "\n" + base; // the call's setup trims the end to what the voice service accepts
     } catch {
       return context;
     }
@@ -140,7 +142,7 @@ function createCoachMemoryRoutes(store, { send, readBody, sameOrigin, allowRate,
         return true;
       }
       const sess = store.createSession(out.account.id, body?.deviceLabel || req.headers["user-agent"] || "Browser");
-      send(res, 201, { ok: true, account: out.account }, "application/json", {
+      send(res, 201, { ok: true, account: out.account, recoveryCode: store.issueRecoveryCode(out.account.id) }, "application/json", {
         ...NO_STORE,
         "Set-Cookie": store.sessionCookieHeader(sess.token, { secure }),
       });
@@ -163,6 +165,29 @@ function createCoachMemoryRoutes(store, { send, readBody, sameOrigin, allowRate,
       if (emailKey) loginFailures.delete(emailKey);
       const sess = store.createSession(out.account.id, body?.deviceLabel || req.headers["user-agent"] || "Browser");
       send(res, 200, { ok: true, account: out.account }, "application/json", {
+        ...NO_STORE,
+        "Set-Cookie": store.sessionCookieHeader(sess.token, { secure }),
+      });
+      return true;
+    }
+
+    // Forgotten password. Wrong guesses share the sign-in limit's shape but have their own count per email.
+    if (p === "/api/coach-memory/auth/reset" && req.method === "POST") {
+      const body = await readBody(req, 16000);
+      const emailKey = String(body?.email || "").trim().toLowerCase(), resetKey = emailKey ? `reset:${emailKey}` : "";
+      if (loginBlocked(resetKey)) {
+        send(res, 429, { error: "Too many tries for this account. Wait 15 minutes and try again." }, "application/json", NO_STORE);
+        return true;
+      }
+      const out = store.resetPasswordWithCode({ email: body?.email, code: body?.code, password: body?.password });
+      if (!out.ok) {
+        if (!out.invalid) noteLoginFailure(resetKey);
+        send(res, out.invalid ? 400 : 401, { error: out.error }, "application/json", NO_STORE);
+        return true;
+      }
+      loginFailures.delete(resetKey); loginFailures.delete(emailKey);
+      const sess = store.createSession(out.account.id, body?.deviceLabel || req.headers["user-agent"] || "Browser");
+      send(res, 200, { ok: true, account: out.account, recoveryCode: out.recoveryCode }, "application/json", {
         ...NO_STORE,
         "Set-Cookie": store.sessionCookieHeader(sess.token, { secure }),
       });
@@ -217,6 +242,23 @@ function createCoachMemoryRoutes(store, { send, readBody, sameOrigin, allowRate,
       return true;
     }
     const owner = identity.owner;
+
+    // A new recovery code needs the password again, so an unlocked phone alone can't be used to take over the account.
+    if (p === "/api/coach-memory/auth/recovery-code" && req.method === "POST") {
+      const body = await readBody(req, 16000), key = `code:${identity.account.id}`;
+      if (loginBlocked(key)) {
+        send(res, 429, { error: "Too many tries. Wait 15 minutes and try again." }, "application/json", NO_STORE);
+        return true;
+      }
+      if (!store.authenticateAccount({ email: identity.account.email, password: body?.password }).ok) {
+        noteLoginFailure(key);
+        send(res, 401, { error: "That password isn't right." }, "application/json", NO_STORE);
+        return true;
+      }
+      loginFailures.delete(key);
+      send(res, 200, { ok: true, recoveryCode: store.issueRecoveryCode(identity.account.id) }, "application/json", NO_STORE);
+      return true;
+    }
 
     if (p === "/api/coach-memory/snapshot" && req.method === "GET") {
       const includeSuperseded = url.searchParams.get("includeSuperseded") !== "0";

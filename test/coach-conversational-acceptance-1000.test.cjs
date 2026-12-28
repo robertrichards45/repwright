@@ -110,6 +110,7 @@ function buildCoachHarness() {
       help: async () => ({ guide: "Workout timer & logging" }),
       settings: async () => ({ units: "lb" }),
       tests: async () => ({ results: [] }),
+      athlete_history: async () => ({ recorded: true, workouts: 3 }),
       reminders: async () => ({ enabled: true, window: ["07:00", "09:00"] }),
     },
     coachChatKey: () => `chat:${currentAccount}`,

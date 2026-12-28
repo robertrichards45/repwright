@@ -31,10 +31,10 @@ test("StoreKit purchase/restore bridge and Owner businessSummary are wired end-t
   const srv = fs.readFileSync(path.join(__dirname, "..", "server.js"), "utf8");
   const app = fs.readFileSync(path.join(__dirname, "..", "public", "app.js"), "utf8");
 
-  assert.match(swift, /signedTransactionInfo.*jwsRepresentation/);
+  assert.match(swift, /Self\.signed\(transaction, verification\.jwsRepresentation\)/);
   assert.match(mobileApp, /case 'storekitPurchase':/);
   assert.match(mobileApp, /case 'storekitRestore':/);
-  assert.match(app, /data-storekit-buy="com\.beyondrep\.pro\.monthly"/);
+  assert.match(app, /planButton\("com\.beyondrep\.pro\.monthly"/);
   assert.match(app, /id="storekitRestoreBtn"/);
   assert.match(srv, /buildBusinessSummary\(/);
 });
@@ -58,12 +58,12 @@ test("buildCommandCenterData, answerOwnerAdvisorQuestion, and RWOwnerCommandCent
   assert.strictEqual(cc.executive.proSubscribers, 1);
   assert.strictEqual(cc.executive.eliteSubscribers, 1);
   assert.strictEqual(cc.executive.lifetimeEliteAccounts, 1);
-  assert.strictEqual(cc.financials.estimates.mrrUsd, 29.98);
+  assert.strictEqual(cc.financials.estimates.mrrUsd, 34.98);
   assert.strictEqual(cc.subscribers.family, 1);
 
   const ans = await answerOwnerAdvisorQuestion({ question: "How is my business doing today?", commandCenterData: cc });
   assert.strictEqual(ans.ok, true);
-  assert.match(ans.answer, /29\.98/);
+  assert.match(ans.answer, /34\.98/);
 
   // Load client RWOwnerCommandCenter and render every tab
   const mod = require("../public/owner-command-center.js");

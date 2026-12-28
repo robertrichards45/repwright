@@ -13,12 +13,12 @@ import { File, Paths } from 'expo-file-system';
 import Constants from 'expo-constants';
 import * as AppleAuthentication from 'expo-apple-authentication';
 import { outdoorRunCommand } from './run-native';
-import { nativeMusicAvailable, otherAudioPlaying, onOtherAudio, onAudioRouteChange, onAudioInterruption, nativeMusicCommand, renderCoachSound } from './music-native';
+import { nativeMusicAvailable, otherAudioPlaying, onOtherAudio, onAudioRouteChange, onAudioInterruption, nativeMusicCommand, renderCoachSound, nativeAudioAvailable, audioPrepare, audioStop } from './music-native';
 import { nativeLiveActivityAvailable, syncLiveActivity, liveActivityEnabled } from './live-activity-native';
 import { nativeWatchAvailable, sendToWatch, sendWatchVoiceConfig, watchVoiceAvailable, onWatchAction, watchStatus, watchSendCause, takePendingWatchActions, watchQueueAvailable, onWatchActionsPending, onWatchHeartRate, startWatchWorkout, watchCoachAvailable, onWatchCoachRequest, completeWatchCoach, watchCoachVoiceAvailable, onWatchCoachVoice, completeWatchCoachVoice, clearWatchCoachVoice } from './watch-native';
 import { isHealthDataAvailable, requestAuthorization, queryQuantitySamples, saveWorkoutSample, WorkoutActivityType, authorizationStatusFor, deleteObjects, queryWorkoutSamples } from '@kingstinct/react-native-healthkit';
-import { listenOnce, playGuidedCue, playCoachSoundFile, stopGuidedNative, stopGuidedPlayback, listenForCoachWake, stopCoachWake, requestCoachWakePermission, resetWakeBackoff } from './guided-native';
-import { nativeStoreKitAvailable, purchaseSubscription, restoreSubscriptions } from './storekit-native';
+import { listenOnce, playGuidedCue, playCoachSoundFile, stopGuidedNative, stopGuidedPlayback, listenForCoachWake, stopCoachWake, requestCoachWakePermission, resetWakeBackoff, playCoachClip, playCoachTone, speakCoachText } from './guided-native';
+import { nativeStoreKitAvailable, loadSubscriptionProducts, purchaseSubscription, finishSubscription, restoreSubscriptions, pendingSubscriptions, onSubscriptionUpdate } from './storekit-native';
 
 const APP_URL: string = (Constants.expoConfig?.extra as any)?.appUrl;
 const VERSION = Constants.expoConfig?.version ?? '';
@@ -200,7 +200,7 @@ async function cancelRest() {
 // react-native-webview's class typings don't line up with React 19.3's; runtime is unaffected.
 const WV: any = WebView;
 
-const BRIDGE = `window.RW_NATIVE = { platform: 'ios', alice: true, guidedCoach: true, coachWake: true, heartRateImport: true, healthWorkoutSave: true, widget: ${JSON.stringify(WIDGET)}, watch: ${JSON.stringify(WATCH)}, heartRateAuto: true, workoutReminders: true, deviceChecks: true, watchKeyV2: true, watchControlV1: ${JSON.stringify(WATCH && watchQueueAvailable)}, watchCoach: ${JSON.stringify(WATCH && watchCoachAvailable)}, watchCoachVoice: ${JSON.stringify(WATCH && watchCoachVoiceAvailable)}, healthWorkoutDelete: true, healthWorkoutImport: true, watchHealth: ${JSON.stringify(WATCH_HEALTH)}, watchVoice: ${JSON.stringify(WATCH && watchVoiceAvailable)}, liveActivity: ${JSON.stringify(LIVE_ACTIVITY)}, textShare: true, outdoorRun: true, appleMusic: ${JSON.stringify(nativeMusicAvailable)}, storeKit: ${JSON.stringify(nativeStoreKitAvailable)}, openSettings: true, appleSignIn: ${JSON.stringify(APPLE_SIGN_IN)}, version: ${JSON.stringify(VERSION)}, build: ${JSON.stringify(BUILD)} }; if (location.origin === ${JSON.stringify(APP_ORIGIN)} && ${JSON.stringify(APP_PASS)}) window.RW_NATIVE.appPass = ${JSON.stringify(APP_PASS)}; window.dispatchEvent(new Event('rw-native')); true;`;
+const BRIDGE = `window.RW_NATIVE = { platform: 'ios', alice: true, guidedCoach: true, coachWake: true, heartRateImport: true, healthWorkoutSave: true, widget: ${JSON.stringify(WIDGET)}, watch: ${JSON.stringify(WATCH)}, heartRateAuto: true, workoutReminders: true, deviceChecks: true, watchKeyV2: true, watchControlV1: ${JSON.stringify(WATCH && watchQueueAvailable)}, watchCoach: ${JSON.stringify(WATCH && watchCoachAvailable)}, watchCoachVoice: ${JSON.stringify(WATCH && watchCoachVoiceAvailable)}, healthWorkoutDelete: true, healthWorkoutImport: true, watchHealth: ${JSON.stringify(WATCH_HEALTH)}, watchVoice: ${JSON.stringify(WATCH && watchVoiceAvailable)}, liveActivity: ${JSON.stringify(LIVE_ACTIVITY)}, textShare: true, outdoorRun: true, appleMusic: ${JSON.stringify(nativeMusicAvailable)}, audioOwner: ${JSON.stringify(nativeAudioAvailable)}, storeKit: ${JSON.stringify(nativeStoreKitAvailable)}, storeKitV2: ${JSON.stringify(nativeStoreKitAvailable)}, openSettings: true, appleSignIn: ${JSON.stringify(APPLE_SIGN_IN)}, version: ${JSON.stringify(VERSION)}, build: ${JSON.stringify(BUILD)} }; if (location.origin === ${JSON.stringify(APP_ORIGIN)} && ${JSON.stringify(APP_PASS)}) window.RW_NATIVE.appPass = ${JSON.stringify(APP_PASS)}; window.dispatchEvent(new Event('rw-native')); true;`;
 
 export default function App() {
   const ref = useRef<any>(null);
@@ -258,6 +258,9 @@ export default function App() {
       else return;
       checkIn();
     };
+    // Renewals and Ask to Buy approvals. If the page isn't ready the transaction stays unfinished and the page picks it
+    // up with storekitSync on its next start.
+    const stopStoreKit = onSubscriptionUpdate(result => { if (ready.current) emitGuided('rw-storekit-result', { op: 'update', ...result, ok: true }); });
     const urls = Linking.addEventListener('url', event => link(event.url));
     // "Log set" from the Apple Watch goes to the web app, which logs it only if it is still the set the watch showed.
     // Older phone modules sent taps straight as events; this build saves them first and drains the queue below.
@@ -291,9 +294,12 @@ export default function App() {
       if (ready.current) emitGuided('rw-audio-route', ev);
     });
     // OS audio interruptions (phone call, Siri, alarm): pause native capture on began, recover wake on ended.
+    // The app's one audio session (playAndRecord + mixed + AirPods in music quality), set once at launch so the
+    // first sound never starts from iPhone's default, which stops other apps' music.
+    void audioPrepare();
     const stopAudioInterruption = onAudioInterruption(ev => {
       if (ev.type === 'began') stopGuidedNative();
-      else resetWakeBackoff();
+      else { resetWakeBackoff(); void audioPrepare(); }
       if (ready.current) emitGuided('rw-audio-interruption', ev);
     });
     // Tapping a workout reminder opens Today.
@@ -304,6 +310,7 @@ export default function App() {
     const appState = AppState.addEventListener('change', state => {
       if (state === 'active') {
         resetWakeBackoff();
+        void audioPrepare();
         checkIn();
         if (ready.current) { emitGuided('rw-health-resume'); deliverWatchQueue(); }
       } else stopGuidedNative();
@@ -312,7 +319,7 @@ export default function App() {
       if (state === 'background' && ready.current) emitGuided('rw-app-background');
     });
     void Linking.getInitialURL().then(link).catch(() => {});
-    return () => { mounted = false; ready.current = false; urls.remove(); tapped.remove(); stopWatch(); stopWatchQueue(); stopWatchCoach(); for (const t of watchCoachAcks.current.values()) clearTimeout(t); watchCoachAcks.current.clear(); stopWatchVoice(); clearWatchCoachVoice(); stopWatchHr(); stopOtherAudio(); stopAudioRoute(); stopAudioInterruption(); appState.remove(); stopGuidedNative(); };
+    return () => { mounted = false; ready.current = false; urls.remove(); stopStoreKit(); tapped.remove(); stopWatch(); stopWatchQueue(); stopWatchCoach(); for (const t of watchCoachAcks.current.values()) clearTimeout(t); watchCoachAcks.current.clear(); stopWatchVoice(); clearWatchCoachVoice(); stopWatchHr(); stopOtherAudio(); stopAudioRoute(); stopAudioInterruption(); appState.remove(); stopGuidedNative(); };
   }, [checkIn, emitGuided, deliverWatchQueue]);
 
   const onMessage = useCallback(async (e: WebViewMessageEvent) => {
@@ -360,6 +367,21 @@ export default function App() {
         try { send(await nativeMusicCommand(m,current)); }
         catch { send({ok:false,reason:'unavailable'}); }
         finally { musicBusy.current = false; }
+        return;
+      }
+      // The page's own sounds, played in the app's one audio session (owner report 2026-12-28: music still cutting
+      // out). In this app the page plays no audio itself: WebKit setting the shared session for each sound was one of
+      // the things that stopped or skipped other apps' music.
+      if (['audioClip', 'audioTone', 'audioSpeak', 'audioStop', 'audioReset'].includes(m.type)) {
+        if (e.nativeEvent.url?.split('#')[0] !== APP_URL || !nativeAudioAvailable) return;
+        if (m.type === 'audioStop') { stopGuidedPlayback(); void audioStop(); return; }
+        if (m.type === 'audioReset') { void audioPrepare(); return; }
+        if (typeof m.id !== 'string' || !/^[a-z0-9:-]{1,80}$/i.test(m.id)) return;
+        const done = (ok: boolean) => { if (ready.current) emitGuided('rw-native-audio', { id: m.id, ok }); };
+        if (AppState.currentState !== 'active') { done(false); return; }
+        if (m.type === 'audioClip') done(typeof m.audio === 'string' && await playCoachClip(m.audio, m.duck !== false));
+        if (m.type === 'audioTone') done(await playCoachTone(m.frequency, m.seconds, m.volume));
+        if (m.type === 'audioSpeak') done(await speakCoachText(m.text, m.voice, m.rate, m.pitch, m.volume, m.duck !== false));
         return;
       }
       if (['coachWakePermission', 'coachWakePoll', 'coachWakeStop'].includes(m.type)) {
@@ -634,18 +656,28 @@ export default function App() {
         case 'nativeStatus':
           if (e.nativeEvent.url?.split('#')[0] === APP_URL) emitGuided('rw-native-status', await nativeStatus());
           break;
+        case 'storekitProducts':
+          if (e.nativeEvent.url?.split('#')[0] === APP_URL)
+            emitGuided('rw-storekit-result', { op: 'products', ok: true, products: await loadSubscriptionProducts() });
+          break;
         case 'storekitPurchase':
           if (e.nativeEvent.url?.split('#')[0] === APP_URL && typeof m.productId === 'string') {
-            const result = await purchaseSubscription(m.productId);
+            const result = await purchaseSubscription(m.productId, typeof m.accountToken === 'string' ? m.accountToken : '');
             emitGuided('rw-storekit-result', { op: 'purchase', ...result, ok: result.status === 'purchased' || result.status === 'pending' });
           }
           break;
+        case 'storekitFinish':
+          if (e.nativeEvent.url?.split('#')[0] === APP_URL && typeof m.transactionId === 'string') await finishSubscription(m.transactionId);
+          break;
         case 'storekitRestore':
-          if (e.nativeEvent.url?.split('#')[0] === APP_URL) {
-            const results = await restoreSubscriptions();
-            if (results.length) results.forEach(result => emitGuided('rw-storekit-result', { op: 'restore', ...result, ok: !!result.signedTransactionInfo }));
-            else emitGuided('rw-storekit-result', { op: 'restore', ok: false, error: 'No App Store purchases were found to restore.' });
-          }
+          if (e.nativeEvent.url?.split('#')[0] === APP_URL) emitGuided('rw-storekit-result', { op: 'restore', ...(await restoreSubscriptions()) });
+          break;
+        case 'storekitSync':
+          if (e.nativeEvent.url?.split('#')[0] === APP_URL)
+            emitGuided('rw-storekit-result', { op: 'sync', ok: true, transactions: await pendingSubscriptions() });
+          break;
+        case 'storekitManage':
+          if (e.nativeEvent.url?.split('#')[0] === APP_URL) await Linking.openURL('https://apps.apple.com/account/subscriptions');
           break;
         case 'testNotification':
           if (e.nativeEvent.url?.split('#')[0] === APP_URL) {

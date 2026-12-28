@@ -27,7 +27,7 @@ const { CODEX_AUDIT_FINDINGS } = require("./repair-agent");
 const { createAutonomousCoachLoop } = require("./autonomous-coach-loop");
 const { createOpenAITextAdapter, runVirtualCustomerBatch } = require("./autonomous-virtual-customers");
 const { createAutonomousUxLedger } = require("./autonomous-ux-ledger");
-const { UNIFIED_REALTIME_TOOLS } = require("./public/coach-unified-tools");
+const { UNIFIED_REALTIME_TOOLS, COACH_LIMITS} = require("./public/coach-unified-tools");
 const LEGAL_PAGES = require("./legal-pages");
 const requestGate = createRequestGate(process.env);
 if (requestGate.invalid.length) console.warn("AI paused: invalid limit settings:", requestGate.invalid.join(", "));
@@ -38,7 +38,8 @@ const { coachAudio, guidedSpeech, streamGuidedSpeech, speechModel, voiceModel, p
 const { selectedProvider, voiceIdFor } = require("./voice-provider");
 const { createVoiceBudget } = require("./voice-budget");
 const { REALTIME_SPEECH_MODEL } = require("./realtime-speech");
-const { startCoachCall } = require("./live-coach");
+const { startCoachCall, hangUpCall } = require("./live-coach");
+const { createVoiceMeter, voiceMicrosPerMinute, voiceCost } = require("./live-voice-meter");
 const MODEL_CHECK = require("./model-compare");
 const COST_PROBE = require("./cost-probe");
 const SWITCHES = require("./feature-switches").featureSwitches();
@@ -143,7 +144,7 @@ const FEEDBACK = createFeedbackStore(process.env.RW_FEEDBACK_FILE, {publicDir:PU
 // Owner Center; without it the dashboard endpoints answer 503 and nothing can be read back.
 const { createDiagnosticsStore } = require("./diagnostics-store");
 const { createEntitlementStore } = require("./entitlement-store");
-const { verifyTransactionPayload, parseAppleServerNotification } = require("./subscription-verifier");
+const { isProductionRuntime, verifyTransactionPayload, parseAppleServerNotification } = require("./subscription-verifier");
 const { createAccountPurgeService } = require("./account-purge");
 const DIAG_DIR = process.env.RW_DIAGNOSTICS_DIR?.trim() || (process.env.RW_FEEDBACK_FILE ? path.dirname(process.env.RW_FEEDBACK_FILE) : "");
 const budgetGuard = createLiveBudgetGuard(process.env, { filePath: DIAG_DIR && path.isAbsolute(DIAG_DIR) ? path.join(DIAG_DIR, "ai-budget-ledger.json") : "" });
@@ -264,11 +265,15 @@ const MEMORY_ROUTES = createCoachMemoryRoutes(MEMORY_STORE, {
 function signedInAccount(req) {
   return typeof MEMORY_STORE.getSessionAccount === "function" ? MEMORY_STORE.getSessionAccount(req.headers) : null;
 }
-function entitlementSubject(req) {
-  const account = signedInAccount(req);
-  if (account?.id) return `acct_${account.id}`;
+function entitlementSubject(req, tester = null) {
+  const accountId = signedInAccount(req)?.id || tester?.accountId;
+  if (accountId) return `acct_${accountId}`;
   const passHeader = typeof req.headers["x-rw-pass"] === "string" ? req.headers["x-rw-pass"] : "";
   return createHash("sha256").update(passHeader || String(req.headers.cookie || "device")).digest("hex").slice(0, 32);
+}
+function storeAccountToken(accountId) {
+  const h = createHash("sha256").update(`beyondrep-storekit:${accountId}`).digest("hex");
+  return `${h.slice(0, 8)}-${h.slice(8, 12)}-5${h.slice(13, 16)}-a${h.slice(17, 20)}-${h.slice(20, 32)}`;
 }
 // Cloud backup copies live beside the account database, on the same private volume.
 const { createCloudBackupStore, createCloudBackupRoutes } = require("./cloud-backup-store");
@@ -276,7 +281,7 @@ let CLOUD_BACKUPS = {enabled:false};
 try { if (MEMORY_STORE.enabled) CLOUD_BACKUPS = createCloudBackupStore(path.join(path.dirname(MEMORY_DB_FILE), "cloud-backups.sqlite"), {publicDir:PUB, warn:console.warn}); }
 catch { console.warn("Cloud backup unavailable; backups to Files still work."); }
 const CLOUD_BACKUP_ROUTES = createCloudBackupRoutes(CLOUD_BACKUPS, {
-  send, readBody, sameOrigin:sameDeviceOrigin, allowRate:createRouteWindow({requests:30}),
+  send, readBody, sameOrigin:sameDeviceOrigin, allowRate:createRouteWindow({requests:60}), // same as account memory: two phones on one Wi-Fi share this
   resolveOwner:req => MEMORY_ROUTES.resolveOwner(req), isDeleted:owner => ACCOUNT_PURGE.isDeleted(owner),
 });
 const PLAN_LIMITS_MOD = require("./plan-limits");
@@ -285,6 +290,20 @@ const PLAN_LIMITS = PLAN_LIMITS_MOD.createPlanLimits({
   filePath: process.env.RW_PLAN_USAGE_FILE?.trim() || (DIAG_DIR ? path.join(DIAG_DIR, "plan-usage.json") : ""),
   enforced: process.env.RW_PURCHASES_OPEN === "1",
 });
+// App Review and the owner can see and test plans before they open to everyone: signed-in emails, comma separated.
+const PREVIEW_EMAILS = new Set(String(process.env.RW_PURCHASES_PREVIEW_EMAILS || "").toLowerCase().split(",").map(e => e.trim()).filter(Boolean));
+function purchasesPreview(req) {
+  return PREVIEW_EMAILS.size > 0 && PREVIEW_EMAILS.has(String(signedInAccount(req)?.email || "").trim().toLowerCase());
+}
+const LIVE_MODEL = () => liveModel(process.env.OPENAI_REALTIME_MODEL?.trim() || "gpt-realtime-1.5");
+const VOICE_METER = createVoiceMeter({
+  limits: PLAN_LIMITS,
+  hangUp: callId => hangUpCall(PROVIDER, callId),
+  // The spending ledger holds the whole reservation until the call is over, then keeps what the call really used.
+  onSettled: ({ budget }, seconds) => budget ? budgetGuard.finish({ period: budget.period, actor: budget.actor, operation: budget.operation,
+    outcome: "billed", charge: Math.min(budget.estimate, voiceCost(seconds, budget.perMinute)) }) : Promise.resolve(),
+});
+VOICE_METER.resume();
 const ENTITLEMENTS = createEntitlementStore(process.env.RW_ENTITLEMENTS_FILE?.trim() || (DIAG_DIR ? path.join(DIAG_DIR, "entitlements.json") : ""));
 const VERIFIED_SUBS = new Map();
 const ACCOUNT_PURGE = createAccountPurgeService({
@@ -467,12 +486,13 @@ function extractJson(t) {
 }
 // Each task sends only what that feature needs.
 async function aiTask(b) {
-  const sys = String(b.system || "").slice(0, 20000);
+  // Coach's own request is fitted to COACH_LIMITS by the app, rules first; other tasks keep the smaller cap.
+  const sys = String(b.system || "").slice(0, b.task === "coach" ? COACH_LIMITS.system : 20000);
   switch (b.task) {
     case "coach": {
       if (!Array.isArray(b.messages)) throw new ProviderError("Send at least one coach message.", 400);
       const messages = b.messages.slice(-14).filter(m => m && typeof m.content === "string")
-        .map(m => ({role:m.role === "assistant" ? "assistant" : "user", content:m.content.slice(0, 6000)}));
+        .map(m => ({role:m.role === "assistant" ? "assistant" : "user", content:m.content.slice(0, COACH_LIMITS.message)}));
       if (!messages.length) throw new ProviderError("Send at least one coach message.", 400);
       // Hybrid routing: the app marks complex or ambiguous turns "strong"; usage is still recorded as dialogue.
       const strong = b.tier === "strong";
@@ -549,7 +569,7 @@ const server = http.createServer(async (req, res) => {
         disabled:SWITCHES.disabled,
         // Owner decision 2026-12-22: testers see "Free during the beta" and no buy buttons until purchases are certified.
         // Set RW_PURCHASES_OPEN=1 in Railway to show Subscribe and Restore again; no app update needed.
-        purchasesOpen:process.env.RW_PURCHASES_OPEN === "1",
+        purchasesOpen:process.env.RW_PURCHASES_OPEN === "1" || purchasesPreview(req),
         formCheck:process.env.RW_ENABLE_FORM_CHECK === "1",
         bundleId:process.env.RW_APPLE_BUNDLE_ID || "com.robert.repwright",
         serverVersion:require("./package.json").version,
@@ -962,7 +982,23 @@ const server = http.createServer(async (req, res) => {
       const subject = entitlementSubject(req);
       if (ACCOUNT_PURGE.isDeleted(subject)) return send(res, 410, {error:"Account has been permanently deleted."}, undefined, noStore);
       const resolved = ENTITLEMENTS.resolveForAccount(subject);
-      return send(res, 200, {ok:true, subject, ...resolved, planUsage:PLAN_LIMITS.usage({subject, tier:resolved?.tier || "free"})}, undefined, noStore);
+      return send(res, 200, {ok:true, subject, ...resolved, planUsage:PLAN_LIMITS.usage({subject, tier:resolved?.tier || "free", enforced:purchasesPreview(req)})}, undefined, noStore);
+    }
+    // The signed-in account's purchase token: StoreKit stamps it on the transaction so a subscription can't land on
+    // someone else's account. It is a one-way value, never the account ID or email.
+    if (p === "/api/subscriptions/account-token" && req.method === "GET") {
+      const noStore = {"Cache-Control":"no-store"};
+      const account = signedInAccount(req);
+      if (!account?.id) return send(res, 401, {error:"Sign in to your BeyondRep account before subscribing."}, undefined, noStore);
+      return send(res, 200, {ok:true, appAccountToken:storeAccountToken(account.id)}, undefined, noStore);
+    }
+    // The phone says it left a live voice call. The server ends the call with OpenAI and counts the time by its own clock.
+    if (p === "/api/live-coach/end" && req.method === "POST") {
+      if (!sameDeviceOrigin(req)) return send(res, 400, {error:"Invalid request."});
+      let body; try { body = await readBody(req, 1024); } catch { return send(res, 400, {error:"Invalid request."}); }
+      const passHeader = typeof req.headers["x-rw-pass"] === "string" ? req.headers["x-rw-pass"] : "";
+      const ended = typeof body?.call === "string" && await VOICE_METER.end(body.call, entitlementSubject(req, passHeader ? TESTERS.testerFor(passHeader) : null));
+      return send(res, 200, {ok:true, ended:!!ended}, undefined, {"Cache-Control":"no-store"});
     }
     if (p === "/api/subscriptions/verify" && req.method === "POST") {
       const noStore = {"Cache-Control":"no-store"};
@@ -977,13 +1013,27 @@ const server = http.createServer(async (req, res) => {
       let body; try { body = await readBody(req, 16384); } catch { return send(res, 400, {error:"Invalid payload."}, undefined, noStore); }
       const v = verifyTransactionPayload(body);
       if (!v.ok) return send(res, v.statusCode || 403, {error:v.error}, undefined, noStore);
+      // A purchase stamped for another account is refused, unless the person chose Restore and nobody holds it
+      // (for example, they deleted the account that bought it). The signature still proves it came from their Apple ID.
+      const signedIn = signedInAccount(req);
+      // Without an account the subject is a hash of the shared app key, so one purchase would unlock everyone using it.
+      if (!signedIn?.id && isProductionRuntime()) return send(res, 401, {error:"Sign in to your BeyondRep account to use this subscription."}, undefined, noStore);
+      const chainOwner = ENTITLEMENTS.transactionOwner(v.originalTransactionId) || ENTITLEMENTS.transactionOwner(v.transactionId);
+      if (chainOwner && chainOwner !== subject ||
+          v.appAccountToken && v.appAccountToken !== (signedIn?.id ? storeAccountToken(signedIn.id) : "") && !(body.restore === true && signedIn?.id && !chainOwner)) {
+        return send(res, 409, {ok:false, code:"other_account", error:"This subscription belongs to a different BeyondRep account. Sign in to the account that bought it."}, undefined, noStore);
+      }
+      if (v.status === "expired") {
+        // Nothing to grant, and nothing to cut short: the grant ends on its own date, including Apple's grace period.
+        return send(res, 200, {ok:true, subject, ...v, entitlements:ENTITLEMENTS.resolveForAccount(subject)}, undefined, noStore);
+      }
       const claim = ENTITLEMENTS.claimTransaction(v.transactionId, subject);
       if (!claim.ok) {
         const code = claim.conflict ? 409 : claim.revoked ? 403 : /Durable/i.test(claim.error || "") ? 500 : 400;
         return send(res, code, {ok:false, error:claim.error}, undefined, noStore);
       }
       if (v.active) {
-        const rec = ENTITLEMENTS.recordPurchase({ subject, tier: v.tier, transactionId: v.transactionId, expiresAtMs: v.expiresAtMs, familyShared: v.familyShared });
+        const rec = ENTITLEMENTS.recordPurchase({ subject, tier: v.tier, transactionId: v.transactionId, originalTransactionId: v.originalTransactionId, purchaseDateMs: v.purchaseDateMs, environment: v.environment, expiresAtMs: v.expiresAtMs, familyShared: v.familyShared });
         if (!rec.ok) {
           return send(res, rec.revoked ? 403 : rec.conflict ? 409 : 500, {ok:false, error:rec.error || "Durable purchase write failed."}, undefined, noStore);
         }
@@ -1000,14 +1050,19 @@ const server = http.createServer(async (req, res) => {
     }
     if (p === "/api/subscriptions/apple-webhook" && req.method === "POST") {
       const noStore = {"Cache-Control":"no-store"};
-      const hookSecret = process.env.RW_APPLE_WEBHOOK_SECRET || "";
-      if (hookSecret && !equalSecret(String(req.headers["x-apple-webhook-secret"] || ""), hookSecret)) {
-        return send(res, 401, {error:"Unauthorized webhook."}, undefined, noStore);
-      }
+      // Apple sends no shared secret, so requiring one would refuse every real notice. The signature is the proof.
       let body; try { body = await readBody(req, 32768); } catch { return send(res, 400, {error:"Invalid notification."}, undefined, noStore); }
       const parsed = parseAppleServerNotification(body);
       if (!parsed.ok) return send(res, parsed.statusCode || 403, {error:parsed.error}, undefined, noStore);
-      if (!parsed.active) {
+      if (parsed.ignored) return send(res, 200, {ok:true, ignored:true, notificationType:parsed.notificationType}, undefined, noStore);
+      if (parsed.notificationType === "REFUND_REVERSED") {
+        const back = ENTITLEMENTS.reinstateTransaction(parsed.transactionId);
+        if (!back.ok) return send(res, 500, {ok:false, error:back.error}, undefined, noStore);
+      }
+      if (parsed.status === "expired") {
+        const ended = ENTITLEMENTS.expireByTransaction(parsed.transactionId, parsed.expiresAtMs, parsed.notificationType);
+        if (!ended.ok) return send(res, 500, {ok:false, error:ended.error}, undefined, noStore);
+      } else if (!parsed.active) {
         const rev = ENTITLEMENTS.revokeByTransaction(parsed.transactionId, parsed.notificationType);
         if (!rev.ok) return send(res, 500, {ok:false, error:rev.error || "Durable revocation write failed."}, undefined, noStore);
       } else {
@@ -1016,6 +1071,8 @@ const server = http.createServer(async (req, res) => {
           originalTransactionId: parsed.originalTransactionId,
           tier: parsed.tier,
           expiresAtMs: parsed.expiresAtMs,
+          purchaseDateMs: parsed.purchaseDateMs,
+          environment: parsed.environment,
           notificationType: parsed.notificationType,
         });
         if (!ren.ok) {
@@ -1129,7 +1186,9 @@ const server = http.createServer(async (req, res) => {
       if (!deviceAuthorized&&!appPass&&!testPass) {
         return send(res,401,{error:TESTERS.enabled&&TESTERS.sharedKeyRetired?"Sign in to turn on Coach: Settings → AI features (Sign in with Apple or email). Testers can enter their invite code there.":DEVICE_ACCESS.enabled?"Connect this device in Settings → AI features.":"Wrong or missing app passcode. Enter it in Settings → AI."});
       }
-      const aiSubject = createHash("sha256").update(passHeader || String(req.headers.cookie || "device")).digest("hex").slice(0, 32);
+      // The same identity purchases are recorded under. A hash of the shared app key here would treat a signed-in
+      // subscriber as a free user.
+      const aiSubject = entitlementSubject(req, tester);
       if (ACCOUNT_PURGE.isDeleted(aiSubject)) {
         return send(res, 410, {error:"This account has been deleted."});
       }
@@ -1156,9 +1215,10 @@ const server = http.createServer(async (req, res) => {
       }
       // What the person's plan includes (Essential: a few Coach messages a week; live voice: Elite). No-op in the beta.
       const planKind = PLAN_LIMITS_MOD.kindForRequest(p, body);
-      const planTier = planKind && PLAN_LIMITS.enforced ? (ENTITLEMENTS.resolveForAccount(aiSubject)?.tier || "free") : "free";
+      const planEnforced = PLAN_LIMITS.enforced || purchasesPreview(req);
+      const planTier = planEnforced ? (ENTITLEMENTS.resolveForAccount(aiSubject)?.tier || "free") : "free";
       if (planKind) {
-        const allowed = PLAN_LIMITS.check({ subject: aiSubject, tier: planTier, kind: planKind });
+        const allowed = PLAN_LIMITS.check({ subject: aiSubject, tier: planTier, kind: planKind, turn: body.turn, enforced: planEnforced });
         if (!allowed.ok) return send(res, 402, { error: allowed.error, reason: allowed.code, tier: allowed.tier, upgrade: true }, undefined, {"Cache-Control":"no-store"});
       }
       const paidSmoke=p==="/api/ai" && body.task==="cappedCoachReleaseSmoke";
@@ -1182,8 +1242,24 @@ const server = http.createServer(async (req, res) => {
       const operation = randomUUID();
       // A spoken watch answer costs about two ordinary requests (see the watch-coach charge below): hold that much.
       const spokenWatch = p === "/api/watch-coach" && body?.speak === true;
-      const reservation = await budgetGuard.begin({ actor, operation, ...(spokenWatch ? {estimate:budgetGuard.defaultEstimate * 2} : {}) });
+      const perMinute = voiceMicrosPerMinute(process.env, LIVE_MODEL());
+      let voiceCall = null;
+      if (p === "/api/live-coach") {
+        voiceCall = await VOICE_METER.open({ subject: aiSubject, tier: planTier, enforced: planEnforced });
+        if (!voiceCall.ok) {
+          lease.release();
+          return send(res, 402, { error: voiceCall.error, reason: voiceCall.code, tier: voiceCall.tier, upgrade: true }, undefined, {"Cache-Control":"no-store"});
+        }
+      }
+      // What a paid plan promises, at the cost it is counted at, plus $5 for photos and spoken cues.
+      const plan = PLAN_LIMITS_MOD.policyFor(planTier);
+      const minAccountCap = planEnforced && planTier !== "free"
+        ? plan.coachMessagesPerMonth * budgetGuard.defaultEstimate + voiceCost(plan.liveVoiceMinutesPerMonth * 60, perMinute) + 5_000_000 : 0;
+      const reservation = await budgetGuard.begin({ actor, operation, minAccountCap,
+        ...(spokenWatch ? {estimate:budgetGuard.defaultEstimate * 2} : voiceCall ? {estimate:voiceCost(voiceCall.seconds, perMinute)} : {}) })
+        .catch(error => { if (voiceCall) VOICE_METER.cancel(voiceCall.id); lease.release(); throw error; });
       if (reservation.status !== "admitted") {
+        if (voiceCall) VOICE_METER.cancel(voiceCall.id);
         lease.release();
         const isPaused = reservation.status === "paused";
         return send(res, isPaused ? 503 : 429, {
@@ -1291,12 +1367,13 @@ const server = http.createServer(async (req, res) => {
           }
         }
         if (p === "/api/live-coach") {
+          let liveCallId = null;
           const enrichedLive = {...body, context:MEMORY_ROUTES.enrichLiveContext(req, body.context, DEVICE_ACCESS)};
           const sdp = await voiceAttempt("realtime-connect", liveModel(process.env.OPENAI_REALTIME_MODEL?.trim() || "gpt-realtime-1.5"),
-            () => startCoachCall(PROVIDER, enrichedLive), "disabled", PROVIDER);
-          budgetOutcome = "billed";
-          budgetCharge = reservation.estimate;
-          return send(res, 200, sdp, "application/sdp", {"Cache-Control":"no-store"});
+            () => startCoachCall(PROVIDER, {...enrichedLive, onCallId:id => { liveCallId = id; }}), "disabled", PROVIDER);
+          VOICE_METER.connected(voiceCall.id, liveCallId, {period:reservation.period, actor, operation, estimate:reservation.estimate, perMinute});
+          voiceCall.started = true;
+          return send(res, 200, sdp, "application/sdp", {"Cache-Control":"no-store", "X-RW-Voice-Call":voiceCall.id, "X-RW-Voice-Seconds":String(voiceCall.seconds)});
         }
         if (p === "/api/voice" || p === "/api/guided-voice") {
           if (!VOICE_PROVIDER) return send(res, 503, {error:"AI voice is not configured."});
@@ -1341,7 +1418,9 @@ const server = http.createServer(async (req, res) => {
             }
             const mime = audio?.subarray(0,4).toString() === "RIFF" ? "audio/wav" : "audio/mpeg";
             if (audio) {
-              budgetOutcome = "billed";
+              // A saved recording costs nothing to play again, so it doesn't use up anyone's allowance.
+              const replayed = voiceCacheStatus === "hit" || voiceCacheStatus === "coalesced";
+              budgetOutcome = replayed ? "confirmed_no_charge" : "billed";
               budgetCharge = reservation.estimate;
               return send(res, 200, audio, mime, voiceMeta(voiceCacheStatus, voiceCharacterCount));
             }
@@ -1355,8 +1434,10 @@ const server = http.createServer(async (req, res) => {
         return send(res, 200, aiResult);
       } finally {
         lease.release();
-        if (planKind && budgetOutcome === "billed") PLAN_LIMITS.record({ subject: aiSubject, kind: planKind });
-        await budgetGuard.finish({
+        if (planKind && budgetOutcome === "billed") PLAN_LIMITS.record({ subject: aiSubject, kind: planKind, turn: body.turn, enforced: planEnforced });
+        if (voiceCall && !voiceCall.started) VOICE_METER.cancel(voiceCall.id);
+        // A live call is still running here; the voice meter settles it when it ends.
+        if (!voiceCall?.started) await budgetGuard.finish({
           period: reservation.period,
           actor,
           operation,
