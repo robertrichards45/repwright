@@ -29545,7 +29545,12 @@ async function coachExerciseMove(q,request){
   if(!scope&&(request.to==="today"||request.to==="tomorrow")){scope="week";week=request.to==="tomorrow"?coachWeekFor(addDays(now,1)):week;}
   if(!scope)return coachAsk(q,`Should I move ${ex.n} to ${DOWL[to]} this week only, or every week in this program?`,
     {kind:"exerciseMove",request},[["week","This week"],["program","Every week"]]);
-  if(scope==="week"&&request.nextWeek)week=Math.min(week+1,p.weeksTotal||99);
+  if(scope==="week"&&request.nextWeek){
+    const next=week+1;
+    if(!p.blocks.some(block=>block.weeks.includes(next)))
+      return coachPost(q,"Your program has no scheduled week after this one. Nothing changed.");
+    week=next;
+  }
   if(!["week","phase","program"].includes(scope))scope="week";
   const label=scope==="week"?`Week ${week} only`:scope==="phase"?"Rest of this phase":"All future weeks in this program";
   const plan=RWCoachActions.planExerciseMove(p,{exId:ex.id,from,to,scope,currentWeek:curWeek(),week},lib);
