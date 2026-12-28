@@ -262,7 +262,7 @@ test("server enforces durable persistence on /api/subscriptions/verify, /apple-w
     // StoreKit WebView listener wiring check in public/app.js
     const appJs = fs.readFileSync(path.join(__dirname, "..", "public", "app.js"), "utf8");
     assert.match(appJs, /addEventListener\(["']rw-storekit-result["']/);
-    assert.match(appJs, /\/api\/subscriptions\/verify/);
+    assert.match(fs.readFileSync(path.join(__dirname, "..", "public", "subscriptions.js"), "utf8"), /\/api\/subscriptions\/verify/);
   } finally {
     for (const p of [proc1, proc2, proc3]) {
       if (!p) continue;

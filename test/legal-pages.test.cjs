@@ -61,7 +61,7 @@ test("purchases stay closed during the beta unless RW_PURCHASES_OPEN=1 (owner de
   assert.match(app, /<b>Free during the beta<\/b>/);
   // Buy and restore buttons are only rendered on the purchasesOpen branch.
   const view = app.slice(app.indexOf("VIEWS.subscriptions = () =>"), app.indexOf("VIEWS.subscriptions.after"));
-  assert.ok(view.indexOf("!purchasesOpen ?") < view.indexOf("data-storekit-buy"), "closed branch comes first");
+  assert.ok(view.indexOf("!purchasesOpen ?") < view.indexOf("planButton("), "closed branch comes first");
 });
 
 test("the privacy policy matches how Watch voice and tester invites really work", () => {

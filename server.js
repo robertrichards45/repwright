@@ -143,7 +143,7 @@ const FEEDBACK = createFeedbackStore(process.env.RW_FEEDBACK_FILE, {publicDir:PU
 // Owner Center; without it the dashboard endpoints answer 503 and nothing can be read back.
 const { createDiagnosticsStore } = require("./diagnostics-store");
 const { createEntitlementStore } = require("./entitlement-store");
-const { verifyTransactionPayload, parseAppleServerNotification } = require("./subscription-verifier");
+const { isProductionRuntime, verifyTransactionPayload, parseAppleServerNotification } = require("./subscription-verifier");
 const { createAccountPurgeService } = require("./account-purge");
 const DIAG_DIR = process.env.RW_DIAGNOSTICS_DIR?.trim() || (process.env.RW_FEEDBACK_FILE ? path.dirname(process.env.RW_FEEDBACK_FILE) : "");
 const budgetGuard = createLiveBudgetGuard(process.env, { filePath: DIAG_DIR && path.isAbsolute(DIAG_DIR) ? path.join(DIAG_DIR, "ai-budget-ledger.json") : "" });
@@ -269,6 +269,10 @@ function entitlementSubject(req) {
   if (account?.id) return `acct_${account.id}`;
   const passHeader = typeof req.headers["x-rw-pass"] === "string" ? req.headers["x-rw-pass"] : "";
   return createHash("sha256").update(passHeader || String(req.headers.cookie || "device")).digest("hex").slice(0, 32);
+}
+function storeAccountToken(accountId) {
+  const h = createHash("sha256").update(`beyondrep-storekit:${accountId}`).digest("hex");
+  return `${h.slice(0, 8)}-${h.slice(8, 12)}-5${h.slice(13, 16)}-a${h.slice(17, 20)}-${h.slice(20, 32)}`;
 }
 // Cloud backup copies live beside the account database, on the same private volume.
 const { createCloudBackupStore, createCloudBackupRoutes } = require("./cloud-backup-store");
@@ -964,6 +968,14 @@ const server = http.createServer(async (req, res) => {
       const resolved = ENTITLEMENTS.resolveForAccount(subject);
       return send(res, 200, {ok:true, subject, ...resolved, planUsage:PLAN_LIMITS.usage({subject, tier:resolved?.tier || "free"})}, undefined, noStore);
     }
+    // The signed-in account's purchase token: StoreKit stamps it on the transaction so a subscription can't land on
+    // someone else's account. It is a one-way value, never the account ID or email.
+    if (p === "/api/subscriptions/account-token" && req.method === "GET") {
+      const noStore = {"Cache-Control":"no-store"};
+      const account = signedInAccount(req);
+      if (!account?.id) return send(res, 401, {error:"Sign in to your BeyondRep account before subscribing."}, undefined, noStore);
+      return send(res, 200, {ok:true, appAccountToken:storeAccountToken(account.id)}, undefined, noStore);
+    }
     if (p === "/api/subscriptions/verify" && req.method === "POST") {
       const noStore = {"Cache-Control":"no-store"};
       if (!sameDeviceOrigin(req)) return send(res, 400, {error:"Invalid subscription verification request."}, undefined, noStore);
@@ -977,13 +989,27 @@ const server = http.createServer(async (req, res) => {
       let body; try { body = await readBody(req, 16384); } catch { return send(res, 400, {error:"Invalid payload."}, undefined, noStore); }
       const v = verifyTransactionPayload(body);
       if (!v.ok) return send(res, v.statusCode || 403, {error:v.error}, undefined, noStore);
+      // A purchase stamped for another account is refused, unless the person chose Restore and nobody holds it
+      // (for example, they deleted the account that bought it). The signature still proves it came from their Apple ID.
+      const signedIn = signedInAccount(req);
+      // Without an account the subject is a hash of the shared app key, so one purchase would unlock everyone using it.
+      if (!signedIn?.id && isProductionRuntime()) return send(res, 401, {error:"Sign in to your BeyondRep account to use this subscription."}, undefined, noStore);
+      const chainOwner = ENTITLEMENTS.transactionOwner(v.originalTransactionId) || ENTITLEMENTS.transactionOwner(v.transactionId);
+      if (chainOwner && chainOwner !== subject ||
+          v.appAccountToken && v.appAccountToken !== (signedIn?.id ? storeAccountToken(signedIn.id) : "") && !(body.restore === true && signedIn?.id && !chainOwner)) {
+        return send(res, 409, {ok:false, code:"other_account", error:"This subscription belongs to a different BeyondRep account. Sign in to the account that bought it."}, undefined, noStore);
+      }
+      if (v.status === "expired") {
+        // Nothing to grant, and nothing to cut short: the grant ends on its own date, including Apple's grace period.
+        return send(res, 200, {ok:true, subject, ...v, entitlements:ENTITLEMENTS.resolveForAccount(subject)}, undefined, noStore);
+      }
       const claim = ENTITLEMENTS.claimTransaction(v.transactionId, subject);
       if (!claim.ok) {
         const code = claim.conflict ? 409 : claim.revoked ? 403 : /Durable/i.test(claim.error || "") ? 500 : 400;
         return send(res, code, {ok:false, error:claim.error}, undefined, noStore);
       }
       if (v.active) {
-        const rec = ENTITLEMENTS.recordPurchase({ subject, tier: v.tier, transactionId: v.transactionId, expiresAtMs: v.expiresAtMs, familyShared: v.familyShared });
+        const rec = ENTITLEMENTS.recordPurchase({ subject, tier: v.tier, transactionId: v.transactionId, originalTransactionId: v.originalTransactionId, purchaseDateMs: v.purchaseDateMs, environment: v.environment, expiresAtMs: v.expiresAtMs, familyShared: v.familyShared });
         if (!rec.ok) {
           return send(res, rec.revoked ? 403 : rec.conflict ? 409 : 500, {ok:false, error:rec.error || "Durable purchase write failed."}, undefined, noStore);
         }
@@ -1000,14 +1026,19 @@ const server = http.createServer(async (req, res) => {
     }
     if (p === "/api/subscriptions/apple-webhook" && req.method === "POST") {
       const noStore = {"Cache-Control":"no-store"};
-      const hookSecret = process.env.RW_APPLE_WEBHOOK_SECRET || "";
-      if (hookSecret && !equalSecret(String(req.headers["x-apple-webhook-secret"] || ""), hookSecret)) {
-        return send(res, 401, {error:"Unauthorized webhook."}, undefined, noStore);
-      }
+      // Apple sends no shared secret, so requiring one would refuse every real notice. The signature is the proof.
       let body; try { body = await readBody(req, 32768); } catch { return send(res, 400, {error:"Invalid notification."}, undefined, noStore); }
       const parsed = parseAppleServerNotification(body);
       if (!parsed.ok) return send(res, parsed.statusCode || 403, {error:parsed.error}, undefined, noStore);
-      if (!parsed.active) {
+      if (parsed.ignored) return send(res, 200, {ok:true, ignored:true, notificationType:parsed.notificationType}, undefined, noStore);
+      if (parsed.notificationType === "REFUND_REVERSED") {
+        const back = ENTITLEMENTS.reinstateTransaction(parsed.transactionId);
+        if (!back.ok) return send(res, 500, {ok:false, error:back.error}, undefined, noStore);
+      }
+      if (parsed.status === "expired") {
+        const ended = ENTITLEMENTS.expireByTransaction(parsed.transactionId, parsed.expiresAtMs, parsed.notificationType);
+        if (!ended.ok) return send(res, 500, {ok:false, error:ended.error}, undefined, noStore);
+      } else if (!parsed.active) {
         const rev = ENTITLEMENTS.revokeByTransaction(parsed.transactionId, parsed.notificationType);
         if (!rev.ok) return send(res, 500, {ok:false, error:rev.error || "Durable revocation write failed."}, undefined, noStore);
       } else {
@@ -1016,6 +1047,8 @@ const server = http.createServer(async (req, res) => {
           originalTransactionId: parsed.originalTransactionId,
           tier: parsed.tier,
           expiresAtMs: parsed.expiresAtMs,
+          purchaseDateMs: parsed.purchaseDateMs,
+          environment: parsed.environment,
           notificationType: parsed.notificationType,
         });
         if (!ren.ok) {

@@ -4,6 +4,15 @@ const { createVerify, X509Certificate } = require("node:crypto");
 
 const SHIPPED_BUNDLE_ID = "com.robert.repwright";
 
+// Apple Root CA - G3 (https://www.apple.com/certificateauthority/), the root of every StoreKit signature. Pinned by
+// SHA-256 fingerprint so no certificate has to be configured; RW_APPLE_ROOT_CA_PEM still overrides it.
+const APPLE_ROOT_G3_SHA256 = "63:34:3A:BF:B8:9A:6A:03:EB:B5:7E:9B:3F:5F:A7:BE:7C:4F:5C:75:6F:30:17:B3:A8:C4:88:C3:65:3E:91:79";
+// Many Apple certificates (developer certificates included) chain to the same root. Only these marker extensions show
+// that a chain belongs to App Store signing, exactly as Apple's own server library checks:
+// leaf 1.2.840.113635.100.6.11.1, intermediate 1.2.840.113635.100.6.2.1 (DER-encoded below).
+const LEAF_OID = Buffer.from("060a2a864886f7636406" + "0b01", "hex");
+const INTERMEDIATE_OID = Buffer.from("060a2a864886f7636406" + "0201", "hex");
+
 const PRODUCT_CATALOG = Object.freeze({
   "com.beyondrep.essential.monthly": { tier: "free", name: "Essential" },
   "com.beyondrep.pro.monthly": { tier: "pro", name: "Pro" },
@@ -44,11 +53,9 @@ function verifyX5cChain(x5c, trustedRootCaPem, nowMs = Date.now()) {
   if (!Array.isArray(x5c) || x5c.length < 1 || x5c.length > 5) {
     return { ok: false, error: "Invalid Apple x5c certificate chain." };
   }
-  if (!trustedRootCaPem) {
-    return { ok: false, error: "Apple Root CA trust anchor (RW_APPLE_ROOT_CA_PEM) is required." };
-  }
   try {
-    const rootCert = new X509Certificate(trustedRootCaPem);
+    const rootCert = trustedRootCaPem ? new X509Certificate(trustedRootCaPem) : null;
+    const appleRoot = !rootCert || rootCert.fingerprint256 === APPLE_ROOT_G3_SHA256;
     const certs = x5c.map(b64 => new X509Certificate(Buffer.from(String(b64), "base64")));
     for (const c of certs) {
       const from = Date.parse(c.validFrom), to = Date.parse(c.validTo);
@@ -61,9 +68,14 @@ function verifyX5cChain(x5c, trustedRootCaPem, nowMs = Date.now()) {
       }
     }
     const top = certs[certs.length - 1];
-    const anchored = top.fingerprint256 === rootCert.fingerprint256 || top.verify(rootCert.publicKey);
+    const anchored = rootCert
+      ? top.fingerprint256 === rootCert.fingerprint256 || top.verify(rootCert.publicKey)
+      : top.fingerprint256 === APPLE_ROOT_G3_SHA256;
     if (!anchored) {
       return { ok: false, error: "Apple x5c chain is not anchored to trusted Apple Root CA." };
+    }
+    if (appleRoot && (certs.length < 2 || !certs[0].raw.includes(LEAF_OID) || !certs[1].raw.includes(INTERMEDIATE_OID))) {
+      return { ok: false, error: "Certificate chain is not an App Store signing chain." };
     }
     return { ok: true, publicKey: certs[0].publicKey };
   } catch {
@@ -95,7 +107,7 @@ function verifyAppleJws(jws, { trustedPublicKeyPem = null, trustedRootCaPem = nu
   } else if (allowPublicKeyOverride && trustedPublicKeyPem) {
     verifyKey = trustedPublicKeyPem;
   } else {
-    return { ok: false, error: "Apple x5c certificate chain anchored to RW_APPLE_ROOT_CA_PEM is required." };
+    return { ok: false, error: "Apple x5c certificate chain anchored to Apple Root CA is required." };
   }
 
   try {
@@ -122,8 +134,10 @@ function verifyTransactionPayload(
     trustedPublicKeyPem = isProductionRuntime() ? null : (process.env.RW_APPLE_JWS_PUBLIC_KEY || null),
     trustedRootCaPem = process.env.RW_APPLE_ROOT_CA_PEM || null,
     expectedBundleId = process.env.RW_APPLE_BUNDLE_ID || SHIPPED_BUNDLE_ID,
+    // App Review and TestFlight buy in Apple's sandbox against this same production server, so both are accepted.
+    // Sandbox grants are stored as such and never counted as paying subscribers.
     allowedEnvironments = new Set(
-      (process.env.RW_APPLE_ALLOWED_ENVS || (isProductionRuntime() ? "Production" : "Production,Sandbox"))
+      (process.env.RW_APPLE_ALLOWED_ENVS || "Production,Sandbox")
         .split(",").map(s => s.trim()).filter(Boolean)
     ),
     allowPublicKeyOverride = !isProductionRuntime(),
@@ -192,10 +206,26 @@ function verifyTransactionPayload(
     transactionId,
     originalTransactionId: payload.originalTransactionId ? String(payload.originalTransactionId) : transactionId,
     expiresAtMs,
+    purchaseDateMs: Number.isSafeInteger(payload.purchaseDate) ? payload.purchaseDate : null,
+    appAccountToken: typeof payload.appAccountToken === "string" ? payload.appAccountToken.toLowerCase() : null,
     familyShared: payload.inAppOwnershipType === "FAMILY_SHARED",
     active,
   };
 }
+
+const ACCESS_NOTIFICATIONS = new Set([
+  "SUBSCRIBED",
+  "OFFER_REDEEMED",
+  "DID_RENEW",
+  "DID_CHANGE_RENEWAL_PREF",
+  "DID_FAIL_TO_RENEW",
+  "RENEWAL_EXTENDED",
+  "EXPIRED",
+  "GRACE_PERIOD_EXPIRED",
+  "REVOKE",
+  "REFUND",
+  "REFUND_REVERSED",
+]);
 
 function parseAppleServerNotification(
   body,
@@ -219,35 +249,36 @@ function parseAppleServerNotification(
   const note = outer.payload || {};
   const notificationType = String(note.notificationType || "").trim();
   const subtype = String(note.subtype || "").trim();
-  const allowed = new Set([
-    "SUBSCRIBED",
-    "DID_RENEW",
-    "DID_CHANGE_RENEWAL_PREF",
-    "DID_FAIL_TO_RENEW",
-    "EXPIRED",
-    "REVOKE",
-    "REFUND",
-    "GRACE_PERIOD_EXPIRED",
-  ]);
-  if (!allowed.has(notificationType)) {
-    return { ok: false, statusCode: 400, error: "Unsupported Apple notificationType." };
+  if (!notificationType) return { ok: false, statusCode: 400, error: "Apple notificationType is required." };
+  // Apple retries anything but a 200 for days. A genuine notice that changes nobody's access (TEST, auto-renew switched
+  // off, price notices, types added later) is acknowledged and left alone.
+  if (!ACCESS_NOTIFICATIONS.has(notificationType)) {
+    return { ok: true, statusCode: 200, ignored: true, notificationType, subtype };
   }
 
-  const signedTx = note.data?.signedTransactionInfo;
   const txResult = verifyTransactionPayload(
-    { signedTransactionInfo: signedTx },
+    { signedTransactionInfo: note.data?.signedTransactionInfo },
     { nowMs, trustedPublicKeyPem, trustedRootCaPem, expectedBundleId, allowPublicKeyOverride }
   );
   if (!txResult.ok) return txResult;
 
   const isRevoked = notificationType === "REVOKE" || notificationType === "REFUND" || txResult.status === "revoked";
-  const inGrace = notificationType === "DID_FAIL_TO_RENEW" && subtype === "GRACE_PERIOD";
+  let expiresAtMs = txResult.expiresAtMs;
+  let inGrace = false;
+  if (!isRevoked && notificationType === "DID_FAIL_TO_RENEW" && subtype === "GRACE_PERIOD") {
+    // The paid period is over; the signed renewal info says how long Apple keeps access open while it retries the card.
+    const renewal = verifyAppleJws(note.data?.signedRenewalInfo, { trustedPublicKeyPem, trustedRootCaPem, nowMs, allowPublicKeyOverride });
+    const graceEnd = renewal.ok && renewal.payload.originalTransactionId === txResult.originalTransactionId
+      ? Number(renewal.payload.gracePeriodExpiresDate) : NaN;
+    if (Number.isSafeInteger(graceEnd) && graceEnd > nowMs) { inGrace = true; expiresAtMs = Math.max(expiresAtMs, graceEnd); }
+  }
   const active = !isRevoked && (txResult.active || inGrace);
 
   return {
     ...txResult,
     notificationType,
     subtype,
+    expiresAtMs,
     status: isRevoked ? "revoked" : inGrace ? "grace_period" : txResult.status,
     tier: active ? PRODUCT_CATALOG[txResult.productId].tier : "free",
     active,
@@ -257,6 +288,7 @@ function parseAppleServerNotification(
 module.exports = {
   SHIPPED_BUNDLE_ID,
   PRODUCT_CATALOG,
+  APPLE_ROOT_G3_SHA256,
   isProductionRuntime,
   verifyAppleJws,
   verifyTransactionPayload,

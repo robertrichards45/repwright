@@ -16,6 +16,12 @@ This checklist separates **implemented/verified** items from **external App Stor
 4. Provide **App Review** demonstration account credentials + review notes (including Apple Watch / HealthKit / Coach voice notes and iOS foreground wake-phrase note).
 5. Upload final **iPhone / iPad / Apple Watch screenshots**, age rating, and signed release build from `.github/workflows/ios-testflight.yml`.
 
+## Subscriptions: how it works now (2026-12-28, owner decision: 1.0 ships with paid plans)
+- **Do not set `RW_APPLE_WEBHOOK_SECRET`** (Apple never sends it; the server ignores it) and `RW_APPLE_ROOT_CA_PEM` is not needed (Apple's root is pinned). App Store Server Notifications V2, for both production and sandbox: `https://repwright-production.up.railway.app/api/subscriptions/apple-webhook`.
+- Sandbox purchases (App Review, TestFlight) work on the production server and are never counted as subscribers.
+- Buying needs a signed-in BeyondRep account. Apple is told a purchase is delivered only after the server has saved it.
+- `RW_PURCHASES_OPEN=1` shows the plans and turns on plan limits. Owner approval first. Purchases need a build that includes this change; older builds ask people to update.
+
 ## Release evidence to record
 - Exact GitHub release revision and regression runs, Railway revision and storage/isolation verification, and the signed Apple build available to the intended TestFlight group.
 - StoreKit Sandbox/TestFlight evidence for two isolated app accounts: purchase and restore, renewal and refund/revocation, Family Sharing, and preservation of lifetime Elite during tier changes.
