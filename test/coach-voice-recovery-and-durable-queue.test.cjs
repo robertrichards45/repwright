@@ -51,6 +51,16 @@ test("durable coachToolQueue persists unfinished steps, drops expired queues, an
   assert.equal(hydrated.opId, restored.opId);
   assert.equal(hydrated.rest[0].tool, "nutrition");
 
+  // 2b. Codex P2 on #1302: after a restart (empty session copy and cache) reading before hydration must not delete the
+  // device copy; startup hydration then restores it.
+  store.clear();
+  vm.runInContext("coachInterruptedQueueCache=null;coachInterruptedQueueHydrated=false;", ctx);
+  assert.equal(ctx.readInterruptedCoachQueue(), null);
+  assert.ok(rwdbKv.has("rw_coach_tool_queue_v1"), "the device copy survives a read before hydration");
+  assert.equal((await ctx.hydrateInterruptedCoachQueue()).opId, restored.opId);
+  assert.equal(ctx.readInterruptedCoachQueue().opId, restored.opId);
+  assert.match(appJs, /coachChatBooted=true;\n[^\n]*\n\s*try \{ if\(!coachToolQueue\)await hydrateInterruptedCoachQueue\(\); \} catch \{\}/);
+
   // 3. Expired (>10 min) queue is automatically purged so abandoned work never runs
   const expired = { opId: "ctq-old", originQ: "old", rest: [{ tool: "timer" }], at: Date.now() - 11 * 60 * 1000 };
   store.set("rw_coach_tool_queue_v1", JSON.stringify(expired));
@@ -173,4 +183,17 @@ test("coachTrainingIntelligenceSnapshot computes verified progression, fatigue d
   ctx.SESS = [];
   ctx.coachWorkoutAwareness = () => ({ summaryForCoach: { outstanding: [] } });
   assert.equal(ctx.coachTrainingIntelligenceSnapshot(now), "");
+
+  // Codex P2 on #1302: 40 lb per dumbbell then 80 lb total is the same work, not a trend; reversed, not a dip.
+  const appSrc = appJs;
+  vm.runInContext(appSrc.slice(appSrc.indexOf("function recordedLoadBasis("), appSrc.indexOf("const handsFor =")), ctx);
+  ctx.defaultLoadBasis = () => "each"; ctx.exOf = id => ({ id }); ctx.S = { loadBasis: {} };
+  const db = (daysAgo, w, basis) => ({ end: now - daysAgo * 864e5, exercises: [{ exId: "db", name: "Dumbbell press", kind: "strength", loadBasis: basis, sets: [{ done: true, w, u: "lb", r: 10 }] }] });
+  ctx.SESS = [db(1, 80, "total"), db(4, 40, "each")];
+  assert.doesNotMatch(ctx.coachTrainingIntelligenceSnapshot(now), /trending up|dip/);
+  ctx.SESS = [db(1, 40, "each"), db(4, 80, "total")];
+  assert.doesNotMatch(ctx.coachTrainingIntelligenceSnapshot(now), /trending up|dip/);
+  // Logged the same way, a real change still counts, even past an incompatible record in between.
+  ctx.SESS = [db(1, 50, "each"), db(3, 80, "total"), db(6, 40, "each")];
+  assert.match(ctx.coachTrainingIntelligenceSnapshot(now), /trending up: Dumbbell press/);
 });

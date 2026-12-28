@@ -282,6 +282,8 @@ async function load() {
   try { if(!coachChatBooted)await window.RWMemoryClient?.hydrate?.({localOnly:true}); } catch {}
   CHAT = (await RWDB.get("kv", coachChatKey())) || [];
   coachChatBooted=true;
+  // Requests left unfinished by a restart: Coach is told about them and asks again; they never run on their own.
+  try { if(!coachToolQueue)await hydrateInterruptedCoachQueue(); } catch {}
   bodyReminder = (await RWDB.get("kv", "bodyReminder")) ?? null;
   workoutReminders=(await RWDB.get("kv","workoutReminders"))??null;
   workoutReminderPresets=(await RWDB.get("kv","workoutReminderPresets"))??null;
@@ -19259,7 +19261,7 @@ function coachTrainingIntelligenceSnapshot(now=Date.now()){
         }
         if(best>0){
           const arr=byLift.get(e.exId)||[];
-          arr.push({name:e.name||e.exId,best,at:s.end||s.start});
+          arr.push({name:e.name||e.exId,best,at:s.end||s.start,e});
           byLift.set(e.exId,arr);
         }
       }
@@ -19268,7 +19270,11 @@ function coachTrainingIntelligenceSnapshot(now=Date.now()){
     for(const [,arr] of byLift){
       if(arr.length<2)continue;
       arr.sort((a,b)=>b.at-a.at);
-      const ratio=arr[0].best/arr[1].best;
+      // Only against an earlier record logged the same way (per dumbbell vs total, assisted or not): 40 lb each then
+      // 80 lb total is the same work, not a trend.
+      const prior=arr.slice(1).find(x=>typeof comparablePreviousLoad!=="function"||comparablePreviousLoad(arr[0].e,x.e));
+      if(!prior)continue;
+      const ratio=arr[0].best/prior.best;
       if(ratio>=1.03)rising.push(arr[0].name);
       else if(ratio<=0.95)declining.push(arr[0].name);
     }
@@ -25400,6 +25406,9 @@ async function coachWriteNutritionTargets(expected,next){
 // An action that waits for a yes holds the rest until it's confirmed or cancelled, so each "yes" answers one review.
 const COACH_QUEUE_STORAGE_KEY="rw_coach_tool_queue_v1";
 let coachInterruptedQueueCache=null;
+// False until the device copy has been loaded at startup: before that, an empty session copy proves nothing (a
+// restarted WebView keeps IndexedDB but loses sessionStorage), so the device copy must not be deleted.
+let coachInterruptedQueueHydrated=false;
 function persistCoachToolQueue(){
   try{
     if(!coachToolQueue||!Array.isArray(coachToolQueue.rest)||!coachToolQueue.rest.length){
@@ -25429,6 +25438,7 @@ function readInterruptedCoachQueue(){
       if(raw)parsed=JSON.parse(raw);
     }catch{}
     if(!parsed&&coachInterruptedQueueCache)parsed=coachInterruptedQueueCache;
+    if(!parsed&&!coachInterruptedQueueHydrated)return null;
     if(!parsed||!Array.isArray(parsed.rest)||!parsed.rest.length||!Number.isFinite(parsed.at)||Date.now()-parsed.at>=10*60e3){
       coachInterruptedQueueCache=null;
       try{sessionStorage.removeItem(COACH_QUEUE_STORAGE_KEY);}catch{}
@@ -25439,6 +25449,7 @@ function readInterruptedCoachQueue(){
   }catch{return null;}
 }
 async function hydrateInterruptedCoachQueue(){
+  coachInterruptedQueueHydrated=true;
   try{
     const stored=typeof RWDB!=="undefined"?await RWDB?.get?.("kv",COACH_QUEUE_STORAGE_KEY)?.catch?.(()=>null):null;
     if(!stored||!Array.isArray(stored.rest)||!stored.rest.length||!Number.isFinite(stored.at)||Date.now()-stored.at>=10*60e3){
