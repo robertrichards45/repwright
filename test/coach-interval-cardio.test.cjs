@@ -96,3 +96,41 @@ test("live watch heart rate for the workout stops the per-round heart rate quest
   assert.equal(ctx.auto(), false, "samples from another workout don't count");
   assert.match(app, /const showHeart=!paused&&!!heartSet&&guide\.heartRateOn\?\.\(\)&&!watchHeartRateLive\(\);/);
 });
+
+// Review findings on PR #1281 (2026-12-28).
+test("replacing a day that already has the interval block keeps the new rounds and times", () => {
+  const p = plan(); p.blocks[0].days[1].items = [{exId:BIKE.id, ex:BIKE.n, kind:"cardio", sets:4, reps:"30 s hard", rest:60, load:"Hard (8/10)"}];
+  const call = T.validateToolCall("beyondrep_plan_edit", {scope:"program", days:[{day:"Saturday", mode:"replace", items:[
+    {exercise:BIKE.n, rounds:12, workSeconds:45, recoverySeconds:90}]}]});
+  assert.equal(call.ok, true, call.error);
+  const r = C.planEdit(p, call.call, {currentWeek:4, todayDow:3}, LIB);
+  assert.ok(!r.invalid, r.invalid);
+  const item = r.next.blocks.find(b => b.weeks.includes(5)).days.find(d => d.dow === 6).items[0];
+  assert.deepEqual([item.sets, item.reps, item.rest], [12, "45 s hard", 90]);
+});
+
+test("rounds with no easy recovery are refused, since the timer can't run them; one round is fine", () => {
+  assert.match(C.addPrescription({kind:"cardio", rounds:6, workSeconds:45, recoverySeconds:0}, BIKE, plan()).invalid, /need some easy recovery between rounds/);
+  assert.ok(C.addPrescription({kind:"cardio", rounds:1, workSeconds:45, recoverySeconds:0}, BIKE, plan()).items);
+  const p = plan(); p.blocks[0].days[1].items = [{exId:BIKE.id, ex:BIKE.n, kind:"cardio", sets:4, reps:"30 s hard", rest:60}];
+  const bad = C.applyOperations(p, {scope:"program", operations:[{op:"prescribe", exercise:BIKE.n, day:"Saturday", recoverySeconds:0}]}, {currentWeek:4, todayDow:3}, LIB);
+  assert.ok(!bad?.next || bad.invalid || bad.rejected?.length, "0 s recovery isn't saved");
+});
+
+test("today's workout: change and replace carry rounds, hard and easy seconds", () => {
+  const vm = require("node:vm");
+  const app = fs.readFileSync(path.join(__dirname, "../public/app.js"), "utf8");
+  const a = app.indexOf("function coachTodayOpsFromAi(ops){"), b = app.indexOf("let coachAskingQ", a);
+  const active = {exercises:[{uid:"b1", exId:BIKE.id, name:BIKE.n, kind:"cardio", target:{sets:4, reps:"30 s hard", rest:60}, sets:[]}]};
+  const ctx = {ACTIVE:active, RWCoachActions:C, coachKnownExercises:() => LIB, S:{settings:{units:"lb"}}, prog:() => plan(),
+    kindOf:x => x.p === "cardio" ? "cardio" : "strength", coachEnsureExercise:n => LIB.find(x => x.n === n), JSON, Number, String, Object, Array};
+  vm.createContext(ctx); vm.runInContext(app.slice(a, b) + "\nthis.ops=coachTodayOpsFromAi;", ctx);
+  const [pre] = plain(ctx.ops([{op:"change", exercise:BIKE.n, rounds:12, workSeconds:45, recoverySeconds:60}]));
+  assert.deepEqual([pre.op, pre.rounds, pre.workSeconds, pre.recoverySeconds], ["cardio_prescribe", 12, 45, 60]);
+  const [swap] = plain(ctx.ops([{op:"replace", from:BIKE.n, to:BIKE.n, rounds:8, workSeconds:40, recoverySeconds:80}]));
+  assert.equal(swap.op, "swap"); assert.deepEqual([swap.cardioItem.sets, swap.cardioItem.reps, swap.cardioItem.rest], [8, "40 s hard", 80]);
+  const [miss] = plain(ctx.ops([{op:"replace", from:BIKE.n, to:BIKE.n, rounds:8, workSeconds:40}]));
+  assert.equal(miss.op, "?"); assert.match(miss.error, /ask how long the easy recovery/);
+  // Applying it: unsaid values keep the block's own (12 rounds keeps 30 s hard / 60 s easy).
+  assert.match(app, /workSeconds:c\.workSeconds\?\?\(Number\.isFinite\(priorWork\)\?priorWork:undefined\),recoverySeconds:c\.recoverySeconds\?\?prior\.rest/);
+});

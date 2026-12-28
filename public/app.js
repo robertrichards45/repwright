@@ -27851,7 +27851,7 @@ function coachTodayOpsFromAi(ops){
   ops=ops.map(o=>{if(!o||typeof o!=="object")return o;const k=String(o.op||o.type||o.action||"").toLowerCase();
     const n={...o,op:OPS[k]||k};n.exercise=n.exercise??n.name??n.exerciseName;
     // "replace"/"change" with no new exercise but new numbers is a prescription for the same lift.
-    if(n.op==="replace"&&!n.to&&["sets","reps","load","weight","rest"].some(f=>n[f]!=null))n.op="prescribe";
+    if(n.op==="replace"&&!n.to&&["sets","reps","load","weight","rest","rounds","workSeconds","recoverySeconds"].some(f=>n[f]!=null))n.op="prescribe";
     n.load=n.load??(n.weight!=null?String(n.weight)+(n.unit?" "+n.unit:""):undefined);
     n.rest=n.rest??n.rest_seconds??n.restSeconds;if(n.op==="replace")n.from=n.from??n.exercise;if(n.op==="order"&&!n.where)n.before=n.before??n.other;return n;});
   for(const op of ops){
@@ -27861,7 +27861,8 @@ function coachTodayOpsFromAi(ops){
       const from=(ACTIVE?.exercises||[]).find(e=>e.name===op.from)||null;
       const kindNew=op.newExercise?.type||(op.minutes!=null?"cardio":from?.kind==="cardio"&&op.sets==null?"cardio":"strength");
       const made=op.to?coachEnsureExercise(op.to,op.newExercise||{type:kindNew}):null;
-      const cardio=made&&kindOf(made)==="cardio"&&["minutes","sets","reps","rest","count"].some(k=>op[k]!=null)?RWCoachActions.addPrescription({...op,kind:"cardio",exactCardio:true},made,prog()||{blocks:[]}):null;
+      const cardio=made&&kindOf(made)==="cardio"&&["minutes","sets","reps","rest","count","rounds","workSeconds","recoverySeconds"].some(k=>op[k]!=null)?RWCoachActions.addPrescription({...op,kind:"cardio",exactCardio:true},made,prog()||{blocks:[]}):null;
+      if(cardio?.invalid){out.push({op:"?",error:cardio.invalid});continue;}
       if(cardio&&cardio.items?.length!==1){out.push({op:"?"});continue;}
       out.push({op:"swap",exercise:op.from,to:made?.n||op.to,minutes:op.minutes,sets:op.sets,reps:op.reps,rest:op.rest,...(cardio?{cardioItem:cardio.items[0]}:{}),why});
     }
@@ -27883,7 +27884,8 @@ function coachTodayOpsFromAi(ops){
     else if(op?.op==="prescribe"){
       const named=ACTIVE&&RWCoachActions.matchExercise(String(op.exercise||""),coachKnownExercises(),ACTIVE.exercises.map(x=>x.exId));
       if(ACTIVE?.exercises?.some(e=>e.kind==="cardio"&&(e.name===op.exercise||e.exId===named?.id))){
-        out.push({op:"cardio_prescribe",exercise:op.exercise,sets:op.sets,reps:op.reps,minutes:op.minutes,rest:op.rest,why});continue;
+        out.push({op:"cardio_prescribe",exercise:op.exercise,sets:op.sets,reps:op.reps,minutes:op.minutes,rest:op.rest,
+          rounds:op.rounds,workSeconds:op.workSeconds,recoverySeconds:op.recoverySeconds,why});continue;
       }
       let any=false;
       if(Number.isFinite(Number(op.sets))&&op.sets!==""&&op.sets!=null){out.push({op:"sets",exercise:op.exercise,sets:Number(op.sets),why});any=true;}
@@ -34652,7 +34654,13 @@ function buildTodayChanges(P0, changes, explain, mins = null, title = "Coach sug
     if((e.kind==="cardio"||c.cardioItem)&&matches.length!==1){rejected.push(`${c.exercise}: choose the exact cardio block first`);continue;}
     if(c.op==="cardio_prescribe"){
       const x=EXI.get(e.exId), prior=e.target||{}, total=Number(c.sets??prior.sets), done=e.sets.filter(z=>recordedSet(e,z));
-      const spec=c.minutes!=null?{...c,kind:"cardio",exactCardio:true,sets:c.sets,reps:c.reps,rest:c.rest}:
+      // Rounds, hard or easy seconds as said; whatever wasn't said keeps the block's current value.
+      const named=c.rounds!=null||c.workSeconds!=null||c.recoverySeconds!=null;
+      const priorWork=String(prior.reps||"").includes("min")?null:Number.parseInt(String(prior.reps||""),10);
+      const spec=named?{kind:"cardio",exactCardio:true,rounds:c.rounds??(c.minutes!=null?undefined:total),
+          workSeconds:c.workSeconds??(Number.isFinite(priorWork)?priorWork:undefined),recoverySeconds:c.recoverySeconds??prior.rest,
+          minutes:c.minutes,load:prior.load}:
+        c.minutes!=null?{...c,kind:"cardio",exactCardio:true,sets:c.sets,reps:c.reps,rest:c.rest}:
         {...c,kind:"cardio",exactCardio:true,sets:total,reps:c.reps??prior.reps,rest:c.rest??prior.rest};
       const pattern={blocks:[{days:[{items:[{exId:e.exId,...prior}]}]}]};
       const item=x&&RWCoachActions.addPrescription(spec,x,pattern)?.items;

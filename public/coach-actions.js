@@ -4170,8 +4170,8 @@
     if (work == null) return {invalid:`ask how long each hard interval of ${ex.n} should be`};
     if (!(Number.isInteger(work) && work >= 5 && work <= 600)) return {invalid:"each hard interval must be 5 seconds to 10 minutes"};
     const recovery = op.recoverySeconds != null ? Number(op.recoverySeconds) : op.rest != null ? Number(op.rest) : null;
-    if (recovery == null) return {invalid:`ask how long the easy recovery between ${ex.n} intervals should be (0 for none)`};
-    if (!(Number.isInteger(recovery) && recovery >= 0 && recovery <= 600)) return {invalid:"the easy recovery must be 0 seconds to 10 minutes"};
+    if (recovery == null) return {invalid:`ask how long the easy recovery between ${ex.n} intervals should be`};
+    if (!(Number.isInteger(recovery) && recovery >= 0 && recovery <= 600)) return {invalid:"the easy recovery must be 1 second to 10 minutes"};
     const minutes = cardioMinutesOf(op);
     const rounds = op.rounds != null ? Number(op.rounds) : op.sets != null && op.minutes == null ? Number(op.sets)
       : minutes ? Math.floor(minutes * 60 / (work + recovery)) : null;
@@ -4179,6 +4179,8 @@
     if (op.exactCardio && op.rounds != null && minutes && rounds * (work + recovery) !== minutes * 60)
       return {invalid:`${ex.n} needs exact rounds, work and recovery, without conflicting duration`};
     if (!(Number.isInteger(rounds) && rounds >= 1 && rounds <= 60)) return {invalid:"interval rounds must be 1 to 60"};
+    // The interval timer runs hard → easy → next round; with no easy part it can't time separate rounds.
+    if (rounds > 1 && recovery < 1) return {invalid:`intervals need some easy recovery between rounds; ask how long, or make it one steady ${ex.n} block of ${Math.round(rounds * work / 60) || 1} min`};
     const time = sec => sec % 60 === 0 && sec >= 60 ? `${sec / 60} min` : `${sec} s`;
     const total = rounds * work + Math.max(0, rounds - 1) * recovery;
     return {exId:ex.id, ex:ex.n, kind:"cardio", sets:rounds, reps:`${work} s hard`, rest:recovery,
@@ -4472,7 +4474,8 @@
     const load = typeof spec.load === "string" && spec.load.trim() ? spec.load.trim().slice(0, 60)
       : Number.isFinite(weight) && weight > 0 ? `${Math.round(weight * 10) / 10} ${spec.unit === "kg" ? "kg" : "lb"}` : null;
     // Which fields the edit actually set: anything else is kept from the same exercise already on that day.
-    const given = {sets:spec.sets != null || spec.count != null, reps:spec.reps != null || spec.minutes != null, load:!!load, rest:spec.rest != null, note:!!note.note, kind:!!kindAsked};
+    const given = {sets:spec.sets != null || spec.count != null || spec.rounds != null, reps:spec.reps != null || spec.minutes != null || spec.workSeconds != null,
+      load:!!load, rest:spec.rest != null || spec.recoverySeconds != null, note:!!note.note, kind:!!kindAsked};
     const items = made.items.map(it => ({...it, ...(kindAsked === "main" && !cardio ? {kind:"main"} : {}), ...(load ? {load} : {}), ...note, _given:given}));
     return {items, label:made.label + (load ? ` @ ${load}` : "")};
   }
@@ -4652,7 +4655,7 @@
         // An interval block's rounds, hard and easy times, as said ("make it 6 rounds of 45 seconds, a minute easy").
         const iv = op.rounds != null || op.workSeconds != null || op.recoverySeconds != null;
         const ivBad = iv && [[op.rounds, 1, 60, "interval rounds must be 1 to 60"], [op.workSeconds, 5, 600, "each hard interval must be 5 seconds to 10 minutes"],
-          [op.recoverySeconds, 0, 600, "the easy recovery must be 0 seconds to 10 minutes"]].find(([v, lo, hi]) => v != null && !(Number.isInteger(Number(v)) && Number(v) >= lo && Number(v) <= hi));
+          [op.recoverySeconds, 1, 600, "the easy recovery must be 1 second to 10 minutes"]].find(([v, lo, hi]) => v != null && !(Number.isInteger(Number(v)) && Number(v) >= lo && Number(v) <= hi));
         const reps = iv && op.workSeconds != null ? `${Number(op.workSeconds)} s hard` : minutes ? `${minutes} min` : normalizeMinuteReps(op.reps);
         r = ivBad ? {invalid:ivBad[3]} : ex ? planPrescription(next, {exId:ex.id, changes:{sets:iv && op.rounds != null ? Number(op.rounds) : op.sets, reps, load:op.load,
           rest:iv && op.recoverySeconds != null ? Number(op.recoverySeconds) : op.rest, note:op.note, ...(iv ? {intervalRounds:true} : {})}, scope, currentWeek, week:targetWeek, dow,

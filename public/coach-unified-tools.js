@@ -443,7 +443,7 @@
                       minutes: { type: "number", description: "Duration of a steady cardio, warm-up or cool-down block. Not for intervals the person described by rounds." },
                       rounds: { type: "integer", description: "Interval cardio: how many hard efforts (1 to 60), exactly as the person said." },
                       workSeconds: { type: "integer", description: "Interval cardio: seconds of each hard effort (5 to 600), e.g. 45. Use exactly what the person said; never substitute a default." },
-                      recoverySeconds: { type: "integer", description: "Interval cardio: seconds of easy recovery after each hard effort (0 to 600), e.g. 60 for a one-minute break." },
+                      recoverySeconds: { type: "integer", description: "Interval cardio: seconds of easy recovery after each hard effort (1 to 600), e.g. 60 for a one-minute break." },
                       count: { type: "integer", description: "Repeat a cardio block this many times as separate blocks." },
                       load: { type: "string", description: "Prescribed load or intensity, e.g. 185 lb, RPE 8, Moderate." },
                       weight: { type: "number" },
