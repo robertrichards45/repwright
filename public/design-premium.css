@@ -995,3 +995,8 @@ html body #view .next-time .li > .btn{align-self:flex-start;min-height:44px}
 .myplan .myplan-day select{flex:1 1 auto;min-width:0;min-height:44px}
 .myplan .myplan-activate{gap:10px;align-items:center;min-height:44px}
 .myplan .myplan-activate input{width:22px;height:22px}
+.train-ready .train-start-today{width:100%;min-height:56px;justify-content:center;font-size:calc(16px * var(--ts,1));gap:10px}
+.train-choice{gap:12px;align-items:center;min-height:64px;text-decoration:none;color:inherit}
+.train-choice .grow{display:flex;flex-direction:column;gap:2px}
+.train-getplan .train-choice{border-radius:14px}
+.train-choice > svg:last-child{transform:rotate(-90deg);color:var(--mute);flex:0 0 auto}

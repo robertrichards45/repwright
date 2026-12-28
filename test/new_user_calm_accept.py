@@ -40,7 +40,7 @@ async def main():
         for route in ["#train", "#progress", "#coach", "#more", "#today"]:
             await page.goto(BASE + "/" + route); await page.wait_for_timeout(400)
             assert not (await page.evaluate(VISIBLE))["sheet"], f"pop-up on {route}"
-        await page.goto(BASE + "/#train"); await page.wait_for_timeout(300)
+        await page.goto(BASE + "/#workouts"); await page.wait_for_timeout(300)
         assert await page.get_by_text("Repeat a past session").count() == 0
         assert await page.evaluate("() => window.__asked") == [], await page.evaluate("() => window.__asked")
         assert outside == [], outside
@@ -50,7 +50,7 @@ async def main():
           setCount:1, volumeLb:1080, exercises:[{uid:'u1', exId:'barbell-bench-press', name:'Barbell bench press', kind:'strength',
           sets:[{id:'a', t:'n', w:'135', u:'lb', r:'8', done:true}]}], prs:[]}); }""")
         await page.reload(); await page.wait_for_timeout(500)
-        await page.goto(BASE + "/#train"); await page.wait_for_timeout(300)
+        await page.goto(BASE + "/#workouts"); await page.wait_for_timeout(300)
         assert await page.get_by_text("Repeat a past session").count() == 1
         assert not errors, errors
         await browser.close()

@@ -1001,6 +1001,7 @@ const ICON = {
   search:'<circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/>',
   today:'<path d="M3 11l9-7 9 7v9a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z"/>',
   train:'<path d="M6.5 6.5v11M17.5 6.5v11M3 9v6M21 9v6M6.5 12h11"/>',
+  workouts:'<rect x="5" y="4" width="14" height="17" rx="2"/><path d="M9 4V3h6v1M8.5 10h7M8.5 14h7M8.5 18h4"/>',
   progress:'<path d="M4 19V9M10 19V5M16 19v-7M22 19H2"/>',
   library:'<path d="M4 4h5v16H4zM10 4h4v16h-4zM15.5 4.5l4 .9-3.3 15.2-4-.9"/>',
   more:'<circle cx="5" cy="12" r="1.6"/><circle cx="12" cy="12" r="1.6"/><circle cx="19" cy="12" r="1.6"/>',
@@ -1077,9 +1078,10 @@ function fpHeaderWatch() {
   fpObs = new IntersectionObserver(([e]) => top.classList.toggle("fp-expanded", e.isIntersecting), {rootMargin: `-${top.offsetHeight}px 0px 0px 0px`, threshold: 0.35});
   fpObs.observe(hero);
 }
-const BASE_TABS = [["today","Today"],["train","Train"],["progress","Progress"],["library","Library"],["more","More"]];
+// Library lives in More: testers found five busy tabs hard to read, and Workouts (your own workouts) earned the spot.
+const BASE_TABS = [["today","Today"],["train","Train"],["workouts","Workouts"],["progress","Progress"],["more","More"]];
 // Nutrition gets its own tab (after Train) whenever it is turned on; otherwise the bar keeps its five tabs.
-const tabList = () => S?.settings?.nutritionOn ? [...BASE_TABS.slice(0,2),["fuel","Nutrition"],...BASE_TABS.slice(2)] : BASE_TABS;
+const tabList = () => S?.settings?.nutritionOn ? [...BASE_TABS.slice(0,3),["fuel","Nutrition"],...BASE_TABS.slice(3)] : BASE_TABS;
 let toastT = null;
 function toast(t, undoFn, durationMs=undoFn?5000:2600) {
   $$(".toast").forEach(x => x.remove()); clearTimeout(toastT);
@@ -2283,7 +2285,7 @@ function render() {
     if(cardioCompletion&&!ownsCardioCompletion(cardioCompletion,ACTIVE))cardioCompletion=null;
   }
   if (appLoaded && !ACTIVE) guide.pruneSetFeedbackDrafts?.();
-  const r = route(); const tabMap = {fitnesstests:"train",body:"progress", pause:"more", owner:"more", share:"more", train:"train", history:"progress", session:"progress", checkin:"progress", verdict:"progress", photos:"progress", review:"progress", plan:"train", planstudio:"train", planimport:"train", build:"train", myworkout:"train", myplan:"train", balance:"train", edit:"train", camera:"train", tools:"train"};
+  const r = route(); const tabMap = {fitnesstests:"train",body:"progress", pause:"more", owner:"more", share:"more", train:"train", history:"progress", session:"progress", checkin:"progress", verdict:"progress", photos:"progress", review:"progress", plan:"train", planstudio:"train", planimport:"train", build:"train", myworkout:"workouts", myplan:"train", balance:"train", edit:"train", camera:"train", tools:"train"};
   const TABS = tabList();
   // Coach isn't one of the tabs (it opens from anywhere), so no tab claims it.
   const active = TABS.some(t => t[0] === r) ? r : r === "coach" ? "" : tabMap[r] || "more";
@@ -5209,20 +5211,20 @@ VIEWS.train = () => {
   const A = ACTIVE;
   if (!A) {
     const p = prog(); const wk = curWeek(); const b = p && blockFor(p, wk);
-    // Two tabs keep the two ways to train apart: the plan (yours or Coach-built) and workouts you build yourself.
-    const mine = routeArg() === "mine" && !!window.RWMyWorkouts;
-    const tabs = window.RWMyWorkouts ? `<nav class="train-tabs" aria-label="Ways to train">
-      <a class="train-tab ${mine?"":"on"}" href="#train" ${mine?"":'aria-current="page"'}>My plan</a>
-      <a class="train-tab ${mine?"on":""}" href="#train/mine" ${mine?'aria-current="page"':""}>My workouts</a></nav>` : "";
-    if (mine) return `<div class="stack train-ready"><h1>Train</h1>${tabs}
-    ${myWorkoutsSection()}
-    <section class="card stack myw-plan-card"><h2>Your own plan</h2><p class="small mute" style="margin:0">Put your saved workouts on the days you train and repeat them for as many weeks as you like. No questionnaire, nothing chosen for you.</p>
-      <a class="btn ${mywList().length?"pri":""}" href="#myplan/new">Build my own plan</a></section>
-    <div class="row train-tools"><button class="btn" data-act="startEmpty">${ic("plus",18)} Blank workout</button>${SESS.length ? '<a class="btn" href="#history">Repeat a past session</a>' : ""}<a class="btn" href="#tools">${ic("calc",18)} Plates</a></div></div>`;
-    return `<div class="stack train-ready"><h1>Train</h1>${tabs}
+    // Train is the plan: this week's sessions, today's start, and getting a new plan. Your own workouts live in Workouts.
+    if (routeArg() === "mine") { location.replace("#workouts"); return ""; }
+    const nx = b ? nextPlanned(p) : null, today = nx && nx.inDays === 0 ? nx : null;
+    if (!p) return `<div class="stack train-ready"><h1>Train</h1>
+    <section class="card stack train-getplan"><h2>Get a training plan</h2>
+      <a class="li train-choice" href="#build">${ic("coach",22)}<span class="grow"><b>Build it with Coach</b><span class="small mute">Answer a few questions; Coach designs the plan and you review it before it’s saved.</span></span>${ic("chev",16)}</a>
+      ${window.RWMyWorkouts?`<a class="li train-choice" href="#myplan/new">${ic("workouts",22)}<span class="grow"><b>Build it myself</b><span class="small mute">Put your own workouts on the days you train.</span></span>${ic("chev",16)}</a>`:""}
+    </section>
+    <p class="small mute">Just want to lift today? Start a <button type="button" class="linkish" data-act="startEmpty">Blank workout</button>${window.RWMyWorkouts?' or open <a href="#workouts">Workouts</a>':""}.</p></div>`;
+    return `<div class="stack train-ready"><h1>Train</h1>
+    ${today ? `<button class="btn pri train-start-today" data-act="startDay" data-dow="${today.day.dow}" data-wk="${today.wk}">${ic("play",20)} Start today’s workout: ${esc(today.day.name)}</button>` : ""}
     ${b ? `<section class="card train-schedule" aria-label="Workout schedule"><div class="row between"><h2>Week ${wk} sessions</h2><a class="btn sm ghost" href="#plan">Full plan & switch</a></div><div class="list">${b.days.slice().sort((a,c) => (a.dow+6)%7 - (c.dow+6)%7).map(d => `<button class="li train-session" data-act="startDay" data-dow="${d.dow}" data-wk="${wk}"><span class="tag">${DOW[d.dow]}</span><span class="grow"><b>${esc(d.name)}</b><span class="small mute">${(n => `${n} exercise${n === 1 ? "" : "s"}`)(d.items.filter(i => i.kind !== "warmup").length)} · about ${estMinutes(d)} min</span></span>${ic("play",18)}</button>`).join("")}</div></section>`
-    : `<section class="card train-schedule"><h2>No active plan</h2><p class="mute">Start a workout or choose a plan.</p><a class="btn" href="#plan">View plans</a></section>`}
-    <div class="row train-tools"><button class="btn pri" data-act="startEmpty">${ic("plus",18)} Blank workout</button><button class="btn" data-act="todayWorkout">Workout for today</button><a class="btn" href="#build">New plan</a>${window.RWMyWorkouts?'<a class="btn" href="#myplan/new">Build my own plan</a>':""}${SESS.length ? '<a class="btn" href="#history">Repeat a past session</a>' : ""}<a class="btn" href="#tools">${ic("calc",18)} Plates</a></div></div>`;
+    : `<section class="card train-schedule"><h2>${esc(p.name)}</h2><p class="mute">This plan has finished or hasn’t started yet.</p><a class="btn" href="#plan">Open Plans</a></section>`}
+    <div class="row train-tools"><button type="button" class="btn" data-act="newPlanChoice">New plan</button><button class="btn" data-act="startEmpty">${ic("plus",18)} Blank workout</button></div></div>`;
   }
   const busy = A.exercises.filter(e => !e.skipped);
   const next = guide.enabled()?guidedNextOpenSet():nextOpenSet();
@@ -11765,6 +11767,16 @@ async function startMyWorkout(id){
   const started=await persistManualWorkoutStart(draft);
   if(started!==false){try{await saveMyWorkouts(cur=>({ok:true,value:RWMyWorkouts.markUsed(cur,id)}));}catch{}}
 }
+VIEWS.workouts = () => {
+  if(!window.RWMyWorkouts)return `<div class="stack"><h1>Workouts</h1><p class="mute">Reload BeyondRep to see your workouts.</p></div>`;
+  if(ACTIVE)return `<div class="stack"><h1>Workouts</h1><div class="card stack"><p>A workout is in progress.</p><a class="btn pri" href="#train">Back to ${esc(ACTIVE.name||"your workout")}</a></div></div>`;
+  return `<div class="stack train-ready workouts-view"><h1>Workouts</h1>
+    ${myWorkoutsSection()}
+    <div class="row train-tools"><button class="btn" data-act="startEmpty">${ic("plus",18)} Blank workout</button><button class="btn" data-act="todayWorkout">Workout for today</button>${SESS.length ? '<a class="btn" href="#history">Repeat a past session</a>' : ""}<a class="btn" href="#tools">${ic("calc",18)} Plates</a></div>
+    <section class="card stack myw-plan-card"><h2>Your own plan</h2><p class="small mute" style="margin:0">Put your saved workouts on the days you train and repeat them for as many weeks as you like. No questionnaire, nothing chosen for you.</p>
+      <div class="row wrap"><a class="btn ${mywList().length?"pri":""}" href="#myplan/new">Build my own plan</a><a class="btn ghost" href="#build">or let Coach build one</a></div></section>
+  </div>`;
+};
 // Builder state lives here while the screen is open; Save writes it.
 let mywDraft=null;
 function mywLoadDraft(){
@@ -11785,7 +11797,7 @@ VIEWS.myworkout = () => {
     <span class="myw-field"><input inputmode="numeric" data-wb="r" value="${esc(row.r)}" placeholder="${kind==="strength"?"reps":"min"}" aria-label="${kind==="strength"?"Reps":"Minutes"} for set ${ri+1} of ${esc(exOf(d.exercises[ei].exId).n)}" autocomplete="off"></span>
     <button type="button" class="btn sm ghost" data-wb="delSet" aria-label="Remove set ${ri+1}" ${d.exercises[ei].rows.length<2?"disabled":""}><span aria-hidden="true">✕</span></button></div>`;
   return `<div class="stack myw-builder">
-    <a class="btn sm ghost" href="#train/mine">${ic("chev",16)} My workouts</a>
+    <a class="btn sm ghost" href="#workouts">${ic("chev",16)} Workouts</a>
     <h1>${exists?"Edit workout":"New workout"}</h1>
     <label class="f">Workout name<input id="mywName" maxlength="${RWMyWorkouts.NAME_MAX}" value="${esc(d.name)}" placeholder="Push day, Upper A, Leg day…" autocomplete="off"></label>
     <label class="f">Notes (optional)<input id="mywNote" maxlength="300" value="${esc(d.note)}" placeholder="Anything to remember for this workout" autocomplete="off"></label>
@@ -11835,7 +11847,7 @@ VIEWS.myworkout.after = () => {
     if(act==="addSet"){pullFields();const rows=d.exercises[ei].rows, prev=rows.filter(r=>r.t!=="w"&&(r.w||r.r)).at(-1)||rows.filter(r=>r.w||r.r).at(-1)||{};rows.push({t:"n",w:prev.w||"",r:prev.r||""});return redraw();}
     if(act==="delSet"){pullFields();const rows=d.exercises[ei].rows;if(rows.length>1)rows.splice(ri,1);return redraw();}
     if(act==="kind"){pullFields();const r=d.exercises[ei].rows[ri];r.t=r.t==="w"?"n":"w";return redraw();}
-    if(act==="save"){const id=await persist();if(id){toast(`Saved ${d.name.trim()}`);mywDraft=null;location.hash="#train/mine";}return;}
+    if(act==="save"){const id=await persist();if(id){toast(`Saved ${d.name.trim()}`);mywDraft=null;location.hash="#workouts";}return;}
     if(act==="saveStart"){const id=await persist();if(id){mywDraft=null;await startMyWorkout(id);}return;}
     if(act==="dup"){if(d.dirty&&!await persist())return;const r=await saveMyWorkouts(cur=>RWMyWorkouts.duplicate(cur,d.id));if(r?.ok){toast("Duplicated");mywDraft=null;location.hash=`#myworkout/${r.id}`;}return;}
     if(act==="del"){
@@ -11843,7 +11855,7 @@ VIEWS.myworkout.after = () => {
       const dialog=sheet(`<h3>Delete ${esc(name)}?</h3><p>Your past workouts stay in History. This only removes the saved workout.</p><div class="row"><button class="btn" data-act="close">Cancel</button><button class="btn pri" id="mywDeleteConfirm">Delete workout</button></div>`);
       const yes=dialog.querySelector("#mywDeleteConfirm");
       yes.onclick=async()=>{yes.disabled=true;const r=await saveMyWorkouts(cur=>RWMyWorkouts.remove(cur,d.id)).catch(()=>null);
-        if(r?.ok){closeSheet();toast(`Deleted ${name}`);mywDraft=null;location.hash="#train/mine";}else{yes.disabled=false;toast("Couldn’t delete it. Try again.");}};
+        if(r?.ok){closeSheet();toast(`Deleted ${name}`);mywDraft=null;location.hash="#workouts";}else{yes.disabled=false;toast("Couldn’t delete it. Try again.");}};
       return;
     }
   });
@@ -11867,12 +11879,12 @@ VIEWS.myplan = () => {
   const list=mywList();
   if(!myPlanDraft)myPlanDraft={name:"",weeks:8,start:"this",activate:true,days:{}};
   const d=myPlanDraft;
-  if(!list.length)return `<div class="stack myplan"><a class="btn sm ghost" href="#train/mine">${ic("chev",16)} My workouts</a><h1>Build my own plan</h1>
+  if(!list.length)return `<div class="stack myplan"><a class="btn sm ghost" href="#workouts">${ic("chev",16)} Workouts</a><h1>Build my own plan</h1>
     <div class="card stack"><p>A plan here is your own workouts on the days you train. Build at least one workout first.</p><a class="btn pri" href="#myworkout/new">New workout</a></div></div>`;
   const opt=(v,label,cur)=>`<option value="${esc(v)}" ${cur===v?"selected":""}>${esc(label)}</option>`;
   const chosen=MYPLAN_DAYS.filter(dow=>d.days[dow]&&list.some(w=>w.id===d.days[dow]));
   return `<div class="stack myplan">
-    <a class="btn sm ghost" href="#train/mine">${ic("chev",16)} My workouts</a>
+    <a class="btn sm ghost" href="#workouts">${ic("chev",16)} Workouts</a>
     <h1>Build my own plan</h1>
     <p class="small mute">Pick which of your workouts happens on each day. Every week repeats the same schedule; Coach can still review your progress and suggest heavier targets when you want.</p>
     <label class="f">Plan name<input id="mpName" maxlength="60" value="${esc(d.name)}" placeholder="PPL, Upper/Lower, 5/3/1…" autocomplete="off"></label>
@@ -11884,7 +11896,7 @@ VIEWS.myplan = () => {
       <p class="small mute" style="margin:0">${chosen.length?`${chosen.length} training ${chosen.length===1?"day":"days"} a week.`:"Choose a workout for at least one day."} Need a different workout? <a href="#myworkout/new">Build one</a>, then come back.</p>
     </section>
     <label class="row myplan-activate"><input type="checkbox" id="mpActivate" ${d.activate?"checked":""}> Make it my active plan</label>
-    <div class="row wrap"><button type="button" class="btn pri" id="mpSave">Save plan</button><a class="btn ghost" href="#train/mine">Cancel</a></div>
+    <div class="row wrap"><button type="button" class="btn pri" id="mpSave">Save plan</button><a class="btn ghost" href="#workouts">Cancel</a></div>
   </div>`;
 };
 VIEWS.myplan.after = () => {
@@ -16049,7 +16061,7 @@ VIEWS.owner.after = () => {
   });
 };
 VIEWS.more = () => {
-  const shortcuts = [["plan","Plans","train"],["fuel","Nutrition","fuel"],["profile","Profile","you"],["settings","Settings","more"]];
+  const shortcuts = [["library","Exercise library","library"],["plan","Plans","train"],["fuel","Nutrition","fuel"],["profile","Profile","you"],["settings","Settings","more"]];
   const groups = moreGroups();
   const groupIcons = ["train","coach","heart","calc","you","spark"];
   const quickKeys = new Set(shortcuts.map(([key])=>key));
@@ -35969,6 +35981,10 @@ document.addEventListener("click", async e => {
     case "superset": { const e2 = A.exercises[ei]; if (e2.group) { const g = e2.group; A.exercises.forEach(x => { if (x.group === g) x.group = ""; }); } else { const nx = A.exercises[ei + 1]; if (!nx) { toast("No exercise after this one"); break; } const used = new Set(A.exercises.map(x => x.group).filter(Boolean)); const g = nx.group || ["A","B","C","D","E"].find(l => !used.has(l)); e2.group = g; nx.group = g; } await saveActive(); closeSheet(); render(); break; }
     case "rmEx": { const [rm] = A.exercises.splice(ei, 1); await saveActive(); closeSheet(); render(); toast(`Removed ${rm.name}`, async () => { A.exercises.splice(ei, 0, rm); await saveActive(); render(); }); break; }
     case "myWorkoutStart": await startMyWorkout(b.dataset.id); break;
+    case "newPlanChoice": sheet(`<h3>New plan</h3><p class="small mute">Your current plan and history are kept either way.</p><div class="list">
+      <a class="li train-choice" href="#build" data-act="close">${ic("coach",22)}<span class="grow"><b>Build it with Coach</b><span class="small mute">Answer a few questions; review the plan before it’s saved.</span></span>${ic("chev",16)}</a>
+      ${window.RWMyWorkouts?`<a class="li train-choice" href="#myplan/new" data-act="close">${ic("workouts",22)}<span class="grow"><b>Build it myself</b><span class="small mute">Put your own workouts on the days you train.</span></span>${ic("chev",16)}</a>`:""}
+      <a class="li train-choice" href="#planimport" data-act="close">${ic("library",22)}<span class="grow"><b>Import a plan</b><span class="small mute">From a spreadsheet or pasted text.</span></span>${ic("chev",16)}</a></div>`); break;
     case "myWorkoutFromSession": { const sess=SESS.find(x=>x.id===b.dataset.id); if(!sess||!window.RWMyWorkouts)break;
       const seed=RWMyWorkouts.fromSession(sess); if(!seed.exercises.length){toast("Nothing was logged in this session to save.");break;}
       window.__mywSeed=seed; mywDraft=null; location.hash="#myworkout/new"; break; }

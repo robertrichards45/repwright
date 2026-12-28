@@ -27,13 +27,10 @@ async def main():
         await page.goto(BASE + "/#train")
         await page.wait_for_function("()=>window.__brLaunch?.isReady?.()!==false && !!window.RWMyWorkouts", timeout=45000)
         await page.wait_for_timeout(400)
-        tabs = page.get_by_role("navigation", name="Ways to train")
-        await expect(tabs.get_by_role("link", name="My plan")).to_have_attribute("aria-current", "page")
-        await expect(page.locator(".my-workouts")).to_have_count(0)
-        await tabs.get_by_role("link", name="My workouts").click()
-        await expect(tabs.get_by_role("link", name="My workouts")).to_have_attribute("aria-current", "page")
+        await page.locator('#tabs a[href="#workouts"]').click()
+        await expect(page.locator('#tabs a[href="#workouts"]')).to_have_attribute("aria-current", "page")
         await expect(page.locator(".train-schedule")).to_have_count(0)
-        ok("Train has two tabs: My plan and My workouts")
+        ok("Workouts is its own tab")
         mine = page.locator(".my-workouts")
         await expect(mine).to_contain_text("Build your own workout once")
         await mine.get_by_role("link", name="New workout").click()
@@ -61,7 +58,7 @@ async def main():
         ok("sets, a warm-up set, weights, reps, rest, removing a set and reordering")
 
         await page.get_by_role("button", name="Save workout").click()
-        await expect(page).to_have_url(BASE + "/#train/mine")
+        await expect(page).to_have_url(BASE + "/#workouts")
         await expect(mine).to_contain_text("Push Day")
         await expect(mine).to_contain_text("2 exercises · 5 sets")
         saved = json.loads(await page.evaluate("async()=>JSON.stringify(await RWDB.get('kv','myWorkouts'))"))
@@ -79,7 +76,7 @@ async def main():
         assert len(act["exercises"][1]["sets"]) == 2
         await expect(page.locator(".logger h1")).to_have_text("Push Day")
         ok("Start opens a live workout with those exact sets")
-        await page.evaluate("async()=>{await RWDB.del('kv','active')}"); await page.goto(BASE + "/#train/mine"); await page.reload(); await page.wait_for_timeout(600)
+        await page.evaluate("async()=>{await RWDB.del('kv','active')}"); await page.goto(BASE + "/#workouts"); await page.reload(); await page.wait_for_timeout(600)
         await expect(mine).to_contain_text("Done today")
 
         await mine.get_by_role("link", name="Edit Push Day").click()
@@ -91,7 +88,7 @@ async def main():
         await expect(page.get_by_label("Workout name")).to_have_value("Push A (copy)")
         await page.get_by_role("button", name="Delete").click()
         await page.locator("#sheet").get_by_role("button", name="Delete workout").click()
-        await expect(page).to_have_url(BASE + "/#train/mine")
+        await expect(page).to_have_url(BASE + "/#workouts")
         await expect(mine.locator(".myw-item")).to_have_count(1)
         ok("rename, duplicate and delete")
 
