@@ -68,7 +68,7 @@ function createCoachMemoryRoutes(store, { send, readBody, sameOrigin, allowRate,
       const base = String(body.system || "");
       // Avoid duplicating identical block if client already appended it, while ensuring fresh server authority.
       if (base.includes("Persistent Coach memory (account-scoped")) return body;
-      const merged = (base + "\n" + promptBlock).slice(0, 20000);
+      const merged = (base + "\n" + promptBlock).slice(0, 48000);
       return { ...body, system: merged };
     } catch {
       return body;
@@ -82,9 +82,9 @@ function createCoachMemoryRoutes(store, { send, readBody, sameOrigin, allowRate,
     try {
       const base = typeof context === "string" ? context : "";
       if (base.includes("Persistent Coach memory (account-scoped")) return base;
-      const { promptBlock } = store.retrieveForPrompt(identity.owner, { query: "current workout and recent decisions", maxChars: 2200 });
+      const { promptBlock } = store.retrieveForPrompt(identity.owner, { query: "current workout, injuries, goals, and recent decisions", maxChars: 6000 });
       if (!promptBlock) return base;
-      return (base + "\n" + promptBlock).slice(0, 20000);
+      return (base + "\n" + promptBlock).slice(0, 48000);
     } catch {
       return context;
     }

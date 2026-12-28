@@ -354,7 +354,7 @@ if (process.env.RW_USAGE_LEDGER_FILE) {
   } catch {}
 }
 function completeAi(feature, options, imageCount = 0, modelFeature = feature) {
-  return completeForFeature(PROVIDER, modelFeature, {...options,
+  return completeForFeature(PROVIDER, modelFeature, {transientRetries:1, ...options,
     onUsage: process.env.RW_USAGE_LEDGER_FILE ? event => recordUsage({...event, feature, provider:PROVIDER.name, imageCount}) : undefined
   });
 }
@@ -467,12 +467,12 @@ function extractJson(t) {
 }
 // Each task sends only what that feature needs.
 async function aiTask(b) {
-  const sys = String(b.system || "").slice(0, 20000);
+  const sys = String(b.system || "").slice(0, 48000);
   switch (b.task) {
     case "coach": {
       if (!Array.isArray(b.messages)) throw new ProviderError("Send at least one coach message.", 400);
-      const messages = b.messages.slice(-14).filter(m => m && typeof m.content === "string")
-        .map(m => ({role:m.role === "assistant" ? "assistant" : "user", content:m.content.slice(0, 6000)}));
+      const messages = b.messages.slice(-24).filter(m => m && typeof m.content === "string")
+        .map(m => ({role:m.role === "assistant" ? "assistant" : "user", content:m.content.slice(0, 24000)}));
       if (!messages.length) throw new ProviderError("Send at least one coach message.", 400);
       // Hybrid routing: the app marks complex or ambiguous turns "strong"; usage is still recorded as dialogue.
       const strong = b.tier === "strong";

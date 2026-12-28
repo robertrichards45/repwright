@@ -180,11 +180,32 @@ function modelRegistry(provider, env = process.env) {
 }
 async function completeForFeature(provider, feature, options, request = fetch, env = process.env) {
   const model = modelFor(provider, feature, env);
-  if (model === provider.model) return requestCompletion(provider, options, request);
-  try { return await requestCompletion({...provider, model}, options, request); }
+  const retries = Math.max(0, Math.min(2, Number(options?.transientRetries) || 0));
+  const retryDelayMs = options?.retryDelayMs !== undefined ? Math.max(0, Number(options.retryDelayMs)) : 300;
+  const isTransient = err => {
+    if (!err || err.status === 429) return false;
+    if (err.status === 502 || err.status === 503 || err.status === 504) return true;
+    if (err.providerStatus >= 500 && err.providerStatus < 600) return true;
+    if (err.incompleteReason && err.incompleteReason !== "max_tokens") return true;
+    return false;
+  };
+  const attempt = async (p) => {
+    let lastErr;
+    for (let i = 0; i <= retries; i++) {
+      try { return await requestCompletion(p, options, request); }
+      catch (err) {
+        lastErr = err;
+        if (!isTransient(err) || i >= retries) throw err;
+        if (retryDelayMs > 0) await new Promise(r => setTimeout(r, retryDelayMs * (i + 1)));
+      }
+    }
+    throw lastErr;
+  };
+  if (model === provider.model) return attempt(provider);
+  try { return await attempt({...provider, model}); }
   catch (error) {
     if (error.status === 429) throw error;
-    return requestCompletion(provider, options, request);
+    return attempt(provider);
   }
 }
 

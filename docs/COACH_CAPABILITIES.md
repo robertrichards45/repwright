@@ -2,7 +2,7 @@
 
 Generated from `public/coach-capabilities.js` by `node test/coach-capabilities.test.cjs --write`. Do not edit by hand.
 
-73 application functions: 68 supported, 3 partial, 0 missing, 2 excluded on purpose.
+73 application functions: 70 supported, 1 partial, 0 missing, 2 excluded on purpose.
 
 | Domain | Function | Read | Write | Verify | Undo | How Coach reaches it | Risk | Status |
 |---|---|---|---|---|---|---|---|---|
@@ -56,7 +56,7 @@ Generated from `public/coach-capabilities.js` by `node test/coach-capabilities.t
 | Body | Log, correct or remove any body measurement on any day (weight, body fat, waist, chest, arms, neck, hips, thighs, calves) | yes | yes | yes | yes | tool:body | confirm | supported |
 | Body | Log weight, waist or body fat | — | yes | yes | yes | tool:body | confirm | supported |
 | Program | Plan around a trip: hotel versions of planned workouts, a pause, or keep the plan | yes | yes | yes | — | tool:schedule | confirm | supported |
-| Recovery | Sleep, soreness and readiness adjustments for today | yes | yes | yes | yes | change+tool:schedule | routine | partial (adjusts today; no stored readiness log) |
+| Recovery | Sleep, soreness and readiness adjustments for today and check-in history | yes | yes | yes | yes | tool:body+tool:schedule | routine | supported (stores check-in history for longitudinal recovery reasoning) |
 | Profile | Goals, experience, equipment, days and minutes | yes | — | — | — | context | routine | supported |
 | Profile | Change goals, goal weight, experience, equipment, movement limits or exercises to avoid | yes | yes | yes | yes | tool:profile | confirm | supported |
 | Preferences | Coach memory notes | yes | — | — | — | read:memory | routine | supported |
@@ -77,11 +77,9 @@ Generated from `public/coach-capabilities.js` by `node test/coach-capabilities.t
 | Equipment | Equipment available today / at a named gym | yes | yes | yes | yes | tool:gym | confirm | supported |
 | Equipment | Record an equipment weight limit for today's workout or one saved gym, with ways to keep training around it | yes | yes | yes | yes | tool:gym | confirm | supported |
 | Fitness tests | Fitness test attempts and readings | yes | — | — | — | read:tests | routine | supported |
-| Fitness tests | Record a fitness test attempt | — | — | — | — | ui | routine | partial (protocol confirmation stays on the Fitness test screen) |
+| Fitness tests | Create custom fitness tests, record test attempts, and manage test goals | yes | yes | yes | — | tool:profile | routine | supported |
 | App help | Explain how to use a BeyondRep feature and link to its screen (verified Learning Center guides) | yes | — | — | — | read:help | routine | supported (typed "how do I…" questions are answered on the device; voice and Watch Coach read them through beyondrep_read {kind:"help"}) |
 
 ## Gaps to close
 
 - **Daily calorie and macro targets** (partial): Coach sets and uses them; not yet shown on the Nutrition screen (Dot's area)
-- **Sleep, soreness and readiness adjustments for today** (partial): adjusts today; no stored readiness log
-- **Record a fitness test attempt** (partial): protocol confirmation stays on the Fitness test screen

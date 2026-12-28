@@ -71,7 +71,7 @@
     C("body.edit", "Body", "Log, correct or remove any body measurement on any day (weight, body fat, waist, chest, arms, neck, hips, thighs, calves)", {read:true, write:true, verify:true, undo:true, via:"tool:body", risk:"confirm", example:"my waist last Monday was 34 inches, not 36"}),
     C("body.log", "Body", "Log weight, waist or body fat", {write:true, verify:true, undo:true, via:"tool:body", risk:"confirm", example:"I weighed 212 pounds today"}),
     C("program.travel", "Program", "Plan around a trip: hotel versions of planned workouts, a pause, or keep the plan", {read:true, write:true, verify:true, via:"tool:schedule", risk:"confirm", example:"I'm at a hotel for 3 days"}),
-    C("recovery.checkin", "Recovery", "Sleep, soreness and readiness adjustments for today", {read:true, write:true, verify:true, undo:true, via:"change+tool:schedule", status:"partial", example:"I barely slept, go easy today", note:"adjusts today; no stored readiness log"}),
+    C("recovery.checkin", "Recovery", "Sleep, soreness and readiness adjustments for today and check-in history", {read:true, write:true, verify:true, undo:true, via:"tool:body+tool:schedule", example:"I barely slept, go easy today", note:"stores check-in history for longitudinal recovery reasoning"}),
     // Profile, memory, preferences
     C("profile.view", "Profile", "Goals, experience, equipment, days and minutes", {read:true, via:"context"}),
     C("profile.edit", "Profile", "Change goals, goal weight, experience, equipment, movement limits or exercises to avoid", {read:true, write:true, verify:true, undo:true, via:"tool:profile", risk:"confirm", example:"my main goal is fat loss now"}),
@@ -95,7 +95,7 @@
     C("gym.today", "Equipment", "Equipment available today / at a named gym", {read:true, write:true, verify:true, undo:true, via:"tool:gym", risk:"confirm", example:"I only have dumbbells today"}),
     C("gym.equipment_limit", "Equipment", "Record an equipment weight limit for today's workout or one saved gym, with ways to keep training around it", {read:true, write:true, verify:true, undo:true, via:"tool:gym", risk:"confirm", example:"my leg press only goes up to 300 lb"}),
     C("tests.view", "Fitness tests", "Fitness test attempts and readings", {read:true, via:"read:tests"}),
-    C("tests.log", "Fitness tests", "Record a fitness test attempt", {via:"ui", status:"partial", note:"protocol confirmation stays on the Fitness test screen"}),
+    C("tests.log", "Fitness tests", "Create custom fitness tests, record test attempts, and manage test goals", {read:true, write:true, verify:true, via:"tool:profile", example:"log 45 push-ups for my fitness test"}),
     // Using the app itself
     C("help.app", "App help", "Explain how to use a BeyondRep feature and link to its screen (verified Learning Center guides)", {read:true, via:"read:help", example:"how do I scan my meal?", note:"typed \"how do I…\" questions are answered on the device; voice and Watch Coach read them through beyondrep_read {kind:\"help\"}"}),
   ];
@@ -108,8 +108,12 @@
     plan:"the plan's coming days: {\"days\":14}",
     memory:"Coach memory notes: {}",
     settings:"current app settings: {}",
-    reminders:"workout reminder settings: {}",
-    tests:"fitness test attempts and readings: {}",
+    reminders:"workout reminder settings and presets: {}",
+    tests:"fitness test attempts, readings, and goals (filterable by testId/name/startDate/endDate): {}",
+    records:"all-time PRs across logged exercises (filterable by exercise/startDate/endDate): {}",
+    hydration:"multi-day hydration history, average intake, and target hit rate: {\"days\":30}",
+    fasting:"active fast and historical fasting log: {}",
+    programs:"all saved and archived training programs with session counts, volume, and revisions: {}",
     help:"BeyondRep's own guide for using a feature (steps, where it is, what isn't available yet); use it for any question about how the app works and describe only what it returns: {\"query\":\"how do I turn on the wake phrase\"}",
   };
   function prompt() {

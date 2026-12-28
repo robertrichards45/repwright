@@ -18,7 +18,7 @@ window.RWLiveCoach = (() => {
   const carried = {turns:[], at:0};
 
   function open({sheet, closeSheet, context, style, voice, intensity, adult, voiceSetting, passcode, unavailable, deviceAccessEnabled=false, deviceAccessRequired=false, getLiveStartBlock = null, refreshForegroundHealth = null, emergencyPaused = null, refreshEmergencyPause = null, explicitStartOnly = false, previewOnly = false,
-    previewAvailable = true, replyAudioAvailable = previewAvailable, changeTurn = null, onUnifiedTool = null, onEnd = null, deviceRoutineReadback = false, allowDeviceFallback = false, speechTurn, commandTurn, pairedReadback, savedPortionForm, typedAssistanceForm, typedRestFollowing, typedTimedSet, typedNumberedSide, typedSetRest, typedNamedSwap, pendingCommand, feedback, lastSetFeedback, setCapture, onTranscript = null, traceEvent, onRealtimeTurn, onDeviceCheckIn = !!speechTurn, native, onSelection, onDispose, onAudioReleased, onVoiceStarting, autoStart = false, wakeStart = false, trailingCommand = null, wakeOrdinarySet, wakeShortcutAllowed, scopedFeedbackPeerMute, mayStart = () => true, onVoiceConsent, useText, planReview, coachName = "Coach"}) {
+    previewAvailable = true, replyAudioAvailable = previewAvailable, changeTurn = null, onUnifiedTool = null, checkClaimedChange = null, autoReconnect = false, onEnd = null, deviceRoutineReadback = false, allowDeviceFallback = false, speechTurn, commandTurn, pairedReadback, savedPortionForm, typedAssistanceForm, typedRestFollowing, typedTimedSet, typedNumberedSide, typedSetRest, typedNamedSwap, pendingCommand, feedback, lastSetFeedback, setCapture, onTranscript = null, traceEvent, onRealtimeTurn, onDeviceCheckIn = !!speechTurn, native, onSelection, onDispose, onAudioReleased, onVoiceStarting, autoStart = false, wakeStart = false, trailingCommand = null, wakeOrdinarySet, wakeShortcutAllowed, scopedFeedbackPeerMute, mayStart = () => true, onVoiceConsent, useText, planReview, coachName = "Coach"}) {
     const catalog = window.RWGuided;
     const styles = catalog?.styleLabels || window.RWPersonalities?.labels || {motivational:"Motivational"};
     const voices = catalog?.voices || ["marin","cedar","coral","verse","sage"];
@@ -906,11 +906,25 @@ window.RWLiveCoach = (() => {
       try { result = await changeTurn(yes ? "yes" : "no", {confirm:true}); } catch { result = null; }
       deciding = false;
       if (call === current) {
+        if (result?.pending !== true) current.pendingToolReview = false;
+        if (!yes && current.actionQueue) {
+          // Parity with typed Coach: cancelling a pending review cancels remaining queued mutations.
+          const qItems = Array.isArray(current.actionQueue.items) ? current.actionQueue.items : (Array.isArray(current.actionQueue) ? current.actionQueue : null);
+          if (qItems) {
+            const kept = qItems.filter(item => isReadOnlyVoiceTool(item?.data?.name));
+            if (Array.isArray(current.actionQueue.items)) current.actionQueue.items = kept;
+            else current.actionQueue.splice(0, current.actionQueue.length, ...kept);
+          }
+        }
         status.textContent = result?.text || "I couldn’t apply that. Nothing changed.";
         // Tell the voice model what happened on screen, without making it speak over the athlete.
         try { current.events?.send(JSON.stringify({type:"conversation.item.create", item:{type:"message", role:"user",
           content:[{type:"input_text", text:`(App note, not the athlete speaking) The athlete tapped ${yes ? "Confirm" : "Cancel"} on the proposed change. Result: ${status.textContent}`.slice(0,600)}]}})); } catch {}
         remember("assistant", status.textContent);
+        // Resume any queued follow-up steps immediately after on-screen Confirm (parity with spoken confirm).
+        if (yes && !current.pendingToolReview && !current.actionsDraining && !current.inputSpeech && !current.awaitingSpeech) {
+          void drainChangeTools(current);
+        }
       }
       controls();
     }
@@ -1217,6 +1231,11 @@ window.RWLiveCoach = (() => {
         else if(data.name==="beyondrep_latest_set"&&setCapture?.latest&&args&&typeof args==="object"&&!Array.isArray(args)&&Object.keys(args).length===0)result=await setCapture.latest();
         else if(onUnifiedTool&&/^beyondrep_[a-z_]+$/.test(data.name)&&!["beyondrep_change","beyondrep_confirm","beyondrep_command"].includes(data.name)){
           result=await onUnifiedTool(data.name,args||{},{voice:true,heard:data.name==="beyondrep_set"?await heardWords():""});
+          if(!isReadOnlyVoiceTool(data.name)){
+            current.turnMutatedResponseIds ||= new Set();
+            if(data.response_id)current.turnMutatedResponseIds.add(data.response_id);
+            current.lastToolExecutedAt = Date.now();
+          }
           // Screen-owned flows like beyondrep_problem_report are submitted/closed in the report sheet rather than via beyondrep_confirm, so never lock the voice tool queue on them.
           if(valid()&&result?.pending&&data.name!=="beyondrep_problem_report"&&result?.screenOwned!==true){current.proposalSource=source;current.pendingToolReview=true;}
           else if(valid()&&result?.saved===true)current.pendingToolReview=false;
@@ -1227,8 +1246,22 @@ window.RWLiveCoach = (() => {
           if(confirming&&sameProposal)
             result={text:"Nothing was saved. Wait for a new answer to the review.",pending:true};
           else result=await changeTurn(words,{confirm:confirming});
+          current.turnMutatedResponseIds ||= new Set();
+          if(data.response_id)current.turnMutatedResponseIds.add(data.response_id);
+          current.lastToolExecutedAt = Date.now();
           if(!confirming&&valid()&&result?.pending)current.proposalSource=source;
-          if(confirming&&result?.pending!==true)current.pendingToolReview=false;
+          if(confirming&&result?.pending!==true){
+            current.pendingToolReview=false;
+            // Parity with typed Coach: if user declined/cancelled a pending review, drop remaining queued mutations.
+            if(result?.saved!==true&&current.actionQueue){
+              const qItems=Array.isArray(current.actionQueue.items)?current.actionQueue.items:(Array.isArray(current.actionQueue)?current.actionQueue:null);
+              if(qItems){
+                const kept=qItems.filter(item=>isReadOnlyVoiceTool(item?.data?.name));
+                if(Array.isArray(current.actionQueue.items))current.actionQueue.items=kept;
+                else current.actionQueue.splice(0,current.actionQueue.length,...kept);
+              }
+            }
+          }
           else if(!confirming)current.pendingToolReview=result?.pending===true;
         }
       } catch { result = null; }
@@ -1238,8 +1271,27 @@ window.RWLiveCoach = (() => {
         const actionStatus=result?.saved===true?"saved and verified":result?.pending===true?"review offered":result?"not saved":"result unverified";
         try{traceEvent?.("Coach tool",actionStatus,request,result?.text||"No result was verified.");}catch{}
       }
-      const output = result ? {say:result.text, ...(typeof result.ok === "boolean" ? {ok:result.ok} : {}), saved:result.saved === true, awaitingAnswer:result.pending === true || result.question === true || result.needsInput === true}
-        : {say:"I couldn’t check that against your records. Ask me again or type it in Coach.", saved:false};
+      const isUnifiedCall = !["beyondrep_change", "beyondrep_confirm", "beyondrep_review_set", "beyondrep_latest_set", "beyondrep_review_feedback"].includes(data.name);
+      const output = result
+        ? {
+            say: result.text,
+            ...(typeof result.ok === "boolean" ? {ok:result.ok} : {}),
+            saved: result.saved === true,
+            awaitingAnswer:result.pending === true || result.question === true || result.needsInput === true,
+            ...(isUnifiedCall && result.verified !== undefined ? { verified: result.verified === true } : {}),
+            ...(isUnifiedCall && result.data !== undefined ? { data: result.data } : {}),
+            ...(isUnifiedCall && Array.isArray(result.results) ? { results: result.results } : {}),
+            ...(isUnifiedCall && result.errorCode ? { errorCode: result.errorCode } : {}),
+            ...(isUnifiedCall && result.recoverable ? { recoverable: true } : {}),
+            ...(isUnifiedCall && result.hint ? { hint: result.hint } : {}),
+            ...(isUnifiedCall && result.remainingCount ? { remainingCount: result.remainingCount } : {}),
+            ...(isUnifiedCall && result.batchId ? { batchId: result.batchId } : {}),
+          }
+        : {
+            say: "I couldn’t check that against your records. Ask me again or type it in Coach.",
+            saved: false,
+            ...(isUnifiedCall ? { ok: false, errorCode: "EXECUTION_ERROR", recoverable: true } : {}),
+          };
       try {
         if (ledger) ledger.finish(data.call_id, output);
         current.events.send(JSON.stringify({type:"conversation.item.create", item:{type:"function_call_output", call_id:data.call_id, output:JSON.stringify(output)}}));
@@ -1337,7 +1389,7 @@ window.RWLiveCoach = (() => {
       }
     }
 
-    async function connect(explicitConsent=false, rolloverCount=0) {
+    async function connect(explicitConsent=false, rolloverCount=0, autoReconnectCount=0) {
       if (call || speech || liveStartBlocked() || locallyMuted || previewOnly || !mayStart() || document.hidden || !dialog.isConnected) return;
       if(navigator.onLine === false) {
         status.textContent = "You’re offline. Use the local workout controls, or tap Start when you’re back online.";
@@ -1356,6 +1408,7 @@ window.RWLiveCoach = (() => {
         ledger:VG?.ToolCallLedger ? new VG.ToolCallLedger() : null,
         queueRejected:0,maxActionQueue:0,
         rolloverCount,
+        autoReconnectCount,
         interruption:0,requiresRememberedLive:!explicitConsent};
       try{window.RWCoachAudioSession?.shared?.acquire?.("live_voice","live_voice",{duck:false,force:true});}catch{}
       const online = () => restoreConnection(current);
@@ -1447,18 +1500,33 @@ window.RWLiveCoach = (() => {
           audio.srcObject = streams[0] || new MediaStream([track]);
           void play(current);
         };
+        const tryAutoReconnect = (reason, fallbackMsg) => {
+          const attempts = current.autoReconnectCount || 0;
+          const canAuto = autoReconnect === true && current.connected && attempts < 2 && !current.muted && !liveStartBlocked() && mayStart() && !document.hidden && dialog.isConnected && navigator.onLine !== false;
+          if (!canAuto) {
+            stop(fallbackMsg, reason);
+            return;
+          }
+          try { window.RWDiagRecord?.("live.disconnected", { op: "live-coach.reconnect", cause: reason, attempt: attempts + 1 }); } catch {}
+          stop("Voice connection interrupted — trying to reconnect automatically…", "rollover");
+          setTimeout(() => {
+            if (!call && dialog.isConnected && !document.hidden && navigator.onLine !== false && !liveStartBlocked() && mayStart()) {
+              void connect(true, current.rolloverCount || 0, attempts + 1);
+            }
+          }, 900 * (attempts + 1));
+        };
         peer.onconnectionstatechange = () => {
           if (call !== current) return;
           current.connectionState=peer.connectionState;
           if (peer.connectionState === "failed" || peer.connectionState === "closed") {
-            stop("The voice connection dropped. Tap Start to reconnect. Repeat anything Coach didn’t answer.", "peer-failed");
+            tryAutoReconnect("peer-failed", "The voice connection dropped. Tap Start to reconnect. Repeat anything Coach didn’t answer.");
             return;
           }
           if (peer.connectionState === "disconnected") { current.stage="peer-disconnected"; interrupt(current); }
           else restoreConnection(current);
         };
         events.onclose = () => {
-          if (call === current) stop("The voice connection closed. Tap Start to reconnect. Repeat anything Coach didn’t answer.", "channel-closed");
+          if (call === current) tryAutoReconnect("channel-closed", "The voice connection closed. Tap Start to reconnect. Repeat anything Coach didn’t answer.");
         };
         events.onopen = () => {
           if (call !== current) return;
@@ -1639,6 +1707,27 @@ window.RWLiveCoach = (() => {
               if(key&&current.seenOutputTranscripts.has(key))break;
               if(key){current.seenOutputTranscripts.add(key);if(current.seenOutputTranscripts.size>100)current.seenOutputTranscripts.delete(current.seenOutputTranscripts.values().next().value);}
               if(typeof data.transcript === "string" && (!current.outputTranscript || current.outputTranscript.length < data.transcript.length))current.outputTranscript=data.transcript;
+              const transcriptText = String(data.transcript || "");
+              // Voice parity with typed COACH_CLAIMED_CHANGE: if Coach verbally claimed a save/change without
+              // invoking any mutating tool during this response, trigger one bounded corrective round.
+              const respId = data.response_id || "";
+              const hadTool = Boolean((respId && current.turnMutatedResponseIds?.has(respId)) || (current.lastToolExecutedAt && Date.now() - current.lastToolExecutedAt < 8000) || current.actionsDraining || current.actionQueue?.length);
+              current.claimedChangeRetries ||= new Set();
+              if (!hadTool && transcriptText && typeof checkClaimedChange === "function" && checkClaimedChange(transcriptText) && (!respId || !current.claimedChangeRetries.has(respId))) {
+                if (respId) current.claimedChangeRetries.add(respId);
+                try { window.RWDiagRecord?.("coach.claimed_change_unexecuted", { op: "live-coach.hallucination-guard", outcome: "recovering", class: "confirmed" }); } catch {}
+                try {
+                  current.events?.send(JSON.stringify({
+                    type: "conversation.item.create",
+                    item: {
+                      type: "message",
+                      role: "user",
+                      content: [{ type: "input_text", text: "(App verification check, not the athlete) You stated a change was saved or updated, but no BeyondRep tool was called. Call the matching beyondrep_* tool right now to actually make the change, or tell the athlete clearly that nothing was saved yet." }],
+                    },
+                  }));
+                  current.events?.send(JSON.stringify({ type: "response.create" }));
+                } catch {}
+              }
               actualRealtimeTurn("assistant",data.transcript);
               remember("assistant", data.transcript); saveTranscript("assistant",data.transcript,data.response_id); break;
             }
@@ -1686,12 +1775,15 @@ window.RWLiveCoach = (() => {
         }
         const memoryScope=window.RWMemoryClient?.getState?.().ownerScope;
         if(memoryScope==="locked"){stop("Coach memory is locked. Sign in again.","paused");return;}
+        const baseCtx = typeof context === "function" ? context() : context;
+        const pendingItem = typeof pendingCommand === "function" ? pendingCommand() : null;
+        const pendingNote = pendingItem?.title ? `\n[Pending review card awaiting confirmation: ${pendingItem.title}]` : "";
         const response = await fetch("/api/live-coach", {
           method:"POST",
           headers:{"content-type":"application/json", "x-rw-pass":passcode, "x-rw-provider":"openai",...(memoryScope ? {"x-rw-memory-scope":memoryScope} : {})},
           signal:current.abort.signal,
-          body:JSON.stringify({sdp:peer.localDescription.sdp, context:typeof context === "function" ? context() : context, greet:current.greet && !history.length,
-            ...(history.some(t => t.content) ? {recent:history.filter(t => t.content).map(({role, content}) => ({role, content})).slice(-10)} : {}), ...(changeTurn ? {changes:true} : {}), ...(onUnifiedTool ? {unifiedTools:true} : {}), ...(setCapture ? {setCapture:true} : {}), ...selected}),
+          body:JSON.stringify({sdp:peer.localDescription.sdp, context:typeof baseCtx === "string" ? baseCtx + pendingNote : baseCtx, greet:current.greet && !history.length,
+            ...(history.some(t => t.content) ? {recent:history.filter(t => t.content).map(({role, content}) => ({role, content})).slice(-16)} : {}), ...(changeTurn ? {changes:true} : {}), ...(onUnifiedTool ? {unifiedTools:true} : {}), ...(setCapture ? {setCapture:true} : {}), ...selected}),
         });
         if (!response.ok) {
           const failure = await response.json().catch(() => ({}));
