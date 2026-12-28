@@ -166,7 +166,7 @@ test("music keeps playing: the wake microphone rarely restarts and other apps' m
 
 test("rest is over: Coach's voice is the rest notification's sound, played in-app when open (owner request 2026-12-22)", () => {
   const app = fs.readFileSync(path.join(root, "mobile/App.tsx"), "utf8");
-  assert.match(app, /renderCoachSound\(restLine\(title\), `coach-rest-\$\{at\}`\)/, "each rest renders Coach's line");
+  assert.match(app, /renderCoachSound\(restLine\(title\), `coach-rest-\$\{at\}-\$\{generation\}`, speechBudget\)/, "each rest renders its own generation of Coach's line");
   assert.match(app, /data: coachSound \? \{ kind: 'rest', coachSound \}/);
   assert.match(app, /data\?\.kind === 'rest' && typeof data\.coachSound === 'string' && AppState\.currentState === 'active'/);
   assert.match(app, /shouldPlaySound: false/, "open app: Coach plays it instead of the notification sound, no double");

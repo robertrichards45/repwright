@@ -59,30 +59,79 @@ function restLine(title: string) {
 }
 
 let restNotificationId: string | null = null;
+let restGeneration = 0;
+// Serialize OS notification mutations only. Permission and speech preparation can be slow;
+// neither may block a cancel or let a superseded timer schedule a new notification.
+let restNotificationWork: Promise<void> = Promise.resolve();
+function queueRestNotification<T>(fn: () => Promise<T>): Promise<T> {
+  const work = restNotificationWork.then(fn);
+  restNotificationWork = work.then(() => {}, () => {});
+  return work;
+}
+async function clearRestNotification(): Promise<boolean> {
+  if (!restNotificationId) return true;
+  try {
+    await Notifications.cancelScheduledNotificationAsync(restNotificationId);
+    restNotificationId = null;
+    return true;
+  } catch { return false; } // Retain the ID for the next cancel/retry.
+}
 type RestVoice = { at: number; voice: boolean };
 async function scheduleRest(seconds: number, title: string, voice = false): Promise<RestVoice | null> {
-  await cancelRest();
-  const perm = await Notifications.getPermissionsAsync();
-  let ok = perm.granted;
-  if (!ok && perm.canAskAgain) ok = (await Notifications.requestPermissionsAsync()).granted;
-  if (!ok || seconds < 3) return null;
+  const generation = ++restGeneration;
   const at = Date.now() + Math.round(seconds) * 1000;
-  // Coach's voice as the notification sound (owner request 2026-12-22): it plays over music, which iPhone lowers
-  // and then brings back, also with the screen locked. If it can't be made in time, the usual alert sound plays.
-  const coachSound = voice ? await renderCoachSound(restLine(title), `coach-rest-${at}`) : null;
-  const sound = coachSound ? coachSound.split('/').pop() ?? true : true;
-  restNotificationId = await Notifications.scheduleNotificationAsync({
-    content: { title: "Rest's over", body: title ? `Next set: ${title}` : 'Time for your next set.', sound,
-      data: coachSound ? { kind: 'rest', coachSound } : { kind: 'rest' } },
-    trigger: { type: Notifications.SchedulableTriggerInputTypes.TIME_INTERVAL, seconds: Math.max(1, Math.round((at - Date.now()) / 1000)) },
-  });
-  return { at, voice: !!coachSound };
+  const current = () => generation === restGeneration;
+  try {
+    if (!(await queueRestNotification(clearRestNotification)) || !current() ||
+        !Number.isFinite(at) || seconds < 3 || at <= Date.now()) return null;
+    const perm = await Notifications.getPermissionsAsync();
+    if (!current() || at <= Date.now()) return null;
+    let ok = perm.granted;
+    if (!ok && perm.canAskAgain) ok = (await Notifications.requestPermissionsAsync()).granted;
+    if (!ok || !current() || at - Date.now() < 1000) return null;
+    // Coach's voice as the notification sound (owner request 2026-12-22). Use the original
+    // deadline, not a new countdown after permission or speech generation returns.
+    let coachSound: string | null = null;
+    const speechBudget = Math.min(2500, at - Date.now() - 1500);
+    // Keep time to register an ordinary notification if speech cannot be ready.
+    if (voice && speechBudget >= 500) try {
+      coachSound = await renderCoachSound(restLine(title), `coach-rest-${at}-${generation}`, speechBudget);
+    } catch {}
+    const sound = coachSound ? coachSound.split('/').pop() ?? true : true;
+    return await queueRestNotification(async () => {
+      if (!current() || at - Date.now() < 1000) return null;
+      restNotificationId = await Notifications.scheduleNotificationAsync({
+        content: { title: "Rest's over", body: title ? `Next set: ${title}` : 'Time for your next set.', sound,
+          data: coachSound ? { kind: 'rest', coachSound } : { kind: 'rest' } },
+        trigger: { type: Notifications.SchedulableTriggerInputTypes.TIME_INTERVAL, seconds: Math.max(1, Math.round((at - Date.now()) / 1000)) },
+      });
+      if (!current()) {
+        // The OS completed an old scheduling request after cancel/restart. Remove
+        // that exact notification before any later request can mutate the OS schedule.
+        await clearRestNotification();
+        return null;
+      }
+      return { at, voice: !!coachSound };
+    });
+  } catch { return null; }
 }
 // Workout reminders as phone notifications, so they arrive when BeyondRep is closed. The web app sends the
 // next two weeks of reminder times whenever the schedule changes; earlier reminders are replaced, never doubled.
 const REMINDER_PREFIX = 'workout-reminder-';
 type ReminderResult = { ok: boolean; count: number; cause?: string };
-async function scheduleWorkoutReminders(items: unknown): Promise<ReminderResult> {
+let reminderGeneration = 0;
+let reminderNotificationWork: Promise<void> = Promise.resolve();
+function scheduleWorkoutReminders(items: unknown): Promise<ReminderResult> {
+  const generation = ++reminderGeneration;
+  // A newer settings sync must win, even if an older OS schedule operation resolves late.
+  // Skip work that has already been superseded before it reaches the OS.
+  const work = reminderNotificationWork.then((): Promise<ReminderResult> =>
+    generation === reminderGeneration ? replaceWorkoutReminders(items) :
+      Promise.resolve({ ok: false, count: 0, cause: 'superseded' }));
+  reminderNotificationWork = work.then(() => {}, () => {});
+  return work;
+}
+async function replaceWorkoutReminders(items: unknown): Promise<ReminderResult> {
   if (!Array.isArray(items)) return { ok: false, count: 0, cause: 'invalid' };
   const now = Date.now();
   const clean = items.slice(0, 20).flatMap(item => {
@@ -94,13 +143,21 @@ async function scheduleWorkoutReminders(items: unknown): Promise<ReminderResult>
   });
   try {
     const scheduled = await Notifications.getAllScheduledNotificationsAsync();
-    for (const n of scheduled) if (n.identifier.startsWith(REMINDER_PREFIX)) await Notifications.cancelScheduledNotificationAsync(n.identifier);
-  } catch { /* nothing scheduled yet */ }
+    let cleared = true;
+    for (const n of scheduled) if (n.identifier.startsWith(REMINDER_PREFIX)) {
+      try { await Notifications.cancelScheduledNotificationAsync(n.identifier); }
+      catch { cleared = false; }
+    }
+    // Never report a disabled/replaced schedule when old notifications could remain.
+    if (!cleared) return { ok: false, count: 0, cause: 'cancel-failed' };
+  } catch { return { ok: false, count: 0, cause: 'inventory-failed' }; }
   if (!clean.length) return { ok: true, count: 0 };
-  const perm = await Notifications.getPermissionsAsync();
-  let ok = perm.granted;
-  if (!ok && perm.canAskAgain) ok = (await Notifications.requestPermissionsAsync()).granted;
-  if (!ok) return { ok: false, count: 0, cause: 'notifications-denied' };
+  try {
+    const perm = await Notifications.getPermissionsAsync();
+    let ok = perm.granted;
+    if (!ok && perm.canAskAgain) ok = (await Notifications.requestPermissionsAsync()).granted;
+    if (!ok) return { ok: false, count: 0, cause: 'notifications-denied' };
+  } catch { return { ok: false, count: 0, cause: 'permission-check-failed' }; }
   let count = 0;
   for (const r of clean) {
     try {
@@ -136,7 +193,8 @@ async function nativeStatus() {
   };
 }
 async function cancelRest() {
-  if (restNotificationId) { try { await Notifications.cancelScheduledNotificationAsync(restNotificationId); } catch {} restNotificationId = null; }
+  ++restGeneration;
+  await queueRestNotification(clearRestNotification);
 }
 
 // react-native-webview's class typings don't line up with React 19.3's; runtime is unaffected.
@@ -544,14 +602,22 @@ export default function App() {
           break;
         case 'restStart': {
           // Tells the web app whether Coach's voice will announce the end of this rest, so it doesn't also chime.
-          const rest = await scheduleRest(Number(m.seconds) || 0, String(m.title || ''), m.voice === true);
-          if (ready.current) emitGuided('rw-rest-voice', rest ?? { at: 0, voice: false });
+          const pending = scheduleRest(Number(m.seconds) || 0, String(m.title || ''), m.voice === true);
+          const generation = restGeneration;
+          const rest = await pending;
+          if (ready.current && generation === restGeneration) emitGuided('rw-rest-voice', rest ?? { at: 0, voice: false });
           break;
         }
         case 'restCancel': await cancelRest(); break;
-        case 'workoutReminders':
-          if (e.nativeEvent.url?.split('#')[0] === APP_URL) emitGuided('rw-native-result', { op: 'reminders.schedule', ...(await scheduleWorkoutReminders(m.items)) });
+        case 'workoutReminders': {
+          if (e.nativeEvent.url?.split('#')[0] === APP_URL) {
+            const pending = scheduleWorkoutReminders(m.items);
+            const generation = reminderGeneration;
+            const result = await pending;
+            if (ready.current && generation === reminderGeneration) emitGuided('rw-native-result', { op: 'reminders.schedule', ...result });
+          }
           break;
+        }
         case 'watchCoachVoiceClear':
           if (WATCH && e.nativeEvent.url?.split('#')[0] === APP_URL) clearWatchCoachVoice();
           break;
