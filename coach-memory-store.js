@@ -48,6 +48,15 @@ function verifyPassword(password, salt, expectedHex) {
   return actual.length === expected.length && timingSafeEqual(actual, expected);
 }
 
+// Recovery codes: 80 random bits, no look-alike characters (0/O, 1/I/L, U). Stored only as a hash.
+const RECOVERY_ALPHABET = "23456789ABCDEFGHJKMNPQRSTVWXYZ";
+function newRecoveryCode() {
+  let out = "";
+  while (out.length < 17) for (const byte of randomBytes(32)) if (byte < 240 && out.length < 17) out += RECOVERY_ALPHABET[byte % 30];
+  return `${out.slice(0, 5)}-${out.slice(5, 9)}-${out.slice(9, 13)}-${out.slice(13)}`;
+}
+const recoveryHash = (accountId, code) => sha256(`recovery:${accountId}:${String(code || "").toUpperCase().replace(/[^A-Z0-9]/g, "")}`);
+
 function readCookie(headers, name) {
   const cookies = String(headers?.cookie || "").split(";").map(p => p.trim());
   const hits = cookies.filter(p => p.startsWith(name + "="));
@@ -115,6 +124,13 @@ function createCoachMemoryStore(dbFile, { publicDir, now = Date.now, warn = () =
     CREATE TABLE IF NOT EXISTS apple_accounts (
       apple_sub TEXT PRIMARY KEY,
       account_id TEXT NOT NULL,
+      created_at INTEGER NOT NULL,
+      FOREIGN KEY (account_id) REFERENCES accounts(id) ON DELETE CASCADE
+    ) STRICT;
+
+    CREATE TABLE IF NOT EXISTS recovery_codes (
+      account_id TEXT PRIMARY KEY,
+      code_hash TEXT NOT NULL,
       created_at INTEGER NOT NULL,
       FOREIGN KEY (account_id) REFERENCES accounts(id) ON DELETE CASCADE
     ) STRICT;
@@ -428,6 +444,29 @@ function createCoachMemoryStore(dbFile, { publicDir, now = Date.now, warn = () =
       return { ok: false, error: "Invalid email or password." };
     }
     return { ok: true, account: { id: row.id, email: row.email_norm, displayName: row.display_name, createdAt: row.created_at } };
+  }
+
+  // One working recovery code per account; making a new one ends the old one. The plain code is returned once.
+  function issueRecoveryCode(accountId) {
+    const code = newRecoveryCode();
+    db.prepare("INSERT OR REPLACE INTO recovery_codes (account_id, code_hash, created_at) VALUES (?, ?, ?)").run(accountId, recoveryHash(accountId, code), now());
+    return code;
+  }
+
+  // Forgotten password: email + recovery code. Signs out every device, and the used code stops working.
+  function resetPasswordWithCode({ email, code, password }) {
+    const wrong = { ok: false, error: "That email and recovery code don't match." };
+    if (typeof password !== "string" || password.length < 8 || password.length > 200) return { ok: false, invalid: true, error: "Password must be at least 8 characters." };
+    if (!validEmail(email) || typeof code !== "string" || code.length > 60) return wrong;
+    const row = db.prepare("SELECT a.id, a.email_norm, a.display_name, a.created_at, r.code_hash FROM accounts a LEFT JOIN recovery_codes r ON r.account_id = a.id WHERE a.email_norm = ?").get(email.trim().toLowerCase());
+    const expected = Buffer.from(row?.code_hash || sha256(randomToken()), "hex"), actual = Buffer.from(recoveryHash(row?.id || "none", code), "hex");
+    if (!timingSafeEqual(actual, expected) || !row) return wrong;
+    const { salt, hash } = hashPassword(password);
+    return withTx(() => {
+      db.prepare("UPDATE accounts SET password_hash = ?, password_salt = ?, updated_at = ? WHERE id = ?").run(hash, salt, now(), row.id);
+      db.prepare("DELETE FROM sessions WHERE account_id = ?").run(row.id);
+      return { ok: true, account: { id: row.id, email: row.email_norm, displayName: row.display_name, createdAt: row.created_at }, recoveryCode: issueRecoveryCode(row.id) };
+    });
   }
 
   // Sign in with Apple (already verified by apple-identity.js): the account linked to this Apple ID, else the account
@@ -899,6 +938,8 @@ function createCoachMemoryStore(dbFile, { publicDir, now = Date.now, warn = () =
     registerAccount,
     accountForApple,
     authenticateAccount,
+    issueRecoveryCode,
+    resetPasswordWithCode,
     createSession,
     getSessionAccount,
     destroySession,

@@ -618,3 +618,8 @@ Owner decision: no new phrase-dependent conversational routing. Read [NATURAL_LA
 ## 2026-12-23 — Claude: plan changes (yearly plans, free Coach taste, Elite = live voice, live voice cap)
 - Owner-approved plans: Pro $9.99/mo or $59.99/yr (7-day trial set on the App Store product), Elite $19.99/mo or $119.99/yr. `public/subscriptions.js` copy and the Subscription screen (yearly buttons first) updated; product IDs already existed in `subscription-verifier.js` and `mobile/storekit-native.ts`.
 - New `plan-limits.js` (server): Essential gets 5 Coach messages a week (`/api/ai` task coach, `/api/watch-coach`); live voice (`/api/live-coach`) is Elite only, 60 sessions a month. Checked before the AI request is admitted (HTTP 402 with a plain message), counted only when the request was billed. **Enforced only with `RW_PURCHASES_OPEN=1`** — the free beta stays unlimited (owner decision 2026-12-22). The per-person monthly AI spending cap still applies on top. Usage file: `RW_PLAN_USAGE_FILE` or `plan-usage.json` in the diagnostics dir. Codex (backend): FYI; Dot (live voice): sessions are counted at start, the call itself is unchanged.
+
+## 2026-12-28 — Claude: password reset for email accounts (recovery code, no email service)
+- Creating an email account shows a one-time recovery code. "Forgot your password?" takes email + code + new password, signs out every device and issues a new code. Settings-side: What Coach knows about me → Account sync → Recovery code (asks for the password).
+- `recovery_codes` table (hash only, removed with the account). Eight wrong tries per email in 15 minutes; guessing codes never blocks normal sign-in.
+- Accounts made before this have no code until the person makes one. Apple-only accounts don't need one.

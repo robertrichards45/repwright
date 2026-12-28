@@ -15155,7 +15155,7 @@ VIEWS.coachmemory = () => {
     ["Movements to avoid", P.avoid]].filter(([,v]) => v);
   const syncCard = mc.serverEnabled ? `<div class="card stack"><div class="row between"><h3>Account sync</h3><span class="tag ${mc.account ? "ok" : ""}">${mc.account ? "Synced" : "On this device"}</span></div>
     ${mc.account ? `<p class="small mute" style="margin:0">Signed in as <b>${esc(mc.account.email)}</b>. Coach memories and conversation summaries stay isolated to your account and sync across devices, voice, and text.</p>
-      <div class="row"><button class="btn sm" data-act="memSync">Sync now</button><button class="btn sm ghost" data-act="memLogout">Sign out</button></div>`
+      <div class="row"><button class="btn sm" data-act="memSync">Sync now</button><button class="btn sm" data-act="memRecovery">Recovery code</button><button class="btn sm ghost" data-act="memLogout">Sign out</button></div>`
       : `<p class="small mute" style="margin:0">Sign in or create an account to keep Coach memory across devices and app reinstalls.</p>
       <div class="row"><button class="btn sm pri" data-act="memLogin">Sign in</button><button class="btn sm" data-act="memRegister">Create account</button></div>`}
     ${mc.syncError ? `<p class="small mute" style="margin:0">${esc(mc.syncError)}</p>` : ""}</div>` : "";
@@ -15265,13 +15265,44 @@ async function coachMemoryAction(act, b) {
       ? "Approve Sign in with Apple in the iPhone app to continue."
       : "Sign in with Apple is available in the installed iPhone app.");
   }
+  if (act === "memForgot") {
+    closeSheet();
+    const view = sheet(`<h3>Reset your password</h3><p class="small mute">Use the recovery code you saved when you made your account. If you use Sign in with Apple, you don’t need this.</p>
+      <label class="f">Email<input type="email" id="memResetEmail" autocomplete="email" required></label>
+      <label class="f">Recovery code<input type="text" id="memResetCode" autocomplete="off" autocapitalize="characters" spellcheck="false" maxlength="40" required></label>
+      <label class="f">New password<input type="password" id="memResetPass" autocomplete="new-password" minlength="8" required></label>
+      <div class="row"><button class="btn pri" id="memResetPwGo">Reset password</button><button class="btn" data-act="close">Cancel</button></div>
+      <p class="small mute">No code? <a href="/support" target="_blank" rel="noopener">Contact support</a>. Workouts on this phone aren’t affected.</p>`);
+    view.querySelector("#memResetPwGo").onclick = async e => {
+      e.target.disabled = true;
+      const r = await window.RWMemoryClient.resetPassword({email:view.querySelector("#memResetEmail").value, code:view.querySelector("#memResetCode").value, password:view.querySelector("#memResetPass").value});
+      if (!r.ok) { e.target.disabled = false; return toast(r.error); }
+      closeSheet(); render(); toast("Password changed. Other devices were signed out.");
+      if (r.recoveryCode) showRecoveryCode(r.recoveryCode);
+    };
+    return;
+  }
+  if (act === "memRecovery") {
+    const view = sheet(`<h3>Make a new recovery code</h3><p>It lets you back in if you forget your password. Your old code stops working.</p>
+      <label class="f">Your password<input type="password" id="memCodePass" autocomplete="current-password" required></label>
+      <div class="row"><button class="btn pri" id="memCodeGo">Make code</button><button class="btn" data-act="close">Cancel</button></div>
+      <p class="small mute">If you only use Sign in with Apple, you don’t have a password and don’t need a code.</p>`);
+    view.querySelector("#memCodeGo").onclick = async e => {
+      e.target.disabled = true;
+      const r = await window.RWMemoryClient.newRecoveryCode(view.querySelector("#memCodePass").value);
+      if (!r.ok) { e.target.disabled = false; return toast(r.error); }
+      closeSheet(); showRecoveryCode(r.recoveryCode);
+    };
+    return;
+  }
   if (act === "memLogin" || act === "memRegister") {
     const isReg = act === "memRegister";
     const view = sheet(`<h3>${isReg ? "Create account" : "Sign in"}</h3>
       ${isReg ? '<label class="f">Name<input type="text" id="memAcctName" maxlength="60" placeholder="Optional"></label>' : ""}
       <label class="f">Email<input type="email" id="memAcctEmail" autocomplete="email" required></label>
       <label class="f">Password<input type="password" id="memAcctPass" autocomplete="${isReg ? "new-password" : "current-password"}" minlength="8" required></label>
-      <div class="row"><button class="btn pri" id="memAcctGo">${isReg ? "Create & sync" : "Sign in"}</button><button class="btn" data-act="close">Cancel</button></div>`);
+      <div class="row"><button class="btn pri" id="memAcctGo">${isReg ? "Create & sync" : "Sign in"}</button><button class="btn" data-act="close">Cancel</button></div>
+      ${isReg ? "" : '<button class="btn sm ghost" data-act="memForgot">Forgot your password?</button>'}`);
     view.querySelector("#memAcctGo").onclick = async () => {
       const email = view.querySelector("#memAcctEmail").value;
       const password = view.querySelector("#memAcctPass").value;
@@ -15284,6 +15315,7 @@ async function coachMemoryAction(act, b) {
         await RWDB.put("kv", key, CHAT);
       }
       closeSheet(); render(); toast(isReg ? "Account created & memory synced" : "Signed in. Memory restored.");
+      if (isReg && r.recoveryCode) { showRecoveryCode(r.recoveryCode); return; }
       if (!isReg && !SESS.length) {
         const c = await window.RWCloudBackup?.refresh().catch(() => null), best = c?.backups?.[0];
         if (best && !document.querySelector("dialog[open], .sheet")) sheet(`<h3>Bring back your workouts?</h3><p>Your account has a cloud copy from ${esc(cloudWhen(best.at))} with ${plural(best.sessions, "workout")}. This phone has none yet.</p><div class="row"><a class="btn pri" href="#settings" data-act="close">Open Settings to restore</a><button class="btn" data-act="close">Not now</button></div>`);
@@ -15298,6 +15330,13 @@ async function coachMemoryAction(act, b) {
       <div class="row"><button class="btn pri" id="memResetGo">Forget</button><button class="btn" data-act="close">Cancel</button></div>`);
     view.querySelector("#memResetGo").onclick = async () => { if(coachChatKey()==="chat"){S.coachMemory = []; S.guidedLoads = {}; S.voiceRepPreferences = {}; await saveState();} try { await window.RWMemoryClient?.wipeAll?.(); } catch {} closeSheet(); render(); toast("Coach memory cleared"); };
   }
+}
+// Shown once: the server keeps only a hash, so it can't be looked up later.
+function showRecoveryCode(code) {
+  const view = sheet(`<h3>Save your recovery code</h3><p>If you forget your password, this code is how you get back in. Keep it somewhere safe, such as your password manager. We can’t show it again.</p>
+    <p id="memRecoveryCode" style="font:700 calc(20px * var(--ts,1))/1.4 ui-monospace,Menlo,monospace;letter-spacing:.04em;user-select:all;-webkit-user-select:all;text-align:center;overflow-wrap:anywhere">${esc(code)}</p>
+    <div class="row"><button class="btn" id="memCodeCopy">Copy code</button><button class="btn pri" data-act="close">I saved it</button></div>`);
+  view.querySelector("#memCodeCopy").onclick = () => { navigator.clipboard?.writeText(code).then(() => toast("Code copied."), () => toast("Couldn’t copy. Write it down instead.")); };
 }
 // RW-26.02/.03: More is grouped by what people come to do, and every screen has an entry point.
 const moreGroups = () => [
@@ -35323,7 +35362,7 @@ document.addEventListener("click", async e => {
     case "deviceWakeCancel": if(e.isTrusted)stopDeviceWakeCheck("Wake phrase check cancelled.");break;
     case "deviceToneCheck": if(e.isTrusted)await playDeviceToneCheck();break;
     case "statusCheck": await refreshHealth(); render(); break;
-    case "memDel": case "memEdit": case "memV2Del": case "memV2Edit": case "memConvDel": case "memSync": case "memLogout": case "memLogin": case "memLoginApple": case "memRegister": case "memLoadDel": case "memRepDel": case "memReset": await coachMemoryAction(a, b); break;
+    case "memDel": case "memEdit": case "memV2Del": case "memV2Edit": case "memConvDel": case "memSync": case "memLogout": case "memLogin": case "memLoginApple": case "memRegister": case "memForgot": case "memRecovery": case "memLoadDel": case "memRepDel": case "memReset": await coachMemoryAction(a, b); break;
     case "proactiveDismiss": S.proactiveDismissed = [...new Set([...(S.proactiveDismissed || []), b.dataset.id])].slice(-30); await saveState(); render(); toast("Recommendation dismissed"); break;
     case "startDay": if (ACTIVE) { go("train"); toast("Finish or discard your current workout first"); break; } startDay(+b.dataset.wk, +b.dataset.dow); break;
     case "importHeartRate": {

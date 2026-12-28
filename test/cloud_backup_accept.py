@@ -26,6 +26,10 @@ async def main():
         browser = await p.chromium.launch(executable_path=CHROMIUM)
         old = await phone(browser, errors)
         await sign(old, "Create account")
+        # The recovery code is shown once, right after the account is made.
+        code = await old.locator("#memRecoveryCode").inner_text(); assert len(code) == 20, code
+        if os.environ.get("SHOT2"): await old.screenshot(path=os.environ["SHOT2"])
+        await old.get_by_role("button", name="I saved it").click()
         card = old.locator("#cloudBackup")
         await expect(card).to_contain_text("Off on this phone.")
         # Nothing leaves the phone before the person turns it on.
@@ -61,7 +65,14 @@ async def main():
         assert "cloudBackup" not in await old.evaluate("fetch('/api/cloud-backup/'+RWCloudBackup.get().backups[0].id,{headers:{'x-rw-memory-scope':RWCloudBackup.get().scope}}).then(r=>r.text())")
 
         new = await phone(browser, errors)
-        await sign(new, "Sign in")
+        # Forgotten password on the new phone: the code opens the account with a new password.
+        await new.locator("#cloudBackup").get_by_role("button", name="Sign in", exact=True).click()
+        await new.get_by_role("button", name="Forgot your password?").click()
+        await new.locator("#memResetEmail").fill("lost-phone@example.com"); await new.locator("#memResetCode").fill(code); await new.locator("#memResetPass").fill("brand-new-pass-7")
+        await new.locator("#memResetPwGo").click()
+        await expect(new.locator("#memRecoveryCode")).not_to_have_text(code); await new.get_by_role("button", name="I saved it").click()
+        await new.evaluate("RWMemoryClient.logout()"); await new.locator("#cloudBackup").get_by_role("button", name="Sign in", exact=True).click()
+        await new.locator("#memAcctEmail").fill("lost-phone@example.com"); await new.locator("#memAcctPass").fill("brand-new-pass-7"); await new.locator("#memAcctGo").click()
         await expect(new.get_by_role("heading", name="Bring back your workouts?")).to_be_visible()
         await new.get_by_role("link", name="Open Settings to restore").click()
         await expect(new.locator("#sheet")).to_have_count(0); assert new.url.endswith("#settings")
@@ -73,6 +84,7 @@ async def main():
         assert await new.evaluate("RWDB.all('sessions').then(x=>x.length)") == 3
         assert (await new.evaluate("RWCloudBackup.get()"))["on"] is False, "restoring doesn't turn on uploads"
         # Signing out hides the account's copies; deleting them needs a confirmation.
+        await old.evaluate("RWMemoryClient.login({email:'lost-phone@example.com',password:'brand-new-pass-7'})")
         await old.locator("#cloudBackup").get_by_role("button", name="Delete cloud copies").click()
         await old.locator("#cloudDeleteGo").click(); await expect(card).to_contain_text("Off on this phone.")
         assert await old.evaluate("RWDB.all('sessions').then(x=>x.length)") == 3

@@ -53,7 +53,7 @@ function privacy(email) {
 <p>AI providers process these requests under their own API terms and privacy policies (<a href="https://openai.com/policies/privacy-policy">OpenAI</a>, <a href="https://www.anthropic.com/legal/privacy">Anthropic</a>), which may include keeping requests for a limited time for safety and abuse monitoring.</p>
 
 <h3>Coach account and memory (optional)</h3>
-<p>If you create a Coach account, we store your email address, display name and a salted hash of your password (never the password itself), plus Coach memories and Coach conversations, so Coach can remember you across sessions and devices. Each conversation keeps at most its latest 400 messages. Sign-in sessions last up to 90 days.</p>
+<p>If you create a Coach account, we store your email address, display name and a salted hash of your password and a hash of your recovery code (never the password or code themselves), plus Coach memories and Coach conversations, so Coach can remember you across sessions and devices. Each conversation keeps at most its latest 400 messages. Sign-in sessions last up to 90 days.</p>
 <p>If you use <b>Sign in with Apple</b>, Apple gives us a private identifier for your Apple ID and, if you choose to share it, your email address (which may be an Apple private relay address) and name; we never see your Apple ID password. Signing in also turns on the AI Coach for your account: each phone you sign in on gets its own private access key, stored on our server only as a hash, and AI use counts against your account's allowance. Signing out or deleting your account turns that access off.</p>
 
 ${CLOUD_BACKUP ? `<h3>Cloud backup (optional)</h3>
