@@ -2311,8 +2311,8 @@
   // Change how an exercise is prescribed (load, sets, reps, rest, tempo note) within a scope.
   function planPrescription(program, {exId, changes, scope = "program", currentWeek, week = currentWeek, dow = null, occurrence = null, day:wantDay = null}, library) {
     const allowed = {};
-    if (changes.sets != null) { const n = Number(changes.sets); if (!(Number.isInteger(n) && n >= 1 && n <= 10)) return {invalid:"Sets must be 1–10."}; allowed.sets = n; }
-    if (changes.reps != null) { const r = String(changes.reps).trim(); if (!/^\d{1,3}(?:\s*[-–]\s*\d{1,3})?(?: each side| min| sec)?$/.test(r)) return {invalid:"Reps must look like 8, 8-10 or 20 min."}; allowed.reps = r; }
+    if (changes.sets != null) { const n = Number(changes.sets), top = changes.intervalRounds ? 60 : 10; if (!(Number.isInteger(n) && n >= 1 && n <= top)) return {invalid:changes.intervalRounds ? "Interval rounds must be 1–60." : "Sets must be 1–10."}; allowed.sets = n; }
+    if (changes.reps != null) { const r = String(changes.reps).trim(); if (!/^\d{1,3}(?:\s*[-–]\s*\d{1,3})?(?: each side| min| sec| s hard)?$/.test(r)) return {invalid:"Reps must look like 8, 8-10 or 20 min."}; allowed.reps = r; }
     if (changes.rest != null) { const s = Number(changes.rest); if (!(s >= 0 && s <= 600)) return {invalid:"Rest must be 0–600 seconds."}; allowed.rest = s; }
     if (changes.load != null) {
       const l = String(changes.load).trim();
@@ -4148,23 +4148,54 @@
   }
   const isIntervalExercise = ex => /\binterval/i.test(ex?.n || "");
   // A timed block of interval work keeps the athlete's own work/rest pattern from the plan when there is one,
-  // otherwise the app's standard bike intervals (30 s hard, 60 s easy).
+  // otherwise nothing, so Coach asks.
   function intervalPattern(program, exId) {
     for (const b of program.blocks || []) for (const d of b.days || []) for (const i of d.items || []) {
       if (i.exId !== exId) continue;
       const work = cardioSeconds(i.reps), rest = Number(i.rest);
       if (work && work < 600 && Number.isInteger(rest) && rest > 0 && !/min/.test(String(i.reps))) return {work, rest, reps:String(i.reps), load:i.load || "", note:i.note || ""};
     }
-    return {work:30, rest:60, reps:"30 s hard", load:"Hard (8/10)", note:"30 s hard, 60 s easy pedaling."};
+    // No pattern of their own: Coach asks for the times instead of picking 30 s hard, 60 s easy (owner, 2026-12-24).
+    return null;
   }
   // The planned items one "add" makes. Cardio comes in timed blocks: "three 10-minute rides" are three blocks of
   // 10 min each (never one block of 3 sets), and a block of intervals becomes rounds of the athlete's pattern.
+  // Interval cardio exactly as the person said it: rounds, hard seconds and easy seconds ("six rounds of 45 seconds
+  // hard, a minute easy"). The total time is worked out here; nobody is asked to add it up (owner, 2026-12-24).
+  // Returns null when no interval timing was given, or {invalid} naming what to ask for.
+  function intervalPrescription(op, ex) {
+    // Strict exact-cardio requests keep their own rounds/reps/rest check below; only the named fields apply there.
+    const said = !op.exactCardio && /^(\d{1,3})\s*(?:s|secs?|seconds?)(?:\s+(?:hard|on|work|fast|sprint))?$/i.exec(String(op.reps ?? "").trim());
+    const work = op.workSeconds != null ? Number(op.workSeconds) : said ? Number(said[1]) : null;
+    if (work == null && op.recoverySeconds == null && op.rounds == null) return null;
+    if (work == null) return {invalid:`ask how long each hard interval of ${ex.n} should be`};
+    if (!(Number.isInteger(work) && work >= 5 && work <= 600)) return {invalid:"each hard interval must be 5 seconds to 10 minutes"};
+    const recovery = op.recoverySeconds != null ? Number(op.recoverySeconds) : op.rest != null ? Number(op.rest) : null;
+    if (recovery == null) return {invalid:`ask how long the easy recovery between ${ex.n} intervals should be (0 for none)`};
+    if (!(Number.isInteger(recovery) && recovery >= 0 && recovery <= 600)) return {invalid:"the easy recovery must be 0 seconds to 10 minutes"};
+    const minutes = cardioMinutesOf(op);
+    const rounds = op.rounds != null ? Number(op.rounds) : op.sets != null && op.minutes == null ? Number(op.sets)
+      : minutes ? Math.floor(minutes * 60 / (work + recovery)) : null;
+    if (rounds == null) return {invalid:`ask how many rounds of ${ex.n} intervals (or how long the block should last)`};
+    if (op.exactCardio && op.rounds != null && minutes && rounds * (work + recovery) !== minutes * 60)
+      return {invalid:`${ex.n} needs exact rounds, work and recovery, without conflicting duration`};
+    if (!(Number.isInteger(rounds) && rounds >= 1 && rounds <= 60)) return {invalid:"interval rounds must be 1 to 60"};
+    const time = sec => sec % 60 === 0 && sec >= 60 ? `${sec / 60} min` : `${sec} s`;
+    const total = rounds * work + Math.max(0, rounds - 1) * recovery;
+    return {exId:ex.id, ex:ex.n, kind:"cardio", sets:rounds, reps:`${work} s hard`, rest:recovery,
+      load:typeof op.load === "string" && op.load.trim() ? op.load.slice(0, 60) : "Hard (8/10)",
+      note:(typeof op.note === "string" && op.note.trim() ? op.note : `${rounds} rounds: ${time(work)} hard, ${recovery ? `${time(recovery)} easy` : "no rest"} (about ${Math.max(1, Math.round(total / 60))} min).`).slice(0, 200)};
+  }
   function addPrescription(op, ex, program) {
     const cardio = op.kind === "cardio" || ex.p === "cardio";
     let count = Number(op.count ?? op.blocks ?? 1);
     if (!(Number.isInteger(count) && count >= 1 && count <= 6)) return {invalid:`I can add 1 to 6 blocks of ${ex.n} at a time`};
     const rest = Number(op.rest);
     if (cardio) {
+      const intervals = intervalPrescription(op, ex);
+      if (intervals?.invalid) return intervals;
+      if (intervals) return {items:Array.from({length:count}, () => ({...intervals})),
+        label:`${ex.n} ${intervals.sets} × ${intervals.reps}, ${intervals.rest} s easy`};
       const minutes = cardioMinutesOf(op);
       if (op.exactCardio && op.minutes != null && (!Number.isInteger(Number(op.minutes)) || !minutes || (/min/i.test(String(op.reps||""))&&cardioSeconds(op.reps)!==minutes*60))) return {invalid:`${ex.n} needs a valid whole-minute duration`};
       if (op.exactCardio && isIntervalExercise(ex) && op.sets != null && op.reps != null && !/min/i.test(String(op.reps))) {
@@ -4176,6 +4207,7 @@
       }
       if (minutes && isIntervalExercise(ex)) {
         const pat = intervalPattern(program, ex.id);
+        if (!pat) return {invalid:`ask how long each hard interval and each easy recovery of ${ex.n} should be, and give rounds, workSeconds and recoverySeconds`};
         const rounds = op.exactCardio ? minutes * 60 / (pat.work + pat.rest) : Math.max(1, Math.min(60, Math.floor(minutes * 60 / (pat.work + pat.rest))));
         if (op.exactCardio && (!Number.isSafeInteger(rounds)||rounds<1||rounds>30||
             (op.sets!=null&&Number(op.sets)!==1&&Number(op.sets)!==rounds)||
@@ -4446,7 +4478,7 @@
     return {items, label:made.label + (load ? ` @ ${load}` : "")};
   }
   const itemSummary = items => !items?.length ? "Rest day" : items.map(i => i.kind === "cardio" || i.kind === "warmup" ? `${i.ex} ${i.sets > 1 ? `${i.sets}×` : ""}${i.reps}` : `${i.ex} ${i.sets}×${i.reps}${i.load ? ` @ ${i.load}` : ""}`).join(", ");
-  function planEdit(program, edit, {currentWeek, week = currentWeek, todayDow = new Date().getDay(), context = [], validateMovement} = {}, library) {
+  function planEdit(program, edit, {currentWeek, week = currentWeek, todayDow = new Date().getDay(), todayPlanDow = todayDow, context = [], validateMovement} = {}, library) {
     if (!program?.blocks?.length) return {invalid:"there's no saved plan to edit"};
     const scope = ["week", "phase", "program"].includes(edit?.scope) ? edit.scope : null;
     if (!scope) return {invalid:"say whether this is for this week only (week), this phase (phase) or every week from now on (program)"};
@@ -4456,7 +4488,7 @@
     if (specs.length > 7) return {invalid:"a week has only seven days"};
     const rejected = [], plans = [], lib = [...library];
     for (const spec of specs) {
-      const where = resolvePlanDay(program, spec?.day, {todayDow, currentWeek});
+      const where = resolvePlanDay(program, spec?.day, {todayDow, todayPlanDow, currentWeek});
       if (where.invalid || where.ambiguous) { rejected.push(where.invalid || `“${String(spec?.day).slice(0, 30)}” matches more than one day: ${where.ambiguous.map(d => d.name).join(", ")}`); continue; }
       if (plans.some(p => p.dow === where.dow)) { rejected.push(`${DAYS[where.dow]} is listed twice`); continue; }
       const mode = spec.rest === true ? "rest" : spec.mode === "append" ? "append" : "replace";
@@ -4531,7 +4563,9 @@
     const ops = Array.isArray(proposal?.operations) ? proposal.operations : [];
     return ops.filter(op => op && SCHEDULE_OPS.has(op.op));
   }
-  function resolvePlanDay(program, words, {todayDow, currentWeek}) {
+  // todayPlanDow: the plan weekday today's workout comes from when it was moved here (Saturday's workout done on a
+  // Wednesday), so "today" edits that plan day; "tomorrow" stays the calendar's next day.
+  function resolvePlanDay(program, words, {todayDow, todayPlanDow = todayDow, currentWeek}) {
     const t = normalize(String(words ?? "")).trim();
     if (!t || t.length > 40) return {invalid:"Which day?"};
     // Date extraction: one weekday or relative day anywhere in the value ("Friday's cardio", "fri", "today").
@@ -4539,7 +4573,7 @@
     const rel = tokens.filter(w => /^(?:today|tonight|now|tomorrow)$/.test(w));
     const wds = [...new Set(tokens.map(w => w.replace(/s$/, "")).filter(w => w.length >= 3).map(w => DAYS.findIndex(d => d.startsWith(w))).filter(i => i >= 0))];
     if (rel.length + wds.length > 1) return {invalid:`“${String(words).slice(0, 40)}” names more than one day`};
-    if (rel.length) return {dow:rel[0] === "tomorrow" ? (todayDow + 1) % 7 : todayDow};
+    if (rel.length) return {dow:rel[0] === "tomorrow" ? (todayDow + 1) % 7 : todayPlanDow};
     if (wds.length) return {dow:wds[0]};
     // A plan day by its own name ("Conditioning", "Lower A"), then by kind ("leg day", "cardio").
     const block = (program?.blocks || []).find(b => (b.weeks || []).includes(currentWeek)) || program?.blocks?.[0];
@@ -4616,8 +4650,13 @@
       } else if (op.op === "prescribe") {
         const ex = find(op.exercise);
         const minutes = cardioMinutesOf(op);
-        const reps = minutes ? `${minutes} min` : normalizeMinuteReps(op.reps);
-        r = ex ? planPrescription(next, {exId:ex.id, changes:{sets:op.sets, reps, load:op.load, rest:op.rest, note:op.note}, scope, currentWeek, week:targetWeek, dow,
+        // An interval block's rounds, hard and easy times, as said ("make it 6 rounds of 45 seconds, a minute easy").
+        const iv = op.rounds != null || op.workSeconds != null || op.recoverySeconds != null;
+        const ivBad = iv && [[op.rounds, 1, 60, "interval rounds must be 1 to 60"], [op.workSeconds, 5, 600, "each hard interval must be 5 seconds to 10 minutes"],
+          [op.recoverySeconds, 0, 600, "the easy recovery must be 0 seconds to 10 minutes"]].find(([v, lo, hi]) => v != null && !(Number.isInteger(Number(v)) && Number(v) >= lo && Number(v) <= hi));
+        const reps = iv && op.workSeconds != null ? `${Number(op.workSeconds)} s hard` : minutes ? `${minutes} min` : normalizeMinuteReps(op.reps);
+        r = ivBad ? {invalid:ivBad[3]} : ex ? planPrescription(next, {exId:ex.id, changes:{sets:iv && op.rounds != null ? Number(op.rounds) : op.sets, reps, load:op.load,
+          rest:iv && op.recoverySeconds != null ? Number(op.recoverySeconds) : op.rest, note:op.note, ...(iv ? {intervalRounds:true} : {})}, scope, currentWeek, week:targetWeek, dow,
           occurrence:occurrenceOf(op), day:typeof op.day === "string" ? normalize(op.day) : null}, library) : {invalid:`couldn’t match ${op.exercise}`};
       } else if (op.op === "set") {
         const ex = find(op.exercise);

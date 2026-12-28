@@ -135,13 +135,13 @@ test("native tool: plan_edit validates structure and reports unknown fields inst
 });
 
 // The executor as it runs in the app: review, confirmed write through coachProgramWrite, read-back, undo.
-function executor({active = null} = {}) {
+function executor({active = null, sessions = [], state = {}} = {}) {
   const src = fs.readFileSync(path.join(__dirname, "../public/app.js"), "utf8");
   const take = (from, to) => { const a = src.indexOf(from), b = src.indexOf(to, a); assert.ok(a >= 0 && b > a, from); return src.slice(a, b); };
   const store = {mine:fiveDay()}, offered = [], writes = [];
   const ctx = {
-    SESS:[], coachPlanMovementIssue:()=>null, coachPlanMovementPolicy:()=>"", coachCardioScheduleGuard:()=>({}),
-    S:{}, coachKnownExercises:()=>LIB,
+    SESS:sessions, pad:n => String(n).padStart(2, "0"), coachPlanMovementIssue:()=>null, coachPlanMovementPolicy:()=>"", coachCardioScheduleGuard:()=>({}),
+    S:state, coachKnownExercises:()=>LIB,
     RWCoachActions:C, EX:LIB, ACTIVE:active, DOWL:["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"],
     prog:() => store.mine, curWeek:() => 3, trainingDate:() => new Date(2026, 11, 21), route:() => "coach", render:() => {}, pushWatchSummary:() => {}, lastWatchSummary:"",
     blockFor:(p, wk) => p.blocks.find(b => b.weeks.includes(wk)),
@@ -154,7 +154,9 @@ function executor({active = null} = {}) {
     JSON, Math, Number, String, Object, Array, Set, Date,
   };
   vm.createContext(ctx);
-  vm.runInContext([take("const dayFor = (p, wk, dow) =>", "\n"), take("const dayHasWork = d =>", "\n"), take("const scheduledDayFor = (p, wk, dow) =>", "\n"),
+  vm.runInContext([take("const ymd = (d = new Date()) =>", "\n"), take("const parseYmd = s =>", "\n"), take("const addDays = (d, n) =>", "\n"),
+    take("const mondayOf = d =>", "\n"), take("const calendarDay = d =>", "\n"), take("const programWeekAt = (date, startDate = S.startDate) =>", "\n"),
+    take("const dayFor = (p, wk, dow) =>", "\n"), take("const dayHasWork = d =>", "\n"), take("const scheduledDayFor = (p, wk, dow) =>", "\n"),
     take("async function coachPlanEdit(c) {", "// ---- one path for a new program")].join("\n"), ctx);
   return {ctx, store, offered, writes, src};
 }
@@ -175,11 +177,16 @@ test("executor: review first, then the confirmed edit is saved, read back and un
   for (const dow of [1, 2, 3, 4, 5]) assert.deepEqual(plain(dayAt(store.mine, 6, dow)), dayAt(fiveDay(), 6, dow));
 });
 
-test("executor: a workout in progress on that day is not rewritten; a bad edit explains why; add_day routes here", async () => {
+test("executor: a workout in progress on that day is left alone and the edit starts the week after; a bad edit explains why; add_day routes here", async () => {
   const busy = executor({active:{programId:"mine", wk:3, dow:6}});
-  const blocked = await busy.ctx.coachPlanEdit({tool:"plan_edit", ...CARDIO_DAY});
-  assert.equal(blocked.ok, false);
-  assert.match(blocked.text, /Saturday's workout is in progress/);
+  const later = await busy.ctx.coachPlanEdit({tool:"plan_edit", ...CARDIO_DAY});
+  assert.equal(later.pending, true, later.text);
+  assert.match(later.text, /Saturday · weeks 4–8:/);
+  assert.match(later.text, /Week 3 of that day was already done or moved, so it stays as it was and the change starts week 4/);
+  assert.equal(dayAt(busy.store.mine, 3, 6), null, "the week in progress is never rewritten");
+  const thisWeek = await executor({active:{programId:"mine", wk:3, dow:6}}).ctx.coachPlanEdit({tool:"plan_edit", ...CARDIO_DAY, scope:"week"});
+  assert.equal(thisWeek.ok, false);
+  assert.match(thisWeek.text, /already done, started or moved, so a this-week-only change can't apply to it/);
   const {ctx, offered, src} = executor();
   const bad = await ctx.coachPlanEdit({tool:"plan_edit", scope:"program", days:[{day:"saturday", items:[{exercise:"Back squat"}]}]});
   assert.match(bad.text, /That edit can't be applied yet: saturday: Back squat needs sets and reps/);
@@ -207,4 +214,25 @@ test("typed chat reads every tool in the shared registry, so a new tool's calls 
   const src = fs.readFileSync(path.join(__dirname, "../public/app.js"), "utf8");
   const decl = src.slice(src.indexOf("const COACH_TOOL_NAMES=new Set("), src.indexOf("let coachFocusState"));
   assert.match(decl, /\.\.\.\(window\.RWCoachUnifiedTools\?\.UNIFIED_REALTIME_TOOLS\|\|\[\]\)\.map\(t=>String\(t\.name\|\|""\)\.replace\(\/\^beyondrep_\/,""\)\)/);
+});
+
+// Owner report 2026-12-24: Saturday's cardio was moved to Wednesday and done there; changing "every Saturday from now
+// on" was then refused outright ("A selected workout was moved or already completed"). The week already done stays as
+// it was; the change starts with the next Saturday. "Today" in a plan edit means the plan day the workout came from.
+test("executor: a Saturday moved to Wednesday and done there doesn't block changing every Saturday from now on", async () => {
+  // Week 3 runs Mon 2026-12-21 to Sun 2026-12-27 with the plan starting 2026-12-07; "today" is Monday 2026-12-21 in
+  // this harness, so the move is to that Monday.
+  const state = {startDate:"2026-12-07", dayOverrides:{"2026-12-21":{type:"moved", wk:3, dow:6}}};
+  const sessions = [{programId:"mine", wk:3, dow:6, start:+new Date(2026, 11, 21, 7)}];
+  const {ctx, offered, store} = executor({state, sessions});
+  const out = await ctx.coachPlanEdit({tool:"plan_edit", ...CARDIO_DAY});
+  assert.equal(out.pending, true, out.text);
+  assert.match(out.text, /Saturday · weeks 4–8: Rest day → Elliptical — steady 20 min/);
+  assert.equal(offered[0].result.ok, true, offered[0].result.message);
+  assert.equal(dayAt(store.mine, 3, 6), null, "the Saturday already done stays as it was");
+  assert.equal(dayAt(store.mine, 4, 6).items.length, 2);
+  // "Today" names the plan day the moved workout came from (Saturday), not the calendar's Monday.
+  const t = executor({state:{startDate:"2026-12-07", dayOverrides:{"2026-12-21":{type:"moved", wk:3, dow:6}}}, sessions});
+  const today = await t.ctx.coachPlanEdit({tool:"plan_edit", scope:"program", days:[{day:"today", items:[{exercise:"Spin bike — steady", minutes:10}]}]});
+  assert.match(today.text, /Saturday · weeks 4–8:/, today.text);
 });
