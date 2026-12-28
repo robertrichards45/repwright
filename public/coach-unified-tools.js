@@ -900,8 +900,10 @@
       if (action === "temporary" && !until) return { ok: false, error: "A temporary note needs until (YYYY-MM-DD)." };
       if (action !== "forget" && until && until < today) return { ok: false, error: `until ${until} is already past; use today or a later date.` };
       const rawCat = cleanStr(args.category, 32).toLowerCase();
-      const category = rawCat ? (rawCat === "dietary" ? "restriction" : rawCat) : undefined;
-      const rawKind = String(args.kind || "").trim().toLowerCase();
+      // "preference" or "goal" given as the kind is the note's category, not a reason to lose the note.
+      const kindAsked = String(args.kind || "").trim().toLowerCase(), isCategory = ["preference", "restriction", "dietary", "equipment", "goal", "schedule"].includes(kindAsked);
+      const catAsked = rawCat || (isCategory ? kindAsked : ""), category = catAsked ? (catAsked === "dietary" ? "restriction" : catAsked) : undefined;
+      const rawKind = isCategory ? "" : kindAsked;
       if (rawKind && !MEMORY_KINDS.includes(rawKind)) return { ok: false, error: `kind must be one of: ${MEMORY_KINDS.join(", ")}.` };
       if (action === "change") {
         // Correcting a saved note: text finds it, newText is how it reads now. kind changes only when given.

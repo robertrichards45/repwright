@@ -18790,7 +18790,7 @@ During a workout, when the athlete tells you to change something (even casually:
 Plan add details: "day" can be left out when scope is "tomorrow" (or "today" with no workout open), because the scope names the day. Cardio is added in timed blocks: {"op":"add","exercise":"Spin bike — steady","minutes":10,"count":3} is three separate 10-minute rides, and {"op":"add","exercise":"Spin bike — intervals","minutes":15} is a 15-minute interval block. Use "after" or "before" (an exercise name) to place it. When an exercise appears more than once on a day, "occurrence" (1, 2, 3… or -1 for the last) picks one copy in prescribe and remove: {"op":"prescribe","exercise":"Spin bike — steady","occurrence":-1,"minutes":20} or {"op":"remove","exercise":"Spin bike — steady","occurrence":3}.
 To move, swap or copy a WHOLE planned workout to another day, never rebuild it with add operations (that duplicates it); use one schedule operation on its own: {"op":"move_day","from":"friday","to":"today","mode":"move","scope":"week"}. "from" and "to" are weekdays, "today", "tomorrow" or a plan day name; "mode" is move, swap (trade the two days), copy (keep the original) or replace (copy over the other day's workout); "scope" is "week" for a one-time change and "program" for every week (leave it out if they didn't say, and the app asks). The app checks done, running, past and occupied days, shows the review and saves it after they confirm.
 To take a WHOLE workout off the schedule (make that day a rest day), use one operation on its own: {"op":"remove_day","day":"friday","scope":"week"}. "day" is a weekday, "today", "tomorrow" or a plan day name. Never do it by removing its exercises one by one. Removing the last working exercise of a day also makes it a rest day, with its warm-up.
-For a brand-new multi-week personalized program (new goals, frequency, duration, equipment, limitations, deloads, cardio, or starting over), call beyondrep_program_build (or use {"op":"new_plan","goal":"one goal id","weeks":4,"days":4,"minutes":60,"split":"auto","outcome":"their goals in their words"}). The app's Builder makes the full multi-week plan, shows a preview, and they save it for later or start it. Pass only what they actually told you; anything unsaid comes from their profile. For a plan for someone else (a spouse, a friend), set "forOther":true and ask that person's goal, experience, equipment and limitations in a natural conversation, one short question at a time, before calling it.
+When they want Coach to design the plan itself, or give weekdays, exercises or a start date, design it with beyondrep_plan_create: you choose every exercise, set, rep and rest, and the app checks it like a trainer. For a quick standard program from a few choices (new goals, frequency, duration, equipment, limitations, deloads, cardio, or starting over), call beyondrep_program_build (or use {"op":"new_plan","goal":"one goal id","weeks":4,"days":4,"minutes":60,"split":"auto","outcome":"their goals in their words"}). The app's Builder makes the full multi-week plan, shows a preview, and they save it for later or start it. Pass only what they actually told you; anything unsaid comes from their profile. For a plan for someone else (a spouse, a friend), set "forOther":true and ask that person's goal, experience, equipment and limitations in a natural conversation, one short question at a time, before calling it.
 \`\`\`
 Act like a real coach: if something important is unclear, ask one short question; once you know what they want, execute or propose it immediately via your \`beyondrep_*\` tools or a change block. Never tell them to rephrase, use exact names or make the change themselves; you have the names below and the app does the saving after they confirm. Goal ids: ${Object.keys(RW.FITNESS_GOALS).join(", ")}. Splits: ${premiumBridge?.programSplitOptions?.().map(([id,label])=>`${id} (${label})`).join(", ")||"auto, full, upperLower, ppl"}. Honor a requested or rejected split in new_plan / beyondrep_program_build. To add a new training or cardio day (e.g. a 6th day on Saturday with 20m elliptical and 15m bike) while keeping existing days intact, call \`beyondrep_schedule\` with \`action:"add_day"\`, \`toDay\`, \`scope\`, and \`exercises:[...]\`. Exercise names must be copied from the lists below or resolved from the exercise database. Don't copy a load to a different exercise. For a change to today's workout (open or not), use "scope":"today"; with no workout open it changes only today's planned workout. Changes to the plan never need a workout open. For the workout in progress, use "scope":"today" with replace, remove, add, order, move or prescribe (sets, reps, load, rest) operations, naming exercises exactly as in today's workout. If pain or warning symptoms are mentioned, give safety guidance and don't add load.${names}` : "You have full authorized control over BeyondRep through your native `beyondrep_*` tools. Use them directly when the athlete asks to create, edit, schedule, log, or configure anything in the app; the app confirms and verifies every change before saving.";
 }
@@ -28007,7 +28007,7 @@ function coachTodayOpsFromAi(ops){
   const out=[];
   // Models vary the wording of the protocol; accept the obvious synonyms instead of dropping a correct change.
   const OPS={swap:"replace",substitute:"replace",switch:"replace",delete:"remove",skip:"remove",drop:"remove",insert:"add",
-    reorder:"order",update:"prescribe",modify:"prescribe",change:"prescribe",set:"prescribe",adjust:"prescribe",edit:"prescribe"};
+    reorder:"order",update:"prescribe",modify:"prescribe",change:"prescribe",set:"prescribe",sets:"prescribe",reps:"prescribe",load:"prescribe",weight:"prescribe",rest:"prescribe",adjust:"prescribe",edit:"prescribe"};
   ops=ops.map(o=>{if(!o||typeof o!=="object")return o;const k=String(o.op||o.type||o.action||"").toLowerCase();
     const n={...o,op:OPS[k]||k};n.exercise=n.exercise??n.name??n.exerciseName;
     // "replace"/"change" with no new exercise but new numbers is a prescription for the same lift.
@@ -28091,14 +28091,14 @@ function coachPlanMovementPolicy(program,state=S){
 // The first time a request has a problem, the AI gets it back with alternatives and fixes the design. If it keeps its
 // choice (or can't do better), the change is still offered and the review says what to know. One look per request and
 // target, so it can never block what the athlete wants or loop.
-let coachDesignSeen = {turn:"", keys:new Set()};
+let coachDesignSeen = {turn:"", keys:new Set(), looks:new Map()};
 function coachDesignIssues({before, after, days = null, brandNew = false, profile = null}) {
   const Q = window.RWBuilderQuality;
   if (!Q?.coachReview) return [];
   try {
     const p = profile || trainingProfile(), said = RWCoachActions.normalize(coachTurnWords()).split(" "), kept = new Set(S.avoidExercises || []);
     // An exercise the athlete named themselves is their choice, not a repeat to talk them out of.
-    const saidIt = x => { const words = RWCoachActions.normalize(x.n).split(" ").filter(w => w.length > 2); return words.length > 0 && words.filter(w => said.includes(w) || said.includes(w + "s")).length / words.length > 0.6; };
+    const saidIt = x => { const words = RWCoachActions.normalize(x.n).split(" ").filter(w => w.length > 2); return words.length > 0 && words.filter(w => said.includes(w) || said.includes(w + "s")).length / words.length >= 0.5; };
     const careful = new Set([...kept, ...SESS.slice(0, 60).flatMap(s => (s.exercises || []).filter(e => e.skipped === "pain" || exerciseReportedPain(e)).map(e => e.exId))]);
     const named = new Set(EX.filter(saidIt).map(x => x.id));
     for (const id of named) careful.delete(id);
@@ -28111,9 +28111,11 @@ const coachTurnWords = () => [...CHAT].reverse().filter(m => m.role === "user").
 function coachDesignGate(issues, target) {
   if (!issues.length || !cloudCoachUsable()) return null;
   const users = CHAT.filter(m => m.role === "user"), turn = `${users.length}|${String(users.at(-1)?.content || "").slice(0, 200)}`;
-  if (coachDesignSeen.turn !== turn) coachDesignSeen = {turn, keys:new Set()};
-  if (coachDesignSeen.keys.has(target)) return null;
-  coachDesignSeen.keys.add(target);
+  if (coachDesignSeen.turn !== turn) coachDesignSeen = {turn, keys:new Set(), looks:new Map()};
+  // A second look only when the new version has a new problem, so a fix can't bring in something worse unseen.
+  const looks = coachDesignSeen.looks?.get(target) || 0, fresh = issues.filter(i => !coachDesignSeen.keys.has(i.key));
+  if (looks >= 2 || !fresh.length) return null;
+  coachDesignSeen.looks.set(target, looks + 1); for (const i of issues) coachDesignSeen.keys.add(i.key);
   return `TRAINER'S CHECK before they see this: ${issues.slice(0, 5).map((i, n) => `${n + 1}. ${i.text}${i.tryInstead.length ? ` Good options: ${i.tryInstead.join(", ")}.` : ""}`).join(" ")} Send the call again with these fixed. If the athlete asked for it exactly this way, send it again unchanged.`;
 }
 const coachDesignNote = issues => issues.length ? `Worth knowing: ${issues.slice(0, 2).map(i => i.text).join(" ")}` : "";
@@ -28661,8 +28663,6 @@ function coachCloudPlanChange(proposal, content, p) {
     const to = op?.op === "replace" || op?.op === "swap" ? RWCoachActions.matchReplacement(String(op.to || ""), coachSwapLibrary(), []) : null;
     const from = to && op.from ? RWCoachActions.matchReplacement(String(op.from), coachSwapLibrary(), []) : null;
     const held = to && from && to.id !== from.id && p.blocks.find(b => b.weeks.includes(weekNow))?.days.find(d => d.items.some(i => i.exId === from.id) && d.items.some(i => i.exId === to.id));
-    const near = to && from && to.id !== from.id && to.p === from.p && to.m === from.m;
-    if (near && !RWCoachActions.normalize(coachTurnWords()).includes(RWCoachActions.normalize(to.n))) design.push({key:`same-${to.id}`, text:`${to.n} is nearly the same movement as ${from.n}. If they're bored of it or want something different, pick another movement for the same muscle.`, tryInstead:[...new Set(coachKnownExercises().filter(x => x.m === from.m && x.p !== from.p && allowed(x, trainingProfile(p)) && !(S.avoidExercises || []).includes(x.id) && !p.blocks.some(b => b.days.some(d => d.items.some(i => i.exId === x.id)))).map(x => x.n))].slice(0, 5)});
     if (held && !design.some(i => i.key.includes(to.id))) design.push({key:`held-${to.id}`, text:`${to.n} is already in ${held.name}, so this swap would only remove ${from.n}.`, tryInstead:(window.RWBuilderQuality.coachReview(p.blocks, [{...p.blocks[0], days:[{...held, items:[...held.items, {exId:to.id, ex:to.n, kind:"acc", sets:3, reps:"10"}]}]}], {}, {lookup:exOf, candidates:coachKnownExercises().filter(x => allowed(x, trainingProfile(p)))}).find(i => i.tryInstead.length)?.tryInstead || []).filter(n => !p.blocks.some(b => b.days.some(d => d.items.some(i => i.ex === n))))});
   }
   // "Superset them on Thursdays" sent without its day would change every day that has both lifts.
@@ -32891,7 +32891,7 @@ async function coachFromFeedback(q, want) {
   const up=findings.filter(f=>f.anchor);
   if(!up.length){
     // No weight is due, which isn't an answer to "fix what isn't working": Coach looks at the whole plan and history.
-    if(typeof cloudCoachUsable==="function"&&cloudCoachUsable()&&!coachCapture)return false;
+    if(want?.assessment&&want.scope&&typeof cloudCoachUsable==="function"&&cloudCoachUsable()&&!coachCapture)return false;
     const lines=findings.map(f=>f.verdict.wait||f.verdict.hold||(f.verdict.decrease?`${f.name}: ${f.verdict.why} Consider holding the weight.`:"")).filter(Boolean);
     await coachPost(q,(lines.length?lines.slice(0,3).join(" "):"I don’t have enough recorded feedback yet.")+" I’ll keep watching your sets and feedback before changing loads.");
     return true;

@@ -4738,7 +4738,10 @@
   function applyOperations(program, proposal, {currentWeek, week = currentWeek, dow = null, units = "lb", validateMovement, allowLargeScale = false}, library) {
     const requested = Array.isArray(proposal?.operations) ? proposal.operations : [];
     const maxOps = allowLargeScale ? 200 : 24;
-    const ops = requested.slice(0, maxOps);
+    // Everyday names for the same operations: {op:"sets", exercise, sets:4} is a prescription.
+    const SAME = {sets:"prescribe", reps:"prescribe", load:"prescribe", weight:"prescribe", rest:"prescribe", update:"prescribe", modify:"prescribe", change:"prescribe", adjust:"prescribe", edit:"prescribe", swap:"replace", substitute:"replace", delete:"remove", drop:"remove", insert:"add"};
+    const ops = requested.slice(0, maxOps).map(op => op && !OPS.has(op.op) && Object.hasOwn(SAME, op.op) ? {...op, op:SAME[op.op], ...(SAME[op.op] === "replace" ? {from:op.from || op.exercise, to:op.to || op.replacement} : {}),
+      ...(op.load == null && op.weight != null ? {load:`${op.weight}${op.unit ? ` ${op.unit}` : ""}`} : {})} : op);
     const scope = SCOPES.has(proposal?.scope) ? proposal.scope : "program";
     // A resolved calendar day comes from the app. Model metadata cannot
     // redirect "tomorrow" to an identically named workout in another week.

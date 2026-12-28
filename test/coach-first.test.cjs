@@ -174,3 +174,10 @@ test("tools reach the AI as optional forms, and an empty decision is a read", as
 test("a long request for a new plan never crashes the on-device reader", () => {
   assert.equal(C.parseBuildToday("Make me a brand new 6 week plan called Winter Block that starts next Monday. " + "Mondays: barbell bench, two warm-up sets, then 185 for 5. ".repeat(6)), null);
 });
+test("everyday operation names and note categories work, so nothing is left out for its wording", () => {
+  const r = C.applyOperations(plan(), {scope:"program", operations:[{op:"sets", exercise:"Barbell curl", sets:4}, {op:"reps", exercise:"Barbell bent-over row", reps:"8-12"}, {op:"swap", exercise:"Back squat", to:"Front squat"}]}, {currentWeek:2, week:2}, LIB);
+  assert.deepEqual(r.rejected, []);
+  assert.deepEqual([day(r.next).items[3].sets, day(r.next).items[2].reps, day(r.next, 2, 3).items[0].ex], [4, "8-12", "Front squat"]);
+  const note = U.validateToolCall("memory", {action:"remember", text:"Likes rows and curls paired on Thursdays", kind:"preference"});
+  assert.deepEqual([note.ok, note.call.kind, note.call.category], [true, "note", "preference"]);
+});

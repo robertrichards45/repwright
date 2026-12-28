@@ -379,6 +379,9 @@
      position stand (hypertrophy: about 10 or more weekly sets a muscle; strength: heavy work, each lift twice a week). */
   const working = blocks => (blocks || []).map(b => ({...b, days: (b.days || []).map(d => ({...d, items: (d.items || []).map(i => i.kind === "main" || i.kind === "acc" || i.kind === "accessory" ? {...i, kind: "strength", main: i.kind === "main"} : i)}))}));
   const heavy = reps => { const n = String(reps || "").match(/\d+/); return !!n && !/s\b|min/.test(String(reps)) && Number(n[0]) <= 6; };
+  // The library files a dip with flat presses and every fly together; on the floor they are different work.
+  const ANGLE = {"chest-dip":"dip", "weighted-dip":"dip", "low-to-high-cable-fly":"fly-up", "incline-dumbbell-fly":"fly-up", "high-to-low-cable-fly":"fly-down"};
+  const angleOf = x => x ? ANGLE[x.id] || x.p : null;
   function coachReview(before, after, cfg = {}, ctx = {}) {
     const lookup = ctx.lookup || (() => null), named = ctx.named || new Set(), careful = ctx.careful || new Set();
     const was = working(before), now = working(after), out = [], had = new Set();
@@ -388,12 +391,12 @@
     const inWeek = new Set(days.flatMap(d => lifts(d).map(i => i.exId)));
     const instead = (x, day) => {
       if (!x) return [];
-      const used = new Set(lifts(day).filter(i => i.exId !== x.id).map(i => FAMILY(lookup(i.exId)?.p)));
-      const open = (ctx.candidates || []).filter(y => y.id !== x.id && !inWeek.has(y.id) && !careful.has(y.id)), same = open.filter(y => y.m === x.m);
+      const others = lifts(day).filter(i => i.exId !== x.id).map(i => lookup(i.exId)), used = new Set(others.map(y => FAMILY(y?.p))), angles = new Set(others.map(angleOf));
+      const open = (ctx.candidates || []).filter(y => y.id !== x.id && !inWeek.has(y.id) && !careful.has(y.id) && (y.p !== "plyo" || x.p === "plyo")), same = open.filter(y => y.m === x.m);
       const pool = same.length >= 3 ? same : open.filter(y => y.m === x.m || AREA_OF[y.p] && AREA_OF[y.p] === AREA_OF[x.p]);
       // Compounds stay compounds where possible, and a movement the day doesn't have yet comes first.
-      const rank = y => (used.has(FAMILY(y.p)) ? 2 : 0) + (COMPOUND.includes(y.p) === COMPOUND.includes(x.p) ? 0 : 1);
-      return [...pool].sort((a, b) => rank(a) - rank(b)).filter((y, i, all) => all.slice(0, i).filter(z => z.p === y.p).length < 2).slice(0, 5).map(y => y.n);
+      const rank = y => (angles.has(angleOf(y)) ? 4 : used.has(FAMILY(y.p)) && angleOf(y) === y.p ? 2 : 0) + (COMPOUND.includes(y.p) === COMPOUND.includes(x.p) ? 0 : 1);
+      return [...pool].sort((a, b) => rank(a) - rank(b)).filter((y, i, all) => all.slice(0, i).filter(z => angleOf(z) === angleOf(y)).length < 2).slice(0, 5).map(y => y.n);
     };
     const add = (key, text, tryInstead = []) => { if (!had.has(key) && out.length < 8) { had.add(key); out.push({key, text, tryInstead}); } };
     for (const day of days) {
@@ -407,13 +410,13 @@
         if (mine.filter(i => i.exId === item.exId).length > 1) { add(`twice-${day.dow}-${item.exId}`, `${x.n} is already in ${name}. Adding it again isn't a new exercise; pick a different one or change its sets.`, instead(x, day)); continue; }
         const other = elsewhere(item.exId);
         if (other.length && !ctx.brandNew && !named.has(item.exId)) add(`again-${item.exId}`, `${x.n} is already in this plan on ${other.map(d => d.name || "another day").join(" and ")}. Unless repeating it is the point, choose one the plan doesn't have.`, instead(x, day));
-        const twins = mine.filter(i => i !== item && lookup(i.exId)?.p === x.p && lookup(i.exId)?.m === x.m);
+        const twins = mine.filter(i => i !== item && angleOf(lookup(i.exId)) === angleOf(x) && lookup(i.exId)?.m === x.m);
         if (twins.length && !REPEAT_OK.includes(x.p) && !named.has(item.exId) && (twins.length > 1 || instead(x, day).some(n => (ctx.candidates || []).find(y => y.n === n)?.p !== x.p)))
           add(`twin-${day.dow}-${x.p}`, `${x.n} is nearly the same movement as ${list(twins.map(i => lookup(i.exId).n))} in ${name}. A different angle or movement for the same muscle does more.`, instead(x, day));
       }
       const byMuscle = new Map(); for (const i of mine) { const m = lookup(i.exId)?.m; if (m) byMuscle.set(m, (byMuscle.get(m) || 0) + (Number(i.sets) || 0)); }
       const oldSets = m => lifts(old).filter(i => lookup(i.exId)?.m === m).reduce((t, i) => t + (Number(i.sets) || 0), 0);
-      for (const [m, n] of byMuscle) if (n > 12 && n > oldSets(m)) add(`session-${day.dow}-${m}`, `${name} has ${n} hard sets for ${m}. Past about 11 in one workout, extra sets add little; move some to another day or trim them.`);
+      for (const [m, n] of byMuscle) if (n > 14 && n > oldSets(m)) add(`session-${day.dow}-${m}`, `${name} has ${n} hard sets for ${m}. Past about 11 in one workout, extra sets add little; move some to another day or trim them.`);
       const firstSmall = mine.findIndex(i => !COMPOUND.includes(lookup(i.exId)?.p) && !REPEAT_OK.includes(lookup(i.exId)?.p)), lastBig = mine.map(i => i.main && COMPOUND.includes(lookup(i.exId)?.p)).lastIndexOf(true);
       if (firstSmall >= 0 && firstSmall < lastBig && !mine[firstSmall].group && (fresh.includes(mine[firstSmall]) || fresh.includes(mine[lastBig]))) add(`order-${day.dow}`, `${name} puts ${lookup(mine[firstSmall].exId).n} before the main lift ${lookup(mine[lastBig].exId).n}. Main lifts go first, while they're fresh.`);
       const limit = Number(cfg.minutes) || 0, took = ctx.estMinutes?.(day) || 0, before_ = old ? ctx.estMinutes?.(old) || 0 : 0;

@@ -20,7 +20,7 @@ SEED = """async(split)=>{
  const s=JSON.parse(JSON.stringify(await RWDB.get('kv','state')||window.__rw.state.S)),now=Date.now(),d=new Date();d.setDate(d.getDate()-(d.getDay()+6)%7);
  const ymd=d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0');
  Object.assign(s,{imported:true,welcomeDismissed:true,activeProgramId:'base',startDate:ymd,customEx:[],coachMemory:[]});
- Object.assign(s.settings,{liveVoiceConsent:true,coachMicMuted:false,aiConsent:true,aiConsentProvider:'openai',coachAutoApply:false,units:'lb',restDefault:90});
+ Object.assign(s.settings,{aiPass:'set-by-the-test-route',liveVoiceConsent:true,coachMicMuted:false,aiConsent:true,aiConsentProvider:'openai',coachAutoApply:false,units:'lb',restDefault:90});
  s.profile={...(s.profile||{}),goals:['strength'],daysPerWeek:3,sessionMin:60,experience:'intermediate',equipment:['bb','rk','bn','db','kb','cb','mc','pb','bk','rw','bw','dp','lp','ez']};if(split)s.profile.goals=['muscle'];
  for(const [id] of await RWDB.all('programs'))await RWDB.del('programs',id);
  for(const [id] of await RWDB.all('sessions'))await RWDB.del('sessions',id);
@@ -210,6 +210,7 @@ async def main():
             jobs = [("typed", *x) for x in SCENARIOS + QUALITY] + ([("voice", *x) for x in SCENARIOS + QUALITY if x[0] in ("new plan", "amrap", "superset", "three at once", "tempo", "intervals", "strategy", "swap chest", "add chest", "fix my plan")] if voice else [])
             for how, name, words, check in jobs:
                 if only and name not in only and f"{how}:{name}" not in only: continue
+                if how == "voice" and sum(r.get("voiceUsd", 0) for r in out) > 1: print("VOICE STOPPED at $1"); continue
                 name = name if how == "typed" else "VOICE " + name; split = check in (swapped, added, designed, repaired)
                 first = len(calls); row = {"scenario":name, "run":turn + 1, "asked":words}
                 try:

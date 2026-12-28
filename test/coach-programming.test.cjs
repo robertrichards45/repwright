@@ -24,6 +24,16 @@ test("owner's chest day: an exercise already in the plan comes back with real al
   const good = chest(); good.items[2] = L("High-to-low cable fly");
   assert.deepEqual(check([good, back()]), []);
 });
+// Real-AI run 5: the AI picked a chest dip and the check talked it into a second incline press.
+test("good choices pass, and no medicine-ball throws are suggested for a press", () => {
+  const with_ = f => { const d = chest(); f(d.items); return check([d, back()]); };
+  assert.deepEqual(with_(i => { i[1] = L("Chest dip"); }), []);
+  assert.deepEqual(with_(i => i.push(L("Chest dip"))), []);
+  assert.deepEqual(with_(i => i.push(L("Low-to-high cable fly", "acc", 2))), []);
+  assert.deepEqual(with_(i => { i[0] = L("Paused bench press", "main", 4, "6"); }), []);
+  const copy = with_(i => i.push(L("Decline dumbbell press")))[0];
+  assert.match(copy.text, /nearly the same movement/); assert.ok(!copy.tryInstead.includes("Medicine ball chest pass") && copy.tryInstead.includes("Chest dip"), String(copy.tryInstead));
+});
 test("near-copies, painful lifts, overlong and overstuffed days are caught; old problems aren't blamed on the change", () => {
   const twin = chest(); twin.items.push(L("Dumbbell bench press"), L("Machine chest press"));
   assert.ok(check([twin, back()]).some(i => /nearly the same movement/.test(i.text)));
