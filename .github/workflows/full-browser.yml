@@ -86,6 +86,7 @@ jobs:
             test/device_sync_accept.py \
             test/backup_active_accept.py \
             test/cloud_backup_accept.py \
+            test/coach_progress_question_accept.py \
             test/browser_gps_commit_accept.py \
             test/cardio_countdown_accept.py \
             test/checkin_outcomes_accept.py \

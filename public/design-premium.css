@@ -280,9 +280,11 @@ details.builder-more>summary::after{right:16px}
 .builder-checks h4{margin:0}
 
 /* ===================== super-premium: brand typography, material, rhythm ===================== */
-/* Forged grain: one fixed, tiled noise layer behind all content (cheap: painted once, never per card). */
-body::before{content:"";position:fixed;inset:0;z-index:-1;pointer-events:none;opacity:light-dark(.05,.07);mix-blend-mode:light-dark(multiply,overlay);
-  background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='180' height='180'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.85' numOctaves='2' stitchTiles='stitch'/%3E%3CfeColorMatrix values='0 0 0 0 .5 0 0 0 0 .5 0 0 0 0 .5 0 0 0 1 0'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E")}
+/* Forged grain: one fixed, tiled noise layer behind all content (cheap: painted once, never per card).
+   The faintness is in the picture itself, with no opacity or blend mode: iOS drops both in the strip past the page end
+   and showed solid gray static there. */
+body::before{content:"";position:fixed;inset:0;z-index:-1;pointer-events:none;
+  background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='180' height='180'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.85' numOctaves='2' stitchTiles='stitch'/%3E%3CfeColorMatrix values='0 0 0 0 .5 0 0 0 0 .5 0 0 0 0 .5 0 0 0 .035 0'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E")}
 
 /* Page titles lean forward like the wordmark */
 main h1{font-family:var(--fd);font-style:italic;font-weight:700;letter-spacing:-.01em}

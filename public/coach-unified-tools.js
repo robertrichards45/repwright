@@ -791,8 +791,23 @@
 
   const cleanStr = (v, max = 200) => String(v ?? "").replace(/[\u0000-\u001f\u007f<>`]/g, " ").replace(/\s+/g, " ").trim().slice(0, max);
 
+  // The AI often sends every optional field of a tool, with 0, "" or {} for the ones it isn't using. For an analysis
+  // those mean "not given": they must not fail the request, and an empty decision must not turn a read into a save.
+  const ANALYZE_NUMBERS = { availableMinutes: ["adapt_session"], maxMinutes: ["plan_cardio"], days: ["nutrition_review"], daysPerWeek: ["running_coaching"] };
+  function cleanAnalyzeArgs(raw) {
+    const args = { ...raw };
+    for (const [key, modes] of Object.entries(ANALYZE_NUMBERS)) {
+      if (!Object.hasOwn(args, key)) continue;
+      const n = typeof args[key] === "string" && !args[key].trim() ? NaN : Number(args[key]);
+      if (args[key] == null || !Number.isFinite(n) || n <= 0 || !modes.includes(args.mode)) delete args[key];
+    }
+    const d = args.decision, said = v => typeof v === "string" && v.trim().length > 0;
+    if (args.mode !== "decision_history" || !d || typeof d !== "object" || Array.isArray(d) || !(said(d.recommendation) || said(d.topic))) delete args.decision;
+    return args;
+  }
+
   function validateToolCall(name, rawArgs = {}) {
-    const args = rawArgs && typeof rawArgs === "object" && !Array.isArray(rawArgs) ? rawArgs : {};
+    let args = rawArgs && typeof rawArgs === "object" && !Array.isArray(rawArgs) ? rawArgs : {};
     const shortName = String(name || "").replace(/^beyondrep_/, "");
 
     if (shortName === "read") {
@@ -1525,6 +1540,7 @@
     }
 
     if (shortName === "coach_analyze") {
+      args = cleanAnalyzeArgs(args);
       const mode = cleanStr(args.mode, 32);
       if (!["performance_review", "adapt_session", "plan_cardio", "nutrition_review", "program_review", "weekly_plan", "weekly_review", "running_coaching", "consistency_review", "decision_history"].includes(mode)) {
         return { ok: false, error: "coach_analyze mode must be performance_review, adapt_session, plan_cardio, nutrition_review, program_review, weekly_plan, weekly_review, running_coaching, consistency_review, or decision_history." };
@@ -1668,6 +1684,7 @@
     checkSetting,
     UNIFIED_REALTIME_TOOLS,
     validateToolCall,
+    cleanAnalyzeArgs,
     createFocusTracker,
     updateFocus,
     resolveFollowUp,
