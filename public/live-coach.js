@@ -1145,6 +1145,7 @@ window.RWLiveCoach = (() => {
       current.maxActionQueue=Math.max(current.maxActionQueue||0,queue.length);
       if(!current.actionsDraining&&!current.inputSpeech)void drainChangeTools(current);
     }
+    const isReadOnlyVoiceTool = name => name === "beyondrep_read" || name === "beyondrep_coach_analyze" || name === "beyondrep_latest_set";
     async function drainChangeTools(current){
       current.actionsDraining=true;
       let response=null;
@@ -1153,7 +1154,7 @@ window.RWLiveCoach = (() => {
           if(current.inputSpeech||current.awaitingSpeech)break;
           const job=current.actionQueue.peek?.()||current.actionQueue[0];
           if(!job)break;
-          if(current.pendingToolReview&&job.data.name!=="beyondrep_confirm")break;
+          if(current.pendingToolReview&&job.data.name!=="beyondrep_confirm"&&!isReadOnlyVoiceTool(job.data.name))break;
           current.actionQueue.shift();
           if(!job.valid()){
             if(typeof current.actionQueue.invalidated==="number")current.actionQueue.invalidated++;
@@ -1163,19 +1164,20 @@ window.RWLiveCoach = (() => {
             response=job;
             if(typeof current.actionQueue.completed==="number")current.actionQueue.completed++;
             // A proposed change is a deliberate pause point. Keep later mutations
-            // ordered behind it, but allow a confirmation to jump ahead so a
-            // rapid follow-up cannot strand the review at the head of the queue.
+            // ordered behind it, but allow confirmations and read-only tools to jump
+            // ahead so users can clarify or confirm a proposed change without stalling.
             if(current.pendingToolReview&&job.data.name!=="beyondrep_confirm"){
               const waiting=Array.isArray(current.actionQueue.items)?current.actionQueue.items:current.actionQueue;
               if(Array.isArray(waiting)&&waiting.length>1){
-                const confirmations=waiting.filter(item=>item?.data?.name==="beyondrep_confirm");
-                if(confirmations.length){
-                  const remainder=waiting.filter(item=>item?.data?.name!=="beyondrep_confirm");
-                  if(Array.isArray(current.actionQueue.items)) current.actionQueue.items=[...confirmations,...remainder];
-                  else current.actionQueue.splice(0,waiting.length,...confirmations,...remainder);
+                const priority=waiting.filter(item=>item?.data?.name==="beyondrep_confirm"||isReadOnlyVoiceTool(item?.data?.name));
+                if(priority.length){
+                  const remainder=waiting.filter(item=>item?.data?.name!=="beyondrep_confirm"&&!isReadOnlyVoiceTool(item?.data?.name));
+                  if(Array.isArray(current.actionQueue.items)) current.actionQueue.items=[...priority,...remainder];
+                  else current.actionQueue.splice(0,waiting.length,...priority,...remainder);
                 }
               }
-              break;
+              const nextQueued=current.actionQueue.peek?.()||current.actionQueue[0];
+              if(!nextQueued||(nextQueued.data.name!=="beyondrep_confirm"&&!isReadOnlyVoiceTool(nextQueued.data.name)))break;
             }
           }
         }
@@ -1184,7 +1186,7 @@ window.RWLiveCoach = (() => {
       }catch{}finally{
         current.actionsDraining=false;
         const next=current.actionQueue?.peek?.()||current.actionQueue?.[0];
-        if(call===current&&!current.inputSpeech&&!current.awaitingSpeech&&next?.data?.name==="beyondrep_confirm")
+        if(call===current&&!current.inputSpeech&&!current.awaitingSpeech&&(next?.data?.name==="beyondrep_confirm"||isReadOnlyVoiceTool(next?.data?.name)))
           void drainChangeTools(current);
       }
     }
@@ -1213,7 +1215,12 @@ window.RWLiveCoach = (() => {
         }
         else if(data.name==="beyondrep_review_feedback"&&setCapture?.feedback&&words.trim())result=reviewSet(words,"feedback");
         else if(data.name==="beyondrep_latest_set"&&setCapture?.latest&&args&&typeof args==="object"&&!Array.isArray(args)&&Object.keys(args).length===0)result=await setCapture.latest();
-        else if(onUnifiedTool&&/^beyondrep_[a-z_]+$/.test(data.name)&&!["beyondrep_change","beyondrep_confirm","beyondrep_command"].includes(data.name))result=await onUnifiedTool(data.name,args||{},{voice:true,heard:data.name==="beyondrep_set"?await heardWords():""});
+        else if(onUnifiedTool&&/^beyondrep_[a-z_]+$/.test(data.name)&&!["beyondrep_change","beyondrep_confirm","beyondrep_command"].includes(data.name)){
+          result=await onUnifiedTool(data.name,args||{},{voice:true,heard:data.name==="beyondrep_set"?await heardWords():""});
+          // Screen-owned flows like beyondrep_problem_report are submitted/closed in the report sheet rather than via beyondrep_confirm, so never lock the voice tool queue on them.
+          if(valid()&&result?.pending&&data.name!=="beyondrep_problem_report"&&result?.screenOwned!==true){current.proposalSource=source;current.pendingToolReview=true;}
+          else if(valid()&&result?.saved===true)current.pendingToolReview=false;
+        }
         else if(changeTurn&&["beyondrep_change","beyondrep_confirm"].includes(data.name)&&words.trim()){
           const confirming=data.name==="beyondrep_confirm";
           const sameProposal=source&&current.proposalSource?.[0]===source[0]&&current.proposalSource?.[1]===source[1];
@@ -1231,7 +1238,7 @@ window.RWLiveCoach = (() => {
         const actionStatus=result?.saved===true?"saved and verified":result?.pending===true?"review offered":result?"not saved":"result unverified";
         try{traceEvent?.("Coach tool",actionStatus,request,result?.text||"No result was verified.");}catch{}
       }
-      const output = result ? {say:result.text, saved:result.saved === true, awaitingAnswer:result.pending === true}
+      const output = result ? {say:result.text, ...(typeof result.ok === "boolean" ? {ok:result.ok} : {}), saved:result.saved === true, awaitingAnswer:result.pending === true || result.question === true || result.needsInput === true}
         : {say:"I couldn’t check that against your records. Ask me again or type it in Coach.", saved:false};
       try {
         if (ledger) ledger.finish(data.call_id, output);

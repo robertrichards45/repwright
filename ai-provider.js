@@ -45,7 +45,7 @@ function openAIInput(messages) {
 }
 
 // Context-sensitive dialogue response budgeting: keeps routine turns lean (950 tokens) while giving
-// complex planning, weekly reviews, and multi-step tool turns sufficient headroom (2200 tokens)
+// complex planning, weekly reviews, and multi-step tool turns sufficient headroom (2200–2800 tokens)
 // without blindly inflating token limits across every request.
 function computeDialogueMaxTokens(messages, { strong = false, unifiedTools = false } = {}) {
   const list = Array.isArray(messages) ? messages : [];
@@ -56,8 +56,11 @@ function computeDialogueMaxTokens(messages, { strong = false, unifiedTools = fal
   const isComplexTopic = strong || len >= 240 ||
     lower.includes("program") || lower.includes("weekly review") || lower.includes("plan") ||
     lower.includes("reorganize") || lower.includes("progression") || lower.includes("nutrition") ||
-    lower.includes("analyze") || lower.includes("analysis");
-  if (isComplexTopic) return 2200;
+    lower.includes("analyze") || lower.includes("analysis") || lower.includes("running") ||
+    lower.includes("marathon") || lower.includes("5k") || lower.includes("10k") ||
+    lower.includes("recovery") || lower.includes("macros") || lower.includes("consistency") ||
+    lower.includes("missed") || lower.includes("schedule") || lower.includes("posture");
+  if (isComplexTopic) return unifiedTools ? 2800 : 2200;
   if (len <= 120 && !unifiedTools && list.length <= 4) return 950;
   if (len <= 100 && !lower.includes("and") && !lower.includes("also")) return 950;
   return 1500;
@@ -81,6 +84,13 @@ async function requestCompletion(provider, {system, messages, maxTokens, json = 
     headers["x-api-key"] = provider.key;
     headers["anthropic-version"] = "2023-06-01";
     body = {model:liveModel(provider.model), max_tokens:maxTokens, system, messages};
+    if (Array.isArray(tools) && tools.length) {
+      body.tools = tools.map(t => ({
+        name: t.name,
+        description: t.description || "",
+        input_schema: t.parameters || {type:"object", properties:{}},
+      }));
+    }
   }
   const started = Date.now();
   let status = "failed", result;
@@ -123,6 +133,15 @@ async function requestCompletion(provider, {system, messages, maxTokens, json = 
     } else if (provider.name === "anthropic" && Array.isArray(result?.content)) {
       if (result.stop_reason !== "max_tokens") {
         text = result.content.filter(part => part.type === "text" && typeof part.text === "string").map(part => part.text).join("\n");
+        const nativeCalls = result.content
+          .filter(part => part && part.type === "tool_use" && typeof part.name === "string")
+          .map(part => ({
+            tool: part.name.replace(/^beyondrep_/, ""),
+            ...(part.input && typeof part.input === "object" && !Array.isArray(part.input) ? part.input : {}),
+          }));
+        if (nativeCalls.length && !/```beyondrep-tools/i.test(text)) {
+          text = `${text ? text + "\n" : ""}\`\`\`beyondrep-tools\n${JSON.stringify(nativeCalls)}\n\`\`\``;
+        }
       }
     }
     status = text.trim() ? "completed" : "incomplete";
