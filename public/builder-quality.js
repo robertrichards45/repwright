@@ -421,8 +421,10 @@
     }
     // The finished week, for a new plan or whatever this change newly caused.
     const ctx2 = {lookup, eligible: new Set((ctx.candidates || []).map(x => x.id))}, prior = new Set(was.length ? programIssues(was, cfg, ctx2).map(i => i.key) : []);
-    for (const i of programIssues([block], cfg, ctx2)) if (!prior.has(i.key) && (i.level === "hard" || ctx.brandNew) && !/^repeat-/.test(i.key)) add(i.key, i.text);
-    if (ctx.brandNew) {
+    for (const i of programIssues([block], cfg, ctx2)) if (!prior.has(i.key) && (i.level === "hard" || ctx.brandNew) && !/^(?:repeat-|name-|low-volume)/.test(i.key)) add(i.key, i.text);
+    // A plan they dictated is theirs; the week is judged only when Coach chose what goes in it.
+    const chosen = days.flatMap(lifts), dictated = chosen.length > 0 && chosen.filter(i => named.has(i.exId)).length >= chosen.length / 2;
+    if (ctx.brandNew && !dictated) {
       const liftDays = days.filter(d => lifts(d).length >= 2), all = days.flatMap(lifts);
       const {sets} = weekTotals(block, lookup);
       if (liftDays.length >= 3 && ["strength", "powerlifting"].includes(cfg.goal) && !all.some(i => i.main && heavy(i.reps)))
