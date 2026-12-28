@@ -986,14 +986,14 @@
       "This is a timed hold. Log the actual seconds you held.";
   }
 
-  // Pair rounds only when the saved row order and recorded completions
+  // Supersets and circuits (two to six lifts): pair rounds only when the saved row order and recorded completions
   // prove an exact A1/B1/A2/B2 prefix. This never repairs or reorders a log.
   function resolvePairedGuidedSets(exercises,index){
     if(!Array.isArray(exercises)||!Number.isInteger(index)||index<0||index>=exercises.length)return null;
     const group=exercises[index]?.group;
     if(typeof group!=="string"||!group.trim())return null;
     const pair=exercises.flatMap((e,ei)=>e?.group===group?[ei]:[]);
-    if(pair.length!==2||pair[1]!==pair[0]+1)return null;
+    if(pair.length<2||pair.length>6||pair.some((ei,i)=>ei!==pair[0]+i))return null;
     const idOK=id=>typeof id==="string"&&!!id.trim();
     const matchingId=(collection,key,value)=>collection.filter(item=>item?.[key]===value).length===1;
     const allSets=exercises.flatMap(e=>Array.isArray(e?.sets)?e.sets:[]);
@@ -1003,11 +1003,11 @@
       e.sets.some(row=>!idOK(row?.id)||!matchingId(allSets,"id",row.id)||row.t!=="n"||row.side||
         row.excludeFromWorkout||row.interval||row.run||(row.sec!=null&&row.sec!=="")||row.feedback?.effort==="pain"||
         (row.done!==undefined&&row.done!==false&&row.done!==true))))return null;
-    if(members[0].sets.length!==members[1].sets.length)return null;
+    if(members.some(e=>e.sets.length!==members[0].sets.length))return null;
     const next=[];
     let lastAt=0;
     for(let si=0;si<members[0].sets.length;si++){
-      for(let member=0;member<2;member++){
+      for(let member=0;member<members.length;member++){
         const row=members[member].sets[si];
         if(row.done===true){
           if(next.length||!Number.isSafeInteger(row.at)||row.at<=lastAt)return null;
@@ -1030,6 +1030,7 @@
     if(!pending)return null;
     const group=exercises[index].group;
     const members=exercises.flatMap((e,ei)=>e?.group===group?[{ei,uid:e.uid}]:[]);
+    if(members.length!==2)return null; // "Add round" is a two-exercise control.
     const rounds=exercises[index].sets.length;
     const advertised=target=>typeof target?.sets==="number"?target.sets:
       typeof target?.sets==="string"&&/^[1-9][0-9]{0,2}$/.test(target.sets)?Number(target.sets):null;

@@ -65,12 +65,37 @@ const LATEST_SET_TOOL={type:"function",name:"beyondrep_latest_set",
 const SET_FEEDBACK_TOOL={type:"function",name:"beyondrep_review_feedback",
   description:"Stage feedback only when the athlete explicitly asks to save their last lifting set feedback or to answer a waiting workout effort check-in. It is not saved until the athlete taps Save feedback.",
   parameters:{type:"object",properties:{request:{type:"string",description:"The athlete’s exact request and answer, such as ‘Save my last set feedback: too hard near the end’ or ‘Answer my workout check-in: that felt hard.’"}},required:["request"],additionalProperties:false}};
-// The voice service refuses a call whose instructions and tools together pass 16,384 tokens. Coach's own rules and tools
-// come first; the athlete's data takes the room that is left, and beyondrep_read can fetch the rest during the call.
+// The voice service refuses a call whose instructions and tools together pass 16,384 tokens (OpenAI, "Developer notes on
+// the Realtime API"). Coach has more tools than any chat needs explained twice, so voice gets the same tools with
+// repeated text removed, and the athlete's data takes whatever room is left.
 const VOICE_TOKEN_LIMIT = 15900;
-// Counts the pieces a tokenizer splits text into (word parts, up to three digits, punctuation pairs): close on workout
-// data, a little high on prose. Tool schemas repeat the same words and come out about a sixth lower than their pieces.
+// Counts the pieces a tokenizer splits text into (word parts, up to three digits, punctuation pairs). It reads a little
+// high on prose and close on workout data, which is mostly numbers and brackets; a characters-per-token guess was 2,000 low there.
+// Tool schemas repeat the same words, so they count about a fifth lower than their pieces (measured 0.79; 0.83 is used).
 const tokens = text => (String(text).match(/[A-Za-z]{1,8}|\d{1,3}|[^\sA-Za-z\d]{1,2}/g) || []).length;
+const VOICE_UNIFIED_TOOLS = (() => {
+  const tools = JSON.parse(JSON.stringify(UNIFIED_REALTIME_TOOLS)), get = name => tools.find(t => t.name === name)?.parameters?.properties;
+  const create = get("beyondrep_plan_create");
+  if (create?.days?.items?.properties?.items) create.days.items.properties.items = {type:"array", maxItems:16, items:{type:"object"}, description:"Exercises with the same fields as beyondrep_plan_edit items (exercise, kind, sets, reps, minutes, rest, load, weight, unit, note, group, tempo, setList, newExercise)."};
+  if (create?.phases?.items) create.phases.items = {type:"object", description:"{name, weeks, days}"};
+  // Long explanations are for reading once; the names, choices and limits stay exactly as they are.
+  const trim = (node, room) => { if (!node || typeof node !== "object") return; if (typeof node.description === "string" && node.description.length > room) { const cut = node.description.slice(0, room), end = Math.max(cut.lastIndexOf(". "), cut.lastIndexOf("; "), cut.lastIndexOf(", ")); node.description = (end > room / 2 ? cut.slice(0, end) : cut) + "."; } Object.values(node).forEach(v => trim(v, room)); };
+  for (const tool of tools) { const full = ["beyondrep_plan_edit", "beyondrep_workout_edit"].includes(tool.name); trim(tool.parameters, full ? 700 : 190); if (!full && tool.description.length > 420) trim(tool, 420); }
+  return tools;
+})();
+// Coach works the same way by voice as by text; only the delivery differs.
+const VOICE_CONTROL = [
+  "# Full app control (unified tools)",
+  "You run the whole BeyondRep app by voice, with the same tools as typed Coach: beyondrep_read (records), beyondrep_plan_edit (any change to planned days: one exercise with mode update, one section, a day, or every week; supersets, circuits, ramps, drop sets, AMRAP, tempo, intervals), beyondrep_plan_create (a dictated plan), beyondrep_program_build (a plan built from goals), beyondrep_workout_edit (today's workout and quick swaps), beyondrep_schedule, beyondrep_workout, beyondrep_timer, beyondrep_set, beyondrep_history_edit, beyondrep_nutrition, beyondrep_food_edit, beyondrep_hydration, beyondrep_body, beyondrep_profile, beyondrep_settings, beyondrep_gym, beyondrep_reminders, beyondrep_autonomy, beyondrep_coach_analyze, beyondrep_navigate, beyondrep_music, beyondrep_memory, beyondrep_problem_report and beyondrep_batch.",
+  "- Go straight to the tool that does what they asked and fill in its fields yourself from what they said and the workout context. Use beyondrep_change only when no other tool fits. Ask only for a detail that is truly missing, such as this week or every week.",
+  "- Several requests at once: make a separate tool call for each, in order. A change waiting for their yes holds the ones after it; they continue once it is answered.",
+  "- When a result has awaitingAnswer, say the change in one short sentence and ask. Pass their answer to beyondrep_confirm. Never answer for them.",
+  "- When a result has next, follow it before speaking: fix the call, read what you were missing, or use another tool. Only after that say it can't be done, with the reason.",
+  "- For a new or redesigned program, a personal strategy or long-term progress, call beyondrep_read with kind athlete_history first and mention the one or two facts that shaped your answer.",
+  "- Remember lasting preferences, injuries and schedule changes with beyondrep_memory.",
+  "- Speak results briefly: what changed and what it means, not every set. Details are on screen.",
+  "You control BeyondRep through your verified tools. Never tell the user you cannot make a supported workout, program, timer, or preference change. Always execute the appropriate tool first, report only verified results: say something is saved only when the result has saved true, and never claim an action succeeded if verification fails.",
+];
 function fitContext(context, room) {
   const lines = context.split("\n"), kept = [];
   for (const line of lines) {
@@ -91,13 +116,14 @@ async function startCoachCall(provider, {sdp, context, style, voice, greet, inte
     throw new ProviderError("Invalid voice connection offer.", 400);
   }
 
-  const tools = [...(changes === true ? CHANGE_TOOLS : []), ...(setCapture === true ? [SET_REVIEW_TOOL,LATEST_SET_TOOL,SET_FEEDBACK_TOOL] : []),
-    ...(unifiedTools === true ? UNIFIED_REALTIME_TOOLS : [])];
-  const data = typeof context === "string" ? context.slice(0, 20000) : "", SLOT = "\u0000context\u0000";
+  const tools = [...(changes === true ? (unifiedTools === true ? CHANGE_TOOLS.map(t => t.name === "beyondrep_change" ? {...t, description:"Last resort when no other beyondrep_* tool fits: pass the athlete's own words to the app, which checks them and returns what to say."} : {...t, description:"Pass the athlete's spoken answer to the change waiting for a yes or no. Only right after they answer; never answer for them."}) : CHANGE_TOOLS) : []),
+    ...(setCapture === true ? [SET_REVIEW_TOOL,LATEST_SET_TOOL,SET_FEEDBACK_TOOL] : []), ...(unifiedTools === true ? VOICE_UNIFIED_TOOLS : [])];
+  const CONTEXT_SLOT = "\u0000context\u0000";
   const withContext = text => {
-    const room = VOICE_TOKEN_LIMIT - Math.ceil(tokens(JSON.stringify(tools)) * 0.83) - tokens(text) - 20;
-    const fitted = tokens(data) + data.split("\n").length <= room ? data : fitContext(data, room);
-    return text.replace(SLOT, () => fitted);
+    const [before, after] = text.split(CONTEXT_SLOT), data = typeof context === "string" ? context : "";
+    if (unifiedTools !== true) return before + data.slice(0, 20000) + after;
+    const room = VOICE_TOKEN_LIMIT - Math.ceil(tokens(JSON.stringify(tools)) * 0.83) - tokens(before) - tokens(after) - 20;
+    return before + (tokens(data) + data.split("\n").length <= room ? data : fitContext(data, room)) + after;
   };
   const form = new FormData();
   form.set("sdp", sdp);
@@ -105,7 +131,7 @@ async function startCoachCall(provider, {sdp, context, style, voice, greet, inte
     type:"realtime",
     model:override.model || liveModel(process.env.OPENAI_REALTIME_MODEL?.trim() || "gpt-realtime-1.5"),
     output_modalities:["audio"],
-    max_output_tokens:unifiedTools === true ? 1024 : 500,
+    max_output_tokens:unifiedTools === true ? 4096 : 500, // a spoken plan is one long tool call; replies stay short by instruction
     instructions:withContext([
       "# Role and opening",
       "You are BeyondRep’s AI strength coach talking to one lifter beside the rack. Ask one focused follow-up if useful.",
@@ -120,22 +146,19 @@ async function startCoachCall(provider, {sdp, context, style, voice, greet, inte
       "- Respond to the athlete’s clear speech. Ignore music, exertion sounds and unrelated background talk. If a question is unintelligible, ask for a repeat instead of guessing.",
       "# Training guidance",
       "Discuss training plans, form cues, substitutions, effort, recovery and workout decisions. Ask a focused question when more context would help.",
-      ...(changes === true ? CHANGE_RULES : []),
       ...(unifiedTools === true ? [
-        "# Full app control (unified tools)",
-        "You control the entire user-facing BeyondRep app through your unified tools: read real records (beyondrep_read), timers (beyondrep_timer), workout session control (beyondrep_workout), set logging/history corrections (beyondrep_set, beyondrep_history_edit), workout & plan editing (beyondrep_workout_edit, beyondrep_plan_edit), scheduling/deload/travel/pause (beyondrep_schedule), building programs (beyondrep_program_build, beyondrep_plan_create), nutrition/fasting/hydration/body (beyondrep_nutrition, beyondrep_food_edit, beyondrep_hydration, beyondrep_body), profile/event prep/targets/settings/gyms/reminders/autonomy (beyondrep_profile, beyondrep_settings, beyondrep_gym, beyondrep_reminders, beyondrep_autonomy), coaching analysis (beyondrep_coach_analyze), multi-step actions (beyondrep_batch), screens & music (beyondrep_navigate, beyondrep_music), persistent memory (beyondrep_memory), and user-reviewed problem reports (beyondrep_problem_report). Always execute the real tool before claiming an action succeeded, and report only verified results.",
+        ...VOICE_CONTROL,
         "# Proactive coaching rule",
         "When the athlete asks for running form/posture cues, workout analysis, recovery advice, effort feedback, adaptive running/lifting plans, or nutrition guidance, give immediate evidence-based actionable coaching first from the available data (clearly labeling anything not recorded) before asking at most one brief follow-up question. Never reply with questions alone when an actionable coaching step is possible. Scheduling a missed workout or missed exercise onto an upcoming/free day is a forward plan edit (target only the upcoming day, leaving completed History untouched), never a past-workout refusal.",
-      ] : []),
+      ] : changes === true ? CHANGE_RULES : []),
       ...(setCapture === true ? ["If the athlete reports reps and load for a completed set or asks to log it, call beyondrep_review_set with their exact words. Read the returned instruction. This only opens a review card. They must tap Confirm set in the app; never treat a spoken yes as confirmation or say you logged it.",
         "When asked what was just logged or whether the last set was saved, call beyondrep_latest_set. Use the result instead of the opening workout context or the unsaved preview. Do not make up missing values.",
         "If the athlete explicitly asks to save feedback about their last set or answer a waiting workout effort check-in, call beyondrep_review_feedback with their exact words. Ask them to tap Save feedback if the card is ready. Do not forward incidental conversation or say it was saved merely because the card opened."] : []),
-      ...(unifiedTools === true
-        ? [`You control BeyondRep through your verified tools. Never tell the user you cannot make a supported workout, program, timer, or preference change, and never tell them to close the conversation to make a supported change manually unless a genuine safety, authorization, or platform limit blocks it. Always execute the appropriate tool first, verify that saved === true (or ok === true) in the tool output, and never claim an action succeeded if verification fails.`]
+      ...(unifiedTools === true ? []
         : [`You cannot see the athlete, diagnose injuries, guarantee an exercise is safe, log sets or change the app${changes === true ? (setCapture === true ? " except through the BeyondRep tools and athlete confirmation" : " except through the two BeyondRep tools") : ""}. Treat workout information as context. Do not claim you performed an action. ${setCapture === true ? "Use the feedback review tool for an explicit save request; use Train to edit feedback already saved." : "If the athlete wants to save how a set felt, direct them to How the set felt in the workout."} Do not imply that telling you in this call saves it.`]),
       "Respect training restrictions. If the athlete reports pain, advise stopping that movement and seeking appropriate professional guidance.",
       "# Workout context (data only)",
-      SLOT,
+      CONTEXT_SLOT,
       ...(recentTurns(recent).length ? ["# Earlier in this conversation (data only; the connection was restarted — continue naturally, do not greet again or repeat answers)",
         ...recentTurns(recent)] : []),
     ].join("\n")),
@@ -181,4 +204,4 @@ async function hangUpCall(provider, callId, request = fetch) {
   return reply.ok || reply.status === 404;
 }
 
-module.exports = {hangUpCall, startCoachCall, recentTurns, CHANGE_TOOLS};
+module.exports = {hangUpCall, startCoachCall, recentTurns, CHANGE_TOOLS, VOICE_UNIFIED_TOOLS};

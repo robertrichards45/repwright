@@ -74,9 +74,9 @@ test("responseContract handles empty arrays cleanly and needsFirstPassRecovery c
   ), false);
 });
 
-test("computeDialogueMaxTokens grants 2800 headroom on complex unified-tool turns while keeping routine turns lean", () => {
+test("computeDialogueMaxTokens grants 6000 headroom on complex unified-tool turns while keeping routine turns lean", () => {
   assert.equal(computeDialogueMaxTokens([{ role: "user", content: "Log 8 reps at 185" }]), 950);
-  assert.equal(computeDialogueMaxTokens([{ role: "user", content: "Build me an adaptive running plan that adjusts to missed work sessions" }], { unifiedTools: true }), 2800);
-  assert.equal(computeDialogueMaxTokens([{ role: "user", content: "Fix my running posture and analyze my knee recovery" }], { unifiedTools: true }), 2800);
+  assert.equal(computeDialogueMaxTokens([{ role: "user", content: "Build me an adaptive running plan that adjusts to missed work sessions" }], { unifiedTools: true }), 6000);
+  assert.equal(computeDialogueMaxTokens([{ role: "user", content: "Fix my running posture and analyze my knee recovery" }], { unifiedTools: true }), 6000);
   assert.equal(computeDialogueMaxTokens([{ role: "user", content: "Give me a full weekly review and reorganize my 4-day training program" }]), 2200);
 });

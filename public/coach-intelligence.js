@@ -1327,6 +1327,90 @@
     };
   }
 
+  // Every saved workout, reduced to the facts a personal plan needs. Counts and measurements only: written notes never
+  // leave the phone, nothing is estimated for days with no record, and "best phase" is what happened, not why.
+  function buildAthleteHistory({ sessions = [], units = "lb", now = Date.now(), muscleOf = () => null, warned = () => false, planName = () => null } = {}) {
+    const seen = new Set();
+    const list = (Array.isArray(sessions) ? sessions : []).filter(s => s && Number.isFinite(s.start) && s.start <= now && !(s.id && seen.has(s.id)) && (seen.add(s.id), true)).sort((a, b) => a.start - b.start);
+    if (!list.length) return { recorded: false, note: "no workouts are saved yet" };
+    const day = t => { const d = new Date(t); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`; };
+    const round = (n, p = 1) => Math.round(n * p) / p, median = a => { const b = [...a].sort((x, y) => x - y); return b.length ? b[Math.floor(b.length / 2)] : null; };
+    const since = days => now - days * DAY_MS, first = list[0].start, last = list.at(-1).start;
+    const perWeek = days => { const span = Math.min(days, Math.max(7, (now - first) / DAY_MS)); return round(list.filter(s => s.start > now - span * DAY_MS).length / (span / 7), 10); };
+    const gaps = [];
+    for (let i = 1; i <= list.length; i++) {
+      const to = i < list.length ? list[i].start : now, days = Math.floor((to - list[i - 1].start) / DAY_MS);
+      if (days >= 14) gaps.push({ days, from: day(list[i - 1].start), ...(i < list.length ? { returned: day(to) } : { ongoing: true }) });
+    }
+    const WEEKDAYS = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"], weekdays = {}, months = {}, plans = new Map(), lifts = new Map(), cardio = new Map(), muscles = {};
+    const minutes = [];
+    for (const s of list) {
+      if (s.start > since(180)) { const d = WEEKDAYS[new Date(s.start).getDay()]; weekdays[d] = (weekdays[d] || 0) + 1; }
+      const month = day(s.start).slice(0, 7); months[month] = (months[month] || 0) + 1;
+      const length = (s.end - s.start) / 60000; if (length >= 5 && length <= 300 && s.start > since(180)) minutes.push(length);
+      const plan = s.programId ? planName(s.programId) : null;
+      if (plan) { const p = plans.get(plan) || { name: plan, workouts: 0, from: day(s.start) }; p.workouts++; p.to = day(s.start); plans.set(plan, p); }
+      for (const e of Array.isArray(s.exercises) ? s.exercises : []) {
+        const id = e?.exId || e?.name; if (!id) continue;
+        const pain = e.skipped === "pain" || e.feedback?.effort === "pain" || warned(e, s) === true;
+        const done = (Array.isArray(e.sets) ? e.sets : []).filter(z => z?.done === true && z.t !== "w");
+        if (e.kind === "cardio") {
+          const total = done.reduce((t, z) => t + (Number(z.min) > 0 ? Number(z.min) : 0), 0); if (!total && !pain) continue;
+          const c = cardio.get(id) || { name: e.name || id, sessions: 0, minutes: 0, recent: 0, painReports: 0 };
+          c.sessions++; c.minutes += total; c.last = day(s.start); if (s.start > since(28)) c.recent += total; if (pain) c.painReports++;
+          cardio.set(id, c); continue;
+        }
+        const g = lifts.get(id) || { name: e.name || id, points: [], sessions: 0, skipped: 0, painReports: 0, reps: [], rpe: [], last: 0 };
+        if (pain) g.painReports++;
+        if (e.skipped) g.skipped++;
+        else if (done.length) {
+          g.sessions++; g.last = s.start;
+          const muscle = muscleOf(id);
+          if (muscle) { const m = muscles[muscle] ||= [0, 0]; if (s.start > since(28)) m[0] += done.length; else if (s.start > since(112)) m[1] += done.length; }
+          let best = 0, set = null;
+          // Assisted and per-side loads aren't comparable totals, so they count as sessions but not as strength points.
+          if (!e.assisted) for (const z of done) { const est = Number(z.r) <= 15 ? e1rm(toLb(z.w, z.u), z.r) : 0; if (est > best) { best = est; set = z; } }
+          for (const z of done) { if (Number(z.r) > 0) g.reps.push(Number(z.r)); if (Number(z.rpe) > 0) g.rpe.push(Number(z.rpe)); }
+          if (best) g.points.push({ at: s.start, best, set, sets: done.length, reps: median(done.map(z => Number(z.r)).filter(r => r > 0)) });
+        }
+        lifts.set(id, g);
+      }
+    }
+    const show = lb => round(fromLb(lb, units));
+    // The eight weeks in which a lift's estimated max rose most, with how it was trained then.
+    const bestPhase = points => {
+      let top = null;
+      for (let i = 0; i < points.length; i++) {
+        const run = points.slice(i).filter(p => p.at <= points[i].at + 56 * DAY_MS); if (run.length < 5) continue;
+        const half = Math.floor(run.length / 2), avg = a => a.reduce((t, p) => t + p.best, 0) / a.length, gain = avg(run.slice(-half)) / avg(run.slice(0, half)) - 1;
+        const weeks = Math.max(1, (run.at(-1).at - run[0].at) / (7 * DAY_MS));
+        if (gain > 0.02 && (!top || gain > top.gain)) top = { gain, from: day(run[0].at), to: day(run.at(-1).at), gainPct: round(gain * 100, 10), timesPerWeek: round(run.length / weeks, 10), setsPerSession: median(run.map(p => p.sets)), usualReps: median(run.map(p => p.reps)) };
+      }
+      if (!top) return undefined;
+      const { gain, ...out } = top; return out;
+    };
+    const liftRows = [...lifts.values()].sort((a, b) => b.sessions - a.sessions).map(g => {
+      const p = g.points, top = p.reduce((a, b) => !a || b.best > a.best ? b : a, null), now6 = p.filter(x => x.at > since(42)), before = p.filter(x => x.at <= since(42) && x.at > since(126));
+      const peak = a => Math.max(...a.map(x => x.best)), trend = now6.length && before.length ? round((peak(now6) / peak(before) - 1) * 100, 10) : null;
+      return { name: g.name, sessions: g.sessions, last: g.last ? day(g.last) : undefined, usualReps: median(g.reps) ?? undefined, usualRpe: median(g.rpe) ?? undefined,
+        ...(top ? { firstEstMax: show(p[0].best), bestEstMax: show(top.best), bestOn: day(top.at), bestSet: `${top.set.w} ${top.set.u || units} x ${top.set.r}` } : {}),
+        ...(now6.length ? { estMaxLast6Weeks: show(peak(now6)) } : {}), ...(trend != null ? { changePctVsPrior12Weeks: trend } : {}),
+        ...(p.length >= 5 && bestPhase(p) ? { bestPhase: bestPhase(p) } : {}), ...(g.skipped ? { skipped: g.skipped } : {}), ...(g.painReports ? { painReports: g.painReports } : {}) };
+    });
+    return {
+      recorded: true, units, firstWorkout: day(first), lastWorkout: day(last), daysSinceLast: Math.floor((now - last) / DAY_MS), workouts: list.length,
+      workoutsPerWeek: { last4Weeks: perWeek(28), last12Weeks: perWeek(84), allTime: perWeek(Infinity) },
+      usualMinutes: minutes.length ? Math.round(median(minutes)) : undefined, weekdaysLast6Months: weekdays,
+      longestGaps: gaps.sort((a, b) => b.days - a.days).slice(0, 4),
+      careWith: liftRows.filter(l => l.painReports || l.skipped >= 3).slice(0, 12).map(l => ({ name: l.name, painReports: l.painReports, skipped: l.skipped })),
+      weeklySetsByMuscle: Object.fromEntries(Object.entries(muscles).map(([m, [a, b]]) => { const prior = Math.min(84, (now - first) / DAY_MS - 28) / 7; return [m, { last4Weeks: round(a / Math.max(1, Math.min(28, (now - first) / DAY_MS) / 7), 10), ...(prior >= 1 ? { prior12Weeks: round(b / prior, 10) } : {}) }]; })),
+      lifts: liftRows.filter(l => l.sessions).slice(0, 24),
+      cardio: [...cardio.values()].sort((a, b) => b.minutes - a.minutes).slice(0, 8).map(({ recent, ...c }) => ({ ...c, minutes: Math.round(c.minutes), minutesPerWeekLast4Weeks: Math.round(recent / 4), painReports: c.painReports || undefined })),
+      plansFollowed: [...plans.values()].slice(-6).reverse(),
+      workoutsByMonth: Object.fromEntries(Object.entries(months).slice(-18)),
+    };
+  }
+
   function recordDecision(history, entry = {}) {
     const list = Array.isArray(history) ? history.slice(-49) : [];
     const item = {
@@ -1677,6 +1761,7 @@
   }
 
   return {
+    buildAthleteHistory,
     analyzePerformance,
     evaluateEffortAndRecovery,
     adaptWorkoutForConstraints,
