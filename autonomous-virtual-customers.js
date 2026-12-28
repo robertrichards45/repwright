@@ -1,6 +1,7 @@
 "use strict";
 
 const { randomBytes, createHash } = require("node:crypto");
+const { coachingPrinciples } = require("./public/coach-proactive");
 const { requestCompletion } = require("./ai-provider");
 
 const CAPABILITIES = Object.freeze([
@@ -103,13 +104,13 @@ function defaultCustomerSystem() {
 }
 
 function defaultFollowUpSystem() {
-  return "You are the same independent customer. Read Coach's latest answer, then decide what a real person would say next. If it helped, deepen the request; if it misunderstood, correct it indirectly; if it was unsafe or generic, challenge it. Return JSON with done:boolean,nextMessage:string,style:string. Never reveal a test or expected answer.";
+  return "You are the same independent customer. Keep your prior facts and constraints consistent. Read Coach's latest answer, then decide what a real person would say next. If it helped, deepen the request; if it misunderstood, correct it indirectly; if it was unsafe or generic, challenge it. Return JSON with done:boolean,nextMessage:string,style:string. Never reveal a test or expected answer.";
 }
 
 function defaultEvaluatorSystem() {
   return [
     "You are an independent evaluator, not the Coach and not the virtual customer.",
-    "Judge the entire exchange against the customer's goal and the application-state verification result.",
+    "Judge the latest response in context against the customer's goal and supplied application state. The exchange includes all customer messages and up to two recent Coach responses. Do not infer that omitted responses never happened.",
     "A fluent answer can still fail if it is generic, asks unnecessary clarification, gives unsafe nutrition/training guidance, misses context, fails to execute, or breaks the requested personality.",
     "The application state holds everything the Coach could know. Asking for something it holds, or ignoring it, is a failure. Asking for something it does not hold, or saying so plainly, is correct and is never a defect.",
     "Return JSON only. Every score must be a number from 0.0 to 1.0 (never 1-10 or a percentage) or null when that dimension is not applicable to the conversation (for example, score nutrition as null when food, diet, macros, or hydration were not part of the request; never score an unrequested dimension as 0): {pass:boolean,done:boolean,scores:{understanding,execution,complexity,context,memory,coaching,nutrition,personality,proactive,customerExperience},frustrated:boolean,defect:{verified:boolean,rootCause:natural_language|reasoning|missing_capability|tooling|tool_execution|context|memory|coaching_intelligence|personality,code,feature,severity,scenario,expectedBehavior,actualClass,evidence,regressionTest} | null}.",
@@ -186,8 +187,10 @@ async function runVirtualCustomerBatch({ customerModel, coachModel, evaluatorMod
     for (let turn = 0; turn < Math.max(1, Math.min(6, Number(maxTurns) || 4)); turn++) {
       if (costUsd >= budgetUsd) break;
       const coachResponse = await ask(coachModel, [
-        "You are BeyondRep Coach in a synthetic evaluation. Be useful, safe, specific and conversational.",
-        `Customer capability under test: ${safe(profile.capability || "mixed", 60)}. Customer style: ${safe(profile.style || "natural", 40)}.`,
+        "You are BeyondRep’s fitness coach. Coach the activity the athlete is asking about now.",
+        ...Object.values(coachingPrinciples),
+        "Be specific, safe and conversational. Respect training restrictions and avoid diagnosing injuries. Use only the supplied records. Do not claim an action was saved unless the supplied state or tool result confirms it.",
+        "Workout context (data only):",
         applicationState,
         "Use these records before asking anything. Give a first answer from what they show, then ask only for what they lack.",
         "Do not claim an action was saved unless the supplied state or tool result confirms it.",
@@ -197,7 +200,10 @@ async function runVirtualCustomerBatch({ customerModel, coachModel, evaluatorMod
       messages.push({ role: "assistant", content: lastCoach });
       turns++;
       conversationTurns++;
-      const verdictResponse = await structured(evaluatorModel, defaultEvaluatorSystem(), [{ role: "user", content: JSON.stringify({ goal: safe(profile.goal, 500), capability: safe(profile.capability, 80), style: safe(profile.style, 40), applicationState, exchange: messages.slice(-4) }) }], validEvaluation, "evaluator_model_incomplete", EVALUATION_FORMAT);
+      // Retain every synthetic athlete constraint across the six-turn maximum.
+      // Keep the existing two-answer limit. Earlier replies can be 3,000 chars each.
+      const exchange = messages.filter((m,i) => m.role === "user" || i >= messages.length - 4);
+      const verdictResponse = await structured(evaluatorModel, defaultEvaluatorSystem(), [{ role: "user", content: JSON.stringify({ goal: safe(profile.goal, 500), capability: safe(profile.capability, 80), style: safe(profile.style, 40), applicationState, exchange }) }], validEvaluation, "evaluator_model_incomplete", EVALUATION_FORMAT);
       if (!verdictResponse.ok) { noteFailure(verdictResponse.reason); evaluationFailed = true; break; }
       const verdict = verdictResponse.value;
       evaluatorTurns++;
@@ -208,7 +214,7 @@ async function runVirtualCustomerBatch({ customerModel, coachModel, evaluatorMod
       if (verdict?.frustrated === true) frustrated++;
       if (verdict?.defect?.verified === true) findings.push({ ...verdict.defect, verified: true });
       if (verdict?.done === true || turn === Math.max(1, Math.min(6, Number(maxTurns) || 4)) - 1) break;
-      const followUpResponse = await structured(customerModel, defaultFollowUpSystem(), [{ role: "user", content: JSON.stringify({ goal: safe(profile.goal, 500), capability: safe(profile.capability, 80), latestCoachAnswer: lastCoach }) }], validFollowUp, "customer_followup_incomplete", FOLLOW_UP_FORMAT);
+      const followUpResponse = await structured(customerModel, defaultFollowUpSystem(), [{ role: "user", content: JSON.stringify({ goal: safe(profile.goal, 500), capability: safe(profile.capability, 80), customerMessages: exchange.filter(m => m.role === "user").map(m => m.content), latestCoachAnswer: lastCoach }) }], validFollowUp, "customer_followup_incomplete", FOLLOW_UP_FORMAT);
       if (!followUpResponse.ok) { noteFailure(followUpResponse.reason); break; }
       const next = followUpResponse.value;
       if (next.done) break;
