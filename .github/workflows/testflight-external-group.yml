@@ -1,0 +1,36 @@
+name: TestFlight founding testers
+# Gives the newest processed build to the owner's EXISTING external group and sends it to Apple's beta review, so founding
+# testers get every release without anyone adding it by hand. Runs every 4 hours, or by hand.
+# Pause it with the same switch as uploads: repository variable BEYONDREP_TESTFLIGHT_ENABLED=0.
+on:
+  workflow_dispatch:
+  schedule:
+    # Every 4 hours: picks up the newest build only after Apple has finished processing it (no fixed waits, and
+    # check-only/verify runs upload nothing, so they never trigger distribution).
+    - cron: "17 */4 * * *"
+permissions:
+  contents: read
+concurrency:
+  group: testflight-external-group
+  cancel-in-progress: false
+jobs:
+  distribute:
+    if: github.ref == 'refs/heads/main' && vars.BEYONDREP_TESTFLIGHT_ENABLED == '1'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment: beyondrep-testflight
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 24
+      - name: Newest build to the external group and beta review
+        env:
+          TESTFLIGHT_GROUP: "BeyondRep – Founding Testers"
+          # The key needs the App Manager (or Admin) role; Developer keys can upload but not manage external groups.
+          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+          ASC_PRIVATE_KEY_BASE64: ${{ secrets.ASC_PRIVATE_KEY_BASE64 }}
+        run: node scripts/testflight-external-group.cjs
