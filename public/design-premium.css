@@ -506,7 +506,7 @@ main :is(.card,.fp-card)>h3:first-child::before{content:"";position:absolute;lef
 .owner-center .owner-tiles{display:grid;grid-template-columns:repeat(auto-fill,minmax(140px,1fr));gap:10px}
 .owner-center .owner-tile{display:flex;flex-direction:column;gap:4px;padding:12px;border-radius:12px;background:rgba(255,255,255,.04);border:1px solid rgba(255,255,255,.08)}
 .owner-center .owner-tile b{font-size:1.35rem}
-.owner-center .owner-filters{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:8px}
+.owner-center .owner-filters{display:grid;grid-template-columns:repeat(auto-fill,minmax(136px,1fr));gap:8px}
 .owner-center .owner-issue{border:1px solid rgba(255,255,255,.08);border-radius:12px;padding:10px 12px;margin:0 0 8px}
 .owner-center .owner-issue summary{display:flex;flex-wrap:wrap;gap:6px 10px;align-items:baseline;cursor:pointer;min-height:44px}
 .owner-center .owner-sev{font-size:.72rem;font-weight:800;letter-spacing:.06em;text-transform:uppercase;padding:2px 8px;border-radius:999px;background:rgba(255,255,255,.08)}
@@ -664,9 +664,10 @@ details.plan-locks[open]>summary{color:inherit}
 .fuel-v2 .fuel-estimate{gap:8px;flex-wrap:nowrap}
 .fuel-v2 .fuel-estimate input{min-height:48px;border-radius:var(--r-sm);font-size:calc(16px * var(--ts,1))}
 .fuel-v2 .fuel-estimate .btn{min-height:48px;padding-inline:18px}
-.fuel-v2 .fuel-tools{display:flex;gap:8px;overflow-x:auto;padding:2px 2px 6px;scroll-snap-type:x proximity;-webkit-overflow-scrolling:touch;grid-template-columns:none}
-.fuel-v2 .fuel-tools .fp-tool{flex:0 0 auto;display:flex;align-items:center;gap:8px;min-height:44px;padding:8px 14px;border-radius:999px;scroll-snap-align:start;box-shadow:none}
-.fuel-v2 .fuel-tools .fp-tool b{font-size:calc(13px * var(--ts,1));white-space:nowrap}
+/* Every food tool stays in view: a wrapping grid, never a sideways scroller that hides tools past the edge. */
+.fuel-v2 .fuel-tools{display:grid;grid-template-columns:repeat(auto-fill,minmax(136px,1fr));gap:8px;padding:2px 2px 6px}
+.fuel-v2 .fuel-tools .fp-tool{display:flex;align-items:center;gap:8px;min-height:48px;padding:8px 12px;border-radius:14px;box-shadow:none;min-width:0}
+.fuel-v2 .fuel-tools .fp-tool b{font-size:calc(13px * var(--ts,1));line-height:1.15;text-align:left}
 .fuel-v2 .fuel-tools .fp-tool svg{width:18px;height:18px}
 .fuel-v2 .fuel-utilities{gap:8px}
 /* Compact journal rows: name and macros, calories on the right, quiet actions below. */
@@ -966,3 +967,9 @@ html body #view .next-time .li > .btn{align-self:flex-start;min-height:44px}
 .gym-walk-strip img{display:block;width:44px;height:33px;object-fit:cover;border-radius:6px}
 .gym-walk .gym-walk-go{min-width:150px;min-height:52px;font-size:17px}
 #view .scan-question{padding:6px 0;gap:10px}
+
+.fuel-journal-meta{gap:8px;align-items:center}
+.fuel-meal-edit-row{gap:6px;align-items:center;flex-wrap:nowrap}
+.fuel-meal-edit-row input{flex:1 1 auto;min-width:0;min-height:44px}
+.fuel-meal-edit-row .btn{min-width:44px;min-height:44px}
+.fuel-meal-new{margin-top:8px}
