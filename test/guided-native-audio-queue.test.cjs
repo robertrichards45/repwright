@@ -11,13 +11,13 @@ test("mobile/guided-native.ts serializes cue audio-mode changes and guards again
   assert.match(src, /function queueCueMode\(/);
   assert.match(src, /mode\.interruptionMode === 'duckOthers' && \(owner !== playbackId \|\| !stopPlayer\)/);
 
-  // Both microphone entry points wait for playback audio-mode restore before starting recognition.
+  // The microphone never waits on this queue: a stuck audio-mode change must not keep the wake word off (the release's
+  // wake tests cover a slow change); a cue that is still playing already stops a wake listen.
   const wakeStart = src.indexOf("export async function listenForCoachWake");
   const listenStart = src.indexOf("export async function listenOnce");
   const queueStart = src.indexOf("let modeQueue = Promise.resolve();");
   assert.ok(wakeStart > 0 && listenStart > wakeStart && queueStart > listenStart);
-  assert.match(src.slice(wakeStart, listenStart), /await modeQueue;/);
-  assert.match(src.slice(listenStart, queueStart), /await modeQueue;/);
+  assert.doesNotMatch(src.slice(wakeStart, queueStart), /await modeQueue/);
 
   // Both cue players ignore stale cleanups and route audio-mode transitions through queueCueMode.
   const fileStart = src.indexOf("export async function playCoachSoundFile");

@@ -3994,7 +3994,22 @@ function previousExerciseActuals(exId, sessions, accepts=()=>true, active=ACTIVE
   return null;
 }
 // The same load-increase evidence Train shows: two recent sessions at the top of the rep range, RPE 7 or below.
+function recentCoachLimits(history,now=Date.now()){
+  const pain=new Set(),hard=new Set();
+  for(const s of history || []){
+    const age=now-s.start;
+    if(!(age>=0&&age<=7*86400000))continue;
+    for(const e of s.exercises||[]){
+      if(e.feedback?.effort==="pain"||e.sets?.some(z=>z.feedback?.effort==="pain"))pain.add(e.exId);
+      if(age<48*36e5&&e.sets?.some(z=>z.done&&Number(z.rpe)>=9))hard.add(e.exId);
+    }
+  }
+  return {pain,hard};
+}
 function workoutProgressionFor(A,exercise){
+  if(A.adaptive?.feeling==="tired" || exercise.sets?.some(z=>z.done&&Number(z.rpe)>=9))return null;
+  const limits=recentCoachLimits(SESS);
+  if(limits.pain.has(exercise.exId)||limits.hard.has(exercise.exId))return null;
   if (A.readiness?.level && A.readiness.level !== "keep") return null;
   if (exercise.kind !== "strength" || exercise.assisted || exercise.timed || exerciseReportedPain(exercise)) return null;
   const evidence = RWProgression.suggest(SESS, exercise.exId, exercise.target, A.programId);
@@ -4643,7 +4658,7 @@ function todayWorkoutSheet(generate = false) {
   const d = todayDraft;
   sheet(`<div class="today-builder stack"><header><span class="lib-kicker">Adaptive workout</span><h3>Workout for today</h3>
       <p class="small mute">Built from your fitness profile's equipment and exclusions. Nothing changes in your plan.</p></header>
-    <fieldset class="fs"><legend>Time</legend>${seg("minutes", [10, 15, 20, 30, 45, 60].map(n => [n, `${n} min`]), "Time available")}</fieldset>
+    <fieldset class="fs"><legend>Time</legend>${seg("minutes", [...new Set([10, 15, 20, 30, 45, 60, todayPick.minutes])].sort((a,b)=>a-b).map(n => [n, `${n} min`]), "Time available")}</fieldset>
     <fieldset class="fs"><legend>Focus</legend>${(todayPick.groups || []).length ? seg("focusShown", [["auto","Auto"],["full","Full body"],["upper","Upper"],["lower","Lower"],["conditioning","Conditioning"]], "Focus").replace(/data-key="focusShown"/g, 'data-key="focus"') : seg("focus", [["auto","Auto"],["full","Full body"],["upper","Upper"],["lower","Lower"],["conditioning","Conditioning"]], "Focus")}
       <p class="small mute" style="margin:8px 0 4px">Or pick muscles</p>
       <div class="chips today-muscles" role="group" aria-label="Muscles">${["chest","back","shoulders","biceps","triceps","arms","legs","glutes","core"].map(g => { const on = (todayPick.groups || []).includes(g); return `<button type="button" class="chip${on ? " on" : ""}" data-act="todayMuscle" data-val="${g}" aria-pressed="${on}">${esc(window.RWIntent?.GROUP_LABEL[g] || g)}</button>`; }).join("")}</div></fieldset>
@@ -19119,9 +19134,25 @@ function coachHistoricalEvidence(question, now=Date.now()){
     return Number.isFinite(n)?n:undefined;
   };
   const groups=new Map(), seen=new Set();
+  const lifetime=new Map();
   for(const session of SESS){
-    if(!session||session.completionOnly||!session.id||seen.has(session.id)||!Number.isFinite(session.start)||session.start>now||now-session.start>90*864e5)continue;
+    if(!session||session.completionOnly||!session.id||seen.has(session.id)||!Number.isFinite(session.start)||session.start>now)continue;
     seen.add(session.id);
+    // All-time logged work per exercise (sessions and working sets), so Coach can speak to the whole history; the
+    // detailed observations below stay within the last 90 days (from #1279).
+    const trained=new Set();
+    for(const e of Array.isArray(session.exercises)?session.exercises:[]){
+      if(typeof e?.exId!=="string"||!e.exId||e.skipped||!["strength","cardio"].includes(e.kind))continue;
+      const count=(Array.isArray(e.sets)?e.sets:[]).filter(z=>z?.done===true&&z.t!=="w").length;
+      if(!count)continue;
+      const key=e.kind+":"+e.exId;
+      const totals=lifetime.get(key)||{sessions:0,sets:0};
+      totals.sets+=count;
+      if(!trained.has(key))totals.sessions++;
+      trained.add(key);
+      lifetime.set(key,totals);
+    }
+    if(now-session.start>90*864e5)continue;
     const counted=new Set();
     for(const e of Array.isArray(session.exercises)?session.exercises:[]){
       if(typeof e?.exId!=="string"||!e.exId||typeof e.name!=="string"||!e.name.trim()||!["strength","cardio"].includes(e.kind))continue;
@@ -19157,6 +19188,7 @@ function coachHistoricalEvidence(question, now=Date.now()){
       }
     }
   }
+  for(const [key,g] of groups)g.allTimeLoggedWork=lifetime.get(key);
   const q=String(question||"").toLowerCase();
   const ranked=[...groups.values()].filter(g=>g.observations.length||g.warning).sort((a,b)=>Number(q.includes(b.name.toLowerCase()))-Number(q.includes(a.name.toLowerCase()))||b.sessions-a.sessions);
   const out=[];let budget=3500;
@@ -26417,10 +26449,13 @@ async function coachRedesignToday(q,hit){
   const list=ACTIVE.exercises.filter(e=>!e.skipped), keepN=Number(hit.keep)||0;
   const kept=list.filter((e,i)=>started(e)||i<keepN), replace=hit.action==="add_focus"?[]:list.filter(e=>!kept.includes(e));
   const gear=ACTIVE.equipmentToday?workoutEquipment(ACTIVE.exercises):equipFor(S.activeEquip||"home");
-  const usedMin=Math.round(sessionMinutes(kept.filter(e=>e.sets.some(z=>!z.done))));
-  const minutes=hit.action==="add_focus"?15:Math.max(15,Math.min(60,Math.round(sessionMinutes(list.filter(e=>e.sets.some(z=>!z.done)))-usedMin)||30));
+  const usedMin=Math.ceil(sessionMinutes(kept));
+  const available=Number.isFinite(hit.minutes)&&hit.minutes>0 ? hit.minutes : sessionMinutes(list);
+  const minutes=hit.action==="add_focus"?Math.min(15,hit.minutes||15):Math.min(60,Math.floor(available-usedMin));
+  if(minutes<10)return coachPost(q,"There isn’t room for a new block after the work you’re keeping. Nothing changed.",{movementNoWriteAt:Date.now()}),true;
+  const excludeIds=ACTIVE.exercises.filter(e=>e.skipped||exerciseReportedPain(e)||kept.includes(e)||hit.action==="add_focus").map(e=>e.exId);
   let draft;
-  try{draft=premiumBridge.todayWorkout({minutes,focus:hit.focus||"auto",groups:hit.group?[hit.group]:[],feeling:hit.feeling||"normal",gear:gear.filter(k=>k!=="bw")});}
+  try{draft=premiumBridge.todayWorkout({minutes,excludeIds,focus:hit.focus||"auto",groups:hit.group?[hit.group]:[],feeling:hit.feeling||(hit.recovery?"tired":ACTIVE.adaptive?.feeling)||"normal",gear:gear.filter(k=>k!=="bw")});}
   catch(error){return coachPost(q,`${error.message||"I couldn’t build that with today’s equipment."} Nothing changed.`,{movementNoWriteAt:Date.now()}),true;}
   const have=new Set(kept.map(e=>e.exId)), items=(draft.items||[]).filter(it=>!have.has(it.exId)).slice(0,hit.action==="add_focus"?2:6);
   if(!items.length)return coachPost(q,"The builder didn’t find anything new that fits today’s equipment and your rules. Nothing changed.",{movementNoWriteAt:Date.now()}),true;
@@ -27009,7 +27044,8 @@ async function coachProgramWrite(programId, expected, blocks, label, scheduleGua
     if(!written)
       return evidenceGuard?{ok:false,reason:"review-invalid",message:"The saved training evidence, equipment or schedule changed. Ask Coach to review again."}:
         {ok:false,stale:true,message:"Your plan or schedule changed. Ask me again."};
-    const stored = await RWDB.get("programs", programId).catch(()=>null);
+    let stored = await RWDB.get("programs", programId).catch(()=>null);
+    if(stored==null) stored=await RWDB.get("programs",programId).catch(()=>null);
     if (JSON.stringify(stored) !== JSON.stringify(next)) return {ok:false,reason:"unverified",message:"I couldn’t confirm the plan saved. Check Plan before trying again."};
     PROGS[programId] = stored;
     return {ok:true, stored};
@@ -29686,8 +29722,9 @@ async function coachPlanCreateTool(c) {
     if (!saved.ok) return saved;
     PROGS[program.id] = program;
     try { await saveProgram(program, true); } catch (error) { delete PROGS[program.id]; return {ok:false, message:`The plan couldn't be saved: ${error.message || "storage error"}. Nothing changed.`}; }
-    const stored = await RWDB.get("programs", program.id);
-    if (!stored || JSON.stringify(stored.blocks) !== JSON.stringify(program.blocks)) return {ok:false, reason:"unverified", message:"I couldn't verify the plan saved. Check Plan."};
+    let stored = await RWDB.get("programs", program.id).catch(()=>null);
+    if(stored==null)stored=await RWDB.get("programs",program.id).catch(()=>null);
+    if (!stored || stored.id!==program.id || stored.name!==program.name || stored.weeksTotal!==program.weeksTotal || JSON.stringify(stored.blocks) !== JSON.stringify(program.blocks)) return {ok:false, reason:"unverified", message:"I couldn't verify the plan saved. Check Plan."};
     if (startDate) {
       try { await activateProgram(program.id, startDate); } catch (error) { return {ok:false, message:`The plan saved but couldn't start: ${error.message}. Find it in Plan → saved plans.`}; }
       const live = await RWDB.get("kv", "state").catch(() => null);
@@ -31115,7 +31152,8 @@ async function coachChangeTurnInner(q, stage = "all") {
 // With an empty blank workout running, the exercises are added to it.
 async function coachBuildToday(q, {focus, groups = [], minutes}) {
   if (ACTIVE && !blankFillable()) return coachPost(q, "You already have a workout in progress. Finish or discard it first, or ask me to swap or add an exercise.");
-  const sizes = [10, 15, 20, 30, 45, 60], fit = minutes ? sizes.reduce((a, b) => Math.abs(b - minutes) < Math.abs(a - minutes) ? b : a) : null;
+  const fit = Math.min(120, Math.floor(Number(minutes))) || null;
+  if (fit != null && fit < 10) return coachPost(q, "I need at least 10 minutes for this workout builder. Nothing changed.");
   todayPick = {...todayPick, focus:focus === "muscles" ? "auto" : focus, groups:focus === "muscles" ? groups : [], ...(fit ? {minutes:fit} : {})}; todayDraft = null;
   const what = focus === "muscles" ? (window.RWIntent?.fromGroups(groups)?.label || "those muscles").toLowerCase() : focus === "auto" ? "today" : ({upper:"upper body", lower:"lower body", full:"full body", conditioning:"conditioning"}[focus]);
   await coachPost(q, `Here’s a ${what === "today" ? "" : what + " "}workout for today. Every exercise is checked against what you asked for. Review it and tap ${ACTIVE ? "Add to this workout" : "Start this workout"}; nothing starts until you do.`);
@@ -31973,7 +32011,12 @@ async function coachExerciseMove(q,request){
   if(!scope&&(request.to==="today"||request.to==="tomorrow")){scope="week";week=request.to==="tomorrow"?coachWeekFor(addDays(now,1)):week;}
   if(!scope)return coachAsk(q,`Should I move ${ex.n} to ${DOWL[to]} this week only, or every week in this program?`,
     {kind:"exerciseMove",request},[["week","This week"],["program","Every week"]]);
-  if(scope==="week"&&request.nextWeek)week=Math.min(week+1,p.weeksTotal||99);
+  if(scope==="week"&&request.nextWeek){
+    const next=week+1;
+    if(!p.blocks.some(block=>block.weeks.includes(next)))
+      return coachPost(q,"Your program has no scheduled week after this one. Nothing changed.");
+    week=next;
+  }
   if(!["week","phase","program"].includes(scope))scope="week";
   const dateOf=(wk,dow)=>{for(let i=-7;i<=14;i++){const d=addDays(now,i);if(d.getDay()===dow&&programWeekAt(d,S.startDate)===wk)return d;}return null;};
   let copyMissed=false,sourceWeek=week;
@@ -35439,7 +35482,8 @@ function swapRank(candidate, original, profile, replacement) {
 }
 function rankSwaps(e, eq, exs, profile = {...trainingProfile(), equipment:eq}) {
   const x = exOf(e.exId);
-  return EX.filter(y => y.p === x.p && y.id !== x.id && !validateSwap(y.id,eq,exs,e.uid,profile,e))
+  const {pain}=recentCoachLimits(SESS);
+  return EX.filter(y => !pain.has(y.id) && y.p === x.p && y.id !== x.id && !validateSwap(y.id,eq,exs,e.uid,profile,e))
     .map(y => ({x:y, ...swapRank(y, x, profile, e)}))
     .sort((a,b) => b.score - a.score || (a.x.r ?? 9) - (b.x.r ?? 9) || a.x.n.localeCompare(b.x.n));
 }

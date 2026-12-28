@@ -136,7 +136,6 @@ export async function listenForCoachWake(
       return;
     }
     const permission = await recognition.getPermissionsAsync();
-    await modeQueue; // Finish restoring playback before opening the microphone.
     if (finished) return;
     if (!permission.granted || stopListening || stopPlayer || AppState.currentState !== 'active') {
       finish();
@@ -276,7 +275,6 @@ export async function listenOnce(dispatch: (result: ListenResult) => void, prese
       return;
     }
     const permission = await recognition.requestPermissionsAsync();
-    await modeQueue; // Finish restoring playback before opening the microphone.
     if (finished) return;
     if (!permission.granted || AppState.currentState !== 'active') {
       finish({ notice: 'Allow microphone and speech recognition access, or type your check-in.' });
