@@ -59,7 +59,7 @@ test("durable coachToolQueue persists unfinished steps, drops expired queues, an
   assert.ok(rwdbKv.has("rw_coach_tool_queue_v1"), "the device copy survives a read before hydration");
   assert.equal((await ctx.hydrateInterruptedCoachQueue()).opId, restored.opId);
   assert.equal(ctx.readInterruptedCoachQueue().opId, restored.opId);
-  assert.match(appJs, /coachChatBooted=true;\n[^\n]*\n\s*try \{ if\(!coachToolQueue\)await hydrateInterruptedCoachQueue\(\); \} catch \{\}/);
+  assert.match(appJs, /coachChatBooted=true;\n(?:[^\n]*\n){1,2}\s*void hydrateInterruptedCoachQueue\(\);/);
 
   // 3. Expired (>10 min) queue is automatically purged so abandoned work never runs
   const expired = { opId: "ctq-old", originQ: "old", rest: [{ tool: "timer" }], at: Date.now() - 11 * 60 * 1000 };

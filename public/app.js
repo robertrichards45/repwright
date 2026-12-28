@@ -283,7 +283,8 @@ async function load() {
   CHAT = (await RWDB.get("kv", coachChatKey())) || [];
   coachChatBooted=true;
   // Requests left unfinished by a restart: Coach is told about them and asks again; they never run on their own.
-  try { if(!coachToolQueue)await hydrateInterruptedCoachQueue(); } catch {}
+  // Loaded in the background so start-up isn't held up.
+  void hydrateInterruptedCoachQueue();
   bodyReminder = (await RWDB.get("kv", "bodyReminder")) ?? null;
   workoutReminders=(await RWDB.get("kv","workoutReminders"))??null;
   workoutReminderPresets=(await RWDB.get("kv","workoutReminderPresets"))??null;
@@ -20270,6 +20271,7 @@ function liveCoach(previewOnly = false, wakeStart = false, recoveredRestFeedback
       return coachVoiceChange(words,options);
     }),
     onEnd:previewOnly ? null : noteVoiceEnd,
+    getReviewId:()=>pendingCoachChange()?.id??null,
     pendingCommand:!previewOnly ? () => {
       const pending=pendingCoachChange();
       if(pending?.coachSetting||pending?.cardioSection||pending?.phaseTarget||pending?.localSetCorrection||pending?.restTimer||pending?.intervalTimer)return pending.title;
@@ -25481,17 +25483,18 @@ function readInterruptedCoachQueue(){
   }catch{return null;}
 }
 async function hydrateInterruptedCoachQueue(){
-  coachInterruptedQueueHydrated=true;
   try{
     const stored=typeof RWDB!=="undefined"?await RWDB?.get?.("kv",COACH_QUEUE_STORAGE_KEY)?.catch?.(()=>null):null;
-    if(!stored||!Array.isArray(stored.rest)||!stored.rest.length||!Number.isFinite(stored.at)||Date.now()-stored.at>=10*60e3){
+    coachInterruptedQueueHydrated=true;
+    if(!stored)return null; // nothing saved: no write, so other windows see no change
+    if(!Array.isArray(stored.rest)||!stored.rest.length||!Number.isFinite(stored.at)||Date.now()-stored.at>=10*60e3){
       coachInterruptedQueueCache=null;
       try{if(typeof RWDB!=="undefined")await RWDB?.del?.("kv",COACH_QUEUE_STORAGE_KEY)?.catch?.(()=>{});}catch{}
       return null;
     }
     coachInterruptedQueueCache=stored;
     return stored;
-  }catch{return null;}
+  }catch{coachInterruptedQueueHydrated=true;return null;}
 }
 let coachConfirmInFlight=null;
 let coachToolQueue=null;
@@ -29043,7 +29046,11 @@ function trainPanelSavedPortionForm(text,workout,blocked){
   void guidedSavedPortionTurn(text,{request,workout,view,valid,take,release});
   return {opened:true};
 }
-async function coachVoiceTurn(words, {confirm = false, temporaryGym, localOnly = false, watchGuard} = {}) {
+async function coachVoiceTurn(words, {confirm = false, temporaryGym, localOnly = false, watchGuard, reviewId} = {}) {
+  // A spoken or tapped answer only confirms the review it was given for (#1223): rechecked here, after earlier voice
+  // work has finished, so a replaced review is never saved by an answer to the old one.
+  if(confirm && reviewId!==undefined && reviewId!==(pendingCoachChange()?.id??null))
+    return {text:"The review changed. Check the current proposal before confirming it.",saved:false};
   if (watchGuard && !watchGuard()) return {text:"Your workout or Coach changed. Check your iPhone and ask again.",saved:false};
   if (typeof words !== "string" || !words.trim() || words.length > 400) return null;
   const stationHint=parseCoachSettingRequest(words)||pendingCoachChange()?.coachSetting?null:guide.stationConfirmationHint?.(words);
