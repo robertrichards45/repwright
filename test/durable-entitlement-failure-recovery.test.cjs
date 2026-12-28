@@ -156,7 +156,7 @@ test("server enforces durable persistence on /api/subscriptions/verify, /apple-w
   let proc3 = null;
   try {
     // Phase 1: Failing entitlement persistence => 500 and free tier preserved
-    const port1 = 36210;
+    const port1 = 21210;
     proc1 = await startServer(port1, {
       APP_PASSCODE: pass,
       RW_DIAGNOSTICS_DIR: diagFail,
@@ -187,7 +187,7 @@ test("server enforces durable persistence on /api/subscriptions/verify, /apple-w
     proc1 = null;
 
     // Phase 2: Writable storage => verify succeeds (200), renewal upgrades to elite, survives restart
-    const port2 = 36211;
+    const port2 = 21211;
     const goodEntPath = path.join(diagGood, "entitlements.json");
     proc2 = await startServer(port2, {
       APP_PASSCODE: pass,
@@ -224,7 +224,7 @@ test("server enforces durable persistence on /api/subscriptions/verify, /apple-w
     proc2 = null;
 
     // Phase 3: Restart server => entitlement persists as elite, and real onPurgeSync deletes sync file + data
-    const port3 = 36212;
+    const port3 = 21212;
     const legacySyncArtifact = path.join(diagGood, `sync-${subject}.json`);
     fs.writeFileSync(legacySyncArtifact, JSON.stringify({ subject, syncedAt: Date.now() }));
     proc3 = await startServer(port3, {
