@@ -220,6 +220,7 @@ jobs:
             test/coach_plan_edit_ai_accept.py \
             test/coach_full_control_ai_accept.py \
             test/coach_first_accept.py \
+            test/coach_voice_parts_accept.py \
             test/rebalance_week_accept.py \
             test/remove_set_accept.py \
             test/set_tap_keeps_music_accept.py \

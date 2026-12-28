@@ -4530,10 +4530,19 @@
       return {items:[{ex:label, kind:"warmup", sets:1, reps:`${minutes} min`, load:typeof spec.load === "string" ? spec.load.slice(0, 60) : "Easy", rest:0, ...note}], label:`${label} ${minutes} min`};
     }
     if (!name) return {invalid:"an item has no exercise name"};
+    // {exercise, to}: the planned exercise is swapped for another and keeps its sets, reps, rest and place.
+    let to = null;
+    if (spec.to) {
+      to = matchReplacement(String(spec.to), library, context) || customExercise(String(spec.to), spec.newExercise, library, "strength");
+      if (!to) return {invalid:`“${spec.to}” isn’t in the exercise library`};
+      const held = validateMovement?.(to);
+      if (held) return {invalid:held};
+    }
     const ex = matchReplacement(name, library, context) || customExercise(name, spec.newExercise, library, cardioMinutesOf(spec) || spec.kind === "cardio" ? "cardio" : "strength");
     if (!ex) return {invalid:`“${name}” isn’t in the exercise library; use a library exercise, or give newExercise {type} to create it`};
-    const issue = validateMovement?.(ex);
+    const issue = to ? null : validateMovement?.(ex);
     if (issue) return {invalid:issue};
+    if (to && (to.p === "cardio") !== (ex.p === "cardio")) return {invalid:`${ex.n} and ${to.n} are planned differently; remove one and append the other`};
     const cardio = kindAsked === "cardio" || ex.p === "cardio";
     // A lift listed without sets and reps keeps them from the same exercise already on that day (checked when applied).
     const structure = itemStructure(spec, ex.n, !cardio);
@@ -4561,7 +4570,7 @@
     const given = {sets:spec.sets != null || spec.count != null, reps:spec.reps != null || spec.minutes != null, load:!!load, rest:spec.rest != null, note:!!note.note, kind:!!kindAsked,
       tempo:tempo !== undefined, group:group !== undefined, rows:!!rows};
     const items = made.items.map(it => ({...it, ...(kindAsked === "main" && !cardio ? {kind:"main"} : {}), ...(load ? {load} : {}), ...note,
-      ...(tempo !== undefined ? {tempo} : {}), ...(group !== undefined ? {group} : {}), ...(rows ? {_rows:rows} : {}), _given:given}));
+      ...(tempo !== undefined ? {tempo} : {}), ...(group !== undefined ? {group} : {}), ...(rows ? {_rows:rows} : {}), ...(to ? {_to:{id:to.id, n:to.n}} : {}), _given:given}));
     return {items, label:made.label + (load ? ` @ ${load}` : "")};
   }
   const itemSummary = items => !items?.length ? "Rest day" : items.map(i => i.kind === "cardio" || i.kind === "warmup" ? `${i.ex} ${i.sets > 1 ? `${i.sets}×` : ""}${i.reps}` : `${i.group ? `[${i.group}] ` : ""}${i.ex} ${i.sets}×${i.reps}${i.load ? ` @ ${i.load}` : ""}${i.tempo ? ` tempo ${i.tempo}` : ""}${activeSetTargets(i) ? ` (${setTargetsSummary(i)})` : ""}`).join(", ");
@@ -4620,18 +4629,24 @@
           const pool = !current || p.mode === "append" ? [] : p.section ? current.items.filter((x, i, all) => sectionOf(x, i, all) === p.section) : [...current.items];
           const regrouped = p.items.some(x => x._given?.group), touched = new Map();
           const fresh = p.items.map(x => {
-            const {_given, _rows, ...item} = x;
+            const {_given, _rows, _to, ...item} = x;
             const k = item.exId ? pool.findIndex(y => y.exId === item.exId) : -1;
             if (k < 0) {
               if (p.mode === "update") missing.add(`${DAYS[p.dow]}: ${item.ex} isn't in that workout (use append to add it)`);
               if (item.sets == null || item.reps == null) missing.add(`${DAYS[p.dow]}: ${item.ex} needs sets and reps, like 3 × 10`);
-              return {...item, ...(_rows ? {_rows} : {}), _given};
+              return {...item, ...(_to ? {exId:_to.id, ex:_to.n} : {}), ...(_rows ? {_rows} : {}), _given};
             }
             const base = pool.splice(k, 1)[0], merged = {...base, exId:item.exId, ex:item.ex, ...(_rows ? {_rows} : {}), _given};
             touched.set(base, merged);
             // An edit that names supersets is the day's whole grouping, so an old letter never joins a new one.
             if (regrouped && p.mode === "replace" && !_given?.group) delete merged.group;
             for (const f of ["sets", "reps", "load", "rest", "note", "kind", "tempo", "group"]) if (f === "kind" && p.mode === "update") continue; else if (_given?.[f] || base[f] == null) { if (item[f] !== undefined) merged[f] = item[f]; }
+            if (_to) {
+              // A weight belongs to the lift it was set for.
+              Object.assign(merged, {exId:_to.id, ex:_to.n}); delete merged.setTargets;
+              if (!_given?.load) merged.load = "";
+              if ((current?.items || []).some(y => y !== base && y.exId === _to.id)) missing.add(`${DAYS[p.dow]}: ${_to.n} is already in that workout`);
+            }
             return merged;
           });
           // Added supersets get letters the day isn't using yet.
@@ -4735,14 +4750,22 @@
     }
     return null;
   }
+  // Everyday names for the same operation: {op:"sets", exercise, sets:4} is a prescription, "append" is an add. Mapped
+  // before anything looks at the operation, so a synonym gets the same checks as the plain name.
+  const SAME_OP = {sets:"prescribe", reps:"prescribe", load:"prescribe", weight:"prescribe", rest:"prescribe", update:"prescribe", modify:"prescribe", change:"prescribe", adjust:"prescribe", edit:"prescribe",
+    swap:"replace", substitute:"replace", replace_exercise:"replace", swap_exercise:"replace", delete:"remove", drop:"remove", remove_exercise:"remove", insert:"add", append:"add", add_exercise:"add", pair:"superset", unpair:"superset"};
+  function canonicalOperation(op) {
+    if (!op || typeof op !== "object" || OPS.has(op.op) || !Object.hasOwn(SAME_OP, op.op)) return op;
+    const as = SAME_OP[op.op], out = {...op, op:as};
+    if (as === "superset") Object.assign(out, {action:op.op, other:op.other || op.to || op.with});
+    if (as === "replace") Object.assign(out, {from:op.from || op.exercise || op.target, to:op.to || op.replacement});
+    if (op.load == null && op.weight != null) out.load = `${op.weight}${op.unit ? ` ${op.unit}` : ""}`;
+    return out;
+  }
   function applyOperations(program, proposal, {currentWeek, week = currentWeek, dow = null, units = "lb", validateMovement, allowLargeScale = false}, library) {
     const requested = Array.isArray(proposal?.operations) ? proposal.operations : [];
     const maxOps = allowLargeScale ? 200 : 24;
-    // Everyday names for the same operations: {op:"sets", exercise, sets:4} is a prescription.
-    const SAME = {sets:"prescribe", reps:"prescribe", load:"prescribe", weight:"prescribe", rest:"prescribe", update:"prescribe", modify:"prescribe", change:"prescribe", adjust:"prescribe", edit:"prescribe", swap:"replace", substitute:"replace", delete:"remove", drop:"remove", insert:"add", append:"add",
-      replace_exercise:"replace", swap_exercise:"replace", remove_exercise:"remove", add_exercise:"add", pair:"superset", unpair:"superset"};
-    const ops = requested.slice(0, maxOps).map(op => op && !OPS.has(op.op) && Object.hasOwn(SAME, op.op) ? {...op, op:SAME[op.op], ...(SAME[op.op] === "superset" ? {action:op.op, other:op.other || op.to || op.with} : {}), ...(SAME[op.op] === "replace" ? {from:op.from || op.exercise, to:op.to || op.replacement} : {}),
-      ...(op.load == null && op.weight != null ? {load:`${op.weight}${op.unit ? ` ${op.unit}` : ""}`} : {})} : op);
+    const ops = requested.slice(0, maxOps).map(canonicalOperation);
     const scope = SCOPES.has(proposal?.scope) ? proposal.scope : "program";
     // A resolved calendar day comes from the app. Model metadata cannot
     // redirect "tomorrow" to an identically named workout in another week.
@@ -6810,7 +6833,7 @@
 
 
   const api = {planEdit, planCreate, historyEdit, customExercise, matchReplacement, dayHasWork, scheduleOperations, resolveScheduleOp, resolvePlanDay, addPrescription, normalize, scopeOf, intent, parseRelativeLoad, parseStartTodayWorkout, parseResumeActiveWorkout, isUnsupportedWorkoutStart, matchExercise, parseHistoryCorrection, planHistoryCorrection, parseExactSidedHistoryCorrection, isExactSidedHistoryLead, planReplace,parseFuturePhaseTarget,parseFuturePhaseActivity,parseFuturePhaseRoutine,parseFuturePhaseRoutineBundle,planFuturePhaseTarget,planFuturePhaseRoutineBundle,
-    planEquipmentCap, planShorten, cardioSeconds, cardioInterval, planDays, parseAddTrainingDay, planPrescription, planSetTarget, parseSetTargetChange, parseExerciseListChange, planExerciseListChange, parseExerciseMove, planExerciseMove, parseExerciseOrder, planExerciseOrder, parseSuperset, planSuperset, parseTrainingDays, planTrainingDays, parseScheduleShift, parseDayMove, parseDayCopy, planDayMove, namedPlanDay, parseDayRemove, planDayRemove, parseDayRename, planDayRename, parseBulkLoad, planBulkLoad, parseDeload, planDeload, parseDeloadEvery, planDeloadEvery, parseBuildToday, parseNoOutdoor, parseGearToday, parseRebuild, parseEmphasis, planEmphasis, parseNeverExercise, parseTravel, travelWindow, parseEasierToday, parseIntensity, planIntensity, parseScopedPrescription, activeSetTargets, materializeSetTargets, storeSetTargets, setTargetsSummary, normalizeSetRows, startingSetRows, planComparableFeedbackIncrease, parseRemaining, singleSetTargetEdit, parseSkipWorkingSet, extractProposal, applyOperations, estimateDayMinutes, feedbackSignals, feedbackProposal, hasWorkoutFeedbackWarning, explicitEffortOwner, automaticEffortReply, automaticCardioEarlyReply, parseReplace, matchReplacement,
+    planEquipmentCap, planShorten, cardioSeconds, cardioInterval, planDays, parseAddTrainingDay, planPrescription, planSetTarget, parseSetTargetChange, parseExerciseListChange, planExerciseListChange, parseExerciseMove, planExerciseMove, parseExerciseOrder, planExerciseOrder, parseSuperset, planSuperset, parseTrainingDays, planTrainingDays, parseScheduleShift, parseDayMove, parseDayCopy, planDayMove, namedPlanDay, parseDayRemove, planDayRemove, parseDayRename, planDayRename, parseBulkLoad, planBulkLoad, parseDeload, planDeload, parseDeloadEvery, planDeloadEvery, parseBuildToday, parseNoOutdoor, parseGearToday, parseRebuild, parseEmphasis, planEmphasis, parseNeverExercise, parseTravel, travelWindow, parseEasierToday, parseIntensity, planIntensity, parseScopedPrescription, activeSetTargets, materializeSetTargets, storeSetTargets, setTargetsSummary, normalizeSetRows, startingSetRows, planComparableFeedbackIncrease, parseRemaining, singleSetTargetEdit, parseSkipWorkingSet, extractProposal, canonicalOperation, applyOperations, estimateDayMinutes, feedbackSignals, feedbackProposal, hasWorkoutFeedbackWarning, explicitEffortOwner, automaticEffortReply, automaticCardioEarlyReply, parseReplace, matchReplacement,
     parseEquipmentCap, parseDays, parseTime, parseCardioSection, parseCardioSplit, parseActivePhaseActivity, parseActivePhaseRoutine, parseActivePhaseRoutineBundle, parseUnscopedPhaseRoutineBundle, allocateCardioSplit, cardioSectionTiming, cardioMachine, parseGym, parseNamedSetCorrection, parseCurrentNamedSetStatus, parseNextSetTargets, parseNamedSavedSetNote, isNamedSetNoteReadRequest, parseCurrentNamedRoundStatus, parseSavedPortionIntake, parseBodyMeasurementReport, coachWorkoutRemainingRequested, parseGuidedPortionSnapshot, parseNutrition, planNutrition, scopeQuestion, weekRange, isolateWeeks};
   api.cardioExercise = cardioExercise;
   api.shiftSessionTime = shiftSessionTime;

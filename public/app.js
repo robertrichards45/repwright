@@ -23047,9 +23047,7 @@ async function coachExecuteUnifiedTool(name, rawArgs = {}) {
     }
     const p = targetProg;
     if (p && typeof coachCloudPlanChange === "function" && typeof coachPost === "function") {
-      const operations = (c.operations || []).map(o => o && o.op === "swap"
-        ? {...o, op:"replace", from:o.from || o.exercise || o.target, to:o.to || o.replacement}
-        : o);
+      const operations = (c.operations || []).map(o => RWCoachActions.canonicalOperation?.(o) ?? o);
       // Structured tool calls and conversational change blocks use the same
       // calendar, movement rules, compare-and-write, and verified Undo.
       const review = coachCloudPlanChange({scope:c.scope, operations}, "", p);
@@ -24205,7 +24203,8 @@ async function coachExecuteUnifiedTool(name, rawArgs = {}) {
         plates: S?.settings?.plates || null,
         recommendations: recs,
       });
-      return { ok: true, saved: false, data: analysis, text: analysis.summary };
+      // By voice only this text is heard, and "everything I've logged" was answered from the recent weeks alone.
+      return { ok: true, saved: false, data: analysis, text: analysis.summary + (typeof realtimeToolHistoryDepth !== "undefined" && realtimeToolHistoryDepth > 0 ? " This covers recent weeks only. If they asked about everything or long-term progress, call beyondrep_read with kind athlete_history before answering." : "") };
     }
     if (c.mode === "adapt_session") {
       const p = typeof prog === "function" ? prog() : null;
@@ -24374,7 +24373,7 @@ async function coachExecuteUnifiedTool(name, rawArgs = {}) {
       ok: failed === 0,
       saved: saved > 0,
       ...(reviews ? { pending: true } : {}),
-      ...(skipped ? { partial: true } : {}),
+      ...(skipped ? { partial: true, unfinished: c.calls.filter((_, i) => results[i].skipped) } : {}), // the voice client runs these after the answer
       results,
       text: `${results.length} step${results.length === 1 ? "" : "s"}: ${parts}. ${results.map((r, i) => `${i + 1}. ${r.skipped ? "NOT RUN" : r.question ? "QUESTION" : !r.ok ? "FAILED" : r.pending ? "REVIEW" : r.saved ? "SAVED" : "OK"}: ${r.text}`).join(" | ")}`,
     };
@@ -28108,6 +28107,14 @@ function coachDesignIssues({before, after, days = null, brandNew = false, profil
       candidates:coachKnownExercises().filter(x => !kept.has(x.id) && allowed(x, {...p, equipment:p.equipment || []})), estMinutes:d => RWCoachActions.estimateDayMinutes(d)});
   } catch (error) { console.warn("Coach design check failed", error?.name || "error"); return []; }
 }
+// One swap for a near-copy: right when a lift stalled, wrong when they're bored of it. The AI knows which.
+function coachNearCopy(p, from, to) {
+  const angle = window.RWBuilderQuality?.angleOf;
+  if (!angle || to.id === from.id || to.m !== from.m || angle(to) !== angle(from)) return null;
+  const planned = new Set(p.blocks.flatMap(b => b.days.flatMap(d => d.items.map(i => i.exId)))), profile = trainingProfile(p);
+  return {key:`same-${to.id}`, text:`${to.n} is nearly the same movement as ${from.n}. If they asked for something different or are bored of it, choose a different movement. If a close variation is the point, send it again unchanged.`,
+    tryInstead:coachKnownExercises().filter(x => x.m === from.m && x.p !== "plyo" && angle(x) !== angle(from) && !planned.has(x.id) && allowed(x, profile) && !(S.avoidExercises || []).includes(x.id)).filter((x, i, all) => all.findIndex(y => angle(y) === angle(x)) === i).map(x => x.n).slice(0, 5)};
+}
 const coachTurnWords = () => [...CHAT].reverse().filter(m => m.role === "user").slice(0, 3).map(m => String(m.content || "")).join(" ");
 // Returns the text the AI gets back, or null when the change should go ahead.
 function coachDesignGate(issues, target) {
@@ -28140,6 +28147,11 @@ async function coachPlanEdit(c) {
   const oneByOne = typeof coachSetListIssue !== "function" ? null : coachSetListIssue(plan.next.blocks.filter(b => b.weeks.some(w => plan.weeks[0] <= w && w <= plan.weeks[1])), plan.days);
   if (oneByOne) return {ok:false, saved:false, text:`That edit can't be applied yet: ${oneByOne}.`};
   const design = typeof coachDesignIssues === "function" ? coachDesignIssues({before:p.blocks.filter(b => b.weeks.includes(plan.weeks[0])), after:plan.next.blocks.filter(b => b.weeks.includes(plan.weeks[0])), days:plan.days, profile:trainingProfile(p)}) : [];
+  const swaps = c.days.flatMap(d => (d.items || []).filter(i => i?.to));
+  if (swaps.length === 1 && typeof coachNearCopy === "function") {
+    const [from, to] = [swaps[0].exercise || swaps[0].name, swaps[0].to].map(n => RWCoachActions.matchReplacement(String(n || ""), coachSwapLibrary(), [])), near = from && to && coachNearCopy(p, from, to);
+    if (near && !design.some(i => i.key.includes(to.id))) design.push(near);
+  }
   const check = design.length ? coachDesignGate(design, "plan_edit|" + [...plan.days].sort().join()) : null;
   if (check) return {ok:false, saved:false, coachCheck:true, text:check};
   // "Add one more" sent as a replacement that leaves an exercise off the list would quietly delete it.
@@ -28617,6 +28629,7 @@ function coachCloudChange(text) {
 }
 function coachCloudPlanChange(proposal, content, p) {
   if (!p) return {content:content + "\n\nYou don’t have a saved program yet, so there’s nothing to change. Build one in Plan first."};
+  if (RWCoachActions.canonicalOperation && Array.isArray(proposal?.operations)) proposal = {...proposal, operations:proposal.operations.map(RWCoachActions.canonicalOperation)};
   // One-off edits follow the actual calendar occurrence, including a moved day,
   // and can't silently change a rest day, a completed workout, or a stale preview.
   const now = new Date(), today = trainingDate(now);
@@ -28665,11 +28678,8 @@ function coachCloudPlanChange(proposal, content, p) {
     const to = op?.op === "replace" || op?.op === "swap" ? RWCoachActions.matchReplacement(String(op.to || ""), coachSwapLibrary(), []) : null;
     const from = to && op.from ? RWCoachActions.matchReplacement(String(op.from), coachSwapLibrary(), []) : null;
     const held = to && from && to.id !== from.id && p.blocks.find(b => b.weeks.includes(weekNow))?.days.find(d => d.items.some(i => i.exId === from.id) && d.items.some(i => i.exId === to.id));
-    // One swap for a near-copy: right when a lift stalled, wrong when they're bored of it. The AI knows which.
-    const angle = window.RWBuilderQuality?.angleOf;
-    if (angle && to && from && proposal.operations.length === 1 && to.id !== from.id && to.m === from.m && angle(to) === angle(from) && !design.some(i => i.key.includes(to.id)))
-      design.push({key:`same-${to.id}`, text:`${to.n} is nearly the same movement as ${from.n}. If they asked for something different or are bored of it, choose a different movement. If a close variation is the point, send it again unchanged.`,
-        tryInstead:coachKnownExercises().filter(x => x.m === from.m && x.p !== "plyo" && angle(x) !== angle(from) && allowed(x, trainingProfile(p)) && !(S.avoidExercises || []).includes(x.id) && !p.blocks.some(b => b.days.some(d => d.items.some(i => i.exId === x.id)))).filter((x, i, all) => all.findIndex(y => angle(y) === angle(x)) === i).map(x => x.n).slice(0, 5)});
+    const near = to && from && proposal.operations.length === 1 && typeof coachNearCopy === "function" ? coachNearCopy(p, from, to) : null;
+    if (near && !design.some(i => i.key.includes(to.id))) design.push(near);
     if (held && !design.some(i => i.key.includes(to.id))) design.push({key:`held-${to.id}`, text:`${to.n} is already in ${held.name}, so this swap would only remove ${from.n}.`, tryInstead:(window.RWBuilderQuality.coachReview(p.blocks, [{...p.blocks[0], days:[{...held, items:[...held.items, {exId:to.id, ex:to.n, kind:"acc", sets:3, reps:"10"}]}]}], {}, {lookup:exOf, candidates:coachKnownExercises().filter(x => allowed(x, trainingProfile(p)))}).find(i => i.tryInstead.length)?.tryInstead || []).filter(n => !p.blocks.some(b => b.days.some(d => d.items.some(i => i.ex === n))))});
   }
   // "Superset them on Thursdays" sent without its day would change every day that has both lifts.

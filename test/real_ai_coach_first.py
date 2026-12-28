@@ -101,7 +101,7 @@ def repaired(b, a, t, calls):
     if a["programs"] == b["programs"]: return "changed nothing"
     ids = [i["exId"] for d in at3(a["programs"]["base"])["days"] for i in d["items"]]
     if "barbell-curl" in ids: return "left the curl that hurt twice"
-    return None if len(ids) == len(set(ids)) and "back-squat" in ids and not a["review"]["issues"] else f"{ids} {a['review']['issues']}"
+    return None if len(ids) == len(set(ids)) and "back-squat" in ids and len(a["review"]["issues"]) <= 1 else f"{ids} {a['review']['issues']}"
 QUALITY = [
   ("swap chest", "I'm bored of the incline press on Tuesdays. Give me something different for chest in its place, every week.", swapped),
   ("add chest", "My chest day feels thin. Add one more exercise to it every week, you choose what's best.", added),

@@ -470,7 +470,7 @@
               type: "object",
               properties: {
                 day: { type: "string", description: "Weekday, today, tomorrow or a plan day's name." },
-                mode: { type: "string", enum: ["replace", "append", "update"], description: "replace = these items are the day's complete new contents (default), or the section's when section is given; append = add them and keep everything that is there (with section: at the end of that part, so a warm-up goes first); update = change only the listed exercises already on that day (sets, reps, load, rest, tempo, setList, group) and leave everything else alone." },
+                mode: { type: "string", enum: ["replace", "append", "update"], description: "replace = these items are the day's complete new contents (default), or the section's when section is given; append = add them and keep everything that is there (with section: at the end of that part, so a warm-up goes first); update = change only the listed exercises already on that day (sets, reps, load, rest, tempo, setList, group, or to = the exercise to swap it for) and leave everything else alone." },
                 section: { type: "string", enum: ["warmup", "main", "accessory", "cardio", "cooldown"], description: "With replace: swap only this part of the day and keep the rest (an empty items list removes it). With append: where the new items go. A day may appear once per section." },
                 rest: { type: "boolean", description: "true = make this day a rest day (removes its workout, warm-up included)." },
                 name: { type: "string", description: "Optional day name, e.g. Cardio or Lower B." },
@@ -491,6 +491,7 @@
                       unit: { type: "string", enum: ["lb", "kg"] },
                       rest: { type: "integer", description: "Rest seconds between sets." },
                       note: { type: "string" },
+                      to: { type: "string", description: "Only with update: swap this exercise for another, keeping its sets, reps and rest." },
                       group: GROUP, tempo: TEMPO, setList: SET_LIST,
                       newExercise: { type: "object", description: "Create this exercise if it isn't in the library (the user's own custom exercise).", properties: {
                         type: { type: "string", enum: ["strength", "cardio", "mobility"] }, muscle: { type: "string" }, equipment: { type: "string" },
@@ -1129,7 +1130,10 @@
         }
         const sub = validateToolCall(item.tool, item);
         if (!sub.ok) return { ok: false, error: `Batch item invalid (${item.tool}): ${sub.error}` };
-        validated.push(sub.call);
+        // Neighbouring edits of the same scope are one change with one yes, not several reviews.
+        const last = validated.at(-1), c = sub.call;
+        if (last?.tool === "workout_edit" && c.tool === "workout_edit" && last.scope === c.scope && last.programId === c.programId && last.programName === c.programName && last.operations.length + c.operations.length <= 24) last.operations = [...last.operations, ...c.operations];
+        else validated.push(c);
       }
       return { ok: true, tool: "batch", call: { tool: "batch", calls: validated } };
     }
@@ -1183,7 +1187,7 @@
       // reported back to the AI instead of being silently dropped.
       const scope = typeof args.scope === "string" ? args.scope.trim() : "";
       if (!["week", "phase", "program"].includes(scope)) return {ok:false, error:"plan_edit needs scope: week (this week only), phase or program (every week from now on). Ask the user if unclear."};
-      const DAY_KEYS = new Set(["day", "mode", "rest", "name", "items", "section"]), ITEM_KEYS = new Set(["exercise", "name", "kind", "sets", "reps", "minutes", "count", "load", "weight", "unit", "rest", "note", "newExercise", "group", "tempo", "setList"]);
+      const DAY_KEYS = new Set(["day", "mode", "rest", "name", "items", "section"]), ITEM_KEYS = new Set(["exercise", "name", "kind", "sets", "reps", "minutes", "count", "load", "weight", "unit", "rest", "note", "newExercise", "group", "tempo", "setList", "to"]);
       const days = Array.isArray(args.days) ? args.days : [];
       if (days.length > 14 || new Set(days.map(d => String(d?.day || "").trim().toLowerCase())).size > 7) return {ok:false, error:"plan_edit: at most seven days."};
       const cleanDays = [];
@@ -1202,7 +1206,6 @@
         if (items.length > 16) return {ok:false, error:"plan_edit: at most 16 items per day."};
         for (const it of items) {
           const bad = it && typeof it === "object" ? Object.keys(it).filter(k => !ITEM_KEYS.has(k)) : ["(not an object)"];
-          if (bad.includes("to")) return {ok:false, error:`plan_edit has no "to". To swap one exercise for another and keep its sets, reps and rest, use beyondrep_workout_edit with {op:"swap", exercise, to, day}.`};
           if (bad.length) return {ok:false, error:`plan_edit: unknown item fields ${bad.join(", ")}.`};
         }
         cleanDays.push({day:cleanStr(d.day, 40), ...(mode === "append" || mode === "update" ? {mode} : {}), ...(section ? {section} : {}), ...(d.rest === true ? {rest:true} : {}),

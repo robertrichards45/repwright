@@ -178,7 +178,6 @@ test("an AMRAP last set keeps the planned reps (real-AI run 6 saved 3 x 1)", () 
   const r = always([{day:"monday", mode:"update", section:"main", items:[{exercise:"Barbell bench press", sets:3, setList:[{type:"working"}, {type:"working"}, {type:"amrap", reps:1}]}]}]), bench = day(r.next).items[1];
   assert.deepEqual([bench.reps, bench.setTargets.rows.map(x => x.t).join(""), bench.setTargets.rows.map(x => x.r)], ["10", "nna", ["", "", ""]]);
   assert.match(C.planEdit(plan(), {scope:"program", days:[{day:"monday", mode:"append", items:[{exercise:"Front squat", setList:[{type:"working"}, {type:"amrap"}]}]}]}, {currentWeek:2, todayDow:1}, LIB).invalid, /needs sets and reps/);
-  assert.match(U.validateToolCall("plan_edit", {scope:"program", days:[{day:"monday", mode:"update", items:[{exercise:"Barbell curl", to:"Hammer curl"}]}]}).error, /op:"swap"/);
 });
 test("everyday operation names and note categories work, so nothing is left out for its wording", () => {
   const r = C.applyOperations(plan(), {scope:"program", operations:[{op:"sets", exercise:"Barbell curl", sets:4}, {op:"reps", exercise:"Barbell bent-over row", reps:"8-12"}, {op:"swap", exercise:"Back squat", to:"Front squat"}]}, {currentWeek:2, week:2}, LIB);
@@ -188,4 +187,15 @@ test("everyday operation names and note categories work, so nothing is left out 
   assert.deepEqual([pair.rejected, day(pair.next).items.filter(i => i.group).length], [[], 2]);
   const note = U.validateToolCall("memory", {action:"remember", text:"Likes rows and curls paired on Thursdays", kind:"preference"});
   assert.deepEqual([note.ok, note.call.kind, note.call.category], [true, "note", "preference"]);
+});
+test("an exercise swaps inside plan_edit, keeping its place and prescription but not its weight", () => {
+  const r = always([{day:"monday", mode:"update", items:[{exercise:"Barbell bench press", to:"Dumbbell bench press"}, {exercise:"Barbell curl", sets:4}]}]), items = day(r.next).items;
+  assert.equal(r.invalid, undefined, r.invalid);
+  assert.deepEqual([items[1].ex, items[1].exId, items[1].kind, items[1].sets, items[1].reps, items[1].rest, items[1].load, items[3].sets], ["Dumbbell bench press", "dumbbell-bench-press", "main", 3, "10", 180, "", 4]);
+  assert.match(always([{day:"monday", mode:"update", items:[{exercise:"Barbell bent-over row", to:"Barbell curl"}]}]).invalid, /already in that workout/);
+});
+test("a batch joins neighbouring edits of one scope, and never different scopes", () => {
+  const edit = (scope, sets) => ({tool:"beyondrep_workout_edit", scope, operations:[{op:"sets", exercise:"Barbell curl", sets}]});
+  const calls = U.validateToolCall("batch", {calls:[edit("program", 4), edit("program", 5), edit("week", 3), {tool:"settings", changes:[{key:"restDefault", value:75}]}]}).call.calls;
+  assert.deepEqual(calls.map(c => [c.tool, c.scope, c.operations?.length]), [["workout_edit", "program", 2], ["workout_edit", "week", 1], ["settings", undefined, undefined]]);
 });

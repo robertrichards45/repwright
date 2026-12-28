@@ -1220,6 +1220,7 @@ window.RWLiveCoach = (() => {
           // Screen-owned flows like beyondrep_problem_report are submitted/closed in the report sheet rather than via beyondrep_confirm, so never lock the voice tool queue on them.
           if(valid()&&result?.pending&&data.name!=="beyondrep_problem_report"&&result?.screenOwned!==true){current.proposalSource=source;current.pendingToolReview=true;}
           else if(valid()&&result?.saved===true)current.pendingToolReview=false;
+          if(valid()&&result?.unfinished?.length)current.unfinished={calls:result.unfinished,at:Date.now()};
         }
         else if(changeTurn&&["beyondrep_change","beyondrep_confirm"].includes(data.name)&&words.trim()){
           const confirming=data.name==="beyondrep_confirm";
@@ -1230,6 +1231,21 @@ window.RWLiveCoach = (() => {
           if(!confirming&&valid()&&result?.pending)current.proposalSource=source;
           if(confirming&&result?.pending!==true)current.pendingToolReview=false;
           else if(!confirming)current.pendingToolReview=result?.pending===true;
+          // The rest of "do these three things" runs as soon as the first is answered. It used to be dropped while Coach
+          // said everything was saved (real-AI run 7).
+          const left=confirming&&result&&result.pending!==true&&current.unfinished;
+          if(left&&onUnifiedTool&&valid()){
+            current.unfinished=null;
+            if(Date.now()-left.at<10*60e3){
+              const more=await onUnifiedTool("beyondrep_batch",{calls:left.calls},{voice:true,heard:""});
+              if(valid()&&more){
+                if(more.unfinished?.length)current.unfinished={calls:more.unfinished,at:Date.now()};
+                if(more.pending){current.proposalSource=source;current.pendingToolReview=true;}
+                result={...result,pending:more.pending===true,question:more.question===true,saved:result.saved===true||more.saved===true,
+                  text:`${result.text} THE NEXT PART of the same request ${more.pending?"is NOT saved yet; tell them what it is and ask for a yes":"was run"}: ${more.text}`};
+              }
+            }
+          }
         }
       } catch { result = null; }
       if (!valid()) return false;
@@ -1245,7 +1261,7 @@ window.RWLiveCoach = (() => {
       if (current.retryTurn !== turnKey) { current.retryTurn = turnKey; current.retries = 0; }
       const fixable = result?.ok === false && !result.pending && !result.question && !result.needsInput && result.refused !== "safety" && !["unverified","timeout"].includes(result.reason) && data.name !== "beyondrep_set" && data.name !== "beyondrep_confirm";
       const next = !fixable ? null : current.retries++ < 2
-        ? result.coachCheck ? "Don't read this out. Improve the design with these points and send the call again; if they asked for it exactly this way, send it again unchanged."
+        ? result.coachCheck ? "Don't read this out and don't ask them to choose. Pick the best option yourself and send the call again now; if they asked for it exactly this way, send it again unchanged."
           : "Don't read this out yet. Correct the call, read what you were missing, or use another beyondrep_* tool that gets the same result. Don't repeat the same call."
         : "Stop trying. Tell them briefly what couldn't be done and why.";
       const output = result ? {say:result.text, ...(next ? {next} : {}), ...(typeof result.ok === "boolean" ? {ok:result.ok} : {}), saved:result.saved === true, awaitingAnswer:result.pending === true || result.question === true || result.needsInput === true}
