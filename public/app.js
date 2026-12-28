@@ -23411,17 +23411,67 @@ async function coachExecuteUnifiedTool(name, rawArgs = {}) {
     if (typeof RWWorkoutReminders === "undefined" || !RWDB.compareAndPutWorkoutReminders) {
       return { ok: false, saved: false, text: "Workout reminders unavailable." };
     }
+    if (c.action === "list_presets") {
+      const list = RWWorkoutReminders.presets ? RWWorkoutReminders.presets(typeof workoutReminderPresets !== "undefined" ? workoutReminderPresets : null) : [];
+      return {
+        ok: true,
+        saved: false,
+        data: list,
+        text: list.length
+          ? `Saved reminder presets (${list.length}): ${list.map(p => `${p.name} (${p.schedule.start}–${p.schedule.end})`).join("; ")}. Listing presets doesn't change your active reminder.`
+          : "No reminder schedule presets are saved on this device.",
+      };
+    }
+    if (c.action === "snooze" || c.action === "skip_today") {
+      const now = new Date();
+      const due = typeof workoutReminderDue === "function" ? workoutReminderDue(now) : null;
+      if (!due) return { ok: false, saved: false, text: "No workout reminder is currently due to snooze or skip. Nothing changed." };
+      let next;
+      try { next = RWWorkoutReminders.act(workoutReminders, due, now, c.action === "skip_today"); }
+      catch (error) { return { ok: false, saved: false, text: `${error?.message || "Couldn't update that reminder."} Nothing changed.` }; }
+      const ok = await RWDB.compareAndPutWorkoutReminders(JSON.stringify(workoutReminders), next);
+      if (!ok) return { ok: false, saved: false, text: "Reminder settings changed elsewhere or couldn't save. Nothing changed." };
+      if (typeof RWDB.get === "function") {
+        const stored = await RWDB.get("kv", "workoutReminders").catch(() => null);
+        if (JSON.stringify(stored) !== JSON.stringify(next)) return { ok: false, saved: false, text: "Couldn't verify the reminder update in storage. Nothing changed." };
+      }
+      workoutReminders = next;
+      syncNativeWorkoutReminders?.();
+      render();
+      return {
+        ok: true,
+        saved: true,
+        text: c.action === "skip_today"
+          ? `Skipped today's workout reminder window (${due.scheduled}).`
+          : `Snoozed today's workout reminder for ${due.snoozeMinutes} minutes.`,
+      };
+    }
     let cur;
     try { cur = RWWorkoutReminders.normalize(workoutReminders?.settings || RWWorkoutReminders.defaults); }
     catch { cur = { ...RWWorkoutReminders.defaults }; }
     const DAY = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
-    const describe = st => `${st.enabled ? "on" : "off"}, ${st.start}–${st.end}, ${st.mode === "custom" ? (st.days || []).map(d => DAY[d]).join(", ") || "no days" : st.mode === "program" ? "your plan's training days" : "your rotation"}`;
+    const describe = st => {
+      const base = `${st.enabled ? "on" : "off"}, ${st.start}–${st.end}, ${st.mode === "custom" ? (st.days || []).map(d => DAY[d]).join(", ") || "no days" : st.mode === "program" ? "your plan's training days" : "your rotation"}`;
+      const extras = [
+        st.quietFrom && st.quietUntil ? `quiet ${st.quietFrom}–${st.quietUntil}` : "",
+        st.pauseThrough ? `paused through ${st.pauseThrough}` : "",
+        st.tone && st.tone !== "coach" ? `tone: ${st.tone}` : "",
+      ].filter(Boolean);
+      return extras.length ? `${base} (${extras.join("; ")})` : base;
+    };
     if (c.action === "status") return { ok: true, saved: false, text: `Workout reminders: ${describe(cur)}.` };
     const nextSettings = { ...cur };
     if (c.action === "enable") nextSettings.enabled = true;
     else if (c.action === "disable") nextSettings.enabled = false;
     if (c.start) nextSettings.start = c.start;
     if (c.end) nextSettings.end = c.end;
+    if (c.quietFrom !== undefined) { nextSettings.quietFrom = c.quietFrom; nextSettings.quietUntil = c.quietUntil || ""; }
+    if (c.pauseThrough !== undefined) nextSettings.pauseThrough = c.pauseThrough;
+    if (c.tone !== undefined) nextSettings.tone = c.tone;
+    if (c.mode !== undefined) {
+      nextSettings.mode = c.mode;
+      if (c.mode === "rotation" && c.rotation) nextSettings.rotation = c.rotation;
+    }
     // Days only take effect on a custom schedule; naming days switches the schedule to those days, as the Settings form does.
     if (c.action === "set_days" && !c.days?.length) return { ok: false, saved: false, text: "Which days should reminders come on? Nothing changed." };
     if (c.days?.length) { nextSettings.days = c.days; nextSettings.mode = "custom"; }
@@ -23435,6 +23485,10 @@ async function coachExecuteUnifiedTool(name, rawArgs = {}) {
     if (JSON.stringify(next.settings) === JSON.stringify(cur)) return { ok: true, saved: false, text: `Workout reminders are already ${describe(cur)}. Nothing changed.` };
     const ok = await RWDB.compareAndPutWorkoutReminders(JSON.stringify(workoutReminders), next);
     if (!ok) return { ok: false, saved: false, text: "Reminder settings changed elsewhere or couldn't save. Nothing changed." };
+    if (typeof RWDB.get === "function") {
+      const stored = await RWDB.get("kv", "workoutReminders").catch(() => null);
+      if (JSON.stringify(stored) !== JSON.stringify(next)) return { ok: false, saved: false, text: "Couldn't verify reminder settings in storage. Nothing changed." };
+    }
     workoutReminders = next;
     syncNativeWorkoutReminders?.();
     render();

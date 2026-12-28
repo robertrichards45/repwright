@@ -28,7 +28,10 @@
   const MEMORY_ACTIONS = ["remember", "forget", "temporary", "change"];
   const MEMORY_KINDS = ["note", "like", "dislike"];
   const HYDRATION_ACTIONS = ["log", "undo", "edit_last", "status", "set_target", "reset_target"];
-  const REMINDER_ACTIONS = ["enable", "disable", "set_window", "set_days", "status"];
+  const REMINDER_ACTIONS = [
+    "enable", "disable", "set_window", "set_days", "set_quiet_hours",
+    "pause_until", "set_tone", "set_mode", "snooze", "skip_today", "list_presets", "status",
+  ];
   const GYM_ACTIONS = ["list", "switch", "today_equipment", "status", "equipment_limit"];
   const AUTONOMY_LEVELS = ["recommend", "adaptive", "advanced"];
   // The profile's own vocabularies (RW.FITNESS_GOALS, RW.TRAINING_LEVELS, RW.EQUIP, FITNESS_LIMITS): a profile save
@@ -233,7 +236,7 @@
     {
       type: "function",
       name: "beyondrep_reminders",
-      description: "Enable, disable, or update workout reminder schedule, days, and time window.",
+      description: "Enable, disable, or update workout reminder schedule, days, time window, quiet hours, pause-through date, tone, mode (program/custom/rotation), snooze/skip a due reminder, or list saved reminder presets.",
       parameters: {
         type: "object",
         properties: {
@@ -241,6 +244,13 @@
           start: { type: "string", description: "Window start HH:MM (24-hour)." },
           end: { type: "string", description: "Window end HH:MM (24-hour)." },
           days: { type: "array", items: { type: "number" }, description: "Weekdays 0 (Sun) through 6 (Sat). Naming days switches reminders to a custom schedule on those days." },
+          quietFrom: { type: "string", description: "Quiet hours start HH:MM (24-hour), or empty string to clear quiet hours." },
+          quietUntil: { type: "string", description: "Quiet hours end HH:MM (24-hour), or empty string to clear quiet hours." },
+          pauseThrough: { type: "string", description: "Pause reminders through YYYY-MM-DD (inclusive), or empty string to resume." },
+          tone: { type: "string", enum: ["coach", "gentle", "encouraging", "direct"], description: "Reminder copy tone." },
+          mode: { type: "string", enum: ["program", "custom", "rotation"], description: "Reminder schedule mode." },
+          rotationAnchor: { type: "string", description: "For rotation mode: first calendar date YYYY-MM-DD." },
+          rotationPattern: { type: "string", description: "For rotation mode: train/rest pattern (e.g. 'train x4, rest x3')." },
         },
         required: ["action"],
         additionalProperties: false,
@@ -824,9 +834,57 @@
       const action = String(args.action || "").trim().toLowerCase();
       if (!REMINDER_ACTIONS.includes(action)) return { ok: false, error: "Unsupported reminder action." };
       const hhmm = v => typeof v === "string" && /^(?:[01]\d|2[0-3]):[0-5]\d$/.test(v.trim()) ? v.trim() : null;
+      const validDay = v => {
+        const s = String(v ?? "").trim();
+        if (!/^20\d{2}-\d{2}-\d{2}$/.test(s)) return null;
+        const t = Date.parse(s + "T00:00:00Z");
+        return Number.isFinite(t) && new Date(t).toISOString().slice(0, 10) === s ? s : null;
+      };
       const start = args.start != null ? hhmm(args.start) : null;
       const end = args.end != null ? hhmm(args.end) : null;
       if ((args.start != null && !start) || (args.end != null && !end)) return { ok: false, error: "Reminder times must be HH:MM." };
+      const quietFromRaw = args.quietFrom == null ? undefined : String(args.quietFrom).trim();
+      const quietUntilRaw = args.quietUntil == null ? undefined : String(args.quietUntil).trim();
+      let quietFrom, quietUntil;
+      if (quietFromRaw !== undefined || quietUntilRaw !== undefined) {
+        if (!quietFromRaw && !quietUntilRaw) { quietFrom = ""; quietUntil = ""; }
+        else {
+          const qf = hhmm(quietFromRaw), qu = hhmm(quietUntilRaw);
+          if (!qf || !qu || qf === qu) return { ok: false, error: "Quiet hours need both quietFrom and quietUntil as different HH:MM times, or leave both empty to clear." };
+          quietFrom = qf; quietUntil = qu;
+        }
+      } else if (action === "set_quiet_hours") {
+        quietFrom = ""; quietUntil = "";
+      }
+      let pauseThrough;
+      if (args.pauseThrough !== undefined) {
+        const raw = String(args.pauseThrough ?? "").trim();
+        if (!raw) pauseThrough = "";
+        else {
+          const d = validDay(raw);
+          if (!d) return { ok: false, error: "pauseThrough must be a valid YYYY-MM-DD date, or empty to resume." };
+          pauseThrough = d;
+        }
+      } else if (action === "pause_until") {
+        pauseThrough = "";
+      }
+      const toneRaw = args.tone == null ? undefined : String(args.tone).trim().toLowerCase();
+      if (toneRaw !== undefined && !["coach", "gentle", "encouraging", "direct"].includes(toneRaw)) {
+        return { ok: false, error: "Reminder tone must be coach, gentle, encouraging, or direct." };
+      }
+      if (action === "set_tone" && !toneRaw) return { ok: false, error: "set_tone requires tone (coach, gentle, encouraging, or direct)." };
+      const modeRaw = args.mode == null ? undefined : String(args.mode).trim().toLowerCase();
+      if (modeRaw !== undefined && !["program", "custom", "rotation"].includes(modeRaw)) {
+        return { ok: false, error: "Reminder mode must be program, custom, or rotation." };
+      }
+      if (action === "set_mode" && !modeRaw) return { ok: false, error: "set_mode requires mode (program, custom, or rotation)." };
+      let rotation;
+      if (modeRaw === "rotation" || args.rotationAnchor != null || args.rotationPattern != null) {
+        const anchor = validDay(args.rotationAnchor);
+        const pattern = cleanStr(args.rotationPattern, 320);
+        if (!anchor || !pattern) return { ok: false, error: "Rotation mode requires rotationAnchor (YYYY-MM-DD) and rotationPattern (e.g. 'train x4, rest x3')." };
+        rotation = { anchor, pattern };
+      }
       // A day is 0 (Sunday) to 6, or the weekday's English name or its first three letters; the names come from the
       // calendar itself, so no word list is kept here.
       const weekday = i => new Date(Date.UTC(2023, 0, 1 + i)).toLocaleDateString("en-US", { weekday: "long", timeZone: "UTC" }).toLowerCase();
@@ -840,7 +898,22 @@
       const rawDays = Array.isArray(args.days) ? args.days : null;
       const days = rawDays ? [...new Set(rawDays.map(dayOf).filter(d => d !== null))].sort() : null;
       if (rawDays && rawDays.some(v => dayOf(v) === null)) return { ok: false, error: "Reminder days must be 0 (Sunday) to 6 or weekday names." };
-      return { ok: true, tool: "reminders", call: { tool: "reminders", action, start, end, days } };
+      return {
+        ok: true,
+        tool: "reminders",
+        call: {
+          tool: "reminders",
+          action,
+          start,
+          end,
+          days,
+          ...(quietFrom !== undefined ? { quietFrom, quietUntil } : {}),
+          ...(pauseThrough !== undefined ? { pauseThrough } : {}),
+          ...(toneRaw !== undefined ? { tone: toneRaw } : {}),
+          ...(modeRaw !== undefined ? { mode: modeRaw } : {}),
+          ...(rotation ? { rotation } : {}),
+        },
+      };
     }
 
     if (shortName === "gym") {
