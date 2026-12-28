@@ -569,11 +569,34 @@
       fits:raw >= .6 && raw <= 1.6, direction:raw > 1.6 ? "add" : raw < .6 ? "remove" : null};
   }
 
-  // ---- Meal slots (Breakfast, Lunch, Dinner, Snacks), kept apart from the food entries themselves ----
-  // Stored as {v:1, days:{"YYYY-MM-DD":{entryId:"breakfast"|"lunch"|"dinner"|"snack"|""}}}; "" means not sorted.
+  // ---- Meal slots (Breakfast, Lunch, Dinner, Snacks, plus meals the person adds), kept apart from the foods ----
+  // Stored as {v:1, days:{"YYYY-MM-DD":{entryId:slotKey|""}}, slots?:[{key,label}]}; "" means not sorted.
+  // slots, once the person adds, renames, reorders or removes a meal, is the full ordered list (like MyNetDiary's
+  // custom meals): any meal can be renamed, moved or removed as long as one remains; added meals have keys "c_" + 6
+  // letters or digits. A built-in meal missing from the list was removed by the person.
   const MEAL_SLOTS = [["breakfast", "Breakfast"], ["lunch", "Lunch"], ["dinner", "Dinner"], ["snack", "Snacks"]];
-  const SLOT_KEYS = new Set(MEAL_SLOTS.map(([k]) => k));
+  const BUILTIN = new Set(MEAL_SLOTS.map(([k]) => k));
+  const CUSTOM_KEY = /^c_[a-z0-9]{6}$/;
+  const MAX_SLOTS = 12, LABEL_MAX = 30;
+  const slotKeyOk = k => typeof k === "string" && (BUILTIN.has(k) || CUSTOM_KEY.test(k));
+  const cleanLabel = l => typeof l === "string" ? l.replace(/\s+/g, " ").trim().slice(0, LABEL_MAX) : "";
   const validDay = d => typeof d === "string" && /^\d{4}-\d{2}-\d{2}$/.test(d);
+  function cleanSlots(list) {
+    if (!Array.isArray(list)) return null;
+    const out = [], seen = new Set();
+    for (const s of list) {
+      const key = s?.key, label = cleanLabel(s?.label);
+      if (!slotKeyOk(key) || seen.has(key) || !label || out.length >= MAX_SLOTS) continue;
+      seen.add(key); out.push({key, label});
+    }
+    return out.length ? out : null;
+  }
+  // The person's meals in order, as [key, label] pairs.
+  function mealSlots(value) {
+    const list = cleanSlots(value?.slots);
+    return list ? list.map(s => [s.key, s.label]) : MEAL_SLOTS.map(([k, l]) => [k, l]);
+  }
+  const slotLabel = (value, key) => mealSlots(value).find(([k]) => k === key)?.[1] || "";
   function mealForHour(hour) {
     const h = Number(hour);
     if (!Number.isFinite(h)) return "snack";
@@ -584,15 +607,26 @@
   }
   function cleanMealMap(value, today, keepDays = 400) {
     const out = {v:1, days:{}};
+    const slots = cleanSlots(value?.slots);
+    if (slots) out.slots = slots;
     const days = value && typeof value === "object" && value.days && typeof value.days === "object" ? value.days : {};
     const cutoff = validDay(today) ? new Date(new Date(today + "T12:00:00").getTime() - keepDays * 864e5).toISOString().slice(0, 10) : "";
     for (const [day, map] of Object.entries(days)) {
       if (!validDay(day) || (cutoff && day < cutoff) || !map || typeof map !== "object") continue;
       const clean = {};
-      for (const [id, slot] of Object.entries(map)) if (typeof id === "string" && id && id.length <= 80 && (slot === "" || SLOT_KEYS.has(slot))) clean[id] = slot;
+      for (const [id, slot] of Object.entries(map)) if (typeof id === "string" && id && id.length <= 80 && (slot === "" || slotKeyOk(slot))) clean[id] = slot;
       if (Object.keys(clean).length) out.days[day] = clean;
     }
     return out;
+  }
+  const hasSlot = (map, key) => mealSlots(map).some(([k]) => k === key);
+  // The time-of-day meal when it exists; when the person removed it, the nearest remaining built-in meal by time,
+  // else their first meal. Foods are always movable afterwards.
+  const NEAREST = {breakfast:["breakfast", "lunch", "snack", "dinner"], lunch:["lunch", "snack", "breakfast", "dinner"],
+    dinner:["dinner", "snack", "lunch", "breakfast"], snack:["snack", "dinner", "lunch", "breakfast"]};
+  function autoSlot(map, hour) {
+    const keys = mealSlots(map).map(([k]) => k);
+    return NEAREST[mealForHour(hour)].find(k => keys.includes(k)) || keys[0] || "";
   }
   // Give newly logged foods on today a meal: the meal the person chose to add to, otherwise the one for the time of
   // day. The first time a day is seen, foods already there stay "not sorted" (they were logged before slots existed).
@@ -604,7 +638,7 @@
     const firstSight = value == null || !value.days;
     const current = {...(map.days[day] || {})};
     let changed = false;
-    const slot = SLOT_KEYS.has(pending) ? pending : mealForHour(hour);
+    const slot = pending && hasSlot(map, pending) ? pending : autoSlot(map, hour);
     for (const id of list) {
       if (Object.prototype.hasOwnProperty.call(current, id)) continue;
       current[id] = firstSight ? "" : slot; changed = true;
@@ -614,14 +648,52 @@
   }
   function setMeal(value, day, id, slot, today) {
     const map = cleanMealMap(value, today);
-    if (!validDay(day) || typeof id !== "string" || !id || !(slot === "" || SLOT_KEYS.has(slot))) return map;
+    if (!validDay(day) || typeof id !== "string" || !id || !(slot === "" || hasSlot(map, slot))) return map;
     map.days[day] = {...(map.days[day] || {}), [id]: slot};
     return map;
+  }
+  // Editing the meal list. Each returns {map, ok, key?, reason?}; the map is unchanged when ok is false.
+  const slotsOf = map => mealSlots(map).map(([key, label]) => ({key, label}));
+  function addMealSlot(value, label, {after, today, rand = Math.random} = {}) {
+    const map = cleanMealMap(value, today), list = slotsOf(map), name = cleanLabel(label);
+    if (!name) return {map, ok:false, reason:"name"};
+    if (list.length >= MAX_SLOTS) return {map, ok:false, reason:"full"};
+    if (list.some(s => s.label.toLowerCase() === name.toLowerCase())) return {map, ok:false, reason:"duplicate"};
+    let key = "";
+    for (let i = 0; i < 20 && (!key || list.some(s => s.key === key)); i++)
+      key = "c_" + Array.from({length:6}, () => "abcdefghijklmnopqrstuvwxyz0123456789"[Math.floor(rand() * 36) % 36]).join("");
+    const at = after === "" ? 0 : after && list.some(s => s.key === after) ? list.findIndex(s => s.key === after) + 1 : list.length;
+    list.splice(at, 0, {key, label:name});
+    map.slots = list;
+    return {map, ok:true, key};
+  }
+  function renameMealSlot(value, key, label, today) {
+    const map = cleanMealMap(value, today), list = slotsOf(map), name = cleanLabel(label), s = list.find(x => x.key === key);
+    if (!s) return {map, ok:false, reason:"missing"};
+    if (!name) return {map, ok:false, reason:"name"};
+    if (list.some(x => x.key !== key && x.label.toLowerCase() === name.toLowerCase())) return {map, ok:false, reason:"duplicate"};
+    s.label = name; map.slots = list;
+    return {map, ok:true, key};
+  }
+  function moveMealSlot(value, key, step, today) {
+    const map = cleanMealMap(value, today), list = slotsOf(map), i = list.findIndex(x => x.key === key), j = i + (step < 0 ? -1 : 1);
+    if (i < 0 || j < 0 || j >= list.length) return {map, ok:false, reason:"edge"};
+    [list[i], list[j]] = [list[j], list[i]]; map.slots = list;
+    return {map, ok:true, key};
+  }
+  // Removing a meal keeps its foods; they show under "Not sorted" so nothing logged disappears. One meal always stays.
+  function removeMealSlot(value, key, today) {
+    const map = cleanMealMap(value, today);
+    if (!hasSlot(map, key)) return {map, ok:false, reason:"missing"};
+    if (mealSlots(map).length <= 1) return {map, ok:false, reason:"last"};
+    map.slots = slotsOf(map).filter(s => s.key !== key);
+    for (const day of Object.keys(map.days)) for (const [id, slot] of Object.entries(map.days[day])) if (slot === key) map.days[day][id] = "";
+    return {map, ok:true, key};
   }
   // Group a day's foods for display, keeping each food's position in the day list (actions use it).
   function groupByMeal(items, value, day, {showEmpty = false} = {}) {
     const slots = value?.days?.[day] || {};
-    const groups = MEAL_SLOTS.map(([key, label]) => ({key, label, rows:[]})), other = {key:"", label:"Not sorted", rows:[]};
+    const groups = mealSlots(value).map(([key, label]) => ({key, label, rows:[]})), other = {key:"", label:"Not sorted", rows:[]};
     (items || []).forEach((f, i) => {
       const slot = f && typeof f.id === "string" ? slots[f.id] : undefined;
       (groups.find(g => g.key === slot) || other).rows.push({f, i});
@@ -631,7 +703,7 @@
       .map(g => ({...g, cal:total(g.rows, "cal"), protein:total(g.rows, "protein")}));
   }
 
-  const api = {mealSwaps, prepPlan, MEAL_SLOTS, mealForHour, cleanMealMap, assignMeals, setMeal, groupByMeal, scaleDay, mealEstimate, cleanFavorites, toggleFavorite, isFavorite, parseMeal, segments, ring, macroSplit, recentFoods, parseNutritionQuestion, weekTrend, searchFoods, labelFromAi, scaleLabel, groceryList, groceryText, mealIdeas, parseMealTimingQuestion, table:T, key};
+  const api = {mealSwaps, prepPlan, MEAL_SLOTS, mealSlots, slotLabel, autoSlot, addMealSlot, renameMealSlot, moveMealSlot, removeMealSlot, mealForHour, cleanMealMap, assignMeals, setMeal, groupByMeal, scaleDay, mealEstimate, cleanFavorites, toggleFavorite, isFavorite, parseMeal, segments, ring, macroSplit, recentFoods, parseNutritionQuestion, weekTrend, searchFoods, labelFromAi, scaleLabel, groceryList, groceryText, mealIdeas, parseMealTimingQuestion, table:T, key};
   // Swap options for one planned meal: the allowed meals closest in calories and protein (the caller passes only
   // meals that already pass the person's diet, allergen and avoid filters). Meals without an estimate are skipped.
   function mealSwaps(current, options, limit = 2) {
