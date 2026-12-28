@@ -138,5 +138,5 @@ test("native side: one session that never changes category, and self-caused rout
   const web = fs.readFileSync(path.join(__dirname, "..", "public", "app.js"), "utf8");
   assert.match(web, /function applyMusicSafeAudioSession\(\)\{\n[^\n]*\n[^\n]*\n  if\(window\.RWNativeAudio\?\.active\)return;/);
   const html = fs.readFileSync(path.join(__dirname, "..", "public", "index.html"), "utf8");
-  assert.ok(html.indexOf('src="native-audio.js"') > -1 && html.indexOf('src="native-audio.js"') < html.indexOf('src="app.js"'));
+  assert.ok(html.indexOf('src="native-audio.js"') > -1 && html.indexOf('src="native-audio.js" defer') > -1 && html.indexOf('src="native-audio.js"') < html.indexOf('src="db.js"') && html.indexOf('src="native-audio.js"') < html.indexOf('src="app.js"'));
 });
