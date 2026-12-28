@@ -24,17 +24,17 @@ async def main():
         async def do(say, **args):
             ai.append({"tool":"nutrition", **args}); await box.fill(say); await box.press("Enter")
             card = page.locator("[data-act=coachChangeConfirm]"); await expect(card).to_have_count(1, timeout=15000); await card.click(); await expect(card).to_have_count(0); await page.wait_for_timeout(500)
-        await do("I want a spot for my shake before dinner", action="meal_add", meal="Pre-workout", place="before", otherMeal="dinner")
+        await do("I want a spot for my shake before dinner", action="meal_add", mealName="Pre-workout", after="Lunch")
         assert await meals() == ["Breakfast","Lunch","Pre-workout","Dinner","Snacks"], await meals()
         await do("put my shake there", action="log_entry", foodName="Shake", meal="pre-workout", calories=200, protein=30)
         assert await under("Shake") == "Pre-workout", await under("Shake")
         await do("actually that was lunch", action="move", foodName="Shake", meal="lunch"); assert await under("Shake") == "Lunch"
         await do("no, back where it was", action="move", foodName="Shake", meal="Pre-workout"); assert await under("Shake") == "Pre-workout"
-        await do("call it fuel up", action="meal_rename", meal="Pre-workout", newName="Fuel up"); assert await under("Shake") == "Fuel up"
-        await do("make it the first one", action="meal_reorder", meal="Fuel up", place="first"); assert (await meals())[0] == "Fuel up"
+        await do("call it fuel up", action="meal_rename", meal="Pre-workout", mealName="Fuel up"); assert await under("Shake") == "Fuel up"
+        await do("one spot earlier please", action="meal_move", meal="Fuel up", direction="earlier"); assert (await meals())[1] == "Fuel up"
         await do("get rid of that meal", action="meal_remove", meal="Fuel up"); assert "Fuel up" not in await meals() and await under("Shake") == ""
         await page.locator("[data-act=coachChangeUndo]").last.click(); await page.wait_for_timeout(700)
-        assert (await meals())[0] == "Fuel up" and await under("Shake") == "Fuel up", "undo brings the meal and its food back"
+        assert (await meals())[1] == "Fuel up" and await under("Shake") == "Fuel up", "undo brings the meal and its food back"
         assert not errors, errors
         await browser.close(); print("PASS Coach manages custom meals")
 asyncio.run(main())

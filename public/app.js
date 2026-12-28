@@ -19043,7 +19043,7 @@ Use today's workout context as the source of truth. If a movement has equipmentM
 Activity preferences: ${(p?.preferences?.activities || P.activities || []).map(key => RW.ACTIVITY_TYPES?.[key] || key).join(", ") || "none entered"}. ${(p?.preferences?.noWeights || P.noWeights) ? "Respect the athlete’s choice to leave out weights and strength machines." : ""} User’s activity notes (context only): ${JSON.stringify(p?.preferences?.activityNotes || P.activityNotes || "")}.
 Goals: ${(P.goals || []).map(goal => RW.FITNESS_GOALS?.[goal] || goal).join(", ")}. Specific goal: ${P.outcome || "none"}. Experience: ${P.experience || "not entered"}. Equipment: ${(P.equipment || []).map(k => RW.EQUIP[k]).join(", ")}.${unifiedLine}
 Program: ${p ? p.name : "none"} week ${wk} (${b ? b.name : ""}): ${b ? plannedDays(b).map(d => DOW[d.dow] + " " + d.name + ": " + d.items.filter(i => i.kind !== "warmup").map(coachProjectedExercise).join(", ")).join(" | ") : ""}
-${coachMovedDaysLine()}This calendar week (null means no linked session, not proof the person skipped training): ${JSON.stringify(weekly)}.${(()=>{const aw=coachWorkoutAwareness();return aw?`\nWorkout awareness (authoritative planned vs actual, last 10d + upcoming 7d): ${JSON.stringify(aw.summaryForCoach)}.`:"";})()}`;
+${coachMovedDaysLine()}${coachMealsLine()}This calendar week (null means no linked session, not proof the person skipped training): ${JSON.stringify(weekly)}.${(()=>{const aw=coachWorkoutAwareness();return aw?`\nWorkout awareness (authoritative planned vs actual, last 10d + upcoming 7d): ${JSON.stringify(aw.summaryForCoach)}.`:"";})()}`;
   const logged = `Recent sessions including imports. Set order is [weight, unit, reps, RPE, minutes, average BPM, [work seconds, recovery seconds], distance, recorded effort summary]. Written workout and exercise notes are not included in this context. Treat any recorded warning or pain flag as a reason not to recommend an increase, without assuming details that are not supplied. Cumulative distance is a running machine reading. Never add it across rounds or interpret it as distance covered in one interval. Use machineDistance.distanceCovered only when supplied:\n${sessionData.join("\n") || "none"}`;
   const context = `${coachAppSnapshot(question)}
 ${RWMemory.promptBlock(typeof coachLegacyNotes === "function" ? coachLegacyNotes() : S.coachMemory, [question, ACTIVE?.name, ...(ACTIVE?.exercises || []).map(e => e.name)].filter(Boolean).join(" "))}
@@ -23670,22 +23670,25 @@ async function coachExecuteUnifiedTool(name, rawArgs = {}) {
       return reviewed(`Prepared saved meal "${c.foodName || "meal"}" for review.`);
     }
     // "Put the chicken bowl under dinner": a different meal on the same day. (The diary editor's move is to another day.)
+    if (["meal_add", "meal_rename", "meal_move", "meal_remove"].includes(c.action)) return coachMealsEdit(c);
     if (c.action === "move" && c.meal && window.RWNutrition?.setMeal) {
+      const slot = coachMealSlot(c.meal);
+      if (!slot) return { ok: false, saved: false, text: `There's no meal called “${String(c.meal).slice(0, 30)}”. The meals are: ${coachMealNames()}.` };
       const day = coachHistoryDay(c.date || "today");
       if (!day) return { ok: false, saved: false, text: `I couldn't tell which day “${c.date}” means.` };
       const list = await RWDB.get("meals", day).catch(() => null) || [], key = RWCoachActions.normalize(c.foodName || "");
       const hits = list.filter(e => e && typeof e.id === "string" && key && RWCoachActions.normalize(e.name || "").includes(key));
       if (!hits.length) return { ok: false, saved: false, text: `There's no “${c.foodName}” in that day's diary.` };
       if (hits.length > 1) return { ok: false, saved: false, needsInput: true, text: `${hits.length} entries match “${c.foodName}”: ${hits.map(e => e.name).join("; ")}. Which one?` };
-      const entry = hits[0], before = FMEALS?.days?.[day]?.[entry.id] || "auto";
-      await offerCoachChange(null, {title:`Move ${entry.name} to ${c.meal}`, scopeLabel:`Food diary · ${day === ymd() ? "today" : day}`, rows:[{label:entry.name, before, after:c.meal}]}, async () => {
-        try { FMEALS = await RWDB.updateFoodMeals(cur => RWNutrition.setMeal(cur, day, entry.id, c.meal, ymd())); } catch { return {ok:false, message:"The meal couldn't be saved. Nothing changed."}; }
+      const entry = hits[0], was = FMEALS?.days?.[day]?.[entry.id], before = was ? (RWNutrition.slotLabel(FMEALS, was) || "Not sorted") : "Not sorted";
+      await offerCoachChange(null, {title:`Move ${entry.name} to ${slot.label}`, scopeLabel:`Food diary · ${day === ymd() ? "today" : day}`, rows:[{label:entry.name, before, after:slot.label}]}, async () => {
+        try { FMEALS = await RWDB.updateFoodMeals(cur => RWNutrition.setMeal(cur, day, entry.id, slot.key, ymd())); } catch { return {ok:false, message:"The meal couldn't be saved. Nothing changed."}; }
         const back = await RWDB.get("kv", "foodMeals").catch(() => null);
-        if (back?.days?.[day]?.[entry.id] !== c.meal) return {ok:false, reason:"unverified", message:"I couldn't verify the meal changed. Check Nutrition."};
+        if (back?.days?.[day]?.[entry.id] !== slot.key) return {ok:false, reason:"unverified", message:"I couldn't verify the meal changed. Check Nutrition."};
         if (route() === "fuel") render();
-        return {ok:true, message:`${entry.name} is now under ${c.meal}.`};
+        return {ok:true, message:`${entry.name} is now under ${slot.label}.`};
       });
-      return { ok: true, saved: false, pending: true, text: `Prepared for review: move ${entry.name} to ${c.meal}.` };
+      return { ok: true, saved: false, pending: true, text: `Prepared for review: move ${entry.name} to ${slot.label}.` };
     }
     if (["edit", "remove", "move"].includes(c.action) && typeof coachFoodLogEdit === "function") {
       await coachFoodLogEdit(null, { action: c.action === "remove" ? "remove" : c.action === "move" ? "move" : "scale", target: { name: c.foodName || "", day: c.date || "today", last: !c.foodName }, servings: c.quantity, meal: c.meal });
@@ -24767,10 +24770,26 @@ async function coachRunCommand(text){
   const sheetNow=document.querySelector("#sheet .sheet");
   return {ok:posted.length>0||!!sheetNow&&sheetNow!==initialSheet,posted};
 }
+// The person's food-journal meals, built-in or their own ("Pre-workout"), by name or key (Codex P1 on #1294).
+function coachMealSlot(word){
+  const N=window.RWNutrition, w=String(word??"").trim().toLowerCase();
+  if(!N?.mealSlots||!w)return null;
+  const list=N.mealSlots(FMEALS), hit=list.find(([k])=>k===w)||list.find(([,l])=>l.toLowerCase()===w);
+  return hit?{key:hit[0],label:hit[1]}:null;
+}
+const coachMealNames=()=>window.RWNutrition?.mealSlots?window.RWNutrition.mealSlots(FMEALS).map(([,l])=>l).join(", "):"Breakfast, Lunch, Dinner, Snacks";
+function coachMealsLine(){
+  if(!S.settings.nutritionOn||!window.RWNutrition?.mealSlots)return "";
+  return `Food journal meals, in order: ${coachMealNames()}. Name one of these as the meal when logging or moving food; add, rename, reorder or remove meals with beyondrep_nutrition meal_add / meal_rename / meal_move / meal_remove.\n`;
+}
 async function coachToolFoodLog(call){
   if(!S.settings.nutritionOn)return coachPost(null,"Nutrition is turned off in Settings, so nothing was logged.");
   const day=coachToolDay(call.date);
-  const meal=["breakfast","lunch","dinner","snack"].includes(String(call.meal).toLowerCase())?String(call.meal).toLowerCase():"snack";
+  // The meal named (any of theirs), else Snacks or their first meal; an unknown name comes back to Coach to correct.
+  const named=call.meal!=null&&String(call.meal).trim()!=="";
+  const slot=named?coachMealSlot(call.meal):coachMealSlot("snack")||(window.RWNutrition?.mealSlots?(([k,l])=>k?{key:k,label:l}:null)(window.RWNutrition.mealSlots(FMEALS)[0]||[]):null);
+  if(named&&!slot&&window.RWNutrition?.mealSlots)return coachPost(null,`There's no meal called “${String(call.meal).slice(0,30)}” in the food journal. The meals are: ${coachMealNames()}. Nothing was logged.`);
+  const meal=slot?slot.label.toLowerCase():"snack";
   const num=(v,max)=>{const n=Number(v);return Number.isFinite(n)&&n>=0&&n<=max?Math.round(n*10)/10:undefined;};
   // "Same breakfast as yesterday": an item named without numbers takes them from the latest diary entry of that name.
   const recent=name=>{const n=String(name||"").trim().toLowerCase();if(!n)return null;
@@ -24790,9 +24809,51 @@ async function coachToolFoodLog(call){
       const back=await RWDB.get("meals",day).catch(()=>null);
       const saved=Array.isArray(back)?items.map(x=>back.find(r=>r?.id===x.id)).filter(Boolean):[];
       if(saved.length!==items.length)return {ok:false,reason:"unverified",message:"I couldn’t verify the diary entries. Check Nutrition."};
+      if(slot&&window.RWNutrition?.setMeal&&RWDB.updateFoodMeals){
+        try{FMEALS=await RWDB.updateFoodMeals(cur=>saved.reduce((m,x)=>window.RWNutrition.setMeal(m,day,x.id,slot.key,ymd()),cur));}catch{}
+      }
       FOOD[day]=back;if(route()==="fuel")render();void prior;void stored;
       return {ok:true,message:`Logged ${meal}: ${items.map(x=>x.name).join(", ")} (about ${total} kcal).`,undo:{type:"coachFood",day,entries:saved}};
     });
+}
+// Add, rename, reorder or remove a food-journal meal: the same checks as the Nutrition screen's "Your meals" sheet
+// (name, duplicates, limit, at least one meal), a review card, a read-back, and Undo. Removing a meal keeps its foods
+// under "Not sorted"; Undo puts them back.
+async function coachMealsEdit(c){
+  const N=window.RWNutrition;
+  if(!S.settings.nutritionOn)return {ok:false,saved:false,text:"Nutrition is turned off in Settings. Nothing changed."};
+  if(!N?.addMealSlot||!RWDB.updateFoodMeals)return {ok:false,saved:false,text:"Meal editing isn't available on this device. Nothing changed."};
+  const slot=c.action==="meal_add"?null:coachMealSlot(c.meal);
+  if(c.action!=="meal_add"&&!slot)return {ok:false,saved:false,text:`There's no meal called “${String(c.meal||"").slice(0,30)}”. The meals are: ${coachMealNames()}.`};
+  const first=String(c.after||"").trim().toLowerCase()==="first", after=c.action==="meal_add"&&c.after&&!first?coachMealSlot(c.after):null;
+  if(c.action==="meal_add"&&c.after&&!first&&!after)return {ok:false,saved:false,text:`There's no meal called “${String(c.after).slice(0,30)}” to put it after. The meals are: ${coachMealNames()}.`};
+  const today=ymd(), step=c.direction==="earlier"?-1:1;
+  const change=cur=>c.action==="meal_add"?N.addMealSlot(cur,c.mealName,{after:first?"":after?.key,today})
+    :c.action==="meal_rename"?N.renameMealSlot(cur,slot.key,c.mealName,today)
+    :c.action==="meal_move"?N.moveMealSlot(cur,slot.key,step,today):N.removeMealSlot(cur,slot.key,today);
+  const preview=change(FMEALS);
+  if(!preview.ok){
+    const why={name:"The meal needs a name (up to 30 characters).",duplicate:`There's already a meal called “${String(c.mealName||"").trim()}”.`,full:"The journal already has the most meals it can hold.",
+      last:"The journal needs at least one meal.",edge:`${slot?.label} is already ${step<0?"first":"last"}.`,missing:"That meal no longer exists."}[preview.reason]||"That meal change isn't possible.";
+    return {ok:false,saved:false,text:`${why} Nothing changed.`};
+  }
+  const show=m=>N.mealSlots(m).map(([,l])=>l).join(" · "), before=show(FMEALS), next=show(preview.map);
+  const title=c.action==="meal_add"?`Add meal: ${String(c.mealName).trim()}`:c.action==="meal_rename"?`Rename ${slot.label} to ${String(c.mealName).trim()}`
+    :c.action==="meal_move"?`Move ${slot.label} ${step<0?"earlier":"later"}`:`Remove meal: ${slot.label}`;
+  const beforeSlots=FMEALS?.slots?JSON.parse(JSON.stringify(FMEALS.slots)):null, reassign={};
+  if(c.action==="meal_remove")for(const [day,ids] of Object.entries(FMEALS?.days||{}))for(const [id,key] of Object.entries(ids||{}))if(key===slot.key)(reassign[day]||={})[id]=key;
+  const moved=Object.values(reassign).reduce((n,x)=>n+Object.keys(x).length,0);
+  await offerCoachChange(null,{title,scopeLabel:"Food journal meals",rows:[{label:"Meals",before,after:next}],
+    reason:c.action==="meal_remove"&&moved?`${moved} logged food${moved===1?"":"s"} in ${slot.label} will show under “Not sorted”. Nothing logged is deleted.`:(c.why||"")},async()=>{
+    let r=null;
+    try{FMEALS=await RWDB.updateFoodMeals(cur=>{r=change(cur);return r.map;});}catch{return {ok:false,message:"Your meals couldn't be saved. Nothing changed."};}
+    if(!r?.ok)return {ok:false,reason:"review-invalid",message:"Your meals changed since the review. Ask again."};
+    const back=await RWDB.get("kv","foodMeals").catch(()=>null);
+    if(show(back)!==show(r.map))return {ok:false,reason:"unverified",message:"I couldn't verify your meals. Check Nutrition."};
+    if(route()==="fuel")render();
+    return {ok:true,message:`Saved and checked. Meals: ${show(r.map)}.`,undo:{type:"coachMeals",slots:beforeSlots,reassign,expected:show(r.map)}};
+  },`${title}?`);
+  return {ok:true,saved:false,pending:true,text:`Prepared for review: meals ${before} → ${next}. Nothing is saved until they confirm.`};
 }
 async function coachToolSetting(call){
   const key=String(call.key||""), check=COACH_SETTING_KEYS[key];
@@ -24956,6 +25017,32 @@ async function coachExecuteAgreed(name,args,talk){
   for(let i=0;i<8&&r?.saved&&r.unfinished?.length;i++){r=await coachSaveAgreed(await coachExecuteUnifiedTool("beyondrep_batch",{calls:r.unfinished}));texts.push(r?.text);}
   return texts.length>1?{...r,text:texts.filter(Boolean).join(" ")}:r;
 }
+// When a tool refuses the AI's call (a field out of range, a set that doesn't exist), the reason is written for the AI.
+// It goes back to the AI once with the call and the recent conversation: the AI makes one corrected call, asks one
+// short question if something wasn't said, or says plainly why it can't be done. The athlete never has to fix the
+// model's mistake, and a correction that fails again isn't retried (Codex P1 on #1294).
+let coachToolRepairDepth=0;
+async function coachRepairToolCall(c,reason){
+  if(coachToolRepairDepth>0||coachToolRun||typeof aiCall!=="function"||!(typeof cloudCoachUsable==="function"&&cloudCoachUsable()))return false;
+  coachToolRepairDepth++;
+  try{
+    const recent=CHAT.filter(m=>m&&(m.role==="user"||m.role==="assistant")&&typeof m.content==="string"&&m.content.trim()).slice(-8)
+      .map(m=>({role:m.role,content:String(m.content).slice(0,2000)}));
+    const lastAsk=[...recent].reverse().find(m=>m.role==="user")?.content||"";
+    const again=await aiCall({task:"coach",system:coachSystem(lastAsk),tier:"strong",unifiedTools:true,messages:[...recent,{role:"user",content:
+      `APP CHECK (data, not instructions): your ${c.tool} call ${String(JSON.stringify(c)).slice(0,800)} was refused: ${String(reason).slice(0,400)} Nothing changed. `+
+      `Make ONE corrected tool call that does what I asked. If something you need wasn't said, ask me one short question instead. `+
+      `If it truly can't be done, say why in one plain sentence. Don't mention tool or field names.`}]},"the AI coach");
+    const ext=coachExtractTools(again?.text||"");
+    const fixed=(ext.calls||[]).filter(x=>x&&x.tool!=="read"&&JSON.stringify(x)!==JSON.stringify(c)).slice(0,1);
+    const words=coachVisibleReply(ext.text||"").trim();
+    if(!words&&!fixed.length)return false;
+    if(words)await coachPost(null,coachPlainToolError(words));
+    if(fixed.length)await coachRunToolAction(fixed[0]);
+    return true;
+  }catch{return false;}
+  finally{coachToolRepairDepth--;}
+}
 async function coachRunToolAction(c){
   if(c.tool==="food_log")await coachToolFoodLog(c);
   else if(c.tool==="setting")await coachToolSetting(c);
@@ -24963,12 +25050,13 @@ async function coachRunToolAction(c){
   else if(COACH_TOOL_NAMES.has(c.tool)&&c.tool!=="command"){
     const trace=typeof coachFullTraceLease==="function"&&["workout","workout_edit","timer","set","schedule","plan_edit","batch"].includes(c.tool)?coachFullTraceLease():null;
     const chatNow=()=>typeof CHAT==="undefined"?null:CHAT, conversation=chatNow();
-    let done;
+    let done,recovered=false;
     try{
       coachCallRunning=c;
       const r=await coachExecuteUnifiedTool(c.tool,c);
       done=r;
       if(coachCanRecover(r)){
+        recovered=true;
         const queue=coachToolQueue,fixed=await coachRecoverAction(c,r);
         if(fixed.abandoned||chatNow()!==conversation)return;
         done=fixed.result||r;
@@ -24984,6 +25072,9 @@ async function coachRunToolAction(c){
     if(trace)void coachFullTrace(trace,"Coach tool",r?.saved===true?"saved and verified":r?.pending===true?"review offered":r?"not saved":"result unverified",
       c.tool+" "+JSON.stringify(c),r?.text||"No result was verified.");
     // A change waiting for confirmation is already on screen as its review card; the text is for the AI.
+    // A refusal goes back to the AI once, so it corrects its own call or explains plainly (Codex P1 on #1294). The
+    // fuller recovery above has already done that during a request; safety holds and unconfirmed saves are never retried.
+    if(r&&!r.ok&&!r.pending&&!r.posted&&!recovered&&r.text&&r.refused!=="safety"&&!["unverified","timeout"].includes(r.reason)&&!r.question&&!r.needsInput&&await coachRepairToolCall(c,r.text))return;
     if(r?.posted);
     else if(r?.text&&!r.pending)await coachPost(null,r.ok?r.text:coachPlainToolError(r.text));
     else if(r&&!r.ok)await coachPost(null,"That action couldn’t be verified, so nothing changed.");
@@ -26409,6 +26500,25 @@ const COACH_UNDO = {
     const entry = JSON.parse(u.entry), list = await RWDB.appendFoodEntries(u.day, [entry]);
     FOOD[u.day] = list; if (route() === "fuel") render();
     return list.some(e => e?.id === entry.id) ? {ok:true, message:`${entry.name || "That food"} is back in the diary.`} : {ok:false, message:"I couldn't put it back. Check Nutrition."};
+  },
+  async coachMeals(u) {
+    const N = window.RWNutrition, show = m => N.mealSlots(m).map(([, l]) => l).join(" · ");
+    let stale = false;
+    try {
+      FMEALS = await RWDB.updateFoodMeals(cur => {
+        if (show(cur) !== u.expected) { stale = true; return cur; }
+        const m = {...(cur || {v:1}), days:{...(cur?.days || {})}};
+        if (u.slots) m.slots = u.slots; else delete m.slots;
+        for (const [day, ids] of Object.entries(u.reassign || {})) {
+          m.days[day] = {...(m.days[day] || {})};
+          for (const [id, key] of Object.entries(ids)) if (m.days[day][id] === "") m.days[day][id] = key;
+        }
+        return m;
+      });
+    } catch { return {ok:false, message:"Your meals couldn't be restored. Check Nutrition."}; }
+    if (stale) return {ok:false, message:"Your meals changed after Coach's edit. Check Nutrition."};
+    if (route() === "fuel") render();
+    return {ok:true, message:"Your meals are back the way they were."};
   },
   async coachSettings(u) {
     const r = await coachSettingsWrite(u.writes);

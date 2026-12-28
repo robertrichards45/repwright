@@ -550,13 +550,16 @@
     {
       type: "function",
       name: "beyondrep_nutrition",
-      description: "Log a previously saved meal portion, edit/remove/move an existing food diary entry, copy yesterday's diary into today, clear a whole day's diary, set daily calorie/macro targets, or check/start/stop the optional fasting timer.",
+      description: "Log a previously saved meal portion, edit/remove/move an existing food diary entry (move with meal = put it under another of their meals), add/rename/reorder/remove the person's own food-journal meals (meal_add, meal_rename, meal_move, meal_remove), copy yesterday's diary into today, clear a whole day's diary, set daily calorie/macro targets, or check/start/stop the optional fasting timer.",
       parameters: {
         type: "object",
         properties: {
-          action: { type: "string", enum: ["log_saved", "log_entry", "edit", "remove", "move", "set_targets", "copy_day", "clear_day", "fast_status", "fast_start", "fast_stop"], description: "Nutrition diary or fasting timer action. copy_day copies all of yesterday's entries into today; clear_day removes every entry from today's or yesterday's diary (date today or yesterday); fast_status/fast_start/fast_stop control the optional fasting timer (requires fastingOn enabled and age 18+)." },
+          action: { type: "string", enum: ["log_saved", "log_entry", "edit", "remove", "move", "set_targets", "copy_day", "clear_day", "fast_status", "fast_start", "fast_stop", "meal_add", "meal_rename", "meal_move", "meal_remove"], description: "Nutrition diary or fasting timer action. copy_day copies all of yesterday's entries into today; clear_day removes every entry from today's or yesterday's diary (date today or yesterday); fast_status/fast_start/fast_stop control the optional fasting timer (requires fastingOn enabled and age 18+)." },
           foodName: { type: "string", description: "Food item name." },
-          meal: { type: "string", enum: ["breakfast", "lunch", "dinner", "snack"], description: "Meal slot." },
+          meal: { type: "string", maxLength: 30, description: "One of the person's food-journal meals by name, built-in or their own (e.g. Breakfast, Snacks, Pre-workout); the list is in your context. For move: the meal to put the food under. For meal_rename/meal_move/meal_remove: the meal to change." },
+          mealName: { type: "string", maxLength: 30, description: "meal_add: the new meal's name. meal_rename: its new name." },
+          after: { type: "string", maxLength: 30, description: "meal_add: put the new meal after this meal, or \"first\"; omitted = last." },
+          direction: { type: "string", enum: ["earlier", "later"], description: "meal_move: one place earlier or later in the day." },
           quantity: { type: "number", description: "Portion multiplier (0.1 to 10)." },
           calories: { type: "number", description: "Calories for log_entry." },
           protein: { type: "number", description: "Protein grams for log_entry." },
@@ -1449,7 +1452,15 @@
 
     if (shortName === "nutrition") {
       const action = String(args.action || "").trim();
-      if (!["log_saved", "log_entry", "edit", "remove", "move", "set_targets", "copy_day", "clear_day", "fast_status", "fast_start", "fast_stop"].includes(action)) return { ok: false, error: "Unsupported nutrition action." };
+      if (!["log_saved", "log_entry", "edit", "remove", "move", "set_targets", "copy_day", "clear_day", "fast_status", "fast_start", "fast_stop", "meal_add", "meal_rename", "meal_move", "meal_remove"].includes(action)) return { ok: false, error: "Unsupported nutrition action." };
+      // The person's own meal list: names are checked against their meals by the app, which knows them.
+      if (action.startsWith("meal_")) {
+        const meal = args.meal ? cleanStr(args.meal, 30) : "", mealName = args.mealName ? cleanStr(args.mealName, 30) : "", after = args.after ? cleanStr(args.after, 30) : "";
+        if (action !== "meal_add" && !meal) return { ok: false, error: `${action} needs meal: the name of the meal to change.` };
+        if ((action === "meal_add" || action === "meal_rename") && !mealName) return { ok: false, error: `${action} needs mealName (up to 30 characters).` };
+        if (action === "meal_move" && !["earlier", "later"].includes(args.direction)) return { ok: false, error: "meal_move needs direction: earlier or later." };
+        return { ok: true, tool: "nutrition", call: { tool: "nutrition", action, ...(meal ? { meal } : {}), ...(mealName ? { mealName } : {}), ...(after ? { after } : {}), ...(action === "meal_move" ? { direction: args.direction } : {}) } };
+      }
       if (action === "fast_status" || action === "fast_stop") {
         return { ok: true, tool: "nutrition", call: { tool: "nutrition", action } };
       }
@@ -1465,9 +1476,8 @@
       const foodName = args.foodName ? cleanStr(args.foodName, 100) : undefined;
       // A meal, a food's numbers or a target outside its range is refused with the reason, never dropped: a dropped
       // number would put a different change up for review than the one asked for.
-      const mealRaw = args.meal == null || args.meal === "" ? "" : String(args.meal).trim().toLowerCase();
-      if (mealRaw && !["breakfast", "lunch", "dinner", "snack"].includes(mealRaw)) return { ok: false, error: `meal is breakfast, lunch, dinner or snack, not ${cleanStr(args.meal, 24)}.` };
-      const meal = mealRaw || undefined;
+      // Any of the person's meals, built-in or their own; the app matches it to their list and says if it isn't there.
+      const meal = args.meal == null || args.meal === "" ? undefined : cleanStr(args.meal, 30) || undefined;
       const outOfRange = [["calories", 0, 10000], ["protein", 0, 1000], ["carbs", 0, 1500], ["fat", 0, 1000], ["calGoal", 500, 10000], ["proteinGoal", 20, 600], ["carbsGoal", 0, 1200], ["fatGoal", 10, 400]]
         .filter(([k, min, max]) => args[k] != null && args[k] !== "" && !(Number.isFinite(Number(args[k])) && Number(args[k]) >= min && Number(args[k]) <= max));
       if (outOfRange.length) return { ok: false, error: `${outOfRange.map(([k, min, max]) => `${k} must be a number from ${min} to ${max}`).join("; ")}. Nothing changed.` };
