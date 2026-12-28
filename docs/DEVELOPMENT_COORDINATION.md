@@ -634,3 +634,8 @@ Owner decision: no new phrase-dependent conversational routing. Read [NATURAL_LA
 - `autonomous-virtual-customers.js` gave the Coach under test no workouts, runs, food or memory, so it could only ask, and each question was filed as a "Coach capability gap" issue. It now gets one made-up athlete's records, and the evaluator sees the same records.
 - This test still uses a stand-in prompt, not the app's real Coach instructions or tools. Treat its reports as hints.
 - `durable-entitlement-failure-recovery` used ports 36210-36212, which Linux also hands out to outgoing connections, so it could randomly fail to start its server. Moved to 21210-21212.
+
+## 2026-12-28 — Claude: last push to #1294 before merge (owner approved)
+- Brought in main (#1286). App Store receipts now also need a P-256 (ES256) signing key.
+- A failed Coach step no longer asks the athlete to reword; it says nothing changed. AI recovery of failed tool calls is #1283's work.
+- Known gap for later: Coach can't yet create, rename or remove custom meals (#1287).

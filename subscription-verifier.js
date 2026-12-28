@@ -77,6 +77,11 @@ function verifyX5cChain(x5c, trustedRootCaPem, nowMs = Date.now()) {
     if (appleRoot && (certs.length < 2 || !certs[0].raw.includes(LEAF_OID) || !certs[1].raw.includes(INTERMEDIATE_OID))) {
       return { ok: false, error: "Certificate chain is not an App Store signing chain." };
     }
+    // ES256 means a P-256 key. An RSA key could also be made to contain the marker bytes checked below.
+    const leafKey = certs[0].publicKey;
+    if (leafKey.asymmetricKeyType !== "ec" || leafKey.asymmetricKeyDetails?.namedCurve !== "prime256v1") {
+      return { ok: false, error: "Apple signing certificate must use an ES256 key." };
+    }
     return { ok: true, publicKey: certs[0].publicKey };
   } catch {
     return { ok: false, error: "Invalid x5c certificate chain in JWS header." };

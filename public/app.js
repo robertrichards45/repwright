@@ -24776,7 +24776,7 @@ let coachToolQueue=null;
 // Tool refusals are written for the AI and can name its fields ("setIndex must be…"). Those never reach the athlete.
 function coachPlainToolError(text){
   const words=String(text||"");
-  return /\b[a-z]{3,}[A-Z][A-Za-z]*\b|\b[a-z]+_[a-z_]+\b/.test(words)?"I couldn’t complete that step, so nothing changed. Tell me what you want in a little more detail and I’ll try again.":text;
+  return /\b[a-z]{3,}[A-Z][A-Za-z]*\b|\b[a-z]+_[a-z_]+\b/.test(words)?"I couldn’t complete that step, so nothing changed.":text;
 }
 async function coachRunToolAction(c){
   if(c.tool==="food_log")await coachToolFoodLog(c);
