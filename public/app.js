@@ -19096,6 +19096,15 @@ function waterOzForDay(day) {
   const ml = window.RWHydration?.total ? window.RWHydration.total(WATER, day) : list.reduce((t, e) => t + (Number(e?.ml) || 0), 0);
   return ml > 0 ? Math.round((ml / 29.5735) * 10) / 10 : null;
 }
+// Apple Health steps, only when the person turned on "Share with Coach" on the Steps card; plus whether the goal can be
+// changed (settings key stepGoal: a number of steps, or "auto").
+function coachStepsLine() {
+  let status, ctx = "";
+  try { status = healthSteps.status(); ctx = healthSteps.context(); } catch { return ""; }
+  if (!status?.enabled) return "";
+  const goal = status.automaticGoal ? `automatic (${status.goal ?? "not set yet"})` : status.goal;
+  return `${ctx ? ctx + " " : ""}Daily step goal: ${goal}. Change it with beyondrep_settings key stepGoal (whole steps, or "auto").\n`;
+}
 function coachSystem(question = "") {
   const P = S.profile, p = prog(), wk = curWeek(), b = p && blockFor(p, wk);
   const recent = SESS.slice(0, COACH_RECENT_SESSION_LIMIT).map(s => ({
@@ -19141,7 +19150,7 @@ Use today's workout context as the source of truth. If a movement has equipmentM
 Activity preferences: ${(p?.preferences?.activities || P.activities || []).map(key => RW.ACTIVITY_TYPES?.[key] || key).join(", ") || "none entered"}. ${(p?.preferences?.noWeights || P.noWeights) ? "Respect the athlete’s choice to leave out weights and strength machines." : ""} User’s activity notes (context only): ${JSON.stringify(p?.preferences?.activityNotes || P.activityNotes || "")}.
 Goals: ${(P.goals || []).map(goal => RW.FITNESS_GOALS?.[goal] || goal).join(", ")}. Specific goal: ${P.outcome || "none"}. Experience: ${P.experience || "not entered"}. Equipment: ${(P.equipment || []).map(k => RW.EQUIP[k]).join(", ")}.${unifiedLine}
 Program: ${p ? p.name : "none"} week ${wk} (${b ? b.name : ""}): ${b ? plannedDays(b).map(d => DOW[d.dow] + " " + d.name + ": " + d.items.filter(i => i.kind !== "warmup").map(coachProjectedExercise).join(", ")).join(" | ") : ""}
-This calendar week (null means no linked session, not proof the person skipped training): ${JSON.stringify(weekly)}.${(()=>{const aw=coachWorkoutAwareness();return aw?`\nWorkout awareness (authoritative planned vs actual, last 10d + upcoming 7d): ${JSON.stringify(aw.summaryForCoach)}.`:"";})()}
+${coachStepsLine()}This calendar week (null means no linked session, not proof the person skipped training): ${JSON.stringify(weekly)}.${(()=>{const aw=coachWorkoutAwareness();return aw?`\nWorkout awareness (authoritative planned vs actual, last 10d + upcoming 7d): ${JSON.stringify(aw.summaryForCoach)}.`:"";})()}
 Recent sessions including imports. Set order is [weight, unit, reps, RPE, minutes, average BPM, [work seconds, recovery seconds], distance, recorded effort summary]. Written workout and exercise notes are not included in this context. Treat any recorded warning or pain flag as a reason not to recommend an increase, without assuming details that are not supplied. Cumulative distance is a running machine reading. Never add it across rounds or interpret it as distance covered in one interval. Use machineDistance.distanceCovered only when supplied:\n${sessionData.join("\n") || "none"}
 ${coachAppSnapshot(question)}
 ${RWMemory.promptBlock(typeof coachLegacyNotes === "function" ? coachLegacyNotes() : S.coachMemory, [question, ACTIVE?.name, ...(ACTIVE?.exercises || []).map(e => e.name)].filter(Boolean).join(" "))}
@@ -26261,7 +26270,8 @@ const COACH_UNDO = {
     return list.some(e => e?.id === entry.id) ? {ok:true, message:`${entry.name || "That food"} is back in the diary.`} : {ok:false, message:"I couldn't put it back. Check Nutrition."};
   },
   async coachSettings(u) {
-    const r = await coachSettingsWrite(u.writes);
+    const r = u.writes?.length ? await coachSettingsWrite(u.writes) : {ok:true};
+    if (r.ok && u.stepGoal !== undefined) { const s = coachStepGoalWrite(u.stepGoal); if (!s.ok) return s; }
     return r.ok ? {ok:true, message:"Those settings are back the way they were."} : r;
   },
   async coachHistory(u) {
@@ -28204,10 +28214,20 @@ const coachSettingShowAny = (key, v) => {
   if (spec.type === "dashboard") return `${(v?.order || []).filter(x => !(v?.hidden || []).includes(x)).join(", ")}${v?.hidden?.length ? ` (hidden: ${v.hidden.join(", ")})` : ""}`;
   if (Array.isArray(v)) return v.length ? v.join(", ") : "none";
   if (key === "restDefault") return `${v} s`;
+  if (key === "stepGoal") return v === "auto" ? "Automatic" : Number.isFinite(Number(v)) ? `${Number(v).toLocaleString("en-US")} steps` : "(none)";
   if (key === "workoutDayStart") return coachSettingLabel(key, v);
   return v === "" || v == null ? (key === "cardioDistanceDefault" ? "Choose each time" : "(none)") : String(v);
 };
-const coachSettingNow = (key, spec) => spec.top ? S[key] : key === "workoutDayStart" ? RWDB.workoutDayStart(S) : S.settings[key];
+const coachSettingNow = (key, spec) => key === "stepGoal" ? (s => s.automaticGoal ? "auto" : s.goal)(healthSteps.status())
+  : spec.top ? S[key] : key === "workoutDayStart" ? RWDB.workoutDayStart(S) : S.settings[key];
+// The step goal lives with Apple Health steps on this iPhone; #1297's setGoal/useAutoGoal validate it and read it back.
+function coachStepGoalWrite(value) {
+  const r = value === "auto" ? healthSteps.useAutoGoal() : healthSteps.setGoal(value);
+  if (!r?.ok) return {ok:false, reason:"unverified", message:r?.error || "I couldn't save the step goal. Nothing changed."};
+  const now = healthSteps.status();
+  if ((value === "auto") !== !!now.automaticGoal || (value !== "auto" && now.goal !== value)) return {ok:false, reason:"unverified", message:"I couldn't verify the step goal. Check the Steps card on Today."};
+  return {ok:true, message:`Saved and checked: Daily step goal → ${coachSettingShowAny("stepGoal", value)}.`};
+}
 async function coachSettingsChange(c) {
   const U = RWCoachUnifiedTools, stored = await RWDB.get("kv", "state").catch(() => null);
   const changes = [...c.changes];
@@ -28215,18 +28235,28 @@ async function coachSettingsChange(c) {
   // The autonomy level and the auto-apply switch are one setting on screen; they change together.
   const level = changes.find(x => x.key === "coachAutonomy");
   if (level && !changes.some(x => x.key === "coachAutoApply")) changes.push({key:"coachAutoApply", value:level.value !== "recommend"});
+  if (changes.some(x => x.key === "stepGoal") && !healthSteps.status().enabled)
+    return {ok:false, saved:false, text:"Apple Health steps aren't connected on this iPhone, so there's no step goal to change. They can connect steps on the Today screen. Nothing changed."};
   const rows = [], writes = [];
+  let step = null;
   for (const {key, value} of changes) {
     const spec = U.SETTINGS_SCHEMA[key], now = coachSettingNow(key, spec);
     if (JSON.stringify(now ?? null) === JSON.stringify(value)) continue;
     rows.push({label:spec.label, before:coachSettingShowAny(key, now), after:coachSettingShowAny(key, value)});
+    if (spec.device) { step = {value, before:now ?? "auto"}; continue; }
     writes.push({key, top:!!spec.top, value, expected:JSON.stringify((spec.top ? stored?.[key] : stored?.settings?.[key]) ?? null), before:now ?? null});
   }
-  if (!writes.length) return {ok:true, saved:false, text:`Already set: ${changes.map(x => `${U.SETTINGS_SCHEMA[x.key].label} ${coachSettingShowAny(x.key, x.value)}`).join("; ")}.`};
-  const title = writes.length === 1 ? `${rows[0].label}: ${rows[0].after}` : `Change ${writes.length} settings`;
+  if (!writes.length && !step) return {ok:true, saved:false, text:`Already set: ${changes.map(x => `${U.SETTINGS_SCHEMA[x.key].label} ${coachSettingShowAny(x.key, x.value)}`).join("; ")}.`};
+  const count = writes.length + (step ? 1 : 0);
+  const title = count === 1 ? `${rows[0].label}: ${rows[0].after}` : `Change ${count} settings`;
   await offerCoachChange(null, {title, scopeLabel:"App settings", coachSetting:true, rows, reason:c.summary || ""}, async () => {
-    const r = await coachSettingsWrite(writes.map(w => ({key:w.key, top:w.top, value:w.value, expected:w.expected})));
-    return r.ok ? {...r, undo:{type:"coachSettings", writes:writes.map(w => ({key:w.key, top:w.top, value:w.before, expected:JSON.stringify(w.value)}))}} : r;
+    // The step goal first: if the other settings then fail, it goes back, so nothing is half-saved.
+    const s = step ? coachStepGoalWrite(step.value) : {ok:true};
+    if (!s.ok) return s;
+    const r = writes.length ? await coachSettingsWrite(writes.map(w => ({key:w.key, top:w.top, value:w.value, expected:w.expected}))) : {ok:true, message:s.message};
+    if (!r.ok) { if (step) coachStepGoalWrite(step.before); return r; }
+    return {...r, message:[writes.length ? r.message : "", step ? s.message : ""].filter(Boolean).join(" "),
+      undo:{type:"coachSettings", writes:writes.map(w => ({key:w.key, top:w.top, value:w.before, expected:JSON.stringify(w.value)})), ...(step ? {stepGoal:step.before} : {})}};
   }, `${title}. Save?`);
   return {ok:true, saved:false, pending:true, text:`Prepared for review: ${rows.map(r => `${r.label} ${r.before} → ${r.after}`).join("; ")}. Nothing is saved until they confirm.`};
 }
