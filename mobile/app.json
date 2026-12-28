@@ -38,7 +38,7 @@
         "locationAlwaysAndWhenInUsePermission": "BeyondRep tracks your distance and pace while your screen is locked during an outdoor workout you start."
       }],
       ["@kingstinct/react-native-healthkit", {
-        "NSHealthShareUsageDescription": "BeyondRep reads Apple Watch heart rate for a cardio set when you import it or turn on automatic import.",
+        "NSHealthShareUsageDescription": "When you opt in, BeyondRep reads daily steps for Today, goals and trends. BeyondRep reads Apple Watch heart rate for a cardio set when you import it or turn on automatic import.",
         "NSHealthUpdateUsageDescription": "When you turn it on, BeyondRep saves your finished workouts to Apple Health so they count in Fitness and Activity.",
         "background": false
       }],

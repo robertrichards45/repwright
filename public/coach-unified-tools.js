@@ -120,6 +120,8 @@
     workoutDayStart: { type: "time", label: "Workout day starts (HH:MM, 24 h)" },
     showRpe: B("Show RPE"), sound: B("Timer chimes"), restVoice: B("Coach says when rest is over"), vibrate: B("Vibration"), voiceCues: B("Voice cues"),
     intervalCountdown: B("Cardio interval countdown"), announceRecords: B("Record announcements"),
+    // Apple Health daily step goal, kept on this iPhone: a whole number of steps, or "auto" for the automatic goal.
+    stepGoal: { type: "stepGoal", label: "Daily step goal", device: true, min: 100, max: 100000 },
     coachAutoApply: B("Do routine workout changes without asking"), nutritionOn: B("Show nutrition"), bodyOn: B("Track body measurements"),
     appearance: E("Appearance", ["system", "dark", "amoled", "light"]),
     textSize: E("Text size", ["standard", "iphone", "larger", "largest"]),
@@ -162,6 +164,12 @@
     if (spec.type === "int" || spec.type === "number") {
       v = Number(v); if (spec.type === "int") v = Math.round(v);
       return Number.isFinite(v) && v >= spec.min && v <= spec.max ? { ok: true, value: v } : { ok: false, error: `${spec.label} must be ${spec.min}–${spec.max}.` };
+    }
+    if (spec.type === "stepGoal") {
+      if (String(v ?? "").trim().toLowerCase() === "auto") return { ok: true, value: "auto" };
+      v = Number(v);
+      return Number.isInteger(v) && v >= spec.min && v <= spec.max ? { ok: true, value: v }
+        : { ok: false, error: `${spec.label} must be a whole number of steps from ${spec.min} to ${spec.max.toLocaleString("en-US")}, or "auto" for the automatic goal.` };
     }
     if (spec.type === "time") {
       v = String(v || "").trim(); const m = /^(\d{1,2}):(\d{2})$/.exec(v);
@@ -696,7 +704,7 @@
         properties: {
           changes: { type: "array", minItems: 1, maxItems: 12, items: { type: "object", properties: {
             key: { type: "string", enum: Object.keys(SETTINGS_SCHEMA), description: "Setting key." },
-            value: { description: "New value. bool → true/false; enum → one listed value; time → HH:MM; plates → array of numbers; fuelHidden → array of card ids; dashboardLayout → {order:[card ids], hidden:[card ids]}." },
+            value: { description: "New value. stepGoal → whole steps 100–100000, or \"auto\" for the automatic goal (needs Apple Health steps connected on this iPhone); bool → true/false; enum → one listed value; time → HH:MM; plates → array of numbers; fuelHidden → array of card ids; dashboardLayout → {order:[card ids], hidden:[card ids]}." },
           }, required: ["key", "value"], additionalProperties: false } },
           summary: { type: "string", description: "One short line describing the change." },
         },
