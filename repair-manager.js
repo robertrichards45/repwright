@@ -1201,6 +1201,8 @@ function createRepairPipeline(dir, {
 
     if (!job) {
       const initialState = kind === "improvement" ? "awaiting_owner_approval" : "investigating";
+      const explicitAgent = report.agent && REPAIR_AGENTS[String(report.agent).toLowerCase()] ? String(report.agent).toLowerCase() : null;
+      const defaultAgent = explicitAgent || (process.env.RW_CLAUDE_AGENT_ENABLED === "1" ? "claude" : "codex");
       job = {
         id,
         kind,
@@ -1211,6 +1213,7 @@ function createRepairPipeline(dir, {
         state: initialState,
         level: kind === "improvement" ? "level3" : authorizationLevelFor({ feature: category }),
         owner: "Antigravity",
+        agent: defaultAgent,
         occurrences: 1,
         affectedUsersCount: 1,
         rootCause: description,

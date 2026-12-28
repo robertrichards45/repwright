@@ -230,7 +230,7 @@
     if (Number.isFinite(actualMinutes) && actualMinutes > 0 && actualMinutes <= 1440) out.actualMinutes = actualMinutes;
     return Object.keys(out).length ? out : undefined;
   }
-  const api = Object.freeze({KINDS, SOURCES, MAX_TEXT, normalize, add, update, remove, relevant, promptBlock, parse, expiryFrom, activeEntries, outboundChat, safeWorkoutTarget, safeWorkoutFeedback});
+  const api = Object.freeze({KINDS, SOURCES, MAX_TEXT, MAX_ENTRIES, normalize, add, update, remove, relevant, promptBlock, parse, expiryFrom, activeEntries, outboundChat, safeWorkoutTarget, safeWorkoutFeedback});
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   else root.RWMemory = api;
 })(typeof window !== "undefined" ? window : globalThis);

@@ -79,7 +79,7 @@
         targetCalories: targetCal,
         targetProtein,
         proteinRemaining,
-        hydrationOz: Number.isFinite(Number(hydrationOz)) ? Math.round(Number(hydrationOz)) : null,
+        hydrationOz: hydrationOz != null && hydrationOz !== "" && Number.isFinite(Number(hydrationOz)) ? Math.round(Number(hydrationOz)) : null,
         provenance: "user_logged",
       },
       guidance,
@@ -92,6 +92,7 @@
       `7d sets: ${snapshot.training?.acuteSets7d ?? 0} (${snapshot.training?.loadStatus || "ok"})`,
       snapshot.readiness?.score != null ? `Readiness: ${snapshot.readiness.score}/100 (${snapshot.readiness.band})` : "Readiness: unmeasured",
       snapshot.nutrition?.calories != null ? `Today nutrition: ${snapshot.nutrition.calories} kcal, ${snapshot.nutrition.protein}g P` : "Today nutrition: not logged",
+      ...(snapshot.nutrition?.hydrationOz != null ? [`Hydration: ${snapshot.nutrition.hydrationOz} oz`] : []),
     ];
     return `Unified health (${snapshot.day}): ${parts.join(" · ")}.`;
   }

@@ -7,8 +7,28 @@
 const Engine = require("./public/coach-memory-engine");
 
 const NO_STORE = { "Cache-Control": "no-store" };
+const LOGIN_WINDOW_MS = 15 * 60 * 1000;
+const LOGIN_MAX_FAILS = 8;
 
 function createCoachMemoryRoutes(store, { send, readBody, sameOrigin, allowRate, appleIdentity, clientAddress } = {}) {
+  const loginFailures = new Map();
+  function loginBlocked(email) {
+    if (!email) return false;
+    const rec = loginFailures.get(email);
+    if (!rec) return false;
+    if (Date.now() - rec.firstAt > LOGIN_WINDOW_MS) { loginFailures.delete(email); return false; }
+    return rec.count >= LOGIN_MAX_FAILS;
+  }
+  function noteLoginFailure(email) {
+    if (!email) return;
+    const now = Date.now(), rec = loginFailures.get(email);
+    if (!rec || now - rec.firstAt > LOGIN_WINDOW_MS) {
+      if (loginFailures.size >= 1000) loginFailures.delete(loginFailures.keys().next().value);
+      loginFailures.set(email, { count: 1, firstAt: now });
+    } else {
+      rec.count++;
+    }
+  }
   function isSecureReq(req) {
     return req.headers["x-forwarded-proto"] === "https" ||
       !!process.env.RAILWAY_PUBLIC_DOMAIN ||
@@ -129,11 +149,18 @@ function createCoachMemoryRoutes(store, { send, readBody, sameOrigin, allowRate,
 
     if (p === "/api/coach-memory/auth/login" && req.method === "POST") {
       const body = await readBody(req, 16000);
+      const emailKey = String(body?.email || "").trim().toLowerCase();
+      if (loginBlocked(emailKey)) {
+        send(res, 429, { error: "Too many failed sign-in attempts for this account. Wait a few minutes and try again." }, "application/json", NO_STORE);
+        return true;
+      }
       const out = store.authenticateAccount({ email: body?.email, password: body?.password });
       if (!out.ok) {
+        noteLoginFailure(emailKey);
         send(res, 401, { error: out.error }, "application/json", NO_STORE);
         return true;
       }
+      if (emailKey) loginFailures.delete(emailKey);
       const sess = store.createSession(out.account.id, body?.deviceLabel || req.headers["user-agent"] || "Browser");
       send(res, 200, { ok: true, account: out.account }, "application/json", {
         ...NO_STORE,
