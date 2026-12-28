@@ -17877,25 +17877,24 @@ function waterSettingsSheet(){
 }
 let fuelActiveView = "daily";
 // Keep meal disclosures independent across re-renders of this journal day.
-const expandedMeals = new Set();
+// Meals with logged foods start expanded so entries stay visible after logging; empty meals start collapsed.
+const mealDisclosures = new Map();
 let mealDisclosureScope;
 function journalMeal(g, index, foodRow) {
   const scope = JSON.stringify([coachChatKey(), fuelDate]);
   if (scope !== mealDisclosureScope) {
-    expandedMeals.clear();
+    mealDisclosures.clear();
     mealDisclosureScope = scope;
   }
   const key = g.key || "none";
   const rows = g.rows.map(({f,i})=>foodRow(f,i)).join("");
   if (!g.label) return rows;
-  const open = expandedMeals.has(key);
+  const open = mealDisclosures.has(key) ? mealDisclosures.get(key) : g.rows.length > 0;
   const id = "journal-meal-" + index;
   return `<div class="fuel-meal" data-meal="${esc(key)}">
     <div class="fuel-meal-head">
-      <h3><button type="button" class="fuel-meal-toggle" data-act="toggleJournalMeal" aria-expanded="${open}" aria-controls="${id}">
-        <span>${esc(g.label)}</span>
-        <span class="small mute">${g.rows.length?`${g.cal.toLocaleString()} kcal · ${g.protein} g protein`:"Nothing yet"}</span>
-      </button></h3>
+      <h3><button type="button" class="fuel-meal-toggle" data-act="toggleJournalMeal" aria-expanded="${open}" aria-controls="${id}">${esc(g.label)}</button></h3>
+      <span class="small mute">${g.rows.length?`${g.cal.toLocaleString()} kcal · ${g.protein} g protein`:"Nothing yet"}</span>
       ${g.key&&fuelDate===ymd()?`<button type="button" class="btn sm ghost fuel-meal-add" data-act="fuelAddTo" data-meal="${g.key}" aria-label="Add food to ${esc(g.label)}">+ Add</button>`:g.rows.length&&fuelDate<ymd()?`<button type="button" class="btn sm ghost fuel-meal-add" data-act="copyMealToday" data-day="${esc(fuelDate)}" data-meal="${g.key||"none"}" aria-label="Copy ${esc(g.label||"these foods")} to today">Copy to today</button>`:""}
     </div>
     <div id="${id}"${open?"":" hidden"}>${rows||'<p class="small mute">No foods logged for this meal.</p>'}</div>
@@ -17907,8 +17906,7 @@ function toggleJournalMeal(button) {
   const key = button.closest(".fuel-meal").dataset.meal;
   panel.hidden = !panel.hidden;
   button.setAttribute("aria-expanded", String(!panel.hidden));
-  if (panel.hidden) expandedMeals.delete(key);
-  else expandedMeals.add(key);
+  mealDisclosures.set(key, !panel.hidden);
 }
 
 VIEWS.fuel = () => { if (!S.settings.nutritionOn) return `<div class="card empty">Nutrition is hidden. Turn it on in <a href="#settings">Settings</a>.</div>`;

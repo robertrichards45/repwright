@@ -972,9 +972,8 @@ html body #view .next-time .li > .btn{align-self:flex-start;min-height:44px}
 .fuel-meal-edit-row .btn{min-width:44px;min-height:44px}
 .fuel-meal-new{margin-top:8px}
 
-.fuel-meal-head .fuel-meal-toggle{display:grid;grid-template-columns:16px minmax(0,1fr);align-items:center;gap:3px 6px;width:100%;min-height:48px;padding:4px 0;border:0;background:none;color:inherit;text-align:left;font:inherit;overflow-wrap:anywhere;cursor:pointer}
-.fuel-meal-toggle::before{content:"";grid-row:1/span 2;width:8px;height:8px;margin-left:2px;border:solid currentColor;border-width:0 2px 2px 0;transform:rotate(-45deg)}
+.fuel-meal-head .fuel-meal-toggle{display:inline-flex;align-items:center;gap:8px;width:100%;min-height:44px;padding:4px 0;border:0;background:none;color:inherit;text-align:left;font:inherit;overflow-wrap:anywhere;cursor:pointer}
+.fuel-meal-toggle::before{content:"";flex:0 0 auto;width:8px;height:8px;margin-left:2px;border:solid currentColor;border-width:0 2px 2px 0;transform:rotate(-45deg)}
 .fuel-meal-toggle[aria-expanded=true]::before{transform:rotate(45deg)}
-.fuel-meal-toggle .small{font-weight:400}
 .fuel-meal-toggle:focus-visible{outline:2px solid currentColor;outline-offset:2px}
 .fuel-meal>[hidden]{display:none}

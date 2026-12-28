@@ -79,6 +79,19 @@ async def main():
         assert rice["src"] == "typical food table", rice
         ok("live search logs diary and typical foods; chosen meal used once, then time of day")
 
+        # Each meal collapses and expands independently while keeping its subtotal visible.
+        b_toggle = breakfast.locator(".fuel-meal-toggle")
+        await expect(b_toggle).to_have_attribute("aria-expanded", "true")
+        await b_toggle.click()
+        await expect(b_toggle).to_have_attribute("aria-expanded", "false")
+        await expect(breakfast.locator(".fuel-row")).to_be_hidden()
+        await expect(breakfast.locator(".fuel-meal-head")).to_contain_text("100 kcal · 17 g protein")
+        await expect(dinner.locator(".fuel-row").first).to_be_visible()
+        await b_toggle.click()
+        await expect(b_toggle).to_have_attribute("aria-expanded", "true")
+        await expect(breakfast.locator(".fuel-row").first).to_be_visible()
+        ok("meals collapse and expand independently without hiding subtotals or other meals")
+
         # Detail sheet: servings scale every recorded amount together, with undo.
         await journal.get_by_role("button", name="Details and servings for Salmon fillet (5 oz)").click()
         detail = page.locator("#sheet")
