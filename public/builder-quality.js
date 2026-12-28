@@ -411,8 +411,11 @@
         const other = elsewhere(item.exId);
         if (other.length && !ctx.brandNew && !named.has(item.exId)) add(`again-${item.exId}`, `${x.n} is already in this plan on ${other.map(d => d.name || "another day").join(" and ")}. Unless repeating it is the point, choose one the plan doesn't have.`, instead(x, day));
         const twins = mine.filter(i => i !== item && angleOf(lookup(i.exId)) === angleOf(x) && lookup(i.exId)?.m === x.m);
+        // A day for one muscle: an addition for something else is probably not the "more" they meant.
+        const dayFor = lifts(old).length >= 3 && new Set(lifts(old).map(i => lookup(i.exId)?.m)).size === 1 ? lookup(lifts(old)[0].exId) : null;
+        if (dayFor && x.m !== dayFor.m && mine.length > lifts(old).length && !named.has(item.exId)) add(`other-${day.dow}-${x.id}`, `${name} is a ${dayFor.m} day and ${x.n} trains ${x.m}. If they wanted more ${dayFor.m} work, choose a ${dayFor.m} exercise.`, instead(dayFor, day));
         if (twins.length && !REPEAT_OK.includes(x.p) && !named.has(item.exId) && (twins.length > 1 || instead(x, day).some(n => (ctx.candidates || []).find(y => y.n === n)?.p !== x.p)))
-          add(`twin-${day.dow}-${x.p}`, `${x.n} is nearly the same movement as ${list(twins.map(i => lookup(i.exId).n))} in ${name}. A different angle or movement for the same muscle does more.`, instead(x, day));
+          add(`twin-${day.dow}-${x.id}`, `${x.n} is nearly the same movement as ${list(twins.map(i => lookup(i.exId).n))} in ${name}. A different angle or movement for the same muscle does more.`, instead(x, day));
       }
       const byMuscle = new Map(); for (const i of mine) { const m = lookup(i.exId)?.m; if (m) byMuscle.set(m, (byMuscle.get(m) || 0) + (Number(i.sets) || 0)); }
       const oldSets = m => lifts(old).filter(i => lookup(i.exId)?.m === m).reduce((t, i) => t + (Number(i.sets) || 0), 0);
@@ -475,7 +478,7 @@ Fit the plan to the days and minutes they really train. Say in one or two senten
     return Object.keys(MENU).filter(p => groups.has(p)).map(p => `${MENU[p]}: ${groups.get(p).slice(0, perGroup).join("; ")}`).join("\n");
   }
 
-  const api = {review, coachReview, coachStandard, weekAtAGlance, exerciseMenu, programIssues, progressionNote, progressionSummary, AREA_GROUPS, score, explainItem, explainPlan, doseNote, splitCardio, minutesOf, isSteady, isInterval};
+  const api = {angleOf, review, coachReview, coachStandard, weekAtAGlance, exerciseMenu, programIssues, progressionNote, progressionSummary, AREA_GROUPS, score, explainItem, explainPlan, doseNote, splitCardio, minutesOf, isSteady, isInterval};
   if (typeof module === "object" && module.exports) module.exports = api;
   else root.RWBuilderQuality = api;
 }(typeof window !== "undefined" ? window : globalThis));

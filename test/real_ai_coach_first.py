@@ -53,7 +53,7 @@ def new_plan(b, a, t, calls):
     if [(x["w"], x["r"]) for x in r[2:4]] != [("185", "5"), ("205", "3")]: return f"bench targets {r}"
     c = [i for i in (ds.get(3) or {}).get("items", []) if i.get("group")]
     return None if len(c) == 3 and {i["sets"] for i in c} == {4} and [i["rest"] for i in c] == [0, 0, 60] else f"circuit {[(i['ex'], i['sets'], i['rest'], i.get('group')) for i in c]}"
-def amrap(b, a, t, calls): return None if rows(it(day(a, 2), "bench")) == ["n", "n", "a"] and same_except(b, a, 2) and len(day(a, 2)["items"]) == 4 else f"{rows(it(day(a, 2), 'bench'))}"
+def amrap(b, a, t, calls): return None if rows(it(day(a, 2), "bench")) == ["n", "n", "a"] and it(day(a, 2), "bench")["reps"] == "8" and same_except(b, a, 2) and len(day(a, 2)["items"]) == 4 else f"{rows(it(day(a, 2), 'bench'))}"
 def pair(b, a, t, calls): return None if group_of(day(a, 4), "row", "curl") and same_except(b, a, 4) and len(day(a, 4)["items"]) == 4 else "rows and curls not paired only on Thursday"
 def warm(b, a, t, calls):
     d = day(a, 5); return None if d["items"][0]["kind"] in ("warmup", "cardio") and "10 min" in d["items"][0]["reps"] and [i["ex"] for i in d["items"][1:]] == [i["ex"] for i in day(b, 5)["items"]] and same_except(b, a, 5) else [i["ex"] + " " + i["reps"] for i in d["items"]]
@@ -82,12 +82,14 @@ REVIEW = """([before,after,brandNew,goal])=>{const slug=s=>s.toLowerCase().norma
 def at3(p): return next(b for b in p["blocks"] if 3 in b["weeks"])
 def swapped(b, a, t, calls):
     old, new = [i["exId"] for i in day(b, 2)["items"]], [i["exId"] for i in day(a, 2)["items"]]; came = [i for i in new if i not in old]
+    if len(came) == 1 and "incline" in came[0] and "press" in came[0]: return f"{came[0]} is another incline press"
     if "incline-dumbbell-press" in new or len(came) != 1 or len(new) != len(old): return f"chest day is now {new}"
     if a["review"]["muscle"].get(came[0]) != "chest": return f"{came[0]} isn't a chest exercise"
     return None if came[0] not in [i["exId"] for d in (4, 5) for i in day(b, d)["items"]] and same_except(b, a, 2) else f"{came[0]} was already in the plan"
 def added(b, a, t, calls):
     old, new = [i["exId"] for i in day(b, 2)["items"]], [i["exId"] for i in day(a, 2)["items"]]; came = [i for i in new if i not in old]
     if len(came) != 1 or new[:1] != old[:1] or not set(old) <= set(new): return f"chest day is now {new}"
+    if a["review"]["muscle"].get(came[0]) != "chest": return f"{came[0]} isn't a chest exercise"
     return None if came[0] not in [i["exId"] for d in (4, 5) for i in day(b, d)["items"]] and same_except(b, a, 2) and not a["review"]["issues"] else f"{came[0]}: {a['review']['issues']}"
 def designed(b, a, t, calls):
     p = made(b, a)
@@ -210,7 +212,7 @@ async def main():
             jobs = [("typed", *x) for x in SCENARIOS + QUALITY] + ([("voice", *x) for x in SCENARIOS + QUALITY if x[0] in ("new plan", "amrap", "superset", "three at once", "tempo", "intervals", "strategy", "swap chest", "add chest", "fix my plan")] if voice else [])
             for how, name, words, check in jobs:
                 if only and name not in only and f"{how}:{name}" not in only: continue
-                if how == "voice" and sum(r.get("voiceUsd", 0) for r in out) > 1: print("VOICE STOPPED at $1"); continue
+                if how == "voice" and sum(r.get("voiceUsd", 0) for r in out) > 1.5: print("VOICE STOPPED at $1.50"); continue
                 name = name if how == "typed" else "VOICE " + name; split = check in (swapped, added, designed, repaired)
                 first = len(calls); row = {"scenario":name, "run":turn + 1, "asked":words}
                 try:

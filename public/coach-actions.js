@@ -4446,11 +4446,10 @@
     if (spec.setList != null) {
       if (!plain) return {invalid:`${name}: individual sets are for strength lifts; cardio uses sets as rounds, reps as work time and rest as recovery`};
       if (!Array.isArray(spec.setList) || !spec.setList.length || spec.setList.length > MAX_PLANNED_SETS) return {invalid:`${name}: setList needs 1 to ${MAX_PLANNED_SETS} sets`};
-      const rows = spec.setList.map(x => ({t:SET_TYPES[String(x?.type || "working").toLowerCase()], r:x?.reps ?? "", w:Number(x?.weight) > 0 ? x.weight : "", u:x?.unit ?? spec.unit ?? ""}));
+      const rows = spec.setList.map(x => ({t:SET_TYPES[String(x?.type || "working").toLowerCase()], r:x?.type === "amrap" && Number(x?.reps) === 1 ? "" : x?.reps ?? "", w:Number(x?.weight) > 0 ? x.weight : "", u:x?.unit ?? spec.unit ?? ""}));
       if (rows.some(row => !row.t)) return {invalid:`${name}: set types are ${Object.keys(SET_TYPES).join(", ")}`};
       if (!normalizeSetRows(rows)) return {invalid:`${name}: each set needs whole reps 1–100 and a weight up to 2000, with at least one working or AMRAP set and any drop set after a working set`};
       if (spec.sets != null && Number(spec.sets) !== rows.length) return {invalid:`${name}: sets says ${spec.sets} but setList has ${rows.length}`};
-      if (spec.reps == null && !rows.some(row => row.r !== "")) return {invalid:`${name}: give reps, or reps on its individual sets`};
       out.rows = rows;
     }
     return {out};
@@ -4541,9 +4540,10 @@
     if (structure.invalid) return structure;
     const {rows, tempo, group} = structure.out;
     if (rows) {
-      const lead = rows.find(row => row.t !== "w" && row.r !== "") || rows.find(row => row.r !== "");
+      // Rows without reps keep the planned reps, so "last set AMRAP" never turns 3 × 8 into the AMRAP's minimum.
+      const lead = rows.find(row => (row.t === "n" || row.t === "d") && row.r !== "") || (rows.some(row => row.t === "n") ? null : rows.find(row => row.t === "a" && row.r !== ""));
       const top = rows.find(row => row.t !== "w" && row.w !== "");
-      spec = {...spec, sets:rows.length, reps:spec.reps ?? String(lead.r), ...(spec.load == null && spec.weight == null && top ? {weight:top.w, unit:top.u || spec.unit} : {})};
+      spec = {...spec, sets:rows.length, reps:spec.reps ?? (lead ? String(lead.r) : undefined), ...(spec.load == null && spec.weight == null && top ? {weight:top.w, unit:top.u || spec.unit} : {})};
     }
     const unprescribed = !cardio && spec.sets == null && spec.reps == null && spec.count == null;
     // Only the reps or only the sets: the other one stays as planned (or is asked for when the exercise is new there).
@@ -4739,8 +4739,9 @@
     const requested = Array.isArray(proposal?.operations) ? proposal.operations : [];
     const maxOps = allowLargeScale ? 200 : 24;
     // Everyday names for the same operations: {op:"sets", exercise, sets:4} is a prescription.
-    const SAME = {sets:"prescribe", reps:"prescribe", load:"prescribe", weight:"prescribe", rest:"prescribe", update:"prescribe", modify:"prescribe", change:"prescribe", adjust:"prescribe", edit:"prescribe", swap:"replace", substitute:"replace", delete:"remove", drop:"remove", insert:"add"};
-    const ops = requested.slice(0, maxOps).map(op => op && !OPS.has(op.op) && Object.hasOwn(SAME, op.op) ? {...op, op:SAME[op.op], ...(SAME[op.op] === "replace" ? {from:op.from || op.exercise, to:op.to || op.replacement} : {}),
+    const SAME = {sets:"prescribe", reps:"prescribe", load:"prescribe", weight:"prescribe", rest:"prescribe", update:"prescribe", modify:"prescribe", change:"prescribe", adjust:"prescribe", edit:"prescribe", swap:"replace", substitute:"replace", delete:"remove", drop:"remove", insert:"add", append:"add",
+      replace_exercise:"replace", swap_exercise:"replace", remove_exercise:"remove", add_exercise:"add", pair:"superset", unpair:"superset"};
+    const ops = requested.slice(0, maxOps).map(op => op && !OPS.has(op.op) && Object.hasOwn(SAME, op.op) ? {...op, op:SAME[op.op], ...(SAME[op.op] === "superset" ? {action:op.op, other:op.other || op.to || op.with} : {}), ...(SAME[op.op] === "replace" ? {from:op.from || op.exercise, to:op.to || op.replacement} : {}),
       ...(op.load == null && op.weight != null ? {load:`${op.weight}${op.unit ? ` ${op.unit}` : ""}`} : {})} : op);
     const scope = SCOPES.has(proposal?.scope) ? proposal.scope : "program";
     // A resolved calendar day comes from the app. Model metadata cannot

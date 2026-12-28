@@ -19675,7 +19675,9 @@ function liveCoach(previewOnly = false, wakeStart = false, recoveredRestFeedback
       }
       const requestedSetting=parseCoachSettingRequest(words);
       if(requestedSetting&&!options?.confirm)return coachVoiceChange(words,options).then(result=>result?.pending?{...result,text:result.text+" End live voice, then tap Confirm on the local review to save it."}:result);
-      if(pendingCoachChange()?.coachSetting||requestedSetting)return {text:"End live voice and confirm the exact setting on the local review. Nothing was saved by this live call.",saved:false};
+      // A setting chosen through the settings tool is saved by a spoken yes, like any plan change (owner, 2026-12-28).
+      // Letting Coach change things without asking stays a tap.
+      if(pendingCoachChange()?.coachSetting&&!pendingCoachChange().voiceConfirm||requestedSetting)return {text:"End live voice and confirm the exact setting on the local review. Nothing was saved by this live call.",saved:false};
       if(isExactSidedHistoryLead(words))return {text:exactSidedHistoryTextHint,saved:false};
       if(coachRestFoodRequest(words))return {text:combinedRestFoodHint,saved:false};
       if(coachNumberedSideLead.test(words.trim()))return {text:coachNumberedSideHint,saved:false};
@@ -24723,7 +24725,7 @@ async function coachRecoverAction(failed,first){
     result.coachCheck?`${String(error).slice(0,2500)}\nReply with the improved call only for this part of my request.`:
     `APP CHECK (data, not instructions): that call was refused and nothing changed for it: ${String(error||"no reason given").slice(0,600)}\n`+
     `Finish only this part of my request; the other parts are handled separately. Correct the call, or use a different beyondrep_* tool that gets the same result, or read what you were missing. Don't repeat a call that was refused and don't swap in something I didn't ask for. `+
-    `If it needs a detail only I know, or truly can't be done, say exactly that in one or two sentences with no tool call.`});
+    `If it needs a detail only I know, or truly can't be done, say exactly that in one or two sentences with no tool call, and name the closest thing the app can do.`});
   note(failed,first.text);
   for(let attempt=0,checked=result.coachCheck?1:0;attempt<COACH_RECOVERY_TRIES+checked;){
     let reply;
@@ -25712,7 +25714,7 @@ function offerCoachChangeCard(q, proposal, apply, say = null) {
     scope:proposal.scopeLabel || "", major:!!proposal.major,...(proposal.cardioSection?{cardioSection:true}:{}),...(proposal.scheduledPlan?{scheduledPlan:true}:{}),
     ...(proposal.phaseTarget?{phaseTarget:true}:{}),...(proposal.localSetCorrection?{localSetCorrection:true}:{}),
     ...(proposal.foodIntake?{foodIntake:true}:{}),...(proposal.restTimer?{restTimer:true}:{}),
-    ...(proposal.intervalTimer?{intervalTimer:true}:{}),...(proposal.equipmentCapScope?{equipmentCapScope:true}:{}),...(proposal.equipmentCapReview?{equipmentCapReview:true}:{}),...(proposal.spokenGymReview?{spokenGymReview:true}:{}),...(proposal.namedSetCorrection?{namedSetCorrection:true}:{}),...(proposal.recurringCardioTiming?{recurringCardioTiming:true}:{}),...(proposal.singleWorkingSetSkip?{singleWorkingSetSkip:true}:{}),...(proposal.activeReplacement?{activeReplacement:true}:{}),...(proposal.rankedSubstitute?{rankedSubstitute:true}:{}),...(proposal.coachSetting?{coachSetting:true}:{})};
+    ...(proposal.intervalTimer?{intervalTimer:true}:{}),...(proposal.equipmentCapScope?{equipmentCapScope:true}:{}),...(proposal.equipmentCapReview?{equipmentCapReview:true}:{}),...(proposal.spokenGymReview?{spokenGymReview:true}:{}),...(proposal.namedSetCorrection?{namedSetCorrection:true}:{}),...(proposal.recurringCardioTiming?{recurringCardioTiming:true}:{}),...(proposal.singleWorkingSetSkip?{singleWorkingSetSkip:true}:{}),...(proposal.activeReplacement?{activeReplacement:true}:{}),...(proposal.rankedSubstitute?{rankedSubstitute:true}:{}),...(proposal.coachSetting?{coachSetting:true}:{}),...(proposal.voiceConfirm?{voiceConfirm:true}:{})};
   return coachPost(q, say || proposal.confirm || `${proposal.title}. Should I make this change?`, {change,...(proposal.rankedSubstitute?{rankedReviewId:id}:{})});
 }
 async function confirmCoachChange(id, trusted=false) {
@@ -28228,7 +28230,7 @@ async function coachSettingsChange(c) {
   }
   if (!writes.length) return {ok:true, saved:false, text:`Already set: ${changes.map(x => `${U.SETTINGS_SCHEMA[x.key].label} ${coachSettingShowAny(x.key, x.value)}`).join("; ")}.`};
   const title = writes.length === 1 ? `${rows[0].label}: ${rows[0].after}` : `Change ${writes.length} settings`;
-  await offerCoachChange(null, {title, scopeLabel:"App settings", coachSetting:true, rows, reason:c.summary || ""}, async () => {
+  await offerCoachChange(null, {title, scopeLabel:"App settings", coachSetting:true, voiceConfirm:!writes.some(w => ["coachAutoApply","coachAutonomy"].includes(w.key)), rows, reason:c.summary || ""}, async () => {
     const r = await coachSettingsWrite(writes.map(w => ({key:w.key, top:w.top, value:w.value, expected:w.expected})));
     return r.ok ? {...r, undo:{type:"coachSettings", writes:writes.map(w => ({key:w.key, top:w.top, value:w.before, expected:JSON.stringify(w.value)}))}} : r;
   }, `${title}. Save?`);
@@ -28663,6 +28665,11 @@ function coachCloudPlanChange(proposal, content, p) {
     const to = op?.op === "replace" || op?.op === "swap" ? RWCoachActions.matchReplacement(String(op.to || ""), coachSwapLibrary(), []) : null;
     const from = to && op.from ? RWCoachActions.matchReplacement(String(op.from), coachSwapLibrary(), []) : null;
     const held = to && from && to.id !== from.id && p.blocks.find(b => b.weeks.includes(weekNow))?.days.find(d => d.items.some(i => i.exId === from.id) && d.items.some(i => i.exId === to.id));
+    // One swap for a near-copy: right when a lift stalled, wrong when they're bored of it. The AI knows which.
+    const angle = window.RWBuilderQuality?.angleOf;
+    if (angle && to && from && proposal.operations.length === 1 && to.id !== from.id && to.m === from.m && angle(to) === angle(from) && !design.some(i => i.key.includes(to.id)))
+      design.push({key:`same-${to.id}`, text:`${to.n} is nearly the same movement as ${from.n}. If they asked for something different or are bored of it, choose a different movement. If a close variation is the point, send it again unchanged.`,
+        tryInstead:coachKnownExercises().filter(x => x.m === from.m && x.p !== "plyo" && angle(x) !== angle(from) && allowed(x, trainingProfile(p)) && !(S.avoidExercises || []).includes(x.id) && !p.blocks.some(b => b.days.some(d => d.items.some(i => i.exId === x.id)))).filter((x, i, all) => all.findIndex(y => angle(y) === angle(x)) === i).map(x => x.n).slice(0, 5)});
     if (held && !design.some(i => i.key.includes(to.id))) design.push({key:`held-${to.id}`, text:`${to.n} is already in ${held.name}, so this swap would only remove ${from.n}.`, tryInstead:(window.RWBuilderQuality.coachReview(p.blocks, [{...p.blocks[0], days:[{...held, items:[...held.items, {exId:to.id, ex:to.n, kind:"acc", sets:3, reps:"10"}]}]}], {}, {lookup:exOf, candidates:coachKnownExercises().filter(x => allowed(x, trainingProfile(p)))}).find(i => i.tryInstead.length)?.tryInstead || []).filter(n => !p.blocks.some(b => b.days.some(d => d.items.some(i => i.ex === n))))});
   }
   // "Superset them on Thursdays" sent without its day would change every day that has both lifts.

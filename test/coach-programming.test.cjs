@@ -31,6 +31,7 @@ test("good choices pass, and no medicine-ball throws are suggested for a press",
   assert.deepEqual(with_(i => i.push(L("Chest dip"))), []);
   assert.deepEqual(with_(i => i.push(L("Low-to-high cable fly", "acc", 2))), []);
   assert.deepEqual(with_(i => { i[0] = L("Paused bench press", "main", 4, "6"); }), []);
+  assert.match(with_(i => i.push(L("Dumbbell lateral raise")))[0].text, /chest day and Dumbbell lateral raise trains shoulders/);
   const copy = with_(i => i.push(L("Decline dumbbell press")))[0];
   assert.match(copy.text, /nearly the same movement/); assert.ok(!copy.tryInstead.includes("Medicine ball chest pass") && copy.tryInstead.includes("Chest dip"), String(copy.tryInstead));
 });

@@ -1202,6 +1202,7 @@
         if (items.length > 16) return {ok:false, error:"plan_edit: at most 16 items per day."};
         for (const it of items) {
           const bad = it && typeof it === "object" ? Object.keys(it).filter(k => !ITEM_KEYS.has(k)) : ["(not an object)"];
+          if (bad.includes("to")) return {ok:false, error:`plan_edit has no "to". To swap one exercise for another and keep its sets, reps and rest, use beyondrep_workout_edit with {op:"swap", exercise, to, day}.`};
           if (bad.length) return {ok:false, error:`plan_edit: unknown item fields ${bad.join(", ")}.`};
         }
         cleanDays.push({day:cleanStr(d.day, 40), ...(mode === "append" || mode === "update" ? {mode} : {}), ...(section ? {section} : {}), ...(d.rest === true ? {rest:true} : {}),

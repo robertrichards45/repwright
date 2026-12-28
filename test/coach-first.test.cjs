@@ -174,10 +174,18 @@ test("tools reach the AI as optional forms, and an empty decision is a read", as
 test("a long request for a new plan never crashes the on-device reader", () => {
   assert.equal(C.parseBuildToday("Make me a brand new 6 week plan called Winter Block that starts next Monday. " + "Mondays: barbell bench, two warm-up sets, then 185 for 5. ".repeat(6)), null);
 });
+test("an AMRAP last set keeps the planned reps (real-AI run 6 saved 3 x 1)", () => {
+  const r = always([{day:"monday", mode:"update", section:"main", items:[{exercise:"Barbell bench press", sets:3, setList:[{type:"working"}, {type:"working"}, {type:"amrap", reps:1}]}]}]), bench = day(r.next).items[1];
+  assert.deepEqual([bench.reps, bench.setTargets.rows.map(x => x.t).join(""), bench.setTargets.rows.map(x => x.r)], ["10", "nna", ["", "", ""]]);
+  assert.match(C.planEdit(plan(), {scope:"program", days:[{day:"monday", mode:"append", items:[{exercise:"Front squat", setList:[{type:"working"}, {type:"amrap"}]}]}]}, {currentWeek:2, todayDow:1}, LIB).invalid, /needs sets and reps/);
+  assert.match(U.validateToolCall("plan_edit", {scope:"program", days:[{day:"monday", mode:"update", items:[{exercise:"Barbell curl", to:"Hammer curl"}]}]}).error, /op:"swap"/);
+});
 test("everyday operation names and note categories work, so nothing is left out for its wording", () => {
   const r = C.applyOperations(plan(), {scope:"program", operations:[{op:"sets", exercise:"Barbell curl", sets:4}, {op:"reps", exercise:"Barbell bent-over row", reps:"8-12"}, {op:"swap", exercise:"Back squat", to:"Front squat"}]}, {currentWeek:2, week:2}, LIB);
   assert.deepEqual(r.rejected, []);
   assert.deepEqual([day(r.next).items[3].sets, day(r.next).items[2].reps, day(r.next, 2, 3).items[0].ex], [4, "8-12", "Front squat"]);
+  const pair = C.applyOperations(plan(), {scope:"program", operations:[{op:"pair", exercise:"Barbell bent-over row", to:"Barbell curl", day:"Monday"}, {op:"replace_exercise", exercise:"Back squat", to:"Front squat"}]}, {currentWeek:2, week:2}, LIB);
+  assert.deepEqual([pair.rejected, day(pair.next).items.filter(i => i.group).length], [[], 2]);
   const note = U.validateToolCall("memory", {action:"remember", text:"Likes rows and curls paired on Thursdays", kind:"preference"});
   assert.deepEqual([note.ok, note.call.kind, note.call.category], [true, "note", "preference"]);
 });
