@@ -25,7 +25,11 @@ async def main():
             await page.get_by_role("button", name="Build my program", exact=True).click()
             await expect(page.get_by_role("heading", name="Review your plan")).to_be_visible()
             await page.get_by_role("button", name="Save & start plan").click()
-            await page.wait_for_function("async()=>{const st=await RWDB.get('kv','state');if(!st.activeProgramId)return false;const p=await RWDB.get('programs',st.activeProgramId);return p&&p.weeksTotal===%d}" % weeks)
+            # wait_for_function treats an async check's promise as "true" and returns at once; evaluate waits for the answer.
+            for _ in range(100):
+                if await page.evaluate("async weeks=>{const st=await RWDB.get('kv','state');if(!st.activeProgramId)return false;const p=await RWDB.get('programs',st.activeProgramId);return p?.weeksTotal===weeks}", weeks): break
+                await page.wait_for_timeout(100)
+            else: raise AssertionError(f"the {weeks}-week program was not saved as the active one")
             saved = await page.evaluate("async()=>{const st=await RWDB.get('kv','state');const p=await RWDB.get('programs',st.activeProgramId);return {blocks:p.blocks.map(b=>[b.name,b.weeks]),ids:p.blocks.map(b=>b.days.map(d=>d.items.map(i=>i.exId).join()).join('|'))}}")
             got = [(n, w) for n, w in saved["blocks"]]
             assert got == [(n, w) for n, w in phases], (weeks, got)
