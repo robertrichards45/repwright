@@ -153,7 +153,9 @@ test("music keeps playing: the wake microphone rarely restarts and other apps' m
   assert.match(swift, /routeChangeNotification/);
   assert.match(swift, /interruptionNotification/);
   assert.match(swift, /Events\("onOtherAudio",\s*"onAudioRouteChange",\s*"onAudioInterruption"\)/);
-  assert.doesNotMatch(swift, /setCategory|setActive\(/, "the music module never changes the audio session");
+  // Owner report 2026-12-28: the one place the audio session is set, always to the same mixed setup (see native-audio.test.cjs).
+  assert.equal((swift.match(/setCategory\(/g) || []).length, 1, "the audio session category is set in exactly one place");
+  assert.doesNotMatch(swift, /setCategory\(\.(playback|ambient|soloAmbient)/, "never a category that stops or drops other music");
   const musicNative = fs.readFileSync(path.join(root, "mobile/music-native.ts"), "utf8");
   assert.match(musicNative, /export function onAudioRouteChange/);
   assert.match(musicNative, /export function onAudioInterruption/);
@@ -173,7 +175,7 @@ test("rest is over: Coach's voice is the rest notification's sound, played in-ap
   assert.match(swift, /AsyncFunction\("renderSpeechSound"\)/);
   assert.match(swift, /\^coach-\[A-Za-z0-9-\]\{1,60\}\$/, "only coach-* names");
   assert.match(swift, /appendingPathComponent\("Sounds", isDirectory: true\)/);
-  assert.doesNotMatch(swift, /setCategory|setActive\(/);
+  assert.doesNotMatch(swift, /setCategory\(\.(playback|ambient|soloAmbient)/, "rendering Coach's line never changes the audio setup");
   const guided = fs.readFileSync(path.join(root, "mobile/guided-native.ts"), "utf8");
   assert.match(guided, /export async function playCoachSoundFile/);
   assert.match(guided, /interruptionMode: 'duckOthers'[\s\S]*interruptionMode: 'mixWithOthers'/, "music lowered, then back");
