@@ -2672,31 +2672,94 @@
   }
   // Moves one exercise, with its sets, reps, weights and notes, from the day that has it to another
   // weekday in every week of the scope. Completed workouts are never touched.
-  function planExerciseMove(program, {exId, from = null, to, scope = "program", currentWeek, week = currentWeek}, library) {
+  // When allowFreeDay is true (one-week make-up moves), a free/rest target day receives a new workout day.
+  // When copy is true (making up a missed exercise from a past/completed day), the source day stays intact.
+  // When sourceWeek differs from week in single-week scope (cross-week move), the source occurrence is taken from sourceWeek
+  // and placed onto the destination day in week so original sets/load and source-week integrity are preserved.
+  function planExerciseMove(program, {exId, from = null, to, scope = "program", currentWeek, week = currentWeek, sourceWeek = null, allowFreeDay = false, copy = false}, library) {
     const ex = library.find(x => x.id === exId);
     if (!ex) return {invalid:"I couldn’t find that exercise in the library."};
-    if (!Number.isInteger(to) || to < 0 || to > 6 || from === to) return {invalid:"Which day should it move to?"};
+    if (!Number.isInteger(to) || to < 0 || to > 6 || (from === to && (sourceWeek == null || sourceWeek === week))) return {invalid:"Which day should it move to?"};
     const day = d => DAYS[d].replace(/^./, c => c.toUpperCase());
+    if (scope === "week" && sourceWeek != null && sourceWeek !== week) {
+      const lo = Math.min(sourceWeek, week), hi = Math.max(sourceWeek, week);
+      const blocks = isolateWeeks(program, lo, hi);
+      const srcBlock = blocks.find(x => x.weeks.includes(sourceWeek));
+      const dstBlock = blocks.find(x => x.weeks.includes(week));
+      if (!srcBlock || !dstBlock) return {invalid:`${ex.n} isn’t in that part of your plan. Nothing changed.`, reason:"missing"};
+      // Isolate sourceWeek and week into separate single-week blocks if they shared a block.
+      let workBlocks = blocks;
+      if (srcBlock === dstBlock) {
+        const splitSrc = isolateWeeks({blocks:finish(blocks)}, sourceWeek, sourceWeek);
+        workBlocks = isolateWeeks({blocks:finish(splitSrc)}, week, week);
+      }
+      const sBlk = workBlocks.find(x => x.weeks.length === 1 && x.weeks[0] === sourceWeek) || workBlocks.find(x => x.weeks.includes(sourceWeek));
+      const dBlk = workBlocks.find(x => x.weeks.length === 1 && x.weeks[0] === week) || workBlocks.find(x => x.weeks.includes(week));
+      if (!sBlk || !dBlk || sBlk === dBlk) return {invalid:`${ex.n} isn’t in that part of your plan. Nothing changed.`, reason:"missing"};
+      let target = dBlk.days.find(d => d.dow === to);
+      if (!target && !allowFreeDay) return {invalid:`There’s no ${day(to)} workout in that part of your plan. Nothing changed.`, reason:"noday"};
+      if (target && target.items.some(x => x.exId === exId)) return {invalid:`${ex.n} is already on ${day(to)}. Nothing changed.`, reason:"present"};
+      const sources = sBlk.days.filter(d => (from == null || d.dow === from) && d.items.some(x => x.exId === exId));
+      if (!sources.length) return {invalid:`${ex.n} isn’t ${from != null ? "on " + day(from) : "in that part of your plan"}. Nothing changed.`, reason:"missing"};
+      if (sources.length > 1) return {invalid:`${ex.n} is on more than one day. Say which day to move it from, for example “move ${ex.n.toLowerCase()} from ${day(sources[0].dow)} to ${day(to)}.” Nothing changed.`, reason:"ambiguous"};
+      const source = sources[0], i = source.items.findIndex(x => x.exId === exId), item = source.items[i];
+      if (!copy && (!source.items.some(x => x !== item && !NON_WORK_KINDS.has(x.kind)) || (item.kind === "main" && source.items.filter(x => x.kind === "main").length === 1))) {
+        return {invalid:`${ex.n} is the main lift of its day, so I kept it there. You can move the whole workout in Plan instead. Nothing changed.`, reason:"main"};
+      }
+      if (target && target.items.length >= 14) return {invalid:`${day(to)}’s workout already has 14 exercises. Nothing changed.`, reason:"full"};
+      const movedItem = copy ? clone(item) : source.items.splice(i, 1)[0];
+      let createdDay = false;
+      if (!target) {
+        const order = dBlk.days.map(d => d.dow), mondayFirst = order.every((d, idx) => !idx || (order[idx - 1] + 6) % 7 <= (d + 6) % 7);
+        const ascending = order.every((d, idx) => !idx || order[idx - 1] <= d);
+        target = {dow:to, name:copy ? "Make-up Workout" : `${day(to)} Workout`, items:[]};
+        dBlk.days.push(target);
+        if (ascending) dBlk.days.sort((x, y) => x.dow - y.dow);
+        else if (mondayFirst) dBlk.days.sort((x, y) => (x.dow + 6) % 7 - (y.dow + 6) % 7);
+        createdDay = true;
+      }
+      const cool = target.items.findIndex(x => {
+        if (x.kind !== "cardio") return false;
+        const nm = String(itemName(x, library) || "").toLowerCase();
+        return nm.includes("cool") || nm.includes("finish");
+      });
+      target.items.splice(cool >= 0 && movedItem.kind !== "cardio" ? cool : target.items.length, 0, movedItem);
+      const rows = [{
+        label:`${ex.n} · week ${sourceWeek} → week ${week}`,
+        before:copy ? `Week ${sourceWeek} ${day(source.dow)} (${source.name}, kept)` : `Week ${sourceWeek} ${day(source.dow)} (${source.name})`,
+        after:`Week ${week} ${day(target.dow)} (${target.name})`,
+      }];
+      return {next:{...clone(program), blocks:finish(workBlocks)}, rows, count:1, weeks:[lo, hi], ...(createdDay ? {createdDay:true} : {}), ...(copy ? {copied:true} : {})};
+    }
     const [a, b] = weekRange(program, scope, currentWeek, week);
     const blocks = isolateWeeks(program, a, b), rows = [];
-    let count = 0, noTarget = 0, ambiguous = 0, present = 0, mainOnly = 0, full = 0, seen = 0;
+    let count = 0, noTarget = 0, ambiguous = 0, present = 0, mainOnly = 0, full = 0, seen = 0, createdDay = false;
     for (const block of blocks.filter(x => x._target)) {
-      const target = block.days.find(d => d.dow === to);
-      if (!target) { noTarget++; continue; }
-      if (target.items.some(x => x.exId === exId)) { present++; continue; }
+      let target = block.days.find(d => d.dow === to);
+      if (!target && !allowFreeDay) { noTarget++; continue; }
+      if (target && target.items.some(x => x.exId === exId)) { present++; continue; }
       const sources = block.days.filter(d => d !== target && (from == null || d.dow === from) && d.items.some(x => x.exId === exId));
       if (!sources.length) continue;
       seen++;
       if (sources.length > 1) { ambiguous++; continue; }
       const source = sources[0], i = source.items.findIndex(x => x.exId === exId), item = source.items[i];
-      if (!source.items.some(x => x !== item && !NON_WORK_KINDS.has(x.kind)) || (item.kind === "main" && source.items.filter(x => x.kind === "main").length === 1)) { mainOnly++; continue; }
-      if (target.items.length >= 14) { full++; continue; }
-      source.items.splice(i, 1);
+      if (!copy && (!source.items.some(x => x !== item && !NON_WORK_KINDS.has(x.kind)) || (item.kind === "main" && source.items.filter(x => x.kind === "main").length === 1))) { mainOnly++; continue; }
+      if (target && target.items.length >= 14) { full++; continue; }
+      const movedItem = copy ? clone(item) : source.items.splice(i, 1)[0];
+      if (!target) {
+        const order = block.days.map(d => d.dow), mondayFirst = order.every((d, idx) => !idx || (order[idx - 1] + 6) % 7 <= (d + 6) % 7);
+        const ascending = order.every((d, idx) => !idx || order[idx - 1] <= d);
+        target = {dow:to, name:copy ? "Make-up Workout" : `${day(to)} Workout`, items:[]};
+        block.days.push(target);
+        if (ascending) block.days.sort((x, y) => x.dow - y.dow);
+        else if (mondayFirst) block.days.sort((x, y) => (x.dow + 6) % 7 - (y.dow + 6) % 7);
+        createdDay = true;
+      }
       const cool = target.items.findIndex(x => x.kind === "cardio" && /cool|finish/i.test(itemName(x, library)));
-      target.items.splice(cool >= 0 && item.kind !== "cardio" ? cool : target.items.length, 0, item);
+      target.items.splice(cool >= 0 && movedItem.kind !== "cardio" ? cool : target.items.length, 0, movedItem);
       count++;
       if (rows.length < 6) rows.push({label:`${ex.n} · week${block.weeks.length > 1 ? "s" : ""} ${block.weeks[0]}${block.weeks.length > 1 ? "–" + block.weeks.at(-1) : ""}`,
-        before:`${day(source.dow)} (${source.name})`, after:`${day(target.dow)} (${target.name})`});
+        before:copy ? `${day(source.dow)} (${source.name}, kept)` : `${day(source.dow)} (${source.name})`, after:`${day(target.dow)} (${target.name})`});
     }
     // An exercise on two days in any targeted week needs the source day, even if other weeks are clear.
     if (!count || ambiguous) {
@@ -2707,7 +2770,7 @@
       if (noTarget && !seen) return {invalid:`There’s no ${day(to)} workout in that part of your plan. Nothing changed.`, reason:"noday"};
       return {invalid:`${ex.n} isn’t ${from != null ? "on " + day(from) : "in that part of your plan"}. Nothing changed.`, reason:"missing"};
     }
-    return {next:{...clone(program), blocks:finish(blocks)}, rows, count, weeks:[a, b]};
+    return {next:{...clone(program), blocks:finish(blocks)}, rows, count, weeks:[a, b], ...(createdDay ? {createdDay:true} : {}), ...(copy ? {copied:true} : {})};
   }
   // What a day trains, as people say it, and how to find it among the planned day names.
   const DAY_KIND_WORDS = "legs?|lower body|lower|upper body|upper|push|pull|chest|back|arms?|shoulders?|full body|cardio|conditioning|core";
