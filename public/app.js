@@ -18055,6 +18055,15 @@ function targets() {
   const values = S.profile.foodPreferences || {};
   return {cal:Number(values.calories) || 0, protein:Number(values.protein) || 0, carbs:Number(values.carbs) || 0, fat:Number(values.fat) || 0};
 }
+// The goal for one day: with carb cycling on (a meal plan saved as the daily goals, still unchanged), that weekday's
+// high-, medium- or low-carb targets; otherwise the daily goals. Only for showing and answering what's left;
+// edits and Coach writes use targets(), the saved goals.
+function dayTargets(day = ymd()) {
+  const t = targets(), MP = window.RWMealPlan;
+  if (!MP?.dayTargets || !S.nutritionPlan?.carbCycle?.on) return {...t, dayType:null};
+  const d = MP.dayTargets(t, S.nutritionPlan, parseYmd(day).getDay());
+  return d.dayType ? {cal:d.cal, protein:d.protein, carbs:d.carbs, fat:d.fat, dayType:d.dayType} : {...t, dayType:null};
+}
 // The daily targets the person set, as Coach reads them (the same numbers the Nutrition screen shows).
 function setTargets() {
   const t = targets(), out = {};
@@ -18321,12 +18330,12 @@ function nutritionStatusAnswer({kind,nutrient}){
   const sum=Math.round(recorded.reduce((total,f)=>total+foodNum(nutrient==="fiber"?f.fiber:f[nutrient]),0)*10)/10;
   const partial=items.length&&recorded.length<items.length?` ${items.length-recorded.length} of today’s ${items.length} foods don’t record ${label}, so the real total may be higher.`:"";
   const amount=n=>`${Math.round(n).toLocaleString()}${nutrient==="cal"?" calories":" g"}`;
-  if(!items.length)return `Nothing is logged in today’s food diary yet.${kind==="left"&&targets()[nutrient]?` Your ${label} target is ${amount(targets()[nutrient])}.`:""}`;
-  if(kind==="eaten"||!targets()[nutrient]){
-    const noTarget=kind==="left"&&!targets()[nutrient]?` You haven’t set a ${label} target. Set one in your fitness profile to see what’s left.`:"";
+  if(!items.length)return `Nothing is logged in today’s food diary yet.${kind==="left"&&dayTargets()[nutrient]?` Your ${label} target is ${amount(dayTargets()[nutrient])}.`:""}`;
+  if(kind==="eaten"||!dayTargets()[nutrient]){
+    const noTarget=kind==="left"&&!dayTargets()[nutrient]?` You haven’t set a ${label} target. Set one in your fitness profile to see what’s left.`:"";
     return `Today’s food diary records ${amount(sum)}${nutrient==="cal"?"":" of "+label}.${partial}${noTarget}`;
   }
-  const target=targets()[nutrient];
+  const target=dayTargets()[nutrient];
   const status=sum>=target?`You’ve reached your ${label} target of ${amount(target)}, with ${amount(sum)} logged${sum>target?` (${amount(sum-target)} over)`:""}.`
     :`${amount(target-sum)}${nutrient==="cal"?"":" of "+label} left to reach your target of ${amount(target)}. You’ve logged ${amount(sum)} today.`;
   return status+partial;
@@ -18334,7 +18343,7 @@ function nutritionStatusAnswer({kind,nutrient}){
 // "What should I eat after this workout?": ideas computed from the typical-values table that fit what's left of
 // today's calories, respecting the diet, exclusions and foods to avoid in the fitness profile. Read-only.
 function mealTimingAnswer(when){
-  const day=ymd(), items=FOOD[day]||[], t=targets(), prefs=S.profile.foodPreferences||{};
+  const day=ymd(), items=FOOD[day]||[], t=dayTargets(day), prefs=S.profile.foodPreferences||{};
   const eaten=k=>items.reduce((sum,f)=>sum+(foodValueRecorded(f,k)?foodNum(f[k]):0),0);
   const remaining={cal:t.cal?Math.max(0,t.cal-eaten("cal")):NaN,protein:t.protein?Math.max(0,t.protein-eaten("protein")):NaN};
   const {ideas,overBudget}=RWNutrition.mealIdeas(when,remaining,prefs,3);
@@ -18350,7 +18359,7 @@ Typical values; your portions may differ.${prefs.diet&&prefs.diet!=="any"||prefs
 // "What can I order at Chick-fil-A?": ideas from the chain's own published nutrition that fit what's left today and
 // the profile's diet and foods to avoid. Read-only; a chain without published data in BeyondRep is said plainly.
 function restaurantRemaining(){
-  const items=FOOD[ymd()]||[], t=targets(), eaten=k=>items.reduce((sum,f)=>sum+(foodValueRecorded(f,k)?foodNum(f[k]):0),0);
+  const items=FOOD[ymd()]||[], t=dayTargets(), eaten=k=>items.reduce((sum,f)=>sum+(foodValueRecorded(f,k)?foodNum(f[k]):0),0);
   return {cal:t.cal?Math.max(0,t.cal-eaten("cal")):NaN,protein:t.protein?Math.max(0,t.protein-eaten("protein")):NaN};
 }
 function restaurantAnswer(question){
@@ -18644,7 +18653,7 @@ function toggleJournalMeal(button) {
 
 VIEWS.fuel = () => { if (!S.settings.nutritionOn) return `<div class="card empty">Nutrition is hidden. Turn it on in <a href="#settings">Settings</a>.</div>`;
   if (fuelFollowsToday) fuelDate = ymd(); // left open past midnight: keep logging to the real today
-  const t = targets(), items = FOOD[fuelDate] || [], tot = foodLogSummary(items);
+  const t = dayTargets(fuelDate), items = FOOD[fuelDate] || [], tot = foodLogSummary(items);
   const labelForTotal = (key,unit="") => {
     const {sum,missing} = tot[key];
     return missing && missing === items.length ? "Not recorded" : Math.round(sum).toLocaleString() + unit;
@@ -18691,7 +18700,8 @@ VIEWS.fuel = () => { if (!S.settings.nutritionOn) return `<div class="card empty
         ${split?`<div class="fuel-split" role="img" aria-label="Calories from protein ${split.protein}%, carbs ${split.carbs}%, fat ${split.fat}% (recorded amounts)">
           <div class="fuel-split-bar"><i class="p" style="width:${split.protein}%"></i><i class="c" style="width:${split.carbs}%"></i><i class="f" style="width:${split.fat}%"></i></div>
           <div class="fuel-split-key"><span><i class="p"></i>Protein ${split.protein}%</span><span><i class="c"></i>Carbs ${split.carbs}%</span><span><i class="f"></i>Fat ${split.fat}%</span></div></div>`:""}
-        ${!t.cal&&!t.protein?'<a class="small fuel-goal-link" href="#profile">Set calorie and protein goals</a>':""}</div>
+        ${t.dayType?`<p class="small fuel-day-type" data-day-type="${t.dayType}">${{high:"High-carb day",medium:"Medium-carb day",low:"Low-carb day"}[t.dayType]} · carb cycling</p>`:""}
+        ${!t.cal&&!t.protein?`<div class="fuel-goal-prompt"><p class="small">Set a daily goal to see how much is left.</p>${window.RWPremium?'<button type="button" class="btn sm pri" data-premium="mealPlannerGoals">Work out my goals</button>':""} <a class="small fuel-goal-link" href="#profile">Set calorie and protein goals</a></div>`:""}</div>
     </div>`:"";
   const foodRow = (f, i) => `<div class="li fuel-row"><span class="grow fuel-row-main">${f.id?`<button type="button" class="fuel-row-name" data-act="foodDetail" data-day="${esc(fuelDate)}" data-id="${esc(f.id)}" aria-label="Details and servings for ${esc(f.name)}"><b>${esc(f.name)}</b></button>`:`<b>${esc(f.name)}</b>`}<span class="small mute">${coachIntakeLabel(f)?esc(coachIntakeLabel(f))+" · ":""}${foodLogFields.slice(1).map(([key,label,short])=>foodValueRecorded(f,key) ? Math.round(foodNum(f[key])) + short : label + " not recorded").join(" · ")}${Number.isFinite(f.portionFactor)&&f.portionFactor!==1&&!/% eaten\)$/.test(String(f.name))?` · ${Math.round(f.portionFactor*100)/100}× serving`:""}${f.src ? " · " + esc(f.src) : ""}</span></span><span class="num fuel-row-cal${foodValueRecorded(f,"cal")?" has-cal":""}">${foodValueRecorded(f,"cal") ? Math.round(foodNum(f.cal)) : "Calories not recorded"}</span><span class="fuel-row-acts">${RWDB.canCorrectManualFoodEntry?.(f)?`<button class="btn sm ghost" type="button" data-act="editManualFood" data-day="${esc(fuelDate)}" data-id="${esc(f.id)}" data-i="${i}" aria-label="Edit ${esc(f.name)}"><span aria-hidden="true">✎</span></button>`:""}${foodValueRecorded(f,"cal")&&f.id&&window.RWNutrition?.isFavorite?`<button class="btn sm ghost fuel-star" type="button" data-act="favFood" data-day="${esc(fuelDate)}" data-id="${esc(f.id)}" aria-pressed="${RWNutrition.isFavorite(FAVS,f.name)}" aria-label="${RWNutrition.isFavorite(FAVS,f.name)?"Remove":"Add"} ${esc(f.name)} ${RWNutrition.isFavorite(FAVS,f.name)?"from":"to"} favorites">${RWNutrition.isFavorite(FAVS,f.name)?"★":"☆"}</button>`:""}${foodValueRecorded(f,"cal")&&f.id?`<button class="btn sm ghost" type="button" data-act="ateFoodPart" data-day="${esc(fuelDate)}" data-id="${esc(f.id)}" aria-label="Ate only part of ${esc(f.name)}"><span aria-hidden="true">½</span></button>`:""}${f.id&&window.RWNutrition?.setMeal?`<button class="btn sm ghost" type="button" data-act="moveFoodMeal" data-day="${esc(fuelDate)}" data-id="${esc(f.id)}" aria-label="Move ${esc(f.name)} to another meal"><span aria-hidden="true">⇅</span></button>`:""}<button class="btn sm ghost" data-act="delFood" data-i="${i}" aria-label="Remove">✕</button></span></div>`;
   const NCm=window.RWNutrition, mealView=NCm?.assignMeals?NCm.assignMeals(FMEALS,fuelDate,items.map(f=>f?.id),{today:ymd(),hour:new Date().getHours(),pending:fuelAddMeal}).map:null;
@@ -19708,7 +19718,7 @@ function coachAppSnapshot(question=""){
   if(S.settings.nutritionOn){
     const day=d=>{const items=FOOD[d]||[];const t={cal:0,protein:0};for(const f of items)for(const k of Object.keys(t))if(Number.isFinite(Number(f[k])))t[k]+=Number(f[k]);
       return items.length?`${items.length} entries${foodTalk?` (${items.slice(0,6).map(f=>String(f.name).slice(0,40)).join(", ")}${items.length>6?", …":""})`:""}, ${Math.round(t.cal)} kcal, ${Math.round(t.protein)} g protein`:"nothing logged";};
-    lines.push(`Food diary — today: ${day(ymd())}; yesterday: ${day(ymd(addDays(new Date(),-1)))}.${(t=>Object.keys(t).length?` Daily targets: ${JSON.stringify(t)}.`:" No daily targets saved.")(setTargets())}`);
+    lines.push(`Food diary — today: ${day(ymd())}; yesterday: ${day(ymd(addDays(new Date(),-1)))}.${(t=>Object.keys(t).length?` Daily targets: ${JSON.stringify(t)}.`:" No daily targets saved.")(setTargets())}${(d=>d.dayType?` Carb cycling is on (the athlete chose it): today is a ${d.dayType}-carb day, so today's targets are ${JSON.stringify({calories:d.cal,protein:d.protein,carbs:d.carbs,fat:d.fat})}.`:"")(dayTargets())}`);
     const picked=typedNutrients(), today=FOOD[ymd()]||[];
     if(picked.length&&today.length)lines.push(`Nutrients the person chose to track, today (recorded amounts only; foods that don't list one aren't counted): ${picked.map(k=>{const n=RWNutrition.nutrientTotal(today,k);return `${nutrientLabel(k)} ${n.known?RWNutrition.nutrientText(k,n.sum):"not listed"} (${n.known} of ${n.of} foods)`;}).join(", ")}.`);
   }else lines.push("Nutrition is turned off in Settings.");
