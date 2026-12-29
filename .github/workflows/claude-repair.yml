@@ -1,6 +1,8 @@
 name: Claude Repair Agent
 
 # Runs Claude Code on a repair issue when the owner (or the Owner Center, using the owner's token) mentions @claude.
+# A new issue starts it once (its labels arrive as separate events and must not start extra runs); add the
+# claude-retry label or comment @claude to run it again.
 # Claude fixes the defect on a branch, adds a regression test and opens a pull request; it never merges.
 # Needs one repository secret: CLAUDE_CODE_OAUTH_TOKEN (from `claude setup-token`) or ANTHROPIC_API_KEY,
 # and the Claude GitHub App installed on this repository. Without a secret the job explains that and stops.
@@ -29,7 +31,7 @@ jobs:
       github.event.sender.login == github.repository_owner &&
       !github.event.issue.pull_request &&
       (
-        (github.event_name == 'issues' && contains(github.event.issue.body, '@claude')) ||
+        (github.event_name == 'issues' && (github.event.action == 'opened' || github.event.label.name == 'claude-retry') && contains(github.event.issue.body, '@claude')) ||
         (github.event_name == 'issue_comment' && contains(github.event.comment.body, '@claude'))
       )
     runs-on: ubuntu-latest
