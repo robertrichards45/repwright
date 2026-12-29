@@ -412,6 +412,9 @@ function viewHasUnsavedInput(){
 }
 // Last successful health policy is for already-cached, on-device voice cues only.
 let lastCueHealth=null, healthFlight=null;
+// After this device's access changes: a status request already on its way was answered for the old state, so it isn't
+// reused. Reusing it left the old passcode saved after a move to trusted access (1 run in 12 in CI).
+function readServerHealthAfterChange(){healthFlight=null;return readServerHealth();}
 function readServerHealth(signal){
   if(signal?.aborted)return Promise.reject(signal.reason);
   if(!healthFlight){
@@ -567,7 +570,7 @@ async function checkServer() {
       try{
         const result=await deviceAccessPost("migrate",S.settings.aiPass);
         if(result.status==="connected"){
-          j=await readServerHealth();
+          j=await readServerHealthAfterChange();
           if(j.deviceAccess?.authorized){S.settings.aiPass="";await saveState();}
         }
       }catch(error){
@@ -576,7 +579,7 @@ async function checkServer() {
     }
     if(j.deviceAccess?.pending&&!j.deviceAccess.authorized&&j.deviceAccess.enabled){
       try{
-        if((await deviceAccessPost("redeem")).status==="connected")j=await readServerHealth();
+        if((await deviceAccessPost("redeem")).status==="connected")j=await readServerHealthAfterChange();
       }catch{/* The pending request can be resumed from Settings. */}
     }
     SERVER=serverHealthState(j);

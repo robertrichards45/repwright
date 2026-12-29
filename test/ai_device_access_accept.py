@@ -90,6 +90,17 @@ async def check(base):
         # Users who already entered the legacy code automatically migrate it once.
         await guest.evaluate("""async pass=>{const s=window.__rw.state.S;await RWDB.put('kv','state',{...s,
           settings:{...s.settings,aiPass:pass,aiConsent:true,aiConsentProvider:'openai'}});}""",LEGACY)
+        # Worst timing, every time: another part of the app asked for the server status just before the move finished, so
+        # that answer still says "not approved". It used to be reused, and the old code stayed saved (1 run in 12 in CI).
+        await guest.add_init_script("""(()=>{const real=window.fetch;let release=null;window.fetch=async(u,o)=>{const url=String(u?.url||u);
+          if(url.includes('/api/ai-access/migrate')){
+            const early=await real('/api/health',{cache:'no-store'}).then(r=>r.text());
+            window.__earlyHealth=early;const done=await real(u,o);
+            window.dispatchEvent(new Event('online'));   // a second status check starts, answered from before the move
+            return done;}
+          if(url.includes('/api/health')&&window.__earlyHealth){const t=window.__earlyHealth;window.__earlyHealth=null;await new Promise(r=>setTimeout(r,400));
+            return new Response(t,{headers:{'content-type':'application/json'}});}
+          return real(u,o);};})()""")
         await guest.reload()
         await guest.wait_for_function("async()=>{const h=await (await fetch('/api/health')).json();return h.deviceAccess.authorized&&!h.passcode;}")
         await guest.wait_for_function("()=>window.__rw.state.S.settings.aiPass===''")
