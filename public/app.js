@@ -28000,7 +28000,12 @@ async function askCloudCoach(q) {
         timer=setTimeout(()=>reject(new Error("Coach chat storage is taking too long. Your question is still here.")),5000);
       })]);
     }finally{clearTimeout(timer);}
-    if(!snapshot||!ownsChat())return;
+    if(!snapshot||!ownsChat()){
+      // The chat history finished loading or refreshed at the moment of sending. Never drop the question in silence; a
+      // different account's chat is the exception, since the question isn't that person's.
+      if(key===coachChatKey()&&!synthetic)throw new Error("Your chat was still loading, so that wasn’t sent.");
+      return;
+    }
     const {expected,current}=snapshot;
     if (JSON.stringify(current) !== expected) {
       CHAT = current;
@@ -28152,7 +28157,7 @@ async function askCloudCoach(q) {
       });
     } else await run();
   } catch (error) {
-    if(key!==coachChatKey()||(!pending&&CHAT!==initial))return;
+    if(key!==coachChatKey()||(!pending&&CHAT!==initial&&synthetic))return;
     if (CHAT === pending) CHAT = initial;
     // The question goes back in the box so nothing typed is lost when Coach can't be reached, and the reason stays
     // on screen with Try again. Logging sets, timers and other on-device commands keep working meanwhile.
