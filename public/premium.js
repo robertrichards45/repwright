@@ -17,7 +17,7 @@ window.RWPremium = (() => {
     const {
       VIEWS, $, $$, esc, uid, ymd, parseYmd, mondayOf, fmtDate, route, routeArg, go, render,
       sheet, closeSheet, toast, download, shrink, blobToB64, aiCall, aiReady, providerLabel,
-      prog, curWeek, blockFor, estMinutes, exOf, EX, allowed, trainingProfile, equipFor, fitnessProfileContext, coachPlanEvidence, coachHurtLifts, saveState, saveProgram, activateProgram, weeklyCoachReview, completeSet, saveActive, cardioDistance, countdownChime, state, studioSeed, stageStudioChange, setModeDefaults
+      prog, curWeek, blockFor, estMinutes, exOf, EX, allowed, trainingProfile, equipFor, fitnessProfileContext, coachPlanEvidence, coachHurtLifts, saveState, saveProgram, activateProgram, weeklyCoachReview, completeSet, saveActive, cardioDistance, countdownChime, state, studioSeed, stageStudioChange, setModeDefaults, nutritionPlanChoice, saveNutritionPlan, restoreNutritionPlan
     } = api;
     const copy = value => JSON.parse(JSON.stringify(value));
     const option = (value, label, selected) => `<option value="${esc(value)}" ${value === selected ? "selected" : ""}>${esc(label)}</option>`;
@@ -2344,19 +2344,8 @@ window.RWPremium = (() => {
     // Daily targets for a chosen kind of plan (RWMealPlan), with carb cycling only when the person turns it on.
     const planTypeFor = goal => ({fatloss:"fatloss", musclegain:"gain", training:"performance"})[goal] || "maintain";
     const DOW_NAMES = ["Sunday","Monday","Tuesday","Wednesday","Thursday","Friday","Saturday"];
-    // The active plan's days this week, with how hard each is (working sets; cardio counts 1 per 10 minutes).
-    function planTrainingDays() {
-      const p = prog(); if (!p) return [];
-      const block = blockFor(p, curWeek(p));
-      return (block?.days || []).map(d => ({dow:d.dow, sets:(d.items || []).reduce((sum, i) => sum + (i.kind === "warmup" ? 0
-        : i.kind === "cardio" ? Math.max(1, Math.round((Number(i.minutes) || 20) / 10)) : Number(i.sets) || 0), 0)}));
-    }
-    function mealPlanTargets(dialog, profile) {
-      const MP = window.RWMealPlan;
-      const type = $("#mpType", dialog)?.value || "maintain", rate = Number($("#mpRate", dialog)?.value) || undefined;
-      const result = MP.targetsFor(type, profile, {rate});
-      const cycle = result.ok && $("#mpCycle", dialog)?.checked ? MP.carbCycle(result.targets, planTrainingDays()) : null;
-      return {type, rate:MP.RATES[type] ? rate : null, result, cycle};
+    function mealPlanTargets(dialog) {
+      return nutritionPlanChoice({type:$("#mpType", dialog)?.value || "maintain", rate:Number($("#mpRate", dialog)?.value) || undefined, carbCycle:!!$("#mpCycle", dialog)?.checked});
     }
     function mealTargetsHtml({type, result, cycle}) {
       const MP = window.RWMealPlan, plan = MP.PLAN_TYPES[type];
@@ -2376,7 +2365,7 @@ window.RWPremium = (() => {
     function mealPortionsHtml(dialog, {days, count}) {
       const MP = window.RWMealPlan, N = window.RWNutrition;
       if (!MP || !N?.table || !$("#mpType", dialog)) return "";
-      const chosen = mealPlanTargets(dialog, state().S.profile);
+      const chosen = mealPlanTargets(dialog);
       if (!chosen.result.ok || (chosen.cycle && !chosen.cycle.ok)) return "";
       const byName = new Map(N.table.map(f => [f.n, f]));
       const opts = {count, days, diet:$("#mpDiet", dialog).value, seed:Math.floor(Math.random() * 2 ** 31) + 1, table:name => byName.get(name),
@@ -2396,22 +2385,14 @@ window.RWPremium = (() => {
         <p class="small mute">Amounts are cooked weights or the food's usual serving. Swap any food for one like it. Build again for a different mix.</p>${days_.join("")}</section>`;
     }
     async function saveMealPlanGoals(chosen, button) {
-      const {S} = state(), {type, rate, result, cycle} = chosen;
-      if (!result.ok || (cycle && !cycle.ok)) return;
-      const before = {fp:copy(S.profile.foodPreferences || {}), plan:S.nutritionPlan ? copy(S.nutritionPlan) : null};
-      const t = result.targets;
-      const restore = async snap => { S.profile.foodPreferences = snap.fp; if (snap.plan) S.nutritionPlan = snap.plan; else delete S.nutritionPlan; await saveState(true); render(); };
-      S.profile.foodPreferences = {...before.fp, calories:t.cal, protein:t.protein, carbs:t.carbs, fat:t.fat};
-      S.nutritionPlan = {type, rate, targets:{...t}, carbCycle:cycle ? {on:true, byDow:cycle.byDow, types:cycle.types} : null, savedAt:Date.now()};
-      try { await saveState(true); } catch { await restore(before).catch(() => {}); if (button) button.textContent = "Couldn't save on this device. Try again."; return; }
-      const stored = await window.RWDB?.get?.("kv", "state").catch(() => null);
-      if (Number(stored?.profile?.foodPreferences?.calories) !== t.cal || Number(stored?.nutritionPlan?.targets?.cal) !== t.cal) {
-        if (button) button.textContent = "Couldn't confirm the save. Check your goals on the Nutrition screen."; return;
-      }
+      const r = await saveNutritionPlan(chosen);
+      if (!r.ok) { if (button) button.textContent = r.message; return; }
       if (button) { button.disabled = true; button.textContent = "✓ Saved as your daily goals"; }
-      // The Nutrition screen under the sheet shows the new goal straight away.
-      if (route() === "fuel") render();
-      toast(cycle ? "Daily goals saved, with carb cycling" : `Daily goal saved: ${t.cal.toLocaleString()} kcal`, () => restore(before).then(() => { if (button?.isConnected) { button.disabled = false; button.textContent = "Use as my daily goals"; } toast("Goals put back"); }));
+      toast(chosen.cycle ? "Daily goals saved, with carb cycling" : `Daily goal saved: ${chosen.result.targets.cal.toLocaleString()} kcal`, async () => {
+        const ok = await restoreNutritionPlan(r.snapshotBefore);
+        if (button?.isConnected) { button.disabled = false; button.textContent = "Use as my daily goals"; }
+        toast(ok ? "Goals put back" : "Couldn't confirm the old goals came back. Check Nutrition.");
+      });
     }
     function mealPlanner() {
       const profile = state().S.profile, prefs = profile.foodPreferences || {};
@@ -2451,7 +2432,7 @@ window.RWPremium = (() => {
       const showTargets = () => {
         if (!MP || !$("#mpTargets", dialog)) return;
         $("#mpRateWrap", dialog).hidden = !MP.RATES[$("#mpType", dialog).value];
-        const chosen = mealPlanTargets(dialog, state().S.profile);
+        const chosen = mealPlanTargets(dialog);
         $("#mpTargets", dialog).innerHTML = mealTargetsHtml(chosen);
         const use = $("#mpUseGoals", dialog), fp = state().S.profile.foodPreferences || {};
         use.disabled = !chosen.result.ok || !!(chosen.cycle && !chosen.cycle.ok);
@@ -2460,7 +2441,7 @@ window.RWPremium = (() => {
       if (MP && $("#mpTargets", dialog)) {
         showTargets();
         for (const id of ["#mpType", "#mpRate", "#mpCycle"]) $(id, dialog).addEventListener("change", showTargets);
-        $("#mpUseGoals", dialog).onclick = event => saveMealPlanGoals(mealPlanTargets(dialog, state().S.profile), event.currentTarget);
+        $("#mpUseGoals", dialog).onclick = event => saveMealPlanGoals(mealPlanTargets(dialog), event.currentTarget);
       }
       let choicesVersion=0;
       const invalidateChoices=()=>{
@@ -2539,7 +2520,7 @@ window.RWPremium = (() => {
         let schedule = Array.from({length:days},(_,i)=>Array.from({length:count},(_,j)=>ranked[(i*count+j)%ranked.length][0]));
         if (useAI) {
           const request = aiCall({task:"json",system:"Assemble a practical meal outline using only the supplied recipe IDs. Use the user’s training goal, food preferences, and prep constraints. Where supplied, body measurements and existing nutrition targets are context only. Do not prescribe calories, macronutrients, portions or medical diets, or claim the recipes meet numerical targets. Do not add food or recommend ingredient substitutions.",
-            prompt:`Meal goal: ${mealGoals[goal]}. Fitness goals: ${JSON.stringify((profile.goals || []).map(goal => metricLabels[goal] || goal))}. Profile context: ${JSON.stringify(fitnessProfileContext(profile))}. ${(()=>{const c=MP&&$("#mpType",dialog)?mealPlanTargets(dialog,state().S.profile):null;return c?.result.ok?`Chosen plan: ${MP.PLAN_TYPES[c.type].label}; daily targets ${JSON.stringify(c.result.targets)}${c.cycle?.ok?`; carb cycling by weekday (0=Sunday) ${JSON.stringify(c.cycle.byDow)} with day targets ${JSON.stringify(c.cycle.types)}`:""}. Choose meals that fit these targets. `:"";})()}Existing targets if provided: ${JSON.stringify({calories:prefs.calories,proteinGrams:prefs.protein})}. Preference and prep notes: ${JSON.stringify(preferences)}. Make ${days} days with ${count} distinct meal IDs each day. Return JSON {schedule:string[][]}. Allowed recipe IDs, names and ingredients: ${JSON.stringify(suitable.map(m=>m.slice(0,3)))}.`,maxTokens:850}, "making your meal outline");
+            prompt:`Meal goal: ${mealGoals[goal]}. Fitness goals: ${JSON.stringify((profile.goals || []).map(goal => metricLabels[goal] || goal))}. Profile context: ${JSON.stringify(fitnessProfileContext(profile))}. ${(()=>{const c=MP&&$("#mpType",dialog)?mealPlanTargets(dialog):null;return c?.result.ok?`Chosen plan: ${MP.PLAN_TYPES[c.type].label}; daily targets ${JSON.stringify(c.result.targets)}${c.cycle?.ok?`; carb cycling by weekday (0=Sunday) ${JSON.stringify(c.cycle.byDow)} with day targets ${JSON.stringify(c.cycle.types)}`:""}. Choose meals that fit these targets. `:"";})()}Existing targets if provided: ${JSON.stringify({calories:prefs.calories,proteinGrams:prefs.protein})}. Preference and prep notes: ${JSON.stringify(preferences)}. Make ${days} days with ${count} distinct meal IDs each day. Return JSON {schedule:string[][]}. Allowed recipe IDs, names and ingredients: ${JSON.stringify(suitable.map(m=>m.slice(0,3)))}.`,maxTokens:850}, "making your meal outline");
           // The shared consent dialog can replace this sheet. Present the result in a fresh sheet if needed.
           const {json} = await request;
           schedule = json?.schedule;

@@ -635,11 +635,11 @@
     {
       type: "function",
       name: "beyondrep_nutrition",
-      description: "Log a previously saved meal portion, edit/remove/move an existing food diary entry (move with meal = put it under another of their meals), add/rename/reorder/remove the person's own food-journal meals (meal_add, meal_rename, meal_move, meal_remove), manage favorite foods (list_favorites, add_favorite, remove_favorite, log_favorite), copy yesterday's diary into today, clear a whole day's diary, set daily calorie/macro targets, or check/start/stop the optional fasting timer.",
+      description: "Log a previously saved meal portion, edit/remove/move an existing food diary entry (move with meal = put it under another of their meals), add/rename/reorder/remove the person's own food-journal meals (meal_add, meal_rename, meal_move, meal_remove), manage favorite foods (list_favorites, add_favorite, remove_favorite, log_favorite), copy yesterday's diary into today, clear a whole day's diary, set daily calorie/macro targets, pick a meal plan or carb cycling (set_plan), or check/start/stop the optional fasting timer.",
       parameters: {
         type: "object",
         properties: {
-          action: { type: "string", enum: ["log_saved", "log_entry", "edit", "remove", "move", "set_targets", "copy_day", "clear_day", "fast_status", "fast_start", "fast_stop", "meal_add", "meal_rename", "meal_move", "meal_remove", "list_favorites", "add_favorite", "remove_favorite", "log_favorite"], description: "Nutrition diary or fasting timer action. copy_day copies all of yesterday's entries into today; clear_day removes every entry from today's or yesterday's diary (date today or yesterday); fast_status/fast_start/fast_stop control the optional fasting timer (requires fastingOn enabled and age 18+)." },
+          action: { type: "string", enum: ["log_saved", "log_entry", "edit", "remove", "move", "set_targets", "set_plan", "copy_day", "clear_day", "fast_status", "fast_start", "fast_stop", "meal_add", "meal_rename", "meal_move", "meal_remove", "list_favorites", "add_favorite", "remove_favorite", "log_favorite"], description: "Nutrition diary or fasting timer action. copy_day copies all of yesterday's entries into today; clear_day removes every entry from today's or yesterday's diary (date today or yesterday); fast_status/fast_start/fast_stop control the optional fasting timer (requires fastingOn enabled and age 18+)." },
           foodName: { type: "string", description: "Food item name." },
           meal: { type: "string", maxLength: 30, description: "One of the person's food-journal meals by name, built-in or their own (e.g. Breakfast, Snacks, Pre-workout); the list is in your context. For move: the meal to put the food under. For meal_rename/meal_move/meal_remove: the meal to change." },
           mealName: { type: "string", maxLength: 30, description: "meal_add: the new meal's name. meal_rename: its new name." },
@@ -654,6 +654,9 @@
           proteinGoal: { type: "number", description: "Daily protein target (g) for set_targets." },
           carbsGoal: { type: "number", description: "Daily carbohydrate target (g) for set_targets." },
           fatGoal: { type: "number", description: "Daily fat target (g) for set_targets." },
+          planType: { type: "string", enum: ["fatloss", "maintain", "gain", "recomp", "contest", "performance"], description: "set_plan: meal plan type; the app works out the goals and shows a review." },
+          pace: { type: "string", enum: ["slow", "moderate", "faster"], description: "set_plan, fatloss/contest: ~0.5/0.75/1% body weight a week." },
+          carbCycling: { type: "boolean", description: "set_plan: carb cycling on/off, only when asked; omit to keep." },
           date: { type: "string", description: "Day (today, yesterday, or YYYY-MM-DD)." },
           hours: { type: "number", description: "For fast_start: fasting goal in hours (1 to 36; over 24 hours asks for confirmation)." },
           protocol: { type: "string", description: "For fast_start: optional protocol label (e.g. 12:12, 14:10, 16:8, 18:6)." },
@@ -1811,7 +1814,7 @@
 
     if (shortName === "nutrition") {
       const action = String(args.action || "").trim();
-      if (!["log_saved", "log_entry", "edit", "remove", "move", "set_targets", "copy_day", "clear_day", "fast_status", "fast_start", "fast_stop", "meal_add", "meal_rename", "meal_move", "meal_remove", "list_favorites", "add_favorite", "remove_favorite", "log_favorite"].includes(action)) return { ok: false, error: "Unsupported nutrition action." };
+      if (!["log_saved", "log_entry", "edit", "remove", "move", "set_targets", "set_plan", "copy_day", "clear_day", "fast_status", "fast_start", "fast_stop", "meal_add", "meal_rename", "meal_move", "meal_remove", "list_favorites", "add_favorite", "remove_favorite", "log_favorite"].includes(action)) return { ok: false, error: "Unsupported nutrition action." };
       // The person's own meal list: names are checked against their meals by the app, which knows them.
       if (action.startsWith("meal_")) {
         const meal = args.meal ? cleanStr(args.meal, 30) : "", mealName = args.mealName ? cleanStr(args.mealName, 30) : "", after = args.after ? cleanStr(args.after, 30) : "";
@@ -1819,6 +1822,14 @@
         if ((action === "meal_add" || action === "meal_rename") && !mealName) return { ok: false, error: `${action} needs mealName (up to 30 characters).` };
         if (action === "meal_move" && !["earlier", "later"].includes(args.direction)) return { ok: false, error: "meal_move needs direction: earlier or later." };
         return { ok: true, tool: "nutrition", call: { tool: "nutrition", action, ...(meal ? { meal } : {}), ...(mealName ? { mealName } : {}), ...(after ? { after } : {}), ...(action === "meal_move" ? { direction: args.direction } : {}) } };
+      }
+      if (action === "set_plan") {
+        const types = ["fatloss", "maintain", "gain", "recomp", "contest", "performance"];
+        if (args.planType != null && !types.includes(args.planType)) return { ok: false, error: `set_plan planType must be one of ${types.join(", ")}.` };
+        if (args.pace != null && !["slow", "moderate", "faster"].includes(args.pace)) return { ok: false, error: "set_plan pace must be slow, moderate or faster." };
+        if (args.carbCycling != null && typeof args.carbCycling !== "boolean") return { ok: false, error: "set_plan carbCycling must be true or false." };
+        if (args.planType == null && args.carbCycling == null && args.pace == null) return { ok: false, error: "set_plan needs planType, pace or carbCycling." };
+        return { ok: true, tool: "nutrition", call: { tool: "nutrition", action, ...(args.planType ? { planType: args.planType } : {}), ...(args.pace ? { pace: args.pace } : {}), ...(typeof args.carbCycling === "boolean" ? { carbCycling: args.carbCycling } : {}) } };
       }
       if (action === "fast_status" || action === "fast_stop" || action === "list_favorites") {
         return { ok: true, tool: "nutrition", call: { tool: "nutrition", action } };

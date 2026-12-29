@@ -104,3 +104,27 @@ test("meals respect the eating style and exclusions, and a new build gives a dif
   // Two training days: the harder one high, the other medium (one high day when training 1-3 days a week).
   assert.deepEqual(Object.keys(plan.byType).sort(), ["high", "low", "medium"]);
 });
+
+test("every cycle day keeps the 1,200 kcal floor and its calories match its macros (Codex P1 on #1322)", () => {
+  const small = MP.targetsFor("fatloss", {weightLb:105, heightIn:59, age:60, trainingSex:"female", activity:"sedentary", daysPerWeek:3});
+  const days = [{dow:1, sets:15}, {dow:3, sets:15}, {dow:5, sets:15}];
+  const c = MP.carbCycle(small.targets, days);
+  if (c.ok) for (const d of Object.values(c.types)) {
+    assert.ok(d.cal >= MP.FLOOR, JSON.stringify(c.types));
+    assert.ok(Math.abs(kcalOf(d) - d.cal) <= 5, JSON.stringify(d));
+  } else assert.equal(c.reason, "floor");
+  // Right at the floor, cycling carbs isn't possible without going under it on some day.
+  const flat = MP.carbCycle({cal:1200, protein:120, carbs:110, fat:30}, days);
+  assert.ok(!flat.ok || Object.values(flat.types).every(d => d.cal >= MP.FLOOR), JSON.stringify(flat));
+  for (const type of Object.keys(MP.PLAN_TYPES)) {
+    const r = MP.carbCycle(MP.targetsFor(type, man).targets, days);
+    assert.equal(r.ok, true, type);
+    for (const d of Object.values(r.types)) assert.ok(Math.abs(kcalOf(d) - d.cal) <= 5 && d.cal >= MP.FLOOR, `${type} ${JSON.stringify(d)}`);
+  }
+});
+
+test("a protein, carb or fat goal changed on its own also turns the cycle's day targets off (Codex P2 on #1322)", () => {
+  const t = MP.targetsFor("contest", man).targets, c = MP.carbCycle(t, [{dow:1, sets:20}, {dow:3, sets:20}]);
+  const saved = {cal:t.cal, protein:t.protein, carbs:t.carbs, fat:t.fat}, on = {targets:t, carbCycle:{on:true, byDow:c.byDow, types:c.types}};
+  for (const k of ["protein", "carbs", "fat"]) assert.equal(MP.dayTargets({...saved, [k]:saved[k] + 10}, on, 1).dayType, null, k);
+});

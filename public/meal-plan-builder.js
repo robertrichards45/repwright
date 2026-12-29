@@ -109,6 +109,8 @@
   // Carb cycling over the week. trainingDays: [{dow, sets}] (sets = planned working sets, used to find the hardest days).
   // High days: the two hardest training days (one if training 1-3 days); medium: other training days; low: rest days.
   // Weekly carbohydrate and protein stay the same; fat is a little higher on low days (about 10 g), lower on high days.
+  // Every day keeps the app's floor: when the full swing would take a day under it, the swing is made smaller (down
+  // to none, which is the plain daily target), and each day's calories come from its own final macros.
   function carbCycle(t, trainingDays, {highDays = null} = {}) {
     const days = [...new Map((trainingDays || []).filter(d => Number.isInteger(d?.dow) && d.dow >= 0 && d.dow <= 6).map(d => [d.dow, d])).values()];
     if (!days.length) return {ok:false, reason:"no-training-days", message:"Carb cycling follows your training days. Activate a plan or set training days per week first."};
@@ -116,30 +118,31 @@
     const nHigh = highDays ?? (days.length <= 3 ? 1 : 2);
     const high = new Set(ranked.slice(0, nHigh).map(d => d.dow)), train = new Set(days.map(d => d.dow));
     const byDow = Array.from({length:7}, (_, dow) => high.has(dow) ? "high" : train.has(dow) ? "medium" : "low");
-    const count = k => byDow.filter(x => x === k).length;
-    const weekly = t.carbs * 7, w = {high:1.5, medium:1, low:.5};
-    const unit = weekly / (count("high") * w.high + count("medium") * w.medium + count("low") * w.low);
-    const fatShift = {high:-10, medium:0, low:10};
-    const fatAdj = -(count("high") * fatShift.high + count("low") * fatShift.low) / 7;   // keeps the weekly fat equal
-    const day = k => {
-      const carbs = r5(unit * w[k]), fat = Math.max(0, r1(t.fat + fatShift[k] + fatAdj));
-      return {type:k, protein:t.protein, carbs, fat, cal:r5(t.protein * 4 + carbs * 4 + fat * 9)};
+    const count = k => byDow.filter(x => x === k).length, kinds = ["high", "medium", "low"].filter(k => count(k));
+    const build = swing => {
+      const w = {high:1 + .5 * swing, medium:1, low:1 - .5 * swing}, fatShift = {high:-10 * swing, medium:0, low:10 * swing};
+      const unit = t.carbs * 7 / kinds.reduce((s, k) => s + count(k) * w[k], 0);
+      const fatAdj = -kinds.reduce((s, k) => s + count(k) * fatShift[k], 0) / 7;   // keeps the weekly fat equal
+      const types = {};
+      for (const k of kinds) {
+        const carbs = r5(unit * w[k]), fat = Math.max(0, r1(t.fat + fatShift[k] + fatAdj));
+        types[k] = {type:k, protein:t.protein, carbs, fat, cal:r5(t.protein * 4 + carbs * 4 + fat * 9)};
+      }
+      return types;
     };
-    const types = {high:day("high"), medium:day("medium"), low:day("low")};
-    // A low day never drops under the floor: move carbohydrate from the high days back to it.
-    if (types.low.cal < FLOOR && count("low")) {
-      const need = Math.ceil((FLOOR - types.low.cal) / 4 / 5) * 5;
-      types.low = {...types.low, carbs:types.low.carbs + need, cal:types.low.cal + need * 4};
-      const take = r5(need * count("low") / Math.max(1, count("high")));
-      types.high = {...types.high, carbs:Math.max(types.medium.carbs, types.high.carbs - take), cal:r5(types.high.cal - take * 4)};
-    }
+    let swing = 1, types = build(1);
+    while (swing > 0 && kinds.some(k => types[k].cal < FLOOR)) { swing = Math.round((swing - .25) * 100) / 100; types = build(swing); }
+    if (kinds.some(k => types[k].cal < FLOOR)) return {ok:false, reason:"floor",
+      message:`These targets are too close to the app's lowest daily target (${FLOOR.toLocaleString()} kcal) to cycle carbs. Keep one daily target instead.`};
     const weekKcal = byDow.reduce((s, k) => s + types[k].cal, 0);
-    return {ok:true, byDow, types, weekAverage:{cal:r5(weekKcal / 7), carbs:r5(byDow.reduce((s, k) => s + types[k].carbs, 0) / 7)}};
+    return {ok:true, byDow, types, swing, weekAverage:{cal:r5(weekKcal / 7), carbs:r5(byDow.reduce((s, k) => s + types[k].carbs, 0) / 7)}};
   }
-  // The day's targets: the carb-cycle day when cycling is on and still matches the saved targets, else the targets.
+  // The day's targets: the carb-cycle day when cycling is on and all four saved goals still match the plan's, else
+  // the saved goals (a goal changed by hand or by Coach turns the cycle's day targets off).
   function dayTargets(saved, plan, dow) {
-    const cycle = plan?.carbCycle;
-    if (!cycle?.on || !Array.isArray(cycle.byDow) || !cycle.types || Number(saved?.cal) !== Number(plan.targets?.cal)) return {...saved, dayType:null};
+    const cycle = plan?.carbCycle, t = plan?.targets || {};
+    const same = ["cal", "protein", "carbs", "fat"].every(k => Number(saved?.[k]) === Number(t[k]));
+    if (!cycle?.on || !Array.isArray(cycle.byDow) || !cycle.types || !same) return {...saved, dayType:null};
     const k = cycle.byDow[dow], d = cycle.types[k];
     return d ? {cal:d.cal, protein:d.protein, carbs:d.carbs, fat:d.fat, dayType:k} : {...saved, dayType:null};
   }

@@ -18064,6 +18064,82 @@ function dayTargets(day = ymd()) {
   const d = MP.dayTargets(t, S.nutritionPlan, parseYmd(day).getDay());
   return d.dayType ? {cal:d.cal, protein:d.protein, carbs:d.carbs, fat:d.fat, dayType:d.dayType} : {...t, dayType:null};
 }
+// Meal plans (RWMealPlan): one path for the meal planner and Coach. The active plan's days this week, with how hard
+// each is (working sets; cardio counts 1 per 10 minutes), decide the carb-cycling days.
+function planTrainingDays() {
+  const p = prog();
+  // No active plan: the training days per week in the fitness profile, spread over the week in the usual way.
+  if (!p) {
+    const n = Math.max(0, Math.min(7, Math.round(Number(S.profile?.daysPerWeek) || 0)));
+    const spread = {1:[1], 2:[1, 4], 3:[1, 3, 5], 4:[1, 2, 4, 5], 5:[1, 2, 3, 4, 5], 6:[1, 2, 3, 4, 5, 6], 7:[0, 1, 2, 3, 4, 5, 6]}[n] || [];
+    return spread.map(dow => ({dow, sets:1}));
+  }
+  const block = blockFor(p, curWeek(p));
+  return (block?.days || []).map(d => ({dow:d.dow, sets:(d.items || []).reduce((sum, i) => sum + (i.kind === "warmup" ? 0
+    : i.kind === "cardio" ? Math.max(1, Math.round((Number(i.minutes) || 20) / 10)) : Number(i.sets) || 0), 0)}));
+}
+// The targets for a plan type (and pace), with carb cycling only when asked for.
+function nutritionPlanChoice({type, rate, carbCycle = false} = {}) {
+  const MP = window.RWMealPlan;
+  if (!MP?.PLAN_TYPES?.[type]) return {type, rate:null, result:{ok:false, reason:"type", message:"Choose a plan type."}, cycle:null};
+  const result = MP.targetsFor(type, S.profile, {rate});
+  const cycle = result.ok && carbCycle ? MP.carbCycle(result.targets, planTrainingDays()) : null;
+  return {type, rate:MP.RATES[type] && MP.RATES[type].includes(rate) ? rate : null, result, cycle};
+}
+const nutritionPlanSnapshot = () => ({fp:JSON.parse(JSON.stringify(S.profile.foodPreferences || {})), plan:S.nutritionPlan ? JSON.parse(JSON.stringify(S.nutritionPlan)) : null});
+// Saves the plan's targets as the daily goals (and the cycle, when on), then reads them back. Returns {ok,
+// snapshotBefore, snapshotAfter} (not "after": a change card runs a result's after() once it's saved).
+async function saveNutritionPlan(chosen) {
+  const {type, rate, result, cycle} = chosen || {};
+  if (!result?.ok) return {ok:false, message:result?.message || "Those targets aren't available. Nothing changed."};
+  if (cycle && !cycle.ok) return {ok:false, message:`${cycle.message} Nothing changed.`};
+  const before = nutritionPlanSnapshot(), t = result.targets;
+  S.profile.foodPreferences = {...before.fp, calories:t.cal, protein:t.protein, carbs:t.carbs, fat:t.fat};
+  S.nutritionPlan = {type, rate, targets:{...t}, carbCycle:cycle ? {on:true, byDow:cycle.byDow, types:cycle.types} : null, savedAt:Date.now()};
+  try { await saveState(true); } catch (error) { await restoreNutritionPlan(before).catch(() => {}); warnSave(error); return {ok:false, message:"The goals couldn’t be saved on this device. Nothing changed."}; }
+  const stored = await RWDB.get("kv", "state").catch(() => null);
+  if (Number(stored?.profile?.foodPreferences?.calories) !== t.cal || Number(stored?.nutritionPlan?.targets?.cal) !== t.cal || !!stored?.nutritionPlan?.carbCycle?.on !== !!cycle)
+    return {ok:false, reason:"unverified", message:"I couldn’t confirm the new goals were saved. Check the Nutrition screen before relying on them."};
+  if (route() === "fuel") render();
+  const label = window.RWMealPlan.PLAN_TYPES[type].label;
+  return {ok:true, saved:true, snapshotBefore:before, snapshotAfter:nutritionPlanSnapshot(),
+    message:`Saved ${label} as your daily goals: ${t.cal.toLocaleString()} kcal, ${t.protein} g protein, ${t.carbs} g carbs, ${t.fat} g fat${cycle ? `, with carb cycling (${nutritionCycleText(cycle)})` : ""}.`};
+}
+async function restoreNutritionPlan(snap) {
+  S.profile.foodPreferences = snap.fp;
+  if (snap.plan) S.nutritionPlan = snap.plan; else delete S.nutritionPlan;
+  await saveState(true); render();
+  const stored = await RWDB.get("kv", "state").catch(() => null);
+  return JSON.stringify(stored?.profile?.foodPreferences || {}) === JSON.stringify(snap.fp) && !!stored?.nutritionPlan === !!snap.plan;
+}
+function nutritionCycleText(cycle) {
+  const days = k => cycle.byDow.map((x, dow) => x === k ? ["Sun","Mon","Tue","Wed","Thu","Fri","Sat"][dow] : "").filter(Boolean).join(", ");
+  return ["high", "medium", "low"].filter(k => cycle.types[k]).map(k => `${k} ${cycle.types[k].cal.toLocaleString()} kcal on ${days(k)}`).join("; ");
+}
+// Coach: choose a meal plan type (and pace) and turn carb cycling on or off, through the same review card, save,
+// read-back and Undo as the planner (Codex P1 on #1322). carbCycling left out keeps the current setting.
+async function coachNutritionPlanTool(c) {
+  const MP = window.RWMealPlan, current = S.nutritionPlan;
+  if (!MP) return {ok:false, saved:false, text:"Meal plans aren't available in this version. Update BeyondRep."};
+  const type = c.planType || current?.type;
+  if (!MP.PLAN_TYPES[type]) return {ok:false, saved:false, text:`Say which plan: ${Object.values(MP.PLAN_TYPES).map(p => p.label).join(", ")}. Nothing changed.`};
+  const rate = {slow:.005, moderate:.0075, faster:.01}[c.pace] ?? (current?.type === type ? current?.rate : undefined) ?? undefined;
+  const carbCycle = typeof c.carbCycling === "boolean" ? c.carbCycling : !!current?.carbCycle?.on;
+  const chosen = nutritionPlanChoice({type, rate, carbCycle});
+  if (!chosen.result.ok) return {ok:false, saved:false, text:chosen.result.reason === "missing"
+    ? `I need your ${chosen.result.missing.join(", ")} in your fitness profile to work out these targets. Nothing changed.` : `${chosen.result.message} Nothing changed.`};
+  if (chosen.cycle && !chosen.cycle.ok) return {ok:false, saved:false, text:`${chosen.cycle.message} Nothing changed.`};
+  const t = chosen.result.targets, now = targets(), show = x => x.cal ? `${x.cal.toLocaleString()} kcal · ${x.protein} g protein · ${x.carbs} g carbs · ${x.fat} g fat` : "No goal set";
+  const label = MP.PLAN_TYPES[type].label;
+  const rows = [{label:"Plan", before:current?.type ? MP.PLAN_TYPES[current.type]?.label || "None" : "None", after:label},
+    {label:"Daily goal", before:show(now), after:show(t)},
+    {label:"Carb cycling", before:current?.carbCycle?.on ? "On" : "Off", after:chosen.cycle ? `On: ${nutritionCycleText(chosen.cycle)}` : "Off"}];
+  await offerCoachChange(null, {title:`Nutrition plan: ${label}${chosen.cycle ? " with carb cycling" : ""}`, scopeLabel:"Nutrition goals", rows,
+    reason:[...chosen.result.warnings, ...chosen.result.notes].join(" ")},
+    async () => { const r = await saveNutritionPlan(chosen); return r.ok ? {...r, undo:{type:"nutritionPlan", before:r.snapshotBefore, after:r.snapshotAfter}} : r; },
+    `Save ${label}${chosen.cycle ? " with carb cycling" : ""} as your daily goals?`);
+  return {ok:true, saved:false, pending:true, text:"Prepared the nutrition plan for review."};
+}
 // The daily targets the person set, as Coach reads them (the same numbers the Nutrition screen shows).
 function setTargets() {
   const t = targets(), out = {};
@@ -19718,7 +19794,7 @@ function coachAppSnapshot(question=""){
   if(S.settings.nutritionOn){
     const day=d=>{const items=FOOD[d]||[];const t={cal:0,protein:0};for(const f of items)for(const k of Object.keys(t))if(Number.isFinite(Number(f[k])))t[k]+=Number(f[k]);
       return items.length?`${items.length} entries${foodTalk?` (${items.slice(0,6).map(f=>String(f.name).slice(0,40)).join(", ")}${items.length>6?", …":""})`:""}, ${Math.round(t.cal)} kcal, ${Math.round(t.protein)} g protein`:"nothing logged";};
-    lines.push(`Food diary — today: ${day(ymd())}; yesterday: ${day(ymd(addDays(new Date(),-1)))}.${(t=>Object.keys(t).length?` Daily targets: ${JSON.stringify(t)}.`:" No daily targets saved.")(setTargets())}${(d=>d.dayType?` Carb cycling is on (the athlete chose it): today is a ${d.dayType}-carb day, so today's targets are ${JSON.stringify({calories:d.cal,protein:d.protein,carbs:d.carbs,fat:d.fat})}.`:"")(dayTargets())}`);
+    lines.push(`Food diary — today: ${day(ymd())}; yesterday: ${day(ymd(addDays(new Date(),-1)))}.${(t=>Object.keys(t).length?` Daily targets: ${JSON.stringify(t)}.`:" No daily targets saved.")(setTargets())}${S.nutritionPlan?.type&&window.RWMealPlan?.PLAN_TYPES[S.nutritionPlan.type]?` Nutrition plan: ${RWMealPlan.PLAN_TYPES[S.nutritionPlan.type].label}${S.nutritionPlan.carbCycle?.on?" with carb cycling":""}.`:""}${(d=>d.dayType?` Carb cycling is on (the athlete chose it; beyondrep_nutrition set_plan carbCycling false turns it off): today is a ${d.dayType}-carb day, so today's targets are ${JSON.stringify({calories:d.cal,protein:d.protein,carbs:d.carbs,fat:d.fat})}.`:"")(dayTargets())}`);
     const picked=typedNutrients(), today=FOOD[ymd()]||[];
     if(picked.length&&today.length)lines.push(`Nutrients the person chose to track, today (recorded amounts only; foods that don't list one aren't counted): ${picked.map(k=>{const n=RWNutrition.nutrientTotal(today,k);return `${nutrientLabel(k)} ${n.known?RWNutrition.nutrientText(k,n.sum):"not listed"} (${n.known} of ${n.of} foods)`;}).join(", ")}.`);
   }else lines.push("Nutrition is turned off in Settings.");
@@ -24956,6 +25032,7 @@ async function coachExecuteUnifiedTool(name, rawArgs = {}) {
         return { ok: true, saved: true, text: ended ? `Ended your fast after ${F.clock(ended.end - ended.start)}.` : "Ended your fast." };
       }
     }
+    if (c.action === "set_plan") return coachNutritionPlanTool(c);
     if (c.action === "set_targets" && typeof coachNutrition === "function") {
       // The Nutrition screen's targets: calories and protein (the old call passed field names the planner never reads).
       const req = {};
@@ -28904,6 +28981,14 @@ const COACH_UNDO = {
     if (Array.isArray(back) && back.some(e => ids.has(e?.id))) return {ok:false, reason:"unverified", message:"I couldn't verify those diary entries were removed. Check Nutrition."};
     FOOD[u.day] = Array.isArray(back) ? back : meals; if (route() === "fuel") render();
     return {ok:true, message:"The food Coach logged was removed from the diary."};
+  },
+  // A nutrition plan saved from Coach or the planner: put the old goals (and plan) back when nothing changed since.
+  async nutritionPlan(u) {
+    const now = nutritionPlanSnapshot();
+    if (JSON.stringify(now.fp) !== JSON.stringify(u.after?.fp) || now.plan?.savedAt !== u.after?.plan?.savedAt)
+      return {ok:false, message:"Your nutrition goals changed since then, so I left them as they are."};
+    const ok = await restoreNutritionPlan(u.before);
+    return ok ? {ok:true, message:"Put your previous nutrition goals back."} : {ok:false, message:"I couldn’t confirm the previous goals were restored. Check the Nutrition screen."};
   },
   async coachTargets(u) {
     const r = await coachWriteNutritionTargets(u.before, u.after);
@@ -40457,7 +40542,7 @@ const premiumBridge=RWPremium.install({
   VIEWS, $, $$, esc, uid, ymd, parseYmd, mondayOf, fmtDate, route, routeArg, go, render,
   sheet, closeSheet, toast, download, shrink, blobToB64, aiCall, aiReady, providerLabel,
   prog, curWeek, blockFor, estMinutes, exOf, EX, allowed, trainingProfile, equipFor, fitnessProfileContext, coachPlanEvidence, coachHurtLifts, saveState, saveProgram, saveFood, activateProgram, weeklyCoachReview,
-  studioSeed, stageStudioChange,
+  studioSeed, stageStudioChange, nutritionPlanChoice, saveNutritionPlan, restoreNutritionPlan,
   completeSet, saveActive, cardioDistance, countdownChime:playCountdownChime, setModeDefaults, state:() => ({S, PROGS, SESS, FOOD, SERVER, editBuf, fuelDate, ACTIVE})
 });
 // Learning Center: guides, spotlight tutorials, contextual help, Coach's "how do I…" answers and the hands-free practice.
