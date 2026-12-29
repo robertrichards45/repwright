@@ -100,8 +100,9 @@ const VOICE_UNIFIED_TOOLS = (() => {
       tool.parameters.properties[key] = value.type === "array" ? {type:"array", items:{type:"object"}, description:`${shape}${note ? " " + note : ""}`} : {type:"object", description:`${shape}${note ? " " + note : ""}`};
     }
   }
-  // The food diary tool has many simple fields (names, grams, dates): a shorter note each keeps room for history.
-  for (const tool of tools) { const full = ["beyondrep_plan_edit", "beyondrep_workout_edit"].includes(tool.name); trim(tool.parameters, full ? 700 : tool.name === "beyondrep_nutrition" ? 80 : 140); if (!full && tool.description.length > 420) trim(tool, 420); }
+  // The food diary tool has many simple fields (names, grams, dates): a short note each (50 characters) keeps room for
+  // history.
+  for (const tool of tools) { const full = ["beyondrep_plan_edit", "beyondrep_workout_edit"].includes(tool.name); trim(tool.parameters, full ? 700 : tool.name === "beyondrep_nutrition" ? 50 : 140); if (!full && tool.description.length > 420) trim(tool, 420); }
   return tools;
 })();
 // Coach works the same way by voice as by text; only the delivery differs.
