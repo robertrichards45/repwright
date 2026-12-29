@@ -37049,6 +37049,9 @@ function activityPriority(exercise, profile, replacement) {
 // with a warning"). The equipment, kind and duplicate checks still apply.
 function validateSwap(toId, eq, exs, fromUid, profile = trainingProfile(), replacement, allowDifferentKind = false, informed = false) {
   const x = EXI.get(toId); if (!x) return "not in the exercise library";
+  // Reference-library entries keep their equipment elsewhere (x.e is empty), so they're never a swap, informed or not
+  // (allowed() used to exclude them; Codex P2 on #1326).
+  if (x.reference) return "is a reference entry, not a trackable exercise";
   if (replacement?.exId === toId) return "is already selected";
   if (replacement && kindOf(x) !== replacement.kind && !allowDifferentKind) return "doesn't match the kind of exercise being replaced";
   if (!hasEquip(x.e, eq)) return "needs equipment you don't have here";

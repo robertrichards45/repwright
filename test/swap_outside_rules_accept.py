@@ -44,6 +44,8 @@ async def main():
         row = sh.locator("[data-pick]").filter(has_text=re.compile("^Dumbbell shrug"))
         await expect(row).to_have_count(1)
         await expect(row).to_contain_text("Outside your rules")
+        # Reference-library entries (their equipment isn't checked like the app's own exercises) never appear here.
+        assert not await page.evaluate("ids=>ids.some(id=>id.startsWith('ref-')||/reference/i.test(id))", [await b.get_attribute("data-pick") for b in await sh.locator("[data-pick]").all()])
         # Equipment still decides: no barbell here, so the barbell shrug isn't offered even with the switch on.
         assert not any(n.strip().startswith("Barbell shrug") for n in await names()), await names()
         await row.click()
