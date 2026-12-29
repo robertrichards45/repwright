@@ -2,6 +2,7 @@
 import asyncio, os
 from datetime import datetime, timezone
 from playwright.async_api import async_playwright, expect
+from unfold import UNFOLD
 
 BASE=os.environ.get("REPWRIGHT_TEST_URL","http://127.0.0.1:3187").rstrip("/")
 
@@ -9,6 +10,7 @@ async def main():
     async with async_playwright() as p:
         b=await p.chromium.launch(executable_path=os.environ.get("REPWRIGHT_CHROMIUM"))
         ctx=await b.new_context(viewport={"width":390,"height":844},is_mobile=True,has_touch=True,timezone_id="UTC")
+        await ctx.add_init_script(UNFOLD)
         await ctx.route("**/*",lambda r:r.continue_() if r.request.url.startswith(BASE+"/") else r.abort())
         page=await ctx.new_page()
         errors, writes=[], []
@@ -120,7 +122,7 @@ async def main():
         await page.reload()
         target=page.get_by_role("button",name="Review target",exact=True)
         await expect(target).to_be_visible()
-        await page.get_by_role("button",name="Set equipment limit",exact=True).click()
+        await page.locator(".exc-current [data-act=exMenu]").click(); await page.locator("#sheet").get_by_role("button",name="Set equipment limit",exact=True).click()
         await page.get_by_label("Maximum load (lb)",exact=True).fill("250")
         await page.get_by_role("button",name="Save equipment limit",exact=True).click()
         await expect(page.get_by_text("Equipment limit today: 250 lb.",exact=True)).to_be_visible()
@@ -137,7 +139,7 @@ async def main():
         await page.get_by_label("Maximum load (lb)",exact=True).fill("")
         await page.get_by_role("button",name="Save equipment limit",exact=True).click()
         await expect(target).to_be_visible()
-        await page.get_by_role("button",name="Guided Coach",exact=True).click()
+        await page.wait_for_function("()=>{const d=document.querySelector('.train-more');if(d)d.open=true;return !!d}"); await page.get_by_role("button",name="Guided Coach options",exact=True).click()
         await page.get_by_role("button",name="Start guided workout",exact=True).click()
         await page.get_by_role("button",name="Type check-in",exact=True).click()
         await page.locator("#guideInput").fill("This machine maxes out at two hundred fifty pounds")

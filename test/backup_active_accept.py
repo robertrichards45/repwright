@@ -20,7 +20,7 @@ async def start(page, name, slug):
     await page.locator(f'#pickList [data-pick="{slug}"]').first.click(); await page.wait_for_timeout(200)
 
 async def restore(page, path):
-    await page.goto(BASE + "/#settings"); await page.wait_for_timeout(300)
+    await page.goto(BASE + "/#settings/all"); await page.wait_for_timeout(300)
     await page.locator("#restore").set_input_files(path)
     await expect(page.locator("#restoreConfirm")).to_be_visible()
     preview = await page.locator("[aria-label='Backup restore counts']").inner_text()
@@ -30,7 +30,7 @@ async def restore(page, path):
 async def custom_exercise_backup_validation(browser, errors):
     page=await phone(browser,errors)
     try:
-        await page.goto(BASE+"/#settings")
+        await page.goto(BASE+"/#settings/all")
         await page.wait_for_function("()=>!!document.querySelector('#restore')?.onchange")
         before=await page.evaluate("async()=>({state:await RWDB.get('kv','state'),sessions:await RWDB.all('sessions')})")
         exercise={"id":"custom-safe-exercise","n":"Fixture step-up","m":"custom","s":"","e":"","p":"","r":None,"f":"","custom":True}
@@ -58,7 +58,7 @@ async def custom_exercise_backup_validation(browser, errors):
 async def water_backup_validation(browser, errors):
     page=await phone(browser,errors)
     try:
-        await page.goto(BASE+"/#settings")
+        await page.goto(BASE+"/#settings/all")
         await page.wait_for_function("()=>!!document.querySelector('#restore')?.onchange")
         data={"app":"Repwright","version":1,"programs":[],"sessions":[],
               "hydration":{"v":1,"days":{"2026-13-01":[{"id":"drink","ml":250,"at":1765195200000}]}}}
@@ -82,7 +82,7 @@ async def water_backup_validation(browser, errors):
 async def most_recent_backup_selection(browser, errors):
     page = await phone(browser, errors)
     try:
-        await page.goto(BASE + "/#settings")
+        await page.goto(BASE + "/#settings/all")
         await page.wait_for_function("() => !!document.querySelector('#restore')?.onchange")
         await page.evaluate("""() => {
           const read = File.prototype.text;
@@ -132,7 +132,7 @@ async def most_recent_backup_selection(browser, errors):
 async def reject_invalid_workout_rows(browser, errors):
     page = await phone(browser, errors)
     try:
-        await page.goto(BASE + "/#settings")
+        await page.goto(BASE + "/#settings/all")
         await page.wait_for_function("() => !!document.querySelector('#restore')?.onchange")
         read = """async () => ({active:await RWDB.get('kv','active'),
             sessions:await RWDB.all('sessions'), plans:await RWDB.all('programs'),
@@ -200,7 +200,7 @@ async def protect_new_device_reminder(browser, errors):
         await other.goto(BASE + "/#today")
         await other.get_by_role("button",name="Start blank workout",exact=True).wait_for()
         await page.evaluate("()=>RWDB.put('kv','state',{...window.__rw.state.S,activeProgramId:null,startDate:null})")
-        await page.goto(BASE + "/#settings")
+        await page.goto(BASE + "/#settings/all")
         await page.wait_for_function("() => !!document.querySelector('#restore')?.onchange")
         data={"app":"Repwright","version":1,"programs":[],
               "sessions":[{"id":"incoming-session","start":1765195200000,"exercises":[]}],
@@ -258,7 +258,7 @@ async def main():
         await expect(a.locator("#timer")).to_contain_text("Rest paused")
         frozen_ms=await a.evaluate("async()=> (await RWDB.get('kv','active')).restPausedMs")
         assert isinstance(frozen_ms,int) and frozen_ms>0
-        await a.goto(BASE + "/#settings"); await a.wait_for_timeout(300)
+        await a.goto(BASE + "/#settings/all"); await a.wait_for_timeout(300)
         # Storage may have a more recent set correction or food entry than the open tab.
         await a.evaluate("""async () => {
           const active=await RWDB.get('kv','active');
@@ -340,7 +340,7 @@ async def main():
             meals:await RWDB.all('meals')
         })"""
         before = await c.evaluate(state_snapshot)
-        await c.goto(BASE + "/#settings")
+        await c.goto(BASE + "/#settings/all")
         await c.locator("#restore").set_input_files({
             "name":"damaged-backup.json",
             "mimeType":"application/json",
@@ -395,7 +395,7 @@ async def main():
         # leave a newer workout open OR already finish the workout kept in the backup.
         for variant in ("opened", "finished"):
             nearly = await phone(browser, errors)
-            await nearly.goto(BASE + "/#settings")
+            await nearly.goto(BASE + "/#settings/all")
             await nearly.locator("#restore").set_input_files(path)
             await expect(nearly.locator("#restoreConfirm")).to_be_visible()
             assert "Workout in progress: 1 to add" in await nearly.locator("[aria-label='Backup restore counts']").inner_text()

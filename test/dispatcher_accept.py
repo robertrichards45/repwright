@@ -318,7 +318,7 @@ async def main():
         assert await history_page.evaluate("async () => JSON.stringify(await RWDB.all('sessions'))") == before_history
         assert await history_page.evaluate(STORED) == before_workout
 
-        await history_page.get_by_role("button",name="Guided Coach",exact=True).click()
+        await history_page.wait_for_function("()=>{const d=document.querySelector('.train-more');if(d)d.open=true;return !!d}"); await history_page.get_by_role("button",name="Guided Coach options",exact=True).click()
         await history_page.locator("#guideSpoken").uncheck()
         await history_page.locator("#guideEffort").uncheck()
         await history_page.locator("#guideStart").click()
@@ -388,6 +388,7 @@ async def main():
                 assert await pp.evaluate(STORED) == before and not await records()
 
             await refuse()
+            await pp.evaluate("async()=>{document.querySelectorAll('.train-more,.phase-fold').forEach(d=>d.open=true);for(let i=0;i<40;i++){const b=document.querySelector('.exc-fold[aria-expanded=false]');if(!b)break;b.click();await new Promise(r=>setTimeout(r,30));}}")
             # In a workout without a plan the warm-up ideas start folded (owner, 2026-12-29); open them to skip.
             folded = pp.locator('[data-phase-folded="warmup"]')
             if await folded.count() and await folded.get_attribute("open") is None: await folded.locator(":scope > summary").click()
@@ -396,7 +397,7 @@ async def main():
             await refuse()
             await warmup.get_by_role("button", name="Undo warm-up record", exact=True).click()
             await pp.evaluate("""async()=>{const w=await RWDB.get('kv','active'),s=(await RWDB.get('kv','state'))??window.__rw.state.S;s.profile={...s.profile,equipment:[...new Set([...(s.profile?.equipment||[]),'bk'])],limits:[]};w.phaseActivities={version:1,warmup:'spin-bike-steady'};await RWDB.put('kv','state',s);await RWDB.put('kv','active',w);}""")
-            await pp.reload()
+            await pp.reload(); await warmup.wait_for(); await pp.wait_for_timeout(500); await pp.evaluate("async()=>{document.querySelectorAll('.train-more,.phase-fold').forEach(d=>d.open=true);for(let i=0;i<40;i++){const b=document.querySelector('.exc-fold[aria-expanded=false]');if(!b)break;b.click();await new Promise(r=>setTimeout(r,30));}}")
             await warmup.get_by_role("button", name="Start warm-up timer", exact=True).click()
             await expect(warmup.get_by_label("Phase timer", exact=True)).to_be_visible()
             await refuse()
@@ -416,7 +417,7 @@ async def main():
             assert not (await pp.evaluate(D, {**current, "target": "stale"}))["ok"]
             assert not await records()
             if entry == "guided":
-                await pp.get_by_role("button", name="Guided Coach", exact=True).click()
+                await pp.wait_for_function("()=>{const d=document.querySelector('.train-more');if(d)d.open=true;return !!d}"); await pp.get_by_role("button",name="Guided Coach options",exact=True).click()
                 await pp.locator("#guideSpoken").uncheck()
                 await pp.locator("#guideEffort").uncheck()
                 await pp.locator("#guideStart").click()

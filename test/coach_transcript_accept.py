@@ -58,7 +58,7 @@ async def main():
   await page.reload(); await expect(page.locator("#chat")).to_contain_text(user)
   assert await page.locator("#chat .msg").filter(has_text=reply).count()==1
   print("PASS ordinary voice history preserves actual recognized words and reply across reload; diagnostic off by default")
-  await page.goto(BASE+"/#train"); await page.locator("[data-act=coachTroubleshoot]").click()
+  await page.goto(BASE+"/#train"); await page.locator(".train-more>summary").click(); await page.locator("[data-act=coachTroubleshoot]").click()
   await expect(page.get_by_role("heading",name="Private Coach troubleshooting")).to_be_visible()
   assert await page.evaluate("()=>window.__rw.state.ACTIVE?.id")=="trace-workout"
   await page.get_by_role("button",name="Report problem without transcript").click()

@@ -366,7 +366,7 @@ async def live_emergency_pause(browser,mode):
             return
         if mode.startswith("consent-"):
             settings_page=await ctx.new_page()
-            await settings_page.goto(BASE+"/#settings")
+            await settings_page.goto(BASE+"/#settings/all")
             consent=settings_page.get_by_label("Allow AI features to send the needed data to OpenAI",exact=True)
             await expect(consent).to_be_checked()
             memory_only=mode=="consent-live-grant"
@@ -430,7 +430,7 @@ async def live_emergency_pause(browser,mode):
                 await panel.get_by_role("button",name="Unmute mic",exact=True).click()
                 assert await page.evaluate("()=>fixtureTracks[0].enabled")
             settings_page=await ctx.new_page()
-            await settings_page.goto(BASE+"/#settings")
+            await settings_page.goto(BASE+"/#settings/all")
             switch=settings_page.get_by_label("Mute Coach microphone",exact=True)
             await expect(switch).to_be_visible()
             await settings_page.evaluate("()=>RWDB.put('kv','fixture-unrelated','no privacy setting changed')")
@@ -596,7 +596,7 @@ async def typed_timed_hold_in_talk(browser,*,stale=False,spoken=False):
           target:{sets:1,reps:'30 sec',rest:0},sets:[{id:'work',t:'n',done:false}]}]});
     }""")
     await page.reload()
-    await page.get_by_role("button",name="Guided Coach",exact=True).click()
+    await page.wait_for_function("()=>{const d=document.querySelector('.train-more');if(d)d.open=true;return !!d}"); await page.get_by_role("button",name="Guided Coach options",exact=True).click()
     await page.get_by_role("button",name="Start guided workout",exact=True).click()
     await page.get_by_role("button",name="Talk to Coach",exact=True).first.click()
     panel=page.get_by_role("dialog",name="Talk to Coach")
@@ -686,7 +686,7 @@ async def numbered_pair_in_talk(browser,*,stale=False):
           target:{sets:1,reps:'8',rest:40},sets:[{id:'left',t:'n',side:'L',done:false},{id:'right',t:'n',side:'R',done:false}]}]});
     }""")
     await page.reload()
-    await page.get_by_role("button",name="Guided Coach",exact=True).click()
+    await page.wait_for_function("()=>{const d=document.querySelector('.train-more');if(d)d.open=true;return !!d}"); await page.get_by_role("button",name="Guided Coach options",exact=True).click()
     await page.get_by_role("button",name="Start guided workout",exact=True).click()
     await page.get_by_role("button",name="Talk to Coach",exact=True).first.click()
     panel=page.get_by_role("dialog",name="Talk to Coach")
@@ -778,7 +778,7 @@ async def atomic_set_rest_in_talk(browser,*,stale=False,effort=False,spoken=Fals
             {id:'second',t:'n',done:false,r:'',w:'',u:'lb'}]}]});
     }""")
     await page.reload()
-    await page.get_by_role("button",name="Guided Coach",exact=True).click()
+    await page.wait_for_function("()=>{const d=document.querySelector('.train-more');if(d)d.open=true;return !!d}"); await page.get_by_role("button",name="Guided Coach options",exact=True).click()
     await page.get_by_role("button",name="Start guided workout",exact=True).click()
     await page.get_by_role("button",name="Talk to Coach",exact=True).first.click()
     panel=page.get_by_role("dialog",name="Talk to Coach")
@@ -901,7 +901,7 @@ async def exact_named_swap_in_talk(browser,*,stale=False,closed_before_write=Fal
       await RWDB.put('kv','active',workout);
     }""",another_first)
     await page.reload()
-    await page.get_by_text("Workout audio",exact=True).click()
+    await page.wait_for_function("()=>{const d=document.querySelector('.train-more');if(d)d.open=true;return !!d}")
     await page.get_by_role("button",name="Talk to Coach",exact=True).first.click()
     panel=page.get_by_role("dialog",name="Talk to Coach")
     field=panel.get_by_role("textbox",name="Command or question")
@@ -1007,7 +1007,7 @@ async def workout_guided_switch(browser):
           {id:'second',t:'n',done:false,r:'',w:'',u:'lb'}]}]});
     }""")
     await page.reload()
-    switch=page.get_by_role("switch",name="Guided Coach",exact=True)
+    await page.locator(".train-more>summary").click(); switch=page.get_by_role("switch",name="Guided Coach",exact=True)
     await expect(switch).to_have_attribute("aria-checked","false")
     before=await page.evaluate("()=>RWDB.get('kv','active')")
     await page.get_by_role("button",name="Workout music",exact=True).click()
@@ -1043,7 +1043,7 @@ async def workout_guided_switch(browser):
     assert await page.evaluate("()=>!playing.paused&&musicPauseCount===0")
     blocked={"guidedListen","guidedCue","musicPause","restCancel","restSchedule"}
     assert blocked.isdisjoint(await page.evaluate("()=>toggleBridge.map(m=>m.type)"))
-    await page.reload()
+    await page.reload(); await page.wait_for_function("()=>{const d=document.querySelector('.train-more');if(d)d.open=true;return !!d}")
     await expect(switch).to_have_attribute("aria-checked","false")
     # Opening a separate question is still possible with guidance off.
     await page.get_by_role("button",name="Talk to Coach",exact=True).first.click()
@@ -1159,7 +1159,7 @@ async def main():
         await page.locator("#pickQ").fill("Barbell bench press")
         await page.locator('#pickList [data-pick="barbell-bench-press"]').first.click()
         await page.get_by_role("button",name="Add set",exact=True).click()
-        await page.get_by_role("button", name="Guided Coach", exact=True).click()
+        await page.wait_for_function("()=>{const d=document.querySelector('.train-more');if(d)d.open=true;return !!d}"); await page.get_by_role("button",name="Guided Coach options",exact=True).click()
         await page.locator("#guideEffort").check()
         await page.locator("#guideEachSetFeedback").check()
         await page.locator("#guideSpoken").uncheck()
@@ -1492,7 +1492,7 @@ async def main():
         }""")
         await page.goto(BASE+"/#train")
         await page.reload()
-        await page.get_by_role("button",name="Guided Coach",exact=True).click()
+        await page.wait_for_function("()=>{const d=document.querySelector('.train-more');if(d)d.open=true;return !!d}"); await page.get_by_role("button",name="Guided Coach options",exact=True).click()
         await page.locator("#guideEffort").uncheck()
         await page.locator("#guideSpoken").uncheck()
         await page.locator("#guideStart").click()
@@ -2143,7 +2143,7 @@ async def foreground_dismissal(page):
     async def hold():
         talk=page.get_by_role("button",name="Talk to Coach",exact=True).first
         if not await talk.is_visible():
-            await page.get_by_text("Workout audio",exact=True).click()
+            await page.wait_for_function("()=>{const d=document.querySelector('.train-more');if(d)d.open=true;return !!d}")
         await talk.click()
         start=coach.get_by_role("button",name="Start live voice",exact=True)
         if await start.is_visible():
@@ -2279,7 +2279,7 @@ async def automatic_feedback(browser,assisted_only=False):
         await page.locator("#pickQ").fill("Barbell bench press")
         await page.locator('#pickList [data-pick="barbell-bench-press"]').first.click()
         await page.get_by_role("button",name="Add set",exact=True).click()
-        await page.get_by_role("button",name="Guided Coach",exact=True).click()
+        await page.wait_for_function("()=>{const d=document.querySelector('.train-more');if(d)d.open=true;return !!d}"); await page.get_by_role("button",name="Guided Coach options",exact=True).click()
         await page.locator("#guideEffort").check()
         await page.locator("#guideEachSetFeedback").check()
         await page.locator("#guideSpoken").check()

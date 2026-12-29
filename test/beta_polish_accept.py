@@ -8,7 +8,7 @@ Guards the smaller things the new-tester walkthroughs noticed:
 - the exercise tools row ran off the screen with nothing to show there was more
 - the Coach screen highlighted the More tab
 No page errors anywhere."""
-import asyncio, os
+import asyncio, os, re
 from playwright.async_api import async_playwright, expect
 
 BASE = os.environ.get("REPWRIGHT_TEST_URL", "http://127.0.0.1:3187").rstrip("/")
@@ -34,8 +34,7 @@ async def main():
         print("  ok Coach highlights no tab; More still highlights More")
 
         await page.goto(BASE + "/#build"); await page.wait_for_timeout(1200)
-        cf = page.get_by_role("button", name="Customize first")
-        if await cf.count(): await cf.first.click(); await page.wait_for_timeout(600)
+        await page.wait_for_function("()=>{const d=document.querySelector('#rwBuildCustomize');if(d)d.open=true;return !!d}"); await page.wait_for_timeout(600)
         more = page.locator("#rwBuildMoreAbout")
         await expect(more).to_be_visible()
         assert await page.locator("#rwBuildExperience").input_value() == "new"
@@ -78,26 +77,18 @@ async def main():
         sk = page.locator("#sheet").get_by_role("button", name="Skip", exact=True)
         if await sk.count(): await sk.click()
         await page.wait_for_timeout(1000)
-        await expect(page.get_by_role("button", name="More exercise tools").first).to_be_visible()
-        row = page.locator('.exc>.row:has(>[data-act="exerciseFeedback"])').first
-        # The arrow that belongs to this row (hidden arrows leave the accessibility tree, so don't re-query by name).
-        arrow = row.locator("xpath=following-sibling::button[contains(@class,'tools-more')][1]")
-        await expect(arrow).to_be_visible()
-        before = await row.evaluate("r=>r.scrollLeft")
-        for _ in range(6):
-            if not await arrow.is_visible(): break
-            await arrow.click(); await page.wait_for_timeout(500)
-        assert await row.evaluate("r=>r.scrollLeft") > before, "the arrow scrolls the row"
-        assert not await arrow.is_visible(), "the arrow hides at the end of the row"
-        last = row.locator(":scope>*").last
-        box, view = await last.bounding_box(), page.viewport_size
-        assert box and box["x"] + box["width"] <= view["width"] + 1, "the last tool is reachable on screen"
-        print("  ok tools row: arrow shows more, scrolls to the end, then hides")
+        # Only the exercise in progress is open; its card has three plain actions and the rest are in its ••• menu.
+        assert await page.locator('.exc[id^="ex-"] .exc-body:not([hidden])').count() == 1, "one exercise open at a time"
+        card = page.locator(".exc-current")
+        assert await card.locator(".exc-actions").evaluate("r=>r.scrollWidth<=r.clientWidth+1"), "nothing hides off the side"
+        await card.locator("[data-act=exMenu]").click(); menu = page.locator("#sheet")
+        for name in ("Swap exercise", "Weight calculator", "Notes", "Remove from today"): await expect(menu.get_by_role("button", name=re.compile("^"+name))).to_be_visible()
+        await page.keyboard.press("Escape"); await page.evaluate("()=>document.getElementById('sheet')?.remove()")
+        print("  ok one exercise open, three plain actions, the rest in its menu")
 
         # Dumbbells and a bench: real rows, not a doorway row, in every phase of a 4-day plan.
         await page.goto(BASE + "/#build"); await page.wait_for_timeout(1200)
-        cf = page.get_by_role("button", name="Customize first")
-        if await cf.count(): await cf.first.click(); await page.wait_for_timeout(600)
+        await page.wait_for_function("()=>{const d=document.querySelector('#rwBuildCustomize');if(d)d.open=true;return !!d}"); await page.wait_for_timeout(600)
         await page.get_by_label("Experience").select_option(label="Intermediate")
         await page.get_by_label("Primary goal").select_option(label="Build muscle")
         await page.get_by_label("Sessions per week").select_option(label="4")

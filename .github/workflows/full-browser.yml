@@ -88,6 +88,7 @@ jobs:
           remaining_status=0
           suites=(
             test/accept.py
+            test/less_is_more_accept.py
             test/coach_confirmation_persistence_accept.py
             test/my_workouts_accept.py
             test/my_workouts_remove_set_accept.py
@@ -252,6 +253,7 @@ jobs:
             test/nutrition_macro_targets_accept.py
             test/meal_plan_types_accept.py
             test/coach_meal_plan_accept.py
+            test/meal_reminders_accept.py
             test/device_integration_sim_accept.py
             test/device_recovery_sim_accept.py
             test/device_sync_accept.py
@@ -273,6 +275,7 @@ jobs:
             test/watch_rest_day_brief_accept.py
             test/workout_reminder_notifications_accept.py
             test/coach_tools_accept.py
+            test/coach_plan_equipment_review_accept.py
             test/coach_approvals_accept.py
             test/coach_new_plan_keeps_current_accept.py
             test/coach_saved_data_contracts_accept.py

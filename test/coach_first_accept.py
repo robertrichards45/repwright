@@ -76,7 +76,7 @@ async def main():
         assert made["name"] == "Circuit block" and [(i.get("group"), i["rest"]) for i in day["items"]] == [(None,180),("A",0),("A",0),("A",60)], day
         await page.goto(BASE+"/#today"); await page.wait_for_timeout(1000); await page.get_by_role("button", name="Start workout").first.click()
         await page.get_by_role("button", name="Skip", exact=True).click() # the readiness check-in
-        await expect(page.locator("table.sets").first).to_be_visible(timeout=10000); await page.wait_for_timeout(500)
+        await expect(page.locator(".exc-current table.sets")).to_be_visible(timeout=10000); await page.wait_for_timeout(500)
         live = await page.evaluate("()=>RWDB.get('kv','active')")
         assert [(z["t"], str(z["w"]), str(z["r"])) for z in live["exercises"][0]["sets"]] == [("w","95","8"),("n","185","5"),("d","135","10"),("a","135","")], live["exercises"][0]["sets"]
         assert [e["group"] for e in live["exercises"]] == ["","A","A","A"]

@@ -149,7 +149,7 @@ async def main():
         check(await page.evaluate("()=>window.fakeSession.type") == "ambient", "a pushed 'other music started' switches the app's sounds to mixing at once")
         await page.evaluate("()=>window.dispatchEvent(new CustomEvent('rw-audio-probe',{detail:{id:'push',other:false}}))")
         check(await page.evaluate("()=>window.fakeSession.type") == "auto", "a pushed 'other music stopped' puts them back")
-        await page.evaluate("()=>{location.hash='#settings'}")
+        await page.evaluate("()=>{location.hash='#settings/all'}")
         before = await page.evaluate("()=>probes")
         await page.wait_for_function("n=>probes>n", arg=before, timeout=6000)
         check(True, "the check runs outside a workout too (Settings)")

@@ -41,7 +41,7 @@ async def main():
         await page.get_by_role("button",name="Add set",exact=True).click()
         await page.wait_for_timeout(300)
         if not await page.evaluate("() => !!document.querySelector('#guidedStatus')"):
-            await page.get_by_role("button", name="Guided Coach", exact=True).click()
+            await page.wait_for_function("()=>{const d=document.querySelector('.train-more');if(d)d.open=true;return !!d}"); await page.get_by_role("button",name="Guided Coach options",exact=True).click()
             if await page.locator("#guideSpoken").count(): await page.locator("#guideSpoken").check()
             if await page.locator("#guideStart").count(): await page.locator("#guideStart").click()
         await page.wait_for_timeout(6000)   # preload starts a few seconds after the first cue
@@ -155,7 +155,7 @@ async def final_effort_never_generates_audio(browser,*,after_offline=None,panel_
         }""",after_offline)
         await page.goto(BASE+"/#train")
         await page.reload()
-        await page.get_by_role("button",name="Guided Coach",exact=True).click()
+        await page.wait_for_function("()=>{const d=document.querySelector('.train-more');if(d)d.open=true;return !!d}"); await page.get_by_role("button",name="Guided Coach options",exact=True).click()
         await page.locator("#guideSpoken").check()
         if private_review:
             preload_tail=await page.evaluate("()=>RWGuided.recurringCues.at(-1)")
@@ -432,7 +432,7 @@ async def quiet_live_handoff(browser,*,resume_mode=None,native_receipt=None,resu
     }""")
     await page.goto(BASE+"/#train")
     await page.reload()
-    await page.get_by_role("button",name="Guided Coach",exact=True).click()
+    await page.wait_for_function("()=>{const d=document.querySelector('.train-more');if(d)d.open=true;return !!d}"); await page.get_by_role("button",name="Guided Coach options",exact=True).click()
     await page.locator("#guideSpoken").check()
     await page.locator("#guideEffort").uncheck()
     await page.locator("#guideStart").click()
@@ -654,7 +654,7 @@ async def failed_checkin_voice(browser):
             {id:'next',t:'n',done:false,r:'',w:'',u:'lb'}]}]});
     }""")
     await page.reload()
-    await page.get_by_role("button",name="Guided Coach",exact=True).click()
+    await page.wait_for_function("()=>{const d=document.querySelector('.train-more');if(d)d.open=true;return !!d}"); await page.get_by_role("button",name="Guided Coach options",exact=True).click()
     await page.locator("#guideSpoken").check()
     await page.locator("#guideEffort").check()
     await page.locator("#guideEachSetFeedback").check()
@@ -693,7 +693,7 @@ async def failed_checkin_voice(browser):
       await RWDB.put('kv','active',w);
     }""")
     await page.reload()
-    await page.get_by_role("button",name="Guided Coach",exact=True).click()
+    await page.wait_for_function("()=>{const d=document.querySelector('.train-more');if(d)d.open=true;return !!d}"); await page.get_by_role("button",name="Guided Coach options",exact=True).click()
     await page.locator("#guideSpoken").check()
     await page.locator("#guideEffort").check()
     await page.locator("#guideEachSetFeedback").check()
@@ -765,7 +765,7 @@ async def selected_heart_checkin(browser, mode):
             ...(mode==='denied-final'?[]:[{id:'next',t:'n',done:false,min:'',dist:''}])]}]});
     }""",mode)
     await page.reload()
-    await page.get_by_role("button",name="Guided Coach",exact=True).click()
+    await page.wait_for_function("()=>{const d=document.querySelector('.train-more');if(d)d.open=true;return !!d}"); await page.get_by_role("button",name="Guided Coach options",exact=True).click()
     await page.locator("#guideSpoken").check()
     await page.locator("#guideHeartRate").check()
     if mode=="denied-final": await page.locator("#guideEffort").check()

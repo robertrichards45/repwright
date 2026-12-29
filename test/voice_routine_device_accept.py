@@ -40,14 +40,14 @@ async def main():
         page.set_default_timeout(8000)
         errors=[]
         page.on("pageerror",lambda error:errors.append(str(error)))
-        await page.goto(BASE+"/#settings")
+        await page.goto(BASE+"/#settings/all")
         option=page.get_by_label("Use my phone’s voice for routine commands",exact=True)
         await expect(option).not_to_be_checked()
         await page.get_by_label("Allow AI features to send the needed data to OpenAI").check()
         await page.wait_for_function("async()=> (await RWDB.get('kv','state'))?.settings?.aiConsent===true")
         await page.goto(BASE+"/#today")
         await page.get_by_role("button",name="Start blank workout",exact=True).click()
-        await page.get_by_role("button",name="Guided Coach",exact=True).click()
+        await page.wait_for_function("()=>{const d=document.querySelector('.train-more');if(d)d.open=true;return !!d}"); await page.get_by_role("button",name="Guided Coach options",exact=True).click()
         spoken=page.locator("#guideSpoken")
         if await spoken.is_checked():
             await spoken.uncheck()
@@ -70,7 +70,7 @@ async def main():
         await page.wait_for_function("()=>fixtureWords.length===1")
         assert len(speech)==1 and len(text)==0
         await page.locator("#liveCoachClose").click()
-        await page.goto(BASE+"/#settings")
+        await page.goto(BASE+"/#settings/all")
         await option.check()
         await page.wait_for_function("async()=> (await RWDB.get('kv','state'))?.settings?.deviceRoutineReadback===true")
         await open_panel()

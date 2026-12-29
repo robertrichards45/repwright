@@ -44,7 +44,7 @@ async def main():
             phone = await ctx.new_page(); phone.on("pageerror", lambda e: errors.append(str(e)))
             await phone.goto(base + "/#today"); await ready(phone)
             await phone.evaluate("async()=>{const s=window.__rw.state.S;Object.assign(s,{imported:true,welcomeDismissed:true});s.settings.diagNoticeSeen=true;await RWDB.put('kv','state',s)}")
-            await phone.goto(base + "/#settings"); await ready(phone)
+            await phone.goto(base + "/#settings/all"); await ready(phone)
             assert await phone.evaluate("()=>window.__rw.state.S.settings.aiPass") == SHARED
             print("  ok signed out, the phone uses the built-in key")
 
@@ -58,7 +58,7 @@ async def main():
             token = await phone.evaluate("()=>window.__rw.state.S.settings.aiPass")
             assert len(token) == 47 and token != SHARED, "the phone gets its own private token"
             assert await phone.evaluate("()=>window.__rw.state.S.settings.aiAccessKind") == "account"
-            await phone.goto(base + "/#settings"); await ready(phone)
+            await phone.goto(base + "/#settings/all"); await ready(phone)
             await expect(phone.get_by_text("Coach is on for your account")).to_be_visible()
             print("  ok creating an account turns Coach on automatically, no code")
 
@@ -78,7 +78,7 @@ async def main():
                                          headers={"content-type":"application/json", "x-owner-key":OWNER}, method="POST")
             urllib.request.urlopen(req, timeout=5)
             await phone.reload(); await ready(phone)
-            await phone.goto(base + "/#settings"); await ready(phone)
+            await phone.goto(base + "/#settings/all"); await ready(phone)
             await expect(phone.get_by_text("Sign in to turn on Coach.")).to_be_visible()
             await expect(phone.get_by_role("button", name="Sign in with Apple")).to_be_visible()
             await expect(phone.get_by_role("button", name="Sign in with email")).to_be_visible()

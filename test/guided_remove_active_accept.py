@@ -57,7 +57,7 @@ async def spoken_active_removal(browser, mode):
       ]});
     }""")
     await page.reload()
-    await page.get_by_role("button",name="Guided Coach",exact=True).click()
+    await page.wait_for_function("()=>{const d=document.querySelector('.train-more');if(d)d.open=true;return !!d}"); await page.get_by_role("button",name="Guided Coach options",exact=True).click()
     await page.get_by_label("Speak workout cues",exact=True).check()
     await page.get_by_label("Listen briefly after Coach asks for confirmation",exact=True).check()
     await page.get_by_role("button",name="Start guided workout",exact=True).click()
@@ -212,7 +212,7 @@ async def main():
             ]});
         }""")
         await page.reload()
-        await page.get_by_role("button",name="Guided Coach",exact=True).click()
+        await page.wait_for_function("()=>{const d=document.querySelector('.train-more');if(d)d.open=true;return !!d}"); await page.get_by_role("button",name="Guided Coach options",exact=True).click()
         await page.get_by_role("button",name="Start guided workout",exact=True).click()
         read = lambda: page.evaluate("()=>Promise.all([RWDB.get('kv','active'),RWDB.all('sessions'),RWDB.all('programs')])")
         confirm = page.locator('[data-act="guideConfirm"]')
@@ -251,7 +251,7 @@ async def main():
         edited = await read()
         assert edited[0]["workoutNote"] == "A newer write" and edited[0]["exercises"] == initial[0]["exercises"]
         await page.reload()
-        await page.get_by_role("button",name="Guided Coach",exact=True).click()
+        await page.wait_for_function("()=>{const d=document.querySelector('.train-more');if(d)d.open=true;return !!d}"); await page.get_by_role("button",name="Guided Coach options",exact=True).click()
         await page.get_by_role("button",name="Start guided workout",exact=True).click()
         await voice(phrase)
         await expect(confirm).to_be_visible()
