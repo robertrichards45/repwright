@@ -52,7 +52,10 @@ function productDetails(code, payload) {
   if (nutrition.cal == null) return null;
   // Extra label facts per 100 g (sodium in mg). Shown and saved only when listed and physically possible.
   const labelExtra = {};
-  for (const [key, field, scale, max] of [["fiber","fiber",1,limit.nutrient],["sugar","sugars",1,limit.nutrient],["sodium","sodium",1000,40000]]) {
+  for (const [key, field, scale, max] of [["fiber","fiber",1,limit.nutrient],["sugar","sugars",1,limit.nutrient],["sodium","sodium",1000,40000],
+    // Open Food Facts keeps minerals and vitamins in grams; entries store mg (mcg for vitamin D).
+    ["potassium","potassium",1000,20000],["satFat","saturated-fat",1,limit.nutrient],["cholesterol","cholesterol",1000,5000],["calcium","calcium",1000,10000],
+    ["iron","iron",1000,200],["magnesium","magnesium",1000,5000],["zinc","zinc",1000,200],["vitaminC","vitamin-c",1000,5000],["vitaminD","vitamin-d",1e6,1000]]) {
     const serving = validServing ? read(n[field+"_serving"]) : undefined;
     const per100 = serving === undefined ? read(n[field+"_100g"]) : serving / grams * 100;
     const value = Number.isFinite(per100) ? per100 * scale : undefined;
@@ -60,6 +63,7 @@ function productDetails(code, payload) {
   }
   if (labelExtra.sugar != null && nutrition.carbs != null && labelExtra.sugar > nutrition.carbs + 1) delete labelExtra.sugar;   // sugar is part of carbs
   if (labelExtra.fiber != null && nutrition.carbs != null && labelExtra.fiber > nutrition.carbs + 1) delete labelExtra.fiber;
+  if (labelExtra.satFat != null && nutrition.fat != null && labelExtra.satFat > nutrition.fat + 1) delete labelExtra.satFat;   // part of fat
   return {
     code, name:String(p.product_name_en || p.product_name || p.brands || "Packaged food").slice(0,140),
     serving:String(p.serving_size || "").slice(0,60),

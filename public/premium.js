@@ -2859,11 +2859,12 @@ window.RWPremium = (() => {
           const factor=()=>unit==="oz"?gramsPerOunce:1;
           const amountInGrams=()=>Number((Number(amountInput.value)*factor()).toFixed(6));
           const displayAmount=grams=>String(Number((grams/factor()).toFixed(8)));
-          // Fiber, sugar and sodium from the label, per 100 g, scaled to the amount eaten (read-only, saved with the entry).
-          const extraFacts=product.extra&&typeof product.extra==="object"?Object.fromEntries(["fiber","sugar","sodium"]
-            .filter(k=>finite(Number(product.extra[k]),0,k==="sodium"?40000:150)).map(k=>[k,Number(product.extra[k])])):{};
-          const extraFor=amount=>Object.fromEntries(Object.entries(extraFacts).map(([k,v])=>[k,k==="sodium"?Math.round(v*amount/100):Math.round(v*amount/100*10)/10]));
-          const showExtra=amount=>{const el=$("#rwBarcodeExtra",panel);if(!el)return;const x=extraFor(amount);const parts=[x.fiber!=null&&`fiber ${x.fiber} g`,x.sugar!=null&&`sugar ${x.sugar} g`,x.sodium!=null&&`sodium ${x.sodium} mg`].filter(Boolean);
+          // Fiber, sugar, sodium and any other listed nutrients, per 100 g, scaled to the amount eaten (read-only, saved with the entry).
+          const extraFacts=product.extra&&typeof product.extra==="object"?Object.fromEntries((window.RWNutrition?.NUTRIENTS||[])
+            .filter(({key,unit})=>product.extra[key]!=null&&finite(Number(product.extra[key]),0,unit==="g"?150:40000)).map(({key})=>[key,Number(product.extra[key])])):{};
+          const extraFor=amount=>Object.fromEntries(Object.entries(extraFacts).map(([k,v])=>[k,RWNutrition.roundNutrient(k,v*amount/100)]));
+          const showExtra=amount=>{const el=$("#rwBarcodeExtra",panel);if(!el)return;const x=extraFor(amount);const shown=window.RWNutrition?.trackedNutrients?.(state().S.settings.fuelNutrients)||[];
+            const parts=shown.filter(k=>x[k]!=null).map(k=>`${RWNutrition.nutrientOf(k).label.toLowerCase()} ${x[k]} ${RWNutrition.nutrientOf(k).unit}`);
             el.hidden=!parts.length||!finite(amount,1,5000);el.textContent=parts.length?"Also on the label for this amount: "+parts.join(" · ")+".":"";};
           const setValues=()=>{
             const amount=amountInGrams(),ready=finite(amount,1,5000);
