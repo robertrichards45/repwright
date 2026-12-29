@@ -102,6 +102,17 @@ async def main():
         await page.wait_for_function("async()=>((await RWDB.get('kv','state')).exerciseNames||{})['barbell-bench-press']==='Flat bench'", timeout=8000)
         print("  ok Coach renames an exercise through a review card; with Nutrition off Coach still gets the names")
 
+        # Every Coach tool takes the athlete's name: a history read finds the exercise instead of "no exercise with that name".
+        prompts.clear()
+        reply["text"] = TOOLS([{"tool": "read", "kind": "exercise", "args": {"exercise": "Chicken squats"}}])
+        n = await page.locator("#chat .msg.a").count()
+        await page.locator("#coachIn").fill("what do you know about my chicken squats?"); await page.locator("#coachIn").press("Enter")
+        await page.wait_for_function("n=>document.querySelectorAll('#chat .msg.a').length>n&&!document.querySelector('#chat .spin')", arg=n, timeout=20000)
+        await page.wait_for_timeout(800)
+        assert not any("no exercise with that name" in x.lower() for x in prompts), "Coach's read didn't know the athlete's name"
+        assert len(prompts) >= 2 and "Leg press" in prompts[-1], len(prompts)
+        reply["text"] = "ok"
+
         # 3c. A finished workout and its editor show the athlete's name; saving keeps the logged exercise as it was.
         await page.evaluate("""async lp=>{const t=Date.now()-864e5;await RWDB.put('sessions','own1',{id:'own1',name:'Legs',start:t,end:t+3e6,source:'repwright',workoutNote:'',prs:[],volumeLb:0,setCount:1,
           exercises:[{uid:'l',exId:lp,name:'Leg press',kind:'strength',sets:[{id:'x',t:'n',w:'300',u:'lb',r:'10',done:true}]}]});}""", LP)

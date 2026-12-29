@@ -72,6 +72,18 @@ async def main():
         names = await page.evaluate("async()=>(await RWDB.get('programs','gym-plan')).blocks.flatMap(b=>b.days.flatMap(d=>d.items.map(i=>i.ex)))")
         assert swap_to in names and "Leg press — standard stance" not in names, (swap_to, names, (await page.locator("#chat").inner_text())[-600:])
         print(f"  ok accepting the suggested swap applies it: leg press -> {swap_to}")
+        # No equipment saved: that can mean none or never filled in, so Coach is told what the plan uses and to ask.
+        await page.evaluate("async()=>{const s=await RWDB.get('kv','state');s.profile={...s.profile,equipment:[]};await RWDB.put('kv','state',s);}")
+        await page.goto("about:blank"); await page.goto(BASE + "/#coach"); await page.wait_for_function(READY); await page.locator("#coachIn").wait_for()
+        prompts.clear(); replies.clear()
+        replies.extend([TOOLS([{"tool": "coach_analyze", "mode": "program_review"}]), "Which of these do you have?"])
+        n = await page.locator("#chat .msg.a").count()
+        await page.locator("#coachIn").fill("review my plan"); await page.locator("#coachIn").press("Enter")
+        await page.wait_for_function("n=>document.querySelectorAll('#chat .msg.a').length>n&&!document.querySelector('#chat .spin')", arg=n, timeout=20000)
+        await page.wait_for_timeout(1500)
+        seen = "\n".join(prompts)
+        assert "lists no equipment" in seen and "Ask which of these they have" in seen and " needs " not in seen.split("lists no equipment")[1][:300], seen[-1500:]
+        print("  ok with no equipment saved Coach is told to ask, not to flag everything")
         assert not errors, errors
         await b.close()
         print("PASS coach_plan_equipment_review_accept")

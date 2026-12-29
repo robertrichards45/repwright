@@ -31665,7 +31665,17 @@ function coachChangeTitle(before, after, week) {
 // planned, and up to three replacements of the same movement that their gear and their own rules allow. Read-only:
 // Coach offers the swaps with beyondrep_plan_edit, which shows them for a yes.
 function planEquipmentReview(p = prog(), gear = S.profile?.equipment) {
-  if (!p || !Array.isArray(gear) || !gear.length) return null;
+  if (!p) return null;
+  if (!Array.isArray(gear) || !gear.length) {
+    // An empty list is saved both by someone with no equipment and by someone who never filled it in, so Coach asks
+    // instead of flagging everything or staying silent (Codex P2 on #1327).
+    const used = new Set();
+    for (const block of p.blocks || []) for (const day of block.days || []) for (const it of day.items || []) {
+      const x = EXI.get(it.exId);
+      if (x && !x.custom && !x.reference && it.kind !== "warmup" && !hasEquip(x.e, [])) for (const k of x.e.split("|")[0].split("+")) if (k !== "bw") used.add(RW.EQUIP[k] || k);
+    }
+    return used.size ? {gear:[], misfits:[], text:`Equipment check: their fitness profile lists no equipment, which can mean they have none or never filled it in. This plan uses ${[...used].join(", ")}. Ask which of these they have before judging or swapping exercises; if they have none, offer bodyweight swaps with beyondrep_plan_edit.`} : null;
+  }
   const DOWS = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"], found = new Map();
   for (const block of p.blocks || []) for (const day of block.days || []) for (const it of day.items || []) {
     const x = EXI.get(it.exId);

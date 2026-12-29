@@ -146,6 +146,10 @@
   function matchExercise(name, library, context = []) {
     const t = normalize(name).replace(/^(?:the|my|your) /, "").replace(/ (?:set|sets|exercise)$/, "").trim();
     if (!t) return null;
+    // The athlete's own name for an exercise (x.aka) is that exercise, for every tool and command that looks one up.
+    const plain = value => normalize(value).replace(/[^a-z0-9]+/g, " ").trim(), own = [plain(t), plain(name)];
+    const named = library.find(x => x.aka && own.includes(plain(x.aka)));
+    if (named) return named;
     const byId = new Map(library.map(x => [x.id, x]));
     const contextIds = new Set(context);
     for (const [re, id] of ALIASES) if (re.test(t)) {
