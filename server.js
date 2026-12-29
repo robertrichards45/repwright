@@ -141,7 +141,7 @@ const previewCache = createGenericSpeechCache(audioCacheReady ? AUDIO_CACHE_DIR 
 const { createFeedbackStore } = require("./feedback");
 const FEEDBACK = createFeedbackStore(process.env.RW_FEEDBACK_FILE, {publicDir:PUB, warn:console.warn});
 // Owner-reported problems from the app become repair jobs right away. Billing questions stay with Support; an idea
-// is still sent, as a feature request. Text that looks like a credential is never forwarded.
+// becomes a proposal awaiting the owner's approval. Text that looks like a credential is never forwarded.
 const OWNER_REPORT_CATEGORY = {command:"coach", guidance:"coach", wake:"coach", audio:"music", data:"workout", import:"workout", idea:"feature", other:"other"};
 async function queueOwnerReportRepair(body) {
   const privacy = require("./public/problem-report");
@@ -153,6 +153,8 @@ async function queueOwnerReportRepair(body) {
   const firstLine = text.split(/\n/)[0].slice(0, 100);
   const r = await REPAIR_PIPELINE.submitDeveloperIssue({
     jobId:"owner-app."+report.id, category, confirmed:true, priority:"high",
+    // An idea is a proposal, not a confirmed defect: it waits for the owner's approval in Owner Center.
+    ...(report.category === "idea" ? {kind:"improvement", acceptanceCriteria:[firstLine]} : {}),
     title:firstLine, description:text,
     nativeBuild:report.diagnostics?.nativeVersion, webBuild:report.diagnostics?.build,
   }, {autoDispatch:true});

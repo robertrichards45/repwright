@@ -51,7 +51,12 @@ test("owner app reports become repair jobs; customer and billing reports do not"
     const billing = await send(R.build({ category: "subscription", description: "Trial did not start" }), ownerKey);
     assert.equal(billing.repair?.queued, false);
 
-    const list = await jobs();
+    const idea = await send(R.build({ category: "idea", description: "Let me pin my favourite workouts to the top" }), ownerKey);
+    assert.equal(idea.repair?.queued, true);
+    assert.equal(idea.repair?.dispatched, false);
+    assert.equal(idea.repair?.state, "awaiting_owner_approval");
+
+    const list = (await jobs()).filter(j => j.kind !== "improvement");
     assert.equal(list.length, 1);
     assert.equal(list[0].feature, "coach");
     assert.match(list[0].label, /swap bench/);
@@ -61,7 +66,7 @@ test("owner app reports become repair jobs; customer and billing reports do not"
     await send(report, ownerKey);
     const again = await send(report, ownerKey);
     assert.equal(again.duplicate, true);
-    assert.equal((await jobs()).length, 2);
+    assert.equal((await jobs()).length, 3);
   } finally {
     child.kill();
   }
