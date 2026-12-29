@@ -988,6 +988,10 @@ html body #view .next-time .li > .btn{align-self:flex-start;min-height:44px}
 .myw-builder .myw-field{flex:1 1 0;min-width:0}
 .myw-builder .myw-field input{width:100%;min-height:44px;text-align:center}
 .myw-builder .myw-set .btn.ghost{min-width:44px;min-height:44px}
+.myw-builder .myw-set{transition:transform .15s ease-out;touch-action:pan-y}
+.myw-builder .myw-set .myw-del{color:#ef4450}
+.myw-builder .myw-set .myw-del:disabled{color:inherit;opacity:.35}
+.myw-builder .myw-set.myw-swiping{transition:none;box-shadow:inset -6px 0 0 #ef4450}
 .myw-builder .myw-rest{gap:6px;align-items:center}
 .myw-builder .myw-rest select{min-height:44px}
 .myw-builder .myw-add{min-height:52px}

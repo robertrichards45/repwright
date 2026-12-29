@@ -1052,7 +1052,8 @@ const ICON = {
   star:'<path d="M12 3.5l2.6 5.4 5.9.8-4.3 4.1 1 5.8L12 16.9l-5.2 2.7 1-5.8-4.3-4.1 5.9-.8z"/>',
   fuel:'<path d="M12 7c-3-3-8-1.5-8 4 0 5 4 9 6 9 1 0 1.3-.5 2-.5s1 .5 2 .5c2 0 6-4 6-9 0-5.5-5-7-8-4zM12 7c0-2 1-4 3-4"/>',
   coach:'<path d="M4 5h16v11H9l-5 4z"/><path d="M8 10h8M8 13h5"/>',
-  undo:'<path d="M9 7L4 12l5 5M4 12h11a5 5 0 0 1 0 10h-2"/>'
+  undo:'<path d="M9 7L4 12l5 5M4 12h11a5 5 0 0 1 0 10h-2"/>',
+  trash:'<path d="M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3"/>'
 };
 const ic = (k, sz = 22) => `<svg viewBox="0 0 24 24" width="${sz}" height="${sz}" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICON[k]}</svg>`;
 Object.assign(ICON, {
@@ -12116,7 +12117,7 @@ VIEWS.myworkout = () => {
     ${kind==="strength"?`<span class="myw-field"><input inputmode="decimal" data-wb="w" value="${esc(row.w)}" placeholder="${esc(units)}" aria-label="Weight for set ${ri+1} of ${esc(exOf(d.exercises[ei].exId).n)}" autocomplete="off"></span>
     <span class="mute" aria-hidden="true">×</span>`:""}
     <span class="myw-field"><input inputmode="numeric" data-wb="r" value="${esc(row.r)}" placeholder="${kind==="strength"?"reps":"min"}" aria-label="${kind==="strength"?"Reps":"Minutes"} for set ${ri+1} of ${esc(exOf(d.exercises[ei].exId).n)}" autocomplete="off"></span>
-    <button type="button" class="btn sm ghost" data-wb="delSet" aria-label="Remove set ${ri+1}" ${d.exercises[ei].rows.length<2?"disabled":""}><span aria-hidden="true">✕</span></button></div>`;
+    <button type="button" class="btn sm ghost myw-del" data-wb="delSet" aria-label="Remove set ${ri+1}" title="Remove set (or swipe it left)" ${d.exercises[ei].rows.length<2?"disabled":""}>${ic("trash",18)}</button></div>`;
   return `<div class="stack myw-builder">
     <a class="btn sm ghost" href="#workouts">${ic("chev",16)} Workouts</a>
     <h1>${exists?"Edit workout":"New workout"}</h1>
@@ -12148,6 +12149,39 @@ VIEWS.myworkout.after = () => {
   // Callers read the fields before changing rows; reading again here would copy a deleted row's values into the rows
   // that moved into its place (Codex P1 on #1301).
   const redraw=()=>{d.dirty=true;render();};
+  // Remove one set (the trash button or a swipe left, like Strong). The last set stays: removing the exercise does that.
+  // Undo puts the same set back where it was while this workout is still open.
+  const removeSet=(ei,ri)=>{
+    pullFields();
+    const rows=d.exercises[ei]?.rows; if(!rows||rows.length<2||!rows[ri])return;
+    const [gone]=rows.splice(ri,1), draft=d;
+    redraw();
+    toast(`Set ${ri+1} removed`,()=>{if(mywDraft!==draft||!draft.exercises.some(e=>e.rows===rows))return;
+      // Keep everything typed since the removal (sets, name, notes) before redrawing with the set back (Codex P2 on #1317).
+      const now=$(".myw-builder");if(now){const nm=$("#mywName",now),nt=$("#mywNote",now);if(nm)draft.name=nm.value;if(nt)draft.note=nt.value;
+        for(const inp of now.querySelectorAll(".myw-set input")){const el=inp.closest(".myw-set"),r=draft.exercises[+el.dataset.ei]?.rows[+el.dataset.ri];if(r)r[inp.dataset.wb]=inp.value.trim();}}
+      rows.splice(Math.min(ri,rows.length),0,gone);draft.dirty=true;render();});
+  };
+  let swipe=null;
+  root.addEventListener("touchstart",e=>{
+    const row=e.target.closest(".myw-set");
+    // Starting in a weight or reps box is typing or selecting text, not a swipe.
+    swipe=row&&e.touches.length===1&&!e.target.closest("input,select,button")?{row,x:e.touches[0].clientX,y:e.touches[0].clientY,dx:0,on:false}:null;
+  },{passive:true});
+  root.addEventListener("touchmove",e=>{
+    if(!swipe)return;
+    const dx=e.touches[0].clientX-swipe.x, dy=e.touches[0].clientY-swipe.y;
+    if(!swipe.on&&Math.abs(dy)>12&&Math.abs(dy)>Math.abs(dx)){swipe=null;return;}
+    if(Math.abs(dx)>12&&Math.abs(dx)>Math.abs(dy))swipe.on=true;
+    if(swipe.on){swipe.dx=Math.min(0,dx);swipe.row.style.transition="none";swipe.row.style.transform=`translateX(${swipe.dx}px)`;swipe.row.classList.toggle("myw-swiping",swipe.dx<-72);}
+  },{passive:true});
+  const endSwipe=()=>{
+    if(!swipe)return; const {row,dx,on}=swipe; swipe=null;
+    row.style.transition="";row.style.transform="";row.classList.remove("myw-swiping");
+    if(on&&dx<-72&&!row.querySelector('[data-wb="delSet"]')?.disabled)removeSet(+row.dataset.ei,+row.dataset.ri);
+  };
+  root.addEventListener("touchend",endSwipe,{passive:true});
+  root.addEventListener("touchcancel",()=>{if(swipe){swipe.row.style.transition="";swipe.row.style.transform="";swipe.row.classList.remove("myw-swiping");swipe=null;}},{passive:true});
   root.addEventListener("input",()=>{d.dirty=true;});
   root.addEventListener("change",e=>{const t=e.target;if(t.dataset?.wb==="rest"){const ei=+t.closest(".myw-ex").dataset.ei;d.exercises[ei].rest=Number(t.value);d.dirty=true;}});
   const persist=async()=>{
@@ -12169,7 +12203,7 @@ VIEWS.myworkout.after = () => {
     if(act==="up"||act==="down"){pullFields();const j=ei+(act==="up"?-1:1);if(j<0||j>=d.exercises.length)return;[d.exercises[ei],d.exercises[j]]=[d.exercises[j],d.exercises[ei]];d.dirty=true;return render();}
     if(act==="delEx"){pullFields();d.exercises.splice(ei,1);return redraw();}
     if(act==="addSet"){pullFields();const rows=d.exercises[ei].rows, prev=rows.filter(r=>r.t!=="w"&&(r.w||r.r)).at(-1)||rows.filter(r=>r.w||r.r).at(-1)||{};rows.push({t:"n",w:prev.w||"",r:prev.r||""});return redraw();}
-    if(act==="delSet"){pullFields();const rows=d.exercises[ei].rows;if(rows.length>1)rows.splice(ri,1);return redraw();}
+    if(act==="delSet")return removeSet(ei,ri);
     if(act==="kind"){pullFields();const r=d.exercises[ei].rows[ri];r.t=r.t==="w"?"n":"w";return redraw();}
     if(act==="save"){const id=await persist();if(id){toast(`Saved ${d.name.trim()}`);mywDraft=null;location.hash="#workouts";}return;}
     if(act==="saveStart"){const id=await persist();if(id){mywDraft=null;await startMyWorkout(id);}return;}
