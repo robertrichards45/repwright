@@ -38,7 +38,7 @@ Generated from `public/coach-capabilities.js` by `node test/coach-capabilities.t
 | Program | Make one week of the program a lighter deload week | yes | yes | yes | yes | tool:schedule | confirm | supported |
 | Program | Name the rest weekdays; the other weekdays become the training days from next week | yes | yes | yes | yes | tool:schedule | confirm | supported |
 | Program | Move every planned workout one or two days later or earlier from next week | yes | yes | yes | yes | tool:schedule | confirm | supported |
-| Program | Handle a missed workout (do it today or skip) | yes | yes | yes | — | tool:schedule | confirm | supported |
+| Program | Review a missed workout or schedule a missed exercise or session on an open day | yes | yes | yes | — | tool:schedule | confirm | supported |
 | History | Past workouts by date or exercise | yes | — | — | — | read:history | routine | supported |
 | History | Progress and bests for an exercise | yes | — | — | — | read:exercise | routine | supported |
 | History | Whole training history summarized for a personal strategy | yes | — | — | — | read:athlete_history | routine | supported |

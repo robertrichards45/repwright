@@ -56,7 +56,7 @@ test("on the server: talk stays on the everyday model, a plan turn is answered b
   try {
     const [{port}] = await once(child, "message", {signal:AbortSignal.timeout(8000)}), seen = []; child.on("message", m => seen.push(m));
     const ask = async (content, extra = {}) => { seen.length = 0; const r = await fetch(`http://127.0.0.1:${port}/api/ai`, {method:"POST", headers:{"Content-Type":"application/json", "x-rw-pass":"local-fixture", "x-rw-provider":"openai"},
-      body:JSON.stringify({task:"coach", system:"s", unifiedTools:true, messages:[{role:"user", content}], ...extra})}); assert.equal(r.status, 200); return r.json(); };
+      body:JSON.stringify({task:"coach", system:"s", unifiedTools:true, messages:[{role:"user", content}], ...extra})}); assert.equal(r.status, 200); const body = await r.json(); await new Promise(done => setTimeout(done, 60)); return body; };
     let a = await ask("how did I do"); assert.equal(a.text, "from gpt-6-luna"); assert.ok(!a.designer); assert.deepEqual(seen.map(s => [s.model, s.plan]), [["gpt-6-luna", false]]);
     a = await ask("PLAN please"); assert.equal(a.text, "from gpt-6.1-terra"); assert.equal(a.designer, true); assert.deepEqual(seen.map(s => [s.model, s.plan]), [["gpt-6-luna", false], ["gpt-6.1-terra", true]]);
     a = await ask("here is the data", {designer:true}); assert.deepEqual(seen.map(s => s.model), ["gpt-6.1-terra"]); assert.equal(a.designer, true);

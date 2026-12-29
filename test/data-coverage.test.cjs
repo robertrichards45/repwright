@@ -34,6 +34,7 @@ const LOCAL_STORAGE_OK = {
   "br-auto-update-v1": "automatic update attempt record for this install",
   "br-native-update-notice-v1": "whether this install already saw the iPhone app update notice",
   "br-barcode-cache-v1": "barcode lookups remembered on this device; looked up again when missing",
+  "rwSteps:": "per-account Apple Health steps opt-in, goal preference and alert state for this device (HealthKit permission is device-local; safe to set again on a new install)",
 };
 
 test("every saved key-value record is in the backup or documented as device-only", () => {

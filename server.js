@@ -502,13 +502,14 @@ async function aiTask(b, {designLeft = () => true, onDesign = () => {}} = {}) {
       // Plan design goes to the planning model when it's a different one: at once if this turn is already there (a
       // correction or the data it asked for), otherwise when the everyday model hands the turn over.
       const plan = Boolean(tools) && modelFor(PROVIDER, "coach-design") !== modelFor(PROVIDER, "dialogue") && designLeft();
-      const talk = said => completeAi("dialogue", {system:sys, messages:said, maxTokens, tools:plan ? DESIGNER.talkTools(tools) : tools}, 0, strong ? "dialogue-strong" : "dialogue");
-      const design = said => { onDesign(); return completeAi("coach-design", {system:sys, messages:said, maxTokens:9000, tools, timeoutMs:80000}); };
+      const talk = (said, using = tools) => completeAi("dialogue", {system:sys, messages:said, maxTokens, tools:plan ? DESIGNER.talkTools(using) : using}, 0, strong ? "dialogue-strong" : "dialogue");
+      const design = (said, using = tools) => { onDesign(); return completeAi("coach-design", {system:sys, messages:said, maxTokens:9000, tools:using, timeoutMs:80000}); };
       let asked = messages, designer = plan && b.designer === true, text = designer ? await design(asked) : await talk(asked), noted = "";
       if (tools && DESIGNER.onlyNoted(text)) {
         noted = text; asked = [...messages, {role:"assistant", content:text}, {role:"user", content:DESIGNER.ANSWER_THEM}];
         // Without the answer the note alone is still a reply, so a failure here never loses it.
-        text = await (designer ? design(asked) : talk(asked)).catch(() => "");
+        const rest = DESIGNER.withoutNotes(tools);
+        text = await (designer ? design(asked, rest) : talk(asked, rest)).catch(() => "");
       }
       if (plan && !designer && DESIGNER.wantsDesigner(text)) { designer = true; text = await design(asked); }
       if (noted) text = DESIGNER.withNote(noted, DESIGNER.onlyNoted(text) ? "" : text).trim();
@@ -695,6 +696,7 @@ const server = http.createServer(async (req, res) => {
           dailyLimit: requests.dailyLimit,
           providerConfigured: !!PROVIDER,
           aiPaused: requests.paused,
+          budgetStorageAvailable: budget.storageAvailable !== false,
           openSupportTickets,
           coverageLimited: true,
         });
@@ -714,6 +716,31 @@ const server = http.createServer(async (req, res) => {
       }
       if (p === "/api/owner/feedback" && req.method === "GET") {
         return send(res, 200, {enabled:FEEDBACK.enabled, items:FEEDBACK.list(q)}, undefined, noStore);
+      }
+      // A support ticket is private evidence, never an agent instruction. Only a
+      // separately authored owner reproduction can enter the normal dispatch queue.
+      if (p === "/api/owner/feedback/repair" && req.method === "POST") {
+        let body;
+        try { body = await readBody(req, 6000); } catch { return send(res, 400, {error:"Invalid repair request."}); }
+        const ticket = FEEDBACK.list({limit:500}).find(t=>t.receivedId && t.receivedId===body?.receipt);
+        if (!ticket) return send(res, 404, {error:"Report unavailable. Refresh Support."});
+        if (!["open","triaged"].includes(ticket.status) || ["idea","subscription"].includes(ticket.category))
+          return send(res, 409, {error:"This ticket is not open for software repair."});
+        const summary = typeof body.summary==="string" ? body.summary.trim() : "";
+        const privacy = require("./public/problem-report");
+        if (body.confirmed!==true || summary.length<12 || summary.length>800 || privacy.hasCredentialLikeText(summary) ||
+            privacy.redact(summary)!==summary || (ticket.description && summary.includes(ticket.description)))
+          return send(res, 400, {error:"Write a separate reproduction without customer text, contact details or credentials, then confirm."});
+        const jobId = "support."+ticket.receivedId;
+        const existing = REPAIR_PIPELINE.summary().jobs.find(j=>j.id===jobId);
+        if (existing) return send(res, 200, {ok:true, duplicate:true, jobId, state:existing.state}, undefined, noStore);
+        const category = {command:"coach",guidance:"coach",wake:"coach",audio:"music",data:"workout"}[ticket.category] || "other";
+        // Enqueue synchronously before any dispatch. Retrying this receipt must not
+        // dispatch twice, mark the ticket resolved or bypass the existing limits.
+        const r = await REPAIR_PIPELINE.submitDeveloperIssue({jobId, category, confirmed:true,
+          title:"Support defect in "+category+" · "+ticket.receivedId.slice(0,8), description:summary}, {autoDispatch:false});
+        if (!r.ok) return send(res, r.status || 500, {error:r.error}, undefined, noStore);
+        return send(res, 200, {ok:true, jobId, state:r.state, duplicate:r.duplicate}, undefined, noStore);
       }
       if (p === "/api/owner/feedback/status" && req.method === "POST") {
         let body; try { body = await readBody(req, 4000); } catch { return send(res, 400, {error:"Invalid request."}); }
@@ -810,18 +837,19 @@ const server = http.createServer(async (req, res) => {
       if (p === "/api/owner/automation" && req.method === "GET") {
         const requests = requestGate.status();
         const openSupportTickets = FEEDBACK.enabled ? FEEDBACK.list({ status: "open", limit: 500 }).length : 0;
+        const budget = budgetGuard.status();
         const opsStatus = evaluateOperations({
           dailyRequests: requests.dailyRequests,
           dailyLimit: requests.dailyLimit,
           providerConfigured: !!PROVIDER,
           aiPaused: requests.paused,
+          budgetStorageAvailable: budget.storageAvailable !== false,
           openSupportTickets,
           coverageLimited: true,
         });
         const pipe = REPAIR_PIPELINE.summary();
         const repairQueue = DIAG.repairQueue({ regressionRegistry: OWNER_AUTOMATION.getRegressionRegistry(), dispatchConfigured: pipe.dispatchConfigured });
         const summary = OWNER_AUTOMATION.buildPrioritySummary({ opsStatus, repairQueue, openSupportTickets });
-        const budget = budgetGuard.status();
         const c = pipe.counts || {};
         const executiveHealth = {
           overallHealth: (summary.launchStatus === "action_required" || (c.criticalActive || 0) > 0 || (c.reopened || 0) > 0 || (c.failed || 0) > 0)
@@ -839,7 +867,7 @@ const server = http.createServer(async (req, res) => {
           currentProductionVersion: CURRENT_REVISION ? `main+${CURRENT_REVISION}` : "local-dev",
           latestTestFlightBuild: process.env.RW_LATEST_TESTFLIGHT_BUILD || "1.5.1 (1001.24.1) — ASC",
           deploymentStatus: process.env.RAILWAY_ENVIRONMENT_NAME ? `railway:${process.env.RAILWAY_ENVIRONMENT_NAME}` : "local",
-          aiSpend: { monthlyUsd: budget.totalUsd || 0, globalCapUsd: budget.globalCapUsd || 0, paused: !!budget.paused },
+          aiSpend: { monthlyUsd: budget.totalUsd || 0, globalCapUsd: budget.globalCapUsd || 0, paused: !!budget.paused, storageAvailable: budget.storageAvailable !== false },
           repairSpend: { dailyUsd: pipe.dailyCostUsd || 0, monthlyUsd: pipe.monthlyCostUsd || 0, dailyCapUsd: pipe.limits?.dailyCostCeilingUsd || 5 },
           backupStatus: { exportEndpointReady: true, scheduledRailwayBackup: Boolean(process.env.RW_BACKUP_SCHEDULED === "1") },
           monitoringStatus: { blackBoxActive: true, diagnosticsActive: !!DIAG.enabled, autoTriageActive: !!DIAG.enabled },
@@ -905,11 +933,13 @@ const server = http.createServer(async (req, res) => {
         const requests = requestGate.status();
         const feedbackItems = FEEDBACK.enabled ? FEEDBACK.list({ limit: 200 }) : [];
         const openSupportTickets = feedbackItems.filter(f => f.status !== "resolved").length;
+        const budget = budgetGuard.status();
         const opsStatus = evaluateOperations({
           dailyRequests: requests.dailyRequests,
           dailyLimit: requests.dailyLimit,
           providerConfigured: !!PROVIDER,
           aiPaused: requests.paused,
+          budgetStorageAvailable: budget.storageAvailable !== false,
           openSupportTickets,
           coverageLimited: true,
         });
@@ -923,7 +953,7 @@ const server = http.createServer(async (req, res) => {
           customStart: q.start || null,
           customEnd: q.end || null,
           entitlementsSummary,
-          budgetStatus: budgetGuard.status(),
+          budgetStatus: budget,
           requestStatus: requests,
           opsStatus,
           repairPipeline: pipe,
@@ -943,14 +973,15 @@ const server = http.createServer(async (req, res) => {
         const requests = requestGate.status();
         const feedbackItems = FEEDBACK.enabled ? FEEDBACK.list({ limit: 200 }) : [];
         const openSupportTickets = feedbackItems.filter(f => f.status !== "resolved").length;
-        const opsStatus = evaluateOperations({ dailyRequests: requests.dailyRequests, dailyLimit: requests.dailyLimit, providerConfigured: !!PROVIDER, aiPaused: requests.paused, openSupportTickets, coverageLimited: true });
+        const budget = budgetGuard.status();
+        const opsStatus = evaluateOperations({ dailyRequests: requests.dailyRequests, dailyLimit: requests.dailyLimit, providerConfigured: !!PROVIDER, aiPaused: requests.paused, budgetStorageAvailable: budget.storageAvailable !== false, openSupportTickets, coverageLimited: true });
         const pipe = REPAIR_PIPELINE.summary();
         const repairQueue = DIAG.repairQueue({ regressionRegistry: OWNER_AUTOMATION.getRegressionRegistry(), dispatchConfigured: pipe.dispatchConfigured });
         const automationSummary = OWNER_AUTOMATION.buildPrioritySummary({ opsStatus, repairQueue, openSupportTickets });
         const cc = buildCommandCenterData({
           period: body?.period || "30d",
           entitlementsSummary: ENTITLEMENTS.listSummary(),
-          budgetStatus: budgetGuard.status(),
+          budgetStatus: budget,
           requestStatus: requests,
           opsStatus,
           repairPipeline: pipe,
@@ -1252,11 +1283,7 @@ const server = http.createServer(async (req, res) => {
         if (lease.code === "paused") return send(res, 503, {error:"AI is paused. Manual workouts and logging still work."});
         return send(res, 429, {error:lease.code === "daily" ? "This server has reached today's AI request limit. Manual workouts and logging still work." : "AI is busy on this server. Try again in a moment.",reason:lease.code === "daily" ? "server_daily_limit" : "server_concurrency"}, undefined, {"Retry-After":String(lease.retryAfter)});
       }
-      const budgetAccount = typeof MEMORY_STORE.getSessionAccount === "function" ? MEMORY_STORE.getSessionAccount(req.headers) : null;
-      const deviceSession = deviceAuthorized ? (/(?:^|;\s*)__Host-rw-ai-session=([^;]+)/.exec(String(req.headers.cookie || ""))?.[1] || "") : "";
-      const actor = budgetGuard.budgetActorId({accountId:budgetAccount?.id || tester?.accountId || "", testerId:tester?.id || "", deviceSession, passHeader, sharedKey:buildKeyMatches(passHeader), ip});
-      const operation = randomUUID();
-      // A spoken watch answer costs about two ordinary requests (see the watch-coach charge below): hold that much.
+      let actor, operation, reservation;
       const spokenWatch = p === "/api/watch-coach" && body?.speak === true;
       const perMinute = voiceMicrosPerMinute(process.env, LIVE_MODEL());
       let voiceCall = null;
@@ -1267,13 +1294,25 @@ const server = http.createServer(async (req, res) => {
           return send(res, 402, { error: voiceCall.error, reason: voiceCall.code, tier: voiceCall.tier, upgrade: true }, undefined, {"Cache-Control":"no-store"});
         }
       }
-      // What a paid plan promises, at the cost it is counted at, plus $5 for photos and spoken cues.
-      const plan = PLAN_LIMITS_MOD.policyFor(planTier);
-      const minAccountCap = planEnforced && planTier !== "free"
-        ? plan.coachMessagesPerMonth * budgetGuard.defaultEstimate + voiceCost(plan.liveVoiceMinutesPerMonth * 60, perMinute) + 5_000_000 : 0;
-      const reservation = await budgetGuard.begin({ actor, operation, minAccountCap,
-        ...(spokenWatch ? {estimate:budgetGuard.defaultEstimate * 2} : voiceCall ? {estimate:voiceCost(voiceCall.seconds, perMinute)} : {}) })
-        .catch(error => { if (voiceCall) VOICE_METER.cancel(voiceCall.id); lease.release(); throw error; });
+      try {
+        const budgetAccount = typeof MEMORY_STORE.getSessionAccount === "function" ? MEMORY_STORE.getSessionAccount(req.headers) : null;
+        const deviceSession = deviceAuthorized ? (/(?:^|;\s*)__Host-rw-ai-session=([^;]+)/.exec(String(req.headers.cookie || ""))?.[1] || "") : "";
+        actor = budgetGuard.budgetActorId({accountId:budgetAccount?.id || tester?.accountId || "", testerId:tester?.id || "", deviceSession, passHeader, sharedKey:buildKeyMatches(passHeader), ip});
+        operation = randomUUID();
+        // What a paid plan promises, at the cost it is counted at, plus $5 for photos and spoken cues.
+        const plan = PLAN_LIMITS_MOD.policyFor(planTier);
+        const minAccountCap = planEnforced && planTier !== "free"
+          ? plan.coachMessagesPerMonth * budgetGuard.defaultEstimate + voiceCost(plan.liveVoiceMinutesPerMonth * 60, perMinute) + 5_000_000 : 0;
+        // A spoken watch answer costs about two ordinary requests: hold that much.
+        reservation = await budgetGuard.begin({ actor, operation, minAccountCap,
+          ...(spokenWatch ? {estimate:budgetGuard.defaultEstimate * 2} : voiceCall ? {estimate:voiceCost(voiceCall.seconds, perMinute)} : {}) });
+      } catch {
+        // Damaged or unreachable spending storage refuses AI instead of resetting allowances (#1244).
+        if (voiceCall) VOICE_METER.cancel(voiceCall.id);
+        lease.release();
+        console.warn("AI request refused: budget storage unavailable.");
+        return send(res,503,{error:"AI spending protection is temporarily unavailable. Manual workouts and logging still work.",reason:"budget_storage_unavailable"},undefined,{"Retry-After":"60","Cache-Control":"no-store"});
+      }
       if (reservation.status !== "admitted") {
         if (voiceCall) VOICE_METER.cancel(voiceCall.id);
         lease.release();

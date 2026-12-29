@@ -34,6 +34,7 @@ const wordsIn = text => String(text || "").replace(/```[\s\S]*?```/g, "").trim()
 const onlyNoted = text => { const calls = callsIn(text); return calls.length > 0 && !wordsIn(text) && calls.every(c => toolOf(c) === "memory"); };
 const ANSWER_THEM = "APP NOTE (not from the athlete): the note is kept. Now answer what they said, in words, as their coach. If they only asked you to remember something, confirm it in one short sentence. Don't save the note again.";
 const withNote = (noted, answer) => `${answer}\n${String(noted).match(/```[\s\S]*?```/g)?.join("\n") || ""}`;
+const withoutNotes = tools => tools.filter(t => toolOf(t) !== "memory");
 const talkTools = tools => [...tools.filter(t => !DESIGN_TOOLS.has(toolOf(t))), HANDOFF];
 
-module.exports = {HANDOFF, callsIn, isDesign, wantsDesigner, talkTools, onlyNoted, withNote, ANSWER_THEM};
+module.exports = {HANDOFF, callsIn, isDesign, wantsDesigner, talkTools, onlyNoted, withNote, withoutNotes, ANSWER_THEM};

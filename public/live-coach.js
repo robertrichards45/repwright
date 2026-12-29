@@ -1235,10 +1235,12 @@ window.RWLiveCoach = (() => {
         else if(data.name==="beyondrep_latest_set"&&setCapture?.latest&&args&&typeof args==="object"&&!Array.isArray(args)&&Object.keys(args).length===0)result=await setCapture.latest();
         else if(onUnifiedTool&&/^beyondrep_[a-z_]+$/.test(data.name)&&!["beyondrep_change","beyondrep_confirm","beyondrep_command"].includes(data.name)){
           result=await onUnifiedTool(data.name,args||{},{voice:true,...await agreedTalk(args),heard:data.name==="beyondrep_set"?await heardWords():""});
-          // Screen-owned flows like beyondrep_problem_report are submitted/closed in the report sheet rather than via beyondrep_confirm, so never lock the voice tool queue on them.
-          if(valid()&&result?.pending&&data.name!=="beyondrep_problem_report"&&result?.screenOwned!==true){current.proposalSource=source;current.pendingToolReview=true;}
-          else if(valid()&&result?.saved===true)current.pendingToolReview=false;
-          if(valid()&&result?.unfinished?.length)current.unfinished={calls:result.unfinished,at:Date.now()};
+          if(valid()){
+            // Screen-owned flows like beyondrep_problem_report are submitted/closed in the report sheet rather than via beyondrep_confirm, so never lock the voice tool queue on them.
+            if(result?.pending===true&&data.name!=="beyondrep_problem_report"&&result?.screenOwned!==true){current.pendingToolReview=true;if(source)current.proposalSource=source;}
+            else if(result?.saved===true&&current.pendingToolReview)current.pendingToolReview=false;
+            if(result?.unfinished?.length)current.unfinished={calls:result.unfinished,at:Date.now()};
+          }
         }
         else if(changeTurn&&["beyondrep_change","beyondrep_confirm"].includes(data.name)&&words.trim()){
           const confirming=data.name==="beyondrep_confirm";

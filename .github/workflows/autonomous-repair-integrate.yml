@@ -41,10 +41,13 @@ jobs:
           ISSUE_NUMBER=$(jq -r '.issue_number' "$manifest")
           SOURCE_SHA=$(jq -r '.source_sha' "$manifest")
           SOURCE_REPOSITORY=$(jq -r '.source_repository' "$manifest")
-          printf 'BRANCH=%s\nJOB_ID=%s\nCODE=%s\nISSUE_NUMBER=%s\nSOURCE_SHA=%s\nSOURCE_REPOSITORY=%s\n' "$BRANCH" "$JOB_ID" "$CODE" "$ISSUE_NUMBER" "$SOURCE_SHA" "$SOURCE_REPOSITORY" >> "$GITHUB_ENV"
-          echo "branch=$BRANCH" >> "$GITHUB_OUTPUT"
+          VERIFIED_SHA=$(jq -r '.verified_sha' "$manifest")
+          test "$(jq -r '.source_run_id' "$manifest")" = "$SOURCE_RUN_ID"
           test "$SOURCE_REPOSITORY" = "$GITHUB_REPOSITORY"
           if ! [[ "$BRANCH" =~ ^[a-zA-Z0-9._/-]{1,120}$ ]]; then echo "unsafe repair branch" >&2; exit 1; fi
+          test "$BRANCH" != main
+          git check-ref-format "refs/heads/$BRANCH"
+          if ! [[ "$VERIFIED_SHA" =~ ^[0-9a-f]{40}$ ]]; then echo "invalid verified commit" >&2; exit 1; fi
           if ! [[ "$JOB_ID" =~ ^[a-zA-Z0-9._:#|-]{1,128}$ ]]; then echo "unsafe repair job id" >&2; exit 1; fi
           if ! [[ "$SOURCE_RUN_ID" =~ ^[0-9]+$ ]]; then echo "missing source run" >&2; exit 1; fi
           if ! [[ "$SOURCE_SHA" =~ ^[0-9a-f]{40}$ ]]; then echo "missing or invalid source commit" >&2; exit 1; fi
@@ -52,6 +55,10 @@ jobs:
           test "$(jq -r '.name' <<<"$run")" = "Autonomous Repair Live"
           test "$(jq -r '.conclusion' <<<"$run")" = "success"
           test "$(jq -r '.head_sha' <<<"$run")" = "$SOURCE_SHA"
+          if ! [[ "$CODE" =~ ^[a-zA-Z0-9._:#|-]{1,128}$ ]]; then echo "unsafe issue code" >&2; exit 1; fi
+          if ! [[ "$ISSUE_NUMBER" =~ ^(|null|0|[1-9][0-9]*)$ ]]; then echo "unsafe issue number" >&2; exit 1; fi
+          printf 'BRANCH=%s\nJOB_ID=%s\nCODE=%s\nISSUE_NUMBER=%s\nSOURCE_SHA=%s\nSOURCE_REPOSITORY=%s\nVERIFIED_SHA=%s\n' "$BRANCH" "$JOB_ID" "$CODE" "$ISSUE_NUMBER" "$SOURCE_SHA" "$SOURCE_REPOSITORY" "$VERIFIED_SHA" >> "$GITHUB_ENV"
+          echo "branch=$BRANCH" >> "$GITHUB_OUTPUT"
       - name: Require protected main branch before integration
         env:
           # GITHUB_TOKEN cannot read branch-protection administration. An
@@ -64,7 +71,7 @@ jobs:
             echo "main branch protection is not configured; refusing autonomous repair integration" >&2
             exit 1
           fi
-          jq -e '.required_status_checks != null' "$protection" >/dev/null
+          jq -e '.required_status_checks.strict == true and ([.required_status_checks.contexts[]?, .required_status_checks.checks[]?.context] | unique | (index("acceptance") != null and index("webkit") != null and index("Natural Language Architecture Compliance") != null))' "$protection" >/dev/null
       - name: Checkout the verified repair branch
         uses: actions/checkout@v4
         with:
@@ -73,8 +80,8 @@ jobs:
           persist-credentials: true
       - name: Confirm branch is still based on current main
         run: |
-          test "$(git rev-parse HEAD)" = "$SOURCE_SHA"
-          git fetch origin main --depth=1
+          test "$(git rev-parse HEAD)" = "$VERIFIED_SHA"
+          git fetch origin main
           if ! git merge-base --is-ancestor origin/main HEAD; then
             echo "verified repair branch is stale or diverged from main; refusing integration" >&2
             exit 1
@@ -92,16 +99,19 @@ jobs:
           fi
           echo "url=$url" >> "$GITHUB_OUTPUT"
       - name: Wait for all pull request checks
+        timeout-minutes: 30
         env:
           GH_TOKEN: ${{ github.token }}
           PR_URL: ${{ steps.pr.outputs.url }}
         run: gh pr checks "$PR_URL" --repo "$GITHUB_REPOSITORY" --watch --fail-fast
-      - name: Enable protected auto-merge without self-approval
+      - name: Merge exact verified PR head without self-approval
         env:
           GH_TOKEN: ${{ github.token }}
           PR_URL: ${{ steps.pr.outputs.url }}
-        run: gh pr merge "$PR_URL" --repo "$GITHUB_REPOSITORY" --auto --squash --delete-branch
-      - name: Reconcile merge and close linked issue only after merge
+        run: |
+          test "$(gh pr view "$PR_URL" --repo "$GITHUB_REPOSITORY" --json headRefOid --jq .headRefOid)" = "$VERIFIED_SHA"
+          gh pr merge "$PR_URL" --repo "$GITHUB_REPOSITORY" --match-head-commit "$VERIFIED_SHA" --squash --delete-branch
+      - name: Report protected merge pending production reconciliation
         env:
           GH_TOKEN: ${{ github.token }}
           PR_URL: ${{ steps.pr.outputs.url }}
@@ -110,8 +120,7 @@ jobs:
             state=$(gh pr view "$PR_URL" --repo "$GITHUB_REPOSITORY" --json state,mergedAt --jq '.state+"|"+(.mergedAt//"")')
             if [[ "$state" == MERGED\|* ]]; then
               if [[ "$ISSUE_NUMBER" =~ ^[1-9][0-9]*$ ]]; then
-                gh issue close "$ISSUE_NUMBER" --repo "$GITHUB_REPOSITORY" --comment "Verified autonomous repair for $CODE merged after protected checks and independent evaluation. Future recurrence will reopen a new finding."
-                gh issue edit "$ISSUE_NUMBER" --repo "$GITHUB_REPOSITORY" --remove-label autonomous-repair-failed || true
+                gh issue comment "$ISSUE_NUMBER" --repo "$GITHUB_REPOSITORY" --body "Verified autonomous repair for $CODE merged after protected checks and independent evaluation. Production deployment and recurrence verification remain required before closing this issue."
               fi
               exit 0
             fi
