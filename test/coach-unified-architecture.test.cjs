@@ -16,7 +16,7 @@ test("Unified Coach Tool Registry validates all user-facing domains and blocks u
   assert.deepEqual(
     U.UNIFIED_REALTIME_TOOLS.map(t => t.name),
     [
-      "beyondrep_read", "beyondrep_my_workouts", "beyondrep_timer", "beyondrep_workout", "beyondrep_navigate",
+      "beyondrep_read", "beyondrep_review", "beyondrep_my_workouts", "beyondrep_timer", "beyondrep_workout", "beyondrep_navigate",
       "beyondrep_music", "beyondrep_memory", "beyondrep_hydration", "beyondrep_reminders",
       "beyondrep_gym", "beyondrep_autonomy", "beyondrep_body", "beyondrep_workout_edit", "beyondrep_program_build",
       "beyondrep_schedule", "beyondrep_plan_edit", "beyondrep_set", "beyondrep_nutrition", "beyondrep_profile", "beyondrep_owner_dev", "beyondrep_problem_report", "beyondrep_batch",
