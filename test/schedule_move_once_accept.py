@@ -22,7 +22,7 @@ async def main():
               await RWDB.put('programs',id,p);
             }
             const s=(await RWDB.get('kv','state'))||window.__rw.state.S;
-            await RWDB.put('kv','state',{...s,activeProgramId:'schedule-a',startDate:'2026-12-07'});
+            await RWDB.put('kv','state',{...s,activeProgramId:'schedule-a',startDate:'2026-12-07',settings:{...s.settings,dashboardLayout:{order:[],hidden:[]}}});
         }""")
         await page.reload()
         preview=page.locator('details[aria-label="Optional warm-up and cool-down preview"]')

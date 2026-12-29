@@ -31,7 +31,7 @@ async def main():
         await page.evaluate("()=>{const d=document.querySelector('#rwBuildCustomize');if(!d.open)d.querySelector('summary').click()}")
         await page.locator("#rwBuildHistory").fill("Squatting twice a week for a year.")
         before_plans = await page.evaluate("async()=>JSON.stringify(await RWDB.all('programs'))")
-        await page.get_by_role("button", name="Design with Coach", exact=True).click()
+        await page.wait_for_function("()=>{const d=document.querySelector('#rwBuildCustomize');if(d)d.open=true;return !!d}"); await page.locator(".builder-build [data-premium=buildAI]").first.click()
         await expect(page.locator("[data-build-status]")).to_contain_text("can take up to a minute")
         assert await page.locator("[data-premium=buildRules]").first.is_disabled(), "other build buttons wait"
         await page.locator("[data-premium=buildAI]").first.dispatch_event("click")  # a second press during the wait is ignored

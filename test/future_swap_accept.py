@@ -19,7 +19,7 @@ async def swap_first(page):
     await page.goto(BASE + "/#train"); await page.wait_for_timeout(300)
     rows = await page.evaluate("()=>window.__rw.state.ACTIVE.exercises.filter(e=>e.kind==='strength').map(e=>({uid:e.uid, exId:e.exId, name:e.name}))")
     for first in rows:
-        await page.locator(f"#ex-{first['uid']} [data-act=swapEx]").click()
+        await page.evaluate("async()=>{document.querySelectorAll('.train-more,.phase-fold').forEach(d=>d.open=true);for(let i=0;i<40;i++){const b=document.querySelector('.exc-fold[aria-expanded=false]');if(!b)break;b.click();await new Promise(r=>setTimeout(r,30));}}"); await page.locator(f"#ex-{first['uid']} [data-act=exMenu]").click(); await page.locator("#sheet [data-act=swapEx]").click()
         await page.wait_for_timeout(300)
         if await page.locator("#pickList [data-pick]").count():
             await page.locator("#pickList [data-pick]").first.click()

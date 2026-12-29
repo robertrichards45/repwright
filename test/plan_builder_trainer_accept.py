@@ -68,6 +68,7 @@ async def main():
 
         # 4 Coach unavailable: the phone builds it and says so
         calls.clear(); mode["fail"] = True; await page.goto(BASE+"/#today"); await page.goto(BASE+"/#build")
+        if await page.locator("#rwBuildCustomize[open]").count(): await page.locator("#rwBuildCustomize>summary").click()
         await page.get_by_role("button", name="Build my program", exact=True).click()
         await expect(page.locator(".toast")).to_contain_text("your phone built it", timeout=30000); await expect(preview).to_be_visible()
         assert calls, "Coach was asked first"

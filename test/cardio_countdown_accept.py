@@ -271,7 +271,7 @@ async def pending_cardio_chime_ownership(browser):
     await seed("natural-completion")
     await observe_peer_chime_off(page)
     settings=await ctx.new_page()
-    await settings.goto(BASE+"/#settings")
+    await settings.goto(BASE+"/#settings/all")
     await settings.get_by_label("Timer chimes",exact=True).uncheck()
     await settings.wait_for_function("async()=> (await RWDB.get('kv','state')).settings.sound===false")
     await page.wait_for_function("()=>window.fixtureObservedChimeOff===true")
@@ -463,7 +463,7 @@ async def wake_handoff_at_final_recovery(browser, *, peer_sound=None):
         # Keep this document before the deadline so it cannot race the actual
         # timer owner's write while we change the real persisted checkbox.
         await settings.add_init_script(f"Date.now=()=>{deadline-9000};")
-        await settings.goto(BASE+"/#settings")
+        await settings.goto(BASE+"/#settings/all")
         sound=settings.get_by_label("Timer chimes",exact=True)
         await expect(sound).to_be_checked()
         if peer_sound=="unrelated":
@@ -487,7 +487,7 @@ async def wake_handoff_at_final_recovery(browser, *, peer_sound=None):
         await expect(panel).to_be_visible()
         if peer_sound in ("local-reenable","local-stale"):
             await panel.get_by_role("button",name="Close",exact=True).click()
-            await page.goto(BASE+"/#settings")
+            await page.goto(BASE+"/#settings/all")
             local_sound=page.get_by_label("Timer chimes",exact=True)
             await local_sound.uncheck()
             await page.wait_for_function("async()=> (await RWDB.get('kv','state')).settings.sound===false")
@@ -627,14 +627,14 @@ window.SpeechSynthesisUtterance=class { constructor(text){this.text=text;} };
       if selected_ai else ""))
     page=await ctx.new_page()
     await page.clock.install()
-    await page.goto(BASE+"/#settings")
+    await page.goto(BASE+"/#settings/all")
     await page.wait_for_function("()=>window.__rw?.state.S")
     cases=(("selected AI: both off",False,False,False),("selected AI: fallback only",True,False,False),
            ("selected AI: routine only",False,True,False),("selected AI: both on",True,True,True),
            ("selected AI: network voice only",True,True,False)) if selected_ai else (
            ("On demand",False,False,False),("Quiet",False,False,False))
     for mode,fallback,routine,expect_speech in cases:
-        await page.goto(BASE+"/#settings")
+        await page.goto(BASE+"/#settings/all")
         if not selected_ai:
             await page.get_by_role("radiogroup",name="Coach mode").get_by_role("radio",name=mode,exact=True).click()
             await page.wait_for_function("async()=> (await RWDB.get('kv','state'))?.settings.guideQuiet===true")
@@ -779,7 +779,7 @@ async def spoken_steady_early_stop(browser, *, refusal=None, request="stop the c
           target:{sets:1,reps:'10 min',rest:0},sets:[{id:'review-first',t:'n',done:false,hr:'137',dist:'1.2 mi'}]}]});
     }""",refusal)
     await page.reload()
-    await page.get_by_role("button",name="Guided Coach",exact=True).click()
+    await page.wait_for_function("()=>{const d=document.querySelector('.train-more');if(d)d.open=true;return !!d}"); await page.get_by_role("button",name="Guided Coach options",exact=True).click()
     await page.get_by_label("Speak workout cues",exact=True).check()
     await page.locator("#guideConfirmationMic").check()
     await page.get_by_role("button",name="Start guided workout",exact=True).click()
@@ -942,7 +942,7 @@ async def spoken_interval_early_stop(browser, phase, *, refusal=None, clock_cycl
       }]));
     }""",{"phase":phase,"refusal":refusal})
     await page.reload()
-    await page.get_by_role("button",name="Guided Coach",exact=True).click()
+    await page.wait_for_function("()=>{const d=document.querySelector('.train-more');if(d)d.open=true;return !!d}"); await page.get_by_role("button",name="Guided Coach options",exact=True).click()
     await page.get_by_label("Speak workout cues",exact=True).check()
     await page.locator("#guideConfirmationMic").check()
     await page.get_by_role("button",name="Start guided workout",exact=True).click()
@@ -1157,7 +1157,7 @@ async def successive_spoken_interval_readings(browser, *, refuse=False, prior_re
           target:{sets:prior?3:2,reps:'30 s hard',rest:60},sets:[{id:'review-first',t:'n'},{id:'review-next',t:'n'},...(prior?[{id:'review-third',t:'n'}]:[])]}]});
     }""",[bool(prior_review or finished_review=="stopped"),current_review,return_bpm in ("native-music","native-quiet","native-quiet-expired")])
     await page.reload()
-    await page.get_by_role("button",name="Guided Coach",exact=True).click()
+    await page.wait_for_function("()=>{const d=document.querySelector('.train-more');if(d)d.open=true;return !!d}"); await page.get_by_role("button",name="Guided Coach options",exact=True).click()
     await page.get_by_label("Ask for my heart rate during cardio",exact=True).check()
     await page.get_by_label("Speak workout cues",exact=True).check()
     await page.locator("#guideConfirmationMic").check()
@@ -1866,7 +1866,7 @@ async def failed_spoken_interval_reading(browser, *, interrupted_write=False, pa
           target:{sets:2,reps:'30 s hard',rest:60},sets:[{id:'review-first',t:'n'},{id:'review-next',t:'n'}]}]});
     }""")
     await page.reload()
-    await page.get_by_role("button",name="Guided Coach",exact=True).click()
+    await page.wait_for_function("()=>{const d=document.querySelector('.train-more');if(d)d.open=true;return !!d}"); await page.get_by_role("button",name="Guided Coach options",exact=True).click()
     await page.get_by_label("Ask for my heart rate during cardio",exact=True).check()
     await page.get_by_label("Speak workout cues",exact=True).uncheck()
     await page.get_by_role("button",name="Start guided workout",exact=True).click()
@@ -2040,7 +2040,7 @@ async def spoken_terminal_interval_next(browser, mode="normal", *, steady=False)
           exId:bike.exId,sets:['round'],index:0,phase:steady?'work':'recovery',...(steady?{steady:true}:{}),end:now+24000}});
     }""",[mode,steady])
     await page.reload()
-    await page.get_by_role("button",name="Guided Coach",exact=True).click()
+    await page.wait_for_function("()=>{const d=document.querySelector('.train-more');if(d)d.open=true;return !!d}"); await page.get_by_role("button",name="Guided Coach options",exact=True).click()
     await page.locator("#guideSpoken").check()
     await page.locator("#guideEffort").set_checked(mode=="effort-priority")
     await page.get_by_label("Ask for my heart rate during cardio",exact=True).set_checked(mode=="hr-priority")
@@ -2234,7 +2234,7 @@ async def manual_interval_continuity(browser,guided=False):
     }""")
     await page.reload()
     if guided:
-        await page.get_by_role("button",name="Guided Coach",exact=True).click()
+        await page.wait_for_function("()=>{const d=document.querySelector('.train-more');if(d)d.open=true;return !!d}"); await page.get_by_role("button",name="Guided Coach options",exact=True).click()
         await page.get_by_label("Ask for my heart rate during cardio",exact=True).check()
         await page.get_by_label("Speak workout cues",exact=True).uncheck()
         await page.get_by_role("button",name="Start guided workout",exact=True).click()
@@ -2339,7 +2339,7 @@ async def main():
         assert (await page.evaluate("()=>window.cardioTones"))[:3]==[880,520,880]
 
         # Switching the countdown off in Settings silences it; the choice persists.
-        await page.goto(BASE + "/#settings"); await page.clock.run_for(300)
+        await page.goto(BASE + "/#settings/all"); await page.clock.run_for(300)
         box = page.get_by_label("Count down the last 3 seconds of cardio intervals out loud")
         await box.uncheck(); await page.clock.run_for(300)
         await page.goto(BASE + "/#train"); await page.clock.run_for(300)
@@ -2405,7 +2405,7 @@ async def main():
         }""")
         await page.goto(BASE + "/#progress")
         await page.reload(); await page.clock.run_for(700)
-        graph=page.get_by_role("region",name="Machine distance history")
+        await page.wait_for_function("()=>{const d=document.querySelector('.progress-more');if(d)d.open=true;return !!d}"); graph=page.get_by_role("region",name="Machine distance history")
         choice=graph.get_by_label("Machine and distance unit")
         await expect(choice.locator("option")).to_have_count(2)
         await choice.select_option(label="Spin bike — intervals · mi")
@@ -2514,7 +2514,7 @@ async def main():
         }""")
         await page.reload()
         assert not await page.evaluate("()=>!!window.RW_NATIVE?.guidedCoach")
-        await page.get_by_role("button",name="Guided Coach",exact=True).click()
+        await page.wait_for_function("()=>{const d=document.querySelector('.train-more');if(d)d.open=true;return !!d}"); await page.get_by_role("button",name="Guided Coach options",exact=True).click()
         await page.get_by_label("Ask for my heart rate during cardio",exact=True).check()
         await page.get_by_label("Speak workout cues",exact=True).uncheck()
         await page.get_by_role("button",name="Start guided workout",exact=True).click()

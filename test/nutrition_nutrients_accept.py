@@ -34,14 +34,14 @@ async def main():
 
         # Default: exactly as before, on the screen and in manual entry.
         await expect(totals).to_have_text("Fiber 8 g all foodsSodium 120 mg all foods")
-        await page.locator("[data-act=manualFood]").first.click()
+        await page.wait_for_function("()=>{const d=document.querySelector('.fuel-more');if(d)d.open=true;return !!d}"); await page.locator("[data-act=manualFood]").first.click()
         await expect(page.locator("#mf_fat")).to_be_visible()
         await expect(page.locator("#mf_potassium, #mf_fiber")).to_have_count(0)
         await page.keyboard.press("Escape"); await page.reload()
         ok("the default view and manual entry are unchanged")
 
         # Pick potassium: saved, shown, and honest about foods that don't list it.
-        async def customize(): await page.get_by_role("button", name="Customize", exact=True).click()
+        async def customize(): await page.wait_for_function("()=>{const d=document.querySelector('.fuel-more');if(d)d.open=true;return !!d}"); await page.get_by_role("button", name="Customize", exact=True).click()
         await customize()
         await expect(page.get_by_label("Fiber (g)", exact=True)).to_be_checked()
         await expect(page.get_by_label("Potassium (mg)", exact=True)).not_to_be_checked()
@@ -63,7 +63,7 @@ async def main():
         ok("an estimated banana adds 422 mg and says 1 of 2 foods list it")
 
         # Typed by hand, then corrected.
-        await page.locator("[data-act=manualFood]").first.click()
+        await page.wait_for_function("()=>{const d=document.querySelector('.fuel-more');if(d)d.open=true;return !!d}"); await page.locator("[data-act=manualFood]").first.click()
         await page.locator("#mf_name").fill("Coconut water"); await page.locator("#mf_cal").fill("45")
         await page.locator("#mf_potassium").fill("99999"); await page.locator("[data-act=saveManual]").click()
         assert len(await meals()) == 2, "an impossible amount isn't saved"

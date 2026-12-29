@@ -26,6 +26,10 @@ async def open_repairs(pg, base):
     tab = pg.locator('[data-oc-tab="repairs"]').first
     await expect(tab).to_be_visible(timeout=15000)
     await tab.click()
+    # The plain Repairs screen comes first; developer tools sit under "Technical details".
+    await expect(pg.locator("#ownerRepairsPlain")).to_be_visible(timeout=10000)
+    tech = pg.locator("#ownerRepairTechnical")
+    if not await tech.evaluate("d=>d.open"): await tech.locator(":scope > summary").click()
     await expect(pg.locator("#ownerGhCheckStatus")).to_be_attached(timeout=10000)
 
 async def main():
@@ -45,6 +49,11 @@ async def main():
             await pg.goto(base + "/#today"); await pg.wait_for_function("()=>!!window.__rw?.state.S")
             await pg.evaluate("""async()=>{const s=window.__rw.state.S;Object.assign(s,{imported:true,welcomeDismissed:true});await RWDB.put('kv','state',s);}""")
             await open_repairs(pg, base)
+            # 0. Reporting from the plain screen puts the problem on the list in plain words.
+            await pg.locator("#ownerQuickDesc").fill("Timer kept running after I finished the set")
+            await pg.locator("#ownerQuickSubmit").click()
+            await expect(pg.locator("#ownerRepairsPlain")).to_contain_text("Timer kept running after I finished the set", timeout=15000)
+            check(await pg.locator("#ownerRepairTechnical").evaluate("d=>d.open"), "Technical details stays open after a refresh")
             status = pg.locator("#ownerGhCheckStatus")
             btn = lambda: pg.locator('[data-act="ownerGitHubMaintenance"]')
 

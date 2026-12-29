@@ -32,7 +32,7 @@ async def main():
             await a.get_by_role("button", name="Add exercise", exact=True).click()
             await a.locator("#pickSafe").uncheck(); await a.locator("#pickQ").fill(name)
             await a.locator(f'#pickList [data-pick="{slug}"]').first.click(); await a.wait_for_timeout(150)
-            card=a.locator(".exc").filter(has=a.get_by_role("button",name=name,exact=True))
+            await a.evaluate("async()=>{document.querySelectorAll('.train-more,.phase-fold').forEach(d=>d.open=true);for(let i=0;i<40;i++){const b=document.querySelector('.exc-fold[aria-expanded=false]');if(!b)break;b.click();await new Promise(r=>setTimeout(r,30));}}"); card=a.locator(".exc").filter(has=a.get_by_role("button",name=name,exact=True))
             for _ in range(2 if slug=="barbell-bench-press" else 1):
                 await card.get_by_role("button",name="Add set",exact=True).click()
         await b.wait_for_timeout(500)
@@ -130,7 +130,7 @@ async def main():
         await log(a,0,0,"60","9")
         # Saving a whole-workout note must not overwrite a simultaneous set
         # update or force the athlete to discard what they were typing.
-        await a.get_by_role("button",name="Workout notes",exact=True).click()
+        await a.wait_for_function("()=>{const d=document.querySelector('.train-more');if(d)d.open=true;return !!d}"); await a.get_by_role("button",name="Workout notes",exact=True).click()
         note_form=a.locator("#workoutNotesForm")
         note=note_form.locator("textarea")
         await note.fill("Warm-up felt smooth")

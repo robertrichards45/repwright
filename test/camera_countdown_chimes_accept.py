@@ -106,7 +106,7 @@ async def main():
         }""")
         assert await page.evaluate("()=>cameraChimes")==[880], "a canceled photo cannot play an already pending deadline tone"
         assert await page.evaluate("()=>RWDB.all('progressPhotos')")==[]
-        await page.goto(BASE+"/#settings")
+        await page.goto(BASE+"/#settings/all")
         mute=page.get_by_label("Timer chimes",exact=True)
         await expect(mute).to_be_checked()
         await mute.uncheck()
@@ -120,7 +120,7 @@ async def main():
         await expect(dialog.get_by_text("Photo captured. Save it or cancel.")).to_be_visible()
         assert await page.evaluate("window.cameraChimes")==[880]
         await dialog.get_by_role("button",name="Cancel",exact=True).click()
-        await page.goto(BASE+"/#settings")
+        await page.goto(BASE+"/#settings/all")
         await mute.check()
         await page.wait_for_function("async()=>(await RWDB.get('kv','state'))?.settings?.sound===true")
         await page.evaluate("()=>location.hash='camera'")

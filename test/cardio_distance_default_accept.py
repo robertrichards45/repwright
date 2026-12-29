@@ -12,7 +12,7 @@ async def main():
         page=await ctx.new_page()
         errors=[]
         page.on("pageerror",lambda e:errors.append(str(e)))
-        await page.goto(BASE+"/#settings")
+        await page.goto(BASE+"/#settings/all")
         default=page.get_by_label("Default cardio machine distance unit")
         await expect(default).to_have_value("")
         await default.select_option("km")
@@ -35,7 +35,7 @@ async def main():
         workout=await page.evaluate("()=>RWDB.get('kv','active')")
         assert workout["exercises"][0]["distanceUnit"]=="km"
         assert "distanceUnit" not in workout["exercises"][1]
-        await page.goto(BASE+"/#settings")
+        await page.goto(BASE+"/#settings/all")
         await default.select_option("m")
         await page.wait_for_function("""async()=> (await RWDB.get('kv','state'))?.settings?.cardioDistanceDefault==='m'""")
         assert (await page.evaluate("()=>RWDB.get('kv','active')"))["exercises"][0]["distanceUnit"]=="km"

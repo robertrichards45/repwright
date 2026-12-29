@@ -978,7 +978,7 @@ async def grounded_swap(browser, mode="typed", request_override=None):
     read=lambda:page.evaluate("()=>Promise.all([RWDB.get('kv','active'),RWDB.all('programs'),RWDB.all('sessions')])")
     before=await read()
     if current_swap or next_steady or later_cardio or mode in ("guided","guided-rest-next","guided-rest-next-gear","guided-rest-next-paused","guided-rest-next-stale","guided-open-lift-next","guided-open-lift-blocked","guided-music","guided-cardio","guided-cardio-stale"):
-        await page.get_by_role("button",name="Guided Coach",exact=True).click()
+        await page.wait_for_function("()=>{const d=document.querySelector('.train-more');if(d)d.open=true;return !!d}"); await page.get_by_role("button",name="Guided Coach options",exact=True).click()
         await page.get_by_role("button",name="Start guided workout",exact=True).click()
         before=await read()
         status=page.locator("#guidedStatus")
@@ -1390,7 +1390,7 @@ async def grounded_swap(browser, mode="typed", request_override=None):
         assert await read()==before
         if mode=="planned-gear-only":
             await page.goto(BASE+"/#train")
-            await page.get_by_role("button",name="Guided Coach",exact=True).click()
+            await page.wait_for_function("()=>{const d=document.querySelector('.train-more');if(d)d.open=true;return !!d}"); await page.get_by_role("button",name="Guided Coach options",exact=True).click()
             await page.get_by_label("Speak workout cues",exact=True).uncheck()
             await page.get_by_role("button",name="Start guided workout",exact=True).click()
             await page.get_by_role("button",name="Type check-in",exact=True).click()
@@ -2417,7 +2417,7 @@ async def main():
         await tap("coachChangeUndo")
         check(await db("return await RWDB.get('kv','active')")==original, "undo returns exact active workout")
         await page.goto(BASE+"/#train")
-        await page.get_by_role("button",name="Guided Coach",exact=True).click()
+        await page.wait_for_function("()=>{const d=document.querySelector('.train-more');if(d)d.open=true;return !!d}"); await page.get_by_role("button",name="Guided Coach options",exact=True).click()
         await page.locator("#guideSpoken").uncheck()
         await page.locator("#guideStart").click()
         await page.get_by_role("button",name="Talk to Coach",exact=True).first.click()
@@ -2970,7 +2970,7 @@ async def main():
 
         await seed_skip()
         await page.goto(BASE+"/#train")
-        await page.get_by_role("button",name="Guided Coach",exact=True).click()
+        await page.wait_for_function("()=>{const d=document.querySelector('.train-more');if(d)d.open=true;return !!d}"); await page.get_by_role("button",name="Guided Coach options",exact=True).click()
         await page.get_by_label("Speak workout cues",exact=True).uncheck()
         await page.get_by_role("button",name="Start guided workout",exact=True).click()
         before_guided=await read_skip()
@@ -3029,7 +3029,7 @@ async def main():
             initial=await seed_correction(mode)
             if mode=="guided":
                 await page.goto(BASE+"/#train")
-                await page.get_by_role("button",name="Guided Coach",exact=True).click()
+                await page.wait_for_function("()=>{const d=document.querySelector('.train-more');if(d)d.open=true;return !!d}"); await page.get_by_role("button",name="Guided Coach options",exact=True).click()
                 await page.get_by_label("Speak workout cues",exact=True).uncheck()
                 await page.get_by_role("button",name="Start guided workout",exact=True).click()
                 initial=await read_correction()

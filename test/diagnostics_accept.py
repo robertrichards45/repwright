@@ -124,7 +124,7 @@ async def private_workout_trace(browser):
         await asyncio.sleep(.05)
     check(report.startswith("# BeyondRep incident report"), "sanitized diagnostics report reaches the clipboard")
     check(marker not in report, "sanitized diagnostics copy excludes the private trace")
-    await page.goto(BASE + "/#settings")
+    await page.goto(BASE + "/#settings/all")
     async with page.expect_download() as downloaded:
         await page.locator("[data-act=backup]").click()
     path = await (await downloaded.value).path()

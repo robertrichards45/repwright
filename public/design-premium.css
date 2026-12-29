@@ -871,6 +871,21 @@ details.plan-locks[open]>summary{color:inherit}
 .oc-badge.warn{background:#d97706;color:#fff}
 .oc-main{display:grid;gap:14px;min-width:0}
 .oc-card{padding:16px;border-radius:16px;border:1px solid var(--pv-hair,rgba(255,255,255,.1));background:light-dark(#ffffff,#14171f);display:grid;gap:12px}
+/* Plain-language Repairs screen (Owner Center) */
+.rp .rp-how{margin:4px 0 8px;line-height:1.6}
+.rp .rp-how span{color:var(--red,#d92b4b);margin:0 2px}
+.rp .rp-report{margin:12px 0 4px;display:grid;gap:8px}
+.rp .rp-report textarea{width:100%}
+.rp .rp-group{margin-top:16px}
+.rp .rp-group h4{margin:0 0 2px}
+.rp .rp-group>p{margin:0 0 6px}
+.rp .rp-item{display:flex;gap:10px;align-items:center;justify-content:space-between;padding:10px 0;border-top:1px solid rgba(255,255,255,.08)}
+.rp .rp-text{display:grid;gap:2px;min-width:0}
+.rp .rp-actions{display:flex;gap:6px;flex-shrink:0}
+.rp .rp-needs h4,.rp .rp-stuck h4{color:var(--warn,#f59e0b)}
+.rp .rp-done .rp-text b{opacity:.75}
+.rp-tech>summary{cursor:pointer;padding:4px 0}
+@media (max-width:420px){.rp .rp-item{flex-direction:column;align-items:stretch}.rp .rp-actions{justify-content:flex-start}}
 .oc-compact .oc-card{padding:12px;gap:8px}
 .oc-card-head{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap}
 .oc-card-head h2,.oc-card-head h3{margin:0;font-size:1.05rem;letter-spacing:-.01em}
@@ -978,8 +993,8 @@ html body #view .next-time .li > .btn{align-self:flex-start;min-height:44px}
 .fuel-meal-new{margin-top:8px}
 
 /* My workouts (build your own workout) */
-.my-workouts .myw-item{gap:10px;align-items:center}
-.my-workouts .myw-open{display:flex;flex-direction:column;gap:2px;min-width:0;color:inherit;text-decoration:none;min-height:44px;justify-content:center}
+:is(.my-workouts,.finished-workouts) .myw-item{gap:10px;align-items:center}
+:is(.my-workouts,.finished-workouts) .myw-open{display:flex;flex-direction:column;gap:2px;min-width:0;color:inherit;text-decoration:none;min-height:44px;justify-content:center}
 .my-workouts .myw-names{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .myw-builder .myw-ex-name{font-size:calc(17px * var(--ts,1));margin:0;min-width:0;overflow-wrap:anywhere}
 .myw-builder .myw-set{gap:8px;align-items:center;flex-wrap:nowrap}
@@ -1015,7 +1030,31 @@ html body #view .next-time .li > .btn{align-self:flex-start;min-height:44px}
 .fuel-meal-toggle:focus-visible{outline:2px solid currentColor;outline-offset:2px}
 .fuel-meal>[hidden]{display:none}
 
+/* My workouts: an unsaved workout kept on the device; what each save does. The warm-up folds once sets are logged. */
+.myw-resume{border-left:3px solid var(--accent,#c8a24a)}
+.myw-save-help{margin:0}
+.phase-folded>summary{cursor:pointer;padding:6px 2px;list-style-position:inside}
+/* Meal plans: daily targets, carb-cycling week, portions; Nutrition's "no goal yet" prompt and today's carb day. */
+.mp-cycle{width:100%;border-collapse:collapse;font-size:.85rem}
+.mp-cycle th,.mp-cycle td{padding:4px 6px;border-top:1px solid var(--line,rgba(127,127,127,.25));text-align:left}
+.mp-cycle caption{text-align:left;padding-bottom:4px}
+.mp-day h5{margin:0;font-size:.95rem}
+.mp-day ol{margin:0;padding-left:1.2em;display:grid;gap:6px}
+.fuel-goal-prompt{display:flex;flex-wrap:wrap;align-items:center;gap:6px 10px}
+.fuel-goal-prompt p{margin:0;flex-basis:100%}
+.fuel-day-type{margin:0;font-weight:600}
 /* A change waiting for the athlete's OK, shown above the message box when its card has scrolled out of sight. */
 .cc-pending-bar{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin:8px 0;padding:10px 12px;border-radius:14px;
   border:1px solid light-dark(#e7b4b8,#5a2a2e);background:light-dark(#fff4f4,#1d1214)}
 .cc-pending-bar[hidden]{display:none}
+
+/* Meal reminders on Nutrition: one row per time. */
+.meal-rem-row{align-items:flex-end;gap:8px}.meal-rem-row .f{flex:1;margin:0}
+/* Building a workout with less scrolling: Add and Save pinned; the picker shows what's been added. */
+.myw-bar{gap:8px;z-index:5}.myw-bar>.btn{flex:1 1 auto}
+.pick-multi-head{align-items:center}.pick-multi-head h3{margin:0}
+#pickList .li.picked{opacity:.75}.pick-added{margin-left:6px}
+
+/* Edit on saved and finished workouts; the finished-workout editor. */
+.myw-item-actions{flex:none;gap:6px;flex-wrap:nowrap}
+.sess-edit .sess-set-n{flex:none;min-width:28px;text-align:center;font-weight:600}

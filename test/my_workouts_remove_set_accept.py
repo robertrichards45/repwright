@@ -28,6 +28,8 @@ async def run(browser, width, height):
     box = sh.locator("#pickSafe")
     if await box.count() and await box.is_checked(): await box.uncheck()
     await sh.locator("[data-pick]").filter(has_text=re.compile("^Leg press", re.I)).first.tap()
+    # The picker stays open to add several at once (owner request 2026-12-29); Done closes it.
+    await sh.locator("#pickDone").tap()
     sets = page.locator(".myw-ex .myw-set")
     await expect(sets).to_have_count(3)
     weight = lambda i: page.get_by_role("textbox", name=re.compile(f"^Weight for set {i} of"))

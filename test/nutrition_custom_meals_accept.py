@@ -56,7 +56,7 @@ async def main():
         # Log a food straight into the added meal.
         await journal.get_by_role("button", name="Add food to Pre-breakfast").click()
         await expect(page.locator(".fuel-adding")).to_contain_text("Adding to Pre-breakfast")
-        await page.locator('[data-act="manualFood"]').first.click()
+        await page.wait_for_function("()=>{const d=document.querySelector('.fuel-more');if(d)d.open=true;return !!d}"); await page.locator('[data-act="manualFood"]').first.click()
         sh = page.locator("#sheet")
         await sh.locator("#mf_name").fill("Black coffee"); await sh.locator("#mf_cal").fill("5")
         await sh.locator("#mf_protein").fill("0.3"); await sh.locator("#mf_carbs").fill("0"); await sh.locator("#mf_fat").fill("0")

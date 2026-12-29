@@ -64,7 +64,7 @@ async def main():
         await page.evaluate("() => document.getElementById('sheet')?.remove()")
 
         # 3. Backup and restore with preferences into a fresh install keeps the voice settings.
-        await page.goto(BASE + "/#settings"); await page.wait_for_timeout(300)
+        await page.goto(BASE + "/#settings/all"); await page.wait_for_timeout(300)
         await page.evaluate("()=>{window.__rw.state.S.settings.liveVoiceConsent=true;}")
         async with page.expect_download() as dl:
             await page.locator("[data-act=backup]").first.click()
@@ -74,7 +74,7 @@ async def main():
         await fresh.route("**/*", lambda r: r.continue_() if r.request.url.startswith(BASE + "/") else r.abort())
         p2 = await fresh.new_page(); p2.set_default_timeout(8000)
         p2.on("pageerror", lambda e: errors.append(str(e)))
-        await p2.goto(BASE + "/#settings"); await p2.wait_for_timeout(500)
+        await p2.goto(BASE + "/#settings/all"); await p2.wait_for_timeout(500)
         await p2.locator("#restore").set_input_files(path)
         await p2.locator("#restorePreferences").check()
         await p2.locator("#restoreConfirm").click(); await p2.wait_for_timeout(700)
