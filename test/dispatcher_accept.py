@@ -388,6 +388,9 @@ async def main():
                 assert await pp.evaluate(STORED) == before and not await records()
 
             await refuse()
+            # In a workout without a plan the warm-up ideas start folded (owner, 2026-12-29); open them to skip.
+            folded = pp.locator('[data-phase-folded="warmup"]')
+            if await folded.count() and await folded.get_attribute("open") is None: await folded.locator(":scope > summary").click()
             await warmup.get_by_role("button", name="Skip warm-up", exact=True).click()
             await expect(warmup).to_contain_text("Skipped", ignore_case=True)
             await refuse()
