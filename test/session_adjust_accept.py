@@ -90,6 +90,7 @@ async def optional_phase_time_budget(browser):
     await page.goto(BASE+"/#train")
     prep=page.locator("#view:has([data-phase-card])")
     await page.evaluate("()=>{for(const p of ['warmup','cooldown'])sessionStorage.setItem('br-phase-options-'+p,'1');document.querySelectorAll('details[data-phase-options]').forEach(d=>d.open=true)}")
+    await page.evaluate("async()=>{document.querySelectorAll('.train-more,.phase-fold').forEach(d=>d.open=true);for(let i=0;i<40;i++){const b=document.querySelector('.exc-fold[aria-expanded=false]');if(!b)break;b.click();await new Promise(r=>setTimeout(r,30));}}")
     await prep.get_by_label("Warm-up actual minutes").fill("2")
     await prep.get_by_role("button",name="Log warm-up",exact=True).click()
     await expect(prep).to_contain_text("Warm-up: 2 min")
@@ -279,7 +280,7 @@ async def main():
         await expect(page.locator("text=Adjusted today")).to_contain_text("Check-in")
 
         # 4. Typed Coach requests: defer an occupied station, then fit the time budget.
-        await page.get_by_role("button", name="Guided Coach", exact=True).click()
+        await page.wait_for_function("()=>{const d=document.querySelector('.train-more');if(d)d.open=true;return !!d}"); await page.get_by_role("button",name="Guided Coach options",exact=True).click()
         await page.locator("#guideStart").click()
         async def say(words):
             await page.locator("#liveCoachText").fill(words)

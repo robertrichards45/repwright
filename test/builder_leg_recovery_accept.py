@@ -28,7 +28,7 @@ async def main():
                     for i in range(7):
                         box = boxes.nth(i); want = i in (0, 1, 2)
                         if await box.is_checked() != want: await box.click()
-            await page.get_by_role("button", name="Build offline", exact=True).click()
+            await page.wait_for_function("()=>{const d=document.querySelector('#rwBuildCustomize');if(d)d.open=true;return !!d}"); await page.locator(".builder-build [data-premium=buildRules]").first.click()
             preview = page.locator(".builder-preview"); await expect(preview).to_be_visible(timeout=20000)
             text = await preview.inner_text()
             assert "back-to-back days" not in text or "load the legs" not in text, text[:1200]

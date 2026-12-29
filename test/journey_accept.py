@@ -44,13 +44,8 @@ async def main():
         await expect(start).to_be_visible()
         assert (await start.bounding_box())["y"] < 500
         await expect(hero.get_by_role("link", name="Preview plan")).to_be_visible()
-        await expect(page.get_by_role("navigation", name="Workout shortcuts")).to_be_visible()
-        featured = page.locator(".today-feature")
-        await expect(featured).to_have_count(2)
-        await expect(featured.nth(0)).to_have_attribute("href", "#scan")
-        await expect(featured.nth(1)).to_have_attribute("href", "#photos")
-        await expect(page.locator(".today-feature[href='#camera']")).to_have_count(0)
-        assert await featured.evaluate_all("(cards) => cards.every(el => getComputedStyle(el).backgroundImage.includes('.webp'))")
+        # Today answers "what now": no tiles that repeat the tabs or More.
+        await expect(page.locator(".today-feature, .today-shortcuts, .quick .qa")).to_have_count(0)
         for width in (320, 390, 430):
             await page.set_viewport_size({"width": width, "height": 844})
             assert await page.evaluate("document.documentElement.scrollWidth <= innerWidth")
@@ -68,13 +63,14 @@ async def main():
         assert await page.evaluate("() => window.__rw.state.ACTIVE.id") == active["id"]
         overview = page.get_by_role("region", name="Workout progress")
         await expect(overview.get_by_role("progressbar", name="0 of 5 sets logged")).to_have_attribute("value", "0")
-        await expect(overview.get_by_role("button", name="Add exercise")).to_be_visible()
+        await expect(page.get_by_role("button", name="Add exercise", exact=True)).to_be_visible()
         await expect(page.locator("#thumbbar").get_by_role("button", name="Log set")).to_be_visible()
         names = [e["name"] for e in active["exercises"]]
         assert names[0] == "Barbell bench press" and len(names) == 3, names
         cardio = next(i for i, e in enumerate(active["exercises"]) if e["kind"] == "cardio")
         curl = next(i for i, e in enumerate(active["exercises"]) if e["exId"] == "barbell-curl")
 
+        await page.evaluate("async()=>{document.querySelectorAll('.train-more,.phase-fold').forEach(d=>d.open=true);for(let i=0;i<40;i++){const b=document.querySelector('.exc-fold[aria-expanded=false]');if(!b)break;b.click();await new Promise(r=>setTimeout(r,30));}}")
         async def strength(ei, si, w, r):
             await page.locator(f'input[data-ei="{ei}"][data-si="{si}"][data-in="w"]').fill(w)
             await page.locator(f'input[data-ei="{ei}"][data-si="{si}"][data-in="r"]').fill(r)
@@ -126,7 +122,7 @@ async def main():
         detail = await page.locator("main").inner_text()
         assert "140" in detail and "Spin bike" in detail, detail[:500]
         await page.goto(BASE + "/#progress"); await page.wait_for_timeout(400)
-        ms = await page.locator("section[aria-labelledby=msHd]").inner_text()
+        await page.wait_for_function("()=>{const d=document.querySelector('.progress-more');if(d)d.open=true;return !!d}"); ms = await page.locator("section[aria-labelledby=msHd]").inner_text()
         assert "This week: 1 workout," in ms and "Heaviest yet: 140 lb × 8" in ms, ms
         share = await page.evaluate("(id) => sessionText(window.__rw.state.SESS.find(s => s.id === id))", sess["id"])
         assert "140 lb × 8 reps" in share and ("10:00" in share or "10 min" in share), share[:600]

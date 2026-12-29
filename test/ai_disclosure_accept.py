@@ -36,7 +36,7 @@ async def main():
             return await (r.continue_() if r.request.url.startswith(BASE + "/") else r.abort())
         await ctx2.route("**/*", route)
         p2 = await ctx2.new_page(); p2.on("pageerror", lambda e: errors.append(str(e)))
-        await p2.goto(BASE + "/#settings"); await p2.wait_for_timeout(700)
+        await p2.goto(BASE + "/#settings/all"); await p2.wait_for_timeout(700)
         text = await p2.locator("main").inner_text()
         assert "Usage limits: up to 20 AI requests a minute from this device; 500 AI requests a day across this server." in text, text[:2000]
         assert "logging, timers, history and backups keep working" in text

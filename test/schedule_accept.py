@@ -54,7 +54,7 @@ async def coach_night_shift_move(browser, mode):
         await page.reload()
         hero=page.locator(".hero")
         await expect(hero.get_by_role("heading")).to_have_text("Wednesday strength session")
-        await page.goto(BASE+"/#settings")
+        await page.goto(BASE+"/#settings/all")
         await expect(page.get_by_label("Start of workout day",exact=True)).to_have_value("03:00")
         await page.goto(BASE+"/#today")
         await expect(hero.get_by_role("heading")).to_have_text("Wednesday strength session")

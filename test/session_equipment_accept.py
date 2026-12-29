@@ -3,6 +3,7 @@ import asyncio
 import os
 
 from playwright.async_api import async_playwright, expect
+from unfold import UNFOLD
 
 BASE = os.environ.get("REPWRIGHT_TEST_URL", "http://127.0.0.1:3187").rstrip("/")
 
@@ -11,6 +12,7 @@ async def main():
     async with async_playwright() as p:
         browser = await p.chromium.launch(executable_path=os.environ.get("REPWRIGHT_CHROMIUM"))
         ctx = await browser.new_context(viewport={"width": 390, "height": 844}, is_mobile=True, has_touch=True)
+        await ctx.add_init_script(UNFOLD)
         await ctx.route("**/*", lambda r: r.continue_() if r.request.url.startswith(BASE + "/") else r.abort())
         page = await ctx.new_page()
         errors = []
@@ -87,7 +89,7 @@ async def main():
         await expect(page.get_by_role("button", name="Adjust today")).to_be_visible()
         assert not (await state()).get("equipmentToday")
         assert await page.evaluate("()=>JSON.stringify(window.__rw.state.S.profile.equipment)") == prefs
-        await page.get_by_role("button", name="Guided Coach", exact=True).click()
+        await page.wait_for_function("()=>{const d=document.querySelector('.train-more');if(d)d.open=true;return !!d}"); await page.get_by_role("button",name="Guided Coach options",exact=True).click()
         await page.locator("#guideSpoken").uncheck()
         await page.locator("#guideStart").click()
         status = page.locator("#guidedStatus")

@@ -38,7 +38,7 @@ async def named_spoken_cap(browser):
           sets:rows,target:{sets:2,reps:'6',load:'350 lb',rest:120}}]});
     }""")
     await pg.reload()
-    await pg.get_by_role('button',name='Guided Coach',exact=True).click()
+    await pg.wait_for_function("()=>{const d=document.querySelector('.train-more');if(d)d.open=true;return !!d}"); await pg.get_by_role("button",name="Guided Coach options",exact=True).click()
     await pg.locator('#guideSpoken').check(); await pg.locator('#guideEffort').uncheck()
     await pg.locator('#guideConfirmationMic').check(); await pg.locator('#guideStart').click()
     status=pg.locator('#guidedStatus')

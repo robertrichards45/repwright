@@ -31,7 +31,7 @@ async def foreground_voice(browser, failure=False):
     await page.locator("#pickSafe").uncheck()
     await page.locator("#pickQ").fill("Outdoor run")
     await page.locator('#pickList [data-pick="outdoor-run"]').first.click()
-    await page.get_by_role("button",name="Guided Coach",exact=True).click()
+    await page.wait_for_function("()=>{const d=document.querySelector('.train-more');if(d)d.open=true;return !!d}"); await page.get_by_role("button",name="Guided Coach options",exact=True).click()
     if await page.locator("#guideStart").count(): await page.locator("#guideStart").click()
     if await page.locator("#sheet").count(): await page.keyboard.press("Escape")
     await expect(page.locator("#guidedStatus")).to_be_visible()

@@ -40,7 +40,7 @@ async def unfinished_manual_row_revokes_its_live_feedback(browser):
           target:{sets:2,reps:'8',rest:90},sets:[set('unmark-first'),set('unmark-next')]}]});
     }""")
     await page.reload()
-    await page.get_by_role("button",name="Guided Coach",exact=True).click()
+    await page.wait_for_function("()=>{const d=document.querySelector('.train-more');if(d)d.open=true;return !!d}"); await page.get_by_role("button",name="Guided Coach options",exact=True).click()
     await page.get_by_label("Speak workout cues",exact=True).uncheck()
     await page.get_by_label("Ask how each completed exercise felt",exact=True).check()
     await page.get_by_role("button",name="Start guided workout",exact=True).click()
@@ -172,7 +172,7 @@ async def main():
         assert await page.evaluate("async()=>JSON.stringify(await RWDB.get('kv','chat'))")==chat
         assert await page.evaluate("async()=>[await RWDB.get('kv','active'),await RWDB.all('sessions')]")==baseline
         await page.goto(BASE+"/#train")
-        await page.get_by_role("button",name="Guided Coach",exact=True).click()
+        await page.wait_for_function("()=>{const d=document.querySelector('.train-more');if(d)d.open=true;return !!d}"); await page.get_by_role("button",name="Guided Coach options",exact=True).click()
         await page.locator("#guideSpoken").uncheck()
         await page.locator("#guideStart").click()
         await page.get_by_role("button",name="Voice check-in",exact=True).click()
@@ -225,7 +225,7 @@ async def main():
         await page.goto(BASE+"/#train")
         voice=page.get_by_role("button",name="Voice check-in",exact=True)
         if not await voice.is_visible():
-            await page.get_by_role("button",name="Guided Coach",exact=True).click()
+            await page.wait_for_function("()=>{const d=document.querySelector('.train-more');if(d)d.open=true;return !!d}"); await page.get_by_role("button",name="Guided Coach options",exact=True).click()
             await page.locator("#guideSpoken").uncheck()
             await page.locator("#guideStart").click()
         opens=await page.evaluate("()=>__feedbackNative.filter(m=>m.type==='guidedListen').length")
@@ -277,7 +277,7 @@ async def main():
         await page.goto(BASE+"/#train")
         voice=page.get_by_role("button",name="Voice check-in",exact=True)
         if not await voice.is_visible():
-            await page.get_by_role("button",name="Guided Coach",exact=True).click()
+            await page.wait_for_function("()=>{const d=document.querySelector('.train-more');if(d)d.open=true;return !!d}"); await page.get_by_role("button",name="Guided Coach options",exact=True).click()
             await page.locator("#guideSpoken").uncheck()
             await page.locator("#guideStart").click()
         await voice.click()

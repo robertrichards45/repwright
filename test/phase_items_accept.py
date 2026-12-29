@@ -41,7 +41,7 @@ async def main():
         await page.goto(BASE+"/#today"); await page.wait_for_function("()=>!!window.__rw?.state.S")
         await page.evaluate(SEED); await page.goto(BASE+"/#train"); await page.reload(); await page.wait_for_function("()=>!!window.__rw?.state.ACTIVE")
         warm = page.locator("[data-phase-card=warmup]")
-        await expect(warm).to_be_visible()
+        await expect(warm).to_be_visible(); await expect(warm.locator(".phase-fold[open]")).to_have_count(0); await page.evaluate("async()=>{document.querySelectorAll('.train-more,.phase-fold').forEach(d=>d.open=true);for(let i=0;i<40;i++){const b=document.querySelector('.exc-fold[aria-expanded=false]');if(!b)break;b.click();await new Promise(r=>setTimeout(r,30));}}")
         order = await page.evaluate("()=>[...document.querySelectorAll('[data-phase-card],.exc[id^=ex-]')].map(x=>x.dataset.phaseCard||'exercise')")
         check(order[0] == "warmup" and order[-1] == "cooldown", f"warm-up comes first and cool-down last: {order}")
         await expect(warm.get_by_role('button',name='Start warm-up timer',exact=True)).to_have_count(0)

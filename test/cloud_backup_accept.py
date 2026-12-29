@@ -12,7 +12,7 @@ async def phone(browser, errors):
     ctx = await browser.new_context(viewport={"width": 390, "height": 844}, is_mobile=True, has_touch=True)
     await ctx.route("**/*", lambda r: r.continue_() if r.request.url.startswith(BASE + "/") else r.abort())
     page = await ctx.new_page(); page.set_default_timeout(10000); page.on("pageerror", lambda e: errors.append(str(e)))
-    await page.goto(BASE + "/#settings"); await expect(page.locator("#cloudBackup")).to_be_visible()
+    await page.goto(BASE + "/#settings/all"); await expect(page.locator("#cloudBackup")).to_be_visible()
     return page
 
 async def sign(page, button):
@@ -58,7 +58,7 @@ async def main():
         await expect(old.get_by_role("button", name="Add exercise", exact=True)).to_be_visible(); await old.wait_for_timeout(300)
         await old.evaluate("RWCloudBackup.schedule(10)"); await old.wait_for_timeout(600)
         copies = await old.evaluate("RWCloudBackup.refresh()"); assert len(copies["backups"]) == 3, copies
-        await old.goto(BASE + "/#settings")
+        await old.goto(BASE + "/#settings/all")
         # The choice survives a restart.
         await old.reload(); await expect(card.locator(".tag")).to_have_text("On")
         # The choice isn't inside the backup, so another device never starts uploading by itself.
@@ -75,7 +75,7 @@ async def main():
         await new.locator("#memAcctEmail").fill("lost-phone@example.com"); await new.locator("#memAcctPass").fill("brand-new-pass-7"); await new.locator("#memAcctGo").click()
         await expect(new.get_by_role("heading", name="Bring back your workouts?")).to_be_visible()
         await new.get_by_role("link", name="Open Settings to restore").click()
-        await expect(new.locator("#sheet")).to_have_count(0); assert new.url.endswith("#settings")
+        await expect(new.locator("#sheet")).to_have_count(0); assert new.url.endswith("#settings/data")
         await expect(new.locator("#cloudBackup")).to_contain_text("more workouts than this phone")
         await new.get_by_role("button", name="Restore from cloud").click()
         await new.get_by_role("button", name="Review", exact=True).first.click()

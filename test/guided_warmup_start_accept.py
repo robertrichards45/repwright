@@ -48,14 +48,14 @@ async def start(browser, withWarm, offer=True, posts=None):
     await page.evaluate(SEED, [withWarm, offer]); await page.reload(); await page.wait_for_timeout(600)
     await page.locator("[data-act=startDay]").first.click(); await page.wait_for_timeout(500)
     if await page.locator("#rcSkip").count(): await page.locator("#rcSkip").click(); await page.wait_for_timeout(400)
-    await page.get_by_role("button", name="Guided Coach", exact=True).click(); await page.wait_for_timeout(400)
+    await page.wait_for_function("()=>{const d=document.querySelector('.train-more');if(d)d.open=true;return !!d}"); await page.get_by_role("button",name="Guided Coach options",exact=True).click(); await page.wait_for_timeout(400)
     if await page.locator("#guideStart").count(): await page.locator("#guideStart").click(); await page.wait_for_timeout(700)
     if await page.locator("#sheet").count(): await page.keyboard.press("Escape"); await page.wait_for_timeout(300)
     return ctx, page, errors
 
 async def say(page, words):
     await page.evaluate("t => window.__rw.dispatch ? null : null", words)
-    await page.get_by_role("button", name="Guided Coach", exact=True).click() if await page.locator("#liveCoachText").count() == 0 and await page.get_by_role("button", name="Guided Coach", exact=True).count() else None
+    await page.get_by_role("button", name="Guided Coach options", exact=True).click() if await page.locator("#liveCoachText").count() == 0 and await page.get_by_role("button", name="Guided Coach options", exact=True).count() else None
     if await page.locator("#liveCoachText").count() == 0:
         await page.get_by_role("button", name="Talk to Coach").first.click(); await page.wait_for_timeout(300)
     await page.locator("#liveCoachText").fill(words); await page.locator("#liveCoachSend").click(); await page.wait_for_timeout(600)
@@ -246,7 +246,7 @@ async def main():
         # The Settings switch is on by default and turns the offer off.
         ctx2 = await browser.new_context(viewport={"width": 390, "height": 844}, is_mobile=True)
         await ctx2.route("**/*", lambda r: r.continue_() if r.request.url.startswith(BASE + "/") else r.abort())
-        sp = await ctx2.new_page(); await sp.goto(BASE + "/#settings"); await sp.wait_for_timeout(500)
+        sp = await ctx2.new_page(); await sp.goto(BASE + "/#settings/all"); await sp.wait_for_timeout(500)
         box = sp.locator("#guidedWarmupOffer")
         assert await box.is_checked()
         await box.uncheck(); await sp.wait_for_timeout(300)
