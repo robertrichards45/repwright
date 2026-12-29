@@ -91,6 +91,7 @@ jobs:
             test/coach_confirmation_persistence_accept.py
             test/my_workouts_accept.py
             test/my_workouts_remove_set_accept.py
+            test/swap_outside_rules_accept.py
             test/accessibility_accept.py
             test/ai_disclosure_accept.py
             test/watch_coach_readonly_accept.py
