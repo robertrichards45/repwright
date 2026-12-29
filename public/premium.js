@@ -3840,7 +3840,7 @@ window.RWPremium = (() => {
         ${chooseFiles?`<div class="row"><label class="btn">Choose audio files<input id="rwAudioFile" type="file" accept="audio/*,.mp3,.m4a,.wav,.aac,.ogg,.opus,.flac" multiple hidden></label></div>`:""}
         <p class="small mute" id="rwMusicPlaylist" hidden></p>
         <p class="small mute" id="rwMusicStatus" role="status"></p><div class="row"><button class="btn" id="rwMusicPlay">Play</button><button class="btn" id="rwMusicNext">Next track</button><button class="btn" id="rwMusicStop">Stop</button></div>
-        ${!chooseFiles&&!musicSource?`<a href="#settings/music" data-premium="musicSettings">Set up audio files in Settings</a>`:""}${apple?"</details>":""}`:""}`,{onDismiss:()=>panelLife.abort()});
+        ${!chooseFiles&&!musicSource?`<a href="#settings/music" data-premium="musicSettings">Set up audio files in Settings</a>`:""}${apple?"</details>":""}`:""}`,{onDismiss:()=>panelLife.abort(),keepWake:true});
       if(apple){
         const appleStatus=$("#rwAppleStatus",dialog), authorizer=$("#rwAppleAuthorize",dialog);
         const controls=[...dialog.querySelectorAll("[data-apple-music]"),authorizer];
