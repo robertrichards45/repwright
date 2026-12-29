@@ -103,6 +103,14 @@
     const rel = cc?.releases || {};
     const rep = cc?.repairs || { summary: ownerOpsExtra.repairs?.pipeline || {}, jobs: ownerOpsExtra.repairs?.pipeline?.jobs || [] };
     const sup = cc?.support || { items: ownerOpsExtra.feedback?.items || [] };
+    const linkedRepair = it => (rep.jobs || []).find(j=>j.id==="support."+it.receivedId);
+    const canReview = it => it.receivedId && ["open","triaged"].includes(it.status) && !["idea","subscription"].includes(it.category);
+    const needsReview = (sup.items || []).filter(it=>canReview(it) && !linkedRepair(it));
+    const repairAction = it => {
+      const job = linkedRepair(it);
+      if (job) return `<button type="button" class="btn sm" data-oc-tab="repairs">Repair · ${esc(job.state)}${job.issueNumber ? " #"+esc(job.issueNumber) : ""}</button>`;
+      return canReview(it) ? `<button type="button" class="btn sm" data-owner-fb-repair="${esc(it.receivedId)}">Review for repair</button>` : "";
+    };
     const sec = cc?.securityAndInfra || {};
     const prefs = cc?.dashboardPrefs || { layout: "expanded", hiddenSections: [], period: "30d" };
 
@@ -215,6 +223,7 @@
             <div><span class="oc-kicker">Autonomous Repair Command Center</span><h3>Self-Healing &amp; Code Repair Pipeline</h3></div>
             <div class="oc-row"><button type="button" class="btn sm" data-act="ownerRunRepairs">Run Triage &amp; Dispatch</button><button type="button" class="btn sm ghost" data-act="ownerGitHubMaintenance">Check GitHub CI &amp; PRs</button><button type="button" class="btn sm ghost" data-oc-act="importAudit">Sync Audit</button></div>
           </div>
+          ${needsReview.length ? `<div class="oc-note"><b>${needsReview.length} recent support report(s) need review.</b> Private reports stay in Support until you confirm a reproduction. <button type="button" class="btn sm" data-oc-tab="support">Review reports</button></div>` : ""}
           <div class="oc-note" id="ownerRepairAgents" data-connected="${rep.summary?.dispatchConfigured ? "yes" : "no"}" style="margin-top:10px">
             ${rep.summary?.dispatchConfigured
               ? "<b>Repair agents connected.</b> Send a repair to Claude or Codex below — the agent opens a pull request with a fix and a regression test, and CI must pass before it merges."
@@ -385,7 +394,7 @@
         <section class="oc-card" id="ownerSupportSection">
           <div class="oc-card-head"><div><span class="oc-kicker">Customer Support Center</span><h3>Tickets &amp; App Store / TestFlight Feedback</h3></div><span class="oc-pill">${openTicketsCount} Open</span></div>
           <div class="oc-list">
-            ${items.length ? items.slice(0, 25).map(it => `<div class="oc-list-row"><div><b>${esc(window.RWReport?.CATEGORIES?.[it.category] || it.category || "report")}</b> · <span class="small mute">${esc(it.status || "open")}</span><p class="small" style="margin:4px 0 0">${esc(it.description || "")}</p></div>${it.status !== "resolved" ? `<button type="button" class="btn sm" data-owner-fb-resolve="${esc(it.id)}">Resolve</button>` : '<span class="oc-pill">resolved</span>'}</div>`).join("") : '<p class="small mute">No customer support tickets recorded.</p>'}
+            ${items.length ? items.map(it => `<div class="oc-list-row"><div><b>${esc(window.RWReport?.CATEGORIES?.[it.category] || it.category || "report")}</b> · <span class="small mute">${esc(it.status || "open")}</span><p class="small" style="margin:4px 0 0">${esc(it.description || "")}</p>${repairAction(it)}</div>${it.status !== "resolved" ? `<button type="button" class="btn sm" data-owner-fb-resolve="${esc(it.id)}">Resolve</button>` : '<span class="oc-pill">resolved</span>'}</div>`).join("") : '<p class="small mute">No customer support tickets recorded.</p>'}
           </div>
         </section>`;
     } else if (activeTab === "security") {

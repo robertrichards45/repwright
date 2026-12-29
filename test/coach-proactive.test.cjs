@@ -220,3 +220,51 @@ test("first-pass recovery detects clarification-only coaching replies across dom
     "Which weeks should I compare?"
   ), true);
 });
+
+test("a running recap uses completed cardio and cannot borrow yesterday's bench progression",()=>{
+  const bench=makeSession({id:"lift",daysAgo:2,rpe:6,effort:"easy"});
+  const run={id:"run",name:"Track",start:NOW-1800000,end:NOW,exercises:[
+    {exId:"outdoor-run",kind:"cardio",sets:[
+      {t:"n",done:true,min:"14.5",rpe:7},{t:"n",done:true,min:9.5,rpe:"8"},
+      {t:"n",done:false,min:31,rpe:10},{t:"w",done:true,min:6,rpe:10}]},
+    {kind:"cardio",skipped:true,sets:[{done:true,min:60,rpe:9}]}
+  ]};
+  const before=JSON.stringify(run);
+  const result=P.postWorkoutAnalysis({session:run,sessions:[bench],now:NOW});
+  assert.equal(result.cardioMinutes,24);
+  assert.equal(result.cardioRounds,2);
+  assert.match(result.highlights.join(" "),/24 min/);
+  assert.match(result.highlights.join(" "),/7.*8/);
+  assert.doesNotMatch(result.nextStep,/bench|lb|kg|reps/i);
+  assert.match(result.nextStep,/effort/i);
+  assert.equal(JSON.stringify(run),before);
+});
+
+test("incomplete cardio data cannot become an invented time, and a pain flag wins over an easy lift",()=>{
+  const mixed=makeSession({id:"mixed",daysAgo:0,rpe:6,effort:"easy"});
+  mixed.exercises.push({kind:"cardio",exId:"bike",feedback:{effort:"pain"},sets:[{done:true,t:"n",min:"",rpe:null}]});
+  const result=P.postWorkoutAnalysis({session:mixed,sessions:[mixed],now:NOW});
+  assert.equal(result.cardioMinutes,null);
+  assert.doesNotMatch(result.highlights.join(" "),/0 min|RPE 0/);
+  assert.match(result.nextStep,/recovery|discomfort/i);
+  assert.doesNotMatch(result.nextStep,/190 lb/);
+});
+
+test("blank effort, conflicting hard feedback, and mixed load units cannot justify an increase",()=>{
+  for(const rpe of [null,""," ",false,0,11]){
+    const s=makeSession({id:"missing",rpe,effort:"right"});
+    assert.equal(P.detectPlateausAndProgressions({sessions:[s],now:NOW}).progressions.length,0,String(rpe));
+  }
+  const hard=makeSession({id:"hard",effort:"hard",rpe:6});
+  const units=makeSession({id:"units",effort:"easy",rpe:6});
+  units.exercises[0].sets[1].u="kg";
+  for(const s of [hard,units])assert.equal(P.detectPlateausAndProgressions({sessions:[s],now:NOW}).progressions.length,0);
+});
+
+test("a past workout recap cannot use a later session's weight or an unrelated lift",()=>{
+  const latest=makeSession({id:"later",daysAgo:1,weight:220,effort:"easy",rpe:6});
+  const past=makeSession({id:"past",daysAgo:3,weight:160,effort:"hard",rpe:9});
+  const unrelated=makeSession({id:"squat",daysAgo:5,exId:"squat",exName:"Squat",weight:255,effort:"easy",rpe:6});
+  const recap=P.postWorkoutAnalysis({session:past,sessions:[latest,unrelated],now:NOW});
+  assert.doesNotMatch(recap.nextStep,/225|260|lb|kg/);
+});

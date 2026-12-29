@@ -4645,6 +4645,23 @@
   const itemSummary = items => !items?.length ? "Rest day" : items.map(i => i.kind === "cardio" || i.kind === "warmup" ? `${i.group ? `[${i.group}] ` : ""}${i.ex} ${i.sets > 1 ? `${i.sets}×` : ""}${i.reps}` : `${i.group ? `[${i.group}] ` : ""}${i.ex} ${i.sets}×${i.reps}${i.load ? ` @ ${i.load}` : ""}${i.tempo ? ` tempo ${i.tempo}` : ""}${activeSetTargets(i) ? ` (${setTargetsSummary(i)})` : ""}`).join(", ");
   // Used when an edit changes only what the short summary leaves out.
   const itemDetail = items => (items || []).map(i => `${itemSummary([i])}${Number(i.rest) > 0 ? `, rest ${i.rest} s` : ""}${i.note ? `, “${i.note}”` : ""}`).join("; ");
+  // The original day remains the historical prescription. Only the destination week changes.
+  function planMakeup(program, source, target, items, single) {
+    const origin = {date:source.date, exerciseId:single ? items[0].exId : null};
+    const duplicate = program.blocks.some(b => b.days.some(d => d.makeupOf?.date === origin.date &&
+      (!origin.exerciseId || !d.makeupOf.exerciseId || d.makeupOf.exerciseId === origin.exerciseId)));
+    if (duplicate) return {invalid:"That work already has a makeup on the calendar"};
+    const blocks = isolateWeeks(program, target.week, target.week);
+    const block = blocks.find(b => b._target);
+    if (!block || block.days.some(d => d.dow === target.dow && (dayHasWork(d) || d.items?.length))) return {invalid:"That day is unavailable"};
+    block.days = block.days.filter(d => d.dow !== target.dow);
+    const day = single ? {name:items[0].ex, items:clone(items)} : clone(source.day);
+    block.days.push({...day, dow:target.dow, makeupOf:origin});
+    block.days.sort((a,b) => (a.dow+6)%7 - (b.dow+6)%7);
+    const label = DAYS[target.dow].replace(/^./,c=>c.toUpperCase()) + " " + target.date;
+    return {next:{...program,blocks:finish(blocks)}, rows:[{label,before:"Rest day",after:itemSummary(items)}],
+      days:[target.dow], scope:"week", weeks:[target.week,target.week], newExercises:[]};
+  }
   function planEdit(program, edit, {currentWeek, week = currentWeek, todayDow = new Date().getDay(), todayPlanDow = todayDow, context = [], validateMovement, units = "lb"} = {}, library) {
     if (!program?.blocks?.length) return {invalid:"there's no saved plan to edit"};
     const scope = ["week", "phase", "program"].includes(edit?.scope) ? edit.scope : null;
@@ -6917,7 +6934,7 @@
   }
 
 
-  const api = {agreementHolds, planEdit, planCreate, historyEdit, customExercise, matchReplacement, dayHasWork, scheduleOperations, resolveScheduleOp, resolvePlanDay, addPrescription, normalize, scopeOf, intent, parseRelativeLoad, parseStartTodayWorkout, parseResumeActiveWorkout, isUnsupportedWorkoutStart, matchExercise, parseHistoryCorrection, planHistoryCorrection, parseExactSidedHistoryCorrection, isExactSidedHistoryLead, planReplace,parseFuturePhaseTarget,parseFuturePhaseActivity,parseFuturePhaseRoutine,parseFuturePhaseRoutineBundle,planFuturePhaseTarget,planFuturePhaseRoutineBundle,
+  const api = {agreementHolds, planMakeup, planEdit, planCreate, historyEdit, customExercise, matchReplacement, dayHasWork, scheduleOperations, resolveScheduleOp, resolvePlanDay, addPrescription, normalize, scopeOf, intent, parseRelativeLoad, parseStartTodayWorkout, parseResumeActiveWorkout, isUnsupportedWorkoutStart, matchExercise, parseHistoryCorrection, planHistoryCorrection, parseExactSidedHistoryCorrection, isExactSidedHistoryLead, planReplace,parseFuturePhaseTarget,parseFuturePhaseActivity,parseFuturePhaseRoutine,parseFuturePhaseRoutineBundle,planFuturePhaseTarget,planFuturePhaseRoutineBundle,
     planEquipmentCap, planShorten, cardioSeconds, cardioInterval, planDays, parseAddTrainingDay, planPrescription, planSetTarget, parseSetTargetChange, parseExerciseListChange, planExerciseListChange, parseExerciseMove, planExerciseMove, parseExerciseOrder, planExerciseOrder, parseSuperset, planSuperset, parseTrainingDays, planTrainingDays, parseScheduleShift, parseDayMove, parseDayCopy, planDayMove, namedPlanDay, parseDayRemove, planDayRemove, parseDayRename, planDayRename, parseBulkLoad, planBulkLoad, parseDeload, planDeload, parseDeloadEvery, planDeloadEvery, parseBuildToday, parseNoOutdoor, parseGearToday, parseRebuild, parseEmphasis, planEmphasis, parseNeverExercise, parseTravel, travelWindow, parseEasierToday, parseIntensity, planIntensity, parseScopedPrescription, activeSetTargets, materializeSetTargets, storeSetTargets, setTargetsSummary, normalizeSetRows, startingSetRows, planComparableFeedbackIncrease, parseRemaining, singleSetTargetEdit, parseSkipWorkingSet, extractProposal, canonicalOperation, applyOperations, estimateDayMinutes, feedbackSignals, feedbackProposal, hasWorkoutFeedbackWarning, explicitEffortOwner, automaticEffortReply, automaticCardioEarlyReply, parseReplace, matchReplacement,
     parseEquipmentCap, parseDays, parseTime, parseCardioSection, parseCardioSplit, parseActivePhaseActivity, parseActivePhaseRoutine, parseActivePhaseRoutineBundle, parseUnscopedPhaseRoutineBundle, allocateCardioSplit, cardioSectionTiming, cardioMachine, parseGym, parseNamedSetCorrection, parseCurrentNamedSetStatus, parseNextSetTargets, parseNamedSavedSetNote, isNamedSetNoteReadRequest, parseCurrentNamedRoundStatus, parseSavedPortionIntake, parseBodyMeasurementReport, coachWorkoutRemainingRequested, parseGuidedPortionSnapshot, parseNutrition, planNutrition, scopeQuestion, weekRange, isolateWeeks};
   api.cardioExercise = cardioExercise;

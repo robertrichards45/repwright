@@ -154,8 +154,8 @@ jobs:
           token=$(curl -fsS -H "Authorization: bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" "$ACTIONS_ID_TOKEN_REQUEST_URL&audience=beyondrep-app-build-key" | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>process.stdout.write(JSON.parse(s).value||""))')
           echo "::add-mask::$token"
           key=$(curl -fsS -X POST -H "Authorization: Bearer $token" https://repwright-production.up.railway.app/api/app-build-key | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>process.stdout.write(JSON.parse(s).key||""))') || key=""
-          if [ -n "$key" ]; then echo "::add-mask::$key"; echo "BEYONDREP_APP_PASSCODE=$key" >> "$GITHUB_ENV"; echo "Built-in AI key fetched."
-          else echo "No built-in AI key (the owner retired the shared key, or it isn't set up): testers enter their own invite code in Settings."; fi
+          if [ "${#key}" -ge 32 ]; then echo "::add-mask::$key"; echo "BEYONDREP_APP_PASSCODE=$key" >> "$GITHUB_ENV"; echo "Built-in AI key fetched."
+          else echo "::error::Automatic AI access is unavailable. Check OIDC and the server build-key setting before uploading."; exit 1; fi
       - name: Sign, verify and upload for TestFlight
         env:
           APPLE_TEAM_ID: ${{ vars.APPLE_TEAM_ID }}

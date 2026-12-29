@@ -1,0 +1,17 @@
+const assert=require('node:assert/strict'),vm=require('node:vm');
+const source=require('node:fs').readFileSync(require.resolve('../public/app.js'),'utf8');
+const ctx={window:{RW_NATIVE:{appPass:'mock-native'}},SERVER:{testerInvites:true},S:{settings:{}},saveState:async()=>{},isTesterToken:x=>String(x).startsWith('rwt_')};
+const fn=name=>source.slice(source.indexOf('function '+name+'('),source.indexOf('\n}',source.indexOf('function '+name+'('))+2);
+vm.runInNewContext(source.slice(source.indexOf('const nativeAppPass='),source.indexOf('let deviceAccessMigrationAttempted'))+fn('adoptNativePass')+'\n'+fn('testerAccessBlock'),ctx);
+assert.equal(ctx.adoptNativePass(false),true);
+assert.equal(ctx.S.settings.aiPass,'mock-native');
+assert.equal(ctx.testerAccessBlock(ctx.S.settings),'');
+ctx.S.settings.aiPass='rwt_existing';
+assert.equal(ctx.adoptNativePass(false),false);
+ctx.S.settings.aiPass='';
+ctx.SERVER.sharedKeyRetired=true;
+assert.equal(ctx.adoptNativePass(false),false);
+ctx.SERVER.sharedKeyRetired=false;
+delete ctx.window.RW_NATIVE;
+assert.equal(ctx.adoptNativePass(false),false);
+assert.match(ctx.testerAccessBlock(ctx.S.settings),/data-tester-code/);

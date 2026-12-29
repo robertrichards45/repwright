@@ -49,6 +49,15 @@ test("COACH_READS.nutrition returns verified diary totals and targets without fa
   assert.equal(emptyDay.entries.length, 0);
   assert.deepEqual(emptyDay.totals, { cal: 0, protein: 0, carbs: 0, fat: 0 });
 
+  // A bounded entry list must not cap the actual day's nutrient totals.
+  ctx.FOOD["2026-12-25"] = Array.from({length:75},(_,i)=>({name:"Food "+i,cal:20,protein:2,carbs:3,fat:1}));
+  const crowded=ctx.COACH_READS.nutrition({date:"today"});
+  assert.equal(crowded.entries.length,60);
+  assert.equal(crowded.entryCount,75);
+  assert.equal(crowded.omittedEntries,15);
+  assert.deepEqual(crowded.totals,{cal:1500,protein:150,carbs:225,fat:75});
+  assert.equal(ctx.FOOD["2026-12-25"].length,75,"read never changes diary");
+
   ctx.S.settings.nutritionOn = false;
   const off = ctx.COACH_READS.nutrition({ date: "today" });
   assert.match(off.error, /turned off/i);

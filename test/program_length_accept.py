@@ -24,6 +24,8 @@ async def main():
             await page.locator("#rwBuildWeeks").select_option(str(weeks))
             await page.get_by_role("button", name="Build my program", exact=True).click()
             await expect(page.get_by_role("heading", name="Review your plan")).to_be_visible()
+            await expect(page.locator(".builder-preview .builder-metrics dd").first).to_have_text(str(weeks))
+            previous = await page.evaluate("()=>window.__rw.state.S.activeProgramId || null")
             await page.get_by_role("button", name="Save & start plan").click()
             # Wait for the real save: the app goes to Today when it's done. (A wait on an async check returns at once, so
             # this used to read the previous plan now and then.)
