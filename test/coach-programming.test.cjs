@@ -69,7 +69,9 @@ test("live voice: every tool and structure, within the voice service's size limi
   const session = async context => { let s; await startCoachCall({name:"openai", key:"k"}, {sdp:"v=0\r\nm=audio 9 x\r\n", context, style:"motivational", voice:"marin", changes:true, setCapture:true, unifiedTools:true}, async (_u, r) => { s = JSON.parse(r.body.get("session")); return new Response("v=0\r\nm=audio 1 x\r\n"); }); return s; };
   const s = await session("GUIDE first line\n" + Array.from({length:3000}, (_, i) => `{"date":"2026-12-${i}","sets":[["199","lb","8","8",null,null]]}`).join("\n") + "\nLAST");
   const names = s.tools.map(t => t.name);
-  for (const t of U.UNIFIED_REALTIME_TOOLS) assert.ok(names.includes(t.name), t.name);
+  // beyondrep_review is typed-only: by voice a spoken yes or no to the review already answers the card.
+  for (const t of U.UNIFIED_REALTIME_TOOLS) if (t.name !== "beyondrep_review") assert.ok(names.includes(t.name), t.name);
+  assert.ok(!names.includes("beyondrep_review"));
   const edit = JSON.stringify(s.tools.find(t => t.name === "beyondrep_plan_edit"));
   for (const word of ["group", "tempo", "setList", "amrap", "section", "update"]) assert.ok(edit.includes(word), word);
   for (const t of s.tools) { const full = U.UNIFIED_REALTIME_TOOLS.find(x => x.name === t.name); if (full) assert.deepEqual(Object.keys(t.parameters.properties), Object.keys(full.parameters.properties).filter(k => k !== "consent"), t.name); } // agreement by voice is their exact words in "agreed"

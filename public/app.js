@@ -11319,20 +11319,34 @@ function workoutNextTimeCard(session){
     ${rows.map(({e,v})=>{
       const planned=inPlan&&(v.direction==="up"||v.direction==="down")&&v.next&&p.blocks.some(b=>b.days.some(d=>d.dow===session.dow&&d.items.some(i=>i.exId===e.exId)));
       return `<div class="li"><span class="grow"><b><span aria-hidden="true">${icon[v.direction]} </span>${esc(v.direction==="up"?"Go heavier":v.direction==="down"?"Go lighter":v.safety?"Don’t add weight":"Stay here")}: ${esc(e.name)}</b>
-        <span class="small mute">${esc((t=>t.charAt(0).toUpperCase()+t.slice(1))(v.text.startsWith(`${e.name}: `)?v.text.slice(e.name.length+2):v.text))}</span></span>${planned?`<button class="btn sm${v.direction==="up"?" pri":""}" data-act="nextTimePlan" data-session="${esc(session.id)}" data-ex="${esc(e.exId)}" data-load="${esc(`${v.next} ${v.unit}`)}">Use ${esc(`${v.next} ${v.unit}`)} next time</button>`:""}</div>`;
+        <span class="small mute">${esc((t=>t.charAt(0).toUpperCase()+t.slice(1))(v.text.startsWith(`${e.name}: `)?v.text.slice(e.name.length+2):v.text))}</span></span>${planned?`<span class="next-time-act"><button class="btn sm${v.direction==="up"?" pri":""}" data-act="nextTimePlan" data-session="${esc(session.id)}" data-ex="${esc(e.exId)}" data-load="${esc(`${v.next} ${v.unit}`)}">Use ${esc(`${v.next} ${v.unit}`)} next time</button><span class="small" role="status" data-next-status></span></span>`:""}</div>`;
     }).join("")}
     <p class="small mute" style="margin:0">From the sets, reps and effort you logged. Up when every set hit the top of its range; down when most sets fell well short; pain or a logged hard effort never adds weight.</p></section>`;
 }
-async function reviewNextTimeLoad(sessionId,exId,load){
+// "Use 25 lb next time" on a workout recap: the tap is the decision, so it saves right there and says what changed
+// (which weeks), with Undo. It used to open Coach and post a review card there, which was easy to miss (owner report
+// 2026-12-29: "if I didn't happen to notice it, I would've never seen it").
+async function reviewNextTimeLoad(sessionId,exId,load,button=null){
+  const status=button?.closest(".next-time-act")?.querySelector("[data-next-status]");
+  const say=(text,ok=false)=>{if(status){status.textContent=text;status.classList.toggle("mute",!ok);}else toast(text);};
   const p=prog(), session=SESS.find(x=>x.id===sessionId);
-  if(!p||!session||session.programId!==p.id)return toast("That workout isn’t from your current plan.");
+  if(!p||!session||session.programId!==p.id)return say("That workout isn’t from your current plan, so nothing changed.");
+  if(ACTIVE&&ACTIVE.programId===p.id&&ACTIVE.dow===session.dow)return say("That day’s workout is in progress. Finish it first; nothing changed.");
   const plan=RWCoachActions.planPrescription(p,{exId,changes:{load},scope:"program",currentWeek:curWeek(),dow:session.dow},coachKnownExercises());
-  go("coach");
-  await new Promise(r=>setTimeout(r,50));
+  if(plan.invalid)return say(`${plan.invalid} Nothing changed.`);
   const name=exOf(exId).n, day=DOWL[session.dow];
-  await offerProgramPlan(null,plan,{title:`${name} at ${load} on ${day}s`,label:`${day} workouts from now on`,
-    reason:`From your last ${name} sets. Other lifts and days stay the same.`,
-    confirm:`Set ${name} to ${load} on your ${day} workouts from now on? Other lifts and days stay the same.`});
+  if(button)button.disabled=true;
+  const r=await coachProgramWrite(p.id,JSON.stringify(p),plan.next.blocks,`Recap: ${name} at ${load} on ${day}s`);
+  if(!r.ok){if(button)button.disabled=false;return say(r.message||"Couldn’t save that to your plan. Nothing changed.");}
+  // The weeks that really changed (the plan's blocks that have this lift on that day), not the whole window searched.
+  const changed=[...new Set((plan.rows||[]).map(r=>/weeks? \d+(?:–\d+)?$/.exec(r.label)?.[0]).filter(Boolean))];
+  const weeks=changed.length?changed.join(" and "):plan.weeks?.[0]===plan.weeks?.[1]?`week ${plan.weeks[0]}`:`weeks ${plan.weeks?.[0]}–${plan.weeks?.[1]}`;
+  const undo={type:"program",programId:p.id,after:JSON.stringify(r.stored),at:r.stored.revisions[0].at};
+  const text=`Saved: ${name} at ${load} on ${day}s, ${weeks} of your plan.`;
+  if(button)button.replaceWith(Object.assign(document.createElement("span"),{className:"small",textContent:"✓ Saved"}));
+  say(text,true);
+  toast(text,async()=>{const back=await COACH_UNDO.program(undo);toast(back.ok?`Undone: ${name} is back to its earlier weight.`:back.message);});
+  if(["plan","today","train"].includes(route()))render();
 }
 function savedWorkoutReviewContent(review) {
   return `<p>${esc(review.summary)}</p>
@@ -19776,7 +19790,7 @@ function coachConversationState(){
   const flag=coachRecentRedFlag();
   const interrupted=!coachToolQueue&&typeof readInterruptedCoachQueue==="function"?readInterruptedCoachQueue():null;
   return JSON.stringify({workoutOpen:!!ACTIVE,liftBeingDone:nextOpenSet()?.e?.name||undefined,liftInConversation:focus?.name||undefined,
-    pendingReview:pending?{title:pending.title,scope:pending.scope||undefined,call:coachChangeHandlers.get(pending.id)?.call||undefined,note:"waiting for the athlete's answer. If their latest message accepts it in any wording, send that same call again with agreed set to their words. If they want it different, send the different version. Otherwise don't send it again"}:undefined,
+    pendingReview:pending?{title:pending.title,scope:pending.scope||undefined,call:coachChangeHandlers.get(pending.id)?.call||undefined,note:"waiting for the athlete's answer. If their latest message accepts or declines it in any wording, answer it with beyondrep_review (decision confirm or cancel, agreed = their words); a card with a call can also be accepted by sending that same call again with agreed set to their words. If they want it different, send the different version. Otherwise don't send it again"}:undefined,
     recentChanges:changes.length?changes:undefined,queuedActions:coachToolQueue?.rest?.length||undefined,
     interruptedSteps:interrupted?{originRequest:interrupted.originQ||undefined,remainingTools:interrupted.rest.map(x=>x.tool).slice(0,8),note:"interrupted by reload/restart; never execute without fresh confirmation"}:undefined,
     appCheckOfTheirLog:coachLoadCheck&&Date.now()-coachLoadCheck.at<5*60e3?{result:coachLoadCheck.text,rule:"don't add weight this check doesn't support; other changes are open"}:undefined,
@@ -20713,8 +20727,9 @@ VIEWS.coach = () => {
   <section class="card coach-conversation" aria-labelledby="coachConversationTitle">
     <div class="row between"><h2 id="coachConversationTitle">Conversation</h2>
       ${CHAT.length ? '<button class="btn sm ghost" data-act="clearChat">New chat</button>' : ""}</div>
-  <div class="chatlog" id="chat" aria-label="Coach conversation" ${CHAT.length ? 'tabindex="0"' : ""}>${CHAT.length ? "" : '<p class="small mute coach-empty">Ask about your training, plan, or recent workouts.</p>'}${CHAT.map((m, i) => `<div class="msg ${m.role === "user" ? "u" : "a"}">${m.local === true && m.role === "assistant" ? '<span class="small mute">On-device answer</span><br>' : ""}${m.via === "watch" && m.role === "user" ? '<span class="small mute">From your watch</span><br>' : m.via==="voice"?'<span class="small mute">Voice transcript</span><br>':""}${esc(m.content)}${m.transcriptTruncated?'<small> (Transcript shortened to fit local history.)</small>':""}${m.local&&m.programScience?.id&&Number.isInteger(m.programScience.week) ? `<div><a class="fp-link" href="#programscience/${m.programScience.week}/${encodeURIComponent(m.programScience.id)}">Scientific program review</a></div>` : ""}${m.local&&m.learn?.id ? (window.RWLearn?.chatLinks?.(m.learn) || "") : ""}${m.change ? coachChangeCard(m.change) : ""}${m.choices && i === CHAT.length - 1 && coachChangeQuestion ? `<div class="cc-choices">${m.choices.map(c => `<button type="button" class="btn sm" data-act="coachChoice" data-q="${esc(c.label)}" ${m.missedId ? `data-missed-id="${esc(m.missedId)}" data-value="${esc(c.value)}"` : ""}>${esc(c.label)}</button>`).join("")}</div>` : ""}</div>`).join("")}</div>
+  <div class="chatlog" id="chat" aria-label="Coach conversation" ${CHAT.length ? 'tabindex="0"' : ""}>${CHAT.length ? "" : '<p class="small mute coach-empty">Ask about your training, plan, or recent workouts.</p>'}${CHAT.map((m, i) => `<div class="msg ${m.role === "user" ? "u" : "a"}">${m.local === true && m.role === "assistant" ? '<span class="small mute">On-device answer</span><br>' : ""}${m.via === "watch" && m.role === "user" ? '<span class="small mute">From your watch</span><br>' : m.via==="voice"?'<span class="small mute">Voice transcript</span><br>':""}${m.role === "assistant" ? coachRichText(m.content) : esc(m.content)}${m.transcriptTruncated?'<small> (Transcript shortened to fit local history.)</small>':""}${m.local&&m.programScience?.id&&Number.isInteger(m.programScience.week) ? `<div><a class="fp-link" href="#programscience/${m.programScience.week}/${encodeURIComponent(m.programScience.id)}">Scientific program review</a></div>` : ""}${m.local&&m.learn?.id ? (window.RWLearn?.chatLinks?.(m.learn) || "") : ""}${m.change ? coachChangeCard(m.change) : ""}${m.choices && i === CHAT.length - 1 && coachChangeQuestion ? `<div class="cc-choices">${m.choices.map(c => `<button type="button" class="btn sm" data-act="coachChoice" data-q="${esc(c.label)}" ${m.missedId ? `data-missed-id="${esc(m.missedId)}" data-value="${esc(c.value)}"` : ""}>${esc(c.label)}</button>`).join("")}</div>` : ""}</div>`).join("")}</div>
   ${coachFailure && Date.now() - coachFailure.at < 15 * 60000 ? `<div class="coach-fail" role="alert"><span><b>Coach couldn’t answer.</b> ${esc(coachFailure.message)}</span><button type="button" class="btn sm" data-act="coachRetry">Try again</button></div>` : ""}
+  <div id="coachPendingBar" class="cc-pending-bar" role="region" aria-label="Change waiting for your OK" hidden></div>
   <form id="coachForm" class="row composer"><input type="text" id="coachIn" placeholder="Ask ${cname}" autocomplete="off" aria-label="Message"><button class="btn pri" ${coachBusy ? "aria-busy=\"true\"" : ""}>Send</button><button class="btn" type="button" data-act="liveCoach" aria-label="Talk to Coach">${ic("mic",18)}</button></form>
   </section>
   ${CHAT.length ? "" : `<section class="coach-quick"><h2>Quick coaching</h2><div class="fp-quick">${quick.map(([i,t,q]) => `<button class="fp-qa" data-act="ask" data-q="${esc(q)}">${ic(i,20)}<b>${t}</b></button>`).join("")}</div></section>`}
@@ -20761,8 +20776,31 @@ function coachDraftRead(){
   }catch{}
   return "";
 }
+// Coach's replies sometimes use **bold**; it shows as bold instead of asterisks (owner screenshot 2026-12-29). Escaped
+// first, so only the asterisk pairs become markup.
+const coachRichText = text => esc(text).replace(/\*\*([^*\n]{1,120})\*\*/g, "<b>$1</b>");
+// A change card waiting for the athlete's OK that has scrolled out of sight shows as a bar above the message box,
+// with the same save and cancel (owner report 2026-12-29: "I don't see where there's a button or anything").
+let coachPendingWatch=null;
+function syncCoachPendingBar(){
+  const bar=$("#coachPendingBar"), chat=$("#chat");
+  if(!bar||!chat)return;
+  const pending=pendingCoachChange(), card=pending&&chat.querySelector(`[data-change="${CSS.escape(pending.id)}"]`);
+  coachPendingWatch?.disconnect(); coachPendingWatch=null;
+  if(!pending||pending.rankedSubstitute){bar.hidden=true;bar.innerHTML="";return;}
+  bar.innerHTML=`<span class="grow"><b>Waiting for your OK:</b> ${esc(pending.title)}</span>
+    <button type="button" class="btn sm pri" data-act="coachPendingConfirm" data-id="${esc(pending.id)}">Save it</button>
+    <button type="button" class="btn sm" data-act="coachPendingCancel" data-id="${esc(pending.id)}">Cancel it</button>
+    ${card?`<button type="button" class="btn sm ghost" data-act="coachPendingShow" data-id="${esc(pending.id)}">Show it</button>`:""}`;
+  if(!card||typeof IntersectionObserver!=="function"){bar.hidden=false;return;}
+  coachPendingWatch=new IntersectionObserver(([entry])=>{bar.hidden=!!entry?.isIntersecting;},{threshold:.35});
+  coachPendingWatch.observe(card);
+}
 VIEWS.coach.after = () => {
   const input=$("#coachIn");
+  const chatLog=$("#chat");
+  if(chatLog&&typeof MutationObserver==="function"){new MutationObserver(()=>syncCoachPendingBar()).observe(chatLog,{childList:true,subtree:true,attributes:true,attributeFilter:["data-change"]});}
+  queueMicrotask(syncCoachPendingBar);
   if(input&&!input.value){const draft=coachDraftRead();if(draft)input.value=draft;}
   if(input)input.oninput=()=>coachDraftStore(input.value);
   $("#coachForm").onsubmit = e => {
@@ -23651,6 +23689,27 @@ async function coachExecuteUnifiedTool(name, rawArgs = {}) {
     const failed = !r?.ok || /\b(?:couldn.?t|can.?t|nothing changed|no active|expired|failed|not saved|already)\b/i.test(msg);
     return { ok: !failed, saved: !failed && /\bsaved|updated|remembered|undid|skipped|logged|removed\b/i.test(msg), msg };
   };
+
+  // The athlete's yes or no to the waiting card in their own words (owner report 2026-12-29: "I approve it. I don't
+  // see where there's a button" got "approve the pending card" back, because a card an app button made has no call
+  // for Coach to send again). Only their latest message can answer it, and only the card that's waiting.
+  if (c.tool === "review") {
+    const pending = typeof pendingCoachChange === "function" ? pendingCoachChange() : null;
+    if (!pending) return { ok: false, saved: false, text: "No change card is waiting, so nothing was saved or cancelled." };
+    const norm = v => RWCoachActions.normalize(String(v || ""));
+    const latest = norm([...CHAT].reverse().find(m => m.role === "user")?.content), said = norm(c.agreed);
+    if (!said || !latest || !(latest === said || latest.includes(said)))
+      return { ok: false, saved: false, text: "agreed must be the athlete's own words from their latest message. Nothing changed." };
+    if (c.decision === "cancel") {
+      await cancelCoachChange(pending.id);
+      return { ok: true, saved: false, text: `Cancelled “${pending.title}”. Nothing changed.` };
+    }
+    const result = await confirmCoachChange(pending.id, false);
+    const card = CHAT.find(m => m.change?.id === pending.id)?.change;
+    const saved = card?.status === "saved";
+    return { ok: !!(result?.ok || saved), saved, verified: saved,
+      text: saved ? `Saved “${pending.title}” as the card showed.` : result?.message || `“${pending.title}” wasn't saved${card?.status ? ` (${card.status})` : ""}. Tell them what to do next.` };
+  }
 
   // The person's own saved workouts (#1301; Codex P1: Coach must be able to list, create, change and start them).
   if (c.tool === "my_workouts") {
@@ -27196,6 +27255,20 @@ async function coachRunToolActions(calls){
   if(coachWriteReconciling()){
     await coachPost(null,"The previous change is still finishing. I didn’t run or queue this request. Check the workout before asking again.");
     return;
+  }
+  // The athlete's yes or no to the waiting card (beyondrep_review) answers it now, wherever it sits in the answer: it's
+  // the answer the card is waiting for, so it never queues behind it (Codex P2 on #1321). The other steps run only
+  // when that answer went through, so "approve the plan and start the workout" never starts on an unchanged plan.
+  const reviewAt=incoming.findIndex(c=>c.tool==="review");
+  if(reviewAt>=0){
+    const answer=incoming[reviewAt], rest=incoming.filter(c=>c.tool!=="review");
+    const r=await coachExecuteUnifiedTool("beyondrep_review",answer);
+    if(r?.ok!==true){
+      await coachPost(null,`${r?.text||"That answer didn't go through. Nothing changed."}${rest.length?" I didn't do the other steps either.":""}`);
+      return;
+    }
+    if(!r.saved&&r.text)await coachPost(null,r.text);
+    return rest.length?coachRunToolActions(rest):undefined;
   }
   // A review is on screen and the athlete just answered in their own words: the same call again is their yes, and a
   // different call they agreed to takes its place.
@@ -38499,7 +38572,7 @@ document.addEventListener("click", async e => {
     case "cancelDeviceTimerCheck": stopDeviceTimerCheck("Timer check cancelled."); break;
     case "reportProblem": if (b.dataset.closeSheet) closeSheet(); openReport(b.dataset.screen || routeName(), b.dataset.cat); break;
     case "quickIssue": quickIssueSheet(); break;
-    case "nextTimePlan": await reviewNextTimeLoad(b.dataset.session,b.dataset.ex,b.dataset.load); break;
+    case "nextTimePlan": await reviewNextTimeLoad(b.dataset.session,b.dataset.ex,b.dataset.load,b); break;
     case "ownerRefresh": ownerOpsExtra.commandCenter = ownerOpsExtra.feedback = ownerOpsExtra.automation = null; ownerOpsExtra.repairs = null; resetOwnerRoster(); await ownerLoad(); void checkOwnerLaunchPriority(true); toast("Refreshed."); break;
     case "deferOwnerLaunch": ownerOpsExtra.launchDeferred = true; render(); toast("Deferred to workout."); break;
     case "deviceChecksRun": await runDeviceChecks(); break;
@@ -39662,6 +39735,9 @@ document.addEventListener("click", async e => {
       break;
     }
     case "coachChangeCancel": await cancelCoachChange(b.dataset.id); break;
+    case "coachPendingConfirm": await confirmCoachChange(b.dataset.id,e.isTrusted); syncCoachPendingBar(); break;
+    case "coachPendingCancel": await cancelCoachChange(b.dataset.id); syncCoachPendingBar(); break;
+    case "coachPendingShow": $(`#chat [data-change="${CSS.escape(b.dataset.id)}"]`)?.scrollIntoView({block:"center",behavior:"smooth"}); break;
     case "coachChangeUndo": await undoCoachChange(b.dataset.id); break;
     case "clearChat": {
       coachTraceScopeGeneration++;
