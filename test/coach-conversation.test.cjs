@@ -30,3 +30,11 @@ test("the tools take the agreement and still validate the change", () => {
   const v = T.validateToolCall("beyondrep_plan_edit", {...swap, agreed:"do it"});
   assert.equal(v.ok, true, v.error);
 });
+test("they leave the pick to Coach: at most two new exercises save, and only after talking", () => {
+  const A = require("../public/coach-actions.js"), talk = [{role:"user", content:"add three presses"}, {role:"assistant", content:"I wouldn't add three flat presses."}, {role:"user", content:"just give me the one you'd pick then"}];
+  const add = (...n) => ({operations:n.map(exercise => ({op:"add", exercise}))}), words = "the one you'd pick";
+  assert.equal(A.agreementHolds(words, add("Machine chest press"), talk), false);
+  assert.equal(A.agreementHolds(words, add("Machine chest press"), talk, {theirPick:true}), true);
+  assert.equal(A.agreementHolds(words, add("A press", "B fly", "C dip"), talk, {theirPick:true}), false);
+  assert.equal(A.agreementHolds(words, add("Machine chest press"), talk.slice(2), {theirPick:true}), false);
+});

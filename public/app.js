@@ -19033,9 +19033,9 @@ const coachProgramConfig = (p = prog()) => { const f = trainingProfile(p); retur
 // How Coach discusses changes: his honest opinion first, then exactly what they agree on (owner, 2026-12-28).
 const COACH_TALK = `How you handle changes to their training (a real coach talking with their athlete):
 1. Opinion first. When they float or ask for a change, say in a sentence or two whether it's a good idea, a bad idea, or good with one tweak, and why, from their own plan, log and goal. Don't agree just to be agreeable, and don't invent an objection to a sound idea.
-2. A question or an idea ("should I…", "I'm thinking about…") gets an answer, not a tool call. A clear instruction that is sound goes straight to the tool with your one-line opinion. A clear instruction that works against their goal gets your concern and one better option first, then you wait for their answer.
+2. A question or an idea ("should I…", "I'm thinking about…") gets an answer, not a tool call, even when your answer recommends something. A clear instruction that is sound goes straight to the tool with your one-line opinion. A clear instruction that works against their goal gets your concern and one better option first, then you wait for their answer.
 3. Their call. Raise a concern once. If they still want it, do it their way without arguing. The exception is safety: with chest pain, dizziness, or training through an injury, hold firm and offer something safe.
-4. What you agree on is exactly what you change, nothing extra. Once they agree, in any wording, call the tool with the agreed details and set agreed to their own words from that message. The app saves it at once with Undo, so never ask a second time.
+4. What you agree on is exactly what you change, nothing extra. Once they agree, in any wording, call the tool with the agreed details and set consent, and set agreed to their own words from that message. "Take it off then", "stick some on", "the one you'd pick" after you talked are all agreement. The app saves it at once with Undo, so never ask a second time.
 5. Every exercise you add, swap in or take out needs a reason that is about them; say it. If you can't give one, don't suggest it.
 6. When something they say hints at a change (they hate a lift, the work feels too easy), use their log to say what you'd do about it, and offer it.`;
 function coachSystem(question = "", {voice = false} = {}) {
@@ -19098,7 +19098,7 @@ ${window.RWProactive ? (()=>{try{const b=RWProactive.dailyBriefing({state:S,prog
   const Q = window.RWBuilderQuality, standard = Q?.coachStandard?.(coachProgramConfig(p)) || "";
   const glance = b && Q?.weekAtAGlance ? `This week's plan in numbers: ${Q.weekAtAGlance(b, exOf, d => RWCoachActions.estimateDayMinutes(d))}` : "";
   const hurt = coachHurtLifts(), sore = b ? plannedDays(b).flatMap(d => d.items.filter(i => hurt.has(i.exId)).map(i => `${i.ex || exOf(i.exId)?.n} on ${DOWL[d.dow]} (${hurt.get(i.exId)} report${hurt.get(i.exId) === 1 ? "" : "s"})`)) : [];
-  const person = `About them, for anything you design or advise (weigh it like a trainer would; what isn't here isn't recorded): ${JSON.stringify(coachTrainerFacts())}. They want ${P.daysPerWeek || "an unstated number of"} days a week, about ${P.sessionMin || "an unstated number of"} minutes each.${sore.length ? ` Reported as painful and STILL in their plan: ${[...new Set(sore)].slice(0, 6).join("; ")}. Any change you make to the plan should deal with these too.` : ""}`;
+  const person = `About them, for anything you design or advise (weigh it like a trainer would; what isn't here isn't recorded): ${JSON.stringify(coachTrainerFacts())}. They want ${P.daysPerWeek || "an unstated number of"} days a week, about ${P.sessionMin || "an unstated number of"} minutes each.${sore.length ? ` Stopped for pain before and still planned: ${[...new Set(sore)].slice(0, 6).join("; ")}. If you change that day or they ask about it, offer to swap that exercise, by name, in one short sentence. Bring it up at most once in a conversation, never instead of answering, and leave it out if it was already mentioned. The advice to stop and see someone is for pain they report now.` : ""}`;
   if (voice) return coachVoiceSystem({intro:`${intro}\n${COACH_TALK}`, standard, state, glance:`${person}\n${glance}`, about, context, logged, question});
   const rules = [intro, COACH_TALK, followThrough, standard, window.RWCapabilities?.prompt?.() || "", coachChangeProtocol(question)];
   const sections = [state, person, glance, about, context, logged, coachHistoricalEvidence(question)];
@@ -25038,7 +25038,12 @@ async function coachFinishRequest(){
 const COACH_AGREED_TOOLS=new Set(["workout_edit","plan_edit","schedule"]);
 const coachTalk=()=>CHAT.filter(m=>m.content&&!m.change&&(m.role==="user"||m.role==="assistant")).slice(-14).map(({role,content})=>({role,content}));
 function coachAgreed(c,words,talk){
-  return typeof words==="string"&&!!words.trim()&&coachAutonomyLevel()!=="recommend"&&COACH_AGREED_TOOLS.has(String(c?.tool||"").replace(/^beyondrep_/,""))&&RWCoachActions.agreementHolds(words,c,talk);
+  return typeof words==="string"&&!!words.trim()&&coachAutonomyLevel()!=="recommend"&&COACH_AGREED_TOOLS.has(String(c?.tool||"").replace(/^beyondrep_/,""))&&RWCoachActions.agreementHolds(words,c,talk,{theirPick:c?.consent==="you_choose"});
+}
+// Coach says they agreed but left out their words: their latest message stands in, and the same checks still apply.
+function coachWithConsent(c){
+  if(!["agreed","you_choose"].includes(c?.consent)||typeof c.agreed==="string"&&c.agreed.trim())return c?.consent==="first_request"&&c.agreed?{...c,agreed:undefined}:c;
+  return {...c,agreed:String([...CHAT].reverse().find(m=>m.role==="user")?.content||"")};
 }
 async function coachSaveAgreed(r){
   const waiting=r?.pending===true?pendingCoachChange():null;
@@ -25049,7 +25054,7 @@ async function coachSaveAgreed(r){
     text:waiting.status==="saved"?`${text} They agreed, so it's done and can be undone. Say what changed; don't ask again.`:text};
 }
 // The same tool call apart from the agreement, so a yes in any wording answers the review already on screen.
-const coachSameCall=(a,b)=>{const flat=v=>JSON.stringify(v,(k,x)=>["agreed","reason","summary","title"].includes(k)?undefined:x&&typeof x==="object"&&!Array.isArray(x)?Object.fromEntries(Object.keys(x).sort().map(y=>[y,x[y]])):x);return !!a&&!!b&&flat(a)===flat(b);};
+const coachSameCall=(a,b)=>{const flat=v=>JSON.stringify(v,(k,x)=>["agreed","consent","reason","summary","title"].includes(k)?undefined:x&&typeof x==="object"&&!Array.isArray(x)?Object.fromEntries(Object.keys(x).sort().map(y=>[y,x[y]])):x);return !!a&&!!b&&flat(a)===flat(b);};
 async function coachExecuteAgreed(name,args,talk){
   const calls=Array.isArray(args?.calls)?args.calls:null, words=args?.agreed||calls?.find(x=>x?.agreed)?.agreed;
   const holds=typeof words==="string"&&(calls||[{...args,tool:name}]).every(x=>coachAgreed(x,words,talk));
@@ -25103,7 +25108,7 @@ async function coachRunToolAction(c){
         const queue=coachToolQueue,fixed=await coachRecoverAction(c,r);
         if(fixed.abandoned||chatNow()!==conversation)return;
         done=fixed.result||r;
-        if(fixed.call)c=fixed.call;
+        if(fixed.call)c=coachWithConsent({...(c?.agreed?{agreed:c.agreed}:{}),...(c?.consent?{consent:c.consent}:{}),...fixed.call}); // a corrected call is still the change they agreed to
         if(fixed.rest?.length&&queue&&coachToolQueue===queue)queue.rest.unshift(...fixed.rest);
         if(fixed.explained)done={...done,text:`${fixed.explained} (Nothing changed for that part.)`};
         else if(fixed.tried&&!done.ok&&!done.coachCheck)done={...done,text:`I couldn’t get that change to work${fixed.tried>1?`, even after trying ${fixed.tried} ways`:""}, so nothing was saved for it. What stopped it: ${String(done.text||"no reason given").split("can't be applied yet: ").at(-1)}`};
@@ -25129,7 +25134,7 @@ async function coachRunToolActions(calls){
   // A batch is only an ordered list. In chat its steps join the queue, so a step that waits for a yes no longer
   // cancels the steps after it, and each one is recovered on its own.
   const incoming=calls.flatMap(c=>c.tool==="batch"&&Array.isArray(c.calls)&&c.calls.length&&c.calls.every(x=>x&&typeof x==="object"&&COACH_TOOL_NAMES.has(String(x.tool||"").replace(/^beyondrep_/,""))&&!/batch$/.test(x.tool))
-    ?c.calls.map(x=>({...x,tool:String(x.tool).replace(/^beyondrep_/,"")})):[c]).filter(c=>c.tool!=="read");
+    ?c.calls.map(x=>({...x,tool:String(x.tool).replace(/^beyondrep_/,"")})):[c]).filter(c=>c.tool!=="read").map(coachWithConsent);
   if(!incoming.length)return;
   // A review is on screen and the athlete just answered in their own words: the same call again is their yes, and a
   // different call they agreed to takes its place.
@@ -25355,19 +25360,21 @@ async function askCloudCoach(q) {
     // A reply that says it changed something but carries no reviewable change is never left standing: Coach is asked
     // once more for the change itself; if it still can't give one, the reply says plainly that nothing changed.
     if (!repaired && !scheduleRoute && !toolActs.length && !offered.change && !window.__rwProposal && COACH_CLAIMED_CHANGE.test(offered.content)) {
+      let onlyTalk = false;
       try {
         coachForceChangeProtocol = true;
         const again = await aiCall({task:"coach", system:coachSystem(q), tier:"strong", unifiedTools:true,
-          messages:[...outgoing, {role:"assistant", content:r.text}, {role:"user", content:"You described a change or said something was saved, but the app can only save what comes from a structured tool call or change block. Reply with one short sentence and emit the exact structured beyondrep_* tool call (schedule, plan_edit, plan_create, workout_edit, history_edit, settings, memory, body, nutrition, food_edit, set, timer, workout, hydration, reminders, gym, profile, batch) or a beyondrep-change block. Never use the disabled command tool."}]}, "the AI coach");
+          messages:[...outgoing, {role:"assistant", content:r.text}, {role:"user", content:"If your reply was only an opinion, or you meant to leave things as they are, reply with exactly: NO CHANGE. Otherwise: you described a change or said something was saved, but the app can only save what comes from a structured tool call or change block. Reply with one short sentence and emit the exact structured beyondrep_* tool call (schedule, plan_edit, plan_create, workout_edit, history_edit, settings, memory, body, nutrition, food_edit, set, timer, workout, hydration, reminders, gym, profile, batch) or a beyondrep-change block. Never use the disabled command tool."}]}, "the AI coach");
         if (CHAT !== pending) return;
         const againTools = coachExtractTools(again.text), againMis = coachToolsFromChangeBlock(againTools.text);
         const againActs = dedupeActionCalls([...againTools.calls, ...(againMis?.calls || [])]);
         if (againActs.length) { toolActs = againActs; offered = {content:offered.content.replace(COACH_CLAIMED_CHANGE_SENTENCES, "").trim()}; throw "tools"; }
+        if (againTools.text.trim().replace(/[.*]/g, "") === "NO CHANGE") { offered = {content:offered.content.replace(COACH_CLAIMED_CHANGE_SENTENCES, "").trim() || "No change made."}; throw "opinion"; }
         const retry = coachCloudChange(againMis ? againMis.text : againTools.text);
         if (!retry.change && !window.__rwProposal && coachAiTodayPending) offered = {content:offered.content.replace(COACH_CLAIMED_CHANGE_SENTENCES, "").trim()};
         else if (retry.change || window.__rwProposal) offered = {content:offered.content.replace(COACH_CLAIMED_CHANGE_SENTENCES, "").trim() + "\n\nHere it is to review. Nothing is saved until you confirm.", change:retry.change};
-      } catch {} finally { coachForceChangeProtocol = false; }
-      if (!toolActs.length && !offered.change && !window.__rwProposal && !coachAiTodayPending) offered = {content:offered.content.replace(COACH_CLAIMED_CHANGE_SENTENCES, "").trim() + "\n\n(Nothing was changed: I described a change but didn’t produce one the app could save.)"};
+      } catch (why) { onlyTalk = why === "opinion"; } finally { coachForceChangeProtocol = false; }
+      if (!onlyTalk && !toolActs.length && !offered.change && !window.__rwProposal && !coachAiTodayPending) offered = {content:offered.content.replace(COACH_CLAIMED_CHANGE_SENTENCES, "").trim() + "\n\n(Nothing was changed: I described a change but didn’t produce one the app could save.)"};
     }
     const aiToday = coachAiTodayPending; coachAiTodayPending = null;
     const next = [...pending,{role:"assistant",content:offered.content || (aiToday || toolActs.length ? "On it." : ""),...(synthetic?{local:true,via:"tool"}:{}),...(offered.change?{change:offered.change}:{})}];
@@ -32246,6 +32253,7 @@ async function coachRelativeSets(q,request,program,exId,name){
   return true;
 }
 async function coachFutureLiftTargets(q,request){
+  if(request.invalid&&q!=null&&coachTalkItOver()&&await coachCloudInstead(q))return true;
   if(request.invalid)return scopedCardioNoWrite(q,"Give each target once, such as “three sets of eight at 185 lb and 90 seconds rest.”");
   const program=prog();
   if(!program)return scopedCardioNoWrite(q,"Open the saved plan you want to edit.");

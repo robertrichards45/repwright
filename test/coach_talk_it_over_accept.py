@@ -86,6 +86,17 @@ async def main():
             await fresh(); await ask(words, "Here is what I think."); await expect(chat).to_contain_text("Here is what I think.", timeout=15000)
             assert len(sent) == 1 and await confirm.count() == 0, words
 
+        await fresh(); await ask("make bench 12 sets every week", "Twelve is more than one session needs."); await expect(chat).to_contain_text("Twelve is more", timeout=15000)
+        # an opinion that sounds like a change isn't called a failed change
+        await fresh(); await ask("fine leave the rows alone", "Got it, rows stay, and I won't change the plan.", "NO CHANGE")
+        await expect(chat).to_contain_text("rows stay"); await page.wait_for_timeout(800); await expect(chat).not_to_contain_text("Nothing was changed"); assert len(sent) == 2
+        # agreed without repeating their words, or leaving the pick to Coach: saved; a first request still gets its review
+        await fresh(); await ask("add three more flat presses to chest day", "I wouldn't add three: your pressing is already ahead of your rows on Tuesday."); await expect(chat).to_contain_text("ahead of your rows")
+        await ask("just give me the one you'd pick then", [dict(swap("Weighted dip"), consent="you_choose")])
+        await expect(chat).to_contain_text("Saved and checked", timeout=15000); assert "Weighted dip" in await day(2); await expect(confirm).to_have_count(0)
+        await fresh(); await ask("switch bench to dips every tuesday", [dict(swap("Weighted dip", "switch bench to dips"), consent="first_request")])
+        await expect(confirm).to_have_count(1, timeout=15000); assert BENCH in await day(2)
+
         # 6 while Tuesday's workout is running
         await fresh(); await page.clock.set_fixed_time(datetime(2026,12,22,17,tzinfo=timezone.utc)); await page.reload(); await expect(field).to_be_visible()
         await page.evaluate("()=>{location.hash='#today'}"); await page.locator(".today-start[data-act=startDay]").click()
