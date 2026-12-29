@@ -13,6 +13,7 @@
   const READ_KINDS = [
     "history", "exercise", "nutrition", "restaurant", "body",
     "plan", "memory", "help", "settings", "tests", "reminders", "athlete_history",
+    "records", "hydration", "fasting", "programs",
   ];
   // What one Coach request may carry. The app fits its own request to these and the server enforces the same numbers.
   // Until 2026-12-28 the server cut instructions at 20,000 characters while the app sent about 34,000 for an athlete
@@ -61,23 +62,33 @@
     "start_rest", "pause", "resume", "reset", "extend", "start_timed_exercise", "status",
   ];
   const WORKOUT_ACTIONS = [
-    "start", "pause", "resume", "complete", "skip_exercise", "next_exercise", "previous_exercise",
-    "start_warmup", "skip_warmup", "start_cooldown", "skip_cooldown", "undo", "switch_program",
-    "list_library", "start_library", "status",
+    "start", "start_blank", "pause", "resume", "complete", "skip_exercise", "unskip_exercise",
+    "next_exercise", "previous_exercise", "start_warmup", "skip_warmup", "log_warmup",
+    "start_cooldown", "skip_cooldown", "log_cooldown", "undo", "switch_program",
+    "list_library", "start_library", "add_library_to_program",
+    "set_note", "set_feedback", "add_set", "remove_set", "set_type", "set_load_basis", "set_exercise_rest",
+    "duplicate_program", "archive_program", "restore_program", "delete_program",
+    "rename_program", "favorite_program", "list_revisions", "restore_revision", "status",
   ];
   const NAV_SCREENS = [
     "today", "train", "fuel", "progress", "library", "more", "learn", "settings", "coach",
-    "plan", "history", "body", "event",
+    "plan", "history", "body", "event", "profile", "recovery", "fitnesstests", "coachmemory",
+    "pause", "revisions", "tools", "planstudio", "programscience", "connect", "share",
+    "import", "planimport", "help", "checkin",
   ];
   const MUSIC_ACTIONS = ["play", "pause", "next", "previous", "status"];
   const MEMORY_ACTIONS = ["remember", "forget", "temporary", "change"];
   const MEMORY_KINDS = ["note", "like", "dislike"];
-  const HYDRATION_ACTIONS = ["log", "undo", "edit_last", "status", "set_target", "reset_target"];
+  const HYDRATION_ACTIONS = ["log", "undo", "edit_last", "status", "set_target", "reset_target", "set_bottles"];
   const REMINDER_ACTIONS = [
     "enable", "disable", "set_window", "set_days", "set_quiet_hours",
-    "pause_until", "set_tone", "set_mode", "snooze", "skip_today", "list_presets", "status",
+    "pause_until", "set_tone", "set_mode", "snooze", "skip_today",
+    "list_presets", "save_preset", "apply_preset", "delete_preset", "set_snooze_config", "status",
   ];
-  const GYM_ACTIONS = ["list", "switch", "today_equipment", "set_today_equipment", "status", "equipment_limit"];
+  const GYM_ACTIONS = [
+    "list", "switch", "create", "update", "delete",
+    "today_equipment", "set_today_equipment", "status", "equipment_limit", "remove_equipment_limit",
+  ];
   const AUTONOMY_LEVELS = ["recommend", "adaptive", "advanced"];
   // The profile's own vocabularies (RW.FITNESS_GOALS, RW.TRAINING_LEVELS, RW.EQUIP, FITNESS_LIMITS): a profile save
   // only stores these keys, so a free-text "hypertrophy" or "dumbbells" can never land in the saved profile.
@@ -131,7 +142,11 @@
     reducedMotion: B("Reduce motion"),
     coachName: { type: "text", label: "Coach's name", maxLength: 24 },
     voiceStyle: E("Coaching style", ["calm", "motivational", "intense", "gymBro", "drill", "trainer", "supportive", "competitive", "discipline", "beginner", "analytical"], { top: true }),
-    voiceEngine: E("Workout voice", ["auto", "marin", "cedar", "coral", "verse", "sage", "ash", "alloy", "ballad", "echo", "shimmer"], { top: true }),
+    voiceEngine: E("Workout voice", ["auto", "device", "marin", "cedar", "coral", "verse", "sage", "ash", "alloy", "ballad", "echo", "shimmer"], { top: true }),
+    coachMode: E("Coach mode preset", ["smart", "ondemand", "energy", "quiet"]),
+    coachMicMuted: B("Mute Coach microphone"),
+    browserMusicPriority: B("Keep browser music playing"),
+    travelEquip: { type: "subset", label: "Travel / hotel equipment", values: PROFILE_EQUIPMENT },
     coachIntensity: E("Coach intensity", ["low", "normal", "high"]),
     coachFrequency: E("Encouragement frequency", ["minimal", "normal", "frequent"]),
     coachAutonomy: E("Coaching autonomy", AUTONOMY_LEVELS),
@@ -200,12 +215,12 @@
     {
       type: "function",
       name: "beyondrep_read",
-      description: "Read verified user-facing BeyondRep data (workout history, exercise PRs, nutrition diary, restaurant menus, body measurements, training plan schedule, Coach memories, app help guides, settings, fitness tests, or workout reminders).",
+      description: "Read verified user-facing BeyondRep data across arbitrary historical ranges (workout history, exercise career logs, all-time PR records, nutrition diary & multi-week averages, hydration & fasting history, restaurant menus, body measurements & recovery check-in history, saved/archived programs & revisions, Coach memories, app help guides, settings, fitness tests, or workout reminders).",
       parameters: {
         type: "object",
         properties: {
           kind: { type: "string", enum: READ_KINDS, description: "Which BeyondRep data source to read." },
-          args: { type: "object", description: "Optional read filter (e.g. {days:30}, {exercise:'bench press'}, {date:'today'}, {query:'...'})." },
+          args: { type: "object", description: "Optional read filter (e.g. {days:90, startDate:'2026-01-01', endDate:'2026-06-30', limit:60, offset:0, exercise:'bench press', programId:'...', metric:'weight', includeSuperseded:true, includeAllPrograms:true, includeRevisions:true})." },
         },
         required: ["kind"],
         additionalProperties: false,
@@ -257,14 +272,26 @@
     {
       type: "function",
       name: "beyondrep_workout",
-      description: "Control the active workout session (start today's scheduled workout, pause, resume, skip current or named exercise, advance to next/previous exercise, start/skip warm-up or cool-down, undo, switch saved program, list or start a standalone library workout, complete, or check status). Never discards workouts.",
+      description: "Control the active workout session (start scheduled/blank/library workout, pause, resume, skip/unskip exercise, next/previous exercise, start/skip/log warm-up or cool-down, set workout note or exercise feedback, add/remove sets, change set type, load basis or per-exercise rest, undo, complete, status) and manage saved programs (switch, duplicate, archive, restore, delete, rename, favorite, list/restore revisions, add library workout to program). Never discards active workouts.",
       parameters: {
         type: "object",
         properties: {
-          action: { type: "string", enum: WORKOUT_ACTIONS, description: "Workout session or program control action." },
-          exercise: { type: "string", description: "Optional exercise name for skip_exercise (skips that exact exercise instead of the current one)." },
-          reason: { type: "string", description: "Optional short reason or program name (under 120 chars)." },
-          minutes: { type: "number", description: "Warm-up or cool-down timer length in minutes (1 to 180)." },
+          action: { type: "string", enum: WORKOUT_ACTIONS, description: "Workout session or program lifecycle action." },
+          exercise: { type: "string", description: "Optional exercise name (for skip/unskip, add/remove set, set_type, set_load_basis, set_exercise_rest, set_feedback)." },
+          reason: { type: "string", description: "Optional short reason, program name, or library workout name/id (under 120 chars)." },
+          minutes: { type: "number", description: "Warm-up or cool-down timer/logged length in minutes (1 to 180)." },
+          note: { type: "string", description: "Active workout note text (for set_note, up to 500 chars)." },
+          feedback: { type: "string", enum: ["easy", "good", "hard", "pain", "none"], description: "Exercise-level 'How it felt' rating for set_feedback." },
+          setType: { type: "string", enum: ["normal", "warmup", "drop", "amrap"], description: "Set type for set_type." },
+          setIndex: { type: "integer", description: "1-based set index for remove_set or set_type." },
+          loadBasis: { type: "string", enum: ["each", "total"], description: "Bilateral load basis (per hand vs total) for set_load_basis." },
+          restSeconds: { type: "integer", description: "Per-exercise custom rest time in seconds (10 to 600) for set_exercise_rest." },
+          programName: { type: "string", description: "Saved program name for lifecycle actions." },
+          programId: { type: "string", description: "Saved program id for lifecycle actions." },
+          newName: { type: "string", description: "New title for rename_program or duplicate_program." },
+          favorite: { type: "boolean", description: "True to favorite, false to unfavorite for favorite_program." },
+          revisionIndex: { type: "integer", description: "0-based revision index (0 = most recent) for restore_revision." },
+          day: { type: "string", description: "Target weekday for add_library_to_program." },
         },
         required: ["action"],
         additionalProperties: false,
@@ -318,14 +345,16 @@
     {
       type: "function",
       name: "beyondrep_hydration",
-      description: "Log or check daily water/hydration intake, or change the daily water target, and verify storage.",
+      description: "Log, edit, undo, or check daily water/hydration intake, change the daily water target, or configure quick-add bottle sizes, with verified storage readback.",
       parameters: {
         type: "object",
         properties: {
-          action: { type: "string", enum: HYDRATION_ACTIONS, description: "Hydration action. edit_last corrects the amount of today's most recent water entry to amount; set_target changes the daily water target to amount; reset_target goes back to the default target." },
+          action: { type: "string", enum: HYDRATION_ACTIONS, description: "Hydration action. edit_last corrects today's (or date's) most recent or entryIndex entry to amount; set_target changes daily target; reset_target restores default; set_bottles updates quick-add bottle sizes." },
           amount: { type: "number", description: "Amount of water (1 to 5000), or for set_target the new daily target." },
           unit: { type: "string", enum: ["oz", "ml"], description: "Unit (oz or ml)." },
           date: { type: "string", description: "YYYY-MM-DD for another day's water (log, undo, edit_last or status); leave out for today. Never a future day." },
+          entryIndex: { type: "integer", description: "Optional 1-based entry index on that day for undo or edit_last." },
+          bottles: { type: "array", items: { type: "number" }, description: "For set_bottles: 1 to 6 quick-add bottle sizes in unit (e.g. [8, 16, 24, 32])." },
         },
         required: ["action"],
         additionalProperties: false,
@@ -334,7 +363,7 @@
     {
       type: "function",
       name: "beyondrep_reminders",
-      description: "Enable, disable, or update workout reminder schedule, days, time window, quiet hours, pause-through date, tone, mode (program/custom/rotation), snooze/skip a due reminder, or list saved reminder presets.",
+      description: "Enable, disable, or update workout reminder schedule, days, time window, quiet hours, pause-through date, tone, mode (program/custom/rotation), snooze/skip a due reminder, snooze config, or list/save/apply/delete saved reminder presets.",
       parameters: {
         type: "object",
         properties: {
@@ -349,6 +378,9 @@
           mode: { type: "string", enum: ["program", "custom", "rotation"], description: "Reminder schedule mode." },
           rotationAnchor: { type: "string", description: "For rotation mode: first calendar date YYYY-MM-DD." },
           rotationPattern: { type: "string", description: "For rotation mode: train/rest pattern (e.g. 'train x4, rest x3')." },
+          presetName: { type: "string", description: "Preset name for save_preset, apply_preset, or delete_preset (1 to 60 chars)." },
+          snoozeMinutes: { type: "integer", description: "For set_snooze_config: snooze duration in minutes (5 to 180)." },
+          maxSnoozes: { type: "integer", description: "For set_snooze_config: maximum snoozes per window (0 to 10)." },
         },
         required: ["action"],
         additionalProperties: false,
@@ -357,14 +389,16 @@
     {
       type: "function",
       name: "beyondrep_gym",
-      description: "List saved gym environments, switch the active gym profile, set available equipment for today's workout only, or record an equipment weight limit (e.g. the leg press only goes up to 300 lb) so workouts fit it.",
+      description: "List, switch, create, update, or delete saved gym environments, set available equipment for today's workout only, or record/remove an equipment weight limit (e.g. the leg press only goes up to 300 lb) so workouts fit it.",
       parameters: {
         type: "object",
         properties: {
-          action: { type: "string", enum: GYM_ACTIONS, description: "Gym environment action. switch needs gymName. today_equipment reads the equipment confirmed for the running workout (it changes nothing). set_today_equipment adapts today's workout to the equipment keys provided (never changes the saved program)." },
-          gymName: { type: "string", description: "Name or id of the saved gym (e.g. Home Gym, Commercial Gym, Travel). Required for switch." },
-          equipment: { type: "array", items: { type: "string", enum: PROFILE_EQUIPMENT }, description: "For set_today_equipment: equipment keys available today (e.g. ['db','pb','bw'])." },
-          exercise: { type: "string", description: "For equipment_limit: the exercise or machine the limit is for (e.g. leg press, dumbbells)." },
+          action: { type: "string", enum: GYM_ACTIONS, description: "Gym environment action." },
+          gymName: { type: "string", description: "Name or id of the saved gym (e.g. Home Gym, Commercial Gym, Travel)." },
+          newName: { type: "string", description: "For update: optional new name for the gym profile." },
+          equipment: { type: "array", items: { type: "string", enum: PROFILE_EQUIPMENT }, description: "Equipment keys for create, update, or set_today_equipment." },
+          maxLoads: { type: "object", description: "Optional gym-wide max load limits map (e.g. {db:75, kb:53}) for create/update." },
+          exercise: { type: "string", description: "For equipment_limit or remove_equipment_limit: the exercise or machine name." },
           limit: { type: "number", description: "For equipment_limit: the heaviest weight the equipment goes up to." },
           unit: { type: "string", enum: ["lb", "kg"], description: "For equipment_limit: unit of the limit." },
           scope: { type: "string", enum: ["workout", "gym"], description: "For equipment_limit: workout = today's workout only; gym = save it to the named gym for future workouts there only. Omit when the user didn't say (the app reviews both)." },
@@ -391,20 +425,26 @@
     {
       type: "function",
       name: "beyondrep_body",
-      description: "Log, correct, delete or check body measurements on any day (weight, body fat, waist, chest, arms, neck, hips, thighs, calves), or read/log the daily recovery & readiness check-in (fatigue, soreness, stress, sleep hours, pain). Reviewed, verified, undoable.",
+      description: "Log, correct, delete or check body measurements on any day (with optional method for comparable trendlines), read/log the daily recovery & readiness check-in (saved to history), or manage body weigh-in reminders. Reviewed, verified, undoable.",
       parameters: {
         type: "object",
         properties: {
-          action: { type: "string", enum: ["log", "edit", "delete", "status", "recovery_status", "recovery_checkin"], description: "Body measurement or daily recovery check-in action." },
+          action: { type: "string", enum: ["log", "edit", "delete", "status", "recovery_status", "recovery_checkin", "reminder_status", "reminder_set", "reminder_skip"], description: "Body measurement, recovery check-in, or weigh-in reminder action." },
           metric: { type: "string", enum: BODY_METRICS, description: "Measurement type (bodyfat = bodyFatPct)." },
           value: { type: "number", description: "Numeric measurement value." },
           unit: { type: "string", enum: ["lb", "kg", "in", "cm", "%"], description: "Measurement unit." },
+          method: { type: "string", enum: ["scale", "bia", "caliper", "clinical", "tape", "estimate", "unspecified"], description: "Measurement method (for comparable trendlines)." },
           date: { type: "string", description: "today, yesterday or YYYY-MM-DD (default today)." },
           fatigue: { type: "integer", description: "For recovery_checkin: fatigue 1 (low) to 5 (high)." },
           soreness: { type: "integer", description: "For recovery_checkin: soreness 1 (low) to 5 (high)." },
           stress: { type: "integer", description: "For recovery_checkin: stress 1 (low) to 5 (high)." },
           sleepHours: { type: "number", description: "For recovery_checkin: hours of sleep (0 to 16)." },
           pain: { type: "boolean", description: "For recovery_checkin: true if experiencing joint or sharp pain." },
+          enabled: { type: "boolean", description: "For reminder_set: enable or disable weigh-in reminders." },
+          cadenceDays: { type: "integer", enum: [7, 14, 30], description: "For reminder_set: a measurement check-in every 7, 14 or 30 days (enabled false turns it off)." },
+          weekday: { type: "integer", description: "For reminder_set: preferred weekday 0 (Sun) to 6 (Sat)." },
+          windowStart: { type: "string", description: "For reminder_set: window start HH:MM." },
+          windowEnd: { type: "string", description: "For reminder_set: window end HH:MM." },
         },
         required: ["action"],
         additionalProperties: false,
@@ -470,7 +510,7 @@
         properties: {
           consent: { type: "string", enum: ["first_request", "agreed", "you_choose"], description: "As in beyondrep_plan_edit." },
           agreed: { type: "string", description: "Their agreeing words, as in beyondrep_plan_edit." },
-          action: { type: "string", enum: ["move_day", "skip_day", "swap_days", "add_day", "rename_day", "training_days", "rest_days", "shift_days", "deload", "missed", "travel", "easier_today", "pause_program", "resume_program"], description: "missed + fromDay (the missed weekday or date) copies that work once to toDay (a day, YYYY-MM-DD or next_free), log untouched; add exercise for one movement. travel = the user is traveling (hotel versions of planned workouts, a pause, or keep the plan; the app asks). easier_today = make today easier because of poor sleep, low energy or soreness, today only and never the program (the app offers an easier planned workout, a short easy one, or rest). pause_program freezes the active program (optional notes reason); resume_program unpauses it (optional week number). For a request to remove, cancel, or skip a whole workout on today or tomorrow, use skip_day with fromDay today or tomorrow. Do not remove its exercises individually; the calendar workout and its warm-up and cooldown must go together." },
+          action: { type: "string", enum: ["move_day", "skip_day", "swap_days", "add_day", "rename_day", "training_days", "rest_days", "shift_days", "deload", "missed", "travel", "end_travel", "easier_today", "pause_program", "resume_program"], description: "missed + fromDay (the missed weekday or date) copies that work once to toDay (a day, YYYY-MM-DD or next_free), log untouched; add exercise for one movement. end_travel = end an active travel period immediately. travel = the user is traveling (hotel versions of planned workouts, a pause, or keep the plan; the app asks). easier_today = make today easier because of poor sleep, low energy or soreness, today only and never the program (the app offers an easier planned workout, a short easy one, or rest). pause_program freezes the active program (optional notes reason); resume_program unpauses it (optional week number). For a request to remove, cancel, or skip a whole workout on today or tomorrow, use skip_day with fromDay today or tomorrow. Do not remove its exercises individually; the calendar workout and its warm-up and cooldown must go together." },
           programName: { type: "string", description: "Optional saved program title or participant name (e.g. \"Wife's 12-Week Strength\")." },
           programId: { type: "string", description: "Optional saved program id." },
           fromDay: { type: "string", description: "Source weekday or workout day name, or today/tomorrow for one-time skip_day." },
@@ -594,11 +634,11 @@
     {
       type: "function",
       name: "beyondrep_nutrition",
-      description: "Log a previously saved meal portion, edit/remove/move an existing food diary entry (move with meal = put it under another of their meals), add/rename/reorder/remove the person's own food-journal meals (meal_add, meal_rename, meal_move, meal_remove), copy yesterday's diary into today, clear a whole day's diary, set daily calorie/macro targets, or check/start/stop the optional fasting timer.",
+      description: "Log a previously saved meal portion, edit/remove/move an existing food diary entry (move with meal = put it under another of their meals), add/rename/reorder/remove the person's own food-journal meals (meal_add, meal_rename, meal_move, meal_remove), manage favorite foods (list_favorites, add_favorite, remove_favorite, log_favorite), copy yesterday's diary into today, clear a whole day's diary, set daily calorie/macro targets, or check/start/stop the optional fasting timer.",
       parameters: {
         type: "object",
         properties: {
-          action: { type: "string", enum: ["log_saved", "log_entry", "edit", "remove", "move", "set_targets", "copy_day", "clear_day", "fast_status", "fast_start", "fast_stop", "meal_add", "meal_rename", "meal_move", "meal_remove"], description: "Nutrition diary or fasting timer action. copy_day copies all of yesterday's entries into today; clear_day removes every entry from today's or yesterday's diary (date today or yesterday); fast_status/fast_start/fast_stop control the optional fasting timer (requires fastingOn enabled and age 18+)." },
+          action: { type: "string", enum: ["log_saved", "log_entry", "edit", "remove", "move", "set_targets", "copy_day", "clear_day", "fast_status", "fast_start", "fast_stop", "meal_add", "meal_rename", "meal_move", "meal_remove", "list_favorites", "add_favorite", "remove_favorite", "log_favorite"], description: "Nutrition diary or fasting timer action. copy_day copies all of yesterday's entries into today; clear_day removes every entry from today's or yesterday's diary (date today or yesterday); fast_status/fast_start/fast_stop control the optional fasting timer (requires fastingOn enabled and age 18+)." },
           foodName: { type: "string", description: "Food item name." },
           meal: { type: "string", maxLength: 30, description: "One of the person's food-journal meals by name, built-in or their own (e.g. Breakfast, Snacks, Pre-workout); the list is in your context. For move: the meal to put the food under. For meal_rename/meal_move/meal_remove: the meal to change." },
           mealName: { type: "string", maxLength: 30, description: "meal_add: the new meal's name. meal_rename: its new name." },
@@ -668,6 +708,83 @@
             required: ["action"],
             additionalProperties: false,
           },
+          firstName: { type: "string", description: "Athlete's first name (1 to 40 chars)." },
+          age: { type: "integer", description: "Age in years (13 to 110)." },
+          heightIn: { type: "number", description: "Height in inches (36 to 96)." },
+          weightLb: { type: "number", description: "Current body weight in lb (40 to 1000)." },
+          bodyFatPct: { type: "number", description: "Estimated body fat percentage (2 to 70)." },
+          activity: { type: "string", enum: ["sedentary", "light", "moderate", "active", "very_active"], description: "Daily activity level outside workouts." },
+          trainingSex: { type: "string", enum: ["female", "male", "unspecified"], description: "Optional physiological sex setting for calorie/test norms." },
+          otherGoals: { type: "array", items: { type: "string", enum: PROFILE_GOALS }, description: "Secondary training goals." },
+          outcome: { type: "string", description: "Specific goal text (up to 240 chars)." },
+          prefer: { type: "string", description: "Preferred exercises or training styles text (up to 240 chars)." },
+          limitNotes: { type: "string", description: "Specific movement limitation notes (up to 240 chars)." },
+          foodPreferences: {
+            type: "object",
+            description: "Dietary preferences (diet style, allergies/exclusions, foods to avoid, dietary needs).",
+            properties: {
+              diet: { type: "string" },
+              exclusions: { type: "array", items: { type: "string" } },
+              avoid: { type: "string" },
+              needs: { type: "string" },
+            },
+            additionalProperties: false,
+          },
+          fitnessTest: {
+            type: "object",
+            description: "List, create custom fitness test, log a test attempt, or set/remove a fitness test goal.",
+            properties: {
+              action: { type: "string", enum: ["list", "log", "create", "set_goal", "remove_goal"] },
+              testId: { type: "string" },
+              name: { type: "string" },
+              metric: { type: "string" },
+              unit: { type: "string" },
+              higherIsBetter: { type: "boolean" },
+              value: { type: "number" },
+              notes: { type: "string" },
+              date: { type: "string" },
+              targetValue: { type: "number" },
+              targetDate: { type: "string" },
+              showOnToday: { type: "boolean" },
+            },
+            required: ["action"],
+            additionalProperties: false,
+          },
+          exerciseNote: {
+            type: "object",
+            description: "List, add, or delete a pinned per-exercise note.",
+            properties: {
+              action: { type: "string", enum: ["list", "add", "delete"] },
+              exercise: { type: "string" },
+              text: { type: "string" },
+              index: { type: "integer" },
+            },
+            required: ["action", "exercise"],
+            additionalProperties: false,
+          },
+          favoriteExercise: {
+            type: "object",
+            description: "Favorite or unfavorite an exercise.",
+            properties: {
+              exercise: { type: "string" },
+              favorite: { type: "boolean" },
+            },
+            required: ["exercise", "favorite"],
+            additionalProperties: false,
+          },
+          customExercise: {
+            type: "object",
+            description: "List, create, or delete a standalone custom exercise.",
+            properties: {
+              action: { type: "string", enum: ["list", "create", "delete"] },
+              name: { type: "string" },
+              type: { type: "string", enum: ["strength", "cardio", "mobility"] },
+              muscle: { type: "string" },
+              equipment: { type: "string" },
+            },
+            required: ["action"],
+            additionalProperties: false,
+          },
         },
         additionalProperties: false,
       },
@@ -712,7 +829,7 @@
     {
       type: "function",
       name: "beyondrep_batch",
-      description: "Execute multiple validated BeyondRep actions sequentially with per-step verification (max 8 calls).",
+      description: "Execute multiple validated BeyondRep actions sequentially with per-step verification, pause/resume across confirmation cards, stop-on-error, and optional atomic rollback (max 8 calls).",
       parameters: {
         type: "object",
         properties: {
@@ -721,6 +838,8 @@
             description: "Ordered list of tool calls ({tool, ...args}).",
             items: { type: "object" },
           },
+          atomic: { type: "boolean", description: "If true, roll back earlier saved steps in this batch if a later step fails." },
+          stopOnError: { type: "boolean", description: "If true (default), halt remaining steps after a failure." },
         },
         required: ["calls"],
         additionalProperties: false,
@@ -833,11 +952,11 @@
     {
       type: "function",
       name: "beyondrep_coach_analyze",
-      description: "Run BeyondRep's Personal Trainer Intelligence Engine on verified athlete history across 10 modes: (1) performance_review — multi-week strength progression, plateaus, fatigue dips, cardio HR, confidence levels, and prior recommendation outcomes; (2) adapt_session — redesign today's or a planned workout for time limits, injuries/limitations, unavailable equipment, recovery check-in fatigue, remembered restrictions, and missed workouts; (3) plan_cardio — design multi-block steady + interval cardio sessions with duration budget math and Watch HR calibration; (4) nutrition_review — verified multi-day food diary, macro targets, hydration, and training-day recovery trends; (5) program_review — active-phase multi-week program volume, push/pull balance, adherence vs frequency, and deload/phase evaluation; (6) weekly_plan — recovery-aware missed-workout weekly schedule reorganizer preventing back-to-back muscle stacking; (7) weekly_review — interactive weekly Personal Trainer review combining strength, cardio progression, nutrition, recovery check-in, goals, and next-week priorities; (8) running_coaching — running form/posture cueing, pace & >20% volume-spike injury-risk analysis, and adaptive weekly running plans with missed-session rules; (9) consistency_review — verified weekly workout streak, adherence vs plan, strongest days, and reminder recommendations; (10) decision_history — read or record account-scoped Coach decision history and outcomes.",
+      description: "Run BeyondRep's Personal Trainer Intelligence Engine on verified athlete history across 13 modes: (1) performance_review; (2) adapt_session; (3) plan_cardio; (4) nutrition_review; (5) program_review; (6) weekly_plan; (7) weekly_review; (8) running_coaching; (9) consistency_review; (10) decision_history; (11) longitudinal_compare — compare Period A vs Period B or Program A vs Program B across e1RM, volume, adherence, body, nutrition, hydration, cardio, and RPE; (12) injury_and_load_timeline — cross-store pain/injury timeline with pre/during/post volume and affected exercises; (13) cross_domain_correlations — correlate multi-month nutrition, hydration, sleep/readiness check-in history, bodyweight, fitness tests, and strength/relative strength.",
       parameters: {
         type: "object",
         properties: {
-          mode: { type: "string", enum: ["performance_review", "adapt_session", "plan_cardio", "nutrition_review", "program_review", "weekly_plan", "weekly_review", "running_coaching", "consistency_review", "decision_history"] },
+          mode: { type: "string", enum: ["performance_review", "adapt_session", "plan_cardio", "nutrition_review", "program_review", "weekly_plan", "weekly_review", "monthly_review", "quarterly_review", "annual_review", "running_coaching", "consistency_review", "decision_history", "longitudinal_compare", "injury_and_load_timeline", "cross_domain_correlations"] },
           availableMinutes: { type: "number", description: "For adapt_session: time budget in minutes (10-180)." },
           limitations: { type: "array", items: { type: "string" }, description: "For adapt_session: affected joints/areas (e.g. back, knee, shoulder)." },
           unavailableEquipment: { type: "array", items: { type: "string" }, description: "For adapt_session: equipment not available today." },
@@ -881,7 +1000,17 @@
           },
           maxMinutes: { type: "number", description: "For plan_cardio: maximum total session duration in minutes." },
           targetDate: { type: "string", description: "For plan_cardio: today, tomorrow, or weekday." },
-          days: { type: "number", description: "For nutrition_review: lookback window in days (1-30)." },
+          days: { type: "number", description: "Optional lookback window in days (1-365)." },
+          startDate: { type: "string", description: "Optional range start YYYY-MM-DD." },
+          endDate: { type: "string", description: "Optional range end YYYY-MM-DD." },
+          startDateA: { type: "string", description: "For longitudinal_compare: Period A start YYYY-MM-DD." },
+          endDateA: { type: "string", description: "For longitudinal_compare: Period A end YYYY-MM-DD." },
+          startDateB: { type: "string", description: "For longitudinal_compare: Period B start YYYY-MM-DD." },
+          endDateB: { type: "string", description: "For longitudinal_compare: Period B end YYYY-MM-DD." },
+          programIdA: { type: "string", description: "For longitudinal_compare: Program A id or name." },
+          programIdB: { type: "string", description: "For longitudinal_compare: Program B id or name." },
+          exercise: { type: "string", description: "Optional exercise name filter for longitudinal analysis." },
+          metric: { type: "string", description: "Optional body/performance metric filter." },
         },
         required: ["mode"],
         additionalProperties: false,
@@ -959,10 +1088,69 @@
       if (!WORKOUT_ACTIONS.includes(action)) return { ok: false, error: "Unsupported workout action." };
       const reason = cleanStr(args.reason, 120);
       if (action === "start_library" && !reason) return { ok: false, error: "start_library requires reason with the standalone library workout name or id." };
+      if (action === "add_library_to_program" && !reason) return { ok: false, error: "add_library_to_program requires reason with the library workout name or id." };
       const minutes = args.minutes == null ? null : Number(args.minutes);
       if (minutes != null && (!Number.isFinite(minutes) || minutes < 1 || minutes > 180)) return { ok: false, error: "Phase timer length must be between 1 and 180 minutes." };
       const exercise = cleanStr(args.exercise, 80);
-      return { ok: true, tool: "workout", call: { tool: "workout", action, ...(exercise ? { exercise } : {}), reason, minutes } };
+      const note = args.note !== undefined ? cleanStr(args.note, 500) : undefined;
+      if (action === "set_note" && note === undefined) return { ok: false, error: "set_note requires note text (may be empty string to clear)." };
+      const feedbackRaw = args.feedback == null ? undefined : String(args.feedback).trim().toLowerCase();
+      if (feedbackRaw !== undefined && !["easy", "good", "hard", "pain", "none"].includes(feedbackRaw)) {
+        return { ok: false, error: "feedback must be easy, good, hard, pain, or none." };
+      }
+      if (action === "set_feedback" && !feedbackRaw) return { ok: false, error: "set_feedback requires feedback (easy, good, hard, pain, or none)." };
+      const setTypeRaw = args.setType == null ? undefined : String(args.setType).trim().toLowerCase();
+      if (setTypeRaw !== undefined && !["normal", "warmup", "drop", "amrap"].includes(setTypeRaw)) {
+        return { ok: false, error: "setType must be normal, warmup, drop, or amrap." };
+      }
+      if (action === "set_type" && !setTypeRaw) return { ok: false, error: "set_type requires setType (normal, warmup, drop, or amrap)." };
+      const setIndex = args.setIndex != null ? Math.round(Number(args.setIndex)) : undefined;
+      if (setIndex !== undefined && (!Number.isFinite(setIndex) || setIndex < 1 || setIndex > 50)) {
+        return { ok: false, error: "setIndex must be between 1 and 50." };
+      }
+      const loadBasisRaw = args.loadBasis == null ? undefined : String(args.loadBasis).trim().toLowerCase();
+      if (loadBasisRaw !== undefined && !["each", "total"].includes(loadBasisRaw)) {
+        return { ok: false, error: "loadBasis must be each or total." };
+      }
+      if (action === "set_load_basis" && !loadBasisRaw) return { ok: false, error: "set_load_basis requires loadBasis (each or total)." };
+      const restSeconds = args.restSeconds != null ? Math.round(Number(args.restSeconds)) : undefined;
+      if (restSeconds !== undefined && (!Number.isFinite(restSeconds) || restSeconds < 10 || restSeconds > 600)) {
+        return { ok: false, error: "restSeconds must be between 10 and 600." };
+      }
+      if (action === "set_exercise_rest" && restSeconds === undefined) return { ok: false, error: "set_exercise_rest requires restSeconds (10 to 600)." };
+      const programName = args.programName ? cleanStr(args.programName, 80) : undefined;
+      const programId = args.programId ? cleanStr(args.programId, 60) : undefined;
+      const newName = args.newName ? cleanStr(args.newName, 80) : undefined;
+      if (action === "rename_program" && !newName) return { ok: false, error: "rename_program requires newName." };
+      const favorite = args.favorite !== undefined ? Boolean(args.favorite) : undefined;
+      const revisionIndex = args.revisionIndex != null ? Math.round(Number(args.revisionIndex)) : undefined;
+      if (revisionIndex !== undefined && (!Number.isFinite(revisionIndex) || revisionIndex < 0 || revisionIndex > 50)) {
+        return { ok: false, error: "revisionIndex must be between 0 and 50." };
+      }
+      const day = args.day ? cleanStr(args.day, 24) : undefined;
+      return {
+        ok: true,
+        tool: "workout",
+        call: {
+          tool: "workout",
+          action,
+          ...(exercise ? { exercise } : {}),
+          reason,
+          minutes,
+          ...(note !== undefined ? { note } : {}),
+          ...(feedbackRaw ? { feedback: feedbackRaw } : {}),
+          ...(setTypeRaw ? { setType: setTypeRaw } : {}),
+          ...(setIndex !== undefined ? { setIndex } : {}),
+          ...(loadBasisRaw ? { loadBasis: loadBasisRaw } : {}),
+          ...(restSeconds !== undefined ? { restSeconds } : {}),
+          ...(programName ? { programName } : {}),
+          ...(programId ? { programId } : {}),
+          ...(newName ? { newName } : {}),
+          ...(favorite !== undefined ? { favorite } : {}),
+          ...(revisionIndex !== undefined ? { revisionIndex } : {}),
+          ...(day ? { day } : {}),
+        },
+      };
     }
 
     if (shortName === "navigate") {
@@ -1024,14 +1212,29 @@
         amount = Math.round(amount * 10) / 10;
       }
       if (action === "reset_target") amount = null;
+      let bottles;
+      if (action === "set_bottles") {
+        if (!Array.isArray(args.bottles) || !args.bottles.length || args.bottles.length > 6) {
+          return { ok: false, error: "set_bottles requires 1 to 6 bottle sizes." };
+        }
+        const parsed = args.bottles.map(Number);
+        if (parsed.some(n => !Number.isFinite(n) || n < 1 || n > 5000)) {
+          return { ok: false, error: "Each bottle size must be between 1 and 5000." };
+        }
+        bottles = [...new Set(parsed.map(n => Math.round(n * 10) / 10))].sort((a, b) => a - b);
+      }
+      const entryIndex = args.entryIndex != null ? Math.round(Number(args.entryIndex)) : undefined;
+      if (entryIndex !== undefined && (!Number.isFinite(entryIndex) || entryIndex < 1 || entryIndex > 200)) {
+        return { ok: false, error: "entryIndex must be between 1 and 200." };
+      }
       // Another day's water ("I forgot to log 40 oz yesterday"): a calendar date, refused when it isn't one, so the
       // entry never lands on today by mistake. The target is not per day, so a date there is refused too.
       const dateRaw = args.date == null ? "" : String(args.date).trim();
       if (dateRaw) {
         if (!/^\d{4}-\d{2}-\d{2}$/.test(dateRaw) || Number.isNaN(Date.parse(dateRaw + "T00:00:00Z"))) return { ok: false, error: `date must be YYYY-MM-DD, not ${cleanStr(args.date, 24)}.` };
-        if (action === "set_target" || action === "reset_target") return { ok: false, error: "The water target is the same every day; leave date out." };
+        if (action === "set_target" || action === "reset_target" || action === "set_bottles") return { ok: false, error: "The water target is the same every day; leave date out." };
       }
-      return { ok: true, tool: "hydration", call: { tool: "hydration", action, amount, ...(unit ? { unit } : {}), ...(dateRaw ? { date: dateRaw } : {}) } };
+      return { ok: true, tool: "hydration", call: { tool: "hydration", action, amount, ...(unit ? { unit } : {}), ...(dateRaw ? { date: dateRaw } : {}), ...(entryIndex !== undefined ? { entryIndex } : {}), ...(bottles ? { bottles } : {}) } };
     }
 
     if (shortName === "reminders") {
@@ -1104,6 +1307,21 @@
       const rawDays = Array.isArray(args.days) ? args.days : null;
       const days = rawDays ? [...new Set(rawDays.map(dayOf).filter(d => d !== null))].sort() : null;
       if (rawDays && rawDays.some(v => dayOf(v) === null)) return { ok: false, error: "Reminder days must be 0 (Sunday) to 6 or weekday names." };
+      const presetName = args.presetName ? cleanStr(args.presetName, 60) : undefined;
+      if (["save_preset", "apply_preset", "delete_preset"].includes(action) && !presetName) {
+        return { ok: false, error: `${action} requires presetName (1 to 60 chars).` };
+      }
+      const snoozeMinutes = args.snoozeMinutes != null ? Math.round(Number(args.snoozeMinutes)) : undefined;
+      const maxSnoozes = args.maxSnoozes != null ? Math.round(Number(args.maxSnoozes)) : undefined;
+      if (snoozeMinutes !== undefined && (!Number.isFinite(snoozeMinutes) || snoozeMinutes < 5 || snoozeMinutes > 180)) {
+        return { ok: false, error: "snoozeMinutes must be between 5 and 180." };
+      }
+      if (maxSnoozes !== undefined && (!Number.isFinite(maxSnoozes) || maxSnoozes < 0 || maxSnoozes > 10)) {
+        return { ok: false, error: "maxSnoozes must be between 0 and 10." };
+      }
+      if (action === "set_snooze_config" && snoozeMinutes === undefined && maxSnoozes === undefined) {
+        return { ok: false, error: "set_snooze_config requires snoozeMinutes and/or maxSnoozes." };
+      }
       return {
         ok: true,
         tool: "reminders",
@@ -1118,6 +1336,9 @@
           ...(toneRaw !== undefined ? { tone: toneRaw } : {}),
           ...(modeRaw !== undefined ? { mode: modeRaw } : {}),
           ...(rotation ? { rotation } : {}),
+          ...(presetName ? { presetName } : {}),
+          ...(snoozeMinutes !== undefined ? { snoozeMinutes } : {}),
+          ...(maxSnoozes !== undefined ? { maxSnoozes } : {}),
         },
       };
     }
@@ -1144,8 +1365,31 @@
         return { ok: true, tool: "gym", call: { tool: "gym", action, equipment: rawEquip } };
       }
       const gymName = cleanStr(args.gymName ?? args.name, 60);
-      if (action === "switch" && !gymName) return { ok: false, error: "switch needs gymName: the saved gym to switch to." };
-      return { ok: true, tool: "gym", call: { tool: "gym", action, gymName, equipment } };
+      if (["switch", "create", "update", "delete"].includes(action) && !gymName) {
+        return { ok: false, error: `${action} needs gymName.` };
+      }
+      if (action === "remove_equipment_limit") {
+        const exercise = cleanStr(args.exercise, 60);
+        if (!exercise) return { ok: false, error: "remove_equipment_limit needs exercise." };
+        return { ok: true, tool: "gym", call: { tool: "gym", action, gymName, exercise } };
+      }
+      const newName = args.newName ? cleanStr(args.newName, 60) : undefined;
+      if ((action === "create" || action === "update") && Array.isArray(args.equipment)) {
+        const rawEquip = [...new Set(args.equipment.map(x => cleanStr(x, 16).toLowerCase()).filter(Boolean))];
+        const bad = rawEquip.filter(k => !PROFILE_EQUIPMENT.includes(k));
+        if (bad.length) return { ok: false, error: `Unknown equipment key(s): ${bad.slice(0, 5).join(", ")}.` };
+      }
+      let maxLoads;
+      if (args.maxLoads && typeof args.maxLoads === "object" && !Array.isArray(args.maxLoads)) {
+        maxLoads = {};
+        for (const [k, v] of Object.entries(args.maxLoads)) {
+          const cleanK = cleanStr(k, 40);
+          const n = Number(v);
+          if (!cleanK || !Number.isFinite(n) || n <= 0 || n > 2000) return { ok: false, error: `Invalid maxLoad for ${cleanK || k}.` };
+          maxLoads[cleanK] = Math.round(n * 10) / 10;
+        }
+      }
+      return { ok: true, tool: "gym", call: { tool: "gym", action, gymName, ...(newName ? { newName } : {}), equipment, ...(maxLoads ? { maxLoads } : {}) } };
     }
 
     if (shortName === "food_edit") {
@@ -1225,13 +1469,39 @@
         if (last?.tool === "workout_edit" && c.tool === "workout_edit" && last.scope === c.scope && last.programId === c.programId && last.programName === c.programName && last.operations.length + c.operations.length <= 24) last.operations = [...last.operations, ...c.operations];
         else validated.push(c);
       }
-      return { ok: true, tool: "batch", call: { tool: "batch", calls: validated } };
+      return { ok: true, tool: "batch", call: { tool: "batch", calls: validated, ...(args.atomic === true ? { atomic: true } : {}), ...(args.stopOnError === false ? { stopOnError: false } : {}) } };
     }
 
     if (shortName === "body") {
       const action = String(args.action || "status").trim();
-      if (!["log", "edit", "delete", "status", "recovery_status", "recovery_checkin"].includes(action)) return { ok: false, error: "Unsupported body action." };
-      if (action === "status" || action === "recovery_status") return { ok: true, tool: "body", call: { tool: "body", action } };
+      if (!["log", "edit", "delete", "status", "recovery_status", "recovery_checkin", "reminder_status", "reminder_set", "reminder_skip"].includes(action)) return { ok: false, error: "Unsupported body action." };
+      if (action === "status" || action === "recovery_status" || action === "reminder_status" || action === "reminder_skip") return { ok: true, tool: "body", call: { tool: "body", action } };
+      if (action === "reminder_set") {
+        const hhmm = v => typeof v === "string" && /^(?:[01]\d|2[0-3]):[0-5]\d$/.test(v.trim()) ? v.trim() : null;
+        const out = { tool: "body", action };
+        if (args.enabled !== undefined) out.enabled = Boolean(args.enabled);
+        if (args.cadenceDays != null) {
+          const cd = Math.round(Number(args.cadenceDays));
+          if (![7, 14, 30].includes(cd)) return { ok: false, error: "cadenceDays must be 7, 14 or 30 (the intervals the measurement check-in supports)." };
+          out.cadenceDays = cd;
+        }
+        if (args.weekday != null) {
+          const wd = Math.round(Number(args.weekday));
+          if (!Number.isFinite(wd) || wd < 0 || wd > 6) return { ok: false, error: "weekday must be 0 (Sun) to 6 (Sat)." };
+          out.weekday = wd;
+        }
+        if (args.windowStart != null) {
+          const ws = hhmm(args.windowStart);
+          if (!ws) return { ok: false, error: "windowStart must be HH:MM." };
+          out.windowStart = ws;
+        }
+        if (args.windowEnd != null) {
+          const we = hhmm(args.windowEnd);
+          if (!we) return { ok: false, error: "windowEnd must be HH:MM." };
+          out.windowEnd = we;
+        }
+        return { ok: true, tool: "body", call: out };
+      }
       if (action === "recovery_checkin") {
         const out = { tool: "body", action };
         let provided = 0;
@@ -1269,7 +1539,11 @@
       if (!Number.isFinite(value) || !range.some(([lo, hi]) => value >= lo && value <= hi)) {
         return { ok: false, error: `Body ${metric} must be between ${range.map(([lo, hi], i) => `${lo} and ${hi} ${unit || units[i]}`).join(", or ")}.` };
       }
-      return { ok: true, tool: "body", call: { tool: "body", action, metric, value: Math.round(value * 10) / 10, ...(unit ? { unit } : {}), date } };
+      const methodRaw = args.method == null ? undefined : String(args.method).trim().toLowerCase();
+      if (methodRaw !== undefined && !["scale", "bia", "caliper", "clinical", "tape", "estimate", "unspecified"].includes(methodRaw)) {
+        return { ok: false, error: "Body method must be scale, bia, caliper, clinical, tape, estimate, or unspecified." };
+      }
+      return { ok: true, tool: "body", call: { tool: "body", action, metric, value: Math.round(value * 10) / 10, ...(unit ? { unit } : {}), ...(methodRaw ? { method: methodRaw } : {}), date } };
     }
 
     if (shortName === "plan_edit") {
@@ -1388,8 +1662,11 @@
 
     if (shortName === "schedule") {
       const action = String(args.action || "").trim();
-      if (!["move_day", "skip_day", "swap_days", "add_day", "rename_day", "training_days", "rest_days", "shift_days", "deload", "missed", "travel", "easier_today", "pause_program", "resume_program"].includes(action)) {
+      if (!["move_day", "skip_day", "swap_days", "add_day", "rename_day", "training_days", "rest_days", "shift_days", "deload", "missed", "travel", "end_travel", "easier_today", "pause_program", "resume_program"].includes(action)) {
         return { ok: false, error: "Unsupported schedule action." };
+      }
+      if (action === "end_travel") {
+        return { ok: true, tool: "schedule", call: { tool: "schedule", action } };
       }
       if (action === "pause_program") {
         const notes = args.notes ? cleanStr(args.notes, 160) : "";
@@ -1529,7 +1806,7 @@
 
     if (shortName === "nutrition") {
       const action = String(args.action || "").trim();
-      if (!["log_saved", "log_entry", "edit", "remove", "move", "set_targets", "copy_day", "clear_day", "fast_status", "fast_start", "fast_stop", "meal_add", "meal_rename", "meal_move", "meal_remove"].includes(action)) return { ok: false, error: "Unsupported nutrition action." };
+      if (!["log_saved", "log_entry", "edit", "remove", "move", "set_targets", "copy_day", "clear_day", "fast_status", "fast_start", "fast_stop", "meal_add", "meal_rename", "meal_move", "meal_remove", "list_favorites", "add_favorite", "remove_favorite", "log_favorite"].includes(action)) return { ok: false, error: "Unsupported nutrition action." };
       // The person's own meal list: names are checked against their meals by the app, which knows them.
       if (action.startsWith("meal_")) {
         const meal = args.meal ? cleanStr(args.meal, 30) : "", mealName = args.mealName ? cleanStr(args.mealName, 30) : "", after = args.after ? cleanStr(args.after, 30) : "";
@@ -1538,7 +1815,7 @@
         if (action === "meal_move" && !["earlier", "later"].includes(args.direction)) return { ok: false, error: "meal_move needs direction: earlier or later." };
         return { ok: true, tool: "nutrition", call: { tool: "nutrition", action, ...(meal ? { meal } : {}), ...(mealName ? { mealName } : {}), ...(after ? { after } : {}), ...(action === "meal_move" ? { direction: args.direction } : {}) } };
       }
-      if (action === "fast_status" || action === "fast_stop") {
+      if (action === "fast_status" || action === "fast_stop" || action === "list_favorites") {
         return { ok: true, tool: "nutrition", call: { tool: "nutrition", action } };
       }
       if (action === "fast_start") {
@@ -1657,10 +1934,115 @@
           }
         }
       }
-      if (!goal && !avoidAdd && !avoidRemove && daysPerWeek === undefined && sessionMin === undefined && !units && goalWeightLb === undefined && !experience && !equipment?.length && !limitations?.length && !eventGoal && !clearEventGoal && !workoutTarget) {
+      const firstName = given("firstName") ? cleanStr(args.firstName, 40) : undefined;
+      let age, heightIn, weightLb, bodyFatPct, activity, trainingSex, otherGoals, outcome, prefer, limitNotes, foodPreferences, fitnessTest, exerciseNote, favoriteExercise, customExercise;
+      if (given("age")) {
+        const a = Math.round(Number(args.age));
+        if (!Number.isFinite(a) || a < 13 || a > 110) return { ok: false, error: "age must be 13 to 110." };
+        age = a;
+      }
+      if (given("heightIn")) {
+        const h = Number(args.heightIn);
+        if (!Number.isFinite(h) || h < 36 || h > 96) return { ok: false, error: "heightIn must be 36 to 96 inches." };
+        heightIn = Math.round(h * 10) / 10;
+      }
+      if (given("weightLb")) {
+        const w = Number(args.weightLb);
+        if (!Number.isFinite(w) || w < 40 || w > 1000) return { ok: false, error: "weightLb must be 40 to 1000 lb." };
+        weightLb = Math.round(w * 10) / 10;
+      }
+      if (given("bodyFatPct")) {
+        const bf = Number(args.bodyFatPct);
+        if (!Number.isFinite(bf) || bf < 2 || bf > 70) return { ok: false, error: "bodyFatPct must be 2 to 70." };
+        bodyFatPct = Math.round(bf * 10) / 10;
+      }
+      if (given("activity")) {
+        const act = String(args.activity).trim().toLowerCase();
+        if (!["sedentary", "light", "moderate", "active", "very_active"].includes(act)) return { ok: false, error: "activity must be sedentary, light, moderate, active, or very_active." };
+        activity = act;
+      }
+      if (given("trainingSex")) {
+        const ts = String(args.trainingSex).trim().toLowerCase();
+        if (!["female", "male", "unspecified"].includes(ts)) return { ok: false, error: "trainingSex must be female, male, or unspecified." };
+        trainingSex = ts;
+      }
+      if (Array.isArray(args.otherGoals)) {
+        const resolved = args.otherGoals.map(g => profileKey(g, PROFILE_GOALS)).filter(Boolean);
+        if (resolved.length !== args.otherGoals.length) return { ok: false, error: `otherGoals must use: ${PROFILE_GOALS.join(", ")}.` };
+        otherGoals = [...new Set(resolved)];
+      }
+      if (args.outcome !== undefined) outcome = cleanStr(args.outcome, 240);
+      if (args.prefer !== undefined) prefer = cleanStr(args.prefer, 240);
+      if (args.limitNotes !== undefined) limitNotes = cleanStr(args.limitNotes, 240);
+      if (args.foodPreferences && typeof args.foodPreferences === "object" && !Array.isArray(args.foodPreferences)) {
+        foodPreferences = {};
+        if (args.foodPreferences.diet !== undefined) foodPreferences.diet = cleanStr(args.foodPreferences.diet, 40);
+        if (Array.isArray(args.foodPreferences.exclusions)) foodPreferences.exclusions = args.foodPreferences.exclusions.slice(0, 20).map(x => cleanStr(x, 40)).filter(Boolean);
+        if (args.foodPreferences.avoid !== undefined) foodPreferences.avoid = cleanStr(args.foodPreferences.avoid, 200);
+        if (args.foodPreferences.needs !== undefined) foodPreferences.needs = cleanStr(args.foodPreferences.needs, 200);
+      }
+      if (args.fitnessTest != null) {
+        if (typeof args.fitnessTest !== "object" || Array.isArray(args.fitnessTest)) return { ok: false, error: "fitnessTest must be an object." };
+        const ftAct = String(args.fitnessTest.action || "").trim().toLowerCase();
+        if (!["list", "log", "create", "set_goal", "remove_goal"].includes(ftAct)) return { ok: false, error: "fitnessTest.action must be list, log, create, set_goal, or remove_goal." };
+        fitnessTest = {
+          action: ftAct,
+          ...(args.fitnessTest.testId ? { testId: cleanStr(args.fitnessTest.testId, 60) } : {}),
+          ...(args.fitnessTest.name ? { name: cleanStr(args.fitnessTest.name, 80) } : {}),
+          ...(args.fitnessTest.metric ? { metric: cleanStr(args.fitnessTest.metric, 40) } : {}),
+          ...(args.fitnessTest.unit ? { unit: cleanStr(args.fitnessTest.unit, 20) } : {}),
+          ...(args.fitnessTest.higherIsBetter !== undefined ? { higherIsBetter: Boolean(args.fitnessTest.higherIsBetter) } : {}),
+          ...(args.fitnessTest.value != null && Number.isFinite(Number(args.fitnessTest.value)) ? { value: Number(args.fitnessTest.value) } : {}),
+          ...(args.fitnessTest.notes ? { notes: cleanStr(args.fitnessTest.notes, 200) } : {}),
+          ...(args.fitnessTest.date && validIsoDate(args.fitnessTest.date) ? { date: validIsoDate(args.fitnessTest.date) } : {}),
+          ...(args.fitnessTest.targetValue != null && Number.isFinite(Number(args.fitnessTest.targetValue)) ? { targetValue: Number(args.fitnessTest.targetValue) } : {}),
+          ...(args.fitnessTest.targetDate && validIsoDate(args.fitnessTest.targetDate) ? { targetDate: validIsoDate(args.fitnessTest.targetDate) } : {}),
+          ...(args.fitnessTest.showOnToday !== undefined ? { showOnToday: Boolean(args.fitnessTest.showOnToday) } : {}),
+        };
+        if (ftAct === "create" && !fitnessTest.name) return { ok: false, error: "fitnessTest create requires name." };
+        if (ftAct === "log" && ((!fitnessTest.testId && !fitnessTest.name) || fitnessTest.value === undefined)) return { ok: false, error: "fitnessTest log requires testId or name and numeric value." };
+        if (ftAct === "set_goal" && ((!fitnessTest.testId && !fitnessTest.name) || fitnessTest.targetValue === undefined)) return { ok: false, error: "fitnessTest set_goal requires testId or name and targetValue." };
+        if (ftAct === "remove_goal" && !fitnessTest.testId && !fitnessTest.name) return { ok: false, error: "fitnessTest remove_goal requires testId or name." };
+      }
+      if (args.exerciseNote != null) {
+        if (typeof args.exerciseNote !== "object" || Array.isArray(args.exerciseNote)) return { ok: false, error: "exerciseNote must be an object." };
+        const enAct = String(args.exerciseNote.action || "").trim().toLowerCase();
+        const enEx = cleanStr(args.exerciseNote.exercise, 80);
+        if (!["list", "add", "delete"].includes(enAct) || !enEx) return { ok: false, error: "exerciseNote requires action (list/add/delete) and exercise." };
+        const enText = args.exerciseNote.text ? cleanStr(args.exerciseNote.text, 240) : undefined;
+        if (enAct === "add" && !enText) return { ok: false, error: "exerciseNote add requires text." };
+        const enIdx = args.exerciseNote.index != null ? Math.round(Number(args.exerciseNote.index)) : undefined;
+        exerciseNote = { action: enAct, exercise: enEx, ...(enText ? { text: enText } : {}), ...(enIdx !== undefined ? { index: enIdx } : {}) };
+      }
+      if (args.favoriteExercise != null) {
+        if (typeof args.favoriteExercise !== "object" || Array.isArray(args.favoriteExercise)) return { ok: false, error: "favoriteExercise must be an object." };
+        const fEx = cleanStr(args.favoriteExercise.exercise, 80);
+        if (!fEx || typeof args.favoriteExercise.favorite !== "boolean") return { ok: false, error: "favoriteExercise requires exercise and boolean favorite." };
+        favoriteExercise = { exercise: fEx, favorite: args.favoriteExercise.favorite };
+      }
+      if (args.customExercise != null) {
+        if (typeof args.customExercise !== "object" || Array.isArray(args.customExercise)) return { ok: false, error: "customExercise must be an object." };
+        const ceAct = String(args.customExercise.action || "").trim().toLowerCase();
+        if (!["list", "create", "delete"].includes(ceAct)) return { ok: false, error: "customExercise.action must be list, create, or delete." };
+        const ceName = args.customExercise.name ? cleanStr(args.customExercise.name, 80) : undefined;
+        if ((ceAct === "create" || ceAct === "delete") && !ceName) return { ok: false, error: `customExercise ${ceAct} requires name.` };
+        const ceType = args.customExercise.type ? String(args.customExercise.type).trim().toLowerCase() : "strength";
+        if (ceAct === "create" && !["strength", "cardio", "mobility"].includes(ceType)) return { ok: false, error: "customExercise type must be strength, cardio, or mobility." };
+        customExercise = {
+          action: ceAct,
+          ...(ceName ? { name: ceName } : {}),
+          ...(ceAct === "create" ? { type: ceType, muscle: cleanStr(args.customExercise.muscle || "full", 32), equipment: cleanStr(args.customExercise.equipment || "bw", 24) } : {}),
+        };
+      }
+      const hasExtraProfile = Boolean(
+        firstName || age !== undefined || heightIn !== undefined || weightLb !== undefined || bodyFatPct !== undefined ||
+        activity || trainingSex || otherGoals || outcome !== undefined || prefer !== undefined || limitNotes !== undefined ||
+        foodPreferences || fitnessTest || exerciseNote || favoriteExercise || customExercise
+      );
+      if (!goal && !avoidAdd && !avoidRemove && daysPerWeek === undefined && sessionMin === undefined && !units && goalWeightLb === undefined && !experience && !equipment?.length && !limitations?.length && !eventGoal && !clearEventGoal && !workoutTarget && !hasExtraProfile) {
         return { ok: false, error: "Provide at least one profile field to update." };
       }
-      return { ok: true, tool: "profile", call: { tool: "profile", goal, avoidAdd, avoidRemove, ...(daysPerWeek !== undefined ? { daysPerWeek } : {}), ...(sessionMin !== undefined ? { sessionMin } : {}), ...(units ? { units } : {}), ...(goalWeightLb !== undefined ? { goalWeightLb } : {}), ...(experience ? { experience } : {}), ...(equipment?.length ? { equipment } : {}), ...(limitations?.length ? { limitations } : {}), ...(eventGoal ? { eventGoal } : {}), ...(clearEventGoal ? { clearEventGoal } : {}), ...(workoutTarget ? { workoutTarget } : {}) } };
+      return { ok: true, tool: "profile", call: { tool: "profile", goal, avoidAdd, avoidRemove, ...(daysPerWeek !== undefined ? { daysPerWeek } : {}), ...(sessionMin !== undefined ? { sessionMin } : {}), ...(units ? { units } : {}), ...(goalWeightLb !== undefined ? { goalWeightLb } : {}), ...(experience ? { experience } : {}), ...(equipment?.length ? { equipment } : {}), ...(limitations?.length ? { limitations } : {}), ...(eventGoal ? { eventGoal } : {}), ...(clearEventGoal ? { clearEventGoal } : {}), ...(workoutTarget ? { workoutTarget } : {}), ...(firstName ? { firstName } : {}), ...(age !== undefined ? { age } : {}), ...(heightIn !== undefined ? { heightIn } : {}), ...(weightLb !== undefined ? { weightLb } : {}), ...(bodyFatPct !== undefined ? { bodyFatPct } : {}), ...(activity ? { activity } : {}), ...(trainingSex ? { trainingSex } : {}), ...(otherGoals ? { otherGoals } : {}), ...(outcome !== undefined ? { outcome } : {}), ...(prefer !== undefined ? { prefer } : {}), ...(limitNotes !== undefined ? { limitNotes } : {}), ...(foodPreferences ? { foodPreferences } : {}), ...(fitnessTest ? { fitnessTest } : {}), ...(exerciseNote ? { exerciseNote } : {}), ...(favoriteExercise ? { favoriteExercise } : {}), ...(customExercise ? { customExercise } : {}) } };
     }
 
     if (shortName === "owner_dev") {
@@ -1698,8 +2080,8 @@
       args = cleanAnalyzeArgs(args);
       if (!analyzeWrites(args)) delete args.decision;
       const mode = cleanStr(args.mode, 32);
-      if (!["performance_review", "adapt_session", "plan_cardio", "nutrition_review", "program_review", "weekly_plan", "weekly_review", "running_coaching", "consistency_review", "decision_history"].includes(mode)) {
-        return { ok: false, error: "coach_analyze mode must be performance_review, adapt_session, plan_cardio, nutrition_review, program_review, weekly_plan, weekly_review, running_coaching, consistency_review, or decision_history." };
+      if (!["performance_review", "adapt_session", "plan_cardio", "nutrition_review", "program_review", "weekly_plan", "weekly_review", "monthly_review", "quarterly_review", "annual_review", "running_coaching", "consistency_review", "decision_history", "longitudinal_compare", "injury_and_load_timeline", "cross_domain_correlations"].includes(mode)) {
+        return { ok: false, error: "coach_analyze mode must be performance_review, adapt_session, plan_cardio, nutrition_review, program_review, weekly_plan, weekly_review, monthly_review, quarterly_review, annual_review, running_coaching, consistency_review, decision_history, longitudinal_compare, injury_and_load_timeline, or cross_domain_correlations." };
       }
       const availableMinutes = args.availableMinutes != null ? Number(args.availableMinutes) : undefined;
       if (availableMinutes !== undefined && (!Number.isFinite(availableMinutes) || availableMinutes < 10 || availableMinutes > 180)) {
@@ -1710,9 +2092,25 @@
         return { ok: false, error: "maxMinutes must be between 5 and 240." };
       }
       const days = args.days != null ? Number(args.days) : undefined;
-      if (days !== undefined && (!Number.isFinite(days) || days < 1 || days > 30)) {
-        return { ok: false, error: "days must be between 1 and 30." };
+      if (days !== undefined && (!Number.isFinite(days) || days < 1 || days > 365)) {
+        return { ok: false, error: "days must be between 1 and 365." };
       }
+      const optDate = (k) => {
+        if (args[k] == null || args[k] === "") return undefined;
+        const d = validIsoDate(args[k]);
+        if (!d) return { invalid: `${k} must be YYYY-MM-DD.` };
+        return d;
+      };
+      const dateFields = {};
+      for (const dk of ["startDate", "endDate", "startDateA", "endDateA", "startDateB", "endDateB"]) {
+        const res = optDate(dk);
+        if (res && typeof res === "object" && res.invalid) return { ok: false, error: res.invalid };
+        if (res) dateFields[dk] = res;
+      }
+      const programIdA = args.programIdA ? cleanStr(args.programIdA, 80) : undefined;
+      const programIdB = args.programIdB ? cleanStr(args.programIdB, 80) : undefined;
+      const exercise = args.exercise ? cleanStr(args.exercise, 80) : undefined;
+      const metric = args.metric ? cleanStr(args.metric, 40) : undefined;
       const daysPerWeek = args.daysPerWeek != null ? Math.round(Number(args.daysPerWeek)) : undefined;
       if (daysPerWeek !== undefined && (!Number.isFinite(daysPerWeek) || daysPerWeek < 2 || daysPerWeek > 6)) {
         return { ok: false, error: "daysPerWeek must be between 2 and 6." };
@@ -1737,6 +2135,11 @@
           ...(availableMinutes !== undefined ? { availableMinutes } : {}),
           ...(maxMinutes !== undefined ? { maxMinutes } : {}),
           ...(days !== undefined ? { days } : {}),
+          ...dateFields,
+          ...(programIdA ? { programIdA } : {}),
+          ...(programIdB ? { programIdB } : {}),
+          ...(exercise ? { exercise } : {}),
+          ...(metric ? { metric } : {}),
           ...(daysPerWeek !== undefined ? { daysPerWeek } : {}),
           ...(runningGoal ? { runningGoal } : {}),
           ...(targetDistance ? { targetDistance } : {}),

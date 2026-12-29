@@ -1922,27 +1922,66 @@ window.RWPremium = (() => {
       if (r.upper < 48 && r.lower > r.upper) return {focus:"lower", reason:"Your upper body was trained more recently, so today is lower body."};
       return {focus:"full", reason:r.upper === Infinity && r.lower === Infinity ? "No recent sessions are logged, so today is full body." : "Both upper and lower body have had at least two days to recover, so today is full body."};
     }
-    function todayWorkout({minutes = 30, focus = "auto", groups = [], feeling = "normal", gear = null, now = Date.now()} = {}) {
-      const m = Math.max(10, Math.min(120, Math.round(Number(minutes) / 5) * 5 || 30));
+    function todayWorkout({minutes = 30, focus = "auto", groups = [], feeling = "normal", gear = null, excludeIds = [], now = Date.now()} = {}) {
+      const m = Math.max(10, Math.min(120, Math.floor(Number(minutes)) || 30));
       const muscleGroups = (Array.isArray(groups) ? groups : []).filter(g => window.RWIntent?.GROUPS[g]);
       const chosen = muscleGroups.length ? {focus:"muscles", reason:""} : focus === "auto" ? autoFocus(feeling, now) : {focus, reason:""};
       const cfg = withActivityPreferences({...builderDefaults(), days:"1", minutes:String(m), weekdays:[new Date(now).getDay()],
         recovery:feeling === "tired" ? "limited" : feeling === "fresh" ? "good" : "unknown", focus:chosen.focus, focusGroups:muscleGroups, ...(Array.isArray(gear) ? {gear:[...gear]} : {})});
       const logged = window.RWBuilderHistory?.summarize(state().SESS, {lookup:exOf});
       if (logged?.returning && !foundational(cfg)) cfg.returningFromBreak = true;
-      const candidates = buildCandidates(cfg, new Set(logged?.familiar || []), {automatic:true});
+      const blocked = new Set(excludeIds || []), pending = new Map(), completed = new Map();
+      const strained = new Set();
+      for (const session of state().SESS || []) {
+        const age = now - session.start;
+        if (!(age >= 0 && age <= 7 * 86400000)) continue;
+        for (const e of session.exercises || []) {
+          const id = e.exId, sets = e.sets || [];
+          if (id == null) continue;
+          if (e.feedback?.effort === "pain" || sets.some(z => z.feedback?.effort === "pain")) blocked.add(id);
+          if (age < 48 * 36e5 && sets.some(z => z.done && Number(z.rpe) >= 9)) strained.add(id);
+          if (sets.some(z => z.done && z.t !== "w")) completed.set(id,Math.max(completed.get(id)||0,session.start));
+          else if (["time","busy"].includes(e.skipped) && feeling !== "tired" && !logged?.returning)
+            pending.set(id,Math.max(pending.get(id)||0,session.start));
+        }
+      }
+      for (const [id,date] of pending) if (blocked.has(id) || strained.has(id) || completed.get(id) >= date) pending.delete(id);
+      const candidates = buildCandidates(cfg, new Set(logged?.familiar || []), {automatic:true})
+        .filter(x => !blocked.has(x.id)).sort((a,b)=>Number(pending.has(b.id))-Number(pending.has(a.id)));
       if (!candidates.length) throw new Error("No exercises match your equipment and exclusions. Check your fitness profile.");
+      // Tired-day preference only. Never relax equipment or focus constraints.
+      const recent = new Set(strained);
+      if (feeling === "tired") {
+        for (const session of state().SESS || []) {
+          const age = now - session.start;
+          if (!(age >= 0 && age < 48 * 36e5)) continue;
+          for (const e of session.exercises || []) {
+            if (e.exId != null && e.sets?.some(set => set.done)) recent.add(e.exId);
+          }
+        }
+      }
       for (const reserve of [recommendedPhases(cfg), {warmup:0,cooldown:0}]) {
+        let best = null;
         const budget = {...cfg, minutes:String(Math.max(5, m - reserve.warmup - reserve.cooldown))};
         for (let v = offlineVariation; v < offlineVariation + 3; v++) {
           const day = splitCardioDay(offlineDay(candidates,budget,cfg.weekdays[0],0,0,v),candidates,budget);
           const withTargets = reserve.warmup || reserve.cooldown ? {...day, phaseTargets:phaseTargetsOf(reserve)} : day;
           if (day.items.length && estMinutes(withTargets) <= m) {
-            offlineVariation += 1;
-            const missing = (day.missing || []).map(g => window.RWIntent.GROUP_LABEL[g].toLowerCase());
-            const note = missing.length ? `No ${missing.join(" or ")} exercises fit your equipment and rules, so ${missing.length === 1 ? "it isn't" : "they aren't"} included. Add equipment in your fitness profile or pick “Where are you training?”.` : "";
-            return {...withTargets, focus:chosen.focus, groups:muscleGroups, reason:[chosen.reason, note].filter(Boolean).join(" "), minutes:m, feeling};
+            if (day.items.some(item => blocked.has(item.exId))) continue;
+            const carry = day.items.filter(item => pending.has(item.exId)).length;
+            const missed = day.missing?.length || 0;
+            const repeats = day.items.filter(item => recent.has(item.exId)).length;
+            if (best && (best.missed < missed || (best.missed === missed && (best.repeats < repeats || (best.repeats === repeats && best.carry >= carry))))) continue;
+            best = {day, withTargets, v, missed, repeats, carry};
+            if (!missed && !repeats && (!pending.size || carry)) break;
           }
+        }
+        if (best) {
+            const {day, withTargets, v} = best;
+            offlineVariation = v + 1;
+            const missing = (day.missing || []).map(g => window.RWIntent.GROUP_LABEL[g].toLowerCase());
+            const note = missing.length ? `No ${missing.join(" or ")} exercises fit this time, equipment and exercise selection, so ${missing.length === 1 ? "it isn't" : "they aren't"} included. Add equipment in your fitness profile or pick “Where are you training?”.` : "";
+            return {...withTargets, focus:chosen.focus, groups:muscleGroups, reason:[chosen.reason, best.carry ? "Included work previously skipped for time or unavailable equipment." : "", feeling === "tired" && recent.size && !best.repeats ? "This option avoids repeating exercises you logged in the last 48 hours." : "", note].filter(Boolean).join(" "), minutes:m, feeling};
         }
       }
       throw new Error(`Nothing fits in ${m} minutes with your equipment. Try a little more time.`);

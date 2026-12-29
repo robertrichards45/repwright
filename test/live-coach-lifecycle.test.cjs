@@ -7,7 +7,7 @@ const {runInNewContext} = require("node:vm");
 const offer = "v=0\r\nm=audio 9 UDP/TLS/RTP/SAVPF 111\r\n";
 const answer = "v=0\r\nm=audio 10000 UDP/TLS/RTP/SAVPF 111\r\n";
 
-function harness({micDenied = false, captureMissing = false, initiallyOffline = false, changeTurn, setCapture} = {}) {
+function harness({micDenied = false, captureMissing = false, initiallyOffline = false, changeTurn, setCapture, onUnifiedTool, getReviewId, pendingCommand} = {}) {
   const nodes = new Map(), timers = new Map(), durations = new Map(), peers = [], tracks = [], endings = [], transcripts = [];
   let nextTimer = 0, fetches = 0, lastBody = null;
   const dialog = {isConnected:true, querySelector(sel) {
@@ -23,7 +23,7 @@ function harness({micDenied = false, captureMissing = false, initiallyOffline = 
     async setRemoteDescription() { this.channel.onopen(); }
     close() { this.closed = true; }
   }
-  const window = Object.assign(new EventTarget(), {RTCPeerConnection:Peer});
+  const window = Object.assign(new EventTarget(), {RTCPeerConnection:Peer,RWCoachVoiceGuard:require("../public/coach-voice-guard.js")});
   const navigator = {onLine:!initiallyOffline};
   runInNewContext(readFileSync(require.resolve("../public/live-coach.js"), "utf8"), {
     window, document:{body:{}, hidden:false, addEventListener() {}}, RTCPeerConnection:Peer, AbortController,
@@ -43,7 +43,7 @@ function harness({micDenied = false, captureMissing = false, initiallyOffline = 
     }}}),
     fetch:async (url, req) => { fetches++; lastBody = JSON.parse(req.body); return new Response(answer); },
   });
-  const openArgs = {sheet:() => dialog, passcode:"p", voice:"marin", context:() => "ctx",onEnd:event=>endings.push(event.reason),onTranscript:turn=>transcripts.push(turn),changeTurn,setCapture};
+  const openArgs = {sheet:() => dialog, passcode:"p", voice:"marin", context:() => "ctx",onEnd:event=>endings.push(event.reason),onTranscript:turn=>transcripts.push(turn),changeTurn,setCapture,onUnifiedTool,getReviewId,pendingCommand};
   window.RWLiveCoach.open(openArgs);
   return {reopen:() => window.RWLiveCoach.open(openArgs), forget:() => window.RWLiveCoach.forgetRecent(), nodes, timers, durations, peers, tracks, endings, transcripts, start:() => nodes.get("#liveCoachStart").onclick(),
     status:() => nodes.get("#liveCoachStatus").textContent, fetches:() => fetches, lastBody:() => lastBody, network(online) {
@@ -274,6 +274,9 @@ test("a pending Live Coach review pauses later changes but confirmation is admit
   await new Promise(resolve => setTimeout(resolve, 0));
   assert.deepEqual(calls, [{words:"add two sets", confirm:false}], "the second mutation waits at the review boundary");
 
+  event("input_audio_buffer.speech_started",{item_id:"approval"});
+  event("input_audio_buffer.speech_stopped",{item_id:"approval"});
+  event("conversation.item.input_audio_transcription.completed",{item_id:"approval",transcript:"yes"});
   tool("confirm-1", "beyondrep_confirm", {heard:"yes"}, "reply-3");
   await new Promise(resolve => setTimeout(resolve, 0));
   assert.deepEqual(calls, [
@@ -391,7 +394,7 @@ test("the model cannot approve a review from the same spoken turn that proposed 
   const sameTurnReply=channel.sent.find(message=>message.type==="conversation.item.create"&&message.item?.call_id==="b");
   assert.ok(sameTurnReply,"same-turn confirmation must receive an explicit refusal");
   assert.equal(JSON.parse(sameTurnReply.item.output).saved,false);
-  utterance("fresh-answer");tool("beyondrep_confirm","c",{heard:"yes"});await new Promise(setImmediate);
+  utterance("fresh-answer");event("conversation.item.input_audio_transcription.completed",{item_id:"fresh-answer",transcript:"yes"});tool("beyondrep_confirm","c",{heard:"yes"});await new Promise(setImmediate);
   assert.deepEqual(commands,[["change my plan",false],["yes",true]]);
 });
 
@@ -441,4 +444,186 @@ test("completed responses with queued audio do not cancel; cancellation races pr
   assert.equal(h.peers[0].closed,undefined);
   emit("error",{error:{code:"server_error"}});
   assert.ok(released(h));
+});
+
+async function liveSequence(options){
+  const h=harness(options);await h.start();
+  const channel=h.peers[0].channel;
+  channel.readyState="open";
+  const emit=(type,fields)=>channel.onmessage({data:JSON.stringify({type,...fields})});
+  const speech=(item_id,event)=>emit("input_audio_buffer.speech_"+event,{item_id});
+  const speak=id=>{speech(id,"started");speech(id,"stopped");};
+  const reply=response_id=>{emit("response.created",{response:{id:response_id}});emit("output_audio_buffer.started",{response_id});};
+  const transcript=(item_id,transcript)=>emit("conversation.item.input_audio_transcription.completed",{item_id,transcript});
+  const tool=async(name,call_id,response_id,args={})=>{
+    emit("response.function_call_arguments.done",{name,call_id,response_id,arguments:JSON.stringify(args)});
+    await new Promise(setImmediate);
+  };
+  const output=id=>JSON.parse(channel.sent.find(m=>m.item?.call_id===id).item.output);
+  return {h,emit,speech,speak,reply,transcript,tool,output,cancels:()=>channel.sent.filter(m=>m.type==="response.cancel").map(m=>m.response_id)};
+}
+
+test("a delayed transcript cannot cut off its own reply or consume a newer interruption",async()=>{
+  const {h,speak,reply,transcript,cancels,emit}=await liveSequence();
+  speak("ask");reply("answer");transcript("ask","what should we do today");
+  assert.deepEqual(cancels(),[]);
+  assert.match(h.status(),/speaking/);
+  speak("correction");
+  emit("output_audio_buffer.stopped",{response_id:"answer"});
+  reply("replacement");
+  transcript("correction","switch the exercise");
+  assert.deepEqual(cancels(),[]);
+  emit("output_audio_buffer.stopped",{response_id:"answer"});
+  speak("interrupt");
+  transcript("old","this is late");
+  assert.deepEqual(cancels(),[]);
+  transcript("interrupt","wait a minute");
+  assert.deepEqual(cancels(),["replacement"]);
+  assert.match(h.status(),/thinking/);
+});
+
+test("stale speech end cannot end a new turn and a matching commit recovers missing speech end",async()=>{
+  const {h,speech,emit}=await liveSequence();
+  speech("new","started");speech("old","stopped");
+  assert.match(h.status(),/Listening/);
+  emit("input_audio_buffer.committed",{item_id:"new"});
+  assert.match(h.status(),/thinking/);
+});
+
+for(const approved of [true,false])test("structured review blocks subsequent writes until a distinct answer, approved="+approved,async()=>{
+  const calls=[];
+  const {speak,tool,output,transcript}=await liveSequence({
+    onUnifiedTool:async name=>{calls.push(name);return {pending:true,text:"Review this edit"};},
+    changeTurn:async words=>{calls.push(words);return {saved:approved,text:approved?"Saved":"Cancelled"};}
+  });
+  speak("request");
+  await tool("beyondrep_plan_edit","proposal","a");
+  await tool("beyondrep_workout_edit","dependent","a");
+  assert.deepEqual(calls,["beyondrep_plan_edit"]);
+  await tool("beyondrep_confirm","premature","b",{heard:"yes"});
+  assert.equal(output("premature").awaitingAnswer,true);
+  assert.deepEqual(calls,["beyondrep_plan_edit"]);
+  speak("answer");
+  await tool("beyondrep_confirm","approval","c",{heard:"yes"});
+  assert.deepEqual(calls,["beyondrep_plan_edit"],"wait for the actual reply");
+  transcript("answer",approved?"yes":"no");
+  await new Promise(setImmediate);
+  assert.deepEqual(calls,approved?["beyondrep_plan_edit","yes","beyondrep_workout_edit"]:["beyondrep_plan_edit","no"]);
+  assert.equal(output("dependent").awaitingAnswer,approved);
+  if(approved){
+    await tool("beyondrep_confirm","reuse","d",{heard:"yes"});
+    assert.equal(output("reuse").saved,false,"one answer cannot authorize a second review");
+  }
+});
+
+test("26 queued voice edits each require their own answer and settle exactly once",async()=>{
+  let offers=0,saves=0;
+  const {speak,tool,transcript,output}=await liveSequence({
+    onUnifiedTool:async()=>{offers++;return {pending:true,text:"Review"};},
+    changeTurn:async words=>{assert.equal(words,"yes");saves++;return {saved:true,text:"Verified"};}
+  });
+  speak("workout");
+  for(let i=0;i<26;i++)await tool("beyondrep_workout_edit","offer"+i,"batch");
+  for(let i=0;i<26;i++){
+    assert.equal(offers,i+1);
+    speak("answer"+i);transcript("answer"+i,"yes");
+    await tool("beyondrep_confirm","save"+i,"r"+i,{heard:"yes"});
+    assert.equal(output("save"+i).saved,true);
+    assert.equal(saves,i+1);
+  }
+  assert.equal(offers,26);
+});
+
+test("a full action queue still admits a real cancellation and reports each skipped step",async()=>{
+  let offered=0;
+  const {speak,tool,transcript,output}=await liveSequence({
+    onUnifiedTool:async()=>{offered++;return {pending:true,text:"Review"};},
+    changeTurn:async answer=>({saved:false,text:answer})
+  });
+  speak("batch");
+  await tool("beyondrep_plan_edit","first","plan");
+  for(let i=0;i<129;i++)await tool("beyondrep_workout_edit","q"+i,"plan");
+  assert.equal(output("q128").saved,false);
+  speak("cancel");transcript("cancel","no");
+  await tool("beyondrep_confirm","reject","cancel-response",{heard:"no"});
+  assert.equal(output("reject").say,"no");
+  assert.equal(offered,1);
+  for(let i=0;i<128;i++)assert.match(output("q"+i).say,/Skipped/);
+});
+
+test("only usable speech extends the idle timer and a duplicate transcript cannot renew it",async()=>{
+  const {h,speak,emit,transcript}=await liveSequence();
+  const idle=()=>[...h.durations.entries()].find(([,ms])=>ms===60000)?.[0];
+  speak("valid");transcript("valid","what is my next exercise");
+  const first=idle();assert.ok(first);
+  speak("noise");emit("input_audio_buffer.committed",{item_id:"noise"});
+  transcript("noise","[music]");assert.equal(idle(),first);
+  transcript("valid","what is my next exercise");assert.equal(idle(),first);
+  speak("follow");transcript("follow","how many sets remain");
+  assert.ok(idle());assert.notEqual(idle(),first);
+});
+
+for(const mode of ["transcript","tap"])test("a "+mode+" cannot confirm a replacement review",async()=>{
+  let pending=null,writes=0,offers=0;
+  const s=await liveSequence({
+    getReviewId:()=>pending,
+    pendingCommand:()=>pending?"Change the next set":null,
+    onUnifiedTool:async()=>{offers++;pending="original";return {pending:true,text:"Review this change"};},
+    changeTurn:async()=>{writes++;return {saved:true,text:"Changed"};}
+  });
+  s.speak("ask");
+  await s.tool("beyondrep_workout_edit","edit","reply");
+  await s.tool("beyondrep_schedule","dependent","reply");
+  if(mode==="transcript"){
+    s.speak("answer");
+    await s.tool("beyondrep_confirm","approve","response",{heard:"yes"});
+    pending="replacement";
+    s.transcript("answer","yes");
+    await new Promise(setImmediate);
+    assert.equal(s.output("approve").saved,false);
+  }else{
+    pending="replacement";
+    await s.h.nodes.get("#liveCoachConfirm").onclick({isTrusted:true});
+  }
+  assert.equal(writes,0);
+  assert.equal(offers,1);
+  assert.equal(s.output("dependent").saved,false);
+  assert.equal(pending,"replacement");
+});
+
+for(const mode of ["voice","tap"])test("one "+mode+" decision survives a second call ID and a simultaneous tap",async()=>{
+  let pending,finish;
+  const decisions=[];
+  const s=await liveSequence({
+    getReviewId:()=>pending,
+    pendingCommand:()=>pending?"Check this edit":null,
+    onUnifiedTool:async()=>{pending=decisions.length?"next":"first";return {pending:true,text:"Review this edit"};},
+    changeTurn:async(words,opts)=>{
+      decisions.push([words,opts.reviewId]);
+      if(decisions.length===1)await new Promise(resolve=>{finish=resolve;});
+      pending=null;
+      return {saved:true,text:"Verified"};
+    }
+  });
+  s.speak("request");
+  await s.tool("beyondrep_workout_edit","edit","reply");
+  s.speak("decision");s.transcript("decision","yes");
+  const tap=()=>s.h.nodes.get("#liveCoachConfirm").onclick({isTrusted:true});
+  const first=mode==="tap"?tap():s.tool("beyondrep_confirm","confirm","ack",{heard:"yes"});
+  await new Promise(setImmediate);
+  assert.equal(decisions.length,1);
+  const second=tap();
+  finish();
+  await Promise.all([first,second]);
+  await new Promise(setImmediate);
+  await s.tool("beyondrep_confirm","retry","another-response",{heard:"yes"});
+  assert.deepEqual(decisions,[["yes","first"]]);
+  assert.equal(s.output("retry").saved,false);
+  assert.equal(s.output("retry").awaitingAnswer,false);
+  s.speak("another-request");
+  await s.tool("beyondrep_workout_edit","edit-next","reply-next");
+  s.speak("another-decision");s.transcript("another-decision","yes");
+  await s.tool("beyondrep_confirm","save-next","ack-next",{heard:"yes"});
+  assert.deepEqual(decisions,[["yes","first"],["yes","next"]]);
+  assert.equal(s.output("save-next").saved,true);
 });
