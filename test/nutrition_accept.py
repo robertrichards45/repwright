@@ -901,7 +901,7 @@ async def main():
         actual=await coach.evaluate("()=>RWDB.get('kv','active')")
         assert actual["phaseTargets"]["cooldown"]==7 and actual["restEnd"]==model["restEnd"]
 
-        # In Train, a person can type the same exact saved portion during
+        # In Plan, a person can type the same exact saved portion during
         # their real rest countdown, without leaving Guided Coach.
         original_chat=await coach.evaluate("()=>RWDB.get('kv','chat')")
         await coach.goto(BASE+"/#train")

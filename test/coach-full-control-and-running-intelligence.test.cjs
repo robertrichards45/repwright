@@ -21,7 +21,7 @@ function loadUnifiedExecutor(sandbox) {
   return ctx;
 }
 
-test("beyondrep_workout start directly starts today's scheduled workout with verified persistence and falls back to Train when none scheduled", async () => {
+test("beyondrep_workout start directly starts today's scheduled workout with verified persistence and falls back to Plan when none scheduled", async () => {
   const store = { active: null };
   let watchPushed = 0;
   const activeObj = { id: "w1", name: "Upper A", exercises: [{ name: "Bench", sets: [{ done: false }] }] };

@@ -41,7 +41,7 @@ async def main():
         await page.locator("[data-act=startDay][data-dow='1']").first.click(); await page.wait_for_timeout(500)
         if await page.locator("#rcSkip").count(): await page.click("#rcSkip"); await page.wait_for_timeout(300)  # optional readiness check-in (RW-P47)
         # Phase cards also have check buttons. Log the first actual exercise,
-        # not the first check shown anywhere in Train.
+        # not the first check shown anywhere in Plan.
         first_ex = page.locator('.exc[id^="ex-"]').first
         inp=first_ex.locator("input[data-in=w]").first; await inp.fill("450")
         r=first_ex.locator("input[data-in=r]").first; await r.fill("8")

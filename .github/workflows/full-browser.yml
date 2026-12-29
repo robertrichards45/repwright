@@ -269,6 +269,7 @@ jobs:
             test/workout_reminder_notifications_accept.py
             test/coach_tools_accept.py
             test/coach_approvals_accept.py
+            test/coach_new_plan_keeps_current_accept.py
             test/coach_saved_data_contracts_accept.py
             test/coach_safety_hold_accept.py
             test/coach_tool_commands_accept.py

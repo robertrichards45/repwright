@@ -174,7 +174,7 @@ async def main():
         await page.wait_for_function("count=>__mic.filter(m=>m.type==='guidedStop').length>count",arg=stops,timeout=2000)
         await late_result(stale_voice, "First set done: eight reps at 135 pounds")
         listen_count = await bridge_count("guidedListen")
-        await move_tab("Train","train")
+        await move_tab("Plan","train")
         await expect(page.locator("#guidedStatus")).to_contain_text("Mic off.")
         await late_result(stale_voice, "First set done: eight reps at 135 pounds")
         await expect(page.locator('[data-act="guideConfirm"]')).to_have_count(0)
@@ -197,7 +197,7 @@ async def main():
         before_feedback = await page.evaluate("()=>RWDB.get('kv','active')")
         await move_tab("Progress","progress")
         await page.wait_for_function("count=>__mic.filter(m=>m.type==='guidedStop').length>count",arg=stops,timeout=2000)
-        await move_tab("Train","train")
+        await move_tab("Plan","train")
         await late_result(stale_feedback, "Too easy")
         assert await page.evaluate("()=>RWDB.get('kv','active')") == before_feedback
         assert not requests, requests
@@ -276,7 +276,7 @@ async def main():
         await page.get_by_role("button", name="Talk to Coach").first.click()
         await page.locator("#liveCoachText").fill("Finish workout")
         await page.locator("#liveCoachSend").click()
-        await expect(status).to_contain_text("There’s unsaved set feedback in Train")
+        await expect(status).to_contain_text("There’s unsaved set feedback in Plan")
         await page.locator("#liveCoachClose").click()
         await _finish_tap(page, page.locator('[data-act=finishW]').first)
         await expect(page.locator("#exerciseFeedbackForm textarea")).to_have_value("Last two reps slowed down near lockout.")
