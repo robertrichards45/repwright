@@ -13,7 +13,7 @@ import { File, Paths } from 'expo-file-system';
 import Constants from 'expo-constants';
 import * as AppleAuthentication from 'expo-apple-authentication';
 import { outdoorRunCommand } from './run-native';
-import { nativeMusicAvailable, otherAudioPlaying, onOtherAudio, onAudioRouteChange, onAudioInterruption, nativeMusicCommand, renderCoachSound, nativeAudioAvailable, audioPrepare, audioStop } from './music-native';
+import { nativeMusicAvailable, otherAudioPlaying, onOtherAudio, onAudioRouteChange, onAudioInterruption, nativeMusicCommand, renderCoachSound, nativeAudioAvailable, audioPrepare, audioStop, onMusicGuard } from './music-native';
 import { nativeLiveActivityAvailable, syncLiveActivity, liveActivityEnabled } from './live-activity-native';
 import { nativeWatchAvailable, sendToWatch, sendWatchVoiceConfig, watchVoiceAvailable, onWatchAction, watchStatus, watchSendCause, takePendingWatchActions, watchQueueAvailable, onWatchActionsPending, onWatchHeartRate, startWatchWorkout, watchCoachAvailable, onWatchCoachRequest, completeWatchCoach, watchCoachVoiceAvailable, onWatchCoachVoice, completeWatchCoachVoice, clearWatchCoachVoice } from './watch-native';
 import { isHealthDataAvailable, requestAuthorization, queryStatisticsCollectionForQuantity, queryQuantitySamples, saveWorkoutSample, WorkoutActivityType, authorizationStatusFor, deleteObjects, queryWorkoutSamples } from '@kingstinct/react-native-healthkit';
@@ -288,6 +288,8 @@ export default function App() {
     const stopWatchHr = WATCH_HEALTH ? onWatchHeartRate(e => { if (ready.current && AppState.currentState === 'active') emitGuided('rw-watch-hr', e); }) : () => {};
     // Another app's music started or stopped: the web app mixes its own sounds under it from that moment.
     const stopOtherAudio = onOtherAudio(other => { if (ready.current) emitGuided('rw-audio-probe', { id: 'push', other }); });
+    // Apple Music paused right after the microphone started and was resumed: the web app records it for diagnostics.
+    onMusicGuard(detail => { if (ready.current) emitGuided('rw-music-guard', detail); });
     // Bluetooth headphone connect/disconnect or OS audio route changes: reset wake backoff and inform web audio coordinator.
     const stopAudioRoute = onAudioRouteChange(ev => {
       resetWakeBackoff();
