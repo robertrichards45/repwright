@@ -79,6 +79,9 @@ const VOICE_UNIFIED_TOOLS = (() => {
   const create = get("beyondrep_plan_create");
   if (create?.days?.items?.properties?.items) create.days.items.properties.items = {type:"array", maxItems:16, items:{type:"object"}, description:"Exercises with the same fields as beyondrep_plan_edit items (exercise, kind, sets, reps, minutes, rest, load, weight, unit, note, group, tempo, setList, newExercise)."};
   if (create?.phases?.items) create.phases.items = {type:"object", description:"{name, weeks, days}"};
+  // Analysis modes are all named in its mode enum; by voice the numbered copy of that list only costs room for data.
+  const analyze = tools.find(t => t.name === "beyondrep_coach_analyze");
+  if (analyze) analyze.description = "Run BeyondRep's trainer analysis on verified athlete history. Choose the mode from its list; give dates, periods (A and B) or programs for reviews and comparisons. It only reads, except that decision_history can record a new decision.";
   // Long explanations are for reading once; the names, choices and limits stay exactly as they are.
   const trim = (node, room) => { if (!node || typeof node !== "object") return; if (typeof node.description === "string" && node.description.length > room) { const cut = node.description.slice(0, room), end = Math.max(cut.lastIndexOf(". "), cut.lastIndexOf("; "), cut.lastIndexOf(", ")); node.description = (end > room / 2 ? cut.slice(0, end) : cut) + "."; } Object.values(node).forEach(v => trim(v, room)); };
   // Nested objects (a fitness test, a custom exercise, an event goal) go as an outline of their field names: voice still

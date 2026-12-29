@@ -14,8 +14,8 @@ const CI = require("../public/coach-intelligence.js");
 const readRepo = rel => fs.readFileSync(path.join(__dirname, "..", rel), "utf8");
 
 test("Pillar 1 (Unrestricted Control): schema validates all newly expanded control actions & rejects invalid inputs", () => {
-  // Exact 26-tool registry preserved
-  assert.equal(U.UNIFIED_REALTIME_TOOLS.length, 26);
+  // Exact tool registry: 27 since #1301 added beyondrep_my_workouts (saved workouts from the Workouts tab).
+  assert.equal(U.UNIFIED_REALTIME_TOOLS.length, 27);
 
   // Workout mid-session & program lifecycle actions
   assert.equal(U.validateToolCall("beyondrep_workout", { action: "start_blank", newName: "Arms Pump" }).ok, true);
