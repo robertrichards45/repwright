@@ -23,7 +23,7 @@ async def build(page, with_log, history=""):
     if history:
         await page.evaluate("()=>{const d=document.querySelector('#rwBuildCustomize');if(!d.open)d.querySelector('summary').click()}")
         await page.locator("#rwBuildHistory").fill(history)
-    await page.get_by_role("button", name="Build offline", exact=True).click()
+    await page.wait_for_function("()=>{const d=document.querySelector('#rwBuildCustomize');if(d)d.open=true;return !!d}"); await page.locator(".builder-build [data-premium=buildRules]").first.click()
     preview = page.locator(".builder-preview"); await expect(preview).to_be_visible(timeout=15000)
     return preview
 

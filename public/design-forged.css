@@ -4,22 +4,7 @@
    (docs/UI_POLISH_REGISTER.md). Keep new screen polish here rather than in the inline block in index.html so this
    lane does not collide with feature owners. */
 
-/* UI-01 · Train: each exercise card ended in up to nine wrapped chips (How it felt, Add set, Swap, Rest timer, Set
-   options, Warm-ups, Weight calculator, Equipment busy, Check my form), four to five rows of buttons per exercise.
-   They now sit on one swipeable row with an edge fade, so the set table stays the focus. Order is unchanged: the two
-   most-used actions stay first. Large text keeps the wrapped layout so nothing needs precise horizontal swiping. */
-.exc>.row:has(>[data-act="exerciseFeedback"]){flex-wrap:nowrap;overflow-x:auto;overscroll-behavior-x:contain;
-  scroll-snap-type:x proximity;scrollbar-width:none;gap:8px;margin-inline:-2px;padding:2px 28px 4px 2px;
-  -webkit-mask-image:linear-gradient(90deg,#000 calc(100% - 32px),transparent);mask-image:linear-gradient(90deg,#000 calc(100% - 32px),transparent)}
-.exc>.row:has(>[data-act="exerciseFeedback"])::-webkit-scrollbar{display:none}
-.exc>.row:has(>[data-act="exerciseFeedback"])>*{flex:none;scroll-snap-align:start;white-space:nowrap}
-:root[data-ts-large] .exc>.row:has(>[data-act="exerciseFeedback"]){flex-wrap:wrap;overflow:visible;padding-right:2px;-webkit-mask-image:none;mask-image:none}
-/* The arrow that appears when the tools row overflows (markToolRows). */
 .exc{position:relative}
-.exc>.tools-more{position:absolute;right:4px;width:44px;height:44px;min-height:44px;padding:0;border-radius:50%;display:grid;place-items:center;
-  background:var(--card,#1b1b1f);color:var(--fg,inherit);border:1px solid var(--line,rgba(127,127,127,.35));box-shadow:0 2px 8px rgba(0,0,0,.25);z-index:2}
-.exc>.tools-more[hidden]{display:none}
-.exc>.tools-more svg{transform:rotate(-90deg)}
 
 /* UI-02 · Today hero: Edit today / Preview plan / Music / Not today? wrapped with one orphan on its own line on
    narrow phones and at larger text. Lay them out as an even grid that wraps in pairs. */
@@ -310,3 +295,67 @@ details>summary.btn:not(:has(svg))::after{right:14px}
 .coach-fail{display:flex;align-items:center;gap:12px;padding:12px 14px;border-radius:14px;border:1px solid rgba(255,180,0,.35);background:rgba(255,180,0,.08);font-size:calc(14px * var(--ts,1))}
 .coach-fail>span{flex:1 1 auto;min-width:0}
 .coach-fail>.btn{flex:0 0 auto}
+
+/* Active workout, one thing at a time: the exercise you're on is open, the rest are one line, and the workout bar takes
+   the tab bar's place. The side rail on wide screens stays. */
+.exc.exc-folded{padding-block:0}
+.exc-fold{display:flex;align-items:center;gap:10px;width:100%;min-height:56px;padding:8px 0;border:0;background:none;color:inherit;font:inherit;text-align:left;cursor:pointer}
+.exc:not(.exc-folded)>.exc-fold{min-height:44px;padding:0 0 4px}
+.exc-fold .grow{flex:1;min-width:0;overflow-wrap:anywhere}
+.exc-fold b{display:block;font-weight:600}
+.exc-fold>svg{flex:none;color:var(--mute)}
+.exc-fold>svg:last-child{transition:transform .15s}
+.exc-fold[aria-expanded=true]>svg:last-child{transform:rotate(180deg)}
+.exc-done>.exc-fold>svg:first-child{color:light-dark(#1f7a45,#5fd08f)}
+.exc-actions{gap:8px;margin-top:8px}
+.train-more>summary,.phase-fold>summary{display:flex;align-items:center;gap:10px;min-height:44px;cursor:pointer}
+.train-more>summary{color:var(--mute);font-weight:600}
+.train-more[open]>.train-tools{padding-top:6px}
+.phase-card:has(>.phase-fold:not([open])){padding-block:4px}
+.phase-fold>summary h3{margin:0;flex:1}
+.phase-fold>.stack{padding-top:8px}
+.train-add{width:100%}
+@media not all and ((min-width:900px) or ((min-width:740px) and (min-aspect-ratio:5/4))){
+  .in-workout nav.tabs{display:none}
+  .in-workout .thumbbar.train-dock{bottom:0;padding-bottom:calc(10px + env(safe-area-inset-bottom))}
+  .in-workout .logger{padding-bottom:190px}
+}
+
+/* Today: one Coach line that opens the full read-out, instead of a paragraph. */
+.today-coach-line{display:flex;align-items:center;gap:8px;min-height:44px;color:inherit;text-decoration:none;font-size:calc(14px * var(--ts,1));line-height:1.35}
+.today-coach-line>span{flex:1;min-width:0;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+.today-coach-line>svg{flex:none;transform:rotate(-90deg);opacity:.7}
+.today-foot{justify-content:center}
+/* Settings: a short list, and a page per row. */
+.settings-page>.settings-overview{border:0;background:none;box-shadow:none;padding:0}
+.settings-back{display:inline-flex;align-items:center;min-height:44px;font-weight:600;color:var(--acc-text,var(--acc));text-decoration:none}
+.settings-menu .li>svg:first-child{transform:none;color:var(--acc)}
+.settings-foot{text-align:center;padding-block:8px}
+.settings-foot>a{min-height:44px;display:inline-grid;place-items:center}
+@media(max-width:520px){.dock-time-label{display:none}}
+/* Nutrition: search, photo and barcode up front; everything else under More ways to add. */
+.fuel-eaten{margin:0;font-size:calc(14px * var(--ts,1));color:var(--mute)}
+.fuel-more>summary,.progress-more>summary,.body-more>summary{min-height:44px;align-content:center;font-weight:600;cursor:pointer}
+.fuel-more[open]>summary{margin-bottom:8px}
+.fuel-more>.fuel-utilities{margin-top:8px}
+.progress-more>summary{text-align:center}
+.progress-more[open]>summary{margin-bottom:14px}
+.body-more{margin-top:14px}
+.body-more>.stack{padding-top:8px}
+.body-more .card{border:0;background:none;box-shadow:none;padding:0}
+/* Plan builder: exactly one "Build my program" at a time, at the end of whatever is open. */
+.program-builder:has(#rwBuildCustomize[open]) .quick-build [data-premium="quickBuild"]{display:none}
+.progress-more>summary.btn{display:flex;justify-content:center;align-items:center;width:100%}
+.train-adjust{justify-self:start}
+@media(max-width:350px){.exc-actions{gap:4px}.exc-actions .btn.sm{padding-inline:6px;font-size:calc(12px * var(--ts,1))}}
+/* Choosing your own tabs. */
+.tabs-editor .li{gap:8px}
+.tabs-editor .tabs-fixed{opacity:.75;min-height:44px}
+.tabs-editor .btn.sm{min-width:44px;padding-inline:8px}
+.tabs-group h4{margin:0}
+.tabs-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(150px,100%),1fr));gap:8px}
+.tabs-pick{display:flex;align-items:center;gap:10px;min-height:56px;padding:8px 10px;border:1px solid var(--line);border-radius:12px;background:var(--surf);color:inherit;font:inherit;text-align:left;cursor:pointer}
+.tabs-pick:disabled{opacity:.45;cursor:default}
+.tabs-pick>svg{flex:none;color:var(--acc)}
+.tabs-pick small{display:block;color:var(--mute);font-size:calc(12px * var(--ts,1));line-height:1.25}
+.tabs-foot{position:sticky;bottom:0;justify-content:space-between;padding:10px 0;background:var(--card);box-shadow:0 40px 0 var(--card)}

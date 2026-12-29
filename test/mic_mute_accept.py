@@ -20,7 +20,7 @@ async def main():
         await ctx.add_init_script(STUBS)
         page = await ctx.new_page(); page.set_default_timeout(8000)
         errors = []; page.on("pageerror", lambda e: errors.append(str(e)))
-        await page.goto(BASE + "/#settings"); await page.wait_for_timeout(500)
+        await page.goto(BASE + "/#settings/all"); await page.wait_for_timeout(500)
         mute = page.locator("#coachMicMuted")
         await mute.check(); await page.wait_for_timeout(300)
         await page.reload(); await page.wait_for_timeout(500)

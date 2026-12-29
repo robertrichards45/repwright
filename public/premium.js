@@ -709,6 +709,11 @@ window.RWPremium = (() => {
       const manual = routeArg() === "manual";
       if (planDraft && (planDraft.source === "Manually built") !== manual) { planDraft = null; draftPhaseValues={}; }
       const days = cfg.weekdays || plansByDay[Number(cfg.days)];
+      // One way to build: Coach designs it when he can be reached, otherwise the phone does. "Build offline" stays for people who want it.
+      const again = "Build my program";
+      const buildSection = () => `<section class="card stack builder-section builder-build"><h2 id="rwBuildActions" tabindex="-1">${manual ? "Design your sessions" : "Build it"}</h2><div class="row">${manual ? btn("manualDraft","Set up my workout days") : aiReady() ? `<button type="button" class="btn pri" data-premium="buildAI">${again}</button><button type="button" class="btn ghost" data-premium="buildRules">Build offline</button>` : `<button type="button" class="btn pri" data-premium="buildRules">${again}</button>`}</div>
+        ${!manual && !aiReady() ? `<p class="small mute">Coach can’t be reached right now, so your phone will build this one.</p>` : ""}
+        ${!manual && buildFailure ? `<div class="builder-failure stack" role="alert" data-build-failure><p><b>Coach couldn’t design this plan.</b> ${esc(buildFailure.message)}</p><p class="small mute">Your choices are kept${prog() ? " and your current plan is unchanged" : ""}. Nothing was saved.</p><div class="row">${buildFailure.retryable && aiReady() ? btn("buildAI","Try again with Coach") : ""}${btn("buildRules","Build on this device instead")}</div></div>` : ""}</section>`;
       return `<div class="stack program-builder"><header class="studio-hero builder-hero">
         <a class="studio-back" href="${rebuild?"#planstudio":"#plan"}">← ${rebuild?"Plan studio":"Plans"}</a>
         <h1>${rebuild?"Rebuild your program":manual ? "Build my own program" : "Build a program with Coach"}</h1>
@@ -719,21 +724,20 @@ window.RWPremium = (() => {
           <a class="btn" href="#build/manual" ${manual ? 'aria-current="page"' : ""}>Manual builder</a>
           ${rebuild?'<a class="btn" href="#build/rebuild" aria-current="page">Rebuild</a>':""}
         </nav>
-        ${rebuild?"":`<div class="builder-other-ways"><span class="small mute">Other ways</span><div class="row"><a class="btn sm ghost" href="#coach">Plan it in Coach chat</a><button type="button" class="btn sm ghost" data-act="todayWorkout">One workout for today</button><a class="btn sm ghost" href="#profile">Edit fitness profile</a></div></div>`}
         ${rebuild?'<p class="small mute">Rebuild uses this plan’s goal and calendar. Logged workouts and locked sessions stay in place. Compare the new workouts before saving a version.</p>':""}
       </section>
       ${planDraft ? builderPreview(rebuild) + `<p class="small mute builder-change-note">Want something different? Change your choices below and build again; this preview stays until you do.</p>` : ""}
       ${manual||rebuild?"":fitnessSetupBanner()+coachSetupBanner()}
       ${manual||rebuild?"":quickBuildCard(cfg,profile)}
+      <details class="builder-customize" id="rwBuildCustomize" ${customizeIsOpen(manual,rebuild,profile)?"open":""}>
+      <summary><span class="builder-customize-title">Customize</span><span class="small mute">Goals, schedule, equipment and exclusions</span></summary>
+      <div class="stack builder-customize-body">
       <nav class="builder-shortcuts" aria-label="Builder sections">
         <button type="button" class="btn sm" data-builder-jump="rwBuildSchedule">Schedule</button>
         <button type="button" class="btn sm" data-builder-jump="rwBuildEquipment">Equipment</button>
         <button type="button" class="btn sm" data-builder-jump="rwBuildRestrictions">Exclusions</button>
-        <button type="button" class="btn sm" data-builder-jump="${planDraft ? "rwBuildPreview" : "rwBuildActions"}">${planDraft ? "Review your plan" : "Build preview"}</button>
+        ${planDraft ? '<button type="button" class="btn sm" data-builder-jump="rwBuildPreview">Review your plan</button>' : ""}
       </nav>
-      <details class="builder-customize" id="rwBuildCustomize" ${customizeIsOpen(manual,rebuild,profile)?"open":""}>
-      <summary><span class="builder-customize-title">Customize everything</span><span class="small mute">Goals, background, activities, schedule, equipment and exclusions</span></summary>
-      <div class="stack builder-customize-body">
       <section class="card stack builder-section"><h2>Goals and preferences</h2><div class="grid2">
           <label class="f">Primary goal<select id="rwBuildGoal" ${rebuild?"disabled":""}>${Object.entries(metricLabels).map(([k,v]) => option(k,v,cfg.goal)).join("")}</select></label>
           <label class="f">Experience<select id="rwBuildExperience">${Object.entries(RW.TRAINING_LEVELS).map(([key,label])=>option(key,label,cfg.experience)).join("")}</select></label>
@@ -782,11 +786,11 @@ window.RWPremium = (() => {
           ${manual?"":`<label class="f">Programming needs<select id="rwBuildScope">${option("","General adult fitness",cfg.scope)}${option("pregnancy","Pregnancy or postpartum training",cfg.scope)}${option("rehab","Injury rehabilitation",cfg.scope)}${option("medical","Medically supervised training",cfg.scope)}</select></label>`}
           <p class="small mute">Your saved Fitness profile restrictions also apply. These filters help narrow the catalog. Review any injury-related movement choices with the professional guiding your care.</p></fieldset>
       </section>
+      ${manual||rebuild?"":buildSection()}
       </div></details>
-      <section class="card stack builder-section builder-build"><h2 id="rwBuildActions" tabindex="-1">${manual ? "Design your sessions" : "Create your preview"}</h2><div class="row">${manual ? btn("manualDraft","Set up my workout days") : aiReady() ? btn("buildAI","Design with Coach") + btn("buildRules",planDraft ? "Build another version offline" : "Build offline") : btn("buildRules",planDraft ? "Build another version offline" : "Build offline")}</div>
-        ${!manual && !aiReady() ? `<p class="small mute">AI design needs an online connection and an available coach server. You can still build offline or manually.</p>` : ""}
-        ${!manual && buildFailure ? `<div class="builder-failure stack" role="alert" data-build-failure><p><b>Coach couldn’t design this plan.</b> ${esc(buildFailure.message)}</p><p class="small mute">Your choices are kept${prog() ? " and your current plan is unchanged" : ""}. Nothing was saved.</p><div class="row">${buildFailure.retryable && aiReady() ? btn("buildAI","Try again with Coach") : ""}${btn("buildRules","Build on this device instead")}</div></div>` : ""}</section>
+      ${manual||rebuild?buildSection():""}
         ${manual && manualDays ? manualPanel() : ""}
+        ${rebuild?"":`<div class="builder-other-ways"><span class="small mute">Other ways</span><div class="row"><a class="btn sm ghost" href="#coach">Plan it in Coach chat</a><button type="button" class="btn sm ghost" data-act="todayWorkout">One workout for today</button><a class="btn sm ghost" href="#profile">Edit fitness profile</a></div></div>`}
         </div>`;
     };
     // The profile can drive an automatic plan when it names a goal, an experience level and a schedule.
@@ -809,7 +813,7 @@ window.RWPremium = (() => {
         <div class="qb-chips">${chip("Goal",metricLabels[cfg.goal]||"General")}${chip("Experience",RW.TRAINING_LEVELS[cfg.experience]||"")}
           ${chip("Schedule",`${cfg.days} days · ${cfg.minutes} min`)}${chip("Equipment",gearText)}${chip("Restrictions",rules?`${rules} rule${rules===1?"":"s"} applied`:"None saved")}</div>
         ${splitField(cfg)}
-        <div class="row"><button class="btn pri" data-premium="quickBuild">Build my program</button><button type="button" class="btn ghost" data-premium="openCustomize">Customize first</button></div>
+        <div class="row"><button class="btn pri" data-premium="quickBuild">Build my program</button></div>
       </section>`;
     }
     function splitField(cfg){
@@ -2013,7 +2017,7 @@ window.RWPremium = (() => {
       catch (error) {
         if (!aiDesignRequested || routeArg()==="rebuild") throw error;
         await generatePlan(false);
-        toast("Coach couldn’t design this one, so your phone built it. Tap Design with Coach to try again.");
+        toast("Coach couldn’t design this one, so your phone built it. Build again to have Coach retry.");
       } finally { status?.remove(); }
     }
     async function generatePlan(useAI) {
