@@ -35,3 +35,11 @@ test("support reports awaiting review show under Needs you", () => {
   assert.match(html, /1 thing needs you/);
   assert.match(html, /A user reported a problem[\s\S]*data-oc-tab="support"/);
 });
+
+test("code-review findings say they won't start on their own and offer Fix it", () => {
+  const html = plainRepairsHtml([{ id: "AC-003", label: "AI spend controls", state: "detected", source: "independent_audit", priority: "critical" }], [], true);
+  const audit = html.split('id="rp-audit"')[1] || "";
+  assert.match(audit, /AI spend controls[\s\S]*Important[\s\S]*won't start until you tap Fix it/);
+  assert.match(audit, /data-owner-dev-act="send_to_agent"[^>]*>Fix it</);
+  assert.doesNotMatch(html, /id="rp-working"/);
+});

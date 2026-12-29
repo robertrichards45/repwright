@@ -114,8 +114,15 @@
     completed: ["done", "Fixed."],
   };
   function plainRepairsHtml(jobs = [], needsReview = [], connected = false) {
-    const groups = { needs: [], stuck: [], working: [], done: [] };
-    for (const j of jobs) { const p = PLAIN[j.state]; if (p) groups[p[0]].push([j, p[1]]); }
+    const groups = { needs: [], stuck: [], working: [], audit: [], done: [] };
+    // Findings from the code review never start on their own (nobody reported them), so "In line" would be untrue.
+    const isAudit = j => j.source === "independent_audit" || /^AC-\d+$/.test(String(j.id || ""));
+    for (const j of jobs) {
+      const p = PLAIN[j.state];
+      if (!p) continue;
+      if (isAudit(j) && p[0] === "working" && !j.issueNumber) groups.audit.push([j, j.priority === "critical" || j.severity === "critical" ? "Important. From the code review; it won't start until you tap Fix it." : "From the code review; it won't start until you tap Fix it."]);
+      else groups[p[0]].push([j, p[1]]);
+    }
     const btn = (act, id, label, extra = "", pri = false) => `<button type="button" class="btn sm ${pri ? "pri" : "ghost"}" data-owner-dev-act="${act}" data-owner-dev-id="${esc(id)}"${extra}>${label}</button>`;
     const ref = j => j.prNumber ? ` · fix #${esc(j.prNumber)}` : j.issueNumber ? ` · issue #${esc(j.issueNumber)}` : "";
     const when = j => j.updatedAt ? new Date(j.updatedAt).toLocaleDateString(undefined, { month: "short", day: "numeric" }) : "";
@@ -139,6 +146,7 @@
       </form>
       ${section("needs", "Needs you", "", reviewRows + groups.needs.map(r => item(r, needsActions(r))).join(""))}
       ${section("stuck", "Couldn't fix", "Try again sends it back to Claude. Skip removes it from the list.", groups.stuck.slice(0, 8).map(r => item(r, stuckActions(r))).join("") + more(groups.stuck, 8))}
+      ${section("audit", "From the code review", "Found by reviewing the code, not reported by anyone. Fix it sends one to Claude; Skip if it doesn't matter.", groups.audit.map(r => item(r, stuckActions(r).replace(">Try again<", ">Fix it<"))).join(""))}
       ${section("working", "Being fixed", "No action needed.", groups.working.slice(0, 10).map(r => item(r)).join("") + more(groups.working, 10))}
       ${section("done", "Fixed recently", "", done.map(r => item(r)).join(""))}
       ${!jobs.length && !needsReview.length ? '<p class="small mute">No problems reported yet.</p>' : ""}
