@@ -279,7 +279,7 @@ async def main():
           dispatchEvent(new CustomEvent('rw-guided-result',{detail:{id:request.id,text:'Show me my full workout for today'}}));
         }""")
         brief=page.locator("#guidedStatus")
-        await expect(brief).to_contain_text("open Train to review the warm-up guidance")
+        await expect(brief).to_contain_text("open the workout to review the warm-up guidance")
         await expect(brief).to_contain_text("Barbell bench press")
         recap_text=await brief.inner_text()
         assert all(private not in recap_text for private in ("Slow tempo","Band pull-aparts","Easy spin bike")),recap_text

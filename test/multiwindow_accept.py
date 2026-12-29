@@ -109,7 +109,7 @@ async def main():
         unfinished=await a.evaluate("()=>RWDB.get('kv','active')")
         if unfinished:
             # Either Finish wins atomically, or its stale attempt leaves the
-            # newer workout in Train with no History entry. Review and retry.
+            # newer workout in Plan with no History entry. Review and retry.
             assert not await a.evaluate("id=>RWDB.get('sessions',id)",unfinished["id"])
             assert unfinished["exercises"][0]["sets"][1]["r"]=="9"
             await a.reload()

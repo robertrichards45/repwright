@@ -481,7 +481,7 @@ test("explicit newer routines and readiness gates take precedence over written s
  const authored=P.scheduledWarmup({items:[{kind:"warmup",ex:"Private authored lift",sets:2,reps:"5",load:"95 lb",note:"PRIVATE AUTHORED NOTE"}]});
  const live={...workout(),authoredWarmup:authored,warmupNote:"PRIVATE AUTHORED NOTE"};
  const next={e:live.exercises[0],si:0};
- assert.match(P.nextGuidedCue(live,next).message,/^Start with your planned warm-up\. .*optional written warm-up steps in Train/);
+ assert.match(P.nextGuidedCue(live,next).message,/^Start with your planned warm-up\. .*optional written warm-up steps in Plan/);
  for(const result of [P.nextGuidedCue(live,next).message,P.coachStatus(live,"warmup","guide","upper"),P.savedWarmupStatus(live,"upper")]){
    assert.doesNotMatch(result,/95 lb|PRIVATE AUTHORED NOTE|Private authored lift/);
  }

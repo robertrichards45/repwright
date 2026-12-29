@@ -315,7 +315,7 @@ async def next_saved_movement_readback(browser):
         ("running","After Spin bike, the next saved movement is Rowing machine (6 min)."),
         ("last","There’s no unfinished movement after Rowing machine in this workout."),
         ("finished","There are no unfinished movements in this workout."),
-        ("no-active","There isn’t a workout in progress. Open Train to continue a workout."),
+        ("no-active","There isn’t a workout in progress. Open Plan to continue a workout."),
     ]:
         await seed(mode)
         await ask_typed(expected)
@@ -324,7 +324,7 @@ async def next_saved_movement_readback(browser):
     await ask_typed("After Elliptical, the next saved cardio block is Elliptical (4 min).",
                     "What’s the next cardio block after this cardio block?")
     await seed("duplicate-id")
-    await ask_typed("I couldn’t verify which movement is current. Check Train before continuing.")
+    await ask_typed("I couldn’t verify which movement is current. Check Plan before continuing.")
 
     await seed("initial")
     await field.fill("Change spin bike to 9 minutes for this workout only")

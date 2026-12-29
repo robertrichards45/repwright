@@ -455,7 +455,7 @@
       return {phase,showNote:phase==='warmup'&&hasNote,general:true,message:`Your optional ${label} sequence is ${order}. Keep it easy. Say “show my ${label} steps” for the guide. Nothing starts until you choose.`};
     }
     if(info.authoredWarmup&&activeTimer?.phase!==phase)
-      return {phase,showNote:false,general:true,message:'Start with your planned warm-up. Your plan has optional written warm-up steps in Train. Say “show my warm-up steps” to open them, or “skip warm-up” to move on. Nothing starts automatically.'};
+      return {phase,showNote:false,general:true,message:'Start with your planned warm-up. Your plan has optional written warm-up steps in Plan. Say “show my warm-up steps” to open them, or “skip warm-up” to move on. Nothing starts automatically.'};
     // A validated catalog activity with a saved duration is a plan entry,
     // not interchangeable with a generic optional timer.
     if(activity&&targets?.[phase]&&activeTimer?.phase!==phase){
@@ -469,7 +469,7 @@
         'Before your first set, an optional warm-up: easy activity, building gradually.';
       const easy=steps.length>1?' Then '+steps[1].charAt(0).toLowerCase()+steps[1].slice(1).replace(/ Use the existing warm-up set controls.*$/,''):'';
       return {phase,showNote:false,general:true,message:start+easy+
-        (phaseTimerAllowed(workout,phase,options.category,options.canUseActivity)?' Say “start warm-up” for a cardio timer or “skip warm-up” to go straight to your first set.':' Check off the planned warm-up rows in Train, or say “skip warm-up” to go straight to your first set.')};
+        (phaseTimerAllowed(workout,phase,options.category,options.canUseActivity)?' Say “start warm-up” for a cardio timer or “skip warm-up” to go straight to your first set.':' Check off the planned warm-up rows in Plan, or say “skip warm-up” to go straight to your first set.')};
     }
     if(phase==='cooldown'&&!targets?.cooldown&&activeTimer?.phase!=='cooldown'){
       // Optional close-out after working sets, even without a plan target.
@@ -493,7 +493,7 @@
     const details=activity?' '+activityCue(phase,activity):phase==='warmup'?(hasNote?' Your plan’s movements are listed in the warm-up card.':
       names.firstLift?" "+liftStep(names.firstLift).split(". Use ")[0]+".":names.firstCardio?" "+cardioStep(names.firstCardio):""):
       names.cooldownCardio?" "+easeStep(names.cooldownCardio):"";
-    return {phase,showNote:phase==='warmup'&&hasNote,message:intro+duration+details+(phaseTimerAllowed(workout,phase,options.category,options.canUseActivity)?' Say “start '+label.toLowerCase()+'” for a timer or “skip '+label.toLowerCase()+'” to move on.':' Check off the planned warm-up rows in Train, or say “skip warm-up” to move on.')};
+    return {phase,showNote:phase==='warmup'&&hasNote,message:intro+duration+details+(phaseTimerAllowed(workout,phase,options.category,options.canUseActivity)?' Say “start '+label.toLowerCase()+'” for a timer or “skip '+label.toLowerCase()+'” to move on.':' Check off the planned warm-up rows in Plan, or say “skip warm-up” to move on.')};
   }
   function coachStatus(workout,phase,mode,category,limits=[],now=Date.now(),canUseActivity){
     if(!validPhase(phase)||!["guide","status","saved"].includes(mode)||mode==="saved"&&phase!=="warmup")throw Error("Unknown phase request.");
@@ -504,15 +504,15 @@
       return pendingTimerMessage(t);
     if(!canChange(workout,phase))return phase==="warmup"?"Warm-up is available before your working sets.":"Cool-down is available after working sets and after stopping the cardio tracker.";
     if(mode==="saved"){
-      if(suggestion.restricted) return "Review the saved warm-up note in Train first. It may not fit your current readiness or reported limitations.";
-      if(authoredWarmup(workout))return phaseRoutine(workout,phase)?"Open Train to review your selected warm-up routine.":
-        "Open the written warm-up steps in Train to review what your plan lists.";
+      if(suggestion.restricted) return "Review the saved warm-up note in Plan first. It may not fit your current readiness or reported limitations.";
+      if(authoredWarmup(workout))return phaseRoutine(workout,phase)?"Open Plan to review your selected warm-up routine.":
+        "Open the written warm-up steps in Plan to review what your plan lists.";
       const note=typeof workout?.warmupNote==="string" ? workout.warmupNote.replace(/\s+/g," ").trim() : "";
       if(!note)return "There’s no warm-up note saved for this workout.";
       if(note.length>230||note.split(" ").length>36)return "The saved warm-up note is too long to read aloud here. Open the warm-up card for the full note.";
       return "Your saved warm-up note says: "+note;
     }
-    if(mode==="guide")return suggestion.authoredWarmup?"Open the written warm-up steps in Train to review them in order. Nothing starts or records automatically.":suggestion.steps.join(" ");
+    if(mode==="guide")return suggestion.authoredWarmup?"Open the written warm-up steps in Plan to review them in order. Nothing starts or records automatically.":suggestion.steps.join(" ");
     if(!t||t.phase!==phase)return `No ${label.toLowerCase()} timer is running.`;
     if(t.status==="review"||t.left===0)return `${label} timer: review the elapsed time and log only the minutes you actually completed.`;
     return `${label} timer is ${t.status} with ${t.left} seconds left.`;
@@ -721,7 +721,7 @@
           ?`<section class="stack" aria-label="Plan warm-up note">${steps}<p class="small mute">This written guide does not set a timer or record activity.</p></section>`:steps;
         return `<h3>${labels[phase]}</h3>${scheduledTargets(day)?.[phase]?`<p class="small">Optional planned target: ${scheduledTargets(day)[phase]} min.</p>`:""}${content}`;
       }).join('')}
-      <p class="small mute">In Train you can use the timers, log what you actually did, or skip either phase.</p></details>`;
+      <p class="small mute">In Plan you can use the timers, log what you actually did, or skip either phase.</p></details>`;
   }
   function trackedPhaseItems(workout,phase,suggestion,concrete){
     // Limits and lowered readiness don't hide the rows (owner decision 2026-12-15): the rows already respect the

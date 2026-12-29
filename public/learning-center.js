@@ -242,7 +242,7 @@ window.RWLearnCenter = {install(api) {
         <div class="row wrap"><button type="button" class="btn sm" data-learn-tour="voice-check" data-learn-from="0">Test microphone and speaker</button><a class="btn sm ghost" href="#settings/coach">Coach settings</a></div></section>
       <section class="card stack" aria-labelledby="practiceLegendTitle"><h2 id="practiceLegendTitle">2. Know what Coach is doing</h2>
         <div class="learn-legend">${Object.keys(ORB).map(k => `<div>${orbHtml(k)}<span class="small mute">${esc({idle:"Waiting for you", listening:"Microphone is open", thinking:"Understanding you", speaking:"Coach is talking", unavailable:"Muted, offline or no permission"}[k])}</span></div>`).join("")}</div>
-        <p class="small mute">In a real workout the Guided Coach panel on Train shows the same thing in words, like “Listening for one command…”.</p></section>
+        <p class="small mute">In a real workout the Guided Coach panel on Plan shows the same thing in words, like “Listening for one command…”.</p></section>
       <section class="card stack learn-console" aria-labelledby="practiceRunTitle"><div class="row between"><h2 id="practiceRunTitle">3. Practice</h2><button type="button" class="btn sm ghost" data-learn-practice-reset>New practice workout</button></div>
         ${orbHtml(orb, "practiceOrb")}<p id="practiceStatus" class="small" role="status">${esc(orbNote || "Coach is ready. Say or type what you did.")}</p>
         ${workoutPanel(practice)}
