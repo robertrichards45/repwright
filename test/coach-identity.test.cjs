@@ -114,10 +114,13 @@ function nativeWakeHarness({nativeAudio=false}={}) {
     // The app's one audio session (owner report 2026-12-28). Off by default: older builds use the fallback player.
     nativeAudioAvailable:nativeAudio,audioBusy:()=>!!nativeFinish,audioStop:async()=>{nativeFinish?.(false);},
     audioPlay:(base64,duck)=>{nativeCalls.push({base64,duck});return new Promise(resolve=>{nativeFinish=ok=>{nativeFinish=undefined;resolve(ok);};});},
-    audioTone:async(...args)=>{nativeCalls.push({tone:args});return true;},audioPlayFile:async()=>true,audioSpeak:async()=>true};
+    audioTone:async(...args)=>{nativeCalls.push({tone:args});return true;},audioPlayFile:async()=>true,audioSpeak:async()=>true,
+    // Apple Music guard around each microphone start (owner report 2026-12-29): no Apple Music in these tests.
+    appleMusicState:async()=>musicState,guardAppleMusicAcrossMicStart:(before,_wanted,where)=>{musicGuards.push({before,where});}};
+  let musicState=null; const musicGuards=[];
   let nativeFinish; const nativeCalls=[];
   const api = require('node:vm').runInNewContext(source+';({listenForCoachWake,stopCoachWake,requestCoachWakePermission,listenOnce,playGuidedCue,stopGuidedNative,resetWakeBackoff,playCoachTone})',sandbox);
-  return {api,events,timers,starts,state,nativeCalls,finishNative:ok=>nativeFinish?.(ok),get aborts(){return aborts;},get audioModeRequested(){return !!audioMode;},advance:ms=>{now+=ms;},
+  return {api,events,timers,starts,state,nativeCalls,musicGuards,setMusicState:v=>{musicState=v;},finishNative:ok=>nativeFinish?.(ok),get aborts(){return aborts;},get audioModeRequested(){return !!audioMode;},advance:ms=>{now+=ms;},
     deny:()=>{granted=false;},unsupported:()=>{supported=false;},audioReady:()=>audioMode?.(),
     result:(transcript,confidence=0.98,isFinal=true)=>events.get('result')?.({results:[{transcript,confidence}],isFinal})};
 }
@@ -329,4 +332,22 @@ test('browser music priority pauses auto wake without changing stored wake prefe
   assert.equal(run.allowed(),false);
   assert.equal(S.settings.coachWakeEnabled,true);
   assert.match(src,/id="browserMusicPrioritySetting"/);
+});
+
+// Owner report 2026-12-29 (newest build): Apple Music stopped the instant the microphone started again (closing
+// Workout music, after Coach's rest-over line, at a voice check-in). Each microphone start reads Apple Music first and
+// hands that to the guard, which resumes it if iPhone paused it.
+test('every microphone start passes Apple Music\'s state to the guard: the wake listener and a music-preserving check-in', async()=>{
+  const h=nativeWakeHarness();h.setMusicState('playing');
+  assert.equal(await h.api.requestCoachWakePermission(),true);
+  await h.api.listenForCoachWake('Coach',()=>{});
+  assert.equal(h.starts.length,1);
+  assert.deepEqual(h.musicGuards,[{before:'playing',where:'wake'}]);
+  h.api.stopCoachWake();
+  const c=nativeWakeHarness();c.setMusicState('paused');
+  await c.api.listenOnce(()=>{},true);
+  assert.deepEqual(c.musicGuards,[{before:'paused',where:'listen'}],'the guard decides; paused music is left alone there');
+  const d=nativeWakeHarness();d.setMusicState('playing');
+  await d.api.listenOnce(()=>{});
+  assert.deepEqual(d.musicGuards,[],'an ordinary tap-to-talk check-in (voice processing on) is unchanged');
 });
