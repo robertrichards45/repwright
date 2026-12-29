@@ -2,7 +2,7 @@
 
 Against a private server with an owner key, a shared built-in key and a (fake) AI provider:
 1. Owner Center → Testers: the owner makes a one-time code for Paige; it's shown once.
-2. A fake iPhone that carries the shared built-in key works without a code (the code box is tucked away).
+2. A fake iPhone that carries the shared built-in key works without a code (no redundant code box is shown).
 3. The owner retires the shared key: the phone's built-in key is dropped and Settings asks for a code.
 4. A wrong code is refused; Paige's code (typed in lower case) turns AI features on; a reload keeps it and the built-in
    key never replaces it.
@@ -76,10 +76,8 @@ async def main():
             await phone.evaluate("async()=>{const s=window.__rw.state.S;Object.assign(s,{imported:true,welcomeDismissed:true});s.settings.diagNoticeSeen=true;await RWDB.put('kv','state',s)}")
             await phone.goto(base + "/#settings"); await ready(phone)
             assert await phone.evaluate("()=>window.__rw.state.S.settings.aiPass") == SHARED, "the built-in key works while it's on"
-            tucked = phone.locator("details.tester-invite")
-            await expect(tucked).to_have_count(1)
-            assert not await tucked.evaluate("d=>d.open"), "the code box is tucked away while the built-in key works"
-            print("  ok phone with the built-in key works without a code")
+            await expect(phone.locator(".tester-invite")).to_have_count(0)
+            print("  ok phone with the built-in key works without showing a redundant invite code box")
 
             await card.get_by_role("button", name="Retire the shared key").click()
             await owner.locator("#ownerSharedKeyConfirmed").click()

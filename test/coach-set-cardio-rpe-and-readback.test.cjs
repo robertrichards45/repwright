@@ -87,5 +87,5 @@ test("beyondrep_set fails closed if storage readback does not confirm the logged
   const res = await ctx.coachExecuteUnifiedTool("beyondrep_set", { action: "log", reps: 8, weight: 205, rpe: 8 });
   assert.equal(res.ok, false);
   assert.equal(res.saved, false);
-  assert.match(res.text, /Couldn't verify the logged set/);
+  assert.match(res.text, /I couldn’t confirm .* was saved on this device/);
 });

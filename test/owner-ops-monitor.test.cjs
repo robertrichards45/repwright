@@ -39,3 +39,10 @@ test("unavailable counters and configuration are not reported as verified health
   assert.equal(bounded.status,"attention");
   assert.match(bounded.alerts.find(a=>a.id==="support_backlog").title,/500\+/);
 });
+
+test("unavailable spending ledger is a distinct critical owner alert even when the provider is configured",()=>{
+  const unavailable=M.evaluateOperations({providerConfigured:true,budgetStorageAvailable:false});
+  assert.equal(unavailable.status,"action_required");
+  assert(unavailable.alerts.some(alert=>alert.id==="budget_storage_unavailable"&&alert.severity==="critical"));
+  assert.equal(M.evaluateOperations({providerConfigured:true,budgetStorageAvailable:true}).status,"healthy");
+});

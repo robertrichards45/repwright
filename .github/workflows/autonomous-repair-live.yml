@@ -164,6 +164,11 @@ jobs:
         run: |
           if [ -z "$BRANCH" ]; then echo "repair branch was not produced" >&2; exit 1; fi
           if ! [[ "$BRANCH" =~ ^[a-zA-Z0-9._/-]{1,120}$ ]]; then echo "repair branch is not a safe ref" >&2; exit 1; fi
+          VERIFIED_SHA=$(git rev-parse HEAD)
+          if ! [[ "$VERIFIED_SHA" =~ ^[0-9a-f]{40}$ ]]; then exit 1; fi
+          # A generated repair commit differs from the workflow dispatch SHA.
+          # Both must be bound to the manifest, and only the tested branch tip may merge.
+          test "$(git ls-remote --heads origin "refs/heads/$BRANCH" | cut -f1)" = "$VERIFIED_SHA"
           mkdir -p /tmp/autonomous-repair-integration
           jq -n \
             --arg branch "$BRANCH" \
@@ -172,8 +177,9 @@ jobs:
             --arg issue "$ISSUE_NUMBER" \
             --arg source_run "${{ github.run_id }}" \
             --arg source_sha "${{ github.sha }}" \
+            --arg verified_sha "$VERIFIED_SHA" \
             --arg source_repository "$GITHUB_REPOSITORY" \
-            '{branch:$branch,job_id:$job_id,issue_code:$code,issue_number:$issue,source_run_id:$source_run,source_sha:$source_sha,source_repository:$source_repository}' \
+            '{branch:$branch,job_id:$job_id,issue_code:$code,issue_number:$issue,source_run_id:$source_run,source_sha:$source_sha,verified_sha:$verified_sha,source_repository:$source_repository}' \
             > /tmp/autonomous-repair-integration/manifest.json
           echo "url=https://github.com/$GITHUB_REPOSITORY/actions/workflows/autonomous-repair-integrate.yml" >> "$GITHUB_OUTPUT"
       - name: Retain protected repair integration manifest

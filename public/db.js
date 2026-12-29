@@ -318,10 +318,10 @@ window.RWDB = (() => {
       });
     },
     compareAndPutSchedule: async (expected,next,programGuard=null,moveOccurrence=null) => {
-      const undo=moveOccurrence?.undo===true;
+      const undo=moveOccurrence?.undo===true, dismiss=moveOccurrence?.dismiss===true;
       if(moveOccurrence&&(!programGuard?.id||!Number.isInteger(moveOccurrence.wk)||moveOccurrence.wk<1||
         !Number.isInteger(moveOccurrence.dow)||moveOccurrence.dow<0||moveOccurrence.dow>6||
-        !undo&&(typeof moveOccurrence.source!=="string"||typeof moveOccurrence.target!=="string")))return false;
+        !undo&&(typeof moveOccurrence.source!=="string"||(!dismiss&&typeof moveOccurrence.target!=="string"))))return false;
       const db=await open();
       return new Promise((resolve,reject)=>{
         const tx=db.transaction(moveOccurrence?["kv","programs","sessions"]:programGuard?["kv","programs"]:["kv"],"readwrite"),store=tx.objectStore("kv");
@@ -354,6 +354,11 @@ window.RWDB = (() => {
                 const day=workoutDate(new Date(instant),read.result);
                 return [day.getFullYear(),day.getMonth()+1,day.getDate()].map((part,i)=>String(part).padStart(i?2:4,"0")).join("-");
               };
+              if (dismiss) {
+                if (!read.result.pause && read.result.activeProgramId===programGuard.id &&
+                    dayKey(Date.now())===moveOccurrence.source && active.result==null) write();
+                return;
+              }
               if(dayKey(Date.now())!==moveOccurrence.source||active.result!=null||
                 history.result.some(session=>session&&!session.completionOnly&&dayKey(session.start)===moveOccurrence.target))return;
               write();

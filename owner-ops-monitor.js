@@ -17,6 +17,7 @@ function evaluateOperations({
   providerConfigured = null,
   coverageLimited = false,
   aiPaused = false,
+  budgetStorageAvailable = true,
   errorCount1h = 0,
   requestCount1h = 0,
   openSupportTickets = 0,
@@ -24,6 +25,9 @@ function evaluateOperations({
 } = {}) {
   const alerts = [];
 
+  if (budgetStorageAvailable === false) {
+    alerts.push({ id: "budget_storage_unavailable", severity: "critical", title: "AI spending ledger unavailable", action: "Restore or repair the verified spending ledger; do not reset it to bypass the allowance." });
+  }
   if (aiPaused) {
     alerts.push({ id: "ai_paused", severity: "critical", title: "AI is currently paused", action: "Check emergency switch or provider quota in Owner Center." });
   } else if (providerConfigured === false) {

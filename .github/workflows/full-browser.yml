@@ -13,11 +13,20 @@ concurrency:
   group: full-browser-${{ github.ref }}
   cancel-in-progress: true
 jobs:
-  acceptance:
+  # The suites run in four parallel pieces (about a quarter of the old hour each); the "acceptance" job at the end
+  # reports their combined result under the name branch protection requires.
+  acceptance-shard:
+    name: acceptance shard ${{ matrix.shard }}/4
     # Drafts are still changing; the full checks run when one is marked ready.
     if: github.event_name != 'pull_request' || !github.event.pull_request.draft
     runs-on: ubuntu-latest
     timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4]
+    env:
+      SHARD: ${{ matrix.shard }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -75,213 +84,230 @@ jobs:
           # Intro has a wall-clock audio/visual timing assertion. Keep the exact
           # test, but do not contend with a second Chromium suite during it.
           intro_status=0
-          BROWSER_JOBS=1 bash scripts/run-browser-suites.sh test/intro_startup_accept.py || intro_status=$?
+          if [ "$SHARD" = 1 ]; then BROWSER_JOBS=1 bash scripts/run-browser-suites.sh test/intro_startup_accept.py || intro_status=$?; fi
           remaining_status=0
-          bash scripts/run-browser-suites.sh \
-            test/accept.py \
-            test/accessibility_accept.py \
-            test/ai_disclosure_accept.py \
-            test/watch_coach_readonly_accept.py \
-            test/watch_locked_queue_accept.py \
-            test/watch_command_fuzz_accept.py \
-            test/watch_summary_accept.py \
-            test/watch_rest_day_brief_accept.py \
-            test/device_sync_accept.py \
-            test/backup_active_accept.py \
-            test/cloud_backup_accept.py \
-            test/coach_progress_question_accept.py \
-            test/browser_gps_commit_accept.py \
-            test/cardio_countdown_accept.py \
-            test/checkin_outcomes_accept.py \
-            test/program_builder_profile_matrix.py \
-            test/workout_builder_quick_accept.py \
-            test/library_upgrade_accept.py \
-            test/exercise_art_accept.py \
-            test/exercise_preferences_accept.py \
-            test/today_workout_accept.py \
-            test/future_swap_accept.py \
-            test/recovery_check_accept.py \
-            test/program_length_accept.py \
-            test/builder_scenarios_accept.py \
-            test/coach_feedback_accept.py \
-            test/coach_set_feedback_status_accept.py \
-            test/coach_checkin_recovery_accept.py \
-            test/coach_live_handoff_accept.py \
-            test/mixed_coach_recovery_accept.py \
-            test/coach_local_voice_retry_accept.py \
-            test/coach_memory_accept.py \
-            test/coach_modes_accept.py \
-            test/directive_accept.py \
-            test/dispatcher_accept.py \
-            test/dumbbell_accept.py \
-            test/exercise_setup_accept.py \
-            test/exercise_feedback_commit_accept.py \
-            test/false_activation_accept.py \
-            test/feature_switches_accept.py \
-            test/forged_launch_accept.py \
-            test/handsfree_panel_accept.py \
-            test/history_set_feedback_accept.py \
-            test/instructions_accept.py \
-            test/program_science_accept.py \
-            test/program_provenance_accept.py \
-            test/journey_accept.py \
-            test/library_accept.py \
-            test/memory_injection_accept.py \
-            test/manual_set_commit_accept.py \
-            test/mic_mute_accept.py \
-            test/multiwindow_accept.py \
-            test/navigation_accept.py \
-            test/workout_music_accept.py \
-            test/train_fold_resume_accept.py \
-            test/new_user_calm_accept.py \
-            test/nutrition_accept.py \
-            test/nutrition_premium_accept.py \
-            test/nutrition_meals_accept.py \
-            test/nutrition_custom_meals_accept.py \
-            test/my_workouts_accept.py \
-            test/sw_auto_version_accept.py \
-            test/premium.py \
-            test/problem_report_accept.py \
-            test/private_feedback_csv_accept.py \
-            test/progression_validation_accept.py \
-            test/workout_load_recheck_accept.py \
-            test/weekly_progression_equipment_accept.py \
-            test/records_accept.py \
-            test/program_lifecycle_accept.py \
-            test/program_studio_accept.py \
-            test/schedule_accept.py \
-            test/session_adjust_accept.py \
-            test/set_types_accept.py \
-            test/stage2.py \
-            test/substitution_accept.py \
-            test/templates_accept.py \
-            test/timezone_accept.py \
-            test/voice_corrections_accept.py \
-            test/voice_identity_accept.py \
-            test/model_check_accept.py \
-            test/text_size_accept.py \
-            test/guided_warmup_start_accept.py \
-            test/plan_editor_actions_accept.py \
-            test/program_locks_accept.py \
-            test/program_save_constraints_accept.py \
-            test/plan_set_targets_accept.py \
-            test/pre_workout_edit_accept.py \
-            test/coach_undo_words_accept.py \
-            test/coach_add_remove_exercise_accept.py \
-            test/coach_cardio_day_accept.py \
-            test/manual_coach_sync_accept.py \
-            test/coach_move_exercise_accept.py \
-            test/coach_exercise_order_accept.py \
-            test/coach_move_day_accept.py \
-            test/coach_copy_day_accept.py \
-            test/coach_deload_accept.py \
-            test/coach_intensity_accept.py \
-            test/coach_new_request_accept.py \
-            test/coach_day_requests_accept.py \
-            test/coach_travel_accept.py \
-            test/coach_never_exercise_accept.py \
-            test/coach_emphasis_accept.py \
-            test/coach_limit_plan_accept.py \
-            test/coach_goal_rebuild_accept.py \
-            test/coach_gear_outdoor_accept.py \
-            test/health_heart_rate_accept.py \
-            test/blank_build_accept.py \
-            test/diagnostics_pipeline_accept.py \
-            test/owner_github_check_accept.py \
-            test/plan_entry_accept.py \
-            test/workout_intent_accept.py \
-            test/builder_splits_answers_accept.py \
-            test/programming_quality_accept.py \
-            test/generated_phase_names_accept.py \
-            test/advanced_programming_accept.py \
-            test/populated_migration_accept.py \
-            test/coach_plain_change_accept.py \
-            test/coach_remove_accept.py \
-            test/builder_ai_failure_accept.py \
-            test/plan_tempo_accept.py \
-            test/builder_history_accept.py \
-            test/foldable_layout_accept.py \
-            test/ui_polish_accept.py \
-            test/gate_u_emulated_accept.py \
-            test/builder_leg_recovery_accept.py \
-            test/plan_day_swap_accept.py \
-            test/plan_finished_accept.py \
-            test/coach_weekday_swap_accept.py \
-            test/coach_typed_logging_accept.py \
-            test/coach_draft_persist_accept.py \
-            test/coach_compound_today_accept.py \
-            test/coach_workout_floor_accept.py \
-            test/coach_floor_intents_accept.py \
-            test/coach_matrix_accept.py \
-            test/coach_context_accept.py \
-            test/coach_review_accept.py \
-            test/coach_phase_accept.py \
-            test/coach_compound_five_accept.py \
-            test/coach_redesign_accept.py \
-            test/coach_schedule_words_accept.py \
-            test/coach_ai_today_accept.py \
-            test/coach_boolean_save_accept.py \
-            test/coach_calendar_cardio_ai_accept.py \
-            test/coach_interval_edit_accept.py \
-            test/coach_plan_edit_ai_accept.py \
-            test/coach_full_control_ai_accept.py \
-            test/coach_first_accept.py \
-            test/coach_voice_parts_accept.py \
-            test/rebalance_week_accept.py \
-            test/remove_set_accept.py \
-            test/set_tap_keeps_music_accept.py \
-            test/rest_voice_accept.py \
-            test/beta_first_run_accept.py \
-            test/beta_polish_accept.py \
-            test/tester_invites_accept.py \
-            test/account_ai_access_accept.py \
-            test/nutrition_macro_targets_accept.py \
-            test/device_integration_sim_accept.py \
-            test/device_recovery_sim_accept.py \
-            test/device_sync_accept.py \
-            test/event_builder_taper_accept.py \
-            test/event_prep_accept.py \
-            test/connection_redraw_keeps_input_accept.py \
-            test/event_start_session_accept.py \
-            test/event_strength_goal_accept.py \
-            test/event_today_lighter_accept.py \
-            test/health_import_accept.py \
-            test/live_activity_accept.py \
-            test/live_coach_plan_confirm_accept.py \
-            test/coach_transcript_accept.py \
-            test/native_update_notice_accept.py \
-            test/plate_calculator_accept.py \
-            test/watch_command_fuzz_accept.py \
-            test/watch_health_accept.py \
-            test/watch_summary_accept.py \
-            test/watch_rest_day_brief_accept.py \
-            test/workout_reminder_notifications_accept.py \
-            test/coach_tools_accept.py \
-            test/coach_safety_hold_accept.py \
-            test/coach_tool_commands_accept.py \
-            test/native_passcode_accept.py \
-            test/coach_memory_words_accept.py \
-            test/coach_checkin_reference_accept.py \
-            test/coach_conversation_accept.py \
-            test/coach_auto_apply_accept.py \
-            test/guided_load_step_accept.py \
-            test/phase_items_accept.py \
-            test/music_player_accept.py \
-            test/feedback_carryover_accept.py \
-            test/coach_replace_day_accept.py \
-            test/coach_rest_day_accept.py \
-            test/coach_history_words_accept.py \
-            test/coach_equipment_accept.py \
-            test/coach_food_log_accept.py \
-            test/coach_profile_accept.py \
-            test/coach_progress_accept.py \
-            test/coach_manual_food_sync_accept.py \
-            test/coach_scoped_prescription_accept.py \
-            test/coach_change_accept.py \
-            test/diagnostics_accept.py \
-            test/coach_concurrency_accept.py \
-            test/coach_midworkout_resilience_accept.py \
-            test/guided_feedback_confirm_accept.py \
-            test/storage_reconnect_accept.py \
-            test/event_form_draft_accept.py || remaining_status=$?
+          suites=(
+            test/accept.py
+            test/my_workouts_accept.py
+            test/accessibility_accept.py
+            test/ai_disclosure_accept.py
+            test/watch_coach_readonly_accept.py
+            test/watch_locked_queue_accept.py
+            test/watch_command_fuzz_accept.py
+            test/watch_summary_accept.py
+            test/watch_rest_day_brief_accept.py
+            test/device_sync_accept.py
+            test/backup_active_accept.py
+            test/cloud_backup_accept.py
+            test/coach_progress_question_accept.py
+            test/browser_gps_commit_accept.py
+            test/cardio_countdown_accept.py
+            test/checkin_outcomes_accept.py
+            test/program_builder_profile_matrix.py
+            test/workout_builder_quick_accept.py
+            test/library_upgrade_accept.py
+            test/exercise_art_accept.py
+            test/exercise_preferences_accept.py
+            test/today_workout_accept.py
+            test/future_swap_accept.py
+            test/recovery_check_accept.py
+            test/program_length_accept.py
+            test/builder_scenarios_accept.py
+            test/coach_feedback_accept.py
+            test/coach_set_feedback_status_accept.py
+            test/coach_checkin_recovery_accept.py
+            test/coach_live_handoff_accept.py
+            test/mixed_coach_recovery_accept.py
+            test/coach_local_voice_retry_accept.py
+            test/coach_memory_accept.py
+            test/coach_modes_accept.py
+            test/directive_accept.py
+            test/dispatcher_accept.py
+            test/dumbbell_accept.py
+            test/exercise_setup_accept.py
+            test/exercise_feedback_commit_accept.py
+            test/false_activation_accept.py
+            test/feature_switches_accept.py
+            test/forged_launch_accept.py
+            test/handsfree_panel_accept.py
+            test/history_set_feedback_accept.py
+            test/instructions_accept.py
+            test/program_science_accept.py
+            test/program_provenance_accept.py
+            test/journey_accept.py
+            test/library_accept.py
+            test/memory_injection_accept.py
+            test/manual_set_commit_accept.py
+            test/mic_mute_accept.py
+            test/multiwindow_accept.py
+            test/navigation_accept.py
+            test/workout_music_accept.py
+            test/train_fold_resume_accept.py
+            test/new_user_calm_accept.py
+            test/nutrition_accept.py
+            test/nutrition_premium_accept.py
+            test/nutrition_meals_accept.py
+            test/nutrition_custom_meals_accept.py
+            test/sw_auto_version_accept.py
+            test/premium.py
+            test/problem_report_accept.py
+            test/private_feedback_csv_accept.py
+            test/progression_validation_accept.py
+            test/workout_load_recheck_accept.py
+            test/weekly_progression_equipment_accept.py
+            test/records_accept.py
+            test/program_lifecycle_accept.py
+            test/program_studio_accept.py
+            test/schedule_accept.py
+            test/session_adjust_accept.py
+            test/set_types_accept.py
+            test/stage2.py
+            test/substitution_accept.py
+            test/templates_accept.py
+            test/timezone_accept.py
+            test/voice_corrections_accept.py
+            test/voice_identity_accept.py
+            test/model_check_accept.py
+            test/text_size_accept.py
+            test/guided_warmup_start_accept.py
+            test/plan_editor_actions_accept.py
+            test/program_locks_accept.py
+            test/program_save_constraints_accept.py
+            test/plan_set_targets_accept.py
+            test/pre_workout_edit_accept.py
+            test/coach_undo_words_accept.py
+            test/coach_add_remove_exercise_accept.py
+            test/coach_cardio_day_accept.py
+            test/manual_coach_sync_accept.py
+            test/coach_move_exercise_accept.py
+            test/coach_exercise_order_accept.py
+            test/coach_move_day_accept.py
+            test/coach_copy_day_accept.py
+            test/coach_deload_accept.py
+            test/coach_intensity_accept.py
+            test/coach_new_request_accept.py
+            test/coach_day_requests_accept.py
+            test/coach_travel_accept.py
+            test/coach_never_exercise_accept.py
+            test/coach_emphasis_accept.py
+            test/coach_limit_plan_accept.py
+            test/coach_goal_rebuild_accept.py
+            test/coach_gear_outdoor_accept.py
+            test/health_heart_rate_accept.py
+            test/blank_build_accept.py
+            test/diagnostics_pipeline_accept.py
+            test/owner_github_check_accept.py
+            test/plan_entry_accept.py
+            test/workout_intent_accept.py
+            test/builder_splits_answers_accept.py
+            test/programming_quality_accept.py
+            test/generated_phase_names_accept.py
+            test/advanced_programming_accept.py
+            test/populated_migration_accept.py
+            test/coach_plain_change_accept.py
+            test/coach_remove_accept.py
+            test/builder_ai_failure_accept.py
+            test/plan_tempo_accept.py
+            test/builder_history_accept.py
+            test/foldable_layout_accept.py
+            test/ui_polish_accept.py
+            test/gate_u_emulated_accept.py
+            test/builder_leg_recovery_accept.py
+            test/plan_day_swap_accept.py
+            test/plan_finished_accept.py
+            test/coach_weekday_swap_accept.py
+            test/coach_typed_logging_accept.py
+            test/coach_draft_persist_accept.py
+            test/coach_compound_today_accept.py
+            test/coach_workout_floor_accept.py
+            test/coach_floor_intents_accept.py
+            test/coach_matrix_accept.py
+            test/coach_context_accept.py
+            test/coach_review_accept.py
+            test/coach_phase_accept.py
+            test/coach_compound_five_accept.py
+            test/coach_redesign_accept.py
+            test/coach_schedule_words_accept.py
+            test/coach_ai_today_accept.py
+            test/coach_boolean_save_accept.py
+            test/coach_calendar_cardio_ai_accept.py
+            test/coach_interval_edit_accept.py
+            test/coach_plan_edit_ai_accept.py
+            test/coach_full_control_ai_accept.py
+            test/coach_first_accept.py
+            test/coach_voice_parts_accept.py
+            test/rebalance_week_accept.py
+            test/remove_set_accept.py
+            test/set_tap_keeps_music_accept.py
+            test/rest_voice_accept.py
+            test/beta_first_run_accept.py
+            test/beta_polish_accept.py
+            test/tester_invites_accept.py
+            test/account_ai_access_accept.py
+            test/nutrition_macro_targets_accept.py
+            test/device_integration_sim_accept.py
+            test/device_recovery_sim_accept.py
+            test/device_sync_accept.py
+            test/event_builder_taper_accept.py
+            test/event_prep_accept.py
+            test/connection_redraw_keeps_input_accept.py
+            test/event_start_session_accept.py
+            test/event_strength_goal_accept.py
+            test/event_today_lighter_accept.py
+            test/health_import_accept.py
+            test/live_activity_accept.py
+            test/live_coach_plan_confirm_accept.py
+            test/coach_transcript_accept.py
+            test/native_update_notice_accept.py
+            test/plate_calculator_accept.py
+            test/watch_command_fuzz_accept.py
+            test/watch_health_accept.py
+            test/watch_summary_accept.py
+            test/watch_rest_day_brief_accept.py
+            test/workout_reminder_notifications_accept.py
+            test/coach_tools_accept.py
+            test/coach_safety_hold_accept.py
+            test/coach_tool_commands_accept.py
+            test/native_passcode_accept.py
+            test/coach_memory_words_accept.py
+            test/coach_checkin_reference_accept.py
+            test/coach_conversation_accept.py
+            test/coach_auto_apply_accept.py
+            test/guided_load_step_accept.py
+            test/phase_items_accept.py
+            test/music_player_accept.py
+            test/feedback_carryover_accept.py
+            test/coach_replace_day_accept.py
+            test/coach_rest_day_accept.py
+            test/coach_history_words_accept.py
+            test/coach_equipment_accept.py
+            test/coach_food_log_accept.py
+            test/coach_profile_accept.py
+            test/coach_progress_accept.py
+            test/coach_manual_food_sync_accept.py
+            test/coach_scoped_prescription_accept.py
+            test/coach_change_accept.py
+            test/diagnostics_accept.py
+            test/coach_concurrency_accept.py
+            test/coach_midworkout_resilience_accept.py
+            test/guided_feedback_confirm_accept.py
+            test/storage_reconnect_accept.py
+            test/event_form_draft_accept.py
+          )
+          # Every fourth suite, so each piece gets a similar mix of quick and slow suites.
+          mine=()
+          for i in "${!suites[@]}"; do if (( i % 4 == SHARD - 1 )); then mine+=("${suites[$i]}"); fi; done
+          echo "Shard $SHARD/4 runs ${#mine[@]} of ${#suites[@]} suites"
+          bash scripts/run-browser-suites.sh "${mine[@]}" || remaining_status=$?
           test "$intro_status" = 0 && test "$remaining_status" = 0
+
+  acceptance:
+    needs: acceptance-shard
+    if: always() && (github.event_name != 'pull_request' || !github.event.pull_request.draft)
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: All acceptance shards passed
+        run: |
+          echo "Shards: ${{ needs.acceptance-shard.result }}"
+          test "${{ needs.acceptance-shard.result }}" = success
