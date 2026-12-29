@@ -25616,6 +25616,9 @@ function coachWithConsent(c){
 async function coachSaveAgreed(r){
   const waiting=r?.pending===true?pendingCoachChange():null;
   if(!waiting)return r;
+  // They already agreed, so the card states the change instead of asking about it.
+  const card=CHAT.findLast(m=>m.change?.id===waiting.id);
+  if(typeof card?.content==="string")for(const ask of [" Review before saving."," Should I make this change?"])if(card.content.endsWith(ask))card.content=card.content.slice(0,-ask.length);
   const done=await confirmCoachChange(waiting.id,true);
   const text=String(CHAT.findLast(m=>m.role==="assistant"&&m.content)?.content||"");
   return {...r,ok:done?.ok===true||waiting.status==="saved",saved:waiting.status==="saved",pending:false,posted:true,...(done?.refused?{refused:done.refused}:{}),...(waiting.status==="saved"?{}:{reason:"unverified"}),

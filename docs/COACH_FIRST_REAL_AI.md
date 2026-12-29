@@ -34,3 +34,20 @@ Not covered: real microphone and speaker, phone and Watch hardware, and any chan
 Voice size: the real service counted production's largest voice session (main, 75e00198) as 15,406 tokens and accepted it;
 this branch's is 13,014. Local tokenizer counts run about 12% high, so an earlier warning that #1280 would break live
 voice was wrong.
+
+## Trainer level: the 50 conversations and the plan builder (2026-12-28)
+
+`test/real_ai_conversations.py` holds 50 back-and-forth talks. Each reply is checked against the saved plan, then every
+talk is read the way a head coach would judge it. Plans are designed by GPT-6.1 Terra; everything else is GPT-6 Luna.
+
+| Run | Passed | What reading it found, fixed before the next run |
+|---|---|---|
+| A (10 talks, stopped early) | not counted | The builder threw a good plan out for running one minute over. "8 each leg" was refused as a prescription. |
+| B (all 50) | 35 of 50 | Agreement in ordinary words still got a review card. On-device replies answered plan requests without an opinion ("50 pounds on my bench next week" was simply offered). The see-a-doctor line was repeated in most talks. |
+| C (all 50) | see note | Coach saved a note instead of answering. It once named one exercise and saved another. A new answer hid behind the review that was waiting. |
+
+Note: run C was read talk by talk; its total was not the point, because the fixes were written while it ran.
+
+Plan builder, five made-up people (new at 58 with a bad knee; advanced with a stalled bench and painful curls; strength,
+three days; returning at 66; losing weight on little food and sleep): all five were designed by Coach after the fixes, at
+$0.02 to $0.04 each and 40 to 65 seconds.
