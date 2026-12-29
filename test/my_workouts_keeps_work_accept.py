@@ -50,6 +50,15 @@ async def main():
         assert await page.get_by_label("Workout name").input_value() == "Gym legs"
         assert [await weight(page, 1).input_value(), await reps(page, 1).input_value(), await weight(page, 2).input_value(), await reps(page, 2).input_value()] == ["180", "10", "200", "8"]
         print("  ok an unsaved workout survives the app closing; Today offers it and every typed set comes back")
+        # Typing then removing a set within the keep-delay: the kept copy matches the screen (Codex P1 on #1323).
+        await weight(page, 3).fill("300"); await reps(page, 3).fill("6")
+        await page.get_by_role("button", name="Remove set 1", exact=True).click()
+        await page.wait_for_timeout(700)
+        kept = await page.evaluate("()=>JSON.parse(localStorage.getItem('rw_myw_draft_v1')).draft.exercises[0].rows.map(r=>[r.w,r.r])")
+        assert kept == [["200", "8"], ["300", "6"]], kept
+        assert [await weight(page, 1).input_value(), await reps(page, 1).input_value()] == ["200", "8"]
+        await page.locator(".toast button", has_text="Undo").click()
+        await expect(page.locator(".myw-ex .myw-set")).to_have_count(3)
 
         # 2. Each button says what it does; Save and log as done records the filled-in sets as today's workout.
         await expect(page.locator(".myw-save-help")).to_contain_text("nothing is logged")
@@ -58,7 +67,7 @@ async def main():
         await page.wait_for_function("()=>location.hash.startsWith('#session/')", timeout=8000)
         assert await sessions() == before + 1
         logged = await page.evaluate("async()=>{const id=location.hash.split('/')[1];const s=await RWDB.get('sessions',id);return s.exercises.map(e=>[e.name,e.sets.map(z=>[String(z.w),String(z.r),z.done])]);}")
-        assert len(logged) == 1 and logged[0][0].startswith("Leg press") and logged[0][1] == [["180", "10", True], ["200", "8", True]], logged
+        assert len(logged) == 1 and logged[0][0].startswith("Leg press") and logged[0][1] == [["180", "10", True], ["200", "8", True], ["300", "6", True]], logged
         saved = await page.evaluate("()=>JSON.parse(localStorage.getItem('rw_myw_draft_v1')||'null')")
         assert saved is None, saved
         await page.locator(".toast button", has_text="Undo").click()
@@ -76,6 +85,10 @@ async def main():
         await page.goto(BASE + "/#workouts"); await page.wait_for_timeout(400)
         await page.locator(".myw-resume").get_by_role("button", name="Discard").click()
         await expect(page.locator(".myw-resume")).to_have_count(0)
+        # Without a reload the discarded workout was still open in memory: New workout must open blank (Codex P2).
+        await page.locator(".my-workouts").get_by_role("link", name="New workout").click()
+        assert await page.get_by_label("Workout name").input_value() == ""
+        await expect(page.locator(".myw-ex")).to_have_count(0)
         print("  ok Save workout logs nothing; Discard drops an unsaved workout")
 
         # 4. Warm-up folds once a working set is logged.

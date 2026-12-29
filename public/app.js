@@ -12125,7 +12125,7 @@ function mywStoredDraft(){
   }catch{return null;}
 }
 function mywClearDraft(){try{localStorage.removeItem(MYW_DRAFT_KEY);}catch{}}
-let mywLeaveGuard=null;
+let mywLeaveGuard=null, mywKeepT=0;
 // Logs a built workout as done today: from when building began (or the last hour), read back, undoable from History.
 async function mywLogDone(d, exercises){
   const now=Date.now(), began=Number(d.startedAt)>now-12*36e5&&Number(d.startedAt)<now-60e3?Number(d.startedAt):now-36e5, start=new Date(began);
@@ -12236,9 +12236,11 @@ VIEWS.myworkout.after = () => {
   root.addEventListener("touchend",endSwipe,{passive:true});
   root.addEventListener("touchcancel",()=>{if(swipe){swipe.row.style.transition="";swipe.row.style.transform="";swipe.row.classList.remove("myw-swiping");swipe=null;}},{passive:true});
   // Typed values are kept on the device as they're typed, and again the moment BeyondRep leaves the screen.
-  let keepT=0;
-  const keep=()=>{clearTimeout(keepT);if(mywDraft!==d)return;pullFields();mywStoreDraft();};
-  root.addEventListener("input",()=>{d.dirty=true;clearTimeout(keepT);keepT=setTimeout(keep,300);});
+  // A redraw (remove a set, reorder) has already read the fields: a save still waiting from the old screen is dropped,
+  // so it can't copy old rows onto the new order (Codex P1 on #1323).
+  clearTimeout(mywKeepT);
+  const keep=()=>{clearTimeout(mywKeepT);if(mywDraft!==d||!root.isConnected)return;pullFields();mywStoreDraft();};
+  root.addEventListener("input",()=>{d.dirty=true;clearTimeout(mywKeepT);mywKeepT=setTimeout(keep,300);});
   if(mywLeaveGuard)document.removeEventListener("visibilitychange",mywLeaveGuard),window.removeEventListener("pagehide",mywLeaveGuard);
   mywLeaveGuard=e=>{if((e.type==="pagehide"||document.visibilityState==="hidden")&&root.isConnected)keep();};
   document.addEventListener("visibilitychange",mywLeaveGuard);window.addEventListener("pagehide",mywLeaveGuard);
@@ -38677,7 +38679,8 @@ document.addEventListener("click", async e => {
     }
     case "trackRun": trackRun(A.exercises[ei]); break;
     case "startEmpty": if (ACTIVE) { go("train"); break; } startBlank(); break;
-    case "mywDiscardDraft": mywClearDraft(); if (mywDraft?.restored) mywDraft = null; toast("Discarded the unsaved workout"); render(); break;
+    // The same workout still open in memory goes too, so New workout opens blank (Codex P2 on #1323).
+    case "mywDiscardDraft": { const kept = mywStoredDraft(); if (mywDraft && (!kept || kept.draft.key === mywDraft.key)) mywDraft = null; mywClearDraft(); toast("Discarded the unsaved workout"); render(); break; }
     case "todayWorkout": await openTodayWorkout(); break;
     case "loadCheckDismiss": S.loadCheckDismissed = Date.now(); await saveState(); render(); break;
     case "lighterWeek": {
