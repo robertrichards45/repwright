@@ -65,3 +65,12 @@ test("Library view implements 4 internal tabs, standalone workout execution, scr
   assert.ok(appSrc.includes("async function handleCoachLibraryRequest(q)"));
   assert.ok(appSrc.includes("activateSavedProgramId("));
 });
+
+test("addWorkoutToProgram uses the app's 0–6 weekdays: Sunday can be asked for and is the last free day", () => {
+  const prog = WL.materializeProgram(WL.listCatalog()[0].id, { newId: "dow-check" });
+  const chest = WL.listWorkouts([])[0];
+  assert.equal(WL.addWorkoutToProgram(prog, chest, { dow: 0 }).dow, 0, "a requested Sunday stays Sunday");
+  const full = JSON.parse(JSON.stringify(prog));
+  full.blocks[0].days = [1, 2, 3, 4, 5, 6].map(dow => ({ ...prog.blocks[0].days[0], dow }));
+  assert.equal(WL.addWorkoutToProgram(full, chest).dow, 0, "with Monday–Saturday taken the free day is Sunday (0), never 7");
+});

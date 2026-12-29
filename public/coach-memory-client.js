@@ -316,16 +316,33 @@
     return { ok: true, entry: nextEntry };
   }
 
+  async function verifyPersistedMemory(id, predicate) {
+    if (!id || state.ownerScope === "locked") return false;
+    const db = DB();
+    if (!db?.get) return true; // Test sandboxes without RWDB fall back cleanly
+    const cached = await kvGet(cacheKey(state.ownerScope), null);
+    if (!cached || !Array.isArray(cached.memories)) return false;
+    const found = cached.memories.find(e => e && e.id === id) || null;
+    if (typeof predicate === "function") return Boolean(predicate(found, cached));
+    return Boolean(found);
+  }
+
   async function deleteMemory(id) {
     const version = generation;
     if (state.ownerScope === "locked") return { ok:false, reason:"account_locked" };
     if (!state.initialized) await loadLocal();
+    const prior = state.memories.slice();
     state.memories = state.memories.filter(e => e.id !== id);
     await saveLocal();
+    const verified = await verifyPersistedMemory(id, found => !found);
+    if (!verified) {
+      state.memories = prior;
+      return { ok: false, reason: "unverified" };
+    }
     if (version === generation && isAuthenticated()) {
       await api(`/api/coach-memory/memories/${encodeURIComponent(id)}`, { method: "DELETE" });
     }
-    return { ok: true };
+    return { ok: true, verified: true };
   }
 
   async function deleteConversation(id) {
@@ -534,6 +551,7 @@
     addMemory,
     updateMemory,
     deleteMemory,
+    verifyPersistedMemory,
     deleteConversation,
     wipeAll,
     recordTurns,

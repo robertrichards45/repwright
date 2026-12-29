@@ -128,7 +128,9 @@ test("native side: one session that never changes category, and self-caused rout
   const guided = fs.readFileSync(path.join(__dirname, "..", "mobile", "guided-native.ts"), "utf8");
   for (const fn of ["playGuidedCue", "playCoachSoundFile"]) {
     const body = guided.slice(guided.indexOf(`export async function ${fn}`));
-    assert.ok(body.indexOf("if (nativeAudioAvailable)") > -1 && body.indexOf("if (nativeAudioAvailable)") < body.indexOf("setAudioModeAsync"),
+    // The old player's mode switch goes through queueCueMode (#1279) or setAudioModeAsync; the app's session comes first.
+    const oldPlayer = Math.min(...["setAudioModeAsync", "queueCueMode"].map(k => body.indexOf(k)).filter(i => i > -1));
+    assert.ok(body.indexOf("if (nativeAudioAvailable)") > -1 && body.indexOf("if (nativeAudioAvailable)") < oldPlayer,
       `${fn} uses the app's one session before the old player`);
   }
   for (const cat of guided.matchAll(/iosCategory:[\s\S]*?\}/g)) assert.match(cat[0], /'playAndRecord'[\s\S]*'mixWithOthers'/);
