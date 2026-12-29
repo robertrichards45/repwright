@@ -67,7 +67,7 @@ async def boot(browser, w, h, ts="standard"):
 
 async def start_active(page):
     await page.evaluate(ACTIVE); await page.reload(); await page.wait_for_function(READY)
-    await page.goto(BASE + "/#train"); await expect(page.locator(".exc-current")).to_be_visible()
+    await page.goto(BASE + "/#train"); await expect(page.locator(".card.exc").first).to_be_visible()  # the workout's exercises (a warm-up idea in an own workout starts folded)
 
 async def main():
     async with async_playwright() as p:
@@ -160,7 +160,7 @@ async def main():
         dlg = page.locator("#sheet")
         await expect(dlg).to_contain_text("Finish with 1 set not logged?")
         await dlg.get_by_role("button", name="Keep going", exact=True).click()
-        await expect(page.locator(".exc").first).to_be_visible()
+        await expect(page.locator(".card.exc").first).to_be_visible()
         assert await page.evaluate("async()=>!!(await RWDB.get('kv','active'))"), "Keep going must keep the workout"
         await page.locator('.exc [data-act="doneSet"][aria-pressed="false"]').first.click(); await page.wait_for_timeout(250)
         await page.locator('[data-act="finishW"]').first.click()

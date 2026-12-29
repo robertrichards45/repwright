@@ -389,6 +389,9 @@ async def main():
 
             await refuse()
             await pp.evaluate("async()=>{document.querySelectorAll('.train-more,.phase-fold').forEach(d=>d.open=true);for(let i=0;i<40;i++){const b=document.querySelector('.exc-fold[aria-expanded=false]');if(!b)break;b.click();await new Promise(r=>setTimeout(r,30));}}")
+            # In a workout without a plan the warm-up ideas start folded (owner, 2026-12-29); open them to skip.
+            folded = pp.locator('[data-phase-folded="warmup"]')
+            if await folded.count() and await folded.get_attribute("open") is None: await folded.locator(":scope > summary").click()
             await warmup.get_by_role("button", name="Skip warm-up", exact=True).click()
             await expect(warmup).to_contain_text("Skipped", ignore_case=True)
             await refuse()

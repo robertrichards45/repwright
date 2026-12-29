@@ -198,9 +198,24 @@ async def run():
         assert not errors, errors
         await ctx.close()
 
-        # 3. Offline mid-workout: the question is kept, the reason shown, on-device logging works.
+        # 2b. The chat history finishes loading (or refreshes) just as a question is sent: the question isn't dropped in
+        # silence. It goes back in the box with Try again (seen in CI on 2026-12-29 as an empty box and no message).
         ctx, page, errors = await new_page()
         state["mode"] = "ok"
+        before = await workout(page)
+        await page.locator("#coachIn").fill("Is my bench form okay?")
+        await page.evaluate("()=>{document.querySelector('#coachForm').requestSubmit();window.dispatchEvent(new Event('rw-coach-memory-scope'));}")
+        await expect_failure(page, "Is my bench form okay?", before)
+        await page.locator(".coach-fail").get_by_role("button", name="Try again").click()
+        await expect(page.locator("#chat .msg.u", has_text="Is my bench form okay?")).to_have_count(1, timeout=8000)
+        assert not errors, errors
+        await ctx.close()
+
+        # 3. Offline mid-workout: the question is kept, the reason shown, on-device logging works.
+        ctx, page, errors = await new_page()
+        # The routed fake AI would still answer an offline page (seen in CI: the question was answered, not lost), so
+        # it is unreachable here, as it is on a phone without a connection.
+        state["mode"] = "abort"
         await ctx.set_offline(True)
         await page.evaluate("()=>window.dispatchEvent(new Event('offline'))")
         before = await workout(page)
