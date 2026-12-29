@@ -610,6 +610,8 @@ details.plan-locks[open]>summary{color:inherit}
 .fuel-water-week span.today b{color:var(--pv-acc-text)}
 .fuel-water-week b{font-size:calc(11px * var(--ts,1));font-weight:600;color:var(--pv-mute2)}
 .fuel-fiber{margin:0;display:flex;flex-wrap:wrap;gap:4px 16px}
+.fuel-nutrient-pick{border:0;border-top:1px solid var(--line);margin:0;padding:12px 0 0;min-width:0}
+.fuel-nutrient-pick legend{padding:0;font-weight:700}
 
 /* ---------- last 7 days ---------- */
 .fuel-week-bars{position:relative;display:grid;grid-template-columns:repeat(7,1fr);gap:8px;height:110px;align-items:end;padding-bottom:2px}
