@@ -14485,14 +14485,18 @@ async function sendReport(id, retry = false) {
   item.sending = true;
   let outcome;
   try {
-    const res = await fetch("/api/feedback", {method:"POST", headers:{"content-type":"application/json"}, body:JSON.stringify(item.report), signal:AbortSignal.timeout(10000)});
+    // The owner's own reports carry the owner key so the server can send them straight to repair.
+    const key = await ownerKey().catch(() => "");
+    const res = await fetch("/api/feedback", {method:"POST", headers:{"content-type":"application/json", ...(key ? {"x-owner-key":key} : {})}, body:JSON.stringify(item.report), signal:AbortSignal.timeout(10000)});
+    const reply = res.ok ? await res.json().catch(() => ({})) : {};
     outcome = res.ok ? "sent" : res.status === 503 ? "not_collected" : res.status === 400 ? "invalid" : "failed";
+    if (res.ok) item.repair = reply.repair || null;
   } catch { outcome = "failed"; }
   delete item.sending;
   item.status = outcome; item.tried = Date.now();
   if (outcome === "sent") { item.sentAt = Date.now(); ownerOpsExtra.feedback = ownerOpsExtra.commandCenter = null; }
   await saveState();
-  toast(outcome === "sent" ? "Report sent to Support for review. Thank you." : outcome === "not_collected" ? "This server isn’t collecting reports yet. Your report is saved; you can share it from Help & status."
+  toast(outcome === "sent" ? (item.repair?.queued ? "Report sent to the repair team. Its fix will show in Owner Center → Repairs." : "Report sent to Support for review. Thank you.") : outcome === "not_collected" ? "This server isn’t collecting reports yet. Your report is saved; you can share it from Help & status."
     : outcome === "invalid" ? "The report couldn’t be accepted. Edit it and try again." : retry ? "Still couldn’t send. It will retry when you’re online." : "Saved. BeyondRep will send it when you’re back online.");
 }
 async function retryReports() {
