@@ -1023,3 +1023,7 @@ html body #view .next-time .li > .btn{align-self:flex-start;min-height:44px}
 .cc-pending-bar{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin:8px 0;padding:10px 12px;border-radius:14px;
   border:1px solid light-dark(#e7b4b8,#5a2a2e);background:light-dark(#fff4f4,#1d1214)}
 .cc-pending-bar[hidden]{display:none}
+/* Building a workout with less scrolling: Add and Save pinned; the picker shows what's been added. */
+.myw-bar{gap:8px;z-index:5}.myw-bar>.btn{flex:1 1 auto}
+.pick-multi-head{align-items:center}.pick-multi-head h3{margin:0}
+#pickList .li.picked{opacity:.75}.pick-added{margin-left:6px}

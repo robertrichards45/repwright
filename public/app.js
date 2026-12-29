@@ -3765,8 +3765,8 @@ VIEWS.edit = () => {
     ${window.RWWorkoutPhases?.exercisePhaseRoutineFields&&plannedLiftPhaseAllowed(it)?`<details><summary>Optional lift steps</summary><div class="row wrap">
       ${["warmup","cooldown"].map(phase=>{const rows=RWWorkoutPhases.exercisePhaseRoutine(it,phase);return `<button class="btn sm" data-act="edLiftPhase" data-i="${i}" data-phase="${phase}">${rows?"Edit":"Add"} lift ${liftPhaseLabel(phase)} steps</button>`;}).join("")}</div></details>`:""}</div>`;
   }).join("")}
-  <div class="row"><button class="btn" data-act="edAdd">${ic("plus",18)} Add exercise</button><button class="btn" data-premium="saveBlock">Save a workout block</button><button class="btn" data-premium="insertBlock">Insert a workout block</button><button class="btn" data-premium="editBalance">Preview balance</button></div>
-  <div class="row sticky-actions"><button class="btn pri" data-act="edSave">Save changes</button><a class="btn ghost" href="${editBuf.today ? "#today" : "#plan"}" data-act="edCancel">Cancel</a></div>
+  <div class="row"><button class="btn" data-premium="saveBlock">Save a workout block</button><button class="btn" data-premium="insertBlock">Insert a workout block</button><button class="btn" data-premium="editBalance">Preview balance</button></div>
+  <div class="row sticky-actions"><button class="btn" data-act="edAdd" aria-label="Add exercise">${ic("plus",18)} Add</button><button class="btn pri" data-act="edSave">Save changes</button><a class="btn ghost" href="${editBuf.today ? "#today" : "#plan"}" data-act="edCancel">Cancel</a></div>
   <div class="row"><button class="btn" data-act="edDup">Duplicate this day</button></div></div>`;
 };
 // Individual planned sets in the day editor. Edits go to a per-item draft and are validated by the shared
@@ -5548,11 +5548,31 @@ VIEWS.train = () => {
     ? `Consider adding ${step} ${evidence[0].unit} — your saved weight jump — to reach ${proposed} ${evidence[0].unit}.`
     : "Consider the smallest load increase your equipment allows."} You reached at least ${evidence[0].ceiling} reps in every working set at ${evidence[0].weight} ${evidence[0].unit}, at RPE 7 or below, on ${evidence.map(x=>esc(fmtDate(x.date))).join(" and ")}. If technique, comfort or recovery changed, repeat the current load.</p>`).join("")}<p class="small mute">Use your next two sessions to check whether the new load still fits the plan. If several lifts keep outgrowing their targets, use Program Review before changing the whole routine.</p><a class="btn sm" href="#review">Program review</a></details>` : ""}
   ${(()=>{
-    // Once the workout is under way (a working set logged), the warm-up steps fold away so they don't sit above the
-    // sets for the rest of the session; tapping the line shows them again (tester feedback 2026-12-29).
-    const card=phaseCard("warmup");
-    const underway=card&&A.exercises.some(e=>(e.sets||[]).some(z=>z.done&&z.t!=="w"));
-    return underway?`<details class="phase-folded" data-phase-folded="warmup"><summary class="small">Warm-up${/phase-done/.test(card)?" · done":""} · show</summary>${card}</details>`:card;
+    // The suggested warm-up is optional and can be closed like a meal. In a workout the athlete built (My workouts,
+    // blank, repeated) it isn't put in front of them: one closed line of ideas, or nothing if they turn that off; their
+    // own warm-up sets and exercises are what they planned (owner, 2026-12-29). Once a working set is logged it folds
+    // away too, so it doesn't sit above the sets for the rest of the session (tester feedback).
+    const card=phaseCard("warmup"); if(!card)return "";
+    // Opening or closing it in a plan workout is remembered, like a meal in the food journal.
+    if(!window.__rwWarmupToggle){window.__rwWarmupToggle=true;document.addEventListener("toggle",e=>{
+      const d=e.target;
+      if(!d?.matches?.('[data-phase-folded="warmup"]')||!ACTIVE||!S?.settings)return;
+      // In a workout they built, opening the ideas is engaging with them: they stay open for this workout.
+      if(!ACTIVE.programId){try{sessionStorage.setItem("br-warmup-open-"+ACTIVE.id,d.open?"1":"0");}catch{}return;}
+      const going=ACTIVE.exercises.some(x=>(x.sets||[]).some(z=>z.done&&z.t!=="w"));
+      if(!going&&S.settings.warmupCardClosed!==!d.open){S.settings.warmupCardClosed=!d.open;void saveState();}
+    },true);}
+    const done=/phase-done/.test(card), own=!A.programId;
+    const stored=k=>{try{return sessionStorage.getItem(k);}catch{return null;}};
+    // Engaged: they chose a warm-up activity, started its timer, have a warm-up note, or opened it in this workout.
+    const engaged=done||!!A.phaseActivities?.warmup||!!A.warmupNote||A.phaseTimer?.phase==="warmup"||
+      stored("br-warmup-open-"+A.id)==="1"||stored("br-phase-options-warmup")==="1";
+    if(own&&!engaged&&S.settings.ownWorkoutWarmup===false)return "";
+    const underway=A.exercises.some(e=>(e.sets||[]).some(z=>z.done&&z.t!=="w"));
+    const closed=own?(!engaged||underway&&!A.phaseTimer):(underway&&A.phaseTimer?.phase!=="warmup"||S.settings.warmupCardClosed===true);
+    const label=own&&!done&&!engaged?"Warm-up ideas (optional)":`Warm-up${done?" · done":" (optional)"}`;
+    return `<details class="phase-folded" data-phase-folded="warmup" ${closed?"":"open"}><summary class="small">${label}</summary>${card}
+      ${own&&!done&&!engaged?'<p class="small"><button type="button" class="btn sm ghost" data-act="ownWarmupOff">Don’t suggest warm-ups in my own workouts</button></p>':""}</details>`;
   })()}
   ${guidedExerciseRampCard(A)}
   ${A.exercises.map((e, ei) => exCard(e, ei)).join("")}
@@ -11661,8 +11681,11 @@ async function finishWorkout(expected,{spokenRecap=false,mayPresent=captureWorko
   };
   return completePresentation();
 }
-function pickExercise(title, {pattern = null, exclude = [], profile = trainingProfile(), replacement = null, detail = ""} = {}, cb) {
-  sheet(`<h3>${esc(title)}</h3><input type="search" id="pickQ" placeholder="Search ${EX.length} exercises" style="margin:10px 0" autocomplete="off">${replacement ?
+// multi: the picker stays open so several exercises can be added in one go (owner, 2026-12-29: building a workout
+// meant scrolling back down after every exercise); each pick is added at once and Done closes it.
+function pickExercise(title, {pattern = null, exclude = [], profile = trainingProfile(), replacement = null, detail = "", multi = false, onDone = null} = {}, cb) {
+  const added = [];
+  sheet(`${multi ? `<div class="row between pick-multi-head"><h3>${esc(title)}</h3><button type="button" class="btn pri sm" id="pickDone">Done</button></div><p class="small mute" id="pickAdded" role="status">Tap each exercise to add it. Add as many as you like.</p>` : `<h3>${esc(title)}</h3>`}<input type="search" id="pickQ" placeholder="Search ${EX.length} exercises" style="margin:10px 0" autocomplete="off">${replacement ?
     `<p class="small mute">${esc(detail||"Shows alternatives that fit your equipment and activity choices.")}</p>` : '<div class="checks" style="margin-bottom:8px"><label><input type="checkbox" id="pickSafe" checked> Only my equipment & avoidance rules</label></div>'}<div class="list" id="pickList"></div>`);
   const safeBox = $("#pickSafe");
   const hardRules = profile.activityRules.filter(rule=>rule.onlyActivities || rule.excludedActivities.length);
@@ -11690,8 +11713,14 @@ function pickExercise(title, {pattern = null, exclude = [], profile = trainingPr
       const exercise = {id:"c-"+slug(name)+"-"+uid().slice(0,4), n:name, m:"custom", s:"", e:"", p:pattern || "", r:null, f:"", custom:true};
       registerEx(exercise); S.customEx.push(exercise); saveState(); id = exercise.id;
     } else if (!id || !matches(exOf(id))) return;
-    closeSheet(); cb(id);
+    if (!multi) { closeSheet(); cb(id); return; }
+    cb(id); added.push(id);
+    picked.classList.add("picked");
+    if (!picked.querySelector(".pick-added")) picked.insertAdjacentHTML("beforeend", '<span class="tag ok pick-added">Added</span>');
+    const status = $("#pickAdded"); if (status) status.textContent = `Added ${added.length}: ${added.map(x => exOf(x).n).slice(-3).join(", ")}${added.length > 3 ? "…" : ""}. Tap more, or Done.`;
+    const done = $("#pickDone"); if (done) done.textContent = `Done (${added.length})`;
   });
+  if (multi) $("#pickDone").onclick = () => { closeSheet(); onDone?.(added); };
 }
 
 /* ================= PROGRESS / HISTORY / CHECK-IN / VERDICT ================= */
@@ -12196,10 +12225,9 @@ VIEWS.myworkout = () => {
       <div class="row wrap"><button type="button" class="btn sm" data-wb="addSet">${ic("plus",14)} Add set</button>
         <label class="row myw-rest">Rest<select data-wb="rest" aria-label="Rest between sets for ${esc(x.n)}">${[0,30,45,60,90,120,150,180,240,300].map(v=>`<option value="${v}" ${Number(item.rest)===v?"selected":""}>${v?v<60?v+" s":(v%60?(v/60).toFixed(1):v/60)+" min":"Off"}</option>`).join("")}</select></label></div>
     </section>`;}).join("")}
-    <button type="button" class="btn myw-add" data-wb="addEx">${ic("plus",18)} Add exercises</button>
+    <div class="row sticky-actions myw-bar"><button type="button" class="btn myw-add" data-wb="addEx">${ic("plus",18)} Add exercises</button><button type="button" class="btn pri" data-wb="save">Save workout</button></div>
     ${d.restored?'<p class="small myw-restored" role="status">Picked up where you left off. This workout isn’t saved yet.</p>':""}
     <div class="row wrap myw-actions">
-      <button type="button" class="btn pri" data-wb="save">Save workout</button>
       ${exists?`<button type="button" class="btn" data-wb="saveStart">Save and start</button><button type="button" class="btn ghost" data-wb="dup">Duplicate</button><button type="button" class="btn ghost" data-wb="del">Delete</button>`:`<button type="button" class="btn" data-wb="saveStart">Save and start</button>`}
       <button type="button" class="btn" data-wb="saveLog">Save and log as done</button>
     </div>
@@ -12274,8 +12302,8 @@ VIEWS.myworkout.after = () => {
     const b=e.target.closest("[data-wb]"); if(!b||b.tagName==="SELECT"||b.tagName==="INPUT")return;
     const act=b.dataset.wb, exEl=b.closest(".myw-ex"), ei=exEl?+exEl.dataset.ei:-1, setEl=b.closest(".myw-set"), ri=setEl?+setEl.dataset.ri:-1;
     if(act==="addEx"){pullFields();
-      return pickExercise("Add exercise",{},id=>{const x=exOf(id);d.exercises.push({exId:x.id,rest:S.settings.restDefault??90,note:"",rows:[{t:"n",w:"",r:""},{t:"n",w:"",r:""},{t:"n",w:"",r:""}]});d.dirty=true;closeSheet();render();
-        requestAnimationFrame(()=>$(`.myw-ex[data-ei="${d.exercises.length-1}"]`)?.scrollIntoView({block:"center"}));});}
+      const first=d.exercises.length;
+      return pickExercise("Add exercises",{multi:true,onDone:ids=>{if(ids.length)requestAnimationFrame(()=>$(`.myw-ex[data-ei="${first}"]`)?.scrollIntoView({block:"start"}));}},id=>{const x=exOf(id);d.exercises.push({exId:x.id,rest:S.settings.restDefault??90,note:"",rows:[{t:"n",w:"",r:""},{t:"n",w:"",r:""},{t:"n",w:"",r:""}]});d.dirty=true;render();});}
     if(act==="up"||act==="down"){pullFields();const j=ei+(act==="up"?-1:1);if(j<0||j>=d.exercises.length)return;[d.exercises[ei],d.exercises[j]]=[d.exercises[j],d.exercises[ei]];d.dirty=true;return render();}
     if(act==="delEx"){pullFields();d.exercises.splice(ei,1);return redraw();}
     if(act==="addSet"){pullFields();const rows=d.exercises[ei].rows, prev=rows.filter(r=>r.t!=="w"&&(r.w||r.r)).at(-1)||rows.filter(r=>r.w||r.r).at(-1)||{};rows.push({t:"n",w:prev.w||"",r:prev.r||""});return redraw();}
@@ -16723,6 +16751,7 @@ VIEWS.settings = () => { const st = S.settings; const tg = (k, l) => `<label cla
   <div class="card stack"><h3>Features</h3>${tg("nutritionOn", "Show nutrition")}${tg("bodyOn", "Track body measurements")}</div>
   <div class="card stack"><h3 id="coachSettingsHeading" tabindex="-1">Coach settings</h3>
   <label class="switch"><input type="checkbox" id="guidedWarmupOffer" ${S.settings.guidedWarmupOffer !== false ? "checked" : ""}> Guided Coach offers a warm-up when the plan has none</label>
+  <label class="switch"><input type="checkbox" id="ownWorkoutWarmup" ${S.settings.ownWorkoutWarmup !== false ? "checked" : ""}> Show warm-up ideas in workouts I build myself</label>
   <fieldset class="stack" style="border:0;padding:0;margin:0;gap:6px"><legend class="small" style="font-weight:600;margin-bottom:6px">Coach mode</legend>
     <div class="seg seg-grid" role="radiogroup" aria-label="Coach mode">${Object.entries(COACH_MODES).map(([k, m]) => `<button type="button" role="radio" aria-checked="${coachMode() === k}" class="${coachMode() === k ? "on" : ""}" data-act="coachMode" data-mode="${k}">${esc(m.label)}</button>`).join("")}</div>
     <p class="small mute" style="margin:0" id="coachModeHelp">${esc(coachMode() === "custom" ? "Custom: you’ve set the controls below yourself. Pick a mode to reset them together." : COACH_MODES[coachMode()].help)}</p></fieldset>
@@ -17053,6 +17082,7 @@ VIEWS.settings.after = () => {
   $("#firstNameSetting").onchange = e => { S.profile.firstName = e.target.value.trim().slice(0,40); void saveState(); };
   $("#automaticWorkoutReviews").onchange = e => { S.settings.automaticWorkoutReviews = e.target.checked; void saveState(); };
   $("#guidedWarmupOffer").onchange = e => { S.settings.guidedWarmupOffer = e.target.checked; void saveState(); };
+  $("#ownWorkoutWarmup").onchange = e => { S.settings.ownWorkoutWarmup = e.target.checked; void saveState(); };
   $("#guideAutoStartSetting").onchange = e => { S.settings.guideAutoStart = e.target.checked; void saveState(); };
   $("#deviceVoiceFallback").onchange = e => { S.settings.deviceVoiceFallback = e.target.checked; void saveState(); };
   $("#deviceRoutineReadback").onchange = e => { S.settings.deviceRoutineReadback = e.target.checked; void saveState(); };
@@ -38753,6 +38783,8 @@ document.addEventListener("click", async e => {
     case "trackRun": trackRun(A.exercises[ei]); break;
     case "startEmpty": if (ACTIVE) { go("train"); break; } startBlank(); break;
     // The same workout still open in memory goes too, so New workout opens blank (Codex P2 on #1323).
+    case "ownWarmupOff": S.settings.ownWorkoutWarmup = false; try { if (ACTIVE) sessionStorage.removeItem("br-warmup-open-" + ACTIVE.id); } catch {} void saveState(); render();
+      toast("Warm-up ideas won’t show in workouts you build", () => { S.settings.ownWorkoutWarmup = true; void saveState(); render(); }); break;
     case "mywDiscardDraft": { const kept = mywStoredDraft(); if (mywDraft && (!kept || kept.draft.key === mywDraft.key)) mywDraft = null; mywClearDraft(); toast("Discarded the unsaved workout"); render(); break; }
     case "todayWorkout": await openTodayWorkout(); break;
     case "loadCheckDismiss": S.loadCheckDismissed = Date.now(); await saveState(); render(); break;
@@ -38890,7 +38922,7 @@ document.addEventListener("click", async e => {
     case "edSetReset": { const it=editBuf.day.items[+b.dataset.i]; if(!it)break; editBuf.setDrafts?.delete(it); delete it.setTargets; render(); break; }
     case "edLiftPhase": editPlannedLiftPhase(Number(b.dataset.i),b.dataset.phase);break;
     case "edSwap": { const i = +b.dataset.i; const it = editBuf.day.items[i]; pickExercise("Swap exercise", {pattern:exOf(it.exId || it.ex).p || null, profile:trainingProfile(prog())}, id => { const prevEx = exOf(it.exId || it.ex), nextEx = exOf(id); if((it.exId||it.ex)!==id){delete it.exercisePhaseRoutines;editBuf.setDrafts?.delete(it);} if(kindOf(prevEx)!==kindOf(nextEx)){ const def = defaultPrescriptionFor(nextEx); it.sets = def.sets; it.reps = def.reps; it.load = def.load; it.rest = def.rest; it.kind = def.kind; if (kindOf(nextEx)!=="strength") delete it.tempo; } it.ex = nextEx.n; it.exId = id; render(); }); break; }
-    case "edAdd": pickExercise("Add exercise", {profile:trainingProfile(prog())}, id => { const nextEx = exOf(id), def = defaultPrescriptionFor(nextEx); editBuf.day.items.push({ex:nextEx.n, exId:id, ...def, note:"", uid:uid()}); render(); }); break;
+    case "edAdd": pickExercise("Add exercises", {profile:trainingProfile(prog()), multi:true}, id => { const nextEx = exOf(id), def = defaultPrescriptionFor(nextEx); editBuf.day.items.push({ex:nextEx.n, exId:id, ...def, note:"", uid:uid()}); render(); }); break;
     case "edSave": await persistDayEdit(false); break;
     case "edDup": await persistDayEdit(true); break;
     case "profileJump": document.getElementById(b.dataset.to)?.scrollIntoView({block:"start",behavior:matchMedia("(prefers-reduced-motion: reduce)").matches?"auto":"smooth"}); break;

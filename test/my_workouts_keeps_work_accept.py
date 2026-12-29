@@ -21,6 +21,7 @@ async def build(page, name):
     box = sh.locator("#pickSafe")
     if await box.count() and await box.is_checked(): await box.uncheck()
     await sh.locator("[data-pick]").filter(has_text=re.compile("^Leg press", re.I)).first.click()
+    await sh.locator("#pickDone").click()
     await expect(page.locator(".myw-ex .myw-set")).to_have_count(3)
 
 
@@ -36,6 +37,27 @@ async def main():
         page = await ctx.new_page(); page.set_default_timeout(8000)
         errors = []; page.on("pageerror", lambda e: errors.append(str(e)))
         sessions = lambda: page.evaluate("async()=>(await RWDB.all('sessions')).length")
+
+        # 0. Less scrolling (owner, 2026-12-29): several exercises in one visit to the picker, and Add/Save stay on screen.
+        await page.goto(BASE + "/#workouts"); await page.wait_for_function(READY, timeout=45000); await page.wait_for_timeout(400)
+        await page.locator(".my-workouts").get_by_role("link", name="New workout").click()
+        await page.get_by_label("Workout name").fill("Many")
+        await page.get_by_role("button", name="Add exercises").click()
+        sh = page.locator("#sheet")
+        box = sh.locator("#pickSafe")
+        if await box.count() and await box.is_checked(): await box.uncheck()
+        for q, pat in [("leg press", "^Leg press"), ("bench press", "^Barbell bench press"), ("lat pulldown", "^Lat pulldown")]:
+            await sh.locator("#pickQ").fill(q)
+            await sh.locator("[data-pick]").filter(has_text=re.compile(pat, re.I)).first.click()
+        await expect(sh.locator("#pickDone")).to_have_text("Done (3)")
+        await sh.locator("#pickDone").click()
+        await expect(page.locator(".myw-ex")).to_have_count(3)
+        await page.evaluate("()=>scrollTo(0,0)"); await page.wait_for_timeout(200)
+        bar = await page.locator(".myw-bar").bounding_box()
+        assert bar and bar["y"] + bar["height"] <= 844 and bar["y"] > 400, bar
+        print("  ok three exercises added in one visit to the picker; Add exercises and Save stay pinned on screen")
+        await page.goto(BASE + "/#workouts"); await page.wait_for_timeout(300)
+        await page.locator(".myw-resume").get_by_role("button", name="Discard").click()
 
         # 1. Typing sets, then the app goes to the background and iOS closes it: nothing is lost.
         await build(page, "Gym legs")
@@ -91,21 +113,25 @@ async def main():
         await expect(page.locator(".myw-ex")).to_have_count(0)
         print("  ok Save workout logs nothing; Discard drops an unsaved workout")
 
-        # 4. Warm-up folds once a working set is logged.
+        # 4. A workout they built gets no warm-up in front of them: one closed line of ideas, which they can turn off.
         await page.goto(BASE + "/#workouts"); await page.wait_for_timeout(400)
         await page.locator(".my-workouts").get_by_role("link", name=re.compile("Later legs")).first.click()
         await page.get_by_role("button", name="Save and start").click()
         await page.wait_for_function("()=>location.hash.startsWith('#train')", timeout=8000); await page.wait_for_timeout(600)
-        if await page.locator("[data-phase-card=warmup]").count():
-            assert await page.locator("[data-phase-folded=warmup]").count() == 0, "warm-up folded before any set"
-            await page.evaluate("async()=>{const A=window.__rw.state.ACTIVE;const z=A.exercises[0].sets.find(z=>z.t!=='w');z.done=true;z.w=z.w||'100';z.r=z.r||'10';}")
-            await page.goto(BASE + "/#today"); await page.goto(BASE + "/#train"); await page.wait_for_timeout(500)
-            folded = page.locator("[data-phase-folded=warmup]")
-            await expect(folded).to_have_count(1)
-            assert not await folded.get_attribute("open")
-            print("  ok the warm-up card folds into one line once a working set is logged")
+        folded = page.locator("[data-phase-folded=warmup]")
+        if await folded.count():
+            assert await folded.get_attribute("open") is None, "the warm-up ideas start closed in an own workout"
+            await expect(folded.locator(":scope > summary")).to_have_text("Warm-up ideas (optional)")
+            assert not await page.locator("[data-phase-card=warmup]").first.is_visible()
+            await folded.locator(":scope > summary").click()
+            await folded.get_by_role("button", name="Don’t suggest warm-ups in my own workouts").click()
+            await expect(page.locator("[data-phase-folded=warmup]")).to_have_count(0)
+            assert await page.evaluate("async()=>(await RWDB.get('kv','state')).settings.ownWorkoutWarmup") is False
+            await page.locator(".toast button", has_text="Undo").click()
+            await expect(page.locator("[data-phase-folded=warmup]")).to_have_count(1)
+            print("  ok an own workout shows only a closed line of warm-up ideas, which can be turned off (and back on)")
         else:
-            print("  (no warm-up card for this workout)")
+            print("  (no warm-up suggestion for this workout)")
         assert not errors, errors
         await ctx.close(); await browser.close()
     print("PASS my_workouts_keeps_work_accept")

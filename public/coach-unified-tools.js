@@ -152,7 +152,7 @@
     coachAutonomy: E("Coaching autonomy", AUTONOMY_LEVELS),
     coachAdultLanguage: B("Casual language"),
     readinessCheckIn: B("Readiness check-in"), automaticWorkoutReviews: B("Automatic workout reviews"),
-    guidedWarmupOffer: B("Guided Coach offers a warm-up"), guideCardio: B("Encourage me during cardio"),
+    guidedWarmupOffer: B("Guided Coach offers a warm-up"), ownWorkoutWarmup: B("Warm-up ideas in own workouts"), guideCardio: B("Encourage me during cardio"),
     guideEffort: B("Ask how each exercise felt"), guideEachSetFeedback: B("Ask how individual sets felt"),
     guideHeartRate: B("Ask for heart rate"), guideSpoken: B("Guided Coach speaks"), guideQuiet: B("Guided Coach quiet"),
     guideConfirmationMic: B("Listen for confirmations"), guideWakeSetCheckIn: B("Use Hey Coach for set check-ins"),
