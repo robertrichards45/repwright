@@ -36,7 +36,7 @@ async def main():
         await page.wait_for_function("()=>location.hash.startsWith('#train')", timeout=8000); await page.wait_for_timeout(600)
 
         # The swap list: dumbbell shrugs are outside the back rule, so they appear only with the switch, tagged.
-        await page.locator("[data-act=swapEx]").first.click()
+        await page.locator(".exc-current [data-act=exMenu]").click(); await page.locator("#sheet [data-act=swapEx]").click()
         await sh.locator("#pickQ").fill("shrug")
         names = lambda: sh.locator("[data-pick] b").all_inner_texts()
         assert not any(n.strip() == "Dumbbell shrug" for n in await names()), await names()
