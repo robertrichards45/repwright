@@ -96,8 +96,11 @@ async def main():
         await page.set_viewport_size({"width":390,"height":844})
         for key, label in (("coach","Coach"),("history","History"),("workouts","More"),("plan","More")): await go(key); await expect(page.locator("#tabs [aria-current=page] span")).to_have_text(label)
         await go("more"); await expect(page.locator(".more-quick a[href='#train']")).to_be_visible(); await expect(page.locator(".more-quick a[href='#workouts']")).to_be_visible()
-        await page.get_by_role("button", name="Customize bottom tabs").click(); await page.locator("#tabsReset").click(); await expect(page.locator("#tabs a")).to_have_count(6)
-        await page.reload(); await page.wait_for_timeout(700); assert await bar() == ["Today","Plan","Workouts","Nutrition","Progress","More"]
+        await page.get_by_role("button", name="Customize bottom tabs").click(); await page.locator("#tabsReset").click()
+        # The chosen bar has six tabs too, so wait for the standard names and for the save before reloading.
+        standard = ["Today","Plan","Workouts","Nutrition","Progress","More"]; await expect(page.locator("#tabs a span")).to_have_text(standard)
+        await page.wait_for_function("async()=>!('tabs' in (await RWDB.get('kv','state')).settings)")
+        await page.reload(); await page.wait_for_function("()=>!!window.__rw?.state.S"); await expect(page.locator("#tabs a span")).to_have_text(standard)
         # every choice is a real screen, and Coach's list is the same list
         keys = await page.evaluate("()=>RWCoachUnifiedTools.SETTINGS_SCHEMA.tabs.values")
         titles = set()

@@ -31,5 +31,6 @@ test('a reviewed movement-policy snapshot changes when exclusions or rules chang
   const first=C.coachPlanMovementPolicy(p);
   assert.equal(C.coachPlanMovementPolicy(p,{...S,settings:{theme:'light'}}),first);
   assert.notEqual(C.coachPlanMovementPolicy(p,{...S,avoidExercises:[]}),first);
+  assert.notEqual(C.coachPlanMovementPolicy(p,{...S,profile:{...S.profile,equipment:[]}}),first,'gear removed from the profile voids the approval');
   assert.notEqual(C.coachPlanMovementPolicy(p,{...S,profile:{...S.profile,limits:['wrist']}}),first);
 });

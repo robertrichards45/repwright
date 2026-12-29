@@ -4,8 +4,7 @@ on:
   pull_request:
     branches: [main]
     types: [opened, synchronize, reopened, ready_for_review]
-  push:
-    branches: [main]
+  # Not on push to main: a pull request must be up to date with main to merge, so exactly this code has just been tested.
   workflow_dispatch:
 permissions:
   contents: read
@@ -94,6 +93,7 @@ jobs:
             test/my_workouts_remove_set_accept.py
             test/my_workouts_keeps_work_accept.py
             test/exercise_rename_accept.py
+            test/edit_finished_workout_accept.py
             test/swap_outside_rules_accept.py
             test/accessibility_accept.py
             test/ai_disclosure_accept.py

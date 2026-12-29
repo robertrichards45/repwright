@@ -102,6 +102,18 @@ async def main():
         await page.wait_for_function("async()=>((await RWDB.get('kv','state')).exerciseNames||{})['barbell-bench-press']==='Flat bench'", timeout=8000)
         print("  ok Coach renames an exercise through a review card; with Nutrition off Coach still gets the names")
 
+        # 3c. A finished workout and its editor show the athlete's name; saving keeps the logged exercise as it was.
+        await page.evaluate("""async lp=>{const t=Date.now()-864e5;await RWDB.put('sessions','own1',{id:'own1',name:'Legs',start:t,end:t+3e6,source:'repwright',workoutNote:'',prs:[],volumeLb:0,setCount:1,
+          exercises:[{uid:'l',exId:lp,name:'Leg press',kind:'strength',sets:[{id:'x',t:'n',w:'300',u:'lb',r:'10',done:true}]}]});}""", LP)
+        await page.goto("about:blank"); await page.goto(BASE + "/#editworkout/own1"); await page.wait_for_function(READY)
+        await expect(page.locator(".sess-edit .myw-ex-name")).to_have_text("Chicken squats")
+        await page.get_by_role("textbox", name="Reps for set 1 of Chicken squats").fill("12")
+        await page.get_by_role("button", name="Save changes").click()
+        await expect(page.locator(".session-exercise h3")).to_have_text("Chicken squats")
+        saved = await page.evaluate("async()=>(await RWDB.get('sessions','own1')).exercises[0]")
+        assert (saved["exId"], saved["name"], saved["sets"][0]["r"]) == (LP, "Leg press", "12"), saved
+        print("  ok finished workouts and their editor show the athlete's name")
+
         # 4. Back to the standard name.
         await page.goto(BASE + "/#library/exercises"); await page.wait_for_timeout(400)
         safe = page.locator("#libSafe")
