@@ -1,7 +1,8 @@
 // My workouts: workouts the person builds themselves and starts whenever they like, the way Strong's templates work.
 // Stored on this device as kv "myWorkouts" = {v:1, list:[workout]} and included in backups.
 // A workout: {id, name, note, exercises:[{exId, rest, note, rows:[{t:"n"|"w", w:"", r:""}]}], created, updated, lastUsed}
-// rows are the planned sets in order: t "w" is a warm-up set, w the weight (as typed, in the person's units), r the reps.
+// rows are the planned sets in order: t "w" is a warm-up set, w the weight with its unit u ("lb"/"kg"), r the reps
+// (minutes for cardio).
 // Pure functions only; app.js turns a workout into a running session with its own exercise builder.
 (function (root) {
   "use strict";
@@ -14,8 +15,11 @@
     return Number.isFinite(n) && n >= 0 && n <= max ? String(Math.round(n * 100) / 100) : "";
   };
   const time = v => Number.isFinite(Number(v)) && Number(v) > 0 ? Math.round(Number(v)) : 0;
+  // u is the unit the weight was entered in ("lb" or "kg"), so a later switch in Settings converts it instead of
+  // relabelling it (Codex P1 on #1301). Older rows without u are in the units of the time; the app treats them as now.
   function cleanRow(row) {
-    return {t: row?.t === "w" ? "w" : "n", w: num(row?.w, 2000), r: num(row?.r, 1000)};
+    const w = num(row?.w, 2000), u = row?.u === "kg" || row?.u === "lb" ? row.u : "";
+    return {t: row?.t === "w" ? "w" : "n", w, r: num(row?.r, 1000), ...(w && u ? {u} : {})};
   }
   function cleanExercise(e, known) {
     const exId = typeof e?.exId === "string" ? e.exId : "";
@@ -105,7 +109,7 @@
       if (!done.length) continue;
       const cardio = e.kind === "cardio";
       exercises.push({exId: e.exId, rest: Number.isFinite(Number(e.target?.rest)) ? Number(e.target.rest) : 90, note: "",
-        rows: done.slice(0, MAX_ROWS).map(s => cardio ? {t: "n", w: "", r: ""} : cleanRow(s))});
+        rows: done.slice(0, MAX_ROWS).map(s => cardio ? {t: "n", w: "", r: num(s.min, 1000)} : cleanRow(s))});
     }
     return {name: text(name || session?.name || "Workout", NAME_MAX), note: "", exercises};
   }

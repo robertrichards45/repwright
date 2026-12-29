@@ -64,7 +64,7 @@ async def main():
         saved = json.loads(await page.evaluate("async()=>JSON.stringify(await RWDB.get('kv','myWorkouts'))"))
         w = saved["list"][0]
         assert [e["exId"] for e in w["exercises"]] == ["barbell-bench-press", "dumbbell-lateral-raise"], w
-        assert w["exercises"][0]["rows"][0] == {"t": "w", "w": "135", "r": "10"} and w["exercises"][0]["rest"] == 180, w
+        assert w["exercises"][0]["rows"][0] == {"t": "w", "w": "135", "r": "10", "u": "lb"} and w["exercises"][0]["rest"] == 180, w
         ok("saved and listed on Train")
 
         await mine.get_by_role("button", name="Start Push Day").click()

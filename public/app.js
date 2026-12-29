@@ -12016,13 +12016,25 @@ async function saveMyWorkouts(change){
   return result;
 }
 // A saved workout becomes a running session: its rows are the planned sets, with weights and reps filled in.
+// A saved weight in the person's current units: rows keep the unit they were entered in (older rows have none and
+// were entered in the units of the time).
+function mywWeight(row,units=S.settings.units){
+  if(!row?.w||!row.u||row.u===units)return row?.w||"";
+  const n=Number(row.w);if(!Number.isFinite(n))return "";
+  return String(Math.round((row.u==="kg"?n/KG:n*KG)*10)/10);
+}
 function myWorkoutDraft(w){
   const units=S.settings.units;
   return {id:uid(), name:w.name, start:Date.now(), swaps:[], fromMyWorkout:w.id, workoutNote:w.note||undefined,
     exercises:w.exercises.map(item=>{
-      const e=makeExercise({exId:item.exId, sets:item.rows.length, reps:"", rest:item.rest});
+      const cardio=kindOf(exOf(item.exId))==="cardio", work=item.rows.filter(r=>r.t!=="w"), first=(work.find(r=>r.r)||item.rows.find(r=>r.r))?.r||"";
+      // Cardio rows hold minutes; other exercises carry their first working reps as the target (Codex P2 on #1301).
+      const e=makeExercise({exId:item.exId, sets:item.rows.length, reps:cardio?(first?`${first} min`:""):first, rest:item.rest});
       if(e.kind==="strength"&&!e.timed&&!e.sides&&!e.assisted)
-        e.sets=item.rows.map(row=>({id:uid(), t:row.t, w:row.w, u:units, r:row.r, rpe:"", min:"", dist:"", done:false}));
+        e.sets=item.rows.map(row=>({id:uid(), t:row.t, w:mywWeight(row,units), u:units, r:row.r, rpe:"", min:"", dist:"", done:false}));
+      else (e.sets||[]).forEach((z,i)=>{const row=item.rows[i];if(!row)return;
+        if(cardio){if(row.r)z.min=row.r;}
+        else{if(row.r)z.r=row.r;if(row.w){z.w=mywWeight(row,units);z.u=units;}}});
       if(item.note)e.note=item.note;
       return e;
     })};
@@ -12053,6 +12065,8 @@ function mywLoadDraft(){
   if(mywDraft&&mywDraft.key===id)return mywDraft;
   const saved=id&&id!=="new"?mywList().find(w=>w.id===id):null;
   mywDraft={key:id, id:saved?.id||"", name:saved?.name||"", note:saved?.note||"", exercises:saved?JSON.parse(JSON.stringify(saved.exercises)):[], dirty:false};
+  // Shown and edited in today's units; saved with that unit.
+  for(const e of mywDraft.exercises)for(const r of e.rows){r.w=mywWeight(r);if(r.w)r.u=S.settings.units;else delete r.u;}
   if(id==="new"&&window.__mywSeed){Object.assign(mywDraft,window.__mywSeed);window.__mywSeed=null;}
   return mywDraft;
 }
@@ -12093,12 +12107,15 @@ VIEWS.myworkout.after = () => {
     d.name=$("#mywName",root)?.value||""; d.note=$("#mywNote",root)?.value||"";
     for(const inp of root.querySelectorAll(".myw-set input")){const row=inp.closest(".myw-set"), ei=+row.dataset.ei, ri=+row.dataset.ri, r=d.exercises[ei]?.rows[ri];if(r)r[inp.dataset.wb]=inp.value.trim();}
   };
-  const redraw=()=>{pullFields();d.dirty=true;render();};
+  // Callers read the fields before changing rows; reading again here would copy a deleted row's values into the rows
+  // that moved into its place (Codex P1 on #1301).
+  const redraw=()=>{d.dirty=true;render();};
   root.addEventListener("input",()=>{d.dirty=true;});
   root.addEventListener("change",e=>{const t=e.target;if(t.dataset?.wb==="rest"){const ei=+t.closest(".myw-ex").dataset.ei;d.exercises[ei].rest=Number(t.value);d.dirty=true;}});
   const persist=async()=>{
     pullFields();
     let r;
+    for(const e of d.exercises)for(const row of e.rows){if(row.w&&!row.u)row.u=S.settings.units;}
     try{r=await saveMyWorkouts(cur=>RWMyWorkouts.save(cur,{id:d.id||undefined,name:d.name,note:d.note,exercises:d.exercises},{known:MYW_KNOWN}));}
     catch{toast("Couldn’t save this workout. Try again.");return null;}
     if(!r?.ok){toast({name:"Give the workout a name.",empty:"Add at least one exercise.",duplicate:"You already have a workout with that name.",full:"That’s the most workouts you can save.",long:"That’s the most exercises one workout can hold."}[r?.reason]||"Nothing was saved.");return null;}
@@ -12137,10 +12154,12 @@ function myPlanItems(w){
   return w.exercises.map(e=>{
     const x=exOf(e.exId), kind=kindOf(x)==="cardio"?"cardio":"";
     const work=e.rows.filter(r=>r.t!=="w"), reps=(work.find(r=>r.r)||e.rows.find(r=>r.r))?.r||(kind?"":"8-12");
-    const item={uid:uid(), ex:x.n, exId:x.id, ...(kind?{kind}:{}), sets:Math.max(1,e.rows.length), reps:String(reps), rest:Number(e.rest)||0};
+    const item={uid:uid(), ex:x.n, exId:x.id, ...(kind?{kind}:{}), sets:Math.max(1,e.rows.length), reps:kind&&reps?`${reps} min`:String(reps), rest:Number(e.rest)||0};
     if(e.note)item.n=e.note;
-    if(!kind&&e.rows.some(r=>r.w||r.t==="w")&&window.RWCoachActions?.storeSetTargets)
-      RWCoachActions.storeSetTargets(item,e.rows.map(r=>({t:r.t,w:r.w,u:r.w?units:"",r:r.r})),units);
+    // Set by set when weights, warm-ups or differing reps (12/10/8 with weights chosen on the day) need it (Codex P2).
+    const differentReps=new Set(work.map(r=>r.r).filter(Boolean)).size>1;
+    if(!kind&&(e.rows.some(r=>r.w||r.t==="w")||differentReps)&&window.RWCoachActions?.storeSetTargets)
+      RWCoachActions.storeSetTargets(item,e.rows.map(r=>{const w=mywWeight(r,units);return {t:r.t,w,u:w?units:"",r:r.r};}),units);
     return item;
   });
 }
@@ -23444,6 +23463,60 @@ async function coachExecuteUnifiedTool(name, rawArgs = {}) {
     return { ok: !failed, saved: !failed && /\bsaved|updated|remembered|undid|skipped|logged|removed\b/i.test(msg), msg };
   };
 
+  // The person's own saved workouts (#1301; Codex P1: Coach must be able to list, create, change and start them).
+  if (c.tool === "my_workouts") {
+    if (!window.RWMyWorkouts || typeof mywList !== "function") return { ok: false, saved: false, text: "Saved workouts aren't available. Reload BeyondRep." };
+    const list = mywList(), lower = v => String(v || "").trim().toLowerCase();
+    const find = name => { const q = lower(name), exact = list.filter(w => lower(w.name) === q); return exact.length ? exact : list.filter(w => lower(w.name).includes(q)); };
+    if (c.action === "list") {
+      const data = list.map(w => ({ name: w.name, summary: RWMyWorkouts.summary(w), exercises: w.exercises.map(e => exOf(e.exId)?.n || e.exId) }));
+      return { ok: true, saved: false, data, text: data.length ? `Saved workouts: ${data.map(w => `${w.name} (${w.summary})`).join("; ")}.` : "No saved workouts yet." };
+    }
+    const matches = c.action === "save" ? list.filter(w => lower(w.name) === lower(c.name)) : find(c.name);
+    if (c.action !== "save" && !matches.length) return { ok: false, saved: false, text: `There's no saved workout called "${c.name}". Saved: ${list.map(w => w.name).join(", ") || "none"}.` };
+    if (matches.length > 1) return { ok: false, saved: false, needsInput: true, text: `"${c.name}" matches ${matches.slice(0, 5).map(w => w.name).join(", ")}. Which one? Nothing changed.` };
+    const target = matches[0] || null;
+    if (c.action === "start") {
+      if (ACTIVE) return { ok: false, saved: false, text: `Finish or discard "${ACTIVE.name || "the workout in progress"}" first.` };
+      await startMyWorkout(target.id);
+      const stored = await RWDB.get("kv", "active").catch(() => null);
+      const ok = !!(stored && stored.fromMyWorkout === target.id);
+      if (ok && typeof pushWatchSummary === "function") { lastWatchSummary = ""; pushWatchSummary(); }
+      return { ok, saved: ok, text: ok ? `Started ${target.name}.` : `Couldn't start ${target.name}. Nothing changed.` };
+    }
+    if (c.action === "delete") {
+      await offerCoachChange(null, { title: `Delete saved workout ${target.name}`, scopeLabel: "Saved workouts", rows: [{ label: target.name, before: RWMyWorkouts.summary(target), after: "Deleted (past workouts stay in History)" }], reason: "" }, async () => {
+        const r = await saveMyWorkouts(cur => RWMyWorkouts.remove(cur, target.id));
+        if (!r?.ok) return { ok: false, message: "That workout changed or is already gone. Nothing changed." };
+        const back = await RWDB.get("kv", "myWorkouts").catch(() => null);
+        if ((back?.list || []).some(w => w.id === target.id)) return { ok: false, reason: "unverified", message: "I couldn't confirm the delete. Check Workouts." };
+        if (route() === "workouts") render();
+        return { ok: true, message: `Deleted ${target.name}. Your past workouts are still in History.` };
+      });
+      return { ok: true, saved: false, pending: true, text: `Prepared for review: delete ${target.name}.` };
+    }
+    // save: exercises by library name, each as planned sets in the person's units.
+    const units = S.settings.units, missing = [], exercises = [];
+    for (const e of c.exercises) {
+      const x = RWCoachActions.matchExercise(e.exercise, coachKnownExercises(), []);
+      if (!x) { missing.push(e.exercise); continue; }
+      const w = e.weight != null && e.weight > 0 ? String(e.weight) : "";
+      exercises.push({ exId: x.id, rest: e.rest ?? (S.settings.restDefault ?? 90), note: "",
+        rows: Array.from({ length: e.sets }, () => ({ t: "n", w, ...(w ? { u: units } : {}), r: String(e.reps || "").replace(/\D+$/, "") })) });
+    }
+    if (missing.length) return { ok: false, saved: false, text: `Not in the exercise library: ${missing.join(", ")}. Use library names. Nothing changed.` };
+    const describe = e => `${exOf(e.exId).n} ${e.rows.length}×${e.rows[0].r || "?"}${e.rows[0].w ? ` @ ${e.rows[0].w} ${units}` : ""}`;
+    await offerCoachChange(null, { title: `${target ? "Update" : "Save"} workout ${c.name}`, scopeLabel: "Saved workouts", showAllRows: true,
+      rows: exercises.map((e, i) => ({ label: `${i + 1}`, before: target ? (target.exercises[i] ? describe({ ...target.exercises[i], rows: target.exercises[i].rows.map(r => ({ ...r, w: mywWeight(r) })) }) : "—") : "—", after: describe(e) })), reason: "" }, async () => {
+      const r = await saveMyWorkouts(cur => RWMyWorkouts.save(cur, { id: target?.id, name: c.name, note: c.note || target?.note || "", exercises }, { known: MYW_KNOWN }));
+      if (!r?.ok) return { ok: false, message: { name: "It needs a name.", empty: "It needs at least one exercise.", duplicate: "Another workout already has that name.", full: "That's the most workouts you can save.", long: "That's too many exercises." }[r?.reason] || "That workout couldn't be saved. Nothing changed." };
+      const back = await RWDB.get("kv", "myWorkouts").catch(() => null), saved = (back?.list || []).find(w => w.id === r.id);
+      if (!saved || saved.exercises.length !== exercises.length) return { ok: false, reason: "unverified", message: "I couldn't confirm the workout saved. Check Workouts." };
+      if (["workouts", "myworkout"].includes(route())) render();
+      return { ok: true, message: `Saved ${c.name}: ${exercises.map(describe).join("; ")}. Start it from Workouts or ask me to start it.` };
+    });
+    return { ok: true, saved: false, pending: true, text: `Prepared for review: ${target ? "update" : "save"} ${c.name} with ${exercises.map(describe).join("; ")}.` };
+  }
   if (c.tool === "workout") {
     if (c.action === "status") {
       if (!ACTIVE) return { ok: true, saved: false, text: prog() ? `No workout is active right now. Active program: "${prog().name}".` : "No workout is currently active." };

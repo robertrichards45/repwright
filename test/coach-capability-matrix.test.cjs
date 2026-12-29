@@ -4,8 +4,8 @@ const T = require("../public/coach-unified-tools.js");
 
 const root = path.join(__dirname, "..");
 
-test("all 26 unified tools have valid schemas, executor branches, and reject invalid parameters", () => {
-  assert.equal(T.UNIFIED_REALTIME_TOOLS.length, 26);
+test("all 27 unified tools have valid schemas, executor branches, and reject invalid parameters", () => {
+  assert.equal(T.UNIFIED_REALTIME_TOOLS.length, 27); // + beyondrep_my_workouts (#1301)
   const appSrc = fs.readFileSync(path.join(root, "public/app.js"), "utf8");
   for (const def of T.UNIFIED_REALTIME_TOOLS) {
     const short = def.name.replace(/^beyondrep_/, "");

@@ -55,7 +55,7 @@ test("a finished session becomes a workout with the sets as logged", () => {
   assert.deepEqual(w.exercises.map(e => e.exId), ["back-squat", "bike"]);
   assert.deepEqual(w.exercises[0].rows, [{t:"w", w:"135", r:"8"}, {t:"n", w:"225", r:"5"}]);
   assert.equal(w.exercises[0].rest, 180);
-  assert.deepEqual(w.exercises[1].rows, [{t:"n", w:"", r:""}]);
+  assert.deepEqual(w.exercises[1].rows, [{t:"n", w:"", r:"20"}], "cardio keeps its minutes (Codex P2 on #1301)");
 });
 
 test("stored junk is dropped and limits hold", () => {
