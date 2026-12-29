@@ -161,6 +161,7 @@
     fastingOn: B("Fasting timer"),
     fuelHidden: { type: "subset", label: "Hidden nutrition cards", values: ["rings", "extras", "water", "week", "recent"] },
     fuelNutrients: { type: "subset", label: "Nutrients tracked on the Nutrition screen", values: ["fiber", "sugar", "sodium", "potassium", "satFat", "cholesterol", "calcium", "iron", "magnesium", "zinc", "vitaminC", "vitaminD"] },
+    tabs: { type: "tabs", label: "Bottom tabs", max: 4, values: ["train", "workouts", "plan", "build", "library", "history", "event", "fitnesstests", "coach", "coachcenter", "coachmemory", "fuel", "body", "photos", "recovery", "progress", "verdict", "checkin", "review", "tools", "scan", "learn", "profile", "settings"] },
     dashboardLayout: { type: "dashboard", label: "Today screen cards", values: ["recovery", "travel", "reminders", "body", "nutrition", "goals", "phases", "progress"] },
   };
   // Validates one value against the schema; returns {ok, value} with the normalized value or {ok:false, error}.
@@ -201,6 +202,12 @@
     if (spec.type === "subset") {
       if (!Array.isArray(v) || v.some(x => !spec.values.includes(x))) return { ok: false, error: `${spec.label}: a list from ${spec.values.join(", ")}.` };
       return { ok: true, value: spec.values.filter(x => v.includes(x)) };
+    }
+    // Ordered: the list is the tabs between Today and More, left to right. Those two are fixed.
+    if (spec.type === "tabs") {
+      const list = Array.isArray(v) ? [...new Set(v)].filter(x => x !== "today" && x !== "more") : null;
+      if (!list || list.some(x => !spec.values.includes(x))) return { ok: false, error: `${spec.label}: a list from ${spec.values.join(", ")}.` };
+      return list.length <= spec.max ? { ok: true, value: list } : { ok: false, error: `${spec.label}: Today and More stay, with up to ${spec.max} between them. Ask which to leave out.` };
     }
     if (spec.type === "dashboard") {
       const order = Array.isArray(v?.order) ? v.order : spec.values, hidden = Array.isArray(v?.hidden) ? v.hidden : [];
@@ -872,7 +879,7 @@
         properties: {
           changes: { type: "array", minItems: 1, maxItems: 12, items: { type: "object", properties: {
             key: { type: "string", enum: Object.keys(SETTINGS_SCHEMA), description: "Setting key." },
-            value: { description: "New value. stepGoal → whole steps 100–100000, or \"auto\" for the automatic goal (needs Apple Health steps connected on this iPhone); bool → true/false; enum → one listed value; time → HH:MM; plates → array of numbers; fuelHidden → array of card ids; fuelNutrients → the full array of nutrient ids to show; dashboardLayout → {order:[card ids], hidden:[card ids]}." },
+            value: { description: "New value. stepGoal → whole steps 100–100000, or \"auto\" for the automatic goal (needs Apple Health steps connected on this iPhone); bool → true/false; enum → one listed value; time → HH:MM; plates → array of numbers; fuelHidden → array of card ids; tabs → the full ordered array of up to 4 screen ids shown between Today and More; fuelNutrients → the full array of nutrient ids to show; dashboardLayout → {order:[card ids], hidden:[card ids]}." },
           }, required: ["key", "value"], additionalProperties: false } },
           summary: { type: "string", description: "One short line describing the change." },
         },

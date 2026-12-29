@@ -4,8 +4,7 @@ on:
   pull_request:
     branches: [main]
     types: [opened, synchronize, reopened, ready_for_review]
-  push:
-    branches: [main]
+  # Not on push to main: a pull request must be up to date with main to merge, so exactly this code has just been tested.
   workflow_dispatch:
 permissions:
   contents: read
@@ -88,6 +87,7 @@ jobs:
           remaining_status=0
           suites=(
             test/accept.py
+            test/less_is_more_accept.py
             test/coach_confirmation_persistence_accept.py
             test/my_workouts_accept.py
             test/my_workouts_remove_set_accept.py

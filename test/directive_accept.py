@@ -41,7 +41,7 @@ async def main():
         await page.locator('#pickList [data-pick="spin-bike-steady"]').click()
         await page.get_by_role("button",name="Add set",exact=True).click()
         await page.get_by_role("button",name="Add set",exact=True).click()
-        await page.get_by_role("button",name="Guided Coach",exact=True).click()
+        await page.wait_for_function("()=>{const d=document.querySelector('.train-more');if(d)d.open=true;return !!d}"); await page.get_by_role("button",name="Guided Coach options",exact=True).click()
         await page.locator("#guideStart").click()
         async def coach_turn(words):
             await page.locator("#liveCoachText").fill(words)
@@ -54,11 +54,11 @@ async def main():
                 if request.url.startswith(BASE + "/api/") and request.method == "POST" else None)
         for width in (320, 390, 430):
             await page.set_viewport_size({"width": width, "height": 844})
-            button = page.locator("#thumbbar").get_by_role("button", name="Coach", exact=True)
+            button = page.locator("#thumbbar").get_by_role("button", name="Talk to Coach", exact=True)
             await expect(button).to_be_visible()
             assert (await button.bounding_box())["height"] >= 44
             assert await page.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
-        await page.locator("#thumbbar").get_by_role("button",name="Coach",exact=True).click()
+        await page.locator("#thumbbar").get_by_role("button",name="Talk to Coach",exact=True).click()
         await coach_turn("Why should I flatten my back?")
         await expect(page.locator("#liveCoachStatus")).to_contain_text("General questions need an internet connection")
         await coach_turn("I did ten minutes")
@@ -107,7 +107,7 @@ async def main():
         for index in range(remaining):
             if await page.locator('#timer [data-d="skip"]').is_visible():
                 await page.locator('#timer [data-d="skip"]').click()
-            await page.locator("#thumbbar").get_by_role("button",name="Coach",exact=True).click()
+            await page.locator("#thumbbar").get_by_role("button",name="Talk to Coach",exact=True).click()
             await coach_turn("I did ten minutes")
             await expect(page.locator("#liveCoachStatus")).to_contain_text("10 minutes")
             await page.locator("#liveCoachConfirm").click()

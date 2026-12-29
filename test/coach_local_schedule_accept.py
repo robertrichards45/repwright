@@ -3,11 +3,13 @@ import asyncio
 from datetime import datetime, timezone
 import json, os, re
 from playwright.async_api import async_playwright, expect
+from unfold import UNFOLD
 
 BASE = os.environ.get("REPWRIGHT_TEST_URL", "http://127.0.0.1:3187").rstrip("/")
 
 async def local_profile_context(browser, mode="configured"):
     ctx=await browser.new_context(service_workers="block",viewport={"width":390,"height":844})
+    await ctx.add_init_script(UNFOLD)
     traffic=[]
     async def no_provider(r):
         if not r.request.url.startswith(BASE+"/") or r.request.method!="GET":
@@ -64,7 +66,7 @@ async def local_profile_context(browser, mode="configured"):
     assert not any(secret in chat for secret in ("Alpha-413","Beta-547","Secret private","PRIVATE-GYM-ID","Private named gym"))
     if mode=="guided":
         await page.goto(BASE+"/#train")
-        await page.get_by_role("button",name="Guided Coach",exact=True).click()
+        await page.wait_for_function("()=>{const d=document.querySelector('.train-more');if(d)d.open=true;return !!d}"); await page.get_by_role("button",name="Guided Coach options",exact=True).click()
         await page.get_by_label("Speak workout cues",exact=True).check()
         await page.get_by_role("button",name="Start guided workout",exact=True).click()
         await page.get_by_role("button",name="Type check-in",exact=True).click()
@@ -81,6 +83,7 @@ async def local_profile_context(browser, mode="configured"):
 
 async def local_physical_profile(browser, mode="configured"):
     ctx=await browser.new_context(service_workers="block",viewport={"width":390,"height":844})
+    await ctx.add_init_script(UNFOLD)
     traffic=[]
     async def no_provider(r):
         if not r.request.url.startswith(BASE+"/") or r.request.method!="GET":
@@ -206,7 +209,7 @@ async def local_physical_profile(browser, mode="configured"):
             await dialog.get_by_role("button",name="Done").click()
     if mode in ("guided","guided-replaced"):
         await page.goto(BASE+"/#train")
-        await page.get_by_role("button",name="Guided Coach",exact=True).click()
+        await page.wait_for_function("()=>{const d=document.querySelector('.train-more');if(d)d.open=true;return !!d}"); await page.get_by_role("button",name="Guided Coach options",exact=True).click()
         await page.get_by_label("Speak workout cues",exact=True).check()
         await page.get_by_role("button",name="Start guided workout",exact=True).click()
         await page.evaluate("()=>dispatchEvent(new Event('rw-guided-wake'))")
@@ -229,6 +232,7 @@ async def local_physical_profile(browser, mode="configured"):
 async def next_saved_movement_readback(browser):
     """Read the following saved block without advancing, skipping, or calling a provider."""
     ctx=await browser.new_context(viewport={"width":390,"height":844},is_mobile=True,has_touch=True,service_workers="block")
+    await ctx.add_init_script(UNFOLD)
     posts=[]
     async def no_provider(r):
         if r.request.method!="GET":
@@ -342,7 +346,7 @@ async def next_saved_movement_readback(browser):
 
     await seed("initial")
     await page.goto(BASE+"/#train")
-    await page.get_by_role("button",name="Guided Coach",exact=True).click()
+    await page.wait_for_function("()=>{const d=document.querySelector('.train-more');if(d)d.open=true;return !!d}"); await page.get_by_role("button",name="Guided Coach options",exact=True).click()
     await page.locator("#guideSpoken").uncheck()
     await page.locator("#guideEffort").uncheck()
     await page.locator("#guideStart").click()
@@ -369,12 +373,12 @@ async def next_saved_movement_readback(browser):
     await page.goto(BASE+"/#coach")
     await seed("later-after-split")
     await page.goto(BASE+"/#train")
-    await page.get_by_role("button",name="Guided Coach",exact=True).click()
+    await page.wait_for_function("()=>{const d=document.querySelector('.train-more');if(d)d.open=true;return !!d}"); await page.get_by_role("button",name="Guided Coach options",exact=True).click()
     await page.locator("#guideSpoken").uncheck()
     await page.locator("#guideEffort").uncheck()
     await page.locator("#guideStart").click()
     before_start=await read()
-    await page.locator("#ex-bike").get_by_role("button",name="Start cardio",exact=True).click()
+    await page.evaluate("async()=>{document.querySelectorAll('.train-more,.phase-fold').forEach(d=>d.open=true);for(let i=0;i<40;i++){const b=document.querySelector('.exc-fold[aria-expanded=false]');if(!b)break;b.click();await new Promise(r=>setTimeout(r,30));}}"); await page.locator("#ex-bike").get_by_role("button",name="Start cardio",exact=True).click()
     await page.wait_for_function("async()=> (await RWDB.get('kv','active'))?.interval?.exercise==='bike'")
     underway=await read()
     assert [s["uid"] for s in underway[0]["exercises"]]==["earlier-bike","elliptical","bike","row"]
@@ -392,7 +396,7 @@ async def next_saved_movement_readback(browser):
     await page.goto(BASE+"/#coach")
     await seed("later-after-split-interval")
     await page.goto(BASE+"/#train")
-    await page.get_by_role("button",name="Guided Coach",exact=True).click()
+    await page.wait_for_function("()=>{const d=document.querySelector('.train-more');if(d)d.open=true;return !!d}"); await page.get_by_role("button",name="Guided Coach options",exact=True).click()
     await page.locator("#guideSpoken").uncheck()
     await page.locator("#guideEffort").uncheck()
     await page.locator("#guideStart").click()
@@ -410,6 +414,7 @@ async def next_saved_movement_readback(browser):
 async def resume_saved_workout_readback(browser):
     """Resume means one verified existing workout, never a new session."""
     ctx=await browser.new_context(viewport={"width":390,"height":844},is_mobile=True,has_touch=True,service_workers="block")
+    await ctx.add_init_script(UNFOLD)
     requests=[]
     async def no_provider(r):
         if not r.request.url.startswith(BASE+"/"):
@@ -599,7 +604,7 @@ async def resume_saved_workout_readback(browser):
         await page.reload()
         await expect(page.locator("#timer")).to_be_visible()
     prefs=lambda:page.evaluate("async()=>(await RWDB.get('kv','state')).settings")
-    start_guided=page.get_by_role("button",name="Guided Coach",exact=True)
+    start_guided=page.get_by_role("button",name="Guided Coach options",exact=True)
     resume_guided=page.get_by_role("button",name="Resume Guided Coach",exact=True)
     end_guided=page.get_by_role("button",name="End guidance",exact=True)
     async def deliberately_start():
@@ -690,6 +695,7 @@ async def resume_saved_workout_readback(browser):
 async def wake_after_reopening_manual_guidance(browser, invalid=None, *, keep_open=False, spoken=False):
     """Physical-style installed wake restores only a previously opted-in, exact Train workout."""
     ctx=await browser.new_context(viewport={"width":390,"height":844},is_mobile=True,has_touch=True,service_workers="block")
+    await ctx.add_init_script(UNFOLD)
     outside=[]
     async def local(r):
         if not r.request.url.startswith(BASE+"/") or r.request.method!="GET":
@@ -721,7 +727,7 @@ async def wake_after_reopening_manual_guidance(browser, invalid=None, *, keep_op
           target:{sets:2,reps:'8',rest:60},sets:[{id:'bench-a',t:'n',done:false},{id:'bench-b',t:'n',done:false}]}]});
     }""",spoken)
     await page.reload()
-    await page.get_by_role("button",name="Guided Coach",exact=True).click()
+    await page.wait_for_function("()=>{const d=document.querySelector('.train-more');if(d)d.open=true;return !!d}"); await page.get_by_role("button",name="Guided Coach options",exact=True).click()
     await page.locator("#guideSpoken").set_checked(spoken)
     if keep_open and spoken:
         preferred=page.get_by_role("checkbox",name="Use Hey Coach for lifting set check-ins",exact=True)
@@ -820,7 +826,7 @@ async def wake_after_reopening_manual_guidance(browser, invalid=None, *, keep_op
         assert after[0]["restSource"]["set"]=="bench-a"
         if keep_open:
             assert not await page.evaluate("()=>reopenedWakePackets.some(m=>m.type==='appleMusic')")
-            await page.locator("#thumbbar").get_by_role("button",name="Coach",exact=True).click()
+            await page.locator("#thumbbar").get_by_role("button",name="Talk to Coach",exact=True).click()
             await expect(page.locator("#liveCoachAudio")).to_have_count(1)
             assert after==await saved()
     assert await page.evaluate("()=>reopenedWakePackets.filter(m=>m.type==='appleMusic').every(m=>m.action==='status')")
@@ -833,6 +839,7 @@ async def main():
     async with async_playwright() as p:
         browser = await p.chromium.launch(executable_path=os.environ.get("REPWRIGHT_CHROMIUM"))
         ctx = await browser.new_context(viewport={"width":390,"height":844}, is_mobile=True, has_touch=True, locale="en-US", timezone_id="UTC")
+        await ctx.add_init_script(UNFOLD)
         sent = []
         async def route(r):
             if not r.request.url.startswith(BASE+"/"):
@@ -1042,7 +1049,7 @@ async def main():
         }""")
         await page.reload()
         await ask("Next scheduled workout", "Your program is paused")
-        await page.goto(BASE+"/#settings")
+        await page.goto(BASE+"/#settings/all")
         await page.get_by_label("Allow AI features to send the needed data to OpenAI").check()
         await page.goto(BASE+"/#coach")
         # Old saves marked only the assistant. Both turns must remain on this device.

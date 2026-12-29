@@ -15,7 +15,7 @@ async def main():
 
         # The AI prompt carries the user's chosen coach name; default stays "BeyondRep Coach".
         assert "You are BeyondRep Coach" in await page.evaluate("() => coachSystem()")
-        await page.goto(BASE + "/#settings"); await page.wait_for_timeout(300)
+        await page.goto(BASE + "/#settings/all"); await page.wait_for_timeout(300)
         await page.locator("#coachNameSetting").fill("Marcus"); await page.locator("#coachNameSetting").dispatch_event("change")
         prompt = await page.evaluate("() => coachSystem()")
         assert prompt.startswith("You are Marcus, the user's BeyondRep coach"), prompt[:120]

@@ -47,7 +47,7 @@ async def scoped_confirmation_does_not_overhear(browser, mode):
           target:{sets:1,reps:'8',rest:30},sets:[{id:'first',t:'n',done:false,w:'',r:'',u:'lb'}]}]});
     }""",mode)
     await page.reload()
-    await page.get_by_role("button",name="Guided Coach",exact=True).click()
+    await page.wait_for_function("()=>{const d=document.querySelector('.train-more');if(d)d.open=true;return !!d}"); await page.get_by_role("button",name="Guided Coach options",exact=True).click()
     await page.locator("#guideSpoken").check()
     await page.locator("#guideStart").click()
     status=page.locator("#guidedStatus")
@@ -160,7 +160,7 @@ async def main():
         await page.get_by_role("button", name="Add exercise", exact=True).click()
         await page.locator("#pickSafe").uncheck(); await page.locator("#pickQ").fill("Barbell bench press")
         await page.locator('#pickList [data-pick="barbell-bench-press"]').first.click(); await page.wait_for_timeout(300)
-        await page.get_by_role("button", name="Guided Coach", exact=True).click()
+        await page.wait_for_function("()=>{const d=document.querySelector('.train-more');if(d)d.open=true;return !!d}"); await page.get_by_role("button",name="Guided Coach options",exact=True).click()
         if await page.locator("#guideStart").count(): await page.locator("#guideStart").click()
         if await page.locator("#liveCoachText").count() == 0:
             await page.get_by_role("button", name="Talk to Coach").first.click()

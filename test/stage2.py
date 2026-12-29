@@ -38,7 +38,7 @@ async def main():
         sh=await pg.inner_text("#sheet"); print(" travel:", sh.replace("\n"," | ")[:400]); ok("Hotel" in sh, "travel version proposed")
         await pg.evaluate("()=>document.getElementById('sheet')?.remove()")
         # pause & return
-        await pg.click("[data-act=cancelW]"); await pg.click("#sheet [data-act=discardActive]"); await pg.wait_for_timeout(200)
+        await pg.click(".train-more>summary"); await pg.click("[data-act=cancelW]"); await pg.click("#sheet [data-act=discardActive]"); await pg.wait_for_timeout(200)
         await pg.goto(URL+"#pause"); await pg.fill("#pauseWhy","Travel"); await pg.click("[data-act=pauseStart]"); await pg.wait_for_timeout(300)
         ok("PROGRAM PAUSED" in await pg.inner_text("main"), "home shows paused state")
         await pg.goto(URL+"#pause"); await pg.wait_for_timeout(200); ok("Return week" in await pg.inner_text("main"), "return screen offers editable week")

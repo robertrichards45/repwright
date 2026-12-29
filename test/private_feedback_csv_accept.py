@@ -24,7 +24,7 @@ async def main():
         errors=[]
         page.on("download",lambda d:downloads.append(d))
         page.on("pageerror",lambda e:errors.append(str(e)))
-        await page.goto(BASE+"/#progress")
+        await page.goto(BASE+"/#settings/data")
         await page.get_by_role("button",name="Private notes (CSV)",exact=True).wait_for()
         await page.evaluate("""async () => {
           const t=Date.now()-120000;

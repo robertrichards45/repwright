@@ -166,7 +166,7 @@ async def main():
         await ask("How long has my workout been running?", re.compile(r"It’s been \d+:\d+ since this workout started, including rest"))
         assert await page.evaluate("async()=>RWDB.get('kv','active')")==before and sent==[]
         await ctx.set_offline(False)
-        await page.goto(BASE+"/#settings")
+        await page.goto(BASE+"/#settings/all")
         await page.get_by_label("Allow AI features to send the needed data to OpenAI").check()
         await page.wait_for_function("async()=> (await RWDB.get('kv','state'))?.settings?.aiConsent===true")
         await page.evaluate("""async()=>{
@@ -194,7 +194,7 @@ async def main():
         await page.goto(BASE+"/#train")
         launch=page.get_by_role("button",name="Talk to Coach",exact=True).first
         if not await launch.is_visible():
-            await page.locator("summary").get_by_text("Workout audio",exact=True).click()
+            await page.wait_for_function("()=>{const d=document.querySelector('.train-more');if(d)d.open=true;return !!d}")
         await launch.click()
         field=page.locator("#liveCoachText")
         await field.fill(combined)

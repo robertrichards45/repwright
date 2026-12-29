@@ -88,7 +88,7 @@ async def scenario(pw,width):
         await RWDB.put('meals',localDay,[{id:'mixed-food-source',name:'Mixed route Turkey wrap',cal:360,protein:24,fat:0,src:'manual'}]);
       }
     }""",width==390)
-    await page.goto(BASE+"/#settings")
+    await page.goto(BASE+"/#settings/all")
     await page.reload()
     auto=page.get_by_label("Automatically request AI workout reviews")
     await expect(auto).to_be_checked()
@@ -114,7 +114,7 @@ async def scenario(pw,width):
         assert not any(z.get("done") for e in started["exercises"] for z in e["sets"])
     else:
         await page.goto(BASE+"/#train")
-        await page.get_by_role("button",name="Guided Coach",exact=True).click()
+        await page.wait_for_function("()=>{const d=document.querySelector('.train-more');if(d)d.open=true;return !!d}"); await page.get_by_role("button",name="Guided Coach options",exact=True).click()
         await page.locator("#guideSpoken").uncheck()
         await page.locator("#guideEffort").check()
         await page.locator("#guideEachSetFeedback").check()
@@ -485,7 +485,7 @@ async def scenario(pw,width):
         await expect(food_row).to_contain_text("Lunch · 1 saved portion")
         await expect(food_row).to_contain_text("Carbs not recorded")
         assert expected_note not in await page.locator("main").inner_text()
-        await page.get_by_role("button",name="Manual entry",exact=True).first.click()
+        await page.wait_for_function("()=>{const d=document.querySelector('.fuel-more');if(d)d.open=true;return !!d}"); await page.get_by_role("button",name="Manual entry",exact=True).first.click()
         for field,value in {"name":"Mixed journal yogurt","cal":"120","protein":"11","carbs":"8","fat":"0"}.items():
             await page.locator("#mf_"+field).fill(value)
         await page.locator('[data-act="saveManual"]').click()
@@ -516,9 +516,9 @@ async def scenario(pw,width):
             }""",workout_id)
             await page.goto(BASE+"/#train")
             await page.reload()
-            start_guide=page.get_by_role("button",name="Guided Coach",exact=True)
+            start_guide=page.get_by_role("button",name="Guided Coach options",exact=True)
             end_guide=page.get_by_role("button",name="End guidance",exact=True)
-            await expect(start_guide.or_(end_guide)).to_be_visible()
+            await page.wait_for_function("()=>{const d=document.querySelector('.train-more');if(d)d.open=true;return !!d}"); await expect(start_guide.or_(end_guide)).to_be_visible()
             if await start_guide.is_visible():
                 await start_guide.click()
                 await page.locator("#guideSpoken").uncheck()
@@ -604,7 +604,7 @@ async def paired_private_feedback_handoff(browser):
         ]});
     }""")
     await page.reload()
-    await page.get_by_role("button",name="Guided Coach",exact=True).click()
+    await page.wait_for_function("()=>{const d=document.querySelector('.train-more');if(d)d.open=true;return !!d}"); await page.get_by_role("button",name="Guided Coach options",exact=True).click()
     await page.get_by_label("Speak workout cues",exact=True).uncheck()
     await page.get_by_role("button",name="Start guided workout",exact=True).click()
     status=page.locator("#guidedStatus")
@@ -714,7 +714,7 @@ async def natural_mixed_workout_finishes_in_history(browser, skip_cooldown=False
         ]});
     }""",spoken)
     await page.reload()
-    await page.get_by_role("button",name="Guided Coach",exact=True).click()
+    await page.wait_for_function("()=>{const d=document.querySelector('.train-more');if(d)d.open=true;return !!d}"); await page.get_by_role("button",name="Guided Coach options",exact=True).click()
     await page.get_by_label("Speak workout cues",exact=True).set_checked(spoken)
     await page.get_by_label("Ask how each completed exercise felt",exact=True).uncheck()
     await page.get_by_label("Ask for my heart rate during cardio",exact=True).uncheck()

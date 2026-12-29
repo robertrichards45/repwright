@@ -20,7 +20,7 @@ async def main():
         await ctx.route("**/*",mock)
         page=await ctx.new_page(); errors=[]
         page.on("pageerror",lambda e:errors.append(str(e)))
-        await page.goto(BASE+"/#settings")
+        await page.goto(BASE+"/#settings/all")
         consent=page.get_by_label("Allow AI features to send the needed data to OpenAI")
         await consent.check()
         await page.wait_for_function("""async()=> (await RWDB.get('kv','state'))?.settings?.aiConsent===true""")

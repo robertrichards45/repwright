@@ -86,7 +86,7 @@ async def main():
         label = {"high": "High-carb day", "medium": "Medium-carb day", "low": "Low-carb day"}[today]
         await expect(page.locator(".fuel-day-type")).to_contain_text(label)
         want = stored["plan"]["carbCycle"]["types"][today]
-        await expect(page.locator(".fuel-budget")).to_contain_text(f"{want['cal']:,}")
+        await expect(page.locator(".fuel-eaten")).to_contain_text(f"{want['cal']:,}")
         await expect(page.locator(".fuel-metric", has_text="Carbs")).to_contain_text(f"Goal {want['carbs']} g")
         await expect(page.locator(".fuel-goal-prompt")).to_have_count(0)
         print(f"  ok carb cycling saved with the goals; today ({today}) shows {want['cal']} kcal and {want['carbs']} g carbs")
