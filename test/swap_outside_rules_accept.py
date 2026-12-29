@@ -32,6 +32,8 @@ async def main():
         box = sh.locator("#pickSafe")
         if await box.count() and await box.is_checked(): await box.uncheck()
         await sh.locator("[data-pick]").filter(has_text=re.compile("^Chest-supported dumbbell shrug", re.I)).first.click()
+        # The builder's picker stays open to add several at once (owner request 2026-12-29); Done closes it.
+        if await sh.locator("#pickDone").count(): await sh.locator("#pickDone").click()
         await page.get_by_role("button", name="Save and start").click()
         await page.wait_for_function("()=>location.hash.startsWith('#train')", timeout=8000); await page.wait_for_timeout(600)
 

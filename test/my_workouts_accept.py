@@ -15,6 +15,8 @@ async def add_exercise(page, query, name, exid):
     box = sh.locator("#pickSafe")
     if await box.count() and await box.is_checked(): await box.uncheck()
     await sh.locator(f'[data-pick="{exid}"]').click()
+    # The picker stays open to add several at once (owner request 2026-12-29); Done closes it.
+    await sh.locator("#pickDone").click()
     await expect(page.locator(".myw-ex-name", has_text=name)).to_be_visible()
 
 async def main():
