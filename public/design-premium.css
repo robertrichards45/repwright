@@ -978,8 +978,8 @@ html body #view .next-time .li > .btn{align-self:flex-start;min-height:44px}
 .fuel-meal-new{margin-top:8px}
 
 /* My workouts (build your own workout) */
-.my-workouts .myw-item{gap:10px;align-items:center}
-.my-workouts .myw-open{display:flex;flex-direction:column;gap:2px;min-width:0;color:inherit;text-decoration:none;min-height:44px;justify-content:center}
+:is(.my-workouts,.finished-workouts) .myw-item{gap:10px;align-items:center}
+:is(.my-workouts,.finished-workouts) .myw-open{display:flex;flex-direction:column;gap:2px;min-width:0;color:inherit;text-decoration:none;min-height:44px;justify-content:center}
 .my-workouts .myw-names{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .myw-builder .myw-ex-name{font-size:calc(17px * var(--ts,1));margin:0;min-width:0;overflow-wrap:anywhere}
 .myw-builder .myw-set{gap:8px;align-items:center;flex-wrap:nowrap}
@@ -1015,6 +1015,10 @@ html body #view .next-time .li > .btn{align-self:flex-start;min-height:44px}
 .fuel-meal-toggle:focus-visible{outline:2px solid currentColor;outline-offset:2px}
 .fuel-meal>[hidden]{display:none}
 
+/* My workouts: an unsaved workout kept on the device; what each save does. The warm-up folds once sets are logged. */
+.myw-resume{border-left:3px solid var(--accent,#c8a24a)}
+.myw-save-help{margin:0}
+.phase-folded>summary{cursor:pointer;padding:6px 2px;list-style-position:inside}
 /* Meal plans: daily targets, carb-cycling week, portions; Nutrition's "no goal yet" prompt and today's carb day. */
 .mp-cycle{width:100%;border-collapse:collapse;font-size:.85rem}
 .mp-cycle th,.mp-cycle td{padding:4px 6px;border-top:1px solid var(--line,rgba(127,127,127,.25));text-align:left}
@@ -1031,3 +1035,11 @@ html body #view .next-time .li > .btn{align-self:flex-start;min-height:44px}
 
 /* Meal reminders on Nutrition: one row per time. */
 .meal-rem-row{align-items:flex-end;gap:8px}.meal-rem-row .f{flex:1;margin:0}
+/* Building a workout with less scrolling: Add and Save pinned; the picker shows what's been added. */
+.myw-bar{gap:8px;z-index:5}.myw-bar>.btn{flex:1 1 auto}
+.pick-multi-head{align-items:center}.pick-multi-head h3{margin:0}
+#pickList .li.picked{opacity:.75}.pick-added{margin-left:6px}
+
+/* Edit on saved and finished workouts; the finished-workout editor. */
+.myw-item-actions{flex:none;gap:6px;flex-wrap:nowrap}
+.sess-edit .sess-set-n{flex:none;min-width:28px;text-align:center;font-weight:600}

@@ -2346,7 +2346,7 @@ function render() {
     if(cardioCompletion&&!ownsCardioCompletion(cardioCompletion,ACTIVE))cardioCompletion=null;
   }
   if (appLoaded && !ACTIVE) guide.pruneSetFeedbackDrafts?.();
-  const r = route(); const tabMap = {fitnesstests:"train",body:"progress", pause:"more", owner:"more", share:"more", train:"train", history:"progress", session:"progress", checkin:"progress", verdict:"progress", photos:"progress", review:"progress", plan:"train", planstudio:"train", planimport:"train", build:"train", myworkout:"workouts", myplan:"train", balance:"train", edit:"train", camera:"train", tools:"train"};
+  const r = route(); const tabMap = {fitnesstests:"train",body:"progress", pause:"more", owner:"more", share:"more", train:"train", history:"progress", session:"progress", checkin:"progress", verdict:"progress", photos:"progress", review:"progress", plan:"train", planstudio:"train", planimport:"train", build:"train", myworkout:"workouts", editworkout:"progress", myplan:"train", balance:"train", edit:"train", camera:"train", tools:"train"};
   const TABS = tabList();
   // The open screen's own tab, else the tab of the area it belongs to, else More. Coach opens from anywhere, so without its own tab none claims it.
   const onBar = key => TABS.some(t => t[0] === key);
@@ -2493,8 +2493,9 @@ function nativeMealReminderResult(requestId, ms = 8000) {
 window.addEventListener("rw-native-result", e => {
   if (e.detail?.op !== "mealReminders.schedule") return;
   mealReminderStatus = e.detail;
-  if (!e.detail.ok) lastNativeMealReminders = "";
-  if (route() === "fuel") render();
+  // A refusal (notifications off) isn't sent again from here: this redraw syncs too, so it would repeat forever. Save
+  // sends again, and so does coming back to the app, for example from iPhone Settings.
+  if (route() === "fuel" && !viewHasUnsavedInput()) render();
 });
 // The shared save for the Nutrition card and Coach: cleaned, saved, read back, then sent to the phone.
 async function saveMealReminders(next) {
@@ -3195,7 +3196,7 @@ VIEWS.today = () => {
   </section>`;
   const micTxt = S.settings.coachMicMuted ? "Microphone muted" : S.settings.guideQuiet ? "Quiet workout" : guide.enabled() ? "Listens briefly after a question or check-in" : "Mic only on when you talk";
   if (imp && !SESS.length && !ACTIVE && !S.pause) return `<div class="today-dashboard">
-    ${renderOwnerLaunchBanner()}${dash}
+    ${renderOwnerLaunchBanner()}${mywResumeCard()}${dash}
     <div class="today-primary">${imp}${setupChecklistHtml}<section class="fp-coach today-first-coach today-photo-surface"${photo("recovery")}>
       <button class="fp-btn pri" data-act="liveCoach">${ic("mic",18)} Talk to ${esc(cname)}</button>
       <span class="small mute">${micTxt}</span>
@@ -3212,7 +3213,7 @@ VIEWS.today = () => {
     <div class="today-coach-actions"><button class="fp-btn pri" data-act="liveCoach">${ic("mic",18)} Talk to ${esc(cname)}</button><a class="fp-btn ghost" href="#coach">Chat with ${esc(cname)}</a></div>
     ${!ACTIVE&&!S.pause&&window.RWProactive?(()=>{const b=RWProactive.dailyBriefing({state:S,program:p,sessions:SESS,active:ACTIVE,nextPlanned:nx,missed,reminders:workoutReminders,now:+now});const pro=window.RWCoachIntelligence?.evaluateProactiveCoaching?.({program:p,sessions:SESS,foodByDay:typeof FOOD==="object"&&FOOD?FOOD:{},targets:typeof setTargets==="function"?setTargets():{},waterState:typeof WATER!=="undefined"?WATER:null,missedWorkouts:missed||[],recommendations:Array.isArray(S?.coachDecisions)?S.coachDecisions:[],todayYmd:ymd(),now:+now});const nudge=pro?.topOpportunity?` ${pro.topOpportunity.message}`:"";return `<a class="today-coach-line" href="#coachcenter" aria-label="Coach insights: ${esc(b.summary + nudge)}"><span>${esc(b.summary + nudge)}</span>${ic("chev",16)}</a>`;})():""}
   </section>`;
-  return `<div class="today-dashboard">${renderOwnerLaunchBanner()}${dash}
+  return `<div class="today-dashboard">${renderOwnerLaunchBanner()}${mywResumeCard()}${dash}
   <div class="today-primary">
     ${imp && !ACTIVE && !S.pause ? imp : work}
     ${ACTIVE ? "" : missedHtml}
@@ -3889,8 +3890,8 @@ VIEWS.edit = () => {
     ${window.RWWorkoutPhases?.exercisePhaseRoutineFields&&plannedLiftPhaseAllowed(it)?`<details><summary>Optional lift steps</summary><div class="row wrap">
       ${["warmup","cooldown"].map(phase=>{const rows=RWWorkoutPhases.exercisePhaseRoutine(it,phase);return `<button class="btn sm" data-act="edLiftPhase" data-i="${i}" data-phase="${phase}">${rows?"Edit":"Add"} lift ${liftPhaseLabel(phase)} steps</button>`;}).join("")}</div></details>`:""}</div>`;
   }).join("")}
-  <div class="row"><button class="btn" data-act="edAdd">${ic("plus",18)} Add exercise</button><button class="btn" data-premium="saveBlock">Save a workout block</button><button class="btn" data-premium="insertBlock">Insert a workout block</button><button class="btn" data-premium="editBalance">Preview balance</button></div>
-  <div class="row sticky-actions"><button class="btn pri" data-act="edSave">Save changes</button><a class="btn ghost" href="${editBuf.today ? "#today" : "#plan"}" data-act="edCancel">Cancel</a></div>
+  <div class="row"><button class="btn" data-premium="saveBlock">Save a workout block</button><button class="btn" data-premium="insertBlock">Insert a workout block</button><button class="btn" data-premium="editBalance">Preview balance</button></div>
+  <div class="row sticky-actions"><button class="btn" data-act="edAdd" aria-label="Add exercise">${ic("plus",18)} Add</button><button class="btn pri" data-act="edSave">Save changes</button><a class="btn ghost" href="${editBuf.today ? "#today" : "#plan"}" data-act="edCancel">Cancel</a></div>
   <div class="row"><button class="btn" data-act="edDup">Duplicate this day</button></div></div>`;
 };
 // Individual planned sets in the day editor. Edits go to a per-item draft and are validated by the shared
@@ -5696,7 +5697,33 @@ VIEWS.train = () => {
   ${progression.map(({exercise,evidence,step,proposed}) => `<p><b>${esc(exercise.name)}</b> · ${step
     ? `Consider adding ${step} ${evidence[0].unit} — your saved weight jump — to reach ${proposed} ${evidence[0].unit}.`
     : "Consider the smallest load increase your equipment allows."} You reached at least ${evidence[0].ceiling} reps in every working set at ${evidence[0].weight} ${evidence[0].unit}, at RPE 7 or below, on ${evidence.map(x=>esc(fmtDate(x.date))).join(" and ")}. If technique, comfort or recovery changed, repeat the current load.</p>`).join("")}<p class="small mute">Use your next two sessions to check whether the new load still fits the plan. If several lifts keep outgrowing their targets, use Program Review before changing the whole routine.</p><a class="btn sm" href="#review">Program review</a></details>` : ""}
-  ${phaseCard("warmup")}
+  ${(()=>{
+    // The suggested warm-up is optional and can be closed like a meal. In a workout the athlete built (My workouts,
+    // blank, repeated) it isn't put in front of them: one closed line of ideas, or nothing if they turn that off; their
+    // own warm-up sets and exercises are what they planned (owner, 2026-12-29). Once a working set is logged it folds
+    // away too, so it doesn't sit above the sets for the rest of the session (tester feedback).
+    const card=phaseCard("warmup"); if(!card)return "";
+    // Opening or closing it in a plan workout is remembered, like a meal in the food journal.
+    if(!window.__rwWarmupToggle){window.__rwWarmupToggle=true;document.addEventListener("toggle",e=>{
+      const d=e.target;
+      if(!d?.matches?.('[data-phase-folded="warmup"]')||!ACTIVE||!S?.settings)return;
+      // In a workout they built, opening the ideas is engaging with them: they stay open for this workout.
+      if(!ACTIVE.programId){try{sessionStorage.setItem("br-warmup-open-"+ACTIVE.id,d.open?"1":"0");}catch{}return;}
+      const going=ACTIVE.exercises.some(x=>(x.sets||[]).some(z=>z.done&&z.t!=="w"));
+      if(!going&&S.settings.warmupCardClosed!==!d.open){S.settings.warmupCardClosed=!d.open;void saveState();}
+    },true);}
+    const done=/phase-done/.test(card), own=!A.programId;
+    const stored=k=>{try{return sessionStorage.getItem(k);}catch{return null;}};
+    // Engaged: they chose a warm-up activity, started its timer, have a warm-up note, or opened it in this workout.
+    const engaged=done||!!A.phaseActivities?.warmup||!!A.warmupNote||A.phaseTimer?.phase==="warmup"||
+      stored("br-warmup-open-"+A.id)==="1"||stored("br-phase-options-warmup")==="1";
+    if(own&&!engaged&&S.settings.ownWorkoutWarmup===false)return "";
+    const underway=A.exercises.some(e=>(e.sets||[]).some(z=>z.done&&z.t!=="w"));
+    const closed=own?(!engaged||underway&&!A.phaseTimer):(underway&&A.phaseTimer?.phase!=="warmup"||S.settings.warmupCardClosed===true);
+    const label=own&&!done&&!engaged?"Warm-up ideas (optional)":`Warm-up${done?" · done":" (optional)"}`;
+    return `<details class="phase-folded" data-phase-folded="warmup" ${closed?"":"open"}><summary class="small">${label}</summary>${card}
+      ${own&&!done&&!engaged?'<p class="small"><button type="button" class="btn sm ghost" data-act="ownWarmupOff">Don’t suggest warm-ups in my own workouts</button></p>':""}</details>`;
+  })()}
   ${guidedExerciseRampCard(A)}
   ${A.exercises.map((e, ei) => exCard(e, ei)).join("")}
   <button class="btn train-add" data-act="addEx">${ic("plus",18)} Add exercise</button>
@@ -11777,7 +11804,7 @@ async function finishWorkout(expected,{spokenRecap=false,mayPresent=captureWorko
   ${workoutReviewHtml(sess)}
   <p class="small" style="margin:8px 0 0"><button class="btn sm ghost" data-act="reportProblem" data-screen="recap" data-cat="data">Report a problem with this recap</button></p>
   ${swaps.length && swapPlan ? `<div class="card stack" style="margin-top:12px"><b>You swapped exercises today.</b><p class="small mute" style="margin:0">Your saved routine is unchanged. Apply any swap permanently?</p>${swaps.map((s, i) => `<label class="radio"><input type="checkbox" data-swap="${i}"> ${esc(exOf(s.from).n)} → ${esc(exOf(s.to).n)} (all phases, ${DOWL[A.dow]})</label>`).join("")}<button class="btn" id="applySwaps">Apply selected</button></div>` : ""}
-  <div class="row" style="margin-top:12px"><button class="btn pri" data-act="close">Done</button><button class="btn" data-act="copyText" data-id="${esc(sess.id)}">Share workout</button><a class="btn" href="#session/${sess.id}" data-act="close">View session</a></div>`);
+  <div class="row" style="margin-top:12px"><button class="btn pri" data-act="close">Done</button><button class="btn" data-act="copyText" data-id="${esc(sess.id)}">Share workout</button><a class="btn" href="#session/${sess.id}" data-act="close">View session</a><a class="btn" href="#editworkout/${sess.id}" data-act="close">Edit workout</a></div>`);
   bindOverallWorkoutFeedback(recap,sess,{spokenRecap,recordSpeechIssued});
   const apply=$("#applySwaps",recap);
   if(apply)apply.onclick=async()=>{
@@ -11816,8 +11843,11 @@ async function finishWorkout(expected,{spokenRecap=false,mayPresent=captureWorko
   };
   return completePresentation();
 }
-function pickExercise(title, {pattern = null, exclude = [], profile = trainingProfile(), replacement = null, detail = ""} = {}, cb) {
-  sheet(`<h3>${esc(title)}</h3><input type="search" id="pickQ" placeholder="Search ${EX.length} exercises" style="margin:10px 0" autocomplete="off">${replacement ?
+// multi: the picker stays open so several exercises can be added in one go (owner, 2026-12-29: building a workout
+// meant scrolling back down after every exercise); each pick is added at once and Done closes it.
+function pickExercise(title, {pattern = null, exclude = [], profile = trainingProfile(), replacement = null, detail = "", multi = false, onDone = null} = {}, cb) {
+  const added = [];
+  sheet(`${multi ? `<div class="row between pick-multi-head"><h3>${esc(title)}</h3><button type="button" class="btn pri sm" id="pickDone">Done</button></div><p class="small mute" id="pickAdded" role="status">Tap each exercise to add it. Add as many as you like.</p>` : `<h3>${esc(title)}</h3>`}<input type="search" id="pickQ" placeholder="Search ${EX.length} exercises" style="margin:10px 0" autocomplete="off">${replacement ?
     `<p class="small mute">${esc(detail||"Shows alternatives that fit your equipment and activity choices.")}</p><div class="checks" style="margin-bottom:8px"><label><input type="checkbox" id="pickOutside"> Also show exercises outside my avoidance rules</label></div>` : '<div class="checks" style="margin-bottom:8px"><label><input type="checkbox" id="pickSafe" checked> Only my equipment & avoidance rules</label></div>'}<div class="list" id="pickList"></div>`);
   const safeBox = $("#pickSafe"), outsideBox = $("#pickOutside");
   const hardRules = profile.activityRules.filter(rule=>rule.onlyActivities || rule.excludedActivities.length);
@@ -11845,8 +11875,14 @@ function pickExercise(title, {pattern = null, exclude = [], profile = trainingPr
       const exercise = {id:"c-"+slug(name)+"-"+uid().slice(0,4), n:name, m:"custom", s:"", e:"", p:pattern || "", r:null, f:"", custom:true};
       registerEx(exercise); S.customEx.push(exercise); saveState(); id = exercise.id;
     } else if (!id || !matches(exOf(id))) return;
-    closeSheet(); cb(id);
+    if (!multi) { closeSheet(); cb(id); return; }
+    cb(id); added.push(id);
+    picked.classList.add("picked");
+    if (!picked.querySelector(".pick-added")) picked.insertAdjacentHTML("beforeend", '<span class="tag ok pick-added">Added</span>');
+    const status = $("#pickAdded"); if (status) status.textContent = `Added ${added.length}: ${added.map(x => exOf(x).n).slice(-3).join(", ")}${added.length > 3 ? "…" : ""}. Tap more, or Done.`;
+    const done = $("#pickDone"); if (done) done.textContent = `Done (${added.length})`;
   });
+  if (multi) $("#pickDone").onclick = () => { closeSheet(); onDone?.(added); };
 }
 
 /* ================= PROGRESS / HISTORY / CHECK-IN / VERDICT ================= */
@@ -12212,16 +12248,28 @@ function mywUsedLabel(w){
   const days=Math.floor((Date.now()-w.lastUsed)/864e5);
   return days<=0?"Done today":days===1?"Done yesterday":`Done ${fmtDate(w.lastUsed)}`;
 }
-function myWorkoutsSection(){
+// Edit is its own button: a tester couldn't tell that tapping the name opens the editor (2026-12-29). While a workout
+// is in progress the list stays, without Start.
+function myWorkoutsSection({canStart=true}={}){
   if(!window.RWMyWorkouts)return "";
   const list=mywList();
   return `<section class="card my-workouts stack" aria-labelledby="mywHead">
     <div class="row between"><h2 id="mywHead">Saved workouts</h2><a class="btn sm pri" href="#myworkout/new">${ic("plus",16)} New workout</a></div>
     ${list.length?`<div class="list myw-list">${list.map(w=>`<div class="li myw-item">
-      <a class="grow myw-open" href="#myworkout/${esc(w.id)}" aria-label="Edit ${esc(w.name)}"><b>${esc(w.name)}</b><span class="small mute">${esc(RWMyWorkouts.summary(w))} · ${esc(mywUsedLabel(w))}</span>
+      <a class="grow myw-open" href="#myworkout/${esc(w.id)}" aria-label="Open ${esc(w.name)}"><b>${esc(w.name)}</b><span class="small mute">${esc(RWMyWorkouts.summary(w))} · ${esc(mywUsedLabel(w))}</span>
       <span class="small mute myw-names">${esc(w.exercises.slice(0,4).map(e=>exOf(e.exId).n).join(", "))}${w.exercises.length>4?"…":""}</span></a>
-      <button class="btn sm pri" data-act="myWorkoutStart" data-id="${esc(w.id)}" aria-label="Start ${esc(w.name)}">Start</button></div>`).join("")}</div>`
+      <div class="row myw-item-actions"><a class="btn sm" href="#myworkout/${esc(w.id)}" aria-label="Edit ${esc(w.name)}">Edit</a>${canStart?`<button class="btn sm pri" data-act="myWorkoutStart" data-id="${esc(w.id)}" aria-label="Start ${esc(w.name)}">Start</button>`:""}</div></div>`).join("")}</div>`
     :`<p class="small mute" style="margin:0">Know what you want to do? Build your own workout once: pick the exercises, sets, reps and weights, then start it any time in one tap.</p>`}
+  </section>`;
+}
+// Workouts already done, on the same tab as the saved ones, each with View and Edit.
+function finishedWorkoutsSection(){
+  const list=[...SESS].sort((a,b)=>b.start-a.start).slice(0,3);
+  if(!list.length)return "";
+  return `<section class="card finished-workouts stack" aria-labelledby="finHead">
+    <div class="row between"><h2 id="finHead">Finished workouts</h2><a class="btn sm ghost" href="#history">See all</a></div>
+    <div class="list">${list.map(s=>`<div class="li myw-item"><a class="grow myw-open" href="#session/${esc(s.id)}" aria-label="View ${esc(s.name)}, ${esc(fmtDate(workoutCivilDate(s)))}"><b>${esc(s.name)}</b><span class="small mute">${esc(fmtDate(workoutCivilDate(s)))}${s.exercises?.length?` · ${s.exercises.length} exercise${s.exercises.length===1?"":"s"}`:""}</span></a>
+      <a class="btn sm" href="#editworkout/${esc(s.id)}" aria-label="Edit ${esc(s.name)}, ${esc(fmtDate(workoutCivilDate(s)))}">Edit</a></div>`).join("")}</div>
   </section>`;
 }
 async function saveMyWorkouts(change){
@@ -12238,6 +12286,9 @@ function mywWeight(row,units=S.settings.units){
   const n=Number(row.w);if(!Number.isFinite(n))return "";
   return String(Math.round((row.u==="kg"?n/KG:n*KG)*10)/10);
 }
+// A plank, wall sit or carry in the builder is typed in seconds (its box used to say "min"); only cardio is minutes.
+const mywHoldKind=x=>!["cardio","strength"].includes(kindOf(x));
+function mywHoldSeconds(value){const n=Number(/^\s*(\d{1,4})\s*s?\s*$/i.exec(String(value??""))?.[1]);return n>0&&n<=7200?n:null;}
 function myWorkoutDraft(w){
   const units=S.settings.units;
   return {id:uid(), name:w.name, start:Date.now(), swaps:[], fromMyWorkout:w.id, workoutNote:w.note||undefined,
@@ -12265,21 +12316,66 @@ async function startMyWorkout(id){
 }
 VIEWS.workouts = () => {
   if(!window.RWMyWorkouts)return `<div class="stack"><h1>Workouts</h1><p class="mute">Reload BeyondRep to see your workouts.</p></div>`;
-  if(ACTIVE)return `<div class="stack"><h1>Workouts</h1><div class="card stack"><p>A workout is in progress.</p><a class="btn pri" href="#train">Back to ${esc(ACTIVE.name||"your workout")}</a></div></div>`;
+  if(ACTIVE)return `<div class="stack"><h1>Workouts</h1><div class="card stack"><p>A workout is in progress.</p><a class="btn pri" href="#train">Back to ${esc(ACTIVE.name||"your workout")}</a></div>${myWorkoutsSection({canStart:false})}${finishedWorkoutsSection()}</div>`;
   return `<div class="stack train-ready workouts-view"><h1>Workouts</h1>
+    ${mywResumeCard()}
     ${myWorkoutsSection()}
+    ${finishedWorkoutsSection()}
     <div class="row train-tools"><button class="btn" data-act="startEmpty">${ic("plus",18)} Blank workout</button><button class="btn" data-act="todayWorkout">Workout for today</button>${SESS.length ? '<a class="btn" href="#history">Repeat a past session</a>' : ""}<a class="btn" href="#tools">${ic("calc",18)} Plates</a></div>
     <section class="card stack myw-plan-card"><h2>Your own plan</h2><p class="small mute" style="margin:0">Put your saved workouts on the days you train and repeat them for as many weeks as you like. No questionnaire, nothing chosen for you.</p>
       <div class="row wrap"><a class="btn ${mywList().length?"pri":""}" href="#myplan/new">Build my own plan</a><a class="btn ghost" href="#build">or let Coach build one</a></div></section>
   </div>`;
 };
-// Builder state lives here while the screen is open; Save writes it.
+// Builder state lives here while the screen is open; Save writes it. Unsaved work is also kept on the device, so
+// leaving for the Music app (where iOS may close BeyondRep) or a reload never loses it (tester report 2026-12-29:
+// "My workout that I was logging got wiped out and erased because I opened my music app to change a song").
 let mywDraft=null;
+const MYW_DRAFT_KEY="rw_myw_draft_v1";
+function mywStoreDraft(){
+  if(!mywDraft)return;
+  try{
+    // An unchanged workout keeps nothing, and never removes another workout's unsaved copy.
+    if(!mywDraft.dirty){if(mywStoredDraft()?.draft.key===mywDraft.key)localStorage.removeItem(MYW_DRAFT_KEY);return;}
+    localStorage.setItem(MYW_DRAFT_KEY,JSON.stringify({at:Date.now(),draft:mywDraft}));
+  }catch{}
+}
+function mywStoredDraft(){
+  try{
+    const v=JSON.parse(localStorage.getItem(MYW_DRAFT_KEY)||"null");
+    if(!v?.draft||typeof v.draft.key!=="string"||!Array.isArray(v.draft.exercises)||!(Date.now()-v.at<7*864e5))return null;
+    return v;
+  }catch{return null;}
+}
+function mywClearDraft(){try{localStorage.removeItem(MYW_DRAFT_KEY);}catch{}}
+let mywLeaveGuard=null, mywKeepT=0;
+// Logs a built workout as done today: from when building began (or the last hour), read back, undoable from History.
+async function mywLogDone(d, exercises){
+  const now=Date.now(), began=Number(d.startedAt)>now-12*36e5&&Number(d.startedAt)<now-60e3?Number(d.startedAt):now-36e5, start=new Date(began);
+  let session;
+  try{session=buildPastSession(pastDraft({name:d.name.trim(),date:ymd(start),time:`${pad(start.getHours())}:${pad(start.getMinutes())}`,durationSeconds:Math.round((now-began)/1000),workoutNote:d.note||"",exercises}));}
+  catch(error){return {ok:false,message:`That workout can’t be logged yet: ${error.message}`};}
+  const result=await RWDB.savePastWorkouts([session],samePastWorkout).catch(()=>null);
+  if(!result?.added?.length)return {ok:false,message:result?"A matching workout is already logged for today. Nothing was added.":"Couldn’t log it on this device. Try again."};
+  SESS.push(session);SESS.sort((a,b)=>b.start-a.start);
+  const stored=await RWDB.get("sessions",session.id).catch(()=>null);
+  if(JSON.stringify(stored)!==JSON.stringify(session))return {ok:false,message:"Couldn’t confirm the workout was logged. Check History."};
+  return {ok:true,id:session.id,message:`Logged ${session.name} as done today`,undo:{type:"coachHistoryRemove",id:session.id,after:JSON.stringify(stored)}};
+}
+// A workout being built when BeyondRep closed: shown on Today and Workouts until it's saved or discarded.
+function mywResumeCard(){
+  const v=mywStoredDraft(); if(!v||ACTIVE||route()==="myworkout")return "";
+  const d=v.draft, n=d.exercises.length, name=d.name.trim()||"Untitled workout";
+  return `<section class="card stack myw-resume" aria-label="Unsaved workout"><b>Unsaved workout: ${esc(name)}</b>
+    <p class="small mute" style="margin:0">${n} exercise${n===1?"":"s"} you were building, kept on this device.</p>
+    <div class="row wrap"><a class="btn pri sm" href="#myworkout/${esc(d.key||"new")}">Keep building</a><button type="button" class="btn sm ghost" data-act="mywDiscardDraft">Discard</button></div></section>`;
+}
 function mywLoadDraft(){
   const id=routeArg();
   if(mywDraft&&mywDraft.key===id)return mywDraft;
+  const kept=mywStoredDraft();
+  if(kept&&kept.draft.key===id){mywDraft={...kept.draft,dirty:true,restored:true};return mywDraft;}
   const saved=id&&id!=="new"?mywList().find(w=>w.id===id):null;
-  mywDraft={key:id, id:saved?.id||"", name:saved?.name||"", note:saved?.note||"", exercises:saved?JSON.parse(JSON.stringify(saved.exercises)):[], dirty:false};
+  mywDraft={key:id, id:saved?.id||"", name:saved?.name||"", note:saved?.note||"", exercises:saved?JSON.parse(JSON.stringify(saved.exercises)):[], dirty:false, startedAt:Date.now()};
   // Shown and edited in today's units; saved with that unit.
   for(const e of mywDraft.exercises)for(const r of e.rows){r.w=mywWeight(r);if(r.w)r.u=S.settings.units;else delete r.u;}
   if(id==="new"&&window.__mywSeed){Object.assign(mywDraft,window.__mywSeed);window.__mywSeed=null;}
@@ -12292,7 +12388,7 @@ VIEWS.myworkout = () => {
     <button type="button" class="btn sm myw-kind ${row.t==="w"?"warm":""}" data-wb="kind" aria-label="Set ${ri+1}: ${row.t==="w"?"warm-up set, tap for a working set":"working set, tap for a warm-up set"}">${row.t==="w"?"W":ri+1-d.exercises[ei].rows.slice(0,ri).filter(r=>r.t==="w").length}</button>
     ${kind==="strength"?`<span class="myw-field"><input inputmode="decimal" data-wb="w" value="${esc(row.w)}" placeholder="${esc(units)}" aria-label="Weight for set ${ri+1} of ${esc(exOf(d.exercises[ei].exId).n)}" autocomplete="off"></span>
     <span class="mute" aria-hidden="true">×</span>`:""}
-    <span class="myw-field"><input inputmode="numeric" data-wb="r" value="${esc(row.r)}" placeholder="${kind==="strength"?"reps":"min"}" aria-label="${kind==="strength"?"Reps":"Minutes"} for set ${ri+1} of ${esc(exOf(d.exercises[ei].exId).n)}" autocomplete="off"></span>
+    <span class="myw-field"><input inputmode="numeric" data-wb="r" value="${esc(row.r)}" placeholder="${kind==="strength"?"reps":kind==="cardio"?"min":"sec"}" aria-label="${kind==="strength"?"Reps":kind==="cardio"?"Minutes":"Seconds"} for set ${ri+1} of ${esc(exOf(d.exercises[ei].exId).n)}" autocomplete="off"></span>
     <button type="button" class="btn sm ghost myw-del" data-wb="delSet" aria-label="Remove set ${ri+1}" title="Remove set (or swipe it left)" ${d.exercises[ei].rows.length<2?"disabled":""}>${ic("trash",18)}</button></div>`;
   return `<div class="stack myw-builder">
     <a class="btn sm ghost" href="#workouts">${ic("chev",16)} Workouts</a>
@@ -12308,11 +12404,13 @@ VIEWS.myworkout = () => {
       <div class="row wrap"><button type="button" class="btn sm" data-wb="addSet">${ic("plus",14)} Add set</button>
         <label class="row myw-rest">Rest<select data-wb="rest" aria-label="Rest between sets for ${esc(x.n)}">${[0,30,45,60,90,120,150,180,240,300].map(v=>`<option value="${v}" ${Number(item.rest)===v?"selected":""}>${v?v<60?v+" s":(v%60?(v/60).toFixed(1):v/60)+" min":"Off"}</option>`).join("")}</select></label></div>
     </section>`;}).join("")}
-    <button type="button" class="btn myw-add" data-wb="addEx">${ic("plus",18)} Add exercises</button>
+    <div class="row sticky-actions myw-bar"><button type="button" class="btn myw-add" data-wb="addEx">${ic("plus",18)} Add exercises</button><button type="button" class="btn pri" data-wb="save">Save workout</button></div>
+    ${d.restored?'<p class="small myw-restored" role="status">Picked up where you left off. This workout isn’t saved yet.</p>':""}
     <div class="row wrap myw-actions">
-      <button type="button" class="btn pri" data-wb="save">Save workout</button>
-      ${exists?`<button type="button" class="btn" data-wb="saveStart">Save and start</button><button type="button" class="btn ghost" data-wb="dup">Duplicate</button><button type="button" class="btn ghost" data-wb="del">Delete</button>`:`<button type="button" class="btn" data-wb="saveStart">Save and start</button>`}
+      ${exists?`${ACTIVE?"":'<button type="button" class="btn" data-wb="saveStart">Save and start</button>'}<button type="button" class="btn ghost" data-wb="dup">Duplicate</button><button type="button" class="btn ghost" data-wb="del">Delete</button>`:`<button type="button" class="btn" data-wb="saveStart">Save and start</button>`}
+      <button type="button" class="btn" data-wb="saveLog">Save and log as done</button>
     </div>
+    <p class="small mute myw-save-help"><b>Save workout</b> keeps it to use later; nothing is logged. <b>Save and start</b> opens it as today’s workout to log set by set. <b>Save and log as done</b> records the sets you’ve filled in as a finished workout today.</p>
   </div>`;
 };
 VIEWS.myworkout.after = () => {
@@ -12358,7 +12456,16 @@ VIEWS.myworkout.after = () => {
   };
   root.addEventListener("touchend",endSwipe,{passive:true});
   root.addEventListener("touchcancel",()=>{if(swipe){swipe.row.style.transition="";swipe.row.style.transform="";swipe.row.classList.remove("myw-swiping");swipe=null;}},{passive:true});
-  root.addEventListener("input",()=>{d.dirty=true;});
+  // Typed values are kept on the device as they're typed, and again the moment BeyondRep leaves the screen.
+  // A redraw (remove a set, reorder) has already read the fields: a save still waiting from the old screen is dropped,
+  // so it can't copy old rows onto the new order (Codex P1 on #1323).
+  clearTimeout(mywKeepT);
+  const keep=()=>{clearTimeout(mywKeepT);if(mywDraft!==d||!root.isConnected)return;pullFields();mywStoreDraft();};
+  root.addEventListener("input",()=>{d.dirty=true;clearTimeout(mywKeepT);mywKeepT=setTimeout(keep,300);});
+  if(mywLeaveGuard)document.removeEventListener("visibilitychange",mywLeaveGuard),window.removeEventListener("pagehide",mywLeaveGuard);
+  mywLeaveGuard=e=>{if((e.type==="pagehide"||document.visibilityState==="hidden")&&root.isConnected)keep();};
+  document.addEventListener("visibilitychange",mywLeaveGuard);window.addEventListener("pagehide",mywLeaveGuard);
+  mywStoreDraft();
   root.addEventListener("change",e=>{const t=e.target;if(t.dataset?.wb==="rest"){const ei=+t.closest(".myw-ex").dataset.ei;d.exercises[ei].rest=Number(t.value);d.dirty=true;}});
   const persist=async()=>{
     pullFields();
@@ -12374,22 +12481,39 @@ VIEWS.myworkout.after = () => {
     const b=e.target.closest("[data-wb]"); if(!b||b.tagName==="SELECT"||b.tagName==="INPUT")return;
     const act=b.dataset.wb, exEl=b.closest(".myw-ex"), ei=exEl?+exEl.dataset.ei:-1, setEl=b.closest(".myw-set"), ri=setEl?+setEl.dataset.ri:-1;
     if(act==="addEx"){pullFields();
-      return pickExercise("Add exercise",{},id=>{const x=exOf(id);d.exercises.push({exId:x.id,rest:S.settings.restDefault??90,note:"",rows:[{t:"n",w:"",r:""},{t:"n",w:"",r:""},{t:"n",w:"",r:""}]});d.dirty=true;closeSheet();render();
-        requestAnimationFrame(()=>$(`.myw-ex[data-ei="${d.exercises.length-1}"]`)?.scrollIntoView({block:"center"}));});}
+      const first=d.exercises.length;
+      return pickExercise("Add exercises",{multi:true,onDone:ids=>{if(ids.length)requestAnimationFrame(()=>$(`.myw-ex[data-ei="${first}"]`)?.scrollIntoView({block:"start"}));}},id=>{const x=exOf(id);d.exercises.push({exId:x.id,rest:S.settings.restDefault??90,note:"",rows:[{t:"n",w:"",r:""},{t:"n",w:"",r:""},{t:"n",w:"",r:""}]});d.dirty=true;render();});}
     if(act==="up"||act==="down"){pullFields();const j=ei+(act==="up"?-1:1);if(j<0||j>=d.exercises.length)return;[d.exercises[ei],d.exercises[j]]=[d.exercises[j],d.exercises[ei]];d.dirty=true;return render();}
     if(act==="delEx"){pullFields();d.exercises.splice(ei,1);return redraw();}
     if(act==="addSet"){pullFields();const rows=d.exercises[ei].rows, prev=rows.filter(r=>r.t!=="w"&&(r.w||r.r)).at(-1)||rows.filter(r=>r.w||r.r).at(-1)||{};rows.push({t:"n",w:prev.w||"",r:prev.r||""});return redraw();}
     if(act==="delSet")return removeSet(ei,ri);
     if(act==="kind"){pullFields();const r=d.exercises[ei].rows[ri];r.t=r.t==="w"?"n":"w";return redraw();}
-    if(act==="save"){const id=await persist();if(id){toast(`Saved ${d.name.trim()}`);mywDraft=null;location.hash="#workouts";}return;}
-    if(act==="saveStart"){const id=await persist();if(id){mywDraft=null;await startMyWorkout(id);}return;}
-    if(act==="dup"){if(d.dirty&&!await persist())return;const r=await saveMyWorkouts(cur=>RWMyWorkouts.duplicate(cur,d.id));if(r?.ok){toast("Duplicated");mywDraft=null;location.hash=`#myworkout/${r.id}`;}return;}
+    if(act==="save"){const id=await persist();if(id){toast(`Saved ${d.name.trim()} to use later`);mywDraft=null;mywClearDraft();location.hash="#workouts";}return;}
+    if(act==="saveStart"){const id=await persist();if(id){mywDraft=null;mywClearDraft();await startMyWorkout(id);}return;}
+    // Built while training: the sets with reps (or minutes) filled in become today's finished workout.
+    if(act==="saveLog"){
+      pullFields();
+      const done=d.exercises.map(e=>{const x=exOf(e.exId), cardio=kindOf(x)==="cardio";
+        const done=e.rows.filter(r=>String(r.r||"").trim());
+        // Holds and carries keep their identity and their time in seconds, in the field History reads (Codex P2 on #1323).
+        if(mywHoldKind(x)){const kind=kindOf(x), own=builtInTimedHoldExercise({exId:x.id,kind});
+          return {name:x.n, exId:x.id, kind, sets:done.map(r=>({t:r.t==="w"?"w":"n", sec:mywHoldSeconds(r.r)})).filter(z=>z.sec).map(({t,sec})=>own?{t,sec:String(sec)}:{t,r:`${sec}s`})};}
+        return {name:x.n, ...(cardio?{kind:"cardio"}:{}), sets:done.map(r=>cardio?{min:r.r}:{t:r.t==="w"?"w":"n", w:r.w||"", u:r.u||S.settings.units, r:r.r})};}).filter(e=>e.sets.length);
+      if(!done.length)return toast("Fill in the reps (or time) you did first. Nothing was logged.");
+      const id=await persist(); if(!id)return;
+      const r=await mywLogDone(d,done);
+      if(!r.ok)return toast(r.message);
+      mywDraft=null;mywClearDraft();
+      toast(r.message,()=>void COACH_UNDO.coachHistoryRemove(r.undo).then(u=>{toast(u?.ok?"Removed from History":u?.message||"Check History");render();}));
+      location.hash=`#session/${r.id}`;return;
+    }
+    if(act==="dup"){if(d.dirty&&!await persist())return;mywClearDraft();const r=await saveMyWorkouts(cur=>RWMyWorkouts.duplicate(cur,d.id));if(r?.ok){toast("Duplicated");mywDraft=null;location.hash=`#myworkout/${r.id}`;}return;}
     if(act==="del"){
       const name=d.name.trim()||"this workout";
       const dialog=sheet(`<h3>Delete ${esc(name)}?</h3><p>Your past workouts stay in History. This only removes the saved workout.</p><div class="row"><button class="btn" data-act="close">Cancel</button><button class="btn pri" id="mywDeleteConfirm">Delete workout</button></div>`);
       const yes=dialog.querySelector("#mywDeleteConfirm");
       yes.onclick=async()=>{yes.disabled=true;const r=await saveMyWorkouts(cur=>RWMyWorkouts.remove(cur,d.id)).catch(()=>null);
-        if(r?.ok){closeSheet();toast(`Deleted ${name}`);mywDraft=null;location.hash="#workouts";}else{yes.disabled=false;toast("Couldn’t delete it. Try again.");}};
+        if(r?.ok){closeSheet();toast(`Deleted ${name}`);mywDraft=null;mywClearDraft();location.hash="#workouts";}else{yes.disabled=false;toast("Couldn’t delete it. Try again.");}};
       return;
     }
   });
@@ -12469,7 +12593,7 @@ VIEWS.session = () => {
   const s = SESS.find(x => x.id === routeArg()); if (!s) return `<div class="stack"><h1>Workout</h1><div class="card empty"><p>This workout isn’t here. It may have been deleted or moved in another window.</p><a class="btn" href="#history">Back to history</a></div></div>`;
   const sc = sessionCategory(s);
   return `<div class="stack session-detail"><a class="btn sm ghost session-back" href="#history">${ic("chev",16)} Back to history</a><header class="fp-sess"${sc && !fpLowData() ? ` style="--photo:${FP_PHOTOS[sc]}"` : ""}><span class="tag">${esc(fmtDate(workoutCivilDate(s)))}</span><h1>${esc(s.name)}</h1></header>
-  <div class="session-actions"><button class="btn pri" data-act="repeat" data-id="${esc(s.id)}">Repeat this session</button>${window.RWMyWorkouts&&s.exercises.length?`<button class="btn" data-act="myWorkoutFromSession" data-id="${esc(s.id)}">Save as my workout</button>`:""}<button class="btn" data-act="copyText" data-id="${esc(s.id)}">Share workout</button>${s.exercises.length ? '<button class="btn ghost" id="sessionJump">View exercise log</button>' : ""}</div>
+  <div class="session-actions"><a class="btn" id="sessionEdit" href="#editworkout/${esc(s.id)}">Edit workout</a><button class="btn pri" data-act="repeat" data-id="${esc(s.id)}">Repeat this session</button>${window.RWMyWorkouts&&s.exercises.length?`<button class="btn" data-act="myWorkoutFromSession" data-id="${esc(s.id)}">Save as my workout</button>`:""}<button class="btn" data-act="copyText" data-id="${esc(s.id)}">Share workout</button>${s.exercises.length ? '<button class="btn ghost" id="sessionJump">View exercise log</button>' : ""}</div>
   ${s.completionOnly ? "" : `<div class="fp-tiles" style="margin-top:0"><div class="fp-tile">${ic("timer",20)}<b>${s.end > s.start ? workoutDuration(s.end - s.start) : "—"}</b><span>Duration</span></div>${workoutEntryTiles(s,true)}<div class="fp-tile">${ic("trend",20)}<b>${Math.round(sessionStrengthVolumeLb(s) * (S.settings.units === "kg" ? KG : 1)).toLocaleString()}<small> ${esc(S.settings.units)}</small></b><span>Volume</span></div></div>`}${s.completionOnly ? `<p class="mute" style="margin:0">${s.end > s.start ? workoutDuration(s.end - s.start) + " total · " : ""}Completion only</p>` : ""}
   ${(s.prs || []).length ? `<div class="card">${s.prs.map(x => `<div class="li"><span class="tag gold">PR</span><span class="grow"><b>${esc(x.name)}</b><span class="small mute">${esc(x.text)}</span></span></div>`).join("")}</div>` : ""}
   ${(window.RWWorkoutPhases?.historySummary(s)||[]).length ? `<div class="card"><h3>Preparation and recovery</h3>${RWWorkoutPhases.historySummary(s).map(line=>`<p class="small">${esc(line)}</p>`).join("")}</div>` : ""}
@@ -12512,6 +12636,165 @@ VIEWS.session = () => {
   ${s.exercises.some(e => e.kind === "cardio" && e.sets.some(z => z.dist && !z.run)) ? `<details class="card"><summary>Cardio distance settings</summary>${s.exercises.map((e,i) => e.kind === "cardio" && e.sets.some(z => z.dist && !z.run) ? `<div class="stack"><b>${esc(e.name)}</b>${cardioDistanceFields(e,i,s.id)}</div>` : "").join("")}</details>` : ""}
   ${s.source === "repwright" ? `<div class="card stack"><h3>Exercise feedback</h3>${s.exercises.map((e,i) => `<div class="row"><b>${esc(e.name)}</b>${exerciseFeedbackButton(s,e,i)}</div>`).join("")}</div>` : ""}
   <div><button class="btn ghost" data-act="delSession" data-id="${esc(s.id)}">Delete</button></div></div>`;
+};
+// ---- Edit a finished workout: name, when, notes, exercises and every set, on one screen (tester report 2026-12-29:
+// "once he saves a workout, he can't go back and edit it"). It saves through the same checked write Coach's History
+// edits use: refused if the workout changed meanwhile, records recalculated, read back, with Undo. What you don't touch
+// is kept exactly as logged. Unsaved edits are kept on the device until saved or cancelled.
+const SESS_EDIT_KEY="rw_sess_edit_v1";
+let sessEdit=null;
+const sessEditStore=()=>{try{if(sessEdit?.dirty)localStorage.setItem(SESS_EDIT_KEY,JSON.stringify(sessEdit));else localStorage.removeItem(SESS_EDIT_KEY);}catch{}};
+function sessEditLoad(s){
+  if(sessEdit?.id===s.id&&(sessEdit.dirty||sessEdit.expected===JSON.stringify(s)))return sessEdit;
+  try{const kept=JSON.parse(localStorage.getItem(SESS_EDIT_KEY)||"null");
+    if(kept?.id===s.id&&kept.expected===JSON.stringify(s)&&Array.isArray(kept.draft?.exercises))return sessEdit={...kept,restored:true};}catch{}
+  const d=workoutCivilDate(s), at=new Date(s.start);
+  const when={date:workoutRecordDay(s)||ymd(new Date(d)), time:s.dateOnly?"":`${pad(at.getHours())}:${pad(at.getMinutes())}`, minutes:s.end>s.start?String(Math.round((s.end-s.start)/60e3)):""};
+  return sessEdit={id:s.id, expected:JSON.stringify(s), draft:JSON.parse(JSON.stringify(s)), when, whenWas:{...when}, dirty:false};
+}
+const sessDist=z=>/^\s*([\d.]+)\s*([a-z]*)\s*$/i.exec(String(z.dist??""));
+// Where a set's time lives, the same way logging and History read it: "sec" for sets marked timed and the built-in
+// holds; other holds and carries keep it in reps as "30s" (Codex P2 on #1323).
+const sessHold=(e,z)=>e.timed||builtInTimedHold(e,z)?"sec":e.kind==="time"||/^\s*\d+\s*s\s*$/i.test(String(z.r??""))?"rs":"";
+const sessHoldValue=(e,z)=>z._h??(sessHold(e,z)==="sec"?z.sec:/^\s*(\d+)\s*s?\s*$/i.exec(String(z.r??""))?.[1])??"";
+function sessEditRow(e,ei,z,si){
+  const cardio=e.kind==="cardio", held=!cardio&&sessHold(e,z), label=setLabelSeq(e)[si], who=`set ${label} of ${e.name}`;
+  const field=(k,val,ph,aria,mode="decimal")=>`<span class="myw-field"><input inputmode="${mode}" data-sf="${k}" value="${esc(val??"")}" placeholder="${esc(ph)}" aria-label="${esc(aria)} for ${esc(who)}" autocomplete="off"></span>`;
+  const dist=cardio?sessDist(z):null;
+  return `<div class="row myw-set" data-ei="${ei}" data-si="${si}"><span class="sess-set-n small">${esc(label)}</span>
+    ${cardio?field("min",z.min,"min","Minutes")+(z.run||z.dist&&!dist?`<span class="small mute myw-field">${esc(z.dist||"GPS run")}</span>`:field("dist",dist?.[1]??"",dist?.[2]||e.distanceUnit||"mi","Distance"))
+      :field("w",z.w,z.u||S.settings.units,e.assisted?"Assistance":"Weight")+'<span class="mute" aria-hidden="true">×</span>'+(held?field("hold",sessHoldValue(e,z),"sec","Seconds","numeric"):field("r",z.r,"reps","Reps","numeric"))}
+    ${z.done===false?`<button type="button" class="btn sm" data-se="done" aria-label="Mark ${esc(who)} done">Not done</button>`:""}
+    <button type="button" class="btn sm ghost myw-del" data-se="delSet" aria-label="Remove ${esc(who)}" ${e.sets.length<2?"disabled":""}>${ic("trash",18)}</button></div>`;
+}
+VIEWS.editworkout = () => {
+  const s=SESS.find(x=>x.id===routeArg());
+  if(!s)return `<div class="stack"><h1>Edit workout</h1><div class="card empty"><p>This workout isn’t here. It may have been deleted or moved in another window.</p><a class="btn" href="#history">Back to history</a></div></div>`;
+  const E=sessEditLoad(s), d=E.draft, last=d.exercises.length-1;
+  return `<div class="stack myw-builder sess-edit">
+    <a class="btn sm ghost" href="#session/${esc(s.id)}">${ic("chev",16)} Workout</a>
+    <h1>Edit workout</h1>
+    ${E.restored?'<p class="small" role="status">Picked up where you left off. These changes aren’t saved yet.</p>':""}
+    <label class="f">Workout name<input data-sd="name" maxlength="120" value="${esc(d.name)}" autocomplete="off"></label>
+    <details class="sess-when" ${JSON.stringify(E.when)!==JSON.stringify(E.whenWas)?"open":""}><summary>Date and length · <span class="mute">${esc(fmtDate(workoutCivilDate(s)))}${E.whenWas.minutes?` · ${esc(E.whenWas.minutes)} min`:""}</span></summary>
+    <div class="grid2"><label class="f">Date<input type="date" data-sw="date" max="${ymd()}" value="${esc(E.when.date)}"></label>
+      <label class="f">Started<input type="time" data-sw="time" value="${esc(E.when.time)}"></label></div>
+    <label class="f">Length in minutes<input inputmode="numeric" data-sw="minutes" maxlength="4" value="${esc(E.when.minutes)}" placeholder="Not recorded" autocomplete="off"></label></details>
+    ${d.exercises.map((e,ei)=>`<section class="card stack myw-ex" data-ei="${ei}" aria-label="${esc(e.name)}">
+      <div class="row between"><h2 class="myw-ex-name">${esc(e.name)}</h2><div class="row">
+        <button type="button" class="btn sm" data-se="up" aria-label="Move ${esc(e.name)} up" ${ei===0?"disabled":""}>↑</button>
+        <button type="button" class="btn sm" data-se="down" aria-label="Move ${esc(e.name)} down" ${ei===last?"disabled":""}>↓</button>
+        <button type="button" class="btn sm ghost" data-se="delEx" aria-label="Remove ${esc(e.name)}"><span aria-hidden="true">✕</span></button></div></div>
+      ${e.skipped?'<p class="small mute" style="margin:0">Skipped in this workout.</p>':""}
+      <div class="stack myw-sets">${(e.sets||[]).map((z,si)=>sessEditRow(e,ei,z,si)).join("")}</div>
+      <div class="row wrap"><button type="button" class="btn sm" data-se="addSet" aria-label="Add a set to ${esc(e.name)}">${ic("plus",14)} Add set</button></div>
+    </section>`).join("")}
+    <label class="f">Workout notes<textarea data-sd="workoutNote" rows="3" maxlength="4000">${esc(d.workoutNote||"")}</textarea></label>
+    <div class="row sticky-actions myw-bar"><button type="button" class="btn" data-se="addEx">${ic("plus",18)} Add</button><button type="button" class="btn pri" data-se="save">Save changes</button><button type="button" class="btn ghost" data-se="cancel">Cancel</button></div>
+    <p class="small mute">This changes your history, not your plan. Volume and personal records are worked out again when you save.</p>
+  </div>`;
+};
+// The edited workout, or the reason it can't be saved. Only rows that were changed are checked, so an old import with
+// blanks can still have its name or one set fixed.
+function sessEditBuild(E){
+  const was=JSON.parse(E.expected), d=JSON.parse(JSON.stringify(E.draft)), number=v=>{const t=String(v??"").trim().replace(",",".");return t===""?null:/^\d+(\.\d+)?$/.test(t)?Number(t):NaN;};
+  d.name=String(d.name||"").replace(/\s+/g," ").trim(); if(!d.name)return {error:"Give the workout a name."};
+  if(!String(d.workoutNote||"").trim()&&!was.workoutNote){if("workoutNote" in was)d.workoutNote=was.workoutNote;else delete d.workoutNote;}
+  if(was.exercises.length&&!d.exercises.length)return {error:"That would leave the workout empty. Delete the workout instead."};
+  for(const e of d.exercises)for(const [i,z] of (e.sets||[]).entries()){
+    if(!z._t)continue; const hold=e.kind==="cardio"?"":sessHold(e,z), held=z._h, typed=z._t===1||z._t?.r; delete z._t; delete z._h;
+    const at=`${e.name}, set ${setLabelSeq(e)[i]}`;
+    if(e.kind==="cardio"){
+      const min=number(z.min), dist=z._d===undefined?undefined:number(z._d); delete z._d;
+      if(Number.isNaN(min)||min>1440)return {error:`${at}: minutes should be a number up to 1440.`};
+      if(Number.isNaN(dist)||dist>500)return {error:`${at}: distance should be a number up to 500.`};
+      z.min=min??"";
+      if(dist!==undefined)z.dist=dist==null?"":`${dist} ${sessDist(z)?.[2]||e.distanceUnit||"mi"}`;
+      if(min==null&&!z.dist)return {error:`${at}: enter the minutes or distance, or remove the set.`};
+      continue;
+    }
+    const w=number(z.w); if(Number.isNaN(w)||w>2500)return {error:`${at}: weight should be a number up to 2500.`};
+    z.w=w==null?"":String(w); if(z.w!==""&&!z.u)z.u=S.settings.units;
+    if(hold){
+      if(held===undefined&&!typed)continue;
+      const n=number(held===undefined?sessHoldValue(e,z):held);
+      if(n==null||!Number.isInteger(n)||n<1||n>7200)return {error:`${at}: enter the seconds you did, or remove the set.`};
+      if(hold==="sec")z.sec=String(n);else z.r=`${n}s`;
+      continue;
+    }
+    if(!typed)continue;
+    const n=number(z.r);
+    if(n==null||!Number.isInteger(n)||n<1||n>1000)return {error:`${at}: enter the reps you did, or remove the set.`};
+    z.r=String(n);
+  }
+  if(d.completionOnly&&d.exercises.some(e=>e.sets?.length))d.completionOnly=false;
+  const W=E.when;
+  if(JSON.stringify(W)!==JSON.stringify(E.whenWas)){
+    if(!/^\d{4}-\d{2}-\d{2}$/.test(W.date))return {error:"Choose the workout’s date."};
+    const mins=number(W.minutes); if(Number.isNaN(mins)||mins===0||mins>1440)return {error:"Length should be 1 to 1440 minutes, or blank."};
+    const moved=W.date!==E.whenWas.date||W.time!==E.whenWas.time;
+    if(moved){
+      const at=parseYmd(W.date), t=/^(\d{2}):(\d{2})/.exec(W.time||""); at.setHours(t?+t[1]:12,t?+t[2]:0,0,0);
+      if(W.date>ymd()||t&&+at>Date.now())return {error:"A finished workout can’t be in the future."};
+      if(was.end>was.start)d.end=+at+(was.end-was.start);
+      d.start=+at;
+      if(t){if(d.dateOnly){d.dateOnly=false;delete d.recordedDate;}}else{d.dateOnly=true;d.recordedDate=W.date;}
+    }
+    if(W.minutes!==E.whenWas.minutes){if(mins==null)delete d.end;else d.end=d.start+mins*60e3;}
+  }
+  return {draft:d,was};
+}
+VIEWS.editworkout.after = () => {
+  const root=$(".sess-edit"), E=sessEdit; if(!root||!E)return;
+  const d=E.draft, touch=()=>{E.dirty=true;sessEditStore();};
+  root.addEventListener("input",ev=>{
+    const t=ev.target, row=t.closest(".myw-set");
+    if(t.dataset.sd)d[t.dataset.sd]=t.value;
+    else if(t.dataset.sw)E.when[t.dataset.sw]=t.value;
+    else if(t.dataset.sf&&row){const z=d.exercises[+row.dataset.ei]?.sets[+row.dataset.si];if(!z)return;if(z._t!==1)(z._t||={})[t.dataset.sf]=1;if(t.dataset.sf==="dist")z._d=t.value;else if(t.dataset.sf==="hold")z._h=t.value;else z[t.dataset.sf]=t.value;}
+    else return;
+    touch();
+  });
+  const redraw=()=>{touch();render();};
+  // Typed distances are shown again after a redraw.
+  for(const el of root.querySelectorAll('[data-sf="dist"]')){const row=el.closest(".myw-set"),z=d.exercises[+row.dataset.ei]?.sets[+row.dataset.si];if(z?._d!==undefined)el.value=z._d;}
+  root.addEventListener("click",async ev=>{
+    const b=ev.target.closest("[data-se]"); if(!b)return;
+    const act=b.dataset.se, ei=+(b.closest(".myw-ex")?.dataset.ei??-1), si=+(b.closest(".myw-set")?.dataset.si??-1), e=d.exercises[ei];
+    const putBack=(text,undo)=>toast(text,()=>{if(sessEdit!==E)return;undo();E.dirty=true;sessEditStore();if(route()==="editworkout")render();});
+    if(act==="up"||act==="down"){const j=ei+(act==="up"?-1:1);if(!e||!d.exercises[j])return;[d.exercises[ei],d.exercises[j]]=[d.exercises[j],e];return redraw();}
+    if(act==="delEx"){if(!e)return;d.exercises.splice(ei,1);redraw();return putBack(`${e.name} removed`,()=>d.exercises.splice(Math.min(ei,d.exercises.length),0,e));}
+    if(act==="delSet"){if(!e||e.sets.length<2)return;const label=setLabelSeq(e)[si],[gone]=e.sets.splice(si,1);redraw();return putBack(`Set ${label} removed`,()=>e.sets.splice(Math.min(si,e.sets.length),0,gone));}
+    if(act==="done"){const z=e?.sets[si];if(z){z.done=true;z._t=1;redraw();}return;}
+    if(act==="addSet"){
+      if(!e)return; e.sets||=[];
+      const fresh=base=>({id:uid(),t:"n",w:base?.w??"",u:base?.u||(e.kind==="cardio"?"":S.settings.units),r:base?.r??"",...(e.kind==="cardio"?{min:base?.min??"",dist:base?.run?"":base?.dist??""}:{}),...(e.timed||base&&builtInTimedHold(e,base)||builtInTimedHoldExercise(e)?{sec:base?.sec??""}:{}),...(base?.side?{side:base.side}:{}),...(base?._h!==undefined?{_h:base._h}:{}),...(base?._d!==undefined&&!base.run?{_d:base._d}:{}),done:true,_t:1});
+      // A one-arm or one-leg exercise logs a left and a right row for each set.
+      const sides=e.sides?["L","R"].map(side=>[...e.sets].reverse().find(z=>z.side===side)):[];
+      e.sets.push(...(sides.length&&sides.every(Boolean)?sides.map(fresh):[fresh(e.sets.at(-1))]));
+      if(e.skipped)delete e.skipped;
+      return redraw();
+    }
+    if(act==="addEx")return pickExercise("Add exercises",{multi:true},id=>{
+      const x=exOf(id), m=makeExercise({exId:x.id,sets:1,reps:"",rest:0});
+      const item={uid:uid(),exId:x.id,name:x.n,kind:m.kind,...(m.timed?{timed:true}:{}),...(m.sides?{sides:true}:{}),...(m.assisted?{assisted:true}:{}),...(m.loadBasis?{loadBasis:m.loadBasis}:{}),sets:[]};
+      const row=side=>({id:uid(),t:"n",w:"",u:m.kind==="cardio"?"":S.settings.units,r:"",...(m.kind==="cardio"?{min:"",dist:""}:{}),...(side?{side}:{}),done:true,_t:1});
+      item.sets=m.sides?[row("L"),row("R")]:[row()];
+      d.exercises.push(item);redraw();});
+    if(act==="cancel"){sessEdit=null;try{localStorage.removeItem(SESS_EDIT_KEY);}catch{}location.hash="#session/"+E.id;return;}
+    if(act==="save"){
+      const built=sessEditBuild(E); if(built.error)return toast(built.error);
+      const {draft,was}=built, leave=()=>{sessEdit=null;try{localStorage.removeItem(SESS_EDIT_KEY);}catch{}location.hash="#session/"+E.id;};
+      if(JSON.stringify(draft)===E.expected){leave();return toast("Nothing changed.");}
+      b.disabled=true;
+      try{
+        const r=await coachHistoryWrite(E.id,E.expected,draft,was.start,[...was.exercises,...draft.exercises].filter(x=>x.exId).map(x=>[x.exId,x.loadBasis||""]));
+        if(!r.ok){b.disabled=false;return toast(r.stale?"This workout changed somewhere else since you opened it. Cancel and open it again.":r.message);}
+        const after=JSON.stringify(r.stored); leave();
+        toast("Workout updated",()=>void COACH_UNDO.coachHistory({id:E.id,before:E.expected,after}).then(u=>{toast(u.message);render();}));
+      }catch{b.disabled=false;toast("Couldn’t save the changes. They’re still here to try again.");}
+    }
+  });
 };
 let focusOverallFeedbackId=null;
 VIEWS.session.after=()=>{
@@ -16829,6 +17112,7 @@ VIEWS.settings = () => { const st = S.settings; const tg = (k, l) => `<label cla
   ${open("coach")}
   <div class="card stack"><h3 id="coachSettingsHeading" tabindex="-1">Coach settings</h3>
   <label class="switch"><input type="checkbox" id="guidedWarmupOffer" ${S.settings.guidedWarmupOffer !== false ? "checked" : ""}> Guided Coach offers a warm-up when the plan has none</label>
+  <label class="switch"><input type="checkbox" id="ownWorkoutWarmup" ${S.settings.ownWorkoutWarmup !== false ? "checked" : ""}> Show warm-up ideas in workouts I build myself</label>
   <fieldset class="stack" style="border:0;padding:0;margin:0;gap:6px"><legend class="small" style="font-weight:600;margin-bottom:6px">Coach mode</legend>
     <div class="seg seg-grid" role="radiogroup" aria-label="Coach mode">${Object.entries(COACH_MODES).map(([k, m]) => `<button type="button" role="radio" aria-checked="${coachMode() === k}" class="${coachMode() === k ? "on" : ""}" data-act="coachMode" data-mode="${k}">${esc(m.label)}</button>`).join("")}</div>
     <p class="small mute" style="margin:0" id="coachModeHelp">${esc(coachMode() === "custom" ? "Custom: you’ve set the controls below yourself. Pick a mode to reset them together." : COACH_MODES[coachMode()].help)}</p></fieldset>
@@ -17168,6 +17452,7 @@ VIEWS.settings.after = () => {
   $("#firstNameSetting").onchange = e => { S.profile.firstName = e.target.value.trim().slice(0,40); void saveState(); };
   $("#automaticWorkoutReviews").onchange = e => { S.settings.automaticWorkoutReviews = e.target.checked; void saveState(); };
   $("#guidedWarmupOffer").onchange = e => { S.settings.guidedWarmupOffer = e.target.checked; void saveState(); };
+  $("#ownWorkoutWarmup").onchange = e => { S.settings.ownWorkoutWarmup = e.target.checked; void saveState(); };
   $("#guideAutoStartSetting").onchange = e => { S.settings.guideAutoStart = e.target.checked; void saveState(); };
   $("#deviceVoiceFallback").onchange = e => { S.settings.deviceVoiceFallback = e.target.checked; void saveState(); };
   $("#deviceRoutineReadback").onchange = e => { S.settings.deviceRoutineReadback = e.target.checked; void saveState(); };
@@ -27739,7 +28024,12 @@ async function askCloudCoach(q) {
         timer=setTimeout(()=>reject(new Error("Coach chat storage is taking too long. Your question is still here.")),5000);
       })]);
     }finally{clearTimeout(timer);}
-    if(!snapshot||!ownsChat())return;
+    if(!snapshot||!ownsChat()){
+      // The chat history finished loading or refreshed at the moment of sending. Never drop the question in silence; a
+      // different account's chat is the exception, since the question isn't that person's.
+      if(key===coachChatKey()&&!synthetic)throw new Error("Your chat was still loading, so that wasn’t sent.");
+      return;
+    }
     const {expected,current}=snapshot;
     if (JSON.stringify(current) !== expected) {
       CHAT = current;
@@ -27891,7 +28181,7 @@ async function askCloudCoach(q) {
       });
     } else await run();
   } catch (error) {
-    if(key!==coachChatKey()||(!pending&&CHAT!==initial))return;
+    if(key!==coachChatKey()||(!pending&&CHAT!==initial&&synthetic))return;
     if (CHAT === pending) CHAT = initial;
     // The question goes back in the box so nothing typed is lost when Coach can't be reached, and the reason stays
     // on screen with Try again. Logging sets, timers and other on-device commands keep working meanwhile.
@@ -29205,7 +29495,7 @@ const COACH_UNDO = {
   },
   async coachHistory(u) {
     const before = JSON.parse(u.before), now = SESS.find(x => x.id === u.id);
-    if (!now || JSON.stringify(now) !== u.after) return {ok:false, message:"That workout changed after Coach's edit. Check History."};
+    if (!now || JSON.stringify(now) !== u.after) return {ok:false, message:"That workout changed again after that edit. Check History."};
     const r = await coachHistoryWrite(u.id, u.after, before, now.start, [...now.exercises, ...before.exercises].map(e => [e.exId, e.loadBasis || ""]));
     return r.ok ? {ok:true, message:"That workout is back the way it was."} : r;
   },
@@ -39048,6 +39338,10 @@ document.addEventListener("click", async e => {
     case "mealRemSave": { const d = readMealRemCard(); if (!d) break; b.disabled = true;
       const r = await saveMealReminders(d); mealRemDraft = null; render();
       toast(r.message, r.saved ? async () => { await saveMealReminders(r.snapshotBefore); render(); toast("Meal reminders put back"); } : null); break; }
+    // The same workout still open in memory goes too, so New workout opens blank (Codex P2 on #1323).
+    case "ownWarmupOff": S.settings.ownWorkoutWarmup = false; try { if (ACTIVE) sessionStorage.removeItem("br-warmup-open-" + ACTIVE.id); } catch {} void saveState(); render();
+      toast("Warm-up ideas won’t show in workouts you build", () => { S.settings.ownWorkoutWarmup = true; void saveState(); render(); }); break;
+    case "mywDiscardDraft": { const kept = mywStoredDraft(); if (mywDraft && (!kept || kept.draft.key === mywDraft.key)) mywDraft = null; mywClearDraft(); toast("Discarded the unsaved workout"); render(); break; }
     case "todayWorkout": await openTodayWorkout(); break;
     case "loadCheckDismiss": S.loadCheckDismissed = Date.now(); await saveState(); render(); break;
     case "lighterWeek": {
@@ -39184,7 +39478,7 @@ document.addEventListener("click", async e => {
     case "edSetReset": { const it=editBuf.day.items[+b.dataset.i]; if(!it)break; editBuf.setDrafts?.delete(it); delete it.setTargets; render(); break; }
     case "edLiftPhase": editPlannedLiftPhase(Number(b.dataset.i),b.dataset.phase);break;
     case "edSwap": { const i = +b.dataset.i; const it = editBuf.day.items[i]; pickExercise("Swap exercise", {pattern:exOf(it.exId || it.ex).p || null, profile:trainingProfile(prog())}, id => { const prevEx = exOf(it.exId || it.ex), nextEx = exOf(id); if((it.exId||it.ex)!==id){delete it.exercisePhaseRoutines;editBuf.setDrafts?.delete(it);} if(kindOf(prevEx)!==kindOf(nextEx)){ const def = defaultPrescriptionFor(nextEx); it.sets = def.sets; it.reps = def.reps; it.load = def.load; it.rest = def.rest; it.kind = def.kind; if (kindOf(nextEx)!=="strength") delete it.tempo; } it.ex = nextEx.n; it.exId = id; render(); }); break; }
-    case "edAdd": pickExercise("Add exercise", {profile:trainingProfile(prog())}, id => { const nextEx = exOf(id), def = defaultPrescriptionFor(nextEx); editBuf.day.items.push({ex:nextEx.n, exId:id, ...def, note:"", uid:uid()}); render(); }); break;
+    case "edAdd": pickExercise("Add exercises", {profile:trainingProfile(prog()), multi:true}, id => { const nextEx = exOf(id), def = defaultPrescriptionFor(nextEx); editBuf.day.items.push({ex:nextEx.n, exId:id, ...def, note:"", uid:uid()}); render(); }); break;
     case "edSave": await persistDayEdit(false); break;
     case "edDup": await persistDayEdit(true); break;
     case "profileJump": document.getElementById(b.dataset.to)?.scrollIntoView({block:"start",behavior:matchMedia("(prefers-reduced-motion: reduce)").matches?"auto":"smooth"}); break;
