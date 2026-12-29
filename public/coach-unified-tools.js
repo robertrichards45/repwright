@@ -228,6 +228,34 @@
     },
     {
       type: "function",
+      name: "beyondrep_my_workouts",
+      description: "The person's own saved workouts (Workouts tab, like Strong templates): list them, start one now, save a new or changed one (same name replaces it after their yes), or delete one (after their yes).",
+      parameters: {
+        type: "object",
+        properties: {
+          action: { type: "string", enum: ["list", "start", "save", "delete"] },
+          name: { type: "string", description: "The saved workout's name (start, save, delete)." },
+          note: { type: "string", description: "Optional note for save." },
+          exercises: {
+            type: "array", maxItems: 40, description: "For save: the exercises in order.",
+            items: {
+              type: "object",
+              properties: {
+                exercise: { type: "string", description: "Exercise name from the library." },
+                sets: { type: "integer", minimum: 1, maximum: 20 },
+                reps: { type: "string", description: "Reps per set, or minutes for cardio." },
+                weight: { type: "number", minimum: 0, maximum: 2000, description: "Optional weight in the person's units." },
+                rest: { type: "integer", minimum: 0, maximum: 1800, description: "Rest seconds." },
+              },
+              required: ["exercise"],
+            },
+          },
+        },
+        required: ["action"],
+      },
+    },
+    {
+      type: "function",
       name: "beyondrep_timer",
       description: "Control the real BeyondRep rest or timed-exercise timer immediately and verify its state.",
       parameters: {
@@ -1029,6 +1057,27 @@
         }
       }
       return { ok: true, tool: "timer", call: { tool: "timer", action, seconds, label: cleanStr(args.label, 60) } };
+    }
+
+    if (shortName === "my_workouts") {
+      const action = String(args.action || "").trim();
+      if (!["list", "start", "save", "delete"].includes(action)) return { ok: false, error: "my_workouts action must be list, start, save or delete." };
+      const wname = cleanStr(args.name, 60);
+      if (action !== "list" && !wname) return { ok: false, error: `${action} needs name: the saved workout's name.` };
+      if (action !== "save") return { ok: true, tool: "my_workouts", call: { tool: "my_workouts", action, ...(wname ? { name: wname } : {}) } };
+      const list = Array.isArray(args.exercises) ? args.exercises.slice(0, 40) : [];
+      if (!list.length) return { ok: false, error: "save needs exercises: at least one {exercise, sets, reps}." };
+      const exercises = [];
+      for (const e of list) {
+        const exercise = cleanStr(e?.exercise, 80);
+        if (!exercise) return { ok: false, error: "Each exercise needs its name." };
+        const sets = e.sets == null ? 3 : Number(e.sets), weight = e.weight == null ? null : Number(e.weight), rest = e.rest == null ? null : Number(e.rest);
+        if (!Number.isInteger(sets) || sets < 1 || sets > 20) return { ok: false, error: `${exercise}: sets must be 1-20.` };
+        if (weight != null && (!Number.isFinite(weight) || weight < 0 || weight > 2000)) return { ok: false, error: `${exercise}: weight must be 0-2000.` };
+        if (rest != null && (!Number.isInteger(rest) || rest < 0 || rest > 1800)) return { ok: false, error: `${exercise}: rest must be 0-1800 seconds.` };
+        exercises.push({ exercise, sets, reps: cleanStr(e.reps == null ? "" : String(e.reps), 20), ...(weight != null ? { weight } : {}), ...(rest != null ? { rest } : {}) });
+      }
+      return { ok: true, tool: "my_workouts", call: { tool: "my_workouts", action, name: wname, note: cleanStr(args.note, 300), exercises } };
     }
 
     if (shortName === "workout") {
