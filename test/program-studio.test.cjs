@@ -131,6 +131,10 @@ test("the Coach intent opens a review and rejects unrelated or combined instruct
   assert.equal(studio.intent("Could you rebuild my whole plan without changing locked exercises?"),"rebuild");
   assert.equal(studio.intent("Adjust my plan based on recent workouts."),"adapt");
   assert.equal(studio.intent("Start my workout and rebuild my plan"),null);
+  // A bare "review my plan" is Coach's whole-plan review (equipment included), not the training-history studio
+  // (owner, 2026-12-29); with the training part it still opens the studio.
+  for(const phrase of ["Review my plan","review my program","Can you review my workout plan?","Reassess my routine"])assert.equal(studio.intent(phrase),null,phrase);
+  assert.equal(studio.intent("Review my plan based on my recent workouts"),"adapt");
 });
 
 test("conversational Studio requests resolve one exact action without swallowing requested edits",()=>{

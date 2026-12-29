@@ -26178,6 +26178,10 @@ async function coachExecuteUnifiedTool(name, rawArgs = {}) {
         currentWeek: typeof curWeek === "function" ? curWeek() : null,
       });
       if (!ev.ok) return { ok: false, saved: false, text: ev.error || "No active program to review." };
+      // The whole plan against the athlete's own gym (owner, 2026-12-29: "review my plan: you should be able see if
+      // there's stuff in there that shouldn't be in there and offer appropriate changes").
+      const fit = planEquipmentReview(p);
+      if (fit) { ev.equipmentFit = fit; ev.summary = `${ev.summary} ${fit.text}`; }
       return { ok: true, saved: false, data: ev, text: ev.summary };
     }
     if (c.mode === "weekly_plan") {
@@ -30983,6 +30987,37 @@ function coachChangeTitle(before, after, week) {
   let text = "", n = 0;
   for (const line of out) { if (text && text.length + line.length > 420) break; text += (text ? ". " : "") + line; n++; }
   return n < out.length ? `${text}. ${out.length - n} more ${out.length - n === 1 ? "day" : "days"} changed` : text;
+}
+// Every exercise in a plan that the athlete's own gym (the equipment in their fitness profile) can't do, where it is
+// planned, and up to three replacements of the same movement that their gear and their own rules allow. Read-only:
+// Coach offers the swaps with beyondrep_plan_edit, which shows them for a yes.
+function planEquipmentReview(p = prog(), gear = S.profile?.equipment) {
+  if (!p || !Array.isArray(gear) || !gear.length) return null;
+  const DOWS = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"], found = new Map();
+  for (const block of p.blocks || []) for (const day of block.days || []) for (const it of day.items || []) {
+    const x = EXI.get(it.exId);
+    if (!x || x.custom || x.reference || it.kind === "warmup" || hasEquip(x.e, gear)) continue;
+    const row = found.get(x.id) || {id:x.id, exercise:x.n, days:new Set(), weeks:new Set()};
+    row.days.add(DOWS[day.dow] || day.name); for (const w of block.weeks || []) row.weeks.add(w);
+    found.set(x.id, row);
+  }
+  const profile = {...trainingProfile(p), equipment:gear}, planned = new Set(p.blocks.flatMap(b => b.days.flatMap(d => d.items.map(i => i.exId))));
+  const needs = x => String(x.e || "").split("|")[0].split("+").filter(k => k && !gear.includes(k)).map(k => RW.EQUIP[k] || k);
+  const misfits = [...found.values()].map(r => {
+    const x = EXI.get(r.id);
+    const fits = y => !y.reference && y.id !== x.id && hasEquip(y.e, gear) && allowed(y, profile) && !(S.avoidExercises || []).includes(y.id);
+    const rank = (a, b) => Number(b.m === x.m) - Number(a.m === x.m) || Number(planned.has(a.id)) - Number(planned.has(b.id));
+    // The same movement first; when the gym has nothing for it (a leg press at home), the same main muscle.
+    let options = EX.filter(y => fits(y) && y.p === x.p).sort(rank);
+    if (!options.length) options = EX.filter(y => fits(y) && y.m === x.m && !["mobility", "cardio", "plyo", "carry"].includes(y.p)).sort(rank);
+    options = options.slice(0, 3).map(y => y.n);
+    return {exercise:r.exercise, needs:needs(x), days:[...r.days], weeks:[...r.weeks].sort((a, b) => a - b), tryInstead:options};
+  });
+  const gearNames = gear.map(k => RW.EQUIP[k] || k);
+  const text = misfits.length
+    ? `Equipment check against their own gym (${gearNames.join(", ")}): ${misfits.map(m => `${m.exercise} needs ${m.needs.join(" + ") || "equipment they don't have"} (${m.days.join(", ")}${m.tryInstead.length ? `; fits instead: ${m.tryInstead.join(", ")}` : ""})`).join("; ")}. Offer these swaps with beyondrep_plan_edit (scope program) and let them choose.`
+    : `Equipment check: every exercise in the plan fits their own gym (${gearNames.join(", ")}).`;
+  return {gear:gearNames, misfits, text};
 }
 function coachDesignIssues({before, after, days = null, brandNew = false, profile = null}) {
   const Q = window.RWBuilderQuality;
