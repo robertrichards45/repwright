@@ -401,14 +401,17 @@ function createOwnerAutomationStore(dir, { now = () => Date.now(), warn = () => 
     const who = (j.agent === "claude" || j.agent === "codex") ? (j.agent === "codex" ? "Codex" : "Claude") : (j.owner === "Codex" ? "Codex" : "Claude");
     const n = `${j.occurrences || 1}×`;
     const issue = j.issueNumber ? ` (GitHub issue #${j.issueNumber})` : "";
+    if (j.issueRequestPending || j.dispatchRequestPending) return `Request unconfirmed${issue}; check GitHub before retrying (${n}).`;
     switch (j.state) {
       case "historical_only": return `Only seen on an older version; the current version has the fix. Nothing to send unless it happens again (${n}).`;
       case "pr_opened": return `${who} opened a fix${j.prNumber ? ` (PR #${j.prNumber})` : ""}; it merges once its checks pass.`;
-      case "repair_dispatched": case "issue_created": return `Sent to ${who}${issue}; working on a fix (${n}).`;
+      case "repair_dispatched": case "issue_created": return j.dispatchReceipt?.status === "started"
+        ? `Repair agent started${issue} (${n}).` : `Repair request recorded${issue}; agent start not verified (${n}).`;
+      case "failed": return `Repair failed${issue}; review the failure or bounded retry (${n}).`;
       case "monitoring": case "deployed": return `Fix is live; watching to make sure it doesn't come back.`;
       case "resolved": return `Fixed.`;
       case "escalation_required": return `${who} couldn't fix it automatically; needs a look (${n}).`;
-      default: return j.issueNumber ? `Sent to ${who}${issue} (${n}).` : `Not sent yet. Open Inspect Repairs and tap Send to ${who} (${n}).`;
+      default: return j.issueNumber ? `Issue recorded${issue}; check repair status (${n}).` : `Not sent yet. Open Inspect Repairs (${n}).`;
     }
   }
 
@@ -430,6 +433,8 @@ function createOwnerAutomationStore(dir, { now = () => Date.now(), warn = () => 
     }
 
     for (const j of (repairQueue?.jobs || [])) {
+      if (j.requiresAttention === false || ["pr_opened", "monitoring", "resolved", "deployed", "cancelled", "historical_only"].includes(j.state) ||
+          (["repair_dispatched", "issue_created"].includes(j.state) && j.dispatchReceipt?.status === "started")) continue;
       if (j.priority === "critical" || j.returned) {
         const id = `repair:${j.id}`;
         alerts.push({
