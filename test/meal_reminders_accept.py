@@ -75,6 +75,15 @@ async def main():
         await expect(page.locator(".toast")).to_contain_text("notifications are off for BeyondRep")
         assert "Meal reminders on" not in await page.locator(".toast").inner_text()
         await expect(page.locator(".meal-reminders")).to_contain_text("Turn them on in iPhone Settings")
+        # A refusal isn't retried by itself: no stream of requests and redraws while Nutrition is open, and what's being
+        # typed stays (Codex P1 on #1329). Coming back to the app tries again.
+        count = len(await sent())
+        await page.locator(".meal-reminders [data-meal-rem]").nth(1).fill("14:05")
+        await page.evaluate("()=>window.dispatchEvent(new CustomEvent('rw-native-result',{detail:{op:'mealReminders.schedule',ok:false,cause:'notifications-denied'}}))")
+        await page.wait_for_timeout(1200)
+        assert len(await sent()) == count, (count, len(await sent()))
+        assert await page.locator(".meal-reminders [data-meal-rem]").nth(1).input_value() == "14:05"
+        await page.locator(".meal-reminders [data-meal-rem]").nth(1).fill("13:30")
         await page.evaluate("()=>{window.__deny=false;}")
         print("  ok with notifications off Save says no reminders will arrive and how to fix it; a confirmed schedule shows how many a day")
 

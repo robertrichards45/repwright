@@ -2493,8 +2493,9 @@ function nativeMealReminderResult(requestId, ms = 8000) {
 window.addEventListener("rw-native-result", e => {
   if (e.detail?.op !== "mealReminders.schedule") return;
   mealReminderStatus = e.detail;
-  if (!e.detail.ok) lastNativeMealReminders = "";
-  if (route() === "fuel") render();
+  // A refusal (notifications off) isn't sent again from here: this redraw syncs too, so it would repeat forever. Save
+  // sends again, and so does coming back to the app, for example from iPhone Settings.
+  if (route() === "fuel" && !viewHasUnsavedInput()) render();
 });
 // The shared save for the Nutrition card and Coach: cleaned, saved, read back, then sent to the phone.
 async function saveMealReminders(next) {
