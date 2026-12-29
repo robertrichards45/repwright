@@ -7,10 +7,13 @@ const U = require("../public/coach-unified-tools.js");
 const fn = name => { const i = app.indexOf(`function ${name}(`); assert.ok(i >= 0, name); return app.slice(i, app.indexOf("\n}\n", i) + 2); };
 
 test("deleting a set or exercise doesn't copy its values into the rows that move up", () => {
-  const after = app.slice(app.indexOf("VIEWS.myworkout.after"), app.indexOf("VIEWS.myworkout.after") + 4000);
+  const after = app.slice(app.indexOf("VIEWS.myworkout.after"), app.indexOf("VIEWS.myworkout.after") + 8000);
   assert.match(after, /const redraw=\(\)=>\{d\.dirty=true;render\(\);\};/);
-  // Every handler that changes rows reads the fields first, once.
-  for (const act of ["delEx", "delSet", "addSet", "kind"]) assert.match(after, new RegExp(`act==="${act}"\\)\\{pullFields\\(\\);`));
+  // Every handler that changes rows reads the fields first, once. Removing a set (trash button or swipe) goes through
+  // removeSet, which reads them before taking the row out.
+  for (const act of ["delEx", "addSet", "kind"]) assert.match(after, new RegExp(`act==="${act}"\\)\\{pullFields\\(\\);`));
+  assert.match(after, /act==="delSet"\)return removeSet\(ei,ri\);/);
+  assert.match(after, /const removeSet=\(ei,ri\)=>\{\s*pullFields\(\);/);
 });
 
 test("a saved weight keeps its unit and converts when Settings change", () => {
