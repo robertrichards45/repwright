@@ -11750,11 +11750,11 @@ async function finishWorkout(expected,{spokenRecap=false,mayPresent=captureWorko
 function pickExercise(title, {pattern = null, exclude = [], profile = trainingProfile(), replacement = null, detail = "", multi = false, onDone = null} = {}, cb) {
   const added = [];
   sheet(`${multi ? `<div class="row between pick-multi-head"><h3>${esc(title)}</h3><button type="button" class="btn pri sm" id="pickDone">Done</button></div><p class="small mute" id="pickAdded" role="status">Tap each exercise to add it. Add as many as you like.</p>` : `<h3>${esc(title)}</h3>`}<input type="search" id="pickQ" placeholder="Search ${EX.length} exercises" style="margin:10px 0" autocomplete="off">${replacement ?
-    `<p class="small mute">${esc(detail||"Shows alternatives that fit your equipment and activity choices.")}</p>` : '<div class="checks" style="margin-bottom:8px"><label><input type="checkbox" id="pickSafe" checked> Only my equipment & avoidance rules</label></div>'}<div class="list" id="pickList"></div>`);
-  const safeBox = $("#pickSafe");
+    `<p class="small mute">${esc(detail||"Shows alternatives that fit your equipment and activity choices.")}</p><div class="checks" style="margin-bottom:8px"><label><input type="checkbox" id="pickOutside"> Also show exercises outside my avoidance rules</label></div>` : '<div class="checks" style="margin-bottom:8px"><label><input type="checkbox" id="pickSafe" checked> Only my equipment & avoidance rules</label></div>'}<div class="list" id="pickList"></div>`);
+  const safeBox = $("#pickSafe"), outsideBox = $("#pickOutside");
   const hardRules = profile.activityRules.filter(rule=>rule.onlyActivities || rule.excludedActivities.length);
   const matches = x => (!pattern || x.p === pattern) && !exclude.includes(x.id) && (replacement ?
-    x.id !== replacement.exId && !validateSwap(x.id,profile.equipment || [],[],replacement.uid,profile,replacement) :
+    x.id !== replacement.exId && !validateSwap(x.id,profile.equipment || [],[],replacement.uid,profile,replacement,false,!!outsideBox?.checked) :
     (!hardRules.length || RW.activityAllowed(x,profile.equipment || [],hardRules)) && (!safeBox?.checked || x.r == null || allowed(x,profile)));
   const draw = () => {
     const q = $("#pickQ").value.toLowerCase().trim(), alias = RW.ALIASES[q];
@@ -11763,11 +11763,11 @@ function pickExercise(title, {pattern = null, exclude = [], profile = trainingPr
     if (replacement) { const orig = exOf(replacement.exId); for (const x of list) why.set(x.id, swapRank(x, orig, profile, replacement)); }
     list.sort((a,b) => (replacement ? why.get(b.id).score - why.get(a.id).score : 0) || (activityPriority(b,profile,replacement) - activityPriority(a,profile,replacement)) ||
       (Number(S.favorites.includes(b.id)) - Number(S.favorites.includes(a.id))) || (Number(S.recent.includes(b.id)) - Number(S.recent.includes(a.id))));
-    $("#pickList").innerHTML = list.slice(0,80).map(x=>`<button class="li" data-pick="${esc(x.id)}"><span class="grow"><b>${S.favorites.includes(x.id) ? "★ " : ""}${esc(exName(x))}</b>${x.aka ? ` <span class="small mute">${esc(x.n)}</span>` : ""}${why.has(x.id) ? `<span class="small mute">${esc(why.get(x.id).reasons.slice(0,3).join(" · "))}</span>` : ""}</span>${riskTag(x)}</button>`).join("") ||
+    $("#pickList").innerHTML = list.slice(0,80).map(x=>`<button class="li" data-pick="${esc(x.id)}"><span class="grow"><b>${S.favorites.includes(x.id) ? "★ " : ""}${esc(exName(x))}</b>${x.aka ? ` <span class="small mute">${esc(x.n)}</span>` : ""}${outsideBox?.checked && swapRuleNote(x,profile) ? ' <span class="tag warn">Outside your rules</span>' : ""}${why.has(x.id) ? `<span class="small mute">${esc(why.get(x.id).reasons.slice(0,3).join(" · "))}</span>` : ""}</span>${riskTag(x)}</button>`).join("") ||
       `<div class="empty">${replacement ? "No equivalent matches your equipment and preferences. You can move this exercise later or skip it." : "No matches."}${q && !replacement && !hardRules.length ? `<br><br><button class="btn sm" data-newcustom="${esc($("#pickQ").value)}">Create “${esc($("#pickQ").value)}”</button>` : ""}</div>`;
   };
   $("#pickQ").addEventListener("input",draw);
-  safeBox?.addEventListener("change",draw);
+  safeBox?.addEventListener("change",draw); outsideBox?.addEventListener("change",draw);
   draw();
   $("#pickList").addEventListener("click", event => {
     const picked = event.target.closest("[data-pick],[data-newcustom]"); if (!picked) return;
@@ -30272,7 +30272,8 @@ function namedActiveSwapIssue(workout,exercise,to,duringInterval=false,confirmed
     return "Finish or close the active cardio or phase timer before reviewing a replacement.";
   const gear=confirmedGear??workoutEquipment(workout.exercises),profile=trainingProfile();
   if((S.avoidExercises||[]).includes(to.id))return `${to.n} is kept out of your plans.`;
-  const reason=validateSwap(to.id,gear,workout.exercises,exercise.uid,profile,exercise);
+  // The athlete named this replacement: their avoidance rules are a warning on the review, not a refusal.
+  const reason=validateSwap(to.id,gear,workout.exercises,exercise.uid,profile,exercise,false,true);
   if(reason)return `${to.n} ${reason}.`;
   if(!equipmentModeFit(exercise,to))return "Choose a replacement with the same set type for this workout.";
   return "";
@@ -30313,7 +30314,8 @@ function draftTypedTrainSwap(workout,text,visible){
   const {P,open,expected}=result,expires=Date.now()+45000;
   const available=()=>visible()&&Date.now()<expires&&guidedWorkoutKey(workout)===expected&&
     !namedActiveSwapIssue(workout,exercise,replacement);
-  return {kind:"typed-active-swap",summary:`This workout only. ${P.diff[0]}. Pick a starting weight. Completed sets stay logged.`,
+  const ruleNote=swapRuleNote(replacement,trainingProfile(),workoutEquipment(workout.exercises));
+  return {kind:"typed-active-swap",summary:`${ruleNote?ruleNote+" ":""}This workout only. ${P.diff[0]}. Pick a starting weight. Completed sets stay logged.`,
     text:"Tap Make this change to replace only the remaining sets. Nothing changed.",commit:async()=>{
       if(!available())return no("The workout changed after that replacement review. Ask again.");
       const saved=await RWDB.get("kv","active").catch(()=>null);
@@ -30334,7 +30336,7 @@ function offerActiveSwap(q, exercise, to, why, checkedNamed=false) {
   const {P,open,expected}=result;
   setCoachFocus(to.n,{op:"swap",from:exercise.name,title:P.title});
   return offerCoachChange(q, {title:P.title, rows:[{label:"Remaining sets", before:`${exercise.name} × ${open}`, after:`${to.n} × ${open} · pick a starting weight`}],
-    reason:why || `${to.n} trains the same movement with the equipment you have.`, scopeLabel:"This workout only", major:false, activeReplacement:checkedNamed,workoutTrace:true,
+    reason:[checkedNamed?swapRuleNote(to,trainingProfile(),workoutEquipment(workout.exercises)):"", why || `${to.n} trains the same movement with the equipment you have.`].filter(Boolean).join(" "), scopeLabel:"This workout only", major:false, activeReplacement:checkedNamed,workoutTrace:true,
     routine:!started(exercise),
     confirm:`I’d use ${to.n} for your ${open} remaining ${open === 1 ? "set" : "sets"}. ${started(exercise) ? "Your completed sets stay logged as " + exercise.name + ". " : ""}Want me to swap it?`},
     async () => {
@@ -37406,16 +37408,30 @@ function activityPriority(exercise, profile, replacement) {
   return 4 * Number(modes.some(mode=>profile.preferredActivities.includes(mode))) + (enjoyment === "again" ? 2 : enjoyment === "different" ? -2 : 0) +
     Number(!!original && modes.some(mode=>RW.exerciseModes?.(original,profile.equipment).includes(mode)));
 }
-function validateSwap(toId, eq, exs, fromUid, profile = trainingProfile(), replacement, allowDifferentKind = false) {
+// informed: the athlete chose this exercise themselves, so their own avoidance rules are a warning (swapRuleNote), not
+// a refusal (owner, 2026-12-29: "if they decide that they wanna do something different, they should have that option
+// with a warning"). The equipment, kind and duplicate checks still apply.
+function validateSwap(toId, eq, exs, fromUid, profile = trainingProfile(), replacement, allowDifferentKind = false, informed = false) {
   const x = EXI.get(toId); if (!x) return "not in the exercise library";
+  // Reference-library entries keep their equipment elsewhere (x.e is empty), so they're never a swap, informed or not
+  // (allowed() used to exclude them; Codex P2 on #1326).
+  if (x.reference) return "is a reference entry, not a trackable exercise";
   if (replacement?.exId === toId) return "is already selected";
   if (replacement && kindOf(x) !== replacement.kind && !allowDifferentKind) return "doesn't match the kind of exercise being replaced";
   if (!hasEquip(x.e, eq)) return "needs equipment you don't have here";
   const explicitEquipment=Array.isArray(profile.equipment)&&profile.equipment.length>0;
-  if(explicitEquipment&&!allowed(x, {...profile, equipment:eq})) return "conflicts with your activity choices or avoidance rules";
-  if(!explicitEquipment&&riskFor(x,profile)==="bad") return "conflicts with your activity choices or avoidance rules";
+  if(!informed&&explicitEquipment&&!allowed(x, {...profile, equipment:eq})) return "conflicts with your activity choices or avoidance rules";
+  if(!informed&&!explicitEquipment&&riskFor(x,profile)==="bad") return "conflicts with your activity choices or avoidance rules";
   if (exs.some(e => e.exId === toId && e.uid !== fromUid && !e.skipped)) return "is already in today's session";
   return null;
+}
+// The warning for an exercise the athlete chose that is outside their own avoidance rules or activity choices.
+function swapRuleNote(x, profile = trainingProfile(), eq = profile.equipment || []) {
+  if (!x) return "";
+  const outside = riskFor(x, profile) !== "ok" || (Array.isArray(profile.equipment) && profile.equipment.length > 0 && !allowed(x, {...profile, equipment:eq}) && hasEquip(x.e, eq));
+  if (!outside) return "";
+  const rules = (profile.limits || []).map(k => FITNESS_LIMITS[k] || k).join(", ");
+  return `Heads up: ${x.n} is outside your avoidance rules${rules ? ` (${rules})` : " or activity choices"}. It's your call: start lighter and stop if anything hurts.`;
 }
 // RW-P49.02: rank substitutes by objective (same movement pattern is required), target muscles, unilateral
 // match, load convention, skill, equipment family and the athlete's activity preferences, and say why.
@@ -37954,8 +37970,11 @@ function swapForToday(workout,exercise) {
         workout.outdoorRun?.exercise === exercise.uid) return changed();
     if (guidedWrite || workoutPhaseWrite || equipmentTodayWrite || finishingWorkout) return toast("Finish the current save, then reopen the swap.");
     const current=currentProfile(), x=EXI.get(id);
-    if (!x || (pattern && x.p !== pattern) || validateSwap(id,current.equipment || [],workout.exercises,exercise.uid,current,exercise))
+    // Picked by the athlete: an exercise outside their own rules (only listed when they asked to see those) is allowed,
+    // with a warning once it's swapped.
+    if (!x || (pattern && x.p !== pattern) || validateSwap(id,current.equipment || [],workout.exercises,exercise.uid,current,exercise,false,true))
       return toast("That substitute no longer fits this workout. Reopen the swap.");
+    const ruleNote=swapRuleNote(x,current,current.equipment||[]);
     if(workout.equipmentToday&&!equipmentModeFit(exercise,x))return toast("Choose a substitute with the same set type for this workout.");
     const draft=JSON.parse(expected);
     if (!replaceWorkoutExercise(draft,draft.exercises[index],x)) return toast("All sets are already logged. Add an exercise if you want to keep training.");
@@ -37989,7 +38008,7 @@ function swapForToday(workout,exercise) {
       if (ACTIVE===workout) activeSyncBase ??= expected;
       queueOtherWindowRefresh();
     }
-    toast(`Swapped to ${x.n} for today`);
+    toast(ruleNote?`Swapped to ${x.n} for today. ${ruleNote}`:`Swapped to ${x.n} for today`, null, ruleNote?7000:2600);
     offerFutureSwap(workout, exercise.exId, x.id);
   });
 }
@@ -38002,7 +38021,7 @@ function offerFutureSwap(workout, fromId, toId) {
   if (plan.invalid || !plan.count) return;
   const from = exOf(fromId), to = exOf(toId), expected = JSON.stringify(p);
   const dialog = sheet(`<div class="stack future-swap"><h3>Use ${esc(to.n)} from now on?</h3>
-    <p class="small mute">You swapped it in for today. ${esc(from.n)} is planned in ${plan.count} more workout${plan.count === 1 ? "" : "s"}. Sets and reps stay; the old weight isn't copied.</p>
+    <p class="small mute">You swapped it in for today. ${esc(from.n)} is planned in ${plan.count} more workout${plan.count === 1 ? "" : "s"}. Sets and reps stay; the old weight isn't copied.</p>${swapRuleNote(to) ? `<p class="small warn" role="note">${esc(swapRuleNote(to))}</p>` : ""}
     <div class="list">${plan.rows.map(r => `<div class="li"><span class="grow"><b>${esc(r.label)}</b><span class="small mute">${esc(r.before)} → ${esc(r.after)}</span></span></div>`).join("")}${plan.count > plan.rows.length ? `<p class="small mute">…and ${plan.count - plan.rows.length} more.</p>` : ""}</div>
     <div class="row"><button class="btn" data-act="close">Just today</button><button class="btn pri" id="futureSwapSave">Replace in future workouts</button></div></div>`);
   dialog.querySelector("#futureSwapSave").onclick = async () => {
