@@ -120,7 +120,7 @@ async def main():
         await page.reload()
         target=page.get_by_role("button",name="Review target",exact=True)
         await expect(target).to_be_visible()
-        await page.get_by_role("button",name="Set equipment limit",exact=True).click()
+        await page.locator(".exc-current [data-act=exMenu]").click(); await page.locator("#sheet").get_by_role("button",name="Set equipment limit",exact=True).click()
         await page.get_by_label("Maximum load (lb)",exact=True).fill("250")
         await page.get_by_role("button",name="Save equipment limit",exact=True).click()
         await expect(page.get_by_text("Equipment limit today: 250 lb.",exact=True)).to_be_visible()

@@ -24,7 +24,7 @@ async def main():
         await expect(page.locator("#bodyDate")).to_be_visible()
         today=await page.locator("#bodyDate").input_value()
         earlier=await page.evaluate("""() => {const d=new Date();d.setDate(d.getDate()-7);return [d.getFullYear(),String(d.getMonth()+1).padStart(2,'0'),String(d.getDate()).padStart(2,'0')].join('-')}""")
-        await page.locator("#bodyDate").fill(earlier)
+        await page.wait_for_function("()=>{const d=document.querySelector('#bodyOptional');if(d)d.open=true;return !!d}"); await page.wait_for_function("()=>{const d=document.querySelector('#bodyMethods');if(d)d.open=true;return !!d}"); await page.locator("#bodyDate").fill(earlier)
         await page.locator("#b_weight").fill("210")
         await page.locator("#bodyWeightMethod").select_option("scale")
         await page.locator("#b_bodyFatPct").fill("24")

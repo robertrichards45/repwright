@@ -348,3 +348,14 @@ details>summary.btn:not(:has(svg))::after{right:14px}
 .progress-more>summary.btn{display:flex;justify-content:center;align-items:center;width:100%}
 .train-adjust{justify-self:start}
 @media(max-width:350px){.exc-actions{gap:4px}.exc-actions .btn.sm{padding-inline:6px;font-size:calc(12px * var(--ts,1))}}
+/* Choosing your own tabs. */
+.tabs-editor .li{gap:8px}
+.tabs-editor .tabs-fixed{opacity:.75;min-height:44px}
+.tabs-editor .btn.sm{min-width:44px;padding-inline:8px}
+.tabs-group h4{margin:0}
+.tabs-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(150px,100%),1fr));gap:8px}
+.tabs-pick{display:flex;align-items:center;gap:10px;min-height:56px;padding:8px 10px;border:1px solid var(--line);border-radius:12px;background:var(--surf);color:inherit;font:inherit;text-align:left;cursor:pointer}
+.tabs-pick:disabled{opacity:.45;cursor:default}
+.tabs-pick>svg{flex:none;color:var(--acc)}
+.tabs-pick small{display:block;color:var(--mute);font-size:calc(12px * var(--ts,1));line-height:1.25}
+.tabs-foot{position:sticky;bottom:0;justify-content:space-between;padding:10px 0;background:var(--card)}

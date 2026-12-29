@@ -374,7 +374,7 @@ async def next_saved_movement_readback(browser):
     await page.locator("#guideEffort").uncheck()
     await page.locator("#guideStart").click()
     before_start=await read()
-    await page.locator("#ex-bike").get_by_role("button",name="Start cardio",exact=True).click()
+    await page.evaluate("async()=>{document.querySelectorAll('.train-more,.phase-fold').forEach(d=>d.open=true);for(let i=0;i<40;i++){const b=document.querySelector('.exc-fold[aria-expanded=false]');if(!b)break;b.click();await new Promise(r=>setTimeout(r,30));}}"); await page.locator("#ex-bike").get_by_role("button",name="Start cardio",exact=True).click()
     await page.wait_for_function("async()=> (await RWDB.get('kv','active'))?.interval?.exercise==='bike'")
     underway=await read()
     assert [s["uid"] for s in underway[0]["exercises"]]==["earlier-bike","elliptical","bike","row"]

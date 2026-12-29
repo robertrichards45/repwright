@@ -1102,9 +1102,22 @@ function fpHeaderWatch() {
   fpObs.observe(hero);
 }
 // Library lives in More: testers found five busy tabs hard to read, and Workouts (your own workouts) earned the spot.
-const BASE_TABS = [["today","Today"],["train","Train"],["workouts","Workouts"],["progress","Progress"],["more","More"]];
-// Nutrition gets its own tab (after Train) whenever it is turned on; otherwise the bar keeps its five tabs.
-const tabList = () => S?.settings?.nutritionOn ? [...BASE_TABS.slice(0,3),["fuel","Nutrition"],...BASE_TABS.slice(3)] : BASE_TABS;
+// The tab bar is the person's own: Today stays first and More last, so every screen is always reachable; up to four in
+// between are theirs to pick and order (S.settings.tabs). Until they choose, the bar is the standard one.
+const TAB_CHOICES = Object.freeze([
+  ["Training", [["train","Train","train","This week’s sessions"],["workouts","Workouts","workouts","Workouts you built"],["plan","Plans","cal","Your full plan"],["build","Build","spark","Build a new plan"],["library","Exercises","library","Exercise library"],["history","History","undo","Past workouts"],["event","Event","star","Train for an event"],["fitnesstests","Fit test","timer","Fitness test preparation"]]],
+  ["Coach", [["coach","Coach","coach","Chat or talk with Coach"],["coachcenter","Insights","spark","Coach briefing and insights"],["coachmemory","Memory","star","What Coach knows about you"]]],
+  ["Food & body", [["fuel","Nutrition","fuel","Food log and water"],["body","Body","you","Body measurements"],["photos","Photos","image","Progress photos"],["recovery","Recovery","heart","Recovery and readiness"]]],
+  ["Progress", [["progress","Progress","progress","Charts, records and calendar"],["verdict","Verdict","trend","Am I making progress?"],["checkin","Check-in","check","Weekly check-in"],["review","Review","trend","Program review"]]],
+  ["Tools", [["tools","Plates","calc","Plates, warm-ups and 1RM"],["scan","Scanner","camera","Scan your gym’s equipment"],["learn","Learn","library","Guides and tutorials"],["profile","Profile","you","Fitness profile"],["settings","Settings","tools","App settings"]]],
+]);
+const TAB_INFO = new Map(TAB_CHOICES.flatMap(([, rows]) => rows).map(([key, label, icon, about]) => [key, {key, label, icon, about}]));
+const MAX_MIDDLE_TABS = 4;
+const tabAvailable = key => TAB_INFO.has(key) && (key !== "fuel" || !!S?.settings?.nutritionOn) && (key !== "body" || !!S?.settings?.bodyOn);
+// Nutrition is part of the standard bar whenever it is turned on.
+const defaultTabs = () => ["train","workouts","fuel","progress"].filter(tabAvailable);
+const chosenTabs = () => Array.isArray(S?.settings?.tabs) ? [...new Set(S.settings.tabs)].filter(tabAvailable).slice(0, MAX_MIDDLE_TABS) : defaultTabs();
+const tabList = () => [["today","Today","today"], ...chosenTabs().map(key => [key, TAB_INFO.get(key).label, TAB_INFO.get(key).icon]), ["more","More","more"]];
 let toastT = null;
 function toast(t, undoFn, durationMs=undoFn?5000:2600) {
   $$(".toast").forEach(x => x.remove()); clearTimeout(toastT);
@@ -2326,10 +2339,11 @@ function render() {
   if (appLoaded && !ACTIVE) guide.pruneSetFeedbackDrafts?.();
   const r = route(); const tabMap = {fitnesstests:"train",body:"progress", pause:"more", owner:"more", share:"more", train:"train", history:"progress", session:"progress", checkin:"progress", verdict:"progress", photos:"progress", review:"progress", plan:"train", planstudio:"train", planimport:"train", build:"train", myworkout:"workouts", myplan:"train", balance:"train", edit:"train", camera:"train", tools:"train"};
   const TABS = tabList();
-  // Coach isn't one of the tabs (it opens from anywhere), so no tab claims it.
-  const active = TABS.some(t => t[0] === r) ? r : r === "coach" ? "" : tabMap[r] || "more";
+  // The open screen's own tab, else the tab of the area it belongs to, else More. Coach opens from anywhere, so without its own tab none claims it.
+  const onBar = key => TABS.some(t => t[0] === key);
+  const active = onBar(r) ? r : r === "coach" ? "" : onBar(tabMap[r]) ? tabMap[r] : "more";
   $("#tabs").style?.setProperty?.("--tab-count", String(TABS.length));
-  $("#tabs").innerHTML = TABS.map(([k, l]) => `<a href="#${k}" class="${active === k ? "on" : ""}" ${active === k ? 'aria-current="page"' : ""}>${ic(k)}<span>${l}</span></a>`).join("");
+  $("#tabs").innerHTML = TABS.map(([k, l, icon]) => `<a href="#${k}" class="${active === k ? "on" : ""}" ${active === k ? 'aria-current="page"' : ""}>${ic(icon)}<span>${l}</span></a>`).join("");
   const p = prog(); const inWorkout = r === "train" && !!ACTIVE, chip = $("#weekChip");
   // A workout in progress has the whole screen: the tab bar steps aside and this button goes back to Today (the workout keeps running).
   document.body.classList?.toggle("in-workout", inWorkout);
@@ -2358,7 +2372,7 @@ function render() {
   const trainAnchor = r==="train"&&lastRoute==="train" ? trainRenderAnchor() : null;
   const eventDraft = r === "event" && lastRoute === "event" ? captureEventDraft() : null;
   // "toggle" arrives a moment after the tap, so read what's open now rather than lose a section to a redraw in between.
-  if (r === lastRoute) for (const d of $$("#view details[data-fold]")) folds.set(d.dataset.fold, d.open);
+  if (r === lastRoute) for (const d of $$("#view details[data-fold]")) noteFold(d);
   $("#view").innerHTML = v();
   if(r==="train"){holdSetEntryDuringAddition();}
   if (r === "coach") {
@@ -2913,6 +2927,40 @@ function todayLayout() {
   const hidden = Array.isArray(saved?.hidden) ? saved.hidden.filter(id => defaults.includes(id)) : ["nutrition","phases"];
   return { order, hidden };
 }
+function openTabsCustomizer() {
+  const dlg = sheet(`<div class="stack tabs-editor"><h3>Your tabs</h3>
+    <p class="small mute">Today and More always stay, so you can reach everything. Pick up to ${MAX_MIDDLE_TABS} for the middle.</p>
+    <div id="tabsOnBar" class="list" role="group" aria-label="On your tab bar"></div>
+    <p class="small" id="tabsNote" role="status"></p>
+    <div id="tabsToAdd" class="stack"></div>
+    <div class="row tabs-foot"><button type="button" class="btn sm ghost" id="tabsReset">Reset to standard</button><button type="button" class="btn sm pri" data-act="close">Done</button></div></div>`);
+  const $on = dlg.querySelector("#tabsOnBar"), $add = dlg.querySelector("#tabsToAdd"), note = dlg.querySelector("#tabsNote");
+  function draw() {
+    const on = chosenTabs(), full = on.length >= MAX_MIDDLE_TABS, info = key => TAB_INFO.get(key);
+    const fixed = (key, label) => `<div class="li tabs-fixed">${ic(key,20)}<span class="grow">${label}</span><span class="small mute">Always here</span></div>`;
+    $on.innerHTML = fixed("today","Today") + on.map((key, i) => { const t = info(key); return `<div class="li" data-tab-row="${key}">${ic(t.icon,20)}<span class="grow">${t.label}</span>
+      <button type="button" class="btn sm ghost" data-tab-move="${key}:-1" ${i ? "" : "disabled"} aria-label="Move ${t.label} left">↑</button><button type="button" class="btn sm ghost" data-tab-move="${key}:1" ${i < on.length - 1 ? "" : "disabled"} aria-label="Move ${t.label} right">↓</button>
+      <button type="button" class="btn sm ghost" data-tab-off="${key}" aria-label="Remove ${t.label}">✕</button></div>`; }).join("") + fixed("more","More");
+    note.textContent = full ? "Your bar is full. Remove one to add another." : `Room for ${MAX_MIDDLE_TABS - on.length} more.`;
+    $add.innerHTML = TAB_CHOICES.map(([title, rows]) => { const left = rows.filter(([key]) => tabAvailable(key) && !on.includes(key)); return left.length ? `<section class="stack tabs-group"><h4>${esc(title)}</h4><div class="tabs-grid">${left.map(([key, label, icon, about]) =>
+      `<button type="button" class="tabs-pick" data-tab-on="${key}" ${full ? "disabled" : ""} aria-label="Add ${label}: ${about}">${ic(icon,20)}<span><b>${label}</b><small>${about}</small></span></button>`).join("")}</div></section>` : ""; }).join("");
+  }
+  async function set(next, message) {
+    const before = S.settings.tabs;
+    if (next) S.settings.tabs = next; else delete S.settings.tabs;
+    try { await saveState(true); } catch (error) { if (before === undefined) delete S.settings.tabs; else S.settings.tabs = before; warnSave(error); }
+    render();
+    if (dlg.isConnected) { draw(); if (message) note.textContent = message; }
+  }
+  draw();
+  dlg.addEventListener("click", e => {
+    const b = e.target?.closest?.("button"), on = chosenTabs(); if (!b) return;
+    if (b.dataset.tabOn && on.length < MAX_MIDDLE_TABS) void set([...on, b.dataset.tabOn]);
+    else if (b.dataset.tabOff) void set(on.filter(key => key !== b.dataset.tabOff));
+    else if (b.dataset.tabMove) { const [key, d] = b.dataset.tabMove.split(":"), i = on.indexOf(key), j = i + Number(d); if (j < 0 || j >= on.length) return; [on[i], on[j]] = [on[j], on[i]]; void set(on); }
+    else if (b.id === "tabsReset") void set(null, "Back to the standard tabs.");
+  });
+}
 function openDashboardCustomizer() {
   const labels = Object.fromEntries(TODAY_DEFAULT_CARDS);
   const dlg = sheet(`<div class="stack"><h3>Customize Today dashboard</h3>
@@ -2957,7 +3005,7 @@ function openDashboardCustomizer() {
       return;
     }
     if (e.target?.id === "todayCustomReset") {
-      S.settings.dashboardLayout = { order: TODAY_DEFAULT_CARDS.map(([id]) => id), hidden: [] };
+      delete S.settings.dashboardLayout;
       void saveState();
       draw();
       render();
@@ -5451,7 +5499,9 @@ function refreshSetFeedbackDrafts() {
 }
 // Sections the person opened or folded stay that way when the screen is drawn again (until the app is reopened).
 const folds = new Map();
-const foldAttr = (key, open = false) => `data-fold="${esc(key)}"${(folds.has(key) ? folds.get(key) : open) ? " open" : ""}`;
+const foldAttr = (key, open = false) => { const on = folds.has(key) ? folds.get(key) : open; return `data-fold="${esc(key)}" data-was="${on ? 1 : 0}"${on ? " open" : ""}`; };
+// Only a change from how it was drawn counts as the person's choice, so a section can still open itself later.
+const noteFold = d => { if (d.open !== (d.dataset.was === "1")) { folds.set(d.dataset.fold, d.open); d.dataset.was = d.open ? "1" : "0"; } };
 // During a workout only the exercise you're on is open in full: the one with the next set, anything in its superset or
 // circuit, the one you last logged (so a set can still be corrected), and any you opened yourself. The rest are one line.
 const exerciseFoldKey = e => `ex:${ACTIVE?.id}:${e.uid}`;
@@ -5513,7 +5563,7 @@ VIEWS.train = () => {
   // Until guidance is on (or waiting to be resumed) its button lives in Workout options, so the screen has one Coach button.
   const guidedPanel = guide.controls(), guidedIdle = !guide.enabled() && !/data-act="guideResume"/.test(guidedPanel);
   const phaseCard = phase => window.RWWorkoutPhases?.renderCard ? RWWorkoutPhases.renderCard(A,phase,sessionCategory(A)||"general",trainingProfile().limits||[],guide.showPhaseNote(),id=>phaseActivityFits(A,id),
-    {items:phaseItemsOf(A,phase),html:phaseItemsHtml(A,phase,!RWWorkoutPhases.canChange(A,phase)),fold:open=>foldAttr(`phase:${A.id}:${phase}`,open)}) : "";
+    {items:phaseItemsOf(A,phase),html:phaseItemsHtml(A,phase,!RWWorkoutPhases.canChange(A,phase)),guided:!!guide.enabled(),fold:(must,open)=>must?"open":foldAttr(`phase:${A.id}:${phase}`,open)}) : "";
   const progression = busy.map(exercise=>workoutProgressionFor(A,exercise)).filter(Boolean);
   const totalSets = busy.reduce((total, exercise) => total + exercise.sets.length, 0);
   const loggedSets = busy.reduce((total, exercise) => total + exercise.sets.filter(set => set.done).length, 0);
@@ -9586,7 +9636,7 @@ function warmupRampPlateHint(set){
   const {out,left}=platesFor(weight+0.01,bar,sizes);
   return out.length&&Math.abs(left)<=0.01?` · each side: ${out.join(" + ")} lb`:"";
 }
-document.addEventListener("toggle",e=>{const d=e.target;if(d?.matches?.("details[data-fold]"))folds.set(d.dataset.fold,d.open);if(d?.matches?.("details[data-phase-options]"))window.RWWorkoutPhases?.setOptionsOpen?.(d.dataset.phaseOptions,d.open);},true);
+document.addEventListener("toggle",e=>{const d=e.target;if(d?.matches?.("details[data-fold]"))noteFold(d);if(d?.matches?.("details[data-phase-options]"))window.RWWorkoutPhases?.setOptionsOpen?.(d.dataset.phaseOptions,d.open);},true);
 // Warm-up sets for any loaded lift: about 40%, 60% and 80% of today's working weight (or last time's top set),
 // rounded to 5 lb or 2.5 kg. Not counted in records; each logged warm-up set gets a short rest timer.
 function generalRamp(exercise){
@@ -16560,7 +16610,9 @@ VIEWS.owner.after = () => {
   });
 };
 VIEWS.more = () => {
-  const shortcuts = [["library","Exercise library","library"],["plan","Plans","train"],["fuel","Nutrition","fuel"],["profile","Profile","you"],["settings","Settings","more"]];
+  // A standard tab the person took off the bar is offered here first, so no screen gets lost.
+  const offBar = defaultTabs().filter(key => !chosenTabs().includes(key) && key !== "fuel").map(key => [key, TAB_INFO.get(key).label, TAB_INFO.get(key).icon]);
+  const shortcuts = [...offBar, ["library","Exercise library","library"],["plan","Plans","train"],["fuel","Nutrition","fuel"],["profile","Profile","you"],["settings","Settings","more"]];
   const groups = moreGroups();
   const groupIcons = ["train","coach","heart","calc","you","spark"];
   const quickKeys = new Set(shortcuts.map(([key])=>key));
@@ -16577,6 +16629,7 @@ VIEWS.more = () => {
           ${items.filter(([key])=>!quickKeys.has(key)).map(([key,label])=>`<a class="li" href="#${key}" data-more-search="${esc((key+" "+label+" "+title).toLowerCase())}"><span class="grow">${esc(label)}</span>${ic("chev",15)}</a>`).join("")}
         </div></details>`).join("")}
     </div>
+    <button type="button" class="btn" data-act="customizeTabs">Customize bottom tabs</button>
     <p class="small mute">BeyondRep gives general training guidance, not medical advice. It doesn't diagnose injuries or decide what's safe for your condition — clear exercises with your doctor or physical therapist.</p>
   </div>`;
 };
@@ -16608,7 +16661,7 @@ const SETTINGS_PAGES = [["training","Workout","Units, bar and plates, rest timer
   ["coach","Coach settings","Voice, style, how much Coach does on its own","coach"],
   ["music","Workout music","Where your music comes from","music"],
   ["reminders","Workout reminders","When and how you’re reminded","cal"],
-  ["appearance","Appearance & features","Theme, text size, nutrition and body tracking","spark"],
+  ["appearance","Appearance & features","Tabs, theme, text size, what the app shows","spark"],
   ["health","Apple Health","Heart rate and saved workouts","heart"],
   ["ai","AI features","AI access, reviews and diagnostics","you"],
   ["data","Your data","Backups, restore and export","more"]];
@@ -16650,7 +16703,7 @@ VIEWS.settings = () => { const st = S.settings; const tg = (k, l) => `<label cla
     </div>
     <label class="f">Workout screen detail<select id="workoutDisplayModeSetting">${[["detailed","Detailed"],["simple","Simplified"]].map(([v, l]) => `<option value="${v}" ${(S.settings.workoutDisplayMode || "detailed") === v ? "selected" : ""}>${l}</option>`).join("")}</select></label><p class="small mute" style="margin:0">Detailed shows metrics, demos and Coach tips. Simplified shows sets, weights and the rest timer.</p>
     <label class="switch"><input type="checkbox" id="reducedMotionSetting" ${S.settings.reducedMotion ? "checked" : ""}> Reduced motion (minimize transitions &amp; animations)</label>
-    <div class="row"><button type="button" class="btn sm" data-act="customizeToday">Customize Today dashboard</button><button type="button" class="btn sm ghost" id="resetAppearanceBtn">Reset appearance defaults</button><a class="btn sm ghost" href="forged-intro.html">Preview launch intro</a></div></div>
+    <div class="row"><button type="button" class="btn sm" data-act="customizeTabs">Customize bottom tabs</button><button type="button" class="btn sm" data-act="customizeToday">Customize Today dashboard</button><button type="button" class="btn sm ghost" id="resetAppearanceBtn">Reset appearance defaults</button><a class="btn sm ghost" href="forged-intro.html">Preview launch intro</a></div></div>
   <div class="card stack"><h3>Features</h3>${tg("nutritionOn", "Show nutrition")}${tg("bodyOn", "Track body measurements")}</div>
   </section>
   ${open("coach")}
@@ -31097,6 +31150,7 @@ const coachSettingShowAny = (key, v) => {
   const spec = RWCoachUnifiedTools.SETTINGS_SCHEMA[key] || {};
   if (spec.type === "bool") return v ? "On" : "Off";
   if (spec.type === "dashboard") return `${(v?.order || []).filter(x => !(v?.hidden || []).includes(x)).join(", ")}${v?.hidden?.length ? ` (hidden: ${v.hidden.join(", ")})` : ""}`;
+  if (spec.type === "tabs") return ["Today", ...(Array.isArray(v) ? v : defaultTabs()).map(x => TAB_INFO.get(x)?.label || x), "More"].join(", ");
   if (Array.isArray(v)) return v.length ? v.join(", ") : "none";
   if (key === "restDefault") return `${v} s`;
   if (key === "stepGoal") return v === "auto" ? "Automatic" : Number.isFinite(Number(v)) ? `${Number(v).toLocaleString("en-US")} steps` : "(none)";
@@ -31117,6 +31171,9 @@ async function coachSettingsChange(c) {
   const U = RWCoachUnifiedTools, stored = await RWDB.get("kv", "state").catch(() => null);
   const changes = [...c.changes];
   if (changes.some(x => x.key === "fastingOn" && x.value === true) && !fastingAllowed()) return {ok:false, saved:false, text:"The fasting timer isn't available for people under 18. Nothing changed."};
+  const turningOn = key => changes.some(x => x.key === key && x.value === true);
+  const hiddenTab = (changes.find(x => x.key === "tabs")?.value || []).find(key => !tabAvailable(key) && !turningOn(key === "fuel" ? "nutritionOn" : "bodyOn"));
+  if (hiddenTab) return {ok:false, saved:false, text:`${TAB_INFO.get(hiddenTab)?.label || hiddenTab} is turned off in this app, so it can't be a tab. Ask whether to turn it on too (${hiddenTab === "fuel" ? "nutritionOn" : "bodyOn"}). Nothing changed.`};
   // The autonomy level and the auto-apply switch are one setting on screen; they change together.
   const level = changes.find(x => x.key === "coachAutonomy");
   if (level && !changes.some(x => x.key === "coachAutoApply")) changes.push({key:"coachAutoApply", value:level.value !== "recommend"});
@@ -39620,6 +39677,7 @@ document.addEventListener("click", async e => {
     case "guideCancel": await (guide.cancelFromButton ? guide.cancelFromButton(e.isTrusted) : guide.submit("cancel")); break;
     case "guideStationMove": await guide.stationDecision(true); break;
     case "guideStationKeep": await guide.stationDecision(false); break;
+    case "customizeTabs": openTabsCustomizer(); break;
     case "customizeToday": openDashboardCustomizer(); break;
     case "guideStop":
     case "guideToggle": {

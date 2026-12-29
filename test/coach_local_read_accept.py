@@ -1228,7 +1228,7 @@ async def main():
         await expect(field).to_be_visible()
         await ctx.set_offline(True)
         await page.goto(BASE+'/#train')
-        await page.get_by_role('button',name='Guided Coach',exact=True).click()
+        await page.wait_for_function("()=>{const d=document.querySelector('.train-more');if(d)d.open=true;return !!d}"); await page.get_by_role("button",name="Guided Coach options",exact=True).click()
         await page.get_by_label('Speak workout cues',exact=True).uncheck()
         await page.get_by_role('button',name='Start guided workout',exact=True).click()
         exact_guided=await recorded_work()

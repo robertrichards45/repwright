@@ -8,7 +8,7 @@ async def select_primary_meal_photo(page, photo):
     # Repeated selections must acquire a fresh lease; direct injection into
     # an input already used by the chooser is intentionally ignored.
     async with page.expect_file_chooser() as primary:
-        await page.get_by_role("button",name="Choose meal photo",exact=True).click()
+        await page.wait_for_function("()=>{const d=document.querySelector('.fuel-more');if(d)d.open=true;return !!d}"); await page.get_by_role("button",name="Choose meal photo",exact=True).click()
     await (await primary.value).set_files(photo)
 
 async def install_meal_camera(page):
@@ -49,7 +49,7 @@ async def camera_fallback_picker(browser, mode):
     await ctx.route("**/*",route)
     page=await ctx.new_page()
     await page.goto(BASE+"/#fuel")
-    choose=page.get_by_role("button",name="Choose meal photo",exact=True)
+    await page.wait_for_function("()=>{const d=document.querySelector('.fuel-more');if(d)d.open=true;return !!d}"); choose=page.get_by_role("button",name="Choose meal photo",exact=True)
     await choose.wait_for()
     before=await page.evaluate("()=>RWDB.all('meals')")
     await page.evaluate("""mode=>{
@@ -95,7 +95,7 @@ async def picker_survives_same_day_refresh(browser):
     page=await ctx.new_page()
     page.on("pageerror",lambda err:errors.append(str(err)))
     await page.goto(BASE+"/#fuel")
-    choose=page.get_by_role("button",name="Choose meal photo",exact=True)
+    await page.wait_for_function("()=>{const d=document.querySelector('.fuel-more');if(d)d.open=true;return !!d}"); choose=page.get_by_role("button",name="Choose meal photo",exact=True)
     await choose.wait_for()
     day=await page.evaluate("""async()=>{
       const s=(await RWDB.get('kv','state'))??window.__rw.state.S,d=new Date();
@@ -179,7 +179,7 @@ async def photo_review_item_controls(browser):
     errors=[]
     page.on("pageerror",lambda err:errors.append(str(err)))
     await page.goto(BASE+"/#fuel")
-    await page.get_by_role("button",name="Choose meal photo",exact=True).wait_for()
+    await page.wait_for_function("()=>{const d=document.querySelector('.fuel-more');if(d)d.open=true;return !!d}"); await page.get_by_role("button",name="Choose meal photo",exact=True).wait_for()
     day=await page.evaluate("""async()=>{
       const st=(await RWDB.get('kv','state'))??window.__rw.state.S;
       Object.assign(st.settings,{nutritionOn:true,aiConsent:true,aiConsentProvider:'openai'});
@@ -194,7 +194,7 @@ async def photo_review_item_controls(browser):
     before=await saved()
     selected=str(Path(__file__).with_name("fixtures")/"synthetic-nutrition-barcode.png")
     async with page.expect_file_chooser() as chosen:
-        await page.get_by_role("button",name="Choose meal photo",exact=True).click()
+        await page.wait_for_function("()=>{const d=document.querySelector('.fuel-more');if(d)d.open=true;return !!d}"); await page.get_by_role("button",name="Choose meal photo",exact=True).click()
     await (await chosen.value).set_files(selected)
     draft=page.get_by_role("region",name="Food estimate")
     preview=draft.get_by_role("img",name="Selected meal photo preview")
@@ -203,7 +203,7 @@ async def photo_review_item_controls(browser):
     details=draft.get_by_label("Portion or ingredients (optional)")
     await details.fill("Only half of this sandwich")
     async with page.expect_file_chooser() as reselected:
-        await page.get_by_role("button",name="Choose meal photo",exact=True).click()
+        await page.wait_for_function("()=>{const d=document.querySelector('.fuel-more');if(d)d.open=true;return !!d}"); await page.get_by_role("button",name="Choose meal photo",exact=True).click()
     await (await reselected.value).set_files(selected)
     await expect(draft.get_by_role("status")).to_contain_text("That photo is already selected. Your preview is unchanged.")
     await expect(preview).to_have_attribute("src",original)
@@ -291,7 +291,7 @@ async def photo_review_extra_views(browser):
     errors=[]
     page.on("pageerror",lambda err:errors.append(str(err)))
     await page.goto(BASE+"/#fuel")
-    await page.get_by_role("button",name="Choose meal photo",exact=True).wait_for()
+    await page.wait_for_function("()=>{const d=document.querySelector('.fuel-more');if(d)d.open=true;return !!d}"); await page.get_by_role("button",name="Choose meal photo",exact=True).wait_for()
     await page.evaluate("""async()=>{
       const s=(await RWDB.get('kv','state'))??window.__rw.state.S;
       Object.assign(s.settings,{nutritionOn:true,aiConsent:false,aiConsentProvider:'openai'});
@@ -464,7 +464,7 @@ async def meal_clip_local_frame(browser):
     errors=[]
     page.on("pageerror",lambda error:errors.append(str(error)))
     await page.goto(BASE+"/#fuel")
-    await page.get_by_role("button",name="Choose meal photo",exact=True).wait_for()
+    await page.wait_for_function("()=>{const d=document.querySelector('.fuel-more');if(d)d.open=true;return !!d}"); await page.get_by_role("button",name="Choose meal photo",exact=True).wait_for()
     await page.evaluate("""async()=>{
       const s=(await RWDB.get('kv','state'))??window.__rw.state.S;
       Object.assign(s.settings,{nutritionOn:true,aiConsent:true,aiConsentProvider:'openai'});
@@ -474,7 +474,7 @@ async def meal_clip_local_frame(browser):
     await page.reload()
     meals=lambda:page.evaluate("()=>RWDB.all('meals')")
     before=await meals()
-    choose=page.get_by_role("button",name="Choose meal clip",exact=True)
+    await page.wait_for_function("()=>{const d=document.querySelector('.fuel-more');if(d)d.open=true;return !!d}"); choose=page.get_by_role("button",name="Choose meal clip",exact=True)
     clip_panel=page.get_by_role("dialog",name="Choose a still from a meal clip",exact=True)
     use=clip_panel.get_by_role("button",name="Use this frame as meal photo",exact=True)
     picker=clip_panel.get_by_label("Meal clip (up to 45 seconds)",exact=True)
@@ -714,6 +714,8 @@ async def main():
         await ctx.route("**/*",route)
         page=await ctx.new_page();errors=[];page.on("pageerror",lambda e:errors.append(str(e)))
         await page.goto(BASE+"/#today")
+        # The Nutrition card is opt-in on Today (it has its own tab); someone who turned it on keeps it.
+        await page.wait_for_function("()=>!!window.__rw?.state.S"); await page.evaluate("async()=>{const st=await RWDB.get('kv','state')||window.__rw.state.S;await RWDB.put('kv','state',{...st,settings:{...st.settings,dashboardLayout:{order:[],hidden:[]}}})}"); await page.reload()
         shortcut=page.get_by_role("region",name="Nutrition shortcut")
         await expect(shortcut.get_by_role("link",name="Open Nutrition")).to_be_visible()
         await page.evaluate("()=>navigator.serviceWorker.ready")
@@ -962,7 +964,7 @@ async def main():
         await install_meal_camera(page)
         selected=str(Path(__file__).with_name("fixtures")/"synthetic-nutrition-barcode.png")
         async with page.expect_file_chooser() as choose:
-            await page.get_by_role("button",name="Choose meal photo").click()
+            await page.wait_for_function("()=>{const d=document.querySelector('.fuel-more');if(d)d.open=true;return !!d}"); await page.get_by_role("button",name="Choose meal photo").click()
         await (await choose.value).set_files(selected)
         draft=page.get_by_role("region",name="Food estimate")
         await expect(draft.get_by_role("img",name="Selected meal photo preview")).to_be_visible()
@@ -1035,7 +1037,7 @@ async def main():
         # An old system picker can return after the journal has changed days.
         # It must not stage a photo against the new day, let alone upload it.
         async with page.expect_file_chooser() as pick_old_day:
-            await page.get_by_role("button",name="Choose meal photo").click()
+            await page.wait_for_function("()=>{const d=document.querySelector('.fuel-more');if(d)d.open=true;return !!d}"); await page.get_by_role("button",name="Choose meal photo").click()
         await page.get_by_role("button",name="Next day").click()
         await (await pick_old_day.value).set_files(selected)
         await expect(page.get_by_role("status").filter(has_text="The journal day changed. Choose the photo again.")).to_be_visible()

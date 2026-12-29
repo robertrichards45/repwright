@@ -781,8 +781,9 @@
     const minutes=planned?.[p]?` · ${planned[p]} min`:'';
     const note=p==='warmup'&&!warning&&!authoredWarmup(workout)?warmupNote(workout.warmupNote,!showNote):'';
     const body=phaseBlock(workout,p,category,limits,canUseActivity,r,active,t,planned,warning,true,concrete).replace(`<b>${labels[p]}</b>`,'');
-    // One line until it is opened. A safety warning, a plan's own written warm-up or a running timer is never folded away.
-    const fold=concrete?.fold?.((!!warning&&p==='warmup')||t?.phase===p||(p==='warmup'&&!done&&authoredWarmup(workout)));
+    // One line until it is opened. A safety warning or a running timer is never folded away; a plan's own written warm-up,
+    // and whatever Guided Coach is talking about, starts open.
+    const fold=concrete?.fold?.((!!warning&&p==='warmup')||t?.phase===p,!row&&allowed&&(!!concrete.guided||(p==='warmup'&&!!authoredWarmup(workout))));
     const head=`<h3>${labels[p]}</h3><span class="small mute">${row?'Done':allowed?'Optional'+minutes:p==='cooldown'?'After your last set':''}</span>`;
     return `<section class="card stack phase-card phase-${p}${done?' phase-done':''}" aria-label="${labels[p]}" data-phase-card="${p}">
       ${fold===undefined?`<div class="row between">${head}</div>`:`<details class="phase-fold" ${fold}><summary>${head}</summary><div class="stack">`}

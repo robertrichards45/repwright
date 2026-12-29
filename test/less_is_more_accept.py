@@ -80,6 +80,30 @@ async def main():
         await page.locator("#bodyOptional>summary").click(); await page.locator("#b_waist").fill("34"); await page.get_by_role("button", name="Save measurements").click(); await page.wait_for_timeout(500)
         assert (await page.evaluate("async()=>(await RWDB.get('kv','state')).body.some(r=>r.waist===34)"))
         await go("today"); await go("body"); await page.wait_for_timeout(200); assert await page.locator("#bodyOptional #b_waist").count() == 0, "a tracked measurement moves up"
+
+        # Tabs the person chooses: fixed ends, a full bar says so, order holds, nothing gets lost, reset works.
+        bar = lambda: page.locator("#tabs a span").all_inner_texts()
+        await go("today"); assert await bar() == ["Today","Train","Workouts","Nutrition","Progress","More"], await bar()
+        await go("settings/appearance"); await page.get_by_role("button", name="Customize bottom tabs").click(); sheet = page.locator("#sheet")
+        assert await sheet.locator("[data-tab-on]").count() >= 18, "lots to choose from"; await expect(sheet.locator("[data-tab-on]").first).to_be_disabled()
+        await sheet.get_by_role("button", name="Remove Workouts").click(); await sheet.get_by_role("button", name="Remove Train").click()
+        await sheet.locator("[data-tab-on=coach]").click(); await sheet.locator("[data-tab-on=history]").click(); await sheet.get_by_role("button", name="Move Coach left").click()
+        want = ["Today","Nutrition","Coach","Progress","History","More"]; await expect(page.locator("#tabs a span")).to_have_text(want)
+        assert (await page.evaluate("async()=>(await RWDB.get('kv','state')).settings.tabs")) == ["fuel","coach","progress","history"]
+        await sheet.get_by_role("button", name="Done").click(); await page.reload(); await page.wait_for_timeout(700); await expect(page.locator("#tabs a span")).to_have_text(want)
+        for w in (320, 390, 466):
+            await page.set_viewport_size({"width":w,"height":844}); assert await page.evaluate("document.documentElement.scrollWidth<=innerWidth"), w
+        await page.set_viewport_size({"width":390,"height":844})
+        for key, label in (("coach","Coach"),("history","History"),("workouts","More"),("plan","More")): await go(key); await expect(page.locator("#tabs [aria-current=page] span")).to_have_text(label)
+        await go("more"); await expect(page.locator(".more-quick a[href='#train']")).to_be_visible(); await expect(page.locator(".more-quick a[href='#workouts']")).to_be_visible()
+        await page.get_by_role("button", name="Customize bottom tabs").click(); await page.locator("#tabsReset").click(); await expect(page.locator("#tabs a")).to_have_count(6)
+        await page.reload(); await page.wait_for_timeout(700); assert await bar() == ["Today","Train","Workouts","Nutrition","Progress","More"]
+        # every choice is a real screen, and Coach's list is the same list
+        keys = await page.evaluate("()=>RWCoachUnifiedTools.SETTINGS_SCHEMA.tabs.values")
+        titles = set()
+        for key in keys: await go(key); titles.add(await page.locator("#view").inner_text())
+        assert len(titles) == len(keys), "each tab choice opens its own screen"
+        assert await page.evaluate("()=>{const c=RWCoachUnifiedTools.checkSetting;return [c('tabs',['coach','history']).ok,c('tabs',['nope']).ok,c('tabs',['train','plan','coach','fuel','body']).ok]}") == [True, False, False]
         assert not errors, errors
         await browser.close(); print("less is more: all checks passed")
 asyncio.run(main())

@@ -150,7 +150,7 @@ async def built_in_front_plank(browser):
     await expect(page.get_by_role("heading",name="Workout complete",exact=True)).to_be_visible()
     await page.keyboard.press("Escape")
     await expect(page.get_by_role("heading",name="Workout complete",exact=True)).to_have_count(0)
-    await page.goto(BASE+"/#progress")
+    await page.goto(BASE+"/#settings/data")
 
     async def exported_csv(button):
         async with page.expect_download() as download_info:

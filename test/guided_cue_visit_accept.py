@@ -37,7 +37,7 @@ async def check(browser,displacement):
   await page.locator('#pickQ').fill('Barbell bench press')
   await page.locator('#pickList [data-pick="barbell-bench-press"]').first.click()
   if not await page.locator('#guidedStatus').count():
-    await button('Guided Coach').click()
+    await page.wait_for_function("()=>{const d=document.querySelector('.train-more');if(d)d.open=true;return !!d}"); await button('Guided Coach options').click()
     if await page.locator('#guideSpoken').count(): await page.locator('#guideSpoken').check()
     if await page.locator('#guideStart').count(): await page.locator('#guideStart').click()
   await asyncio.wait_for(held.wait(),6)

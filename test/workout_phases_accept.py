@@ -209,7 +209,7 @@ async def main():
         await page.locator('input[data-ei="0"][data-si="0"][data-in="w"]').fill("135")
         await page.locator('input[data-ei="0"][data-si="0"][data-in="r"]').fill("8")
         warmups=page.locator('[data-act=warmups][data-ei="0"]')
-        await page.get_by_role("button",name="Set equipment limit",exact=True).click()
+        await page.locator(".exc-current [data-act=exMenu]").click(); await page.locator("#sheet").get_by_role("button",name="Set equipment limit",exact=True).click()
         await page.get_by_label("Maximum load (lb)",exact=True).fill("125")
         await page.get_by_role("button",name="Save equipment limit",exact=True).click()
         await warmups.click()
