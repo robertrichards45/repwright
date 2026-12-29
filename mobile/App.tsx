@@ -44,6 +44,11 @@ Notifications.setNotificationHandler({
     // Rest is over with BeyondRep open: Coach says it through the app (other music is lowered, then comes back, and
     // the silent switch doesn't mute it) instead of the notification sound; the banner still shows.
     const data = notification.request.content.data as { kind?: unknown; coachSound?: unknown } | undefined;
+    // Only an opted-in page owns foreground speech. Do not play the OS
+    // chime over it, even when sound-file rendering missed its deadline.
+    if (data?.kind === 'rest' && foregroundRestId && notification.request.identifier === foregroundRestId && AppState.currentState === 'active') {
+      return { shouldShowBanner: true, shouldShowList: true, shouldPlaySound: false, shouldSetBadge: false };
+    }
     if (data?.kind === 'rest' && typeof data.coachSound === 'string' && AppState.currentState === 'active' &&
         await playCoachSoundFile(data.coachSound).catch(() => false)) {
       return { shouldShowBanner: true, shouldShowList: true, shouldPlaySound: false, shouldSetBadge: false };
@@ -59,6 +64,7 @@ function restLine(title: string) {
 }
 
 let restNotificationId: string | null = null;
+let foregroundRestId: string | null = null;
 let restGeneration = 0;
 // Serialize OS notification mutations only. Permission and speech preparation can be slow;
 // neither may block a cancel or let a superseded timer schedule a new notification.
@@ -77,7 +83,7 @@ async function clearRestNotification(): Promise<boolean> {
   } catch { return false; } // Retain the ID for the next cancel/retry.
 }
 type RestVoice = { at: number; voice: boolean };
-async function scheduleRest(seconds: number, title: string, voice = false): Promise<RestVoice | null> {
+async function scheduleRest(seconds: number, title: string, voice = false, foreground = false): Promise<RestVoice | null> {
   const generation = ++restGeneration;
   const at = Date.now() + Math.round(seconds) * 1000;
   const current = () => generation === restGeneration;
@@ -111,6 +117,7 @@ async function scheduleRest(seconds: number, title: string, voice = false): Prom
         await clearRestNotification();
         return null;
       }
+      foregroundRestId = voice && foreground ? restNotificationId : null;
       return { at, voice: !!coachSound };
     });
   } catch { return null; }
@@ -253,7 +260,7 @@ async function cancelRest() {
 // react-native-webview's class typings don't line up with React 19.3's; runtime is unaffected.
 const WV: any = WebView;
 
-const BRIDGE = `window.RW_NATIVE = { platform: 'ios', alice: true, guidedCoach: true, coachWake: true, stepImport: true, heartRateImport: true, healthWorkoutSave: true, widget: ${JSON.stringify(WIDGET)}, watch: ${JSON.stringify(WATCH)}, heartRateAuto: true, workoutReminders: true, mealReminders: true, deviceChecks: true, watchKeyV2: true, watchControlV1: ${JSON.stringify(WATCH && watchQueueAvailable)}, watchCoach: ${JSON.stringify(WATCH && watchCoachAvailable)}, watchCoachVoice: ${JSON.stringify(WATCH && watchCoachVoiceAvailable)}, healthWorkoutDelete: true, healthWorkoutImport: true, watchHealth: ${JSON.stringify(WATCH_HEALTH)}, watchVoice: ${JSON.stringify(WATCH && watchVoiceAvailable)}, liveActivity: ${JSON.stringify(LIVE_ACTIVITY)}, textShare: true, outdoorRun: true, appleMusic: ${JSON.stringify(nativeMusicAvailable)}, audioOwner: ${JSON.stringify(nativeAudioAvailable)}, storeKit: ${JSON.stringify(nativeStoreKitAvailable)}, storeKitV2: ${JSON.stringify(nativeStoreKitAvailable)}, openSettings: true, appleSignIn: ${JSON.stringify(APPLE_SIGN_IN)}, version: ${JSON.stringify(VERSION)}, build: ${JSON.stringify(BUILD)} }; if (location.origin === ${JSON.stringify(APP_ORIGIN)} && ${JSON.stringify(APP_PASS)}) window.RW_NATIVE.appPass = ${JSON.stringify(APP_PASS)}; window.dispatchEvent(new Event('rw-native')); true;`;
+const BRIDGE = `window.RW_NATIVE = { platform: 'ios', alice: true, guidedCoach: true, coachWake: true, stepImport: true, heartRateImport: true, healthWorkoutSave: true, widget: ${JSON.stringify(WIDGET)}, watch: ${JSON.stringify(WATCH)}, heartRateAuto: true, workoutReminders: true, mealReminders: true, deviceChecks: true, watchKeyV2: true, watchControlV1: ${JSON.stringify(WATCH && watchQueueAvailable)}, watchCoach: ${JSON.stringify(WATCH && watchCoachAvailable)}, watchCoachVoice: ${JSON.stringify(WATCH && watchCoachVoiceAvailable)}, healthWorkoutDelete: true, healthWorkoutImport: true, watchHealth: ${JSON.stringify(WATCH_HEALTH)}, watchVoice: ${JSON.stringify(WATCH && watchVoiceAvailable)}, liveActivity: ${JSON.stringify(LIVE_ACTIVITY)}, textShare: true, outdoorRun: true, appleMusic: ${JSON.stringify(nativeMusicAvailable)}, audioOwner: ${JSON.stringify(nativeAudioAvailable)}, foregroundRest: ${JSON.stringify(nativeAudioAvailable)}, storeKit: ${JSON.stringify(nativeStoreKitAvailable)}, storeKitV2: ${JSON.stringify(nativeStoreKitAvailable)}, openSettings: true, appleSignIn: ${JSON.stringify(APPLE_SIGN_IN)}, version: ${JSON.stringify(VERSION)}, build: ${JSON.stringify(BUILD)} }; if (location.origin === ${JSON.stringify(APP_ORIGIN)} && ${JSON.stringify(APP_PASS)}) window.RW_NATIVE.appPass = ${JSON.stringify(APP_PASS)}; window.dispatchEvent(new Event('rw-native')); true;`;
 
 export default function App() {
   const ref = useRef<any>(null);
@@ -348,7 +355,7 @@ export default function App() {
     const stopWatchHr = WATCH_HEALTH ? onWatchHeartRate(e => { if (ready.current && AppState.currentState === 'active') emitGuided('rw-watch-hr', e); }) : () => {};
     // Another app's music started or stopped: the web app mixes its own sounds under it from that moment.
     const stopOtherAudio = onOtherAudio(other => { if (ready.current) emitGuided('rw-audio-probe', { id: 'push', other }); });
-    // Apple Music paused right after the microphone started and was resumed: the web app records it for diagnostics.
+    // Record playback changes without resuming a possible user pause.
     onMusicGuard(detail => { if (ready.current) emitGuided('rw-music-guard', detail); });
     // Bluetooth headphone connect/disconnect or OS audio route changes: reset wake backoff and inform web audio coordinator.
     const stopAudioRoute = onAudioRouteChange(ev => {
@@ -361,7 +368,7 @@ export default function App() {
     void audioPrepare();
     const stopAudioInterruption = onAudioInterruption(ev => {
       if (ev.type === 'began') stopGuidedNative();
-      else { resetWakeBackoff(); void audioPrepare(); }
+      else if (ev.shouldResume) { resetWakeBackoff(); void audioPrepare(); }
       if (ready.current) emitGuided('rw-audio-interruption', ev);
     });
     // Tapping a workout reminder opens Today.
@@ -703,7 +710,7 @@ export default function App() {
           break;
         case 'restStart': {
           // Tells the web app whether Coach's voice will announce the end of this rest, so it doesn't also chime.
-          const pending = scheduleRest(Number(m.seconds) || 0, String(m.title || ''), m.voice === true);
+          const pending = scheduleRest(Number(m.seconds) || 0, String(m.title || ''), m.voice === true, m.foregroundVoice === true);
           const generation = restGeneration;
           const rest = await pending;
           if (ready.current && generation === restGeneration) emitGuided('rw-rest-voice', rest ?? { at: 0, voice: false });

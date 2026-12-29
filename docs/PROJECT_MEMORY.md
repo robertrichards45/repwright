@@ -39,3 +39,7 @@ Workout recaps use completed cardio rounds and recorded effort. A lift from a di
 
 December 26 release stabilization: both Coach branches failed the existing 40k bounded-request browser check. The client now packs complete context sections and recent exchanges within a conservative wire budget while retaining active plan, review, memory and tool rules. Text and Live Coach provider admission reject oversized prompts rather than silently cutting at the old 20,000-character limit. Account memory appends intact and is subject to the same provider limit. Offline tests cover long conversations, Unicode, exact plan/library identity, pending reviews, whole read results, account isolation and no provider invocation for over-budget requests. Hosted browser and real-device acceptance remain pending.
 - 2026-12-27, PR #1262: confirmation owns both existing and newly waiting tool actions. Any failed attempted save discards dependent actions; successful direct confirmation releases the existing queue. See current status for fixture evidence and pending device verification.
+
+## Dec 29 · Workout audio
+
+See [workout sound ownership](WORKOUT_SOUND_OWNERSHIP.md). A player pause is ambiguous. Microphone diagnostics are observation only. Only a matching playback completion may restore the shared session.

@@ -339,8 +339,7 @@ function queueCueMode(mode: Parameters<typeof setAudioModeAsync>[0]) {
 export async function playCoachSoundFile(path: string) {
   if (stopListening || typeof path !== 'string' || !/\/Library\/Sounds\/coach-[A-Za-z0-9-]{1,60}\.caf$/.test(path)) return false;
   if (nativeAudioAvailable) {
-    void playNativeClip(() => audioPlayFile(path, true), true);
-    return true;
+    return playNativeClip(() => audioPlayFile(path, true), true);
   }
   stopCoachWake();
   wakeNextAt = Date.now() + 1800;

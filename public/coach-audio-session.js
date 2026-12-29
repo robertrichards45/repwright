@@ -191,6 +191,10 @@
 
       const prevState = state;
       const prevOwner = owner;
+      // A new lease owns its own speech flag and timeout. A mic taking over a
+      // clip must not leave other players attenuated for the entire recording.
+      clearWatchdogs();
+      isSpeaking = false;
       const nextSessionId = ++sessionSeq;
       activeSessionId = nextSessionId;
       state = nextState;
@@ -200,9 +204,9 @@
 
       if (duck || nextState === STATES.SPEAKING_CUE || nextState === STATES.LIVE_VOICE) {
         duckMusic(nextState);
-      } else if (nextState === STATES.WAKE_LISTENING && musicDucked) {
+      } else if (musicDucked) {
         // Passive wake listening must NEVER hold music ducked.
-        restoreMusic("wake_listening");
+        restoreMusic(nextState);
       }
 
       emit("acquired", { prevState, prevOwner, state, owner, sessionId: nextSessionId });
@@ -227,6 +231,8 @@
         metrics.staleCallbacksBlocked++;
         return { ok: false, reason: "stale_session", activeSessionId };
       }
+      if (state === STATES.INTERRUPTED || state === STATES.SUSPENDED)
+        return {ok:false, reason:state};
       if (owner && releasingOwner && owner !== releasingOwner) {
         return { ok: false, reason: "not_owner", currentOwner: owner };
       }
@@ -248,6 +254,7 @@
         metrics.staleCallbacksBlocked++;
         return false;
       }
+      if (state === STATES.INTERRUPTED || state === STATES.SUSPENDED) return false;
       if (owner && speakingOwner && owner !== speakingOwner) return false;
       isSpeaking = true;
       duckMusic("speaking");
@@ -273,6 +280,7 @@
         metrics.staleCallbacksBlocked++;
         return false;
       }
+      if (state === STATES.INTERRUPTED || state === STATES.SUSPENDED) return false;
       if (owner && speakingOwner && owner !== speakingOwner) return false;
       isSpeaking = false;
       if (speakingWatchdog) { clearTimeout(speakingWatchdog); speakingWatchdog = null; }
@@ -288,6 +296,8 @@
       if (state !== STATES.INTERRUPTED && state !== STATES.SUSPENDED) {
         previousStateBeforeInterrupt = state;
       }
+      activeSessionId = ++sessionSeq;
+      isSpeaking = false;
       state = reason === "background" || reason === "locked" ? STATES.SUSPENDED : STATES.INTERRUPTED;
       interruptionReason = String(reason || "system");
       metrics.interruptions++;
@@ -304,10 +314,9 @@
         return { ok: true, state, recovered: false };
       }
       const t = now();
-      if (!force && lastRecoverAt > 0 && (t - lastRecoverAt) < recoverCooldownMs) {
-        return { ok: true, state, recovered: false, coalesced: true };
-      }
-      lastRecoverAt = t;
+      // Coalesce expensive restarts, but always unwind the interrupted state.
+      const coalesced = !force && lastRecoverAt > 0 && (t - lastRecoverAt) < recoverCooldownMs;
+      if (!coalesced) lastRecoverAt = t;
       const prevState = state;
       const target = resumeState && VALID_STATES.has(resumeState)
         ? resumeState
@@ -319,9 +328,10 @@
       interruptionReason = null;
       previousStateBeforeInterrupt = null;
       retryAttempt = 0;
-      metrics.recoveries++;
+      if (!coalesced) metrics.recoveries++;
       metrics.transitions++;
       recordTransition("recovered", prevState, target);
+      if (coalesced) return {ok:true, state, owner, sessionId:activeSessionId, recovered:false, coalesced:true};
       emit("recovered", { state, owner, sessionId: activeSessionId });
       return { ok: true, state, owner, sessionId: activeSessionId, recovered: true };
     }

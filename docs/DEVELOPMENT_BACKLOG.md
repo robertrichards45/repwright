@@ -22,3 +22,7 @@
 15. P0 follow-up 2026-12-24: provider incompletes and malformed role output now fail closed with one bounded retry; autonomous tests pass **6/6** and a distinct two-turn live run completed with `gpt-4.1-mini` customer/evaluator and `gpt-4.1` Coach. Remaining activation work is deployment/configuration: publish the verified code, set the private approval/model/budget variables, run a production-like bounded campaign, and retain rollback evidence before enabling the permanent scheduler.
 
 16. PR #1262: locally reproduce and verify generic save failure and direct confirmation with existing dependent actions. Source repair and focused fixtures complete (113/113). Remaining: integration CI against main, live multi-turn Coach and physical iPhone/Watch verification.
+
+## Dec 29 · Gym evidence needed
+
+Exercise the foreground rest handoff, lock transitions, Apple Music, Spotify, AirPods pauses, Watch microphone, calls and volume restoration on devices. Keep release on hold.

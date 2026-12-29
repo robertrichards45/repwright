@@ -282,7 +282,7 @@ final class VoiceCoach: NSObject, ObservableObject, AVAudioPlayerDelegate {
     stopSpeaking()
     do {
       let session = AVAudioSession.sharedInstance()
-      try session.setCategory(.record, mode: .default)
+      try session.setCategory(.playAndRecord, mode: .default, options: [.mixWithOthers])
       try session.setActive(true)
       try? FileManager.default.removeItem(at: fileURL)
       let settings: [String: Any] = [AVFormatIDKey: Int(kAudioFormatMPEG4AAC), AVSampleRateKey: 16000,
@@ -529,7 +529,8 @@ final class VoiceCoach: NSObject, ObservableObject, AVAudioPlayerDelegate {
         req.httpBody = try JSONSerialization.data(withJSONObject: ["text": String(text.prefix(480)), "style": config.style ?? "motivational",
           "voice": config.voice ?? "auto", "intensity": config.intensity ?? "normal", "adult": config.adult == true])
         let (data, response) = try await URLSession.shared.data(for: req)
-        guard mine == self.generation, self.phase == .answered, (response as? HTTPURLResponse)?.statusCode == 200,
+        guard mine == self.generation else { return }
+        guard self.phase == .answered, (response as? HTTPURLResponse)?.statusCode == 200,
               !data.isEmpty, data.count <= 2_097_152 else { self.finishSpeaking(); return }
         let session = AVAudioSession.sharedInstance()
         try session.setCategory(.playback, mode: .default, options: [.duckOthers])
@@ -545,7 +546,10 @@ final class VoiceCoach: NSObject, ObservableObject, AVAudioPlayerDelegate {
   }
 
   nonisolated func audioPlayerDidFinishPlaying(_ player: AVAudioPlayer, successfully flag: Bool) {
-    Task { @MainActor in self.finishSpeaking() }
+    Task { @MainActor in
+      guard self.player === player else { return }
+      self.finishSpeaking()
+    }
   }
 
   private var isSpeaking: Bool { player?.isPlaying == true || streamSpeaking }
