@@ -8,7 +8,7 @@ function harness(states) {
   const commands = [], timers = [], reports = [];
   const music = {command:async (action) => { commands.push(action); return action === "status" ? {ok:true, state:states.shift()} : {ok:true, state:"playing"}; }};
   const ctx = {requireOptionalNativeModule:() => music, setTimeout:(fn, ms) => timers.push({fn, ms})};
-  const api = vm.runInNewContext(source + ";({appleMusicState,guardAppleMusicAcrossMicStart,onMusicGuard})", ctx);
+  const api = vm.runInNewContext(source + ";({appleMusicState,guardAppleMusicAcrossMicStart,onMusicGuard,nativeMusicCommand})", ctx);
   api.onMusicGuard(d => reports.push(d));
   const run = async () => { for (const t of timers.splice(0)) await t.fn(); };
   return {api, commands, timers, reports, run};
@@ -34,4 +34,14 @@ test("Apple Music's state is read only through the status command", async () => 
   const h = harness(["playing"]);
   assert.equal(await h.api.appleMusicState(), "playing");
   assert.equal(h.commands.join(), "status");
+});
+test("a pause or stop the person asks for in the app during that second is never undone (Codex P2 on #1320)", async () => {
+  for (const action of ["pause", "stop"]) {
+    const h = harness(["paused"]);
+    h.api.guardAppleMusicAcrossMicStart("playing", () => true, "wake");
+    await h.api.nativeMusicCommand({action}, () => true);
+    await h.run();
+    assert.ok(!h.commands.slice(1).includes("resume"), action);
+    assert.equal(h.reports.length, 0, action);
+  }
 });

@@ -116,11 +116,12 @@ function nativeWakeHarness({nativeAudio=false}={}) {
     audioPlay:(base64,duck)=>{nativeCalls.push({base64,duck});return new Promise(resolve=>{nativeFinish=ok=>{nativeFinish=undefined;resolve(ok);};});},
     audioTone:async(...args)=>{nativeCalls.push({tone:args});return true;},audioPlayFile:async()=>true,audioSpeak:async()=>true,
     // Apple Music guard around each microphone start (owner report 2026-12-29): no Apple Music in these tests.
-    appleMusicState:async()=>musicState,guardAppleMusicAcrossMicStart:(before,_wanted,where)=>{musicGuards.push({before,where});}};
-  let musicState=null; const musicGuards=[];
+    appleMusicState:()=>musicGate?musicGate.promise:Promise.resolve(musicState),guardAppleMusicAcrossMicStart:(before,_wanted,where)=>{musicGuards.push({before,where});}};
+  let musicState=null, musicGate=null; const musicGuards=[];
   let nativeFinish; const nativeCalls=[];
   const api = require('node:vm').runInNewContext(source+';({listenForCoachWake,stopCoachWake,requestCoachWakePermission,listenOnce,playGuidedCue,stopGuidedNative,resetWakeBackoff,playCoachTone})',sandbox);
-  return {api,events,timers,starts,state,nativeCalls,musicGuards,setMusicState:v=>{musicState=v;},finishNative:ok=>nativeFinish?.(ok),get aborts(){return aborts;},get audioModeRequested(){return !!audioMode;},advance:ms=>{now+=ms;},
+  return {api,events,timers,starts,state,nativeCalls,musicGuards,setMusicState:v=>{musicState=v;},
+    holdMusicState:()=>{let resolve;musicGate={promise:new Promise(r=>{resolve=r;}),release:v=>{musicGate=null;resolve(v);}};return musicGate;},finishNative:ok=>nativeFinish?.(ok),get aborts(){return aborts;},get audioModeRequested(){return !!audioMode;},advance:ms=>{now+=ms;},
     deny:()=>{granted=false;},unsupported:()=>{supported=false;},audioReady:()=>audioMode?.(),
     result:(transcript,confidence=0.98,isFinal=true)=>events.get('result')?.({results:[{transcript,confidence}],isFinal})};
 }
@@ -350,4 +351,16 @@ test('every microphone start passes Apple Music\'s state to the guard: the wake 
   const d=nativeWakeHarness();d.setMusicState('playing');
   await d.api.listenOnce(()=>{});
   assert.deepEqual(d.musicGuards,[],'an ordinary tap-to-talk check-in (voice processing on) is unchanged');
+});
+
+test('a check-in cancelled or backgrounded while Apple Music is being read never starts the microphone (Codex P2 on #1320)', async()=>{
+  for (const how of ['stop','background']) {
+    const h=nativeWakeHarness();const gate=h.holdMusicState();const out=[];
+    const pending=h.api.listenOnce(r=>out.push(r),true);
+    await new Promise(r=>setImmediate(r));
+    if(how==='stop')h.api.stopGuidedNative();else h.state.currentState='background';
+    gate.release('playing');await pending;
+    assert.equal(h.starts.length,0,how);
+    assert.deepEqual(h.musicGuards,[],how);
+  }
 });

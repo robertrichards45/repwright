@@ -46,6 +46,7 @@ export async function nativeMusicCommand(message: unknown, current: () => boolea
       (action === 'seek' && !/^\d{1,5}(?:\.\d{1,2})?$/.test(term)))
     return {ok:false,reason:'query'};
   if (!current()) return {ok:false,reason:'unavailable'};
+  if (action === 'pause' || action === 'stop') explicitPauseAt = Date.now();
   return music.command(action,kind,term.trim());
 }
 
@@ -61,13 +62,17 @@ export async function appleMusicState(): Promise<string | null> {
 // The app reports each time this happens (where: 'wake' | 'listen'), so a device test shows whether the microphone
 // start is what pauses the music.
 let musicGuardReporter: ((detail: { where: string; resumed: boolean }) => void) | null = null;
+// A pause or stop the person asked for in the app (Workout music, a voice command) is never undone by the guard
+// (Codex P2 on #1320). A pause from headphone buttons in that same second can't be told apart and isn't covered.
+let explicitPauseAt = 0;
 export function onMusicGuard(report: (detail: { where: string; resumed: boolean }) => void) { musicGuardReporter = report; }
 export function guardAppleMusicAcrossMicStart(before: string | null, stillWanted: () => boolean = () => true, where = 'mic'): void {
   if (before !== 'playing' || !music) return;
+  const armedAt = Date.now();
   setTimeout(async () => {
-    if (!stillWanted()) return;
+    if (!stillWanted() || explicitPauseAt >= armedAt) return;
     const now = await appleMusicState();
-    if (now !== 'paused' || !stillWanted()) return;
+    if (now !== 'paused' || !stillWanted() || explicitPauseAt >= armedAt) return;
     let resumed = false;
     try { resumed = (await music.command('resume', 'any', ''))?.ok === true; } catch {}
     try { musicGuardReporter?.({ where, resumed }); } catch {}

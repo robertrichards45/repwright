@@ -301,6 +301,9 @@ export async function listenOnce(dispatch: (result: ListenResult) => void, prese
 
     timeout = setTimeout(() => finish({ notice: 'Mic off. Check in again when you’re ready.' }), 8000);
     const musicBefore = preserveMusic ? await appleMusicState() : null;
+    // Cancelled or backgrounded while Apple Music's state was being read: the capture is already finished and its
+    // listeners are gone, so the microphone must not start (Codex P2 on #1320).
+    if (finished || AppState.currentState !== 'active') { finish(); return; }
     started = true;
     if (preserveMusic) guardAppleMusicAcrossMicStart(musicBefore, () => AppState.currentState === 'active', 'listen');
     recognition.start({
