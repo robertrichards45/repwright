@@ -1014,3 +1014,8 @@ html body #view .next-time .li > .btn{align-self:flex-start;min-height:44px}
 .fuel-meal-toggle[aria-expanded=true]::before{transform:rotate(45deg)}
 .fuel-meal-toggle:focus-visible{outline:2px solid currentColor;outline-offset:2px}
 .fuel-meal>[hidden]{display:none}
+
+/* My workouts: an unsaved workout kept on the device; what each save does. The warm-up folds once sets are logged. */
+.myw-resume{border-left:3px solid var(--accent,#c8a24a)}
+.myw-save-help{margin:0}
+.phase-folded>summary{cursor:pointer;padding:6px 2px;list-style-position:inside}
