@@ -48,6 +48,7 @@
     "voice.fallback":["voice", "warn", "Voice unexpectedly fell back to default or text"],
     "voice.no_transcript":["voice", "error", "Speech was heard but not transcribed"],
     "wake.failed":["wake", "error", "The wake phrase didn't open Coach"],
+    "music.paused_by_mic":["music", "warn", "Apple Music paused when the microphone started (resumed by the app)"],
     "mic.failed":["voice", "error", "The microphone didn't start"],
     "ai.stalled":["ai", "warn", "An AI request took too long"],
     "ai.provider":["ai", "warn", "The AI provider refused or failed"],
