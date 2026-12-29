@@ -132,6 +132,85 @@
     {n:"Water", a:["water","sparkling water","seltzer"], base:"floz", per:[0,0,0,0,0], def:16},
   ];
 
+  // Nutrients beyond calories and macros. The first three always showed; the rest are off until the person picks them in
+  // Nutrition > Customize. unit is what entries store. max: the most one entry can hold. label: the printed-label field.
+  const NUTRIENTS = [
+    {key:"fiber", label:"Fiber", unit:"g", dp:1, max:500, field:"fiber_g"}, {key:"sugar", label:"Sugar", unit:"g", dp:1, max:500, field:"sugar_g"},
+    {key:"sodium", label:"Sodium", unit:"mg", dp:0, max:20000, field:"sodium_mg"},
+    {key:"potassium", label:"Potassium", unit:"mg", dp:0, max:20000, field:"potassium_mg"},
+    {key:"satFat", label:"Saturated fat", unit:"g", dp:1, max:300, field:"saturated_fat_g"},
+    {key:"cholesterol", label:"Cholesterol", unit:"mg", dp:0, max:10000, field:"cholesterol_mg"},
+    {key:"calcium", label:"Calcium", unit:"mg", dp:0, max:20000, field:"calcium_mg"},
+    {key:"iron", label:"Iron", unit:"mg", dp:1, max:500, field:"iron_mg"},
+    {key:"magnesium", label:"Magnesium", unit:"mg", dp:0, max:10000, field:"magnesium_mg"},
+    {key:"zinc", label:"Zinc", unit:"mg", dp:1, max:500, field:"zinc_mg"},
+    {key:"vitaminC", label:"Vitamin C", unit:"mg", dp:1, max:10000, field:"vitamin_c_mg"},
+    {key:"vitaminD", label:"Vitamin D", unit:"mcg", dp:1, max:2500, field:"vitamin_d_mcg"}];
+  const DEFAULT_NUTRIENTS = ["fiber", "sugar", "sodium"], NUTRIENT_KEYS = NUTRIENTS.map(n => n.key);
+  const nutrientOf = k => NUTRIENTS.find(n => n.key === k) || null;
+  const roundNutrient = (k, v) => { const f = 10 ** (nutrientOf(k)?.dp ?? 1); return Math.round(v * f) / f; };
+  // The nutrients the person tracks, in list order; the original three until they choose.
+  const trackedNutrients = chosen => Array.isArray(chosen) ? NUTRIENT_KEYS.filter(k => chosen.includes(k)) : DEFAULT_NUTRIENTS.slice();
+  const nutrientText = (k, v) => `${roundNutrient(k, v).toLocaleString()} ${nutrientOf(k).unit}`;
+  const recordedNutrient = v => typeof v === "number" && Number.isFinite(v) && v >= 0;
+  // Day total from the foods that record it, and how many do. A food without it is never counted as zero.
+  function nutrientTotal(items, k) {
+    const known = (Array.isArray(items) ? items : []).filter(f => f && recordedNutrient(f[k]));
+    return {sum:roundNutrient(k, known.reduce((t, f) => t + f[k], 0)), known:known.length, of:(items || []).length};
+  }
+  // Every recorded extra on an entry, for copying it.
+  const nutrientsOf = entry => Object.fromEntries(NUTRIENT_KEYS.filter(k => recordedNutrient(entry?.[k])).map(k => [k, entry[k]]));
+
+  // Per base unit of the table above, in this order. Source: USDA National Nutrient Database for Standard Reference,
+  // Release 28 (public domain). Foods that vary by brand (cereal, bars, shakes, protein powder) are left out: unrecorded, not guessed.
+  const MICRO_KEYS = ["potassium", "satFat", "cholesterol", "calcium", "iron", "magnesium", "zinc", "vitaminC", "vitaminD"];
+  const MICROS = {
+    "Egg":[69,1.56,186,28,.88,6,.65,0,1],"Egg white":[53.8,0,0,2.31,.03,3.63,.01,0,0],"Liquid egg whites":[396.1,0,0,17,.19,26.7,.07,0,0],
+    "Bacon":[39.9,.96,7.92,.88,.08,2.48,.24,0,.03],"Breakfast sausage link":[85.5,2.21,21.5,2.25,.3,4,.61,0,.35],
+    "Sausage patty":[119.7,3.09,30.1,3.15,.42,5.6,.86,0,.49],"Ham":[138.9,.19,11.6,1.42,.16,5.1,.45,0,.2],
+    "Pancake (6 in)":[101.6,1.63,45.4,168.6,1.39,12.3,.43,.23,null],"Waffle":[43.8,.54,4.9,107.8,1.96,8.05,.21,0,null],
+    "Oatmeal, cooked":[163.8,.73,0,21.1,2.11,63.2,2.34,0,0],"Oats, dry":[293.2,.9,0,42.1,3.44,111.8,2.95,0,0],
+    "Granola":[657.6,4.83,0,92.7,4.82,205,5.09,1.46,0],"Toast, white":[35.3,.2,0,40.3,1.01,6.44,.21,0,0],
+    "Whole wheat toast":[81.3,.23,0,51.5,.79,24,.57,0,0],"Sourdough":[37.4,.17,0,16.6,1.25,10.2,.33,0,0],"Bagel":[107,.36,0,219,3.57,29,.83,0,0],
+    "English muffin":[62.1,.42,0,92.9,2.28,13.7,.6,1.03,0],"Flour tortilla (8 in)":[56.2,1.32,0,65.7,1.63,9.9,.24,0,0],
+    "Corn tortilla":[48.4,.12,0,21.1,.32,18.7,.34,0,0],"White rice, cooked":[55.3,.12,0,15.8,1.9,19,.77,0,0],
+    "Brown rice, cooked":[167.7,.51,0,5.85,1.09,76,1.38,0,0],"Pasta, cooked":[61.6,.25,0,9.8,1.79,25.2,.71,0,0],
+    "Quinoa, cooked":[318.2,.43,0,31.4,2.76,118.4,2.02,0,0],"Chicken breast, cooked":[72.6,.29,24.1,4.25,.29,8.22,.28,0,.03],
+    "Chicken thigh, cooked":[76.3,.66,37.7,2.55,.32,6.8,.54,0,.06],"Ground beef 90/10, cooked":[94.4,1.31,24.9,3.69,.77,6.24,1.81,0,0],
+    "Ground beef 80/20, cooked":[86.2,1.92,24.9,6.8,.7,5.67,1.77,0,0],"Ground turkey, cooked":[83.3,.76,26.4,7.94,.43,8.51,.88,0,.06],
+    "Steak (sirloin), cooked":[107.7,.71,23.5,4.82,.59,7.37,1.63,0,null],"Salmon, cooked":[108.9,.68,17.9,4.25,.1,8.51,.12,1.05,3.71],
+    "Tilapia, cooked":[107.7,.27,16.2,3.97,.2,9.64,.12,0,1.05],"Shrimp, cooked":[48.2,.15,59.8,25.8,.09,10.5,.46,0,.03],
+    "Tuna, canned in water":[254.2,.3,51.1,24.1,2.31,32.7,.98,0,1.7],"Pork chop, cooked":[104,.59,20.4,1.42,.18,7.65,.61,0,.17],
+    "Turkey breast, deli":[113.7,.09,14.2,1.98,.1,5.67,.23,0,.03],"Tofu, firm":[42,.22,0,57,.46,10.5,.24,.06,0],
+    "Black beans, cooked":[610.6,.24,0,46.4,3.61,120.4,1.93,0,0],"Lentils, cooked":[730.6,.1,0,37.6,6.59,71.3,2.51,2.97,0],
+    "Chickpeas, cooked":[477.2,.44,0,80.4,4.74,78.7,2.51,2.13,0],"White beans, cooked":[1004.2,.16,0,161.1,6.62,112.8,2.47,0,0],
+    "Tomato":[291.5,.03,0,12.3,.33,13.5,.21,16.9,0],"Cucumber":[174.9,.04,0,19,.33,15.5,.24,3.33,0],"Lemon":[80,.02,0,15.1,.35,4.64,.03,30.7,0],
+    "Lime":[68.3,.01,0,22.1,.4,4.02,.07,19.5,0],"Corn":[391.5,.47,0,2.9,.75,53.6,.67,9.86,0],"Bell pepper":[251.1,.03,0,8.33,.51,14.3,.3,152,0],
+    "Onion":[160.6,.05,0,25.3,.23,11,.19,8.14,0],"Scallions":[41.4,0,0,10.8,.22,3,.06,2.82,0],"Ginger":[24.9,.01,0,.96,.04,2.58,.02,.3,0],
+    "Cinnamon":[11.2,.01,0,26.1,.22,1.56,.05,.1,0],"Pumpkin seeds":[229.4,2.45,0,13,2.5,167.8,2.21,.54,0],"Tahini":[62.1,1.13,0,63.9,1.34,14.2,.69,0,0],
+    "Whole-wheat pasta, cooked":[134.4,.34,0,18.2,2.41,75.6,1.88,0,0],"Milk, 2%":[341.6,3.07,19.5,292.8,.05,26.8,1.17,.49,2.93],
+    "Whole milk":[322.1,4.55,24.4,275.7,.07,24.4,.9,0,3.17],"Skim milk":[382.2,.14,4.9,298.9,.07,26.9,1.03,0,2.94],
+    "Almond milk, unsweetened":[160.8,0,0,472.8,.84,16.8,.17,0,2.4],"Greek yogurt, nonfat":[320.1,.27,11.3,249.7,.16,25,1.18,0,0],
+    "Yogurt, flavored":[300.9,1.26,8.5,234.6,.1,22.1,1.14,1.02,0],"Cottage cheese, 2%":[282.5,2.79,27.1,250.9,.29,20.3,1.15,0,0],
+    "Cheddar cheese":[21.5,5.35,28.1,201.3,.04,7.65,1.03,0,.17],"String cheese":[23.5,2.83,17.9,219,.06,6.44,.77,0,.08],
+    "Cream cheese":[19.1,2.93,14.6,14.1,.02,1.3,.07,0,0],"Butter":[3.41,7.29,30.5,3.41,0,.28,.01,0,0],"Olive oil":[.14,1.86,0,.14,.08,0,0,0,0],
+    "Peanut butter":[89.3,1.65,0,7.84,.28,26.9,.4,0,0],"Jam or jelly":[15.4,0,0,4,.1,.8,.01,1.76,0],"Honey":[10.9,0,0,1.26,.09,.42,.05,.1,0],
+    "Sugar":[.08,0,0,.04,0,0,0,0,0],"Half-and-half":[19.8,1.05,5.25,16.1,.01,1.5,.06,.14,0],"Avocado":[659.6,2.89,0,16.3,.75,39.4,.87,13.6,0],
+    "Salsa":[44,0,0,4.8,.07,2.4,.03,.3,0],"Ketchup":[47.8,0,0,2.55,.06,2.21,.03,.7,0],"Mayonnaise":[2.76,1.62,5.8,1.1,.03,.14,.02,0,.03],
+    "Ranch dressing":[9.6,1.04,3.9,4.2,.04,.75,.03,0,.01],"Banana":[422.4,.13,0,5.9,.31,31.9,.18,10.3,0],"Apple":[194.7,.05,0,10.9,.22,9.1,.07,8.37,0],
+    "Orange":[237.1,.02,0,52.4,.13,13.1,.09,69.7,0],"Strawberries":[232.6,.02,0,24.3,.62,19.8,.21,89.4,0],
+    "Blueberries":[114,.04,0,8.88,.41,8.88,.24,14.4,0],"Grapes":[288.4,.08,0,15.1,.54,10.6,.11,4.83,0],
+    "Broccoli, cooked":[457.1,.12,0,62.4,1.05,32.8,.7,101.2,0],"Spinach, raw":[167.4,.02,0,29.7,.81,23.7,.16,8.43,0],
+    "Green beans":[182.5,.08,0,55,.81,22.5,.31,12.1,0],"Carrot":[195.2,.02,0,20.1,.18,7.32,.15,3.6,0],
+    "Baked potato":[925.5,.06,0,25.9,1.87,48.4,.62,16.6,0],"Sweet potato":[617.5,.07,0,49.4,.9,35.1,.42,25.5,0],
+    "Almonds":[207.8,1.08,0,76.3,1.05,76.5,.88,0,0],"Peanuts":[179.7,2.19,0,16.4,.45,50.5,.79,0,0],"Walnuts":[125,1.74,0,27.8,.82,44.8,.88,.37,0],
+    "Potato chips":[339.1,.96,0,5.95,.36,17.9,.31,6.12,0],"Dark chocolate":[202.7,6.94,.85,20.7,3.37,64.6,.94,null,null],
+    "Coffee, black":[116.1,0,0,4.74,.02,7.11,.05,0,0],"Espresso":[34.5,.03,0,.6,.04,24,.01,.06,0],"Tea, unsweetened":[87.7,0,0,0,.05,7.11,.05,0,0],
+    "Orange juice":[496,.06,0,27.3,.5,27.3,.12,124,0],"Soda":[1.53,0,0,.31,.01,0,.03,0,0],"Beer":[8.02,0,0,1.19,.01,1.78,0,0,0],
+    "Light beer":[6.2,0,0,1.18,.01,1.48,0,0,0],"Wine":[29.2,0,0,2.36,.11,3.25,.04,0,0]};
+  const microsFor = (food, units) => Object.fromEntries(MICRO_KEYS.map((k, i) => [k, MICROS[food.n]?.[i]])
+    .filter(([, v]) => typeof v === "number").map(([k, v]) => [k, roundNutrient(k, v * units)]));
+
   // Mixed or restaurant dishes are deliberately absent: a sandwich, burrito or bowl goes to the reviewed AI estimate.
   const NUM_WORDS = {a:1, an:1, one:1, two:2, three:3, four:4, five:5, six:6, seven:7, eight:8, nine:9, ten:10, eleven:11, twelve:12,
     half:.5, quarter:.25, couple:2, dozen:12, single:1, double:2, few:3};
@@ -310,7 +389,7 @@
     const name = `${label} (${amountText(food, qty, unit, sized, sizeWord)})`.slice(0, 120);
     const confidence = food.v || vague || portionAssumed || plural ? "medium" : "high";
     return {item:{name, food:food.n, cal:Math.round(v[0]), protein:Math.round(v[1] * 10) / 10, carbs:Math.round(v[2] * 10) / 10,
-      fat:Math.round(v[3] * 10) / 10, fiber:Math.round(v[4] * 10) / 10, confidence, assumptions}};
+      fat:Math.round(v[3] * 10) / 10, fiber:Math.round(v[4] * 10) / 10, ...microsFor(food, sized), confidence, assumptions}};
   }
 
   // Returns {items, unresolved, complete}. complete means every part of the text was understood.
@@ -410,16 +489,16 @@
     for (const d of days) for (const r of (Array.isArray(food[d]) ? food[d] : []).slice().reverse()) {
       if (!r || typeof r.name !== "string" || !(typeof r.cal === "number" && Number.isFinite(r.cal)) || !hit(r.name)) continue;
       const k = r.name.trim().toLowerCase(); if (seen.has(k)) continue; seen.add(k);
-      out.push({name:r.name.trim().slice(0, 120), cal:r.cal, protein:r.protein, carbs:r.carbs, fat:r.fat, from:"diary"});
+      out.push({name:r.name.trim().slice(0, 120), cal:r.cal, protein:r.protein, carbs:r.carbs, fat:r.fat, ...nutrientsOf(r), from:"diary"});
       if (out.length >= limit) return out;
     }
     for (const f of T) {
       if (![f.n, ...f.a].some(hit)) continue;
       const units = f.def, v = f.per.map(x => x * units);
       const item = {name:`${f.n} (${amountText(f, f.base === "each" ? units : 1, null, units, "")})`.slice(0, 120),
-        cal:Math.round(v[0]), protein:Math.round(v[1] * 10) / 10, carbs:Math.round(v[2] * 10) / 10, fat:Math.round(v[3] * 10) / 10};
+        cal:Math.round(v[0]), protein:Math.round(v[1] * 10) / 10, carbs:Math.round(v[2] * 10) / 10, fat:Math.round(v[3] * 10) / 10, fiber:Math.round(v[4] * 10) / 10, ...microsFor(f, units)};
       const k = item.name.toLowerCase(); if (seen.has(k)) continue; seen.add(k);
-      out.push({name:item.name, cal:item.cal, protein:item.protein, carbs:item.carbs, fat:item.fat, from:"table"});
+      out.push({...item, from:"table"});
       if (out.length >= limit) break;
     }
     return out;
@@ -428,7 +507,7 @@
   // Nutrition label photo: the AI reads the printed panel; this keeps only values that are printed and possible.
   // Per serving as printed. Anything missing stays missing; the person reviews every number before saving.
   const LABEL_FIELDS = [["cal","calories",3000],["protein","protein_g",300],["carbs","carbs_g",500],["fat","fat_g",300],
-    ["fiber","fiber_g",150],["sugar","sugar_g",500],["sodium","sodium_mg",20000]];
+    ["fiber","fiber_g",150], ...NUTRIENTS.slice(1).map(n => [n.key, n.field, n.max])];
   function labelFromAi(json) {
     if (!json || typeof json !== "object") return null;
     const per = {};
@@ -439,6 +518,7 @@
     if (per.cal == null) return null;                                   // no calories read: not a usable label
     if (per.sugar != null && per.carbs != null && per.sugar > per.carbs + 1) delete per.sugar;
     if (per.fiber != null && per.carbs != null && per.fiber > per.carbs + 1) delete per.fiber;
+    if (per.satFat != null && per.fat != null && per.satFat > per.fat + 1) delete per.satFat;
     const text = v => typeof v === "string" ? v.trim().replace(/\s+/g, " ").slice(0, 80) : "";
     const macroCal = (per.protein || 0) * 4 + (per.carbs || 0) * 4 + (per.fat || 0) * 9;
     const mismatch = per.protein != null && per.carbs != null && per.fat != null && per.cal > 20 && Math.abs(macroCal - per.cal) > Math.max(40, per.cal * .25);
@@ -446,7 +526,7 @@
   }
   function scaleLabel(per, servings) {
     if (!Number.isFinite(servings) || servings <= 0 || servings > 20) return null;
-    return Object.fromEntries(Object.entries(per).map(([k, v]) => [k, k === "sodium" || k === "cal" ? Math.round(v * servings) : Math.round(v * servings * 10) / 10]));
+    return Object.fromEntries(Object.entries(per).map(([k, v]) => [k, k === "cal" ? Math.round(v * servings) : roundNutrient(k, v * servings)]));
   }
 
   // Grocery list from a meal outline: each ingredient once, how many meals use it, grouped by store aisle.
@@ -532,7 +612,7 @@
   }
 
   // Favorite foods: a copy of the recorded values, one per name (newest wins), at most 30.
-  const FAV_FIELDS = ["cal","protein","carbs","fat","fiber","sugar","sodium"];
+  const FAV_FIELDS = ["cal","protein","carbs","fat",...NUTRIENT_KEYS];
   function cleanFavorites(list) {
     if (!Array.isArray(list)) return [];
     const seen = new Set();
@@ -703,7 +783,7 @@
       .map(g => ({...g, cal:total(g.rows, "cal"), protein:total(g.rows, "protein")}));
   }
 
-  const api = {mealSwaps, prepPlan, MEAL_SLOTS, mealSlots, slotLabel, autoSlot, addMealSlot, renameMealSlot, moveMealSlot, removeMealSlot, mealForHour, cleanMealMap, assignMeals, setMeal, groupByMeal, scaleDay, mealEstimate, cleanFavorites, toggleFavorite, isFavorite, parseMeal, segments, ring, macroSplit, recentFoods, parseNutritionQuestion, weekTrend, searchFoods, labelFromAi, scaleLabel, groceryList, groceryText, mealIdeas, parseMealTimingQuestion, table:T, key};
+  const api = {NUTRIENTS, DEFAULT_NUTRIENTS, nutrientOf, trackedNutrients, nutrientText, nutrientTotal, nutrientsOf, roundNutrient, mealSwaps, prepPlan, MEAL_SLOTS, mealSlots, slotLabel, autoSlot, addMealSlot, renameMealSlot, moveMealSlot, removeMealSlot, mealForHour, cleanMealMap, assignMeals, setMeal, groupByMeal, scaleDay, mealEstimate, cleanFavorites, toggleFavorite, isFavorite, parseMeal, segments, ring, macroSplit, recentFoods, parseNutritionQuestion, weekTrend, searchFoods, labelFromAi, scaleLabel, groceryList, groceryText, mealIdeas, parseMealTimingQuestion, table:T, key};
   // Swap options for one planned meal: the allowed meals closest in calories and protein (the caller passes only
   // meals that already pass the person's diet, allergen and avoid filters). Meals without an estimate are skipped.
   function mealSwaps(current, options, limit = 2) {

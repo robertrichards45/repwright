@@ -4,7 +4,8 @@ const vm = require("node:vm");
 const app = require("node:fs").readFileSync(require.resolve("../public/app.js"),"utf8");
 
 test("food journal expands populated meals by default, collapses empty ones, keeps toggles independent, and preserves clean h3 headings",()=>{
-  const ctx = {fuelDate:"today",ymd:()=>"today",coachChatKey:()=>"a",esc:s=>s};
+  const saves=[];
+  const ctx = {fuelDate:"today",ymd:()=>"today",coachChatKey:()=>"a",esc:s=>s,S:{settings:{}},saveState:()=>{saves.push(1);}};
   const panels = {"journal-meal-0":{hidden:false},"journal-meal-1":{hidden:true}};
   ctx.document={getElementById:id=>panels[id]||null};
   vm.runInNewContext(app.slice(app.indexOf("// Keep meal disclosures"),app.indexOf("VIEWS.fuel =")),ctx);
@@ -35,15 +36,21 @@ test("food journal expands populated meals by default, collapses empty ones, kee
   assert.equal(lBtn["aria-expanded"],"true");
   assert.match(empty("lunch","Lunch",1),/aria-expanded="true"[\s\S]*id="journal-meal-1">/);
 
-  // Switching account resets disclosures back to defaults.
-  ctx.coachChatKey=()=>"b";
+  // Each fold is saved with the athlete's settings.
+  assert.equal(JSON.stringify(ctx.S.settings.journalMealOpen),JSON.stringify({breakfast:false,lunch:true}));
+  assert.equal(saves.length,2);
+
+  // Owner, 2026-12-29: a meal they folded stays folded on other days and after reopening the app (it used to reset
+  // with every new day). Past populated meals still offer Copy to today.
+  ctx.fuelDate="earlier";
+  assert.match(populated("breakfast","Breakfast",0),/aria-expanded="false"[\s\S]*copyMealToday/);
+  assert.match(populated("dinner","Dinner",2),/aria-expanded="true"/,"meals they never touched keep the default");
+  const reopened={...ctx,S:{settings:{journalMealOpen:{breakfast:false}}}};
+  vm.runInNewContext(app.slice(app.indexOf("// Keep meal disclosures"),app.indexOf("VIEWS.fuel =")),reopened);
+  assert.match(reopened.journalMeal({key:"breakfast",label:"Breakfast",rows:[{f:"egg",i:7}],cal:80,protein:6},0,(f,n)=>f+n),/aria-expanded="false"[\s\S]*hidden>egg7/,"still folded after reopening the app");
+
+  // Another account has its own settings, so it starts from the defaults.
+  ctx.coachChatKey=()=>"b"; ctx.S={settings:{}};
   assert.match(populated("breakfast","Breakfast",0),/aria-expanded="true"/);
   assert.match(empty("lunch","Lunch",1),/aria-expanded="false"/);
-
-  // Switching day resets disclosures and shows Copy to today for past populated meals.
-  panels["journal-meal-0"].hidden = false;
-  ctx.toggleJournalMeal(bBtn);
-  assert.match(populated("breakfast","Breakfast",0),/aria-expanded="false"/);
-  ctx.fuelDate="earlier";
-  assert.match(populated("breakfast","Breakfast",0),/aria-expanded="true"[\s\S]*copyMealToday/);
 });

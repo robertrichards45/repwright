@@ -160,6 +160,7 @@
     deviceVoiceFallback: B("Use the device voice as a fallback"), liveActivity: B("Lock Screen live activity"),
     fastingOn: B("Fasting timer"),
     fuelHidden: { type: "subset", label: "Hidden nutrition cards", values: ["rings", "extras", "water", "week", "recent"] },
+    fuelNutrients: { type: "subset", label: "Nutrients tracked on the Nutrition screen", values: ["fiber", "sugar", "sodium", "potassium", "satFat", "cholesterol", "calcium", "iron", "magnesium", "zinc", "vitaminC", "vitaminD"] },
     dashboardLayout: { type: "dashboard", label: "Today screen cards", values: ["recovery", "travel", "reminders", "body", "nutrition", "goals", "phases", "progress"] },
   };
   // Validates one value against the schema; returns {ok, value} with the normalized value or {ok:false, error}.
@@ -854,7 +855,7 @@
         properties: {
           changes: { type: "array", minItems: 1, maxItems: 12, items: { type: "object", properties: {
             key: { type: "string", enum: Object.keys(SETTINGS_SCHEMA), description: "Setting key." },
-            value: { description: "New value. stepGoal → whole steps 100–100000, or \"auto\" for the automatic goal (needs Apple Health steps connected on this iPhone); bool → true/false; enum → one listed value; time → HH:MM; plates → array of numbers; fuelHidden → array of card ids; dashboardLayout → {order:[card ids], hidden:[card ids]}." },
+            value: { description: "New value. stepGoal → whole steps 100–100000, or \"auto\" for the automatic goal (needs Apple Health steps connected on this iPhone); bool → true/false; enum → one listed value; time → HH:MM; plates → array of numbers; fuelHidden → array of card ids; fuelNutrients → the full array of nutrient ids to show; dashboardLayout → {order:[card ids], hidden:[card ids]}." },
           }, required: ["key", "value"], additionalProperties: false } },
           summary: { type: "string", description: "One short line describing the change." },
         },
@@ -932,7 +933,7 @@
     {
       type: "function",
       name: "beyondrep_food_edit",
-      description: "Change or delete any food diary entry on any day: its name, calories, protein, carbs, fat, fiber, sugar or sodium. Find it by date and food name (and which one, 1-based, when the same food is logged more than once that day). Use beyondrep_nutrition to log new food, scale servings or move an entry to another meal. The user reviews and confirms; the app saves, verifies and offers Undo.",
+      description: "Change or delete any food diary entry on any day: its name, calories, protein, carbs, fat, fiber, sugar, sodium, potassium or another tracked nutrient. Find it by date and food name (and which one, 1-based, when the same food is logged more than once that day). Use beyondrep_nutrition to log new food, scale servings or move an entry to another meal. The user reviews and confirms; the app saves, verifies and offers Undo.",
       parameters: {
         type: "object",
         properties: {
@@ -943,6 +944,9 @@
           set: { type: "object", description: "update: the fields to change.", properties: {
             name: { type: "string" }, cal: { type: "number" }, protein: { type: "number" }, carbs: { type: "number" }, fat: { type: "number" },
             fiber: { type: "number" }, sugar: { type: "number" }, sodium: { type: "number", description: "mg" },
+            potassium: { type: "number", description: "mg" }, satFat: { type: "number", description: "saturated fat, g" }, cholesterol: { type: "number", description: "mg" },
+            calcium: { type: "number", description: "mg" }, iron: { type: "number", description: "mg" }, magnesium: { type: "number", description: "mg" }, zinc: { type: "number", description: "mg" },
+            vitaminC: { type: "number", description: "mg" }, vitaminD: { type: "number", description: "mcg" },
           }, additionalProperties: false },
         },
         required: ["op", "date", "food"],
@@ -1396,7 +1400,8 @@
       if (!["update", "delete"].includes(args.op)) return { ok: false, error: "food_edit op is update or delete." };
       const food = cleanStr(args.food, 120), date = cleanStr(args.date, 20);
       if (!food || !date) return { ok: false, error: "food_edit needs the food's name and its date." };
-      const LIMITS = { cal: 5000, protein: 500, carbs: 1000, fat: 500, fiber: 200, sugar: 500, sodium: 20000 }, set = {};
+      const LIMITS = { cal: 5000, protein: 500, carbs: 1000, fat: 500, fiber: 200, sugar: 500, sodium: 20000, potassium: 20000, satFat: 300, cholesterol: 10000,
+        calcium: 20000, iron: 500, magnesium: 10000, zinc: 500, vitaminC: 10000, vitaminD: 2500 }, set = {};
       if (args.op === "update") {
         const raw = args.set && typeof args.set === "object" ? args.set : {};
         for (const [k, v] of Object.entries(raw)) {

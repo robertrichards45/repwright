@@ -124,6 +124,26 @@ async def main():
         assert banana["fiber"] == 3.1 and banana["src"] == f"copied from {YESTERDAY}", banana
         ok("past meal copied to today into the same meal, all recorded values kept")
 
+        # Fold a long Breakfast in place; it stays folded on another day and after reopening, and opens again in place
+        # (owner, 2026-12-29). No sheet or new screen opens.
+        toggle = breakfast.get_by_role("button", name="Breakfast", exact=True)
+        foods = breakfast.locator("[id^=journal-meal-]")
+        await expect(toggle).to_have_attribute("aria-expanded", "true")
+        await toggle.click()
+        await expect(toggle).to_have_attribute("aria-expanded", "false"); await expect(foods).to_be_hidden()
+        await expect(page.locator("#sheet")).to_have_count(0)
+        await page.get_by_role("button", name="Previous day").click()
+        await expect(journal.locator('.fuel-meal[data-meal="breakfast"]').get_by_role("button", name="Breakfast", exact=True)).to_have_attribute("aria-expanded", "false")
+        await page.get_by_role("button", name="Next day").click()
+        await page.reload(); await page.wait_for_timeout(400)
+        breakfast = journal.locator('.fuel-meal[data-meal="breakfast"]'); toggle = breakfast.get_by_role("button", name="Breakfast", exact=True)
+        await expect(toggle).to_have_attribute("aria-expanded", "false")
+        await expect(journal.locator('.fuel-meal[data-meal="lunch"]').get_by_role("button", name="Lunch", exact=True)).to_have_attribute("aria-expanded", "true")  # never folded, has food: open
+        await toggle.click()
+        await expect(toggle).to_have_attribute("aria-expanded", "true")
+        await expect(breakfast).to_contain_text("Oatmeal, cooked (1 cup)")
+        ok("a folded meal stays folded across days and after reopening; tapping it opens it in place")
+
         # (Backup coverage of meal sorting is checked by test/data-coverage.test.cjs.)
         assert not errors, errors
         assert not outside, outside
