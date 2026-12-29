@@ -1357,6 +1357,19 @@ async def main():
         staged=await output("load-step")
         assert "from 135 to 140 pounds" in staged["say"] and staged["saved"] is False and staged["awaitingAnswer"] is True,staged
         assert (await sets())[1]["w"]=="","'no' changes nothing"
+        # The model cannot supply its own approval. Keep the exact review pending
+        # until a separately transcribed athlete turn answers it.
+        await tool("beyondrep_confirm","load-step-premature","yes","heard")
+        premature=await output("load-step-premature")
+        assert premature["saved"] is False and premature["awaitingAnswer"] is True,premature
+        assert (await sets())[1]["w"]==""
+        async def spoken_answer(item_id,words):
+            await page.evaluate("""([item_id,transcript])=>{
+              for(const type of ["speech_started","speech_stopped","committed"])
+                fixtureVoiceEvent("input_audio_buffer."+type,{item_id});
+              fixtureVoiceEvent("conversation.item.input_audio_transcription.completed",{item_id,transcript});
+            }""",[item_id,words])
+        await spoken_answer("weight-approval","yes")
         await tool("beyondrep_confirm","load-step-yes","yes","heard")
         applied=await output("load-step-yes")
         assert applied["saved"] is True and "now 140 lb" in applied["say"],applied
@@ -1368,8 +1381,11 @@ async def main():
         import re as _re
         step=_re.search(r"from (\d+) to (\d+) pounds",heavy["say"])
         assert step and int(step[1])-int(step[2])==5 and heavy["saved"] is False and heavy["awaitingAnswer"] is True,heavy
-        await tool("beyondrep_confirm","too-heavy-no","no","heard")
-        assert (await output("too-heavy-no"))["saved"] is False
+        await spoken_answer("weight-decline","no")
+        # A mistaken model paraphrase must not override the spoken refusal.
+        await tool("beyondrep_confirm","too-heavy-no","yes","heard")
+        declined=await output("too-heavy-no")
+        assert declined["saved"] is False and declined["awaitingAnswer"] is False,declined
         assert (await sets())[1]["w"]==""
         saved_workout = await page.evaluate("()=>RWDB.get('kv','active')")
         # The answer comes from the current saved log, not the conversation's

@@ -77,6 +77,10 @@ test("the phone answers tool calls through the app and asks the model to speak t
   assert.equal(sent[0].item.call_id, "c1");
   assert.deepEqual(JSON.parse(sent[0].item.output), {say:"I’d swap bench press for dumbbell bench press for your 3 remaining sets. Want me to swap it?", saved:false, awaitingAnswer:true});
   assert.equal(sent[1].type, "response.create");
+  // A confirmation counts only with the athlete's own new answer (#1223): speech, then its transcript.
+  for(const type of ["input_audio_buffer.speech_started","input_audio_buffer.speech_stopped","input_audio_buffer.committed"])
+    channel.onmessage({data:JSON.stringify({type,item_id:"approval"})});
+  channel.onmessage({data:JSON.stringify({type:"conversation.item.input_audio_transcription.completed",item_id:"approval",transcript:"yeah do it"})});
   const confirmation={data:JSON.stringify({type:"response.function_call_arguments.done", name:"beyondrep_confirm", call_id:"c2", arguments:JSON.stringify({heard:"yeah do it"})})};
   channel.onmessage(confirmation);
   channel.onmessage(confirmation);
@@ -136,8 +140,8 @@ test("voice gives activity-specific guidance before asking for details, with lon
 });
 
 test("Live Coach sends the complete bounded context including late safety and review information",async()=>{
-  // A large context that fits the room left after the rules and tools goes whole (20,000 characters; the tool list
-  // grew with new abilities, and the data gets what is left of the 16,384-token limit).
+  // A large context that fits the room left after the rules and tools goes whole (20,000 characters; the tool list grew
+  // with #1284's abilities, and the data gets what is left of the 16,384-token limit).
   const context="x".repeat(20000)+"\nRestriction and pending review: do not apply until approved.";
   const session=await sessionFor({context,unifiedTools:true});
   assert(session.instructions.includes(context));

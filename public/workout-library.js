@@ -348,8 +348,10 @@
     const next = JSON.parse(JSON.stringify(program));
     const block = next.blocks[0];
     const usedDows = new Set((block.days || []).map(d => Number(d.dow)));
-    let targetDow = dow != null ? Number(dow) : [1, 2, 3, 4, 5, 6, 7].find(d => !usedDows.has(d));
-    if (!targetDow) targetDow = ((block.days?.length || 0) % 7) + 1;
+    // Weekdays are 0–6 with Sunday as 0 (Date#getDay, as the rest of the app). A requested Sunday is a real day, not
+    // "none"; a free day is picked Monday first and Sunday last.
+    let targetDow = dow != null ? Number(dow) : [1, 2, 3, 4, 5, 6, 0].find(d => !usedDows.has(d));
+    if (!Number.isInteger(targetDow) || targetDow < 0 || targetDow > 6) targetDow = (block.days?.length || 0) % 7;
     const dayObj = materializeWorkoutDay(workoutTpl, targetDow);
     block.days = [...(block.days || []), dayObj];
     return { program: next, dow: targetDow, day: dayObj };

@@ -410,6 +410,8 @@
     limitations = [],
     unavailableEquipment = [],
     avoidExercises = [],
+    rejectedExercises = [],
+    scope = "today",
     memoryNotes = [],
     catalog = [],
     missedWorkouts = [],
@@ -421,9 +423,13 @@
     }
     const recentCheckIn = recoveryCheckIn && (!Number.isFinite(recoveryCheckIn.updatedAt) || now - recoveryCheckIn.updatedAt <= 48 * 3600000) ? recoveryCheckIn : null;
     const highRecoveryStress = Boolean(recentCheckIn && (recentCheckIn.pain || Number(recentCheckIn.fatigue) >= 4 || Number(recentCheckIn.soreness) >= 4 || (Number.isFinite(Number(recentCheckIn.sleepHours)) && Number(recentCheckIn.sleepHours) < 6)));
+    const cleanScope = scope === "program" ? "program" : "today";
     const lims = (Array.isArray(limitations) ? limitations : [limitations]).filter(Boolean).map(String);
     const unavail = new Set((Array.isArray(unavailableEquipment) ? unavailableEquipment : [unavailableEquipment]).filter(Boolean).map(normalizeText));
-    const avoidSet = new Set((Array.isArray(avoidExercises) ? avoidExercises : []).map(normalizeText));
+    const avoidSet = new Set([
+      ...(Array.isArray(avoidExercises) ? avoidExercises : []),
+      ...(Array.isArray(rejectedExercises) ? rejectedExercises : []),
+    ].map(normalizeText).filter(Boolean));
     const memoryRestrictionText = (Array.isArray(memoryNotes) ? memoryNotes : [])
       .filter(n => n && ["restriction", "exercise_dislike", "injury", "limitation"].includes(String(n.category || n.kind || "restriction")))
       .map(n => normalizeText(n.text || n))
@@ -451,13 +457,13 @@
 
       if (replacement) {
         const repName = replacement.n || replacement.name;
-        substitutions.push({ from: it.name, to: repName, reason: check.reason });
-        operations.push({ op: "replace", from: it.name, to: repName, reason: check.reason });
+        substitutions.push({ from: it.name, to: repName, scope: cleanScope, reason: check.reason });
+        operations.push({ op: "replace", from: it.name, to: repName, scope: cleanScope, reason: check.reason });
         usedNames.add(normalizeText(repName));
         working[i] = { ...it, name: repName, ex: repName, exId: replacement.id || it.exId };
       } else {
-        substitutions.push({ from: it.name, to: null, reason: `${check.reason} (removed; no safe catalog match)` });
-        operations.push({ op: "remove", exercise: it.name, reason: check.reason });
+        substitutions.push({ from: it.name, to: null, scope: cleanScope, reason: `${check.reason} (removed; no safe catalog match)` });
+        operations.push({ op: "remove", exercise: it.name, scope: cleanScope, reason: check.reason });
         working[i] = null;
       }
     }
@@ -596,26 +602,39 @@
     };
   }
 
-  function analyzeNutritionAndRecovery({ foodByDay = {}, targets = {}, waterState = null, sessions = [], days = 7, todayYmd = "" } = {}) {
-    const dayKeys = Object.keys(foodByDay || {}).filter(k => /^\d{4}-\d{2}-\d{2}$/.test(k)).sort().slice(-Math.max(1, Math.min(30, Number(days) || 7)));
+  function analyzeNutritionAndRecovery({ foodByDay = {}, targets = {}, waterState = null, sessions = [], days = 7, todayYmd = "", startDate = "", endDate = "" } = {}) {
+    const allKeys = Object.keys(foodByDay || {}).filter(k => /^\d{4}-\d{2}-\d{2}$/.test(k)).sort();
+    const dayKeys = (startDate || endDate)
+      ? allKeys.filter(k => (!startDate || k >= startDate) && (!endDate || k <= endDate))
+      : allKeys.slice(-Math.max(1, Math.min(365, Number(days) || 7)));
     const trainingDays = new Set(
       (Array.isArray(sessions) ? sessions : [])
         .map(s => s && Number.isFinite(s.end || s.start) ? new Date(s.end || s.start).toISOString().slice(0, 10) : "")
         .filter(Boolean)
     );
 
-    let loggedDays = 0, calSum = 0, proSum = 0, trainProSum = 0, trainLogged = 0;
+    let loggedDays = 0, calSum = 0, proSum = 0, carbSum = 0, fatSum = 0, fiberSum = 0, sugarSum = 0, sodSum = 0, trainProSum = 0, trainLogged = 0;
     for (const d of dayKeys) {
       const items = Array.isArray(foodByDay[d]) ? foodByDay[d] : [];
       if (!items.length) continue;
       loggedDays++;
-      let dCal = 0, dPro = 0;
+      let dCal = 0, dPro = 0, dCarb = 0, dFat = 0, dFiber = 0, dSugar = 0, dSod = 0;
       for (const f of items) {
         if (Number.isFinite(Number(f?.cal))) dCal += Number(f.cal);
         if (Number.isFinite(Number(f?.protein))) dPro += Number(f.protein);
+        if (Number.isFinite(Number(f?.carbs))) dCarb += Number(f.carbs);
+        if (Number.isFinite(Number(f?.fat))) dFat += Number(f.fat);
+        if (Number.isFinite(Number(f?.fiber))) dFiber += Number(f.fiber);
+        if (Number.isFinite(Number(f?.sugar))) dSugar += Number(f.sugar);
+        if (Number.isFinite(Number(f?.sodium))) dSod += Number(f.sodium);
       }
       calSum += dCal;
       proSum += dPro;
+      carbSum += dCarb;
+      fatSum += dFat;
+      fiberSum += dFiber;
+      sugarSum += dSugar;
+      sodSum += dSod;
       if (trainingDays.has(d)) { trainLogged++; trainProSum += dPro; }
     }
 
@@ -644,6 +663,11 @@
 
     const avgCal = Math.round(calSum / loggedDays);
     const avgProtein = Math.round(proSum / loggedDays);
+    const avgCarbs = Math.round(carbSum / loggedDays);
+    const avgFat = Math.round(fatSum / loggedDays);
+    const avgFiber = Math.round(fiberSum / loggedDays);
+    const avgSugar = Math.round(sugarSum / loggedDays);
+    const avgSodium = Math.round(sodSum / loggedDays);
     const avgTrainProtein = trainLogged ? Math.round(trainProSum / trainLogged) : null;
 
     const recommendations = [];
@@ -659,10 +683,21 @@
     }
 
     let hydrationNote = "";
-    if (waterState && todayYmd && Array.isArray(waterState.days?.[todayYmd])) {
-      const todayMl = waterState.days[todayYmd].reduce((s, e) => s + (Number(e?.ml) || 0), 0);
+    let hydrationSummary = null;
+    if (waterState && waterState.days && typeof waterState.days === "object") {
+      const wKeys = Object.keys(waterState.days).filter(k => /^\d{4}-\d{2}-\d{2}$/.test(k) && (!startDate || k >= startDate) && (!endDate || k <= endDate)).sort().slice(-Math.max(1, Math.min(365, Number(days) || 7)));
+      const totals = wKeys.map(k => (Array.isArray(waterState.days[k]) ? waterState.days[k].reduce((s, e) => s + (Number(e?.ml) || 0), 0) : 0)).filter(n => n > 0);
       const targetMl = Number(waterState.targetMl) || 2500;
-      if (todayMl < targetMl * 0.6) hydrationNote = `Hydration today is ${Math.round(todayMl)} ml vs ${Math.round(targetMl)} ml target.`;
+      if (totals.length) {
+        const avgMl = Math.round(totals.reduce((a, b) => a + b, 0) / totals.length);
+        const daysMet = totals.filter(v => v >= targetMl).length;
+        hydrationSummary = { loggedDays: totals.length, avgMl, targetMl: Math.round(targetMl), daysMet };
+        if (avgMl < targetMl * 0.75) hydrationNote = `Hydration averaged ${avgMl} ml/day across ${totals.length} logged day(s) vs ${Math.round(targetMl)} ml target.`;
+      }
+      if (!hydrationNote && todayYmd && Array.isArray(waterState.days[todayYmd])) {
+        const todayMl = waterState.days[todayYmd].reduce((s, e) => s + (Number(e?.ml) || 0), 0);
+        if (todayMl < targetMl * 0.6) hydrationNote = `Hydration today is ${Math.round(todayMl)} ml vs ${Math.round(targetMl)} ml target.`;
+      }
     }
     if (hydrationNote) recommendations.push(hydrationNote);
 
@@ -671,11 +706,17 @@
       loggedDays,
       avgCal,
       avgProtein,
+      avgCarbs,
+      avgFat,
+      avgFiber,
+      avgSugar,
+      avgSodium,
       avgTrainProtein,
+      hydrationSummary,
       targets: { calories: calTarget, protein: proTarget },
       mealTimingPlan,
       recommendations,
-      summary: `Verified ${loggedDays}-day nutrition average: ${avgCal} kcal, ${avgProtein} g protein${calTarget ? ` (target ${calTarget} kcal)` : ""}${proTarget ? ` (protein target ${proTarget} g)` : ""}.`,
+      summary: `Verified ${loggedDays}-day nutrition average: ${avgCal} kcal, ${avgProtein} g protein, ${avgCarbs} g carbs, ${avgFat} g fat${calTarget ? ` (target ${calTarget} kcal)` : ""}${proTarget ? ` (protein target ${proTarget} g)` : ""}.`,
     };
   }
 
@@ -1411,6 +1452,74 @@
     };
   }
 
+  function generateMonthlyReview({
+    program = null,
+    sessions = [],
+    missedWorkouts = [],
+    foodByDay = {},
+    targets = {},
+    waterState = null,
+    profile = {},
+    units = "lb",
+    plates = null,
+    recommendations = [],
+    decisions = [],
+    todayYmd = "",
+    now = Date.now(),
+  } = {}) {
+    const all = Array.isArray(sessions) ? sessions.filter(s => s && Number.isFinite(s.end || s.start)) : [];
+    const last28 = all.filter(s => now - (s.end || s.start) <= 28 * DAY_MS);
+    const prior28 = all.filter(s => {
+      const age = now - (s.end || s.start);
+      return age > 28 * DAY_MS && age <= 56 * DAY_MS;
+    });
+    const perf = analyzePerformance({ sessions: all, units, plates, recommendations, now });
+    const cardio = analyzeCardioProgression({ sessions: all, now });
+    const nutrition = analyzeNutritionAndRecovery({ foodByDay, targets, waterState, sessions: all, days: 28, todayYmd });
+    const programEval = program ? evaluateProgram({ program, sessions: all, profile, units, plates, recommendations, now }) : null;
+
+    const uncertainties = [];
+    if (last28.length < 4) uncertainties.push("Limited training history in the last 28 days — trends will sharpen as more sessions are logged.");
+    if (!nutrition.hasData) uncertainties.push("No nutrition days logged in the last 28 days, so recovery fueling could not be evaluated.");
+    if (!cardio.hasData) uncertainties.push("No cardio sessions logged in the last 28 days.");
+
+    const decisionList = Array.isArray(decisions) ? decisions.slice(-10) : [];
+    const effectiveDecisions = decisionList.filter(d => d && d.outcome === "improved").length;
+    const ineffectiveDecisions = Array.isArray(perf?.avoidRepeating) ? perf.avoidRepeating.length : 0;
+
+    const nextMonthActions = [];
+    if (programEval?.actions?.length) nextMonthActions.push(...programEval.actions.map(a => a.reason));
+    if (perf.declining?.length) nextMonthActions.push(`Deload or trim volume on ${perf.declining[0].name} before pushing load again.`);
+    if (perf.plateaus?.length) nextMonthActions.push(`Rotate rep range or variation on ${perf.plateaus[0].name} to break the plateau.`);
+    if (perf.progressionReady?.length) nextMonthActions.push(`Progress ${perf.progressionReady[0].name} toward ${perf.progressionReady[0].recommendedLoad} ${perf.progressionReady[0].unit}.`);
+    if (nutrition.hasData && nutrition.recommendations.length) nextMonthActions.push(nutrition.recommendations[0]);
+
+    const summary = [
+      `Monthly PT Review (28 days): ${last28.length} workout${last28.length === 1 ? "" : "s"} completed${prior28.length ? ` (vs ${prior28.length} prior 28d)` : ""}.`,
+      perf.hasData ? perf.summary : "Not enough strength data yet.",
+      cardio.hasData ? cardio.summary : "",
+      nutrition.hasData ? nutrition.summary : "",
+      programEval?.ok ? programEval.summary : "",
+      ineffectiveDecisions ? `${ineffectiveDecisions} prior adjustment(s) did not improve output — Coach will try a different strategy.` : "",
+      nextMonthActions.length ? `Next-month priorities: ${nextMonthActions.slice(0, 3).join(" | ")}` : "",
+    ].filter(Boolean).join(" ");
+
+    return {
+      ok: true,
+      completedLast28d: last28.length,
+      completedPrior28d: prior28.length,
+      missedThisWeek: Array.isArray(missedWorkouts) ? missedWorkouts.length : 0,
+      performance: perf,
+      cardio,
+      nutrition,
+      program: programEval,
+      uncertainties,
+      decisionSummary: { total: decisionList.length, effective: effectiveDecisions, ineffective: ineffectiveDecisions },
+      nextMonthActions: nextMonthActions.slice(0, 4),
+      summary,
+    };
+  }
+
   function recordDecision(history, entry = {}) {
     const list = Array.isArray(history) ? history.slice(-49) : [];
     const item = {
@@ -1760,6 +1869,515 @@
     };
   }
 
+  // ---- Complete Historical Reasoning Engines (2026-12-28) ----
+  function dayKeyOfMs(ms) {
+    if (!Number.isFinite(Number(ms))) return "";
+    return new Date(Number(ms)).toISOString().slice(0, 10);
+  }
+  function pearsonR(pairs) {
+    const clean = (Array.isArray(pairs) ? pairs : []).filter(([x, y]) => Number.isFinite(x) && Number.isFinite(y));
+    const n = clean.length;
+    if (n < 3) return null;
+    const mx = clean.reduce((s, p) => s + p[0], 0) / n;
+    const my = clean.reduce((s, p) => s + p[1], 0) / n;
+    let num = 0, dx2 = 0, dy2 = 0;
+    for (const [x, y] of clean) {
+      const dx = x - mx, dy = y - my;
+      num += dx * dy; dx2 += dx * dx; dy2 += dy * dy;
+    }
+    const den = Math.sqrt(dx2 * dy2);
+    return den > 0 ? Math.round((num / den) * 100) / 100 : null;
+  }
+
+  function summarizePeriodMetrics({ sessions = [], foodByDay = {}, body = [], waterState = null, checkInHistory = [], startDate = "", endDate = "", programId = "", exercise = "", units = "lb" } = {}) {
+    const exFilter = String(exercise || "").trim().toLowerCase();
+    const matchSess = (Array.isArray(sessions) ? sessions : []).filter(s => {
+      if (!s || !Number.isFinite(s.start)) return false;
+      const d = dayKeyOfMs(s.start);
+      if (startDate && d < startDate) return false;
+      if (endDate && d > endDate) return false;
+      if (programId && s.programId !== programId) return false;
+      return true;
+    });
+    let totalSets = 0, totalVolumeLb = 0, bestEstMax = null, cardioMin = 0, rpeSum = 0, rpeN = 0, prCount = 0;
+    const exBestMap = new Map();
+    for (const s of matchSess) {
+      if (Array.isArray(s.prs)) prCount += s.prs.length;
+      if (Number.isFinite(Number(s.volumeLb))) totalVolumeLb += Number(s.volumeLb);
+      for (const e of s.exercises || []) {
+        if (!e || e.skipped) continue;
+        if (exFilter && !String(e.name || "").toLowerCase().includes(exFilter) && String(e.exId || "").toLowerCase() !== exFilter) continue;
+        for (const z of e.sets || []) {
+          if (!z || z.t === "w" || z.done === false) continue;
+          totalSets += 1;
+          const w = Number(z.w), r = Number(z.r);
+          if (Number.isFinite(w) && w > 0 && Number.isFinite(r) && r > 0) {
+            const lb = z.u === "kg" ? w * 2.20462 : w;
+            const est = lb * (1 + Math.min(30, r) / 30);
+            const shown = units === "kg" ? est / 2.20462 : est;
+            if (bestEstMax == null || shown > bestEstMax) bestEstMax = shown;
+            const prev = exBestMap.get(e.name) || 0;
+            if (shown > prev) exBestMap.set(e.name, shown);
+          }
+          if (Number.isFinite(Number(z.min)) && Number(z.min) > 0) cardioMin += Number(z.min);
+          if (Number.isFinite(Number(z.rpe)) && Number(z.rpe) > 0) { rpeSum += Number(z.rpe); rpeN += 1; }
+        }
+      }
+    }
+    const foodDays = Object.keys(foodByDay || {}).filter(k => /^\d{4}-\d{2}-\d{2}$/.test(k) && (!startDate || k >= startDate) && (!endDate || k <= endDate));
+    let fDays = 0, calSum = 0, proSum = 0;
+    for (const d of foodDays) {
+      const items = Array.isArray(foodByDay[d]) ? foodByDay[d] : [];
+      if (!items.length) continue;
+      fDays++;
+      for (const it of items) {
+        if (Number.isFinite(Number(it?.cal))) calSum += Number(it.cal);
+        if (Number.isFinite(Number(it?.protein))) proSum += Number(it.protein);
+      }
+    }
+    const bodyRows = (Array.isArray(body) ? body : []).filter(r => r && r.date && (!startDate || r.date >= startDate) && (!endDate || r.date <= endDate)).sort((a, b) => a.date.localeCompare(b.date));
+    const weights = bodyRows.map(r => Number(r.weight)).filter(n => Number.isFinite(n) && n > 0);
+    const avgBodyWeight = weights.length ? Math.round((weights.reduce((a, b) => a + b, 0) / weights.length) * 10) / 10 : null;
+    const waterDays = waterState?.days ? Object.keys(waterState.days).filter(k => (!startDate || k >= startDate) && (!endDate || k <= endDate)) : [];
+    const waterTotals = waterDays.map(k => (Array.isArray(waterState.days[k]) ? waterState.days[k].reduce((s, e) => s + (Number(e?.ml) || 0), 0) : 0)).filter(n => n > 0);
+    const avgWaterMl = waterTotals.length ? Math.round(waterTotals.reduce((a, b) => a + b, 0) / waterTotals.length) : null;
+    const ciRows = (Array.isArray(checkInHistory) ? checkInHistory : []).filter(r => r && r.date && (!startDate || r.date >= startDate) && (!endDate || r.date <= endDate));
+    const avgSleep = ciRows.length ? Math.round((ciRows.reduce((s, r) => s + (Number(r.sleepHours) || 0), 0) / ciRows.length) * 10) / 10 : null;
+    return {
+      sessionCount: matchSess.length,
+      totalSets,
+      totalVolumeLb: Math.round(totalVolumeLb),
+      bestEstMax: bestEstMax != null ? Math.round(bestEstMax * 10) / 10 : null,
+      prCount,
+      cardioMinutes: Math.round(cardioMin),
+      avgRpe: rpeN ? Math.round((rpeSum / rpeN) * 10) / 10 : null,
+      nutritionLoggedDays: fDays,
+      avgCal: fDays ? Math.round(calSum / fDays) : null,
+      avgProtein: fDays ? Math.round(proSum / fDays) : null,
+      avgBodyWeight,
+      avgWaterMl,
+      avgSleep,
+      unit: units,
+    };
+  }
+
+  function compareLongitudinal({ sessions = [], programs = {}, foodByDay = {}, body = [], waterState = null, checkInHistory = [], startDateA = "", endDateA = "", startDateB = "", endDateB = "", programIdA = "", programIdB = "", exercise = "", units = "lb" } = {}) {
+    const progList = Object.values(programs || {}).filter(Boolean);
+    const resolveProg = q => {
+      if (!q) return null;
+      const low = String(q).trim().toLowerCase();
+      return progList.find(p => String(p.id || "").toLowerCase() === low || String(p.name || "").toLowerCase() === low)
+        || progList.find(p => String(p.name || "").toLowerCase().includes(low)) || null;
+    };
+    let labelA = "Period A", labelB = "Period B";
+    let optA = { startDate: startDateA, endDate: endDateA }, optB = { startDate: startDateB, endDate: endDateB };
+    if (programIdA || programIdB) {
+      const pA = resolveProg(programIdA), pB = resolveProg(programIdB);
+      if (programIdA && !pA) return { ok: false, summary: `Could not find program "${programIdA}" to compare.` };
+      if (programIdB && !pB) return { ok: false, summary: `Could not find program "${programIdB}" to compare.` };
+      if (pA) { optA.programId = pA.id; labelA = pA.name || pA.id; }
+      if (pB) { optB.programId = pB.id; labelB = pB.name || pB.id; }
+    } else if (!startDateA && !endDateA && !startDateB && !endDateB) {
+      // Default: compare last 90 days vs prior 90 days
+      const now = Date.now();
+      optA = { startDate: dayKeyOfMs(now - 90 * 864e5), endDate: dayKeyOfMs(now) };
+      optB = { startDate: dayKeyOfMs(now - 180 * 864e5), endDate: dayKeyOfMs(now - 91 * 864e5) };
+      labelA = `${optA.startDate}..${optA.endDate}`;
+      labelB = `${optB.startDate}..${optB.endDate}`;
+    } else {
+      labelA = `${startDateA || "start"}..${endDateA || "now"}`;
+      labelB = `${startDateB || "start"}..${endDateB || "now"}`;
+    }
+    const periodA = summarizePeriodMetrics({ sessions, foodByDay, body, waterState, checkInHistory, ...optA, exercise, units });
+    const periodB = summarizePeriodMetrics({ sessions, foodByDay, body, waterState, checkInHistory, ...optB, exercise, units });
+    const diff = (a, b) => (a != null && b != null) ? Math.round((a - b) * 10) / 10 : null;
+    const deltas = {
+      sessionCount: diff(periodA.sessionCount, periodB.sessionCount),
+      totalSets: diff(periodA.totalSets, periodB.totalSets),
+      totalVolumeLb: diff(periodA.totalVolumeLb, periodB.totalVolumeLb),
+      bestEstMax: diff(periodA.bestEstMax, periodB.bestEstMax),
+      avgCal: diff(periodA.avgCal, periodB.avgCal),
+      avgProtein: diff(periodA.avgProtein, periodB.avgProtein),
+      avgBodyWeight: diff(periodA.avgBodyWeight, periodB.avgBodyWeight),
+      avgRpe: diff(periodA.avgRpe, periodB.avgRpe),
+    };
+    const parts = [
+      `Comparison (${labelA} vs ${labelB}${exercise ? ` · ${exercise}` : ""}):`,
+      `Sessions ${periodA.sessionCount} vs ${periodB.sessionCount}, Volume ${periodA.totalVolumeLb} vs ${periodB.totalVolumeLb} lb`,
+      periodA.bestEstMax != null || periodB.bestEstMax != null ? `Best e1RM ${periodA.bestEstMax ?? "—"} vs ${periodB.bestEstMax ?? "—"} ${units}` : "",
+      periodA.avgProtein != null || periodB.avgProtein != null ? `Avg protein ${periodA.avgProtein ?? "—"}g vs ${periodB.avgProtein ?? "—"}g` : "",
+      periodA.avgBodyWeight != null || periodB.avgBodyWeight != null ? `Avg weight ${periodA.avgBodyWeight ?? "—"} vs ${periodB.avgBodyWeight ?? "—"}` : "",
+    ].filter(Boolean);
+    return { ok: true, labelA, labelB, exercise: exercise || null, periodA, periodB, deltas, summary: parts.join("; ") + "." };
+  }
+
+  function analyzeInjuryAndLoadTimeline({ sessions = [], memories = [], checkInHistory = [], startDate = "", endDate = "", exercise = "" } = {}) {
+    const exFilter = String(exercise || "").trim().toLowerCase();
+    const events = [];
+    const sortedSess = (Array.isArray(sessions) ? sessions : []).filter(s => s && Number.isFinite(s.start)).sort((a, b) => a.start - b.start);
+    for (const s of sortedSess) {
+      const date = dayKeyOfMs(s.start);
+      if (startDate && date < startDate) continue;
+      if (endDate && date > endDate) continue;
+      if (s.readiness?.answers?.pain) {
+        events.push({ date, source: "session_readiness", detail: "Pain reported in pre-workout readiness check-in", sessionName: s.name });
+      }
+      if (s.reportedWarning || (typeof s.workoutNote === "string" && s.workoutNote.trim() && s.readiness?.answers?.pain)) {
+        events.push({ date, source: "workout_note", detail: String(s.workoutNote || s.reportedWarning || "Warning noted").trim().slice(0, 160), sessionName: s.name });
+      }
+      for (const e of s.exercises || []) {
+        if (!e) continue;
+        if (exFilter && !String(e.name || "").toLowerCase().includes(exFilter)) continue;
+        if (e.skipped === "pain" || e.feedback?.effort === "pain" || (e.sets || []).some(z => z?.feedback?.effort === "pain")) {
+          events.push({ date, source: "exercise_pain", exercise: e.name, detail: e.skipped === "pain" ? `Skipped ${e.name} due to pain` : `Pain feedback on ${e.name}`, sessionName: s.name });
+        }
+      }
+    }
+    for (const ci of Array.isArray(checkInHistory) ? checkInHistory : []) {
+      if (!ci || !ci.date || !ci.pain) continue;
+      if (startDate && ci.date < startDate) continue;
+      if (endDate && ci.date > endDate) continue;
+      events.push({ date: ci.date, source: "recovery_checkin", detail: `Daily recovery check-in flagged pain (fatigue ${ci.fatigue}/5, soreness ${ci.soreness}/5)` });
+    }
+    for (const m of Array.isArray(memories) ? memories : []) {
+      if (!m || !m.text) continue;
+      if (m.category === "restriction" || m.category === "injury" || m.kind === "dislike") {
+        const d = dayKeyOfMs(m.created || m.updated || Date.now());
+        if (startDate && d < startDate) continue;
+        if (endDate && d > endDate) continue;
+        events.push({ date: d, source: "coach_memory", detail: m.text, status: m.status || "active" });
+      }
+    }
+    events.sort((a, b) => a.date.localeCompare(b.date));
+    let loadImpact = null;
+    if (events.length) {
+      const firstDate = events[0].date;
+      const firstMs = Date.parse(`${firstDate}T00:00:00Z`);
+      const windowStats = (loDays, hiDays) => {
+        const lo = firstMs + loDays * 864e5, hi = firstMs + hiDays * 864e5;
+        const rows = sortedSess.filter(s => s.start >= lo && s.start <= hi);
+        const vol = rows.reduce((sum, s) => sum + (Number(s.volumeLb) || 0), 0);
+        return { sessions: rows.length, totalVolumeLb: Math.round(vol) };
+      };
+      loadImpact = {
+        anchorDate: firstDate,
+        before14d: windowStats(-14, -1),
+        during14d: windowStats(0, 14),
+        after15to42d: windowStats(15, 42),
+      };
+    }
+    const affectedExercises = [...new Set(events.map(e => e.exercise).filter(Boolean))];
+    const summary = events.length
+      ? `Found ${events.length} pain/injury event(s) starting ${events[0].date}${affectedExercises.length ? ` affecting ${affectedExercises.slice(0, 5).join(", ")}` : ""}. Around ${events[0].date}: volume went from ${loadImpact.before14d.totalVolumeLb} lb (${loadImpact.before14d.sessions} sessions) in prior 14d to ${loadImpact.during14d.totalVolumeLb} lb (${loadImpact.during14d.sessions} sessions) in following 14d.`
+      : "No recorded pain or injury events found across workout logs, check-ins, or Coach memory in this timeframe.";
+    return { ok: true, eventCount: events.length, firstEventDate: events[0]?.date || null, affectedExercises, events: events.slice(0, 50), loadImpact, summary };
+  }
+
+  function analyzeCrossDomainCorrelations({ sessions = [], foodByDay = {}, body = [], waterState = null, fastingState = null, checkInHistory = [], fitnessTests = null, days = 90, startDate = "", endDate = "", exercise = "", units = "lb" } = {}) {
+    const now = Date.now();
+    const minDay = startDate || dayKeyOfMs(now - Math.max(7, Math.min(365, Number(days) || 90)) * 864e5);
+    const maxDay = endDate || dayKeyOfMs(now);
+    const exFilter = String(exercise || "").trim().toLowerCase();
+
+    const byDay = new Map();
+    const touch = d => { if (!byDay.has(d)) byDay.set(d, { date: d }); return byDay.get(d); };
+
+    for (const s of Array.isArray(sessions) ? sessions : []) {
+      if (!s || !Number.isFinite(s.start)) continue;
+      const d = dayKeyOfMs(s.start);
+      if (d < minDay || d > maxDay) continue;
+      const row = touch(d);
+      row.volumeLb = (row.volumeLb || 0) + (Number(s.volumeLb) || 0);
+      let bestE1 = row.bestEstMax || 0, rpeSum = 0, rpeN = 0;
+      for (const e of s.exercises || []) {
+        if (!e || e.skipped) continue;
+        if (exFilter && !String(e.name || "").toLowerCase().includes(exFilter)) continue;
+        for (const z of e.sets || []) {
+          if (!z || z.t === "w" || z.done === false) continue;
+          const w = Number(z.w), r = Number(z.r);
+          if (Number.isFinite(w) && w > 0 && Number.isFinite(r) && r > 0) {
+            const lb = z.u === "kg" ? w * 2.20462 : w;
+            const est = lb * (1 + Math.min(30, r) / 30);
+            if (est > bestE1) bestE1 = est;
+          }
+          if (Number.isFinite(Number(z.rpe))) { rpeSum += Number(z.rpe); rpeN += 1; }
+        }
+      }
+      if (bestE1 > 0) row.bestEstMaxLb = Math.round(bestE1);
+      if (rpeN) row.avgRpe = Math.round((rpeSum / rpeN) * 10) / 10;
+      if (s.readiness?.answers?.sleepHours != null) row.sleepHours = Number(s.readiness.answers.sleepHours);
+    }
+    for (const [d, items] of Object.entries(foodByDay || {})) {
+      if (d < minDay || d > maxDay || !Array.isArray(items) || !items.length) continue;
+      const row = touch(d);
+      row.cal = Math.round(items.reduce((s, f) => s + (Number(f?.cal) || 0), 0));
+      row.protein = Math.round(items.reduce((s, f) => s + (Number(f?.protein) || 0), 0));
+    }
+    for (const b of Array.isArray(body) ? body : []) {
+      if (!b || !b.date || b.date < minDay || b.date > maxDay) continue;
+      const row = touch(b.date);
+      if (Number.isFinite(Number(b.weight))) row.weightLb = Number(b.weight);
+      if (Number.isFinite(Number(b.bodyFatPct))) row.bodyFatPct = Number(b.bodyFatPct);
+    }
+    for (const [d, entries] of Object.entries(waterState?.days || {})) {
+      if (d < minDay || d > maxDay || !Array.isArray(entries) || !entries.length) continue;
+      touch(d).waterMl = Math.round(entries.reduce((s, e) => s + (Number(e?.ml) || 0), 0));
+    }
+    for (const ci of Array.isArray(checkInHistory) ? checkInHistory : []) {
+      if (!ci || !ci.date || ci.date < minDay || ci.date > maxDay) continue;
+      const row = touch(ci.date);
+      if (Number.isFinite(Number(ci.sleepHours))) row.sleepHours = Number(ci.sleepHours);
+      if (Number.isFinite(Number(ci.fatigue))) row.fatigue = Number(ci.fatigue);
+      if (Number.isFinite(Number(ci.soreness))) row.soreness = Number(ci.soreness);
+    }
+
+    const timeline = [...byDay.values()].sort((a, b) => a.date.localeCompare(b.date));
+    const sleepVsVol = pearsonR(timeline.map(r => [r.sleepHours, r.volumeLb]));
+    const proteinVsE1rm = pearsonR(timeline.map(r => [r.protein, r.bestEstMaxLb]));
+    const hydrationVsRpe = pearsonR(timeline.map(r => [r.waterMl, r.avgRpe]));
+    const calVsWeight = pearsonR(timeline.map(r => [r.cal, r.weightLb]));
+
+    // Relative strength ratio (bestEstMaxLb / latest known weightLb)
+    let latestWeight = null;
+    const relStrengthPoints = [];
+    for (const r of timeline) {
+      if (r.weightLb) latestWeight = r.weightLb;
+      if (r.bestEstMaxLb && latestWeight > 0) {
+        relStrengthPoints.push({ date: r.date, ratio: Math.round((r.bestEstMaxLb / latestWeight) * 100) / 100 });
+      }
+    }
+    const ftResults = Array.isArray(fitnessTests?.results)
+      ? fitnessTests.results.filter(r => r && r.date && r.date >= minDay && r.date <= maxDay)
+      : [];
+    const fastingCount = Array.isArray(fastingState?.history)
+      ? fastingState.history.filter(f => f && dayKeyOfMs(f.start) >= minDay && dayKeyOfMs(f.start) <= maxDay).length
+      : 0;
+
+    const correlations = {
+      sleepVsVolume: sleepVsVol,
+      proteinVsStrength: proteinVsE1rm,
+      hydrationVsRpe: hydrationVsRpe,
+      caloriesVsBodyweight: calVsWeight,
+    };
+    const insights = [];
+    if (sleepVsVol != null) insights.push(`Sleep vs training volume correlation: r=${sleepVsVol}`);
+    if (proteinVsE1rm != null) insights.push(`Protein intake vs strength e1RM correlation: r=${proteinVsE1rm}`);
+    if (hydrationVsRpe != null) insights.push(`Hydration vs session RPE correlation: r=${hydrationVsRpe}`);
+    if (relStrengthPoints.length >= 2) {
+      const first = relStrengthPoints[0], last = relStrengthPoints.at(-1);
+      insights.push(`Relative strength (${exercise || "top lift"} e1RM/BW): ${first.ratio}x (${first.date}) -> ${last.ratio}x (${last.date})`);
+    }
+    if (ftResults.length) insights.push(`${ftResults.length} fitness test result(s) in window`);
+    if (fastingCount) insights.push(`${fastingCount} completed fast(s) in window`);
+    const summary = insights.length
+      ? `Cross-domain analysis (${minDay}..${maxDay}, ${timeline.length} active days): ${insights.join("; ")}.`
+      : `Cross-domain analysis (${minDay}..${maxDay}): ${timeline.length} active day(s) found; log overlapping nutrition, sleep/check-ins, and workouts for deeper correlations.`;
+    return {
+      ok: true,
+      range: { startDate: minDay, endDate: maxDay },
+      activeDays: timeline.length,
+      correlations,
+      relativeStrength: relStrengthPoints.slice(-20),
+      fitnessTestCount: ftResults.length,
+      fastingCount,
+      insights,
+      summary,
+    };
+  }
+
+  // Equipment-specific loading intelligence (Section 31): barbell vs dumbbell vs cable/machine vs bodyweight.
+  function normalizeEquipmentLoad({
+    targetWeight = 0,
+    equipment = "barbell",
+    units = "lb",
+    barWeight = null,
+    plates = null,
+    perHand = false,
+  } = {}) {
+    const eq = normalizeText(equipment || "barbell");
+    const isKg = String(units || "lb").toLowerCase() === "kg";
+    const w = Number(targetWeight);
+    if (!Number.isFinite(w) || w < 0) return { ok: false, error: "Target weight must be a non-negative number." };
+    if (eq === "bodyweight" || eq === "bw") {
+      return { ok: true, equipment: "bodyweight", loadableWeight: 0, unit: units, label: "Bodyweight" };
+    }
+    if (eq === "barbell" || eq === "bb") {
+      const bar = Number(barWeight) > 0 ? Number(barWeight) : (isKg ? 20 : 45);
+      const avail = (Array.isArray(plates) && plates.length ? plates : (isKg ? [20, 15, 10, 5, 2.5, 1.25] : [45, 35, 25, 10, 5, 2.5]))
+        .map(Number).filter(n => Number.isFinite(n) && n > 0).sort((a, b) => b - a);
+      const step = avail.length ? Math.min(...avail) * 2 : (isKg ? 2.5 : 5);
+      const total = Math.max(bar, roundToStep(w, step));
+      let remPerSide = Math.max(0, (total - bar) / 2);
+      const perSide = [];
+      for (const p of avail) {
+        while (remPerSide >= p - 1e-6) {
+          perSide.push(p);
+          remPerSide -= p;
+        }
+      }
+      return {
+        ok: true,
+        equipment: "barbell",
+        barWeight: bar,
+        loadableWeight: total,
+        perSidePlates: perSide,
+        unit: units,
+        label: perSide.length ? `${total} ${units} (${bar} ${units} bar + [${perSide.join(", ")}] per side)` : `${bar} ${units} empty bar`,
+      };
+    }
+    if (eq === "dumbbell" || eq === "db") {
+      const step = isKg ? 2 : 5;
+      const each = roundToStep(perHand ? w : w / 2, step);
+      const total = each * 2;
+      return {
+        ok: true,
+        equipment: "dumbbell",
+        perHandWeight: each,
+        loadableWeight: total,
+        unit: units,
+        label: `${each} ${units} each hand (${total} ${units} total)`,
+      };
+    }
+    const stackStep = isKg ? 2.5 : 5;
+    const loadable = roundToStep(w, stackStep);
+    return {
+      ok: true,
+      equipment: eq || "machine",
+      loadableWeight: loadable,
+      unit: units,
+      label: `${loadable} ${units} stack`,
+    };
+  }
+
+  // Intelligent Recovery Profile (Section 131): authorized evidence only, zero medical diagnosis.
+  function evaluateRecoveryProfile({
+    sessions = [],
+    sleepHours = null,
+    reportedFatigue = "normal",
+    reportedDiscomfort = "",
+    now = Date.now(),
+  } = {}) {
+    const list = (Array.isArray(sessions) ? sessions : [])
+      .filter(s => s && Number.isFinite(s.end || s.start))
+      .sort((a, b) => (b.end || b.start) - (a.end || a.start));
+    const last7 = list.filter(s => now - (s.end || s.start) <= 7 * DAY_MS);
+    const daySet = new Set(last7.map(s => new Date(s.end || s.start).toISOString().slice(0, 10)));
+    const observed = [];
+    const uncertain = [];
+    let score = 80;
+
+    if (daySet.size >= 5) {
+      score -= 20;
+      observed.push(`${daySet.size} training days logged in the last 7 days.`);
+    } else {
+      observed.push(`${daySet.size} training day${daySet.size === 1 ? "" : "s"} logged in the last 7 days.`);
+    }
+
+    const perf = analyzePerformance({ sessions: list, now });
+    if (Array.isArray(perf?.declining) && perf.declining.length) {
+      score -= 15;
+      observed.push(`Recent output dip observed on ${perf.declining[0].name}.`);
+    }
+
+    if (sleepHours != null && Number.isFinite(Number(sleepHours))) {
+      const sh = Number(sleepHours);
+      observed.push(`Reported sleep: ${sh} hours.`);
+      if (sh < 6) score -= 20;
+      else if (sh >= 7.5) score += 10;
+    } else {
+      uncertain.push("Sleep duration was not reported.");
+    }
+
+    const fat = normalizeText(reportedFatigue);
+    if (fat === "high" || fat === "exhausted") { score -= 25; observed.push("Customer reported high fatigue."); }
+    else if (fat === "moderate") { score -= 10; observed.push("Customer reported moderate fatigue."); }
+
+    if (String(reportedDiscomfort || "").trim()) {
+      score -= 15;
+      observed.push("Customer noted localized discomfort — avoid aggravating movements and consider clinical evaluation if sharp or persistent.");
+    }
+
+    score = Math.max(0, Math.min(100, score));
+    const level = score < 50 ? "recover" : score < 75 ? "moderate" : "ready";
+    const recommendation = level === "recover"
+      ? "Prioritize a rest day, light mobility, or a reduced-volume session today."
+      : level === "moderate"
+        ? "Keep primary lifts controlled (RPE 7–8) and avoid pushing to failure."
+        : "Recovery looks solid — ready for full planned training.";
+
+    return { ok: true, score, level, observed, uncertain, recommendation, medicalDiagnosis: false };
+  }
+
+  // Long-Term Quarterly (90d) & Annual (365d) Training Reports (Section 132).
+  function generateLongTermReport({
+    sessions = [],
+    program = null,
+    profile = {},
+    decisions = [],
+    period = "quarterly",
+    units = "lb",
+    now = Date.now(),
+  } = {}) {
+    const isAnnual = normalizeText(period) === "annual";
+    const spanDays = isAnnual ? 365 : 90;
+    const label = isAnnual ? "Annual" : "Quarterly";
+    const all = (Array.isArray(sessions) ? sessions : [])
+      .filter(s => s && Number.isFinite(s.end || s.start) && now - (s.end || s.start) <= spanDays * DAY_MS)
+      .sort((a, b) => (a.end || a.start) - (b.end || b.start));
+
+    let totalVolumeLb = 0, totalPrs = 0, cardioMinutes = 0;
+    const liftBounds = new Map();
+    for (const s of all) {
+      if (Number.isFinite(Number(s.volumeLb))) totalVolumeLb += Number(s.volumeLb);
+      if (Array.isArray(s.prs)) totalPrs += s.prs.length;
+      for (const ex of s.exercises || []) {
+        if (!ex || ex.skipped) continue;
+        if (ex.kind === "cardio") {
+          for (const z of ex.sets || []) if (z?.done && Number(z.min) > 0) cardioMinutes += Number(z.min);
+          continue;
+        }
+        const key = String(ex.exId || ex.name || "").trim();
+        if (!key) continue;
+        let best = 0;
+        for (const z of ex.sets || []) {
+          if (!z?.done || z.t === "w") continue;
+          const est = e1rm(toLb(z.w, z.u), Number(z.r) || 0);
+          if (est > best) best = est;
+        }
+        if (best <= 0) continue;
+        const cur = liftBounds.get(key) || { name: ex.name || key, first: best, last: best, sessions: 0 };
+        cur.last = best;
+        cur.sessions++;
+        liftBounds.set(key, cur);
+      }
+    }
+
+    const topGains = [...liftBounds.values()]
+      .filter(l => l.sessions >= 2 && l.first > 0)
+      .map(l => ({ name: l.name, deltaPct: Math.round(((l.last - l.first) / l.first) * 100), sessions: l.sessions }))
+      .sort((a, b) => b.deltaPct - a.deltaPct)
+      .slice(0, 5);
+
+    const weeks = spanDays / 7;
+    const avgPerWeek = Number((all.length / weeks).toFixed(1));
+    const decs = (Array.isArray(decisions) ? decisions : []).filter(d => d && Number.isFinite(d.at) && now - d.at <= spanDays * DAY_MS);
+
+    return {
+      ok: true,
+      period: isAnnual ? "annual" : "quarterly",
+      spanDays,
+      totalSessions: all.length,
+      avgSessionsPerWeek: avgPerWeek,
+      totalVolume: Math.round(fromLb(totalVolumeLb, units)),
+      unit: units,
+      totalPrs,
+      cardioMinutes: Math.round(cardioMinutes),
+      topGains,
+      coachingDecisionsRecorded: decs.length,
+      summary: `${label} Report (${spanDays}d): ${all.length} workouts (${avgPerWeek}/wk), ${totalPrs} PRs, ${Math.round(cardioMinutes)} cardio min.${topGains.length ? ` Top lift change: ${topGains[0].name} (${topGains[0].deltaPct >= 0 ? "+" : ""}${topGains[0].deltaPct}% e1RM).` : ""}`,
+    };
+  }
+
   return {
     buildAthleteHistory,
     analyzePerformance,
@@ -1774,11 +2392,18 @@
     analyzeRunningAndForm,
     analyzeConsistencyAndStreaks,
     generateWeeklyReview,
+    generateMonthlyReview,
+    generateLongTermReport,
+    normalizeEquipmentLoad,
+    evaluateRecoveryProfile,
     recordDecision,
     buildWorkoutBriefing,
     evaluateExercisePerformance,
     buildWorkoutSummary,
     evaluateProactiveCoaching,
+    compareLongitudinal,
+    analyzeInjuryAndLoadTimeline,
+    analyzeCrossDomainCorrelations,
     roundToStep,
   };
 });
