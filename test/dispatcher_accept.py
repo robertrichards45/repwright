@@ -354,7 +354,7 @@ async def main():
         stale = await history_page.evaluate(D,{"type":"get_exercise_history"})
         assert not stale["ok"] and "couldn’t verify" in stale["message"], stale
         await history_ctx.close()
-        checked.append("previous exercise actuals in Train and Coach readback from disk")
+        checked.append("previous exercise actuals in Plan and Coach readback from disk")
 
         await page.evaluate("() => document.getElementById('sheet')?.remove()")
         assert not errors, errors

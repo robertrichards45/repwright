@@ -24,31 +24,31 @@ window.RWGuidedSession = (() => {
     const plannedCardioWrite=type=>plannedSteadyWrite(type)||plannedIntervalWrite(type);
     const steadyClockWrite=type=>type==="apply_pause_steady_cardio"||type==="apply_resume_steady_cardio";
     const freshSteadyReview=type=>plannedSteadyWrite(type)||steadyClockWrite(type);
-    const steadyClockNoWrite="Steady cardio timer unchanged. Check Train.";
+    const steadyClockNoWrite="Steady cardio timer unchanged. Check Plan.";
     const steadyStopWrite=type=>type==="stop_reviewed_steady_cardio";
     const intervalStopWrite=type=>type==="stop_reviewed_interval_block";
     const scopedCardioWrite=type=>plannedCardioWrite(type)||steadyClockWrite(type)||steadyStopWrite(type)||intervalStopWrite(type);
     const doneWithCardioRequest=text=>/^i(?:['’]m| am) done with cardio[.!]?$/i.test(text.trim());
     const decimalDigit="(?:zero|one|two|three|four|five|six|seven|eight|nine|[0-9])";
     const plainMileageReport=new RegExp(String.raw`^i (?:went|did) (?:[0-9]{1,4}(?:\.[0-9]{1,3})?|\.[0-9]{1,3}|(?:zero )?point ${decimalDigit}(?: ${decimalDigit}){0,2}) (?:miles?|mi)[.!]?$`,"i");
-    const activeMileageNoWrite="Distance wasn’t saved. In Train, use the matching cardio row’s Distance field. Choose Miles and whether it’s for that round or the running machine total.";
-    const intervalStopNoWrite="No interval block was stopped. Check the exact timer in Train.";
-    const steadyStopNoWrite="No cardio was stopped. Use the steady cardio timer in Train or request a fresh review.";
-    const plannedIntervalNoWrite="Start the planned interval block in Train, or request a new spoken review. No interval timer started.";
-    const plannedSteadyNoWrite="Start steady cardio in Train, or request a fresh spoken review. No steady cardio timer started.";
+    const activeMileageNoWrite="Distance wasn’t saved. In Plan, use the matching cardio row’s Distance field. Choose Miles and whether it’s for that round or the running machine total.";
+    const intervalStopNoWrite="No interval block was stopped. Check the exact timer in Plan.";
+    const steadyStopNoWrite="No cardio was stopped. Use the steady cardio timer in Plan or request a fresh review.";
+    const plannedIntervalNoWrite="Start the planned interval block in Plan, or request a new spoken review. No interval timer started.";
+    const plannedSteadyNoWrite="Start steady cardio in Plan, or request a fresh spoken review. No steady cardio timer started.";
     const cardioNoWrite=type=>steadyClockWrite(type)?steadyClockNoWrite:intervalStopWrite(type)?intervalStopNoWrite:steadyStopWrite(type)?steadyStopNoWrite:plannedSteadyWrite(type)?plannedSteadyNoWrite:plannedIntervalNoWrite;
     const completedDistanceWrite=type=>type==="save_completed_cardio_distance";
-    const completedDistanceNoWrite="Distance wasn’t saved. Start a fresh distance review or use the matching field in Train.";
+    const completedDistanceNoWrite="Distance wasn’t saved. Start a fresh distance review or use the matching field in Plan.";
     const exerciseRecoveryWrite=type=>type==="recover_exercise_feedback";
     const earlierBpm=(type)=>type==="save_prior_interval_bpm";
     const namedSideVoice=type=>type==="save_spoken_numbered_side";
     const namedAmrapVoice=type=>type==="save_spoken_amrap";
     const exactStrengthVoice=type=>namedSideVoice(type)||namedAmrapVoice(type);
-    const amrapNoWrite="No AMRAP set was logged. Use Train or start a fresh Guided Shortcut review.";
+    const amrapNoWrite="No AMRAP set was logged. Use Plan or start a fresh Guided Shortcut review.";
     const strengthNoWrite=type=>namedAmrapVoice(type)?amrapNoWrite:sideVoiceNoWrite;
-    const sideVoiceNoWrite="No side was logged. Use Train or start a fresh Guided Shortcut review.";
-    const earlierBpmNoWrite="No interval heart rate was logged. Use Train or start a fresh Guided Shortcut review.";
-    const exerciseRecoveryNoWrite="Nothing was saved. Review the unsaved answer in Train or start a fresh voice review.";
+    const sideVoiceNoWrite="No side was logged. Use Plan or start a fresh Guided Shortcut review.";
+    const earlierBpmNoWrite="No interval heart rate was logged. Use Plan or start a fresh Guided Shortcut review.";
+    const exerciseRecoveryNoWrite="Nothing was saved. Review the unsaved answer in Plan or start a fresh voice review.";
     const isSpokenSupersetRound=pending=>pending?.kind==="superset-round-voice";
     const supersetRoundRequest=/^add (?:a|one) superset round[.!]?$/i;
     const supersetRoundResponse=/^(confirm|cancel) this superset round[.!]?$/i;
@@ -456,7 +456,7 @@ window.RWGuidedSession = (() => {
         const updatedWriter=()=>restFeedbackPolicyWriter===true&&window.RWDB?.guardsRestFeedbackShortcutPolicy===true&&
           typeof window.RWDB.restFeedbackShortcutAllowed==="function";
         const policyAllowed=()=>updatedWriter()?window.RWDB.restFeedbackShortcutAllowed().catch(()=>false):Promise.resolve(false);
-        const unavailable=()=>updatedWriter()?"This voice check-in is unavailable. Nothing was saved. Use Train to enter feedback manually.":
+        const unavailable=()=>updatedWriter()?"This voice check-in is unavailable. Nothing was saved. Use Plan to enter feedback manually.":
           "This voice check-in needs an app update. Nothing was saved. When done training, use Settings → Reload app update.";
         return {verify:async()=>valid()&&
             workoutTarget(await window.RWDB.get("kv","active").catch(()=>null))===expected&&await policyAllowed()&&valid(),
@@ -482,7 +482,7 @@ window.RWGuidedSession = (() => {
             const result=await savePromptAnswer(target,paired?"":rating,{verifyReviewedSet:true,
               exactTalkFeedbackLease:valid,requireRestFeedbackShortcutPolicy:true,...(paired?{exactTalkRir:pair}:{})});
             if(!result?.ok)return {text:result?.reason==="unverified"?
-              "I couldn’t verify whether the feedback saved. Check Train before trying again.":noWrite.text};
+              "I couldn’t verify whether the feedback saved. Check Plan before trying again.":noWrite.text};
             if(scope.deferredPrompt===target)delete scope.deferredPrompt;
             token.refreshFeedback?.();
             return {text:`Saved feedback for ${exercise.name}, set ${setNumber(exercise,exercise.sets.indexOf(set))}.`+
@@ -523,7 +523,7 @@ window.RWGuidedSession = (() => {
           const answer=await feedbackStatus;
           if(!ownsPanel()||signal.aborted)return {text:"The workout changed.",quiet:true};
           return capabilities?.installedVoicePrivateReadback === true
-            ? {text:answer,privateRead:true} : {text:"Check Train or History to see set feedback.",quiet:true};
+            ? {text:answer,privateRead:true} : {text:"Check Plan or History to see set feedback.",quiet:true};
         }
         if(RWGuided.isUnscopedPresentPain?.(text)){
           invalidateUnscopedPainReview(scope);
@@ -537,15 +537,15 @@ window.RWGuidedSession = (() => {
         if(scope.separateSetRestAt!=null&&Date.now()-scope.separateSetRestAt<90000&&separateSetRestReply(text))
           return {text:"Open the exact workout review before making a change.",quiet:true};
         if(setWithRestIntent(parsed.type)||setWithRestWrite(scope.pending?.command?.type)&&["confirm","cancel"].includes(parsed.type))
-          return {text:"Close this conversation and use Guided Coach in Train to review the exact set and one-time rest. Nothing was logged or started.",quiet:true};
+          return {text:"Close this conversation and use Guided Coach in Plan to review the exact set and one-time rest. Nothing was logged or started.",quiet:true};
         if(parsed.type==="workout_editor"){
-          return {text:"For today, open Train. For an earlier workout, open History. For a future workout, open Plan. Nothing changed.",
+          return {text:"For today, open Plan. For an earlier workout, open History. For a future workout, open Plan. Nothing changed.",
             privateRead:true,quiet:capabilities?.installedVoicePrivateReadback!==true};
         }
         // An older cached panel might send returned text to cloud speech.
         // Do not hand it a private note unless it explicitly supports installed-only playback.
         if (parsed.type === "workout_phase_read" && parsed.mode === "saved" && capabilities?.installedVoicePrivateReadback !== true)
-          return {text:"Open the warm-up card in Train to see the saved note.",quiet:true};
+          return {text:"Open the warm-up card in Plan to see the saved note.",quiet:true};
         // A bare "yes"/"no" with nothing pending is a reply to the coach: the conversation keeps it.
         if ((parsed.type === "question"&&!actualRirIntent?.(text)) || (parsed.casual && !scope.pending)) return null;
         // RW-08.03: filler or a bare wake word: shown, never spoken (spoken replies can use paid voice).
@@ -1336,7 +1336,7 @@ window.RWGuidedSession = (() => {
       if(target.type==="effort"&&(target.finalSetFollowUp||target.finalSetOverall||target.completedOnly)){
         const classify=window.RWCoachActions?.explicitEffortOwner;
         // A mixed cached build cannot weaken this exact two-prompt fence.
-        if(typeof classify!=="function")return status("This check-in needs an app update. Nothing was saved. Use the matching feedback editor in Train.");
+        if(typeof classify!=="function")return status("This check-in needs an app update. Nothing was saved. Use the matching feedback editor in Plan.");
         const owner=classify(text);
         const subject=effortScope(target);
         if(owner&&owner.subject!==(subject==="cardio-exercise"?"exercise":subject))
@@ -1370,7 +1370,7 @@ window.RWGuidedSession = (() => {
       }
       if (skipFeedbackReply(text)) {
         if(!target.set&&unsavedExerciseFeedback(target.exercise))
-          return status("Open the exercise feedback editor in Train to review or explicitly discard your unsaved answer.");
+          return status("Open the exercise feedback editor in Plan to review or explicitly discard your unsaved answer.");
         discardSetFeedback(target.exercise,target.set);
         const handoff=target.cardioHandoff?.();
         status("Feedback skipped."+(handoff?" "+handoff:""));
@@ -1446,11 +1446,11 @@ window.RWGuidedSession = (() => {
       const advance=saved&&prompted===target&&target.finalSetFollowUp;
       if(saved&&prompted===target){endPrompt(target,!advance);render();}
       const lines=[saved?(target.set?`Saved feedback for set ${setNumber(target.exercise,target.exercise.sets.indexOf(target.set))}.`:"Saved exercise feedback."):
-        failure==="unverified"?(target.set?"I couldn’t verify whether that set feedback saved. Check the set in Train before trying again.":
-          "I couldn’t verify whether that exercise feedback saved. Check the exercise in Train before trying again."):
-        failure==="busy"?"Feedback is still saving. Check Train before trying again.":
-        hasEffort?(target.set?"Your set feedback wasn’t saved. Check Train before trying again.":
-          "Your exercise feedback wasn’t saved. Check Train before trying again."):"The set check-in is still waiting for how it felt."];
+        failure==="unverified"?(target.set?"I couldn’t verify whether that set feedback saved. Check the set in Plan before trying again.":
+          "I couldn’t verify whether that exercise feedback saved. Check the exercise in Plan before trying again."):
+        failure==="busy"?"Feedback is still saving. Check Plan before trying again.":
+        hasEffort?(target.set?"Your set feedback wasn’t saved. Check Plan before trying again.":
+          "Your exercise feedback wasn’t saved. Check Plan before trying again."):"The set check-in is still waiting for how it felt."];
       if(parsed.effort==="pain")lines.push("Stop that movement if it hurts.");
       else if(saved&&parsed.effort==="easy"){
         const next=currentSet(), prior=target.set, exercise=target.exercise;
@@ -1465,8 +1465,8 @@ window.RWGuidedSession = (() => {
       if(bundle.previous){
         const prior=target.set,si=target.exercise.sets.indexOf(prior),unit=prior?.u||state().S.settings.units;
         const value=previousLoad?.(target.exercise,Math.max(si,0),unit);
-        lines.push(Number(value)>0?`The Previous column in Train shows your comparable load: ${value} ${unit}.`:
-          "Train already has a Previous column. I don’t see a comparable weight for this set yet.");
+        lines.push(Number(value)>0?`The Previous column in Plan shows your comparable load: ${value} ${unit}.`:
+          "Plan already has a Previous column. I don’t see a comparable weight for this set yet.");
       }
       if(bundle.audio){
         const key=JSON.stringify([workout?.id,target.exercise?.uid,target.set?.id||null]);
@@ -1491,7 +1491,7 @@ window.RWGuidedSession = (() => {
       const overallKey=exercise&&validPromptTarget(target)?exerciseFeedbackDraftKey(exercise):null;
       if(overallKey&&(exerciseFeedbackDrafts.has(overallKey)||pendingExerciseWrites.has(overallKey))){
         onFailure?.("unverified");
-        status("Review or discard your unsaved exercise answer in the Train feedback editor.");
+        status("Review or discard your unsaved exercise answer in the Plan feedback editor.");
         return false;
       }
       const overallDraft=overallKey?{note:value.slice(0,400)}:null;
@@ -1502,7 +1502,7 @@ window.RWGuidedSession = (() => {
       const key = set && validPromptTarget(target) ? setFeedbackDraftKey(target.exercise,set) : null;
       if(key&&pendingFeedbackWrites.has(key)){
         onFailure?.("busy");
-        status("That exact set feedback is still saving. Check Train before trying again.");
+        status("That exact set feedback is still saving. Check Plan before trying again.");
         return false;
       }
       const staged = key ? {note:value.slice(0,400)} : null;
@@ -1550,7 +1550,7 @@ window.RWGuidedSession = (() => {
         if(ownsDraft)dropHeartDraft(heartKey);
         if((!origin||ownsDraft)&&prompted===target){
           clearPrompt();
-          status("I couldn’t verify whether your heart rate saved. Check the round in Train before logging it again.",true);
+          status("I couldn’t verify whether your heart rate saved. Check the round in Plan before logging it again.",true);
           render();
         }
         return false;
@@ -1559,13 +1559,13 @@ window.RWGuidedSession = (() => {
       if (prompted !== target) return false;
       if(overallKey&&exerciseFeedbackDrafts.has(overallKey)){
         status(result.reason==="unverified"?
-          "I couldn’t confirm your exercise feedback was saved. Open the exercise feedback editor in Train to check it.":
-          "Couldn’t save your exercise feedback. Open the exercise feedback editor in Train to review or discard it.");
+          "I couldn’t confirm your exercise feedback was saved. Open the exercise feedback editor in Plan to check it.":
+          "Couldn’t save your exercise feedback. Open the exercise feedback editor in Plan to review or discard it.");
         return false;
       }
       if(set&&result.reason==="unverified"){
         clearPrompt();
-        const message="I couldn’t verify whether that set feedback saved. Check the set in Train before trying again.";
+        const message="I couldn’t verify whether that set feedback saved. Check the set in Plan before trying again.";
         status(message,true);
         if(target.selectedVoiceAsked&&!session.localTurn)void playSelectedFeedbackReceipt(target,RWGuided.feedbackCheckCue,message);
         return false;
@@ -2094,7 +2094,7 @@ window.RWGuidedSession = (() => {
         status:micMuted() ? "Coach’s microphone is muted." : "Guided Coach is ready.", history:[]};
       if(silentResume){
         if(session.quiet)status("Guided Coach resumed in quiet mode.");
-        else if(workout.interval||workout.outdoorRun)status("Guided Coach resumed. Check Train for your cardio timer.");
+        else if(workout.interval||workout.outdoorRun)status("Guided Coach resumed. Check Plan for your cardio timer.");
         else if(state().restPaused)status("Guided Coach resumed. Your rest timer is paused.");
         else if(state().restEnd>Date.now())status("Guided Coach resumed. Your rest timer is running.");
         else status(describeStep(currentSet()));
@@ -2540,8 +2540,8 @@ window.RWGuidedSession = (() => {
       catch{result={ok:false,reason:"storage"};}
       if(!lease.visible()||prompted!==prompt)return;
       if(!result?.ok)return status(result?.reason==="unverified"?
-        "I couldn’t verify the set feedback and reps in reserve. Check Train before trying again.":
-        "Set feedback and reps in reserve weren’t saved. Check Train before trying again.");
+        "I couldn’t verify the set feedback and reps in reserve. Check Plan before trying again.":
+        "Set feedback and reps in reserve weren’t saved. Check Plan before trying again.");
       const receipt=`Saved set feedback and ${pair.rir} ${pair.rir===1?"rep":"reps"} in reserve.`;
       const advance=prompt.finalSetFollowUp;
       endPrompt(prompt,!advance);
@@ -2957,7 +2957,7 @@ window.RWGuidedSession = (() => {
         const cause=nativeWakeFailureNotices.has(notice)?notice:"Voice check-in was interrupted.";
         return status(cause+" Nothing was saved. "+(repeatable
           ? "Start a fresh check-in and say “repeat the current review,” or use the review buttons."
-          : "Review the set in Train before confirming."),true);
+          : "Review the set in Plan before confirming."),true);
       }
       if(!text&&notice==="Voice check-in was interrupted. Try again or type it.")rememberInterruptedSetReview(prompt);
       if(!text&&["Mic off. Check in again when you’re ready.","I didn’t hear a clear command. Check in again or type it."].includes(notice)&&
@@ -3362,7 +3362,7 @@ window.RWGuidedSession = (() => {
         if(!result?.ok){if(visible())status(result.message||changed);return;}
         committed=await window.RWDB?.get("kv","active");
       }catch{
-        if(visible())status("I couldn’t verify the assisted set. Check Train before trying again.");
+        if(visible())status("I couldn’t verify the assisted set. Check Plan before trying again.");
         return;
       }finally{
         scope.applying=false;
@@ -3373,7 +3373,7 @@ window.RWGuidedSession = (() => {
       if(committed?.id!==ACTIVE.id||committed?.start!==ACTIVE.start||lift?.assisted!==true||
          saved?.id!==id||saved.done!==true||!Number.isFinite(saved.at)||saved.at!==row.at||saved.r!==old.values.r||
          saved.w!==old.values.w||saved.u!==old.values.u)
-        return status("I couldn’t verify the assisted set. Check Train before trying again.");
+        return status("I couldn’t verify the assisted set. Check Plan before trying again.");
       return status(`Logged ${n.e.name}, set ${old.ordinal}: ${old.amount}.`);
     }
     function canSpeakWorkoutReview(origin) {
@@ -3406,7 +3406,7 @@ window.RWGuidedSession = (() => {
         listenId===recognition&&remainingPeerEpoch===peer&&!resting()&&
         api.activeRemovalVoiceLabel?.(workout,command,file)===true;
     }
-    const supersetsManual="Use Add round in Train to add one set to both exercises. No sets were added.";
+    const supersetsManual="Use Add round in Plan to add one set to both exercises. No sets were added.";
     function supersetVoiceReady(origin,review,recognition,peer,minimum=6000){
       const {ACTIVE,S,restEnd}=state(), scope=session;
       return origin?.shortcut===true&&origin.workoutKey===review.expected&&workoutTarget(ACTIVE)===review.expected&&
@@ -3436,7 +3436,7 @@ window.RWGuidedSession = (() => {
         finally{scope.applying=false;}
         if(scope!==session||routeEpoch!==visit||document.hidden||window.location?.hash!=="#train")return true;
         render();
-        const message=result?.message||"I couldn’t verify the save. Check Train before adding another round.";
+        const message=result?.message||"I couldn’t verify the save. Check Plan before adding another round.";
         status(message);
         if(result?.ok===true){
           const exact=workoutTarget(state().ACTIVE);
@@ -3542,7 +3542,7 @@ window.RWGuidedSession = (() => {
       if(scope!==session||!visible())return;
       render();
       if(!result?.ok)return status(result?.reason==="changed"?exerciseRecoveryNoWrite:
-        "I couldn’t verify that save. Check Train; I won’t retry it automatically.");
+        "I couldn’t verify that save. Check Plan; I won’t retry it automatically.");
       status("Exercise feedback saved.",true);
       // The exact exercise rating has already been read back from storage.
       // Speak only a generic receipt with the explicitly selected local voice.
@@ -3585,13 +3585,13 @@ window.RWGuidedSession = (() => {
       }catch{}
       finally{scope.applying=false;}
       if(!visible())return;
-      if(!result?.ok)return status(result?.message||"I couldn’t save or verify that set. Check Train.");
+      if(!result?.ok)return status(result?.message||"I couldn’t save or verify that set. Check Plan.");
       const saved=stored?.exercises?.[n.ei]?.sets?.[n.si];
       if(stored?.id!==workout.id||stored?.start!==workout.start||stored.exercises?.[n.ei]?.uid!==n.e.uid||
         saved?.id!==row.id||saved.done!==true||!Number.isFinite(saved.at)||saved.at!==row.at||
         saved.w!==old.values.w||saved.u!==old.values.u||saved.r!==old.values.r||
         stored.restEnd!==workout.restEnd)
-        return status("I couldn’t verify that set. Check Train before trying again.");
+        return status("I couldn’t verify that set. Check Plan before trying again.");
       const rest=state().restEnd, seconds=Math.max(0,Math.ceil((rest-Date.now())/1000));
       const receipt=`Logged ${n.e.name}, set ${old.number}: ${old.values.r} reps at ${old.amount}.`+
         (seconds?" Rest for "+seconds+" seconds.":"");
@@ -3746,7 +3746,7 @@ window.RWGuidedSession = (() => {
         finally{scope.applying=false;}
         if(session!==scope||routeEpoch!==visit)return;
         render();
-        return status(result?.message||"I couldn’t verify the removal. Check Train before trying again.");
+        return status(result?.message||"I couldn’t verify the removal. Check Plan before trying again.");
       }
       const approved=!!old&&spokenApproval?.pending===old&&spokenApproval.visible();
       if(exactStrengthVoice(old?.command?.type)){
@@ -3838,10 +3838,10 @@ window.RWGuidedSession = (() => {
         }
         if(plannedCardioWrite(old.command.type)||steadyClockWrite(old.command.type))return status(result?.message||cardioNoWrite(old.command.type));
         if(setWithRestWrite(old.command.type)){
-          if(!result?.ok)return status(result?.message||"I couldn’t verify the set and rest timer. Check Train before trying again.");
+          if(!result?.ok)return status(result?.message||"I couldn’t verify the set and rest timer. Check Plan before trying again.");
           if(result.ordinal!==old.command.ordinal||result.restSeconds!==old.command.restSeconds||
              !exactSetRestFeedback(old.command,result)||typeof result.message!=="string")
-            return status("I couldn’t verify the set and rest timer. Check Train before trying again.");
+            return status("I couldn’t verify the set and rest timer. Check Plan before trying again.");
           if(currentPrompt())return toast(result.message);
           // Don’t compete with the chime on very short reviewed rests.
           if(approved&&spokenApproval.visible()&&state().restEnd-Date.now()>=10000)
@@ -3849,17 +3849,17 @@ window.RWGuidedSession = (() => {
           return status(result.message);
         }
         if(timedSetWrite(old.command.type)){
-          if(!result?.ok)return status(result?.message||"The timed set changed or couldn’t save. Check Train before trying again.");
+          if(!result?.ok)return status(result?.message||"The timed set changed or couldn’t save. Check Plan before trying again.");
           if(result.ordinal!==old.command.ordinal||result.seconds!==old.command.seconds||typeof result.message!=="string")
-            return status("I couldn’t verify the timed set. Check Train before trying again.");
+            return status("I couldn’t verify the timed set. Check Plan before trying again.");
           return status(result.message);
         }
         if(privateMetric(old.command.type)){
           const cardio=old.command.type==="record_cardio_metric_pair";
           if(result.ok&&prompted?.type===(cardio?"heartRate":"effort")&&prompted.exercise?.uid===old.command.exercise&&prompted.set?.id===old.command.set)
             endPrompt(prompted);
-          const message=result.message||(cardio?"The cardio round changed or couldn’t save. Check Train before trying again.":
-            "The set changed or couldn’t save. Check Train before trying again.");
+          const message=result.message||(cardio?"The cardio round changed or couldn’t save. Check Plan before trying again.":
+            "The set changed or couldn’t save. Check Plan before trying again.");
           if(cardio&&result.ok===true&&nativeReview&&recognized===listenId&&
              Date.now()>=confirmationAt&&Date.now()-confirmationAt<18000&&canSpeakPrivateGuidedReadback(old.cardioMetricVoiceOrigin))
             return say(message,true,false,true,"Both cardio readings were saved.");
@@ -3993,7 +3993,7 @@ window.RWGuidedSession = (() => {
           if(!currentPrompt())return announceSetReceipt("Set and feedback saved. Review the occupied next station on screen.",{feedbackSaved:true});
           return; // A live effort or heart-rate prompt keeps its own status.
         }
-        if(!currentPrompt())return announceSetReceipt("Set and feedback saved. I couldn’t identify a next station I can move. Check Train; the order hasn’t changed.",{feedbackSaved:true});
+        if(!currentPrompt())return announceSetReceipt("Set and feedback saved. I couldn’t identify a next station I can move. Check Plan; the order hasn’t changed.",{feedbackSaved:true});
       }
       if(currentPrompt())return showSavedSetAlongsidePrompt(ACTIVE,n,old.values);
       const rest = state().restEnd;
@@ -4073,7 +4073,7 @@ window.RWGuidedSession = (() => {
     }
     const restFeedbackRecoveryLead=/^review feedback for (?:my|the) current rest set\b/i;
     const restFeedbackRecoveryExact=/^review feedback for (?:my|the) current rest set[.!]?$/i;
-    const restFeedbackRecoveryRefusal="No matching set feedback review is available. Nothing was saved. Open How the set felt in Train.";
+    const restFeedbackRecoveryRefusal="No matching set feedback review is available. Nothing was saved. Open How the set felt in Plan.";
     async function reopenRestSetFeedback(text,expectedPrompt,origin,nativeReview){
       const scope=session,{S,ACTIVE:workout}=state(), last=workout&&lastLoggedSet(workout);
       const exercise=last?.exercise,set=last?.set, source=workout?.restSource;
@@ -4307,7 +4307,7 @@ window.RWGuidedSession = (() => {
         finally{scope.applying=false;}
         if(result?.ok!==true){
           if(visible())return status(result?.reason==="unverified"?
-            `I couldn’t verify whether the ${label} was undone. Check Train.`:noChange);
+            `I couldn’t verify whether the ${label} was undone. Check Plan.`:noChange);
           return;
         }
         const restored=state().ACTIVE;
@@ -4338,7 +4338,7 @@ window.RWGuidedSession = (() => {
         scope.applying=true;
         let saved;
         try{saved=await pending.review.apply(foreground);}
-        catch{saved={reason:"unverified",message:"I couldn’t verify that change. Check Train or Plan before trying again."};}
+        catch{saved={reason:"unverified",message:"I couldn’t verify that change. Check Plan or Plan before trying again."};}
         finally{scope.applying=false;}
         if(!foreground())return;
         if(!saved?.ok)return status(saved?.reason==="unverified"?saved.message:cooldownNoWrite);
@@ -4393,7 +4393,7 @@ window.RWGuidedSession = (() => {
         scope.applying=true;
         let result;
         try{result=await pending.review.apply(()=>foreground(pending.origin));}
-        catch{result={reason:"unverified",message:"I couldn’t verify whether the cardio split was saved. Check Train."};}
+        catch{result={reason:"unverified",message:"I couldn’t verify whether the cardio split was saved. Check Plan."};}
         finally{scope.applying=false;}
         const active=state().ACTIVE,old=pending.origin.workout;
         if(result?.ok&&active?.id===old.id&&active.start===old.start&&workoutTarget(active)===(pending.future?pending.origin.workoutKey:result.undo?.after)&&
@@ -4450,7 +4450,7 @@ window.RWGuidedSession = (() => {
         scope.applying=true;
         let result;
         try{result=await pending.review.apply(()=>foreground(pending.origin));}
-        catch{result={reason:"unverified",message:"I couldn’t verify whether the substitute was saved. Check Train."};}
+        catch{result={reason:"unverified",message:"I couldn’t verify whether the substitute was saved. Check Plan."};}
         finally{scope.applying=false;}
         const active=state().ACTIVE,old=pending.origin.workout;
         if(result?.ok&&active?.id===old.id&&active.start===old.start&&workoutTarget(active)===result.undo?.after&&
@@ -4504,7 +4504,7 @@ window.RWGuidedSession = (() => {
         try{result=await pending.review.apply(valid);}catch{}
         finally{scope.applying=false;}
         if(valid()){
-          const message=result?.message||"I couldn’t verify whether the warm-up set was saved. Check Train.";
+          const message=result?.message||"I couldn’t verify whether the warm-up set was saved. Check Plan.";
           if(result?.ok===true)return warmupSetReceipt(result,valid);
           return status(message);
         }
@@ -4527,7 +4527,7 @@ window.RWGuidedSession = (() => {
         if(!nativeReview||expectedPrompt||!origin||origin.workoutKey!==workoutTarget(state().ACTIVE)||
            now<origin.started||now-origin.started>=18000||!visible()||report?.type!=="set"||report.basis!=null||
            report.bodyweight!==false||report.setEffort||!report.unit||!Number.isFinite(report.load)||!ordinal)
-          return status("Use Train or say the exact warm-up set number, actual reps, weight and unit with a fresh Guided Shortcut. Nothing was logged.");
+          return status("Use Plan or say the exact warm-up set number, actual reps, weight and unit with a fresh Guided Shortcut. Nothing was logged.");
         scope.applying=true;
         try{
           const review=await prepareGuidedWarmupSet?.({...report,ordinal},visible);
@@ -4710,7 +4710,7 @@ window.RWGuidedSession = (() => {
       const removalReply=/^(confirm|cancel) this exercise removal[.!]?$/i.exec(text.trim());
       if(removalReply){
         const scope=session, pending=scope.pending, origin=scopedReviewOrigin, recognition=listenId, now=Date.now();
-        const noWrite="No exercise was removed. Start a fresh exact review or use Train.";
+        const noWrite="No exercise was removed. Start a fresh exact review or use Plan.";
         if(pending?.kind!=="active-removal")return status(noWrite);
         scope.pending=null;
         render();
@@ -4727,7 +4727,7 @@ window.RWGuidedSession = (() => {
         catch{}
         finally{scope.applying=false;}
         if(scope!==session||window.location?.hash!=="#train"||document.hidden)return;
-        const receipt=result?.message||"I couldn’t verify the removal. Check Train before trying again.";
+        const receipt=result?.message||"I couldn’t verify the removal. Check Plan before trying again.";
         if(result?.ok===true&&voice.file){
           status(receipt);
           const savedWorkout=state().ACTIVE, key=workoutTarget(savedWorkout);
@@ -4843,7 +4843,7 @@ window.RWGuidedSession = (() => {
             const review=voiceSkip?await prepareWorkingSetSkip?.(skipNamed,visible):await prepareNamedSetCorrection?.(correctNamed,visible);
             if(!visible())return;
             if(!review?.ok)return status(review?.message||"I couldn’t review that exact set. Nothing changed.");
-            if(!review.spoken)return status("Use the exact set review in Coach or edit the set in Train. Nothing changed.");
+            if(!review.spoken)return status("Use the exact set review in Coach or edit the set in Plan. Nothing changed.");
             const pending=scope.pending={kind:voiceSkip?"planned-set-skip-voice":"named-set-voice",origin,review,spokenReady:false};
             render();
             const spoken=await say(review.spoken,true,false,true,review.spoken+
@@ -4853,7 +4853,7 @@ window.RWGuidedSession = (() => {
             if(scope.pending===pending){
               scope.pending=null;
               render();
-              return status("The spoken review wasn’t completed. Use Coach or Train to review the exact set. Nothing changed.");
+              return status("The spoken review wasn’t completed. Use Coach or Plan to review the exact set. Nothing changed.");
             }
           }finally{scope.applying=false;}
           return;
@@ -5122,7 +5122,7 @@ window.RWGuidedSession = (() => {
         const result=await (roundsRequested?api.intervalRoundsRead():nextFromInterval?intervalNextRead(text):briefTurn?.(text));
         if(session!==scope||!available()||scope.localTurn?.signal.aborted||document.hidden||
            state().ACTIVE!==ACTIVE||routeEpoch!==visit)return;
-        const message=(typeof result==="string"?result:result?.text)||"Open Train to see what follows the current movement.";
+        const message=(typeof result==="string"?result:result?.text)||"Open Plan to see what follows the current movement.";
         status(message);
         const current=()=>intervalRead&&origin?.shortcut===true&&nativeReview&&listenId===id&&
           origin.workoutKey===exact&&state().ACTIVE===ACTIVE&&workoutTarget(ACTIVE)===exact&&
@@ -5223,11 +5223,11 @@ window.RWGuidedSession = (() => {
         scope.movementReadAt=Date.now();
         const result=await readRemainingWork({audible:current(),words:text});
         if(!visible())return;
-        status(typeof result==="string"?result:result?.text||"Check Train for what’s left.");
+        status(typeof result==="string"?result:result?.text||"Check Plan for what’s left.");
         if(!result?.speech||!current())return;
         const verified=await result.verifyVoice();
         if(verified==="changed"&&visible()&&listenId===id)
-          return status("The workout changed before I could verify what’s left. Check Train.");
+          return status("The workout changed before I could verify what’s left. Check Plan.");
         if(verified!=="allowed"||!current()||!result.locallyCurrent())return;
         const synth=window.speechSynthesis;
         if(!synth||synth.speaking||synth.pending||request&&!request.signal.aborted)return;
@@ -5327,7 +5327,7 @@ window.RWGuidedSession = (() => {
       if (command.casual && !session.pending) command = {type:"question", text:text.trim()};
       if(command.type==="workout_editor"){
         if(session.localTurn || !openWorkoutEditor){
-          return status("For today, open Train. For an earlier workout, open History. For a future workout, open Plan. Nothing changed.");
+          return status("For today, open Plan. For an earlier workout, open History. For a future workout, open Plan. Nothing changed.");
         }
         status("Choose which workout you want to edit. Nothing changed.");
         return openWorkoutEditor(command.scope);
@@ -5375,7 +5375,7 @@ window.RWGuidedSession = (() => {
       if(command.type==="workout_load_limit"){
         const exercise=n?.e;
         if(!exercise||exercise.kind!=="strength"||exercise.assisted||exercise.timed||ACTIVE.interval||ACTIVE.outdoorRun)
-          return say("Open the lifting exercise you mean in Train first.",true,false,true);
+          return say("Open the lifting exercise you mean in Plan first.",true,false,true);
         const target=workoutTarget?.(ACTIVE);
         if(!target)return;
         const basis=exercise.loadBasis==="each"?" per hand":exercise.loadBasis==="total"?" total":"";
@@ -5492,7 +5492,7 @@ window.RWGuidedSession = (() => {
           return reply(`You’re doing ${result.name}. ${describeStep(currentSet())}${rest}`,true);
         }
         if (!result.ok) return readHistory(result.message||(command.type==="get_current_workout"?
-          "I couldn’t verify the active workout. Check Train before continuing.":"I couldn’t find a previous logged set for this exercise."),true);
+          "I couldn’t verify the active workout. Check Plan before continuing.":"I couldn’t find a previous logged set for this exercise."),true);
         const amount = result.w !== "" && result.w != null && ["lb","kg"].includes(result.u)
           ? result.assisted ? `${result.w} ${result.u==="kg"?"kilograms":"pounds"} of assistance`
           : result.loadBasis==="unknown" ? "the load entry mode wasn’t saved"
@@ -5570,8 +5570,8 @@ window.RWGuidedSession = (() => {
         return reply(waiting ? `Good. ${waiting.name} is waiting later in your workout.` : "Got it.",true);
       }
       if (command.type === "finish_workout") {
-        if (pendingSetFeedbackDrafts().length) return reply("There’s unsaved set feedback in Train. Review or discard it before finishing.",true);
-        if (pendingExerciseFeedbackDrafts().length) return say("There’s unsaved exercise feedback in Train. Review or discard it before finishing.",true,false,true);
+        if (pendingSetFeedbackDrafts().length) return reply("There’s unsaved set feedback in Plan. Review or discard it before finishing.",true);
+        if (pendingExerciseFeedbackDrafts().length) return say("There’s unsaved exercise feedback in Plan. Review or discard it before finishing.",true,false,true);
         if (ACTIVE.interval || ACTIVE.outdoorRun) return reply("Finish or stop the running tracker before ending the workout.",true);
         return propose({kind:"action",spokenFinishRequest:nativeReview,
           preserveWakeMusic:preserveWakeMusic&&nativeReview&&scopedReviewOrigin?.shortcut===true&&
@@ -5593,8 +5593,8 @@ window.RWGuidedSession = (() => {
           session.pending=null;
           if(previous&&currentPrompt()&&prompted.type==="confirmation")clearPrompt();
           if(previous)render();
-          return reply(n.e.group?"Use Add round in Train to add a set to both exercises. Nothing was added."
-            :"Add the set in Train so both sides stay matched. Nothing was added.",true);
+          return reply(n.e.group?"Use Add round in Plan to add a set to both exercises. Nothing was added."
+            :"Add the set in Plan so both sides stay matched. Nothing was added.",true);
         }
         const prompt = command.type === "add_set" ? `Add a set to ${n.e.name}?`
           : command.type === "skip_exercise" ? `Skip ${n.e.name}? Previously logged sets will be kept.`
@@ -5610,14 +5610,14 @@ window.RWGuidedSession = (() => {
           return propose({kind:"set", set:targetKey(n), target:actionTarget(ACTIVE,n), workoutTarget:workoutTarget?.(ACTIVE), values:{min:String(command.minutes)}}, `${n.e.name}, ${command.minutes} minutes. Confirm or cancel.`);
         }
         if (command.type !== "set" || n.e.kind !== "strength") return reply("That check-in doesn’t match the next exercise. Use the workout fields for this set.");
-        if(n.e.timed)return say("This set is timed. Enter the actual seconds in Train. Nothing was logged.",true,false,true);
+        if(n.e.timed)return say("This set is timed. Enter the actual seconds in Plan. Nothing was logged.",true,false,true);
         const z = n.e.sets[n.si];
         const feedback=command.setEffort?RWGuided.setEffortFeedback(command.setEffort):null;
         const withRir=Object.hasOwn(command,"setRir");
         if(withRir&&(!feedback||!Number.isInteger(command.setRir)||command.setRir<0||command.setRir>10))
           return say(completeSetRirHelp,true,false,true);
         if(feedback&&(n.e.assisted||n.e.timed||n.e.sides||n.e.group||z.t!=="n"||z.feedback||window.RWWorkoutPhases?.timer(ACTIVE)))
-          return say("Use Train for this set’s numbers and feedback. Nothing was logged.",true,false,true);
+          return say("Use Plan for this set’s numbers and feedback. Nothing was logged.",true,false,true);
         if(command.ordinal&&String(command.ordinal)!==String(setNumber(n.e,n.si)))
           return say("That set number doesn’t match the next unfinished set. Nothing was logged.",true,false,true);
         if(n.e.group&&!command.bodyweight&&(command.load==null||!command.unit))

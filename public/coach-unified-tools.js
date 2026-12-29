@@ -922,7 +922,7 @@
               }, required: ["type"], additionalProperties: false },
             }, required: ["exercise"], additionalProperties: false } },
           }, required: ["day", "items"], additionalProperties: false } },
-          start: { type: "string", enum: ["now", "next_monday", "later"], description: "now/next_monday makes it the active plan; later saves it." },
+          start: { type: "string", enum: ["now", "next_monday", "later"], description: "later: save it and keep the current plan (the default: building a plan doesn't mean they want to switch). now / next_monday make it the active plan, replacing the current one; only when they said to start or switch to it. When it's unclear, use later; they can start it from the card or from Plan." },
           forPerson: { type: "string", description: "Who it's for, when not the user." },
         },
         required: ["name", "weeks", "days", "start"],

@@ -59,7 +59,7 @@
     A("hands-free", "handsfree", "Use hands-free coaching", {
       summary:"Guided Coach runs your workout with spoken cues. You log sets, start rest and change the workout by talking normally.",
       steps:[
-        "Start a workout, then on Train tap Guided Coach (or turn on Start Guided Coach automatically in Settings → Coach settings).",
+        "Start a workout, then on Plan tap Guided Coach (or turn on Start Guided Coach automatically in Settings → Coach settings).",
         "Choose your options and tap Start guided workout. Coach reads out the next set.",
         "After a set, tap Voice check-in (or say your wake phrase) and say what you did, for example “eight at one thirty-five”.",
         "Coach repeats what it heard. Say “confirm” or tap Confirm to log it; say “cancel” to drop it.",
@@ -68,7 +68,7 @@
       ],
       tips:["You don't need special commands: say it the way you'd tell a training partner.", "Practice first in Learning Center → Hands-free practice workout. It never touches your real workouts."],
       limits:"Voice check-ins need on-device dictation (the installed iPhone app or a browser with speech recognition). Spoken AI voices need a connection; your phone's voice can stand in.",
-      route:"train", routeLabel:"Go to Train", tour:"train", practice:true,
+      route:"train", routeLabel:"Go to Plan", tour:"train", practice:true,
       refs:["Guided Coach", "Start guided workout", "Voice check-in", "Type check-in", "Confirm", "End guidance", "Resume Guided Coach", "Start Guided Coach automatically"],
       keywords:["hands free", "hands free coaching", "handsfree", "guided coach", "guided workout", "voice logging", "voice check in", "talk during workout", "log by voice", "speak my sets", "use coach during workout", "voice coach"]}),
     A("handsfree-setup", "handsfree", "Set up the microphone, voice and wake phrase", {
@@ -148,7 +148,7 @@
     A("live-coach", "coach", "Talk to Coach by voice", {
       summary:"Talk to Coach is a spoken conversation. It can answer questions, follow up and take interruptions.",
       steps:[
-        "Tap Talk to Coach on Today, Coach or Train.",
+        "Tap Talk to Coach on Today, Coach or Plan.",
         "Start the call and speak normally. Coach can see your plan, recent workouts and the current workout.",
         "Tap End when you're finished.",
       ],
@@ -162,14 +162,14 @@
     A("workout-tracking", "workouts", "Log a workout", {
       summary:"Start a workout, log each set with one tap and let rest timers run on their own.",
       steps:[
-        "Start from Today (Start), Train (tap a session), Blank workout or Workout for today.",
+        "Start from Today (Start), Plan (tap a session), Blank workout or Workout for today.",
         "For each set, enter reps and weight, then tap the check mark. The rest timer starts automatically.",
         "Tap a set number to mark it as a warm-up, drop set or AMRAP.",
         "Use Add exercise to add one, and Workout notes for anything to remember.",
         "Tap Finish to save. Discard throws the workout away.",
       ],
       tips:["Units only change how weights are shown; every set keeps the unit it was logged in."],
-      route:"train", routeLabel:"Go to Train", tour:"train",
+      route:"train", routeLabel:"Go to Plan", tour:"train",
       refs:["Blank workout", "Workout for today", "Add exercise", "Workout notes", "Finish", "Discard"],
       keywords:["log a workout", "log sets", "track workout", "record workout", "log reps", "log weight", "finish workout", "save workout", "warm up set", "drop set", "amrap", "workout tracking"]}),
     A("rest-timer", "workouts", "Use the rest timer", {
@@ -181,24 +181,24 @@
         "Settings → Logger controls Timer chimes and Vibrate when workout timers end.",
       ],
       limits:"Rest alerts while the phone is locked need the installed iPhone app with notifications allowed.",
-      route:"train", routeLabel:"Go to Train",
+      route:"train", routeLabel:"Go to Plan",
       refs:["+15", "−15", "Pause", "Skip", "Default rest (s)", "Timer chimes", "Vibrate when workout timers end"],
       keywords:["rest timer", "rest", "timer", "skip rest", "longer rest", "pause timer", "rest time", "default rest", "chime", "timer sound"]}),
     A("substitutions", "workouts", "Swap an exercise", {
       summary:"Replace an exercise when equipment is busy, missing or doesn't suit you.",
       steps:[
-        "On the exercise card in Train, tap Swap exercise or See alternatives.",
+        "On the exercise card in Plan, tap Swap exercise or See alternatives.",
         "Equipment busy suggests something you can do with what's free right now.",
         "Or tell Coach: “the cable tower is taken” or “I don't have a barbell today”.",
         "To keep an exercise out of future plans, add it to exercises to avoid in your Fitness profile.",
       ],
-      route:"train", routeLabel:"Go to Train",
+      route:"train", routeLabel:"Go to Plan",
       refs:["Swap exercise", "See alternatives", "Equipment busy"],
       keywords:["swap", "substitute", "substitution", "replace exercise", "alternative", "equipment busy", "machine taken", "change exercise", "different exercise", "dont have equipment"]}),
     A("progressive-overload", "workouts", "How progression works", {
       summary:"BeyondRep suggests small, earned increases based on what you actually logged.",
       steps:[
-        "During a workout, open Progression suggestions on Train to see suggested loads.",
+        "During a workout, open Progression suggestions on Plan to see suggested loads.",
         "Load suggestions appear after two comparable sessions at manageable effort.",
         "After a set, tap Too easy or Too hard (or say it). Only the unfilled working sets change, within the planned rep range.",
         "Open Program review to compare early and recent weeks of your plan.",
@@ -221,7 +221,7 @@
     A("workout-builder", "programs", "Build a program", {
       summary:"Answer a few questions and review a complete plan before anything is saved.",
       steps:[
-        "Open More → Build a program (or Train → New plan).",
+        "Open More → Build a program (or Plan → New plan).",
         "Check Schedule, Equipment and Exclusions, then tap Build my program.",
         "Read Review your plan, including Why these exercises. Change anything with Customize first.",
         "Prefer to pick everything yourself? Choose Manual builder.",
@@ -233,7 +233,7 @@
     A("change-workout", "programs", "Change today's or tomorrow's workout", {
       summary:"Edit a single day by hand or ask Coach. Changes to a saved plan are always reviewed first.",
       steps:[
-        "For today: on Today tap Edit today. During a workout use Adjust today on Train.",
+        "For today: on Today tap Edit today. During a workout use Adjust today on Plan.",
         "For another day: open Plans, tap Edit on the plan and pick the day.",
         "Or ask Coach: “make rows 3x8 this week”, “add face pulls to Thursday”, “swap curls for hammer curls tomorrow”.",
         "Say “undo that” to reverse Coach's latest saved change.",
@@ -341,7 +341,7 @@
       steps:[
         "Open Settings → Workout music and pick a Default music source.",
         "Spotify or Apple Music opens that app so you choose what plays. Set up audio files plays files from your phone.",
-        "Tap Music on Today or in Train to start it. If something pauses it, tap Resume workout music.",
+        "Tap Music on Today or in Plan to start it. If something pauses it, tap Resume workout music.",
       ],
       limits:"Apple Music playback needs the compatible iPhone app. Audio-file queues reset when the app reloads.",
       route:"settings/music", routeLabel:"Open music settings",
@@ -420,7 +420,7 @@
   const TOURS = {
     "first-run": {title:"Quick tour", version:2, steps:[
       {sel:'#tabs a[href="#today"]', icon:"today", title:"Today", text:"Your next workout, weekly progress and one-tap Start. The ring and tiles use only what you actually log."},
-      {sel:'#tabs a[href="#train"]', icon:"train", title:"Train", text:"Log sets by tapping the check mark. Rest timers start on their own. Tap a set number for warm-up, drop or AMRAP."},
+      {sel:'#tabs a[href="#train"]', icon:"train", title:"Plan", text:"Log sets by tapping the check mark. Rest timers start on their own. Tap a set number for warm-up, drop or AMRAP."},
       {sel:'.today-coach-actions', icon:"coach", title:"Coach (optional AI)", text:"Talk or type to an AI trainer that knows your plan. It suggests; you confirm. Turn it off anytime — logging never needs it."},
       {sel:'#tabs a[href="#progress"]', icon:"progress", title:"Progress", text:"Charts, records and history from your real workouts. Export or back up your data whenever you like."},
       {sel:'header [data-nav="more"]', icon:"mic", title:"Microphone, camera and headphones", text:"BeyondRep asks for the microphone or camera only when you use a voice or camera feature, and you can mute Coach’s microphone in Settings at any time. Headphones keep Coach’s voice to yourself; nothing you log needs either. Find every guide later in More → Learning Center."},
@@ -431,7 +431,7 @@
       {route:"settings", sel:'select[data-setv="units"]', title:"Units", text:"Choose lb or kg. Every set keeps the unit it was logged in."},
       {route:"settings", sel:"#appearanceSetting", title:"Appearance", text:"Pick the theme and, just below, the text size."},
     ]},
-    "train": {title:"Train screen", version:1, steps:[
+    "train": {title:"Plan screen", version:1, steps:[
       {route:"train", sel:'[data-act="startEmpty"]', activeSel:".train-overview", title:"Start a workout", text:"Start a blank workout here, tap a planned session, or use Workout for today.", activeText:"This card shows your progress through today's sets."},
       {route:"train", sel:'.ck[data-act="doneSet"]', title:"Log a set", text:"Enter reps and weight, then tap the check mark. Rest starts automatically.", missing:"Once a workout is running, each set has a check mark you tap to log it."},
       {route:"train", sel:"#workoutGuidanceToggle", title:"Guided Coach", text:"Turn on hands-free coaching for this workout. Coach reads out sets and listens for your check-ins.", missing:"During a workout, the Guided Coach button turns on hands-free coaching."},

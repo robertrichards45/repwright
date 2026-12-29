@@ -505,7 +505,7 @@ async def main():
         await substituted_plan_load(b)
         await spoken_exact_reserved_gym(b)
         await b.close()
-    print("PASS Chromium: offline named gym save, reload, unsaved gear load in Train and Builder, stale preset protection, explicit removal, atomic gym-guarded workout saves, dual-transaction rollback, and exact Train gym review/apply/stale rejection/undo")
+    print("PASS Chromium: offline named gym save, reload, unsaved gear load in Plan and Builder, stale preset protection, explicit removal, atomic gym-guarded workout saves, dual-transaction rollback, and exact Train gym review/apply/stale rejection/undo")
 
 if __name__=="__main__":
     asyncio.run(main())
