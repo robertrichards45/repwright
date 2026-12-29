@@ -83,8 +83,29 @@ async def main():
         assert LP in ids or "Leg press — standard stance" in ids, (ids, (await page.locator("#chat").inner_text())[-500:])
         print("  ok Coach gets both names and a plan change naming 'Chicken squats' adds the leg press")
 
+        # 3b. Coach can rename too (Codex P1), through a review card; and the names reach Coach with Nutrition off (P2).
+        await page.evaluate("async()=>{const S=window.__rw.state.S;S.settings.nutritionOn=false;await RWDB.put('kv','state',JSON.parse(JSON.stringify(S)));}")
+        await page.reload(); await page.wait_for_function(READY); await page.goto(BASE + "/#coach"); await page.locator("#coachIn").wait_for()
+        prompts.clear()
+        reply["text"] = TOOLS([{"tool": "profile", "exerciseName": {"exercise": "Barbell bench press", "name": "Flat bench"}}])
+        n = await page.locator("#chat .msg.a").count()
+        await page.locator("#coachIn").fill("call the bench press flat bench from now on"); await page.locator("#coachIn").press("Enter")
+        await page.wait_for_function("n=>document.querySelectorAll('#chat .msg.a').length>n&&!document.querySelector('#chat .spin')", arg=n, timeout=15000)
+        await page.wait_for_timeout(500)
+        assert any("“Chicken squats” = Leg press" in x for x in prompts), "with Nutrition off Coach wasn't told the athlete's name"
+        cc = page.locator("#chat .cc-card").last
+        await expect(cc).to_contain_text("Flat bench")
+        names = await page.evaluate("async()=>(await RWDB.get('kv','state')).exerciseNames")
+        assert names.get("barbell-bench-press") is None, names
+        if await cc.locator("[data-act=coachChangeConfirm]").count():
+            await cc.locator("[data-act=coachChangeConfirm]").click()
+        await page.wait_for_function("async()=>((await RWDB.get('kv','state')).exerciseNames||{})['barbell-bench-press']==='Flat bench'", timeout=8000)
+        print("  ok Coach renames an exercise through a review card; with Nutrition off Coach still gets the names")
+
         # 4. Back to the standard name.
         await page.goto(BASE + "/#library/exercises"); await page.wait_for_timeout(400)
+        safe = page.locator("#libSafe")
+        if await safe.count() and await safe.is_checked(): await safe.uncheck(); await page.wait_for_timeout(300)
         await page.locator("#libQ, input[type=search]").first.fill("chicken")
         await page.locator(f'.lib-item[data-ex="{LP}"]').first.click()
         await sheet.get_by_role("button", name="Change your name for it").click()

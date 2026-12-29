@@ -326,6 +326,23 @@ async function load() {
   }
   applyExerciseNames();
 }
+// The one rename path (the exercise page's sheet and Coach): checks, saves, reads back. Returns {ok, message, before, after}.
+async function setExerciseName(x, next) {
+  if (!x || x.reference || !EXI.has(x.id)) return {ok:false, message:"That exercise can’t be renamed."};
+  const name = String(next || "").trim().replace(/\s+/g, " ");
+  if (name.length > 60) return {ok:false, message:"Use 60 characters or fewer."};
+  const other = name && EXN.get(name.toLowerCase());
+  if (other && other !== x) return {ok:false, message:`${other.n} already uses that name. Choose another.`};
+  const before = {...(S.exerciseNames || {})}, after = {...before};
+  if (name && name.toLowerCase() !== x.n.toLowerCase()) after[x.id] = name; else delete after[x.id];
+  S.exerciseNames = after;
+  try { await saveState(true); } catch (error) { S.exerciseNames = before; applyExerciseNames(); warnSave(error); return {ok:false, message:"The name couldn’t be saved on this device."}; }
+  const stored = await RWDB.get("kv", "state").catch(() => null);
+  if (JSON.stringify(stored?.exerciseNames || {}) !== JSON.stringify(after)) return {ok:false, reason:"unverified", message:"Couldn’t confirm the name was saved. Try again."};
+  applyExerciseNames(); render();
+  return {ok:true, saved:true, namesBefore:before, namesAfter:after,
+    message:after[x.id] ? `${x.n} is now “${after[x.id]}” for you` : `${x.n} uses its standard name again`};
+}
 // Rename an exercise for this athlete: their name shows everywhere and is understood by search and Coach.
 function renameExercise(id) {
   const x = EXI.get(id); if (!x || x.reference) return;
@@ -335,19 +352,11 @@ function renameExercise(id) {
     <p class="small" id="exRenameMsg" role="status"></p>
     <div class="row"><button type="button" class="btn pri" id="exRenameSave">Save name</button>${current ? '<button type="button" class="btn ghost" id="exRenameReset">Use the standard name</button>' : ""}<button type="button" class="btn ghost" data-act="close">Cancel</button></div>`);
   const save = async next => {
-    const name = String(next || "").trim().replace(/\s+/g, " ");
-    if (name && name.length > 60) return $("#exRenameMsg", dialog).textContent = "Use 60 characters or fewer.";
-    const clash = name && (EXN.get(name.toLowerCase()) && EXN.get(name.toLowerCase()) !== x);
-    if (clash) return $("#exRenameMsg", dialog).textContent = `${EXN.get(name.toLowerCase()).n} already uses that name. Choose another.`;
-    const before = {...(S.exerciseNames || {})}, after = {...before};
-    if (name && name.toLowerCase() !== x.n.toLowerCase()) after[id] = name; else delete after[id];
-    S.exerciseNames = after;
-    try { await saveState(true); } catch (error) { S.exerciseNames = before; applyExerciseNames(); warnSave(error); return; }
-    const stored = await RWDB.get("kv", "state").catch(() => null);
-    if (JSON.stringify(stored?.exerciseNames || {}) !== JSON.stringify(after)) return $("#exRenameMsg", dialog).textContent = "Couldn’t confirm the name was saved. Try again.";
-    applyExerciseNames(); closeSheet(); render();
-    toast(after[id] ? `${x.n} is now “${after[id]}” for you` : `${x.n} uses its standard name again`, async () => {
-      S.exerciseNames = before; await saveState(true).catch(() => {}); applyExerciseNames(); render(); toast("Name put back");
+    const r = await setExerciseName(x, next);
+    if (!r.ok) return $("#exRenameMsg", dialog).textContent = r.message;
+    closeSheet();
+    toast(r.message, async () => {
+      S.exerciseNames = r.namesBefore; await saveState(true).catch(() => {}); applyExerciseNames(); render(); toast("Name put back");
     });
   };
   $("#exRenameSave", dialog).onclick = () => save($("#exRenameIn", dialog).value);
@@ -19880,12 +19889,13 @@ function coachTrainingIntelligenceSnapshot(now=Date.now()){
 }
 function coachAppSnapshot(question=""){
   const lines=[], foodTalk=/\b(?:eat|ate|eating|food|meal|breakfast|lunch|dinner|snack|diet|calorie|calories|kcal|protein|carb|carbs|fat|macro|macros|nutrition|diary|log|logged|drink|drank)\b/i.test(String(question||""));
+  // Their own names for exercises: Coach uses and accepts them, whatever else is switched on (owner, 2026-12-29;
+  // Codex P2 on #1327).
+  const ownNames=Object.entries(S.exerciseNames||{}).filter(([id])=>EXI.has(id)).slice(0,40);
+  if(ownNames.length)lines.push(`The athlete's own names for exercises (say these; tools accept either name; beyondrep_profile exerciseName changes them): ${ownNames.map(([id,n])=>`“${n}” = ${EXI.get(id).n}`).join("; ")}.`);
   if(S.settings.nutritionOn){
     const day=d=>{const items=FOOD[d]||[];const t={cal:0,protein:0};for(const f of items)for(const k of Object.keys(t))if(Number.isFinite(Number(f[k])))t[k]+=Number(f[k]);
       return items.length?`${items.length} entries${foodTalk?` (${items.slice(0,6).map(f=>String(f.name).slice(0,40)).join(", ")}${items.length>6?", …":""})`:""}, ${Math.round(t.cal)} kcal, ${Math.round(t.protein)} g protein`:"nothing logged";};
-    // Their own names for exercises: Coach uses and accepts them (owner, 2026-12-29).
-    const ownNames=Object.entries(S.exerciseNames||{}).filter(([id])=>EXI.has(id)).slice(0,40);
-    if(ownNames.length)lines.push(`The athlete's own names for exercises (say these; tools accept either name): ${ownNames.map(([id,n])=>`“${n}” = ${EXI.get(id).n}`).join("; ")}.`);
     lines.push(`Food diary — today: ${day(ymd())}; yesterday: ${day(ymd(addDays(new Date(),-1)))}.${(t=>Object.keys(t).length?` Daily targets: ${JSON.stringify(t)}.`:" No daily targets saved.")(setTargets())}`);
     const picked=typedNutrients(), today=FOOD[ymd()]||[];
     if(picked.length&&today.length)lines.push(`Nutrients the person chose to track, today (recorded amounts only; foods that don't list one aren't counted): ${picked.map(k=>{const n=RWNutrition.nutrientTotal(today,k);return `${nutrientLabel(k)} ${n.known?RWNutrition.nutrientText(k,n.sum):"not listed"} (${n.known} of ${n.of} foods)`;}).join(", ")}.`);
@@ -25301,7 +25311,7 @@ async function coachExecuteUnifiedTool(name, rawArgs = {}) {
       firstName: "firstName", age: "age", heightIn: "heightIn", weightLb: "weightLb", bodyFatPct: "bodyFatPct",
       activity: "activity", trainingSex: "trainingSex", otherGoals: "otherGoals", outcome: "outcome", prefer: "prefer",
       limitNotes: "limitNotes", foodPreferences: "foodPreferences", fitnessTest: "fitnessTest",
-      exerciseNote: "exerciseNote", favoriteExercise: "favoriteExercise", customExercise: "customExercise",
+      exerciseNote: "exerciseNote", favoriteExercise: "favoriteExercise", customExercise: "customExercise", exerciseName: "exerciseName",
     };
     const sentParts = Object.keys(PROFILE_PARTS).filter(k => c[k] != null && c[k] !== "" && !(Array.isArray(c[k]) && !c[k].length));
     const onlyThis = (done, result) => {
@@ -25401,6 +25411,21 @@ async function coachExecuteUnifiedTool(name, rawArgs = {}) {
       }
       render();
       return onlyThis("exerciseNote", { ok: true, saved: true, verified: true, text: en.action === "add" ? `Pinned note on ${ex.n}: "${en.text}".` : `Deleted note on ${ex.n}.` });
+    }
+    // Their own name for an exercise (Codex P1 on #1327): same checks and save as the exercise page, after a yes.
+    if (c.exerciseName) {
+      const en = c.exerciseName, lib = typeof coachKnownExercises === "function" ? coachKnownExercises() : EX;
+      const ex = RWCoachActions?.matchReplacement?.(en.exercise, lib, []) || byName(en.exercise);
+      if (!ex?.id || ex.reference) return onlyThis("exerciseName", { ok: false, saved: false, text: `Couldn't find exercise "${en.exercise}". Nothing changed.` });
+      const now = S.exerciseNames?.[ex.id] || "", wanted = en.name && en.name.toLowerCase() !== ex.n.toLowerCase() ? en.name : "";
+      if (now === wanted) return onlyThis("exerciseName", { ok: true, saved: false, text: wanted ? `${ex.n} is already called “${wanted}”. Nothing changed.` : `${ex.n} already uses its standard name. Nothing changed.` });
+      const clash = wanted && EXN.get(wanted.toLowerCase());
+      if (clash && clash !== ex) return onlyThis("exerciseName", { ok: false, saved: false, text: `${clash.n} already uses “${wanted}”. Pick another name. Nothing changed.` });
+      await offerCoachChange(null, {title:wanted ? `Call ${ex.n} “${wanted}”` : `Use the standard name for ${ex.n}`, scopeLabel:"Exercise names",
+        rows:[{label:ex.n, before:now || "Standard name", after:wanted || "Standard name"}], reason:"Your history and progress stay with the same exercise; search and Coach understand both names."},
+        async () => { const r = await setExerciseName(ex, wanted); return r.ok ? {...r, undo:{type:"exerciseName", before:r.namesBefore, after:r.namesAfter}} : r; },
+        wanted ? `Call ${ex.n} “${wanted}” from now on?` : `Go back to the standard name for ${ex.n}?`);
+      return onlyThis("exerciseName", { ok: true, saved: false, pending: true, text: "Prepared the exercise name for review." });
     }
     if (c.favoriteExercise) {
       const fe = c.favoriteExercise;
@@ -29132,6 +29157,13 @@ const COACH_UNDO = {
     if (Array.isArray(back) && back.some(e => ids.has(e?.id))) return {ok:false, reason:"unverified", message:"I couldn't verify those diary entries were removed. Check Nutrition."};
     FOOD[u.day] = Array.isArray(back) ? back : meals; if (route() === "fuel") render();
     return {ok:true, message:"The food Coach logged was removed from the diary."};
+  },
+  async exerciseName(u) {
+    if (JSON.stringify(S.exerciseNames || {}) !== JSON.stringify(u.after || {})) return {ok:false, message:"Your exercise names changed since then, so I left them as they are."};
+    S.exerciseNames = u.before || {};
+    try { await saveState(true); } catch { return {ok:false, message:"The old name couldn’t be saved on this device."}; }
+    applyExerciseNames(); render();
+    return {ok:true, message:"Put the previous exercise name back."};
   },
   async coachTargets(u) {
     const r = await coachWriteNutritionTargets(u.before, u.after);
