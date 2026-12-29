@@ -26015,7 +26015,9 @@ async function coachPost(q, content, extra = null) {
   if (route() === "coach") render();
   window.dispatchEvent(new CustomEvent("rw-coach-change", {detail:{content, change:extra?.change || null}}));
 }
-function coachAsk(q, question, state, choices = null, extra = null) {
+const COACH_PLAN_ASKS = new Set(["addTrainingDay","bulkLoad","dayMove","dayRemove","exerciseList","exerciseMove","exerciseOrder","general","intensity","openLiftTargets","rebuild","replace","scopedPrescription","setTarget","superset","swapScope"]);
+async function coachAsk(q, question, state, choices = null, extra = null) {
+  if (q != null && !ACTIVE && COACH_PLAN_ASKS.has(state?.kind) && coachTalkItOver() && await coachCloudInstead(q)) return true;
   coachChangeQuestion = {...state, choices, at:Date.now()};
   return coachPost(q, question, choices ? {...extra,choices:choices.map(([value, label]) => ({value, label}))} : extra);
 }
@@ -27063,7 +27065,9 @@ function coachPlanTarget(scope, q) {
   if (scope === "phase") return {scope:"phase", week:curWeek(), dow:null, label:"Rest of this phase"};
   return {scope:"program", week:curWeek(), dow:null, label:"All future workouts in this program"};
 }
-function offerProgramPlan(q, plan, {title, reason, label, confirm, major = true, phaseTarget = false, cardioSection = false, scheduledPlan = false, showAllRows = false, liftReview = null, revalidate = null, revalidateFailure = "", scheduleGuard = null, evidenceGuard = null, onSaved = null}) {
+async function offerProgramPlan(q, plan, {title, reason, label, confirm, major = true, phaseTarget = false, cardioSection = false, scheduledPlan = false, showAllRows = false, liftReview = null, revalidate = null, revalidateFailure = "", scheduleGuard = null, evidenceGuard = null, onSaved = null}) {
+  // A lasting change typed to Coach gets Coach's opinion first ("50 more pounds next week?"), never a bare "Should I save it?".
+  if (q != null && coachTalkItOver() && await coachCloudInstead(q)) return true;
   const p = prog();
   if (plan.invalid) return coachPost(q, plan.invalid);
   const expected = JSON.stringify(p), blocks = plan.next.blocks, name = title;
@@ -28453,13 +28457,13 @@ let coachDesignSeen = {turn:"", keys:new Set(), looks:new Map()};
 // What changed, said the way a trainer would confirm it: "Tuesday: Weighted dip in for Incline dumbbell press".
 function coachChangeTitle(before, after, week) {
   const days = x => new Map((x.blocks.find(b => b.weeks.includes(week))?.days || []).map(d => [d.dow, d])), was = days(before), now = days(after), out = [];
-  const lifts = d => (d?.items || []).filter(i => i.kind !== "warmup"), name = i => i.ex || exOf(i.exId)?.n, join = a => a.map(name).join(" and ");
+  const lifts = d => (d?.items || []).filter(i => i.kind !== "warmup"), name = i => i.ex || exOf(i.exId)?.n, join = a => a.map(name).join(" and "), dose = a => a.map(i => `${name(i)} ${i.kind === "cardio" ? i.reps : `${i.sets} × ${i.reps}`}`).join(" and ");
   for (const dow of [1,2,3,4,5,6,0]) {
     const a = lifts(was.get(dow)), b = lifts(now.get(dow));
     if (JSON.stringify(a) === JSON.stringify(b)) continue;
     const gone = a.filter(i => !b.some(j => j.exId === i.exId)), came = b.filter(i => !a.some(j => j.exId === i.exId));
     const edited = b.filter(i => a.some(j => j.exId === i.exId && (String(j.sets) !== String(i.sets) || j.reps !== i.reps || j.load !== i.load || j.rest !== i.rest)));
-    const said = [came.length && gone.length ? `${join(came)} in for ${join(gone)}` : came.length ? `${join(came)} added` : gone.length ? `${join(gone)} removed` : "",
+    const said = [came.length && gone.length ? `${dose(came)} in for ${join(gone)}` : came.length ? `${dose(came)} added` : gone.length ? `${join(gone)} removed` : "",
       edited.length ? edited.slice(0, 3).map(i => `${name(i)} ${i.sets} × ${i.reps}${i.load ? ` at ${i.load}` : ""}, ${i.rest} s rest`).join(", ") : ""].filter(Boolean).join("; ");
     out.push(`${DOWL[dow]}: ${said || "new order"}`);
   }
@@ -32836,6 +32840,7 @@ async function coachTime(q, request) {
     const say = `You have ${left} ${left === 1 ? "exercise" : "exercises"} remaining. I recommend keeping your primary movement and cutting back the accessory work: ${P.diff.join("; ")}. ${P.explain} Would you like me to adjust today’s session?`;
     return offerActiveP(q, {...P, expectedWorkout:JSON.stringify(ACTIVE)}, say);
   }
+  if (q != null && coachTalkItOver() && await coachCloudInstead(q)) return true;
   const p = prog();
   if (!p) return coachPost(q, "You don’t have a saved program to shorten yet.");
   if (!request.minutes) return coachPost(q, "How long should each workout be? For example: “Make my workouts 45 minutes.”");
@@ -33473,8 +33478,8 @@ async function handleCoachLibraryRequest(q) {
     return true;
   }
 
-  // 7. Find an exercise alternative (e.g. "Find an alternative to the leg press")
-  if (/\b(?:alternative|alternatives|(?:find|show|suggest|what(?:'s| is| are)|any|list)\b.*\b(?:substitute|swap))\b.*\b(?:to|for)\b/.test(norm) && !ACTIVE) {
+  // 7. Find an exercise alternative (e.g. "Find an alternative to the leg press"). Coach recommends one when AI is there.
+  if (!coachTalkItOver() && /\b(?:alternative|alternatives|(?:find|show|suggest|what(?:'s| is| are)|any|list)\b.*\b(?:substitute|swap))\b.*\b(?:to|for)\b/.test(norm) && !ACTIVE) {
     const m = norm.match(/\b(?:alternative|substitute|swap)\s+(?:to|for)\s+(?:the\s+)?(.+?)(?:\?|$)/);
     const targetName = m?.[1]?.trim();
     const targetEx = targetName ? RWCoachActions?.matchExercise?.(targetName, EX) || EX.find(x => x.n.toLowerCase().includes(targetName)) : null;
