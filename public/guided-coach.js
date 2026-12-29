@@ -903,7 +903,7 @@
   }
   function describeEquipmentLoadLimit(exercise) {
     const limit=equipmentLoadLimit(exercise);
-    if(!exercise)return "There’s no next exercise in an active workout. Open Train to check your workout.";
+    if(!exercise)return "There’s no next exercise in an active workout. Open Plan to check your workout.";
     const name=String(exercise.name||"the next exercise").slice(0,100);
     if(!limit)return `No equipment load limit is saved for ${name} in this workout.`;
     const basis=exercise.loadBasis==="each"?" per hand":exercise.loadBasis==="total"?" total":"";
@@ -1069,7 +1069,7 @@
   ]);
   // This fixed foreground prompt may be cached, but is never preloaded.
   const heartRateCue = "What was your average heart rate? Say the number, or say skip.";
-  const feedbackCheckCue = "Check Train to confirm your feedback.";
+  const feedbackCheckCue = "Check Plan to confirm your feedback.";
   const isRecurringCue = value => {
     const text=String(value || "").trim();
     return text===heartRateCue || text===feedbackCheckCue || recurringCues.includes(text);

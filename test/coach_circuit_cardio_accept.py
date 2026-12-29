@@ -1,4 +1,4 @@
-"""Coach puts cardio inside a circuit; the saved workout runs it round by round on Train, with a timer, and saves the minutes."""
+"""Coach puts cardio inside a circuit; the saved workout runs it round by round on Plan, with a timer, and saves the minutes."""
 import asyncio, json, os
 from datetime import datetime, timezone
 from playwright.async_api import async_playwright, expect

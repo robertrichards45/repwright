@@ -525,7 +525,7 @@ window.RWLiveCoach = (() => {
           if(Date.now()>expires||document.hidden||!dialog.isConnected||feedback.get()?.key!==target.key)
             return {text:"That check-in changed or expired. Nothing was saved."};
           const result=await feedback.answer(target.key,note,new AbortController().signal,"typed");
-          return {text:result?.text||"No feedback was saved. Check Train and try again."};
+          return {text:result?.text||"No feedback was saved. Check Plan and try again."};
         }};
     }
     function clearSetDraft() {
@@ -542,7 +542,7 @@ window.RWLiveCoach = (() => {
       clearSetDraft();
       if(!dialog.isConnected||document.hidden)return;
       controls();
-      status.textContent="That set review expired. Check Train before trying again.";
+      status.textContent="That set review expired. Check Plan before trying again.";
     }
     // The athlete's own latest words (the transcript of what they said), waiting briefly when this turn's transcript
     // is still on its way. "" when nothing recent was heard.
@@ -611,7 +611,7 @@ window.RWLiveCoach = (() => {
             await speakSelectedWakeReceipt(()=>receiptOwnsAudio()&&result.selectedReceiptAllowed(),result.selectedReceiptVerify);
         }
       }catch{
-        if(visible())status.textContent="I couldn’t verify that the set saved. Check Train.";
+        if(visible())status.textContent="I couldn’t verify that the set saved. Check Plan.";
       }finally{
         if(setDraft===draft)clearSetDraft();
         setSaving=false;
@@ -634,7 +634,7 @@ window.RWLiveCoach = (() => {
         setSaving=true;
         controls();
         let result;
-        try{result=await draft.commit();}catch{result={text:"The set couldn’t be saved. Check Train and try again."};}
+        try{result=await draft.commit();}catch{result={text:"The set couldn’t be saved. Check Plan and try again."};}
         finally{setSaving=false;}
         const retry=result?.retry===true&&canRetrySet(draft);
         if(retry){
@@ -644,8 +644,8 @@ window.RWLiveCoach = (() => {
         }else if(setDraft===draft)clearSetDraft();
         if(dialog.isConnected&&!document.hidden){
           controls();
-          status.textContent=result?.retry===true&&!retry?"That set review changed or expired. Check Train before trying again.":
-            (typeof result==="string"?result:result?.text)||"Check Train to verify whether the set was saved.";
+          status.textContent=result?.retry===true&&!retry?"That set review changed or expired. Check Plan before trying again.":
+            (typeof result==="string"?result:result?.text)||"Check Plan to verify whether the set was saved.";
         }
       };
       setCancel.onclick=()=>{if(!setSaving){
