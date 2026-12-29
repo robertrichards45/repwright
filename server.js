@@ -1,3 +1,39 @@
+// TEST SANDBOX ONLY (branch claude/coach-first-sandbox; never merge). Keeps the AI settings and drops every other
+// production setting before anything reads them, so no worker, repair, notification, purchase or stored data can start.
+{
+  const keep = /^(?:PORT|PATH|HOME|HOSTNAME|TZ|LANG|NODE_[A-Z_]+|OPENAI_API_KEY|OPENAI_MODEL(?:_DIALOGUE|_DIALOGUE_STRONG)?|TEST_OIDC_REPOSITORY|OPENAI_REALTIME_MODEL)$/;
+  for (const name of Object.keys(process.env)) if (!keep.test(name)) delete process.env[name];
+  // AI routes need some passcode to be set; this one is random and known to nobody. The test signs in with GitHub's token.
+  process.env.APP_PASSCODE = require("node:crypto").randomBytes(32).toString("hex");
+  process.env.TEST_AI_DAILY_REQUESTS = "400";
+  // Results are served from memory at /coach-first-report.txt; every workout in them is made up by the test.
+  const cf = globalThis.__cf = {log:"", session:null, add:d => { cf.log += d; process.stdout.write(String(d)); }};
+  const http = require("node:http"), create = http.createServer;
+  http.createServer = handler => create((req, res) => {
+    const text = (type, body) => { res.writeHead(200, {"Content-Type":type, "Cache-Control":"no-store"}); res.end(body); };
+    if (req.url.startsWith("/coach-first-report.txt")) return text("text/plain; charset=utf-8", (cf.log || "no output yet").replace(/AIUSE.*\n/g, "").slice(Number(new URL(req.url, "http://x").searchParams.get("from")) || 0) + " LEN " + cf.log.replace(/AIUSE.*\n/g, "").length);
+    if (req.url.startsWith("/coach-first-usd")) return text("application/json", JSON.stringify(globalThis.__usd || 0));
+    if (req.url.startsWith("/coach-first-model")) { globalThis.__model = new URL(req.url, "http://x").searchParams.get("m"); return text("application/json", JSON.stringify({used:globalThis.__used || "", usd:globalThis.__usd || 0})); }
+    if (req.url.startsWith("/coach-first-session")) return text("application/json", JSON.stringify(cf.session));
+    return handler(req, res);
+  });
+  const real = globalThis.fetch, total = {requests:0, usd:0}, LIMIT = 0.45;
+  const PRICE = {"gpt-6-luna":[.1,.01,.5], "gpt-6.1-terra":[1,.1,5], "gpt-6.2-sol":[2,.2,10]}, rate = m => Object.entries(PRICE).find(([k]) => m.startsWith(k))?.[1] || [8, .8, 40];
+  globalThis.fetch = async (url, options) => {
+    if (!String(url).startsWith("https://api.openai.com/")) return real(url, options);
+    if (String(url).endsWith("/realtime/calls")) { cf.session = JSON.parse(options.body.get("session")); return new Response("v=0\r\nm=audio 1 x\r\n"); }
+    if (total.usd >= LIMIT) return new Response("{}", {status:503});
+    if (globalThis.__model && options?.body && /\/responses$/.test(String(url))) { const b = JSON.parse(options.body); b.model = globalThis.__model; options = {...options, body:JSON.stringify(b)}; }
+    total.requests++;
+    const res = await real(url, options);
+    try {
+      const body = await res.clone().json(), u = body.usage || {}, cached = u.input_tokens_details?.cached_tokens || 0, [i, c, o] = rate(String(body.model));
+      const usd = ((u.input_tokens || 0) - cached) / 1e6 * i + cached / 1e6 * c + (u.output_tokens || 0) / 1e6 * o; total.usd += usd; globalThis.__used = String(body.model); globalThis.__usd = total.usd;
+      cf.add('\n'+`AIUSE ${total.requests} ${body.model} ${body.status} in=${u.input_tokens} cached=${cached} out=${u.output_tokens} usd=${usd.toFixed(6)} total=${total.usd.toFixed(5)}`);
+    } catch { total.usd += .05; cf.add("\nAIUSE unreadable " + res.status); }
+    return res;
+  };
+}
 // BeyondRep server: serves the installable web app and proxies AI requests so the API key never reaches the phone.
 const http = require("http");
 const fs = require("fs");
@@ -1574,3 +1610,14 @@ const shutdown = createGracefulShutdown({
 });
 process.on("SIGTERM", () => shutdown("SIGTERM"));
 process.on("SIGINT", () => shutdown("SIGINT"));
+
+// TEST SANDBOX ONLY: run the real-AI check once inside this container.
+setTimeout(() => {
+  const {spawn, execSync} = require("node:child_process"), add = globalThis.__cf.add;
+  try { add("node " + process.version + " " + execSync("python3 --version; id -u; ls /ms-playwright; pwd", {encoding:"utf8"})); } catch (e) { add("PRECHECK " + e.message + "\n"); }
+  require("node:fs").mkdirSync("/tmp/cf", {recursive:true});
+  const child = spawn("python3", ["-u", __dirname + "/test/cf_plans.py"], {cwd:"/tmp/cf", stdio:["ignore", "pipe", "pipe"], env:{...process.env, PYTHONPATH:__dirname + "/test", PYTHONDONTWRITEBYTECODE:"1",
+    PLAYWRIGHT_BROWSERS_PATH:"/ms-playwright", REPWRIGHT_LIVE_URL:`http://127.0.0.1:${PORT}`, REPWRIGHT_LIVE_PASSCODE:process.env.APP_PASSCODE, REPWRIGHT_LIVE_AI_CAP:"420", CF_TEST:__dirname + "/test", CF_BUILD:"1,2", REAL_AI_ONLY:"fourth day,drop squats,skip rows,hates lunges,shoulder pain bench,back tweak,beach,both,just the first,move legs,superset idea,shorter days,too easy,undo it,drop set", REAL_AI_REPEAT:"1", REAL_AI_VOICE:"0"}});
+  child.stdout.on("data", add); child.stderr.on("data", add);
+  child.on("exit", code => add(`\nCOACHFIRST DONE ${code}\n`)); child.on("error", e => add("\nCOACHFIRST ERROR " + e.message));
+}, 4000);
