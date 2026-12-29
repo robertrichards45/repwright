@@ -8,7 +8,7 @@ const HANDOFF = Object.freeze({
   type:"function", name:"beyondrep_plan_designer",
   description:"Hand this turn to BeyondRep's plan designer, who has the whole conversation, the athlete's record and every plan tool (plan_create, plan_edit, program_build and lasting workout_edit). " +
     "Call it, with no other text or tools, whenever the turn is about what their training plan should be: building a plan, adding, removing, swapping or changing exercises, sets, reps, rest or days beyond today, fixing a stuck or painful lift, judging whether a plan or a change to it is a good idea, or agreeing to a plan change you two discussed. " +
-    "Don't call it for today's workout only, logging, timers, food, settings, form questions, how a workout went, or moving a whole workout to another day.",
+    "Complaints about a planned exercise (it hurts, it's boring, it's pointless) and asking for ideas about one are plan turns too. Don't call it for today's workout only, logging, timers, food, settings, form questions, how a workout went, or moving a whole workout to another day.",
   parameters:{type:"object", properties:{}, additionalProperties:false},
 });
 

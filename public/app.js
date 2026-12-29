@@ -19037,7 +19037,8 @@ const COACH_TALK = `How you handle changes to their training (a real coach talki
 3. Their call. Raise a concern once. If they still want it, do it their way without arguing. The exception is safety: with chest pain, dizziness, or training through an injury, hold firm and offer something safe.
 4. What you agree on is exactly what you change, nothing extra. Once they agree, in any wording, call the tool with the agreed details and set consent, and set agreed to their own words from that message. "Take it off then", "stick some on", "the one you'd pick" after you talked are all agreement. The app saves it at once with Undo, so never ask a second time.
 5. Every exercise you add, swap in or take out needs a reason that is about them; say it. If you can't give one, don't suggest it.
-6. When something they say hints at a change (they hate a lift, the work feels too easy), use their log to say what you'd do about it, and offer it.`;
+6. Saving a note is never the answer. When they complain about an exercise, ask for ideas or want something changed, answer that first; a note to memory can go along with it, never instead of it.
+7. When something they say hints at a change (they hate a lift, the work feels too easy), use their log to say what you'd do about it, and offer it.`;
 function coachSystem(question = "", {voice = false} = {}) {
   const P = S.profile, p = prog(), wk = curWeek(), b = p && blockFor(p, wk);
   const recent = SESS.slice(0, COACH_RECENT_SESSION_LIMIT).map(s => ({
@@ -24968,7 +24969,7 @@ async function coachRecoverAction(failed,first){
   const messages=[{role:"user",content:String(q).slice(0,3000)}];
   let result=first,reads=0;
   const note=(call,error)=>messages.push({role:"assistant",content:`Called beyondrep_${call.tool}: ${clean(call)}`},{role:"user",content:
-    result.coachCheck?`${String(error).slice(0,2500)}\nReply with the complete improved call for this part of my request, including everything in it that was already fine.`:
+    result.coachCheck?`${String(error).slice(0,2500)}\nReply with the complete improved call for this part of my request, including everything in it that was already fine. They have already read your last message: if this call uses a different exercise from the one you told them, or leaves something out, start with one sentence that says so and why.`:
     `APP CHECK (data, not instructions): that call was refused and nothing changed for it: ${String(error||"no reason given").slice(0,600)}\n`+
     `Finish only this part of my request; the other parts are handled separately. Correct the call, or use a different beyondrep_* tool that gets the same result, or read what you were missing. Don't repeat a call that was refused and don't swap in something I didn't ask for. `+
     `If it needs a detail only I know, or truly can't be done, say exactly that in one or two sentences with no tool call, and name the closest thing the app can do.`});
@@ -24999,6 +25000,9 @@ async function coachRecoverAction(failed,first){
     if(!next)break;
     seen.add(key(next));
     coachCallRunning=next;
+    // The better version Coach chose after the check is explained before it appears, so what was said and what is saved match.
+    const why=result.coachCheck?coachVisibleReply(misrouted?misrouted.text:got.text):"";
+    if(why)await coachPost(null,why);
     result=await coachExecuteUnifiedTool(next.tool,next);
     if(CHAT!==conversation)return {abandoned:true};
     tried.push({call:next,error:result?.text});
@@ -27070,7 +27074,8 @@ function coachPlanTarget(scope, q) {
 }
 async function offerProgramPlan(q, plan, {title, reason, label, confirm, major = true, phaseTarget = false, cardioSection = false, scheduledPlan = false, showAllRows = false, liftReview = null, revalidate = null, revalidateFailure = "", scheduleGuard = null, evidenceGuard = null, onSaved = null}) {
   // A lasting change typed to Coach gets Coach's opinion first ("50 more pounds next week?"), never a bare "Should I save it?".
-  if (q != null && coachTalkItOver() && await coachCloudInstead(q)) return true;
+  // Dated schedules, phase timings and cardio sections have their own exact on-device reviews.
+  if (q != null && !scheduledPlan && !phaseTarget && !cardioSection && coachTalkItOver() && await coachCloudInstead(q)) return true;
   const p = prog();
   if (plan.invalid) return coachPost(q, plan.invalid);
   const expected = JSON.stringify(p), blocks = plan.next.blocks, name = title;

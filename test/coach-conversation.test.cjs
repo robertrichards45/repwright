@@ -38,3 +38,13 @@ test("they leave the pick to Coach: at most two new exercises save, and only aft
   assert.equal(A.agreementHolds(words, add("A press", "B fly", "C dip"), talk, {theirPick:true}), false);
   assert.equal(A.agreementHolds(words, add("Machine chest press"), talk.slice(2), {theirPick:true}), false);
 });
+test("naming it themselves, filling one day for them, and a week laid out in full all count as agreed", () => {
+  const A = require("../public/coach-actions.js"), say = (coach, user) => [{role:"user", content:"hi"}, {role:"assistant", content:coach}, {role:"user", content:user}];
+  const swap = to => ({operations:[{op:"replace", from:"Leg extension (machine)", to}]});
+  const talk = say("Step-ups are a middle ground. I'd keep the extensions.", "no, lunges. do it every week");
+  assert.equal(A.agreementHolds("do it every week", swap("Dumbbell reverse lunge"), talk), true);
+  assert.equal(A.agreementHolds("do it every week", swap("Hack squat (machine)"), talk), false);
+  const day = n => ({days:[{day:"Saturday", items:n.map(exercise => ({exercise}))}]}), pick = say("Yes, a fourth day could help.", "Saturday, you pick what goes in it");
+  assert.equal(A.agreementHolds("you pick what goes in it", day(["Seated cable row", "Hack squat", "Face pull"]), pick, {theirPick:true}), true);
+  assert.equal(A.agreementHolds("you pick what goes in it", {days:[...day(["A row", "B squat"]).days, {day:"Monday", items:[{exercise:"C press"}]}]}, pick, {theirPick:true}), false);
+});

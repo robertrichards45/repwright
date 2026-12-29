@@ -1952,10 +1952,15 @@
     const coachSaid = new Set(list.slice(Math.max(0, at - 8), at).filter(m => m.role === "assistant").flatMap(m => flat(m.content).split(" ")).map(w => w.replace(/s$/, "")));
     if (!coachSaid.size) return false;
     const discussed = name => { const parts = flat(name).split(" ").filter(w => w.length > 2); return parts.length > 0 && parts.filter(w => coachSaid.has(w.replace(/s$/, ""))).length * 2 >= parts.length; };
+    // They named it themselves ("no, lunges"): the exercise's own noun is in their message.
+    const theirs = new Set(flat(list[at].content).split(" ").map(w => w.replace(/s$/, "")));
+    const settled = name => discussed(name) || theirs.has(flat(String(name).split(/[(—]/)[0]).split(" ").at(-1).replace(/s$/, ""));
     const moves = [...(call?.operations || []), ...(call?.days || []).flatMap(d => d?.items || []), ...(call?.exercises || [])].filter(x => x && typeof x === "object");
     const fresh = moves.filter(x => x.to || !["remove", "prescribe", "order", "move", "update"].includes(x.op)).map(x => x.to || x.exercise || x.name).filter(n => typeof n === "string");
     // They left the choice to Coach after talking ("the one you'd pick"): up to two new exercises, named in the saved message, with Undo.
-    if (fresh.length) return fresh.every(discussed) || theirPick && fresh.length <= 2;
+    // The same goes for one day they told Coach to fill, and for a week laid out in full with a detail or two filled in.
+    const known = fresh.filter(settled).length, days = new Set([...(call?.days || []).map(d => d?.day), ...(call?.operations || []).map(o => o?.day)].filter(Boolean)).size;
+    if (fresh.length) return known === fresh.length || fresh.length >= 5 && known >= fresh.length * 0.8 || theirPick && (fresh.length <= 2 || days === 1 && fresh.length <= 8);
     const about = [...moves.map(x => x.exercise || x.name || x.from), ...(call?.days || []).map(d => typeof d === "string" ? d : d?.day), call?.fromDay, call?.toDay, String(call?.action || "").split("_")[0]].filter(n => typeof n === "string" && n);
     return call ? about.some(discussed) : true;
   }
