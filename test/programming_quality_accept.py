@@ -27,7 +27,7 @@ async def select_four_weeks(page):
     # startup redraws, unlike a synthetic summary click followed by a toggle event.
     weeks = page.locator("#rwBuildWeeks")
     if not await weeks.is_visible():
-        customize = page.get_by_role("button", name="Customize first", exact=True)
+        customize = page.locator("#rwBuildCustomize>summary")
         if await customize.is_visible():
             await customize.click()
         else:
@@ -140,7 +140,7 @@ async def main():
           profile:{...s.profile,age:35,goals:['muscle'],experience:'intermediate',equipment:['bb','bn','rk','db','bk'],limits:[],avoid:'',daysPerWeek:1,sessionMin:60,activities:[]}});}""")
         await apage.reload(); await apage.wait_for_selector("#rwBuildCustomize")
         await select_four_weeks(apage)
-        await apage.get_by_role("button", name="Design with Coach", exact=True).click()
+        await apage.wait_for_function("()=>{const d=document.querySelector('#rwBuildCustomize');if(d)d.open=true;return !!d}"); await apage.locator(".builder-build [data-premium=buildAI]").first.click()
         await expect(apage.get_by_role("heading", name="Review your plan")).to_be_visible()
         adays = await apage.evaluate(READ)
         kinds = [i["kind"] for i in adays[0]["items"] if i["kind"] != "warmup"]
@@ -152,7 +152,7 @@ async def main():
               await apage.locator(".builder-time-steps .builder-time-recovery dd").first.inner_text() == "4 min",
               "AI draft preserves the reserved preparation and cool-down")
         over_budget = True
-        await apage.get_by_role("button", name="Design with Coach", exact=True).click()
+        await apage.wait_for_function("()=>{const d=document.querySelector('#rwBuildCustomize');if(d)d.open=true;return !!d}"); await apage.locator(".builder-build [data-premium=buildAI]").first.click()
         failure = apage.locator("[data-build-failure]")
         await expect(failure).to_contain_text("warm-up and cool-down included")
         await expect(failure.get_by_role("button",name="Build on this device instead")).to_be_visible()
@@ -166,7 +166,7 @@ async def main():
         await apage.locator("#rwBuildDays").select_option("2")
         await apage.locator("#rwBuildSplit").select_option("upperLower")
         await select_four_weeks(apage)
-        await apage.get_by_role("button",name="Design with Coach",exact=True).click()
+        await apage.wait_for_function("()=>{const d=document.querySelector('#rwBuildCustomize');if(d)d.open=true;return !!d}"); await apage.locator(".builder-build [data-premium=buildAI]").first.click()
         await expect(apage.locator("[data-build-failure]")).to_contain_text("did not match the lower body day")
         split_response = "right"
         await apage.get_by_role("button",name="Try again with Coach",exact=True).click()
@@ -176,7 +176,7 @@ async def main():
         split_response = "powerWrong"
         await apage.locator("#rwBuildDays").select_option("4")
         await apage.locator("#rwBuildSplit").select_option("powerbuilding")
-        await apage.get_by_role("button",name="Design with Coach",exact=True).click()
+        await apage.wait_for_function("()=>{const d=document.querySelector('#rwBuildCustomize');if(d)d.open=true;return !!d}"); await apage.locator(".builder-build [data-premium=buildAI]").first.click()
         await expect(apage.locator("[data-build-failure]")).to_contain_text("distinct strength prescription")
         split_response = "powerRight"
         await apage.get_by_role("button",name="Try again with Coach",exact=True).click()
@@ -186,7 +186,7 @@ async def main():
         split_response = "hybridWrong"
         await apage.locator("#rwBuildDays").select_option("3")
         await apage.locator("#rwBuildSplit").select_option("upperLowerCardio")
-        await apage.get_by_role("button",name="Design with Coach",exact=True).click()
+        await apage.wait_for_function("()=>{const d=document.querySelector('#rwBuildCustomize');if(d)d.open=true;return !!d}"); await apage.locator(".builder-build [data-premium=buildAI]").first.click()
         await expect(apage.locator("[data-build-failure]")).to_contain_text("conditioning & core day")
         split_response = "hybridRight"
         await apage.get_by_role("button",name="Try again with Coach",exact=True).click()
@@ -206,7 +206,7 @@ async def main():
         await apage.locator("#rwBuildDays").select_option("1")
         await apage.locator("#rwBuildSplit").select_option("auto")
         await select_four_weeks(apage)
-        await apage.get_by_role("button", name="Design with Coach", exact=True).click()
+        await apage.wait_for_function("()=>{const d=document.querySelector('#rwBuildCustomize');if(d)d.open=true;return !!d}"); await apage.locator(".builder-build [data-premium=buildAI]").first.click()
         await expect(apage.get_by_role("heading", name="Review your plan")).to_be_visible()
         balance_day = (await apage.evaluate(READ))[0]["items"]
         check(sum(i["id"].startswith("supported-balance") for i in balance_day)==1, "AI draft includes a supported balance drill")

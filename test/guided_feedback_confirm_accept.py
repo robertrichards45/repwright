@@ -47,7 +47,7 @@ async def session(browser, each):
     await expect(page.get_by_role("button", name="Blank workout", exact=True)).to_be_visible()
     await page.evaluate(SEED, each)
     await page.reload()
-    await page.get_by_role("button", name="Guided Coach", exact=True).click()
+    await page.wait_for_function("()=>{const d=document.querySelector('.train-more');if(d)d.open=true;return !!d}"); await page.get_by_role("button",name="Guided Coach options",exact=True).click()
     await page.locator("#guideStart").click()
     await page.wait_for_timeout(800)
     return ctx, page, errors

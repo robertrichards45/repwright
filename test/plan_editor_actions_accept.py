@@ -21,7 +21,7 @@ async def main():
             await pg.goto(BASE + "/#today")
             await pg.wait_for_function("()=>window.__brLaunch?.isReady()&&!!window.__rw?.state.S")
             await pg.evaluate(SEED, ts); await pg.reload()
-            await pg.get_by_role("navigation", name="Workout shortcuts").get_by_role("link",name="Plans",exact=True).click()
+            await pg.get_by_role("link",name="Preview plan",exact=True).click()
             edit = pg.locator('main a[href^="#edit/"]').first
             await edit.evaluate("(link) => link.scrollIntoView({block:'center'})")
             await edit.click(); await pg.wait_for_timeout(500)

@@ -22,7 +22,7 @@ async def main():
          sets:[{id:"a",t:"n",done:true,at:now-1000,w:"185",u:"lb",r:"8"},{id:"b",t:"n",done:false,w:"185",u:"lb"},{id:"c",t:"n",done:false,w:"185",u:"lb"}]}]});
   }""")
   await pg.reload()
-  await pg.get_by_role("button",name="Guided Coach",exact=True).click()
+  await pg.wait_for_function("()=>{const d=document.querySelector('.train-more');if(d)d.open=true;return !!d}"); await pg.get_by_role("button",name="Guided Coach options",exact=True).click()
   await pg.get_by_role("button",name="Start guided workout",exact=True).click()
   async def command(msg):
    await pg.get_by_role("button",name="Type check-in",exact=True).click()
@@ -53,7 +53,7 @@ async def main():
     a.restEnd=now+90000;a.restSource={exercise:'lift',set:'b',at:now-500};await RWDB.put('kv','active',a);}""")
   await pg.reload()
   if await pg.get_by_role("button",name="Start guided workout",exact=True).count()==0:
-   await pg.get_by_role("button",name="Guided Coach",exact=True).click()
+   await pg.wait_for_function("()=>{const d=document.querySelector('.train-more');if(d)d.open=true;return !!d}"); await pg.get_by_role("button",name="Guided Coach options",exact=True).click()
   if await pg.get_by_role("button",name="Start guided workout",exact=True).count():
    await pg.get_by_role("button",name="Start guided workout",exact=True).click()
   await command("pause the timer")

@@ -11,7 +11,7 @@ async def main():
         await ctx.route("**/*",lambda r:r.continue_() if r.request.url.startswith(BASE+"/") else r.abort())
         page=await ctx.new_page(); errors=[]
         page.on("pageerror",lambda e:errors.append(str(e)))
-        await page.goto(BASE+"/#settings")
+        await page.goto(BASE+"/#settings/all")
         await page.get_by_label("Display units").select_option("kg")
         await page.get_by_label("Profile height unit").select_option("cm")
         await page.get_by_label("Profile weight unit").select_option("lb")
@@ -27,7 +27,7 @@ async def main():
         await expect(page.locator(".toast")).to_contain_text("Fitness profile saved")
         stored=await page.evaluate("async()=> (await RWDB.get('kv','state')).profile")
         assert stored["heightIn"]==69 and stored["weightLb"]==208.45
-        await page.goto(BASE+"/#settings")
+        await page.goto(BASE+"/#settings/all")
         await page.get_by_label("Profile height unit").select_option("in")
         await page.wait_for_function("""async()=> (await RWDB.get('kv','state'))?.settings?.profileHeightUnit==='in'""")
         await page.goto(BASE+"/#profile")

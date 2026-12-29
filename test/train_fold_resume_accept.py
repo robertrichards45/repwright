@@ -17,7 +17,7 @@ async def later_cardio_identity(browser):
      {uid:'bike',exId:'spin-bike',name:'Spin bike',kind:'cardio',target:{sets:1,reps:'5 min'},sets:[{id:'bike-set',t:'n',done:false}]}],swaps:[]});
  }""")
  await pg.reload()
- await pg.locator('#ex-bike [data-act="startIntervals"]').click()
+ await pg.locator("#ex-bike").wait_for(); await pg.wait_for_timeout(400); await pg.evaluate("async()=>{document.querySelectorAll('.train-more,.phase-fold').forEach(d=>d.open=true);for(let i=0;i<40;i++){const b=document.querySelector('.exc-fold[aria-expanded=false]');if(!b)break;b.click();await new Promise(r=>setTimeout(r,30));}}"); await pg.locator('#ex-bike [data-act="startIntervals"]').click()
  await expect(pg.locator('#intervalTimer')).to_contain_text('Spin bike')
  await pg.set_viewport_size({'width':320,'height':670})
  sticky=pg.locator('#narrowTrainNext')
@@ -84,8 +84,8 @@ async def main():
      await pg.evaluate("()=>new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)))")
     if guide_then_fold: await position_at_row()
     if guide:
-     if guide_then_fold: await pg.locator('#thumbbar [data-act="guideStart"]').click()
-     else: await pg.get_by_role("button",name="Guided Coach",exact=True).click()
+     if guide_then_fold: await pg.evaluate("()=>document.querySelector('[data-act=guideStart]').click()")
+     else: await pg.wait_for_function("()=>{const d=document.querySelector('.train-more');if(d)d.open=true;return !!d}"); await pg.get_by_role("button",name="Guided Coach options",exact=True).click()
      await pg.get_by_role("button",name="Start guided workout",exact=True).click()
      await expect(pg.locator("#guidedStatus")).to_contain_text("Guided Coach is ready")
     await pg.clock.install()

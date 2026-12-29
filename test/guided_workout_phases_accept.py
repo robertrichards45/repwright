@@ -6,6 +6,7 @@ import os
 import re
 
 from playwright.async_api import async_playwright, expect
+from unfold import UNFOLD
 
 async def _finish_tap(pg, button):
     """Tap Finish; if the early-finish confirmation (#942) opens, confirm it. Otherwise behaves as before."""
@@ -22,6 +23,7 @@ BASE = os.environ.get("REPWRIGHT_TEST_URL", "http://127.0.0.1:3187").rstrip("/")
 async def authored_phase_shortcut_steps(browser, *, another_timer=False, warmup=False, private_steps=False, after_work=False, cooldown_bookmark=None, stale_guide_edit=None, focused=False, peer_step=None):
     """The open authored routine owns each one-shot Shortcut without another screen tap."""
     ctx=await browser.new_context(service_workers="block",viewport={"width":390,"height":844},has_touch=True,is_mobile=True)
+    await ctx.add_init_script(UNFOLD)
     blocked=[]
     async def local(route):
         url=route.request.url
@@ -83,7 +85,7 @@ async def authored_phase_shortcut_steps(browser, *, another_timer=False, warmup=
       await RWDB.put('kv','active',workout);
     }""",{"anotherTimer":another_timer,"warmup":warmup,"privateSteps":private_steps,"afterWork":after_work,"peerStep":peer_step})
     await page.reload()
-    await page.get_by_role("button",name="Guided Coach",exact=True).click()
+    await page.wait_for_function("()=>{const d=document.querySelector('.train-more');if(d)d.open=true;return !!d}"); await page.get_by_role("button",name="Guided Coach options",exact=True).click()
     await page.get_by_label("Speak workout cues",exact=True).check()
     await page.locator("#guideConfirmationMic").check()
     await page.get_by_role("button",name="Start guided workout",exact=True).click()
@@ -332,7 +334,7 @@ async def authored_phase_shortcut_steps(browser, *, another_timer=False, warmup=
                 await other.get_by_role("button",name="Save fitness profile").click()
                 await other.wait_for_function("async()=> (await RWDB.get('kv','state'))?.profile?.limits?.includes('knee')")
             elif peer_step=="off":
-                await other.goto(BASE+"/#settings")
+                await other.goto(BASE+"/#settings/all")
                 await other.get_by_label("Timer chimes",exact=True).uncheck()
                 await other.wait_for_function("async()=> (await RWDB.get('kv','state'))?.settings?.sound===false")
             else:
@@ -404,6 +406,7 @@ async def natural_interval_offers_optional_cooldown(browser, mode):
     effort=mode.startswith("feedback")
     ctx=await browser.new_context(viewport={"width":390,"height":844},is_mobile=True,has_touch=True,
                                   service_workers="block",timezone_id="UTC")
+    await ctx.add_init_script(UNFOLD)
     forbidden=[]
     async def local_only(route):
         url=route.request.url
@@ -437,7 +440,7 @@ async def natural_interval_offers_optional_cooldown(browser, mode):
         phaseTargets:{version:1,cooldown:4},swaps:[],exercises});
     }""",mode)
     await page.reload()
-    await page.get_by_role("button",name="Guided Coach",exact=True).click()
+    await page.wait_for_function("()=>{const d=document.querySelector('.train-more');if(d)d.open=true;return !!d}"); await page.get_by_role("button",name="Guided Coach options",exact=True).click()
     await page.get_by_label("Speak workout cues",exact=True).uncheck()
     await page.get_by_label("Ask how each completed exercise felt",exact=True).set_checked(effort)
     await page.get_by_label("Ask for my heart rate during cardio",exact=True).uncheck()
@@ -496,6 +499,7 @@ async def natural_interval_offers_optional_cooldown(browser, mode):
 
 async def steady_start_shortcut(browser, *, natural=False, direct_stop=False, handoff=False):
     ctx=await browser.new_context(viewport={"width":390,"height":844},service_workers="block")
+    await ctx.add_init_script(UNFOLD)
     blocked=[]
     async def local_only(route):
         req=route.request
@@ -534,7 +538,7 @@ async def steady_start_shortcut(browser, *, natural=False, direct_stop=False, ha
             target:{sets:1,reps:'8',rest:30},sets:[{id:'next',t:'n',r:'',w:'',done:false}]}]:[])]});
     }""",handoff)
     await page.reload()
-    await page.get_by_role("button",name="Guided Coach",exact=True).click()
+    await page.wait_for_function("()=>{const d=document.querySelector('.train-more');if(d)d.open=true;return !!d}"); await page.get_by_role("button",name="Guided Coach options",exact=True).click()
     await page.locator("#guideSpoken").check()
     await page.locator("#guideEffort").set_checked(bool(handoff))
     await page.locator("#guideEachSetFeedback").set_checked(bool(handoff))
@@ -729,6 +733,7 @@ async def steady_start_shortcut(browser, *, natural=False, direct_stop=False, ha
 
 async def complete_shortcut_journey(browser, *, close_preflight=False, interrupt_journey=False, local_music=False):
     ctx=await browser.new_context(viewport={"width":390,"height":844},service_workers="block")
+    await ctx.add_init_script(UNFOLD)
     blocked=[]
     async def local_only(route):
         req=route.request
@@ -780,7 +785,7 @@ async def complete_shortcut_journey(browser, *, close_preflight=False, interrupt
            sets:[{id:'round-1',t:'n',done:false},{id:'round-2',t:'n',done:false}]}]});
     }""",interrupt_journey)
     await page.reload()
-    await page.get_by_role("button",name="Guided Coach",exact=True).click()
+    await page.wait_for_function("()=>{const d=document.querySelector('.train-more');if(d)d.open=true;return !!d}"); await page.get_by_role("button",name="Guided Coach options",exact=True).click()
     await page.locator("#guideSpoken").check()
     await page.locator("#guideEffort").check()
     await page.locator("#guideEachSetFeedback").check()
@@ -1044,7 +1049,7 @@ async def complete_shortcut_journey(browser, *, close_preflight=False, interrupt
         # Another window replacing the workout while the completed-record
         # read is held revokes the readback even before the sheet refreshes.
         peer=await ctx.new_page()
-        await peer.goto(BASE+"/#settings")
+        await peer.goto(BASE+"/#settings/all")
         await peer.wait_for_function("()=>!!window.__rw?.state?.S")
         await page.bring_to_front()
         await page.evaluate("""()=>{
@@ -1185,6 +1190,7 @@ async def complete_shortcut_journey(browser, *, close_preflight=False, interrupt
 async def silent_spoken_guidance_restore(browser):
     """Restoring an unfinished spoken workout is written-only until an action."""
     context=await browser.new_context(service_workers="block",viewport={"width":390,"height":844})
+    await context.add_init_script(UNFOLD)
     posts=[]
     async def route(r):
         if not r.request.url.startswith(BASE+"/"):
@@ -1232,7 +1238,7 @@ async def silent_spoken_guidance_restore(browser):
     assert not posts and await page.evaluate("()=>RWDB.get('kv','active')")==before
     await page.evaluate("()=>{window.__rw.state.S.settings.aiConsent=false;}")
     await page.get_by_role("button",name="End guidance",exact=True).click()
-    await page.get_by_role("button",name="Guided Coach",exact=True).click()
+    await page.wait_for_function("()=>{const d=document.querySelector('.train-more');if(d)d.open=true;return !!d}"); await page.get_by_role("button",name="Guided Coach options",exact=True).click()
     await page.get_by_label("Speak workout cues",exact=True).check()
     await page.get_by_role("button",name="Start guided workout",exact=True).click()
     await page.wait_for_function("()=>bootSpeech.some(text=>text.includes('Start with your planned warm-up'))")
@@ -1252,6 +1258,7 @@ async def silent_spoken_guidance_restore(browser):
 
 async def whole_phase_peer_chime(browser,mode):
     c=await browser.new_context(service_workers='block',viewport={'width':390,'height':844})
+    await c.add_init_script(UNFOLD)
     bad=[]
     async def guard(r):
         if not r.request.url.startswith(BASE+'/') or r.request.method!='GET':bad.append(r.request.url);return await r.abort()
@@ -1290,7 +1297,7 @@ async def whole_phase_peer_chime(browser,mode):
     read=lambda:pg.evaluate("()=>Promise.all([RWDB.get('kv','active'),RWDB.all('sessions')])")
     before=await read()
     await expect(pg.locator("#phaseClock")).to_contain_text("2:00")
-    peer=await c.new_page();await peer.goto(BASE+"/#settings")
+    peer=await c.new_page();await peer.goto(BASE+"/#settings/all")
     await pg.bring_to_front()
     await pg.evaluate("""()=>{hides=0;window.phasePeerSaw=false;window.phasePeerChannel=new BroadcastChannel('beyondrep-data');
             phasePeerChannel.onmessage=e=>{if(e.data?.store==='kv')window.phasePeerSaw=true;};}""")
@@ -1336,6 +1343,7 @@ async def whole_phase_peer_chime(browser,mode):
 
 async def final_set_with_existing_feedback(browser, another_lift=False):
     c=await browser.new_context(service_workers="block")
+    await c.add_init_script(UNFOLD)
     async def route(r):
         if not r.request.url.startswith(BASE+"/") or r.request.method!="GET":return await r.abort()
         if r.request.url.endswith("/api/health"):return await r.fulfill(json={"ok":True,"ai":False})
@@ -1356,7 +1364,7 @@ async def final_set_with_existing_feedback(browser, another_lift=False):
        exercises});
     }""", another_lift)
     await page.reload()
-    await page.get_by_role("button",name="Guided Coach",exact=True).click()
+    await page.wait_for_function("()=>{const d=document.querySelector('.train-more');if(d)d.open=true;return !!d}"); await page.get_by_role("button",name="Guided Coach options",exact=True).click()
     await page.get_by_label("Speak workout cues",exact=True).uncheck()
     await page.get_by_label("Ask how each completed exercise felt",exact=True).check()
     await page.get_by_role("button",name="Start guided workout",exact=True).click()
@@ -1387,6 +1395,7 @@ async def main():
         browser = await p.chromium.launch(executable_path=os.environ.get("REPWRIGHT_CHROMIUM"))
         await silent_spoken_guidance_restore(browser)
         ctx = await browser.new_context(viewport={"width": 390, "height": 844}, is_mobile=True, has_touch=True)
+        await ctx.add_init_script(UNFOLD)
         await ctx.route("**/*", lambda r: r.continue_() if r.request.url.startswith(BASE + "/") else r.abort())
         await ctx.add_init_script("""window.RW_NATIVE = {guidedCoach: true};
             window.bridgeMessages = []; window.ReactNativeWebView = {
@@ -1414,7 +1423,7 @@ async def main():
         await page.wait_for_function("async () => !!(await RWDB.get('kv', 'active'))")
         await page.evaluate("""async()=>{const w=await RWDB.get('kv','active'),s=(await RWDB.get('kv','state'))??window.__rw.state.S;s.profile={...s.profile,equipment:[...new Set([...(s.profile?.equipment||[]),'bk'])],limits:[]};w.phaseActivities={version:1,warmup:'spin-bike-steady'};await RWDB.put('kv','state',s);await RWDB.put('kv','active',w);}""")
         await page.reload()
-        await page.get_by_role("button", name="Guided Coach", exact=True).click()
+        await page.wait_for_function("()=>{const d=document.querySelector('.train-more');if(d)d.open=true;return !!d}"); await page.get_by_role("button",name="Guided Coach options",exact=True).click()
         await page.locator("#guideSpoken").uncheck()
         await page.locator("#guideEffort").uncheck()
         await page.locator("#guideStart").click()
@@ -1481,7 +1490,7 @@ async def main():
           await RWDB.put("kv","active",workout);
         }""")
         await page.reload()
-        await page.get_by_role("button",name="Guided Coach",exact=True).click()
+        await page.wait_for_function("()=>{const d=document.querySelector('.train-more');if(d)d.open=true;return !!d}"); await page.get_by_role("button",name="Guided Coach options",exact=True).click()
         await page.locator("#guideSpoken").uncheck()
         await page.locator("#guideEffort").uncheck()
         await page.locator("#guideStart").click()
@@ -1544,7 +1553,7 @@ async def main():
         }""")
         await page.reload()
         await page.goto(BASE+"/#train")
-        await page.get_by_role("button",name="Guided Coach",exact=True).click()
+        await page.wait_for_function("()=>{const d=document.querySelector('.train-more');if(d)d.open=true;return !!d}"); await page.get_by_role("button",name="Guided Coach options",exact=True).click()
         await page.locator("#guideSpoken").uncheck()
         await page.locator("#guideEffort").uncheck()
         await page.locator("#guideStart").click()
@@ -1556,6 +1565,7 @@ async def main():
         unplanned=await page.evaluate("()=>RWDB.get('sessions','undirected-cooldown')")
         assert unplanned["setCount"]==1 and not unplanned.get("prePost")
         offline = await browser.new_context(viewport={"width":390,"height":844})
+        await offline.add_init_script(UNFOLD)
         cloud_requests=[]
         async def phase_route(r):
             url=r.request.url
@@ -1606,7 +1616,7 @@ async def main():
         await offline.set_offline(True)
         await phase_page.reload()
         async def start_prescribed_voice(expected="planned warm-up"):
-            await phase_page.get_by_role("button",name="Guided Coach",exact=True).click()
+            await phase_page.wait_for_function("()=>{const d=document.querySelector('.train-more');if(d)d.open=true;return !!d}"); await phase_page.get_by_role("button",name="Guided Coach options",exact=True).click()
             await phase_page.locator("#guideSpoken").check()
             await phase_page.locator("#guideEffort").uncheck()
             await phase_page.locator("#guideStart").click()
@@ -1674,7 +1684,7 @@ async def main():
           await RWDB.put("kv","state",S);
         }""")
         await phase_page.reload()
-        await phase_page.get_by_role("button",name="Guided Coach",exact=True).click()
+        await phase_page.wait_for_function("()=>{const d=document.querySelector('.train-more');if(d)d.open=true;return !!d}"); await phase_page.get_by_role("button",name="Guided Coach options",exact=True).click()
         await phase_page.locator("#guideSpoken").uncheck()
         await phase_page.locator("#guideEffort").uncheck()
         await phase_page.locator("#guideStart").click()
@@ -1766,7 +1776,7 @@ async def main():
             }""",mode)
             await page.goto(BASE+"/#train")
             await page.reload()
-            await page.get_by_role("button",name="Guided Coach",exact=True).click()
+            await page.wait_for_function("()=>{const d=document.querySelector('.train-more');if(d)d.open=true;return !!d}"); await page.get_by_role("button",name="Guided Coach options",exact=True).click()
             await page.locator("#guideSpoken").uncheck()
             await page.locator("#guideEffort").uncheck()
             await page.locator("#guideStart").click()

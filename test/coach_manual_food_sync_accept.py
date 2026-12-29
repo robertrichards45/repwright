@@ -57,7 +57,7 @@ async def main():
 
         # A food typed on the Nutrition screen is the one Coach changes.
         await fuel.bring_to_front()
-        await fuel.locator("[data-act=manualFood]").first.click()
+        await fuel.wait_for_function("()=>{const d=document.querySelector('.fuel-more');if(d)d.open=true;return !!d}"); await fuel.locator("[data-act=manualFood]").first.click()
         for k, v in {"name":"Turkey sandwich", "cal":"400", "protein":"30", "carbs":"40", "fat":"12"}.items():
             await fuel.locator(f"#mf_{k}").fill(v)
         await fuel.locator("[data-act=saveManual]").click()

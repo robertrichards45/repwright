@@ -33,6 +33,7 @@ async def main():
                     assert L["mainLeft"] >= L["navW"] - 1, f"{w}x{h} {route}: content under the rail {L}"
                     if L["dock"]: assert L["dock"]["left"] >= L["navW"] - 1 and L["dock"]["bottom"] <= h + 1, f"{w}x{h}: dock under the rail {L}"
                 else:
+                    if route == "train": assert L["navH"] == 0 and L["dock"] and L["dock"]["bottom"] <= h + 1, f"{w}x{h}: a workout has the whole screen, with its bar at the bottom {L}"; continue
                     assert L["navW"] >= w - 2 and L["navTop"] > h * 0.8, f"{w}x{h} {route}: expected a bottom bar {L}"
                     if L["dock"]: assert L["dock"]["bottom"] <= L["navTop"] + 1, f"{w}x{h}: dock under the bottom bar {L}"
             assert not errors, errors
@@ -47,9 +48,9 @@ async def main():
           exercises:[{uid:'a1',exId:'barbell-bench-press',name:'Barbell bench press',kind:'strength',target:{sets:3,reps:'8',rest:120},sets:[{id:'s1',t:'n',done:true,w:'185',u:'lb',r:'8',at:now-30000},{id:'s2',t:'n',done:false,w:'185',u:'lb',r:''}]}]});}""")
         await page.reload(); await page.wait_for_function("()=>window.__brLaunch?.isReady()&&!!window.__rw?.state.S")
         await page.goto(BASE+"/#train"); await page.wait_for_selector("#timer")
-        dock = await page.evaluate("()=>{const d=document.querySelector('.train-dock').getBoundingClientRect();return {h:d.height,bottom:d.bottom,tabs:document.querySelector('nav.tabs').getBoundingClientRect().top}}")
+        dock = await page.evaluate("()=>{const d=document.querySelector('.train-dock').getBoundingClientRect();return {h:d.height,bottom:d.bottom,tabs:innerHeight}}")
         assert dock["h"] <= 678 * 0.32 and dock["bottom"] <= dock["tabs"] + 1, f"closed Duo dock too tall or under the tabs {dock}"
-        for name in ("Coach", "Workout music", "Skip", "Pause rest timer", "Log set"):
+        for name in ("Talk to Coach", "Workout music", "Skip", "Pause rest timer", "Log set"):
             await expect(page.get_by_role("button", name=name, exact=True).first).to_be_visible()
         await expect(page.locator("#elapsed")).to_be_visible()
         print("  ok 466x678 closed Duo dock", round(dock["h"]))

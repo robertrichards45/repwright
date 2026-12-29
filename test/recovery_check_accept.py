@@ -29,7 +29,7 @@ async def main():
         await page.evaluate(SEED, False); await page.goto(BASE + "/#today"); await page.reload(); await page.wait_for_timeout(500)
         await expect(page.get_by_role("region", name="Recovery check")).to_have_count(0)
         await page.goto(BASE + "/#progress"); await page.wait_for_timeout(300)
-        load = page.get_by_role("region", name="Training load")
+        await page.locator(".progress-more>summary").click(); load = page.get_by_role("region", name="Training load")
         await expect(load).to_contain_text("Steady")
         await expect(load.get_by_role("img")).to_have_attribute("aria-label", "Hard sets per week: This week 20, 1 week ago 20, 2 weeks ago 20, 3 weeks ago 20; usual 20")
 
@@ -37,7 +37,7 @@ async def main():
         await page.evaluate(SEED, True); await page.goto(BASE + "/#today"); await page.reload(); await page.wait_for_timeout(500)
         check = page.get_by_role("region", name="Recovery check")
         await expect(check).to_contain_text("36 hard sets in the last 7 days, 80% more than your usual 20")
-        await page.goto(BASE + "/#progress"); await page.wait_for_timeout(300)
+        await page.goto(BASE + "/#progress"); await page.wait_for_timeout(300); await page.wait_for_function("()=>{const d=document.querySelector('.progress-more');if(d)d.open=true;return !!d}")
         await expect(page.get_by_role("region", name="Training load")).to_contain_text("Take it lighter")
 
         # Make next week lighter: Coach shows its reviewed deload card; the plan is unchanged until confirmed.

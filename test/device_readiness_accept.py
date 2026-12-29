@@ -89,7 +89,7 @@ async def rearm_existing_rest(browser):
     }""")
     await page.wait_for_function("()=>window.noteRefreshQueued === true",polling=20)
     await page.clock.run_for(140)
-    await expect(page.get_by_role("button",name="Edit workout notes",exact=True)).to_be_visible()
+    await expect(page.locator(".train-more [data-act=workoutNotes]")).to_have_text("Edit workout notes")
     await page.evaluate("()=>{window.delayRestResume=false;for(const resolve of restResumes.splice(0))resolve();}")
     await page.clock.run_for(150)
     assert await page.evaluate("()=>restTones")==[880,880], "the note does not cancel the current alarm"
@@ -258,7 +258,7 @@ async def bounded_wake_observation(browser):
     await page.clock.run_for(1200)
     await expect(dialog).to_have_count(0)
     _,fresh=await start()
-    await page.evaluate("()=>location.hash='settings'")
+    await page.evaluate("()=>location.hash='#settings/all'")
     await matched(fresh)
     await page.clock.run_for(1200)
     await expect(dialog).to_have_count(0)

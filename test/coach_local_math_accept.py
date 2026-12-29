@@ -69,7 +69,7 @@ async def main():
         assert await page.evaluate("async()=>[await RWDB.get('kv','active'),await RWDB.all('sessions')]")==before
         assert sent==[]
         await ctx.set_offline(False)
-        await page.goto(BASE+"/#settings")
+        await page.goto(BASE+"/#settings/all")
         await page.get_by_label("Allow AI features to send the needed data to OpenAI").check()
         await page.goto(BASE+"/#coach")
         # "What weight should I use (for my next lift)?" now answers on-device from the logs; an open training

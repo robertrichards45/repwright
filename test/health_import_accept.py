@@ -52,7 +52,7 @@ async def main():
             await pg.reload(); await pg.wait_for_function("()=>!!window.__rw?.state.S"); await pg.wait_for_timeout(5000)
             reads = lambda: pg.evaluate("()=>sentNative.filter(m=>m.type==='importWorkouts').length")
             check(await reads() == 0, "off by default: nothing is read from Apple Health")
-            await pg.goto(base + "/#settings"); await pg.wait_for_timeout(400)
+            await pg.goto(base + "/#settings/all"); await pg.wait_for_timeout(400)
             await pg.locator('input[data-set="healthImport"]').check()
             await pg.wait_for_function("()=>window.__rw.state.SESS.some(s=>s.id==='hk-AAAAAAAA-1111-2222-3333-444444444444')", timeout=10000)
             await pg.wait_for_timeout(600)
@@ -72,7 +72,7 @@ async def main():
             # Delete the imported run: it stays out of later imports and Apple Health is not touched.
             await pg.goto(base + "/#session/hk-AAAAAAAA-1111-2222-3333-444444444444"); await pg.reload(); await pg.wait_for_function("()=>!!window.__rw?.state.S")
             await pg.locator('[data-act="delSession"]').click(); await pg.wait_for_timeout(7500)
-            await pg.goto(base + "/#settings"); await pg.wait_for_timeout(400)
+            await pg.goto(base + "/#settings/all"); await pg.wait_for_timeout(400)
             await pg.locator('[data-act="healthImportNow"]').click(); await pg.wait_for_timeout(800)
             check(not await pg.evaluate("()=>window.__rw.state.SESS.some(s=>s.id==='hk-AAAAAAAA-1111-2222-3333-444444444444')"), "a deleted imported workout doesn't come back")
             # Deleted while an import is still waiting on Apple Health: reopening the app starts an automatic import,
@@ -91,7 +91,7 @@ async def main():
             # Older iPhone build: no switch.
             ctx = await b.new_context(viewport={"width":390, "height":844}, service_workers="block")
             await ctx.add_init_script("window.RW_NATIVE={platform:'ios',version:'1.5.0'};window.ReactNativeWebView={postMessage:()=>{}};")
-            pg = await ctx.new_page(); await pg.goto(base + "/#settings"); await pg.wait_for_function("()=>!!window.__rw?.state.S"); await pg.wait_for_timeout(500)
+            pg = await ctx.new_page(); await pg.goto(base + "/#settings/all"); await pg.wait_for_function("()=>!!window.__rw?.state.S"); await pg.wait_for_timeout(500)
             await expect(pg.locator('input[data-set="healthImport"]')).to_have_count(0)
             check(True, "an older iPhone build shows no import switch")
             await b.close()

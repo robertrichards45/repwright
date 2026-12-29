@@ -37,7 +37,7 @@ async def main():
         assert row["sides"] is True and row["labels"][:2] == ["1L", "1R"] and row["labels"][-1].endswith("R"), row
         assert row["assisted"] is True, row
         await expect(page.locator(f"#ex-{await page.evaluate('() => window.__rw.state.ACTIVE.exercises[1].uid')} thead")).to_contain_text("ASSIST")
-        await expect(page.get_by_text("Assisted · not in volume")).to_be_visible()
+        await page.evaluate("async()=>{document.querySelectorAll('.train-more,.phase-fold').forEach(d=>d.open=true);for(let i=0;i<40;i++){const b=document.querySelector('.exc-fold[aria-expanded=false]');if(!b)break;b.click();await new Promise(r=>setTimeout(r,30));}}"); await expect(page.get_by_text("Assisted · not in volume")).to_be_visible()
 
         # "+ Pair" adds a left and a right row.
         before = await page.evaluate("() => window.__rw.state.ACTIVE.exercises[0].sets.length")
@@ -45,7 +45,7 @@ async def main():
         assert await page.evaluate("() => window.__rw.state.ACTIVE.exercises[0].sets.length") == before + 2
 
         # Set options: turn the plank into timed sets -> the column becomes SEC and input stores seconds.
-        await page.locator('[data-act=setOptions][data-ei="2"]').click()
+        await page.locator('[data-act=exMenu][data-ei="2"]').click(); await page.locator("#sheet [data-act=setOptions]").click()
         await page.locator("#soTimed").check()
         await page.locator("#soSave").click()
         await expect(page.locator('input[data-ei="2"][data-si="0"][data-in="sec"]')).to_have_count(1)
@@ -97,8 +97,8 @@ async def main():
         csv = await page.evaluate("() => exportCsvText ? exportCsvText() : null") if await page.evaluate("() => typeof exportCsvText === 'function'") else None
         if csv is None:
             async with page.expect_download() as dl:
-                await page.goto(BASE + "/#progress"); await page.wait_for_timeout(300)
-                await page.click("[data-act=exportCsv]")
+                await page.goto(BASE + "/#settings/data"); await page.wait_for_timeout(300)
+                await page.locator("[data-act=exportCsv]").click()
             path = await (await dl.value).path(); csv = open(path).read()
         head = csv.splitlines()[0]
         assert ",side,seconds,assisted" in head, head
@@ -122,7 +122,7 @@ async def main():
         await page.reload(); await page.wait_for_timeout(600)
         again = await page.evaluate("async (id) => await RWDB.get('sessions', id)", sess["id"])
         assert again == sess, "session changed after reload"
-        await page.goto(BASE + "/#settings"); await page.wait_for_timeout(300)
+        await page.goto(BASE + "/#settings/all"); await page.wait_for_timeout(300)
         async with page.expect_download() as dl2:
             await page.locator("[data-act=backup]").first.click()
         bpath = await (await dl2.value).path()
@@ -130,7 +130,7 @@ async def main():
         await fresh.route("**/*", lambda r: r.continue_() if r.request.url.startswith(BASE + "/") else r.abort())
         p2 = await fresh.new_page(); p2.set_default_timeout(8000)
         p2.on("pageerror", lambda e: errors.append(str(e)))
-        await p2.goto(BASE + "/#settings"); await p2.wait_for_timeout(500)
+        await p2.goto(BASE + "/#settings/all"); await p2.wait_for_timeout(500)
         await p2.locator("#restore").set_input_files(bpath)
         await p2.locator("#restorePreferences").check()
         await p2.locator("#restoreConfirm").click(); await p2.wait_for_timeout(700)

@@ -18,7 +18,7 @@ async def main():
          sets:[{id:"a",t:"n",done:true,at:now-1000,w:"100",u:"lb",r:"8"},{id:"b",t:"n",done:false,w:"100",u:"lb"}]}]});
   }""")
   await pg.reload()
-  await pg.get_by_role("button",name="Guided Coach",exact=True).click()
+  await pg.wait_for_function("()=>{const d=document.querySelector('.train-more');if(d)d.open=true;return !!d}"); await pg.get_by_role("button",name="Guided Coach options",exact=True).click()
   await pg.get_by_role("button",name="Start guided workout",exact=True).click()
   async def command(msg):
    await pg.get_by_role("button",name="Type check-in",exact=True).click()
