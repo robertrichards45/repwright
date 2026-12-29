@@ -171,6 +171,59 @@ async function replaceWorkoutReminders(items: unknown): Promise<ReminderResult> 
   }
   return count === clean.length ? { ok: true, count } : { ok: false, count, cause: 'some-not-scheduled' };
 }
+// Meal reminders (owner, 2026-12-29: "being able to set reminders to tell them it is time to eat"): one daily
+// repeating notification per chosen time, so they arrive while BeyondRep is closed. The web app sends the whole list
+// whenever it changes; earlier meal reminders are replaced, never doubled. An empty list turns them all off.
+const MEAL_REMINDER_PREFIX = 'meal-reminder-';
+let mealReminderGeneration = 0;
+let mealReminderWork: Promise<void> = Promise.resolve();
+function scheduleMealReminders(items: unknown): Promise<ReminderResult> {
+  const generation = ++mealReminderGeneration;
+  const work = mealReminderWork.then((): Promise<ReminderResult> =>
+    generation === mealReminderGeneration ? replaceMealReminders(items) :
+      Promise.resolve({ ok: false, count: 0, cause: 'superseded' }));
+  mealReminderWork = work.then(() => {}, () => {});
+  return work;
+}
+async function replaceMealReminders(items: unknown): Promise<ReminderResult> {
+  if (!Array.isArray(items)) return { ok: false, count: 0, cause: 'invalid' };
+  const clean = items.slice(0, 8).flatMap(item => {
+    const i = item as { id?: unknown; hour?: unknown; minute?: unknown; title?: unknown; body?: unknown };
+    if (typeof i?.id !== 'string' || !/^meal-reminder-[0-7]$/.test(i.id)) return [];
+    if (!Number.isInteger(i.hour) || (i.hour as number) < 0 || (i.hour as number) > 23) return [];
+    if (!Number.isInteger(i.minute) || (i.minute as number) < 0 || (i.minute as number) > 59) return [];
+    return [{ id: i.id, hour: i.hour as number, minute: i.minute as number, title: typeof i.title === 'string' ? i.title.slice(0, 80) : 'Time to eat',
+      body: typeof i.body === 'string' ? i.body.slice(0, 200) : 'Your next meal is due.' }];
+  });
+  try {
+    const scheduled = await Notifications.getAllScheduledNotificationsAsync();
+    let cleared = true;
+    for (const n of scheduled) if (n.identifier.startsWith(MEAL_REMINDER_PREFIX)) {
+      try { await Notifications.cancelScheduledNotificationAsync(n.identifier); }
+      catch { cleared = false; }
+    }
+    if (!cleared) return { ok: false, count: 0, cause: 'cancel-failed' };
+  } catch { return { ok: false, count: 0, cause: 'inventory-failed' }; }
+  if (!clean.length) return { ok: true, count: 0 };
+  try {
+    const perm = await Notifications.getPermissionsAsync();
+    let ok = perm.granted;
+    if (!ok && perm.canAskAgain) ok = (await Notifications.requestPermissionsAsync()).granted;
+    if (!ok) return { ok: false, count: 0, cause: 'notifications-denied' };
+  } catch { return { ok: false, count: 0, cause: 'permission-check-failed' }; }
+  let count = 0;
+  for (const r of clean) {
+    try {
+      await Notifications.scheduleNotificationAsync({
+        identifier: r.id,
+        content: { title: r.title, body: r.body, sound: true, data: { url: 'repwright://fuel' } },
+        trigger: { type: Notifications.SchedulableTriggerInputTypes.DAILY, hour: r.hour, minute: r.minute },
+      });
+      count++;
+    } catch { /* skip one bad entry, keep the rest */ }
+  }
+  return count === clean.length ? { ok: true, count } : { ok: false, count, cause: 'some-not-scheduled' };
+}
 // Owner device checks: what this iPhone build can do right now. No health values, only permission states.
 async function nativeStatus() {
   const perm = await Notifications.getPermissionsAsync().catch(() => null);
@@ -200,7 +253,7 @@ async function cancelRest() {
 // react-native-webview's class typings don't line up with React 19.3's; runtime is unaffected.
 const WV: any = WebView;
 
-const BRIDGE = `window.RW_NATIVE = { platform: 'ios', alice: true, guidedCoach: true, coachWake: true, stepImport: true, heartRateImport: true, healthWorkoutSave: true, widget: ${JSON.stringify(WIDGET)}, watch: ${JSON.stringify(WATCH)}, heartRateAuto: true, workoutReminders: true, deviceChecks: true, watchKeyV2: true, watchControlV1: ${JSON.stringify(WATCH && watchQueueAvailable)}, watchCoach: ${JSON.stringify(WATCH && watchCoachAvailable)}, watchCoachVoice: ${JSON.stringify(WATCH && watchCoachVoiceAvailable)}, healthWorkoutDelete: true, healthWorkoutImport: true, watchHealth: ${JSON.stringify(WATCH_HEALTH)}, watchVoice: ${JSON.stringify(WATCH && watchVoiceAvailable)}, liveActivity: ${JSON.stringify(LIVE_ACTIVITY)}, textShare: true, outdoorRun: true, appleMusic: ${JSON.stringify(nativeMusicAvailable)}, audioOwner: ${JSON.stringify(nativeAudioAvailable)}, storeKit: ${JSON.stringify(nativeStoreKitAvailable)}, storeKitV2: ${JSON.stringify(nativeStoreKitAvailable)}, openSettings: true, appleSignIn: ${JSON.stringify(APPLE_SIGN_IN)}, version: ${JSON.stringify(VERSION)}, build: ${JSON.stringify(BUILD)} }; if (location.origin === ${JSON.stringify(APP_ORIGIN)} && ${JSON.stringify(APP_PASS)}) window.RW_NATIVE.appPass = ${JSON.stringify(APP_PASS)}; window.dispatchEvent(new Event('rw-native')); true;`;
+const BRIDGE = `window.RW_NATIVE = { platform: 'ios', alice: true, guidedCoach: true, coachWake: true, stepImport: true, heartRateImport: true, healthWorkoutSave: true, widget: ${JSON.stringify(WIDGET)}, watch: ${JSON.stringify(WATCH)}, heartRateAuto: true, workoutReminders: true, mealReminders: true, deviceChecks: true, watchKeyV2: true, watchControlV1: ${JSON.stringify(WATCH && watchQueueAvailable)}, watchCoach: ${JSON.stringify(WATCH && watchCoachAvailable)}, watchCoachVoice: ${JSON.stringify(WATCH && watchCoachVoiceAvailable)}, healthWorkoutDelete: true, healthWorkoutImport: true, watchHealth: ${JSON.stringify(WATCH_HEALTH)}, watchVoice: ${JSON.stringify(WATCH && watchVoiceAvailable)}, liveActivity: ${JSON.stringify(LIVE_ACTIVITY)}, textShare: true, outdoorRun: true, appleMusic: ${JSON.stringify(nativeMusicAvailable)}, audioOwner: ${JSON.stringify(nativeAudioAvailable)}, storeKit: ${JSON.stringify(nativeStoreKitAvailable)}, storeKitV2: ${JSON.stringify(nativeStoreKitAvailable)}, openSettings: true, appleSignIn: ${JSON.stringify(APPLE_SIGN_IN)}, version: ${JSON.stringify(VERSION)}, build: ${JSON.stringify(BUILD)} }; if (location.origin === ${JSON.stringify(APP_ORIGIN)} && ${JSON.stringify(APP_PASS)}) window.RW_NATIVE.appPass = ${JSON.stringify(APP_PASS)}; window.dispatchEvent(new Event('rw-native')); true;`;
 
 export default function App() {
   const ref = useRef<any>(null);
@@ -214,6 +267,7 @@ export default function App() {
   const musicBusy = useRef(false);
   const pendingCheckIn = useRef(false);
   const pendingToday = useRef(false);
+  const pendingFuel = useRef(false);
   const healthAuthorization = useRef<Promise<unknown> | null>(null);
   const emitGuided = useCallback((name: string, value?: object) => {
     ref.current?.injectJavaScript(`window.dispatchEvent(new CustomEvent(${JSON.stringify(name)}, {detail:${JSON.stringify(value ?? null)}})); true;`);
@@ -242,6 +296,11 @@ export default function App() {
       pendingToday.current = false;
       ref.current.injectJavaScript("window.location.hash = '#today'; true;");
     }
+    // Tapping a meal reminder opens Nutrition.
+    if (pendingFuel.current && ref.current) {
+      pendingFuel.current = false;
+      ref.current.injectJavaScript("window.location.hash = '#fuel'; true;");
+    }
     if (!pendingCheckIn.current) return;
     pendingCheckIn.current = false;
     setTimeout(() => {
@@ -254,6 +313,7 @@ export default function App() {
     const link = (url: string | null | undefined) => {
       if (!mounted) return;
       if (url === 'repwright://today' || url === 'repwright://today/') pendingToday.current = true;
+      else if (url === 'repwright://fuel' || url === 'repwright://fuel/') pendingFuel.current = true;
       else if (url === 'repwright://coach/check-in' || url === 'repwright://coach/check-in/') pendingCheckIn.current = true;
       else return;
       checkIn();
@@ -656,6 +716,15 @@ export default function App() {
             const generation = reminderGeneration;
             const result = await pending;
             if (ready.current && generation === reminderGeneration) emitGuided('rw-native-result', { op: 'reminders.schedule', ...result });
+          }
+          break;
+        }
+        case 'mealReminders': {
+          if (e.nativeEvent.url?.split('#')[0] === APP_URL) {
+            const pending = scheduleMealReminders(m.items);
+            const generation = mealReminderGeneration;
+            const result = await pending;
+            if (ready.current && generation === mealReminderGeneration) emitGuided('rw-native-result', { op: 'mealReminders.schedule', ...result });
           }
           break;
         }

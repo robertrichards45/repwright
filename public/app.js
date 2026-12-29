@@ -1053,7 +1053,8 @@ const ICON = {
   fuel:'<path d="M12 7c-3-3-8-1.5-8 4 0 5 4 9 6 9 1 0 1.3-.5 2-.5s1 .5 2 .5c2 0 6-4 6-9 0-5.5-5-7-8-4zM12 7c0-2 1-4 3-4"/>',
   coach:'<path d="M4 5h16v11H9l-5 4z"/><path d="M8 10h8M8 13h5"/>',
   undo:'<path d="M9 7L4 12l5 5M4 12h11a5 5 0 0 1 0 10h-2"/>',
-  trash:'<path d="M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3"/>'
+  trash:'<path d="M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3"/>',
+  bell:'<path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10.3 21a1.94 1.94 0 0 0 3.4 0"/>'
 };
 const ic = (k, sz = 22) => `<svg viewBox="0 0 24 24" width="${sz}" height="${sz}" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICON[k]}</svg>`;
 Object.assign(ICON, {
@@ -2310,6 +2311,7 @@ function resyncDeviceIntegrations() {
   if (window.RW_NATIVE?.widget) pushWidgetSummary();
   if (window.RW_NATIVE?.liveActivity) pushLiveActivity();
   if (window.RW_NATIVE?.workoutReminders) syncNativeWorkoutReminders();
+  if (window.RW_NATIVE?.mealReminders) { lastNativeMealReminders = ""; syncNativeMealReminders(); }
   void retryHealthSaves();
   void importHealthWorkouts();
 }
@@ -2443,6 +2445,75 @@ function nativeWorkoutReminders(now = new Date()) {
     } catch {}
     return {id:"workout-reminder-" + x.date, at:x.at, title:name ? `Workout time: ${name}` : "Workout time", body};
   });
+}
+// Meal reminders (owner, 2026-12-29: "being able to set reminders to tell them it is time to eat could be useful if
+// they wanted"): off unless turned on; up to 8 times a day; daily phone notifications from the iPhone app, which keep
+// arriving while BeyondRep is closed. Saved in the device state, so backups carry them.
+const MEAL_REMINDER_MAX = 8, MEAL_REMINDER_DEFAULT = ["08:00", "12:00", "15:00", "18:00", "21:00"];
+const mealTimeOk = v => typeof v === "string" && /^([01]\d|2[0-3]):[0-5]\d$/.test(v);
+function cleanMealReminders(raw) {
+  const times = [...new Set((Array.isArray(raw?.times) ? raw.times : []).filter(mealTimeOk))].sort().slice(0, MEAL_REMINDER_MAX);
+  return {on:raw?.on === true && times.length > 0, times};
+}
+function mealReminderItems() {
+  const r = cleanMealReminders(S.mealReminders);
+  if (!r.on) return [];
+  return r.times.map((t, i) => ({id:`meal-reminder-${i}`, hour:Number(t.slice(0, 2)), minute:Number(t.slice(3)), title:"Time to eat",
+    body:r.times.length > 1 ? `Meal ${i + 1} of ${r.times.length}. Log it in BeyondRep when you’ve eaten.` : "Log it in BeyondRep when you’ve eaten."}));
+}
+let lastNativeMealReminders = "", mealReminderStatus = null;
+function syncNativeMealReminders(force = false) {
+  if (!window.RW_NATIVE?.mealReminders || !appLoaded) return false;
+  try {
+    const items = mealReminderItems(), text = JSON.stringify(items);
+    if (!force && text === lastNativeMealReminders) return true;
+    if (native({type:"mealReminders", items})) { lastNativeMealReminders = text; return true; }
+  } catch {}
+  return false;
+}
+window.addEventListener("rw-native-result", e => {
+  if (e.detail?.op !== "mealReminders.schedule") return;
+  mealReminderStatus = e.detail;
+  if (!e.detail.ok) lastNativeMealReminders = "";
+  if (route() === "fuel") render();
+});
+// The shared save for the Nutrition card and Coach: cleaned, saved, read back, then sent to the phone.
+async function saveMealReminders(next) {
+  const clean = cleanMealReminders(next), before = cleanMealReminders(S.mealReminders);
+  if (next?.on === true && !clean.times.length) return {ok:false, message:"Add at least one time first. Nothing changed."};
+  S.mealReminders = clean;
+  try { await saveState(true); } catch (error) { S.mealReminders = before; warnSave(error); return {ok:false, message:"The reminders couldn’t be saved on this device. Nothing changed."}; }
+  const stored = await RWDB.get("kv", "state").catch(() => null);
+  if (JSON.stringify(cleanMealReminders(stored?.mealReminders)) !== JSON.stringify(clean)) return {ok:false, reason:"unverified", message:"I couldn’t confirm the reminders were saved. Check Nutrition before relying on them."};
+  syncNativeMealReminders(true);
+  const when = clean.times.map(t => fmtClock(t)).join(", ");
+  // snapshotBefore/After, not "after": a change card runs a result's after() once it's saved.
+  return {ok:true, saved:true, snapshotBefore:before, snapshotAfter:clean,
+    message:clean.on ? `Meal reminders on: ${when}.${window.RW_NATIVE?.mealReminders ? "" : " They arrive as notifications from the BeyondRep iPhone app."}` : "Meal reminders are off."};
+}
+function fmtClock(t) { const h = Number(t.slice(0, 2)), m = t.slice(3); return `${h % 12 || 12}:${m} ${h < 12 ? "AM" : "PM"}`; }
+// What's on the card before Save (times being added or removed); cleared on save.
+let mealRemDraft = null;
+function readMealRemCard() {
+  const card = $(".meal-reminders"); if (!card) return mealRemDraft;
+  return {on:!!$("#mealRemOn", card)?.checked, times:[...card.querySelectorAll("[data-meal-rem]")].map(i => i.value)};
+}
+function mealRemindersCard() {
+  const saved = cleanMealReminders(S.mealReminders), r = mealRemDraft ? {on:mealRemDraft.on, times:mealRemDraft.times} : saved;
+  const times = r.times.length ? r.times : MEAL_REMINDER_DEFAULT;
+  const planned = Array.isArray(S.mealOutlineTimes?.slots) ? S.mealOutlineTimes.slots.filter(mealTimeOk) : [];
+  const st = mealReminderStatus;
+  const status = !window.RW_NATIVE?.mealReminders ? "Reminders arrive as notifications from the BeyondRep iPhone app."
+    : st && !st.ok && st.cause === "notifications-denied" ? "Notifications are off for BeyondRep. Turn them on in iPhone Settings → BeyondRep → Notifications."
+    : st && !st.ok ? "The phone didn’t confirm the reminders. Open Nutrition again to retry."
+    : r.on ? `On: ${r.times.length} a day. They arrive even when BeyondRep is closed.` : "Off. Nothing is scheduled.";
+  return `<section class="card fuel-planning stack meal-reminders" aria-label="Meal reminders"><div>${ic("bell",24)}<h2>Meal reminders</h2></div>
+    <p class="mute">A “Time to eat” notification at the times you choose. Useful when work makes it easy to forget.</p>
+    <label class="switch"><input type="checkbox" id="mealRemOn" ${r.on ? "checked" : ""}> Remind me to eat</label>
+    <div class="stack meal-rem-times" ${r.on ? "" : "hidden"}>${times.map((t, i) => `<div class="row meal-rem-row"><label class="f">Meal ${i + 1}<input type="time" data-meal-rem value="${esc(t)}"></label><button type="button" class="btn sm ghost" data-act="mealRemDel" data-i="${i}" aria-label="Remove meal ${i + 1} reminder" ${times.length < 2 ? "disabled" : ""}>${ic("trash",18)}</button></div>`).join("")}
+      <div class="row wrap">${times.length < MEAL_REMINDER_MAX ? `<button type="button" class="btn sm" data-act="mealRemAdd">${ic("plus",14)} Add a time</button>` : ""}${planned.length ? '<button type="button" class="btn sm ghost" data-act="mealRemPlan">Use my meal plan times</button>' : ""}</div>
+      <button type="button" class="btn pri" data-act="mealRemSave">Save reminders</button></div>
+    <p class="small mute" id="mealRemStatus" role="status">${esc(status)}</p></section>`;
 }
 function syncNativeWorkoutReminders() {
   if (!window.RW_NATIVE?.workoutReminders || !appLoaded) return;
@@ -18768,6 +18839,7 @@ VIEWS.fuel = () => { if (!S.settings.nutritionOn) return `<div class="card empty
   </section>
   <section class="stack fuel-panel" data-fuel-panel="planning" aria-label="Meal planning" ${fuelActiveView === "planning" ? "" : "hidden"}>
     <section class="card fuel-planning stack"><div>${ic("cal",24)}<h2>Meal planner</h2></div><p class="mute">Build a plan around your schedule, food preferences, and nutrition targets.</p><button type="button" class="btn pri" data-premium="mealPlanner">Open meal planner</button></section>
+    ${mealRemindersCard()}
     <section class="card fuel-planning stack"><div>${ic("you",24)}<h2>Nutrition targets</h2></div><p class="mute">Update your fitness profile to choose calorie and protein targets.</p><a class="btn" href="#profile">Open fitness profile</a></section>
   </section></div>`; };
 // Meal slots: save the sorting the journal just showed (new foods on today go to the chosen or current meal).
@@ -19732,6 +19804,7 @@ function coachAppSnapshot(question=""){
   if(S.settings.nutritionOn){
     const day=d=>{const items=FOOD[d]||[];const t={cal:0,protein:0};for(const f of items)for(const k of Object.keys(t))if(Number.isFinite(Number(f[k])))t[k]+=Number(f[k]);
       return items.length?`${items.length} entries${foodTalk?` (${items.slice(0,6).map(f=>String(f.name).slice(0,40)).join(", ")}${items.length>6?", …":""})`:""}, ${Math.round(t.cal)} kcal, ${Math.round(t.protein)} g protein`:"nothing logged";};
+    { const mr=cleanMealReminders(S.mealReminders); if(mr.on) lines.push(`Meal reminders are on at ${mr.times.join(", ")} (beyondrep_nutrition eat_reminders changes them).`); }
     lines.push(`Food diary — today: ${day(ymd())}; yesterday: ${day(ymd(addDays(new Date(),-1)))}.${(t=>Object.keys(t).length?` Daily targets: ${JSON.stringify(t)}.`:" No daily targets saved.")(setTargets())}`);
     const picked=typedNutrients(), today=FOOD[ymd()]||[];
     if(picked.length&&today.length)lines.push(`Nutrients the person chose to track, today (recorded amounts only; foods that don't list one aren't counted): ${picked.map(k=>{const n=RWNutrition.nutrientTotal(today,k);return `${nutrientLabel(k)} ${n.known?RWNutrition.nutrientText(k,n.sum):"not listed"} (${n.known} of ${n.of} foods)`;}).join(", ")}.`);
@@ -25015,6 +25088,18 @@ async function coachExecuteUnifiedTool(name, rawArgs = {}) {
         return { ok: true, saved: true, text: ended ? `Ended your fast after ${F.clock(ended.end - ended.start)}.` : "Ended your fast." };
       }
     }
+    if (c.action === "eat_reminders") {
+      const now = cleanMealReminders(S.mealReminders);
+      const next = {on:typeof c.remindersOn === "boolean" ? c.remindersOn : (c.reminderTimes ? true : now.on), times:c.reminderTimes || (now.times.length ? now.times : MEAL_REMINDER_DEFAULT)};
+      const clean = cleanMealReminders(next), show = r => r.on ? r.times.map(fmtClock).join(", ") : "Off";
+      if (JSON.stringify(clean) === JSON.stringify(now)) return {ok:true, saved:false, text:`Meal reminders are already ${show(now)}. Nothing changed.`};
+      await offerCoachChange(null, {title:clean.on ? "Meal reminders" : "Turn off meal reminders", scopeLabel:"Nutrition",
+        rows:[{label:"Time to eat reminders", before:show(now), after:show(clean)}],
+        reason:clean.on && !window.RW_NATIVE?.mealReminders ? "They arrive as notifications from the BeyondRep iPhone app." : ""},
+        async () => { const r = await saveMealReminders(next); return r.ok ? {...r, undo:{type:"mealReminders", before:r.snapshotBefore, after:r.snapshotAfter}} : r; },
+        clean.on ? `Remind them to eat at ${show(clean)}?` : "Turn off meal reminders?");
+      return reviewed("Prepared meal reminders for review.");
+    }
     if (c.action === "set_targets" && typeof coachNutrition === "function") {
       // The Nutrition screen's targets: calories and protein (the old call passed field names the planner never reads).
       const req = {};
@@ -28978,6 +29063,11 @@ const COACH_UNDO = {
     if (Array.isArray(back) && back.some(e => ids.has(e?.id))) return {ok:false, reason:"unverified", message:"I couldn't verify those diary entries were removed. Check Nutrition."};
     FOOD[u.day] = Array.isArray(back) ? back : meals; if (route() === "fuel") render();
     return {ok:true, message:"The food Coach logged was removed from the diary."};
+  },
+  async mealReminders(u) {
+    if (JSON.stringify(cleanMealReminders(S.mealReminders)) !== JSON.stringify(u.after)) return {ok:false, message:"Your meal reminders changed since then, so I left them as they are."};
+    const r = await saveMealReminders(u.before);
+    return r.ok ? {ok:true, message:"Put your previous meal reminders back."} : r;
   },
   async coachTargets(u) {
     const r = await coachWriteNutritionTargets(u.before, u.after);
@@ -38687,6 +38777,13 @@ document.addEventListener("click", async e => {
     }
     case "trackRun": trackRun(A.exercises[ei]); break;
     case "startEmpty": if (ACTIVE) { go("train"); break; } startBlank(); break;
+    case "mealRemAdd": { const d = readMealRemCard() || {on:true, times:[]}; const last = d.times.filter(mealTimeOk).sort().at(-1) || "05:00";
+      const h = Math.min(23, Number(last.slice(0, 2)) + 3); mealRemDraft = {on:true, times:[...d.times, `${pad(h)}:${last.slice(3)}`].slice(0, MEAL_REMINDER_MAX)}; render(); break; }
+    case "mealRemDel": { const d = readMealRemCard(); if (!d) break; d.times.splice(Number(b.dataset.i), 1); mealRemDraft = {on:d.on, times:d.times}; render(); break; }
+    case "mealRemPlan": { const slots = (S.mealOutlineTimes?.slots || []).filter(mealTimeOk); if (slots.length) { mealRemDraft = {on:true, times:slots.slice(0, MEAL_REMINDER_MAX)}; render(); } break; }
+    case "mealRemSave": { const d = readMealRemCard(); if (!d) break; b.disabled = true;
+      const r = await saveMealReminders(d); mealRemDraft = null; render();
+      toast(r.message, r.ok ? async () => { await saveMealReminders(r.snapshotBefore); render(); toast("Meal reminders put back"); } : null); break; }
     case "todayWorkout": await openTodayWorkout(); break;
     case "loadCheckDismiss": S.loadCheckDismissed = Date.now(); await saveState(); render(); break;
     case "lighterWeek": {
@@ -39845,6 +39942,11 @@ document.addEventListener("submit", async event => {
 });
 document.addEventListener("change", async e => {
   const t = e.target;
+  // Meal reminders: the switch shows or hides the times (saved with Save reminders).
+  if (t.id === "mealRemOn") { const box = t.closest(".meal-reminders")?.querySelector(".meal-rem-times"); if (box) box.hidden = !t.checked;
+    if (!t.checked && cleanMealReminders(S.mealReminders).on) { const r = await saveMealReminders({on:false, times:cleanMealReminders(S.mealReminders).times}); mealRemDraft = null; render();
+      toast(r.message, r.ok ? async () => { await saveMealReminders(r.snapshotBefore); render(); } : null); }
+    return; }
   if (t.dataset.distanceField) {
     const id=t.dataset.session, index=Number(t.dataset.distanceExercise), field=t.dataset.distanceField;
     const historical=!!id, workout=historical?SESS.find(row=>row.id===id):ACTIVE;
