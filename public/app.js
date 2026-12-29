@@ -14266,10 +14266,13 @@ function fitnessProfileContext(profile = S.profile) {
   if (profile.activity) result.dailyActivity = profile.activity;
   return result;
 }
+// Saved body weights, oldest first, in pounds (how they are stored), and only while body tracking is on.
+const coachWeights = () => !S.settings.bodyOn ? [] : (Array.isArray(S.body) ? S.body : []).filter(x => Number(x?.weight) > 0 && x.date)
+  .map(x => ({date:x.date, weight:Math.round(Number(x.weight) * 10) / 10})).sort((a, b) => a.date < b.date ? -1 : a.date > b.date ? 1 : 0);
 // What a personal trainer asks before writing a plan, from what the person already saved. Food, body measurements and
 // check-ins follow their own switches in Settings, and "not recorded" is said, so nothing is guessed.
 function coachTrainerFacts(profile = S.profile, now = Date.now()) {
-  const facts = fitnessProfileContext(profile), t = targets(), units = S.settings.units;
+  const facts = fitnessProfileContext(profile), t = targets();
   if (profile.trainingSex && RW.TRAINING_SEX?.[profile.trainingSex]) facts.sex = RW.TRAINING_SEX[profile.trainingSex];
   if (S.settings.nutritionOn) {
     const days = [];
@@ -14282,8 +14285,8 @@ function coachTrainerFacts(profile = S.profile, now = Date.now()) {
       daysLoggedOfLast14:days.length, ...(days.length ? {averageCaloriesOnLoggedDays:avg("cal"), averageProteinGOnLoggedDays:avg("protein")} : {})};
   }
   if (S.settings.bodyOn) {
-    const weights = (Array.isArray(S.body) ? S.body : []).filter(x => Number(x?.weight) > 0 && now - parseYmd(x.date) < 90 * 864e5);
-    if (weights.length > 1) facts.weightLast90Days = {from:weights[0].weight, to:weights.at(-1).weight, unit:units, entries:weights.length};
+    const weights = coachWeights().filter(x => now - parseYmd(x.date) < 90 * 864e5);
+    if (weights.length > 1) facts.weightLast90Days = {from:weights[0].weight, to:weights.at(-1).weight, unit:"lb", entries:weights.length};
   }
   const c = S.recoveryCheckIn;
   if (c && now - Number(c.updatedAt) < 4 * 864e5) facts.recoveryCheckIn = {sleepHours:c.sleepHours, fatigueOf5:c.fatigue, sorenessOf5:c.soreness, stressOf5:c.stress, pain:c.pain === true};
@@ -19647,7 +19650,7 @@ function coachAppSnapshot(question=""){
       return items.length?`${items.length} entries${foodTalk?` (${items.slice(0,6).map(f=>String(f.name).slice(0,40)).join(", ")}${items.length>6?", …":""})`:""}, ${Math.round(t.cal)} kcal, ${Math.round(t.protein)} g protein`:"nothing logged";};
     lines.push(`Food diary — today: ${day(ymd())}; yesterday: ${day(ymd(addDays(new Date(),-1)))}.${(t=>Object.keys(t).length?` Daily targets: ${JSON.stringify(t)}.`:" No daily targets saved.")(setTargets())}`);
   }else lines.push("Nutrition is turned off in Settings.");
-  const rows=Array.isArray(S.body)?S.body.filter(b=>b&&b.date):[], last=rows.at(-1);
+  const rows=Array.isArray(S.body)?S.body.filter(b=>b&&b.date).sort((a,b)=>a.date<b.date?-1:a.date>b.date?1:0):[], last=rows.at(-1);
   if(S.settings.bodyOn)lines.push(`Body: ${S.profile?.weightLb?`profile weight ${S.profile.weightLb} lb`:"no profile weight"}; ${rows.length?`${rows.length} measurement days, latest ${last.date}`:"no measurements logged"} (read tool "body" for details).`);
   // The athlete's saved event (Train for an event), read-only, so Coach can talk about their preparation.
   try{const ev=coachEventLine();if(ev)lines.push(ev);}catch{}
@@ -26475,21 +26478,22 @@ const COACH_READS={
   async athlete_history(){
     const P=S.profile||{},p=prog(),digest=RWCoachIntelligence.buildAthleteHistory({sessions:SESS,units:S.settings.units,now:Date.now(),
       muscleOf:id=>exOf(id)?.m||null,planName:id=>PROGS[id]?.name||null,warned:(e,s)=>coachReportedWarning(e.feedback)||coachReportedWarning({note:s.workoutNote})});
-    const weights=(Array.isArray(S.body)?S.body:[]).filter(x=>Number(x?.weight)>0).map(x=>({date:x.date,weight:x.weight}));
+    const weights=coachWeights();
     return {goals:(P.goals||[]).map(g=>RW.FITNESS_GOALS?.[g]||g),specificGoal:P.outcome||undefined,experience:P.experience||undefined,daysPerWeek:P.daysPerWeek,minutesPerWorkout:P.sessionMin,
       limits:P.limits||[],avoid:P.avoid||undefined,equipment:(P.equipment||[]).map(k=>RW.EQUIP[k]).filter(Boolean),
       currentPlan:p?{name:p.name,week:curWeek(),of:p.weeksTotal}:null,
       planCheck:p?{use:"What a trainer would fix in the current plan. Asked to fix or improve it: change these exercises, plus any lift below that stalled for months or hurt, and say why. Moving days fixes none of them.",
         issues:coachDesignIssues({before:[],after:p.blocks.filter(b=>b.weeks.includes(curWeek())),brandNew:true,profile:trainingProfile(p)}).map(i=>({problem:i.text,...(i.tryInstead.length?{options:i.tryInstead}:{})}))}:undefined,
       about:coachTrainerFacts(P),sexNotes:P.sexNotes||undefined,limitNotes:P.limitNotes||undefined,
-      bodyWeight:weights.length?{first:weights[0],latest:weights.at(-1),entries:weights.length}:undefined,
+      bodyWeight:weights.length?{unit:"lb",first:weights[0],latest:weights.at(-1),entries:weights.length}:undefined,
       pastDecisions:(Array.isArray(S.coachDecisions)?S.coachDecisions:[]).slice(-6).map(d=>({topic:d.topic,recommendation:d.recommendation,outcome:d.outcome})),...digest};
   },
   body(a){
     const startIso=typeof a?.startDate==="string"&&/^\d{4}-\d{2}-\d{2}$/.test(a.startDate)?a.startDate:"";
     const endIso=typeof a?.endDate==="string"&&/^\d{4}-\d{2}-\d{2}$/.test(a.endDate)?a.endDate:"";
     const limit=Math.max(1,Math.min(200,Math.round(Number(a?.limit)||30)));
-    const all=(Array.isArray(S.body)?S.body:[]).filter(r=>r&&(!startIso||r.date>=startIso)&&(!endIso||r.date<=endIso));
+    const all=(Array.isArray(S.body)?S.body:[]).filter(r=>r&&(!startIso||r.date>=startIso)&&(!endIso||r.date<=endIso))
+      .sort((x,y)=>String(x.date)<String(y.date)?-1:String(x.date)>String(y.date)?1:0); // saved newest first; "first" and "latest" are by date
     const metric=typeof a?.metric==="string"&&a.metric.trim()?a.metric.trim():"weight";
     const vals=all.map(r=>Number(r?.[metric])).filter(n=>Number.isFinite(n));
     const summary=vals.length?{metric,count:vals.length,first:vals[0],latest:vals.at(-1),min:Math.min(...vals),max:Math.max(...vals),delta:Math.round((vals.at(-1)-vals[0])*10)/10}:null;

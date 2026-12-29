@@ -38,7 +38,7 @@ async def main():
               for(const n of [1,2,3])await RWDB.put('meals',day(n),[{id:'f'+n,name:'Oats',cal:1500,protein:70,carbs:1,fat:1}]);
               await RWDB.put('sessions','hurt1',{id:'hurt1',name:'Pull',start:Date.now()-3*864e5,end:Date.now()-3*864e5+3e6,exercises:[{exId:'barbell-curl',name:'Barbell curl',kind:'strength',skipped:'pain',sets:[]},
                 {exId:'back-squat',name:'Back squat',kind:'strength',sets:[{id:'a',t:'n',w:'225',u:'lb',r:'5',done:true}]}]});
-              await RWDB.put('kv','state',{...s,recoveryCheckIn:{sleepHours:5,fatigue:4,soreness:3,stress:3,pain:false,updatedAt:Date.now()},
+              await RWDB.put('kv','state',{...s,body:[{id:'b2',date:day(2),weight:188},{id:'b1',date:day(40),weight:196}],recoveryCheckIn:{sleepHours:5,fatigue:4,soreness:3,stress:3,pain:false,updatedAt:Date.now()},
                 settings:{...s.settings,aiConsent:true,aiConsentProvider:'openai',nutritionOn:true,bodyOn:true,...extra},
                 profile:{...s.profile,age:63,trainingSex:'male',heightIn:70,weightLb:190,goals:['strength'],experience:'intermediate',equipment:['bb','bn','rk','db'],limits:[],limitNotes:'left shoulder is stiff',avoid:'',daysPerWeek:3,sessionMin:60,
                   foodPreferences:{calories:2600,protein:180}}});}""", settings)
@@ -54,7 +54,7 @@ async def main():
         preview = page.locator(".builder-preview"); await expect(preview).to_be_visible(timeout=20000)
         ai = [c for c in calls if c["task"] == "trainingPlan"]; assert len(ai) == 2, [c["prompt"][-900:] for c in ai]
         first, again = ai
-        for want in ['"age":63','"sex":"Male"','"weightLb":190','"targetProteinG":180','"averageProteinGOnLoggedDays":70','"sleepHours":5','left shoulder is stiff','"careWith"','Barbell curl','225 lb x 5','"lighterWeeksAddedByTheApp":[6]']:
+        for want in ['"age":63','"sex":"Male"','"weightLb":190','"targetProteinG":180','"averageProteinGOnLoggedDays":70','"sleepHours":5','"weightLast90Days":{"from":196,"to":188,"unit":"lb"','"bodyWeight":{"unit":"lb","first":{"date"','left shoulder is stiff','"careWith"','Barbell curl','225 lb x 5','"lighterWeeksAddedByTheApp":[6]']:
             assert want in first["prompt"], (want, first["prompt"][:1800], first["prompt"][-2500:])
         assert "They are 63" in first["system"] and "Recovery is poor" in first["system"] and "work like an experienced, certified strength coach" in first["system"]
         assert "Barbell curl has hurt" in again["prompt"] and "Send the complete corrected plan" in again["prompt"], again["prompt"].split("in order.")[-1]
@@ -92,7 +92,13 @@ async def main():
                 await page.wait_for_timeout(100)
             raise AssertionError("Coach was never asked")
         s = await system(); assert '"age":63' in s and '"sex":"Male"' in s and '"averageProteinGOnLoggedDays":70' in s and "They are 63" in s
+        assert "2 measurement days, latest" in s, s[s.find("Body:"):][:200]
+        newest = await page.evaluate("async()=>(await RWDB.get('kv','state')).body.map(b=>b.date).sort().at(-1)"); assert f"latest {newest}" in s
         await seed(nutritionOn=False, bodyOn=False); s = await system(); assert "averageProteinG" not in s and "weightLast90Days" not in s
+        # switched-off body data stays out of the builder's record too
+        calls.clear(); await page.goto(BASE+"/#build"); await page.get_by_role("button", name="Build my program", exact=True).click()
+        await expect(page.locator(".builder-preview")).to_be_visible(timeout=20000); sent = next(c for c in calls if c["task"] == "trainingPlan")["prompt"]
+        assert '"bodyWeight"' not in sent and "weightLast90Days" not in sent and "averageProteinG" not in sent
         assert not errors, errors
         await browser.close()
     print("PASS plan builder as a trainer: whole record used, weak draft corrected, lighter weeks, honest fallback, privacy")
