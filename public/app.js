@@ -12157,7 +12157,9 @@ VIEWS.myworkout.after = () => {
     const [gone]=rows.splice(ri,1), draft=d;
     redraw();
     toast(`Set ${ri+1} removed`,()=>{if(mywDraft!==draft||!draft.exercises.some(e=>e.rows===rows))return;
-      const now=$(".myw-builder");if(now)for(const inp of now.querySelectorAll(".myw-set input")){const el=inp.closest(".myw-set"),r=draft.exercises[+el.dataset.ei]?.rows[+el.dataset.ri];if(r)r[inp.dataset.wb]=inp.value.trim();}
+      // Keep everything typed since the removal (sets, name, notes) before redrawing with the set back (Codex P2 on #1317).
+      const now=$(".myw-builder");if(now){const nm=$("#mywName",now),nt=$("#mywNote",now);if(nm)draft.name=nm.value;if(nt)draft.note=nt.value;
+        for(const inp of now.querySelectorAll(".myw-set input")){const el=inp.closest(".myw-set"),r=draft.exercises[+el.dataset.ei]?.rows[+el.dataset.ri];if(r)r[inp.dataset.wb]=inp.value.trim();}}
       rows.splice(Math.min(ri,rows.length),0,gone);draft.dirty=true;render();});
   };
   let swipe=null;

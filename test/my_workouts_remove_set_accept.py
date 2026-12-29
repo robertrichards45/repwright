@@ -45,13 +45,19 @@ async def run(browser, width, height):
     # Undo puts the removed set back in place with its numbers.
     await page.get_by_role("button", name="Remove set 1", exact=True).tap()
     await expect(sets).to_have_count(1)
+    await page.get_by_label("Workout name").fill(f"Legs {width} renamed")  # typed while the Undo toast is showing
     await page.locator(".toast").get_by_role("button", name=re.compile("Undo")).tap()
     await expect(sets).to_have_count(2)
     assert [await weight(1).input_value(), await reps(1).input_value()] == ["100", "10"]
+    assert await page.get_by_label("Workout name").input_value() == f"Legs {width} renamed", "Undo keeps a name typed after the removal"
+    await page.get_by_label("Workout name").fill(f"Legs {width}")
     print(f"  ok {width}px: Undo after removing puts the same set back where it was")
     # Swipe left on a set (like Strong). A short drag, or one that starts in a weight box, removes nothing.
     async def swipe(selector, dx):
+        # WebKit on Linux has Touch but refuses to construct one from script ("Illegal constructor"); there the swipe
+        # can't be synthesized and is covered by the Chromium run. The tap, Undo and save checks still run in WebKit.
         return await page.evaluate("""([sel,dx])=>{const el=document.querySelector(sel);if(!el||typeof Touch!=='function')return false;
+          try{new Touch({identifier:0,target:el,clientX:0,clientY:0});}catch{return false;}
           const r=el.getBoundingClientRect(),x=r.left+r.width*0.8,y=r.top+r.height/2;
           const t=(cx)=>new Touch({identifier:1,target:el,clientX:cx,clientY:y,pageX:cx,pageY:y});
           const fire=(type,cx)=>el.dispatchEvent(new TouchEvent(type,{bubbles:true,cancelable:true,touches:type==='touchend'?[]:[t(cx)],changedTouches:[t(cx)]}));
