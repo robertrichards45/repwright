@@ -84,7 +84,13 @@ async def main():
             if req.url.endswith("/api/ai"):
                 if len(calls) >= CAP: return await r.abort()
                 entry = {}; calls.append(entry)
-                res = await r.fetch(headers={**req.headers, "x-rw-pass":base.oidc_token() or base.PASS}, timeout=90000); entry["status"] = res.status
+                send = lambda: r.fetch(headers={**req.headers, "x-rw-pass":base.oidc_token() or base.PASS}, timeout=140000)
+                try: res = await send()
+                except Exception as e:
+                    if "socket hang up" not in str(e): entry["status"] = 0; return await r.abort()
+                    res = await send()  # a dropped keep-alive connection, before the server saw the request
+                entry["status"] = res.status
+                if res.status != 200: entry["error"] = (await res.text())[:200]
                 return await r.fulfill(response=res)
             return await (r.continue_() if req.method == "GET" else r.abort())
         await ctx.route("**/*", route); page = await ctx.new_page(); box, card = page.locator("#coachIn"), page.locator("[data-act=coachChangeConfirm]")
@@ -95,19 +101,20 @@ async def main():
                 await page.evaluate(first.SEED, True); await page.evaluate(ALLOW); await page.reload(); await expect(box).to_be_visible(timeout=20000)
                 for words, want in turns:
                     before, n, quiet, started = await page.evaluate(first.SNAP), len(calls), 0, time.time()
+                    if not await box.count(): problems.append("Coach left the chat"); await page.goto(BASE + "/#coach"); await expect(box).to_be_visible(timeout=20000)
                     await box.fill(words); await box.press("Enter")
-                    while time.time() - started < 120 and quiet < 5:
+                    while time.time() - started < 200 and quiet < 5:
                         await page.wait_for_timeout(1000); quiet = quiet + 1 if all("status" in c for c in calls) and not await page.locator("#chat .spin").count() else 0
                     after = await page.evaluate(first.SNAP); saved, review = after["programs"] != before["programs"], await card.count() > 0
                     if want != "any" and (saved != (want == "saved") or review and want in ("talk", "saved")): problems.append(f"after “{words}” wanted {want}, got {'saved' if saved else 'a review' if review else 'nothing saved'}")
-                    if any(c.get("status") != 200 for c in calls[n:]): problems.append("an AI request failed")
+                    if any(c.get("status") != 200 for c in calls[n:]): problems.append(f"an AI request failed {[c.get('status') for c in calls[n:]]} {[c.get('error') for c in calls[n:] if c.get('error')]}")
                 plan = {d: " | ".join(i["ex"].lower() for i in (first.day(after, d) or {}).get("items", [])) for d in range(7)}
                 problems += [f"day {d} has no {w}: {plan[d]}" for d, ws in has.items() for w in ws if w not in plan[d]] + [f"day {d} still has {w}" for d, ws in lacks.items() for w in ws if w in plan[d]]
                 chat = await page.evaluate(first.CHAT)
             except Exception as e: problems.append("harness: " + repr(e)[:300]); chat, plan = [], {}
             out.append({"talk":name, "ok":not problems, "problems":problems, "chat":chat, "plan":plan, "requests":len(calls) - n0})
             print(f"\n=== {name} {'PASS' if not problems else 'FAIL ' + '; '.join(problems)}", flush=True)
-            for m in chat: print(f"  [{m['role']}] {m['text'][:600]}" + (f" <{m['change']['status']}>" if m.get("change") else ""))
+            for m in chat: print(f"  [{m['role']}] {m['text'][:900]}" + (f" <{m['change']['status']}>" if m.get("change") else ""))
         await browser.close()
     os.makedirs("report", exist_ok=True); json.dump(out, open("report/coach-conversations.json", "w"), indent=1)
     print(f"{sum(r['ok'] for r in out)}/{len(out)} passed, {len(calls)} AI requests"); sys.exit(0 if all(r["ok"] for r in out) else 1)

@@ -36,7 +36,7 @@
     const dayKey = day || todayKey(now);
     const items = Array.isArray(foodByDay?.[dayKey]) ? foodByDay[dayKey] : [];
     const nutrition = sumNutritionDay(items);
-    const targetCal = Number.isFinite(Number(targets?.cal)) && Number(targets.cal) > 0 ? Math.round(Number(targets.cal)) : null;
+    const targetCal = Number(targets?.cal ?? targets?.calories) > 0 ? Math.round(Number(targets.cal ?? targets.calories)) : null;
     const targetProtein = Number.isFinite(Number(targets?.protein)) && Number(targets.protein) > 0 ? Math.round(Number(targets.protein)) : null;
     const proteinRemaining = targetProtein !== null ? Math.max(0, targetProtein - nutrition.protein) : null;
 

@@ -153,3 +153,13 @@ test("Workout Builder preserves customer inputs and offers retry/offline fallbac
   assert.ok(premSrc.includes("Number(error?.status) >= 500"), "Expected 5xx timeouts/outages to mark buildFailure retryable");
   assert.ok(premSrc.includes("Your choices are kept"), "Expected buildFailure banner to preserve customer choices");
 });
+
+test("the whole program is reviewed: copied days, flat phases and shrinking cardio are named; a real program passes", () => {
+  const I = (exId, sets = 3, reps = "8–12") => ({exId, ex:exId, kind:"strength", sets, reps, load:""}), walk = m => ({exId:"walk", ex:"Walk", kind:"cardio", sets:1, reps:`${m} min`});
+  const A = n => [I("squat", n), I("press", n), I("row", n)], B = n => [I("hinge", n), I("press", n), I("pulldown", n)];
+  const block = (weeks, a, b) => ({weeks, days:[{dow:1, items:a}, {dow:4, items:b}]}), keys = (bs, goal = "general") => require("../public/builder-quality.js").programReview(bs, {goal}).map(x => x.key);
+  assert.deepStrictEqual(keys([block([1], [...A(2), walk(10)], B(2)), block([2], [...A(3), walk(12)], B(3))]), []);
+  assert.deepStrictEqual(keys([block([1], A(2), A(2))]), ["same-0"]);
+  assert.deepStrictEqual(keys([block([1], [...A(2), walk(10)], B(2)), block([2], [...A(2), walk(6)], B(2))]), ["flat-1", "cardio-1"]);
+  assert.deepStrictEqual(keys([block([1], [...A(2), walk(10)], B(2)), block([2], [...A(3), walk(6)], B(3))], "strength"), []);
+});

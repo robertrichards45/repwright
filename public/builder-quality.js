@@ -51,7 +51,7 @@
      Coach edits) they are shown as review notes instead of blocking, because the person chose or approved them.
      Movement families: flat and incline presses are both chest pressing; split squats and lunges are both lunges. */
   const FAMILY = p => ({hpush: "chestpress", ipush: "chestpress"}[p] || p);
-  const FAMILY_NAME = {chestpress: "chest presses", lunge: "lunges or split squats", hamcurl: "leg curls", squat: "squats", hinge: "hip hinges",
+  const FAMILY_NAME = {chestpress: "chest presses", hpush: "flat chest presses", ipush: "incline presses", lunge: "lunges or split squats", hamcurl: "leg curls", squat: "squats", hinge: "hip hinges",
     legpress: "leg presses", legext: "leg extensions", vpull: "pulldowns or pull-ups", hpull: "rows", vpush: "overhead presses", fly: "chest flies",
     glute: "glute bridges or hip thrusts", calf: "calf raises", biceps: "curls", triceps: "triceps extensions", latraise: "lateral raises", reardelt: "rear-delt raises", shrug: "shrugs"};
   const REPEAT_OK = ["cardio", "mobility", "core", "flexion", "carry", "plyo", "olympic"];
@@ -68,6 +68,8 @@
   function programIssues(blocks, cfg, ctx = {}) {
     const lookup = ctx.lookup || (() => null), out = [], seen = new Set();
     const add = (key, level, text) => { if (!seen.has(key)) { seen.add(key); out.push({key, level, text}); } };
+    // A flat and an incline press are two jobs for a trained lifter chasing size or strength, and one too many for a new one.
+    const trained = ["intermediate", "experienced", "advanced", "competitive", "professional"].includes(cfg.experience) && ["strength", "powerlifting", "muscle", "bodybuilding"].includes(cfg.goal) && Number(cfg.minutes) >= 45;
     const liftFirst = ["strength", "powerlifting", "muscle", "bodybuilding"].includes(cfg.goal);
     const eligible = ctx.eligible ? [...ctx.eligible].map(id => lookup(id)).filter(Boolean) : [];
     for (const block of blocks || []) {
@@ -79,7 +81,7 @@
           add(`name-${day.dow}`, "hard", `${name} is a generic name. A session name should say what it trains, like "Upper body — strength".`);
         if (BROAD.test(String(day.name || ""))) {
           const byFamily = new Map();
-          for (const it of strength) { const p = lookup(it.exId)?.p; if (!p || REPEAT_OK.includes(p)) continue; const f = FAMILY(p); byFamily.set(f, [...(byFamily.get(f) || []), it.ex || it.exId]); }
+          for (const it of strength) { const p = lookup(it.exId)?.p; if (!p || REPEAT_OK.includes(p)) continue; const f = trained ? p : FAMILY(p); byFamily.set(f, [...(byFamily.get(f) || []), it.ex || it.exId]); }
           for (const [f, names] of byFamily) if (names.length > 1)
             add(`redundant-${day.dow}-${f}`, "hard", `${name} has ${names.length} ${FAMILY_NAME[f] || `${f} exercises`} (${list(names)}). One is enough; the time is better spent on a different movement.`);
         }
@@ -447,6 +449,21 @@
     }
     return out;
   }
+  // The whole program, phase against phase: copies of one workout, or a later phase that asks no more than the one before.
+  function programReview(blocks, cfg = {}) {
+    const out = [], all = working(blocks), lifts = d => d.items.filter(i => i.kind === "strength"), DAY = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
+    const key = d => lifts(d).map(i => i.exId).sort().join(), sum = (b, f) => b.days.flatMap(d => d.items).reduce((t, i) => t + (f(i) || 0), 0);
+    for (const [n, b] of all.entries()) {
+      const twins = b.days.filter((d, i) => lifts(d).length >= 3 && b.days.some((e, j) => j !== i && key(e) === key(d)));
+      if (twins.length) out.push({key: `same-${n}`, text: `Phase ${n + 1}: ${list(twins.map(d => DAY[d.dow]))} are the same workout. Repeat the one or two lifts they need to get good at and change the rest, so each day has its own job and the week covers more.`});
+      const was = all[n - 1]; if (!was) continue;
+      const sets = x => sum(x, i => i.kind === "strength" && Number(i.sets)), cardio = x => sum(x, i => i.kind === "cardio" && minutesOf(i.reps) * (Number(i.sets) || 1));
+      const plan = x => JSON.stringify(x.days.map(d => lifts(d).map(i => [i.exId, i.reps, i.load])));
+      if (sets(b) <= sets(was) && plan(b) === plan(was)) out.push({key: `flat-${n}`, text: `Phase ${n + 1} asks for no more than phase ${n}. Add a set where it counts, use a heavier rep range or a harder version.`});
+      if (["general", "fatloss", "conditioning", "consistency"].includes(cfg.goal) && cardio(was) > 0 && cardio(b) < cardio(was)) out.push({key: `cardio-${n}`, text: `Cardio drops from ${Math.round(cardio(was))} to ${Math.round(cardio(b))} minutes a week in phase ${n + 1}; for this goal it should hold or grow.`});
+    }
+    return out;
+  }
   /* What Coach should know about programming, kept short enough to send every time. Goal lines come from the person's goal. */
   const GOAL_DOSE = {
     strength: "Goal is strength: main lifts at about 80% of max or more (RPE 7–9, roughly 1–6 reps), 2–4 hard sets each, each main lift or its close variation about twice a week, 2–4 minutes of rest; accessories 6–12 reps for the muscles that limit those lifts.",
@@ -455,6 +472,19 @@
     conditioning: "Goal is endurance: mostly easy, conversational cardio, one or two hard sessions a week, small weekly increases, and two short full-body lifting days.",
     general: "Goal is general fitness: two or three full-body or upper/lower days covering squat, hinge, push, pull and core, plus regular moderate cardio.",
   };
+  // The part of the standard that depends on who it's for: training age, age, food and recovery.
+  function personLines({experience, about = {}} = {}) {
+    const a = about || {}, food = a.food || {}, sleep = Number(a.recoveryCheckIn?.sleepHours), out = [];
+    if (["new", "returning"].includes(experience)) out.push(`They are ${experience === "new" ? "new to lifting and may follow the plan without questioning it, so it has to be right" : "coming back after time off"}: a few stable, learnable lifts repeated every week so they get good at them, 1–3 sets, 2–4 reps short of failure, no max attempts or fancy set styles, and a plain rule for when to add weight. Later phases must add work or load; a beginner plan that never changes stops helping.`);
+    if (["advanced", "experienced", "competitive", "professional"].includes(experience)) out.push("They have trained for years and will spot a generic plan at once: specific main-lift work with clear intensity, back-off sets, variations picked for their own weak points and stalled lifts, enough weekly sets for the goal, and lighter weeks planned.");
+    if (a.age >= 60) out.push(`They are ${a.age}: keep real strength work for muscle and bone, add balance work two or three days a week, give a longer warm-up, favor stable versions, and add sets slowly.`);
+    if (a.age > 0 && a.age < 18) out.push(`They are ${a.age}: technique first, moderate loads, no max attempts.`);
+    if (food.averageCaloriesOnLoggedDays && food.daysLoggedOfLast14 >= 5 && food.targetCalories && food.averageCaloriesOnLoggedDays < food.targetCalories * 0.85 || a.goalWeightLb && a.weightLb && a.goalWeightLb < a.weightLb * 0.97)
+      out.push("They are eating low or losing weight: keep the loads heavy to hold muscle, stay at the lower end of weekly sets, and don't promise fast strength gains.");
+    if (food.averageProteinGOnLoggedDays && food.daysLoggedOfLast14 >= 5 && a.weightLb && food.averageProteinGOnLoggedDays < a.weightLb * 0.5) out.push(`Logged protein averages ${food.averageProteinGOnLoggedDays} g, low for the training they want: say so.`);
+    if (sleep > 0 && sleep < 6 || Number(a.recoveryCheckIn?.fatigueOf5) >= 4) out.push("Recovery is poor right now (short sleep or high fatigue): start with fewer hard sets and build.");
+    return out.length ? "\n" + out.join("\n") : "";
+  }
   function coachStandard(cfg = {}) {
     const goal = GOAL_DOSE[{powerlifting: "strength", bodybuilding: "muscle", consistency: "general"}[cfg.goal] || cfg.goal] || GOAL_DOSE.general;
     return `How you program (work like an experienced, certified strength coach, never fill slots): decide what the session or week is for, then give every exercise a job toward that goal that no other exercise there already does. Before choosing one, look at what the plan already has: a replacement is a new exercise for the same muscle and purpose, never one already in the plan unless they ask for it.
@@ -462,7 +492,8 @@ ${goal}
 Selection: start with one or two big lifts that suit their equipment and history, then cover angles the big lifts miss (for chest: a flat press, an incline press, then a fly, not three flat presses), then small muscles. Match rows and pulldowns to pressing. Balance knee and hip work. Swap out what stalled for months or hurt; keep what is progressing. Prefer lifts they can load in small steps and repeat well.
 Order and recovery: warm-up, main lift, second compound, isolation, then cardio. Leave about 48 hours before training a muscle hard again. Past roughly 11 hard sets for a muscle in one workout, move work to another day.
 Progress: give accessories a rep range (such as 8–12): the app raises the load once they reach the top of it with reps to spare. Change exercises when there's a reason, not every week. A lighter week helps when fatigue builds, about every 4 to 8 weeks for experienced lifters. Training to failure and fancy set styles are optional tools for time or variety, not magic.
-Fit the plan to the days and minutes they really train. Say in one or two sentences why the plan suits them.`;
+Fit the plan to the days and minutes they really train.${personLines(cfg)}
+Say in one or two sentences why the plan suits them, naming what about them shaped it.`;
   }
   /* The week in numbers, so Coach sees gaps and excess before changing anything. */
   function weekAtAGlance(block, lookup, estMinutes) {
@@ -478,7 +509,7 @@ Fit the plan to the days and minutes they really train. Say in one or two senten
     return Object.keys(MENU).filter(p => groups.has(p)).map(p => `${MENU[p]}: ${groups.get(p).slice(0, perGroup).join("; ")}`).join("\n");
   }
 
-  const api = {angleOf, review, coachReview, coachStandard, weekAtAGlance, exerciseMenu, programIssues, progressionNote, progressionSummary, AREA_GROUPS, score, explainItem, explainPlan, doseNote, splitCardio, minutesOf, isSteady, isInterval};
+  const api = {angleOf, review, coachReview, programReview, coachStandard, weekAtAGlance, exerciseMenu, programIssues, progressionNote, progressionSummary, AREA_GROUPS, score, explainItem, explainPlan, doseNote, splitCardio, minutesOf, isSteady, isInterval};
   if (typeof module === "object" && module.exports) module.exports = api;
   else root.RWBuilderQuality = api;
 }(typeof window !== "undefined" ? window : globalThis));

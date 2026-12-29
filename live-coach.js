@@ -76,6 +76,8 @@ const VOICE_TOKEN_LIMIT = 15900;
 const tokens = text => (String(text).match(/[A-Za-z]{1,8}|\d{1,3}|[^\sA-Za-z\d]{1,2}/g) || []).length;
 const VOICE_UNIFIED_TOOLS = (() => {
   const tools = JSON.parse(JSON.stringify(UNIFIED_REALTIME_TOOLS)), get = name => tools.find(t => t.name === name)?.parameters?.properties;
+  // By voice, agreement is their exact words in "agreed" (VOICE_CONTROL), so the typed-only "consent" choice is left out.
+  for (const t of tools) if (t.parameters?.properties?.consent) delete t.parameters.properties.consent;
   const create = get("beyondrep_plan_create");
   if (create?.days?.items?.properties?.items) create.days.items.properties.items = {type:"array", maxItems:16, items:{type:"object"}, description:"Exercises with the same fields as beyondrep_plan_edit items (exercise, kind, sets, reps, minutes, rest, load, weight, unit, note, group, tempo, setList, newExercise)."};
   if (create?.phases?.items) create.phases.items = {type:"object", description:"{name, weeks, days}"};

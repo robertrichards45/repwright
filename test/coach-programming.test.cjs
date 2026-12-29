@@ -72,9 +72,18 @@ test("live voice: every tool and structure, within the voice service's size limi
   for (const t of U.UNIFIED_REALTIME_TOOLS) assert.ok(names.includes(t.name), t.name);
   const edit = JSON.stringify(s.tools.find(t => t.name === "beyondrep_plan_edit"));
   for (const word of ["group", "tempo", "setList", "amrap", "section", "update"]) assert.ok(edit.includes(word), word);
-  for (const t of s.tools) { const full = U.UNIFIED_REALTIME_TOOLS.find(x => x.name === t.name); if (full) assert.deepEqual(Object.keys(t.parameters.properties), Object.keys(full.parameters.properties), t.name); }
+  for (const t of s.tools) { const full = U.UNIFIED_REALTIME_TOOLS.find(x => x.name === t.name); if (full) assert.deepEqual(Object.keys(t.parameters.properties), Object.keys(full.parameters.properties).filter(k => k !== "consent"), t.name); } // agreement by voice is their exact words in "agreed"
   const count = t => (t.match(/[A-Za-z]{1,8}|\d{1,3}|[^\sA-Za-z\d]{1,2}/g) || []).length;
   assert.ok(count(JSON.stringify(s.tools)) * 0.83 + count(s.instructions) < 16000, "instructions and tools stay under 16,384 tokens");
   assert.match(s.instructions, /GUIDE first line/); assert.match(s.instructions, /Shortened to fit/); assert.doesNotMatch(s.instructions, /LAST/); assert.doesNotMatch(s.instructions, /\u0000/);
   assert.match(s.instructions, /Go straight to the tool/); assert.equal(s.max_output_tokens, 4096);
+});
+
+test("a prescription written the way coaches write it is understood, not turned away", () => {
+  const A = require("../public/coach-actions.js"), lib = [{id:"dumbbell-split-squat", n:"Dumbbell split squat", m:"quads", p:"lunge"}, {id:"back-squat", n:"Back squat", m:"quads", p:"squat"}];
+  const reps = r => { const x = A.planCreate({name:"T", weeks:4, days:[{day:"Friday", name:"L", items:[{exercise:"Dumbbell split squat", sets:3, reps:r, rest:60}]}]}, lib, {}); return x.program?.blocks?.[0]?.days?.[0]?.items?.[0]?.reps ?? x.rejected?.[0] ?? x.invalid; };
+  for (const [said, kept] of [["8 each leg", "8 each side"], ["8-10 per side", "8–10 each side"], ["8/leg", "8 each side"], ["10 to 12", "10–12"], ["8 reps", "8"], ["30 seconds", "30 s"], ["30 sec each side", "30 s each side"], ["8–12", "8–12"], ["5 min", "5 min"]])
+    assert.strictEqual(reps(said), kept, said);
+  for (const bad of ["lots", "8 – 10 – 12"]) assert.match(String(reps(bad)), /sets/, bad);
+  assert.match(reps("AMRAP"), /setTargets/);
 });

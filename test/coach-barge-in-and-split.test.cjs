@@ -48,7 +48,7 @@ function promptHarness({memory="", sessions=[], active=null}={}){
     coachChangeHistory:()=> "Changes on record: leg press (saved)",coachStatedTargets:()=> "",coachHistoricalEvidence:()=> "Historical evidence "+ "x".repeat(3500),
     coachForceChangeProtocol:false,COACH_RECENT_SESSION_LIMIT:5,COACH_APPLY_FOLLOWUP:{test:()=>false},
     coachRecentPlanTalk:()=>true,exOf:()=>null,trainingProfile:()=>({equipment:["lp"]}),coachKnownExercises:()=>library,allowed:()=>true,premiumBridge:null,
-    coachMovedDaysLine:()=>"",coachMealsLine:()=>""
+    coachMovedDaysLine:()=>"",coachMealsLine:()=>"",coachTrainerFacts:()=>({}),coachHurtLifts:()=>new Map()
   });
   const protocolStart=app.includes("function coachExerciseMenu(")?app.indexOf("function coachExerciseMenu("):app.indexOf("function coachChangeProtocol(");
   vm.runInContext(app.slice(protocolStart,app.indexOf("// A small, always-present picture")),ctx);

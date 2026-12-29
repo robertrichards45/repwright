@@ -13,7 +13,7 @@ test('review pauses an ordered edit batch and a failed edit stops dependent chan
  coachRunToolAction:async()=>{calls++;if(calls===1){pending=true;return {ok:true,pending:true}}return false},
  // Queue state the release's runner reads (no save in progress, nothing expired).
  coachWriteReconciling:()=>false,coachQueueExpired:()=>false,coachWriteOwner:null,coachRequestLog:null,coachChangeBusy:false,
- persistCoachToolQueue(){},coachFinishRequest(){},noteIncident(){},COACH_STEP_LABELS:{},coachQueueExpiryNotice:'',coachTalk:()=>[],coachSameCall:()=>false,coachAgreed:()=>false,
+ persistCoachToolQueue(){},coachFinishRequest(){},noteIncident(){},COACH_STEP_LABELS:{},coachQueueExpiryNotice:'',coachTalk:()=>[],coachSameCall:()=>false,coachAgreed:()=>false,coachWithConsent:c=>c,coachChangeHandlers:new Map(),COACH_PLAN_TOOLS:new Set(['plan_edit']),
  COACH_TOOL_NAMES:new Set(['plan_edit'])};
  bind('coachRunToolNext',ctx);
  await bind('coachRunToolActions',ctx)([{tool:'batch',calls:Array.from({length:3},()=>({tool:'plan_edit'}))}]);
