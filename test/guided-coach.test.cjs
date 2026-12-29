@@ -915,7 +915,7 @@ test("a saved set feedback receipt keeps the selected AI voice without sending t
   const failed=await run({failed:true,cached:true});
   assert.match(failed.status,/Couldn’t save your feedback/);
   assert.equal(failed.after.length,1);
-  assert.equal(failed.after[0].text,"Check Train to confirm your feedback.");
+  assert.equal(failed.after[0].text,"Check Plan to confirm your feedback.");
   assert.equal(failed.after[0].cacheOnly,true);
   assert.deepEqual(failed.clips,[]);
   const bundled=await run({bundle:true,cached:true});
@@ -924,7 +924,7 @@ test("a saved set feedback receipt keeps the selected AI voice without sending t
   assert.deepEqual(bundled.clips,[]);
   assert.deepEqual(bundled.incidents,["voice"]);
   const uncertainBundle=await run({bundle:true,cached:true,unverified:true});
-  assert.match(uncertainBundle.status,/couldn’t verify whether that set feedback saved.*Check.*Train.*voice cutoff/i);
+  assert.match(uncertainBundle.status,/couldn’t verify whether that set feedback saved.*Check.*Plan.*voice cutoff/i);
   assert.doesNotMatch(uncertainBundle.status,/wasn’t saved|retry it/i);
   assert.deepEqual(uncertainBundle.incidents,["voice"]);
 });
@@ -2100,7 +2100,7 @@ test("remove from this workout resolves one untouched exact exercise without mut
   assert.equal(JSON.stringify(workout),before);
 });
 
-test("Guided remove writer requires the exact visible review and verifies durable readback before updating Train",async()=>{
+test("Guided remove writer requires the exact visible review and verifies durable readback before updating Plan",async()=>{
   const source=readFileSync(require.resolve("../public/app.js"),"utf8");
   const start=source.indexOf("async function dispatchGuidedAction(action)");
   const end=source.indexOf("  const workout=ACTIVE, ordinaryNext=nextOpenSet();",start);

@@ -488,7 +488,7 @@ async def named_earlier_set_shortcut(browser, *, mode="saved"):
                 assert await page.locator(".toast").get_by_role("button",name="Undo").count()==0
                 assert await page.evaluate("()=>correctionWrites")==2
             elif mode=="undo-unverified":
-                await expect(status).to_have_text("I couldn’t verify whether the correction was undone. Check Train.")
+                await expect(status).to_have_text("I couldn’t verify whether the correction was undone. Check Plan.")
                 assert await read()==before and await page.evaluate("()=>correctionWrites")==2
                 assert await page.locator(".toast").get_by_role("button",name="Undo").count()==0
                 assert not await page.evaluate("()=>correctionSpeech.some(t=>t.includes('correction was undone'))")
@@ -1436,7 +1436,7 @@ async def paired_cardio_metrics(browser, *, voice_cue=None):
         results=page.locator("#chat .msg.a")
         n=await results.count()
         await typed_confirm.last.click()
-        await expect(results.nth(n)).to_contain_text(re.compile(r"(?:couldn’t (?:be saved|verify)|Nothing (?:was )?(?:changed|saved|logged)|workout changed|Check Train)",re.I))
+        await expect(results.nth(n)).to_contain_text(re.compile(r"(?:couldn’t (?:be saved|verify)|Nothing (?:was )?(?:changed|saved|logged)|workout changed|Check Plan)",re.I))
         assert await read()==before and not paid
 
     for mode, phrase, distance, meaning in [
@@ -4456,7 +4456,7 @@ async def voiced_timed_hold_review(browser, *, mute_word=None):
     await page.evaluate("()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)))")
     await page.goto(BASE+"/#train")
     await page.evaluate("()=>window.releaseTimedApproval()")
-    await expect(status).to_contain_text("Check Train before trying again.")
+    await expect(status).to_contain_text("Check Plan before trying again.")
     assert await read()==baseline
 
     await page.clock.set_fixed_time("2026-12-07T12:00:34Z")
@@ -4585,7 +4585,7 @@ async def numbered_set_once_rest(browser,*,spoken=False,incomplete_flow=None,ret
             await native_reply(confirmation,"confirm")
             if plain_save_failure!="unchanged":
                 await expect(status).to_contain_text("I couldn’t verify the set save")
-                await expect(status).to_contain_text("Check Train before logging it again")
+                await expect(status).to_contain_text("Check Plan before logging it again")
             else:
                 await expect(status).to_contain_text("The set wasn’t saved")
                 await expect(status).to_contain_text("Start a fresh check-in")
@@ -5825,7 +5825,7 @@ async def main():
         await page.get_by_role("button",name="Start guided workout",exact=True).click()
         timed_snapshot=lambda:page.evaluate("()=>Promise.all([RWDB.get('kv','active'),RWDB.all('sessions')])")
         before_timed=await timed_snapshot()
-        refusal="This set is timed. Enter the actual seconds in Train. Nothing was logged."
+        refusal="This set is timed. Enter the actual seconds in Plan. Nothing was logged."
         await dictate("I did 8 reps bodyweight")
         await expect(status).to_have_text(refusal)
         await expect(guide_confirm).to_have_count(0)

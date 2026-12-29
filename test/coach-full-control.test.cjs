@@ -141,8 +141,10 @@ test("plan create: the executor saves, verifies, starts when asked, and Undo res
   const app = fs.readFileSync(path.join(root, "public/app.js"), "utf8");
   const exec = app.slice(app.indexOf("async function coachPlanCreateTool("), app.indexOf("// ---- one path for a new program"));
   assert.match(exec, /await saveProgram\(program, true\)/);
-  assert.match(exec, /await activateProgram\(program\.id, startDate\)/);
-  assert.match(exec, /if \(ACTIVE && startDate\)/, "never switches plans mid-workout");
+  // The plan starts only when it was asked to and the athlete didn't choose "Save, keep <current plan>" on the card.
+  assert.match(exec, /const start = choice\.keep \? null : startDate;/);
+  assert.match(exec, /await activateProgram\(program\.id, start\)/);
+  assert.match(exec, /if \(ACTIVE && start\)/, "never switches plans mid-workout");
   assert.match(exec, /undo:\{type:"coachPlanCreate", id:program\.id, prevId, prevStart/);
   const undo = app.slice(app.indexOf("  async coachPlanCreate(u) {"), app.indexOf("  async coachPlanCreate(u) {") + 900);
   assert.match(undo, /activateProgram\(u\.prevId, u\.prevStart\)/);
