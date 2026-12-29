@@ -952,9 +952,10 @@ details.plan-locks[open]>summary{color:inherit}
 #view .card.train-overview .row.train-secondary{margin-top:8px;padding-top:8px;border-top:1px solid light-dark(#e3e6ea,#2a2e34);justify-content:flex-start;gap:4px}
 #view .card.train-overview .row.train-secondary > .btn.btn{flex:0 0 auto;width:auto;border-color:transparent;background:transparent;min-height:44px}
 #view .card.train-overview .row.train-secondary > [data-act="cancelW"]{margin-left:auto;color:light-dark(#b3261e,#ff6b6b)}
-/* Fitness profile: the long form keeps its Save button in reach while you scroll (above the tab bar). */
-#view .row.profile-save{position:sticky;bottom:calc(var(--tabbar-h,72px) + env(safe-area-inset-bottom,0px) + 10px);z-index:6;
-  padding:10px 0 0;background:linear-gradient(to top,light-dark(#f4f5f7,#0b0c0e) 70%,transparent)}
+/* Fitness profile: Save stays in reach in the pinned section bar at the top, and once more at the end of the form.
+   It no longer floats over the form, where it covered what was underneath (owner, 2026-12-29). */
+#view .row.profile-save{padding:10px 0 0}
+.profile-jump .profile-jump-save{flex:0 0 auto;margin-left:auto;position:sticky;right:0}
 #view .nowrap{white-space:nowrap}
 /* Check-in sheets: chip group headings match the form labels below them (2026-12-22 premium pass). */
 html body .sheet .stack:has(>b.small+.chips)>b.small{font:600 calc(13px * var(--ts,1))/1.3 "Inter",system-ui,sans-serif;letter-spacing:.01em;text-transform:none;color:light-dark(#3a3f46,#b4bac2)}
