@@ -12634,13 +12634,14 @@ async function startStandaloneWorkout(tplOrCustom) {
   if (S.settings.readinessCheckIn !== false) return readinessCheckIn(draft, { commit });
   return commit(null);
 }
-async function addLibraryWorkoutToActiveProgram(tplOrCustom) {
+async function addLibraryWorkoutToActiveProgram(tplOrCustom, {dow = null} = {}) {
   const WL = window.RWWorkoutLibrary;
   const p = prog();
   if (!WL || !tplOrCustom) return { ok: false, error: "Workout not found." };
   if (!p) return { ok: false, error: "No active program to add this workout to. Start or create a program first." };
-  const added = WL.addWorkoutToProgram(p, tplOrCustom);
+  const added = WL.addWorkoutToProgram(p, tplOrCustom, dow == null ? {} : {dow});
   if (!added?.program) return { ok: false, error: "Could not add workout to your active program." };
+  if (dow != null && Number(added.dow) !== Number(dow)) return { ok: false, error: "Could not put the workout on that day." };
   PROGS[p.id] = added.program;
   await saveProgram(added.program);
   if (typeof pushWatchSummary === "function") { lastWatchSummary = ""; pushWatchSummary(); }
@@ -23429,14 +23430,24 @@ async function coachExecuteUnifiedTool(name, rawArgs = {}) {
         if (!matches.length) return { ok: false, saved: false, text: `Couldn't find library workout "${c.reason}".` };
         if (matches.length > 1) return { ok: false, saved: false, needsInput: true, text: `"${c.reason}" matches ${matches.slice(0, 5).map(w => w.name).join(", ")}. Which one?` };
         const libW = matches[0];
+        // A named weekday is used, and checked in the saved plan (Codex P2 on #1303).
+        let dow = null;
+        if (c.day) {
+          const want = String(c.day).trim().toLowerCase();
+          dow = DOWL.findIndex(d => d.toLowerCase() === want || d.slice(0, 3).toLowerCase() === want.slice(0, 3));
+          if (dow < 0) return { ok: false, saved: false, text: `"${c.day}" isn't a weekday. Nothing changed.` };
+          const taken = (pNow.blocks?.[0]?.days || []).find(d => Number(d.dow) === dow);
+          if (taken) return { ok: false, saved: false, text: `${DOWL[dow]} already has ${taken.name || "a workout"} in "${pNow.name}". Ask to replace or move it, or choose another day. Nothing changed.` };
+        }
         if (typeof addLibraryWorkoutToActiveProgram === "function") {
-          const added = await addLibraryWorkoutToActiveProgram(libW, c.day);
+          const added = await addLibraryWorkoutToActiveProgram(libW, { dow });
           const storedP = await RWDB.get("programs", pNow.id).catch(() => null);
-          if (added && storedP) {
+          const onDay = storedP?.blocks?.[0]?.days?.find(d => Number(d.dow) === Number(added?.dow));
+          if (added?.ok && storedP && onDay && (dow == null || Number(added.dow) === dow)) {
             PROGS[pNow.id] = storedP;
             render();
             if (typeof pushWatchSummary === "function") { lastWatchSummary = ""; pushWatchSummary(); }
-            return { ok: true, saved: true, verified: true, text: `Added "${libW.name}" to "${pNow.name}".` };
+            return { ok: true, saved: true, verified: true, text: `Added "${libW.name}" to "${pNow.name}" on ${DOWL[Number(added.dow) % 7] || "a free day"}.` };
           }
           return { ok: false, saved: false, reason: "unverified", text: `Couldn't verify adding "${libW.name}" to "${pNow.name}".` };
         }
@@ -23906,42 +23917,23 @@ async function coachExecuteUnifiedTool(name, rawArgs = {}) {
       };
     }
     if (c.action === "reminder_status" || c.action === "reminder_set" || c.action === "reminder_skip") {
-      if (!window.RWBody) return { ok: false, saved: false, text: "Body reminders are unavailable on this device." };
-      const curRem = await RWDB.get("kv", "bodyReminder").catch(() => null) || (typeof bodyReminder !== "undefined" ? bodyReminder : null) || {};
-      if (c.action === "reminder_status") {
-        return {
-          ok: true, saved: false, data: curRem,
-          text: curRem.enabled ? `Body weigh-in reminder: on (every ${curRem.cadenceDays || 7} day(s)${curRem.windowStart ? `, ${curRem.windowStart}–${curRem.windowEnd || "20:00"}` : ""}).` : "Body weigh-in reminder is off.",
-        };
-      }
-      const nextRem = c.action === "reminder_skip"
-        ? { ...curRem, skippedDate: typeof ymd === "function" ? ymd() : new Date().toISOString().slice(0, 10), updatedAt: Date.now() }
-        : {
-            ...curRem,
-            ...(c.enabled !== undefined ? { enabled: c.enabled } : { enabled: true }),
-            ...(c.cadenceDays !== undefined ? { cadenceDays: c.cadenceDays } : {}),
-            ...(c.weekday !== undefined ? { weekday: c.weekday } : {}),
-            ...(c.windowStart ? { windowStart: c.windowStart } : {}),
-            ...(c.windowEnd ? { windowEnd: c.windowEnd } : {}),
-            updatedAt: Date.now(),
-          };
-      const expectedRem = JSON.stringify(curRem);
-      const okWrite = typeof RWDB.compareAndPutBodyReminder === "function"
-        ? await RWDB.compareAndPutBodyReminder(expectedRem, nextRem).catch(() => false)
-        : (await RWDB.put("kv", "bodyReminder", nextRem).then(() => true, () => false));
-      if (!okWrite) return { ok: false, saved: false, stale: true, text: "Body reminder changed elsewhere. Try again." };
-      const storedRem = await RWDB.get("kv", "bodyReminder").catch(() => null);
-      if (!storedRem || JSON.stringify(storedRem) !== JSON.stringify(nextRem)) {
-        return { ok: false, saved: false, reason: "unverified", text: "Couldn't verify body weigh-in reminder in storage." };
-      }
-      if (typeof bodyReminder !== "undefined") bodyReminder = storedRem;
+      // The measurement check-in on Today, through the same RWBody contract as the Body screen (Codex P1 on #1303).
+      if (!window.RWBody?.reminderChange) return { ok: false, saved: false, text: "Measurement check-ins are unavailable on this device." };
+      const today = ymd(), local = (await RWDB.get("kv", "bodyReminder").catch(() => undefined)) ?? null;
+      const state = v => RWBody.reminderState(v, today, S.body) || null;
+      const describe = st => st ? `every ${st.days} days${st.due ? ", due now" : st.when ? `, next ${st.when}` : ""}` : "off";
+      if (c.action === "reminder_status") { const st = state(local); return { ok: true, saved: false, data: st, text: `Measurement check-in: ${describe(st)}.` }; }
+      let next;
+      try { next = RWBody.reminderChange(local, today, S.body, c.action === "reminder_skip" ? { skip: true } : { days: c.enabled === false ? 0 : (c.cadenceDays ?? 7) }); }
+      catch (error) { return { ok: false, saved: false, text: `${error?.message || "That check-in change isn't allowed."} Nothing changed.` }; }
+      if (JSON.stringify(next) === JSON.stringify(local)) return { ok: true, saved: false, text: `Measurement check-in is already ${describe(state(local))}.` };
+      if (!await RWDB.compareAndPutBodyReminder(JSON.stringify(local), next).catch(() => false)) return { ok: false, saved: false, stale: true, text: "Check-in settings changed elsewhere. Nothing changed; try again." };
+      const stored = (await RWDB.get("kv", "bodyReminder").catch(() => undefined)) ?? null, st = state(stored);
+      const wanted = c.action === "reminder_skip" ? !st?.due : c.enabled === false ? !st : st?.days === (c.cadenceDays ?? 7);
+      if (JSON.stringify(stored) !== JSON.stringify(next) || !wanted) return { ok: false, saved: false, reason: "unverified", text: "Couldn't confirm the check-in change in storage. Check Body." };
+      bodyReminder = stored;
       render();
-      return {
-        ok: true, saved: true, verified: true,
-        text: c.action === "reminder_skip"
-          ? "Skipped today's body weigh-in reminder."
-          : `Saved body weigh-in reminder (${storedRem.enabled ? `on, every ${storedRem.cadenceDays || 7} day(s)` : "off"}).`,
-      };
+      return { ok: true, saved: true, verified: true, text: c.action === "reminder_skip" ? "Skipped this measurement check-in. No measurements were added." : `Measurement check-in: ${describe(st)}.` };
     }
     if (c.action === "recovery_checkin") {
       const prev = S?.recoveryCheckIn ? JSON.parse(JSON.stringify(S.recoveryCheckIn)) : null;
@@ -24693,59 +24685,66 @@ async function coachExecuteUnifiedTool(name, rawArgs = {}) {
       return { ...result, partial: true, notChanged: left, text: `${result.text}${note}` };
     };
     if (c.fitnessTest) {
-      const FT = window.RWFitnessTests;
-      const ft = c.fitnessTest;
-      const st = await RWDB.get("kv", "fitnessTests").catch(() => null) || { tests: [], results: [], goals: {} };
-      const allTests = Array.isArray(st.tests) ? st.tests : [];
-      const findTest = () => {
-        const q = String(ft.testId || ft.name || "").trim().toLowerCase();
-        return allTests.find(t => String(t?.spec?.id || t?.id || "").toLowerCase() === q || String(t?.spec?.name || t?.name || "").toLowerCase() === q)
-          || allTests.find(t => String(t?.spec?.name || t?.name || "").toLowerCase().includes(q));
-      };
-      if (ft.action === "list") {
-        const res = Array.isArray(st.results) ? st.results : [];
-        return onlyThis("fitnessTest", {
-          ok: true, saved: false, data: { tests: allTests.map(t => ({ id: t?.spec?.id || t?.id, name: t?.spec?.name || t?.name })), results: res.slice(-20), goals: st.goals || {} },
-          text: `Fitness tests: ${allTests.length} defined, ${res.length} recorded attempt(s).`,
-        });
-      }
-      const saveFT = async (nextSt, verifyFn, msg) => {
-        const expectedFt = JSON.stringify(st);
-        const okW = typeof RWDB.compareAndPutFitnessTests === "function"
-          ? await RWDB.compareAndPutFitnessTests(expectedFt, nextSt).catch(() => false)
-          : (await RWDB.put("kv", "fitnessTests", nextSt).then(() => true, () => false));
-        if (!okW) return { ok: false, saved: false, stale: true, text: "Fitness tests changed elsewhere. Try again." };
-        const storedFt = await RWDB.get("kv", "fitnessTests").catch(() => null);
-        if (!storedFt || !verifyFn(storedFt)) return { ok: false, saved: false, reason: "unverified", text: "Couldn't verify fitness test update in storage." };
-        if (typeof fitnessTests !== "undefined") fitnessTests = storedFt;
-        render();
+      // Through RWFitnessTests' own contract (versioned rules with fingerprints, protocol-confirmed attempts, goals by
+      // fingerprint), like the Fitness tests screen (Codex P2 on #1303).
+      const FT = window.RWFitnessTests, ft = c.fitnessTest, today = ymd();
+      if (!FT?.validateState || !globalThis.crypto?.subtle) return onlyThis("fitnessTest", { ok: false, saved: false, text: "Fitness tests are unavailable on this device." });
+      const digest = async v => { const b = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(v)); return [...new Uint8Array(b)].map(x => x.toString(16).padStart(2, "0")).join(""); };
+      // The raw stored value, undefined when nothing is saved yet: the store compares JSON.stringify of exactly this,
+      // as the Fitness tests screen does.
+      const raw = await RWDB.get("kv", "fitnessTests").catch(() => undefined);
+      let st;
+      try { st = await FT.validateState(raw, digest); } catch { return onlyThis("fitnessTest", { ok: false, saved: false, text: "Your fitness test history couldn't be checked, so nothing changed. Open Fitness tests." }); }
+      const latest = new Map(); for (const t of st.tests) latest.set(t.spec.id, t);
+      const tests = [...latest.values()], lower = v => String(v || "").trim().toLowerCase();
+      const find = () => { const q = lower(ft.testId || ft.name); const exact = tests.filter(t => lower(t.spec.id) === q || lower(t.spec.label) === q); return exact.length ? exact : tests.filter(t => lower(t.spec.label).includes(q)); };
+      const save = async (next, check, msg) => {
+        if (!await RWDB.compareAndPutFitnessTests(JSON.stringify(raw), next).catch(() => false)) return { ok: false, saved: false, stale: true, text: "Fitness tests changed elsewhere. Nothing changed; try again." };
+        let back; try { back = await FT.validateState(await RWDB.get("kv", "fitnessTests"), digest); } catch { back = null; }
+        if (!back || !check(back)) return { ok: false, saved: false, reason: "unverified", text: "Couldn't confirm the fitness test change in storage. Check Fitness tests." };
+        if (["fitnesstests", "today"].includes(route())) render();
         return { ok: true, saved: true, verified: true, text: msg };
       };
-      if (ft.action === "create") {
-        const newId = `ft_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 5)}`;
-        const spec = { id: newId, name: ft.name, metric: ft.metric || "score", unit: ft.unit || "reps", higherIsBetter: ft.higherIsBetter !== false, custom: true };
-        const nextSt = FT?.addVersion ? FT.addVersion(st, spec) : { ...st, tests: [...allTests, { spec, createdAt: Date.now() }] };
-        return onlyThis("fitnessTest", await saveFT(nextSt, s => (s.tests || []).some(t => (t?.spec?.id || t?.id) === newId || (t?.spec?.name || t?.name) === ft.name), `Created custom fitness test "${ft.name}".`));
+      if (ft.action === "list") {
+        return onlyThis("fitnessTest", { ok: true, saved: false,
+          data: { tests: tests.map(t => ({ id: t.spec.id, name: t.spec.label, events: t.spec.events.map(e => `${e.label} (${e.unit}, ${e.direction} ${e.minimum})`), attempts: st.results.filter(r => r.testId === t.spec.id).length })), goals: (st.goals || []).length },
+          text: tests.length ? `Fitness tests: ${tests.map(t => t.spec.label).join(", ")}; ${st.results.length} recorded attempt(s).` : "No fitness tests yet." });
       }
-      const matchT = findTest();
-      const targetTestId = matchT?.spec?.id || matchT?.id || ft.testId || ft.name;
+      if (ft.action === "create") {
+        // One measured event; the athlete's own words are its protocol. Points tables are set up on the Fitness tests screen.
+        const unitOf = { reps: "rep", rep: "rep", seconds: "s", s: "s", minutes: "min", min: "min", meters: "m", m: "m", km: "km", miles: "mi", mi: "mi", feet: "ft", ft: "ft", kg: "kg", lb: "lb", lbs: "lb", pounds: "lb", pass: "bool", bool: "bool" };
+        const unit = unitOf[lower(ft.unit || "reps")];
+        if (!unit) return onlyThis("fitnessTest", { ok: false, saved: false, text: `Unit must be one of reps, seconds, minutes, meters, km, miles, feet, kg, lb or pass. Nothing changed.` });
+        const id = "t" + Date.now().toString(36), min = Number(ft.targetValue ?? 0);
+        let next;
+        try { next = await FT.addVersion(raw, { id, version: "1", label: ft.name, origin: "custom", confirmed: true, mode: "pass-fail",
+          events: [{ id: "e1", label: ft.metric || ft.name, protocol: ft.notes || `${ft.name}, as the athlete described it to Coach.`, unit, direction: ft.higherIsBetter === false ? "at-most" : "at-least", minimum: unit === "rep" ? Math.round(min) : min }] }, digest); }
+        catch (error) { return onlyThis("fitnessTest", { ok: false, saved: false, text: `${error?.message || "That test couldn't be set up."} Nothing changed.` }); }
+        return onlyThis("fitnessTest", await save(next, s => s.tests.some(t => t.spec.id === id), `Created the fitness test "${ft.name}" (${unit}${ft.targetValue != null ? `, target ${ft.targetValue}` : ""}).`));
+      }
+      const found = find();
+      if (!found.length) return onlyThis("fitnessTest", { ok: false, saved: false, text: `There's no fitness test called "${ft.testId || ft.name}". Tests: ${tests.map(t => t.spec.label).join(", ") || "none"}.` });
+      if (found.length > 1) return onlyThis("fitnessTest", { ok: false, saved: false, needsInput: true, text: `"${ft.testId || ft.name}" matches ${found.map(t => t.spec.label).join(", ")}. Which one? Nothing changed.` });
+      const test = found[0];
       if (ft.action === "log") {
-        const recId = `ftr_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 5)}`;
-        const date = ft.date || (typeof ymd === "function" ? ymd() : new Date().toISOString().slice(0, 10));
-        const entry = { id: recId, testId: targetTestId, date, readings: { [ft.metric || matchT?.spec?.metric || "value"]: ft.value }, notes: ft.notes || "", createdAt: Date.now() };
-        const nextSt = FT?.addResult ? FT.addResult(st, entry) : { ...st, results: [...(st.results || []), entry] };
-        return onlyThis("fitnessTest", await saveFT(nextSt, s => (s.results || []).some(r => r?.id === recId || (r?.testId === targetTestId && r?.date === date)), `Logged fitness test attempt for ${matchT?.spec?.name || targetTestId}: ${ft.value}${ft.unit ? ` ${ft.unit}` : ""}.`));
+        const event = test.spec.events.find(e => lower(e.label) === lower(ft.metric)) || (test.spec.events.length === 1 ? test.spec.events[0] : null);
+        if (!event) return onlyThis("fitnessTest", { ok: false, saved: false, needsInput: true, text: `${test.spec.label} has ${test.spec.events.map(e => e.label).join(", ")}. Which one was this? Nothing changed.` });
+        const resultId = "r" + Date.now().toString(36), date = ft.date || today;
+        let next;
+        try { next = FT.addResult(st, test, { id: resultId, date, today, confirmed: true, readings: { [event.id]: { value: event.unit === "bool" ? (ft.value ? 1 : 0) : ft.value, unit: event.unit } } }); }
+        catch (error) { return onlyThis("fitnessTest", { ok: false, saved: false, text: `${error?.message || "That attempt couldn't be logged."} Nothing changed.` }); }
+        return onlyThis("fitnessTest", await save(next, s => s.results.some(r => r.id === resultId), `Logged ${test.spec.label}: ${ft.value} ${event.unit} on ${date}.`));
       }
       if (ft.action === "set_goal") {
-        const goalObj = { testId: targetTestId, targetValue: ft.targetValue, targetDate: ft.targetDate || null, showOnToday: ft.showOnToday !== false, updatedAt: Date.now() };
-        const nextSt = FT?.saveGoal ? FT.saveGoal(st, targetTestId, goalObj) : { ...st, goals: { ...(st.goals || {}), [targetTestId]: goalObj } };
-        return onlyThis("fitnessTest", await saveFT(nextSt, s => Boolean(s.goals?.[targetTestId]), `Saved fitness test goal for ${matchT?.spec?.name || targetTestId}: ${ft.targetValue}.`));
+        const goal = test.spec.mode === "points" && ft.targetValue != null ? { kind: "points", points: ft.targetValue } : { kind: "pass" };
+        let next;
+        try { next = FT.saveGoal(st, test, { goal, testDate: ft.targetDate || null, savedOn: today, ...(ft.showOnToday && ft.targetDate ? { showOnToday: true } : {}) }); }
+        catch (error) { return onlyThis("fitnessTest", { ok: false, saved: false, text: `${error?.message || "That goal couldn't be saved."} Nothing changed.` }); }
+        return onlyThis("fitnessTest", await save(next, s => (s.goals || []).some(g => g.fingerprint === test.fingerprint), `Saved a goal for ${test.spec.label}${ft.targetDate ? ` by ${ft.targetDate}` : ""}.`));
       }
       if (ft.action === "remove_goal") {
-        const goalsCopy = { ...(st.goals || {}) };
-        delete goalsCopy[targetTestId];
-        const nextSt = FT?.removeGoal ? FT.removeGoal(st, targetTestId) : { ...st, goals: goalsCopy };
-        return onlyThis("fitnessTest", await saveFT(nextSt, s => !s.goals?.[targetTestId], `Removed fitness test goal for ${matchT?.spec?.name || targetTestId}.`));
+        if (!(st.goals || []).some(g => g.fingerprint === test.fingerprint)) return onlyThis("fitnessTest", { ok: true, saved: false, text: `${test.spec.label} has no goal set.` });
+        return onlyThis("fitnessTest", await save(FT.removeGoal(st, test.fingerprint), s => !(s.goals || []).some(g => g.fingerprint === test.fingerprint), `Removed the goal for ${test.spec.label}.`));
       }
     }
     if (c.exerciseNote) {
@@ -25399,11 +25398,14 @@ async function coachExecuteUnifiedTool(name, rawArgs = {}) {
         catch { curSet = { ...RWWorkoutReminders.defaults }; }
         let nextPresets;
         try {
-          const existing = RWWorkoutReminders.findPreset ? RWWorkoutReminders.findPreset(curPresets, c.presetName) : list.find(p => p.name.toLowerCase() === c.presetName.toLowerCase());
-          nextPresets = existing && RWWorkoutReminders.replacePreset
-            ? RWWorkoutReminders.replacePreset(curPresets, existing.id, curSet, c.presetName)
+          // Presets are identified by their saved name (Codex P2 on #1303).
+          const existing = list.find(p => p.name.toLowerCase() === c.presetName.toLowerCase());
+          if (existing && JSON.stringify(existing.schedule) === JSON.stringify(RWWorkoutReminders.presets({ presets: [{ name: existing.name, schedule: curSet }] })[0]?.schedule))
+            return { ok: true, saved: false, text: `The preset "${existing.name}" already matches your current reminder schedule.` };
+          nextPresets = existing
+            ? RWWorkoutReminders.replacePreset(curPresets, existing.name, curSet)
             : RWWorkoutReminders.savePreset(curPresets, c.presetName, curSet);
-        } catch (err) { return { ok: false, saved: false, text: err?.message || "Couldn't save reminder preset." }; }
+        } catch (err) { return { ok: false, saved: false, text: `${err?.message || "Couldn't save reminder preset."} Nothing changed.` }; }
         const okW = typeof RWDB.compareAndPutWorkoutReminderPresets === "function"
           ? await RWDB.compareAndPutWorkoutReminderPresets(JSON.stringify(curPresets ?? null), nextPresets)
           : (await RWDB.put("kv", "workoutReminderPresets", nextPresets), true);
@@ -25414,13 +25416,14 @@ async function coachExecuteUnifiedTool(name, rawArgs = {}) {
         render();
         return { ok: true, saved: true, verified: true, text: `Saved reminder preset "${c.presetName}".` };
       }
-      const matchP = (RWWorkoutReminders.findPreset ? RWWorkoutReminders.findPreset(curPresets, c.presetName) : null)
-        || list.find(p => p.name.toLowerCase() === c.presetName.toLowerCase())
-        || list.find(p => p.name.toLowerCase().includes(c.presetName.toLowerCase()));
-      if (!matchP) return { ok: false, saved: false, text: `Couldn't find reminder preset "${c.presetName}".` };
+      const exactP = list.filter(p => p.name.toLowerCase() === c.presetName.toLowerCase());
+      const matches = exactP.length ? exactP : list.filter(p => p.name.toLowerCase().includes(c.presetName.toLowerCase()));
+      if (!matches.length) return { ok: false, saved: false, text: `There's no saved reminder schedule called "${c.presetName}". Saved: ${list.map(p => p.name).join(", ") || "none"}.` };
+      if (matches.length > 1) return { ok: false, saved: false, needsInput: true, text: `"${c.presetName}" matches ${matches.map(p => p.name).join(", ")}. Which one? Nothing changed.` };
+      const matchP = matches[0];
       if (c.action === "delete_preset") {
         let nextPresets;
-        try { nextPresets = RWWorkoutReminders.removePreset(curPresets, matchP.id); }
+        try { nextPresets = RWWorkoutReminders.removePreset(curPresets, matchP.name); }
         catch (err) { return { ok: false, saved: false, text: err?.message || "Couldn't delete reminder preset." }; }
         const okW = typeof RWDB.compareAndPutWorkoutReminderPresets === "function"
           ? await RWDB.compareAndPutWorkoutReminderPresets(JSON.stringify(curPresets ?? null), nextPresets)
@@ -25558,79 +25561,45 @@ async function coachExecuteUnifiedTool(name, rawArgs = {}) {
       return reviewed(`Prepared today's equipment options (${c.equipment.join(", ")}).`);
     }
     if (["create", "update", "delete", "remove_equipment_limit"].includes(c.action)) {
+      // Saved gyms through RWNamedGyms' contract: an array of {id, label, equipment, loadLimits, maxLoads}, saved with the
+      // app's known equipment like the gym screens (Codex P2 on #1303).
       const NG = window.RWNamedGyms;
-      const curState = await RWDB.get("kv", "gymProfiles").catch(() => null) || (typeof gymProfiles !== "undefined" ? gymProfiles : null) || { profiles: [] };
-      const expectedStr = JSON.stringify(curState ?? null);
-      const saveGyms = async (nextState, msg) => {
-        const okW = typeof RWDB.compareAndPutGymProfiles === "function"
-          ? await RWDB.compareAndPutGymProfiles(expectedStr, nextState)
-          : (await RWDB.put("kv", "gymProfiles", nextState), true);
-        if (!okW) return { ok: false, saved: false, stale: true, text: "Gym profiles changed elsewhere. Try again." };
-        const storedG = await RWDB.get("kv", "gymProfiles").catch(() => null);
-        if (JSON.stringify(storedG ?? null) !== JSON.stringify(nextState ?? null)) {
-          return { ok: false, saved: false, reason: "unverified", text: "Couldn't verify gym profile update in storage." };
-        }
-        if (typeof gymProfiles !== "undefined") gymProfiles = storedG;
+      if (!NG?.save) return { ok: false, saved: false, text: "Saved gyms are unavailable on this device." };
+      const known = Object.keys(RW.EQUIP), raw = (await RWDB.get("kv", "gymProfiles").catch(() => undefined)) ?? null;
+      let rows;
+      try { rows = NG.normalize(raw, known); } catch { return { ok: false, saved: false, text: "Your saved gyms couldn't be read, so nothing changed. Open Gym settings." }; }
+      const low = v => String(v || "").trim().toLowerCase();
+      const findGym = q => { const exact = rows.filter(g => low(g.label) === low(q) || g.id === q); return exact.length ? exact : rows.filter(g => low(g.label).includes(low(q))); };
+      const saveGyms = async (change, msg) => {
+        let next;
+        try { next = change(); } catch (error) { return { ok: false, saved: false, text: `${error?.message || "That gym change isn't allowed."} Nothing changed.` }; }
+        if (!await RWDB.compareAndPutGymProfiles(JSON.stringify(raw), next).catch(() => false)) return { ok: false, saved: false, stale: true, text: "Your saved gyms changed elsewhere. Nothing changed; try again." };
+        let back; try { back = NG.normalize((await RWDB.get("kv", "gymProfiles")) ?? null, known); } catch { back = null; }
+        if (!back || JSON.stringify(back) !== JSON.stringify(NG.normalize(next, known))) return { ok: false, saved: false, reason: "unverified", text: "Couldn't confirm the gym change in storage. Check Gym settings." };
         render();
         if (typeof pushWatchSummary === "function") { lastWatchSummary = ""; pushWatchSummary(); }
         return { ok: true, saved: true, verified: true, text: msg };
       };
-      const profiles = Array.isArray(curState?.profiles) ? curState.profiles : [];
-      const findProfile = q => {
-        const low = String(q || "").trim().toLowerCase();
-        return profiles.find(g => String(g?.id || "").toLowerCase() === low || String(g?.name || "").toLowerCase() === low)
-          || profiles.find(g => String(g?.name || "").toLowerCase().includes(low));
-      };
+      const equipment = Array.isArray(c.equipment) ? c.equipment.filter(k => k !== "bw") : null;
+      const loads = c.maxLoads && typeof c.maxLoads === "object" ? { ...c.maxLoads, unit: c.unit || S.settings.units } : undefined;
       if (c.action === "create") {
-        const entry = {
-          id: `gym_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 5)}`,
-          name: c.gymName,
-          equipment: Array.isArray(c.equipment) && c.equipment.length ? c.equipment : ["bw"],
-          ...(c.maxLoads ? { maxLoads: c.maxLoads } : {}),
-        };
-        let nextState;
-        try { nextState = NG?.save ? NG.save(curState, entry) : { ...curState, profiles: [...profiles, entry] }; }
-        catch (err) { return { ok: false, saved: false, text: err?.message || "Couldn't create gym profile." }; }
-        return await saveGyms(nextState, `Created gym profile "${c.gymName}".`);
+        if (findGym(c.gymName).some(g => low(g.label) === low(c.gymName))) return { ok: false, saved: false, text: `You already have a gym called ${c.gymName}. Ask to update it instead. Nothing changed.` };
+        return await saveGyms(() => NG.save(raw, { id: uid(), label: c.gymName, equipment: equipment || [], ...(loads ? { maxLoads: loads } : {}) }, known), `Saved the gym ${c.gymName}.`);
       }
-      if (c.action === "remove_equipment_limit") {
-        const targetG = c.gymName ? findProfile(c.gymName) : profiles.find(g => g?.id === curId) || profiles[0];
-        if (!targetG) return { ok: false, saved: false, text: "Couldn't find a saved gym profile to update." };
-        let nextState;
-        try {
-          if (NG?.forgetLoadLimit) nextState = NG.forgetLoadLimit(curState, targetG.id, c.exercise);
-          else {
-            const cleaned = profiles.map(g => {
-              if (g.id !== targetG.id) return g;
-              const limits = { ...(g.loadLimits || g.maxLoads || {}) };
-              for (const k of Object.keys(limits)) if (k.toLowerCase().includes(c.exercise.toLowerCase())) delete limits[k];
-              return { ...g, loadLimits: limits, maxLoads: limits };
-            });
-            nextState = { ...curState, profiles: cleaned };
-          }
-        } catch (err) { return { ok: false, saved: false, text: err?.message || "Couldn't remove equipment limit." }; }
-        return await saveGyms(nextState, `Removed "${c.exercise}" load limit from ${targetG.name}.`);
-      }
-      const existing = findProfile(c.gymName);
-      if (!existing) return { ok: false, saved: false, text: `Couldn't find saved gym profile "${c.gymName}".` };
+      const found = c.gymName ? findGym(c.gymName) : rows.filter(g => g.id === curId);
+      if (!found.length) return { ok: false, saved: false, text: `There's no saved gym called "${c.gymName || "current"}". Saved: ${rows.map(g => g.label).join(", ") || "none"}.` };
+      if (found.length > 1) return { ok: false, saved: false, needsInput: true, text: `"${c.gymName}" matches ${found.map(g => g.label).join(", ")}. Which one? Nothing changed.` };
+      const gym = found[0];
+      if (c.action === "delete") return await saveGyms(() => NG.remove(raw, gym.id, known), `Deleted the saved gym ${gym.label}.`);
       if (c.action === "update") {
-        const updated = {
-          ...existing,
-          ...(c.newName ? { name: c.newName } : {}),
-          ...(Array.isArray(c.equipment) ? { equipment: c.equipment } : {}),
-          ...(c.maxLoads ? { maxLoads: { ...(existing.maxLoads || {}), ...c.maxLoads } } : {}),
-        };
-        let nextState;
-        try { nextState = NG?.save ? NG.save(curState, updated) : { ...curState, profiles: profiles.map(g => g.id === existing.id ? updated : g) }; }
-        catch (err) { return { ok: false, saved: false, text: err?.message || "Couldn't update gym profile." }; }
-        return await saveGyms(nextState, `Updated gym profile "${updated.name}".`);
+        return await saveGyms(() => NG.save(raw, { ...gym, label: c.newName || gym.label, equipment: equipment || gym.equipment,
+          ...(loads ? { maxLoads: { ...(gym.maxLoads || {}), ...loads } } : {}) }, known), `Updated the gym ${c.newName || gym.label}.`);
       }
-      if (c.action === "delete") {
-        let nextState;
-        try { nextState = NG?.remove ? NG.remove(curState, existing.id) : { ...curState, profiles: profiles.filter(g => g.id !== existing.id) }; }
-        catch (err) { return { ok: false, saved: false, text: err?.message || "Couldn't delete gym profile." }; }
-        return await saveGyms(nextState, `Deleted gym profile "${existing.name}".`);
-      }
+      // remove_equipment_limit: every saved limit for that exercise at this gym.
+      const ex = RWCoachActions.matchExercise(String(c.exercise || ""), coachKnownExercises(), []);
+      const limits = ex ? (gym.loadLimits || []).filter(l => l.exerciseId === ex.id) : [];
+      if (!limits.length) return { ok: true, saved: false, text: `${gym.label} has no saved limit for ${ex?.n || c.exercise}.` };
+      return await saveGyms(() => limits.reduce((cur, l) => NG.forgetLoadLimit(cur, gym.id, l.exerciseId, l.basis, known), raw), `Removed the ${ex.n} limit at ${gym.label}.`);
     }
     // Switch: an exact id or name first, then a name that contains the words; two or more partial matches are asked
     // about, never guessed, and an empty name never matches.

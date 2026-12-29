@@ -413,7 +413,7 @@
           sleepHours: { type: "number", description: "For recovery_checkin: hours of sleep (0 to 16)." },
           pain: { type: "boolean", description: "For recovery_checkin: true if experiencing joint or sharp pain." },
           enabled: { type: "boolean", description: "For reminder_set: enable or disable weigh-in reminders." },
-          cadenceDays: { type: "integer", description: "For reminder_set: reminder cadence in days (1 to 30)." },
+          cadenceDays: { type: "integer", enum: [7, 14, 30], description: "For reminder_set: a measurement check-in every 7, 14 or 30 days (enabled false turns it off)." },
           weekday: { type: "integer", description: "For reminder_set: preferred weekday 0 (Sun) to 6 (Sat)." },
           windowStart: { type: "string", description: "For reminder_set: window start HH:MM." },
           windowEnd: { type: "string", description: "For reminder_set: window end HH:MM." },
@@ -1430,7 +1430,7 @@
         if (args.enabled !== undefined) out.enabled = Boolean(args.enabled);
         if (args.cadenceDays != null) {
           const cd = Math.round(Number(args.cadenceDays));
-          if (!Number.isFinite(cd) || cd < 1 || cd > 30) return { ok: false, error: "cadenceDays must be 1 to 30." };
+          if (![7, 14, 30].includes(cd)) return { ok: false, error: "cadenceDays must be 7, 14 or 30 (the intervals the measurement check-in supports)." };
           out.cadenceDays = cd;
         }
         if (args.weekday != null) {
