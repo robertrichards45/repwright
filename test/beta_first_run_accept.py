@@ -103,6 +103,10 @@ async def main():
         await layer.locator("#rpText").fill("Rest timer could show the next exercise bigger.")
         await layer.locator("#rpSend").click()
         await page.wait_for_function("()=>!document.querySelector('#reportLayer')", timeout=6000)
+        # The sheet can close before the request handler has recorded the report; wait for it (up to 5 s).
+        for _ in range(50):
+            if feedback: break
+            await page.wait_for_timeout(100)
         assert feedback and feedback[-1]["category"] == "idea" and "next exercise" in feedback[-1]["description"], feedback
         print("  ok Help: Send feedback sends an idea")
 
