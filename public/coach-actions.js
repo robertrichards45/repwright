@@ -195,7 +195,8 @@
     const id = pool.filter(x => x.id === key);
     if (id.length) return id.length === 1 ? id[0] : null;
     const canonical = value => normalize(value).replace(/[^a-z0-9]+/g, " ").trim();
-    const exact = pool.filter(x => canonical(x.n) === canonical(key));
+    // The athlete's own name for an exercise (x.aka) counts as its name.
+    const exact = pool.filter(x => canonical(x.n) === canonical(key) || (x.aka && canonical(x.aka) === canonical(key)));
     if (exact.length) return exact.length === 1 ? exact[0] : null;
     return matchExercise(name, pool, context) || matchExercise(name, library, context);
   }

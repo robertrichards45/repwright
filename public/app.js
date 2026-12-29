@@ -47,6 +47,22 @@ const EXI = new Map(EX.map(x => [x.id, x]));
 const EXN = new Map(EX.map(x => [x.n.toLowerCase(), x]));
 function registerEx(x) { if (!EXI.has(x.id)) { EX.push(x); EXI.set(x.id, x); EXN.set(x.n.toLowerCase(), x); } }
 const byName = n => EXN.get(String(n).toLowerCase());
+// The athlete's own names for exercises (owner, 2026-12-29: "if I find the leg press, but I know it as chicken squats
+// ... I wanna be able to change the name so that I know what I'm looking for later on, in the AI should recognize the
+// name change"). The library name stays the exercise's identity (history, progress, matching); their name is shown
+// and is found by search, by name lookups and by Coach.
+const exName = x => (x?.id && typeof S === "object" && S?.exerciseNames?.[x.id]) || x?.n || "";
+let exAliasKeys = [];
+function applyExerciseNames() {
+  for (const k of exAliasKeys) if (EXN.get(k)?.aka) EXN.delete(k);
+  exAliasKeys = [];
+  for (const x of EX) delete x.aka;
+  for (const [id, name] of Object.entries(S?.exerciseNames || {})) {
+    const x = EXI.get(id), key = String(name || "").trim().toLowerCase();
+    if (!x || !key || (EXN.has(key) && EXN.get(key) !== x)) continue;
+    x.aka = String(name).trim(); EXN.set(key, x); exAliasKeys.push(key);
+  }
+}
 const exOf = (idOrName) => EXI.get(idOrName) || byName(idOrName) || {id:slug(idOrName), n:String(idOrName), m:"", s:"", e:"", p:"", r:null, f:"", custom:true};
 // Rest periods read naturally: "45 s" under a minute, "1.5 min" / "2 min" above (UI audit 2026-12-18).
 const restLabel = sec => { const s = Math.round(Number(sec) || 0); return s < 60 ? `${s} s` : `${Math.round(s / 6) / 10} min`; };
@@ -308,6 +324,35 @@ async function load() {
     S.volumeBasisVersion = 1;
     if (st) await RWDB.putStatePreservingBody({...(await RWDB.get("kv", "state")), volumeBasisVersion:1});
   }
+  applyExerciseNames();
+}
+// Rename an exercise for this athlete: their name shows everywhere and is understood by search and Coach.
+function renameExercise(id) {
+  const x = EXI.get(id); if (!x || x.reference) return;
+  const current = S.exerciseNames?.[id] || "";
+  const dialog = sheet(`<h3>Your name for it</h3><p class="small mute">${esc(x.n)}. Use the name you know it by; search and Coach understand both. Your history stays the same.</p>
+    <label class="f">Name<input id="exRenameIn" maxlength="60" value="${esc(current)}" placeholder="${esc(x.n)}" autocomplete="off"></label>
+    <p class="small" id="exRenameMsg" role="status"></p>
+    <div class="row"><button type="button" class="btn pri" id="exRenameSave">Save name</button>${current ? '<button type="button" class="btn ghost" id="exRenameReset">Use the standard name</button>' : ""}<button type="button" class="btn ghost" data-act="close">Cancel</button></div>`);
+  const save = async next => {
+    const name = String(next || "").trim().replace(/\s+/g, " ");
+    if (name && name.length > 60) return $("#exRenameMsg", dialog).textContent = "Use 60 characters or fewer.";
+    const clash = name && (EXN.get(name.toLowerCase()) && EXN.get(name.toLowerCase()) !== x);
+    if (clash) return $("#exRenameMsg", dialog).textContent = `${EXN.get(name.toLowerCase()).n} already uses that name. Choose another.`;
+    const before = {...(S.exerciseNames || {})}, after = {...before};
+    if (name && name.toLowerCase() !== x.n.toLowerCase()) after[id] = name; else delete after[id];
+    S.exerciseNames = after;
+    try { await saveState(true); } catch (error) { S.exerciseNames = before; applyExerciseNames(); warnSave(error); return; }
+    const stored = await RWDB.get("kv", "state").catch(() => null);
+    if (JSON.stringify(stored?.exerciseNames || {}) !== JSON.stringify(after)) return $("#exRenameMsg", dialog).textContent = "Couldn’t confirm the name was saved. Try again.";
+    applyExerciseNames(); closeSheet(); render();
+    toast(after[id] ? `${x.n} is now “${after[id]}” for you` : `${x.n} uses its standard name again`, async () => {
+      S.exerciseNames = before; await saveState(true).catch(() => {}); applyExerciseNames(); render(); toast("Name put back");
+    });
+  };
+  $("#exRenameSave", dialog).onclick = () => save($("#exRenameIn", dialog).value);
+  $("#exRenameIn", dialog).addEventListener("keydown", e => { if (e.key === "Enter") { e.preventDefault(); save(e.target.value); } });
+  $("#exRenameReset", dialog)?.addEventListener("click", () => save(""));
 }
 // The notice follows the connection the page has actually been told about: the browser's own report plus any
 // offline event, never the last health answer (a failed check while the connection is up is not "Offline").
@@ -3450,7 +3495,7 @@ VIEWS.plan = () => {
           const perSet = window.RWCoachActions?.setTargetsSummary?.(it, S.settings.units), perSetRows = perSet && window.RWCoachActions.activeSetTargets(it, S.settings.units);
           const detail = [perSet ? "" : it.load,it.rest ? `rest ${restLabel(it.rest)}` : "",it.tempo ? `tempo ${it.tempo}` : "",it.note].filter(Boolean).join(" · ");
           const art = exerciseArt(exOf(it.exId));
-          return `<div class="li${art ? " plan-ex-art" : ""}">${art ? `<img class="nm-art" src="exercise-art/${art}/1.webp" alt="" width="40" height="40" loading="lazy">` : ""}<span class="grow"><b>${it.group ? `<span class="tag">${esc(it.group)}</span> ` : ""}${esc(it.ex)}</b>${detail ? `<span class="small mute">${esc(detail)}</span>` : ""}${perSet ? `<span class="small mute plan-set-targets">${esc(perSet)}</span>` : ""}</span><span class="num plan-prescription">${perSetRows ? `${perSetRows.length} sets` : `${esc(it.sets)} × ${esc(it.reps)}`}</span></div>`;
+          return `<div class="li${art ? " plan-ex-art" : ""}">${art ? `<img class="nm-art" src="exercise-art/${art}/1.webp" alt="" width="40" height="40" loading="lazy">` : ""}<span class="grow"><b>${it.group ? `<span class="tag">${esc(it.group)}</span> ` : ""}${esc(S.exerciseNames?.[it.exId] || it.ex)}</b>${detail ? `<span class="small mute">${esc(detail)}</span>` : ""}${perSet ? `<span class="small mute plan-set-targets">${esc(perSet)}</span>` : ""}</span><span class="num plan-prescription">${perSetRows ? `${perSetRows.length} sets` : `${esc(it.sets)} × ${esc(it.reps)}`}</span></div>`;
         }).join("")}${phaseRow("cooldown")}</div>
         ${workoutPlanLocks(p,d,wk)}
       </div>`;}).join("") : '<div class="card empty">No workouts scheduled this week.</div>'}
@@ -3757,7 +3802,7 @@ VIEWS.edit = () => {
     const repsLabel = k === "time" ? "Hold / duration (e.g. 45 s)" : k === "carry" ? "Distance / time (e.g. 40 yd)" : k === "cardio" ? "Duration / distance" : "Reps";
     const loadLabel = k === "time" ? "Difficulty / support" : k === "cardio" ? "Intensity / pace" : "Effort / load";
     const showTempo = k === "strength";
-    return `<div class="card stack" style="gap:8px"><div class="row between"><b>${i + 1}. ${esc(it.ex)}</b><div class="row"><button class="btn sm" data-act="edMove" data-i="${i}" data-d="-1" aria-label="Move up">↑</button><button class="btn sm" data-act="edMove" data-i="${i}" data-d="1" aria-label="Move down">↓</button><button class="btn sm" data-act="edSwap" data-i="${i}">Swap</button><button class="btn sm" data-act="edDupEx" data-i="${i}" aria-label="Copy ${esc(it.ex)}">Copy</button><button class="btn sm ghost" data-act="edDel" data-i="${i}" aria-label="Remove">✕</button></div></div>
+    return `<div class="card stack" style="gap:8px"><div class="row between"><b>${i + 1}. ${esc(S.exerciseNames?.[it.exId] || it.ex)}</b><div class="row"><button class="btn sm" data-act="edMove" data-i="${i}" data-d="-1" aria-label="Move up">↑</button><button class="btn sm" data-act="edMove" data-i="${i}" data-d="1" aria-label="Move down">↓</button><button class="btn sm" data-act="edSwap" data-i="${i}">Swap</button><button class="btn sm" data-act="edDupEx" data-i="${i}" aria-label="Copy ${esc(it.ex)}">Copy</button><button class="btn sm ghost" data-act="edDel" data-i="${i}" aria-label="Remove">✕</button></div></div>
     <div class="grid4"><label class="f">Sets<input type="text" data-ed="${i}" data-k="sets" value="${esc(plannedSetRows(it)?.length??it.sets)}" ${plannedSetRows(it)?'disabled title="Follows the individual sets below"':""}></label><label class="f">${repsLabel}<input type="text" data-ed="${i}" data-k="reps" value="${esc(it.reps)}"></label><label class="f">Rest (s)<input type="text" inputmode="numeric" data-ed="${i}" data-k="rest" value="${esc(it.rest)}"></label><label class="f">Superset<select data-ed="${i}" data-k="group"><option value="">—</option>${["A","B","C"].map(g => `<option ${it.group === g ? "selected" : ""}>${g}</option>`).join("")}</select></label></div>
     <label class="f">${loadLabel}<input type="text" data-ed="${i}" data-k="load" value="${esc(it.load)}"></label><label class="f">Note<input type="text" data-ed="${i}" data-k="note" value="${esc(it.note)}"></label>
     ${showTempo?`<label class="f">Tempo <span class="small mute">(optional, e.g. 3-1-1-0: down, pause, up, pause in seconds)</span><input type="text" data-ed="${i}" data-k="tempo" maxlength="24" autocomplete="off" value="${esc(it.tempo||"")}"></label>`:""}
@@ -4678,7 +4723,7 @@ function todayWorkoutSheet(generate = false) {
     ${error ? `<p class="small" role="alert">${esc(error)}</p>` : ""}
     ${d ? `<section class="card stack today-preview" aria-label="Today's workout"><div class="row between"><h4>${esc(d.name)}</h4><span class="small mute">about ${estMinutes(d)} min</span></div>
       ${d.reason ? `<p class="small mute">${esc(d.reason)}</p>` : ""}${d.feeling === "tired" ? '<p class="small mute">Feeling tired: fewer sets and more reps in reserve today.</p>' : ""}
-      <div class="list">${d.items.map(it => `<div class="li row between"><span class="builder-ex">${exerciseArt(exOf(it.exId)) ? `<img class="nm-art" src="exercise-art/${exerciseArt(exOf(it.exId))}/1.webp" alt="" width="40" height="40" loading="lazy">` : ""}<span>${esc(it.ex)}<span class="small mute">${it.group ? `Superset ${esc(it.group)} · ` : ""}${esc(it.load || "")}${it.rest ? ` · ${it.rest}s rest` : ""}</span></span></span><b>${esc(String(it.sets))} × ${esc(it.reps)}</b></div>`).join("")}</div>
+      <div class="list">${d.items.map(it => `<div class="li row between"><span class="builder-ex">${exerciseArt(exOf(it.exId)) ? `<img class="nm-art" src="exercise-art/${exerciseArt(exOf(it.exId))}/1.webp" alt="" width="40" height="40" loading="lazy">` : ""}<span>${esc(S.exerciseNames?.[it.exId] || it.ex)}<span class="small mute">${it.group ? `Superset ${esc(it.group)} · ` : ""}${esc(it.load || "")}${it.rest ? ` · ${it.rest}s rest` : ""}</span></span></span><b>${esc(String(it.sets))} × ${esc(it.reps)}</b></div>`).join("")}</div>
       <button class="btn pri" data-act="todayStart">${blankFillable() ? "Add to this workout" : "Start this workout"}</button></section>` : ""}
   </div>`);
 }
@@ -6164,7 +6209,7 @@ function exCard(e, ei) {
   return `<div class="card exc${current ? " exc-current" : ""}${allDone ? " exc-done" : ""}" id="ex-${e.uid}">
     ${current || allDone ? `<p class="exc-status" data-exc-status>${allDone ? `${ic("check",14)} All ${e.sets.length} set${e.sets.length === 1 ? "" : "s"} logged` : `Now · set ${openAt.si + 1} of ${e.sets.length}${e.sets.length - doneSets > 1 ? ` · ${e.sets.length - doneSets - 1} more after this` : " · last set"}`}</p>` : ""}
     ${e.group ? `<span class="tag">${ACTIVE.exercises.filter(x => x.group === e.group && !x.skipped).length > 2 ? "Circuit" : "Superset"} ${esc(e.group)}</span>` : ""}
-    <div class="hd"><div class="grow"><button class="nm${exerciseArt(exOf(e.exId)) ? " nm-has-art" : ""}" data-act="exDetail" data-ex="${esc(e.exId)}" data-guide-from="${esc(e.uid)}" title="Open written form guide">${exerciseArt(exOf(e.exId)) ? `<img class="nm-art" src="exercise-art/${exerciseArt(exOf(e.exId))}/1.webp" alt="" width="44" height="44" loading="lazy" decoding="async">` : ""}<span>${esc(e.name)}</span></button>
+    <div class="hd"><div class="grow"><button class="nm${exerciseArt(exOf(e.exId)) ? " nm-has-art" : ""}" data-act="exDetail" data-ex="${esc(e.exId)}" data-guide-from="${esc(e.uid)}" title="Open written form guide">${exerciseArt(exOf(e.exId)) ? `<img class="nm-art" src="exercise-art/${exerciseArt(exOf(e.exId))}/1.webp" alt="" width="44" height="44" loading="lazy" decoding="async">` : ""}<span>${esc(S.exerciseNames?.[e.exId] || e.name)}</span></button>
     <div class="tgt">${e.target ? `Target ${[`${esc(e.target.sets)} × ${esc(e.target.reps)}`, esc(e.target.load || ""), e.target.rest ? `rest ${restLabel(e.target.rest)}` : ""].filter(Boolean).join(" · ")}` : "No target — log what you do"}${e.target?.tempo ? ` · tempo ${esc(e.target.tempo)}` : ""}${e.target && e.target.note ? `<br>${esc(e.target.note)}` : ""}${swapped ? `<br><span class="tag warn">Swapped today only</span>` : ""}</div></div>
     <button class="iconbtn" data-act="exMenu" data-ei="${ei}" aria-label="Options for ${esc(e.name)}"><svg viewBox="0 0 24 24" fill="currentColor"><circle cx="5" cy="12" r="2"/><circle cx="12" cy="12" r="2"/><circle cx="19" cy="12" r="2"/></svg></button></div>
     ${["warmup","cooldown"].filter(phase=>window.RWWorkoutPhases?.exercisePhaseRoutine?.(e,phase)?.every(({id})=>phaseActivityFits(ACTIVE,id))&&liftPhaseReady(ACTIVE,e,phase)).map(phase=>`<button class="btn sm" data-act="showLiftPhase" data-phase="${phase}" data-ei="${ei}">View optional ${liftPhaseLabel(phase)} steps</button>`).join("")}
@@ -11694,12 +11739,12 @@ function pickExercise(title, {pattern = null, exclude = [], profile = trainingPr
     (!hardRules.length || RW.activityAllowed(x,profile.equipment || [],hardRules)) && (!safeBox?.checked || x.r == null || allowed(x,profile)));
   const draw = () => {
     const q = $("#pickQ").value.toLowerCase().trim(), alias = RW.ALIASES[q];
-    const list = EX.filter(x => matches(x) && (!q || x.n.toLowerCase().includes(q) || x.m.includes(q) || x.n === alias));
+    const list = EX.filter(x => matches(x) && (!q || x.n.toLowerCase().includes(q) || (x.aka || "").toLowerCase().includes(q) || x.m.includes(q) || x.n === alias));
     const why = new Map();
     if (replacement) { const orig = exOf(replacement.exId); for (const x of list) why.set(x.id, swapRank(x, orig, profile, replacement)); }
     list.sort((a,b) => (replacement ? why.get(b.id).score - why.get(a.id).score : 0) || (activityPriority(b,profile,replacement) - activityPriority(a,profile,replacement)) ||
       (Number(S.favorites.includes(b.id)) - Number(S.favorites.includes(a.id))) || (Number(S.recent.includes(b.id)) - Number(S.recent.includes(a.id))));
-    $("#pickList").innerHTML = list.slice(0,80).map(x=>`<button class="li" data-pick="${esc(x.id)}"><span class="grow"><b>${S.favorites.includes(x.id) ? "★ " : ""}${esc(x.n)}</b>${why.has(x.id) ? `<span class="small mute">${esc(why.get(x.id).reasons.slice(0,3).join(" · "))}</span>` : ""}</span>${riskTag(x)}</button>`).join("") ||
+    $("#pickList").innerHTML = list.slice(0,80).map(x=>`<button class="li" data-pick="${esc(x.id)}"><span class="grow"><b>${S.favorites.includes(x.id) ? "★ " : ""}${esc(exName(x))}</b>${x.aka ? ` <span class="small mute">${esc(x.n)}</span>` : ""}${why.has(x.id) ? `<span class="small mute">${esc(why.get(x.id).reasons.slice(0,3).join(" · "))}</span>` : ""}</span>${riskTag(x)}</button>`).join("") ||
       `<div class="empty">${replacement ? "No equivalent matches your equipment and preferences. You can move this exercise later or skip it." : "No matches."}${q && !replacement && !hardRules.length ? `<br><br><button class="btn sm" data-newcustom="${esc($("#pickQ").value)}">Create “${esc($("#pickQ").value)}”</button>` : ""}</div>`;
   };
   $("#pickQ").addEventListener("input",draw);
@@ -12217,7 +12262,7 @@ VIEWS.myworkout = () => {
     <label class="f">Workout name<input id="mywName" maxlength="${RWMyWorkouts.NAME_MAX}" value="${esc(d.name)}" placeholder="Push day, Upper A, Leg day…" autocomplete="off"></label>
     <label class="f">Notes (optional)<input id="mywNote" maxlength="300" value="${esc(d.note)}" placeholder="Anything to remember for this workout" autocomplete="off"></label>
     ${d.exercises.map((item,ei)=>{const x=exOf(item.exId), kind=kindOf(x);return `<section class="card stack myw-ex" data-ei="${ei}" aria-label="${esc(x.n)}">
-      <div class="row between"><h2 class="myw-ex-name">${esc(x.n)}</h2><div class="row">
+      <div class="row between"><h2 class="myw-ex-name">${esc(exName(x))}</h2><div class="row">
         <button type="button" class="btn sm" data-wb="up" aria-label="Move ${esc(x.n)} up" ${ei===0?"disabled":""}>↑</button>
         <button type="button" class="btn sm" data-wb="down" aria-label="Move ${esc(x.n)} down" ${ei===last?"disabled":""}>↓</button>
         <button type="button" class="btn sm ghost" data-wb="delEx" aria-label="Remove ${esc(x.n)}"><span aria-hidden="true">✕</span></button></div></div>
@@ -12943,14 +12988,14 @@ function exerciseArtFigure(x) {
 function libRow(x, usage) {
   const fav = S.favorites.includes(x.id), u = usage.get(x.id), lvl = libLevel(x), equip = libEquipLabel(x);
   return `<div class="lib-row">
-    <button class="lib-item" data-act="exDetail" data-ex="${esc(x.id)}">${libTile(x)}<span class="lib-text"><b>${fav ? "★ " : ""}${esc(x.n)}</b>
+    <button class="lib-item" data-act="exDetail" data-ex="${esc(x.id)}">${libTile(x)}<span class="lib-text"><b>${fav ? "★ " : ""}${esc(exName(x))}</b>${x.aka ? ` <span class="small mute">${esc(x.n)}</span>` : ""}
       <span class="lib-meta">${esc([x.m || "", equip].filter(Boolean).join(" · "))}</span>
       <span class="lib-badges"><span class="lib-level" role="img" aria-label="${difficulty(x)}">${[1, 2, 3].map(i => `<i class="${i <= lvl ? "on" : ""}"></i>`).join("")}</span>${guideOf(x) ? '<span class="lib-badge">Full guide</span>' : x.reference ? '<span class="lib-badge ref">Reference</span>' : ""}${u ? `<span class="lib-badge done">${u.count}× logged</span>` : ""}${(S.avoidExercises || []).includes(x.id) ? '<span class="lib-badge out">Kept out of plans</span>' : ""}${riskTag(x)}</span></span></button>
     <button class="lib-star" data-act="libFav" data-ex="${esc(x.id)}" aria-pressed="${fav}" aria-label="${fav ? "Remove" : "Add"} ${esc(x.n)} ${fav ? "from" : "to"} favorites">${fav ? "★" : "☆"}</button></div>`;
 }
 function libShelf(title, items) {
   if (!items.length) return "";
-  return `<section class="lib-shelf" aria-label="${esc(title)}"><h2 class="lib-shelf-title">${esc(title)}</h2><div class="lib-shelf-row">${items.map(x => `<button class="lib-card" data-act="exDetail" data-ex="${esc(x.id)}">${libTile(x, " lg")}<b>${esc(x.n)}</b><span class="small mute">${esc(x.m || "")}</span></button>`).join("")}</div></section>`;
+  return `<section class="lib-shelf" aria-label="${esc(title)}"><h2 class="lib-shelf-title">${esc(title)}</h2><div class="lib-shelf-row">${items.map(x => `<button class="lib-card" data-act="exDetail" data-ex="${esc(x.id)}">${libTile(x, " lg")}<b>${esc(exName(x))}</b><span class="small mute">${esc(x.m || "")}</span></button>`).join("")}</div></section>`;
 }
 const LIB_MAIN_TABS = ["programs", "discover", "workouts", "exercises"];
 let libMainTab = "programs", wlibView = "my", wlibQ = "", wlibCat = "all", wlibLevel = "all", wlibDays = "all", wlibMaxMin = "all", wlibWeeks = "all", wlibSplit = "all", wlibEquip = "all", wlibMyGym = false, wlibSafe = false;
@@ -13406,7 +13451,7 @@ function libFiltered() {
   const q = libQ.toLowerCase().trim(); const ali = RW.ALIASES[q];
   return EX.filter(x => (libM === "all" || inMuscleGroup(x, libM)) && (libP === "all" || (x.p || x.pf) === libP) && (libD === "all" || difficulty(x) === libD)
     && libEquipMatch(x, libE) && (!libGuide || guideOf(x)) && (!libFav || S.favorites.includes(x.id))
-    && (!q || x.n.toLowerCase().includes(q) || (x.m || "").includes(q) || (x.s || "").includes(q) || (ali && x.n === ali)) && (!libSafe || x.r == null || allowed(x)));
+    && (!q || x.n.toLowerCase().includes(q) || (x.aka || "").toLowerCase().includes(q) || (x.m || "").includes(q) || (x.s || "").includes(q) || (ali && x.n === ali)) && (!libSafe || x.r == null || allowed(x)));
 }
 function libDraw() {
   const listEl = $("#libList"); if (!listEl) return;
@@ -13715,7 +13760,8 @@ function exDetail(id,workoutContext=null) {
     .map(option => option.split("+").map(key => RW.EQUIP[key] || key).join(" + ")).join(" or ");
   const dialog = sheet(`<div class="exercise-guide-content">
     <header class="exercise-guide-hero">
-      <div class="ex-hero-top">${libTile(x, " lg")}<div class="ex-hero-title"><span class="lib-kicker">${esc(PATTERNS[x.p || x.pf] || (x.reference ? "Reference exercise" : "Custom exercise"))}</span><h2>${esc(x.n)}</h2></div></div>
+      <div class="ex-hero-top">${libTile(x, " lg")}<div class="ex-hero-title"><span class="lib-kicker">${esc(PATTERNS[x.p || x.pf] || (x.reference ? "Reference exercise" : "Custom exercise"))}</span><h2>${esc(exName(x))}</h2>${x.aka ? `<span class="small mute ex-std-name">${esc(x.n)}</span>` : ""}</div></div>
+      ${x.reference ? "" : `<button type="button" class="btn sm ghost" data-act="exRename" data-ex="${esc(x.id)}">${x.aka ? "Change your name for it" : "Rename"}</button>`}
       <div class="row">${riskTag(x)}<span class="tag">${difficulty(x)}</span>${g ? '<span class="tag ok">Full guide</span>' : ""}</div>
       <dl class="exercise-guide-facts">
         ${equipment ? `<div><dt>Equipment</dt><dd>${esc(equipment)}</dd></div>` : ""}
@@ -19827,6 +19873,9 @@ function coachAppSnapshot(question=""){
   if(S.settings.nutritionOn){
     const day=d=>{const items=FOOD[d]||[];const t={cal:0,protein:0};for(const f of items)for(const k of Object.keys(t))if(Number.isFinite(Number(f[k])))t[k]+=Number(f[k]);
       return items.length?`${items.length} entries${foodTalk?` (${items.slice(0,6).map(f=>String(f.name).slice(0,40)).join(", ")}${items.length>6?", …":""})`:""}, ${Math.round(t.cal)} kcal, ${Math.round(t.protein)} g protein`:"nothing logged";};
+    // Their own names for exercises: Coach uses and accepts them (owner, 2026-12-29).
+    const ownNames=Object.entries(S.exerciseNames||{}).filter(([id])=>EXI.has(id)).slice(0,40);
+    if(ownNames.length)lines.push(`The athlete's own names for exercises (say these; tools accept either name): ${ownNames.map(([id,n])=>`“${n}” = ${EXI.get(id).n}`).join("; ")}.`);
     lines.push(`Food diary — today: ${day(ymd())}; yesterday: ${day(ymd(addDays(new Date(),-1)))}.${(t=>Object.keys(t).length?` Daily targets: ${JSON.stringify(t)}.`:" No daily targets saved.")(setTargets())}`);
     const picked=typedNutrients(), today=FOOD[ymd()]||[];
     if(picked.length&&today.length)lines.push(`Nutrients the person chose to track, today (recorded amounts only; foods that don't list one aren't counted): ${picked.map(k=>{const n=RWNutrition.nutrientTotal(today,k);return `${nutrientLabel(k)} ${n.known?RWNutrition.nutrientText(k,n.sum):"not listed"} (${n.known} of ${n.of} foods)`;}).join(", ")}.`);
@@ -39246,6 +39295,7 @@ document.addEventListener("click", async e => {
     case "cancelW": if(equipmentTodayWrite){toast("Finish the current save first.");break;} if (A.outdoorRun) { toast("Discard the outdoor run from its tracker first."); break; } sheet(`<h3>Discard this workout?</h3><p class="mute">Nothing from it will be saved.</p><div class="row"><button class="btn pri" data-act="discardActive">Discard</button><button class="btn" data-act="close">Keep going</button></div>`); break;
     case "discardActive": if(equipmentTodayWrite||restControlWrite){toast("Finish the current save first.");break;} native({type:"restCancel"}); native({type:"keepAwake", on:false}); ACTIVE = null; restEnd = 0; invalidateRestCompletion(); guide.stop(); await RWDB.del("kv", "active"); closeSheet(); go("today"); break;
     case "exDetail": exDetail(b.dataset.ex,activeWrittenGuideContext(b)); break;
+    case "exRename": renameExercise(b.dataset.ex); break;
     case "returnWrittenGuide": returnFromWrittenGuide(b); break;
     case "avoidEx": {
       const id = b.dataset.ex, list = S.avoidExercises || [];
