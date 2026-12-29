@@ -1,0 +1,37 @@
+// The owner's Repairs screen speaks plainly: four groups, one sentence each, buttons only where he must act.
+const test = require("node:test");
+const assert = require("node:assert/strict");
+const { plainRepairsHtml } = require("../public/owner-command-center.js");
+
+const job = (id, state, extra = {}) => ({ id, label: "Problem " + id, state, ...extra });
+
+test("repairs are grouped by what the owner has to do", () => {
+  const html = plainRepairsHtml([
+    job("a", "awaiting_owner_approval"), job("b", "pr_opened", { prNumber: 9 }), job("c", "failed"),
+    job("d", "monitoring"), job("e", "historical_only"), job("f", "repair_dispatched"),
+  ], [], true);
+  const group = id => (html.split(`id="rp-${id}"`)[1] || "").split('class="rp-group')[0];
+  assert.match(html, /2 things need you/);
+  assert.match(group("needs"), /Problem a[\s\S]*Fix it[\s\S]*Skip/);
+  assert.match(group("stuck"), /Problem c[\s\S]*couldn't fix[\s\S]*Try again/i);
+  assert.match(group("working"), /Problem b[\s\S]*goes live by itself\. · fix #9/);
+  assert.match(group("working"), /Problem f[\s\S]*Claude is working on a fix/);
+  assert.doesNotMatch(group("working"), /<button/);
+  assert.match(group("done"), /Problem d[\s\S]*Fixed/);
+  assert.doesNotMatch(html, /Problem e/);
+  assert.match(html, /id="ownerQuickReportForm"/);
+  assert.doesNotMatch(html, /isn't set up on the server/);
+});
+
+test("calm when nothing needs the owner, and says so when repairs can't start", () => {
+  const html = plainRepairsHtml([job("x", "deployed")], [], false);
+  assert.match(html, /Nothing needs you right now/);
+  assert.match(html, /isn't set up on the server/);
+  assert.match(plainRepairsHtml([], [], true), /No problems reported yet/);
+});
+
+test("support reports awaiting review show under Needs you", () => {
+  const html = plainRepairsHtml([], [{ receivedId: "r1" }], true);
+  assert.match(html, /1 thing needs you/);
+  assert.match(html, /A user reported a problem[\s\S]*data-oc-tab="support"/);
+});

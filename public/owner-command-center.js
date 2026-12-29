@@ -4,7 +4,7 @@
 
   const SECTIONS = [
     { id: "overview", label: "Executive", badgeKey: "critical" },
-    { id: "repairs", label: "Auto Repair", badgeKey: "repairs" },
+    { id: "repairs", label: "Repairs", badgeKey: "repairs" },
     { id: "financials", label: "Financials" },
     { id: "ai", label: "AI Ops" },
     { id: "subscribers", label: "Subscribers" },
@@ -87,6 +87,63 @@
     }).join("")}</div>`;
   }
 
+
+  // Plain-language Repairs screen (owner, 2026-12-29: "make it easier for me to understand … I'm clicking buttons
+  // and I don't even think I'm doing anything"). Every repair lands in one of four groups, each with one sentence
+  // and at most two buttons. The full pipeline stays under "Technical details".
+  const PLAIN = {
+    awaiting_owner_approval: ["needs", "Waiting for your OK before Claude starts."],
+    escalation_required: ["needs", "Claude needs a decision from you."],
+    paused: ["needs", "You paused this one."],
+    detected: ["working", "In line. Claude will start on it shortly."],
+    reopened: ["working", "It came back, so it's in line to be fixed again."],
+    investigating: ["working", "In line. Claude will start on it shortly."],
+    awaiting_dispatch_config: ["working", "In line. Waiting for the repair connection."],
+    skipped_active_dev: ["working", "Waiting: someone is already changing that part of the app."],
+    issue_created: ["working", "Claude is working on a fix."],
+    repair_dispatched: ["working", "Claude is working on a fix."],
+    pr_opened: ["working", "Fix written. Tests are checking it, then it goes live by itself."],
+    ci_passed: ["working", "Fix passed its tests. It goes live by itself."],
+    deploying: ["working", "Going live now."],
+    failed: ["stuck", "Claude couldn't fix this one automatically."],
+    ci_failed: ["stuck", "Claude's fix didn't pass the tests."],
+    rolled_back: ["stuck", "The fix was undone because it caused a problem."],
+    monitoring: ["done", "Fixed. Watching to make sure it stays fixed."],
+    resolved: ["done", "Fixed."],
+    deployed: ["done", "Fixed and live."],
+    completed: ["done", "Fixed."],
+  };
+  function plainRepairsHtml(jobs = [], needsReview = [], connected = false) {
+    const groups = { needs: [], stuck: [], working: [], done: [] };
+    for (const j of jobs) { const p = PLAIN[j.state]; if (p) groups[p[0]].push([j, p[1]]); }
+    const btn = (act, id, label, extra = "", pri = false) => `<button type="button" class="btn sm ${pri ? "pri" : "ghost"}" data-owner-dev-act="${act}" data-owner-dev-id="${esc(id)}"${extra}>${label}</button>`;
+    const ref = j => j.prNumber ? ` · fix #${esc(j.prNumber)}` : j.issueNumber ? ` · issue #${esc(j.issueNumber)}` : "";
+    const when = j => j.updatedAt ? new Date(j.updatedAt).toLocaleDateString(undefined, { month: "short", day: "numeric" }) : "";
+    const item = ([j, say], actions = "") => `<div class="rp-item" data-rp-state="${esc(j.state)}"><div class="rp-text"><b>${esc(j.label || j.id)}</b><span class="small mute">${esc(say)}${ref(j)}${when(j) ? " · " + esc(when(j)) : ""}</span></div>${actions ? `<div class="rp-actions">${actions}</div>` : ""}</div>`;
+    const needsActions = ([j]) => j.state === "awaiting_owner_approval" ? btn("approve", j.id, "Fix it", "", true) + btn("reject", j.id, "Skip")
+      : j.state === "paused" ? btn("resume", j.id, "Resume", "", true)
+      : btn("send_to_agent", j.id, "Try again", ' data-owner-dev-agent="claude"', true) + btn("cancel", j.id, "Skip");
+    const stuckActions = ([j]) => btn("send_to_agent", j.id, "Try again", ' data-owner-dev-agent="claude"', true) + btn("cancel", j.id, "Skip");
+    const section = (key, title, hint, rows) => rows ? `<div class="rp-group rp-${key}" id="rp-${key}"><h4>${title}</h4>${hint ? `<p class="small mute">${hint}</p>` : ""}${rows}</div>` : "";
+    const reviewRows = needsReview.map(it => `<div class="rp-item"><div class="rp-text"><b>A user reported a problem</b><span class="small mute">Read it and decide whether it should be fixed.</span></div><div class="rp-actions"><button type="button" class="btn sm pri" data-oc-tab="support">Read report</button></div></div>`).join("");
+    const needsCount = groups.needs.length + needsReview.length + groups.stuck.length;
+    const more = (list, n) => list.length > n ? `<p class="small mute">${list.length - n} more under Technical details.</p>` : "";
+    const done = groups.done.slice(0, 8);
+    return `<section class="oc-card rp" id="ownerRepairsPlain">
+      <div class="oc-card-head"><div><span class="oc-kicker">Repairs</span><h3>${needsCount ? `${needsCount} thing${needsCount === 1 ? "" : "s"} need${needsCount === 1 ? "s" : ""} you` : "Nothing needs you right now"}</h3></div></div>
+      <p class="rp-how small">You report a problem <span aria-hidden="true">→</span> Claude writes a fix <span aria-hidden="true">→</span> tests check it <span aria-hidden="true">→</span> it goes live by itself.</p>
+      <p class="small mute" style="margin:0">You only need to tap something when an item is under <b>Needs you</b> or <b>Couldn't fix</b>. Everything else happens on its own.${connected ? "" : " <b>The repair connection isn't set up on the server yet</b>, so fixes won't start."}</p>
+      <form id="ownerQuickReportForm" class="rp-report">
+        <label class="f">Report a problem<textarea id="ownerQuickDesc" rows="2" maxlength="1500" required placeholder="What went wrong? e.g. Coach didn't change my plan when I asked"></textarea></label>
+        <div class="oc-row"><button type="submit" class="btn pri" id="ownerQuickSubmit">Send to repair</button><span id="ownerQuickStatus" class="small mute" role="status" aria-live="polite"></span></div>
+      </form>
+      ${section("needs", "Needs you", "", reviewRows + groups.needs.map(r => item(r, needsActions(r))).join(""))}
+      ${section("stuck", "Couldn't fix", "Try again sends it back to Claude. Skip removes it from the list.", groups.stuck.slice(0, 8).map(r => item(r, stuckActions(r))).join("") + more(groups.stuck, 8))}
+      ${section("working", "Being fixed", "No action needed.", groups.working.slice(0, 10).map(r => item(r)).join("") + more(groups.working, 10))}
+      ${section("done", "Fixed recently", "", done.map(r => item(r)).join(""))}
+      ${!jobs.length && !needsReview.length ? '<p class="small mute">No problems reported yet.</p>' : ""}
+    </section>`;
+  }
   function render({
     ownerData,
     ownerOpsExtra = {},
@@ -218,7 +275,9 @@
       const jobs = rep.jobs || [];
       const counts = rep.summary?.counts || {};
       bodyHtml = `
-        <section class="oc-card" id="ownerRepairManagerSection">
+        ${plainRepairsHtml(jobs, needsReview, !!rep.summary?.dispatchConfigured)}
+        <details class="oc-card rp-tech" id="ownerRepairTechnical"${state.repairTech ? " open" : ""}><summary><b>Technical details</b> <span class="small mute">for developers: full pipeline, agents, GitHub checks</span></summary>
+        <section id="ownerRepairManagerSection">
           <div class="oc-card-head">
             <div><span class="oc-kicker">Autonomous Repair Command Center</span><h3>Self-Healing &amp; Code Repair Pipeline</h3></div>
             <div class="oc-row"><button type="button" class="btn sm" data-act="ownerRunRepairs">Run Triage &amp; Dispatch</button><button type="button" class="btn sm ghost" data-act="ownerGitHubMaintenance">Check GitHub CI &amp; PRs</button><button type="button" class="btn sm ghost" data-oc-act="importAudit">Sync Audit</button></div>
@@ -279,7 +338,7 @@
               </details>
             `).join("") : '<p class="small mute">No active or queued repair incidents.</p>'}
           </div>
-        </section>`;
+        </section></details>`;
     } else if (activeTab === "financials") {
       const est = fin.estimates || {};
       const act = fin.actuals || {};
@@ -439,7 +498,7 @@
     </div>`;
   }
 
-  const api = { render, SECTIONS, LIFECYCLE_STAGES };
+  const api = { render, plainRepairsHtml, SECTIONS, LIFECYCLE_STAGES };
   root.RWOwnerCommandCenter = api;
   if (typeof module === "object" && module.exports) module.exports = api;
 })(typeof window !== "undefined" ? window : globalThis);

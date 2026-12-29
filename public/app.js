@@ -16481,13 +16481,15 @@ VIEWS.owner.after = () => {
   });
   $$("[data-owner-dev-act]").forEach(btn => btn.onclick = async () => {
     try {
+      if (btn.disabled) return;
+      btn.disabled = true; btn.textContent = "Working…";
       const res = await ownerFetch("api/owner/repairs/manage", { method: "POST", body: JSON.stringify({ jobId: btn.dataset.ownerDevId, action: btn.dataset.ownerDevAct, ...(btn.dataset.ownerDevAgent ? { agent: btn.dataset.ownerDevAgent } : {}) }) });
-      ownerOpsExtra.repairs = null; ownerOpsExtra.automation = null; render();
+      ownerOpsExtra.repairs = null; ownerOpsExtra.automation = null; ownerOpsExtra.commandCenter = null; render();
       toast(res.message || `Updated (${res.state}).`);
     } catch (e) {
       // 409: the choice of agent was saved, but dispatch isn't connected yet — say exactly that.
-      if (e.status === 409) { ownerOpsExtra.repairs = null; ownerOpsExtra.automation = null; render(); toast(e.message); }
-      else toast(`Action failed: ${e.message}`);
+      if (e.status === 409) { ownerOpsExtra.repairs = null; ownerOpsExtra.automation = null; ownerOpsExtra.commandCenter = null; render(); toast(e.message); }
+      else { toast(`That didn't work: ${e.message}`); btn.disabled = false; render(); }
     }
   });
   $("#ownerIssueDictate")?.addEventListener("click", () => {
@@ -16501,6 +16503,30 @@ VIEWS.owner.after = () => {
       rec.onerror = () => { if (st) st.textContent = "Dictation stopped."; };
       rec.start();
     } catch { if (st) st.textContent = "Could not start dictation."; }
+  });
+  $("#ownerRepairTechnical")?.addEventListener("toggle", e => { ownerCommandState.repairTech = e.target.open; });
+  $("#ownerQuickReportForm")?.addEventListener("submit", async e => {
+    e.preventDefault();
+    const btn = $("#ownerQuickSubmit"), st = $("#ownerQuickStatus");
+    const description = $("#ownerQuickDesc")?.value.trim();
+    if (!description || btn?.disabled) return;
+    if (btn) btn.disabled = true;
+    if (st) st.textContent = "Sending…";
+    try {
+      const bb = window.RWBlackBox?.snapshot?.() || {};
+      const res = await ownerFetch("api/owner/repairs/report", { method: "POST", body: JSON.stringify({
+        title: description.split(/\n/)[0].slice(0, 100), description, category: "other", priority: "high",
+        appVersion: window.RW_NATIVE?.version || SERVER.appVersion || "1.5.1", nativeBuild: window.RW_NATIVE?.build || "",
+        webBuild: typeof currentWebBuild === "function" ? currentWebBuild() : String(WEB_BUILD),
+        blackBox: { events: Array.isArray(bb.events) ? bb.events.slice(-15) : [] },
+      }) });
+      ownerOpsExtra.repairs = null; ownerOpsExtra.automation = null; ownerOpsExtra.commandCenter = null;
+      toast(res.duplicate ? "Already on the list — added to the existing repair." : "Sent. It's on the list below and Claude will start on it.");
+      render();
+    } catch (err) {
+      if (st) st.textContent = `Couldn't send: ${err.message}`;
+      if (btn) btn.disabled = false;
+    }
   });
   $("#ownerReportIssueForm")?.addEventListener("submit", async e => {
     e.preventDefault();
