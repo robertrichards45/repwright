@@ -1134,12 +1134,16 @@ function toast(t, undoFn, durationMs=undoFn?5000:2600) {
 let phaseGuideController=null;
 let browserGpsController=null;
 const sheetDismissals = new WeakMap();
-function sheet(html, {onDismiss, focusFirst=true} = {}) {
+// keepWake: a sheet that leaves the wake phrase listening (Workout music). Stopping the microphone when it opened and
+// starting it again on Done was the moment iPhone paused Apple Music (owner report 2026-12-29, newest build: music
+// stopped the instant Done was tapped). With the microphone left alone, closing the sheet changes nothing about audio.
+function sheet(html, {onDismiss, focusFirst=true, keepWake=false} = {}) {
   closeSheet();
-  if(appLoaded)stopCoachWakeBridge();
+  if(appLoaded&&!keepWake)stopCoachWakeBridge();
   const bg = document.createElement("div");
   bg.className = "sheet-bg";
   bg.id = "sheet";
+  if(keepWake)bg.dataset.keepWake="1";
   bg.innerHTML = `<div class="sheet" role="dialog" aria-modal="true"><div class="grab"></div>${html}</div>`;
   if (onDismiss) sheetDismissals.set(bg, onDismiss);
   bg.addEventListener("click", e => { if (e.target === bg) dismissSheet(e, bg); });
@@ -7700,6 +7704,12 @@ function probeOtherAppAudio(){
   setTimeout(()=>window.removeEventListener("rw-audio-probe",receive),2000);
   native({type:"audioProbe",id});
 }
+// The phone resumed Apple Music that paused the moment the microphone started (owner report 2026-12-29). Recorded so a
+// device test shows when and where it happens (wake listener or a voice check-in).
+window.addEventListener?.("rw-music-guard",event=>{
+  const where=["wake","listen"].includes(event.detail?.where)?event.detail.where:"mic";
+  diagRecord("music.paused_by_mic",{op:where,outcome:event.detail?.resumed===true?"resumed":"not_resumed",class:"confirmed"});
+});
 // The phone also pushes a change the moment another app's music starts or stops (id "push", newer builds).
 window.addEventListener?.("rw-audio-probe",event=>{
   if(event.detail?.id==="push"&&typeof event.detail.other==="boolean"){otherAppAudio=event.detail.other;applyMusicSafeAudioSession();}
@@ -40393,7 +40403,7 @@ function nativeWakePermissionOwnsStart(){
 function coachWakeAllowed(){
   return appLoaded && !window.__brIntroPending && !browserMusicPriority() && coachWakeSupported() &&
     !(window.RW_NATIVE?.coachWake&&nativeWakePermissionOwnsStart()) && S.settings.coachWakeEnabled===true &&
-    !peerWakeMuted && !S.settings.coachMicMuted && !document.hidden && !$("#sheet") && !nativeGuidedCaptureId &&
+    !peerWakeMuted && !S.settings.coachMicMuted && !document.hidden && !($("#sheet") && !$("#sheet").dataset.keepWake) && !nativeGuidedCaptureId &&
     !privateWorkoutDictation && !completedRecapSpeech && !timerMedia && !deviceMicCheck && !quickBodyListen &&
     !window.speechSynthesis?.speaking &&
     !document.activeElement?.matches?.("textarea,input:not([type=checkbox]):not([type=button]):not([type=submit]),[contenteditable=true]");

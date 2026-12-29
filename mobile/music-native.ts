@@ -46,7 +46,37 @@ export async function nativeMusicCommand(message: unknown, current: () => boolea
       (action === 'seek' && !/^\d{1,5}(?:\.\d{1,2})?$/.test(term)))
     return {ok:false,reason:'query'};
   if (!current()) return {ok:false,reason:'unavailable'};
+  if (action === 'pause' || action === 'stop') explicitPauseAt = Date.now();
   return music.command(action,kind,term.trim());
+}
+
+// Apple Music's playback state for the microphone guard below; null when it can't be read (no access, no module).
+export async function appleMusicState(): Promise<string | null> {
+  if (!music) return null;
+  try { const r = await music.command('status', 'any', ''); return r?.ok ? String(r.state ?? '') : null; } catch { return null; }
+}
+// Starting the microphone can make iPhone pause Apple Music (owner report 2026-12-29: music stopped the instant the
+// Workout music sheet closed and the wake phrase listener started again). If Apple Music was playing just before the
+// microphone started and is paused about a second later, it is resumed once. Nothing happens when it was already
+// paused, when it's still playing, or when it was stopped on purpose (a stopped player isn't resumed).
+// The app reports each time this happens (where: 'wake' | 'listen'), so a device test shows whether the microphone
+// start is what pauses the music.
+let musicGuardReporter: ((detail: { where: string; resumed: boolean }) => void) | null = null;
+// A pause or stop the person asked for in the app (Workout music, a voice command) is never undone by the guard
+// (Codex P2 on #1320). A pause from headphone buttons in that same second can't be told apart and isn't covered.
+let explicitPauseAt = 0;
+export function onMusicGuard(report: (detail: { where: string; resumed: boolean }) => void) { musicGuardReporter = report; }
+export function guardAppleMusicAcrossMicStart(before: string | null, stillWanted: () => boolean = () => true, where = 'mic'): void {
+  if (before !== 'playing' || !music) return;
+  const armedAt = Date.now();
+  setTimeout(async () => {
+    if (!stillWanted() || explicitPauseAt >= armedAt) return;
+    const now = await appleMusicState();
+    if (now !== 'paused' || !stillWanted() || explicitPauseAt >= armedAt) return;
+    let resumed = false;
+    try { resumed = (await music.command('resume', 'any', ''))?.ok === true; } catch {}
+    try { musicGuardReporter?.({ where, resumed }); } catch {}
+  }, 1000);
 }
 
 // Read-only: another app's audio is playing (never changes the audio session). null on builds without it.
