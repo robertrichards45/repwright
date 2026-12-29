@@ -4166,7 +4166,25 @@
   function normalizeMinuteReps(reps) {
     if (reps == null) return reps;
     const r = /^(\d{1,3})\s*(?:min|mins|minutes?)$/i.exec(String(reps).trim());
-    return r ? `${Number(r[1])} min` : reps;
+    return r ? `${Number(r[1])} min` : plainReps(String(reps).trim());
+  }
+  // The same prescription written the way a coach writes it ("8 each leg", "10 to 12 reps", "45 seconds per side") in the
+  // form the app stores, so a good plan is never turned away over its spelling. Anything else is returned as it was.
+  const REP_UNITS = {s:" s", sec:" s", secs:" s", second:" s", seconds:" s", rep:"", reps:""}, REP_SIDE = {each:1, per:1, a:1, side:1, leg:1, arm:1};
+  function plainReps(written) {
+    if ([...written].every(c => c >= "0" && c <= "9" || " -–".includes(c))) return written;
+    const words = written.toLowerCase().replaceAll("—", "–").replaceAll("-", "–").replaceAll("/", " ").replaceAll(" to ", "–").split(" ").filter(Boolean);
+    let count = "", unit = "", side = false;
+    for (let word of words) {
+      let cut = 0; while (cut < word.length && (word[cut] >= "0" && word[cut] <= "9" || word[cut] === "–")) cut++;
+      if (cut) { if (unit || side) return written; count += word.slice(0, cut); word = word.slice(cut); if (!word) continue; }
+      if (Object.hasOwn(REP_UNITS, word) && count && !side) unit = REP_UNITS[word];
+      else if (Object.hasOwn(REP_SIDE, word) && count) side = true;
+      else return written;
+    }
+    const ends = count.split("–");
+    if (ends.length > 2 || ends.some(x => !(Number(x) > 0))) return written;
+    return `${count}${unit}${side ? " each side" : ""}`;
   }
   const isIntervalExercise = ex => /\binterval/i.test(ex?.n || "");
   // A timed block of interval work keeps the athlete's own work/rest pattern from the plan when there is one,
@@ -4251,8 +4269,9 @@
       }
     }
     const sets = Number(op.sets), reps = normalizeMinuteReps(String(op.reps ?? "").trim());
-    if (!(Number.isInteger(sets) && sets >= 1 && sets <= (cardio ? 60 : 10)) || !/^\d{1,4}(?:\s*[-–]\s*\d{1,4})?(?: min| s(?: hard)?| sec| m| yd| ft| km| mi| steps| each side| per side)?$/.test(reps))
-      return {invalid:cardio ? `${ex.n} needs a time, like 10 minutes` : `${ex.n} needs sets and reps, like 3 × 10`};
+    if (!(Number.isInteger(sets) && sets >= 1 && sets <= (cardio ? 60 : 10)) || !/^\d{1,4}(?:\s*[-–]\s*\d{1,4})?(?: min| s(?: hard)?| sec| m| yd| ft| km| mi| steps| each side| per side)?$/.test(reps.replace(" s each side", " s")))
+      return {invalid:cardio ? `${ex.n} needs a time, like 10 minutes` : op.sets == null || op.reps == null ? `${ex.n} needs sets and reps, like 3 × 10`
+        : `${ex.n}: write sets as 1 to 10 and reps as a number, range or time (10, 8–12, 8 each side, 30 s); for as many as possible use setTargets with type amrap`};
     const item = {exId:ex.id, ex:ex.n, kind:cardio ? "cardio" : op.kind === "warmup" ? "warmup" : "acc", sets, reps,
       rest:rest >= 0 && rest <= 600 ? rest : cardio ? 0 : 90, load:""};
     return {items:Array.from({length:count}, () => ({...item})), label:`${ex.n} ${sets}×${reps}`};

@@ -51,7 +51,7 @@
      Coach edits) they are shown as review notes instead of blocking, because the person chose or approved them.
      Movement families: flat and incline presses are both chest pressing; split squats and lunges are both lunges. */
   const FAMILY = p => ({hpush: "chestpress", ipush: "chestpress"}[p] || p);
-  const FAMILY_NAME = {chestpress: "chest presses", lunge: "lunges or split squats", hamcurl: "leg curls", squat: "squats", hinge: "hip hinges",
+  const FAMILY_NAME = {chestpress: "chest presses", hpush: "flat chest presses", ipush: "incline presses", lunge: "lunges or split squats", hamcurl: "leg curls", squat: "squats", hinge: "hip hinges",
     legpress: "leg presses", legext: "leg extensions", vpull: "pulldowns or pull-ups", hpull: "rows", vpush: "overhead presses", fly: "chest flies",
     glute: "glute bridges or hip thrusts", calf: "calf raises", biceps: "curls", triceps: "triceps extensions", latraise: "lateral raises", reardelt: "rear-delt raises", shrug: "shrugs"};
   const REPEAT_OK = ["cardio", "mobility", "core", "flexion", "carry", "plyo", "olympic"];
@@ -68,6 +68,8 @@
   function programIssues(blocks, cfg, ctx = {}) {
     const lookup = ctx.lookup || (() => null), out = [], seen = new Set();
     const add = (key, level, text) => { if (!seen.has(key)) { seen.add(key); out.push({key, level, text}); } };
+    // A flat and an incline press are two jobs for a trained lifter chasing size or strength, and one too many for a new one.
+    const trained = ["intermediate", "experienced", "advanced", "competitive", "professional"].includes(cfg.experience) && ["strength", "powerlifting", "muscle", "bodybuilding"].includes(cfg.goal) && Number(cfg.minutes) >= 45;
     const liftFirst = ["strength", "powerlifting", "muscle", "bodybuilding"].includes(cfg.goal);
     const eligible = ctx.eligible ? [...ctx.eligible].map(id => lookup(id)).filter(Boolean) : [];
     for (const block of blocks || []) {
@@ -79,7 +81,7 @@
           add(`name-${day.dow}`, "hard", `${name} is a generic name. A session name should say what it trains, like "Upper body — strength".`);
         if (BROAD.test(String(day.name || ""))) {
           const byFamily = new Map();
-          for (const it of strength) { const p = lookup(it.exId)?.p; if (!p || REPEAT_OK.includes(p)) continue; const f = FAMILY(p); byFamily.set(f, [...(byFamily.get(f) || []), it.ex || it.exId]); }
+          for (const it of strength) { const p = lookup(it.exId)?.p; if (!p || REPEAT_OK.includes(p)) continue; const f = trained ? p : FAMILY(p); byFamily.set(f, [...(byFamily.get(f) || []), it.ex || it.exId]); }
           for (const [f, names] of byFamily) if (names.length > 1)
             add(`redundant-${day.dow}-${f}`, "hard", `${name} has ${names.length} ${FAMILY_NAME[f] || `${f} exercises`} (${list(names)}). One is enough; the time is better spent on a different movement.`);
         }
@@ -447,6 +449,21 @@
     }
     return out;
   }
+  // The whole program, phase against phase: copies of one workout, or a later phase that asks no more than the one before.
+  function programReview(blocks, cfg = {}) {
+    const out = [], all = working(blocks), lifts = d => d.items.filter(i => i.kind === "strength"), DAY = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
+    const key = d => lifts(d).map(i => i.exId).sort().join(), sum = (b, f) => b.days.flatMap(d => d.items).reduce((t, i) => t + (f(i) || 0), 0);
+    for (const [n, b] of all.entries()) {
+      const twins = b.days.filter((d, i) => lifts(d).length >= 3 && b.days.some((e, j) => j !== i && key(e) === key(d)));
+      if (twins.length) out.push({key: `same-${n}`, text: `Phase ${n + 1}: ${list(twins.map(d => DAY[d.dow]))} are the same workout. Repeat the one or two lifts they need to get good at and change the rest, so each day has its own job and the week covers more.`});
+      const was = all[n - 1]; if (!was) continue;
+      const sets = x => sum(x, i => i.kind === "strength" && Number(i.sets)), cardio = x => sum(x, i => i.kind === "cardio" && minutesOf(i.reps) * (Number(i.sets) || 1));
+      const plan = x => JSON.stringify(x.days.map(d => lifts(d).map(i => [i.exId, i.reps, i.load])));
+      if (sets(b) <= sets(was) && plan(b) === plan(was)) out.push({key: `flat-${n}`, text: `Phase ${n + 1} asks for no more than phase ${n}. Add a set where it counts, use a heavier rep range or a harder version.`});
+      if (["general", "fatloss", "conditioning", "consistency"].includes(cfg.goal) && cardio(was) > 0 && cardio(b) < cardio(was)) out.push({key: `cardio-${n}`, text: `Cardio drops from ${Math.round(cardio(was))} to ${Math.round(cardio(b))} minutes a week in phase ${n + 1}; for this goal it should hold or grow.`});
+    }
+    return out;
+  }
   /* What Coach should know about programming, kept short enough to send every time. Goal lines come from the person's goal. */
   const GOAL_DOSE = {
     strength: "Goal is strength: main lifts at about 80% of max or more (RPE 7–9, roughly 1–6 reps), 2–4 hard sets each, each main lift or its close variation about twice a week, 2–4 minutes of rest; accessories 6–12 reps for the muscles that limit those lifts.",
@@ -492,7 +509,7 @@ Say in one or two sentences why the plan suits them, naming what about them shap
     return Object.keys(MENU).filter(p => groups.has(p)).map(p => `${MENU[p]}: ${groups.get(p).slice(0, perGroup).join("; ")}`).join("\n");
   }
 
-  const api = {angleOf, review, coachReview, coachStandard, weekAtAGlance, exerciseMenu, programIssues, progressionNote, progressionSummary, AREA_GROUPS, score, explainItem, explainPlan, doseNote, splitCardio, minutesOf, isSteady, isInterval};
+  const api = {angleOf, review, coachReview, programReview, coachStandard, weekAtAGlance, exerciseMenu, programIssues, progressionNote, progressionSummary, AREA_GROUPS, score, explainItem, explainPlan, doseNote, splitCardio, minutesOf, isSteady, isInterval};
   if (typeof module === "object" && module.exports) module.exports = api;
   else root.RWBuilderQuality = api;
 }(typeof window !== "undefined" ? window : globalThis));
