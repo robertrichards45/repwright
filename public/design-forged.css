@@ -358,4 +358,4 @@ details>summary.btn:not(:has(svg))::after{right:14px}
 .tabs-pick:disabled{opacity:.45;cursor:default}
 .tabs-pick>svg{flex:none;color:var(--acc)}
 .tabs-pick small{display:block;color:var(--mute);font-size:calc(12px * var(--ts,1));line-height:1.25}
-.tabs-foot{position:sticky;bottom:0;justify-content:space-between;padding:10px 0;background:var(--card)}
+.tabs-foot{position:sticky;bottom:0;justify-content:space-between;padding:10px 0;background:var(--card);box-shadow:0 40px 0 var(--card)}

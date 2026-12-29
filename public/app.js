@@ -39112,10 +39112,10 @@ document.addEventListener("click", async e => {
       });
       break;
     }
-    case "exerciseRest": if(A)manualWorkoutRestSheet(A,A.exercises[ei]);break;
+    case "exerciseRest": closeSheet(); if(A)manualWorkoutRestSheet(A,A.exercises[ei]);break;
     case "setOptions": { const e2 = A.exercises[ei]; if (e2) setOptionsSheet(e2); break; }
     case "rest": await changeRestTimer(A,Number(b.closest("#timer")?.dataset.until),b.dataset.d); break;
-    case "warmups": reviewExerciseRamp(A,A?.exercises[ei]); break;
+    case "warmups": closeSheet(); reviewExerciseRamp(A,A?.exercises[ei]); break;
     case "guidedWarmupRamp": {
       const target=guidedExerciseRamp(A);
       if(target?.exercise.uid===b.dataset.exercise&&target.working.id===b.dataset.set)
@@ -39123,7 +39123,7 @@ document.addEventListener("click", async e => {
       else toast("The workout changed. Review the current lift in Plan.");
       break;
     }
-    case "platesFor": exerciseWeightCalculator(A,A?.exercises[ei]); break;
+    case "platesFor": closeSheet(); exerciseWeightCalculator(A,A?.exercises[ei]); break;
     case "busy": { const e2 = A.exercises[ei]; sheet(`<h3>${esc(e2.name)}: equipment busy</h3><p class="small mute">Your saved routine won't change.</p><div class="list"><button class="li" data-act="busyLater" data-ei="${ei}"><span class="grow"><b>Do it later</b><span class="small mute">Move to the end of today's session</span></span></button><button class="li" data-act="busySwap" data-ei="${ei}"><span class="grow"><b>Swap for an equivalent</b><span class="small mute">Same movement pattern, fits your equipment & rules. Keeps the target sets/reps/effort; weight starts blank.</span></span></button><button class="li" data-act="busySkip" data-ei="${ei}"><span class="grow"><b>Skip it today</b></span></button></div>`); break; }
     case "busyLater": { const e2 = A.exercises[ei], moved = RWAdjust.deferExercise(A, e2.uid, {allowStarted:true, limit:Infinity}); if (moved.ok) { A.exercises = moved.workout.exercises; await saveActive(); } closeSheet(); render(); toast(`${e2.name} moved to the end`); break; }
     case "busySkip": case "skip": A.exercises[ei].skipped = "busy"; await saveActive(); closeSheet(); render(); break;

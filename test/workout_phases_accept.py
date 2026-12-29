@@ -53,7 +53,7 @@ async def saved_set_survives_partial_exercise_skip(browser):
     }""")
     await page.locator('[data-act=doneSet][data-ei="0"][data-si="0"]').click()
     await page.wait_for_function("async()=> (await RWDB.get('kv','active')).exercises[0].sets[0].done===true")
-    await page.get_by_role("button",name="Equipment busy",exact=True).click()
+    await page.locator(".exc-current [data-act=exMenu]").click(); await page.locator("#sheet [data-act=busy]").click()
     await page.get_by_role("button",name="Skip it today",exact=True).click()
     workout=await page.evaluate("()=>RWDB.get('kv','active')")
     assert workout["exercises"][0]["sets"][0]["done"] and workout["exercises"][0]["skipped"]=="busy"
