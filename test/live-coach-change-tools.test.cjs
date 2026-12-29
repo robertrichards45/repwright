@@ -140,7 +140,9 @@ test("voice gives activity-specific guidance before asking for details, with lon
 });
 
 test("Live Coach sends the complete bounded context including late safety and review information",async()=>{
-  const context="x".repeat(23000)+"\nRestriction and pending review: do not apply until approved.";
+  // A large context that fits the room left after the rules and tools goes whole (20,000 characters; the tool list grew
+  // with #1284's abilities, and the data gets what is left of the 16,384-token limit).
+  const context="x".repeat(20000)+"\nRestriction and pending review: do not apply until approved.";
   const session=await sessionFor({context,unifiedTools:true});
   assert(session.instructions.includes(context));
   // A very long history no longer refuses the call (owner bug: a long history couldn't start Live Coach). The app sends
