@@ -222,7 +222,10 @@ function loadRealCoachRulesFromApp() {
   try {
     const appSrc = fs.readFileSync(path.join(__dirname, "public", "app.js"), "utf8");
     const ruleMatch = appSrc.match(/const proactiveCoachRule = "([\s\S]*?)";/);
-    const sysMatch = appSrc.match(/return `You are \$\{[\s\S]*?\}, (a practical fitness coach\.[\s\S]*?)The athlete logs weights/);
+    // Production builds the intro as `const intro = \`You are ${…}, a practical fitness coach. …\``; older builds
+    // returned it inline. Match either, so the virtual customers always test the real Coach instructions.
+    const sysMatch = appSrc.match(/const intro = `You are \$\{[\s\S]*?\}, (a practical fitness coach\.[^`]*)`;/)
+      || appSrc.match(/return `You are \$\{[\s\S]*?\}, (a practical fitness coach\.[\s\S]*?)The athlete logs weights/);
     const parts = [];
     if (sysMatch) {
       parts.push("You are BeyondRep Coach, " + sysMatch[1].replace(/\$\{[^}]+\}/g, "").replace(/\s+/g, " ").trim());
@@ -456,6 +459,7 @@ async function runCoachTurnWithTools({ ask, coachModel, system, messages, maxTok
 }
 
 module.exports = {
+  loadRealCoachRulesFromApp,
   SYNTHETIC_ATHLETE_FIXTURE,
   createSyntheticAthleteFixture,
   buildRealCoachSystemPrompt,
