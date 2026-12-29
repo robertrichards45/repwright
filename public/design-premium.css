@@ -1005,7 +1005,7 @@ html body #view .next-time .li > .btn{align-self:flex-start;min-height:44px}
 .train-getplan .train-choice{border-radius:14px}
 .train-choice > svg:last-child{transform:rotate(-90deg);color:var(--mute);flex:0 0 auto}
 .fuel-meal-head .fuel-meal-toggle{display:inline-flex;align-items:center;gap:8px;width:100%;min-height:44px;padding:4px 0;border:0;background:none;color:inherit;text-align:left;font:inherit;overflow-wrap:anywhere;cursor:pointer}
-.fuel-meal-toggle::before{content:"";flex:0 0 auto;width:8px;height:8px;margin-left:2px;border:solid currentColor;border-width:0 2px 2px 0;transform:rotate(-45deg)}
+.fuel-meal-toggle::before{content:"";flex:0 0 auto;width:10px;height:10px;margin:0 4px 0 2px;border:solid currentColor;border-width:0 2.5px 2.5px 0;transform:rotate(-45deg);transition:transform .15s ease-out}
 .fuel-meal-toggle[aria-expanded=true]::before{transform:rotate(45deg)}
 .fuel-meal-toggle:focus-visible{outline:2px solid currentColor;outline-offset:2px}
 .fuel-meal>[hidden]{display:none}

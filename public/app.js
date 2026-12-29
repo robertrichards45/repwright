@@ -18572,8 +18572,11 @@ function waterSettingsSheet(){
 let fuelActiveView = "daily";
 // Keep meal disclosures independent across re-renders of this journal day.
 // Meals with logged foods start expanded so entries stay visible after logging; empty meals start collapsed.
+// A meal the athlete folds or opens stays that way on every day and after reopening the app (owner, 2026-12-29: a
+// long breakfast list stays collapsed until they open it). Saved with their settings, so it's per account.
 const mealDisclosures = new Map();
 let mealDisclosureScope;
+const journalMealChoice = key => { const v = S?.settings?.journalMealOpen?.[key]; return typeof v === "boolean" ? v : undefined; };
 function journalMeal(g, index, foodRow) {
   const scope = JSON.stringify([coachChatKey(), fuelDate]);
   if (scope !== mealDisclosureScope) {
@@ -18581,6 +18584,7 @@ function journalMeal(g, index, foodRow) {
     mealDisclosureScope = scope;
   }
   const key = g.key || "none";
+  if (!mealDisclosures.has(key) && journalMealChoice(key) !== undefined) mealDisclosures.set(key, journalMealChoice(key));
   const rows = g.rows.map(({f,i})=>foodRow(f,i)).join("");
   if (!g.label) return rows;
   const open = mealDisclosures.has(key) ? mealDisclosures.get(key) : g.rows.length > 0;
@@ -18601,6 +18605,7 @@ function toggleJournalMeal(button) {
   panel.hidden = !panel.hidden;
   button.setAttribute("aria-expanded", String(!panel.hidden));
   mealDisclosures.set(key, !panel.hidden);
+  if (S?.settings) { S.settings.journalMealOpen = {...(S.settings.journalMealOpen || {}), [key]: !panel.hidden}; try { void saveState?.(); } catch {} }
 }
 
 VIEWS.fuel = () => { if (!S.settings.nutritionOn) return `<div class="card empty">Nutrition is hidden. Turn it on in <a href="#settings">Settings</a>.</div>`;
