@@ -1019,3 +1019,7 @@ html body #view .next-time .li > .btn{align-self:flex-start;min-height:44px}
 .myw-resume{border-left:3px solid var(--accent,#c8a24a)}
 .myw-save-help{margin:0}
 .phase-folded>summary{cursor:pointer;padding:6px 2px;list-style-position:inside}
+/* A change waiting for the athlete's OK, shown above the message box when its card has scrolled out of sight. */
+.cc-pending-bar{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin:8px 0;padding:10px 12px;border-radius:14px;
+  border:1px solid light-dark(#e7b4b8,#5a2a2e);background:light-dark(#fff4f4,#1d1214)}
+.cc-pending-bar[hidden]{display:none}
