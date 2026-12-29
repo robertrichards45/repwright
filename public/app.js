@@ -12257,7 +12257,7 @@ function myWorkoutsSection({canStart=true}={}){
     ${list.length?`<div class="list myw-list">${list.map(w=>`<div class="li myw-item">
       <a class="grow myw-open" href="#myworkout/${esc(w.id)}" aria-label="Open ${esc(w.name)}"><b>${esc(w.name)}</b><span class="small mute">${esc(RWMyWorkouts.summary(w))} · ${esc(mywUsedLabel(w))}</span>
       <span class="small mute myw-names">${esc(w.exercises.slice(0,4).map(e=>exOf(e.exId).n).join(", "))}${w.exercises.length>4?"…":""}</span></a>
-      <div class="row myw-item-actions"><a class="btn sm" href="#myworkout/${esc(w.id)}" aria-label="Edit saved workout ${esc(w.name)}">Edit</a>${canStart?`<button class="btn sm pri" data-act="myWorkoutStart" data-id="${esc(w.id)}" aria-label="Start ${esc(w.name)}">Start</button>`:""}</div></div>`).join("")}</div>`
+      <div class="row myw-item-actions"><a class="btn sm" href="#myworkout/${esc(w.id)}" aria-label="Edit ${esc(w.name)}">Edit</a>${canStart?`<button class="btn sm pri" data-act="myWorkoutStart" data-id="${esc(w.id)}" aria-label="Start ${esc(w.name)}">Start</button>`:""}</div></div>`).join("")}</div>`
     :`<p class="small mute" style="margin:0">Know what you want to do? Build your own workout once: pick the exercises, sets, reps and weights, then start it any time in one tap.</p>`}
   </section>`;
 }
