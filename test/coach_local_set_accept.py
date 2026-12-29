@@ -734,7 +734,7 @@ async def plate_calculator_both_modes(browser,*,train_below_only=False):
     await loaded.click()
     await expect(left).to_have_value("45")
     await expect(right).to_have_value("25 + 1.25")
-    await page.locator(".exc-current [data-act=exMenu]").click(); await page.locator("#sheet").get_by_role("button",name="Warm-ups",exact=True).click()
+    await page.get_by_role("button",name="Warm-ups",exact=True).click()
     await expect(body.locator(".li").filter(has_text="Work")).to_contain_text("35 + 25 per side")
     await body.get_by_role("textbox",name="Today's working weight (lb)",exact=True).fill("164")
     await expect(body.locator(".li").filter(has_text="Work")).to_contain_text("162.5 lb loaded, below target")
