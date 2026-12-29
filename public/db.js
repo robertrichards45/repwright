@@ -705,6 +705,12 @@ window.RWDB = (() => {
       await req(store.put(next,"foodFavorites"));
       return next;
     }),
+    // Workouts the person built themselves (My workouts); one transaction per change.
+    updateMyWorkouts: change => tx("kv","readwrite",async store=>{
+      const next=change((await req(store.get("myWorkouts")))??null);
+      await req(store.put(next,"myWorkouts"));
+      return next;
+    }),
     // Breakfast/lunch/dinner/snack slots for food entries, kept apart from the entries; one transaction per change.
     updateFoodMeals: change => tx("kv","readwrite",async store=>{
       const next=change((await req(store.get("foodMeals")))??null);
