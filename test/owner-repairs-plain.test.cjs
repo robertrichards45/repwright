@@ -8,7 +8,7 @@ const job = (id, state, extra = {}) => ({ id, label: "Problem " + id, state, ...
 test("repairs are grouped by what the owner has to do", () => {
   const html = plainRepairsHtml([
     job("a", "awaiting_owner_approval"), job("b", "pr_opened", { prNumber: 9 }), job("c", "failed"),
-    job("d", "monitoring"), job("e", "historical_only"), job("f", "repair_dispatched"),
+    job("d", "monitoring"), job("e", "historical_only"), job("f", "repair_dispatched", { dispatchReceipt: { status: "started" } }),
   ], [], true);
   const group = id => (html.split(`id="rp-${id}"`)[1] || "").split('class="rp-group')[0];
   assert.match(html, /2 things need you/);
@@ -42,4 +42,17 @@ test("code-review findings say they won't start on their own and offer Fix it", 
   assert.match(audit, /AI spend controls[\s\S]*Important[\s\S]*won't start until you tap Fix it/);
   assert.match(audit, /data-owner-dev-act="send_to_agent"[^>]*>Fix it</);
   assert.doesNotMatch(html, /id="rp-working"/);
+});
+
+test("a repair only says Claude is working once Claude has actually started", () => {
+  const html = plainRepairsHtml([
+    job("w", "issue_created", { dispatchReceipt: { status: "accepted_unverified" } }),
+    job("x", "repair_dispatched", { dispatchReceipt: { status: "failed" } }),
+    job("y", "awaiting_owner_approval", { requiresAttention: false }),
+  ], [], true);
+  const group = id => (html.split(`id="rp-${id}"`)[1] || "").split('class="rp-group')[0];
+  assert.match(group("working"), /Problem w[\s\S]*Waiting for it to start/);
+  assert.match(group("stuck"), /Problem x[\s\S]*couldn't start/);
+  assert.match(group("working"), /Problem y/);
+  assert.doesNotMatch(html, /id="rp-needs"/);
 });

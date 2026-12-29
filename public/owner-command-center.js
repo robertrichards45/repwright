@@ -117,8 +117,18 @@
     const groups = { needs: [], stuck: [], working: [], audit: [], done: [] };
     // Findings from the code review never start on their own (nobody reported them), so "In line" would be untrue.
     const isAudit = j => j.source === "independent_audit" || /^AC-\d+$/.test(String(j.id || ""));
-    for (const j of jobs) {
+    // A repair counts as started only once the agent has actually begun (dispatchReceipt.status "started", #1339).
+    const sent = ["issue_created", "repair_dispatched"];
+    const receipt = j => j.dispatchReceipt?.status || "";
+    const describe = j => {
+      if (sent.includes(j.state) && receipt(j) === "failed") return ["stuck", "Claude couldn't start on this one."];
+      if (sent.includes(j.state) && receipt(j) !== "started") return ["working", "Sent to Claude. Waiting for it to start."];
       const p = PLAIN[j.state];
+      if (p && p[0] === "needs" && j.requiresAttention === false) return ["working", p[1]];
+      return p;
+    };
+    for (const j of jobs) {
+      const p = describe(j);
       if (!p) continue;
       if (isAudit(j) && p[0] === "working" && !j.issueNumber) groups.audit.push([j, j.priority === "critical" || j.severity === "critical" ? "Important. From the code review; it won't start until you tap Fix it." : "From the code review; it won't start until you tap Fix it."]);
       else groups[p[0]].push([j, p[1]]);
