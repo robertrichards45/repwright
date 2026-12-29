@@ -8,8 +8,12 @@ from playwright.async_api import async_playwright, expect
 src = open(os.path.join(os.path.dirname(__file__), "coach_matrix_accept.py")).read().split("SCENARIOS = [")[0]
 exec(src)
 TOOLS = lambda calls: "```beyondrep-tools\n" + json.dumps({"calls": calls}) + "\n```"
-BRIDGE = """window.__sent=[];window.RW_NATIVE={platform:'ios',mealReminders:true};
-window.ReactNativeWebView={postMessage:m=>{try{window.__sent.push(JSON.parse(m));}catch{}}};"""
+# A stand-in iPhone app: records what it's asked to schedule and answers that request (or says notifications are off).
+BRIDGE = """window.__sent=[];window.__deny=false;window.RW_NATIVE={platform:'ios',mealReminders:true};
+window.ReactNativeWebView={postMessage:m=>{let x;try{x=JSON.parse(m);}catch{return;}window.__sent.push(x);
+  if(x.type==='mealReminders')setTimeout(()=>window.dispatchEvent(new CustomEvent('rw-native-result',{detail:window.__deny&&x.items.length
+    ?{op:'mealReminders.schedule',ok:false,count:0,cause:'notifications-denied',requestId:x.requestId}
+    :{op:'mealReminders.schedule',ok:true,count:x.items.length,requestId:x.requestId}})),50);}};"""
 
 
 async def main():
@@ -41,6 +45,8 @@ async def main():
         await expect(card).to_contain_text("Off. Nothing is scheduled.")
         await expect(card.locator(".meal-rem-times")).to_be_hidden()
         assert all(m["items"] == [] for m in await sent()), await sent()
+        # First load already tells the phone (here: nothing scheduled), so a wiped or restored state resets it (P2).
+        assert len(await sent()) >= 1, "meal reminders weren't synced on first load"
 
         # 1. Turn on, copy the meal plan's times, drop one, add one, save.
         await card.get_by_label("Remind me to eat").check()
@@ -54,17 +60,23 @@ async def main():
         await card.get_by_role("button", name="Save reminders").click()
         await expect(page.locator(".toast")).to_contain_text("Meal reminders on")
         assert await stored() == {"on": True, "times": ["07:00", "13:30", "16:30", "19:30", "21:45"]}, await stored()
+        await expect(page.locator(".toast")).to_contain_text("Meal reminders on")
         last = (await sent())[-1]["items"]
         assert [(i["hour"], i["minute"]) for i in last] == [(7, 0), (13, 30), (16, 30), (19, 30), (21, 45)], last
         assert last[0]["id"] == "meal-reminder-0" and last[0]["title"] == "Time to eat", last[0]
         print("  ok turned on with the meal plan's times, edited, saved, read back and sent to the phone as 5 daily reminders")
 
-        # 2. The phone says notifications are off: the card says how to fix it.
-        await page.evaluate("()=>window.dispatchEvent(new CustomEvent('rw-native-result',{detail:{op:'mealReminders.schedule',ok:false,count:0,cause:'notifications-denied'}}))")
-        await expect(page.locator(".meal-reminders")).to_contain_text("Turn them on in iPhone Settings")
-        await page.evaluate("()=>window.dispatchEvent(new CustomEvent('rw-native-result',{detail:{op:'mealReminders.schedule',ok:true,count:5}}))")
         await expect(page.locator(".meal-reminders")).to_contain_text("On: 5 a day")
-        print("  ok a denied notification permission is explained; a confirmed schedule shows how many a day")
+        # 2. The phone says notifications are off: Save doesn't claim they're on, and the card says how to fix it
+        #    (Codex P1 on #1329).
+        await page.evaluate("()=>{window.__deny=true;}")
+        await page.locator(".meal-reminders [data-meal-rem]").nth(0).fill("07:15")
+        await page.locator(".meal-reminders").get_by_role("button", name="Save reminders").click()
+        await expect(page.locator(".toast")).to_contain_text("notifications are off for BeyondRep")
+        assert "Meal reminders on" not in await page.locator(".toast").inner_text()
+        await expect(page.locator(".meal-reminders")).to_contain_text("Turn them on in iPhone Settings")
+        await page.evaluate("()=>{window.__deny=false;}")
+        print("  ok with notifications off Save says no reminders will arrive and how to fix it; a confirmed schedule shows how many a day")
 
         # 3. Turning the switch off clears them on the phone.
         await page.locator(".meal-reminders").get_by_label("Remind me to eat").uncheck()

@@ -724,7 +724,9 @@ export default function App() {
             const pending = scheduleMealReminders(m.items);
             const generation = mealReminderGeneration;
             const result = await pending;
-            if (ready.current && generation === mealReminderGeneration) emitGuided('rw-native-result', { op: 'mealReminders.schedule', ...result });
+            // The page waits for the answer to its own request (requestId) before saying reminders are on.
+            const requestId = typeof m.requestId === 'string' ? m.requestId.slice(0, 64) : undefined;
+            if (ready.current && generation === mealReminderGeneration) emitGuided('rw-native-result', { op: 'mealReminders.schedule', ...result, ...(requestId ? { requestId } : {}) });
           }
           break;
         }

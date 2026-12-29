@@ -2336,6 +2336,9 @@ function render() {
   if (appLoaded && S.settings.healthImport === true && window.RW_NATIVE?.healthWorkoutImport) Promise.resolve().then(() => importHealthWorkouts());
   if (window.RW_NATIVE?.watch) Promise.resolve().then(pushWatchSummary);
   if (window.RW_NATIVE?.workoutReminders) Promise.resolve().then(syncNativeWorkoutReminders);
+  // Meal reminders follow the saved state from the first render on, so a wiped or restored state also resets the
+  // phone's schedule (Codex P2 on #1329). Deduplicated: only a change is sent.
+  if (window.RW_NATIVE?.mealReminders) Promise.resolve().then(() => syncNativeMealReminders());
   // A pre-boot hash or connection event must not expose editable defaults.
   // Normal startup renders the current hash once the stored state is loaded.
   if(!appLoaded&&route()==="settings")return;
@@ -2461,15 +2464,26 @@ function mealReminderItems() {
   return r.times.map((t, i) => ({id:`meal-reminder-${i}`, hour:Number(t.slice(0, 2)), minute:Number(t.slice(3)), title:"Time to eat",
     body:r.times.length > 1 ? `Meal ${i + 1} of ${r.times.length}. Log it in BeyondRep when you’ve eaten.` : "Log it in BeyondRep when you’ve eaten."}));
 }
-let lastNativeMealReminders = "", mealReminderStatus = null;
+let lastNativeMealReminders = "", mealReminderStatus = null, mealReminderRequest = 0;
+// Sends the saved reminders to the iPhone app. Returns the request id, or "" when nothing was sent.
 function syncNativeMealReminders(force = false) {
-  if (!window.RW_NATIVE?.mealReminders || !appLoaded) return false;
+  if (!window.RW_NATIVE?.mealReminders || !appLoaded) return "";
   try {
     const items = mealReminderItems(), text = JSON.stringify(items);
-    if (!force && text === lastNativeMealReminders) return true;
-    if (native({type:"mealReminders", items})) { lastNativeMealReminders = text; return true; }
+    if (!force && text === lastNativeMealReminders) return "";
+    const requestId = `meal-${Date.now()}-${++mealReminderRequest}`;
+    if (native({type:"mealReminders", items, requestId})) { lastNativeMealReminders = text; return requestId; }
   } catch {}
-  return false;
+  return "";
+}
+// The phone's answer to one request: {ok, count, cause} or null if it doesn't answer in time.
+function nativeMealReminderResult(requestId, ms = 8000) {
+  return new Promise(resolve => {
+    const on = e => { if (e.detail?.op === "mealReminders.schedule" && e.detail.requestId === requestId) { done(); resolve(e.detail); } };
+    const t = setTimeout(() => { done(); resolve(null); }, ms);
+    const done = () => { clearTimeout(t); window.removeEventListener("rw-native-result", on); };
+    window.addEventListener("rw-native-result", on);
+  });
 }
 window.addEventListener("rw-native-result", e => {
   if (e.detail?.op !== "mealReminders.schedule") return;
@@ -2485,8 +2499,19 @@ async function saveMealReminders(next) {
   try { await saveState(true); } catch (error) { S.mealReminders = before; warnSave(error); return {ok:false, message:"The reminders couldn’t be saved on this device. Nothing changed."}; }
   const stored = await RWDB.get("kv", "state").catch(() => null);
   if (JSON.stringify(cleanMealReminders(stored?.mealReminders)) !== JSON.stringify(clean)) return {ok:false, reason:"unverified", message:"I couldn’t confirm the reminders were saved. Check Nutrition before relying on them."};
-  syncNativeMealReminders(true);
   const when = clean.times.map(t => fmtClock(t)).join(", ");
+  // The saved choice and what the phone actually scheduled are reported separately (Codex P1 on #1329): "on" is
+  // only said once the iPhone app confirms every reminder.
+  const requestId = syncNativeMealReminders(true);
+  if (requestId) {
+    const got = await nativeMealReminderResult(requestId);
+    const base = {saved:true, snapshotBefore:before, snapshotAfter:clean};
+    if (!got) return {...base, ok:false, reason:"unverified", message:`Saved your reminder ${clean.on ? "times" : "choice"}, but the iPhone hasn’t confirmed the schedule yet. Check Nutrition before relying on it.`};
+    if (!got.ok) return {...base, ok:false, reason:"not-scheduled", message:got.cause === "notifications-denied"
+      ? "Saved your times, but notifications are off for BeyondRep, so no reminders will arrive. Turn them on in iPhone Settings → BeyondRep → Notifications."
+      : `Saved your ${clean.on ? "times" : "choice"}, but the iPhone couldn’t ${clean.on ? "schedule all of them" : "clear the old reminders"}. Open Nutrition to try again.`};
+    if (clean.on && got.count !== clean.times.length) return {...base, ok:false, reason:"not-scheduled", message:`Saved your times, but the iPhone scheduled ${got.count} of ${clean.times.length}. Open Nutrition to try again.`};
+  }
   // snapshotBefore/After, not "after": a change card runs a result's after() once it's saved.
   return {ok:true, saved:true, snapshotBefore:before, snapshotAfter:clean,
     message:clean.on ? `Meal reminders on: ${when}.${window.RW_NATIVE?.mealReminders ? "" : " They arrive as notifications from the BeyondRep iPhone app."}` : "Meal reminders are off."};
@@ -38783,7 +38808,7 @@ document.addEventListener("click", async e => {
     case "mealRemPlan": { const slots = (S.mealOutlineTimes?.slots || []).filter(mealTimeOk); if (slots.length) { mealRemDraft = {on:true, times:slots.slice(0, MEAL_REMINDER_MAX)}; render(); } break; }
     case "mealRemSave": { const d = readMealRemCard(); if (!d) break; b.disabled = true;
       const r = await saveMealReminders(d); mealRemDraft = null; render();
-      toast(r.message, r.ok ? async () => { await saveMealReminders(r.snapshotBefore); render(); toast("Meal reminders put back"); } : null); break; }
+      toast(r.message, r.saved ? async () => { await saveMealReminders(r.snapshotBefore); render(); toast("Meal reminders put back"); } : null); break; }
     case "todayWorkout": await openTodayWorkout(); break;
     case "loadCheckDismiss": S.loadCheckDismissed = Date.now(); await saveState(); render(); break;
     case "lighterWeek": {
@@ -39945,7 +39970,7 @@ document.addEventListener("change", async e => {
   // Meal reminders: the switch shows or hides the times (saved with Save reminders).
   if (t.id === "mealRemOn") { const box = t.closest(".meal-reminders")?.querySelector(".meal-rem-times"); if (box) box.hidden = !t.checked;
     if (!t.checked && cleanMealReminders(S.mealReminders).on) { const r = await saveMealReminders({on:false, times:cleanMealReminders(S.mealReminders).times}); mealRemDraft = null; render();
-      toast(r.message, r.ok ? async () => { await saveMealReminders(r.snapshotBefore); render(); } : null); }
+      toast(r.message, r.saved ? async () => { await saveMealReminders(r.snapshotBefore); render(); } : null); }
     return; }
   if (t.dataset.distanceField) {
     const id=t.dataset.session, index=Number(t.dataset.distanceExercise), field=t.dataset.distanceField;
