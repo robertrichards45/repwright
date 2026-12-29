@@ -147,3 +147,20 @@ test("a successful automatic recovery resolves the matching issue without erasin
   assert.equal(issues[0].unresolved, false);
   assert.equal(issues[0].count, 1);
 });
+
+test("an exhausted recovery reports its escalation once per day, not on every run (recovery.failed flood)", async () => {
+  const report = { recommendedRecovery: ["rearm_wake"] };
+  const history = {};
+  const handlers = { rearm_wake: () => ({ ok: false }) };
+  for (let i = 0; i < 3; i++) await D.runRecoveryPlan(report, handlers, { history, now: NOW + i * 10000 });
+  const events = [];
+  const record = (code, info) => events.push({ code, ...info });
+  for (let i = 0; i < 20; i++) {
+    const r = await D.runRecoveryPlan(report, handlers, { history, now: NOW + 60000 + i * 60000, record });
+    assert.equal(r.escalated, 1);
+  }
+  assert.equal(events.filter(e => e.outcome === "escalated").length, 1);
+  // A new day starts a new window only once attempts have aged out; the old history entries expire after 24h.
+  const later = await D.runRecoveryPlan(report, handlers, { history, now: NOW + 864e5 + 60000, record });
+  assert.equal(later.attempted, 1);
+});

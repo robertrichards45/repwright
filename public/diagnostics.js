@@ -343,7 +343,12 @@
       if (!gate.ok) {
         if (gate.why === "limit") {
           escalated++;
-          try { record?.("recovery.failed", {op:action, outcome:"escalated", reason:"attempt_limit", strategy, class:"confirmed"}); } catch {}
+          // Report the escalation once per 24h window; every later run would otherwise re-emit the same failure.
+          const marks = (history.__escalated && typeof history.__escalated === "object") ? history.__escalated : (history.__escalated = {});
+          if (!(now - (marks[action] || 0) < 864e5 && marks[action])) {
+            marks[action] = now;
+            try { record?.("recovery.failed", {op:action, outcome:"escalated", reason:"attempt_limit", strategy, class:"confirmed"}); } catch {}
+          }
           results.push({action, status:"escalated", strategy, reason:gate.why});
         } else {
           skipped++;
