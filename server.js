@@ -140,6 +140,26 @@ if (AUDIO_CACHE_DIR && path.isAbsolute(AUDIO_CACHE_DIR) && !path.resolve(AUDIO_C
 const previewCache = createGenericSpeechCache(audioCacheReady ? AUDIO_CACHE_DIR : "",{publicDir:PUB});
 const { createFeedbackStore } = require("./feedback");
 const FEEDBACK = createFeedbackStore(process.env.RW_FEEDBACK_FILE, {publicDir:PUB, warn:console.warn});
+// Owner-reported problems from the app become repair jobs right away. Billing questions stay with Support; an idea
+// becomes a proposal awaiting the owner's approval. Text that looks like a credential is never forwarded.
+const OWNER_REPORT_CATEGORY = {command:"coach", guidance:"coach", wake:"coach", audio:"music", data:"workout", import:"workout", idea:"feature", other:"other"};
+async function queueOwnerReportRepair(body) {
+  const privacy = require("./public/problem-report");
+  const report = privacy.validate(body) || {};
+  const category = OWNER_REPORT_CATEGORY[report.category];
+  if (!category || !report.id) return {queued:false, reason:"support"};
+  const text = String(report.description || "").trim();
+  if (text.length < 4 || privacy.hasCredentialLikeText(text)) return {queued:false, reason:"text"};
+  const firstLine = text.split(/\n/)[0].slice(0, 100);
+  const r = await REPAIR_PIPELINE.submitDeveloperIssue({
+    jobId:"owner-app."+report.id, category, confirmed:true, priority:"high",
+    // An idea is a proposal, not a confirmed defect: it waits for the owner's approval in Owner Center.
+    ...(report.category === "idea" ? {kind:"improvement", acceptanceCriteria:[firstLine]} : {}),
+    title:firstLine, description:text,
+    nativeBuild:report.diagnostics?.nativeVersion, webBuild:report.diagnostics?.build,
+  }, {autoDispatch:true});
+  return {queued:!!r.ok, jobId:r.jobId || ("owner-app."+report.id), dispatched:!!r.dispatched, state:r.state || null};
+}
 // Live sandbox diagnostics live next to the problem-report file (same private volume). RW_OWNER_KEY unlocks the
 // Owner Center; without it the dashboard endpoints answer 503 and nothing can be read back.
 const { createDiagnosticsStore } = require("./diagnostics-store");
@@ -1145,7 +1165,15 @@ const server = http.createServer(async (req, res) => {
       let body;
       try { body = await readBody(req, 16000); } catch { return send(res, 400, {error:"Invalid report."}); }
       const result = await FEEDBACK.submit(body);
-      return result.ok ? send(res, 200, {ok:true, duplicate:result.duplicate})
+      // The owner's own in-app reports go straight into the repair pipeline (owner, 2026-12-28: "issues that I
+      // logged inside the app … are not getting repaired"). Customer reports still wait for the owner's review.
+      let repair = null;
+      const ownerKeyTried = String(req.headers["x-owner-key"] || "");
+      if (result.ok && !result.duplicate && ownerKeyTried && DIAG.enabled && DIAG.ownerReady) {
+        if (!DIAG.ownerOk(ownerKeyTried)) allowOwner(ip);
+        else repair = await queueOwnerReportRepair(body).catch(() => ({queued:false}));
+      }
+      return result.ok ? send(res, 200, {ok:true, duplicate:result.duplicate, ...(repair ? {repair} : {})})
         : send(res, result.status, {error:result.status === 400 ? "Invalid report." : "The report couldn’t be saved. Try again later."});
     }
     if (p.startsWith("/api/barcode/") && req.method === "GET") {
