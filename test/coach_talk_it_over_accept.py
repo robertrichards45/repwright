@@ -108,6 +108,12 @@ async def main():
         await ask("great, add it", [call("plan_edit", scope="program", consent="agreed", agreed="great, add it", days=[{"day":"tuesday","mode":"append","items":[{"exercise":"Dumbbell bench press","sets":3,"reps":"8","rest":90}]}])])
         await expect(chat).to_contain_text("Saved and checked", timeout=15000); assert "Dumbbell bench press" in await day(2)
 
+        # the same edit sent several times in one answer is saved once
+        await fresh(); await ask("dips or bench on tuesday", "Weighted dips would suit you better there."); await expect(chat).to_contain_text("suit you better")
+        one = swap("Weighted dip", "yeah go with dips"); await ask("yeah go with dips", [one, dict(one, reason="again"), dict(one, reason="and again")])
+        await expect(chat).to_contain_text("Saved and checked", timeout=15000); await page.wait_for_timeout(1200)
+        assert (await chat.inner_text()).count("Saved and checked") == 1 and (await day(2)).count("Weighted dip") == 1
+
         # 6 while Tuesday's workout is running
         await fresh(); await page.clock.set_fixed_time(datetime(2026,12,22,17,tzinfo=timezone.utc)); await page.reload(); await expect(field).to_be_visible()
         await page.evaluate("()=>{location.hash='#today'}"); await page.locator(".today-start[data-act=startDay]").click()

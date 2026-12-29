@@ -511,7 +511,7 @@ async function aiTask(b, {designLeft = () => true, onDesign = () => {}} = {}) {
         const rest = DESIGNER.withoutNotes(tools);
         text = await (designer ? design(asked, rest) : talk(asked, rest)).catch(() => "");
       }
-      if (plan && !designer && DESIGNER.wantsDesigner(text)) { designer = true; text = await design(asked); }
+      if (plan && !designer && DESIGNER.wantsDesigner(text)) { designer = true; text = await design(asked, noted ? DESIGNER.withoutNotes(tools) : tools); }
       if (noted) text = DESIGNER.withNote(noted, DESIGNER.onlyNoted(text) ? "" : text).trim();
       return {text, tier:designer || strong ? "strong" : "standard", nativeTools:Boolean(tools), ...(designer ? {designer:true} : {})};
     }

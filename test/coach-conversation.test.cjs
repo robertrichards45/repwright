@@ -48,3 +48,15 @@ test("naming it themselves, filling one day for them, and a week laid out in ful
   assert.equal(A.agreementHolds("you pick what goes in it", day(["Seated cable row", "Hack squat", "Face pull"]), pick, {theirPick:true}), true);
   assert.equal(A.agreementHolds("you pick what goes in it", {days:[...day(["A row", "B squat"]).days, {day:"Monday", items:[{exercise:"C press"}]}]}, pick, {theirPick:true}), false);
 });
+test("agreement survives plurals, a rewritten day and a new day; an undiscussed exercise still gets its review", () => {
+  const A = require("../public/coach-actions.js"), planned = ["Back squat", "Leg extension (machine)", "Cable fly (mid)", "Barbell bench press"];
+  const say = (coach, user) => [{role:"user", content:"hi"}, {role:"assistant", content:coach}, {role:"user", content:user}], day = (d, n) => ({days:[{day:d, mode:"replace", items:n.map(exercise => ({exercise}))}]});
+  assert.equal(A.agreementHolds("throw one on the last set", day("Tuesday", ["Cable fly (mid)"]), say("Drop sets can work on flyes.", "throw one on the last set then"), {planned}), true);
+  const squats = say("I'd keep squats, they are progressing.", "I hear you but I still want them gone");
+  assert.equal(A.agreementHolds("still want them gone", day("Friday", ["Leg extension (machine)"]), squats, {planned}), true);
+  assert.equal(A.agreementHolds("still want them gone", day("Friday", ["Leg extension (machine)", "Kettlebell swing"]), squats, {planned}), false);
+  const fourth = say("A fourth day could help.", "let's do it, Saturday");
+  assert.equal(A.agreementHolds("let's do it", day("Saturday", ["Seated cable row", "Face pull", "Hip thrust"]), fourth, {planned, newDay:true}), true);
+  assert.equal(A.agreementHolds("let's do it", day("Saturday", ["Seated cable row", "Face pull", "Hip thrust"]), fourth, {planned}), false);
+  assert.equal(A.agreementHolds("add two presses", {operations:[{op:"add", exercise:"Machine chest press"}]}, say("Presses are plenty already.", "add two presses"), {planned}), true);
+});

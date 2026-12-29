@@ -25606,7 +25606,14 @@ async function coachFinishRequest(){
 const COACH_AGREED_TOOLS=new Set(["workout_edit","plan_edit","schedule"]);
 const coachTalk=()=>CHAT.filter(m=>m.content&&!m.change&&(m.role==="user"||m.role==="assistant")).slice(-14).map(({role,content})=>({role,content}));
 function coachAgreed(c,words,talk){
-  return typeof words==="string"&&!!words.trim()&&coachAutonomyLevel()!=="recommend"&&COACH_AGREED_TOOLS.has(String(c?.tool||"").replace(/^beyondrep_/,""))&&RWCoachActions.agreementHolds(words,c,talk,{theirPick:c?.consent==="you_choose"});
+  return typeof words==="string"&&!!words.trim()&&coachAutonomyLevel()!=="recommend"&&COACH_AGREED_TOOLS.has(String(c?.tool||"").replace(/^beyondrep_/,""))&&coachAgreementHolds(words,c,talk);
+}
+function coachAgreementHolds(words,c,talk){
+  const p=typeof prog==="function"?prog():null, week=p?(blockFor(p,curWeek())?.days||[]):[];
+  const named=[...new Set([...(c?.days||[]).map(d=>d?.day),...(c?.operations||[]).map(o=>o?.day)].filter(d=>typeof d==="string"))];
+  const dow=named.length===1?DOWL.findIndex(d=>d.toLowerCase()===named[0].trim().toLowerCase()):-1;
+  return RWCoachActions.agreementHolds(words,c,talk,{theirPick:c?.consent==="you_choose",
+    planned:week.flatMap(d=>(d.items||[]).filter(i=>i.exId).map(i=>i.ex||exOf(i.exId)?.n)).filter(Boolean),newDay:!!p&&dow>=0&&!week.some(d=>d.dow===dow&&dayHasWork(d))});
 }
 // Coach says they agreed but left out their words: their latest message stands in, and the same checks still apply.
 function coachWithConsent(c){
@@ -25728,6 +25735,8 @@ async function coachRunToolActions(calls){
   const incoming=calls.flatMap(c=>c.tool==="batch"&&Array.isArray(c.calls)&&c.calls.length&&c.calls.every(x=>x&&typeof x==="object"&&COACH_TOOL_NAMES.has(String(x.tool||"").replace(/^beyondrep_/,""))&&!/batch$/.test(x.tool))
     ?c.calls.map(x=>({...x,tool:String(x.tool).replace(/^beyondrep_/,"")})):[c]).filter(c=>c.tool!=="read").map(coachWithConsent);
   // What they asked for comes before a note about it, and a note they already passed on isn't offered again.
+  // The same change sent more than once in one answer is one change.
+  for(let i=incoming.length-1;i>0;i--)if(COACH_PLAN_TOOLS.has(incoming[i].tool)&&incoming.slice(0,i).some(c=>coachSameCall(c,incoming[i])))incoming.splice(i,1);
   const note=c=>c.tool==="memory"&&c.action==="remember";
   if(incoming.some(note)){
     const passed=new Set(CHAT.filter(m=>m.change?.status==="cancelled").map(m=>m.content));
@@ -29415,7 +29424,10 @@ function coachChangeTitle(before, after, week) {
       paired.length ? `${join(paired)} done as a superset` : "", rest.length ? rest.slice(0, 3).map(i => `${name(i)} ${i.sets} × ${i.reps}${i.load ? ` at ${i.load}` : ""}, ${i.rest} s rest`).join(", ") : ""].filter(Boolean).join("; ");
     out.push(`${DOWL[dow]}: ${said || "new order"}`);
   }
-  return out.slice(0, 3).join(". ").slice(0, 220);
+  // Whole days only, so a long change never ends in half an exercise.
+  let text = "", n = 0;
+  for (const line of out) { if (text && text.length + line.length > 420) break; text += (text ? ". " : "") + line; n++; }
+  return n < out.length ? `${text}. ${out.length - n} more ${out.length - n === 1 ? "day" : "days"} changed` : text;
 }
 function coachDesignIssues({before, after, days = null, brandNew = false, profile = null}) {
   const Q = window.RWBuilderQuality;
@@ -30078,7 +30090,7 @@ function coachCloudPlanChange(proposal, content, p, {complete = false} = {}) {
   if (check) return {content:content + "\n\n" + check, repair:[check], coachCheck:check};
   const label = todayPlanned ? "Today’s planned workout only" : {program:"All future workouts", phase:"Rest of this phase", week:`Week ${plan.week} only`, tomorrow:"Tomorrow only"}[plan.scope];
   const id = coachChangeId(), expected = JSON.stringify(p), blocks = plan.next.blocks, title = proposal.title ? plan.title : coachChangeTitle(p, plan.next, weekNow) || plan.title;
-  coachChangeHandlers.set(id, {apply:async () => {
+  coachChangeHandlers.set(id, {call:coachCallRunning, apply:async () => {
     if(addsMovement){
       const state=await RWDB.get("kv","state").catch(()=>null);
       if(!state||coachPlanMovementPolicy(p,state)!==movementPolicy)
