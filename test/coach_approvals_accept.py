@@ -94,11 +94,18 @@ async def main():
 
         # 3. A waiting card scrolled out of sight shows as a bar with its own Save and Cancel; **bold** renders.
         await say("and make it 30 lb", TOOLS([{"tool": "plan_edit", "scope": "program", "days": [{"day": day, "mode": "update", "items": [{"exercise": "Dumbbell lateral raise", "load": "30 lb"}]}]}]))
-        for i in range(14): await say(f"question {i}", "Check **Plans → Edit** for it. " + "More detail here. " * 6)
+        await say("question 0", "Check **Plans → Edit** for it. " + "More detail here. " * 6)
         await expect(page.locator("#chat .msg.a b", has_text="Plans → Edit").first).to_be_visible()
         assert "**" not in await page.locator("#chat .msg.a").last.inner_text()
-        await page.evaluate("()=>{const c=document.querySelector('#chat');if(c)c.scrollTop=c.scrollHeight;scrollTo(0,document.documentElement.scrollHeight);}")
-        await page.locator("#coachIn").scroll_into_view_if_needed(); await page.wait_for_timeout(400)
+        # Scroll the waiting card out of sight the way a long chat does: more messages, then scroll to the latest
+        # (every scrolling container, since the chat scrolls differently across screen sizes).
+        TO_BOTTOM = "()=>{for(const el of [document.scrollingElement,...document.querySelectorAll('*')])if(el&&el.scrollHeight>el.clientHeight+4&&getComputedStyle(el).overflowY!=='visible'||el===document.scrollingElement)el.scrollTop=el.scrollHeight;}"
+        OUT = "el=>{const r=el.getBoundingClientRect();return r.bottom<0||r.top>innerHeight}"
+        for i in range(1, 30):
+            await page.evaluate(TO_BOTTOM); await page.wait_for_timeout(250)
+            if await page.locator("#chat .cc-card").last.evaluate(OUT): break
+            await say(f"question {i}", "More detail here. " * 8)
+        assert await page.locator("#chat .cc-card").last.evaluate(OUT), "card should be out of view here"
         bar = page.locator("#coachPendingBar")
         assert await page.locator("#chat .cc-card").last.evaluate("el=>{const r=el.getBoundingClientRect();return r.bottom<0||r.top>innerHeight}"), "card should be out of view here"
         await expect(bar).to_be_visible()
