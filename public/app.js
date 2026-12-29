@@ -23226,7 +23226,7 @@ async function coachExecuteUnifiedTool(name, rawArgs = {}) {
       const operations = (c.operations || []).map(o => RWCoachActions.canonicalOperation?.(o) ?? o);
       // Structured tool calls and conversational change blocks use the same
       // calendar, movement rules, compare-and-write, and verified Undo.
-      const review = coachCloudPlanChange({scope:c.scope, operations}, "", p);
+      const review = coachCloudPlanChange({scope:c.scope, operations}, "", p, {complete:true});
       if (review.coachCheck) return {ok:false, saved:false, coachCheck:true, text:review.coachCheck};
       if (!review.change) return {ok:false, saved:false, text:review.content.trim() || "Nothing changed."};
       await coachPost(null, review.content.trim() || `${review.change.title}. Review before saving.`, {change:review.change});
@@ -29039,7 +29039,7 @@ function coachCloudChange(text) {
   }
   return coachCloudPlanChange(proposal, content, p);
 }
-function coachCloudPlanChange(proposal, content, p) {
+function coachCloudPlanChange(proposal, content, p, {complete = false} = {}) {
   if (!p) return {content:content + "\n\nYou don’t have a saved program yet, so there’s nothing to change. Build one in Plan first."};
   if (RWCoachActions.canonicalOperation && Array.isArray(proposal?.operations)) proposal = {...proposal, operations:proposal.operations.map(RWCoachActions.canonicalOperation)};
   // One-off edits follow the actual calendar occurrence, including a moved day,
@@ -29100,7 +29100,7 @@ function coachCloudPlanChange(proposal, content, p) {
   const wide = dayNamed && !todayPlanned && changedDays.length > 1 && proposal.operations.some(op => op && !op.day && ["prescribe","replace","remove","superset","reorder","set"].includes(op.op))
     ? [{key:"every-day", text:`This changes ${changedDays.map(d => DOWL[d]).join(", ")}. They named a day: add "day" to that operation. If they meant all of these, send it again unchanged.`, tryInstead:[]}] : [];
   // A part the app couldn't apply goes back to Coach once, so an agreed change is never quietly saved with a piece missing.
-  for (const why of plan.rejected.slice(0, 3)) wide.push({key:`left-${why.slice(0, 60)}`, text:`This part couldn't be applied: ${why}.`, tryInstead:[]});
+  if (complete) for (const why of plan.rejected.slice(0, 3)) wide.push({key:`left-${why.slice(0, 60)}`, text:`This part couldn't be applied: ${why}.`, tryInstead:[]});
   const check = design.length || wide.length ? typeof coachDesignGate === "function" ? coachDesignGate([...wide, ...design], `workout_edit|${proposal.scope}|${changedDays.join()}`) : null : null;
   if (check) return {content:content + "\n\n" + check, repair:[check], coachCheck:check};
   const label = todayPlanned ? "Today’s planned workout only" : {program:"All future workouts", phase:"Rest of this phase", week:`Week ${plan.week} only`, tomorrow:"Tomorrow only"}[plan.scope];
