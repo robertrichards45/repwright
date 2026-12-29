@@ -47,7 +47,14 @@ window.RWLearnCenter = {install(api) {
     const cs = getComputedStyle(el);
     return cs.visibility !== "hidden" && cs.display !== "none";
   };
+  // A control inside a folded section is shown by opening the section first.
+  function unfold(step) {
+    if (!step.sel) return;
+    const el = document.querySelector(step.sel);
+    for (let d = el?.closest("details:not([open])"); d; d = d.parentElement?.closest("details:not([open])")) d.open = true;
+  }
   function findTarget(step) {
+    unfold(step);
     if (app().ACTIVE && step.activeSel) { const el = [...document.querySelectorAll(step.activeSel)].find(visible); if (el) return {el, text:step.activeText}; }
     if (step.sel) { const el = [...document.querySelectorAll(step.sel)].find(visible); if (el) return {el}; }
     if (step.label) {
@@ -254,7 +261,7 @@ window.RWLearnCenter = {install(api) {
       <section class="card stack" aria-labelledby="practiceGoalsTitle"><div class="row between"><h2 id="practiceGoalsTitle">Practice goals</h2><span class="tag ${pr.done === pr.total ? "" : "gold"}" id="practiceCount">${pr.done} of ${pr.total}</span></div>
         <p class="small mute">Say each one in your own words. The examples are only ideas.</p>
         <ul class="learn-missions">${P.MISSIONS.map(m => `<li class="${LP.practice.missions[m.id] ? "done" : ""}" data-mission="${m.id}"><span class="learn-check" aria-hidden="true">${LP.practice.missions[m.id] ? "✓" : ""}</span><span><b>${esc(m.label)}</b><span class="small mute"> ${esc(m.example)}</span></span><span class="sr-only">${LP.practice.missions[m.id] ? "Done" : "Not done yet"}</span></li>`).join("")}</ul>
-        ${pr.done === pr.total ? `<div class="learn-done" role="status"><b>You're ready for a real hands-free workout.</b><p class="small mute">Start a workout, tap Guided Coach, then Start guided workout.</p><a class="btn pri" href="#train">Go to Train</a></div>` : ""}
+        ${pr.done === pr.total ? `<div class="learn-done" role="status"><b>You're ready for a real hands-free workout.</b><p class="small mute">Start a workout, open Workout options, tap Guided Coach, then Start guided workout.</p><a class="btn pri" href="#train">Go to Train</a></div>` : ""}
       </section></div>`;
   }
   function speak(text) {

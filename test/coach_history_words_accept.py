@@ -81,7 +81,7 @@ async def main():
         await page.wait_for_function("()=>window.__rw?.state.ACTIVE?.id==='voice-history-active'")
         active=lambda: page.evaluate("()=>RWDB.get('kv','active').then(JSON.stringify)")
         before=await active()
-        await page.get_by_role("button",name="Guided Coach",exact=True).click()
+        await page.wait_for_function("()=>{const d=document.querySelector('.train-more');if(d)d.open=true;return !!d}"); await page.get_by_role("button",name="Guided Coach options",exact=True).click()
         await page.get_by_label("Speak workout cues",exact=True).check()
         await page.get_by_role("button",name="Start guided workout",exact=True).click()
         async def voice(n,text):

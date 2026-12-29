@@ -146,7 +146,7 @@ async def natural_rest(browser, scenario='normal'):
     }""",[scenario,selected])
     await page.reload()
     await page.evaluate("kind=>window.__restCase=kind",scenario)
-    await page.get_by_role("button",name="Guided Coach",exact=True).click()
+    await page.wait_for_function("()=>{const d=document.querySelector('.train-more');if(d)d.open=true;return !!d}"); await page.get_by_role("button",name="Guided Coach options",exact=True).click()
     await page.locator("#guideEffort").uncheck()
     await page.locator("#guideSpoken").check()
     await page.locator("#guideConfirmationMic").uncheck()
@@ -172,7 +172,7 @@ async def natural_rest(browser, scenario='normal'):
         second=await ctx.new_page()
         # A Settings tab cannot itself expire this fixture's timer.
         await second.add_init_script(f"Date.now=()=>{before_peer['restEnd']-9000};")
-        await second.goto(BASE+"/#settings")
+        await second.goto(BASE+"/#settings/all")
         if scenario in ("peer-unrelated","peer-unrelated-held-read"):
             await second.locator("#coachIntensitySetting").select_option("low")
             await second.wait_for_function("async()=> (await RWDB.get('kv','state')).settings.coachIntensity==='low'")
@@ -369,7 +369,7 @@ async def trusted_timer_confirm_releases_capture(browser,interval=False,cancel=F
           deviceRoutineReadback:true,deviceVoiceFallback:true,guideConfirmationMic:true});await RWDB.put('kv','state',s);}""")
     await pg.reload()
     await pg.evaluate("()=>fixtureInstalled=true")
-    await pg.get_by_role("button",name="Guided Coach",exact=True).click()
+    await pg.wait_for_function("()=>{const d=document.querySelector('.train-more');if(d)d.open=true;return !!d}"); await pg.get_by_role("button",name="Guided Coach options",exact=True).click()
     await pg.locator("#guideSpoken").check();await pg.locator("#guideEffort").uncheck();await pg.locator("#guideConfirmationMic").check()
     await pg.locator("#guideStart").click()
     status=pg.locator("#guidedStatus");await expect(status).to_be_visible()
@@ -504,7 +504,7 @@ async def main(combined_only=False, voice_pair=None, rest_lease_only=False):
                 }""",routine_phone)
             await page.goto(BASE+"/#train")
             await page.reload()
-            await page.get_by_role("button", name="Guided Coach", exact=True).click()
+            await page.wait_for_function("()=>{const d=document.querySelector('.train-more');if(d)d.open=true;return !!d}"); await page.get_by_role("button",name="Guided Coach options",exact=True).click()
             await page.locator("#guideEffort").uncheck()
             await page.locator("#guideSpoken").set_checked(spoken)
             if spoken:

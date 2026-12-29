@@ -65,7 +65,7 @@ async def main():
         await expect(const_previous).to_be_disabled()
         await expect(page.locator('[data-in="w"][data-ei="0"][data-si="0"]')).to_have_attribute("placeholder","")
 
-        await page.get_by_role("button",name="Guided Coach",exact=True).click()
+        await page.wait_for_function("()=>{const d=document.querySelector('.train-more');if(d)d.open=true;return !!d}"); await page.get_by_role("button",name="Guided Coach options",exact=True).click()
         await page.locator("#guideSpoken").uncheck()
         await page.locator("#guideEffort").uncheck()
         await page.locator("#guideStart").click()

@@ -71,8 +71,9 @@ async def nutrition(browser):
     # Dashboard: calories eaten (no goal set) and where calories came from.
     totals = page.get_by_role("region", name="Nutrition totals")
     await expect(totals.locator(".fuel-ring-center")).to_contain_text("425")
-    await expect(totals.get_by_role("img", name=re.compile(r"Calories from protein \d+%"))).to_be_visible()
-    await expect(totals.locator(".fuel-metric").filter(has_text="Calories")).to_contain_text("425")
+    # Calories are said once (the ring); carbs and fat carry their share.
+    await expect(totals.locator(".fuel-metric").filter(has_text="Calories")).to_have_count(0)
+    await expect(totals.locator(".fuel-metric").filter(has_text="Carbs")).to_contain_text("% of kcal")
     ok("dashboard ring and macro split show recorded totals")
 
     # One tap logs yesterday's oatmeal again.
@@ -152,7 +153,7 @@ async def nutrition(browser):
     ok("barcode label fiber, sugar and sodium shown, scaled and saved")
 
     # Manual entry search: the diary's own values first, then the typical table.
-    await page.locator("[data-act=manualFood]").first.click()
+    await page.wait_for_function("()=>{const d=document.querySelector('.fuel-more');if(d)d.open=true;return !!d}"); await page.locator("[data-act=manualFood]").first.click()
     await page.locator("#mf_search").fill("bacon")
     await page.locator("#mf_results").get_by_role("button", name=re.compile(r"Bacon \(3 slices\).*logged before")).click()
     await expect(page.locator("#mf_cal")).to_have_value("129")
@@ -220,7 +221,7 @@ async def nutrition(browser):
     ok("favorites star, one-tap log and unstar")
 
     # Restaurants: Chick-fil-A's published values, searched and logged with source and date.
-    await page.get_by_role("button", name="Restaurants").click()
+    await page.wait_for_function("()=>{const d=document.querySelector('.fuel-more');if(d)d.open=true;return !!d}"); await page.get_by_role("button", name="Restaurants").click()
     await page.locator("#rmSearch").fill("grilled nuggets")
     await expect(page.locator("#rmResults")).to_contain_text("read 2026-12-18")
     await page.locator("#rmResults").get_by_role("button", name="Log Grilled Nuggets, 8 ct").click()
@@ -230,7 +231,7 @@ async def nutrition(browser):
     ok("restaurant menu search logs published values with source and date")
 
     # Customize: hiding water and the week card removes them; turning them back on restores them.
-    await page.get_by_role("button", name="Customize", exact=True).click()
+    await page.wait_for_function("()=>{const d=document.querySelector('.fuel-more');if(d)d.open=true;return !!d}"); await page.get_by_role("button", name="Customize", exact=True).click()
     await page.locator("#sheet input[name=water]").uncheck()
     await page.locator("#sheet input[name=week]").uncheck()
     await page.locator("#sheet button[type=submit]").click()
@@ -238,7 +239,7 @@ async def nutrition(browser):
     await expect(page.get_by_role("region", name="Last 7 days")).to_have_count(0)
     await page.reload()
     await expect(page.get_by_role("region", name="Water")).to_have_count(0)
-    await page.get_by_role("button", name="Customize", exact=True).click()
+    await page.wait_for_function("()=>{const d=document.querySelector('.fuel-more');if(d)d.open=true;return !!d}"); await page.get_by_role("button", name="Customize", exact=True).click()
     await page.locator("#sheet input[name=water]").check()
     await page.locator("#sheet input[name=week]").check()
     await page.locator("#sheet button[type=submit]").click()
@@ -290,7 +291,7 @@ async def nutrition(browser):
 
     # Fasting is off until turned on; a fast runs on timestamps across midnight and can always be ended.
     await expect(page.get_by_role("region", name="Fasting")).to_have_count(0)
-    await page.get_by_role("button", name="Customize", exact=True).click()
+    await page.wait_for_function("()=>{const d=document.querySelector('.fuel-more');if(d)d.open=true;return !!d}"); await page.get_by_role("button", name="Customize", exact=True).click()
     await page.locator("#sheet input[name=fasting]").check()
     await page.locator("#sheet button[type=submit]").click()
     fast = page.get_by_role("region", name="Fasting")
@@ -306,7 +307,7 @@ async def nutrition(browser):
     stored = await page.evaluate("() => RWDB.get('kv','fasting')")
     assert stored["active"] is None and len(stored["history"]) == 1, stored
     await page.evaluate("() => { window.__rw.state.S.profile.age = 16; }")
-    await page.get_by_role("button", name="Customize", exact=True).click()
+    await page.wait_for_function("()=>{const d=document.querySelector('.fuel-more');if(d)d.open=true;return !!d}"); await page.get_by_role("button", name="Customize", exact=True).click()
     await expect(page.locator("#sheet")).to_contain_text("isn’t available for people under 18")
     await page.locator("#sheet [data-act=close]").click()
     await page.evaluate("() => { location.hash = '#today'; location.hash = '#fuel'; }")
@@ -345,7 +346,7 @@ async def label(browser):
     await page.reload(); await page.wait_for_timeout(400)
     fixture = Path(__file__).with_name("fixtures") / "synthetic-nutrition-barcode.png"
     async with page.expect_file_chooser() as chooser:
-        await page.get_by_role("button", name="Read nutrition label").click()
+        await page.wait_for_function("()=>{const d=document.querySelector('.fuel-more');if(d)d.open=true;return !!d}"); await page.get_by_role("button", name="Read nutrition label").click()
     await (await chooser.value).set_files(str(fixture))
     sheet = page.locator("#sheet")
     await expect(sheet.get_by_role("heading", name="Review label")).to_be_visible()
@@ -404,7 +405,7 @@ async def updates(browser):
 
     # An open sheet protects too, even with the text cleared.
     await page.locator("#mealText").fill("")
-    await page.locator("[data-act=manualFood]").first.click()
+    await page.wait_for_function("()=>{const d=document.querySelector('.fuel-more');if(d)d.open=true;return !!d}"); await page.locator("[data-act=manualFood]").first.click()
     await page.evaluate("() => __setHidden(true)")
     await page.wait_for_timeout(600)
     assert await page.evaluate("() => window.__sameLoad") == 1

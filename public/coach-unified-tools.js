@@ -161,6 +161,7 @@
     fastingOn: B("Fasting timer"),
     fuelHidden: { type: "subset", label: "Hidden nutrition cards", values: ["rings", "extras", "water", "week", "recent"] },
     fuelNutrients: { type: "subset", label: "Nutrients tracked on the Nutrition screen", values: ["fiber", "sugar", "sodium", "potassium", "satFat", "cholesterol", "calcium", "iron", "magnesium", "zinc", "vitaminC", "vitaminD"] },
+    tabs: { type: "tabs", label: "Bottom tabs", max: 4, values: ["train", "workouts", "plan", "build", "library", "history", "event", "fitnesstests", "coach", "coachcenter", "coachmemory", "fuel", "body", "photos", "recovery", "progress", "verdict", "checkin", "review", "tools", "scan", "learn", "profile", "settings"] },
     dashboardLayout: { type: "dashboard", label: "Today screen cards", values: ["recovery", "travel", "reminders", "body", "nutrition", "goals", "phases", "progress"] },
   };
   // Validates one value against the schema; returns {ok, value} with the normalized value or {ok:false, error}.
@@ -201,6 +202,12 @@
     if (spec.type === "subset") {
       if (!Array.isArray(v) || v.some(x => !spec.values.includes(x))) return { ok: false, error: `${spec.label}: a list from ${spec.values.join(", ")}.` };
       return { ok: true, value: spec.values.filter(x => v.includes(x)) };
+    }
+    // Ordered: the list is the tabs between Today and More, left to right. Those two are fixed.
+    if (spec.type === "tabs") {
+      const list = Array.isArray(v) ? [...new Set(v)].filter(x => x !== "today" && x !== "more") : null;
+      if (!list || list.some(x => !spec.values.includes(x))) return { ok: false, error: `${spec.label}: a list from ${spec.values.join(", ")}.` };
+      return list.length <= spec.max ? { ok: true, value: list } : { ok: false, error: `${spec.label}: Today and More stay, with up to ${spec.max} between them. Ask which to leave out.` };
     }
     if (spec.type === "dashboard") {
       const order = Array.isArray(v?.order) ? v.order : spec.values, hidden = Array.isArray(v?.hidden) ? v.hidden : [];
@@ -649,11 +656,11 @@
     {
       type: "function",
       name: "beyondrep_nutrition",
-      description: "Log a previously saved meal portion, edit/remove/move an existing food diary entry (move with meal = put it under another of their meals), add/rename/reorder/remove the person's own food-journal meals (meal_add, meal_rename, meal_move, meal_remove), manage favorite foods (list_favorites, add_favorite, remove_favorite, log_favorite), copy yesterday's diary into today, clear a whole day's diary, set daily calorie/macro targets, pick a meal plan or carb cycling (set_plan), or check/start/stop the optional fasting timer.",
+      description: "Log a previously saved meal portion, edit/remove/move an existing food diary entry (move with meal = put it under another of their meals), add/rename/reorder/remove the person's own food-journal meals (meal_add, meal_rename, meal_move, meal_remove), manage favorite foods (list_favorites, add_favorite, remove_favorite, log_favorite), copy yesterday's diary into today, clear a whole day's diary, set daily calorie/macro targets, pick a meal plan or carb cycling (set_plan), meal reminders (eat_reminders), or check/start/stop the optional fasting timer.",
       parameters: {
         type: "object",
         properties: {
-          action: { type: "string", enum: ["log_saved", "log_entry", "edit", "remove", "move", "set_targets", "set_plan", "copy_day", "clear_day", "fast_status", "fast_start", "fast_stop", "meal_add", "meal_rename", "meal_move", "meal_remove", "list_favorites", "add_favorite", "remove_favorite", "log_favorite"], description: "Nutrition diary or fasting timer action. copy_day copies all of yesterday's entries into today; clear_day removes every entry from today's or yesterday's diary (date today or yesterday); fast_status/fast_start/fast_stop control the optional fasting timer (requires fastingOn enabled and age 18+)." },
+          action: { type: "string", enum: ["log_saved", "log_entry", "edit", "remove", "move", "set_targets", "set_plan", "eat_reminders", "copy_day", "clear_day", "fast_status", "fast_start", "fast_stop", "meal_add", "meal_rename", "meal_move", "meal_remove", "list_favorites", "add_favorite", "remove_favorite", "log_favorite"], description: "Nutrition diary or fasting timer action. copy_day copies all of yesterday's entries into today; clear_day removes every entry from today's or yesterday's diary (date today or yesterday); fast_status/fast_start/fast_stop control the optional fasting timer (requires fastingOn enabled and age 18+)." },
           foodName: { type: "string", description: "Food item name." },
           meal: { type: "string", maxLength: 30, description: "One of the person's food-journal meals by name, built-in or their own (e.g. Breakfast, Snacks, Pre-workout); the list is in your context. For move: the meal to put the food under. For meal_rename/meal_move/meal_remove: the meal to change." },
           mealName: { type: "string", maxLength: 30, description: "meal_add: the new meal's name. meal_rename: its new name." },
@@ -668,6 +675,8 @@
           proteinGoal: { type: "number", description: "Daily protein target (g) for set_targets." },
           carbsGoal: { type: "number", description: "Daily carbohydrate target (g) for set_targets." },
           fatGoal: { type: "number", description: "Daily fat target (g) for set_targets." },
+          remindersOn: { type: "boolean", description: "eat_reminders: daily 'time to eat' phone notifications on or off." },
+          reminderTimes: { type: "array", maxItems: 8, items: { type: "string" }, description: "eat_reminders: local times HH:MM (24 h), up to 8; leave out to keep." },
           planType: { type: "string", enum: ["fatloss", "maintain", "gain", "recomp", "contest", "performance"], description: "set_plan: meal plan type; the app works out the goals and shows a review." },
           pace: { type: "string", enum: ["slow", "moderate", "faster"], description: "set_plan, fatloss/contest: ~0.5/0.75/1% body weight a week." },
           carbCycling: { type: "boolean", description: "set_plan: carb cycling on/off, only when asked; omit to keep." },
@@ -879,7 +888,7 @@
         properties: {
           changes: { type: "array", minItems: 1, maxItems: 12, items: { type: "object", properties: {
             key: { type: "string", enum: Object.keys(SETTINGS_SCHEMA), description: "Setting key." },
-            value: { description: "New value. stepGoal → whole steps 100–100000, or \"auto\" for the automatic goal (needs Apple Health steps connected on this iPhone); bool → true/false; enum → one listed value; time → HH:MM; plates → array of numbers; fuelHidden → array of card ids; fuelNutrients → the full array of nutrient ids to show; dashboardLayout → {order:[card ids], hidden:[card ids]}." },
+            value: { description: "New value. stepGoal → whole steps 100–100000, or \"auto\" for the automatic goal (needs Apple Health steps connected on this iPhone); bool → true/false; enum → one listed value; time → HH:MM; plates → array of numbers; fuelHidden → array of card ids; tabs → the full ordered array of up to 4 screen ids shown between Today and More; fuelNutrients → the full array of nutrient ids to show; dashboardLayout → {order:[card ids], hidden:[card ids]}." },
           }, required: ["key", "value"], additionalProperties: false } },
           summary: { type: "string", description: "One short line describing the change." },
         },
@@ -980,7 +989,7 @@
     {
       type: "function",
       name: "beyondrep_coach_analyze",
-      description: "Run BeyondRep's Personal Trainer Intelligence Engine on verified athlete history across 13 modes: (1) performance_review; (2) adapt_session; (3) plan_cardio; (4) nutrition_review; (5) program_review; (6) weekly_plan; (7) weekly_review; (8) running_coaching; (9) consistency_review; (10) decision_history; (11) longitudinal_compare — compare Period A vs Period B or Program A vs Program B across e1RM, volume, adherence, body, nutrition, hydration, cardio, and RPE; (12) injury_and_load_timeline — cross-store pain/injury timeline with pre/during/post volume and affected exercises; (13) cross_domain_correlations — correlate multi-month nutrition, hydration, sleep/readiness check-in history, bodyweight, fitness tests, and strength/relative strength.",
+      description: "Run BeyondRep's Personal Trainer Intelligence Engine on verified athlete history across 13 modes: (1) performance_review; (2) adapt_session; (3) plan_cardio; (4) nutrition_review; (5) program_review (the whole plan, including an equipment check against their own gym — use it for 'review or improve my plan'); (6) weekly_plan; (7) weekly_review; (8) running_coaching; (9) consistency_review; (10) decision_history; (11) longitudinal_compare — compare Period A vs Period B or Program A vs Program B across e1RM, volume, adherence, body, nutrition, hydration, cardio, and RPE; (12) injury_and_load_timeline — cross-store pain/injury timeline with pre/during/post volume and affected exercises; (13) cross_domain_correlations — correlate multi-month nutrition, hydration, sleep/readiness check-in history, bodyweight, fitness tests, and strength/relative strength.",
       parameters: {
         type: "object",
         properties: {
@@ -1842,7 +1851,7 @@
 
     if (shortName === "nutrition") {
       const action = String(args.action || "").trim();
-      if (!["log_saved", "log_entry", "edit", "remove", "move", "set_targets", "set_plan", "copy_day", "clear_day", "fast_status", "fast_start", "fast_stop", "meal_add", "meal_rename", "meal_move", "meal_remove", "list_favorites", "add_favorite", "remove_favorite", "log_favorite"].includes(action)) return { ok: false, error: "Unsupported nutrition action." };
+      if (!["log_saved", "log_entry", "edit", "remove", "move", "set_targets", "set_plan", "eat_reminders", "copy_day", "clear_day", "fast_status", "fast_start", "fast_stop", "meal_add", "meal_rename", "meal_move", "meal_remove", "list_favorites", "add_favorite", "remove_favorite", "log_favorite"].includes(action)) return { ok: false, error: "Unsupported nutrition action." };
       // The person's own meal list: names are checked against their meals by the app, which knows them.
       if (action.startsWith("meal_")) {
         const meal = args.meal ? cleanStr(args.meal, 30) : "", mealName = args.mealName ? cleanStr(args.mealName, 30) : "", after = args.after ? cleanStr(args.after, 30) : "";
@@ -1850,6 +1859,13 @@
         if ((action === "meal_add" || action === "meal_rename") && !mealName) return { ok: false, error: `${action} needs mealName (up to 30 characters).` };
         if (action === "meal_move" && !["earlier", "later"].includes(args.direction)) return { ok: false, error: "meal_move needs direction: earlier or later." };
         return { ok: true, tool: "nutrition", call: { tool: "nutrition", action, ...(meal ? { meal } : {}), ...(mealName ? { mealName } : {}), ...(after ? { after } : {}), ...(action === "meal_move" ? { direction: args.direction } : {}) } };
+      }
+      if (action === "eat_reminders") {
+        if (args.remindersOn != null && typeof args.remindersOn !== "boolean") return { ok: false, error: "eat_reminders remindersOn must be true or false." };
+        const times = args.reminderTimes == null ? undefined : Array.isArray(args.reminderTimes) ? args.reminderTimes.map(t => String(t).trim()) : null;
+        if (times === null || (times && (times.length > 8 || times.some(t => !/^([01]\d|2[0-3]):[0-5]\d$/.test(t))))) return { ok: false, error: "eat_reminders reminderTimes must be up to 8 times as HH:MM (24 h)." };
+        if (args.remindersOn == null && !times) return { ok: false, error: "eat_reminders needs remindersOn or reminderTimes." };
+        return { ok: true, tool: "nutrition", call: { tool: "nutrition", action, ...(typeof args.remindersOn === "boolean" ? { remindersOn: args.remindersOn } : {}), ...(times ? { reminderTimes: times } : {}) } };
       }
       if (action === "set_plan") {
         const types = ["fatloss", "maintain", "gain", "recomp", "contest", "performance"];

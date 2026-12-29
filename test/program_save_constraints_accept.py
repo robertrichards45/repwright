@@ -20,7 +20,7 @@ async def main():
             equipment:['bb','db','bn','rk','bd'],limits:[],avoid:'',limitNotes:'',noBodyweight:false,daysPerWeek:2,sessionMin:45}});
         }""")
         await page.reload()
-        await page.get_by_role("button",name="Build offline",exact=True).click()
+        await page.wait_for_function("()=>{const d=document.querySelector('#rwBuildCustomize');if(d)d.open=true;return !!d}"); await page.locator(".builder-build [data-premium=buildRules]").first.click()
         await expect(page.get_by_role("heading",name="Review your plan")).to_be_visible()
         first=page.locator(".builder-preview .list > .li .builder-ex > span").first
         exercise=await first.evaluate("node=>node.firstChild.textContent.trim()")

@@ -35,7 +35,7 @@ async def spoken_exact_reserved_gym(browser):
           sets:rows,target:{sets:2,reps:'6',load:'350 lb',rest:120}}]});
     }""")
     await pg.reload()
-    await pg.get_by_role('button',name='Guided Coach',exact=True).click()
+    await pg.wait_for_function("()=>{const d=document.querySelector('.train-more');if(d)d.open=true;return !!d}"); await pg.get_by_role("button",name="Guided Coach options",exact=True).click()
     await pg.locator('#guideSpoken').check(); await pg.locator('#guideEffort').uncheck()
     await pg.locator('#guideConfirmationMic').check(); await pg.locator('#guideStart').click()
     status=pg.locator('#guidedStatus')
@@ -308,7 +308,7 @@ async def main():
         await page.locator("#pickSafe").uncheck()
         await page.locator("#pickQ").fill("Dumbbell curl")
         await page.locator('#pickList [data-pick="dumbbell-curl"]').first.click()
-        await page.get_by_role("button",name="Set equipment limit",exact=True).click()
+        await page.locator(".exc-current [data-act=exMenu]").click(); await page.locator("#sheet").get_by_role("button",name="Set equipment limit",exact=True).click()
         await d.get_by_text("Reuse a named gym limit",exact=True).click()
         gym=d.get_by_label("Saved gym for this exercise")
         await gym.select_option(label="Work gym")
@@ -321,7 +321,7 @@ async def main():
         assert row["loadLimits"][0]["exerciseId"]=="dumbbell-curl" and row["loadLimits"][0]["unit"]=="lb"
         await d.get_by_role("button",name="Cancel",exact=True).click()
         await page.reload()
-        await page.get_by_role("button",name="Set equipment limit",exact=True).click()
+        await page.locator(".exc-current [data-act=exMenu]").click(); await page.locator("#sheet").get_by_role("button",name="Set equipment limit",exact=True).click()
         await d.get_by_text("Reuse a named gym limit",exact=True).click()
         await gym.select_option(label="Work gym")
         await d.get_by_role("button",name="Load saved gym limit",exact=True).click()

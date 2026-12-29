@@ -14,7 +14,10 @@ vm.runInContext(source,C);
 test('saved program replacements use program gear and explicit permanent exclusions',()=>{
   const program={preferences:{gear:['cable','machine']}};
   assert.equal(C.coachPlanMovementIssue({id:'curl',n:'Cable curl',e:'cable'},program),null);
-  assert.match(C.coachPlanMovementIssue({id:'dumbbell-curl',n:'Dumbbell curl',e:'db'},program),/saved equipment/);
+  // The athlete's own gym (profile equipment: db) also counts, so a swap the whole-plan review suggests for their gym can
+  // be applied to a plan built with other gear (owner 2026-12-29; Codex P2 on #1331). Gear in neither is still refused.
+  assert.equal(C.coachPlanMovementIssue({id:'dumbbell-curl',n:'Dumbbell curl',e:'db'},program),null);
+  assert.match(C.coachPlanMovementIssue({id:'barbell-curl',n:'Barbell curl',e:'barbell'},program),/saved equipment/);
   assert.match(C.coachPlanMovementIssue({id:'leg-press',n:'Leg press',e:'machine'},program),/kept out/);
   assert.match(C.coachPlanMovementIssue({id:'curl',n:'Cable curl',e:'cable',r:'wrist'},program,{profile:{limits:['wrist']}}),/movement rules/);
 });

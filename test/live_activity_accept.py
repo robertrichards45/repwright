@@ -76,7 +76,7 @@ async def main():
             s = (await msgs())[-1]["state"]
             check(s["detail"].startswith("Set 2 of 2") and s.get("restEnd", 0) > time.time() * 1000, "logging a set moves it on and carries the rest countdown")
             # Settings switch off: ends the card and keeps it off.
-            await pg.goto(base + "/#settings"); await pg.wait_for_timeout(500)
+            await pg.goto(base + "/#settings/all"); await pg.wait_for_timeout(500)
             sw = pg.locator('input[data-set="liveActivity"]')
             await expect(sw).to_be_checked()
             await sw.uncheck(); await pg.wait_for_timeout(600)
@@ -100,7 +100,7 @@ async def main():
             ctx, pg, errors = await page(b, base, False)
             await pg.evaluate(ACTIVE, int(time.time() * 1000)); await pg.reload(); await pg.wait_for_function("()=>!!window.__rw?.state.ACTIVE"); await pg.wait_for_timeout(600)
             check(await pg.evaluate("()=>sentNative.filter(m=>m.type==='liveActivity').length") == 0, "a build without Live Activities is sent nothing")
-            await pg.goto(base + "/#settings"); await pg.wait_for_timeout(400)
+            await pg.goto(base + "/#settings/all"); await pg.wait_for_timeout(400)
             await expect(pg.locator('input[data-set="liveActivity"]')).to_have_count(0)
             check(not errors, f"no page errors: {errors}"); await ctx.close()
             await b.close()

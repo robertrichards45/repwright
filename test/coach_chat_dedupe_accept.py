@@ -29,7 +29,7 @@ async def main():
             await r.continue_()
         await ctx.route("**/*",route)
         first=await ctx.new_page()
-        await first.goto(BASE+"/#settings")
+        await first.goto(BASE+"/#settings/all")
         await first.get_by_label("Allow AI features to send the needed data to OpenAI").check()
         await first.wait_for_function("async()=> (await RWDB.get('kv','state'))?.settings?.aiConsent===true")
         await first.goto(BASE+"/#coach")

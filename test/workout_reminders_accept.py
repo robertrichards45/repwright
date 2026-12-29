@@ -18,7 +18,7 @@ async def completed_history_accept(pw):
         await ctx.route("**/*",lambda r:r.continue_() if r.request.url.startswith(BASE+"/") else r.abort())
         page=await ctx.new_page()
         await page.clock.set_fixed_time(now)
-        await page.goto(BASE+"/#settings")
+        await page.goto(BASE+"/#settings/all")
         config=page.get_by_role("region",name="Workout reminder settings")
         await config.locator("#workoutReminderEnabled").check()
         await config.locator("#workoutReminderMode").select_option("custom")
@@ -69,7 +69,7 @@ async def peer_disable_clears_native_schedule(pw):
     initial=await page.evaluate("()=>reminderSchedules.length")
     peer=await ctx.new_page()
     await peer.clock.set_fixed_time(now)
-    await peer.goto(BASE+"/#settings")
+    await peer.goto(BASE+"/#settings/all")
     await peer.locator("#workoutReminderEnabled").uncheck()
     await peer.get_by_role("button",name="Save workout reminders").click()
     await expect(peer.locator(".toast")).to_contain_text("settings saved")
@@ -127,7 +127,7 @@ async def main():
         await page.reload()
         card=page.get_by_role("region",name="Workout reminder",exact=True)
         await expect(card).to_have_count(0)
-        await page.goto(BASE+"/#settings")
+        await page.goto(BASE+"/#settings/all")
         config=page.get_by_role("region",name="Workout reminder settings")
         await config.locator("#workoutReminderEnabled").check()
         await config.locator("#workoutReminderMode").select_option("custom")
@@ -157,7 +157,7 @@ async def main():
         await peer.close()
 
         # Changing wording alone must not reset today's snooze or the release window.
-        await page.goto(BASE+"/#settings")
+        await page.goto(BASE+"/#settings/all")
         tone=config.get_by_label("Reminder tone")
         await expect(tone).to_have_value("coach")
         await tone.select_option("gentle")
@@ -177,7 +177,7 @@ async def main():
         await expect(card).to_have_count(0)
         # A rotation changes this local card only, not the plan or any workout log.
         before=await page.evaluate("async()=>[await RWDB.all('programs'),await RWDB.get('kv','state')]")
-        await page.goto(BASE+"/#settings")
+        await page.goto(BASE+"/#settings/all")
         await config.locator("#workoutReminderMode").select_option("rotation")
         anchor=config.get_by_label("First day of the rotation")
         await expect(anchor).to_be_visible()
@@ -212,7 +212,7 @@ async def main():
         await page.wait_for_function("()=>typeof window.__releaseReminderTestBoot==='function'")
         await page.evaluate("""()=>new Promise(resolve=>{
             window.addEventListener('hashchange',()=>resolve(),{once:true});
-            location.hash='#settings';
+            location.hash='#settings/all';
         })""")
         assert await page.evaluate("()=>window.__reminderReadyAt===null")
         await expect(config).to_have_count(0)
@@ -292,7 +292,7 @@ async def main():
             else:
                 await expect(card).to_have_count(0)
         # A full 18-week cycle can be entered with compact blocks and reopens without truncation.
-        await page.goto(BASE+"/#settings")
+        await page.goto(BASE+"/#settings/all")
         await config.get_by_label("Pause workout reminders through").fill("")
         await pattern.fill("train x4, rest x121, train")
         await config.get_by_role("button",name="Save workout reminders").click()

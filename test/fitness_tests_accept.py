@@ -293,14 +293,14 @@ async def main():
         state=await page.evaluate("async()=>await RWDB.get('kv','fitnessTests')")
         assert len(state["tests"])==3 and len(state["results"])==2,state
         # Whole-app backup includes fitness versions and results, not just a separate file.
-        await page.goto(BASE+"/#settings")
+        await page.goto(BASE+"/#settings/all")
         async with page.expect_download() as full:await page.locator("[data-act=backup]").first.click()
         fullpath=await (await full.value).path()
         with open(fullpath) as bf:backup=json.load(bf)
         assert backup["fitnessTests"]==state
         third=await browser.new_context(viewport={"width":390,"height":844})
         await third.route("**/*",lambda r:r.continue_() if r.request.url.startswith(BASE+"/") else r.abort())
-        z=await third.new_page();z.on("pageerror",lambda e:errors.append(str(e)));await z.goto(BASE+"/#settings")
+        z=await third.new_page();z.on("pageerror",lambda e:errors.append(str(e)));await z.goto(BASE+"/#settings/all")
         await z.locator("#restore").set_input_files(fullpath)
         preview=z.get_by_role("list",name="Backup restore counts")
         await expect(preview).to_contain_text("Fitness test versions: 3 to add")
