@@ -88,6 +88,7 @@ jobs:
           remaining_status=0
           suites=(
             test/accept.py
+            test/my_workouts_accept.py
             test/accessibility_accept.py
             test/ai_disclosure_accept.py
             test/watch_coach_readonly_accept.py

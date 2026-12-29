@@ -544,13 +544,13 @@ async def resume_saved_workout_readback(browser):
         await page.wait_for_function("()=>!!window.releaseResumeVerification")
         expected_route="/#coach"
         if mode.startswith("route-"):
-            await page.get_by_role("link",name="Library",exact=True).click()
-            await expect(page).to_have_url(BASE+"/#library")
+            await page.locator('#tabs a[href="#progress"]').click()
+            await expect(page).to_have_url(BASE+"/#progress")
             if mode=="route-returned":
                 await page.goto(BASE+"/#coach")
                 await expect(field).to_be_visible()
             else:
-                expected_route="/#library"
+                expected_route="/#progress"
         else:
             await writer.evaluate("""async()=>{
               const active=await RWDB.get('kv','active');

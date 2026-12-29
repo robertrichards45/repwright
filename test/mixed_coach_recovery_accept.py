@@ -783,10 +783,14 @@ async def natural_mixed_workout_finishes_in_history(browser, skip_cooldown=False
         await page.locator("#ex-bike").get_by_role("button",name="Start intervals",exact=True).click()
     # The manual start is an asynchronous IndexedDB compare-and-put; wait for
     # both the exact persisted and mounted clock before advancing test time.
-    await page.wait_for_function("""async()=>{
-      const live=window.__rw.state.ACTIVE?.interval, saved=(await RWDB.get('kv','active'))?.interval;
-      return !!live&&live.phase==='work'&&JSON.stringify(live)===JSON.stringify(saved);
-    }""")
+    # wait_for_function treats an async predicate's Promise as truthy, so poll the saved record explicitly.
+    for _ in range(100):
+        if await page.evaluate("""async()=>{
+          const live=window.__rw.state.ACTIVE?.interval, saved=(await RWDB.get('kv','active'))?.interval;
+          return !!live&&live.phase==='work'&&JSON.stringify(live)===JSON.stringify(saved);
+        }"""): break
+        await page.wait_for_timeout(100)
+    else: raise AssertionError("the started interval was not saved")
     remaining=lambda:page.evaluate("()=>window.__rw.state.ACTIVE.interval.end-Date.now()")
     await page.clock.fast_forward((await remaining())+500)
     await page.wait_for_function("()=>window.__rw.state.ACTIVE.interval?.phase==='recovery'")

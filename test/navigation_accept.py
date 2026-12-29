@@ -7,7 +7,8 @@ CHROMIUM = os.environ.get("REPWRIGHT_CHROMIUM")
 LINKS = """() => [...new Set([...document.querySelectorAll('nav.tabs a[href^="#"], main a[href^="#"], header a[href^="#"], header [data-nav]')]
   .filter(a => a.getBoundingClientRect().width && !a.closest('[hidden]'))
   .map(a => (a.getAttribute('href') || a.dataset.nav || '').replace(/^#/, '').split('/')[0]).filter(Boolean))]"""
-TARGETS = {"train": 1, "coach": 1, "history": 2, "checkin": 2, "fuel": 2, "tools": 2, "connect": 2, "library": 1, "progress": 1, "plan": 2, "settings": 2, "body": 2}
+# Owner 2026-12-28: Workouts (your own workouts) took the Library tab; Library is one tap into More.
+TARGETS = {"train": 1, "coach": 1, "history": 2, "checkin": 2, "fuel": 2, "tools": 2, "connect": 2, "library": 2, "workouts": 1, "progress": 1, "plan": 2, "settings": 2, "body": 2}
 
 async def main():
     async with async_playwright() as p:
