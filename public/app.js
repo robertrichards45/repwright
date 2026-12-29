@@ -27222,12 +27222,19 @@ async function coachRunToolActions(calls){
     await coachPost(null,"The previous change is still finishing. I didn’t run or queue this request. Check the workout before asking again.");
     return;
   }
-  // The athlete's yes or no to the waiting card (beyondrep_review) answers it now: it's the answer the card is waiting
-  // for, so it never queues behind it.
-  if(incoming[0]?.tool==="review"){
-    const r=await coachExecuteUnifiedTool("beyondrep_review",incoming[0]);
-    if(!r?.saved&&r?.text)await coachPost(null,r.text);
-    return incoming.length>1?coachRunToolActions(incoming.slice(1)):undefined;
+  // The athlete's yes or no to the waiting card (beyondrep_review) answers it now, wherever it sits in the answer: it's
+  // the answer the card is waiting for, so it never queues behind it (Codex P2 on #1321). The other steps run only
+  // when that answer went through, so "approve the plan and start the workout" never starts on an unchanged plan.
+  const reviewAt=incoming.findIndex(c=>c.tool==="review");
+  if(reviewAt>=0){
+    const answer=incoming[reviewAt], rest=incoming.filter(c=>c.tool!=="review");
+    const r=await coachExecuteUnifiedTool("beyondrep_review",answer);
+    if(r?.ok!==true){
+      await coachPost(null,`${r?.text||"That answer didn't go through. Nothing changed."}${rest.length?" I didn't do the other steps either.":""}`);
+      return;
+    }
+    if(!r.saved&&r.text)await coachPost(null,r.text);
+    return rest.length?coachRunToolActions(rest):undefined;
   }
   // A review is on screen and the athlete just answered in their own words: the same call again is their yes, and a
   // different call they agreed to takes its place.

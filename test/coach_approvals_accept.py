@@ -77,12 +77,27 @@ async def main():
         assert "25 lb" in await loads(), await loads()
         print("  ok a typed 'I approve it' saves the waiting card; Coach can't approve with words the athlete didn't type")
 
+        # 2b. The answer counts wherever it sits among the steps, and the other steps wait for it (Codex P2s on #1321).
+        await say("make it 28 lb instead", TOOLS([{"tool": "plan_edit", "scope": "program", "days": [{"day": day, "mode": "update", "items": [{"exercise": "Dumbbell lateral raise", "load": "28 lb"}]}]}]))
+        card = page.locator("#chat .cc-card").last
+        await expect(card.locator("[data-act=coachChangeConfirm]")).to_be_visible()
+        await say("not sure yet", TOOLS([{"tool": "navigate", "screen": "fuel"}, {"tool": "review", "decision": "confirm", "agreed": "yes do it"}]))
+        assert (await page.evaluate("location.hash")).startswith("#coach"), "a step ran after a failed answer"
+        assert "28 lb" not in await loads(), await loads()
+        await expect(page.locator("#chat .msg.a").last).to_contain_text("didn't do the other steps")
+        reply["text"] = TOOLS([{"tool": "navigate", "screen": "fuel"}, {"tool": "review", "decision": "confirm", "agreed": "yes do it"}])
+        await page.locator("#coachIn").fill("yes do it and show me nutrition"); await page.locator("#coachIn").press("Enter")
+        await page.wait_for_function("()=>location.hash.startsWith('#fuel')", timeout=15000)
+        assert "28 lb" in await loads(), await loads()
+        await page.goto(BASE + "/#coach"); await page.locator("#coachIn").wait_for()
+        print("  ok an answer sent after another step still saves the card first; a failed answer stops the other steps")
+
         # 3. A waiting card scrolled out of sight shows as a bar with its own Save and Cancel; **bold** renders.
         await say("and make it 30 lb", TOOLS([{"tool": "plan_edit", "scope": "program", "days": [{"day": day, "mode": "update", "items": [{"exercise": "Dumbbell lateral raise", "load": "30 lb"}]}]}]))
-        for i in range(8): await say(f"question {i}", "Check **Plans → Edit** for it. " + "More detail here. " * 6)
+        for i in range(14): await say(f"question {i}", "Check **Plans → Edit** for it. " + "More detail here. " * 6)
         await expect(page.locator("#chat .msg.a b", has_text="Plans → Edit").first).to_be_visible()
         assert "**" not in await page.locator("#chat .msg.a").last.inner_text()
-        await page.evaluate("()=>{const c=document.querySelector('#chat');if(c)c.scrollTop=c.scrollHeight;}")
+        await page.evaluate("()=>{const c=document.querySelector('#chat');if(c)c.scrollTop=c.scrollHeight;scrollTo(0,document.documentElement.scrollHeight);}")
         await page.locator("#coachIn").scroll_into_view_if_needed(); await page.wait_for_timeout(400)
         bar = page.locator("#coachPendingBar")
         assert await page.locator("#chat .cc-card").last.evaluate("el=>{const r=el.getBoundingClientRect();return r.bottom<0||r.top>innerHeight}"), "card should be out of view here"
