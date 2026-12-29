@@ -30886,9 +30886,12 @@ function coachPlanMovementIssue(exercise, program, state=S) {
   const profile=trainingProfile(program,{...(RW.DEFAULT_PROFILE||{}),...(state.profile||{})});
   if((state.avoidExercises||[]).includes(exercise.id))
     return `${exercise.n} is kept out of your plans`;
-  const checkProf = Array.isArray(profile.equipment) && profile.equipment.length
-    ? profile
-    : {...profile, equipment: Object.keys(RW.EQUIP || {})};
+  // The plan's saved gear plus the athlete's own gym (their fitness-profile equipment): an exercise their gym can do
+  // is valid in their plan, so swaps the whole-plan review suggests can be applied (Codex P2 on #1331). Movement rules
+  // are unchanged.
+  const own = Array.isArray(state.profile?.equipment) ? state.profile.equipment : [];
+  const gear = [...new Set([...(Array.isArray(profile.equipment) ? profile.equipment : []), ...own])];
+  const checkProf = gear.length ? {...profile, equipment: gear} : {...profile, equipment: Object.keys(RW.EQUIP || {})};
   if(!allowed(exercise,checkProf))
     return `${exercise.n} doesn’t fit the saved equipment or movement rules`;
   return null;

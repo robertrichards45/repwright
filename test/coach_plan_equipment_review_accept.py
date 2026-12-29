@@ -58,6 +58,20 @@ async def main():
         items = await page.evaluate("async()=>(await RWDB.get('programs','gym-plan')).blocks[0].days[0].items.map(i=>i.exId)")
         assert "leg-press-standard-stance" in items and "lat-pulldown-neutral-grip" in items
         print("  ok 'review my plan' gives Coach the plan's exercises the home gym can't do, where they are, and fitting swaps")
+
+        # Accepting a suggested swap applies it, even though the plan was built with machine gear (Codex P2 on #1331).
+        swap_to = re.search(r"Leg press — standard stance needs .*?fits instead: ([^,;)]+)", check).group(1).strip()
+        day = await page.evaluate("async()=>['sunday','monday','tuesday','wednesday','thursday','friday','saturday'][(await RWDB.get('programs','gym-plan')).blocks[0].days[0].dow]")
+        replies.extend([TOOLS([{"tool": "plan_edit", "scope": "program", "days": [{"day": day, "mode": "update", "items": [{"exercise": "Leg press — standard stance", "to": swap_to}]}]}]), "Done."])
+        n = await page.locator("#chat .msg.a").count()
+        await page.locator("#coachIn").fill(f"yes, swap the leg press for {swap_to.lower()}"); await page.locator("#coachIn").press("Enter")
+        await page.wait_for_function("n=>document.querySelectorAll('#chat .msg.a').length>n&&!document.querySelector('#chat .spin')", arg=n, timeout=20000)
+        await page.wait_for_timeout(800)
+        cc = page.locator("#chat .cc-card").last
+        if await cc.locator("[data-act=coachChangeConfirm]").count(): await cc.locator("[data-act=coachChangeConfirm]").click(); await page.wait_for_timeout(800)
+        names = await page.evaluate("async()=>(await RWDB.get('programs','gym-plan')).blocks.flatMap(b=>b.days.flatMap(d=>d.items.map(i=>i.ex)))")
+        assert swap_to in names and "Leg press — standard stance" not in names, (swap_to, names, (await page.locator("#chat").inner_text())[-600:])
+        print(f"  ok accepting the suggested swap applies it: leg press -> {swap_to}")
         assert not errors, errors
         await b.close()
         print("PASS coach_plan_equipment_review_accept")
