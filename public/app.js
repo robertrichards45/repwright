@@ -47,6 +47,22 @@ const EXI = new Map(EX.map(x => [x.id, x]));
 const EXN = new Map(EX.map(x => [x.n.toLowerCase(), x]));
 function registerEx(x) { if (!EXI.has(x.id)) { EX.push(x); EXI.set(x.id, x); EXN.set(x.n.toLowerCase(), x); } }
 const byName = n => EXN.get(String(n).toLowerCase());
+// The athlete's own names for exercises (owner, 2026-12-29: "if I find the leg press, but I know it as chicken squats
+// ... I wanna be able to change the name so that I know what I'm looking for later on, in the AI should recognize the
+// name change"). The library name stays the exercise's identity (history, progress, matching); their name is shown
+// and is found by search, by name lookups and by Coach.
+const exName = x => (x?.id && typeof S === "object" && S?.exerciseNames?.[x.id]) || x?.n || "";
+let exAliasKeys = [];
+function applyExerciseNames() {
+  for (const k of exAliasKeys) if (EXN.get(k)?.aka) EXN.delete(k);
+  exAliasKeys = [];
+  for (const x of EX) delete x.aka;
+  for (const [id, name] of Object.entries(S?.exerciseNames || {})) {
+    const x = EXI.get(id), key = String(name || "").trim().toLowerCase();
+    if (!x || !key || (EXN.has(key) && EXN.get(key) !== x)) continue;
+    x.aka = String(name).trim(); EXN.set(key, x); exAliasKeys.push(key);
+  }
+}
 const exOf = (idOrName) => EXI.get(idOrName) || byName(idOrName) || {id:slug(idOrName), n:String(idOrName), m:"", s:"", e:"", p:"", r:null, f:"", custom:true};
 // Rest periods read naturally: "45 s" under a minute, "1.5 min" / "2 min" above (UI audit 2026-12-18).
 const restLabel = sec => { const s = Math.round(Number(sec) || 0); return s < 60 ? `${s} s` : `${Math.round(s / 6) / 10} min`; };
@@ -308,6 +324,44 @@ async function load() {
     S.volumeBasisVersion = 1;
     if (st) await RWDB.putStatePreservingBody({...(await RWDB.get("kv", "state")), volumeBasisVersion:1});
   }
+  applyExerciseNames();
+}
+// The one rename path (the exercise page's sheet and Coach): checks, saves, reads back. Returns {ok, message, before, after}.
+async function setExerciseName(x, next) {
+  if (!x || x.reference || !EXI.has(x.id)) return {ok:false, message:"That exercise can’t be renamed."};
+  const name = String(next || "").trim().replace(/\s+/g, " ");
+  if (name.length > 60) return {ok:false, message:"Use 60 characters or fewer."};
+  const other = name && EXN.get(name.toLowerCase());
+  if (other && other !== x) return {ok:false, message:`${other.n} already uses that name. Choose another.`};
+  const before = {...(S.exerciseNames || {})}, after = {...before};
+  if (name && name.toLowerCase() !== x.n.toLowerCase()) after[x.id] = name; else delete after[x.id];
+  S.exerciseNames = after;
+  try { await saveState(true); } catch (error) { S.exerciseNames = before; applyExerciseNames(); warnSave(error); return {ok:false, message:"The name couldn’t be saved on this device."}; }
+  const stored = await RWDB.get("kv", "state").catch(() => null);
+  if (JSON.stringify(stored?.exerciseNames || {}) !== JSON.stringify(after)) return {ok:false, reason:"unverified", message:"Couldn’t confirm the name was saved. Try again."};
+  applyExerciseNames(); render();
+  return {ok:true, saved:true, namesBefore:before, namesAfter:after,
+    message:after[x.id] ? `${x.n} is now “${after[x.id]}” for you` : `${x.n} uses its standard name again`};
+}
+// Rename an exercise for this athlete: their name shows everywhere and is understood by search and Coach.
+function renameExercise(id) {
+  const x = EXI.get(id); if (!x || x.reference) return;
+  const current = S.exerciseNames?.[id] || "";
+  const dialog = sheet(`<h3>Your name for it</h3><p class="small mute">${esc(x.n)}. Use the name you know it by; search and Coach understand both. Your history stays the same.</p>
+    <label class="f">Name<input id="exRenameIn" maxlength="60" value="${esc(current)}" placeholder="${esc(x.n)}" autocomplete="off"></label>
+    <p class="small" id="exRenameMsg" role="status"></p>
+    <div class="row"><button type="button" class="btn pri" id="exRenameSave">Save name</button>${current ? '<button type="button" class="btn ghost" id="exRenameReset">Use the standard name</button>' : ""}<button type="button" class="btn ghost" data-act="close">Cancel</button></div>`);
+  const save = async next => {
+    const r = await setExerciseName(x, next);
+    if (!r.ok) return $("#exRenameMsg", dialog).textContent = r.message;
+    closeSheet();
+    toast(r.message, async () => {
+      S.exerciseNames = r.namesBefore; await saveState(true).catch(() => {}); applyExerciseNames(); render(); toast("Name put back");
+    });
+  };
+  $("#exRenameSave", dialog).onclick = () => save($("#exRenameIn", dialog).value);
+  $("#exRenameIn", dialog).addEventListener("keydown", e => { if (e.key === "Enter") { e.preventDefault(); save(e.target.value); } });
+  $("#exRenameReset", dialog)?.addEventListener("click", () => save(""));
 }
 // The notice follows the connection the page has actually been told about: the browser's own report plus any
 // offline event, never the last health answer (a failed check while the connection is up is not "Offline").
@@ -3575,7 +3629,7 @@ VIEWS.plan = () => {
           const perSet = window.RWCoachActions?.setTargetsSummary?.(it, S.settings.units), perSetRows = perSet && window.RWCoachActions.activeSetTargets(it, S.settings.units);
           const detail = [perSet ? "" : it.load,it.rest ? `rest ${restLabel(it.rest)}` : "",it.tempo ? `tempo ${it.tempo}` : "",it.note].filter(Boolean).join(" · ");
           const art = exerciseArt(exOf(it.exId));
-          return `<div class="li${art ? " plan-ex-art" : ""}">${art ? `<img class="nm-art" src="exercise-art/${art}/1.webp" alt="" width="40" height="40" loading="lazy">` : ""}<span class="grow"><b>${it.group ? `<span class="tag">${esc(it.group)}</span> ` : ""}${esc(it.ex)}</b>${detail ? `<span class="small mute">${esc(detail)}</span>` : ""}${perSet ? `<span class="small mute plan-set-targets">${esc(perSet)}</span>` : ""}</span><span class="num plan-prescription">${perSetRows ? `${perSetRows.length} sets` : `${esc(it.sets)} × ${esc(it.reps)}`}</span></div>`;
+          return `<div class="li${art ? " plan-ex-art" : ""}">${art ? `<img class="nm-art" src="exercise-art/${art}/1.webp" alt="" width="40" height="40" loading="lazy">` : ""}<span class="grow"><b>${it.group ? `<span class="tag">${esc(it.group)}</span> ` : ""}${esc(S.exerciseNames?.[it.exId] || it.ex)}</b>${detail ? `<span class="small mute">${esc(detail)}</span>` : ""}${perSet ? `<span class="small mute plan-set-targets">${esc(perSet)}</span>` : ""}</span><span class="num plan-prescription">${perSetRows ? `${perSetRows.length} sets` : `${esc(it.sets)} × ${esc(it.reps)}`}</span></div>`;
         }).join("")}${phaseRow("cooldown")}</div>
         ${workoutPlanLocks(p,d,wk)}
       </div>`;}).join("") : '<div class="card empty">No workouts scheduled this week.</div>'}
@@ -3882,7 +3936,7 @@ VIEWS.edit = () => {
     const repsLabel = k === "time" ? "Hold / duration (e.g. 45 s)" : k === "carry" ? "Distance / time (e.g. 40 yd)" : k === "cardio" ? "Duration / distance" : "Reps";
     const loadLabel = k === "time" ? "Difficulty / support" : k === "cardio" ? "Intensity / pace" : "Effort / load";
     const showTempo = k === "strength";
-    return `<div class="card stack" style="gap:8px"><div class="row between"><b>${i + 1}. ${esc(it.ex)}</b><div class="row"><button class="btn sm" data-act="edMove" data-i="${i}" data-d="-1" aria-label="Move up">↑</button><button class="btn sm" data-act="edMove" data-i="${i}" data-d="1" aria-label="Move down">↓</button><button class="btn sm" data-act="edSwap" data-i="${i}">Swap</button><button class="btn sm" data-act="edDupEx" data-i="${i}" aria-label="Copy ${esc(it.ex)}">Copy</button><button class="btn sm ghost" data-act="edDel" data-i="${i}" aria-label="Remove">✕</button></div></div>
+    return `<div class="card stack" style="gap:8px"><div class="row between"><b>${i + 1}. ${esc(S.exerciseNames?.[it.exId] || it.ex)}</b><div class="row"><button class="btn sm" data-act="edMove" data-i="${i}" data-d="-1" aria-label="Move up">↑</button><button class="btn sm" data-act="edMove" data-i="${i}" data-d="1" aria-label="Move down">↓</button><button class="btn sm" data-act="edSwap" data-i="${i}">Swap</button><button class="btn sm" data-act="edDupEx" data-i="${i}" aria-label="Copy ${esc(it.ex)}">Copy</button><button class="btn sm ghost" data-act="edDel" data-i="${i}" aria-label="Remove">✕</button></div></div>
     <div class="grid4"><label class="f">Sets<input type="text" data-ed="${i}" data-k="sets" value="${esc(plannedSetRows(it)?.length??it.sets)}" ${plannedSetRows(it)?'disabled title="Follows the individual sets below"':""}></label><label class="f">${repsLabel}<input type="text" data-ed="${i}" data-k="reps" value="${esc(it.reps)}"></label><label class="f">Rest (s)<input type="text" inputmode="numeric" data-ed="${i}" data-k="rest" value="${esc(it.rest)}"></label><label class="f">Superset<select data-ed="${i}" data-k="group"><option value="">—</option>${["A","B","C"].map(g => `<option ${it.group === g ? "selected" : ""}>${g}</option>`).join("")}</select></label></div>
     <label class="f">${loadLabel}<input type="text" data-ed="${i}" data-k="load" value="${esc(it.load)}"></label><label class="f">Note<input type="text" data-ed="${i}" data-k="note" value="${esc(it.note)}"></label>
     ${showTempo?`<label class="f">Tempo <span class="small mute">(optional, e.g. 3-1-1-0: down, pause, up, pause in seconds)</span><input type="text" data-ed="${i}" data-k="tempo" maxlength="24" autocomplete="off" value="${esc(it.tempo||"")}"></label>`:""}
@@ -4803,7 +4857,7 @@ function todayWorkoutSheet(generate = false) {
     ${error ? `<p class="small" role="alert">${esc(error)}</p>` : ""}
     ${d ? `<section class="card stack today-preview" aria-label="Today's workout"><div class="row between"><h4>${esc(d.name)}</h4><span class="small mute">about ${estMinutes(d)} min</span></div>
       ${d.reason ? `<p class="small mute">${esc(d.reason)}</p>` : ""}${d.feeling === "tired" ? '<p class="small mute">Feeling tired: fewer sets and more reps in reserve today.</p>' : ""}
-      <div class="list">${d.items.map(it => `<div class="li row between"><span class="builder-ex">${exerciseArt(exOf(it.exId)) ? `<img class="nm-art" src="exercise-art/${exerciseArt(exOf(it.exId))}/1.webp" alt="" width="40" height="40" loading="lazy">` : ""}<span>${esc(it.ex)}<span class="small mute">${it.group ? `Superset ${esc(it.group)} · ` : ""}${esc(it.load || "")}${it.rest ? ` · ${it.rest}s rest` : ""}</span></span></span><b>${esc(String(it.sets))} × ${esc(it.reps)}</b></div>`).join("")}</div>
+      <div class="list">${d.items.map(it => `<div class="li row between"><span class="builder-ex">${exerciseArt(exOf(it.exId)) ? `<img class="nm-art" src="exercise-art/${exerciseArt(exOf(it.exId))}/1.webp" alt="" width="40" height="40" loading="lazy">` : ""}<span>${esc(S.exerciseNames?.[it.exId] || it.ex)}<span class="small mute">${it.group ? `Superset ${esc(it.group)} · ` : ""}${esc(it.load || "")}${it.rest ? ` · ${it.rest}s rest` : ""}</span></span></span><b>${esc(String(it.sets))} × ${esc(it.reps)}</b></div>`).join("")}</div>
       <button class="btn pri" data-act="todayStart">${blankFillable() ? "Add to this workout" : "Start this workout"}</button></section>` : ""}
   </div>`);
 }
@@ -6319,7 +6373,7 @@ function exCard(e, ei) {
     <div class="exc-body" id="exb-${esc(e.uid)}"${open ? "" : " hidden"}>
     ${current || allDone ? `<p class="exc-status" data-exc-status>${allDone ? `${ic("check",14)} All ${e.sets.length} set${e.sets.length === 1 ? "" : "s"} logged` : `Now · set ${openAt.si + 1} of ${e.sets.length}${e.sets.length - doneSets > 1 ? ` · ${e.sets.length - doneSets - 1} more after this` : " · last set"}`}</p>` : ""}
     ${e.group ? `<span class="tag">${ACTIVE.exercises.filter(x => x.group === e.group && !x.skipped).length > 2 ? "Circuit" : "Superset"} ${esc(e.group)}</span>` : ""}
-    <div class="hd"><div class="grow"><button class="nm${exerciseArt(exOf(e.exId)) ? " nm-has-art" : ""}" data-act="exDetail" data-ex="${esc(e.exId)}" data-guide-from="${esc(e.uid)}" title="Open written form guide">${exerciseArt(exOf(e.exId)) ? `<img class="nm-art" src="exercise-art/${exerciseArt(exOf(e.exId))}/1.webp" alt="" width="44" height="44" loading="lazy" decoding="async">` : ""}<span>${esc(e.name)}</span></button>
+    <div class="hd"><div class="grow"><button class="nm${exerciseArt(exOf(e.exId)) ? " nm-has-art" : ""}" data-act="exDetail" data-ex="${esc(e.exId)}" data-guide-from="${esc(e.uid)}" title="Open written form guide">${exerciseArt(exOf(e.exId)) ? `<img class="nm-art" src="exercise-art/${exerciseArt(exOf(e.exId))}/1.webp" alt="" width="44" height="44" loading="lazy" decoding="async">` : ""}<span>${esc(S.exerciseNames?.[e.exId] || e.name)}</span></button>
     <div class="tgt">${e.target ? `Target ${[`${esc(e.target.sets)} × ${esc(e.target.reps)}`, esc(e.target.load || ""), e.target.rest ? `rest ${restLabel(e.target.rest)}` : ""].filter(Boolean).join(" · ")}` : "No target — log what you do"}${e.target?.tempo ? ` · tempo ${esc(e.target.tempo)}` : ""}${e.target && e.target.note ? `<br>${esc(e.target.note)}` : ""}${swapped ? `<br><span class="tag warn">Swapped today only</span>` : ""}</div></div>
     <button class="iconbtn" data-act="exMenu" data-ei="${ei}" aria-label="Options for ${esc(e.name)}"><svg viewBox="0 0 24 24" fill="currentColor"><circle cx="5" cy="12" r="2"/><circle cx="12" cy="12" r="2"/><circle cx="19" cy="12" r="2"/></svg></button></div>
     ${["warmup","cooldown"].filter(phase=>window.RWWorkoutPhases?.exercisePhaseRoutine?.(e,phase)?.every(({id})=>phaseActivityFits(ACTIVE,id))&&liftPhaseReady(ACTIVE,e,phase)).map(phase=>`<button class="btn sm" data-act="showLiftPhase" data-phase="${phase}" data-ei="${ei}">View optional ${liftPhaseLabel(phase)} steps</button>`).join("")}
@@ -11856,12 +11910,12 @@ function pickExercise(title, {pattern = null, exclude = [], profile = trainingPr
     (!hardRules.length || RW.activityAllowed(x,profile.equipment || [],hardRules)) && (!safeBox?.checked || x.r == null || allowed(x,profile)));
   const draw = () => {
     const q = $("#pickQ").value.toLowerCase().trim(), alias = RW.ALIASES[q];
-    const list = EX.filter(x => matches(x) && (!q || x.n.toLowerCase().includes(q) || x.m.includes(q) || x.n === alias));
+    const list = EX.filter(x => matches(x) && (!q || x.n.toLowerCase().includes(q) || (x.aka || "").toLowerCase().includes(q) || x.m.includes(q) || x.n === alias));
     const why = new Map();
     if (replacement) { const orig = exOf(replacement.exId); for (const x of list) why.set(x.id, swapRank(x, orig, profile, replacement)); }
     list.sort((a,b) => (replacement ? why.get(b.id).score - why.get(a.id).score : 0) || (activityPriority(b,profile,replacement) - activityPriority(a,profile,replacement)) ||
       (Number(S.favorites.includes(b.id)) - Number(S.favorites.includes(a.id))) || (Number(S.recent.includes(b.id)) - Number(S.recent.includes(a.id))));
-    $("#pickList").innerHTML = list.slice(0,80).map(x=>`<button class="li" data-pick="${esc(x.id)}"><span class="grow"><b>${S.favorites.includes(x.id) ? "★ " : ""}${esc(x.n)}</b>${outsideBox?.checked && swapRuleNote(x,profile) ? ' <span class="tag warn">Outside your rules</span>' : ""}${why.has(x.id) ? `<span class="small mute">${esc(why.get(x.id).reasons.slice(0,3).join(" · "))}</span>` : ""}</span>${riskTag(x)}</button>`).join("") ||
+    $("#pickList").innerHTML = list.slice(0,80).map(x=>`<button class="li" data-pick="${esc(x.id)}"><span class="grow"><b>${S.favorites.includes(x.id) ? "★ " : ""}${esc(exName(x))}</b>${x.aka ? ` <span class="small mute">${esc(x.n)}</span>` : ""}${outsideBox?.checked && swapRuleNote(x,profile) ? ' <span class="tag warn">Outside your rules</span>' : ""}${why.has(x.id) ? `<span class="small mute">${esc(why.get(x.id).reasons.slice(0,3).join(" · "))}</span>` : ""}</span>${riskTag(x)}</button>`).join("") ||
       `<div class="empty">${replacement ? "No equivalent matches your equipment and preferences. You can move this exercise later or skip it." : "No matches."}${q && !replacement && !hardRules.length ? `<br><br><button class="btn sm" data-newcustom="${esc($("#pickQ").value)}">Create “${esc($("#pickQ").value)}”</button>` : ""}</div>`;
   };
   $("#pickQ").addEventListener("input",draw);
@@ -12257,7 +12311,7 @@ function myWorkoutsSection({canStart=true}={}){
     <div class="row between"><h2 id="mywHead">Saved workouts</h2><a class="btn sm pri" href="#myworkout/new">${ic("plus",16)} New workout</a></div>
     ${list.length?`<div class="list myw-list">${list.map(w=>`<div class="li myw-item">
       <a class="grow myw-open" href="#myworkout/${esc(w.id)}" aria-label="Open ${esc(w.name)}"><b>${esc(w.name)}</b><span class="small mute">${esc(RWMyWorkouts.summary(w))} · ${esc(mywUsedLabel(w))}</span>
-      <span class="small mute myw-names">${esc(w.exercises.slice(0,4).map(e=>exOf(e.exId).n).join(", "))}${w.exercises.length>4?"…":""}</span></a>
+      <span class="small mute myw-names">${esc(w.exercises.slice(0,4).map(e=>exName(exOf(e.exId))).join(", "))}${w.exercises.length>4?"…":""}</span></a>
       <div class="row myw-item-actions"><a class="btn sm" href="#myworkout/${esc(w.id)}" aria-label="Edit ${esc(w.name)}">Edit</a>${canStart?`<button class="btn sm pri" data-act="myWorkoutStart" data-id="${esc(w.id)}" aria-label="Start ${esc(w.name)}">Start</button>`:""}</div></div>`).join("")}</div>`
     :`<p class="small mute" style="margin:0">Know what you want to do? Build your own workout once: pick the exercises, sets, reps and weights, then start it any time in one tap.</p>`}
   </section>`;
@@ -12396,7 +12450,7 @@ VIEWS.myworkout = () => {
     <label class="f">Workout name<input id="mywName" maxlength="${RWMyWorkouts.NAME_MAX}" value="${esc(d.name)}" placeholder="Push day, Upper A, Leg day…" autocomplete="off"></label>
     <label class="f">Notes (optional)<input id="mywNote" maxlength="300" value="${esc(d.note)}" placeholder="Anything to remember for this workout" autocomplete="off"></label>
     ${d.exercises.map((item,ei)=>{const x=exOf(item.exId), kind=kindOf(x);return `<section class="card stack myw-ex" data-ei="${ei}" aria-label="${esc(x.n)}">
-      <div class="row between"><h2 class="myw-ex-name">${esc(x.n)}</h2><div class="row">
+      <div class="row between"><h2 class="myw-ex-name">${esc(exName(x))}</h2><div class="row">
         <button type="button" class="btn sm" data-wb="up" aria-label="Move ${esc(x.n)} up" ${ei===0?"disabled":""}>↑</button>
         <button type="button" class="btn sm" data-wb="down" aria-label="Move ${esc(x.n)} down" ${ei===last?"disabled":""}>↓</button>
         <button type="button" class="btn sm ghost" data-wb="delEx" aria-label="Remove ${esc(x.n)}"><span aria-hidden="true">✕</span></button></div></div>
@@ -12609,7 +12663,7 @@ VIEWS.session = () => {
       const label=shareRowOrder(set,positions[i]);
       return esc(e.kind==="cardio"&&set.interval?label.replace(/^Set /,"Round "):label)+" · ";
     };
-    return `<div class="card session-exercise"><h3>${esc(e.name)}</h3>${e.skipped ? ` <span class="tag warn">${e.skipped === "pain" ? "stopped — pain" : "skipped"}</span>` : ""}${e.kind==="cardio"?cardioDistanceHeadlineHtml(e):""}<div class="small mute" style="margin-top:4px">${e.sets.map((z,i) => `${caption(z,i)}${e.kind === "cardio" ? `${esc(cardioShareDetails(e,z).join(" · "))}
+    return `<div class="card session-exercise"><h3>${esc(sessExName(e))}</h3>${e.skipped ? ` <span class="tag warn">${e.skipped === "pain" ? "stopped — pain" : "skipped"}</span>` : ""}${e.kind==="cardio"?cardioDistanceHeadlineHtml(e):""}<div class="small mute" style="margin-top:4px">${e.sets.map((z,i) => `${caption(z,i)}${e.kind === "cardio" ? `${esc(cardioShareDetails(e,z).join(" · "))}
     ${z.run?.meters > 0 ? ` · Avg. pace ${runClock(z.run.seconds / (z.run.meters / (z.run.unit === "km" ? 1000 : 1609.344)))}/${esc(z.run.unit)}
       ${z.run.splits?.length ? `<div>Splits: ${z.run.splits.map((time,i) => `${i+1} ${esc(z.run.unit)} · ${runClock(time - (z.run.splits[i-1] || 0))}`).join(" | ")}</div>` : ""}` : ""}
     ${!z.hr && z.at && Number(z.min) > 0 && window.RW_NATIVE?.heartRateImport ? `<button class="btn sm" data-act="importHeartRate" data-ei="${ei}" data-si="${i}">Import Apple Watch heart rate</button>` : ""}` : `${z.t === "a" ? "AMRAP " : ""}${z.side ? z.side + " " : ""}${z.w !== "" && z.w != null ? (e.assisted ? "assist " : "") + fmtW(z.w, z.u) + "×" : ""}${builtInTimedHold(e,z) ? esc(timedHoldLogLabel(e,z)) : e.timed ? esc(z.sec ?? "") + "s" : esc(z.r)}`}${z.rpe ? " @" + esc(z.rpe) : ""}`).join(" · ")}</div>${e.sets.map((set,i) => setFeedbackSummary(set,labels[i])).join("")}
@@ -12643,6 +12697,8 @@ VIEWS.session = () => {
 // is kept exactly as logged. Unsaved edits are kept on the device until saved or cancelled.
 const SESS_EDIT_KEY="rw_sess_edit_v1";
 let sessEdit=null;
+// Shown with the athlete's own name for it; the logged name stays what's saved.
+const sessExName=e=>S.exerciseNames?.[e.exId]||e.name;
 const sessEditStore=()=>{try{if(sessEdit?.dirty)localStorage.setItem(SESS_EDIT_KEY,JSON.stringify(sessEdit));else localStorage.removeItem(SESS_EDIT_KEY);}catch{}};
 function sessEditLoad(s){
   if(sessEdit?.id===s.id&&(sessEdit.dirty||sessEdit.expected===JSON.stringify(s)))return sessEdit;
@@ -12658,7 +12714,7 @@ const sessDist=z=>/^\s*([\d.]+)\s*([a-z]*)\s*$/i.exec(String(z.dist??""));
 const sessHold=(e,z)=>e.timed||builtInTimedHold(e,z)?"sec":e.kind==="time"||/^\s*\d+\s*s\s*$/i.test(String(z.r??""))?"rs":"";
 const sessHoldValue=(e,z)=>z._h??(sessHold(e,z)==="sec"?z.sec:/^\s*(\d+)\s*s?\s*$/i.exec(String(z.r??""))?.[1])??"";
 function sessEditRow(e,ei,z,si){
-  const cardio=e.kind==="cardio", held=!cardio&&sessHold(e,z), label=setLabelSeq(e)[si], who=`set ${label} of ${e.name}`;
+  const cardio=e.kind==="cardio", held=!cardio&&sessHold(e,z), label=setLabelSeq(e)[si], who=`set ${label} of ${sessExName(e)}`;
   const field=(k,val,ph,aria,mode="decimal")=>`<span class="myw-field"><input inputmode="${mode}" data-sf="${k}" value="${esc(val??"")}" placeholder="${esc(ph)}" aria-label="${esc(aria)} for ${esc(who)}" autocomplete="off"></span>`;
   const dist=cardio?sessDist(z):null;
   return `<div class="row myw-set" data-ei="${ei}" data-si="${si}"><span class="sess-set-n small">${esc(label)}</span>
@@ -12680,14 +12736,14 @@ VIEWS.editworkout = () => {
     <div class="grid2"><label class="f">Date<input type="date" data-sw="date" max="${ymd()}" value="${esc(E.when.date)}"></label>
       <label class="f">Started<input type="time" data-sw="time" value="${esc(E.when.time)}"></label></div>
     <label class="f">Length in minutes<input inputmode="numeric" data-sw="minutes" maxlength="4" value="${esc(E.when.minutes)}" placeholder="Not recorded" autocomplete="off"></label></details>
-    ${d.exercises.map((e,ei)=>`<section class="card stack myw-ex" data-ei="${ei}" aria-label="${esc(e.name)}">
-      <div class="row between"><h2 class="myw-ex-name">${esc(e.name)}</h2><div class="row">
-        <button type="button" class="btn sm" data-se="up" aria-label="Move ${esc(e.name)} up" ${ei===0?"disabled":""}>↑</button>
-        <button type="button" class="btn sm" data-se="down" aria-label="Move ${esc(e.name)} down" ${ei===last?"disabled":""}>↓</button>
-        <button type="button" class="btn sm ghost" data-se="delEx" aria-label="Remove ${esc(e.name)}"><span aria-hidden="true">✕</span></button></div></div>
+    ${d.exercises.map((e,ei)=>`<section class="card stack myw-ex" data-ei="${ei}" aria-label="${esc(sessExName(e))}">
+      <div class="row between"><h2 class="myw-ex-name">${esc(sessExName(e))}</h2><div class="row">
+        <button type="button" class="btn sm" data-se="up" aria-label="Move ${esc(sessExName(e))} up" ${ei===0?"disabled":""}>↑</button>
+        <button type="button" class="btn sm" data-se="down" aria-label="Move ${esc(sessExName(e))} down" ${ei===last?"disabled":""}>↓</button>
+        <button type="button" class="btn sm ghost" data-se="delEx" aria-label="Remove ${esc(sessExName(e))}"><span aria-hidden="true">✕</span></button></div></div>
       ${e.skipped?'<p class="small mute" style="margin:0">Skipped in this workout.</p>':""}
       <div class="stack myw-sets">${(e.sets||[]).map((z,si)=>sessEditRow(e,ei,z,si)).join("")}</div>
-      <div class="row wrap"><button type="button" class="btn sm" data-se="addSet" aria-label="Add a set to ${esc(e.name)}">${ic("plus",14)} Add set</button></div>
+      <div class="row wrap"><button type="button" class="btn sm" data-se="addSet" aria-label="Add a set to ${esc(sessExName(e))}">${ic("plus",14)} Add set</button></div>
     </section>`).join("")}
     <label class="f">Workout notes<textarea data-sd="workoutNote" rows="3" maxlength="4000">${esc(d.workoutNote||"")}</textarea></label>
     <div class="row sticky-actions myw-bar"><button type="button" class="btn" data-se="addEx">${ic("plus",18)} Add</button><button type="button" class="btn pri" data-se="save">Save changes</button><button type="button" class="btn ghost" data-se="cancel">Cancel</button></div>
@@ -12703,7 +12759,7 @@ function sessEditBuild(E){
   if(was.exercises.length&&!d.exercises.length)return {error:"That would leave the workout empty. Delete the workout instead."};
   for(const e of d.exercises)for(const [i,z] of (e.sets||[]).entries()){
     if(!z._t)continue; const hold=e.kind==="cardio"?"":sessHold(e,z), held=z._h, typed=z._t===1||z._t?.r; delete z._t; delete z._h;
-    const at=`${e.name}, set ${setLabelSeq(e)[i]}`;
+    const at=`${sessExName(e)}, set ${setLabelSeq(e)[i]}`;
     if(e.kind==="cardio"){
       const min=number(z.min), dist=z._d===undefined?undefined:number(z._d); delete z._d;
       if(Number.isNaN(min)||min>1440)return {error:`${at}: minutes should be a number up to 1440.`};
@@ -12763,7 +12819,7 @@ VIEWS.editworkout.after = () => {
     const act=b.dataset.se, ei=+(b.closest(".myw-ex")?.dataset.ei??-1), si=+(b.closest(".myw-set")?.dataset.si??-1), e=d.exercises[ei];
     const putBack=(text,undo)=>toast(text,()=>{if(sessEdit!==E)return;undo();E.dirty=true;sessEditStore();if(route()==="editworkout")render();});
     if(act==="up"||act==="down"){const j=ei+(act==="up"?-1:1);if(!e||!d.exercises[j])return;[d.exercises[ei],d.exercises[j]]=[d.exercises[j],e];return redraw();}
-    if(act==="delEx"){if(!e)return;d.exercises.splice(ei,1);redraw();return putBack(`${e.name} removed`,()=>d.exercises.splice(Math.min(ei,d.exercises.length),0,e));}
+    if(act==="delEx"){if(!e)return;d.exercises.splice(ei,1);redraw();return putBack(`${sessExName(e)} removed`,()=>d.exercises.splice(Math.min(ei,d.exercises.length),0,e));}
     if(act==="delSet"){if(!e||e.sets.length<2)return;const label=setLabelSeq(e)[si],[gone]=e.sets.splice(si,1);redraw();return putBack(`Set ${label} removed`,()=>e.sets.splice(Math.min(si,e.sets.length),0,gone));}
     if(act==="done"){const z=e?.sets[si];if(z){z.done=true;z._t=1;redraw();}return;}
     if(act==="addSet"){
@@ -13285,14 +13341,14 @@ function exerciseArtFigure(x) {
 function libRow(x, usage) {
   const fav = S.favorites.includes(x.id), u = usage.get(x.id), lvl = libLevel(x), equip = libEquipLabel(x);
   return `<div class="lib-row">
-    <button class="lib-item" data-act="exDetail" data-ex="${esc(x.id)}">${libTile(x)}<span class="lib-text"><b>${fav ? "★ " : ""}${esc(x.n)}</b>
+    <button class="lib-item" data-act="exDetail" data-ex="${esc(x.id)}">${libTile(x)}<span class="lib-text"><b>${fav ? "★ " : ""}${esc(exName(x))}</b>${x.aka ? ` <span class="small mute">${esc(x.n)}</span>` : ""}
       <span class="lib-meta">${esc([x.m || "", equip].filter(Boolean).join(" · "))}</span>
       <span class="lib-badges"><span class="lib-level" role="img" aria-label="${difficulty(x)}">${[1, 2, 3].map(i => `<i class="${i <= lvl ? "on" : ""}"></i>`).join("")}</span>${guideOf(x) ? '<span class="lib-badge">Full guide</span>' : x.reference ? '<span class="lib-badge ref">Reference</span>' : ""}${u ? `<span class="lib-badge done">${u.count}× logged</span>` : ""}${(S.avoidExercises || []).includes(x.id) ? '<span class="lib-badge out">Kept out of plans</span>' : ""}${riskTag(x)}</span></span></button>
     <button class="lib-star" data-act="libFav" data-ex="${esc(x.id)}" aria-pressed="${fav}" aria-label="${fav ? "Remove" : "Add"} ${esc(x.n)} ${fav ? "from" : "to"} favorites">${fav ? "★" : "☆"}</button></div>`;
 }
 function libShelf(title, items) {
   if (!items.length) return "";
-  return `<section class="lib-shelf" aria-label="${esc(title)}"><h2 class="lib-shelf-title">${esc(title)}</h2><div class="lib-shelf-row">${items.map(x => `<button class="lib-card" data-act="exDetail" data-ex="${esc(x.id)}">${libTile(x, " lg")}<b>${esc(x.n)}</b><span class="small mute">${esc(x.m || "")}</span></button>`).join("")}</div></section>`;
+  return `<section class="lib-shelf" aria-label="${esc(title)}"><h2 class="lib-shelf-title">${esc(title)}</h2><div class="lib-shelf-row">${items.map(x => `<button class="lib-card" data-act="exDetail" data-ex="${esc(x.id)}">${libTile(x, " lg")}<b>${esc(exName(x))}</b><span class="small mute">${esc(x.m || "")}</span></button>`).join("")}</div></section>`;
 }
 const LIB_MAIN_TABS = ["programs", "discover", "workouts", "exercises"];
 let libMainTab = "programs", wlibView = "my", wlibQ = "", wlibCat = "all", wlibLevel = "all", wlibDays = "all", wlibMaxMin = "all", wlibWeeks = "all", wlibSplit = "all", wlibEquip = "all", wlibMyGym = false, wlibSafe = false;
@@ -13748,7 +13804,7 @@ function libFiltered() {
   const q = libQ.toLowerCase().trim(); const ali = RW.ALIASES[q];
   return EX.filter(x => (libM === "all" || inMuscleGroup(x, libM)) && (libP === "all" || (x.p || x.pf) === libP) && (libD === "all" || difficulty(x) === libD)
     && libEquipMatch(x, libE) && (!libGuide || guideOf(x)) && (!libFav || S.favorites.includes(x.id))
-    && (!q || x.n.toLowerCase().includes(q) || (x.m || "").includes(q) || (x.s || "").includes(q) || (ali && x.n === ali)) && (!libSafe || x.r == null || allowed(x)));
+    && (!q || x.n.toLowerCase().includes(q) || (x.aka || "").toLowerCase().includes(q) || (x.m || "").includes(q) || (x.s || "").includes(q) || (ali && x.n === ali)) && (!libSafe || x.r == null || allowed(x)));
 }
 function libDraw() {
   const listEl = $("#libList"); if (!listEl) return;
@@ -14057,7 +14113,8 @@ function exDetail(id,workoutContext=null) {
     .map(option => option.split("+").map(key => RW.EQUIP[key] || key).join(" + ")).join(" or ");
   const dialog = sheet(`<div class="exercise-guide-content">
     <header class="exercise-guide-hero">
-      <div class="ex-hero-top">${libTile(x, " lg")}<div class="ex-hero-title"><span class="lib-kicker">${esc(PATTERNS[x.p || x.pf] || (x.reference ? "Reference exercise" : "Custom exercise"))}</span><h2>${esc(x.n)}</h2></div></div>
+      <div class="ex-hero-top">${libTile(x, " lg")}<div class="ex-hero-title"><span class="lib-kicker">${esc(PATTERNS[x.p || x.pf] || (x.reference ? "Reference exercise" : "Custom exercise"))}</span><h2>${esc(exName(x))}</h2>${x.aka ? `<span class="small mute ex-std-name">${esc(x.n)}</span>` : ""}</div></div>
+      ${x.reference ? "" : `<button type="button" class="btn sm ghost" data-act="exRename" data-ex="${esc(x.id)}">${x.aka ? "Change your name for it" : "Rename"}</button>`}
       <div class="row">${riskTag(x)}<span class="tag">${difficulty(x)}</span>${g ? '<span class="tag ok">Full guide</span>' : ""}</div>
       <dl class="exercise-guide-facts">
         ${equipment ? `<div><dt>Equipment</dt><dd>${esc(equipment)}</dd></div>` : ""}
@@ -20310,6 +20367,10 @@ function coachTrainingIntelligenceSnapshot(now=Date.now()){
 }
 function coachAppSnapshot(question=""){
   const lines=[], foodTalk=/\b(?:eat|ate|eating|food|meal|breakfast|lunch|dinner|snack|diet|calorie|calories|kcal|protein|carb|carbs|fat|macro|macros|nutrition|diary|log|logged|drink|drank)\b/i.test(String(question||""));
+  // Their own names for exercises: Coach uses and accepts them, whatever else is switched on (owner, 2026-12-29;
+  // Codex P2 on #1327).
+  const ownNames=Object.entries(S.exerciseNames||{}).filter(([id])=>EXI.has(id)).slice(0,40);
+  if(ownNames.length)lines.push(`The athlete's own names for exercises (say these; tools accept either name; beyondrep_profile exerciseName changes them): ${ownNames.map(([id,n])=>`“${n}” = ${EXI.get(id).n}`).join("; ")}.`);
   if(S.settings.nutritionOn){
     const day=d=>{const items=FOOD[d]||[];const t={cal:0,protein:0};for(const f of items)for(const k of Object.keys(t))if(Number.isFinite(Number(f[k])))t[k]+=Number(f[k]);
       return items.length?`${items.length} entries${foodTalk?` (${items.slice(0,6).map(f=>String(f.name).slice(0,40)).join(", ")}${items.length>6?", …":""})`:""}, ${Math.round(t.cal)} kcal, ${Math.round(t.protein)} g protein`:"nothing logged";};
@@ -25742,7 +25803,7 @@ async function coachExecuteUnifiedTool(name, rawArgs = {}) {
       firstName: "firstName", age: "age", heightIn: "heightIn", weightLb: "weightLb", bodyFatPct: "bodyFatPct",
       activity: "activity", trainingSex: "trainingSex", otherGoals: "otherGoals", outcome: "outcome", prefer: "prefer",
       limitNotes: "limitNotes", foodPreferences: "foodPreferences", fitnessTest: "fitnessTest",
-      exerciseNote: "exerciseNote", favoriteExercise: "favoriteExercise", customExercise: "customExercise",
+      exerciseNote: "exerciseNote", favoriteExercise: "favoriteExercise", customExercise: "customExercise", exerciseName: "exerciseName",
     };
     const sentParts = Object.keys(PROFILE_PARTS).filter(k => c[k] != null && c[k] !== "" && !(Array.isArray(c[k]) && !c[k].length));
     const onlyThis = (done, result) => {
@@ -25842,6 +25903,21 @@ async function coachExecuteUnifiedTool(name, rawArgs = {}) {
       }
       render();
       return onlyThis("exerciseNote", { ok: true, saved: true, verified: true, text: en.action === "add" ? `Pinned note on ${ex.n}: "${en.text}".` : `Deleted note on ${ex.n}.` });
+    }
+    // Their own name for an exercise (Codex P1 on #1327): same checks and save as the exercise page, after a yes.
+    if (c.exerciseName) {
+      const en = c.exerciseName, lib = typeof coachKnownExercises === "function" ? coachKnownExercises() : EX;
+      const ex = RWCoachActions?.matchReplacement?.(en.exercise, lib, []) || byName(en.exercise);
+      if (!ex?.id || ex.reference) return onlyThis("exerciseName", { ok: false, saved: false, text: `Couldn't find exercise "${en.exercise}". Nothing changed.` });
+      const now = S.exerciseNames?.[ex.id] || "", wanted = en.name && en.name.toLowerCase() !== ex.n.toLowerCase() ? en.name : "";
+      if (now === wanted) return onlyThis("exerciseName", { ok: true, saved: false, text: wanted ? `${ex.n} is already called “${wanted}”. Nothing changed.` : `${ex.n} already uses its standard name. Nothing changed.` });
+      const clash = wanted && EXN.get(wanted.toLowerCase());
+      if (clash && clash !== ex) return onlyThis("exerciseName", { ok: false, saved: false, text: `${clash.n} already uses “${wanted}”. Pick another name. Nothing changed.` });
+      await offerCoachChange(null, {title:wanted ? `Call ${ex.n} “${wanted}”` : `Use the standard name for ${ex.n}`, scopeLabel:"Exercise names",
+        rows:[{label:ex.n, before:now || "Standard name", after:wanted || "Standard name"}], reason:"Your history and progress stay with the same exercise; search and Coach understand both names."},
+        async () => { const r = await setExerciseName(ex, wanted); return r.ok ? {...r, undo:{type:"exerciseName", before:r.namesBefore, after:r.namesAfter}} : r; },
+        wanted ? `Call ${ex.n} “${wanted}” from now on?` : `Go back to the standard name for ${ex.n}?`);
+      return onlyThis("exerciseName", { ok: true, saved: false, pending: true, text: "Prepared the exercise name for review." });
     }
     if (c.favoriteExercise) {
       const fe = c.favoriteExercise;
@@ -26773,6 +26849,10 @@ async function coachExecuteUnifiedTool(name, rawArgs = {}) {
         currentWeek: typeof curWeek === "function" ? curWeek() : null,
       });
       if (!ev.ok) return { ok: false, saved: false, text: ev.error || "No active program to review." };
+      // The whole plan against the athlete's own gym (owner, 2026-12-29: "review my plan: you should be able see if
+      // there's stuff in there that shouldn't be in there and offer appropriate changes").
+      const fit = planEquipmentReview(p);
+      if (fit) { ev.equipmentFit = fit; ev.summary = `${ev.summary} ${fit.text}`; }
       return { ok: true, saved: false, data: ev, text: ev.summary };
     }
     if (c.mode === "weekly_plan") {
@@ -29579,6 +29659,13 @@ const COACH_UNDO = {
     FOOD[u.day] = Array.isArray(back) ? back : meals; if (route() === "fuel") render();
     return {ok:true, message:"The food Coach logged was removed from the diary."};
   },
+  async exerciseName(u) {
+    if (JSON.stringify(S.exerciseNames || {}) !== JSON.stringify(u.after || {})) return {ok:false, message:"Your exercise names changed since then, so I left them as they are."};
+    S.exerciseNames = u.before || {};
+    try { await saveState(true); } catch { return {ok:false, message:"The old name couldn’t be saved on this device."}; }
+    applyExerciseNames(); render();
+    return {ok:true, message:"Put the previous exercise name back."};
+  },
   async mealReminders(u) {
     if (JSON.stringify(cleanMealReminders(S.mealReminders)) !== JSON.stringify(u.after)) return {ok:false, message:"Your meal reminders changed since then, so I left them as they are."};
     const r = await saveMealReminders(u.before);
@@ -31402,16 +31489,21 @@ function coachPlanMovementIssue(exercise, program, state=S) {
   const profile=trainingProfile(program,{...(RW.DEFAULT_PROFILE||{}),...(state.profile||{})});
   if((state.avoidExercises||[]).includes(exercise.id))
     return `${exercise.n} is kept out of your plans`;
-  const checkProf = Array.isArray(profile.equipment) && profile.equipment.length
-    ? profile
-    : {...profile, equipment: Object.keys(RW.EQUIP || {})};
+  // The plan's saved gear plus the athlete's own gym (their fitness-profile equipment): an exercise their gym can do
+  // is valid in their plan, so swaps the whole-plan review suggests can be applied (Codex P2 on #1331). Movement rules
+  // are unchanged.
+  const own = Array.isArray(state.profile?.equipment) ? state.profile.equipment : [];
+  const gear = [...new Set([...(Array.isArray(profile.equipment) ? profile.equipment : []), ...own])];
+  const checkProf = gear.length ? {...profile, equipment: gear} : {...profile, equipment: Object.keys(RW.EQUIP || {})};
   if(!allowed(exercise,checkProf))
     return `${exercise.n} doesn’t fit the saved equipment or movement rules`;
   return null;
 }
 function coachPlanMovementPolicy(program,state=S){
   const profile=trainingProfile(program,{...(RW.DEFAULT_PROFILE||{}),...(state.profile||{})});
-  return JSON.stringify([profile.equipment,profile.limits,profile.limitNotes,profile.noBodyweight,
+  // coachPlanMovementIssue also accepts the athlete's own gym gear, so removing some of it voids a waiting approval
+  // (Codex P2 on #1331).
+  return JSON.stringify([profile.equipment,state.profile?.equipment||[],profile.limits,profile.limitNotes,profile.noBodyweight,
     profile.avoid,profile.activityRules,state.avoidExercises||[]]);
 }
 // ---- the general plan editor (beyondrep_plan_edit) ----
@@ -31598,6 +31690,47 @@ function coachChangeTitle(before, after, week) {
   let text = "", n = 0;
   for (const line of out) { if (text && text.length + line.length > 420) break; text += (text ? ". " : "") + line; n++; }
   return n < out.length ? `${text}. ${out.length - n} more ${out.length - n === 1 ? "day" : "days"} changed` : text;
+}
+// Every exercise in a plan that the athlete's own gym (the equipment in their fitness profile) can't do, where it is
+// planned, and up to three replacements of the same movement that their gear and their own rules allow. Read-only:
+// Coach offers the swaps with beyondrep_plan_edit, which shows them for a yes.
+function planEquipmentReview(p = prog(), gear = S.profile?.equipment) {
+  if (!p) return null;
+  if (!Array.isArray(gear) || !gear.length) {
+    // An empty list is saved both by someone with no equipment and by someone who never filled it in, so Coach asks
+    // instead of flagging everything or staying silent (Codex P2 on #1327).
+    const used = new Set();
+    for (const block of p.blocks || []) for (const day of block.days || []) for (const it of day.items || []) {
+      const x = EXI.get(it.exId);
+      if (x && !x.custom && !x.reference && it.kind !== "warmup" && !hasEquip(x.e, [])) for (const k of x.e.split("|")[0].split("+")) if (k !== "bw") used.add(RW.EQUIP[k] || k);
+    }
+    return used.size ? {gear:[], misfits:[], text:`Equipment check: their fitness profile lists no equipment, which can mean they have none or never filled it in. This plan uses ${[...used].join(", ")}. Ask which of these they have before judging or swapping exercises; if they have none, offer bodyweight swaps with beyondrep_plan_edit.`} : null;
+  }
+  const DOWS = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"], found = new Map();
+  for (const block of p.blocks || []) for (const day of block.days || []) for (const it of day.items || []) {
+    const x = EXI.get(it.exId);
+    if (!x || x.custom || x.reference || it.kind === "warmup" || hasEquip(x.e, gear)) continue;
+    const row = found.get(x.id) || {id:x.id, exercise:x.n, days:new Set(), weeks:new Set()};
+    row.days.add(DOWS[day.dow] || day.name); for (const w of block.weeks || []) row.weeks.add(w);
+    found.set(x.id, row);
+  }
+  const profile = {...trainingProfile(p), equipment:gear}, planned = new Set(p.blocks.flatMap(b => b.days.flatMap(d => d.items.map(i => i.exId))));
+  const needs = x => String(x.e || "").split("|")[0].split("+").filter(k => k && !gear.includes(k)).map(k => RW.EQUIP[k] || k);
+  const misfits = [...found.values()].map(r => {
+    const x = EXI.get(r.id);
+    const fits = y => !y.reference && y.id !== x.id && hasEquip(y.e, gear) && allowed(y, profile) && !(S.avoidExercises || []).includes(y.id);
+    const rank = (a, b) => Number(b.m === x.m) - Number(a.m === x.m) || Number(planned.has(a.id)) - Number(planned.has(b.id));
+    // The same movement first; when the gym has nothing for it (a leg press at home), the same main muscle.
+    let options = EX.filter(y => fits(y) && y.p === x.p).sort(rank);
+    if (!options.length) options = EX.filter(y => fits(y) && y.m === x.m && !["mobility", "cardio", "plyo", "carry"].includes(y.p)).sort(rank);
+    options = options.slice(0, 3).map(y => y.n);
+    return {exercise:r.exercise, needs:needs(x), days:[...r.days], weeks:[...r.weeks].sort((a, b) => a - b), tryInstead:options};
+  });
+  const gearNames = gear.map(k => RW.EQUIP[k] || k);
+  const text = misfits.length
+    ? `Equipment check against their own gym (${gearNames.join(", ")}): ${misfits.map(m => `${m.exercise} needs ${m.needs.join(" + ") || "equipment they don't have"} (${m.days.join(", ")}${m.tryInstead.length ? `; fits instead: ${m.tryInstead.join(", ")}` : ""})`).join("; ")}. Offer these swaps with beyondrep_plan_edit (scope program) and let them choose.`
+    : `Equipment check: every exercise in the plan fits their own gym (${gearNames.join(", ")}).`;
+  return {gear:gearNames, misfits, text};
 }
 function coachDesignIssues({before, after, days = null, brandNew = false, profile = null}) {
   const Q = window.RWBuilderQuality;
@@ -39798,6 +39931,7 @@ document.addEventListener("click", async e => {
     case "cancelW": if(equipmentTodayWrite){toast("Finish the current save first.");break;} if (A.outdoorRun) { toast("Discard the outdoor run from its tracker first."); break; } sheet(`<h3>Discard this workout?</h3><p class="mute">Nothing from it will be saved.</p><div class="row"><button class="btn pri" data-act="discardActive">Discard</button><button class="btn" data-act="close">Keep going</button></div>`); break;
     case "discardActive": if(equipmentTodayWrite||restControlWrite){toast("Finish the current save first.");break;} native({type:"restCancel"}); native({type:"keepAwake", on:false}); ACTIVE = null; restEnd = 0; invalidateRestCompletion(); guide.stop(); await RWDB.del("kv", "active"); closeSheet(); go("today"); break;
     case "exDetail": exDetail(b.dataset.ex,activeWrittenGuideContext(b)); break;
+    case "exRename": renameExercise(b.dataset.ex); break;
     case "returnWrittenGuide": returnFromWrittenGuide(b); break;
     case "avoidEx": {
       const id = b.dataset.ex, list = S.avoidExercises || [];

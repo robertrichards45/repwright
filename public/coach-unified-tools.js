@@ -789,6 +789,13 @@
             required: ["action", "exercise"],
             additionalProperties: false,
           },
+          exerciseName: {
+            type: "object",
+            description: "Their own name for an exercise (name \"\" = back to the standard name).",
+            properties: { exercise: { type: "string" }, name: { type: "string", maxLength: 60 } },
+            required: ["exercise", "name"],
+            additionalProperties: false,
+          },
           favoriteExercise: {
             type: "object",
             description: "Favorite or unfavorite an exercise.",
@@ -982,7 +989,7 @@
     {
       type: "function",
       name: "beyondrep_coach_analyze",
-      description: "Run BeyondRep's Personal Trainer Intelligence Engine on verified athlete history across 13 modes: (1) performance_review; (2) adapt_session; (3) plan_cardio; (4) nutrition_review; (5) program_review; (6) weekly_plan; (7) weekly_review; (8) running_coaching; (9) consistency_review; (10) decision_history; (11) longitudinal_compare — compare Period A vs Period B or Program A vs Program B across e1RM, volume, adherence, body, nutrition, hydration, cardio, and RPE; (12) injury_and_load_timeline — cross-store pain/injury timeline with pre/during/post volume and affected exercises; (13) cross_domain_correlations — correlate multi-month nutrition, hydration, sleep/readiness check-in history, bodyweight, fitness tests, and strength/relative strength.",
+      description: "Run BeyondRep's Personal Trainer Intelligence Engine on verified athlete history across 13 modes: (1) performance_review; (2) adapt_session; (3) plan_cardio; (4) nutrition_review; (5) program_review (the whole plan, including an equipment check against their own gym — use it for 'review or improve my plan'); (6) weekly_plan; (7) weekly_review; (8) running_coaching; (9) consistency_review; (10) decision_history; (11) longitudinal_compare — compare Period A vs Period B or Program A vs Program B across e1RM, volume, adherence, body, nutrition, hydration, cardio, and RPE; (12) injury_and_load_timeline — cross-store pain/injury timeline with pre/during/post volume and affected exercises; (13) cross_domain_correlations — correlate multi-month nutrition, hydration, sleep/readiness check-in history, bodyweight, fitness tests, and strength/relative strength.",
       parameters: {
         type: "object",
         properties: {
@@ -1988,7 +1995,7 @@
         }
       }
       const firstName = given("firstName") ? cleanStr(args.firstName, 40) : undefined;
-      let age, heightIn, weightLb, bodyFatPct, activity, trainingSex, otherGoals, outcome, prefer, limitNotes, foodPreferences, fitnessTest, exerciseNote, favoriteExercise, customExercise;
+      let age, heightIn, weightLb, bodyFatPct, activity, trainingSex, otherGoals, outcome, prefer, limitNotes, foodPreferences, fitnessTest, exerciseNote, favoriteExercise, customExercise, exerciseName;
       if (given("age")) {
         const a = Math.round(Number(args.age));
         if (!Number.isFinite(a) || a < 13 || a > 110) return { ok: false, error: "age must be 13 to 110." };
@@ -2073,6 +2080,13 @@
         if (!fEx || typeof args.favoriteExercise.favorite !== "boolean") return { ok: false, error: "favoriteExercise requires exercise and boolean favorite." };
         favoriteExercise = { exercise: fEx, favorite: args.favoriteExercise.favorite };
       }
+      if (args.exerciseName != null) {
+        if (typeof args.exerciseName !== "object" || Array.isArray(args.exerciseName)) return { ok: false, error: "exerciseName must be an object with exercise and name." };
+        const exN = cleanStr(args.exerciseName.exercise, 80), nm = typeof args.exerciseName.name === "string" ? args.exerciseName.name.trim().replace(/\s+/g, " ") : null;
+        if (!exN || nm === null) return { ok: false, error: "exerciseName requires exercise and name (\"\" for the standard name)." };
+        if (nm.length > 60) return { ok: false, error: "exerciseName.name must be 60 characters or fewer." };
+        exerciseName = { exercise: exN, name: nm };
+      }
       if (args.customExercise != null) {
         if (typeof args.customExercise !== "object" || Array.isArray(args.customExercise)) return { ok: false, error: "customExercise must be an object." };
         const ceAct = String(args.customExercise.action || "").trim().toLowerCase();
@@ -2090,12 +2104,12 @@
       const hasExtraProfile = Boolean(
         firstName || age !== undefined || heightIn !== undefined || weightLb !== undefined || bodyFatPct !== undefined ||
         activity || trainingSex || otherGoals || outcome !== undefined || prefer !== undefined || limitNotes !== undefined ||
-        foodPreferences || fitnessTest || exerciseNote || favoriteExercise || customExercise
+        foodPreferences || fitnessTest || exerciseNote || favoriteExercise || customExercise || exerciseName
       );
       if (!goal && !avoidAdd && !avoidRemove && daysPerWeek === undefined && sessionMin === undefined && !units && goalWeightLb === undefined && !experience && !equipment?.length && !limitations?.length && !eventGoal && !clearEventGoal && !workoutTarget && !hasExtraProfile) {
         return { ok: false, error: "Provide at least one profile field to update." };
       }
-      return { ok: true, tool: "profile", call: { tool: "profile", goal, avoidAdd, avoidRemove, ...(daysPerWeek !== undefined ? { daysPerWeek } : {}), ...(sessionMin !== undefined ? { sessionMin } : {}), ...(units ? { units } : {}), ...(goalWeightLb !== undefined ? { goalWeightLb } : {}), ...(experience ? { experience } : {}), ...(equipment?.length ? { equipment } : {}), ...(limitations?.length ? { limitations } : {}), ...(eventGoal ? { eventGoal } : {}), ...(clearEventGoal ? { clearEventGoal } : {}), ...(workoutTarget ? { workoutTarget } : {}), ...(firstName ? { firstName } : {}), ...(age !== undefined ? { age } : {}), ...(heightIn !== undefined ? { heightIn } : {}), ...(weightLb !== undefined ? { weightLb } : {}), ...(bodyFatPct !== undefined ? { bodyFatPct } : {}), ...(activity ? { activity } : {}), ...(trainingSex ? { trainingSex } : {}), ...(otherGoals ? { otherGoals } : {}), ...(outcome !== undefined ? { outcome } : {}), ...(prefer !== undefined ? { prefer } : {}), ...(limitNotes !== undefined ? { limitNotes } : {}), ...(foodPreferences ? { foodPreferences } : {}), ...(fitnessTest ? { fitnessTest } : {}), ...(exerciseNote ? { exerciseNote } : {}), ...(favoriteExercise ? { favoriteExercise } : {}), ...(customExercise ? { customExercise } : {}) } };
+      return { ok: true, tool: "profile", call: { tool: "profile", goal, avoidAdd, avoidRemove, ...(daysPerWeek !== undefined ? { daysPerWeek } : {}), ...(sessionMin !== undefined ? { sessionMin } : {}), ...(units ? { units } : {}), ...(goalWeightLb !== undefined ? { goalWeightLb } : {}), ...(experience ? { experience } : {}), ...(equipment?.length ? { equipment } : {}), ...(limitations?.length ? { limitations } : {}), ...(eventGoal ? { eventGoal } : {}), ...(clearEventGoal ? { clearEventGoal } : {}), ...(workoutTarget ? { workoutTarget } : {}), ...(firstName ? { firstName } : {}), ...(age !== undefined ? { age } : {}), ...(heightIn !== undefined ? { heightIn } : {}), ...(weightLb !== undefined ? { weightLb } : {}), ...(bodyFatPct !== undefined ? { bodyFatPct } : {}), ...(activity ? { activity } : {}), ...(trainingSex ? { trainingSex } : {}), ...(otherGoals ? { otherGoals } : {}), ...(outcome !== undefined ? { outcome } : {}), ...(prefer !== undefined ? { prefer } : {}), ...(limitNotes !== undefined ? { limitNotes } : {}), ...(foodPreferences ? { foodPreferences } : {}), ...(fitnessTest ? { fitnessTest } : {}), ...(exerciseNote ? { exerciseNote } : {}), ...(favoriteExercise ? { favoriteExercise } : {}), ...(customExercise ? { customExercise } : {}), ...(exerciseName ? { exerciseName } : {}) } };
     }
 
     if (shortName === "owner_dev") {

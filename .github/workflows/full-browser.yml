@@ -92,6 +92,7 @@ jobs:
             test/my_workouts_accept.py
             test/my_workouts_remove_set_accept.py
             test/my_workouts_keeps_work_accept.py
+            test/exercise_rename_accept.py
             test/edit_finished_workout_accept.py
             test/swap_outside_rules_accept.py
             test/accessibility_accept.py
@@ -275,6 +276,7 @@ jobs:
             test/watch_rest_day_brief_accept.py
             test/workout_reminder_notifications_accept.py
             test/coach_tools_accept.py
+            test/coach_plan_equipment_review_accept.py
             test/coach_approvals_accept.py
             test/coach_new_plan_keeps_current_accept.py
             test/coach_saved_data_contracts_accept.py
