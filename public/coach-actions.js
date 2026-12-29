@@ -6604,7 +6604,8 @@
     return {entry:hits[0]};
   }
   // The same entry eating a fraction (or a multiple) of what was logged. Unknown values stay unknown.
-  function scaleFoodEntry(entry, factor, fields = ["cal", "protein", "carbs", "fat", "fiber", "sugar", "sodium"]) {   // fiber/sugar/sodium: from estimates and labels
+  function scaleFoodEntry(entry, factor, fields = ["cal", "protein", "carbs", "fat", "fiber", "sugar", "sodium",   // the rest: from estimates and labels
+    "potassium", "satFat", "cholesterol", "calcium", "iron", "magnesium", "zinc", "vitaminC", "vitaminD"]) {
     const next = {...entry};
     let scaled = 0;
     for (const key of fields) {
@@ -6613,7 +6614,7 @@
       const n = Number(v);
       if (!Number.isFinite(n) || n < 0) return null;
       const amount = Math.round(n * factor * 1000) / 1000;
-      if (amount > (key === "cal" ? 20000 : key === "sodium" ? 100000 : 2500)) return null;
+      if (amount > (key === "cal" ? 20000 : ["sodium", "potassium", "calcium", "cholesterol", "magnesium", "vitaminC"].includes(key) ? 100000 : 2500)) return null;
       next[key] = amount; scaled++;
     }
     if (!scaled) return null;

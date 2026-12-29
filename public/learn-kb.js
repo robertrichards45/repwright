@@ -261,11 +261,12 @@
         "Open Nutrition and use Add food: Manual entry, Restaurants, a photo or a barcode.",
         "Tap Set calorie and protein goals to choose daily targets.",
         "Use Open meal planner to plan meals ahead.",
+        "Tap Customize to pick other nutrients to track, such as potassium, iron or saturated fat.",
         "Or tell Coach what you ate: “I had a turkey sandwich for lunch”. You review the numbers first.",
       ],
       route:"fuel", routeLabel:"Open Nutrition", tour:"nutrition", needs:"nutrition",
       refs:["Show nutrition", "Add food", "Manual entry", "Restaurants", "Set calorie and protein goals", "Open meal planner"],
-      keywords:["nutrition", "food", "log food", "calories", "protein", "macros", "meal plan", "meal planning", "diet", "food diary", "what i ate"]}),
+      keywords:["nutrition", "food", "log food", "calories", "protein", "macros", "meal plan", "meal planning", "diet", "food diary", "what i ate", "potassium", "nutrients", "vitamins", "minerals"]}),
     A("meal-scan", "nutrition", "Scan a meal, barcode or label", {
       summary:"Use the camera to log food faster. You always review the result before it's saved.",
       steps:[
