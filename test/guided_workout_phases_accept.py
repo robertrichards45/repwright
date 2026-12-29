@@ -1716,14 +1716,14 @@ async def main():
           const msg=window.bridgeMessages.findLast(m=>m.type==="guidedListen");
           dispatchEvent(new CustomEvent("rw-guided-result",{detail:{id:msg.id,text:"read my saved warm-up"}}));
         }""")
-        await expect(private_panel.locator("#liveCoachStatus")).to_have_text("Open the warm-up card in Train to see the saved note.")
+        await expect(private_panel.locator("#liveCoachStatus")).to_have_text("Open the warm-up card in Plan to see the saved note.")
         assert not cloud_requests and not await phase_page.evaluate("window.phaseSpeech")
         await private_panel.get_by_role("button",name="Tap to speak").click()
         await phase_page.evaluate("""()=>{
           const msg=window.bridgeMessages.findLast(m=>m.type==="guidedListen");
           dispatchEvent(new CustomEvent("rw-guided-result",{detail:{id:msg.id,text:"edit my workout"}}));
         }""")
-        await expect(private_panel.locator("#liveCoachStatus")).to_contain_text("For today, open Train")
+        await expect(private_panel.locator("#liveCoachStatus")).to_contain_text("For today, open Plan")
         assert not cloud_requests and not await phase_page.evaluate("window.phaseSpeech")
         await private_panel.get_by_role("button",name="Close",exact=True).click()
         await phase_page.goto(BASE+"/#coach")

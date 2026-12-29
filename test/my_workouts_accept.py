@@ -1,5 +1,5 @@
 """Chromium acceptance: My workouts (build your own workout, like Strong templates). From Train: build a named
-workout from the exercise library with sets, weights, reps, a warm-up set and rest; reorder; save; it lists on Train;
+workout from the exercise library with sets, weights, reps, a warm-up set and rest; reorder; save; it lists on Plan;
 Start opens a live workout with exactly those sets filled in; editing renames it; Duplicate and Delete work; a finished
 session can be saved as a workout. Synthetic data on this device only; external hosts blocked."""
 import asyncio, os, json
@@ -65,7 +65,7 @@ async def main():
         w = saved["list"][0]
         assert [e["exId"] for e in w["exercises"]] == ["barbell-bench-press", "dumbbell-lateral-raise"], w
         assert w["exercises"][0]["rows"][0] == {"t": "w", "w": "135", "r": "10", "u": "lb"} and w["exercises"][0]["rest"] == 180, w
-        ok("saved and listed on Train")
+        ok("saved and listed on Plan")
 
         await mine.get_by_role("button", name="Start Push Day").click()
         await page.wait_for_function("()=>!!window.__rw?.state.ACTIVE")

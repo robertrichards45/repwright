@@ -83,10 +83,10 @@ async def main():
 
         # Tabs the person chooses: fixed ends, a full bar says so, order holds, nothing gets lost, reset works.
         bar = lambda: page.locator("#tabs a span").all_inner_texts()
-        await go("today"); assert await bar() == ["Today","Train","Workouts","Nutrition","Progress","More"], await bar()
+        await go("today"); assert await bar() == ["Today","Plan","Workouts","Nutrition","Progress","More"], await bar()
         await go("settings/appearance"); await page.get_by_role("button", name="Customize bottom tabs").click(); sheet = page.locator("#sheet")
         assert await sheet.locator("[data-tab-on]").count() >= 18, "lots to choose from"; await expect(sheet.locator("[data-tab-on]").first).to_be_disabled()
-        await sheet.get_by_role("button", name="Remove Workouts").click(); await sheet.get_by_role("button", name="Remove Train").click()
+        await sheet.get_by_role("button", name="Remove Workouts").click(); await sheet.get_by_role("button", name="Remove Plan").click()
         await sheet.locator("[data-tab-on=coach]").click(); await sheet.locator("[data-tab-on=history]").click(); await sheet.get_by_role("button", name="Move Coach left").click()
         want = ["Today","Nutrition","Coach","Progress","History","More"]; await expect(page.locator("#tabs a span")).to_have_text(want)
         assert (await page.evaluate("async()=>(await RWDB.get('kv','state')).settings.tabs")) == ["fuel","coach","progress","history"]
@@ -97,7 +97,7 @@ async def main():
         for key, label in (("coach","Coach"),("history","History"),("workouts","More"),("plan","More")): await go(key); await expect(page.locator("#tabs [aria-current=page] span")).to_have_text(label)
         await go("more"); await expect(page.locator(".more-quick a[href='#train']")).to_be_visible(); await expect(page.locator(".more-quick a[href='#workouts']")).to_be_visible()
         await page.get_by_role("button", name="Customize bottom tabs").click(); await page.locator("#tabsReset").click(); await expect(page.locator("#tabs a")).to_have_count(6)
-        await page.reload(); await page.wait_for_timeout(700); assert await bar() == ["Today","Train","Workouts","Nutrition","Progress","More"]
+        await page.reload(); await page.wait_for_timeout(700); assert await bar() == ["Today","Plan","Workouts","Nutrition","Progress","More"]
         # every choice is a real screen, and Coach's list is the same list
         keys = await page.evaluate("()=>RWCoachUnifiedTools.SETTINGS_SCHEMA.tabs.values")
         titles = set()

@@ -4752,8 +4752,15 @@
             const {_given, _rows, _to, ...item} = x;
             const k = item.exId ? pool.findIndex(y => y.exId === item.exId) : -1;
             if (k < 0) {
-              if (p.mode === "update") missing.add(`${DAYS[p.dow]}: ${item.ex} isn't in that workout (use append to add it)`);
-              if (item.sets == null && !(item.kind === "cardio" && item.group) || item.reps == null) missing.add(`${DAYS[p.dow]}: ${item.ex} needs sets and reps, like 3 × 10`);
+              // Name what IS there (and where this exercise is, if anywhere), so the AI corrects itself from the plan
+              // instead of guessing another name (owner report: Coach swapped exercises that weren't in the plan).
+              if (p.mode === "update") {
+                const has = (current?.items || []).filter(y => y.exId).map(y => y.ex);
+                const elsewhere = block.days.filter(d => d.dow !== p.dow && (d.items || []).some(y => y.exId === item.exId)).map(d => DAYS[d.dow]);
+                missing.add(`${DAYS[p.dow]}: ${item.ex} isn't in that workout${has.length ? ` (it has ${has.join(", ")})` : ""}${elsewhere.length ? `; ${item.ex} is on ${elsewhere.join(", ")}` : ""}. Use one of those names, or append to add it`);
+              }
+              // A change to an exercise that isn't there isn't an addition, so it isn't asked for sets and reps too.
+              else if (item.sets == null && !(item.kind === "cardio" && item.group) || item.reps == null) missing.add(`${DAYS[p.dow]}: ${item.ex} needs sets and reps, like 3 × 10`);
               return {...item, ...(_to ? {exId:_to.id, ex:_to.n} : {}), ...(_rows ? {_rows} : {}), _given};
             }
             const base = pool.splice(k, 1)[0], merged = {...base, exId:item.exId, ex:item.ex, ...(_rows ? {_rows} : {}), _given};

@@ -974,7 +974,7 @@ window.RWPremium = (() => {
           const next=await read();
           if(!active())return;
           showRows(next);
-          status.textContent=next.length?"Choose a gym, then apply its gear to this draft.":"No gym presets on this device. Save one from Adjust today in Train.";
+          status.textContent=next.length?"Choose a gym, then apply its gear to this draft.":"No gym presets on this device. Save one from Adjust today in Plan.";
         }catch{
           if(active())status.textContent="Your saved gym presets could not be read. Use the equipment checkboxes instead.";
         }finally{busy=false;if(active())buttons();}
@@ -3436,7 +3436,7 @@ window.RWPremium = (() => {
           if(!document.hidden){void nextWorkoutTrack(undefined,true);return;}
           const workout=musicPlaybackWorkout;
           if(selectWorkoutTrack(musicIndex+1)){
-            if(offerPausedMusic(workout))musicNotice="Next track ready. Tap Play here or Resume workout music in Train.";
+            if(offerPausedMusic(workout))musicNotice="Next track ready. Tap Play here or Resume workout music in Plan.";
             updateMusicControls();
             return;
           }
@@ -3486,7 +3486,7 @@ window.RWPremium = (() => {
       return `<div class="card stack"><h3 id="settingsMusic" tabindex="-1">Workout music</h3>
         <label class="f">Default music source<select id="workoutMusicSourceSetting">${musicSourceChoices.map(([value,label])=>
           `<option value="${value}" ${value===selected?"selected":""}>${label}</option>`).join("")}</select></label>
-        <p class="small mute">Saved on this device. Music in Train opens this source directly. Changing the default doesn’t start or stop playback.</p>
+        <p class="small mute">Saved on this device. Music in Plan opens this source directly. Changing the default doesn’t start or stop playback.</p>
         <p class="small mute">Apple Music playback requires the compatible iPhone app. Audio-file queues are temporary and reset when you reload.</p>
         <button type="button" class="btn" data-premium="prepareMusicFiles">Set up audio files</button></div>`;
     }
@@ -3749,7 +3749,7 @@ window.RWPremium = (() => {
         // Report only the observed app-owned player; do not change its
         // intent, recovery offer or lease, or reveal a local filename.
         const text=ownsInterruptedMusic(interruptedMusic)
-          ? "Workout music is paused in BeyondRep. Tap Resume workout music in Train."
+          ? "Workout music is paused in BeyondRep. Tap Resume workout music in Plan."
           : !musicPlayer||!musicSource ? "No workout music file is selected in BeyondRep."
           : pendingMusicStart&&ownsMusicStart(pendingMusicStart)&&musicWantsPlayback&&musicPlayer.paused
             ? "Workout music is starting in BeyondRep."
@@ -3767,7 +3767,7 @@ window.RWPremium = (() => {
         const text={last:"No more tracks in your workout playlist. Choose more files in Workout music.",
           ready:"Next track selected. Workout music is still paused.",playing:"Playing the next track in your workout playlist.",
           changed:"The music selection changed. Check Workout music.",blocked:"Next track selected. Tap Play in Workout music.",
-          "blocked-train":"Next track selected. Tap Resume workout music in Train."};
+          "blocked-train":"Next track selected. Tap Resume workout music in Plan."};
         return {text:text[outcome],quiet:true};
       }
       if(action==="stop"){stopWorkoutMusic();return {text:"Workout music stopped.",quiet:true};}
@@ -3795,7 +3795,7 @@ window.RWPremium = (() => {
         musicNotice="Tap Play or Resume to continue your workout music.";
         updateMusicControls();
         if(offer&&ownsInterruptedMusic(offer))
-          return {text:"Tap Resume workout music in Train. The browser needs a tap.",quiet:true};
+          return {text:"Tap Resume workout music in Plan. The browser needs a tap.",quiet:true};
       }
       return {text:"Tap Play or Resume in Workout music. The browser needs a tap.",quiet:true};
     }

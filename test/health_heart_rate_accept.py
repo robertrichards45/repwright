@@ -1,4 +1,4 @@
-"""iPhone app with Apple Watch heart-rate import on: cardio sets in Train show no heart-rate typing boxes and say the
+"""iPhone app with Apple Watch heart-rate import on: cardio sets in Plan show no heart-rate typing boxes and say the
 reading comes from Apple Health (with the imported value when there is one). The web app, and the iPhone app with
 the import off, keep the boxes. All non-loopback traffic blocked."""
 import asyncio, os, re

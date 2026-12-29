@@ -277,7 +277,7 @@ async def stale_gym_switch(browser):
             await page.wait_for_function("()=>window.__rw.state.ACTIVE?.id==='newer-than-verified-gym'")
             newer=await read()
             await page.evaluate("()=>continueGymReadback()")
-            await expect(replies.nth(review_index+1)).to_contain_text("I couldn’t verify that exact workout adjustment. Check Train before trying again; Undo wasn’t offered.")
+            await expect(replies.nth(review_index+1)).to_contain_text("I couldn’t verify that exact workout adjustment. Check Plan before trying again; Undo wasn’t offered.")
             assert await read()==newer
             assert newer[1:]==before[1:]
             card=replies.nth(review_index)
@@ -820,7 +820,7 @@ async def exact_single_next_set_refusal(browser, timer_words=None):
     pending=await say("Change my remaining barbell bench press sets to 115 lb")
     await expect(pending.locator('[data-act="coachChangeConfirm"]')).to_be_visible()
     refused=await say("Change my next Barbell bench press set to 125 lb")
-    await expect(refused).to_contain_text("Edit that one row in Train. Nothing changed.")
+    await expect(refused).to_contain_text("Edit that one row in Plan. Nothing changed.")
     await expect(refused.locator('[data-act="coachChangeConfirm"]')).to_have_count(0)
     assert await data()==before
     for direction in ("Yes","No","Yes"):
@@ -828,7 +828,7 @@ async def exact_single_next_set_refusal(browser, timer_words=None):
         assert await data()==before
     await expect(pending.locator('[data-act="coachChangeConfirm"]')).to_be_visible()
     natural=await say("Set only the next working set of Barbell bench press to 125 pounds in this workout")
-    await expect(natural).to_contain_text("Edit that one row in Train. Nothing changed.")
+    await expect(natural).to_contain_text("Edit that one row in Plan. Nothing changed.")
     assert await data()==before
     for command in ("Change my last Barbell bench press set to 125 lb",
                     "Change only my last open Barbell bench press set to 125 lb in this workout"):

@@ -571,7 +571,7 @@ async def guided_wake_while_music_plays(browser, warmup=False, leave_train=False
             await page.evaluate("()=>{location.hash='today'}")
             await expect(page.locator("#guidedStatus")).to_have_count(0)
         if late_phase_tick:
-            # Resume the app clock on Train only after the deadline passes.
+            # Resume the app clock on Plan only after the deadline passes.
             await page.clock.pause_at((await page.evaluate("()=>Date.now()"))+250)
             await page.clock.set_system_time(snapshot["phaseTimer"]["startedAt"] + 60500)
             await page.evaluate("()=>{window.__rw.state.S.settings.sound=false;location.hash='train';}")
@@ -2771,7 +2771,7 @@ async def run():
                     return play();
                   }};
                 }}""")
-                await dictate_music("Hey Coach, resume my workout music","Tap Resume workout music in Train. The browser needs a tap.")
+                await dictate_music("Hey Coach, resume my workout music","Tap Resume workout music in Plan. The browser needs a tap.")
                 await expect(voice_resume).to_be_visible()
                 assert await page.evaluate("()=>voicePlayCalls===1&&voiceResumePlayer.paused")
                 await voice_resume.click()
@@ -2909,7 +2909,7 @@ async def run():
                   };
                   render();
                 }""")
-                await dictate_music("Hey Coach, next track","Next track selected. Tap Resume workout music in Train.")
+                await dictate_music("Hey Coach, next track","Next track selected. Tap Resume workout music in Plan.")
                 await expect(resume_in_train).to_be_visible()
                 assert await page.evaluate(f"()=>{player}.paused&&{player}.currentTime===0&&voiceNextStarts===1")
                 await resume_in_train.click()
@@ -2956,7 +2956,7 @@ async def run():
                 held=await page.evaluate("()=>interruptedFixture.currentTime")
                 calls_before_status=(len(handshakes),len(blocked_api))
                 await page.goto(BASE+"/#coach")
-                await local_command("Workout music status","Tap Resume workout music in Train")
+                await local_command("Workout music status","Tap Resume workout music in Plan")
                 assert "Interrupted fixture.wav" not in await page.locator("#chat .a").last.inner_text()
                 await page.goto(BASE+"/#train")
                 await expect(resume_in_train).to_be_visible()
@@ -3034,7 +3034,7 @@ async def run():
                 await expect(page).to_have_url(BASE+"/#settings/coach")
                 await expect(coach).to_have_count(0)
                 assert await page.evaluate("n=>pendingClosePlayer.paused&&pendingCloseCalls===n",play_calls)
-                await page.get_by_role("link",name="Train",exact=True).click()
+                await page.get_by_role("link",name="Plan",exact=True).click()
                 await expect(page).to_have_url(BASE+"/#train")
                 await expect(resume_in_train).to_be_visible(timeout=2000)
                 assert await page.evaluate("n=>pendingClosePlayer.paused&&pendingCloseCalls===n",play_calls)

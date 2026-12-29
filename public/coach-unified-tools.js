@@ -236,6 +236,20 @@
     },
     {
       type: "function",
+      name: "beyondrep_review",
+      description: "Answer the change card that is waiting for the athlete (pendingReview), including cards an app button made (those have no call to send again). Use only when their latest message clearly says yes or no to that card in any wording (\"I approve it\", \"go ahead and save that\", \"no, leave it\"). decision confirm saves exactly what the card shows; cancel discards it. agreed is their own words from that message. To change what the card does, send the changed call instead.",
+      parameters: {
+        type: "object",
+        properties: {
+          decision: { type: "string", enum: ["confirm", "cancel"], description: "confirm saves the waiting card; cancel discards it." },
+          agreed: { type: "string", description: "The athlete's own words from their latest message, copied exactly." },
+        },
+        required: ["decision", "agreed"],
+        additionalProperties: false,
+      },
+    },
+    {
+      type: "function",
       name: "beyondrep_my_workouts",
       description: "The person's own saved workouts (Workouts tab, like Strong templates): list them, start one now, save a new or changed one (same name replaces it after their yes), or delete one (after their yes).",
       parameters: {
@@ -930,7 +944,7 @@
               }, required: ["type"], additionalProperties: false },
             }, required: ["exercise"], additionalProperties: false } },
           }, required: ["day", "items"], additionalProperties: false } },
-          start: { type: "string", enum: ["now", "next_monday", "later"], description: "now/next_monday makes it the active plan; later saves it." },
+          start: { type: "string", enum: ["now", "next_monday", "later"], description: "later: save it and keep the current plan (the default: building a plan doesn't mean they want to switch). now / next_monday make it the active plan, replacing the current one; only when they said to start or switch to it. When it's unclear, use later; they can start it from the card or from Plan." },
           forPerson: { type: "string", description: "Who it's for, when not the user." },
         },
         required: ["name", "weeks", "days", "start"],
@@ -1071,6 +1085,13 @@
         }
       }
       return { ok: true, tool: "timer", call: { tool: "timer", action, seconds, label: cleanStr(args.label, 60) } };
+    }
+
+    if (shortName === "review") {
+      const decision = String(args.decision || "").trim(), agreed = cleanStr(args.agreed, 400);
+      if (!["confirm", "cancel"].includes(decision)) return { ok: false, error: "review decision must be confirm or cancel." };
+      if (!agreed) return { ok: false, error: "review needs agreed: the athlete's own words from their latest message." };
+      return { ok: true, tool: "review", call: { tool: "review", decision, agreed } };
     }
 
     if (shortName === "my_workouts") {

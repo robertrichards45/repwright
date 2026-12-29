@@ -177,7 +177,7 @@ async def main():
         await expect(page.locator(".fp-coach-hd .fp-sub")).to_have_text("Offline · logging still works")
         await ctx.set_offline(False)
         # Settings is a list; each row opens its own page at the top.
-        await page.goto(BASE + "/#settings"); await page.wait_for_timeout(300)
+        await page.goto(BASE + "/#settings/all"); await page.wait_for_timeout(300)
         await page.get_by_role("navigation", name="Settings sections").get_by_role("link", name=re.compile("^AI features")).click(); await page.wait_for_timeout(300)
         await expect(page.locator("#settingsAI")).to_be_visible(); await expect(page.locator("#settingsData")).to_be_hidden()
         assert await page.evaluate("()=>document.getElementById('settingsAI').getBoundingClientRect().top<innerHeight")

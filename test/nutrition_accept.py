@@ -522,7 +522,7 @@ async def protect_reviewed_meal_outline(browser):
     assert saved["mealOutline"]!=pair[0] and saved["mealOutlineTimes"]["slots"][:2]==["22:00","02:00"]
     # A fresh intentional review in the same sheet may replace its own previous save.
     await page.get_by_label("Meal 1 time").fill("21:45")
-    await page.get_by_role("button",name="Build offline",exact=True).click()
+    await page.evaluate("()=>{const d=document.querySelector('#rwBuildCustomize');if(d)d.open=true}"); await page.locator(".builder-build [data-premium=buildRules]").first.click()
     await page.get_by_role("button",name="Save this meal outline",exact=True).click()
     await expect(page.get_by_role("button",name="Saved on this device",exact=True)).to_be_disabled()
     await page.reload()
@@ -901,7 +901,7 @@ async def main():
         actual=await coach.evaluate("()=>RWDB.get('kv','active')")
         assert actual["phaseTargets"]["cooldown"]==7 and actual["restEnd"]==model["restEnd"]
 
-        # In Train, a person can type the same exact saved portion during
+        # In Plan, a person can type the same exact saved portion during
         # their real rest countdown, without leaving Guided Coach.
         original_chat=await coach.evaluate("()=>RWDB.get('kv','chat')")
         await coach.goto(BASE+"/#train")

@@ -131,7 +131,7 @@ async def same_turn_selected_feedback_receipt(browser, result):
     ctx=await browser.new_context(viewport={"width":390,"height":844},is_mobile=True,service_workers="block")
     requests=[]
     allowed={"How did that set feel? Too easy, about right, too hard, or say skip.":b"Q",
-      "Feedback saved.":b"S","Check Train to confirm your feedback.":b"F",
+      "Feedback saved.":b"S","Check Plan to confirm your feedback.":b"F",
       "How did that exercise feel overall? Tell me what went well or why you stopped, or say skip.":b"O"}
     async def mocked_route(r):
         if not r.request.url.startswith(BASE+"/"):
@@ -232,7 +232,7 @@ async def same_turn_selected_feedback_receipt(browser, result):
             await page.wait_for_function("()=>selectedCue.includes('S')")
         else:
             await page.clock.run_for(1000)
-    expected_line="Check Train to confirm your feedback." if result=="unverified" else "Feedback saved."
+    expected_line="Check Plan to confirm your feedback." if result=="unverified" else "Feedback saved."
     after=requests[request_count:]
     if result=="final":
         assert after==[],after  # The initial preload already supplied the exact receipt.

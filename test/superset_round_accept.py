@@ -200,7 +200,7 @@ async def spoken(browser, mode):
     first=await checkin()
     await say(first,"Add one superset round")
     if mode in ("near","unselected","music"):
-        await expect(status).to_contain_text("Use Add round in Train")
+        await expect(status).to_contain_text("Use Add round in Plan")
         assert await stored()==before and await page.evaluate("()=>voiceRounds.length===0")
         if mode=="music":
             await page.get_by_role("button",name="Workout music",exact=True).click()

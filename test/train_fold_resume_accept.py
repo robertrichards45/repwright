@@ -1,4 +1,4 @@
-"""Exact set identity and viewport stability on Train across fold and timer transitions."""
+"""Exact set identity and viewport stability on Plan across fold and timer transitions."""
 import asyncio, json, os
 from playwright.async_api import async_playwright, expect
 
@@ -34,7 +34,7 @@ async def later_cardio_identity(browser):
  saved=await pg.evaluate("()=>RWDB.get('kv','active')")
  assert saved['exercises'][0]['sets']==[{'id':'lift-set','t':'n','done':False,'w':'35','u':'lb','r':'8'}],saved
  # Restored timer states never inherit the unrelated lifting row's load.
- for kind,label in (('phase','Warm-up timer'),('outdoor','Active outdoor run: Spin bike'),('unowned','Check active outdoor run in Train')):
+ for kind,label in (('phase','Warm-up timer'),('outdoor','Active outdoor run: Spin bike'),('unowned','Check active outdoor run in Plan')):
   await pg.evaluate("""async kind=>{
     const workout=await RWDB.get('kv','active'), row=workout.exercises[1];
     row.sets[0].done=false;

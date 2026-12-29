@@ -1478,7 +1478,7 @@ async def main():
         await expect(page.locator("#liveCoachStatus")).to_contain_text("No working sets or cardio blocks are left")
         assert len(handshakes)==3
         # Confirming a compound Live set reviews the busy station separately
-        # in Train. Neither the tool nor the Confirm set button changes order.
+        # in Plan. Neither the tool nor the Confirm set button changes order.
         await page.evaluate("""async()=>{
           const s=await RWDB.get('kv','state');
           Object.assign(s.settings,{coachAutoApply:false,guideAutoStart:false,restDefault:30,guideEffort:false});
@@ -1509,7 +1509,7 @@ async def main():
         await page.wait_for_function("()=>fixtureCoachEvents.some(e=>e.item?.call_id==='busy-station-model-confirm')")
         assert await page.evaluate("()=>RWDB.get('kv','active')")==before
         await review.get_by_role("button",name="Confirm set",exact=True).click()
-        await expect(status).to_contain_text("Close this panel to review the occupied station in Train.")
+        await expect(status).to_contain_text("Close this panel to review the occupied station in Plan.")
         after=await page.evaluate("()=>RWDB.get('kv','active')")
         saved_set=after["exercises"][0]["sets"][0]
         assert (saved_set["r"],saved_set["w"],saved_set["done"],saved_set["feedback"])==(
@@ -1937,7 +1937,7 @@ async def retry_local_set_with_effort(browser):
         }""",mode)
         await confirm.click()
         if mode=="uncertain":
-            await expect(status).to_contain_text("I couldn’t verify the save. Check Train before logging this set again.")
+            await expect(status).to_contain_text("I couldn’t verify the save. Check Plan before logging this set again.")
             await expect(review).to_be_hidden()
             await expect(retry).to_have_count(0)
             assert await page.evaluate("()=>retryWrites")=={"attempted":1,"committed":1}
