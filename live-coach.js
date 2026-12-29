@@ -75,7 +75,8 @@ const VOICE_TOKEN_LIMIT = 15900;
 // Tool schemas repeat the same words, so they count about a fifth lower than their pieces (measured 0.79; 0.83 is used).
 const tokens = text => (String(text).match(/[A-Za-z]{1,8}|\d{1,3}|[^\sA-Za-z\d]{1,2}/g) || []).length;
 const VOICE_UNIFIED_TOOLS = (() => {
-  const tools = JSON.parse(JSON.stringify(UNIFIED_REALTIME_TOOLS)), get = name => tools.find(t => t.name === name)?.parameters?.properties;
+  // beyondrep_review answers a waiting card in typed chat; by voice a spoken yes or no to the review already does that.
+  const tools = JSON.parse(JSON.stringify(UNIFIED_REALTIME_TOOLS.filter(t => t.name !== "beyondrep_review"))), get = name => tools.find(t => t.name === name)?.parameters?.properties;
   // By voice, agreement is their exact words in "agreed" (VOICE_CONTROL), so the typed-only "consent" choice is left out.
   for (const t of tools) if (t.parameters?.properties?.consent) delete t.parameters.properties.consent;
   const create = get("beyondrep_plan_create");
