@@ -28443,6 +28443,21 @@ function coachPlanMovementPolicy(program,state=S){
 // choice (or can't do better), the change is still offered and the review says what to know. One look per request and
 // target, so it can never block what the athlete wants or loop.
 let coachDesignSeen = {turn:"", keys:new Set(), looks:new Map()};
+// What changed, said the way a trainer would confirm it: "Tuesday: Weighted dip in for Incline dumbbell press".
+function coachChangeTitle(before, after, week) {
+  const days = x => new Map((x.blocks.find(b => b.weeks.includes(week))?.days || []).map(d => [d.dow, d])), was = days(before), now = days(after), out = [];
+  const lifts = d => (d?.items || []).filter(i => i.kind !== "warmup"), name = i => i.ex || exOf(i.exId)?.n, join = a => a.map(name).join(" and ");
+  for (const dow of [1,2,3,4,5,6,0]) {
+    const a = lifts(was.get(dow)), b = lifts(now.get(dow));
+    if (JSON.stringify(a) === JSON.stringify(b)) continue;
+    const gone = a.filter(i => !b.some(j => j.exId === i.exId)), came = b.filter(i => !a.some(j => j.exId === i.exId));
+    const edited = b.filter(i => a.some(j => j.exId === i.exId && (String(j.sets) !== String(i.sets) || j.reps !== i.reps || j.load !== i.load || j.rest !== i.rest)));
+    const said = [came.length && gone.length ? `${join(came)} in for ${join(gone)}` : came.length ? `${join(came)} added` : gone.length ? `${join(gone)} removed` : "",
+      edited.length ? edited.slice(0, 3).map(i => `${name(i)} ${i.sets} × ${i.reps}${i.load ? ` at ${i.load}` : ""}, ${i.rest} s rest`).join(", ") : ""].filter(Boolean).join("; ");
+    out.push(`${DOWL[dow]}: ${said || "new order"}`);
+  }
+  return out.slice(0, 3).join(". ").slice(0, 220);
+}
 function coachDesignIssues({before, after, days = null, brandNew = false, profile = null}) {
   const Q = window.RWBuilderQuality;
   if (!Q?.coachReview) return [];
@@ -29072,7 +29087,7 @@ function coachCloudPlanChange(proposal, content, p) {
   const check = design.length || wide.length ? typeof coachDesignGate === "function" ? coachDesignGate([...wide, ...design], `workout_edit|${proposal.scope}|${changedDays.join()}`) : null : null;
   if (check) return {content:content + "\n\n" + check, repair:[check], coachCheck:check};
   const label = todayPlanned ? "Today’s planned workout only" : {program:"All future workouts", phase:"Rest of this phase", week:`Week ${plan.week} only`, tomorrow:"Tomorrow only"}[plan.scope];
-  const id = coachChangeId(), expected = JSON.stringify(p), blocks = plan.next.blocks, title = plan.title;
+  const id = coachChangeId(), expected = JSON.stringify(p), blocks = plan.next.blocks, title = proposal.title ? plan.title : coachChangeTitle(p, plan.next, weekNow) || plan.title;
   coachChangeHandlers.set(id, {apply:async () => {
     if(addsMovement){
       const state=await RWDB.get("kv","state").catch(()=>null);
