@@ -147,3 +147,17 @@ test("a successful automatic recovery resolves the matching issue without erasin
   assert.equal(issues[0].unresolved, false);
   assert.equal(issues[0].count, 1);
 });
+
+test("runRecoveryPlan reports an attempt-limit escalation once, not on every later trigger", async () => {
+  const report = { recommendedRecovery: ["rearm_wake"] };
+  const history = {};
+  const recorded = [];
+  const handlers = { rearm_wake: () => ({ ok: false, detail: "wake_not_armed" }) };
+  const record = (code, info) => recorded.push({ code, ...info });
+  for (let i = 0; i < 3; i++) await D.runRecoveryPlan(report, handlers, { history, now: NOW + i * 10000 });
+  for (let i = 0; i < 20; i++) {
+    const r = await D.runRecoveryPlan(report, handlers, { history, now: NOW + 30000 + i * 1000, record });
+    assert.equal(r.results[0].status, "escalated");
+  }
+  assert.equal(recorded.filter(e => e.outcome === "escalated").length, 1);
+});

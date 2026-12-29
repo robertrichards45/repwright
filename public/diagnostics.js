@@ -343,7 +343,13 @@
       if (!gate.ok) {
         if (gate.why === "limit") {
           escalated++;
-          try { record?.("recovery.failed", {op:action, outcome:"escalated", reason:"attempt_limit", strategy, class:"confirmed"}); } catch {}
+          // Every later trigger (foreground, audio route change...) hits the same limit again. Report the escalation once
+          // per day per action, or one stuck action floods the diagnostics with identical recovery.failed events.
+          const marks = history["~escalated"] && typeof history["~escalated"] === "object" && !Array.isArray(history["~escalated"]) ? history["~escalated"] : (history["~escalated"] = {});
+          if (!(now - (marks[action] || 0) < 864e5 && marks[action] <= now)) {
+            marks[action] = now;
+            try { record?.("recovery.failed", {op:action, outcome:"escalated", reason:"attempt_limit", strategy, class:"confirmed"}); } catch {}
+          }
           results.push({action, status:"escalated", strategy, reason:gate.why});
         } else {
           skipped++;
