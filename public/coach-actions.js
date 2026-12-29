@@ -1945,18 +1945,30 @@
   /* Did the athlete really agree to this change? The model copies their words; the app checks that those words are in
      their latest message, aren't a question, and that Coach had already talked about these exercises (or days) before
      it. Otherwise the change is still offered, with its review card. talk: [{role, content}], oldest first. */
-  function agreementHolds(words, call, talk) {
-    const flat = t => normalize(String(t || "").replace(/[’‘]/g, "'")).replace(/[^\p{L}\p{N}' ]/gu, " ").replace(/\s+/g, " ").trim();
+  const NOUN_ENDINGS = [["ies", "y"], ["yes", "y"], ["sses", "ss"], ["ches", "ch"], ["ss", "ss"], ["s", ""]];
+  const singular = w => { const [end, to] = NOUN_ENDINGS.find(([e]) => w.length > e.length + 1 && w.endsWith(e)) || ["", ""]; return end ? w.slice(0, -end.length) + to : w; };
+  // planned: names already in their plan. newDay: the call only fills a weekday the plan doesn't use yet.
+  function agreementHolds(words, call, talk, {theirPick = false, planned = [], newDay = false} = {}) {
+    const flat = t => normalize(String(t || "").replace(/[’‘]/g, "'")).replace(/[^\p{L}\p{N}' ]/gu, " ").replace(/\s+/g, " ").trim(), split = t => flat(t).split(" ").map(singular);
     const said = flat(words), list = (talk || []).filter(m => m?.content), at = list.findLastIndex(m => m.role === "user");
     if (said.length < 2 || String(words).includes("?") || at < 1 || !` ${flat(list[at].content)} `.includes(` ${said} `)) return false;
-    const coachSaid = new Set(list.slice(Math.max(0, at - 8), at).filter(m => m.role === "assistant").flatMap(m => flat(m.content).split(" ")).map(w => w.replace(/s$/, "")));
+    const coachSaid = new Set(list.slice(Math.max(0, at - 8), at).filter(m => m.role === "assistant").flatMap(m => split(m.content)));
     if (!coachSaid.size) return false;
-    const discussed = name => { const parts = flat(name).split(" ").filter(w => w.length > 2); return parts.length > 0 && parts.filter(w => coachSaid.has(w.replace(/s$/, ""))).length * 2 >= parts.length; };
+    const discussed = name => { const parts = split(name).filter(w => w.length > 2); return parts.length > 0 && parts.filter(w => coachSaid.has(w)).length * 2 >= parts.length; };
+    // They named it themselves ("no, lunges"): the exercise's own noun is in their message.
+    const theirs = new Set(split(list[at].content));
+    const settled = name => discussed(name) || theirs.has(split(String(name).split(/[(—]/)[0]).at(-1));
     const moves = [...(call?.operations || []), ...(call?.days || []).flatMap(d => d?.items || []), ...(call?.exercises || [])].filter(x => x && typeof x === "object");
-    const fresh = moves.filter(x => x.to || !["remove", "prescribe", "order", "move", "update"].includes(x.op)).map(x => x.to || x.exercise || x.name).filter(n => typeof n === "string");
-    if (fresh.length) return fresh.every(discussed);
+    const held = new Set(planned.map(flat));
+    const fresh = moves.filter(x => x.to || !["remove", "prescribe", "order", "move", "update"].includes(x.op)).map(x => x.to || x.exercise || x.name).filter(n => typeof n === "string" && !held.has(flat(n)));
+    // They left the choice to Coach after talking ("the one you'd pick"): up to two new exercises, named in the saved message, with Undo.
+    // The same goes for one day they told Coach to fill, and for a week laid out in full with a detail or two filled in.
+    const known = fresh.filter(settled).length, days = new Set([...(call?.days || []).map(d => d?.day), ...(call?.operations || []).map(o => o?.day)].filter(Boolean)).size;
+    if (fresh.length) return known === fresh.length || fresh.length >= 5 && known >= fresh.length * 0.8 || days === 1 && newDay && fresh.length <= 8 || theirPick && (fresh.length <= 2 || days === 1 && fresh.length <= 8);
     const about = [...moves.map(x => x.exercise || x.name || x.from), ...(call?.days || []).map(d => typeof d === "string" ? d : d?.day), call?.fromDay, call?.toDay, String(call?.action || "").split("_")[0]].filter(n => typeof n === "string" && n);
-    return call ? about.some(discussed) : true;
+    // Something already in the plan ("rest longer on bench", "take squats out"): any word of its name in the talk is enough.
+    const mentioned = name => settled(name) || split(name).some(w => w.length > 2 && (coachSaid.has(w) || theirs.has(w)));
+    return call ? about.some(mentioned) || (call.days || []).length > 0 && planned.some(mentioned) : true;
   }
   function weekRange(program, scope, currentWeek, week) {
     const total = program.weeksTotal || Math.max(...program.blocks.flatMap(b => b.weeks));
@@ -4166,7 +4178,25 @@
   function normalizeMinuteReps(reps) {
     if (reps == null) return reps;
     const r = /^(\d{1,3})\s*(?:min|mins|minutes?)$/i.exec(String(reps).trim());
-    return r ? `${Number(r[1])} min` : reps;
+    return r ? `${Number(r[1])} min` : plainReps(String(reps).trim());
+  }
+  // The same prescription written the way a coach writes it ("8 each leg", "10 to 12 reps", "45 seconds per side") in the
+  // form the app stores, so a good plan is never turned away over its spelling. Anything else is returned as it was.
+  const REP_UNITS = {s:" s", sec:" s", secs:" s", second:" s", seconds:" s", rep:"", reps:""}, REP_SIDE = {each:1, per:1, a:1, side:1, leg:1, arm:1};
+  function plainReps(written) {
+    if ([...written].every(c => c >= "0" && c <= "9" || " -–".includes(c))) return written;
+    const words = written.toLowerCase().replaceAll("—", "–").replaceAll("-", "–").replaceAll("/", " ").replaceAll(" to ", "–").split(" ").filter(Boolean);
+    let count = "", unit = "", side = false;
+    for (let word of words) {
+      let cut = 0; while (cut < word.length && (word[cut] >= "0" && word[cut] <= "9" || word[cut] === "–")) cut++;
+      if (cut) { if (unit || side) return written; count += word.slice(0, cut); word = word.slice(cut); if (!word) continue; }
+      if (Object.hasOwn(REP_UNITS, word) && count && !side) unit = REP_UNITS[word];
+      else if (Object.hasOwn(REP_SIDE, word) && count) side = true;
+      else return written;
+    }
+    const ends = count.split("–");
+    if (ends.length > 2 || ends.some(x => !(Number(x) > 0))) return written;
+    return `${count}${unit}${side ? " each side" : ""}`;
   }
   const isIntervalExercise = ex => /\binterval/i.test(ex?.n || "");
   // A timed block of interval work keeps the athlete's own work/rest pattern from the plan when there is one,
@@ -4251,8 +4281,9 @@
       }
     }
     const sets = Number(op.sets), reps = normalizeMinuteReps(String(op.reps ?? "").trim());
-    if (!(Number.isInteger(sets) && sets >= 1 && sets <= (cardio ? 60 : 10)) || !/^\d{1,4}(?:\s*[-–]\s*\d{1,4})?(?: min| s(?: hard)?| sec| m| yd| ft| km| mi| steps| each side| per side)?$/.test(reps))
-      return {invalid:cardio ? `${ex.n} needs a time, like 10 minutes` : `${ex.n} needs sets and reps, like 3 × 10`};
+    if (!(Number.isInteger(sets) && sets >= 1 && sets <= (cardio ? 60 : 10)) || !/^\d{1,4}(?:\s*[-–]\s*\d{1,4})?(?: min| s(?: hard)?| sec| m| yd| ft| km| mi| steps| each side| per side)?$/.test(reps.replace(" s each side", " s")))
+      return {invalid:cardio ? `${ex.n} needs a time, like 10 minutes` : op.sets == null || op.reps == null ? `${ex.n} needs sets and reps, like 3 × 10`
+        : `${ex.n}: write sets as 1 to 10 and reps as a number, range or time (10, 8–12, 8 each side, 30 s); for as many as possible use setTargets with type amrap`};
     const item = {exId:ex.id, ex:ex.n, kind:cardio ? "cardio" : op.kind === "warmup" ? "warmup" : "acc", sets, reps,
       rest:rest >= 0 && rest <= 600 ? rest : cardio ? 0 : 90, load:""};
     return {items:Array.from({length:count}, () => ({...item})), label:`${ex.n} ${sets}×${reps}`};
@@ -4851,6 +4882,7 @@
   function canonicalOperation(op) {
     if (!op || typeof op !== "object") return op;
     // A change that names another exercise to use is a swap, whatever verb came with it.
+    if (op.op === "replace" && !op.from && (op.exercise || op.target)) return {...op, from:op.exercise || op.target, to:op.to || op.replacement || op.with};
     const swap = typeof op.to === "string" && op.to.trim() && op.exercise && ["prescribe", "update", "modify", "change", "edit"].includes(op.op);
     if (!swap && (OPS.has(op.op) || !Object.hasOwn(SAME_OP, op.op))) return op;
     const as = swap ? "replace" : SAME_OP[op.op], out = {...op, op:as};

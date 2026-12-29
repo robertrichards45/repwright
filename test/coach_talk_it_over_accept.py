@@ -12,6 +12,8 @@ BASE = os.environ.get("REPWRIGHT_TEST_URL", "http://127.0.0.1:3187").rstrip("/")
 def swap(to, agreed=None, day="tuesday", frm="Barbell bench press"):
     return call("plan_edit", scope="program", **({"agreed":agreed} if agreed else {}), days=[{"day":day,"mode":"update","items":[{"exercise":frm,"to":to}]}])
 
+def call_move(scope): return call("schedule", action="move_day", fromDay="tuesday", toDay="wednesday", scope=scope)
+
 async def main():
     async with async_playwright() as p:
         browser = await p.chromium.launch(executable_path=os.environ.get("REPWRIGHT_CHROMIUM"))
@@ -85,6 +87,32 @@ async def main():
         for words in ["I hate lunges", "That workout was too easy", "Move leg day to Saturday", "Add curls to Friday", "Swap bench press for dips every Tuesday"]:
             await fresh(); await ask(words, "Here is what I think."); await expect(chat).to_contain_text("Here is what I think.", timeout=15000)
             assert len(sent) == 1 and await confirm.count() == 0, words
+
+        await fresh(); await ask("make bench 12 sets every week", "Twelve is more than one session needs."); await expect(chat).to_contain_text("Twelve is more", timeout=15000)
+        # an opinion that sounds like a change isn't called a failed change
+        await fresh(); await ask("fine leave the rows alone", "Got it, rows stay, and I won't change the plan.", "NO CHANGE")
+        await expect(chat).to_contain_text("rows stay"); await page.wait_for_timeout(800); await expect(chat).not_to_contain_text("Nothing was changed"); assert len(sent) == 2
+        # agreed without repeating their words, or leaving the pick to Coach: saved; a first request still gets its review
+        await fresh(); await ask("add three more flat presses to chest day", "I wouldn't add three: your pressing is already ahead of your rows on Tuesday."); await expect(chat).to_contain_text("ahead of your rows")
+        await ask("just give me the one you'd pick then", [dict(swap("Weighted dip"), consent="you_choose")])
+        await expect(chat).to_contain_text("Saved and checked", timeout=15000); assert "Weighted dip" in await day(2); await expect(confirm).to_have_count(0)
+        await fresh(); await ask("switch bench to dips every tuesday", [dict(swap("Weighted dip", "switch bench to dips"), consent="first_request")])
+        await expect(confirm).to_have_count(1, timeout=15000); assert BENCH in await day(2)
+
+        # a new answer to a waiting review replaces it instead of hiding behind it
+        await fresh(); await ask("move tuesday to wednesday", [call_move("week")]); await expect(confirm).to_have_count(1, timeout=15000)
+        await ask("every week, yeah", [call_move("program")]); await page.wait_for_timeout(1500)
+        await expect(chat).to_contain_text("future weeks", timeout=15000); await expect(confirm).to_have_count(1)
+        # what they agreed on is saved as agreed: the trainer's check doesn't swap it for something else
+        await fresh(); await ask("add another press to tuesday", "Dumbbell bench press would be the one, if you want more pressing."); await expect(chat).to_contain_text("would be the one")
+        await ask("great, add it", [call("plan_edit", scope="program", consent="agreed", agreed="great, add it", days=[{"day":"tuesday","mode":"append","items":[{"exercise":"Dumbbell bench press","sets":3,"reps":"8","rest":90}]}])])
+        await expect(chat).to_contain_text("Saved and checked", timeout=15000); assert "Dumbbell bench press" in await day(2)
+
+        # the same edit sent several times in one answer is saved once
+        await fresh(); await ask("dips or bench on tuesday", "Weighted dips would suit you better there."); await expect(chat).to_contain_text("suit you better")
+        one = swap("Weighted dip", "yeah go with dips"); await ask("yeah go with dips", [one, dict(one, reason="again"), dict(one, reason="and again")])
+        await expect(chat).to_contain_text("Saved and checked", timeout=15000); await page.wait_for_timeout(1200)
+        assert (await chat.inner_text()).count("Saved and checked") == 1 and (await day(2)).count("Weighted dip") == 1
 
         # 6 while Tuesday's workout is running
         await fresh(); await page.clock.set_fixed_time(datetime(2026,12,22,17,tzinfo=timezone.utc)); await page.reload(); await expect(field).to_be_visible()

@@ -374,7 +374,7 @@ test("oversized Coach history drops old turns together, keeping the instruction 
   const app=fs.readFileSync(require.resolve("../public/app.js"),"utf8");
   const ctx=vm.createContext({});
   vm.runInContext(app.slice(app.indexOf("function coachRequestWindow("),app.indexOf("async function aiCall(")),ctx);
-  const messages=Array.from({length:20},(_,i)=>({role:i%2?"assistant":"user",content:"🏋".repeat(180)}));
+  const messages=Array.from({length:20},(_,i)=>({role:i%2?"assistant":"user",content:"🏋".repeat(600)}));
   const latest=[{role:"user",content:"Put the one I didn't finish on a lighter day."},
     {role:"assistant",content:"Checking the schedule."},{role:"user",content:"APP DATA: Saturday open"}];
   const request={task:"coach",system:"guard".repeat(5000),messages:[...messages,...latest],unifiedTools:true};
@@ -383,7 +383,7 @@ test("oversized Coach history drops old turns together, keeping the instruction 
   assert.equal(trimmed.messages[0].role,"user");
   assert.equal(trimmed.system,request.system);
   assert.deepEqual(trimmed.messages.slice(-3),latest);
-  assert.ok(JSON.stringify(trimmed).replace(/[^\x00-\x7f]/g,"xxxxxx").length<40000);
+  assert.ok(JSON.stringify(trimmed).replace(/[^\x00-\x7f]/g,"xxxxxx").length<90300); // Coach's instructions alone may be 36,000; the talk needs room beside them
   assert.equal(request.messages.length,23);
   assert.equal(ctx.coachRequestWindow(trimmed),trimmed);
   const other={...request,task:"plan"};

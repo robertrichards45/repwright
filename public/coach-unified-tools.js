@@ -457,6 +457,7 @@
       parameters: {
         type: "object",
         properties: {
+          consent: { type: "string", enum: ["first_request", "agreed", "you_choose"], description: "As in beyondrep_plan_edit." },
           agreed: { type: "string", description: "Their agreeing words, as in beyondrep_plan_edit." },
           scope: { type: "string", enum: ["today", "tomorrow", "week", "next_week", "phase", "program"], description: "Target scope: week means this week only; next_week means the following training week only. Use next_week for requests that specifically name next week." },
           programName: { type: "string", description: "Optional saved program title or participant name (e.g. \"Wife's 12-Week Strength\") when modifying a non-active saved program instead of the user's active plan." },
@@ -507,6 +508,7 @@
       parameters: {
         type: "object",
         properties: {
+          consent: { type: "string", enum: ["first_request", "agreed", "you_choose"], description: "As in beyondrep_plan_edit." },
           agreed: { type: "string", description: "Their agreeing words, as in beyondrep_plan_edit." },
           action: { type: "string", enum: ["move_day", "skip_day", "swap_days", "add_day", "rename_day", "training_days", "rest_days", "shift_days", "deload", "missed", "travel", "end_travel", "easier_today", "pause_program", "resume_program"], description: "missed + fromDay (the missed weekday or date) copies that work once to toDay (a day, YYYY-MM-DD or next_free), log untouched; add exercise for one movement. end_travel = end an active travel period immediately. travel = the user is traveling (hotel versions of planned workouts, a pause, or keep the plan; the app asks). easier_today = make today easier because of poor sleep, low energy or soreness, today only and never the program (the app offers an easier planned workout, a short easy one, or rest). pause_program freezes the active program (optional notes reason); resume_program unpauses it (optional week number). For a request to remove, cancel, or skip a whole workout on today or tomorrow, use skip_day with fromDay today or tomorrow. Do not remove its exercises individually; the calendar workout and its warm-up and cooldown must go together." },
           programName: { type: "string", description: "Optional saved program title or participant name (e.g. \"Wife's 12-Week Strength\")." },
@@ -543,6 +545,7 @@
       parameters: {
         type: "object",
         properties: {
+          consent: { type: "string", enum: ["first_request", "agreed", "you_choose"], description: "Always give this. agreed = you two had already talked about it and their latest message accepts it, picks from it, tweaks it or insists on it. you_choose = after talking, they left the choice to you. first_request = new in their latest message." },
           agreed: { type: "string", description: "Only when they agreed to this exact change after you discussed it: their agreeing words, copied from their latest message. The app then saves at once with Undo. Leave out for a first request or a question." },
           scope: { type: "string", enum: ["week", "phase", "program"], description: "week = this week only (one-time), phase = the current phase, program = every week from now on. Ask the user if they didn't say." },
           week: { type: "string", description: "For scope week: \"this\" (default), \"next\" or a program week number." },
