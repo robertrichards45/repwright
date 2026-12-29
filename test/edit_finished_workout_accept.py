@@ -122,6 +122,33 @@ async def main():
         assert await page.get_by_label("Workout name").input_value() == "Leg day"
         print("  ok the date moves with its length kept, a future date is refused, and Cancel changes nothing")
 
+        # 5b. Holds keep the format logging and History use: a plank's own seconds, a wall sit's "30s" (Codex P2 on #1323).
+        await page.evaluate("""async()=>{const b=await RWDB.get('sessions','fin2');await RWDB.put('sessions','fin3',{...b,id:'fin3',name:'Core',start:Date.now()-9*864e5,end:Date.now()-9*864e5+6e5,
+          exercises:[{uid:'p',exId:'front-plank',name:'Front plank',kind:'time',sets:[{id:'p1',t:'n',w:'',u:'lb',r:'',sec:'40',done:true}]},
+            {uid:'w',exId:'wall-sit',name:'Wall sit',kind:'time',sets:[{id:'w1',t:'n',w:'',u:'lb',r:'30s',done:true}]},
+            {uid:'c',exId:'farmer-carry',name:'Farmer carry',kind:'carry',sets:[{id:'f1',t:'n',w:'50',u:'lb',r:'40 m',done:true}]}]});}""")
+        await reopen("#editworkout/fin3")
+        plank, wall = (page.get_by_role("textbox", name=re.compile(f"^Seconds for set 1 of {n}")) for n in ("Front plank", "Wall sit"))
+        assert [await plank.input_value(), await wall.input_value()] == ["40", "30"]
+        await plank.fill("55"); await wall.fill("45")
+        await page.get_by_role("textbox", name=re.compile("^Weight for set 1 of Farmer")).fill("60")
+        await page.get_by_role("button", name="Add a set to Wall sit").click()
+        await page.get_by_role("button", name="Save changes").click()
+        await page.wait_for_function("()=>location.hash==='#session/fin3'")
+        core = [[(z.get("sec"), z["r"], z["w"]) for z in e["sets"]] for e in (await stored("fin3"))["exercises"]]
+        assert core == [[("55", "", "")], [(None, "45s", ""), (None, "45s", "")], [(None, "40 m", "60")]], core
+        await expect(page.locator(".session-detail")).to_contain_text("55 s"); await expect(page.locator(".session-detail")).to_contain_text("45s")
+
+        # 5c. A built workout logged as done records holds as time, not reps.
+        await page.evaluate("""async()=>{const m=RWMyWorkouts.save(await RWDB.get('kv','myWorkouts'),{name:'Holds',note:'',exercises:['front-plank','wall-sit'].map(exId=>({exId,rest:60,note:'',rows:[{t:'n',w:'',r:'50'}]}))},{known:()=>true});await RWDB.updateMyWorkouts(()=>m.value);}""")
+        await reopen("#workouts"); await page.get_by_role("link", name="Edit Holds").click()
+        await expect(page.get_by_role("textbox", name=re.compile("^Seconds for set 1 of Front plank"))).to_have_value("50")
+        await page.get_by_role("button", name="Save and log as done").click()
+        await page.wait_for_function("()=>location.hash.startsWith('#session/past-')")
+        held = await page.evaluate("async()=>(await RWDB.get('sessions',location.hash.slice(9))).exercises.map(e=>[e.exId,e.kind,e.sets[0].sec||e.sets[0].r])")
+        assert held == [["front-plank", "time", "50"], ["wall-sit", "time", "50s"]], held
+        print("  ok planks, wall sits and carries keep their time and distance format")
+
         # 6. While training, the saved and finished workouts are still there to view and edit.
         await go("#workouts"); await page.get_by_role("button", name="Start Upper A").click()
         await page.wait_for_function("()=>location.hash==='#train'")
@@ -129,7 +156,7 @@ async def main():
         await expect(page.get_by_role("link", name="Back to Upper A")).to_be_visible()
         await expect(page.get_by_role("link", name="Edit Upper A")).to_be_visible()
         await expect(page.get_by_role("button", name="Start Upper A")).to_have_count(0)
-        await expect(page.locator(".finished-workouts .myw-item")).to_have_count(2)
+        await expect(page.locator(".finished-workouts .myw-item")).to_have_count(3)
         assert await page.evaluate("()=>document.documentElement.scrollWidth<=innerWidth")
         print("  ok a workout in progress doesn't hide the list")
         shot = os.environ.get("SHOTS")

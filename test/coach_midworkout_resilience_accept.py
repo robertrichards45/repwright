@@ -213,7 +213,9 @@ async def run():
 
         # 3. Offline mid-workout: the question is kept, the reason shown, on-device logging works.
         ctx, page, errors = await new_page()
-        state["mode"] = "ok"
+        # The routed fake AI would still answer an offline page (seen in CI: the question was answered, not lost), so
+        # it is unreachable here, as it is on a phone without a connection.
+        state["mode"] = "abort"
         await ctx.set_offline(True)
         await page.evaluate("()=>window.dispatchEvent(new Event('offline'))")
         before = await workout(page)

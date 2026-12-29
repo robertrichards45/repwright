@@ -12286,6 +12286,9 @@ function mywWeight(row,units=S.settings.units){
   const n=Number(row.w);if(!Number.isFinite(n))return "";
   return String(Math.round((row.u==="kg"?n/KG:n*KG)*10)/10);
 }
+// A plank, wall sit or carry in the builder is typed in seconds (its box used to say "min"); only cardio is minutes.
+const mywHoldKind=x=>!["cardio","strength"].includes(kindOf(x));
+function mywHoldSeconds(value){const n=Number(/^\s*(\d{1,4})\s*s?\s*$/i.exec(String(value??""))?.[1]);return n>0&&n<=7200?n:null;}
 function myWorkoutDraft(w){
   const units=S.settings.units;
   return {id:uid(), name:w.name, start:Date.now(), swaps:[], fromMyWorkout:w.id, workoutNote:w.note||undefined,
@@ -12385,7 +12388,7 @@ VIEWS.myworkout = () => {
     <button type="button" class="btn sm myw-kind ${row.t==="w"?"warm":""}" data-wb="kind" aria-label="Set ${ri+1}: ${row.t==="w"?"warm-up set, tap for a working set":"working set, tap for a warm-up set"}">${row.t==="w"?"W":ri+1-d.exercises[ei].rows.slice(0,ri).filter(r=>r.t==="w").length}</button>
     ${kind==="strength"?`<span class="myw-field"><input inputmode="decimal" data-wb="w" value="${esc(row.w)}" placeholder="${esc(units)}" aria-label="Weight for set ${ri+1} of ${esc(exOf(d.exercises[ei].exId).n)}" autocomplete="off"></span>
     <span class="mute" aria-hidden="true">×</span>`:""}
-    <span class="myw-field"><input inputmode="numeric" data-wb="r" value="${esc(row.r)}" placeholder="${kind==="strength"?"reps":"min"}" aria-label="${kind==="strength"?"Reps":"Minutes"} for set ${ri+1} of ${esc(exOf(d.exercises[ei].exId).n)}" autocomplete="off"></span>
+    <span class="myw-field"><input inputmode="numeric" data-wb="r" value="${esc(row.r)}" placeholder="${kind==="strength"?"reps":kind==="cardio"?"min":"sec"}" aria-label="${kind==="strength"?"Reps":kind==="cardio"?"Minutes":"Seconds"} for set ${ri+1} of ${esc(exOf(d.exercises[ei].exId).n)}" autocomplete="off"></span>
     <button type="button" class="btn sm ghost myw-del" data-wb="delSet" aria-label="Remove set ${ri+1}" title="Remove set (or swipe it left)" ${d.exercises[ei].rows.length<2?"disabled":""}>${ic("trash",18)}</button></div>`;
   return `<div class="stack myw-builder">
     <a class="btn sm ghost" href="#workouts">${ic("chev",16)} Workouts</a>
@@ -12491,8 +12494,12 @@ VIEWS.myworkout.after = () => {
     if(act==="saveLog"){
       pullFields();
       const done=d.exercises.map(e=>{const x=exOf(e.exId), cardio=kindOf(x)==="cardio";
-        return {name:x.n, ...(cardio?{kind:"cardio"}:{}), sets:e.rows.filter(r=>String(r.r||"").trim()).map(r=>cardio?{min:r.r}:{t:r.t==="w"?"w":"n", w:r.w||"", u:r.u||S.settings.units, r:r.r})};}).filter(e=>e.sets.length);
-      if(!done.length)return toast("Fill in the reps (or minutes) you did first. Nothing was logged.");
+        const done=e.rows.filter(r=>String(r.r||"").trim());
+        // Holds and carries keep their identity and their time in seconds, in the field History reads (Codex P2 on #1323).
+        if(mywHoldKind(x)){const kind=kindOf(x), own=builtInTimedHoldExercise({exId:x.id,kind});
+          return {name:x.n, exId:x.id, kind, sets:done.map(r=>({t:r.t==="w"?"w":"n", sec:mywHoldSeconds(r.r)})).filter(z=>z.sec).map(({t,sec})=>own?{t,sec:String(sec)}:{t,r:`${sec}s`})};}
+        return {name:x.n, ...(cardio?{kind:"cardio"}:{}), sets:done.map(r=>cardio?{min:r.r}:{t:r.t==="w"?"w":"n", w:r.w||"", u:r.u||S.settings.units, r:r.r})};}).filter(e=>e.sets.length);
+      if(!done.length)return toast("Fill in the reps (or time) you did first. Nothing was logged.");
       const id=await persist(); if(!id)return;
       const r=await mywLogDone(d,done);
       if(!r.ok)return toast(r.message);
@@ -12646,13 +12653,17 @@ function sessEditLoad(s){
   return sessEdit={id:s.id, expected:JSON.stringify(s), draft:JSON.parse(JSON.stringify(s)), when, whenWas:{...when}, dirty:false};
 }
 const sessDist=z=>/^\s*([\d.]+)\s*([a-z]*)\s*$/i.exec(String(z.dist??""));
+// Where a set's time lives, the same way logging and History read it: "sec" for sets marked timed and the built-in
+// holds; other holds and carries keep it in reps as "30s" (Codex P2 on #1323).
+const sessHold=(e,z)=>e.timed||builtInTimedHold(e,z)?"sec":e.kind==="time"||/^\s*\d+\s*s\s*$/i.test(String(z.r??""))?"rs":"";
+const sessHoldValue=(e,z)=>z._h??(sessHold(e,z)==="sec"?z.sec:/^\s*(\d+)\s*s?\s*$/i.exec(String(z.r??""))?.[1])??"";
 function sessEditRow(e,ei,z,si){
-  const cardio=e.kind==="cardio", held=e.timed||e.kind==="time", label=setLabelSeq(e)[si], who=`set ${label} of ${e.name}`;
+  const cardio=e.kind==="cardio", held=!cardio&&sessHold(e,z), label=setLabelSeq(e)[si], who=`set ${label} of ${e.name}`;
   const field=(k,val,ph,aria,mode="decimal")=>`<span class="myw-field"><input inputmode="${mode}" data-sf="${k}" value="${esc(val??"")}" placeholder="${esc(ph)}" aria-label="${esc(aria)} for ${esc(who)}" autocomplete="off"></span>`;
   const dist=cardio?sessDist(z):null;
   return `<div class="row myw-set" data-ei="${ei}" data-si="${si}"><span class="sess-set-n small">${esc(label)}</span>
     ${cardio?field("min",z.min,"min","Minutes")+(z.run||z.dist&&!dist?`<span class="small mute myw-field">${esc(z.dist||"GPS run")}</span>`:field("dist",dist?.[1]??"",dist?.[2]||e.distanceUnit||"mi","Distance"))
-      :field("w",z.w,z.u||S.settings.units,e.assisted?"Assistance":"Weight")+'<span class="mute" aria-hidden="true">×</span>'+(held?field("sec",z.sec,"sec","Seconds","numeric"):field("r",z.r,"reps","Reps","numeric"))}
+      :field("w",z.w,z.u||S.settings.units,e.assisted?"Assistance":"Weight")+'<span class="mute" aria-hidden="true">×</span>'+(held?field("hold",sessHoldValue(e,z),"sec","Seconds","numeric"):field("r",z.r,"reps","Reps","numeric"))}
     ${z.done===false?`<button type="button" class="btn sm" data-se="done" aria-label="Mark ${esc(who)} done">Not done</button>`:""}
     <button type="button" class="btn sm ghost myw-del" data-se="delSet" aria-label="Remove ${esc(who)}" ${e.sets.length<2?"disabled":""}>${ic("trash",18)}</button></div>`;
 }
@@ -12691,7 +12702,7 @@ function sessEditBuild(E){
   if(!String(d.workoutNote||"").trim()&&!was.workoutNote){if("workoutNote" in was)d.workoutNote=was.workoutNote;else delete d.workoutNote;}
   if(was.exercises.length&&!d.exercises.length)return {error:"That would leave the workout empty. Delete the workout instead."};
   for(const e of d.exercises)for(const [i,z] of (e.sets||[]).entries()){
-    if(!z._t)continue; delete z._t;
+    if(!z._t)continue; const hold=e.kind==="cardio"?"":sessHold(e,z), held=z._h, typed=z._t===1||z._t?.r; delete z._t; delete z._h;
     const at=`${e.name}, set ${setLabelSeq(e)[i]}`;
     if(e.kind==="cardio"){
       const min=number(z.min), dist=z._d===undefined?undefined:number(z._d); delete z._d;
@@ -12704,9 +12715,17 @@ function sessEditBuild(E){
     }
     const w=number(z.w); if(Number.isNaN(w)||w>2500)return {error:`${at}: weight should be a number up to 2500.`};
     z.w=w==null?"":String(w); if(z.w!==""&&!z.u)z.u=S.settings.units;
-    const key=e.timed||e.kind==="time"?"sec":"r", n=number(z[key]);
-    if(n==null||!Number.isInteger(n)||n<1||n>(key==="sec"?7200:1000))return {error:`${at}: enter the ${key==="sec"?"seconds":"reps"} you did, or remove the set.`};
-    z[key]=String(n);
+    if(hold){
+      if(held===undefined&&!typed)continue;
+      const n=number(held===undefined?sessHoldValue(e,z):held);
+      if(n==null||!Number.isInteger(n)||n<1||n>7200)return {error:`${at}: enter the seconds you did, or remove the set.`};
+      if(hold==="sec")z.sec=String(n);else z.r=`${n}s`;
+      continue;
+    }
+    if(!typed)continue;
+    const n=number(z.r);
+    if(n==null||!Number.isInteger(n)||n<1||n>1000)return {error:`${at}: enter the reps you did, or remove the set.`};
+    z.r=String(n);
   }
   if(d.completionOnly&&d.exercises.some(e=>e.sets?.length))d.completionOnly=false;
   const W=E.when;
@@ -12732,7 +12751,7 @@ VIEWS.editworkout.after = () => {
     const t=ev.target, row=t.closest(".myw-set");
     if(t.dataset.sd)d[t.dataset.sd]=t.value;
     else if(t.dataset.sw)E.when[t.dataset.sw]=t.value;
-    else if(t.dataset.sf&&row){const z=d.exercises[+row.dataset.ei]?.sets[+row.dataset.si];if(!z)return;z._t=1;if(t.dataset.sf==="dist")z._d=t.value;else z[t.dataset.sf]=t.value;}
+    else if(t.dataset.sf&&row){const z=d.exercises[+row.dataset.ei]?.sets[+row.dataset.si];if(!z)return;if(z._t!==1)(z._t||={})[t.dataset.sf]=1;if(t.dataset.sf==="dist")z._d=t.value;else if(t.dataset.sf==="hold")z._h=t.value;else z[t.dataset.sf]=t.value;}
     else return;
     touch();
   });
@@ -12749,7 +12768,7 @@ VIEWS.editworkout.after = () => {
     if(act==="done"){const z=e?.sets[si];if(z){z.done=true;z._t=1;redraw();}return;}
     if(act==="addSet"){
       if(!e)return; e.sets||=[];
-      const fresh=base=>({id:uid(),t:"n",w:base?.w??"",u:base?.u||(e.kind==="cardio"?"":S.settings.units),r:base?.r??"",...(e.kind==="cardio"?{min:base?.min??"",dist:base?.run?"":base?.dist??""}:{}),...(e.timed||e.kind==="time"?{sec:base?.sec??""}:{}),...(base?.side?{side:base.side}:{}),done:true,_t:1});
+      const fresh=base=>({id:uid(),t:"n",w:base?.w??"",u:base?.u||(e.kind==="cardio"?"":S.settings.units),r:base?.r??"",...(e.kind==="cardio"?{min:base?.min??"",dist:base?.run?"":base?.dist??""}:{}),...(e.timed||base&&builtInTimedHold(e,base)||builtInTimedHoldExercise(e)?{sec:base?.sec??""}:{}),...(base?.side?{side:base.side}:{}),...(base?._h!==undefined?{_h:base._h}:{}),...(base?._d!==undefined&&!base.run?{_d:base._d}:{}),done:true,_t:1});
       // A one-arm or one-leg exercise logs a left and a right row for each set.
       const sides=e.sides?["L","R"].map(side=>[...e.sets].reverse().find(z=>z.side===side)):[];
       e.sets.push(...(sides.length&&sides.every(Boolean)?sides.map(fresh):[fresh(e.sets.at(-1))]));
