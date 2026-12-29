@@ -100,6 +100,7 @@ async def main():
                 await page.evaluate(first.SEED, True); await page.evaluate(ALLOW); await page.reload(); await expect(box).to_be_visible(timeout=20000)
                 for words, want in turns:
                     before, n, quiet, started = await page.evaluate(first.SNAP), len(calls), 0, time.time()
+                    if not await box.count(): problems.append("Coach left the chat"); await page.goto(BASE + "/#coach"); await expect(box).to_be_visible(timeout=20000)
                     await box.fill(words); await box.press("Enter")
                     while time.time() - started < 200 and quiet < 5:
                         await page.wait_for_timeout(1000); quiet = quiet + 1 if all("status" in c for c in calls) and not await page.locator("#chat .spin").count() else 0

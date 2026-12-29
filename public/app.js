@@ -26003,6 +26003,9 @@ async function coachPost(q, content, extra = null) {
     RWDB.coachTroubleshooting("read").catch(()=>null):null;
   const add = [];
   if (q != null) add.push({role:"user", content:coachShown(q), local:true});
+  // The same words twice in a row are one message (an app question Coach's tool already asked).
+  const last = CHAT.at(-1);
+  if (content && q == null && !extra?.change && (!extra?.choices || last?.choices) && last?.role === "assistant" && last.content === content) return true;
   if (content) add.push({role:"assistant", content, local:true, ...(typeof realtimeToolHistoryDepth!=="undefined"&&realtimeToolHistoryDepth>0?{via:"tool"}:{}), ...(extra || {})});
   await chatAppend(...add);
   if(!coachCapture&&q!=null&&typeof coachFullTraceLease==="function"){
@@ -26015,7 +26018,7 @@ async function coachPost(q, content, extra = null) {
   if (route() === "coach") render();
   window.dispatchEvent(new CustomEvent("rw-coach-change", {detail:{content, change:extra?.change || null}}));
 }
-const COACH_PLAN_ASKS = new Set(["addTrainingDay","bulkLoad","dayMove","dayRemove","exerciseList","exerciseMove","exerciseOrder","general","intensity","openLiftTargets","rebuild","replace","scopedPrescription","setTarget","superset","swapScope"]);
+const COACH_PLAN_ASKS = new Set(["addTrainingDay","bulkLoad","dayMove","dayRemove","exerciseList","exerciseMove","exerciseOrder","intensity","openLiftTargets","rebuild","replace","scopedPrescription","setTarget","superset","swapScope"]);
 async function coachAsk(q, question, state, choices = null, extra = null) {
   if (q != null && !ACTIVE && COACH_PLAN_ASKS.has(state?.kind) && coachTalkItOver() && await coachCloudInstead(q)) return true;
   coachChangeQuestion = {...state, choices, at:Date.now()};
@@ -28462,9 +28465,10 @@ function coachChangeTitle(before, after, week) {
     const a = lifts(was.get(dow)), b = lifts(now.get(dow));
     if (JSON.stringify(a) === JSON.stringify(b)) continue;
     const gone = a.filter(i => !b.some(j => j.exId === i.exId)), came = b.filter(i => !a.some(j => j.exId === i.exId));
-    const edited = b.filter(i => a.some(j => j.exId === i.exId && (String(j.sets) !== String(i.sets) || j.reps !== i.reps || j.load !== i.load || j.rest !== i.rest)));
+    const edited = b.filter(i => a.some(j => j.exId === i.exId && (String(j.sets) !== String(i.sets) || j.reps !== i.reps || j.load !== i.load || j.rest !== i.rest || (j.group || "") !== (i.group || ""))));
+    const paired = edited.filter(i => i.group && !a.find(j => j.exId === i.exId)?.group), rest = edited.filter(i => !paired.includes(i));
     const said = [came.length && gone.length ? `${dose(came)} in for ${join(gone)}` : came.length ? `${dose(came)} added` : gone.length ? `${join(gone)} removed` : "",
-      edited.length ? edited.slice(0, 3).map(i => `${name(i)} ${i.sets} × ${i.reps}${i.load ? ` at ${i.load}` : ""}, ${i.rest} s rest`).join(", ") : ""].filter(Boolean).join("; ");
+      paired.length ? `${join(paired)} done as a superset` : "", rest.length ? rest.slice(0, 3).map(i => `${name(i)} ${i.sets} × ${i.reps}${i.load ? ` at ${i.load}` : ""}, ${i.rest} s rest`).join(", ") : ""].filter(Boolean).join("; ");
     out.push(`${DOWL[dow]}: ${said || "new order"}`);
   }
   return out.slice(0, 3).join(". ").slice(0, 220);
@@ -29095,6 +29099,8 @@ function coachCloudPlanChange(proposal, content, p) {
   const dayNamed = [...DOWL, ...new Set(p.blocks.flatMap(b => b.days.map(d => d.name)))].some(n => { const w = RWCoachActions.normalize(n || "").trim(); return w && (words.includes(` ${w} `) || words.includes(` ${w}s `)); });
   const wide = dayNamed && !todayPlanned && changedDays.length > 1 && proposal.operations.some(op => op && !op.day && ["prescribe","replace","remove","superset","reorder","set"].includes(op.op))
     ? [{key:"every-day", text:`This changes ${changedDays.map(d => DOWL[d]).join(", ")}. They named a day: add "day" to that operation. If they meant all of these, send it again unchanged.`, tryInstead:[]}] : [];
+  // A part the app couldn't apply goes back to Coach once, so an agreed change is never quietly saved with a piece missing.
+  for (const why of plan.rejected.slice(0, 3)) wide.push({key:`left-${why.slice(0, 60)}`, text:`This part couldn't be applied: ${why}.`, tryInstead:[]});
   const check = design.length || wide.length ? typeof coachDesignGate === "function" ? coachDesignGate([...wide, ...design], `workout_edit|${proposal.scope}|${changedDays.join()}`) : null : null;
   if (check) return {content:content + "\n\n" + check, repair:[check], coachCheck:check};
   const label = todayPlanned ? "Today’s planned workout only" : {program:"All future workouts", phase:"Rest of this phase", week:`Week ${plan.week} only`, tomorrow:"Tomorrow only"}[plan.scope];

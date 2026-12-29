@@ -4854,6 +4854,7 @@
   function canonicalOperation(op) {
     if (!op || typeof op !== "object") return op;
     // A change that names another exercise to use is a swap, whatever verb came with it.
+    if (op.op === "replace" && !op.from && (op.exercise || op.target)) return {...op, from:op.exercise || op.target, to:op.to || op.replacement || op.with};
     const swap = typeof op.to === "string" && op.to.trim() && op.exercise && ["prescribe", "update", "modify", "change", "edit"].includes(op.op);
     if (!swap && (OPS.has(op.op) || !Object.hasOwn(SAME_OP, op.op))) return op;
     const as = swap ? "replace" : SAME_OP[op.op], out = {...op, op:as};
