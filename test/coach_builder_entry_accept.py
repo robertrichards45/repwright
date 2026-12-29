@@ -33,7 +33,7 @@ async def main():
         await expect(page.locator("#rwBuildDays")).to_have_value("4")
         await expect(page.locator("#rwBuildMinutes")).to_have_value("40")
         await expect(page.locator("#rwBuildSplit")).to_have_value("focusedAuto")
-        await page.locator('[data-premium="buildRules"]').click()
+        await page.wait_for_function("()=>{const d=document.querySelector('#rwBuildCustomize');if(d)d.open=true;return !!d}"); await page.locator('.builder-build [data-premium="buildRules"]').first.click()
         await expect(page.locator(".builder-split-summary")).to_contain_text("Upper / lower")
         assert not await page.locator(".builder-session-title",has_text="Full body").count()
         assert await page.evaluate("()=>RWDB.all('programs')")==[]

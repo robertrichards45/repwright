@@ -42,8 +42,10 @@ async def main():
         check(await page.locator(".quick-build").count() == 1 and await page.locator("#rwBuildCustomize[open]").count() == 0, "complete profile: Quick Build shown, form folded")
         card = await page.locator(".quick-build").inner_text()
         check("Fat loss" in card and "3 days · 45 min" in card and "6 equipment items" in card, "Quick Build summarizes the saved profile")
+        await page.locator("#rwBuildCustomize>summary").click()
         await page.get_by_role("navigation", name="Builder sections").get_by_role("button", name="Equipment", exact=True).click()
-        check(await page.locator("#rwBuildCustomize[open]").count() == 1, "a section shortcut opens the folded form")
+        check(await page.get_by_role("button", name="Build my program", exact=True).count() == 1, "one build button, whether Customize is open or not")
+        check(await page.locator("#rwBuildCustomize[open]").count() == 1, "Customize opens the form")
         await page.reload(); await page.wait_for_selector("#rwBuildCustomize")
         check(await page.locator("#rwBuildCustomize[open]").count() == 1, "the open choice is remembered after a reload")
 

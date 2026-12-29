@@ -12,7 +12,7 @@ async def main():
         await ctx.route("**/*", lambda r: r.continue_() if r.request.url.startswith(BASE + "/") else r.abort())
         page = await ctx.new_page(); page.set_default_timeout(8000)
         errors = []; page.on("pageerror", lambda e: errors.append(str(e)))
-        await page.goto(BASE + "/#settings"); await page.wait_for_timeout(500)
+        await page.goto(BASE + "/#settings/all"); await page.wait_for_timeout(500)
         group = page.get_by_role("radiogroup", name="Coach mode")
         await expect(group.get_by_role("radio", name="Smart")).to_have_attribute("aria-checked", "true")
         expected = {"On demand": [True, False, "minimal", "normal"], "High energy": [False, False, "frequent", "high"],
@@ -26,7 +26,7 @@ async def main():
                 assert await page.locator("#coachMicMuted").is_checked(), "Quiet must mute the microphone"
                 await page.goto(BASE + "/#today"); await page.wait_for_timeout(300)
                 assert "Microphone muted" in await page.locator("main").inner_text()
-                await page.goto(BASE + "/#settings"); await page.wait_for_timeout(300)
+                await page.goto(BASE + "/#settings/all"); await page.wait_for_timeout(300)
         # A manual change to one control shows Custom and explains it.
         await page.locator("#coachIntensitySetting").select_option("high"); await page.wait_for_timeout(200)
         await page.reload(); await page.wait_for_timeout(400)

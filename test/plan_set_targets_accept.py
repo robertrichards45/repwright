@@ -135,7 +135,7 @@ async def main():
         row = next(e for e in active if e["id"] == "barbell-bent-over-row")
         check(len(row["sets"]) == 3 and all(s[0] == "n" for s in row["sets"]), "an untouched lift keeps its normal sets")
         # 6. Read the exact authored target hands-free after saving a real first working set.
-        await page.get_by_role("button",name="Guided Coach",exact=True).click()
+        await page.wait_for_function("()=>{const d=document.querySelector('.train-more');if(d)d.open=true;return !!d}"); await page.get_by_role("button",name="Guided Coach options",exact=True).click()
         await page.get_by_label("Speak workout cues",exact=True).check()
         await page.get_by_role("button",name="Start guided workout",exact=True).click()
         await page.locator('[data-act="doneSet"][data-ei="0"][data-si="0"]').click()

@@ -59,7 +59,7 @@
     A("hands-free", "handsfree", "Use hands-free coaching", {
       summary:"Guided Coach runs your workout with spoken cues. You log sets, start rest and change the workout by talking normally.",
       steps:[
-        "Start a workout, then on Plan tap Guided Coach (or turn on Start Guided Coach automatically in Settings → Coach settings).",
+        "Start a workout, then open Workout options and turn on Guided Coach (or turn on Start Guided Coach automatically in Settings → Coach settings).",
         "Choose your options and tap Start guided workout. Coach reads out the next set.",
         "After a set, tap Voice check-in (or say your wake phrase) and say what you did, for example “eight at one thirty-five”.",
         "Coach repeats what it heard. Say “confirm” or tap Confirm to log it; say “cancel” to drop it.",
@@ -165,7 +165,7 @@
         "Start from Today (Start), Plan (tap a session), Blank workout or Workout for today.",
         "For each set, enter reps and weight, then tap the check mark. The rest timer starts automatically.",
         "Tap a set number to mark it as a warm-up, drop set or AMRAP.",
-        "Use Add exercise to add one, and Workout notes for anything to remember.",
+        "Use Add exercise to add one, and Workout options → Workout notes for anything to remember.",
         "Tap Finish to save. Discard throws the workout away.",
       ],
       tips:["Units only change how weights are shown; every set keeps the unit it was logged in."],
@@ -187,7 +187,7 @@
     A("substitutions", "workouts", "Swap an exercise", {
       summary:"Replace an exercise when equipment is busy, missing or doesn't suit you.",
       steps:[
-        "On the exercise card in Plan, tap Swap exercise or See alternatives.",
+        "On the exercise card in Plan, tap ••• then Swap exercise, or See alternatives.",
         "Equipment busy suggests something you can do with what's free right now.",
         "Or tell Coach: “the cable tower is taken” or “I don't have a barbell today”.",
         "To keep an exercise out of future plans, add it to exercises to avoid in your Fitness profile.",
@@ -223,12 +223,12 @@
       steps:[
         "Open More → Build a program (or Plan → New plan).",
         "Check Schedule, Equipment and Exclusions, then tap Build my program.",
-        "Read Review your plan, including Why these exercises. Change anything with Customize first.",
+        "Read Review your plan, including Why these exercises. Change anything under Customize.",
         "Prefer to pick everything yourself? Choose Manual builder.",
       ],
       tips:["Building works without AI. Coach builder can add AI design when AI is available and allowed."],
       route:"build", routeLabel:"Open the builder", tour:"build",
-      refs:["Build my program", "Schedule", "Equipment", "Exclusions", "Review your plan", "Customize first", "Manual builder"],
+      refs:["Build my program", "Schedule", "Equipment", "Exclusions", "Review your plan", "Customize", "Manual builder"],
       keywords:["build a program", "workout builder", "new plan", "create plan", "make a program", "generate workout", "program builder", "routine", "build my own", "create a workout plan"]}),
     A("change-workout", "programs", "Change today's or tomorrow's workout", {
       summary:"Edit a single day by hand or ask Coach. Changes to a saved plan are always reviewed first.",
@@ -258,7 +258,7 @@
       summary:"Keep a food diary, set calorie and protein goals and plan meals.",
       steps:[
         "If you don't see Nutrition, turn on Show nutrition in Settings → Features.",
-        "Open Nutrition and use Add food: Manual entry, Restaurants, a photo or a barcode.",
+        "Open Nutrition and use Add food: search, a photo or a barcode. Manual entry and Restaurants are under More ways to add.",
         "Tap Set calorie and protein goals to choose daily targets.",
         "Use Open meal planner to plan meals ahead.",
         "Tap Customize to pick other nutrients to track, such as potassium, iron or saturated fat.",
@@ -273,7 +273,7 @@
         "Open Nutrition → Add food.",
         "Take meal photo (or Choose meal photo) estimates the meal from a picture.",
         "Scan barcode looks the product up, then lets you set the serving in grams.",
-        "Read nutrition label reads the panel on the package.",
+        "Read nutrition label (More ways to add) reads the panel on the package.",
         "Check the numbers, change the serving if needed and save.",
       ],
       limits:"Meal photo estimates need AI access and a connection. Barcode lookups use Open Food Facts and need a connection the first time. The camera needs permission.",
@@ -385,7 +385,7 @@
         "Share anonymous diagnostics sends technical failure facts, never your workouts, food or what you say.",
       ],
       tips:["Back up before deleting the app or clearing its data."],
-      route:"settings", routeLabel:"Open Settings", tour:"backup",
+      route:"settings/data", routeLabel:"Open Your data", tour:"backup",
       refs:["Save backup to Files", "Restore from Files", "Turn on cloud backup", "Restore from cloud", "Share anonymous diagnostics", "Your data"],
       keywords:["backup", "cloud backup", "lost phone", "back up", "restore", "new phone", "transfer", "export data", "privacy", "my data", "delete data", "data stored", "diagnostics", "move to new phone"]}),
 
@@ -428,9 +428,9 @@
     ]},
     "setup": {title:"Personalize BeyondRep", version:1, steps:[
       {route:"profile", sel:".profile-jump", title:"Fitness profile", text:"Jump between Goals, Equipment, Body, Limitations and Food. Builders and Coach use what you enter here."},
-      {route:"settings", sel:'[data-settings-jump="settingsTraining"]', title:"Settings sections", text:"These buttons jump to each part of Settings: training, Coach & voice, music, appearance, Apple Health, AI and backups."},
-      {route:"settings", sel:'select[data-setv="units"]', title:"Units", text:"Choose lb or kg. Every set keeps the unit it was logged in."},
-      {route:"settings", sel:"#appearanceSetting", title:"Appearance", text:"Pick the theme and, just below, the text size."},
+      {route:"settings", sel:".settings-menu", title:"Settings", text:"Tap a row to open that part of Settings: workout, Coach, music, reminders, appearance, Apple Health, AI and backups."},
+      {route:"settings/training", sel:'select[data-setv="units"]', title:"Units", text:"Choose lb or kg. Every set keeps the unit it was logged in."},
+      {route:"settings/appearance", sel:"#appearanceSetting", title:"Appearance", text:"Pick the theme and, just below, the text size."},
     ]},
     "train": {title:"Plan screen", version:1, steps:[
       {route:"train", sel:'[data-act="startEmpty"]', activeSel:".train-overview", title:"Start a workout", text:"Start a blank workout here, tap a planned session, or use Workout for today.", activeText:"This card shows your progress through today's sets."},
@@ -462,19 +462,19 @@
       {route:"plan", label:"Training schedule", title:"Training schedule", text:"Your week at a glance. Ask Coach to move, swap or skip days.", missing:"With a plan, your training schedule appears here."},
     ]},
     "build": {title:"Program builder", version:1, steps:[
-      {route:"build", label:"Schedule", title:"Schedule", text:"Days per week and minutes per session."},
-      {route:"build", label:"Equipment", title:"Equipment", text:"What you have, so every exercise fits your gym."},
+      {route:"build", sel:'[data-builder-jump="rwBuildSchedule"]', label:"Schedule", title:"Schedule", text:"Days per week and minutes per session."},
+      {route:"build", sel:'[data-builder-jump="rwBuildEquipment"]', label:"Equipment", title:"Equipment", text:"What you have, so every exercise fits your gym."},
       {route:"build", label:"Build my program", title:"Build", text:"Builds a plan for review. Nothing is saved until you accept it."},
     ]},
     "nutrition": {title:"Add food", version:1, needs:"nutrition", steps:[
       {route:"fuel", sel:"#takeMealPhoto", label:"Take meal photo", title:"Meal photo", text:"Estimate a meal from a picture. You review it before saving."},
       {route:"fuel", sel:'[data-premium="barcode"]', title:"Scan barcode", text:"Look up a packaged food, then set the serving."},
-      {route:"fuel", label:"Read nutrition label", title:"Nutrition label", text:"Read the panel on the package."},
-      {route:"fuel", label:"Manual entry", title:"Manual entry", text:"Type in a food and its numbers yourself."},
+      {route:"fuel", sel:'[data-act="readLabel"]', label:"Read nutrition label", title:"Nutrition label", text:"Read the panel on the package."},
+      {route:"fuel", sel:'[data-act="manualFood"]', label:"Manual entry", title:"Manual entry", text:"Type in a food and its numbers yourself."},
     ]},
     "backup": {title:"Backups", version:1, steps:[
-      {route:"settings", sel:"#settingsData", title:"Your data", text:"Save a backup to Files and restore it on this or a new phone."},
-      {route:"settings", sel:'[data-act="backup"]', title:"Save backup", text:"Saves plans, workouts and food log to one file."},
+      {route:"settings/data", sel:"#settingsData", title:"Your data", text:"Save a backup to Files and restore it on this or a new phone."},
+      {route:"settings/data", sel:'[data-act="backup"]', title:"Save backup", text:"Saves plans, workouts and food log to one file."},
     ]},
   };
 

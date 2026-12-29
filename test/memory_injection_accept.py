@@ -90,7 +90,7 @@ async def main():
         data_line = next(l for l in sent[-1]["system"].split("\n") if l.startswith('{"date"'))
         sets = json.loads(data_line)["exercises"][0]["sets"]
         assert [s[2] for s in sets] == ["8", "6"], sets
-        await page.goto(BASE + "/#settings"); await page.wait_for_timeout(300)
+        await page.goto(BASE + "/#settings/all"); await page.wait_for_timeout(300)
         await page.evaluate("async () => { const st = (await RWDB.get('kv','state')) || JSON.parse(JSON.stringify(window.__rw.state.S)); st.settings.units = 'kg'; await RWDB.put('kv','state', st); }")
         await page.reload(); await page.wait_for_timeout(600)
         await page.evaluate(ask, "Bench?")

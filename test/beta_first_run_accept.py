@@ -62,6 +62,7 @@ async def main():
         sk = page.locator("#sheet").get_by_role("button", name="Skip", exact=True)
         if await sk.count(): await sk.click()
         await page.wait_for_timeout(1200)
+        await page.evaluate("async()=>{document.querySelectorAll('.train-more,.phase-fold').forEach(d=>d.open=true);for(let i=0;i<40;i++){const b=document.querySelector('.exc-fold[aria-expanded=false]');if(!b)break;b.click();await new Promise(r=>setTimeout(r,30));}}")
         plank_cols = await page.evaluate("""()=>{const h=[...document.querySelectorAll('h3,h4,.ex-name,b')].find(e=>/plank/i.test(e.textContent));
           return h?h.closest('section,.card,.ex')?.innerText||'':''}""")
         if plank_cols: assert "SEC" in plank_cols and re.search(r"Target \d+ × \d+–\d+ s", plank_cols), plank_cols
@@ -87,7 +88,7 @@ async def main():
         print("  ok workout logged and finished; summary has no 0 lb volume")
 
         await page.goto(BASE + "/#progress"); await page.wait_for_timeout(1200)
-        progress = await page.evaluate("()=>document.querySelector('#view').innerText")
+        await page.locator(".progress-more>summary").click(); progress = await page.evaluate("()=>document.querySelector('#view').innerText")
         assert "This week: 1 workout" in progress and "lb lifted" not in progress, progress[:400]
         await page.goto(BASE + "/#fuel"); await page.wait_for_timeout(1200)
         fuel = await page.evaluate("()=>document.querySelector('#view').innerText")

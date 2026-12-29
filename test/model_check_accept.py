@@ -39,7 +39,7 @@ async def main():
         errors = []; page.on("pageerror", lambda e: errors.append(str(e)))
         await page.goto(BASE); await page.wait_for_timeout(300)
         await page.evaluate(SEED); await page.reload(); await page.wait_for_timeout(600)
-        await page.goto(BASE + "/#settings"); await page.wait_for_timeout(400)
+        await page.goto(BASE + "/#settings/all"); await page.wait_for_timeout(400)
         await page.locator('a[href="#modelcheck"]').click()
         await expect(page.get_by_role("heading", name="Model check")).to_be_visible()
         await expect(page.locator("main")).to_contain_text("gpt-4o-mini-tts stops Jan 6, 2027")

@@ -31,7 +31,7 @@ async def main():
         # Coach phrases save only after confirmation.
         await page.goto(BASE + "/#today")
         await page.get_by_role("button", name="Start blank workout", exact=True).click()
-        await page.get_by_role("button", name="Guided Coach", exact=True).click()
+        await page.wait_for_function("()=>{const d=document.querySelector('.train-more');if(d)d.open=true;return !!d}"); await page.get_by_role("button",name="Guided Coach options",exact=True).click()
         await page.locator("#guideStart").click()
         if await page.locator("#liveCoachText").count() == 0:
             await page.get_by_role("button", name="Talk to Coach").first.click()

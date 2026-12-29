@@ -74,7 +74,7 @@ async def main():
             phone = await phone_ctx.new_page(); phone.on("pageerror", lambda e: errors.append("phone: " + str(e)))
             await phone.goto(base + "/#today"); await ready(phone)
             await phone.evaluate("async()=>{const s=window.__rw.state.S;Object.assign(s,{imported:true,welcomeDismissed:true});s.settings.diagNoticeSeen=true;await RWDB.put('kv','state',s)}")
-            await phone.goto(base + "/#settings"); await ready(phone)
+            await phone.goto(base + "/#settings/all"); await ready(phone)
             assert await phone.evaluate("()=>window.__rw.state.S.settings.aiPass") == SHARED, "the built-in key works while it's on"
             await expect(phone.locator(".tester-invite")).to_have_count(0)
             print("  ok phone with the built-in key works without showing a redundant invite code box")
@@ -85,7 +85,7 @@ async def main():
 
             await phone.reload(); await ready(phone)
             await phone.wait_for_function("()=>window.__rw.state.S.settings.aiPass===''")
-            await phone.goto(base + "/#settings"); await ready(phone)
+            await phone.goto(base + "/#settings/all"); await ready(phone)
             # Owner 2026-12-23: signing in turns Coach on automatically; the invite code is the testers' way in.
             await expect(phone.get_by_text("Sign in to turn on Coach.")).to_be_visible()
             await expect(phone.get_by_role("button", name="Sign in with email")).to_be_visible()
@@ -119,7 +119,7 @@ async def main():
 
             await phone.reload(); await ready(phone)
             await phone.wait_for_function("()=>window.__rw.state.S.settings.aiPass===''")
-            await phone.goto(base + "/#settings"); await ready(phone)
+            await phone.goto(base + "/#settings/all"); await ready(phone)
             await expect(phone.get_by_text("Sign in to turn on Coach.")).to_be_visible()
             await phone.locator("details.tester-invite summary").click()
             await expect(phone.locator("details.tester-invite [data-tester-code]")).to_be_visible()

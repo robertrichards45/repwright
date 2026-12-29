@@ -27,7 +27,7 @@ async def run(p, native):
     await page.evaluate(SEED); await page.reload(); await page.wait_for_function(READY)
     saved = await page.evaluate("async()=>(await RWDB.get('kv','state')).settings.aiPass")
     live = await page.evaluate("()=>window.__rw.state.S.settings.aiPass")
-    await page.goto(BASE+"/#settings")
+    await page.goto(BASE+"/#settings/all")
     view = page.locator("#view")
     if native:
         assert live == "built-in-test-pass", live
