@@ -2,6 +2,7 @@
 import asyncio, json, os
 from pathlib import Path
 from playwright.async_api import async_playwright, expect
+from unfold import UNFOLD
 BASE=os.environ.get("REPWRIGHT_TEST_URL","http://127.0.0.1:3187").rstrip("/")
 CHROMIUM=os.environ.get("REPWRIGHT_CHROMIUM")
 async def state(page):
@@ -16,6 +17,7 @@ async def main():
     async with async_playwright() as p:
         browser=await p.chromium.launch(executable_path=CHROMIUM)
         ctx=await browser.new_context(viewport={"width":390,"height":844},is_mobile=True,has_touch=True,accept_downloads=True)
+        await ctx.add_init_script(UNFOLD)
         await ctx.route("**/*",lambda r:r.continue_() if r.request.url.startswith(BASE+"/") else r.abort())
         page=await ctx.new_page(); page.set_default_timeout(10000)
         errors=[]; page.on("pageerror",lambda e:errors.append(str(e)))
@@ -101,6 +103,7 @@ async def main():
         backup=json.loads(Path(path).read_text())
         assert backup["state"]["body"]==(await state(page))["body"]
         fresh=await browser.new_context(viewport={"width":390,"height":844})
+        await fresh.add_init_script(UNFOLD)
         await fresh.route("**/*",lambda r:r.continue_() if r.request.url.startswith(BASE+"/") else r.abort())
         restored=await fresh.new_page();restored.on("pageerror",lambda e:errors.append(str(e)))
         await restored.goto(BASE+"/#settings/all")

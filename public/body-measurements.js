@@ -203,13 +203,14 @@
     const ids=['bodyDate','bodyWeightUnit','bodyLengthUnit','bodyWeightMethod','bodyFatMethod','bodyLengthMethod',...Object.keys(fields).map(k=>'b_'+k)];
     const quick=doc.getElementById('quickBodyText'), quickFocus=quick&&doc.activeElement===quick;
     if(quick)ids.push('quickBodyText');
-    return {values:Object.fromEntries(ids.map(id=>[id,doc.getElementById(id)?.value??''])),expanded:!!doc.getElementById('bodyOptional')?.open,
+    return {values:Object.fromEntries(ids.map(id=>[id,doc.getElementById(id)?.value??''])),expanded:!!doc.getElementById('bodyOptional')?.open,methods:!!doc.getElementById('bodyMethods')?.open,
       ...(quickFocus?{quickFocus:[quick.selectionStart,quick.selectionEnd]}:{})};
   }
   function restoreDraft(doc,draft) {
     if(!draft||!doc.getElementById('bodyDate')) return;
     for(const [id,value] of Object.entries(draft.values)) {const el=doc.getElementById(id); if(el) el.value=value;}
     const optional=doc.getElementById('bodyOptional'); if(optional)optional.open=draft.expanded;
+    const methods=doc.getElementById('bodyMethods'); if(methods)methods.open=!!draft.methods;
     const quick=doc.getElementById('quickBodyText');
     if(quick&&draft.quickFocus){
       quick.focus?.({preventScroll:true});

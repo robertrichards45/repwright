@@ -126,7 +126,7 @@ async def main():
         kw = {"is_mobile": True, "has_touch": True}
         ctx = await browser.new_context(viewport={"width": 390, "height": 844}, service_workers="block", **kw)
         await ctx.route("**/*", lambda r: r.continue_() if r.request.url.startswith(BASE + "/") and "/api/" not in r.request.url else (r.fulfill(json={"ok": True, "ai": False, "passcode": False}) if r.request.url.endswith("/api/health") else r.abort()))
-        page = await ctx.new_page(); await page.goto(BASE + "/#progress"); await page.wait_for_function(READY)
+        page = await ctx.new_page(); await page.goto(BASE + "/#progress"); await page.wait_for_function(READY); await page.wait_for_function("()=>{const d=document.querySelector('.progress-more');if(d)d.open=true;return !!d}")
         load = page.get_by_role("region", name="Training load")
         await expect(load).to_contain_text("After a few logged workouts"); await expect(load).not_to_contain_text("Steady")
         await expect(load.locator(".load-bar")).to_have_count(0)

@@ -1,6 +1,7 @@
 """Actual offline UI: optional pre/post activity records, not working-set credit."""
 import asyncio,os
 from playwright.async_api import async_playwright,expect
+from unfold import UNFOLD
 
 async def _finish_tap(pg, button):
     """Tap Finish; if the early-finish confirmation (#942) opens, confirm it. Otherwise behaves as before."""
@@ -13,6 +14,7 @@ async def _finish_tap(pg, button):
 BASE=os.environ.get("REPWRIGHT_TEST_URL","http://127.0.0.1:3187").rstrip("/")
 async def saved_set_survives_partial_exercise_skip(browser):
     ctx=await browser.new_context(viewport={"width":390,"height":844},is_mobile=True,has_touch=True)
+    await ctx.add_init_script(UNFOLD)
     await ctx.route("**/*",lambda r:r.continue_() if r.request.url.startswith(BASE+"/") and r.request.method=="GET" else r.abort())
     page=await ctx.new_page(); await page.clock.install(); await page.goto(BASE)
     await page.get_by_role("button",name="Start blank workout",exact=True).click()
@@ -99,6 +101,7 @@ async def main():
     async with async_playwright() as p:
         browser=await p.chromium.launch(executable_path=os.environ.get("REPWRIGHT_CHROMIUM"))
         ctx=await browser.new_context(viewport={"width":390,"height":844},is_mobile=True,has_touch=True)
+        await ctx.add_init_script(UNFOLD)
         await ctx.route("**/*",lambda r:r.continue_() if r.request.url.startswith(BASE+"/") else r.abort())
         await ctx.add_init_script("""window.timerTones=[];window.audioResumeCount=0;
         // Deliberately block the alternate player in this failure-path fixture.
@@ -208,7 +211,9 @@ async def main():
         await expect(g).to_contain_text("Warm-up: 4 min")
         await page.locator('input[data-ei="0"][data-si="0"][data-in="w"]').fill("135")
         await page.locator('input[data-ei="0"][data-si="0"][data-in="r"]').fill("8")
-        warmups=page.locator('[data-act=warmups][data-ei="0"]')
+        class Warmups:  # in the exercise's ••• menu
+            async def click(self): await page.locator('[data-act=exMenu][data-ei="0"]').click(); await page.locator("#sheet [data-act=warmups]").click()
+        warmups=Warmups()
         await page.locator(".exc-current [data-act=exMenu]").click(); await page.locator("#sheet").get_by_role("button",name="Set equipment limit",exact=True).click()
         await page.get_by_label("Maximum load (lb)",exact=True).fill("125")
         await page.get_by_role("button",name="Save equipment limit",exact=True).click()

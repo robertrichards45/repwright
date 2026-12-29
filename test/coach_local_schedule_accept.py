@@ -3,11 +3,13 @@ import asyncio
 from datetime import datetime, timezone
 import json, os, re
 from playwright.async_api import async_playwright, expect
+from unfold import UNFOLD
 
 BASE = os.environ.get("REPWRIGHT_TEST_URL", "http://127.0.0.1:3187").rstrip("/")
 
 async def local_profile_context(browser, mode="configured"):
     ctx=await browser.new_context(service_workers="block",viewport={"width":390,"height":844})
+    await ctx.add_init_script(UNFOLD)
     traffic=[]
     async def no_provider(r):
         if not r.request.url.startswith(BASE+"/") or r.request.method!="GET":
@@ -81,6 +83,7 @@ async def local_profile_context(browser, mode="configured"):
 
 async def local_physical_profile(browser, mode="configured"):
     ctx=await browser.new_context(service_workers="block",viewport={"width":390,"height":844})
+    await ctx.add_init_script(UNFOLD)
     traffic=[]
     async def no_provider(r):
         if not r.request.url.startswith(BASE+"/") or r.request.method!="GET":
@@ -229,6 +232,7 @@ async def local_physical_profile(browser, mode="configured"):
 async def next_saved_movement_readback(browser):
     """Read the following saved block without advancing, skipping, or calling a provider."""
     ctx=await browser.new_context(viewport={"width":390,"height":844},is_mobile=True,has_touch=True,service_workers="block")
+    await ctx.add_init_script(UNFOLD)
     posts=[]
     async def no_provider(r):
         if r.request.method!="GET":
@@ -410,6 +414,7 @@ async def next_saved_movement_readback(browser):
 async def resume_saved_workout_readback(browser):
     """Resume means one verified existing workout, never a new session."""
     ctx=await browser.new_context(viewport={"width":390,"height":844},is_mobile=True,has_touch=True,service_workers="block")
+    await ctx.add_init_script(UNFOLD)
     requests=[]
     async def no_provider(r):
         if not r.request.url.startswith(BASE+"/"):
@@ -690,6 +695,7 @@ async def resume_saved_workout_readback(browser):
 async def wake_after_reopening_manual_guidance(browser, invalid=None, *, keep_open=False, spoken=False):
     """Physical-style installed wake restores only a previously opted-in, exact Train workout."""
     ctx=await browser.new_context(viewport={"width":390,"height":844},is_mobile=True,has_touch=True,service_workers="block")
+    await ctx.add_init_script(UNFOLD)
     outside=[]
     async def local(r):
         if not r.request.url.startswith(BASE+"/") or r.request.method!="GET":
@@ -820,7 +826,7 @@ async def wake_after_reopening_manual_guidance(browser, invalid=None, *, keep_op
         assert after[0]["restSource"]["set"]=="bench-a"
         if keep_open:
             assert not await page.evaluate("()=>reopenedWakePackets.some(m=>m.type==='appleMusic')")
-            await page.locator("#thumbbar").get_by_role("button",name="Coach",exact=True).click()
+            await page.locator("#thumbbar").get_by_role("button",name="Talk to Coach",exact=True).click()
             await expect(page.locator("#liveCoachAudio")).to_have_count(1)
             assert after==await saved()
     assert await page.evaluate("()=>reopenedWakePackets.filter(m=>m.type==='appleMusic').every(m=>m.action==='status')")
@@ -833,6 +839,7 @@ async def main():
     async with async_playwright() as p:
         browser = await p.chromium.launch(executable_path=os.environ.get("REPWRIGHT_CHROMIUM"))
         ctx = await browser.new_context(viewport={"width":390,"height":844}, is_mobile=True, has_touch=True, locale="en-US", timezone_id="UTC")
+        await ctx.add_init_script(UNFOLD)
         sent = []
         async def route(r):
             if not r.request.url.startswith(BASE+"/"):

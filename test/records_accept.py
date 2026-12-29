@@ -2,6 +2,7 @@
 import asyncio, os, re
 from datetime import datetime, timezone
 from playwright.async_api import async_playwright, expect
+from unfold import UNFOLD
 
 async def _finish_tap(pg, button):
     """Tap Finish; if the early-finish confirmation (#942) opens, confirm it. Otherwise behaves as before."""
@@ -24,7 +25,9 @@ async def date_only_travel(browser):
         await expect(page.get_by_role("dialog",name="Add past workout")).to_have_count(0)
 
     source = await browser.new_context(timezone_id="Pacific/Kiritimati", locale="en-US", service_workers="block")
+    await source.add_init_script(UNFOLD)
     destination = await browser.new_context(timezone_id="America/Los_Angeles", locale="en-US", service_workers="block")
+    await destination.add_init_script(UNFOLD)
     try:
         for context in (source, destination):
             await context.route("**/*", lambda route: route.continue_() if route.request.url.startswith(BASE+"/") else route.abort())
@@ -51,7 +54,7 @@ async def date_only_travel(browser):
         await moved.get_by_role("button",name="Close",exact=True).click()
         await moved.goto(BASE+"/#progress")
         async with moved.expect_download() as exported:
-            await moved.get_by_role("button",name="Sets (CSV)",exact=True).click()
+            await moved.goto(BASE+"/#settings/data"); await moved.get_by_role("button",name="Sets (CSV)",exact=True).click()
         path = await (await exported.value).path()
         assert "2026-12-07,,Travel workout," in path.read_text(encoding="utf-8")
     finally:
@@ -61,6 +64,7 @@ async def date_only_travel(browser):
 
 async def strength_trend_evidence(browser):
     c=await browser.new_context(locale="en-US",timezone_id="UTC",service_workers="block")
+    await c.add_init_script(UNFOLD)
     try:
         await c.route("**/*",lambda r:r.continue_() if r.request.url.startswith(BASE+"/") and r.request.method=="GET" else r.abort())
         pg=await c.new_page()
@@ -115,6 +119,7 @@ async def strength_trend_evidence(browser):
 
 async def progress_uses_entered_calendar_day(browser):
     c=await browser.new_context(locale="en-US",timezone_id="UTC",service_workers="block")
+    await c.add_init_script(UNFOLD)
     try:
         await c.route("**/*",lambda r:r.continue_() if r.request.url.startswith(BASE+"/") and r.request.method=="GET" else r.abort())
         pg=await c.new_page()
@@ -150,6 +155,7 @@ async def progress_uses_entered_calendar_day(browser):
 
 async def older_history_is_searchable(browser):
     c=await browser.new_context(locale="en-US",timezone_id="UTC",service_workers="block")
+    await c.add_init_script(UNFOLD)
     try:
         await c.route("**/*",lambda r:r.continue_() if r.request.url.startswith(BASE+"/") and r.request.method=="GET" else r.abort())
         pg=await c.new_page()
@@ -190,6 +196,7 @@ async def older_history_is_searchable(browser):
 
 async def progress_distinguishes_logged_workouts(browser):
     context=await browser.new_context(locale="en-US",timezone_id="UTC",service_workers="block")
+    await context.add_init_script(UNFOLD)
     try:
         await context.route("**/*",lambda r:r.continue_() if r.request.url.startswith(BASE+"/") and r.request.method=="GET" else r.abort())
         page=await context.new_page()
@@ -220,6 +227,7 @@ async def progress_distinguishes_logged_workouts(browser):
 
 async def progress_milestones_show_verified_dates(browser):
     context=await browser.new_context(locale="en-US",timezone_id="UTC",service_workers="block")
+    await context.add_init_script(UNFOLD)
     try:
         await context.route("**/*",lambda r:r.continue_() if r.request.url.startswith(BASE+"/") and r.request.method=="GET" else r.abort())
         page=await context.new_page()
@@ -265,6 +273,7 @@ async def main():
     async with async_playwright() as p:
         browser = await p.chromium.launch(executable_path=CHROMIUM)
         ctx = await browser.new_context(viewport={"width": 390, "height": 844}, is_mobile=True, has_touch=True)
+        await ctx.add_init_script(UNFOLD)
         await ctx.route("**/*", lambda r: r.continue_() if r.request.url.startswith(BASE + "/") else r.abort())
         await ctx.add_init_script("""window.__said = []; Object.defineProperty(window, 'speechSynthesis', {configurable:true,
           value:{speaking:false, speak(u) { window.__said.push(u.text); }, cancel() {}, getVoices() { return []; }}});""")
@@ -304,7 +313,7 @@ async def main():
         # Milestones on Progress, and sharing one record carries only the exercise and numbers.
         await page.evaluate("() => document.getElementById('sheet')?.remove()")
         await page.goto(BASE + "/#progress"); await page.wait_for_timeout(400)
-        await page.locator(".progress-more>summary").click(); card = await page.locator("section[aria-labelledby=msHd]").inner_text()
+        await page.wait_for_function("()=>{const d=document.querySelector('.progress-more');if(d)d.open=true;return !!d}"); card = await page.locator("section[aria-labelledby=msHd]").inner_text()
         assert "Active in 2 of the last 8 weeks" in card and "Rest days never count against you" in card and "This week: 1 workout," in card, card
         assert "Heaviest yet: 140 lb × 5" in card and "2 records this month" in card, card
         await page.locator("[data-act=shareRecord]").first.click(); await page.wait_for_timeout(300)
@@ -381,6 +390,7 @@ async def main():
         assert await page.evaluate("()=>RWDB.get('sessions','imported-single-side')")==before
         assert not errors, errors
         overnight = await browser.new_context(timezone_id="America/New_York",service_workers="block")
+        await overnight.add_init_script(UNFOLD)
         await overnight.route("**/*",lambda r:r.continue_() if r.request.url.startswith(BASE+"/") else r.abort())
         shift=await overnight.new_page()
         await shift.clock.set_fixed_time(datetime(2026,6,1,7,30,tzinfo=timezone.utc))

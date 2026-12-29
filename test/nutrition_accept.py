@@ -522,7 +522,7 @@ async def protect_reviewed_meal_outline(browser):
     assert saved["mealOutline"]!=pair[0] and saved["mealOutlineTimes"]["slots"][:2]==["22:00","02:00"]
     # A fresh intentional review in the same sheet may replace its own previous save.
     await page.get_by_label("Meal 1 time").fill("21:45")
-    await page.wait_for_function("()=>{const d=document.querySelector('#rwBuildCustomize');if(d)d.open=true;return !!d}"); await page.locator(".builder-build [data-premium=buildRules]").first.click()
+    await page.get_by_role("button",name="Build offline",exact=True).click()
     await page.get_by_role("button",name="Save this meal outline",exact=True).click()
     await expect(page.get_by_role("button",name="Saved on this device",exact=True)).to_be_disabled()
     await page.reload()

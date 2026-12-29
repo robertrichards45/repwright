@@ -2,6 +2,7 @@
 import asyncio, os
 from datetime import datetime, timezone
 from playwright.async_api import async_playwright, expect
+from unfold import UNFOLD
 
 BASE=os.environ.get("REPWRIGHT_TEST_URL","http://127.0.0.1:3187").rstrip("/")
 
@@ -9,6 +10,7 @@ async def main():
     async with async_playwright() as p:
         b=await p.chromium.launch(executable_path=os.environ.get("REPWRIGHT_CHROMIUM"))
         ctx=await b.new_context(viewport={"width":390,"height":844},is_mobile=True,has_touch=True,timezone_id="UTC")
+        await ctx.add_init_script(UNFOLD)
         await ctx.route("**/*",lambda r:r.continue_() if r.request.url.startswith(BASE+"/") else r.abort())
         page=await ctx.new_page()
         errors, writes=[], []

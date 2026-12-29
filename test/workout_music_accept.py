@@ -550,7 +550,7 @@ async def guided_wake_while_music_plays(browser, warmup=False, leave_train=False
     await panel.get_by_role("button",name="Play",exact=True).click()
     await expect(panel.get_by_role("status")).to_have_text("Playing: Workout.wav")
     await panel.get_by_role("button",name="Done",exact=True).click()
-    await expect(page.locator("#thumbbar").get_by_role("button",name="Coach",exact=True)).to_be_visible()
+    await expect(page.locator("#thumbbar").get_by_role("button",name="Talk to Coach",exact=True)).to_be_visible()
     await page.evaluate("""()=>{
       window.playingTestMusic=musicFiles.find(m=>m.src.startsWith('blob:'));
       window.testMusicPauses=0;

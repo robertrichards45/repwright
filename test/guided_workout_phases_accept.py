@@ -6,6 +6,7 @@ import os
 import re
 
 from playwright.async_api import async_playwright, expect
+from unfold import UNFOLD
 
 async def _finish_tap(pg, button):
     """Tap Finish; if the early-finish confirmation (#942) opens, confirm it. Otherwise behaves as before."""
@@ -22,6 +23,7 @@ BASE = os.environ.get("REPWRIGHT_TEST_URL", "http://127.0.0.1:3187").rstrip("/")
 async def authored_phase_shortcut_steps(browser, *, another_timer=False, warmup=False, private_steps=False, after_work=False, cooldown_bookmark=None, stale_guide_edit=None, focused=False, peer_step=None):
     """The open authored routine owns each one-shot Shortcut without another screen tap."""
     ctx=await browser.new_context(service_workers="block",viewport={"width":390,"height":844},has_touch=True,is_mobile=True)
+    await ctx.add_init_script(UNFOLD)
     blocked=[]
     async def local(route):
         url=route.request.url
@@ -404,6 +406,7 @@ async def natural_interval_offers_optional_cooldown(browser, mode):
     effort=mode.startswith("feedback")
     ctx=await browser.new_context(viewport={"width":390,"height":844},is_mobile=True,has_touch=True,
                                   service_workers="block",timezone_id="UTC")
+    await ctx.add_init_script(UNFOLD)
     forbidden=[]
     async def local_only(route):
         url=route.request.url
@@ -496,6 +499,7 @@ async def natural_interval_offers_optional_cooldown(browser, mode):
 
 async def steady_start_shortcut(browser, *, natural=False, direct_stop=False, handoff=False):
     ctx=await browser.new_context(viewport={"width":390,"height":844},service_workers="block")
+    await ctx.add_init_script(UNFOLD)
     blocked=[]
     async def local_only(route):
         req=route.request
@@ -729,6 +733,7 @@ async def steady_start_shortcut(browser, *, natural=False, direct_stop=False, ha
 
 async def complete_shortcut_journey(browser, *, close_preflight=False, interrupt_journey=False, local_music=False):
     ctx=await browser.new_context(viewport={"width":390,"height":844},service_workers="block")
+    await ctx.add_init_script(UNFOLD)
     blocked=[]
     async def local_only(route):
         req=route.request
@@ -1185,6 +1190,7 @@ async def complete_shortcut_journey(browser, *, close_preflight=False, interrupt
 async def silent_spoken_guidance_restore(browser):
     """Restoring an unfinished spoken workout is written-only until an action."""
     context=await browser.new_context(service_workers="block",viewport={"width":390,"height":844})
+    await context.add_init_script(UNFOLD)
     posts=[]
     async def route(r):
         if not r.request.url.startswith(BASE+"/"):
@@ -1252,6 +1258,7 @@ async def silent_spoken_guidance_restore(browser):
 
 async def whole_phase_peer_chime(browser,mode):
     c=await browser.new_context(service_workers='block',viewport={'width':390,'height':844})
+    await c.add_init_script(UNFOLD)
     bad=[]
     async def guard(r):
         if not r.request.url.startswith(BASE+'/') or r.request.method!='GET':bad.append(r.request.url);return await r.abort()
@@ -1336,6 +1343,7 @@ async def whole_phase_peer_chime(browser,mode):
 
 async def final_set_with_existing_feedback(browser, another_lift=False):
     c=await browser.new_context(service_workers="block")
+    await c.add_init_script(UNFOLD)
     async def route(r):
         if not r.request.url.startswith(BASE+"/") or r.request.method!="GET":return await r.abort()
         if r.request.url.endswith("/api/health"):return await r.fulfill(json={"ok":True,"ai":False})
@@ -1387,6 +1395,7 @@ async def main():
         browser = await p.chromium.launch(executable_path=os.environ.get("REPWRIGHT_CHROMIUM"))
         await silent_spoken_guidance_restore(browser)
         ctx = await browser.new_context(viewport={"width": 390, "height": 844}, is_mobile=True, has_touch=True)
+        await ctx.add_init_script(UNFOLD)
         await ctx.route("**/*", lambda r: r.continue_() if r.request.url.startswith(BASE + "/") else r.abort())
         await ctx.add_init_script("""window.RW_NATIVE = {guidedCoach: true};
             window.bridgeMessages = []; window.ReactNativeWebView = {
@@ -1556,6 +1565,7 @@ async def main():
         unplanned=await page.evaluate("()=>RWDB.get('sessions','undirected-cooldown')")
         assert unplanned["setCount"]==1 and not unplanned.get("prePost")
         offline = await browser.new_context(viewport={"width":390,"height":844})
+        await offline.add_init_script(UNFOLD)
         cloud_requests=[]
         async def phase_route(r):
             url=r.request.url

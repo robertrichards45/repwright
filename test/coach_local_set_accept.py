@@ -8,6 +8,7 @@ import os
 import re
 from pathlib import Path
 from playwright.async_api import async_playwright, expect
+from unfold import UNFOLD
 
 async def _finish_tap(pg, button):
     """Tap Finish; if the early-finish confirmation (#942) opens, confirm it. Otherwise behaves as before."""
@@ -24,6 +25,7 @@ async def built_in_front_plank(browser):
     """Use real picker and scheduled startup, not an already-timed fixture exercise."""
     ctx=await browser.new_context(viewport={"width":390,"height":844},is_mobile=True,has_touch=True,
                                   service_workers="block",timezone_id="UTC")
+    await ctx.add_init_script(UNFOLD)
     posted=[]
     async def route(r):
         if not r.request.url.startswith(BASE+"/"):
@@ -169,6 +171,7 @@ async def built_in_front_plank(browser):
     # profile, not by seeding the reader's result or rewriting the export.
     fresh=await browser.new_context(viewport={"width":390,"height":844},is_mobile=True,has_touch=True,
                                     service_workers="block",timezone_id="UTC")
+    await fresh.add_init_script(UNFOLD)
     await fresh.route("**/*",route)
     imported_page=await fresh.new_page()
     imported_page.on("pageerror",lambda error:errors.append(str(error)))
@@ -196,6 +199,7 @@ async def scheduled_hollow_hold(browser):
     """A second exact shipped hold uses the same measured-seconds policy."""
     ctx=await browser.new_context(viewport={"width":390,"height":844},is_mobile=True,has_touch=True,
                                   service_workers="block",timezone_id="UTC")
+    await ctx.add_init_script(UNFOLD)
     posted=[]
     async def local_only(route):
         request=route.request
@@ -303,6 +307,7 @@ async def scheduled_hollow_hold(browser):
     await expect(recap).not_to_contain_text("Saved target: 30 seconds per set.")
     await page.goto(BASE+"/#progress")
     async with page.expect_download() as download:
+        await page.goto(BASE+"/#settings/data")
         await page.get_by_role("button",name="Sets (CSV)",exact=True).click()
     downloaded=await download.value
     rows=csv.DictReader(io.StringIO(Path(await downloaded.path()).read_text(encoding="utf-8-sig")))
@@ -315,6 +320,7 @@ async def scheduled_hollow_hold(browser):
 async def named_earlier_set_shortcut(browser, *, mode="saved"):
     """An opted-in Shortcut can confirm only the exact reviewed older set, even during rest."""
     ctx=await browser.new_context(service_workers="block",viewport={"width":390,"height":844},has_touch=True,is_mobile=True)
+    await ctx.add_init_script(UNFOLD)
     unexpected=[]
     async def local(route):
         url=route.request.url
@@ -507,6 +513,7 @@ async def named_earlier_set_shortcut(browser, *, mode="saved"):
 async def spoken_occupied_substitute(browser, *, mode="saved"):
     """A fresh local Shortcut reviews and separately confirms one canonical occupied movement."""
     ctx=await browser.new_context(service_workers="block",viewport={"width":390,"height":844},has_touch=True,is_mobile=True)
+    await ctx.add_init_script(UNFOLD)
     unexpected=[]
     async def local(route):
         url=route.request.url
@@ -622,6 +629,7 @@ async def spoken_occupied_substitute(browser, *, mode="saved"):
 
 async def plate_calculator_both_modes(browser,*,train_below_only=False):
     ctx=await browser.new_context(service_workers="block",viewport={"width":390,"height":844},is_mobile=True,has_touch=True)
+    await ctx.add_init_script(UNFOLD)
     unexpected=[]; errors=[]
     async def route(r):
         url=r.request.url.split("?")[0]
@@ -796,6 +804,7 @@ async def plate_calculator_both_modes(browser,*,train_below_only=False):
 async def warmup_ramp_shortcut(browser, *, mode="saved"):
     """An explicit numbered ramp report saves only after fresh exact spoken approval."""
     ctx=await browser.new_context(service_workers="block",viewport={"width":390,"height":844},has_touch=True,is_mobile=True)
+    await ctx.add_init_script(UNFOLD)
     unexpected=[]
     async def local(route):
         url=route.request.url
@@ -956,6 +965,7 @@ async def warmup_ramp_shortcut(browser, *, mode="saved"):
 async def inferred_next_set_skip_shortcut(browser, *, mode="saved"):
     """A deliberate Shortcut can skip one verified open working set, without logging it."""
     ctx=await browser.new_context(service_workers="block",viewport={"width":390,"height":844},has_touch=True,is_mobile=True)
+    await ctx.add_init_script(UNFOLD)
     unexpected=[]
     async def local(route):
         url=route.request.url
@@ -1122,6 +1132,7 @@ async def inferred_next_set_skip_shortcut(browser, *, mode="saved"):
 async def paired_cardio_metrics(browser, *, voice_cue=None):
     """One explicit review edits both metrics of the same last completed cardio set."""
     ctx=await browser.new_context(viewport={"width":390,"height":844},is_mobile=True,has_touch=True,service_workers="block")
+    await ctx.add_init_script(UNFOLD)
     paid=[]
     selected=voice_cue in ("single-selected","single-selected-failure")
     music_device=voice_cue in ("single-music-device","single-music-muted")
@@ -1489,6 +1500,7 @@ async def paired_cardio_metrics(browser, *, voice_cue=None):
 
 async def spoken_numbered_side(browser,mode):
     ctx=await browser.new_context(service_workers="block",viewport={"width":390,"height":844})
+    await ctx.add_init_script(UNFOLD)
     posts=[]
     async def route(r):
         if not r.request.url.startswith(BASE+"/"):return await r.abort()
@@ -1604,6 +1616,7 @@ async def spoken_numbered_side(browser,mode):
 
 async def spoken_saved_effort_read(browser):
     ctx=await browser.new_context(service_workers="block",viewport={"width":390,"height":844})
+    await ctx.add_init_script(UNFOLD)
     unexpected=[]
     async def offline(route):
         req=route.request
@@ -1682,6 +1695,7 @@ async def spoken_saved_effort_read(browser):
 
 async def spoken_amrap(browser,mode):
     ctx=await browser.new_context(service_workers="block",viewport={"width":390,"height":844})
+    await ctx.add_init_script(UNFOLD)
     posts=[]
     async def route(r):
         if not r.request.url.startswith(BASE+"/"):return await r.abort()
@@ -1798,6 +1812,7 @@ async def spoken_amrap(browser,mode):
 
 async def spoken_next_lift_identity(browser,mode):
     ctx=await browser.new_context(service_workers="block",viewport={"width":390,"height":844})
+    await ctx.add_init_script(UNFOLD)
     posts=[]
     async def route(r):
         if not r.request.url.startswith(BASE+"/"):return await r.abort()
@@ -1914,6 +1929,7 @@ async def spoken_next_lift_identity(browser,mode):
 
 async def spoken_last_set_receipt(browser,mode):
     ctx=await browser.new_context(service_workers="block",viewport={"width":390,"height":844})
+    await ctx.add_init_script(UNFOLD)
     posts=[]
     async def route(r):
         if not r.request.url.startswith(BASE+"/"):return await r.abort()
@@ -2028,6 +2044,7 @@ async def spoken_last_set_receipt(browser,mode):
 
 async def guided_remaining_counts_voice(browser,mode):
     ctx=await browser.new_context(service_workers="block",viewport={"width":390,"height":844})
+    await ctx.add_init_script(UNFOLD)
     unexpected=[]
     async def offline(route):
         if not route.request.url.startswith(BASE+"/") or route.request.method!="GET":
@@ -2187,6 +2204,7 @@ async def guided_remaining_counts_voice(browser,mode):
 
 async def wake_ordinary_set_receipt(browser,mode):
     ctx=await browser.new_context(service_workers="block",viewport={"width":390,"height":844})
+    await ctx.add_init_script(UNFOLD)
     posts=[]
     cached=mode.startswith("cached-wake-")
     lookups=[]
@@ -2929,6 +2947,7 @@ async def wake_ordinary_set_receipt(browser,mode):
 
 async def talk_feedback_shortcut(browser,mode):
     ctx=await browser.new_context(service_workers="block",viewport={"width":390,"height":844})
+    await ctx.add_init_script(UNFOLD)
     posts=[]
     async def route(r):
         if not r.request.url.startswith(BASE+"/"):return await r.abort()
@@ -3243,6 +3262,7 @@ async def talk_feedback_shortcut(browser,mode):
 
 async def spoken_exact_cardio_split(browser,mode):
     ctx=await browser.new_context(service_workers="block",viewport={"width":390,"height":844})
+    await ctx.add_init_script(UNFOLD)
     posts=[]
     async def route(r):
         if not r.request.url.startswith(BASE+"/"):return await r.abort()
@@ -3368,6 +3388,7 @@ async def spoken_exact_cardio_split(browser,mode):
 
 async def spoken_future_cardio_split(browser,mode):
     ctx=await browser.new_context(service_workers="block",viewport={"width":390,"height":844})
+    await ctx.add_init_script(UNFOLD)
     posts=[]
     async def route(r):
         if not r.request.url.startswith(BASE+"/"):return await r.abort()
@@ -3619,6 +3640,7 @@ async def spoken_future_cardio_split(browser,mode):
 
 async def same_weight_shortcut_receipt(browser,mode):
     ctx=await browser.new_context(service_workers="block",viewport={"width":390,"height":844})
+    await ctx.add_init_script(UNFOLD)
     posts=[]
     async def route(r):
         if not r.request.url.startswith(BASE+"/"):return await r.abort()
@@ -3754,6 +3776,7 @@ async def same_weight_shortcut_receipt(browser,mode):
 async def same_weight_review(browser):
     """Only an immediately preceding recorded normal lift can supply omitted load."""
     ctx=await browser.new_context(viewport={"width":390,"height":844},is_mobile=True,has_touch=True,service_workers="block")
+    await ctx.add_init_script(UNFOLD)
     paid=[]
     async def route(r):
         if not r.request.url.startswith(BASE+"/"):
@@ -4194,6 +4217,7 @@ async def same_weight_review(browser):
 async def timed_guided_review(browser):
     """A deliberate duration review cannot become an implied or partial save."""
     ctx=await browser.new_context(viewport={"width":390,"height":844},is_mobile=True,has_touch=True,service_workers="block")
+    await ctx.add_init_script(UNFOLD)
     posted=[]
     async def route(r):
         if not r.request.url.startswith(BASE+"/"):
@@ -4336,6 +4360,7 @@ async def voiced_timed_hold_review(browser, *, mute_word=None):
     """Review and commit a measured set and its one-time rest together."""
     ctx=await browser.new_context(viewport={"width":390,"height":844},is_mobile=True,has_touch=True,
                                   service_workers="block",timezone_id="UTC")
+    await ctx.add_init_script(UNFOLD)
     posted=[]
     async def local_only(route):
         request=route.request
@@ -4480,6 +4505,7 @@ async def numbered_set_once_rest(browser,*,spoken=False,incomplete_flow=None,ret
     """Review and commit a measured set and its one-time rest together."""
     ctx=await browser.new_context(viewport={"width":390,"height":844},is_mobile=True,has_touch=True,
                                   service_workers="block",timezone_id="UTC")
+    await ctx.add_init_script(UNFOLD)
     posted=[]
     async def local_only(route):
         request=route.request
@@ -4894,6 +4920,7 @@ async def numbered_set_once_rest(browser,*,spoken=False,incomplete_flow=None,ret
 
 async def current_pain_is_not_retroactive_feedback(browser):
     ctx=await browser.new_context(viewport={"width":390,"height":844},is_mobile=True,has_touch=True,service_workers="block")
+    await ctx.add_init_script(UNFOLD)
     unexpected=[]
     async def local(route):
         url=route.request.url
@@ -4970,6 +4997,7 @@ async def current_pain_is_not_retroactive_feedback(browser):
 async def guided_exact_assistance(browser, *, spoken=False):
     """Explicit, opt-in assisted reps cannot be confused with lifted weight."""
     ctx=await browser.new_context(viewport={"width":390,"height":844},has_touch=True,is_mobile=True,service_workers="block")
+    await ctx.add_init_script(UNFOLD)
     blocked=[]
     async def local(route):
         url=route.request.url
@@ -5128,6 +5156,7 @@ async def guided_exact_assistance(browser, *, spoken=False):
 async def guided_superset_set_order(browser, voice_case=None):
     """Typed Guided reviews alternate two supported adjacent lifts, one rested pair at a time."""
     ctx=await browser.new_context(viewport={"width":390,"height":844},is_mobile=True,has_touch=True,service_workers="block")
+    await ctx.add_init_script(UNFOLD)
     unexpected=[]
     selected_failures=[]
     async def local(route):
@@ -5511,6 +5540,7 @@ async def guided_superset_set_order(browser, voice_case=None):
 async def written_preview_is_not_spoken_echo(browser):
     """An exact new mic window can repeat its own canceled written set review."""
     ctx=await browser.new_context(viewport={"width":390,"height":844},is_mobile=True,service_workers="block")
+    await ctx.add_init_script(UNFOLD)
     posts=[]
     async def local(r):
         if not r.request.url.startswith(BASE+"/") or r.request.method!="GET":
@@ -5599,6 +5629,7 @@ async def main():
         for mode in ("repeat","repeat-busy","repeat-off","repeat-muted","repeat-stale","repeat-expired","repeat-route","repeat-native-timeout","repeat-web-timeout"):
             await guided_superset_set_order(browser,mode)
         ctx=await browser.new_context(viewport={"width":390,"height":844},is_mobile=True,has_touch=True)
+        await ctx.add_init_script(UNFOLD)
         paid=[]
         async def route(r):
             if not r.request.url.startswith(BASE+"/"):
