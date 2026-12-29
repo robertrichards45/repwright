@@ -17,6 +17,12 @@ test("plan work is handed over; today's workout, logging and schedule moves are 
   assert.strictEqual(names.length, UNIFIED_REALTIME_TOOLS.length - 2);
 });
 
+test("a reply that is only a saved note is recognised; a note with an answer, or any other tool, is left alone", () => {
+  const note = "```beyondrep-tools\n" + JSON.stringify([{tool:"memory", action:"remember", text:"x"}]) + "\n```";
+  assert.ok(D.onlyNoted(note)); assert.ok(!D.onlyNoted("Got it.\n" + note)); assert.ok(!D.onlyNoted("Hello")); assert.ok(!D.onlyNoted("```beyondrep-tools\n[{\"tool\":\"set\"}]\n```"));
+  assert.ok(D.withNote(note, "Stop benching.").startsWith("Stop benching.\n```"));
+});
+
 test("only plan design has its own default model, and one setting undoes it", () => {
   const luna = {name:"openai", key:"k", model:"gpt-6-luna"};
   assert.strictEqual(P.modelFor(luna, "coach-design", {}), "gpt-6.1-terra"); assert.strictEqual(P.modelFor(luna, "training-plan", {}), "gpt-6.1-terra");
@@ -39,6 +45,7 @@ test("on the server: talk stays on the everyday model, a plan turn is answered b
     global.fetch = async (input, init) => {
       const b = JSON.parse(init.body), last = JSON.stringify(b.input.at(-1)), tools = (b.tools || []).map(t => t.name);
       process.send({model:b.model, tools:tools.length, plan:tools.includes('beyondrep_plan_create')});
+      if (last.includes('NOTE') && !last.includes('APP NOTE')) return Response.json({status:'completed', model:b.model, output:[{type:'function_call', name:'beyondrep_memory', arguments:'{"action":"remember","text":"shoulder hurts"}'}]});
       const hand = b.model === 'gpt-6-luna' && last.includes('PLAN');
       return Response.json({status:'completed', model:b.model, output:[hand ? {type:'function_call', name:'beyondrep_plan_designer', arguments:'{}'}
         : {type:'message', content:[{type:'output_text', text:'from ' + b.model}]}]});
@@ -53,6 +60,7 @@ test("on the server: talk stays on the everyday model, a plan turn is answered b
     let a = await ask("how did I do"); assert.equal(a.text, "from gpt-6-luna"); assert.ok(!a.designer); assert.deepEqual(seen.map(s => [s.model, s.plan]), [["gpt-6-luna", false]]);
     a = await ask("PLAN please"); assert.equal(a.text, "from gpt-6.1-terra"); assert.equal(a.designer, true); assert.deepEqual(seen.map(s => [s.model, s.plan]), [["gpt-6-luna", false], ["gpt-6.1-terra", true]]);
     a = await ask("here is the data", {designer:true}); assert.deepEqual(seen.map(s => s.model), ["gpt-6.1-terra"]); assert.equal(a.designer, true);
+    a = await ask("NOTE my shoulder hurts"); assert.match(a.text, /^from gpt-6-luna/); assert.match(a.text, /"tool":"memory"/); assert.equal(seen.length, 2);
     a = await ask("PLAN", {unifiedTools:false}); assert.deepEqual(seen.map(s => s.model), ["gpt-6-luna"]);
   } finally { child.kill(); }
 });

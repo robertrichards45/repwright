@@ -501,15 +501,18 @@ async function aiTask(b, {designLeft = () => true, onDesign = () => {}} = {}) {
       const maxTokens = computeDialogueMaxTokens(messages, { strong, unifiedTools: Boolean(tools) });
       // Plan design goes to the planning model when it's a different one: at once if this turn is already there (a
       // correction or the data it asked for), otherwise when the everyday model hands the turn over.
-      if (tools && modelFor(PROVIDER, "coach-design") !== modelFor(PROVIDER, "dialogue") && designLeft()) {
-        if (b.designer !== true) {
-          const text = await completeAi("dialogue", {system:sys, messages, maxTokens, tools:DESIGNER.talkTools(tools)}, 0, strong ? "dialogue-strong" : "dialogue");
-          if (!DESIGNER.wantsDesigner(text)) return {text, tier:strong ? "strong" : "standard", nativeTools:true};
-        }
-        onDesign();
-        return {text: await completeAi("coach-design", {system:sys, messages, maxTokens:9000, tools, timeoutMs:80000}), tier:"strong", nativeTools:true, designer:true};
+      const plan = Boolean(tools) && modelFor(PROVIDER, "coach-design") !== modelFor(PROVIDER, "dialogue") && designLeft();
+      const talk = said => completeAi("dialogue", {system:sys, messages:said, maxTokens, tools:plan ? DESIGNER.talkTools(tools) : tools}, 0, strong ? "dialogue-strong" : "dialogue");
+      const design = said => { onDesign(); return completeAi("coach-design", {system:sys, messages:said, maxTokens:9000, tools, timeoutMs:80000}); };
+      let asked = messages, designer = plan && b.designer === true, text = designer ? await design(asked) : await talk(asked), noted = "";
+      if (tools && DESIGNER.onlyNoted(text)) {
+        noted = text; asked = [...messages, {role:"assistant", content:text}, {role:"user", content:DESIGNER.ANSWER_THEM}];
+        // Without the answer the note alone is still a reply, so a failure here never loses it.
+        text = await (designer ? design(asked) : talk(asked)).catch(() => "");
       }
-      return {text: await completeAi("dialogue", {system:sys, messages, maxTokens, tools}, 0, strong ? "dialogue-strong" : "dialogue"), tier:strong ? "strong" : "standard", nativeTools:Boolean(tools)};
+      if (plan && !designer && DESIGNER.wantsDesigner(text)) { designer = true; text = await design(asked); }
+      if (noted) text = DESIGNER.withNote(noted, DESIGNER.onlyNoted(text) ? "" : text).trim();
+      return {text, tier:designer || strong ? "strong" : "standard", nativeTools:Boolean(tools), ...(designer ? {designer:true} : {})};
     }
     case "trainingPlan": {
       const planner = designLeft() ? "training-plan" : "dialogue";
