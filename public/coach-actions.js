@@ -1962,7 +1962,9 @@
     const known = fresh.filter(settled).length, days = new Set([...(call?.days || []).map(d => d?.day), ...(call?.operations || []).map(o => o?.day)].filter(Boolean)).size;
     if (fresh.length) return known === fresh.length || fresh.length >= 5 && known >= fresh.length * 0.8 || theirPick && (fresh.length <= 2 || days === 1 && fresh.length <= 8);
     const about = [...moves.map(x => x.exercise || x.name || x.from), ...(call?.days || []).map(d => typeof d === "string" ? d : d?.day), call?.fromDay, call?.toDay, String(call?.action || "").split("_")[0]].filter(n => typeof n === "string" && n);
-    return call ? about.some(discussed) : true;
+    // Something already in the plan ("rest longer on bench"): any word of its name in the talk is enough.
+    const mentioned = name => settled(name) || flat(name).split(" ").some(w => w.length > 3 && coachSaid.has(w.replace(/s$/, "")));
+    return call ? about.some(mentioned) : true;
   }
   function weekRange(program, scope, currentWeek, week) {
     const total = program.weeksTotal || Math.max(...program.blocks.flatMap(b => b.weeks));

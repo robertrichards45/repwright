@@ -25134,6 +25134,7 @@ async function coachRunToolAction(c){
   else await coachPost(null,"Coach asked for an action the app doesn’t have. Nothing changed for it.");
 }
 const COACH_ACTION_QUEUE_MAX=128;
+const COACH_PLAN_TOOLS=new Set(["plan_edit","workout_edit","schedule","plan_create","program_build"]);
 async function coachRunToolActions(calls){
   // A batch is only an ordered list. In chat its steps join the queue, so a step that waits for a yes no longer
   // cancels the steps after it, and each one is recovered on its own.
@@ -25150,6 +25151,13 @@ async function coachRunToolActions(calls){
       return incoming.length>1?coachRunToolActions(incoming.slice(1)):undefined;
     }
     if(coachAgreed(next,quoted,talk)){waiting.status="cancelled";coachChangeHandlers.delete(waiting.id);if(coachToolQueue&&!coachToolQueue.rest.length)coachToolQueue=null;}
+  }
+  // They answered a waiting review with something new ("every week, yeah" to a one-week move): the new version takes its
+  // place. Left waiting, it would hide behind the old review and nothing would seem to happen.
+  const held=pendingCoachChange(), heldTool=held&&String(coachChangeHandlers.get(held.id)?.call?.tool||"").replace(/^beyondrep_/,"");
+  if(held&&!coachToolQueue?.draining&&!coachToolQueue?.rest.length){
+    if(heldTool==="memory"||COACH_PLAN_TOOLS.has(heldTool)&&COACH_PLAN_TOOLS.has(next.tool)){held.status="cancelled";coachChangeHandlers.delete(held.id);coachToolQueue=null;}
+    else await coachPost(null,"I’ll do that next. The change above needs a yes or no first.");
   }
   if(!coachToolQueue)coachRequestLog={steps:[]};
   if(coachToolQueue){
@@ -28503,6 +28511,9 @@ function coachNearCopy(p, from, to) {
 const coachTurnWords = () => [...CHAT].reverse().filter(m => m.role === "user").slice(0, 3).map(m => String(m.content || "")).join(" ");
 // Returns the text the AI gets back, or null when the change should go ahead.
 function coachDesignGate(issues, target) {
+  // What they agreed on is exactly what changes: the design was already talked over, so only a part that can't be applied goes back.
+  if (coachCallRunning && coachCallRunning.consent !== "you_choose" && coachAgreed(coachCallRunning, coachCallRunning.agreed, coachTalk()))
+    issues = issues.filter(i => i.key.startsWith("left-") || i.key === "every-day" || i.key.startsWith("held-"));
   if (!issues.length || !cloudCoachUsable()) return null;
   const users = CHAT.filter(m => m.role === "user"), turn = `${users.length}|${String(users.at(-1)?.content || "").slice(0, 200)}`;
   if (coachDesignSeen.turn !== turn) coachDesignSeen = {turn, keys:new Set(), looks:new Map()};

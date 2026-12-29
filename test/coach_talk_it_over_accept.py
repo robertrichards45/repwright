@@ -12,6 +12,8 @@ BASE = os.environ.get("REPWRIGHT_TEST_URL", "http://127.0.0.1:3187").rstrip("/")
 def swap(to, agreed=None, day="tuesday", frm="Barbell bench press"):
     return call("plan_edit", scope="program", **({"agreed":agreed} if agreed else {}), days=[{"day":day,"mode":"update","items":[{"exercise":frm,"to":to}]}])
 
+def call_move(scope): return call("schedule", action="move_day", fromDay="tuesday", toDay="wednesday", scope=scope)
+
 async def main():
     async with async_playwright() as p:
         browser = await p.chromium.launch(executable_path=os.environ.get("REPWRIGHT_CHROMIUM"))
@@ -96,6 +98,15 @@ async def main():
         await expect(chat).to_contain_text("Saved and checked", timeout=15000); assert "Weighted dip" in await day(2); await expect(confirm).to_have_count(0)
         await fresh(); await ask("switch bench to dips every tuesday", [dict(swap("Weighted dip", "switch bench to dips"), consent="first_request")])
         await expect(confirm).to_have_count(1, timeout=15000); assert BENCH in await day(2)
+
+        # a new answer to a waiting review replaces it instead of hiding behind it
+        await fresh(); await ask("move tuesday to wednesday", [call_move("week")]); await expect(confirm).to_have_count(1, timeout=15000)
+        await ask("every week, yeah", [call_move("program")]); await page.wait_for_timeout(1500)
+        await expect(chat).to_contain_text("future weeks", timeout=15000); await expect(confirm).to_have_count(1)
+        # what they agreed on is saved as agreed: the trainer's check doesn't swap it for something else
+        await fresh(); await ask("add another press to tuesday", "Dumbbell bench press would be the one, if you want more pressing."); await expect(chat).to_contain_text("would be the one")
+        await ask("great, add it", [call("plan_edit", scope="program", consent="agreed", agreed="great, add it", days=[{"day":"tuesday","mode":"append","items":[{"exercise":"Dumbbell bench press","sets":3,"reps":"8","rest":90}]}])])
+        await expect(chat).to_contain_text("Saved and checked", timeout=15000); assert "Dumbbell bench press" in await day(2)
 
         # 6 while Tuesday's workout is running
         await fresh(); await page.clock.set_fixed_time(datetime(2026,12,22,17,tzinfo=timezone.utc)); await page.reload(); await expect(field).to_be_visible()

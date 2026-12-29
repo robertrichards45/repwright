@@ -90,6 +90,7 @@ async def main():
                     if "socket hang up" not in str(e): entry["status"] = 0; return await r.abort()
                     res = await send()  # a dropped keep-alive connection, before the server saw the request
                 entry["status"] = res.status
+                if res.status != 200: entry["error"] = (await res.text())[:200]
                 return await r.fulfill(response=res)
             return await (r.continue_() if req.method == "GET" else r.abort())
         await ctx.route("**/*", route); page = await ctx.new_page(); box, card = page.locator("#coachIn"), page.locator("[data-act=coachChangeConfirm]")
@@ -106,7 +107,7 @@ async def main():
                         await page.wait_for_timeout(1000); quiet = quiet + 1 if all("status" in c for c in calls) and not await page.locator("#chat .spin").count() else 0
                     after = await page.evaluate(first.SNAP); saved, review = after["programs"] != before["programs"], await card.count() > 0
                     if want != "any" and (saved != (want == "saved") or review and want in ("talk", "saved")): problems.append(f"after “{words}” wanted {want}, got {'saved' if saved else 'a review' if review else 'nothing saved'}")
-                    if any(c.get("status") != 200 for c in calls[n:]): problems.append("an AI request failed")
+                    if any(c.get("status") != 200 for c in calls[n:]): problems.append(f"an AI request failed {[c.get('status') for c in calls[n:]]} {[c.get('error') for c in calls[n:] if c.get('error')]}")
                 plan = {d: " | ".join(i["ex"].lower() for i in (first.day(after, d) or {}).get("items", [])) for d in range(7)}
                 problems += [f"day {d} has no {w}: {plan[d]}" for d, ws in has.items() for w in ws if w not in plan[d]] + [f"day {d} still has {w}" for d, ws in lacks.items() for w in ws if w in plan[d]]
                 chat = await page.evaluate(first.CHAT)
