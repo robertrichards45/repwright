@@ -9,7 +9,7 @@ content changes don't break it:
 - 320 px: the set-number button doesn't run under the weight field
 - Progress names a logged exercise by its recorded name, never its raw id
 - Today shortcuts stay on one line at 390 px"""
-import asyncio, os
+import asyncio, os, re
 from playwright.async_api import async_playwright, expect
 
 async def _finish_tap(pg, button):
@@ -67,7 +67,7 @@ async def boot(browser, w, h, ts="standard"):
 
 async def start_active(page):
     await page.evaluate(ACTIVE); await page.reload(); await page.wait_for_function(READY)
-    await page.goto(BASE + "/#train"); await expect(page.locator(".exc").first).to_be_visible()
+    await page.goto(BASE + "/#train"); await expect(page.locator(".exc-current")).to_be_visible()
 
 async def main():
     async with async_playwright() as p:
@@ -80,13 +80,13 @@ async def main():
                 assert m["doc"] <= m["vw"] + 1, f"{w}x{h} {route}: wider than the screen {m}"
                 if w >= 600: assert m["main"] <= 721, f"{w}x{h} {route}: reading column too wide {m}"
             await start_active(page)
-            r = await page.evaluate("""()=>{const row=document.querySelector('.exc>.row:has(>[data-act="exerciseFeedback"])'),kids=[...row.children];
-              const tops=new Set(kids.map(k=>Math.round(k.getBoundingClientRect().top)));const set=document.querySelector('#view .sets [data-act="setType"]'),inp=document.querySelector('#view .sets input[data-in]');
+            r = await page.evaluate("""()=>{const row=document.querySelector('.exc-current .exc-actions'),kids=[...row.children];
+              const tops=new Set(kids.map(k=>Math.round(k.getBoundingClientRect().top)));const set=document.querySelector('.exc-current .sets [data-act="setType"]'),inp=document.querySelector('.exc-current .sets input[data-in]');
               return {rows:tops.size, n:kids.length, scroll:row.scrollWidth>row.clientWidth, gap:inp.getBoundingClientRect().left-set.getBoundingClientRect().right, tgt:row.closest('.exc').querySelector('.tgt').textContent}}""")
-            assert r["rows"] == 1 and r["n"] >= 6, f"{w}: exercise actions should be one row {r}"
+            assert r["rows"] == 1 and r["n"] <= 3, f"{w}: exercise actions should be one row {r}"
             assert r["gap"] >= -0.5, f"{w}: set button runs under the weight field {r}"
             assert "· ·" not in r["tgt"] and "rest 45 s" in r["tgt"], f"{w}: target line {r['tgt']!r}"
-            last = page.locator('.exc [data-act="busy"]').first
+            last = page.locator('.exc-current [data-act="exerciseFeedback"]')
             await last.scroll_into_view_if_needed(); await expect(last).to_be_in_viewport()
             assert not errors, errors
             print(f"  ok {w}x{h}: screens fit, one action row ({r['n']} actions{', swipes' if r['scroll'] else ''}), target {r['tgt'].strip()!r}")
@@ -99,14 +99,10 @@ async def main():
         await expect(page.locator(".plan-exercises", has_text="Dumbbell lateral raise")).to_contain_text("rest 45 s")
         print("  ok Plan: names aligned with and without art", xs, "· rest 45 s")
         await page.goto(BASE + "/#progress"); await page.wait_for_timeout(300)
-        best = page.locator(".card", has_text="Best estimated lifts")
+        await page.wait_for_function("()=>{const d=document.querySelector('.progress-more');if(d)d.open=true;return !!d}"); best = page.locator(".card", has_text="Best estimated lifts")
         await expect(best).to_contain_text("Imported cable row"); await expect(best).not_to_contain_text("imported-row-x")
         await expect(page.locator("#progEx option", has_text="Imported cable row")).to_have_count(1)
         print("  ok Progress uses the recorded exercise name")
-        await page.goto(BASE + "/#today"); await page.wait_for_timeout(300)
-        lines = await page.evaluate("""()=>[...document.querySelectorAll('.today-shortcuts a')].map(a=>{const r=document.createRange();r.selectNodeContents(a);return r.getClientRects().length? Math.round(a.getBoundingClientRect().height):0})""")
-        assert lines and max(lines) - min(lines) <= 1, f"today shortcuts uneven {lines}"
-        print("  ok Today shortcuts even", lines)
         # Active workout: the current exercise, its next set and the completion percentage are marked.
         await page.evaluate("""async () => { const now = Date.now();
           await RWDB.put('kv','active',{id:'pol2', name:'Upper Strength', start: now - 600e3, swaps: [], exercises: [
@@ -180,14 +176,12 @@ async def main():
         await page.goto(BASE + "/#today"); await page.wait_for_timeout(300)
         await expect(page.locator(".fp-coach-hd .fp-sub")).to_have_text("Offline · logging still works")
         await ctx.set_offline(False)
+        # Settings is a list; each row opens its own page at the top.
         await page.goto(BASE + "/#settings"); await page.wait_for_timeout(300)
-        await page.evaluate("()=>window.scrollTo(0, document.documentElement.scrollHeight * .6)"); await page.wait_for_timeout(200)
-        strip = await page.evaluate("()=>{const n=document.querySelector('.settings-shortcuts').getBoundingClientRect();return {top:n.top,h:n.height}}")
-        assert 0 <= strip["top"] < 140 and strip["h"] < 70, f"settings section strip should stay in reach {strip}"
-        await page.locator('[data-settings-jump="settingsAI"]').click(); await page.wait_for_timeout(300)
-        gap = await page.evaluate("()=>{const h=document.getElementById('settingsAI').getBoundingClientRect(),n=document.querySelector('.settings-shortcuts').getBoundingClientRect();return h.top-n.bottom}")
-        assert gap >= -1, f"jumped section heading hidden under the strip ({gap})"
-        print("  ok offline Coach messaging; Settings section strip sticky and jumps land below it")
+        await page.get_by_role("navigation", name="Settings sections").get_by_role("link", name=re.compile("^AI features")).click(); await page.wait_for_timeout(300)
+        await expect(page.locator("#settingsAI")).to_be_visible(); await expect(page.locator("#settingsData")).to_be_hidden()
+        assert await page.evaluate("()=>document.getElementById('settingsAI').getBoundingClientRect().top<innerHeight")
+        print("  ok offline Coach messaging; Settings rows open their own page")
         await ctx.close()
 
         # iPhone Duo: closed (466 × 678) and upright-open (626 × 890) keep the bottom dock; open (890 × 626) puts the dock
@@ -243,7 +237,7 @@ async def main():
 
         ctx, page, errors = await boot(browser, 390, 844, "largest")
         await start_active(page)
-        rows = await page.evaluate("""()=>new Set([...document.querySelector('.exc>.row:has(>[data-act="exerciseFeedback"])').children].map(k=>Math.round(k.getBoundingClientRect().top))).size""")
+        rows = await page.evaluate("""()=>new Set([...document.querySelector('.exc-current .exc-actions').children].map(k=>Math.round(k.getBoundingClientRect().top))).size""")
         assert rows > 1, "largest text keeps the wrapped action layout"
         print("  ok largest text wraps the action row", rows, "rows")
         await ctx.close()

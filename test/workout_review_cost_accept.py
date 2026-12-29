@@ -279,7 +279,7 @@ async def main():
             return await request.continue_()
         await ctx.route("**/*",route)
         page=await ctx.new_page()
-        await page.goto(BASE+"/#settings")
+        await page.goto(BASE+"/#settings/all")
         await page.get_by_label("Allow AI features to send the needed data to OpenAI").check()
         auto=page.get_by_label("Automatically request AI workout reviews")
         await expect(auto).to_be_checked()
@@ -320,7 +320,7 @@ async def main():
         response_summary="A completed bench press set was recorded."
         workout_id="fixture-private-review"
         private_note="Private only: my unshared workout reflection"
-        await page.goto(BASE+"/#settings")
+        await page.goto(BASE+"/#settings/all")
         await auto.check()
         await expect(auto).to_be_checked()
         await page.evaluate("""async id=>{
@@ -357,7 +357,7 @@ async def main():
         # after publishing and reloading, never a retry caused by reflection.
         assert len(events)==2,events
         assert all(private_note not in str(event) and "overallFeedback" not in str(event) for event in events),events
-        await page.goto(BASE+"/#settings")
+        await page.goto(BASE+"/#settings/all")
         await expect(auto).to_be_checked()
         # A normal Coach query is answered from logged evidence even when a
         # cloud provider is available and consent is enabled.
@@ -366,7 +366,7 @@ async def main():
         await local_ctx.route("**/*",route)
         local=await local_ctx.new_page()
         local.set_default_timeout(8000)
-        await local.goto(BASE+"/#settings")
+        await local.goto(BASE+"/#settings/all")
         await local.get_by_label("Allow AI features to send the needed data to OpenAI").check()
         await local.get_by_label("Automatically request AI workout reviews").uncheck()
         marker="Unshared whole-workout reflection fixture"

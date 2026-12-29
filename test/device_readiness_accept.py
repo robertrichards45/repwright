@@ -258,7 +258,7 @@ async def bounded_wake_observation(browser):
     await page.clock.run_for(1200)
     await expect(dialog).to_have_count(0)
     _,fresh=await start()
-    await page.evaluate("()=>location.hash='settings'")
+    await page.evaluate("()=>location.hash='#settings/all'")
     await matched(fresh)
     await page.clock.run_for(1200)
     await expect(dialog).to_have_count(0)

@@ -5,7 +5,7 @@ BASE = os.environ.get("REPWRIGHT_TEST_URL", "http://127.0.0.1:3187").rstrip("/")
 CHROMIUM = os.environ.get("REPWRIGHT_CHROMIUM")
 
 async def manual(page, **v):
-    await page.locator("[data-act=manualFood]").first.click()
+    await page.wait_for_function("()=>{const d=document.querySelector('.fuel-more');if(d)d.open=true;return !!d}"); await page.locator("[data-act=manualFood]").first.click()
     for k, val in v.items():
         await page.locator(f"#mf_{k}").fill(val)
     await page.locator("[data-act=saveManual]").click()
@@ -70,7 +70,7 @@ async def direct_train_typed_portion(browser):
     before=await read()
     async def open_panel():
         if not await launch.is_visible():
-            await page.locator("summary").get_by_text("Workout audio",exact=True).click()
+            await page.wait_for_function("()=>{const d=document.querySelector('.train-more');if(d)d.open=true;return !!d}")
         await launch.click()
         await expect(direct).to_be_visible()
     async def type_in_panel(text):
@@ -367,7 +367,7 @@ async def jump_to_saved_diary_date(browser):
     }""")
     await page.reload()
     journal=page.get_by_role("region",name="Daily log")
-    choose=page.get_by_role("button",name="Choose journal date",exact=True)
+    await page.wait_for_function("()=>{const d=document.querySelector('.fuel-more');if(d)d.open=true;return !!d}"); choose=page.get_by_role("button",name="Choose journal date",exact=True)
     await expect(journal).to_contain_text("December dinner")
     before=await page.evaluate("()=>RWDB.all('meals')")
     await expect(choose).to_be_visible(timeout=3000)
@@ -418,9 +418,9 @@ async def save_reusable_meal_from_exact_diary(browser):
       await RWDB.put('meals',day,[{id:'appeared',name:'Turkey wrap',cal:200},{id:'other',name:'Apple',cal:80}]);
     }""",day)
     await page.reload()
-    open_saved=page.get_by_role("button",name="Saved meals",exact=True)
+    await page.wait_for_function("()=>{const d=document.querySelector('.fuel-more');if(d)d.open=true;return !!d}"); open_saved=page.get_by_role("button",name="Saved meals",exact=True)
     dialog=page.get_by_role("dialog",name="Saved meals")
-    await open_saved.click()
+    await page.wait_for_function("()=>{const d=document.querySelector('.fuel-more');if(d)d.open=true;return !!d}"); await open_saved.click()
     await expect(dialog.get_by_label("Turkey wrap")).to_be_checked()
     await dialog.get_by_label("Apple").uncheck()
     await dialog.get_by_label("New meal name").fill("Lunch")
@@ -433,7 +433,7 @@ async def save_reusable_meal_from_exact_diary(browser):
     await expect(page.locator(".toast")).to_contain_text("The diary changed",timeout=3500)
     assert (await page.evaluate("()=>RWDB.get('kv','state')"))["savedMeals"]==[]
     await page.reload()
-    await open_saved.click()
+    await page.wait_for_function("()=>{const d=document.querySelector('.fuel-more');if(d)d.open=true;return !!d}"); await open_saved.click()
     await expect(dialog.get_by_label("Soup")).to_be_checked()
     await dialog.get_by_label("Apple").uncheck()
     await dialog.get_by_label("New meal name").fill("Lunch")
@@ -446,7 +446,7 @@ async def save_reusable_meal_from_exact_diary(browser):
     await expect(page.locator(".toast")).to_contain_text("Saved meals changed")
     assert [row["id"] for row in (await page.evaluate("()=>RWDB.get('kv','state')"))["savedMeals"]]==["peer-preset"]
     await page.reload()
-    await open_saved.click()
+    await page.wait_for_function("()=>{const d=document.querySelector('.fuel-more');if(d)d.open=true;return !!d}"); await open_saved.click()
     await dialog.get_by_label("Apple").uncheck()
     await dialog.get_by_label("New meal name").fill("Lunch")
     before=await page.evaluate("d=>RWDB.get('meals',d)",day)
@@ -522,7 +522,7 @@ async def protect_reviewed_meal_outline(browser):
     assert saved["mealOutline"]!=pair[0] and saved["mealOutlineTimes"]["slots"][:2]==["22:00","02:00"]
     # A fresh intentional review in the same sheet may replace its own previous save.
     await page.get_by_label("Meal 1 time").fill("21:45")
-    await page.get_by_role("button",name="Build offline",exact=True).click()
+    await page.wait_for_function("()=>{const d=document.querySelector('#rwBuildCustomize');if(d)d.open=true;return !!d}"); await page.locator(".builder-build [data-premium=buildRules]").first.click()
     await page.get_by_role("button",name="Save this meal outline",exact=True).click()
     await expect(page.get_by_role("button",name="Saved on this device",exact=True)).to_be_disabled()
     await page.reload()
@@ -905,7 +905,7 @@ async def main():
         # their real rest countdown, without leaving Guided Coach.
         original_chat=await coach.evaluate("()=>RWDB.get('kv','chat')")
         await coach.goto(BASE+"/#train")
-        await coach.get_by_role("button",name="Guided Coach",exact=True).click()
+        await coach.wait_for_function("()=>{const d=document.querySelector('.train-more');if(d)d.open=true;return !!d}"); await coach.get_by_role("button",name="Guided Coach options",exact=True).click()
         await coach.locator("#guideSpoken").uncheck()
         await coach.locator("#guideEffort").uncheck()
         await coach.locator("#guideStart").click()
@@ -999,7 +999,7 @@ async def main():
         """)
         await coach.goto(BASE+"/#train")
         await coach.reload()
-        await coach.get_by_role("button",name="Guided Coach",exact=True).click()
+        await coach.wait_for_function("()=>{const d=document.querySelector('.train-more');if(d)d.open=true;return !!d}"); await coach.get_by_role("button",name="Guided Coach options",exact=True).click()
         await coach.locator("#guideSpoken").check()
         await coach.locator("#guideEffort").uncheck()
         await coach.locator("#guideStart").click()

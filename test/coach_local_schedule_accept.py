@@ -64,7 +64,7 @@ async def local_profile_context(browser, mode="configured"):
     assert not any(secret in chat for secret in ("Alpha-413","Beta-547","Secret private","PRIVATE-GYM-ID","Private named gym"))
     if mode=="guided":
         await page.goto(BASE+"/#train")
-        await page.get_by_role("button",name="Guided Coach",exact=True).click()
+        await page.wait_for_function("()=>{const d=document.querySelector('.train-more');if(d)d.open=true;return !!d}"); await page.get_by_role("button",name="Guided Coach options",exact=True).click()
         await page.get_by_label("Speak workout cues",exact=True).check()
         await page.get_by_role("button",name="Start guided workout",exact=True).click()
         await page.get_by_role("button",name="Type check-in",exact=True).click()
@@ -206,7 +206,7 @@ async def local_physical_profile(browser, mode="configured"):
             await dialog.get_by_role("button",name="Done").click()
     if mode in ("guided","guided-replaced"):
         await page.goto(BASE+"/#train")
-        await page.get_by_role("button",name="Guided Coach",exact=True).click()
+        await page.wait_for_function("()=>{const d=document.querySelector('.train-more');if(d)d.open=true;return !!d}"); await page.get_by_role("button",name="Guided Coach options",exact=True).click()
         await page.get_by_label("Speak workout cues",exact=True).check()
         await page.get_by_role("button",name="Start guided workout",exact=True).click()
         await page.evaluate("()=>dispatchEvent(new Event('rw-guided-wake'))")
@@ -342,7 +342,7 @@ async def next_saved_movement_readback(browser):
 
     await seed("initial")
     await page.goto(BASE+"/#train")
-    await page.get_by_role("button",name="Guided Coach",exact=True).click()
+    await page.wait_for_function("()=>{const d=document.querySelector('.train-more');if(d)d.open=true;return !!d}"); await page.get_by_role("button",name="Guided Coach options",exact=True).click()
     await page.locator("#guideSpoken").uncheck()
     await page.locator("#guideEffort").uncheck()
     await page.locator("#guideStart").click()
@@ -369,7 +369,7 @@ async def next_saved_movement_readback(browser):
     await page.goto(BASE+"/#coach")
     await seed("later-after-split")
     await page.goto(BASE+"/#train")
-    await page.get_by_role("button",name="Guided Coach",exact=True).click()
+    await page.wait_for_function("()=>{const d=document.querySelector('.train-more');if(d)d.open=true;return !!d}"); await page.get_by_role("button",name="Guided Coach options",exact=True).click()
     await page.locator("#guideSpoken").uncheck()
     await page.locator("#guideEffort").uncheck()
     await page.locator("#guideStart").click()
@@ -392,7 +392,7 @@ async def next_saved_movement_readback(browser):
     await page.goto(BASE+"/#coach")
     await seed("later-after-split-interval")
     await page.goto(BASE+"/#train")
-    await page.get_by_role("button",name="Guided Coach",exact=True).click()
+    await page.wait_for_function("()=>{const d=document.querySelector('.train-more');if(d)d.open=true;return !!d}"); await page.get_by_role("button",name="Guided Coach options",exact=True).click()
     await page.locator("#guideSpoken").uncheck()
     await page.locator("#guideEffort").uncheck()
     await page.locator("#guideStart").click()
@@ -599,7 +599,7 @@ async def resume_saved_workout_readback(browser):
         await page.reload()
         await expect(page.locator("#timer")).to_be_visible()
     prefs=lambda:page.evaluate("async()=>(await RWDB.get('kv','state')).settings")
-    start_guided=page.get_by_role("button",name="Guided Coach",exact=True)
+    start_guided=page.get_by_role("button",name="Guided Coach options",exact=True)
     resume_guided=page.get_by_role("button",name="Resume Guided Coach",exact=True)
     end_guided=page.get_by_role("button",name="End guidance",exact=True)
     async def deliberately_start():
@@ -721,7 +721,7 @@ async def wake_after_reopening_manual_guidance(browser, invalid=None, *, keep_op
           target:{sets:2,reps:'8',rest:60},sets:[{id:'bench-a',t:'n',done:false},{id:'bench-b',t:'n',done:false}]}]});
     }""",spoken)
     await page.reload()
-    await page.get_by_role("button",name="Guided Coach",exact=True).click()
+    await page.wait_for_function("()=>{const d=document.querySelector('.train-more');if(d)d.open=true;return !!d}"); await page.get_by_role("button",name="Guided Coach options",exact=True).click()
     await page.locator("#guideSpoken").set_checked(spoken)
     if keep_open and spoken:
         preferred=page.get_by_role("checkbox",name="Use Hey Coach for lifting set check-ins",exact=True)
@@ -1042,7 +1042,7 @@ async def main():
         }""")
         await page.reload()
         await ask("Next scheduled workout", "Your program is paused")
-        await page.goto(BASE+"/#settings")
+        await page.goto(BASE+"/#settings/all")
         await page.get_by_label("Allow AI features to send the needed data to OpenAI").check()
         await page.goto(BASE+"/#coach")
         # Old saves marked only the assistant. Both turns must remain on this device.

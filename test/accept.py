@@ -63,7 +63,7 @@ async def main():
         # Use the first exercise that has an equipment-compatible equivalent; the app correctly offers none for some.
         idx=None
         for i in range(1, await page.evaluate("() => window.__rw.state.ACTIVE.exercises.length")):
-            await page.locator("[data-act=busy]").nth(i).click(); await page.wait_for_timeout(200)
+            await page.evaluate("async()=>{document.querySelectorAll('.train-more,.phase-fold').forEach(d=>d.open=true);for(let i=0;i<40;i++){const b=document.querySelector('.exc-fold[aria-expanded=false]');if(!b)break;b.click();await new Promise(r=>setTimeout(r,30));}}"); await page.locator("[data-act=exMenu]").nth(i).click(); await page.locator("#sheet [data-act=busy]").click(); await page.wait_for_timeout(200)
             await page.click("[data-act=busySwap]"); await page.wait_for_timeout(300)
             if await page.locator("#pickList [data-pick]").count(): idx=i; break
             await page.evaluate("()=>document.getElementById('sheet')?.remove()")
@@ -96,6 +96,7 @@ async def main():
         ok("Legs A" in h, "session in history")
         await page.goto(URL+"#progress"); await page.wait_for_timeout(500); await page.screenshot(path="/tmp/s6_progress.png", full_page=True)
         pr=await page.inner_text("main"); ok("Leg press" in pr, "session in progress views (records/trend)")
+        await page.goto(URL+"#settings/data"); await page.wait_for_timeout(400)
         async with page.expect_download() as dl: await page.click("[data-act=exportCsv]")
         d=await dl.value; path=await d.path(); csv=open(path).read()
         ok("Leg press" in csv and name1 in csv and "450" in csv, "export CSV contains the session")

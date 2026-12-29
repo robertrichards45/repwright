@@ -100,7 +100,7 @@ async def strength_trend_evidence(browser):
         await expect(pg.locator("#exFig")).to_contain_text("at least 2 sessions")
         await mode.select_option("each")
         await expect(pg.locator("#exFig circle")).to_have_count(2)
-        bests=pg.locator(".card").filter(has=pg.get_by_role("heading",name="Best estimated lifts",exact=True))
+        await pg.wait_for_function("()=>{const d=document.querySelector('.progress-more');if(d)d.open=true;return !!d}"); bests=pg.locator(".card").filter(has=pg.get_by_role("heading",name="Best estimated lifts",exact=True))
         await expect(bests.locator("a")).to_have_count(2)
         await expect(bests.get_by_role("link").filter(has_text="per dumbbell")).to_have_attribute("href","#session/each-second")
         await expect(bests.get_by_role("link").filter(has_text="total")).to_have_attribute("href","#session/total")
@@ -139,7 +139,7 @@ async def progress_uses_entered_calendar_day(browser):
         await pg.reload()
         await expect(pg.locator("#strengthTrendLatest")).to_contain_text("135 lb")
         await expect(pg.locator("#exFig circle")).to_have_count(2)
-        best=pg.locator(".card").filter(has=pg.get_by_role("heading",name="Best estimated lifts",exact=True)).get_by_role("link")
+        await pg.wait_for_function("()=>{const d=document.querySelector('.progress-more');if(d)d.open=true;return !!d}"); best=pg.locator(".card").filter(has=pg.get_by_role("heading",name="Best estimated lifts",exact=True)).get_by_role("link")
         await expect(best).to_have_attribute("href","#session/known-day")
         await best.click()
         await expect(pg.get_by_role("heading",name="known-day",exact=True)).to_be_visible()
@@ -246,7 +246,7 @@ async def progress_milestones_show_verified_dates(browser):
         await expect(totals.filter(has_text="This month")).to_have_text(re.compile(r"3\s*This month"))
         await expect(totals.filter(has_text="Records set")).to_have_text(re.compile(r"3\s*Records set"))
         await expect(page.locator("#consFig .bv").last).to_have_attribute("title",re.compile(r": 3 workouts$"))
-        milestones=page.get_by_role("region",name="Milestones")
+        await page.wait_for_function("()=>{const d=document.querySelector('.progress-more');if(d)d.open=true;return !!d}"); milestones=page.get_by_role("region",name="Milestones")
         await expect(milestones.locator(".li b")).to_have_text(["Latest record","Timed record","Earlier record"])
         for name,date in [("Latest record","Dec 10"),("Timed record","Dec 9"),("Earlier record","Dec 7")]:
             await expect(milestones.locator(".li").filter(has_text=name)).to_contain_text(date)
@@ -277,7 +277,7 @@ async def main():
               sets:[{id:'a',t:'n',w:'135',u:'lb',r:'8',done:true},{id:'b',t:'n',w:'135',u:'lb',r:'8',done:true}]},
              {uid:'c',exId:'barbell-curl',name:'Barbell curl',kind:'strength',target:{sets:1,reps:'10'},sets:[{id:'c1',t:'n',w:'60',u:'lb',r:'10',done:true}]}]}); }""")
         await page.reload(); await page.wait_for_timeout(500)
-        await page.goto(BASE + "/#settings"); await page.wait_for_timeout(300)
+        await page.goto(BASE + "/#settings/all"); await page.wait_for_timeout(300)
         await page.get_by_label("Say new records out loud when I finish").check(); await page.wait_for_timeout(300)
         await page.goto(BASE + "/#today"); await page.wait_for_timeout(300)
         await page.get_by_role("button", name="Start blank workout", exact=True).click()
@@ -304,7 +304,7 @@ async def main():
         # Milestones on Progress, and sharing one record carries only the exercise and numbers.
         await page.evaluate("() => document.getElementById('sheet')?.remove()")
         await page.goto(BASE + "/#progress"); await page.wait_for_timeout(400)
-        card = await page.locator("section[aria-labelledby=msHd]").inner_text()
+        await page.locator(".progress-more>summary").click(); card = await page.locator("section[aria-labelledby=msHd]").inner_text()
         assert "Active in 2 of the last 8 weeks" in card and "Rest days never count against you" in card and "This week: 1 workout," in card, card
         assert "Heaviest yet: 140 lb × 5" in card and "2 records this month" in card, card
         await page.locator("[data-act=shareRecord]").first.click(); await page.wait_for_timeout(300)
@@ -315,7 +315,7 @@ async def main():
         await page.evaluate("() => document.getElementById('sheet')?.remove()")
         # Quiet overrides this otherwise-enabled automatic spoken celebration,
         # but must still save the result and show the same evidence.
-        await page.goto(BASE+"/#settings")
+        await page.goto(BASE+"/#settings/all")
         await page.get_by_role("radiogroup",name="Coach mode").get_by_role("radio",name="Quiet",exact=True).click()
         await page.wait_for_function("async()=> (await RWDB.get('kv','state'))?.settings.guideQuiet===true")
         assert await page.get_by_label("Say new records out loud when I finish").is_checked()

@@ -137,7 +137,7 @@ async def main():
         await page.get_by_label("Maximum load (lb)",exact=True).fill("")
         await page.get_by_role("button",name="Save equipment limit",exact=True).click()
         await expect(target).to_be_visible()
-        await page.get_by_role("button",name="Guided Coach",exact=True).click()
+        await page.wait_for_function("()=>{const d=document.querySelector('.train-more');if(d)d.open=true;return !!d}"); await page.get_by_role("button",name="Guided Coach options",exact=True).click()
         await page.get_by_role("button",name="Start guided workout",exact=True).click()
         await page.get_by_role("button",name="Type check-in",exact=True).click()
         await page.locator("#guideInput").fill("This machine maxes out at two hundred fifty pounds")

@@ -87,7 +87,7 @@ async def main():
         await expect(page.get_by_role("button", name="Adjust today")).to_be_visible()
         assert not (await state()).get("equipmentToday")
         assert await page.evaluate("()=>JSON.stringify(window.__rw.state.S.profile.equipment)") == prefs
-        await page.get_by_role("button", name="Guided Coach", exact=True).click()
+        await page.wait_for_function("()=>{const d=document.querySelector('.train-more');if(d)d.open=true;return !!d}"); await page.get_by_role("button",name="Guided Coach options",exact=True).click()
         await page.locator("#guideSpoken").uncheck()
         await page.locator("#guideStart").click()
         status = page.locator("#guidedStatus")

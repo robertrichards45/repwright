@@ -87,7 +87,7 @@ async def phone(browser, errors):
     return page
 
 async def restore(page, path, expect_checked):
-    await page.goto(BASE + "/#settings"); await page.wait_for_function("() => !!document.querySelector('#restore')?.onchange")
+    await page.goto(BASE + "/#settings/all"); await page.wait_for_function("() => !!document.querySelector('#restore')?.onchange")
     await page.locator("#restore").set_input_files(path)
     await expect(page.locator("#restoreConfirm")).to_be_visible()
     preview = await page.locator("[aria-label='Backup restore counts']").inner_text()
@@ -105,7 +105,7 @@ async def main():
         await old.evaluate(SEED); await old.reload(); await old.wait_for_function("()=>!!window.__rw?.state.S")
         before = await old.evaluate(SNAP)
         check(len(before["sessions"]) == 120 and len(before["meals"]) == 60 and len(before["programs"]) >= 2, "populated account: 120 workouts, 60 meal days, plans")
-        await old.goto(BASE + "/#settings"); await old.wait_for_selector("[data-act=backup]")
+        await old.goto(BASE + "/#settings/all"); await old.wait_for_selector("[data-act=backup]")
         async with old.expect_download() as dl:
             await old.locator("[data-act=backup]").first.click()
         path = await (await dl.value).path()
@@ -173,7 +173,7 @@ async def main():
           await RWDB.put('meals',old,[legacy]);
         }""",{"d":day,"old":legacy_day,"local":local_entry,"legacy":legacy_entry})
         await overlap.reload()
-        await overlap.goto(BASE+"/#settings")
+        await overlap.goto(BASE+"/#settings/all")
         merge=overlap.get_by_role("checkbox",name="Add 1 new entry to existing meal log days")
         # A newer UI paired with an already-cached older database script must not
         # offer a merge the older writer would silently ignore.

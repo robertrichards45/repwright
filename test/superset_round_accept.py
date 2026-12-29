@@ -169,7 +169,7 @@ async def spoken(browser, mode):
         ]})]);
     }""",mode)
     await page.reload()
-    await page.get_by_role("button",name="Guided Coach",exact=True).click()
+    await page.wait_for_function("()=>{const d=document.querySelector('.train-more');if(d)d.open=true;return !!d}"); await page.get_by_role("button",name="Guided Coach options",exact=True).click()
     await page.get_by_label("Speak workout cues",exact=True).check()
     await page.get_by_label("Listen briefly after Coach asks for confirmation",exact=True).check()
     await page.get_by_label("Ask how each completed exercise felt",exact=True).uncheck()

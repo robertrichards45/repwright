@@ -94,7 +94,7 @@ async def main():
         await page.locator("#b_waist").fill("42"); await save(page)
         assert (await state(page))["body"][0]["waist"]==42
         await ctx.set_offline(False)
-        await page.goto(BASE+"/#settings")
+        await page.goto(BASE+"/#settings/all")
         async with page.expect_download() as dl:
             await page.locator("[data-act=backup]").first.click()
         path=await (await dl.value).path()
@@ -103,14 +103,14 @@ async def main():
         fresh=await browser.new_context(viewport={"width":390,"height":844})
         await fresh.route("**/*",lambda r:r.continue_() if r.request.url.startswith(BASE+"/") else r.abort())
         restored=await fresh.new_page();restored.on("pageerror",lambda e:errors.append(str(e)))
-        await restored.goto(BASE+"/#settings")
+        await restored.goto(BASE+"/#settings/all")
         await restored.locator("#restore").set_input_files(path)
         await restored.locator("#restoreConfirm").click()
         await expect(restored.locator(".toast")).to_contain_text("Backup restored")
         assert (await state(restored))["body"]==backup["state"]["body"]
         # Restoring again with a conflicting local weight keeps the local measurement.
         await restored.goto(BASE+"/#body");await restored.locator("#b_weight").fill("206");await restored.locator("#bodyWeightMethod").select_option("scale");await save(restored)
-        await restored.goto(BASE+"/#settings");await restored.locator("#restore").set_input_files(path);await restored.locator("#restoreConfirm").click()
+        await restored.goto(BASE+"/#settings/all");await restored.locator("#restore").set_input_files(path);await restored.locator("#restoreConfirm").click()
         await expect(restored.locator(".toast")).to_contain_text("conflicting measurement fields")
         assert (await state(restored))["body"][0]["weight"]==206
         # Optional measurements have their own comparisons, using only like methods.

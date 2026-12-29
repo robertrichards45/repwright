@@ -70,7 +70,7 @@ async def active_round(browser, automatic, paused=False):
           sets:['round'],index:0,phase:'work',end:now+20000}});
     }""",automatic)
     await page.reload();await page.wait_for_function("()=>window.__brLaunch?.isReady()&&!!window.__rw?.state.ACTIVE")
-    await page.get_by_role("button",name="Guided Coach",exact=True).click()
+    await page.wait_for_function("()=>{const d=document.querySelector('.train-more');if(d)d.open=true;return !!d}"); await page.get_by_role("button",name="Guided Coach options",exact=True).click()
     await page.get_by_label("Ask for my heart rate during cardio",exact=True).check()
     await page.locator("#guideStart").click()
     if paused:

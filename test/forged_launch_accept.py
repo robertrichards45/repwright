@@ -98,7 +98,7 @@ async def main():
         # As soon as the keyboard focuses the app underneath, the splash goes away.
         await page.get_by_role("button",name="Start blank workout",exact=True).focus()
         assert await page.locator(".br-launch").count() == 0
-        await page.evaluate("location.hash='settings'")
+        await page.evaluate("location.hash='#settings/all'")
         await expect(page.locator("#launchSoundSetting")).to_have_count(0)
         await quiet.close()
 

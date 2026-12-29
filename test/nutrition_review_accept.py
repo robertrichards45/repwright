@@ -598,7 +598,7 @@ async def guided_rest_shortcut_portion(browser,mode):
       RWDB.get('kv','active'),RWDB.get('kv','chat')])""",today)
     before=await read()
 
-    await page.get_by_role("button",name="Guided Coach",exact=True).click()
+    await page.wait_for_function("()=>{const d=document.querySelector('.train-more');if(d)d.open=true;return !!d}"); await page.get_by_role("button",name="Guided Coach options",exact=True).click()
     await page.locator("#guideSpoken").check()
     await page.locator("#guideEffort").uncheck()
     if mode=="optout":

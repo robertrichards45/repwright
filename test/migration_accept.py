@@ -82,7 +82,7 @@ async def main():
           await RWDB.put("kv","workoutReminderPresets",presets);
         }""")
         # Backup round trip into a fresh install.
-        await page.goto(BASE + "/#settings"); await page.wait_for_timeout(400)
+        await page.goto(BASE + "/#settings/all"); await page.wait_for_timeout(400)
         async with page.expect_download() as dl:
             await page.locator("[data-act=backup]").first.click()
         path = await (await dl.value).path()
@@ -101,7 +101,7 @@ async def main():
         await fresh.route("**/*", lambda r: r.continue_() if r.request.url.startswith(BASE + "/") else r.abort())
         p2 = await fresh.new_page(); p2.set_default_timeout(8000)
         p2.on("pageerror", lambda e: errors.append(str(e)))
-        await p2.goto(BASE + "/#settings"); await p2.wait_for_timeout(500)
+        await p2.goto(BASE + "/#settings/all"); await p2.wait_for_timeout(500)
         damaged=json.loads(json.dumps(backup))
         damaged["sessions"][0]["name"]="Damaged copy"
         await p2.locator("#restore").set_input_files({
@@ -147,7 +147,7 @@ async def main():
         assert restored["meals"] == after["meals"]
         assert restored["state"]["settings"]["units"] == "kg" and restored["state"]["profile"]["firstName"] == "Sam"
         # Restoring twice adds nothing (records with the same ID stay).
-        await p2.goto(BASE + "/#settings"); await p2.wait_for_timeout(300)
+        await p2.goto(BASE + "/#settings/all"); await p2.wait_for_timeout(300)
         await p2.locator("#restore").set_input_files(path)
         await expect(p2.get_by_role("list",name="Backup restore counts")).to_contain_text("Workouts: 0 to add · 2 already here")
         await p2.locator("#restoreConfirm").click(); await p2.wait_for_timeout(600)
@@ -192,7 +192,7 @@ async def main():
         await p2.locator("#restore").set_input_files(data)
         await expect(p2.locator("#restoreConfirm")).to_be_visible()
         tab=await fresh.new_page()
-        await tab.goto(BASE+"/#settings")
+        await tab.goto(BASE+"/#settings/all")
         await tab.evaluate("""()=>RWDB.put('sessions','race-guard',{
           id:'race-guard',name:'Newer local workout',start:3000,exercises:[]})""")
         await p2.locator("#restoreConfirm").click()

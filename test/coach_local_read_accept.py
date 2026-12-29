@@ -83,7 +83,7 @@ async def next_set_load_readback(browser, mode):
     assert await state()==before
     if mode in ("entered","metric-each","warmup","near-rest"):
         await page.goto(BASE+"/#train")
-        await page.get_by_role("button",name="Guided Coach",exact=True).click()
+        await page.wait_for_function("()=>{const d=document.querySelector('.train-more');if(d)d.open=true;return !!d}"); await page.get_by_role("button",name="Guided Coach options",exact=True).click()
         await page.get_by_label("Speak workout cues",exact=True).check()
         await page.get_by_role("button",name="Start guided workout",exact=True).click()
         await page.evaluate("()=>{loadSpeech.length=0;dispatchEvent(new Event('rw-guided-wake'))}")
@@ -177,7 +177,7 @@ async def next_set_prescription_readback(browser,mode="individual"):
     assert await state()==before
     if mode in ("voice","near-rest","bad") or mode in rest_cases:
         await page.goto(BASE+"/#train")
-        await page.get_by_role("button",name="Guided Coach",exact=True).click()
+        await page.wait_for_function("()=>{const d=document.querySelector('.train-more');if(d)d.open=true;return !!d}"); await page.get_by_role("button",name="Guided Coach options",exact=True).click()
         await page.get_by_label("Speak workout cues",exact=True).check()
         await page.get_by_role("button",name="Start guided workout",exact=True).click()
         await page.evaluate("()=>{targetSpeech.length=0;dispatchEvent(new Event('rw-guided-wake'))}")
@@ -275,7 +275,7 @@ async def current_lift_sets_readback(browser,mode="rest"):
     assert await snapshot()==before
     if mode=="voice":
         await page.goto(BASE+"/#train")
-        await page.get_by_role("button",name="Guided Coach",exact=True).click()
+        await page.wait_for_function("()=>{const d=document.querySelector('.train-more');if(d)d.open=true;return !!d}"); await page.get_by_role("button",name="Guided Coach options",exact=True).click()
         await page.get_by_label("Speak workout cues",exact=True).check()
         await page.get_by_role("button",name="Start guided workout",exact=True).click()
         await page.evaluate("()=>{liftReadSpeech.length=0;dispatchEvent(new Event('rw-guided-wake'))}")
@@ -357,7 +357,7 @@ async def phase_receipt_readback(browser,mode="expired"):
     assert await read()==before
     if mode=="saved":
         await page.goto(BASE+"/#train")
-        await page.get_by_role("button",name="Guided Coach",exact=True).click()
+        await page.wait_for_function("()=>{const d=document.querySelector('.train-more');if(d)d.open=true;return !!d}"); await page.get_by_role("button",name="Guided Coach options",exact=True).click()
         await page.get_by_label("Speak workout cues",exact=True).check()
         await page.get_by_role("button",name="Start guided workout",exact=True).click()
         await page.evaluate("()=>{phaseReadSpeech.length=0;dispatchEvent(new Event('rw-guided-wake'))}")
@@ -504,7 +504,7 @@ async def short_workout_clock(browser,mode="rest"):
     assert await read()==before
     if mode=="rest":
         await page.goto(BASE+"/#train")
-        await page.get_by_role("button",name="Guided Coach",exact=True).click()
+        await page.wait_for_function("()=>{const d=document.querySelector('.train-more');if(d)d.open=true;return !!d}"); await page.get_by_role("button",name="Guided Coach options",exact=True).click()
         await page.get_by_label("Speak workout cues",exact=True).check()
         await page.get_by_role("button",name="Start guided workout",exact=True).click()
         await page.evaluate("()=>{clockReadSpeech.length=0;dispatchEvent(new Event('rw-guided-wake'))}")
@@ -529,7 +529,7 @@ async def short_workout_clock(browser,mode="rest"):
         assert await read()==before
     if mode in ("phase","cooldown","phase-ended"):
         await page.goto(BASE+"/#train")
-        await page.get_by_role("button",name="Guided Coach",exact=True).click()
+        await page.wait_for_function("()=>{const d=document.querySelector('.train-more');if(d)d.open=true;return !!d}"); await page.get_by_role("button",name="Guided Coach options",exact=True).click()
         await page.get_by_label("Speak workout cues",exact=True).check()
         await page.get_by_role("button",name="Start guided workout",exact=True).click()
         await page.evaluate("()=>{clockReadSpeech.length=0;dispatchEvent(new Event('rw-guided-wake'))}")
@@ -698,7 +698,7 @@ async def short_cardio_readback(browser,mode="steady"):
     assert await read()==before
     if mode in ("steady","history"):
         await page.goto(BASE+"/#train")
-        await page.get_by_role("button",name="Guided Coach",exact=True).click()
+        await page.wait_for_function("()=>{const d=document.querySelector('.train-more');if(d)d.open=true;return !!d}"); await page.get_by_role("button",name="Guided Coach options",exact=True).click()
         await page.get_by_label("Speak workout cues",exact=True).check()
         await page.get_by_role("button",name="Start guided workout",exact=True).click()
         await page.evaluate("""()=>{
@@ -772,7 +772,7 @@ async def next_set_plate_readback(browser, mode="ready"):
             {id:'row',t:'n',r:'8',w,u:mode==='metric'?'kg':'lb',done:false}]}]});
     }""",mode)
     await page.reload()
-    await page.get_by_role("button",name="Guided Coach",exact=True).click()
+    await page.wait_for_function("()=>{const d=document.querySelector('.train-more');if(d)d.open=true;return !!d}"); await page.get_by_role("button",name="Guided Coach options",exact=True).click()
     await page.get_by_label("Speak workout cues",exact=True).check()
     await page.get_by_role("button",name="Start guided workout",exact=True).click()
     before=await page.evaluate("()=>RWDB.get('kv','active')")
@@ -1010,14 +1010,14 @@ async def main():
         # Also exercise the privacy lane when general cloud chat is available
         # and expressly consented; the full local note must still stay in its dialog.
         await ctx.set_offline(False)
-        await page.goto(BASE+"/#settings")
+        await page.goto(BASE+"/#settings/all")
         ai_consent=page.get_by_label("Allow AI features to send the needed data to OpenAI")
         await ai_consent.check()
         await page.goto(BASE+"/#coach")
         await open_note(note_question,note_value)
         locked=await open_note("Share my note for set 1 of Barbell bench press","Notes aren’t read aloud or shared here.")
         assert note_value not in locked
-        await page.goto(BASE+"/#settings")
+        await page.goto(BASE+"/#settings/all")
         await ai_consent.uncheck()
         await page.goto(BASE+"/#coach")
         await ctx.set_offline(True)
@@ -1047,7 +1047,7 @@ async def main():
         assert "60 seconds" not in planned_reps
         assert await recorded_work()==exact and not paid
         await page.goto(BASE+"/#train")
-        await page.get_by_role("button",name="Guided Coach",exact=True).click()
+        await page.wait_for_function("()=>{const d=document.querySelector('.train-more');if(d)d.open=true;return !!d}"); await page.get_by_role("button",name="Guided Coach options",exact=True).click()
         await page.get_by_label("Speak workout cues",exact=True).uncheck()
         await page.get_by_role("button",name="Start guided workout",exact=True).click()
         exact_guided=await recorded_work()
@@ -1168,7 +1168,7 @@ async def main():
         last_dist=await ask_numbered('What distance did I log for my last cardio round?', 'Spin bike — intervals, round 3','0.91 mi','running total')
         assert '183 BPM' not in last_dist and '90 sec' not in last_dist
         await page.goto(BASE+"/#train")
-        await page.get_by_role("button",name="Guided Coach",exact=True).click()
+        await page.wait_for_function("()=>{const d=document.querySelector('.train-more');if(d)d.open=true;return !!d}"); await page.get_by_role("button",name="Guided Coach options",exact=True).click()
         await page.get_by_label("Speak workout cues",exact=True).uncheck()
         await page.get_by_role("button",name="Start guided workout",exact=True).click()
         await page.get_by_role("button",name="Type check-in",exact=True).click()
@@ -1312,7 +1312,7 @@ async def main():
         assert "154" not in read and "190" not in read
         assert await recorded_work()==partial_before and not paid
         await ctx.set_offline(False)
-        await page.goto(BASE+"/#settings")
+        await page.goto(BASE+"/#settings/all")
         await page.get_by_label("Allow AI features to send the needed data to OpenAI").check()
         await page.goto(BASE+"/#coach")
         await ask("How can I improve my bench technique without a spotter?", "Fixture general answer.")

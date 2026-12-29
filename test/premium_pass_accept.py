@@ -88,7 +88,7 @@ async def main():
             assert b["height"] >= 44 and b["width"] >= 120, b
 
         # Settings: help and account rows are links that open their screens.
-        await page.evaluate("()=>location.hash='#settings'")
+        await page.evaluate("()=>location.hash='#settings/all'")
         await page.wait_for_timeout(700)
         links = page.locator(".settings-links a.li")
         await expect(links).to_have_count(6)
@@ -99,7 +99,7 @@ async def main():
         await expect(page.get_by_role("heading", name="Help & status")).to_be_visible()
 
         # Settings: the autonomy choice reads cleanly; its explanation is under it.
-        await page.evaluate("()=>location.hash='#settings'")
+        await page.evaluate("()=>location.hash='#settings/all'")
         await page.wait_for_timeout(700)
         assert await page.locator("#coachAutonomySetting option").all_inner_texts() == ["Ask first", "Adaptive", "Proactive"]
         await expect(page.locator("label.switch:has(#coachAutoApplySetting)")).to_be_visible()

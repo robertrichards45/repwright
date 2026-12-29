@@ -54,7 +54,7 @@ async def paired_automatic_feedback(browser):
     await page.locator('#pickList [data-pick="barbell-bench-press"]').first.click()
     await page.get_by_role("button",name="Add set",exact=True).click()
     await page.get_by_role("button",name="Add set",exact=True).click()
-    await page.get_by_role("button",name="Guided Coach",exact=True).click()
+    await page.wait_for_function("()=>{const d=document.querySelector('.train-more');if(d)d.open=true;return !!d}"); await page.get_by_role("button",name="Guided Coach options",exact=True).click()
     await page.locator("#guideEffort").check()
     await page.locator("#guideEachSetFeedback").check()
     await page.locator("#guideSpoken").check()
@@ -142,7 +142,7 @@ async def main():
         await page.locator('#pickList [data-pick="barbell-bench-press"]').first.click()
         await page.get_by_role("button",name="Add set",exact=True).click()
         await page.get_by_role("button",name="Add set",exact=True).click()
-        await page.get_by_role("button", name="Guided Coach", exact=True).click()
+        await page.wait_for_function("()=>{const d=document.querySelector('.train-more');if(d)d.open=true;return !!d}"); await page.get_by_role("button",name="Guided Coach options",exact=True).click()
         await page.locator("#guideEffort").check()
         await page.locator("#guideEachSetFeedback").check()
         await page.locator("#guideSpoken").uncheck()
@@ -162,7 +162,9 @@ async def main():
             return await page.evaluate("type=>__mic.filter(m=>m.type===type).length",kind)
 
         async def move_tab(name, route):
-            await page.get_by_role("link",name=name,exact=True).last.click()
+            # The tab bar steps aside during a workout; elsewhere the tabs are there.
+            if await page.locator("body.in-workout").count(): await page.evaluate("r=>{location.hash=r}",route)
+            else: await page.get_by_role("link",name=name,exact=True).last.click()
             await expect(page).to_have_url(BASE+"/#"+route)
 
         # A still-active workout does not authorize a microphone callback from
@@ -369,7 +371,7 @@ async def main():
         }""")
         await page.goto(BASE + "/#train")
         await page.reload()
-        await page.get_by_role("button",name="Guided Coach",exact=True).click()
+        await page.wait_for_function("()=>{const d=document.querySelector('.train-more');if(d)d.open=true;return !!d}"); await page.get_by_role("button",name="Guided Coach options",exact=True).click()
         await page.locator("#guideEffort").check()
         await page.locator("#guideEachSetFeedback").check()
         await page.locator("#guideSpoken").uncheck()
@@ -427,7 +429,7 @@ async def main():
         # The same set changing is not safe to retry. Another window's newer
         # answer must never be overwritten by Coach's stale prompt.
         await page.reload()
-        await page.get_by_role("button",name="Guided Coach",exact=True).click()
+        await page.wait_for_function("()=>{const d=document.querySelector('.train-more');if(d)d.open=true;return !!d}"); await page.get_by_role("button",name="Guided Coach options",exact=True).click()
         await page.locator("#guideEffort").check()
         await page.locator("#guideEachSetFeedback").check()
         await page.locator("#guideSpoken").uncheck()
@@ -468,7 +470,7 @@ async def main():
               target:{sets:3,reps:8,rest:60},sets:[{id:'one',t:'n'},{id:'two',t:'n'},{id:'three',t:'n'}]}]});
         }""")
         await page.reload()
-        await page.get_by_role("button",name="Guided Coach",exact=True).click()
+        await page.wait_for_function("()=>{const d=document.querySelector('.train-more');if(d)d.open=true;return !!d}"); await page.get_by_role("button",name="Guided Coach options",exact=True).click()
         await page.locator("#guideEffort").check()
         await page.locator("#guideEachSetFeedback").check()
         await page.locator("#guideSpoken").uncheck()

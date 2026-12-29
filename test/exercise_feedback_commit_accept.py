@@ -55,7 +55,7 @@ async def repeat_and_acknowledge_working_set_feedback(browser, selected_unavaila
           target:{sets:3,reps:8,rest:60},sets}]});
     }""",selected_unavailable)
     await page.reload()
-    await page.get_by_role("button",name="Guided Coach",exact=True).click()
+    await page.wait_for_function("()=>{const d=document.querySelector('.train-more');if(d)d.open=true;return !!d}"); await page.get_by_role("button",name="Guided Coach options",exact=True).click()
     await page.locator("#guideStart").click()
     status=page.locator("#guidedStatus")
     read=lambda:page.evaluate("()=>RWDB.get('kv','active')")
@@ -196,7 +196,7 @@ async def same_turn_selected_feedback_receipt(browser, result):
           window.setTimeout=(fn,ms,...args)=>schedule(fn,
             ms===4000&&String(fn).includes("preloadScopeAllowed")?60000:ms,...args);
         }""")
-    await page.get_by_role("button",name="Guided Coach",exact=True).click()
+    await page.wait_for_function("()=>{const d=document.querySelector('.train-more');if(d)d.open=true;return !!d}"); await page.get_by_role("button",name="Guided Coach options",exact=True).click()
     await page.locator("#guideStart").click()
     if result=="final":
         await page.clock.run_for(4150)
@@ -341,7 +341,7 @@ async def anchored_automatic_effort(browser, assisted_only=False, recovery_only=
         }""",[mode,watchdog_only in ("audible","editor","quiet-native","quiet-native-silence","quiet-native-expired")])
         await page.goto(BASE+"/#train")
         await page.reload()
-        await page.get_by_role("button",name="Guided Coach",exact=True).click()
+        await page.wait_for_function("()=>{const d=document.querySelector('.train-more');if(d)d.open=true;return !!d}"); await page.get_by_role("button",name="Guided Coach options",exact=True).click()
         await page.locator("#guideEffort").check()
         await page.locator("#guideEachSetFeedback").check()
         await page.locator("#guideSpoken").check()
@@ -804,7 +804,7 @@ async def exercise_only_default(browser, technique=False):
           target:{sets:4,reps:8,rest:0},sets}]});
     }""")
     await page.reload()
-    await page.get_by_role("button",name="Guided Coach",exact=True).click()
+    await page.wait_for_function("()=>{const d=document.querySelector('.train-more');if(d)d.open=true;return !!d}"); await page.get_by_role("button",name="Guided Coach options",exact=True).click()
     await expect(page.locator("#guideEachSetFeedback")).not_to_be_checked()
     await page.locator("#guideStart").click()
     for i in range(4):
@@ -918,7 +918,7 @@ async def main():
         await expect(overall).to_contain_text("It felt comfortable")
         await expect(page.get_by_role("button",name="Edit feedback",exact=True)).to_be_visible()
 
-        await page.get_by_role("button",name="Workout notes",exact=True).click()
+        await page.wait_for_function("()=>{const d=document.querySelector('.train-more');if(d)d.open=true;return !!d}"); await page.get_by_role("button",name="Workout notes",exact=True).click()
         await page.locator("#workoutNotesForm textarea").fill("Focus on a slow descent next time")
         await page.evaluate("""()=>{
           const put=RWDB.compareAndPutActive;
@@ -961,7 +961,7 @@ async def main():
         }""")
         await page.goto(BASE+"/#train")
         await page.reload()
-        await page.get_by_role("button",name="Guided Coach",exact=True).click()
+        await page.wait_for_function("()=>{const d=document.querySelector('.train-more');if(d)d.open=true;return !!d}"); await page.get_by_role("button",name="Guided Coach options",exact=True).click()
         await page.locator("#guideEffort").check()
         await page.locator("#guideEachSetFeedback").check()
         await page.locator("#guideSpoken").uncheck()
@@ -1125,7 +1125,7 @@ async def main():
           Object.defineProperty(document,'hidden',{get:()=>fixtureHidden});
         """)
         await completed_active(guided_id,"Guided completed feedback fixture")
-        await page.get_by_role("button",name="Guided Coach",exact=True).click()
+        await page.wait_for_function("()=>{const d=document.querySelector('.train-more');if(d)d.open=true;return !!d}"); await page.get_by_role("button",name="Guided Coach options",exact=True).click()
         await page.locator("#guideEffort").uncheck()
         await page.locator("#guideSpoken").uncheck()
         await page.locator("#guideStart").click()

@@ -58,7 +58,7 @@ async def quiet_launch_and_music_controls(browser):
         await expect(skip).to_have_count(0)
     # Go directly to Settings; the trusted switch gesture should not arm an
     # unrelated workout timer in addition to the separate wake permission.
-    await page.goto(BASE+"/#settings")
+    await page.goto(BASE+"/#settings/all")
     wake=page.locator("#coachWakeSetting")
     await expect(wake).to_be_enabled()
     await wake.check()
@@ -142,7 +142,7 @@ async def coach_off_timer_preserves_workout_music(browser, paused=False, apple=F
         ...(manual?{}:countdown?{interval}:rest),swaps:[],exercises:countdown?[bike]:[lift,bike]});
     }""",[guided,aged_countdown,manual_set])
     await page.reload()
-    await expect(page.get_by_role("button",name="Guided Coach",exact=True)).to_be_visible()
+    await page.wait_for_function("()=>{const d=document.querySelector('.train-more');if(d)d.open=true;return !!d}"); await expect(page.get_by_role("button",name="Guided Coach options",exact=True)).to_be_visible()
     if written_options:
         # Model the audio focus side effect without a real iPhone or provider.
         await page.evaluate("""()=>{
@@ -192,7 +192,7 @@ async def coach_off_timer_preserves_workout_music(browser, paused=False, apple=F
         print("PASS Coach-off zero-rest final set preserves unobserved external playback")
         return
     if guided:
-        await page.get_by_role("button",name="Guided Coach",exact=True).click()
+        await page.wait_for_function("()=>{const d=document.querySelector('.train-more');if(d)d.open=true;return !!d}"); await page.get_by_role("button",name="Guided Coach options",exact=True).click()
         await page.get_by_label("Speak workout cues",exact=True).set_checked(True)
         await page.get_by_role("button",name="Start guided workout").click()
         await expect(page.locator("#guidedStatus")).to_be_visible()
@@ -372,7 +372,7 @@ async def coach_off_timer_preserves_workout_music(browser, paused=False, apple=F
         await expect(page.locator("#restCompletion")).to_contain_text("Chime skipped to protect music")
     # Start actual cardio from the UI, then cross a working interval
     # countdown boundary without enabling Guided Coach.
-    await page.locator('[data-act="startIntervals"]').first.click()
+    await page.evaluate("async()=>{document.querySelectorAll('.train-more,.phase-fold').forEach(d=>d.open=true);for(let i=0;i<40;i++){const b=document.querySelector('.exc-fold[aria-expanded=false]');if(!b)break;b.click();await new Promise(r=>setTimeout(r,30));}}"); await page.locator('[data-act="startIntervals"]').first.click()
     await page.wait_for_function("async()=>!!(await RWDB.get('kv','active'))?.interval")
     w=await page.evaluate("()=>RWDB.get('kv','active')")
     await page.clock.fast_forward(w["interval"]["end"]-await page.evaluate("()=>Date.now()")-2200)
@@ -436,7 +436,7 @@ async def music_started_before_workout_recovery(browser, deliberate_pause=False)
     await panel.get_by_role("button",name="Done",exact=True).click()
     await start.click()
     await page.locator("#rcSkip").click()
-    await expect(page.get_by_role("button",name="Guided Coach",exact=True)).to_be_visible()
+    await page.wait_for_function("()=>{const d=document.querySelector('.train-more');if(d)d.open=true;return !!d}"); await expect(page.get_by_role("button",name="Guided Coach options",exact=True)).to_be_visible()
     await page.wait_for_function("async()=>!!(await RWDB.get('kv','active'))?.id")
     before=await page.evaluate("()=>RWDB.get('kv','active')")
     resume=page.get_by_role("button",name="Resume workout music",exact=True)
@@ -537,7 +537,7 @@ async def guided_wake_while_music_plays(browser, warmup=False, leave_train=False
           ...(effortMusic?[{id:'bench-third',t:'n',done:false}]:[])]}]});
     }""",[warmup or working_rest or effort_music or journey or cooldown or next_identity or interval_identity or finish_music or exercise_only,working_rest or journey,effort_music or journey,cooldown,chosen_without_device,retry_near_rest_end,interval_identity,finish_music,chosen_with_readback,exercise_only,cached_receipt,warmup or journey])
     await page.reload()
-    await page.get_by_role("button",name="Guided Coach",exact=True).click()
+    await page.wait_for_function("()=>{const d=document.querySelector('.train-more');if(d)d.open=true;return !!d}"); await page.get_by_role("button",name="Guided Coach options",exact=True).click()
     await page.get_by_label("Speak workout cues",exact=True).set_checked(warmup or working_rest or effort_music or journey or cooldown or next_identity or interval_identity or finish_music or exercise_only)
     if journey or finish_music or exercise_only:
         await page.locator("#guideConfirmationMic").set_checked(finish_music!="manual")
@@ -1374,7 +1374,7 @@ async def apple_music_stays_in_train(browser):
     await expect(status).to_have_text("Playing: Fixture training mix")
     await panel.get_by_role("button",name="Done",exact=True).click()
     assert await page.evaluate("()=>RWDB.get('kv','active')")==before
-    await page.get_by_role("button",name="Guided Coach",exact=True).click()
+    await page.wait_for_function("()=>{const d=document.querySelector('.train-more');if(d)d.open=true;return !!d}"); await page.get_by_role("button",name="Guided Coach options",exact=True).click()
     await page.get_by_label("Speak workout cues",exact=True).uncheck()
     await page.get_by_role("button",name="Start guided workout",exact=True).click()
     before=await page.evaluate("()=>RWDB.get('kv','active')")
@@ -1548,7 +1548,7 @@ async def guided_timer_apple_music_confirmation(browser, stale=False, interval=F
           target:{sets:2,reps:'8',rest:180},sets:[{id:'logged',t:'n',done:true,at:n-5000,w:'135',r:'8',u:'lb'},{id:'open',t:'n',done:false}]}]});
     }""",interval)
     await page.reload()
-    await page.get_by_role("button",name="Guided Coach",exact=True).click()
+    await page.wait_for_function("()=>{const d=document.querySelector('.train-more');if(d)d.open=true;return !!d}"); await page.get_by_role("button",name="Guided Coach options",exact=True).click()
     await page.get_by_label("Speak workout cues",exact=True).check()
     await page.locator("#guideConfirmationMic").check()
     await page.get_by_role("button",name="Start guided workout",exact=True).click()
@@ -1640,7 +1640,7 @@ async def guided_apple_start_confirmation(browser, interrupt=""):
     await page.locator("#pickSafe").uncheck()
     await page.locator("#pickQ").fill("Barbell bench press")
     await page.locator('#pickList [data-pick="barbell-bench-press"]').first.click()
-    await page.get_by_role("button",name="Guided Coach",exact=True).click()
+    await page.wait_for_function("()=>{const d=document.querySelector('.train-more');if(d)d.open=true;return !!d}"); await page.get_by_role("button",name="Guided Coach options",exact=True).click()
     await page.get_by_label("Speak workout cues",exact=True).uncheck()
     await page.get_by_role("button",name="Start guided workout",exact=True).click()
     await page.get_by_role("button",name="Workout music",exact=True).click()
@@ -1766,7 +1766,7 @@ async def guided_automatic_music_owner(browser, local_playing=False, rejected=Fa
     page.on("pageerror",lambda e:errors.append(str(e)))
     await page.goto(BASE+"/#today")
     await page.get_by_role("button",name="Start blank workout",exact=True).click()
-    await page.get_by_role("button",name="Guided Coach",exact=True).click()
+    await page.wait_for_function("()=>{const d=document.querySelector('.train-more');if(d)d.open=true;return !!d}"); await page.get_by_role("button",name="Guided Coach options",exact=True).click()
     await page.get_by_label("Speak workout cues",exact=True).uncheck()
     await page.get_by_role("button",name="Start guided workout",exact=True).click()
     before=await page.evaluate("()=>RWDB.get('kv','active')")
@@ -1860,7 +1860,7 @@ async def default_music_source_in_settings(browser):
     await page.get_by_role("button",name="Start blank workout",exact=True).click()
     await expect(page).to_have_url(BASE+"/#train")
     before=await page.evaluate("()=>RWDB.get('kv','active')")
-    await page.goto(BASE+"/#settings")
+    await page.goto(BASE+"/#settings/all")
     default=page.get_by_role("combobox",name="Default music source",exact=True)
     await expect(default).to_have_value("auto")
     await default.press("ArrowDown")
@@ -1907,7 +1907,7 @@ async def default_music_source_in_settings(browser):
     await panel.get_by_role("button",name="Play",exact=True).click()
     await expect(panel.locator("#rwMusicStatus")).to_have_text("Playing: Gym mix.wav")
     await panel.get_by_role("button",name="Done",exact=True).click()
-    await page.goto(BASE+"/#settings")
+    await page.goto(BASE+"/#settings/all")
     await default.press("ArrowUp")
     await page.wait_for_function("()=>localStorage.getItem('br-workout-music-source-v1')==='apple'")
     assert await page.evaluate("()=>fileAudio.find(a=>a.src.startsWith('blob:'))?.paused===false")
@@ -2734,7 +2734,7 @@ async def run():
                   window.RW_NATIVE={guidedCoach:true};window.musicBridge=[];
                   window.ReactNativeWebView={postMessage:raw=>musicBridge.push(JSON.parse(raw))};
                 }""")
-                await page.get_by_role("button",name="Guided Coach",exact=True).click()
+                await page.wait_for_function("()=>{const d=document.querySelector('.train-more');if(d)d.open=true;return !!d}"); await page.get_by_role("button",name="Guided Coach options",exact=True).click()
                 await page.get_by_label("Speak workout cues",exact=True).uncheck()
                 await page.get_by_role("button",name="Start guided workout",exact=True).click()
                 async def dictate_music(words,receipt):
