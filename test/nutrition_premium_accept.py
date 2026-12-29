@@ -170,7 +170,8 @@ async def nutrition(browser):
     await page.locator("[data-premium=mealPlanner]").click()
     await page.locator("#mpOffline").click()
     await expect(page.locator("#sheet .meal-estimate").first).to_contain_text(re.compile(r"About \d+ kcal · \d+ g protein"))
-    await expect(page.locator("#sheet h4").first).to_contain_text(re.compile(r"Day 1 · about [\d,]+ kcal"))
+    # The planner now opens with a "Daily targets" section (and portions) above the outline, so find the outline's day.
+    await expect(page.locator("#sheet h4", has_text="Day 1 ·").first).to_contain_text(re.compile(r"Day 1 · about [\d,]+ kcal"))
     await expect(page.locator("#sheet .meal-scale").first).to_contain_text("2,200 kcal target")
     swap = page.locator("#sheet .meal-swap").first
     await expect(swap).to_contain_text(re.compile(r"Swap for: .+\(about \d+ kcal, \d+ g protein\)"))
