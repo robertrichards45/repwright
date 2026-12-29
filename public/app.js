@@ -16980,7 +16980,11 @@ VIEWS.owner.after = () => {
         blackBox: { events: Array.isArray(bb.events) ? bb.events.slice(-15) : [] },
       }) });
       ownerOpsExtra.repairs = null; ownerOpsExtra.automation = null; ownerOpsExtra.commandCenter = null;
-      toast(res.duplicate ? "Already on the list — added to the existing repair." : "Sent. It's on the list below and Claude will start on it.");
+      // Say what really happened: the server answers 200 even when GitHub or the budget stopped the dispatch.
+      const why = res.dispatchError || res.message || "";
+      toast(res.duplicate ? "Already on the list — added to the existing repair."
+        : res.dispatched ? "Sent. It's on the list below and the repair agent has been asked to start."
+        : `Saved, but it couldn't be sent for repair yet${why ? ": " + why : "."}`);
       render();
     } catch (err) {
       if (st) st.textContent = `Couldn't send: ${err.message}`;

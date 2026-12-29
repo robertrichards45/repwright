@@ -56,3 +56,19 @@ test("a repair only says Claude is working once Claude has actually started", ()
   assert.match(group("working"), /Problem y/);
   assert.doesNotMatch(html, /id="rp-needs"/);
 });
+
+test("Try again uses an agent that can run, and old sends with no fix can be retried", () => {
+  const now = Date.UTC(2026, 11, 29, 20);
+  const codexOnly = [{ id: "codex", authorized: true }, { id: "claude", authorized: false }];
+  const html = plainRepairsHtml([
+    { id: "s", label: "Problem s", state: "failed", agent: "claude" },
+    { id: "t", label: "Problem t", state: "issue_created", agent: "codex", updatedAt: now - 7 * 3600e3 },
+    { id: "u", label: "Problem u", state: "issue_created", agent: "codex", updatedAt: now - 3600e3 },
+  ], [], true, codexOnly, now);
+  assert.doesNotMatch(html, /data-owner-dev-agent="claude"/);
+  const stuck = (html.split('id="rp-stuck"')[1] || "").split('class="rp-group')[0];
+  assert.match(stuck, /Problem t[\s\S]*Sent to Codex, but nothing has happened since[\s\S]*Try again/);
+  const working = (html.split('id="rp-working"')[1] || "").split('class="rp-group')[0];
+  assert.match(working, /Problem u[\s\S]*Sent to Codex\. Waiting for it to start/);
+  assert.match(plainRepairsHtml([{ id: "v", label: "Problem v", state: "failed" }], [], true, null), /data-owner-dev-agent="claude"/);
+});

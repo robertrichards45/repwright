@@ -113,16 +113,24 @@
     deployed: ["done", "Fixed and live."],
     completed: ["done", "Fixed."],
   };
-  function plainRepairsHtml(jobs = [], needsReview = [], connected = false) {
+  function plainRepairsHtml(jobs = [], needsReview = [], connected = false, agents = null, now = Date.now()) {
     const groups = { needs: [], stuck: [], working: [], audit: [], done: [] };
     // Findings from the code review never start on their own (nobody reported them), so "In line" would be untrue.
     const isAudit = j => j.source === "independent_audit" || /^AC-\d+$/.test(String(j.id || ""));
+    // Retry with an agent that can actually run: the job's own if authorized, else Claude, else Codex.
+    const authorized = new Set((agents || []).filter(a => a.authorized).map(a => a.id));
+    const retryAgent = j => [j.agent, "claude", "codex"].find(a => a && (!agents || authorized.has(a))) || "claude";
+    const agentName = j => (j.agent === "codex" ? "Codex" : "Claude");
     // A repair counts as started only once the agent has actually begun (dispatchReceipt.status "started", #1339).
+    // Until receipts exist, an old send with no fix is shown as stalled so it can be retried.
     const sent = ["issue_created", "repair_dispatched"];
     const receipt = j => j.dispatchReceipt?.status || "";
+    const STALL_MS = 6 * 3600 * 1000;
     const describe = j => {
-      if (sent.includes(j.state) && receipt(j) === "failed") return ["stuck", "Claude couldn't start on this one."];
-      if (sent.includes(j.state) && receipt(j) !== "started") return ["working", "Sent to Claude. Waiting for it to start."];
+      if (sent.includes(j.state) && receipt(j) === "failed") return ["stuck", `${agentName(j)} couldn't start on this one.`];
+      if (sent.includes(j.state) && receipt(j) === "started") return ["working", `${agentName(j)} is working on a fix.`];
+      if (sent.includes(j.state) && !j.prNumber && j.updatedAt && now - j.updatedAt > STALL_MS) return ["stuck", `Sent to ${agentName(j)}, but nothing has happened since.`];
+      if (sent.includes(j.state)) return ["working", `Sent to ${agentName(j)}. Waiting for it to start.`];
       const p = PLAIN[j.state];
       if (p && p[0] === "needs" && j.requiresAttention === false) return ["working", p[1]];
       return p;
@@ -139,8 +147,8 @@
     const item = ([j, say], actions = "") => `<div class="rp-item" data-rp-state="${esc(j.state)}"><div class="rp-text"><b>${esc(j.label || j.id)}</b><span class="small mute">${esc(say)}${ref(j)}${when(j) ? " · " + esc(when(j)) : ""}</span></div>${actions ? `<div class="rp-actions">${actions}</div>` : ""}</div>`;
     const needsActions = ([j]) => j.state === "awaiting_owner_approval" ? btn("approve", j.id, "Fix it", "", true) + btn("reject", j.id, "Skip")
       : j.state === "paused" ? btn("resume", j.id, "Resume", "", true)
-      : btn("send_to_agent", j.id, "Try again", ' data-owner-dev-agent="claude"', true) + btn("cancel", j.id, "Skip");
-    const stuckActions = ([j]) => btn("send_to_agent", j.id, "Try again", ' data-owner-dev-agent="claude"', true) + btn("cancel", j.id, "Skip");
+      : stuckActions([j]);
+    const stuckActions = ([j]) => btn("send_to_agent", j.id, "Try again", ` data-owner-dev-agent="${esc(retryAgent(j))}"`, true) + btn("cancel", j.id, "Skip");
     const section = (key, title, hint, rows) => rows ? `<div class="rp-group rp-${key}" id="rp-${key}"><h4>${title}</h4>${hint ? `<p class="small mute">${hint}</p>` : ""}${rows}</div>` : "";
     const reviewRows = needsReview.map(it => `<div class="rp-item"><div class="rp-text"><b>A user reported a problem</b><span class="small mute">Read it and decide whether it should be fixed.</span></div><div class="rp-actions"><button type="button" class="btn sm pri" data-oc-tab="support">Read report</button></div></div>`).join("");
     const needsCount = groups.needs.length + needsReview.length + groups.stuck.length;
@@ -293,7 +301,7 @@
       const jobs = rep.jobs || [];
       const counts = rep.summary?.counts || {};
       bodyHtml = `
-        ${plainRepairsHtml(jobs, needsReview, !!rep.summary?.dispatchConfigured)}
+        ${plainRepairsHtml(jobs, needsReview, !!rep.summary?.dispatchConfigured, rep.summary?.agentAvailability?.agents || null)}
         <details class="oc-card rp-tech" id="ownerRepairTechnical"${state.repairTech ? " open" : ""}><summary><b>Technical details</b> <span class="small mute">for developers: full pipeline, agents, GitHub checks</span></summary>
         <section id="ownerRepairManagerSection">
           <div class="oc-card-head">
