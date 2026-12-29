@@ -76,4 +76,5 @@ jobs:
           python test/storage_reconnect_accept.py
           python test/event_form_draft_accept.py
           python test/ui_polish_accept.py
+          python test/my_workouts_remove_set_accept.py
           python test/gate_u_emulated_accept.py
