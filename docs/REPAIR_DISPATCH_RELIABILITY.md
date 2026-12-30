@@ -15,3 +15,5 @@ Owner requirement: a confirmed diagnostic should be repaired automatically when 
 - Coordination: #1325 owns the new plain-language Repairs screen. Its display should use requiresAttention and dispatchReceipt.status; queued/unverified is not "being fixed." Keep the full history in the technical details. Do not duplicate its UI changes.
 
 Checks: focused handoff suite and selected existing autonomous repair tests passed locally against the retrieved main snapshot 594f10197f620a932a046d8dea876a92d5981dec. Full repository CI and live verification still required. No paid agent launched and no production change made by the audit.
+
+Integration regression: CI failures remain fenced from duplicate requests; exhausted attempts/cost still escalate to owner review. The existing end-to-end guard asserts no second dispatch.

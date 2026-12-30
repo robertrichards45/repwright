@@ -540,6 +540,25 @@ function createRepairPipeline(dir, {
     const dispatched = [];
     const blocked = [];
 
+    function escalateExhausted(job) {
+      if (!(job.attempts >= maxAttemptsPerIssue || (job.costUsd || 0) >= (job.perIncidentBudgetUsd || perIncidentBudgetUsd))) return false;
+      job.state = "escalation_required";
+      pushHistory(job, "escalation_required", `Attempts ${job.attempts}/${maxAttemptsPerIssue}, Cost $${Number(job.costUsd || 0).toFixed(2)}`);
+      if (ownerAutomation) {
+        ownerAutomation.createApproval({
+          id: `apr_escalate_${job.id.replace(/[^a-zA-Z0-9_-]/g, "_")}`,
+          title: `Escalated Repair: ${job.label}`,
+          severity: "critical",
+          whatHappened: `Automated repair exhausted ${job.attempts} attempts or $${Number(job.costUsd || 0).toFixed(2)} budget without verified resolution.`,
+          proposedCorrection: "Owner review required before further automated spend.",
+          affected: job.feature,
+          estimatedCostUsd: 0.5,
+        });
+      }
+      blocked.push({ id: job.id, reason: job.attempts >= maxAttemptsPerIssue ? "max_attempts_reached" : "per_incident_budget_reached" });
+      return true;
+    }
+
     let openPrs = [];
     let openBranches = [];
     if (autoDispatch && gh.configured) {
@@ -589,6 +608,9 @@ function createRepairPipeline(dir, {
         if (pj.regressionTest) job.regressionTest = pj.regressionTest;
       }
 
+      // A failed CI run remains fenced against duplicate dispatches, but exhausted
+      // attempts still require an explicit owner escalation instead of a silent skip.
+      if (autoDispatch && job.state === "ci_failed" && escalateExhausted(job)) continue;
       if (alreadyDispatched(job)) continue;
 
       // Skip code-repair dispatch for purely historical build defects unless they recur on current version.
@@ -653,23 +675,7 @@ function createRepairPipeline(dir, {
         continue;
       }
 
-      if (job.attempts >= maxAttemptsPerIssue || (job.costUsd || 0) >= (job.perIncidentBudgetUsd || perIncidentBudgetUsd)) {
-        job.state = "escalation_required";
-        pushHistory(job, "escalation_required", `Attempts ${job.attempts}/${maxAttemptsPerIssue}, Cost $${Number(job.costUsd || 0).toFixed(2)}`);
-        if (ownerAutomation) {
-          ownerAutomation.createApproval({
-            id: `apr_escalate_${job.id.replace(/[^a-zA-Z0-9_-]/g, "_")}`,
-            title: `Escalated Repair: ${job.label}`,
-            severity: "critical",
-            whatHappened: `Automated repair exhausted ${job.attempts} attempts or $${Number(job.costUsd || 0).toFixed(2)} budget without verified resolution.`,
-            proposedCorrection: "Owner review required before further automated spend.",
-            affected: job.feature,
-            estimatedCostUsd: 0.5,
-          });
-        }
-        blocked.push({ id: job.id, reason: job.attempts >= maxAttemptsPerIssue ? "max_attempts_reached" : "per_incident_budget_reached" });
-        continue;
-      }
+      if (escalateExhausted(job)) continue;
       if (runningCount >= maxConcurrentJobs || s.dailyDispatches >= maxDailyDispatches || s.dailyCostUsd >= dailyCostCeilingUsd || (s.monthlyCostUsd || 0) >= monthlyCostCeilingUsd) {
         blocked.push({ id: job.id, reason: "budget_or_concurrency_limit" });
         continue;
