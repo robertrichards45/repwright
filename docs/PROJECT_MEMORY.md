@@ -2,6 +2,11 @@
 
 Updated 2026-12-20 from the local repository, direct test runs and the current audit checkout. See `docs/BEYONDREP_MASTER_CONTEXT.md` for the consolidated evidence ledger and release gate.
 
+### 2026-12-30 customizable nutrient tracking and daily calendar recap
+
+- Nutrition has a visible Track nutrients control, including potassium and the other built-in micronutrients. Custom nutrients use self-describing validated keys (name and unit) so saved amounts remain readable across copies, favorites, serving scaling, hidden fields and account restore. Unknown values stay unrecorded; users may fill in label facts on any existing food entry, including scanned and estimated entries. No automatic custom nutrient estimates.
+- Progress calendar opens a recap for every date, showing every recorded workout and the day's nutrition and water. Sharing uses the existing editable text preview/native share bridge, with an explicit choice to omit nutrition/hydration. Empty dates are selectable without manufacturing records. Structured Coach read and reviewed settings/food-edit tools expose these facts.
+
 ### 2026-12-30 grocery-list interaction repair
 
 - Meal planner preview check-offs are not meal-plan configuration changes. Only changes outside the preview may invalidate the outline; preserve scroll position, checked rows, and the existing save guard. Mobile Chromium reproduces the original first-tap failure and verifies repeated taps in both fresh and saved outlines.

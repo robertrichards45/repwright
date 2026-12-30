@@ -2,7 +2,7 @@
 
 Generated from `public/coach-capabilities.js` by `node test/coach-capabilities.test.cjs --write`. Do not edit by hand.
 
-77 application functions: 72 supported, 3 partial, 0 missing, 2 excluded on purpose.
+78 application functions: 73 supported, 3 partial, 0 missing, 2 excluded on purpose.
 
 | Domain | Function | Read | Write | Verify | Undo | How Coach reaches it | Risk | Status |
 |---|---|---|---|---|---|---|---|---|
@@ -40,18 +40,19 @@ Generated from `public/coach-capabilities.js` by `node test/coach-capabilities.t
 | Program | Move every planned workout one or two days later or earlier from next week | yes | yes | yes | yes | tool:schedule | confirm | supported |
 | Program | Review a missed workout or schedule a missed exercise or session on an open day | yes | yes | yes | — | tool:schedule | confirm | supported |
 | History | Past workouts by date or exercise | yes | — | — | — | read:history | routine | supported |
+| History | Daily calendar recap with every workout, recorded nutrition totals and hydration | yes | — | — | — | read:history | routine | supported (Use {calendarDay:true,date:YYYY-MM-DD}.) |
 | History | Progress and bests for an exercise | yes | — | — | — | read:exercise | routine | supported |
 | History | Whole training history summarized for a personal strategy | yes | — | — | — | read:athlete_history | routine | supported |
 | History | Correct a past set or add a missed set | yes | yes | yes | yes | tool:set | confirm | supported |
 | History | Fix anything in a logged workout: sets, weights, reps, RIR, add/remove/replace exercises, name, note, date, time, duration | yes | yes | yes | yes | tool:history_edit | confirm | supported (whole edit or nothing; records recalculated; one guarded write) |
 | History | Delete a past workout | yes | yes | yes | yes | tool:history_edit | confirm | supported (Undo restores it) |
 | History | Log a workout that wasn't recorded | — | yes | yes | yes | tool:history_edit | confirm | supported |
-| Nutrition | A day's food diary and totals | yes | — | — | — | read:nutrition | routine | supported |
+| Nutrition | A day's food diary and selected nutrient totals (with recorded-food coverage) | yes | — | — | — | read:nutrition | routine | supported |
 | Nutrition | Read the saved meal plan grocery lists, full duration, quantities when measured, and how to share or print | yes | — | — | — | read:nutrition | routine | supported (Use {grocery:true}; never combine alternative plans or invent missing quantities.) |
 | Nutrition | Log food from a description (Coach's estimate, reviewed) | — | yes | yes | yes | tool:nutrition | confirm | supported |
 | Nutrition | Restaurant menu nutrition (published values) and what to order | yes | — | — | — | read:restaurant | routine | supported (Chick-fil-A verified; other chains pending) |
 | Nutrition | Log a previously saved portion again | — | yes | yes | yes | tool:nutrition | confirm | supported |
-| Nutrition | Correct any diary entry on any day (name, calories, macros, fiber, sugar, sodium) or remove it | yes | yes | yes | yes | tool:food_edit | confirm | supported |
+| Nutrition | Correct any diary entry on any day (name, calories, macros, built-in or custom nutrients) or remove it | yes | yes | yes | yes | tool:food_edit | confirm | supported |
 | Nutrition | Change, remove or move a diary entry | yes | yes | yes | yes | tool:nutrition | confirm | supported |
 | Nutrition | Copy yesterday's food diary into today, or clear today's or yesterday's diary | yes | yes | yes | yes | tool:nutrition | confirm | supported |
 | Nutrition | Daily calorie and macro targets | yes | yes | yes | yes | read:nutrition+tool:nutrition | confirm | partial (Coach sets and uses them; not yet shown on the Nutrition screen (Dot's area)) |
