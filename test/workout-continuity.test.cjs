@@ -33,7 +33,7 @@ test("an interrupted call immediately followed by another cannot strand the sess
 });
 test("a rejected rest clip is reported as a failure instead of acknowledging dispatch",async()=>{
   const js=stripTypeScriptTypes(read("mobile/guided-native.ts")).replace(/^import .*$/gm,"").replace(/\bexport /g,"");
-  const play=vm.runInNewContext(js+";playCoachSoundFile",{nativeAudioAvailable:true,audioPlayFile:async()=>false, Date});
+  const play=vm.runInNewContext(js+";playCoachSoundFile",{nativeAudioAvailable:true,audioPlayFile:async()=>false, Date, setTimeout});
   assert.equal(await play("/Library/Sounds/coach-rest-123.caf"),false);
 });
 test("the native owner fences speech delegates, keeps the mixed session, and yields to a call",()=>{
@@ -75,4 +75,14 @@ test("only the matching foreground rest gets a banner without OS audio, locked d
   await scheduleRest(15,"squat",false,false);
   assert.equal((await notify("rest-2")).shouldPlaySound,true);
   assert.equal(plays,0);
+});
+test("a long rest line is acknowledged while it plays, well inside the notification handler's three seconds",async()=>{
+  const js=stripTypeScriptTypes(read("mobile/guided-native.ts")).replace(/^import .*$/gm,"").replace(/\bexport /g,"");
+  const play=audioPlayFile=>vm.runInNewContext(js+";playCoachSoundFile",{nativeAudioAvailable:true,audioPlayFile, Date, setTimeout})("/Library/Sounds/coach-rest-123.caf");
+  let finish; const clip=new Promise(resolve=>{finish=resolve;}), began=Date.now();
+  const answer=await Promise.race([play(()=>clip),new Promise(r=>setTimeout(()=>r("timed out"),2500))]);
+  finish(true);
+  assert.equal(answer,true);
+  assert.ok(Date.now()-began<1500);
+  assert.equal(await play(async()=>{throw Error("no route");}),false,"a clip that can't start still falls back to the phone's sound");
 });
