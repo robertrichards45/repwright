@@ -147,10 +147,29 @@
     {key:"vitaminC", label:"Vitamin C", unit:"mg", dp:1, max:10000, field:"vitamin_c_mg"},
     {key:"vitaminD", label:"Vitamin D", unit:"mcg", dp:1, max:2500, field:"vitamin_d_mcg"}];
   const DEFAULT_NUTRIENTS = ["fiber", "sugar", "sodium"], NUTRIENT_KEYS = NUTRIENTS.map(n => n.key);
-  const nutrientOf = k => NUTRIENTS.find(n => n.key === k) || null;
+  // Custom keys carry their own name and unit so entries remain understandable after hiding a nutrient,
+  // copying a food, restoring a backup, or opening the journal on another device.
+  const CUSTOM_MAX = 1000000;
+  function customNutrientOf(k) {
+    const m = typeof k === "string" && /^custom_([a-z0-9]+(?:-[a-z0-9]+)*)_(g|mg|mcg|iu|ml)$/.exec(k);
+    if (!m || m[1].length > 48) return null;
+    const label = m[1].split("-").map(w => w[0].toUpperCase() + w.slice(1)).join(" ");
+    return {key:k,label,unit:m[2]==="iu"?"IU":m[2],dp:3,max:CUSTOM_MAX,custom:true};
+  }
+  function customNutrientKey(label, unit) {
+    const name = String(label || "").trim().toLowerCase().replace(/ +/g," ");
+    unit = String(unit || "").toLowerCase();
+    if (!/^[a-z0-9]+(?:[ -][a-z0-9]+)*$/.test(name) || name.length > 48) return null;
+    const built = NUTRIENTS.find(n => n.label.toLowerCase() === name || n.key.toLowerCase() === name);
+    if (built) return built.unit.toLowerCase() === unit ? built.key : null;
+    if (["calories","cal","protein","carbs","carbohydrates","fat"].includes(name)) return null;
+    const key = "custom_" + name.replace(/ /g,"-") + "_" + unit;
+    return customNutrientOf(key) ? key : null;
+  }
+  const nutrientOf = k => NUTRIENTS.find(n => n.key === k) || customNutrientOf(k);
   const roundNutrient = (k, v) => { const f = 10 ** (nutrientOf(k)?.dp ?? 1); return Math.round(v * f) / f; };
   // The nutrients the person tracks, in list order; the original three until they choose.
-  const trackedNutrients = chosen => Array.isArray(chosen) ? NUTRIENT_KEYS.filter(k => chosen.includes(k)) : DEFAULT_NUTRIENTS.slice();
+  const trackedNutrients = chosen => Array.isArray(chosen) ? [...NUTRIENT_KEYS.filter(k => chosen.includes(k)), ...new Set(chosen.filter(k => customNutrientOf(k)))].slice(0, 60) : DEFAULT_NUTRIENTS.slice();
   const nutrientText = (k, v) => `${roundNutrient(k, v).toLocaleString()} ${nutrientOf(k).unit}`;
   const recordedNutrient = v => typeof v === "number" && Number.isFinite(v) && v >= 0;
   // Day total from the foods that record it, and how many do. A food without it is never counted as zero.
@@ -159,7 +178,7 @@
     return {sum:roundNutrient(k, known.reduce((t, f) => t + f[k], 0)), known:known.length, of:(items || []).length};
   }
   // Every recorded extra on an entry, for copying it.
-  const nutrientsOf = entry => Object.fromEntries(NUTRIENT_KEYS.filter(k => recordedNutrient(entry?.[k])).map(k => [k, entry[k]]));
+  const nutrientsOf = entry => Object.fromEntries([...NUTRIENT_KEYS, ...Object.keys(entry || {}).filter(k => customNutrientOf(k))].filter(k => recordedNutrient(entry?.[k]) && entry[k] <= (nutrientOf(k)?.custom ? CUSTOM_MAX : Infinity)).map(k => [k, entry[k]]));
 
   // Per base unit of the table above, in this order. Source: USDA National Nutrient Database for Standard Reference,
   // Release 28 (public domain). Foods that vary by brand (cereal, bars, shakes, protein powder) are left out: unrecorded, not guessed.
@@ -678,6 +697,7 @@
     if (current.some(f => f.name.trim().toLowerCase() === k)) return current.filter(f => f.name.trim().toLowerCase() !== k);
     const fav = {id:String(id), name:entry.name.trim().slice(0, 120)};
     for (const f of FAV_FIELDS) if (typeof entry[f] === "number" && Number.isFinite(entry[f]) && entry[f] >= 0) fav[f] = entry[f];
+    Object.assign(fav, nutrientsOf(entry));
     if (fav.cal == null) return current;
     return cleanFavorites([fav, ...current]);
   }
@@ -836,7 +856,7 @@
       .map(g => ({...g, cal:total(g.rows, "cal"), protein:total(g.rows, "protein")}));
   }
 
-  const api = {NUTRIENTS, DEFAULT_NUTRIENTS, nutrientOf, trackedNutrients, nutrientText, nutrientTotal, nutrientsOf, roundNutrient, mealSwaps, prepPlan, MEAL_SLOTS, mealSlots, slotLabel, autoSlot, addMealSlot, renameMealSlot, moveMealSlot, removeMealSlot, mealForHour, cleanMealMap, assignMeals, setMeal, groupByMeal, scaleDay, mealEstimate, cleanFavorites, toggleFavorite, isFavorite, parseMeal, segments, ring, macroSplit, recentFoods, parseNutritionQuestion, weekTrend, searchFoods, labelFromAi, scaleLabel, groceryList, groceryText, portionGroceryList, groceryLine, groceryDocument, groceryPdf, mealIdeas, parseMealTimingQuestion, table:T, key};
+  const api = {NUTRIENTS, DEFAULT_NUTRIENTS, customNutrientKey, customNutrientOf, nutrientOf, trackedNutrients, nutrientText, nutrientTotal, nutrientsOf, roundNutrient, mealSwaps, prepPlan, MEAL_SLOTS, mealSlots, slotLabel, autoSlot, addMealSlot, renameMealSlot, moveMealSlot, removeMealSlot, mealForHour, cleanMealMap, assignMeals, setMeal, groupByMeal, scaleDay, mealEstimate, cleanFavorites, toggleFavorite, isFavorite, parseMeal, segments, ring, macroSplit, recentFoods, parseNutritionQuestion, weekTrend, searchFoods, labelFromAi, scaleLabel, groceryList, groceryText, portionGroceryList, groceryLine, groceryDocument, groceryPdf, mealIdeas, parseMealTimingQuestion, table:T, key};
   // Swap options for one planned meal: the allowed meals closest in calories and protein (the caller passes only
   // meals that already pass the person's diet, allergen and avoid filters). Meals without an estimate are skipped.
   function mealSwaps(current, options, limit = 2) {
