@@ -2,6 +2,8 @@
 
 The consolidated status is maintained in [`BEYONDREP_MASTER_CONTEXT.md`](BEYONDREP_MASTER_CONTEXT.md).
 
+- 2026-12-30 grocery list: reproduced the owner’s first-tap preview/scroll reset in mobile Chromium and corrected the delegated change handler in `public/premium.js`. `test/muscle_meal_planner_accept.py` passes, including fresh and saved grocery lists, check/uncheck, stable scroll, outline save, and genuine allergen/diet changes. The full local nutrition premium acceptance suite passed; `npm test` reported 14/14 autonomous and 2,157/2,158 product tests passing (one skipped, no failures). Hosted CI, deployment and actual iPhone verification remain separate.
+
 - Local HEAD: `3d94364eddf92d1c04dfe9f3616135a753decaa9` (2026-12-20, Coach voice/personality overhaul).
 - Working tree: preserve the modified `AGENTS.md`, the untracked owner/audit documentation and the current regression-pass edits in `public/` and `test/`; no commit or deployment was made by this pass.
 - Direct preflight: `npm test` = **1,371 total / 1,368 pass / 1 fail / 2 skipped**. The failure is the stale exercise-art register. `node scripts/check-ios-bridge.cjs` = **95/95 pass**, source-only.
