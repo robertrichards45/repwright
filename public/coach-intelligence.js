@@ -137,7 +137,9 @@
         .map(e=>{
           // Match the work performed at the agreed load, even if a lighter
           // back-off set produced a higher estimated one rep max.
-          const weight=rec.kind==="increase_load"?target:e.topWeightLb;
+          // A recovery week is judged at its prescribed
+          // load too; with none recorded, at the day's top set.
+          const weight=target||(rec.kind==="increase_load"?null:e.topWeightLb);
           if(!weight)return null;
           const attempts=e.attempts.filter(z=>Math.abs(toLb(z.w,z.u)-weight)<0.001);
           if(!attempts.length)return null;

@@ -75,3 +75,13 @@ test("monthly and Today reviews agree on a verified result and exclude future se
   assert.deepEqual(summary.decisionSummary,{total:1,effective:1,ineffective:0});
   assert.equal(summary.completedLast28d,1);
 });
+test("an easier back-off set can't turn a failed recovery at the prescribed load into a success",()=>{
+  for(const kind of ["reduce_load","deload"]){
+    const rec={...past,kind,recommendedLoad:125}, failed=visit(3,125,5,10);
+    failed.exercises[0].sets.push({done:true,t:"n",w:115,u:"lb",r:15,rpe:8});
+    const row=outcome(rec,visit(30,135,8,8),failed);
+    assert.equal(row.outcome,"ineffective",kind);assert.match(row.evidence,/125 lb × 5/);
+    assert.equal(outcome(rec,visit(30,135,8,8),visit(3,125,8,7)).outcome,"effective",kind);
+    assert.equal(outcome(rec,visit(30,135,8,8),visit(3,115,15,8)).outcome,"pending","the prescribed load was never attempted");
+  }
+});
