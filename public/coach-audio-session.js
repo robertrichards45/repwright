@@ -139,7 +139,7 @@
           const v = musicAdapter.getVolume();
           if (typeof v === "number" && Number.isFinite(v) && v >= 0 && v <= 1) savedVolume = v;
         }
-        if (musicAdapter?.duck) musicAdapter.duck(DEFAULT_DUCK_GAIN, reason);
+        if (musicAdapter?.duck) musicAdapter.duck(Math.min(savedVolume ?? 1, DEFAULT_DUCK_GAIN), reason);
         else if (musicAdapter?.setVolume && savedVolume !== null) {
           musicAdapter.setVolume(Math.min(savedVolume, DEFAULT_DUCK_GAIN));
         }
@@ -198,7 +198,7 @@
       metrics.transitions++;
       recordTransition("acquired", prevState, nextState, { prevOwner });
 
-      if (duck || nextState === STATES.SPEAKING_CUE || nextState === STATES.LIVE_VOICE) {
+      if (duck || nextState === STATES.SPEAKING_CUE) {
         duckMusic(nextState);
       } else if (nextState === STATES.WAKE_LISTENING && musicDucked) {
         // Passive wake listening must NEVER hold music ducked.
@@ -448,8 +448,46 @@
     });
   }
 
+  // Local, read-only coaching from the exact completed row. No transcript,
+  // inference about bar speed, cross-exercise load transfer or plan edits.
+  function restBrief({next, previous, exercise, quiet=false, overCap=false}={}) {
+    const e=next?.e, row=e?.sets?.[next?.si], prefix="Rest is over.";
+    const pain=z=>z?.feedback?.effort==="pain";
+    if (pain(previous)||pain(exercise)||pain(e)||e?.sets?.some(pain))
+      return prefix+" Stop the painful lift and check in before continuing.";
+    if (quiet || !row || row.done || e.skipped) return prefix;
+    if (overCap) return prefix+" Check the weight first. It exceeds today's equipment limit.";
+    const name=String(e.name||"").trim().slice(0,80);
+    if(!name)return prefix;
+    if(e.kind!=="strength" || e.timed) return prefix+" Next up, "+name+".";
+    const warm=row.t==="w";
+    const ordinal=e.sets.slice(0,next.si+1).filter(z=>(z.t==="w")===warm).length;
+    const units={lb:"pounds",kg:"kilograms"};
+    const known=z=>Number(z?.w)>0&&Number.isFinite(Number(z?.w))&&["lb","kg"].includes(z.u);
+    const basis=e.loadBasis==="each"?" per hand":e.loadBasis==="total"?" total":"";
+    const load=known(row)?", "+Number(row.w)+" "+units[row.u]+(e.assisted?" assistance":basis):"";
+    const target=String(row.r||(warm?"":e.target?.reps)||"").trim();
+    const reps=/^[1-9]\d{0,2}(?:\s*[-–]\s*[1-9]\d{0,2})?$/.test(target)?" for "+target.replace(/\s*[-–]\s*/," to ")+" reps":"";
+    const line=prefix+" "+name+", "+(warm?"warm-up ":"")+"set "+ordinal+load+reps+".";
+    if(e!==exercise||!previous?.done||previous.t!=="n"||warm||e.assisted||e.group||row.side||previous.side)return line;
+    const index=e.sets.indexOf(previous);
+    if(index<0 || index>=next.si)return line;
+    const prior=e.sets.slice(0,index).filter(z=>z.done&&z.t==="n").at(-1);
+    const effort=previous.feedback?.effort, rpe=Number(previous.rpe);
+    const loss=Number(prior?.r)-Number(previous.r);
+    if(known(prior)&&known(previous)&&previous.u===prior.u&&Number(prior.w)===Number(previous.w)&&
+       !prior.side&&Number.isInteger(loss)&&loss>=2&&Number(previous.r)>0)
+      return line+" You dropped "+loss+" reps at the same weight. Take another minute if you need it.";
+    if(effort==="hard"||(rpe>=9&&rpe<=10))
+      return line+" That was a hard set. Take another minute if you need it.";
+    if((effort==="easy"||(rpe>0&&rpe<=6))&&Number(previous.r)>=Number(target)&&Number(target)>0&&
+       known(previous)&&known(row)&&previous.u===row.u&&Number(previous.w)===Number(row.w))
+      return line+" If this one feels just as easy, try the smallest increase next time.";
+    return line;
+  }
+
   const shared = createAudioSessionCoordinator();
-  const api = Object.freeze({ STATES, createAudioSessionCoordinator, shared });
+  const api = Object.freeze({ STATES, createAudioSessionCoordinator, restBrief, shared });
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   else root.RWCoachAudioSession = api;
 })(typeof window !== "undefined" ? window : globalThis);

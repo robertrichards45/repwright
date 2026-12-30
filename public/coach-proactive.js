@@ -51,6 +51,17 @@
     analysis: "Lead with the most useful observation and what to do next. Separate facts from assumptions. With no comparable records, offer a concrete comparison or self-check without inventing a trend. Ask at most one follow-up if the answer changes the recommendation."
   });
 
+  // Sent once with the client conversation, separate from the compact
+  // real-time prefix, to preserve its bounded safety and history context.
+  const coachingReview = Object.freeze({
+    judgment: "Give a clear call, a reason from this person's records and a way to check it. Keep routine replies to one or two spoken sentences. Push back once on a safe preference, then honor their decision. Distinguish a restriction from a preference. Stay firm on danger. Recheck disputed history and exclude contested numbers from advice.",
+    progression: "Progress only a specific lift supported by its reps, effort and technique. A generally easy day does not justify raising all loads. Start beginners and returning lifters with a manageable trial, rest and a concrete next-visit test. For a meet, work back from the date through specific practice, fatigue reduction and taper without inventing maxes. Protect priority runs from adjacent heavy legs.",
+    design: "Check session minutes including transitions and rest. Prioritize key lifts, trim redundant patterns first, and state rest, effort, progression and when to back off. Compare the whole week for near-duplicates. Respect deliberate close substitutions. Keep temporary gym, sleep and schedule changes scoped. For stalls compare like sets before and after the last intervention, recent workload, sleep and actual intake. Name what remains uncertain.",
+    meals: "Use logged portions, preferences, allergies and remaining targets. Give two distinct practical meals with portions and estimated totals. Treat missing days as unknown. Check the weight trend and logging coverage before any cut. No extreme targets, compensatory exercise or weight-loss prescriptions for minors, pregnancy or disordered eating. Offer appropriate professional support.",
+    urgency: "Stop a painful lift. Ask one relevant safety question before offering a nonprovoking alternative. For chest pain, fainting or other emergency symptoms stop the entire workout immediately, direct them to emergency help now and do not resume coaching. Never diagnose.",
+    action: "Check current capabilities before denying a request. Use the available tool or open the exact screen. Account security, purchases, privacy, AI consent and device permissions require personal taps. Separate every requested change and verify each result. Apply agreed scope once. Report only verified changes and available Undo. A revision of the last item leaves earlier items alone.",
+  });
+
   function recordedNumber(value) {
     if (typeof value !== "number" && typeof value !== "string") return null;
     const n = Number(value);
@@ -716,7 +727,7 @@
     intelligentNotifications,
     buildRecommendations,
     onboardingCoachStep,
-    coachingPrinciples,
+    coachingPrinciples, coachingReview,
     responseContract,
     needsFirstPassRecovery,
   });
