@@ -437,7 +437,9 @@ async function runCoachTurnWithTools({ ask, coachModel, system, messages, maxTok
     if (!response.ok || !String(response.value || "").trim()) {
       return { ok: false, reason: response.reason || "coach_invalid_output", toolCalls: executedTools };
     }
-    const rawReply = String(response.value).slice(0, 3000);
+    // Never cut: answers trimmed to 3,000 characters were graded as "stopped mid-sentence" and filed as Coach defects
+    // (#1344, #1348). The token limit already bounds the length, and a reply that hits it is an error, not a partial.
+    const rawReply = String(response.value);
     const { text, calls } = extractToolCalls(rawReply);
     if (!calls.length || round === maxToolRounds) {
       finalReply = text || rawReply;

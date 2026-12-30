@@ -358,7 +358,7 @@
           newText: { type: "string", description: "For change: the note as it should read now (under 240 chars)." },
           until: { type: "string", description: "YYYY-MM-DD end date, today or later. Required for temporary notes." },
           kind: { type: "string", enum: MEMORY_KINDS, description: "note (default), like (something they enjoy), or dislike (something they want to avoid; Coach keeps these in view in every answer)." },
-          category: { type: "string", description: "Optional category (preference, restriction, dietary, equipment, goal, schedule)." },
+          category: { type: "string", description: "Optional category (preference, restriction, dietary, equipment, goal, schedule). Use restriction for any injury, recurring pain or medical limit: it reaches every answer." },
         },
         required: ["action", "text"],
         additionalProperties: false,
