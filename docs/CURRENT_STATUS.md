@@ -44,6 +44,10 @@ The consolidated status is maintained in [`BEYONDREP_MASTER_CONTEXT.md`](BEYONDR
 - 2026-12-26 Coach chat persistence follow-up. A delayed device write could erase a newer transcript or approval card. In a controlled overlap, only 1 of 32 messages survived on the original code. The repair preserves all 32 in order with two storage commits, verifies account ownership, and keeps later status updates queued separately. Typed follow-ups wait for the local receipt before comparing against other windows. A five-second storage preflight deadline restores the draft without calling the AI provider. Synthetic local coverage only. Hosted CI, deployment and physical-device acceptance remain separate.
 
 - 2026-12-26 Coach follow-up verification. Typed corrections now carry the current turn's device read forward. Watch relays stop at failed or missing receipts, report unattempted steps within the existing three-action limit and recheck account scope after asynchronous reads and saves. A new watch request and a follow-up after a read cannot claim a dropped change succeeded using the model's own text in place of a tool receipt. All 88 focused local checks passed. Physical Watch and real-provider behavior remain open.
+## Dec 29 · Run 1 audio checks
+
+See [workout sound ownership](WORKOUT_SOUND_OWNERSHIP.md) and test/workout-continuity.test.cjs. Foreground rest handoff is conditional on both sides advertising support. No signed distribution. Hardware release gate remains open.
+
 ## 2026-12-27 · Coach scheduling and Support triage candidate
 
 - A one-time move from today to a weekday across a week boundary now opens the existing dated review for the upcoming day. Occupied destinations remain protected.
@@ -109,7 +113,3 @@ The consolidated status is maintained in [`BEYONDREP_MASTER_CONTEXT.md`](BEYONDR
 
 - 2026-12-29 Simpler screens (owner request): the workout in progress shows one exercise open, one Coach button and no tab bar (rare tools are in Workout options and each exercise’s ••• menu); Settings is a list with a page per topic (`#settings/<page>`, `#settings/all` for one page); Today, Nutrition, Progress, the plan builder and Body measurements lead with the main thing and fold the rest (`data-fold`). People choose their own bottom tabs (`settings.tabs`, up to four between Today and More; Coach setting key `tabs`). Covered by `test/less_is_more_accept.py`. Production workout voice switched to OpenAI (`RW_VOICE_PROVIDER=openai`) so it matches live talk; the ElevenLabs setup is still in place.
 - 2026-12-28 Coach at trainer level (#1307): plan design runs on GPT-6.1 Terra by default when the everyday model is GPT-6 Luna (`OPENAI_MODEL_PLANNING` overrides; 150 design requests per account per month, then the everyday model designs). The everyday model hands plan turns over by calling a tool (`coach-designer.js`), never by wording. The plan builder's one-tap build asks Coach first and falls back to the phone with a message. Both use everything saved about the person, within the Settings switches. Real-AI results: `COACH_FIRST_REAL_AI.md`.
-
-## Dec 29 · Run 1 audio checks
-
-See [workout sound ownership](WORKOUT_SOUND_OWNERSHIP.md) and test/workout-continuity.test.cjs. Foreground rest handoff is conditional on both sides advertising support. No signed distribution. Hardware release gate remains open.

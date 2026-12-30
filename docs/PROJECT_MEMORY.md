@@ -25,6 +25,10 @@ BeyondRep is a premium strength-training product with a hands-free AI Coach, sci
 - Defect detection/repair, regression prevention, GitHub/PR/CI monitoring, TestFlight/App Store readiness and commercial release certification.
 - Preserve the user’s data, consent, privacy and ability to export/delete; never store credentials or tokens in project memory.
 
+## Dec 29 · Workout audio
+
+See [workout sound ownership](WORKOUT_SOUND_OWNERSHIP.md). A player pause is ambiguous. Microphone diagnostics are observation only. Only a matching playback completion may restore the shared session.
+
 ## Current implementation evidence
 
 The local README describes an offline-first app with device-local workout data, Live/Guided Coach, nutrition, progression, camera features and a Node/Railway wrapper. It explicitly says that cross-device accounts/sync, Apple Health, Apple Watch controls, direct Alice integration, additional camera movements, licensed demonstrations and physical camera accuracy remain open or unverified. Direct checks at the current audit HEAD found the full Node suite red (1,367 passed, 1 failed, 2 skipped) because the exercise-art register is stale; the iOS bridge source check passed 95/95. Live Railway health is healthy but serves a different commit than the checkout. Do not upgrade historical reports into current facts without exact source/CI/device/store evidence.
@@ -39,7 +43,3 @@ Workout recaps use completed cardio rounds and recorded effort. A lift from a di
 
 December 26 release stabilization: both Coach branches failed the existing 40k bounded-request browser check. The client now packs complete context sections and recent exchanges within a conservative wire budget while retaining active plan, review, memory and tool rules. Text and Live Coach provider admission reject oversized prompts rather than silently cutting at the old 20,000-character limit. Account memory appends intact and is subject to the same provider limit. Offline tests cover long conversations, Unicode, exact plan/library identity, pending reviews, whole read results, account isolation and no provider invocation for over-budget requests. Hosted browser and real-device acceptance remain pending.
 - 2026-12-27, PR #1262: confirmation owns both existing and newly waiting tool actions. Any failed attempted save discards dependent actions; successful direct confirmation releases the existing queue. See current status for fixture evidence and pending device verification.
-
-## Dec 29 · Workout audio
-
-See [workout sound ownership](WORKOUT_SOUND_OWNERSHIP.md). A player pause is ambiguous. Microphone diagnostics are observation only. Only a matching playback completion may restore the shared session.

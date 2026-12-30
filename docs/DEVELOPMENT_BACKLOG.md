@@ -8,7 +8,7 @@
 6. Complete or owner-approve deferrals for accounts/sync, payments, App Intents, Alice integration, live-model benchmarks, privacy/legal review and Android/Wear OS parity.
 7. Establish approved durable AI spend controls plus Railway backup/restore and monitoring evidence.
 8. Reconcile Coach, voice, timer, music, nutrition, wearable, QA and release registers after each meaningful change.
-9. Reproduce the 2026-12-21 Coach-review symptom on the target build/provider and complete the physical Apple Watch, native music and voice-transcript acceptance checks; keep the unresolved list current.
+9. Reproduce the 2026-12-21 Coach-review symptom on the target build/provider and complete the physical Apple Watch, native music and voice-transcript acceptance checks; keep the unresolved list current. Exercise the foreground rest handoff, lock transitions, Apple Music, Spotify, AirPods pauses, Watch microphone, calls and volume restoration on devices. Keep release on hold.
 10. On a paired Apple Watch/TestFlight build, verify interval phase transitions while the iPhone is locked/out of range, durable HR batch delivery and per-set averages, Watch Coach transcript/history, and the compact sync-status sheet. Automated Watch coverage passes, but native/device verification is still open.
 
 11. Resolved 2026-12-24: refreshed the seven previously unwired test files and added them to `npm test`; the complete local suite now passes 1,675/1,675 with no skips.
@@ -22,7 +22,3 @@
 15. P0 follow-up 2026-12-24: provider incompletes and malformed role output now fail closed with one bounded retry; autonomous tests pass **6/6** and a distinct two-turn live run completed with `gpt-4.1-mini` customer/evaluator and `gpt-4.1` Coach. Remaining activation work is deployment/configuration: publish the verified code, set the private approval/model/budget variables, run a production-like bounded campaign, and retain rollback evidence before enabling the permanent scheduler.
 
 16. PR #1262: locally reproduce and verify generic save failure and direct confirmation with existing dependent actions. Source repair and focused fixtures complete (113/113). Remaining: integration CI against main, live multi-turn Coach and physical iPhone/Watch verification.
-
-## Dec 29 · Gym evidence needed
-
-Exercise the foreground rest handoff, lock transitions, Apple Music, Spotify, AirPods pauses, Watch microphone, calls and volume restoration on devices. Keep release on hold.
