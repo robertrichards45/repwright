@@ -22,3 +22,5 @@
 15. P0 follow-up 2026-12-24: provider incompletes and malformed role output now fail closed with one bounded retry; autonomous tests pass **6/6** and a distinct two-turn live run completed with `gpt-4.1-mini` customer/evaluator and `gpt-4.1` Coach. Remaining activation work is deployment/configuration: publish the verified code, set the private approval/model/budget variables, run a production-like bounded campaign, and retain rollback evidence before enabling the permanent scheduler.
 
 16. PR #1262: locally reproduce and verify generic save failure and direct confirmation with existing dependent actions. Source repair and focused fixtures complete (113/113). Remaining: integration CI against main, live multi-turn Coach and physical iPhone/Watch verification.
+
+- 2026-12-29 Run 1. Verify ten real rest alerts, calls, routes, quiet mode and five live voice conversations. Compare selected voice and local alert timbre. Keep the automatic Apple upload on hold.

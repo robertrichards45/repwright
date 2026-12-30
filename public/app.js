@@ -708,7 +708,7 @@ function native(msg) {
   try {
     if(!window.ReactNativeWebView)return false;
     // Every rest timer asks the iPhone app for Coach's spoken "rest is over" (Settings › Logger can turn it off).
-    if(msg.type==="restStart")msg={...msg,voice:S.settings.restVoice!==false};
+    if(msg.type==="restStart")msg={...msg,voice:S.settings.restVoice!==false,...(ownsForegroundRest()?{foregroundVoice:true}:{})};
     if(msg.type==="restStart"||msg.type==="restCancel")restVoiceAt=0;   // until the app answers for the new rest
     if(msg.type==="guidedListen")stopCompletedRecapSpeech();
     if(appLoaded&&["guidedListen","guidedCue"].includes(msg.type))stopCoachWakeBridge();
@@ -3268,7 +3268,7 @@ VIEWS.today = () => {
   const coach = `<section class="fp-card fp-coach today-coach today-photo-surface"${photo(cat === "recovery" ? "upper" : "recovery")} aria-label="${esc(cname)}">
     <div class="fp-coach-hd"><span class="fp-coach-av" aria-hidden="true">${ic("coach",22)}<i class="${S.settings.coachMicMuted || !noticeHidden() ? "off" : "on"}"></i></span><div><h3>${esc(cname)}</h3><span class="fp-sub">${noticeHidden() ? micTxt : "Offline · logging still works"}</span></div></div>
     <div class="today-coach-actions"><button class="fp-btn pri" data-act="liveCoach">${ic("mic",18)} Talk to ${esc(cname)}</button><a class="fp-btn ghost" href="#coach">Chat with ${esc(cname)}</a></div>
-    ${!ACTIVE&&!S.pause&&window.RWProactive?(()=>{const b=RWProactive.dailyBriefing({state:S,program:p,sessions:SESS,active:ACTIVE,nextPlanned:nx,missed,reminders:workoutReminders,now:+now});const pro=window.RWCoachIntelligence?.evaluateProactiveCoaching?.({program:p,sessions:SESS,foodByDay:typeof FOOD==="object"&&FOOD?FOOD:{},targets:typeof setTargets==="function"?setTargets():{},waterState:typeof WATER!=="undefined"?WATER:null,missedWorkouts:missed||[],recommendations:Array.isArray(S?.coachDecisions)?S.coachDecisions:[],todayYmd:ymd(),now:+now});const nudge=pro?.topOpportunity?` ${pro.topOpportunity.message}`:"";return `<a class="today-coach-line" href="#coachcenter" aria-label="Coach insights: ${esc(b.summary + nudge)}"><span>${esc(b.summary + nudge)}</span>${ic("chev",16)}</a>`;})():""}
+    ${!ACTIVE&&!S.pause&&window.RWProactive?(()=>{const b=RWProactive.dailyBriefing({state:S,program:p,sessions:SESS,active:ACTIVE,nextPlanned:nx,missed,reminders:workoutReminders,now:+now});const pro=window.RWCoachIntelligence?.evaluateProactiveCoaching?.({units:S.settings.units,program:p,sessions:SESS,foodByDay:typeof FOOD==="object"&&FOOD?FOOD:{},targets:typeof setTargets==="function"?setTargets():{},waterState:typeof WATER!=="undefined"?WATER:null,missedWorkouts:missed||[],recommendations:Array.isArray(S?.coachDecisions)?S.coachDecisions:[],todayYmd:ymd(),now:+now});const nudge=pro?.topOpportunity?` ${pro.topOpportunity.message}`:"";return `<a class="today-coach-line" href="#coachcenter" aria-label="Coach insights: ${esc(b.summary + nudge)}"><span>${esc(b.summary + nudge)}</span>${ic("chev",16)}</a>`;})():""}
   </section>`;
   return `<div class="today-dashboard">${renderOwnerLaunchBanner()}${mywResumeCard()}${dash}
   <div class="today-primary">
@@ -7886,8 +7886,9 @@ function tickFn() {
     if (t) t.remove();
     restEnd = 0;
     const inApp=foregroundTimerDeadline(deadline);
+    const source=ACTIVE?.restSource;
     if (ACTIVE) { ACTIVE.restEnd = 0; delete ACTIVE.restSource; saveActive(); }
-    restDone(inApp,true);
+    restDone(inApp,true,source);
     return;
   }
   if (!t && route() === "train") $("#thumbbar")?.insertAdjacentHTML("afterbegin", timerHtml());
@@ -7939,7 +7940,7 @@ function probeOtherAppAudio(){
   setTimeout(()=>window.removeEventListener("rw-audio-probe",receive),2000);
   native({type:"audioProbe",id});
 }
-// The phone resumed Apple Music that paused the moment the microphone started (owner report 2026-12-29). Recorded so a
+// Record a change observed after microphone startup without attributing its cause. A
 // device test shows when and where it happens (wake listener or a voice check-in).
 window.addEventListener?.("rw-music-guard",event=>{
   const where=["wake","listen"].includes(event.detail?.where)?event.detail.where:"mic";
@@ -8324,9 +8325,11 @@ function restCompletionText(workout) {
     unavailable:" BeyondRep couldn’t start the chime.",
     musicProtected:" Chime skipped to protect music.",
     voiced:" Coach told you.",
+    scheduled:" A voice alert was scheduled.",
+    speechUnavailable:" Coach couldn’t play the alert.",
     elapsedSaved:" This saved timer had already ended. The app will not replay its chime."
   };
-  return "Rest is over." + (details[receipt.outcome] || "");
+  return (receipt.line||"Rest is over.") + (details[receipt.outcome] || "");
 }
 function drawRestCompletion() {
   const status = $("#restCompletion");
@@ -8335,14 +8338,75 @@ function drawRestCompletion() {
   if (status.textContent !== message) status.textContent = message;
   status.hidden = !message;
 }
-function restDone(inApp=true,natural=false) {
+function ownsForegroundRest(fallback=false){
+  return (window.RW_NATIVE?.foregroundRest===true||fallback)&&window.RWNativeAudio?.active===true&&
+    typeof window.RWCoachAudioSession?.restBrief==="function"&&S.settings.restVoice!==false;
+}
+function announceForegroundRest(source){
+  const audio=window.RWCoachAudioSession.shared, workout=ACTIVE;
+  const receipt=restCompletion={workout,outcome:"announcing",controller:new AbortController()};
+  const owns=()=>restCompletion===receipt&&ACTIVE===workout&&!receipt.controller.signal.aborted;
+  const next=guidedNextOpenSet();
+  const exercise=source&&workout?.exercises?.find(e=>e.uid===source.exercise);
+  const previous=exercise?.sets?.find(z=>z.id===source.set&&z.at===source.at&&z.done);
+  const row=next?.e.sets[next.si],cap=next&&RWGuided.equipmentLoadLimit(next.e);
+  const line=window.RWCoachAudioSession.restBrief({next,previous,exercise,quiet:S.settings.guideQuiet===true,
+    overCap:!!cap&&RWGuided.exceedsEquipmentLoadLimit(next.e,row.w,row.u)});
+  receipt.line=line;
+  drawRestCompletion();
+  const start=Date.now();
+  const trace=(outcome,cause)=>{try{diagRecord("voice.rest",{op:"rest",outcome,cause,ms:Date.now()-start});}catch{}};
+  const expire=reason=>{
+    if(!owns())return;
+    receipt.outcome="speechUnavailable";drawRestCompletion();trace("failed",reason);
+  };
+  const attempt=()=>{
+    if(!owns())return;
+    const current=guidedNextOpenSet();
+    if(document.hidden||restEnd||workout?.pausedAt||next?.e!==current?.e||row!==current?.e.sets[current.si])
+      return expire("changed");
+    const lease=nativeGuidedCaptureId?null:audio.acquire("rest","speaking_cue");
+    if(!lease?.ok){
+      if(Date.now()-start<3500){setTimeout(attempt,250);return;}
+      return expire("busy");
+    }
+    const currentLease=()=>{
+      const state=audio.snapshot();
+      return state.owner==="rest"&&state.state==="speaking_cue"&&state.sessionId===lease.sessionId;
+    };
+    let settled=false;
+    const finish=(ok,cause="playback")=>{
+      if(settled)return;
+      settled=true;clearTimeout(timer);
+      receipt.controller.signal.removeEventListener("abort",cancel);
+      if(cause!=="playback"&&currentLease())window.RWNativeAudio.stop?.();
+      const valid=currentLease()&&audio.release("rest",{sessionId:lease.sessionId}).ok;
+      if(!owns())return;
+      if(!ok||!valid)return expire(cause);
+      receipt.outcome="voiced";drawRestCompletion();trace("completed","native");
+    };
+    const cancel=()=>finish(false,"cancelled");
+    const timer=setTimeout(()=>finish(false,"timeout"),15000);
+    receipt.controller.signal.addEventListener("abort",cancel,{once:true});
+    try{void window.RWNativeAudio.speak(line).then(finish,()=>finish(false));}catch{finish(false);}
+  };
+  trace("started","foreground");
+  attempt();
+  if(guide.enabled())void guide.nextCue(true,true);
+  if(S.settings.vibrate)haptic("success");
+}
+function restDone(inApp=true,natural=false,source=null) {
   invalidateRestCompletion();
+  if(natural&&inApp&&ownsForegroundRest(restVoiceAt===0)){
+    restVoiceAt=0;
+    return announceForegroundRest(source);
+  }
   // The iPhone app said Coach's voice announces this rest's end (the rest notification plays it): no chime and no
   // second spoken cue on top of it; the vibration stays (owner request 2026-12-22).
   const voiced=natural&&inApp&&restVoiceAt>0&&Math.abs(Date.now()-restVoiceAt)<4000&&S.settings.restVoice!==false;
   if(voiced){
     restVoiceAt=0;
-    const receipt=restCompletion={workout:ACTIVE,outcome:"voiced",controller:null};
+    const receipt=restCompletion={workout:ACTIVE,outcome:window.RWNativeAudio?.active?"scheduled":"voiced",controller:null};
     drawRestCompletion();
     if(guide.enabled())void guide.nextCue(true,true);
     if(S.settings.vibrate&&window.RW_NATIVE?.platform==="ios"&&NATIVE())haptic("success");
@@ -16049,7 +16113,7 @@ VIEWS.coachcenter = () => {
   const CI = window.RWCoachIntelligence;
   const decisions = Array.isArray(S.coachDecisions) ? S.coachDecisions : [];
   const proIntel = CI?.evaluateProactiveCoaching?.({
-    program:p, sessions:SESS, foodByDay:typeof FOOD==="object"&&FOOD?FOOD:{}, targets:typeof setTargets==="function"?setTargets():{},
+    units:S.settings.units,program:p, sessions:SESS, foodByDay:typeof FOOD==="object"&&FOOD?FOOD:{}, targets:typeof setTargets==="function"?setTargets():{},
     waterState:typeof WATER!=="undefined"?WATER:null, missedWorkouts:missed, recommendations:decisions, decisions, todayYmd:ymd(), now
   }) || null;
   const monthlyIntel = CI?.generateMonthlyReview?.({
@@ -20541,8 +20605,9 @@ ${window.RWProactive ? (()=>{try{const b=RWProactive.dailyBriefing({state:S,prog
   const glance = b && Q?.weekAtAGlance ? `This week's plan in numbers: ${Q.weekAtAGlance(b, exOf, d => RWCoachActions.estimateDayMinutes(d))}` : "";
   const hurt = coachHurtLifts(), sore = b ? plannedDays(b).flatMap(d => d.items.filter(i => hurt.has(i.exId)).map(i => `${i.ex || exOf(i.exId)?.n} on ${DOWL[d.dow]} (${hurt.get(i.exId)} report${hurt.get(i.exId) === 1 ? "" : "s"})`)) : [];
   const person = `About them, for anything you design or advise (weigh it like a trainer would; what isn't here isn't recorded): ${JSON.stringify(coachTrainerFacts())}. They want ${P.daysPerWeek || "an unstated number of"} days a week, about ${P.sessionMin || "an unstated number of"} minutes each.${sore.length ? ` Stopped for pain before and still planned: ${[...new Set(sore)].slice(0, 6).join("; ")}. If you change that day or they ask about it, offer to swap that exercise, by name, in one short sentence. Bring it up at most once in a conversation, never instead of answering, and leave it out if it was already mentioned. The advice to stop and see someone is for pain they report now.` : ""}`;
-  if (voice) return coachVoiceSystem({intro:`${intro}\n${COACH_TALK}`, standard, state, glance:`${person}\n${glance}`, about, context, logged, question});
-  const rules = [intro, COACH_TALK, followThrough, standard, window.RWCapabilities?.prompt?.() || "", coachChangeProtocol(question)];
+  const review=Object.values(window.RWProactive?.coachingReview||{}).join("\n");
+  if (voice) return coachVoiceSystem({intro:`${intro}\n${COACH_TALK}`, standard, state:state+"\n"+review, glance:`${person}\n${glance}`, about, context, logged, question});
+  const rules = [intro, COACH_TALK, review, followThrough, standard, window.RWCapabilities?.prompt?.() || "", coachChangeProtocol(question)];
   const sections = [state, person, glance, about, context, logged, coachHistoricalEvidence(question)];
   const fit = window.RWCoachUnifiedTools?.fitPrompt;
   return typeof fit === "function" ? fit(rules, sections) : [...rules, ...sections].filter(Boolean).join("\n");

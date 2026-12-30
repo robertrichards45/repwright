@@ -66,7 +66,7 @@ function computeDialogueMaxTokens(messages, { strong = false, unifiedTools = fal
   return 1500;
 }
 
-async function requestCompletion(provider, {system, messages, maxTokens, json = false, tools = null, onUsage, timeoutMs = 50000}, request = fetch) {
+async function requestCompletion(provider, {system, messages, maxTokens, json = false, tools = null, onUsage, timeoutMs = 50000, shortDialogue = false}, request = fetch) {
   const headers = {"Content-Type":"application/json"};
   let body;
   if (provider.name === "openai") {
@@ -78,6 +78,9 @@ async function requestCompletion(provider, {system, messages, maxTokens, json = 
       max_output_tokens:maxTokens,
       store:false
     };
+    // Luna bills thinking and the visible response against one output cap.
+    // Keep bounded conversational turns inside their existing reservation.
+    if (shortDialogue && body.model === "gpt-6-luna") body.reasoning = {effort:"low"};
     if (json) body.text = {format: typeof json === "object" ? json : {type:"json_object"}};
     // Responses treats a tool that doesn't say otherwise as strict, which makes the model fill in every optional field:
     // "slow my squats down" arrived with an empty set list, zero minutes and rest 0, and was refused (2026-12-28).
@@ -186,6 +189,8 @@ function modelRegistry(provider, env = process.env) {
 }
 async function completeForFeature(provider, feature, options, request = fetch, env = process.env) {
   const model = modelFor(provider, feature, env);
+  if (["dialogue","dialogue-strong"].includes(feature) && options.maxTokens <= 2200)
+    options = {...options,shortDialogue:true};
   if (model === provider.model) return requestCompletion(provider, options, request);
   try { return await requestCompletion({...provider, model}, options, request); }
   catch (error) {
