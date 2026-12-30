@@ -2415,8 +2415,9 @@ function render() {
   // The open screen's own tab, else the tab of the area it belongs to, else More. Coach opens from anywhere, so without its own tab none claims it.
   const onBar = key => TABS.some(t => t[0] === key);
   const active = onBar(r) ? r : r === "coach" ? "" : onBar(tabMap[r]) ? tabMap[r] : "more";
+  bindTabDrag($("#tabs"), false, saveDraggedTabs);
   $("#tabs").style?.setProperty?.("--tab-count", String(TABS.length));
-  $("#tabs").innerHTML = TABS.map(([k, l, icon]) => `<a href="#${k}" class="${active === k ? "on" : ""}" ${active === k ? 'aria-current="page"' : ""}>${ic(icon)}<span>${l}</span></a>`).join("");
+  $("#tabs").innerHTML = TABS.map(([k, l, icon]) => `<a href="#${k}" draggable="false" style="touch-action:pan-y;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none" class="${active === k ? "on" : ""}" ${active === k ? 'aria-current="page"' : ""}>${ic(icon)}<span>${l}</span></a>`).join("");
   const p = prog(); const inWorkout = r === "train" && !!ACTIVE, chip = $("#weekChip");
   // A workout in progress has the whole screen: the tab bar steps aside and this button goes back to Today (the workout keeps running).
   document.body.classList?.toggle("in-workout", inWorkout);
@@ -3092,9 +3093,87 @@ function todayLayout() {
   const hidden = Array.isArray(saved?.hidden) ? saved.hidden.filter(id => defaults.includes(id)) : ["nutrition","phases"];
   return { order, hidden };
 }
+// Drag the middle tabs without changing the current route. Fixed endpoints never move.
+function bindTabDrag(root, vertical, commit) {
+  if (!root?.addEventListener || root.__tabDragBound) return;
+  root.__tabDragBound = true;
+  let drag, suppressUntil = 0;
+  const selector = vertical ? "[data-tab-row]" : "a[href]";
+  function finish(save) {
+    const d = drag;
+    if (!d) return;
+    drag = null;
+    clearTimeout(d.timer);
+    if (!d.active) return;
+    suppressUntil = performance.now() + 400;
+    if (d.el.hasPointerCapture(d.id)) d.el.releasePointerCapture(d.id);
+    d.rows.forEach((row,i) => { row.style.cssText = d.styles[i]; });
+    if (!save || !root.isConnected || !d.el.isConnected || d.from === d.to) return;
+    const keys = chosenTabs();
+    if (keys.join() !== d.keys.join()) return;
+    keys.splice(d.to, 0, keys.splice(d.from, 1)[0]);
+    void commit(keys);
+  }
+  root.addEventListener("click", e => {
+    if (e.detail && performance.now() < suppressUntil) { e.preventDefault(); e.stopImmediatePropagation(); }
+  }, true);
+  root.addEventListener("contextmenu", e => { if (drag) e.preventDefault(); });
+  root.addEventListener("pointerdown", e => {
+    suppressUntil = 0;
+    if (drag || !e.isPrimary || e.button !== 0 || (vertical && !e.target.closest("[data-tab-grip]"))) return;
+    const el = e.target.closest(selector), keys = chosenTabs();
+    const rows = Array.from(root.querySelectorAll(selector)).filter(row => keys.includes(vertical ? row.dataset.tabRow : row.hash.slice(1)));
+    const from = rows.indexOf(el);
+    if (from < 0 || rows.length !== keys.length || rows.length < 2) return;
+    const d = drag = { el, rows, keys, from, to:from, id:e.pointerId, x:e.clientX, y:e.clientY,
+      styles:rows.map(row => row.style.cssText), boxes:rows.map(row => row.getBoundingClientRect()) };
+    d.activate = () => {
+      if (!el.isConnected || drag !== d) return finish(false);
+      d.active = true;
+      el.setPointerCapture(d.id);
+      Object.assign(el.style, { position:"relative", zIndex:"5", opacity:"0.85", outline:"2px solid currentColor", borderRadius:"12px", cursor:"grabbing" });
+    };
+    if (e.pointerType !== "mouse" && !vertical) d.timer = setTimeout(d.activate, 350);
+  });
+  root.addEventListener("pointermove", e => {
+    const d = drag;
+    if (!d || e.pointerId !== d.id) return;
+    const delta = vertical ? e.clientY-d.y : e.clientX-d.x;
+    if (!d.active) {
+      if (Math.hypot(e.clientX-d.x,e.clientY-d.y) < 7) return;
+      if (d.timer) return finish(false);
+      d.activate();
+    }
+    const centers = d.boxes.map(b => vertical ? b.top+b.height/2 : b.left+b.width/2);
+    const pos = Math.max(centers[0], Math.min(centers.at(-1), centers[d.from]+delta));
+    d.to = centers.reduce((best,c,i) => Math.abs(c-pos)<Math.abs(centers[best]-pos) ? i : best,0);
+    const order = d.rows.slice();
+    order.splice(d.to,0,order.splice(d.from,1)[0]);
+    d.rows.forEach((row,i) => {
+      const offset = (row === d.el ? pos : centers[order.indexOf(row)]) - centers[i];
+      row.style.transform = (vertical ? "translateY(" : "translateX(") + offset + "px)";
+    });
+  });
+  for (const type of ["pointerup","pointercancel","lostpointercapture"]) root.addEventListener(type,e => {
+    if (drag?.id === e.pointerId) finish(type === "pointerup");
+  });
+}
+async function saveDraggedTabs(next) {
+  const before = S.settings.tabs;
+  S.settings.tabs = next;
+  try { await saveState(true); }
+  catch (error) {
+    if (S.settings.tabs === next) {
+      if (before === undefined) delete S.settings.tabs;
+      else S.settings.tabs = before;
+    }
+    warnSave(error);
+  }
+  render();
+}
 function openTabsCustomizer() {
   const dlg = sheet(`<div class="stack tabs-editor"><h3>Your tabs</h3>
-    <p class="small mute">Today and More always stay, so you can reach everything. Pick up to ${MAX_MIDDLE_TABS} for the middle.</p>
+    <p class="small mute">Hold and drag a middle tab on the bottom bar, or drag the grips below. Today and More always stay, so you can reach everything. Pick up to ${MAX_MIDDLE_TABS} for the middle.</p>
     <div id="tabsOnBar" class="list" role="group" aria-label="On your tab bar"></div>
     <p class="small" id="tabsNote" role="status"></p>
     <div id="tabsToAdd" class="stack"></div>
@@ -3103,7 +3182,7 @@ function openTabsCustomizer() {
   function draw() {
     const on = chosenTabs(), full = on.length >= MAX_MIDDLE_TABS, info = key => TAB_INFO.get(key);
     const fixed = (key, label) => `<div class="li tabs-fixed">${ic(key,20)}<span class="grow">${label}</span><span class="small mute">Always here</span></div>`;
-    $on.innerHTML = fixed("today","Today") + on.map((key, i) => { const t = info(key); return `<div class="li" data-tab-row="${key}">${ic(t.icon,20)}<span class="grow">${t.label}</span>
+    $on.innerHTML = fixed("today","Today") + on.map((key, i) => { const t = info(key); return `<div class="li" data-tab-row="${key}"><span data-tab-grip aria-hidden="true" style="display:grid;place-items:center;min-width:36px;height:44px;touch-action:none;cursor:grab;user-select:none;font-size:22px">⠿</span><span class="grow">${t.label}</span>
       <button type="button" class="btn sm ghost" data-tab-move="${key}:-1" ${i ? "" : "disabled"} aria-label="Move ${t.label} left">↑</button><button type="button" class="btn sm ghost" data-tab-move="${key}:1" ${i < on.length - 1 ? "" : "disabled"} aria-label="Move ${t.label} right">↓</button>
       <button type="button" class="btn sm ghost" data-tab-off="${key}" aria-label="Remove ${t.label}">✕</button></div>`; }).join("") + fixed("more","More");
     note.textContent = full ? "Your bar is full. Remove one to add another." : `Room for ${MAX_MIDDLE_TABS - on.length} more.`;
@@ -3117,6 +3196,7 @@ function openTabsCustomizer() {
     render();
     if (dlg.isConnected) { draw(); if (message) note.textContent = message; }
   }
+  bindTabDrag($on, true, set);
   draw();
   dlg.addEventListener("click", e => {
     const b = e.target?.closest?.("button"), on = chosenTabs(); if (!b) return;
