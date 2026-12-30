@@ -2,7 +2,7 @@
 
 Generated from `public/coach-capabilities.js` by `node test/coach-capabilities.test.cjs --write`. Do not edit by hand.
 
-75 application functions: 70 supported, 3 partial, 0 missing, 2 excluded on purpose.
+76 application functions: 71 supported, 3 partial, 0 missing, 2 excluded on purpose.
 
 | Domain | Function | Read | Write | Verify | Undo | How Coach reaches it | Risk | Status |
 |---|---|---|---|---|---|---|---|---|
@@ -47,6 +47,7 @@ Generated from `public/coach-capabilities.js` by `node test/coach-capabilities.t
 | History | Delete a past workout | yes | yes | yes | yes | tool:history_edit | confirm | supported (Undo restores it) |
 | History | Log a workout that wasn't recorded | — | yes | yes | yes | tool:history_edit | confirm | supported |
 | Nutrition | A day's food diary and totals | yes | — | — | — | read:nutrition | routine | supported |
+| Nutrition | Read the saved meal plan grocery lists, full duration, quantities when measured, and how to share or print | yes | — | — | — | read:nutrition | routine | supported (Use {grocery:true}; never combine alternative plans or invent missing quantities.) |
 | Nutrition | Log food from a description (Coach's estimate, reviewed) | — | yes | yes | yes | tool:food_log | confirm | supported |
 | Nutrition | Restaurant menu nutrition (published values) and what to order | yes | — | — | — | read:restaurant | routine | supported (Chick-fil-A verified; other chains pending) |
 | Nutrition | Log a previously saved portion again | — | yes | yes | yes | tool:nutrition | confirm | supported |

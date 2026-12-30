@@ -20,7 +20,20 @@ async def main():
     async with async_playwright() as p:
         browser = await p.chromium.launch(executable_path=os.environ.get("REPWRIGHT_CHROMIUM"))
         ctx = await browser.new_context(viewport={"width": 390, "height": 844}, service_workers="block")
-        await ctx.route("**/*", lambda r: r.continue_() if r.request.url.startswith(BASE + "/") else r.abort())
+        async def local_route(r):
+            if not r.request.url.startswith(BASE+"/"):
+                return await r.abort()
+            if r.request.url.split("?")[0]==BASE+"/app.js":
+                # Test-only access to the real block-scoped structured tool dispatcher.
+                # The shipped app never exposes this hook.
+                source=await r.fetch()
+                body=await source.text()
+                marker="window.__rw = "
+                assert marker in body
+                body=body.replace(marker,"window.__testGroceryRead = (name,args) => coachExecuteUnifiedTool(name,args);\n"+marker,1)
+                return await r.fulfill(response=source,body=body)
+            return await r.continue_()
+        await ctx.route("**/*",local_route)
         page = await ctx.new_page(); errors = []; page.on("pageerror", lambda e: errors.append(str(e)))
         await page.goto(BASE + "/#fuel"); await page.wait_for_timeout(700)
         await page.evaluate(SEED); await page.reload(); await page.wait_for_timeout(1000)
@@ -95,6 +108,69 @@ async def main():
         await page.evaluate("async()=>{const S=window.__rw.state.S;S.profile.foodPreferences={...S.profile.foodPreferences,calories:S.profile.foodPreferences.calories+50};await RWDB.put('kv','state',S);}")
         await page.reload(); await page.wait_for_timeout(900)
         await expect(page.locator(".fuel-day-type")).to_have_count(0)
+        # A complete two-week plan, including carb-cycle repeats, saves the exact portion choices.
+        await page.get_by_role("button",name="Meal planning",exact=True).click()
+        await page.get_by_role("button",name="Open meal planner",exact=True).click()
+        await panel.locator("#mpDays").select_option("14")
+        await panel.locator("#mpType").select_option("maintain")
+        await panel.locator("#mpCycle").check()
+        await panel.get_by_role("button",name="Build offline").click()
+        await expect(panel.locator("[data-mp-portions] .mp-day")).to_have_count(14)
+        await expect(panel.locator("#mpPreview h4",has_text=re.compile(r"^Day \d+"))).to_have_count(14)
+        portion_list=panel.locator('[data-grocery-kind="portions"]')
+        recipe_list=panel.locator('[data-grocery-kind="outline"]')
+        await expect(portion_list.locator("summary")).to_contain_text("14 days")
+        await expect(recipe_list.locator("summary")).to_contain_text("14 days")
+        document=await portion_list.locator("[data-grocery-text]").get_attribute("data-grocery-text")
+        assert "14 days · 42 planned meals" in document
+        outline_text=await recipe_list.locator("[data-grocery-text]").get_attribute("data-grocery-text")
+        assert "14 days · 42 planned meals" in outline_text and "no measured portions" in outline_text
+        await panel.get_by_role("button",name="Save this meal outline").click()
+        await expect(panel.get_by_role("button",name="Saved on this device")).to_be_disabled()
+        saved=await page.evaluate("async()=>{const s=await RWDB.get('kv','state');return [s.mealOutline,s.mealPortionPlan];}")
+        assert len(saved[0])==14 and len(saved[1]["days"])==14
+        # Independent totals from persisted meal rows, including both weeks, match the shared document.
+        from collections import defaultdict
+        totals=defaultdict(float)
+        counts=defaultdict(int)
+        for day in saved[1]["days"]:
+            for meal in day["meals"]:
+                for item in meal["items"]:
+                    totals[item["name"],item["unit"]]+=item["amount"]
+                for key in {(i["name"],i["unit"]) for i in meal["items"]}:
+                    counts[key]+=1
+        for (name,unit),amount in totals.items():
+            assert f"{name} — {amount:g}{'' if unit=='each' else ' '+unit} ({counts[name,unit]} meal{'' if counts[name,unit]==1 else 's'})" in document
+        await page.reload()
+        await page.get_by_role("button",name="Meal planning",exact=True).click()
+        await page.get_by_role("button",name="Grocery list",exact=True).click()
+        await expect(portion_list).to_have_attribute("open","")
+        assert await portion_list.locator("[data-grocery-text]").get_attribute("data-grocery-text")==document
+        assert await recipe_list.locator("[data-grocery-text]").get_attribute("data-grocery-text")==outline_text
+        print("  ok saved 14-day shopping lists match every actual meal and portion, including carb cycling")
+        receipt=await page.evaluate("""()=>window.__testGroceryRead("beyondrep_read",{kind:"nutrition",args:{grocery:true}})""")
+        assert receipt["ok"] and not receipt["saved"] and receipt["data"]["days"]==14
+        assert {l["kind"] for l in receipt["data"]["lists"]}=={"portions","outline"}
+        read_totals={(i["item"],i["unit"]):i["amount"] for g in next(l for l in receipt["data"]["lists"] if l["kind"]=="portions")["groups"] for i in g["items"]}
+        assert read_totals==totals
+        # Share uses the exact complete list; native Print passes an actual PDF to iOS file sharing.
+        await page.evaluate("""()=>{window.__shared=null;Object.defineProperty(navigator,'share',{configurable:true,value:async v=>{window.__shared=v;}})}""")
+        await portion_list.get_by_role("button",name="Share list").click()
+        assert await page.evaluate("()=>window.__shared.text")==document
+        await page.evaluate("""()=>{window.__printed=null;window.print=()=>{window.__printed=document.querySelector('#rw-grocery-print').textContent;window.dispatchEvent(new Event('afterprint'));};}""")
+        await portion_list.get_by_role("button",name="Print list").click()
+        assert await page.evaluate("()=>window.__printed")==document
+        await expect(page.locator("#rw-grocery-print")).to_have_count(0)
+        await page.evaluate("""()=>{window.__nativeGrocery=[];window.RW_NATIVE={textShare:true};window.ReactNativeWebView={postMessage(s){window.__nativeGrocery.push(JSON.parse(s));}};}""")
+        await portion_list.get_by_role("button",name="Share list").click()
+        await portion_list.get_by_role("button",name="Print list").click()
+        messages=await page.evaluate("()=>window.__nativeGrocery")
+        assert any(m.get("type")=="shareText" and m.get("message")==document for m in messages)
+        pdf=next(m for m in messages if m.get("type")=="share" and m.get("mime")=="application/pdf")
+        assert pdf["filename"]=="beyondrep-grocery-list.pdf" and pdf["data"].startswith("%PDF-1.4")
+        assert "14 days" in pdf["data"]
+        await page.evaluate("()=>{delete window.RW_NATIVE;delete window.ReactNativeWebView;}")
+        print("  ok full grocery list shares and prints, including native printable PDF bridge")
         assert not errors, errors
         await ctx.close(); await browser.close()
     print("PASS meal_plan_types_accept")

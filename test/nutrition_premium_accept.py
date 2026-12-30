@@ -182,7 +182,7 @@ async def nutrition(browser):
     await grocery.locator("summary").click()
     await expect(grocery.locator("legend").first).to_be_visible()
     text = await grocery.locator("[data-grocery-text]").get_attribute("data-grocery-text")
-    assert "Produce" in text and "- " in text, text
+    assert "Produce" in text and "[ ] " in text, text
     await page.context.grant_permissions(["clipboard-read", "clipboard-write"])
     await grocery.get_by_role("button", name="Copy list").click()
     await expect(page.locator(".toast")).to_contain_text("Grocery list")

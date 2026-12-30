@@ -45,7 +45,7 @@ window.RWDB = (() => {
   let channel = null;
   try { channel = typeof BroadcastChannel === "function" ? new BroadcastChannel("beyondrep-data") : null; } catch {}
   const reviewedMealOutlineSnapshot=state=>({
-    outline:JSON.stringify([state?.mealOutline??null,state?.mealOutlineTimes??null]),
+    outline:JSON.stringify([state?.mealOutline??null,state?.mealOutlineTimes??null,state?.mealPortionPlan??null]),
     preferences:JSON.stringify(state?.profile?.foodPreferences??{})
   });
   const adaptiveNutritionSnapshot=(state,food,dates)=>JSON.stringify({
@@ -1071,17 +1071,22 @@ window.RWDB = (() => {
       if(result.saved)announce("kv");
       return result;
     },
-    async saveReviewedMealOutline({expected,schedule,times,stillCurrent}={}){
+    async saveReviewedMealOutline({expected,schedule,times,portions=null,stillCurrent}={}){
       const fail=reason=>({saved:false,reason});
       const count=schedule?.[0]?.length;
       if(typeof expected?.outline!=="string"||typeof expected?.preferences!=="string"||
-         typeof stillCurrent!=="function"||!Array.isArray(schedule)||![1,2,3,5,7].includes(schedule.length)||
+         typeof stillCurrent!=="function"||!Array.isArray(schedule)||![1,2,3,5,7,14].includes(schedule.length)||
          ![2,3,4,5,6].includes(count)||!schedule.every(day=>Array.isArray(day)&&day.length===count&&
            new Set(day).size===count&&day.every(id=>typeof id==="string"&&/^[a-z0-9-]{1,80}$/.test(id)))||
          !Array.isArray(times)||times.length!==count||!times.every(time=>time===""||
            typeof time==="string"&&/^(?:[01]\d|2[0-3]):[0-5]\d$/.test(time)))return fail("invalid");
       const mealOutline=schedule.map(day=>day.slice());
       const mealOutlineTimes={outlineKey:JSON.stringify(mealOutline),slots:times.slice()};
+      if (portions!==null) {
+        const table=new Map((window.RWNutrition?.table||[]).map(f=>[f.n,f]));
+        if(!window.RWMealPlan?.validPortionDays(portions,schedule.length,count,n=>table.get(n),{}))return fail("invalid");
+      }
+      const mealPortionPlan=portions===null?null:{outlineKey:mealOutlineTimes.outlineKey,days:JSON.parse(JSON.stringify(portions))};
       const result=await tx("kv","readwrite",async store=>{
         const state=await req(store.get("state"));
         if(!stillCurrent()||state?.settings?.nutritionOn===false)return fail("scope");
@@ -1089,8 +1094,8 @@ window.RWDB = (() => {
         const snapshot=reviewedMealOutlineSnapshot(state);
         if(snapshot.preferences!==expected.preferences)return fail("preferences");
         if(snapshot.outline!==expected.outline)return fail("outline");
-        await req(store.put({...state,mealOutline,mealOutlineTimes},"state"));
-        return {saved:true,mealOutline,mealOutlineTimes};
+        await req(store.put({...state,mealOutline,mealOutlineTimes,mealPortionPlan},"state"));
+        return {saved:true,mealOutline,mealOutlineTimes,mealPortionPlan};
       },undefined,false);
       if(result.saved)announce("kv");
       return result;

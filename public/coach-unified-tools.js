@@ -223,7 +223,7 @@
     {
       type: "function",
       name: "beyondrep_read",
-      description: "Read verified user-facing BeyondRep data across arbitrary historical ranges (workout history, exercise career logs, all-time PR records, nutrition diary & multi-week averages, hydration & fasting history, restaurant menus, body measurements & recovery check-in history, saved/archived programs & revisions, Coach memories, app help guides, settings, fitness tests, or workout reminders).",
+      description: "Read verified user-facing BeyondRep data across arbitrary historical ranges (workout history, exercise career logs, all-time PR records, nutrition diary & multi-week averages, saved meal-plan grocery lists (kind nutrition, args {grocery:true}), hydration & fasting history, restaurant menus, body measurements & recovery check-in history, saved/archived programs & revisions, Coach memories, app help guides, settings, fitness tests, or workout reminders).",
       parameters: {
         type: "object",
         properties: {
