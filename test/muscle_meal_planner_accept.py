@@ -8,6 +8,35 @@ from playwright.async_api import async_playwright, expect
 BASE = os.environ.get("REPWRIGHT_TEST_URL", "http://127.0.0.1:3187").rstrip("/")
 
 
+async def check_grocery_list(panel):
+    """Checking off groceries must not rebuild the outline or reset the scroll position."""
+    grocery = panel.locator(".meal-grocery")
+    await grocery.locator("summary").tap()
+    await expect(grocery).to_have_attribute("open", "")
+    items = grocery.get_by_role("checkbox")
+    assert await items.count() >= 3
+    scroll = panel.locator(".sheet")
+    before = await panel.locator("#mpPreview ol").all_inner_texts()
+    for i in range(3):
+        item = items.nth(i)
+        label = item.locator("..")
+        await label.scroll_into_view_if_needed()
+        top = await scroll.evaluate("el => el.scrollTop")
+        assert top > 0, "grocery list must be below the top of the sheet"
+        await label.tap()
+        await expect(item).to_be_checked(timeout=2000)
+        await expect(grocery).to_have_attribute("open", "")
+        assert abs(await scroll.evaluate("el => el.scrollTop") - top) <= 2
+    await expect(items.nth(0)).to_be_checked()
+    await expect(items.nth(1)).to_be_checked()
+    await items.nth(1).tap()
+    await expect(items.nth(1)).not_to_be_checked()
+    await expect(items.nth(0)).to_be_checked()
+    await expect(items.nth(2)).to_be_checked()
+    assert await panel.locator("#mpPreview ol").all_inner_texts() == before
+    print("  ok repeated grocery check-offs stay in the list without changing the outline")
+
+
 async def main():
     async with async_playwright() as p:
         browser = await p.chromium.launch(executable_path=os.environ.get("REPWRIGHT_CHROMIUM"))
@@ -44,6 +73,7 @@ async def main():
         assert "lentil and roasted potato tray" in text and "black bean, potato and avocado plate" in text, text
         timed=preview.get_by_role("list",name="Meals for day 1").locator("time")
         assert await timed.all_text_contents()==times
+        await check_grocery_list(panel)
         await panel.get_by_role("button", name="Save this meal outline").click()
         await expect(panel.get_by_role("button", name="Saved on this device")).to_be_disabled()
         saved = await page.evaluate("async()=>(await RWDB.get('kv','state')).mealOutline")
@@ -62,6 +92,7 @@ async def main():
             "rows=>rows.map(row=>[Number(row.value),row.querySelector('time').dateTime])")
         assert visible_times and all(times[slot-1]==value for slot,value in visible_times)
         assert len(visible_times)<9
+        await check_grocery_list(panel)
         assert await page.evaluate("async()=>(await RWDB.get('kv','state')).mealOutline") == saved
 
         await panel.locator("#mpDiet").select_option("any")

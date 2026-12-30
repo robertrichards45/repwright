@@ -2460,7 +2460,9 @@ window.RWPremium = (() => {
             label.querySelector("input").disabled=label.hidden;
           }
         }
-        if(event.target.matches?.("input,select"))invalidateChoices();
+        // Preview controls (such as grocery checkboxes) are not meal-plan choices.
+        // Do not clear the outline, lose checked rows or invalidate an in-flight save.
+        if(event.target.matches?.("input,select")&&!preview.contains(event.target))invalidateChoices();
       });
       dialog.addEventListener("input",event=>{
         if(event.target.matches?.("#mpAvoid,#mpNeeds,#mpPantry,[data-mp-time]"))invalidateChoices();
