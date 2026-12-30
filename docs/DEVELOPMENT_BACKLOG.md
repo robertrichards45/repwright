@@ -2,6 +2,8 @@
 
 - Grocery list (2026-12-30): source and mobile Chromium regression complete; verify the deployed build on a real iPhone by checking/unchecking several rows without losing the outline or scroll position.
 
+- Two-week grocery list: verify on physical iPhone after deployment, including Share to Messages, printing via native PDF share, saved 14-day plan after reopening and both alternative lists.
+
 1. Regenerate/review `docs/EXERCISE_DEMO_COVERAGE.md` in the owning lane and make `npm test` green on the candidate SHA.
 2. Resolve or explicitly defer the independent audit's P1 findings: false-success Coach action receipts, StoreKit bundle/account binding, and process-local/unbounded AI admission and cost controls.
 3. Reconcile App Store Connect build number, signed IPA hash/manifest, source SHA, workflow run and tester group; keep current-main TestFlight claims blocked until this is one consistent record.

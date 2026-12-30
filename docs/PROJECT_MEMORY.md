@@ -6,6 +6,10 @@ Updated 2026-12-20 from the local repository, direct test runs and the current a
 
 - Meal planner preview check-offs are not meal-plan configuration changes. Only changes outside the preview may invalidate the outline; preserve scroll position, checked rows, and the existing save guard. Mobile Chromium reproduces the original first-tap failure and verifies repeated taps in both fresh and saved outlines.
 
+### 2026-12-30 grocery shopping and sharing
+
+- Saved recipe outlines now support 14 days. The saved portioned alternative stores the exact ordered meal rows (including carb-cycle days), bound to the recipe outline. Grocery shopping lists are separate by alternative; sum measured portions in their own units and count uses when no amounts exist. Do not invent raw/package weights. Share/print the complete list through existing web/native sharing. Coach reads the same data through the structured nutrition read with `{grocery:true}`.
+
 ## Identity and repositories
 
 - Product: BeyondRep, formerly RepRight; Forged Performance branding.

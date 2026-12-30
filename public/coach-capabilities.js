@@ -61,6 +61,7 @@
     C("history.log", "History", "Log a workout that wasn't recorded", {write:true, verify:true, undo:true, via:"tool:history_edit", risk:"confirm", example:"log yesterday: bench 3x8 at 185, rows 3x10 at 140"}),
     // Nutrition
     C("nutrition.view", "Nutrition", "A day's food diary and totals", {read:true, via:"read:nutrition"}),
+    C("nutrition.grocery", "Nutrition", "Read the saved meal plan grocery lists, full duration, quantities when measured, and how to share or print", {read:true, via:"read:nutrition", note:"Use {grocery:true}; never combine alternative plans or invent missing quantities."}),
     C("nutrition.log", "Nutrition", "Log food from a description (Coach's estimate, reviewed)", {write:true, verify:true, undo:true, via:"tool:food_log", risk:"confirm"}),
     C("nutrition.restaurant", "Nutrition", "Restaurant menu nutrition (published values) and what to order", {read:true, via:"read:restaurant", example:"what can I order at Chick-fil-A?", note:"Chick-fil-A verified; other chains pending"}),
     C("nutrition.log_saved", "Nutrition", "Log a previously saved portion again", {write:true, verify:true, undo:true, via:"tool:nutrition", risk:"confirm", example:"I had the same oatmeal for breakfast"}),
@@ -104,7 +105,7 @@
   const READ_TOOLS = {
     history:"past workouts: {\"days\":30, \"exercise\":\"optional name\"}",
     exercise:"one exercise's sessions, best sets and estimated max: {\"exercise\":\"name\"}",
-    nutrition:"a day's diary and totals: {\"date\":\"today|yesterday|YYYY-MM-DD\"}",
+    nutrition:"saved grocery lists: {\"grocery\":true}; or a day's diary and totals: {\"date\":\"today|yesterday|YYYY-MM-DD\"}",
     restaurant:"a restaurant's published menu nutrition (verified, with source and date): {\"chain\":\"Chick-fil-A\", \"query\":\"optional item words\"}",
     body:"body weight and measurements: {}",
     plan:"the plan's coming days: {\"days\":14}",

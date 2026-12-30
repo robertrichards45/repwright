@@ -19479,7 +19479,7 @@ VIEWS.fuel = () => { if (!S.settings.nutritionOn) return `<div class="card empty
     </details>
   </section>
   <section class="stack fuel-panel" data-fuel-panel="planning" aria-label="Meal planning" ${fuelActiveView === "planning" ? "" : "hidden"}>
-    <section class="card fuel-planning stack"><div>${ic("cal",24)}<h2>Meal planner</h2></div><p class="mute">Build a plan around your schedule, food preferences, and nutrition targets.</p><button type="button" class="btn pri" data-premium="mealPlanner">Open meal planner</button></section>
+    <section class="card fuel-planning stack"><div>${ic("cal",24)}<h2>Meal planner</h2></div><p class="mute">Build a plan around your schedule, food preferences, and nutrition targets.</p><div class="row wrap"><button type="button" class="btn pri" data-premium="mealPlanner">Open meal planner</button><button type="button" class="btn" data-premium="groceryList">Grocery list</button></div></section>
     ${mealRemindersCard()}
     <section class="card fuel-planning stack"><div>${ic("you",24)}<h2>Nutrition targets</h2></div><p class="mute">Update your fitness profile to choose calorie and protein targets.</p><a class="btn" href="#profile">Open fitness profile</a></section>
   </section></div>`; };
@@ -24267,7 +24267,7 @@ async function coachExecuteUnifiedTool(name, rawArgs = {}) {
     if (!fn) return { ok: false, saved: false, text: "Read source unavailable." };
     try {
       const data = await fn(c.args || {});
-      const summary = typeof U.fitJson === "function" ? U.fitJson(data, c.name === "athlete_history" ? 9000 : 4500) : JSON.stringify(data).slice(0, 4500);
+      const summary = typeof U.fitJson === "function" ? U.fitJson(data, c.name === "athlete_history" || (c.name==="nutrition"&&c.args?.grocery===true) ? 9000 : 4500) : JSON.stringify(data).slice(0, 4500);
       // A read that reports an error (nutrition turned off, nothing recorded) is not data to answer from (#1242).
       if (data?.error) return { ok: false, saved: false, data, text: summary };
       return { ok: true, saved: false, data, text: summary };
@@ -27327,6 +27327,7 @@ const COACH_READS={
     // No date means today (a read for "what have I eaten" used to return an error instead of the diary).
     const day=coachToolDay(a?.date||"today");if(!day)return {error:"date must be today, yesterday or YYYY-MM-DD"};
     if(!S.settings.nutritionOn)return {error:"nutrition is turned off in Settings"};
+    if(a?.grocery===true)return premiumBridge.savedGroceryRead();
     const NM=window.RWNutrition;
     const all=Array.isArray(FOOD[day])?FOOD[day]:[], items=all.slice(0,60), tot={cal:0,protein:0,carbs:0,fat:0};
     for(const f of all)for(const k of Object.keys(tot))if(Number.isFinite(Number(f?.[k])))tot[k]+=Number(f[k]);
@@ -40261,7 +40262,32 @@ document.addEventListener("click", async e => {
       const text=b.closest("[data-grocery-text]")?.dataset.groceryText||"";
       if(!text)break;
       try{await navigator.clipboard.writeText(text);toast("Grocery list copied");}
-      catch{shareTextSheet("Grocery list",text);}
+      catch{download("beyondrep-grocery-list.txt",text);}
+      break;
+    }
+    case "shareGrocery": {
+      const text=b.closest("[data-grocery-text]")?.dataset.groceryText||"";
+      if(!text)break;
+      if(window.RW_NATIVE?.textShare){native({type:"shareText",title:"BeyondRep grocery list",message:text});break;}
+      if(navigator.share){
+        try{await navigator.share({title:"BeyondRep grocery list",text});break;}
+        catch(error){if(error?.name==="AbortError")break;}
+      }
+      download("beyondrep-grocery-list.txt",text);
+      break;
+    }
+    case "printGrocery": {
+      const text=b.closest("[data-grocery-text]")?.dataset.groceryText||"";
+      if(!text||!window.RWNutrition?.groceryPdf)break;
+      // The existing iOS file-share bridge opens the printable PDF in the system share sheet.
+      if(NATIVE()){download("beyondrep-grocery-list.pdf",RWNutrition.groceryPdf(text),"application/pdf");break;}
+      // Print just this shopping list, not the Nutrition screen or the meal planner.
+      const printView=document.createElement("pre");printView.id="rw-grocery-print";printView.textContent=text;
+      $("#rw-grocery-print")?.remove();document.body.appendChild(printView);
+      document.body.classList.add("rw-grocery-printing");
+      const cleanup=()=>{printView.remove();document.body.classList.remove("rw-grocery-printing");};
+      window.addEventListener("afterprint",cleanup,{once:true});
+      try{window.print();}catch{cleanup();download("beyondrep-grocery-list.pdf",RWNutrition.groceryPdf(text),"application/pdf");}
       break;
     }
     case "ateFoodPart": {
