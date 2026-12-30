@@ -450,7 +450,7 @@
 
   // Local, read-only coaching from the exact completed row. No transcript,
   // inference about bar speed, cross-exercise load transfer or plan edits.
-  function restBrief({next, previous, exercise, quiet=false, overCap=false}={}) {
+  function restBrief({next, previous, exercise, quiet=false, minimal=false, overCap=false}={}) {
     const e=next?.e, row=e?.sets?.[next?.si], prefix="Rest is over.";
     const pain=z=>z?.feedback?.effort==="pain";
     if (pain(previous)||pain(exercise)||pain(e)||e?.sets?.some(pain))
@@ -473,14 +473,19 @@
     const index=e.sets.indexOf(previous);
     if(index<0 || index>=next.si)return line;
     const prior=e.sets.slice(0,index).filter(z=>z.done&&z.t==="n").at(-1);
-    const effort=previous.feedback?.effort, rpe=Number(previous.rpe);
     const loss=Number(prior?.r)-Number(previous.r);
     if(known(prior)&&known(previous)&&previous.u===prior.u&&Number(prior.w)===Number(previous.w)&&
        !prior.side&&Number.isInteger(loss)&&loss>=2&&Number(previous.r)>0)
       return line+" You dropped "+loss+" reps at the same weight. Take another minute if you need it.";
-    if(effort==="hard"||(rpe>=9&&rpe<=10))
+    // Same effort on matching work is a rhythm, not another reason to coach.
+    // Keep the count and target. Pain and a real rep drop take precedence.
+    const effortBand=z=>z?.feedback?.effort||(+z?.rpe>=9&&+z.rpe<=10?"hard":+z?.rpe>0&&+z.rpe<=6?"easy":null);
+    const rhythm=known(prior)&&known(previous)&&!prior.side&&prior.u===previous.u&&+prior.w===+previous.w&&
+      +prior.r>0&&+prior.r===+previous.r&&effortBand(prior)===effortBand(previous);
+    if(minimal||rhythm)return line;
+    if(effortBand(previous)==="hard")
       return line+" That was a hard set. Take another minute if you need it.";
-    if((effort==="easy"||(rpe>0&&rpe<=6))&&Number(previous.r)>=Number(target)&&Number(target)>0&&
+    if(effortBand(previous)==="easy"&&Number(previous.r)===Number(target)&&Number(target)>0&&
        known(previous)&&known(row)&&previous.u===row.u&&Number(previous.w)===Number(row.w))
       return line+" If this one feels just as easy, try the smallest increase next time.";
     return line;

@@ -62,13 +62,13 @@
     // Nutrition
     C("nutrition.view", "Nutrition", "A day's food diary and totals", {read:true, via:"read:nutrition"}),
     C("nutrition.grocery", "Nutrition", "Read the saved meal plan grocery lists, full duration, quantities when measured, and how to share or print", {read:true, via:"read:nutrition", note:"Use {grocery:true}; never combine alternative plans or invent missing quantities."}),
-    C("nutrition.log", "Nutrition", "Log food from a description (Coach's estimate, reviewed)", {write:true, verify:true, undo:true, via:"tool:food_log", risk:"confirm"}),
+    C("nutrition.log", "Nutrition", "Log food from a description (Coach's estimate, reviewed)", {write:true, verify:true, undo:true, via:"tool:nutrition", risk:"confirm"}),
     C("nutrition.restaurant", "Nutrition", "Restaurant menu nutrition (published values) and what to order", {read:true, via:"read:restaurant", example:"what can I order at Chick-fil-A?", note:"Chick-fil-A verified; other chains pending"}),
     C("nutrition.log_saved", "Nutrition", "Log a previously saved portion again", {write:true, verify:true, undo:true, via:"tool:nutrition", risk:"confirm", example:"I had the same oatmeal for breakfast"}),
     C("nutrition.entry_edit", "Nutrition", "Correct any diary entry on any day (name, calories, macros, fiber, sugar, sodium) or remove it", {read:true, write:true, verify:true, undo:true, via:"tool:food_edit", risk:"confirm", example:"the chicken bowl on Tuesday was 640 calories and 48 g protein"}),
     C("nutrition.edit", "Nutrition", "Change, remove or move a diary entry", {read:true, write:true, verify:true, undo:true, via:"tool:nutrition", risk:"confirm", example:"remove the snack I just logged"}),
     C("nutrition.whole_day", "Nutrition", "Copy yesterday's food diary into today, or clear today's or yesterday's diary", {read:true, write:true, verify:true, undo:true, via:"tool:nutrition", risk:"confirm", example:"copy yesterday's food to today"}),
-    C("nutrition.targets", "Nutrition", "Daily calorie and macro targets", {read:true, write:true, verify:true, undo:true, via:"read:nutrition+tool:nutrition_target", risk:"confirm", status:"partial", note:"Coach sets and uses them; not yet shown on the Nutrition screen (Dot's area)"}),
+    C("nutrition.targets", "Nutrition", "Daily calorie and macro targets", {read:true, write:true, verify:true, undo:true, via:"read:nutrition+tool:nutrition", risk:"confirm", status:"partial", note:"Coach sets and uses them; not yet shown on the Nutrition screen (Dot's area)"}),
     // Body and recovery
     C("body.view", "Body", "Body weight and measurements", {read:true, via:"read:body"}),
     C("body.edit", "Body", "Log, correct or remove any body measurement on any day (weight, body fat, waist, chest, arms, neck, hips, thighs, calves)", {read:true, write:true, verify:true, undo:true, via:"tool:body", risk:"confirm", example:"my waist last Monday was 34 inches, not 36"}),
@@ -83,7 +83,7 @@
     C("memory.temporary", "Preferences", "Remember something for a limited time (it stops applying after the date)", {read:true, write:true, verify:true, via:"tool:memory", risk:"confirm", example:"remember that I'm traveling until the 28th"}),
     // Settings
     C("settings.view", "Settings", "App settings", {read:true, via:"read:settings"}),
-    C("settings.edit", "Settings", "Units, default rest, RPE, sounds, vibration, voice cues, workout-day start, auto-apply, features", {read:true, write:true, verify:true, undo:true, via:"tool:setting", risk:"confirm"}),
+    C("settings.edit", "Settings", "Units, default rest, RPE, sounds, vibration, voice cues, workout-day start, auto-apply, features", {read:true, write:true, verify:true, undo:true, via:"tool:settings", risk:"confirm"}),
     C("settings.all", "Settings", "Any app setting, several at once: appearance, accent color, text size, layout, plates and bar, Coach name, Guided Coach behavior, nutrition and Today cards", {read:true, write:true, verify:true, undo:true, via:"tool:settings", risk:"confirm", example:"switch to light mode with the blue accent and bigger text", note:"one schema of every user-facing setting; consent, permissions, purchases and account security excluded"}),
     C("settings.voice", "Settings", "Coach voice, style, intensity and frequency", {read:true, write:true, verify:true, undo:true, via:"tool:settings", risk:"confirm", example:"make my coach calmer and use the cedar voice"}),
     C("settings.privacy", "Settings", "AI consent, sync, sign-in and backups", {via:"ui", risk:"excluded", status:"excluded", note:"consent stays with the person"}),
@@ -100,6 +100,7 @@
     C("tests.view", "Fitness tests", "Fitness test attempts and readings", {read:true, via:"read:tests"}),
     C("tests.log", "Fitness tests", "Record a fitness test attempt", {via:"ui", status:"partial", note:"protocol confirmation stays on the Fitness test screen"}),
     // Using the app itself
+    C("app.navigate", "App help", "Open an app screen without reading its private contents", {via:"tool:navigate"}),
     C("help.app", "App help", "Explain how to use a BeyondRep feature and link to its screen (verified Learning Center guides)", {read:true, via:"read:help", example:"how do I scan my meal?", note:"typed \"how do I…\" questions are answered on the device; voice and Watch Coach read them through beyondrep_read {kind:\"help\"}"}),
   ];
   const READ_TOOLS = {
@@ -125,7 +126,8 @@
 Read tools (up to 4; app returns data before your final answer): ${Object.entries(READ_TOOLS).map(([k, v]) => `${k} — ${v}`).join("; ")}.
 Analysis tool (read-only modes also return data before your final answer): {"tool":"coach_analyze","mode":"performance_review|adapt_session|plan_cardio|nutrition_review|program_review|weekly_plan|weekly_review|decision_history"}.
 Action tools (app executes, verifies storage, and reports exact results; never claim saved yourself, never use disabled "command"):
-- food_log / nutrition / food_edit / nutrition_target: log estimates, edit/remove/move diary entries, copy/clear days, or set daily calorie/macro targets (reviewed first).
+- nutrition supports log_entry for a food estimate, set_targets for daily calorie and macro targets, and meal, diary and fasting actions. Use food_edit to correct an entry. Respect review requirements.
+- navigate opens the requested screen, including photos for progress photos, workouts for saved workouts and train for a workout timer. Never read private images, access a camera or grant permission through navigation.
 - settings: {"tool":"settings","changes":[{"key":"units","value":"kg"}]} (1–12 settings at once; reviewed first).
 - body: {"tool":"body","action":"log|edit|delete|status","metric":"weight|waist|bodyFatPct|...","value":200,"unit":"lb"} (reviewed first).
 - schedule / plan_edit / plan_create / workout_edit / history_edit: move/swap/skip/add/rename days, travel, easier_today, missed workouts, edit/create plans, edit today's workout, or edit/log History (reviewed first).

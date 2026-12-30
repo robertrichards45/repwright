@@ -1299,6 +1299,9 @@ window.RWLiveCoach = (() => {
       try { args = JSON.parse(data.arguments); } catch {}
       let result;
       try {
+        // An unreadable instruction cannot stand in for an empty object.
+        if (!args || typeof args !== "object" || Array.isArray(args) || Object.hasOwn(args,"tool"))
+          throw new Error("Invalid tool arguments");
         const words = data.name === "beyondrep_confirm" ? String(args?.heard || "").slice(0, 80) : String(args?.request || "").slice(0, 300);
         // A set is reviewed only with the numbers the athlete said, not the model's retelling (Dot's finding).
         if(data.name==="beyondrep_review_set"&&setCapture&&words.trim()){
@@ -1310,7 +1313,7 @@ window.RWLiveCoach = (() => {
         else if(data.name==="beyondrep_review_feedback"&&setCapture?.feedback&&words.trim())result=reviewSet(words,"feedback");
         else if(data.name==="beyondrep_latest_set"&&setCapture?.latest&&args&&typeof args==="object"&&!Array.isArray(args)&&Object.keys(args).length===0)result=await setCapture.latest();
         else if(onUnifiedTool&&/^beyondrep_[a-z_]+$/.test(data.name)&&!["beyondrep_change","beyondrep_confirm","beyondrep_command"].includes(data.name)){
-          result=await onUnifiedTool(data.name,args||{},{voice:true,...await agreedTalk(args),heard:data.name==="beyondrep_set"?await heardWords():""});
+          result=await onUnifiedTool(data.name,args,{voice:true,...await agreedTalk(args),heard:data.name==="beyondrep_set"?await heardWords():""});
           if(valid()){
             // Screen-owned flows like beyondrep_problem_report are submitted/closed in the report sheet rather than via beyondrep_confirm, so never lock the voice tool queue on them.
             if(result?.pending===true&&data.name!=="beyondrep_problem_report"&&result?.screenOwned!==true){current.pendingToolReview=true;if(source)current.proposalSource=source;}

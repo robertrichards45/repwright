@@ -89,3 +89,24 @@ test("a prescription written the way coaches write it is understood, not turned 
   for (const bad of ["lots", "8 – 10 – 12"]) assert.match(String(reps(bad)), /sets/, bad);
   assert.match(reps("AMRAP"), /setTargets/);
 });
+
+test("the full week distinguishes moving bench work from multiplying it, including later phases",()=>{
+  const block=(weekNo,counts)=>({weeks:[weekNo],days:counts.map((sets,dow)=>({dow,name:"Day "+dow,items:[L("Barbell bench press","main",sets,"3")]}))});
+  const saved=[block(1,[4,4]),block(2,[4,4])], original=JSON.stringify(saved);
+  const issues=counts=>Q.coachReview(saved,[saved[0],block(2,counts)],{goal:"powerlifting"},{lookup,named:new Set(["barbell-bench-press"])});
+  const jump=issues([4,3,3,4,3,3,3]).find(i=>i.key.startsWith("frequency-"));
+  assert.ok(jump);
+  assert.match(jump.text,/8 sets.*2 days.*23 sets.*7 days/);
+  assert.ok(!issues([2,1,1,1,1,1,1]).some(i=>i.key.startsWith("frequency-")));
+  assert.match(Q.weekAtAGlance(saved[0],lookup),/Barbell bench press.*8 sets.*2 days/);
+  assert.equal(JSON.stringify(saved),original);
+});
+
+test("a compact session has no hidden 15 percent allowance and later blocks are checked",()=>{
+  const old={...chest(),dow:1}, longer={...chest(),dow:1,items:[...old.items,L("Chest dip","acc",1)]};
+  const base={weeks:[1],days:[old]}, now={weeks:[2],days:[longer]};
+  const opts={lookup,estMinutes:d=>d.items.length>3?22:20};
+  const results=Q.coachReview([base,{...base,weeks:[2]}],[base,now],{minutes:20},opts);
+  assert.ok(results.some(i=>i.key.startsWith("time-")&&/22 minutes.*20/.test(i.text)));
+  assert.ok(!Q.coachReview([now],[now],{minutes:20},opts).some(i=>i.key.startsWith("time-")));
+});

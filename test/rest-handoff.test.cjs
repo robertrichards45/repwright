@@ -115,3 +115,20 @@ test("a routine native clip waits for playback and cannot silence another speake
   assert.equal(audio.snapshot().owner,"guided_cue");assert.deepEqual(events,["clip"]);
   complete(true);await p;assert.equal(audio.snapshot().owner,null);assert.equal(audio.snapshot().musicDucked,false);
 });
+test("an established rhythm drops repeated coaching and keeps only the next target",()=>{
+  const e=make(8,6);
+  e.sets[0].rpe=6;
+  assert.doesNotMatch(brief(e),/smallest|minute/);
+  assert.match(brief(e),/135 pounds for 8 reps/);
+  e.sets[0].rpe=9;e.sets[1].rpe=9;
+  assert.doesNotMatch(brief(e),/hard set|minute/);
+  assert.match(brief(e),/135 pounds/);
+  e.sets[1].r="6";assert.match(brief(e),/dropped 2/);
+  e.sets[1].feedback={effort:"pain"};assert.match(brief(e),/stop/i);
+});
+test("minimal encouragement retains the load without extra commentary or unsupported increases",()=>{
+  const e=make(8,6);
+  assert.doesNotMatch(brief(e,{minimal:true}),/smallest/);
+  assert.match(brief(e,{minimal:true}),/135 pounds/);
+  e.sets[2].r="7";assert.doesNotMatch(brief(e),/smallest/);
+});

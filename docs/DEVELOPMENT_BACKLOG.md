@@ -28,3 +28,7 @@
 16. PR #1262: locally reproduce and verify generic save failure and direct confirmation with existing dependent actions. Source repair and focused fixtures complete (113/113). Remaining: integration CI against main, live multi-turn Coach and physical iPhone/Watch verification.
 
 - 2026-12-29 Run 1. Verify ten real rest alerts, calls, routes, quiet mode and five live voice conversations. Compare selected voice and local alert timbre. Keep the automatic Apple upload on hold.
+
+- 2026-12-29 Run 1 follow-up. Check simultaneous phone and Watch rest receipts on device and compare selected voice output under real noise. Browser fixtures cannot establish these.
+- Confirm #1343 and #1344 with the real running history and requested plan in the app. Synthetic conversations and a local device-history simulation cannot confirm an individual account.
+- 2026-12-30. Verify that the stronger plan designer and real voice keep a short workout feasible and redistribute pressing volume. Plain chat in the synthetic review still overprescribed technique sets. Do not infer device or planner success from a successful HTTP response.

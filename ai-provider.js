@@ -66,6 +66,14 @@ function computeDialogueMaxTokens(messages, { strong = false, unifiedTools = fal
   return 1500;
 }
 
+// Reject the full response if even one action is truncated. A broken argument
+// object must never be interpreted as a valid default action or another tool.
+function nativeAction(name, args) {
+  if (!name || !args || typeof args !== "object" || Array.isArray(args) || Object.hasOwn(args, "tool"))
+    throw new ProviderError("I couldn’t verify the requested changes. Nothing was applied.");
+  return { tool: name.replace(/^beyondrep_/, ""), ...args };
+}
+
 async function requestCompletion(provider, {system, messages, maxTokens, json = false, tools = null, onUsage, timeoutMs = 50000, shortDialogue = false}, request = fetch) {
   const headers = {"Content-Type":"application/json"};
   let body;
@@ -126,11 +134,11 @@ async function requestCompletion(provider, {system, messages, maxTokens, json = 
       text = result.output.flatMap(item => item.type === "message" && Array.isArray(item.content) ? item.content : [])
         .filter(part => part.type === "output_text" && typeof part.text === "string").map(part => part.text).join("\n");
       const nativeCalls = result.output
-        .filter(item => item && item.type === "function_call" && typeof item.name === "string")
+        .filter(item => item && item.type === "function_call")
         .map(item => {
-          let parsedArgs = {};
-          try { parsedArgs = JSON.parse(item.arguments || "{}"); } catch {}
-          return { tool: item.name.replace(/^beyondrep_/, ""), ...parsedArgs };
+          let args;
+          try { args = JSON.parse(item.arguments); } catch {}
+          return nativeAction(typeof item.name === "string" && item.name, args);
         });
       if (nativeCalls.length && !/```beyondrep-tools/i.test(text)) {
         text = `${text ? text + "\n" : ""}\`\`\`beyondrep-tools\n${JSON.stringify(nativeCalls)}\n\`\`\``;
@@ -139,11 +147,8 @@ async function requestCompletion(provider, {system, messages, maxTokens, json = 
       if (result.stop_reason !== "max_tokens") {
         text = result.content.filter(part => part.type === "text" && typeof part.text === "string").map(part => part.text).join("\n");
         const nativeCalls = result.content
-          .filter(part => part && part.type === "tool_use" && typeof part.name === "string")
-          .map(part => ({
-            tool: part.name.replace(/^beyondrep_/, ""),
-            ...(part.input && typeof part.input === "object" && !Array.isArray(part.input) ? part.input : {}),
-          }));
+          .filter(part => part && part.type === "tool_use")
+          .map(part => nativeAction(typeof part.name === "string" && part.name, part.input));
         if (nativeCalls.length && !/```beyondrep-tools/i.test(text)) {
           text = `${text ? text + "\n" : ""}\`\`\`beyondrep-tools\n${JSON.stringify(nativeCalls)}\n\`\`\``;
         }

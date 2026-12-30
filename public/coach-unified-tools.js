@@ -75,6 +75,8 @@
     "plan", "history", "body", "event", "profile", "recovery", "fitnesstests", "coachmemory",
     "pause", "revisions", "tools", "planstudio", "programscience", "connect", "share",
     "import", "planimport", "help", "checkin",
+    "workouts", "build", "coachcenter", "photos", "verdict", "review", "scan",
+    "guide", "balance", "about",
   ];
   const MUSIC_ACTIONS = ["play", "pause", "next", "previous", "status"];
   const MEMORY_ACTIONS = ["remember", "forget", "temporary", "change"];
@@ -322,7 +324,7 @@
     {
       type: "function",
       name: "beyondrep_navigate",
-      description: "Open a BeyondRep screen or Library tab for the athlete.",
+      description: "Open the requested screen only. photos opens the private progress photo journal on this device without reading images. workouts opens saved workouts, build opens the builder, scan opens the gym scan setup without starting a camera. Use train for the current workout or its rest timer.",
       parameters: {
         type: "object",
         properties: {
@@ -1201,6 +1203,8 @@
       const screen = String(args.screen || "").trim().toLowerCase();
       if (!NAV_SCREENS.includes(screen)) return { ok: false, error: "Unsupported navigation target." };
       const tab = cleanStr(args.tab, 32).toLowerCase();
+      if (tab && (screen!=="library" || !["programs","discover","workouts","exercises"].includes(tab)))
+        return {ok:false,error:"Only Library accepts a tab. Choose programs, discover, workouts or exercises."};
       return { ok: true, tool: "navigate", call: { tool: "navigate", screen, tab } };
     }
 
