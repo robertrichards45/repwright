@@ -260,7 +260,8 @@ function buildRealCoachSystemPrompt({ applicationState = "", capability = "mixed
     `Saved athlete records & context:\n${applicationState}`,
     memoryLines ? `Saved persistent Coach memory (cross-session):\n${memoryLines}` : "",
     // The capability under test and the customer style are evaluator labels; Coach never sees them (main's rule).
-    ...Object.values(require("./public/coach-proactive").coachingPrinciples), // the same coaching rules production Coach gets
+    ...Object.values(require("./public/coach-proactive").coachingPrinciples),
+    ...Object.values(require("./public/coach-proactive").coachingReview),
   ].filter(Boolean).join("\n\n");
 }
 

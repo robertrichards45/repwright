@@ -26,7 +26,7 @@ async def main():
         await page.goto(BASE+"/#today")
         await page.wait_for_timeout(400)
         await page.evaluate("""async day=>{
-          await RWDB.put('meals',day,[{id:'food-a',name:'Label drink',cal:50,protein:0,carbs:12,fat:0,src:'barcode'}]);
+          await RWDB.put('meals',day,[{id:'food-a',name:'Label drink',cal:50,protein:0,carbs:12,fat:0,sodium:3.75,vitaminD:0.025,src:'barcode'}]);
           await RWDB.put('meals','2026-12-17',[{id:'food-b',name:'Other day food',cal:100,protein:3}]);
           for(let i=0;i<2;i++){
             const t=new Date(day+'T'+(i?'14':'09')+':00:00-05:00').getTime();
@@ -82,6 +82,8 @@ async def main():
         rows=await page.evaluate("d=>RWDB.get('meals',d)",DAY)
         assert next(f for f in rows if f["name"]=="Coffee")[KEY]==160.25
         assert next(f for f in rows if f["name"]=="Label drink")[KEY]==0
+        edited=next(f for f in rows if f["name"]=="Label drink")
+        assert edited["sodium"]==3.75 and edited["vitaminD"]==0.025,edited
         evidence=await page.evaluate("d=>window.__calendarTest('nutrition',{date:d})",DAY)
         assert next(n for n in evidence["trackedNutrients"] if n["key"]==KEY)["sum"]==160.25,evidence
         print("  ok manual/scanned entries, zero vs missing, servings, hiding and Coach readback")
