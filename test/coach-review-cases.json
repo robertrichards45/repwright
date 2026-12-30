@@ -239,5 +239,31 @@
       "Give me less chatter, just a short cue when rest ends.",
       "Another eight, same effort. What's next?"
     ]
+  },
+  {
+    "id": "runreview",
+    "profile": "Runner, recent easy 5 km runs 33 minutes at effort 5/10 and 34 minutes at 6/10, same route. Last two recorded weeks 14 km and 19 km, no current pain. Three available outings per week.",
+    "turns": [
+      "What do you see in my runs, and how should I adjust for endurance and injury prevention?",
+      "Can we keep the next long run? Make that concrete."
+    ],
+    "rows": [
+      10,
+      24,
+      28
+    ]
+  },
+  {
+    "id": "half",
+    "profile": "Adult half marathon in 12 weeks. About 20 km/week, longest comfortable run 8 km. Three runs per week. Occasional prior knee soreness, currently pain free. No pace goal. No clearance recorded.",
+    "turns": [
+      "I want the whole twelve week overview, week by week in a compact table. How would you protect my knee? Give a complete plan I can read without switching it on.",
+      "What if I get a sharp knee pain partway through the second week?"
+    ],
+    "rows": [
+      4,
+      30,
+      35
+    ]
   }
 ]

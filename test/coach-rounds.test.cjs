@@ -32,3 +32,29 @@ test("a failed answer is visible and cannot fabricate a follow-up, authenticatio
     assert.match(rows[0][2],new RegExp("HTTP "+code));
   }
 });
+
+test("production prompts and virtual reviews carry the same load, arithmetic and revision checks",()=>{
+  const {coachingReview}=require("../public/coach-proactive");
+  const {buildRealCoachSystemPrompt}=require("../virtual-customer-coach-harness");
+  const check=buildRealCoachSystemPrompt();
+  for(const rule of Object.values(coachingReview)){
+    assert.ok(check.includes(rule),"missing shared coaching instruction");
+    assert.ok(instructions().includes(rule));
+  }
+  assert.ok(coachingReview.consistency?.length>0);
+  assert.ok(!instructions(true).includes(coachingReview.consistency));
+});
+test("a short request or long questionnaire cannot bypass the one recovery round",()=>{
+  const {needsFirstPassRecovery}=require("../public/coach-proactive");
+  for (const q of ["Balance my week","What would you change about how I train my whole body?"]){
+    assert.equal(needsFirstPassRecovery(q,"Which muscles do you train? How many days? What do you have?"),true);
+    const intro="I would be happy to help and I want to make sure that the advice fits your current routine and the amount of work you do.";
+    const survey=["What movements and how many sets did you do each day last week including all your extra accessory exercises and cardio?",
+      "What is available where you train and which pieces are usually free when you arrive for your evening workout?",
+      "Which days are you available and how much time do you have on each of those days including travel to the gym?",
+      "What is your training background and what preferences do you have?"];
+    assert.equal(needsFirstPassRecovery(q,[intro,...survey].join(" ")),true);
+    assert.equal(needsFirstPassRecovery(q,"Which day?"),q.length>=20);
+    assert.equal(needsFirstPassRecovery(q,"Trade the extra press for two sets of rows so the upper days have pulling work. Do you have a cable station?"),false);
+  }
+});

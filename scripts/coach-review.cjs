@@ -5,7 +5,7 @@ const fs=require("node:fs");
 const cases=require("../test/coach-review-cases.json");
 const {coachingPrinciples,coachingReview}=require("../public/coach-proactive");
 const groups=[["beginner","meet","food"],["knee","shift","stall"],["return","runner","gyms"],
-  ["goals","urgent"],["help","checkin"],["minor","pregnancy","risk"],["vague","memory","quiet"]];
+  ["goals","urgent"],["help","checkin"],["minor","pregnancy","risk"],["vague","memory","quiet"],["runreview","half"]];
 const voice=["beginner","meet","stall","gyms","urgent"];
 function instructions(baseline=false) {
   const app=fs.readFileSync(require.resolve("../public/app.js"),"utf8");

@@ -1793,6 +1793,7 @@
 
   // Event-driven proactive coaching detector (pure local deterministic check, zero AI cost, cooldown-deduped).
   function evaluateProactiveCoaching({
+    readiness = "ready",
     units = "lb",
     program = null,
     sessions = [],
@@ -1808,23 +1809,25 @@
   } = {}) {
     const COOLDOWN_MS = 24 * 3600 * 1000;
     const isCooled = key => Number.isFinite(cooldowns?.[key]) && (now - cooldowns[key]) < COOLDOWN_MS;
+    const mayProgress = readiness === "ready";
     const opportunities = [];
 
-    if (Array.isArray(missedWorkouts) && missedWorkouts.length && !isCooled("missed_workout")) {
+    if (mayProgress && Array.isArray(missedWorkouts) && missedWorkouts.length && !isCooled("missed_workout")) {
       const m = missedWorkouts[0];
+      const name = m.d?.name || m.name || m.day || "the scheduled workout";
       opportunities.push({
         id: "missed_workout",
         priority: 1,
-        title: `Missed ${m.name || m.day || "workout"}`,
-        message: `You missed ${m.name || m.day || "a scheduled workout"}. Want me to fit it into an open recovery day this week?`,
-        actionPrompt: "Help me reorganize my week around my missed workout.",
+        title: `Check the log for ${name}`,
+        message: `No log for ${name}. If you trained, add it to History. Otherwise, keep your next planned workout.`,
+        actionPrompt: "Check my week for unlogged sessions before suggesting a schedule change.",
       });
     }
 
     const perf = analyzePerformance({ sessions, units, recommendations:recommendations.length ? recommendations : decisions, now });
     const follow = perf.recommendationOutcomes.filter(r=>r.outcome==="effective" && r.evaluatedAt>now-14*DAY_MS &&
       now-r.at>=7*DAY_MS).sort((a,b)=>b.evaluatedAt-a.evaluatedAt)[0];
-    if (follow && !isCooled("recommendation_followup")) {
+    if (mayProgress && follow && !isCooled("recommendation_followup")) {
       opportunities.push({
         id:"recommendation_followup",priority:2,title:follow.liftName || follow.exId,
         message:follow.evidence+" You met the target. Keep it steady for another session.",
@@ -1859,7 +1862,7 @@
           : `${d.name} effort spiked recently. Want to schedule a lighter session or deload?`,
         actionPrompt: `My ${d.name} dipped recently — should we adjust load or recovery?`,
       });
-    } else if (plateaus.length && !isCooled("plateau")) {
+    } else if (mayProgress && plateaus.length && !isCooled("plateau")) {
       const pl = plateaus[0];
       opportunities.push({
         id: "plateau",
@@ -1868,7 +1871,7 @@
         message: `${pl.name} has held steady across ${pl.exposures} sessions. Want a structured plan to break through?`,
         actionPrompt: `Help me break my plateau on ${pl.name}.`,
       });
-    } else if (progReady.length && !isCooled("milestone")) {
+    } else if (mayProgress && progReady.length && !isCooled("milestone")) {
       const pr = progReady[0];
       opportunities.push({
         id: "milestone",

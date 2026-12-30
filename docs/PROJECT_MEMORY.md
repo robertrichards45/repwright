@@ -49,3 +49,7 @@ December 26 release stabilization: both Coach branches failed the existing 40k b
 - 2026-12-27, PR #1262: confirmation owns both existing and newly waiting tool actions. Any failed attempted save discards dependent actions; successful direct confirmation releases the existing queue. See current status for fixture evidence and pending device verification.
 
 - 2026-12-29 Run 1. Keep dialogue judgments separate from successful tool writes. Reproduce the 36 Coach checks with docs/COACH_REVIEW_ROUNDS.md. A scheduled notification is not evidence of playback.
+
+- 2026-12-29 Run 1 follow-up. A missing workout record is not proof of a skipped day. One recovery-based action takes precedence over unlogged sessions and progression in the Today briefing.
+- A clarification that asks to read workout history shares the original three-read limit. Broken tool arguments cannot become an empty action or change the named tool. Typed changes stay staged until the last read is valid.
+- 2026-12-30. Measure volume and training days for repeated lifts. The structured design review compares each phase with the corresponding saved week. It must preserve a deliberate one-for-one swap. Virtual reviews must use the same coaching guidance as the user-facing clients.

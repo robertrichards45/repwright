@@ -614,3 +614,32 @@ test("direct confirmation releases the pre-existing queue only after verified su
   assert.deepEqual(executed,["dependent"]);
   assert.equal(ctx.ctxGetQueue(),null);
 });
+
+test("a repair that asks for a read returns to the same evidence loop and cannot save a blank response",async()=>{
+  const r=await exerciseTimerReply(["Which exercise is it?",
+    '```beyondrep-tools\n[{"tool":"read","name":"today"}]\n```',
+    "The break is for rows."],"Use the information in my session to explain what is next.");
+  assert.equal(r.sent.length,3);
+  assert.ok(r.sent[2].messages.at(-1).content.includes('"restFor":"Row"'));
+  assert.equal(r.writes.length,0);
+});
+
+test("an incomplete action in a read response must cancel earlier staged actions before any write",async()=>{
+  for(const tail of ['[{"type":"function_call","name":"beyondrep_read","arguments":"bad"}]','[{"tool":"timer",']){
+    const r=await exerciseTimerReply([
+      '```beyondrep-tools\n[{"tool":"read","name":"today"},{"tool":"timer","action":"extend","seconds":30}]\n```',
+      "Saved.\n```beyondrep-tools\n"+tail+"\n```"]);
+    assert.equal(r.writes.length,0);
+    assert.equal(r.added,0);
+    assert.equal(r.alerts.length,0);
+    assert.equal(r.sent.length,2);
+  }
+});
+
+test("a short request for balance gets a first adjustment without a questionnaire loop or silent change",async()=>{
+  const r=await exerciseTimerReply(["How many days? What equipment do you have? How many sets?",
+    "Replace the second press with three sets of rows to cover your back."],"Balance my week");
+  assert.equal(r.sent.length,2);
+  assert.ok(r.sent[1].messages.at(-1).content.includes("RECOVERY REQUEST"));
+  assert.equal(r.writes.length,0);
+});
