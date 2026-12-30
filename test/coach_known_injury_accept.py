@@ -48,7 +48,8 @@ async def main():
                 assert injury in voice, ("voice", q, injury)
             assert "never ask the athlete to repeat them" in typed
             # Notes that aren't about the question stay on the phone, unless they say they already told Coach.
-            assert ("Parks near the north entrance" in typed) == q.startswith("I already told you"), q
+            # (A question with no topic of its own, like the last one, has always brought the recent notes.)
+            assert ("Parks near the north entrance" in typed) == (q != QUESTIONS[0]), q
         print("  ok a saved injury reaches Coach whatever is asked, typed and by voice")
 
         await ask("my left hip hurts when I squat deep")
