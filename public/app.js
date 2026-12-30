@@ -3314,7 +3314,7 @@ VIEWS.today = () => {
     <ul class="small">${volumeRows.map(({session,lb})=>`<li><a href="#session/${esc(session.id)}">${esc(session.name||"Workout")}</a> · ${formatVolume(lb)} ${volumeUnit}${hasDetailedVolume(session)?"":" (saved summary)"}</li>`).join("")}</ul></details>` : "";
   const pct = planned ? Math.min(100, Math.round(done / planned * 1000) / 10) : 0;
   const cname = (S.settings.coachName || "").trim() || "Coach";
-  const dash = `<header class="fp-greet today-heading"><div><h1>Today</h1><p><span class="nowrap">${esc(fmtDate(Date.now()))}</span> · <span class="nowrap">Good ${part}${firstName ? ", " + esc(firstName) : ""}</span></p></div><a class="fp-avatar" href="#settings" aria-label="Profile and settings">${firstName ? esc(firstName[0].toUpperCase()) : ic("you",22)}</a></header>`;
+  const dash = `<header class="fp-greet today-heading"><div><div class="row" style="flex-wrap:wrap"><h1>Today</h1><a class="fp-link" href="#settings/appearance" aria-label="Customize BeyondRep">Customize</a></div><p><span class="nowrap">${esc(fmtDate(Date.now()))}</span> · <span class="nowrap">Good ${part}${firstName ? ", " + esc(firstName) : ""}</span></p></div><a class="fp-avatar" href="#settings" aria-label="Profile and settings">${firstName ? esc(firstName[0].toUpperCase()) : ic("you",22)}</a></header>`;
   const pctTxt = pct % 1 ? pct.toFixed(1) : String(pct);
   const progress = `<section class="fp-card fp-prog" aria-label="Your progress this week"><div class="fp-card-hd"><h3>Training this week</h3><a class="fp-link" href="#checkin">This week ${ic("chev",14)}</a></div>
     ${planned ? `<div class="fp-prog-row"><div class="fp-ring" style="--p:${pct}" role="img" aria-label="${done} of ${planned} workouts, ${pctTxt}%"><svg viewBox="0 0 64 64" aria-hidden="true"><circle cx="32" cy="32" r="28" class="t"/><circle cx="32" cy="32" r="28" class="v" pathLength="100" style="stroke-dasharray:${pct} 100${pct ? "" : ";opacity:0"}"/></svg><b>${pctTxt}%</b></div>
@@ -17279,6 +17279,10 @@ VIEWS.more = () => {
   const quickKeys = new Set(shortcuts.map(([key])=>key));
   return `<div class="stack more-hub">
     <header class="more-heading"><h1>More</h1><label class="f">Find a feature<input id="moreSearch" type="search" placeholder="Search camera, backups, or Coach" autocomplete="off"></label></header>
+    <section class="card stack" aria-label="Customize BeyondRep" data-more-search="customize customise customization personalize personalise layout reorder move drag bottom tabs navigation today dashboard cards appearance theme colors colours text size fonts settings">
+      <h2>Customize BeyondRep</h2>
+      <div class="row" style="flex-wrap:wrap"><button type="button" class="btn" data-act="customizeTabs">Customize bottom tabs</button><button type="button" class="btn" data-act="customizeToday">Edit Today dashboard</button><a class="btn" href="#settings/appearance">Appearance &amp; text size</a></div>
+    </section>
     <section class="more-quick" aria-label="Quick access">
       ${shortcuts.map(([key,label,icon])=>`<a href="#${key}" data-more-search="${key === "settings" ? "settings backup backups restore voice appearance" : label.toLowerCase()}">${ic(icon,20)}<b>${label}</b></a>`).join("")}
     </section>
@@ -17290,7 +17294,6 @@ VIEWS.more = () => {
           ${items.filter(([key])=>!quickKeys.has(key)).map(([key,label])=>`<a class="li" href="#${key}" data-more-search="${esc((key+" "+label+" "+title).toLowerCase())}"><span class="grow">${esc(label)}</span>${ic("chev",15)}</a>`).join("")}
         </div></details>`).join("")}
     </div>
-    <button type="button" class="btn" data-act="customizeTabs">Customize bottom tabs</button>
     <p class="small mute">BeyondRep gives general training guidance, not medical advice. It doesn't diagnose injuries or decide what's safe for your condition — clear exercises with your doctor or physical therapist.</p>
   </div>`;
 };
