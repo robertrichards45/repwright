@@ -199,4 +199,15 @@ async function completeForFeature(provider, feature, options, request = fetch, e
   }
 }
 
-module.exports = { selectProvider, requestCompletion, computeDialogueMaxTokens, completeForFeature, modelFor, modelRegistry, MODEL_ROLES, ProviderError };
+// An answer that ran out of room is never shown cut off; it used to come back as an error, so a long plan was lost and
+// the person had to ask again. It's tried once more with the most room a Coach answer can have.
+const DIALOGUE_CEILING = 6000;
+async function completeWithRoom(complete, maxTokens) {
+  try { return await complete(maxTokens); }
+  catch (error) {
+    if (!["max_output_tokens", "max_tokens"].includes(error?.incompleteReason) || maxTokens >= DIALOGUE_CEILING) throw error;
+    return complete(DIALOGUE_CEILING);
+  }
+}
+
+module.exports = { completeWithRoom, selectProvider, requestCompletion, computeDialogueMaxTokens, completeForFeature, modelFor, modelRegistry, MODEL_ROLES, ProviderError };
