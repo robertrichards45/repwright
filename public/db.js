@@ -641,6 +641,33 @@ window.RWDB = (() => {
         }catch(error){reject(error);store.transaction.abort();}
       };
     })),
+    // Per-exercise machine setup: compare against persisted state atomically and preserve unrelated exercise setups.
+    compareAndPutExerciseSetup: (exId, expectedJson, nextSetup, fallback) => tx("kv", "readwrite", store => new Promise((resolve, reject) => {
+      if (typeof exId !== "string" || !exId || typeof expectedJson !== "string") return resolve({ saved: false, reason: "invalid" });
+      const norm = x => {
+        if (!x || typeof x !== "object") return null;
+        const o = { seat: x.seat || "", grip: x.grip || "", attachment: x.attachment || "", note: x.note || "" };
+        if (x.step > 0) { o.step = x.step; o.stepUnit = x.stepUnit || "lb"; }
+        return Object.values(o).some(Boolean) ? o : null;
+      };
+      const read = store.get("state");
+      read.onerror = () => reject(read.error);
+      read.onsuccess = () => {
+        try {
+          const latest = read.result || fallback;
+          if (!latest || typeof latest !== "object") return resolve({ saved: false, reason: "missing" });
+          const current = norm((latest.exSetup || {})[exId]);
+          if (JSON.stringify(current) !== expectedJson) return resolve({ saved: false, reason: "stale", current });
+          const nextAll = { ...(latest.exSetup || {}) };
+          const cleanNext = norm(nextSetup);
+          if (cleanNext) nextAll[exId] = cleanNext; else delete nextAll[exId];
+          const updated = { ...latest, exSetup: nextAll };
+          const write = store.put(updated, "state");
+          write.onerror = () => reject(write.error);
+          write.onsuccess = () => resolve({ saved: true, exSetup: nextAll, item: cleanNext });
+        } catch (error) { reject(error); store.transaction.abort(); }
+      };
+    })),
     compareAndPutGymProfiles: (expected,next) => tx("kv","readwrite",store=>new Promise((resolve,reject)=>{
       const read=store.get("gymProfiles");
       read.onerror=()=>reject(read.error);
