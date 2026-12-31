@@ -164,7 +164,7 @@
     fuelHidden: { type: "subset", label: "Hidden nutrition cards", values: ["rings", "extras", "water", "week", "recent"] },
     fuelNutrients: { type: "subset", label: "Nutrients tracked on the Nutrition screen", values: ["fiber", "sugar", "sodium", "potassium", "satFat", "cholesterol", "calcium", "iron", "magnesium", "zinc", "vitaminC", "vitaminD"] },
     tabs: { type: "tabs", label: "Bottom tabs", max: 4, values: ["train", "workouts", "plan", "build", "library", "history", "event", "fitnesstests", "coach", "coachcenter", "coachmemory", "fuel", "body", "photos", "recovery", "progress", "verdict", "checkin", "review", "tools", "scan", "learn", "profile", "settings"] },
-    dashboardLayout: { type: "dashboard", label: "Today screen cards", values: ["recovery", "travel", "reminders", "body", "nutrition", "goals", "phases", "progress"] },
+    dashboardLayout: { type: "dashboard", label: "Today screen cards", values: ["recovery", "travel", "reminders", "body", "nutrition", "goals", "phases", "progress"], primaryValues: ["workout", "coach"] },
   };
   // Validates one value against the schema; returns {ok, value} with the normalized value or {ok:false, error}.
   const nutritionCore=()=>typeof window!=="undefined"?window.RWNutrition:typeof module==="object"&&module.exports?require("./nutrition-core.js"):null;
@@ -219,7 +219,13 @@
     if (spec.type === "dashboard") {
       const order = Array.isArray(v?.order) ? v.order : spec.values, hidden = Array.isArray(v?.hidden) ? v.hidden : [];
       if ([...order, ...hidden].some(x => !spec.values.includes(x))) return { ok: false, error: `${spec.label}: cards are ${spec.values.join(", ")}.` };
-      return { ok: true, value: { order: [...new Set([...order, ...spec.values])], hidden: spec.values.filter(x => hidden.includes(x)) } };
+      const out = { order: [...new Set([...order, ...spec.values])], hidden: spec.values.filter(x => hidden.includes(x)) };
+      if (v?.primaryOrder !== undefined) {
+        const pv = spec.primaryValues || ["workout", "coach"];
+        if (!Array.isArray(v.primaryOrder) || v.primaryOrder.some(x => !pv.includes(x))) return { ok: false, error: `${spec.label}: top cards are ${pv.join(", ")}.` };
+        out.primaryOrder = [...new Set([...v.primaryOrder, ...pv])];
+      }
+      return { ok: true, value: out };
     }
     return { ok: false, error: "Unsupported setting type." };
   }
@@ -911,7 +917,7 @@
         properties: {
           changes: { type: "array", minItems: 1, maxItems: 12, items: { type: "object", properties: {
             key: { type: "string", enum: Object.keys(SETTINGS_SCHEMA), description: "Setting key." },
-            value: { description: "New value. stepGoal → whole steps 100–100000, or \"auto\" for the automatic goal (needs Apple Health steps connected on this iPhone); bool → true/false; enum → one listed value; time → HH:MM; plates → array of numbers; fuelHidden → array of card ids; tabs → the full ordered array of up to 4 screen ids shown between Today and More; fuelNutrients → the full array of nutrient ids to show (built-in keys or custom_<lowercase hyphen-separated name>_<g|mg|mcg|iu|ml>, e.g. custom_caffeine_mg); dashboardLayout → {order:[card ids], hidden:[card ids]}." },
+            value: { description: "New value. stepGoal → whole steps 100–100000, or \"auto\" for the automatic goal (needs Apple Health steps connected on this iPhone); bool → true/false; enum → one listed value; time → HH:MM; plates → array of numbers; fuelHidden → array of card ids; tabs → the full ordered array of up to 4 screen ids shown between Today and More; fuelNutrients → the full array of nutrient ids to show (built-in keys or custom_<lowercase hyphen-separated name>_<g|mg|mcg|iu|ml>, e.g. custom_caffeine_mg); dashboardLayout → {order:[card ids], hidden:[card ids], primaryOrder?:[\"workout\",\"coach\"]}." },
           }, required: ["key", "value"], additionalProperties: false } },
           summary: { type: "string", description: "One short line describing the change." },
         },
