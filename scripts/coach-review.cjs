@@ -23,7 +23,7 @@ async function replay(batch,system,send,log){
     for(const content of turns){
       messages.push({role:"user",content});
       const body=JSON.stringify({task:"coach",messages,system:system+"\nSynthetic training log & profile: "+profile});
-      if(new TextEncoder().encode(body).length>12000||++calls>7)throw Error("outside test budget");
+      if(new TextEncoder().encode(body).length>16000||++calls>7)throw Error("outside test budget");
       const res=await send(body);
       if(!res.ok){
         errors++;
